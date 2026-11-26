@@ -204,9 +204,15 @@ export class ContentRegistry {
     if (civ) {
       allMods.push(...civ.modifiers);
     }
-    for (const techId of researchedTechIds) {
-      const tech = this.techs.get(techId);
-      if (tech) allMods.push(...tech.modifiers);
+    const orderedTechs = [...researchedTechIds]
+      .map((id) => this.techs.get(id))
+      .filter((t): t is TechDef => Boolean(t))
+      .sort((a, b) => ageRank(a.age) - ageRank(b.age) || a.id.localeCompare(b.id));
+
+    for (const tech of orderedTechs) {
+      allMods.push(...tech.modifiers);
+      const renamed = tech.displayNameOverrides?.[defId];
+      if (renamed) resolved.displayName = renamed;
     }
 
     const curRank = ageRank(currentAge);

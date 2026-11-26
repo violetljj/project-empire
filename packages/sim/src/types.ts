@@ -83,8 +83,17 @@ export interface SimEntity {
   tradeLeg?: 'to_remote' | 'to_home';
   tradeGoldCarried?: number;
 
-  // Combat cooldown
+  // Combat cooldown & M5 tactics
   attackCooldownTicks: number;
+  killCount?: number;
+  veteranRank?: number;
+  chargeDistMilli?: number;
+  chargeReady?: boolean;
+  bracing?: boolean;
+  convertTargetId?: EntityId;
+  convertProgressTicks?: number;
+  convertCooldownTicks?: number;
+  attackGroundTarget?: Vec2i;
 }
 
 export interface SimProjectile {
@@ -130,6 +139,9 @@ export interface SimPlayerState {
   defeated: boolean;
   diplomacy?: Map<PlayerId, DiplomaticStance>;
   autoReseedFarms?: boolean;
+  autopilotEnabled?: boolean;
+  autopilotDifficulty?: AIDifficulty;
+  autopilotStatus?: string;
 }
 
 export interface MatchPlayerConfig {
