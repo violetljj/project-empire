@@ -152,6 +152,16 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     target: Vec2iSchema,
   }),
   BaseCommandSchema.extend({
+    type: z.literal('set_player_autopilot'),
+    enabled: z.boolean(),
+    difficulty: z.enum(['casual', 'standard', 'hard', 'grandmaster']).optional(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('attack_ground'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    target: Vec2iSchema,
+  }),
+  BaseCommandSchema.extend({
     type: z.literal('debug_grant_resources'),
     resources: ResourceBundleSchema,
   }),

@@ -154,6 +154,7 @@ export const TechDefSchema = z.object({
   modifiers: z.array(StatModifierSchema).default([]),
   hooks: z.array(EffectHookSchema).default([]),
   unlocksEntityIds: z.array(z.string()).default([]),
+  displayNameOverrides: z.record(z.string(), z.string()).optional(),
   replacesEntity: z
     .object({
       fromId: z.string(),
@@ -208,7 +209,7 @@ export const MapTemplateDefSchema = z.object({
   id: z.string(),
   displayName: z.string(),
   description: z.string(),
-  biome: z.enum(['temperate', 'forest', 'golden_highland', 'riverlands', 'desert']),
+  biome: z.enum(['temperate', 'forest', 'golden_highland', 'riverlands', 'desert', 'alpine']),
   defaultSizeTiles: z.number().int().min(48).max(256).default(96),
   waterCoveragePercent: z.number().int().min(0).max(60).default(5),
   forestDensityPercent: z.number().int().min(5).max(75).default(22),

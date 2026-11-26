@@ -52,6 +52,10 @@ export const EntityRenderStateSchema = z.object({
   gateLocked: z.boolean().optional(),
   gateOpen: z.boolean().optional(),
   townBellActive: z.boolean().optional(),
+  veteranRank: z.number().int().min(0).max(2).optional(),
+  chargeReady: z.boolean().optional(),
+  bracing: z.boolean().optional(),
+  convertingTargetId: z.number().int().optional(),
   rallyX: z.number().int().optional(),
   rallyY: z.number().int().optional(),
   productionQueue: z.array(ProductionQueueItemViewSchema).optional(),
@@ -79,6 +83,9 @@ export const PlayerHudStateSchema = z.object({
   defeated: z.boolean(),
   diplomacy: z.record(z.string(), DiplomaticStanceSchema).optional(),
   autoReseedFarms: z.boolean().optional(),
+  autopilotEnabled: z.boolean().optional(),
+  autopilotDifficulty: z.enum(['casual', 'standard', 'hard', 'grandmaster']).optional(),
+  autopilotStatus: z.string().optional(),
 });
 export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 
@@ -175,6 +182,16 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     kind: z.enum(['wonder', 'relics', 'sacred_sites']),
     ownerPlayerId: z.number().int(),
     totalTicks: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('unit_converted'),
+    tick: z.number().int(),
+    entityId: z.number().int(),
+    defId: z.string(),
+    oldOwnerId: z.number().int(),
+    newOwnerId: z.number().int(),
+    x: z.number().int(),
+    y: z.number().int(),
   }),
 ]);
 export type SimEvent = z.infer<typeof SimEventSchema>;
