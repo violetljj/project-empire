@@ -4,6 +4,7 @@ import { BASE_AGES } from './ages.js';
 import { BASE_CIVILIZATIONS } from './civilizations.js';
 import { BASE_EDICTS } from './edicts.js';
 import { BASE_ENTITIES } from './entities.js';
+import { EXPANDED_TECHS } from './expanded-techs.js';
 import { BASE_MAP_TEMPLATES } from './maps.js';
 import { BASE_TECHS } from './techs.js';
 
@@ -14,7 +15,7 @@ export const BASE_CONTENT_PACK: ContentPack = ContentPackSchema.parse({
   dependencies: [],
   ages: BASE_AGES,
   entities: BASE_ENTITIES,
-  techs: BASE_TECHS,
+  techs: [...BASE_TECHS, ...EXPANDED_TECHS],
   civilizations: BASE_CIVILIZATIONS,
   mapTemplates: BASE_MAP_TEMPLATES,
   triggers: [],

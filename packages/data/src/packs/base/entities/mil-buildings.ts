@@ -29,7 +29,7 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
     displayName: '兵营',
     kind: 'building',
     age: 'dark',
-    tags: ['building', 'military'],
+    tags: ['building', 'military', 'barracks'],
     cost: { food: 0, wood: 175, gold: 0, stone: 0 },
     trainTicks: 0,
     buildTicks: 1000,
@@ -46,7 +46,7 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
     },
     health: { maxHp: 1200, armorByClass: { melee: 1, pierce: 8, building: 0 }, regenPerMinute: 0 },
     production: {
-      trainableIds: ['militia', 'spearman'],
+      trainableIds: ['militia', 'spearman', 'eagle_scout'],
       researchableIds: [],
       canAdvanceAge: false,
     },
@@ -76,8 +76,8 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
     },
     health: { maxHp: 1500, armorByClass: { melee: 1, pierce: 8, building: 0 }, regenPerMinute: 0 },
     production: {
-      trainableIds: ['archer', 'skirmisher', 'cavalry_archer'],
-      researchableIds: [],
+      trainableIds: ['archer', 'skirmisher', 'heavy_crossbowman', 'cavalry_archer', 'nomad_horse_archer'],
+      researchableIds: ['heavy_crossbow_bolts'],
       canAdvanceAge: false,
     },
     visionRadiusTiles: 6,
@@ -106,7 +106,7 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
     },
     health: { maxHp: 1500, armorByClass: { melee: 1, pierce: 8, building: 0 }, regenPerMinute: 0 },
     production: {
-      trainableIds: ['scout_cavalry', 'knight'],
+      trainableIds: ['scout_cavalry', 'camel_rider', 'knight'],
       researchableIds: [],
       canAdvanceAge: false,
     },
@@ -256,7 +256,7 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
       ],
     },
     production: {
-      trainableIds: ['trebuchet'],
+      trainableIds: ['petard', 'trebuchet'],
       researchableIds: [],
       canAdvanceAge: false,
     },

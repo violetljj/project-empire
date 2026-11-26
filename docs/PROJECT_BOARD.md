@@ -27,7 +27,12 @@
 
 ## 2. 当前活跃工单（`docs/tasks/` — M8B 八文明非对称特色建筑与兵种建筑大扩编）
 
-> M8A（`TASK-047..050`）已验收归档；当前即将落地 **M8B** 契约与声明式数据基线并派发 4 线零重叠并发工单（`TASK-051..054`）。
+| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
+| :--- | :--- | :--- | :--- | :---: |
+| [TASK-051](./tasks/TASK-051-m8b-declarative-civ-auras-petard-and-ai.md) | 声明式 `buildingAura` 光环引擎 · 爆破自爆 · 步兵筑城 · 8 文明 AI 适配 | Codex 1 | `packages/sim/**` | 🔄 进行中 |
+| [TASK-052](./tasks/TASK-052-m8b-blender-generic-buildings-and-units.md) | Blender 5.3 工厂 A：4 通用新建筑 + 6 新兵种（10 件旗舰 PBR `.glb`） | Codex 2 | `blender/gen_m8b_generic_pack.py` + 10 个新 `.glb` | 🔄 进行中 |
+| [TASK-053](./tasks/TASK-053-m8b-blender-8-civ-unique-buildings.md) | Blender 5.3 工厂 B：8 大文明专属特色建筑（8 件地标级 PBR `.glb`） | Codex 3 | `blender/gen_m8b_civ_landmarks.py` + 8 个文明建筑 `.glb` | 🔄 进行中 |
+| [TASK-054](./tasks/TASK-054-m8b-client-build-tabs-civ-showcase-and-fx.md) | 前端全链路：4 分类建造栏 · 文明专属档案/科技树 · 爆破火枪特效 · 影响圈 | Codex 4 | `packages/client/index.html`, `packages/client/src/**` | 🔄 进行中 |
 
 ### 3D 次世代 PBR 资产升级波次追踪（✅ 全库 83/83 + 6 张 1024px 地表 100% 齐平！）
 - **Wave 1 (✅ M4A 已完工 · 8 件)**：`oak_tree`, `pine_tree`, `gold_mine`, `town_center_west_europe_dark`, `castle_west_europe_castle`, `villager`, `knight`, `archer`
