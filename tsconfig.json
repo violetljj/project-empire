@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/contracts" },
+    { "path": "./packages/math" },
+    { "path": "./packages/data" },
+    { "path": "./packages/sim" },
+    { "path": "./packages/client" },
+    { "path": "./packages/assets-gen" },
+    { "path": "./tools/sim-arena" },
+    { "path": "./tools/asset-validator" }
+  ]
+}

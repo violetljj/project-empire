@@ -1,0 +1,139 @@
+import { z } from 'zod';
+import {
+  AgeIdSchema,
+  CombatStanceSchema,
+  FormationTypeSchema,
+  ResourceTypeSchema,
+  Vec2iSchema,
+} from './primitives.js';
+
+const BaseCommandSchema = z.object({
+  playerId: z.number().int().min(0),
+  queued: z.boolean().optional(),
+});
+
+export const SimCommandSchema = z.discriminatedUnion('type', [
+  BaseCommandSchema.extend({
+    type: z.literal('move'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    target: Vec2iSchema,
+    formation: FormationTypeSchema.optional(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('attack_move'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    target: Vec2iSchema,
+    formation: FormationTypeSchema.optional(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('attack_target'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    targetEntityId: z.number().int().min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('gather'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    resourceEntityId: z.number().int().min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('build'),
+    builderIds: z.array(z.number().int().min(1)).min(1),
+    buildingDefId: z.string(),
+    tileX: z.number().int().min(0),
+    tileY: z.number().int().min(0),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('train'),
+    buildingId: z.number().int().min(1),
+    unitDefId: z.string(),
+    count: z.number().int().min(1).max(15).default(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('cancel_train'),
+    buildingId: z.number().int().min(1),
+    queueIndex: z.number().int().min(0),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('research'),
+    buildingId: z.number().int().min(1),
+    techId: z.string(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('advance_age'),
+    buildingId: z.number().int().min(1),
+    targetAge: AgeIdSchema,
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('set_rally'),
+    buildingIds: z.array(z.number().int().min(1)).min(1),
+    target: Vec2iSchema,
+    targetEntityId: z.number().int().min(1).optional(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('set_stance'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    stance: CombatStanceSchema,
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('set_formation'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    formation: FormationTypeSchema,
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('garrison'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    buildingId: z.number().int().min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('ungarrison'),
+    buildingId: z.number().int().min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('stop'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('delete_entity'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('market_trade'),
+    action: z.enum(['buy', 'sell']),
+    resource: ResourceTypeSchema,
+    amount: z.number().int().positive(),
+  }),
+]);
+export type SimCommand = z.infer<typeof SimCommandSchema>;
+
+export const TickCommandBundleSchema = z.object({
+  tick: z.number().int().min(0),
+  commands: z.array(SimCommandSchema),
+});
+export type TickCommandBundle = z.infer<typeof TickCommandBundleSchema>;
+
+export const ReplayDocumentSchema = z.object({
+  formatVersion: z.literal(1),
+  seed: z.number().int(),
+  packIds: z.array(z.string()),
+  mapTemplateId: z.string(),
+  mapSizeTiles: z.number().int(),
+  players: z.array(
+    z.object({
+      playerId: z.number().int(),
+      name: z.string(),
+      civId: z.string(),
+      team: z.number().int(),
+      colorIndex: z.number().int(),
+      isAI: z.boolean(),
+      aiDifficulty: z.enum(['casual', 'standard', 'hard', 'grandmaster']).optional(),
+    }),
+  ),
+  commandLog: z.array(TickCommandBundleSchema),
+  checksums: z.array(
+    z.object({
+      tick: z.number().int(),
+      stateHash: z.number().int(),
+    }),
+  ),
+});
+export type ReplayDocument = z.infer<typeof ReplayDocumentSchema>;

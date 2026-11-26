@@ -1,0 +1,125 @@
+import { z } from 'zod';
+
+/** Fixed-point coordinate scale: 1 logical tile = 1000 milli-tiles */
+export const MILLI_TILE = 1000;
+export const SIM_TPS = 20;
+export const SIM_TICK_MS = 1000 / SIM_TPS;
+
+export type EntityId = number;
+export type PlayerId = number;
+export type Tick = number;
+export type MilliTile = number;
+
+export const Vec2iSchema = z.object({
+  x: z.number().int(),
+  y: z.number().int(),
+});
+export type Vec2i = z.infer<typeof Vec2iSchema>;
+
+export const Vec3iSchema = z.object({
+  x: z.number().int(),
+  y: z.number().int(),
+  z: z.number().int(),
+});
+export type Vec3i = z.infer<typeof Vec3iSchema>;
+
+export const ResourceTypeSchema = z.enum(['food', 'wood', 'gold', 'stone']);
+export type ResourceType = z.infer<typeof ResourceTypeSchema>;
+
+export const ResourceBundleSchema = z.object({
+  food: z.number().int().min(0).default(0),
+  wood: z.number().int().min(0).default(0),
+  gold: z.number().int().min(0).default(0),
+  stone: z.number().int().min(0).default(0),
+});
+export type ResourceBundle = z.infer<typeof ResourceBundleSchema>;
+
+export const AgeIdSchema = z.enum(['dark', 'feudal', 'castle', 'imperial']);
+export type AgeId = z.infer<typeof AgeIdSchema>;
+
+export const AGE_ORDER: readonly AgeId[] = ['dark', 'feudal', 'castle', 'imperial'] as const;
+
+export const ArchStyleIdSchema = z.enum([
+  'generic',
+  'west_europe',
+  'steppe_nomad',
+  'east_asia',
+  'desert_oasis',
+]);
+export type ArchStyleId = z.infer<typeof ArchStyleIdSchema>;
+
+/** Passability bitmasks designed for land, shallow water, future naval ships, and air */
+export const PassabilityDomain = {
+  NONE: 0,
+  LAND: 1 << 0,
+  SHALLOW: 1 << 1,
+  WATER: 1 << 2,
+  AIR: 1 << 3,
+} as const;
+export type PassabilityMask = number;
+
+export const ArmorClassSchema = z.enum([
+  'melee',
+  'pierce',
+  'siege',
+  'fire',
+  'infantry',
+  'archer',
+  'cavalry',
+  'camel',
+  'building',
+  'stone_defense',
+  'wall',
+  'monk',
+  'villager',
+  'ship',
+  'hero',
+]);
+export type ArmorClass = z.infer<typeof ArmorClassSchema>;
+
+export const CombatStanceSchema = z.enum([
+  'aggressive',
+  'defensive',
+  'stand_ground',
+  'no_attack',
+]);
+export type CombatStance = z.infer<typeof CombatStanceSchema>;
+
+export const FormationTypeSchema = z.enum(['box', 'staggered', 'flank', 'line']);
+export type FormationType = z.infer<typeof FormationTypeSchema>;
+
+export const FogState = {
+  UNEXPLORED: 0,
+  EXPLORED: 1,
+  VISIBLE: 2,
+} as const;
+export type FogStateValue = (typeof FogState)[keyof typeof FogState];
+
+export const EntityKindSchema = z.enum(['unit', 'building', 'resource', 'gaia']);
+export type EntityKind = z.infer<typeof EntityKindSchema>;
+
+export const EntityActionStateSchema = z.enum([
+  'idle',
+  'moving',
+  'gathering',
+  'returning',
+  'building',
+  'attacking',
+  'packing',
+  'unpacking',
+  'dead',
+]);
+export type EntityActionState = z.infer<typeof EntityActionStateSchema>;
+
+export const TEAM_COLORS: readonly string[] = [
+  '#2b6cb0', // P0 Royal Blue
+  '#c53030', // P1 Crimson Red
+  '#2f855a', // P2 Forest Green
+  '#d69e2e', // P3 Imperial Gold
+  '#00a3c4', // P4 Teal Cyan
+  '#805ad5', // P5 Royal Purple
+  '#718096', // P6 Iron Slate
+  '#dd6b20', // P7 Flame Orange
+] as const;
+
+export const GAIA_PLAYER_ID: PlayerId = -1;

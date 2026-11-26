@@ -1,0 +1,29 @@
+{
+  "name": "project-empire",
+  "version": "0.1.0",
+  "private": true,
+  "description": "代号：帝国 (Project Empire) — High-extensibility 2.5D/3D orthographic historical RTS",
+  "type": "module",
+  "packageManager": "pnpm@11.3.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @empire/client dev",
+    "build": "pnpm -r build",
+    "typecheck": "tsc -b tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "sim:arena": "tsx tools/sim-arena/src/cli.ts",
+    "assets:build": "tsx packages/assets-gen/src/build-assets.ts",
+    "assets:validate": "tsx tools/asset-validator/src/cli.ts",
+    "verify": "pnpm typecheck && pnpm test && pnpm sim:arena --matches 2 --ticks 600 && pnpm assets:validate && pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

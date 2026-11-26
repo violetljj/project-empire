@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>代号：帝国 | Project Empire</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="viewport-root">
+      <canvas id="game-canvas"></canvas>
+      <div id="selection-box" class="hidden"></div>
+      <div id="toast-banner" class="hidden"></div>
+
+      <!-- Top Strategic Resource Bar -->
+      <header id="top-bar">
+        <div class="bar-group resources-group">
+          <div class="res-pill" title="食物 (Food)">
+            <span class="res-dot dot-food"></span>
+            <span class="res-label">食物</span>
+            <strong id="res-food">200</strong>
+          </div>
+          <div class="res-pill" title="木材 (Wood)">
+            <span class="res-dot dot-wood"></span>
+            <span class="res-label">木材</span>
+            <strong id="res-wood">200</strong>
+          </div>
+          <div class="res-pill" title="黄金 (Gold)">
+            <span class="res-dot dot-gold"></span>
+            <span class="res-label">黄金</span>
+            <strong id="res-gold">100</strong>
+          </div>
+          <div class="res-pill" title="石材 (Stone)">
+            <span class="res-dot dot-stone"></span>
+            <span class="res-label">石材</span>
+            <strong id="res-stone">200</strong>
+          </div>
+          <div class="res-pill pop-pill" title="当前人口 / 人口上限">
+            <span class="res-label">人口</span>
+            <strong id="res-pop">4 / 5</strong>
+          </div>
+          <button id="btn-idle-vil" class="hud-chip" title="定位闲置村民 (热键 .)">
+            闲置村民 <span id="idle-vil-count">3</span>
+          </button>
+        </div>
+
+        <div class="bar-group empire-center">
+          <span id="civ-badge">圣盾王国</span>
+          <span class="divider">·</span>
+          <span id="age-badge">黑暗时代</span>
+        </div>
+
+        <div class="bar-group controls-group">
+          <span id="match-clock">00:00</span>
+          <span id="fps-badge">60 FPS</span>
+          <div class="speed-group">
+            <button data-speed="0" class="speed-btn" title="暂停">⏸</button>
+            <button data-speed="1" class="speed-btn active" title="1x 常速">1x</button>
+            <button data-speed="2" class="speed-btn" title="2x 倍速">2x</button>
+            <button data-speed="4" class="speed-btn" title="4x 极速">4x</button>
+          </div>
+          <select id="civ-select" title="切换首发文明并重新开局">
+            <option value="aegis_kingdom">圣盾王国</option>
+            <option value="steppe_khanate">苍穹汗国</option>
+            <option value="xuanyao_dynasty">玄曜皇朝</option>
+            <option value="crescent_sultanate">新月商邦</option>
+          </select>
+          <button id="btn-new-match" class="hud-chip primary">新开局</button>
+        </div>
+      </header>
+
+      <!-- Bottom AoE-Style Command Dock -->
+      <footer id="bottom-dock">
+        <section id="selection-panel" class="dock-card">
+          <div class="panel-header">
+            <h2 id="sel-title">城镇中心</h2>
+            <span id="sel-sub">点击单位或框选军团</span>
+          </div>
+          <div id="sel-stats"></div>
+          <div id="sel-queue"></div>
+          <div id="sel-grid"></div>
+        </section>
+
+        <section id="command-panel" class="dock-card">
+          <div class="panel-header">
+            <h3>指令面板</h3>
+            <span id="cmd-hint">右键地面移动 / 右键资源采集 / H 居中城镇</span>
+          </div>
+          <div id="command-grid"></div>
+        </section>
+
+        <section id="minimap-panel" class="dock-card">
+          <canvas id="minimap-canvas" width="210" height="210"></canvas>
+          <div class="minimap-footer">
+            <span id="hash-readout">HASH: 0x00000000</span>
+            <button id="btn-center-tc" class="mini-btn" title="回到城镇中心 (H)">回城 [H]</button>
+          </div>
+        </section>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
