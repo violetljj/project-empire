@@ -1,0 +1,302 @@
+import { FogState, MILLI_TILE, type RenderSnapshot, type ReplayDocument } from '@empire/contracts';
+import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
+import { MinimapRenderer } from '../render/minimap.js';
+import { WorldRenderer } from '../render/world-renderer.js';
+import { DevDrawer } from '../ui/dev-drawer.js';
+import { SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
+import { TechTreeModal } from '../ui/tech-tree-modal.js';
+import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
+import { assets, canvas, game, minimapCanvas, registry, sendCommand, setAttackMoveMode, showToast, sound } from './game-state.js';
+import { resetHudForSession, updateHud } from './hud-controller.js';
+
+function playSnapshotEvents(snapshot: RenderSnapshot): void {
+  const { world } = game;
+  for (const e of snapshot.events) {
+    if (e.type === 'age_advanced' && e.playerId === 0) {
+      sound.playAgeUpHorn();
+      const tc = snapshot.entities.find((x) => x.ownerId === 0 && x.defId === 'town_center');
+      if (tc && world) {
+        const wx = tc.x / MILLI_TILE;
+        const wz = tc.y / MILLI_TILE;
+        world.vfx.spawnAgeUpCelebration(wx, world.terrain.getHeightAtWorld(wx, wz), wz);
+      }
+      showToast(`号角吹响！帝国晋升至【${registry.ages.get(e.newAge)?.displayName ?? e.newAge}】！`);
+    } else if (e.type === 'building_completed' && e.ownerId === 0) {
+      sound.playBuildComplete();
+      const bEnt = snapshot.entities.find((x) => x.id === e.entityId);
+      if (bEnt && world) {
+        const wx = bEnt.x / MILLI_TILE;
+        const wz = bEnt.y / MILLI_TILE;
+        world.vfx.spawnBuildingComplete(wx, world.terrain.getHeightAtWorld(wx, wz), wz);
+      }
+      const bName = registry.entities.get(e.defId)?.displayName ?? e.defId;
+      showToast(`【${bName}】建造完成！`);
+    } else if (e.type === 'entity_spawned' && e.ownerId === 0 && snapshot.tick > 5) {
+      const d = registry.entities.get(e.defId);
+      if (d?.kind === 'unit') sound.playTrainComplete();
+    } else if (
+      e.type === 'resource_depleted' &&
+      world &&
+      snapshot.fogGrid[e.tileY * snapshot.mapWidth + e.tileX] === FogState.VISIBLE
+    ) {
+      world.vfx.spawnBurst(
+        e.tileX + 0.5,
+        world.terrain.getHeightAtWorld(e.tileX + 0.5, e.tileY + 0.5),
+        e.tileY + 0.5,
+        0x2f855a,
+        10,
+        1.5,
+        0.7,
+      );
+    } else if (e.type === 'entity_died' && world) {
+      const wx = e.x / MILLI_TILE;
+      const wz = e.y / MILLI_TILE;
+      if (snapshot.fogGrid[Math.floor(wz) * snapshot.mapWidth + Math.floor(wx)] !== FogState.VISIBLE) continue;
+      world.vfx.spawnBurst(wx, world.terrain.getHeightAtWorld(wx, wz), wz, 0xdc2626, 12, 1.8, 0.8);
+    } else if (e.type === 'command_rejected' && e.playerId === 0) {
+      sound.playError();
+      showToast(e.reason === 'insufficient_resources' ? '资源不足！' : '目标位置无法建造！');
+    }
+  }
+}
+
+function downloadReplay(replay: ReplayDocument): void {
+  const blob = new Blob([JSON.stringify(replay, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `empire-replay-seed${replay.seed}-t${game.latestSnapshot?.tick ?? 0}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('已导出确定性录像 JSON（可用 pnpm replay:doctor 诊断）');
+}
+
+export class SessionController {
+  private currentMatchConfig: SkirmishLaunchConfig = {
+    playerCivId: 'aegis_kingdom',
+    enemyCivId: 'steppe_khanate',
+    aiDifficulty: 'standard',
+    templateId: 'open_plains',
+    mapSize: 64,
+    seed: 202611,
+  };
+  private currentSpeed = 1;
+  readonly techTreeModal = new TechTreeModal(registry, assets);
+
+  readonly lobbyModal = new SkirmishLobbyModal(
+    registry,
+    this.currentMatchConfig,
+    (cfg) => {
+      this.currentMatchConfig = cfg;
+      this.devDrawer.setScenario(null);
+      this.startMatch(cfg);
+    },
+    (civId) => this.techTreeModal.inspect(civId),
+  );
+
+  readonly devDrawer = new DevDrawer(registry, {
+    onLaunchScenario: (id) => this.startScenario(id),
+    onReturnToSkirmish: () => this.startMatch(this.currentMatchConfig),
+    onGrantResources: (amount) => {
+      sendCommand({
+        type: 'debug_grant_resources',
+        playerId: 0,
+        resources: { food: amount, wood: amount, gold: amount, stone: amount },
+      });
+      showToast(`神模式：已注入 +${amount} 全资源`);
+    },
+    onSetAge: (age) => {
+      sendCommand({ type: 'debug_set_age', playerId: 0, age });
+      showToast(`神模式：已切换时代至【${registry.ages.get(age)?.displayName ?? age}】`);
+    },
+    onSetFlags: (partial) => {
+      sendCommand({ type: 'debug_set_flags', playerId: 0, ...partial });
+    },
+    onKillSelected: () => {
+      const ids = Array.from(game.selectedIds);
+      if (ids.length === 0) return;
+      sendCommand({ type: 'debug_kill_entities', playerId: 0, entityIds: ids });
+      game.selectedIds.clear();
+      updateHud();
+    },
+    onSetSpeed: (spd) => this.setSpeed(spd),
+    onStepTicks: (ticks) => {
+      if (!game.worker) return;
+      if (this.currentSpeed !== 0) this.setSpeed(0);
+      const msg: ClientToWorkerMsg = { type: 'step_ticks', ticks };
+      game.worker.postMessage(msg);
+    },
+    onExportReplay: () => {
+      if (!game.worker) return;
+      const msg: ClientToWorkerMsg = { type: 'export_replay' };
+      game.worker.postMessage(msg);
+    },
+    onOverlayChange: (opts) => {
+      if (!game.worker) return;
+      const msg: ClientToWorkerMsg = {
+        type: 'set_debug_overlays',
+        enabled: opts.showWaypoints || opts.showRanges || opts.showGrid || opts.showCursor,
+      };
+      game.worker.postMessage(msg);
+    },
+    onBrushChange: (brush) => {
+      if (brush.active) {
+        game.pendingBuildDefId = null;
+        setAttackMoveMode(false);
+        game.world?.updateBuildGhost(0, 0, 2, 2, false);
+        const name = registry.entities.get(brush.defId)?.displayName ?? brush.defId;
+        showToast(`神模式笔刷：左键战场刷出【${name}】，右键或 Esc 退出`);
+      }
+    },
+  });
+
+  isModalOpen(): boolean {
+    return this.techTreeModal.isOpen() || this.lobbyModal.isOpen();
+  }
+
+  openTechTree(): void {
+    const player = game.latestSnapshot?.players.find((p) => p.playerId === 0);
+    if (player) this.techTreeModal.toggle(player.civId, player.age, player.researchedTechIds);
+  }
+
+  openLobby(): void {
+    this.lobbyModal.show(this.currentMatchConfig);
+  }
+
+  setSpeed(speed: number): void {
+    if (!game.worker) return;
+    this.currentSpeed = speed;
+    const msg: ClientToWorkerMsg = { type: 'set_speed', speed };
+    game.worker.postMessage(msg);
+    game.world?.setPlaybackSpeed(speed);
+    this.devDrawer.syncState(game.latestSnapshot, speed);
+    document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((b) => {
+      const active = Number(b.dataset.speed) === speed;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  startFromUrl(params: URLSearchParams): void {
+    const devParam = params.get('dev');
+    if (devParam === '1' || devParam === 'true') this.devDrawer.show();
+    const scenarioId = SANDBOX_SCENARIOS.find((s) => s.id === params.get('scenario'))?.id;
+    if (scenarioId) this.startScenario(scenarioId);
+    else this.startMatch(this.currentMatchConfig);
+  }
+
+  startMatch(cfg: SkirmishLaunchConfig): void {
+    const civName = registry.civilizations.get(cfg.playerCivId)?.displayName ?? cfg.playerCivId;
+    const enemyName = registry.civilizations.get(cfg.enemyCivId)?.displayName ?? cfg.enemyCivId;
+    const difficulty = { casual: '休闲', standard: '标准', hard: '困难', grandmaster: '宗师' }[cfg.aiDifficulty];
+    this.launchWorkerSession(
+      {
+        type: 'init',
+        seed: cfg.seed,
+        playerCivId: cfg.playerCivId,
+        enemyCivId: cfg.enemyCivId,
+        aiDifficulty: cfg.aiDifficulty,
+        templateId: cfg.templateId,
+        mapSize: cfg.mapSize,
+      },
+      `${civName} 对阵 ${enemyName} · ${difficulty}`,
+    );
+  }
+
+  startScenario(scenarioId: SandboxScenarioId): void {
+    const meta = SANDBOX_SCENARIOS.find((s) => s.id === scenarioId);
+    this.devDrawer.setScenario(scenarioId);
+    this.launchWorkerSession(
+      {
+        type: 'init_scenario',
+        scenarioId,
+        seed: this.currentMatchConfig.seed,
+      },
+      `沙盒场景：${meta?.name ?? scenarioId}（按 F9 开关调试台）`,
+    );
+  }
+
+  private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
+    game.worker?.terminate();
+    game.minimap?.dispose();
+    game.minimap = null;
+    game.world?.dispose();
+    game.world = null;
+    game.selectedIds.clear();
+    game.controlGroups.clear();
+    game.currentHoverBadge = null;
+    game.currentMap = null;
+    game.latestSnapshot = null;
+    game.pendingBuildDefId = null;
+    setAttackMoveMode(false);
+    resetHudForSession();
+
+    const worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module' });
+    game.worker = worker;
+    worker.onmessage = (ev: MessageEvent<WorkerToClientMsg>) => {
+      const msg = ev.data;
+      switch (msg.type) {
+        case 'ready':
+          this.onReady(msg, label);
+          break;
+        case 'snapshot':
+          game.latestSnapshot = msg.snapshot;
+          playSnapshotEvents(msg.snapshot);
+          game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
+          this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
+          updateHud();
+          break;
+        case 'replay':
+          downloadReplay(msg.replay);
+          break;
+      }
+    };
+    worker.postMessage(initMsg);
+  }
+
+  private onReady(msg: Extract<WorkerToClientMsg, { type: 'ready' }>, label: string): void {
+    const { map, snapshot } = msg;
+    game.currentMap = map;
+    game.latestSnapshot = snapshot;
+    const world = new WorldRenderer(canvas, map, assets, registry);
+    game.world = world;
+    world.onDepositFeedback = () => sound.playDepositResource();
+    world.onWorkTickFeedback = (kind) => sound.playWorkTick(kind);
+    game.minimap = new MinimapRenderer(minimapCanvas, map, (tx, ty) => {
+      game.world?.cameraRig.focusOnTile(tx, ty);
+    });
+    const tc = snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
+    const focusTarget =
+      msg.scenarioId === 'slope_march' || msg.scenarioId === 'siege_battle'
+        ? { x: map.width * 0.5, y: map.height * 0.5 }
+        : tc
+          ? { x: tc.x / MILLI_TILE, y: tc.y / MILLI_TILE }
+          : { x: map.width * 0.5, y: map.height * 0.5 };
+    if (tc && !msg.scenarioId) {
+      game.selectedIds.add(tc.id);
+    } else if (msg.scenarioId) {
+      const firstUnit = snapshot.entities.find((e) => e.ownerId === 0 && e.kind === 'unit');
+      if (firstUnit) game.selectedIds.add(firstUnit.id);
+    }
+    world.cameraRig.focusOnTile(focusTarget.x, focusTarget.y);
+    world.syncSnapshot(snapshot, game.selectedIds);
+    this.devDrawer.syncState(snapshot, 1);
+    updateHud();
+
+    const scenarioMeta = msg.scenarioId
+      ? SANDBOX_SCENARIOS.find((s) => s.id === msg.scenarioId)
+      : undefined;
+    const mapName =
+      scenarioMeta?.name ??
+      registry.mapTemplates.get(map.templateId)?.displayName ??
+      map.templateId;
+    document.getElementById('map-name')!.textContent = mapName;
+    document.getElementById('map-scale')!.textContent = `${map.width} × ${map.height}`;
+    showToast(label);
+    this.setSpeed(1);
+    const ov = this.devDrawer.getOverlayOptions();
+    if (ov.showWaypoints || ov.showRanges || ov.showGrid || ov.showCursor) {
+      game.worker?.postMessage({ type: 'set_debug_overlays', enabled: true } satisfies ClientToWorkerMsg);
+    }
+  }
+}
