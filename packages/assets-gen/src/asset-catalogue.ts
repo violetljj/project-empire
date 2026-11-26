@@ -13,7 +13,7 @@ function building(
   return {
     id, logicalKey, url: `/assets/models/${folder}/${id}.glb`,
     archStyle: archStyles.find(style => id.includes('_' + style + '_')) ?? 'generic',
-    age, category: ['town_center', 'castle', 'wonder'].includes(logicalKey) ? 'building_landmark' : 'building_standard',
+    age, category: ['town_center', 'castle', 'wonder', 'neutral_market'].includes(logicalKey) ? 'building_landmark' : 'building_standard',
     footprintTiles: [tiles, tiles], expectsTeamColor, scale: 1,
     expectedAnimations: logicalKey === 'mill' ? ['idle'] : [],
   };
@@ -42,12 +42,6 @@ function resource(id: string, size: number, expectedAnimations: string[] = [], f
 
 export const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand', 'meadow_flowers', 'snow'];
 
-// M4A entities that intentionally share another miniature and its portrait.
-export const sharedVisuals: Record<string, string> = {
-  palisade_gate: 'palisade_wall', stone_gate: 'stone_wall', outpost: 'watch_tower_feudal',
-  neutral_market: 'market_west_europe_feudal', trade_cart: 'battering_ram', king: 'monk',
-};
-
 // Keep model metadata, recipe ownership and full-build ordering in one catalogue.
 function from(generator: string, ...models: ModelAssetEntry[]) {
   return models.map(model => ({ generator, model }));
@@ -65,8 +59,13 @@ export const catalogue = [
     building('barracks_west_europe_feudal', 'barracks', 3, 'feudal'),
     building('archery_range_west_europe_feudal', 'archery_range', 3, 'feudal'),
     building('stable_west_europe_feudal', 'stable', 3, 'feudal'),
-    building('palisade_wall', 'palisade_wall', 1), building('stone_wall', 'stone_wall', 1),
+    building('palisade_wall', 'palisade_wall', 1)),
+  ...from('gen_wave2_forts.py',
+    building('stone_gate', 'stone_gate', 1, 'feudal'), building('stone_wall', 'stone_wall', 1),
     building('watch_tower_feudal', 'watch_tower', 1, 'feudal')),
+  ...from('gen_wave2_timber.py',
+    building('palisade_gate', 'palisade_gate', 1, 'dark'), building('outpost', 'outpost', 1, 'dark')),
+  ...from('gen_caravanserai.py', building('neutral_market', 'neutral_market', 2, 'dark', false)),
   ...from('gen_royal.py', ...(['feudal', 'castle', 'imperial'] as const).map(age =>
     building('town_center_west_europe_' + age, 'town_center', 4, age))),
   ...from('gen_guilds.py',
@@ -87,7 +86,10 @@ export const catalogue = [
   ...from('gen_landscape.py', building('farm', 'farm', 3, 'dark', false),
     building('prop_bridge_wood', 'prop_bridge_wood', 2, undefined, false, 'props')),
   ...from('gen_starter_units.py', unit('villager', false, 'generic', undefined, ['gather', 'build']),
-    unit('militia'), unit('spearman'), unit('archer'), unit('scout_cavalry', true), unit('knight', true)),
+    unit('militia'), unit('archer'), unit('scout_cavalry', true), unit('knight', true)),
+  ...from('gen_wave2_figures.py', unit('spearman'),
+    {...unit('king', false, 'generic', 'dark'), footprintTiles: [0.6, 0.6]}),
+  ...from('gen_trade_cart.py', {...unit('trade_cart', true, 'generic', 'feudal'), footprintTiles: [0.72, 0.72], scale: 1.85}),
   ...from('gen_siege_art.py', unit('battering_ram', true),
     unit('mangonel', true, 'generic', undefined, ['pack', 'unpack', 'fire']),
     {...unit('trebuchet', true, 'generic', 'imperial', ['pack', 'unpack', 'fire']), footprintTiles: [1.5, 1.5]}),

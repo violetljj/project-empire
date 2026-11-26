@@ -3,12 +3,12 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { groups, selectAssets, sharedVisuals } from './asset-catalogue.js';
+import { groups, selectAssets } from './asset-catalogue.js';
 import { assetsDir, detectBlenderBinary, packageDir, previewsDir, runBlenderScript } from './blender-runtime.js';
 
 type Selection = ReturnType<typeof selectAssets>;
 
-function buildModels(bin: string, stage: string, recipes: Selection['recipes'], incremental: boolean) {
+function buildModels(bin: string, stage: string, recipes: Selection['recipes']) {
   const jobs = new Map<string, Selection['recipes']>();
   for (const recipe of recipes) {
     const job = jobs.get(recipe.generator);
@@ -23,7 +23,7 @@ function buildModels(bin: string, stage: string, recipes: Selection['recipes'], 
     const args = ['gen_new_civs.py', 'gen_age_landmarks.py', 'gen_siege_art.py',
       'gen_elite_infantry.py', 'gen_mounted_elites.py'].includes(generator) ? ['--outdir', folder] : [folder];
     fs.mkdirSync(folder, { recursive: true });
-    if (incremental) args.push('--only', entries.map(e => e.model.id).join(','));
+    args.push('--only', entries.map(e => e.model.id).join(','));
     runBlenderScript(bin, generator, args);
   }
 }
@@ -48,7 +48,7 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
       }
       const { recipes, textures } = selection;
       const models = recipes.map(r => r.model);
-      buildModels(bin, stage, recipes, incremental);
+      buildModels(bin, stage, recipes);
       const flags = skipPreviews ? ['--skip-previews'] : [];
       // A skip build never writes to the previews directory.
       const stagedPlates = previewStage ?? stage;
@@ -86,12 +86,6 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
         textures: Object.fromEntries(textures.map(id => [id, '/assets/textures/' + id + '.png'])),
         icons: Object.fromEntries(models.map(m => [m.id, '/assets/icons/' + m.id + '.png'])),
       });
-      for (const [id, sourceId] of Object.entries(sharedVisuals)) {
-        const source = models.find(m => m.id === sourceId);
-        if (!source) continue;
-        updates.models.push({ ...source, id, logicalKey: id });
-        updates.icons[id] = updates.icons[sourceId]!;
-      }
       // A content editor may have added unrelated entries during a long render.
       // Merge the current document, never an earlier snapshot of it.
       const manifest = incremental ? mergeManifest(readExisting(file), updates) : updates;

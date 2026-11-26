@@ -1,5 +1,6 @@
 import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
+import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { assets, centerOnTownCenter, game, getSelectedEntities, registry, sound } from './game-state.js';
 import { ACTION_ZH, AGE_ROMAN, FORMATION_ZH, RESOURCE_ZH, roleName } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
@@ -19,6 +20,10 @@ const civBadgeEl = document.getElementById('civ-badge')!;
 const ageBadgeEl = document.getElementById('age-badge')!;
 const agePipEls = Array.from(document.querySelectorAll<HTMLElement>('#age-pips > i'));
 const clockEl = document.getElementById('match-clock')!;
+const victoryEl = document.getElementById('victory-countdown')!;
+const objectiveEl = document.getElementById('victory-objective')!;
+const victoryClockEl = document.getElementById('victory-clock')!;
+const eventTicker = new EventTicker(document.getElementById('event-ticker')!);
 const hashEl = document.getElementById('hash-readout')!;
 const selTitleEl = document.getElementById('sel-title')!;
 const selSubEl = document.getElementById('sel-sub')!;
@@ -92,11 +97,20 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
   const ageIndex = AGE_ORDER.indexOf(p0.age);
   agePipEls.forEach((pip, index) => pip.classList.toggle('on', index <= ageIndex));
 
-  const totalSec = Math.floor(latestSnapshot.tick / SIM_TPS);
-  const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
-  const ss = String(totalSec % 60).padStart(2, '0');
-  clockEl.textContent = `${mm}:${ss}`;
+  clockEl.textContent = formatClock(Math.floor(latestSnapshot.tick / SIM_TPS));
+  const countdown = latestSnapshot.victoryCountdown;
+  victoryEl.hidden = !countdown;
+  if (countdown) {
+    const owner = latestSnapshot.players.find(p => p.playerId === countdown.ownerPlayerId);
+    const realm = owner && (registry.civilizations.get(owner.civId)?.displayName ?? owner.name);
+    objectiveEl.textContent = `${realm ?? '帝国'} · ${victoryObjective[countdown.kind]}胜利倒计时`;
+    victoryClockEl.textContent = formatClock(Math.ceil(countdown.remainingTicks / SIM_TPS));
+  }
   hashEl.textContent = `SYNC 0x${latestSnapshot.stateHash.toString(16).padStart(8, '0')}`;
+}
+
+function formatClock(seconds: number): string {
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): void {
@@ -110,9 +124,11 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
         : def;
     const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
     selTitleEl.textContent = resolvedDef?.displayName ?? first.defId;
-    const enemy = first.ownerId !== 0 && first.ownerId !== GAIA_PLAYER_ID;
-    selSubEl.textContent = (enemy ? '敌方 · ' : '') + roleName(resolvedDef, first);
-    selSubEl.className = `faction-badge ${enemy ? 'enemy' : 'ally'}`;
+    const other = first.ownerId !== p0.playerId && first.ownerId !== GAIA_PLAYER_ID;
+    const stance = other ? p0.diplomacy?.[first.ownerId] : undefined;
+    const faction = other ? { ally: '盟方', neutral: '中立', enemy: '敌方' }[stance ?? 'enemy'] : '';
+    selSubEl.textContent = (faction ? `${faction} · ` : '') + roleName(resolvedDef, first);
+    selSubEl.className = `faction-badge ${faction === '敌方' ? 'enemy' : 'ally'}`;
 
     const pct = Math.max(0, Math.min(100, Math.round((first.hp / Math.max(1, first.maxHp)) * 100)));
     const hpCls = pct > 55 ? '' : pct > 28 ? 'warn' : 'crit';
@@ -222,6 +238,7 @@ export function updateHud(): void {
   const p0 = latestSnapshot.players.find((p) => p.playerId === 0);
   if (!p0) return;
   renderTopBar(latestSnapshot, p0);
+  eventTicker.update(latestSnapshot);
 
   const aliveSet = new Set(latestSnapshot.entities.map((e) => e.id));
   for (const id of Array.from(selectedIds)) {
@@ -236,10 +253,13 @@ export function updateHud(): void {
     return;
   }
   renderSelectionDetails(sel, p0);
-  renderCommandButtons(sel.filter(e => e.ownerId === p0.playerId), p0, updateHud);
+  if (game.matchEnded) clearCommandSelection();
+  else renderCommandButtons(sel.filter(e => e.ownerId === p0.playerId), p0, updateHud);
 }
 
 export function resetHudForSession(): void {
+  eventTicker.reset();
+  victoryEl.hidden = true;
   setMarkup(cgBarEl, '');
   for (const el of [resFoodEl, resWoodEl, resGoldEl, resStoneEl, resPopEl]) delete el.dataset.value;
   selectionPanelEl.hidden = true;

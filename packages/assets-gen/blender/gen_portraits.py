@@ -32,6 +32,8 @@ BUILDINGS = {
     "watch_tower_feudal": "瞭望塔",
     "palisade_wall": "木栅墙",
     "stone_wall": "石城墙",
+    "stone_gate": "石城门", "palisade_gate": "木城门",
+    "neutral_market": "中立古商驿", "outpost": "侦察哨站",
 }
 UNITS = {
     "villager": "村民",
@@ -40,6 +42,7 @@ UNITS = {
     "archer": "弓箭手",
     "scout_cavalry": "斥候骑兵",
     "knight": "骑士",
+    "trade_cart": "贸易马车", "king": "国王",
 }
 WEST = {
     "town_center_west_europe_dark": "黑暗时代 · 议事长屋",
@@ -102,6 +105,7 @@ GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | {"farm":"麦田"},
 # Stage the character's signature gesture for the HUD, using only poses in
 # the shipped GLB. Azimuth is measured from the front, elevation is always 38°.
 PORTRAIT_POSES = {
+    "king": ("idle", 1, 25), "spearman": ("idle", 1, 24), "trade_cart": ("walk", 5, 53),
     "villager": ("idle", 1, 26), "archer": ("attack", 16, 42), "knight": ("idle", 1, 50),
     "cavalry_archer": ("attack", 14, -45), "steppe_mangudai": ("attack", 14, -45),
     "templar_paladin": ("idle", 1, 42), "cataphract": ("idle", 1, 42),

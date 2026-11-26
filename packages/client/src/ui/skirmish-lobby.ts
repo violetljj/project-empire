@@ -1,9 +1,12 @@
-import type { AIDifficulty } from '@empire/contracts';
+import type { AIDifficulty, VictoryMode } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import type { MatchFormat } from '../worker/sim.worker.js';
 import { campaignDialog, campaignPortrait, specialty } from './campaign-heraldry.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 
 export interface SkirmishLaunchConfig {
+  matchFormat: MatchFormat;
+  victoryMode: VictoryMode;
   playerCivId: string;
   enemyCivId: string;
   aiDifficulty: AIDifficulty;
@@ -74,12 +77,24 @@ export class SkirmishLobbyModal {
           </section>
           <section class="lobby-orders">
             <div class="campaign-section"><h3>出征部署</h3>${hudIcon('compass')}</div>
-            <label class="lobby-field">敌方文明
+            <div class="lobby-row-inline">
+              <label class="lobby-field">对战规模
+                <select id="lobby-format-select">
+                  <option value="1v1">1v1 单挑</option><option value="2v2">2v2 同盟战</option><option value="ffa4">4 人混战 (FFA)</option>
+                </select>
+              </label>
+              <label class="lobby-field">胜利规则
+                <select id="lobby-victory-select">
+                  <option value="standard">标准（奇观/圣物）</option><option value="conquest">纯征服</option><option value="regicide">弑君模式</option>
+                </select>
+              </label>
+            </div>
+            <label class="lobby-field">首位对手文明
               <select id="lobby-enemy-select"><option value="random">随机文明</option>
                 ${civs.map((c) => `<option value="${c.id}">${c.displayName} · ${specialty(c.id)}</option>`).join('')}
               </select>
             </label>
-            <fieldset class="lobby-field"><legend>敌军难度</legend>
+            <fieldset class="lobby-field"><legend>AI 难度</legend>
               <div class="lobby-diff-row">${DIFFICULTIES.map((d) => `<button class="lobby-opt-btn" data-diff="${d.id}" aria-pressed="${this.config.aiDifficulty === d.id}" title="${d.desc}">${d.name}</button>`).join('')}</div>
               <p class="lobby-help" id="lobby-diff-note">${difficulty?.desc ?? ''}</p>
             </fieldset>
@@ -142,6 +157,12 @@ export class SkirmishLobbyModal {
         this.root.querySelector('#lobby-map-note')!.textContent = template.description;
       });
     });
+    const format = this.root.querySelector<HTMLSelectElement>('#lobby-format-select')!;
+    format.value = this.config.matchFormat;
+    format.addEventListener('change', () => { this.config.matchFormat = format.value as MatchFormat; });
+    const victory = this.root.querySelector<HTMLSelectElement>('#lobby-victory-select')!;
+    victory.value = this.config.victoryMode;
+    victory.addEventListener('change', () => { this.config.victoryMode = victory.value as VictoryMode; });
     const enemy = this.root.querySelector<HTMLSelectElement>('#lobby-enemy-select')!;
     enemy.value = this.config.enemyCivId;
     enemy.addEventListener('change', () => { this.config.enemyCivId = enemy.value; });

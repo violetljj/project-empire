@@ -21,7 +21,7 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
     },
     health: { maxHp: 250, armorByClass: { melee: 0, pierce: 5, building: 0 }, regenPerMinute: 0 },
     visionRadiusTiles: 10,
-    visualAssetKey: 'watch_tower',
+    visualAssetKey: 'outpost',
   },
   {
     id: 'barracks',
@@ -345,7 +345,7 @@ export const WALLS: EntityDef[] = [
     },
     health: { maxHp: 400, armorByClass: { melee: 2, pierce: 5, building: 0, wall: 0 }, regenPerMinute: 0 },
     visionRadiusTiles: 2,
-    visualAssetKey: 'palisade_wall',
+    visualAssetKey: 'palisade_gate',
   },
   {
     id: 'stone_gate',
@@ -366,7 +366,7 @@ export const WALLS: EntityDef[] = [
     },
     health: { maxHp: 2200, armorByClass: { melee: 8, pierce: 10, building: 16, stone_defense: 16, wall: 16 }, regenPerMinute: 0 },
     visionRadiusTiles: 2,
-    visualAssetKey: 'stone_wall',
+    visualAssetKey: 'stone_gate',
   },
 ];
 

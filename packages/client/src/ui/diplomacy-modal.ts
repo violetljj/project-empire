@@ -1,0 +1,123 @@
+import { TEAM_COLORS, type DiplomaticStance, type PlayerHudState, type RenderSnapshot, type ResourceType, type SimCommand } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
+import { RESOURCE_ZH } from '../app/entity-presentation.js';
+import { game, getMarketFeePercent } from '../app/game-state.js';
+import type { SoundEngine } from '../audio/sound-engine.js';
+import { campaignDialog } from './campaign-heraldry.js';
+import { hudIcon } from './svg-icons.js';
+
+const STANCES: Record<DiplomaticStance, string> = { ally: '同盟', neutral: '中立', enemy: '敌对' };
+const RESOURCES: readonly ResourceType[] = ['food', 'wood', 'gold', 'stone'];
+
+export function stanceToward(from: PlayerHudState, to: PlayerHudState): DiplomaticStance {
+  return from.diplomacy?.[to.playerId] ?? (from.team === to.team ? 'ally' : 'enemy');
+}
+
+export class DiplomacyModal {
+  private readonly root = campaignDialog('diplomacy-modal', 'diplomacy-title', () => this.hide());
+  private snapshot: RenderSnapshot | null = null;
+
+  constructor(
+    private readonly registry: ContentRegistry,
+    private readonly send: (cmd: SimCommand) => void,
+    private readonly sound: Pick<SoundEngine, 'playDiplomacyHorn' | 'playTributeCoins'>,
+  ) {
+    this.root.innerHTML = `
+      <section class="campaign-book diplomacy-book">
+        <header class="campaign-header">
+          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('lobby')}</span><h2 id="diplomacy-title">外交</h2></div>
+          <button type="button" class="campaign-close" aria-label="关闭外交面板">${hudIcon('close')}</button>
+        </header>
+        <div class="dip-body">
+          <ul class="dip-roster" aria-label="参战势力"></ul>
+        </div>
+        <p class="dip-fee"></p>
+      </section>`;
+    this.root.querySelector('.campaign-close')!.addEventListener('click', () => this.hide());
+    this.root.addEventListener('click', (ev) => {
+      const button = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button[data-stance], button[data-resource]') : null;
+      const row = button?.closest<HTMLElement>('[data-player-id]');
+      if (!button || !row || button.disabled || !this.snapshot) return;
+      const playerId = this.snapshot.viewerPlayerId;
+      const targetPlayerId = Number(row.dataset.playerId);
+      const stance = button.dataset.stance as DiplomaticStance | undefined;
+      const resource = button.dataset.resource as ResourceType | undefined;
+      if (stance && button.getAttribute('aria-pressed') !== 'true') {
+        this.send({ type: 'set_diplomacy', playerId, targetPlayerId, stance });
+        this.sound.playDiplomacyHorn(stance);
+      } else if (resource) {
+        this.send({ type: 'tribute', playerId, targetPlayerId, resource, amount: 100 });
+        this.sound.playTributeCoins();
+      }
+    });
+  }
+
+  isOpen(): boolean { return this.root.open; }
+
+  toggle(snapshot: RenderSnapshot): void {
+    if (this.root.open) { this.hide(); return; }
+    const roster = this.root.querySelector('.dip-roster')!;
+    roster.replaceChildren(...snapshot.players.map(p => this.makeRow(p, p.playerId === snapshot.viewerPlayerId)));
+    this.root.showModal();
+    this.update(snapshot);
+  }
+
+  hide(): void {
+    this.root.close();
+    this.snapshot = null;
+  }
+
+  private makeRow(player: PlayerHudState, self: boolean): HTMLLIElement {
+    const row = document.createElement('li');
+    row.className = 'dip-row';
+    row.dataset.playerId = String(player.playerId);
+    row.style.setProperty('--seat-color', TEAM_COLORS[player.colorIndex] ?? 'var(--gold)');
+    row.innerHTML = `<div class="dip-identity">
+      <h3><i class="seat-dot" aria-hidden="true"></i><span></span></h3>
+      <p class="dip-seat"></p><p class="dip-score"></p>
+    </div>`;
+    row.querySelector('h3 span')!.textContent = this.registry.civilizations.get(player.civId)?.displayName ?? player.civId;
+    row.querySelector('.dip-seat')!.textContent = `${player.playerId + 1} 号 · ${self ? '我方' : player.name}`;
+    if (!self) {
+      row.insertAdjacentHTML('beforeend', `
+        <fieldset class="dip-actions"><legend>我方立场</legend><div class="dip-choices">
+          ${Object.entries(STANCES).map(([id, label]) => `<button type="button" data-stance="${id}">${label}</button>`).join('')}
+        </div><p class="dip-incoming"></p></fieldset>
+        <fieldset class="dip-actions"><legend>进贡 100</legend><div class="dip-choices dip-resources">
+          ${RESOURCES.map(id => `<button type="button" data-resource="${id}" aria-label="进贡 100 ${RESOURCE_ZH[id]}">${hudIcon(id)}${RESOURCE_ZH[id]}</button>`).join('')}
+        </div></fieldset>`);
+    }
+    return row;
+  }
+
+  update(snapshot: RenderSnapshot): void {
+    if (!this.root.open) return;
+    this.snapshot = snapshot;
+    const viewer = snapshot.players.find(p => p.playerId === snapshot.viewerPlayerId);
+    if (!viewer) return;
+    const hasMarket = snapshot.entities.some(e => e.ownerId === viewer.playerId && e.action !== 'dead' &&
+      e.constructionProgress === 1 && this.registry.entities.get(e.defId)?.tags.includes('market'));
+    const fee = hasMarket ? getMarketFeePercent(viewer) : 30;
+    const note = hasMarket ? '市场已建成' : '无市场时仅可向双向同盟进贡';
+    this.root.querySelector('.dip-fee')!.textContent = `${note}。进贡税率 ${fee}%，每送出 100，对方实收 ${100 - fee}。`;
+    for (const player of snapshot.players) {
+      const row = this.root.querySelector<HTMLElement>(`[data-player-id="${player.playerId}"]`)!;
+      const age = this.registry.ages.get(player.age)?.displayName ?? player.age;
+      row.querySelector('.dip-score')!.textContent = `${age} · ${player.score} 分 · ${player.defeated ? '已淘汰' : '存活'}`;
+      if (player.playerId === viewer.playerId) continue;
+      const outgoing = stanceToward(viewer, player), incoming = stanceToward(player, viewer);
+      const canTribute = hasMarket || (outgoing === 'ally' && incoming === 'ally');
+      row.querySelector('.dip-incoming')!.textContent = `对方立场 · ${STANCES[incoming]}`;
+      for (const btn of row.querySelectorAll<HTMLButtonElement>('button[data-stance]')) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.stance === outgoing));
+        btn.disabled = game.matchEnded || viewer.defeated || player.defeated;
+      }
+      for (const btn of row.querySelectorAll<HTMLButtonElement>('button[data-resource]')) {
+        const resource = btn.dataset.resource as ResourceType;
+        btn.disabled = game.matchEnded || viewer.defeated || player.defeated || !canTribute || viewer.resources[resource] < 100;
+        btn.title = game.matchEnded ? '对局已结束' : viewer.defeated || player.defeated ? '势力已淘汰' : !canTribute ? '需要市场或双向同盟'
+          : viewer.resources[resource] < 100 ? `${RESOURCE_ZH[resource]}不足 100` : `送出 100，实收 ${100 - fee}`;
+      }
+    }
+  }
+}

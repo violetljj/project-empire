@@ -1,5 +1,5 @@
 import type { Vector3 } from 'three';
-import { MILLI_TILE, type EntityId, type EntityRenderState, type MapDocument, type RenderSnapshot, type SimCommand } from '@empire/contracts';
+import { MILLI_TILE, type EntityId, type EntityRenderState, type MapDocument, type PlayerHudState, type RenderSnapshot, type SimCommand } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { AssetManager } from '../assets/asset-manager.js';
 import { SoundEngine } from '../audio/sound-engine.js';
@@ -22,6 +22,8 @@ class GameState {
   pendingBuildDefId: string | null = null;
   villagerBuildTab: 'eco' | 'mil' = 'eco';
   attackMoveMode = false;
+  flareMode = false;
+  matchEnded = false;
   currentHoverBadge: HoverBadgeInfo | null = null;
   lastCursorWorld: Vector3 | null = null;
 }
@@ -78,12 +80,46 @@ export function showAgeBanner(roman: string, ageName: string): void {
 }
 
 export function setAttackMoveMode(enabled: boolean): void {
+  if (enabled) setFlareMode(false);
   game.attackMoveMode = enabled;
-  canvas.classList.toggle('cursor-attack', enabled);
+  canvas.classList.toggle('cursor-attack', enabled || game.flareMode);
+}
+
+export function setFlareMode(enabled: boolean): void {
+  if (enabled) {
+    game.attackMoveMode = false;
+    game.pendingBuildDefId = null;
+    game.world?.updateBuildGhost(0, 0, 1, 1, false);
+  }
+  game.flareMode = enabled;
+  canvas.classList.toggle('cursor-attack', enabled || game.attackMoveMode);
+  document.getElementById('btn-flare')?.setAttribute('aria-pressed', String(enabled));
+}
+
+export function placeMapFlare(worldX: number, worldZ: number): void {
+  const snapshot = game.latestSnapshot;
+  if (!snapshot || !game.flareMode) return;
+  const x = Math.max(0, Math.min(snapshot.mapWidth * MILLI_TILE - 1, Math.round(worldX * MILLI_TILE)));
+  const y = Math.max(0, Math.min(snapshot.mapHeight * MILLI_TILE - 1, Math.round(worldZ * MILLI_TILE)));
+  sendCommand({ type: 'map_flare', playerId: snapshot.viewerPlayerId, target: { x, y } });
+  setFlareMode(false);
+}
+
+/** Rate at a completed market, including the owner's civilization and researched technology. */
+export function getMarketFeePercent(player: PlayerHudState): number {
+  const hooks = [...registry.getCivilization(player.civId).hooks];
+  for (const id of player.researchedTechIds) hooks.push(...registry.getTech(id).hooks);
+  let fee = 20;
+  for (const hook of hooks) {
+    const rate = hook.params.marketFeePercent;
+    if (typeof rate === 'number' && Number.isInteger(rate) && rate >= 0) fee = Math.min(fee, rate);
+  }
+  return fee;
 }
 
 export function sendCommand(command: SimCommand): void {
   if (!game.worker) return;
+  if (game.matchEnded && !command.type.startsWith('debug_')) return;
   const msg: ClientToWorkerMsg = { type: 'command', command };
   game.worker.postMessage(msg);
 }

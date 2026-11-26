@@ -458,18 +458,27 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             uniform float uTime;
             varying vec4 vSplat; varying vec2 vCover;`)
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-            // Exposed ridges keep some of their true triangular face normal.
-            // Soil at the shoulder of a track picks up a much finer relief.
+            vec3 surfaceX = dFdx(-vViewPosition), surfaceY = dFdy(-vViewPosition);
+            vec3 facet = normalize(cross(surfaceX, surfaceY));
             float rockFace = smoothstep(.15,.77,vSplat.z) * (1. - vCover.x);
             float roadLip = 4. * vSplat.y * (1. - vSplat.y);
+            float grassSlope = smoothstep(.012,.18, 1. - dot(facet, viewMatrix[1].xyz))
+                            * vSplat.x * (1. - vCover.x);
+            // Three height fields in tile units: embedded gravel, incised seams and turf hummocks.
             float chips = fieldNoise(vGround * 3.2);
-            vec3 facet = normalize(cross(dFdx(-vViewPosition), dFdy(-vViewPosition)));
-            vec2 ridgeAxis = vec2(.84,-.54);
-            float ribs = sin(dot(vGround,ridgeAxis)*10. + chips*2.);
-            vec2 roughSlope = ridgeAxis * (.115*rockFace*ribs + .065*roadLip*(chips-.5));
-            normal = normalize(mix(normal, facet, .38*rockFace)
-              + mat3(viewMatrix)*vec3(roughSlope.x, 0., roughSlope.y));
-            diffuseColor.rgb *= 1. + roadLip * (.16*chips-.095) + .042*rockFace*ribs;`)
+            float ribs = sin(dot(vGround,vec2(.84,-.54))*10. + chips*2.);
+            vec3 relief = vec3(smoothstep(.38,.78,chips), smoothstep(.25,.94,ribs),
+                               fieldNoise(vGround * 1.2 + 9.1));
+            // Fade each frequency before its features shrink below a few screen pixels.
+            vec3 band = 1. - smoothstep(vec3(.18), vec3(.50),
+                                        length(fwidth(vGround)) * vec3(5.,4.,1.2));
+            vec3 depth = band * vec3(.032*roadLip*(1.-vCover.x), -.034*rockFace, .055*grassSlope);
+            normal = normalize(mix(normal, facet, .38*rockFace));
+            vec3 acrossX = cross(surfaceY, normal), acrossY = cross(normal, surfaceX);
+            float area = dot(surfaceX, acrossX);
+            vec3 gradient = acrossX*dot(depth,dFdx(relief)) + acrossY*dot(depth,dFdy(relief));
+            normal = normalize(abs(area)*normal - sign(area)*gradient);
+            diffuseColor.rgb *= 1. + band.x*roadLip*(.16*chips-.095) + band.y*.042*rockFace*ribs;`)
           .replace('#include <opaque_fragment>', `
             vec2 cloudUV = vGround * .064 + uTime * vec2(-.008,.004);
             float cloudBody = .74*fieldNoise(cloudUV + 5.) + .26*fieldNoise(cloudUV*2.37);

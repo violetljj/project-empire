@@ -1,14 +1,15 @@
-import type { EntityId, EntityRenderState } from '@empire/contracts';
-import { issueContextOrder, issuePrimaryOrder } from './battlefield-orders.js';
+import type { EntityId, EntityRenderState, Vec2i } from '@empire/contracts';
+import { issueContextOrder, issuePrimaryOrder, placeWallLine, updateCivicHover } from './battlefield-orders.js';
 import { pickEntityAtScreen, selectAllVisibleOfType, updateHoverFeedback } from './battlefield-picking.js';
 import {
-  canPlaceBuildingPreview, canvas, centerOnSelection, game, registry, showToast, sound, syncOverlaySize,
+  canPlaceBuildingPreview, canvas, centerOnSelection, game, registry, setFlareMode, showToast, sound, syncOverlaySize,
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 import { bindKeyboardInput } from './keyboard-input.js';
 import type { SessionController } from './session-controller.js';
 
 export { selectNextIdleVillager } from './keyboard-input.js';
+export { advanceWallConstruction } from './battlefield-orders.js';
 
 const selBoxEl = document.getElementById('selection-box') as HTMLDivElement;
 const selGridEl = document.getElementById('sel-grid')!;
@@ -18,11 +19,50 @@ let pointerClientX = window.innerWidth * 0.5;
 let pointerClientY = window.innerHeight * 0.5;
 let pointerInsideWindow = false;
 
+// A straight drag stays on its axis; dragging across it adds one right-angle turn.
+function wallPath(start: Vec2i, end: Vec2i, horizontal: boolean): Vec2i[] {
+  const cells = [{ ...start }];
+  const point = { ...start };
+  const axes = horizontal ? ['x', 'y'] as const : ['y', 'x'] as const;
+  for (const axis of axes) {
+    while (point[axis] !== end[axis] && cells.length < 20) {
+      point[axis] += Math.sign(end[axis] - point[axis]);
+      cells.push({ ...point });
+    }
+  }
+  return cells;
+}
+
 export function bindInputEvents(session: SessionController): void {
   const { devDrawer } = session;
   let lastClickTime = 0;
   let lastClickedEntityId: EntityId | null = null;
   let dragMode: 'none' | 'select' | 'pan' = 'none';
+  let wallDrag: { id: number; defId: string; start: Vec2i; cells: Vec2i[]; horizontal?: boolean } | null = null;
+  function previewWall(ev: PointerEvent): void {
+    if (!wallDrag || wallDrag.id !== ev.pointerId) return;
+    const pt = game.world?.cameraRig.screenToWorld(ev.clientX, ev.clientY, canvas.getBoundingClientRect());
+    if (!pt || !game.world) return;
+    const end = { x: Math.floor(pt.x - 0.5), y: Math.floor(pt.z - 0.5) };
+    const { start } = wallDrag;
+    if (start.x !== end.x || start.y !== end.y) wallDrag.horizontal ??= Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
+    const cells = wallPath(start, end, wallDrag.horizontal ?? true);
+    for (const cell of cells) {
+      if (wallDrag.cells.some(p => p.x === cell.x && p.y === cell.y)) continue;
+      const valid = canPlaceBuildingPreview(cell.x, cell.y, 1, 1);
+      game.world.spawnOrderPulse(cell.x + 0.5, cell.y + 0.5, valid ? 0xd5ac57 : 0xd96960);
+    }
+    wallDrag.cells = cells;
+    const last = cells[cells.length - 1]!;
+    game.world.updateBuildGhost(last.x, last.y, 1, 1, true, canPlaceBuildingPreview(last.x, last.y, 1, 1));
+  }
+
+  function cancelWallDrag(): void {
+    if (!wallDrag) return;
+    if (canvas.hasPointerCapture(wallDrag.id)) canvas.releasePointerCapture(wallDrag.id);
+    wallDrag = null;
+    game.world?.updateBuildGhost(0, 0, 1, 1, false);
+  }
   let startX = 0;
   let startY = 0;
   let lastPanX = 0;
@@ -63,6 +103,16 @@ export function bindInputEvents(session: SessionController): void {
     }
 
     if (ev.button === 0) {
+      const defId = game.pendingBuildDefId;
+      if (defId && registry.getEntity(defId).tags.includes('wall') && !devDrawer.getBrush().active && !game.flareMode) {
+        const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
+        if (pt) {
+          wallDrag = { id: ev.pointerId, defId, start: { x: Math.floor(pt.x - 0.5), y: Math.floor(pt.z - 0.5) }, cells: [] };
+          canvas.setPointerCapture(ev.pointerId);
+          previewWall(ev);
+        }
+        return;
+      }
       if (issuePrimaryOrder(ev, rect, world, devDrawer)) return;
 
       dragMode = 'select';
@@ -72,6 +122,7 @@ export function bindInputEvents(session: SessionController): void {
     }
 
     if (ev.button === 2) {
+      cancelWallDrag();
       issueContextOrder(ev, rect, world, devDrawer);
     }
   });
@@ -83,6 +134,7 @@ export function bindInputEvents(session: SessionController): void {
     const { world, currentMap } = game;
     if (!world) return;
     const rect = canvas.getBoundingClientRect();
+    if (wallDrag) { previewWall(ev); return; }
 
     if (dragMode === 'none' && ev.target !== canvas) {
       world.setHoveredEntity(null);
@@ -133,13 +185,24 @@ export function bindInputEvents(session: SessionController): void {
         selBoxEl.style.width = `${dx}px`;
         selBoxEl.style.height = `${dy}px`;
       }
+    } else if (game.flareMode) {
+      world.setHoveredEntity(null);
+      game.currentHoverBadge = null;
     } else {
       updateHoverFeedback(ev.clientX, ev.clientY, session.isModalOpen());
+      updateCivicHover();
     }
   });
 
   window.addEventListener('pointerup', (ev) => {
     const { world, latestSnapshot } = game;
+    if (wallDrag && ev.pointerId === wallDrag.id && ev.button === 0) {
+      previewWall(ev);
+      const { defId, cells } = wallDrag;
+      cancelWallDrag();
+      if (defId === game.pendingBuildDefId && !session.isModalOpen()) placeWallLine(defId, cells, ev.shiftKey);
+      return;
+    }
     if (dragMode === 'select' && world && latestSnapshot) {
       selBoxEl.classList.add('hidden');
       const dx = Math.abs(ev.clientX - startX);
@@ -198,6 +261,8 @@ export function bindInputEvents(session: SessionController): void {
     }
     dragMode = 'none';
   });
+  canvas.addEventListener('pointercancel', cancelWallDrag);
+  canvas.addEventListener('lostpointercapture', cancelWallDrag);
 
   canvas.addEventListener(
     'wheel',
@@ -208,6 +273,24 @@ export function bindInputEvents(session: SessionController): void {
     { passive: false },
   );
 
+  window.addEventListener('keydown', ev => {
+    const typing = ev.target instanceof HTMLElement &&
+      (ev.target.matches('input,select,textarea') || ev.target.isContentEditable);
+    const dialog = document.querySelector('dialog[open]');
+    const diplomacy = ev.code === 'F3' && !typing && (!session.isModalOpen() || dialog?.id === 'diplomacy-modal');
+    const flare = ev.altKey && ev.code === 'KeyF' && !typing && !session.isModalOpen();
+    if (diplomacy || flare) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (!ev.repeat) document.getElementById(diplomacy ? 'btn-diplomacy' : 'btn-flare')?.click();
+    } else if (dialog) {
+      // Native dialog navigation and dismissal retain their browser defaults.
+      if (['KeyT', 'F9', 'Escape'].includes(ev.code)) ev.stopPropagation();
+    } else if (ev.code === 'Escape' && !typing) {
+      cancelWallDrag();
+      if (game.flareMode) setFlareMode(false);
+    }
+  }, true);
   bindKeyboardInput(session);
 
   window.addEventListener('resize', () => {

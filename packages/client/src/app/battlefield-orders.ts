@@ -1,15 +1,111 @@
-import { MILLI_TILE } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, type EntityRenderState, type RenderSnapshot, type Vec2i } from '@empire/contracts';
 import type { WorldRenderer } from '../render/world-renderer.js';
 import type { DevDrawer } from '../ui/dev-drawer.js';
+import { stanceToward } from '../ui/diplomacy-modal.js';
 import { pickEntityAtScreen } from './battlefield-picking.js';
 import {
-  canPlaceBuildingPreview, game, getSelectedEntities, registry, sendCommand, setAttackMoveMode, showToast, sound,
+  canPlaceBuildingPreview, game, getSelectedEntities, placeMapFlare, registry, sendCommand, setAttackMoveMode, setFlareMode, showToast, sound,
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
+
+interface WallCrew {
+  worker: Worker;
+  defId: string;
+  tiles: Vec2i[];
+  builders: number[];
+  assignedTick: number;
+  targetId?: number;
+  activity?: string;
+  lastActiveTick: number;
+}
+const wallCrews = new Set<WallCrew>();
+
+export function cancelWallConstruction(ids: readonly number[]): void {
+  for (const crew of wallCrews) {
+    crew.builders = crew.builders.filter(id => !ids.includes(id));
+    if (!crew.builders.length) wallCrews.delete(crew);
+  }
+}
+
+export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolean): void {
+  const owner = game.latestSnapshot?.players.find(p => p.playerId === 0);
+  const builders = getSelectedEntities().filter(e => e.ownerId === 0 && registry.getEntity(e.defId).gatherer).map(e => e.id);
+  if (!owner || !game.worker || !builders.length) return;
+  const cost = registry.resolveEntityDef(defId, owner.civId, owner.age, new Set(owner.researchedTechIds)).cost!;
+  const budget = Math.min(...(['food', 'wood', 'gold', 'stone'] as const).filter(r => cost[r] > 0)
+    .map(r => Math.floor(owner.resources[r] / cost[r])));
+  const tiles = path.filter(p => canPlaceBuildingPreview(p.x, p.y, 1, 1)).slice(0, budget);
+  if (!tiles.length) {
+    sound.playError();
+    showToast(budget < 1 ? '资源不足，无法建造这段城墙' : '这段路径没有可建造的空格', 'warn');
+    return;
+  }
+  cancelWallConstruction(builders);
+  // Each build places its foundation immediately and assigns the crew. Send the starting end last.
+  for (const p of [...tiles].reverse()) {
+    sendCommand({ type: 'build', playerId: 0, buildingDefId: defId, builderIds: builders, tileX: p.x, tileY: p.y });
+  }
+  if (tiles.length > 1) {
+    const tick = game.latestSnapshot!.tick;
+    wallCrews.add({ worker: game.worker, defId, tiles, builders, assignedTick: tick, lastActiveTick: tick });
+  }
+  sound.playBuildPlace();
+  if (!keepBuilding) {
+    game.pendingBuildDefId = null;
+    game.world?.updateBuildGhost(0, 0, 1, 1, false);
+  }
+  invalidateCommands();
+  updateHud();
+}
+
+// A completed wall releases its builders to idle. Resume their next paid foundation using a normal order.
+export function advanceWallConstruction(snapshot: RenderSnapshot): void {
+  for (const crew of wallCrews) {
+    if (crew.worker !== game.worker || game.matchEnded) { wallCrews.delete(crew); continue; }
+    const walls = snapshot.entities.filter(e => e.ownerId === 0 && e.defId === crew.defId && e.action !== 'dead');
+    const sites = crew.tiles.map(p => walls.find(w => Math.floor(w.x / MILLI_TILE) === p.x && Math.floor(w.y / MILLI_TILE) === p.y));
+    const pending = sites.filter(e => e && (e.constructionProgress ?? 1) < 1);
+    const villagers = snapshot.entities.filter(e => crew.builders.includes(e.id));
+    if (crew.targetId === undefined) {
+      const target = pending.find(w => w && villagers.some(v => v.interactTargetId === w.id)) ??
+        sites.find(w => w && w.constructionProgress === 1 && snapshot.events.some(e => e.type === 'building_completed' && e.entityId === w.id));
+      if (!target) {
+        if (snapshot.tick - crew.assignedTick > 8) wallCrews.delete(crew);
+        continue;
+      }
+      crew.targetId = target.id;
+    }
+    const current = sites.find(e => e?.id === crew.targetId);
+    if (!current || !pending.length || !villagers.length) { wallCrews.delete(crew); continue; }
+    const complete = (current.constructionProgress ?? 1) >= 1;
+    const workers = villagers.filter(v => (v.action === 'building' && v.interactTargetId === current.id) ||
+      (complete && v.action === 'idle'));
+    if (!workers.length) {
+      if (snapshot.tick - crew.assignedTick > 8) wallCrews.delete(crew);
+      continue;
+    }
+    crew.builders = workers.map(v => v.id);
+    const activity = [current.hp, ...workers.flatMap(v => [v.x, v.y])].join(',');
+    if (activity !== crew.activity) { crew.activity = activity; crew.lastActiveTick = snapshot.tick; }
+    if (!complete && snapshot.tick - crew.lastActiveTick < 160) continue;
+    // A sealed approach cannot stall the rest of this wall.
+    crew.tiles = crew.tiles.filter(p => Math.floor(current.x / MILLI_TILE) !== p.x || Math.floor(current.y / MILLI_TILE) !== p.y);
+    const next = pending.find(w => w && w.id !== current.id);
+    if (!next) { wallCrews.delete(crew); continue; }
+    sendCommand({ type: 'gather', playerId: 0, entityIds: crew.builders, resourceEntityId: next.id });
+    crew.targetId = next.id;
+    crew.assignedTick = crew.lastActiveTick = snapshot.tick;
+  }
+}
 
 // A brush, attack-move or placement order consumes the primary click before drag selection starts.
 export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): boolean {
   const { currentMap } = game;
+  if (game.flareMode) {
+    const point = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
+    if (point) placeMapFlare(point.x, point.z);
+    return true;
+  }
   const brush = devDrawer.getBrush();
   if (brush.active) {
     const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
@@ -37,6 +133,7 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       .filter((e) => e.ownerId === 0 && e.kind === 'unit')
       .map((e) => e.id);
     if (targetMilli && unitIds.length > 0) {
+      cancelWallConstruction(unitIds);
       sendCommand({ type: 'attack_move', playerId: 0, entityIds: unitIds, target: targetMilli });
       world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0xef4444);
       sound.playOrderAttack();
@@ -71,6 +168,7 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
         tileX,
         tileY,
       });
+      cancelWallConstruction(builders);
       sound.playBuildPlace();
       world.spawnOrderPulse(worldPt.x, worldPt.z, 0xf6e05e);
     }
@@ -85,7 +183,42 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   return false;
 }
 
+function relationTo(ownerId: number) {
+  const players = game.latestSnapshot?.players;
+  const own = players?.find(p => p.playerId === 0);
+  const other = players?.find(p => p.playerId === ownerId);
+  if (!own || !other) return { mutual: false, friendly: false };
+  const friendly = ownerId === 0 || stanceToward(own, other) === 'ally';
+  return { friendly, mutual: friendly && (ownerId === 0 || stanceToward(other, own) === 'ally') };
+}
+
+function civicOrder(sel: EntityRenderState[], target: EntityRenderState): 'trade' | 'repair' | undefined {
+  if ((target.constructionProgress ?? 1) < 1 || target.action === 'dead') return;
+  const def = registry.getEntity(target.defId);
+  const allied = relationTo(target.ownerId).mutual;
+  const post = target.ownerId === GAIA_PLAYER_ID && def.tags.includes('neutral_market');
+  if ((post || (allied && target.ownerId !== 0 && def.tags.includes('market'))) &&
+      sel.some(e => registry.getEntity(e.defId).tags.includes('trade'))) return 'trade';
+  if (allied && target.hp < target.maxHp && (target.kind === 'building' || def.tags.includes('siege')) &&
+      sel.some(e => registry.getEntity(e.defId).gatherer)) return 'repair';
+}
+
+// Keep hover text consistent with the right-click command, including newly negotiated alliances.
+export function updateCivicHover(): void {
+  const badge = game.currentHoverBadge;
+  if (!badge) return;
+  const target = game.latestSnapshot?.entities.find(e => e.id === badge.entityId);
+  if (!target) return;
+  const order = civicOrder(getSelectedEntities().filter(e => e.ownerId === 0), target);
+  if (order === 'trade') badge.subtitle = '右键建立商路';
+  else if (order === 'repair') badge.subtitle = `耐久 ${target.hp}/${target.maxHp} · 右键修理`;
+  else if (target.ownerId > 0 && relationTo(target.ownerId).friendly) badge.subtitle = `友军 · ${target.hp}/${target.maxHp}`;
+  else return;
+  badge.accentColor = '#80bc9e';
+}
+
 export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): void {
+  if (game.flareMode) { setFlareMode(false); return; }
   if (devDrawer.getBrush().active) {
     devDrawer.cancelBrush();
     return;
@@ -123,6 +256,19 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   if (unitIds.length === 0) return;
 
   const vils = sel.filter((e) => e.defId === 'villager').map((e) => e.id);
+  if (targetEntity) {
+    const order = civicOrder(sel, targetEntity);
+    if (order === 'repair') {
+      cancelWallConstruction(vils);
+      sendCommand({ type: 'repair', playerId: 0, entityIds: vils, targetEntityId: targetEntity.id });
+      sound.playBuildPlace();
+    } else if (order === 'trade') {
+      const carts = sel.filter(e => registry.getEntity(e.defId).tags.includes('trade'));
+      sendCommand({ type: 'trade', playerId: 0, entityIds: carts.map(e => e.id), targetMarketId: targetEntity.id });
+      sound.playOrderMove();
+    }
+    if (order) { world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xd5ac57); return; }
+  }
   if (targetEntity && vils.length > 0) {
     const tDef = registry.entities.get(targetEntity.defId);
     const isGatherable =
@@ -140,6 +286,7 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       sel.some((u) => u.defId === 'villager' && (u.carryAmount ?? 0) > 0);
 
     if (isGatherable || isUnfinishedFriendly || isFriendlyDropOff) {
+      cancelWallConstruction(vils);
       sendCommand({
         type: 'gather',
         playerId: 0,
@@ -157,7 +304,8 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     }
   }
 
-  if (targetEntity && targetEntity.ownerId >= 0 && targetEntity.ownerId !== 0) {
+  cancelWallConstruction(unitIds);
+  if (targetEntity && targetEntity.ownerId >= 0 && targetEntity.ownerId !== 0 && !relationTo(targetEntity.ownerId).friendly) {
     sendCommand({
       type: 'attack_target',
       playerId: 0,

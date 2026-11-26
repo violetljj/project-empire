@@ -1,6 +1,7 @@
 import { AGE_ORDER, type CivilizationDef, type EntityRenderState, type PlayerHudState, type ResourceBundle } from '@empire/contracts';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
-import { assets, game, registry, sendCommand, setAttackMoveMode, showToast, sound } from './game-state.js';
+import { cancelWallConstruction } from './battlefield-orders.js';
+import { assets, game, getMarketFeePercent, registry, sendCommand, setAttackMoveMode, setFlareMode, showToast, sound } from './game-state.js';
 
 const cmdTooltipEl = document.getElementById('cmd-tooltip') as HTMLDivElement;
 const vilBuildTabsEl = document.getElementById('vil-build-tabs')!;
@@ -10,7 +11,9 @@ const commandTitleEl = document.getElementById('command-title')!;
 
 interface CommandButton {
   title: string;
+  shortTitle?: string;
   costHtml: string;
+  costLabel?: string;
   onClick: () => void;
   tooltipHtml?: string;
   active?: boolean;
@@ -120,7 +123,8 @@ function createButtonAppender(p0: PlayerHudState): AddButton {
     const btn = document.createElement('button');
     btn.className = `cmd-btn${opts.active ? ' active' : ''}${opts.affordable === false ? ' cant-afford' : ''}`;
     btn.setAttribute('aria-label', opts.title + (key ? `（${key}）` : ''));
-    const shortTitle = opts.title.replace(/^(训练 |研发 |升至)/, '');
+    if (opts.active !== undefined) btn.setAttribute('aria-pressed', String(opts.active));
+    const shortTitle = opts.shortTitle ?? opts.title.replace(/^(训练 |研发 |升至)/, '');
     btn.innerHTML = `
       ${key ? `<span class="cmd-btn-key">${key}</span>` : ''}
       ${opts.badge ? `<span class="cmd-btn-badge">${opts.badge}</span>` : ''}
@@ -131,7 +135,7 @@ function createButtonAppender(p0: PlayerHudState): AddButton {
     if (opts.queueId) btn.dataset.queueId = opts.queueId;
     btn.addEventListener('click', opts.onClick);
     const costNote = opts.affordable !== undefined
-      ? `<div class="tip-cost"><span>花费</span>${opts.costHtml}</div>`
+      ? `<div class="tip-cost"><span>${opts.costLabel ?? '花费'}</span>${opts.costHtml}</div>`
       : `<br/>${opts.costHtml}`;
     const tip = (opts.tooltipHtml ?? `<strong>${opts.title}</strong>`) + (opts.costHtml ? costNote : '');
     const showTip = () => {
@@ -265,15 +269,17 @@ function addVillagerCommands(
 
   const buildables =
     game.villagerBuildTab === 'eco'
-      ? ['house', 'farm', 'lumber_camp', 'mill', 'mining_camp', 'market', 'town_center']
+      ? ['house', 'farm', 'lumber_camp', 'mill', 'mining_camp', 'outpost', 'market', 'town_center']
       : [
           'barracks',
           'palisade_wall',
+          'palisade_gate',
           'archery_range',
           'stable',
           'blacksmith',
           'watch_tower',
           'stone_wall',
+          'stone_gate',
           'monastery',
           'siege_workshop',
           'university',
@@ -294,11 +300,14 @@ function addVillagerCommands(
       fallbackIconKey: 'home',
       tooltipHtml: `<strong>建造 ${bDef.displayName}</strong>（占地 ${bDef.footprint.tilesX ?? 2}×${bDef.footprint.tilesY ?? 2}）<br/>生命 ${bDef.health?.maxHp ?? 0}${bDef.populationProvided > 0 ? ` · 提供 +${bDef.populationProvided} 人口上限` : ''}`,
       onClick: () => {
+        setFlareMode(false);
         setAttackMoveMode(false);
         game.pendingBuildDefId = game.pendingBuildDefId === bId ? null : bId;
         invalidateCommands();
         if (game.pendingBuildDefId) {
-          showToast(`建造模式：左键绿框空地放置【${bDef.displayName}】，按住 Shift 可连续摆放`);
+          showToast(bDef.tags.includes('wall')
+            ? `按住左键拖出${bDef.displayName}，松开建造，最多 20 格`
+            : `左键放置【${bDef.displayName}】，按住 Shift 可连续摆放`);
         }
         updateHud();
       },
@@ -309,8 +318,61 @@ function addVillagerCommands(
     costHtml: '清空指令',
     explicitKey: 'S',
     fallbackIconKey: 'stop',
-    onClick: () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
+    onClick: () => {
+      const entityIds = sel.map(e => e.id);
+      cancelWallConstruction(entityIds);
+      sendCommand({ type: 'stop', playerId: 0, entityIds });
+    },
   });
+}
+
+function addCivicCommands(building: EntityRenderState, p0: PlayerHudState, add: AddButton): void {
+  const def = registry.getEntity(building.defId);
+  if (def.tags.includes('town_center')) {
+    add({ title: building.townBellActive ? '解除复工' : '警钟避难', active: !!building.townBellActive,
+      costHtml: '召集附近村民在城镇中心避难，解除后恢复原工作', fallbackIconKey: 'idle',
+      onClick: () => {
+        sendCommand({ type: 'town_bell', playerId: 0, buildingId: building.id, ring: !building.townBellActive });
+        sound.playTownBell();
+      },
+    });
+  }
+  if (def.resourceNode?.isFarm || def.id === 'mill') {
+    add({ title: '农田自动续耕', active: !!p0.autoReseedFarms, fallbackIconKey: 'food',
+      costHtml: p0.autoReseedFarms ? '已开启，点击关闭' : '耗尽时按农田造价扣木续种，点击开启',
+      onClick: () => sendCommand({ type: 'toggle_auto_reseed', playerId: 0, enabled: !p0.autoReseedFarms }),
+    });
+  }
+  if (def.footprint.isGate) {
+    add({ title: building.gateLocked ? '解锁城门' : '锁定城门', active: !!building.gateLocked,
+      fallbackIconKey: 'shield', costHtml: building.gateLocked ? '恢复友军通行' : '关门并禁止所有地面单位通行',
+      onClick: () => {
+        sendCommand({ type: 'toggle_gate_lock', playerId: 0, buildingId: building.id, locked: !building.gateLocked });
+        sound.playGateToggle();
+      },
+    });
+  }
+  const prices = game.latestSnapshot?.marketPrices;
+  if (!def.tags.includes('market') || !prices) return;
+  const fee = getMarketFeePercent(p0);
+  for (const [resource, glyph] of COST_GLYPHS) {
+    if (resource === 'gold') continue;
+    for (const action of ['buy', 'sell'] as const) {
+      const buying = action === 'buy';
+      const gold = buying ? prices[resource] : Math.floor(prices[resource] * (100 - fee) / 100);
+      const affordable = buying ? p0.resources.gold >= gold : p0.resources[resource] >= 100;
+      const label = `${buying ? '买' : '卖'}100${glyph}`;
+      add({ title: `${label}（${gold}金）`, shortTitle: label, affordable, fallbackIconKey: resource,
+        costHtml: `<span class="cost-item">${gold}<i class="r-gold">金</i></span>`,
+        costLabel: buying ? '支付' : `实收 · 费率 ${fee}%`,
+        onClick: () => {
+          if (!affordable) { sound.playError(); showToast('库存不足，无法完成这笔交易', 'warn'); return; }
+          sendCommand({ type: 'market_trade', playerId: 0, action, resource, amount: 100 });
+          sound.playTributeCoins();
+        },
+      });
+    }
+  }
 }
 
 function addTacticalCommands(sel: EntityRenderState[], addBtn: AddButton, updateHud: () => void): void {
@@ -413,7 +475,9 @@ export function renderCommandButtons(
 
   const resKey = [p0.resources.food, p0.resources.wood, p0.resources.gold, p0.resources.stone].join('/');
   const queueKey = (first.productionQueue ?? []).map((q) => q.id).join(',');
-  const cmdKey = `${sel.map(e => e.id).join(',')}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.age}:${game.pendingBuildDefId ?? ''}:${game.attackMoveMode}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}`;
+  const prices = game.latestSnapshot?.marketPrices;
+  const civicKey = [first.townBellActive, first.gateLocked, p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone].join('/');
+  const cmdKey = `${sel.map(e => e.id).join(',')}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.age}:${game.pendingBuildDefId ?? ''}:${game.attackMoveMode}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
   if (cmdKey === lastCommandKey) {
     syncProductionProgress(first);
     return;
@@ -429,6 +493,7 @@ export function renderCommandButtons(
   const addBtn = createButtonAppender(p0);
   if (isSingleBuilding) {
     addProductionCommands(first, p0, civ, addBtn);
+    addCivicCommands(first, p0, addBtn);
   } else if (hasVillager) {
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
   } else if (sel.some(e => e.kind === 'unit')) {

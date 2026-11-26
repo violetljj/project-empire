@@ -3,12 +3,15 @@ import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { MinimapRenderer } from '../render/minimap.js';
 import { WorldRenderer } from '../render/world-renderer.js';
 import { DevDrawer } from '../ui/dev-drawer.js';
+import { DiplomacyModal } from '../ui/diplomacy-modal.js';
+import { PostmatchModal } from '../ui/postmatch-modal.js';
 import { SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
-import { assets, canvas, dismissBootSplash, game, minimapCanvas, registry, sendCommand, setAttackMoveMode, showAgeBanner, showToast, sound } from './game-state.js';
+import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, registry, sendCommand, setAttackMoveMode, setFlareMode, showAgeBanner, showToast, sound } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
-import { resetHudForSession, updateHud } from './hud-controller.js';
+import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
+import { advanceWallConstruction } from './input-controller.js';
 
 function playSnapshotEvents(snapshot: RenderSnapshot): void {
   const { world } = game;
@@ -82,9 +85,19 @@ export class SessionController {
     templateId: 'open_plains',
     mapSize: 64,
     seed: 202611,
+    matchFormat: '1v1',
+    victoryMode: 'standard',
   };
   private currentSpeed = 1;
+  private scenarioId?: SandboxScenarioId;
+  private readonly battleBursts: Array<{ time: number; weight: number }> = [];
+  private combatIntensity = 0;
   readonly techTreeModal = new TechTreeModal(registry, assets);
+  readonly diplomacyModal = new DiplomacyModal(registry, sendCommand, sound);
+  readonly postmatchModal = new PostmatchModal(registry, sound, () => {
+    if (this.scenarioId) this.startScenario(this.scenarioId);
+    else this.startMatch(this.currentMatchConfig);
+  });
 
   readonly lobbyModal = new SkirmishLobbyModal(
     registry,
@@ -146,6 +159,7 @@ export class SessionController {
       if (brush.active) {
         game.pendingBuildDefId = null;
         setAttackMoveMode(false);
+        setFlareMode(false);
         game.world?.updateBuildGhost(0, 0, 2, 2, false);
         const name = registry.entities.get(brush.defId)?.displayName ?? brush.defId;
         showToast(`神模式笔刷：左键战场刷出【${name}】，右键或 Esc 退出`);
@@ -153,8 +167,31 @@ export class SessionController {
     },
   });
 
+  constructor() {
+    document.getElementById('btn-diplomacy')!.addEventListener('click', () => {
+      if (game.latestSnapshot && !this.postmatchModal.isOpen()) {
+        setFlareMode(false);
+        this.diplomacyModal.toggle(game.latestSnapshot);
+      }
+    });
+    document.getElementById('btn-flare')!.addEventListener('click', () => {
+      if (!game.latestSnapshot || game.matchEnded || this.isModalOpen()) return;
+      this.devDrawer.cancelBrush();
+      setFlareMode(!game.flareMode);
+      invalidateCommands();
+      updateHud();
+      if (game.flareMode) showToast('点选战场或小地图发送信号，Esc 取消');
+    });
+    const gesture = new AbortController();
+    const startMusic = () => { gesture.abort(); sound.startMusic(); };
+    for (const event of ['pointerdown', 'keydown']) {
+      window.addEventListener(event, startMusic, { capture: true, signal: gesture.signal });
+    }
+  }
+
   isModalOpen(): boolean {
-    return this.techTreeModal.isOpen() || this.lobbyModal.isOpen();
+    return this.techTreeModal.isOpen() || this.lobbyModal.isOpen() ||
+      this.diplomacyModal.isOpen() || this.postmatchModal.isOpen();
   }
 
   openTechTree(): void {
@@ -169,6 +206,7 @@ export class SessionController {
   setSpeed(speed: number): void {
     if (!game.worker) return;
     this.currentSpeed = speed;
+    if (speed === 0) this.resetBattleAudio();
     const msg: ClientToWorkerMsg = { type: 'set_speed', speed };
     game.worker.postMessage(msg);
     game.world?.setPlaybackSpeed(speed);
@@ -189,6 +227,7 @@ export class SessionController {
   }
 
   startMatch(cfg: SkirmishLaunchConfig): void {
+    this.scenarioId = undefined;
     const civName = registry.civilizations.get(cfg.playerCivId)?.displayName ?? cfg.playerCivId;
     const enemyName = registry.civilizations.get(cfg.enemyCivId)?.displayName ?? cfg.enemyCivId;
     const difficulty = { casual: '休闲', standard: '标准', hard: '困难', grandmaster: '宗师' }[cfg.aiDifficulty];
@@ -201,12 +240,15 @@ export class SessionController {
         aiDifficulty: cfg.aiDifficulty,
         templateId: cfg.templateId,
         mapSize: cfg.mapSize,
+        matchFormat: cfg.matchFormat,
+        victoryMode: cfg.victoryMode,
       },
-      `${civName} 对阵 ${enemyName} · ${difficulty}`,
+      `${{ '1v1': '单挑', '2v2': '双人同盟战', ffa4: '四人混战' }[cfg.matchFormat]} · ${civName} 对阵 ${enemyName} · ${difficulty}`,
     );
   }
 
   startScenario(scenarioId: SandboxScenarioId): void {
+    this.scenarioId = scenarioId;
     const meta = SANDBOX_SCENARIOS.find((s) => s.id === scenarioId);
     this.devDrawer.setScenario(scenarioId);
     this.launchWorkerSession(
@@ -220,6 +262,11 @@ export class SessionController {
   }
 
   private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
+    this.diplomacyModal.hide();
+    this.postmatchModal.hide();
+    this.resetBattleAudio();
+    game.matchEnded = false;
+    document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = false;
     game.worker?.terminate();
     game.minimap?.dispose();
     game.minimap = null;
@@ -232,21 +279,26 @@ export class SessionController {
     game.latestSnapshot = null;
     game.pendingBuildDefId = null;
     setAttackMoveMode(false);
+    setFlareMode(false);
     resetHudForSession();
 
     const worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module' });
     game.worker = worker;
     worker.onmessage = (ev: MessageEvent<WorkerToClientMsg>) => {
+      if (worker !== game.worker) return;
       const msg = ev.data;
       switch (msg.type) {
         case 'ready':
           this.onReady(msg, label);
           break;
         case 'snapshot':
+          if (!game.matchEnded) this.updateBattleAudio(msg.snapshot, game.latestSnapshot);
           game.latestSnapshot = msg.snapshot;
           playSnapshotEvents(msg.snapshot);
           game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
           this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
+          this.handleMatchEvents(msg.snapshot);
+          advanceWallConstruction(msg.snapshot);
           updateHud();
           break;
         case 'replay':
@@ -255,6 +307,48 @@ export class SessionController {
       }
     };
     worker.postMessage(initMsg);
+  }
+
+  private handleMatchEvents(snapshot: RenderSnapshot): void {
+    this.diplomacyModal.update(snapshot);
+    const result = snapshot.events.find(e => e.type === 'game_over');
+    if (!result || game.matchEnded) return;
+    game.matchEnded = true;
+    document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = true;
+    this.resetBattleAudio();
+    setAttackMoveMode(false);
+    setFlareMode(false);
+    game.pendingBuildDefId = null;
+    game.world?.updateBuildGhost(0, 0, 1, 1, false);
+    this.diplomacyModal.hide();
+    this.techTreeModal.hide();
+    this.lobbyModal.hide();
+    this.postmatchModal.show(snapshot, result);
+    invalidateCommands();
+  }
+
+  private resetBattleAudio(): void {
+    this.battleBursts.length = 0;
+    if (this.combatIntensity > 0) sound.setCombatIntensity(0);
+    this.combatIntensity = 0;
+  }
+
+  private updateBattleAudio(snapshot: RenderSnapshot, previous: RenderSnapshot | null): void {
+    if (!previous || this.currentSpeed === 0 || snapshot.tick <= previous.tick) return;
+    const visible = (x: number, y: number) =>
+      snapshot.fogGrid[Math.floor(y / MILLI_TILE) * snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
+    const shots = new Set(previous.projectiles.map(p => p.id));
+    const hp = new Map(previous.entities.map(e => [e.id, e.hp]));
+    let weight = 0;
+    for (const p of snapshot.projectiles) if (!shots.has(p.id) && visible(p.x, p.y)) weight++;
+    for (const e of snapshot.entities) if (e.hp < (hp.get(e.id) ?? e.hp) && visible(e.x, e.y)) weight++;
+    for (const e of snapshot.events) if (e.type === 'entity_died' && visible(e.x, e.y)) weight += 2;
+    const now = performance.now();
+    if (weight) this.battleBursts.push({ time: now, weight });
+    while (this.battleBursts.length && this.battleBursts[0]!.time <= now - 5000) this.battleBursts.shift();
+    const intensity = Math.min(1, this.battleBursts.reduce((sum, burst) => sum + burst.weight, 0) / 16);
+    if (intensity !== this.combatIntensity) sound.setCombatIntensity(intensity);
+    this.combatIntensity = intensity;
   }
 
   private onReady(msg: Extract<WorkerToClientMsg, { type: 'ready' }>, label: string): void {
@@ -266,7 +360,8 @@ export class SessionController {
     world.onDepositFeedback = () => sound.playDepositResource();
     world.onWorkTickFeedback = (kind) => sound.playWorkTick(kind);
     game.minimap = new MinimapRenderer(minimapCanvas, map, (tx, ty) => {
-      game.world?.cameraRig.focusOnTile(tx, ty);
+      if (game.flareMode) placeMapFlare(tx, ty);
+      else game.world?.cameraRig.focusOnTile(tx, ty);
     });
     const tc = snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
     const focusTarget =
@@ -284,6 +379,7 @@ export class SessionController {
     world.cameraRig.focusOnTile(focusTarget.x, focusTarget.y);
     world.syncSnapshot(snapshot, game.selectedIds);
     this.devDrawer.syncState(snapshot, 1);
+    this.handleMatchEvents(snapshot);
     updateHud();
 
     const scenarioMeta = msg.scenarioId
