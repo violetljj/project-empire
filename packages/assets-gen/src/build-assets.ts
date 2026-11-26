@@ -17,8 +17,8 @@ function buildModels(bin: string, stage: string, recipes: Selection['recipes']) 
   }
   const modelsDir = path.join(stage, 'models');
   for (const [generator, entries] of jobs) {
-    // Landscape spans buildings and props. The other modules each own one folder.
-    const folder = generator === 'gen_landscape.py' ? modelsDir :
+    // Landscape and world-props span multiple folders. The other modules each own one folder.
+    const folder = (generator === 'gen_landscape.py' || generator === 'gen_wave6_world_props.py') ? modelsDir :
       path.join(stage, path.dirname(entries[0]!.model.url.slice('/assets/'.length)));
     const args = ['gen_new_civs.py', 'gen_age_landmarks.py', 'gen_siege_art.py',
       'gen_elite_infantry.py', 'gen_mounted_elites.py'].includes(generator) ? ['--outdir', folder] : [folder];

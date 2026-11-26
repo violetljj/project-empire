@@ -49,28 +49,32 @@ const seedFragment = /* glsl */ `
       float gold = smoothstep(.08, .28, (pigment.r - pigment.b) / max(.02, pigment.r));
       radiance *= 1.10 * gold;
     #else
-      float mask = max(pigment.r, max(pigment.g, pigment.b));
-      radiance = (radiance * mask + pigment * emission * intensity) * alpha;
-      float warmth = (radiance.r - radiance.b) / max(radiance.r, .02);
-      radiance *= smoothstep(.035, .20, warmth);
+      vec3 emitted = pigment * emission * intensity;
+      float peak = max(emitted.r, max(emitted.g, emitted.b));
+      vec3 hue = emitted / max(peak, .001);
+      // Ruby glass and vermilion silk have low luminance even when lit from within.
+      float glow = (.78 + .53*sqrt(min(3., peak))) * smoothstep(.045, .54, peak);
+      radiance = alpha * (hue * glow / max(.32, dot(hue, vec3(.2126,.7152,.0722)))
+                          + .12 * min(radiance, vec3(2.)) * min(peak, 1.));
     #endif
-    gl_FragColor = vec4(min(radiance, vec3(4.)), 1.);
+    gl_FragColor = vec4(radiance / max(1., max(radiance.r,max(radiance.g,radiance.b)) / 4.), 1.);
   }`;
 
 /** Sample the opaque pass for occlusion. Only light-bearing geometry is drawn a second time. */
 class SelectiveBloom extends Pass {
   private readonly sources = new THREE.Scene();
   private readonly seeds = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
-  private readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.24, 0.42, 0.90);
-  private readonly add = new THREE.MeshBasicMaterial({ map: this.bloom.renderTargetsHorizontal[0]!.texture,
-    blending: THREE.AdditiveBlending, transparent: true, toneMapped: false, depthTest: false, depthWrite: false });
-  private readonly quad = new FullScreenQuad(this.add);
+  private readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .21, .28, .78);
   private readonly unused = new THREE.Material();
   private readonly masks = new Map<string, THREE.ShaderMaterial>();
   private readonly uniforms = {
     beauty: { value: null as THREE.Texture | null }, sceneDepth: { value: null as THREE.DepthTexture | null },
     inverseSize: { value: new THREE.Vector2(1, 1) },
   };
+  private readonly inverseVP = new THREE.Matrix4();
+  private readonly combine: THREE.ShaderMaterial;
+  private readonly quad: FullScreenQuad;
+  private readonly fireMeshes = new WeakSet<THREE.Mesh>();
   private readonly oldClear = new THREE.Color();
   private readonly tileSize: THREE.Vector2;
 
@@ -81,6 +85,25 @@ class SelectiveBloom extends Pass {
     this.sources.matrixWorldAutoUpdate = false;
     this.unused.visible = false;
     this.tileSize = new THREE.Vector2(1 / fogTex.image.width, 1 / fogTex.image.height);
+    // Source clipping protects the emitter. This second test protects the neighbouring ground after blur.
+    this.combine = new THREE.ShaderMaterial({
+      uniforms: { ...this.uniforms, halo: { value: this.bloom.renderTargetsHorizontal[0]!.texture },
+        inverseVP: { value: this.inverseVP }, visibility: { value: fogTex } },
+      depthWrite: false, depthTest: false, toneMapped: false,
+      vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
+      fragmentShader: `varying vec2 vUv; uniform sampler2D beauty, halo, sceneDepth, visibility; uniform mat4 inverseVP;
+        void main() {
+          vec4 base = texture2D(beauty, vUv);
+          float depth = texture2D(sceneDepth, vUv).r;
+          vec4 p = inverseVP * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
+          ivec2 tile = ivec2(floor(p.xz / p.w)), size = textureSize(visibility, 0);
+          float seen = 0.;
+          if (depth < 1. && all(greaterThanEqual(tile, ivec2(0))) && all(lessThan(tile, size)))
+            seen = step(.99, texelFetch(visibility,tile,0).b);
+          gl_FragColor = vec4(base.rgb + seen * texture2D(halo, vUv).rgb, base.a);
+        }`,
+    });
+    this.quad = new FullScreenQuad(this.combine);
     scene.addEventListener('childadded', this.onEffect);
   }
 
@@ -88,7 +111,7 @@ class SelectiveBloom extends Pass {
     const pbr = original instanceof THREE.MeshStandardMaterial ? original : undefined;
     const pattern = kind === 'ore' ? pbr?.map : pbr?.emissiveMap;
     const emission = pbr?.emissive ?? original.color;
-    const intensity = (pbr?.emissiveIntensity ?? 1) * (kind === 'flame' ? 2.8 : 2.2);
+    const intensity = pbr?.emissiveIntensity ?? 1;
     const key = [kind, pattern?.uuid, emission.r, emission.g, emission.b, intensity].join('/');
     let material = this.masks.get(key);
     if (!material) {
@@ -108,9 +131,12 @@ class SelectiveBloom extends Pass {
   private follow(mesh: THREE.Mesh, mask: THREE.Material | THREE.Material[], fog?: FogSubject): void {
     const proxy = new THREE.Mesh(mesh.geometry, mask);
     proxy.frustumCulled = false;
-    if (mask instanceof THREE.ShaderMaterial && mask.defines.FLAME) {
+    const flame = mask instanceof THREE.ShaderMaterial && mask.defines.FLAME;
+    if (flame && mask instanceof THREE.ShaderMaterial) {
       proxy.onBeforeRender = () => {
-        mask.uniforms.alpha!.value = (mesh.material as THREE.MeshBasicMaterial).opacity;
+        const pigment = mesh.material as THREE.MeshBasicMaterial;
+        mask.uniforms.alpha!.value = pigment.opacity;
+        mask.uniforms.emission!.value.copy(pigment.color);
         mask.uniformsNeedUpdate = true;
       };
     }
@@ -118,6 +144,7 @@ class SelectiveBloom extends Pass {
     mesh.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
       previous.call(mesh, renderer, scene, camera, geometry, material, group);
       if (scene !== this.scene || camera !== this.camera || (fog && fog.state !== FogState.VISIBLE)) return;
+      if (flame && !this.isFire(material)) return;
       if (proxy.parent) return;
       proxy.matrixWorld.copy(mesh.matrixWorld);
       this.sources.add(proxy);
@@ -125,7 +152,6 @@ class SelectiveBloom extends Pass {
   }
 
   tagModel(model: THREE.Group, entity: EntityRenderState, fog: FogSubject): void {
-    if (entity.kind !== 'building' && entity.defId !== 'gold_mine' && entity.defId !== 'relic') return;
     model.traverse(mesh => {
       if (!(mesh instanceof THREE.Mesh)) return;
       const slot = (mat: THREE.Material): THREE.Material => {
@@ -133,9 +159,7 @@ class SelectiveBloom extends Pass {
         if (entity.defId === 'gold_mine' && /hardware|ore|gold|electrum|metal/i.test(mat.name)) {
           return this.mask('ore', mat);
         }
-        const warm = mat.emissive.r > mat.emissive.b * 1.2 && mat.emissive.r > 0.007;
-        // glTF may use a white emissiveFactor and an atlas carrying only the warm window panes.
-        if (mat.emissiveMap || (warm && (entity.defId === 'relic' || /window|lamp|glow|flame|ember|fire|glaz|glass|lantern/i.test(mat.name)))) {
+        if (mat.emissiveIntensity * Math.max(mat.emissive.r, mat.emissive.g, mat.emissive.b) > .025) {
           return this.mask('lamp', mat);
         }
         return this.unused;
@@ -148,11 +172,16 @@ class SelectiveBloom extends Pass {
   private readonly onEffect = ({ child }: { child: THREE.Object3D }): void => {
     if (!(child instanceof THREE.Mesh && child.geometry instanceof THREE.IcosahedronGeometry)) return;
     const mat = child.material;
-    if (!(mat instanceof THREE.MeshBasicMaterial) || !mat.transparent) return;
-    // These are the two flame pigments in VfxSystem. Soil dust, smoke and order rings have no halo.
-    const pigment = mat.color.getHex();
-    if (pigment === 0xffa32e || pigment === 0xf6641c) this.follow(child, this.mask('flame', mat));
+    if (this.fireMeshes.has(child) || !this.isFire(mat)) return;
+    this.fireMeshes.add(child);
+    this.follow(child, this.mask('flame', mat));
   };
+
+  private isFire(mat: THREE.Material | THREE.Material[]): mat is THREE.MeshBasicMaterial {
+    if (!(mat instanceof THREE.MeshBasicMaterial) || !mat.transparent) return false;
+    const pigment = mat.color.getHex();
+    return pigment === 0xffa32e || pigment === 0xf6641c || pigment === 0xff7737;
+  }
 
   override setSize(width: number, height: number): void {
     const scale = Math.min(0.5, 640 / width, 420 / height);
@@ -163,7 +192,8 @@ class SelectiveBloom extends Pass {
   }
 
   override render(renderer: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget): void {
-    if (!this.sources.children.length) return;
+    this.needsSwap = this.sources.children.length > 0;
+    if (!this.needsSwap) return;
     this.uniforms.beauty.value = read.texture;
     this.uniforms.sceneDepth.value = read.depthTexture;
     const autoClear = renderer.autoClear, alpha = renderer.getClearAlpha();
@@ -175,7 +205,8 @@ class SelectiveBloom extends Pass {
     renderer.render(this.sources, this.camera);
     this.sources.clear();
     this.bloom.render(renderer, write, this.seeds, 0, false);
-    renderer.setRenderTarget(read);
+    this.inverseVP.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
+    renderer.setRenderTarget(write);
     this.quad.render(renderer);
     renderer.setClearColor(this.oldClear, alpha);
     renderer.autoClear = autoClear;
@@ -188,7 +219,7 @@ class SelectiveBloom extends Pass {
     this.bloom.dispose();
     this.seeds.dispose();
     this.quad.dispose();
-    this.add.dispose();
+    this.combine.dispose();
     this.unused.dispose();
   }
 }

@@ -16,7 +16,7 @@ interface WetTile {
   center: THREE.Vector3;
 }
 
-/** A small, transparent silhouette plate. Only seen models close to seen, on-screen water enter the pass. */
+/** An unlit, low-resolution bank-colour pass, clipped to objects and water currently in sight. */
 export class RiverReflections {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera();
@@ -36,6 +36,7 @@ export class RiverReflections {
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, stencilBuffer: false,
   });
   private readonly material: THREE.MeshBasicMaterial;
+  private readonly bankInks = new Map<string, THREE.MeshBasicMaterial>();
   private readonly wetTiles: WetTile[] = [];
   private readonly nearWater: Uint8Array;
   private readonly seenWater: Uint8Array;
@@ -50,7 +51,7 @@ export class RiverReflections {
 
   constructor(private readonly map: MapDocument, private readonly terrain: TerrainRig) {
     this.scene.matrixWorldAutoUpdate = false;
-    this.target.texture.name = 'Seen riverbank silhouettes';
+    this.target.texture.name = 'Visible riverbank colour';
     this.nearWater = new Uint8Array(map.width * map.height);
     this.seenWater = new Uint8Array(this.nearWater.length);
     this.waterLevels = new Float32Array(this.nearWater.length);
@@ -154,16 +155,31 @@ export class RiverReflections {
   }
 
   private makeCopies(subject: FogSubject): BankMesh[] {
-    return subject.parts.map(({mesh: source}) => {
+    return subject.parts.map(({mesh: source, lit}) => {
       // Keep the source skeleton, morph arrays and shared geometry. Never reparent a battle model.
+      const pigment = Array.isArray(lit) ? lit.map(m => this.bankInk(m)) : this.bankInk(lit);
       const copy = source instanceof THREE.SkinnedMesh || source instanceof THREE.InstancedMesh
-        ? source.clone(false) : new THREE.Mesh(source.geometry, this.material);
-      copy.material = this.material;
+        ? source.clone(false) : new THREE.Mesh(source.geometry, pigment);
+      copy.material = pigment;
       copy.matrixAutoUpdate = copy.matrixWorldAutoUpdate = false;
       copy.castShadow = copy.receiveShadow = false;
       this.scene.add(copy);
       return { source, copy };
     });
+  }
+
+  // Only the reflected albedo is needed. Reuse the source's painted texture, vertex tint and cutout.
+  private bankInk(source: THREE.Material): THREE.MeshBasicMaterial {
+    if (!(source instanceof THREE.MeshStandardMaterial || source instanceof THREE.MeshBasicMaterial)) return this.material;
+    const key = [source.map?.uuid, source.color.getHex(), source.vertexColors, source.alphaMap?.uuid, source.alphaTest].join('/');
+    let ink = this.bankInks.get(key);
+    if (!ink) {
+      ink = new THREE.MeshBasicMaterial({ color: source.color, map: source.map, vertexColors: source.vertexColors,
+        alphaMap: source.alphaMap, alphaTest: source.alphaTest, side: THREE.DoubleSide, toneMapped: false });
+      ink.onBeforeCompile = this.material.onBeforeCompile;
+      this.bankInks.set(key, ink);
+    }
+    return ink;
   }
 
   private syncCopies(subject: FogSubject, copies: BankMesh[]): boolean {
@@ -251,7 +267,6 @@ export class RiverReflections {
     main.getWorldDirection(this.direction);
     this.direction.y *= -1;
     for (const [subject, existing] of this.candidates) {
-      const i = subject.tileIndex;
       if (subject.state !== FogState.VISIBLE || !subject.root.visible || !this.touchesVisibleWater(subject)) continue;
       const copies = existing ?? this.makeCopies(subject);
       if (!copies.length) continue;
@@ -259,9 +274,9 @@ export class RiverReflections {
       if (!this.syncCopies(subject, copies)) continue;
       this.active.add(subject);
       // If a previously seen crown, buttress, etc. loses sight, retire its old silhouette immediately.
-      const x = i % width, z = Math.floor(i/width);
-      for (let row = Math.max(0,z-4); row <= Math.min(height-1,z+4); row++) {
-        for (let col = Math.max(0,x-4); col <= Math.min(width-1,x+4); col++) {
+      const { min, max } = this.bankBox;
+      for (let row = Math.max(0,Math.floor(min.z)); row <= Math.min(height-1,Math.floor(max.z)); row++) {
+        for (let col = Math.max(0,Math.floor(min.x)); col <= Math.min(width-1,Math.floor(max.x)); col++) {
           const tile = row*width+col;
           if (pixels[tile*4+2] === 255) this.capturedFogTiles.add(tile);
         }
@@ -301,6 +316,8 @@ export class RiverReflections {
     this.capturedFogTiles.clear();
     this.scene.clear();
     this.target.dispose();
+    for (const ink of this.bankInks.values()) ink.dispose();
+    this.bankInks.clear();
     this.material.dispose();
   }
 }
