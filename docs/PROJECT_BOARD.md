@@ -14,16 +14,21 @@
 | **M3** | 攻城/僧侣/圣物、67 模型、AAA 羊皮纸×墨绿 UI、高低坡平滑移动 + 全套极速复用工具链 | ✅ 已完成 (`3fe321c`) | **67/67 GLB PASS**、**80+ 单测全绿**、`qa:visual` 7/7 零报错 **193 FPS**、10 个复用工具 |
 | **M3.5** | **反屎山结构重构 & 首批平衡修正**（拆解 3 个超千行上帝文件 + 补齐 `trebuchet` 资产 + 修复长枪兵/弓手平衡 + `squad:status` 大文件告警） | ✅ 已完成 (`0e88af6`) | **68/68 GLB PASS**、**85/85 单测全绿**、`data:lint --strict` **40/40 (100%)** 0 警告、`qa:visual` **196.3 FPS**、克制三角 0 失衡告警 |
 | **M3.8** | **活体世界交互与表现细节 + 朱漆鎏金 UI 升级**（村民贴边不打空气、树木倾倒留树桩/矿脉塌缩/动物侧卧/温和漫游、村民职业外观与携物、真脚手架建造、建筑 4 阶战损坍塌、受击白闪与完整死亡动画、Opus 朱漆鎏金 UI + `world-renderer.ts` 瘦身） | ✅ 已完成 (本轮合并) | **74/74 GLB PASS**、**93/93 单测全绿**、**大文件告警 0**、`data:lint --strict` 0 警告、`qa:visual` **7/7 PASS (115–240 FPS)** |
-| **M4** | **帝国完整骨架：外交 · 贸易 · 城门 · 经典手感与多模式胜利**（同盟/中立/敌对动态外交 + 进贡 + 盟友视野 + 2v2/FFA + 信号灯；动态物价 + 贸易马车 + 中立商驿；木门/石门可锁定 + 拖拽拉墙 + 哨站 + 村民修理 + 城镇警钟 + 农田自动续耕；奇观/圣物圣地/弑君胜利） | 📋 下一顺位（待确认发车） | 补齐经典 RTS 战略厚度与经济城防闭环 |
+| **M4** | **双核起飞：次世代 3D 视觉标杆 + 帝国核心骨架（外交 · 贸易 · 城门 · 经典手感 · 多模式胜利）** | 🔄 进行中 (`TASK-023..026`) | 解锁 3× 面数预算 + PBR/IBL/Bloom/云影/3D 草浪 + 8 大王牌重制；动态外交/进贡/贸易马车/中立商驿/城门/修理/警钟/奇观圣物弑君 |
 | **M5** | **大兵团深度：兵种跨时代进化 · 僧侣招降 · 攻城战法 · 现代微操**（步/枪/弓/骑升级换代、弩炮/火炮/爆破兵、僧侣招降、巨投架设打包、强制攻击地面、绵羊夺取/野猪、冲锋/拒马/侧背/高地射程/老兵升星/弧线阵） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 | **M6** | **海陆立体战场 & 中盘战略博弈**（码头/渔船/运输船/战舰/火船/爆破船 + 群岛内海图；疆域国界线、中立圣地/铁炉、时代双地标、帝国敕令、石墙登兵） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 | **M7** | **八文明灵魂规则异化 · 动态四季/霜冬冰河 · 帝国肉鸽远征模式**（`AbilityDef` + `EffectHook` 零硬编码） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/`）
+## 2. 当前活跃工单（`docs/tasks/` — M4A 双核起飞：次世代 3D 标杆 + 帝国核心骨架）
 
-> 当前无阻塞中的遗留工单（M3.8 `TASK-019..022` 已全部与 Opus UI 升级 `2cb122e` 联合通过 `pnpm verify` + `pnpm data:lint --strict` + `pnpm qa:visual` 验收并归档）。下一批将围绕 **M4「外交 · 贸易 · 城门 · 经典操作与多模式胜利」** 拆单发车。
+| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
+| :--- | :--- | :--- | :--- | :---: |
+| [TASK-023](./tasks/TASK-023-m4-diplomacy-tribute-victory.md) | 动态外交三态 · 进贡 · 盟友视野 · 奇观/圣物/弑君胜利 | Codex 1 | `sim/systems/{diplomacy,victory,combat,fog}.ts`, `sim/engine.ts`, `engine/{command-dispatcher,snapshot-builder}.ts` | 🔄 进行中 |
+| [TASK-024](./tasks/TASK-024-nextgen-pbr-hero-assets-remaster.md) | Blender 5.3 次世代 PBR 管线 + 8 大王牌资产精雕重制（3× 预算） | Codex 2 | `packages/assets-gen/**`, `packages/client/public/assets/**` | 🔄 进行中 |
+| [TASK-025](./tasks/TASK-025-m4-trade-gates-repair-bell.md) | 贸易马车/中立商驿 · 动态物价 · 城门锁定 · 修理 · 警钟 · 自动续耕 | Codex 3 | `sim/systems/{trade-civic,economy}.ts`, `sim/mapgen/resources.ts`, `packages/data/src/packs/base/entities/**` | 🔄 进行中 |
+| [TASK-026](./tasks/TASK-026-nextgen-threejs-cinematic-rendering.md) | Three.js 电影级渲染升维（IBL/Bloom/云影/3D 草浪/融地贴花） | Codex 4 | `packages/client/src/render/{battle-lighting,terrain-builder,world-renderer,post-fx,atmosphere-fx}.ts` | 🔄 进行中 |
 
 ---
 

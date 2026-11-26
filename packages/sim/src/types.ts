@@ -3,6 +3,7 @@ import type {
   AgeId,
   ArchStyleId,
   CombatStance,
+  DiplomaticStance,
   EntityActionState,
   EntityDef,
   EntityId,
@@ -13,6 +14,7 @@ import type {
   ResourceBundle,
   ResourceType,
   Vec2i,
+  VictoryMode,
   VillagerRole,
 } from '@empire/contracts';
 
@@ -71,6 +73,16 @@ export interface SimEntity {
   garrisonedIds: EntityId[];
   garrisonedInId?: EntityId;
 
+  // Civic / Gates / Trade (M4)
+  gateLocked?: boolean;
+  gateOpen?: boolean;
+  townBellActive?: boolean;
+  savedJob?: { action: 'gathering' | 'building'; targetId: EntityId };
+  tradeHomeMarketId?: EntityId;
+  tradeRemoteMarketId?: EntityId;
+  tradeLeg?: 'to_remote' | 'to_home';
+  tradeGoldCarried?: number;
+
   // Combat cooldown
   attackCooldownTicks: number;
 }
@@ -116,6 +128,8 @@ export interface SimPlayerState {
   resolvedDefs: Map<string, EntityDef>;
   score: number;
   defeated: boolean;
+  diplomacy?: Map<PlayerId, DiplomaticStance>;
+  autoReseedFarms?: boolean;
 }
 
 export interface MatchPlayerConfig {
@@ -133,4 +147,6 @@ export interface SimInitConfig {
   map: MapDocument;
   players: MatchPlayerConfig[];
   maxPopulationCap?: number;
+  victoryMode?: VictoryMode;
+  diplomacyLocked?: boolean;
 }

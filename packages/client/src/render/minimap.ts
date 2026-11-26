@@ -66,17 +66,17 @@ export class MinimapRenderer {
         const p = i * 4;
         if (state === FogState.UNEXPLORED) {
           const ink = grain + 2 * Math.cos(x * 0.13 + Math.sin(y * 0.15));
-          sheet.data[p] = 36 + ink;
-          sheet.data[p + 1] = 53 + ink;
-          sheet.data[p + 2] = 47 + ink;
+          sheet.data[p] = 22 + ink;
+          sheet.data[p + 1] = 29 + ink;
+          sheet.data[p + 2] = 48 + ink;
         } else {
           const [r, g, b] = PIGMENTS[map.terrain[i] ?? 'grass'];
           const elevation = map.elevation[i] ?? 0;
           const relief = grain + (elevation - 1) * 4;
           const remembered = state === FogState.EXPLORED;
-          sheet.data[p] = remembered ? (r + relief) * 0.46 + 29 : r + relief;
-          sheet.data[p + 1] = remembered ? (g + relief) * 0.45 + 36 : g + relief;
-          sheet.data[p + 2] = remembered ? (b + relief) * 0.43 + 39 : b + relief;
+          sheet.data[p] = remembered ? (r + relief) * 0.42 + 22 : r + relief;
+          sheet.data[p + 1] = remembered ? (g + relief) * 0.42 + 28 : g + relief;
+          sheet.data[p + 2] = remembered ? (b + relief) * 0.42 + 46 : b + relief;
         }
         sheet.data[p + 3] = 255;
       }
@@ -142,7 +142,7 @@ export class MinimapRenderer {
     const w = this.map.width * this.tileScale;
     const h = this.map.height * this.tileScale;
     ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
-    ctx.fillStyle = '#1d2a24';
+    ctx.fillStyle = '#0b111e';
     ctx.fillRect(0, 0, this.width, this.height);
     ctx.translate(this.offsetX, this.offsetY);
     ctx.imageSmoothingEnabled = false;
@@ -177,7 +177,7 @@ export class MinimapRenderer {
         return;
       }
       const size = e.kind === 'building' ? Math.max(4.5, (e.footprintTilesX ?? 2) * this.tileScale * 0.75) : 2.8;
-      ctx.fillStyle = e.kind === 'building' ? '#f3e3b6' : '#202e2a';
+      ctx.fillStyle = e.kind === 'building' ? '#fbe9bc' : '#0b111e';
       ctx.fillRect(x - size / 2 - 0.6, y - size / 2 - 0.6, size + 1.2, size + 1.2);
       ctx.fillStyle = teamInk.get(e.ownerId) ?? '#dad5b8';
       ctx.fillRect(x - size / 2, y - size / 2, size, size);
@@ -220,7 +220,7 @@ export class MinimapRenderer {
     ctx.closePath();
     ctx.lineJoin = 'round';
     ctx.lineWidth = 2.5;
-    ctx.strokeStyle = 'rgba(31,40,35,0.85)';
+    ctx.strokeStyle = 'rgba(6,10,19,0.85)';
     ctx.stroke();
     ctx.lineWidth = 1.15;
     ctx.strokeStyle = '#f4dfaa';

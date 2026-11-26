@@ -20,6 +20,8 @@ export const ACTION_ZH: Record<string, string> = {
   gathering: '采集中',
   returning: '搬运回城',
   building: '建造中',
+  repairing: '修理中',
+  trading: '跑商中',
   attacking: '交战中',
   packing: '收起中',
   unpacking: '架设中',

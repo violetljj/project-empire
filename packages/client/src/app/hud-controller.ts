@@ -1,4 +1,4 @@
-import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
+import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { assets, centerOnTownCenter, game, getSelectedEntities, registry, sound } from './game-state.js';
 import { ACTION_ZH, AGE_ROMAN, FORMATION_ZH, RESOURCE_ZH, roleName } from './entity-presentation.js';
@@ -17,6 +17,7 @@ const idleBtnEl = document.getElementById('btn-idle-vil');
 const civCrestSlotEl = document.getElementById('civ-crest-slot')!;
 const civBadgeEl = document.getElementById('civ-badge')!;
 const ageBadgeEl = document.getElementById('age-badge')!;
+const agePipEls = Array.from(document.querySelectorAll<HTMLElement>('#age-pips > i'));
 const clockEl = document.getElementById('match-clock')!;
 const hashEl = document.getElementById('hash-readout')!;
 const selTitleEl = document.getElementById('sel-title')!;
@@ -88,6 +89,8 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
   }
   civBadgeEl.textContent = civ?.displayName ?? p0.civId;
   ageBadgeEl.textContent = `${AGE_ROMAN[p0.age] ?? 'I'} ${registry.ages.get(p0.age)?.displayName ?? p0.age}`;
+  const ageIndex = AGE_ORDER.indexOf(p0.age);
+  agePipEls.forEach((pip, index) => pip.classList.toggle('on', index <= ageIndex));
 
   const totalSec = Math.floor(latestSnapshot.tick / SIM_TPS);
   const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');

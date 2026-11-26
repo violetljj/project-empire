@@ -4,7 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>代号：帝国 | Project Empire</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23212f29' stroke='%23c8a469' stroke-width='2' d='M3 4l13-2 13 2v13L16 30 3 17Z'/%3E%3Cpath fill='%23e6cf99' d='M14 6h4v7h7v3h-7v8h-4v-8H7v-3h7Z'/%3E%3C/svg%3E" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23182440' stroke='%23e8c47e' stroke-width='2' d='M3 4l13-2 13 2v13L16 30 3 17Z'/%3E%3Cpath fill='%23fbe9bc' d='M14 6h4v7h7v3h-7v8h-4v-8H7v-3h7Z'/%3E%3C/svg%3E" />
+    <meta name="theme-color" content="#0b111e" />
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
@@ -19,7 +20,10 @@
       <header id="top-bar" aria-label="帝国状态与对局控制">
         <button id="civ-crest-btn" title="查看当前文明科技树（T）">
           <span id="civ-crest-slot"></span>
-          <span class="realm-name"><strong id="civ-badge">圣盾王国</strong><small id="age-badge">Ⅰ 黑暗时代</small></span>
+          <span class="realm-name">
+            <strong id="civ-badge">圣盾王国</strong>
+            <span class="age-line"><span id="age-pips" class="age-pips" aria-hidden="true"><i></i><i></i><i></i><i></i></span><small id="age-badge">Ⅰ 黑暗时代</small></span>
+          </span>
         </button>
         <div class="resources-group" aria-label="资源储备">
           <div class="resource" title="食物"><span id="ico-food" class="resource-art"></span><span><small>食物</small><strong id="res-food">—</strong></span></div>
@@ -39,8 +43,8 @@
           </div>
         </div>
         <nav class="session-controls" aria-label="对局菜单">
-          <button id="btn-mute" class="bar-button" aria-label="静音" title="静音 / 开启音效"></button>
-          <button id="btn-tech-tree" class="bar-button" title="查看文明科技树（T）"><span id="ico-tech-tree"></span><span>科技树</span></button>
+          <button id="btn-mute" class="bar-button icon-btn" aria-label="静音" title="静音 / 开启音效"></button>
+          <button id="btn-tech-tree" class="bar-button icon-btn" aria-label="科技树" title="查看文明科技树（T）"><span id="ico-tech-tree"></span></button>
           <button id="btn-lobby" class="bar-button" title="打开遭遇战大厅"><span id="ico-lobby"></span><span>开局大厅</span></button>
         </nav>
       </header>
@@ -82,7 +86,7 @@
     <script type="module" src="/src/main.ts"></script>
     <div id="boot-splash" role="status" aria-label="正在载入">
       <div class="boot-emblem" aria-hidden="true">
-        <svg viewBox="0 0 64 72"><defs><linearGradient id="boot-gilt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6e3aa"/><stop offset=".5" stop-color="#c9a461"/><stop offset="1" stop-color="#8a6c3a"/></linearGradient><linearGradient id="boot-field" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#31493d"/><stop offset="1" stop-color="#121e1a"/></linearGradient></defs><path d="M32 4 58 10v24c0 17-11 28-26 34C17 62 6 51 6 34V10Z" fill="url(#boot-field)" stroke="url(#boot-gilt)" stroke-width="3"/><path d="M32 11 51 15.5V34c0 12.5-7.6 21-19 26-11.4-5-19-13.5-19-26V15.5Z" fill="none" stroke="#d2b06c" stroke-opacity=".45"/><path d="M29 18h6v13h12v6H35v15h-6V37H17v-6h12Z" fill="url(#boot-gilt)"/></svg>
+        <svg viewBox="0 0 64 72"><defs><linearGradient id="boot-gilt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6e3aa"/><stop offset=".5" stop-color="#c9a461"/><stop offset="1" stop-color="#8a6c3a"/></linearGradient><linearGradient id="boot-field" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34497d"/><stop offset="1" stop-color="#0d1424"/></linearGradient></defs><path d="M32 4 58 10v24c0 17-11 28-26 34C17 62 6 51 6 34V10Z" fill="url(#boot-field)" stroke="url(#boot-gilt)" stroke-width="3"/><path d="M32 11 51 15.5V34c0 12.5-7.6 21-19 26-11.4-5-19-13.5-19-26V15.5Z" fill="none" stroke="#d2b06c" stroke-opacity=".45"/><path d="M29 18h6v13h12v6H35v15h-6V37H17v-6h12Z" fill="url(#boot-gilt)"/></svg>
       </div>
       <h1>代号：帝国</h1>
       <p class="boot-sub">PROJECT EMPIRE</p>

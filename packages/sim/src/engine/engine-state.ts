@@ -1,4 +1,13 @@
-import type { DebugFlags, EntityId, MapDocument, SimEvent, TickCommandBundle } from '@empire/contracts';
+import type {
+  DebugFlags,
+  EntityId,
+  MapDocument,
+  MarketPrices,
+  SimEvent,
+  TickCommandBundle,
+  VictoryCountdown,
+  VictoryMode,
+} from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { MarchPlanner } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
@@ -20,11 +29,18 @@ export class EngineState {
   readonly commandLog: TickCommandBundle[] = [];
   readonly checksums: Array<{ tick: number; stateHash: number }> = [];
   readonly initSeed: number;
+  readonly victoryMode: VictoryMode;
+  readonly diplomacyLocked: boolean;
+  readonly marketPrices: MarketPrices = { food: 100, wood: 100, stone: 130 };
+  victoryCountdown?: VictoryCountdown;
+  gameOver = false;
   flags: Readonly<DebugFlags> = Object.freeze({ instantBuild: false, revealMode: 'normal' });
 
   constructor(nav: NavGrid, registry: ContentRegistry, config: SimInitConfig) {
     this.initSeed = config.seed;
     this.maxPopCap = config.maxPopulationCap ?? 200;
+    this.victoryMode = config.victoryMode ?? 'standard';
+    this.diplomacyLocked = config.diplomacyLocked ?? false;
     this.march = new MarchPlanner(nav);
     for (const civ of registry.civilizations.values()) {
       this.uniqueUnits.add(civ.uniqueUnitId);

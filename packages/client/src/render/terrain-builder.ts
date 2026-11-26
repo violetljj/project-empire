@@ -47,9 +47,9 @@ export const FOG_GLSL = /* glsl */ `
   }
   vec3 fieldFog(vec3 pigment, vec2 p, float litCap) {
     vec4 f = fieldVisibility(p);
-    vec3 ink = mix(vec3(.092,.128,.136), vec3(.157,.200,.198), f.z);
+    vec3 ink = mix(vec3(.058,.072,.118), vec3(.112,.134,.200), f.z);
     float luma = dot(pigment, vec3(.299,.587,.114));
-    vec3 dusk = mix(vec3(.155,.192,.202), vec3(.47,.50,.47), luma);
+    vec3 dusk = mix(vec3(.120,.140,.205), vec3(.43,.45,.52), luma);
     return mix(ink, mix(mix(dusk, pigment, .10), pigment, min(f.y,litCap)), f.x);
   }
   vec3 fieldFog(vec3 pigment, vec2 p) { return fieldFog(pigment, p, 1.); }`;

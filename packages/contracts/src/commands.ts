@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   AgeIdSchema,
   CombatStanceSchema,
+  DiplomaticStanceSchema,
   FormationTypeSchema,
   GAIA_PLAYER_ID,
   ResourceBundleSchema,
@@ -110,6 +111,45 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     action: z.enum(['buy', 'sell']),
     resource: ResourceTypeSchema,
     amount: z.number().int().positive(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('set_diplomacy'),
+    targetPlayerId: z.number().int().min(0),
+    stance: DiplomaticStanceSchema,
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('tribute'),
+    targetPlayerId: z.number().int().min(0),
+    resource: ResourceTypeSchema,
+    amount: z.number().int().positive(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('repair'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    targetEntityId: z.number().int().min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('town_bell'),
+    buildingId: z.number().int().min(1),
+    ring: z.boolean(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('toggle_gate_lock'),
+    buildingId: z.number().int().min(1),
+    locked: z.boolean(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('toggle_auto_reseed'),
+    enabled: z.boolean(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('trade'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    targetMarketId: z.number().int().min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('map_flare'),
+    target: Vec2iSchema,
   }),
   BaseCommandSchema.extend({
     type: z.literal('debug_grant_resources'),

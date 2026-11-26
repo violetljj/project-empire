@@ -4,6 +4,7 @@ import {
   AgeIdSchema,
   ArchStyleIdSchema,
   CombatStanceSchema,
+  DiplomaticStanceSchema,
   EntityActionStateSchema,
   EntityKindSchema,
   FogState,
@@ -11,6 +12,7 @@ import {
   ResourceBundleSchema,
   ResourceTypeSchema,
   Vec2iSchema,
+  VictoryCountdownSchema,
   VillagerRoleSchema,
 } from './primitives.js';
 
@@ -47,6 +49,9 @@ export const EntityRenderStateSchema = z.object({
   villagerRole: VillagerRoleSchema.optional(),
   interactTargetId: z.number().int().optional(),
   garrisonCount: z.number().int().optional(),
+  gateLocked: z.boolean().optional(),
+  gateOpen: z.boolean().optional(),
+  townBellActive: z.boolean().optional(),
   rallyX: z.number().int().optional(),
   rallyY: z.number().int().optional(),
   productionQueue: z.array(ProductionQueueItemViewSchema).optional(),
@@ -72,6 +77,8 @@ export const PlayerHudStateSchema = z.object({
   researchedTechIds: z.array(z.string()),
   score: z.number().int(),
   defeated: z.boolean(),
+  diplomacy: z.record(z.string(), DiplomaticStanceSchema).optional(),
+  autoReseedFarms: z.boolean().optional(),
 });
 export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 
@@ -139,8 +146,45 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     winnerTeam: z.number().int(),
     reason: z.string(),
   }),
+  z.object({
+    type: z.literal('diplomacy_changed'),
+    tick: z.number().int(),
+    playerId: z.number().int(),
+    targetPlayerId: z.number().int(),
+    stance: DiplomaticStanceSchema,
+  }),
+  z.object({
+    type: z.literal('tribute_sent'),
+    tick: z.number().int(),
+    fromPlayerId: z.number().int(),
+    toPlayerId: z.number().int(),
+    resource: ResourceTypeSchema,
+    amount: z.number().int(),
+    netAmount: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('map_flare'),
+    tick: z.number().int(),
+    playerId: z.number().int(),
+    x: z.number().int(),
+    y: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('victory_countdown_started'),
+    tick: z.number().int(),
+    kind: z.enum(['wonder', 'relics', 'sacred_sites']),
+    ownerPlayerId: z.number().int(),
+    totalTicks: z.number().int(),
+  }),
 ]);
 export type SimEvent = z.infer<typeof SimEventSchema>;
+
+export const MarketPricesSchema = z.object({
+  food: z.number().int().positive(),
+  wood: z.number().int().positive(),
+  stone: z.number().int().positive(),
+});
+export type MarketPrices = z.infer<typeof MarketPricesSchema>;
 
 export const RenderSnapshotSchema = z.object({
   tick: z.number().int().min(0),
@@ -155,6 +199,8 @@ export const RenderSnapshotSchema = z.object({
     .refine(grid => grid.every(cell => cell <= FogState.VISIBLE), 'Invalid fog state'),
   events: z.array(SimEventSchema),
   debugFlags: DebugFlagsSchema.optional(),
+  marketPrices: MarketPricesSchema.optional(),
+  victoryCountdown: VictoryCountdownSchema.optional(),
 }).refine(snapshot => snapshot.fogGrid.length === snapshot.mapWidth * snapshot.mapHeight, {
   path: ['fogGrid'],
   message: 'Expected one fog cell per map tile',
