@@ -6,7 +6,7 @@ import { DevDrawer } from '../ui/dev-drawer.js';
 import { SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
-import { assets, canvas, game, minimapCanvas, registry, sendCommand, setAttackMoveMode, showToast, sound } from './game-state.js';
+import { assets, canvas, dismissBootSplash, game, minimapCanvas, registry, sendCommand, setAttackMoveMode, showToast, sound } from './game-state.js';
 import { resetHudForSession, updateHud } from './hud-controller.js';
 
 function playSnapshotEvents(snapshot: RenderSnapshot): void {
@@ -293,6 +293,7 @@ export class SessionController {
     document.getElementById('map-name')!.textContent = mapName;
     document.getElementById('map-scale')!.textContent = `${map.width} × ${map.height}`;
     showToast(label);
+    dismissBootSplash();
     this.setSpeed(1);
     const ov = this.devDrawer.getOverlayOptions();
     if (ov.showWaypoints || ov.showRanges || ov.showGrid || ov.showCursor) {

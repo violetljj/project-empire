@@ -13,6 +13,7 @@ const resGoldEl = document.getElementById('res-gold')!;
 const resStoneEl = document.getElementById('res-stone')!;
 const resPopEl = document.getElementById('res-pop')!;
 const idleCountEl = document.getElementById('idle-vil-count')!;
+const idleBtnEl = document.getElementById('btn-idle-vil');
 const civCrestSlotEl = document.getElementById('civ-crest-slot')!;
 const civBadgeEl = document.getElementById('civ-badge')!;
 const ageBadgeEl = document.getElementById('age-badge')!;
@@ -56,15 +57,29 @@ export function renderControlGroupBar(): void {
   setMarkup(cgBarEl, items.join(''));
 }
 
-function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
-  resFoodEl.textContent = String(p0.resources.food);
-  resWoodEl.textContent = String(p0.resources.wood);
-  resGoldEl.textContent = String(p0.resources.gold);
-  resStoneEl.textContent = String(p0.resources.stone);
-  resPopEl.textContent = `${p0.population} / ${p0.populationCap}`;
+function setTickingValue(el: HTMLElement, value: number, text = String(value)): void {
+  const prev = el.dataset.value;
+  if (prev !== undefined && Number(prev) !== value) {
+    el.classList.remove('tick-up', 'tick-down');
+    void el.offsetWidth; // restart the CSS flash for consecutive deposits
+    el.classList.add(value > Number(prev) ? 'tick-up' : 'tick-down');
+  }
+  el.dataset.value = String(value);
+  el.textContent = text;
+}
 
-  idleCountEl.textContent = String(p0.idleVillagerIds.length);
-  idleCountEl.classList.toggle('zero', p0.idleVillagerIds.length === 0);
+function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
+  setTickingValue(resFoodEl, p0.resources.food);
+  setTickingValue(resWoodEl, p0.resources.wood);
+  setTickingValue(resGoldEl, p0.resources.gold);
+  setTickingValue(resStoneEl, p0.resources.stone);
+  setTickingValue(resPopEl, p0.population, `${p0.population} / ${p0.populationCap}`);
+  resPopEl.closest('.population')?.classList.toggle('capped', p0.population >= p0.populationCap);
+
+  const idleCount = p0.idleVillagerIds.length;
+  idleCountEl.textContent = String(idleCount);
+  idleCountEl.classList.toggle('zero', idleCount === 0);
+  idleBtnEl?.classList.toggle('has-idle', idleCount > 0);
 
   const civ = registry.civilizations.get(p0.civId);
   if (lastCivCrestId !== p0.civId) {
@@ -212,6 +227,7 @@ export function updateHud(): void {
 
 export function resetHudForSession(): void {
   setMarkup(cgBarEl, '');
+  for (const el of [resFoodEl, resWoodEl, resGoldEl, resStoneEl, resPopEl]) delete el.dataset.value;
   selectionPanelEl.hidden = true;
   resetCommandPanel();
 }
