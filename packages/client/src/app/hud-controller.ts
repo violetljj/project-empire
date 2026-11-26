@@ -1,7 +1,7 @@
-import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
+import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type AIDifficulty, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
-import { assets, centerOnTownCenter, game, getSelectedEntities, registry, sound } from './game-state.js';
+import { assets, centerOnTownCenter, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
 import { ACTION_ZH, AGE_ROMAN, FORMATION_ZH, RESOURCE_ZH, roleName } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
 
@@ -32,8 +32,66 @@ const selQueueEl = document.getElementById('sel-queue')!;
 const selGridEl = document.getElementById('sel-grid')!;
 const muteBtnEl = document.getElementById('btn-mute') as HTMLButtonElement;
 const selectionPanelEl = document.getElementById('selection-panel')!;
+const difficultyNames: Record<AIDifficulty, string> = { casual: '休闲', standard: '标准', hard: '困难', grandmaster: '宗师' };
+const autopilotButton = document.createElement('button');
+const autopilotStatus = document.createElement('section');
+const autopilotIntent = document.createElement('span');
+const autopilotLevel = document.createElement('select');
 
 let lastCivCrestId = '';
+
+function requestAutopilot(difficulty?: AIDifficulty): void {
+  const snapshot = game.latestSnapshot;
+  const player = snapshot?.players.find(p => p.playerId === snapshot.viewerPlayerId);
+  if (!player || player.defeated || game.matchEnded) return;
+  sendCommand({
+    type: 'set_player_autopilot', playerId: player.playerId,
+    enabled: difficulty !== undefined || !player.autopilotEnabled,
+    difficulty: difficulty ?? player.autopilotDifficulty ?? 'grandmaster',
+  });
+}
+
+export function toggleAutopilot(): void { requestAutopilot(); }
+
+function mountAutopilot(): void {
+  const controls = document.querySelector<HTMLElement>('.field-controls')!;
+  controls.setAttribute('aria-label', '战场指挥');
+  autopilotButton.id = 'btn-autopilot';
+  autopilotButton.innerHTML = 'AI 托管 <kbd>F6</kbd>';
+  autopilotButton.title = '切换 AI 托管（F6）';
+  autopilotButton.setAttribute('aria-pressed', 'false');
+  autopilotButton.setAttribute('aria-controls', 'autopilot-status');
+  autopilotButton.disabled = true;
+  autopilotButton.addEventListener('click', toggleAutopilot);
+  controls.append(autopilotButton);
+
+  autopilotStatus.id = 'autopilot-status';
+  autopilotStatus.className = 'glass';
+  autopilotStatus.hidden = true;
+  autopilotStatus.setAttribute('aria-label', 'AI 托管控制');
+  autopilotIntent.setAttribute('role', 'status');
+  autopilotLevel.setAttribute('aria-label', '托管难度');
+  for (const [value, label] of Object.entries(difficultyNames)) autopilotLevel.add(new Option(label, value));
+  autopilotLevel.addEventListener('change', () => requestAutopilot(autopilotLevel.value as AIDifficulty));
+  const takeOver = document.createElement('button');
+  takeOver.innerHTML = '一键接管 <kbd>F6</kbd>';
+  takeOver.addEventListener('click', toggleAutopilot);
+  autopilotStatus.append(autopilotIntent, autopilotLevel, takeOver);
+  victoryEl.after(autopilotStatus);
+}
+
+function renderAutopilot(player: PlayerHudState): void {
+  autopilotButton.disabled = player.defeated || game.matchEnded;
+  const enabled = !!player.autopilotEnabled && !autopilotButton.disabled;
+  autopilotButton.setAttribute('aria-pressed', String(enabled));
+  autopilotStatus.hidden = !enabled;
+  if (!enabled) return;
+  const difficulty = player.autopilotDifficulty ?? 'grandmaster';
+  if (autopilotLevel.value !== difficulty) autopilotLevel.value = difficulty;
+  const intent = player.autopilotStatus ? `正在：${player.autopilotStatus}` : '等待决策';
+  const summary = `AI 托管中（${difficultyNames[difficulty]}）· ${intent}`;
+  if (autopilotIntent.textContent !== summary) autopilotIntent.textContent = summary;
+}
 
 // The worker publishes at 20 Hz. Keep unchanged buttons and portraits mounted
 // so pointer-down, keyboard focus and tooltip state survive adjacent ticks.
@@ -75,6 +133,7 @@ function setTickingValue(el: HTMLElement, value: number, text = String(value)): 
 }
 
 function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
+  renderAutopilot(p0);
   setTickingValue(resFoodEl, p0.resources.food);
   setTickingValue(resWoodEl, p0.resources.wood);
   setTickingValue(resGoldEl, p0.resources.gold);
@@ -118,16 +177,19 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
   const def = registry.entities.get(first.defId);
 
   if (sel.length === 1) {
-    const resolvedDef =
-      first.ownerId === 0
-        ? registry.resolveEntityDef(first.defId, p0.civId, p0.age, new Set(p0.researchedTechIds))
-        : def;
+    const owner = game.latestSnapshot?.players.find(p => p.playerId === first.ownerId);
+    const resolvedDef = owner
+      ? registry.resolveEntityDef(first.defId, owner.civId, owner.age, new Set(owner.researchedTechIds))
+      : def;
     const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
     selTitleEl.textContent = resolvedDef?.displayName ?? first.defId;
     const other = first.ownerId !== p0.playerId && first.ownerId !== GAIA_PLAYER_ID;
     const stance = other ? p0.diplomacy?.[first.ownerId] : undefined;
     const faction = other ? { ally: '盟方', neutral: '中立', enemy: '敌方' }[stance ?? 'enemy'] : '';
-    selSubEl.textContent = (faction ? `${faction} · ` : '') + roleName(resolvedDef, first);
+    const role = roleName(resolvedDef, first);
+    const rank = first.veteranRank === 2 ? '★★ 百战统领' : first.veteranRank === 1 ? '★ 老兵' : '';
+    selSubEl.textContent = (faction ? `${faction} · ` : '') + (rank || role);
+    selSubEl.title = role;
     selSubEl.className = `faction-badge ${faction === '敌方' ? 'enemy' : 'ally'}`;
 
     const pct = Math.max(0, Math.min(100, Math.round((first.hp / Math.max(1, first.maxHp)) * 100)));
@@ -213,6 +275,7 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
   } else {
     selTitleEl.textContent = '已选队伍';
     selSubEl.textContent = `${sel.length} 个目标`;
+    selSubEl.title = '';
     selSubEl.className = 'faction-badge ally';
     setMarkup(selInspectorEl, '');
     setMarkup(selQueueEl, '');
@@ -235,7 +298,7 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
 export function updateHud(): void {
   const { latestSnapshot, selectedIds } = game;
   if (!latestSnapshot) return;
-  const p0 = latestSnapshot.players.find((p) => p.playerId === 0);
+  const p0 = latestSnapshot.players.find((p) => p.playerId === latestSnapshot.viewerPlayerId);
   if (!p0) return;
   renderTopBar(latestSnapshot, p0);
   eventTicker.update(latestSnapshot);
@@ -260,6 +323,9 @@ export function updateHud(): void {
 export function resetHudForSession(): void {
   eventTicker.reset();
   victoryEl.hidden = true;
+  autopilotStatus.hidden = true;
+  autopilotButton.disabled = true;
+  autopilotButton.setAttribute('aria-pressed', 'false');
   setMarkup(cgBarEl, '');
   for (const el of [resFoodEl, resWoodEl, resGoldEl, resStoneEl, resPopEl]) delete el.dataset.value;
   selectionPanelEl.hidden = true;
@@ -284,6 +350,7 @@ export function mountHudChrome(): void {
   if (pauseBtn) pauseBtn.innerHTML = hudIcon('pause');
   const centerTcBtn = document.getElementById('btn-center-tc');
   if (centerTcBtn) centerTcBtn.innerHTML = `${hudIcon('home')}<span>回城</span><kbd>H</kbd>`;
+  mountAutopilot();
   mountBuildTabs();
 }
 

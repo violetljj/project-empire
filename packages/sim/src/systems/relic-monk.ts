@@ -1,14 +1,16 @@
-import { GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type Vec2i } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type SimEvent, type Vec2i } from '@empire/contracts';
 import { atan2MilliDeg, milliToTile, tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { clearSweep } from '../nav/clearance.js';
 import { planRoute } from '../nav/march.js';
 import type { SimEntity } from '../types.js';
 import { computeInteractReach } from './economy.js';
+import { isHostile } from './diplomacy.js';
 
-type MonkContext = Pick<SimEngine, 'tick' | 'entities' | 'players' | 'nav' | 'map' | 'registry' | 'getDefForEntity' | 'spawnEntityAtTile'>;
+type MonkContext = Pick<SimEngine, 'tick' | 'entities' | 'players' | 'nav' | 'map' | 'fog' | 'registry' | 'getDefForEntity' | 'spawnEntityAtTile'>;
 
 const HEAL_RANGE = 4 * MILLI_TILE;
+const CONVERT_RANGE = 7 * MILLI_TILE;
 const distanceSq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const byId = (a: SimEntity, b: SimEntity): number => a.id - b.id;
 const active = (e: SimEntity): boolean => e.action !== 'dead' && e.garrisonedInId === undefined && e.isComplete;
@@ -81,7 +83,30 @@ function finishOrder(monk: SimEntity): void {
   monk.gatherTargetId = undefined;
   monk.dropOffTargetId = undefined;
   monk.targetEntityId = undefined;
+  monk.convertTargetId = undefined;
+  monk.convertProgressTicks = undefined;
   monk.waypoints = [];
+}
+
+function canConvert(ctx: MonkContext, monk: SimEntity, target: SimEntity): boolean {
+  if (!active(target) || target.hp <= 0) return false;
+  const from = ctx.players.get(monk.ownerId);
+  const to = ctx.players.get(target.ownerId);
+  if (!from || !to || !isHostile(from, to)) return false;
+  const def = ctx.getDefForEntity(target);
+  if (def.kind !== 'unit' || def.tags.includes('king') || def.tags.includes('siege')) return false;
+  const tx = milliToTile(target.x), ty = milliToTile(target.y);
+  const ownSight = ctx.getDefForEntity(monk).visionRadiusTiles;
+  return (ownSight > 0 && (tx - milliToTile(monk.x)) ** 2 + (ty - milliToTile(monk.y)) ** 2 <= ownSight ** 2) ||
+    ctx.fog.isTileVisibleForPlayer(monk.ownerId, tx, ty);
+}
+
+function beginConversion(monk: SimEntity, target: SimEntity): void {
+  if (monk.action === 'attacking' && monk.convertTargetId === target.id) return;
+  finishOrder(monk);
+  monk.action = 'attacking';
+  monk.convertTargetId = target.id;
+  monk.convertProgressTicks = 0;
 }
 
 /** Interpret existing context/target commands without extending the replay protocol. */
@@ -92,6 +117,11 @@ export function assignMonkOrder(ctx: MonkContext, monk: SimEntity, target: SimEn
   if (monk.carryingRelicId === undefined && patient(ctx, monk, target)) {
     finishOrder(monk);
     monk.targetEntityId = target.id;
+    return true;
+  }
+  if (kind === 'attack_target' && def.tags.includes('monk') && monk.carryingRelicId === undefined &&
+      !monk.convertCooldownTicks && canConvert(ctx, monk, target)) {
+    beginConversion(monk, target);
     return true;
   }
   if (kind !== 'gather' || !def.tags.includes('monk')) return false;
@@ -159,7 +189,7 @@ function stepDelivery(ctx: MonkContext, monk: SimEntity, homes: readonly SimEnti
   if (monk.action !== 'idle') finishOrder(monk);
 }
 
-function stepHealing(ctx: MonkContext, monk: SimEntity, units: readonly SimEntity[], pulse: boolean): void {
+function stepHealing(ctx: MonkContext, monk: SimEntity, units: readonly SimEntity[], pulse: boolean): boolean {
   let target = monk.targetEntityId === undefined ? undefined : ctx.entities.get(monk.targetEntityId);
   if (monk.targetEntityId !== undefined && (!target || !patient(ctx, monk, target))) {
     finishOrder(monk);
@@ -170,10 +200,9 @@ function stepHealing(ctx: MonkContext, monk: SimEntity, units: readonly SimEntit
     if (!destination || (pulse && distanceSq(destination, target) > MILLI_TILE ** 2)) {
       monk.waypoints = planRoute(ctx.nav, monk, { x: target.x, y: target.y }, profile(ctx, monk));
     }
-    return;
+    return true;
   }
   if (target && monk.waypoints.length) monk.waypoints = [];
-  if (!pulse) return;
   if (!target) {
     let best = HEAL_RANGE ** 2 + 1;
     for (const unit of units) {
@@ -181,28 +210,84 @@ function stepHealing(ctx: MonkContext, monk: SimEntity, units: readonly SimEntit
       if (d < best && patient(ctx, monk, unit)) { best = d; target = unit; }
     }
   }
-  if (target) {
+  if (target && pulse) {
     monk.facingMilliDeg = atan2MilliDeg(target.y - monk.y, target.x - monk.x);
     target.hp = Math.min(target.maxHp, target.hp + 3);
     if (target.hp === target.maxHp && monk.targetEntityId === target.id) finishOrder(monk);
   }
+  return !!target;
 }
 
-export function stepRelicMonkSystem(ctx: MonkContext): void {
+function stepConversion(ctx: MonkContext, monk: SimEntity, target: SimEntity, events: SimEvent[],
+                        onConverted: (unit: SimEntity) => void): void {
+  if (distanceSq(monk, target) > CONVERT_RANGE ** 2) {
+    monk.convertProgressTicks = 0;
+    const goal = monk.waypoints.at(-1);
+    if (!goal || distanceSq(goal, target) > MILLI_TILE ** 2) {
+      monk.waypoints = planRoute(ctx.nav, monk, { x: target.x, y: target.y }, profile(ctx, monk));
+    }
+    return;
+  }
+  if (monk.waypoints.length) monk.waypoints = [];
+  monk.facingMilliDeg = atan2MilliDeg(target.y - monk.y, target.x - monk.x);
+  monk.convertProgressTicks = (monk.convertProgressTicks ?? 0) + 1;
+  if (monk.convertProgressTicks < 90) return;
+
+  const oldOwnerId = target.ownerId;
+  target.ownerId = monk.ownerId;
+  finishOrder(target);
+  target.commandQueue = [];
+  target.attackGroundTarget = undefined;
+  target.attackMoveTarget = undefined;
+  target.savedJob = undefined;
+  target.tradeHomeMarketId = undefined;
+  target.tradeRemoteMarketId = undefined;
+  target.tradeLeg = undefined;
+  target.tradeGoldCarried = undefined;
+  onConverted(target);
+  events.push({ type: 'unit_converted', tick: ctx.tick, entityId: target.id, defId: target.defId,
+    oldOwnerId, newOwnerId: target.ownerId, x: target.x, y: target.y });
+  finishOrder(monk);
+  monk.convertCooldownTicks = 240;
+}
+
+export function stepRelicMonkSystem(ctx: MonkContext, events: SimEvent[], onConverted: (unit: SimEntity) => void): void {
   const healPulse = (ctx.tick + 1) % 10 === 0;
   const monks: SimEntity[] = [];
   const homes: SimEntity[] = [];
   const injured: SimEntity[] = [];
+  const units: SimEntity[] = [];
   for (const entity of ctx.entities.values()) {
+    if (entity.convertCooldownTicks && entity.action !== 'dead') entity.convertCooldownTicks--;
+    if (entity.convertTargetId !== undefined && !active(entity)) {
+      entity.convertTargetId = undefined;
+      entity.convertProgressTicks = undefined;
+    }
     if (entity.ownerId === GAIA_PLAYER_ID || !active(entity)) continue;
     const def = ctx.getDefForEntity(entity);
     if (healer(def)) monks.push(entity);
     if (monastery(def)) homes.push(entity);
-    if (healPulse && entity.hp < entity.maxHp && def.kind === 'unit') injured.push(entity);
+    if (def.kind === 'unit') {
+      units.push(entity);
+      if (entity.hp < entity.maxHp) injured.push(entity);
+    }
   }
   homes.sort(byId);
   injured.sort(byId);
+  const converted = new Set<number>();
+  const transfer = (unit: SimEntity) => {
+    converted.add(unit.id);
+    onConverted(unit);
+  };
   for (const monk of monks.sort(byId)) {
+    // Simultaneous chants resolve by monk ID; the new owner acts from the next tick.
+    if (converted.has(monk.id)) continue;
+    if (monk.convertTargetId !== undefined && monk.action !== 'attacking') {
+      // A fresh move, stop or garrison order owns this tick and its new route.
+      monk.convertTargetId = undefined;
+      monk.convertProgressTicks = undefined;
+      continue;
+    }
     if (monk.action === 'gathering') {
       const target = monk.gatherTargetId === undefined ? undefined : ctx.entities.get(monk.gatherTargetId);
       if (!target || !active(target) || target.ownerId !== GAIA_PLAYER_ID || !relicDef(ctx.getDefForEntity(target))) {
@@ -223,7 +308,13 @@ export function stepRelicMonkSystem(ctx: MonkContext): void {
       // monastery every frame. A fresh pickup or active delivery acts immediately.
       if (monk.action === 'returning' || (ctx.tick + monk.id) % 10 === 0) stepDelivery(ctx, monk, homes);
     }
-    if (monk.action === 'idle') stepHealing(ctx, monk, injured, healPulse);
+    if (monk.convertTargetId !== undefined) {
+      const target = ctx.entities.get(monk.convertTargetId);
+      if (target && !converted.has(target.id) && canConvert(ctx, monk, target)) stepConversion(ctx, monk, target, events, transfer);
+      else finishOrder(monk);
+      continue;
+    }
+    if (monk.action !== 'idle' || stepHealing(ctx, monk, injured, healPulse)) continue;
   }
   if ((ctx.tick + 1) % 40 === 0) {
     for (const home of homes) {

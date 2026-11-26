@@ -2,6 +2,7 @@ import { type PlayerStartSlot } from '@empire/contracts';
 import { atan2MilliDeg, type SeededRng } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
 import { noiseField } from './noise.js';
+import { placeOasisResources } from './resources.js';
 
 const TREES = ['', 'pine_tree', 'oak_tree', 'palm_tree'] as const;
 
@@ -130,9 +131,65 @@ function rivers(board: RmsBoard, rng: SeededRng): void {
   }
 }
 
+function paintFrostspine(board: RmsBoard, rng: SeededRng): void {
+  const { width, height, terrain, elevation } = board.map;
+  const canopy = noiseField(width, height, Math.max(4, Math.floor(Math.min(width, height) / 15)), rng);
+  for (let y = 0; y < height; y++) {
+    const ay = Math.abs(Math.trunc((2 * y - height + 1) * 128 / height));
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const ax = Math.abs(Math.trunc((2 * x - width + 1) * 128 / width));
+      const grove = canopy[Math.min(y, height - 1 - y) * width + Math.min(x, width - 1 - x)]!;
+      const across = Math.min(ax, ay);
+      const ridge = Math.max(ax, ay) + Math.trunc(across / 2) + Math.trunc((grove - 128) / 28);
+      const pass = across <= 12;
+      // A two-level cliff rims the summit except for four broad, stepped saddles.
+      const z = ridge < 51 ? 4 : pass && ridge < 67 ? 3 : ridge < 84 ? 2 : 1;
+      elevation[i] = z;
+      terrain[i] = z === 4 ? 'snow' : z > 1 ? 'rock' : grove < 105 ? 'meadow' : 'grass';
+      if (pass && ridge >= 47 && ridge < 85) {
+        if (z < 4) terrain[i] = 'dirt';
+        board.reserved[i] = 1;
+      } else if ((z === 2 || (z === 4 && ridge > 38 && !pass)) && grove > 140) board.woodland[i] = 1;
+      else if (z === 1 && grove > 169) board.woodland[i] = 2;
+    }
+  }
+}
+
+function paintSilkRoad(board: RmsBoard, rng: SeededRng): void {
+  const { width, height, terrain, elevation } = board.map;
+  const dunes = noiseField(width, height, Math.max(4, Math.floor(Math.min(width, height) / 12)), rng);
+  for (let y = 0; y < height; y++) {
+    const ay = Math.abs(Math.trunc((2 * y - height + 1) * 128 / height));
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const ax = Math.abs(Math.trunc((2 * x - width + 1) * 128 / width));
+      const grain = dunes[Math.min(i, dunes.length - 1 - i)]!;
+      const lake = 4 * ax * ax + 9 * ay * ay;
+      const shore = 114 + Math.trunc((grain - 128) / 26);
+      if (lake < shore * shore) {
+        // The old west–east causeway lies under shallow water between two deeper pools.
+        terrain[i] = lake < 78 * 78 && ay > 8 ? 'deep_water' : 'shallow_water';
+        elevation[i] = 0;
+        continue;
+      }
+      const meadow = lake < (shore + 40) ** 2;
+      // The caravan track forks along either shore and rejoins at the other terminus.
+      const bankRoad = Math.max(0, 47 - Math.trunc(Math.max(0, ax - 24) * 47 / 58));
+      const road = ay <= 3 || Math.abs(ay - bankRoad) <= 3;
+      terrain[i] = road ? 'dirt' : meadow ? (grain > 115 ? 'meadow' : 'grass') : 'sand';
+      elevation[i] = !meadow && !road && grain > 187 ? 2 : 1;
+      if (!road && (meadow ? grain > 139 : grain > 214)) board.woodland[i] = 3;
+      if (road && ax < 92 && ay <= 3) board.reserved[i] = 1;
+    }
+  }
+}
+
 export function paintLandscape(board: RmsBoard, rng: SeededRng): void {
   const { width, height, playerStarts, terrain, elevation } = board.map;
   const recipe = board.template;
+  if (recipe.biome === 'alpine') return paintFrostspine(board, rng);
+  if (recipe.biome === 'desert') return paintSilkRoad(board, rng);
   const forest = recipe.biome === 'forest';
   const basin = recipe.centerResourceCluster;
   const wet = recipe.biome === 'riverlands';
@@ -321,7 +378,8 @@ export function placeNeutralLandscape(board: RmsBoard, rng: SeededRng): void {
       buffer.fill(1, dy * width + Math.max(0, x - 1), dy * width + Math.min(width, x + 2));
     }
   }
-  if (board.template.centerResourceCluster) mineBasin(board, rng, buffer);
+  if (board.template.biome === 'desert') placeOasisResources(board);
+  else if (board.template.centerResourceCluster) mineBasin(board, rng, buffer);
   for (let i = 0; i < board.woodland.length; i++) {
     const kind = board.woodland[i]!;
     if (kind && !buffer[i] && !board.occupied[i] && !board.reserved[i]) {

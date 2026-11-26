@@ -1,5 +1,44 @@
 import type { TechDef } from '@empire/contracts';
 
+const upgradeStats = {
+  hp: ['health.maxHp', '生命'],
+  melee: ['combat.primaryAttack.melee', '近战攻击'],
+  pierce: ['combat.primaryAttack.pierce', '穿刺攻击'],
+  antiCavalry: ['combat.primaryAttack.cavalry', '对骑兵攻击'],
+  meleeArmor: ['health.armorByClass.melee', '近战护甲'],
+  pierceArmor: ['health.armorByClass.pierce', '远程护甲'],
+  rangeMilli: ['combat.primaryMaxRangeMilli', '射程'],
+} as const;
+
+type UnitUpgrade = Pick<TechDef, 'id' | 'displayName' | 'age' | 'researchTicks'> & {
+  food: number;
+  gold: number;
+  prerequisite?: string;
+  gains: Partial<Record<keyof typeof upgradeStats, number>>;
+};
+
+function unitUpgrade(unit: string, building: string, spec: UnitUpgrade): TechDef {
+  const { id, displayName, age, researchTicks, food, gold, prerequisite, gains } = spec;
+  const modifiers: TechDef['modifiers'] = [];
+  const effects: string[] = [];
+  for (const key of Object.keys(upgradeStats) as (keyof typeof upgradeStats)[]) {
+    const value = gains[key];
+    if (value === undefined) continue;
+    const [stat, label] = upgradeStats[key];
+    modifiers.push({ id: `${id}_${key}`, target: { defIds: [unit] }, stat, op: 'add', value });
+    effects.push(`${label} +${key === 'rangeMilli' ? `${value / 1000} 格` : value}`);
+  }
+  return {
+    id, displayName, age, researchTicks,
+    description: `晋升为${displayName}，${effects.join('，')}。`,
+    cost: { food, wood: 0, gold, stone: 0 },
+    requiresTechIds: prerequisite ? [prerequisite] : [],
+    researchedAtIds: [building],
+    displayNameOverrides: { [unit]: displayName },
+    modifiers, hooks: [], unlocksEntityIds: [],
+  };
+}
+
 /**
  * Full 4-Age Directed Acyclic Graph (DAG) Tech Tree:
  * - Economy chains (Town Center / Lumber / Mining / Mill)
@@ -183,6 +222,44 @@ export const BASE_TECHS: TechDef[] = [
     hooks: [],
     unlocksEntityIds: [],
   },
+
+  // ===================== MILITARY UNIT UPGRADES =====================
+  unitUpgrade('militia', 'barracks', {
+    id: 'man_at_arms', displayName: '武装剑士', age: 'feudal', food: 100, gold: 40, researchTicks: 500,
+    gains: { hp: 15, melee: 2 },
+  }),
+  unitUpgrade('militia', 'barracks', {
+    id: 'long_swordsman', displayName: '长剑士', age: 'castle', food: 150, gold: 65, researchTicks: 700,
+    prerequisite: 'man_at_arms', gains: { hp: 20, melee: 3, meleeArmor: 1 },
+  }),
+  unitUpgrade('militia', 'barracks', {
+    id: 'champion', displayName: '冠军剑士', age: 'imperial', food: 500, gold: 250, researchTicks: 1000,
+    prerequisite: 'long_swordsman', gains: { hp: 25, melee: 4, meleeArmor: 1, pierceArmor: 1 },
+  }),
+  unitUpgrade('spearman', 'barracks', {
+    id: 'pikeman', displayName: '重装长枪兵', age: 'castle', food: 160, gold: 90, researchTicks: 650,
+    gains: { hp: 15, antiCavalry: 4 },
+  }),
+  unitUpgrade('spearman', 'barracks', {
+    id: 'halberdier', displayName: '帝国戟兵', age: 'imperial', food: 350, gold: 200, researchTicks: 900,
+    prerequisite: 'pikeman', gains: { hp: 15, antiCavalry: 5, melee: 2 },
+  }),
+  unitUpgrade('archer', 'archery_range', {
+    id: 'crossbowman', displayName: '弩手', age: 'castle', food: 175, gold: 125, researchTicks: 700,
+    gains: { hp: 10, pierce: 2, rangeMilli: 500 },
+  }),
+  unitUpgrade('archer', 'archery_range', {
+    id: 'arbalester', displayName: '劲弩手', age: 'imperial', food: 350, gold: 250, researchTicks: 900,
+    prerequisite: 'crossbowman', gains: { hp: 10, pierce: 2 },
+  }),
+  unitUpgrade('scout_cavalry', 'stable', {
+    id: 'light_cavalry', displayName: '轻骑兵', age: 'castle', food: 150, gold: 50, researchTicks: 650,
+    gains: { hp: 20, melee: 2 },
+  }),
+  unitUpgrade('knight', 'stable', {
+    id: 'cavalier', displayName: '帝国圣骑', age: 'imperial', food: 400, gold: 300, researchTicks: 1000,
+    gains: { hp: 25, melee: 3, meleeArmor: 1, pierceArmor: 1 },
+  }),
 
   // ===================== BLACKSMITH (4 CLASSIC LINES) =====================
   {

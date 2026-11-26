@@ -15,6 +15,7 @@ export class NavGrid {
   revision = 0;
 
   private readonly terrainMask: Uint8Array;
+  private readonly elevation: readonly number[];
   private readonly obstacleCount: Uint32Array;
   private readonly gateTotal: Uint32Array;
   private readonly gateCount = new Map<number, Map<number, number>>();
@@ -24,6 +25,7 @@ export class NavGrid {
   constructor(map: MapDocument) {
     this.width = map.width;
     this.height = map.height;
+    this.elevation = map.elevation;
     const total = this.width * this.height;
     this.terrainMask = new Uint8Array(total);
     this.obstacleCount = new Uint32Array(total);
@@ -95,9 +97,15 @@ export class NavGrid {
   }
 
   canPlaceBuilding(tileX: number, tileY: number, tilesX: number, tilesY: number): boolean {
+    let lowest = Infinity, highest = -Infinity;
     for (let dy = 0; dy < tilesY; dy++) {
       for (let dx = 0; dx < tilesX; dx++) {
-        if (!this.isWalkable(tileX + dx, tileY + dy, PassabilityDomain.LAND)) return false;
+        const x = tileX + dx, y = tileY + dy;
+        if (!this.isWalkable(x, y, PassabilityDomain.LAND)) return false;
+        const height = this.elevation[this.index(x, y)]!;
+        lowest = Math.min(lowest, height);
+        highest = Math.max(highest, height);
+        if (highest - lowest > 1) return false;
       }
     }
     return true;

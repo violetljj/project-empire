@@ -18,12 +18,24 @@ interface OverlayNode {
   fog: FogSubject;
 }
 
+interface TacticalNode extends OverlayNode {
+  groundMarks: THREE.Group;
+}
+
+const visionShader = `
+  uniform sampler2D vision;
+  varying vec3 fieldPosition;
+  bool inSight() {
+    return texelFetch(vision, ivec2(floor(fieldPosition.xz)), 0).b > 0.5;
+  }`;
+
 const PUFF = {
   hearth: { color: 0xd8cfc0, alpha: 0.27, rise: 0.50, life: 1.85, from: 0.48, to: 1.45, aspect: 1.15 },
   ash:    { color: 0xaaa59d, alpha: 0.42, rise: 0.64, life: 1.55, from: 0.72, to: 1.95, aspect: 1.16 },
   soot:   { color: 0x393432, alpha: 0.68, rise: 0.88, life: 1.80, from: 1.05, to: 2.60, aspect: 1.12 },
   flame:  { color: 0xffa32e, alpha: 0.91, rise: 1.27, life: 0.48, from: 1.05, to: 0.18, aspect: 2.25 },
   dust:   { color: 0xa99677, alpha: 0.52, rise: 0.35, life: 1.10, from: 1.75, to: 3.30, aspect: 0.68 },
+  hoof:   { color: 0xcbb48e, alpha: 0.32, rise: 0.36, life: 0.52, from: 0.60, to: 1.60, aspect: 0.58 },
 };
 type PuffKind = keyof typeof PUFF;
 type WorkKind = 'wood' | 'mine' | 'food' | 'build' | 'repair';
@@ -80,6 +92,13 @@ export class VfxSystem {
   private readonly beamGeo = new THREE.CylinderGeometry(0.07, 0.21, 3.4, 20, 6, true).translate(0, 1.7, 0);
   private readonly puffGeo = new THREE.IcosahedronGeometry(0.15, 0);
   private readonly pulseGeo = new THREE.RingGeometry(0.18, 0.34, 20).rotateX(-Math.PI / 2);
+  private readonly chantGeo = new THREE.PlaneGeometry(1, 1, 1, 16);
+  private readonly chants = new Map<EntityId, { caster: TacticalNode; target: TacticalNode; ribbon: THREE.Mesh }>();
+  private readonly guards = new Map<EntityId, THREE.Mesh>();
+  private readonly chantInk: THREE.ShaderMaterial;
+  private readonly guardInk: THREE.ShaderMaterial;
+  private readonly chantDirection = new THREE.Vector3();
+  private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 5),
     new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0x4a3b00 }));
   private readonly boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18),
@@ -113,7 +132,51 @@ export class VfxSystem {
       }`,
   });
 
-  constructor(private readonly scene: THREE.Scene) {
+  constructor(private readonly scene: THREE.Scene, private readonly fogTexture: THREE.DataTexture) {
+    const vision = { value: fogTexture };
+    this.chantInk = new THREE.ShaderMaterial({
+      uniforms: { vision, time: { value: 0 } },
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      vertexShader: `uniform float time; varying vec2 strip; varying vec3 fieldPosition;
+        void main() {
+          strip = uv;
+          vec2 axis = modelViewMatrix[1].xy;
+          vec2 side = vec2(-axis.y, axis.x) / max(length(axis), .001);
+          fieldPosition = (modelMatrix * vec4(0., position.y, 0., 1.)).xyz;
+          fieldPosition.y += sin(3.14159 * uv.y) * (.16 + .025 * sin(time * 3.));
+          fieldPosition += transpose(mat3(viewMatrix)) * vec3(side * position.x * .15, 0.);
+          gl_Position = projectionMatrix * viewMatrix * vec4(fieldPosition, 1.);
+        }`,
+      fragmentShader: `${visionShader}
+        uniform float time; varying vec2 strip;
+        void main() {
+          if (!inSight()) discard;
+          float r = abs(strip.x * 2. - 1.);
+          float core = 1. - smoothstep(.04, .32, r);
+          float wave = .5 + .5 * cos(16. * strip.y - time * 4.);
+          float alpha = (.32 + .54 * wave) * (core + .27 * (1. - r));
+          gl_FragColor = vec4(mix(vec3(.85,.42,.10), vec3(1.,.83,.48), core), alpha);
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.guardInk = new THREE.ShaderMaterial({
+      uniforms: { vision }, transparent: true, depthWrite: false,
+      vertexShader: `varying vec2 mark; varying vec3 fieldPosition;
+        void main() {
+          mark = uv * 2. - 1.;
+          fieldPosition = (modelMatrix * vec4(position, 1.)).xyz;
+          gl_Position = projectionMatrix * viewMatrix * vec4(fieldPosition, 1.);
+        }`,
+      fragmentShader: `${visionShader}
+        varying vec2 mark; void main() {
+          if (!inSight()) discard;
+          float r = length(mark), aa = max(.016, fwidth(r));
+          float rim = 1. - smoothstep(.008, aa + .025, abs(r - .78));
+          float glow = 1. - smoothstep(.012, .14, abs(r - .78));
+          gl_FragColor = vec4(.32,.56,.72, .46 * rim + .22 * glow);
+          #include <colorspace_fragment>
+        }`,
+    });
     this.ringGeo = new THREE.RingGeometry(0.45, 0.72, 28);
     this.ringGeo.rotateX(-Math.PI / 2);
     const positions = this.beamGeo.getAttribute('position');
@@ -125,7 +188,8 @@ export class VfxSystem {
     this.beamGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   }
 
-  spawnFootstep(x: number, surface: number, z: number, water: boolean, yaw: number): void {
+  spawnFootstep(x: number, surface: number, z: number, water: boolean, yaw: number, charging = false): void {
+    if (charging && !water && this.isVisible(x, z)) this.spawnSmokePuff(x, surface + 0.09, z, 'hoof');
     if (this.footsteps.length >= 48) return;
     const material = this.stepInk.clone();
     material.uniforms.water!.value = water ? 1 : 0;
@@ -329,7 +393,75 @@ export class VfxSystem {
     this.scatter(wx, wy + 0.45, wz, 'foil', 0xedc36f, 5, 0.42, 0.95);
   }
 
+  syncTactics(snapshot: RenderSnapshot, nodes: ReadonlyMap<EntityId, TacticalNode>,
+    heightAt: (x: number, z: number) => number): void {
+    for (const [id, chant] of this.chants) {
+      const caster = nodes.get(id), targetId = caster?.entity.convertingTargetId;
+      if (caster === chant.caster && targetId !== undefined && nodes.get(targetId) === chant.target &&
+          caster.fog.state === FogState.VISIBLE && chant.target.fog.state === FogState.VISIBLE) continue;
+      chant.ribbon.removeFromParent();
+      this.chants.delete(id);
+    }
+    for (const [id, guard] of this.guards) {
+      const node = nodes.get(id);
+      if (node?.entity.bracing && node.fog.state === FogState.VISIBLE && guard.parent === node.groundMarks) continue;
+      guard.removeFromParent();
+      this.guards.delete(id);
+    }
+    for (const e of snapshot.entities) {
+      if (!e.bracing && e.convertingTargetId === undefined) continue;
+      const node = nodes.get(e.id);
+      if (!node || node.fog.state !== FogState.VISIBLE) continue;
+      if (e.bracing && !this.guards.has(e.id)) {
+        const guard = new THREE.Mesh(this.stepGeo, this.guardInk);
+        guard.position.y = .012;
+        guard.scale.setScalar(Math.max(.87, (e.radiusMilli ?? 300) * 2.4 / MILLI_TILE));
+        node.groundMarks.add(guard);
+        this.guards.set(e.id, guard);
+      }
+      if (e.convertingTargetId === undefined || this.chants.has(e.id)) continue;
+      const target = nodes.get(e.convertingTargetId);
+      if (!target || target.fog.state !== FogState.VISIBLE) continue;
+      const ribbon = new THREE.Mesh(this.chantGeo, this.chantInk);
+      this.scene.add(ribbon);
+      this.chants.set(e.id, { caster: node, target, ribbon });
+    }
+    for (const event of snapshot.events) {
+      if (event.type !== 'unit_converted') continue;
+      const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE;
+      if (!this.isVisible(x, z)) continue;
+      const y = heightAt(x, z);
+      this.scatter(x, y + .12, z, 'spark', 0xffdb87, 12, 1.15, .69);
+      const ink = new THREE.MeshBasicMaterial({ color: 0xffd789, transparent: true, depthWrite: false, opacity: .86 });
+      ink.onBeforeCompile = shader => {
+        shader.uniforms.vision = { value: this.fogTexture };
+        shader.vertexShader = 'varying vec3 fieldPosition;\n' + shader.vertexShader.replace('#include <project_vertex>',
+          '#include <project_vertex>\n fieldPosition = (modelMatrix * vec4(transformed, 1.)).xyz;');
+        shader.fragmentShader = visionShader + shader.fragmentShader.replace('#include <clipping_planes_fragment>',
+          '#include <clipping_planes_fragment>\n if (!inSight()) discard;');
+      };
+      const ring = new THREE.Mesh(this.flareRing, ink);
+      ring.position.set(x, y + .065, z);
+      const node = nodes.get(event.entityId);
+      if (node) ring.quaternion.copy(node.groundMarks.quaternion);
+      this.scene.add(ring);
+      this.waves.push({ mesh: ring, age: 0, life: .88, maxScale: 2.4 });
+    }
+  }
+
   update(dtSec: number, realDt = dtSec): void {
+    this.chantInk.uniforms.time!.value += dtSec;
+    for (const { caster, target, ribbon } of this.chants.values()) {
+      const a = caster.root.position, b = target.root.position;
+      const fromY = a.y + caster.modelHeight * .72, toY = b.y + target.modelHeight * .55;
+      const direction = this.chantDirection.set(b.x - a.x, toY - fromY, b.z - a.z);
+      const length = direction.length();
+      ribbon.visible = length > .03 && this.isVisible(a.x, a.z) && this.isVisible(b.x, b.z);
+      if (!ribbon.visible) continue;
+      ribbon.position.set((a.x + b.x) / 2, (fromY + toY) / 2, (a.z + b.z) / 2);
+      ribbon.quaternion.setFromUnitVectors(this.up, direction.multiplyScalar(1 / length));
+      ribbon.scale.y = length;
+    }
     for (let i = this.labels.length - 1; i >= 0; i--) {
       const label = this.labels[i]!;
       label.age += realDt;
@@ -423,7 +555,9 @@ export class VfxSystem {
 
       const progress = entity.constructionProgress ?? 1;
       const underBuild = entity.kind === 'building' && progress < 1;
-      if (!isSelected && !underBuild && entity.hp >= entity.maxHp) continue;
+      const showBar = isSelected || underBuild || entity.hp < entity.maxHp;
+      const rank = entity.kind === 'unit' ? entity.veteranRank ?? 0 : 0;
+      if (!showBar && !rank) continue;
 
       tmp.copy(node.root.position);
       tmp.y += node.modelHeight * Math.max(0.18, progress) + 0.16;
@@ -434,6 +568,19 @@ export class VfxSystem {
       const y = Math.round(sp.y - top);
       if (x < -w || x > width || y < 0 || y > height) continue;
 
+      if (rank) {
+        const stars = rank === 2 ? '★★' : '★';
+        const sx = x + w / 2, sy = y - (showBar ? 5 : 0);
+        ctx.font = 'bold 11px Georgia, "Microsoft YaHei", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#554125';
+        ctx.strokeText(stars, sx, sy);
+        ctx.fillStyle = '#f9d88d';
+        ctx.fillText(stars, sx, sy);
+      }
+      if (!showBar) continue;
       const ratio = underBuild ? progress : Math.max(0, Math.min(1, entity.hp / Math.max(1, entity.maxHp)));
       ctx.fillStyle = 'rgba(25, 33, 28, 0.94)';
       ctx.fillRect(x - 2, y - 1, w + 4, h + 2);
@@ -503,6 +650,13 @@ export class VfxSystem {
   }
 
   dispose(): void {
+    for (const { ribbon } of this.chants.values()) ribbon.removeFromParent();
+    for (const guard of this.guards.values()) guard.removeFromParent();
+    this.chants.clear();
+    this.guards.clear();
+    this.chantInk.dispose();
+    this.chantGeo.dispose();
+    this.guardInk.dispose();
     for (const { mesh } of this.projectiles.values()) this.scene.remove(mesh);
     this.projectiles.clear();
     for (const template of [this.arrow, this.boulder]) {

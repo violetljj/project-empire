@@ -25,7 +25,7 @@ import {
 } from './engine/entity-lifecycle.js';
 import { stepProduction } from './engine/production-phase.js';
 import { computeStateHash, exportReplay, getPlayerView, getRenderSnapshot } from './engine/snapshot-builder.js';
-import { stepGarrisonOrders } from './engine/unit-orders.js';
+import { cancelMarch, stepGarrisonOrders } from './engine/unit-orders.js';
 import { NavGrid } from './nav/nav-grid.js';
 import { stepCombatSystem } from './systems/combat.js';
 import { initializeDiplomacy } from './systems/diplomacy.js';
@@ -36,6 +36,17 @@ import { stepTradeAndGatesSystem } from './systems/trade-civic.js';
 import { startRegicide, stepVictorySystem } from './systems/victory.js';
 import { WildlifeSystem } from './systems/wildlife.js';
 import type { SimEntity, SimInitConfig, SimPlayerState, SimProjectile } from './types.js';
+
+function describeOrders(commands: readonly SimCommand[]): string {
+  const types = new Set(commands.map(cmd => cmd.type));
+  if (types.has('attack_move') || types.has('attack_target') || types.has('attack_ground')) return '前线进攻';
+  if (types.has('advance_age') || types.has('research')) return '攀升科技';
+  if (types.has('build')) return '营建扩城';
+  if (types.has('train')) return '扩军备战';
+  if (types.has('gather')) return '统筹采掘';
+  if (types.has('move')) return '行军侦察';
+  return '调度部队';
+}
 
 export class SimEngine {
   readonly registry: ContentRegistry;
@@ -162,8 +173,13 @@ export class SimEngine {
     return spawnEntityAtTile(this, this.state, defId, ownerId, tileX, tileY, isComplete, facingMilliDeg);
   }
 
-  step(externalCommands: readonly SimCommand[] = []): void {
-    const tickCommands: SimCommand[] = [...externalCommands];
+  private dispatchTick(externalCommands: readonly SimCommand[]): void {
+    // Hand a seat over before polling it; disabling on a decision tick issues no last AI order.
+    for (const cmd of externalCommands) {
+      if (cmd.type === 'set_player_autopilot') executeCommand(this, this.state, cmd);
+    }
+    const recorded: SimCommand[] = [...externalCommands];
+    const autopilot: SimCommand[] = [];
 
     // Poll AI controllers via strict Fog-of-War PlayerView
     const aiPlayerIds = Array.from(this.aiControllers.keys()).sort((a, b) => a - b);
@@ -171,17 +187,24 @@ export class SimEngine {
       const ai = this.aiControllers.get(pid);
       const player = this.players.get(pid);
       if (!ai || !player || player.defeated) continue;
-      const view = this.getPlayerView(pid);
-      const cmds = ai.decide(view);
-      for (const c of cmds) if (!c.type.startsWith('debug_')) tickCommands.push(c);
+      const cmds = ai.decide(this.getPlayerView(pid)).filter(c =>
+        c.playerId === pid && !c.type.startsWith('debug_') && c.type !== 'set_player_autopilot');
+      if (cmds.length === 0) continue;
+      player.autopilotStatus = describeOrders(cmds);
+      (player.autopilotEnabled ? autopilot : recorded).push(...cmds);
     }
 
-    if (tickCommands.length > 0) {
-      this.state.commandLog.push({ tick: this.tick, commands: structuredClone(tickCommands) });
-      for (const cmd of tickCommands) {
-        executeCommand(this, this.state, cmd);
-      }
+    // Ordinary AI seats play back from the command log. Toggled seats regenerate their
+    // decisions from the recorded handoff and the same pre-command fog view, exactly once.
+    if (recorded.length) this.state.commandLog.push({ tick: this.tick, commands: structuredClone(recorded) });
+    for (const cmd of recorded) {
+      if (cmd.type !== 'set_player_autopilot') executeCommand(this, this.state, cmd);
     }
+    for (const cmd of autopilot) executeCommand(this, this.state, cmd);
+  }
+
+  step(externalCommands: readonly SimCommand[] = []): void {
+    this.dispatchTick(externalCommands);
 
     stepGarrisonOrders(this, this.state);
 
@@ -217,7 +240,10 @@ export class SimEngine {
       },
     });
 
-    stepRelicMonkSystem(this);
+    stepRelicMonkSystem(this, this.state.pendingEvents, target => {
+      cancelMarch(this.state, target);
+      recomputePopulations(this, this.state);
+    });
     this.wildlife.stepWildlifeSystem(this, this.state.initSeed);
     this.state.motion.step({
       march: this.state.march,

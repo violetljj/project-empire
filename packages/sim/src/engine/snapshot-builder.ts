@@ -12,6 +12,7 @@ import {
 } from '@empire/contracts';
 import { StateHasher, milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import { hashCombatMotion, projectileChargeBonus } from '../systems/combat.js';
 import { getStance, isHostile, isMutualAlly, takeSnapshotEvents } from '../systems/diplomacy.js';
 import type { EngineState } from './engine-state.js';
 
@@ -51,6 +52,8 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeString(p.age);
     h.writeInt(p.defeated ? 1 : 0);
     h.writeInt(p.autoReseedFarms ? 1 : 0);
+    h.writeInt(p.autopilotEnabled ? 1 : 0);
+    h.writeString(p.autopilotDifficulty ?? '');
     for (const otherId of playerIds) h.writeString(getStance(p, otherId));
     h.writeInt(p.researchedTechIds.size);
     for (const techId of [...p.researchedTechIds].sort()) h.writeString(techId);
@@ -65,6 +68,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(e.x);
     h.writeInt(e.y);
     h.writeInt(e.hp);
+    h.writeInt(e.maxHp);
     h.writeInt(e.carryAmount);
     h.writeInt(e.resourceRemaining ?? -1);
     h.writeInt(e.resourceFelled ? 1 : 0);
@@ -75,6 +79,17 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(e.gatherTargetId ?? -1);
     h.writeInt(e.dropOffTargetId ?? -1);
     h.writeInt(e.attackCooldownTicks);
+    h.writeInt(e.killCount ?? 0);
+    h.writeInt(e.veteranRank ?? 0);
+    h.writeInt(e.chargeDistMilli ?? 0);
+    h.writeInt(e.chargeReady ? 1 : 0);
+    h.writeInt(e.bracing ? 1 : 0);
+    h.writeInt(e.convertTargetId ?? -1);
+    h.writeInt(e.convertProgressTicks ?? 0);
+    h.writeInt(e.convertCooldownTicks ?? 0);
+    h.writeInt(e.attackGroundTarget?.x ?? -1);
+    h.writeInt(e.attackGroundTarget?.y ?? -1);
+    hashCombatMotion(h, e);
     h.writeInt(e.carryingRelicId ?? -1);
     h.writeInt(e.relicCount ?? 0);
     h.writeInt(e.garrisonedInId ?? -1);
@@ -108,6 +123,9 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(shot.ownerId);
     h.writeInt(shot.sourceEntityId);
     h.writeInt(shot.targetEntityId ?? -1);
+    h.writeInt(shot.startX);
+    h.writeInt(shot.startY);
+    h.writeInt(projectileChargeBonus(shot));
     h.writeInt(shot.targetX);
     h.writeInt(shot.targetY);
     h.writeInt(shot.elapsedTicks);
@@ -169,7 +187,7 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
       }
     } else {
       const other = engine.players.get(e.ownerId);
-      if (other && isHostile(player, other) && fogVal === FogState.VISIBLE) {
+      if (other && isHostile(player, other) && fogVal === FogState.VISIBLE && !engine.getDefForEntity(e).tags.includes('herdable')) {
         visibleEnemies.push(viewItem);
       }
     }
@@ -270,6 +288,10 @@ export function getRenderSnapshot(
       gateLocked: e.gateLocked,
       gateOpen: e.gateOpen,
       townBellActive: e.townBellActive,
+      veteranRank: e.veteranRank,
+      chargeReady: e.chargeReady,
+      bracing: e.bracing,
+      convertingTargetId: e.convertTargetId,
       rallyX: e.rallyPoint?.x,
       rallyY: e.rallyPoint?.y,
       productionQueue: e.productionQueue.length > 0 ? e.productionQueue.map((q) => ({ ...q })) : undefined,
@@ -297,6 +319,9 @@ export function getRenderSnapshot(
     defeated: p.defeated,
     diplomacy: Object.fromEntries(p.diplomacy ?? []),
     autoReseedFarms: p.autoReseedFarms ?? false,
+    autopilotEnabled: p.autopilotEnabled ?? false,
+    autopilotDifficulty: p.autopilotDifficulty,
+    autopilotStatus: p.autopilotStatus,
   }));
 
   const events = takeSnapshotEvents(state, viewerPlayerId, engine.tick);

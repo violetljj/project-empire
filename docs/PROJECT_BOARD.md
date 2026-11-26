@@ -16,26 +16,22 @@
 | **M3.8** | **活体世界交互与表现细节 + 朱漆鎏金 UI 升级**（村民贴边不打空气、树木倾倒留树桩/矿脉塌缩/动物侧卧/温和漫游、村民职业外观与携物、真脚手架建造、建筑 4 阶战损坍塌、受击白闪与完整死亡动画、Opus 朱漆鎏金 UI + `world-renderer.ts` 瘦身） | ✅ 已完成 (本轮合并) | **74/74 GLB PASS**、**93/93 单测全绿**、**大文件告警 0**、`data:lint --strict` 0 警告、`qa:visual` **7/7 PASS (115–240 FPS)** |
 | **M4A** | **双核起飞：次世代 3D 视觉标杆 + 帝国核心后端骨架**（3× 面数预算解锁 + `pbr_craft.py` + 8 大王牌精雕重制 + PMREM IBL/Bloom/云影/3D 草浪/融地贴花；动态外交三态/进贡/盟友视野/奇观圣物弑君胜利；贸易马车/中立商驿/动态物价/木门石门锁定/修理/警钟/自动续耕） | ✅ 已完成 (本轮归档) | **104/104 单测全绿**、**80/80 GLB PASS**、`data:lint --strict` **46/46 (100%)** 0 警告、`qa:visual` **8/8 PASS (132–238 FPS)**、**大文件告警 0** |
 | **M4B** | **M4 前端实操闭环 · 史诗动态配乐拟音 · 3D 资产 Wave 2 齐平**（多方 1v1/2v2/FFA/弑君大厅 + 外交进贡面板 + 拖拽拉墙 + 警钟/修理/城门/贸易/续耕 + 战报与战后结算；Web Audio 动态中世纪配乐与多层物理拟音；6 个 M4 专属 PBR 高模 + 4 个高反差旧资产重制 + 精致粒子/地形微法线/城门动效） | ✅ 已完成 (本轮归档) | **104/104 单测全绿**、**80/80 GLB PASS**、`data:lint --strict` **46/46 (100%)** 0 警告、`qa:visual` **8/8 PASS (122–234 FPS)**、**大文件告警 0** |
-| **M5** | **AI 托管观摩 · 大兵团战法 · 建筑防穿模 · 两张史诗新图 · 3D 资产 Wave 3**（主控 F6 随时 AI 托管/接管；建筑陡崖禁建 + 自适应石砌挡土台基彻底根治穿模悬空；僧侣招降/跨时代兵种升级线/骑兵冲锋/长矛拒马/侧背增伤/老兵升星/斥候夺羊/攻城轰地；《霜脊高地》与《丝路绿洲》新图；主城建筑与步骑 10 件 PBR 升维） | 🔄 进行中 (`TASK-031..034`) | 玩家随时观摩/接管算法、坡地零穿模、核心战法成型、全城建筑 PBR 齐平 |
-| **M6** | **海陆立体战场 & 中盘战略博弈**（码头/渔船/运输船/战舰/火船/爆破船 + 群岛内海图；疆域国界线、中立圣地/铁炉、时代双地标、帝国敕令、石墙登兵） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
-| **M7** | **八文明灵魂规则异化 · 动态四季/霜冬冰河 · 帝国肉鸽远征模式**（`AbilityDef` + `EffectHook` 零硬编码） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
+| **M5** | **AI 托管观摩 · 大兵团战法 · 建筑防穿模 · 两张史诗新图 · 3D 资产 Wave 3**（主控 F6 随时 AI 托管/接管；建筑陡崖禁建 + 自适应石砌挡土台基彻底根治穿模悬空；僧侣招降/跨时代兵种升级线/骑兵冲锋/长矛拒马/侧背增伤/老兵升星/斥候夺羊/攻城轰地；《霜脊高地》与《丝路绿洲》新图；主城建筑与步骑 10 件 PBR 升维） | ✅ 已完成 (本轮归档) | **113/113 单测全绿**、**80/80 GLB PASS**、**53 科技 · 6 地图**、`data:lint --strict` 0 警告、`qa:visual` **8/8 PASS (115–232 FPS)**、**大文件告警 0** |
+| **M6** | **空间与中盘战略深度局（`Zone / AuraGrid` 原语）**（建筑影响圈邻接协同/城堡烽火网、神圣遗址僧侣占领、隐匿密林真实伏击、古典疆域国界线、石墙登兵 + 分权 AI 副官（仅托内政/仅托军团）+ 3D 资产 Wave 4） | 📋 下一顺位（待对齐优先级） | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
+| **M7** | **双地标与双轨宏操深度局（`Ability / BuffInstance` + `Landmark` + `Prestige Deck`）**（时代双地标二选一、冲车步兵进驻加速/盾墙/火把拆楼、反攻城重弩炮/加农炮/爆破兵、帝国威望国策支援卡组、独立中立雇佣部族营地） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
+| **M8** | **文明规则异化 · 海陆群岛 · 动态昼夜/霜冬 · 肉鸽远征模式**（8 文明专属规则机制 + 码头/战船/群岛图 + 无缝战略缩放 + 5 关肉鸽遗物远征） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/` — M5 AI 托管 · 战法深化 · 建筑防穿模 · 史诗新图 · 资产 Wave 3）
+## 2. 当前活跃工单（`docs/tasks/`）
 
-| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
-| :--- | :--- | :--- | :--- | :---: |
-| [TASK-031](./tasks/TASK-031-m5-autopilot-tactics-and-slope-build.md) | 主控 AI 随时托管 · 陡崖禁建 · 招降/冲锋/拒马/侧背/老兵/夺羊/轰地 | Codex 1 | `sim/nav/nav-grid.ts`, `sim/engine.ts`, `engine/{command-dispatcher,snapshot-builder}.ts`, `systems/{combat,relic-monk,wildlife}.ts` | 🔄 进行中 |
-| [TASK-032](./tasks/TASK-032-assets-wave3-town-and-starter-units-pbr.md) | 3D 资产 Wave 3：主城日常建筑 & 民兵/轻骑 10 件次世代 PBR 升维 | Codex 2 | `packages/assets-gen/**`, `packages/client/public/assets/**` | 🔄 进行中 |
-| [TASK-033](./tasks/TASK-033-m5-two-epic-maps-upgrades-and-autopilot-ui.md) | 《霜脊高地》《丝路绿洲》2 张史诗新图 · 9 项兵种升级线 · AI 托管前端闭环 | Codex 3 | `data/packs/base/{maps,techs}.ts`, `sim/mapgen/**`, `client/src/app/**`, `client/src/ui/{hud-topbar.css,skirmish-lobby.ts}` | 🔄 进行中 |
-| [TASK-034](./tasks/TASK-034-building-slope-plinth-and-m5-visuals.md) | 根治不平地形建筑穿模（石砌挡土台基）· M5 战法视觉 · 雪原/沙漠增强 | Codex 4 | `client/src/render/{building-lifecycle-fx,world-renderer,vfx-system,terrain-builder}.ts` | 🔄 进行中 |
+> 当前无阻塞中的遗留工单（M5 `TASK-031..034` 已全部通过 `pnpm verify` + `pnpm data:lint --strict` + `pnpm qa:visual` 8/8 验收并归档）。
 
 ### 3D 次世代 PBR 资产升级波次追踪（目标：全库视觉 100% 齐平）
 - **Wave 1 (✅ M4A 已完工 · 8 件)**：`oak_tree`, `pine_tree`, `gold_mine`, `town_center_west_europe_dark`, `castle_west_europe_castle`, `villager`, `knight`, `archer`
 - **Wave 2 (✅ M4B 已完工 · 10 件)**：`stone_gate`, `palisade_gate`, `trade_cart`, `neutral_market`, `outpost`, `king`（6 新高模）+ `stone_wall`, `watch_tower_feudal`, `stone_mine`, `spearman`（4 高反差重制）
-- **Wave 3 (🔄 M5 进行中 · 10 件)**：`house_west_europe_{dark,feudal}`, `barracks_west_europe_dark`, `archery_range_west_europe_feudal`, `stable_west_europe_feudal`, `lumber_camp_dark`, `mining_camp_dark`, `mill_dark`, `militia`, `scout_cavalry`
-- **Wave 4 (📋 后续 · 生态/攻城/其余文明)**：`sheep`, `deer`, `berry_bush`, `palm_tree`, `farm`, `battering_ram`, `mangonel`, `monk` + 其余 6 大文明风格建筑 + 地形贴图 Normal/Roughness 配套升级
+- **Wave 3 (✅ M5 已完工 · 10 件)**：`house_west_europe_{dark,feudal}`, `barracks_west_europe_dark`, `archery_range_west_europe_feudal`, `stable_west_europe_feudal`, `lumber_camp_dark`, `mining_camp_dark`, `mill_dark`, `militia`, `scout_cavalry`
+- **Wave 4 (📋 下一波 · 生态/攻城/其余文明)**：`sheep`, `deer`, `berry_bush`, `palm_tree`, `farm`, `battering_ram`, `mangonel`, `monk`, `blacksmith`, `market` + 其余 6 大文明风格建筑 + 地形贴图 Normal/Roughness 配套升级
 
 ---
 
@@ -87,3 +83,7 @@
 | [TASK-028](./tasks/archive/TASK-028-assets-wave2-m4-bespoke-and-seam-remaster.md) | 3D 资产 Wave 2：6 个 M4 专属 PBR 高模 + 4 个高反差旧资产重制 | Codex 2 | ✅ |
 | [TASK-029](./tasks/archive/TASK-029-m4-frontend-diplomacy-trade-controls.md) | M4 前端实操闭环（多方大厅/外交进贡/拖拽拉墙/警钟/修理/城门/贸易/结算） | Codex 3 | ✅ |
 | [TASK-030](./tasks/archive/TASK-030-vfx-polish-gates-terrain-microrelief.md) | 3D 视觉精修（精致粒子/城门开关动画/信号光柱/地形微法线/4 方小地图） | Codex 4 | ✅ |
+| [TASK-031](./tasks/archive/TASK-031-m5-autopilot-tactics-and-slope-build.md) | 主控 AI 随时托管 · 陡崖禁建 · 招降/冲锋/拒马/侧背/老兵/夺羊/轰地 | Codex 1 | ✅ |
+| [TASK-032](./tasks/archive/TASK-032-assets-wave3-town-and-starter-units-pbr.md) | 3D 资产 Wave 3：主城日常建筑 & 民兵/轻骑 10 件次世代 PBR 升维 | Codex 2 | ✅ |
+| [TASK-033](./tasks/archive/TASK-033-m5-two-epic-maps-upgrades-and-autopilot-ui.md) | 《霜脊高地》《丝路绿洲》2 张史诗新图 · 9 项兵种升级线 · AI 托管前端闭环 | Codex 3 | ✅ |
+| [TASK-034](./tasks/archive/TASK-034-building-slope-plinth-and-m5-visuals.md) | 根治不平地形建筑穿模（石砌挡土台基）· M5 战法视觉 · 雪原/沙漠增强 | Codex 4 | ✅ |

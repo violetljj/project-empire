@@ -2,7 +2,7 @@ import { MILLI_TILE } from '@empire/contracts';
 import {
   centerOnSelection, centerOnTownCenter, game, setAttackMoveMode, showToast, sound,
 } from './game-state.js';
-import { activeCommandHotkeys, invalidateCommands, renderControlGroupBar, updateHud } from './hud-controller.js';
+import { activeCommandHotkeys, invalidateCommands, renderControlGroupBar, toggleAutopilot, updateHud } from './hud-controller.js';
 import type { SessionController } from './session-controller.js';
 
 let idleCycleIdx = 0;
@@ -16,12 +16,20 @@ export function bindKeyboardInput(session: SessionController): void {
       devDrawer.toggle();
       return;
     }
-    if (ev.target instanceof HTMLSelectElement || ev.target instanceof HTMLInputElement) return;
+    if (ev.code === 'F6' && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !document.querySelector('dialog[open]')) {
+      ev.preventDefault();
+      if (!ev.repeat) toggleAutopilot();
+      return;
+    }
+    if (ev.target instanceof HTMLElement && (ev.target.matches('input,select,textarea') || ev.target.isContentEditable)) return;
 
     if (ev.code === 'KeyT') {
-      if (lobbyModal.isOpen()) return;
-      const p0 = game.latestSnapshot?.players.find((p) => p.playerId === 0);
-      if (p0) techTreeModal.toggle(p0.civId, p0.age, p0.researchedTechIds);
+      if (ev.ctrlKey || ev.altKey || ev.metaKey || session.isModalOpen()) return;
+      ev.preventDefault();
+      if (ev.repeat) return;
+      const attackGround = activeCommandHotkeys.get('KeyT');
+      if (attackGround) attackGround();
+      else session.openTechTree();
       return;
     }
 

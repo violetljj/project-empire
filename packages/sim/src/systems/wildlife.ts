@@ -1,11 +1,37 @@
-import { GAIA_PLAYER_ID, MILLI_TILE, PassabilityDomain, type Vec2i } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, PassabilityDomain, type EntityId, type PlayerId, type Vec2i } from '@empire/contracts';
 import { atan2MilliDeg, cosDegMilli, isqrt, milliToTile, sinDegMilli } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { clearSweep } from '../nav/clearance.js';
-import type { SimEntity } from '../types.js';
+import { planRoute } from '../nav/march.js';
+import type { SimEntity, SimPlayerState } from '../types.js';
 
 const STEP = 22;
 const HOME_RADIUS = 2200;
+const CLAIM_RADIUS_SQ = (3 * MILLI_TILE) ** 2;
+
+function soleNearbyOwner(animal: SimEntity, units: readonly SimEntity[]): PlayerId | undefined {
+  let owner: PlayerId | undefined;
+  for (const unit of units) {
+    if ((unit.x - animal.x) ** 2 + (unit.y - animal.y) ** 2 > CLAIM_RADIUS_SQ) continue;
+    if (owner !== undefined && owner !== unit.ownerId) return;
+    owner = unit.ownerId;
+  }
+  return owner;
+}
+
+/** Herdable resources use the same slow gait as grazing; unit definitions use the ordinary march system. */
+export function moveHerdables(engine: SimEngine, player: SimPlayerState, ids: readonly EntityId[], target: Vec2i): void {
+  for (const id of new Set(ids)) {
+    const animal = engine.entities.get(id);
+    if (!animal || animal.ownerId !== player.playerId || animal.action === 'dead' || animal.resourceFelled) continue;
+    const def = engine.getDefForEntity(animal);
+    if (def.locomotion || !def.tags.includes('herdable')) continue;
+    const ground = { mask: PassabilityDomain.LAND, radius: def.footprint.radiusMilli ?? 0, team: player.team };
+    const goal = engine.nav.resolveGoal(target, ground.mask, ground.team);
+    animal.waypoints = goal ? planRoute(engine.nav, animal, goal, ground) : [];
+    animal.action = animal.waypoints.length ? 'moving' : 'idle';
+  }
+}
 
 function withinPasture(point: Vec2i, home: Vec2i): boolean {
   return (point.x - home.x) ** 2 + (point.y - home.y) ** 2 <= HOME_RADIUS ** 2;
@@ -22,27 +48,42 @@ export class WildlifeSystem {
 
   stepWildlifeSystem(engine: SimEngine, seed: number): void {
     const claimed = new Set<number>();
+    const units: SimEntity[] = [];
     for (const e of engine.entities.values()) {
-      if (e.action !== 'dead' && e.gatherTargetId !== undefined) claimed.add(e.gatherTargetId);
+      if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+      if (e.gatherTargetId !== undefined) claimed.add(e.gatherTargetId);
+      if (e.ownerId !== GAIA_PLAYER_ID && e.hp > 0 && !engine.players.get(e.ownerId)?.defeated) {
+        const def = engine.getDefForEntity(e);
+        if (def.kind === 'unit' && !def.tags.includes('herdable')) units.push(e);
+      }
     }
-    // All claims are known before any animal moves; animals never read each other's positions.
     for (const animal of engine.entities.values()) {
-      if (animal.ownerId !== GAIA_PLAYER_ID || animal.action === 'dead' || (animal.resourceRemaining ?? 0) <= 0) continue;
+      if (animal.action === 'dead' || (animal.resourceRemaining ?? 0) <= 0) continue;
       const def = engine.getDefForEntity(animal);
-      if (!def.tags.includes('herdable') && !def.tags.includes('huntable')) continue;
+      const herdable = def.tags.includes('herdable');
+      if (!herdable && (animal.ownerId !== GAIA_PLAYER_ID || !def.tags.includes('huntable'))) continue;
+      const owner = herdable && !animal.resourceFelled ? soleNearbyOwner(animal, units) : undefined;
+      if (owner !== undefined && owner !== animal.ownerId) {
+        animal.ownerId = owner;
+        animal.waypoints.length = 0;
+        animal.action = 'idle';
+      }
       if (animal.resourceFelled || claimed.has(animal.id)) {
         animal.waypoints.length = 0;
         if (animal.action === 'moving') animal.action = 'idle';
         continue;
       }
 
-      let state = this.grazing.get(animal);
-      if (!state) {
+      const wild = animal.ownerId === GAIA_PLAYER_ID;
+      if (!wild && (def.locomotion || !animal.waypoints.length)) continue;
+      const ground = { mask: PassabilityDomain.LAND, radius: def.footprint.radiusMilli ?? 0,
+        team: engine.players.get(animal.ownerId)?.team };
+      let state = wild ? this.grazing.get(animal) : undefined;
+      if (wild && !state) {
         state = { home: { x: animal.x, y: animal.y }, nextWalk: engine.tick + grazeHash(seed, animal.id, 0) % 12 };
         this.grazing.set(animal, state);
       }
-      const ground = { mask: PassabilityDomain.LAND, radius: def.footprint.radiusMilli ?? 0 };
-      if (engine.tick >= state.nextWalk) {
+      if (state && engine.tick >= state.nextWalk) {
         const roll = grazeHash(seed, animal.id, engine.tick);
         state.nextWalk = engine.tick + 80 + (roll >>> 16) % 61;
         const stride = 800 + (roll >>> 8) % 801;
@@ -70,7 +111,7 @@ export class WildlifeSystem {
         y: animal.y + Math.trunc(dy * STEP / length),
       };
       // A foundation can block grass that was clear when this leg began.
-      if (!withinPasture(next, state.home) || !clearSweep(engine.nav, animal, next, ground)) {
+      if ((state && !withinPasture(next, state.home)) || !clearSweep(engine.nav, animal, next, ground)) {
         animal.waypoints.length = 0;
         animal.action = 'idle';
         continue;
@@ -79,8 +120,8 @@ export class WildlifeSystem {
       animal.x = next.x;
       animal.y = next.y;
       animal.z = engine.map.elevation[milliToTile(next.y) * engine.map.width + milliToTile(next.x)]! * 750;
-      animal.action = arrived ? 'idle' : 'moving';
-      if (arrived) animal.waypoints.length = 0;
+      if (arrived) animal.waypoints.shift();
+      animal.action = animal.waypoints.length ? 'moving' : 'idle';
     }
   }
 }
