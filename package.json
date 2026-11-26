@@ -17,6 +17,7 @@
     "test:watch": "vitest",
     "sim:arena": "tsx tools/sim-arena/src/cli.ts",
     "assets:build": "tsx packages/assets-gen/src/build-assets.ts",
+    "assets:sync": "tsx packages/assets-gen/src/sync-assets.ts",
     "assets:validate": "tsx tools/asset-validator/src/cli.ts",
     "verify:fast": "pnpm typecheck && vitest run --config tools/qa-visual/fast-vitest.config.mjs",
     "qa:visual": "node tools/qa-visual/cli.mjs",

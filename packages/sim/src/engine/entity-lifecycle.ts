@@ -83,6 +83,7 @@ export function spawnEntityAtTile(
 }
 
 export function killEntity(engine: SimEngine, state: EngineState, entity: SimEntity): void {
+  state.carriedFarmIds.delete(entity.id);
   cancelMarch(state, entity);
   entity.hp = 0;
   entity.action = 'dead';

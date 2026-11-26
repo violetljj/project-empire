@@ -169,6 +169,25 @@ export class FoleySynth {
     });
   }
 
+  playPetardBlast(): void {
+    this.cue('petard', 0.20, (t, pitch) => {
+      this.friction(t, 0.085, 3600, 580, 0.42, 'lowpass');
+      this.tone(t, 122 * pitch, 0.50, 0.31, 45 * pitch);
+      this.friction(t + 0.02, 1.10, 1400, 70, 0.64, 'lowpass', 0.008);
+      this.tone(t + 0.06, 68 * pitch, 0.91, 0.18, 38 * pitch);
+      this.timber(t + 0.19, 172 * pitch, 0.072);
+      this.timber(t + 0.32, 121 * pitch, 0.042);
+    });
+  }
+
+  playMatchlock(): void {
+    this.cue('matchlock', 0.055, (t, pitch) => {
+      this.friction(t, 0.055, 6800, 2100, 0.55, 'highpass', 0.001);
+      this.tone(t + 0.002, 360 * pitch, 0.092, 0.17, 102 * pitch);
+      this.friction(t + 0.009, 0.18, 3100, 380, 0.36, 'lowpass');
+    });
+  }
+
   playRoyalEdictHorn(): void {
     this.cue('royal-edict', 1.3, (t, p) => {
       const root = 196 * p;

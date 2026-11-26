@@ -13,7 +13,11 @@ function building(
   return {
     id, logicalKey, url: `/assets/models/${folder}/${id}.glb`,
     archStyle: archStyles.find(style => id.includes('_' + style + '_')) ?? 'generic',
-    age, category: ['town_center', 'castle', 'wonder', 'neutral_market'].includes(logicalKey) ? 'building_landmark' : 'building_standard',
+    age, category: [
+      'town_center', 'castle', 'wonder', 'neutral_market',
+      'chapter_house', 'ovoo_pasture', 'imperial_academy', 'caravanserai_palace',
+      'mead_hall', 'aqueduct_cistern', 'sun_pyramid', 'steam_foundry',
+    ].includes(logicalKey) ? 'building_landmark' : 'building_standard',
     footprintTiles: [tiles, tiles], expectsTeamColor, scale: 1,
     expectedAnimations: logicalKey === 'mill' ? ['idle'] : [],
   };
@@ -128,6 +132,26 @@ export const catalogue = [
   ...from('gen_living_props.py', resource('prop_tree_stump', 1, [], 'props'),
     resource('prop_scaffold_frame', 2, [], 'props'),
     ...['wood', 'gold', 'stone', 'food'].map(kind => resource('prop_carry_' + kind, .6, [], 'props'))),
+  ...from('gen_m8b_generic_pack.py',
+    building('granary', 'granary', 2, 'feudal'),
+    building('guild_hall', 'guild_hall', 3, 'feudal'),
+    building('arsenal', 'arsenal', 3, 'castle'),
+    building('keep_tower', 'keep_tower', 2, 'castle'),
+    unit('heavy_crossbowman', false, 'generic', 'castle'),
+    unit('camel_rider', true, 'generic', 'castle'),
+    unit('hand_cannoneer', false, 'generic', 'imperial'),
+    unit('petard', false, 'generic', 'castle'),
+    unit('eagle_scout', false, 'meso_sun', 'dark'),
+    unit('nomad_horse_archer', true, 'steppe_nomad', 'feudal')),
+  ...from('gen_m8b_civ_landmarks.py',
+    building('chapter_house', 'chapter_house', 3, 'feudal'),
+    building('ovoo_pasture', 'ovoo_pasture', 2, 'dark'),
+    building('imperial_academy', 'imperial_academy', 3, 'feudal'),
+    building('caravanserai_palace', 'caravanserai_palace', 3, 'feudal'),
+    building('mead_hall', 'mead_hall', 3, 'feudal'),
+    building('aqueduct_cistern', 'aqueduct_cistern', 2, 'dark'),
+    building('sun_pyramid', 'sun_pyramid', 3, 'feudal'),
+    building('steam_foundry', 'steam_foundry', 3, 'feudal')),
 ];
 
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);

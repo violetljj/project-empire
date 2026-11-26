@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T20:36:16.885Z",
+  "generatedAt": "2026-11-26T22:01:11.249Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -111,21 +111,6 @@
       "scale": 1
     },
     {
-      "id": "barracks_west_europe_feudal",
-      "url": "/assets/models/buildings/barracks_west_europe_feudal.glb",
-      "logicalKey": "barracks",
-      "archStyle": "west_europe",
-      "age": "feudal",
-      "category": "building_standard",
-      "footprintTiles": [
-        3,
-        3
-      ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [],
-      "scale": 1
-    },
-    {
       "id": "archery_range_west_europe_feudal",
       "url": "/assets/models/buildings/archery_range_west_europe_feudal.glb",
       "logicalKey": "archery_range",
@@ -156,10 +141,40 @@
       "scale": 1
     },
     {
+      "id": "barracks_west_europe_feudal",
+      "url": "/assets/models/buildings/barracks_west_europe_feudal.glb",
+      "logicalKey": "barracks",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
       "id": "palisade_wall",
       "url": "/assets/models/buildings/palisade_wall.glb",
       "logicalKey": "palisade_wall",
       "archStyle": "generic",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stone_gate",
+      "url": "/assets/models/buildings/stone_gate.glb",
+      "logicalKey": "stone_gate",
+      "archStyle": "generic",
+      "age": "feudal",
       "category": "building_standard",
       "footprintTiles": [
         1,
@@ -195,6 +210,51 @@
         1
       ],
       "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "palisade_gate",
+      "url": "/assets/models/buildings/palisade_gate.glb",
+      "logicalKey": "palisade_gate",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "outpost",
+      "url": "/assets/models/buildings/outpost.glb",
+      "logicalKey": "outpost",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "neutral_market",
+      "url": "/assets/models/buildings/neutral_market.glb",
+      "logicalKey": "neutral_market",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": false,
       "expectedAnimations": [],
       "scale": 1
     },
@@ -259,6 +319,21 @@
       "scale": 1
     },
     {
+      "id": "siege_workshop_west_europe_castle",
+      "url": "/assets/models/buildings/siege_workshop_west_europe_castle.glb",
+      "logicalKey": "siege_workshop",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
       "id": "market_west_europe_feudal",
       "url": "/assets/models/buildings/market_west_europe_feudal.glb",
       "logicalKey": "market",
@@ -277,21 +352,6 @@
       "id": "monastery_west_europe_castle",
       "url": "/assets/models/buildings/monastery_west_europe_castle.glb",
       "logicalKey": "monastery",
-      "archStyle": "west_europe",
-      "age": "castle",
-      "category": "building_standard",
-      "footprintTiles": [
-        3,
-        3
-      ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [],
-      "scale": 1
-    },
-    {
-      "id": "siege_workshop_west_europe_castle",
-      "url": "/assets/models/buildings/siege_workshop_west_europe_castle.glb",
-      "logicalKey": "siege_workshop",
       "archStyle": "west_europe",
       "age": "castle",
       "category": "building_standard",
@@ -579,47 +639,47 @@
       "scale": 1
     },
     {
-      "id": "militia",
-      "url": "/assets/models/units/militia.glb",
-      "logicalKey": "militia",
-      "archStyle": "generic",
-      "category": "infantry",
-      "footprintTiles": [
-        0.9,
-        0.9
-      ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [
-        "idle",
-        "walk",
-        "attack",
-        "death"
-      ],
-      "scale": 1
-    },
-    {
-      "id": "spearman",
-      "url": "/assets/models/units/spearman.glb",
-      "logicalKey": "spearman",
-      "archStyle": "generic",
-      "category": "infantry",
-      "footprintTiles": [
-        0.9,
-        0.9
-      ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [
-        "idle",
-        "walk",
-        "attack",
-        "death"
-      ],
-      "scale": 1
-    },
-    {
       "id": "archer",
       "url": "/assets/models/units/archer.glb",
       "logicalKey": "archer",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "knight",
+      "url": "/assets/models/units/knight.glb",
+      "logicalKey": "knight",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "militia",
+      "url": "/assets/models/units/militia.glb",
+      "logicalKey": "militia",
       "archStyle": "generic",
       "category": "infantry",
       "footprintTiles": [
@@ -655,14 +715,14 @@
       "scale": 1
     },
     {
-      "id": "knight",
-      "url": "/assets/models/units/knight.glb",
-      "logicalKey": "knight",
+      "id": "spearman",
+      "url": "/assets/models/units/spearman.glb",
+      "logicalKey": "spearman",
       "archStyle": "generic",
-      "category": "cavalry_siege",
+      "category": "infantry",
       "footprintTiles": [
-        1.4,
-        1.4
+        0.9,
+        0.9
       ],
       "expectsTeamColor": true,
       "expectedAnimations": [
@@ -672,6 +732,46 @@
         "death"
       ],
       "scale": 1
+    },
+    {
+      "id": "king",
+      "url": "/assets/models/units/king.glb",
+      "logicalKey": "king",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "infantry",
+      "footprintTiles": [
+        0.6,
+        0.6
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "trade_cart",
+      "url": "/assets/models/units/trade_cart.glb",
+      "logicalKey": "trade_cart",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        0.72,
+        0.72
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1.85
     },
     {
       "id": "battering_ram",
@@ -711,6 +811,69 @@
         "pack",
         "unpack",
         "fire"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "trebuchet",
+      "url": "/assets/models/units/trebuchet.glb",
+      "logicalKey": "trebuchet",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.5,
+        1.5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death",
+        "pack",
+        "unpack",
+        "fire"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "springald",
+      "url": "/assets/models/units/springald.glb",
+      "logicalKey": "springald",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        0.84,
+        0.84
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "bombard_cannon",
+      "url": "/assets/models/units/bombard_cannon.glb",
+      "logicalKey": "bombard_cannon",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        0.96,
+        0.96
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
       ],
       "scale": 1
     },
@@ -974,14 +1137,14 @@
       "scale": 1
     },
     {
-      "id": "berry_bush",
-      "url": "/assets/models/nature/berry_bush.glb",
-      "logicalKey": "berry_bush",
+      "id": "oak_tree",
+      "url": "/assets/models/nature/oak_tree.glb",
+      "logicalKey": "oak_tree",
       "archStyle": "generic",
       "category": "resource",
       "footprintTiles": [
-        1.2,
-        1.2
+        1.4,
+        1.4
       ],
       "expectsTeamColor": false,
       "expectedAnimations": [],
@@ -1005,14 +1168,45 @@
       "scale": 1
     },
     {
-      "id": "oak_tree",
-      "url": "/assets/models/nature/oak_tree.glb",
-      "logicalKey": "oak_tree",
+      "id": "deer",
+      "url": "/assets/models/nature/deer.glb",
+      "logicalKey": "deer",
       "archStyle": "generic",
       "category": "resource",
       "footprintTiles": [
-        1.4,
-        1.4
+        1,
+        1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [
+        "idle",
+        "walk"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "berry_bush",
+      "url": "/assets/models/nature/berry_bush.glb",
+      "logicalKey": "berry_bush",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.2,
+        1.2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "relic",
+      "url": "/assets/models/nature/relic.glb",
+      "logicalKey": "relic",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.9,
+        0.9
       ],
       "expectsTeamColor": false,
       "expectedAnimations": [],
@@ -1033,31 +1227,14 @@
       "scale": 1
     },
     {
-      "id": "deer",
-      "url": "/assets/models/nature/deer.glb",
-      "logicalKey": "deer",
+      "id": "sacred_site",
+      "url": "/assets/models/nature/sacred_site.glb",
+      "logicalKey": "sacred_site",
       "archStyle": "generic",
       "category": "resource",
       "footprintTiles": [
-        1,
-        1
-      ],
-      "expectsTeamColor": false,
-      "expectedAnimations": [
-        "idle",
-        "walk"
-      ],
-      "scale": 1
-    },
-    {
-      "id": "relic",
-      "url": "/assets/models/nature/relic.glb",
-      "logicalKey": "relic",
-      "archStyle": "generic",
-      "category": "resource",
-      "footprintTiles": [
-        0.9,
-        0.9
+        1.6,
+        1.6
       ],
       "expectsTeamColor": false,
       "expectedAnimations": [],
@@ -1089,29 +1266,6 @@
       ],
       "expectsTeamColor": false,
       "expectedAnimations": [],
-      "scale": 1
-    },
-    {
-      "id": "trebuchet",
-      "url": "/assets/models/units/trebuchet.glb",
-      "logicalKey": "trebuchet",
-      "archStyle": "generic",
-      "age": "imperial",
-      "category": "cavalry_siege",
-      "footprintTiles": [
-        1.5,
-        1.5
-      ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [
-        "idle",
-        "walk",
-        "attack",
-        "death",
-        "pack",
-        "unpack",
-        "fire"
-      ],
       "scale": 1
     },
     {
@@ -1199,54 +1353,204 @@
       "scale": 1
     },
     {
-      "id": "palisade_gate",
-      "url": "/assets/models/buildings/palisade_gate.glb",
-      "logicalKey": "palisade_gate",
+      "id": "granary",
+      "url": "/assets/models/buildings/granary.glb",
+      "logicalKey": "granary",
       "archStyle": "generic",
+      "age": "feudal",
       "category": "building_standard",
       "footprintTiles": [
-        1,
-        1
-      ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [],
-      "scale": 1,
-      "age": "dark"
-    },
-    {
-      "id": "stone_gate",
-      "url": "/assets/models/buildings/stone_gate.glb",
-      "logicalKey": "stone_gate",
-      "archStyle": "generic",
-      "category": "building_standard",
-      "footprintTiles": [
-        1,
-        1
-      ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [],
-      "scale": 1,
-      "age": "feudal"
-    },
-    {
-      "id": "outpost",
-      "url": "/assets/models/buildings/outpost.glb",
-      "logicalKey": "outpost",
-      "archStyle": "generic",
-      "age": "dark",
-      "category": "building_standard",
-      "footprintTiles": [
-        1,
-        1
+        2,
+        2
       ],
       "expectsTeamColor": true,
       "expectedAnimations": [],
       "scale": 1
     },
     {
-      "id": "neutral_market",
-      "url": "/assets/models/buildings/neutral_market.glb",
-      "logicalKey": "neutral_market",
+      "id": "guild_hall",
+      "url": "/assets/models/buildings/guild_hall.glb",
+      "logicalKey": "guild_hall",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "arsenal",
+      "url": "/assets/models/buildings/arsenal.glb",
+      "logicalKey": "arsenal",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "keep_tower",
+      "url": "/assets/models/buildings/keep_tower.glb",
+      "logicalKey": "keep_tower",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "heavy_crossbowman",
+      "url": "/assets/models/units/heavy_crossbowman.glb",
+      "logicalKey": "heavy_crossbowman",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "camel_rider",
+      "url": "/assets/models/units/camel_rider.glb",
+      "logicalKey": "camel_rider",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "hand_cannoneer",
+      "url": "/assets/models/units/hand_cannoneer.glb",
+      "logicalKey": "hand_cannoneer",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "petard",
+      "url": "/assets/models/units/petard.glb",
+      "logicalKey": "petard",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "eagle_scout",
+      "url": "/assets/models/units/eagle_scout.glb",
+      "logicalKey": "eagle_scout",
+      "archStyle": "meso_sun",
+      "age": "dark",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "nomad_horse_archer",
+      "url": "/assets/models/units/nomad_horse_archer.glb",
+      "logicalKey": "nomad_horse_archer",
+      "archStyle": "steppe_nomad",
+      "age": "feudal",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "chapter_house",
+      "url": "/assets/models/buildings/chapter_house.glb",
+      "logicalKey": "chapter_house",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "ovoo_pasture",
+      "url": "/assets/models/buildings/ovoo_pasture.glb",
+      "logicalKey": "ovoo_pasture",
       "archStyle": "generic",
       "age": "dark",
       "category": "building_landmark",
@@ -1254,102 +1558,98 @@
         2,
         2
       ],
-      "expectsTeamColor": false,
+      "expectsTeamColor": true,
       "expectedAnimations": [],
       "scale": 1
     },
     {
-      "id": "trade_cart",
-      "url": "/assets/models/units/trade_cart.glb",
-      "logicalKey": "trade_cart",
+      "id": "imperial_academy",
+      "url": "/assets/models/buildings/imperial_academy.glb",
+      "logicalKey": "imperial_academy",
       "archStyle": "generic",
-      "category": "cavalry_siege",
+      "age": "feudal",
+      "category": "building_landmark",
       "footprintTiles": [
-        0.72,
-        0.72
+        3,
+        3
       ],
       "expectsTeamColor": true,
-      "expectedAnimations": [
-        "idle",
-        "walk",
-        "attack",
-        "death"
-      ],
-      "scale": 1.85,
-      "age": "feudal"
-    },
-    {
-      "id": "king",
-      "url": "/assets/models/units/king.glb",
-      "logicalKey": "king",
-      "archStyle": "generic",
-      "category": "infantry",
-      "footprintTiles": [
-        0.6,
-        0.6
-      ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [
-        "idle",
-        "walk",
-        "attack",
-        "death"
-      ],
-      "scale": 1,
-      "age": "dark"
-    },
-    {
-      "id": "sacred_site",
-      "url": "/assets/models/nature/sacred_site.glb",
-      "logicalKey": "sacred_site",
-      "archStyle": "generic",
-      "category": "resource",
-      "footprintTiles": [
-        1.6,
-        1.6
-      ],
-      "expectsTeamColor": false,
       "expectedAnimations": [],
       "scale": 1
     },
     {
-      "id": "springald",
-      "url": "/assets/models/units/springald.glb",
-      "logicalKey": "springald",
+      "id": "caravanserai_palace",
+      "url": "/assets/models/buildings/caravanserai_palace.glb",
+      "logicalKey": "caravanserai_palace",
       "archStyle": "generic",
-      "age": "castle",
-      "category": "cavalry_siege",
+      "age": "feudal",
+      "category": "building_landmark",
       "footprintTiles": [
-        0.84,
-        0.84
+        3,
+        3
       ],
       "expectsTeamColor": true,
-      "expectedAnimations": [
-        "idle",
-        "walk",
-        "attack",
-        "death"
-      ],
+      "expectedAnimations": [],
       "scale": 1
     },
     {
-      "id": "bombard_cannon",
-      "url": "/assets/models/units/bombard_cannon.glb",
-      "logicalKey": "bombard_cannon",
+      "id": "mead_hall",
+      "url": "/assets/models/buildings/mead_hall.glb",
+      "logicalKey": "mead_hall",
       "archStyle": "generic",
-      "age": "imperial",
-      "category": "cavalry_siege",
+      "age": "feudal",
+      "category": "building_landmark",
       "footprintTiles": [
-        0.96,
-        0.96
+        3,
+        3
       ],
       "expectsTeamColor": true,
-      "expectedAnimations": [
-        "idle",
-        "walk",
-        "attack",
-        "death"
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "aqueduct_cistern",
+      "url": "/assets/models/buildings/aqueduct_cistern.glb",
+      "logicalKey": "aqueduct_cistern",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        2,
+        2
       ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "sun_pyramid",
+      "url": "/assets/models/buildings/sun_pyramid.glb",
+      "logicalKey": "sun_pyramid",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "steam_foundry",
+      "url": "/assets/models/buildings/steam_foundry.glb",
+      "logicalKey": "steam_foundry",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
       "scale": 1
     }
   ],
@@ -1369,19 +1669,23 @@
     "mining_camp_dark": "/assets/icons/mining_camp_dark.png",
     "mill_dark": "/assets/icons/mill_dark.png",
     "barracks_west_europe_dark": "/assets/icons/barracks_west_europe_dark.png",
-    "barracks_west_europe_feudal": "/assets/icons/barracks_west_europe_feudal.png",
     "archery_range_west_europe_feudal": "/assets/icons/archery_range_west_europe_feudal.png",
     "stable_west_europe_feudal": "/assets/icons/stable_west_europe_feudal.png",
+    "barracks_west_europe_feudal": "/assets/icons/barracks_west_europe_feudal.png",
     "palisade_wall": "/assets/icons/palisade_wall.png",
+    "stone_gate": "/assets/icons/stone_gate.png",
     "stone_wall": "/assets/icons/stone_wall.png",
     "watch_tower_feudal": "/assets/icons/watch_tower_feudal.png",
+    "palisade_gate": "/assets/icons/palisade_gate.png",
+    "outpost": "/assets/icons/outpost.png",
+    "neutral_market": "/assets/icons/neutral_market.png",
     "town_center_west_europe_feudal": "/assets/icons/town_center_west_europe_feudal.png",
     "town_center_west_europe_castle": "/assets/icons/town_center_west_europe_castle.png",
     "town_center_west_europe_imperial": "/assets/icons/town_center_west_europe_imperial.png",
     "blacksmith_west_europe_feudal": "/assets/icons/blacksmith_west_europe_feudal.png",
+    "siege_workshop_west_europe_castle": "/assets/icons/siege_workshop_west_europe_castle.png",
     "market_west_europe_feudal": "/assets/icons/market_west_europe_feudal.png",
     "monastery_west_europe_castle": "/assets/icons/monastery_west_europe_castle.png",
-    "siege_workshop_west_europe_castle": "/assets/icons/siege_workshop_west_europe_castle.png",
     "castle_west_europe_castle": "/assets/icons/castle_west_europe_castle.png",
     "university_west_europe_castle": "/assets/icons/university_west_europe_castle.png",
     "wonder_west_europe_imperial": "/assets/icons/wonder_west_europe_imperial.png",
@@ -1400,13 +1704,18 @@
     "farm": "/assets/icons/farm.png",
     "prop_bridge_wood": "/assets/icons/prop_bridge_wood.png",
     "villager": "/assets/icons/villager.png",
-    "militia": "/assets/icons/militia.png",
-    "spearman": "/assets/icons/spearman.png",
     "archer": "/assets/icons/archer.png",
-    "scout_cavalry": "/assets/icons/scout_cavalry.png",
     "knight": "/assets/icons/knight.png",
+    "militia": "/assets/icons/militia.png",
+    "scout_cavalry": "/assets/icons/scout_cavalry.png",
+    "spearman": "/assets/icons/spearman.png",
+    "king": "/assets/icons/king.png",
+    "trade_cart": "/assets/icons/trade_cart.png",
     "battering_ram": "/assets/icons/battering_ram.png",
     "mangonel": "/assets/icons/mangonel.png",
+    "trebuchet": "/assets/icons/trebuchet.png",
+    "springald": "/assets/icons/springald.png",
+    "bombard_cannon": "/assets/icons/bombard_cannon.png",
     "monk": "/assets/icons/monk.png",
     "skirmisher": "/assets/icons/skirmisher.png",
     "cavalry_archer": "/assets/icons/cavalry_archer.png",
@@ -1421,29 +1730,38 @@
     "pine_tree": "/assets/icons/pine_tree.png",
     "gold_mine": "/assets/icons/gold_mine.png",
     "stone_mine": "/assets/icons/stone_mine.png",
-    "berry_bush": "/assets/icons/berry_bush.png",
-    "sheep": "/assets/icons/sheep.png",
     "oak_tree": "/assets/icons/oak_tree.png",
-    "palm_tree": "/assets/icons/palm_tree.png",
+    "sheep": "/assets/icons/sheep.png",
     "deer": "/assets/icons/deer.png",
+    "berry_bush": "/assets/icons/berry_bush.png",
     "relic": "/assets/icons/relic.png",
+    "palm_tree": "/assets/icons/palm_tree.png",
+    "sacred_site": "/assets/icons/sacred_site.png",
     "prop_rock_cluster": "/assets/icons/prop_rock_cluster.png",
     "prop_flowers_grass": "/assets/icons/prop_flowers_grass.png",
-    "trebuchet": "/assets/icons/trebuchet.png",
     "prop_tree_stump": "/assets/icons/prop_tree_stump.png",
     "prop_scaffold_frame": "/assets/icons/prop_scaffold_frame.png",
     "prop_carry_wood": "/assets/icons/prop_carry_wood.png",
     "prop_carry_gold": "/assets/icons/prop_carry_gold.png",
     "prop_carry_stone": "/assets/icons/prop_carry_stone.png",
     "prop_carry_food": "/assets/icons/prop_carry_food.png",
-    "palisade_gate": "/assets/icons/palisade_gate.png",
-    "stone_gate": "/assets/icons/stone_gate.png",
-    "outpost": "/assets/icons/outpost.png",
-    "neutral_market": "/assets/icons/neutral_market.png",
-    "trade_cart": "/assets/icons/trade_cart.png",
-    "king": "/assets/icons/king.png",
-    "sacred_site": "/assets/icons/sacred_site.png",
-    "springald": "/assets/icons/springald.png",
-    "bombard_cannon": "/assets/icons/bombard_cannon.png"
+    "granary": "/assets/icons/granary.png",
+    "guild_hall": "/assets/icons/guild_hall.png",
+    "arsenal": "/assets/icons/arsenal.png",
+    "keep_tower": "/assets/icons/keep_tower.png",
+    "heavy_crossbowman": "/assets/icons/heavy_crossbowman.png",
+    "camel_rider": "/assets/icons/camel_rider.png",
+    "hand_cannoneer": "/assets/icons/hand_cannoneer.png",
+    "petard": "/assets/icons/petard.png",
+    "eagle_scout": "/assets/icons/eagle_scout.png",
+    "nomad_horse_archer": "/assets/icons/nomad_horse_archer.png",
+    "chapter_house": "/assets/icons/chapter_house.png",
+    "ovoo_pasture": "/assets/icons/ovoo_pasture.png",
+    "imperial_academy": "/assets/icons/imperial_academy.png",
+    "caravanserai_palace": "/assets/icons/caravanserai_palace.png",
+    "mead_hall": "/assets/icons/mead_hall.png",
+    "aqueduct_cistern": "/assets/icons/aqueduct_cistern.png",
+    "sun_pyramid": "/assets/icons/sun_pyramid.png",
+    "steam_foundry": "/assets/icons/steam_foundry.png"
   }
 }

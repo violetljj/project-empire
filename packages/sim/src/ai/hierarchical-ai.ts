@@ -23,6 +23,7 @@ class Seat {
   readonly defs = new Map<string, EntityDef>();
   buildings: EntityDef[] = [];
   disabled = new Set<string>();
+  uniqueUnits = new Set<string>();
   uniqueTechs = new Set<string>();
   techs: TechDef[] = [];
   appliedTechCount = -1;
@@ -58,10 +59,14 @@ export class HierarchicalAIController implements IAIController {
       seat.civ = input.civId;
       seat.defs.clear();
       seat.disabled = new Set(civ?.disabledEntityIds);
+      seat.uniqueUnits = new Set(civ ? [civ.uniqueUnitId, ...(civ.extraUniqueUnitIds ?? [])] : []);
       seat.uniqueTechs = new Set(civ?.uniqueTechIds);
       const disabledTechs = new Set(civ?.disabledTechIds);
       for (const other of this.registry.civilizations.values()) {
-        if (other.uniqueUnitId !== civ?.uniqueUnitId) seat.disabled.add(other.uniqueUnitId);
+        for (const id of [other.uniqueUnitId, ...(other.extraUniqueUnitIds ?? [])]) {
+          if (!seat.uniqueUnits.has(id)) seat.disabled.add(id);
+        }
+        if (other.uniqueBuildingId && other.uniqueBuildingId !== civ?.uniqueBuildingId) seat.disabled.add(other.uniqueBuildingId);
         for (const id of other.uniqueTechIds) if (!seat.uniqueTechs.has(id)) disabledTechs.add(id);
       }
       seat.techs = [...this.registry.techs.values()].filter(tech => !disabledTechs.has(tech.id) &&
@@ -83,7 +88,8 @@ export class HierarchicalAIController implements IAIController {
     memory.observe(view, defs, this.registry.entities);
     const frame: AIFrame = {
       view, rules, defs, enemyDefs: this.registry.entities, buildings: seat.buildings, disabled: seat.disabled,
-      uniqueUnit: civ?.uniqueUnitId, techs: seat.techs, uniqueTechs: seat.uniqueTechs, researched,
+      uniqueUnit: civ?.uniqueUnitId, uniqueUnits: seat.uniqueUnits, uniqueBuilding: civ?.uniqueBuildingId,
+      techs: seat.techs, uniqueTechs: seat.uniqueTechs, researched,
       safeLeg: (from, to) => memory.safeLeg(from, to),
       own, workers: own.filter(e => !!defs.get(e.defId)?.gatherer),
       army: own.filter(e => { const d = defs.get(e.defId); return d?.kind === 'unit' && d.combat && !d.gatherer; }),
@@ -104,8 +110,15 @@ export class HierarchicalAIController implements IAIController {
     if (!built && expansion) built = seat.base.build(frame, expansion);
     const castle = plan.frontierDefense?.tags.includes('castle') ? plan.frontierDefense : undefined;
     if (!built && castle) built = seat.base.build(frame, castle, plan.threat ?? plan.fort);
+    const civic = plan.civicProject;
+    if (!built && civic && civic.def.id === frame.uniqueBuilding) {
+      built = seat.base.build(frame, civic.def, civic.anchor);
+    }
     if (!built && plan.militaryBuilding) built = seat.base.build(frame, plan.militaryBuilding);
     if (!built && plan.frontierDefense && !castle) built = seat.base.build(frame, plan.frontierDefense, plan.threat ?? plan.fort);
+    if (!built && civic && civic.def.id !== frame.uniqueBuilding) {
+      built = seat.base.build(frame, civic.def, civic.anchor);
+    }
     if (!built) {
       const infrastructure = seat.economy.infrastructure(frame);
       if (infrastructure?.def.cost) {

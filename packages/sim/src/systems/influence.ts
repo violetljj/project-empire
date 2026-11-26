@@ -3,6 +3,7 @@ import { SpatialHashGrid } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { SimEntity } from '../types.js';
 import { addPrestige, edictGoldIncome } from './abilities-edicts.js';
+import { computeBuildingAuraBonus } from './building-auras.js';
 import { matchParam } from './civ-hooks.js';
 import { isHostile, isMutualAlly } from './diplomacy.js';
 
@@ -13,7 +14,7 @@ function inRange(a: Vec2i, b: Vec2i, radius: number): boolean {
 const active = (e: SimEntity) => e.isComplete && e.action !== 'dead' && e.hp > 0 && e.garrisonedInId === undefined;
 
 /** Bonuses are derived from this phase's positions and diplomacy, with no persistent aura state. */
-export function computeInfluenceBonuses(engine: SimEngine): Map<EntityId, number> {
+export function computeInfluenceBonuses(engine: SimEngine, auraBonus = computeBuildingAuraBonus(engine)): Map<EntityId, number> {
   const bonuses = new Map<EntityId, number>();
   const grid = new SpatialHashGrid(5000);
   const buildings: SimEntity[] = [];
@@ -36,11 +37,21 @@ export function computeInfluenceBonuses(engine: SimEngine): Map<EntityId, number
     const owner = engine.players.get(building.ownerId)!;
     const pct = multipliers.get(owner.playerId)!;
     if (def.resourceNode?.isFarm) {
-      if (nearby(building, 4500).some(e => e.ownerId === owner.playerId &&
-          engine.getDefForEntity(e).dropOffResources?.includes('food'))) bonuses.set(building.id, 15);
+      const nearDrop = nearby(building, 4500).some(e => {
+        if (e.ownerId !== owner.playerId) return false;
+        const neighbor = engine.getDefForEntity(e);
+        return !neighbor.buildingAura && neighbor.dropOffResources?.includes('food');
+      });
+      const bonus = Math.max(nearDrop ? 15 : 0, auraBonus(building, 'farmBonusPct'));
+      if (bonus) bonuses.set(building.id, bonus);
     } else if (def.tags.includes('military') && def.production?.trainableIds.length) {
-      if (nearby(building, 4500).some(e => e.ownerId === owner.playerId &&
-          engine.getDefForEntity(e).tags.includes('tech'))) bonuses.set(building.id, Math.round(20 * pct / 100));
+      const nearTech = nearby(building, 4500).some(e => {
+        if (e.ownerId !== owner.playerId) return false;
+        const neighbor = engine.getDefForEntity(e);
+        return !neighbor.buildingAura && neighbor.tags.includes('tech');
+      });
+      const bonus = Math.max(nearTech ? Math.round(20 * pct / 100) : 0, auraBonus(building, 'militaryTrainPct'));
+      if (bonus) bonuses.set(building.id, bonus);
     } else if (def.tags.includes('market')) {
       const houses = nearby(building, 5000).filter(e => e.ownerId === owner.playerId &&
         engine.getDefForEntity(e).tags.includes('house')).length;

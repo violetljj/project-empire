@@ -1,8 +1,9 @@
 import { AGE_ORDER, SIM_TPS, type CivilizationDef, type EntityRenderState, type PlayerHudState, type ResourceBundle } from '@empire/contracts';
 import { ageAdvanceIssue, openAgeBranchModal } from '../ui/age-branch-modal.js';
+import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
 import { cancelWallConstruction } from './battlefield-orders.js';
-import { assets, canAttackGround, game, getMarketFeePercent, registry, sendCommand, setAttackMoveMode, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
+import { assets, BUILD_TABS, type BuildTab, canAttackGround, canBuildWith, game, getMarketFeePercent, registry, sendCommand, setAttackMoveMode, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
 
 const cmdTooltipEl = document.getElementById('cmd-tooltip') as HTMLDivElement;
 const vilBuildTabsEl = document.getElementById('vil-build-tabs')!;
@@ -20,6 +21,7 @@ interface CommandButton {
   active?: boolean;
   affordable?: boolean;
   disabled?: boolean;
+  unique?: boolean;
   status?: string;
   explicitKey?: string;
   iconDefId?: string;
@@ -33,6 +35,15 @@ type AddButton = (button: CommandButton) => void;
 
 export const activeCommandHotkeys = new Map<string, () => void>();
 const uniqueTechIds = new Set([...registry.civilizations.values()].flatMap(civ => civ.uniqueTechIds));
+const uniqueUnitIds = new Set([...registry.civilizations.values()].flatMap(civ => [civ.uniqueUnitId, ...(civ.extraUniqueUnitIds ?? [])]));
+const buildMenu: Record<BuildTab, string[]> = {
+  eco: ['house', 'farm', 'lumber_camp', 'mill', 'granary', 'mining_camp', 'market', 'town_center'],
+  tech: ['blacksmith', 'guild_hall', 'university', 'monastery', 'wonder'],
+  mil: ['barracks', 'archery_range', 'stable', 'siege_workshop', 'arsenal'],
+  def: ['outpost', 'palisade_wall', 'palisade_gate', 'watch_tower', 'stone_wall', 'stone_gate', 'keep_tower', 'castle'],
+};
+const categoryTags: Record<BuildTab, string[]> = { eco: [], tech: ['tech', 'religious'], mil: ['military'], def: ['defense'] };
+const fieldBuildings = ['barracks', 'watch_tower', 'outpost'];
 let lastCommandKey = '';
 let hoveredCmdIndex = -1;
 
@@ -84,19 +95,25 @@ const DAMAGE_ZH: Record<string, string> = { melee: '近战', pierce: '穿刺', s
 
 function formatCostHtml(cost: ResourceBundle | undefined, res: ResourceBundle): string {
   if (!cost) return '';
-  const parts = COST_GLYPHS.filter(([kind]) => cost[kind] > 0).map(([kind, glyph]) =>
-    `<span class="cost-item${res[kind] >= cost[kind] ? '' : ' lack'}">${cost[kind]}<i class="r-${kind}">${glyph}</i></span>`);
+  const resources = COST_GLYPHS.filter(([kind]) => cost[kind] > 0);
+  const parts = resources.map(([kind, glyph]) => {
+    const value = cost[kind];
+    const amount = resources.length >= 3 && value % 1000 === 0
+      ? `<span class="cost-full">${value}</span><span class="cost-short">${value / 1000}k</span>`
+      : String(value);
+    return `<span class="cost-item${res[kind] >= value ? '' : ' lack'}">${amount}<i class="r-${kind}">${glyph}</i></span>`;
+  });
   return parts.length ? `<span class="cmd-cost">${parts.join('')}</span>` : '';
 }
 
 export function mountBuildTabs(): void {
-  const ecoTabBtn = vilBuildTabsEl.querySelector<HTMLButtonElement>('[data-tab="eco"]');
-  const milTabBtn = vilBuildTabsEl.querySelector<HTMLButtonElement>('[data-tab="mil"]');
-  if (ecoTabBtn) ecoTabBtn.innerHTML = `${hudIcon('ecoTab')}<span>经济</span>`;
-  if (milTabBtn) milTabBtn.innerHTML = `${hudIcon('milTab')}<span>军事</span>`;
+  const icons: Record<BuildTab, HudIconKey> = { eco: 'ecoTab', tech: 'research', mil: 'milTab', def: 'shield' };
+  for (const btn of vilBuildTabsEl.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+    btn.innerHTML = `${hudIcon(icons[btn.dataset.tab as BuildTab])}<span>${btn.textContent}</span>`;
+  }
 }
 
-function setBuildTab(tab: 'eco' | 'mil', updateHud: () => void): void {
+function setBuildTab(tab: BuildTab, updateHud: () => void): void {
   game.villagerBuildTab = tab;
   game.pendingBuildDefId = null;
   game.world?.updateBuildGhost(0, 0, 2, 2, false);
@@ -107,7 +124,7 @@ function setBuildTab(tab: 'eco' | 'mil', updateHud: () => void): void {
 export function bindBuildTabs(updateHud: () => void): void {
   vilBuildTabsEl.querySelectorAll<HTMLButtonElement>('.cmd-seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const tab = btn.dataset.tab as 'eco' | 'mil' | undefined;
+      const tab = btn.dataset.tab as BuildTab | undefined;
       if (!tab || tab === game.villagerBuildTab) return;
       setBuildTab(tab, updateHud);
     });
@@ -126,6 +143,7 @@ function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddBut
       : hudIcon(opts.fallbackIconKey ?? 'research');
     const btn = document.createElement('button');
     btn.className = `cmd-btn${opts.active ? ' active' : ''}${opts.disabled || opts.affordable === false ? ' cant-afford' : ''}`;
+    if (opts.unique) btn.classList.add('cmd-unique');
     btn.disabled = !!opts.disabled;
     if (opts.status) btn.title = opts.status;
     btn.setAttribute('aria-label', opts.title + (key ? `（${key}）` : ''));
@@ -170,18 +188,20 @@ function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddBut
 
 function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, ageIssue?: string): void {
   const bDef = registry.entities.get(first.defId);
-  const trainableIds = [...(bDef?.production?.trainableIds ?? [])];
-  if (first.defId === 'castle' && !trainableIds.includes(civ.uniqueUnitId)) {
-    trainableIds.unshift(civ.uniqueUnitId);
-  }
+  const listed = bDef?.production?.trainableIds ?? [];
+  const trainableIds = bDef?.tags.includes('castle') && !listed.includes(civ.uniqueUnitId) ? [civ.uniqueUnitId, ...listed] : listed;
+  const advancedTraining = bDef?.tags.includes('unique_building') && AGE_ORDER.indexOf(p0.age) >= AGE_ORDER.indexOf('castle');
+  const researched = new Set(p0.researchedTechIds), branches = new Set(Object.values(p0.chosenAgeBranches ?? {}));
 
   const queue = first.productionQueue ?? [];
   const queuedCount = (id: string) => queue.filter((q) => q.id === id).length;
 
   for (const uId of trainableIds) {
     if (civ.disabledEntityIds.includes(uId)) continue;
-    const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, new Set(p0.researchedTechIds), new Set(Object.values(p0.chosenAgeBranches ?? {})));
-    if (AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
+    const ownUnique = uId === civ.uniqueUnitId || !!civ.extraUniqueUnitIds?.includes(uId);
+    if (!ownUnique && uniqueUnitIds.has(uId)) continue;
+    const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, researched, branches);
+    if (AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age) && !(advancedTraining && listed.includes(uId))) continue;
     const w = uDef.combat?.weapons[0];
     const attack = w
       ? Object.entries(w.damageByClass).map(([k, v]) => `${DAMAGE_ZH[k] ?? k} ${v}`).join(' / ')
@@ -199,7 +219,8 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
       fallbackIconKey: 'sword',
       badge: queuedCount(uId),
       queueId: uId,
-      tooltipHtml: `<strong>${uDef.displayName}</strong>${uId === civ.uniqueUnitId ? ' <span class="hl-purple">文明专属</span>' : ''}
+      unique: ownUnique,
+      tooltipHtml: `<strong>${uDef.displayName}</strong>${ownUnique ? ' <span class="hl-purple">文明专属</span>' : ''}
         <div class="tip-stats">${stats.map(([k, v]) => `<span><small>${k}</small>${v}</span>`).join('')}</div>`,
       onClick: () => {
         sound.playSelectBuilding();
@@ -267,49 +288,33 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
   }
 }
 
-function addVillagerCommands(
-  sel: EntityRenderState[],
+function addBuildCommands(
+  buildables: readonly string[],
   p0: PlayerHudState,
   civ: CivilizationDef,
   addBtn: AddButton,
   updateHud: () => void,
 ): void {
-  activeCommandHotkeys.set('KeyB', () => {
-    setBuildTab(game.villagerBuildTab === 'eco' ? 'mil' : 'eco', updateHud);
-  });
-
-  const buildables =
-    game.villagerBuildTab === 'eco'
-      ? ['house', 'farm', 'lumber_camp', 'mill', 'mining_camp', 'outpost', 'market', 'town_center']
-      : [
-          'barracks',
-          'palisade_wall',
-          'palisade_gate',
-          'archery_range',
-          'stable',
-          'blacksmith',
-          'watch_tower',
-          'stone_wall',
-          'stone_gate',
-          'monastery',
-          'siege_workshop',
-          'university',
-          'castle',
-          'wonder',
-        ];
+  const researched = new Set(p0.researchedTechIds), branches = new Set(Object.values(p0.chosenAgeBranches ?? {}));
   for (const bId of buildables) {
     if (civ.disabledEntityIds.includes(bId)) continue;
-    const bDef = registry.resolveEntityDef(bId, p0.civId, p0.age, new Set(p0.researchedTechIds), new Set(Object.values(p0.chosenAgeBranches ?? {})));
-    if (AGE_ORDER.indexOf(bDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
+    const bDef = registry.resolveEntityDef(bId, p0.civId, p0.age, researched, branches);
+    const unique = bId === civ.uniqueBuildingId;
+    const locked = AGE_ORDER.indexOf(bDef.age) > AGE_ORDER.indexOf(p0.age);
+    if (locked && !unique) continue;
     if (bId === 'town_center' && AGE_ORDER.indexOf(p0.age) < AGE_ORDER.indexOf('castle')) continue;
     addBtn({
       title: bDef.displayName,
       costHtml: formatCostHtml(bDef.cost, p0.resources),
       affordable: canAfford(p0.resources, bDef.cost),
       active: game.pendingBuildDefId === bId,
+      unique, disabled: locked,
+      status: locked ? `${registry.ages.get(bDef.age)?.displayName}解锁` : undefined,
       iconDefId: bId,
       fallbackIconKey: 'home',
-      tooltipHtml: `<strong>建造 ${bDef.displayName}</strong>（占地 ${bDef.footprint.tilesX ?? 2}×${bDef.footprint.tilesY ?? 2}）<br/>生命 ${bDef.health?.maxHp ?? 0}${bDef.populationProvided > 0 ? ` · 提供 +${bDef.populationProvided} 人口上限` : ''}`,
+      tooltipHtml: `<strong>建造 ${bDef.displayName}</strong>${unique ? ' <span class="hl-purple">文明专属建筑</span>' : ''}
+        <div class="tip-desc">占地 ${bDef.footprint.tilesX ?? 2}×${bDef.footprint.tilesY ?? 2} · 生命 ${bDef.health?.maxHp ?? 0}${bDef.populationProvided ? ` · 人口上限 +${bDef.populationProvided}` : ''}</div>
+        ${bDef.buildingAura ? `<div class="tip-desc">${summarizeBuildingAura(bDef.buildingAura, registry)}</div>` : ''}`,
       onClick: () => {
         setFlareMode(false);
         setAttackMoveMode(false);
@@ -324,6 +329,14 @@ function addVillagerCommands(
       },
     });
   }
+}
+
+function addVillagerCommands(sel: EntityRenderState[], p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, updateHud: () => void): void {
+  const tab = game.villagerBuildTab;
+  activeCommandHotkeys.set('KeyB', () => setBuildTab(BUILD_TABS[(BUILD_TABS.indexOf(tab) + 1) % BUILD_TABS.length]!, updateHud));
+  const unique = civ.uniqueBuildingId && registry.entities.get(civ.uniqueBuildingId);
+  const showUnique = unique && (tab === 'eco' || categoryTags[tab].some(tag => unique.tags.includes(tag)));
+  addBuildCommands(showUnique ? [unique.id, ...buildMenu[tab]] : buildMenu[tab], p0, civ, addBtn, updateHud);
   addBtn({
     title: '停止行动',
     costHtml: '清空指令',
@@ -348,7 +361,7 @@ function addCivicCommands(building: EntityRenderState, p0: PlayerHudState, add: 
       },
     });
   }
-  if (def.resourceNode?.isFarm || def.id === 'mill') {
+  if (def.resourceNode?.isFarm || ['mill', 'granary', 'ovoo_pasture'].includes(def.id)) {
     add({ title: '农田自动续耕', active: !!p0.autoReseedFarms, fallbackIconKey: 'food',
       costHtml: p0.autoReseedFarms ? '已开启，点击关闭' : '耗尽时按农田造价扣木续种，点击开启',
       onClick: () => sendCommand({ type: 'toggle_auto_reseed', playerId: 0, enabled: !p0.autoReseedFarms }),
@@ -506,14 +519,16 @@ export function renderCommandButtons(
   }
 
   const civ = registry.getCivilization(p0.civId);
-  const hasVillager = sel.some((e) => e.defId === 'villager');
+  const hasVillager = sel.some(e => e.ownerId === p0.playerId && e.kind === 'unit' && !!registry.getEntity(e.defId).gatherer);
   const isSingleBuilding =
     sel.length === 1 && first.kind === 'building' && (first.constructionProgress ?? 1) >= 1;
 
   vilBuildTabsEl.classList.toggle('hidden', isSingleBuilding || !hasVillager);
   if (!isSingleBuilding && hasVillager) {
     vilBuildTabsEl.querySelectorAll<HTMLButtonElement>('.cmd-seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === game.villagerBuildTab);
+      const active = btn.dataset.tab === game.villagerBuildTab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
   }
 
@@ -524,9 +539,9 @@ export function renderCommandButtons(
   const nextAge = AGE_ORDER[AGE_ORDER.indexOf(p0.age) + 1];
   const ageIssue = isSingleBuilding && nextAge && registry.getEntity(first.defId).production?.canAdvanceAge
     ? ageAdvanceIssue(first.id, nextAge) : undefined;
-  const selectionKey = sel.map(e => [e.id, e.activeAbility?.id, seconds(e.activeAbility?.remainingTicks),
+  const selectionKey = sel.map(e => [e.id, e.defId, e.ownerId, e.action === 'dead', e.activeAbility?.id, seconds(e.activeAbility?.remainingTicks),
     seconds(e.abilityCooldownTicks), e.garrisonCount].join('/')).join(',');
-  const cmdKey = `${selectionKey}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.age}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
+  const cmdKey = `${selectionKey}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.civId}:${p0.age}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
   if (cmdKey === lastCommandKey) {
     syncProductionProgress(first);
     return;
@@ -540,7 +555,9 @@ export function renderCommandButtons(
   commandTitleEl.textContent = isSingleBuilding ? '生产与发展' : hasVillager ? '建造' : '战术指令';
 
   const abilities = abilityButtons(sel, p0.playerId);
-  const addBtn = createButtonAppender(p0, new Set(abilities.map(a => a.explicitKey)));
+  const reserved = new Set(abilities.map(a => a.explicitKey));
+  if (!isSingleBuilding && !hasVillager) for (const key of ['Q', 'W', 'E']) reserved.add(key);
+  const addBtn = createButtonAppender(p0, reserved);
   if (isSingleBuilding) {
     addProductionCommands(first, p0, civ, addBtn, ageIssue);
     addCivicCommands(first, p0, addBtn);
@@ -548,6 +565,8 @@ export function renderCommandButtons(
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
   } else if (sel.some(e => e.kind === 'unit')) {
     addTacticalCommands(sel, addBtn, updateHud);
+    const buildables = fieldBuildings.filter(id => sel.every(e => canBuildWith(e, registry.getEntity(id), civ)));
+    addBuildCommands(buildables, p0, civ, addBtn, updateHud);
   }
   for (const button of abilities) addBtn(button);
   if (sel.length === 1 && first.kind === 'unit' && registry.getEntity(first.defId).garrison) {

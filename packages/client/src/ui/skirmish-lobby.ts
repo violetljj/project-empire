@@ -1,7 +1,7 @@
 import { AGE_ORDER, SIM_TPS, type AIDifficulty, type CivilizationDef, type EffectHook, type VictoryMode } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { MatchFormat } from '../worker/sim.worker.js';
-import { campaignDialog, campaignPortrait, specialty } from './campaign-heraldry.js';
+import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 
 export interface SkirmishLaunchConfig {
@@ -25,6 +25,7 @@ const DIFFICULTIES: Array<{ id: AIDifficulty; name: string; desc: string }> = [
 const ruleTargets: Record<string, string> = {
   unit: '单位', farm: '农田', cavalry: '骑兵', defense: '城防', villager: '村民', camel: '骆驼',
   infantry: '步兵', building: '建筑', anti_cavalry: '反骑部队', anti_archer: '反弓部队', siege: '攻城器械',
+  barracks: '兵营', tower: '哨塔', outpost: '哨站',
 };
 
 function summarizeHook({ event, params: p }: EffectHook, registry: ContentRegistry): string[] {
@@ -39,6 +40,10 @@ function summarizeHook({ event, params: p }: EffectHook, registry: ContentRegist
       if (typeof p.marketFeePercent === 'number') rules.push(`市场手续费 ${p.marketFeePercent}%`);
       if (typeof p.tradeBonusGoldPct === 'number') rules.push(`商车单趟黄金 +${p.tradeBonusGoldPct}%`);
       if (typeof p.tradeBonusFood === 'number') rules.push(`商车单趟带回 ${p.tradeBonusFood} 食物`);
+      if (typeof p.fieldBuilderTag === 'string' && Array.isArray(p.fieldBuildableTags)) {
+        const sites = p.fieldBuildableTags.filter((tag): tag is string => typeof tag === 'string');
+        if (sites.length) rules.push(`${ruleTargets[p.fieldBuilderTag] ?? p.fieldBuilderTag}可直接建造前线${sites.map(tag => ruleTargets[tag] ?? tag).join('、')}`);
+      }
       break;
     case 'onAgeUp': {
       const discounts: string[] = [];
@@ -223,7 +228,13 @@ export class SkirmishLobbyModal {
 
     const updateDossier = () => {
       const civ = this.registry.getCivilization(this.config.playerCivId);
-      const uniqueUnit = this.registry.entities.get(civ.uniqueUnitId);
+      const building = civ.uniqueBuildingId && this.registry.entities.get(civ.uniqueBuildingId);
+      const units = [...(civ.extraUniqueUnitIds ?? []), civ.uniqueUnitId].map(id => {
+        const unit = this.registry.getEntity(id);
+        const replaces = Object.entries(civ.replacesEntities).find(([, replacement]) => replacement === id)?.[0];
+        const role = replaces ? `替换${this.registry.getEntity(replaces).displayName}` : id === civ.uniqueUnitId ? '城堡精锐' : '早期兵种';
+        return `<span><b>${unit.displayName}</b>（${this.registry.getAge(unit.age).displayName} · ${role}）</span>`;
+      });
       const bans = [...civ.disabledEntityIds.map((id) => this.registry.entities.get(id)?.displayName ?? id),
         ...civ.disabledTechIds.map((id) => this.registry.techs.get(id)?.displayName ?? id)];
       this.root.querySelector<HTMLElement>('#lobby-dossier')!.innerHTML = `
@@ -231,9 +242,12 @@ export class SkirmishLobbyModal {
         <div class="lobby-dossier-text">
           <div class="lobby-dossier-title"><h3>${civ.displayName}</h3><i lang="en">${civ.englishName}</i></div>
           <p>${civ.tagline}</p>
-          <small>专属兵种 <b>${uniqueUnit?.displayName ?? civ.uniqueUnitId}</b></small>
         </div>
         <button class="campaign-leaf" id="lobby-inspect-tt" title="${bans.length ? '禁用路线 · ' + bans.join('、') : '完整科技路线'}">${hudIcon('techTree')}<span>科技树</span></button>
+        <dl class="lobby-signatures">
+          ${building ? `<dt>专属建筑</dt><dd><b>${building.displayName}</b>（${this.registry.getAge(building.age).displayName}）${building.buildingAura ? `<small>${summarizeBuildingAura(building.buildingAura, this.registry)}</small>` : ''}</dd>` : ''}
+          <dt>专属兵种</dt><dd>${units.join('　')}</dd>
+        </dl>
         <ul class="civ-rule-list" aria-label="文明规则"></ul>`;
       renderCivRules(this.root.querySelector('.civ-rule-list')!, civ, this.registry);
       this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));

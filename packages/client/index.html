@@ -78,9 +78,11 @@
           <section id="command-panel" class="dock-card" aria-label="指令盘" hidden>
             <div class="command-heading">
               <h3 id="command-title">指令</h3>
-              <div id="vil-build-tabs" class="cmd-seg-tabs hidden" aria-label="建造类别">
-                <button data-tab="eco" class="cmd-seg-btn active"></button>
-                <button data-tab="mil" class="cmd-seg-btn"></button>
+              <div id="vil-build-tabs" class="cmd-seg-tabs hidden" role="group" aria-label="建造类别">
+                <button type="button" data-tab="eco" class="cmd-seg-btn active" aria-pressed="true">经济</button>
+                <button type="button" data-tab="tech" class="cmd-seg-btn" aria-pressed="false">科技</button>
+                <button type="button" data-tab="mil" class="cmd-seg-btn" aria-pressed="false">军事</button>
+                <button type="button" data-tab="def" class="cmd-seg-btn" aria-pressed="false">防御</button>
                 <kbd title="切换建造类别">B</kbd>
               </div>
             </div>

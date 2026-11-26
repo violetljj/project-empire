@@ -1,5 +1,5 @@
 import type { Vector3 } from 'three';
-import { MILLI_TILE, type EntityId, type EntityRenderState, type MapDocument, type PlayerHudState, type RenderSnapshot, type SimCommand } from '@empire/contracts';
+import { MILLI_TILE, type CivilizationDef, type EntityDef, type EntityId, type EntityRenderState, type MapDocument, type PlayerHudState, type RenderSnapshot, type SimCommand } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { AssetManager } from '../assets/asset-manager.js';
 import { SoundEngine } from '../audio/sound-engine.js';
@@ -11,6 +11,9 @@ export const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 export const assets = new AssetManager();
 export const sound = new SoundEngine();
 
+export const BUILD_TABS = ['eco', 'tech', 'mil', 'def'] as const;
+export type BuildTab = typeof BUILD_TABS[number];
+
 class GameState {
   worker: Worker | null = null;
   world: WorldRenderer | null = null;
@@ -20,7 +23,7 @@ class GameState {
   readonly selectedIds = new Set<EntityId>();
   readonly controlGroups = new Map<number, EntityId[]>();
   pendingBuildDefId: string | null = null;
-  villagerBuildTab: 'eco' | 'mil' = 'eco';
+  villagerBuildTab: BuildTab = 'eco';
   attackOrder: 'attack_move' | 'attack_ground' | null = null;
   get attackMoveMode(): boolean { return this.attackOrder === 'attack_move'; }
   flareMode = false;
@@ -97,7 +100,17 @@ export function setAttackOrder(order: GameState['attackOrder']): void {
 export function canAttackGround(entity: EntityRenderState): boolean {
   if (entity.ownerId !== 0 || entity.kind !== 'unit' || entity.action === 'dead') return false;
   const def = registry.getEntity(entity.defId);
-  return def.tags.includes('siege') && !!def.combat?.weapons.some(weapon => weapon.splashRadiusMilli > 0);
+  return def.tags.includes('siege') && !!def.combat?.weapons.some(w => w.splashRadiusMilli > 0 && w.projectileSpeedMilliPerTick > 0);
+}
+
+export function canBuildWith(entity: EntityRenderState, building: EntityDef, civ: CivilizationDef): boolean {
+  if (entity.ownerId !== 0 || entity.action === 'dead' || entity.kind !== 'unit') return false;
+  const unit = registry.getEntity(entity.defId);
+  if (unit.gatherer) return true;
+  if (unit.canBuildTags?.some(tag => building.tags.includes(tag))) return true;
+  return civ.hooks.some(({ event, params }) => event === 'onMatchStart' &&
+    typeof params.fieldBuilderTag === 'string' && unit.tags.includes(params.fieldBuilderTag) &&
+    Array.isArray(params.fieldBuildableTags) && params.fieldBuildableTags.some(tag => building.tags.includes(tag)));
 }
 
 export function setFlareMode(enabled: boolean): void {

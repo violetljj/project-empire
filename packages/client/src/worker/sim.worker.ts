@@ -1,4 +1,6 @@
 import {
+  FogState,
+  MILLI_TILE,
   SIM_TICK_MS,
   type AIDifficulty,
   type MapDocument,
@@ -43,9 +45,16 @@ export type ClientToWorkerMsg =
   | { type: 'set_debug_overlays'; enabled: boolean }
   | { type: 'export_replay' };
 
+interface MuzzleFlash { sourceId: number; x: number; y: number; facingMilliDeg: number }
+// Presentation data stays in the client worker protocol. The sim uses cannonballs for both firearms and artillery.
+export interface ClientBattleSnapshot extends RenderSnapshot {
+  matchlockProjectileIds?: Set<number>;
+  muzzleFlashes?: MuzzleFlash[];
+}
+
 export type WorkerToClientMsg =
   | { type: 'ready'; map: MapDocument; snapshot: RenderSnapshot; scenarioId?: SandboxScenarioId }
-  | { type: 'snapshot'; snapshot: RenderSnapshot }
+  | { type: 'snapshot'; snapshot: ClientBattleSnapshot }
   | { type: 'replay'; replay: ReplayDocument };
 
 let engine: SimEngine | null = null;
@@ -53,10 +62,37 @@ let pendingCommands: SimCommand[] = [];
 let speedMultiplier = 1;
 let includeDebugOverlays = false;
 let timerId: number | null = null;
+const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
+const muzzleFlashes = new Map<number, MuzzleFlash>();
+
+function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
+  const tick = sim.tick;
+  sim.step(commands);
+  if (sim.tick === tick) return;
+  for (const shot of sim.projectiles) {
+    if (shot.elapsedTicks !== 0) continue;
+    const source = sim.entities.get(shot.sourceEntityId);
+    if (source?.defId !== 'hand_cannoneer' && source?.defId !== 'hand_cannoneer_guard') continue;
+    matchlockRounds.add(shot);
+    const tile = Math.floor(shot.startY / MILLI_TILE) * sim.map.width + Math.floor(shot.startX / MILLI_TILE);
+    if (sim.debugFlags.revealMode === 'visible' || sim.fog.getPlayerGrid(0)[tile] === FogState.VISIBLE) {
+      muzzleFlashes.set(source.id, {sourceId: source.id, x: shot.startX, y: shot.startY, facingMilliDeg: source.facingMilliDeg});
+    }
+  }
+}
 
 function emitSnapshot(): void {
   if (!engine) return;
-  const snap = engine.getRenderSnapshot(0, includeDebugOverlays);
+  const snap: ClientBattleSnapshot = engine.getRenderSnapshot(0, includeDebugOverlays);
+  const visible = (x: number, y: number) =>
+    snap.fogGrid[Math.floor(y / MILLI_TILE) * snap.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
+  for (const shot of engine.projectiles) {
+    if (matchlockRounds.has(shot) && visible(shot.x, shot.y)) (snap.matchlockProjectileIds ??= new Set()).add(shot.id);
+  }
+  if (muzzleFlashes.size) {
+    snap.muzzleFlashes = Array.from(muzzleFlashes.values()).filter(f => visible(f.x, f.y));
+    muzzleFlashes.clear();
+  }
   const msg: WorkerToClientMsg = { type: 'snapshot', snapshot: snap };
   self.postMessage(msg, [snap.fogGrid.buffer]);
 }
@@ -71,7 +107,7 @@ function startLoop() {
         const batch = pendingCommands.splice(0, pendingCommands.length);
         for (const cmd of batch) {
           if (cmd.type.startsWith('debug_')) {
-            engine.step([cmd]);
+            stepBattle(engine, [cmd]);
           } else {
             pendingCommands.push(cmd);
           }
@@ -83,7 +119,7 @@ function startLoop() {
     const steps = Math.max(1, Math.min(16, Math.round(speedMultiplier)));
     for (let s = 0; s < steps; s++) {
       const batch = s === 0 ? pendingCommands.splice(0, pendingCommands.length) : [];
-      engine.step(batch);
+      stepBattle(engine, batch);
     }
     emitSnapshot();
   }, SIM_TICK_MS);
@@ -92,6 +128,7 @@ function startLoop() {
 self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
   const msg = ev.data;
   if (msg.type === 'init') {
+    muzzleFlashes.clear();
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const civIds = [...registry.civilizations.keys()].sort();
     const format: MatchFormat = msg.matchFormat ?? '1v1';
@@ -195,6 +232,7 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
     self.postMessage(out, [snap.fogGrid.buffer]);
     startLoop();
   } else if (msg.type === 'init_scenario') {
+    muzzleFlashes.clear();
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const scenario = createSandboxScenario(msg.scenarioId, registry, msg.seed);
     engine = new SimEngine(registry, {
@@ -223,7 +261,7 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
     const count = Math.max(1, Math.min(200, Math.round(msg.ticks)));
     for (let i = 0; i < count; i++) {
       const batch = i === 0 ? pendingCommands.splice(0, pendingCommands.length) : [];
-      engine.step(batch);
+      stepBattle(engine, batch);
     }
     emitSnapshot();
   } else if (msg.type === 'set_debug_overlays') {
