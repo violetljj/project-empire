@@ -28,9 +28,11 @@ import { computeStateHash, exportReplay, getPlayerView, getRenderSnapshot } from
 import { cancelMarch, stepGarrisonOrders } from './engine/unit-orders.js';
 import { NavGrid } from './nav/nav-grid.js';
 import { stepCombatSystem } from './systems/combat.js';
+import { matchParam, onCivKill, startCivHooks, stepCivHooks } from './systems/civ-hooks.js';
 import { initializeDiplomacy } from './systems/diplomacy.js';
 import { stepEconomySystem } from './systems/economy.js';
 import { FogOfWarSystem } from './systems/fog.js';
+import { computeInfluenceBonuses } from './systems/influence.js';
 import { stepRelicMonkSystem } from './systems/relic-monk.js';
 import { stepTradeAndGatesSystem } from './systems/trade-civic.js';
 import { startRegicide, stepVictorySystem } from './systems/victory.js';
@@ -46,6 +48,56 @@ function describeOrders(commands: readonly SimCommand[]): string {
   if (types.has('gather')) return '统筹采掘';
   if (types.has('move')) return '行军侦察';
   return '调度部队';
+}
+
+/** Restrict only commands proposed by the human seat's deputy. Mixed selections
+ * keep the owned units in its remit, so the other half stays under manual control. */
+function deputyOrder(engine: SimEngine, player: SimPlayerState, cmd: SimCommand): SimCommand | undefined {
+  if (cmd.playerId !== player.playerId || cmd.type.startsWith('debug_') || cmd.type === 'set_player_autopilot') return;
+  const mode = player.autopilotMode ?? 'full';
+  if (player.isAI || !player.autopilotEnabled || mode === 'full') return cmd;
+  const economy = mode === 'economy';
+  const militaryUnit = (def: EntityDef) => def.kind === 'unit' && !def.gatherer &&
+    (def.tags.includes('military') || def.tags.includes('monk') || !!def.combat);
+  const ownedUnits = (ids: number[], accepts: (def: EntityDef) => boolean) => ids.filter(id => {
+    const e = engine.entities.get(id);
+    return e?.ownerId === player.playerId && e.action !== 'dead' && accepts(engine.getDefForEntity(e));
+  });
+  switch (cmd.type) {
+    case 'advance_age': return economy ? cmd : undefined;
+    case 'gather': {
+      if (!economy) return;
+      const entityIds = ownedUnits(cmd.entityIds, def => !!def.gatherer);
+      return entityIds.length ? { ...cmd, entityIds } : undefined;
+    }
+    case 'build': {
+      const def = player.resolvedDefs.get(cmd.buildingDefId);
+      if (!economy || !def || !(def.tags.includes('economic') ||
+          (def.populationProvided > 0 && !def.combat && !def.tags.includes('military')))) return;
+      const builderIds = ownedUnits(cmd.builderIds, unit => !!unit.gatherer);
+      return builderIds.length ? { ...cmd, builderIds } : undefined;
+    }
+    case 'train': {
+      const def = player.resolvedDefs.get(cmd.unitDefId);
+      return def && (economy ? !!def.gatherer : militaryUnit(def)) ? cmd : undefined;
+    }
+    case 'research': {
+      const tech = engine.registry.techs.get(cmd.techId);
+      if (!tech) return;
+      // Some castle technologies improve farms or trade. Classify those by their
+      // declared beneficiaries, even when the building that researches them is military.
+      const economic = tech.modifiers.some(m => m.stat.startsWith('gatherer.') || m.stat.startsWith('resourceNode.') ||
+        m.target.tags?.some(t => ['economic', 'villager', 'farm', 'trade'].includes(t)) ||
+        m.target.defIds?.some(id => player.resolvedDefs.get(id)?.tags.includes('economic'))) ||
+        tech.researchedAtIds.some(id => player.resolvedDefs.get(id)?.tags.includes('economic'));
+      return economic === economy ? cmd : undefined;
+    }
+    case 'move': case 'attack_move': case 'attack_target': case 'attack_ground': {
+      if (economy) return;
+      const entityIds = ownedUnits(cmd.entityIds, militaryUnit);
+      return entityIds.length ? { ...cmd, entityIds } : undefined;
+    }
+  }
 }
 
 export class SimEngine {
@@ -142,6 +194,7 @@ export class SimEngine {
           unitOffset++;
         }
       }
+      startCivHooks(this, this.players.get(pCfg.playerId)!, tc);
     }
 
     startRegicide(this, this.state);
@@ -187,8 +240,11 @@ export class SimEngine {
       const ai = this.aiControllers.get(pid);
       const player = this.players.get(pid);
       if (!ai || !player || player.defeated) continue;
-      const cmds = ai.decide(this.getPlayerView(pid)).filter(c =>
-        c.playerId === pid && !c.type.startsWith('debug_') && c.type !== 'set_player_autopilot');
+      const cmds: SimCommand[] = [];
+      for (const proposed of ai.decide(this.getPlayerView(pid))) {
+        const order = deputyOrder(this, player, proposed);
+        if (order) cmds.push(order);
+      }
       if (cmds.length === 0) continue;
       player.autopilotStatus = describeOrders(cmds);
       (player.autopilotEnabled ? autopilot : recorded).push(...cmds);
@@ -208,6 +264,8 @@ export class SimEngine {
 
     stepGarrisonOrders(this, this.state);
 
+    const bonuses = computeInfluenceBonuses(this);
+    const influenceBonusPct = (entity: SimEntity) => bonuses.get(entity.id) ?? 0;
     stepEconomySystem({
       tick: this.tick,
       entities: this.entities,
@@ -215,13 +273,15 @@ export class SimEngine {
       nav: this.nav,
       events: this.state.pendingEvents,
       getDef: (e) => this.getDefForEntity(e),
+      influenceBonusPct,
       onBuildingCompleted: site => buildingCompleted(this, this.state, site),
       onResourceDepleted: node => resourceDepleted(this, this.state, node),
     });
 
-    stepTradeAndGatesSystem(this, this.state);
-    stepProduction(this, this.state);
+    stepTradeAndGatesSystem(this, this.state, bonuses);
+    stepProduction(this, this.state, bonuses);
 
+    stepCivHooks(this);
     stepCombatSystem({
       tick: this.tick,
       entities: this.entities,
@@ -234,6 +294,9 @@ export class SimEngine {
       isTileVisible: (playerId, x, y) => this.fog.isTileVisibleForPlayer(playerId, x, y),
       events: this.state.pendingEvents,
       getDef: (e) => this.getDefForEntity(e),
+      influenceBonusPct,
+      chargeBonusPct: player => matchParam(this, player, 'chargeBonusPct'),
+      onKill: (ownerId, victim) => onCivKill(this, this.state.pendingEvents, ownerId, victim),
       onEntityDied: (entity) => {
         killEntity(this, this.state, entity);
         recomputePopulations(this, this.state);

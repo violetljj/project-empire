@@ -16,6 +16,11 @@ const RESOURCE_INK: Record<string, string> = {
   relic: '#ffe2a4', sheep: '#eee2b7', deer: '#9e6a42',
 };
 
+// Normalized vertices after the northern tip, clockwise.
+const MARKET_DIAMOND = [[1, 0], [0, 1], [-1, 0]] as const;
+const SACRED_STAR = [[0.32, -0.32], [1, 0], [0.32, 0.32], [0, 1],
+  [-0.32, 0.32], [-1, 0], [-0.32, -0.32]] as const;
+
 const FLARE_MS = 4000;
 const minimaps = new WeakMap<MapDocument, MinimapRenderer>();
 
@@ -195,15 +200,17 @@ export class MinimapRenderer {
       const i = ((colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
       return [playerId, TEAM_COLORS[i]!] as const;
     }));
-    const markets: { x: number; y: number; alpha: number }[] = [];
+    const landmarks: { x: number; y: number; alpha: number; sacred: boolean; color: string }[] = [];
     const mark = (e: EntityRenderState) => {
       const x = e.x / MILLI_TILE * this.tileScale;
       const y = e.y / MILLI_TILE * this.tileScale;
+      const sacred = e.defId === 'sacred_site';
+      if (sacred || e.defId === 'neutral_market') {
+        const color = sacred ? teamInk.get(e.sacredOwnerId ?? GAIA_PLAYER_ID) ?? '#e8ae5c' : '#f7c66a';
+        landmarks.push({ x, y, alpha: ctx.globalAlpha, sacred, color });
+        return;
+      }
       if (e.ownerId === GAIA_PLAYER_ID) {
-        if (e.defId === 'neutral_market') {
-          markets.push({ x, y, alpha: ctx.globalAlpha });
-          return;
-        }
         ctx.fillStyle = RESOURCE_INK[e.defId] ?? '#385c49';
         ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
         return;
@@ -213,6 +220,10 @@ export class MinimapRenderer {
       ctx.fillRect(x - size / 2 - 0.6, y - size / 2 - 0.6, size + 1.2, size + 1.2);
       ctx.fillStyle = teamInk.get(e.ownerId) ?? '#dad5b8';
       ctx.fillRect(x - size / 2, y - size / 2, size, size);
+      if (e.defId === 'farm') {
+        ctx.fillStyle = '#e5c58b';
+        for (const row of [-0.2, 0.2]) ctx.fillRect(x - size * 0.34, y + size * row - 0.3, size * 0.68, 0.6);
+      }
     };
 
     // Keep only the last observed position of a site while outside live vision.
@@ -228,23 +239,30 @@ export class MinimapRenderer {
       if (e.kind !== 'unit') this.seenSites.set(e.id, e);
       mark(e);
     }
-    // Keep the trading landmark legible beneath carts clustered at its door.
-    const r = Math.min(5.5, Math.max(3.6, this.tileScale * 1.55));
-    for (const { x, y, alpha } of markets) {
+    // Draw landmarks above crowds of carts and capturing units.
+    const radius = Math.min(5.5, Math.max(3.6, this.tileScale * 1.55));
+    ctx.lineJoin = 'round';
+    for (const { x, y, alpha, sacred, color } of landmarks) {
       ctx.globalAlpha = alpha;
+      const r = sacred ? radius + 1.3 : radius;
       ctx.beginPath();
       ctx.moveTo(x, y - r);
-      ctx.lineTo(x + r, y);
-      ctx.lineTo(x, y + r);
-      ctx.lineTo(x - r, y);
+      for (const [u, v] of sacred ? SACRED_STAR : MARKET_DIAMOND) ctx.lineTo(x + r * u, y + r * v);
       ctx.closePath();
-      ctx.fillStyle = '#f7c66a';
-      ctx.fill();
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = sacred ? 2.7 : 2.0;
       ctx.strokeStyle = '#563820';
       ctx.stroke();
-      ctx.fillStyle = '#fff2c4';
-      ctx.fillRect(x - 0.9, y - 0.9, 1.8, 1.8);
+      if (sacred) {
+        ctx.lineWidth = 1.65;
+        ctx.strokeStyle = '#fff9eb';
+        ctx.stroke();
+      }
+      ctx.fillStyle = color;
+      ctx.fill();
+      if (!sacred) {
+        ctx.fillStyle = '#fff2c4';
+        ctx.fillRect(x - 0.9, y - 0.9, 1.8, 1.8);
+      }
     }
     ctx.globalAlpha = 1;
   }

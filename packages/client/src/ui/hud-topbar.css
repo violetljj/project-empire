@@ -74,6 +74,11 @@
   padding: 3px 3px 3px 12px; border-radius: 999px; animation: drop-in-center .5s .12s var(--ease-out) both;
 }
 #match-clock { padding-right: 6px; color: var(--gold-hi); font: 600 14px/1 var(--figures); letter-spacing: .1em; }
+#civ-buff {
+  max-width: 15ch; overflow: hidden; text-overflow: ellipsis; padding: 3px 8px; border-radius: 999px;
+  border: 1px solid var(--gold-lo); background: rgb(var(--gold-rgb) / .15); color: var(--gold-hi);
+  font: 600 12px/1.2 var(--font-display); font-variant-numeric: tabular-nums;
+}
 .speed-group { display: flex; gap: 2px; }
 #top-bar .speed-btn { width: 28px; height: 22px; border-radius: 999px; color: var(--slate); font: 600 12px var(--figures); }
 #top-bar .speed-btn:hover { color: var(--ivory); background: rgba(255, 255, 255, .06); }
@@ -181,6 +186,8 @@ button.battle-report:hover { color: var(--gold-hi); border-color: var(--line-str
 @keyframes drop-in-center { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 @media (max-width: 1180px) {
+  #autopilot-status { gap: 4px; padding-inline-start: 9px; }
+  #autopilot-status :is(select, button) { padding-inline: 5px; }
   .resource { padding: 0 9px; gap: 6px; }
   .resource-art, .resource-art .hud-svg { width: 21px; height: 21px; }
   .resource strong { font-size: 15px; }

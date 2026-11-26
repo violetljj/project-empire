@@ -1,4 +1,4 @@
-import type { AIDifficulty, VictoryMode } from '@empire/contracts';
+import { AGE_ORDER, SIM_TPS, type AIDifficulty, type CivilizationDef, type EffectHook, type VictoryMode } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { MatchFormat } from '../worker/sim.worker.js';
 import { campaignDialog, campaignPortrait, specialty } from './campaign-heraldry.js';
@@ -21,6 +21,111 @@ const DIFFICULTIES: Array<{ id: AIDifficulty; name: string; desc: string }> = [
   { id: 'hard', name: '困难', desc: '敌军加快升级，按战况转换兵种。' },
   { id: 'grandmaster', name: '宗师', desc: '敌军发起多线袭扰，频繁拉扯部队。' },
 ];
+
+const ruleTargets: Record<string, string> = {
+  unit: '单位', farm: '农田', cavalry: '骑兵', defense: '城防', villager: '村民', camel: '骆驼',
+  infantry: '步兵', building: '建筑', anti_cavalry: '反骑部队', anti_archer: '反弓部队', siege: '攻城器械',
+};
+
+function summarizeHook({ event, params: p }: EffectHook, registry: ContentRegistry): string[] {
+  const rules: string[] = [];
+  const target = String(p.tagFilter ?? p.targetKind ?? '');
+  const subject = ruleTargets[target] ?? target;
+  switch (event) {
+    case 'onMatchStart':
+      if (typeof p.influenceMultiplier === 'number') rules.push(`军事生产与烽火协同 ×${p.influenceMultiplier}`);
+      if (typeof p.chargeBonusPct === 'number') rules.push(`冲锋额外附加 ${p.chargeBonusPct}% 基础攻击`);
+      if (typeof p.bonusSheep === 'number') rules.push(`开局额外获得 ${p.bonusSheep} 只绵羊`);
+      if (typeof p.marketFeePercent === 'number') rules.push(`市场手续费 ${p.marketFeePercent}%`);
+      if (typeof p.tradeBonusGoldPct === 'number') rules.push(`商车单趟黄金 +${p.tradeBonusGoldPct}%`);
+      if (typeof p.tradeBonusFood === 'number') rules.push(`商车单趟带回 ${p.tradeBonusFood} 食物`);
+      break;
+    case 'onAgeUp': {
+      const discounts: string[] = [];
+      for (const age of AGE_ORDER) {
+        const factor = p[age];
+        if (typeof factor === 'number') discounts.push(`${registry.getAge(age).displayName.replace('时代', '')}省 ${Math.round((1 - factor) * 100)}%`);
+      }
+      if (discounts.length) rules.push('科技研发' + discounts.join('、'));
+      if (typeof p.ageUpGoldBonus === 'number') rules.push(`每次升时代获 ${p.ageUpGoldBonus} 黄金`);
+      break;
+    }
+    case 'onBuildingComplete':
+      if (typeof p.flatWoodRefund === 'number') rules.push(`${subject || '建筑'}建成返还 ${p.flatWoodRefund} 木材`);
+      if (typeof p.refundPercent === 'number') rules.push(`${subject || '建筑'}建成返还 ${p.refundPercent}% 造价`);
+      break;
+    case 'onUnitSpawn':
+      if (typeof p.woodRefund === 'number') rules.push(`训练${subject || '单位'}返还 ${p.woodRefund} 木材`);
+      break;
+    case 'onKill': {
+      const trigger = p.victimKind === 'building' ? '摧毁敌方建筑' : typeof p.everyNKills === 'number' ? `每击杀 ${p.everyNKills} 敌` : '击杀敌兵';
+      const gains = [];
+      for (const [key, name] of Object.entries({ food: '食物', wood: '木材', gold: '黄金', stone: '石料' })) {
+        if (typeof p[key] === 'number') gains.push(`${p[key]} ${name}`);
+      }
+      if (gains.length) rules.push(`${trigger}获 ${gains.join('、')}`);
+      if (typeof p.attackBuffPct === 'number' && typeof p.buffTicks === 'number') {
+        rules.push(`${trigger}触发${p.buffLabel ?? '赐福'}，全军攻击 +${p.attackBuffPct}%，持续 ${p.buffTicks / SIM_TPS} 秒`);
+      }
+      break;
+    }
+    case 'periodicAura':
+      if (typeof p.intervalTicks === 'number' && typeof p.healAmount === 'number') {
+        rules.push(`${subject}${p.outOfCombatOnly ? '脱战后' : ''}每 ${p.intervalTicks / SIM_TPS} 秒恢复 ${p.healAmount} 生命`);
+      }
+      break;
+  }
+  return rules;
+}
+
+export function renderCivRules(list: HTMLElement, civ: CivilizationDef, registry: ContentRegistry): void {
+  const add = (label: string, passive = false) => {
+    const chip = document.createElement('li');
+    if (passive) chip.className = 'civ-passive';
+    chip.textContent = label;
+    list.append(chip);
+  };
+  for (const hook of civ.hooks) for (const label of summarizeHook(hook, registry)) add(label);
+  for (const mod of civ.modifiers) add(summarizeModifier(mod, registry), true);
+}
+
+function summarizeModifier(mod: CivilizationDef['modifiers'][number], registry: ContentRegistry): string {
+  const target = mod.target.defIds?.map((id) => registry.entities.get(id)?.displayName ?? id).join('、')
+    ?? mod.target.tags?.map((tag) => ruleTargets[tag] ?? tag).join('、') ?? '全单位';
+  const statMap: Record<string, string> = {
+    'resourceNode.initialAmount': '储量',
+    'health.armorByClass.melee': '近防',
+    'health.armorByClass.pierce': '远防',
+    'health.maxHp': '生命',
+    'locomotion.speedMilliPerTick': '移速',
+    populationProvided: '人口上限',
+    visionRadiusTiles: '视野',
+    trainTicks: '训练耗时',
+    'cost.food': '食物成本',
+    'cost.wood': '木材成本',
+    'combat.primaryAttack.melee': '近攻',
+    'combat.primaryAttack.pierce': '远攻',
+    'combat.primaryMaxRangeMilli': '射程',
+    'gatherer.gatherPerTickMilli.food': '采食速率',
+    'gatherer.gatherPerTickMilli.wood': '伐木速率',
+    'gatherer.gatherPerTickMilli.gold': '采金速率',
+    'gatherer.gatherPerTickMilli.stone': '采石速率',
+  };
+  const label = statMap[mod.stat] ?? mod.stat;
+  let valStr = String(mod.value);
+  if (mod.op === 'mul') {
+    const pct = Math.round((mod.value - 1) * 100);
+    valStr = `${pct >= 0 ? '+' : ''}${pct}%`;
+  } else if (mod.op === 'add') {
+    valStr = `${mod.value >= 0 ? '+' : ''}${mod.value}`;
+  } else {
+    valStr = `=${mod.value}`;
+  }
+  const ageCond = mod.condition?.minAge ? `（${registry.getAge(mod.condition.minAge).displayName}起）` : '';
+  const value = mod.stat === 'combat.primaryMaxRangeMilli' && mod.op === 'add'
+    ? `${mod.value >= 0 ? '+' : ''}${mod.value / 1000} 格` : valStr;
+  return `${target}${label} ${value}${ageCond}`;
+}
 
 export class SkirmishLobbyModal {
   private readonly root: HTMLDialogElement;
@@ -128,7 +233,9 @@ export class SkirmishLobbyModal {
           <p>${civ.tagline}</p>
           <small>专属兵种 <b>${uniqueUnit?.displayName ?? civ.uniqueUnitId}</b></small>
         </div>
-        <button class="campaign-leaf" id="lobby-inspect-tt" title="${bans.length ? '禁用路线 · ' + bans.join('、') : '完整科技路线'}">${hudIcon('techTree')}<span>科技树</span></button>`;
+        <button class="campaign-leaf" id="lobby-inspect-tt" title="${bans.length ? '禁用路线 · ' + bans.join('、') : '完整科技路线'}">${hudIcon('techTree')}<span>科技树</span></button>
+        <ul class="civ-rule-list" aria-label="文明规则"></ul>`;
+      renderCivRules(this.root.querySelector('.civ-rule-list')!, civ, this.registry);
       this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));
     };
     updateDossier();

@@ -1,17 +1,27 @@
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import { onCivUnitSpawn } from '../systems/civ-hooks.js';
 import { stepProductionSystem } from '../systems/production.js';
 import { executeCommand } from './command-dispatcher.js';
 import type { EngineState } from './engine-state.js';
 import { rebuildResolvedDefs, recomputePopulations, setAge } from './entity-lifecycle.js';
 
-export function stepProduction(engine: SimEngine, state: EngineState): void {
+export function stepProduction(engine: SimEngine, state: EngineState, bonuses: ReadonlyMap<number, number>): void {
   if (state.flags.instantBuild) {
     // Advance only the active item. Production still handles population caps,
     // rally points and completion hooks; waiting items keep their original duration.
     for (const e of engine.entities.values()) {
       const head = e.productionQueue[0];
       if (head && e.action !== 'dead' && e.isComplete) head.progressTicks = head.totalTicks - 1;
+    }
+  } else {
+    // A shared integer cadence gives 20% synergy one extra training tick every five simulation ticks.
+    for (const [id, pct] of bonuses) {
+      const producer = engine.entities.get(id);
+      const head = producer?.productionQueue[0];
+      if (!producer || head?.kind !== 'unit' || !engine.getDefForEntity(producer).tags.includes('military')) continue;
+      const extra = Math.floor((engine.tick + 1) * pct / 100) - Math.floor(engine.tick * pct / 100);
+      head.progressTicks = Math.min(head.totalTicks, head.progressTicks + extra);
     }
   }
   stepProductionSystem({
@@ -36,6 +46,7 @@ export function stepProduction(engine: SimEngine, state: EngineState): void {
         free?.y ?? spawnTileY,
         true,
       );
+      onCivUnitSpawn(engine, state.pendingEvents, engine.players.get(unit.ownerId)!, unit);
       recomputePopulations(engine, state);
 
       // Execute building rally point automatically

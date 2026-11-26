@@ -95,6 +95,9 @@ export class VfxSystem {
   private readonly chantGeo = new THREE.PlaneGeometry(1, 1, 1, 16);
   private readonly chants = new Map<EntityId, { caster: TacticalNode; target: TacticalNode; ribbon: THREE.Mesh }>();
   private readonly guards = new Map<EntityId, THREE.Mesh>();
+  private readonly siteMotes = new Map<EntityId, THREE.Points>();
+  private readonly moteGeo = new THREE.BufferGeometry();
+  private readonly moteInk: THREE.ShaderMaterial;
   private readonly chantInk: THREE.ShaderMaterial;
   private readonly guardInk: THREE.ShaderMaterial;
   private readonly chantDirection = new THREE.Vector3();
@@ -106,7 +109,7 @@ export class VfxSystem {
   private readonly projectiles = new Map<number, {
     mesh: THREE.Mesh; tick: number; dx?: number; dz?: number; kind: 'arrow' | 'siege';
   }>();
-  private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number }> = [];
+  private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number; gameTime: boolean }> = [];
   private readonly overlayPoint = new THREE.Vector3();
   private fogGrid?: Uint8Array;
   private mapWidth = 0;
@@ -174,6 +177,32 @@ export class VfxSystem {
           float rim = 1. - smoothstep(.008, aa + .025, abs(r - .78));
           float glow = 1. - smoothstep(.012, .14, abs(r - .78));
           gl_FragColor = vec4(.32,.56,.72, .46 * rim + .22 * glow);
+          #include <colorspace_fragment>
+        }`,
+    });
+    const motes: number[] = [];
+    for (let i = 0; i < 14; i++) {
+      const angle = i * 2.39996, radius = 1.05 + .85 * ((i * 7 % 13) / 13);
+      motes.push(Math.cos(angle) * radius, i / 14, Math.sin(angle) * radius);
+    }
+    this.moteGeo.setAttribute('position', new THREE.Float32BufferAttribute(motes, 3));
+    this.moteGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2.5);
+    this.moteInk = new THREE.ShaderMaterial({
+      uniforms: this.chantInk.uniforms, transparent: true, depthWrite: false,
+      vertexShader: `uniform float time; varying float fade; varying vec3 fieldPosition;
+        void main() {
+          float t = fract(position.y + time*.28 + modelMatrix[3].x*.071);
+          vec3 p = vec3(position.x + .12*sin(t*6.28+position.z), .16 + t*1.9, position.z);
+          fieldPosition = (modelMatrix * vec4(p,1.)).xyz;
+          fade = smoothstep(0., .18, t) * (1. - smoothstep(.55,1.,t));
+          gl_Position = projectionMatrix * viewMatrix * vec4(fieldPosition,1.);
+          gl_PointSize = 2. + 2.*position.y;
+        }`,
+      fragmentShader: `${visionShader}
+        varying float fade; void main() {
+          if (!inSight()) discard;
+          float glow = 1.-smoothstep(.10,.49,length(gl_PointCoord-.5));
+          gl_FragColor = vec4(1.,.77,.36,glow*fade*.85);
           #include <colorspace_fragment>
         }`,
     });
@@ -344,8 +373,8 @@ export class VfxSystem {
     this.waves.push({ mesh, age: 0, life: 0.55, maxScale: 2.1, startedAt: performance.now() });
   }
 
-  spawnFloatingLabel(x: number, y: number, z: number, text: string, color: string): void {
-    this.labels.push({ x, y, z, text, color, age: 0 });
+  spawnFloatingLabel(x: number, y: number, z: number, text: string, color: string, gameTime = false): void {
+    this.labels.push({ x, y, z, text, color, age: 0, gameTime });
   }
 
   spawnAgeUpCelebration(wx: number, wy: number, wz: number): void {
@@ -377,16 +406,35 @@ export class VfxSystem {
   }
 
   spawnMapFlare(wx: number, wy: number, wz: number, colorHex = 0xf6e05e): void {
+    this.spawnBeacon(wx, wy, wz, colorHex, false);
+  }
+
+  private maskByVision(material: THREE.MeshBasicMaterial): void {
+    material.onBeforeCompile = shader => {
+      shader.uniforms.vision = { value: this.fogTexture };
+      shader.vertexShader = 'varying vec3 fieldPosition;\n' + shader.vertexShader.replace('#include <project_vertex>',
+        '#include <project_vertex>\n fieldPosition = (modelMatrix * vec4(transformed, 1.)).xyz;');
+      shader.fragmentShader = visionShader + shader.fragmentShader.replace('#include <clipping_planes_fragment>',
+        '#include <clipping_planes_fragment>\n if (!inSight()) discard;');
+    };
+  }
+
+  private spawnBeacon(wx: number, wy: number, wz: number, colorHex: number, capture: boolean): void {
     const material = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true,
       depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0.85 });
     const ring = new THREE.Mesh(this.flareRing, material);
     const beamMaterial = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true,
       vertexColors: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.46 });
     const beam = new THREE.Mesh(this.beamGeo, beamMaterial);
+    if (capture) {
+      this.maskByVision(material);
+      this.maskByVision(beamMaterial);
+    }
     ring.position.set(wx, wy + 0.07, wz);
     beam.position.copy(ring.position);
     this.scene.add(ring, beam);
-    this.waves.push({ mesh: ring, beam, age: 0, life: 4, maxScale: 3.6, startedAt: performance.now() });
+    this.waves.push({ mesh: ring, beam, age: 0, life: capture ? 1.65 : 4, maxScale: capture ? 4.6 : 3.6,
+      startedAt: capture ? undefined : performance.now() });
   }
 
   spawnTradeCoins(wx: number, wy: number, wz: number): void {
@@ -395,6 +443,12 @@ export class VfxSystem {
 
   syncTactics(snapshot: RenderSnapshot, nodes: ReadonlyMap<EntityId, TacticalNode>,
     heightAt: (x: number, z: number) => number): void {
+    for (const [id, motes] of this.siteMotes) {
+      const node = nodes.get(id);
+      if (node && motes.parent === node.root && node.fog.state === FogState.VISIBLE && (node.entity.sacredOwnerId ?? -1) >= 0) continue;
+      motes.removeFromParent();
+      this.siteMotes.delete(id);
+    }
     for (const [id, chant] of this.chants) {
       const caster = nodes.get(id), targetId = caster?.entity.convertingTargetId;
       if (caster === chant.caster && targetId !== undefined && nodes.get(targetId) === chant.target &&
@@ -409,6 +463,14 @@ export class VfxSystem {
       this.guards.delete(id);
     }
     for (const e of snapshot.entities) {
+      if (e.defId === 'sacred_site' && (e.sacredOwnerId ?? -1) >= 0 && !this.siteMotes.has(e.id)) {
+        const site = nodes.get(e.id);
+        if (site?.fog.state === FogState.VISIBLE) {
+          const motes = new THREE.Points(this.moteGeo, this.moteInk);
+          site.root.add(motes);
+          this.siteMotes.set(e.id, motes);
+        }
+      }
       if (!e.bracing && e.convertingTargetId === undefined) continue;
       const node = nodes.get(e.id);
       if (!node || node.fog.state !== FogState.VISIBLE) continue;
@@ -427,19 +489,25 @@ export class VfxSystem {
       this.chants.set(e.id, { caster: node, target, ribbon });
     }
     for (const event of snapshot.events) {
-      if (event.type !== 'unit_converted') continue;
+      if (event.type !== 'unit_converted' && event.type !== 'sacred_site_captured' && event.type !== 'civ_bonus_triggered') continue;
+      if (event.x === undefined || event.y === undefined) continue;
       const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE;
       if (!this.isVisible(x, z)) continue;
       const y = heightAt(x, z);
+      if (event.type === 'sacred_site_captured') {
+        this.spawnBeacon(x, y, z, 0xffda84, true);
+        continue;
+      }
+      if (event.type === 'civ_bonus_triggered') {
+        const reward = /^(食物|木材|黄金|石料)\s*\+(\d+)$/.exec(event.detail.trim());
+        const label = reward ? `+${reward[2]}${reward[1] === '黄金' ? '金' : reward[1]}` : event.title;
+        if (/金|掠夺|贸易|商贸|返|税|战利/.test(event.title + event.detail)) this.spawnTradeCoins(x, y, z);
+        this.spawnFloatingLabel(x, y + 1.15, z, label, '#ffdb8e', true);
+        continue;
+      }
       this.scatter(x, y + .12, z, 'spark', 0xffdb87, 12, 1.15, .69);
       const ink = new THREE.MeshBasicMaterial({ color: 0xffd789, transparent: true, depthWrite: false, opacity: .86 });
-      ink.onBeforeCompile = shader => {
-        shader.uniforms.vision = { value: this.fogTexture };
-        shader.vertexShader = 'varying vec3 fieldPosition;\n' + shader.vertexShader.replace('#include <project_vertex>',
-          '#include <project_vertex>\n fieldPosition = (modelMatrix * vec4(transformed, 1.)).xyz;');
-        shader.fragmentShader = visionShader + shader.fragmentShader.replace('#include <clipping_planes_fragment>',
-          '#include <clipping_planes_fragment>\n if (!inSight()) discard;');
-      };
+      this.maskByVision(ink);
       const ring = new THREE.Mesh(this.flareRing, ink);
       ring.position.set(x, y + .065, z);
       const node = nodes.get(event.entityId);
@@ -464,7 +532,7 @@ export class VfxSystem {
     }
     for (let i = this.labels.length - 1; i >= 0; i--) {
       const label = this.labels[i]!;
-      label.age += realDt;
+      label.age += label.gameTime ? dtSec : realDt;
       if (label.age >= 1.35) this.labels.splice(i, 1);
     }
     for (let i = this.footsteps.length - 1; i >= 0; i--) {
@@ -521,10 +589,12 @@ export class VfxSystem {
         }
         this.waves.splice(i, 1);
       } else if (w.beam) {
-        const cycle = (t * 3) % 1;
+        const capture = w.startedAt === undefined;
+        if (capture) w.mesh.visible = w.beam.visible = this.isVisible(w.mesh.position.x, w.mesh.position.z);
+        const cycle = capture ? t : (t * 3) % 1;
         w.mesh.scale.setScalar(1 + cycle * w.maxScale);
         w.mesh.material.opacity = (1 - cycle) * (1 - t) * 0.88;
-        w.beam.scale.y = 0.83 + Math.min(1, t * 6) * 0.17;
+        w.beam.scale.y = capture ? .40 + t * 1.20 : 0.83 + Math.min(1, t * 6) * 0.17;
         w.beam.material.opacity = (0.40 + 0.08 * Math.cos(t * Math.PI * 6)) * (1 - t);
       } else {
         w.mesh.scale.setScalar(1 + t * w.maxScale);
@@ -540,6 +610,7 @@ export class VfxSystem {
     nodes: ReadonlyMap<EntityId, OverlayNode>,
     selectedIds: ReadonlySet<EntityId>,
     hoverBadge?: HoverBadgeInfo | null,
+    hoveredId: EntityId | null | undefined = hoverBadge?.entityId,
   ): void {
     const { width, height, left, top } = viewportRect;
     const dpr = ctx.canvas.width / Math.max(1, width);
@@ -557,7 +628,10 @@ export class VfxSystem {
       const underBuild = entity.kind === 'building' && progress < 1;
       const showBar = isSelected || underBuild || entity.hp < entity.maxHp;
       const rank = entity.kind === 'unit' ? entity.veteranRank ?? 0 : 0;
-      if (!showBar && !rank) continue;
+      const bonus = entity.kind === 'building' && (isSelected || hoveredId === id) ? entity.influenceBonusPct ?? 0 : 0;
+      const capture = entity.defId === 'sacred_site' ? entity.sacredCaptureProgress ?? 0 : 0;
+      const capturing = capture > 0 && capture < 1;
+      if (!showBar && !rank && !bonus && !capturing) continue;
 
       tmp.copy(node.root.position);
       tmp.y += node.modelHeight * Math.max(0.18, progress) + 0.16;
@@ -568,6 +642,29 @@ export class VfxSystem {
       const y = Math.round(sp.y - top);
       if (x < -w || x > width || y < 0 || y > height) continue;
 
+      if (capturing) {
+        const sx = Math.round(sp.x - left), bar = 72;
+        ctx.fillStyle = 'rgba(42, 35, 24, .93)';
+        ctx.fillRect(sx - bar/2, y - 6, bar, 19);
+        ctx.strokeStyle = '#bb9b62'; ctx.lineWidth = 1;
+        ctx.strokeRect(sx - bar/2 + .5, y - 5.5, bar - 1, 18);
+        ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ffe2a3';
+        ctx.fillText(`占领中 ${Math.min(99, Math.round(capture * 100))}%`, sx, y + 1);
+        ctx.fillStyle = '#e5b95f';
+        ctx.fillRect(sx - bar/2 + 3, y + 9, (bar - 6) * capture, 2);
+        continue;
+      }
+      if (bonus > 0) {
+        const label = `+${bonus}%`;
+        ctx.font = 'bold 11px Georgia, "Microsoft YaHei", serif';
+        const bw = Math.ceil(ctx.measureText(label).width) + 9;
+        const bx = showBar ? x + w + 4 : x + (w - bw) / 2;
+        ctx.fillStyle = 'rgba(53,42,25,.94)'; ctx.fillRect(bx, y - 4, bw, 14);
+        ctx.strokeStyle = '#ab8c52'; ctx.lineWidth = 1; ctx.strokeRect(bx + .5, y - 3.5, bw - 1, 13);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#f7d88c';
+        ctx.fillText(label, bx + bw / 2, y + 3);
+      }
       if (rank) {
         const stars = rank === 2 ? '★★' : '★';
         const sx = x + w / 2, sy = y - (showBar ? 5 : 0);
@@ -602,6 +699,7 @@ export class VfxSystem {
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 13px Georgia, "Microsoft YaHei", sans-serif';
     for (const lbl of this.labels) {
+      if (!this.isVisible(lbl.x, lbl.z)) continue;
       const t = lbl.age / 1.35;
       tmp.set(lbl.x, lbl.y + t * 1.15, lbl.z);
       const sp = cameraRig.projectWorldToScreen(tmp, viewportRect);
@@ -650,6 +748,10 @@ export class VfxSystem {
   }
 
   dispose(): void {
+    for (const motes of this.siteMotes.values()) motes.removeFromParent();
+    this.siteMotes.clear();
+    this.moteInk.dispose();
+    this.moteGeo.dispose();
     for (const { ribbon } of this.chants.values()) ribbon.removeFromParent();
     for (const guard of this.guards.values()) guard.removeFromParent();
     this.chants.clear();

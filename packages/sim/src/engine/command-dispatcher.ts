@@ -2,7 +2,9 @@ import { AGE_ORDER, type ResourceBundle, type SimCommand } from '@empire/contrac
 import { milliToTile } from '@empire/math';
 import { StarterAIController } from '../ai/starter-ai.js';
 import type { SimEngine } from '../engine.js';
-import { executeDiplomacyCommand, getStance, marketFeePercent } from '../systems/diplomacy.js';
+import { rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
+import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
+import { assignGatherTarget } from '../systems/economy.js';
 import { assignMonkOrder } from '../systems/relic-monk.js';
 import { executeTradeCivicCommand } from '../systems/trade-civic.js';
 import { moveHerdables } from '../systems/wildlife.js';
@@ -35,6 +37,9 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
   switch (cmd.type) {
     case 'set_player_autopilot': {
       const difficulty = cmd.difficulty ?? 'grandmaster';
+      const mode = cmd.mode ?? 'full';
+      if (mode !== player.autopilotMode) player.autopilotStatus = undefined;
+      player.autopilotMode = mode;
       if (cmd.enabled) {
         if (!player.autopilotEnabled || player.autopilotDifficulty !== difficulty || !engine.aiControllers.has(player.playerId)) {
           engine.setAIController(player.playerId, new StarterAIController(difficulty, engine.registry));
@@ -60,23 +65,9 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
     case 'town_bell':
     case 'toggle_gate_lock':
     case 'toggle_auto_reseed':
-    case 'trade': {
-      if (executeTradeCivicCommand(engine, state, player, cmd) || cmd.type !== 'market_trade') break;
-      if (cmd.resource === 'gold' || !Number.isSafeInteger(cmd.amount) || cmd.amount <= 0) break;
-      const fee = marketFeePercent(engine, player);
-      if (fee === undefined) break;
-      const value = cmd.amount * state.marketPrices[cmd.resource];
-      if (cmd.action === 'buy') {
-        const price = Math.ceil(value / 100);
-        if (player.resources.gold < price) break;
-        player.resources.gold -= price;
-        player.resources[cmd.resource] += cmd.amount;
-      } else if (player.resources[cmd.resource] >= cmd.amount) {
-        player.resources[cmd.resource] -= cmd.amount;
-        player.resources.gold += Math.floor(value * (100 - fee) / 10_000);
-      }
+    case 'trade':
+      executeTradeCivicCommand(engine, state, player, cmd);
       break;
-    }
 
     case 'debug_grant_resources':
     case 'debug_set_flags':
@@ -159,20 +150,13 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       }
 
       if ((res.resourceRemaining ?? 0) <= 0) return;
-      for (const eid of cmd.entityIds) {
+      for (const eid of [...new Set(cmd.entityIds)].sort((a, b) => a - b)) {
         const e = engine.entities.get(eid);
         if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
         const def = engine.getDefForEntity(e);
         if (!def.gatherer) continue;
         cancelMarch(state, e);
-        e.gatherTargetId = res.id;
-        e.targetEntityId = undefined;
-        e.action = 'gathering';
-        e.waypoints = engine.nav.findPath(
-          { x: e.x, y: e.y },
-          { x: res.x, y: res.y },
-          def.footprint.passabilityMask, undefined, player.team,
-        );
+        assignGatherTarget(engine.entities, unit => engine.getDefForEntity(unit), e, res);
       }
       break;
     }
@@ -252,6 +236,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       }
       spendResources(player, bDef.cost);
       const site = engine.spawnEntityAtTile(cmd.buildingDefId, cmd.playerId, cmd.tileX, cmd.tileY, state.flags.instantBuild);
+      rememberBuildPayment(site, bDef.cost);
       if (site.isComplete) {
         buildingCompleted(engine, state, site);
         if (bDef.resourceNode?.isFarm) {
@@ -320,9 +305,9 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
         if (other.ownerId === player.playerId && other.action !== 'dead' &&
             other.productionQueue.some(q => q.kind === 'tech' && q.id === tech.id)) return;
       }
-      if (!hasResources(player, tech.cost)) return;
-
-      spendResources(player, tech.cost);
+      const cost = researchCost(engine, player, tech.cost);
+      if (!hasResources(player, cost)) return;
+      spendResources(player, cost);
       building.productionQueue.push({
         kind: 'tech',
         id: tech.id,

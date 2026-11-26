@@ -8,7 +8,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     id: 'aegis_kingdom',
     displayName: '圣盾王国',
     englishName: 'Kingdom of Aegis',
-    tagline: '重甲骑兵与铁壁堡垒的正面平推霸主',
+    tagline: '皇家农庄供养重骑，烽火一燃，铁骑出城。',
     archStyle: 'west_europe',
     startingResources: { food: 200, wood: 200, gold: 100, stone: 200 },
     startingUnits: [
@@ -21,7 +21,10 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { id: 'aegis_cav_pierce_castle', target: { tags: ['cavalry'] }, stat: 'health.armorByClass.pierce', op: 'add', value: 1, condition: { minAge: 'castle' } },
       { id: 'aegis_defense_los', target: { tags: ['defense'] }, stat: 'visionRadiusTiles', op: 'add', value: 2 },
     ],
-    hooks: [],
+    hooks: [
+      { id: 'aegis_beacons', event: 'onMatchStart', params: { influenceMultiplier: 1.6, chargeBonusPct: 20 } },
+      { id: 'aegis_royal_farms', event: 'onBuildingComplete', params: { tagFilter: 'farm', flatWoodRefund: 15 } },
+    ],
     uniqueUnitId: 'templar_paladin',
     uniqueTechIds: ['ut_iron_crenellations', 'ut_heavy_barding'],
     disabledEntityIds: ['cavalry_archer'],
@@ -33,7 +36,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     id: 'steppe_khanate',
     displayName: '苍穹汗国',
     englishName: 'Khanate of the Steppe',
-    tagline: '8 人口游牧大帐、极致机动弓骑（禁用石墙）',
+    tagline: '赶着羊群扎营，靠拆毁敌城为下一场奔袭补给。',
     archStyle: 'steppe_nomad',
     startingResources: { food: 200, wood: 200, gold: 100, stone: 200 },
     startingUnits: [
@@ -45,7 +48,10 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { id: 'steppe_food_hunt', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.food', op: 'mul', value: 1.2 },
       { id: 'steppe_cav_speed', target: { tags: ['cavalry'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.1 },
     ],
-    hooks: [],
+    hooks: [
+      { id: 'steppe_herd', event: 'onMatchStart', params: { bonusSheep: 2 } },
+      { id: 'steppe_plunder', event: 'onKill', params: { victimKind: 'building', food: 75, gold: 75 } },
+    ],
     uniqueUnitId: 'steppe_mangudai',
     uniqueTechIds: ['ut_nomadic_camp', 'ut_wind_gallop'],
     disabledEntityIds: ['stone_wall'],
@@ -57,7 +63,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     id: 'xuanyao_dynasty',
     displayName: '玄曜皇朝',
     englishName: 'Xuanyao Dynasty',
-    tagline: '5 村民高上限开局、全科技递增折扣与三连弩火力网',
+    tagline: '五村起家，官仓补贴营造，朝廷赐金兴学。',
     archStyle: 'east_asia',
     startingResources: { food: 100, wood: 175, gold: 100, stone: 200 },
     startingUnits: [
@@ -68,7 +74,8 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { id: 'xuanyao_tc_pop', target: { defIds: ['town_center'] }, stat: 'populationProvided', op: 'add', value: 5 },
     ],
     hooks: [
-      { id: 'xuanyao_tech_discount', event: 'onAgeUp', params: { feudal: 0.9, castle: 0.85, imperial: 0.8 } },
+      { id: 'xuanyao_tech_discount', event: 'onAgeUp', params: { feudal: 0.9, castle: 0.85, imperial: 0.8, ageUpGoldBonus: 120 } },
+      { id: 'xuanyao_construction', event: 'onBuildingComplete', params: { refundPercent: 10 } },
     ],
     uniqueUnitId: 'repeater_crossbowman',
     uniqueTechIds: ['ut_great_wall_masonry', 'ut_repeating_trigger'],
@@ -81,7 +88,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     id: 'crescent_sultanate',
     displayName: '新月商邦',
     englishName: 'Crescent Sultanate',
-    tagline: '绿洲金融商贸、重装骆驼反骑与高效攻城专家',
+    tagline: '商队从绿洲运回黄金和口粮，骆驼骑兵护送驼铃远行。',
     archStyle: 'desert_oasis',
     startingResources: { food: 200, wood: 200, gold: 150, stone: 200 },
     startingUnits: [
@@ -93,7 +100,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { id: 'crescent_gold_rate', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.gold', op: 'mul', value: 1.15 },
     ],
     hooks: [
-      { id: 'crescent_market_fee', event: 'onMatchStart', params: { marketFeePercent: 5 } },
+      { id: 'crescent_market_fee', event: 'onMatchStart', params: { marketFeePercent: 5, tradeBonusGoldPct: 30, tradeBonusFood: 20 } },
     ],
     uniqueUnitId: 'imperial_camel',
     uniqueTechIds: ['ut_oasis_caravan', 'ut_heavy_siegecraft'],
@@ -106,7 +113,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     id: 'frostwolf_jarldom',
     displayName: '霜狼公国',
     englishName: 'Jarldom of Frostwolf',
-    tagline: '狂战步兵海与自愈斧手，禁用重骑、以暴风突袭压垮防线',
+    tagline: '步兵迎战夺金，退入林中养伤，再度出袭。',
     archStyle: 'nordic_viking',
     startingResources: { food: 225, wood: 225, gold: 100, stone: 150 },
     startingUnits: [
@@ -119,7 +126,10 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { id: 'frost_inf_train', target: { tags: ['infantry'] }, stat: 'trainTicks', op: 'mul', value: 0.75 },
       { id: 'frost_wood_rate', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.wood', op: 'mul', value: 1.15 },
     ],
-    hooks: [],
+    hooks: [
+      { id: 'frostwolf_spoils', event: 'onKill', params: { victimKind: 'unit', gold: 15 } },
+      { id: 'frostwolf_recovery', event: 'periodicAura', params: { intervalTicks: 40, targetKind: 'unit', tagFilter: 'infantry', healAmount: 2, outOfCombatOnly: true } },
+    ],
     uniqueUnitId: 'frost_berserker',
     uniqueTechIds: ['ut_berserk_horn', 'ut_northern_raid'],
     disabledEntityIds: ['knight', 'cavalry_archer', 'stone_wall'],
@@ -131,7 +141,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     id: 'aurelian_empire',
     displayName: '紫宸拜占庭',
     englishName: 'Aurelian Empire',
-    tagline: '固若金汤帝都城防、廉价反制兵海与反步甲胄圣骑',
+    tagline: '城防彼此策应，受损的城墙和塔楼会自行修复。',
     archStyle: 'byzantine_med',
     startingResources: { food: 200, wood: 200, gold: 100, stone: 250 },
     startingUnits: [
@@ -144,7 +154,10 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { id: 'aur_counter_wood', target: { tags: ['anti_archer'] }, stat: 'cost.wood', op: 'mul', value: 0.75 },
       { id: 'aur_tc_los', target: { defIds: ['town_center'] }, stat: 'visionRadiusTiles', op: 'add', value: 2 },
     ],
-    hooks: [],
+    hooks: [
+      { id: 'aurelian_masonry', event: 'periodicAura', params: { intervalTicks: 40, targetKind: 'building', healAmount: 6 } },
+      { id: 'aurelian_defenses', event: 'onMatchStart', params: { influenceMultiplier: 1.4 } },
+    ],
     uniqueUnitId: 'cataphract',
     uniqueTechIds: ['ut_imperial_themes', 'ut_cataphract_trample'],
     disabledEntityIds: [],
@@ -156,7 +169,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     id: 'solaris_dominion',
     displayName: '曦阳神国',
     englishName: 'Dominion of Solaris',
-    tagline: '无马匹黄金神权帝国（禁用马厩与骑兵），极速步兵与猎豹武士统治丛林',
+    tagline: '猎豹武士在丛林中步战争胜，阵前献捷可为全军求得赐福。',
     archStyle: 'meso_sun',
     startingResources: { food: 200, wood: 200, gold: 150, stone: 200 },
     startingUnits: [
@@ -168,7 +181,9 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { id: 'sol_inf_spd', target: { tags: ['infantry'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.12 },
       { id: 'sol_gold_rate', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.gold', op: 'mul', value: 1.2 },
     ],
-    hooks: [],
+    hooks: [
+      { id: 'solaris_sun_blessing', event: 'onKill', params: { everyNKills: 4, gold: 25, attackBuffPct: 20, buffTicks: 200, buffLabel: '烈阳赐福' } },
+    ],
     uniqueUnitId: 'jaguar_warrior',
     uniqueTechIds: ['ut_obsidian_blades', 'ut_golden_altar'],
     disabledEntityIds: ['stable', 'scout_cavalry', 'knight', 'cavalry_archer'],
@@ -180,7 +195,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     id: 'ironforge_guild',
     displayName: '赤铁工坊邦',
     englishName: 'Ironforge Guild',
-    tagline: '重工火药与超远攻城大师，金石爆采铸就钢铁火力防线',
+    tagline: '工坊相邻，齿轮同转，每台攻城器出厂都能省下一批木料。',
     archStyle: 'west_europe',
     startingResources: { food: 175, wood: 200, gold: 150, stone: 250 },
     startingUnits: [
@@ -194,7 +209,10 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { id: 'iron_siege_range', target: { tags: ['siege'] }, stat: 'combat.primaryMaxRangeMilli', op: 'add', value: 1000 },
       { id: 'iron_def_dmg', target: { tags: ['defense'] }, stat: 'combat.primaryAttack.pierce', op: 'add', value: 2 },
     ],
-    hooks: [],
+    hooks: [
+      { id: 'ironforge_industry', event: 'onMatchStart', params: { influenceMultiplier: 1.75 } },
+      { id: 'ironforge_assembly', event: 'onUnitSpawn', params: { tagFilter: 'siege', woodRefund: 30 } },
+    ],
     uniqueUnitId: 'hand_cannoneer_guard',
     uniqueTechIds: ['ut_steel_gears', 'ut_siege_artillery'],
     disabledEntityIds: ['cavalry_archer'],

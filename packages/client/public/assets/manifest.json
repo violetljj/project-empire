@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T19:37:05.525Z",
+  "generatedAt": "2026-11-26T20:07:17.303Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -1297,6 +1297,20 @@
       ],
       "scale": 1,
       "age": "dark"
+    },
+    {
+      "id": "sacred_site",
+      "url": "/assets/models/nature/sacred_site.glb",
+      "logicalKey": "sacred_site",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.6,
+        1.6
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -1387,6 +1401,7 @@
     "outpost": "/assets/icons/outpost.png",
     "neutral_market": "/assets/icons/neutral_market.png",
     "trade_cart": "/assets/icons/trade_cart.png",
-    "king": "/assets/icons/king.png"
+    "king": "/assets/icons/king.png",
+    "sacred_site": "/assets/icons/sacred_site.png"
   }
 }

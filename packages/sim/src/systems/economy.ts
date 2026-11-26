@@ -5,6 +5,7 @@ import {
   type PlayerId,
   type ResourceType,
   type SimEvent,
+  type Vec2i,
   type VillagerRole,
 } from '@empire/contracts';
 import { atan2MilliDeg, distMilli } from '@empire/math';
@@ -19,6 +20,7 @@ export interface EconomyContext {
   nav: NavGrid;
   events: SimEvent[];
   getDef: (entity: SimEntity) => EntityDef;
+  influenceBonusPct: (entity: SimEntity) => number;
   onBuildingCompleted: (building: SimEntity) => void;
   onResourceDepleted: (resource: SimEntity) => void;
 }
@@ -45,26 +47,39 @@ function findNearestDropOff(
   return best;
 }
 
-function findNearestSimilarResource(
-  ctx: EconomyContext,
-  x: number,
-  y: number,
-  resType: ResourceType,
-  maxDist = 12 * MILLI_TILE,
-): SimEntity | undefined {
+/** A worker keeps its slot while delivering a load. Reassignments exclude the worker's old slot. */
+export function countGatherers(entities: Iterable<SimEntity>, excludeId?: EntityId): Map<EntityId, number> {
+  const counts = new Map<EntityId, number>();
+  for (const e of entities) {
+    if (e.gatherTargetId === undefined || e.id === excludeId || e.garrisonedInId !== undefined ||
+        (e.action !== 'gathering' && e.action !== 'returning')) continue;
+    counts.set(e.gatherTargetId, (counts.get(e.gatherTargetId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function nearestResource(entities: ReadonlyMap<EntityId, SimEntity>, getDef: EconomyContext['getDef'],
+  counts: ReadonlyMap<EntityId, number>, ownerId: PlayerId, origin: Vec2i, type: ResourceType,
+  radius: number, farmsOnly = false): SimEntity | undefined {
   let best: SimEntity | undefined;
-  let bestDist = maxDist;
-  for (const e of ctx.entities.values()) {
-    if (e.action === 'dead' || (e.resourceRemaining ?? 0) <= 0) continue;
-    const def = ctx.getDef(e);
-    if (def.resourceNode?.resourceType !== resType) continue;
-    const d = distMilli(x, y, e.x, e.y);
-    if (d < bestDist || (d === bestDist && best && e.id < best.id)) {
-      bestDist = d;
-      best = e;
-    }
+  let bestSq = radius * radius;
+  for (const node of entities.values()) {
+    if (!node.isComplete || node.action === 'dead' || (node.resourceRemaining ?? 0) <= 0) continue;
+    const d2 = (origin.x - node.x) ** 2 + (origin.y - node.y) ** 2;
+    if (d2 > bestSq || (d2 === bestSq && best && node.id >= best.id)) continue;
+    const res = getDef(node).resourceNode;
+    if (res?.resourceType !== type || (res.isFarm && node.ownerId !== ownerId) || (farmsOnly && !res.isFarm) ||
+        (counts.get(node.id) ?? 0) >= res.maxGatherers) continue;
+    bestSq = d2;
+    best = node;
   }
   return best;
+}
+
+function findNearestSimilarResource(ctx: EconomyContext, worker: SimEntity, origin: Vec2i, type: ResourceType,
+  radius = 12 * MILLI_TILE): SimEntity | undefined {
+  return nearestResource(ctx.entities, ctx.getDef, countGatherers(ctx.entities.values(), worker.id),
+    worker.ownerId, origin, type, radius);
 }
 
 // Monk transfers and garrison orders use a centre-distance check plus a walkable line to the face.
@@ -104,12 +119,40 @@ function gatherRole(def: EntityDef): VillagerRole {
   return def.resourceNode ? carryRoles[def.resourceNode.resourceType] : 'idle';
 }
 
-function gatherOrIdle(ctx: EconomyContext, e: SimEntity, node?: SimEntity): void {
+function gatherOrIdle(getDef: EconomyContext['getDef'], e: SimEntity, node?: SimEntity): void {
   e.action = node ? 'gathering' : 'idle';
   e.gatherTargetId = node?.id;
+  e.targetEntityId = undefined;
+  e.dropOffTargetId = undefined;
   e.waypoints = [];
-  if (node) e.villagerRole = gatherRole(ctx.getDef(node));
+  if (node) e.villagerRole = gatherRole(getDef(node));
   else if (e.carryAmount === 0) e.villagerRole = 'idle';
+}
+
+/** Assign a job immediately so later commands and builders in this tick see the new reservation. */
+export function assignGatherTarget(entities: ReadonlyMap<EntityId, SimEntity>, getDef: EconomyContext['getDef'],
+  worker: SimEntity, requested?: SimEntity): void {
+  let target: SimEntity | undefined;
+  if (requested?.isComplete && requested.action !== 'dead' && (requested.resourceRemaining ?? 0) > 0) {
+    const resource = getDef(requested).resourceNode;
+    if (resource && (!resource.isFarm || requested.ownerId === worker.ownerId)) {
+      const counts = countGatherers(entities.values(), worker.id);
+      if ((counts.get(requested.id) ?? 0) < resource.maxGatherers) target = requested;
+      else if (resource.isFarm) {
+        target = nearestResource(entities, getDef, counts, worker.ownerId, requested, resource.resourceType, 8 * MILLI_TILE, true);
+      }
+    }
+  }
+  gatherOrIdle(getDef, worker, target);
+}
+
+function foodRateMilli(base: number, def: EntityDef, bonusPct: number, tick: number): number {
+  const pct = def.resourceNode?.isFarm ? 90 : def.tags.includes('huntable') ? 125
+    : def.tags.includes('herdable') ? 105 : def.tags.includes('berries') ? 95 : 100;
+  const numerator = base * pct * (100 + bonusPct);
+  // Distribute fractional milli-food across ticks without rounding away small bonuses or storing floats.
+  const phase = tick % 10_000;
+  return Math.floor((phase + 1) * numerator / 10_000) - Math.floor(phase * numerator / 10_000);
 }
 
 export function stepEconomySystem(ctx: EconomyContext): void {
@@ -149,15 +192,14 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         }
       }
       e.targetEntityId = undefined;
-      gatherOrIdle(ctx, e);
+      gatherOrIdle(ctx.getDef, e);
       continue;
     }
 
     if (e.action === 'building') {
       const site = e.targetEntityId === undefined ? undefined : ctx.entities.get(e.targetEntityId);
       if (!site || site.action === 'dead' || site.isComplete) {
-        e.targetEntityId = undefined;
-        gatherOrIdle(ctx, e);
+        assignGatherTarget(ctx.entities, ctx.getDef, e, site);
         continue;
       }
       e.villagerRole = 'builder';
@@ -174,26 +216,35 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       site.isComplete = true;
       site.hp = site.maxHp;
       ctx.onBuildingCompleted(site);
-      e.targetEntityId = undefined;
       // Start working the finished farm, or gather a resource accepted by the new camp.
-      let next = siteDef.resourceNode?.isFarm ? site : undefined;
-      for (const resource of siteDef.dropOffResources ?? []) {
-        if (next) break;
-        next = findNearestSimilarResource(ctx, site.x, site.y, resource, 9 * MILLI_TILE);
+      if (siteDef.resourceNode?.isFarm) {
+        for (const builderId of orderedIds) {
+          const builder = ctx.entities.get(builderId)!;
+          if (builder.action === 'building' && builder.targetEntityId === site.id) {
+            assignGatherTarget(ctx.entities, ctx.getDef, builder, site);
+          }
+        }
+      } else {
+        let next: SimEntity | undefined;
+        for (const resource of siteDef.dropOffResources ?? []) {
+          next = findNearestSimilarResource(ctx, e, site, resource, 9 * MILLI_TILE);
+          if (next) break;
+        }
+        gatherOrIdle(ctx.getDef, e, next);
       }
-      gatherOrIdle(ctx, e, next);
       continue;
     }
 
     if (e.action === 'gathering') {
       const node = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);
       if (!node || node.action === 'dead' || (node.resourceRemaining ?? 0) <= 0) {
-        const alt = e.carryType && findNearestSimilarResource(ctx, e.x, e.y, e.carryType);
+        const alt = e.carryType && findNearestSimilarResource(ctx, e, e, e.carryType);
         if (!alt && e.carryAmount > 0 && e.carryType) {
           e.action = 'returning';
+          e.gatherTargetId = undefined;
           e.waypoints = [];
         } else {
-          gatherOrIdle(ctx, e, alt);
+          gatherOrIdle(ctx.getDef, e, alt);
         }
         continue;
       }
@@ -201,7 +252,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       const nodeDef = ctx.getDef(node);
       const resType = nodeDef.resourceNode?.resourceType;
       if (!resType) {
-        gatherOrIdle(ctx, e);
+        gatherOrIdle(ctx.getDef, e);
         continue;
       }
       e.villagerRole = gatherRole(nodeDef);
@@ -216,7 +267,10 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       if (nodeDef.tags.includes('tree') || nodeDef.tags.includes('herdable') || nodeDef.tags.includes('huntable')) {
         node.resourceFelled = true;
       }
-      e.gatherAccumMilli += def.gatherer.gatherPerTickMilli[resType] ?? 20;
+      const baseRate = def.gatherer.gatherPerTickMilli[resType] ?? 20;
+      e.gatherAccumMilli += resType === 'food'
+        ? foodRateMilli(baseRate, nodeDef, nodeDef.resourceNode?.isFarm ? ctx.influenceBonusPct(node) : 0, ctx.tick)
+        : baseRate;
       if (e.gatherAccumMilli >= MILLI_TILE) {
         const whole = Math.floor(e.gatherAccumMilli / MILLI_TILE);
         e.gatherAccumMilli -= whole * MILLI_TILE;
@@ -250,7 +304,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
 
     if (e.action === 'returning') {
       if (!e.carryType || e.carryAmount <= 0) {
-        gatherOrIdle(ctx, e, e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId));
+        assignGatherTarget(ctx.entities, ctx.getDef, e, e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId));
         continue;
       }
       if (!e.villagerRole || e.villagerRole === 'idle') e.villagerRole = carryRoles[e.carryType];
@@ -261,7 +315,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         e.waypoints = [];
       }
       if (!drop) {
-        gatherOrIdle(ctx, e);
+        gatherOrIdle(ctx.getDef, e);
         continue;
       }
       if (e.waypoints.length || !isWithinInteractReach(e, def, drop, ctx.getDef(drop))) continue;
@@ -272,9 +326,9 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       e.carryAmount = 0;
       let next = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);
       if (!next || next.action === 'dead' || (next.resourceRemaining ?? 0) <= 0) {
-        next = findNearestSimilarResource(ctx, drop.x, drop.y, e.carryType);
+        next = findNearestSimilarResource(ctx, e, drop, e.carryType);
       }
-      gatherOrIdle(ctx, e, next);
+      gatherOrIdle(ctx.getDef, e, next);
     }
   }
 }

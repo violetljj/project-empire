@@ -108,6 +108,19 @@
 .lobby-dossier-text p { margin: 4px 0; font-size: 12px; line-height: 1.55; color: var(--ivory-dim); }
 .lobby-dossier-text small { color: var(--slate); font-size: 11px; }
 .lobby-dossier-text b { color: var(--gold-hi); font-weight: 600; margin-left: 4px; }
+.civ-rule-list {
+  display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0;
+  padding: 0; margin: 0; list-style: none;
+}
+.lobby-dossier > .civ-rule-list { grid-column: 1 / -1; }
+.tt-codex > .civ-rule-list { flex: none; padding: 8px 15px 0; }
+.civ-rule-list li {
+  max-width: 100%; overflow-wrap: anywhere; padding: 2px 8px;
+  border: 1px solid var(--line-strong); border-radius: 6px;
+  background: rgb(var(--gold-rgb) / .09); color: var(--gold-hi);
+  font: 600 11px/1.5 var(--font-sans); font-variant-numeric: tabular-nums;
+}
+.civ-rule-list .civ-passive { background: transparent; border-color: var(--line); color: var(--ivory-dim); font-weight: 400; }
 .campaign-screen .campaign-leaf {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 7px 14px; border-radius: 999px;
   border: 1px solid var(--line); color: var(--ivory-dim); font-size: 12px; transition: all .15s;

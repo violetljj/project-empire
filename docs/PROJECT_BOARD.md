@@ -17,26 +17,21 @@
 | **M4A** | **双核起飞：次世代 3D 视觉标杆 + 帝国核心后端骨架**（3× 面数预算解锁 + `pbr_craft.py` + 8 大王牌精雕重制 + PMREM IBL/Bloom/云影/3D 草浪/融地贴花；动态外交三态/进贡/盟友视野/奇观圣物弑君胜利；贸易马车/中立商驿/动态物价/木门石门锁定/修理/警钟/自动续耕） | ✅ 已完成 (本轮归档) | **104/104 单测全绿**、**80/80 GLB PASS**、`data:lint --strict` **46/46 (100%)** 0 警告、`qa:visual` **8/8 PASS (132–238 FPS)**、**大文件告警 0** |
 | **M4B** | **M4 前端实操闭环 · 史诗动态配乐拟音 · 3D 资产 Wave 2 齐平**（多方 1v1/2v2/FFA/弑君大厅 + 外交进贡面板 + 拖拽拉墙 + 警钟/修理/城门/贸易/续耕 + 战报与战后结算；Web Audio 动态中世纪配乐与多层物理拟音；6 个 M4 专属 PBR 高模 + 4 个高反差旧资产重制 + 精致粒子/地形微法线/城门动效） | ✅ 已完成 (本轮归档) | **104/104 单测全绿**、**80/80 GLB PASS**、`data:lint --strict` **46/46 (100%)** 0 警告、`qa:visual` **8/8 PASS (122–234 FPS)**、**大文件告警 0** |
 | **M5** | **AI 托管观摩 · 大兵团战法 · 建筑防穿模 · 两张史诗新图 · 3D 资产 Wave 3**（主控 F6 随时 AI 托管/接管；建筑陡崖禁建 + 自适应石砌挡土台基彻底根治穿模悬空；僧侣招降/跨时代兵种升级线/骑兵冲锋/长矛拒马/侧背增伤/老兵升星/斥候夺羊/攻城轰地；《霜脊高地》与《丝路绿洲》新图；主城建筑与步骑 10 件 PBR 升维） | ✅ 已完成 (本轮归档) | **113/113 单测全绿**、**80/80 GLB PASS**、**53 科技 · 6 地图**、`data:lint --strict` 0 警告、`qa:visual` **8/8 PASS (115–232 FPS)**、**大文件告警 0** |
-| **M6** | **深度经济协同 · 一田一农 · 八文明规则级异化 · 神圣遗址 · 3D 资产 Wave 4**（农田严格 1/1 单农与磨坊自动吸附；空间影响圈邻接协同/城堡烽火网；通用 `EffectHook` 执行器激活 8 文明规则差异；神圣遗址僧侣占领产金与全占倒计时；分权 AI 副官全权/内政/军团；绵羊/鹿/浆果/棕榈/农田/铁匠铺/市场/修道院/攻城厂/遗址 10 件 PBR 精雕） | 🔄 进行中 (`TASK-035..038`) | 消灭农田扎堆、8 文明真正改写规则、空间城建有深度、绵羊与中盘建筑画质齐平 |
+| **M6** | **深度经济协同 · 一田一农 · 八文明规则级异化 · 神圣遗址 · 3D 资产 Wave 4**（农田严格 1/1 单农与磨坊自动吸附；空间影响圈邻接协同/城堡烽火网；通用 `EffectHook` 执行器激活 8 文明规则差异；神圣遗址僧侣占领产金与全占倒计时；分权 AI 副官全权/内政/军团；绵羊/鹿/浆果/棕榈/农田/铁匠铺/市场/修道院/攻城厂/遗址 10 件 PBR 精雕；修复多航点寻路拥堵死锁） | ✅ 已完成 (本轮归档) | **119/119 单测全绿**、**81/81 GLB PASS**、**55 实体 · 53 科技 · 8 文明**、`data:lint --strict` **47/47 (100.0%)** 0 警告、`qa:visual` **8/8 PASS (116–238 FPS · 均 194.3 FPS)**、**大文件告警 0** |
 | **M7** | **双地标与双轨宏操深度局（`Ability / BuffInstance` + `Landmark` + `Prestige Deck`）**（时代双地标二选一、冲车步兵进驻加速/盾墙/火把拆楼、反攻城重弩炮/加农炮/爆破兵、帝国威望国策支援卡组、独立中立雇佣部族营地） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 | **M8** | **文明规则异化 · 海陆群岛 · 动态昼夜/霜冬 · 肉鸽远征模式**（8 文明专属规则机制 + 码头/战船/群岛图 + 无缝战略缩放 + 5 关肉鸽遗物远征） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/` — M6 深度经济 · 一田一农 · 8 文明异化 · 神圣遗址 · 资产 Wave 4）
+## 2. 当前活跃工单（`docs/tasks/`）
 
-| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
-| :--- | :--- | :--- | :--- | :---: |
-| [TASK-035](./tasks/TASK-035-m6-farm-cap-influence-civ-hooks-sacred-sites.md) | 一田一农 · 空间影响圈协同 · 通用 `EffectHook` 执行器 · 神圣遗址 · 分权 AI | Codex 1 | `sim/systems/{economy,civ-hooks,influence,combat,victory,trade-civic}.ts`, `sim/engine.ts`, `sim/engine/{command-dispatcher,entity-lifecycle,production-phase,snapshot-builder}.ts` | 🔄 进行中 |
-| [TASK-036](./tasks/TASK-036-assets-wave4-sheep-eco-midgame-buildings-sacred-site.md) | 3D 资产 Wave 4：绵羊/鹿/浆果/棕榈/农田 + 中盘四大建筑 + 神圣遗址 10 件 PBR | Codex 2 | `packages/assets-gen/**`, `public/assets/**`, `data/.../nature.ts` (`sacred_site` key) | 🔄 进行中 |
-| [TASK-037](./tasks/TASK-037-m6-civ-asymmetry-auto-farm-ring-co-commander-ui.md) | 8 文明规则 `hooks` 配置 · 地图神圣遗址 · 磨坊吸附农田圈 · 分权 AI UI | Codex 3 | `data/.../civilizations.ts`, `sim/mapgen/resources.ts`, `sim/ai/economy-manager.ts`, `client/src/{app,ui}/**` | 🔄 进行中 |
-| [TASK-038](./tasks/TASK-038-m6-influence-rings-sacred-site-and-civ-fx.md) | 建筑协同影响圈 3D 虚环 · 神圣遗址占领圣环与进度 · 文明触发特效 | Codex 4 | `client/src/render/{world-renderer,building-lifecycle-fx,vfx-system,minimap}.ts` | 🔄 进行中 |
+> M6 全部 4 条工单（`TASK-035..038`）均已验收合并并归档至 `docs/tasks/archive/`。下一阶段（M7 双地标与双轨宏操 / Wave 5 其余 6 大文明建筑与攻城器 PBR 升维）待立项派发。
 
 ### 3D 次世代 PBR 资产升级波次追踪（目标：全库视觉 100% 齐平）
 - **Wave 1 (✅ M4A 已完工 · 8 件)**：`oak_tree`, `pine_tree`, `gold_mine`, `town_center_west_europe_dark`, `castle_west_europe_castle`, `villager`, `knight`, `archer`
 - **Wave 2 (✅ M4B 已完工 · 10 件)**：`stone_gate`, `palisade_gate`, `trade_cart`, `neutral_market`, `outpost`, `king`（6 新高模）+ `stone_wall`, `watch_tower_feudal`, `stone_mine`, `spearman`（4 高反差重制）
 - **Wave 3 (✅ M5 已完工 · 10 件)**：`house_west_europe_{dark,feudal}`, `barracks_west_europe_dark`, `archery_range_west_europe_feudal`, `stable_west_europe_feudal`, `lumber_camp_dark`, `mining_camp_dark`, `mill_dark`, `militia`, `scout_cavalry`
-- **Wave 4 (🔄 M6 进行中 · 10 件)**：`sheep`, `deer`, `berry_bush`, `palm_tree`, `farm`, `blacksmith_west_europe_feudal`, `market_west_europe_feudal`, `monastery_west_europe_castle`, `siege_workshop_west_europe_castle`, `sacred_site`
+- **Wave 4 (✅ M6 已完工 · 10 件，累计 38 件次世代 PBR)**：`sheep`, `deer`, `berry_bush`, `palm_tree`, `farm`, `blacksmith_west_europe_feudal`, `market_west_europe_feudal`, `monastery_west_europe_castle`, `siege_workshop_west_europe_castle`, `sacred_site`
 - **Wave 5 (📋 后续 · 攻城与其余 6 大文明风格建筑)**：`battering_ram`, `mangonel`, `monk`, `university`, `wonder`, 其余 6 大文明城镇中心/民居 PBR 升维 + 地形贴图 Normal/Roughness 配套升级
 
 ---
@@ -93,3 +88,7 @@
 | [TASK-032](./tasks/archive/TASK-032-assets-wave3-town-and-starter-units-pbr.md) | 3D 资产 Wave 3：主城日常建筑 & 民兵/轻骑 10 件次世代 PBR 升维 | Codex 2 | ✅ |
 | [TASK-033](./tasks/archive/TASK-033-m5-two-epic-maps-upgrades-and-autopilot-ui.md) | 《霜脊高地》《丝路绿洲》2 张史诗新图 · 9 项兵种升级线 · AI 托管前端闭环 | Codex 3 | ✅ |
 | [TASK-034](./tasks/archive/TASK-034-building-slope-plinth-and-m5-visuals.md) | 根治不平地形建筑穿模（石砌挡土台基）· M5 战法视觉 · 雪原/沙漠增强 | Codex 4 | ✅ |
+| [TASK-035](./tasks/archive/TASK-035-m6-farm-cap-influence-civ-hooks-sacred-sites.md) | 一田一农 · 采食梯度 · 空间影响圈协同 · 通用 `EffectHook` 执行器 · 神圣遗址 · 分权 AI | Codex 1 | ✅ |
+| [TASK-036](./tasks/archive/TASK-036-assets-wave4-sheep-eco-midgame-buildings-sacred-site.md) | 3D 资产 Wave 4：绵羊/鹿/浆果/棕榈/农田 + 中盘四大建筑 + 神圣遗址 10 件 PBR 精雕 | Codex 2 | ✅ |
+| [TASK-037](./tasks/archive/TASK-037-m6-civ-asymmetry-auto-farm-ring-co-commander-ui.md) | 8 文明规则 `hooks` 配置 · 地图神圣遗址 · 磨坊吸附农田圈 · 分权 AI 副官 UI | Codex 3 | ✅ |
+| [TASK-038](./tasks/archive/TASK-038-m6-influence-rings-sacred-site-and-civ-fx.md) | 建筑空间影响圈虚环 · 神圣遗址占领圣环与进度 · 文明特效反馈 · 小地图星标 | Codex 4 | ✅ |

@@ -12,8 +12,11 @@ import {
 } from '@empire/contracts';
 import { StateHasher, milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import { paidBuildCost } from '../systems/civ-hooks.js';
 import { hashCombatMotion, projectileChargeBonus } from '../systems/combat.js';
 import { getStance, isHostile, isMutualAlly, takeSnapshotEvents } from '../systems/diplomacy.js';
+import { countGatherers } from '../systems/economy.js';
+import { computeInfluenceBonuses } from '../systems/influence.js';
 import type { EngineState } from './engine-state.js';
 
 export function computeStateHash(engine: SimEngine, state: EngineState): number {
@@ -54,6 +57,11 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(p.autoReseedFarms ? 1 : 0);
     h.writeInt(p.autopilotEnabled ? 1 : 0);
     h.writeString(p.autopilotDifficulty ?? '');
+    h.writeString(p.autopilotMode ?? 'full');
+    h.writeInt(p.civKillCounter ?? 0);
+    h.writeInt(p.civAttackBuffTicks ?? 0);
+    h.writeInt(p.civAttackBuffPct ?? 0);
+    h.writeInt(p.marketFeePercent ?? -1);
     for (const otherId of playerIds) h.writeString(getStance(p, otherId));
     h.writeInt(p.researchedTechIds.size);
     for (const techId of [...p.researchedTechIds].sort()) h.writeString(techId);
@@ -70,6 +78,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(e.hp);
     h.writeInt(e.maxHp);
     h.writeInt(e.carryAmount);
+    h.writeInt(e.gatherAccumMilli);
     h.writeInt(e.resourceRemaining ?? -1);
     h.writeInt(e.resourceFelled ? 1 : 0);
     h.writeString(e.action);
@@ -92,6 +101,16 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     hashCombatMotion(h, e);
     h.writeInt(e.carryingRelicId ?? -1);
     h.writeInt(e.relicCount ?? 0);
+    h.writeInt(e.sacredOwnerId ?? -1);
+    h.writeInt(e.sacredCapturingPlayerId ?? -1);
+    h.writeInt(e.sacredCaptureProgress ?? 0);
+    const paid = paidBuildCost(e);
+    if (paid) {
+      h.writeInt(paid.food);
+      h.writeInt(paid.wood);
+      h.writeInt(paid.gold);
+      h.writeInt(paid.stone);
+    }
     h.writeInt(e.garrisonedInId ?? -1);
     h.writeInt(e.gateLocked ? 1 : 0);
     h.writeInt(e.gateOpen ? 1 : 0);
@@ -226,6 +245,8 @@ export function getRenderSnapshot(
 
   const idleByPlayer = new Map<PlayerId, EntityId[]>();
   const entities: EntityRenderState[] = [];
+  const gatherers = countGatherers(engine.entities.values());
+  const influence = computeInfluenceBonuses(engine);
 
   for (const e of engine.entities.values()) {
     if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
@@ -278,7 +299,11 @@ export function getRenderSnapshot(
             : e.constructionWorkDone / Math.max(1, e.constructionWorkTotal)
           : undefined,
       resourceRemaining: e.resourceRemaining,
-      ...(def.resourceNode && { resourceInitial: def.resourceNode.initialAmount }),
+      ...(def.resourceNode && { resourceInitial: def.resourceNode.initialAmount,
+        activeGatherers: gatherers.get(e.id) ?? 0, maxGatherers: def.resourceNode.maxGatherers }),
+      influenceBonusPct: influence.get(e.id),
+      ...(def.tags.includes('sacred_site') && { sacredOwnerId: e.sacredOwnerId,
+        sacredCaptureProgress: (e.sacredCaptureProgress ?? 0) / 100 }),
       ...(e.resourceFelled && { resourceFelled: true }),
       ...(def.tags.includes('villager') && { villagerRole: e.villagerRole ?? 'idle' }),
       ...(interactTargetId !== undefined && { interactTargetId }),
@@ -321,7 +346,10 @@ export function getRenderSnapshot(
     autoReseedFarms: p.autoReseedFarms ?? false,
     autopilotEnabled: p.autopilotEnabled ?? false,
     autopilotDifficulty: p.autopilotDifficulty,
+    autopilotMode: p.autopilotMode ?? 'full',
     autopilotStatus: p.autopilotStatus,
+    activeCivBuff: p.civAttackBuffTicks && p.civBuffLabel ?
+      { label: p.civBuffLabel, remainingTicks: p.civAttackBuffTicks } : undefined,
   }));
 
   const events = takeSnapshotEvents(state, viewerPlayerId, engine.tick);

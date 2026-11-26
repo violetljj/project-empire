@@ -1,6 +1,7 @@
-import { MILLI_TILE, type AgeId, type PlayerId } from '@empire/contracts';
+import { AGE_ORDER, MILLI_TILE, type AgeId, type PlayerId } from '@empire/contracts';
 import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import { onCivAgeUp, onCivBuildingComplete } from '../systems/civ-hooks.js';
 import { dropHeldRelics } from '../systems/relic-monk.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { getElevationAtTile, type EngineState } from './engine-state.js';
@@ -166,16 +167,21 @@ export function recomputePopulations(engine: SimEngine, state: EngineState): voi
 }
 
 export function setAge(engine: SimEngine, state: EngineState, player: SimPlayerState, newAge: AgeId): void {
+  const advancing = AGE_ORDER.indexOf(newAge) > AGE_ORDER.indexOf(player.age);
   player.age = newAge;
   rebuildResolvedDefs(engine, player);
   recomputePopulations(engine, state);
   state.pendingEvents.push({ type: 'age_advanced', tick: engine.tick, playerId: player.playerId, newAge });
+  if (advancing) onCivAgeUp(engine, state.pendingEvents, player);
 }
 
 export function buildingCompleted(engine: SimEngine, state: EngineState, site: SimEntity): void {
   recomputePopulations(engine, state);
   const owner = engine.players.get(site.ownerId);
-  if (owner) owner.score += 100;
+  if (owner) {
+    owner.score += 100;
+    onCivBuildingComplete(engine, state.pendingEvents, owner, site);
+  }
   state.pendingEvents.push({ type: 'building_completed', tick: engine.tick,
     entityId: site.id, defId: site.defId, ownerId: site.ownerId });
 }

@@ -7,14 +7,31 @@ export const victoryObjective: Record<VictoryCountdown['kind'], string> = {
 };
 
 type Place = { x: number; y: number };
-type Report = { text: string; place?: Place };
+type Report = { text: string; place?: Place; locationLabel?: string };
 
 function describe(event: SimEvent, snapshot: RenderSnapshot): Report | undefined {
   const realm = (id: number) => {
     const player = snapshot.players.find(p => p.playerId === id);
     return id === snapshot.viewerPlayerId ? '我方' : (player && registry.civilizations.get(player.civId)?.displayName) ?? `势力 ${id + 1}`;
   };
+  const visible = ({ x, y }: Place) =>
+    snapshot.fogGrid[Math.floor(y / MILLI_TILE) * snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
   switch (event.type) {
+    case 'civ_bonus_triggered': {
+      const own = event.playerId === snapshot.viewerPlayerId;
+      const place = event.x !== undefined && event.y !== undefined ? { x: event.x, y: event.y } : undefined;
+      if (!own && (!place || !visible(place))) return;
+      // Realm-wide awards such as an age-up can have no battlefield coordinates.
+      const home = !place && own ? snapshot.entities.find(e =>
+        e.ownerId === event.playerId && registry.entities.get(e.defId)?.tags.includes('town_center')) : undefined;
+      sound.playTributeCoins();
+      return { text: [realm(event.playerId) + ' · ' + event.title, event.detail].filter(Boolean).join(' · '),
+        place: place ?? home, locationLabel: home ? '移至己方城镇中心' : undefined };
+    }
+    case 'sacred_site_captured':
+      if (event.ownerId !== snapshot.viewerPlayerId && !visible(event)) return;
+      sound.playMapFlare();
+      return { text: `${realm(event.ownerId)}占领了神圣遗址`, place: event };
     case 'age_advanced':
       return { text: `${realm(event.playerId)}进入${registry.ages.get(event.newAge)?.displayName ?? event.newAge}` };
     case 'diplomacy_changed': {
@@ -24,9 +41,8 @@ function describe(event: SimEvent, snapshot: RenderSnapshot): Report | undefined
     case 'tribute_sent':
       return { text: `${realm(event.toPlayerId)}收到${realm(event.fromPlayerId)}进贡的 ${event.netAmount} ${RESOURCE_ZH[event.resource]}` };
     case 'unit_converted': {
-      const tile = Math.floor(event.y / MILLI_TILE) * snapshot.mapWidth + Math.floor(event.x / MILLI_TILE);
       const involved = event.oldOwnerId === snapshot.viewerPlayerId || event.newOwnerId === snapshot.viewerPlayerId;
-      if (!involved && snapshot.fogGrid[tile] !== FogState.VISIBLE) return;
+      if (!involved && !visible(event)) return;
       const name = registry.entities.get(event.defId)?.displayName ?? event.defId;
       sound.playDiplomacyHorn('ally');
       return { text: `${realm(event.newOwnerId)}僧侣成功招降${realm(event.oldOwnerId)}的${name}！`, place: event };
@@ -64,13 +80,13 @@ export class EventTicker {
     for (const event of snapshot.events) {
       const report = describe(event, snapshot);
       if (!report) continue;
-      const { text, place } = report;
+      const { text, place, locationLabel } = report;
       const element = document.createElement(place ? 'button' : 'div');
       element.className = 'battle-report';
       element.textContent = text;
       if (place) {
         const { x, y } = place;
-        element.title = '移至事发地点';
+        element.title = locationLabel ?? '移至事发地点';
         element.addEventListener('click', () => this.focus(x / MILLI_TILE, y / MILLI_TILE));
       }
       this.container.prepend(element);

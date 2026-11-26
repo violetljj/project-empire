@@ -1,5 +1,5 @@
 import type { EntityId, EntityRenderState, Vec2i } from '@empire/contracts';
-import { issueContextOrder, issuePrimaryOrder, placeWallLine, updateCivicHover } from './battlefield-orders.js';
+import { buildingPlacementAt, issueContextOrder, issuePrimaryOrder, placeWallLine, updateCivicHover } from './battlefield-orders.js';
 import { pickEntityAtScreen, selectAllVisibleOfType, updateHoverFeedback } from './battlefield-picking.js';
 import {
   canPlaceBuildingPreview, canvas, centerOnSelection, game, registry, setFlareMode, showToast, sound, syncOverlaySize,
@@ -39,6 +39,14 @@ export function bindInputEvents(session: SessionController): void {
   let lastClickedEntityId: EntityId | null = null;
   let dragMode: 'none' | 'select' | 'pan' = 'none';
   let wallDrag: { id: number; defId: string; start: Vec2i; cells: Vec2i[]; horizontal?: boolean } | null = null;
+  function previewBuilding(shift: boolean, rect: DOMRect): void {
+    if (!game.world || !game.pendingBuildDefId) return;
+    const pt = game.world.cameraRig.screenToWorld(pointerClientX, pointerClientY, rect);
+    if (!pt) return;
+    const def = registry.getEntity(game.pendingBuildDefId);
+    const { tileX, tileY, width, height, issue } = buildingPlacementAt(def, pt, shift);
+    game.world.updateBuildGhost(tileX, tileY, width, height, true, !issue);
+  }
   function previewWall(ev: PointerEvent): void {
     if (!wallDrag || wallDrag.id !== ev.pointerId) return;
     const pt = game.world?.cameraRig.screenToWorld(ev.clientX, ev.clientY, canvas.getBoundingClientRect());
@@ -158,18 +166,7 @@ export function bindInputEvents(session: SessionController): void {
     } else {
       game.lastCursorWorld = null;
     }
-    if (game.pendingBuildDefId) {
-      const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
-      const bDef = registry.entities.get(game.pendingBuildDefId);
-      if (pt && bDef) {
-        const wt = bDef.footprint.tilesX ?? 2;
-        const ht = bDef.footprint.tilesY ?? 2;
-        const tx = Math.floor(pt.x - wt * 0.5);
-        const ty = Math.floor(pt.z - ht * 0.5);
-        const valid = canPlaceBuildingPreview(tx, ty, wt, ht);
-        world.updateBuildGhost(tx, ty, wt, ht, true, valid);
-      }
-    }
+    previewBuilding(ev.shiftKey, rect);
 
     if (dragMode === 'pan') {
       world.cameraRig.panByScreenDelta(ev.clientX - lastPanX, ev.clientY - lastPanY, rect.height);
@@ -272,6 +269,15 @@ export function bindInputEvents(session: SessionController): void {
     },
     { passive: false },
   );
+
+  const refreshFarmOnShift = (ev: KeyboardEvent) => {
+    if (ev.key !== 'Shift' || ev.repeat || !game.pendingBuildDefId || !pointerInsideWindow ||
+        !registry.getEntity(game.pendingBuildDefId).resourceNode?.isFarm ||
+        document.elementFromPoint(pointerClientX, pointerClientY) !== canvas || session.isModalOpen()) return;
+    previewBuilding(ev.shiftKey, canvas.getBoundingClientRect());
+  };
+  window.addEventListener('keydown', refreshFarmOnShift);
+  window.addEventListener('keyup', refreshFarmOnShift);
 
   window.addEventListener('keydown', ev => {
     const typing = ev.target instanceof HTMLElement &&
