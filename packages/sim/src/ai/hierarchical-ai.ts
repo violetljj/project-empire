@@ -1,6 +1,6 @@
 import {
   AGE_ORDER, type AIDifficulty, type AgeId, type EntityDef, type IAIController,
-  type PlayerView, type SimCommand, type VisibleEntityView,
+  type PlayerView, type SimCommand, type TechDef, type VisibleEntityView,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { DIFFICULTIES, OrderBudget, resourceKeys, type AIFrame } from './ai-context.js';
@@ -23,6 +23,9 @@ class Seat {
   readonly defs = new Map<string, EntityDef>();
   buildings: EntityDef[] = [];
   disabled = new Set<string>();
+  uniqueTechs = new Set<string>();
+  techs: TechDef[] = [];
+  appliedTechCount = -1;
   age?: AgeId;
   civ?: string;
   lastTick = -1;
@@ -41,22 +44,32 @@ export class HierarchicalAIController implements IAIController {
     const rules = DIFFICULTIES[this.difficulty];
     if (input.tick % rules.cadence !== 0) return [];
     let seat = this.seats.get(input.playerId);
-    if (!seat || input.tick < seat.lastTick) {
+    if (!seat || input.tick < seat.lastTick || seat.civ !== input.civId) {
       seat = new Seat();
       this.seats.set(input.playerId, seat);
     }
     if (seat.lastTick === input.tick) return [];
     seat.lastTick = input.tick;
     const civ = this.registry.civilizations.get(input.civId);
-    if (seat.age !== input.age || seat.civ !== input.civId) {
+    seat.director.observe(input);
+    const researched = seat.director.researched;
+    if (seat.age !== input.age || seat.appliedTechCount !== researched.size) {
       seat.age = input.age;
       seat.civ = input.civId;
       seat.defs.clear();
       seat.disabled = new Set(civ?.disabledEntityIds);
+      seat.uniqueTechs = new Set(civ?.uniqueTechIds);
+      const disabledTechs = new Set(civ?.disabledTechIds);
+      for (const other of this.registry.civilizations.values()) {
+        if (other.uniqueUnitId !== civ?.uniqueUnitId) seat.disabled.add(other.uniqueUnitId);
+        for (const id of other.uniqueTechIds) if (!seat.uniqueTechs.has(id)) disabledTechs.add(id);
+      }
+      seat.techs = [...this.registry.techs.values()].filter(tech => !disabledTechs.has(tech.id) &&
+        AGE_ORDER.indexOf(tech.age) <= AGE_ORDER.indexOf(input.age));
+      seat.appliedTechCount = researched.size;
       seat.buildings = [];
-      const techs = new Set<string>(); // The view does not disclose research.
       for (const id of [...this.registry.entities.keys()].sort()) {
-        const def = this.registry.resolveEntityDef(id, input.civId, input.age, techs);
+        const def = this.registry.resolveEntityDef(id, input.civId, input.age, researched);
         seat.defs.set(id, def);
         if (def.kind === 'building' && def.cost && !seat.disabled.has(id) &&
           AGE_ORDER.indexOf(def.age) <= AGE_ORDER.indexOf(input.age)) seat.buildings.push(def);
@@ -66,23 +79,28 @@ export class HierarchicalAIController implements IAIController {
     const own = [...input.ownEntities].sort(byId);
     const view = { ...input, ownEntities: own, visibleEnemies: [...input.visibleEnemies].sort(byId),
       visibleResources: [...input.visibleResources].sort(byId) };
+    const memory = seat.memory;
+    memory.observe(view, defs, this.registry.entities);
     const frame: AIFrame = {
       view, rules, defs, enemyDefs: this.registry.entities, buildings: seat.buildings, disabled: seat.disabled,
+      uniqueUnit: civ?.uniqueUnitId, techs: seat.techs, uniqueTechs: seat.uniqueTechs, researched,
+      safeLeg: (from, to) => memory.safeLeg(from, to),
       own, workers: own.filter(e => !!defs.get(e.defId)?.gatherer),
       army: own.filter(e => { const d = defs.get(e.defId); return d?.kind === 'unit' && d.combat && !d.gatherer; }),
       home: own.find(e => defs.get(e.defId)?.production?.canAdvanceAge) ??
         own.find(e => defs.get(e.defId)?.dropOffResources?.length) ?? own.find(e => defs.get(e.defId)?.gatherer),
       budget: new OrderBudget(view, rules, seat.history),
     };
-    seat.memory.observe(view, defs, frame.enemyDefs);
     const nextAge = AGE_ORDER[AGE_ORDER.indexOf(view.age) + 1];
     const plan = seat.director.plan(frame, civ?.aiPreferredStrategy ?? 'boom_eco', seat.memory,
       nextAge ? this.registry.ages.get(nextAge) : undefined);
     seat.tactics.defend(frame, seat.memory);
     const house = seat.economy.housing(frame);
     let built = !!house && seat.base.build(frame, house);
+    const castle = plan.frontierDefense?.tags.includes('castle') ? plan.frontierDefense : undefined;
+    if (!built && castle) built = seat.base.build(frame, castle, plan.threat ?? plan.fort);
     if (!built && plan.militaryBuilding) built = seat.base.build(frame, plan.militaryBuilding);
-    if (!built && plan.frontierDefense) built = seat.base.build(frame, plan.frontierDefense, plan.threat);
+    if (!built && plan.frontierDefense && !castle) built = seat.base.build(frame, plan.frontierDefense, plan.threat ?? plan.fort);
     if (!built) {
       const infrastructure = seat.economy.infrastructure(frame);
       if (infrastructure?.def.cost) {

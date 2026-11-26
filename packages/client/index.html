@@ -4,104 +4,81 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>代号：帝国 | Project Empire</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23212f29' stroke='%23c8a469' stroke-width='2' d='M3 4l13-2 13 2v13L16 30 3 17Z'/%3E%3Cpath fill='%23e6cf99' d='M14 6h4v7h7v3h-7v8h-4v-8H7v-3h7Z'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <div id="viewport-root">
-      <canvas id="game-canvas"></canvas>
-      <canvas id="overlay-canvas"></canvas>
+    <main id="viewport-root" aria-label="帝国战场">
+      <canvas id="game-canvas" aria-label="三维战场"></canvas>
+      <canvas id="overlay-canvas" aria-hidden="true"></canvas>
       <div id="selection-box" class="hidden"></div>
-      <div id="toast-banner" class="hidden"></div>
-      <div id="control-group-bar"></div>
-      <div id="cmd-tooltip" class="hidden"></div>
+      <div id="toast-banner" class="hidden" role="status"></div>
+      <nav id="control-group-bar" aria-label="作战编队"></nav>
+      <div id="cmd-tooltip" class="hidden" role="tooltip"></div>
 
-      <!-- Top Strategic Resource Bar -->
-      <header id="top-bar">
-        <div class="bar-group resources-group">
-          <div class="res-pill" title="食物 (Food)">
-            <span class="res-dot dot-food"></span>
-            <span class="res-label">食</span>
-            <strong id="res-food">200</strong>
-          </div>
-          <div class="res-pill" title="木材 (Wood)">
-            <span class="res-dot dot-wood"></span>
-            <span class="res-label">木</span>
-            <strong id="res-wood">200</strong>
-          </div>
-          <div class="res-pill" title="黄金 (Gold)">
-            <span class="res-dot dot-gold"></span>
-            <span class="res-label">金</span>
-            <strong id="res-gold">100</strong>
-          </div>
-          <div class="res-pill" title="石材 (Stone)">
-            <span class="res-dot dot-stone"></span>
-            <span class="res-label">石</span>
-            <strong id="res-stone">200</strong>
-          </div>
-          <div class="res-pill pop-pill" title="当前人口 / 人口上限">
-            <span class="res-label">人口</span>
-            <strong id="res-pop">4 / 5</strong>
-          </div>
-          <button id="btn-idle-vil" class="hud-chip" title="定位闲置村民 (热键 .)">
-            闲民 <span id="idle-vil-count">3</span>
-          </button>
+      <header id="top-bar" aria-label="帝国状态与对局控制">
+        <button id="civ-crest-btn" title="查看当前文明科技树（T）">
+          <span id="civ-crest-slot"></span>
+          <span class="realm-name"><strong id="civ-badge">圣盾王国</strong><small id="age-badge">Ⅰ 黑暗时代</small></span>
+        </button>
+        <div class="resources-group" aria-label="资源储备">
+          <div class="resource" title="食物"><span id="ico-food" class="resource-art"></span><span><small>食物</small><strong id="res-food">—</strong></span></div>
+          <div class="resource" title="木材"><span id="ico-wood" class="resource-art"></span><span><small>木材</small><strong id="res-wood">—</strong></span></div>
+          <div class="resource" title="黄金"><span id="ico-gold" class="resource-art"></span><span><small>黄金</small><strong id="res-gold">—</strong></span></div>
+          <div class="resource" title="石材"><span id="ico-stone" class="resource-art"></span><span><small>石材</small><strong id="res-stone">—</strong></span></div>
+          <div class="resource population" title="人口 / 人口上限"><span id="ico-pop" class="resource-art"></span><span><small>人口</small><strong id="res-pop">—</strong></span></div>
+          <button id="btn-idle-vil" class="resource" title="定位闲置村民（.）"><span id="ico-idle" class="resource-art"></span><span><small>闲民</small><strong id="idle-vil-count">—</strong></span></button>
         </div>
-
-        <div class="bar-group empire-center">
-          <span id="civ-badge" title="点击查看当前文明科技树与被动">圣盾王国</span>
-          <span class="divider">·</span>
-          <span id="age-badge">黑暗时代</span>
-          <button id="btn-tech-tree" class="hud-chip" title="查看 8 大文明矩阵科技树 (热键 T)">
-            📜 科技树 [T]
-          </button>
-        </div>
-
-        <div class="bar-group controls-group">
-          <span id="match-clock">00:00</span>
-          <span id="fps-badge">60 FPS</span>
-          <button id="btn-mute" class="hud-chip" title="静音 / 开启音效">🔊</button>
+        <div class="time-group" aria-label="时间与倍速">
+          <time id="match-clock">00:00</time>
           <div class="speed-group">
-            <button data-speed="0" class="speed-btn" title="暂停">⏸</button>
-            <button data-speed="1" class="speed-btn active" title="1x 常速">1x</button>
-            <button data-speed="2" class="speed-btn" title="2x 倍速">2x</button>
-            <button data-speed="4" class="speed-btn" title="4x 极速">4x</button>
+            <button data-speed="0" class="speed-btn" aria-label="暂停" title="暂停"></button>
+            <button data-speed="1" class="speed-btn active" title="常速">1×</button>
+            <button data-speed="2" class="speed-btn" title="两倍速">2×</button>
+            <button data-speed="4" class="speed-btn" title="四倍速">4×</button>
           </div>
-          <button id="btn-lobby" class="hud-chip primary" title="打开 8 文明遭遇战大厅：选择文明、AI 难度与地图">
-            ⚔️ 开局大厅
-          </button>
         </div>
+        <nav class="session-controls" aria-label="对局菜单">
+          <button id="btn-mute" class="bar-button" aria-label="静音" title="静音 / 开启音效"></button>
+          <button id="btn-tech-tree" class="bar-button" title="查看文明科技树（T）"><span id="ico-tech-tree"></span><span>科技树</span></button>
+          <button id="btn-lobby" class="bar-button" title="打开遭遇战大厅"><span id="ico-lobby"></span><span>开局大厅</span></button>
+        </nav>
       </header>
 
-      <!-- Bottom AoE-Style Command Dock -->
       <footer id="bottom-dock">
-        <section id="selection-panel" class="dock-card">
-          <div class="panel-header">
-            <h2 id="sel-title">城镇中心</h2>
-            <span id="sel-sub">点击单位或框选军团</span>
+        <div id="orders-dock">
+          <section id="selection-panel" class="dock-card" aria-label="选中目标" hidden>
+            <div class="selection-heading">
+              <h2 id="sel-title"></h2>
+              <span id="sel-sub" class="faction-badge"></span>
+            </div>
+            <div id="sel-inspector"></div>
+            <div id="sel-queue"></div>
+            <div id="sel-grid"></div>
+          </section>
+          <section id="command-panel" class="dock-card" aria-label="指令盘" hidden>
+            <div class="command-heading">
+              <h3 id="command-title">指令</h3>
+              <div id="vil-build-tabs" class="cmd-seg-tabs hidden" aria-label="建造类别">
+                <button data-tab="eco" class="cmd-seg-btn active"></button>
+                <button data-tab="mil" class="cmd-seg-btn"></button>
+                <kbd title="切换建造类别">B</kbd>
+              </div>
+            </div>
+            <div id="command-grid"></div>
+          </section>
+        </div>
+        <aside id="minimap-panel" class="dock-card" aria-label="战场小地图">
+          <div class="map-caption"><span class="map-compass" aria-hidden="true">✥</span><h3 id="map-name">战场舆图</h3><span class="map-north" title="正北">N</span></div>
+          <div class="minimap-bezel"><canvas id="minimap-canvas" width="200" height="200" aria-label="战场舆图，点击或拖动定位"></canvas></div>
+          <div class="map-footer">
+            <span id="map-scale"></span>
+            <button id="btn-center-tc" title="回到城镇中心（H）"></button>
           </div>
-          <div id="sel-stats"></div>
-          <div id="sel-queue"></div>
-          <div id="sel-grid"></div>
-        </section>
-
-        <section id="command-panel" class="dock-card">
-          <div class="panel-header">
-            <h3>指令面板</h3>
-            <span id="cmd-hint">双击同类全选 · Alt框选村民 · B切换建造页 · T科技树</span>
-          </div>
-          <div id="command-grid"></div>
-        </section>
-
-        <section id="minimap-panel" class="dock-card">
-          <canvas id="minimap-canvas" width="210" height="210"></canvas>
-          <div class="minimap-footer">
-            <span id="hash-readout">HASH: 0x00000000</span>
-            <button id="btn-center-tc" class="mini-btn" title="回到城镇中心 (H)">回城 [H]</button>
-          </div>
-        </section>
+          <span id="map-diagnostics" tabindex="0" aria-label="对局同步信息"><span id="hash-readout"></span><span id="fps-badge"></span></span>
+        </aside>
       </footer>
-    </div>
-
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

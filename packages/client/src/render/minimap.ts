@@ -1,144 +1,238 @@
 import {
-  FogState,
-  GAIA_PLAYER_ID,
-  MILLI_TILE,
-  TEAM_COLORS,
-  type MapDocument,
-  type RenderSnapshot,
+  FogState, GAIA_PLAYER_ID, MILLI_TILE, TEAM_COLORS,
+  type EntityRenderState, type MapDocument, type RenderSnapshot, type TerrainType,
 } from '@empire/contracts';
 import type { IsometricCameraRig } from './camera-rig.js';
 
-function terrainHex(t: string): string {
-  switch (t) {
-    case 'deep_water':
-      return '#1d4d6b';
-    case 'shallow_water':
-      return '#3c7a89';
-    case 'sand':
-      return '#bfa972';
-    case 'dirt':
-      return '#7c6546';
-    case 'rock':
-      return '#68645d';
-    case 'meadow':
-      return '#4d7c36';
-    default:
-      return '#3c682c';
-  }
+const PIGMENTS: Record<TerrainType, [number, number, number]> = {
+  grass: [142, 151, 99], meadow: [168, 173, 112], dirt: [171, 137, 96],
+  sand: [207, 183, 137], rock: [140, 139, 126], snow: [211, 218, 209],
+  shallow_water: [111, 161, 153], deep_water: [68, 115, 123],
+};
+
+const RESOURCE_INK: Record<string, string> = {
+  gold_mine: '#f4cb66', stone_mine: '#d7d5c2', berry_bush: '#a2554c',
+  relic: '#ffe2a4', sheep: '#eee2b7', deer: '#9e6a42',
+};
+
+function canvasLayer(width: number, height: number): CanvasRenderingContext2D {
+  const layer = document.createElement('canvas');
+  layer.width = width;
+  layer.height = height;
+  return layer.getContext('2d', { alpha: false })!;
 }
 
+/** North-up chart. The same tile transform drives painting and pointer navigation. */
 export class MinimapRenderer {
-  private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly map: MapDocument;
-  private readonly baseLayer: HTMLCanvasElement;
-  private dragging = false;
+  private readonly terrain: CanvasRenderingContext2D;
+  private readonly chart = canvasLayer(1, 1);
+  private readonly tileImage: ImageData;
+  private readonly tilePixels: Uint32Array;
+  private readonly inks: Uint32Array[];
+  private readonly lastFog: Uint8Array;
+  private readonly seenSites = new Map<number, EntityRenderState>();
+  private readonly listeners = new AbortController();
+  private readonly observer: ResizeObserver;
+  private activePointer: number | null = null;
+  private snapshot: RenderSnapshot | null = null;
+  private width = 1;
+  private height = 1;
+  private tileScale = 1;
+  private offsetX = 0;
+  private offsetY = 0;
 
   constructor(
-    canvas: HTMLCanvasElement,
-    map: MapDocument,
+    private readonly canvas: HTMLCanvasElement,
+    private readonly map: MapDocument,
     private readonly onJumpTile: (tx: number, ty: number) => void,
   ) {
-    this.canvas = canvas;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Failed to get minimap 2D context');
     this.ctx = ctx;
-    this.map = map;
+    this.terrain = canvasLayer(map.width, map.height);
+    this.tileImage = this.terrain.createImageData(map.width, map.height);
+    this.tilePixels = new Uint32Array(this.tileImage.data.buffer);
+    this.lastFog = new Uint8Array(map.width * map.height).fill(255);
 
-    // Pre-render static terrain bitmap
-    this.baseLayer = document.createElement('canvas');
-    this.baseLayer.width = map.width;
-    this.baseLayer.height = map.height;
-    const bCtx = this.baseLayer.getContext('2d')!;
-    for (let y = 0; y < map.height; y++) {
-      for (let x = 0; x < map.width; x++) {
-        bCtx.fillStyle = terrainHex(map.terrain[y * map.width + x] ?? 'grass');
-        bCtx.fillRect(x, y, 1, 1);
+    // Bake ink and height shading once. Unknown paper uses coordinates alone,
+    // so even its edge and grain cannot outline an undiscovered river or hill.
+    this.inks = [FogState.UNEXPLORED, FogState.EXPLORED, FogState.VISIBLE].map((state) => {
+      const sheet = this.terrain.createImageData(map.width, map.height);
+      for (let i = 0; i < this.lastFog.length; i++) {
+        const x = i % map.width;
+        const y = Math.floor(i / map.width);
+        const grain = ((x * 13 + y * 7 + x * y * 3) % 9) * 0.55 - 2;
+        const p = i * 4;
+        if (state === FogState.UNEXPLORED) {
+          const ink = grain + 2 * Math.cos(x * 0.13 + Math.sin(y * 0.15));
+          sheet.data[p] = 36 + ink;
+          sheet.data[p + 1] = 53 + ink;
+          sheet.data[p + 2] = 47 + ink;
+        } else {
+          const [r, g, b] = PIGMENTS[map.terrain[i] ?? 'grass'];
+          const elevation = map.elevation[i] ?? 0;
+          const relief = grain + (elevation - 1) * 4;
+          const remembered = state === FogState.EXPLORED;
+          sheet.data[p] = remembered ? (r + relief) * 0.46 + 29 : r + relief;
+          sheet.data[p + 1] = remembered ? (g + relief) * 0.45 + 36 : g + relief;
+          sheet.data[p + 2] = remembered ? (b + relief) * 0.43 + 39 : b + relief;
+        }
+        sheet.data[p + 3] = 255;
+      }
+      return new Uint32Array(sheet.data.buffer);
+    });
+
+    const resize = () => {
+      this.width = Math.max(1, canvas.clientWidth);
+      this.height = Math.max(1, canvas.clientHeight);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = this.chart.canvas.width = Math.round(this.width * dpr);
+      canvas.height = this.chart.canvas.height = Math.round(this.height * dpr);
+      this.tileScale = Math.min(this.width / map.width, this.height / map.height);
+      this.offsetX = (this.width - map.width * this.tileScale) / 2;
+      this.offsetY = (this.height - map.height * this.tileScale) / 2;
+      this.snapshot = null;
+    };
+    this.observer = new ResizeObserver(resize);
+    this.observer.observe(canvas);
+    resize();
+
+    const navigate = (event: PointerEvent) => {
+      const bounds = canvas.getBoundingClientRect();
+      const x = ((event.clientX - bounds.left) * this.width / bounds.width - this.offsetX) / this.tileScale;
+      const y = ((event.clientY - bounds.top) * this.height / bounds.height - this.offsetY) / this.tileScale;
+      this.onJumpTile(Math.max(0, Math.min(map.width, x)), Math.max(0, Math.min(map.height, y)));
+    };
+    const options = { signal: this.listeners.signal };
+    canvas.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || this.activePointer !== null) return;
+      this.activePointer = event.pointerId;
+      canvas.setPointerCapture(event.pointerId);
+      navigate(event);
+    }, options);
+    canvas.addEventListener('pointermove', (event) => {
+      if (this.activePointer === event.pointerId) navigate(event);
+    }, options);
+    canvas.addEventListener('lostpointercapture', (event) => {
+      if (this.activePointer === event.pointerId) this.activePointer = null;
+    }, options);
+  }
+
+  private fogAt(entity: EntityRenderState, fog: Uint8Array): number {
+    const x = Math.floor(entity.x / MILLI_TILE);
+    const y = Math.floor(entity.y / MILLI_TILE);
+    if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return FogState.UNEXPLORED;
+    return fog[y * this.map.width + x] ?? FogState.UNEXPLORED;
+  }
+
+  private updateChart(snapshot: RenderSnapshot): void {
+    const { fogGrid, entities } = snapshot;
+    let terrainChanged = false;
+    for (let i = 0; i < this.lastFog.length; i++) {
+      const state = fogGrid[i] ?? FogState.UNEXPLORED;
+      if (state === this.lastFog[i]) continue;
+      this.lastFog[i] = state;
+      this.tilePixels[i] = this.inks[state]![i]!;
+      terrainChanged = true;
+    }
+    if (terrainChanged) this.terrain.putImageData(this.tileImage, 0, 0);
+
+    const ctx = this.chart;
+    const w = this.map.width * this.tileScale;
+    const h = this.map.height * this.tileScale;
+    ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
+    ctx.fillStyle = '#1d2a24';
+    ctx.fillRect(0, 0, this.width, this.height);
+    ctx.translate(this.offsetX, this.offsetY);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.terrain.canvas, 0, 0, w, h);
+
+    // Survey grid and short registration marks give the dark ink a sense of scale.
+    ctx.beginPath();
+    for (let n = 1; n < 4; n++) {
+      ctx.moveTo(w * n / 4, 0);
+      ctx.lineTo(w * n / 4, h);
+      ctx.moveTo(0, h * n / 4);
+      ctx.lineTo(w, h * n / 4);
+    }
+    ctx.lineWidth = 0.6;
+    ctx.strokeStyle = 'rgba(217,201,154,0.18)';
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(228,213,166,0.46)';
+    for (let x = 1; x < 4; x++) {
+      for (let y = 1; y < 4; y++) {
+        ctx.fillRect(w * x / 4 - 1.8, h * y / 4 - 0.4, 3.6, 0.8);
+        ctx.fillRect(w * x / 4 - 0.4, h * y / 4 - 1.8, 0.8, 3.6);
       }
     }
 
-    const handlePointer = (ev: PointerEvent) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
-      this.onJumpTile(nx * this.map.width, ny * this.map.height);
+    const teamInk = new Map(snapshot.players.map((p) => [p.playerId, TEAM_COLORS[p.colorIndex] ?? '#dad5b8']));
+    const mark = (e: EntityRenderState) => {
+      const x = e.x / MILLI_TILE * this.tileScale;
+      const y = e.y / MILLI_TILE * this.tileScale;
+      if (e.ownerId === GAIA_PLAYER_ID) {
+        ctx.fillStyle = RESOURCE_INK[e.defId] ?? '#385c49';
+        ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
+        return;
+      }
+      const size = e.kind === 'building' ? Math.max(4.5, (e.footprintTilesX ?? 2) * this.tileScale * 0.75) : 2.8;
+      ctx.fillStyle = e.kind === 'building' ? '#f3e3b6' : '#202e2a';
+      ctx.fillRect(x - size / 2 - 0.6, y - size / 2 - 0.6, size + 1.2, size + 1.2);
+      ctx.fillStyle = teamInk.get(e.ownerId) ?? '#dad5b8';
+      ctx.fillRect(x - size / 2, y - size / 2, size, size);
     };
 
-    this.canvas.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== 0) return;
-      this.dragging = true;
-      handlePointer(ev);
-    });
-    window.addEventListener('pointermove', (ev) => {
-      if (this.dragging) handlePointer(ev);
-    });
-    window.addEventListener('pointerup', () => {
-      this.dragging = false;
-    });
+    // Keep only the last observed position of a site while outside live vision.
+    // A freshly revealed tile clears its old marker even if the site vanished.
+    ctx.globalAlpha = 0.48;
+    for (const [id, e] of this.seenSites) {
+      if (this.fogAt(e, fogGrid) === FogState.EXPLORED) mark(e);
+      else this.seenSites.delete(id);
+    }
+    ctx.globalAlpha = 1;
+    for (const e of entities) {
+      if (this.fogAt(e, fogGrid) !== FogState.VISIBLE) continue;
+      if (e.kind !== 'unit') this.seenSites.set(e.id, e);
+      mark(e);
+    }
   }
 
   render(snapshot: RenderSnapshot, cameraRig: IsometricCameraRig, viewportRect: DOMRect): void {
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
-    const sx = cw / this.map.width;
-    const sy = ch / this.map.height;
-
-    this.ctx.imageSmoothingEnabled = false;
-    this.ctx.drawImage(this.baseLayer, 0, 0, cw, ch);
-
-    // Draw Fog of War overlay
-    const fog = snapshot.fogGrid;
-    for (let y = 0; y < this.map.height; y++) {
-      for (let x = 0; x < this.map.width; x++) {
-        const f = fog[y * this.map.width + x] ?? 0;
-        if (f === FogState.UNEXPLORED) {
-          this.ctx.fillStyle = 'rgba(8, 10, 14, 0.94)';
-          this.ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
-        } else if (f === FogState.EXPLORED) {
-          this.ctx.fillStyle = 'rgba(10, 12, 16, 0.45)';
-          this.ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
-        }
-      }
+    if (this.snapshot !== snapshot) {
+      this.updateChart(snapshot);
+      this.snapshot = snapshot;
     }
-
-    // Draw entities
-    const colorByPlayer = new Map<number, string>();
-    for (const p of snapshot.players) {
-      colorByPlayer.set(p.playerId, TEAM_COLORS[p.colorIndex] ?? '#ffffff');
-    }
-
-    for (const e of snapshot.entities) {
-      const px = (e.x / MILLI_TILE) * sx;
-      const py = (e.y / MILLI_TILE) * sy;
-      if (e.ownerId === GAIA_PLAYER_ID) {
-        this.ctx.fillStyle =
-          e.defId === 'gold_mine'
-            ? '#facc15'
-            : e.defId === 'stone_mine'
-              ? '#cbd5e1'
-              : e.defId === 'berry_bush'
-                ? '#f43f5e'
-                : '#14532d';
-        this.ctx.fillRect(px - 1, py - 1, 2.5, 2.5);
-      } else {
-        this.ctx.fillStyle = colorByPlayer.get(e.ownerId) ?? '#ffffff';
-        const size = e.kind === 'building' ? 5 : 3;
-        this.ctx.fillRect(px - size / 2, py - size / 2, size, size);
-      }
-    }
-
-    // Draw camera frustum trapezoid
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.chart.canvas, 0, 0);
     const corners = cameraRig.getVisibleWorldBounds(viewportRect);
-    if (corners) {
-      this.ctx.strokeStyle = '#f8fafc';
-      this.ctx.lineWidth = 1.5;
-      this.ctx.beginPath();
-      this.ctx.moveTo(corners[0].x * sx, corners[0].z * sy);
-      this.ctx.lineTo(corners[1].x * sx, corners[1].z * sy);
-      this.ctx.lineTo(corners[2].x * sx, corners[2].z * sy);
-      this.ctx.lineTo(corners[3].x * sx, corners[3].z * sy);
-      this.ctx.closePath();
-      this.ctx.stroke();
+    if (!corners) return;
+    ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
+    ctx.save();
+    ctx.translate(this.offsetX, this.offsetY);
+    ctx.beginPath();
+    ctx.rect(0, 0, this.map.width * this.tileScale, this.map.height * this.tileScale);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(corners[0].x * this.tileScale, corners[0].z * this.tileScale);
+    for (let i = 1; i < 4; i++) ctx.lineTo(corners[i]!.x * this.tileScale, corners[i]!.z * this.tileScale);
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(31,40,35,0.85)';
+    ctx.stroke();
+    ctx.lineWidth = 1.15;
+    ctx.strokeStyle = '#f4dfaa';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  dispose(): void {
+    if (this.activePointer !== null && this.canvas.hasPointerCapture(this.activePointer)) {
+      this.canvas.releasePointerCapture(this.activePointer);
     }
+    this.listeners.abort();
+    this.observer.disconnect();
   }
 }

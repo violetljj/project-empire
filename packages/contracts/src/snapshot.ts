@@ -1,13 +1,16 @@
 import { z } from 'zod';
+import { DebugFlagsSchema } from './commands.js';
 import {
   AgeIdSchema,
   ArchStyleIdSchema,
   CombatStanceSchema,
   EntityActionStateSchema,
   EntityKindSchema,
+  FogState,
   FormationTypeSchema,
   ResourceBundleSchema,
   ResourceTypeSchema,
+  Vec2iSchema,
 } from './primitives.js';
 
 export const ProductionQueueItemViewSchema = z.object({
@@ -45,6 +48,7 @@ export const EntityRenderStateSchema = z.object({
   footprintTilesX: z.number().int().optional(),
   footprintTilesY: z.number().int().optional(),
   radiusMilli: z.number().int().optional(),
+  waypoints: z.array(Vec2iSchema).optional(),
 });
 export type EntityRenderState = z.infer<typeof EntityRenderStateSchema>;
 
@@ -133,16 +137,21 @@ export const SimEventSchema = z.discriminatedUnion('type', [
 ]);
 export type SimEvent = z.infer<typeof SimEventSchema>;
 
-export interface RenderSnapshot {
-  tick: number;
-  stateHash: number;
-  mapWidth: number;
-  mapHeight: number;
-  viewerPlayerId: number;
-  players: PlayerHudState[];
-  entities: EntityRenderState[];
-  projectiles: ProjectileRenderState[];
-  /** Length = mapWidth * mapHeight, values in FogState (0, 1, 2) */
-  fogGrid: Uint8Array;
-  events: SimEvent[];
-}
+export const RenderSnapshotSchema = z.object({
+  tick: z.number().int().min(0),
+  stateHash: z.number().int(),
+  mapWidth: z.number().int().positive(),
+  mapHeight: z.number().int().positive(),
+  viewerPlayerId: z.number().int(),
+  players: z.array(PlayerHudStateSchema),
+  entities: z.array(EntityRenderStateSchema),
+  projectiles: z.array(ProjectileRenderStateSchema),
+  fogGrid: z.custom<Uint8Array>(value => value instanceof Uint8Array)
+    .refine(grid => grid.every(cell => cell <= FogState.VISIBLE), 'Invalid fog state'),
+  events: z.array(SimEventSchema),
+  debugFlags: DebugFlagsSchema.optional(),
+}).refine(snapshot => snapshot.fogGrid.length === snapshot.mapWidth * snapshot.mapHeight, {
+  path: ['fogGrid'],
+  message: 'Expected one fog cell per map tile',
+});
+export interface RenderSnapshot extends z.infer<typeof RenderSnapshotSchema> {}

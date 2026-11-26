@@ -62,31 +62,52 @@
 
 ---
 
-## 4. 标准开发与验收命令
+## 4. 极速调试、复用工具链与标准验收命令
+
+**强制协作规范**：任何 AI（Antigravity / Codex）在日常迭代中**必须优先使用极速工具链**缩短反馈环，严禁动辄全量重烘 67 个 Blender 模型或靠肉眼盲调数值。完整参数见 [docs/DEV_TOOLKIT.md](./docs/DEV_TOOLKIT.md)。
+
+### 4.1 场景 → 必用工具速查矩阵
+
+| 你正在做什么 | 立刻调用的极速工具 | 典型耗时 |
+| :--- | :--- | :---: |
+| **改完代码日常快检** | `pnpm verify:fast` | ~2–4s |
+| **改完前端 UI / Three.js 渲染** | `pnpm qa:visual --extra-scenarios civ_parade,slope_march` | ~15s |
+| **改完 1~3 个 Blender 3D 模型** | `pnpm assets:build --only <id1,id2> --skip-previews` + `pnpm assets:inspect --id <id>` | ~5–8s |
+| **新增实体 / 科技 / 文明被动** | `pnpm pack:scaffold ...` → `pnpm data:lint` → `pnpm balance:lab --mode matchups` | ~2–5s |
+| **排查确定性哈希分叉 / 复现录像 Bug** | `F9` 调试台导录像 → `pnpm replay:doctor --file <replay.json>` | ~2s |
+| **实机秒测高低坡 / 8 文明 / 攻城 / 采集** | 浏览器按 **`F9`**（或直达 `?scenario=civ_parade&dev=1`、`?scenario=slope_march&dev=1`、`?scenario=siege_battle&dev=1`） | 1s |
+| **多线并行检查工作区状态与边界** | `pnpm squad:status`（或 `pnpm squad:status --fast`） | ~0.2s |
+| **里程碑提交 / 合并前最终门禁** | `pnpm verify` | ~25s |
+
+### 4.2 常用命令一览
 
 ```bash
-# 安装依赖
-pnpm install
+# === 日常极速反馈 ===
+pnpm verify:fast                                             # 秒级类型检查 + 核心快测（日常必跑）
+pnpm squad:status                                            # 0.2s 多线分区改动、资产数与最新视觉巡检汇总
+pnpm data:lint                                               # <1s 声明式数据引用/循环前置/资产缺口静态体检
 
-# 全仓库类型检查（TypeScript Project References）
-pnpm typecheck
+# === 视觉与浏览器沙盒调试 ===
+pnpm dev                                                     # 启动开发服 (http://127.0.0.1:5173/)；页面内按 F9 呼出神模式调试台
+pnpm qa:visual                                               # 自动化 Chrome 实机巡检 (1280x800 + 1024x768, 0报错/0溢出断言 + 拼图)
+pnpm qa:visual --extra-scenarios civ_parade,slope_march      # 追加抓拍内置沙盒场景
 
-# 运行全套单元测试
-pnpm test
+# === 仿真、平衡与录像诊断 ===
+pnpm balance:lab --mode matchups --budget 1000               # 兵种等造价自动对撞克制热力表
+pnpm balance:lab --mode civ-economy --ticks 1800             # 8 文明发育曲线对比
+pnpm replay:doctor --file <replay.json>                      # 确定性录像回放 + 首个分叉 Tick 二分定位（支持 --emit-test 生成单测）
+pnpm pack:scaffold --kind unit --id <id> --name <名称>       # Zod 校验通过的声明式内容脚手架
+pnpm sim:arena --matches 2 --ticks 600                       # 无头确定性仿真与重放哈希校验（支持 --civA/--civB/--round-robin）
 
-# 运行无头确定性仿真与重放哈希校验
-pnpm sim:arena --matches 2 --ticks 600
+# === Blender 5.3.0 增量资产管线 ===
+pnpm assets:build --list                                     # 列出全部资产 ID 与所属生成器
+pnpm assets:build --only stone_mine,mangonel --skip-previews # 增量重导单个/多个模型（安全合并 manifest.json）
+pnpm assets:inspect --id mangonel                            # 3 秒输出单体三视图 + 轮廓 + 蓝红阵营色审片卡
+pnpm assets:build                                            # 全量构建全部 .glb / 贴图 / 图标与 manifest.json
+pnpm assets:validate                                         # 校验全部 .glb 合同（面数/原点/尺度/MAT_TEAM_COLOR/动画轨）
 
-# 使用 Blender 5.3.0 批量构建 3D .glb 资产并生成 manifest.json
-pnpm assets:build
-
-# 校验已生成的 .glb 资产是否符合合同
-pnpm assets:validate
-
-# 启动开发服务器（浏览器实机体验）
-pnpm dev
-
-# 一键全量验收（提交/合并前必跑）
+# === 全量构建与最终验收（提交/合并前必跑） ===
+pnpm typecheck && pnpm test && pnpm build
 pnpm verify
 ```
 
@@ -94,8 +115,28 @@ pnpm verify
 
 ## 5. 文档索引与任务工单
 
+* **项目总控看板（里程碑/工单/技术债/平衡）**：[docs/PROJECT_BOARD.md](./docs/PROJECT_BOARD.md)
 * 玩法与数值总设：[docs/GDD.md](./docs/GDD.md)
+* 玩法创新与 M4–M7 蓝图：[docs/INNOVATION_GAMEPLAY_BLUEPRINT.md](./docs/INNOVATION_GAMEPLAY_BLUEPRINT.md)
+* **极速开发、测试与调试工具手册**：[docs/DEV_TOOLKIT.md](./docs/DEV_TOOLKIT.md)
 * 技术架构与拓展规范：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
 * 美术与 Blender 5.3 资产合同：[docs/ASSET_PIPELINE.md](./docs/ASSET_PIPELINE.md)
 * 里程碑与验收标准：[docs/MILESTONES.md](./docs/MILESTONES.md)
-* 可直接派发的独立任务工单：[docs/tasks/](./docs/tasks/)
+* 当前进行中工单：[docs/tasks/](./docs/tasks/)（已完成工单统一归档于 [docs/tasks/archive/](./docs/tasks/archive/)）
+
+---
+
+## 6. 项目管理、仓库治理与反“屎山”红线
+
+随着系统与多 AI 并行规模扩大，任何提交必须严格遵守以下仓库与代码洁净准则：
+
+1. **单文件复杂度红线（防止上帝文件）**：
+   * 新增源码文件原则上控制在 **`≤ 450` 行**，数据表按领域目录拆分（如 `entities/buildings.ts`, `entities/units.ts`），**严禁继续向已超过 `800` 行的单文件无脑堆砌新子系统**；新功能必须优先抽取独立、职责单一的模块再做薄壳接入。
+2. **临时文件零污染**：
+   * 任何测试、基准压测、审片脚本生成的临时目录必须在测试 `finally` 中自动清理，且禁止落盘到源码目录中；所有工具输出目录必须纳入 `.gitignore`（如 `tools/qa-visual/out/`、`.task*-benchmark/`）。
+3. **工单生命周期闭环**：
+   * `docs/tasks/` **只保留当前进行中或待派发的工单**；工单验收通过并合并提交后，立即移入 `docs/tasks/archive/` 并同步更新 [docs/PROJECT_BOARD.md](./docs/PROJECT_BOARD.md)。
+4. **文档单一真相源（Single Source of Truth）**：
+   * 禁止随意在根目录或子包乱建零散 `.md` 笔记；所有设计、工具、架构、里程碑更新必须落入第 5 节指定的对应权威文档。
+5. **多 AI 并发文件边界与小步提交**：
+   * 并行派单前必须明确零重叠的文件写入边界；每个绿灯里程碑完成后及时执行 `pnpm verify` + `pnpm squad:status` 体检并以规范 Conventional Commit（`feat(mX): ...`、`refactor(...): ...`、`chore(repo): ...`）安全提交。

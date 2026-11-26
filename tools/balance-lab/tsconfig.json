@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "composite": false },
+  "include": ["src", "tests"],
+  "references": [
+    { "path": "../../packages/contracts" },
+    { "path": "../../packages/data" },
+    { "path": "../../packages/sim" }
+  ]
+}

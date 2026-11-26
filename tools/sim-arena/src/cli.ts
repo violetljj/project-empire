@@ -2,21 +2,28 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { AIDifficultySchema, type ReplayDocument, type ResourceBundle } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { SimEngine, generateStarterMap, type MatchPlayerConfig } from '@empire/sim';
-import { adjudicate, DepositCounter, summarizePlayer } from './statistics.js';
+import { duels, roundRobin } from './schedule.js';
+import { adjudicate, DepositCounter, summarizePlayer, TournamentStandings } from './statistics.js';
 
 const { values } = parseArgs({ options: {
-  matches: { type: 'string', default: '2' },
+  matches: { type: 'string' },
   ticks: { type: 'string', default: '600' },
   seed: { type: 'string', default: '1000' },
-  'difficulty-a': { type: 'string', default: 'grandmaster' },
-  'difficulty-b': { type: 'string', default: 'casual' },
+  'difficulty-a': { type: 'string' },
+  'difficulty-b': { type: 'string' },
   'mirror-civ': { type: 'string' },
+  civA: { type: 'string' },
+  civB: { type: 'string' },
+  'round-robin': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } });
 if (values.help) {
-  console.log('pnpm sim:arena [--matches N] [--ticks N] [--seed N] [--difficulty-a LEVEL] [--difficulty-b LEVEL] [--mirror-civ CIV_ID]');
-  console.log('Defaults: 2 matches x 600 ticks, grandmaster vs casual. Each pair swaps difficulties on an identical map with fixed civs per seat.');
-  console.log('Levels: ' + AIDifficultySchema.options.join(', ') + '. Use --mirror-civ to give both seats the same civilization.');
+  console.log('pnpm sim:arena [--matches N] [--ticks N] [--seed N] [--difficulty-a LEVEL] [--difficulty-b LEVEL]');
+  console.log('  Default: 2 matches x 600 ticks, grandmaster vs casual; --mirror-civ CIV pins both seats.');
+  console.log('  --civA CIV --civB CIV: compare chosen civs, switching starting positions on the return leg. One pinned civ is also supported.');
+  console.log('  --round-robin: every civ plays every opponent in both seats. --matches N repeats the entire circuit N times (default 1).');
+  console.log('  Civ comparisons default to standard vs standard. A single explicit level sets both; distinct levels are supported.');
+  console.log('  Levels: ' + AIDifficultySchema.options.join(', '));
   process.exit(0);
 }
 function integerArg(value: string | undefined, name: string, min: number): number {
@@ -24,15 +31,25 @@ function integerArg(value: string | undefined, name: string, min: number): numbe
   if (!Number.isSafeInteger(n) || n < min) throw new Error(`Invalid --${name}: ${value}`);
   return n;
 }
-const matches = integerArg(values.matches, 'matches', 1);
+const tournament = values['round-robin'] ?? false;
+const civComparison = tournament || values.civA !== undefined || values.civB !== undefined;
+const matches = integerArg(values.matches ?? (tournament ? '1' : '2'), 'matches', 1);
 const ticks = integerArg(values.ticks, 'ticks', 1);
 const firstSeed = integerArg(values.seed, 'seed', 0);
-const difficultyA = AIDifficultySchema.parse(values['difficulty-a']);
-const difficultyB = AIDifficultySchema.parse(values['difficulty-b']);
+const difficultyA = AIDifficultySchema.parse(values['difficulty-a'] ?? (civComparison ? values['difficulty-b'] ?? 'standard' : 'grandmaster'));
+const difficultyB = AIDifficultySchema.parse(values['difficulty-b'] ?? (civComparison ? difficultyA : 'casual'));
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 const civIds = [...registry.civilizations.keys()];
 const mirrorCiv = values['mirror-civ'];
-if (mirrorCiv !== undefined) registry.getCivilization(mirrorCiv);
+for (const civ of [values.civA, values.civB, mirrorCiv]) {
+  if (civ !== undefined) registry.getCivilization(civ);
+}
+if (tournament && (values.civA !== undefined || values.civB !== undefined || mirrorCiv !== undefined)) {
+  throw new Error('--round-robin uses all registry civilizations; use --civA, --civB or --mirror-civ in duel mode.');
+}
+if (mirrorCiv !== undefined && (values.civA !== undefined || values.civB !== undefined)) {
+  throw new Error('Choose --mirror-civ or --civA/--civB to assign the duel civilizations.');
+}
 
 function createEngine(seed: number, players: MatchPlayerConfig[], templateId = 'open_plains', size = 64) {
   const map = generateStarterMap({ templateId, seed, width: size, height: size, playerCount: players.length });
@@ -70,7 +87,7 @@ function verifyReplay(document: ReplayDocument, finalHash: number): void {
       engine.step();
     }
   }
-  verifyRun(engine, document, finalHash, 'AI-off command replay');
+  verifyRun(engine, document, finalHash, `AI-off command replay, seed=${document.seed} [${document.players.map(p => p.civId)}]`);
 }
 
 function resources(bundle: ResourceBundle): string {
@@ -81,14 +98,15 @@ const tally = {
   decisive: { a: 0, b: 0, draws: 0 },
   timed: { a: 0, b: 0, draws: 0 },
 };
-console.log(`[sim-arena] ${matches} matches x ${ticks} ticks: A=${difficultyA} B=${difficultyB}; independent AI rerun + AI-off command replay.`);
-for (let m = 0; m < matches; m++) {
-  // Fix everything except the policy assigned to each seat within a pair.
-  const pair = difficultyA === difficultyB ? m : Math.floor(m / 2);
-  const seatA = difficultyA === difficultyB ? 0 : m % 2;
-  const seed = firstSeed + pair * 97;
-  const players = [0, 1].map(playerId => {
-    const civId = mirrorCiv ?? civIds[(pair * 2 + playerId) % civIds.length]!;
+const standings = new TournamentStandings();
+const totalMatches = tournament ? matches * civIds.length * (civIds.length - 1) : matches;
+const fixtures = tournament ? roundRobin(civIds, matches, firstSeed) :
+  duels(civIds, matches, firstSeed, difficultyA === difficultyB, values.civA, values.civB, mirrorCiv);
+let played = 0;
+let checkpoints = 0;
+console.log(`[sim-arena] ${tournament ? 'Double round-robin: ' : ''}${totalMatches} matches x ${ticks} ticks: A=${difficultyA} B=${difficultyB}; independent AI rerun + AI-off command replay.`);
+for (const { seed, civs, seatA } of fixtures) {
+  const players = civs.map((civId, playerId) => {
     const aiDifficulty = playerId === seatA ? difficultyA : difficultyB;
     return { playerId, team: playerId, colorIndex: playerId, name: `AI_${civId}`, civId, aiDifficulty, isAI: true };
   });
@@ -105,7 +123,7 @@ for (let m = 0; m < matches; m++) {
   const finalHash = live.computeStateHash();
   const repeat = createEngine(seed, players);
   for (let tick = 0; tick < ticks; tick++) repeat.step();
-  verifyRun(repeat, document, finalHash, 'Independent AI rerun');
+  verifyRun(repeat, document, finalHash, `Independent AI rerun, seed=${seed} [${civs}]`);
   verifyReplay(document, finalHash);
 
   const events = live.getRenderSnapshot(0).events;
@@ -117,15 +135,27 @@ for (let m = 0; m < matches; m++) {
   else if (winner === 'A') record.a++;
   else record.b++;
 
-  console.log(`  Match #${m + 1} seed=${seed} hash=0x${finalHash.toString(16).padStart(8, '0')} OK [100% DETERMINISTIC] | ` +
+  played++;
+  checkpoints += document.checksums.length;
+  if (tournament) {
+    for (const side of sides) standings.add(side, result, ticks, income);
+    continue;
+  }
+  console.log(`  Match #${played} seed=${seed} hash=0x${finalHash.toString(16).padStart(8, '0')} OK [100% DETERMINISTIC] | ` +
     `${document.checksums.length} checkpoints, ${elapsedMs.toFixed(1)}ms (${Math.round(ticks * 1000 / elapsedMs)} live ticks/s) | ${result.mode}=${winner}`);
   for (const s of sides) {
     const p = s.player;
     console.log(`    P${p.playerId} ${p.playerId === seatA ? 'A' : 'B'} ${p.aiDifficulty} ${p.civId}: score=${p.score} age=${p.age}` +
-      (s.ageUps.length ? ` (${s.ageUps.join(', ')})` : '') +
+      (s.ageUps.length ? ` (${s.ageUps.map(e => `${e.newAge}@${e.tick}`).join(', ')})` : '') +
       ` pop=${p.population}/${p.populationCap} gatherers=${s.gathering}/${s.workers} workers` +
       ` army=${s.army} (peak=${s.armyPeak} lost=${s.armyLost}) | delivered ${resources(income.totals.get(p.playerId)!)} | stock ${resources(p.resources)}`);
   }
+}
+if (tournament) {
+  console.log('[sim-arena] Conquest and time-score columns are W-L-D. Win % counts all fixtures. res/min = delivered resources per simulated minute; worker-min includes idle and building time.');
+  console.log('[sim-arena] Age columns show the mean arrival m:ss among games reaching the age (reached/played).');
+  console.table(standings.table(civIds));
+  console.log(`[sim-arena] AI reruns ${played}/${totalMatches}; AI-off replays ${played}/${totalMatches}; verified checkpoints per pass ${checkpoints}.`);
 }
 for (const [mode, record] of Object.entries(tally)) {
   const label = mode === 'decisive' ? 'Conquest/game-over' : 'Time limit (engine score)';

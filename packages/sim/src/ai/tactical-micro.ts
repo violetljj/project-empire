@@ -1,5 +1,5 @@
 import type { FormationType, Vec2i, VisibleEntityView } from '@empire/contracts';
-import { cosDegMilli, normalizeMilli, sinDegMilli } from '@empire/math';
+import { cosDegMilli, distMilli, normalizeMilli, sinDegMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 import type { ScoutMemory } from './scout-memory.js';
 
@@ -45,6 +45,7 @@ export class TacticalMicro {
   private readonly orders = new Map<number, LastOrder>();
   private readonly evacuated = new Set<number>();
   private readonly shelterRequests = new Map<number, Set<number>>();
+  private readonly manualSiege = new Set<number>();
   private scoutId?: number;
   private scoutGoal?: { point: Vec2i; tick: number };
   private retreatUntil = -1;
@@ -101,7 +102,64 @@ export class TacticalMicro {
     for (const [id, group] of missing) this.move(frame, group.units, 'search-' + id, group.point, false, 'line', 400);
   }
 
+  /** The engine resolves splash at the recorded impact point after projectile flight. */
+  private clearShot(frame: AIFrame, gun: Unit, target: Unit): boolean {
+    const weapon = frame.defs.get(gun.defId)?.combat?.weapons[0];
+    if (!weapon || !weapon.friendlyFire || !weapon.splashRadiusMilli) return true;
+    const distance = distMilli(gun.x, gun.y, target.x, target.y);
+    if (distance < weapon.minRangeMilli) return false;
+    const flight = Math.ceil(distance / Math.max(1, weapon.projectileSpeedMilliPerTick));
+    return frame.own.every(ally => {
+      const speed = frame.defs.get(ally.defId)?.locomotion?.speedMilliPerTick ?? 0;
+      // An actor can start moving before our next observation (including a fresh escort order).
+      const margin = weapon.splashRadiusMilli + speed * (flight + frame.rules.cadence);
+      return sq(ally, target) > margin * margin;
+    });
+  }
+
+  private siegeDiscipline(frame: AIFrame): void {
+    const machines = frame.army.filter(u => frame.defs.get(u.defId)?.tags.includes('siege'));
+    const unarmed: Unit[] = [];
+    const halt: Unit[] = [];
+    for (const gun of machines) {
+      if (!this.manualSiege.has(gun.id)) {
+        // A newly observed engine can already be engaging on aggressive stance.
+        // Movement clears the old lock; set no_attack on the following observation.
+        if (gun.action === 'attacking') {
+          this.move(frame, [gun], 'cease-fire', frame.home ?? gun, false, 'line', 0);
+        } else {
+          unarmed.push(gun);
+        }
+        continue;
+      }
+      // PlayerView omits the current target. A gun which looked idle can still have
+      // acquired a distant target before its stance changed. Explicitly clear it once.
+      if (this.orders.get(gun.id)?.key === 'enter-manual-fire') {
+        halt.push(gun);
+        continue;
+      }
+      const lock = this.orders.get(gun.id)?.focus;
+      if (!lock) continue;
+      const enemy = frame.view.visibleEnemies.find(e => e.id === lock.id);
+      const cover = frame.army.filter(e => e.id !== this.scoutId && !frame.defs.get(e.defId)?.tags.includes('siege') &&
+        sq(gun, e) <= 5200 ** 2);
+      if (!enemy || cover.length < 2 || !this.clearShot(frame, gun, enemy)) halt.push(gun);
+    }
+    if (halt.length && frame.budget.issue({ type: 'stop', playerId: frame.view.playerId, entityIds: ids(halt) })) {
+      for (const gun of halt) this.orders.delete(gun.id);
+    }
+    if (unarmed.length && frame.budget.issue({
+      type: 'set_stance', playerId: frame.view.playerId, entityIds: ids(unarmed), stance: 'no_attack',
+    })) {
+      for (const gun of unarmed) {
+        this.manualSiege.add(gun.id);
+        this.orders.set(gun.id, { key: 'enter-manual-fire', tick: frame.view.tick });
+      }
+    }
+  }
+
   defend(frame: AIFrame, memory: ScoutMemory): void {
+    if (frame.rules.microDepth >= 2) this.siegeDiscipline(frame);
     const scout = frame.army.find(u => u.id === this.scoutId);
     // Emergency escape precedes build orders and normal scouting in the shared APM budget.
     if (scout) this.protectScout(frame, memory, scout);
@@ -175,7 +233,8 @@ export class TacticalMicro {
     if (!invaders.length) return;
     const target = this.target(frame, home, invaders, false);
     if (target) {
-      const defenders = frame.army.filter(u => u.id !== scout?.id || sq(home, u) < 9000 ** 2);
+      const defenders = frame.army.filter(u => (u.id !== scout?.id || sq(home, u) < 9000 ** 2) &&
+        (frame.rules.microDepth < 2 || !frame.defs.get(u.defId)?.tags.includes('siege')));
       this.skirmish(frame, defenders, target);
       this.focus(frame, defenders, target);
       frame.budget.hold(ids(defenders));
@@ -297,6 +356,86 @@ export class TacticalMicro {
     }
   }
 
+  /** Detach two guards with the siege train instead of sending cavalry ahead on a raid. */
+  private siegeColumn(frame: AIFrame, memory: ScoutMemory, force: Unit[]): Unit[] {
+    const machines = force.filter(e => frame.defs.get(e.defId)?.tags.includes('siege'));
+    if (!machines.length) return force;
+    const battery = machines[0]!; // Stable lead engine; a distant reinforcement must not pull the escort away.
+    const troops = force.filter(e => !frame.defs.get(e.defId)?.tags.includes('siege'));
+    const guards = [...troops].sort((a, b) => sq(a, battery) - sq(b, battery) || a.id - b.id).slice(0, 2);
+    const remainder = troops.filter(e => !guards.includes(e));
+    const visible = new Set(frame.view.visibleEnemies.map(e => e.id));
+    const targets = memory.contacts.filter(e => !e.vacated);
+    const buildingScore = (e: Unit) => {
+      const def = frame.enemyDefs.get(e.defId);
+      const fortified = def?.tags.includes('wall') || def?.tags.includes('defense') || def?.combat;
+      const priority = fortified ? 90 : e.maxHp >= 1500 ? 45 : 15;
+      return priority * 1000 + Math.min(5000, e.hp) - Math.trunc(sq(e, battery) / 18000);
+    };
+    const structures = targets.filter(e => frame.enemyDefs.get(e.defId)?.kind === 'building')
+      .sort((a, b) => buildingScore(b) - buildingScore(a) || a.id - b.id);
+    const objective = structures[0] ?? this.target(frame, battery, frame.view.visibleEnemies, false);
+    if (!objective) return troops;
+
+    const guardsClose = guards.length === 2 && guards.every(u => sq(u, battery) <= 5200 ** 2);
+    const intruders = frame.view.visibleEnemies.filter(e => {
+      const def = frame.enemyDefs.get(e.defId);
+      return def?.kind === 'unit' && def.combat && !def.gatherer && sq(e, battery) <= 5500 ** 2;
+    });
+    const intercept = this.target(frame, battery, intruders, false);
+    if (intercept && guardsClose) {
+      this.focus(frame, guards, intercept);
+    } else {
+      const facing = normalizeMilli(objective.x - battery.x, objective.y - battery.y);
+      const screen = { x: battery.x + facing.x * 2, y: battery.y + facing.y * 2 };
+      const displaced = guards.filter(g => sq(g, screen) > 1700 ** 2 || g.action === 'attacking' || this.orders.get(g.id)?.focus);
+      this.move(frame, displaced, 'screen-siege', screen, false, 'line', 48);
+    }
+
+    for (const gun of machines) {
+      if (!this.manualSiege.has(gun.id) || !frame.budget.available(gun.id)) continue;
+      const guarded = guards.length === 2 && guards.every(g => sq(gun, g) <= 5200 ** 2);
+      if (!guarded) {
+        if (gun.id !== battery.id && guardsClose && frame.home && sq(gun, frame.home) < sq(battery, frame.home) &&
+            memory.safeLeg(gun, battery)) {
+          this.move(frame, [gun], 'join-siege-column', battery, false, 'box', 120);
+          continue;
+        }
+        // An order from the last decision could still be marching/chasing. Wait for
+        // the escort to arrive instead of moving artillery into the fight on its own.
+        if (gun.action === 'moving' || gun.action === 'attacking' || this.orders.get(gun.id)?.focus) {
+          if (frame.budget.issue({ type: 'stop', playerId: frame.view.playerId, entityIds: [gun.id] })) this.orders.delete(gun.id);
+        }
+        continue;
+      }
+      const weapon = frame.defs.get(gun.defId)?.combat?.weapons[0];
+      if (!weapon) continue;
+      const clear = (e: Unit) => visible.has(e.id) && this.clearShot(frame, gun, e);
+      const mark = structures.find(clear) ?? this.target(frame, gun, frame.view.visibleEnemies.filter(clear), false);
+      if (mark) {
+        const footprint = frame.enemyDefs.get(mark.defId)?.footprint;
+        const half = footprint?.shape === 'grid' ? (footprint.tilesX ?? 1) * 500 : footprint?.radiusMilli ?? 300;
+        if (sq(gun, mark) <= (weapon.maxRangeMilli + half) ** 2) {
+          this.focus(frame, [gun], mark);
+          continue;
+        }
+      }
+      // March in short legs. A last-known structure is only a position until reacquired.
+      const destination = mark ?? objective;
+      const range = Math.max(weapon.minRangeMilli + 500, weapon.maxRangeMilli - 400);
+      const distance = distMilli(gun.x, gun.y, destination.x, destination.y);
+      const stride = Math.min(3000, distance - range);
+      if (stride > 0) {
+        const point = {
+          x: gun.x + Math.trunc((destination.x - gun.x) * stride / distance),
+          y: gun.y + Math.trunc((destination.y - gun.y) * stride / distance),
+        };
+        this.move(frame, [gun], 'approach-' + destination.id, point, false, 'box', 40);
+      }
+    }
+    return remainder;
+  }
+
   private advance(frame: AIFrame, memory: ScoutMemory, group: Unit[], raid: boolean): void {
     if (!group.length) return;
     const from = center(group);
@@ -344,9 +483,13 @@ export class TacticalMicro {
   maneuver(frame: AIFrame, memory: ScoutMemory): void {
     const home = frame.home;
     if (!home || !frame.army.length) return;
-    let scout = frame.army.find(e => e.id === this.scoutId);
-    if (!scout && (!memory.contacts.length || frame.army.some(e => frame.defs.get(e.defId)?.tags.includes('light_cavalry')))) {
-      scout = [...frame.army].sort((a, b) => {
+    const mobile = frame.army.filter(e => !frame.defs.get(e.defId)?.tags.includes('siege'));
+    const needEscorts = frame.rules.microDepth >= 2 && mobile.length < frame.army.length &&
+      mobile.length <= 2 && memory.contacts.some(e => !e.vacated);
+    if (needEscorts) this.scoutId = undefined;
+    let scout = mobile.find(e => e.id === this.scoutId);
+    if (!needEscorts && !scout && (!memory.contacts.length || mobile.some(e => frame.defs.get(e.defId)?.tags.includes('light_cavalry')))) {
+      scout = [...mobile].sort((a, b) => {
         const rating = (u: Unit) => {
           const def = frame.defs.get(u.defId);
           return (def?.visionRadiusTiles ?? 0) * (def?.locomotion?.speedMilliPerTick ?? 0);
@@ -361,13 +504,13 @@ export class TacticalMicro {
     if (force.length >= frame.rules.attackSize && memory.contacts.length) this.attacking = true;
     if (!force.length) this.attacking = false;
     if (this.attacking) {
-      let main = force;
-      if (frame.rules.microDepth >= 3 && force.length >= frame.rules.attackSize + 3) {
-        const raiders = force.filter(e => frame.defs.get(e.defId)?.tags.includes('cavalry')).slice(0, 2);
-        const reserve = nearest(home, force.filter(u => !raiders.includes(u)));
+      let main = frame.rules.microDepth >= 2 ? this.siegeColumn(frame, memory, force) : force;
+      if (frame.rules.microDepth >= 3 && main.length >= frame.rules.attackSize + 3) {
+        const raiders = main.filter(e => frame.defs.get(e.defId)?.tags.includes('cavalry')).slice(0, 2);
+        const reserve = nearest(home, main.filter(u => !raiders.includes(u)));
         this.advance(frame, memory, raiders, true);
         if (reserve && sq(reserve, home) > 7000 ** 2) this.move(frame, [reserve], 'guard', home, false, 'box', 400);
-        main = force.filter(e => !raiders.includes(e) && e !== reserve);
+        main = main.filter(e => !raiders.includes(e) && e !== reserve);
       }
       this.advance(frame, memory, main, false);
     }
@@ -375,6 +518,7 @@ export class TacticalMicro {
     // Forget orders for casualties; controllers are long-lived across the four ages.
     const living = new Set(frame.own.map(e => e.id));
     for (const id of this.orders.keys()) if (!living.has(id)) this.orders.delete(id);
+    for (const id of this.manualSiege) if (!living.has(id)) this.manualSiege.delete(id);
     for (const id of this.evacuated) if (!living.has(id)) this.evacuated.delete(id);
   }
 }

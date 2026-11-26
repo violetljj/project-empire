@@ -139,6 +139,10 @@ export class AssetManager {
     if (match) return match;
     match = this.manifest.models.find((m) => m.logicalKey === defId && m.archStyle === archStyle);
     if (match) return match;
+    match = this.manifest.models.find(
+      (m) => m.logicalKey === defId && m.archStyle === 'west_europe' && m.age === age,
+    );
+    if (match) return match;
     return this.manifest.models.find((m) => m.logicalKey === defId);
   }
 

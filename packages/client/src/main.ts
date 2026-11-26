@@ -1,9 +1,12 @@
+import type * as THREE from 'three';
 import {
   AGE_ORDER,
+  FogState,
   GAIA_PLAYER_ID,
   MILLI_TILE,
   SIM_TPS,
   type EntityId,
+  type EntityDef,
   type EntityRenderState,
   type MapDocument,
   type RenderSnapshot,
@@ -11,11 +14,15 @@ import {
   type SimCommand,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
+import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { AssetManager } from './assets/asset-manager.js';
 import { SoundEngine } from './audio/sound-engine.js';
+import { renderDebugOverlay } from './render/debug-overlay.js';
 import { MinimapRenderer } from './render/minimap.js';
 import { WorldRenderer, type HoverBadgeInfo } from './render/world-renderer.js';
+import { DevDrawer } from './ui/dev-drawer.js';
 import { SkirmishLobbyModal, type SkirmishLaunchConfig } from './ui/skirmish-lobby.js';
+import { getCivCrestSvg, hudIcon, type HudIconKey } from './ui/svg-icons.js';
 import { TechTreeModal } from './ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from './worker/sim.worker.js';
 
@@ -39,6 +46,7 @@ const resGoldEl = document.getElementById('res-gold')!;
 const resStoneEl = document.getElementById('res-stone')!;
 const resPopEl = document.getElementById('res-pop')!;
 const idleCountEl = document.getElementById('idle-vil-count')!;
+const civCrestSlotEl = document.getElementById('civ-crest-slot')!;
 const civBadgeEl = document.getElementById('civ-badge')!;
 const ageBadgeEl = document.getElementById('age-badge')!;
 const clockEl = document.getElementById('match-clock')!;
@@ -46,11 +54,16 @@ const fpsEl = document.getElementById('fps-badge')!;
 const hashEl = document.getElementById('hash-readout')!;
 const selTitleEl = document.getElementById('sel-title')!;
 const selSubEl = document.getElementById('sel-sub')!;
-const selStatsEl = document.getElementById('sel-stats')!;
+const selInspectorEl = document.getElementById('sel-inspector')!;
 const selQueueEl = document.getElementById('sel-queue')!;
 const selGridEl = document.getElementById('sel-grid')!;
+const vilBuildTabsEl = document.getElementById('vil-build-tabs')!;
 const cmdGridEl = document.getElementById('command-grid')!;
 const muteBtnEl = document.getElementById('btn-mute') as HTMLButtonElement;
+const selectionPanelEl = document.getElementById('selection-panel')!;
+const commandPanelEl = document.getElementById('command-panel')!;
+const commandTitleEl = document.getElementById('command-title')!;
+const topBarEl = document.getElementById('top-bar')!;
 
 let worker: Worker | null = null;
 let world: WorldRenderer | null = null;
@@ -74,6 +87,23 @@ let pointerClientX = window.innerWidth * 0.5;
 let pointerClientY = window.innerHeight * 0.5;
 let pointerInsideWindow = false;
 let currentHoverBadge: HoverBadgeInfo | null = null;
+let lastCivCrestId = '';
+let lastCursorWorld: THREE.Vector3 | null = null;
+let currentSpeed = 1;
+
+const AGE_ROMAN: Record<string, string> = {
+  dark: 'I',
+  feudal: 'II',
+  castle: 'III',
+  imperial: 'IV',
+};
+
+const FORMATION_ZH: Record<string, string> = {
+  box: '方阵',
+  staggered: '散阵',
+  flank: '分翼阵',
+  line: '横列阵',
+};
 
 const ACTION_ZH: Record<string, string> = {
   idle: '待命',
@@ -108,13 +138,67 @@ const lobbyModal = new SkirmishLobbyModal(
   currentMatchConfig,
   (cfg) => {
     currentMatchConfig = cfg;
+    devDrawer.setScenario(null);
     startMatch(cfg);
   },
-  (civId) => {
-    const p0 = latestSnapshot?.players.find((p) => p.playerId === 0);
-    techTreeModal.show(civId, p0?.age ?? 'dark', p0?.researchedTechIds ?? []);
-  },
+  (civId) => techTreeModal.inspect(civId),
 );
+
+const devDrawer = new DevDrawer(registry, {
+  onLaunchScenario: (id) => startScenario(id),
+  onReturnToSkirmish: () => startMatch(currentMatchConfig),
+  onGrantResources: (amount) => {
+    sendCommand({
+      type: 'debug_grant_resources',
+      playerId: 0,
+      resources: { food: amount, wood: amount, gold: amount, stone: amount },
+    });
+    showToast(`神模式：已注入 +${amount} 全资源`);
+  },
+  onSetAge: (age) => {
+    sendCommand({ type: 'debug_set_age', playerId: 0, age });
+    showToast(`神模式：已切换时代至【${registry.ages.get(age)?.displayName ?? age}】`);
+  },
+  onSetFlags: (partial) => {
+    sendCommand({ type: 'debug_set_flags', playerId: 0, ...partial });
+  },
+  onKillSelected: () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    sendCommand({ type: 'debug_kill_entities', playerId: 0, entityIds: ids });
+    selectedIds.clear();
+    updateHud();
+  },
+  onSetSpeed: (spd) => setSpeed(spd),
+  onStepTicks: (ticks) => {
+    if (!worker) return;
+    if (currentSpeed !== 0) setSpeed(0);
+    const msg: ClientToWorkerMsg = { type: 'step_ticks', ticks };
+    worker.postMessage(msg);
+  },
+  onExportReplay: () => {
+    if (!worker) return;
+    const msg: ClientToWorkerMsg = { type: 'export_replay' };
+    worker.postMessage(msg);
+  },
+  onOverlayChange: (opts) => {
+    if (!worker) return;
+    const msg: ClientToWorkerMsg = {
+      type: 'set_debug_overlays',
+      enabled: opts.showWaypoints || opts.showRanges || opts.showGrid || opts.showCursor,
+    };
+    worker.postMessage(msg);
+  },
+  onBrushChange: (brush) => {
+    if (brush.active) {
+      pendingBuildDefId = null;
+      setAttackMoveMode(false);
+      world?.updateBuildGhost(0, 0, 2, 2, false);
+      const name = registry.entities.get(brush.defId)?.displayName ?? brush.defId;
+      showToast(`神模式笔刷：左键战场刷出【${name}】，右键或 Esc 退出`);
+    }
+  },
+});
 
 function syncOverlaySize(): void {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -129,9 +213,14 @@ function showToast(text: string): void {
   toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), 2800);
 }
 
-function showCmdTooltip(html: string): void {
+function showCmdTooltip(html: string, anchor: HTMLElement): void {
   cmdTooltipEl.innerHTML = html;
   cmdTooltipEl.classList.remove('hidden');
+  const rect = anchor.getBoundingClientRect();
+  const panel = commandPanelEl.getBoundingClientRect();
+  const tip = cmdTooltipEl.getBoundingClientRect();
+  cmdTooltipEl.style.left = `${Math.max(8, Math.min(window.innerWidth - tip.width - 8, rect.left))}px`;
+  cmdTooltipEl.style.top = `${Math.max(8, panel.top - tip.height - 7)}px`;
 }
 
 function hideCmdTooltip(): void {
@@ -151,10 +240,15 @@ function sendCommand(command: SimCommand): void {
 
 function setSpeed(speed: number): void {
   if (!worker) return;
+  currentSpeed = speed;
   const msg: ClientToWorkerMsg = { type: 'set_speed', speed };
   worker.postMessage(msg);
+  world?.setPlaybackSpeed(speed);
+  devDrawer.syncState(latestSnapshot, speed);
   document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((b) => {
-    b.classList.toggle('active', Number(b.dataset.speed) === speed);
+    const active = Number(b.dataset.speed) === speed;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
   });
 }
 
@@ -241,10 +335,32 @@ function formatCostHtml(cost: ResourceBundle | undefined, res: ResourceBundle): 
   return parts.join(' ');
 }
 
+function roleName(def: EntityDef | undefined, entity: EntityRenderState): string {
+  const tags = def?.tags ?? [];
+  const roles = [
+    ['relic', '圣物'], ['villager', '平民工匠'], ['defense', '城防建筑'],
+    ['town_center', '城镇中枢'], ['religious', '宗教建筑'], ['monk', '宗教单位'],
+    ['camel', '骆驼骑兵'], ['cavalry', tags.includes('archer') ? '骑射单位' : '骑兵单位'],
+    ['siege', '攻城器械'], ['infantry', '步兵单位'], ['archer', '远程步兵'],
+    ['wonder', '文明奇观'], ['tech', '科技建筑'], ['economic', '经济建筑'], ['military', '军事建筑'],
+  ] as const;
+  const role = roles.find(([tag]) => tags.includes(tag))?.[1];
+  return role ?? (entity.kind === 'resource' ? '自然资源' : entity.kind === 'building' ? '城镇建筑' : '作战单位');
+}
+
+// The worker publishes at 20 Hz. Keep unchanged buttons and portraits mounted
+// so pointer-down, keyboard focus and tooltip state survive adjacent ticks.
+const markupByElement = new WeakMap<HTMLElement, string>();
+function setMarkup(el: HTMLElement, html: string): void {
+  if (markupByElement.get(el) === html) return;
+  el.innerHTML = html;
+  markupByElement.set(el, html);
+}
+
 function renderControlGroupBar(): void {
   if (!latestSnapshot) return;
   const aliveSet = new Set(latestSnapshot.entities.map((e) => e.id));
-  cgBarEl.innerHTML = '';
+  const items: string[] = [];
 
   const nums = Array.from(controlGroups.keys()).sort((a, b) => a - b);
   for (const num of nums) {
@@ -254,18 +370,9 @@ function renderControlGroupBar(): void {
       continue;
     }
     controlGroups.set(num, valid);
-    const pill = document.createElement('button');
-    pill.className = 'cg-pill';
-    pill.innerHTML = `<strong>[${num}]</strong><span>${valid.length}</span>`;
-    pill.addEventListener('click', () => {
-      selectedIds.clear();
-      for (const id of valid) selectedIds.add(id);
-      lastCommandKey = '';
-      sound.playSelectUnit();
-      updateHud();
-    });
-    cgBarEl.appendChild(pill);
+    items.push(`<button class="cg-pill" data-group="${num}" title="选择第 ${num} 编队（${valid.length}）"><strong>${num}</strong><span>×${valid.length}</span></button>`);
   }
+  setMarkup(cgBarEl, items.join(''));
 }
 
 function updateHud(): void {
@@ -283,14 +390,18 @@ function updateHud(): void {
   idleCountEl.classList.toggle('zero', p0.idleVillagerIds.length === 0);
 
   const civ = registry.civilizations.get(p0.civId);
+  if (lastCivCrestId !== p0.civId) {
+    lastCivCrestId = p0.civId;
+    civCrestSlotEl.innerHTML = getCivCrestSvg(p0.civId);
+  }
   civBadgeEl.textContent = civ?.displayName ?? p0.civId;
-  ageBadgeEl.textContent = registry.ages.get(p0.age)?.displayName ?? p0.age;
+  ageBadgeEl.textContent = `${AGE_ROMAN[p0.age] ?? 'I'} ${registry.ages.get(p0.age)?.displayName ?? p0.age}`;
 
   const totalSec = Math.floor(latestSnapshot.tick / SIM_TPS);
   const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
   const ss = String(totalSec % 60).padStart(2, '0');
   clockEl.textContent = `${mm}:${ss}`;
-  hashEl.textContent = `HASH: 0x${latestSnapshot.stateHash.toString(16).padStart(8, '0')}`;
+  hashEl.textContent = `SYNC 0x${latestSnapshot.stateHash.toString(16).padStart(8, '0')}`;
 
   const aliveSet = new Set(latestSnapshot.entities.map((e) => e.id));
   for (const id of Array.from(selectedIds)) {
@@ -299,12 +410,10 @@ function updateHud(): void {
   renderControlGroupBar();
 
   const sel = getSelectedEntities();
+  selectionPanelEl.hidden = sel.length === 0;
+  if (!sel.some(e => e.ownerId === p0.playerId)) commandPanelEl.hidden = true;
   if (sel.length === 0) {
-    selTitleEl.textContent = '未选中目标';
-    selSubEl.textContent = '左键点选 / 框选单位或建筑';
-    selStatsEl.innerHTML = '';
-    selQueueEl.innerHTML = '';
-    selGridEl.innerHTML = '';
+    vilBuildTabsEl.classList.add('hidden');
     cmdGridEl.innerHTML = '';
     activeCommandHotkeys.clear();
     hideCmdTooltip();
@@ -316,37 +425,74 @@ function updateHud(): void {
   const def = registry.entities.get(first.defId);
 
   if (sel.length === 1) {
+    const resolvedDef =
+      first.ownerId === 0
+        ? registry.resolveEntityDef(first.defId, p0.civId, p0.age, new Set(p0.researchedTechIds))
+        : def;
     const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
-    selTitleEl.innerHTML = iconUrl
-      ? `<span class="sel-title-row"><img class="sel-portrait" src="${iconUrl}" alt="" /><span>${def?.displayName ?? first.defId}</span></span>`
-      : (def?.displayName ?? first.defId);
-    selSubEl.textContent =
-      first.ownerId === 0 ? '我方控制' : first.ownerId === GAIA_PLAYER_ID ? '自然资源' : '敌方势力';
+    selTitleEl.textContent = resolvedDef?.displayName ?? first.defId;
+    const enemy = first.ownerId !== 0 && first.ownerId !== GAIA_PLAYER_ID;
+    selSubEl.textContent = (enemy ? '敌方 · ' : '') + roleName(resolvedDef, first);
+    selSubEl.className = `faction-badge ${enemy ? 'enemy' : 'ally'}`;
 
     const pct = Math.max(0, Math.min(100, Math.round((first.hp / Math.max(1, first.maxHp)) * 100)));
+    const hpCls = pct > 55 ? '' : pct > 28 ? 'warn' : 'crit';
     const actionLabel = ACTION_ZH[first.action] ?? first.action;
-    let extra = '';
+
+    const chips: string[] = [];
+    const primaryWeapon = resolvedDef?.combat?.weapons[0];
+    if (primaryWeapon) {
+      const atkTotal = Object.values(primaryWeapon.damageByClass).reduce((s, v) => s + v, 0);
+      chips.push(`<span class="stat-chip" title="攻击力">${hudIcon('sword')}<span>${atkTotal}</span></span>`);
+    }
+    if (resolvedDef?.health && first.kind !== 'resource') {
+      const mArm = resolvedDef.health.armorByClass.melee ?? 0;
+      const pArm = resolvedDef.health.armorByClass.pierce ?? 0;
+      chips.push(`<span class="stat-chip" title="近战护甲 / 远程护甲">${hudIcon('shield')}<span>${mArm}/${pArm}</span></span>`);
+    }
+    if (resolvedDef?.locomotion) {
+      const tilesPerSec = ((resolvedDef.locomotion.speedMilliPerTick * SIM_TPS) / MILLI_TILE).toFixed(1);
+      chips.push(`<span class="stat-chip" title="移动速度">${hudIcon('speed')}<span>${tilesPerSec}</span></span>`);
+    }
     if (first.resourceRemaining !== undefined) {
-      const resType = def?.resourceNode?.resourceType;
+      const resType = resolvedDef?.resourceNode?.resourceType;
       const resName = resType ? RESOURCE_ZH[resType] ?? resType : '资源';
-      extra = `<div>剩余储量：<strong>${first.resourceRemaining} ${resName}</strong></div>`;
-    } else if (first.carryAmount && first.carryAmount > 0) {
-      const resName = first.carryType ? RESOURCE_ZH[first.carryType] ?? first.carryType : '';
-      extra = `<div>状态：${actionLabel} · 携带 <strong>${first.carryAmount} ${resName}</strong></div>`;
-    } else if (first.constructionProgress !== undefined && first.constructionProgress < 1) {
-      extra = `<div>建造进度：<strong>${Math.round(first.constructionProgress * 100)}%</strong></div>`;
-    } else {
-      extra = `<div>状态：${actionLabel}${first.formation && first.kind === 'unit' ? ` · 阵型:${first.formation}` : ''}</div>`;
+      chips.push(`<span class="stat-chip" title="剩余资源储量">${hudIcon(resType ?? 'gold')}<span>${first.resourceRemaining} ${resName}</span></span>`);
+    }
+    if (first.carryAmount && first.carryAmount > 0 && first.carryType) {
+      const resName = RESOURCE_ZH[first.carryType] ?? first.carryType;
+      chips.push(`<span class="stat-chip" title="当前携带资源">${hudIcon('carry')}<span>${first.carryAmount} ${resName}</span></span>`);
     }
 
-    selStatsEl.innerHTML = `
-      <div>生命：<strong>${first.hp} / ${first.maxHp}</strong></div>
-      <div class="hp-track"><div class="hp-fill" style="width:${pct}%"></div></div>
-      ${extra}
-    `;
+    let statusText = '';
+    if (first.constructionProgress !== undefined && first.constructionProgress < 1) {
+      statusText = `建造进度：<strong>${Math.round(first.constructionProgress * 100)}%</strong>`;
+    } else if (first.kind === 'resource') {
+      statusText = '右键派遣村民即可开始采集';
+    } else {
+      const formLabel = first.formation && first.kind === 'unit' && !resolvedDef?.gatherer ? ` · ${FORMATION_ZH[first.formation] ?? first.formation}` : '';
+      statusText = `<strong>${actionLabel}</strong>${formLabel}`;
+    }
 
-    selQueueEl.innerHTML = (first.productionQueue ?? [])
-      .map((q) => {
+    const portraitHtml = iconUrl
+      ? `<img class="sel-portrait-img" src="${iconUrl}" alt="" />`
+      : hudIcon(first.kind === 'building' ? 'home' : 'sword');
+
+    setMarkup(selInspectorEl, `
+      <div class="sel-portrait-frame">${portraitHtml}</div>
+      <div class="sel-detail-col">
+        <div class="sel-hp-row">
+          <span>生命值</span>
+          <strong>${first.hp} / ${first.maxHp}</strong>
+        </div>
+        <div class="hp-track"><div class="hp-fill ${hpCls}" style="width:${pct}%"></div></div>
+        <div class="sel-stat-grid">${chips.join('')}</div>
+        <div class="sel-status-line">${statusText}</div>
+      </div>
+    `);
+
+    setMarkup(selQueueEl, (first.productionQueue ?? [])
+      .map((q, index) => {
         const p = Math.round((q.progressTicks / q.totalTicks) * 100);
         const label =
           q.kind === 'unit'
@@ -354,37 +500,32 @@ function updateHud(): void {
             : q.kind === 'tech'
               ? registry.techs.get(q.id)?.displayName ?? q.id
               : registry.ages.get(q.id as 'feudal')?.displayName ?? q.id;
-        return `<div class="queue-pill">队列：${label} (${p}%)</div>`;
+        return `<div class="queue-pill"><div class="queue-bar-bg" style="width:${p}%"></div><span>${index === 0 ? '进行中' : '等候'} · ${label}</span><span>${p}%</span></div>`;
       })
-      .join('');
-    selGridEl.innerHTML = '';
+      .join(''));
+    setMarkup(selGridEl, '');
   } else {
-    selTitleEl.textContent = `已框选 ${sel.length} 个单位`;
-    selSubEl.textContent = '右键地面移动 · 右键资源采集 · A键攻击移动';
-    selStatsEl.innerHTML = '';
-    selQueueEl.innerHTML = '';
-    selGridEl.innerHTML = sel
-      .slice(0, 18)
+    selTitleEl.textContent = '已选队伍';
+    selSubEl.textContent = `${sel.length} 个目标`;
+    selSubEl.className = 'faction-badge ally';
+    setMarkup(selInspectorEl, '');
+    setMarkup(selQueueEl, '');
+    setMarkup(selGridEl, sel
       .map((u) => {
         const d = registry.entities.get(u.defId);
-        return `<span class="unit-chip" data-eid="${u.id}">${d?.displayName ?? u.defId} (${u.hp})</span>`;
+        const uIcon = assets.getIconUrl(u.defId, u.archStyle, u.age);
+        const hpPct = Math.max(0, Math.min(100, Math.round((u.hp / Math.max(1, u.maxHp)) * 100)));
+        return `
+          <button class="unit-tile" data-eid="${u.id}" title="${d?.displayName ?? u.defId} (${u.hp}/${u.maxHp})">
+            ${uIcon ? `<img src="${uIcon}" alt="" />` : hudIcon('sword')}
+            <div class="unit-tile-hp"><div style="width:${hpPct}%"></div></div>
+          </button>
+        `;
       })
-      .join('');
-    selGridEl.querySelectorAll<HTMLElement>('.unit-chip').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        const eid = Number(chip.dataset.eid);
-        if (Number.isFinite(eid)) {
-          selectedIds.clear();
-          selectedIds.add(eid);
-          lastCommandKey = '';
-          sound.playSelectUnit();
-          updateHud();
-        }
-      });
-    });
+      .join(''));
   }
 
-  renderCommandButtons(sel, p0);
+  renderCommandButtons(sel.filter(e => e.ownerId === p0.playerId), p0);
 }
 
 let lastCommandKey = '';
@@ -394,6 +535,7 @@ function renderCommandButtons(
 ): void {
   const first = sel[0];
   if (!first || first.ownerId !== 0) {
+    vilBuildTabsEl.classList.add('hidden');
     if (lastCommandKey !== 'none') {
       cmdGridEl.innerHTML = '';
       activeCommandHotkeys.clear();
@@ -407,16 +549,25 @@ function renderCommandButtons(
   const hasVillager = sel.some((e) => e.defId === 'villager');
   const isSingleBuilding =
     sel.length === 1 && first.kind === 'building' && (first.constructionProgress ?? 1) >= 1;
-  // Bucket resource affordability changes cleanly without thrashing DOM every tick
-  const resBucket = `${Math.floor(p0.resources.food / 25)}-${Math.floor(p0.resources.wood / 25)}-${Math.floor(p0.resources.gold / 25)}-${Math.floor(p0.resources.stone / 25)}`;
-  const cmdKey = `${isSingleBuilding ? first.id : 'multi'}:${hasVillager}:${villagerBuildTab}:${p0.age}:${pendingBuildDefId ?? ''}:${attackMoveMode}:${p0.researchedTechIds.join(',')}:${resBucket}`;
+
+  vilBuildTabsEl.classList.toggle('hidden', isSingleBuilding || !hasVillager);
+  if (!isSingleBuilding && hasVillager) {
+    vilBuildTabsEl.querySelectorAll<HTMLButtonElement>('.cmd-seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === villagerBuildTab);
+    });
+  }
+
+  const resKey = [p0.resources.food, p0.resources.wood, p0.resources.gold, p0.resources.stone].join('/');
+  const cmdKey = `${sel.map(e => e.id).join(',')}:${isSingleBuilding}:${villagerBuildTab}:${p0.age}:${pendingBuildDefId ?? ''}:${attackMoveMode}:${p0.researchedTechIds.join(',')}:${resKey}`;
   if (cmdKey === lastCommandKey) return;
   lastCommandKey = cmdKey;
 
+  hideCmdTooltip();
   cmdGridEl.innerHTML = '';
   activeCommandHotkeys.clear();
+  commandTitleEl.textContent = isSingleBuilding ? '生产与发展' : hasVillager ? '建造' : '战术指令';
 
-  const hotkeyPool = ['Q', 'W', 'E', 'R', 'F', 'G', 'Z', 'X', 'C'];
+  const hotkeyPool = ['Q', 'W', 'E', 'R', 'F', 'G', 'Z', 'X', 'C', 'V'];
   let hkIdx = 0;
 
   const addBtn = (opts: {
@@ -428,26 +579,31 @@ function renderCommandButtons(
     affordable?: boolean;
     explicitKey?: string;
     iconDefId?: string;
+    fallbackIconKey?: HudIconKey;
   }) => {
     const key = opts.explicitKey ?? hotkeyPool[hkIdx++];
     const iconUrl = opts.iconDefId ? assets.getIconUrl(opts.iconDefId, p0.archStyle, p0.age) : undefined;
+    const glyphHtml = iconUrl
+      ? `<img class="cmd-icon" src="${iconUrl}" alt="" />`
+      : hudIcon(opts.fallbackIconKey ?? 'research');
     const btn = document.createElement('button');
     btn.className = `cmd-btn${opts.active ? ' active' : ''}${opts.affordable === false ? ' cant-afford' : ''}`;
+    btn.setAttribute('aria-label', opts.title + (key ? `（${key}）` : ''));
+    const shortTitle = opts.title.replace(/^(训练 |研发 |升至)/, '');
     btn.innerHTML = `
       ${key ? `<span class="cmd-btn-key">${key}</span>` : ''}
-      <div class="cmd-btn-row">
-        ${iconUrl ? `<img class="cmd-icon" src="${iconUrl}" alt="" />` : ''}
-        <div class="cmd-btn-text">
-          <span class="cmd-btn-title">${opts.title}</span>
-          <span class="cmd-btn-cost">${opts.costHtml}</span>
-        </div>
-      </div>
+      <span class="cmd-icon-frame">${glyphHtml}</span>
+      <span class="cmd-btn-title">${shortTitle}</span>
+      ${opts.affordable !== undefined && opts.costHtml ? `<span class="cmd-btn-cost">${opts.costHtml}</span>` : ''}
     `;
     btn.addEventListener('click', opts.onClick);
-    if (opts.tooltipHtml) {
-      btn.addEventListener('mouseenter', () => showCmdTooltip(opts.tooltipHtml!));
-      btn.addEventListener('mouseleave', hideCmdTooltip);
-    }
+    const tip = (opts.tooltipHtml ?? `<strong>${opts.title}</strong>`) +
+      (opts.costHtml ? `<br/>${opts.affordable !== undefined ? '花费 · ' : ''}${opts.costHtml}` : '');
+    const showTip = () => showCmdTooltip(tip, btn);
+    btn.addEventListener('mouseenter', showTip);
+    btn.addEventListener('focus', showTip);
+    btn.addEventListener('mouseleave', hideCmdTooltip);
+    btn.addEventListener('blur', hideCmdTooltip);
     cmdGridEl.appendChild(btn);
     if (key) {
       activeCommandHotkeys.set(`Key${key}`, opts.onClick);
@@ -476,6 +632,7 @@ function renderCommandButtons(
         costHtml: formatCostHtml(uDef.cost, p0.resources),
         affordable: canAfford(p0.resources, uDef.cost),
         iconDefId: uId,
+        fallbackIconKey: 'sword',
         tooltipHtml: `<strong>${uDef.displayName}</strong>${uId === civ.uniqueUnitId ? ' <span class="hl-purple">[文明专属]</span>' : ''}<br/>生命 ${uDef.health?.maxHp ?? 0} · 近/远护甲 ${uDef.health?.armorByClass.melee ?? 0}/${uDef.health?.armorByClass.pierce ?? 0} · 攻击 ${atkText}`,
         onClick: () => {
           sound.playSelectBuilding();
@@ -499,6 +656,7 @@ function renderCommandButtons(
         title: `研发 ${tDef.displayName}`,
         costHtml: formatCostHtml(tDef.cost, p0.resources),
         affordable: canAfford(p0.resources, tDef.cost),
+        fallbackIconKey: 'research',
         tooltipHtml: `<strong>${tDef.displayName}</strong><br/>${tDef.description}`,
         onClick: () => {
           sound.playSelectBuilding();
@@ -514,9 +672,10 @@ function renderCommandButtons(
         const ageDef = registry.ages.get(nextAge);
         if (ageDef) {
           addBtn({
-            title: `升级至${ageDef.displayName}`,
+            title: `升至${ageDef.displayName}`,
             costHtml: formatCostHtml(ageDef.advanceCost, p0.resources),
             affordable: canAfford(p0.resources, ageDef.advanceCost),
+            fallbackIconKey: 'ageUp',
             tooltipHtml: `<strong>晋升 ${ageDef.displayName}</strong><br/>解锁全新建筑、精锐兵种、高阶科技与建筑外观蜕变！`,
             onClick: () => {
               sound.playSelectBuilding();
@@ -532,18 +691,14 @@ function renderCommandButtons(
       }
     }
   } else if (hasVillager) {
-    addBtn({
-      title: villagerBuildTab === 'eco' ? '切至：军事与城防' : '切至：经济建筑',
-      costHtml: villagerBuildTab === 'eco' ? '兵营 / 城墙 / 箭塔 / 城堡' : '房屋 / 农田 / 伐木 / 磨坊',
-      explicitKey: 'B',
-      onClick: () => {
-        villagerBuildTab = villagerBuildTab === 'eco' ? 'mil' : 'eco';
-        pendingBuildDefId = null;
-        world?.updateBuildGhost(0, 0, 2, 2, false);
-        lastCommandKey = '';
-        updateHud();
-      },
+    activeCommandHotkeys.set('KeyB', () => {
+      villagerBuildTab = villagerBuildTab === 'eco' ? 'mil' : 'eco';
+      pendingBuildDefId = null;
+      world?.updateBuildGhost(0, 0, 2, 2, false);
+      lastCommandKey = '';
+      updateHud();
     });
+
     const buildables =
       villagerBuildTab === 'eco'
         ? ['house', 'farm', 'lumber_camp', 'mill', 'mining_camp', 'market', 'town_center']
@@ -567,12 +722,13 @@ function renderCommandButtons(
       if (AGE_ORDER.indexOf(bDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
       if (bId === 'town_center' && AGE_ORDER.indexOf(p0.age) < AGE_ORDER.indexOf('castle')) continue;
       addBtn({
-        title: `建造 ${bDef.displayName}`,
+        title: bDef.displayName,
         costHtml: formatCostHtml(bDef.cost, p0.resources),
         affordable: canAfford(p0.resources, bDef.cost),
         active: pendingBuildDefId === bId,
         iconDefId: bId,
-        tooltipHtml: `<strong>${bDef.displayName}</strong>（占位 ${bDef.footprint.tilesX ?? 2}×${bDef.footprint.tilesY ?? 2}）<br/>生命 ${bDef.health?.maxHp ?? 0}${bDef.populationProvided > 0 ? ` · 提供 +${bDef.populationProvided} 人口上限` : ''}`,
+        fallbackIconKey: 'home',
+        tooltipHtml: `<strong>建造 ${bDef.displayName}</strong>（占地 ${bDef.footprint.tilesX ?? 2}×${bDef.footprint.tilesY ?? 2}）<br/>生命 ${bDef.health?.maxHp ?? 0}${bDef.populationProvided > 0 ? ` · 提供 +${bDef.populationProvided} 人口上限` : ''}`,
         onClick: () => {
           setAttackMoveMode(false);
           pendingBuildDefId = pendingBuildDefId === bId ? null : bId;
@@ -586,16 +742,18 @@ function renderCommandButtons(
     }
     addBtn({
       title: '停止行动',
-      costHtml: '清空当前指令',
+      costHtml: '清空指令',
       explicitKey: 'S',
+      fallbackIconKey: 'stop',
       onClick: () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
     });
-  } else {
+  } else if (sel.some(e => e.kind === 'unit')) {
     addBtn({
       title: '攻击移动',
       costHtml: '沿途自动接敌',
       active: attackMoveMode,
       explicitKey: 'A',
+      fallbackIconKey: 'attackMove',
       onClick: () => {
         setAttackMoveMode(!attackMoveMode);
         lastCommandKey = '';
@@ -604,9 +762,10 @@ function renderCommandButtons(
       },
     });
     addBtn({
-      title: '方阵 (Box)',
-      costHtml: '前排近战 / 后排远程',
+      title: '方阵队形',
+      costHtml: '前排护盾后排弓',
       explicitKey: 'Q',
+      fallbackIconKey: 'formationBox',
       onClick: () => {
         sendCommand({
           type: 'set_formation',
@@ -618,9 +777,10 @@ function renderCommandButtons(
       },
     });
     addBtn({
-      title: '散阵 (Spread)',
-      costHtml: '拉开间距躲避溅射',
+      title: '散阵躲避',
+      costHtml: '防投石车溅射',
       explicitKey: 'W',
+      fallbackIconKey: 'formationStaggered',
       onClick: () => {
         sendCommand({
           type: 'set_formation',
@@ -632,9 +792,10 @@ function renderCommandButtons(
       },
     });
     addBtn({
-      title: '分翼阵 (Flank)',
-      costHtml: '左右两翼包抄夹击',
+      title: '分翼包抄',
+      costHtml: '两翼夹击敌阵',
       explicitKey: 'E',
+      fallbackIconKey: 'formationFlank',
       onClick: () => {
         sendCommand({
           type: 'set_formation',
@@ -646,12 +807,15 @@ function renderCommandButtons(
       },
     });
     addBtn({
-      title: '停止行动',
-      costHtml: '原地待命',
+      title: '停止待命',
+      costHtml: '原地警戒',
       explicitKey: 'S',
+      fallbackIconKey: 'stop',
       onClick: () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
     });
   }
+  commandPanelEl.hidden = cmdGridEl.childElementCount === 0;
+  cmdGridEl.style.setProperty('--cols', String(Math.min(6, cmdGridEl.childElementCount)));
 }
 
 function pickEntityAtScreen(clientX: number, clientY: number): EntityRenderState | null {
@@ -718,7 +882,7 @@ function updateHoverFeedback(clientX: number, clientY: number): void {
       entityId: hit.id,
       title: def?.displayName ?? hit.defId,
       subtitle: hint,
-      accentColor: '#38bdf8',
+      accentColor: '#d0c292',
     };
     if (!attackMoveMode) canvas.style.cursor = hasVillagerSelected ? 'pointer' : 'default';
   } else if (hit.ownerId === 0 && hit.kind === 'building' && (hit.constructionProgress ?? 1) < 1) {
@@ -739,7 +903,12 @@ function updateHoverFeedback(clientX: number, clientY: number): void {
     };
     if (!attackMoveMode) canvas.style.cursor = hasUnitSelected ? 'crosshair' : 'default';
   } else {
-    currentHoverBadge = null;
+    currentHoverBadge = {
+      entityId: hit.id,
+      title: def?.displayName ?? hit.defId,
+      subtitle: `${roleName(def, hit)} · ${ACTION_ZH[hit.action] ?? hit.action}`,
+      accentColor: '#d4bc86',
+    };
     if (!attackMoveMode) canvas.style.cursor = 'pointer';
   }
 }
@@ -753,7 +922,7 @@ function selectAllVisibleOfType(defId: string, ownerId: number): void {
     const pos = world.getEntityWorldPosition(e.id);
     if (!pos) continue;
     const sp = world.cameraRig.projectWorldToScreen(pos, rect);
-    if (sp.x >= rect.left && sp.x <= rect.right && sp.y >= rect.top + 42 && sp.y <= rect.bottom - 196) {
+    if (document.elementFromPoint(sp.x, sp.y) === canvas) {
       selectedIds.add(e.id);
     }
   }
@@ -769,6 +938,23 @@ function bindInputEvents(): void {
   let startY = 0;
   let lastPanX = 0;
   let lastPanY = 0;
+  const chooseIds = (ids: EntityId[]) => {
+    selectedIds.clear();
+    for (const id of ids) selectedIds.add(id);
+    lastCommandKey = '';
+    sound.playSelectUnit();
+    updateHud();
+  };
+  selGridEl.addEventListener('click', event => {
+    const tile = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-eid]') : null;
+    if (tile) chooseIds([Number(tile.dataset.eid)]);
+  });
+  cgBarEl.addEventListener('click', event => {
+    const button = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-group]') : null;
+    const ids = button && controlGroups.get(Number(button.dataset.group));
+    if (ids?.length) chooseIds(ids);
+  });
+  cgBarEl.addEventListener('dblclick', centerOnSelection);
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('pointerleave', () => {
@@ -787,6 +973,27 @@ function bindInputEvents(): void {
     }
 
     if (ev.button === 0) {
+      const brush = devDrawer.getBrush();
+      if (brush.active) {
+        const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
+        if (pt && currentMap) {
+          const tileX = Math.max(1, Math.min(currentMap.width - 2, Math.floor(pt.x)));
+          const tileY = Math.max(1, Math.min(currentMap.height - 2, Math.floor(pt.z)));
+          sendCommand({
+            type: 'debug_spawn_entity',
+            playerId: 0,
+            ownerId: brush.ownerId,
+            defId: brush.defId,
+            tileX,
+            tileY,
+            complete: true,
+          });
+          sound.playBuildPlace();
+          world.spawnOrderPulse(pt.x, pt.z, 0xf6e05e);
+        }
+        return;
+      }
+
       if (attackMoveMode) {
         const targetMilli = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
         const unitIds = getSelectedEntities()
@@ -846,6 +1053,10 @@ function bindInputEvents(): void {
     }
 
     if (ev.button === 2) {
+      if (devDrawer.getBrush().active) {
+        devDrawer.cancelBrush();
+        return;
+      }
       if (pendingBuildDefId || attackMoveMode) {
         pendingBuildDefId = null;
         setAttackMoveMode(false);
@@ -938,6 +1149,28 @@ function bindInputEvents(): void {
     if (!world) return;
     const rect = canvas.getBoundingClientRect();
 
+    if (dragMode === 'none' && ev.target !== canvas) {
+      world.setHoveredEntity(null);
+      currentHoverBadge = null;
+      lastCursorWorld = null;
+      if (pendingBuildDefId) world.updateBuildGhost(0, 0, 2, 2, false);
+      return;
+    }
+    if (devDrawer.isOpen() || devDrawer.getOverlayOptions().showGrid || devDrawer.getOverlayOptions().showCursor) {
+      lastCursorWorld = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
+      if (lastCursorWorld && currentMap) {
+        const tx = Math.max(0, Math.min(currentMap.width - 1, Math.floor(lastCursorWorld.x)));
+        const ty = Math.max(0, Math.min(currentMap.height - 1, Math.floor(lastCursorWorld.z)));
+        const idx = ty * currentMap.width + tx;
+        const elev = currentMap.elevation[idx] ?? 0;
+        const terr = currentMap.terrain[idx] ?? 'grass';
+        devDrawer.updateCursorReadout(
+          `格(${tx},${ty}) 高程E${elev} ${terr} | W(${lastCursorWorld.x.toFixed(2)}, ${lastCursorWorld.y.toFixed(2)}, ${lastCursorWorld.z.toFixed(2)})`,
+        );
+      }
+    } else {
+      lastCursorWorld = null;
+    }
     if (pendingBuildDefId) {
       const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
       const bDef = registry.entities.get(pendingBuildDefId);
@@ -1040,6 +1273,11 @@ function bindInputEvents(): void {
   );
 
   window.addEventListener('keydown', (ev) => {
+    if (ev.code === 'F9') {
+      ev.preventDefault();
+      devDrawer.toggle();
+      return;
+    }
     if (ev.target instanceof HTMLSelectElement || ev.target instanceof HTMLInputElement) return;
 
     if (ev.code === 'KeyT') {
@@ -1050,6 +1288,10 @@ function bindInputEvents(): void {
     }
 
     if (ev.code === 'Escape') {
+      if (devDrawer.getBrush().active) {
+        devDrawer.cancelBrush();
+        return;
+      }
       if (techTreeModal.isOpen()) {
         techTreeModal.hide();
         return;
@@ -1068,7 +1310,7 @@ function bindInputEvents(): void {
 
     if (isModalOpen()) return;
 
-    world?.cameraRig.setKey(ev.code, true);
+    if (!activeCommandHotkeys.has(ev.code)) world?.cameraRig.setKey(ev.code, true);
 
     if (ev.code === 'KeyH') {
       centerOnTownCenter();
@@ -1081,6 +1323,7 @@ function bindInputEvents(): void {
       const num = Number(ev.code.slice(5));
       if (num >= 1 && num <= 9) {
         if (ev.ctrlKey) {
+          ev.preventDefault();
           controlGroups.set(num, Array.from(selectedIds));
           renderControlGroupBar();
           showToast(`已编队至 [${num}]`);
@@ -1134,14 +1377,22 @@ function selectNextIdleVillager(): void {
   updateHud();
 }
 
-function startMatch(cfg: SkirmishLaunchConfig): void {
+function launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
   if (worker) worker.terminate();
+  minimap?.dispose();
+  minimap = null;
   if (world) {
     world.dispose();
     world = null;
   }
   selectedIds.clear();
   controlGroups.clear();
+  currentHoverBadge = null;
+  currentMap = null;
+  latestSnapshot = null;
+  setMarkup(cgBarEl, '');
+  selectionPanelEl.hidden = true;
+  commandPanelEl.hidden = true;
   pendingBuildDefId = null;
   setAttackMoveMode(false);
   hideCmdTooltip();
@@ -1153,23 +1404,45 @@ function startMatch(cfg: SkirmishLaunchConfig): void {
     if (msg.type === 'ready') {
       currentMap = msg.map;
       latestSnapshot = msg.snapshot;
-      world = new WorldRenderer(canvas, currentMap, assets);
+      world = new WorldRenderer(canvas, currentMap, assets, registry);
       world.onDepositFeedback = () => sound.playDepositResource();
       world.onWorkTickFeedback = (kind) => sound.playWorkTick(kind);
       minimap = new MinimapRenderer(minimapCanvas, currentMap, (tx, ty) => {
         world?.cameraRig.focusOnTile(tx, ty);
       });
       const tc = latestSnapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
-      if (tc) {
+      const focusTarget =
+        msg.scenarioId === 'slope_march' || msg.scenarioId === 'siege_battle'
+          ? { x: currentMap.width * 0.5, y: currentMap.height * 0.5 }
+          : tc
+            ? { x: tc.x / MILLI_TILE, y: tc.y / MILLI_TILE }
+            : { x: currentMap.width * 0.5, y: currentMap.height * 0.5 };
+      if (tc && !msg.scenarioId) {
         selectedIds.add(tc.id);
-        world.cameraRig.focusOnTile(tc.x / MILLI_TILE, tc.y / MILLI_TILE);
+      } else if (msg.scenarioId) {
+        const firstUnit = latestSnapshot.entities.find((e) => e.ownerId === 0 && e.kind === 'unit');
+        if (firstUnit) selectedIds.add(firstUnit.id);
       }
+      world.cameraRig.focusOnTile(focusTarget.x, focusTarget.y);
       world.syncSnapshot(latestSnapshot, selectedIds);
+      devDrawer.syncState(latestSnapshot, 1);
       updateHud();
-      const mapName = registry.mapTemplates.get(cfg.templateId)?.displayName ?? cfg.templateId;
-      const civName = registry.civilizations.get(cfg.playerCivId)?.displayName ?? cfg.playerCivId;
-      const enemyName = registry.civilizations.get(cfg.enemyCivId)?.displayName ?? cfg.enemyCivId;
-      showToast(`【${civName}】vs【${enemyName}】· ${mapName} (${cfg.aiDifficulty})`);
+
+      const scenarioMeta = msg.scenarioId
+        ? SANDBOX_SCENARIOS.find((s) => s.id === msg.scenarioId)
+        : undefined;
+      const mapName =
+        scenarioMeta?.name ??
+        registry.mapTemplates.get(currentMap.templateId)?.displayName ??
+        currentMap.templateId;
+      document.getElementById('map-name')!.textContent = mapName;
+      document.getElementById('map-scale')!.textContent = `${currentMap.width} × ${currentMap.height}`;
+      showToast(label);
+      setSpeed(1);
+      const ov = devDrawer.getOverlayOptions();
+      if (ov.showWaypoints || ov.showRanges || ov.showGrid || ov.showCursor) {
+        worker?.postMessage({ type: 'set_debug_overlays', enabled: true } satisfies ClientToWorkerMsg);
+      }
     } else if (msg.type === 'snapshot') {
       latestSnapshot = msg.snapshot;
       for (const e of latestSnapshot.events) {
@@ -1195,7 +1468,11 @@ function startMatch(cfg: SkirmishLaunchConfig): void {
         } else if (e.type === 'entity_spawned' && e.ownerId === 0 && latestSnapshot.tick > 5) {
           const d = registry.entities.get(e.defId);
           if (d?.kind === 'unit') sound.playTrainComplete();
-        } else if (e.type === 'resource_depleted' && world) {
+        } else if (
+          e.type === 'resource_depleted' &&
+          world &&
+          latestSnapshot.fogGrid[e.tileY * latestSnapshot.mapWidth + e.tileX] === FogState.VISIBLE
+        ) {
           world.vfx.spawnBurst(
             e.tileX + 0.5,
             world.terrain.getHeightAtWorld(e.tileX + 0.5, e.tileY + 0.5),
@@ -1208,6 +1485,7 @@ function startMatch(cfg: SkirmishLaunchConfig): void {
         } else if (e.type === 'entity_died' && world) {
           const wx = e.x / MILLI_TILE;
           const wz = e.y / MILLI_TILE;
+          if (latestSnapshot.fogGrid[Math.floor(wz) * latestSnapshot.mapWidth + Math.floor(wx)] !== FogState.VISIBLE) continue;
           world.vfx.spawnBurst(wx, world.terrain.getHeightAtWorld(wx, wz), wz, 0xdc2626, 12, 1.8, 0.8);
         } else if (e.type === 'command_rejected' && e.playerId === 0) {
           sound.playError();
@@ -1215,24 +1493,82 @@ function startMatch(cfg: SkirmishLaunchConfig): void {
         }
       }
       world?.syncSnapshot(latestSnapshot, selectedIds);
+      devDrawer.syncState(latestSnapshot, currentSpeed);
       updateHud();
+    } else if (msg.type === 'replay') {
+      const blob = new Blob([JSON.stringify(msg.replay, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `empire-replay-seed${msg.replay.seed}-t${latestSnapshot?.tick ?? 0}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已导出确定性录像 JSON（可用 pnpm replay:doctor 诊断）');
     }
   };
 
-  const initMsg: ClientToWorkerMsg = {
-    type: 'init',
-    seed: cfg.seed,
-    playerCivId: cfg.playerCivId,
-    enemyCivId: cfg.enemyCivId,
-    aiDifficulty: cfg.aiDifficulty,
-    templateId: cfg.templateId,
-    mapSize: cfg.mapSize,
-  };
   worker.postMessage(initMsg);
+}
+
+function startMatch(cfg: SkirmishLaunchConfig): void {
+  const civName = registry.civilizations.get(cfg.playerCivId)?.displayName ?? cfg.playerCivId;
+  const enemyName = registry.civilizations.get(cfg.enemyCivId)?.displayName ?? cfg.enemyCivId;
+  const difficulty = { casual: '休闲', standard: '标准', hard: '困难', grandmaster: '宗师' }[cfg.aiDifficulty];
+  launchWorkerSession(
+    {
+      type: 'init',
+      seed: cfg.seed,
+      playerCivId: cfg.playerCivId,
+      enemyCivId: cfg.enemyCivId,
+      aiDifficulty: cfg.aiDifficulty,
+      templateId: cfg.templateId,
+      mapSize: cfg.mapSize,
+    },
+    `${civName} 对阵 ${enemyName} · ${difficulty}`,
+  );
+}
+
+function startScenario(scenarioId: SandboxScenarioId): void {
+  const meta = SANDBOX_SCENARIOS.find((s) => s.id === scenarioId);
+  devDrawer.setScenario(scenarioId);
+  launchWorkerSession(
+    {
+      type: 'init_scenario',
+      scenarioId,
+      seed: currentMatchConfig.seed,
+    },
+    `沙盒场景：${meta?.name ?? scenarioId}（按 F9 开关调试台）`,
+  );
 }
 
 async function bootstrap(): Promise<void> {
   syncOverlaySize();
+  toastEl.textContent = '正在布置战场…';
+  toastEl.classList.remove('hidden');
+
+  // Mount crisp SVG glyphs into chrome
+  const mountSvg = (id: string, key: Parameters<typeof hudIcon>[0]) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = hudIcon(key);
+  };
+  mountSvg('ico-food', 'food');
+  mountSvg('ico-wood', 'wood');
+  mountSvg('ico-gold', 'gold');
+  mountSvg('ico-stone', 'stone');
+  mountSvg('ico-pop', 'pop');
+  mountSvg('ico-idle', 'idle');
+  mountSvg('ico-tech-tree', 'techTree');
+  mountSvg('ico-lobby', 'lobby');
+  muteBtnEl.innerHTML = hudIcon('soundOn');
+  const pauseBtn = document.querySelector<HTMLButtonElement>('.speed-btn[data-speed="0"]');
+  if (pauseBtn) pauseBtn.innerHTML = hudIcon('pause');
+  const centerTcBtn = document.getElementById('btn-center-tc');
+  if (centerTcBtn) centerTcBtn.innerHTML = `${hudIcon('home')}<span>回城</span><kbd>H</kbd>`;
+  const ecoTabBtn = vilBuildTabsEl.querySelector<HTMLButtonElement>('[data-tab="eco"]');
+  const milTabBtn = vilBuildTabsEl.querySelector<HTMLButtonElement>('[data-tab="mil"]');
+  if (ecoTabBtn) ecoTabBtn.innerHTML = `${hudIcon('ecoTab')}<span>经济</span>`;
+  if (milTabBtn) milTabBtn.innerHTML = `${hudIcon('milTab')}<span>军事</span>`;
+
   await assets.init();
   bindInputEvents();
 
@@ -1244,29 +1580,54 @@ async function bootstrap(): Promise<void> {
   document.getElementById('btn-idle-vil')?.addEventListener('click', selectNextIdleVillager);
   document.getElementById('btn-center-tc')?.addEventListener('click', centerOnTownCenter);
   document.getElementById('btn-tech-tree')?.addEventListener('click', openTechTree);
-  civBadgeEl.addEventListener('click', openTechTree);
+  document.getElementById('civ-crest-btn')?.addEventListener('click', openTechTree);
   document.getElementById('btn-lobby')?.addEventListener('click', () => {
     lobbyModal.show(currentMatchConfig);
   });
+  vilBuildTabsEl.querySelectorAll<HTMLButtonElement>('.cmd-seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab as 'eco' | 'mil' | undefined;
+      if (!tab || tab === villagerBuildTab) return;
+      villagerBuildTab = tab;
+      pendingBuildDefId = null;
+      world?.updateBuildGhost(0, 0, 2, 2, false);
+      lastCommandKey = '';
+      updateHud();
+    });
+  });
   muteBtnEl.addEventListener('click', () => {
     const muted = sound.toggleMute();
-    muteBtnEl.textContent = muted ? '🔇' : '🔊';
+    muteBtnEl.innerHTML = hudIcon(muted ? 'soundOff' : 'soundOn');
+    muteBtnEl.setAttribute('aria-pressed', String(muted));
+    muteBtnEl.setAttribute('aria-label', muted ? '开启音效' : '静音');
   });
   document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((btn) => {
     btn.addEventListener('click', () => setSpeed(Number(btn.dataset.speed)));
   });
 
-  startMatch(currentMatchConfig);
+  const params = new URLSearchParams(window.location.search);
+  const devParam = params.get('dev');
+  if (devParam === '1' || devParam === 'true') {
+    devDrawer.show();
+  }
+  const scenarioParam = params.get('scenario');
+  const validScenario = SANDBOX_SCENARIOS.find((s) => s.id === scenarioParam)?.id;
+  if (validScenario) {
+    startScenario(validScenario);
+  } else {
+    startMatch(currentMatchConfig);
+  }
 
   let prevTime = performance.now();
   let fpsFrames = 0;
   let fpsAccum = 0;
 
   const loop = (now: number) => {
-    const dt = Math.min(0.05, (now - prevTime) / 1000);
+    const elapsed = (now - prevTime) / 1000;
+    const dt = Math.min(0.1, elapsed);
     prevTime = now;
     fpsFrames++;
-    fpsAccum += dt;
+    fpsAccum += elapsed;
     if (fpsAccum >= 0.5) {
       fpsEl.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
       fpsFrames = 0;
@@ -1275,14 +1636,15 @@ async function bootstrap(): Promise<void> {
 
     if (world) {
       // Subtle edge-scrolling when pointer nears viewport border (disabled inside modals)
-      if (pointerInsideWindow && !isModalOpen()) {
+      if (pointerInsideWindow && !isModalOpen() && document.elementFromPoint(pointerClientX, pointerClientY) === canvas) {
         const edge = 10;
         const speedPx = 420 * dt;
         let dx = 0;
         let dy = 0;
         if (pointerClientX < edge) dx = speedPx;
         else if (pointerClientX > window.innerWidth - edge) dx = -speedPx;
-        if (pointerClientY > 42 && pointerClientY < 42 + edge) dy = speedPx;
+        const topEdge = topBarEl.offsetHeight;
+        if (pointerClientY >= topEdge && pointerClientY < topEdge + edge) dy = speedPx;
         else if (pointerClientY > window.innerHeight - edge) dy = -speedPx;
         if (dx !== 0 || dy !== 0) {
           world.cameraRig.panByScreenDelta(dx, dy, window.innerHeight);
@@ -1292,6 +1654,19 @@ async function bootstrap(): Promise<void> {
       world.renderFrame(dt);
       const rect = canvas.getBoundingClientRect();
       world.renderWorldOverlay(overlayCtx, rect, selectedIds, currentHoverBadge);
+      if (currentMap && latestSnapshot) {
+        renderDebugOverlay(
+          overlayCtx,
+          rect,
+          world,
+          currentMap,
+          latestSnapshot,
+          registry,
+          selectedIds,
+          lastCursorWorld,
+          devDrawer.getOverlayOptions(),
+        );
+      }
       if (minimap && latestSnapshot) {
         minimap.render(latestSnapshot, world.cameraRig, rect);
       }

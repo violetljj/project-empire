@@ -46,6 +46,8 @@ export interface SimEntity {
   gatherAccumMilli: number;
   gatherTargetId?: EntityId;
   dropOffTargetId?: EntityId;
+  carryingRelicId?: EntityId;
+  relicCount?: number;
 
   // Resource node
   resourceRemaining?: number;

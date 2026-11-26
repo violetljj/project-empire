@@ -13,8 +13,14 @@ export class IsometricCameraRig {
   private readonly mapHeight: number;
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.75);
+  private terrainMesh: THREE.Mesh | null = null;
+  private sampleGround?: (x: number, z: number) => number;
+  private boundsCache: {
+    key: string;
+    corners: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
+  } | null = null;
 
-  frustumHeight = 20;
+  frustumHeight = 16.5;
   private readonly minZoom = 9;
   private readonly maxZoom = 44;
   private readonly keysPressed = new Set<string>();
@@ -60,6 +66,7 @@ export class IsometricCameraRig {
   focusOnTile(tx: number, ty: number): void {
     this.target.x = Math.max(2, Math.min(this.mapWidth - 2, tx));
     this.target.z = Math.max(2, Math.min(this.mapHeight - 2, ty));
+    if (this.sampleGround) this.target.y = this.sampleGround(this.target.x, this.target.z);
     this.syncCameraTransform();
   }
 
@@ -118,10 +125,22 @@ export class IsometricCameraRig {
     this.camera.updateMatrixWorld();
   }
 
+  bindTerrain(mesh: THREE.Mesh, sampleGround?: (x: number, z: number) => number): void {
+    this.terrainMesh = mesh;
+    this.sampleGround = sampleGround;
+    mesh.updateWorldMatrix(true, false);
+    this.boundsCache = null;
+  }
+
   screenToWorld(clientX: number, clientY: number, rect: DOMRect): THREE.Vector3 | null {
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    if (this.terrainMesh) {
+      const surface = this.raycaster.intersectObject(this.terrainMesh, false)[0];
+      if (surface) return surface.point;
+    }
+    // Outside the board the continuation of the view still has a minimap footprint.
     const hit = new THREE.Vector3();
     return this.raycaster.ray.intersectPlane(this.groundPlane, hit) ? hit : null;
   }
@@ -144,11 +163,16 @@ export class IsometricCameraRig {
   }
 
   getVisibleWorldBounds(rect: DOMRect): [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] | null {
+    const key = [this.target.x, this.target.y, this.target.z, this.frustumHeight, this.aspect,
+      rect.width, rect.height].join('/');
+    if (this.boundsCache?.key === key) return this.boundsCache.corners;
     const tl = this.screenToWorld(rect.left, rect.top, rect);
     const tr = this.screenToWorld(rect.right, rect.top, rect);
     const br = this.screenToWorld(rect.right, rect.bottom, rect);
     const bl = this.screenToWorld(rect.left, rect.bottom, rect);
     if (!tl || !tr || !br || !bl) return null;
-    return [tl, tr, br, bl];
+    const corners: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] = [tl, tr, br, bl];
+    this.boundsCache = { key, corners };
+    return corners;
   }
 }
