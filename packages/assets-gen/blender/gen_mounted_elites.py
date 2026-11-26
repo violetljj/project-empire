@@ -1,5 +1,4 @@
 """Five distinct painted horse-and-rider miniatures for the Castle Age pack."""
-import argparse
 import sys
 from math import cos, pi, radians, sin
 from pathlib import Path
@@ -10,6 +9,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from common_utils import export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 from mounted_paint import PIGMENTS, apply_paint
 from unit_mesh import Brush, UnitMesh
 from unit_motion import animate_unit
@@ -524,9 +524,6 @@ def build(kind,destination):
                export_skins=True,export_force_sampling=False,export_vertex_color="ACTIVE")
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--outdir",required=True,type=Path)
-    parser.add_argument("--only",choices=KINDS)
-    args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
-    for kind in ([args.only] if args.only else KINDS):
-        build(kind,args.outdir.resolve())
+    directory, only = generator_args()
+    for kind in selected_assets(KINDS, only, key=str):
+        build(kind,directory)

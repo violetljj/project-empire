@@ -4,6 +4,7 @@ Run with Blender 5.3 in background mode, followed by -- <assets root> <previews>
 Cycles, ImBuf, BLF, the fonts and NumPy all ship with Blender.
 """
 
+import argparse
 from dataclasses import dataclass
 from math import ceil, cos, hypot, radians, sin, tan
 from pathlib import Path
@@ -108,6 +109,33 @@ class Portrait:
     pixels: np.ndarray
     height: float
     contacts: tuple = ()
+
+
+@dataclass(frozen=True)
+class Plate:
+    filename: str
+    keys: dict | list
+    title: str
+    series: str
+    columns: int
+    hero: str | None = None
+    sheep: bool = False
+
+    def members(self):
+        # The sheep portrait also appears in the title band of the starter unit plate.
+        return set(self.keys) | ({"sheep"} if self.sheep else set())
+
+
+PLATES = (
+    Plate("buildings.png", BUILDINGS, "西欧建筑图册", "ARCHITECTURE", 4, hero="mill_dark"),
+    Plate("units.png", UNITS, "兵种图册", "MUSTER ROLL", 3, sheep=True),
+    Plate("civilizations.png", CIVIC, "四文明 · 城镇与民居", "CIVILIZATIONS", 4),
+    Plate("western_landmarks.png", WEST, "圣盾王国 · 王廷与行会", "WESTERN REALM", 3),
+    Plate("ecology.png", ECOLOGY, "山林、田野与浅滩", "FIELD STUDIES", 4),
+    Plate("new_civs.png", NEW_CIVS, "三文明建筑、大学与奇观", "CITIES & MONUMENTS", 4),
+    Plate("siege_monks.png", SIEGE_SUPPORT, "攻城、宗教与支援兵种", "SIEGE & SUPPORT", 3),
+    Plate("unique_units.png", UNIQUE_UNITS, "八文明 · 城堡精锐", "CASTLE RETINUES", 4),
+)
 
 
 def studio_lamp(name, target, offset, size, power, color, span):
@@ -387,38 +415,58 @@ def draw_plate(portraits, path, fonts, keys, title, series, cols, hero_key=None,
     buf.free()
 
 
-def main(asset_root, previews):
+def main(asset_root, previews, only=None, skip_previews=False, source_root=None):
+    available = set().union(*GROUPS.values())
+    selected = available if only is None else set(only)
+    if not selected or not selected <= available:
+        raise ValueError(f"Unknown or empty portrait selection: {sorted(selected - available)}")
+    plates = [] if skip_previews else [plate for plate in PLATES if selected & plate.members()]
+    plate_members = set().union(*(plate.members() for plate in plates))
+    needed = selected | plate_members
+    source_root = source_root or asset_root
     icons = asset_root / "icons"
     icons.mkdir(exist_ok=True, parents=True)
-    previews.mkdir(exist_ok=True, parents=True)
+    if plates:
+        previews.mkdir(exist_ok=True, parents=True)
     portraits = []
     # Cycles writes display-transformed sRGB. Only the final plates/icons persist.
-    with tempfile.TemporaryDirectory(prefix=".studio-", dir=previews) as temp:
+    with tempfile.TemporaryDirectory(prefix=".studio-", dir=icons) as temp:
         for category, group in GROUPS.items():
             for key, name in group.items():
-                model = asset_root / "models" / category / f"{key}.glb"
+                if key not in needed:
+                    continue
+                relative = Path("models") / category / f"{key}.glb"
+                model = asset_root / relative
+                if not model.is_file():
+                    model = source_root / relative
                 if not model.is_file():
                     raise FileNotFoundError(model)
-                contacts = any(key in series for series in (NEW_CIVS,SIEGE_SUPPORT,UNIQUE_UNITS)) or key in ("stone_mine","berry_bush")
+                contacts = key in plate_members and (
+                    any(key in series for series in (NEW_CIVS, SIEGE_SUPPORT, UNIQUE_UNITS)) or
+                    key in ("stone_mine", "berry_bush")
+                )
                 portrait = Portrait(key, name, *photograph(model, category, Path(temp) / "exposure.png",
                                                            with_contacts=contacts))
-                hud_icon(portrait.pixels, icons / f"{key}.png")
-                portraits.append(portrait)
-    if not portraits:
-        raise RuntimeError(f"No pack GLBs were found under {asset_root}")
-    fonts = load_fonts()
-    draw_plate(portraits, previews / "buildings.png", fonts, BUILDINGS, "西欧建筑图册",
-               "ARCHITECTURE", 4, hero_key="mill_dark")
-    draw_plate(portraits, previews / "units.png", fonts, UNITS, "兵种图册", "MUSTER ROLL", 3, show_sheep=True)
-    draw_plate(portraits, previews / "civilizations.png", fonts, CIVIC, "四文明 · 城镇与民居", "CIVILIZATIONS", 4)
-    draw_plate(portraits, previews / "western_landmarks.png", fonts, WEST, "圣盾王国 · 王廷与行会", "WESTERN REALM", 3)
-    draw_plate(portraits, previews / "ecology.png", fonts, ECOLOGY, "山林、田野与浅滩", "FIELD STUDIES", 4)
-    draw_plate(portraits, previews / "new_civs.png", fonts, NEW_CIVS, "三文明建筑、大学与奇观", "CITIES & MONUMENTS", 4)
-    draw_plate(portraits, previews / "siege_monks.png", fonts, SIEGE_SUPPORT, "攻城、宗教与支援兵种", "SIEGE & SUPPORT", 3)
-    draw_plate(portraits, previews / "unique_units.png", fonts, UNIQUE_UNITS, "八文明 · 城堡精锐", "CASTLE RETINUES", 4)
-    print(f"[blender-gen] Rendered {len(portraits)} HUD icons and isometric plates")
+                if key in selected:
+                    hud_icon(portrait.pixels, icons / f"{key}.png")
+                if key in plate_members:
+                    portraits.append(portrait)
+    if plates:
+        fonts = load_fonts()
+        for plate in plates:
+            draw_plate(portraits, previews / plate.filename, fonts, plate.keys, plate.title,
+                       plate.series, plate.columns, hero_key=plate.hero, show_sheep=plate.sheep)
+    print(f"[blender-gen] Rendered {len(selected)} HUD icons and {len(plates)} isometric plates")
 
 
 if __name__ == "__main__":
-    assets, output = sys.argv[sys.argv.index("--") + 1:]
-    main(Path(assets).resolve(), Path(output).resolve())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("assets", type=Path)
+    parser.add_argument("previews", type=Path)
+    parser.add_argument("--only")
+    parser.add_argument("--skip-previews", action="store_true")
+    parser.add_argument("--source-root", type=Path)
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    main(args.assets.resolve(), args.previews.resolve(),
+         args.only.split(",") if args.only is not None else None,
+         args.skip_previews, args.source_root.resolve() if args.source_root else None)

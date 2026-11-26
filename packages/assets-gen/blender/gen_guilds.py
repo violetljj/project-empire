@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from building_craft import Joinery, barrel, doorway, palette, pennant, plot, roof, shield, timber_hall
 from architectural_paint import apply_architectural_paint
 from common_utils import add_socket, export_glb, make_pbr_material, reset_scene
+from generator_cli import generator_args, selected_assets
 
 
 class GuildGeometry(Joinery):
@@ -592,9 +593,9 @@ RECIPES = {
 }
 
 
-def build(output):
+def build(output, only=None):
     output.mkdir(parents=True,exist_ok=True)
-    for name, recipe in RECIPES.items():
+    for name, recipe in selected_assets(RECIPES.items(), only):
         reset_scene()
         pigments = guild_palette()
         geometry = GuildGeometry()
@@ -607,4 +608,4 @@ def build(output):
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[sys.argv.index("--")+1]))
+    build(*generator_args())

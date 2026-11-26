@@ -1,5 +1,6 @@
 """Paint six tileable sRGB terrain swatches with Blender's bundled NumPy."""
 
+import argparse
 import math
 from pathlib import Path
 import struct
@@ -197,30 +198,64 @@ def write_png(path, rgb):
                      chunk(b'sRGB', b'\x00') + chunk(b'IDAT', zlib.compress(rows, 8)) + chunk(b'IEND', b''))
 
 
-def main(directory):
+PAINTERS = (('grass', grass), ('dirt_path', dirt), ('cliff_rock', cliff),
+            ('shallow_sand', sand), ('meadow_flowers', meadow), ('snow', snow))
+
+
+def read_tile(path):
+    import imbuf
+    buffer = imbuf.load(str(path))
+    try:
+        if tuple(buffer.size) != (SIZE, SIZE):
+            raise ValueError(f"Expected a {SIZE} × {SIZE} terrain tile at {path}")
+        with buffer.with_buffer() as view:
+            return np.asarray(view)[::-1, :, :3].copy()
+    finally:
+        buffer.free()
+
+
+def main(directory, only=None, skip_previews=False, previews=None, source_root=None):
+    available = {name for name, _ in PAINTERS}
+    selected = available if only is None else set(only)
+    if not selected or not selected <= available:
+        raise ValueError(f"Unknown or empty terrain selection: {sorted(selected - available)}")
     directory.mkdir(parents=True, exist_ok=True)
     tiles = []
-    painters = [('grass', grass), ('dirt_path', dirt), ('cliff_rock', cliff), ('shallow_sand', sand),
-                ('meadow_flowers', meadow), ('snow', snow)]
-    for seed, (name, painter) in enumerate(painters):
-        rng = np.random.default_rng(411 + seed)
-        paint = painter(rng) + rng.normal(0, .90, (SIZE, SIZE, 1))
-        tile = np.clip(np.rint(paint), 0, 255).astype('uint8')
-        write_png(directory / (name + '.png'), tile)
-        # At half scale a two-by-two repeat fits in each sample.
-        swatch = tile.reshape(256, 2, 256, 2, 3).mean((1, 3)).astype('uint8')
-        tiles.append(np.tile(swatch, (2, 2, 1)))
+    for index, (name, painter) in enumerate(PAINTERS):
+        path = directory / f"{name}.png"
+        if name in selected:
+            # Keep the seed tied to the full palette, including in a one-tile build.
+            rng = np.random.default_rng(411 + index)
+            paint = painter(rng) + rng.normal(0, .90, (SIZE, SIZE, 1))
+            tile = np.clip(np.rint(paint), 0, 255).astype('uint8')
+            write_png(path, tile)
+        elif not skip_previews:
+            tile = read_tile(path if path.is_file() else (source_root or directory) / path.name)
+        if not skip_previews:
+            # At half scale a two-by-two repeat fits in each sample.
+            swatch = tile.reshape(256, 2, 256, 2, 3).mean((1, 3)).astype('uint8')
+            tiles.append(np.tile(swatch, (2, 2, 1)))
+    print(f'[blender-gen] Painted {len(selected)} periodic terrain tiles -> {directory}')
+    if skip_previews:
+        return
     preview = np.empty((1048, 1568, 3), dtype='uint8')
     preview[:] = (52, 45, 39)
     for index, swatch in enumerate(tiles):
         i, j = divmod(index, 3)
         top, left = 8 + i*520, 8 + j*520
         preview[top:top+512, left:left+512] = swatch
-    preview_dir = Path(__file__).resolve().parents[1] / 'previews'
+    preview_dir = previews or Path(__file__).resolve().parents[1] / 'previews'
     preview_dir.mkdir(parents=True, exist_ok=True)
     write_png(preview_dir / 'terrain.png', preview)
-    print(f'[blender-gen] Painted {len(tiles)} periodic terrain tiles -> {directory}')
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[sys.argv.index('--')+1]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("textures", type=Path)
+    parser.add_argument("--only")
+    parser.add_argument("--skip-previews", action="store_true")
+    parser.add_argument("--previews-dir", type=Path)
+    parser.add_argument("--source-root", type=Path)
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    main(args.textures.resolve(), args.only.split(",") if args.only is not None else None,
+         args.skip_previews, args.previews_dir, args.source_root)

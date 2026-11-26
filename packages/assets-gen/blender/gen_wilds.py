@@ -14,6 +14,7 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from building_craft import Joinery, palette
 from common_utils import export_glb, make_pbr_material, reset_scene
+from generator_cli import generator_args, selected_assets
 from wilds_paint import add_sprays, apply_atlas
 
 
@@ -520,7 +521,8 @@ def build_deer(out_path):
 
 
 if __name__ == "__main__":
-    destination=Path(sys.argv[sys.argv.index("--")+1])
-    for key, recipe in [("oak_tree",build_oak_tree),("palm_tree",build_palm_tree),
-                        ("deer",build_deer),("relic",build_relic)]:
+    destination, only = generator_args()
+    recipes = [("oak_tree",build_oak_tree),("palm_tree",build_palm_tree),
+               ("deer",build_deer),("relic",build_relic)]
+    for key, recipe in selected_assets(recipes, only):
         recipe(destination/(key+".glb"))

@@ -1,6 +1,5 @@
 """The royal college of astronomy and the cathedral of the golden crossing."""
 
-import argparse
 from math import cos, pi, sin, tau
 from pathlib import Path
 import sys
@@ -9,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from architectural_paint import apply_architectural_paint
 from building_craft import palette, plot
 from common_utils import add_socket, export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 from gen_guilds import GuildGeometry, panel, plinth
 from landmark6_carving import (
     arch_rib, cloth, finial, hoop, roof, set_local, skins, stairs, turn, window,
@@ -311,9 +311,9 @@ RECIPES = {
 }
 
 
-def build(outdir):
+def build(outdir, only=None):
     outdir.mkdir(parents=True,exist_ok=True)
-    for name,(recipe,limit) in RECIPES.items():
+    for name,(recipe,limit) in selected_assets(RECIPES.items(), only):
         reset_scene()
         pigments=palette({"ashlar":"c6ab86","limestone":"efdab3","lightstone":"e0c8a3",
                           "roof_blue":"455363","lead":"566173","ocean":"447e8a",
@@ -340,6 +340,4 @@ def build(outdir):
 
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--outdir",type=Path,required=True)
-    build(parser.parse_args(sys.argv[sys.argv.index("--")+1:]).outdir)
+    build(*generator_args())

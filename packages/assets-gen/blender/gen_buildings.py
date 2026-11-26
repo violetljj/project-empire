@@ -8,6 +8,7 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common_utils import add_socket, export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 from building_craft import (Joinery, barrel, doorway, fence, palette, pennant, plot,
                             ridge_cloth, roof, shield, timber_hall, window)
 
@@ -391,9 +392,9 @@ BUILDINGS = (
 )
 
 
-def build(out_dir):
+def build(out_dir, only=None):
     out_dir.mkdir(parents=True,exist_ok=True)
-    for name,tiles,recipe in BUILDINGS:
+    for name,tiles,recipe in selected_assets(BUILDINGS, only):
         reset_scene()
         materials=palette()
         geometry=Joinery()
@@ -406,4 +407,4 @@ def build(out_dir):
 
 
 if __name__=="__main__":
-    build(Path(sys.argv[sys.argv.index("--")+1]))
+    build(*generator_args())

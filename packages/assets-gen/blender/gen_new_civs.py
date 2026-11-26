@@ -1,5 +1,4 @@
 """Six age-one houses of government and dwellings, based on the TASK-006 design sheet."""
-import argparse
 import math
 import random
 import sys
@@ -13,6 +12,7 @@ from building_craft import barrel, doorway, palette
 from civ6_details import archrow, banner, face, front_disc, roof, stair
 from civ6_paint import Frescoes
 from common_utils import add_socket, export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 from gen_courts import CourtMesh, brazier, shrub, terrace, tile_base, tube, vase
 
 PIGMENTS={
@@ -456,22 +456,20 @@ STYLES = {
 }
 
 
-def build(outdir):
+def build(outdir, only=None):
     outdir.mkdir(parents=True,exist_ok=True)
-    for style,builders in STYLES.items():
-        for building,fn in zip(("town_center","house"),builders):
-            name=f"{building}_{style}_dark"
-            reset_scene()
-            g,a=CourtMesh(),Frescoes(style)
-            fn(g,a)
-            g.remove_buried_faces()
-            obj=g.object(name,palette(PIGMENTS),ao=True)
-            apply_architectural_paint(obj,g.materials)
-            a.finish()
-            export_glb(str(outdir/(name+".glb")),export_vertex_color="ACTIVE")
+    recipes = [(f"{building}_{style}_dark", style, fn) for style, builders in STYLES.items()
+               for building, fn in zip(("town_center", "house"), builders)]
+    for name, style, fn in selected_assets(recipes, only):
+        reset_scene()
+        g,a=CourtMesh(),Frescoes(style)
+        fn(g,a)
+        g.remove_buried_faces()
+        obj=g.object(name,palette(PIGMENTS),ao=True)
+        apply_architectural_paint(obj,g.materials)
+        a.finish()
+        export_glb(str(outdir/(name+".glb")),export_vertex_color="ACTIVE")
 
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--outdir",type=Path,required=True)
-    build(parser.parse_args(sys.argv[sys.argv.index("--")+1:]).outdir.resolve())
+    build(*generator_args())

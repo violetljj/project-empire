@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from building_craft import Joinery, fence, palette, plot
 from architectural_paint import apply_architectural_paint
 from common_utils import add_socket, export_glb, make_pbr_material, reset_scene
+from generator_cli import generator_args, selected_assets
 
 
 DYES = {
@@ -382,7 +383,7 @@ def build(kind, directory):
 
 
 if __name__=="__main__":
-    output=Path(sys.argv[sys.argv.index("--")+1])
+    output, only = generator_args()
     output.mkdir(parents=True,exist_ok=True)
-    for kind in ("town_center","house"):
+    for kind in selected_assets(("town_center","house"), only, key=lambda kind: kind+"_steppe_nomad_dark"):
         build(kind,output)

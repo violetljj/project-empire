@@ -10,6 +10,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from building_craft import Joinery, palette
 from common_utils import export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 from landscape_wheat import add_wheat_ribbons
 from landscape_grain import surface_paint
 
@@ -324,9 +325,10 @@ def flowers(g):
                        bud+Vector((-.002,.012,.009))],[(0,1,2),(2,3,4),(2,4,5)],['leaf',tone,tone])
 
 
-def main(directory):
-    for name, folder, shape in [('farm','buildings',farm),('prop_bridge_wood','props',bridge),
-                                ('prop_rock_cluster','props',rock_cluster),('prop_flowers_grass','props',flowers)]:
+def main(directory, only=None):
+    recipes = [('farm','buildings',farm), ('prop_bridge_wood','props',bridge),
+               ('prop_rock_cluster','props',rock_cluster), ('prop_flowers_grass','props',flowers)]
+    for name, folder, shape in selected_assets(recipes, only):
         reset_scene()
         g = Joinery()
         shape(g)
@@ -351,4 +353,4 @@ def main(directory):
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[sys.argv.index('--')+1]))
+    main(*generator_args())
