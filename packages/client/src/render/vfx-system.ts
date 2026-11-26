@@ -218,6 +218,15 @@ export class VfxSystem {
     this.waves.push({ mesh, age: 0, life: 0.7, maxScale: 3.4 });
   }
 
+  /** M4B contract stubs — enriched by TASK-030 with light beams & coin shimmer. */
+  spawnMapFlare(wx: number, wy: number, wz: number, colorHex = 0xf6e05e): void {
+    this.spawnBurst(wx, wy + 0.3, wz, colorHex, 8, 1.4, 0.9);
+  }
+
+  spawnTradeCoins(wx: number, wy: number, wz: number): void {
+    this.spawnBurst(wx, wy + 0.4, wz, 0xfacc15, 5, 0.9, 0.6);
+  }
+
   update(dtSec: number, realDt = dtSec): void {
     for (let i = this.labels.length - 1; i >= 0; i--) {
       const label = this.labels[i]!;

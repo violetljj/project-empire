@@ -242,6 +242,11 @@ export class MinimapRenderer {
     ctx.restore();
   }
 
+  /** M4B contract stub — enriched with animated rings by TASK-030. */
+  addFlare(_worldX: number, _worldZ: number, _color = '#f6e05e'): void {
+    // Implemented in TASK-030
+  }
+
   dispose(): void {
     if (this.activePointer !== null && this.canvas.hasPointerCapture(this.activePointer)) {
       this.canvas.releasePointerCapture(this.activePointer);

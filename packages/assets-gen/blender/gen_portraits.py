@@ -102,6 +102,7 @@ GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | {"farm":"麦田"},
 # Stage the character's signature gesture for the HUD, using only poses in
 # the shipped GLB. Azimuth is measured from the front, elevation is always 38°.
 PORTRAIT_POSES = {
+    "villager": ("idle", 1, 26), "archer": ("attack", 16, 42), "knight": ("idle", 1, 50),
     "cavalry_archer": ("attack", 14, -45), "steppe_mangudai": ("attack", 14, -45),
     "templar_paladin": ("idle", 1, 42), "cataphract": ("idle", 1, 42),
     "imperial_camel": ("idle", 1, 53), "monk": ("attack", 18, 33),
