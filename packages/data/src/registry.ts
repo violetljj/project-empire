@@ -1,12 +1,15 @@
 import {
   AGE_ORDER,
   ContentPackSchema,
+  type AbilityDef,
+  type AgeBranchDef,
   type AgeDef,
   type AgeId,
   type CivilizationDef,
   type ContentPack,
   type EntityDef,
   type MapTemplateDef,
+  type RoyalEdictDef,
   type StatModifier,
   type TechDef,
   type TriggerDef,
@@ -112,23 +115,31 @@ function applyStatModifierToClone(def: EntityDef, mod: StatModifier): void {
 export class ContentRegistry {
   readonly packIds: string[] = [];
   readonly ages = new Map<AgeId, AgeDef>();
+  readonly ageBranches = new Map<string, AgeBranchDef>();
   readonly entities = new Map<string, EntityDef>();
   readonly techs = new Map<string, TechDef>();
   readonly civilizations = new Map<string, CivilizationDef>();
   readonly mapTemplates = new Map<string, MapTemplateDef>();
   readonly triggers = new Map<string, TriggerDef>();
+  readonly abilities = new Map<string, AbilityDef>();
+  readonly edicts = new Map<string, RoyalEdictDef>();
 
   constructor(packs: readonly ContentPack[]) {
     const sorted = this.sortByDependencies(packs);
     for (const rawPack of sorted) {
       const pack = ContentPackSchema.parse(rawPack);
       this.packIds.push(pack.id);
-      for (const age of pack.ages) this.ages.set(age.id, age);
+      for (const age of pack.ages) {
+        this.ages.set(age.id, age);
+        for (const branch of age.branches) this.ageBranches.set(branch.id, branch);
+      }
       for (const entity of pack.entities) this.entities.set(entity.id, entity);
       for (const tech of pack.techs) this.techs.set(tech.id, tech);
       for (const civ of pack.civilizations) this.civilizations.set(civ.id, civ);
       for (const tpl of pack.mapTemplates) this.mapTemplates.set(tpl.id, tpl);
       for (const trg of pack.triggers) this.triggers.set(trg.id, trg);
+      for (const ab of pack.abilities) this.abilities.set(ab.id, ab);
+      for (const ed of pack.edicts) this.edicts.set(ed.id, ed);
     }
   }
 
@@ -195,6 +206,7 @@ export class ContentRegistry {
     civId: string,
     currentAge: AgeId,
     researchedTechIds: ReadonlySet<string>,
+    chosenBranchIds?: ReadonlySet<string>,
   ): EntityDef {
     const base = this.getEntity(defId);
     const civ = this.civilizations.get(civId);
@@ -203,6 +215,15 @@ export class ContentRegistry {
     const allMods: StatModifier[] = [];
     if (civ) {
       allMods.push(...civ.modifiers);
+    }
+    if (chosenBranchIds && chosenBranchIds.size > 0) {
+      const orderedBranches = [...chosenBranchIds]
+        .map((id) => this.ageBranches.get(id))
+        .filter((b): b is AgeBranchDef => Boolean(b))
+        .sort((a, b) => a.id.localeCompare(b.id));
+      for (const branch of orderedBranches) {
+        allMods.push(...branch.modifiers);
+      }
     }
     const orderedTechs = [...researchedTechIds]
       .map((id) => this.techs.get(id))

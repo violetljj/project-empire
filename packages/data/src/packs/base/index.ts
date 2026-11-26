@@ -1,6 +1,8 @@
 import { ContentPackSchema, type ContentPack } from '@empire/contracts';
+import { BASE_ABILITIES } from './abilities.js';
 import { BASE_AGES } from './ages.js';
 import { BASE_CIVILIZATIONS } from './civilizations.js';
+import { BASE_EDICTS } from './edicts.js';
 import { BASE_ENTITIES } from './entities.js';
 import { BASE_MAP_TEMPLATES } from './maps.js';
 import { BASE_TECHS } from './techs.js';
@@ -16,4 +18,6 @@ export const BASE_CONTENT_PACK: ContentPack = ContentPackSchema.parse({
   civilizations: BASE_CIVILIZATIONS,
   mapTemplates: BASE_MAP_TEMPLATES,
   triggers: [],
+  abilities: BASE_ABILITIES,
+  edicts: BASE_EDICTS,
 });

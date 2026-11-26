@@ -165,6 +165,26 @@ export const TechDefSchema = z.object({
 });
 export type TechDef = z.infer<typeof TechDefSchema>;
 
+export const AgeBranchDefSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  subtitle: z.string(),
+  description: z.string(),
+  focus: z.enum(['economy', 'military']),
+  modifiers: z.array(StatModifierSchema).default([]),
+  grantResources: ResourceBundleSchema.optional(),
+  grantUnits: z
+    .array(
+      z.object({
+        defId: z.string(),
+        count: z.number().int().min(1),
+      }),
+    )
+    .default([]),
+  fallbackUnitDefId: z.string().optional(),
+});
+export type AgeBranchDef = z.infer<typeof AgeBranchDefSchema>;
+
 export const AgeDefSchema = z.object({
   id: AgeIdSchema,
   order: z.number().int().min(1),
@@ -172,8 +192,56 @@ export const AgeDefSchema = z.object({
   advanceCost: ResourceBundleSchema,
   advanceTicks: z.number().int().min(0),
   requiredPreviousAgeBuildings: z.number().int().min(0).default(0),
+  branches: z.array(AgeBranchDefSchema).default([]),
 });
 export type AgeDef = z.infer<typeof AgeDefSchema>;
+
+export const AbilityDefSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  description: z.string(),
+  hotkey: z.string().default('F'),
+  appliesToTags: z.array(z.string()).default([]),
+  appliesToDefIds: z.array(z.string()).default([]),
+  durationTicks: z.number().int().min(1),
+  cooldownTicks: z.number().int().min(1),
+  effects: z.object({
+    meleeArmorAdd: z.number().int().default(0),
+    pierceArmorAdd: z.number().int().default(0),
+    speedPct: z.number().int().default(0),
+    attackCooldownPct: z.number().int().default(0),
+    chargeInstant: z.boolean().default(false),
+  }),
+});
+export type AbilityDef = z.infer<typeof AbilityDefSchema>;
+
+export const RoyalEdictDefSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  description: z.string(),
+  prestigeCost: z.number().int().min(1),
+  durationTicks: z.number().int().min(1),
+  cooldownTicks: z.number().int().min(1),
+  grantResources: ResourceBundleSchema.optional(),
+  spawnUnitsAtTc: z
+    .array(
+      z.object({
+        defId: z.string(),
+        count: z.number().int().min(1),
+      }),
+    )
+    .default([]),
+  effects: z.object({
+    trainSpeedPct: z.number().int().default(0),
+    gatherRatePct: z.number().int().default(0),
+    buildSpeedPct: z.number().int().default(0),
+    unitSpeedPct: z.number().int().default(0),
+    attackCooldownPct: z.number().int().default(0),
+    armorAdd: z.number().int().default(0),
+    goldIncomeMultiplierPct: z.number().int().default(0),
+  }),
+});
+export type RoyalEdictDef = z.infer<typeof RoyalEdictDefSchema>;
 
 export const CivilizationDefSchema = z.object({
   id: z.string(),
@@ -256,5 +324,7 @@ export const ContentPackSchema = z.object({
   civilizations: z.array(CivilizationDefSchema).default([]),
   mapTemplates: z.array(MapTemplateDefSchema).default([]),
   triggers: z.array(TriggerDefSchema).default([]),
+  abilities: z.array(AbilityDefSchema).default([]),
+  edicts: z.array(RoyalEdictDefSchema).default([]),
 });
 export type ContentPack = z.infer<typeof ContentPackSchema>;

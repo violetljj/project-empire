@@ -392,7 +392,7 @@ export const SIEGE_WORKSHOP: EntityDef = {
     isGate: false,
   },
   health: { maxHp: 1800, armorByClass: { melee: 2, pierce: 9, building: 0 }, regenPerMinute: 0 },
-  production: { trainableIds: ['battering_ram', 'mangonel'], researchableIds: [], canAdvanceAge: false },
+  production: { trainableIds: ['battering_ram', 'mangonel', 'springald', 'bombard_cannon'], researchableIds: [], canAdvanceAge: false },
   visionRadiusTiles: 6,
   visualAssetKey: 'siege_workshop',
 };

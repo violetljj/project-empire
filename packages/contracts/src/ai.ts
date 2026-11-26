@@ -36,6 +36,9 @@ export interface PlayerView {
   visibleEnemies: readonly VisibleEntityView[];
   visibleResources: readonly VisibleEntityView[];
   exploredRatio: number;
+  prestige?: number;
+  activeEdictId?: string;
+  edictCooldownTicks?: number;
 }
 
 export interface IAIController {

@@ -98,6 +98,9 @@ export interface SimEntity {
   sacredOwnerId?: PlayerId;
   sacredCaptureProgress?: number;
   sacredCapturingPlayerId?: PlayerId;
+  activeAbilityId?: string;
+  activeAbilityTicks?: number;
+  abilityCooldownTicks?: number;
 }
 
 export interface SimProjectile {
@@ -105,7 +108,7 @@ export interface SimProjectile {
   ownerId: PlayerId;
   sourceEntityId: EntityId;
   targetEntityId?: EntityId;
-  kind: 'arrow' | 'bolt' | 'boulder' | 'spear';
+  kind: 'arrow' | 'bolt' | 'boulder' | 'spear' | 'cannonball';
   x: number;
   y: number;
   z: number;
@@ -152,6 +155,11 @@ export interface SimPlayerState {
   civAttackBuffPct?: number;
   civBuffLabel?: string;
   marketFeePercent?: number;
+  prestige?: number;
+  chosenAgeBranches?: Partial<Record<AgeId, string>>;
+  activeEdictId?: string;
+  activeEdictTicks?: number;
+  edictCooldownTicks?: number;
 }
 
 export interface MatchPlayerConfig {

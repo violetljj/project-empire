@@ -20,6 +20,7 @@ import {
 export const ProductionQueueItemViewSchema = z.object({
   kind: z.enum(['unit', 'tech', 'age']),
   id: z.string(),
+  branchId: z.string().optional(),
   progressTicks: z.number().int().min(0),
   totalTicks: z.number().int().min(1),
 });
@@ -62,6 +63,14 @@ export const EntityRenderStateSchema = z.object({
   influenceBonusPct: z.number().int().min(0).optional(),
   sacredOwnerId: z.number().int().optional(),
   sacredCaptureProgress: z.number().min(0).max(1).optional(),
+  activeAbility: z
+    .object({
+      id: z.string(),
+      label: z.string(),
+      remainingTicks: z.number().int().min(0),
+    })
+    .optional(),
+  abilityCooldownTicks: z.number().int().min(0).optional(),
   rallyX: z.number().int().optional(),
   rallyY: z.number().int().optional(),
   productionQueue: z.array(ProductionQueueItemViewSchema).optional(),
@@ -99,13 +108,23 @@ export const PlayerHudStateSchema = z.object({
       remainingTicks: z.number().int().min(0),
     })
     .optional(),
+  prestige: z.number().int().min(0).max(100).optional(),
+  chosenAgeBranches: z.record(z.string(), z.string()).optional(),
+  activeEdict: z
+    .object({
+      id: z.string(),
+      label: z.string(),
+      remainingTicks: z.number().int().min(0),
+    })
+    .optional(),
+  edictCooldownTicks: z.number().int().min(0).optional(),
 });
 export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 
 export const ProjectileRenderStateSchema = z.object({
   id: z.number().int(),
   ownerId: z.number().int(),
-  kind: z.enum(['arrow', 'bolt', 'boulder', 'spear']),
+  kind: z.enum(['arrow', 'bolt', 'boulder', 'spear', 'cannonball']),
   x: z.number().int(),
   y: z.number().int(),
   z: z.number().int(),
@@ -222,6 +241,25 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     ownerId: z.number().int(),
     x: z.number().int(),
     y: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('ability_activated'),
+    tick: z.number().int(),
+    playerId: z.number().int(),
+    entityId: z.number().int(),
+    abilityId: z.string(),
+    label: z.string(),
+    x: z.number().int(),
+    y: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('edict_enacted'),
+    tick: z.number().int(),
+    playerId: z.number().int(),
+    edictId: z.string(),
+    label: z.string(),
+    x: z.number().int().optional(),
+    y: z.number().int().optional(),
   }),
 ]);
 export type SimEvent = z.infer<typeof SimEventSchema>;

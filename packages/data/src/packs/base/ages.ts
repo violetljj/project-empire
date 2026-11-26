@@ -8,6 +8,7 @@ export const BASE_AGES: AgeDef[] = [
     advanceCost: { food: 0, wood: 0, gold: 0, stone: 0 },
     advanceTicks: 0,
     requiredPreviousAgeBuildings: 0,
+    branches: [],
   },
   {
     id: 'feudal',
@@ -16,6 +17,36 @@ export const BASE_AGES: AgeDef[] = [
     advanceCost: { food: 500, wood: 0, gold: 0, stone: 0 },
     advanceTicks: 2600,
     requiredPreviousAgeBuildings: 2,
+    branches: [
+      {
+        id: 'feudal_eco_charter',
+        displayName: '拓荒宪章',
+        subtitle: '农商兴邦 · 经济爆发',
+        description: '永久提升村民全资源采集速率 +10%；完成时代晋升后立刻增派 2 名村民并赐予 150 木材。',
+        focus: 'economy',
+        modifiers: [
+          { id: 'br_feudal_eco_food', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.food', op: 'mul', value: 1.1 },
+          { id: 'br_feudal_eco_wood', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.wood', op: 'mul', value: 1.1 },
+          { id: 'br_feudal_eco_gold', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.gold', op: 'mul', value: 1.1 },
+          { id: 'br_feudal_eco_stone', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.stone', op: 'mul', value: 1.1 },
+        ],
+        grantResources: { food: 0, wood: 150, gold: 0, stone: 0 },
+        grantUnits: [{ defId: 'villager', count: 2 }],
+      },
+      {
+        id: 'feudal_war_hall',
+        displayName: '战备议会',
+        subtitle: '兵锋初露 · 前期压制',
+        description: '永久缩短全部军事单位训练时间 15%、步骑移速 +6%；晋升后立刻增援 2 名矛兵与 100 食物。',
+        focus: 'military',
+        modifiers: [
+          { id: 'br_feudal_war_train', target: { tags: ['military'] }, stat: 'trainTicks', op: 'mul', value: 0.85 },
+          { id: 'br_feudal_war_spd', target: { tags: ['military'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.06 },
+        ],
+        grantResources: { food: 100, wood: 0, gold: 0, stone: 0 },
+        grantUnits: [{ defId: 'spearman', count: 2 }],
+      },
+    ],
   },
   {
     id: 'castle',
@@ -24,6 +55,35 @@ export const BASE_AGES: AgeDef[] = [
     advanceCost: { food: 800, wood: 0, gold: 200, stone: 0 },
     advanceTicks: 3200,
     requiredPreviousAgeBuildings: 2,
+    branches: [
+      {
+        id: 'castle_royal_guild',
+        displayName: '皇家商贸院',
+        subtitle: '金库盈仓 · 持久厚积',
+        description: '永久提升农田储量 +25%、贸易马车移速 +15%；晋升后立刻赠送 1 辆贸易马车与 250 黄金。',
+        focus: 'economy',
+        modifiers: [
+          { id: 'br_castle_farm_cap', target: { tags: ['farm'] }, stat: 'resourceNode.initialAmount', op: 'mul', value: 1.25 },
+          { id: 'br_castle_trade_spd', target: { tags: ['trade'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.15 },
+        ],
+        grantResources: { food: 0, wood: 0, gold: 250, stone: 0 },
+        grantUnits: [{ defId: 'trade_cart', count: 1 }],
+      },
+      {
+        id: 'castle_citadel_order',
+        displayName: '骑士枢密院',
+        subtitle: '铁甲精锐 · 中盘决战',
+        description: '永久提升全部军事单位生命 +10%、近远护甲 +1；晋升后立刻增援 2 名骑士（无马厩文明转为 2 名精锐民兵）。',
+        focus: 'military',
+        modifiers: [
+          { id: 'br_castle_mil_hp', target: { tags: ['military'] }, stat: 'health.maxHp', op: 'mul', value: 1.1 },
+          { id: 'br_castle_mil_marm', target: { tags: ['military'] }, stat: 'health.armorByClass.melee', op: 'add', value: 1 },
+          { id: 'br_castle_mil_parm', target: { tags: ['military'] }, stat: 'health.armorByClass.pierce', op: 'add', value: 1 },
+        ],
+        grantUnits: [{ defId: 'knight', count: 2 }],
+        fallbackUnitDefId: 'militia',
+      },
+    ],
   },
   {
     id: 'imperial',
@@ -32,5 +92,34 @@ export const BASE_AGES: AgeDef[] = [
     advanceCost: { food: 1000, wood: 0, gold: 800, stone: 0 },
     advanceTicks: 3800,
     requiredPreviousAgeBuildings: 2,
+    branches: [
+      {
+        id: 'imperial_sovereign_court',
+        displayName: '至高皇廷',
+        subtitle: '盛世威仪 · 攻守兼备',
+        description: '永久提升全军基础攻击 +1、全部建筑生命 +20%；晋升后立刻入库 400 黄金与 250 石料。',
+        focus: 'economy',
+        modifiers: [
+          { id: 'br_imp_court_matk', target: { tags: ['military', 'melee'] }, stat: 'combat.primaryAttack.melee', op: 'add', value: 1 },
+          { id: 'br_imp_court_patk', target: { tags: ['military', 'ranged'] }, stat: 'combat.primaryAttack.pierce', op: 'add', value: 1 },
+          { id: 'br_imp_court_bhp', target: { tags: ['building'] }, stat: 'health.maxHp', op: 'mul', value: 1.2 },
+        ],
+        grantResources: { food: 0, wood: 0, gold: 400, stone: 250 },
+        grantUnits: [],
+      },
+      {
+        id: 'imperial_grand_arsenal',
+        displayName: '帝国兵工厂',
+        subtitle: '火炮震世 · 破城终结',
+        description: '永久提升全部攻城器械生命 +20%、对建筑与器械火力 +15%；晋升后立刻配发 1 门重型加农炮。',
+        focus: 'military',
+        modifiers: [
+          { id: 'br_imp_arsenal_hp', target: { tags: ['siege'] }, stat: 'health.maxHp', op: 'mul', value: 1.2 },
+          { id: 'br_imp_arsenal_bld', target: { tags: ['siege'] }, stat: 'combat.primaryAttack.building', op: 'mul', value: 1.15 },
+          { id: 'br_imp_arsenal_sg', target: { tags: ['siege'] }, stat: 'combat.primaryAttack.siege', op: 'mul', value: 1.15 },
+        ],
+        grantUnits: [{ defId: 'bombard_cannon', count: 1 }],
+      },
+    ],
   },
 ];
