@@ -1,0 +1,384 @@
+import { BASE_CONTENT_PACK } from '@empire/data';
+import { RmsLayoutError, type RmsBoard } from './board.js';
+
+const resourceKinds = new Map(BASE_CONTENT_PACK.entities.map(d => [d.id, d.resourceNode?.resourceType ?? d.id]));
+
+interface Destination {
+  name: string;
+  access: number[];
+  pocket?: boolean;
+}
+
+// Cardinal connectivity matches a disc moving between adjacent tile centres.
+// Four-connected checks cannot certify a route through a diagonal corner.
+function adjacent(i: number, width: number, count: number, visit: (n: number) => void): void {
+  const x = i % width;
+  if (x > 0) visit(i - 1);
+  if (x + 1 < width) visit(i + 1);
+  if (i >= width) visit(i - width);
+  if (i + width < count) visit(i + width);
+}
+
+function walkable(board: RmsBoard, i: number): boolean {
+  return !board.blocked[i] && board.map.terrain[i] !== 'deep_water';
+}
+
+function reachable(board: RmsBoard, start: number): Uint8Array {
+  const { width, elevation } = board.map;
+  const count = board.blocked.length;
+  const seen = new Uint8Array(count);
+  if (!walkable(board, start)) return seen;
+  const queue = new Int32Array(count);
+  let tail = 1;
+  queue[0] = start;
+  seen[start] = 1;
+  for (let head = 0; head < tail; head++) {
+    const i = queue[head]!;
+    adjacent(i, width, count, n => {
+      if (seen[n] || !walkable(board, n) || Math.abs(elevation[n]! - elevation[i]!) > 1) return;
+      seen[n] = 1;
+      queue[tail++] = n;
+    });
+  }
+  return seen;
+}
+
+/** Partition unseen walkable ground only; all tiles in a component are interchangeable goals. */
+function pockets(board: RmsBoard, reached: Uint8Array): Destination[] {
+  const { width, elevation } = board.map;
+  const count = reached.length;
+  const visited = reached.slice();
+  const out: Destination[] = [];
+  for (let i = 0; i < count; i++) {
+    if (visited[i] || !walkable(board, i)) continue;
+    const access = [i];
+    visited[i] = 1;
+    for (let k = 0; k < access.length; k++) {
+      const tile = access[k]!;
+      adjacent(tile, width, count, n => {
+        if (visited[n] || !walkable(board, n) || Math.abs(elevation[n]! - elevation[tile]!) > 1) return;
+        visited[n] = 1;
+        access.push(n);
+      });
+    }
+    out.push({ name: 'isolated ground', access, pocket: true });
+  }
+  return out;
+}
+
+function destinations(board: RmsBoard): Destination[] {
+  const { map } = board;
+  const { width, playerStarts } = map;
+  const count = board.blocked.length;
+  const out: Destination[] = [];
+  for (const s of playerStarts) {
+    // The real TC occupies [x-2,x+1] × [y-2,y+1]; villagers spawn to its south.
+    const spawn = (s.tileY + 3) * width + s.tileX;
+    out.push({ name: 'TC ' + s.playerIndex, access: [spawn] });
+    const exits: number[] = [];
+    for (let d = -2; d < 2; d++) {
+      exits.push((s.tileY - 3) * width + s.tileX + d, (s.tileY + 2) * width + s.tileX + d,
+        (s.tileY + d) * width + s.tileX - 3, (s.tileY + d) * width + s.tileX + 2);
+    }
+    out.push({ name: 'TC perimeter ' + s.playerIndex, access: exits });
+  }
+
+  const resource = new Array<string | undefined>(count);
+  for (const p of map.placements) {
+    const i = p.tileY * width + p.tileX;
+    if (!board.protected[i] || !board.occupied[i]) continue;
+    if (board.blocked[i]) resource[i] = resourceKinds.get(p.defId) ?? p.defId;
+    else out.push({ name: p.defId, access: [i] }); // Individual relic or herd animal.
+  }
+  // A mine/woodline is harvestable from any exterior face. Requiring immediate
+  // access to its interior would destroy the cluster to prove a false requirement.
+  for (const p of map.placements) {
+    const first = p.tileY * width + p.tileX;
+    const kind = resource[first];
+    if (kind === undefined) continue;
+    resource[first] = undefined;
+    const cluster = [first];
+    const access: number[] = [];
+    for (let head = 0; head < cluster.length; head++) {
+      const i = cluster[head]!;
+      adjacent(i, width, count, n => {
+        if (!(board.protected[n] && board.blocked[n])) access.push(n);
+        if (resource[n] === kind) {
+          resource[n] = undefined;
+          cluster.push(n);
+        }
+      });
+    }
+    if (access.length) out.push({ name: kind, access });
+    else throw new RmsLayoutError('RMS resource cluster has no harvest face: ' + kind + ' at ' + first);
+  }
+  return out;
+}
+
+function brush(i: number, width: number, visit: (n: number) => void): void {
+  for (let dy = -1; dy <= 1; dy++) {
+    const row = i + dy * width;
+    for (let dx = -1; dx <= 1; dx++) visit(row + dx);
+  }
+}
+
+// Heap priority is cost first, tile index second. All costs remain exact integers.
+class Frontier {
+  private readonly heap: number[] = [];
+  constructor(private readonly stride: number) {}
+  push(tile: number, cost: number): void {
+    const key = cost * this.stride + tile;
+    let child = this.heap.length;
+    this.heap.push(key);
+    while (child > 0) {
+      const parent = (child - 1) >> 1;
+      if (this.heap[parent]! <= key) break;
+      this.heap[child] = this.heap[parent]!;
+      child = parent;
+    }
+    this.heap[child] = key;
+  }
+  pop(): number | undefined {
+    if (!this.heap.length) return;
+    const first = this.heap[0]!;
+    const last = this.heap.pop()!;
+    const size = this.heap.length;
+    if (!size) return first;
+    let i = 0;
+    while (2 * i + 1 < size) {
+      let child = 2 * i + 1;
+      if (child + 1 < size && this.heap[child + 1]! < this.heap[child]!) child++;
+      if (this.heap[child]! >= last) break;
+      this.heap[i] = this.heap[child]!;
+      i = child;
+    }
+    this.heap[i] = last;
+    return first;
+  }
+}
+
+/**
+ * Grade old walkable edges and new road sections together. The two integer
+ * envelopes preserve flat starts, preserve every previously traversable edge,
+ * and propagate a new slope only as far as its 0..5 elevation difference.
+ */
+function grade(board: RmsBoard, roads: Uint8Array, original: Uint8Array): void {
+  const { width, elevation, terrain, playerStarts } = board.map;
+  const count = original.length;
+  const lower = new Uint8Array(count);
+  const high: number[][] = Array.from({ length: 6 }, () => []);
+  const low: number[][] = Array.from({ length: 6 }, () => []);
+  function pin(i: number): void {
+    if (!walkable(board, i)) return;
+    const z = original[i]!;
+    if (z > lower[i]!) { lower[i] = z; high[z]!.push(i); }
+  }
+  for (const s of playerStarts) {
+    for (let dy = -6; dy <= 6; dy++) {
+      for (let dx = -6; dx <= 6; dx++) {
+        if (dx * dx + dy * dy <= 36) pin((s.tileY + dy) * width + s.tileX + dx);
+      }
+    }
+  }
+  for (const p of board.map.placements) {
+    const i = p.tileY * width + p.tileX;
+    if (board.protected[i] && board.occupied[i]) pin(i);
+  }
+  const edge = (a: number, b: number) => walkable(board, b) &&
+    (Math.abs(original[a]! - original[b]!) <= 1 || !!(roads[a] && roads[b]));
+  for (let z = 5; z > 1; z--) {
+    for (const i of high[z]!) {
+      if (lower[i] !== z) continue;
+      adjacent(i, width, count, n => {
+        if (lower[n]! >= z - 1 || !edge(i, n)) return;
+        lower[n] = z - 1;
+        high[z - 1]!.push(n);
+      });
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    if (!walkable(board, i)) continue;
+    const z = Math.max(original[i]!, lower[i]!);
+    elevation[i] = z;
+    low[z]!.push(i);
+  }
+  for (let z = 0; z < 5; z++) {
+    for (const i of low[z]!) {
+      if (elevation[i] !== z) continue;
+      adjacent(i, width, count, n => {
+        if (elevation[n]! <= z + 1 || !edge(i, n)) return;
+        elevation[n] = z + 1;
+        low[z + 1]!.push(n);
+      });
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    if (!board.protected[i] && terrain[i] === 'rock' && original[i]! - elevation[i]! >= 2) terrain[i] = 'dirt';
+  }
+}
+
+/** Certify generated TC exits and protected resource access; only excavate when needed. */
+export function ensureConnectivity(board: RmsBoard): void {
+  const { width, height, terrain, elevation, seed } = board.map;
+  const targets = destinations(board);
+  const root = targets[0]?.access[0];
+  if (root === undefined) return;
+  const count = width * height;
+  const seen = reachable(board, root);
+  if (!seen[root]) throw new RmsLayoutError('RMS blocked starting spawn at tile ' + root);
+  const missing = targets.filter(t => !t.access.some(i => seen[i]));
+  missing.push(...pockets(board, seen));
+  if (!missing.length) return;
+
+  const original = Uint8Array.from(elevation);
+  const dig = new Int32Array(count).fill(-1);
+  const roughness = new Uint8Array(count);
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      // Seeded low-frequency variation bends equal-cost cuts around terrain patches.
+      roughness[i] = ((Math.imul(x >> 2, 73) ^ Math.imul(y >> 2, 219) ^ seed) >>> 1) & 3;
+      let cost = 0;
+      let hard = false;
+      brush(i, width, n => {
+        if (board.protected[n] && board.blocked[n]) hard = true;
+        else if (terrain[n] === 'deep_water') {
+          if (board.template.biome === 'riverlands') hard = true; // Only the template may author a ford.
+          else cost += 32_768;
+        }
+        else if (board.blocked[n]) cost += 90;
+      });
+      if (!hard) dig[i] = cost;
+    }
+  }
+
+  // One multi-source Dijkstra supplies every isolated destination. Excavation is
+  // priced for the entire three-wide section, so an existing ford wins over new water cuts.
+  const infinity = 0x7fffffff;
+  const dist = new Int32Array(count).fill(infinity);
+  const parent = new Int32Array(count).fill(-1);
+  const frontier = new Frontier(count);
+  for (let i = 0; i < count; i++) {
+    if (!seen[i]) continue;
+    dist[i] = 0;
+    let boundary = false;
+    adjacent(i, width, count, n => { if (!seen[n]) boundary = true; });
+    if (boundary) frontier.push(i, 0);
+  }
+  for (let key = frontier.pop(); key !== undefined; key = frontier.pop()) {
+    const i = key % count;
+    const cost = Math.floor(key / count);
+    if (cost !== dist[i]) continue;
+    adjacent(i, width, count, n => {
+      if (seen[n] || board.protected[n] && board.blocked[n]) return;
+      const slope = Math.abs(original[i]! - original[n]!);
+      const cutting = !walkable(board, n) || slope > 1;
+      if (cutting && (dig[n]! < 0 || slope > 1 && dig[i]! < 0)) return;
+      const extra = cutting ? 25 + dig[n]! + Math.max(slope - 1, 0) * 32 : 0;
+      const next = cost + 5 + roughness[n]! + extra;
+      if (next >= dist[n]!) return;
+      dist[n] = next;
+      parent[n] = i;
+      frontier.push(n, next);
+    });
+  }
+
+  const roads = new Uint8Array(count);
+  const paint = (center: number) => brush(center, width, i => { roads[i] = 1; });
+  let apronCost: Int32Array | undefined;
+  const apronParent = new Int32Array(count).fill(-1);
+  // Some shore or resource faces have a hard obstacle on either side. Extend
+  // the nearest legal wide corridor with a local footpath; its brush never
+  // crosses water, a protected entity, or the map edge. Build the fringe once.
+  function apronCosts(): Int32Array {
+    if (apronCost) return apronCost;
+    const costs = dist.slice();
+    const work = new Frontier(count);
+    const usable = (i: number) => !(board.protected[i] && board.blocked[i]) && terrain[i] !== 'deep_water';
+    for (let i = 0; i < count; i++) {
+      if (dist[i] === infinity) continue;
+      let border = false;
+      adjacent(i, width, count, n => { if (dist[n] === infinity && usable(n)) border = true; });
+      if (border) work.push(i, dist[i]!);
+    }
+    for (let key = work.pop(); key !== undefined; key = work.pop()) {
+      const i = key % count;
+      const cost = Math.floor(key / count);
+      if (cost !== costs[i]) continue;
+      adjacent(i, width, count, n => {
+        if (dist[n] !== infinity || !usable(n)) return;
+        const climb = Math.max(0, Math.abs(original[n]! - original[i]!) - 1);
+        const next = cost + 5 + roughness[n]! + 90 * board.blocked[n]! + 32 * climb;
+        if (next >= costs[n]!) return;
+        costs[n] = next;
+        apronParent[n] = i;
+        work.push(n, next);
+      });
+    }
+    apronCost = costs;
+    return costs;
+  }
+  function approachBrush(i: number): void {
+    roads[i] = 1;
+    adjacent(i, width, count, n => {
+      if (!board.protected[n] && terrain[n] !== 'deep_water') roads[n] = 1;
+    });
+  }
+  for (const t of missing) {
+    let last = -1;
+    let face = -1;
+    let bestCost = infinity;
+    for (const i of t.access) {
+      if (dist[i]! < bestCost) { bestCost = dist[i]!; last = i; face = -1; }
+      // The side of a wide cut can expose a resource face whose centre cannot be
+      // excavated without hitting the guaranteed resource itself.
+      const x = i % width;
+      const y = Math.floor(i / width);
+      for (let by = Math.max(1, y - 1); by <= Math.min(height - 2, y + 1); by++) {
+        for (let bx = Math.max(1, x - 1); bx <= Math.min(width - 2, x + 1); bx++) {
+          const n = by * width + bx;
+          if (dig[n]! < 0 || dist[n] === infinity) continue;
+          const cost = dist[n]! + 25 + dig[n]!;
+          if (cost < bestCost) { bestCost = cost; last = n; face = n; }
+        }
+      }
+    }
+    if (last < 0 && t.pocket) {
+      const costs = apronCosts();
+      for (const n of t.access) {
+        if (costs[n]! < bestCost) { bestCost = costs[n]!; last = n; }
+      }
+      while (last >= 0 && apronParent[last]! >= 0) {
+        const from = apronParent[last]!;
+        if (!walkable(board, last)) approachBrush(last);
+        if (Math.abs(original[last]! - original[from]!) > 1) { approachBrush(last); approachBrush(from); }
+        last = from;
+      }
+    }
+    if (last < 0) throw new RmsLayoutError('RMS cannot connect ' + t.name + ' near tile ' + t.access[0]);
+    if (face >= 0) paint(face);
+    for (let i = last; parent[i]! >= 0; i = parent[i]!) {
+      const from = parent[i]!;
+      if (!walkable(board, i)) paint(i);
+      if (Math.abs(original[i]! - original[from]!) > 1) { paint(i); paint(from); }
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    if (!roads[i] || board.protected[i]) continue;
+    if (board.blocked[i]) {
+      if (board.woodland[i]) terrain[i] = 'dirt';
+      board.clear(i % width, Math.floor(i / width));
+    }
+    board.woodland[i] = 0;
+    if (terrain[i] === 'deep_water') terrain[i] = 'shallow_water';
+  }
+  grade(board, roads, original);
+  const checked = reachable(board, root);
+  const failed = targets.find(t => !t.access.some(i => checked[i]));
+  // A computed, committed path must pass verification. An invariant failure
+  // here indicates a repair bug and must not be hidden by a layout retry.
+  if (failed) throw new Error('RMS road verification failed for ' + failed.name + ' near tile ' + failed.access[0]);
+  for (let i = 0; i < count; i++) {
+    if (!checked[i] && walkable(board, i)) throw new Error('RMS road left isolated ground at tile ' + i);
+  }
+}

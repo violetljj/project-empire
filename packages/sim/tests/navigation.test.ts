@@ -166,6 +166,37 @@ describe('deterministic navigation', () => {
     expect(fields.get(goal, LAND)!.distance(start)).toBeGreaterThan(0);
   });
 
+  it('gets a 210-member army through a two-tile gate and into its formation', () => {
+    const sim = createSim(flatMap(64, 48));
+    sim.nav.stampObstacle(27, 0, 2, 22, 1);
+    sim.nav.stampObstacle(27, 24, 2, 24, 1);
+    const units = Array.from({ length: 210 }, (_, i) =>
+      sim.spawnEntityAtTile('spearman', 0, 3 + i % 15, 9 + Math.floor(i / 15), true));
+    const goal = center(47, 20);
+    const def = registry.getEntity('spearman');
+    const slots = [...FormationPlanner.plan(units.map(u => ({
+      id: u.id, x: u.x, y: u.y, rank: def.formationRank, radius: def.footprint.radiusMilli!,
+    })), goal, 'box').values()];
+    const crossed = new Set<number>();
+    for (let t = 0; t < 4000; t++) {
+      sim.step(t === 0 ? [order(units, goal)] : []);
+      for (const u of units) {
+        if (u.x >= 27500 && u.x <= 28500 && u.y >= 22000 && u.y < 24000) crossed.add(u.id);
+      }
+      if (units.every(u => u.action === 'idle')) break;
+    }
+    expect(crossed.size).toBe(units.length);
+    expect(units.filter(u => u.action !== 'idle').map(u => u.id)).toEqual([]);
+    // Identical spearmen may exchange berths, but every planned slot must be occupied.
+    for (const slot of slots) {
+      const occupants = units.filter(u => (u.x - slot.x) ** 2 + (u.y - slot.y) ** 2 <= 200 ** 2);
+      expect(occupants, `slot ${slot.x},${slot.y}`).toHaveLength(1);
+    }
+    const settled = positions(units);
+    for (let i = 0; i < 80; i++) sim.step();
+    expect(positions(units)).toEqual(settled);
+  }, 60000);
+
   it('places six infantry ahead of six archers on an eastward march; staggered opens the spacing', () => {
     const sim = createSim();
     // Start the archers in front and issue them first so ID order alone cannot pass.

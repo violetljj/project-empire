@@ -3,6 +3,8 @@ import { SpatialHashGrid, StateHasher, atan2MilliDeg, distMilli, isqrt, milliToT
 import { clearSweep, exitPoint, standingPoint, type TravelProfile } from '../nav/clearance.js';
 import { MarchPlanner, planRoute, type MarchOrder } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
+import { DeploymentPlanner } from '../nav/deployment.js';
+import { ChokeTraffic } from '../nav/choke.js';
 import { resolveContacts } from '../nav/contact.js';
 import { aroundParked } from '../nav/parked-path.js';
 import { OrcaSolver, type OrcaAgent } from '../nav/orca.js';
@@ -31,6 +33,7 @@ interface Motion {
   attempts: number;
   revision: number;
   engaged: boolean;
+  lastTravel: number;
   docking?: boolean;
   job?: Vec2i;
   escape?: Vec2i;
@@ -55,11 +58,14 @@ function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): Vec2i | 
   const t = id !== undefined ? ctx.entities.get(id) : undefined;
   if (!t || t.action === 'dead') return;
   const td = ctx.getDef(t);
-  const half = td.footprint.shape === 'grid' ? (td.footprint.tilesX ?? 1) * 500 : td.footprint.radiusMilli ?? 300;
+  const half =
+    td.footprint.shape === 'grid'
+      ? Math.max(td.footprint.tilesX ?? 1, td.footprint.tilesY ?? 1) * 500
+      : (td.footprint.radiusMilli ?? 300);
   let reach: number;
-  if (e.action === 'gathering') reach = 1400;
-  else if (e.action === 'returning' || e.action === 'building') reach = half + 1200;
-  else if (def.combat && e.stance !== 'stand_ground') reach = half + (def.combat.weapons[0]?.maxRangeMilli ?? 0);
+  if (e.action === 'gathering' || e.action === 'returning' || e.action === 'building') {
+    reach = td.footprint.shape === 'grid' ? half + 1250 : half + 1350;
+  } else if (def.combat && e.stance !== 'stand_ground') reach = half + (def.combat.weapons[0]?.maxRangeMilli ?? 0);
   else return;
   const dx = t.x - e.x;
   const dy = t.y - e.y;
@@ -129,10 +135,13 @@ function bypass(ctx: MovementContext, e: SimEntity, target: Vec2i, p: TravelProf
 export class MovementSystem {
   private readonly orca = new OrcaSolver();
   private readonly dockingOrca = new OrcaSolver();
+  private readonly deployment = new DeploymentPlanner();
+  private traffic?: ChokeTraffic;
   private readonly memory = new Map<number, Motion>();
 
   hashEntity(h: StateHasher, e: SimEntity, order?: MarchOrder): void {
     const state = this.memory.get(e.id);
+    this.deployment.hashOrder(h, order);
     h.writeInt(e.facingMilliDeg);
     h.writeString(e.formation);
     h.writeInt(e.waypoints.length);
@@ -148,6 +157,7 @@ export class MovementSystem {
     h.writeInt(order?.revision ?? -1);
     h.writeInt(state?.revision ?? -1);
     h.writeInt(state?.engaged ? 1 : 0);
+    h.writeInt(state?.lastTravel ?? -1);
     h.writeInt(state?.docking ? 1 : 0);
     h.writeInt(state?.checkpoint === e.waypoints[0] ? 1 : 0);
     h.writeInt(state?.job?.x ?? -1);
@@ -164,9 +174,11 @@ export class MovementSystem {
   }
 
   step(ctx: MovementContext): void {
+    this.deployment.update(ctx);
     const ids = Array.from(ctx.entities.keys()).sort((a, b) => a - b);
     const agents = new Map<number, OrcaAgent>();
     const profiles = new Map<number, TravelProfile>();
+    const approachers: Parameters<ChokeTraffic['schedule']>[0][number][] = [];
     ctx.spatial.clear();
     for (const id of ids) {
       const e = ctx.entities.get(id)!;
@@ -177,7 +189,7 @@ export class MovementSystem {
         continue;
       }
       const p = { mask: def.footprint.passabilityMask, team: ctx.players.get(e.ownerId)?.team, radius: def.footprint.radiusMilli ?? 300 };
-      const state = this.memory.get(id) ?? { vx: 0, vy: 0, remaining: 0, since: ctx.tick, attempts: 0, revision: -1, engaged: false };
+      const state = this.memory.get(id) ?? { vx: 0, vy: 0, remaining: 0, since: ctx.tick, attempts: 0, revision: -1, engaged: false, lastTravel: ctx.tick };
       this.memory.set(id, state);
       if (state.revision !== ctx.nav.revision) {
         state.exit = clearSweep(ctx.nav, e, e, p) ? undefined : exitPoint(ctx.nav, e, p);
@@ -185,8 +197,24 @@ export class MovementSystem {
       if (state.exit) state.revision = ctx.nav.revision;
       else this.prepare(ctx, e, state, p, def);
       agents.set(id, { id, x: e.x, y: e.y, vx: state.vx, vy: state.vy, speed, radius: p.radius, layer: p.mask & PassabilityDomain.AIR, moving: !!state.exit || e.waypoints.length > 0 });
+      const march = ctx.march.orders.get(id);
+      if (march?.shared && !state.engaged && !state.exit && e.action === 'moving' && e.waypoints.length) {
+        approachers.push({ id, position: e, route: e.waypoints, order: march });
+      }
       profiles.set(id, p);
       ctx.spatial.insertOrUpdate(id, e.x, e.y);
+    }
+    this.traffic ??= new ChokeTraffic(ctx.nav);
+    for (const id of this.traffic.schedule(approachers)) {
+      agents.get(id)!.moving = false;
+      this.memory.get(id)!.since = ctx.tick;
+    }
+    // A wedged unit can still have a live order. It occupies real space, just
+    // like a parked body, when planning a short recovery path through the ranks.
+    const occupied = new Map<number, OrcaAgent>();
+    for (const [id, a] of agents) {
+      const paused = a.moving && ctx.tick - this.memory.get(id)!.lastTravel >= 12;
+      occupied.set(id, paused ? { ...a, moving: false } : a);
     }
     this.orca.beginFrame(agents);
     const moving = new Map([...agents].filter(([, a]) => a.moving));
@@ -222,7 +250,7 @@ export class MovementSystem {
           if (next) {
             const look = toward(e, next, 18_000);
             const local = { x: e.x + look.x, y: e.y + look.y };
-            const detour = aroundParked(ctx.nav, a, local, p, ctx.spatial, agents);
+            const detour = aroundParked(ctx.nav, a, local, p, ctx.spatial, e.waypoints.length === 1 ? occupied : agents);
             if (detour.length) {
               const reached = local.x === next.x && local.y === next.y;
               e.waypoints.splice(0, reached ? 1 : 0, ...detour);
@@ -336,5 +364,6 @@ export class MovementSystem {
     e.z = (ctx.elevation[milliToTile(e.y) * ctx.mapWidth + milliToTile(e.x)] ?? 1) * 750;
     state.vx = v.x;
     state.vy = v.y;
+    if (Math.abs(v.x) + Math.abs(v.y) >= 15) state.lastTravel = ctx.tick;
   }
 }

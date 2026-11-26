@@ -314,7 +314,56 @@ export class SimEngine {
 
       case 'gather': {
         const res = this.entities.get(cmd.resourceEntityId);
-        if (!res || res.action === 'dead' || (res.resourceRemaining ?? 0) <= 0) return;
+        if (!res || res.action === 'dead') return;
+        const resDef = this.getDefForEntity(res);
+
+        // Allow right-clicking an incomplete friendly building to send/resume villagers building it
+        if (res.ownerId === cmd.playerId && resDef.kind === 'building' && !res.isComplete) {
+          for (const eid of cmd.entityIds) {
+            const e = this.entities.get(eid);
+            if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
+            const def = this.getDefForEntity(e);
+            if (!def.gatherer) continue;
+            this.cancelMarch(e);
+            e.action = 'building';
+            e.targetEntityId = res.id;
+            e.gatherTargetId = undefined;
+            e.waypoints = this.nav.findPath(
+              { x: e.x, y: e.y },
+              { x: res.x, y: res.y },
+              def.footprint.passabilityMask, undefined, player.team,
+            );
+          }
+          break;
+        }
+
+        // Allow right-clicking a friendly drop-off building to force manual resource deposit
+        if (
+          res.ownerId === cmd.playerId &&
+          resDef.kind === 'building' &&
+          res.isComplete &&
+          resDef.dropOffResources &&
+          resDef.dropOffResources.length > 0
+        ) {
+          for (const eid of cmd.entityIds) {
+            const e = this.entities.get(eid);
+            if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
+            const def = this.getDefForEntity(e);
+            if (!def.gatherer || e.carryAmount <= 0 || !e.carryType) continue;
+            if (!resDef.dropOffResources.includes(e.carryType)) continue;
+            this.cancelMarch(e);
+            e.action = 'returning';
+            e.dropOffTargetId = res.id;
+            e.waypoints = this.nav.findPath(
+              { x: e.x, y: e.y },
+              { x: res.x, y: res.y },
+              def.footprint.passabilityMask, undefined, player.team,
+            );
+          }
+          break;
+        }
+
+        if ((res.resourceRemaining ?? 0) <= 0) return;
         for (const eid of cmd.entityIds) {
           const e = this.entities.get(eid);
           if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;

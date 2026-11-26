@@ -1,0 +1,127 @@
+import type { EntityDef, PlayerView, Vec2i, VisibleEntityView } from '@empire/contracts';
+import { milliToTile, tileToMilliCenter } from '@empire/math';
+
+export interface Sighting extends VisibleEntityView {
+  lastSeenTick: number;
+  /** The unit type still informs counter-production after its old tile was checked. */
+  vacated?: boolean;
+}
+
+// Each sector samples one tile. This is a recon itinerary, not a terrain or passability map.
+const SECTOR = 7;
+const MOBILE_MEMORY = 1200;
+
+export class ScoutMemory {
+  private readonly byId = new Map<number, Sighting>();
+  contacts: readonly Sighting[] = [];
+  fortifications: readonly (Vec2i & { radius: number; id: number })[] = [];
+  private columns = 0;
+  private rows = 0;
+  private sectors: Vec2i[] = [];
+  private lastSeen = new Int32Array(0);
+  private lastOrdered = new Int32Array(0);
+
+  observe(view: PlayerView, defs: ReadonlyMap<string, EntityDef>, enemyDefs = defs): void {
+    if (!this.columns) {
+      this.columns = Math.ceil(view.mapWidth / SECTOR);
+      this.rows = Math.ceil(view.mapHeight / SECTOR);
+      this.sectors = Array.from({ length: this.columns * this.rows }, (_, i) => ({
+        x: tileToMilliCenter(Math.min(view.mapWidth - 1, (i % this.columns) * SECTOR + (SECTOR >> 1))),
+        y: tileToMilliCenter(Math.min(view.mapHeight - 1, Math.floor(i / this.columns) * SECTOR + (SECTOR >> 1))),
+      }));
+      this.lastSeen = new Int32Array(this.sectors.length).fill(-1);
+      this.lastOrdered = new Int32Array(this.sectors.length).fill(-1);
+    }
+
+    const eyes = view.ownEntities.map(e => ({
+      x: milliToTile(e.x), y: milliToTile(e.y), radius: defs.get(e.defId)?.visionRadiusTiles ?? 0,
+    }));
+    for (const eye of eyes) {
+      const left = Math.max(0, Math.floor((eye.x - eye.radius) / SECTOR));
+      const right = Math.min(this.columns - 1, Math.floor((eye.x + eye.radius) / SECTOR));
+      const top = Math.max(0, Math.floor((eye.y - eye.radius) / SECTOR));
+      const bottom = Math.min(this.rows - 1, Math.floor((eye.y + eye.radius) / SECTOR));
+      for (let row = top; row <= bottom; row++) {
+        for (let col = left; col <= right; col++) {
+          const i = row * this.columns + col;
+          const sector = this.sectors[i]!;
+          const dx = milliToTile(sector.x) - eye.x;
+          const dy = milliToTile(sector.y) - eye.y;
+          if (dx * dx + dy * dy <= eye.radius * eye.radius) this.lastSeen[i] = view.tick;
+        }
+      }
+    }
+
+    for (const e of view.visibleEnemies) this.byId.set(e.id, { ...e, lastSeenTick: view.tick });
+    for (const contact of this.byId.values()) {
+      if (contact.lastSeenTick === view.tick) continue;
+      const mobile = enemyDefs.get(contact.defId)?.kind !== 'building';
+      const x = milliToTile(contact.x);
+      const y = milliToTile(contact.y);
+      // Refreshes of the actual fog can lag movement by a tick. Use an inner circle
+      // when deciding that a revisited position has been visibly vacated.
+      if (mobile && view.tick - contact.lastSeenTick > MOBILE_MEMORY) {
+        this.byId.delete(contact.id);
+      } else if (eyes.some(eye =>
+        eye.radius > 1 && (eye.x - x) ** 2 + (eye.y - y) ** 2 <= (eye.radius - 1) ** 2,
+      )) {
+        if (mobile) contact.vacated = true;
+        else this.byId.delete(contact.id);
+      }
+    }
+    this.contacts = [...this.byId.values()].sort((a, b) => a.id - b.id);
+    this.fortifications = this.contacts.flatMap(e => {
+      const def = enemyDefs.get(e.defId);
+      if (def?.kind !== 'building' || !def.combat?.weapons.length) return [];
+      const reach = Math.max(...def.combat.weapons.map(w => w.maxRangeMilli));
+      const half = Math.max(def.footprint.tilesX ?? 1, def.footprint.tilesY ?? 1) * 500;
+      return [{ id: e.id, x: e.x, y: e.y, radius: reach + half + 900 }];
+    });
+  }
+
+  safeLeg(start: Vec2i, end: Vec2i): boolean {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const d2 = Math.max(1, dx * dx + dy * dy);
+    return this.fortifications.every(fort => {
+      // Closest point on the proposed leg, including its endpoints.
+      const dot = (fort.x - start.x) * dx + (fort.y - start.y) * dy;
+      const inside = (fort.x - start.x) ** 2 + (fort.y - start.y) ** 2 < fort.radius ** 2;
+      if (inside) return dot <= 0 && (dx !== 0 || dy !== 0);
+      const t = Math.max(0, Math.min(1000, Math.trunc(1000 * dot / d2)));
+      const x = start.x + Math.trunc(dx * t / 1000) - fort.x;
+      const y = start.y + Math.trunc(dy * t / 1000) - fort.y;
+      return x * x + y * y >= fort.radius * fort.radius;
+    });
+  }
+
+  /** Pick fresh ground in a forward fan, switching sectors if a destination proves unreachable. */
+  frontier(view: PlayerView, scout: Vec2i, origin: Vec2i): { sector: number; point: Vec2i } | undefined {
+    const sx = milliToTile(scout.x);
+    const sy = milliToTile(scout.y);
+    const headingX = Math.trunc(view.mapWidth / 2) - milliToTile(origin.x);
+    const headingY = Math.trunc(view.mapHeight / 2) - milliToTile(origin.y);
+    const scale = Math.max(1, Math.abs(headingX) + Math.abs(headingY));
+    let best = -1;
+    let bestScore = -Infinity;
+    for (let i = 0; i < this.sectors.length; i++) {
+      const point = this.sectors[i]!;
+      const dx = milliToTile(point.x) - sx;
+      const dy = milliToTile(point.y) - sy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < 9 || !this.safeLeg(scout, point)) continue;
+      const seen = this.lastSeen[i]!;
+      const ordered = this.lastOrdered[i]!;
+      const fresh = seen < 0 ? 200_000 : Math.min(6000, view.tick - seen);
+      const retry = ordered < 0 ? 0 : Math.max(0, 2400 - (view.tick - ordered)) * 160;
+      const bearing = Math.trunc((dx * headingX + dy * headingY) / scale);
+      const score = fresh - retry - d2 + 14 * bearing;
+      if (score > bestScore) { best = i; bestScore = score; }
+    }
+    if (best >= 0) return { sector: best, point: this.sectors[best]! };
+  }
+
+  recordDestination(sector: number, tick: number): void {
+    this.lastOrdered[sector] = tick;
+  }
+}

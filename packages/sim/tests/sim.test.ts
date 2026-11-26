@@ -73,4 +73,68 @@ describe('@empire/sim deterministic core', () => {
     expect(high).toBe(21);
     expect(low).toBe(12);
   });
+
+  it('gathers diagonally adjacent 1x1 trees without stalling, faces target, and auto-works completed farms', () => {
+    const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+    const map = generateStarterMap({
+      templateId: 'open_plains',
+      seed: 42,
+      width: 48,
+      height: 48,
+      playerCount: 2,
+    });
+    const sim = new SimEngine(registry, {
+      seed: 42,
+      map,
+      players: [
+        {
+          playerId: 0,
+          name: 'Human',
+          civId: 'aegis_kingdom',
+          team: 0,
+          colorIndex: 0,
+          isAI: false,
+        },
+        {
+          playerId: 1,
+          name: 'AI',
+          civId: 'steppe_khanate',
+          team: 1,
+          colorIndex: 1,
+          isAI: false,
+        },
+      ],
+    });
+
+    const tc = Array.from(sim.entities.values()).find((e) => e.ownerId === 0 && e.defId === 'town_center')!;
+    const vils = Array.from(sim.entities.values()).filter((e) => e.ownerId === 0 && e.defId === 'villager');
+    const vil = vils[0]!;
+    const tx = Math.floor(tc.x / 1000) + 5;
+    const ty = Math.floor(tc.y / 1000) + 5;
+    // Spawn tree at (tx, ty) and place villager diagonally adjacent at (tx - 1, ty - 1), dist = 1414 milli-tiles
+    const tree = sim.spawnEntityAtTile('pine_tree', -1, tx, ty, true);
+    vil.x = (tx - 1) * 1000 + 500;
+    vil.y = (ty - 1) * 1000 + 500;
+
+    const startWood = sim.players.get(0)!.resources.wood;
+    sim.step([{ type: 'gather', playerId: 0, entityIds: [vil.id], resourceEntityId: tree.id }]);
+    for (let t = 0; t < 65; t++) sim.step();
+    expect(vil.carryAmount).toBeGreaterThan(0);
+    // Villager faces southeast toward (tx, ty) -> ~45 deg (45000 milli-deg)
+    expect(vil.facingMilliDeg).toBeGreaterThan(30_000);
+    expect(vil.facingMilliDeg).toBeLessThan(60_000);
+
+    // Complete gather -> return -> deposit cycle
+    for (let t = 0; t < 700; t++) sim.step();
+    expect(sim.players.get(0)!.resources.wood).toBeGreaterThan(startWood);
+
+    // Build a farm and verify builder auto-transitions to gathering on the farm
+    const farmTx = Math.floor(tc.x / 1000) + 6;
+    const farmTy = Math.floor(tc.y / 1000) - 2;
+    sim.step([{ type: 'build', playerId: 0, builderIds: [vil.id], buildingDefId: 'farm', tileX: farmTx, tileY: farmTy }]);
+    for (let t = 0; t < 320; t++) sim.step();
+    const farm = Array.from(sim.entities.values()).find((e) => e.ownerId === 0 && e.defId === 'farm')!;
+    expect(farm.isComplete).toBe(true);
+    expect(vil.action === 'gathering' || vil.action === 'returning').toBe(true);
+  });
 });

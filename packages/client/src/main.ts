@@ -7,20 +7,22 @@ import {
   type EntityRenderState,
   type MapDocument,
   type RenderSnapshot,
+  type ResourceBundle,
   type SimCommand,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { AssetManager } from './assets/asset-manager.js';
 import { SoundEngine } from './audio/sound-engine.js';
 import { MinimapRenderer } from './render/minimap.js';
-import { WorldRenderer } from './render/world-renderer.js';
+import { WorldRenderer, type HoverBadgeInfo } from './render/world-renderer.js';
+import { SkirmishLobbyModal, type SkirmishLaunchConfig } from './ui/skirmish-lobby.js';
 import { TechTreeModal } from './ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from './worker/sim.worker.js';
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 const assets = new AssetManager();
 const sound = new SoundEngine();
-const techTreeModal = new TechTreeModal(registry);
+const techTreeModal = new TechTreeModal(registry, assets);
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const overlayCanvas = document.getElementById('overlay-canvas') as HTMLCanvasElement;
@@ -29,6 +31,7 @@ const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasEle
 const selBoxEl = document.getElementById('selection-box') as HTMLDivElement;
 const toastEl = document.getElementById('toast-banner') as HTMLDivElement;
 const cgBarEl = document.getElementById('control-group-bar') as HTMLDivElement;
+const cmdTooltipEl = document.getElementById('cmd-tooltip') as HTMLDivElement;
 
 const resFoodEl = document.getElementById('res-food')!;
 const resWoodEl = document.getElementById('res-wood')!;
@@ -47,8 +50,6 @@ const selStatsEl = document.getElementById('sel-stats')!;
 const selQueueEl = document.getElementById('sel-queue')!;
 const selGridEl = document.getElementById('sel-grid')!;
 const cmdGridEl = document.getElementById('command-grid')!;
-const civSelectEl = document.getElementById('civ-select') as HTMLSelectElement;
-const mapSelectEl = document.getElementById('map-select') as HTMLSelectElement;
 const muteBtnEl = document.getElementById('btn-mute') as HTMLButtonElement;
 
 let worker: Worker | null = null;
@@ -62,13 +63,58 @@ const controlGroups = new Map<number, EntityId[]>();
 const activeCommandHotkeys = new Map<string, () => void>();
 
 let pendingBuildDefId: string | null = null;
+let villagerBuildTab: 'eco' | 'mil' = 'eco';
 let attackMoveMode = false;
 let idleCycleIdx = 0;
 let toastTimer: number | null = null;
-let matchSeed = 202611;
 let lastClickTime = 0;
 let lastClickedEntityId: EntityId | null = null;
 let lastControlGroupPress = { num: -1, time: 0 };
+let pointerClientX = window.innerWidth * 0.5;
+let pointerClientY = window.innerHeight * 0.5;
+let pointerInsideWindow = false;
+let currentHoverBadge: HoverBadgeInfo | null = null;
+
+const ACTION_ZH: Record<string, string> = {
+  idle: '待命',
+  moving: '行军中',
+  gathering: '采集中',
+  returning: '搬运回城',
+  building: '建造中',
+  attacking: '交战中',
+  packing: '收起中',
+  unpacking: '架设中',
+  dead: '已阵亡',
+};
+
+const RESOURCE_ZH: Record<string, string> = {
+  food: '食物',
+  wood: '木材',
+  gold: '黄金',
+  stone: '石材',
+};
+
+let currentMatchConfig: SkirmishLaunchConfig = {
+  playerCivId: 'aegis_kingdom',
+  enemyCivId: 'steppe_khanate',
+  aiDifficulty: 'standard',
+  templateId: 'open_plains',
+  mapSize: 64,
+  seed: 202611,
+};
+
+const lobbyModal = new SkirmishLobbyModal(
+  registry,
+  currentMatchConfig,
+  (cfg) => {
+    currentMatchConfig = cfg;
+    startMatch(cfg);
+  },
+  (civId) => {
+    const p0 = latestSnapshot?.players.find((p) => p.playerId === 0);
+    techTreeModal.show(civId, p0?.age ?? 'dark', p0?.researchedTechIds ?? []);
+  },
+);
 
 function syncOverlaySize(): void {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -80,7 +126,16 @@ function showToast(text: string): void {
   toastEl.textContent = text;
   toastEl.classList.remove('hidden');
   if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), 2600);
+  toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), 2800);
+}
+
+function showCmdTooltip(html: string): void {
+  cmdTooltipEl.innerHTML = html;
+  cmdTooltipEl.classList.remove('hidden');
+}
+
+function hideCmdTooltip(): void {
+  cmdTooltipEl.classList.add('hidden');
 }
 
 function setAttackMoveMode(enabled: boolean): void {
@@ -135,7 +190,12 @@ function centerOnSelection(): void {
 
 function canPlaceBuildingPreview(tileX: number, tileY: number, wTiles: number, hTiles: number): boolean {
   if (!currentMap || !latestSnapshot) return false;
-  if (tileX < 1 || tileY < 1 || tileX + wTiles >= currentMap.width - 1 || tileY + hTiles >= currentMap.height - 1) {
+  if (
+    tileX < 1 ||
+    tileY < 1 ||
+    tileX + wTiles >= currentMap.width - 1 ||
+    tileY + hTiles >= currentMap.height - 1
+  ) {
     return false;
   }
   for (let dy = 0; dy < hTiles; dy++) {
@@ -157,13 +217,27 @@ function canPlaceBuildingPreview(tileX: number, tileY: number, wTiles: number, h
   return true;
 }
 
-function formatCost(cost?: { food: number; wood: number; gold: number; stone: number }): string {
+function canAfford(res: ResourceBundle, cost?: ResourceBundle): boolean {
+  if (!cost) return true;
+  return (
+    res.food >= cost.food &&
+    res.wood >= cost.wood &&
+    res.gold >= cost.gold &&
+    res.stone >= cost.stone
+  );
+}
+
+function formatCostHtml(cost: ResourceBundle | undefined, res: ResourceBundle): string {
   if (!cost) return '';
   const parts: string[] = [];
-  if (cost.food > 0) parts.push(`${cost.food}食`);
-  if (cost.wood > 0) parts.push(`${cost.wood}木`);
-  if (cost.gold > 0) parts.push(`${cost.gold}金`);
-  if (cost.stone > 0) parts.push(`${cost.stone}石`);
+  const push = (amt: number, have: number, suffix: string) => {
+    if (amt <= 0) return;
+    parts.push(have >= amt ? `${amt}${suffix}` : `<span class="cost-lack">${amt}${suffix}</span>`);
+  };
+  push(cost.food, res.food, '食');
+  push(cost.wood, res.wood, '木');
+  push(cost.gold, res.gold, '金');
+  push(cost.stone, res.stone, '石');
   return parts.join(' ');
 }
 
@@ -233,6 +307,7 @@ function updateHud(): void {
     selGridEl.innerHTML = '';
     cmdGridEl.innerHTML = '';
     activeCommandHotkeys.clear();
+    hideCmdTooltip();
     lastCommandKey = 'empty';
     return;
   }
@@ -241,20 +316,27 @@ function updateHud(): void {
   const def = registry.entities.get(first.defId);
 
   if (sel.length === 1) {
-    selTitleEl.textContent = def?.displayName ?? first.defId;
+    const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
+    selTitleEl.innerHTML = iconUrl
+      ? `<span class="sel-title-row"><img class="sel-portrait" src="${iconUrl}" alt="" /><span>${def?.displayName ?? first.defId}</span></span>`
+      : (def?.displayName ?? first.defId);
     selSubEl.textContent =
       first.ownerId === 0 ? '我方控制' : first.ownerId === GAIA_PLAYER_ID ? '自然资源' : '敌方势力';
 
     const pct = Math.max(0, Math.min(100, Math.round((first.hp / Math.max(1, first.maxHp)) * 100)));
+    const actionLabel = ACTION_ZH[first.action] ?? first.action;
     let extra = '';
     if (first.resourceRemaining !== undefined) {
-      extra = `<div>剩余储量：<strong>${first.resourceRemaining}</strong></div>`;
+      const resType = def?.resourceNode?.resourceType;
+      const resName = resType ? RESOURCE_ZH[resType] ?? resType : '资源';
+      extra = `<div>剩余储量：<strong>${first.resourceRemaining} ${resName}</strong></div>`;
     } else if (first.carryAmount && first.carryAmount > 0) {
-      extra = `<div>携带资源：<strong>${first.carryAmount}</strong> (${first.carryType})</div>`;
+      const resName = first.carryType ? RESOURCE_ZH[first.carryType] ?? first.carryType : '';
+      extra = `<div>状态：${actionLabel} · 携带 <strong>${first.carryAmount} ${resName}</strong></div>`;
     } else if (first.constructionProgress !== undefined && first.constructionProgress < 1) {
       extra = `<div>建造进度：<strong>${Math.round(first.constructionProgress * 100)}%</strong></div>`;
     } else {
-      extra = `<div>状态：${first.action}${first.formation ? ` · 阵型:${first.formation}` : ''}</div>`;
+      extra = `<div>状态：${actionLabel}${first.formation && first.kind === 'unit' ? ` · 阵型:${first.formation}` : ''}</div>`;
     }
 
     selStatsEl.innerHTML = `
@@ -315,143 +397,217 @@ function renderCommandButtons(
     if (lastCommandKey !== 'none') {
       cmdGridEl.innerHTML = '';
       activeCommandHotkeys.clear();
+      hideCmdTooltip();
       lastCommandKey = 'none';
     }
     return;
   }
 
+  const civ = registry.getCivilization(p0.civId);
   const hasVillager = sel.some((e) => e.defId === 'villager');
   const isSingleBuilding =
     sel.length === 1 && first.kind === 'building' && (first.constructionProgress ?? 1) >= 1;
-  const cmdKey = `${isSingleBuilding ? first.id : 'multi'}:${hasVillager}:${p0.age}:${pendingBuildDefId ?? ''}:${attackMoveMode}:${p0.researchedTechIds.join(',')}`;
+  // Bucket resource affordability changes cleanly without thrashing DOM every tick
+  const resBucket = `${Math.floor(p0.resources.food / 25)}-${Math.floor(p0.resources.wood / 25)}-${Math.floor(p0.resources.gold / 25)}-${Math.floor(p0.resources.stone / 25)}`;
+  const cmdKey = `${isSingleBuilding ? first.id : 'multi'}:${hasVillager}:${villagerBuildTab}:${p0.age}:${pendingBuildDefId ?? ''}:${attackMoveMode}:${p0.researchedTechIds.join(',')}:${resBucket}`;
   if (cmdKey === lastCommandKey) return;
   lastCommandKey = cmdKey;
 
   cmdGridEl.innerHTML = '';
   activeCommandHotkeys.clear();
 
-  const hotkeyPool = ['Q', 'W', 'E', 'R', 'F', 'G'];
+  const hotkeyPool = ['Q', 'W', 'E', 'R', 'F', 'G', 'Z', 'X', 'C'];
   let hkIdx = 0;
 
-  const addBtn = (
-    title: string,
-    cost: string,
-    onClick: () => void,
-    active = false,
-    explicitKey?: string,
-    iconDefId?: string,
-  ) => {
-    const key = explicitKey ?? hotkeyPool[hkIdx++];
-    const iconUrl = iconDefId ? assets.getIconUrl(iconDefId, p0.archStyle, p0.age) : undefined;
+  const addBtn = (opts: {
+    title: string;
+    costHtml: string;
+    onClick: () => void;
+    tooltipHtml?: string;
+    active?: boolean;
+    affordable?: boolean;
+    explicitKey?: string;
+    iconDefId?: string;
+  }) => {
+    const key = opts.explicitKey ?? hotkeyPool[hkIdx++];
+    const iconUrl = opts.iconDefId ? assets.getIconUrl(opts.iconDefId, p0.archStyle, p0.age) : undefined;
     const btn = document.createElement('button');
-    btn.className = `cmd-btn${active ? ' active' : ''}${iconUrl ? ' has-icon' : ''}`;
+    btn.className = `cmd-btn${opts.active ? ' active' : ''}${opts.affordable === false ? ' cant-afford' : ''}`;
     btn.innerHTML = `
       ${key ? `<span class="cmd-btn-key">${key}</span>` : ''}
       <div class="cmd-btn-row">
         ${iconUrl ? `<img class="cmd-icon" src="${iconUrl}" alt="" />` : ''}
         <div class="cmd-btn-text">
-          <span class="cmd-btn-title">${title}</span>
-          <span class="cmd-btn-cost">${cost}</span>
+          <span class="cmd-btn-title">${opts.title}</span>
+          <span class="cmd-btn-cost">${opts.costHtml}</span>
         </div>
       </div>
     `;
-    btn.addEventListener('click', onClick);
+    btn.addEventListener('click', opts.onClick);
+    if (opts.tooltipHtml) {
+      btn.addEventListener('mouseenter', () => showCmdTooltip(opts.tooltipHtml!));
+      btn.addEventListener('mouseleave', hideCmdTooltip);
+    }
     cmdGridEl.appendChild(btn);
     if (key) {
-      activeCommandHotkeys.set(`Key${key}`, onClick);
+      activeCommandHotkeys.set(`Key${key}`, opts.onClick);
     }
   };
 
   if (isSingleBuilding) {
     const bDef = registry.entities.get(first.defId);
-    for (const uId of bDef?.production?.trainableIds ?? []) {
-      const uDef = registry.entities.get(uId);
-      if (!uDef || AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
-      addBtn(
-        `训练 ${uDef.displayName}`,
-        formatCost(uDef.cost),
-        () => {
+    const trainableIds = [...(bDef?.production?.trainableIds ?? [])];
+    if (first.defId === 'castle' && !trainableIds.includes(civ.uniqueUnitId)) {
+      trainableIds.unshift(civ.uniqueUnitId);
+    }
+
+    for (const uId of trainableIds) {
+      if (civ.disabledEntityIds.includes(uId)) continue;
+      const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, new Set(p0.researchedTechIds));
+      if (AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
+      const w = uDef.combat?.weapons[0];
+      const atkText = w
+        ? Object.entries(w.damageByClass)
+            .map(([k, v]) => `${k}:${v}`)
+            .join(' ')
+        : '无';
+      addBtn({
+        title: `训练 ${uDef.displayName}`,
+        costHtml: formatCostHtml(uDef.cost, p0.resources),
+        affordable: canAfford(p0.resources, uDef.cost),
+        iconDefId: uId,
+        tooltipHtml: `<strong>${uDef.displayName}</strong>${uId === civ.uniqueUnitId ? ' <span class="hl-purple">[文明专属]</span>' : ''}<br/>生命 ${uDef.health?.maxHp ?? 0} · 近/远护甲 ${uDef.health?.armorByClass.melee ?? 0}/${uDef.health?.armorByClass.pierce ?? 0} · 攻击 ${atkText}`,
+        onClick: () => {
           sound.playSelectBuilding();
           sendCommand({ type: 'train', playerId: 0, buildingId: first.id, unitDefId: uId, count: 1 });
         },
-        false,
-        undefined,
-        uId,
-      );
-    }
-    for (const techId of bDef?.production?.researchableIds ?? []) {
-      const tDef = registry.techs.get(techId);
-      if (!tDef || p0.researchedTechIds.includes(techId)) continue;
-      if (AGE_ORDER.indexOf(tDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
-      addBtn(`研发 ${tDef.displayName}`, formatCost(tDef.cost), () => {
-        sound.playSelectBuilding();
-        sendCommand({ type: 'research', playerId: 0, buildingId: first.id, techId });
       });
     }
+
+    const researchIds = [...(bDef?.production?.researchableIds ?? [])];
+    if (first.defId === 'castle') {
+      for (const ut of civ.uniqueTechIds) {
+        if (!researchIds.includes(ut)) researchIds.push(ut);
+      }
+    }
+    for (const techId of researchIds) {
+      if (civ.disabledTechIds.includes(techId) || p0.researchedTechIds.includes(techId)) continue;
+      const tDef = registry.techs.get(techId);
+      if (!tDef || AGE_ORDER.indexOf(tDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
+      if (tDef.requiresTechIds.some((req) => !p0.researchedTechIds.includes(req))) continue;
+      addBtn({
+        title: `研发 ${tDef.displayName}`,
+        costHtml: formatCostHtml(tDef.cost, p0.resources),
+        affordable: canAfford(p0.resources, tDef.cost),
+        tooltipHtml: `<strong>${tDef.displayName}</strong><br/>${tDef.description}`,
+        onClick: () => {
+          sound.playSelectBuilding();
+          sendCommand({ type: 'research', playerId: 0, buildingId: first.id, techId });
+        },
+      });
+    }
+
     if (bDef?.production?.canAdvanceAge) {
       const nextAgeIdx = AGE_ORDER.indexOf(p0.age) + 1;
       const nextAge = AGE_ORDER[nextAgeIdx];
       if (nextAge) {
         const ageDef = registry.ages.get(nextAge);
         if (ageDef) {
-          addBtn(`升级至${ageDef.displayName}`, formatCost(ageDef.advanceCost), () => {
-            sound.playSelectBuilding();
-            sendCommand({
-              type: 'advance_age',
-              playerId: 0,
-              buildingId: first.id,
-              targetAge: nextAge,
-            });
+          addBtn({
+            title: `升级至${ageDef.displayName}`,
+            costHtml: formatCostHtml(ageDef.advanceCost, p0.resources),
+            affordable: canAfford(p0.resources, ageDef.advanceCost),
+            tooltipHtml: `<strong>晋升 ${ageDef.displayName}</strong><br/>解锁全新建筑、精锐兵种、高阶科技与建筑外观蜕变！`,
+            onClick: () => {
+              sound.playSelectBuilding();
+              sendCommand({
+                type: 'advance_age',
+                playerId: 0,
+                buildingId: first.id,
+                targetAge: nextAge,
+              });
+            },
           });
         }
       }
     }
   } else if (hasVillager) {
-    const buildables = ['house', 'lumber_camp', 'mill', 'mining_camp', 'barracks', 'watch_tower'];
+    addBtn({
+      title: villagerBuildTab === 'eco' ? '切至：军事与城防' : '切至：经济建筑',
+      costHtml: villagerBuildTab === 'eco' ? '兵营 / 城墙 / 箭塔 / 城堡' : '房屋 / 农田 / 伐木 / 磨坊',
+      explicitKey: 'B',
+      onClick: () => {
+        villagerBuildTab = villagerBuildTab === 'eco' ? 'mil' : 'eco';
+        pendingBuildDefId = null;
+        world?.updateBuildGhost(0, 0, 2, 2, false);
+        lastCommandKey = '';
+        updateHud();
+      },
+    });
+    const buildables =
+      villagerBuildTab === 'eco'
+        ? ['house', 'farm', 'lumber_camp', 'mill', 'mining_camp', 'market', 'town_center']
+        : [
+            'barracks',
+            'palisade_wall',
+            'archery_range',
+            'stable',
+            'blacksmith',
+            'watch_tower',
+            'stone_wall',
+            'monastery',
+            'siege_workshop',
+            'university',
+            'castle',
+            'wonder',
+          ];
     for (const bId of buildables) {
-      const bDef = registry.entities.get(bId);
-      if (!bDef || AGE_ORDER.indexOf(bDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
-      addBtn(
-        `建造 ${bDef.displayName}`,
-        formatCost(bDef.cost),
-        () => {
+      if (civ.disabledEntityIds.includes(bId)) continue;
+      const bDef = registry.resolveEntityDef(bId, p0.civId, p0.age, new Set(p0.researchedTechIds));
+      if (AGE_ORDER.indexOf(bDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
+      if (bId === 'town_center' && AGE_ORDER.indexOf(p0.age) < AGE_ORDER.indexOf('castle')) continue;
+      addBtn({
+        title: `建造 ${bDef.displayName}`,
+        costHtml: formatCostHtml(bDef.cost, p0.resources),
+        affordable: canAfford(p0.resources, bDef.cost),
+        active: pendingBuildDefId === bId,
+        iconDefId: bId,
+        tooltipHtml: `<strong>${bDef.displayName}</strong>（占位 ${bDef.footprint.tilesX ?? 2}×${bDef.footprint.tilesY ?? 2}）<br/>生命 ${bDef.health?.maxHp ?? 0}${bDef.populationProvided > 0 ? ` · 提供 +${bDef.populationProvided} 人口上限` : ''}`,
+        onClick: () => {
           setAttackMoveMode(false);
           pendingBuildDefId = pendingBuildDefId === bId ? null : bId;
           lastCommandKey = '';
           if (pendingBuildDefId) {
-            showToast(`建造模式：左键绿框空地放置【${bDef.displayName}】，右键取消`);
+            showToast(`建造模式：左键绿框空地放置【${bDef.displayName}】，按住 Shift 可连续摆放`);
           }
           updateHud();
         },
-        pendingBuildDefId === bId,
-        undefined,
-        bId,
-      );
+      });
     }
-    addBtn(
-      '停止行动',
-      '清空当前指令',
-      () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
-      false,
-      'S',
-    );
+    addBtn({
+      title: '停止行动',
+      costHtml: '清空当前指令',
+      explicitKey: 'S',
+      onClick: () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
+    });
   } else {
-    addBtn(
-      '攻击移动',
-      '沿途自动接敌',
-      () => {
+    addBtn({
+      title: '攻击移动',
+      costHtml: '沿途自动接敌',
+      active: attackMoveMode,
+      explicitKey: 'A',
+      onClick: () => {
         setAttackMoveMode(!attackMoveMode);
         lastCommandKey = '';
         if (attackMoveMode) showToast('攻击移动模式：左键目标区域出击，右键取消');
         updateHud();
       },
-      attackMoveMode,
-      'A',
-    );
-    addBtn(
-      '方阵 (Box)',
-      '前排近战 / 后排远程',
-      () => {
+    });
+    addBtn({
+      title: '方阵 (Box)',
+      costHtml: '前排近战 / 后排远程',
+      explicitKey: 'Q',
+      onClick: () => {
         sendCommand({
           type: 'set_formation',
           playerId: 0,
@@ -460,13 +616,12 @@ function renderCommandButtons(
         });
         showToast('已切换为【方阵】');
       },
-      false,
-      'Q',
-    );
-    addBtn(
-      '散阵 (Spread)',
-      '拉开间距躲避溅射',
-      () => {
+    });
+    addBtn({
+      title: '散阵 (Spread)',
+      costHtml: '拉开间距躲避溅射',
+      explicitKey: 'W',
+      onClick: () => {
         sendCommand({
           type: 'set_formation',
           playerId: 0,
@@ -475,16 +630,27 @@ function renderCommandButtons(
         });
         showToast('已切换为【散阵】');
       },
-      false,
-      'W',
-    );
-    addBtn(
-      '停止行动',
-      '原地待命',
-      () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
-      false,
-      'S',
-    );
+    });
+    addBtn({
+      title: '分翼阵 (Flank)',
+      costHtml: '左右两翼包抄夹击',
+      explicitKey: 'E',
+      onClick: () => {
+        sendCommand({
+          type: 'set_formation',
+          playerId: 0,
+          entityIds: sel.map((e) => e.id),
+          formation: 'flank',
+        });
+        showToast('已切换为【分翼阵】');
+      },
+    });
+    addBtn({
+      title: '停止行动',
+      costHtml: '原地待命',
+      explicitKey: 'S',
+      onClick: () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
+    });
   }
 }
 
@@ -492,21 +658,90 @@ function pickEntityAtScreen(clientX: number, clientY: number): EntityRenderState
   if (!latestSnapshot || !world) return null;
   const rect = canvas.getBoundingClientRect();
   let best: EntityRenderState | null = null;
-  let bestDistPx = 42;
+  let bestDistPx = 64;
 
   for (const e of latestSnapshot.entities) {
     const pos = world.getEntityWorldPosition(e.id);
     if (!pos) continue;
-    pos.y += e.kind === 'building' ? 0.9 : 0.4;
-    const sp = world.cameraRig.projectWorldToScreen(pos, rect);
-    const d = Math.hypot(sp.x - clientX, sp.y - clientY);
-    const hitRadius = e.kind === 'building' ? 58 : 28;
-    if (d < hitRadius && d < bestDistPx) {
-      bestDistPx = d;
-      best = e;
+
+    const sampleHeights =
+      e.kind === 'building'
+        ? [0.6, 1.5]
+        : e.defId.includes('tree')
+          ? [0.5, 1.35]
+          : [0.45];
+
+    const hitRadius = e.kind === 'building' ? 62 : e.kind === 'resource' ? 38 : 30;
+    for (const hOff of sampleHeights) {
+      const p = pos.clone();
+      p.y += hOff;
+      const sp = world.cameraRig.projectWorldToScreen(p, rect);
+      const d = Math.hypot(sp.x - clientX, sp.y - clientY);
+      if (d < hitRadius && d < bestDistPx) {
+        bestDistPx = d;
+        best = e;
+      }
     }
   }
   return best;
+}
+
+function updateHoverFeedback(clientX: number, clientY: number): void {
+  if (!world || !latestSnapshot || isModalOpen() || pendingBuildDefId) {
+    world?.setHoveredEntity(null);
+    currentHoverBadge = null;
+    if (!attackMoveMode) canvas.style.cursor = 'default';
+    return;
+  }
+
+  const hit = pickEntityAtScreen(clientX, clientY);
+  if (!hit) {
+    world.setHoveredEntity(null);
+    currentHoverBadge = null;
+    if (!attackMoveMode) canvas.style.cursor = 'default';
+    return;
+  }
+
+  world.setHoveredEntity(hit.id);
+  const def = registry.entities.get(hit.defId);
+  const sel = getSelectedEntities().filter((e) => e.ownerId === 0);
+  const hasVillagerSelected = sel.some((e) => e.defId === 'villager');
+  const hasUnitSelected = sel.some((e) => e.kind === 'unit');
+
+  if (hit.kind === 'resource' || (hit.resourceRemaining !== undefined && hit.resourceRemaining > 0)) {
+    const rt = def?.resourceNode?.resourceType;
+    const rName = rt ? RESOURCE_ZH[rt] ?? rt : '资源';
+    const hint = hasVillagerSelected
+      ? `剩余 ${hit.resourceRemaining ?? 0} ${rName} · 右键采集`
+      : `剩余 ${hit.resourceRemaining ?? 0} ${rName}`;
+    currentHoverBadge = {
+      entityId: hit.id,
+      title: def?.displayName ?? hit.defId,
+      subtitle: hint,
+      accentColor: '#38bdf8',
+    };
+    if (!attackMoveMode) canvas.style.cursor = hasVillagerSelected ? 'pointer' : 'default';
+  } else if (hit.ownerId === 0 && hit.kind === 'building' && (hit.constructionProgress ?? 1) < 1) {
+    const pct = Math.round((hit.constructionProgress ?? 0) * 100);
+    currentHoverBadge = {
+      entityId: hit.id,
+      title: `${def?.displayName ?? hit.defId} (${pct}%)`,
+      subtitle: hasVillagerSelected ? '右键协助建造' : '建造中',
+      accentColor: '#f6e05e',
+    };
+    if (!attackMoveMode) canvas.style.cursor = hasVillagerSelected ? 'pointer' : 'default';
+  } else if (hit.ownerId >= 0 && hit.ownerId !== 0) {
+    currentHoverBadge = {
+      entityId: hit.id,
+      title: def?.displayName ?? hit.defId,
+      subtitle: hasUnitSelected ? `敌方 (${hit.hp}/${hit.maxHp}) · 右键攻击` : `敌方 (${hit.hp}/${hit.maxHp})`,
+      accentColor: '#f87171',
+    };
+    if (!attackMoveMode) canvas.style.cursor = hasUnitSelected ? 'crosshair' : 'default';
+  } else {
+    currentHoverBadge = null;
+    if (!attackMoveMode) canvas.style.cursor = 'pointer';
+  }
 }
 
 function selectAllVisibleOfType(defId: string, ownerId: number): void {
@@ -518,10 +753,14 @@ function selectAllVisibleOfType(defId: string, ownerId: number): void {
     const pos = world.getEntityWorldPosition(e.id);
     if (!pos) continue;
     const sp = world.cameraRig.projectWorldToScreen(pos, rect);
-    if (sp.x >= rect.left && sp.x <= rect.right && sp.y >= rect.top + 40 && sp.y <= rect.bottom - 196) {
+    if (sp.x >= rect.left && sp.x <= rect.right && sp.y >= rect.top + 42 && sp.y <= rect.bottom - 196) {
       selectedIds.add(e.id);
     }
   }
+}
+
+function isModalOpen(): boolean {
+  return techTreeModal.isOpen() || lobbyModal.isOpen();
 }
 
 function bindInputEvents(): void {
@@ -532,9 +771,12 @@ function bindInputEvents(): void {
   let lastPanY = 0;
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('pointerleave', () => {
+    pointerInsideWindow = false;
+  });
 
   canvas.addEventListener('pointerdown', (ev) => {
-    if (!world || !latestSnapshot || techTreeModal.isOpen()) return;
+    if (!world || !latestSnapshot || isModalOpen()) return;
     const rect = canvas.getBoundingClientRect();
 
     if (ev.button === 1) {
@@ -636,17 +878,37 @@ function bindInputEvents(): void {
       const unitIds = sel.filter((e) => e.kind === 'unit').map((e) => e.id);
       if (unitIds.length === 0) return;
 
-      if (targetEntity && targetEntity.kind === 'resource') {
-        const vils = sel.filter((e) => e.defId === 'villager').map((e) => e.id);
-        if (vils.length > 0) {
+      const vils = sel.filter((e) => e.defId === 'villager').map((e) => e.id);
+      if (targetEntity && vils.length > 0) {
+        const tDef = registry.entities.get(targetEntity.defId);
+        const isGatherable =
+          targetEntity.kind === 'resource' ||
+          ((targetEntity.resourceRemaining ?? 0) > 0 && (targetEntity.constructionProgress ?? 1) >= 1);
+        const isUnfinishedFriendly =
+          targetEntity.ownerId === 0 &&
+          targetEntity.kind === 'building' &&
+          (targetEntity.constructionProgress ?? 1) < 1;
+        const isFriendlyDropOff =
+          targetEntity.ownerId === 0 &&
+          targetEntity.kind === 'building' &&
+          (targetEntity.constructionProgress ?? 1) >= 1 &&
+          Boolean(tDef?.dropOffResources?.length) &&
+          sel.some((u) => u.defId === 'villager' && (u.carryAmount ?? 0) > 0);
+
+        if (isGatherable || isUnfinishedFriendly || isFriendlyDropOff) {
           sendCommand({
             type: 'gather',
             playerId: 0,
             entityIds: vils,
             resourceEntityId: targetEntity.id,
           });
-          sound.playOrderGather();
-          world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0x38bdf8);
+          if (isUnfinishedFriendly) {
+            sound.playBuildPlace();
+            world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xf6e05e);
+          } else {
+            sound.playOrderGather();
+            world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0x38bdf8);
+          }
           return;
         }
       }
@@ -670,6 +932,9 @@ function bindInputEvents(): void {
   });
 
   window.addEventListener('pointermove', (ev) => {
+    pointerClientX = ev.clientX;
+    pointerClientY = ev.clientY;
+    pointerInsideWindow = true;
     if (!world) return;
     const rect = canvas.getBoundingClientRect();
 
@@ -700,6 +965,8 @@ function bindInputEvents(): void {
         selBoxEl.style.width = `${dx}px`;
         selBoxEl.style.height = `${dy}px`;
       }
+    } else {
+      updateHoverFeedback(ev.clientX, ev.clientY);
     }
   });
 
@@ -716,9 +983,16 @@ function bindInputEvents(): void {
         const hit = pickEntityAtScreen(ev.clientX, ev.clientY);
         if (hit) {
           const now = performance.now();
-          if (hit.ownerId === 0 && hit.kind === 'unit' && hit.id === lastClickedEntityId && now - lastClickTime < 340) {
+          if (
+            hit.ownerId === 0 &&
+            hit.kind === 'unit' &&
+            hit.id === lastClickedEntityId &&
+            now - lastClickTime < 340
+          ) {
             selectAllVisibleOfType(hit.defId, 0);
-            showToast(`已选中屏幕内全部【${registry.entities.get(hit.defId)?.displayName ?? hit.defId}】`);
+            showToast(
+              `已选中屏幕内全部【${registry.entities.get(hit.defId)?.displayName ?? hit.defId}】`,
+            );
           } else {
             selectedIds.add(hit.id);
           }
@@ -744,14 +1018,9 @@ function bindInputEvents(): void {
           }
         }
 
-        // Classic AoE2 smart box selection: Alt selects villagers only; default prioritizes military
         const military = boxed.filter((u) => u.defId !== 'villager');
         const villagers = boxed.filter((u) => u.defId === 'villager');
-        const chosen = ev.altKey
-          ? villagers
-          : military.length > 0
-            ? military
-            : boxed;
+        const chosen = ev.altKey ? villagers : military.length > 0 ? military : boxed;
         for (const u of chosen) selectedIds.add(u.id);
         if (chosen.length > 0) sound.playSelectUnit();
       }
@@ -774,6 +1043,7 @@ function bindInputEvents(): void {
     if (ev.target instanceof HTMLSelectElement || ev.target instanceof HTMLInputElement) return;
 
     if (ev.code === 'KeyT') {
+      if (lobbyModal.isOpen()) return;
       const p0 = latestSnapshot?.players.find((p) => p.playerId === 0);
       if (p0) techTreeModal.toggle(p0.civId, p0.age, p0.researchedTechIds);
       return;
@@ -784,6 +1054,10 @@ function bindInputEvents(): void {
         techTreeModal.hide();
         return;
       }
+      if (lobbyModal.isOpen()) {
+        lobbyModal.hide();
+        return;
+      }
       pendingBuildDefId = null;
       setAttackMoveMode(false);
       world?.updateBuildGhost(0, 0, 2, 2, false);
@@ -792,7 +1066,7 @@ function bindInputEvents(): void {
       return;
     }
 
-    if (techTreeModal.isOpen()) return;
+    if (isModalOpen()) return;
 
     world?.cameraRig.setKey(ev.code, true);
 
@@ -860,7 +1134,7 @@ function selectNextIdleVillager(): void {
   updateHud();
 }
 
-function startMatch(playerCivId: string, templateId: string, seed: number): void {
+function startMatch(cfg: SkirmishLaunchConfig): void {
   if (worker) worker.terminate();
   if (world) {
     world.dispose();
@@ -870,6 +1144,7 @@ function startMatch(playerCivId: string, templateId: string, seed: number): void
   controlGroups.clear();
   pendingBuildDefId = null;
   setAttackMoveMode(false);
+  hideCmdTooltip();
   lastCommandKey = '';
 
   worker = new Worker(new URL('./worker/sim.worker.ts', import.meta.url), { type: 'module' });
@@ -879,6 +1154,8 @@ function startMatch(playerCivId: string, templateId: string, seed: number): void
       currentMap = msg.map;
       latestSnapshot = msg.snapshot;
       world = new WorldRenderer(canvas, currentMap, assets);
+      world.onDepositFeedback = () => sound.playDepositResource();
+      world.onWorkTickFeedback = (kind) => sound.playWorkTick(kind);
       minimap = new MinimapRenderer(minimapCanvas, currentMap, (tx, ty) => {
         world?.cameraRig.focusOnTile(tx, ty);
       });
@@ -889,8 +1166,10 @@ function startMatch(playerCivId: string, templateId: string, seed: number): void
       }
       world.syncSnapshot(latestSnapshot, selectedIds);
       updateHud();
-      const mapName = registry.mapTemplates.get(templateId)?.displayName ?? templateId;
-      showToast(`战场已就绪：【${mapName}】· 按 T 查看科技树 · Q/W/E/R 闪电操作`);
+      const mapName = registry.mapTemplates.get(cfg.templateId)?.displayName ?? cfg.templateId;
+      const civName = registry.civilizations.get(cfg.playerCivId)?.displayName ?? cfg.playerCivId;
+      const enemyName = registry.civilizations.get(cfg.enemyCivId)?.displayName ?? cfg.enemyCivId;
+      showToast(`【${civName}】vs【${enemyName}】· ${mapName} (${cfg.aiDifficulty})`);
     } else if (msg.type === 'snapshot') {
       latestSnapshot = msg.snapshot;
       for (const e of latestSnapshot.events) {
@@ -940,14 +1219,14 @@ function startMatch(playerCivId: string, templateId: string, seed: number): void
     }
   };
 
-  const enemyPool = ['steppe_khanate', 'xuanyao_dynasty', 'crescent_sultanate', 'aegis_kingdom'];
-  const enemyCivId = enemyPool.find((c) => c !== playerCivId) ?? 'steppe_khanate';
   const initMsg: ClientToWorkerMsg = {
     type: 'init',
-    seed,
-    playerCivId,
-    enemyCivId,
-    templateId,
+    seed: cfg.seed,
+    playerCivId: cfg.playerCivId,
+    enemyCivId: cfg.enemyCivId,
+    aiDifficulty: cfg.aiDifficulty,
+    templateId: cfg.templateId,
+    mapSize: cfg.mapSize,
   };
   worker.postMessage(initMsg);
 }
@@ -957,30 +1236,27 @@ async function bootstrap(): Promise<void> {
   await assets.init();
   bindInputEvents();
 
-  document.getElementById('btn-idle-vil')?.addEventListener('click', selectNextIdleVillager);
-  document.getElementById('btn-center-tc')?.addEventListener('click', centerOnTownCenter);
-  document.getElementById('btn-tech-tree')?.addEventListener('click', () => {
+  const openTechTree = () => {
     const p0 = latestSnapshot?.players.find((p) => p.playerId === 0);
     if (p0) techTreeModal.toggle(p0.civId, p0.age, p0.researchedTechIds);
+  };
+
+  document.getElementById('btn-idle-vil')?.addEventListener('click', selectNextIdleVillager);
+  document.getElementById('btn-center-tc')?.addEventListener('click', centerOnTownCenter);
+  document.getElementById('btn-tech-tree')?.addEventListener('click', openTechTree);
+  civBadgeEl.addEventListener('click', openTechTree);
+  document.getElementById('btn-lobby')?.addEventListener('click', () => {
+    lobbyModal.show(currentMatchConfig);
   });
   muteBtnEl.addEventListener('click', () => {
     const muted = sound.toggleMute();
     muteBtnEl.textContent = muted ? '🔇' : '🔊';
   });
-
   document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((btn) => {
     btn.addEventListener('click', () => setSpeed(Number(btn.dataset.speed)));
   });
 
-  const restart = () => {
-    matchSeed += 73;
-    startMatch(civSelectEl.value, mapSelectEl.value, matchSeed);
-  };
-  document.getElementById('btn-new-match')?.addEventListener('click', restart);
-  civSelectEl.addEventListener('change', restart);
-  mapSelectEl.addEventListener('change', restart);
-
-  startMatch(civSelectEl.value, mapSelectEl.value, matchSeed);
+  startMatch(currentMatchConfig);
 
   let prevTime = performance.now();
   let fpsFrames = 0;
@@ -998,9 +1274,24 @@ async function bootstrap(): Promise<void> {
     }
 
     if (world) {
+      // Subtle edge-scrolling when pointer nears viewport border (disabled inside modals)
+      if (pointerInsideWindow && !isModalOpen()) {
+        const edge = 10;
+        const speedPx = 420 * dt;
+        let dx = 0;
+        let dy = 0;
+        if (pointerClientX < edge) dx = speedPx;
+        else if (pointerClientX > window.innerWidth - edge) dx = -speedPx;
+        if (pointerClientY > 42 && pointerClientY < 42 + edge) dy = speedPx;
+        else if (pointerClientY > window.innerHeight - edge) dy = -speedPx;
+        if (dx !== 0 || dy !== 0) {
+          world.cameraRig.panByScreenDelta(dx, dy, window.innerHeight);
+        }
+      }
+
       world.renderFrame(dt);
       const rect = canvas.getBoundingClientRect();
-      world.renderWorldOverlay(overlayCtx, rect, selectedIds);
+      world.renderWorldOverlay(overlayCtx, rect, selectedIds, currentHoverBadge);
       if (minimap && latestSnapshot) {
         minimap.render(latestSnapshot, world.cameraRig, rect);
       }

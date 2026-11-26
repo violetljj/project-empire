@@ -32,7 +32,11 @@
 
 ---
 
-## 3. Blender 5.3.0 自动化构建规范
+## 3. Blender 5.3.0 自动化构建规范（Concept-to-3D 精品闭环）
+* **推荐精品工作流（尤其是地标建筑、四文明建筑风格、场景生态与精锐兵种）**：
+  1. **先出概念参考图**（保存至 `packages/assets-gen/concepts/`）：按统一「风格化暖调中世纪绘本微缩沙盘」基调、38° 等距 3/4 视角生成风格板/三视图，锁定剪影比例、屋顶弧度、文化纹样与配色；
+  2. **照图精雕建模**：在 Blender 5.3.0 Python 脚本中对照概念图还原建筑层次、倒角、檐口、拱廊、道具与顶点色 AO 明暗过渡；
+  3. **等距预览对比自审**：渲染 `packages/assets-gen/previews/` 等距预览图与概念图对比，修正剪影或色彩偏差后再输出最终 `.glb`。
 * 统一调用封装：`packages/assets-gen/blender/common_utils.py`
 * 统一构建命令：`pnpm assets:build`（自动探测 `F:\SteamLibrary\steamapps\common\Blender\blender.exe`，批量运行无头 Python 脚本生成 `.glb`，并编译 `packages/client/public/assets/manifest.json`）。
 * 所有输出 `.glb` 放置在 `packages/client/public/assets/models/<category>/<asset_id>.glb`，由 `manifest.json` 映射至逻辑 `defId + archSet + age`。

@@ -1,0 +1,145 @@
+import { MILLI_TILE, type Vec2i } from '@empire/contracts';
+import { milliToTile } from '@empire/math';
+import type { MarchOrder } from './march.js';
+import type { NavGrid } from './nav-grid.js';
+
+interface Entry {
+  id: number;
+  position: Vec2i;
+  route: readonly Vec2i[];
+  order: MarchOrder;
+}
+
+interface Throat {
+  axis: 'x' | 'y';
+  entrance: number;
+  exit: number;
+  middle: number;
+  width: number;
+  sign: number;
+  key: string;
+}
+
+interface Lane {
+  gate: Throat;
+  members: Entry[];
+}
+
+const MAX_WIDTH = 3;
+const PRESSURE_PER_TILE = 20;
+
+/** Find the first enclosed cross-section actually traversed by a route. */
+export class ChokeTraffic {
+  private readonly routes = new WeakMap<MarchOrder, { revision: number; gate?: Throat }>();
+  private readonly peaks = new WeakMap<MarchOrder['group'], Map<string, number>>();
+
+  constructor(private readonly nav: NavGrid) {}
+
+  private section(entry: Entry, x: number, y: number, axis: 'x' | 'y', sign: number): Throat | undefined {
+    const { mask, team } = entry.order.profile;
+    const along = axis === 'x' ? x : y;
+    const across = axis === 'x' ? y : x;
+    const open = (a: number, b: number) => axis === 'x'
+      ? this.nav.isWalkable(a, b, mask, team) : this.nav.isWalkable(b, a, mask, team);
+    let lo = across;
+    let hi = across;
+    while (across - lo < MAX_WIDTH && open(along, lo - 1)) lo--;
+    if (across - lo >= MAX_WIDTH) return;
+    while (hi - lo < MAX_WIDTH && open(along, hi + 1)) hi++;
+    const width = hi - lo + 1;
+    if (width > MAX_WIDTH) return;
+    const same = (a: number) => {
+      if (open(a, lo - 1) || open(a, hi + 1)) return false;
+      for (let b = lo; b <= hi; b++) if (!open(a, b)) return false;
+      return true;
+    };
+    let first = along;
+    let last = along;
+    while (same(first - 1)) first--;
+    while (same(last + 1)) last++;
+    const entrance = (sign > 0 ? first : last + 1) * MILLI_TILE;
+    const exit = (sign > 0 ? last + 1 : first) * MILLI_TILE;
+    const middle = (lo + hi + 1) * (MILLI_TILE / 2);
+    // An order ending inside the opening must be able to take up its berth.
+    if (sign * (entry.order.goal[axis] - exit) < 0) return;
+    return { axis, sign, entrance, exit, middle, width, key: [axis, sign, entrance, exit, lo, hi].join('/') };
+  }
+
+  private locate(entry: Entry): Throat | undefined {
+    let from = entry.position;
+    const sample = MILLI_TILE / 2;
+    for (const to of entry.route) {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const steps = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / sample);
+      for (let i = 1; i <= steps; i++) {
+        const x = milliToTile(from.x + Math.trunc(dx * i / steps));
+        const y = milliToTile(from.y + Math.trunc(dy * i / steps));
+        // A diagonal approach can enter a gate almost parallel to its wall.
+        if (dx) {
+          const gate = this.section(entry, x, y, 'x', Math.sign(dx));
+          if (gate) return gate;
+        }
+        if (dy) {
+          const gate = this.section(entry, x, y, 'y', Math.sign(dy));
+          if (gate) return gate;
+        }
+      }
+      from = to;
+    }
+  }
+
+  schedule(entries: readonly Entry[]): Set<number> {
+    const held = new Set<number>();
+    if (entries.length <= PRESSURE_PER_TILE) return held;
+    const batches = new Map<MarchOrder['group'], Map<string, Lane>>();
+    for (const e of entries) {
+      if (!e.order.shared || !e.route.length) continue;
+      let memo = this.routes.get(e.order);
+      if (!memo || memo.revision !== this.nav.revision) {
+        memo = { revision: this.nav.revision, gate: this.locate(e) };
+        this.routes.set(e.order, memo);
+      }
+      const gate = memo.gate;
+      if (!gate) continue;
+      const lanes = batches.get(e.order.group) ?? new Map<string, Lane>();
+      const lane = lanes.get(gate.key) ?? { gate, members: [] };
+      lane.members.push(e);
+      lanes.set(gate.key, lane);
+      batches.set(e.order.group, lanes);
+    }
+    for (const [group, lanes] of batches) {
+      const history = this.peaks.get(group) ?? new Map<string, number>();
+      this.peaks.set(group, history);
+      for (const [key, { gate, members }] of lanes) {
+        const peak = Math.max(history.get(key) ?? 0, members.length);
+        history.set(key, peak);
+        if (peak <= gate.width * PRESSURE_PER_TILE) continue;
+        const side = gate.axis === 'x' ? 'y' : 'x';
+        const pending: Array<{ id: number; distanceSq: number }> = [];
+        let atEntrance = 0;
+        let spacing = 0;
+        for (const e of members) {
+          spacing = Math.max(spacing, 2 * e.order.profile.radius + 90);
+          const depth = gate.sign * (gate.entrance - e.position[gate.axis]);
+          if (depth <= 0) {
+            if (-depth < 2 * e.order.profile.radius) atEntrance++;
+            continue;
+          }
+          const offset = e.position[side] - gate.middle;
+          const distanceSq = depth * depth + offset * offset;
+          pending.push({ id: e.id, distanceSq });
+        }
+        pending.sort((a, b) => a.distanceSq - b.distanceSq || a.id - b.id);
+        for (let i = 0; i < pending.length; i++) {
+          const candidate = pending[i]!;
+          // Admit only as many approach rows as physically fit between this unit
+          // and the entrance. The rest remain solid, behind the advancing rows.
+          const row = Math.floor((i + atEntrance) / gate.width);
+          if (row > 0 && (row * spacing) ** 2 > candidate.distanceSq) held.add(candidate.id);
+        }
+      }
+    }
+    return held;
+  }
+}

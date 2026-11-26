@@ -1,5 +1,6 @@
 import {
   SIM_TICK_MS,
+  type AIDifficulty,
   type MapDocument,
   type RenderSnapshot,
   type SimCommand,
@@ -8,7 +9,15 @@ import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { SimEngine, generateStarterMap } from '@empire/sim';
 
 export type ClientToWorkerMsg =
-  | { type: 'init'; seed: number; playerCivId: string; enemyCivId: string; templateId: string }
+  | {
+      type: 'init';
+      seed: number;
+      playerCivId: string;
+      enemyCivId: string;
+      aiDifficulty: AIDifficulty;
+      templateId: string;
+      mapSize: number;
+    }
   | { type: 'command'; command: SimCommand }
   | { type: 'set_speed'; speed: number };
 
@@ -40,13 +49,15 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
   const msg = ev.data;
   if (msg.type === 'init') {
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+    const size = Math.max(48, Math.min(128, msg.mapSize || 64));
     const map = generateStarterMap({
       templateId: msg.templateId,
       seed: msg.seed,
-      width: 64,
-      height: 64,
+      width: size,
+      height: size,
       playerCount: 2,
     });
+    const enemyCiv = registry.civilizations.get(msg.enemyCivId);
     engine = new SimEngine(registry, {
       seed: msg.seed,
       map,
@@ -61,12 +72,12 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
         },
         {
           playerId: 1,
-          name: '边境汗国 (AI)',
+          name: `${enemyCiv?.displayName ?? '边境劲敌'} (AI)`,
           civId: msg.enemyCivId,
           team: 1,
           colorIndex: 1,
           isAI: true,
-          aiDifficulty: 'standard',
+          aiDifficulty: msg.aiDifficulty,
         },
       ],
     });

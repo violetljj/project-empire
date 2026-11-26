@@ -83,6 +83,27 @@ export class AssetManager {
     return this.textureCache.get(key);
   }
 
+  hasModel(logicalKey: string): boolean {
+    if (!this.manifest) return false;
+    const entry = this.manifest.models.find((m) => m.logicalKey === logicalKey);
+    return Boolean(entry && this.prototypeCache.has(entry.id));
+  }
+
+  createPropVisual(logicalKey: string): THREE.Group | null {
+    if (!this.manifest) return null;
+    const entry = this.manifest.models.find((m) => m.logicalKey === logicalKey);
+    const proto = entry ? this.prototypeCache.get(entry.id) : undefined;
+    if (!proto) return null;
+    const clone = SkeletonUtils.clone(proto.scene) as THREE.Group;
+    clone.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    return clone;
+  }
+
   getIconUrl(defId: string, archStyle: ArchStyleId = 'west_europe', age: AgeId = 'dark'): string | undefined {
     if (!this.manifest) return undefined;
     const entry = this.resolveEntry(defId, archStyle, age);

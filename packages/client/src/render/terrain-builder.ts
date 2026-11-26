@@ -136,6 +136,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager): Terrai
   geo.computeVertexNormals();
 
   const texGrass = assets?.getTexture('grass');
+  const texMeadow = assets?.getTexture('meadow_flowers') ?? texGrass;
   const texDirt = assets?.getTexture('dirt_path');
   const texRock = assets?.getTexture('cliff_rock');
   const texSand = assets?.getTexture('shallow_sand');
@@ -148,9 +149,10 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager): Terrai
   });
 
   // Inject seamless 4-texture terrain splatting while preserving Three.js PBR shadows & tone mapping
-  if (texGrass && texDirt && texRock && texSand) {
+  if (texGrass && texMeadow && texDirt && texRock && texSand) {
     terrainMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTexGrass = { value: texGrass };
+      shader.uniforms.uTexMeadow = { value: texMeadow };
       shader.uniforms.uTexDirt = { value: texDirt };
       shader.uniforms.uTexRock = { value: texRock };
       shader.uniforms.uTexSand = { value: texSand };
@@ -175,6 +177,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager): Terrai
           '#include <common>',
           `#include <common>
            uniform sampler2D uTexGrass;
+           uniform sampler2D uTexMeadow;
            uniform sampler2D uTexDirt;
            uniform sampler2D uTexRock;
            uniform sampler2D uTexSand;
@@ -183,7 +186,10 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager): Terrai
         )
         .replace(
           '#include <color_fragment>',
-          `vec3 cGrass = texture2D(uTexGrass, vWorldXz).rgb;
+          `vec3 cGrassBase = texture2D(uTexGrass, vWorldXz).rgb;
+           vec3 cMeadow = texture2D(uTexMeadow, vWorldXz * 0.85).rgb;
+           float meadowMix = smoothstep(0.35, 0.75, sin(vWorldXz.x * 1.7) * cos(vWorldXz.y * 1.7) * 0.5 + 0.5);
+           vec3 cGrass = mix(cGrassBase, cMeadow, meadowMix * 0.45);
            vec3 cDirt  = texture2D(uTexDirt,  vWorldXz).rgb;
            vec3 cRock  = texture2D(uTexRock,  vWorldXz).rgb;
            vec3 cSand  = texture2D(uTexSand,  vWorldXz).rgb;
