@@ -4,6 +4,7 @@ import type { SimEngine } from '../engine.js';
 import type { EngineState } from '../engine/engine-state.js';
 import { cancelMarch, marchingUnits, releaseGarrison } from '../engine/unit-orders.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { edictGoldIncome } from './abilities-edicts.js';
 import { matchParam } from './civ-hooks.js';
 import { isMutualAlly, marketFeePercent } from './diplomacy.js';
 import { assignGatherTarget, isWithinInteractReach } from './economy.js';
@@ -103,7 +104,7 @@ function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState, bon
     const bonusPct = (bonuses.get(home.id) ?? 0) + matchParam(engine, owner, 'tradeBonusGoldPct');
     cart.tradeGoldCarried = Math.floor(baseGold * (100 + bonusPct) / 100);
   } else {
-    owner.resources.gold += cart.tradeGoldCarried ?? 0;
+    owner.resources.gold += edictGoldIncome(engine.registry, owner, cart.tradeGoldCarried ?? 0);
     owner.resources.food += matchParam(engine, owner, 'tradeBonusFood');
     cart.tradeGoldCarried = 0;
   }

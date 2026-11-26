@@ -94,7 +94,9 @@ export class HierarchicalAIController implements IAIController {
     const nextAge = AGE_ORDER[AGE_ORDER.indexOf(view.age) + 1];
     const plan = seat.director.plan(frame, civ?.aiPreferredStrategy ?? 'boom_eco', seat.memory,
       nextAge ? this.registry.ages.get(nextAge) : undefined);
+    seat.director.enactEdict(frame, plan, this.registry.edicts.values());
     seat.tactics.defend(frame, seat.memory);
+    seat.base.resume(frame);
     const house = seat.economy.housing(frame);
     let built = !!house && seat.base.build(frame, house);
     const castle = plan.frontierDefense?.tags.includes('castle') ? plan.frontierDefense : undefined;

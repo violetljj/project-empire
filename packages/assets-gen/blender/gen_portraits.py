@@ -89,6 +89,7 @@ NEW_CIVS = {
     "wonder_west_europe_imperial": "奇观 · 金顶大教堂",
 }
 SIEGE_SUPPORT = {
+    "springald": "重型弩炮", "bombard_cannon": "重型加农炮",
     "battering_ram": "包铁冲车", "mangonel": "配重投石车", "monk": "僧侣",
     "skirmisher": "标枪散兵", "cavalry_archer": "轻装骑射手", "trebuchet": "巨型配重投石机",
 }
@@ -105,6 +106,7 @@ GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | {"farm":"麦田"},
 # Stage the character's signature gesture for the HUD, using only poses in
 # the shipped GLB. Azimuth is measured from the front, elevation is always 38°.
 PORTRAIT_POSES = {
+    "springald": ("idle", 1, 52), "bombard_cannon": ("idle", 1, 54),
     "sheep": ("idle", 1, 43), "deer": ("walk", 4, 48), "sacred_site": ("idle", 1, 27),
     "militia": ("idle", 1, 24), "scout_cavalry": ("walk", 4, 46),
     "mill_dark": ("idle", 0, 22),

@@ -1,4 +1,5 @@
 import {
+  AGE_ORDER,
   FogState,
   GAIA_PLAYER_ID,
   type EntityId,
@@ -62,6 +63,11 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(p.civAttackBuffTicks ?? 0);
     h.writeInt(p.civAttackBuffPct ?? 0);
     h.writeInt(p.marketFeePercent ?? -1);
+    h.writeInt(p.prestige ?? 0);
+    h.writeString(p.activeEdictId ?? '');
+    h.writeInt(p.activeEdictTicks ?? 0);
+    h.writeInt(p.edictCooldownTicks ?? 0);
+    for (const age of AGE_ORDER) h.writeString(p.chosenAgeBranches?.[age] ?? '');
     for (const otherId of playerIds) h.writeString(getStance(p, otherId));
     h.writeInt(p.researchedTechIds.size);
     for (const techId of [...p.researchedTechIds].sort()) h.writeString(techId);
@@ -93,6 +99,9 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(e.chargeDistMilli ?? 0);
     h.writeInt(e.chargeReady ? 1 : 0);
     h.writeInt(e.bracing ? 1 : 0);
+    h.writeString(e.activeAbilityId ?? '');
+    h.writeInt(e.activeAbilityTicks ?? 0);
+    h.writeInt(e.abilityCooldownTicks ?? 0);
     h.writeInt(e.convertTargetId ?? -1);
     h.writeInt(e.convertProgressTicks ?? 0);
     h.writeInt(e.convertCooldownTicks ?? 0);
@@ -130,6 +139,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     for (const item of e.productionQueue) {
       h.writeString(item.kind);
       h.writeString(item.id);
+      if (item.kind === 'age') h.writeString(item.branchId ?? '');
       h.writeInt(item.progressTicks);
       h.writeInt(item.totalTicks);
     }
@@ -139,6 +149,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
   h.writeInt(engine.projectiles.length);
   for (const shot of engine.projectiles) {
     h.writeInt(shot.id);
+    h.writeString(shot.kind);
     h.writeInt(shot.ownerId);
     h.writeInt(shot.sourceEntityId);
     h.writeInt(shot.targetEntityId ?? -1);
@@ -220,6 +231,9 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
     resources: { ...player.resources },
     population: player.population,
     populationCap: player.populationCap,
+    prestige: player.prestige ?? 0,
+    activeEdictId: player.activeEdictId,
+    edictCooldownTicks: player.edictCooldownTicks ?? 0,
     mapWidth: engine.map.width,
     mapHeight: engine.map.height,
     ownEntities,
@@ -317,6 +331,9 @@ export function getRenderSnapshot(
       chargeReady: e.chargeReady,
       bracing: e.bracing,
       convertingTargetId: e.convertTargetId,
+      activeAbility: e.activeAbilityId ? { id: e.activeAbilityId,
+        label: engine.registry.abilities.get(e.activeAbilityId)!.displayName, remainingTicks: e.activeAbilityTicks! } : undefined,
+      abilityCooldownTicks: e.abilityCooldownTicks ?? 0,
       rallyX: e.rallyPoint?.x,
       rallyY: e.rallyPoint?.y,
       productionQueue: e.productionQueue.length > 0 ? e.productionQueue.map((q) => ({ ...q })) : undefined,
@@ -350,6 +367,11 @@ export function getRenderSnapshot(
     autopilotStatus: p.autopilotStatus,
     activeCivBuff: p.civAttackBuffTicks && p.civBuffLabel ?
       { label: p.civBuffLabel, remainingTicks: p.civAttackBuffTicks } : undefined,
+    prestige: p.prestige ?? 0,
+    chosenAgeBranches: { ...p.chosenAgeBranches },
+    activeEdict: p.activeEdictId ? { id: p.activeEdictId,
+      label: engine.registry.edicts.get(p.activeEdictId)!.displayName, remainingTicks: p.activeEdictTicks! } : undefined,
+    edictCooldownTicks: p.edictCooldownTicks ?? 0,
   }));
 
   const events = takeSnapshotEvents(state, viewerPlayerId, engine.tick);

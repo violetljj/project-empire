@@ -18,6 +18,7 @@ import type { AssetManager } from '../assets/asset-manager.js';
 import { IsometricCameraRig } from './camera-rig.js';
 import { buildTerrainRig, type TerrainRig } from './terrain-builder.js';
 import { VfxSystem, type HoverBadgeInfo } from './vfx-system.js';
+import { AbilityFx } from './ability-fx.js';
 import { BattleLighting } from './battle-lighting.js';
 import { SceneryFog, type FogSubject } from './scenery-fog.js';
 import { SelectionRings } from './selection-rings.js';
@@ -25,7 +26,7 @@ import { buildRiverbankProps } from './riverbank-props.js';
 import { RiverReflections } from './river-reflections.js';
 import { ResourceVisual } from './resource-visuals.js';
 import { BuildingFoundations, BuildingGhost, BuildingLifecycleFx, FieldRings, prepareGateModel } from './building-lifecycle-fx.js';
-import { addMinimapFlare } from './minimap.js';
+import { addMinimapEdict, addMinimapFlare } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx, EntitySurface } from './entity-death-fx.js';
 import { AtmosphereFx } from './atmosphere-fx.js';
@@ -85,6 +86,7 @@ export class WorldRenderer {
   readonly cameraRig: IsometricCameraRig;
   readonly terrain: TerrainRig;
   readonly vfx: VfxSystem;
+  private readonly abilityFx: AbilityFx;
 
   private readonly entityNodes = new Map<EntityId, EntityVisualNode>();
   private readonly lighting: BattleLighting;
@@ -146,6 +148,7 @@ export class WorldRenderer {
     this.scene.add(this.terrain.group);
     this.riverbank = this.scatterSceneProps(map);
     this.vfx = new VfxSystem(this.scene, this.terrain.fogTexture);
+    this.abilityFx = new AbilityFx(this.scene, this.terrain, this.vfx, (x, z) => addMinimapEdict(this.map, x, z));
 
     this.rallyMarker = new THREE.Group();
     const pole = new THREE.Mesh(
@@ -356,9 +359,10 @@ export class WorldRenderer {
     const impacts: Array<{ x: number; z: number }> = [];
     this.vfx.syncProjectiles(snapshot, (x, z, kind) => {
       impacts.push({ x, z });
-      this.vfx.spawnCombatHit(x, this.terrain.getHeightAtWorld(x, z) + 0.21, z, kind);
-      this.onCombatHitFeedback?.(kind);
-    });
+      const normal = kind === 'cannonball' ? this.terrain.getNormalAtWorld(x, z, this.groundNormal) : undefined;
+      this.vfx.spawnCombatHit(x, this.terrain.getHeightAtWorld(x, z) + 0.21, z, kind, normal);
+      this.onCombatHitFeedback?.(kind === 'cannonball' ? 'siege' : kind);
+    }, this.terrain.getHeightAtWorld);
     const markets = snapshot.entities.filter(e => (e.defId === 'market' || e.defId === 'neutral_market') && e.constructionProgress === 1);
     const aliveIds = new Set<EntityId>();
 
@@ -484,6 +488,7 @@ export class WorldRenderer {
       }
     }
     this.vfx.syncTactics(snapshot, this.entityNodes, this.terrain.getHeightAtWorld);
+    this.abilityFx.sync(snapshot, this.entityNodes);
     this.updateRallyMarker(selectedIds);
   }
 
@@ -665,7 +670,9 @@ export class WorldRenderer {
 
     if (node.isTranslating && node.fog.state === FogState.VISIBLE) {
       node.stepTravel += distance;
-      const spacing = node.entity.chargeReady ? 0.32 : node.leansOnSlopes ? 0.79 : 0.58;
+      const laden = node.entity.kind === 'unit' && (node.entity.garrisonCount ?? 0) > 0;
+      const heavySteps = node.entity.chargeReady || laden;
+      const spacing = heavySteps ? 0.32 : node.leansOnSlopes ? 0.79 : 0.58;
       if (node.stepTravel >= spacing) {
         node.stepTravel %= spacing;
         const x = node.root.position.x - forwardX * 0.14;
@@ -673,7 +680,7 @@ export class WorldRenderer {
         const tile = Math.floor(z) * this.map.width + Math.floor(x);
         const water = this.map.terrain[tile] === 'shallow_water';
         const surface = water ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z);
-        this.vfx.spawnFootstep(x, surface, z, water, node.currentYaw, node.entity.chargeReady);
+        this.vfx.spawnFootstep(x, surface, z, water, node.currentYaw, heavySteps);
       }
     }
   }
@@ -732,12 +739,14 @@ export class WorldRenderer {
 
       if (visible && node.entity.kind === 'unit' && !node.isTranslating) this.updateWorkFx(node, gameDt);
     }
+    this.abilityFx.update(gameDt);
     this.vfx.update(gameDt, dtSec);
     this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001);
     this.post.render();
   }
 
   dispose(): void {
+    this.abilityFx.dispose();
     this.deaths.dispose();
     for (const node of this.entityNodes.values()) this.releaseNode(node);
     this.entityNodes.clear();

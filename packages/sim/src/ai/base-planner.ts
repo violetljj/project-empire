@@ -120,6 +120,35 @@ export class BasePlanner {
   // The view has no terrain or rejection events. Rotate away from a rejected footprint.
   private readonly attempted = new Map<string, number>();
   private readonly stationaryBuilders = new Set<number>();
+  private readonly siteProgress = new Map<number, { progress: number; since: number }>();
+
+  /** Resume abandoned or stalled foundations (e.g. builder killed, evacuated, or wedged). */
+  resume(frame: AIFrame): void {
+    const { view, budget } = frame;
+    const activeSites = new Set<number>();
+    const threats = view.visibleEnemies.filter(e => frame.enemyDefs.get(e.defId)?.combat);
+    for (const site of frame.own) {
+      const progress = site.constructionProgress ?? 1;
+      if (progress >= 1 || frame.defs.get(site.defId)?.kind !== 'building') continue;
+      activeSites.add(site.id);
+      const prev = this.siteProgress.get(site.id);
+      if (!prev || progress > prev.progress) {
+        this.siteProgress.set(site.id, { progress, since: view.tick });
+        continue;
+      }
+      if (view.tick - prev.since < 160 || threats.some(t => distance2(t, site) < 4500 ** 2)) continue;
+      const worker = frame.workers
+        .filter(w => w.action !== 'building' && w.action !== 'returning' && budget.available(w.id))
+        .sort((a, b) => distance2(a, site) - distance2(b, site) || a.id - b.id)[0];
+      if (!worker) continue;
+      if (budget.issue({ type: 'gather', playerId: view.playerId, entityIds: [worker.id], resourceEntityId: site.id })) {
+        prev.since = view.tick;
+      }
+    }
+    for (const id of this.siteProgress.keys()) {
+      if (!activeSites.has(id)) this.siteProgress.delete(id);
+    }
+  }
 
   build(frame: AIFrame, def: EntityDef, anchor?: VisibleEntityView): boolean {
     const { home, view, budget } = frame;

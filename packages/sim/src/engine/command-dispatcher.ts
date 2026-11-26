@@ -2,6 +2,7 @@ import { AGE_ORDER, type ResourceBundle, type SimCommand } from '@empire/contrac
 import { milliToTile } from '@empire/math';
 import { StarterAIController } from '../ai/starter-ai.js';
 import type { SimEngine } from '../engine.js';
+import { enactEdict, useAbility } from '../systems/abilities-edicts.js';
 import { rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
 import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
 import { assignGatherTarget } from '../systems/economy.js';
@@ -35,6 +36,12 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
   if (!player || (player.defeated && !cmd.type.startsWith('debug_'))) return;
 
   switch (cmd.type) {
+    case 'use_ability':
+      useAbility(engine, state, player, cmd.entityIds, cmd.abilityId);
+      break;
+    case 'enact_edict':
+      enactEdict(engine, state, player, cmd.edictId);
+      break;
     case 'set_player_autopilot': {
       const difficulty = cmd.difficulty ?? 'grandmaster';
       const mode = cmd.mode ?? 'full';
@@ -319,20 +326,23 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
 
     case 'advance_age': {
       const building = engine.entities.get(cmd.buildingId);
-      if (!building || building.ownerId !== cmd.playerId || !building.isComplete) return;
+      if (!building || building.ownerId !== cmd.playerId || !building.isComplete || building.action === 'dead') return;
       const bDef = engine.getDefForEntity(building);
       if (!bDef.production?.canAdvanceAge) return;
       const curIdx = AGE_ORDER.indexOf(player.age);
       const targetIdx = AGE_ORDER.indexOf(cmd.targetAge);
       if (targetIdx !== curIdx + 1) return;
       const ageDef = engine.registry.getAge(cmd.targetAge);
-      if (building.productionQueue.some((q) => q.kind === 'age')) return;
+      for (const host of engine.entities.values()) {
+        if (host.ownerId === cmd.playerId && host.action !== 'dead' && host.productionQueue.some(q => q.kind === 'age')) return;
+      }
       if (!hasResources(player, ageDef.advanceCost)) return;
 
       spendResources(player, ageDef.advanceCost);
       building.productionQueue.push({
         kind: 'age',
         id: cmd.targetAge,
+        branchId: cmd.branchId,
         progressTicks: 0,
         totalTicks: Math.max(1, ageDef.advanceTicks),
       });
@@ -369,10 +379,10 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       const host = engine.entities.get(cmd.buildingId);
       if (!host || host.ownerId !== cmd.playerId || !host.isComplete || host.action === 'dead') return;
       const def = engine.getDefForEntity(host);
-      if (def.kind !== 'building' || !def.garrison || host.garrisonedIds.length >= def.garrison.capacity) return;
+      if (!def.garrison || host.garrisonedInId !== undefined || host.garrisonedIds.length >= def.garrison.capacity) return;
       const { allowedTags } = def.garrison;
       for (const unit of marchingUnits(engine, cmd.entityIds, cmd.playerId)) {
-        if (!engine.getDefForEntity(unit).tags.some(t => allowedTags.includes(t))) continue;
+        if (unit.id === host.id || unit.garrisonedIds.length || !engine.getDefForEntity(unit).tags.some(t => allowedTags.includes(t))) continue;
         cancelMarch(state, unit);
         unit.gatherTargetId = undefined;
         unit.dropOffTargetId = undefined;

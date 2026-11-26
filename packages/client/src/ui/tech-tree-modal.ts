@@ -187,8 +187,8 @@ export class TechTreeModal {
           { kind: 'tech', id: 'chemistry' },
           { kind: 'tech', id: 'siege_engineers' },
           { kind: 'entity', id: 'siege_workshop' },
-          { kind: 'entity', id: 'battering_ram' },
-          { kind: 'entity', id: 'mangonel' },
+          ...(this.registry.getEntity('siege_workshop').production?.trainableIds ?? [])
+            .map(id => ({ kind: 'entity' as const, id })),
           { kind: 'entity', id: 'monastery' },
           { kind: 'entity', id: 'monk' },
         ],

@@ -1,4 +1,5 @@
-import { AGE_ORDER, type CivilizationDef, type EntityRenderState, type PlayerHudState, type ResourceBundle } from '@empire/contracts';
+import { AGE_ORDER, SIM_TPS, type CivilizationDef, type EntityRenderState, type PlayerHudState, type ResourceBundle } from '@empire/contracts';
+import { ageAdvanceIssue, openAgeBranchModal } from '../ui/age-branch-modal.js';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
 import { cancelWallConstruction } from './battlefield-orders.js';
 import { assets, canAttackGround, game, getMarketFeePercent, registry, sendCommand, setAttackMoveMode, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
@@ -18,6 +19,8 @@ interface CommandButton {
   tooltipHtml?: string;
   active?: boolean;
   affordable?: boolean;
+  disabled?: boolean;
+  status?: string;
   explicitKey?: string;
   iconDefId?: string;
   fallbackIconKey?: HudIconKey;
@@ -111,8 +114,8 @@ export function bindBuildTabs(updateHud: () => void): void {
   });
 }
 
-function createButtonAppender(p0: PlayerHudState): AddButton {
-  const hotkeyPool = ['Q', 'W', 'E', 'R', 'F', 'G', 'Z', 'X', 'C', 'V'];
+function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddButton {
+  const hotkeyPool = ['Q', 'W', 'E', 'R', 'F', 'G', 'Z', 'X', 'C', 'V'].filter(key => !reserved.has(key));
   let hkIdx = 0;
 
   return opts => {
@@ -122,7 +125,9 @@ function createButtonAppender(p0: PlayerHudState): AddButton {
       ? `<img class="cmd-icon" src="${iconUrl}" alt="" />`
       : hudIcon(opts.fallbackIconKey ?? 'research');
     const btn = document.createElement('button');
-    btn.className = `cmd-btn${opts.active ? ' active' : ''}${opts.affordable === false ? ' cant-afford' : ''}`;
+    btn.className = `cmd-btn${opts.active ? ' active' : ''}${opts.disabled || opts.affordable === false ? ' cant-afford' : ''}`;
+    btn.disabled = !!opts.disabled;
+    if (opts.status) btn.title = opts.status;
     btn.setAttribute('aria-label', opts.title + (key ? `（${key}）` : ''));
     if (opts.active !== undefined) btn.setAttribute('aria-pressed', String(opts.active));
     const shortTitle = opts.shortTitle ?? opts.title.replace(/^(训练 |研发 |升至)/, '');
@@ -131,7 +136,7 @@ function createButtonAppender(p0: PlayerHudState): AddButton {
       ${opts.badge ? `<span class="cmd-btn-badge">${opts.badge}</span>` : ''}
       <span class="cmd-icon-frame">${glyphHtml}</span>
       <span class="cmd-btn-title">${shortTitle}</span>
-      ${opts.affordable !== undefined && opts.costHtml ? `<span class="cmd-btn-cost">${opts.costHtml}</span>` : ''}
+      ${opts.status || (opts.affordable !== undefined && opts.costHtml) ? `<span class="cmd-btn-cost">${opts.status || opts.costHtml}</span>` : ''}
     `;
     if (opts.queueId) btn.dataset.queueId = opts.queueId;
     btn.addEventListener('click', opts.onClick);
@@ -151,7 +156,7 @@ function createButtonAppender(p0: PlayerHudState): AddButton {
     });
     btn.addEventListener('blur', hideCmdTooltip);
     cmdGridEl.appendChild(btn);
-    if (key) {
+    if (key && !btn.disabled) {
       // Hotkeys flash their tile so keyboard play gets the same feedback as a click.
       activeCommandHotkeys.set(`Key${key}`, () => {
         btn.classList.remove('flash');
@@ -163,7 +168,7 @@ function createButtonAppender(p0: PlayerHudState): AddButton {
   };
 }
 
-function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton): void {
+function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, ageIssue?: string): void {
   const bDef = registry.entities.get(first.defId);
   const trainableIds = [...(bDef?.production?.trainableIds ?? [])];
   if (first.defId === 'castle' && !trainableIds.includes(civ.uniqueUnitId)) {
@@ -175,7 +180,7 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
 
   for (const uId of trainableIds) {
     if (civ.disabledEntityIds.includes(uId)) continue;
-    const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, new Set(p0.researchedTechIds));
+    const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, new Set(p0.researchedTechIds), new Set(Object.values(p0.chosenAgeBranches ?? {})));
     if (AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
     const w = uDef.combat?.weapons[0];
     const attack = w
@@ -247,17 +252,14 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
           title: `升至${ageDef.displayName}`,
           costHtml: formatCostHtml(ageDef.advanceCost, p0.resources),
           affordable: canAfford(p0.resources, ageDef.advanceCost),
+          status: ageIssue && ageIssue !== '晋升资源不足' ? ageIssue : undefined,
+          disabled: !!ageIssue,
           fallbackIconKey: 'ageUp',
           queueId: nextAge,
-          tooltipHtml: `<strong>晋升 ${ageDef.displayName}</strong><div class="tip-desc">解锁全新建筑、精锐兵种、高阶科技与建筑外观蜕变。</div>`,
+          tooltipHtml: `<strong>晋升 ${ageDef.displayName}</strong><div class="tip-desc">${ageIssue ? `${ageIssue}。` : ''}解锁全新建筑、精锐兵种、高阶科技与双路线战略抉择。</div>`,
           onClick: () => {
             sound.playSelectBuilding();
-            sendCommand({
-              type: 'advance_age',
-              playerId: 0,
-              buildingId: first.id,
-              targetAge: nextAge,
-            });
+            openAgeBranchModal(first.id, nextAge);
           },
         });
       }
@@ -297,7 +299,7 @@ function addVillagerCommands(
         ];
   for (const bId of buildables) {
     if (civ.disabledEntityIds.includes(bId)) continue;
-    const bDef = registry.resolveEntityDef(bId, p0.civId, p0.age, new Set(p0.researchedTechIds));
+    const bDef = registry.resolveEntityDef(bId, p0.civId, p0.age, new Set(p0.researchedTechIds), new Set(Object.values(p0.chosenAgeBranches ?? {})));
     if (AGE_ORDER.indexOf(bDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
     if (bId === 'town_center' && AGE_ORDER.indexOf(p0.age) < AGE_ORDER.indexOf('castle')) continue;
     addBtn({
@@ -452,6 +454,39 @@ function addTacticalCommands(sel: EntityRenderState[], addBtn: AddButton, update
   });
 }
 
+const seconds = (ticks = 0) => Math.ceil(ticks / SIM_TPS);
+
+type AbilityButton = CommandButton & { explicitKey: string };
+
+function abilityButtons(selection: EntityRenderState[], playerId: number): AbilityButton[] {
+  const buttons: AbilityButton[] = [];
+  for (const ability of registry.abilities.values()) {
+    const units = selection.filter(e => e.kind === 'unit' && e.ownerId === playerId && e.action !== 'dead' &&
+      (ability.appliesToDefIds.includes(e.defId) || registry.getEntity(e.defId).tags.some(tag => ability.appliesToTags.includes(tag))));
+    if (!units.length) continue;
+    const ready = units.filter(e => !e.activeAbility?.remainingTicks && !e.abilityCooldownTicks);
+    const active = Math.max(...units.map(e => e.activeAbility?.id === ability.id ? seconds(e.activeAbility.remainingTicks) : 0));
+    const timeToReady = Math.min(...units.map(e => seconds(Math.max(e.abilityCooldownTicks ?? 0, e.activeAbility?.remainingTicks ?? 0))));
+    const status = ready.length ? (units.length === 1 ? '就绪' : `${ready.length}/${units.length} 就绪`) :
+      active ? `生效 ${active}s` : `冷却 ${timeToReady}s`;
+    buttons.push({
+      title: ability.displayName, explicitKey: ability.hotkey.toUpperCase(), status, active: active > 0,
+      costHtml: '', disabled: ready.length === 0,
+      fallbackIconKey: ability.effects.meleeArmorAdd ? 'shield' : ability.effects.speedPct > 0 ? 'speed' : 'attackMove',
+      tooltipHtml: `<strong>${ability.displayName}</strong><div class="tip-desc">${ability.description}</div>`,
+      onClick: () => sendCommand({ type: 'use_ability', playerId, abilityId: ability.id, entityIds: ready.map(e => e.id) }),
+    });
+  }
+  // A shared hotkey triggers the first ready card; the remaining cards stay clickable.
+  const owners = new Map<string, AbilityButton>();
+  for (const btn of buttons) {
+    const owner = owners.get(btn.explicitKey);
+    if (!owner || (owner.disabled && !btn.disabled)) owners.set(btn.explicitKey, btn);
+  }
+  for (const btn of buttons) if (owners.get(btn.explicitKey) !== btn) btn.explicitKey = '';
+  return buttons;
+}
+
 export function renderCommandButtons(
   sel: EntityRenderState[],
   p0: PlayerHudState,
@@ -486,7 +521,12 @@ export function renderCommandButtons(
   const queueKey = (first.productionQueue ?? []).map((q) => q.id).join(',');
   const prices = game.latestSnapshot?.marketPrices;
   const civicKey = [first.townBellActive, first.gateLocked, p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone].join('/');
-  const cmdKey = `${sel.map(e => e.id).join(',')}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.age}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
+  const nextAge = AGE_ORDER[AGE_ORDER.indexOf(p0.age) + 1];
+  const ageIssue = isSingleBuilding && nextAge && registry.getEntity(first.defId).production?.canAdvanceAge
+    ? ageAdvanceIssue(first.id, nextAge) : undefined;
+  const selectionKey = sel.map(e => [e.id, e.activeAbility?.id, seconds(e.activeAbility?.remainingTicks),
+    seconds(e.abilityCooldownTicks), e.garrisonCount].join('/')).join(',');
+  const cmdKey = `${selectionKey}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.age}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
   if (cmdKey === lastCommandKey) {
     syncProductionProgress(first);
     return;
@@ -499,18 +539,25 @@ export function renderCommandButtons(
   activeCommandHotkeys.clear();
   commandTitleEl.textContent = isSingleBuilding ? '生产与发展' : hasVillager ? '建造' : '战术指令';
 
-  const addBtn = createButtonAppender(p0);
+  const abilities = abilityButtons(sel, p0.playerId);
+  const addBtn = createButtonAppender(p0, new Set(abilities.map(a => a.explicitKey)));
   if (isSingleBuilding) {
-    addProductionCommands(first, p0, civ, addBtn);
+    addProductionCommands(first, p0, civ, addBtn, ageIssue);
     addCivicCommands(first, p0, addBtn);
   } else if (hasVillager) {
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
   } else if (sel.some(e => e.kind === 'unit')) {
     addTacticalCommands(sel, addBtn, updateHud);
   }
+  for (const button of abilities) addBtn(button);
+  if (sel.length === 1 && first.kind === 'unit' && registry.getEntity(first.defId).garrison) {
+    addBtn({ title: '全体下车', explicitKey: 'U', costHtml: '让全部乘员在车旁下车',
+      disabled: !first.garrisonCount, fallbackIconKey: 'carry',
+      onClick: () => sendCommand({ type: 'ungarrison', playerId: p0.playerId, buildingId: first.id }) });
+  }
   if (sel.some(canAttackGround)) {
     addBtn({
-      title: '轰击地面', explicitKey: 'T', costHtml: '向指定地面投射巨石', fallbackIconKey: 'attackMove',
+      title: '轰击地面', explicitKey: 'T', costHtml: '向指定地面开火', fallbackIconKey: 'attackMove',
       active: game.attackOrder === 'attack_ground',
       onClick: () => {
         setAttackOrder(game.attackOrder === 'attack_ground' ? null : 'attack_ground');

@@ -17,6 +17,12 @@ function describe(event: SimEvent, snapshot: RenderSnapshot): Report | undefined
   const visible = ({ x, y }: Place) =>
     snapshot.fogGrid[Math.floor(y / MILLI_TILE) * snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
   switch (event.type) {
+    case 'edict_enacted': {
+      const point = event.x !== undefined && event.y !== undefined ? { x: event.x, y: event.y } : undefined;
+      const place = point && (event.playerId === snapshot.viewerPlayerId || visible(point)) ? point : undefined;
+      sound.playRoyalEdictHorn();
+      return { text: `${realm(event.playerId)}颁布《${event.label}》`, place };
+    }
     case 'civ_bonus_triggered': {
       const own = event.playerId === snapshot.viewerPlayerId;
       const place = event.x !== undefined && event.y !== undefined ? { x: event.x, y: event.y } : undefined;

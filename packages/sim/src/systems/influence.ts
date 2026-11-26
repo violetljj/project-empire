@@ -2,6 +2,7 @@ import { type EntityId, type SimEvent, type Vec2i } from '@empire/contracts';
 import { SpatialHashGrid } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { SimEntity } from '../types.js';
+import { addPrestige, edictGoldIncome } from './abilities-edicts.js';
 import { matchParam } from './civ-hooks.js';
 import { isHostile, isMutualAlly } from './diplomacy.js';
 
@@ -96,11 +97,12 @@ export function stepSacredSites(engine: SimEngine, sites: readonly SimEntity[], 
           site.sacredOwnerId = claimant.playerId;
           site.sacredCapturingPlayerId = undefined;
           owner = claimant;
+          addPrestige(claimant, 10);
           events.push({ type: 'sacred_site_captured', tick: engine.tick, entityId: site.id,
             ownerId: claimant.playerId, x: site.x, y: site.y });
         }
       }
     }
-    if (owner && (engine.tick + 1) % 40 === 0) owner.resources.gold += 2;
+    if (owner && (engine.tick + 1) % 40 === 0) owner.resources.gold += edictGoldIncome(engine.registry, owner, 2);
   }
 }

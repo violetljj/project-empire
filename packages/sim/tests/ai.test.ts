@@ -66,7 +66,8 @@ function auditCommands(view: PlayerView, commands: readonly SimCommand[], engine
     }
     if (cmd.type === 'gather') {
       expect([...view.ownEntities, ...view.visibleResources].some(
-        e => e.id === cmd.resourceEntityId && (e.resourceRemaining ?? 0) > 0,
+        e => e.id === cmd.resourceEntityId &&
+          ((e.resourceRemaining ?? 0) > 0 || (e.ownerId === view.playerId && (e.constructionProgress ?? 1) < 1)),
       )).toBe(true);
     }
     if (cmd.type === 'build') {
@@ -195,7 +196,9 @@ describe('hierarchical AI', () => {
       expect(advances(tick)).toHaveLength(0);
       tick += cadence;
       view.resources = { ...advanceCost };
-      expect(advances(tick)).toEqual([{ type: 'advance_age', playerId: 0, buildingId: home.id, targetAge: next }]);
+      const militaryBranch = registry.getAge(next).branches.find(branch => branch.focus === 'military')!;
+      expect(advances(tick)).toEqual([{ type: 'advance_age', playerId: 0, buildingId: home.id,
+        targetAge: next, branchId: militaryBranch.id }]);
       // Keep showing sufficient funds while the town center is busy, including the final decision before completion.
       const duration = Math.ceil(advanceTicks / cadence) * cadence;
       for (const offset of [cadence, Math.floor(duration / cadence / 2) * cadence, duration - cadence]) {
@@ -488,12 +491,12 @@ describe('asymmetric civilization tech trees', () => {
       expect(firstView.ownEntities.some(e => e.defId === 'siege_workshop')).toBe(false);
       const products = training.getEntity('siege_workshop').production!.trainableIds;
       let built = false, deployed = false;
-      for (let t = 0; t < 3000 && !deployed; t++) {
+      for (let t = 0; t < 3000 && !(built && deployed); t++) {
         sim.step();
         if (t % 32 !== 31) continue;
         for (const event of sim.getRenderSnapshot(0).events) {
           if (event.type === 'building_completed' && event.ownerId === 0 && event.defId === 'siege_workshop') built = true;
-          if (event.type === 'entity_spawned' && event.ownerId === 0 && products.includes(event.defId)) deployed = true;
+          if (built && event.type === 'entity_spawned' && event.ownerId === 0 && products.includes(event.defId)) deployed = true;
         }
       }
       expect({ built, deployed }, level).toEqual({ built: true, deployed: true });

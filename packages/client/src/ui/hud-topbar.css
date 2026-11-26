@@ -34,6 +34,39 @@
 .age-pips i.on { border-color: var(--gold-hi); background: var(--gold-face); box-shadow: 0 0 6px rgb(var(--gold-rgb) / .7); }
 .realm-name small { color: var(--ivory-dim); font: 11px/1.2 var(--font-display); letter-spacing: .14em; }
 
+/* Imperial treasury beside the realm seal. The decree list opens over the map. */
+#top-bar #btn-prestige {
+  top: 68px; left: var(--edge); display: flex; align-items: center; gap: 7px; min-height: 29px;
+  padding: 3px 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--gold); font: 600 12px var(--font-display);
+}
+#btn-prestige::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 2px;
+  background: linear-gradient(to right, var(--gold) var(--prestige, 0%), transparent 0);
+}
+#btn-prestige strong { color: var(--ivory); font: 700 13px var(--figures); }
+#btn-prestige:hover, #btn-prestige:focus-visible { border-color: var(--gold); }
+#active-edict { padding-left: 7px; border-left: 1px solid var(--line); color: var(--gold-hi); }
+#top-bar #edict-panel {
+  position: fixed; inset: 104px auto auto var(--edge); margin: 0; width: min(310px, calc(100vw - 2 * var(--edge)));
+  max-height: calc(100dvh - 116px); overflow-y: auto; padding: 14px; border-radius: var(--radius-l);
+  border: 1px solid var(--line-strong); background: var(--glass-strong); backdrop-filter: var(--blur);
+  box-shadow: var(--sheen), var(--shadow-float); color: var(--ivory); white-space: normal;
+}
+#edict-panel:popover-open { display: grid; gap: 6px; }
+#edict-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 4px; font: 700 15px var(--font-display); }
+#edict-heading small { color: var(--gold); font: 12px var(--font-sans); }
+#edict-panel button {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; text-align: left;
+  padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgb(var(--gold-rgb) / .08);
+}
+#edict-panel button strong { font: 650 14px var(--font-display); }
+#edict-panel button b { color: var(--gold-hi); font: 600 13px var(--figures); }
+#edict-panel button span { grid-column: 1 / -1; color: var(--ivory-dim); font: 12px/1.5 var(--font-sans); }
+#edict-panel button:enabled { border-color: var(--gold-lo); }
+#edict-panel button:enabled:hover { border-color: var(--gold); background: rgb(var(--gold-rgb) / .15); }
+#edict-panel button:disabled { color: var(--slate); background: transparent; cursor: default; }
+
 /* ---------- Treasury capsule ---------- */
 .resources-group {
   top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
@@ -170,7 +203,7 @@ button.battle-report:hover { color: var(--gold-hi); border-color: var(--line-str
 @keyframes report-fade { to { opacity: 0; } }
 
 /* ---------- Control groups ---------- */
-#control-group-bar { position: absolute; z-index: 6; top: 76px; left: var(--edge); display: flex; gap: 6px; }
+#control-group-bar { position: absolute; z-index: 6; top: 105px; left: var(--edge); display: flex; flex-wrap: wrap; gap: 6px; max-width: min(25vw, 310px); }
 .cg-pill {
   display: flex; gap: 7px; align-items: center; padding: 3px 11px 3px 3px; border-radius: 999px; color: var(--ivory);
   transition: border-color .15s, transform .15s var(--ease-out);
