@@ -1,0 +1,55 @@
+import type { AbilityDef } from '@empire/contracts';
+
+export const BASE_ABILITIES: AbilityDef[] = [
+  {
+    id: 'shield_wall',
+    displayName: '盾墙结阵',
+    description: '举盾固守 10 秒：近防 +3、远防 +4，行进略缓 (-30%)，顶箭雨推进神技。',
+    hotkey: 'F',
+    appliesToTags: ['infantry'],
+    appliesToDefIds: [],
+    durationTicks: 200,
+    cooldownTicks: 700,
+    effects: {
+      meleeArmorAdd: 3,
+      pierceArmorAdd: 4,
+      speedPct: -30,
+      attackCooldownPct: 0,
+      chargeInstant: false,
+    },
+  },
+  {
+    id: 'forced_march',
+    displayName: '急行突袭',
+    description: '策马疾驰 8 秒：移速 +25% 并立刻就绪冲锋态，撕裂敌军后排阵型。',
+    hotkey: 'F',
+    appliesToTags: ['cavalry'],
+    appliesToDefIds: [],
+    durationTicks: 160,
+    cooldownTicks: 700,
+    effects: {
+      meleeArmorAdd: 0,
+      pierceArmorAdd: 0,
+      speedPct: 25,
+      attackCooldownPct: 0,
+      chargeInstant: true,
+    },
+  },
+  {
+    id: 'volley_salvo',
+    displayName: '齐射箭雨',
+    description: '拉满强弓 8 秒：攻速提升 +30%，集中火力压制敌方冲锋线。',
+    hotkey: 'F',
+    appliesToTags: ['archer'],
+    appliesToDefIds: [],
+    durationTicks: 160,
+    cooldownTicks: 700,
+    effects: {
+      meleeArmorAdd: 0,
+      pierceArmorAdd: 0,
+      speedPct: 0,
+      attackCooldownPct: 30,
+      chargeInstant: false,
+    },
+  },
+];
