@@ -1,0 +1,263 @@
+import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
+import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
+import { assets, centerOnTownCenter, game, getSelectedEntities, registry, sound } from './game-state.js';
+import { ACTION_ZH, AGE_ROMAN, FORMATION_ZH, RESOURCE_ZH, roleName } from './entity-presentation.js';
+import { bindBuildTabs, clearCommandSelection, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
+
+export { activeCommandHotkeys, invalidateCommands } from './command-panel.js';
+
+const cgBarEl = document.getElementById('control-group-bar') as HTMLDivElement;
+const resFoodEl = document.getElementById('res-food')!;
+const resWoodEl = document.getElementById('res-wood')!;
+const resGoldEl = document.getElementById('res-gold')!;
+const resStoneEl = document.getElementById('res-stone')!;
+const resPopEl = document.getElementById('res-pop')!;
+const idleCountEl = document.getElementById('idle-vil-count')!;
+const civCrestSlotEl = document.getElementById('civ-crest-slot')!;
+const civBadgeEl = document.getElementById('civ-badge')!;
+const ageBadgeEl = document.getElementById('age-badge')!;
+const clockEl = document.getElementById('match-clock')!;
+const hashEl = document.getElementById('hash-readout')!;
+const selTitleEl = document.getElementById('sel-title')!;
+const selSubEl = document.getElementById('sel-sub')!;
+const selInspectorEl = document.getElementById('sel-inspector')!;
+const selQueueEl = document.getElementById('sel-queue')!;
+const selGridEl = document.getElementById('sel-grid')!;
+const muteBtnEl = document.getElementById('btn-mute') as HTMLButtonElement;
+const selectionPanelEl = document.getElementById('selection-panel')!;
+
+let lastCivCrestId = '';
+
+// The worker publishes at 20 Hz. Keep unchanged buttons and portraits mounted
+// so pointer-down, keyboard focus and tooltip state survive adjacent ticks.
+const markupByElement = new WeakMap<HTMLElement, string>();
+function setMarkup(el: HTMLElement, html: string): void {
+  if (markupByElement.get(el) === html) return;
+  el.innerHTML = html;
+  markupByElement.set(el, html);
+}
+
+export function renderControlGroupBar(): void {
+  const { latestSnapshot, controlGroups } = game;
+  if (!latestSnapshot) return;
+  const aliveSet = new Set(latestSnapshot.entities.map((e) => e.id));
+  const items: string[] = [];
+
+  const nums = Array.from(controlGroups.keys()).sort((a, b) => a - b);
+  for (const num of nums) {
+    const valid = (controlGroups.get(num) ?? []).filter((id) => aliveSet.has(id));
+    if (valid.length === 0) {
+      controlGroups.delete(num);
+      continue;
+    }
+    controlGroups.set(num, valid);
+    items.push(`<button class="cg-pill" data-group="${num}" title="选择第 ${num} 编队（${valid.length}）"><strong>${num}</strong><span>×${valid.length}</span></button>`);
+  }
+  setMarkup(cgBarEl, items.join(''));
+}
+
+function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
+  resFoodEl.textContent = String(p0.resources.food);
+  resWoodEl.textContent = String(p0.resources.wood);
+  resGoldEl.textContent = String(p0.resources.gold);
+  resStoneEl.textContent = String(p0.resources.stone);
+  resPopEl.textContent = `${p0.population} / ${p0.populationCap}`;
+
+  idleCountEl.textContent = String(p0.idleVillagerIds.length);
+  idleCountEl.classList.toggle('zero', p0.idleVillagerIds.length === 0);
+
+  const civ = registry.civilizations.get(p0.civId);
+  if (lastCivCrestId !== p0.civId) {
+    lastCivCrestId = p0.civId;
+    civCrestSlotEl.innerHTML = getCivCrestSvg(p0.civId);
+  }
+  civBadgeEl.textContent = civ?.displayName ?? p0.civId;
+  ageBadgeEl.textContent = `${AGE_ROMAN[p0.age] ?? 'I'} ${registry.ages.get(p0.age)?.displayName ?? p0.age}`;
+
+  const totalSec = Math.floor(latestSnapshot.tick / SIM_TPS);
+  const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const ss = String(totalSec % 60).padStart(2, '0');
+  clockEl.textContent = `${mm}:${ss}`;
+  hashEl.textContent = `SYNC 0x${latestSnapshot.stateHash.toString(16).padStart(8, '0')}`;
+}
+
+function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): void {
+  const first = sel[0]!;
+  const def = registry.entities.get(first.defId);
+
+  if (sel.length === 1) {
+    const resolvedDef =
+      first.ownerId === 0
+        ? registry.resolveEntityDef(first.defId, p0.civId, p0.age, new Set(p0.researchedTechIds))
+        : def;
+    const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
+    selTitleEl.textContent = resolvedDef?.displayName ?? first.defId;
+    const enemy = first.ownerId !== 0 && first.ownerId !== GAIA_PLAYER_ID;
+    selSubEl.textContent = (enemy ? '敌方 · ' : '') + roleName(resolvedDef, first);
+    selSubEl.className = `faction-badge ${enemy ? 'enemy' : 'ally'}`;
+
+    const pct = Math.max(0, Math.min(100, Math.round((first.hp / Math.max(1, first.maxHp)) * 100)));
+    const hpCls = pct > 55 ? '' : pct > 28 ? 'warn' : 'crit';
+    const actionLabel = ACTION_ZH[first.action] ?? first.action;
+
+    const chips: string[] = [];
+    const primaryWeapon = resolvedDef?.combat?.weapons[0];
+    if (primaryWeapon) {
+      const atkTotal = Object.values(primaryWeapon.damageByClass).reduce((s, v) => s + v, 0);
+      chips.push(`<span class="stat-chip" title="攻击力">${hudIcon('sword')}<span>${atkTotal}</span></span>`);
+    }
+    if (resolvedDef?.health && first.kind !== 'resource') {
+      const mArm = resolvedDef.health.armorByClass.melee ?? 0;
+      const pArm = resolvedDef.health.armorByClass.pierce ?? 0;
+      chips.push(`<span class="stat-chip" title="近战护甲 / 远程护甲">${hudIcon('shield')}<span>${mArm}/${pArm}</span></span>`);
+    }
+    if (resolvedDef?.locomotion) {
+      const tilesPerSec = ((resolvedDef.locomotion.speedMilliPerTick * SIM_TPS) / MILLI_TILE).toFixed(1);
+      chips.push(`<span class="stat-chip" title="移动速度">${hudIcon('speed')}<span>${tilesPerSec}</span></span>`);
+    }
+    if (first.resourceRemaining !== undefined) {
+      const resType = resolvedDef?.resourceNode?.resourceType;
+      const resName = resType ? RESOURCE_ZH[resType] ?? resType : '资源';
+      chips.push(`<span class="stat-chip" title="剩余资源储量">${hudIcon(resType ?? 'gold')}<span>${first.resourceRemaining} ${resName}</span></span>`);
+    }
+    if (first.carryAmount && first.carryAmount > 0 && first.carryType) {
+      const resName = RESOURCE_ZH[first.carryType] ?? first.carryType;
+      chips.push(`<span class="stat-chip" title="当前携带资源">${hudIcon('carry')}<span>${first.carryAmount} ${resName}</span></span>`);
+    }
+
+    let statusText = '';
+    if (first.constructionProgress !== undefined && first.constructionProgress < 1) {
+      statusText = `建造进度：<strong>${Math.round(first.constructionProgress * 100)}%</strong>`;
+    } else if (first.kind === 'resource') {
+      statusText = '右键派遣村民即可开始采集';
+    } else {
+      const formLabel = first.formation && first.kind === 'unit' && !resolvedDef?.gatherer ? ` · ${FORMATION_ZH[first.formation] ?? first.formation}` : '';
+      statusText = `<strong>${actionLabel}</strong>${formLabel}`;
+    }
+
+    const portraitHtml = iconUrl
+      ? `<img class="sel-portrait-img" src="${iconUrl}" alt="" />`
+      : hudIcon(first.kind === 'building' ? 'home' : 'sword');
+
+    setMarkup(selInspectorEl, `
+      <div class="sel-portrait-frame">${portraitHtml}</div>
+      <div class="sel-detail-col">
+        <div class="sel-hp-row">
+          <span>生命值</span>
+          <strong>${first.hp} / ${first.maxHp}</strong>
+        </div>
+        <div class="hp-track"><div class="hp-fill ${hpCls}" style="width:${pct}%"></div></div>
+        <div class="sel-stat-grid">${chips.join('')}</div>
+        <div class="sel-status-line">${statusText}</div>
+      </div>
+    `);
+
+    setMarkup(selQueueEl, (first.productionQueue ?? [])
+      .map((q, index) => {
+        const p = Math.round((q.progressTicks / q.totalTicks) * 100);
+        const label =
+          q.kind === 'unit'
+            ? registry.entities.get(q.id)?.displayName ?? q.id
+            : q.kind === 'tech'
+              ? registry.techs.get(q.id)?.displayName ?? q.id
+              : registry.ages.get(q.id as 'feudal')?.displayName ?? q.id;
+        return `<div class="queue-pill"><div class="queue-bar-bg" style="width:${p}%"></div><span>${index === 0 ? '进行中' : '等候'} · ${label}</span><span>${p}%</span></div>`;
+      })
+      .join(''));
+    setMarkup(selGridEl, '');
+  } else {
+    selTitleEl.textContent = '已选队伍';
+    selSubEl.textContent = `${sel.length} 个目标`;
+    selSubEl.className = 'faction-badge ally';
+    setMarkup(selInspectorEl, '');
+    setMarkup(selQueueEl, '');
+    setMarkup(selGridEl, sel
+      .map((u) => {
+        const d = registry.entities.get(u.defId);
+        const uIcon = assets.getIconUrl(u.defId, u.archStyle, u.age);
+        const hpPct = Math.max(0, Math.min(100, Math.round((u.hp / Math.max(1, u.maxHp)) * 100)));
+        return `
+          <button class="unit-tile" data-eid="${u.id}" title="${d?.displayName ?? u.defId} (${u.hp}/${u.maxHp})">
+            ${uIcon ? `<img src="${uIcon}" alt="" />` : hudIcon('sword')}
+            <div class="unit-tile-hp"><div style="width:${hpPct}%"></div></div>
+          </button>
+        `;
+      })
+      .join(''));
+  }
+}
+
+export function updateHud(): void {
+  const { latestSnapshot, selectedIds } = game;
+  if (!latestSnapshot) return;
+  const p0 = latestSnapshot.players.find((p) => p.playerId === 0);
+  if (!p0) return;
+  renderTopBar(latestSnapshot, p0);
+
+  const aliveSet = new Set(latestSnapshot.entities.map((e) => e.id));
+  for (const id of Array.from(selectedIds)) {
+    if (!aliveSet.has(id)) selectedIds.delete(id);
+  }
+  renderControlGroupBar();
+
+  const sel = getSelectedEntities();
+  selectionPanelEl.hidden = sel.length === 0;
+  if (sel.length === 0) {
+    clearCommandSelection();
+    return;
+  }
+  renderSelectionDetails(sel, p0);
+  renderCommandButtons(sel.filter(e => e.ownerId === p0.playerId), p0, updateHud);
+}
+
+export function resetHudForSession(): void {
+  setMarkup(cgBarEl, '');
+  selectionPanelEl.hidden = true;
+  resetCommandPanel();
+}
+
+export function mountHudChrome(): void {
+  const mountSvg = (id: string, key: Parameters<typeof hudIcon>[0]) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = hudIcon(key);
+  };
+  mountSvg('ico-food', 'food');
+  mountSvg('ico-wood', 'wood');
+  mountSvg('ico-gold', 'gold');
+  mountSvg('ico-stone', 'stone');
+  mountSvg('ico-pop', 'pop');
+  mountSvg('ico-idle', 'idle');
+  mountSvg('ico-tech-tree', 'techTree');
+  mountSvg('ico-lobby', 'lobby');
+  muteBtnEl.innerHTML = hudIcon('soundOn');
+  const pauseBtn = document.querySelector<HTMLButtonElement>('.speed-btn[data-speed="0"]');
+  if (pauseBtn) pauseBtn.innerHTML = hudIcon('pause');
+  const centerTcBtn = document.getElementById('btn-center-tc');
+  if (centerTcBtn) centerTcBtn.innerHTML = `${hudIcon('home')}<span>回城</span><kbd>H</kbd>`;
+  mountBuildTabs();
+}
+
+interface HudActions {
+  selectNextIdleVillager: () => void;
+  openTechTree: () => void;
+  openLobby: () => void;
+  setSpeed: (speed: number) => void;
+}
+
+export function bindHudControls(actions: HudActions): void {
+  document.getElementById('btn-idle-vil')?.addEventListener('click', actions.selectNextIdleVillager);
+  document.getElementById('btn-center-tc')?.addEventListener('click', centerOnTownCenter);
+  document.getElementById('btn-tech-tree')?.addEventListener('click', actions.openTechTree);
+  document.getElementById('civ-crest-btn')?.addEventListener('click', actions.openTechTree);
+  document.getElementById('btn-lobby')?.addEventListener('click', actions.openLobby);
+  bindBuildTabs(updateHud);
+  muteBtnEl.addEventListener('click', () => {
+    const muted = sound.toggleMute();
+    muteBtnEl.innerHTML = hudIcon(muted ? 'soundOff' : 'soundOn');
+    muteBtnEl.setAttribute('aria-pressed', String(muted));
+    muteBtnEl.setAttribute('aria-label', muted ? '开启音效' : '静音');
+  });
+  document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setSpeed(Number(btn.dataset.speed)));
+  });
+}

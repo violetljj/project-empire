@@ -1,0 +1,123 @@
+import type { Vector3 } from 'three';
+import { MILLI_TILE, type EntityId, type EntityRenderState, type MapDocument, type RenderSnapshot, type SimCommand } from '@empire/contracts';
+import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
+import { AssetManager } from '../assets/asset-manager.js';
+import { SoundEngine } from '../audio/sound-engine.js';
+import type { MinimapRenderer } from '../render/minimap.js';
+import type { WorldRenderer, HoverBadgeInfo } from '../render/world-renderer.js';
+import type { ClientToWorkerMsg } from '../worker/sim.worker.js';
+
+export const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+export const assets = new AssetManager();
+export const sound = new SoundEngine();
+
+class GameState {
+  worker: Worker | null = null;
+  world: WorldRenderer | null = null;
+  minimap: MinimapRenderer | null = null;
+  currentMap: MapDocument | null = null;
+  latestSnapshot: RenderSnapshot | null = null;
+  readonly selectedIds = new Set<EntityId>();
+  readonly controlGroups = new Map<number, EntityId[]>();
+  pendingBuildDefId: string | null = null;
+  villagerBuildTab: 'eco' | 'mil' = 'eco';
+  attackMoveMode = false;
+  currentHoverBadge: HoverBadgeInfo | null = null;
+  lastCursorWorld: Vector3 | null = null;
+}
+
+export const game = new GameState();
+export const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const overlayCanvas = document.getElementById('overlay-canvas') as HTMLCanvasElement;
+export const overlayCtx = overlayCanvas.getContext('2d')!;
+export const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
+const toastEl = document.getElementById('toast-banner') as HTMLDivElement;
+let toastTimer: number | null = null;
+
+export function syncOverlaySize(): void {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  overlayCanvas.width = Math.floor(window.innerWidth * dpr);
+  overlayCanvas.height = Math.floor(window.innerHeight * dpr);
+}
+
+export function showLoadingToast(): void {
+  toastEl.textContent = '正在布置战场…';
+  toastEl.classList.remove('hidden');
+}
+
+export function showToast(text: string): void {
+  toastEl.textContent = text;
+  toastEl.classList.remove('hidden');
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), 2800);
+}
+
+export function setAttackMoveMode(enabled: boolean): void {
+  game.attackMoveMode = enabled;
+  canvas.classList.toggle('cursor-attack', enabled);
+}
+
+export function sendCommand(command: SimCommand): void {
+  if (!game.worker) return;
+  const msg: ClientToWorkerMsg = { type: 'command', command };
+  game.worker.postMessage(msg);
+}
+
+export function getSelectedEntities(): EntityRenderState[] {
+  if (!game.latestSnapshot) return [];
+  const list: EntityRenderState[] = [];
+  for (const e of game.latestSnapshot.entities) {
+    if (game.selectedIds.has(e.id)) list.push(e);
+  }
+  return list;
+}
+
+export function centerOnTownCenter(): void {
+  if (!game.latestSnapshot || !game.world) return;
+  const tc = game.latestSnapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
+  if (tc) {
+    game.world.cameraRig.focusOnTile(tc.x / MILLI_TILE, tc.y / MILLI_TILE);
+  }
+}
+
+export function centerOnSelection(): void {
+  if (!game.world) return;
+  const sel = getSelectedEntities();
+  if (sel.length === 0) return;
+  let sx = 0;
+  let sy = 0;
+  for (const e of sel) {
+    sx += e.x / MILLI_TILE;
+    sy += e.y / MILLI_TILE;
+  }
+  game.world.cameraRig.focusOnTile(sx / sel.length, sy / sel.length);
+}
+
+export function canPlaceBuildingPreview(tileX: number, tileY: number, wTiles: number, hTiles: number): boolean {
+  if (!game.currentMap || !game.latestSnapshot) return false;
+  if (
+    tileX < 1 ||
+    tileY < 1 ||
+    tileX + wTiles >= game.currentMap.width - 1 ||
+    tileY + hTiles >= game.currentMap.height - 1
+  ) {
+    return false;
+  }
+  for (let dy = 0; dy < hTiles; dy++) {
+    for (let dx = 0; dx < wTiles; dx++) {
+      const t = game.currentMap.terrain[(tileY + dy) * game.currentMap.width + (tileX + dx)];
+      if (t === 'deep_water' || t === 'shallow_water') return false;
+    }
+  }
+  for (const e of game.latestSnapshot.entities) {
+    if (e.kind === 'unit') continue;
+    const ex = e.x / MILLI_TILE;
+    const ey = e.y / MILLI_TILE;
+    const halfW = (e.footprintTilesX ?? 1) * 0.5;
+    const halfH = (e.footprintTilesY ?? 1) * 0.5;
+    const overlapX = tileX < ex + halfW && tileX + wTiles > ex - halfW;
+    const overlapY = tileY < ey + halfH && tileY + hTiles > ey - halfH;
+    if (overlapX && overlapY) return false;
+  }
+  return true;
+}
