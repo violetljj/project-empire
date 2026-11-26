@@ -12,23 +12,18 @@
 | **M1** | HPA*/流场/ORCA 寻路、24 个 Blender 5.3 模型、微操与音效 | ✅ 已完成 (`10c358b`) | 210 人过门不卡死、骨骼动画、4 贴图地形 |
 | **M2** | 8 大非对称文明、44 科技、公平 RMS、4 层 AI、46 个精品模型 | ✅ 已完成 (`e59c3cf`) | 100×128² 地图认证、35/35 单测、46 GLB |
 | **M3** | 攻城/僧侣/圣物、67 模型、AAA 羊皮纸×墨绿 UI、高低坡平滑移动 + 全套极速复用工具链 | ✅ 已完成 (`3fe321c`) | **67/67 GLB PASS**、**80+ 单测全绿**、`qa:visual` 7/7 零报错 **193 FPS**、10 个复用工具 |
-| **M3.5** | **反屎山结构重构 & 首批平衡修正**（拆解 3 个超千行上帝文件 + 补齐 `trebuchet` 资产 + 修复长枪兵/弓手平衡 + `squad:status` 大文件告警） | ✅ 已完成 (本轮归档) | **68/68 GLB PASS**、**85/85 单测全绿**、`data:lint --strict` **40/40 (100%)** 0 警告、`qa:visual` **196.3 FPS**、克制三角 0 失衡告警 |
-| **M3.8** | **活体世界交互与表现细节**（村民贴身互动不打空气、树木倾倒/矿产塌缩/动物倒地、村民职业工具与携物装束、真实脚手架建造、建筑 4 阶战损燃烧坍塌、单位受击闪与完整死亡动画、城镇烟火微风 + `world-renderer.ts` 瘦身） | 🔄 进行中 (`TASK-019..022`) | 彻底消灭“打空气/纸片感”，大文件告警清零，详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
-| **M4** | **战爽度与现代微操**（`BuffInstance` 原语 + 冲锋/拒马/侧背/高地射程/浅滩木桥/密林伏击/百战老兵/农田吸附/右键弧线阵） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
-| **M5** | **中盘战略博弈**（`Zone/Aura` 原语 + 中立据点/古典疆域线/时代双地标/帝国敕令/城门登墙） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
-| **M6** | **八文明灵魂机制 & 战地旗手**（`AbilityDef` + `EffectHook` 零硬编码） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
-| **M7** | **动态四季/霜冬冰河 & 帝国肉鸽远征模式** | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
+| **M3.5** | **反屎山结构重构 & 首批平衡修正**（拆解 3 个超千行上帝文件 + 补齐 `trebuchet` 资产 + 修复长枪兵/弓手平衡 + `squad:status` 大文件告警） | ✅ 已完成 (`0e88af6`) | **68/68 GLB PASS**、**85/85 单测全绿**、`data:lint --strict` **40/40 (100%)** 0 警告、`qa:visual` **196.3 FPS**、克制三角 0 失衡告警 |
+| **M3.8** | **活体世界交互与表现细节 + 朱漆鎏金 UI 升级**（村民贴边不打空气、树木倾倒留树桩/矿脉塌缩/动物侧卧/温和漫游、村民职业外观与携物、真脚手架建造、建筑 4 阶战损坍塌、受击白闪与完整死亡动画、Opus 朱漆鎏金 UI + `world-renderer.ts` 瘦身） | ✅ 已完成 (本轮合并) | **74/74 GLB PASS**、**93/93 单测全绿**、**大文件告警 0**、`data:lint --strict` 0 警告、`qa:visual` **7/7 PASS (115–240 FPS)** |
+| **M4** | **帝国完整骨架：外交 · 贸易 · 城门 · 经典手感与多模式胜利**（同盟/中立/敌对动态外交 + 进贡 + 盟友视野 + 2v2/FFA + 信号灯；动态物价 + 贸易马车 + 中立商驿；木门/石门可锁定 + 拖拽拉墙 + 哨站 + 村民修理 + 城镇警钟 + 农田自动续耕；奇观/圣物圣地/弑君胜利） | 📋 下一顺位（待确认发车） | 补齐经典 RTS 战略厚度与经济城防闭环 |
+| **M5** | **大兵团深度：兵种跨时代进化 · 僧侣招降 · 攻城战法 · 现代微操**（步/枪/弓/骑升级换代、弩炮/火炮/爆破兵、僧侣招降、巨投架设打包、强制攻击地面、绵羊夺取/野猪、冲锋/拒马/侧背/高地射程/老兵升星/弧线阵） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
+| **M6** | **海陆立体战场 & 中盘战略博弈**（码头/渔船/运输船/战舰/火船/爆破船 + 群岛内海图；疆域国界线、中立圣地/铁炉、时代双地标、帝国敕令、石墙登兵） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
+| **M7** | **八文明灵魂规则异化 · 动态四季/霜冬冰河 · 帝国肉鸽远征模式**（`AbilityDef` + `EffectHook` 零硬编码） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/` — M3.8 活体世界交互与演出升级）
+## 2. 当前活跃工单（`docs/tasks/`）
 
-| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
-| :--- | :--- | :--- | :--- | :---: |
-| [TASK-019](./tasks/TASK-019-living-gather-reach-and-roles.md) | 村民贴身交互距离、职业角色与资源倒地状态 | Codex 1 | `packages/sim/src/systems/{economy,movement}.ts`, `engine/snapshot-builder.ts` | 🔄 进行中 |
-| [TASK-020](./tasks/TASK-020-living-world-props-kit.md) | 6 个轻量活体道具 GLB（树桩/脚手架/4 类携物） | Codex 2 | `packages/assets-gen/**`, `public/assets/**` | 🔄 进行中 |
-| [TASK-021](./tasks/TASK-021-wildlife-wander-and-living-sandbox.md) | 野生动物温和漫游 + `eco_stress` 活体沙盒 | Codex 3 | `packages/sim/src/systems/wildlife.ts`, `engine.ts`, `sandbox-scenarios.ts` | 🔄 进行中 |
-| [TASK-022](./tasks/TASK-022-living-world-visuals-and-renderer-slim.md) | 活体世界 3D 演出升级 + `world-renderer.ts` 瘦身 `<700 行` | Codex 4 | `packages/client/src/render/**`, `app/entity-presentation.ts` | 🔄 进行中 |
+> 当前无阻塞中的遗留工单（M3.8 `TASK-019..022` 已全部与 Opus UI 升级 `2cb122e` 联合通过 `pnpm verify` + `pnpm data:lint --strict` + `pnpm qa:visual` 验收并归档）。下一批将围绕 **M4「外交 · 贸易 · 城门 · 经典操作与多模式胜利」** 拆单发车。
 
 ---
 
@@ -38,11 +33,11 @@
 | :---: | :--- | :---: | :--- |
 | **P0** | `packages/data/src/packs/base/entities.ts` | ~~1,811 行~~ → 已拆为 7 个领域模块 | ✅ M3.5 清零 (`d48f268`) |
 | **P0** | `packages/client/src/main.ts` | ~~1,679 行~~ → 已拆为 9 个 `app/` 控制器 | ✅ M3.5 清零 (`b9657da`) |
-| **P0** | `packages/sim/src/engine.ts` | ~~1,301 行~~ → 已拆为 `engine/` 7 个核心模块 | ✅ M3.5 清零 |
-| **P1** | `trebuchet` 3D 模型与图标缺口 | `data:lint --strict` **40/40 (100.0%)** | ✅ M3.5 清零（68/68 GLB PASS） |
+| **P0** | `packages/sim/src/engine.ts` | ~~1,301 行~~ → 已拆为 `engine/` 7 个核心模块 | ✅ M3.5 清零 (`0e88af6`) |
+| **P1** | `trebuchet` 3D 模型与图标缺口 | `data:lint --strict` **40/40 (100.0%)** | ✅ M3.5 清零 (`0e88af6`) |
 | **P1** | 长枪兵/弓箭手基础数值失衡 | `balance:lab` 4/6 兵种矩阵 **0 失衡告警** | ✅ M3.5 清零 (`d48f268`) |
 | **P2** | `tools/squad-status` 反屎山自动体检 | 自动扫描 `>800 行` 源码与临时目录残留 | ✅ M3.5 清零 (`d48f268`) |
-| **P1** | `packages/client/src/render/world-renderer.ts` | **946 行**（当前全仓库唯一 `>800 行` 文件） | 📋 随 M3.8 拆出资源动态/建筑战损/村民装束模块，压至 `< 700 行` |
+| **P1** | `packages/client/src/render/world-renderer.ts` | ~~946 行~~ → 已拆出 4 个活体演出模块，全仓 `>800 行` 告警 **`0`** | ✅ M3.8 清零 |
 
 ---
 
@@ -68,3 +63,7 @@
 | [TASK-016](./tasks/archive/TASK-016-trebuchet-100pct-assets.md) | 补齐 `trebuchet` 巨型配重投石机，实现 40/40 (100%) 资产覆盖 | Codex 2 | ✅ |
 | [TASK-017](./tasks/archive/TASK-017-split-entities-balance-and-squad-lint.md) | 拆解 `entities.ts` + 克制三角平衡修正 + `squad:status` 大文件/临时目录告警 | Codex 3 | ✅ |
 | [TASK-018](./tasks/archive/TASK-018-refactor-client-main.md) | 拆解 `packages/client/src/main.ts` 为 9 个 `app/` 控制器模块 | Codex 4 | ✅ |
+| [TASK-019](./tasks/archive/TASK-019-living-gather-reach-and-roles.md) | 村民贴边交互不打空气、职业角色与资源倒地状态 | Codex 1 | ✅ |
+| [TASK-020](./tasks/archive/TASK-020-living-world-props-kit.md) | 6 个轻量活体世界 3D 道具（树桩、脚手架、4 类携物） | Codex 2 | ✅ |
+| [TASK-021](./tasks/archive/TASK-021-wildlife-wander-and-living-sandbox.md) | 野生动物确定性温和漫游与 `eco_stress` 活体沙盒 | Codex 3 | ✅ |
+| [TASK-022](./tasks/archive/TASK-022-living-world-visuals-and-renderer-slim.md) | 活体世界 3D 演出升级 + `world-renderer.ts` 瘦身清零大文件告警 | Codex 4 | ✅ |

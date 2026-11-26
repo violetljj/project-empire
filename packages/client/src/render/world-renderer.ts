@@ -16,19 +16,29 @@ import type { ContentRegistry } from '@empire/data';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { IsometricCameraRig } from './camera-rig.js';
 import { buildTerrainRig, type TerrainRig } from './terrain-builder.js';
-import { VfxSystem } from './vfx-system.js';
+import { VfxSystem, type HoverBadgeInfo } from './vfx-system.js';
 import { BattleLighting } from './battle-lighting.js';
 import { SceneryFog, type FogSubject } from './scenery-fog.js';
 import { SelectionRings } from './selection-rings.js';
 import { buildRiverbankProps } from './riverbank-props.js';
 import { RiverReflections } from './river-reflections.js';
+import { ResourceVisual } from './resource-visuals.js';
+import { BuildingLifecycleFx } from './building-lifecycle-fx.js';
+import { VillagerRoleVisuals } from './villager-role-visuals.js';
+import { EntityDeathFx, EntitySurface } from './entity-death-fx.js';
+
+export type { HoverBadgeInfo } from './vfx-system.js';
 
 interface EntityVisualNode {
+  entity: EntityRenderState;
+  surface: EntitySurface;
+  resource?: ResourceVisual;
+  building?: BuildingLifecycleFx;
+  villager?: VillagerRoleVisuals;
   root: THREE.Group;
   model: THREE.Group;
   fog: FogSubject;
   modelHeight: number;
-  baseYScale: number;
   groundMarks: THREE.Group;
   selectionRing: THREE.Mesh;
   hoverRing: THREE.Mesh;
@@ -46,68 +56,16 @@ interface EntityVisualNode {
   travelSpeed: number;
   gaitTimer: number;
   stepTravel: number;
-  defId: string;
-  kind: EntityRenderState['kind'];
-  age: string;
-  ownerId: number;
-  action: EntityActionState;
-  hp: number;
-  maxHp: number;
-  carryType?: ResourceType;
-  carryAmount: number;
-  constructionProgress?: number;
-  resourceRemaining?: number;
-  footprintTilesX?: number;
   phaseOffset: number;
   workFxTimer: number;
-  rallyX?: number;
-  rallyY?: number;
 }
 
-interface PulseMarker {
-  mesh: THREE.Mesh;
-  ageSec: number;
-  durationSec: number;
-}
-
-interface FloatingLabel {
-  wx: number;
-  wy: number;
-  wz: number;
-  text: string;
-  color: string;
-  ageSec: number;
-  durationSec: number;
-}
-
-export interface HoverBadgeInfo {
-  entityId: EntityId;
-  title: string;
-  subtitle: string;
-  accentColor: string;
-}
-
-function desiredClipForState(action: EntityActionState, isTranslating: boolean): string[] {
-  // Units walking toward a resource/site/enemy must play 'walk', not swing mid-stride.
-  if (isTranslating && action !== 'dead') {
-    return ['walk', 'idle'];
-  }
-  switch (action) {
-    case 'moving':
-    case 'returning':
-      return ['idle'];
-    case 'gathering':
-      return ['gather', 'attack', 'idle'];
-    case 'building':
-      return ['build', 'gather', 'attack', 'idle'];
-    case 'attacking':
-      return ['attack', 'idle'];
-    case 'dead':
-      return ['death', 'idle'];
-    default:
-      return ['idle'];
-  }
-}
+const clipPriority: Partial<Record<EntityActionState, string[]>> = {
+  gathering: ['gather', 'attack', 'idle'], building: ['build', 'gather', 'attack', 'idle'],
+  attacking: ['attack', 'idle'], dead: ['death', 'idle'],
+};
+const walkClips = ['walk', 'idle'];
+const idleClips = ['idle'];
 
 const RESOURCE_LABEL_META: Record<ResourceType, { zh: string; color: string; particleHex: number }> = {
   food: { zh: '食物', color: '#fb7185', particleHex: 0xe11d48 },
@@ -130,9 +88,8 @@ export class WorldRenderer {
   private readonly rings: SelectionRings;
   private readonly riverbank: ReturnType<typeof buildRiverbankProps>;
   private readonly reflections: RiverReflections;
-  private readonly projectileMeshes = new Map<number, THREE.Mesh>();
-  private readonly pulses: PulseMarker[] = [];
-  private readonly floatingLabels: FloatingLabel[] = [];
+  private readonly deaths = new EntityDeathFx();
+  private fogGrid: Uint8Array | null = null;
   private readonly rallyMarker: THREE.Group;
   private readonly buildGhostGroup: THREE.Group;
   private readonly buildGhostFill: THREE.Mesh;
@@ -146,7 +103,6 @@ export class WorldRenderer {
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly groundNormal = new THREE.Vector3();
   private elapsedSec = 0;
-  private smokeTimer = 0;
 
   onDepositFeedback?: (resource: ResourceType, amount: number) => void;
   onWorkTickFeedback?: (kind: 'wood' | 'mine' | 'food' | 'build') => void;
@@ -157,13 +113,10 @@ export class WorldRenderer {
     private readonly assets: AssetManager,
     private readonly registry: ContentRegistry,
   ) {
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.localClippingEnabled = true;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -172,13 +125,7 @@ export class WorldRenderer {
     this.scene = new THREE.Scene();
     this.lighting = new BattleLighting(this.scene);
 
-    this.cameraRig = new IsometricCameraRig(
-      map.width,
-      map.height,
-      window.innerWidth,
-      window.innerHeight,
-    );
-
+    this.cameraRig = new IsometricCameraRig(map.width, map.height, window.innerWidth, window.innerHeight);
     this.terrain = buildTerrainRig(map, assets);
     this.reflections = new RiverReflections(map, this.terrain);
     this.rings = new SelectionRings(this.terrain.terrainMesh, map.width, map.height);
@@ -256,26 +203,13 @@ export class WorldRenderer {
     this.rallyMarker.visible = false;
     for (const id of selected) {
       const node = this.entityNodes.get(id);
-      if (node?.rallyX === undefined || node.rallyY === undefined) continue;
-      const x = node.rallyX / MILLI_TILE;
-      const z = node.rallyY / MILLI_TILE;
+      if (node?.entity.rallyX === undefined || node.entity.rallyY === undefined) continue;
+      const x = node.entity.rallyX / MILLI_TILE;
+      const z = node.entity.rallyY / MILLI_TILE;
       this.rallyMarker.visible = true;
       this.rallyMarker.position.set(x, this.terrain.getHeightAtWorld(x, z), z);
       return;
     }
-  }
-
-  spawnFloatingLabel(wx: number, wz: number, text: string, color = '#fde047'): void {
-    const wy = this.terrain.getHeightAtWorld(wx, wz) + 1.1;
-    this.floatingLabels.push({
-      wx,
-      wy,
-      wz,
-      text,
-      color,
-      ageSec: 0,
-      durationSec: 1.35,
-    });
   }
 
   private scatterSceneProps(map: MapDocument): ReturnType<typeof buildRiverbankProps> {
@@ -284,44 +218,33 @@ export class WorldRenderer {
     const hasBridge = this.assets.hasModel('prop_bridge_wood');
 
     const propsGroup = new THREE.Group();
-    const occupied = new Set<number>();
-    for (const p of map.placements) {
-      occupied.add(p.tileY * map.width + p.tileX);
-    }
-    for (const s of map.playerStarts) {
-      for (let dy = -4; dy <= 4; dy++) {
-        for (let dx = -4; dx <= 4; dx++) {
-          occupied.add((s.tileY + dy) * map.width + (s.tileX + dx));
-        }
+    const occupied = new Set(map.placements.map(p => p.tileY * map.width + p.tileX));
+    const reserve = (x: number, y: number, radius: number) => {
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) occupied.add((y + dz) * map.width + x + dx);
       }
-    }
+    };
+    for (const start of map.playerStarts) reserve(start.tileX, start.tileY, 4);
 
     // Place shallow_water ford bridges cleanly across river crossings
     if (hasBridge) {
       const bridgeSpots: Array<{ x: number; y: number; rotY: number }> = [];
-      const isWater = (t: string | undefined) => t === 'shallow_water' || t === 'deep_water';
-      for (let y = 6; y < map.height - 6; y += 3) {
+      const waterAt = (x: number, y: number) => {
+        const t = map.terrain[y * map.width + x];
+        return t === 'shallow_water' || t === 'deep_water';
+      };
+      for (let y = 6; y < map.height - 6 && bridgeSpots.length < 4; y += 3) {
         for (let x = 6; x < map.width - 6; x += 3) {
           const idx = y * map.width + x;
           if (occupied.has(idx) || map.terrain[idx] !== 'shallow_water') continue;
-          const upDownWater =
-            isWater(map.terrain[(y - 2) * map.width + x]) && isWater(map.terrain[(y + 2) * map.width + x]);
-          const leftRightLand =
-            !isWater(map.terrain[y * map.width + (x - 2)]) && !isWater(map.terrain[y * map.width + (x + 2)]);
-          const leftRightWater =
-            isWater(map.terrain[y * map.width + (x - 2)]) && isWater(map.terrain[y * map.width + (x + 2)]);
-          const upDownLand =
-            !isWater(map.terrain[(y - 2) * map.width + x]) && !isWater(map.terrain[(y + 2) * map.width + x]);
-
-          let rotY: number | null = null;
-          if (upDownWater && leftRightLand) rotY = Math.PI * 0.5;
-          else if (leftRightWater && upDownLand) rotY = 0;
-          if (rotY === null) continue;
+          const north = waterAt(x, y - 2), south = waterAt(x, y + 2);
+          const west = waterAt(x - 2, y), east = waterAt(x + 2, y);
+          const acrossX = north && south && !west && !east;
+          if (!acrossX && !(west && east && !north && !south)) continue;
           if (bridgeSpots.some((b) => Math.hypot(b.x - x, b.y - y) < 12)) continue;
-          bridgeSpots.push({ x, y, rotY });
+          bridgeSpots.push({ x, y, rotY: acrossX ? Math.PI * 0.5 : 0 });
           if (bridgeSpots.length >= 4) break;
         }
-        if (bridgeSpots.length >= 4) break;
       }
       for (const b of bridgeSpots) {
         const bridge = this.assets.createPropVisual('prop_bridge_wood');
@@ -334,9 +257,7 @@ export class WorldRenderer {
           bridge.position.set(wx, Math.max(ground, water - 0.046), wz);
           bridge.rotation.y = b.rotY;
           propsGroup.add(bridge);
-          for (let dz = -2; dz <= 2; dz++) {
-            for (let dx = -2; dx <= 2; dx++) occupied.add((b.y + dz) * map.width + b.x + dx);
-          }
+          reserve(b.x, b.y, 2);
         }
       }
     }
@@ -350,30 +271,21 @@ export class WorldRenderer {
         const hash = Math.imul((x * 73856093) ^ (y * 19349663) ^ map.seed, 0x27d4eb2d) >>> 0;
         const t = map.terrain[idx];
 
-        if (hasGrass && (t === 'meadow' || t === 'grass') && hash % 29 === 0 && grassCount < 140) {
-          const prop = this.assets.createPropVisual('prop_flowers_grass');
-          if (prop) {
-            const wx = x + 0.25 + ((hash >>> 8) % 50) / 100;
-            const wz = y + 0.25 + ((hash >>> 16) % 50) / 100;
-            prop.position.set(wx, this.terrain.getHeightAtWorld(wx, wz), wz);
-            prop.rotation.y = ((hash >>> 4) % 360) * (Math.PI / 180);
-            prop.scale.setScalar(0.8 + ((hash >>> 24) % 45) / 100);
-            prop.name = 'Wildflowers';
-            propsGroup.add(prop);
-            grassCount++;
-          }
-        } else if (hasRocks && (t === 'rock' || t === 'snow') && hash % 19 === 0 && rockCount < 45) {
-          const prop = this.assets.createPropVisual('prop_rock_cluster');
-          if (prop) {
-            const wx = x + 0.5;
-            const wz = y + 0.5;
-            prop.position.set(wx, this.terrain.getHeightAtWorld(wx, wz), wz);
-            prop.rotation.y = ((hash >>> 4) % 360) * (Math.PI / 180);
-            prop.scale.setScalar(0.75 + ((hash >>> 24) % 40) / 100);
-            propsGroup.add(prop);
-            rockCount++;
-          }
-        }
+        const flowers = hasGrass && (t === 'meadow' || t === 'grass') && hash % 29 === 0 && grassCount < 140;
+        const rocks = hasRocks && (t === 'rock' || t === 'snow') && hash % 19 === 0 && rockCount < 45;
+        if (!flowers && !rocks) continue;
+        const prop = this.assets.createPropVisual(flowers ? 'prop_flowers_grass' : 'prop_rock_cluster');
+        if (!prop) continue;
+        const wx = x + (flowers ? 0.25 + ((hash >>> 8) % 50) / 100 : 0.5);
+        const wz = y + (flowers ? 0.25 + ((hash >>> 16) % 50) / 100 : 0.5);
+        prop.position.set(wx, this.terrain.getHeightAtWorld(wx, wz), wz);
+        prop.rotation.y = THREE.MathUtils.degToRad((hash >>> 4) % 360);
+        prop.scale.setScalar(flowers ? 0.8 + ((hash >>> 24) % 45) / 100 : 0.75 + ((hash >>> 24) % 40) / 100);
+        if (flowers) {
+          prop.name = 'Wildflowers';
+          grassCount++;
+        } else rockCount++;
+        propsGroup.add(prop);
       }
     }
     const bank = buildRiverbankProps(map, this.assets, this.terrain, occupied);
@@ -389,18 +301,7 @@ export class WorldRenderer {
   }
 
   spawnOrderPulse(wx: number, wz: number, colorHex = 0x48bb78): void {
-    const geo = new THREE.RingGeometry(0.18, 0.34, 20);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(wx, this.terrain.getHeightAtWorld(wx, wz) + 0.08, wz);
-    this.scene.add(mesh);
-    this.pulses.push({ mesh, ageSec: 0, durationSec: 0.55 });
+    this.vfx.spawnOrderPulse(wx, this.terrain.getHeightAtWorld(wx, wz) + 0.08, wz, colorHex);
   }
 
   updateBuildGhost(
@@ -427,14 +328,8 @@ export class WorldRenderer {
 
   private playClip(node: EntityVisualNode, action: EntityActionState, isTranslating: boolean): void {
     if (!node.mixer || node.clips.size === 0) return;
-    const candidates = desiredClipForState(action, isTranslating);
-    let chosenName: string | null = null;
-    for (const c of candidates) {
-      if (node.clips.has(c)) {
-        chosenName = c;
-        break;
-      }
-    }
+    const candidates = isTranslating && action !== 'dead' ? walkClips : clipPriority[action] ?? idleClips;
+    const chosenName = candidates.find(name => node.clips.has(name));
     if (!chosenName || chosenName === node.activeClipName) return;
 
     const nextAct = node.clips.get(chosenName)!;
@@ -453,6 +348,7 @@ export class WorldRenderer {
     }
     this.lastTick = snapshot.tick;
     this.lastSnapshotTime = now;
+    this.fogGrid = snapshot.fogGrid;
     this.terrain.updateFog(snapshot.fogGrid);
     for (const prop of this.staticProps) this.sceneryFog.update(prop, snapshot.fogGrid);
 
@@ -469,12 +365,11 @@ export class WorldRenderer {
       const tile = Math.floor(wz) * snapshot.mapWidth + Math.floor(wx);
 
       let node = this.entityNodes.get(e.id);
-      if (!node || node.defId !== e.defId || node.age !== e.age) {
-        const upgradedAge = Boolean(node && node.age !== e.age && e.kind === 'building');
+      if (!node || node.entity.defId !== e.defId || node.entity.age !== e.age) {
+        const upgradedAge = Boolean(node && node.entity.age !== e.age && e.kind === 'building');
         if (node) {
-          node.mixer?.stopAllAction();
           this.reflections.untrack(node.fog);
-          this.scene.remove(node.root);
+          this.releaseNode(node);
         }
         node = this.createNode(e, colorIdxByPlayer.get(e.ownerId) ?? 0, wx, wy, wz);
         this.entityNodes.set(e.id, node);
@@ -490,19 +385,19 @@ export class WorldRenderer {
       this.sceneryFog.update(node.fog, snapshot.fogGrid);
       node.root.visible = node.fog.state !== FogState.UNEXPLORED;
 
-      // Detect player villager resource drop-off for floating "+10 木/食/金/石" feedback
-      const newCarry = e.carryAmount ?? 0;
-      if (
-        e.ownerId === 0 &&
-        node.action === 'returning' &&
-        node.carryAmount > 0 &&
-        newCarry === 0 &&
-        node.carryType
-      ) {
-        const meta = RESOURCE_LABEL_META[node.carryType];
-        this.spawnFloatingLabel(wx, wz, `+${node.carryAmount} ${meta.zh}`, meta.color);
-        this.onDepositFeedback?.(node.carryType, node.carryAmount);
+      const visible = node.fog.state === FogState.VISIBLE;
+      const previous = node.entity;
+      const amount = previous.carryAmount ?? 0;
+      if (visible && e.ownerId === 0 && previous.action === 'returning' && amount > 0 && !e.carryAmount && previous.carryType) {
+        const meta = RESOURCE_LABEL_META[previous.carryType];
+        this.vfx.spawnFloatingLabel(wx, wy + 1.1, wz, `+${amount} ${meta.zh}`, meta.color);
+        this.onDepositFeedback?.(previous.carryType, amount);
       }
+      if (visible && e.kind !== 'resource' && e.hp < previous.hp && e.hp > 0) node.surface.hit();
+      node.entity = e;
+      node.resource?.sync(e, visible);
+      node.building?.sync(e, visible);
+      node.villager?.sync(e, visible);
 
       const dx = wx - node.targetPos.x;
       const dz = wz - node.targetPos.z;
@@ -510,29 +405,12 @@ export class WorldRenderer {
 
       node.prevPos.copy(node.root.position);
       node.targetPos.set(wx, wy, wz);
-      node.action = e.action;
-      node.hp = e.hp;
-      node.maxHp = e.maxHp;
-      node.carryType = e.carryType;
-      node.carryAmount = newCarry;
-      node.constructionProgress = e.constructionProgress;
-      node.resourceRemaining = e.resourceRemaining;
-      node.footprintTilesX = e.footprintTilesX;
-      node.rallyX = e.rallyX;
-      node.rallyY = e.rallyY;
-
       if (e.kind === 'unit') {
-        const rad = (e.facingMilliDeg / 1000) * (Math.PI / 180);
-        node.targetYaw = Math.PI / 2 - rad;
+        node.targetYaw = Math.PI / 2 - THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
+      } else if (node.resource?.isAnimal) {
+        if (!node.resource.isFelled && node.travelSpeed > 0.01) node.targetYaw = Math.atan2(dx, dz);
       } else if (e.kind === 'resource') {
-        node.model.rotation.y = (e.facingMilliDeg / 1000) * (Math.PI / 180);
-      }
-
-      if (e.kind === 'building' && e.constructionProgress !== undefined) {
-        const p = Math.max(0.18, e.constructionProgress);
-        node.model.scale.y = node.baseYScale * p;
-      } else {
-        node.model.scale.y = node.baseYScale;
+        node.model.rotation.y = THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
       }
 
       const isSelected = selectedIds.has(e.id);
@@ -540,46 +418,42 @@ export class WorldRenderer {
       node.hoverRing.visible = this.hoveredEntityId === e.id && !isSelected;
     }
 
-    for (const [id, node] of this.entityNodes.entries()) {
-      if (!aliveIds.has(id)) {
-        node.mixer?.stopAllAction();
-        this.reflections.untrack(node.fog);
-        this.scene.remove(node.root);
-        this.entityNodes.delete(id);
+    const exits = new Map<EntityId, 'entity_died' | 'resource_depleted'>();
+    for (const event of snapshot.events) {
+      if (event.type === 'entity_died' || event.type === 'resource_depleted') exits.set(event.entityId, event.type);
+    }
+    for (const [id, node] of this.entityNodes) {
+      if (aliveIds.has(id)) continue;
+      this.entityNodes.delete(id);
+      this.reflections.untrack(node.fog);
+      const visible = snapshot.fogGrid[node.fog.tileIndex] === FogState.VISIBLE;
+      const reason = visible ? exits.get(id) : undefined;
+      node.groundMarks.visible = false;
+      if (reason === 'entity_died' && node.entity.kind === 'unit') {
+        this.deaths.startUnit(node.root, node.model, node.mixer, node.clips.get('death'), node.surface, () => this.releaseNode(node));
+      } else if (reason === 'entity_died' && node.building) {
+        this.deaths.startBuilding(node.root, node.building, () => this.releaseNode(node));
+      } else {
+        const stump = reason === 'resource_depleted' ? node.resource?.detachStump(true) : null;
+        if (stump) {
+          this.scene.add(stump);
+          this.deaths.addStump(stump);
+        }
+        this.releaseNode(node);
       }
     }
-
     this.updateRallyMarker(selectedIds);
+    this.vfx.syncProjectiles(snapshot);
+  }
 
-    const aliveProj = new Set<number>();
-    for (const p of snapshot.projectiles) {
-      const tile = Math.floor(p.y / MILLI_TILE) * snapshot.mapWidth + Math.floor(p.x / MILLI_TILE);
-      if (snapshot.fogGrid[tile] !== FogState.VISIBLE) continue;
-      aliveProj.add(p.id);
-      let mesh = this.projectileMeshes.get(p.id);
-      if (!mesh) {
-        const geo =
-          p.kind === 'boulder'
-            ? new THREE.DodecahedronGeometry(0.18, 0)
-            : new THREE.CylinderGeometry(0.02, 0.02, 0.45, 5);
-        const mat = new THREE.MeshStandardMaterial({
-          color: p.kind === 'boulder' ? 0x6b7280 : 0xfde047,
-          emissive: p.kind === 'boulder' ? 0x000000 : 0x4a3b00,
-        });
-        mesh = new THREE.Mesh(geo, mat);
-        this.scene.add(mesh);
-        this.projectileMeshes.set(p.id, mesh);
-      }
-      mesh.position.set(p.x / MILLI_TILE, p.z / MILLI_TILE, p.y / MILLI_TILE);
-    }
-    for (const [pid, mesh] of this.projectileMeshes.entries()) {
-      if (!aliveProj.has(pid)) {
-        this.scene.remove(mesh);
-        mesh.geometry.dispose();
-        (mesh.material as THREE.Material).dispose();
-        this.projectileMeshes.delete(pid);
-      }
-    }
+  private releaseNode(node: EntityVisualNode): void {
+    node.mixer?.stopAllAction();
+    node.mixer?.uncacheRoot(node.model);
+    node.villager?.dispose();
+    node.resource?.dispose();
+    node.building?.dispose();
+    node.surface.dispose();
+    node.root.removeFromParent();
   }
 
   private createNode(
@@ -624,22 +498,22 @@ export class WorldRenderer {
     const modelBounds = new THREE.Box3().setFromObject(model);
     const def = this.registry.entities.get(entity.defId);
     const yaw = Math.PI / 2 - THREE.MathUtils.degToRad(entity.facingMilliDeg / 1000);
-    if (entity.kind === 'unit') model.rotation.set(0, yaw, 0, 'YXZ');
+    if (entity.kind === 'unit' || entity.defId === 'sheep' || entity.defId === 'deer') model.rotation.set(0, yaw, 0, 'YXZ');
     this.terrain.getNormalAtWorld(wx, wz, this.groundNormal);
     groundMarks.quaternion.setFromUnitVectors(this.up, this.groundNormal);
     groundMarks.position.copy(this.groundNormal).multiplyScalar(0.034);
 
+    const modelHeight = Math.max(0.6, modelBounds.max.y - modelBounds.min.y);
+    const fog = this.sceneryFog.track(model, -1);
+    const surface = new EntitySurface(fog);
+    const resource = ResourceVisual.supports(entity.defId)
+      ? new ResourceVisual(entity, root, model, this.assets, this.vfx, surface) : undefined;
+    const building = entity.kind === 'building'
+      ? new BuildingLifecycleFx(entity, root, model, modelHeight, this.assets, this.vfx, surface) : undefined;
+    const villager = entity.defId === 'villager' ? new VillagerRoleVisuals(model, this.assets) : undefined;
     const node: EntityVisualNode = {
-      root,
-      model,
-      fog: this.sceneryFog.track(model, -1),
-      modelHeight: Math.max(0.6, modelBounds.max.y - modelBounds.min.y),
-      baseYScale: model.scale.y,
-      groundMarks,
-      selectionRing,
-      hoverRing,
-      mixer,
-      clips,
+      entity, root, model, modelHeight, fog, surface, resource, building, villager,
+      groundMarks, selectionRing, hoverRing, mixer, clips,
       activeClipName: null,
       prevPos: new THREE.Vector3(wx, wy, wz),
       targetPos: new THREE.Vector3(wx, wy, wz),
@@ -652,18 +526,6 @@ export class WorldRenderer {
       travelSpeed: 0,
       gaitTimer: 0,
       stepTravel: (entity.id % 4) * 0.1,
-      defId: entity.defId,
-      kind: entity.kind,
-      age: entity.age,
-      ownerId: entity.ownerId,
-      action: entity.action,
-      hp: entity.hp,
-      maxHp: entity.maxHp,
-      carryType: entity.carryType,
-      carryAmount: entity.carryAmount ?? 0,
-      constructionProgress: entity.constructionProgress,
-      resourceRemaining: entity.resourceRemaining,
-      footprintTilesX: entity.footprintTilesX,
       phaseOffset: (entity.id * 1.37) % (Math.PI * 2),
       workFxTimer: 0.2 + ((entity.id * 0.23) % 0.6),
     };
@@ -682,102 +544,18 @@ export class WorldRenderer {
     selectedIds: ReadonlySet<EntityId>,
     hoverBadge?: HoverBadgeInfo | null,
   ): void {
-    const { width, height, left, top } = viewportRect;
-    const dpr = ctx.canvas.width / Math.max(1, width);
-    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    const tmp = new THREE.Vector3();
     let selectionChanged = false;
-
     for (const [id, node] of this.entityNodes) {
-      const isSelected = selectedIds.has(id);
-      if (node.selectionRing.visible !== isSelected) selectionChanged = true;
-      node.selectionRing.visible = isSelected;
-      node.hoverRing.visible = this.hoveredEntityId === id && !isSelected;
-      if (node.fog.state !== FogState.VISIBLE || node.kind === 'resource') continue;
-
-      const progress = node.constructionProgress ?? 1;
-      const underBuild = node.kind === 'building' && progress < 1;
-      if (!isSelected && !underBuild && node.hp >= node.maxHp) continue;
-
-      tmp.copy(node.root.position);
-      tmp.y += node.modelHeight * Math.max(0.18, progress) + 0.16;
-      const sp = this.cameraRig.projectWorldToScreen(tmp, viewportRect);
-      const w = node.kind === 'building' ? 51 : 27;
-      const h = node.kind === 'building' ? 4 : 3;
-      const x = Math.round(sp.x - left - w * 0.5);
-      const y = Math.round(sp.y - top);
-      if (x < -w || x > width || y < 0 || y > height) continue;
-
-      const ratio = underBuild ? progress : Math.max(0, Math.min(1, node.hp / Math.max(1, node.maxHp)));
-      ctx.fillStyle = 'rgba(25, 33, 28, 0.94)';
-      ctx.fillRect(x - 2, y - 1, w + 4, h + 2);
-      ctx.fillStyle = underBuild ? '#e5bc6c' : ratio < 0.28 ? '#df8065'
-        : ratio < 0.55 ? '#dfbc65' : node.ownerId === 0 ? '#b5d29c' : '#d98d79';
-      ctx.fillRect(x, y, Math.round(w * ratio), h);
-      ctx.fillStyle = 'rgba(255, 244, 201, 0.42)';
-      ctx.fillRect(x, y, Math.round(w * ratio), 1);
-      if (node.kind === 'building') {
-        ctx.fillStyle = 'rgba(34, 42, 34, 0.58)';
-        for (let j = 1; j < 4; j++) ctx.fillRect(x + Math.round(w * j / 4), y + 1, 1, h - 1);
-      }
-      ctx.fillStyle = '#beab7d';
-      ctx.fillRect(x - 2, y, 1, h);
-      ctx.fillRect(x + w + 1, y, 1, h);
+      const selected = selectedIds.has(id);
+      if (node.selectionRing.visible !== selected) selectionChanged = true;
+      node.selectionRing.visible = selected;
+      node.hoverRing.visible = !selected && this.hoveredEntityId === id;
     }
     if (selectionChanged) this.updateRallyMarker(selectedIds);
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = 'bold 13px Georgia, "Microsoft YaHei", sans-serif';
-    for (const lbl of this.floatingLabels) {
-      const t = lbl.ageSec / lbl.durationSec;
-      tmp.set(lbl.wx, lbl.wy + t * 1.15, lbl.wz);
-      const sp = this.cameraRig.projectWorldToScreen(tmp, viewportRect);
-      ctx.globalAlpha = Math.max(0, 1 - t * t);
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = '#273027';
-      ctx.strokeText(lbl.text, sp.x - left, sp.y - top);
-      ctx.fillStyle = lbl.color;
-      ctx.fillText(lbl.text, sp.x - left, sp.y - top);
-    }
-    ctx.globalAlpha = 1;
-
-    const hovered = hoverBadge && this.entityNodes.get(hoverBadge.entityId);
-    if (hoverBadge && hovered?.root.visible) {
-      tmp.copy(hovered.root.position);
-      tmp.y += hovered.modelHeight * Math.max(0.18, hovered.constructionProgress ?? 1) + 0.18;
-      const sp = this.cameraRig.projectWorldToScreen(tmp, viewportRect);
-      ctx.font = 'bold 13px "Songti SC", SimSun, serif';
-      const titleWidth = ctx.measureText(hoverBadge.title).width;
-      const subtitle = hoverBadge.subtitle;
-      ctx.font = '11px "Microsoft YaHei", sans-serif';
-      const detailWidth = subtitle ? ctx.measureText(subtitle).width + 9 : 0;
-      const w = Math.ceil(titleWidth + detailWidth + 25);
-      const x = Math.round(Math.max(6, Math.min(width - w - 6, sp.x - left - w / 2)));
-      const y = Math.round(Math.max(42, Math.min(height - 32, sp.y - top - 32)));
-      ctx.fillStyle = 'rgba(19, 34, 30, 0.96)';
-      ctx.fillRect(x, y, w, 23);
-      ctx.strokeStyle = '#8f805e';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 22);
-      ctx.fillStyle = hoverBadge.accentColor;
-      ctx.fillRect(x + 3, y + 4, 2, 15);
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#f7eac5';
-      ctx.font = 'bold 13px "Songti SC", SimSun, serif';
-      ctx.fillText(hoverBadge.title, x + 11, y + 12);
-      if (subtitle) {
-        ctx.font = '11px "Microsoft YaHei", sans-serif';
-        ctx.fillStyle = '#c8cbb6';
-        ctx.fillText(subtitle, x + 20 + titleWidth, y + 12);
-      }
-    }
-    ctx.restore();
+    this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, this.entityNodes, selectedIds, hoverBadge);
   }
 
-  private animateUnit(node: EntityVisualNode, distance: number, dtSec: number): void {
+  private animateLocomotion(node: EntityVisualNode, distance: number, dtSec: number): void {
     const moving = node.travelSpeed > (node.isTranslating ? 0.11 : 0.20);
     if (moving !== node.isTranslating) {
       node.gaitTimer += dtSec;
@@ -788,7 +566,7 @@ export class WorldRenderer {
     } else {
       node.gaitTimer = 0;
     }
-    this.playClip(node, node.action, node.isTranslating);
+    this.playClip(node, node.entity.action, node.isTranslating);
 
     const turn = Math.atan2(Math.sin(node.targetYaw - node.currentYaw), Math.cos(node.targetYaw - node.currentYaw));
     node.currentYaw += turn * (1 - Math.exp(-13 * dtSec));
@@ -813,7 +591,7 @@ export class WorldRenderer {
       if (node.isTranslating) node.phaseOffset += distance * 15;
       else node.phaseOffset += gameDt * 6;
       const t = node.phaseOffset;
-      const working = ['gathering', 'building', 'attacking'].includes(node.action);
+      const working = ['gathering', 'building', 'attacking'].includes(node.entity.action);
       node.model.position.y = node.isTranslating ? Math.abs(Math.sin(t)) * 0.032 : 0;
       node.model.rotation.z = node.isTranslating ? Math.sin(t) * 0.035 : 0;
       node.model.rotation.x = node.currentPitch + (working && !node.isTranslating ? Math.max(0, Math.sin(t)) * 0.22 : 0);
@@ -834,19 +612,36 @@ export class WorldRenderer {
     }
   }
 
+  private updateWorkFx(node: EntityVisualNode, dt: number): void {
+    const { action, interactTargetId, carryType, ownerId } = node.entity;
+    if (action !== 'building' && action !== 'gathering') return;
+    node.workFxTimer -= dt;
+    if (node.workFxTimer > 0) return;
+    node.workFxTimer = 0.82;
+    const target = interactTargetId !== undefined ? this.entityNodes.get(interactTargetId) : undefined;
+    if (target?.fog.state === FogState.VISIBLE) target.resource?.hit();
+    const resource = carryType ?? (target && this.registry.entities.get(target.entity.defId)?.resourceNode?.resourceType);
+    if (action !== 'building' && !resource) return;
+    const { x, y, z } = node.root.position;
+    const reachX = Math.sin(node.currentYaw) * 0.42, reachZ = Math.cos(node.currentYaw) * 0.42;
+    const color = action === 'building' ? 0xd4af5f : RESOURCE_LABEL_META[resource!].particleHex;
+    this.vfx.spawnBurst(x + reachX, y + 0.35, z + reachZ, color, 4, 1.0, 0.42);
+    if (ownerId === 0) {
+      const sound = action === 'building' ? 'build' : resource === 'food' || resource === 'wood' ? resource : 'mine';
+      this.onWorkTickFeedback?.(sound);
+    }
+  }
+
   renderFrame(dtSec: number): void {
     const gameDt = dtSec * this.playbackSpeed;
     this.elapsedSec += gameDt;
-    this.smokeTimer += gameDt;
     this.cameraRig.update(dtSec);
     this.lighting.frame(this.cameraRig.camera, this.cameraRig.target);
     this.terrain.updateWater(this.elapsedSec);
-    this.vfx.update(gameDt);
+    this.vfx.update(gameDt, dtSec);
+    if (this.fogGrid) this.deaths.update(gameDt, this.fogGrid, this.map.width);
 
-    const alpha = Math.max(0, Math.min(1, (performance.now() - this.lastSnapshotTime) / this.snapshotIntervalMs));
-    const emitSmoke = this.smokeTimer >= 0.22;
-    if (emitSmoke) this.smokeTimer = 0;
-
+    const alpha = THREE.MathUtils.clamp((performance.now() - this.lastSnapshotTime) / this.snapshotIntervalMs, 0, 1);
     for (const node of this.entityNodes.values()) {
       if (!node.root.visible) continue;
       if (this.playbackSpeed === 0) continue;
@@ -855,85 +650,31 @@ export class WorldRenderer {
       const z = THREE.MathUtils.lerp(node.prevPos.z, node.targetPos.z, alpha);
       const distance = Math.hypot(x - position.x, z - position.z);
       position.set(x, this.terrain.getHeightAtWorld(x, z), z);
-      if (node.kind === 'unit' || distance > 0) {
+      if (node.entity.kind === 'unit' || distance > 0) {
         this.terrain.getNormalAtWorld(x, z, this.groundNormal);
         node.groundMarks.quaternion.setFromUnitVectors(this.up, this.groundNormal);
         node.groundMarks.position.copy(this.groundNormal).multiplyScalar(0.034);
       }
-      if (node.kind === 'unit') this.animateUnit(node, distance, dtSec);
-      else node.mixer?.update(gameDt);
-
-      if (node.kind === 'unit' && !node.isTranslating && (node.action === 'gathering' || node.action === 'building')) {
-        node.workFxTimer -= gameDt;
-        if (node.workFxTimer <= 0) {
-          node.workFxTimer = 0.82;
-          const fwdX = Math.sin(node.model.rotation.y) * 0.42;
-          const fwdZ = Math.cos(node.model.rotation.y) * 0.42;
-          const fx = node.root.position.x + fwdX;
-          const fy = node.root.position.y + 0.35;
-          const fz = node.root.position.z + fwdZ;
-
-          if (node.action === 'building') {
-            this.vfx.spawnBurst(fx, fy, fz, 0xd4af5f, 4, 1.0, 0.42);
-            if (node.ownerId === 0) this.onWorkTickFeedback?.('build');
-          } else if (node.carryType) {
-            const meta = RESOURCE_LABEL_META[node.carryType];
-            this.vfx.spawnBurst(fx, fy, fz, meta.particleHex, 4, 0.95, 0.42);
-            if (node.ownerId === 0) {
-              const kind =
-                node.carryType === 'wood'
-                  ? 'wood'
-                  : node.carryType === 'food'
-                    ? 'food'
-                    : 'mine';
-              this.onWorkTickFeedback?.(kind);
-            }
-          }
-        }
+      const visible = node.fog.state === FogState.VISIBLE;
+      if (node.entity.kind === 'unit' || (node.resource?.isAnimal && !node.resource.isFelled)) {
+        this.animateLocomotion(node, distance, dtSec);
+      } else if (!node.resource?.isFelled) {
+        node.mixer?.update(gameDt);
       }
+      node.resource?.frame(gameDt, this.elapsedSec, visible);
+      node.building?.frame(gameDt, visible);
+      node.surface.frame(gameDt);
 
-      if (emitSmoke && node.kind === 'building' && node.fog.state === FogState.VISIBLE) {
-        const hpRatio = node.hp / Math.max(1, node.maxHp);
-        const complete = (node.constructionProgress ?? 1) >= 1;
-        if (complete && hpRatio < 0.65) {
-          this.vfx.spawnDamageSmoke(
-            node.root.position.x,
-            node.root.position.y,
-            node.root.position.z,
-            hpRatio < 0.35,
-          );
-        }
-      }
+      if (visible && node.entity.kind === 'unit' && !node.isTranslating) this.updateWorkFx(node, gameDt);
     }
-
-    for (let i = this.floatingLabels.length - 1; i >= 0; i--) {
-      const l = this.floatingLabels[i]!;
-      l.ageSec += dtSec;
-      if (l.ageSec >= l.durationSec) {
-        this.floatingLabels.splice(i, 1);
-      }
-    }
-
-    for (let i = this.pulses.length - 1; i >= 0; i--) {
-      const p = this.pulses[i]!;
-      p.ageSec += dtSec;
-      const t = p.ageSec / p.durationSec;
-      if (t >= 1) {
-        this.scene.remove(p.mesh);
-        p.mesh.geometry.dispose();
-        (p.mesh.material as THREE.Material).dispose();
-        this.pulses.splice(i, 1);
-      } else {
-        p.mesh.scale.setScalar(1 + t * 2.1);
-        (p.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - t);
-      }
-    }
-
     this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001);
     this.renderer.render(this.scene, this.cameraRig.camera);
   }
 
   dispose(): void {
+    this.deaths.dispose();
+    for (const node of this.entityNodes.values()) this.releaseNode(node);
+    this.entityNodes.clear();
     this.reflections.dispose();
     this.sceneryFog.dispose();
     this.rings.dispose();

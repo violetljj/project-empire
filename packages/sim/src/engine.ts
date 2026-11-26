@@ -31,6 +31,7 @@ import { stepCombatSystem } from './systems/combat.js';
 import { stepEconomySystem } from './systems/economy.js';
 import { FogOfWarSystem } from './systems/fog.js';
 import { stepRelicMonkSystem } from './systems/relic-monk.js';
+import { WildlifeSystem } from './systems/wildlife.js';
 import type { SimEntity, SimInitConfig, SimPlayerState, SimProjectile } from './types.js';
 
 export class SimEngine {
@@ -38,6 +39,7 @@ export class SimEngine {
   readonly map: MapDocument;
   readonly nav: NavGrid;
   private readonly state: EngineState;
+  private readonly wildlife = new WildlifeSystem();
   readonly fog: FogOfWarSystem;
   readonly rng: SeededRng;
   readonly spatial = new SpatialHashGrid(4000);
@@ -210,6 +212,7 @@ export class SimEngine {
     });
 
     stepRelicMonkSystem(this);
+    this.wildlife.stepWildlifeSystem(this, this.state.initSeed);
     this.state.motion.step({
       march: this.state.march,
       tick: this.tick,

@@ -5,6 +5,7 @@ import {
   type PlayerId,
   type ResourceType,
   type SimEvent,
+  type VillagerRole,
 } from '@empire/contracts';
 import { atan2MilliDeg, distMilli } from '@empire/math';
 import type { NavGrid } from '../nav/nav-grid.js';
@@ -65,12 +66,46 @@ function findNearestSimilarResource(
   return best;
 }
 
-export function computeInteractReach(targetDef: EntityDef): number {
-  if (targetDef.footprint.shape === 'grid') {
-    const halfSpan = (Math.max(targetDef.footprint.tilesX ?? 1, targetDef.footprint.tilesY ?? 1) * MILLI_TILE) / 2;
-    return halfSpan + 1250;
-  }
-  return (targetDef.footprint.radiusMilli ?? 300) + 1350;
+// Monk transfers and garrison orders use a centre-distance check plus a walkable line to the face.
+export function computeInteractReach(targetDef: EntityDef, actorRadius = 280): number {
+  const fp = targetDef.footprint;
+  if (fp.shape === 'grid') return Math.max(fp.tilesX ?? 1, fp.tilesY ?? 1) * MILLI_TILE / 2 + 1250;
+  return (fp.radiusMilli ?? 300) + actorRadius + 240;
+}
+
+export function isWithinInteractReach(actor: SimEntity, actorDef: EntityDef, target: SimEntity, targetDef: EntityDef): boolean {
+  const fp = targetDef.footprint;
+  let dx = Math.abs(actor.x - target.x);
+  let dy = Math.abs(actor.y - target.y);
+  const radius = actorDef.footprint.radiusMilli ?? 300;
+  if (targetDef.resourceNode?.isFarm) return dx * dx + dy * dy <= 1100 ** 2;
+  if (fp.shape === 'circle') return dx * dx + dy * dy <= computeInteractReach(targetDef, radius) ** 2;
+
+  dx = Math.max(0, dx - (fp.tilesX ?? 1) * MILLI_TILE / 2);
+  dy = Math.max(0, dy - (fp.tilesY ?? 1) * MILLI_TILE / 2);
+  const reach = radius + (targetDef.kind === 'building' ? 420 : 380);
+  return dx * dx + dy * dy <= reach * reach;
+}
+
+const carryRoles: Record<ResourceType, VillagerRole> = {
+  wood: 'lumberjack', food: 'forager', gold: 'gold_miner', stone: 'stone_miner',
+};
+
+function gatherRole(def: EntityDef): VillagerRole {
+  if (def.resourceNode?.isFarm) return 'farmer';
+  if (def.tags.includes('tree')) return 'lumberjack';
+  if (def.tags.includes('herdable')) return 'shepherd';
+  if (def.tags.includes('huntable')) return 'hunter';
+  if (def.tags.includes('berries')) return 'forager';
+  return def.resourceNode ? carryRoles[def.resourceNode.resourceType] : 'idle';
+}
+
+function gatherOrIdle(ctx: EconomyContext, e: SimEntity, node?: SimEntity): void {
+  e.action = node ? 'gathering' : 'idle';
+  e.gatherTargetId = node?.id;
+  e.waypoints = [];
+  if (node) e.villagerRole = gatherRole(ctx.getDef(node));
+  else if (e.carryAmount === 0) e.villagerRole = 'idle';
 }
 
 export function stepEconomySystem(ctx: EconomyContext): void {
@@ -81,96 +116,52 @@ export function stepEconomySystem(ctx: EconomyContext): void {
     if (!e || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
     const def = ctx.getDef(e);
     if (!def.gatherer) continue;
-
     const owner = ctx.players.get(e.ownerId);
     if (!owner) continue;
 
-    // 1. Building construction
-    if (e.action === 'building' && e.targetEntityId !== undefined) {
-      const site = ctx.entities.get(e.targetEntityId);
+    if (e.action === 'idle' && e.carryAmount === 0) e.villagerRole = 'idle';
+
+    if (e.action === 'building') {
+      const site = e.targetEntityId === undefined ? undefined : ctx.entities.get(e.targetEntityId);
       if (!site || site.action === 'dead' || site.isComplete) {
-        e.action = 'idle';
         e.targetEntityId = undefined;
+        gatherOrIdle(ctx, e);
         continue;
       }
+      e.villagerRole = 'builder';
       const siteDef = ctx.getDef(site);
-      const reach = computeInteractReach(siteDef);
-      const dist = distMilli(e.x, e.y, site.x, site.y);
-      if (dist > reach) {
-        if (e.waypoints.length === 0) {
-          e.waypoints = ctx.nav.findPath(
-            { x: e.x, y: e.y },
-            { x: site.x, y: site.y },
-            def.footprint.passabilityMask,
-          );
-        }
-      } else {
-        e.waypoints = [];
-        e.facingMilliDeg = atan2MilliDeg(site.y - e.y, site.x - e.x);
-        site.constructionWorkDone = Math.min(
-          site.constructionWorkTotal,
-          site.constructionWorkDone + def.gatherer.buildPowerPerTick,
-        );
-        site.hp = Math.max(
-          1,
-          Math.min(
-            site.maxHp,
-            Math.floor((site.maxHp * site.constructionWorkDone) / Math.max(1, site.constructionWorkTotal)),
-          ),
-        );
-        if (site.constructionWorkDone >= site.constructionWorkTotal) {
-          site.isComplete = true;
-          site.hp = site.maxHp;
-          ctx.onBuildingCompleted(site);
-          e.targetEntityId = undefined;
+      if (e.waypoints.length || !isWithinInteractReach(e, def, site, siteDef)) continue;
 
-          // Classic AoE QoL: auto-work after finishing a farm or resource drop-off camp
-          if (siteDef.resourceNode?.isFarm) {
-            e.gatherTargetId = site.id;
-            e.action = 'gathering';
-          } else if (siteDef.dropOffResources && siteDef.dropOffResources.length > 0) {
-            let autoNode: SimEntity | undefined;
-            for (const rt of siteDef.dropOffResources) {
-              autoNode = findNearestSimilarResource(ctx, site.x, site.y, rt, 9 * MILLI_TILE);
-              if (autoNode) break;
-            }
-            if (autoNode) {
-              e.gatherTargetId = autoNode.id;
-              e.action = 'gathering';
-              e.waypoints = ctx.nav.findPath(
-                { x: e.x, y: e.y },
-                { x: autoNode.x, y: autoNode.y },
-                def.footprint.passabilityMask,
-              );
-            } else {
-              e.action = 'idle';
-            }
-          } else {
-            e.action = 'idle';
-          }
-        }
+      e.facingMilliDeg = atan2MilliDeg(site.y - e.y, site.x - e.x);
+      site.constructionWorkDone = Math.min(site.constructionWorkTotal,
+        site.constructionWorkDone + def.gatherer.buildPowerPerTick);
+      site.hp = Math.max(1, Math.min(site.maxHp,
+        Math.floor(site.maxHp * site.constructionWorkDone / Math.max(1, site.constructionWorkTotal))));
+      if (site.constructionWorkDone < site.constructionWorkTotal) continue;
+
+      site.isComplete = true;
+      site.hp = site.maxHp;
+      ctx.onBuildingCompleted(site);
+      e.targetEntityId = undefined;
+      // Start working the finished farm, or gather a resource accepted by the new camp.
+      let next = siteDef.resourceNode?.isFarm ? site : undefined;
+      for (const resource of siteDef.dropOffResources ?? []) {
+        if (next) break;
+        next = findNearestSimilarResource(ctx, site.x, site.y, resource, 9 * MILLI_TILE);
       }
+      gatherOrIdle(ctx, e, next);
       continue;
     }
 
-    // 2. Gathering from resource node (trees, mines, berries, animals, or completed farms)
     if (e.action === 'gathering') {
-      const node = e.gatherTargetId !== undefined ? ctx.entities.get(e.gatherTargetId) : undefined;
+      const node = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);
       if (!node || node.action === 'dead' || (node.resourceRemaining ?? 0) <= 0) {
-        const nextType = e.carryType;
-        const alt = nextType ? findNearestSimilarResource(ctx, e.x, e.y, nextType) : undefined;
-        if (alt) {
-          e.gatherTargetId = alt.id;
-          e.waypoints = ctx.nav.findPath(
-            { x: e.x, y: e.y },
-            { x: alt.x, y: alt.y },
-            def.footprint.passabilityMask,
-          );
-        } else if (e.carryAmount > 0 && e.carryType) {
+        const alt = e.carryType && findNearestSimilarResource(ctx, e.x, e.y, e.carryType);
+        if (!alt && e.carryAmount > 0 && e.carryType) {
           e.action = 'returning';
+          e.waypoints = [];
         } else {
-          e.action = 'idle';
-          e.gatherTargetId = undefined;
+          gatherOrIdle(ctx, e, alt);
         }
         continue;
       }
@@ -178,120 +169,70 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       const nodeDef = ctx.getDef(node);
       const resType = nodeDef.resourceNode?.resourceType;
       if (!resType) {
-        e.action = 'idle';
+        gatherOrIdle(ctx, e);
         continue;
       }
-
+      e.villagerRole = gatherRole(nodeDef);
       if (e.carryType && e.carryType !== resType) {
         e.carryAmount = 0;
         e.gatherAccumMilli = 0;
       }
       e.carryType = resType;
+      if (e.waypoints.length || !isWithinInteractReach(e, def, node, nodeDef)) continue;
 
-      const reach = computeInteractReach(nodeDef);
-      const dist = distMilli(e.x, e.y, node.x, node.y);
-      if (dist > reach) {
-        if (e.waypoints.length === 0) {
-          e.waypoints = ctx.nav.findPath(
-            { x: e.x, y: e.y },
-            { x: node.x, y: node.y },
-            def.footprint.passabilityMask,
-          );
-        }
-      } else {
-        e.waypoints = [];
-        e.facingMilliDeg = atan2MilliDeg(node.y - e.y, node.x - e.x);
-        const rateMilli = def.gatherer.gatherPerTickMilli[resType] ?? 20;
-        e.gatherAccumMilli += rateMilli;
-        if (e.gatherAccumMilli >= MILLI_TILE) {
-          const whole = Math.floor(e.gatherAccumMilli / MILLI_TILE);
-          e.gatherAccumMilli -= whole * MILLI_TILE;
-          const remaining = node.resourceRemaining ?? 0;
-          const room = Math.max(0, def.gatherer.carryCapacity - e.carryAmount);
-          const taken = Math.min(whole, remaining, room);
-          e.carryAmount += taken;
-          node.resourceRemaining = remaining - taken;
+      e.facingMilliDeg = atan2MilliDeg(node.y - e.y, node.x - e.x);
+      if (nodeDef.tags.includes('tree') || nodeDef.tags.includes('herdable') || nodeDef.tags.includes('huntable')) {
+        node.resourceFelled = true;
+      }
+      e.gatherAccumMilli += def.gatherer.gatherPerTickMilli[resType] ?? 20;
+      if (e.gatherAccumMilli >= MILLI_TILE) {
+        const whole = Math.floor(e.gatherAccumMilli / MILLI_TILE);
+        e.gatherAccumMilli -= whole * MILLI_TILE;
+        const remaining = node.resourceRemaining ?? 0;
+        const room = Math.max(0, def.gatherer.carryCapacity - e.carryAmount);
+        const taken = Math.min(whole, remaining, room);
+        e.carryAmount += taken;
+        node.resourceRemaining = remaining - taken;
+        if (node.resourceRemaining <= 0) ctx.onResourceDepleted(node);
+      }
 
-          if (node.resourceRemaining <= 0) {
-            ctx.onResourceDepleted(node);
-          }
-        }
-
-        if (e.carryAmount >= def.gatherer.carryCapacity || (node.resourceRemaining ?? 0) <= 0) {
-          const drop = findNearestDropOff(ctx, e.ownerId, e.x, e.y, resType);
-          if (drop) {
-            e.action = 'returning';
-            e.dropOffTargetId = drop.id;
-            e.waypoints = ctx.nav.findPath(
-              { x: e.x, y: e.y },
-              { x: drop.x, y: drop.y },
-              def.footprint.passabilityMask,
-            );
-          }
+      if (e.carryAmount >= def.gatherer.carryCapacity || (node.resourceRemaining ?? 0) <= 0) {
+        const drop = findNearestDropOff(ctx, e.ownerId, e.x, e.y, resType);
+        if (drop) {
+          e.action = 'returning';
+          e.dropOffTargetId = drop.id;
         }
       }
       continue;
     }
 
-    // 3. Returning resources to drop-off building
     if (e.action === 'returning') {
       if (!e.carryType || e.carryAmount <= 0) {
-        e.action = e.gatherTargetId !== undefined ? 'gathering' : 'idle';
+        gatherOrIdle(ctx, e, e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId));
         continue;
       }
-      let drop = e.dropOffTargetId !== undefined ? ctx.entities.get(e.dropOffTargetId) : undefined;
+      if (!e.villagerRole || e.villagerRole === 'idle') e.villagerRole = carryRoles[e.carryType];
+      let drop = e.dropOffTargetId === undefined ? undefined : ctx.entities.get(e.dropOffTargetId);
       if (!drop || drop.action === 'dead' || !drop.isComplete) {
         drop = findNearestDropOff(ctx, e.ownerId, e.x, e.y, e.carryType);
         e.dropOffTargetId = drop?.id;
+        e.waypoints = [];
       }
       if (!drop) {
-        e.action = 'idle';
+        gatherOrIdle(ctx, e);
         continue;
       }
+      if (e.waypoints.length || !isWithinInteractReach(e, def, drop, ctx.getDef(drop))) continue;
 
-      const dropDef = ctx.getDef(drop);
-      const reach = computeInteractReach(dropDef);
-      const dist = distMilli(e.x, e.y, drop.x, drop.y);
-      if (dist > reach) {
-        if (e.waypoints.length === 0) {
-          e.waypoints = ctx.nav.findPath(
-            { x: e.x, y: e.y },
-            { x: drop.x, y: drop.y },
-            def.footprint.passabilityMask,
-          );
-        }
-      } else {
-        e.waypoints = [];
-        e.facingMilliDeg = atan2MilliDeg(drop.y - e.y, drop.x - e.x);
-        owner.resources[e.carryType] += e.carryAmount;
-        owner.score += e.carryAmount;
-        e.carryAmount = 0;
-
-        const targetRes =
-          e.gatherTargetId !== undefined ? ctx.entities.get(e.gatherTargetId) : undefined;
-        if (targetRes && targetRes.action !== 'dead' && (targetRes.resourceRemaining ?? 0) > 0) {
-          e.action = 'gathering';
-          e.waypoints = ctx.nav.findPath(
-            { x: e.x, y: e.y },
-            { x: targetRes.x, y: targetRes.y },
-            def.footprint.passabilityMask,
-          );
-        } else {
-          const alt = findNearestSimilarResource(ctx, drop.x, drop.y, e.carryType);
-          if (alt) {
-            e.gatherTargetId = alt.id;
-            e.action = 'gathering';
-            e.waypoints = ctx.nav.findPath(
-              { x: e.x, y: e.y },
-              { x: alt.x, y: alt.y },
-              def.footprint.passabilityMask,
-            );
-          } else {
-            e.action = 'idle';
-            e.gatherTargetId = undefined;
-          }
-        }
+      e.facingMilliDeg = atan2MilliDeg(drop.y - e.y, drop.x - e.x);
+      owner.resources[e.carryType] += e.carryAmount;
+      owner.score += e.carryAmount;
+      e.carryAmount = 0;
+      let next = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);
+      if (!next || next.action === 'dead' || (next.resourceRemaining ?? 0) <= 0) {
+        next = findNearestSimilarResource(ctx, drop.x, drop.y, e.carryType);
       }
+      gatherOrIdle(ctx, e, next);
     }
   }
 }
