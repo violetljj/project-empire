@@ -67,7 +67,12 @@ NATURE = {
     "gold_mine": "金矿脉", "relic": "圣物匣", "stone_mine": "花岗石矿", "berry_bush": "浆果丛",
     "sheep": "绵羊",
 }
-PROPS = {"prop_rock_cluster": "苔岩", "prop_flowers_grass": "野花草簇", "prop_bridge_wood": "浅滩木桥"}
+PROPS = {
+    "prop_rock_cluster": "苔岩", "prop_flowers_grass": "野花草簇", "prop_bridge_wood": "浅滩木桥",
+    "prop_tree_stump": "伐木树桩", "prop_scaffold_frame": "木作脚手架",
+    "prop_carry_wood": "原木捆", "prop_carry_gold": "金矿袋",
+    "prop_carry_stone": "石料捆", "prop_carry_food": "麦穗浆果筐",
+}
 ECOLOGY = ["pine_tree", "oak_tree", "palm_tree", "deer", "gold_mine", "prop_rock_cluster",
            "prop_flowers_grass", "relic", "stone_mine", "berry_bush", "farm", "prop_bridge_wood"]
 NEW_CIVS = {

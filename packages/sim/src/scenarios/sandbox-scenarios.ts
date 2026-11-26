@@ -9,7 +9,7 @@ export const SANDBOX_SCENARIOS = [
   { id: 'civ_parade', name: '八文明大阅兵', description: '在同一片草坪上检阅八种阵营色、建筑和文明专属精锐。' },
   { id: 'slope_march', name: '高低坡与浅滩行军', description: '六种部队沿两处浅滩来回穿越河谷与四级台地。' },
   { id: 'siege_battle', name: '城堡攻防战', description: '冲车、投石车与骑兵进攻山堡，僧侣在两翼争夺圣物。' },
-  { id: 'eco_stress', name: '采集微操压测', description: '八名村民开工，伐木、采矿、采食、建房与种田同时进行。' },
+  { id: 'eco_stress', name: '采集微操压测', description: '八名村民在城镇中心旁伐木、采矿、采果、猎鹿、牧羊、种田和建房，另有一羊一鹿在草地漫步。' },
   { id: 'ai_watch', name: '上帝视角 AI 观战', description: '全图观看最高难度与困难 AI 在公平随机平原上的对局。' },
 ] as const;
 
@@ -152,37 +152,34 @@ function siegeOrders(engine: SimEngine): SimCommand[] {
 }
 
 const ecoJobs = [
-  ['pine_tree', 17, 18], ['berry_bush', 27, 18], ['gold_mine', 30, 23],
-  ['stone_mine', 27, 30], ['deer', 16, 25], ['sheep', 19, 19],
-  ['farm', 20, 27], ['house', 28, 25],
+  // Each worker starts beside its resource or construction site.
+  // [job, worker X, worker Y, target X, target Y]
+  ['pine_tree', 19, 19, 18, 19], ['berry_bush', 27, 19, 27, 18],
+  ['gold_mine', 29, 22, 30, 22], ['stone_mine', 27, 28, 28, 28],
+  ['deer', 18, 24, 17, 24], ['sheep', 20, 18, 21, 18],
+  ['farm', 22, 28, 20, 27], ['house', 27, 25, 28, 24],
 ] as const;
 
 function ecoStress(map: MapDocument): void {
   place(map, 'town_center', 0, 22, 22);
-  for (const [, x, y] of ecoJobs) place(map, 'villager', 0, x, y);
-  for (let i = 0; i < 5; i++) {
-    place(map, 'pine_tree', GAIA_PLAYER_ID, 12 + i, 14 + i);
-    place(map, 'oak_tree', GAIA_PLAYER_ID, 12 + i, 15 + i);
+  for (const [job, x, y, targetX, targetY] of ecoJobs) {
+    place(map, 'villager', 0, x, y);
+    if (job !== 'house') place(map, job, job === 'farm' ? 0 : GAIA_PLAYER_ID, targetX, targetY);
   }
-  const patches = [
-    ['berry_bush', 28, 17], ['gold_mine', 31, 23], ['stone_mine', 28, 31],
-    ['deer', 14, 25], ['sheep', 20, 18],
-  ] as const;
-  for (const [id, x, y] of patches) {
-    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) place(map, id, GAIA_PLAYER_ID, x + dx, y + dy);
-  }
+  place(map, 'oak_tree', GAIA_PLAYER_ID, 17, 18);
+  place(map, 'sheep', GAIA_PLAYER_ID, 24, 18);
+  place(map, 'deer', GAIA_PLAYER_ID, 18, 29);
 }
 
 function ecoOrders(engine: SimEngine): SimCommand[] {
   const workers = actors(engine, 0, 'villager');
-  return ecoJobs.map(([job], i): SimCommand => {
+  return ecoJobs.map(([job, , , tileX, tileY], i): SimCommand => {
     const worker = workers[i]!;
-    if (job === 'farm' || job === 'house') {
-      return { type: 'build', playerId: 0, builderIds: [worker.id], buildingDefId: job,
-        tileX: job === 'farm' ? 19 : 29, tileY: job === 'farm' ? 28 : 25 };
+    if (job === 'house') {
+      return { type: 'build', playerId: 0, builderIds: [worker.id], buildingDefId: job, tileX, tileY };
     }
     const distance = (e: SimEntity) => (e.x - worker.x) ** 2 + (e.y - worker.y) ** 2;
-    const node = actors(engine, GAIA_PLAYER_ID, job).sort((a, b) => distance(a) - distance(b) || a.id - b.id)[0]!;
+    const node = actors(engine, job === 'farm' ? 0 : GAIA_PLAYER_ID, job).sort((a, b) => distance(a) - distance(b) || a.id - b.id)[0]!;
     return { type: 'gather', playerId: 0, entityIds: [worker.id], resourceEntityId: node.id };
   });
 }

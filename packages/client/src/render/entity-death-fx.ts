@@ -1,0 +1,216 @@
+import * as THREE from 'three';
+import { FogState } from '@empire/contracts';
+import type { BuildingLifecycleFx } from './building-lifecycle-fx.js';
+import type { FogSubject } from './scenery-fog.js';
+
+type SurfaceMaterial = THREE.Material & {
+  color?: THREE.Color;
+  emissive?: THREE.Color;
+  emissiveIntensity?: number;
+};
+type Slot = THREE.Material | THREE.Material[];
+const hitColor = new THREE.Color(0xffe9c7);
+const flashSeconds = 0.10;
+
+/** The fog variants normally belong to the whole scene. Only an altered entity needs its own copies. */
+export class EntitySurface {
+  private copies?: Map<SurfaceMaterial, SurfaceMaterial>;
+  private readonly restore: Array<() => void> = [];
+  private readonly tint = new THREE.Color(1, 1, 1);
+  private flash = 0;
+  private opacity = 1;
+  private plane: THREE.Plane | null = null;
+  private fading = false;
+
+  constructor(private readonly subject: FogSubject | THREE.Object3D) {}
+
+  private cloneSlot(slot: Slot): Slot {
+    const copies = this.copies!;
+    const own = (source: SurfaceMaterial): SurfaceMaterial => {
+      let mat = copies.get(source);
+      if (!mat) {
+        mat = source.clone();
+        mat.onBeforeCompile = source.onBeforeCompile;
+        mat.customProgramCacheKey = source.customProgramCacheKey;
+        copies.set(source, mat);
+      }
+      return mat;
+    };
+    return Array.isArray(slot) ? slot.map(own) : own(slot);
+  }
+
+  private ownMaterials(): void {
+    if (this.copies) return;
+    this.copies = new Map();
+    if (this.subject instanceof THREE.Object3D) return;
+    const fog = this.subject;
+    for (const part of fog.parts) {
+      const { lit, remembered } = part;
+      part.lit = this.cloneSlot(lit);
+      part.remembered = this.cloneSlot(remembered);
+      part.mesh.material = fog.state === FogState.EXPLORED ? part.remembered : part.lit;
+      this.restore.push(() => {
+        part.lit = lit;
+        part.remembered = remembered;
+        part.mesh.material = fog.state === FogState.EXPLORED ? remembered : lit;
+      });
+    }
+  }
+
+  setTint(color: THREE.Color): void {
+    if (this.tint.equals(color)) return;
+    this.tint.copy(color);
+    this.ownMaterials();
+    this.paint();
+  }
+
+  setClipPlane(plane: THREE.Plane | null): void {
+    if (plane === this.plane) return;
+    this.plane = plane;
+    this.ownMaterials();
+    const planes = plane ? [plane] : null;
+    for (const [source, mat] of this.copies!) {
+      mat.clippingPlanes = planes ?? source.clippingPlanes;
+      mat.clipShadows = plane !== null || source.clipShadows;
+      mat.needsUpdate = true;
+    }
+  }
+
+  hit(): void {
+    this.ownMaterials();
+    this.flash = flashSeconds;
+    this.paint();
+  }
+
+  frame(dt: number): void {
+    if (this.flash <= 0) return;
+    this.flash = Math.max(0, this.flash - dt);
+    this.paint();
+  }
+
+  fade(opacity: number): void {
+    if (opacity === this.opacity) return;
+    this.opacity = opacity;
+    this.ownMaterials();
+    if (!this.fading) {
+      this.fading = true;
+      // Include carried props and role accessories attached after the main model entered fog tracking.
+      const fog = this.subject instanceof THREE.Object3D ? null : this.subject;
+      const tracked = new Set(fog?.parts.map(p => p.mesh));
+      const root = this.subject instanceof THREE.Object3D ? this.subject : this.subject.root;
+      root.traverse(part => {
+        if (!(part instanceof THREE.Mesh) || tracked.has(part)) return;
+        const original: Slot = part.material;
+        part.material = this.cloneSlot(original);
+        this.restore.push(() => { part.material = original; });
+      });
+      for (const mat of this.copies!.values()) {
+        mat.transparent = true;
+        mat.depthWrite = false;
+        mat.needsUpdate = true;
+      }
+    }
+    this.paint();
+  }
+
+  private paint(): void {
+    const light = this.flash / flashSeconds;
+    for (const [source, mat] of this.copies!) {
+      if (mat.color && source.color) {
+        mat.color.copy(source.color).multiply(this.tint);
+        if (light > 0) mat.color.lerp(hitColor, light * 0.65);
+      }
+      if (mat.emissive && source.emissive) {
+        mat.emissive.copy(source.emissive).lerp(hitColor, light);
+        const intensity = source.emissiveIntensity ?? 1;
+        mat.emissiveIntensity = THREE.MathUtils.lerp(intensity, Math.max(1, intensity), light);
+      }
+      mat.opacity = source.opacity * this.opacity;
+    }
+  }
+
+  dispose(): void {
+    for (const restore of this.restore) restore();
+    for (const mat of this.copies?.values() ?? []) mat.dispose();
+    this.restore.length = 0;
+    this.copies?.clear();
+  }
+}
+
+interface RetiringVisual {
+  root: THREE.Object3D;
+  age: number;
+  duration: number;
+  animate(age: number, dt: number): void;
+  cleanup(): void;
+}
+
+export class EntityDeathFx {
+  private readonly retiring: RetiringVisual[] = [];
+
+  startUnit(root: THREE.Group, model: THREE.Group, mixer: THREE.AnimationMixer | null,
+    death: THREE.AnimationAction | undefined, surface: EntitySurface, cleanup: () => void): void {
+    const ground = root.position.y;
+    const tilt = model.rotation.z;
+    const fallTime = 1.2;
+    const fadeTime = 0.8;
+    mixer?.stopAllAction();
+    if (death) {
+      death.reset().setLoop(THREE.LoopOnce, 1).setDuration(fallTime);
+      death.clampWhenFinished = true;
+      death.play();
+    }
+    this.retiring.push({
+      root, age: 0, duration: fallTime + fadeTime, cleanup,
+      animate(age, dt) {
+        surface.frame(dt);
+        if (death) mixer?.update(dt);
+        else model.rotation.z = tilt + THREE.MathUtils.smoothstep(age, 0, fallTime) * 1.47;
+        if (age > fallTime) {
+          const sink = THREE.MathUtils.smoothstep(age, fallTime, fallTime + fadeTime);
+          root.position.y = ground - sink * 0.65;
+          surface.fade(1 - sink);
+        }
+      },
+    });
+  }
+
+  startBuilding(root: THREE.Group, building: BuildingLifecycleFx, cleanup: () => void): void {
+    building.startCollapse();
+    this.retiring.push({ root, age: 0, duration: 1.2, cleanup,
+      animate: age => building.collapse(age / 1.2),
+    });
+  }
+
+  addStump(stump: THREE.Object3D, cleanup?: () => void): void {
+    const surface = new EntitySurface(stump);
+    this.retiring.push({
+      root: stump, age: 0, duration: 4,
+      animate: age => surface.fade(1 - THREE.MathUtils.smoothstep(age, 3, 4)),
+      cleanup: () => { surface.dispose(); cleanup?.(); },
+    });
+  }
+
+  update(dt: number, grid: Uint8Array, mapWidth: number): void {
+    for (let i = this.retiring.length - 1; i >= 0; i--) {
+      const fx = this.retiring[i]!;
+      const { x, z } = fx.root.position;
+      fx.root.visible = grid[Math.floor(z) * mapWidth + Math.floor(x)] === FogState.VISIBLE;
+      fx.age = Math.min(fx.duration, fx.age + dt);
+      fx.animate(fx.age, dt);
+      if (fx.age >= fx.duration) {
+        fx.root.removeFromParent();
+        fx.cleanup();
+        this.retiring.splice(i, 1);
+      }
+    }
+  }
+
+  dispose(): void {
+    for (const fx of this.retiring) {
+      fx.root.removeFromParent();
+      fx.cleanup();
+    }
+    this.retiring.length = 0;
+  }
+}

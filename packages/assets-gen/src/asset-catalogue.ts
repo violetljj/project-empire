@@ -99,6 +99,9 @@ export const catalogue = [
   ...from('gen_wilds.py', resource('oak_tree', 1.4), resource('palm_tree', 1.4),
     resource('deer', 1, ['idle', 'walk']), resource('relic', .9)),
   ...from('gen_landscape.py', resource('prop_rock_cluster', 1.4, [], 'props'), resource('prop_flowers_grass', 1, [], 'props')),
+  ...from('gen_living_props.py', resource('prop_tree_stump', 1, [], 'props'),
+    resource('prop_scaffold_frame', 2, [], 'props'),
+    ...['wood', 'gold', 'stone', 'food'].map(kind => resource('prop_carry_' + kind, .6, [], 'props'))),
 ];
 
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);

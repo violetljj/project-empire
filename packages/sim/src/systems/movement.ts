@@ -9,6 +9,7 @@ import { resolveContacts } from '../nav/contact.js';
 import { aroundParked } from '../nav/parked-path.js';
 import { OrcaSolver, type OrcaAgent } from '../nav/orca.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { computeInteractReach, isWithinInteractReach } from './economy.js';
 
 export interface MovementContext {
   tick: number;
@@ -50,26 +51,88 @@ function toward(a: Vec2i, b: Vec2i, speed: number): Vec2i {
   return { x: Math.trunc(dx * speed / ceiling), y: Math.trunc(dy * speed / ceiling) };
 }
 
-// Economy/combat may assign a path between ticks, including one ending at a
-// blocked building. Use the owning actor's team and radius for the final approach.
-function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): Vec2i | undefined {
-  const id = e.action === 'gathering' ? e.gatherTargetId
-    : e.action === 'returning' ? e.dropOffTargetId : e.targetEntityId;
+function workTargetId(e: SimEntity): EntityId | undefined {
+  if (e.action === 'gathering') return e.gatherTargetId;
+  if (e.action === 'returning') return e.dropOffTargetId;
+  if (e.action === 'building') return e.targetEntityId;
+}
+
+function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): SimEntity | undefined {
+  const working = e.action === 'gathering' || e.action === 'returning' || e.action === 'building';
+  const id = working ? workTargetId(e) : e.targetEntityId;
   const t = id !== undefined ? ctx.entities.get(id) : undefined;
   if (!t || t.action === 'dead') return;
   const td = ctx.getDef(t);
+  if (working && def.gatherer) {
+    // Finish the docking route even after crossing the outer interaction radius.
+    return e.waypoints.length || !isWithinInteractReach(e, def, t, td) ? t : undefined;
+  }
   const half =
     td.footprint.shape === 'grid'
       ? Math.max(td.footprint.tilesX ?? 1, td.footprint.tilesY ?? 1) * 500
       : (td.footprint.radiusMilli ?? 300);
   let reach: number;
-  if (e.action === 'gathering' || e.action === 'returning' || e.action === 'building') {
-    reach = td.footprint.shape === 'grid' ? half + 1250 : half + 1350;
-  } else if (def.combat && e.stance !== 'stand_ground') reach = half + (def.combat.weapons[0]?.maxRangeMilli ?? 0);
+  if (working) reach = computeInteractReach(td);
+  else if (def.combat && e.stance !== 'stand_ground') reach = half + (def.combat.weapons[0]?.maxRangeMilli ?? 0);
   else return;
   const dx = t.x - e.x;
   const dy = t.y - e.y;
-  if (dx * dx + dy * dy > reach * reach) return { x: t.x, y: t.y };
+  if (dx * dx + dy * dy > reach * reach) return t;
+}
+
+const workSlots = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]] as const;
+
+function workApproach(ctx: MovementContext, e: SimEntity, target: SimEntity, p: TravelProfile): Vec2i[] {
+  const def = ctx.getDef(target);
+  const fp = def.footprint;
+  const halfX = (fp.tilesX ?? 1) * 500, halfY = (fp.tilesY ?? 1) * 500;
+  const gap = p.radius + 70;
+  const coworkers: { position: Vec2i; radius: number }[] = [];
+  for (const other of ctx.entities.values()) {
+    if (other.id === e.id || workTargetId(other) !== target.id) continue;
+    coworkers.push({
+      position: other.waypoints.at(-1) ?? other,
+      radius: ctx.getDef(other).footprint.radiusMilli ?? 300,
+    });
+  }
+  const candidates: { point: Vec2i; rank: number; travel: number; taken: boolean }[] = [];
+  for (let rank = 0; rank < workSlots.length; rank++) {
+    const [dx, dy] = workSlots[(e.id + rank) % workSlots.length]!;
+    const add = (x: number, y: number) => {
+      const point = { x: target.x + x, y: target.y + y };
+      if (!clearSweep(ctx.nav, point, point, p)) return false;
+      const taken = coworkers.some(({ position, radius }) =>
+        (point.x - position.x) ** 2 + (point.y - position.y) ** 2 < (p.radius + radius) ** 2);
+      candidates.push({ point, rank, travel: (point.x - e.x) ** 2 + (point.y - e.y) ** 2, taken });
+      return true;
+    };
+    if (def.resourceNode?.isFarm) {
+      add(dx * 450, dy * 450);
+    } else if (fp.shape === 'circle') {
+      const distance = (fp.radiusMilli ?? 300) + gap;
+      const offset = dx && dy ? Math.trunc(distance * 707 / 1000) : distance;
+      add(dx * offset, dy * offset);
+    } else if (dx && dy) {
+      // 7-24-25 gives a close, slightly off-axis berth around the corner.
+      // Two solid neighbouring faces require the full disc clearance on both axes.
+      const near = Math.trunc(gap * 7 / 25), far = Math.trunc(gap * 24 / 25);
+      if (!add(dx * (halfX + far), dy * (halfY + near)) &&
+          !add(dx * (halfX + near), dy * (halfY + far))) add(dx * (halfX + gap), dy * (halfY + gap));
+    } else {
+      const half = dx ? halfY : halfX;
+      for (let along = 500 - half; along < half; along += 1000) {
+        add(dx ? dx * (halfX + gap) : along, dy ? dy * (halfY + gap) : along);
+      }
+    }
+  }
+  const share = def.resourceNode?.isFarm || coworkers.length > 0;
+  candidates.sort((a, b) => Number(a.taken) - Number(b.taken)
+    || (share ? a.rank - b.rank : 0) || a.travel - b.travel || a.rank - b.rank);
+  for (const { point } of candidates) {
+    const path = planRoute(ctx.nav, e, point, p);
+    if (path.length) return path;
+  }
+  return [];
 }
 
 /** If the requested tile is inside a building, try approachable faces in distance order. */
@@ -325,9 +388,10 @@ export class MovementSystem {
       const job = jobTarget(ctx, e, def);
       const changedJob = job && (!state.job || job.x !== state.job.x || job.y !== state.job.y);
       if (job && (state.route !== e.waypoints || changedJob || state.revision !== ctx.nav.revision)) {
-        e.waypoints = approach(ctx, e, job, p);
+        e.waypoints = def.gatherer && workTargetId(e) === job.id
+          ? workApproach(ctx, e, job, p) : approach(ctx, e, { x: job.x, y: job.y }, p);
       } else if (chasing && !job) e.waypoints = [];
-      state.job = job;
+      state.job = job && { x: job.x, y: job.y };
       state.engaged = chasing;
     }
     if (state.route !== e.waypoints) {

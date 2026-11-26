@@ -1,4 +1,4 @@
-import type { EntityDef, EntityRenderState } from '@empire/contracts';
+import type { EntityDef, EntityRenderState, VillagerRole } from '@empire/contracts';
 
 export const AGE_ROMAN: Record<string, string> = {
   dark: 'I',
@@ -33,7 +33,20 @@ export const RESOURCE_ZH: Record<string, string> = {
   stone: '石材',
 };
 
+const VILLAGER_ROLES: Record<VillagerRole, string> = {
+  idle: '平民工匠',
+  lumberjack: '伐木工',
+  gold_miner: '金矿工',
+  stone_miner: '采石工',
+  farmer: '农夫',
+  hunter: '猎人',
+  shepherd: '牧羊人',
+  forager: '采集者',
+  builder: '建筑工匠',
+};
+
 export function roleName(def: EntityDef | undefined, entity: EntityRenderState): string {
+  if (entity.defId === 'villager') return VILLAGER_ROLES[entity.villagerRole ?? 'idle'];
   const tags = def?.tags ?? [];
   const roles = [
     ['relic', '圣物'], ['villager', '平民工匠'], ['defense', '城防建筑'],

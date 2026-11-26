@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T15:26:22.891Z",
+  "generatedAt": "2026-11-26T15:36:53.056Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -1113,6 +1113,90 @@
         "fire"
       ],
       "scale": 1
+    },
+    {
+      "id": "prop_tree_stump",
+      "url": "/assets/models/props/prop_tree_stump.glb",
+      "logicalKey": "prop_tree_stump",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_scaffold_frame",
+      "url": "/assets/models/props/prop_scaffold_frame.glb",
+      "logicalKey": "prop_scaffold_frame",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_carry_wood",
+      "url": "/assets/models/props/prop_carry_wood.glb",
+      "logicalKey": "prop_carry_wood",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.6,
+        0.6
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_carry_gold",
+      "url": "/assets/models/props/prop_carry_gold.glb",
+      "logicalKey": "prop_carry_gold",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.6,
+        0.6
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_carry_stone",
+      "url": "/assets/models/props/prop_carry_stone.glb",
+      "logicalKey": "prop_carry_stone",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.6,
+        0.6
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_carry_food",
+      "url": "/assets/models/props/prop_carry_food.glb",
+      "logicalKey": "prop_carry_food",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.6,
+        0.6
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -1191,6 +1275,12 @@
     "relic": "/assets/icons/relic.png",
     "prop_rock_cluster": "/assets/icons/prop_rock_cluster.png",
     "prop_flowers_grass": "/assets/icons/prop_flowers_grass.png",
-    "trebuchet": "/assets/icons/trebuchet.png"
+    "trebuchet": "/assets/icons/trebuchet.png",
+    "prop_tree_stump": "/assets/icons/prop_tree_stump.png",
+    "prop_scaffold_frame": "/assets/icons/prop_scaffold_frame.png",
+    "prop_carry_wood": "/assets/icons/prop_carry_wood.png",
+    "prop_carry_gold": "/assets/icons/prop_carry_gold.png",
+    "prop_carry_stone": "/assets/icons/prop_carry_stone.png",
+    "prop_carry_food": "/assets/icons/prop_carry_food.png"
   }
 }

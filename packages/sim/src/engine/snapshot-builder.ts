@@ -50,6 +50,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(e.hp);
     h.writeInt(e.carryAmount);
     h.writeInt(e.resourceRemaining ?? -1);
+    h.writeInt(e.resourceFelled ? 1 : 0);
     h.writeString(e.action);
     h.writeInt(e.targetEntityId ?? -1);
     h.writeInt(e.gatherTargetId ?? -1);
@@ -204,6 +205,10 @@ export function getRenderSnapshot(
       if (def.kind !== 'unit' && fogVal < FogState.EXPLORED) continue;
     }
 
+    const interactTargetId = e.action === 'gathering' ? e.gatherTargetId
+      : e.action === 'returning' ? e.dropOffTargetId
+      : e.action === 'building' || e.action === 'attacking' ? e.targetEntityId
+      : undefined;
     entities.push({
       id: e.id,
       defId: e.defId,
@@ -227,6 +232,10 @@ export function getRenderSnapshot(
             : e.constructionWorkDone / Math.max(1, e.constructionWorkTotal)
           : undefined,
       resourceRemaining: e.resourceRemaining,
+      ...(def.resourceNode && { resourceInitial: def.resourceNode.initialAmount }),
+      ...(e.resourceFelled && { resourceFelled: true }),
+      ...(def.tags.includes('villager') && { villagerRole: e.villagerRole ?? 'idle' }),
+      ...(interactTargetId !== undefined && { interactTargetId }),
       carryType: e.carryType,
       carryAmount: e.carryAmount,
       garrisonCount: e.garrisonedIds.length,
