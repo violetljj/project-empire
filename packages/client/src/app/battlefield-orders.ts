@@ -4,7 +4,7 @@ import type { DevDrawer } from '../ui/dev-drawer.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { pickEntityAtScreen } from './battlefield-picking.js';
 import {
-  canPlaceBuildingPreview, game, getSelectedEntities, placeMapFlare, registry, sendCommand, setAttackMoveMode, setFlareMode, showToast, sound,
+  buildingPlacementIssue, canAttackGround, canPlaceBuildingPreview, game, getSelectedEntities, placeMapFlare, registry, sendCommand, setAttackOrder, setFlareMode, showToast, sound,
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 
@@ -106,6 +106,28 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     if (point) placeMapFlare(point.x, point.z);
     return true;
   }
+  const attackOrder = game.attackOrder;
+  if (attackOrder) {
+    const target = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
+    if (attackOrder === 'attack_ground' && (!target || !currentMap || target.x < 0 || target.y < 0 ||
+        target.x >= currentMap.width * MILLI_TILE || target.y >= currentMap.height * MILLI_TILE)) {
+      showToast('请在地图内选择轰击位置', 'warn');
+      return true;
+    }
+    const unitIds = getSelectedEntities()
+      .filter(e => attackOrder === 'attack_ground' ? canAttackGround(e) : e.ownerId === 0 && e.kind === 'unit')
+      .map(e => e.id);
+    if (target && unitIds.length) {
+      cancelWallConstruction(unitIds);
+      sendCommand({ type: attackOrder, playerId: 0, entityIds: unitIds, target });
+      world.spawnOrderPulse(target.x / MILLI_TILE, target.y / MILLI_TILE, 0xef4444);
+      sound.playOrderAttack();
+    }
+    setAttackOrder(null);
+    invalidateCommands();
+    updateHud();
+    return true;
+  }
   const brush = devDrawer.getBrush();
   if (brush.active) {
     const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
@@ -127,23 +149,6 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     return true;
   }
 
-  if (game.attackMoveMode) {
-    const targetMilli = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
-    const unitIds = getSelectedEntities()
-      .filter((e) => e.ownerId === 0 && e.kind === 'unit')
-      .map((e) => e.id);
-    if (targetMilli && unitIds.length > 0) {
-      cancelWallConstruction(unitIds);
-      sendCommand({ type: 'attack_move', playerId: 0, entityIds: unitIds, target: targetMilli });
-      world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0xef4444);
-      sound.playOrderAttack();
-    }
-    setAttackMoveMode(false);
-    invalidateCommands();
-    updateHud();
-    return true;
-  }
-
   if (game.pendingBuildDefId) {
     const worldPt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
     const bDef = registry.entities.get(game.pendingBuildDefId);
@@ -155,9 +160,10 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       const hTiles = bDef.footprint.tilesY ?? 2;
       const tileX = Math.floor(worldPt.x - wTiles * 0.5);
       const tileY = Math.floor(worldPt.z - hTiles * 0.5);
-      if (!canPlaceBuildingPreview(tileX, tileY, wTiles, hTiles)) {
+      const issue = buildingPlacementIssue(tileX, tileY, wTiles, hTiles);
+      if (issue) {
         sound.playError();
-        showToast('该区域被地形或建筑阻挡，无法放置', 'error');
+        showToast(issue === 'cliff' ? '该处坡度过陡，无法建造' : '该区域被地形或建筑阻挡，无法放置', 'error');
         return true;
       }
       sendCommand({
@@ -219,16 +225,16 @@ export function updateCivicHover(): void {
 
 export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): void {
   if (game.flareMode) { setFlareMode(false); return; }
-  if (devDrawer.getBrush().active) {
-    devDrawer.cancelBrush();
-    return;
-  }
-  if (game.pendingBuildDefId || game.attackMoveMode) {
+  if (game.pendingBuildDefId || game.attackOrder) {
     game.pendingBuildDefId = null;
-    setAttackMoveMode(false);
+    setAttackOrder(null);
     world.updateBuildGhost(0, 0, 2, 2, false);
     invalidateCommands();
     updateHud();
+    return;
+  }
+  if (devDrawer.getBrush().active) {
+    devDrawer.cancelBrush();
     return;
   }
 

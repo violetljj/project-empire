@@ -1,7 +1,7 @@
 import { AGE_ORDER, type CivilizationDef, type EntityRenderState, type PlayerHudState, type ResourceBundle } from '@empire/contracts';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
 import { cancelWallConstruction } from './battlefield-orders.js';
-import { assets, game, getMarketFeePercent, registry, sendCommand, setAttackMoveMode, setFlareMode, showToast, sound } from './game-state.js';
+import { assets, canAttackGround, game, getMarketFeePercent, registry, sendCommand, setAttackMoveMode, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
 
 const cmdTooltipEl = document.getElementById('cmd-tooltip') as HTMLDivElement;
 const vilBuildTabsEl = document.getElementById('vil-build-tabs')!;
@@ -29,6 +29,7 @@ interface CommandButton {
 type AddButton = (button: CommandButton) => void;
 
 export const activeCommandHotkeys = new Map<string, () => void>();
+const uniqueTechIds = new Set([...registry.civilizations.values()].flatMap(civ => civ.uniqueTechIds));
 let lastCommandKey = '';
 let hoveredCmdIndex = -1;
 
@@ -202,16 +203,14 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
     });
   }
 
-  const researchIds = [...(bDef?.production?.researchableIds ?? [])];
-  if (first.defId === 'castle') {
-    for (const ut of civ.uniqueTechIds) {
-      if (!researchIds.includes(ut)) researchIds.push(ut);
-    }
-  }
-  for (const techId of researchIds) {
+  for (const tDef of registry.techs.values()) {
+    const techId = tDef.id;
+    const ownUnique = civ.uniqueTechIds.includes(techId);
+    if (!tDef.researchedAtIds.includes(first.defId) && !(ownUnique && bDef?.tags.includes('castle'))) continue;
+    if (uniqueTechIds.has(techId) && !ownUnique) continue;
     if (civ.disabledTechIds.includes(techId) || p0.researchedTechIds.includes(techId)) continue;
-    const tDef = registry.techs.get(techId);
-    if (!tDef || AGE_ORDER.indexOf(tDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
+    if (tDef.displayNameOverrides && Object.keys(tDef.displayNameOverrides).every(id => civ.disabledEntityIds.includes(id))) continue;
+    if (AGE_ORDER.indexOf(tDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
     if (tDef.requiresTechIds.some((req) => !p0.researchedTechIds.includes(req))) continue;
     addBtn({
       title: `研发 ${tDef.displayName}`,
@@ -477,7 +476,7 @@ export function renderCommandButtons(
   const queueKey = (first.productionQueue ?? []).map((q) => q.id).join(',');
   const prices = game.latestSnapshot?.marketPrices;
   const civicKey = [first.townBellActive, first.gateLocked, p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone].join('/');
-  const cmdKey = `${sel.map(e => e.id).join(',')}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.age}:${game.pendingBuildDefId ?? ''}:${game.attackMoveMode}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
+  const cmdKey = `${sel.map(e => e.id).join(',')}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.age}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
   if (cmdKey === lastCommandKey) {
     syncProductionProgress(first);
     return;
@@ -498,6 +497,17 @@ export function renderCommandButtons(
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
   } else if (sel.some(e => e.kind === 'unit')) {
     addTacticalCommands(sel, addBtn, updateHud);
+  }
+  if (sel.some(canAttackGround)) {
+    addBtn({
+      title: '轰击地面', explicitKey: 'T', costHtml: '向指定地面投射巨石', fallbackIconKey: 'attackMove',
+      active: game.attackOrder === 'attack_ground',
+      onClick: () => {
+        setAttackOrder(game.attackOrder === 'attack_ground' ? null : 'attack_ground');
+        if (game.attackOrder) showToast('左键指定轰击位置，右键取消');
+        updateHud();
+      },
+    });
   }
   commandPanelEl.hidden = cmdGridEl.childElementCount === 0;
   cmdGridEl.style.setProperty('--cols', String(Math.min(6, cmdGridEl.childElementCount)));

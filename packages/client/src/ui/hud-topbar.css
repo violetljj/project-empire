@@ -112,6 +112,10 @@
   background: rgb(var(--gold-rgb) / .15); color: var(--gold-hi);
 }
 .field-controls kbd { color: var(--slate); font-size: 10px; }
+#top-bar #btn-autopilot[aria-pressed="true"] {
+  background: var(--gold-face); color: #231b0c; box-shadow: var(--sheen), 0 0 10px rgb(var(--gold-rgb) / .45);
+}
+#btn-autopilot[aria-pressed="true"] kbd { color: inherit; }
 .session-controls { z-index: 1; }
 #victory-countdown {
   position: absolute; z-index: 6; left: 50%; top: 105px; transform: translateX(-50%);
@@ -122,6 +126,25 @@
 #victory-countdown[hidden] { display: none; }
 #victory-clock { font: 700 16px/1 var(--figures); font-variant-numeric: tabular-nums; }
 #viewport-root:has(#victory-countdown:not([hidden])) #toast-banner { top: 148px; }
+#viewport-root { --autopilot-top: 105px; }
+#viewport-root:has(#victory-countdown:not([hidden])) { --autopilot-top: 141px; }
+#autopilot-status {
+  position: absolute; z-index: 7; top: var(--autopilot-top); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px; max-width: min(90vw, 46rem);
+  padding: 3px 4px 3px 14px; border-radius: 999px; border-color: var(--gold-lo);
+  color: var(--gold-hi); font: 600 12px/1.3 var(--font-display); white-space: nowrap;
+}
+#autopilot-status[hidden] { display: none; }
+#autopilot-status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#autopilot-status :is(select, button) {
+  flex: none; height: 24px; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px;
+  background: rgb(var(--deep-rgb) / .65); color: var(--ivory); font: inherit; cursor: pointer;
+}
+#autopilot-status select option { background: rgb(var(--deep-rgb)); color: var(--ivory); }
+#autopilot-status button { color: var(--gold-hi); }
+#autopilot-status :is(select, button):hover { border-color: var(--gold); }
+#autopilot-status kbd { font-size: 10px; }
+#viewport-root:has(#autopilot-status:not([hidden])) #toast-banner { top: calc(var(--autopilot-top) + 40px); }
 #event-ticker {
   position: absolute; z-index: 6; top: 108px; right: var(--edge); display: grid;
   justify-items: end; gap: 5px; width: min(25vw, 310px); pointer-events: none;

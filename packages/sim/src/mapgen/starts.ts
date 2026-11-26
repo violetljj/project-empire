@@ -27,6 +27,18 @@ function riverBanks(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot
 export function startingSlots(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot[] {
   if (config.templateId === 'twin_rivers') return riverBanks(config, rng);
   const { width, height, playerCount } = config;
+  if ((config.templateId === 'silk_road_oasis' || config.templateId === 'frostspine_highlands')
+    && (playerCount === 2 || playerCount === 4)) {
+    // Corner valleys leave both caravan termini and all four mountain approaches neutral.
+    const x = Math.floor(width / 5) + rng.nextInt(-1, 1);
+    const y = Math.floor(height / 5) + rng.nextInt(-1, 1);
+    const first = rng.nextInt(0, 3);
+    return [0, 3, 1, 2].slice(0, playerCount).map((corner, playerIndex) => ({
+      playerIndex,
+      tileX: (corner ^ first) & 1 ? width - 1 - x : x,
+      tileY: (corner ^ first) & 2 ? height - 1 - y : y,
+    }));
+  }
   const mx = Math.max(6, Math.min(24, Math.floor(width / 6)));
   const my = Math.max(6, Math.min(24, Math.floor(height / 6)));
   const w = width - 1 - 2 * mx;

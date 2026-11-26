@@ -38,6 +38,8 @@ const WOODLINES: Record<string, { oak: number; palm: number }> = {
   forest: { oak: 1, palm: 0 },
   golden_highland: { oak: 3, palm: 0 },
   riverlands: { oak: 5, palm: 2 },
+  alpine: { oak: 8, palm: 0 },
+  desert: { oak: 0, palm: 8 },
 };
 
 /** Work on a provisional board. Nothing gets committed unless every TC can harvest every patch. */
@@ -258,6 +260,7 @@ class ResourceLayout {
 /** A 180° rotation maps a 2×2 building's top-left to (width - 2 - x, height - 2 - y). */
 function placeNeutralMarkets(board: RmsBoard): void {
   const { width, height, terrain, playerStarts } = board.map;
+  const silkRoad = board.template.biome === 'desert';
   function clearSite(x: number, y: number): boolean {
     // Keep both the building and its cart lane on dry ground.
     for (let dy = -1; dy <= 2; dy++) for (let dx = -1; dx <= 2; dx++) {
@@ -270,7 +273,7 @@ function placeNeutralMarkets(board: RmsBoard): void {
 
   // The top and left edges cover one representative of every mirrored pair.
   for (let inset = 1; inset < Math.min(width, height) / 4; inset++) {
-    let bestTile = -1, bestDistance = -1;
+    let bestTile = -1, bestScore = -Infinity;
     function consider(x: number, y: number): void {
       const mx = width - 2 - x, my = height - 2 - y;
       if (!clearSite(x, y) || !clearSite(mx, my)) return;
@@ -279,12 +282,13 @@ function placeNeutralMarkets(board: RmsBoard): void {
         distance = Math.min(distance, (x + 1 - s.tileX) ** 2 + (y + 1 - s.tileY) ** 2,
           (mx + 1 - s.tileX) ** 2 + (my + 1 - s.tileY) ** 2);
       }
-      if (distance >= 7 ** 2 && distance > bestDistance) {
-        bestDistance = distance;
+      const score = silkRoad ? -Math.abs(2 * y + 6 - height) : distance;
+      if (distance >= 7 ** 2 && score > bestScore) {
+        bestScore = score;
         bestTile = y * width + x;
       }
     }
-    for (let x = inset; x <= width - 2 - inset; x++) consider(x, inset);
+    if (!silkRoad) for (let x = inset; x <= width - 2 - inset; x++) consider(x, inset);
     for (let y = inset + 1; y < height - 2 - inset; y++) consider(inset, y);
     if (bestTile >= 0) {
       const x = bestTile % width, y = Math.floor(bestTile / width);
@@ -298,6 +302,38 @@ function placeNeutralMarkets(board: RmsBoard): void {
     }
   }
   throw new RmsLayoutError('No clear mirrored neutral market sites on ' + board.map.id);
+}
+
+/** Mirror the neutral harvests across the lake. Starting claims and their access lanes have first choice. */
+export function placeOasisResources(board: RmsBoard): void {
+  const { width, height, terrain } = board.map;
+  const pairs: { i: number; x: number; y: number }[] = [];
+  for (let i = 0; i < terrain.length / 2; i++) {
+    const j = terrain.length - 1 - i;
+    const x = Math.trunc((2 * (i % width) - width + 1) * 128 / width);
+    const y = Math.trunc((2 * Math.floor(i / width) - height + 1) * 128 / height);
+    const rim = 4 * x * x + 9 * y * y;
+    if (rim < 109 ** 2 || rim > 160 ** 2) continue;
+    if ([i, j].every(t => (terrain[t] === 'grass' || terrain[t] === 'meadow') && !board.reserved[t] && !board.occupied[t])) {
+      pairs.push({ i, x, y });
+    }
+  }
+  const groves = [
+    { id: 'gold_mine', x: -45, y: -35, count: 4 },
+    { id: 'berry_bush', x: 48, y: -30, count: 4 },
+    { id: 'deer', x: 15, y: -44, count: 3 },
+    { id: 'palm_tree', x: -61, y: -16, count: 4 },
+  ];
+  for (const grove of groves) {
+    const distance = (p: { x: number; y: number }) => (p.x - grove.x) ** 2 + (p.y - grove.y) ** 2;
+    pairs.sort((a, b) => distance(a) - distance(b) || a.i - b.i);
+    let count = 0;
+    for (const { i } of pairs) {
+      if (board.occupied[i]) continue;
+      for (const t of [i, terrain.length - 1 - i]) board.place(grove.id, t % width, Math.floor(t / width), true);
+      if (++count === grove.count) break;
+    }
+  }
 }
 
 export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {

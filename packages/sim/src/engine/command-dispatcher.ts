@@ -1,8 +1,11 @@
 import { AGE_ORDER, type ResourceBundle, type SimCommand } from '@empire/contracts';
+import { milliToTile } from '@empire/math';
+import { StarterAIController } from '../ai/starter-ai.js';
 import type { SimEngine } from '../engine.js';
 import { executeDiplomacyCommand, getStance, marketFeePercent } from '../systems/diplomacy.js';
 import { assignMonkOrder } from '../systems/relic-monk.js';
 import { executeTradeCivicCommand } from '../systems/trade-civic.js';
+import { moveHerdables } from '../systems/wildlife.js';
 import type { SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
@@ -30,6 +33,22 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
   if (!player || (player.defeated && !cmd.type.startsWith('debug_'))) return;
 
   switch (cmd.type) {
+    case 'set_player_autopilot': {
+      const difficulty = cmd.difficulty ?? 'grandmaster';
+      if (cmd.enabled) {
+        if (!player.autopilotEnabled || player.autopilotDifficulty !== difficulty || !engine.aiControllers.has(player.playerId)) {
+          engine.setAIController(player.playerId, new StarterAIController(difficulty, engine.registry));
+          player.autopilotStatus = undefined;
+        }
+        player.autopilotDifficulty = difficulty;
+      } else {
+        engine.aiControllers.delete(player.playerId);
+        player.autopilotStatus = undefined;
+      }
+      player.autopilotEnabled = cmd.enabled;
+      break;
+    }
+
     case 'set_diplomacy':
     case 'tribute':
     case 'map_flare':
@@ -69,10 +88,14 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
 
     case 'move':
     case 'attack_move': {
+      if (cmd.type === 'move') moveHerdables(engine, player, cmd.entityIds, cmd.target);
       const units = marchingUnits(engine, cmd.entityIds, cmd.playerId);
       const formation = cmd.formation ?? units[0]?.formation;
       if (formation) {
-        for (const unit of units) state.garrisonOrders.delete(unit.id);
+        for (const unit of units) {
+          state.garrisonOrders.delete(unit.id);
+          unit.attackGroundTarget = undefined;
+        }
         state.march.issue(units, cmd.target, formation, cmd.type === 'attack_move',
           player.team, e => engine.getDefForEntity(e));
       }
@@ -154,6 +177,24 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       break;
     }
 
+    case 'attack_ground': {
+      if (!engine.nav.inBounds(milliToTile(cmd.target.x), milliToTile(cmd.target.y))) return;
+      for (const id of cmd.entityIds) {
+        const unit = engine.entities.get(id);
+        if (!unit || unit.ownerId !== player.playerId || unit.action === 'dead' || unit.garrisonedInId !== undefined || !unit.isComplete) continue;
+        const def = engine.getDefForEntity(unit);
+        if (!def.tags.includes('siege') || !def.combat?.weapons.some(w => w.splashRadiusMilli > 0 && w.projectileSpeedMilliPerTick > 0)) continue;
+        cancelMarch(state, unit);
+        unit.action = 'attacking';
+        unit.attackGroundTarget = { ...cmd.target };
+        unit.targetEntityId = undefined;
+        unit.gatherTargetId = undefined;
+        unit.commandQueue = [];
+        unit.waypoints = [];
+      }
+      break;
+    }
+
     case 'attack_target': {
       const target = engine.entities.get(cmd.targetEntityId);
       if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) return;
@@ -168,6 +209,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
         const stance = getStance(player, target.ownerId);
         if (!def.combat || stance === 'ally') continue;
         cancelMarch(state, e);
+        e.attackGroundTarget = undefined;
         e.commandQueue = stance === 'neutral' ? [{ kind: 'attack', targetId: target.id }] : [];
         e.targetEntityId = target.id;
         e.gatherTargetId = undefined;
@@ -368,6 +410,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
         const e = engine.entities.get(eid);
         if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
         cancelMarch(state, e);
+        e.attackGroundTarget = undefined;
         e.waypoints = [];
         e.targetEntityId = undefined;
         e.gatherTargetId = undefined;

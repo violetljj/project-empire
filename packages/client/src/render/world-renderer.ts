@@ -23,7 +23,7 @@ import { SelectionRings } from './selection-rings.js';
 import { buildRiverbankProps } from './riverbank-props.js';
 import { RiverReflections } from './river-reflections.js';
 import { ResourceVisual } from './resource-visuals.js';
-import { BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
+import { BuildingFoundations, BuildingGhost, BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
 import { addMinimapFlare } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx, EntitySurface } from './entity-death-fx.js';
@@ -97,9 +97,8 @@ export class WorldRenderer {
   private readonly deaths = new EntityDeathFx();
   private fogGrid: Uint8Array | null = null;
   private readonly rallyMarker: THREE.Group;
-  private readonly buildGhostGroup: THREE.Group;
-  private readonly buildGhostFill: THREE.Mesh;
-  private readonly buildGhostBorder: THREE.LineSegments;
+  private readonly foundations = new BuildingFoundations();
+  private readonly buildGhost: BuildingGhost;
 
   private hoveredEntityId: EntityId | null = null;
   private lastSnapshotTime = performance.now();
@@ -142,7 +141,7 @@ export class WorldRenderer {
     this.sceneryFog = new SceneryFog(this.terrain.fogTexture, map.width, map.height);
     this.scene.add(this.terrain.group);
     this.riverbank = this.scatterSceneProps(map);
-    this.vfx = new VfxSystem(this.scene);
+    this.vfx = new VfxSystem(this.scene, this.terrain.fogTexture);
 
     this.rallyMarker = new THREE.Group();
     const pole = new THREE.Mesh(
@@ -160,17 +159,8 @@ export class WorldRenderer {
     this.rallyMarker.visible = false;
     this.scene.add(this.rallyMarker);
 
-    this.buildGhostGroup = new THREE.Group();
-    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    const fill = new THREE.MeshStandardMaterial({ color: 0x38a169, transparent: true, opacity: 0.42 });
-    this.buildGhostFill = new THREE.Mesh(boxGeo, fill);
-    this.buildGhostFill.position.y = 0.5;
-    const edgesGeo = new THREE.EdgesGeometry(boxGeo);
-    this.buildGhostBorder = new THREE.LineSegments(edgesGeo, new THREE.LineBasicMaterial({ color: 0x68d391 }));
-    this.buildGhostBorder.position.y = 0.5;
-    this.buildGhostGroup.add(this.buildGhostFill, this.buildGhostBorder);
-    this.buildGhostGroup.visible = false;
-    this.scene.add(this.buildGhostGroup);
+    this.buildGhost = new BuildingGhost(this.terrain);
+    this.scene.add(this.buildGhost.group);
   }
 
   resize(widthPx: number, heightPx: number): void {
@@ -314,18 +304,7 @@ export class WorldRenderer {
     visible: boolean,
     isValid = true,
   ): void {
-    this.buildGhostGroup.visible = visible;
-    if (!visible) return;
-    this.buildGhostGroup.scale.set(tilesX * 0.96, 1.15, tilesY * 0.96);
-    const cx = tileX + tilesX * 0.5;
-    const cz = tileY + tilesY * 0.5;
-    const y = this.terrain.getHeightAtWorld(cx, cz);
-    this.buildGhostGroup.position.set(cx, y + 0.04, cz);
-
-    const fillMat = this.buildGhostFill.material as THREE.MeshStandardMaterial;
-    const lineMat = this.buildGhostBorder.material as THREE.LineBasicMaterial;
-    fillMat.color.setHex(isValid ? 0x2f855a : 0xc53030);
-    lineMat.color.setHex(isValid ? 0x68d391 : 0xfc8181);
+    this.buildGhost.update(tileX, tileY, tilesX, tilesY, visible, isValid);
   }
 
   private playClip(node: EntityVisualNode, action: EntityActionState, isTranslating: boolean): void {
@@ -369,27 +348,27 @@ export class WorldRenderer {
       aliveIds.add(e.id);
       const wx = e.x / MILLI_TILE;
       const wz = e.y / MILLI_TILE;
-      const wy = this.terrain.getHeightAtWorld(wx, wz);
       const tile = Math.floor(wz) * snapshot.mapWidth + Math.floor(wx);
 
       let node = this.entityNodes.get(e.id);
-      if (!node || node.entity.defId !== e.defId || node.entity.age !== e.age) {
+      if (!node || node.entity.defId !== e.defId || node.entity.age !== e.age || node.entity.ownerId !== e.ownerId) {
         const upgradedAge = Boolean(node && node.entity.age !== e.age && e.kind === 'building');
         if (node) {
           this.atmosphere.removeBuilding(e.id);
           this.reflections.untrack(node.fog);
           this.releaseNode(node);
         }
-        node = this.createNode(e, colorIdxByPlayer.get(e.ownerId) ?? 0, wx, wy, wz);
+        node = this.createNode(e, colorIdxByPlayer.get(e.ownerId) ?? 0, wx, wz);
         this.entityNodes.set(e.id, node);
         this.reflections.track(node.fog);
         this.scene.add(node.root);
         if (upgradedAge && snapshot.fogGrid[tile] === FogState.VISIBLE) {
           this.spawnOrderPulse(wx, wz, 0xf4d687);
-          this.vfx.spawnBurst(wx, wy + 0.6, wz, 0xf6e05e, 10, 1.4, 0.55);
+          this.vfx.spawnBurst(wx, node.root.position.y + 0.6, wz, 0xf6e05e, 10, 1.4, 0.55);
         }
       }
 
+      const wy = node.building ? node.root.position.y : this.terrain.getHeightAtWorld(wx, wz);
       const wasVisible = node.fog.state === FogState.VISIBLE;
       node.fog.tileIndex = tile;
       this.sceneryFog.update(node.fog, snapshot.fogGrid);
@@ -478,6 +457,7 @@ export class WorldRenderer {
         this.releaseNode(node);
       }
     }
+    this.vfx.syncTactics(snapshot, this.entityNodes, this.terrain.getHeightAtWorld);
     this.updateRallyMarker(selectedIds);
   }
 
@@ -514,11 +494,10 @@ export class WorldRenderer {
     entity: EntityRenderState,
     colorIndex: number,
     wx: number,
-    wy: number,
     wz: number,
   ): EntityVisualNode {
     const root = new THREE.Group();
-    root.position.set(wx, wy, wz);
+    root.position.set(wx, this.terrain.getHeightAtWorld(wx, wz), wz);
 
     const { group: model, animations } = this.assets.createEntityVisual(entity, colorIndex);
     prepareGateModel(entity.defId, model);
@@ -535,7 +514,7 @@ export class WorldRenderer {
 
     const ringRadius =
       entity.kind === 'building'
-        ? Math.max(entity.footprintTilesX ?? 2, entity.footprintTilesY ?? 2) * 0.62
+        ? Math.hypot((entity.footprintTilesX ?? 2) + 0.10, (entity.footprintTilesY ?? 2) + 0.10) * 0.55
         : entity.kind === 'resource'
           ? 0.62
           : Math.max(0.45, (entity.radiusMilli ?? 300) / MILLI_TILE + 0.16);
@@ -559,7 +538,8 @@ export class WorldRenderer {
     groundMarks.position.copy(this.groundNormal).multiplyScalar(0.034);
 
     const modelHeight = Math.max(0.6, modelBounds.max.y - modelBounds.min.y);
-    const fog = this.sceneryFog.track(model, -1);
+    const fogRoot = entity.kind === 'building' ? this.foundations.place(entity, root, model, groundMarks, this.terrain) : model;
+    const fog = this.sceneryFog.track(fogRoot, -1);
     if (entity.kind === 'building') this.atmosphere.addBuilding(entity, groundMarks);
     this.post.tagModel(model, entity, fog);
     const surface = new EntitySurface(fog);
@@ -572,8 +552,8 @@ export class WorldRenderer {
       entity, root, model, modelHeight, fog, surface, resource, building, villager,
       groundMarks, selectionRing, hoverRing, mixer, clips,
       activeClipName: null,
-      prevPos: new THREE.Vector3(wx, wy, wz),
-      targetPos: new THREE.Vector3(wx, wy, wz),
+      prevPos: root.position.clone(),
+      targetPos: root.position.clone(),
       isTranslating: false,
       currentYaw: yaw,
       targetYaw: yaw,
@@ -656,7 +636,7 @@ export class WorldRenderer {
 
     if (node.isTranslating && node.fog.state === FogState.VISIBLE) {
       node.stepTravel += distance;
-      const spacing = node.leansOnSlopes ? 0.79 : 0.58;
+      const spacing = node.entity.chargeReady ? 0.32 : node.leansOnSlopes ? 0.79 : 0.58;
       if (node.stepTravel >= spacing) {
         node.stepTravel %= spacing;
         const x = node.root.position.x - forwardX * 0.14;
@@ -664,7 +644,7 @@ export class WorldRenderer {
         const tile = Math.floor(z) * this.map.width + Math.floor(x);
         const water = this.map.terrain[tile] === 'shallow_water';
         const surface = water ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z);
-        this.vfx.spawnFootstep(x, surface, z, water, node.currentYaw);
+        this.vfx.spawnFootstep(x, surface, z, water, node.currentYaw, node.entity.chargeReady);
       }
     }
   }
@@ -694,7 +674,6 @@ export class WorldRenderer {
     this.lighting.frame(this.cameraRig.camera, this.cameraRig.target);
     this.terrain.updateWater(this.elapsedSec);
     this.atmosphere.frame(this.elapsedSec, this.cameraRig.target);
-    this.vfx.update(gameDt, dtSec);
     if (this.fogGrid) this.deaths.update(gameDt, this.fogGrid, this.map.width);
 
     const alpha = THREE.MathUtils.clamp((performance.now() - this.lastSnapshotTime) / this.snapshotIntervalMs, 0, 1);
@@ -705,7 +684,7 @@ export class WorldRenderer {
       const x = THREE.MathUtils.lerp(node.prevPos.x, node.targetPos.x, alpha);
       const z = THREE.MathUtils.lerp(node.prevPos.z, node.targetPos.z, alpha);
       const distance = Math.hypot(x - position.x, z - position.z);
-      position.set(x, this.terrain.getHeightAtWorld(x, z), z);
+      if (!node.building) position.set(x, this.terrain.getHeightAtWorld(x, z), z);
       if (node.entity.kind === 'unit' || distance > 0) {
         this.terrain.getNormalAtWorld(x, z, this.groundNormal);
         node.groundMarks.quaternion.setFromUnitVectors(this.up, this.groundNormal);
@@ -723,6 +702,7 @@ export class WorldRenderer {
 
       if (visible && node.entity.kind === 'unit' && !node.isTranslating) this.updateWorkFx(node, gameDt);
     }
+    this.vfx.update(gameDt, dtSec);
     this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001);
     this.post.render();
   }
@@ -735,6 +715,8 @@ export class WorldRenderer {
     this.atmosphere.dispose();
     this.post.dispose();
     this.sceneryFog.dispose();
+    this.buildGhost.dispose();
+    this.foundations.dispose();
     this.rings.dispose();
     this.riverbank.dispose();
     this.vfx.dispose();

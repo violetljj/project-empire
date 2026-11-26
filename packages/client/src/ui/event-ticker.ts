@@ -12,7 +12,7 @@ type Report = { text: string; place?: Place };
 function describe(event: SimEvent, snapshot: RenderSnapshot): Report | undefined {
   const realm = (id: number) => {
     const player = snapshot.players.find(p => p.playerId === id);
-    return id === 0 ? '我方' : (player && registry.civilizations.get(player.civId)?.displayName) ?? `势力 ${id + 1}`;
+    return id === snapshot.viewerPlayerId ? '我方' : (player && registry.civilizations.get(player.civId)?.displayName) ?? `势力 ${id + 1}`;
   };
   switch (event.type) {
     case 'age_advanced':
@@ -23,6 +23,14 @@ function describe(event: SimEvent, snapshot: RenderSnapshot): Report | undefined
     }
     case 'tribute_sent':
       return { text: `${realm(event.toPlayerId)}收到${realm(event.fromPlayerId)}进贡的 ${event.netAmount} ${RESOURCE_ZH[event.resource]}` };
+    case 'unit_converted': {
+      const tile = Math.floor(event.y / MILLI_TILE) * snapshot.mapWidth + Math.floor(event.x / MILLI_TILE);
+      const involved = event.oldOwnerId === snapshot.viewerPlayerId || event.newOwnerId === snapshot.viewerPlayerId;
+      if (!involved && snapshot.fogGrid[tile] !== FogState.VISIBLE) return;
+      const name = registry.entities.get(event.defId)?.displayName ?? event.defId;
+      sound.playDiplomacyHorn('ally');
+      return { text: `${realm(event.newOwnerId)}僧侣成功招降${realm(event.oldOwnerId)}的${name}！`, place: event };
+    }
     case 'victory_countdown_started': {
       const wonder = event.kind === 'wonder' && snapshot.entities.find(e =>
         e.ownerId === event.ownerPlayerId && registry.entities.get(e.defId)?.tags.includes('wonder'));

@@ -172,7 +172,7 @@ const PALETTE = {
   sand: new THREE.Color(0xd2bd8e),
   shallow_water: new THREE.Color(0xb9ae85),
   deep_water: new THREE.Color(0x7a978d),
-  snow: new THREE.Color(0xe0e4d8),
+  snow: new THREE.Color(0xe1e6e8),
 } satisfies Record<TerrainType, THREE.Color>;
 
 export interface TerrainRig {
@@ -257,7 +257,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   const positions = new Float32Array(count * 3),
     colors = new Float32Array(count * 3);
   const weights = new Float32Array(count * 4),
-    snowMeadow = new Float32Array(count * 2);
+    cover = new Float32Array(count * 3);
   const waterLevels = new Float32Array(count);
   const indices: number[] = [];
 
@@ -338,7 +338,8 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         [grass * 0.25 * keep, dirt * 0.25 * keep, rock * 0.25 * keep + cliff, sand * 0.25 * keep],
         i * 4,
       );
-      snowMeadow.set([snow * 0.25 * keep, meadow * 0.25], i * 2);
+      // The sand texture also covers the riverbed. Only dry sand carries wind ripples.
+      cover.set([snow * 0.25 * keep, meadow * 0.25, (sand - wet) * 0.25 * keep], i * 3);
       waterLevels[i] = wet ? surface / wet : height;
       if (x < w && z < h) indices.push(i, i + stride, i + 1, i + 1, i + stride, i + stride + 1);
     }
@@ -348,7 +349,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setAttribute('aSplat', new THREE.BufferAttribute(weights, 4));
-  geo.setAttribute('aCover', new THREE.BufferAttribute(snowMeadow, 2));
+  geo.setAttribute('aCover', new THREE.BufferAttribute(cover, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
@@ -385,6 +386,8 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     return d + (u - 1) * (d - c) + (v - 1) * (d - b);
   }
   const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 });
+  if (map.terrain.includes('snow')) groundMat.defines.EMPIRE_SNOW = 1;
+  if (map.terrain.includes('sand')) groundMat.defines.EMPIRE_DUNES = 1;
   const skirtMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98 });
   const textures = {
     uGrass: assets?.getTexture('grass'),
@@ -436,7 +439,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           '#include <common>',
           `#include <common>
         varying vec2 vGround;
-        ${isGround ? 'attribute vec4 aSplat; attribute vec2 aCover; varying vec4 vSplat; varying vec2 vCover;' : 'varying float vSectionY;'}`,
+        ${isGround ? 'attribute vec4 aSplat; attribute vec3 aCover; varying vec4 vSplat; varying vec3 vCover;' : 'varying float vSectionY;'}`,
         )
         .replace(
           '#include <begin_vertex>',
@@ -456,7 +459,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>
             uniform float uTime;
-            varying vec4 vSplat; varying vec2 vCover;`)
+            varying vec4 vSplat; varying vec3 vCover;`)
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             vec3 surfaceX = dFdx(-vViewPosition), surfaceY = dFdy(-vViewPosition);
             vec3 facet = normalize(cross(surfaceX, surfaceY));
@@ -470,13 +473,23 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             vec3 relief = vec3(smoothstep(.38,.78,chips), smoothstep(.25,.94,ribs),
                                fieldNoise(vGround * 1.2 + 9.1));
             // Fade each frequency before its features shrink below a few screen pixels.
-            vec3 band = 1. - smoothstep(vec3(.18), vec3(.50),
-                                        length(fwidth(vGround)) * vec3(5.,4.,1.2));
+            float pixelSpan = length(fwidth(vGround));
+            vec3 band = 1. - smoothstep(vec3(.18), vec3(.50), pixelSpan * vec3(5.,4.,1.2));
             vec3 depth = band * vec3(.032*roadLip*(1.-vCover.x), -.034*rockFace, .055*grassSlope);
             normal = normalize(mix(normal, facet, .38*rockFace));
             vec3 acrossX = cross(surfaceY, normal), acrossY = cross(normal, surfaceX);
             float area = dot(surfaceX, acrossX);
             vec3 gradient = acrossX*dot(depth,dFdx(relief)) + acrossY*dot(depth,dFdy(relief));
+            #ifdef EMPIRE_DUNES
+              // Narrow crests and broad troughs catch the scene light across the prevailing wind.
+              float phase = dot(vGround, vec2(12.6,-5.1)) + 1.7*relief.z + 1.15*sin(vGround.y*.79);
+              float crest = .5 + .5*sin(phase);
+              float dune = crest * crest;
+              float rippleDepth = .025*vCover.z*(1. - smoothstep(.12,.32,pixelSpan*2.2));
+              gradient += rippleDepth * (acrossX*dFdx(dune) + acrossY*dFdy(dune));
+              diffuseColor.rgb *= mix(vec3(1.), vec3(1.12,1.015,.85), vCover.z);
+              roughnessFactor -= vCover.z*.12;
+            #endif
             normal = normalize(abs(area)*normal - sign(area)*gradient);
             diffuseColor.rgb *= 1. + band.x*roadLip*(.16*chips-.095) + band.y*.042*rockFace*ribs;`)
           .replace('#include <opaque_fragment>', `
@@ -484,6 +497,21 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             float cloudBody = .74*fieldNoise(cloudUV + 5.) + .26*fieldNoise(cloudUV*2.37);
             float daylight = mix(1.04, .86, smoothstep(.25,.72,cloudBody));
             float inSight = texture2D(uFogTex, (floor(vGround)+.5)*uTileSize).b;
+            #ifdef EMPIRE_SNOW
+              if (vCover.x > .001) {
+                // Direct diffuse already includes cast shadows. Skylight colours the shaded side of a snowbank.
+                const vec3 luma = vec3(.2126,.7152,.0722);
+                float sunlit = smoothstep(.13,.45, dot(reflectedLight.directDiffuse,luma) / max(.04,dot(diffuseColor.rgb,luma)));
+                outgoingLight += reflectedLight.indirectDiffuse * vec3(-.30,-.09,.24) * vCover.x * (1.-.72*sunlit);
+                vec2 ice = vGround*2.7;
+                float seed = fieldHash(floor(ice));
+                vec2 flake = fract(ice) - (.24 + .52*fract(seed*vec2(17.1,29.7)));
+                float grain = (1.-smoothstep(.035,.14+.6*pixelSpan,length(flake))) * smoothstep(.62,.89,seed);
+                float glint = .35 + .65*smoothstep(.25,.96,sin(37.*seed + uTime*.85));
+                outgoingLight += vec3(.35,.39,.42)*grain*glint*sunlit*vCover.x*inSight
+                               * (1.-smoothstep(.06,.14,pixelSpan));
+              }
+            #endif
             outgoingLight *= mix(1., daylight, inSight);
             #include <opaque_fragment>`);
         if (textured) {

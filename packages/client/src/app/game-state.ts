@@ -21,7 +21,8 @@ class GameState {
   readonly controlGroups = new Map<number, EntityId[]>();
   pendingBuildDefId: string | null = null;
   villagerBuildTab: 'eco' | 'mil' = 'eco';
-  attackMoveMode = false;
+  attackOrder: 'attack_move' | 'attack_ground' | null = null;
+  get attackMoveMode(): boolean { return this.attackOrder === 'attack_move'; }
   flareMode = false;
   matchEnded = false;
   currentHoverBadge: HoverBadgeInfo | null = null;
@@ -80,19 +81,33 @@ export function showAgeBanner(roman: string, ageName: string): void {
 }
 
 export function setAttackMoveMode(enabled: boolean): void {
-  if (enabled) setFlareMode(false);
-  game.attackMoveMode = enabled;
-  canvas.classList.toggle('cursor-attack', enabled || game.flareMode);
+  setAttackOrder(enabled ? 'attack_move' : null);
+}
+
+export function setAttackOrder(order: GameState['attackOrder']): void {
+  if (order) {
+    setFlareMode(false);
+    game.pendingBuildDefId = null;
+    game.world?.updateBuildGhost(0, 0, 1, 1, false);
+  }
+  game.attackOrder = order;
+  canvas.classList.toggle('cursor-attack', !!order || game.flareMode);
+}
+
+export function canAttackGround(entity: EntityRenderState): boolean {
+  if (entity.ownerId !== 0 || entity.kind !== 'unit' || entity.action === 'dead') return false;
+  const def = registry.getEntity(entity.defId);
+  return def.tags.includes('siege') && !!def.combat?.weapons.some(weapon => weapon.splashRadiusMilli > 0);
 }
 
 export function setFlareMode(enabled: boolean): void {
   if (enabled) {
-    game.attackMoveMode = false;
+    game.attackOrder = null;
     game.pendingBuildDefId = null;
     game.world?.updateBuildGhost(0, 0, 1, 1, false);
   }
   game.flareMode = enabled;
-  canvas.classList.toggle('cursor-attack', enabled || game.attackMoveMode);
+  canvas.classList.toggle('cursor-attack', enabled || !!game.attackOrder);
   document.getElementById('btn-flare')?.setAttribute('aria-pressed', String(enabled));
 }
 
@@ -155,21 +170,32 @@ export function centerOnSelection(): void {
 }
 
 export function canPlaceBuildingPreview(tileX: number, tileY: number, wTiles: number, hTiles: number): boolean {
-  if (!game.currentMap || !game.latestSnapshot) return false;
+  return buildingPlacementIssue(tileX, tileY, wTiles, hTiles) === undefined;
+}
+
+export function buildingPlacementIssue(tileX: number, tileY: number, wTiles: number, hTiles: number): 'blocked' | 'cliff' | undefined {
+  const map = game.currentMap;
+  if (!map || !game.latestSnapshot) return 'blocked';
   if (
     tileX < 1 ||
     tileY < 1 ||
-    tileX + wTiles >= game.currentMap.width - 1 ||
-    tileY + hTiles >= game.currentMap.height - 1
+    tileX + wTiles >= map.width - 1 ||
+    tileY + hTiles >= map.height - 1
   ) {
-    return false;
+    return 'blocked';
   }
+  let low = Infinity, high = -Infinity;
   for (let dy = 0; dy < hTiles; dy++) {
     for (let dx = 0; dx < wTiles; dx++) {
-      const t = game.currentMap.terrain[(tileY + dy) * game.currentMap.width + (tileX + dx)];
-      if (t === 'deep_water' || t === 'shallow_water') return false;
+      const index = (tileY + dy) * map.width + tileX + dx;
+      const t = map.terrain[index];
+      if (t === 'deep_water' || t === 'shallow_water') return 'blocked';
+      const height = map.elevation[index]!;
+      low = Math.min(low, height);
+      high = Math.max(high, height);
     }
   }
+  if (high - low > 1) return 'cliff';
   for (const e of game.latestSnapshot.entities) {
     if (e.kind === 'unit') continue;
     const ex = e.x / MILLI_TILE;
@@ -178,7 +204,6 @@ export function canPlaceBuildingPreview(tileX: number, tileY: number, wTiles: nu
     const halfH = (e.footprintTilesY ?? 1) * 0.5;
     const overlapX = tileX < ex + halfW && tileX + wTiles > ex - halfW;
     const overlapY = tileY < ey + halfH && tileY + hTiles > ey - halfH;
-    if (overlapX && overlapY) return false;
+    if (overlapX && overlapY) return 'blocked';
   }
-  return true;
 }

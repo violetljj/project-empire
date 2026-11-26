@@ -134,6 +134,9 @@ export class TechTreeModal {
   }
 
   private buildRowsForCiv(civ: CivilizationDef): MatrixRow[] {
+    const unitUpgradesAt = (building: string) => Array.from(this.registry.techs.values())
+      .filter(tech => tech.displayNameOverrides && tech.researchedAtIds.includes(building))
+      .map(tech => ({ kind: 'tech' as const, id: tech.id }));
     return [
       {
         label: '城镇 · 民生',
@@ -175,6 +178,7 @@ export class TechTreeModal {
           { kind: 'entity', id: 'barracks' },
           { kind: 'entity', id: 'militia' },
           { kind: 'entity', id: 'spearman' },
+          ...unitUpgradesAt('barracks'),
         ],
       },
       {
@@ -184,6 +188,7 @@ export class TechTreeModal {
           { kind: 'entity', id: 'archer' },
           { kind: 'entity', id: 'skirmisher' },
           { kind: 'entity', id: 'cavalry_archer' },
+          ...unitUpgradesAt('archery_range'),
         ],
       },
       {
@@ -192,6 +197,7 @@ export class TechTreeModal {
           { kind: 'entity', id: 'stable' },
           { kind: 'entity', id: 'scout_cavalry' },
           { kind: 'entity', id: 'knight' },
+          ...unitUpgradesAt('stable'),
         ],
       },
       {
@@ -332,7 +338,9 @@ export class TechTreeModal {
               } else {
                 const tech = this.registry.techs.get(ref.id);
                 if (!tech || tech.age !== ageId) return '';
-                const disabled = civ.disabledTechIds.includes(tech.id);
+                const targets = Object.keys(tech.displayNameOverrides ?? {});
+                const disabled = civ.disabledTechIds.includes(tech.id) ||
+                  (targets.length > 0 && targets.every(id => civ.disabledEntityIds.includes(id)));
                 const done = researchedSet.has(tech.id);
                 const isUnique = civ.uniqueTechIds.includes(tech.id);
                 const hasReq = tech.requiresTechIds.length > 0;
