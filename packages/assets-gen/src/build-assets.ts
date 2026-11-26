@@ -9,7 +9,10 @@ const assetsDir = path.resolve(packageDir, '../client/public/assets');
 const previewsDir = path.join(packageDir, 'previews');
 const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand', 'meadow_flowers', 'snow'];
 const unitClips = ['idle', 'walk', 'attack', 'death'];
-const archStyles = ['west_europe', 'steppe_nomad', 'east_asia', 'desert_oasis'] as const;
+const archStyles = [
+  'west_europe', 'steppe_nomad', 'east_asia', 'desert_oasis',
+  'nordic_viking', 'byzantine_med', 'meso_sun',
+] as const;
 
 function detectBlenderBinary(): { bin: string; version: string } {
   const candidates = [
@@ -51,19 +54,22 @@ function building(
   return {
     id, logicalKey, url: `/assets/models/${folder}/${id}.glb`,
     archStyle: archStyles.find(style => id.includes('_' + style + '_')) ?? 'generic',
-    age, category: ['town_center', 'castle'].includes(logicalKey) ? 'building_landmark' : 'building_standard',
+    age, category: ['town_center', 'castle', 'wonder'].includes(logicalKey) ? 'building_landmark' : 'building_standard',
     footprintTiles: [tiles, tiles], expectsTeamColor, scale: 1,
     expectedAnimations: logicalKey === 'mill' ? ['idle'] : [],
   };
 }
 
-function unit(id: string, mounted = false): ModelAssetEntry {
+function unit(
+  id: string, mounted = false, archStyle: ModelAssetEntry['archStyle'] = 'generic',
+  age?: ModelAssetEntry['age'], extraClips: string[] = [],
+): ModelAssetEntry {
   const size = mounted ? 1.4 : 0.9;
   return {
-    id, logicalKey: id, url: `/assets/models/units/${id}.glb`, archStyle: 'generic',
+    id, logicalKey: id, url: `/assets/models/units/${id}.glb`, archStyle, age,
     category: mounted ? 'cavalry_siege' : 'infantry', footprintTiles: [size, size],
     expectsTeamColor: true, scale: 1,
-    expectedAnimations: id === 'villager' ? [...unitClips, 'gather', 'build'] : [...unitClips],
+    expectedAnimations: [...unitClips, ...extraClips],
   };
 }
 
@@ -96,7 +102,9 @@ const buildings = [
   building('monastery_west_europe_castle', 'monastery', 3, 'castle'),
   building('siege_workshop_west_europe_castle', 'siege_workshop', 3, 'castle'),
   building('castle_west_europe_castle', 'castle', 4, 'castle'),
-  ...(['steppe_nomad', 'east_asia', 'desert_oasis'] as const).flatMap(style => [
+  building('university_west_europe_castle', 'university', 3, 'castle'),
+  building('wonder_west_europe_imperial', 'wonder', 4, 'imperial'),
+  ...archStyles.filter(style => style !== 'west_europe').flatMap(style => [
     building(`town_center_${style}_dark`, 'town_center', 4, 'dark'),
     building(`house_${style}_dark`, 'house', 2, 'dark'),
   ]),
@@ -104,8 +112,19 @@ const buildings = [
   building('prop_bridge_wood', 'prop_bridge_wood', 2, undefined, false, 'props'),
 ];
 const units = [
-  unit('villager'), unit('militia'), unit('spearman'), unit('archer'),
+  unit('villager', false, 'generic', undefined, ['gather', 'build']),
+  unit('militia'), unit('spearman'), unit('archer'),
   unit('scout_cavalry', true), unit('knight', true),
+  unit('battering_ram', true), unit('mangonel', true, 'generic', undefined, ['pack', 'unpack', 'fire']),
+  unit('monk'), unit('skirmisher'), unit('cavalry_archer', true),
+  unit('templar_paladin', true, 'west_europe', 'castle'),
+  unit('steppe_mangudai', true, 'steppe_nomad', 'castle'),
+  unit('repeater_crossbowman', false, 'east_asia', 'castle'),
+  unit('imperial_camel', true, 'desert_oasis', 'castle'),
+  unit('frost_berserker', false, 'nordic_viking', 'castle'),
+  unit('cataphract', true, 'byzantine_med', 'castle'),
+  unit('jaguar_warrior', false, 'meso_sun', 'castle'),
+  unit('hand_cannoneer_guard', false, 'west_europe', 'castle'),
 ];
 const resources = [
   resource('pine_tree', 1.4), resource('gold_mine', 1.2), resource('stone_mine', 1.2),
@@ -138,10 +157,16 @@ function main() {
   for (const script of ['gen_royal.py', 'gen_buildings.py', 'gen_guilds.py', 'gen_steppe.py', 'gen_courts.py']) {
     runBlenderScript(bin, script, [buildingsDir]);
   }
+  for (const script of ['gen_new_civs.py', 'gen_age_landmarks.py']) {
+    runBlenderScript(bin, script, ['--outdir', buildingsDir]);
+  }
   runBlenderScript(bin, 'gen_nature_pack.py', [path.join(modelsDir, 'nature')]);
   runBlenderScript(bin, 'gen_wilds.py', [path.join(modelsDir, 'nature')]);
   runBlenderScript(bin, 'gen_landscape.py', [modelsDir]);
   runBlenderScript(bin, 'gen_starter_units.py', [path.join(modelsDir, 'units')]);
+  for (const script of ['gen_siege_art.py', 'gen_elite_infantry.py', 'gen_mounted_elites.py']) {
+    runBlenderScript(bin, script, ['--outdir', path.join(modelsDir, 'units')]);
+  }
   const models = [...buildings, ...units, ...resources];
   for (const model of models) {
     const file = path.join(assetsDir, '..', model.url.slice(1));

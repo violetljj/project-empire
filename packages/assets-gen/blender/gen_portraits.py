@@ -1,11 +1,11 @@
-"""Photograph the exported GLBs for the HUD and the two illustrated muster sheets.
+"""Photograph the exported GLBs for the HUD and the illustrated collection plates.
 
 Run with Blender 5.3 in background mode, followed by -- <assets root> <previews>.
 Cycles, ImBuf, BLF, the fonts and NumPy all ship with Blender.
 """
 
 from dataclasses import dataclass
-from math import ceil, hypot, radians, tan
+from math import ceil, cos, hypot, radians, sin, tan
 from pathlib import Path
 import sys
 import tempfile
@@ -69,9 +69,37 @@ NATURE = {
 PROPS = {"prop_rock_cluster": "苔岩", "prop_flowers_grass": "野花草簇", "prop_bridge_wood": "浅滩木桥"}
 ECOLOGY = ["pine_tree", "oak_tree", "palm_tree", "deer", "gold_mine", "prop_rock_cluster",
            "prop_flowers_grass", "relic", "stone_mine", "berry_bush", "farm", "prop_bridge_wood"]
-GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | {"farm":"麦田"}, "units": UNITS,
+NEW_CIVS = {
+    "town_center_nordic_viking_dark": "霜狼公国 · 龙头长厅",
+    "town_center_byzantine_med_dark": "紫宸拜占庭 · 拱廊宫",
+    "town_center_meso_sun_dark": "曦阳神国 · 太阳祭坛",
+    "university_west_europe_castle": "大学 · 观星学院",
+    "house_nordic_viking_dark": "霜狼公国 · 草顶木屋",
+    "house_byzantine_med_dark": "紫宸拜占庭 · 红瓦民居",
+    "house_meso_sun_dark": "曦阳神国 · 茅顶民居",
+    "wonder_west_europe_imperial": "奇观 · 金顶大教堂",
+}
+SIEGE_SUPPORT = {
+    "battering_ram": "包铁冲车", "mangonel": "配重投石车", "monk": "僧侣",
+    "skirmisher": "标枪散兵", "cavalry_archer": "轻装骑射手",
+}
+UNIQUE_UNITS = {
+    "templar_paladin": "圣盾王国 · 圣殿骑士", "steppe_mangudai": "苍穹汗国 · 怯薛骑射手",
+    "repeater_crossbowman": "玄曜皇朝 · 连弩卫士", "imperial_camel": "新月商邦 · 御甲战驼",
+    "frost_berserker": "霜狼公国 · 狂战士", "cataphract": "紫宸拜占庭 · 具装圣骑",
+    "jaguar_warrior": "曦阳神国 · 美洲豹战士", "hand_cannoneer_guard": "赤铁工坊邦 · 火铳近卫",
+}
+GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | {"farm":"麦田"},
+          "units": UNITS | SIEGE_SUPPORT | UNIQUE_UNITS,
           "nature": NATURE, "props": PROPS}
 
+# Stage the character's signature gesture for the HUD, using only poses in
+# the shipped GLB. Azimuth is measured from the front, elevation is always 38°.
+PORTRAIT_POSES = {
+    "cavalry_archer": ("attack", 14, -45), "steppe_mangudai": ("attack", 14, -45),
+    "templar_paladin": ("idle", 1, 42), "cataphract": ("idle", 1, 42),
+    "imperial_camel": ("idle", 1, 53), "monk": ("attack", 18, 33),
+}
 
 @dataclass
 class Portrait:
@@ -79,6 +107,7 @@ class Portrait:
     name: str
     pixels: np.ndarray
     height: float
+    contacts: tuple = ()
 
 
 def studio_lamp(name, target, offset, size, power, color, span):
@@ -93,7 +122,7 @@ def studio_lamp(name, target, offset, size, power, color, span):
     obj.rotation_euler = (target - obj.location).to_track_quat("-Z", "Y").to_euler()
 
 
-def photograph(path, category, temp_png):
+def photograph(path, category, temp_png, pose=None, *, with_contacts=False):
     # Blender resolves render paths against the .blend file. Headless callers
     # also use this function directly, so anchor both paths before resetting it.
     path = Path(path).resolve()
@@ -101,13 +130,15 @@ def photograph(path, category, temp_png):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(path))
     scene = bpy.context.scene
+    pose = pose or PORTRAIT_POSES.get(path.stem)
+    clip, frame = pose[:2] if pose else ("idle", 1)
     for obj in scene.objects:
         anim = obj.animation_data
-        idle = anim.nla_tracks.get("idle") if anim else None
-        if idle and idle.strips:
-            anim.action = idle.strips[0].action
-            anim.action_slot = idle.strips[0].action_slot
-    scene.frame_set(1)
+        track = anim.nla_tracks.get(clip) if anim else None
+        if track and track.strips:
+            anim.action = track.strips[0].action
+            anim.action_slot = track.strips[0].action_slot
+    scene.frame_set(frame)
 
     # Fit the actual vertices, including the rigid parts in their imported pose.
     coords = []
@@ -125,8 +156,11 @@ def photograph(path, category, temp_png):
         coords.append(pts.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3])
     coords = np.concatenate(coords)
     direction = Vector((0.93, -1.0, 1.01) if category == "buildings" else (0.80, -1.15, 0.72))
-    if path.stem in CIVIC or path.stem in WEST or path.stem in ECOLOGY:
+    if any(path.stem in series for series in (CIVIC, WEST, ECOLOGY, NEW_CIVS, SIEGE_SUPPORT, UNIQUE_UNITS)):
         direction = Vector((.93, -1.0, hypot(.93, 1.0) * tan(radians(38))))
+    if pose:
+        azimuth = radians(pose[2])
+        direction = Vector((sin(azimuth),-cos(azimuth),tan(radians(38))))
     if path.stem == "archer":  # Show the bowstring in silhouette beside the body.
         direction.x *= -1
     direction.normalize()
@@ -174,8 +208,24 @@ def photograph(path, category, temp_png):
     yy, xx = np.where(pixels[:, :, 3] > 32)
     if not len(xx):
         raise ValueError(f"Portrait render contains no silhouette: {path}")
-    crop = pixels[max(0, yy.min()-2):yy.max()+3, max(0, xx.min()-2):xx.max()+3]
-    return crop, float(np.ptp(coords[:, 2]))
+    x0, y0 = max(0, xx.min()-2), max(0, yy.min()-2)
+    crop = pixels[y0:yy.max()+3, x0:xx.max()+3]
+    height = float(np.ptp(coords[:, 2]))
+    if not with_contacts:
+        return crop, height
+    # Orthographically project the actual contact points. A single blob at the
+    # bottom of the silhouette makes the rear feet of a horse appear to float.
+    floor = coords[coords[:,2] <= coords[:,2].min() + min(.025,.03*height)].copy()
+    floor[:,2] = coords[:,2].min()
+    cells = np.floor(floor[:,:2]/max(.032,span*.075)).astype(int)
+    unique, group = np.unique(cells,axis=0,return_inverse=True)
+    points = np.asarray([floor[group==i].mean(axis=0) for i in range(len(unique))]) @ basis
+    middle = (upper+lower)*.5
+    scale = pixels.shape[0]/camera.data.ortho_scale
+    contacts = tuple(((pixels.shape[1]*.5+(p[0]-middle[0])*scale-x0)/crop.shape[1],
+                      (pixels.shape[0]*.5-(p[1]-middle[1])*scale-y0)/crop.shape[0])
+                     for p in points)
+    return crop, height, contacts
 
 
 def to_imbuf(pixels):
@@ -195,7 +245,7 @@ def resize(pixels, width, height):
     return result
 
 
-def composite_model(canvas, pixels, bounds, outline):
+def composite_model(canvas, pixels, bounds, outline, contacts=()):
     left, top, width, height = bounds
     ratio = min((width - 6) / pixels.shape[1], (height - 6) / pixels.shape[0])
     w, h = max(1, round(pixels.shape[1]*ratio)), max(1, round(pixels.shape[0]*ratio))
@@ -204,6 +254,16 @@ def composite_model(canvas, pixels, bounds, outline):
     # The contact shadow is restricted to the plate and is independent of the HUD background.
     yy, xx = np.ogrid[:height, :width]
     shadow = np.exp(-((xx-width*0.51)/max(w*0.41, 1))**2 - ((yy-(y-top+h-3))/max(h*0.037, 2))**2)
+    if contacts:
+        shadow *= .48
+        # Cast a short cool contact shadow under each hoof, wheel and stone foot.
+        local = np.zeros_like(shadow)
+        radius = max(w,h)*.055
+        for u,v in contacts:
+            dx = (xx-(x-left+w*u+radius*.12))/radius
+            dy = (yy-(y-top+h*v+radius*.07))/max(1,radius*.37)
+            np.maximum(local,np.exp(-dx*dx-dy*dy),out=local)
+        shadow = np.maximum(shadow, local*1.65)
     patch = canvas[top:top+height, left:left+width, :3]
     patch[:] = patch * (1 - shadow[:, :, None]*0.24)
     alpha = src[:, :, 3].astype(float)/255
@@ -313,7 +373,7 @@ def draw_plate(portraits, path, fonts, keys, title, series, cols, hero_key=None,
         w, h = col_w*across, row_h*down
         canvas[y+8:y+h-5, x:x+1, :3] = (188, 170, 140)
         canvas[y+h-2:y+h-1, x+10:x+w-10, :3] = (155, 137, 108)
-        composite_model(canvas, p.pixels, (x+13, y+7, w-26, h-78), 2 if p is hero else 1)
+        composite_model(canvas, p.pixels, (x+13, y+7, w-26, h-78), 2 if p is hero else 1, p.contacts)
         labels.extend([
             (0, 23, x+15, y+h-36, (47, 48, 39), keys[p.key] if isinstance(keys, dict) else p.name),
             (2, 11, x+16, y+h-16, (80, 71, 55), p.key),
@@ -339,9 +399,11 @@ def main(asset_root, previews):
                 model = asset_root / "models" / category / f"{key}.glb"
                 if not model.is_file():
                     raise FileNotFoundError(model)
-                pixels, height = photograph(model, category, Path(temp) / "exposure.png")
-                hud_icon(pixels, icons / f"{key}.png")
-                portraits.append(Portrait(key, name, pixels, height))
+                contacts = any(key in series for series in (NEW_CIVS,SIEGE_SUPPORT,UNIQUE_UNITS)) or key in ("stone_mine","berry_bush")
+                portrait = Portrait(key, name, *photograph(model, category, Path(temp) / "exposure.png",
+                                                           with_contacts=contacts))
+                hud_icon(portrait.pixels, icons / f"{key}.png")
+                portraits.append(portrait)
     if not portraits:
         raise RuntimeError(f"No pack GLBs were found under {asset_root}")
     fonts = load_fonts()
@@ -351,6 +413,9 @@ def main(asset_root, previews):
     draw_plate(portraits, previews / "civilizations.png", fonts, CIVIC, "四文明 · 城镇与民居", "CIVILIZATIONS", 4)
     draw_plate(portraits, previews / "western_landmarks.png", fonts, WEST, "圣盾王国 · 王廷与行会", "WESTERN REALM", 3)
     draw_plate(portraits, previews / "ecology.png", fonts, ECOLOGY, "山林、田野与浅滩", "FIELD STUDIES", 4)
+    draw_plate(portraits, previews / "new_civs.png", fonts, NEW_CIVS, "三文明建筑、大学与奇观", "CITIES & MONUMENTS", 4)
+    draw_plate(portraits, previews / "siege_monks.png", fonts, SIEGE_SUPPORT, "攻城、宗教与支援兵种", "SIEGE & SUPPORT", 3)
+    draw_plate(portraits, previews / "unique_units.png", fonts, UNIQUE_UNITS, "八文明 · 城堡精锐", "CASTLE RETINUES", 4)
     print(f"[blender-gen] Rendered {len(portraits)} HUD icons and isometric plates")
 
 

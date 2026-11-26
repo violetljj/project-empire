@@ -98,9 +98,23 @@ function checkClip(scene, meshes, clip, entry, restHeight) {
   action.clampWhenFinished = true;
   action.play();
   const frames = [];
+  const siegeEngine = ['battering_ram', 'mangonel'].includes(entry.id);
+  const wheels = [];
+  if (siegeEngine && clip.name === 'walk') {
+    for (const joint of ['WheelFrontL','WheelFrontR','WheelRearL','WheelRearR']) {
+      const node = scene.getObjectByName(joint);
+      assert(node && collectMeshes(node).length, 'missing visible wheel on ' + joint);
+      wheels.push({node, previous: null, turn: 0});
+    }
+  }
   for (let step = 0; step <= 16; step++) {
     mixer.setTime(clip.duration * step / 16);
     frames.push(worldVertices(scene, meshes));
+    for (const wheel of wheels) {
+      const q = wheel.node.quaternion;
+      if (wheel.previous) wheel.turn += q.angleTo(wheel.previous);
+      wheel.previous = q.clone();
+    }
   }
   mixer.stopAllAction();
   mixer.uncacheRoot(scene);
@@ -121,7 +135,10 @@ function checkClip(scene, meshes, clip, entry, restHeight) {
     assert(drop > 0.15 * restHeight, 'death pose did not lower the visible body');
     sample.deathDrop = drop;
   }
-  if (clip.name === 'walk' && (entry.category === 'cavalry_siege' || ['sheep','deer'].includes(entry.id))) {
+  if (wheels.length) {
+    assert(wheels.every(w => Math.abs(w.turn - 2*Math.PI)<0.02), 'each carriage wheel must turn one full revolution');
+    sample.wheelTurns = wheels.map(w => w.turn / (2*Math.PI));
+  } else if (clip.name === 'walk' && (entry.category === 'cavalry_siege' || ['sheep','deer'].includes(entry.id))) {
     sample.hoofTravel = checkFourFeet(frames, restHeight);
   }
   if (entry.logicalKey === 'mill' && clip.name === 'idle') sample.rotation = checkMill(frames);
@@ -148,6 +165,7 @@ export function checkPlayback(entry, scene, animations) {
   if (entry.category === 'infantry' || entry.category === 'cavalry_siege') {
     required = ['idle', 'walk', 'attack', 'death'];
     if (entry.id === 'villager') required.push('gather', 'build');
+    if (entry.id === 'mangonel') required.push('pack','unpack','fire');
   } else if (['sheep','deer'].includes(entry.id)) {
     required = ['idle', 'walk'];
   } else if (entry.logicalKey === 'mill') {

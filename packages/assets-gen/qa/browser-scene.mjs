@@ -75,7 +75,7 @@ async function verify() {
     return total;
   }
 
-  const summary={renderer:rendererName,three:THREE.REVISION,models:0,teamRecolors:0,minColorPixels:null,
+  const summary={renderer:rendererName,three:THREE.REVISION,models:0,animationClips:0,teamRecolors:0,minColorPixels:null,
     smallestTeamRegion:null,embeddedImages:0,linkedModelImages:0,externalTextures:0,icons:0,deer:null};
   const colors=[manager.getTeamMaterial(0),manager.getTeamMaterial(1)];
   check(!colors[0].color.equals(colors[1].color),'player colors are identical');
@@ -105,6 +105,7 @@ async function verify() {
     }
     try {
       const samples=checkPlayback(entry,a.group,a.animations);
+      summary.animationClips+=Object.keys(samples).length;
       if (entry.id==='deer') summary.deer=samples;
     } catch (error) {
       throw new Error(entry.id+': '+error.message);

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T14:03:30.457Z",
+  "generatedAt": "2026-11-26T14:40:05.412Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -319,6 +319,36 @@
       "scale": 1
     },
     {
+      "id": "university_west_europe_castle",
+      "url": "/assets/models/buildings/university_west_europe_castle.glb",
+      "logicalKey": "university",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "wonder_west_europe_imperial",
+      "url": "/assets/models/buildings/wonder_west_europe_imperial.glb",
+      "logicalKey": "wonder",
+      "archStyle": "west_europe",
+      "age": "imperial",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
       "id": "town_center_steppe_nomad_dark",
       "url": "/assets/models/buildings/town_center_steppe_nomad_dark.glb",
       "logicalKey": "town_center",
@@ -398,6 +428,96 @@
       "url": "/assets/models/buildings/house_desert_oasis_dark.glb",
       "logicalKey": "house",
       "archStyle": "desert_oasis",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_nordic_viking_dark",
+      "url": "/assets/models/buildings/town_center_nordic_viking_dark.glb",
+      "logicalKey": "town_center",
+      "archStyle": "nordic_viking",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_nordic_viking_dark",
+      "url": "/assets/models/buildings/house_nordic_viking_dark.glb",
+      "logicalKey": "house",
+      "archStyle": "nordic_viking",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_byzantine_med_dark",
+      "url": "/assets/models/buildings/town_center_byzantine_med_dark.glb",
+      "logicalKey": "town_center",
+      "archStyle": "byzantine_med",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_byzantine_med_dark",
+      "url": "/assets/models/buildings/house_byzantine_med_dark.glb",
+      "logicalKey": "house",
+      "archStyle": "byzantine_med",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_meso_sun_dark",
+      "url": "/assets/models/buildings/town_center_meso_sun_dark.glb",
+      "logicalKey": "town_center",
+      "archStyle": "meso_sun",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_meso_sun_dark",
+      "url": "/assets/models/buildings/house_meso_sun_dark.glb",
+      "logicalKey": "house",
+      "archStyle": "meso_sun",
       "age": "dark",
       "category": "building_standard",
       "footprintTiles": [
@@ -543,6 +663,264 @@
       "footprintTiles": [
         1.4,
         1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "battering_ram",
+      "url": "/assets/models/units/battering_ram.glb",
+      "logicalKey": "battering_ram",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "mangonel",
+      "url": "/assets/models/units/mangonel.glb",
+      "logicalKey": "mangonel",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death",
+        "pack",
+        "unpack",
+        "fire"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "monk",
+      "url": "/assets/models/units/monk.glb",
+      "logicalKey": "monk",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "skirmisher",
+      "url": "/assets/models/units/skirmisher.glb",
+      "logicalKey": "skirmisher",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "cavalry_archer",
+      "url": "/assets/models/units/cavalry_archer.glb",
+      "logicalKey": "cavalry_archer",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "templar_paladin",
+      "url": "/assets/models/units/templar_paladin.glb",
+      "logicalKey": "templar_paladin",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "steppe_mangudai",
+      "url": "/assets/models/units/steppe_mangudai.glb",
+      "logicalKey": "steppe_mangudai",
+      "archStyle": "steppe_nomad",
+      "age": "castle",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "repeater_crossbowman",
+      "url": "/assets/models/units/repeater_crossbowman.glb",
+      "logicalKey": "repeater_crossbowman",
+      "archStyle": "east_asia",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "imperial_camel",
+      "url": "/assets/models/units/imperial_camel.glb",
+      "logicalKey": "imperial_camel",
+      "archStyle": "desert_oasis",
+      "age": "castle",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "frost_berserker",
+      "url": "/assets/models/units/frost_berserker.glb",
+      "logicalKey": "frost_berserker",
+      "archStyle": "nordic_viking",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "cataphract",
+      "url": "/assets/models/units/cataphract.glb",
+      "logicalKey": "cataphract",
+      "archStyle": "byzantine_med",
+      "age": "castle",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "jaguar_warrior",
+      "url": "/assets/models/units/jaguar_warrior.glb",
+      "logicalKey": "jaguar_warrior",
+      "archStyle": "meso_sun",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "hand_cannoneer_guard",
+      "url": "/assets/models/units/hand_cannoneer_guard.glb",
+      "logicalKey": "hand_cannoneer_guard",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
       ],
       "expectsTeamColor": true,
       "expectedAnimations": [
@@ -744,12 +1122,20 @@
     "monastery_west_europe_castle": "/assets/icons/monastery_west_europe_castle.png",
     "siege_workshop_west_europe_castle": "/assets/icons/siege_workshop_west_europe_castle.png",
     "castle_west_europe_castle": "/assets/icons/castle_west_europe_castle.png",
+    "university_west_europe_castle": "/assets/icons/university_west_europe_castle.png",
+    "wonder_west_europe_imperial": "/assets/icons/wonder_west_europe_imperial.png",
     "town_center_steppe_nomad_dark": "/assets/icons/town_center_steppe_nomad_dark.png",
     "house_steppe_nomad_dark": "/assets/icons/house_steppe_nomad_dark.png",
     "town_center_east_asia_dark": "/assets/icons/town_center_east_asia_dark.png",
     "house_east_asia_dark": "/assets/icons/house_east_asia_dark.png",
     "town_center_desert_oasis_dark": "/assets/icons/town_center_desert_oasis_dark.png",
     "house_desert_oasis_dark": "/assets/icons/house_desert_oasis_dark.png",
+    "town_center_nordic_viking_dark": "/assets/icons/town_center_nordic_viking_dark.png",
+    "house_nordic_viking_dark": "/assets/icons/house_nordic_viking_dark.png",
+    "town_center_byzantine_med_dark": "/assets/icons/town_center_byzantine_med_dark.png",
+    "house_byzantine_med_dark": "/assets/icons/house_byzantine_med_dark.png",
+    "town_center_meso_sun_dark": "/assets/icons/town_center_meso_sun_dark.png",
+    "house_meso_sun_dark": "/assets/icons/house_meso_sun_dark.png",
     "farm": "/assets/icons/farm.png",
     "prop_bridge_wood": "/assets/icons/prop_bridge_wood.png",
     "villager": "/assets/icons/villager.png",
@@ -758,6 +1144,19 @@
     "archer": "/assets/icons/archer.png",
     "scout_cavalry": "/assets/icons/scout_cavalry.png",
     "knight": "/assets/icons/knight.png",
+    "battering_ram": "/assets/icons/battering_ram.png",
+    "mangonel": "/assets/icons/mangonel.png",
+    "monk": "/assets/icons/monk.png",
+    "skirmisher": "/assets/icons/skirmisher.png",
+    "cavalry_archer": "/assets/icons/cavalry_archer.png",
+    "templar_paladin": "/assets/icons/templar_paladin.png",
+    "steppe_mangudai": "/assets/icons/steppe_mangudai.png",
+    "repeater_crossbowman": "/assets/icons/repeater_crossbowman.png",
+    "imperial_camel": "/assets/icons/imperial_camel.png",
+    "frost_berserker": "/assets/icons/frost_berserker.png",
+    "cataphract": "/assets/icons/cataphract.png",
+    "jaguar_warrior": "/assets/icons/jaguar_warrior.png",
+    "hand_cannoneer_guard": "/assets/icons/hand_cannoneer_guard.png",
     "pine_tree": "/assets/icons/pine_tree.png",
     "gold_mine": "/assets/icons/gold_mine.png",
     "stone_mine": "/assets/icons/stone_mine.png",
