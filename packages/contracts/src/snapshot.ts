@@ -3,6 +3,7 @@ import { DebugFlagsSchema } from './commands.js';
 import {
   AgeIdSchema,
   ArchStyleIdSchema,
+  AutopilotModeSchema,
   CombatStanceSchema,
   DiplomaticStanceSchema,
   EntityActionStateSchema,
@@ -56,6 +57,11 @@ export const EntityRenderStateSchema = z.object({
   chargeReady: z.boolean().optional(),
   bracing: z.boolean().optional(),
   convertingTargetId: z.number().int().optional(),
+  activeGatherers: z.number().int().min(0).optional(),
+  maxGatherers: z.number().int().min(1).optional(),
+  influenceBonusPct: z.number().int().min(0).optional(),
+  sacredOwnerId: z.number().int().optional(),
+  sacredCaptureProgress: z.number().min(0).max(1).optional(),
   rallyX: z.number().int().optional(),
   rallyY: z.number().int().optional(),
   productionQueue: z.array(ProductionQueueItemViewSchema).optional(),
@@ -85,7 +91,14 @@ export const PlayerHudStateSchema = z.object({
   autoReseedFarms: z.boolean().optional(),
   autopilotEnabled: z.boolean().optional(),
   autopilotDifficulty: z.enum(['casual', 'standard', 'hard', 'grandmaster']).optional(),
+  autopilotMode: AutopilotModeSchema.optional(),
   autopilotStatus: z.string().optional(),
+  activeCivBuff: z
+    .object({
+      label: z.string(),
+      remainingTicks: z.number().int().min(0),
+    })
+    .optional(),
 });
 export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 
@@ -190,6 +203,23 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     defId: z.string(),
     oldOwnerId: z.number().int(),
     newOwnerId: z.number().int(),
+    x: z.number().int(),
+    y: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('civ_bonus_triggered'),
+    tick: z.number().int(),
+    playerId: z.number().int(),
+    title: z.string(),
+    detail: z.string(),
+    x: z.number().int().optional(),
+    y: z.number().int().optional(),
+  }),
+  z.object({
+    type: z.literal('sacred_site_captured'),
+    tick: z.number().int(),
+    entityId: z.number().int(),
+    ownerId: z.number().int(),
     x: z.number().int(),
     y: z.number().int(),
   }),

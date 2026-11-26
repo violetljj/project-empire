@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   AgeIdSchema,
+  AutopilotModeSchema,
   CombatStanceSchema,
   DiplomaticStanceSchema,
   FormationTypeSchema,
@@ -155,6 +156,7 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     type: z.literal('set_player_autopilot'),
     enabled: z.boolean(),
     difficulty: z.enum(['casual', 'standard', 'hard', 'grandmaster']).optional(),
+    mode: AutopilotModeSchema.optional(),
   }),
   BaseCommandSchema.extend({
     type: z.literal('attack_ground'),
