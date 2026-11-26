@@ -155,6 +155,27 @@ export class SoundEngine {
     this.playTone(440.0, 440.0, 1.05, 'triangle', 0.06, 0.34);
   }
 
+  playDepositResource(): void {
+    if (!this.canPlay('deposit', 180)) return;
+    this.playTone(587, 784, 0.09, 'sine', 0.045, 0);
+    this.playTone(880, 1046, 0.11, 'triangle', 0.035, 0.04);
+  }
+
+  playWorkTick(kind: 'wood' | 'mine' | 'food' | 'build'): void {
+    if (!this.canPlay(`work_${kind}`, 460)) return;
+    if (kind === 'wood') {
+      this.playNoiseBurst(0.045, 680, 0.04);
+      this.playTone(170, 110, 0.05, 'triangle', 0.035);
+    } else if (kind === 'mine') {
+      this.playTone(1450, 1120, 0.055, 'triangle', 0.032);
+    } else if (kind === 'build') {
+      this.playNoiseBurst(0.05, 520, 0.045);
+      this.playTone(210, 140, 0.055, 'square', 0.024);
+    } else {
+      this.playNoiseBurst(0.04, 1200, 0.025);
+    }
+  }
+
   playError(): void {
     if (!this.canPlay('error', 140)) return;
     this.playTone(180, 130, 0.14, 'square', 0.045);

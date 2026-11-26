@@ -65,7 +65,15 @@ export function stepCombatSystem(ctx: CombatContext): void {
   // 2. Unit / defensive building combat
   for (const id of orderedIds) {
     const attacker = ctx.entities.get(id);
-    if (!attacker || attacker.action === 'dead' || !attacker.isComplete || attacker.garrisonedInId !== undefined) {
+    if (
+      !attacker ||
+      attacker.action === 'dead' ||
+      !attacker.isComplete ||
+      attacker.garrisonedInId !== undefined ||
+      attacker.action === 'building' ||
+      attacker.action === 'gathering' ||
+      attacker.action === 'returning'
+    ) {
       continue;
     }
     const aDef = ctx.getDef(attacker);
@@ -79,10 +87,14 @@ export function stepCombatSystem(ctx: CombatContext): void {
     let target =
       attacker.targetEntityId !== undefined ? ctx.entities.get(attacker.targetEntityId) : undefined;
 
-    if (target && (target.action === 'dead' || target.garrisonedInId !== undefined)) {
-      attacker.targetEntityId = undefined;
-      target = undefined;
-      if (attacker.action === 'attacking') attacker.action = 'idle';
+    if (target) {
+      const targetOwner = ctx.players.get(target.ownerId);
+      const isFriendly = Boolean(targetOwner && targetOwner.team === owner.team);
+      if (target.action === 'dead' || target.garrisonedInId !== undefined || isFriendly) {
+        attacker.targetEntityId = undefined;
+        target = undefined;
+        if (attacker.action === 'attacking') attacker.action = 'idle';
+      }
     }
 
     // Auto-acquire enemy within aggro range if idle or attack-moving

@@ -45,6 +45,9 @@ export const ArchStyleIdSchema = z.enum([
   'steppe_nomad',
   'east_asia',
   'desert_oasis',
+  'nordic_viking',
+  'byzantine_med',
+  'meso_sun',
 ]);
 export type ArchStyleId = z.infer<typeof ArchStyleIdSchema>;
 

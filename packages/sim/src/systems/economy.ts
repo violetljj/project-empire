@@ -6,7 +6,7 @@ import {
   type ResourceType,
   type SimEvent,
 } from '@empire/contracts';
-import { distMilli } from '@empire/math';
+import { atan2MilliDeg, distMilli } from '@empire/math';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 
@@ -48,9 +48,10 @@ function findNearestSimilarResource(
   x: number,
   y: number,
   resType: ResourceType,
+  maxDist = 12 * MILLI_TILE,
 ): SimEntity | undefined {
   let best: SimEntity | undefined;
-  let bestDist = 12 * MILLI_TILE;
+  let bestDist = maxDist;
   for (const e of ctx.entities.values()) {
     if (e.action === 'dead' || (e.resourceRemaining ?? 0) <= 0) continue;
     const def = ctx.getDef(e);
@@ -62,6 +63,14 @@ function findNearestSimilarResource(
     }
   }
   return best;
+}
+
+export function computeInteractReach(targetDef: EntityDef): number {
+  if (targetDef.footprint.shape === 'grid') {
+    const halfSpan = (Math.max(targetDef.footprint.tilesX ?? 1, targetDef.footprint.tilesY ?? 1) * MILLI_TILE) / 2;
+    return halfSpan + 1250;
+  }
+  return (targetDef.footprint.radiusMilli ?? 300) + 1350;
 }
 
 export function stepEconomySystem(ctx: EconomyContext): void {
@@ -85,7 +94,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         continue;
       }
       const siteDef = ctx.getDef(site);
-      const reach = ((siteDef.footprint.tilesX ?? 2) * MILLI_TILE) / 2 + 1200;
+      const reach = computeInteractReach(siteDef);
       const dist = distMilli(e.x, e.y, site.x, site.y);
       if (dist > reach) {
         if (e.waypoints.length === 0) {
@@ -97,6 +106,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         }
       } else {
         e.waypoints = [];
+        e.facingMilliDeg = atan2MilliDeg(site.y - e.y, site.x - e.x);
         site.constructionWorkDone = Math.min(
           site.constructionWorkTotal,
           site.constructionWorkDone + def.gatherer.buildPowerPerTick,
@@ -112,18 +122,41 @@ export function stepEconomySystem(ctx: EconomyContext): void {
           site.isComplete = true;
           site.hp = site.maxHp;
           ctx.onBuildingCompleted(site);
-          e.action = 'idle';
           e.targetEntityId = undefined;
+
+          // Classic AoE QoL: auto-work after finishing a farm or resource drop-off camp
+          if (siteDef.resourceNode?.isFarm) {
+            e.gatherTargetId = site.id;
+            e.action = 'gathering';
+          } else if (siteDef.dropOffResources && siteDef.dropOffResources.length > 0) {
+            let autoNode: SimEntity | undefined;
+            for (const rt of siteDef.dropOffResources) {
+              autoNode = findNearestSimilarResource(ctx, site.x, site.y, rt, 9 * MILLI_TILE);
+              if (autoNode) break;
+            }
+            if (autoNode) {
+              e.gatherTargetId = autoNode.id;
+              e.action = 'gathering';
+              e.waypoints = ctx.nav.findPath(
+                { x: e.x, y: e.y },
+                { x: autoNode.x, y: autoNode.y },
+                def.footprint.passabilityMask,
+              );
+            } else {
+              e.action = 'idle';
+            }
+          } else {
+            e.action = 'idle';
+          }
         }
       }
       continue;
     }
 
-    // 2. Gathering from resource node
+    // 2. Gathering from resource node (trees, mines, berries, animals, or completed farms)
     if (e.action === 'gathering') {
       const node = e.gatherTargetId !== undefined ? ctx.entities.get(e.gatherTargetId) : undefined;
       if (!node || node.action === 'dead' || (node.resourceRemaining ?? 0) <= 0) {
-        // Auto-seek next nearby resource of the same type
         const nextType = e.carryType;
         const alt = nextType ? findNearestSimilarResource(ctx, e.x, e.y, nextType) : undefined;
         if (alt) {
@@ -155,8 +188,9 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       }
       e.carryType = resType;
 
+      const reach = computeInteractReach(nodeDef);
       const dist = distMilli(e.x, e.y, node.x, node.y);
-      if (dist > 1400) {
+      if (dist > reach) {
         if (e.waypoints.length === 0) {
           e.waypoints = ctx.nav.findPath(
             { x: e.x, y: e.y },
@@ -166,6 +200,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         }
       } else {
         e.waypoints = [];
+        e.facingMilliDeg = atan2MilliDeg(node.y - e.y, node.x - e.x);
         const rateMilli = def.gatherer.gatherPerTickMilli[resType] ?? 20;
         e.gatherAccumMilli += rateMilli;
         if (e.gatherAccumMilli >= MILLI_TILE) {
@@ -215,7 +250,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       }
 
       const dropDef = ctx.getDef(drop);
-      const reach = ((dropDef.footprint.tilesX ?? 2) * MILLI_TILE) / 2 + 1200;
+      const reach = computeInteractReach(dropDef);
       const dist = distMilli(e.x, e.y, drop.x, drop.y);
       if (dist > reach) {
         if (e.waypoints.length === 0) {
@@ -227,6 +262,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         }
       } else {
         e.waypoints = [];
+        e.facingMilliDeg = atan2MilliDeg(drop.y - e.y, drop.x - e.x);
         owner.resources[e.carryType] += e.carryAmount;
         owner.score += e.carryAmount;
         e.carryAmount = 0;

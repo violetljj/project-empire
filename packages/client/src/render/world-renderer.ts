@@ -7,6 +7,7 @@ import {
   type EntityRenderState,
   type MapDocument,
   type RenderSnapshot,
+  type ResourceType,
 } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { IsometricCameraRig } from './camera-rig.js';
@@ -17,11 +18,13 @@ interface EntityVisualNode {
   root: THREE.Group;
   model: THREE.Group;
   selectionRing: THREE.Mesh;
+  hoverRing: THREE.Mesh;
   mixer: THREE.AnimationMixer | null;
   clips: Map<string, THREE.AnimationAction>;
   activeClipName: string | null;
   prevPos: THREE.Vector3;
   targetPos: THREE.Vector3;
+  isTranslating: boolean;
   defId: string;
   kind: EntityRenderState['kind'];
   age: string;
@@ -29,9 +32,13 @@ interface EntityVisualNode {
   action: EntityActionState;
   hp: number;
   maxHp: number;
+  carryType?: ResourceType;
+  carryAmount: number;
   constructionProgress?: number;
+  resourceRemaining?: number;
   footprintTilesX?: number;
   phaseOffset: number;
+  workFxTimer: number;
 }
 
 interface PulseMarker {
@@ -40,7 +47,28 @@ interface PulseMarker {
   durationSec: number;
 }
 
-function desiredClipForAction(action: EntityActionState): string[] {
+interface FloatingLabel {
+  wx: number;
+  wy: number;
+  wz: number;
+  text: string;
+  color: string;
+  ageSec: number;
+  durationSec: number;
+}
+
+export interface HoverBadgeInfo {
+  entityId: EntityId;
+  title: string;
+  subtitle: string;
+  accentColor: string;
+}
+
+function desiredClipForState(action: EntityActionState, isTranslating: boolean): string[] {
+  // Units walking toward a resource/site/enemy must play 'walk', not swing mid-stride.
+  if (isTranslating && (action === 'gathering' || action === 'building' || action === 'attacking')) {
+    return ['walk', 'idle'];
+  }
   switch (action) {
     case 'moving':
     case 'returning':
@@ -58,6 +86,13 @@ function desiredClipForAction(action: EntityActionState): string[] {
   }
 }
 
+const RESOURCE_LABEL_META: Record<ResourceType, { zh: string; color: string; particleHex: number }> = {
+  food: { zh: '食物', color: '#fb7185', particleHex: 0xe11d48 },
+  wood: { zh: '木材', color: '#d99b66', particleHex: 0x8b5a2b },
+  gold: { zh: '黄金', color: '#fde047', particleHex: 0xfacc15 },
+  stone: { zh: '石材', color: '#e2e8f0', particleHex: 0xcbd5e1 },
+};
+
 export class WorldRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene: THREE.Scene;
@@ -68,14 +103,19 @@ export class WorldRenderer {
   private readonly entityNodes = new Map<EntityId, EntityVisualNode>();
   private readonly projectileMeshes = new Map<number, THREE.Mesh>();
   private readonly pulses: PulseMarker[] = [];
+  private readonly floatingLabels: FloatingLabel[] = [];
   private readonly rallyMarker: THREE.Group;
   private readonly buildGhostGroup: THREE.Group;
   private readonly buildGhostFill: THREE.Mesh;
   private readonly buildGhostBorder: THREE.LineSegments;
 
+  private hoveredEntityId: EntityId | null = null;
   private lastSnapshotTime = performance.now();
   private elapsedSec = 0;
   private smokeTimer = 0;
+
+  onDepositFeedback?: (resource: ResourceType, amount: number) => void;
+  onWorkTickFeedback?: (kind: 'wood' | 'mine' | 'food' | 'build') => void;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -125,9 +165,9 @@ export class WorldRenderer {
 
     this.terrain = buildTerrainRig(map, assets);
     this.scene.add(this.terrain.group);
+    this.scatterSceneProps(map);
     this.vfx = new VfxSystem(this.scene);
 
-    // Rally flag marker
     this.rallyMarker = new THREE.Group();
     const pole = new THREE.Mesh(
       new THREE.CylinderGeometry(0.03, 0.03, 1.35, 6),
@@ -143,7 +183,6 @@ export class WorldRenderer {
     this.rallyMarker.visible = false;
     this.scene.add(this.rallyMarker);
 
-    // Building placement preview ghost
     this.buildGhostGroup = new THREE.Group();
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
     this.buildGhostFill = new THREE.Mesh(
@@ -169,6 +208,87 @@ export class WorldRenderer {
   resize(widthPx: number, heightPx: number): void {
     this.renderer.setSize(widthPx, heightPx, false);
     this.cameraRig.resize(widthPx, heightPx);
+  }
+
+  setHoveredEntity(id: EntityId | null): void {
+    if (this.hoveredEntityId === id) return;
+    if (this.hoveredEntityId !== null) {
+      const prev = this.entityNodes.get(this.hoveredEntityId);
+      if (prev) prev.hoverRing.visible = false;
+    }
+    this.hoveredEntityId = id;
+    if (id !== null) {
+      const next = this.entityNodes.get(id);
+      if (next) next.hoverRing.visible = true;
+    }
+  }
+
+  spawnFloatingLabel(wx: number, wz: number, text: string, color = '#fde047'): void {
+    const wy = this.terrain.getHeightAtWorld(wx, wz) + 1.1;
+    this.floatingLabels.push({
+      wx,
+      wy,
+      wz,
+      text,
+      color,
+      ageSec: 0,
+      durationSec: 1.35,
+    });
+  }
+
+  private scatterSceneProps(map: MapDocument): void {
+    const hasGrass = this.assets.hasModel('prop_flowers_grass');
+    const hasRocks = this.assets.hasModel('prop_rock_cluster');
+    if (!hasGrass && !hasRocks) return;
+
+    const propsGroup = new THREE.Group();
+    const occupied = new Set<number>();
+    for (const p of map.placements) {
+      occupied.add(p.tileY * map.width + p.tileX);
+    }
+    for (const s of map.playerStarts) {
+      for (let dy = -4; dy <= 4; dy++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          occupied.add((s.tileY + dy) * map.width + (s.tileX + dx));
+        }
+      }
+    }
+
+    let grassCount = 0;
+    let rockCount = 0;
+    for (let y = 2; y < map.height - 2; y++) {
+      for (let x = 2; x < map.width - 2; x++) {
+        const idx = y * map.width + x;
+        if (occupied.has(idx)) continue;
+        const hash = Math.imul((x * 73856093) ^ (y * 19349663) ^ map.seed, 0x27d4eb2d) >>> 0;
+        const t = map.terrain[idx];
+
+        if (hasGrass && (t === 'meadow' || t === 'grass') && hash % 29 === 0 && grassCount < 140) {
+          const prop = this.assets.createPropVisual('prop_flowers_grass');
+          if (prop) {
+            const wx = x + 0.25 + ((hash >>> 8) % 50) / 100;
+            const wz = y + 0.25 + ((hash >>> 16) % 50) / 100;
+            prop.position.set(wx, this.terrain.getHeightAtWorld(wx, wz), wz);
+            prop.rotation.y = ((hash >>> 4) % 360) * (Math.PI / 180);
+            prop.scale.setScalar(0.8 + ((hash >>> 24) % 45) / 100);
+            propsGroup.add(prop);
+            grassCount++;
+          }
+        } else if (hasRocks && t === 'rock' && hash % 19 === 0 && rockCount < 45) {
+          const prop = this.assets.createPropVisual('prop_rock_cluster');
+          if (prop) {
+            const wx = x + 0.5;
+            const wz = y + 0.5;
+            prop.position.set(wx, this.terrain.getHeightAtWorld(wx, wz), wz);
+            prop.rotation.y = ((hash >>> 4) % 360) * (Math.PI / 180);
+            prop.scale.setScalar(0.75 + ((hash >>> 24) % 40) / 100);
+            propsGroup.add(prop);
+            rockCount++;
+          }
+        }
+      }
+    }
+    this.scene.add(propsGroup);
   }
 
   spawnOrderPulse(wx: number, wz: number, colorHex = 0x48bb78): void {
@@ -208,9 +328,9 @@ export class WorldRenderer {
     lineMat.color.setHex(isValid ? 0x68d391 : 0xfc8181);
   }
 
-  private playClip(node: EntityVisualNode, action: EntityActionState): void {
+  private playClip(node: EntityVisualNode, action: EntityActionState, isTranslating: boolean): void {
     if (!node.mixer || node.clips.size === 0) return;
-    const candidates = desiredClipForAction(action);
+    const candidates = desiredClipForState(action, isTranslating);
     let chosenName: string | null = null;
     for (const c of candidates) {
       if (node.clips.has(c)) {
@@ -251,15 +371,37 @@ export class WorldRenderer {
         this.scene.add(node.root);
       }
 
+      // Detect player villager resource drop-off for floating "+10 木/食/金/石" feedback
+      const newCarry = e.carryAmount ?? 0;
+      if (
+        e.ownerId === 0 &&
+        node.action === 'returning' &&
+        node.carryAmount > 0 &&
+        newCarry === 0 &&
+        node.carryType
+      ) {
+        const meta = RESOURCE_LABEL_META[node.carryType];
+        this.spawnFloatingLabel(wx, wz, `+${node.carryAmount} ${meta.zh}`, meta.color);
+        this.onDepositFeedback?.(node.carryType, node.carryAmount);
+      }
+
+      const dx = wx - node.targetPos.x;
+      const dz = wz - node.targetPos.z;
+      const isTranslating = dx * dx + dz * dz > 0.00018;
+
       node.prevPos.copy(node.root.position);
       node.targetPos.set(wx, wy, wz);
+      node.isTranslating = isTranslating;
       node.action = e.action;
       node.hp = e.hp;
       node.maxHp = e.maxHp;
+      node.carryType = e.carryType;
+      node.carryAmount = newCarry;
       node.constructionProgress = e.constructionProgress;
+      node.resourceRemaining = e.resourceRemaining;
       node.footprintTilesX = e.footprintTilesX;
 
-      this.playClip(node, e.action);
+      this.playClip(node, e.action, isTranslating);
 
       if (e.kind === 'unit') {
         const rad = (e.facingMilliDeg / 1000) * (Math.PI / 180);
@@ -277,6 +419,7 @@ export class WorldRenderer {
 
       const isSelected = selectedIds.has(e.id);
       node.selectionRing.visible = isSelected;
+      node.hoverRing.visible = this.hoveredEntityId === e.id && !isSelected;
       if (isSelected && e.rallyX !== undefined && e.rallyY !== undefined) {
         showRally = { x: e.rallyX / MILLI_TILE, z: e.rallyY / MILLI_TILE };
       }
@@ -354,7 +497,7 @@ export class WorldRenderer {
       entity.kind === 'building'
         ? Math.max(entity.footprintTilesX ?? 2, entity.footprintTilesY ?? 2) * 0.62
         : entity.kind === 'resource'
-          ? 0.58
+          ? 0.62
           : Math.max(0.45, (entity.radiusMilli ?? 300) / MILLI_TILE + 0.16);
 
     const ringGeo = new THREE.RingGeometry(ringRadius * 0.84, ringRadius, 24);
@@ -374,15 +517,30 @@ export class WorldRenderer {
     selectionRing.visible = false;
     root.add(selectionRing);
 
+    const hoverGeo = new THREE.RingGeometry(ringRadius * 0.88, ringRadius * 1.05, 24);
+    hoverGeo.rotateX(-Math.PI / 2);
+    const hoverMat = new THREE.MeshBasicMaterial({
+      color: entity.kind === 'resource' ? 0x38bdf8 : entity.ownerId === 0 ? 0xf6e05e : 0xf87171,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+    });
+    const hoverRing = new THREE.Mesh(hoverGeo, hoverMat);
+    hoverRing.position.y = 0.07;
+    hoverRing.visible = false;
+    root.add(hoverRing);
+
     const node: EntityVisualNode = {
       root,
       model,
       selectionRing,
+      hoverRing,
       mixer,
       clips,
       activeClipName: null,
       prevPos: new THREE.Vector3(wx, wy, wz),
       targetPos: new THREE.Vector3(wx, wy, wz),
+      isTranslating: false,
       defId: entity.defId,
       kind: entity.kind,
       age: entity.age,
@@ -390,11 +548,15 @@ export class WorldRenderer {
       action: entity.action,
       hp: entity.hp,
       maxHp: entity.maxHp,
+      carryType: entity.carryType,
+      carryAmount: entity.carryAmount ?? 0,
       constructionProgress: entity.constructionProgress,
+      resourceRemaining: entity.resourceRemaining,
       footprintTilesX: entity.footprintTilesX,
       phaseOffset: (entity.id * 1.37) % (Math.PI * 2),
+      workFxTimer: 0.2 + ((entity.id * 0.23) % 0.6),
     };
-    this.playClip(node, entity.action);
+    this.playClip(node, entity.action, false);
     return node;
   }
 
@@ -406,6 +568,7 @@ export class WorldRenderer {
     ctx: CanvasRenderingContext2D,
     viewportRect: DOMRect,
     selectedIds: ReadonlySet<EntityId>,
+    hoverBadge?: HoverBadgeInfo | null,
   ): void {
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     const dpr = ctx.canvas.width / Math.max(1, viewportRect.width);
@@ -457,6 +620,57 @@ export class WorldRenderer {
       }
       ctx.fillRect(x, y, barW * ratio, barH);
     }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${Math.round(12.5 * dpr)}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+    for (const lbl of this.floatingLabels) {
+      const t = lbl.ageSec / lbl.durationSec;
+      tmp.set(lbl.wx, lbl.wy + t * 1.15, lbl.wz);
+      const sp = this.cameraRig.projectWorldToScreen(tmp, viewportRect);
+      const x = (sp.x - viewportRect.left) * dpr;
+      const y = (sp.y - viewportRect.top) * dpr;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - t * t);
+      ctx.fillStyle = 'rgba(8, 10, 14, 0.82)';
+      ctx.fillText(lbl.text, x + 1 * dpr, y + 1 * dpr);
+      ctx.fillStyle = lbl.color;
+      ctx.fillText(lbl.text, x, y);
+      ctx.restore();
+    }
+
+    if (hoverBadge) {
+      const node = this.entityNodes.get(hoverBadge.entityId);
+      if (node) {
+        tmp.copy(node.root.position);
+        tmp.y += node.kind === 'building' ? 2.8 : node.defId.includes('tree') ? 2.1 : 1.1;
+        const sp = this.cameraRig.projectWorldToScreen(tmp, viewportRect);
+        const cx = (sp.x - viewportRect.left) * dpr;
+        const cy = (sp.y - viewportRect.top) * dpr;
+        const label = hoverBadge.subtitle ? `${hoverBadge.title} · ${hoverBadge.subtitle}` : hoverBadge.title;
+        ctx.font = `600 ${Math.round(11.5 * dpr)}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+        const padX = 8 * dpr;
+        const textW = ctx.measureText(label).width;
+        const boxW = textW + padX * 2;
+        const boxH = 22 * dpr;
+        const clampedCx = Math.max(
+          boxW * 0.5 + 8 * dpr,
+          Math.min(ctx.canvas.width - boxW * 0.5 - 8 * dpr, cx),
+        );
+        const clampedCy = Math.max(48 * dpr, cy);
+
+        ctx.fillStyle = 'rgba(16, 14, 11, 0.90)';
+        ctx.strokeStyle = hoverBadge.accentColor;
+        ctx.lineWidth = 1.2 * dpr;
+        ctx.beginPath();
+        ctx.roundRect(clampedCx - boxW * 0.5, clampedCy - boxH * 0.5, boxW, boxH, 4 * dpr);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8f0dc';
+        ctx.fillText(label, clampedCx, clampedCy);
+      }
+    }
   }
 
   renderFrame(dtSec: number): void {
@@ -476,9 +690,8 @@ export class WorldRenderer {
       if (node.mixer) {
         node.mixer.update(dtSec);
       } else if (node.kind === 'unit') {
-        // Fallback procedural bounce for models without embedded glTF animations
         const t = this.elapsedSec * 10 + node.phaseOffset;
-        if (node.action === 'moving' || node.action === 'returning') {
+        if (node.isTranslating || node.action === 'moving' || node.action === 'returning') {
           node.model.position.y = Math.abs(Math.sin(t)) * 0.085;
           node.model.rotation.z = Math.sin(t) * 0.07;
           node.model.rotation.x = 0.06;
@@ -497,6 +710,35 @@ export class WorldRenderer {
         }
       }
 
+      if (node.kind === 'unit' && !node.isTranslating && (node.action === 'gathering' || node.action === 'building')) {
+        node.workFxTimer -= dtSec;
+        if (node.workFxTimer <= 0) {
+          node.workFxTimer = 0.82;
+          const fwdX = Math.sin(node.model.rotation.y) * 0.42;
+          const fwdZ = Math.cos(node.model.rotation.y) * 0.42;
+          const fx = node.root.position.x + fwdX;
+          const fy = node.root.position.y + 0.35;
+          const fz = node.root.position.z + fwdZ;
+
+          if (node.action === 'building') {
+            this.vfx.spawnBurst(fx, fy, fz, 0xd4af5f, 4, 1.0, 0.42);
+            if (node.ownerId === 0) this.onWorkTickFeedback?.('build');
+          } else if (node.carryType) {
+            const meta = RESOURCE_LABEL_META[node.carryType];
+            this.vfx.spawnBurst(fx, fy, fz, meta.particleHex, 4, 0.95, 0.42);
+            if (node.ownerId === 0) {
+              const kind =
+                node.carryType === 'wood'
+                  ? 'wood'
+                  : node.carryType === 'food'
+                    ? 'food'
+                    : 'mine';
+              this.onWorkTickFeedback?.(kind);
+            }
+          }
+        }
+      }
+
       if (emitSmoke && node.kind === 'building') {
         const hpRatio = node.hp / Math.max(1, node.maxHp);
         const complete = (node.constructionProgress ?? 1) >= 1;
@@ -508,6 +750,14 @@ export class WorldRenderer {
             hpRatio < 0.35,
           );
         }
+      }
+    }
+
+    for (let i = this.floatingLabels.length - 1; i >= 0; i--) {
+      const l = this.floatingLabels[i]!;
+      l.ageSec += dtSec;
+      if (l.ageSec >= l.durationSec) {
+        this.floatingLabels.splice(i, 1);
       }
     }
 
