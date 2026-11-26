@@ -19,26 +19,22 @@
 | **M5** | **AI 托管观摩 · 大兵团战法 · 建筑防穿模 · 两张史诗新图 · 3D 资产 Wave 3**（主控 F6 随时 AI 托管/接管；建筑陡崖禁建 + 自适应石砌挡土台基彻底根治穿模悬空；僧侣招降/跨时代兵种升级线/骑兵冲锋/长矛拒马/侧背增伤/老兵升星/斥候夺羊/攻城轰地；《霜脊高地》与《丝路绿洲》新图；主城建筑与步骑 10 件 PBR 升维） | ✅ 已完成 (本轮归档) | **113/113 单测全绿**、**80/80 GLB PASS**、**53 科技 · 6 地图**、`data:lint --strict` 0 警告、`qa:visual` **8/8 PASS (115–232 FPS)**、**大文件告警 0** |
 | **M6** | **深度经济协同 · 一田一农 · 八文明规则级异化 · 神圣遗址 · 3D 资产 Wave 4**（农田严格 1/1 单农与磨坊自动吸附；空间影响圈邻接协同/城堡烽火网；通用 `EffectHook` 执行器激活 8 文明规则差异；神圣遗址僧侣占领产金与全占倒计时；分权 AI 副官全权/内政/军团；绵羊/鹿/浆果/棕榈/农田/铁匠铺/市场/修道院/攻城厂/遗址 10 件 PBR 精雕；修复多航点寻路拥堵死锁） | ✅ 已完成 (本轮归档) | **119/119 单测全绿**、**81/81 GLB PASS**、**55 实体 · 53 科技 · 8 文明**、`data:lint --strict` **47/47 (100.0%)** 0 警告、`qa:visual` **8/8 PASS (116–238 FPS · 均 194.3 FPS)**、**大文件告警 0** |
 | **M7** | **时代双路线抉择 · 帝国威望与敕令 · 主动战技 · 冲车进驻 · 反攻城/加农炮 · 3D 资产 Wave 5**（封建/城堡/帝王 2 选 1 战略路线、威望累积与 3 大限时帝国敕令、盾墙/急行/齐射主动战技 `[F]`、冲车进驻 4 步兵加速加伤、重型扭力弩炮 & 重型加农炮 + 火药弹道爆炸与炮鸣号角音效；6 大非西欧文明主城 + 2 新攻城器 + 4 后期资产 12 件次世代 PBR 升维；AI 停滞工地自动续建 + 停靠泊位防撞增强） | ✅ 已完成 (本轮归档) | **125/125 单测全绿**、**83/83 GLB PASS（累计 50 件次世代 PBR）**、**57 实体 · 53 科技 · 8 文明**、`data:lint --strict` **49/49 (100.0%)** 0 警告、`qa:visual` **8/8 PASS · 0 报错 · 0px 溢出**、**大文件告警 0** |
-| **M8** | **文明规则异化 · 海陆群岛 · 动态昼夜/霜冬 · 肉鸽远征模式**（8 文明专属规则机制 + 码头/战船/群岛图 + 无缝战略缩放 + 5 关肉鸽遗物远征） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
+| **Wave 6** | **全库 100% 次世代 PBR 资产大一统 + 建筑自然融地渲染升级**（剩余 27 件建筑/精锐/投石机/道具 PBR 精雕 → 全库 **83/83 (100%)** 次世代齐平；6 张 **1024×1024** 高清无缝地表；Three.js 有机 FBM 融地土裙、接触阴影 AO、微浮雕地形与水面日照倒影） | ✅ 已完成 (本轮归档) | **125/125 单测全绿**、**83/83 GLB PASS (100% PBR 齐平)**、**6 张 1024px 地表**、`data:lint --strict` **49/49 (100.0%)**、`qa:visual` **全场景 0 报错**、**大文件告警 0** |
+| **M8** | **时代与兵种可视演进 · 建筑兵种大扩编 · 8 文明专属特色建筑**（全文明 4 时代建筑蜕变 + 兵种 4 阶可视换装；粮仓/工匠行会/皇家兵工厂/要塞箭堡 4 新建筑 + 重弩手/骆驼骑兵/火绳枪手/攻城爆破手 4 新兵种 + 8 大文明各自 1 座专属特色建筑，含全套 Blender 5.3 PBR 模型） | 🔄 准备启动 | 100% 声明式零硬编码 + 100% 新模型 PBR 覆盖 + `qa:visual` 实机验收 |
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/` — Wave 6 全量 3D 资产 100% 次世代 PBR 大一统）
+## 2. 当前活跃工单（`docs/tasks/`）
 
-| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
-| :--- | :--- | :--- | :--- | :---: |
-| [TASK-043](./tasks/TASK-043-wave6a-12-remaining-buildings-and-wonder-pbr.md) | Wave 6A：剩余全部 12 栋建筑与世界奇观次世代 PBR 精雕 | Codex 1 | `blender/gen_wave6_{royal_ages,barracks_palisade,civ_houses}.py` + 12 个 `models/buildings/*.glb` | 🔄 进行中 |
-| [TASK-044](./tasks/TASK-044-wave6b-8-unique-elites-trebuchet-and-units-pbr.md) | Wave 6B：8 大文明精锐 + 巨型投石机 + 掷矛/骑射 11 件 PBR 精雕 | Codex 2 | `blender/gen_wave6_{trebuchet,mounted_elites,foot_elites}.py` + 11 个 `models/units/*.glb` | 🔄 进行中 |
-| [TASK-045](./tasks/TASK-045-wave6c-relic-bridge-props-and-1024px-terrain-textures.md) | Wave 6C：圣物/木桥/巨岩/野花 4 件 + 6 张 1024×1024 高清无缝地表贴图 | Codex 3 | `blender/gen_wave6_world_props.py`, `gen_terrain.py` + 4 个 `.glb` + 6 张 `textures/*.png` | 🔄 进行中 |
-| [TASK-046](./tasks/TASK-046-wave6d-threejs-full-pbr-lighting-terrain-water-polish.md) | Wave 6D：Three.js 1024px 地表微浮雕、水面光学与全量 PBR 光影质感终极升级 | Codex 4 | `packages/client/src/render/**` | 🔄 进行中 |
+> Wave 6（`TASK-043..046`）已验收归档；下一波 **M8（时代/兵种可视演进 + 建筑/兵种/8 文明专属特色建筑大扩编）** 工单即将派发。
 
-### 3D 次世代 PBR 资产升级波次追踪（目标：全库 83 件模型 + 6 张 1024px 地表 100% 齐平）
+### 3D 次世代 PBR 资产升级波次追踪（✅ 全库 83/83 + 6 张 1024px 地表 100% 齐平！）
 - **Wave 1 (✅ M4A 已完工 · 8 件)**：`oak_tree`, `pine_tree`, `gold_mine`, `town_center_west_europe_dark`, `castle_west_europe_castle`, `villager`, `knight`, `archer`
 - **Wave 2 (✅ M4B 已完工 · 10 件)**：`stone_gate`, `palisade_gate`, `trade_cart`, `neutral_market`, `outpost`, `king`（6 新高模）+ `stone_wall`, `watch_tower_feudal`, `stone_mine`, `spearman`（4 高反差重制）
 - **Wave 3 (✅ M5 已完工 · 10 件)**：`house_west_europe_{dark,feudal}`, `barracks_west_europe_dark`, `archery_range_west_europe_feudal`, `stable_west_europe_feudal`, `lumber_camp_dark`, `mining_camp_dark`, `mill_dark`, `militia`, `scout_cavalry`
 - **Wave 4 (✅ M6 已完工 · 10 件)**：`sheep`, `deer`, `berry_bush`, `palm_tree`, `farm`, `blacksmith_west_europe_feudal`, `market_west_europe_feudal`, `monastery_west_europe_castle`, `siege_workshop_west_europe_castle`, `sacred_site`
 - **Wave 5 (✅ M7 已完工 · 12 件)**：`springald`, `bombard_cannon`, 其余 6 大非西欧文明城镇中心 (`town_center_*_dark`), `battering_ram`, `mangonel`, `monk`, `university_west_europe_castle`
-- **Wave 6 (🔄 进行中 · 剩余全部 27 件 + 6 张 1024px 地表 + 渲染升级 → 100% 全库大一统！)**：西欧封建/城堡/帝王主城 + 奇观 + 封建兵营/木栅栏 + 6 大文明民居（12）；8 大文明专属精锐 + 巨型投石机 + 掷矛/骑射（11）；圣物/木桥/巨岩/野花（4）+ 6 张 1024px 高清地表贴图 + Three.js 终极光影精修
+- **Wave 6 (✅ 已完工 · 剩余全部 27 件 + 6 张 1024px 地表 + 建筑有机融地渲染 → 100% 全库大一统！)**：西欧封建/城堡/帝王主城 + 奇观 + 封建兵营/木栅栏 + 6 大文明民居（12）；8 大文明专属精锐 + 巨型投石机 + 掷矛/骑射（11）；圣物/木桥/巨岩/野花（4）+ 6 张 1024px 高清地表贴图 + Three.js 建筑自然融地与终极光影精修
 
 ---
 
@@ -102,3 +98,7 @@
 | [TASK-040](./tasks/archive/TASK-040-assets-wave5-new-siege-6-civ-tcs-and-late-pbr.md) | 3D 资产 Wave 5：重弩炮/加农炮 + 6 大非西欧文明主城 + 冲车/投石车/僧侣/大学 12 件 PBR | Codex 2 | ✅ |
 | [TASK-041](./tasks/archive/TASK-041-m7-age-branch-ui-edicts-abilities-sfx-and-ai.md) | 时代双路线弹窗 · 威望敕令栏 · 战技 `[F]` 与冲车进驻交互 · 炮鸣号角音效 · AI 适配 | Codex 3 | ✅ |
 | [TASK-042](./tasks/archive/TASK-042-m7-ability-auras-cannonball-vfx-and-edict-fx.md) | 主动战技 3D 光环 · 加农炮炽热弹道与冲击波 · 冲车满载徽记 · 敕令金光脉冲 | Codex 4 | ✅ |
+| [TASK-043](./tasks/archive/TASK-043-wave6a-12-remaining-buildings-and-wonder-pbr.md) | Wave 6A：剩余全部 12 栋建筑与世界奇观次世代 PBR 精雕 | Codex 1 | ✅ |
+| [TASK-044](./tasks/archive/TASK-044-wave6b-8-unique-elites-trebuchet-and-units-pbr.md) | Wave 6B：8 大文明精锐 + 巨型投石机 + 掷矛/骑射 11 件 PBR 精雕 | Codex 2 | ✅ |
+| [TASK-045](./tasks/archive/TASK-045-wave6c-relic-bridge-props-and-1024px-terrain-textures.md) | Wave 6C：圣物/木桥/巨岩/野花 4 件 + 6 张 1024×1024 高清无缝地表贴图 | Codex 3 | ✅ |
+| [TASK-046](./tasks/archive/TASK-046-wave6d-threejs-full-pbr-lighting-terrain-water-polish.md) | Wave 6D：Three.js 建筑有机融地土裙、1024px 微浮雕地形、水面光学与 PBR 精修 | Codex 4 | ✅ |

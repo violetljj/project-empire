@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 
+export const BATTLE_SUN_OFFSET = new THREE.Vector3(-28, 50, 32);
+
 /** Bake linear sky radiance once, independently of the theme's painted backdrop. */
 function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): THREE.WebGLRenderTarget {
   const skyScene = new THREE.Scene();
@@ -17,11 +19,12 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
       varying vec3 skyRay;
       void main() {
         vec3 dir = normalize(skyRay);
-        vec3 sky = mix(vec3(.88,.94,.89), vec3(.23,.52,.84), smoothstep(0., .93, dir.y));
-        sky = mix(vec3(.20,.23,.12), sky, smoothstep(-.32, .05, dir.y));
+        vec3 sky = mix(vec3(.94,.93,.80), vec3(.25,.48,.80), smoothstep(0., .90, dir.y));
+        sky = mix(vec3(.23,.20,.15), sky, smoothstep(-.30, .12, dir.y));
         float cosine = max(dot(dir, sunDirection), 0.);
-        sky += vec3(1.24,.62,.23) * pow(cosine, 13.);
-        sky += vec3(18.,12.8,6.5) * smoothstep(.997, .9996, cosine);
+        // Broad sky around the sun reads on bronze and the narrower disc on polished steel.
+        sky += vec3(1.72,1.03,.51) * pow(cosine, 18.);
+        sky += vec3(11.,8.8,5.6) * smoothstep(.994, .9996, cosine);
         gl_FragColor = vec4(sky, 1.);
       }`,
   });
@@ -37,8 +40,13 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
 }
 
 export class BattleLighting {
-  private readonly sun = new THREE.DirectionalLight(0xffe0ad, 2.14);
-  private readonly sunOffset = new THREE.Vector3(-28, 50, 32);
+  private readonly sun = new THREE.DirectionalLight(0xffe3bc, 2.28);
+  private readonly sunAxis = BATTLE_SUN_OFFSET.clone().normalize();
+  private readonly right = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, this.sunAxis).normalize();
+  private readonly up = new THREE.Vector3().crossVectors(this.sunAxis, this.right);
+  private readonly viewRight = new THREE.Vector3();
+  private readonly groundUp = new THREE.Vector3();
+  private readonly viewBack = new THREE.Vector3();
   private readonly backdrop: THREE.CanvasTexture;
   private readonly paper = document.createElement('canvas');
   private readonly unsubscribe: () => void;
@@ -53,36 +61,46 @@ export class BattleLighting {
     this.unsubscribe = onScenePaletteChange((palette) => this.paintBackdrop(palette));
     scene.background = this.backdrop;
 
-    this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunOffset) : null;
+    this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
-    scene.environmentIntensity = 0.85;
-    const sky = new THREE.HemisphereLight(0xc7e3fa, 0xb79b74, this.environment ? 0.98 : 1.44);
-    const bounce = new THREE.DirectionalLight(0xffebce, 0.48);
+    scene.environmentIntensity = 1.02;
+    const sky = new THREE.HemisphereLight(0xc5e0ff, 0xb39876, this.environment ? 0.86 : 1.44);
+    const bounce = new THREE.DirectionalLight(0xffebd0, 0.38);
     bounce.position.set(2, 1, -1.8);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 145;
-    this.sun.shadow.bias = -0.00016;
-    this.sun.shadow.normalBias = 0.026;
-    this.sun.shadow.intensity = 0.82;
+    this.sun.shadow.bias = -0.00012;
+    this.sun.shadow.intensity = 0.84;
     scene.add(sky, bounce, this.sun, this.sun.target);
   }
 
-  /** Follow the playable view so a larger map does not reduce shadow resolution at the town gate. */
+  /** Project the visible ground rectangle into the sun's axes and allow headroom for tall roofs. */
   frame(camera: THREE.OrthographicCamera, target: THREE.Vector3): void {
-    const span = Math.ceil(Math.hypot(camera.right, camera.top / 0.6) + 4);
+    this.viewRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    this.groundUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    this.viewBack.setFromMatrixColumn(camera.matrixWorld, 2);
+    this.groundUp.addScaledVector(this.viewBack, -this.groundUp.y / this.viewBack.y);
+    const spanX = this.shadowExtent(this.right, camera), spanY = this.shadowExtent(this.up, camera);
+    const depth = this.shadowExtent(this.sunAxis, camera) + 2;
     const shadow = this.sun.shadow.camera;
-    if (shadow.right !== span) {
-      shadow.left = shadow.bottom = -span;
-      shadow.right = shadow.top = span;
+    if (shadow.right !== spanX || shadow.top !== spanY || shadow.far !== 2 * depth) {
+      shadow.left = -spanX; shadow.right = spanX;
+      shadow.bottom = -spanY; shadow.top = spanY;
+      shadow.near = 1; shadow.far = 2 * depth;
       shadow.updateProjectionMatrix();
     }
-    const snap = 0.5;
-    this.sun.target.position.set(
-      Math.round(target.x / snap) * snap, target.y, Math.round(target.z / snap) * snap,
-    );
-    this.sun.position.copy(this.sun.target.position).add(this.sunOffset);
+    const texelX = 2 * spanX / this.sun.shadow.mapSize.x, texelY = 2 * spanY / this.sun.shadow.mapSize.y;
+    this.sun.shadow.normalBias = .012 + .60 * Math.max(texelX, texelY);
+    const x = target.dot(this.right), y = target.dot(this.up);
+    this.sun.target.position.copy(target)
+      .addScaledVector(this.right, Math.round(x / texelX) * texelX - x)
+      .addScaledVector(this.up, Math.round(y / texelY) * texelY - y);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunAxis, depth);
+  }
+
+  private shadowExtent(axis: THREE.Vector3, camera: THREE.OrthographicCamera): number {
+    return Math.ceil(camera.right * Math.abs(axis.dot(this.viewRight)) + camera.top * Math.abs(axis.dot(this.groundUp))
+      + 7 * Math.abs(axis.dot(this.viewBack) / this.viewBack.y) + 2);
   }
 
   /** Radial wash behind the island; recoloured whenever the UI theme changes. */

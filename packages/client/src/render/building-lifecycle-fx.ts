@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
-import type { EntityId, EntityRenderState } from '@empire/contracts';
+import type { EntityRenderState } from '@empire/contracts';
+import type { FogSubject } from './scenery-fog.js';
 import type { AssetManager } from '../assets/asset-manager.js';
 import type { EntitySurface } from './entity-death-fx.js';
 import type { TerrainRig } from './terrain-builder.js';
@@ -119,7 +120,114 @@ function fitField(root: THREE.Group, model: THREE.Group, width: number, depth: n
 }
 
 /** Shared per battlefield. Cache UVs by footprint and course count, never by world position. */
+export interface BuildingBase { x: number; z: number; halfX: number; halfZ: number; blend: boolean }
+
+// The ground plate and roof frequently share one GLB primitive. Measure vertices at the foot.
+function measureFoot(model: THREE.Group, base: BuildingBase, floor: number): void {
+  const box = new THREE.Box3(), foot = new THREE.Box3(), p = new THREE.Vector3();
+  model.updateWorldMatrix(true, true);
+  model.traverse(mesh => {
+    if (!(mesh instanceof THREE.Mesh)) return;
+    const geo = mesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    if (box.copy(geo.boundingBox!).applyMatrix4(mesh.matrixWorld).min.y > floor + .11) return;
+    const xyz = geo.getAttribute('position');
+    for (let i = 0; i < xyz.count; i++) {
+      p.fromBufferAttribute(xyz, i).applyMatrix4(mesh.matrixWorld);
+      if (p.y <= floor + .11) foot.expandByPoint(p);
+    }
+  });
+  if (foot.isEmpty() || foot.max.x - foot.min.x < .1 || foot.max.z - foot.min.z < .1) return;
+  base.x = (foot.min.x + foot.max.x) / 2;
+  base.z = (foot.min.z + foot.max.z) / 2;
+  base.halfX = (foot.max.x - foot.min.x) / 2;
+  base.halfZ = (foot.max.z - foot.min.z) / 2;
+}
+
+// RGB is deposited earth or snow in linear light; A is the exact mesh corner height.
+function contactField(terrain: TerrainRig): THREE.DataTexture {
+  const { width, height } = terrain.fogTexture.image, geo = terrain.terrainMesh.geometry;
+  const xyz = geo.getAttribute('position'), biome = geo.getAttribute('aCover'), splat = geo.getAttribute('aSplat');
+  const pigments = geo.getAttribute('color'), local = new THREE.Color();
+  const soil = new THREE.Color(0x987e59), rock = new THREE.Color(0x968977);
+  const sand = new THREE.Color(0xd2b986), snow = new THREE.Color(0xd6e2e8), tint = new THREE.Color();
+  const values = new Float32Array(4 * xyz.count);
+  for (let i = 0; i < xyz.count; i++) {
+    local.fromBufferAttribute(pigments, i);
+    tint.copy(soil).lerp(local, .46*splat.getX(i)).lerp(rock, splat.getZ(i)).lerp(sand, biome.getZ(i)).lerp(snow, biome.getX(i));
+    tint.toArray(values, 4 * i);
+    values[4 * i + 3] = xyz.getY(i);
+  }
+  const field = new THREE.DataTexture(values, width + 1, height + 1, THREE.RGBAFormat, THREE.FloatType);
+  field.needsUpdate = true;
+  return field;
+}
+
+const contactPaint = `
+  vec2 inset = uBase.zw - abs(vGround - uBase.xy);
+  float edge = min(inset.x, inset.y), lift = vFoot.x - uBaseY;
+  if (edge < .67 && lift < .17) {
+    vec2 p = clamp(vGround, vec2(0.), vec2(textureSize(uBed,0)-1)-.0001);
+    ivec2 cell = ivec2(floor(p)); vec2 f = fract(p);
+    vec4 b = texelFetch(uBed, cell+ivec2(1,0), 0), c = texelFetch(uBed, cell+ivec2(0,1), 0);
+    bool upper = f.x+f.y > 1.;
+    vec4 a = texelFetch(uBed, cell+(upper ? ivec2(1) : ivec2(0)), 0);
+    vec2 bc = upper ? 1.-f.yx : f;
+    vec4 bed = a + bc.x*(b-a) + bc.y*(c-a);
+    float grain = .5*sin(dot(p,vec2(4.7,2.3))+1.4*sin(p.y*3.1)) + .25*sin(dot(p,vec2(-8.4,5.9)));
+    float height = vFoot.x - bed.a;
+    // Let the apron break through the low lip in patches. Keep the exposed retaining wall intact.
+    if (abs(uBaseY-bed.a) < .075 && lift < .13 && edge < .016 + .132*grain) discard;
+    float buried = 1.-smoothstep(.035,.125+.024*grain,height);
+    float ledge = (.62 + .30*smoothstep(.35,.8,vFoot.y)) * (1.-smoothstep(.065,.15,abs(lift-.018)));
+    float border = 1.-smoothstep(.06,.56,edge + .13*grain);
+    float sediment = border*max(buried, ledge);
+    vec3 deposit = bed.rgb * (.89 + .095*grain + .13*dot(diffuseColor.rgb,vec3(.3,.6,.1)));
+    diffuseColor.rgb = mix(diffuseColor.rgb, deposit, .94*sediment) * (1.-.07*buried*border);
+  }`;
+
 export class BuildingFoundations {
+  private field?: THREE.DataTexture;
+  private readonly contactMaterials = new WeakMap<FogSubject, THREE.Material[]>();
+
+  blend(fog: FogSubject, base: BuildingBase, floor: number, terrain: TerrainRig): void {
+    if (!base.blend) return;
+    const field = this.field ??= contactField(terrain);
+    const rect = new THREE.Vector4(base.x, base.z, base.halfX, base.halfZ);
+    const cache = new Map<THREE.Material, THREE.Material>(), bounds = new THREE.Box3();
+    const paint = (source: THREE.Material) => {
+      if (!(source instanceof THREE.MeshStandardMaterial)) return source;
+      const prior = cache.get(source);
+      if (prior) return prior;
+      const mat = source.clone();
+      mat.customProgramCacheKey = () => source.customProgramCacheKey() + '-sediment';
+      mat.onBeforeCompile = (shader, renderer) => {
+        source.onBeforeCompile(shader, renderer);
+        Object.assign(shader.uniforms, { uBed: {value:field}, uBase: {value:rect}, uBaseY: {value:floor} });
+        shader.vertexShader = 'varying vec2 vFoot;\n' + shader.vertexShader.replace('#include <project_vertex>',
+          `#include <project_vertex>
+           vFoot = vec2((modelMatrix*vec4(transformed,1.)).y, normalize(mat3(modelMatrix)*objectNormal).y);`);
+        shader.fragmentShader = 'uniform sampler2D uBed; uniform vec4 uBase; uniform float uBaseY; varying vec2 vFoot;\n'
+          + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + contactPaint);
+      };
+      cache.set(source, mat);
+      return mat;
+    };
+    fog.root.updateWorldMatrix(true, true);
+    for (const p of fog.parts) {
+      if (!p.mesh.geometry.boundingBox) p.mesh.geometry.computeBoundingBox();
+      if (bounds.copy(p.mesh.geometry.boundingBox!).applyMatrix4(p.mesh.matrixWorld).min.y > floor + .17) continue;
+      p.lit = Array.isArray(p.lit) ? p.lit.map(paint) : paint(p.lit);
+      p.remembered = Array.isArray(p.remembered) ? p.remembered.map(paint) : paint(p.remembered);
+      p.mesh.material = p.lit;
+    }
+    this.contactMaterials.set(fog, [...cache.values()]);
+  }
+
+  release(fog: FogSubject): void {
+    this.contactMaterials.get(fog)?.forEach(mat => mat.dispose());
+    this.contactMaterials.delete(fog);
+  }
   private readonly texture = masonryTexture();
   private readonly stone = new THREE.MeshStandardMaterial({
     map: this.texture, bumpMap: this.texture, bumpScale: 0.014, roughness: 0.96,
@@ -142,9 +250,10 @@ export class BuildingFoundations {
     return box;
   }
 
-  place(e: EntityRenderState, root: THREE.Group, model: THREE.Group, marks: THREE.Group, terrain: TerrainRig): THREE.Group {
+  place(e: EntityRenderState, root: THREE.Group, model: THREE.Group, marks: THREE.Group, terrain: TerrainRig) {
     const width = e.footprintTilesX ?? 2, depth = e.footprintTilesY ?? 2;
     const { x, z } = root.position;
+    const base: BuildingBase = { x, z, halfX: width / 2, halfZ: depth / 2, blend: e.defId !== 'farm' && !/_(wall|gate)$/.test(e.defId) };
     let low = Infinity, high = -Infinity, sum = 0, slopeX = 0, slopeZ = 0;
     for (let iz = -1; iz <= 1; iz++) {
       for (let ix = -1; ix <= 1; ix++) {
@@ -168,11 +277,14 @@ export class BuildingFoundations {
       if (angle > 0.28) root.quaternion.slerp(new THREE.Quaternion(), 1 - 0.28 / angle);
       root.position.y = sum / 9 + 0.03;
       fitField(root, model, width, depth, terrain);
-      return model;
+      return { group: model, base };
     }
 
     root.position.y = high - 0.03;
-    if (high - low <= 0.06) return model;
+    if (high - low <= 0.06) {
+      if (base.blend) measureFoot(model, base, root.position.y);
+      return { group: model, base };
+    }
     const height = root.position.y - (low - 0.40);
     const capHeight = 0.065, wallHeight = height - capHeight;
     const box = this.wallBox(width, depth, Math.max(1, Math.round(wallHeight / 0.18)));
@@ -187,10 +299,13 @@ export class BuildingFoundations {
     const assembly = new THREE.Group();
     assembly.add(model, wall, cap);
     root.add(assembly);
-    return assembly;
+    base.halfX += .05;
+    base.halfZ += .05;
+    return { group: assembly, base };
   }
 
   dispose(): void {
+    this.field?.dispose();
     this.walls.forEach(box => box.dispose());
     this.walls.clear();
     this.capBox.dispose();
@@ -236,14 +351,6 @@ export class BuildingGhost {
   }
 }
 
-const defense = { radius: 7, ink: '#94bce0' };
-const industry = { radius: 4.5, ink: '#ebca81' };
-const influenceFields: Readonly<Partial<Record<string, typeof defense>>> = {
-  mill: { radius: 4.5, ink: '#82d7a0' }, blacksmith: industry, university: industry,
-  market: { radius: 5, ink: '#e7ac60' }, castle: defense, watch_tower: defense, town_center: defense,
-};
-type FieldKey = EntityId | 'preview';
-
 export function drawCaptureProgress(ctx: CanvasRenderingContext2D, sx: number, y: number, progress: number): void {
   const bar = 72, left = sx - bar / 2;
   ctx.fillStyle = 'rgba(42, 35, 24, .93)';
@@ -273,116 +380,6 @@ export function drawGoldBadge(ctx: CanvasRenderingContext2D, x: number, y: numbe
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#f7d88c';
   ctx.fillText(label, left + width / 2, y + 3);
-}
-
-/** Ground decals exist only for the current selection, placement ghost and visible sacred sites. */
-export class FieldRings {
-  private readonly active = new Map<FieldKey, { mesh: THREE.Mesh; radius: number; ink: string }>();
-  private readonly paints = new Map<string, THREE.ShaderMaterial>();
-
-  constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig) {}
-
-  influence(key: FieldKey, defId: string, x: number, z: number): void {
-    const field = influenceFields[defId];
-    if (field) this.show(key, x, z, field.radius, field.ink, false);
-    else this.remove(key);
-  }
-
-  sacred(id: EntityId, x: number, z: number, ink = '#e3b675'): void {
-    this.show(id, x, z, 2.2, ink, true);
-  }
-
-  private show(key: FieldKey, x: number, z: number, radius: number, ink: string, sacred: boolean): void {
-    const prev = this.active.get(key);
-    if (prev && prev.radius === radius && prev.mesh.position.x === x && prev.mesh.position.z === z) {
-      if (prev.ink !== ink) {
-        prev.mesh.material = this.paint(radius, ink, sacred);
-        prev.ink = ink;
-      }
-      return;
-    }
-    this.remove(key);
-    const mesh = new THREE.Mesh(this.patch(x, z, radius), this.paint(radius, ink, sacred));
-    mesh.position.set(x, 0, z);
-    mesh.renderOrder = 1;
-    this.active.set(key, { mesh, radius, ink });
-    this.scene.add(mesh);
-  }
-
-  // Match the ground mesh's split at each tile. Only triangles bordering the annulus are drawn.
-  private patch(cx: number, cz: number, radius: number): THREE.BufferGeometry {
-    const { width, height } = this.terrain.fogTexture.image;
-    const x0 = Math.max(0, Math.floor(cx-radius-.25)), x1 = Math.min(width, Math.ceil(cx+radius+.25));
-    const z0 = Math.max(0, Math.floor(cz-radius-.25)), z1 = Math.min(height, Math.ceil(cz+radius+.25));
-    const vertices: number[] = [], indices: number[] = [];
-    const stride = x1 - x0 + 1;
-    for (let z = z0; z <= z1; z++) {
-      for (let x = x0; x <= x1; x++) {
-        vertices.push(x-cx, this.terrain.getHeightAtWorld(x,z)+.048, z-cz);
-        if (x === x1 || z === z1 || Math.abs(Math.hypot(x+.5-cx,z+.5-cz)-radius) > .96) continue;
-        const i = (z-z0)*stride + x-x0;
-        indices.push(i,i+stride,i+1, i+1,i+stride,i+stride+1);
-      }
-    }
-    const patch = new THREE.BufferGeometry();
-    patch.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-    patch.setIndex(indices);
-    return patch;
-  }
-
-  private paint(radius: number, ink: string, sacred: boolean): THREE.ShaderMaterial {
-    const key = radius + ink;
-    let paint = this.paints.get(key);
-    if (paint) return paint;
-    paint = new THREE.ShaderMaterial({
-      uniforms: { vision: { value: this.terrain.fogTexture }, ink: { value: new THREE.Color(ink) },
-        radius: { value: radius }, sacred: { value: sacred } },
-      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
-      vertexShader: `varying vec2 local, ground;
-        void main() {
-          local = position.xz;
-          vec4 p = modelMatrix * vec4(position,1.0);
-          ground = p.xz;
-          gl_Position = projectionMatrix * viewMatrix * p;
-        }`,
-      fragmentShader: `uniform sampler2D vision; uniform vec3 ink; uniform float radius; uniform bool sacred;
-        varying vec2 local, ground;
-        void main() {
-          if (texelFetch(vision, ivec2(floor(ground)), 0).b < .5) discard;
-          float d = length(local) - radius, aa = max(.008, fwidth(d));
-          float edge = abs(d);
-          float core = 1. - smoothstep(.014, .019 + aa, edge);
-          float halo = 1. - smoothstep(.018, .10 + aa, edge);
-          float turn = atan(local.y,local.x) / 6.2831853;
-          float segment = cos(turn * 6.2831853 * floor(radius * 7.));
-          float dash = smoothstep(-.43 - fwidth(segment), -.38 + fwidth(segment), segment);
-          float alpha = (.74 * core + .17 * halo) * (sacred ? 1. : dash);
-          if (sacred) {
-            float arc = smoothstep(.62,.90,cos(turn*50.26548));
-            alpha += .57 * arc * (1. - smoothstep(.014,.022+aa,abs(d+.13)));
-          }
-          if (alpha < .01) discard;
-          gl_FragColor = vec4(mix(ink, vec3(1.,.93,.74), .13*core), alpha);
-          #include <colorspace_fragment>
-        }`,
-    });
-    this.paints.set(key, paint);
-    return paint;
-  }
-
-  remove(key: FieldKey): void {
-    const ring = this.active.get(key);
-    if (!ring) return;
-    ring.mesh.removeFromParent();
-    ring.mesh.geometry.dispose();
-    this.active.delete(key);
-  }
-
-  dispose(): void {
-    for (const key of this.active.keys()) this.remove(key);
-    this.paints.forEach(paint => paint.dispose());
-    this.paints.clear();
-  }
 }
 
 interface GateRig {

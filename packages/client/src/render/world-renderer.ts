@@ -25,11 +25,11 @@ import { SelectionRings } from './selection-rings.js';
 import { buildRiverbankProps } from './riverbank-props.js';
 import { RiverReflections } from './river-reflections.js';
 import { ResourceVisual } from './resource-visuals.js';
-import { BuildingFoundations, BuildingGhost, BuildingLifecycleFx, FieldRings, prepareGateModel } from './building-lifecycle-fx.js';
+import { BuildingFoundations, BuildingGhost, BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
 import { addMinimapEdict, addMinimapFlare } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx, EntitySurface } from './entity-death-fx.js';
-import { AtmosphereFx } from './atmosphere-fx.js';
+import { AtmosphereFx, FieldRings } from './atmosphere-fx.js';
 import { PostFx } from './post-fx.js';
 
 export type { HoverBadgeInfo } from './vfx-system.js';
@@ -131,13 +131,13 @@ export class WorldRenderer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.04;
 
     this.scene = new THREE.Scene();
     this.lighting = new BattleLighting(this.scene, this.renderer);
 
     this.cameraRig = new IsometricCameraRig(map.width, map.height, window.innerWidth, window.innerHeight);
-    this.terrain = buildTerrainRig(map, assets, this.scene.environment);
+    this.terrain = buildTerrainRig(map, assets, this.scene.environment, this.renderer.capabilities.getMaxAnisotropy());
     this.atmosphere = new AtmosphereFx(this.scene, map, this.terrain);
     this.post = new PostFx(this.renderer, this.scene, this.cameraRig.camera, this.terrain.fogTexture);
     this.reflections = new RiverReflections(map, this.terrain);
@@ -518,6 +518,7 @@ export class WorldRenderer {
     node.resource?.dispose();
     node.building?.dispose();
     node.surface.dispose();
+    this.foundations.release(node.fog);
     node.root.removeFromParent();
   }
 
@@ -558,7 +559,8 @@ export class WorldRenderer {
     const hoverColor = entity.ownerId < 0 ? '#c4d0b0' : entity.ownerId === 0 ? '#e8cc83' : '#e8a58d';
     const hoverRing = this.rings.create(ringRadius, new THREE.Color(hoverColor), true);
     const groundMarks = new THREE.Group();
-    groundMarks.add(this.rings.createContactShadow(ringRadius), selectionRing, hoverRing);
+    if (entity.kind !== 'building') groundMarks.add(this.rings.createContactShadow(ringRadius));
+    groundMarks.add(selectionRing, hoverRing);
     root.add(groundMarks);
     const modelBounds = new THREE.Box3().setFromObject(model);
     const def = this.registry.entities.get(entity.defId);
@@ -569,9 +571,13 @@ export class WorldRenderer {
     groundMarks.position.copy(this.groundNormal).multiplyScalar(0.034);
 
     const modelHeight = Math.max(0.6, modelBounds.max.y - modelBounds.min.y);
-    const fogRoot = entity.kind === 'building' ? this.foundations.place(entity, root, model, groundMarks, this.terrain) : model;
-    const fog = this.sceneryFog.track(fogRoot, -1);
-    if (entity.kind === 'building') this.atmosphere.addBuilding(entity, groundMarks);
+    const foundation = entity.kind === 'building' ? this.foundations.place(entity, root, model, groundMarks, this.terrain) : undefined;
+    const fog = this.sceneryFog.track(foundation?.group ?? model, -1);
+    if (foundation) {
+      this.foundations.blend(fog, foundation.base, root.position.y, this.terrain);
+      const lightWear = def?.tags.some(tag => tag === 'farm' || tag === 'wall' || tag === 'gate') ?? false;
+      this.atmosphere.addBuilding(entity.id, groundMarks, foundation.base, lightWear);
+    }
     this.post.tagModel(model, entity, fog);
     const surface = new EntitySurface(fog);
     const resource = ResourceVisual.supports(entity.defId)

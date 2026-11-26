@@ -10,7 +10,7 @@ import zlib
 import numpy as np
 
 
-SIZE = 512
+SIZE = 1024
 Y, X = np.indices((SIZE, SIZE), dtype=float)
 X, Y = (X + 0.5) / SIZE, (Y + 0.5) / SIZE
 
@@ -60,38 +60,53 @@ def chip(image, rng, x, y, length, palette):
 
 
 def grass(rng):
-    field = .48 + .31*noise(rng, 5, 5) + .19*noise(rng, 13, 11) + .11*noise(rng, 68, 47)
-    image = gradient(field, [(67,77,49), (90,103,59), (108,121,65), (130,138,72), (147,146,80)])
-    for _ in range(720):
+    moisture = noise(rng, 4, 5)
+    lean = noise(rng, 6, 7)
+    swath = X + Y + .055*lean
+    tufts = noise(rng, 37, 17, swath, Y)
+    bristles = noise(rng, 176, 51, swath + .009*tufts, Y)
+    field = .50 + .22*moisture + .12*lean + .15*tufts + .085*bristles
+    image = gradient(field, [(47,76,59), (73,99,63), (99,122,69), (127,141,76), (158,155,90)])
+    for _ in range(1550):
         x, y = rng.uniform(0, SIZE, 2)
-        h = rng.uniform(2, 8.3)
+        h = rng.uniform(5, 16)
         base = image[int(y), int(x)].copy()
-        tilt = rng.uniform(-.8, .35)
+        tilt = -.35 + lean[int(y), int(x)]*.8 + rng.uniform(-.45, .45)
         for index in range(rng.integers(2, 5)):
-            fan = index * .35 - .45
+            fan = index * .38 - .48
             height = h * rng.uniform(.58, 1.08)
             sx = x + fan * h * .4
             tip = (sx + (tilt + fan) * height, y - height)
-            pigment = np.clip(base + rng.choice([-1, 1]) * np.array([21, 20, 13]), 0, 255)
-            ink(image, [(sx-.9, y), tip, (sx+.85, y-.3)], pigment, .83)
-    for _ in range(46):
+            width = rng.uniform(.9, 1.8)
+            elbow = (sx + .3*(tip[0]-sx) - width, y - height*.47)
+            pigment = base + rng.uniform(-.85, 1.15)*np.array([29, 26, 15])
+            ink(image, [(sx-width, y), elbow, tip, (sx+width, y-1)], pigment, .84)
+    for _ in range(57):
         x, y = rng.uniform(0, SIZE, 2)
         chip(image, rng, x, y, rng.uniform(1.6, 4), [(72,81,51), (121,124,84), (144,143,96)])
     return image
 
 
 def dirt(rng):
-    broad = noise(rng, 4, 6)
-    grain = noise(rng, 43, 67)
-    furrow = noise(rng, 16, 4, X + .032*noise(rng, 4, 3), Y)
-    image = gradient(.50 + .25*broad + .18*furrow + .15*grain, [(111,79,57), (142,103,72), (162,124,84), (183,143,98), (197,159,115)])
-    for _ in range(175):
+    dust = noise(rng, 5, 5)
+    warp = .025*noise(rng, 3, 5) + .004*noise(rng, 9, 8)
+    track = X + Y + warp
+    # Paired wheel grooves: a dark floor, a dusty lip and breaks where silt collects.
+    distance = np.abs((track+.5) % 1 - .5) - .135
+    floor = np.exp(-np.square(distance/.014))
+    lip = np.exp(-np.square((distance-.025)/.011))
+    worn = np.clip(.55 + .84*noise(rng, 7, 5), 0, 1)
+    grain = noise(rng, 69, 40, track+.01*dust, Y)
+    clay = .51 + .17*dust + .14*noise(rng, 15, 16) + .10*grain
+    clay += worn*(.09*lip - .13*floor) + .038*noise(rng, 214, 143, track, Y)
+    image = gradient(clay, [(104,79,62), (135,99,71), (161,121,84), (183,147,105), (202,169,125)])
+    for _ in range(380):
         x, y = rng.uniform(0, SIZE, 2)
-        chip(image, rng, x, y, rng.uniform(1.4, 5.5), [(109,82,64), (149,129,108), (184,157,125)])
-    for _ in range(215):
+        chip(image, rng, x, y, rng.uniform(1.3, 7.3), [(114,87,68), (150,127,99), (179,154,118)])
+    for _ in range(285):
         x, y = rng.uniform(0, SIZE, 2)
-        w, h = rng.uniform(2.4, 8), rng.uniform(.5, 1.6)
-        ink(image, [(x-w,y+h), (x-w*.1,y-h*.6), (x+w,y-h), (x+w*.2,y+h*.5)], (130,95,72), .6)
+        w, h = rng.uniform(3, 13), rng.uniform(.6, 2)
+        ink(image, [(x-w,y+h), (x-w*.1,y-h*.6), (x+w,y-h), (x+w*.2,y+h*.5)], (130,95,72), .4)
     return image
 
 
@@ -116,22 +131,33 @@ def cliff(rng):
             value = np.where(win, values[row, col], value)
             relief = np.where(win, .7*a - .6*b, relief)
     joint = second - first
-    strata = noise(rng, 13, 37, X, Y-X)
-    stone = .30 + .42*value + .23*relief + .10*strata + .09*warp
+    bedding = Y-X + .052*warp
+    strata = noise(rng, 14, 51, X, bedding)
+    flakes = noise(rng, 48, 156, X, bedding+.006*strata)
+    seam = np.cos(math.tau*(16*bedding + .065*strata))
+    quartz = np.maximum(seam, 0)**14 * np.maximum(0, strata)
+    stone = .30 + .42*value + .23*relief + .11*strata + .10*warp + .05*flakes + .085*quartz
     stone -= .32*np.exp(-np.square(joint/.042))
     stone += .20*np.exp(-np.square((joint-.089)/.046)) * np.clip(.55-relief, 0, 1)
-    return gradient(stone, [(67,67,68), (103,99,96), (130,124,113), (151,146,129), (180,173,148)])
+    image = gradient(stone, [(66,68,67), (100,95,91), (129,121,108), (153,144,125), (182,171,146)])
+    lichen = .68*noise(rng, 7, 8) + .32*noise(rng, 70, 62)
+    damp = np.exp(-np.square(joint/.19)) * np.clip(lichen*2.8-.22, 0, .76)
+    moss = gradient(.50+.36*flakes+.15*strata, [(66,78,57), (91,100,67), (127,130,79)])
+    return image + damp[..., None]*(moss-image)
 
 
 def sand(rng):
     broad = noise(rng, 5, 4)
-    shifted = Y + .15*noise(rng, 3, 3) + .017*noise(rng, 9, 6)
-    phase = 2 * np.pi * (17*shifted + 2*X)
-    crest = np.maximum(0, np.cos(phase)) ** 6
-    trough = np.maximum(0, np.cos(phase+.5)) ** 5
-    ripples = (crest - trough) * (.35 + .65*(1+noise(rng, 5, 6))/2)
-    value = .53 + .17*broad + .26*ripples + .11*noise(rng, 95, 91)
-    image = gradient(value, [(158,128,95), (184,153,109), (206,177,132), (223,198,153), (235,213,172)])
+    shifted = Y + .089*noise(rng, 3, 3) + .015*noise(rng, 7, 5)
+    phase = math.tau * (14*shifted + 2*X)
+    crest = np.maximum(0, np.cos(phase)) ** 5
+    trough = np.maximum(0, np.cos(phase+.64)) ** 4
+    clear = np.clip(.54 + .65*noise(rng, 5, 6), .06, .95)
+    ripples = (crest - trough) * clear
+    silt = noise(rng, 31, 151, X, shifted)
+    flecks = noise(rng, 155, 119)
+    value = .53 + .17*broad + .30*ripples + .068*silt + .033*flecks
+    image = gradient(value, [(161,132,97), (189,156,109), (214,183,131), (231,204,153), (244,222,177)])
     for _ in range(105):
         x, y = rng.uniform(0, SIZE, 2)
         chip(image, rng, x, y, rng.uniform(1.2, 3.4), [(155,139,111), (188,175,149), (224,212,180)])
@@ -142,19 +168,30 @@ def meadow(rng):
     # Flower colonies have clear green breathing room. Their centres and every
     # petal are painted in wrapped coordinates, including colonies on the edge.
     image = grass(rng) * np.array([.97, 1.035, .99])
-    groups = [((183,76,57), (224,107,75), (85,65,45)),
-              ((213,203,153), (244,230,190), (201,154,62)),
-              ((205,159,62), (240,196,88), (150,105,48))]
-    for _ in range(54):
+    for _ in range(85):
+        cx, cy = rng.uniform(0, SIZE, 2)
+        for _ in range(rng.integers(3, 11)):
+            x, y = (cx, cy) + rng.normal(0, 10, 2)
+            span = rng.uniform(2.1, 4.3)
+            turn = rng.uniform(0, math.tau)
+            for j in range(3):
+                a = turn + j*math.tau/3
+                dx, dy = span*math.cos(a), span*math.sin(a)
+                ink(image, [(x,y), (x+.6*dx-.45*dy,y+.6*dy+.45*dx), (x+dx,y+dy),
+                            (x+.6*dx+.45*dy,y+.6*dy-.45*dx)], (88+j*7,126+j*5,74), .93)
+    groups = [((118,148,163), (167,190,202), (211,176,93)),
+              ((209,201,155), (235,227,183), (193,149,58)),
+              ((194,145,58), (231,182,76), (146,103,45))]
+    for _ in range(69):
         center = rng.uniform(0, SIZE, 2)
         mod = rng.choice([0, 1, 1, 2])
         shade, bloom, heart = groups[mod]
         for _ in range(rng.integers(3,9)):
-            x, y = center + rng.normal(0, rng.uniform(4,13), 2)
-            h = rng.uniform(3.2,7.5)
+            x, y = center + rng.normal(0, rng.uniform(7,23), 2)
+            h = rng.uniform(4,11)
             ink(image,[(x-1.0,y+h),(x-.15,y),(x+.8,y+h*.74)], (74,94,58), .9)
             ink(image,[(x,y+h*.79),(x+3.9,y+h*.23),(x+1.8,y+h*.81)],(138,151,80), .88)
-            radius = rng.uniform(1.45,3.65)
+            radius = rng.uniform(2.6,5.6)
             n = 4 if mod==0 else 5
             phase = rng.uniform(0,math.tau)
             for j in range(n):
@@ -177,8 +214,19 @@ def snow(rng):
     falloff = np.clip(.40+.85*noise(rng,6,7),.05,.85)
     crest = np.maximum(wave, 0)**5
     lee = np.maximum(np.sin(math.tau*4*wind+1.1*drift+.58),0)**4
-    light = .54 + .19*broad + .13*drift + falloff*(.18*crest-.14*lee)
-    image = gradient(light, [(152,174,182),(181,198,202),(205,216,215),(229,233,225),(246,245,229)])
+    crust = noise(rng, 56, 156, X, wind)
+    light = .60 + .21*broad + .14*drift + .044*crust + falloff*(.22*crest-.18*lee)
+    image = gradient(light, [(149,169,192),(174,194,210),(207,219,226),(235,239,234),(251,249,234)])
+    for _ in range(55):
+        x, y = rng.uniform(0, SIZE, 2)
+        if broad[int(y), int(x)] > .13:
+            continue
+        for _ in range(rng.integers(1, 5)):
+            px, py = (x, y) + rng.normal(0, 10, 2)
+            span = rng.uniform(1.9, 6.5)
+            chip(image, rng, px, py, span, [(130,149,161), (151,158,158), (185,191,187)])
+            ink(image, [(px-span,py), (px-.46*span,py-.39*span), (px+.45*span,py-.42*span),
+                        (px+.25*span,py-.17*span)], (221,229,230))
     for _ in range(310):
         x,y = rng.uniform(0,SIZE,2)
         w = rng.uniform(.8,4.1)
@@ -192,7 +240,10 @@ def write_png(path, rgb):
     height, width, channels = rgb.shape
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
-    rows = b''.join(b'\x00' + row.tobytes() for row in rgb)
+    # The PNG Sub filter compresses neighbouring brush tones efficiently.
+    deltas = rgb.copy()
+    deltas[:, 1:] -= rgb[:, :-1]
+    rows = b''.join(b'\x01' + row.tobytes() for row in deltas)
     path.write_bytes(b'\x89PNG\r\n\x1a\n' +
                      chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, {3:2,4:6}[channels], 0, 0, 0)) +
                      chunk(b'sRGB', b'\x00') + chunk(b'IDAT', zlib.compress(rows, 8)) + chunk(b'IEND', b''))
@@ -206,8 +257,8 @@ def read_tile(path):
     import imbuf
     buffer = imbuf.load(str(path))
     try:
-        if tuple(buffer.size) != (SIZE, SIZE):
-            raise ValueError(f"Expected a {SIZE} × {SIZE} terrain tile at {path}")
+        if tuple(buffer.size) not in {(512, 512), (SIZE, SIZE)}:
+            raise ValueError(f"Expected a 512 or {SIZE} px square terrain tile at {path}")
         with buffer.with_buffer() as view:
             return np.asarray(view)[::-1, :, :3].copy()
     finally:
@@ -226,14 +277,15 @@ def main(directory, only=None, skip_previews=False, previews=None, source_root=N
         if name in selected:
             # Keep the seed tied to the full palette, including in a one-tile build.
             rng = np.random.default_rng(411 + index)
-            paint = painter(rng) + rng.normal(0, .90, (SIZE, SIZE, 1))
+            paint = painter(rng)
             tile = np.clip(np.rint(paint), 0, 255).astype('uint8')
             write_png(path, tile)
         elif not skip_previews:
             tile = read_tile(path if path.is_file() else (source_root or directory) / path.name)
         if not skip_previews:
-            # At half scale a two-by-two repeat fits in each sample.
-            swatch = tile.reshape(256, 2, 256, 2, 3).mean((1, 3)).astype('uint8')
+            # A two-by-two repeat fits each sample, including older source tiles.
+            step = tile.shape[0] // 256
+            swatch = tile.reshape(256, step, 256, step, 3).mean((1, 3)).astype('uint8')
             tiles.append(np.tile(swatch, (2, 2, 1)))
     print(f'[blender-gen] Painted {len(selected)} periodic terrain tiles -> {directory}')
     if skip_previews:

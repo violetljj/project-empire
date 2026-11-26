@@ -247,7 +247,8 @@ function buildSkirt(
   return geo;
 }
 
-export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environment?: THREE.Texture | null): TerrainRig {
+export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environment?: THREE.Texture | null,
+  maxAnisotropy = 1): TerrainRig {
   const { width: w, height: h } = map;
   const group = new THREE.Group();
   const tileAt = (x: number, z: number) =>
@@ -257,7 +258,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   const positions = new Float32Array(count * 3),
     colors = new Float32Array(count * 3);
   const weights = new Float32Array(count * 4),
-    cover = new Float32Array(count * 3);
+    cover = new Float32Array(count * 4);
   const waterLevels = new Float32Array(count);
   const indices: number[] = [];
 
@@ -319,10 +320,10 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           THREE.MathUtils.smoothstep(dz, 0, 2);
         wear = Math.max(wear, court * 0.8, lane * 0.71);
       }
-      const worn = wear * grass;
+      const worn = wear * (grass - snow);
       grass -= worn;
       dirt += worn;
-      const cliff = THREE.MathUtils.smoothstep(high - low, 0.65, 1.8) * 0.68;
+      const cliff = THREE.MathUtils.smoothstep(high - low, 0.55, 1.7) * 0.78;
       const keep = 1 - cliff;
       positions.set([x, height, z], i * 3);
       const pigment = 0.25 * worn;
@@ -339,7 +340,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         i * 4,
       );
       // The sand texture also covers the riverbed. Only dry sand carries wind ripples.
-      cover.set([snow * 0.25 * keep, meadow * 0.25, (sand - wet) * 0.25 * keep], i * 3);
+      cover.set([snow * 0.25 * keep, meadow * 0.25, (sand - wet) * 0.25 * keep, wet * 0.25], i * 4);
       waterLevels[i] = wet ? surface / wet : height;
       if (x < w && z < h) indices.push(i, i + stride, i + 1, i + 1, i + stride, i + stride + 1);
     }
@@ -349,7 +350,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setAttribute('aSplat', new THREE.BufferAttribute(weights, 4));
-  geo.setAttribute('aCover', new THREE.BufferAttribute(cover, 3));
+  geo.setAttribute('aCover', new THREE.BufferAttribute(cover, 4));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
@@ -398,6 +399,12 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     uSnow: assets?.getTexture('snow'),
   };
   const textured = Object.values(textures).every(Boolean);
+  const anisotropy = Math.max(1, Math.min(16, maxAnisotropy));
+  for (const texture of Object.values(textures)) {
+    if (!texture || texture.anisotropy === anisotropy) continue;
+    texture.anisotropy = anisotropy;
+    texture.needsUpdate = true;
+  }
   const groundTexture = /* glsl */ `
     vec2 p = vGround;
     float broad = fieldNoise(p * .172 + 4.1);
@@ -406,10 +413,20 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     vec3 turf = mix(texture2D(uGrass, uv).rgb, texture2D(uGrass, crossed).rgb, .31);
     turf = mix(turf, texture2D(uMeadow, crossed*1.94).rgb, .20 + vCover.y * .77);
     turf *= 1.13;
-    vec3 pigment = turf * vSplat.x + texture2D(uEarth, crossed*1.43).rgb * vSplat.y
-                 + texture2D(uStone, uv*.82).rgb * vSplat.z
-                 + texture2D(uSand, crossed*1.14).rgb * vSplat.w;
-    pigment = mix(pigment, texture2D(uSnow,uv*.91).rgb, vCover.x);
+    vec3 earth = texture2D(uEarth, crossed*1.43).rgb, stone = texture2D(uStone, uv*.82).rgb;
+    vec3 sand = texture2D(uSand, crossed*1.14).rgb, snow = texture2D(uSnow,uv*.91).rgb;
+    // Reveal fracture bands where the slope already exposes stone. Preserve the snowcap on level ground.
+    float outcrop = (.10 + .24*broad)*vSplat.z;
+    vec3 pigment = turf*vSplat.x + earth*vSplat.y + stone*vSplat.z + sand*vSplat.w;
+    pigment = mix(mix(pigment, snow, vCover.x), stone, outcrop);
+    // Differentiate each paint sample before blending. A biome colour change alone cannot form a raised seam.
+    const vec3 lightness = vec3(.2126,.7152,.0722);
+    vec4 paint = vec4(dot(turf,lightness), dot(earth,lightness), dot(stone,lightness), dot(sand,lightness));
+    vec4 depthBySoil = (1.-vCover.x)*(1.-outcrop)*vSplat*vec4(.026,.112,.185,.049);
+    depthBySoil.z += .185*outcrop;
+    float icePaint = dot(snow,lightness);
+    vec2 paintStep = vec2(dot(depthBySoil,dFdx(paint)), dot(depthBySoil,dFdy(paint)))
+                   + .082*vCover.x*(1.-outcrop)*vec2(dFdx(icePaint),dFdy(icePaint));
     diffuseColor.rgb = mix(vColor.rgb, pigment, .62);
     float cover = vSplat.x * (1.-vCover.x);
     float grove = smoothstep(.25,.76,.68*broad + .32*fieldNoise(p*.41));
@@ -439,7 +456,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           '#include <common>',
           `#include <common>
         varying vec2 vGround;
-        ${isGround ? 'attribute vec4 aSplat; attribute vec3 aCover; varying vec4 vSplat; varying vec3 vCover;' : 'varying float vSectionY;'}`,
+        ${isGround ? 'attribute vec4 aSplat, aCover; varying vec4 vSplat, vCover;' : 'varying float vSectionY;'}`,
         )
         .replace(
           '#include <begin_vertex>',
@@ -459,7 +476,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>
             uniform float uTime;
-            varying vec4 vSplat; varying vec3 vCover;`)
+            varying vec4 vSplat, vCover;`)
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             vec3 surfaceX = dFdx(-vViewPosition), surfaceY = dFdy(-vViewPosition);
             vec3 facet = normalize(cross(surfaceX, surfaceY));
@@ -480,6 +497,13 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             vec3 acrossX = cross(surfaceY, normal), acrossY = cross(normal, surfaceX);
             float area = dot(surfaceX, acrossX);
             vec3 gradient = acrossX*dot(depth,dFdx(relief)) + acrossY*dot(depth,dFdy(relief));
+            ${textured ? `vec2 limit = .24*vec2(length(surfaceX), length(surfaceY));
+            vec2 fine = clamp(paintStep, -limit, limit);
+            gradient += (acrossX*fine.x + acrossY*fine.y)*(1.-smoothstep(.07,.25,pixelSpan));` : ''}
+            // The interpolated wet neighbour count extends damp, smoother soil just above the waterline.
+            float damp = smoothstep(.018,.64, vCover.w*(.82+.35*chips));
+            diffuseColor.rgb *= mix(vec3(1.), vec3(.69,.76,.74), damp);
+            roughnessFactor -= .28*damp;
             #ifdef EMPIRE_DUNES
               // Narrow crests and broad troughs catch the scene light across the prevailing wind.
               float phase = dot(vGround, vec2(12.6,-5.1)) + 1.7*relief.z + 1.15*sin(vGround.y*.79);
@@ -613,27 +637,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   waterGeo.setAttribute('aWater', new THREE.Float32BufferAttribute(waterInfo, 3));
   waterGeo.setAttribute('aFlow', new THREE.Float32BufferAttribute(waterFlow, 2));
   waterGeo.setIndex(waterIndices);
-  const waterMat = createRiverMaterial(fogUniforms, FOG_GLSL);
-  if (environment?.mapping === THREE.CubeUVReflectionMapping) {
-    const { width, height } = environment.image as { width: number; height: number };
-    waterMat.uniforms.uSkyReflection = { value: environment };
-    waterMat.defines = {
-      ENVMAP_TYPE_CUBE_UV: 1, CUBEUV_TEXEL_WIDTH: 1 / width,
-      CUBEUV_TEXEL_HEIGHT: 1 / height, CUBEUV_MAX_MIP: (Math.log2(height) - 2).toFixed(1),
-    };
-    waterMat.fragmentShader = `uniform sampler2D uSkyReflection;
-      #include <cube_uv_reflection_fragment>
-      ` + waterMat.fragmentShader.replace('if (inSight && uReflectionStrength', `
-        if (inSight) {
-          vec2 tilt = .095*current.x*flow + .065*current.y*across;
-          vec3 n = normalize(vec3(tilt.x, 1., tilt.y));
-          vec3 viewDir = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
-          vec3 skyLight = textureCubeUV(uSkyReflection, reflect(-viewDir, n), .25).rgb;
-          float fresnel = .027 + .15*pow(1.-max(0.,dot(viewDir,n)), 3.);
-          water = mix(water, skyLight, fresnel * (.32 + .68*channel));
-        }
-        if (inSight && uReflectionStrength`);
-  }
+  const waterMat = createRiverMaterial(fogUniforms, FOG_GLSL, environment);
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.visible = waterIndices.length > 0;
   group.add(waterMesh);
