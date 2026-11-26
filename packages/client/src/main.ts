@@ -11,17 +11,24 @@ import {
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { AssetManager } from './assets/asset-manager.js';
+import { SoundEngine } from './audio/sound-engine.js';
 import { MinimapRenderer } from './render/minimap.js';
 import { WorldRenderer } from './render/world-renderer.js';
+import { TechTreeModal } from './ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from './worker/sim.worker.js';
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 const assets = new AssetManager();
+const sound = new SoundEngine();
+const techTreeModal = new TechTreeModal(registry);
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const overlayCanvas = document.getElementById('overlay-canvas') as HTMLCanvasElement;
+const overlayCtx = overlayCanvas.getContext('2d')!;
 const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
 const selBoxEl = document.getElementById('selection-box') as HTMLDivElement;
 const toastEl = document.getElementById('toast-banner') as HTMLDivElement;
+const cgBarEl = document.getElementById('control-group-bar') as HTMLDivElement;
 
 const resFoodEl = document.getElementById('res-food')!;
 const resWoodEl = document.getElementById('res-wood')!;
@@ -41,6 +48,8 @@ const selQueueEl = document.getElementById('sel-queue')!;
 const selGridEl = document.getElementById('sel-grid')!;
 const cmdGridEl = document.getElementById('command-grid')!;
 const civSelectEl = document.getElementById('civ-select') as HTMLSelectElement;
+const mapSelectEl = document.getElementById('map-select') as HTMLSelectElement;
+const muteBtnEl = document.getElementById('btn-mute') as HTMLButtonElement;
 
 let worker: Worker | null = null;
 let world: WorldRenderer | null = null;
@@ -50,16 +59,33 @@ let latestSnapshot: RenderSnapshot | null = null;
 
 const selectedIds = new Set<EntityId>();
 const controlGroups = new Map<number, EntityId[]>();
+const activeCommandHotkeys = new Map<string, () => void>();
+
 let pendingBuildDefId: string | null = null;
+let attackMoveMode = false;
 let idleCycleIdx = 0;
 let toastTimer: number | null = null;
 let matchSeed = 202611;
+let lastClickTime = 0;
+let lastClickedEntityId: EntityId | null = null;
+let lastControlGroupPress = { num: -1, time: 0 };
+
+function syncOverlaySize(): void {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  overlayCanvas.width = Math.floor(window.innerWidth * dpr);
+  overlayCanvas.height = Math.floor(window.innerHeight * dpr);
+}
 
 function showToast(text: string): void {
   toastEl.textContent = text;
   toastEl.classList.remove('hidden');
   if (toastTimer !== null) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), 2600);
+}
+
+function setAttackMoveMode(enabled: boolean): void {
+  attackMoveMode = enabled;
+  canvas.classList.toggle('cursor-attack', enabled);
 }
 
 function sendCommand(command: SimCommand): void {
@@ -94,6 +120,43 @@ function centerOnTownCenter(): void {
   }
 }
 
+function centerOnSelection(): void {
+  if (!world) return;
+  const sel = getSelectedEntities();
+  if (sel.length === 0) return;
+  let sx = 0;
+  let sy = 0;
+  for (const e of sel) {
+    sx += e.x / MILLI_TILE;
+    sy += e.y / MILLI_TILE;
+  }
+  world.cameraRig.focusOnTile(sx / sel.length, sy / sel.length);
+}
+
+function canPlaceBuildingPreview(tileX: number, tileY: number, wTiles: number, hTiles: number): boolean {
+  if (!currentMap || !latestSnapshot) return false;
+  if (tileX < 1 || tileY < 1 || tileX + wTiles >= currentMap.width - 1 || tileY + hTiles >= currentMap.height - 1) {
+    return false;
+  }
+  for (let dy = 0; dy < hTiles; dy++) {
+    for (let dx = 0; dx < wTiles; dx++) {
+      const t = currentMap.terrain[(tileY + dy) * currentMap.width + (tileX + dx)];
+      if (t === 'deep_water' || t === 'shallow_water') return false;
+    }
+  }
+  for (const e of latestSnapshot.entities) {
+    if (e.kind === 'unit') continue;
+    const ex = e.x / MILLI_TILE;
+    const ey = e.y / MILLI_TILE;
+    const halfW = (e.footprintTilesX ?? 1) * 0.5;
+    const halfH = (e.footprintTilesY ?? 1) * 0.5;
+    const overlapX = tileX < ex + halfW && tileX + wTiles > ex - halfW;
+    const overlapY = tileY < ey + halfH && tileY + hTiles > ey - halfH;
+    if (overlapX && overlapY) return false;
+  }
+  return true;
+}
+
 function formatCost(cost?: { food: number; wood: number; gold: number; stone: number }): string {
   if (!cost) return '';
   const parts: string[] = [];
@@ -102,6 +165,33 @@ function formatCost(cost?: { food: number; wood: number; gold: number; stone: nu
   if (cost.gold > 0) parts.push(`${cost.gold}金`);
   if (cost.stone > 0) parts.push(`${cost.stone}石`);
   return parts.join(' ');
+}
+
+function renderControlGroupBar(): void {
+  if (!latestSnapshot) return;
+  const aliveSet = new Set(latestSnapshot.entities.map((e) => e.id));
+  cgBarEl.innerHTML = '';
+
+  const nums = Array.from(controlGroups.keys()).sort((a, b) => a - b);
+  for (const num of nums) {
+    const valid = (controlGroups.get(num) ?? []).filter((id) => aliveSet.has(id));
+    if (valid.length === 0) {
+      controlGroups.delete(num);
+      continue;
+    }
+    controlGroups.set(num, valid);
+    const pill = document.createElement('button');
+    pill.className = 'cg-pill';
+    pill.innerHTML = `<strong>[${num}]</strong><span>${valid.length}</span>`;
+    pill.addEventListener('click', () => {
+      selectedIds.clear();
+      for (const id of valid) selectedIds.add(id);
+      lastCommandKey = '';
+      sound.playSelectUnit();
+      updateHud();
+    });
+    cgBarEl.appendChild(pill);
+  }
 }
 
 function updateHud(): void {
@@ -128,11 +218,11 @@ function updateHud(): void {
   clockEl.textContent = `${mm}:${ss}`;
   hashEl.textContent = `HASH: 0x${latestSnapshot.stateHash.toString(16).padStart(8, '0')}`;
 
-  // Prune dead entities from selection
   const aliveSet = new Set(latestSnapshot.entities.map((e) => e.id));
   for (const id of Array.from(selectedIds)) {
     if (!aliveSet.has(id)) selectedIds.delete(id);
   }
+  renderControlGroupBar();
 
   const sel = getSelectedEntities();
   if (sel.length === 0) {
@@ -142,6 +232,8 @@ function updateHud(): void {
     selQueueEl.innerHTML = '';
     selGridEl.innerHTML = '';
     cmdGridEl.innerHTML = '';
+    activeCommandHotkeys.clear();
+    lastCommandKey = 'empty';
     return;
   }
 
@@ -162,7 +254,7 @@ function updateHud(): void {
     } else if (first.constructionProgress !== undefined && first.constructionProgress < 1) {
       extra = `<div>建造进度：<strong>${Math.round(first.constructionProgress * 100)}%</strong></div>`;
     } else {
-      extra = `<div>状态：${first.action}</div>`;
+      extra = `<div>状态：${first.action}${first.formation ? ` · 阵型:${first.formation}` : ''}</div>`;
     }
 
     selStatsEl.innerHTML = `
@@ -186,16 +278,28 @@ function updateHud(): void {
     selGridEl.innerHTML = '';
   } else {
     selTitleEl.textContent = `已框选 ${sel.length} 个单位`;
-    selSubEl.textContent = '右键地面移动 · 右键资源采集 · 右键敌人攻击';
+    selSubEl.textContent = '右键地面移动 · 右键资源采集 · A键攻击移动';
     selStatsEl.innerHTML = '';
     selQueueEl.innerHTML = '';
     selGridEl.innerHTML = sel
       .slice(0, 18)
       .map((u) => {
         const d = registry.entities.get(u.defId);
-        return `<span class="unit-chip">${d?.displayName ?? u.defId} (${u.hp})</span>`;
+        return `<span class="unit-chip" data-eid="${u.id}">${d?.displayName ?? u.defId} (${u.hp})</span>`;
       })
       .join('');
+    selGridEl.querySelectorAll<HTMLElement>('.unit-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const eid = Number(chip.dataset.eid);
+        if (Number.isFinite(eid)) {
+          selectedIds.clear();
+          selectedIds.add(eid);
+          lastCommandKey = '';
+          sound.playSelectUnit();
+          updateHud();
+        }
+      });
+    });
   }
 
   renderCommandButtons(sel, p0);
@@ -210,24 +314,52 @@ function renderCommandButtons(
   if (!first || first.ownerId !== 0) {
     if (lastCommandKey !== 'none') {
       cmdGridEl.innerHTML = '';
+      activeCommandHotkeys.clear();
       lastCommandKey = 'none';
     }
     return;
   }
 
   const hasVillager = sel.some((e) => e.defId === 'villager');
-  const isSingleBuilding = sel.length === 1 && first.kind === 'building' && (first.constructionProgress ?? 1) >= 1;
-  const cmdKey = `${isSingleBuilding ? first.id : 'multi'}:${hasVillager}:${p0.age}:${pendingBuildDefId ?? ''}:${p0.researchedTechIds.join(',')}`;
+  const isSingleBuilding =
+    sel.length === 1 && first.kind === 'building' && (first.constructionProgress ?? 1) >= 1;
+  const cmdKey = `${isSingleBuilding ? first.id : 'multi'}:${hasVillager}:${p0.age}:${pendingBuildDefId ?? ''}:${attackMoveMode}:${p0.researchedTechIds.join(',')}`;
   if (cmdKey === lastCommandKey) return;
   lastCommandKey = cmdKey;
 
   cmdGridEl.innerHTML = '';
-  const addBtn = (title: string, cost: string, onClick: () => void, active = false) => {
+  activeCommandHotkeys.clear();
+
+  const hotkeyPool = ['Q', 'W', 'E', 'R', 'F', 'G'];
+  let hkIdx = 0;
+
+  const addBtn = (
+    title: string,
+    cost: string,
+    onClick: () => void,
+    active = false,
+    explicitKey?: string,
+    iconDefId?: string,
+  ) => {
+    const key = explicitKey ?? hotkeyPool[hkIdx++];
+    const iconUrl = iconDefId ? assets.getIconUrl(iconDefId, p0.archStyle, p0.age) : undefined;
     const btn = document.createElement('button');
-    btn.className = `cmd-btn${active ? ' active' : ''}`;
-    btn.innerHTML = `<span class="cmd-btn-title">${title}</span><span class="cmd-btn-cost">${cost}</span>`;
+    btn.className = `cmd-btn${active ? ' active' : ''}${iconUrl ? ' has-icon' : ''}`;
+    btn.innerHTML = `
+      ${key ? `<span class="cmd-btn-key">${key}</span>` : ''}
+      <div class="cmd-btn-row">
+        ${iconUrl ? `<img class="cmd-icon" src="${iconUrl}" alt="" />` : ''}
+        <div class="cmd-btn-text">
+          <span class="cmd-btn-title">${title}</span>
+          <span class="cmd-btn-cost">${cost}</span>
+        </div>
+      </div>
+    `;
     btn.addEventListener('click', onClick);
     cmdGridEl.appendChild(btn);
+    if (key) {
+      activeCommandHotkeys.set(`Key${key}`, onClick);
+    }
   };
 
   if (isSingleBuilding) {
@@ -235,15 +367,24 @@ function renderCommandButtons(
     for (const uId of bDef?.production?.trainableIds ?? []) {
       const uDef = registry.entities.get(uId);
       if (!uDef || AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
-      addBtn(`训练 ${uDef.displayName}`, formatCost(uDef.cost), () => {
-        sendCommand({ type: 'train', playerId: 0, buildingId: first.id, unitDefId: uId, count: 1 });
-      });
+      addBtn(
+        `训练 ${uDef.displayName}`,
+        formatCost(uDef.cost),
+        () => {
+          sound.playSelectBuilding();
+          sendCommand({ type: 'train', playerId: 0, buildingId: first.id, unitDefId: uId, count: 1 });
+        },
+        false,
+        undefined,
+        uId,
+      );
     }
     for (const techId of bDef?.production?.researchableIds ?? []) {
       const tDef = registry.techs.get(techId);
       if (!tDef || p0.researchedTechIds.includes(techId)) continue;
       if (AGE_ORDER.indexOf(tDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
       addBtn(`研发 ${tDef.displayName}`, formatCost(tDef.cost), () => {
+        sound.playSelectBuilding();
         sendCommand({ type: 'research', playerId: 0, buildingId: first.id, techId });
       });
     }
@@ -254,7 +395,13 @@ function renderCommandButtons(
         const ageDef = registry.ages.get(nextAge);
         if (ageDef) {
           addBtn(`升级至${ageDef.displayName}`, formatCost(ageDef.advanceCost), () => {
-            sendCommand({ type: 'advance_age', playerId: 0, buildingId: first.id, targetAge: nextAge });
+            sound.playSelectBuilding();
+            sendCommand({
+              type: 'advance_age',
+              playerId: 0,
+              buildingId: first.id,
+              targetAge: nextAge,
+            });
           });
         }
       }
@@ -268,31 +415,76 @@ function renderCommandButtons(
         `建造 ${bDef.displayName}`,
         formatCost(bDef.cost),
         () => {
+          setAttackMoveMode(false);
           pendingBuildDefId = pendingBuildDefId === bId ? null : bId;
           lastCommandKey = '';
           if (pendingBuildDefId) {
-            showToast(`建造模式：左键空地放置【${bDef.displayName}】，右键取消`);
+            showToast(`建造模式：左键绿框空地放置【${bDef.displayName}】，右键取消`);
           }
           updateHud();
         },
         pendingBuildDefId === bId,
+        undefined,
+        bId,
       );
     }
-    addBtn('停止行动 [S]', '清空当前指令', () => {
-      sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) });
-    });
+    addBtn(
+      '停止行动',
+      '清空当前指令',
+      () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
+      false,
+      'S',
+    );
   } else {
-    addBtn('方阵 [Box]', '前排近战 / 后排远程', () => {
-      sendCommand({ type: 'set_formation', playerId: 0, entityIds: sel.map((e) => e.id), formation: 'box' });
-      showToast('已切换为【方阵】');
-    });
-    addBtn('散阵 [Spread]', '拉开间距躲避投石车', () => {
-      sendCommand({ type: 'set_formation', playerId: 0, entityIds: sel.map((e) => e.id), formation: 'staggered' });
-      showToast('已切换为【散阵】');
-    });
-    addBtn('停止行动 [S]', '原地待命', () => {
-      sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) });
-    });
+    addBtn(
+      '攻击移动',
+      '沿途自动接敌',
+      () => {
+        setAttackMoveMode(!attackMoveMode);
+        lastCommandKey = '';
+        if (attackMoveMode) showToast('攻击移动模式：左键目标区域出击，右键取消');
+        updateHud();
+      },
+      attackMoveMode,
+      'A',
+    );
+    addBtn(
+      '方阵 (Box)',
+      '前排近战 / 后排远程',
+      () => {
+        sendCommand({
+          type: 'set_formation',
+          playerId: 0,
+          entityIds: sel.map((e) => e.id),
+          formation: 'box',
+        });
+        showToast('已切换为【方阵】');
+      },
+      false,
+      'Q',
+    );
+    addBtn(
+      '散阵 (Spread)',
+      '拉开间距躲避溅射',
+      () => {
+        sendCommand({
+          type: 'set_formation',
+          playerId: 0,
+          entityIds: sel.map((e) => e.id),
+          formation: 'staggered',
+        });
+        showToast('已切换为【散阵】');
+      },
+      false,
+      'W',
+    );
+    addBtn(
+      '停止行动',
+      '原地待命',
+      () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
+      false,
+      'S',
+    );
   }
 }
 
@@ -300,7 +492,7 @@ function pickEntityAtScreen(clientX: number, clientY: number): EntityRenderState
   if (!latestSnapshot || !world) return null;
   const rect = canvas.getBoundingClientRect();
   let best: EntityRenderState | null = null;
-  let bestDistPx = 38;
+  let bestDistPx = 42;
 
   for (const e of latestSnapshot.entities) {
     const pos = world.getEntityWorldPosition(e.id);
@@ -308,13 +500,28 @@ function pickEntityAtScreen(clientX: number, clientY: number): EntityRenderState
     pos.y += e.kind === 'building' ? 0.9 : 0.4;
     const sp = world.cameraRig.projectWorldToScreen(pos, rect);
     const d = Math.hypot(sp.x - clientX, sp.y - clientY);
-    const hitRadius = e.kind === 'building' ? 56 : 28;
+    const hitRadius = e.kind === 'building' ? 58 : 28;
     if (d < hitRadius && d < bestDistPx) {
       bestDistPx = d;
       best = e;
     }
   }
   return best;
+}
+
+function selectAllVisibleOfType(defId: string, ownerId: number): void {
+  if (!latestSnapshot || !world) return;
+  const rect = canvas.getBoundingClientRect();
+  selectedIds.clear();
+  for (const e of latestSnapshot.entities) {
+    if (e.ownerId !== ownerId || e.defId !== defId) continue;
+    const pos = world.getEntityWorldPosition(e.id);
+    if (!pos) continue;
+    const sp = world.cameraRig.projectWorldToScreen(pos, rect);
+    if (sp.x >= rect.left && sp.x <= rect.right && sp.y >= rect.top + 40 && sp.y <= rect.bottom - 196) {
+      selectedIds.add(e.id);
+    }
+  }
 }
 
 function bindInputEvents(): void {
@@ -327,7 +534,7 @@ function bindInputEvents(): void {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
   canvas.addEventListener('pointerdown', (ev) => {
-    if (!world || !latestSnapshot) return;
+    if (!world || !latestSnapshot || techTreeModal.isOpen()) return;
     const rect = canvas.getBoundingClientRect();
 
     if (ev.button === 1) {
@@ -338,7 +545,22 @@ function bindInputEvents(): void {
     }
 
     if (ev.button === 0) {
-      // Confirm building placement
+      if (attackMoveMode) {
+        const targetMilli = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
+        const unitIds = getSelectedEntities()
+          .filter((e) => e.ownerId === 0 && e.kind === 'unit')
+          .map((e) => e.id);
+        if (targetMilli && unitIds.length > 0) {
+          sendCommand({ type: 'attack_move', playerId: 0, entityIds: unitIds, target: targetMilli });
+          world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0xef4444);
+          sound.playOrderAttack();
+        }
+        setAttackMoveMode(false);
+        lastCommandKey = '';
+        updateHud();
+        return;
+      }
+
       if (pendingBuildDefId) {
         const worldPt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
         const bDef = registry.entities.get(pendingBuildDefId);
@@ -350,18 +572,26 @@ function bindInputEvents(): void {
           const hTiles = bDef.footprint.tilesY ?? 2;
           const tileX = Math.floor(worldPt.x - wTiles * 0.5);
           const tileY = Math.floor(worldPt.z - hTiles * 0.5);
+          if (!canPlaceBuildingPreview(tileX, tileY, wTiles, hTiles)) {
+            sound.playError();
+            showToast('该区域被地形或建筑阻挡，无法放置！');
+            return;
+          }
           sendCommand({
             type: 'build',
             playerId: 0,
             builderIds: builders,
             buildingDefId: pendingBuildDefId,
-            tileX: Math.max(1, tileX),
-            tileY: Math.max(1, tileY),
+            tileX,
+            tileY,
           });
+          sound.playBuildPlace();
           world.spawnOrderPulse(worldPt.x, worldPt.z, 0xf6e05e);
         }
-        pendingBuildDefId = null;
-        world.updateBuildGhost(0, 0, 2, 2, false);
+        if (!ev.shiftKey) {
+          pendingBuildDefId = null;
+          world.updateBuildGhost(0, 0, 2, 2, false);
+        }
         lastCommandKey = '';
         updateHud();
         return;
@@ -374,8 +604,9 @@ function bindInputEvents(): void {
     }
 
     if (ev.button === 2) {
-      if (pendingBuildDefId) {
+      if (pendingBuildDefId || attackMoveMode) {
         pendingBuildDefId = null;
+        setAttackMoveMode(false);
         world.updateBuildGhost(0, 0, 2, 2, false);
         lastCommandKey = '';
         updateHud();
@@ -389,7 +620,6 @@ function bindInputEvents(): void {
       const targetMilli = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
       if (!targetMilli) return;
 
-      // Building rally point
       if (sel.every((e) => e.kind === 'building')) {
         sendCommand({
           type: 'set_rally',
@@ -398,6 +628,7 @@ function bindInputEvents(): void {
           target: targetMilli,
           targetEntityId: targetEntity?.id,
         });
+        sound.playOrderMove();
         world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0xf6e05e);
         return;
       }
@@ -408,19 +639,32 @@ function bindInputEvents(): void {
       if (targetEntity && targetEntity.kind === 'resource') {
         const vils = sel.filter((e) => e.defId === 'villager').map((e) => e.id);
         if (vils.length > 0) {
-          sendCommand({ type: 'gather', playerId: 0, entityIds: vils, resourceEntityId: targetEntity.id });
+          sendCommand({
+            type: 'gather',
+            playerId: 0,
+            entityIds: vils,
+            resourceEntityId: targetEntity.id,
+          });
+          sound.playOrderGather();
           world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0x38bdf8);
           return;
         }
       }
 
       if (targetEntity && targetEntity.ownerId >= 0 && targetEntity.ownerId !== 0) {
-        sendCommand({ type: 'attack_target', playerId: 0, entityIds: unitIds, targetEntityId: targetEntity.id });
+        sendCommand({
+          type: 'attack_target',
+          playerId: 0,
+          entityIds: unitIds,
+          targetEntityId: targetEntity.id,
+        });
+        sound.playOrderAttack();
         world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xef4444);
         return;
       }
 
       sendCommand({ type: 'move', playerId: 0, entityIds: unitIds, target: targetMilli });
+      sound.playOrderMove();
       world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0x48bb78);
     }
   });
@@ -435,7 +679,10 @@ function bindInputEvents(): void {
       if (pt && bDef) {
         const wt = bDef.footprint.tilesX ?? 2;
         const ht = bDef.footprint.tilesY ?? 2;
-        world.updateBuildGhost(Math.floor(pt.x - wt * 0.5), Math.floor(pt.z - ht * 0.5), wt, ht, true);
+        const tx = Math.floor(pt.x - wt * 0.5);
+        const ty = Math.floor(pt.z - ht * 0.5);
+        const valid = canPlaceBuildingPreview(tx, ty, wt, ht);
+        world.updateBuildGhost(tx, ty, wt, ht, true, valid);
       }
     }
 
@@ -467,22 +714,46 @@ function bindInputEvents(): void {
 
       if (dx <= 6 && dy <= 6) {
         const hit = pickEntityAtScreen(ev.clientX, ev.clientY);
-        if (hit) selectedIds.add(hit.id);
+        if (hit) {
+          const now = performance.now();
+          if (hit.ownerId === 0 && hit.kind === 'unit' && hit.id === lastClickedEntityId && now - lastClickTime < 340) {
+            selectAllVisibleOfType(hit.defId, 0);
+            showToast(`已选中屏幕内全部【${registry.entities.get(hit.defId)?.displayName ?? hit.defId}】`);
+          } else {
+            selectedIds.add(hit.id);
+          }
+          lastClickTime = now;
+          lastClickedEntityId = hit.id;
+          if (hit.kind === 'building') sound.playSelectBuilding();
+          else sound.playSelectUnit();
+        }
       } else {
         const minX = Math.min(startX, ev.clientX);
         const maxX = Math.max(startX, ev.clientX);
         const minY = Math.min(startY, ev.clientY);
         const maxY = Math.max(startY, ev.clientY);
 
+        const boxed: EntityRenderState[] = [];
         for (const e of latestSnapshot.entities) {
           if (e.ownerId !== 0 || e.kind !== 'unit') continue;
           const pos = world.getEntityWorldPosition(e.id);
           if (!pos) continue;
           const sp = world.cameraRig.projectWorldToScreen(pos, rect);
           if (sp.x >= minX && sp.x <= maxX && sp.y >= minY && sp.y <= maxY) {
-            selectedIds.add(e.id);
+            boxed.push(e);
           }
         }
+
+        // Classic AoE2 smart box selection: Alt selects villagers only; default prioritizes military
+        const military = boxed.filter((u) => u.defId !== 'villager');
+        const villagers = boxed.filter((u) => u.defId === 'villager');
+        const chosen = ev.altKey
+          ? villagers
+          : military.length > 0
+            ? military
+            : boxed;
+        for (const u of chosen) selectedIds.add(u.id);
+        if (chosen.length > 0) sound.playSelectUnit();
       }
       lastCommandKey = '';
       updateHud();
@@ -500,36 +771,64 @@ function bindInputEvents(): void {
   );
 
   window.addEventListener('keydown', (ev) => {
+    if (ev.target instanceof HTMLSelectElement || ev.target instanceof HTMLInputElement) return;
+
+    if (ev.code === 'KeyT') {
+      const p0 = latestSnapshot?.players.find((p) => p.playerId === 0);
+      if (p0) techTreeModal.toggle(p0.civId, p0.age, p0.researchedTechIds);
+      return;
+    }
+
+    if (ev.code === 'Escape') {
+      if (techTreeModal.isOpen()) {
+        techTreeModal.hide();
+        return;
+      }
+      pendingBuildDefId = null;
+      setAttackMoveMode(false);
+      world?.updateBuildGhost(0, 0, 2, 2, false);
+      lastCommandKey = '';
+      updateHud();
+      return;
+    }
+
+    if (techTreeModal.isOpen()) return;
+
     world?.cameraRig.setKey(ev.code, true);
 
     if (ev.code === 'KeyH') {
       centerOnTownCenter();
+    } else if (ev.code === 'Space') {
+      ev.preventDefault();
+      centerOnSelection();
     } else if (ev.code === 'Period') {
       selectNextIdleVillager();
-    } else if (ev.code === 'Escape') {
-      pendingBuildDefId = null;
-      world?.updateBuildGhost(0, 0, 2, 2, false);
-      lastCommandKey = '';
-      updateHud();
-    } else if (ev.code === 'KeyS' && selectedIds.size > 0) {
-      const own = getSelectedEntities().filter((e) => e.ownerId === 0);
-      if (own.length > 0) sendCommand({ type: 'stop', playerId: 0, entityIds: own.map((e) => e.id) });
     } else if (ev.code.startsWith('Digit')) {
       const num = Number(ev.code.slice(5));
       if (num >= 1 && num <= 9) {
         if (ev.ctrlKey) {
           controlGroups.set(num, Array.from(selectedIds));
+          renderControlGroupBar();
           showToast(`已编队至 [${num}]`);
         } else {
           const ids = controlGroups.get(num);
           if (ids && ids.length > 0) {
             selectedIds.clear();
             for (const id of ids) selectedIds.add(id);
+            const now = performance.now();
+            if (lastControlGroupPress.num === num && now - lastControlGroupPress.time < 350) {
+              centerOnSelection();
+            }
+            lastControlGroupPress = { num, time: now };
             lastCommandKey = '';
+            sound.playSelectUnit();
             updateHud();
           }
         }
       }
+    } else if (!ev.ctrlKey && !ev.altKey) {
+      const hotkeyFn = activeCommandHotkeys.get(ev.code);
+      if (hotkeyFn) hotkeyFn();
     }
   });
 
@@ -538,6 +837,7 @@ function bindInputEvents(): void {
   });
 
   window.addEventListener('resize', () => {
+    syncOverlaySize();
     world?.resize(window.innerWidth, window.innerHeight);
   });
 }
@@ -555,18 +855,21 @@ function selectNextIdleVillager(): void {
   selectedIds.add(id);
   const ent = latestSnapshot.entities.find((e) => e.id === id);
   if (ent) world.cameraRig.focusOnTile(ent.x / MILLI_TILE, ent.y / MILLI_TILE);
+  sound.playSelectUnit();
   lastCommandKey = '';
   updateHud();
 }
 
-function startMatch(playerCivId: string, seed: number): void {
+function startMatch(playerCivId: string, templateId: string, seed: number): void {
   if (worker) worker.terminate();
   if (world) {
     world.dispose();
     world = null;
   }
   selectedIds.clear();
+  controlGroups.clear();
   pendingBuildDefId = null;
+  setAttackMoveMode(false);
   lastCommandKey = '';
 
   worker = new Worker(new URL('./worker/sim.worker.ts', import.meta.url), { type: 'module' });
@@ -579,7 +882,6 @@ function startMatch(playerCivId: string, seed: number): void {
       minimap = new MinimapRenderer(minimapCanvas, currentMap, (tx, ty) => {
         world?.cameraRig.focusOnTile(tx, ty);
       });
-      // Select player's starting Town Center & focus camera on it
       const tc = latestSnapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
       if (tc) {
         selectedIds.add(tc.id);
@@ -587,15 +889,50 @@ function startMatch(playerCivId: string, seed: number): void {
       }
       world.syncSnapshot(latestSnapshot, selectedIds);
       updateHud();
-      showToast(`欢迎来到《代号：帝国》—— 已加载 Blender 5.3.0 3D 资产与确定性 20 TPS 模拟核`);
+      const mapName = registry.mapTemplates.get(templateId)?.displayName ?? templateId;
+      showToast(`战场已就绪：【${mapName}】· 按 T 查看科技树 · Q/W/E/R 闪电操作`);
     } else if (msg.type === 'snapshot') {
       latestSnapshot = msg.snapshot;
       for (const e of latestSnapshot.events) {
         if (e.type === 'age_advanced' && e.playerId === 0) {
-          showToast(`帝国晋升至【${registry.ages.get(e.newAge)?.displayName ?? e.newAge}】！`);
+          sound.playAgeUpHorn();
+          const tc = latestSnapshot.entities.find((x) => x.ownerId === 0 && x.defId === 'town_center');
+          if (tc && world) {
+            const wx = tc.x / MILLI_TILE;
+            const wz = tc.y / MILLI_TILE;
+            world.vfx.spawnAgeUpCelebration(wx, world.terrain.getHeightAtWorld(wx, wz), wz);
+          }
+          showToast(`号角吹响！帝国晋升至【${registry.ages.get(e.newAge)?.displayName ?? e.newAge}】！`);
         } else if (e.type === 'building_completed' && e.ownerId === 0) {
+          sound.playBuildComplete();
+          const bEnt = latestSnapshot.entities.find((x) => x.id === e.entityId);
+          if (bEnt && world) {
+            const wx = bEnt.x / MILLI_TILE;
+            const wz = bEnt.y / MILLI_TILE;
+            world.vfx.spawnBuildingComplete(wx, world.terrain.getHeightAtWorld(wx, wz), wz);
+          }
           const bName = registry.entities.get(e.defId)?.displayName ?? e.defId;
           showToast(`【${bName}】建造完成！`);
+        } else if (e.type === 'entity_spawned' && e.ownerId === 0 && latestSnapshot.tick > 5) {
+          const d = registry.entities.get(e.defId);
+          if (d?.kind === 'unit') sound.playTrainComplete();
+        } else if (e.type === 'resource_depleted' && world) {
+          world.vfx.spawnBurst(
+            e.tileX + 0.5,
+            world.terrain.getHeightAtWorld(e.tileX + 0.5, e.tileY + 0.5),
+            e.tileY + 0.5,
+            0x2f855a,
+            10,
+            1.5,
+            0.7,
+          );
+        } else if (e.type === 'entity_died' && world) {
+          const wx = e.x / MILLI_TILE;
+          const wz = e.y / MILLI_TILE;
+          world.vfx.spawnBurst(wx, world.terrain.getHeightAtWorld(wx, wz), wz, 0xdc2626, 12, 1.8, 0.8);
+        } else if (e.type === 'command_rejected' && e.playerId === 0) {
+          sound.playError();
+          showToast(e.reason === 'insufficient_resources' ? '资源不足！' : '目标位置无法建造！');
         }
       }
       world?.syncSnapshot(latestSnapshot, selectedIds);
@@ -610,30 +947,40 @@ function startMatch(playerCivId: string, seed: number): void {
     seed,
     playerCivId,
     enemyCivId,
-    templateId: 'open_plains',
+    templateId,
   };
   worker.postMessage(initMsg);
 }
 
 async function bootstrap(): Promise<void> {
+  syncOverlaySize();
   await assets.init();
   bindInputEvents();
 
   document.getElementById('btn-idle-vil')?.addEventListener('click', selectNextIdleVillager);
   document.getElementById('btn-center-tc')?.addEventListener('click', centerOnTownCenter);
+  document.getElementById('btn-tech-tree')?.addEventListener('click', () => {
+    const p0 = latestSnapshot?.players.find((p) => p.playerId === 0);
+    if (p0) techTreeModal.toggle(p0.civId, p0.age, p0.researchedTechIds);
+  });
+  muteBtnEl.addEventListener('click', () => {
+    const muted = sound.toggleMute();
+    muteBtnEl.textContent = muted ? '🔇' : '🔊';
+  });
+
   document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((btn) => {
     btn.addEventListener('click', () => setSpeed(Number(btn.dataset.speed)));
   });
-  document.getElementById('btn-new-match')?.addEventListener('click', () => {
-    matchSeed += 73;
-    startMatch(civSelectEl.value, matchSeed);
-  });
-  civSelectEl.addEventListener('change', () => {
-    matchSeed += 17;
-    startMatch(civSelectEl.value, matchSeed);
-  });
 
-  startMatch(civSelectEl.value, matchSeed);
+  const restart = () => {
+    matchSeed += 73;
+    startMatch(civSelectEl.value, mapSelectEl.value, matchSeed);
+  };
+  document.getElementById('btn-new-match')?.addEventListener('click', restart);
+  civSelectEl.addEventListener('change', restart);
+  mapSelectEl.addEventListener('change', restart);
+
+  startMatch(civSelectEl.value, mapSelectEl.value, matchSeed);
 
   let prevTime = performance.now();
   let fpsFrames = 0;
@@ -652,8 +999,10 @@ async function bootstrap(): Promise<void> {
 
     if (world) {
       world.renderFrame(dt);
+      const rect = canvas.getBoundingClientRect();
+      world.renderWorldOverlay(overlayCtx, rect, selectedIds);
       if (minimap && latestSnapshot) {
-        minimap.render(latestSnapshot, world.cameraRig, canvas.getBoundingClientRect());
+        minimap.render(latestSnapshot, world.cameraRig, rect);
       }
     }
     requestAnimationFrame(loop);

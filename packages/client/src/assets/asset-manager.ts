@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
   AssetManifestSchema,
   TEAM_COLORS,
@@ -11,15 +12,27 @@ import {
   type ModelAssetEntry,
 } from '@empire/contracts';
 
+interface CachedModel {
+  scene: THREE.Group;
+  animations: THREE.AnimationClip[];
+}
+
+export interface CreatedEntityVisual {
+  group: THREE.Group;
+  animations: THREE.AnimationClip[];
+}
+
 /**
  * Loads Blender 5.3.0-generated .glb assets via manifest.json,
- * dynamically applies player team colors to MAT_TEAM_COLOR slots,
- * and gracefully falls back to clean stylized procedural meshes for unmodeled entities.
+ * clones skinned/animated hierarchies safely with SkeletonUtils,
+ * dynamically swaps MAT_TEAM_COLOR slots, and resolves 2D icons & seamless terrain textures.
  */
 export class AssetManager {
   private manifest: AssetManifest | null = null;
   private readonly loader = new GLTFLoader();
-  private readonly prototypeCache = new Map<string, THREE.Group>();
+  private readonly texLoader = new THREE.TextureLoader();
+  private readonly prototypeCache = new Map<string, CachedModel>();
+  private readonly textureCache = new Map<string, THREE.Texture>();
   private readonly teamMaterials = new Map<number, THREE.MeshStandardMaterial>();
 
   async init(): Promise<void> {
@@ -29,8 +42,8 @@ export class AssetManager {
       const json = await res.json();
       this.manifest = AssetManifestSchema.parse(json);
 
-      await Promise.all(
-        this.manifest.models.map(async (entry) => {
+      await Promise.all([
+        ...this.manifest.models.map(async (entry) => {
           try {
             const gltf = await this.loader.loadAsync(entry.url);
             const root = gltf.scene;
@@ -40,15 +53,46 @@ export class AssetManager {
                 obj.receiveShadow = true;
               }
             });
-            this.prototypeCache.set(entry.id, root);
+            this.prototypeCache.set(entry.id, {
+              scene: root,
+              animations: gltf.animations ?? [],
+            });
           } catch (err) {
             console.warn(`[AssetManager] Failed loading ${entry.url}, using fallback:`, err);
           }
         }),
-      );
+        ...Object.entries(this.manifest.textures).map(async ([key, url]) => {
+          try {
+            const tex = await this.texLoader.loadAsync(url);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = 4;
+            this.textureCache.set(key, tex);
+          } catch (err) {
+            console.warn(`[AssetManager] Failed loading texture ${url}:`, err);
+          }
+        }),
+      ]);
     } catch (err) {
       console.warn('[AssetManager] Manifest load failed, running in pure fallback mode:', err);
     }
+  }
+
+  getTexture(key: string): THREE.Texture | undefined {
+    return this.textureCache.get(key);
+  }
+
+  getIconUrl(defId: string, archStyle: ArchStyleId = 'west_europe', age: AgeId = 'dark'): string | undefined {
+    if (!this.manifest) return undefined;
+    const entry = this.resolveEntry(defId, archStyle, age);
+    if (entry && this.manifest.icons[entry.id]) {
+      return this.manifest.icons[entry.id];
+    }
+    if (this.manifest.icons[defId]) {
+      return this.manifest.icons[defId];
+    }
+    return undefined;
   }
 
   getTeamMaterial(colorIndex: number): THREE.MeshStandardMaterial {
@@ -68,26 +112,23 @@ export class AssetManager {
 
   private resolveEntry(defId: string, archStyle: ArchStyleId, age: AgeId): ModelAssetEntry | undefined {
     if (!this.manifest) return undefined;
-    // 1. Exact civ archStyle + age
     let match = this.manifest.models.find(
       (m) => m.logicalKey === defId && m.archStyle === archStyle && m.age === age,
     );
     if (match) return match;
-    // 2. Same logicalKey + archStyle (any age)
     match = this.manifest.models.find((m) => m.logicalKey === defId && m.archStyle === archStyle);
     if (match) return match;
-    // 3. Generic fallback in manifest
     return this.manifest.models.find((m) => m.logicalKey === defId);
   }
 
-  createEntityVisual(entity: EntityRenderState, colorIndex: number): THREE.Group {
+  createEntityVisual(entity: EntityRenderState, colorIndex: number): CreatedEntityVisual {
     const entry = this.resolveEntry(entity.defId, entity.archStyle, entity.age);
     const proto = entry ? this.prototypeCache.get(entry.id) : undefined;
 
     if (proto) {
-      const clone = proto.clone(true);
+      const clonedRoot = SkeletonUtils.clone(proto.scene) as THREE.Group;
       const teamMat = this.getTeamMaterial(colorIndex);
-      clone.traverse((obj) => {
+      clonedRoot.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           if (Array.isArray(obj.material)) {
             obj.material = obj.material.map((m) =>
@@ -101,12 +142,18 @@ export class AssetManager {
         }
       });
       if (entry && entry.scale !== 1) {
-        clone.scale.setScalar(entry.scale);
+        clonedRoot.scale.setScalar(entry.scale);
       }
-      return clone;
+      return {
+        group: clonedRoot,
+        animations: proto.animations,
+      };
     }
 
-    return this.createFallbackMesh(entity, colorIndex);
+    return {
+      group: this.createFallbackMesh(entity, colorIndex),
+      animations: [],
+    };
   }
 
   private createFallbackMesh(entity: EntityRenderState, colorIndex: number): THREE.Group {

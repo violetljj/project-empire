@@ -1,44 +1,39 @@
-import {
-  MILLI_TILE,
-  PassabilityDomain,
-  type MapDocument,
-  type TerrainType,
-  type Vec2i,
-} from '@empire/contracts';
-import { milliToTile, tileToMilliCenter } from '@empire/math';
+import { MILLI_TILE, PassabilityDomain, type MapDocument, type TerrainType, type Vec2i } from '@empire/contracts';
+import { clampInt, milliToTile, tileToMilliCenter } from '@empire/math';
+import { HpaPathfinder, CHUNK_SIZE } from './hpa-pathfinder.js';
 
-function terrainPassability(t: TerrainType): number {
-  switch (t) {
-    case 'deep_water':
-      return PassabilityDomain.WATER | PassabilityDomain.AIR;
-    case 'shallow_water':
-      return PassabilityDomain.LAND | PassabilityDomain.SHALLOW | PassabilityDomain.WATER | PassabilityDomain.AIR;
-    default:
-      return PassabilityDomain.LAND | PassabilityDomain.SHALLOW | PassabilityDomain.AIR;
-  }
+function terrainPassability(terrain: TerrainType): number {
+  if (terrain === 'deep_water') return PassabilityDomain.WATER;
+  if (terrain === 'shallow_water') return PassabilityDomain.SHALLOW;
+  return PassabilityDomain.LAND;
 }
 
-/**
- * Dynamic tile navigation grid.
- * Designed with clean chunk/tile hooks so Codex TASK-001 can seamlessly upgrade
- * findPath() to HPA* + FlowField + ORCA without changing engine callers.
- */
 export class NavGrid {
   readonly width: number;
   readonly height: number;
+  readonly pathfinder: HpaPathfinder;
+  revision = 0;
+
   private readonly terrainMask: Uint8Array;
-  private readonly obstacleCount: Uint16Array;
+  private readonly obstacleCount: Uint32Array;
+  private readonly gateTotal: Uint32Array;
+  private readonly gateCount = new Map<number, Map<number, number>>();
+  private readonly chunkColumns: number;
+  private readonly versions: number[];
 
   constructor(map: MapDocument) {
     this.width = map.width;
     this.height = map.height;
     const total = this.width * this.height;
     this.terrainMask = new Uint8Array(total);
-    this.obstacleCount = new Uint16Array(total);
-
+    this.obstacleCount = new Uint32Array(total);
+    this.gateTotal = new Uint32Array(total);
+    this.chunkColumns = Math.ceil(this.width / CHUNK_SIZE);
+    this.versions = new Array<number>(this.chunkColumns * Math.ceil(this.height / CHUNK_SIZE)).fill(0);
     for (let i = 0; i < total; i++) {
       this.terrainMask[i] = terrainPassability(map.terrain[i] ?? 'grass');
     }
+    this.pathfinder = new HpaPathfinder(this);
   }
 
   inBounds(tx: number, ty: number): boolean {
@@ -49,232 +44,119 @@ export class NavGrid {
     return ty * this.width + tx;
   }
 
-  stampObstacle(tileX: number, tileY: number, tilesX: number, tilesY: number, delta: 1 | -1): void {
-    for (let dy = 0; dy < tilesY; dy++) {
-      for (let dx = 0; dx < tilesX; dx++) {
-        const tx = tileX + dx;
-        const ty = tileY + dy;
-        if (!this.inBounds(tx, ty)) continue;
-        const idx = this.index(tx, ty);
-        const cur = this.obstacleCount[idx] ?? 0;
-        const next = cur + delta;
-        this.obstacleCount[idx] = next < 0 ? 0 : next;
+  chunkVersion(cx: number, cy: number): number {
+    return this.versions[cy * this.chunkColumns + cx] ?? 0;
+  }
+
+  /** Border portals depend on both incident chunks, interior distances only on their own chunk. */
+  private dirtyTile(tx: number, ty: number, version: number): void {
+    const cx = tx >> 4;
+    const cy = ty >> 4;
+    const chunk = cy * this.chunkColumns + cx;
+    this.versions[chunk] = version;
+    if (tx % CHUNK_SIZE === 0 && tx > 0) this.versions[chunk - 1] = version;
+    if (tx % CHUNK_SIZE === CHUNK_SIZE - 1 && tx + 1 < this.width) this.versions[chunk + 1] = version;
+    if (ty % CHUNK_SIZE === 0 && ty > 0) this.versions[chunk - this.chunkColumns] = version;
+    if (ty % CHUNK_SIZE === CHUNK_SIZE - 1 && ty + 1 < this.height) this.versions[chunk + this.chunkColumns] = version;
+  }
+
+  stampObstacle(tileX: number, tileY: number, tilesX: number, tilesY: number, delta: 1 | -1, gateTeam?: number): void {
+    const version = this.revision + 1;
+    for (let y = Math.max(0, tileY); y < Math.min(this.height, tileY + tilesY); y++) {
+      for (let x = Math.max(0, tileX); x < Math.min(this.width, tileX + tilesX); x++) {
+        const tile = this.index(x, y);
+        const total = this.obstacleCount[tile]!;
+        if (gateTeam !== undefined) {
+          const owners = this.gateCount.get(tile) ?? new Map<number, number>();
+          const next = (owners.get(gateTeam) ?? 0) + delta;
+          if (next < 0) continue;
+          if (next === 0) owners.delete(gateTeam);
+          else owners.set(gateTeam, next);
+          this.gateTotal[tile] = this.gateTotal[tile]! + delta;
+          if (owners.size === 0) this.gateCount.delete(tile);
+          else this.gateCount.set(tile, owners);
+        } else if (total === this.gateTotal[tile] && delta < 0) {
+          continue;
+        }
+        this.obstacleCount[tile] = total + delta;
+        this.dirtyTile(x, y, version);
+        this.revision = version;
       }
     }
   }
 
-  isWalkable(tx: number, ty: number, domainMask: number): boolean {
+  isWalkable(tx: number, ty: number, domainMask: number, team?: number): boolean {
     if (!this.inBounds(tx, ty)) return false;
-    const idx = this.index(tx, ty);
-    if ((this.obstacleCount[idx] ?? 0) > 0) return false;
-    return ((this.terrainMask[idx] ?? 0) & domainMask) !== 0;
+    if ((domainMask & PassabilityDomain.AIR) !== 0) return true;
+    const tile = this.index(tx, ty);
+    if ((this.terrainMask[tile]! & domainMask) === 0) return false;
+    const blocked = this.obstacleCount[tile]!;
+    return blocked === 0 || (team !== undefined && this.gateCount.get(tile)?.get(team) === blocked);
   }
 
   canPlaceBuilding(tileX: number, tileY: number, tilesX: number, tilesY: number): boolean {
     for (let dy = 0; dy < tilesY; dy++) {
       for (let dx = 0; dx < tilesX; dx++) {
-        if (!this.isWalkable(tileX + dx, tileY + dy, PassabilityDomain.LAND)) {
-          return false;
-        }
+        if (!this.isWalkable(tileX + dx, tileY + dy, PassabilityDomain.LAND)) return false;
       }
     }
     return true;
   }
 
-  findNearestWalkableTile(tx: number, ty: number, domainMask: number, maxRadius = 8): Vec2i | null {
-    if (this.isWalkable(tx, ty, domainMask)) return { x: tx, y: ty };
-    for (let r = 1; r <= maxRadius; r++) {
+  findNearestWalkableTile(tx: number, ty: number, domainMask: number, maxRadius = 8, team?: number): Vec2i | null {
+    if (this.isWalkable(tx, ty, domainMask, team)) return { x: tx, y: ty };
+    let best: Vec2i | null = null;
+    let bestCost = Number.MAX_SAFE_INTEGER;
+    for (let r = 1; r <= maxRadius && r * r <= bestCost; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
-          const nx = tx + dx;
-          const ny = ty + dy;
-          if (this.isWalkable(nx, ny, domainMask)) return { x: nx, y: ny };
+          const cost = dx * dx + dy * dy;
+          if (cost >= bestCost || !this.isWalkable(tx + dx, ty + dy, domainMask, team)) continue;
+          best = { x: tx + dx, y: ty + dy };
+          bestCost = cost;
         }
       }
     }
-    return null;
+    return best;
   }
 
-  /**
-   * Deterministic bounded 8-directional integer A* (M0 baseline; upgraded by TASK-001 to HPA* + FlowFields).
-   */
-  findPath(startMilli: Vec2i, goalMilli: Vec2i, domainMask: number, maxExpansions = 1600): Vec2i[] {
-    const sx = Math.max(0, Math.min(this.width - 1, milliToTile(startMilli.x)));
-    const sy = Math.max(0, Math.min(this.height - 1, milliToTile(startMilli.y)));
-    let gx = Math.max(0, Math.min(this.width - 1, milliToTile(goalMilli.x)));
-    let gy = Math.max(0, Math.min(this.height - 1, milliToTile(goalMilli.y)));
+  resolveGoal(goal: Vec2i, domainMask: number, team?: number): Vec2i | null {
+    const x = clampInt(goal.x, 1, this.width * MILLI_TILE - 1);
+    const y = clampInt(goal.y, 1, this.height * MILLI_TILE - 1);
+    const tx = milliToTile(x);
+    const ty = milliToTile(y);
+    if (this.isWalkable(tx, ty, domainMask, team)) return { x, y };
+    const tile = this.findNearestWalkableTile(tx, ty, domainMask, 8, team);
+    return tile && { x: tileToMilliCenter(tile.x), y: tileToMilliCenter(tile.y) };
+  }
 
-    if (!this.isWalkable(gx, gy, domainMask)) {
-      const alt = this.findNearestWalkableTile(gx, gy, domainMask, 6);
-      if (!alt) return [];
-      gx = alt.x;
-      gy = alt.y;
+  /** Exact integer grid traversal. A diagonal through a corner requires both side cells to be free. */
+  canTravel(from: Vec2i, to: Vec2i, mask: number, team?: number): boolean {
+    let x = milliToTile(from.x);
+    let y = milliToTile(from.y);
+    const endX = milliToTile(to.x);
+    const endY = milliToTile(to.y);
+    if (!this.isWalkable(x, y, mask, team) || !this.isWalkable(endX, endY, mask, team)) return false;
+    const stepX = Math.sign(to.x - from.x);
+    const stepY = Math.sign(to.y - from.y);
+    const dx = Math.abs(to.x - from.x);
+    const dy = Math.abs(to.y - from.y);
+    let crossX = Math.abs((x + (stepX > 0 ? 1 : 0)) * MILLI_TILE - from.x) * dy;
+    let crossY = Math.abs((y + (stepY > 0 ? 1 : 0)) * MILLI_TILE - from.y) * dx;
+    while (x !== endX || y !== endY) {
+      const advanceX = x !== endX && (y === endY || crossX <= crossY);
+      const advanceY = y !== endY && (x === endX || crossY <= crossX);
+      if (advanceX && advanceY &&
+        (!this.isWalkable(x + stepX, y, mask, team) || !this.isWalkable(x, y + stepY, mask, team))) return false;
+      if (advanceX) { x += stepX; crossX += MILLI_TILE * dy; }
+      if (advanceY) { y += stepY; crossY += MILLI_TILE * dx; }
+      if (!this.isWalkable(x, y, mask, team)) return false;
     }
+    return true;
+  }
 
-    if (sx === gx && sy === gy) {
-      return [{ x: goalMilli.x, y: goalMilli.y }];
-    }
-
-    const total = this.width * this.height;
-    const startIdx = this.index(sx, sy);
-    const goalIdx = this.index(gx, gy);
-
-    const gScore = new Int32Array(total);
-    gScore.fill(0x3fffffff);
-    const cameFrom = new Int32Array(total);
-    cameFrom.fill(-1);
-    const closed = new Uint8Array(total);
-
-    // Simple deterministic binary min-heap on (fScore, idx)
-    const heapIdx: number[] = [];
-    const heapF: number[] = [];
-
-    const push = (idx: number, f: number) => {
-      heapIdx.push(idx);
-      heapF.push(f);
-      let i = heapIdx.length - 1;
-      while (i > 0) {
-        const p = (i - 1) >> 1;
-        const pf = heapF[p]!;
-        const pi = heapIdx[p]!;
-        if (f < pf || (f === pf && idx < pi)) {
-          heapIdx[i] = pi;
-          heapF[i] = pf;
-          heapIdx[p] = idx;
-          heapF[p] = f;
-          i = p;
-        } else {
-          break;
-        }
-      }
-    };
-
-    const pop = (): number => {
-      const top = heapIdx[0]!;
-      const lastIdx = heapIdx.pop()!;
-      const lastF = heapF.pop()!;
-      if (heapIdx.length > 0) {
-        heapIdx[0] = lastIdx;
-        heapF[0] = lastF;
-        let i = 0;
-        const n = heapIdx.length;
-        while (true) {
-          const l = (i << 1) + 1;
-          const r = l + 1;
-          let best = i;
-          if (
-            l < n &&
-            (heapF[l]! < heapF[best]! ||
-              (heapF[l]! === heapF[best]! && heapIdx[l]! < heapIdx[best]!))
-          ) {
-            best = l;
-          }
-          if (
-            r < n &&
-            (heapF[r]! < heapF[best]! ||
-              (heapF[r]! === heapF[best]! && heapIdx[r]! < heapIdx[best]!))
-          ) {
-            best = r;
-          }
-          if (best === i) break;
-          const ti = heapIdx[i]!;
-          const tf = heapF[i]!;
-          heapIdx[i] = heapIdx[best]!;
-          heapF[i] = heapF[best]!;
-          heapIdx[best] = ti;
-          heapF[best] = tf;
-          i = best;
-        }
-      }
-      return top;
-    };
-
-    const heuristic = (ax: number, ay: number, bx: number, by: number): number => {
-      const dx = Math.abs(bx - ax);
-      const dy = Math.abs(by - ay);
-      return 10 * (dx + dy) - 6 * Math.min(dx, dy);
-    };
-
-    gScore[startIdx] = 0;
-    push(startIdx, heuristic(sx, sy, gx, gy));
-
-    const dirs: ReadonlyArray<readonly [number, number, number]> = [
-      [1, 0, 10],
-      [-1, 0, 10],
-      [0, 1, 10],
-      [0, -1, 10],
-      [1, 1, 14],
-      [-1, 1, 14],
-      [1, -1, 14],
-      [-1, -1, 14],
-    ];
-
-    let bestNode = startIdx;
-    let bestH = heuristic(sx, sy, gx, gy);
-    let expansions = 0;
-
-    while (heapIdx.length > 0 && expansions < maxExpansions) {
-      const cur = pop();
-      if (closed[cur] === 1) continue;
-      closed[cur] = 1;
-      expansions++;
-
-      if (cur === goalIdx) {
-        bestNode = cur;
-        break;
-      }
-
-      const cx = cur % this.width;
-      const cy = Math.floor(cur / this.width);
-      const curG = gScore[cur]!;
-
-      for (const [dx, dy, stepCost] of dirs) {
-        const nx = cx + dx;
-        const ny = cy + dy;
-        if (!this.isWalkable(nx, ny, domainMask)) continue;
-        // Prevent corner cutting across diagonal blocked tiles
-        if (dx !== 0 && dy !== 0) {
-          if (
-            !this.isWalkable(cx + dx, cy, domainMask) ||
-            !this.isWalkable(cx, cy + dy, domainMask)
-          ) {
-            continue;
-          }
-        }
-        const nIdx = this.index(nx, ny);
-        if (closed[nIdx] === 1) continue;
-        const nextG = curG + stepCost;
-        if (nextG < gScore[nIdx]!) {
-          gScore[nIdx] = nextG;
-          cameFrom[nIdx] = cur;
-          const h = heuristic(nx, ny, gx, gy);
-          if (h < bestH) {
-            bestH = h;
-            bestNode = nIdx;
-          }
-          push(nIdx, nextG + h);
-        }
-      }
-    }
-
-    const tiles: Vec2i[] = [];
-    let node = bestNode;
-    while (node !== -1 && node !== startIdx) {
-      tiles.push({
-        x: tileToMilliCenter(node % this.width),
-        y: tileToMilliCenter(Math.floor(node / this.width)),
-      });
-      node = cameFrom[node]!;
-    }
-    tiles.reverse();
-
-    // Preserve sub-tile precision on final waypoint if destination tile was reached
-    if (bestNode === goalIdx && tiles.length > 0) {
-      const clampedX = Math.max(200, Math.min(this.width * MILLI_TILE - 200, goalMilli.x));
-      const clampedY = Math.max(200, Math.min(this.height * MILLI_TILE - 200, goalMilli.y));
-      tiles[tiles.length - 1] = { x: clampedX, y: clampedY };
-    }
-    return tiles;
+  findPath(start: Vec2i, goal: Vec2i, domainMask: number, maxExpansions?: number, team?: number, smooth = true): Vec2i[] {
+    return this.pathfinder.findPath(start, goal, domainMask, maxExpansions, team, smooth);
   }
 }

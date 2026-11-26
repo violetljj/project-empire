@@ -1,0 +1,8 @@
+__pycache__/
+
+# Keep the deliverable contact sheets; intermediate renders stay local.
+!previews/
+/previews/*
+!/previews/buildings.png
+!/previews/units.png
+!/previews/terrain.png
