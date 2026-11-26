@@ -11,6 +11,7 @@ import {
   ResourceBundleSchema,
   ResourceTypeSchema,
   Vec2iSchema,
+  VillagerRoleSchema,
 } from './primitives.js';
 
 export const ProductionQueueItemViewSchema = z.object({
@@ -39,8 +40,12 @@ export const EntityRenderStateSchema = z.object({
   formation: FormationTypeSchema.optional(),
   constructionProgress: z.number().min(0).max(1).optional(),
   resourceRemaining: z.number().int().optional(),
+  resourceInitial: z.number().int().positive().optional(),
+  resourceFelled: z.boolean().optional(),
   carryType: ResourceTypeSchema.optional(),
   carryAmount: z.number().int().optional(),
+  villagerRole: VillagerRoleSchema.optional(),
+  interactTargetId: z.number().int().optional(),
   garrisonCount: z.number().int().optional(),
   rallyX: z.number().int().optional(),
   rallyY: z.number().int().optional(),

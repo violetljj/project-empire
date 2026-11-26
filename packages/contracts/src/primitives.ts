@@ -114,6 +114,19 @@ export const EntityActionStateSchema = z.enum([
 ]);
 export type EntityActionState = z.infer<typeof EntityActionStateSchema>;
 
+export const VillagerRoleSchema = z.enum([
+  'idle',
+  'lumberjack',
+  'gold_miner',
+  'stone_miner',
+  'forager',
+  'farmer',
+  'hunter',
+  'shepherd',
+  'builder',
+]);
+export type VillagerRole = z.infer<typeof VillagerRoleSchema>;
+
 export const TEAM_COLORS: readonly string[] = [
   '#2b6cb0', // P0 Royal Blue
   '#c53030', // P1 Crimson Red
