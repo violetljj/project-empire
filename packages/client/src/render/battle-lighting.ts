@@ -11,9 +11,10 @@ export class BattleLighting {
     paper.height = 400;
     const ctx = paper.getContext('2d')!;
     const wash = ctx.createRadialGradient(286, 148, 12, 292, 158, 405);
-    wash.addColorStop(0, '#3b4640');
-    wash.addColorStop(0.52, '#2a3834');
-    wash.addColorStop(1, '#141e1c');
+    // Midnight-indigo surround: a cool complement to the warm painted terrain.
+    wash.addColorStop(0, '#2a3654');
+    wash.addColorStop(0.52, '#18213a');
+    wash.addColorStop(1, '#080c17');
     ctx.fillStyle = wash;
     ctx.fillRect(0, 0, paper.width, paper.height);
     this.backdrop = new THREE.CanvasTexture(paper);

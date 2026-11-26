@@ -16,11 +16,11 @@ export const ASSET_TRI_BUDGETS: Record<
   AssetBudgetCategory,
   { targetMax: number; hardLimit: number }
 > = {
-  resource: { targetMax: 450, hardLimit: 800 },
-  infantry: { targetMax: 700, hardLimit: 1200 },
-  cavalry_siege: { targetMax: 1500, hardLimit: 2400 },
-  building_standard: { targetMax: 2400, hardLimit: 3500 },
-  building_landmark: { targetMax: 4800, hardLimit: 7000 },
+  resource: { targetMax: 1400, hardLimit: 2400 },
+  infantry: { targetMax: 1800, hardLimit: 3000 },
+  cavalry_siege: { targetMax: 3600, hardLimit: 5800 },
+  building_standard: { targetMax: 5000, hardLimit: 8000 },
+  building_landmark: { targetMax: 9500, hardLimit: 15000 },
 };
 
 export const ModelAssetEntrySchema = z.object({

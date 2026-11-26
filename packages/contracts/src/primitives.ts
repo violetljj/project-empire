@@ -107,12 +107,29 @@ export const EntityActionStateSchema = z.enum([
   'gathering',
   'returning',
   'building',
+  'repairing',
+  'trading',
   'attacking',
   'packing',
   'unpacking',
   'dead',
 ]);
 export type EntityActionState = z.infer<typeof EntityActionStateSchema>;
+
+export const DiplomaticStanceSchema = z.enum(['ally', 'neutral', 'enemy']);
+export type DiplomaticStance = z.infer<typeof DiplomaticStanceSchema>;
+
+export const VictoryModeSchema = z.enum(['standard', 'conquest', 'regicide']);
+export type VictoryMode = z.infer<typeof VictoryModeSchema>;
+
+export const VictoryCountdownSchema = z.object({
+  kind: z.enum(['wonder', 'relics', 'sacred_sites']),
+  ownerPlayerId: z.number().int(),
+  ownerTeam: z.number().int(),
+  remainingTicks: z.number().int().min(0),
+  totalTicks: z.number().int().positive(),
+});
+export type VictoryCountdown = z.infer<typeof VictoryCountdownSchema>;
 
 export const VillagerRoleSchema = z.enum([
   'idle',

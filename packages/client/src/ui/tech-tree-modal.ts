@@ -3,6 +3,7 @@ import type { ContentRegistry } from '@empire/data';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { campaignDialog, campaignPortrait, specialty } from './campaign-heraldry.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
+import './tech-tree.css';
 
 interface MatrixRow {
   label: string;

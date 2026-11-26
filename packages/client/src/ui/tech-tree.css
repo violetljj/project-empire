@@ -1,0 +1,118 @@
+/* Civilization codex (tech tree) — indigo matrix with gilt age columns. */
+.tt-dialog { width: min(1280px, 100%); height: min(860px, 100%); }
+.tt-folio { flex: 1; display: grid; grid-template-columns: 176px minmax(0, 1fr); min-height: 0; }
+
+.tt-civ-strip { display: flex; flex-direction: column; gap: 3px; padding: 14px 10px; min-height: 0; overflow-y: auto; border-right: 1px solid var(--line); }
+.campaign-screen .tt-civ-tab {
+  position: relative; width: 100%; display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 10px;
+  text-align: left; font: 600 14px/1.25 var(--display); letter-spacing: .04em; color: var(--ivory-dim);
+  transition: background .15s, color .15s;
+}
+.tt-civ-tab .civ-crest-svg { width: 24px; height: 24px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .6)); }
+.tt-civ-tab small { margin-left: auto; padding: 1px 6px; border-radius: 999px; background: rgba(232, 196, 126, .14); color: var(--gold); font: 9px/1.5 var(--font-sans); }
+.campaign-screen .tt-civ-tab:hover { background: rgba(255, 255, 255, .05); color: var(--ivory); }
+.campaign-screen .tt-civ-tab[aria-pressed=true] {
+  color: var(--gold-hi);
+  background: linear-gradient(90deg, rgba(232, 196, 126, .2), rgba(232, 196, 126, .04));
+  box-shadow: inset 0 0 0 1px rgba(232, 196, 126, .28);
+}
+.campaign-screen .tt-civ-tab[aria-pressed=true]::before {
+  content: ""; position: absolute; left: -10px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0;
+  background: var(--gold-face); box-shadow: 0 0 10px var(--gold);
+}
+
+.tt-codex { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.tt-banner {
+  position: relative; display: flex; align-items: center; gap: 16px; min-height: 104px; padding: 12px 22px;
+  background: linear-gradient(90deg, rgba(232, 196, 126, .07), transparent 60%);
+  border-bottom: 1px solid var(--line);
+}
+.tt-portrait { flex: 0 0 72px; height: 88px; overflow: hidden; border-radius: 12px; border: 1px solid var(--line-strong); box-shadow: 0 8px 18px -8px rgba(0, 0, 0, .9); }
+.tt-biography { min-width: 0; }
+.tt-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; }
+.tt-name h3 { font: 700 21px/1.2 var(--display); letter-spacing: .08em; background: var(--gold-text); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.tt-name i { font: italic 13px/1.2 var(--figures); color: var(--slate); }
+.tt-biography p { margin: 4px 0 6px; font-size: 12px; line-height: 1.5; color: var(--ivory-dim); }
+.tt-distinction { display: flex; flex-wrap: wrap; gap: 4px; font-size: 11px; color: var(--ivory-dim); }
+.tt-distinction > * { padding: 1px 9px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .04); }
+.tt-distinction strong { color: #231b0c; font-weight: 700; background: var(--gold-face); border-color: transparent; }
+.tt-tradition {
+  margin-left: auto; flex: none; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1px 9px;
+  padding: 9px 14px; border-radius: 12px; border: 1px solid var(--line); color: var(--ivory-dim);
+}
+.tt-tradition .hud-svg { grid-row: span 2; width: 22px; height: 22px; color: var(--gold); }
+.tt-tradition small { font-size: 10px; color: var(--slate); letter-spacing: .12em; }
+.tt-tradition b { font: 600 14px var(--display); color: var(--ivory); }
+.tt-civ-notes { padding: 8px 22px; border-bottom: 1px solid var(--line); font-size: 11px; line-height: 1.6; color: var(--slate); }
+.tt-civ-notes summary { width: fit-content; font-weight: 600; color: var(--ivory-dim); letter-spacing: .06em; }
+.tt-civ-notes summary:hover { color: var(--gold-hi); }
+.tt-passives { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
+.tt-passives span { padding: 1px 8px; border-radius: 999px; background: rgba(127, 214, 160, .1); color: #bfe9cf; }
+
+.tt-matrix-scroll { flex: 1; min-height: 0; overflow: auto; }
+.tt-matrix-row, .tt-matrix-head { display: grid; grid-template-columns: 78px repeat(4, minmax(0, 1fr)); }
+.tt-matrix-head {
+  position: sticky; z-index: 1; top: 0; min-height: 44px;
+  background: linear-gradient(180deg, #1c2846, #151f38); border-bottom: 1px solid var(--line-strong);
+  box-shadow: 0 8px 16px -10px rgba(0, 0, 0, .9);
+}
+.tt-row-label { display: flex; align-items: flex-start; padding: 12px 10px; font: 600 12px/1.65 var(--display); letter-spacing: .1em; }
+.tt-matrix-body .tt-row-label { flex-direction: column; color: var(--slate); border-right: 1px solid rgba(255, 255, 255, .06); background: rgba(255, 255, 255, .02); }
+.tt-matrix-head .tt-row-label { align-items: center; font-size: 11px; color: var(--slate); }
+.tt-age-head {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--slate);
+  border-left: 1px solid rgba(255, 255, 255, .06); font: 600 14px/1.3 var(--display); letter-spacing: .08em;
+}
+.tt-age-head i { font: italic 18px/1 var(--figures); color: var(--slate-lo); }
+.tt-age-head.unlocked { color: var(--ivory); background: linear-gradient(180deg, rgba(232, 196, 126, .14), transparent); box-shadow: inset 0 -2px var(--gold); }
+.tt-age-head.unlocked i { color: var(--gold-hi); text-shadow: 0 0 10px rgba(232, 196, 126, .6); }
+.tt-matrix-row { border-bottom: 1px solid rgba(255, 255, 255, .06); }
+.tt-matrix-row:hover { background: rgba(255, 255, 255, .015); }
+.tt-cell { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 6px 7px; border-right: 1px solid rgba(255, 255, 255, .05); }
+.tt-cell:not(.unlocked) { opacity: .62; }
+.tt-cell:last-child { border-right: 0; }
+.campaign-screen .tt-card {
+  width: 100%; min-height: 40px; display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 5px; border-radius: 9px;
+  color: var(--ivory); text-align: left; border: 1px solid transparent; background: rgba(255, 255, 255, .03);
+  transition: background .15s, border-color .15s, transform .15s var(--ease-out);
+}
+.tt-card .hud-svg, .tt-card .tt-mini-icon { flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--gold); }
+.tt-card .hud-svg { padding: 5px; background: rgba(232, 196, 126, .1); }
+.tt-card .tt-mini-icon { box-shadow: 0 0 0 1px rgba(232, 196, 126, .25); }
+.tt-card-body { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tt-card-name { font: 600 12px/1.3 var(--display); letter-spacing: .03em; }
+.tt-card-sub { color: var(--slate); font: 10px/1.25 var(--figures); }
+.tt-card.node-banned { opacity: .55; }
+.tt-card.node-banned .tt-card-name { color: #f0a59a; text-decoration: line-through; }
+.tt-card.node-banned .tt-card-sub { color: var(--crimson); }
+.tt-card.node-banned img { filter: grayscale(.9); }
+.campaign-screen .tt-card.node-unique { border-color: rgba(232, 196, 126, .35); background: linear-gradient(90deg, rgba(232, 196, 126, .14), rgba(232, 196, 126, .03)); }
+.tt-card.node-unique .tt-card-name { color: var(--gold-hi); }
+.tt-card.node-done .tt-card-sub { color: var(--emerald); }
+.tt-card.node-done .hud-svg { color: var(--emerald); background: rgba(127, 214, 160, .12); }
+.campaign-screen .tt-card:is(:hover, :focus-visible) { background: rgba(232, 196, 126, .1); border-color: var(--line-strong); transform: translateX(2px); }
+.tt-dash { color: var(--slate-lo); font-size: 13px; padding: 4px; }
+.tt-inspector {
+  flex: none; display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 10px 24px;
+  border-top: 1px solid var(--line); background: rgba(4, 7, 14, .45); color: var(--ivory-dim); font-size: 12px; line-height: 1.5;
+}
+.tt-inspector strong { color: var(--gold-hi); }
+.tt-inspector > .hud-svg { color: var(--gold); }
+
+@media (max-width: 1100px) {
+  .tt-folio { grid-template-columns: 148px minmax(0, 1fr); }
+  .tt-matrix-row, .tt-matrix-head { grid-template-columns: 62px repeat(4, minmax(0, 1fr)); }
+  .tt-cell { padding: 4px 5px; }
+  .tt-age-head { font-size: 13px; }
+}
+@media (max-width: 760px) {
+  .tt-folio { display: flex; flex-direction: column; }
+  .tt-civ-strip { flex: none; flex-direction: row; overflow-x: auto; padding: 6px; border: 0; border-bottom: 1px solid var(--line); }
+  .campaign-screen .tt-civ-tab { width: auto; white-space: nowrap; padding: 6px 8px; font-size: 12px; }
+  .campaign-screen .tt-civ-tab[aria-pressed=true]::before { display: none; }
+  .tt-codex { flex: 1; }
+  .tt-matrix-head, .tt-matrix-row { min-width: 580px; }
+  .tt-banner { min-height: 76px; padding: 8px 12px; }
+  .tt-portrait { flex-basis: 54px; height: 66px; }
+  .tt-tradition { display: none; }
+}
