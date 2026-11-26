@@ -23,17 +23,22 @@
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/`）
+## 2. 当前活跃工单（`docs/tasks/` — Wave 6 全量 3D 资产 100% 次世代 PBR 大一统）
 
-> M7 全部 4 条工单（`TASK-039..042`）均已验收合并并归档至 `docs/tasks/archive/`。下一阶段（M8 动态四季/霜冬冰河 · 海陆群岛 · 肉鸽远征模式 / Wave 6 其余 6 文明民居与 8 精锐高模）待立项派发。
+| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
+| :--- | :--- | :--- | :--- | :---: |
+| [TASK-043](./tasks/TASK-043-wave6a-12-remaining-buildings-and-wonder-pbr.md) | Wave 6A：剩余全部 12 栋建筑与世界奇观次世代 PBR 精雕 | Codex 1 | `blender/gen_wave6_{royal_ages,barracks_palisade,civ_houses}.py` + 12 个 `models/buildings/*.glb` | 🔄 进行中 |
+| [TASK-044](./tasks/TASK-044-wave6b-8-unique-elites-trebuchet-and-units-pbr.md) | Wave 6B：8 大文明精锐 + 巨型投石机 + 掷矛/骑射 11 件 PBR 精雕 | Codex 2 | `blender/gen_wave6_{trebuchet,mounted_elites,foot_elites}.py` + 11 个 `models/units/*.glb` | 🔄 进行中 |
+| [TASK-045](./tasks/TASK-045-wave6c-relic-bridge-props-and-1024px-terrain-textures.md) | Wave 6C：圣物/木桥/巨岩/野花 4 件 + 6 张 1024×1024 高清无缝地表贴图 | Codex 3 | `blender/gen_wave6_world_props.py`, `gen_terrain.py` + 4 个 `.glb` + 6 张 `textures/*.png` | 🔄 进行中 |
+| [TASK-046](./tasks/TASK-046-wave6d-threejs-full-pbr-lighting-terrain-water-polish.md) | Wave 6D：Three.js 1024px 地表微浮雕、水面光学与全量 PBR 光影质感终极升级 | Codex 4 | `packages/client/src/render/**` | 🔄 进行中 |
 
-### 3D 次世代 PBR 资产升级波次追踪（目标：全库视觉 100% 齐平）
+### 3D 次世代 PBR 资产升级波次追踪（目标：全库 83 件模型 + 6 张 1024px 地表 100% 齐平）
 - **Wave 1 (✅ M4A 已完工 · 8 件)**：`oak_tree`, `pine_tree`, `gold_mine`, `town_center_west_europe_dark`, `castle_west_europe_castle`, `villager`, `knight`, `archer`
 - **Wave 2 (✅ M4B 已完工 · 10 件)**：`stone_gate`, `palisade_gate`, `trade_cart`, `neutral_market`, `outpost`, `king`（6 新高模）+ `stone_wall`, `watch_tower_feudal`, `stone_mine`, `spearman`（4 高反差重制）
 - **Wave 3 (✅ M5 已完工 · 10 件)**：`house_west_europe_{dark,feudal}`, `barracks_west_europe_dark`, `archery_range_west_europe_feudal`, `stable_west_europe_feudal`, `lumber_camp_dark`, `mining_camp_dark`, `mill_dark`, `militia`, `scout_cavalry`
 - **Wave 4 (✅ M6 已完工 · 10 件)**：`sheep`, `deer`, `berry_bush`, `palm_tree`, `farm`, `blacksmith_west_europe_feudal`, `market_west_europe_feudal`, `monastery_west_europe_castle`, `siege_workshop_west_europe_castle`, `sacred_site`
-- **Wave 5 (✅ M7 已完工 · 12 件，累计 50 件次世代 PBR)**：`springald`, `bombard_cannon`, 其余 6 大非西欧文明城镇中心 (`town_center_*_dark`), `battering_ram`, `mangonel`, `monk`, `university_west_europe_castle`
-- **Wave 6 (📋 后续)**：其余 6 大文明民居、8 精锐兵种高模精雕、`wonder` 奇观与地形贴图 Normal/Roughness 配套升级
+- **Wave 5 (✅ M7 已完工 · 12 件)**：`springald`, `bombard_cannon`, 其余 6 大非西欧文明城镇中心 (`town_center_*_dark`), `battering_ram`, `mangonel`, `monk`, `university_west_europe_castle`
+- **Wave 6 (🔄 进行中 · 剩余全部 27 件 + 6 张 1024px 地表 + 渲染升级 → 100% 全库大一统！)**：西欧封建/城堡/帝王主城 + 奇观 + 封建兵营/木栅栏 + 6 大文明民居（12）；8 大文明专属精锐 + 巨型投石机 + 掷矛/骑射（11）；圣物/木桥/巨岩/野花（4）+ 6 张 1024px 高清地表贴图 + Three.js 终极光影精修
 
 ---
 
