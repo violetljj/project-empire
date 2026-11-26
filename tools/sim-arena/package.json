@@ -1,0 +1,13 @@
+{
+  "name": "@empire/sim-arena",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@empire/contracts": "workspace:*",
+    "@empire/data": "workspace:*",
+    "@empire/sim": "workspace:*"
+  }
+}

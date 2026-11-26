@@ -1,0 +1,148 @@
+import { z } from 'zod';
+import {
+  AgeIdSchema,
+  ArchStyleIdSchema,
+  CombatStanceSchema,
+  EntityActionStateSchema,
+  EntityKindSchema,
+  FormationTypeSchema,
+  ResourceBundleSchema,
+  ResourceTypeSchema,
+} from './primitives.js';
+
+export const ProductionQueueItemViewSchema = z.object({
+  kind: z.enum(['unit', 'tech', 'age']),
+  id: z.string(),
+  progressTicks: z.number().int().min(0),
+  totalTicks: z.number().int().min(1),
+});
+export type ProductionQueueItemView = z.infer<typeof ProductionQueueItemViewSchema>;
+
+export const EntityRenderStateSchema = z.object({
+  id: z.number().int(),
+  defId: z.string(),
+  kind: EntityKindSchema,
+  ownerId: z.number().int(),
+  archStyle: ArchStyleIdSchema,
+  age: AgeIdSchema,
+  x: z.number().int(),
+  y: z.number().int(),
+  z: z.number().int(),
+  facingMilliDeg: z.number().int(),
+  hp: z.number().int(),
+  maxHp: z.number().int(),
+  action: EntityActionStateSchema,
+  stance: CombatStanceSchema.optional(),
+  formation: FormationTypeSchema.optional(),
+  constructionProgress: z.number().min(0).max(1).optional(),
+  resourceRemaining: z.number().int().optional(),
+  carryType: ResourceTypeSchema.optional(),
+  carryAmount: z.number().int().optional(),
+  garrisonCount: z.number().int().optional(),
+  rallyX: z.number().int().optional(),
+  rallyY: z.number().int().optional(),
+  productionQueue: z.array(ProductionQueueItemViewSchema).optional(),
+  footprintTilesX: z.number().int().optional(),
+  footprintTilesY: z.number().int().optional(),
+  radiusMilli: z.number().int().optional(),
+});
+export type EntityRenderState = z.infer<typeof EntityRenderStateSchema>;
+
+export const PlayerHudStateSchema = z.object({
+  playerId: z.number().int(),
+  name: z.string(),
+  civId: z.string(),
+  archStyle: ArchStyleIdSchema,
+  team: z.number().int(),
+  colorIndex: z.number().int(),
+  age: AgeIdSchema,
+  resources: ResourceBundleSchema,
+  population: z.number().int(),
+  populationCap: z.number().int(),
+  idleVillagerIds: z.array(z.number().int()),
+  researchedTechIds: z.array(z.string()),
+  score: z.number().int(),
+  defeated: z.boolean(),
+});
+export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
+
+export const ProjectileRenderStateSchema = z.object({
+  id: z.number().int(),
+  ownerId: z.number().int(),
+  kind: z.enum(['arrow', 'bolt', 'boulder', 'spear']),
+  x: z.number().int(),
+  y: z.number().int(),
+  z: z.number().int(),
+  vx: z.number().int(),
+  vy: z.number().int(),
+  vz: z.number().int(),
+});
+export type ProjectileRenderState = z.infer<typeof ProjectileRenderStateSchema>;
+
+export const SimEventSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('entity_spawned'),
+    tick: z.number().int(),
+    entityId: z.number().int(),
+    defId: z.string(),
+    ownerId: z.number().int(),
+    x: z.number().int(),
+    y: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('entity_died'),
+    tick: z.number().int(),
+    entityId: z.number().int(),
+    defId: z.string(),
+    ownerId: z.number().int(),
+    x: z.number().int(),
+    y: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('building_completed'),
+    tick: z.number().int(),
+    entityId: z.number().int(),
+    defId: z.string(),
+    ownerId: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('age_advanced'),
+    tick: z.number().int(),
+    playerId: z.number().int(),
+    newAge: AgeIdSchema,
+  }),
+  z.object({
+    type: z.literal('resource_depleted'),
+    tick: z.number().int(),
+    entityId: z.number().int(),
+    tileX: z.number().int(),
+    tileY: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('command_rejected'),
+    tick: z.number().int(),
+    playerId: z.number().int(),
+    reason: z.string(),
+  }),
+  z.object({
+    type: z.literal('game_over'),
+    tick: z.number().int(),
+    winnerTeam: z.number().int(),
+    reason: z.string(),
+  }),
+]);
+export type SimEvent = z.infer<typeof SimEventSchema>;
+
+export interface RenderSnapshot {
+  tick: number;
+  stateHash: number;
+  mapWidth: number;
+  mapHeight: number;
+  viewerPlayerId: number;
+  players: PlayerHudState[];
+  entities: EntityRenderState[];
+  projectiles: ProjectileRenderState[];
+  /** Length = mapWidth * mapHeight, values in FogState (0, 1, 2) */
+  fogGrid: Uint8Array;
+  events: SimEvent[];
+}

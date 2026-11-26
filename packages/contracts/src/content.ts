@@ -1,0 +1,259 @@
+import { z } from 'zod';
+import {
+  AgeIdSchema,
+  ArchStyleIdSchema,
+  ArmorClassSchema,
+  EntityKindSchema,
+  ResourceBundleSchema,
+  ResourceTypeSchema,
+} from './primitives.js';
+
+export const TagSelectorSchema = z.object({
+  defIds: z.array(z.string()).optional(),
+  tags: z.array(z.string()).optional(),
+  notTags: z.array(z.string()).optional(),
+});
+export type TagSelector = z.infer<typeof TagSelectorSchema>;
+
+export const ModifierConditionSchema = z.object({
+  minAge: AgeIdSchema.optional(),
+  maxAge: AgeIdSchema.optional(),
+  requiresTech: z.string().optional(),
+});
+export type ModifierCondition = z.infer<typeof ModifierConditionSchema>;
+
+export const StatModifierSchema = z.object({
+  id: z.string(),
+  target: TagSelectorSchema,
+  stat: z.string(),
+  op: z.enum(['add', 'mul', 'set']),
+  value: z.number(),
+  condition: ModifierConditionSchema.optional(),
+});
+export type StatModifier = z.infer<typeof StatModifierSchema>;
+
+export const EffectHookSchema = z.object({
+  id: z.string(),
+  event: z.enum([
+    'onMatchStart',
+    'onAgeUp',
+    'onUnitSpawn',
+    'onBuildingComplete',
+    'onGatherDeposit',
+    'onAttackHit',
+    'onKill',
+    'periodicAura',
+  ]),
+  params: z.record(z.unknown()),
+});
+export type EffectHook = z.infer<typeof EffectHookSchema>;
+
+export const WeaponDefSchema = z.object({
+  id: z.string(),
+  damageByClass: z.record(ArmorClassSchema, z.number().int()),
+  minRangeMilli: z.number().int().min(0).default(0),
+  maxRangeMilli: z.number().int().min(0),
+  reloadTicks: z.number().int().min(1),
+  splashRadiusMilli: z.number().int().min(0).default(0),
+  friendlyFire: z.boolean().default(false),
+  projectileSpeedMilliPerTick: z.number().int().min(0).default(0),
+  projectileArcHeightMilli: z.number().int().min(0).default(0),
+  burstCount: z.number().int().min(1).default(1),
+  usesBallistics: z.boolean().default(false),
+  requiresUnpacked: z.boolean().default(false),
+});
+export type WeaponDef = z.infer<typeof WeaponDefSchema>;
+
+export const EntityDefSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  displayName: z.string(),
+  kind: EntityKindSchema,
+  age: AgeIdSchema.default('dark'),
+  tags: z.array(z.string()).default([]),
+  cost: ResourceBundleSchema.optional(),
+  trainTicks: z.number().int().min(0).default(0),
+  buildTicks: z.number().int().min(0).default(0),
+  populationCost: z.number().int().min(0).default(0),
+  populationProvided: z.number().int().min(0).default(0),
+  formationRank: z.number().int().min(0).max(10).default(5),
+  footprint: z.object({
+    shape: z.enum(['circle', 'grid']),
+    radiusMilli: z.number().int().min(100).optional(),
+    tilesX: z.number().int().min(1).optional(),
+    tilesY: z.number().int().min(1).optional(),
+    passabilityMask: z.number().int().min(0),
+    blocksMovement: z.boolean().default(false),
+    isGate: z.boolean().default(false),
+  }),
+  health: z
+    .object({
+      maxHp: z.number().int().min(1),
+      armorByClass: z.record(ArmorClassSchema, z.number().int()).default({}),
+      regenPerMinute: z.number().int().min(0).default(0),
+    })
+    .optional(),
+  locomotion: z
+    .object({
+      speedMilliPerTick: z.number().int().min(0),
+      turnRateDegPerTick: z.number().int().min(1).default(18),
+    })
+    .optional(),
+  combat: z
+    .object({
+      weapons: z.array(WeaponDefSchema),
+      aggroRangeMilli: z.number().int().min(0).default(6000),
+    })
+    .optional(),
+  gatherer: z
+    .object({
+      carryCapacity: z.number().int().min(1),
+      gatherPerTickMilli: z.record(ResourceTypeSchema, z.number().int().min(1)),
+      buildPowerPerTick: z.number().int().min(1).default(10),
+    })
+    .optional(),
+  dropOffResources: z.array(ResourceTypeSchema).optional(),
+  resourceNode: z
+    .object({
+      resourceType: ResourceTypeSchema,
+      initialAmount: z.number().int().min(1),
+      maxGatherers: z.number().int().min(1).default(6),
+      clearsObstacleOnDeplete: z.boolean().default(false),
+      isFarm: z.boolean().default(false),
+    })
+    .optional(),
+  production: z
+    .object({
+      trainableIds: z.array(z.string()).default([]),
+      researchableIds: z.array(z.string()).default([]),
+      canAdvanceAge: z.boolean().default(false),
+    })
+    .optional(),
+  garrison: z
+    .object({
+      capacity: z.number().int().min(1),
+      allowedTags: z.array(z.string()),
+      extraArrowsPerUnit: z.number().min(0).default(0),
+      speedBonusPerUnitPercent: z.number().int().min(0).default(0),
+    })
+    .optional(),
+  visionRadiusTiles: z.number().int().min(0).default(6),
+  visualAssetKey: z.string(),
+});
+export type EntityDef = z.infer<typeof EntityDefSchema>;
+
+export const TechDefSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  description: z.string(),
+  age: AgeIdSchema,
+  cost: ResourceBundleSchema,
+  researchTicks: z.number().int().min(1),
+  requiresTechIds: z.array(z.string()).default([]),
+  researchedAtIds: z.array(z.string()),
+  modifiers: z.array(StatModifierSchema).default([]),
+  hooks: z.array(EffectHookSchema).default([]),
+  unlocksEntityIds: z.array(z.string()).default([]),
+  replacesEntity: z
+    .object({
+      fromId: z.string(),
+      toId: z.string(),
+    })
+    .optional(),
+  iconKey: z.string().optional(),
+});
+export type TechDef = z.infer<typeof TechDefSchema>;
+
+export const AgeDefSchema = z.object({
+  id: AgeIdSchema,
+  order: z.number().int().min(1),
+  displayName: z.string(),
+  advanceCost: ResourceBundleSchema,
+  advanceTicks: z.number().int().min(0),
+  requiredPreviousAgeBuildings: z.number().int().min(0).default(0),
+});
+export type AgeDef = z.infer<typeof AgeDefSchema>;
+
+export const CivilizationDefSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  englishName: z.string(),
+  tagline: z.string(),
+  archStyle: ArchStyleIdSchema,
+  startingResources: ResourceBundleSchema,
+  startingUnits: z.array(
+    z.object({
+      defId: z.string(),
+      count: z.number().int().min(1),
+    }),
+  ),
+  modifiers: z.array(StatModifierSchema).default([]),
+  hooks: z.array(EffectHookSchema).default([]),
+  uniqueUnitId: z.string(),
+  uniqueTechIds: z.array(z.string()),
+  disabledEntityIds: z.array(z.string()).default([]),
+  disabledTechIds: z.array(z.string()).default([]),
+  replacesEntities: z.record(z.string(), z.string()).default({}),
+  aiPreferredStrategy: z.enum([
+    'feudal_scout_rush',
+    'archer_push',
+    'fast_castle_knights',
+    'boom_eco',
+  ]),
+  emblemKey: z.string().optional(),
+});
+export type CivilizationDef = z.infer<typeof CivilizationDefSchema>;
+
+export const MapTemplateDefSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  description: z.string(),
+  biome: z.enum(['temperate', 'forest', 'golden_highland', 'riverlands', 'desert']),
+  defaultSizeTiles: z.number().int().min(48).max(256).default(96),
+  waterCoveragePercent: z.number().int().min(0).max(60).default(5),
+  forestDensityPercent: z.number().int().min(5).max(75).default(22),
+  elevationBands: z.number().int().min(1).max(6).default(3),
+  centerResourceCluster: z.boolean().default(false),
+});
+export type MapTemplateDef = z.infer<typeof MapTemplateDefSchema>;
+
+export const TriggerDefSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  enabled: z.boolean().default(true),
+  looping: z.boolean().default(false),
+  event: z.enum([
+    'onTick',
+    'onEntityDied',
+    'onBuildingCompleted',
+    'onAgeAdvanced',
+    'onRelicDeposited',
+  ]),
+  conditions: z.array(
+    z.object({
+      type: z.string(),
+      params: z.record(z.unknown()),
+    }),
+  ),
+  actions: z.array(
+    z.object({
+      type: z.string(),
+      params: z.record(z.unknown()),
+    }),
+  ),
+});
+export type TriggerDef = z.infer<typeof TriggerDefSchema>;
+
+export const ContentPackSchema = z.object({
+  id: z.string(),
+  version: z.string(),
+  displayName: z.string(),
+  dependencies: z.array(z.string()).default([]),
+  ages: z.array(AgeDefSchema).default([]),
+  entities: z.array(EntityDefSchema).default([]),
+  techs: z.array(TechDefSchema).default([]),
+  civilizations: z.array(CivilizationDefSchema).default([]),
+  mapTemplates: z.array(MapTemplateDefSchema).default([]),
+  triggers: z.array(TriggerDefSchema).default([]),
+});
+export type ContentPack = z.infer<typeof ContentPackSchema>;

@@ -1,0 +1,108 @@
+{
+  "formatVersion": 1,
+  "generatedAt": "2026-11-26T13:12:19.003Z",
+  "blenderVersion": "Blender 5.3.0",
+  "models": [
+    {
+      "id": "town_center_west_europe_dark",
+      "url": "/assets/models/buildings/town_center_west_europe_dark.glb",
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "pine_tree",
+      "url": "/assets/models/nature/pine_tree.glb",
+      "logicalKey": "pine_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "gold_mine",
+      "url": "/assets/models/nature/gold_mine.glb",
+      "logicalKey": "gold_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.2,
+        1.2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stone_mine",
+      "url": "/assets/models/nature/stone_mine.glb",
+      "logicalKey": "stone_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.2,
+        1.2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "berry_bush",
+      "url": "/assets/models/nature/berry_bush.glb",
+      "logicalKey": "berry_bush",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.2,
+        1.2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "villager",
+      "url": "/assets/models/units/villager.glb",
+      "logicalKey": "villager",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "scout_cavalry",
+      "url": "/assets/models/units/scout_cavalry.glb",
+      "logicalKey": "scout_cavalry",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    }
+  ],
+  "textures": {},
+  "icons": {}
+}

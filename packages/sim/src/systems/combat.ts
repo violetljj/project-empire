@@ -1,0 +1,235 @@
+import {
+  type ArmorClass,
+  type EntityDef,
+  type EntityId,
+  type PlayerId,
+  type SimEvent,
+} from '@empire/contracts';
+import { atan2MilliDeg, distMilli, lerpInt, milliToTile } from '@empire/math';
+import type { NavGrid } from '../nav/nav-grid.js';
+import type { SimEntity, SimPlayerState, SimProjectile } from '../types.js';
+
+export interface CombatContext {
+  tick: number;
+  entities: Map<EntityId, SimEntity>;
+  players: Map<PlayerId, SimPlayerState>;
+  projectiles: SimProjectile[];
+  nextProjectileId: () => number;
+  nav: NavGrid;
+  elevation: readonly number[];
+  mapWidth: number;
+  events: SimEvent[];
+  getDef: (entity: SimEntity) => EntityDef;
+  onEntityDied: (entity: SimEntity) => void;
+}
+
+export function computeArmorClassDamage(
+  attackByClass: Readonly<Record<string, number>>,
+  armorByClass: Readonly<Record<string, number>>,
+  attackerElev: number,
+  targetElev: number,
+): number {
+  let raw = 0;
+  for (const [cls, atk] of Object.entries(attackByClass)) {
+    const armor = armorByClass[cls as ArmorClass] ?? 0;
+    if (atk > armor) raw += atk - armor;
+  }
+  const base = Math.max(1, raw);
+  if (attackerElev > targetElev) return Math.max(1, Math.trunc((base * 125) / 100));
+  if (attackerElev < targetElev) return Math.max(1, Math.trunc((base * 75) / 100));
+  return base;
+}
+
+export function stepCombatSystem(ctx: CombatContext): void {
+  const orderedIds = Array.from(ctx.entities.keys()).sort((a, b) => a - b);
+
+  // 1. Advance projectiles
+  for (let i = ctx.projectiles.length - 1; i >= 0; i--) {
+    const p = ctx.projectiles[i]!;
+    p.elapsedTicks++;
+    if (p.elapsedTicks >= p.totalTicks) {
+      applyProjectileImpact(ctx, p);
+      ctx.projectiles.splice(i, 1);
+    } else {
+      const num = p.elapsedTicks;
+      const den = Math.max(1, p.totalTicks);
+      p.x = lerpInt(p.startX, p.targetX, num, den);
+      p.y = lerpInt(p.startY, p.targetY, num, den);
+      const baseZ = lerpInt(p.startZ, p.targetZ, num, den);
+      // Parabolic integer arc: 4 * t * (1 - t) * arcHeight
+      const arc = Math.trunc((4 * num * (den - num) * p.arcHeightMilli) / (den * den));
+      p.z = baseZ + arc;
+    }
+  }
+
+  // 2. Unit / defensive building combat
+  for (const id of orderedIds) {
+    const attacker = ctx.entities.get(id);
+    if (!attacker || attacker.action === 'dead' || !attacker.isComplete || attacker.garrisonedInId !== undefined) {
+      continue;
+    }
+    const aDef = ctx.getDef(attacker);
+    if (!aDef.combat || aDef.combat.weapons.length === 0) continue;
+    if (attacker.attackCooldownTicks > 0) attacker.attackCooldownTicks--;
+
+    const owner = ctx.players.get(attacker.ownerId);
+    if (!owner) continue;
+
+    const weapon = aDef.combat.weapons[0]!;
+    let target =
+      attacker.targetEntityId !== undefined ? ctx.entities.get(attacker.targetEntityId) : undefined;
+
+    if (target && (target.action === 'dead' || target.garrisonedInId !== undefined)) {
+      attacker.targetEntityId = undefined;
+      target = undefined;
+      if (attacker.action === 'attacking') attacker.action = 'idle';
+    }
+
+    // Auto-acquire enemy within aggro range if idle or attack-moving
+    if (!target && attacker.stance !== 'no_attack' && (attacker.action === 'idle' || attacker.attackMoveTarget)) {
+      target = findNearestEnemy(ctx, attacker, owner.team, aDef.combat.aggroRangeMilli);
+      if (target) attacker.targetEntityId = target.id;
+    }
+
+    if (!target) continue;
+
+    const dist = distMilli(attacker.x, attacker.y, target.x, target.y);
+    const tDef = ctx.getDef(target);
+    const targetHalfSize =
+      tDef.footprint.shape === 'grid'
+        ? ((tDef.footprint.tilesX ?? 1) * 500)
+        : (tDef.footprint.radiusMilli ?? 300);
+    const effectiveRange = weapon.maxRangeMilli + targetHalfSize;
+
+    if (dist > effectiveRange) {
+      if (aDef.locomotion && attacker.stance !== 'stand_ground') {
+        if (attacker.waypoints.length === 0) {
+          attacker.waypoints = ctx.nav.findPath(
+            { x: attacker.x, y: attacker.y },
+            { x: target.x, y: target.y },
+            aDef.footprint.passabilityMask,
+          );
+        }
+      }
+      continue;
+    }
+
+    // In range: stop moving and strike when off cooldown
+    if (aDef.locomotion) attacker.waypoints = [];
+    attacker.action = 'attacking';
+    attacker.facingMilliDeg = atan2MilliDeg(target.y - attacker.y, target.x - attacker.x);
+
+    if (attacker.attackCooldownTicks > 0) continue;
+    attacker.attackCooldownTicks = weapon.reloadTicks;
+
+    const aElev = ctx.elevation[milliToTile(attacker.y) * ctx.mapWidth + milliToTile(attacker.x)] ?? 1;
+    const tElev = ctx.elevation[milliToTile(target.y) * ctx.mapWidth + milliToTile(target.x)] ?? 1;
+
+    if (weapon.projectileSpeedMilliPerTick <= 0) {
+      const dmg = computeArmorClassDamage(
+        weapon.damageByClass,
+        tDef.health?.armorByClass ?? {},
+        aElev,
+        tElev,
+      );
+      dealDamage(ctx, target, dmg);
+    } else {
+      const travelTicks = Math.max(1, Math.ceil(dist / weapon.projectileSpeedMilliPerTick));
+      const shots = weapon.burstCount + (attacker.garrisonedIds.length > 0 ? Math.min(5, attacker.garrisonedIds.length) : 0);
+      for (let s = 0; s < shots; s++) {
+        ctx.projectiles.push({
+          id: ctx.nextProjectileId(),
+          ownerId: attacker.ownerId,
+          sourceEntityId: attacker.id,
+          targetEntityId: target.id,
+          kind: weapon.splashRadiusMilli > 0 ? 'boulder' : 'arrow',
+          x: attacker.x,
+          y: attacker.y,
+          z: attacker.z + 900,
+          startX: attacker.x,
+          startY: attacker.y,
+          startZ: attacker.z + 900,
+          targetX: target.x,
+          targetY: target.y,
+          targetZ: target.z + 400,
+          arcHeightMilli: weapon.projectileArcHeightMilli,
+          elapsedTicks: 0,
+          totalTicks: travelTicks + s,
+          splashRadiusMilli: weapon.splashRadiusMilli,
+          friendlyFire: weapon.friendlyFire,
+          damageByClass: { ...weapon.damageByClass },
+          sourceElevation: aElev,
+        });
+      }
+    }
+  }
+}
+
+function applyProjectileImpact(ctx: CombatContext, proj: SimProjectile): void {
+  const owner = ctx.players.get(proj.ownerId);
+  if (proj.splashRadiusMilli > 0) {
+    for (const entity of ctx.entities.values()) {
+      if (entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
+      if (!proj.friendlyFire && owner) {
+        const otherOwner = ctx.players.get(entity.ownerId);
+        if (otherOwner && otherOwner.team === owner.team) continue;
+      }
+      if (distMilli(proj.targetX, proj.targetY, entity.x, entity.y) <= proj.splashRadiusMilli) {
+        const def = ctx.getDef(entity);
+        if (!def.health) continue;
+        const tElev = ctx.elevation[milliToTile(entity.y) * ctx.mapWidth + milliToTile(entity.x)] ?? 1;
+        const dmg = computeArmorClassDamage(
+          proj.damageByClass,
+          def.health.armorByClass,
+          proj.sourceElevation,
+          tElev,
+        );
+        dealDamage(ctx, entity, dmg);
+      }
+    }
+  } else if (proj.targetEntityId !== undefined) {
+    const target = ctx.entities.get(proj.targetEntityId);
+    if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) return;
+    const def = ctx.getDef(target);
+    if (!def.health) return;
+    const tElev = ctx.elevation[milliToTile(target.y) * ctx.mapWidth + milliToTile(target.x)] ?? 1;
+    const dmg = computeArmorClassDamage(
+      proj.damageByClass,
+      def.health.armorByClass,
+      proj.sourceElevation,
+      tElev,
+    );
+    dealDamage(ctx, target, dmg);
+  }
+}
+
+function dealDamage(ctx: CombatContext, target: SimEntity, dmg: number): void {
+  target.hp -= dmg;
+  if (target.hp <= 0) {
+    target.hp = 0;
+    ctx.onEntityDied(target);
+  }
+}
+
+function findNearestEnemy(
+  ctx: CombatContext,
+  attacker: SimEntity,
+  myTeam: number,
+  rangeMilli: number,
+): SimEntity | undefined {
+  let best: SimEntity | undefined;
+  let bestDist = rangeMilli;
+  for (const candidate of ctx.entities.values()) {
+    if (candidate.action === 'dead' || candidate.garrisonedInId !== undefined) continue;
+    const cOwner = ctx.players.get(candidate.ownerId);
+    if (!cOwner || cOwner.team === myTeam) continue;
+    const d = distMilli(attacker.x, attacker.y, candidate.x, candidate.y);
+    if (d <= bestDist) {
+      if (d < bestDist || (best && candidate.id < best.id)) {
+        bestDist = d;
+        best = candidate;
+      }
+    }
+  }
+  return best;
+}

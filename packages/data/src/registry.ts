@@ -1,0 +1,225 @@
+import {
+  AGE_ORDER,
+  ContentPackSchema,
+  type AgeDef,
+  type AgeId,
+  type CivilizationDef,
+  type ContentPack,
+  type EntityDef,
+  type MapTemplateDef,
+  type StatModifier,
+  type TechDef,
+  type TriggerDef,
+} from '@empire/contracts';
+
+function ageRank(age: AgeId): number {
+  return AGE_ORDER.indexOf(age);
+}
+
+function matchesSelector(def: EntityDef, mod: StatModifier): boolean {
+  const { defIds, tags, notTags } = mod.target;
+  if (defIds && defIds.length > 0 && !defIds.includes(def.id)) {
+    return false;
+  }
+  if (tags && tags.length > 0) {
+    for (const tag of tags) {
+      if (!def.tags.includes(tag)) return false;
+    }
+  }
+  if (notTags && notTags.length > 0) {
+    for (const tag of notTags) {
+      if (def.tags.includes(tag)) return false;
+    }
+  }
+  return true;
+}
+
+function applyNumericOp(current: number, op: 'add' | 'mul' | 'set', value: number): number {
+  if (op === 'add') return Math.round(current + value);
+  if (op === 'mul') return Math.round(current * value);
+  return Math.round(value);
+}
+
+function applyStatModifierToClone(def: EntityDef, mod: StatModifier): void {
+  const parts = mod.stat.split('.');
+  if (parts[0] === 'populationProvided') {
+    def.populationProvided = applyNumericOp(def.populationProvided, mod.op, mod.value);
+    return;
+  }
+  if (parts[0] === 'trainTicks') {
+    def.trainTicks = Math.max(1, applyNumericOp(def.trainTicks, mod.op, mod.value));
+    return;
+  }
+  if (parts[0] === 'visionRadiusTiles') {
+    def.visionRadiusTiles = Math.max(1, applyNumericOp(def.visionRadiusTiles, mod.op, mod.value));
+    return;
+  }
+  if (parts[0] === 'cost' && def.cost && parts[1]) {
+    const key = parts[1] as keyof typeof def.cost;
+    if (key in def.cost) {
+      def.cost[key] = Math.max(0, applyNumericOp(def.cost[key], mod.op, mod.value));
+    }
+    return;
+  }
+  if (parts[0] === 'health' && def.health) {
+    if (parts[1] === 'maxHp') {
+      def.health.maxHp = Math.max(1, applyNumericOp(def.health.maxHp, mod.op, mod.value));
+    } else if (parts[1] === 'armorByClass' && parts[2]) {
+      const cls = parts[2] as keyof typeof def.health.armorByClass;
+      const cur = def.health.armorByClass[cls] ?? 0;
+      def.health.armorByClass[cls] = applyNumericOp(cur, mod.op, mod.value);
+    }
+    return;
+  }
+  if (parts[0] === 'locomotion' && def.locomotion && parts[1] === 'speedMilliPerTick') {
+    def.locomotion.speedMilliPerTick = Math.max(
+      1,
+      applyNumericOp(def.locomotion.speedMilliPerTick, mod.op, mod.value),
+    );
+    return;
+  }
+  if (parts[0] === 'resourceNode' && def.resourceNode && parts[1] === 'initialAmount') {
+    def.resourceNode.initialAmount = Math.max(
+      1,
+      applyNumericOp(def.resourceNode.initialAmount, mod.op, mod.value),
+    );
+    return;
+  }
+  if (parts[0] === 'gatherer' && def.gatherer && parts[1] === 'gatherPerTickMilli' && parts[2]) {
+    const res = parts[2] as keyof typeof def.gatherer.gatherPerTickMilli;
+    const cur = def.gatherer.gatherPerTickMilli[res];
+    if (cur !== undefined) {
+      def.gatherer.gatherPerTickMilli[res] = Math.max(1, applyNumericOp(cur, mod.op, mod.value));
+    }
+    return;
+  }
+  if (parts[0] === 'combat' && def.combat && def.combat.weapons[0]) {
+    const w = def.combat.weapons[0];
+    if (parts[1] === 'primaryMaxRangeMilli') {
+      w.maxRangeMilli = Math.max(0, applyNumericOp(w.maxRangeMilli, mod.op, mod.value));
+    } else if (parts[1] === 'primaryAttack' && parts[2]) {
+      const cls = parts[2] as keyof typeof w.damageByClass;
+      const cur = w.damageByClass[cls] ?? 0;
+      w.damageByClass[cls] = Math.max(0, applyNumericOp(cur, mod.op, mod.value));
+    }
+  }
+}
+
+/**
+ * Composable, mod-ready content registry.
+ * Loads base + expansion/mod ContentPacks in deterministic dependency order.
+ */
+export class ContentRegistry {
+  readonly packIds: string[] = [];
+  readonly ages = new Map<AgeId, AgeDef>();
+  readonly entities = new Map<string, EntityDef>();
+  readonly techs = new Map<string, TechDef>();
+  readonly civilizations = new Map<string, CivilizationDef>();
+  readonly mapTemplates = new Map<string, MapTemplateDef>();
+  readonly triggers = new Map<string, TriggerDef>();
+
+  constructor(packs: readonly ContentPack[]) {
+    const sorted = this.sortByDependencies(packs);
+    for (const rawPack of sorted) {
+      const pack = ContentPackSchema.parse(rawPack);
+      this.packIds.push(pack.id);
+      for (const age of pack.ages) this.ages.set(age.id, age);
+      for (const entity of pack.entities) this.entities.set(entity.id, entity);
+      for (const tech of pack.techs) this.techs.set(tech.id, tech);
+      for (const civ of pack.civilizations) this.civilizations.set(civ.id, civ);
+      for (const tpl of pack.mapTemplates) this.mapTemplates.set(tpl.id, tpl);
+      for (const trg of pack.triggers) this.triggers.set(trg.id, trg);
+    }
+  }
+
+  private sortByDependencies(packs: readonly ContentPack[]): ContentPack[] {
+    const byId = new Map<string, ContentPack>();
+    for (const p of packs) byId.set(p.id, p);
+
+    const visited = new Set<string>();
+    const visiting = new Set<string>();
+    const result: ContentPack[] = [];
+
+    const visit = (id: string) => {
+      if (visited.has(id)) return;
+      if (visiting.has(id)) {
+        throw new Error(`Circular ContentPack dependency detected at "${id}"`);
+      }
+      const pack = byId.get(id);
+      if (!pack) {
+        throw new Error(`Missing required ContentPack dependency "${id}"`);
+      }
+      visiting.add(id);
+      for (const dep of pack.dependencies) {
+        visit(dep);
+      }
+      visiting.delete(id);
+      visited.add(id);
+      result.push(pack);
+    };
+
+    for (const p of packs) visit(p.id);
+    return result;
+  }
+
+  getEntity(id: string): EntityDef {
+    const def = this.entities.get(id);
+    if (!def) throw new Error(`Unknown entity definition: ${id}`);
+    return def;
+  }
+
+  getCivilization(id: string): CivilizationDef {
+    const civ = this.civilizations.get(id);
+    if (!civ) throw new Error(`Unknown civilization: ${id}`);
+    return civ;
+  }
+
+  getTech(id: string): TechDef {
+    const tech = this.techs.get(id);
+    if (!tech) throw new Error(`Unknown tech: ${id}`);
+    return tech;
+  }
+
+  getAge(id: AgeId): AgeDef {
+    const age = this.ages.get(id);
+    if (!age) throw new Error(`Unknown age: ${id}`);
+    return age;
+  }
+
+  /**
+   * Resolves an entity's effective stats for a given civilization, age, and researched techs
+   * using declarative StatModifiers (zero hardcoded civ/tech branching).
+   */
+  resolveEntityDef(
+    defId: string,
+    civId: string,
+    currentAge: AgeId,
+    researchedTechIds: ReadonlySet<string>,
+  ): EntityDef {
+    const base = this.getEntity(defId);
+    const civ = this.civilizations.get(civId);
+    const resolved: EntityDef = structuredClone(base);
+
+    const allMods: StatModifier[] = [];
+    if (civ) {
+      allMods.push(...civ.modifiers);
+    }
+    for (const techId of researchedTechIds) {
+      const tech = this.techs.get(techId);
+      if (tech) allMods.push(...tech.modifiers);
+    }
+
+    const curRank = ageRank(currentAge);
+    for (const mod of allMods) {
+      if (!matchesSelector(resolved, mod)) continue;
+      if (mod.condition?.minAge && curRank < ageRank(mod.condition.minAge)) continue;
+      if (mod.condition?.maxAge && curRank > ageRank(mod.condition.maxAge)) continue;
+      if (mod.condition?.requiresTech && !researchedTechIds.has(mod.condition.requiresTech)) {
+        continue;
+      }
+      applyStatModifierToClone(resolved, mod);
+    }
+
+    return resolved;
+  }
+}

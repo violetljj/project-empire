@@ -1,0 +1,48 @@
+import type { MapTemplateDef } from '@empire/contracts';
+
+export const BASE_MAP_TEMPLATES: MapTemplateDef[] = [
+  {
+    id: 'open_plains',
+    displayName: '开阔平原',
+    description: '起伏丘陵与零散林地，视野开阔、节奏紧凑的经典遭遇战战场。',
+    biome: 'temperate',
+    defaultSizeTiles: 80,
+    waterCoveragePercent: 4,
+    forestDensityPercent: 18,
+    elevationBands: 3,
+    centerResourceCluster: false,
+  },
+  {
+    id: 'blackwood_pass',
+    displayName: '密林险道',
+    description: '大片密林切割战场，仅存狭窄林间通道，适合筑墙发育与后期破林推进。',
+    biome: 'forest',
+    defaultSizeTiles: 96,
+    waterCoveragePercent: 3,
+    forestDensityPercent: 48,
+    elevationBands: 2,
+    centerResourceCluster: false,
+  },
+  {
+    id: 'golden_basin',
+    displayName: '中央金盆',
+    description: '地图中央蕴藏巨量黄金与石材，各方围绕高地矿盆展开激烈争夺。',
+    biome: 'golden_highland',
+    defaultSizeTiles: 96,
+    waterCoveragePercent: 5,
+    forestDensityPercent: 20,
+    elevationBands: 4,
+    centerResourceCluster: true,
+  },
+  {
+    id: 'twin_rivers',
+    displayName: '双河渡口',
+    description: '两条宽阔河流贯穿地图，浅滩渡口成为必争兵家要塞（原生预留海战水域）。',
+    biome: 'riverlands',
+    defaultSizeTiles: 96,
+    waterCoveragePercent: 22,
+    forestDensityPercent: 22,
+    elevationBands: 3,
+    centerResourceCluster: false,
+  },
+];
