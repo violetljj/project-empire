@@ -1,0 +1,116 @@
+import * as THREE from 'three';
+
+// Reuse the terrain's own diagonals. A tangent quad would slice through the next face at a crest.
+const PROJECT_TO_TERRAIN = `
+  uniform highp sampler2D groundHeights;
+  uniform float lift;
+  varying vec2 vMark;
+  void main() {
+    vec3 centre = modelMatrix[3].xyz;
+    ivec2 size = textureSize(groundHeights, 0);
+    ivec2 cell = clamp(ivec2(floor(centre.xz) + position.xz), ivec2(0), size - 1);
+    float groundY = texelFetch(groundHeights, cell, 0).r;
+    vec3 world = vec3(float(cell.x), groundY + lift, float(cell.y));
+    vec3 right = modelMatrix[0].xyz;
+    vec3 forward = modelMatrix[2].xyz;
+    vec3 delta = world - centre;
+    vMark = vec2(dot(delta, right) / dot(right, right), dot(delta, forward) / dot(forward, forward));
+    gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+  }`;
+
+export class SelectionRings {
+  private readonly patches = new Map<number, THREE.BufferGeometry>();
+  private readonly inks = new Map<string, THREE.ShaderMaterial>();
+  private readonly heights: THREE.DataTexture;
+  private readonly contact: THREE.ShaderMaterial;
+
+  constructor(terrain: THREE.Mesh, width: number, height: number) {
+    const vertices = terrain.geometry.getAttribute('position');
+    const field = new Float32Array(vertices.count);
+    for (let i = 0; i < field.length; i++) field[i] = vertices.getY(i);
+    this.heights = new THREE.DataTexture(field, width + 1, height + 1, THREE.RedFormat, THREE.FloatType);
+    this.heights.needsUpdate = true;
+    this.contact = new THREE.ShaderMaterial({
+      uniforms: { groundHeights: { value: this.heights }, lift: { value: 0.030 } },
+      transparent: true, depthWrite: false, toneMapped: false,
+      vertexShader: PROJECT_TO_TERRAIN,
+      fragmentShader: `varying vec2 vMark; void main() {
+        float a = 1.0 - smoothstep(0.04, 1.0, dot(vMark, vMark));
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(0.028, 0.024, 0.015, a * a * 0.23);
+        #include <colorspace_fragment>
+      }`,
+    });
+  }
+
+  private patch(radius: number): THREE.BufferGeometry {
+    const span = Math.ceil(radius) + 1;
+    let geo = this.patches.get(span);
+    if (geo) return geo;
+    const coords: number[] = [], indices: number[] = [];
+    const stride = span * 2 + 1;
+    for (let z = -span; z <= span; z++) {
+      for (let x = -span; x <= span; x++) {
+        const i = coords.length / 3;
+        coords.push(x, 0, z);
+        if (x < span && z < span) indices.push(i, i + stride, i + 1, i + 1, i + stride, i + stride + 1);
+      }
+    }
+    geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3));
+    geo.setIndex(indices);
+    this.patches.set(span, geo);
+    return geo;
+  }
+
+  createContactShadow(radius: number): THREE.Mesh {
+    const shadow = new THREE.Mesh(this.patch(radius), this.contact);
+    shadow.scale.set(radius * 0.87, 1, radius * 0.72);
+    return shadow;
+  }
+
+  create(radius: number, color: THREE.Color, hover: boolean): THREE.Mesh {
+    const key = color.getHexString() + (hover ? 'h' : 's');
+    let material = this.inks.get(key);
+    if (!material) {
+      material = new THREE.ShaderMaterial({
+        uniforms: { ink: { value: color }, hover: { value: hover ? 1 : 0 },
+          groundHeights: { value: this.heights }, lift: { value: hover ? 0.039 : 0.036 } },
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        vertexShader: PROJECT_TO_TERRAIN,
+        fragmentShader: `uniform vec3 ink; uniform float hover; varying vec2 vMark;
+          void main() {
+            float r = length(vMark);
+            float aa = max(fwidth(r), 0.004);
+            float stroke = 1.0 - smoothstep(aa * 0.16, aa * 1.05, abs(r - 0.88));
+            float inner = 1.0 - smoothstep(0.0, aa * 0.88, abs(r - 0.795));
+            float brass = (1.0 - smoothstep(aa * 0.15, aa * 0.9, min(abs(vMark.x), abs(vMark.y))))
+              * (1.0 - smoothstep(0.020, 0.037 + aa, abs(r - 0.895)));
+            float aura = 1.0 - smoothstep(0.02, 0.105, abs(r - 0.87));
+            float opacity = max(stroke * 0.90, max(brass, inner * (0.44 - 0.28 * hover)));
+            opacity = max(opacity, aura * 0.11);
+            if (opacity < 0.015) discard;
+            gl_FragColor = vec4(mix(ink, vec3(1.0, 0.89, 0.6), brass * 0.8), opacity);
+            #include <colorspace_fragment>
+          }`,
+      });
+      this.inks.set(key, material);
+    }
+    const ring = new THREE.Mesh(this.patch(radius * 1.15), material);
+    ring.scale.setScalar(radius * (hover ? 1.07 : 1.15));
+    ring.position.y = hover ? 0.004 : 0.002;
+    ring.visible = false;
+    return ring;
+  }
+
+  dispose(): void {
+    this.patches.forEach((g) => g.dispose());
+    this.heights.dispose();
+    this.contact.dispose();
+    this.inks.forEach((m) => m.dispose());
+  }
+}

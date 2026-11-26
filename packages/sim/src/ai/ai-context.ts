@@ -1,6 +1,6 @@
 import {
   SIM_TPS, type AIDifficulty, type EntityDef, type PlayerView, type ResourceBundle,
-  type SimCommand, type VisibleEntityView,
+  type SimCommand, type TechDef, type Vec2i, type VisibleEntityView,
 } from '@empire/contracts';
 
 export interface DifficultyRules {
@@ -62,6 +62,11 @@ export interface AIFrame {
   enemyDefs: ReadonlyMap<string, EntityDef>;
   buildings: readonly EntityDef[];
   disabled: ReadonlySet<string>;
+  uniqueUnit?: string;
+  uniqueTechs: ReadonlySet<string>;
+  techs: readonly TechDef[];
+  researched: ReadonlySet<string>;
+  safeLeg: (from: Vec2i, to: Vec2i) => boolean;
   rules: DifficultyRules;
   own: VisibleEntityView[];
   workers: VisibleEntityView[];

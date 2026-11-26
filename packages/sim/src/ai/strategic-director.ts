@@ -1,10 +1,11 @@
 import {
-  AGE_ORDER, type AgeDef, type AgeId, type CivilizationDef, type EntityDef, type ResourceBundle,
-  type VisibleEntityView,
+  AGE_ORDER, SIM_TPS, type AgeDef, type AgeId, type CivilizationDef, type EntityDef, type PlayerView,
+  type ResourceBundle, type VisibleEntityView,
 } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
 import { resourceKeys } from './ai-context.js';
 import type { ScoutMemory } from './scout-memory.js';
+import { researchOptions, upgradeBuilding } from './research-planner.js';
 
 type Strategy = CivilizationDef['aiPreferredStrategy'];
 interface Opening {
@@ -23,13 +24,30 @@ const openings: Record<Strategy, Opening> = {
 };
 
 function trainedUnits(building: EntityDef, frame: AIFrame): EntityDef[] {
+  if (frame.disabled.has(building.id)) return [];
   const result: EntityDef[] = [];
-  for (const id of building.production?.trainableIds ?? []) {
+  const ids = new Set(building.production?.trainableIds);
+  if (frame.uniqueUnit && building.tags.includes('castle')) ids.add(frame.uniqueUnit);
+  for (const id of ids) {
     if (frame.disabled.has(id)) continue;
     const unit = frame.defs.get(id);
-    if (unit?.cost && AGE_ORDER.indexOf(unit.age) <= AGE_ORDER.indexOf(frame.view.age)) result.push(unit);
+    if (unit?.kind === 'unit' && unit.cost && AGE_ORDER.indexOf(unit.age) <= AGE_ORDER.indexOf(frame.view.age)) result.push(unit);
   }
   return result;
+}
+
+/** Put resolved civilization and technology bonuses on the same scale as opening preferences. */
+function efficiencyBonus(unit: EntityDef, base: EntityDef): number {
+  const change = (actual: number, original: number) =>
+    Math.max(-30, Math.min(40, Math.trunc(100 * (actual - original) / Math.max(1, original))));
+  const basePrice = resourceKeys.reduce((n, key) => n + (base.cost?.[key] ?? 0), 0);
+  const price = resourceKeys.reduce((n, key) => n + (unit.cost?.[key] ?? 0), 0);
+  const weapon = unit.combat?.weapons[0], ordinary = base.combat?.weapons[0];
+  const damage = (w: typeof weapon) => (w?.damageByClass.melee ?? 0) + (w?.damageByClass.pierce ?? 0);
+  return Math.trunc((change(unit.health?.maxHp ?? 0, base.health?.maxHp ?? 0) +
+    change(damage(weapon), damage(ordinary)) +
+    change(weapon?.maxRangeMilli ?? 0, ordinary?.maxRangeMilli ?? 0) -
+    change(unit.trainTicks, base.trainTicks) - change(price, basePrice)) / 2);
 }
 
 export interface StrategyPlan {
@@ -44,24 +62,53 @@ export interface StrategyPlan {
   threat?: VisibleEntityView;
   demand: ResourceBundle;
   unitScores: Map<string, number>;
+  siegeGoal: number;
+  fort?: VisibleEntityView;
 }
+
+type Job =
+  | { kind: 'unit'; until: number; pop: number; unitId: string; previousId: number }
+  | { kind: 'age'; until: number; age: AgeId; pop: 0 }
+  | { kind: 'tech'; until: number; techId: string; pop: 0 };
 
 /** Objective is recomputed from completed infrastructure, sightings, and age, so losing a
  * producer or a new counter matchup can change the build order without a scripted tick. */
 export class StrategicDirector {
   // PlayerView omits queue contents. Only remember our own paid orders and their advertised time.
-  private readonly production = new Map<number, { until: number; pop: number }>();
+  private readonly production = new Map<number, Job>();
+  readonly researched = new Set<string>();
   private age?: AgeId;
+  private ageStart = 0;
   private recruited = 0;
+
+  observe(view: PlayerView): void {
+    // The AI leaves at most one paid job at each producer. Research advances each tick
+    // while its building exists. Never use an incomplete or destroyed lab as a prerequisite.
+    const finished: Array<{ tick: number; producer: number; tech: string }> = [];
+    for (const [id, job] of this.production) {
+      const host = view.ownEntities.find(e => e.id === id);
+      if (!host || (host.constructionProgress ?? 1) < 1) {
+        this.production.delete(id);
+      } else if (view.tick >= job.until) {
+        if (job.kind === 'age' && AGE_ORDER.indexOf(view.age) < AGE_ORDER.indexOf(job.age)) continue;
+        if (job.kind === 'unit' && view.population + job.pop > view.populationCap &&
+          !view.ownEntities.some(e => e.id > job.previousId && e.defId === job.unitId)) continue;
+        if (job.kind === 'tech') finished.push({ tick: job.until, producer: id, tech: job.techId });
+        this.production.delete(id);
+      }
+    }
+    // Multipliers and additive bonuses can compose differently after rounding. Replay
+    // the actual completion order even if several jobs finished between decisions.
+    finished.sort((a, b) => a.tick - b.tick || a.producer - b.producer);
+    for (const job of finished) this.researched.add(job.tech);
+  }
 
   plan(frame: AIFrame, strategy: Strategy, memory: ScoutMemory, nextAge?: AgeDef): StrategyPlan {
     const { view, defs, workers, army, home, rules } = frame;
     if (this.age !== view.age) {
       this.age = view.age;
+      this.ageStart = view.tick;
       this.recruited = 0;
-    }
-    for (const [id, job] of this.production) {
-      if (job.until <= view.tick || !frame.own.some(e => e.id === id)) this.production.delete(id);
     }
     const opening = openings[strategy];
     const rank = AGE_ORDER.indexOf(view.age);
@@ -79,6 +126,13 @@ export class StrategicDirector {
     const armyGoal = nextAge ? Math.max(opening.firstArmy, rules.attackSize) + 1 + rank * 4 + (threat ? 4 : 0) : rules.targetWorkers * 2;
     const counts = new Map<string, number>();
     for (const unit of army) counts.set(unit.defId, (counts.get(unit.defId) ?? 0) + 1);
+    const fort = memory.contacts.find(e => {
+      const d = frame.enemyDefs.get(e.defId);
+      return d?.kind === 'building' && (d.tags.includes('wall') || (d.combat && e.maxHp >= 1000));
+    });
+    const stalled = view.tick - this.ageStart >= SIM_TPS * 60 && army.length >= rules.attackSize;
+    const siegeGoal = rank >= AGE_ORDER.indexOf('castle') && rules.microDepth >= 2 && (fort || stalled) ?
+      Math.min(3, 1 + Math.floor(army.length / 10)) : 0;
     // Key presence is meaningful: zero cavalry armor still identifies a cavalry target.
     const enemies = memory.contacts.map(e => frame.enemyDefs.get(e.defId)).filter(
       (d): d is EntityDef => !!d && !!d.health && (d.tags.includes('military') || d.tags.includes('wall') || d.tags.includes('landmark')),
@@ -103,7 +157,10 @@ export class StrategicDirector {
           }
           if (weapon.splashRadiusMilli && enemy.tags.includes('archer')) counter += 8;
         }
-        const value = 30 + preference + 8 * AGE_ORDER.indexOf(unit.age) +
+        const elite = unit.id === frame.uniqueUnit ? 24 : 0;
+        const siege = siegeGoal && unit.tags.includes('siege') ? (fort && !weapon.splashRadiusMilli ? 24 : 14) : 0;
+        const value = 30 + preference + elite + siege + efficiencyBonus(unit, frame.enemyDefs.get(unit.id) ?? unit) +
+          8 * AGE_ORDER.indexOf(unit.age) +
           Math.trunc(counter * rules.counterWeight / Math.max(1, enemies.length)) -
           Math.trunc(36 * (counts.get(unit.id) ?? 0) / Math.max(1, army.length));
         unitScores.set(unit.id, value);
@@ -114,8 +171,9 @@ export class StrategicDirector {
     producers.sort((a, b) => b.value - a.value || (a.def.id < b.def.id ? -1 : a.def.id > b.def.id ? 1 : 0));
     const existing = new Set(buildings.map(e => e.defId));
     const bestExisting = producers.find(p => existing.has(p.def.id));
-    const missing = (!ageReady && producers.find(p => !existing.has(p.def.id) && p.def.age === view.age)) ||
-      producers.find(p => !existing.has(p.def.id));
+    const potential = producers.filter(p => !existing.has(p.def.id) &&
+      (!p.def.tags.includes('castle') || (p.def.cost && frame.budget.canAfford(p.def.cost))));
+    const missing = (!ageReady && potential.find(p => p.def.age === view.age)) || potential[0];
     let militaryBuilding: EntityDef | undefined;
     if (missing && workers.length >= opening.barracksWorkers &&
       (!bestExisting || missing.value > bestExisting.value + 5 ||
@@ -128,10 +186,24 @@ export class StrategicDirector {
     if (!militaryBuilding && nextAge && !ageReady && rank > 0 &&
         workers.length >= ageWorkers && buildings.filter(e => defs.get(e.defId)?.age === view.age).length <
         nextAge.requiredPreviousAgeBuildings) {
-      militaryBuilding = producers.find(p => p.def.age === view.age)?.def;
+      militaryBuilding = producers.find(p => p.def.age === view.age && !p.def.tags.includes('castle'))?.def;
     }
 
-    const frontierDefense = (threat || (rank >= 1 && !ageReady && workers.length >= workerGoal)) ?
+    const castle = rules.microDepth > 0 ? frame.buildings.find(d => d.tags.includes('castle') && !existing.has(d.id)) : undefined;
+    if (rules.microDepth > 0 && rank > 0 && bestExisting && (army.length >= 2 || workers.length >= ageWorkers)) {
+      const smith = upgradeBuilding(frame, unitScores);
+      // The first fighting producer of the new age opens the army. Its next support
+      // building should improve that army before duplicating another production line.
+      if (smith && (!militaryBuilding || existing.has(militaryBuilding.id) ||
+          buildings.some(e => defs.get(e.defId)?.age === view.age))) militaryBuilding = smith;
+    }
+    if (siegeGoal) {
+      const workshop = producers.find(p => p.def.tags.includes('siege_production') &&
+        trainedUnits(p.def, frame).some(u => u.tags.includes('siege')));
+      if (workshop && !existing.has(workshop.def.id)) militaryBuilding = workshop.def;
+    }
+    const frontierDefense = castle?.cost && frame.budget.canAfford(castle.cost) ? castle :
+      (threat || (rank >= 1 && !ageReady && workers.length >= workerGoal)) ?
       frame.buildings.filter(d => d.tags.includes('defense') && d.combat && !existing.has(d.id))
         .sort((a, b) => AGE_ORDER.indexOf(b.age) - AGE_ORDER.indexOf(a.age))[0] : undefined;
     const demand = { ...opening.weights };
@@ -143,11 +215,24 @@ export class StrategicDirector {
       if (rank > 0 || key === 'food') demand[key] += Math.min(38, Math.ceil(Math.max(0, need - view.resources[key]) / 15));
       if (militaryBuilding?.cost && view.resources[key] < militaryBuilding.cost[key]) demand[key] += 18;
       if (frontierDefense?.cost && view.resources[key] < frontierDefense.cost[key]) demand[key] += 12;
+      if (castle?.cost && castle.cost[key] > view.resources[key]) demand[key] += 18;
       if (key !== 'food' && view.resources[key] > Math.max(180, need * 2)) demand[key] = Math.ceil(demand[key] / 3);
     }
     return { armyGoal, workerGoal, ageWorkers, ageReady, advance: nextAge,
       firstProducer: bestExisting ? undefined : missing?.def,
-      militaryBuilding, frontierDefense, threat, demand, unitScores };
+      militaryBuilding, frontierDefense, threat, demand, unitScores, siegeGoal, fort };
+  }
+
+  private research(frame: AIFrame, host: VisibleEntityView, building: EntityDef, scores: Map<string, number>,
+    pending: Set<string>, reserve?: AgeDef): boolean {
+    const tech = researchOptions(frame, building, scores).find(t =>
+      !pending.has(t.id) && frame.budget.canAfford(t.cost) && (!reserve || resourceKeys.every(k =>
+        t.cost[k] === 0 || frame.budget.funds[k] - t.cost[k] >= reserve.advanceCost[k])));
+    if (!tech || !frame.budget.issue({ type: 'research', playerId: frame.view.playerId,
+      buildingId: host.id, techId: tech.id }, tech.cost)) return false;
+    this.production.set(host.id, { kind: 'tech', until: frame.view.tick + tech.researchTicks, techId: tech.id, pop: 0 });
+    pending.add(tech.id);
+    return true;
   }
 
   produce(frame: AIFrame, plan: StrategyPlan): void {
@@ -160,21 +245,44 @@ export class StrategicDirector {
     const center = available.find(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
     if (center && plan.advance && plan.ageReady && frame.workers.length >= plan.ageWorkers &&
       budget.issue({ type: 'advance_age', playerId: view.playerId, buildingId: center.id, targetAge: plan.advance.id }, plan.advance.advanceCost)) {
-      this.production.set(center.id, { until: view.tick + plan.advance.advanceTicks, pop: 0 });
+      this.production.set(center.id, { kind: 'age', until: view.tick + plan.advance.advanceTicks, age: plan.advance.id, pop: 0 });
     }
     let workerCount = frame.workers.length, armyCount = frame.army.length;
     const workerFood = frame.workers.length ? frame.defs.get(frame.workers[0]!.defId)?.cost?.food ?? 0 : 0;
+    const jobs = [...this.production.values()];
+    const advancing = jobs.some(j => j.kind === 'age');
+    const pendingTechs = new Set(jobs.flatMap(j => j.kind === 'tech' ? [j.techId] : []));
+    const fieldAndQueue = [...frame.army.map(e => e.defId), ...jobs.flatMap(j => j.kind === 'unit' ? [j.unitId] : [])];
+    let siegeCount = fieldAndQueue.filter(id => frame.defs.get(id)?.tags.includes('siege')).length;
+    let eliteCount = fieldAndQueue.filter(id => id === frame.uniqueUnit).length;
+    const previousId = frame.own.at(-1)?.id ?? 0;
+    // Keep the center free while the final prerequisite building is going up as well.
+    const savingForAge = plan.advance && !advancing && workerCount >= plan.ageWorkers &&
+      resourceKeys.every(k => view.resources[k] * 4 >= plan.advance!.advanceCost[k] * 3);
     for (const producer of available) {
       if (!budget.available(producer.id)) continue;
-      const choices = trainedUnits(frame.defs.get(producer.defId)!, frame).filter(u =>
-        u.gatherer ? workerCount < plan.workerGoal : plan.unitScores.has(u.id) && armyCount < plan.armyGoal);
-      choices.sort((a, b) => (plan.unitScores.get(b.id) ?? 0) - (plan.unitScores.get(a.id) ?? 0));
+      const building = frame.defs.get(producer.defId)!;
+      if (frame.disabled.has(building.id)) continue;
+      const roster = trainedUnits(building, frame);
+      const needSpecialist = (u: EntityDef) =>
+        (u.id === frame.uniqueUnit && eliteCount === 0) || (u.tags.includes('siege') && siegeCount < plan.siegeGoal);
+      const priorityUnit = roster.some(u => u.cost && needSpecialist(u) && budget.canAfford(u.cost) &&
+        view.population + reservedPop + u.populationCost <= view.populationCap);
+      const canResearch = frame.rules.microDepth > 0 && view.age !== 'dark' && !priorityUnit &&
+        (!building.production?.canAdvanceAge || (!savingForAge && workerCount >= Math.min(8, plan.workerGoal))) &&
+        (building.production?.researchableIds.length || building.tags.includes('castle') ||
+          frame.techs.some(t => t.researchedAtIds.includes(building.id)));
+      if (canResearch && this.research(frame, producer, building, plan.unitScores, pendingTechs,
+        savingForAge ? plan.advance : undefined)) continue;
+      const choices = roster.filter(u => u.gatherer ? workerCount < plan.workerGoal :
+        plan.unitScores.has(u.id) && (armyCount < plan.armyGoal || needSpecialist(u)));
+      choices.sort((a, b) => Number(needSpecialist(b)) - Number(needSpecialist(a)) ||
+        (plan.unitScores.get(b.id) ?? 0) - (plan.unitScores.get(a.id) ?? 0));
       for (const unit of choices) {
         if (view.population + reservedPop + unit.populationCost > view.populationCap) continue;
-        if (!unit.gatherer && !plan.threat) {
+        if (!unit.gatherer && !plan.threat && !needSpecialist(unit)) {
           // Keep replacing field casualties after the next age is paid for. Before then,
           // repeated tower losses must not consume the same age-up food indefinitely.
-          const advancing = [...this.production.values()].some(job => job.pop === 0);
           if (plan.advance && this.recruited >= plan.armyGoal && !advancing &&
               resourceKeys.some(k => (unit.cost?.[k] ?? 0) > 0 &&
                 budget.funds[k] - (unit.cost?.[k] ?? 0) < plan.advance!.advanceCost[k])) continue;
@@ -182,10 +290,16 @@ export class StrategicDirector {
           if (workerCount < investWorkers && budget.funds.food < (unit.cost?.food ?? 0) + workerFood) continue;
         }
         if (!budget.issue({ type: 'train', playerId: view.playerId, buildingId: producer.id, unitDefId: unit.id, count: 1 }, unit.cost)) continue;
-        this.production.set(producer.id, { until: view.tick + unit.trainTicks, pop: unit.populationCost });
+        this.production.set(producer.id, { kind: 'unit', until: view.tick + unit.trainTicks,
+          pop: unit.populationCost, unitId: unit.id, previousId });
         reservedPop += unit.populationCost;
         if (unit.gatherer) workerCount++;
-        else { armyCount++; this.recruited++; }
+        else {
+          armyCount++;
+          this.recruited++;
+          if (unit.id === frame.uniqueUnit) eliteCount++;
+          if (unit.tags.includes('siege')) siegeCount++;
+        }
         break;
       }
     }

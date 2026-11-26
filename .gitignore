@@ -9,9 +9,14 @@ dist-types/
 
 # Logs & temp
 *.log
+*.tmp
 .vite/
 .cache/
 tmp/
+.task*-benchmark/
+**/cli-check-*/
+**/emit-smoke-*/
+tools/qa-visual/out/
 
 # Blender backups & preview renders
 *.blend1

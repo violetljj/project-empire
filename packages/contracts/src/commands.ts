@@ -3,9 +3,18 @@ import {
   AgeIdSchema,
   CombatStanceSchema,
   FormationTypeSchema,
+  GAIA_PLAYER_ID,
+  ResourceBundleSchema,
   ResourceTypeSchema,
   Vec2iSchema,
 } from './primitives.js';
+
+export const RevealModeSchema = z.enum(['normal', 'explored', 'visible']);
+export const DebugFlagsSchema = z.object({
+  instantBuild: z.boolean(),
+  revealMode: RevealModeSchema,
+});
+export type DebugFlags = z.infer<typeof DebugFlagsSchema>;
 
 const BaseCommandSchema = z.object({
   playerId: z.number().int().min(0),
@@ -101,6 +110,30 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     action: z.enum(['buy', 'sell']),
     resource: ResourceTypeSchema,
     amount: z.number().int().positive(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('debug_grant_resources'),
+    resources: ResourceBundleSchema,
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('debug_set_age'),
+    age: AgeIdSchema,
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('debug_spawn_entity'),
+    ownerId: z.number().int().min(GAIA_PLAYER_ID),
+    defId: z.string().min(1),
+    tileX: z.number().int().min(0),
+    tileY: z.number().int().min(0),
+    complete: z.boolean().optional(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('debug_set_flags'),
+    ...DebugFlagsSchema.partial().shape,
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('debug_kill_entities'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
   }),
 ]);
 export type SimCommand = z.infer<typeof SimCommandSchema>;

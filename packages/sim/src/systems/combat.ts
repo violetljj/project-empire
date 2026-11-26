@@ -4,6 +4,7 @@ import {
   type EntityId,
   type PlayerId,
   type SimEvent,
+  type WeaponDef,
 } from '@empire/contracts';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile } from '@empire/math';
 import type { NavGrid } from '../nav/nav-grid.js';
@@ -20,6 +21,7 @@ export interface CombatContext {
   mapWidth: number;
   events: SimEvent[];
   getDef: (entity: SimEntity) => EntityDef;
+  isTileVisible: (team: number, tx: number, ty: number) => boolean;
   onEntityDied: (entity: SimEntity) => void;
 }
 
@@ -48,7 +50,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
     const p = ctx.projectiles[i]!;
     p.elapsedTicks++;
     if (p.elapsedTicks >= p.totalTicks) {
-      applyProjectileImpact(ctx, p);
+      applyProjectileImpact(ctx, p, orderedIds);
       ctx.projectiles.splice(i, 1);
     } else {
       const num = p.elapsedTicks;
@@ -84,44 +86,36 @@ export function stepCombatSystem(ctx: CombatContext): void {
     if (!owner) continue;
 
     const weapon = aDef.combat.weapons[0]!;
+    const canChase = Boolean(aDef.locomotion) && attacker.stance !== 'stand_ground';
     let target =
       attacker.targetEntityId !== undefined ? ctx.entities.get(attacker.targetEntityId) : undefined;
 
-    if (target) {
-      const targetOwner = ctx.players.get(target.ownerId);
-      const isFriendly = Boolean(targetOwner && targetOwner.team === owner.team);
-      if (target.action === 'dead' || target.garrisonedInId !== undefined || isFriendly) {
-        attacker.targetEntityId = undefined;
-        target = undefined;
-        if (attacker.action === 'attacking') attacker.action = 'idle';
+    if (attacker.targetEntityId !== undefined &&
+        (!target || !canTarget(ctx, attacker, target, aDef, owner.team, weapon, canChase))) {
+      attacker.targetEntityId = undefined;
+      target = undefined;
+      if (attacker.action === 'attacking') {
+        attacker.waypoints = [];
+        attacker.action = attacker.attackMoveTarget ? 'moving' : 'idle';
       }
     }
 
     // Auto-acquire enemy within aggro range if idle or attack-moving
     if (!target && attacker.stance !== 'no_attack' && (attacker.action === 'idle' || attacker.attackMoveTarget)) {
-      target = findNearestEnemy(ctx, attacker, owner.team, aDef.combat.aggroRangeMilli);
+      target = findNearestEnemy(ctx, orderedIds, attacker, aDef, owner.team, weapon, canChase);
       if (target) attacker.targetEntityId = target.id;
     }
 
     if (!target) continue;
 
-    const dist = distMilli(attacker.x, attacker.y, target.x, target.y);
     const tDef = ctx.getDef(target);
-    const targetHalfSize =
-      tDef.footprint.shape === 'grid'
-        ? ((tDef.footprint.tilesX ?? 1) * 500)
-        : (tDef.footprint.radiusMilli ?? 300);
-    const effectiveRange = weapon.maxRangeMilli + targetHalfSize;
-
-    if (dist > effectiveRange) {
-      if (aDef.locomotion && attacker.stance !== 'stand_ground') {
-        if (attacker.waypoints.length === 0) {
-          attacker.waypoints = ctx.nav.findPath(
-            { x: attacker.x, y: attacker.y },
-            { x: target.x, y: target.y },
-            aDef.footprint.passabilityMask,
-          );
-        }
+    if (distanceSquared(attacker, target) > strikeRange(weapon, tDef) ** 2) {
+      if (canChase && attacker.waypoints.length === 0) {
+        attacker.waypoints = ctx.nav.findPath(
+          { x: attacker.x, y: attacker.y },
+          { x: target.x, y: target.y },
+          aDef.footprint.passabilityMask, undefined, owner.team,
+        );
       }
       continue;
     }
@@ -146,8 +140,10 @@ export function stepCombatSystem(ctx: CombatContext): void {
       );
       dealDamage(ctx, target, dmg);
     } else {
+      const dist = distMilli(attacker.x, attacker.y, target.x, target.y);
       const travelTicks = Math.max(1, Math.ceil(dist / weapon.projectileSpeedMilliPerTick));
-      const shots = weapon.burstCount + (attacker.garrisonedIds.length > 0 ? Math.min(5, attacker.garrisonedIds.length) : 0);
+      const arrowsPerUnitMilli = Math.round((aDef.garrison?.extraArrowsPerUnit ?? 0) * 1000);
+      const shots = weapon.burstCount + Math.trunc(attacker.garrisonedIds.length * arrowsPerUnitMilli / 1000);
       for (let s = 0; s < shots; s++) {
         ctx.projectiles.push({
           id: ctx.nextProjectileId(),
@@ -177,16 +173,19 @@ export function stepCombatSystem(ctx: CombatContext): void {
   }
 }
 
-function applyProjectileImpact(ctx: CombatContext, proj: SimProjectile): void {
+function applyProjectileImpact(ctx: CombatContext, proj: SimProjectile, orderedIds: readonly EntityId[]): void {
   const owner = ctx.players.get(proj.ownerId);
   if (proj.splashRadiusMilli > 0) {
-    for (const entity of ctx.entities.values()) {
-      if (entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
+    const radiusSq = proj.splashRadiusMilli ** 2;
+    for (const id of orderedIds) {
+      const entity = ctx.entities.get(id);
+      if (!entity || entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
       if (!proj.friendlyFire && owner) {
         const otherOwner = ctx.players.get(entity.ownerId);
         if (otherOwner && otherOwner.team === owner.team) continue;
       }
-      if (distMilli(proj.targetX, proj.targetY, entity.x, entity.y) <= proj.splashRadiusMilli) {
+      const hitDistSq = (entity.x - proj.targetX) ** 2 + (entity.y - proj.targetY) ** 2;
+      if (hitDistSq <= radiusSq) {
         const def = ctx.getDef(entity);
         if (!def.health) continue;
         const tElev = ctx.elevation[milliToTile(entity.y) * ctx.mapWidth + milliToTile(entity.x)] ?? 1;
@@ -196,12 +195,13 @@ function applyProjectileImpact(ctx: CombatContext, proj: SimProjectile): void {
           proj.sourceElevation,
           tElev,
         );
-        dealDamage(ctx, entity, dmg);
+        dealDamage(ctx, entity, 4 * hitDistSq > radiusSq ? Math.max(1, Math.trunc(dmg * 60 / 100)) : dmg);
       }
     }
   } else if (proj.targetEntityId !== undefined) {
     const target = ctx.entities.get(proj.targetEntityId);
     if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) return;
+    if (owner && !proj.friendlyFire && ctx.players.get(target.ownerId)?.team === owner.team) return;
     const def = ctx.getDef(target);
     if (!def.health) return;
     const tElev = ctx.elevation[milliToTile(target.y) * ctx.mapWidth + milliToTile(target.x)] ?? 1;
@@ -223,25 +223,50 @@ function dealDamage(ctx: CombatContext, target: SimEntity, dmg: number): void {
   }
 }
 
+// Squared milli-tile distances on the 256-tile map fit exactly in a JS integer.
+function distanceSquared(a: SimEntity, b: SimEntity): number {
+  return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+}
+
+function strikeRange(weapon: WeaponDef, target: EntityDef): number {
+  const fp = target.footprint;
+  const half = fp.shape === 'grid' ? Math.max(fp.tilesX ?? 1, fp.tilesY ?? 1) * 500 : fp.radiusMilli ?? 300;
+  return weapon.maxRangeMilli + half;
+}
+
+function canTarget(
+  ctx: CombatContext, attacker: SimEntity, target: SimEntity, aDef: EntityDef, team: number,
+  weapon: WeaponDef, canChase: boolean,
+): boolean {
+  if (target.action === 'dead' || target.garrisonedInId !== undefined ||
+      ctx.players.get(target.ownerId)?.team === team) return false;
+  const targetDef = ctx.getDef(target);
+  if (!targetDef.health) return false;
+  const d2 = distanceSquared(attacker, target);
+  if (d2 < weapon.minRangeMilli ** 2 || (!canChase && d2 > strikeRange(weapon, targetDef) ** 2)) return false;
+  // A newly spawned observer already sees its own sight disk between shared fog refreshes.
+  const tx = milliToTile(target.x);
+  const ty = milliToTile(target.y);
+  const sightDistance = (tx - milliToTile(attacker.x)) ** 2 + (ty - milliToTile(attacker.y)) ** 2;
+  return (aDef.visionRadiusTiles > 0 && sightDistance <= aDef.visionRadiusTiles ** 2) ||
+    ctx.isTileVisible(team, tx, ty);
+}
+
 function findNearestEnemy(
-  ctx: CombatContext,
-  attacker: SimEntity,
-  myTeam: number,
-  rangeMilli: number,
+  ctx: CombatContext, orderedIds: readonly EntityId[], attacker: SimEntity, aDef: EntityDef,
+  team: number, weapon: WeaponDef, canChase: boolean,
 ): SimEntity | undefined {
   let best: SimEntity | undefined;
-  let bestDist = rangeMilli;
-  for (const candidate of ctx.entities.values()) {
-    if (candidate.action === 'dead' || candidate.garrisonedInId !== undefined) continue;
-    const cOwner = ctx.players.get(candidate.ownerId);
-    if (!cOwner || cOwner.team === myTeam) continue;
-    const d = distMilli(attacker.x, attacker.y, candidate.x, candidate.y);
-    if (d <= bestDist) {
-      if (d < bestDist || (best && candidate.id < best.id)) {
-        bestDist = d;
-        best = candidate;
-      }
-    }
+  let bestSq = aDef.combat!.aggroRangeMilli ** 2;
+  for (const id of orderedIds) {
+    const candidate = ctx.entities.get(id);
+    if (!candidate || !ctx.players.has(candidate.ownerId)) continue;
+    const d2 = distanceSquared(attacker, candidate);
+    // IDs ascend, so the first candidate wins ties (including at the aggro limit).
+    if (d2 > bestSq || (best && d2 === bestSq)) continue;
+    if (!canTarget(ctx, attacker, candidate, aDef, team, weapon, canChase)) continue;
+    bestSq = d2;
+    best = candidate;
   }
   return best;
 }

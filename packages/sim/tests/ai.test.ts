@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
-  FogState, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS,
+  AGE_ORDER, FogState, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS,
   type AIDifficulty, type MapDocument, type PlayerView, type SimCommand, type Vec2i,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
@@ -314,4 +314,244 @@ describe('hierarchical AI', () => {
     expect(east.high).toBeGreaterThan(east.low);
     expect(west.high + east.high).toBeGreaterThan((west.low + east.low) * 1.2);
   }, 90_000);
+});
+
+// Scenario rules accelerate queues, never alter prices, prerequisites, bans, damage or gathering rates.
+// This isolates technology-tree correctness from the separate real-time economy and balance tests above.
+function trainingPack() {
+  const pack = structuredClone(BASE_CONTENT_PACK);
+  for (const civ of pack.civilizations) {
+    civ.startingResources = { food: 6500, wood: 4500, gold: 3500, stone: 1600 };
+    for (const stack of civ.startingUnits) {
+      if (registry.getEntity(stack.defId).gatherer) stack.count = 12;
+    }
+  }
+  for (const age of pack.ages) age.advanceTicks = Math.ceil(age.advanceTicks / 20);
+  for (const def of pack.entities) {
+    def.buildTicks = Math.ceil(def.buildTicks / 12);
+    def.trainTicks = Math.ceil(def.trainTicks / 8);
+  }
+  for (const tech of pack.techs) tech.researchTicks = Math.ceil(tech.researchTicks / 8);
+  return pack;
+}
+
+function trainingEngine(rules: ContentRegistry, civId: string, level: AIDifficulty, fortifiedEnemy = false) {
+  const map = plains();
+  map.placements = map.placements.filter(p => p.tileX < map.width / 2);
+  for (const [defId, tileX, tileY] of [
+    ['house', 6, 13], ['house', 9, 13], ['lumber_camp', 2, 23], ['mill', 16, 26],
+  ] as const) map.placements.push({ defId, tileX, tileY, ownerId: 0, facingMilliDeg: 0 });
+  if (fortifiedEnemy) map.placements.push({ defId: 'stone_wall', tileX: 17, tileY: 20, ownerId: 1, facingMilliDeg: 0 });
+  const players = [{
+    playerId: 0, name: civId, civId, team: 0, colorIndex: 0, isAI: true, aiDifficulty: level,
+  }];
+  if (fortifiedEnemy) players.push({ playerId: 1, name: 'Castle garrison', civId, team: 1, colorIndex: 1, isAI: false, aiDifficulty: level });
+  const sim = new SimEngine(rules, { seed: map.seed, map, players });
+  const ai = new StarterAIController(level, rules);
+  const civ = rules.getCivilization(civId);
+  const uniqueUnits = new Set([...rules.civilizations.values()].map(c => c.uniqueUnitId));
+  const uniqueTechs = new Set([...rules.civilizations.values()].flatMap(c => c.uniqueTechIds));
+  sim.setAIController(0, {
+    id: ai.id, difficulty: level,
+    decide(view) {
+      const orders = ai.decide(view);
+      for (const cmd of orders) {
+        if (cmd.type === 'build' || cmd.type === 'train') {
+          const id = cmd.type === 'build' ? cmd.buildingDefId : cmd.unitDefId;
+          expect(civ.disabledEntityIds, civId).not.toContain(id);
+          expect(AGE_ORDER.indexOf(rules.getEntity(id).age)).toBeLessThanOrEqual(AGE_ORDER.indexOf(view.age));
+          if (uniqueUnits.has(id)) expect(id).toBe(civ.uniqueUnitId);
+          if (cmd.type === 'train') {
+            const building = view.ownEntities.find(e => e.id === cmd.buildingId)!;
+            const producer = rules.getEntity(building.defId);
+            expect(producer.production?.trainableIds.includes(id) ||
+              (producer.tags.includes('castle') && civ.uniqueUnitId === id), id).toBe(true);
+          }
+        } else if (cmd.type === 'research') {
+          const tech = rules.getTech(cmd.techId);
+          const building = view.ownEntities.find(e => e.id === cmd.buildingId)!;
+          expect(tech.researchedAtIds).toContain(building.defId);
+          expect(civ.disabledTechIds).not.toContain(tech.id);
+          if (uniqueTechs.has(tech.id)) expect(civ.uniqueTechIds).toContain(tech.id);
+          expect(AGE_ORDER.indexOf(tech.age)).toBeLessThanOrEqual(AGE_ORDER.indexOf(view.age));
+          // The observer sees real completion, including any queue delay. The controller only gets view.
+          const completed = sim.players.get(0)!.researchedTechIds;
+          expect(completed.has(tech.id)).toBe(false);
+          expect(tech.requiresTechIds.every(id => completed.has(id)), tech.id).toBe(true);
+        }
+      }
+      return orders;
+    },
+  });
+  return sim;
+}
+
+describe('asymmetric civilization tech trees', () => {
+  const training = new ContentRegistry([trainingPack()]);
+  const civs = [...training.civilizations.keys()].sort();
+
+  it.each(civs)('%s reaches early Castle from Dark on standard and hard with legal orders and repeatable hashes', civId => {
+    expect(civs.length).toBeGreaterThanOrEqual(8);
+    function run(level: AIDifficulty) {
+      const sim = trainingEngine(training, civId, level);
+      const player = sim.players.get(0)!;
+      const ages = new Set([player.age]);
+      let deposits = 0, laterDeposits = 0;
+      let castleTick = 0;
+      const hasUpgrade = () => [...player.researchedTechIds].some(id => training.getTech(id).age !== 'dark');
+      const civ = training.getCivilization(civId);
+      const hasElite = () => sim.getPlayerView(0).ownEntities.some(e => e.defId === civ.uniqueUnitId);
+      const hasUniqueTech = () => civ.uniqueTechIds.some(id => player.researchedTechIds.has(id));
+      for (let t = 0; t < 3600; t++) {
+        const stock = { ...player.resources };
+        sim.step();
+        ages.add(player.age);
+        // Demand varies with civilization and the stocked scenario. Count actual returning
+        // shipments across all four resources, including income after the first advance.
+        for (const key of ['food', 'wood', 'gold', 'stone'] as const) {
+          const received = Math.max(0, player.resources[key] - stock[key]);
+          deposits += received;
+          if (player.age !== 'dark') laterDeposits += received;
+        }
+        if (!castleTick && player.age === 'castle') castleTick = sim.tick;
+        if (t % 32 === 31 && castleTick && sim.tick >= castleTick + 160 && deposits >= 30 && laterDeposits >= 10 &&
+            hasUpgrade() && (level === 'standard' || (hasUniqueTech() && hasElite()))) break;
+      }
+      expect([...ages], level).toEqual(expect.arrayContaining(['dark', 'feudal', 'castle']));
+      expect(deposits, level).toBeGreaterThanOrEqual(30);
+      expect(laterDeposits, level).toBeGreaterThanOrEqual(10);
+      expect(hasUpgrade(), level).toBe(true);
+      if (level === 'hard') {
+        expect(hasElite(), civ.uniqueUnitId).toBe(true);
+        expect(hasUniqueTech(), civ.uniqueTechIds.join('/')).toBe(true);
+      }
+      const replay = sim.exportReplay();
+      return { hash: sim.computeStateHash(), checksums: replay.checksums, orders: replay.commandLog };
+    }
+    for (const level of ['standard', 'hard'] as const) expect(run(level)).toEqual(run(level));
+  }, 60_000);
+
+  it('completes its own elite and castle tech and waits for completed smith prerequisites', () => {
+    const pack = trainingPack();
+    const civ = pack.civilizations.find(c => c.id === 'aegis_kingdom')!;
+    // Keep the stock castle. The engine admits its civilization's unique unit at this producer.
+    civ.disabledTechIds.push('scale_mail_armor');
+    const relevant = new Set(['forging', 'iron_casting', 'scale_mail_armor', 'chain_mail_armor', ...civ.uniqueTechIds]);
+    pack.techs = pack.techs.filter(tech => relevant.has(tech.id));
+    const rules = new ContentRegistry([pack]);
+    const sim = trainingEngine(rules, civ.id, 'hard');
+    const player = sim.players.get(0)!;
+    for (let t = 0; t < 3000; t++) {
+      sim.step();
+      if (t % 32 === 31 && player.researchedTechIds.has('iron_casting') &&
+          player.researchedTechIds.has(civ.uniqueTechIds[0]!) &&
+          sim.getPlayerView(0).ownEntities.some(e => e.defId === civ.uniqueUnitId)) break;
+    }
+    expect(player.researchedTechIds).toContain('forging');
+    expect(player.researchedTechIds).toContain('iron_casting');
+    expect(player.researchedTechIds).not.toContain('scale_mail_armor');
+    expect(player.researchedTechIds).not.toContain('chain_mail_armor');
+    expect(player.researchedTechIds).toContain(civ.uniqueTechIds[0]!);
+    expect(sim.getPlayerView(0).ownEntities.some(e => e.defId === civ.uniqueUnitId)).toBe(true);
+  }, 30_000);
+
+  it('restarts a lost smith prerequisite at the replacement before requesting its successor', () => {
+    const pack = trainingPack();
+    pack.techs = pack.techs.filter(t => ['forging', 'iron_casting'].includes(t.id));
+    const rules = new ContentRegistry([pack]);
+    const ai = new StarterAIController('hard', rules);
+    const base = match(['hard', 'casual']).getPlayerView(0);
+    const home = base.ownEntities.find(e => e.defId === 'town_center')!;
+    const scout = base.ownEntities.find(e => e.defId === 'scout_cavalry')!;
+    const smith = { ...home, id: 500, defId: 'blacksmith' };
+    const militia = { ...scout, defId: 'militia' };
+    const view: PlayerView = { ...base, age: 'castle', resources: { food: 1000, gold: 1000, wood: 0, stone: 0 },
+      ownEntities: [home, militia, smith], visibleEnemies: [], visibleResources: [] };
+    const started = () => ai.decide(view).filter(c => c.type === 'research');
+    expect(started()).toMatchObject([{ buildingId: smith.id, techId: 'forging' }]);
+    view.tick = DIFFICULTIES.hard.cadence;
+    view.ownEntities = [home, militia];
+    expect(started()).toHaveLength(0);
+    const duration = Math.ceil(rules.getTech('forging').researchTicks / DIFFICULTIES.hard.cadence) * DIFFICULTIES.hard.cadence;
+    view.tick = duration + DIFFICULTIES.hard.cadence;
+    view.ownEntities = [home, militia, { ...smith, id: 501 }];
+    expect(started()).toMatchObject([{ buildingId: 501, techId: 'forging' }]);
+    view.tick += duration;
+    expect(started()).toMatchObject([{ buildingId: 501, techId: 'iron_casting' }]);
+  });
+
+  it('builds a siege workshop and produces its first machine against a scouted wall', () => {
+    for (const level of ['hard', 'grandmaster'] as const) {
+      const sim = trainingEngine(training, 'ironforge_guild', level, true);
+      const firstView = sim.getPlayerView(0);
+      expect(firstView.visibleEnemies.some(e => e.defId === 'stone_wall')).toBe(true);
+      expect(firstView.ownEntities.some(e => e.defId === 'siege_workshop')).toBe(false);
+      const products = training.getEntity('siege_workshop').production!.trainableIds;
+      let built = false, deployed = false;
+      for (let t = 0; t < 3000 && !deployed; t++) {
+        sim.step();
+        if (t % 32 !== 31) continue;
+        for (const event of sim.getRenderSnapshot(0).events) {
+          if (event.type === 'building_completed' && event.ownerId === 0 && event.defId === 'siege_workshop') built = true;
+          if (event.type === 'entity_spawned' && event.ownerId === 0 && products.includes(event.defId)) deployed = true;
+        }
+      }
+      expect({ built, deployed }, level).toEqual({ built: true, deployed: true });
+    }
+  }, 30_000);
+
+  it('redirects a forager to a safe farm when a last-seen town center covers the closer food', () => {
+    const base = match(['hard', 'casual']).getPlayerView(0);
+    const home = base.ownEntities.find(e => e.defId === 'town_center')!;
+    const scout = base.ownEntities.find(e => e.defId === 'scout_cavalry')!;
+    const worker = { ...base.ownEntities.find(e => e.defId === 'villager')!, x: 22500, y: 20000 };
+    const mill = { ...home, id: 801, defId: 'mill', x: 23500 };
+    const farm = { ...home, id: 802, defId: 'farm', x: 8500, y: 22000, resourceRemaining: 175 };
+    const sheep = { ...farm, id: 803, defId: 'sheep', ownerId: GAIA_PLAYER_ID, x: 27800, y: 20000 };
+    const enemyTC = { ...home, id: 804, ownerId: 1, x: 34000 };
+    function firstFood(sawFort: boolean) {
+      const ai = new StarterAIController('hard');
+      const view: PlayerView = {
+        ...base, ownEntities: [home, mill, farm, { ...scout, x: 27000, y: 20000 }],
+        resources: { food: 0, wood: 0, gold: 0, stone: 0 },
+        visibleResources: [sheep], visibleEnemies: sawFort ? [enemyTC] : [],
+      };
+      ai.decide(view);
+      return ai.decide({ ...view, tick: 240, ownEntities: [home, mill, farm, scout, worker], visibleEnemies: [] })
+        .find(c => c.type === 'gather' && c.entityIds.includes(worker.id));
+    }
+    expect(firstFood(false)).toMatchObject({ resourceEntityId: sheep.id });
+    expect(firstFood(true)).toMatchObject({ resourceEntityId: farm.id });
+  });
+
+  it('waits for escorts, marches toward a last-seen fort, and acquires it only on renewed sight', () => {
+    const base = match(['hard', 'casual']).getPlayerView(0);
+    const home = base.ownEntities.find(e => e.defId === 'town_center')!;
+    const scout = base.ownEntities.find(e => e.defId === 'scout_cavalry')!;
+    const escort = Array.from({ length: 4 }, (_, i) => ({ ...scout, id: 3000 + i, x: 19000 + i * 500, defId: 'militia' }));
+    const ram = { ...scout, defId: 'battering_ram', id: 4000, x: 18000 };
+    const fort = { ...home, defId: 'castle', id: 5000, ownerId: 1, x: 36500, y: 25500 };
+    for (const level of ['hard', 'grandmaster'] as const) {
+      const ai = new StarterAIController(level);
+      const view: PlayerView = { ...base, age: 'castle', visibleResources: [],
+        resources: { food: 0, wood: 0, gold: 0, stone: 0 }, visibleEnemies: [fort],
+        ownEntities: [home, { ...scout, x: fort.x - 7500, y: fort.y }, ...escort.map(u => ({ ...u, x: u.x - 11000 })), ram] };
+      ai.decide(view);
+      const cadence = DIFFICULTIES[level].cadence;
+      const march = (orders: SimCommand[]) => orders.some(c => (c.type === 'move' || c.type === 'attack_move') &&
+        c.entityIds.includes(ram.id) && distance(c.target, fort) < distance(ram, fort));
+      view.visibleEnemies = [];
+      view.ownEntities = [home, scout, ...escort.map(u => ({ ...u, x: u.x - 11000 })), ram];
+      for (let n = 1; n <= 4; n++) expect(march(ai.decide({ ...view, tick: n * cadence })), level).toBe(false);
+      view.ownEntities = [home, scout, ...escort, ram];
+      const covered = ai.decide({ ...view, tick: 12 * cadence });
+      expect(march(covered), level).toBe(true);
+      expect(covered.some(c => c.type === 'attack_target' && c.targetEntityId === fort.id)).toBe(false);
+      view.ownEntities = [home, scout, ...escort.map(u => ({ ...u, x: fort.x - 3500, y: fort.y })), { ...ram, x: fort.x - 2200, y: fort.y }];
+      view.visibleEnemies = [fort, { ...fort, id: 5001, defId: 'villager', hp: 5, maxHp: 25 }];
+      const engaged = ai.decide({ ...view, tick: 36 * cadence });
+      expect(engaged.find(c => c.type === 'attack_target' && c.entityIds.includes(ram.id)), level)
+        .toMatchObject({ targetEntityId: fort.id });
+    }
+  });
 });

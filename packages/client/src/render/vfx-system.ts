@@ -31,10 +31,43 @@ export class VfxSystem {
   private readonly waves: RingWave[] = [];
   private readonly cubeGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
   private readonly ringGeo: THREE.RingGeometry;
+  private readonly stepGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  private readonly footsteps: Array<{ mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>; age: number; water: boolean }> = [];
+  private readonly stepInk = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 }, water: { value: 0 } },
+    transparent: true, depthWrite: false, toneMapped: false,
+    vertexShader: `varying vec2 vStep; void main(){
+      vStep = uv * 2.0 - 1.0;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+    fragmentShader: `uniform float time; uniform float water; varying vec2 vStep;
+      void main() {
+        float radius = length(vStep);
+        float ring = 1.0 - smoothstep(0.035, 0.15 + fwidth(radius), abs(radius - 0.79));
+        float dust = pow(max(0.0, 1.0 - radius), 1.5);
+        float alpha = mix(dust * 0.31, ring * 0.41, water) * (1.0 - time);
+        if (alpha < 0.012) discard;
+        gl_FragColor = vec4(mix(vec3(0.53, 0.38, 0.19), vec3(0.66, 0.80, 0.66), water), alpha);
+        #include <colorspace_fragment>
+      }`,
+  });
 
   constructor(private readonly scene: THREE.Scene) {
     this.ringGeo = new THREE.RingGeometry(0.45, 0.72, 28);
     this.ringGeo.rotateX(-Math.PI / 2);
+  }
+
+  spawnFootstep(x: number, surface: number, z: number, water: boolean, yaw: number): void {
+    if (this.footsteps.length >= 48) return;
+    const material = this.stepInk.clone();
+    material.uniforms.water!.value = water ? 1 : 0;
+    const mesh = new THREE.Mesh(this.stepGeo, material);
+    if (water) mesh.renderOrder = 2;
+    mesh.rotation.y = yaw;
+    mesh.scale.setScalar(0.13);
+    mesh.position.set(x, surface + (water ? 0.025 : 0.047), z);
+    this.scene.add(mesh);
+    this.footsteps.push({ mesh, age: 0, water });
   }
 
   spawnBurst(
@@ -127,6 +160,20 @@ export class VfxSystem {
   }
 
   update(dtSec: number): void {
+    for (let i = this.footsteps.length - 1; i >= 0; i--) {
+      const step = this.footsteps[i]!;
+      step.age += dtSec;
+      const t = step.age / (step.water ? 0.60 : 0.43);
+      if (t >= 1) {
+        this.scene.remove(step.mesh);
+        step.mesh.material.dispose();
+        this.footsteps.splice(i, 1);
+      } else {
+        step.mesh.scale.setScalar(0.13 + t * (step.water ? 0.56 : 0.41));
+        step.mesh.material.uniforms.time!.value = t;
+        if (!step.water) step.mesh.position.y += dtSec * 0.12;
+      }
+    }
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i]!;
       p.age += dtSec;
@@ -161,5 +208,17 @@ export class VfxSystem {
         (w.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
       }
     }
+  }
+
+  dispose(): void {
+    for (const { mesh } of [...this.footsteps, ...this.waves, ...this.particles]) {
+      this.scene.remove(mesh);
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.footsteps.length = this.waves.length = this.particles.length = 0;
+    this.stepGeo.dispose();
+    this.stepInk.dispose();
+    this.cubeGeo.dispose();
+    this.ringGeo.dispose();
   }
 }

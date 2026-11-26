@@ -1,21 +1,30 @@
-import { AGE_ORDER, type AgeId, type CivilizationDef, type EntityDef, type TechDef } from '@empire/contracts';
+import { AGE_ORDER, type AgeId, type ArchStyleId, type ArmorClass, type CivilizationDef, type EntityDef, type TechDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { AssetManager } from '../assets/asset-manager.js';
+import { campaignDialog, campaignPortrait, specialty } from './campaign-heraldry.js';
+import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 
 interface MatrixRow {
   label: string;
   items: Array<{ kind: 'entity' | 'tech'; id: string }>;
 }
 
-const ARCHETYPE_BADGES: Record<string, string> = {
-  aegis_kingdom: '铁壁重骑',
-  steppe_khanate: '游牧弓骑',
-  xuanyao_dynasty: '连弩科技',
-  crescent_sultanate: '骆驼商贸',
-  frostwolf_jarldom: '狂战步兵海',
-  aurelian_empire: '帝都反制',
-  solaris_dominion: '无马神权',
-  ironforge_guild: '重工火药',
+const AGE_ROMAN: Record<AgeId, string> = {
+  dark: 'I',
+  feudal: 'II',
+  castle: 'III',
+  imperial: 'IV',
+};
+
+const ARCHITECTURE: Record<ArchStyleId, string> = {
+  generic: '传统城镇', west_europe: '西欧城镇', steppe_nomad: '草原毡帐', east_asia: '东方重檐',
+  desert_oasis: '沙漠绿洲', nordic_viking: '北境木构', byzantine_med: '拜占庭穹顶', meso_sun: '丛林神庙',
+};
+
+const DAMAGE_CLASS: Record<ArmorClass, string> = {
+  melee: '近战', pierce: '穿刺', siege: '攻城', fire: '火焰', infantry: '步兵', archer: '弓兵',
+  cavalry: '骑兵', camel: '骆驼', building: '建筑', stone_defense: '石制工事', wall: '城墙',
+  monk: '僧侣', villager: '村民', ship: '舰船', hero: '英雄',
 };
 
 function formatCostShort(cost?: { food: number; wood: number; gold: number; stone: number }): string {
@@ -28,8 +37,13 @@ function formatCostShort(cost?: { food: number; wood: number; gold: number; ston
   return parts.length > 0 ? parts.join(' ') : '免费';
 }
 
-function summarizeModifier(mod: CivilizationDef['modifiers'][number]): string {
-  const target = mod.target.defIds?.join('/') ?? mod.target.tags?.join('+') ?? '全单位';
+function summarizeModifier(mod: CivilizationDef['modifiers'][number], registry: ContentRegistry): string {
+  const tags: Record<string, string> = {
+    farm: '农田', cavalry: '骑兵', defense: '城防', villager: '村民', camel: '骆驼',
+    infantry: '步兵', building: '建筑', anti_cavalry: '反骑部队', anti_archer: '反弓部队', siege: '攻城器械',
+  };
+  const target = mod.target.defIds?.map((id) => registry.entities.get(id)?.displayName ?? id).join('、')
+    ?? mod.target.tags?.map((tag) => tags[tag] ?? tag).join('、') ?? '全单位';
   const statMap: Record<string, string> = {
     'resourceNode.initialAmount': '储量',
     'health.armorByClass.melee': '近防',
@@ -59,18 +73,14 @@ function summarizeModifier(mod: CivilizationDef['modifiers'][number]): string {
   } else {
     valStr = `=${mod.value}`;
   }
-  const ageCond = mod.condition?.minAge ? `(${mod.condition.minAge}+)` : '';
-  return `${target} ${label} ${valStr}${ageCond}`;
+  const ageCond = mod.condition?.minAge ? `（${registry.getAge(mod.condition.minAge).displayName}起）` : '';
+  const value = mod.stat === 'combat.primaryMaxRangeMilli' && mod.op === 'add'
+    ? `${mod.value >= 0 ? '+' : ''}${mod.value / 1000} 格` : valStr;
+  return `${target}${label} ${value}${ageCond}`;
 }
 
-/**
- * 100% Data-Driven 8-Civilization Matrix DAG Tech Tree Modal.
- * Supports switching across all civilizations live, shows red banned marks,
- * purple-gold unique unit/tech cards, prerequisite chains, and rich hover inspection.
- */
 export class TechTreeModal {
-  private readonly root: HTMLDivElement;
-  private open = false;
+  private readonly root: HTMLDialogElement;
   private viewingCivId = 'aegis_kingdom';
   private activeCivId = 'aegis_kingdom';
   private activeAge: AgeId = 'dark';
@@ -80,59 +90,79 @@ export class TechTreeModal {
     private readonly registry: ContentRegistry,
     private readonly assets: AssetManager,
   ) {
-    this.root = document.createElement('div');
-    this.root.id = 'tech-tree-modal';
-    this.root.className = 'modal-backdrop hidden';
-    this.root.addEventListener('click', (ev) => {
-      if (ev.target === this.root) this.hide();
+    this.root = campaignDialog('tech-tree-modal', 'tt-title', () => this.hide());
+    this.root.addEventListener('keydown', (event) => {
+      if (event.code === 'KeyT') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.hide();
+      }
     });
-    document.body.appendChild(this.root);
   }
 
   isOpen(): boolean {
-    return this.open;
+    return this.root.open;
   }
 
   hide(): void {
-    this.open = false;
-    this.root.classList.add('hidden');
+    this.root.close();
   }
 
   toggle(civId: string, currentAge: AgeId, researchedTechIds: readonly string[]): void {
-    if (this.open) this.hide();
+    if (this.root.open) this.hide();
     else this.show(civId, currentAge, researchedTechIds);
   }
 
   show(civId: string, currentAge: AgeId, researchedTechIds: readonly string[]): void {
-    this.open = true;
     this.activeCivId = civId;
-    this.viewingCivId = civId;
     this.activeAge = currentAge;
     this.researchedIds = researchedTechIds;
+    this.openCodex(civId);
+  }
+
+  inspect(civId: string): void {
+    this.activeCivId = '';
+    this.researchedIds = [];
+    this.openCodex(civId);
+  }
+
+  private openCodex(civId: string): void {
+    this.viewingCivId = civId;
     this.render();
-    this.root.classList.remove('hidden');
+    if (!this.root.open) this.root.showModal();
   }
 
   private buildRowsForCiv(civ: CivilizationDef): MatrixRow[] {
     return [
       {
-        label: '城镇与经济',
+        label: '城镇 · 民生',
         items: [
           { kind: 'entity', id: 'town_center' },
+          { kind: 'entity', id: 'villager' },
           { kind: 'entity', id: 'house' },
-          { kind: 'entity', id: 'mill' },
-          { kind: 'entity', id: 'farm' },
-          { kind: 'entity', id: 'lumber_camp' },
-          { kind: 'entity', id: 'mining_camp' },
           { kind: 'entity', id: 'market' },
           { kind: 'tech', id: 'loom' },
           { kind: 'tech', id: 'wheelbarrow' },
           { kind: 'tech', id: 'hand_cart' },
+        ],
+      },
+      {
+        label: '农业 · 林业',
+        items: [
+          { kind: 'entity', id: 'mill' },
+          { kind: 'entity', id: 'farm' },
+          { kind: 'entity', id: 'lumber_camp' },
           { kind: 'tech', id: 'double_bit_axe' },
           { kind: 'tech', id: 'bow_saw' },
           { kind: 'tech', id: 'two_man_saw' },
           { kind: 'tech', id: 'horse_collar' },
           { kind: 'tech', id: 'heavy_plow' },
+        ],
+      },
+      {
+        label: '矿业',
+        items: [
+          { kind: 'entity', id: 'mining_camp' },
           { kind: 'tech', id: 'gold_mining' },
           { kind: 'tech', id: 'gold_shaft_mining' },
           { kind: 'tech', id: 'stone_mining' },
@@ -164,7 +194,7 @@ export class TechTreeModal {
         ],
       },
       {
-        label: '铁匠铺四维攻防',
+        label: '铁匠铺',
         items: [
           { kind: 'entity', id: 'blacksmith' },
           { kind: 'tech', id: 'forging' },
@@ -182,7 +212,7 @@ export class TechTreeModal {
         ],
       },
       {
-        label: '大学 · 攻城 · 宗教',
+        label: '学术与攻城',
         items: [
           { kind: 'entity', id: 'university' },
           { kind: 'tech', id: 'masonry' },
@@ -198,7 +228,7 @@ export class TechTreeModal {
         ],
       },
       {
-        label: '城防 · 城堡 · 文明专属',
+        label: '城防与专属',
         items: [
           { kind: 'entity', id: 'palisade_wall' },
           { kind: 'entity', id: 'watch_tower' },
@@ -222,7 +252,7 @@ export class TechTreeModal {
     const w = def.combat?.weapons[0];
     const atk = w
       ? `攻击 ${Object.entries(w.damageByClass)
-          .map(([k, v]) => `${k}:${v}`)
+          .map(([key, value]) => `${DAMAGE_CLASS[key as ArmorClass]} ${value}`)
           .join(' ')}`
       : '';
     const range = w && w.maxRangeMilli > 1500 ? `射程 ${(w.maxRangeMilli / 1000).toFixed(0)}格` : '';
@@ -237,7 +267,8 @@ export class TechTreeModal {
         ? `前置：${tech.requiresTechIds.map((id) => this.registry.techs.get(id)?.displayName ?? id).join(' + ')} · `
         : '';
     const status = disabled ? '【该文明禁用此科技】 ' : '';
-    return `${status}<strong>${tech.displayName}</strong>（${formatCostShort(tech.cost)}）· ${req}${tech.description}`;
+    const workshops = tech.researchedAtIds.map((id) => this.registry.entities.get(id)?.displayName ?? id).join('、');
+    return `${status}<strong>${tech.displayName}</strong>（${formatCostShort(tech.cost)}）· ${workshops} · ${req}${tech.description}`;
   }
 
   private render(): void {
@@ -248,10 +279,9 @@ export class TechTreeModal {
 
     const civTabsHtml = Array.from(this.registry.civilizations.values())
       .map((c) => {
-        const active = c.id === this.viewingCivId ? 'active' : '';
-        const ownMark = c.id === this.activeCivId ? ' ★' : '';
-        const badge = ARCHETYPE_BADGES[c.id] ?? '';
-        return `<button class="tt-civ-tab ${active}" data-civ="${c.id}"><span>${c.displayName}${ownMark}</span><small>${badge}</small></button>`;
+        return `<button class="tt-civ-tab" aria-pressed="${c.id === this.viewingCivId}" data-civ="${c.id}">
+          ${getCivCrestSvg(c.id)}<span>${c.displayName}</span>${c.id === this.activeCivId ? '<small>我方</small>' : ''}
+        </button>`;
       })
       .join('');
 
@@ -266,7 +296,7 @@ export class TechTreeModal {
     ];
 
     const passiveChips = civ.modifiers
-      .map((m) => `<span class="tt-passive-pill">${summarizeModifier(m)}</span>`)
+      .map((m) => `<span>${summarizeModifier(m, this.registry)}</span>`)
       .join('');
 
     const rows = this.buildRowsForCiv(civ);
@@ -290,13 +320,13 @@ export class TechTreeModal {
                       ? 'node-bld'
                       : 'node-unit';
                 return `
-                  <div class="tt-card ${cls}" data-kind="entity" data-id="${def.id}" data-disabled="${disabled ? '1' : '0'}">
-                    ${icon ? `<img class="tt-mini-icon" src="${icon}" alt="" />` : ''}
+                  <button type="button" class="tt-card ${cls}" data-kind="entity" data-id="${def.id}" data-disabled="${disabled ? '1' : '0'}">
+                    ${icon ? `<img class="tt-mini-icon" src="${icon}" alt="" />` : hudIcon(def.kind === 'building' ? 'home' : 'sword')}
                     <div class="tt-card-body">
                       <span class="tt-card-name">${def.displayName}</span>
                       <span class="tt-card-sub">${disabled ? '禁用' : isUnique ? '专属精锐' : formatCostShort(def.cost)}</span>
                     </div>
-                  </div>
+                  </button>
                 `;
               } else {
                 const tech = this.registry.techs.get(ref.id);
@@ -313,12 +343,13 @@ export class TechTreeModal {
                       ? 'node-unique'
                       : 'node-tech';
                 return `
-                  <div class="tt-card ${cls}" data-kind="tech" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}">
+                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}">
+                    ${hudIcon('techTree')}
                     <div class="tt-card-body">
                       <span class="tt-card-name">${hasReq ? '↳ ' : ''}${tech.displayName}</span>
-                      <span class="tt-card-sub">${disabled ? '禁用' : done ? '已研发 ✓' : isUnique ? '独特科技' : formatCostShort(tech.cost)}</span>
+                      <span class="tt-card-sub">${disabled ? '禁用' : done ? '已研发' : isUnique ? '独特科技' : formatCostShort(tech.cost)}</span>
                     </div>
-                  </div>
+                  </button>
                 `;
               }
             })
@@ -330,7 +361,7 @@ export class TechTreeModal {
 
         return `
           <div class="tt-matrix-row">
-            <div class="tt-row-label">${row.label}</div>
+            <div class="tt-row-label">${row.label.split(' · ').map((part) => `<span>${part}</span>`).join('')}</div>
             ${ageCells}
           </div>
         `;
@@ -338,39 +369,41 @@ export class TechTreeModal {
       .join('');
 
     this.root.innerHTML = `
-      <div class="tt-dialog tt-dialog-wide">
-        <div class="tt-header">
-          <div>
-            <h2>${civ.displayName} <span class="tt-en">${civ.englishName}</span> <span class="tt-arch-tag">${ARCHETYPE_BADGES[civ.id] ?? ''}</span></h2>
-            <p class="tt-tagline">${civ.tagline} · 建筑风格：<code>${civ.archStyle}</code></p>
+      <section class="campaign-book tt-dialog">
+        <header class="campaign-header">
+          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('techTree')}</span><h2 id="tt-title">文明科技树</h2></div>
+          <button id="tt-close-btn" class="campaign-close" aria-label="关闭科技树" title="关闭 · T / Esc">${hudIcon('close')}</button>
+        </header>
+        <div class="tt-folio">
+          <nav class="tt-civ-strip" aria-label="切换文明">${civTabsHtml}</nav>
+          <div class="tt-codex">
+            <div class="tt-banner">
+              <div class="tt-portrait">${campaignPortrait(civ.id)}</div>
+              <div class="tt-biography">
+                <div class="tt-name"><h3>${civ.displayName}</h3><i lang="en">${civ.englishName}</i></div>
+                <p>${civ.tagline}</p>
+                <div class="tt-distinction"><strong>${specialty(civ.id)}</strong><span>${uniqueUnit?.displayName ?? civ.uniqueUnitId}</span>
+                  ${uniqueTechs.map((t) => `<span>${t.displayName}</span>`).join('')}
+                </div>
+              </div>
+              <div class="tt-tradition">${hudIcon('home')}<small>建筑传统</small><b>${ARCHITECTURE[civ.archStyle]}</b></div>
+            </div>
+            <details class="tt-civ-notes">
+              <summary>文明加成与禁用路线</summary>
+              <div class="tt-passives">${passiveChips}</div>
+              <p>禁用路线　${disabledLabels.length > 0 ? disabledLabels.join('、') : '无'}</p>
+            </details>
+            <div class="tt-matrix-scroll" role="region" aria-label="四时代发展矩阵" tabindex="0">
+              <div class="tt-matrix-head">
+                <div class="tt-row-label">发展分支</div>
+                ${AGE_ORDER.map((id, i) => `<div class="tt-age-head ${i <= curAgeIdx ? 'unlocked' : ''}"><i>${AGE_ROMAN[id]}</i> ${this.registry.getAge(id).displayName}</div>`).join('')}
+              </div>
+              <div class="tt-matrix-body">${matrixHtml}</div>
+            </div>
           </div>
-          <button id="tt-close-btn" class="hud-chip primary">关闭 [Esc / T]</button>
         </div>
-
-        <div class="tt-civ-strip">${civTabsHtml}</div>
-
-        <div class="tt-civ-banner">
-          <div class="tt-banner-row">
-            <div><strong>专属精锐：</strong><span class="hl-purple">${uniqueUnit?.displayName ?? civ.uniqueUnitId}</span></div>
-            <div><strong>独特科技：</strong>${uniqueTechs.map((t) => `<span class="hl-purple">${t.displayName}</span>`).join(' / ')}</div>
-            ${
-              disabledLabels.length > 0
-                ? `<div><strong>禁用路线：</strong><span class="hl-red">${disabledLabels.join('、')}</span></div>`
-                : '<div><strong>科技完整性：</strong><span class="hl-gold">全系通达</span></div>'
-            }
-          </div>
-          <div class="tt-passives-row">${passiveChips}</div>
-        </div>
-
-        <div class="tt-matrix-head">
-          <div class="tt-row-label">发展分支</div>
-          ${AGE_ORDER.map((id, i) => `<div class="tt-age-head ${i <= curAgeIdx ? 'unlocked' : ''}">${this.registry.getAge(id).displayName}</div>`).join('')}
-        </div>
-
-        <div class="tt-matrix-body">${matrixHtml}</div>
-
-        <div id="tt-inspector" class="tt-inspector">将鼠标悬停在任意建筑、兵种或科技卡片上，查看完整属性、护甲克制与前置关系。</div>
-      </div>
+        <div class="tt-inspector">${hudIcon('research')}<div id="tt-inspector">指向或选取条目，查看造价、战斗属性与前置科技。</div></div>
+      </section>
     `;
 
     this.root.querySelector('#tt-close-btn')?.addEventListener('click', () => this.hide());
@@ -380,13 +413,14 @@ export class TechTreeModal {
         if (nextCiv) {
           this.viewingCivId = nextCiv;
           this.render();
+          this.root.querySelector<HTMLButtonElement>('.tt-civ-tab[aria-pressed="true"]')?.focus({ preventScroll: true });
         }
       });
     });
 
     const inspector = this.root.querySelector('#tt-inspector')!;
     this.root.querySelectorAll<HTMLElement>('.tt-card').forEach((card) => {
-      card.addEventListener('mouseenter', () => {
+      const inspect = () => {
         const kind = card.dataset.kind;
         const id = card.dataset.id ?? '';
         const disabled = card.dataset.disabled === '1';
@@ -397,7 +431,10 @@ export class TechTreeModal {
           const tech = this.registry.techs.get(id);
           if (tech) inspector.innerHTML = this.describeTech(tech, disabled);
         }
-      });
+      };
+      card.addEventListener('mouseenter', inspect);
+      card.addEventListener('focus', inspect);
+      card.addEventListener('click', inspect);
     });
   }
 }

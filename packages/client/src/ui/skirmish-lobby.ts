@@ -1,5 +1,7 @@
 import type { AIDifficulty } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { campaignDialog, campaignPortrait, specialty } from './campaign-heraldry.js';
+import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 
 export interface SkirmishLaunchConfig {
   playerCivId: string;
@@ -10,31 +12,15 @@ export interface SkirmishLaunchConfig {
   seed: number;
 }
 
-const ARCHETYPE_BADGES: Record<string, { label: string; color: string }> = {
-  aegis_kingdom: { label: '铁壁重骑', color: '#3b82f6' },
-  steppe_khanate: { label: '游牧弓骑', color: '#f59e0b' },
-  xuanyao_dynasty: { label: '连弩科技', color: '#ef4444' },
-  crescent_sultanate: { label: '骆驼商贸', color: '#10b981' },
-  frostwolf_jarldom: { label: '狂战步兵海', color: '#38bdf8' },
-  aurelian_empire: { label: '帝都反制', color: '#a855f7' },
-  solaris_dominion: { label: '无马神权', color: '#eab308' },
-  ironforge_guild: { label: '重工火药', color: '#f97316' },
-};
-
 const DIFFICULTIES: Array<{ id: AIDifficulty; name: string; desc: string }> = [
-  { id: 'casual', name: '休闲', desc: '温和发育节奏，适合轻松体验' },
-  { id: 'standard', name: '标准', desc: '均衡经济与侦察，标准遭遇战' },
-  { id: 'hard', name: '困难', desc: '紧凑升级节奏与动态转兵反制' },
-  { id: 'grandmaster', name: '宗师', desc: '高强度多线袭扰与拉扯微操' },
+  { id: 'casual', name: '休闲', desc: '敌军发展缓慢，适合熟悉战场。' },
+  { id: 'standard', name: '标准', desc: '敌军兼顾经济发展与侦察。' },
+  { id: 'hard', name: '困难', desc: '敌军加快升级，按战况转换兵种。' },
+  { id: 'grandmaster', name: '宗师', desc: '敌军发起多线袭扰，频繁拉扯部队。' },
 ];
 
-/**
- * Skirmish Lobby Modal allowing players to inspect all 8 asymmetric civilizations,
- * pick enemy civ, AI difficulty, random map template, map size, and deterministic seed.
- */
 export class SkirmishLobbyModal {
-  private readonly root: HTMLDivElement;
-  private open = false;
+  private readonly root: HTMLDialogElement;
   private config: SkirmishLaunchConfig;
 
   constructor(
@@ -44,198 +30,147 @@ export class SkirmishLobbyModal {
     private readonly onOpenTechTree: (civId: string) => void,
   ) {
     this.config = { ...initial };
-    this.root = document.createElement('div');
-    this.root.id = 'skirmish-lobby-modal';
-    this.root.className = 'modal-backdrop hidden';
-    this.root.addEventListener('click', (ev) => {
-      if (ev.target === this.root) this.hide();
-    });
-    document.body.appendChild(this.root);
+    this.root = campaignDialog('skirmish-lobby-modal', 'lobby-title', () => this.hide());
   }
 
   isOpen(): boolean {
-    return this.open;
+    return this.root.open;
   }
 
   show(current: SkirmishLaunchConfig): void {
     this.config = { ...current };
-    this.open = true;
     this.render();
-    this.root.classList.remove('hidden');
+    if (!this.root.open) this.root.showModal();
   }
 
   hide(): void {
-    this.open = false;
-    this.root.classList.add('hidden');
+    this.root.close();
   }
 
   private render(): void {
     const civs = Array.from(this.registry.civilizations.values());
     const maps = Array.from(this.registry.mapTemplates.values());
-
-    const civCardsHtml = civs
-      .map((c) => {
-        const selected = c.id === this.config.playerCivId ? 'selected' : '';
-        const badge = ARCHETYPE_BADGES[c.id] ?? { label: '特色文明', color: '#d4af5f' };
-        const uniqueUnit = this.registry.entities.get(c.uniqueUnitId)?.displayName ?? c.uniqueUnitId;
-        const banNote =
-          c.disabledEntityIds.length > 0
-            ? `禁用：${c.disabledEntityIds
-                .slice(0, 3)
-                .map((id) => this.registry.entities.get(id)?.displayName ?? id)
-                .join('/')}`
-            : '全建筑与兵系通达';
-
-        return `
-          <div class="lobby-civ-card ${selected}" data-civ="${c.id}">
-            <div class="lobby-civ-top">
-              <strong>${c.displayName}</strong>
-              <span class="lobby-badge" style="border-color:${badge.color};color:${badge.color}">${badge.label}</span>
-            </div>
-            <p class="lobby-civ-tag">${c.tagline}</p>
-            <div class="lobby-civ-meta">
-              <span>精锐：<b>${uniqueUnit}</b></span>
-              <span class="lobby-ban">${banNote}</span>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    const enemyOptions = [
-      `<option value="random" ${this.config.enemyCivId === 'random' ? 'selected' : ''}>随机宿敌文明</option>`,
-      ...civs.map(
-        (c) =>
-          `<option value="${c.id}" ${this.config.enemyCivId === c.id ? 'selected' : ''}>${c.displayName} (${ARCHETYPE_BADGES[c.id]?.label ?? ''})</option>`,
-      ),
-    ].join('');
-
-    const diffButtons = DIFFICULTIES.map(
-      (d) =>
-        `<button class="lobby-opt-btn ${this.config.aiDifficulty === d.id ? 'active' : ''}" data-diff="${d.id}" title="${d.desc}">${d.name}</button>`,
-    ).join('');
-
-    const mapButtons = maps
-      .map(
-        (m) =>
-          `<button class="lobby-map-btn ${this.config.templateId === m.id ? 'active' : ''}" data-map="${m.id}"><strong>${m.displayName}</strong><span>${m.description}</span></button>`,
-      )
-      .join('');
-
+    const chosen = this.registry.getCivilization(this.config.playerCivId);
+    const map = this.registry.mapTemplates.get(this.config.templateId);
+    const cards = civs.map((c) => `
+      <button type="button" class="lobby-civ-card" data-civ="${c.id}" aria-pressed="${chosen.id === c.id}">
+        <span class="lobby-plate">${campaignPortrait(c.id)}</span>
+        <span class="lobby-caption">
+          <strong>${c.displayName}</strong><small>${specialty(c.id)}</small>
+        </span>
+      </button>`).join('');
+    const difficulty = DIFFICULTIES.find((d) => d.id === this.config.aiDifficulty);
     this.root.innerHTML = `
-      <div class="lobby-dialog">
-        <div class="tt-header">
-          <div>
-            <h2>⚔️ 帝国遭遇战大厅 <span class="tt-en">Skirmish Setup · 8 大非对称文明</span></h2>
-            <p class="tt-tagline">选择你的帝国、宿敌 AI 难度与随机战场地形，体验截然不同的兵种克制与科技路线。</p>
-          </div>
-          <div style="display:flex;gap:8px;">
-            <button id="lobby-inspect-tt" class="hud-chip">查看所选文明科技树</button>
-            <button id="lobby-close" class="hud-chip">取消 [Esc]</button>
-          </div>
-        </div>
-
+      <section class="campaign-book lobby-dialog">
+        <header class="campaign-header">
+          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('lobby')}</span><h2 id="lobby-title">遭遇战大厅</h2></div>
+          <button class="campaign-close" id="lobby-close" aria-label="关闭遭遇战大厅" title="关闭 · Esc">${hudIcon('close')}</button>
+        </header>
         <div class="lobby-body">
-          <div class="lobby-left">
-            <div class="lobby-section-title">1. 选择你的文明（8 大差异化阵营）</div>
-            <div class="lobby-civ-grid">${civCardsHtml}</div>
-          </div>
-
-          <div class="lobby-right">
-            <div class="lobby-section-title">2. 对手与智能 AI 难度</div>
-            <label class="lobby-field">
-              <span>敌方文明</span>
-              <select id="lobby-enemy-select">${enemyOptions}</select>
+          <section class="lobby-atlas">
+            <div class="campaign-section"><h3>选择文明</h3><span>专属兵种图鉴</span></div>
+            <div class="lobby-civ-grid" aria-label="我方文明">${cards}</div>
+            <div class="lobby-dossier" id="lobby-dossier"></div>
+          </section>
+          <section class="lobby-orders">
+            <div class="campaign-section"><h3>出征部署</h3>${hudIcon('compass')}</div>
+            <label class="lobby-field">敌方文明
+              <select id="lobby-enemy-select"><option value="random">随机文明</option>
+                ${civs.map((c) => `<option value="${c.id}">${c.displayName} · ${specialty(c.id)}</option>`).join('')}
+              </select>
             </label>
-            <div class="lobby-diff-row">${diffButtons}</div>
-
-            <div class="lobby-section-title" style="margin-top:10px;">3. 战场地图与规模</div>
-            <div class="lobby-map-list">${mapButtons}</div>
-
+            <fieldset class="lobby-field"><legend>敌军难度</legend>
+              <div class="lobby-diff-row">${DIFFICULTIES.map((d) => `<button class="lobby-opt-btn" data-diff="${d.id}" aria-pressed="${this.config.aiDifficulty === d.id}" title="${d.desc}">${d.name}</button>`).join('')}</div>
+              <p class="lobby-help" id="lobby-diff-note">${difficulty?.desc ?? ''}</p>
+            </fieldset>
+            <fieldset class="lobby-field"><legend>战场地图</legend>
+              <div class="lobby-map-list">${maps.map((m) => `<button class="lobby-map-btn" data-map="${m.id}" aria-pressed="${this.config.templateId === m.id}" title="${m.description}">${m.displayName}</button>`).join('')}</div>
+              <p class="lobby-help" id="lobby-map-note">${map?.description ?? ''}</p>
+            </fieldset>
             <div class="lobby-row-inline">
-              <label class="lobby-field">
-                <span>地图尺寸</span>
-                <select id="lobby-size-select">
-                  <option value="64" ${this.config.mapSize === 64 ? 'selected' : ''}>紧凑 (64×64)</option>
-                  <option value="80" ${this.config.mapSize === 80 ? 'selected' : ''}>标准 (80×80)</option>
-                  <option value="96" ${this.config.mapSize === 96 ? 'selected' : ''}>宏大 (96×96)</option>
-                </select>
+              <label class="lobby-field">地图尺寸
+                <select id="lobby-size-select"><option value="64">紧凑 · 64 × 64</option><option value="80">标准 · 80 × 80</option><option value="96">宏大 · 96 × 96</option></select>
               </label>
-              <label class="lobby-field">
-                <span>地图种子</span>
-                <div style="display:flex;gap:4px;">
-                  <input id="lobby-seed-input" type="number" value="${this.config.seed}" />
-                  <button id="lobby-rand-seed" class="hud-chip" title="随机新种子">🎲</button>
-                </div>
-              </label>
+              <div class="lobby-field"><label for="lobby-seed-input">地图种子</label><div class="lobby-seed">
+                <input id="lobby-seed-input" type="number" step="1" value="${this.config.seed}"/>
+                <button id="lobby-rand-seed" aria-label="随机地图种子" title="随机地图种子">${hudIcon('dice')}</button>
+              </div></div>
             </div>
-
-            <button id="lobby-launch-btn" class="lobby-launch-btn">⚔️ 开启帝国征程</button>
-          </div>
+            <button id="lobby-launch-btn" class="lobby-launch-btn">${hudIcon('lobby')}<span>开始遭遇战</span></button>
+          </section>
         </div>
-      </div>
-    `;
+      </section>`;
 
-    this.root.querySelector('#lobby-close')?.addEventListener('click', () => this.hide());
-    this.root.querySelector('#lobby-inspect-tt')?.addEventListener('click', () => {
-      this.onOpenTechTree(this.config.playerCivId);
-    });
+    const updateDossier = () => {
+      const civ = this.registry.getCivilization(this.config.playerCivId);
+      const uniqueUnit = this.registry.entities.get(civ.uniqueUnitId);
+      const bans = [...civ.disabledEntityIds.map((id) => this.registry.entities.get(id)?.displayName ?? id),
+        ...civ.disabledTechIds.map((id) => this.registry.techs.get(id)?.displayName ?? id)];
+      this.root.querySelector<HTMLElement>('#lobby-dossier')!.innerHTML = `
+        <div class="lobby-seal">${getCivCrestSvg(civ.id)}</div>
+        <div class="lobby-dossier-text">
+          <div class="lobby-dossier-title"><h3>${civ.displayName}</h3><i lang="en">${civ.englishName}</i></div>
+          <p>${civ.tagline}</p>
+          <small>专属兵种 <b>${uniqueUnit?.displayName ?? civ.uniqueUnitId}</b></small>
+        </div>
+        <button class="campaign-leaf" id="lobby-inspect-tt" title="${bans.length ? '禁用路线 · ' + bans.join('、') : '完整科技路线'}">${hudIcon('techTree')}<span>科技树</span></button>`;
+      this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));
+    };
+    updateDossier();
 
-    this.root.querySelectorAll<HTMLElement>('.lobby-civ-card').forEach((card) => {
+    this.root.querySelector('#lobby-close')!.addEventListener('click', () => this.hide());
+    this.root.querySelectorAll<HTMLButtonElement>('[data-civ]').forEach((card) => {
       card.addEventListener('click', () => {
-        const id = card.dataset.civ;
-        if (id) {
-          this.config.playerCivId = id;
-          this.render();
-        }
+        this.config.playerCivId = card.dataset.civ!;
+        this.markSelection('[data-civ]', card);
+        updateDossier();
       });
     });
-
-    this.root.querySelectorAll<HTMLButtonElement>('.lobby-opt-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const d = btn.dataset.diff as AIDifficulty | undefined;
-        if (d) {
-          this.config.aiDifficulty = d;
-          this.render();
-        }
+    this.root.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const level = DIFFICULTIES.find((d) => d.id === button.dataset.diff)!;
+        this.config.aiDifficulty = level.id;
+        this.markSelection('[data-diff]', button);
+        this.root.querySelector('#lobby-diff-note')!.textContent = level.desc;
       });
     });
-
-    this.root.querySelectorAll<HTMLButtonElement>('.lobby-map-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const m = btn.dataset.map;
-        if (m) {
-          this.config.templateId = m;
-          this.render();
-        }
+    this.root.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const template = this.registry.mapTemplates.get(button.dataset.map!)!;
+        this.config.templateId = template.id;
+        this.markSelection('[data-map]', button);
+        this.root.querySelector('#lobby-map-note')!.textContent = template.description;
       });
     });
-
-    this.root.querySelector<HTMLSelectElement>('#lobby-enemy-select')?.addEventListener('change', (e) => {
-      this.config.enemyCivId = (e.target as HTMLSelectElement).value;
+    const enemy = this.root.querySelector<HTMLSelectElement>('#lobby-enemy-select')!;
+    enemy.value = this.config.enemyCivId;
+    enemy.addEventListener('change', () => { this.config.enemyCivId = enemy.value; });
+    const size = this.root.querySelector<HTMLSelectElement>('#lobby-size-select')!;
+    size.value = String(this.config.mapSize);
+    size.addEventListener('change', () => { this.config.mapSize = Number(size.value); });
+    const seed = this.root.querySelector<HTMLInputElement>('#lobby-seed-input')!;
+    seed.addEventListener('input', () => {
+      if (Number.isFinite(seed.valueAsNumber)) this.config.seed = Math.floor(seed.valueAsNumber);
     });
-    this.root.querySelector<HTMLSelectElement>('#lobby-size-select')?.addEventListener('change', (e) => {
-      this.config.mapSize = Number((e.target as HTMLSelectElement).value) || 64;
-    });
-    this.root.querySelector<HTMLInputElement>('#lobby-seed-input')?.addEventListener('change', (e) => {
-      const v = Number((e.target as HTMLInputElement).value);
-      if (Number.isFinite(v)) this.config.seed = Math.floor(v);
-    });
-    this.root.querySelector('#lobby-rand-seed')?.addEventListener('click', () => {
+    this.root.querySelector('#lobby-rand-seed')!.addEventListener('click', () => {
       this.config.seed = Math.floor(100000 + Math.random() * 899999);
-      this.render();
+      seed.value = String(this.config.seed);
     });
-
-    this.root.querySelector('#lobby-launch-btn')?.addEventListener('click', () => {
-      const civIds = civs.map((c) => c.id);
-      const resolvedEnemy =
-        this.config.enemyCivId === 'random'
-          ? civIds[(Math.abs(this.config.seed) + 3) % civIds.length]! === this.config.playerCivId
-            ? civIds[(Math.abs(this.config.seed) + 4) % civIds.length]!
-            : civIds[(Math.abs(this.config.seed) + 3) % civIds.length]!
-          : this.config.enemyCivId;
+    this.root.querySelector('#lobby-launch-btn')!.addEventListener('click', () => {
+      let enemyId = this.config.enemyCivId;
+      if (enemyId === 'random') {
+        const index = (Math.abs(this.config.seed) + 3) % civs.length;
+        const candidate = civs[index]!;
+        enemyId = candidate.id === this.config.playerCivId ? civs[(index + 1) % civs.length]!.id : candidate.id;
+      }
       this.hide();
-      this.onLaunch({ ...this.config, enemyCivId: resolvedEnemy });
+      this.onLaunch({ ...this.config, enemyCivId: enemyId });
     });
+  }
+
+  private markSelection(selector: string, selected: Element): void {
+    for (const item of this.root.querySelectorAll(selector)) {
+      item.setAttribute('aria-pressed', String(item === selected));
+    }
   }
 }

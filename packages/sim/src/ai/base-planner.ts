@@ -123,7 +123,8 @@ export class BasePlanner {
 
   build(frame: AIFrame, def: EntityDef, anchor?: VisibleEntityView): boolean {
     const { home, view, budget } = frame;
-    if (!home || !def.cost || !budget.canAfford(def.cost)) return false;
+    if (!home || !def.cost || !frame.buildings.some(allowed => allowed.id === def.id) ||
+        !budget.canAfford(def.cost)) return false;
     const workers = frame.workers.filter(w =>
       w.action !== 'building' && w.action !== 'returning' && budget.available(w.id));
     if (!workers.length) return false;

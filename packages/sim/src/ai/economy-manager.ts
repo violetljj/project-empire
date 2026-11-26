@@ -64,7 +64,10 @@ function inspectSources(frame: AIFrame): Source[] {
     for (const e of drops) {
       if (!defs.get(e.defId)?.dropOffResources?.includes(res.resourceType)) continue;
       const d = distance2(e, node);
-      if (d < haul2) { drop = e; haul2 = d; }
+      // A distant herd can be visible long after the scout left. Ten food per trip
+      // cannot sustain a cross-map commute. Plant local fields when local food runs out.
+      if (res.resourceType === 'food' && d > 14_000 ** 2) continue;
+      if (d < haul2 && frame.safeLeg(e, node)) { drop = e; haul2 = d; }
     }
     if (drop) sources.push({ node, type: res.resourceType, capacity, drop, haul2, farm: res.isFarm });
   }
@@ -198,7 +201,8 @@ export class EconomyManager {
         current.checkedAt = frame.view.tick;
         if (stalled) this.blockedJobs.set(worker.id, { nodeId: current.nodeId, until: frame.view.tick + 1200 });
       }
-      if (current && oldSource && !stalled && (employed[current.type] <= quotas[current.type] ||
+      if (current && oldSource && !stalled && frame.safeLeg(worker, oldSource.node) &&
+          (employed[current.type] <= quotas[current.type] ||
           frame.view.tick - current.since < 600)) continue;
       let best: Source | undefined, bestNeed = -Infinity, bestTravel = Infinity;
       for (const source of sources) {
@@ -207,11 +211,20 @@ export class EconomyManager {
         const blocked = this.blockedJobs.get(worker.id);
         if (blocked?.nodeId === source.node.id && blocked.until > frame.view.tick) continue;
         const need = quotas[source.type] - employed[source.type] + Number(current?.type === source.type);
-        if (need < bestNeed || need <= 0) continue;
+        if (need < bestNeed || need <= 0 || !frame.safeLeg(worker, source.node)) continue;
         const travel = distance2(worker, source.node) + source.haul2 + 7_000_000 * load;
         if (need > bestNeed || travel < bestTravel) { best = source; bestNeed = need; bestTravel = travel; }
       }
-      if (!best || (current?.nodeId === best.node.id && !stalled)) continue;
+      if (!best) {
+        if (current && frame.home && (!oldSource || !frame.safeLeg(worker, oldSource.node)) &&
+            frame.budget.issue({ type: 'move', playerId: frame.view.playerId,
+              entityIds: [worker.id], target: { x: frame.home.x, y: frame.home.y } })) {
+          this.jobs.delete(worker.id);
+          employed[current.type]--;
+        }
+        continue;
+      }
+      if (current?.nodeId === best.node.id && !stalled) continue;
       if (!frame.budget.issue({
         type: 'gather', playerId: frame.view.playerId, entityIds: [worker.id], resourceEntityId: best.node.id,
       })) continue;

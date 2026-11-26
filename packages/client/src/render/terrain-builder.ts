@@ -1,301 +1,631 @@
 import * as THREE from 'three';
+import { createRiverMaterial } from './river-water.js';
 import type { MapDocument, TerrainType } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 
 const ELEVATION_STEP = 0.75;
+const WATER_DEPTH = 0.29;
 
-function terrainRgb(t: TerrainType, x: number, y: number): [number, number, number] {
-  const jitter = ((((x * 73 + y * 31) ^ (x * 19 - y * 13)) & 15) - 7) * 0.006;
-  switch (t) {
-    case 'meadow':
-      return [0.38 + jitter, 0.58 + jitter, 0.27 + jitter];
-    case 'dirt':
-      return [0.58 + jitter, 0.47 + jitter, 0.33 + jitter];
-    case 'sand':
-      return [0.78 + jitter, 0.70 + jitter, 0.48 + jitter];
-    case 'rock':
-      return [0.50 + jitter, 0.48 + jitter, 0.45 + jitter];
-    case 'shallow_water':
-      return [0.46 + jitter, 0.58 + jitter, 0.50 + jitter];
-    case 'deep_water':
-      return [0.18 + jitter, 0.34 + jitter, 0.46 + jitter];
-    case 'snow':
-      return [0.85 + jitter, 0.88 + jitter, 0.90 + jitter];
-    case 'grass':
-    default:
-      return [0.33 + jitter, 0.52 + jitter, 0.25 + jitter];
+// The surface, cut earth and water all sample the same atlas after lighting.
+// Ink on an unknown tile is independent of its terrain, height, shadows and time.
+const NOISE_GLSL = /* glsl */ `
+  float fieldHash(vec2 p) {
+    vec3 q = fract(p.xyx * vec3(.1031, .11369, .13787));
+    q += dot(q, q.yzx + 19.19);
+    return fract((q.x + q.y) * q.z);
   }
+  float fieldNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return mix(mix(fieldHash(i), fieldHash(i + vec2(1,0)), f.x),
+               mix(fieldHash(i + vec2(0,1)), fieldHash(i + 1.), f.x), f.y);
+  }`;
+
+export const FOG_GLSL = /* glsl */ `
+  uniform sampler2D uFogTex;
+  uniform vec2 uTileSize;
+  varying vec2 vGround;
+  ${NOISE_GLSL}
+  vec4 fieldVisibility(vec2 p) {
+    vec2 uv = p * uTileSize;
+    float cloud = .67 * fieldNoise(p * .18) + .33 * fieldNoise(p * .46 + 3.7);
+    vec2 drift = vec2(cloud - .5, fieldNoise(p * .31 + 5.) - .5) * .34;
+    vec2 inkUV = uv + drift * uTileSize;
+    vec2 edge = texture2D(uFogTex, inkUV).gb * .52;
+    vec2 d = uTileSize * .74;
+    edge += .12 * (texture2D(uFogTex, inkUV + vec2(d.x,0)).gb
+                 + texture2D(uFogTex, inkUV - vec2(d.x,0)).gb
+                 + texture2D(uFogTex, inkUV + vec2(0,d.y)).gb
+                 + texture2D(uFogTex, inkUV - vec2(0,d.y)).gb);
+    // In an unknown tile the bilinear Chebyshev distance never exceeds 0.75:
+    // its own centre is zero and its three adjacent samples are at most one.
+    // Feathering inwards stays continuous across the grid without revealing terrain.
+    float interior = texture2D(uFogTex, uv).a * 3.;
+    float known = smoothstep(.76, 1.9 + (cloud-.5)*.43, interior);
+    float lit = smoothstep(.18, .93, edge.y);
+    return vec4(known, lit, cloud, 1.);
+  }
+  vec3 fieldFog(vec3 pigment, vec2 p, float litCap) {
+    vec4 f = fieldVisibility(p);
+    vec3 ink = mix(vec3(.092,.128,.136), vec3(.157,.200,.198), f.z);
+    float luma = dot(pigment, vec3(.299,.587,.114));
+    vec3 dusk = mix(vec3(.155,.192,.202), vec3(.47,.50,.47), luma);
+    return mix(ink, mix(mix(dusk, pigment, .10), pigment, min(f.y,litCap)), f.x);
+  }
+  vec3 fieldFog(vec3 pigment, vec2 p) { return fieldFog(pigment, p, 1.); }`;
+
+function isWater(t: TerrainType | undefined): boolean {
+  return t === 'shallow_water' || t === 'deep_water';
 }
 
-function terrainSplatWeights(t: TerrainType): [number, number, number, number] {
-  // (grass, dirt, rock, sand)
-  switch (t) {
-    case 'dirt':
-      return [0.15, 0.85, 0.0, 0.0];
-    case 'rock':
-      return [0.05, 0.1, 0.85, 0.0];
-    case 'sand':
-    case 'shallow_water':
-      return [0.0, 0.1, 0.0, 0.9];
-    case 'deep_water':
-      return [0.0, 0.0, 0.3, 0.7];
-    case 'meadow':
-    case 'grass':
-    default:
-      return [1.0, 0.0, 0.0, 0.0];
+// Distances live on the fan's half-tile lattice, including its centre vertices.
+// Seeding every dry cell's footprint gives exactly zero at the geometric shore.
+function buildWaterField(map: MapDocument) {
+  const { width: w, height: h } = map;
+  const cols = w * 2 + 1,
+    rows = h * 2 + 1;
+  const bank = new Float32Array(cols * rows).fill(Math.hypot(w, h));
+  const wet = Uint8Array.from(map.terrain, (t) => Number(isWater(t)));
+  const flow = new Float32Array(w * h * 2);
+  let crossX = 0,
+    crossZ = 0;
+  for (let z = 0; z < h; z++)
+    for (let x = 0; x < w; x++) {
+      const i = z * w + x;
+      if (x && wet[i] !== wet[i - 1]) crossX++;
+      if (z && wet[i] !== wet[i - w]) crossZ++;
+      if (wet[i]) continue;
+      for (let j = 0; j < 3; j++) {
+        const start = (2 * z + j) * cols + 2 * x;
+        bank.fill(0, start, start + 3);
+      }
+    }
+  const diagonal = Math.SQRT1_2;
+  for (const dir of [1, -1]) {
+    for (let z = dir > 0 ? 0 : rows - 1; z >= 0 && z < rows; z += dir) {
+      for (let x = dir > 0 ? 0 : cols - 1; x >= 0 && x < cols; x += dir) {
+        const i = z * cols + x;
+        if (!bank[i]) continue;
+        const prevX = x - dir,
+          prevZ = z - dir;
+        let d = bank[i]!;
+        if (prevX >= 0 && prevX < cols) d = Math.min(d, bank[i - dir]! + 0.5);
+        if (prevZ >= 0 && prevZ < rows) {
+          const j = i - dir * cols;
+          d = Math.min(d, bank[j]! + 0.5);
+          if (x) d = Math.min(d, bank[j - 1]! + diagonal);
+          if (x + 1 < cols) d = Math.min(d, bank[j + 1]! + diagonal);
+        }
+        bank[i] = d;
+      }
+    }
   }
+  // The local covariance of wet tiles follows bends and the dominant map axis
+  // resolves the sign. Round pools and wide still reaches inherit a steady drift.
+  const baseX = crossZ > crossX ? 1 : 0,
+    baseZ = 1 - baseX;
+  for (let z = 0; z < h; z++)
+    for (let x = 0; x < w; x++) {
+      const i = z * w + x;
+      if (!wet[i]) continue;
+      let sx = 0,
+        sz = 0,
+        xx = 0,
+        zz = 0,
+        xz = 0,
+        n = 0;
+      for (let dz = -5; dz <= 5; dz++)
+        for (let dx = -5; dx <= 5; dx++) {
+          if (dx * dx + dz * dz > 26) continue;
+          const sample =
+            THREE.MathUtils.clamp(z + dz, 0, h - 1) * w + THREE.MathUtils.clamp(x + dx, 0, w - 1);
+          if (!wet[sample]) continue;
+          n++;
+          sx += dx;
+          sz += dz;
+          xx += dx * dx;
+          zz += dz * dz;
+          xz += dx * dz;
+        }
+      xx -= (sx * sx) / n;
+      zz -= (sz * sz) / n;
+      xz -= (sx * sz) / n;
+      const angle = 0.5 * Math.atan2(2 * xz, xx - zz);
+      let ux = Math.cos(angle),
+        uz = Math.sin(angle);
+      if (ux * baseX + uz * baseZ < 0) {
+        ux = -ux;
+        uz = -uz;
+      }
+      const directional = THREE.MathUtils.smoothstep(
+        Math.hypot(xx - zz, 2 * xz) / Math.max(1, xx + zz),
+        0.09,
+        0.65,
+      );
+      ux = THREE.MathUtils.lerp(baseX, ux, directional);
+      uz = THREE.MathUtils.lerp(baseZ, uz, directional);
+      const len = Math.hypot(ux, uz) || 1;
+      flow[2 * i] = ux / len;
+      flow[2 * i + 1] = uz / len;
+    }
+  return { flow, distanceAt: (x: number, z: number) => bank[2 * z * cols + 2 * x]! };
 }
+
+// Base pigments in linear space. Texture grain modulates these large colour masses.
+const PALETTE = {
+  grass: new THREE.Color(0x9aa55e),
+  meadow: new THREE.Color(0xa7af66),
+  dirt: new THREE.Color(0xb19062),
+  rock: new THREE.Color(0x998e7c),
+  sand: new THREE.Color(0xd2bd8e),
+  shallow_water: new THREE.Color(0xb9ae85),
+  deep_water: new THREE.Color(0x7a978d),
+  snow: new THREE.Color(0xe0e4d8),
+} satisfies Record<TerrainType, THREE.Color>;
 
 export interface TerrainRig {
   group: THREE.Group;
   terrainMesh: THREE.Mesh;
   waterMesh: THREE.Mesh;
   fogTexture: THREE.DataTexture;
-  fogOverlayMesh: THREE.Mesh;
   updateFog: (fogGrid: Uint8Array) => void;
   updateWater: (elapsedSec: number) => void;
   getHeightAtWorld: (wx: number, wz: number) => number;
+  getWaterHeightAtWorld: (wx: number, wz: number) => number;
+  getNormalAtWorld: (wx: number, wz: number, target?: THREE.Vector3) => THREE.Vector3;
+  dispose: () => void;
 }
 
-/**
- * Builds stylized terraced 3D terrain mesh with multi-texture PBR splat blending
- * (falling back cleanly to vertex colors if seamless textures aren't present),
- * plus translucent water & GPU Dual-Layer Fog of War shader.
- */
-export function buildTerrainRig(map: MapDocument, assets?: AssetManager): TerrainRig {
-  const group = new THREE.Group();
-  const w = map.width;
-  const h = map.height;
-
-  const vxCount = w + 1;
-  const vzCount = h + 1;
-  const positions = new Float32Array(vxCount * vzCount * 3);
-  const colors = new Float32Array(vxCount * vzCount * 3);
-  const splats = new Float32Array(vxCount * vzCount * 4);
-  const uvs = new Float32Array(vxCount * vzCount * 2);
-
-  const sampleElev = (tx: number, ty: number) => {
-    const cx = Math.max(0, Math.min(w - 1, tx));
-    const cy = Math.max(0, Math.min(h - 1, ty));
-    return (map.elevation[cy * w + cx] ?? 1) * ELEVATION_STEP;
-  };
-
-  for (let vz = 0; vz < vzCount; vz++) {
-    for (let vx = 0; vx < vxCount; vx++) {
-      const i = vz * vxCount + vx;
-      const e00 = sampleElev(vx - 1, vz - 1);
-      const e10 = sampleElev(vx, vz - 1);
-      const e01 = sampleElev(vx - 1, vz);
-      const e11 = sampleElev(vx, vz);
-      const e = (e00 + e10 + e01 + e11) * 0.25;
-      const slope = Math.max(Math.abs(e10 - e00), Math.abs(e01 - e00), Math.abs(e11 - e00));
-
-      positions[i * 3] = vx;
-      positions[i * 3 + 1] = e;
-      positions[i * 3 + 2] = vz;
-
-      const t = map.terrain[Math.min(h - 1, vz) * w + Math.min(w - 1, vx)] ?? 'grass';
-      const [r, g, b] = terrainRgb(t, vx, vz);
-      colors[i * 3] = r;
-      colors[i * 3 + 1] = g;
-      colors[i * 3 + 2] = b;
-
-      let [sg, sd, sr, ss] = terrainSplatWeights(t);
-      if (slope > 0.45) {
-        sr = Math.min(1, sr + 0.75);
-        sg *= 0.25;
+/** Closed cutaway around the entire board. Each stratum follows the actual top edge. */
+function buildSkirt(
+  map: MapDocument,
+  groundAt: (x: number, z: number) => number,
+  waterAt: (x: number, z: number) => number,
+): THREE.BufferGeometry {
+  const { width: w, height: h } = map;
+  const positions: number[] = [],
+    colors: number[] = [],
+    indices: number[] = [];
+  const rim = new THREE.Color(0x8c8059),
+    loam = new THREE.Color(0x6e5941);
+  const strata = new THREE.Color(0x837056),
+    shale = new THREE.Color(0x574d42);
+  const foot = new THREE.Color(0x393936);
+  const layers = [rim, loam, strata, shale, foot];
+  function edge(ax: number, az: number, bx: number, bz: number, tile: number) {
+    const first = positions.length / 3;
+    for (const [x, z] of [
+      [ax, az],
+      [bx, bz],
+    ] as const) {
+      const top = Math.max(groundAt(x, z), isWater(map.terrain[tile]) ? waterAt(x, z) : -Infinity);
+      const irregular = Math.sin(x * 0.81 + z * 0.63) * 0.07 + Math.sin(x * 0.27 - z * 0.34) * 0.09;
+      const y = [top, top - 0.13, top * 0.36 - 0.32 + irregular, -0.87 + irregular, -1.58];
+      for (const [i, c] of layers.entries()) {
+        // A modest underside bevel catches the rim light when seen against the backdrop.
+        const inset = i === 4 ? 0.14 : 0;
+        positions.push(
+          x + (x === 0 ? inset : x === w ? -inset : 0),
+          y[i]!,
+          z + (z === 0 ? inset : z === h ? -inset : 0),
+        );
+        const variation = 1 + irregular * (i === 2 ? 1.2 : 0.5);
+        colors.push(c.r * variation, c.g * variation, c.b * variation);
       }
-      const sum = sg + sd + sr + ss || 1;
-      splats[i * 4] = sg / sum;
-      splats[i * 4 + 1] = sd / sum;
-      splats[i * 4 + 2] = sr / sum;
-      splats[i * 4 + 3] = ss / sum;
-
-      uvs[i * 2] = vx / w;
-      uvs[i * 2 + 1] = vz / h;
+    }
+    for (let i = 0; i < layers.length - 1; i++) {
+      const a = first + i,
+        b = a + layers.length;
+      indices.push(a, b, a + 1, a + 1, b, b + 1);
     }
   }
-
-  const indices: number[] = [];
+  for (let x = 0; x < w; x++) {
+    edge(x, 0, x + 1, 0, x);
+    edge(x + 1, h, x, h, (h - 1) * w + x);
+  }
   for (let z = 0; z < h; z++) {
-    for (let x = 0; x < w; x++) {
-      const a = z * vxCount + x;
-      const b = a + 1;
-      const c = a + vxCount;
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+    edge(w, z, w, z + 1, z * w + w - 1);
+    edge(0, z + 1, 0, z, z * w);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function buildTerrainRig(map: MapDocument, assets?: AssetManager): TerrainRig {
+  const { width: w, height: h } = map;
+  const group = new THREE.Group();
+  const tileAt = (x: number, z: number) =>
+    THREE.MathUtils.clamp(z, 0, h - 1) * w + THREE.MathUtils.clamp(x, 0, w - 1);
+  const stride = w + 1;
+  const count = stride * (h + 1);
+  const positions = new Float32Array(count * 3),
+    colors = new Float32Array(count * 3);
+  const weights = new Float32Array(count * 4),
+    snowMeadow = new Float32Array(count * 2);
+  const waterLevels = new Float32Array(count);
+  const indices: number[] = [];
+
+  for (let z = 0; z <= h; z++) {
+    for (let x = 0; x <= w; x++) {
+      const i = z * stride + x;
+      let low = Infinity,
+        high = -Infinity,
+        height = 0,
+        wet = 0,
+        surface = 0;
+      let grass = 0,
+        dirt = 0,
+        rock = 0,
+        sand = 0,
+        snow = 0,
+        meadow = 0;
+      let r = 0,
+        g = 0,
+        b = 0;
+      for (let dz = -1; dz <= 0; dz++) {
+        for (let dx = -1; dx <= 0; dx++) {
+          const tile = tileAt(x + dx, z + dz);
+          const t = map.terrain[tile] ?? 'grass';
+          const e = (map.elevation[tile] ?? 1) * ELEVATION_STEP;
+          height += (e - (t === 'deep_water' ? 0.19 : 0)) * 0.25;
+          low = Math.min(low, e);
+          high = Math.max(high, e);
+          if (isWater(t)) {
+            wet++;
+            surface += e + WATER_DEPTH;
+          }
+          if (t === 'dirt') dirt++;
+          else if (t === 'rock') rock++;
+          else if (t === 'sand' || isWater(t)) sand++;
+          else grass++;
+          if (t === 'snow') snow++;
+          if (t === 'meadow') meadow++;
+          const c = PALETTE[t];
+          r += c.r * 0.25;
+          g += c.g * 0.25;
+          b += c.b * 0.25;
+        }
+      }
+
+      // A worn apron with a short tapered footpath at each starting hall.
+      // It only stains turf. Shorelines, cliffs and the simulated terrain stay intact.
+      let wear = 0;
+      for (const s of map.playerStarts) {
+        const dx = x - s.tileX - 0.5,
+          dz = z - s.tileY - 0.5;
+        if (Math.abs(dx) > 6 || Math.abs(dz) > 7) continue;
+        const wobble = Math.sin(x * 1.7 + z * 0.7) * 0.24;
+        const court = 1 - THREE.MathUtils.smoothstep(Math.hypot(dx * 0.87, dz), 1.7, 3.35 + wobble);
+        const laneEdge = Math.abs(dx - 0.65 * Math.sin(dz * 0.8) - dz * 0.27);
+        const lane =
+          (1 - THREE.MathUtils.smoothstep(laneEdge, 0.12, 1.15)) *
+          (1 - THREE.MathUtils.smoothstep(dz, 3, 6.5)) *
+          THREE.MathUtils.smoothstep(dz, 0, 2);
+        wear = Math.max(wear, court * 0.8, lane * 0.71);
+      }
+      const worn = wear * grass;
+      grass -= worn;
+      dirt += worn;
+      const cliff = THREE.MathUtils.smoothstep(high - low, 0.65, 1.8) * 0.68;
+      const keep = 1 - cliff;
+      positions.set([x, height, z], i * 3);
+      const pigment = 0.25 * worn;
+      colors.set(
+        [
+          THREE.MathUtils.lerp(r, PALETTE.dirt.r, pigment),
+          THREE.MathUtils.lerp(g, PALETTE.dirt.g, pigment),
+          THREE.MathUtils.lerp(b, PALETTE.dirt.b, pigment),
+        ],
+        i * 3,
+      );
+      weights.set(
+        [grass * 0.25 * keep, dirt * 0.25 * keep, rock * 0.25 * keep + cliff, sand * 0.25 * keep],
+        i * 4,
+      );
+      snowMeadow.set([snow * 0.25 * keep, meadow * 0.25], i * 2);
+      waterLevels[i] = wet ? surface / wet : height;
+      if (x < w && z < h) indices.push(i, i + stride, i + 1, i + 1, i + stride, i + stride + 1);
     }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aSplat', new THREE.BufferAttribute(splats, 4));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('aSplat', new THREE.BufferAttribute(weights, 4));
+  geo.setAttribute('aCover', new THREE.BufferAttribute(snowMeadow, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  const texGrass = assets?.getTexture('grass');
-  const texMeadow = assets?.getTexture('meadow_flowers') ?? texGrass;
-  const texDirt = assets?.getTexture('dirt_path');
-  const texRock = assets?.getTexture('cliff_rock');
-  const texSand = assets?.getTexture('shallow_sand');
+  const fogData = new Uint8Array(w * h * 4);
+  const fogTexture = new THREE.DataTexture(fogData, w, h, THREE.RGBAFormat);
+  fogTexture.magFilter = fogTexture.minFilter = THREE.LinearFilter;
+  fogTexture.needsUpdate = true;
+  const fogUniforms = {
+    uFogTex: { value: fogTexture },
+    uTileSize: { value: new THREE.Vector2(1 / w, 1 / h) },
+  };
+  const groundAt = (x: number, z: number) => positions[3 * (z * stride + x) + 1]!;
+  const waterAt = (x: number, z: number) => waterLevels[z * stride + x]!;
+  function sampleSurface(wx: number, wz: number, normal?: THREE.Vector3): number {
+    const x = THREE.MathUtils.clamp(wx, 0, w);
+    const z = THREE.MathUtils.clamp(wz, 0, h);
+    const ix = Math.min(Math.floor(x), w - 1),
+      iz = Math.min(Math.floor(z), h - 1);
+    const u = x - ix,
+      v = z - iz;
+    const b = groundAt(ix + 1, iz),
+      c = groundAt(ix, iz + 1);
+    // The index buffer splits the unit square along b–c. On each half the
+    // height is affine and (-dy/dx, 1, -dy/dz) is its exact upward face normal.
+    if (u + v <= 1) {
+      const a = groundAt(ix, iz);
+      normal?.set(a - b, 1, a - c).normalize();
+      return a + u * (b - a) + v * (c - a);
+    }
+    const d = groundAt(ix + 1, iz + 1);
+    normal?.set(c - d, 1, b - d).normalize();
+    return d + (u - 1) * (d - c) + (v - 1) * (d - b);
+  }
+  const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 });
+  const skirtMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98 });
+  const textures = {
+    uGrass: assets?.getTexture('grass'),
+    uMeadow: assets?.getTexture('meadow_flowers'),
+    uEarth: assets?.getTexture('dirt_path'),
+    uStone: assets?.getTexture('cliff_rock'),
+    uSand: assets?.getTexture('shallow_sand'),
+    uSnow: assets?.getTexture('snow'),
+  };
+  const textured = Object.values(textures).every(Boolean);
+  const groundTexture = /* glsl */ `
+    vec2 p = vGround;
+    float broad = fieldNoise(p * .172 + 4.1);
+    vec2 uv = p * .32 + vec2(broad, fieldNoise(p*.14 + 2.1)) * .21;
+    vec2 crossed = mat2(.82, .57, -.57, .82) * p * .185 + 2.3;
+    vec3 turf = mix(texture2D(uGrass, uv).rgb, texture2D(uGrass, crossed).rgb, .31);
+    turf = mix(turf, texture2D(uMeadow, crossed*1.94).rgb, .20 + vCover.y * .77);
+    turf *= 1.13;
+    vec3 pigment = turf * vSplat.x + texture2D(uEarth, crossed*1.43).rgb * vSplat.y
+                 + texture2D(uStone, uv*.82).rgb * vSplat.z
+                 + texture2D(uSand, crossed*1.14).rgb * vSplat.w;
+    pigment = mix(pigment, texture2D(uSnow,uv*.91).rgb, vCover.x);
+    diffuseColor.rgb = mix(vColor.rgb, pigment, .62);
+    float cover = vSplat.x * (1.-vCover.x);
+    float grove = smoothstep(.25,.76,.68*broad + .32*fieldNoise(p*.41));
+    vec3 herbs = mix(vec3(.72,.91,1.14),vec3(1.10,1.06,.93),grove);
+    diffuseColor.rgb *= mix(vec3(1.), herbs, cover);
+    // Broken paired brush marks in the turf. Their direction follows the swath
+    // while the seed, spacing and hue vary locally, including at low zoom.
+    vec2 g = mat2(.93,.37,-.37,.93)*p*3.2 + broad*.92;
+    float seed = fieldHash(floor(g));
+    vec2 blade = fract(g)-.5 - (vec2(seed,fieldHash(floor(g)+3.7))-.5)*.43;
+    blade.x += blade.y*(1.6*seed-.78);
+    float stem = abs(blade.x - clamp(blade.y,.0,.22)*.60);
+    float pair = abs(blade.x + clamp(blade.y,.0,.16)*.48);
+    float grain = (1.-smoothstep(.018,.042+fwidth(blade.x)*.44,min(stem,pair)))
+                * smoothstep(-.035,.012,blade.y) * (1.-smoothstep(.12,.24,blade.y));
+    diffuseColor.rgb += vec3(.080,.075,.028) * grain * cover * smoothstep(.49,.84,seed);
+  `;
 
-  const terrainMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.02,
-    flatShading: !(texGrass && texDirt && texRock && texSand),
-  });
-
-  // Inject seamless 4-texture terrain splatting while preserving Three.js PBR shadows & tone mapping
-  if (texGrass && texMeadow && texDirt && texRock && texSand) {
-    terrainMat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTexGrass = { value: texGrass };
-      shader.uniforms.uTexMeadow = { value: texMeadow };
-      shader.uniforms.uTexDirt = { value: texDirt };
-      shader.uniforms.uTexRock = { value: texRock };
-      shader.uniforms.uTexSand = { value: texSand };
-
+  for (const mat of [groundMat, skirtMat]) {
+    const isGround = mat === groundMat;
+    mat.customProgramCacheKey = () =>
+      `empire-field-${isGround ? (textured ? 'painted' : 'plain') : 'edge'}`;
+    mat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, fogUniforms);
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           `#include <common>
-           attribute vec4 aSplat;
-           varying vec4 vSplat;
-           varying vec2 vWorldXz;`,
+        varying vec2 vGround;
+        ${isGround ? 'attribute vec4 aSplat; attribute vec2 aCover; varying vec4 vSplat; varying vec2 vCover;' : 'varying float vSectionY;'}`,
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-           vSplat = aSplat;
-           vWorldXz = position.xz * 0.24;`,
+          vGround = position.xz;
+          ${isGround ? 'vSplat = aSplat; vCover = aCover;' : 'vSectionY = position.y;'}`,
         );
-
       shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${FOG_GLSL}`)
         .replace(
-          '#include <common>',
-          `#include <common>
-           uniform sampler2D uTexGrass;
-           uniform sampler2D uTexMeadow;
-           uniform sampler2D uTexDirt;
-           uniform sampler2D uTexRock;
-           uniform sampler2D uTexSand;
-           varying vec4 vSplat;
-           varying vec2 vWorldXz;`,
-        )
-        .replace(
-          '#include <color_fragment>',
-          `vec3 cGrassBase = texture2D(uTexGrass, vWorldXz).rgb;
-           vec3 cMeadow = texture2D(uTexMeadow, vWorldXz * 0.85).rgb;
-           float meadowMix = smoothstep(0.35, 0.75, sin(vWorldXz.x * 1.7) * cos(vWorldXz.y * 1.7) * 0.5 + 0.5);
-           vec3 cGrass = mix(cGrassBase, cMeadow, meadowMix * 0.45);
-           vec3 cDirt  = texture2D(uTexDirt,  vWorldXz).rgb;
-           vec3 cRock  = texture2D(uTexRock,  vWorldXz).rgb;
-           vec3 cSand  = texture2D(uTexSand,  vWorldXz).rgb;
-           vec3 splatCol = cGrass * vSplat.x + cDirt * vSplat.y + cRock * vSplat.z + cSand * vSplat.w;
-           diffuseColor.rgb = mix(splatCol, splatCol * vColor.rgb * 1.9, 0.35);`,
+          '#include <fog_fragment>',
+          `#include <fog_fragment>
+          gl_FragColor.rgb = fieldFog(gl_FragColor.rgb, vGround);`,
         );
+      if (isGround && textured) {
+        for (const [name, value] of Object.entries(textures)) shader.uniforms[name] = { value };
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+          uniform sampler2D uGrass, uMeadow, uEarth, uStone, uSand, uSnow;
+          varying vec4 vSplat; varying vec2 vCover;`,
+          )
+          .replace('#include <color_fragment>', groundTexture);
+      } else if (!isGround) {
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying float vSectionY;')
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            float cleavage = vSectionY + fieldNoise(vGround * .32) * .24;
+            float seam = 1. - smoothstep(.018, .065, abs(fract(cleavage * 2.7) - .5));
+            float flake = fieldNoise(vec2(vGround.x + vGround.y, vSectionY * 4.) * 2.);
+            diffuseColor.rgb *= .88 + .24 * flake;
+            diffuseColor.rgb += vec3(.047,.032,.017) * seam * (.30 + .70 * flake);`,
+          );
+      }
     };
   }
 
-  const terrainMesh = new THREE.Mesh(geo, terrainMat);
+  const terrainMesh = new THREE.Mesh(geo, groundMat);
   terrainMesh.receiveShadow = true;
-  group.add(terrainMesh);
+  const skirt = new THREE.Mesh(buildSkirt(map, groundAt, waterAt), skirtMat);
+  skirt.receiveShadow = true;
+  group.add(terrainMesh, skirt);
 
-  // Stylized reflective water plane
-  const waterGeo = new THREE.PlaneGeometry(w, h, 32, 32);
-  waterGeo.rotateX(-Math.PI / 2);
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x266c8e,
-    roughness: 0.22,
-    metalness: 0.18,
-    transparent: true,
-    opacity: 0.84,
-  });
-  const waterMesh = new THREE.Mesh(waterGeo, waterMat);
-  waterMesh.position.set(w / 2, 0.36, h / 2);
-  waterMesh.receiveShadow = true;
-  group.add(waterMesh);
-
-  // Dual-Layer Smooth GPU Fog of War Shader draped slightly above terrain
-  const fogData = new Uint8Array(w * h * 4);
-  const fogTexture = new THREE.DataTexture(fogData, w, h, THREE.RGBAFormat);
-  fogTexture.magFilter = THREE.LinearFilter;
-  fogTexture.minFilter = THREE.LinearFilter;
-  fogTexture.needsUpdate = true;
-
-  const fogOverlayGeo = geo.clone();
-  const fogPos = fogOverlayGeo.getAttribute('position');
-  for (let i = 0; i < fogPos.count; i++) {
-    fogPos.setY(i, fogPos.getY(i) + 0.04);
-  }
-  fogPos.needsUpdate = true;
-
-  const fogMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    uniforms: {
-      uFogTex: { value: fogTexture },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  // A fan per wet tile retains a soft transparent margin even for one-tile-wide fords.
+  const waterVerts: number[] = [],
+    waterInfo: number[] = [],
+    waterFlow: number[] = [],
+    waterIndices: number[] = [];
+  const waterField = map.terrain.some(isWater) ? buildWaterField(map) : null;
+  for (let z = 0; z < h; z++) {
+    for (let x = 0; x < w; x++) {
+      const tile = z * w + x;
+      const kind = map.terrain[tile];
+      if (!waterField || !isWater(kind)) continue;
+      const first = waterVerts.length / 3;
+      const deep = kind === 'deep_water' ? 1 : 0;
+      waterVerts.push(x + 0.5, (map.elevation[tile] ?? 0) * ELEVATION_STEP + WATER_DEPTH, z + 0.5);
+      const bed = 0.5 * (groundAt(x + 1, z) + groundAt(x, z + 1));
+      waterInfo.push(
+        waterField.distanceAt(x + 0.5, z + 0.5),
+        deep,
+        (map.elevation[tile] ?? 0) * ELEVATION_STEP + WATER_DEPTH - bed,
+      );
+      waterFlow.push(waterField.flow[tile * 2]!, waterField.flow[tile * 2 + 1]!);
+      for (const [dx, dz] of [
+        [0, 0],
+        [0, 1],
+        [1, 1],
+        [1, 0],
+      ] as const) {
+        const cx = x + dx,
+          cz = z + dz;
+        waterVerts.push(cx, waterAt(cx, cz), cz);
+        let deepNeighbours = 0,
+          flowX = 0,
+          flowZ = 0;
+        for (let iz = -1; iz <= 0; iz++)
+          for (let ix = -1; ix <= 0; ix++) {
+            const neighbour = tileAt(cx + ix, cz + iz);
+            if (map.terrain[neighbour] === 'deep_water') deepNeighbours++;
+            flowX += waterField.flow[neighbour * 2]!;
+            flowZ += waterField.flow[neighbour * 2 + 1]!;
+          }
+        waterInfo.push(
+          waterField.distanceAt(cx, cz),
+          deepNeighbours * 0.25,
+          waterAt(cx, cz) - groundAt(cx, cz),
+        );
+        const len = Math.hypot(flowX, flowZ) || 1;
+        waterFlow.push(flowX / len, flowZ / len);
       }
-    `,
-    fragmentShader: `
-      uniform sampler2D uFogTex;
-      varying vec2 vUv;
-      void main() {
-        float state = texture2D(uFogTex, vUv).r;
-        float alpha = 1.0 - smoothstep(0.08, 0.92, state);
-        if (state < 0.45) {
-          alpha = mix(0.94, 0.52, smoothstep(0.0, 0.45, state));
-        } else {
-          alpha = mix(0.52, 0.0, smoothstep(0.45, 0.95, state));
-        }
-        gl_FragColor = vec4(0.04, 0.05, 0.07, alpha);
-      }
-    `,
-  });
-
-  const fogOverlayMesh = new THREE.Mesh(fogOverlayGeo, fogMat);
-  fogOverlayMesh.renderOrder = 10;
-  group.add(fogOverlayMesh);
-
-  const updateFog = (fogGrid: Uint8Array) => {
-    for (let i = 0; i < w * h; i++) {
-      const f = fogGrid[i] ?? 0;
-      const val = f === 2 ? 255 : f === 1 ? 120 : 0;
-      const o = i * 4;
-      fogData[o] = val;
-      fogData[o + 1] = val;
-      fogData[o + 2] = val;
-      fogData[o + 3] = 255;
+      waterIndices.push(
+        first,
+        first + 1,
+        first + 2,
+        first,
+        first + 2,
+        first + 3,
+        first,
+        first + 3,
+        first + 4,
+        first,
+        first + 4,
+        first + 1,
+      );
     }
-    fogTexture.needsUpdate = true;
-  };
+  }
 
-  const updateWater = (elapsedSec: number) => {
-    waterMesh.position.y = 0.35 + Math.sin(elapsedSec * 1.8) * 0.025;
-  };
-
-  const getHeightAtWorld = (wx: number, wz: number) => {
-    const tx = Math.max(0, Math.min(w - 1, Math.floor(wx)));
-    const ty = Math.max(0, Math.min(h - 1, Math.floor(wz)));
-    return (map.elevation[ty * w + tx] ?? 1) * ELEVATION_STEP;
-  };
+  const waterGeo = new THREE.BufferGeometry();
+  waterGeo.setAttribute('position', new THREE.Float32BufferAttribute(waterVerts, 3));
+  waterGeo.setAttribute('aWater', new THREE.Float32BufferAttribute(waterInfo, 3));
+  waterGeo.setAttribute('aFlow', new THREE.Float32BufferAttribute(waterFlow, 2));
+  waterGeo.setIndex(waterIndices);
+  const waterMat = createRiverMaterial(fogUniforms, FOG_GLSL);
+  const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+  waterMesh.visible = waterIndices.length > 0;
+  group.add(waterMesh);
 
   return {
     group,
     terrainMesh,
     waterMesh,
     fogTexture,
-    fogOverlayMesh,
-    updateFog,
-    updateWater,
-    getHeightAtWorld,
+    updateFog(grid) {
+      let changed = false;
+      let changedExploration = false;
+      for (let i = 0; i < w * h; i++) {
+        const state = grid[i] ?? 0;
+        const r = state === 2 ? 255 : state === 1 ? 128 : 0;
+        const p = i * 4;
+        if (fogData[p] === r) continue;
+        changed = true;
+        changedExploration ||= (fogData[p] === 0) !== (r === 0);
+        fogData[p] = r;
+        fogData[p + 1] = state > 0 ? 255 : 0;
+        fogData[p + 2] = state === 2 ? 255 : 0;
+      }
+      if (changedExploration) {
+        // Red, green and blue retain the exact states. Alpha is the number of
+        // eight-neighbour steps to unknown turf, truncated to three tiles.
+        // The two inner bands only need updating when exploration actually changes.
+        for (let i = 0; i < w * h; i++) fogData[i * 4 + 3] = fogData[i * 4 + 1]!;
+        for (const band of [0, 85]) {
+          for (let z = 0; z < h; z++)
+            for (let x = 0; x < w; x++) {
+              const p = (z * w + x) * 4 + 3;
+              if (fogData[p] !== 255) continue;
+              let touchesBand = false;
+              for (let dz = -1; dz <= 1 && !touchesBand; dz++)
+                for (let dx = -1; dx <= 1; dx++) {
+                  if (fogData[tileAt(x + dx, z + dz) * 4 + 3] === band) {
+                    touchesBand = true;
+                    break;
+                  }
+                }
+              if (touchesBand) fogData[p] = band + 85;
+            }
+        }
+      }
+      if (changed) fogTexture.needsUpdate = true;
+    },
+    updateWater(elapsedSec) {
+      waterMat.uniforms.uTime!.value = elapsedSec;
+    },
+    getHeightAtWorld: sampleSurface,
+    getWaterHeightAtWorld(wx, wz) {
+      const x = THREE.MathUtils.clamp(wx, 0, w),
+        z = THREE.MathUtils.clamp(wz, 0, h);
+      const ix = Math.min(Math.floor(x), w - 1),
+        iz = Math.min(Math.floor(z), h - 1);
+      const tile = iz * w + ix;
+      if (!isWater(map.terrain[tile])) return sampleSurface(x, z);
+      const centre = (map.elevation[tile] ?? 0) * ELEVATION_STEP + WATER_DEPTH;
+      const dx = x - ix - 0.5,
+        dz = z - iz - 0.5;
+      const radial = Math.max(Math.abs(dx), Math.abs(dz)) * 2;
+      if (!radial) return centre;
+      // On a fan triangle, continue the radius to its edge and interpolate
+      // between that edge's two corner heights before returning to the sample.
+      if (Math.abs(dx) > Math.abs(dz)) {
+        const bx = dx < 0 ? ix : ix + 1;
+        const edge = THREE.MathUtils.lerp(waterAt(bx, iz), waterAt(bx, iz + 1), 0.5 + dz / radial);
+        return THREE.MathUtils.lerp(centre, edge, radial);
+      }
+      const bz = dz < 0 ? iz : iz + 1;
+      const edge = THREE.MathUtils.lerp(waterAt(ix, bz), waterAt(ix + 1, bz), 0.5 + dx / radial);
+      return THREE.MathUtils.lerp(centre, edge, radial);
+    },
+    getNormalAtWorld(wx, wz, target = new THREE.Vector3()) {
+      sampleSurface(wx, wz, target);
+      return target;
+    },
+    dispose() {
+      geo.dispose();
+      groundMat.dispose();
+      skirt.geometry.dispose();
+      skirtMat.dispose();
+      waterGeo.dispose();
+      waterMat.dispose();
+      fogTexture.dispose();
+    },
   };
 }

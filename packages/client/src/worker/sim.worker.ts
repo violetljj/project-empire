@@ -3,10 +3,16 @@ import {
   type AIDifficulty,
   type MapDocument,
   type RenderSnapshot,
+  type ReplayDocument,
   type SimCommand,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
-import { SimEngine, generateStarterMap } from '@empire/sim';
+import {
+  SimEngine,
+  createSandboxScenario,
+  generateStarterMap,
+  type SandboxScenarioId,
+} from '@empire/sim';
 
 export type ClientToWorkerMsg =
   | {
@@ -18,30 +24,60 @@ export type ClientToWorkerMsg =
       templateId: string;
       mapSize: number;
     }
+  | {
+      type: 'init_scenario';
+      scenarioId: SandboxScenarioId;
+      seed: number;
+    }
   | { type: 'command'; command: SimCommand }
-  | { type: 'set_speed'; speed: number };
+  | { type: 'set_speed'; speed: number }
+  | { type: 'step_ticks'; ticks: number }
+  | { type: 'set_debug_overlays'; enabled: boolean }
+  | { type: 'export_replay' };
 
 export type WorkerToClientMsg =
-  | { type: 'ready'; map: MapDocument; snapshot: RenderSnapshot }
-  | { type: 'snapshot'; snapshot: RenderSnapshot };
+  | { type: 'ready'; map: MapDocument; snapshot: RenderSnapshot; scenarioId?: SandboxScenarioId }
+  | { type: 'snapshot'; snapshot: RenderSnapshot }
+  | { type: 'replay'; replay: ReplayDocument };
 
 let engine: SimEngine | null = null;
 let pendingCommands: SimCommand[] = [];
 let speedMultiplier = 1;
+let includeDebugOverlays = false;
 let timerId: number | null = null;
+
+function emitSnapshot(): void {
+  if (!engine) return;
+  const snap = engine.getRenderSnapshot(0, includeDebugOverlays);
+  const msg: WorkerToClientMsg = { type: 'snapshot', snapshot: snap };
+  self.postMessage(msg, [snap.fogGrid.buffer]);
+}
 
 function startLoop() {
   if (timerId !== null) clearInterval(timerId);
   timerId = self.setInterval(() => {
-    if (!engine || speedMultiplier <= 0) return;
-    const steps = Math.max(1, Math.min(4, Math.round(speedMultiplier)));
+    if (!engine) return;
+    if (speedMultiplier <= 0) {
+      // Flush immediate debug/UI commands even while paused (without advancing sim ticks)
+      if (pendingCommands.length > 0) {
+        const batch = pendingCommands.splice(0, pendingCommands.length);
+        for (const cmd of batch) {
+          if (cmd.type.startsWith('debug_')) {
+            engine.step([cmd]);
+          } else {
+            pendingCommands.push(cmd);
+          }
+        }
+        emitSnapshot();
+      }
+      return;
+    }
+    const steps = Math.max(1, Math.min(16, Math.round(speedMultiplier)));
     for (let s = 0; s < steps; s++) {
       const batch = s === 0 ? pendingCommands.splice(0, pendingCommands.length) : [];
       engine.step(batch);
     }
-    const snap = engine.getRenderSnapshot(0);
-    const msg: WorkerToClientMsg = { type: 'snapshot', snapshot: snap };
-    self.postMessage(msg, [snap.fogGrid.buffer]);
+    emitSnapshot();
   }, SIM_TICK_MS);
 }
 
@@ -83,13 +119,48 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
     });
     pendingCommands = [];
     speedMultiplier = 1;
-    const snap = engine.getRenderSnapshot(0);
+    const snap = engine.getRenderSnapshot(0, includeDebugOverlays);
     const out: WorkerToClientMsg = { type: 'ready', map, snapshot: snap };
+    self.postMessage(out, [snap.fogGrid.buffer]);
+    startLoop();
+  } else if (msg.type === 'init_scenario') {
+    const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+    const scenario = createSandboxScenario(msg.scenarioId, registry, msg.seed);
+    engine = new SimEngine(registry, {
+      seed: msg.seed,
+      map: scenario.map,
+      players: scenario.players,
+    });
+    scenario.setup(engine);
+    pendingCommands = [];
+    speedMultiplier = 1;
+    const snap = engine.getRenderSnapshot(0, includeDebugOverlays);
+    const out: WorkerToClientMsg = {
+      type: 'ready',
+      map: scenario.map,
+      snapshot: snap,
+      scenarioId: msg.scenarioId,
+    };
     self.postMessage(out, [snap.fogGrid.buffer]);
     startLoop();
   } else if (msg.type === 'command') {
     pendingCommands.push(msg.command);
   } else if (msg.type === 'set_speed') {
     speedMultiplier = msg.speed;
+  } else if (msg.type === 'step_ticks') {
+    if (!engine) return;
+    const count = Math.max(1, Math.min(200, Math.round(msg.ticks)));
+    for (let i = 0; i < count; i++) {
+      const batch = i === 0 ? pendingCommands.splice(0, pendingCommands.length) : [];
+      engine.step(batch);
+    }
+    emitSnapshot();
+  } else if (msg.type === 'set_debug_overlays') {
+    includeDebugOverlays = msg.enabled;
+    emitSnapshot();
+  } else if (msg.type === 'export_replay') {
+    if (!engine) return;
+    const out: WorkerToClientMsg = { type: 'replay', replay: engine.exportReplay() };
+    self.postMessage(out);
   }
 };

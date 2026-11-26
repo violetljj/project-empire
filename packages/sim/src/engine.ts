@@ -4,6 +4,7 @@ import {
   GAIA_PLAYER_ID,
   MILLI_TILE,
   type AgeId,
+  type DebugFlags,
   type EntityDef,
   type EntityId,
   type EntityRenderState,
@@ -18,6 +19,7 @@ import {
   type SimCommand,
   type SimEvent,
   type TickCommandBundle,
+  type Vec2i,
   type VisibleEntityView,
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
@@ -29,6 +31,7 @@ import {
   tileToMilliCenter,
 } from '@empire/math';
 import { StarterAIController } from './ai/starter-ai.js';
+import { clearSweep, exitPoint, standingPoint } from './nav/clearance.js';
 import { MarchPlanner } from './nav/march.js';
 import { NavGrid } from './nav/nav-grid.js';
 import { stepCombatSystem } from './systems/combat.js';
@@ -36,6 +39,7 @@ import { stepEconomySystem } from './systems/economy.js';
 import { FogOfWarSystem } from './systems/fog.js';
 import { MovementSystem } from './systems/movement.js';
 import { stepProductionSystem } from './systems/production.js';
+import { assignMonkOrder, canInteract, dropHeldRelics, interactionPath, stepRelicMonkSystem } from './systems/relic-monk.js';
 import type { SimEntity, SimInitConfig, SimPlayerState, SimProjectile } from './types.js';
 
 export class SimEngine {
@@ -44,6 +48,9 @@ export class SimEngine {
   readonly nav: NavGrid;
   private readonly march: MarchPlanner;
   private readonly motion = new MovementSystem();
+  private readonly garrisonOrders = new Map<EntityId, { buildingId: EntityId; revision: number }>();
+  private readonly uniqueUnits = new Set<string>();
+  private readonly uniqueTechs = new Set<string>();
   readonly fog: FogOfWarSystem;
   readonly rng: SeededRng;
   readonly spatial = new SpatialHashGrid(4000);
@@ -61,6 +68,9 @@ export class SimEngine {
   private readonly commandLog: TickCommandBundle[] = [];
   private readonly checksums: Array<{ tick: number; stateHash: number }> = [];
   private readonly initSeed: number;
+  private flags: Readonly<DebugFlags> = Object.freeze({ instantBuild: false, revealMode: 'normal' });
+
+  get debugFlags(): Readonly<DebugFlags> { return this.flags; }
 
   constructor(registry: ContentRegistry, config: SimInitConfig) {
     this.registry = registry;
@@ -70,6 +80,10 @@ export class SimEngine {
     this.rng = new SeededRng(config.seed);
     this.nav = new NavGrid(config.map);
     this.march = new MarchPlanner(this.nav);
+    for (const civ of registry.civilizations.values()) {
+      this.uniqueUnits.add(civ.uniqueUnitId);
+      for (const tech of civ.uniqueTechIds) this.uniqueTechs.add(tech);
+    }
 
     // Initialize players from declarative CivilizationDefs
     for (const pCfg of config.players) {
@@ -281,6 +295,96 @@ export class SimEngine {
     }
   }
 
+  private setAge(player: SimPlayerState, newAge: AgeId): void {
+    player.age = newAge;
+    this.rebuildResolvedDefs(player);
+    this.recomputePopulations();
+    this.pendingEvents.push({ type: 'age_advanced', tick: this.tick, playerId: player.playerId, newAge });
+  }
+
+  private buildingCompleted(site: SimEntity): void {
+    this.recomputePopulations();
+    const owner = this.players.get(site.ownerId);
+    if (owner) owner.score += 100;
+    this.pendingEvents.push({ type: 'building_completed', tick: this.tick,
+      entityId: site.id, defId: site.defId, ownerId: site.ownerId });
+  }
+
+  private killEntity(entity: SimEntity): void {
+    this.cancelMarch(entity);
+    entity.hp = 0;
+    entity.action = 'dead';
+    const def = this.getDefForEntity(entity);
+    if (def.footprint.blocksMovement && entity.tileX !== undefined && entity.tileY !== undefined) {
+      this.nav.stampObstacle(entity.tileX, entity.tileY, def.footprint.tilesX ?? 1,
+        def.footprint.tilesY ?? 1, -1, def.footprint.isGate ? this.players.get(entity.ownerId)?.team : undefined);
+    }
+    // Debug selection can include an occupant or stored relic independently of its host.
+    if (entity.garrisonedInId !== undefined) {
+      const host = this.entities.get(entity.garrisonedInId);
+      if (host) {
+        host.garrisonedIds = host.garrisonedIds.filter(id => id !== entity.id);
+        if (host.carryingRelicId === entity.id) {
+          host.carryingRelicId = undefined;
+          if (host.action === 'returning') {
+            host.action = 'idle';
+            host.dropOffTargetId = undefined;
+            host.waypoints = [];
+          }
+        } else if (def.tags.includes('relic') && host.relicCount) host.relicCount--;
+      }
+      entity.garrisonedInId = undefined;
+    }
+    this.releaseGarrison(entity);
+    dropHeldRelics(this, entity);
+    this.pendingEvents.push({ type: 'entity_died', tick: this.tick, entityId: entity.id,
+      defId: entity.defId, ownerId: entity.ownerId, x: entity.x, y: entity.y });
+  }
+
+  /** Prefer the requested anchor. If occupied, minimize squared tile distance, then row and column. */
+  private debugSpawnTile(def: EntityDef, ownerId: PlayerId, tileX: number, tileY: number): Vec2i | undefined {
+    const fp = def.footprint;
+    const w = fp.tilesX ?? 1, h = fp.tilesY ?? 1;
+    const maxX = this.map.width - w, maxY = this.map.height - h;
+    if (maxX < 0 || maxY < 0) return;
+    const x0 = Math.max(0, Math.min(maxX, tileX)), y0 = Math.max(0, Math.min(maxY, tileY));
+    const domain = fp.passabilityMask;
+    const profile = { mask: domain, team: this.players.get(ownerId)?.team, radius: fp.radiusMilli ?? 0 };
+    // Movable actors and walkable placements are absent from NavGrid. Reserve their
+    // occupied cells too so repeated spawns in one command bundle spread predictably.
+    const occupied = new Uint8Array(this.map.width * this.map.height);
+    for (const e of this.entities.values()) {
+      if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+      const other = this.getDefForEntity(e).footprint;
+      const left = e.tileX ?? milliToTile(e.x), top = e.tileY ?? milliToTile(e.y);
+      for (let y = top; y < top + (other.tilesY ?? 1); y++) {
+        for (let x = left; x < left + (other.tilesX ?? 1); x++) occupied[this.nav.index(x, y)] = 1;
+      }
+    }
+    const fits = (x: number, y: number) => {
+      if (def.kind === 'building' && !this.nav.canPlaceBuilding(x, y, w, h)) return false;
+      for (let dy = 0; dy < h; dy++) {
+        for (let dx = 0; dx < w; dx++) {
+          if (occupied[this.nav.index(x + dx, y + dy)] ||
+              !this.nav.isWalkable(x + dx, y + dy, domain, profile.team)) return false;
+        }
+      }
+      if (fp.shape !== 'circle') return true;
+      const center = { x: tileToMilliCenter(x), y: tileToMilliCenter(y) };
+      return clearSweep(this.nav, center, center, profile);
+    };
+    if (fits(x0, y0)) return { x: x0, y: y0 };
+    let best: Vec2i | undefined;
+    let bestDistance = Infinity;
+    for (let y = 0; y <= maxY; y++) {
+      for (let x = 0; x <= maxX; x++) {
+        const d = (x - x0) ** 2 + (y - y0) ** 2;
+        if (d < bestDistance && fits(x, y)) { best = { x, y }; bestDistance = d; }
+      }
+    }
+    return best;
+  }
+
   private marchingUnits(ids: readonly EntityId[], playerId: PlayerId): SimEntity[] {
     const result: SimEntity[] = [];
     for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
@@ -293,19 +397,139 @@ export class SimEngine {
 
   private cancelMarch(unit: SimEntity): void {
     this.march.orders.delete(unit.id);
+    this.garrisonOrders.delete(unit.id);
     unit.attackMoveTarget = undefined;
+  }
+
+  private stepGarrisonOrders(): void {
+    for (const id of Array.from(this.garrisonOrders.keys()).sort((a, b) => a - b)) {
+      const order = this.garrisonOrders.get(id)!;
+      const unit = this.entities.get(id)!;
+      const host = this.entities.get(order.buildingId);
+      if (!host || host.action === 'dead' || host.garrisonedIds.length >= (this.getDefForEntity(host).garrison?.capacity ?? 0)) {
+        this.garrisonOrders.delete(id);
+        unit.waypoints = [];
+        unit.action = 'idle';
+        continue;
+      }
+      if (canInteract(this, unit, host)) {
+        this.garrisonOrders.delete(id);
+        unit.waypoints = [];
+        unit.action = 'idle';
+        unit.garrisonedInId = host.id;
+        host.garrisonedIds.push(id);
+        host.garrisonedIds.sort((a, b) => a - b);
+      } else if (!unit.waypoints.length || order.revision !== this.nav.revision) {
+        unit.waypoints = interactionPath(this, unit, host);
+        order.revision = this.nav.revision;
+        if (!unit.waypoints.length) {
+          this.garrisonOrders.delete(id);
+          unit.action = 'idle';
+        }
+      }
+    }
+  }
+
+  private releaseGarrison(host: SimEntity): void {
+    if (!host.garrisonedIds.length) return;
+    const nearbyUnits = [...this.entities.values()].filter(e =>
+      e.garrisonedInId === undefined && e.action !== 'dead' && this.getDefForEntity(e).locomotion);
+    const hostFootprint = this.getDefForEntity(host).footprint;
+    const left = host.tileX!;
+    const top = host.tileY!;
+    const right = left + (hostFootprint.tilesX ?? 1);
+    const bottom = top + (hostFootprint.tilesY ?? 1);
+    const retained: EntityId[] = [];
+    for (const id of host.garrisonedIds) {
+      const unit = this.entities.get(id);
+      if (!unit || unit.action === 'dead' || unit.garrisonedInId !== host.id) continue;
+      const fp = this.getDefForEntity(unit).footprint;
+      const profile = { mask: fp.passabilityMask, radius: fp.radiusMilli ?? 300, team: this.players.get(unit.ownerId)?.team };
+      const freeExit = (x: number, y: number) => {
+        const p = standingPoint(this.nav, { x, y }, profile);
+        return p && nearbyUnits.every(e => (e.x - p.x) ** 2 + (e.y - p.y) ** 2 >=
+          (profile.radius + (this.getDefForEntity(e).footprint.radiusMilli ?? 300)) ** 2) ? p : null;
+      };
+      // Occupants retain their entry positions. If newly obstructed, use a free
+      // tile on the building perimeter without hopping across a second wall.
+      let exit = freeExit(unit.x, unit.y);
+      if (!exit) {
+        for (let y = top - 1; y <= bottom && !exit; y++) {
+          for (let x = left - 1; x <= right && !exit; x++) {
+            if (x === left - 1 || x === right || y === top - 1 || y === bottom)
+              exit = freeExit(tileToMilliCenter(x), tileToMilliCenter(y));
+          }
+        }
+      }
+      if (!exit && host.action === 'dead') exit = exitPoint(this.nav, host, profile) ?? null;
+      if (!exit) { retained.push(id); continue; }
+      unit.garrisonedInId = undefined;
+      unit.x = exit.x;
+      unit.y = exit.y;
+      unit.z = this.getElevationAtTile(milliToTile(exit.x), milliToTile(exit.y)) * 750;
+      nearbyUnits.push(unit);
+    }
+    host.garrisonedIds = retained;
   }
 
   private executeCommand(cmd: SimCommand): void {
     const player = this.players.get(cmd.playerId);
-    if (!player || player.defeated) return;
+    if (!player || (player.defeated && !cmd.type.startsWith('debug_'))) return;
 
     switch (cmd.type) {
+      case 'debug_grant_resources':
+        for (const key of ['food', 'wood', 'gold', 'stone'] as const) player.resources[key] += cmd.resources[key];
+        break;
+
+      case 'debug_set_flags':
+        this.flags = Object.freeze({
+          instantBuild: cmd.instantBuild ?? this.flags.instantBuild,
+          revealMode: cmd.revealMode ?? this.flags.revealMode,
+        });
+        break;
+
+      case 'debug_set_age': {
+        // A queued advance from the previous age must not revert a later jump.
+        if (player.age !== cmd.age) {
+          for (const e of this.entities.values()) {
+            if (e.ownerId !== player.playerId || e.action === 'dead' || !e.productionQueue.some(q => q.kind === 'age')) continue;
+            for (const q of e.productionQueue) {
+              if (q.kind !== 'age') continue;
+              const cost = this.registry.getAge(q.id as AgeId).advanceCost;
+              for (const key of ['food', 'wood', 'gold', 'stone'] as const) player.resources[key] += cost[key];
+            }
+            e.productionQueue = e.productionQueue.filter(q => q.kind !== 'age');
+          }
+        }
+        this.setAge(player, cmd.age);
+        break;
+      }
+
+      case 'debug_spawn_entity': {
+        if (cmd.ownerId !== GAIA_PLAYER_ID && !this.players.has(cmd.ownerId)) return;
+        const def = this.players.get(cmd.ownerId)?.resolvedDefs.get(cmd.defId) ?? this.registry.entities.get(cmd.defId);
+        if (!def) return;
+        const tile = this.debugSpawnTile(def, cmd.ownerId, cmd.tileX, cmd.tileY);
+        if (!tile) return;
+        this.spawnEntityAtTile(def.id, cmd.ownerId, tile.x, tile.y, cmd.complete ?? true);
+        this.recomputePopulations();
+        break;
+      }
+
+      case 'debug_kill_entities':
+        for (const id of [...new Set(cmd.entityIds)].sort((a, b) => a - b)) {
+          const e = this.entities.get(id);
+          if (e && e.action !== 'dead') this.killEntity(e);
+        }
+        this.recomputePopulations();
+        break;
+
       case 'move':
       case 'attack_move': {
         const units = this.marchingUnits(cmd.entityIds, cmd.playerId);
         const formation = cmd.formation ?? units[0]?.formation;
         if (formation) {
+          for (const unit of units) this.garrisonOrders.delete(unit.id);
           this.march.issue(units, cmd.target, formation, cmd.type === 'attack_move',
             player.team, e => this.getDefForEntity(e));
         }
@@ -314,14 +538,19 @@ export class SimEngine {
 
       case 'gather': {
         const res = this.entities.get(cmd.resourceEntityId);
-        if (!res || res.action === 'dead') return;
+        if (!res || res.action === 'dead' || res.garrisonedInId !== undefined) return;
         const resDef = this.getDefForEntity(res);
+        if (!resDef.resourceNode) {
+          for (const unit of this.marchingUnits(cmd.entityIds, cmd.playerId)) {
+            if (assignMonkOrder(this, unit, res, 'gather')) this.cancelMarch(unit);
+          }
+        }
 
         // Allow right-clicking an incomplete friendly building to send/resume villagers building it
         if (res.ownerId === cmd.playerId && resDef.kind === 'building' && !res.isComplete) {
           for (const eid of cmd.entityIds) {
             const e = this.entities.get(eid);
-            if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
+            if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
             const def = this.getDefForEntity(e);
             if (!def.gatherer) continue;
             this.cancelMarch(e);
@@ -347,7 +576,7 @@ export class SimEngine {
         ) {
           for (const eid of cmd.entityIds) {
             const e = this.entities.get(eid);
-            if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
+            if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
             const def = this.getDefForEntity(e);
             if (!def.gatherer || e.carryAmount <= 0 || !e.carryType) continue;
             if (!resDef.dropOffResources.includes(e.carryType)) continue;
@@ -366,7 +595,7 @@ export class SimEngine {
         if ((res.resourceRemaining ?? 0) <= 0) return;
         for (const eid of cmd.entityIds) {
           const e = this.entities.get(eid);
-          if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
+          if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
           const def = this.getDefForEntity(e);
           if (!def.gatherer) continue;
           this.cancelMarch(e);
@@ -384,12 +613,16 @@ export class SimEngine {
 
       case 'attack_target': {
         const target = this.entities.get(cmd.targetEntityId);
-        if (!target || target.action === 'dead') return;
+        if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) return;
         for (const eid of cmd.entityIds) {
           const e = this.entities.get(eid);
-          if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
+          if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+          if (assignMonkOrder(this, e, target, 'attack_target')) {
+            this.cancelMarch(e);
+            continue;
+          }
           const def = this.getDefForEntity(e);
-          if (!def.combat) continue;
+          if (!def.combat || this.players.get(target.ownerId)?.team === player.team) continue;
           this.cancelMarch(e);
           e.targetEntityId = target.id;
           e.gatherTargetId = undefined;
@@ -406,6 +639,7 @@ export class SimEngine {
       }
 
       case 'build': {
+        if (this.registry.getCivilization(player.civId).disabledEntityIds.includes(cmd.buildingDefId)) return;
         const bDef = player.resolvedDefs.get(cmd.buildingDefId);
         if (!bDef || bDef.kind !== 'building' || !bDef.cost) return;
         if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(bDef.age)) return;
@@ -430,10 +664,17 @@ export class SimEngine {
           return;
         }
         this.spendResources(player, bDef.cost);
-        const site = this.spawnEntityAtTile(cmd.buildingDefId, cmd.playerId, cmd.tileX, cmd.tileY, false);
+        const site = this.spawnEntityAtTile(cmd.buildingDefId, cmd.playerId, cmd.tileX, cmd.tileY, this.flags.instantBuild);
+        if (site.isComplete) {
+          this.buildingCompleted(site);
+          if (bDef.resourceNode?.isFarm) {
+            this.executeCommand({ type: 'gather', playerId: player.playerId, entityIds: cmd.builderIds, resourceEntityId: site.id });
+          }
+          break;
+        }
         for (const bid of cmd.builderIds) {
           const builder = this.entities.get(bid);
-          if (!builder || builder.ownerId !== cmd.playerId || builder.action === 'dead') continue;
+          if (!builder || builder.ownerId !== cmd.playerId || builder.action === 'dead' || builder.garrisonedInId !== undefined) continue;
           const uDef = this.getDefForEntity(builder);
           if (!uDef.gatherer) continue;
           this.cancelMarch(builder);
@@ -451,11 +692,15 @@ export class SimEngine {
 
       case 'train': {
         const building = this.entities.get(cmd.buildingId);
-        if (!building || building.ownerId !== cmd.playerId || !building.isComplete) return;
+        if (!building || building.ownerId !== cmd.playerId || !building.isComplete || building.action === 'dead') return;
+        const civ = this.registry.getCivilization(player.civId);
+        if (civ.disabledEntityIds.includes(cmd.unitDefId)) return;
         const bDef = this.getDefForEntity(building);
-        if (!bDef.production?.trainableIds.includes(cmd.unitDefId)) return;
+        const ownUnique = civ.uniqueUnitId === cmd.unitDefId;
+        if (!ownUnique && this.uniqueUnits.has(cmd.unitDefId)) return;
+        if (!bDef.production?.trainableIds.includes(cmd.unitDefId) && !(ownUnique && bDef.tags.includes('castle'))) return;
         const uDef = player.resolvedDefs.get(cmd.unitDefId);
-        if (!uDef || !uDef.cost) return;
+        if (!uDef || uDef.kind !== 'unit' || !uDef.cost) return;
         if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(uDef.age)) return;
 
         for (let i = 0; i < cmd.count; i++) {
@@ -474,12 +719,20 @@ export class SimEngine {
 
       case 'research': {
         const building = this.entities.get(cmd.buildingId);
-        if (!building || building.ownerId !== cmd.playerId || !building.isComplete) return;
+        if (!building || building.ownerId !== cmd.playerId || !building.isComplete || building.action === 'dead') return;
+        const civ = this.registry.getCivilization(player.civId);
+        if (civ.disabledTechIds.includes(cmd.techId)) return;
         if (player.researchedTechIds.has(cmd.techId)) return;
         const tech = this.registry.techs.get(cmd.techId);
-        if (!tech || !tech.researchedAtIds.includes(building.defId)) return;
+        if (!tech || !tech.requiresTechIds.every(id => player.researchedTechIds.has(id))) return;
+        const ownUnique = civ.uniqueTechIds.includes(tech.id);
+        if (!ownUnique && this.uniqueTechs.has(tech.id)) return;
+        if (!tech.researchedAtIds.includes(building.defId) && !(ownUnique && this.getDefForEntity(building).tags.includes('castle'))) return;
         if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(tech.age)) return;
-        if (building.productionQueue.some((q) => q.kind === 'tech' && q.id === tech.id)) return;
+        for (const other of this.entities.values()) {
+          if (other.ownerId === player.playerId && other.action !== 'dead' &&
+              other.productionQueue.some(q => q.kind === 'tech' && q.id === tech.id)) return;
+        }
         if (!this.hasResources(player, tech.cost)) return;
 
         this.spendResources(player, tech.cost);
@@ -535,7 +788,33 @@ export class SimEngine {
 
       case 'set_formation': {
         const units = this.marchingUnits(cmd.entityIds, cmd.playerId);
+        for (const unit of units) this.garrisonOrders.delete(unit.id);
         this.march.reform(units, cmd.formation, player.team, e => this.getDefForEntity(e));
+        break;
+      }
+
+      case 'garrison': {
+        const host = this.entities.get(cmd.buildingId);
+        if (!host || host.ownerId !== cmd.playerId || !host.isComplete || host.action === 'dead') return;
+        const def = this.getDefForEntity(host);
+        if (def.kind !== 'building' || !def.garrison || host.garrisonedIds.length >= def.garrison.capacity) return;
+        const { allowedTags } = def.garrison;
+        for (const unit of this.marchingUnits(cmd.entityIds, cmd.playerId)) {
+          if (!this.getDefForEntity(unit).tags.some(t => allowedTags.includes(t))) continue;
+          this.cancelMarch(unit);
+          unit.gatherTargetId = undefined;
+          unit.dropOffTargetId = undefined;
+          unit.targetEntityId = undefined;
+          unit.action = 'moving';
+          unit.waypoints = [];
+          this.garrisonOrders.set(unit.id, { buildingId: host.id, revision: -1 });
+        }
+        break;
+      }
+
+      case 'ungarrison': {
+        const host = this.entities.get(cmd.buildingId);
+        if (host?.ownerId === cmd.playerId && host.action !== 'dead') this.releaseGarrison(host);
         break;
       }
 
@@ -568,15 +847,17 @@ export class SimEngine {
       if (!ai || !player || player.defeated) continue;
       const view = this.getPlayerView(pid);
       const cmds = ai.decide(view);
-      for (const c of cmds) tickCommands.push(c);
+      for (const c of cmds) if (!c.type.startsWith('debug_')) tickCommands.push(c);
     }
 
     if (tickCommands.length > 0) {
-      this.commandLog.push({ tick: this.tick, commands: tickCommands });
+      this.commandLog.push({ tick: this.tick, commands: structuredClone(tickCommands) });
       for (const cmd of tickCommands) {
         this.executeCommand(cmd);
       }
     }
+
+    this.stepGarrisonOrders();
 
     stepEconomySystem({
       tick: this.tick,
@@ -585,18 +866,7 @@ export class SimEngine {
       nav: this.nav,
       events: this.pendingEvents,
       getDef: (e) => this.getDefForEntity(e),
-      onBuildingCompleted: (site) => {
-        this.recomputePopulations();
-        const owner = this.players.get(site.ownerId);
-        if (owner) owner.score += 100;
-        this.pendingEvents.push({
-          type: 'building_completed',
-          tick: this.tick,
-          entityId: site.id,
-          defId: site.defId,
-          ownerId: site.ownerId,
-        });
-      },
+      onBuildingCompleted: site => this.buildingCompleted(site),
       onResourceDepleted: (node) => {
         this.cancelMarch(node);
         node.action = 'dead';
@@ -622,6 +892,14 @@ export class SimEngine {
       },
     });
 
+    if (this.flags.instantBuild) {
+      // Advance only the active item. Production still handles population caps,
+      // rally points and completion hooks; waiting items keep their original duration.
+      for (const e of this.entities.values()) {
+        const head = e.productionQueue[0];
+        if (head && e.action !== 'dead' && e.isComplete) head.progressTicks = head.totalTicks - 1;
+      }
+    }
     stepProductionSystem({
       tick: this.tick,
       entities: this.entities,
@@ -669,16 +947,8 @@ export class SimEngine {
         }
       },
       onAgeAdvanced: (player, newAge) => {
-        player.age = newAge;
         player.score += 500;
-        this.rebuildResolvedDefs(player);
-        this.recomputePopulations();
-        this.pendingEvents.push({
-          type: 'age_advanced',
-          tick: this.tick,
-          playerId: player.playerId,
-          newAge,
-        });
+        this.setAge(player, newAge);
       },
       onTechCompleted: (player, techId) => {
         player.researchedTechIds.add(techId);
@@ -707,35 +977,16 @@ export class SimEngine {
       nav: this.nav,
       elevation: this.map.elevation,
       mapWidth: this.map.width,
+      isTileVisible: (team, x, y) => this.fog.isTileVisible(team, x, y),
       events: this.pendingEvents,
       getDef: (e) => this.getDefForEntity(e),
       onEntityDied: (entity) => {
-        this.cancelMarch(entity);
-        entity.action = 'dead';
-        const def = this.getDefForEntity(entity);
-        if (def.footprint.blocksMovement && entity.tileX !== undefined && entity.tileY !== undefined) {
-          this.nav.stampObstacle(
-            entity.tileX,
-            entity.tileY,
-            def.footprint.tilesX ?? 1,
-            def.footprint.tilesY ?? 1,
-            -1,
-            def.footprint.isGate ? this.players.get(entity.ownerId)?.team : undefined,
-          );
-        }
+        this.killEntity(entity);
         this.recomputePopulations();
-        this.pendingEvents.push({
-          type: 'entity_died',
-          tick: this.tick,
-          entityId: entity.id,
-          defId: entity.defId,
-          ownerId: entity.ownerId,
-          x: entity.x,
-          y: entity.y,
-        });
       },
     });
 
+    stepRelicMonkSystem(this);
     this.motion.step({
       march: this.march,
       tick: this.tick,
@@ -765,6 +1016,14 @@ export class SimEngine {
   computeStateHash(): number {
     const h = new StateHasher();
     h.writeInt(this.tick);
+    h.writeInt(this.nextEntityId);
+    h.writeInt(this.nextProjectileSeq);
+    // Normal games retain their historical checkpoint format.
+    if (this.flags.instantBuild || this.flags.revealMode !== 'normal') {
+      h.writeString('debug_set_flags');
+      h.writeInt(this.flags.instantBuild ? 1 : 0);
+      h.writeString(this.flags.revealMode);
+    }
     const playerIds = Array.from(this.players.keys()).sort((a, b) => a - b);
     for (const pid of playerIds) {
       const p = this.players.get(pid)!;
@@ -775,19 +1034,63 @@ export class SimEngine {
       h.writeInt(p.resources.stone);
       h.writeInt(p.population);
       h.writeString(p.age);
+      h.writeInt(p.researchedTechIds.size);
+      for (const techId of [...p.researchedTechIds].sort()) h.writeString(techId);
     }
     const entityIds = Array.from(this.entities.keys()).sort((a, b) => a - b);
     for (const eid of entityIds) {
       const e = this.entities.get(eid)!;
       if (e.action === 'dead') continue;
       h.writeInt(e.id);
+      h.writeString(e.defId);
       h.writeInt(e.ownerId);
       h.writeInt(e.x);
       h.writeInt(e.y);
       h.writeInt(e.hp);
       h.writeInt(e.carryAmount);
       h.writeInt(e.resourceRemaining ?? -1);
+      h.writeString(e.action);
+      h.writeInt(e.targetEntityId ?? -1);
+      h.writeInt(e.gatherTargetId ?? -1);
+      h.writeInt(e.dropOffTargetId ?? -1);
+      h.writeInt(e.attackCooldownTicks);
+      h.writeInt(e.carryingRelicId ?? -1);
+      h.writeInt(e.relicCount ?? 0);
+      h.writeInt(e.garrisonedInId ?? -1);
+      const garrisonOrder = this.garrisonOrders.get(e.id);
+      h.writeInt(garrisonOrder?.buildingId ?? -1);
+      h.writeInt(garrisonOrder?.revision ?? -1);
+      h.writeInt(e.garrisonedIds.length);
+      for (const occupant of e.garrisonedIds) h.writeInt(occupant);
+      h.writeInt(e.productionQueue.length);
+      for (const item of e.productionQueue) {
+        h.writeString(item.kind);
+        h.writeString(item.id);
+        h.writeInt(item.progressTicks);
+        h.writeInt(item.totalTicks);
+      }
       this.motion.hashEntity(h, e, this.march.orders.get(e.id));
+    }
+    // In-flight shots may already differ before they cause any HP change.
+    h.writeInt(this.projectiles.length);
+    for (const shot of this.projectiles) {
+      h.writeInt(shot.id);
+      h.writeInt(shot.ownerId);
+      h.writeInt(shot.sourceEntityId);
+      h.writeInt(shot.targetEntityId ?? -1);
+      h.writeInt(shot.targetX);
+      h.writeInt(shot.targetY);
+      h.writeInt(shot.elapsedTicks);
+      h.writeInt(shot.totalTicks);
+      h.writeInt(shot.splashRadiusMilli);
+      h.writeInt(shot.sourceElevation);
+      h.writeInt(shot.friendlyFire ? 1 : 0);
+      const classes = Object.keys(shot.damageByClass).sort();
+      h.writeInt(classes.length);
+      for (const cls of classes) {
+        h.writeString(cls);
+        h.writeInt(shot.damageByClass[cls]!);
+      }
     }
     return h.digest();
   }
@@ -829,7 +1132,8 @@ export class SimEngine {
       const fogVal = this.fog.getTeamGrid(player.team)[ty * this.map.width + tx] ?? 0;
 
       if (e.ownerId === GAIA_PLAYER_ID) {
-        if (fogVal >= FogState.EXPLORED && (e.resourceRemaining ?? 0) > 0) {
+        if ((fogVal >= FogState.EXPLORED && (e.resourceRemaining ?? 0) > 0) ||
+            (fogVal === FogState.VISIBLE && this.getDefForEntity(e).tags.includes('relic'))) {
           visibleResources.push(viewItem);
         }
       } else {
@@ -857,10 +1161,15 @@ export class SimEngine {
     };
   }
 
-  getRenderSnapshot(viewerPlayerId: PlayerId): RenderSnapshot {
+  getRenderSnapshot(viewerPlayerId: PlayerId, includeDebugOverlays = false): RenderSnapshot {
     const viewer = this.players.get(viewerPlayerId);
     const viewerTeam = viewer?.team ?? 0;
     const fogGrid = new Uint8Array(this.fog.getTeamGrid(viewerTeam));
+    if (this.flags.revealMode === 'visible') fogGrid.fill(FogState.VISIBLE);
+    if (this.flags.revealMode === 'explored') {
+      for (let i = 0; i < fogGrid.length; i++) if (fogGrid[i] === FogState.UNEXPLORED) fogGrid[i] = FogState.EXPLORED;
+    }
+    const showRoutes = includeDebugOverlays || this.flags.revealMode !== 'normal';
 
     const idleByPlayer = new Map<PlayerId, EntityId[]>();
     const entities: EntityRenderState[] = [];
@@ -921,6 +1230,7 @@ export class SimEngine {
         footprintTilesX: def.footprint.tilesX,
         footprintTilesY: def.footprint.tilesY,
         radiusMilli: def.footprint.radiusMilli,
+        ...(showRoutes && e.waypoints.length ? { waypoints: e.waypoints.map(p => ({ x: p.x, y: p.y })) } : {}),
       });
     }
 
@@ -963,6 +1273,7 @@ export class SimEngine {
         vz: 0,
       })),
       fogGrid,
+      debugFlags: { ...this.flags },
       events,
     };
   }
