@@ -3,6 +3,7 @@ import {
   type EntityRenderState, type MapDocument, type RenderSnapshot, type TerrainType,
 } from '@empire/contracts';
 import type { IsometricCameraRig } from './camera-rig.js';
+import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 
 const PIGMENTS: Record<TerrainType, [number, number, number]> = {
   grass: [142, 151, 99], meadow: [168, 173, 112], dirt: [171, 137, 96],
@@ -29,7 +30,8 @@ export class MinimapRenderer {
   private readonly chart = canvasLayer(1, 1);
   private readonly tileImage: ImageData;
   private readonly tilePixels: Uint32Array;
-  private readonly inks: Uint32Array[];
+  private inks: Uint32Array[];
+  private readonly unsubscribePalette: () => void;
   private readonly lastFog: Uint8Array;
   private readonly seenSites = new Map<number, EntityRenderState>();
   private readonly listeners = new AbortController();
@@ -54,33 +56,11 @@ export class MinimapRenderer {
     this.tileImage = this.terrain.createImageData(map.width, map.height);
     this.tilePixels = new Uint32Array(this.tileImage.data.buffer);
     this.lastFog = new Uint8Array(map.width * map.height).fill(255);
-
-    // Bake ink and height shading once. Unknown paper uses coordinates alone,
-    // so even its edge and grain cannot outline an undiscovered river or hill.
-    this.inks = [FogState.UNEXPLORED, FogState.EXPLORED, FogState.VISIBLE].map((state) => {
-      const sheet = this.terrain.createImageData(map.width, map.height);
-      for (let i = 0; i < this.lastFog.length; i++) {
-        const x = i % map.width;
-        const y = Math.floor(i / map.width);
-        const grain = ((x * 13 + y * 7 + x * y * 3) % 9) * 0.55 - 2;
-        const p = i * 4;
-        if (state === FogState.UNEXPLORED) {
-          const ink = grain + 2 * Math.cos(x * 0.13 + Math.sin(y * 0.15));
-          sheet.data[p] = 22 + ink;
-          sheet.data[p + 1] = 29 + ink;
-          sheet.data[p + 2] = 48 + ink;
-        } else {
-          const [r, g, b] = PIGMENTS[map.terrain[i] ?? 'grass'];
-          const elevation = map.elevation[i] ?? 0;
-          const relief = grain + (elevation - 1) * 4;
-          const remembered = state === FogState.EXPLORED;
-          sheet.data[p] = remembered ? (r + relief) * 0.42 + 22 : r + relief;
-          sheet.data[p + 1] = remembered ? (g + relief) * 0.42 + 28 : g + relief;
-          sheet.data[p + 2] = remembered ? (b + relief) * 0.42 + 46 : b + relief;
-        }
-        sheet.data[p + 3] = 255;
-      }
-      return new Uint32Array(sheet.data.buffer);
+    this.inks = this.bakeInks(getScenePalette());
+    this.unsubscribePalette = onScenePaletteChange((palette) => {
+      this.inks = this.bakeInks(palette);
+      this.lastFog.fill(255);
+      this.snapshot = null;
     });
 
     const resize = () => {
@@ -119,6 +99,40 @@ export class MinimapRenderer {
     }, options);
   }
 
+  /**
+   * Bake ink and height shading per fog state. Unknown paper uses coordinates
+   * alone, so even its edge and grain cannot outline an undiscovered river or hill.
+   */
+  private bakeInks(palette: ScenePalette): Uint32Array[] {
+    const { map } = this;
+    const [ur, ug, ub] = palette.minimap.unknown;
+    const [mr, mg, mb] = palette.minimap.memoryLift;
+    return [FogState.UNEXPLORED, FogState.EXPLORED, FogState.VISIBLE].map((state) => {
+      const sheet = this.terrain.createImageData(map.width, map.height);
+      for (let i = 0; i < this.lastFog.length; i++) {
+        const x = i % map.width;
+        const y = Math.floor(i / map.width);
+        const grain = ((x * 13 + y * 7 + x * y * 3) % 9) * 0.55 - 2;
+        const p = i * 4;
+        if (state === FogState.UNEXPLORED) {
+          const ink = grain + 2 * Math.cos(x * 0.13 + Math.sin(y * 0.15));
+          sheet.data[p] = ur + ink;
+          sheet.data[p + 1] = ug + ink;
+          sheet.data[p + 2] = ub + ink;
+        } else {
+          const [r, g, b] = PIGMENTS[map.terrain[i] ?? 'grass'];
+          const relief = grain + ((map.elevation[i] ?? 0) - 1) * 4;
+          const remembered = state === FogState.EXPLORED;
+          sheet.data[p] = remembered ? (r + relief) * 0.42 + mr : r + relief;
+          sheet.data[p + 1] = remembered ? (g + relief) * 0.42 + mg : g + relief;
+          sheet.data[p + 2] = remembered ? (b + relief) * 0.42 + mb : b + relief;
+        }
+        sheet.data[p + 3] = 255;
+      }
+      return new Uint32Array(sheet.data.buffer);
+    });
+  }
+
   private fogAt(entity: EntityRenderState, fog: Uint8Array): number {
     const x = Math.floor(entity.x / MILLI_TILE);
     const y = Math.floor(entity.y / MILLI_TILE);
@@ -142,7 +156,7 @@ export class MinimapRenderer {
     const w = this.map.width * this.tileScale;
     const h = this.map.height * this.tileScale;
     ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
-    ctx.fillStyle = '#0b111e';
+    ctx.fillStyle = getScenePalette().minimap.paper;
     ctx.fillRect(0, 0, this.width, this.height);
     ctx.translate(this.offsetX, this.offsetY);
     ctx.imageSmoothingEnabled = false;
@@ -177,7 +191,7 @@ export class MinimapRenderer {
         return;
       }
       const size = e.kind === 'building' ? Math.max(4.5, (e.footprintTilesX ?? 2) * this.tileScale * 0.75) : 2.8;
-      ctx.fillStyle = e.kind === 'building' ? '#fbe9bc' : '#0b111e';
+      ctx.fillStyle = e.kind === 'building' ? '#fbe9bc' : getScenePalette().minimap.outline;
       ctx.fillRect(x - size / 2 - 0.6, y - size / 2 - 0.6, size + 1.2, size + 1.2);
       ctx.fillStyle = teamInk.get(e.ownerId) ?? '#dad5b8';
       ctx.fillRect(x - size / 2, y - size / 2, size, size);
@@ -220,7 +234,7 @@ export class MinimapRenderer {
     ctx.closePath();
     ctx.lineJoin = 'round';
     ctx.lineWidth = 2.5;
-    ctx.strokeStyle = 'rgba(6,10,19,0.85)';
+    ctx.strokeStyle = getScenePalette().minimap.frustumShadow;
     ctx.stroke();
     ctx.lineWidth = 1.15;
     ctx.strokeStyle = '#f4dfaa';
@@ -234,5 +248,6 @@ export class MinimapRenderer {
     }
     this.listeners.abort();
     this.observer.disconnect();
+    this.unsubscribePalette();
   }
 }

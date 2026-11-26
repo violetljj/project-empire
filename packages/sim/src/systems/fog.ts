@@ -2,6 +2,7 @@ import { FogState, type PlayerId } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { ContentRegistry } from '@empire/data';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { isMutualAlly } from './diplomacy.js';
 
 /**
  * Dual-layer Fog of War system:
@@ -10,24 +11,30 @@ import type { SimEntity, SimPlayerState } from '../types.js';
 export class FogOfWarSystem {
   readonly width: number;
   readonly height: number;
-  private readonly grids = new Map<number, Uint8Array>();
+  private readonly ownSight = new Map<PlayerId, Uint8Array>();
+  private readonly views = new Map<PlayerId, Uint8Array>();
+  private readonly teamViews = new Map<number, Uint8Array>();
+  private readonly empty: Uint8Array;
 
   constructor(width: number, height: number, players: readonly SimPlayerState[]) {
     this.width = width;
     this.height = height;
-    const teams = new Set(players.map((p) => p.team));
-    for (const team of teams) {
-      this.grids.set(team, new Uint8Array(width * height));
+    this.empty = new Uint8Array(width * height);
+    for (const p of [...players].sort((a, b) => a.playerId - b.playerId)) {
+      const view = new Uint8Array(width * height);
+      this.ownSight.set(p.playerId, new Uint8Array(width * height));
+      this.views.set(p.playerId, view);
+      // Before diplomacy changes, all members of a starting team see the same map.
+      if (!this.teamViews.has(p.team)) this.teamViews.set(p.team, view);
     }
   }
 
   getTeamGrid(team: number): Uint8Array {
-    let grid = this.grids.get(team);
-    if (!grid) {
-      grid = new Uint8Array(this.width * this.height);
-      this.grids.set(team, grid);
-    }
-    return grid;
+    return this.teamViews.get(team) ?? this.empty;
+  }
+
+  getPlayerGrid(playerId: PlayerId): Uint8Array {
+    return this.views.get(playerId) ?? this.empty;
   }
 
   update(
@@ -35,8 +42,7 @@ export class FogOfWarSystem {
     playersById: ReadonlyMap<PlayerId, SimPlayerState>,
     registry: ContentRegistry,
   ): void {
-    // Demote previously VISIBLE tiles to EXPLORED
-    for (const grid of this.grids.values()) {
+    for (const grid of this.ownSight.values()) {
       for (let i = 0; i < grid.length; i++) {
         if (grid[i] === FogState.VISIBLE) {
           grid[i] = FogState.EXPLORED;
@@ -51,7 +57,7 @@ export class FogOfWarSystem {
       const def = owner.resolvedDefs.get(entity.defId) ?? registry.entities.get(entity.defId);
       if (!def || def.visionRadiusTiles <= 0) continue;
 
-      const grid = this.getTeamGrid(owner.team);
+      const grid = this.ownSight.get(owner.playerId)!;
       const cx = milliToTile(entity.x);
       const cy = milliToTile(entity.y);
       const r = def.visionRadiusTiles;
@@ -73,15 +79,45 @@ export class FogOfWarSystem {
         }
       }
     }
+
+    for (const viewer of playersById.values()) {
+      const view = this.getPlayerGrid(viewer.playerId);
+      const own = this.ownSight.get(viewer.playerId)!;
+      for (let i = 0; i < view.length; i++) {
+        // Breaking an alliance removes live vision but preserves the explored map.
+        view[i] = Math.max(own[i]!, Math.min(view[i]!, FogState.EXPLORED));
+      }
+      for (const ally of playersById.values()) {
+        if (ally === viewer || !isMutualAlly(viewer, ally)) continue;
+        // Read the ally's own observations so A-B-C cannot relay C's sight into A.
+        const sight = this.ownSight.get(ally.playerId)!;
+        for (let i = 0; i < view.length; i++) view[i] = Math.max(view[i]!, sight[i]!);
+      }
+    }
   }
 
   isTileVisible(team: number, tx: number, ty: number): boolean {
+    return this.visible(this.getTeamGrid(team), tx, ty);
+  }
+
+  isTileVisibleForPlayer(playerId: PlayerId, tx: number, ty: number): boolean {
+    return this.visible(this.getPlayerGrid(playerId), tx, ty);
+  }
+
+  private visible(grid: Uint8Array, tx: number, ty: number): boolean {
     if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return false;
-    return (this.getTeamGrid(team)[ty * this.width + tx] ?? 0) === FogState.VISIBLE;
+    return grid[ty * this.width + tx] === FogState.VISIBLE;
   }
 
   getExploredRatio(team: number): number {
-    const grid = this.getTeamGrid(team);
+    return this.exploredRatio(this.getTeamGrid(team));
+  }
+
+  getPlayerExploredRatio(playerId: PlayerId): number {
+    return this.exploredRatio(this.getPlayerGrid(playerId));
+  }
+
+  private exploredRatio(grid: Uint8Array): number {
     let count = 0;
     for (let i = 0; i < grid.length; i++) {
       if ((grid[i] ?? 0) > FogState.UNEXPLORED) count++;

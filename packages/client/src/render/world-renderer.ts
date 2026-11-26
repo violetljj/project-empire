@@ -26,6 +26,8 @@ import { ResourceVisual } from './resource-visuals.js';
 import { BuildingLifecycleFx } from './building-lifecycle-fx.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx, EntitySurface } from './entity-death-fx.js';
+import { AtmosphereFx } from './atmosphere-fx.js';
+import { PostFx } from './post-fx.js';
 
 export type { HoverBadgeInfo } from './vfx-system.js';
 
@@ -83,6 +85,8 @@ export class WorldRenderer {
 
   private readonly entityNodes = new Map<EntityId, EntityVisualNode>();
   private readonly lighting: BattleLighting;
+  private readonly atmosphere: AtmosphereFx;
+  private readonly post: PostFx;
   private readonly sceneryFog: SceneryFog;
   private readonly staticProps: FogSubject[] = [];
   private readonly rings: SelectionRings;
@@ -123,10 +127,12 @@ export class WorldRenderer {
     this.renderer.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
-    this.lighting = new BattleLighting(this.scene);
+    this.lighting = new BattleLighting(this.scene, this.renderer);
 
     this.cameraRig = new IsometricCameraRig(map.width, map.height, window.innerWidth, window.innerHeight);
-    this.terrain = buildTerrainRig(map, assets);
+    this.terrain = buildTerrainRig(map, assets, this.scene.environment);
+    this.atmosphere = new AtmosphereFx(this.scene, map, this.terrain);
+    this.post = new PostFx(this.renderer, this.scene, this.cameraRig.camera, this.terrain.fogTexture);
     this.reflections = new RiverReflections(map, this.terrain);
     this.rings = new SelectionRings(this.terrain.terrainMesh, map.width, map.height);
     this.cameraRig.bindTerrain(this.terrain.terrainMesh, this.terrain.getHeightAtWorld);
@@ -142,30 +148,22 @@ export class WorldRenderer {
     );
     pole.position.y = 0.675;
     const flag = new THREE.Mesh(
-      new THREE.BoxGeometry(0.48, 0.28, 0.04),
+      new THREE.BoxGeometry(0.48, 0.28, 0.04, 6, 1, 1),
       new THREE.MeshStandardMaterial({ color: 0xf6e05e, emissive: 0x5c4a08 }),
     );
     flag.position.set(0.24, 1.15, 0);
+    this.atmosphere.bindPennant(flag);
     this.rallyMarker.add(pole, flag);
     this.rallyMarker.visible = false;
     this.scene.add(this.rallyMarker);
 
     this.buildGhostGroup = new THREE.Group();
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    this.buildGhostFill = new THREE.Mesh(
-      boxGeo,
-      new THREE.MeshStandardMaterial({
-        color: 0x38a169,
-        transparent: true,
-        opacity: 0.42,
-      }),
-    );
+    const fill = new THREE.MeshStandardMaterial({ color: 0x38a169, transparent: true, opacity: 0.42 });
+    this.buildGhostFill = new THREE.Mesh(boxGeo, fill);
     this.buildGhostFill.position.y = 0.5;
     const edgesGeo = new THREE.EdgesGeometry(boxGeo);
-    this.buildGhostBorder = new THREE.LineSegments(
-      edgesGeo,
-      new THREE.LineBasicMaterial({ color: 0x68d391 }),
-    );
+    this.buildGhostBorder = new THREE.LineSegments(edgesGeo, new THREE.LineBasicMaterial({ color: 0x68d391 }));
     this.buildGhostBorder.position.y = 0.5;
     this.buildGhostGroup.add(this.buildGhostFill, this.buildGhostBorder);
     this.buildGhostGroup.visible = false;
@@ -175,6 +173,7 @@ export class WorldRenderer {
   resize(widthPx: number, heightPx: number): void {
     this.renderer.setSize(widthPx, heightPx, false);
     this.cameraRig.resize(widthPx, heightPx);
+    this.post.resize(widthPx, heightPx);
   }
 
   setPlaybackSpeed(speed: number): void {
@@ -368,6 +367,7 @@ export class WorldRenderer {
       if (!node || node.entity.defId !== e.defId || node.entity.age !== e.age) {
         const upgradedAge = Boolean(node && node.entity.age !== e.age && e.kind === 'building');
         if (node) {
+          this.atmosphere.removeBuilding(e.id);
           this.reflections.untrack(node.fog);
           this.releaseNode(node);
         }
@@ -425,6 +425,7 @@ export class WorldRenderer {
     for (const [id, node] of this.entityNodes) {
       if (aliveIds.has(id)) continue;
       this.entityNodes.delete(id);
+      this.atmosphere.removeBuilding(id);
       this.reflections.untrack(node.fog);
       const visible = snapshot.fogGrid[node.fog.tileIndex] === FogState.VISIBLE;
       const reason = visible ? exits.get(id) : undefined;
@@ -505,6 +506,8 @@ export class WorldRenderer {
 
     const modelHeight = Math.max(0.6, modelBounds.max.y - modelBounds.min.y);
     const fog = this.sceneryFog.track(model, -1);
+    if (entity.kind === 'building') this.atmosphere.addBuilding(entity, groundMarks);
+    this.post.tagModel(model, entity, fog);
     const surface = new EntitySurface(fog);
     const resource = ResourceVisual.supports(entity.defId)
       ? new ResourceVisual(entity, root, model, this.assets, this.vfx, surface) : undefined;
@@ -638,6 +641,7 @@ export class WorldRenderer {
     this.cameraRig.update(dtSec);
     this.lighting.frame(this.cameraRig.camera, this.cameraRig.target);
     this.terrain.updateWater(this.elapsedSec);
+    this.atmosphere.frame(this.elapsedSec, this.cameraRig.target);
     this.vfx.update(gameDt, dtSec);
     if (this.fogGrid) this.deaths.update(gameDt, this.fogGrid, this.map.width);
 
@@ -668,7 +672,7 @@ export class WorldRenderer {
       if (visible && node.entity.kind === 'unit' && !node.isTranslating) this.updateWorkFx(node, gameDt);
     }
     this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001);
-    this.renderer.render(this.scene, this.cameraRig.camera);
+    this.post.render();
   }
 
   dispose(): void {
@@ -676,6 +680,8 @@ export class WorldRenderer {
     for (const node of this.entityNodes.values()) this.releaseNode(node);
     this.entityNodes.clear();
     this.reflections.dispose();
+    this.atmosphere.dispose();
+    this.post.dispose();
     this.sceneryFog.dispose();
     this.rings.dispose();
     this.riverbank.dispose();

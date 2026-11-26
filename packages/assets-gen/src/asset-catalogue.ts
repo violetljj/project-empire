@@ -42,6 +42,12 @@ function resource(id: string, size: number, expectedAnimations: string[] = [], f
 
 export const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand', 'meadow_flowers', 'snow'];
 
+// M4A entities that intentionally share another miniature and its portrait.
+export const sharedVisuals: Record<string, string> = {
+  palisade_gate: 'palisade_wall', stone_gate: 'stone_wall', outpost: 'watch_tower_feudal',
+  neutral_market: 'market_west_europe_feudal', trade_cart: 'battering_ram', king: 'monk',
+};
+
 // Keep model metadata, recipe ownership and full-build ordering in one catalogue.
 function from(generator: string, ...models: ModelAssetEntry[]) {
   return models.map(model => ({ generator, model }));

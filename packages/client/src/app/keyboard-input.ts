@@ -97,7 +97,7 @@ export function selectNextIdleVillager(): void {
   if (!latestSnapshot || !world) return;
   const p0 = latestSnapshot.players.find((p) => p.playerId === 0);
   if (!p0 || p0.idleVillagerIds.length === 0) {
-    showToast('当前没有闲置村民');
+    showToast('当前没有闲置村民', 'warn');
     return;
   }
   const id = p0.idleVillagerIds[idleCycleIdx % p0.idleVillagerIds.length]!;

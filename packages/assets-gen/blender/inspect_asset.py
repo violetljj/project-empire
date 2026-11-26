@@ -94,6 +94,8 @@ def read_geometry(source, entry):
         "triangles": triangles, "hardLimit": entry["hardLimit"], "targetMax": entry["targetMax"],
         "dimensions": [float(dx), float(height), float(depth)], "groundCenter": center,
         "teamTriangles": team_triangles, "animations": clips, "checks": checks,
+        "pbrMappedMaterials": sum("normalTexture" in mat or "metallicRoughnessTexture" in
+                                  mat.get("pbrMetallicRoughness", {}) for mat in document.get("materials", [])),
     }
     return points, pieces, info
 
@@ -193,6 +195,27 @@ def studio_material(mat):
     tree.links.new(surface,output.inputs["Surface"])
 
 
+def pbr_studio(scene):
+    """Distant lights keep the five side-by-side copies at the same exposure."""
+    scene.world = bpy.data.worlds.new("Material inspection studio")
+    tree = scene.world.node_tree
+    environment = tree.nodes.new("ShaderNodeTexEnvironment")
+    environment.image = bpy.data.images.load(bpy.context.preferences.studio_lights["studio.exr"].path)
+    sky = tree.nodes["Background"]
+    tree.links.new(environment.outputs["Color"], sky.inputs["Color"])
+    sky.inputs["Strength"].default_value = .65
+    # Camera is along +Z in the composite scene; +Y is the top of the card.
+    for name, direction, color, power, spread in (
+        ("Warm key", (-.48,.62,.82), (1.0,.88,.73), 2.4, 24),
+        ("Cool rim", (.54,.63,-.24), (.70,.82,1.0), 1.15, 34),
+    ):
+        lamp = bpy.data.lights.new(name, "SUN")
+        lamp.color, lamp.energy, lamp.angle = color, power, math.radians(spread)
+        obj = bpy.data.objects.new(name, lamp)
+        scene.collection.objects.link(obj)
+        obj.rotation_euler = (-Vector(direction)).to_track_quat("-Z", "Y").to_euler()
+
+
 def photograph(points, pieces, entry, info, scratch):
     scene = bpy.data.scenes.new("Inspection studio")
     bpy.context.window.scene = scene
@@ -230,12 +253,16 @@ def photograph(points, pieces, entry, info, scratch):
     camera.data.type = "ORTHO"
     camera.data.ortho_scale = n
     scene.camera = camera
-    for mat in set(m for mesh, _, _ in pieces for m in mesh.materials if m) | set(filter(None, paints)):
-        studio_material(mat)
+    pbr = info["pbrMappedMaterials"] > 0
+    if pbr:
+        pbr_studio(scene)
+    else:
+        for mat in set(m for mesh, _, _ in pieces for m in mesh.materials if m) | set(filter(None, paints)):
+            studio_material(mat)
     scene.render.engine = "CYCLES"
-    scene.cycles.samples = 4
-    scene.cycles.max_bounces = 1
-    scene.cycles.use_denoising = False
+    scene.cycles.samples = 16 if pbr else 4
+    scene.cycles.max_bounces = 3 if pbr else 1
+    scene.cycles.use_denoising = pbr
     scene.render.threads_mode = "FIXED"
     scene.render.threads = 12
     scene.render.film_transparent = True

@@ -1,0 +1,73 @@
+/* Feedback layer: toast tones, age-up proclamation, command flashes and empty-deck hint. */
+
+/* ---------- Toast tones ---------- */
+#toast-banner[data-tone="success"] { border-color: rgba(127, 214, 160, .55); box-shadow: var(--sheen), 0 14px 30px -10px rgba(0, 0, 0, .8), 0 0 30px -8px rgba(127, 214, 160, .4); }
+#toast-banner[data-tone="success"]::before { background: linear-gradient(180deg, #c9f5d8, #5cc287); box-shadow: 0 0 10px var(--emerald); }
+#toast-banner[data-tone="warn"] { border-color: rgba(242, 189, 92, .6); }
+#toast-banner[data-tone="warn"]::before { background: linear-gradient(180deg, #ffe2a0, #e5a63f); box-shadow: 0 0 10px var(--amber); }
+#toast-banner[data-tone="error"] {
+  border-color: rgba(234, 106, 94, .65); color: #ffe2dc;
+  box-shadow: var(--sheen), 0 14px 30px -10px rgba(0, 0, 0, .8), 0 0 30px -6px rgba(234, 106, 94, .5);
+  animation: toast-in .3s var(--ease-out), toast-shake .42s .05s ease-in-out;
+}
+#toast-banner[data-tone="error"]::before { background: linear-gradient(180deg, #ffb2a6, #d64b3e); box-shadow: 0 0 10px var(--crimson); }
+@keyframes toast-shake {
+  20% { transform: translate(calc(-50% - 6px), 0); }
+  40% { transform: translate(calc(-50% + 5px), 0); }
+  60% { transform: translate(calc(-50% - 3px), 0); }
+  80% { transform: translate(calc(-50% + 2px), 0); }
+}
+
+/* ---------- Age-up proclamation ---------- */
+#age-banner {
+  position: fixed; left: 50%; top: 24%; z-index: 13; transform: translateX(-50%);
+  display: grid; justify-items: center; gap: 6px; padding: 18px 90px 20px; pointer-events: none; text-align: center;
+  background: radial-gradient(ellipse 50% 60% at 50% 50%, rgb(var(--deep-rgb) / .78), transparent 75%);
+  animation: proclaim 3.6s var(--ease-out) forwards;
+}
+#age-banner::before, #age-banner::after {
+  content: ""; width: min(460px, 70vw); height: 1px; background: var(--hairline);
+}
+#age-banner small { font: 12px var(--font-display); letter-spacing: .6em; margin-right: -.6em; color: var(--gold); }
+#age-banner strong {
+  font: 700 clamp(34px, 4.4vw, 56px)/1.15 var(--font-display); letter-spacing: .3em; margin-right: -.3em;
+  background: var(--gold-text); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, .8)) drop-shadow(0 0 22px rgb(var(--gold-rgb) / .35));
+}
+#age-banner i { font: italic 22px/1 var(--figures); color: var(--gold-hi); }
+@keyframes proclaim {
+  0% { opacity: 0; transform: translateX(-50%) scale(.92); letter-spacing: .1em; }
+  12% { opacity: 1; transform: translateX(-50%) scale(1); }
+  80% { opacity: 1; transform: translateX(-50%) scale(1.02); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(-14px) scale(1.03); }
+}
+
+/* ---------- Command feedback ---------- */
+.cmd-btn.flash { animation: cmd-flash .42s var(--ease-out); }
+@keyframes cmd-flash {
+  0% { transform: scale(.92); box-shadow: 0 0 0 2px var(--gold-hi), 0 0 28px rgb(var(--gold-rgb) / .9); }
+  100% { transform: none; }
+}
+.cmd-btn-badge {
+  position: absolute; top: 3px; right: 3px; z-index: 1; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px;
+  color: #231b0c; background: var(--gold-face); font: 700 10px/17px var(--figures); text-align: center;
+  box-shadow: 0 0 0 2px rgb(var(--deep-rgb) / .8), 0 0 10px rgb(var(--gold-rgb) / .6);
+  animation: badge-pop .3s var(--ease-spring);
+}
+@keyframes badge-pop { from { transform: scale(0); } to { transform: scale(1); } }
+/* Training progress fills the active tile from the bottom, with a bright track along its foot */
+.cmd-btn[style*="--progress"]::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background:
+    linear-gradient(90deg, var(--gold-hi) calc(var(--progress) * 100%), rgb(var(--deep-rgb) / .75) 0) bottom / 100% 3px no-repeat,
+    linear-gradient(0deg, rgb(var(--gold-rgb) / .2) calc(var(--progress) * 100%), transparent 0);
+  box-shadow: inset 0 0 0 1px rgb(var(--gold-rgb) / .45);
+}
+
+/* ---------- Empty deck hint ---------- */
+#orders-dock:not(:has(> section:not([hidden])))::after {
+  content: "左键选择单位　·　右键下达指令　·　H 回到城镇"; display: block; padding: 8px 18px; border-radius: 999px;
+  border: 1px solid var(--line); background: rgb(var(--glass-bot-rgb) / .62); color: var(--slate);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  font: 12px var(--font-display); letter-spacing: .12em; white-space: nowrap; animation: deck-rise .4s var(--ease-out);
+}

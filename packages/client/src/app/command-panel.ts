@@ -18,11 +18,16 @@ interface CommandButton {
   explicitKey?: string;
   iconDefId?: string;
   fallbackIconKey?: HudIconKey;
+  /** Count of this item already queued at the selected building. */
+  badge?: number;
+  /** Production-queue id, so the tile can show live training progress. */
+  queueId?: string;
 }
 type AddButton = (button: CommandButton) => void;
 
 export const activeCommandHotkeys = new Map<string, () => void>();
 let lastCommandKey = '';
+let hoveredCmdIndex = -1;
 
 export function invalidateCommands(): void {
   lastCommandKey = '';
@@ -68,6 +73,7 @@ function canAfford(res: ResourceBundle, cost?: ResourceBundle): boolean {
 }
 
 const COST_GLYPHS = [['food', '食'], ['wood', '木'], ['gold', '金'], ['stone', '石']] as const;
+const DAMAGE_ZH: Record<string, string> = { melee: '近战', pierce: '穿刺', siege: '攻城', building: '建筑' };
 
 function formatCostHtml(cost: ResourceBundle | undefined, res: ResourceBundle): string {
   if (!cost) return '';
@@ -117,23 +123,37 @@ function createButtonAppender(p0: PlayerHudState): AddButton {
     const shortTitle = opts.title.replace(/^(训练 |研发 |升至)/, '');
     btn.innerHTML = `
       ${key ? `<span class="cmd-btn-key">${key}</span>` : ''}
+      ${opts.badge ? `<span class="cmd-btn-badge">${opts.badge}</span>` : ''}
       <span class="cmd-icon-frame">${glyphHtml}</span>
       <span class="cmd-btn-title">${shortTitle}</span>
       ${opts.affordable !== undefined && opts.costHtml ? `<span class="cmd-btn-cost">${opts.costHtml}</span>` : ''}
     `;
+    if (opts.queueId) btn.dataset.queueId = opts.queueId;
     btn.addEventListener('click', opts.onClick);
     const costNote = opts.affordable !== undefined
       ? `<div class="tip-cost"><span>花费</span>${opts.costHtml}</div>`
       : `<br/>${opts.costHtml}`;
     const tip = (opts.tooltipHtml ?? `<strong>${opts.title}</strong>`) + (opts.costHtml ? costNote : '');
-    const showTip = () => showCmdTooltip(tip, btn);
+    const showTip = () => {
+      hoveredCmdIndex = Array.prototype.indexOf.call(cmdGridEl.children, btn);
+      showCmdTooltip(tip, btn);
+    };
     btn.addEventListener('mouseenter', showTip);
     btn.addEventListener('focus', showTip);
-    btn.addEventListener('mouseleave', hideCmdTooltip);
+    btn.addEventListener('mouseleave', () => {
+      hoveredCmdIndex = -1;
+      hideCmdTooltip();
+    });
     btn.addEventListener('blur', hideCmdTooltip);
     cmdGridEl.appendChild(btn);
     if (key) {
-      activeCommandHotkeys.set(`Key${key}`, opts.onClick);
+      // Hotkeys flash their tile so keyboard play gets the same feedback as a click.
+      activeCommandHotkeys.set(`Key${key}`, () => {
+        btn.classList.remove('flash');
+        void btn.offsetWidth;
+        btn.classList.add('flash');
+        opts.onClick();
+      });
     }
   };
 }
@@ -145,23 +165,32 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
     trainableIds.unshift(civ.uniqueUnitId);
   }
 
+  const queue = first.productionQueue ?? [];
+  const queuedCount = (id: string) => queue.filter((q) => q.id === id).length;
+
   for (const uId of trainableIds) {
     if (civ.disabledEntityIds.includes(uId)) continue;
     const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, new Set(p0.researchedTechIds));
     if (AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
     const w = uDef.combat?.weapons[0];
-    const atkText = w
-      ? Object.entries(w.damageByClass)
-          .map(([k, v]) => `${k}:${v}`)
-          .join(' ')
-      : '无';
+    const attack = w
+      ? Object.entries(w.damageByClass).map(([k, v]) => `${DAMAGE_ZH[k] ?? k} ${v}`).join(' / ')
+      : '—';
+    const stats = [
+      ['生命', String(uDef.health?.maxHp ?? 0)],
+      ['护甲', `${uDef.health?.armorByClass.melee ?? 0} / ${uDef.health?.armorByClass.pierce ?? 0}`],
+      ['攻击', attack],
+    ];
     addBtn({
       title: `训练 ${uDef.displayName}`,
       costHtml: formatCostHtml(uDef.cost, p0.resources),
       affordable: canAfford(p0.resources, uDef.cost),
       iconDefId: uId,
       fallbackIconKey: 'sword',
-      tooltipHtml: `<strong>${uDef.displayName}</strong>${uId === civ.uniqueUnitId ? ' <span class="hl-purple">[文明专属]</span>' : ''}<br/>生命 ${uDef.health?.maxHp ?? 0} · 近/远护甲 ${uDef.health?.armorByClass.melee ?? 0}/${uDef.health?.armorByClass.pierce ?? 0} · 攻击 ${atkText}`,
+      badge: queuedCount(uId),
+      queueId: uId,
+      tooltipHtml: `<strong>${uDef.displayName}</strong>${uId === civ.uniqueUnitId ? ' <span class="hl-purple">文明专属</span>' : ''}
+        <div class="tip-stats">${stats.map(([k, v]) => `<span><small>${k}</small>${v}</span>`).join('')}</div>`,
       onClick: () => {
         sound.playSelectBuilding();
         sendCommand({ type: 'train', playerId: 0, buildingId: first.id, unitDefId: uId, count: 1 });
@@ -185,7 +214,9 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
       costHtml: formatCostHtml(tDef.cost, p0.resources),
       affordable: canAfford(p0.resources, tDef.cost),
       fallbackIconKey: 'research',
-      tooltipHtml: `<strong>${tDef.displayName}</strong><br/>${tDef.description}`,
+      badge: queuedCount(techId),
+      queueId: techId,
+      tooltipHtml: `<strong>${tDef.displayName}</strong><div class="tip-desc">${tDef.description}</div>`,
       onClick: () => {
         sound.playSelectBuilding();
         sendCommand({ type: 'research', playerId: 0, buildingId: first.id, techId });
@@ -204,7 +235,8 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
           costHtml: formatCostHtml(ageDef.advanceCost, p0.resources),
           affordable: canAfford(p0.resources, ageDef.advanceCost),
           fallbackIconKey: 'ageUp',
-          tooltipHtml: `<strong>晋升 ${ageDef.displayName}</strong><br/>解锁全新建筑、精锐兵种、高阶科技与建筑外观蜕变！`,
+          queueId: nextAge,
+          tooltipHtml: `<strong>晋升 ${ageDef.displayName}</strong><div class="tip-desc">解锁全新建筑、精锐兵种、高阶科技与建筑外观蜕变。</div>`,
           onClick: () => {
             sound.playSelectBuilding();
             sendCommand({
@@ -380,10 +412,15 @@ export function renderCommandButtons(
   }
 
   const resKey = [p0.resources.food, p0.resources.wood, p0.resources.gold, p0.resources.stone].join('/');
-  const cmdKey = `${sel.map(e => e.id).join(',')}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.age}:${game.pendingBuildDefId ?? ''}:${game.attackMoveMode}:${p0.researchedTechIds.join(',')}:${resKey}`;
-  if (cmdKey === lastCommandKey) return;
+  const queueKey = (first.productionQueue ?? []).map((q) => q.id).join(',');
+  const cmdKey = `${sel.map(e => e.id).join(',')}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.age}:${game.pendingBuildDefId ?? ''}:${game.attackMoveMode}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}`;
+  if (cmdKey === lastCommandKey) {
+    syncProductionProgress(first);
+    return;
+  }
   lastCommandKey = cmdKey;
 
+  const hoveredIndex = hoveredCmdIndex;
   hideCmdTooltip();
   cmdGridEl.innerHTML = '';
   activeCommandHotkeys.clear();
@@ -399,4 +436,18 @@ export function renderCommandButtons(
   }
   commandPanelEl.hidden = cmdGridEl.childElementCount === 0;
   cmdGridEl.style.setProperty('--cols', String(Math.min(6, cmdGridEl.childElementCount)));
+  syncProductionProgress(first);
+  // Rebuilds happen on every resource tick; keep the tooltip on the tile under the cursor.
+  const stillHovered = cmdGridEl.children[hoveredIndex];
+  if (stillHovered?.matches(':hover')) stillHovered.dispatchEvent(new Event('mouseenter'));
+}
+
+/** Live training/research progress on the tile of the item at the head of the queue. */
+function syncProductionProgress(first: EntityRenderState): void {
+  const head = first.productionQueue?.[0];
+  const progress = head ? Math.min(1, head.progressTicks / Math.max(1, head.totalTicks)) : 0;
+  for (const tile of cmdGridEl.querySelectorAll<HTMLElement>('[data-queue-id]')) {
+    if (head && tile.dataset.queueId === head.id) tile.style.setProperty('--progress', progress.toFixed(3));
+    else tile.style.removeProperty('--progress');
+  }
 }

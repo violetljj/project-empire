@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T15:36:53.056Z",
+  "generatedAt": "2026-11-26T16:07:22.416Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -1197,6 +1197,102 @@
       "expectsTeamColor": false,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "palisade_gate",
+      "url": "/assets/models/buildings/palisade_wall.glb",
+      "logicalKey": "palisade_gate",
+      "archStyle": "generic",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stone_gate",
+      "url": "/assets/models/buildings/stone_wall.glb",
+      "logicalKey": "stone_gate",
+      "archStyle": "generic",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "outpost",
+      "url": "/assets/models/buildings/watch_tower_feudal.glb",
+      "logicalKey": "outpost",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "neutral_market",
+      "url": "/assets/models/buildings/market_west_europe_feudal.glb",
+      "logicalKey": "neutral_market",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "trade_cart",
+      "url": "/assets/models/units/battering_ram.glb",
+      "logicalKey": "trade_cart",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "king",
+      "url": "/assets/models/units/monk.glb",
+      "logicalKey": "king",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
     }
   ],
   "textures": {
@@ -1281,6 +1377,12 @@
     "prop_carry_wood": "/assets/icons/prop_carry_wood.png",
     "prop_carry_gold": "/assets/icons/prop_carry_gold.png",
     "prop_carry_stone": "/assets/icons/prop_carry_stone.png",
-    "prop_carry_food": "/assets/icons/prop_carry_food.png"
+    "prop_carry_food": "/assets/icons/prop_carry_food.png",
+    "palisade_gate": "/assets/icons/palisade_wall.png",
+    "stone_gate": "/assets/icons/stone_wall.png",
+    "outpost": "/assets/icons/watch_tower_feudal.png",
+    "neutral_market": "/assets/icons/market_west_europe_feudal.png",
+    "trade_cart": "/assets/icons/battering_ram.png",
+    "king": "/assets/icons/monk.png"
   }
 }

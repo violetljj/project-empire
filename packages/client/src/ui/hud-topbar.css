@@ -15,9 +15,9 @@
 #top-bar #civ-crest-btn:hover { border-color: var(--line-strong); }
 #civ-crest-slot {
   position: relative; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%;
-  background: radial-gradient(circle at 50% 32%, #34497d 0%, #16213a 70%, #0d1424 100%);
+  background: radial-gradient(circle at 50% 32%, var(--medal-hi) 0%, var(--medal-lo) 70%, var(--medal-lo) 100%);
   border: 1.5px solid var(--gold);
-  box-shadow: 0 0 0 3px rgba(232, 196, 126, .13), inset 0 2px 6px rgba(0, 0, 0, .6), 0 4px 10px rgba(0, 0, 0, .5);
+  box-shadow: 0 0 0 3px rgb(var(--gold-rgb) / .13), inset 0 2px 6px rgba(0, 0, 0, .6), 0 4px 10px rgba(0, 0, 0, .5);
 }
 #civ-crest-slot .civ-crest-svg { width: 26px; height: 26px; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .7)); transition: transform .25s var(--ease-out); }
 #civ-crest-btn:hover .civ-crest-svg { transform: scale(1.1) rotate(-4deg); }
@@ -29,9 +29,9 @@
 .age-line { display: flex; align-items: center; gap: 7px; }
 .age-pips { display: inline-flex; gap: 4px; }
 .age-pips i {
-  width: 6px; height: 6px; transform: rotate(45deg); border: 1px solid var(--gold-lo); background: rgba(6, 10, 19, .6);
+  width: 6px; height: 6px; transform: rotate(45deg); border: 1px solid var(--gold-lo); background: rgb(var(--deep-rgb) / .6);
 }
-.age-pips i.on { border-color: var(--gold-hi); background: var(--gold-face); box-shadow: 0 0 6px rgba(232, 196, 126, .7); }
+.age-pips i.on { border-color: var(--gold-hi); background: var(--gold-face); box-shadow: 0 0 6px rgb(var(--gold-rgb) / .7); }
 .realm-name small { color: var(--ivory-dim); font: 11px/1.2 var(--font-display); letter-spacing: .14em; }
 
 /* ---------- Treasury capsule ---------- */
@@ -58,11 +58,11 @@
 @keyframes tick-down { 0% { color: var(--crimson); text-shadow: 0 0 12px rgba(234, 106, 94, .9); } 100% { color: var(--ivory); } }
 .resource-art { display: grid; place-items: center; width: 26px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .7)); }
 .resource-art .hud-svg { width: 25px; height: 25px; }
-.population .resource-art, #btn-idle-vil .resource-art { color: #c6cde0; }
+.population .resource-art, #btn-idle-vil .resource-art { color: var(--ivory-dim); }
 .population .resource-art .hud-svg, #btn-idle-vil .resource-art .hud-svg { width: 21px; }
 .population.capped strong { color: var(--crimson); }
 .population.capped .resource-art { color: var(--crimson); }
-#top-bar #btn-idle-vil:hover { background: rgba(232, 196, 126, .1); }
+#top-bar #btn-idle-vil:hover { background: rgb(var(--gold-rgb) / .1); }
 #btn-idle-vil strong { color: var(--amber); }
 #btn-idle-vil .zero { color: var(--slate-lo); }
 #btn-idle-vil.has-idle .resource-art { color: var(--amber); animation: idle-ping 2.2s ease-in-out infinite; }
@@ -78,7 +78,7 @@
 #top-bar .speed-btn { width: 28px; height: 22px; border-radius: 999px; color: var(--slate); font: 600 12px var(--figures); }
 #top-bar .speed-btn:hover { color: var(--ivory); background: rgba(255, 255, 255, .06); }
 .speed-btn .hud-svg { width: 11px; height: 11px; }
-#top-bar .speed-btn.active { color: #231b0c; background: var(--gold-face); box-shadow: inset 0 1px rgba(255, 255, 255, .6), 0 0 10px rgba(232, 196, 126, .45); }
+#top-bar .speed-btn.active { color: #231b0c; background: var(--gold-face); box-shadow: inset 0 1px rgba(255, 255, 255, .6), 0 0 10px rgb(var(--gold-rgb) / .45); }
 
 /* ---------- Session controls ---------- */
 .session-controls { top: 14px; right: var(--edge); display: flex; align-items: center; gap: 8px; animation: drop-in .5s .08s var(--ease-out) both; }
@@ -87,14 +87,14 @@
   background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
   border: 1px solid var(--line); box-shadow: var(--sheen), var(--shadow-float);
 }
-#top-bar .icon-btn:hover { color: var(--gold-hi); border-color: var(--line-strong); box-shadow: var(--sheen), var(--shadow-float), 0 0 16px -2px rgba(232, 196, 126, .45); transform: translateY(-1px); }
+#top-bar .icon-btn:hover { color: var(--gold-hi); border-color: var(--line-strong); box-shadow: var(--sheen), var(--shadow-float), 0 0 16px -2px rgb(var(--gold-rgb) / .45); transform: translateY(-1px); }
 #top-bar .icon-btn .hud-svg { width: 18px; height: 18px; }
 #btn-tech-tree > span { display: inline-flex; }
 #top-bar #btn-lobby {
   display: inline-flex; align-items: center; gap: 7px; height: 42px; padding: 0 20px 0 16px; border-radius: 999px;
   color: #221a0b; background: var(--gold-face); font: 700 14px var(--font-display); letter-spacing: .1em;
   border: 1px solid #fff0c8; text-shadow: 0 1px rgba(255, 255, 255, .5);
-  box-shadow: inset 0 1px rgba(255, 255, 255, .7), inset 0 -2px 4px rgba(120, 80, 20, .3), 0 10px 22px -8px rgba(0, 0, 0, .8), 0 0 22px -6px rgba(232, 196, 126, .6);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .7), inset 0 -2px 4px rgba(120, 80, 20, .3), 0 10px 22px -8px rgba(0, 0, 0, .8), 0 0 22px -6px rgb(var(--gold-rgb) / .6);
 }
 #top-bar #btn-lobby:hover { filter: brightness(1.07); transform: translateY(-1px); }
 #top-bar #btn-lobby .hud-svg { width: 16px; height: 16px; }

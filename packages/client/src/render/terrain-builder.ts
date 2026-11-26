@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRiverMaterial } from './river-water.js';
+import { fogPaletteUniforms } from './scene-palette.js';
 import type { MapDocument, TerrainType } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 
@@ -24,6 +25,7 @@ const NOISE_GLSL = /* glsl */ `
 export const FOG_GLSL = /* glsl */ `
   uniform sampler2D uFogTex;
   uniform vec2 uTileSize;
+  uniform vec3 uFogInkA, uFogInkB, uFogDuskA, uFogDuskB;
   varying vec2 vGround;
   ${NOISE_GLSL}
   vec4 fieldVisibility(vec2 p) {
@@ -47,10 +49,20 @@ export const FOG_GLSL = /* glsl */ `
   }
   vec3 fieldFog(vec3 pigment, vec2 p, float litCap) {
     vec4 f = fieldVisibility(p);
-    vec3 ink = mix(vec3(.058,.072,.118), vec3(.112,.134,.200), f.z);
-    float luma = dot(pigment, vec3(.299,.587,.114));
-    vec3 dusk = mix(vec3(.120,.140,.205), vec3(.43,.45,.52), luma);
-    return mix(ink, mix(mix(dusk, pigment, .10), pigment, min(f.y,litCap)), f.x);
+    vec3 ink = mix(uFogInkA, uFogInkB, f.z);
+    float luma = clamp(dot(pigment, vec3(.299,.587,.114)), 0., 1.);
+    #ifndef TONE_MAPPING
+      luma = sqrt(luma);
+    #endif
+    vec3 dusk = mix(uFogDuskA, uFogDuskB, luma);
+    // These theme swatches are painted in display RGB. In a linear HDR target
+    // use the low-light inverse of our ACES curve before the final OutputPass.
+    #ifndef TONE_MAPPING
+      ink *= .17 + .37 * ink;
+      dusk *= .17 + .37 * dusk;
+    #endif
+    vec3 memory = mix(dusk, clamp(pigment, 0., 1.), .10);
+    return mix(ink, mix(memory, pigment, min(f.y,litCap)), f.x);
   }
   vec3 fieldFog(vec3 pigment, vec2 p) { return fieldFog(pigment, p, 1.); }`;
 
@@ -235,7 +247,7 @@ function buildSkirt(
   return geo;
 }
 
-export function buildTerrainRig(map: MapDocument, assets?: AssetManager): TerrainRig {
+export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environment?: THREE.Texture | null): TerrainRig {
   const { width: w, height: h } = map;
   const group = new THREE.Group();
   const tileAt = (x: number, z: number) =>
@@ -347,7 +359,9 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager): Terrai
   const fogUniforms = {
     uFogTex: { value: fogTexture },
     uTileSize: { value: new THREE.Vector2(1 / w, 1 / h) },
+    ...fogPaletteUniforms,
   };
+  const fieldTime = { value: 0 };
   const groundAt = (x: number, z: number) => positions[3 * (z * stride + x) + 1]!;
   const waterAt = (x: number, z: number) => waterLevels[z * stride + x]!;
   function sampleSurface(wx: number, wz: number, normal?: THREE.Vector3): number {
@@ -437,17 +451,40 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager): Terrai
           `#include <fog_fragment>
           gl_FragColor.rgb = fieldFog(gl_FragColor.rgb, vGround);`,
         );
-      if (isGround && textured) {
-        for (const [name, value] of Object.entries(textures)) shader.uniforms[name] = { value };
+      if (isGround) {
+        shader.uniforms.uTime = fieldTime;
         shader.fragmentShader = shader.fragmentShader
-          .replace(
-            '#include <common>',
-            `#include <common>
-          uniform sampler2D uGrass, uMeadow, uEarth, uStone, uSand, uSnow;
-          varying vec4 vSplat; varying vec2 vCover;`,
-          )
-          .replace('#include <color_fragment>', groundTexture);
-      } else if (!isGround) {
+          .replace('#include <common>', `#include <common>
+            uniform float uTime;
+            varying vec4 vSplat; varying vec2 vCover;`)
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+            // Exposed ridges keep some of their true triangular face normal.
+            // Soil at the shoulder of a track picks up a much finer relief.
+            float rockFace = smoothstep(.15,.77,vSplat.z) * (1. - vCover.x);
+            float roadLip = 4. * vSplat.y * (1. - vSplat.y);
+            float chips = fieldNoise(vGround * 3.2);
+            vec3 facet = normalize(cross(dFdx(-vViewPosition), dFdy(-vViewPosition)));
+            vec2 ridgeAxis = vec2(.84,-.54);
+            float ribs = sin(dot(vGround,ridgeAxis)*10. + chips*2.);
+            vec2 roughSlope = ridgeAxis * (.115*rockFace*ribs + .065*roadLip*(chips-.5));
+            normal = normalize(mix(normal, facet, .38*rockFace)
+              + mat3(viewMatrix)*vec3(roughSlope.x, 0., roughSlope.y));
+            diffuseColor.rgb *= 1. + roadLip * (.16*chips-.095) + .042*rockFace*ribs;`)
+          .replace('#include <opaque_fragment>', `
+            vec2 cloudUV = vGround * .064 + uTime * vec2(-.008,.004);
+            float cloudBody = .74*fieldNoise(cloudUV + 5.) + .26*fieldNoise(cloudUV*2.37);
+            float daylight = mix(1.04, .86, smoothstep(.25,.72,cloudBody));
+            float inSight = texture2D(uFogTex, (floor(vGround)+.5)*uTileSize).b;
+            outgoingLight *= mix(1., daylight, inSight);
+            #include <opaque_fragment>`);
+        if (textured) {
+          for (const [name, value] of Object.entries(textures)) shader.uniforms[name] = { value };
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>
+              uniform sampler2D uGrass, uMeadow, uEarth, uStone, uSand, uSnow;`)
+            .replace('#include <color_fragment>', groundTexture);
+        }
+      } else {
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', '#include <common>\nvarying float vSectionY;')
           .replace(
@@ -540,6 +577,26 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager): Terrai
   waterGeo.setAttribute('aFlow', new THREE.Float32BufferAttribute(waterFlow, 2));
   waterGeo.setIndex(waterIndices);
   const waterMat = createRiverMaterial(fogUniforms, FOG_GLSL);
+  if (environment?.mapping === THREE.CubeUVReflectionMapping) {
+    const { width, height } = environment.image as { width: number; height: number };
+    waterMat.uniforms.uSkyReflection = { value: environment };
+    waterMat.defines = {
+      ENVMAP_TYPE_CUBE_UV: 1, CUBEUV_TEXEL_WIDTH: 1 / width,
+      CUBEUV_TEXEL_HEIGHT: 1 / height, CUBEUV_MAX_MIP: (Math.log2(height) - 2).toFixed(1),
+    };
+    waterMat.fragmentShader = `uniform sampler2D uSkyReflection;
+      #include <cube_uv_reflection_fragment>
+      ` + waterMat.fragmentShader.replace('if (inSight && uReflectionStrength', `
+        if (inSight) {
+          vec2 tilt = .095*current.x*flow + .065*current.y*across;
+          vec3 n = normalize(vec3(tilt.x, 1., tilt.y));
+          vec3 viewDir = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+          vec3 skyLight = textureCubeUV(uSkyReflection, reflect(-viewDir, n), .25).rgb;
+          float fresnel = .027 + .15*pow(1.-max(0.,dot(viewDir,n)), 3.);
+          water = mix(water, skyLight, fresnel * (.32 + .68*channel));
+        }
+        if (inSight && uReflectionStrength`);
+  }
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.visible = waterIndices.length > 0;
   group.add(waterMesh);
@@ -588,6 +645,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager): Terrai
       if (changed) fogTexture.needsUpdate = true;
     },
     updateWater(elapsedSec) {
+      fieldTime.value = elapsedSec;
       waterMat.uniforms.uTime!.value = elapsedSec;
     },
     getHeightAtWorld: sampleSurface,

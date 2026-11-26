@@ -53,11 +53,28 @@ export function dismissBootSplash(): void {
   window.setTimeout(() => splash.remove(), 600);
 }
 
-export function showToast(text: string): void {
+export type ToastTone = 'info' | 'success' | 'warn' | 'error';
+
+export function showToast(text: string, tone: ToastTone = 'info'): void {
   toastEl.textContent = text;
+  toastEl.dataset.tone = tone;
+  // Re-mount so every message replays its entrance (and errors their shake).
+  toastEl.classList.add('hidden');
+  void toastEl.offsetWidth;
   toastEl.classList.remove('hidden');
   if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), 2800);
+  toastTimer = window.setTimeout(() => toastEl.classList.add('hidden'), tone === 'error' ? 2200 : 2800);
+}
+
+/** Centre-screen proclamation for an age advance. */
+export function showAgeBanner(roman: string, ageName: string): void {
+  document.getElementById('age-banner')?.remove();
+  const banner = document.createElement('div');
+  banner.id = 'age-banner';
+  banner.setAttribute('role', 'status');
+  banner.innerHTML = `<small>帝国晋升</small><strong>${ageName}</strong><i>${roman}</i>`;
+  banner.addEventListener('animationend', () => banner.remove(), { once: true });
+  document.getElementById('viewport-root')?.appendChild(banner);
 }
 
 export function setAttackMoveMode(enabled: boolean): void {

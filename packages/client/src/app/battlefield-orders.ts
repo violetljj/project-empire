@@ -60,7 +60,7 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       const tileY = Math.floor(worldPt.z - hTiles * 0.5);
       if (!canPlaceBuildingPreview(tileX, tileY, wTiles, hTiles)) {
         sound.playError();
-        showToast('该区域被地形或建筑阻挡，无法放置！');
+        showToast('该区域被地形或建筑阻挡，无法放置', 'error');
         return true;
       }
       sendCommand({

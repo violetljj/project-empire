@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { groups, selectAssets } from './asset-catalogue.js';
+import { groups, selectAssets, sharedVisuals } from './asset-catalogue.js';
 import { assetsDir, detectBlenderBinary, packageDir, previewsDir, runBlenderScript } from './blender-runtime.js';
 
 type Selection = ReturnType<typeof selectAssets>;
@@ -86,6 +86,12 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
         textures: Object.fromEntries(textures.map(id => [id, '/assets/textures/' + id + '.png'])),
         icons: Object.fromEntries(models.map(m => [m.id, '/assets/icons/' + m.id + '.png'])),
       });
+      for (const [id, sourceId] of Object.entries(sharedVisuals)) {
+        const source = models.find(m => m.id === sourceId);
+        if (!source) continue;
+        updates.models.push({ ...source, id, logicalKey: id });
+        updates.icons[id] = updates.icons[sourceId]!;
+      }
       // A content editor may have added unrelated entries during a long render.
       // Merge the current document, never an earlier snapshot of it.
       const manifest = incremental ? mergeManifest(readExisting(file), updates) : updates;
