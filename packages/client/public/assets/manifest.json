@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T13:12:19.003Z",
+  "generatedAt": "2026-11-26T13:26:57.251Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -16,6 +16,302 @@
       ],
       "expectsTeamColor": true,
       "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_west_europe_dark",
+      "url": "/assets/models/buildings/house_west_europe_dark.glb",
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_west_europe_feudal",
+      "url": "/assets/models/buildings/house_west_europe_feudal.glb",
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lumber_camp_dark",
+      "url": "/assets/models/buildings/lumber_camp_dark.glb",
+      "logicalKey": "lumber_camp",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "mining_camp_dark",
+      "url": "/assets/models/buildings/mining_camp_dark.glb",
+      "logicalKey": "mining_camp",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "mill_dark",
+      "url": "/assets/models/buildings/mill_dark.glb",
+      "logicalKey": "mill",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "barracks_west_europe_dark",
+      "url": "/assets/models/buildings/barracks_west_europe_dark.glb",
+      "logicalKey": "barracks",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "barracks_west_europe_feudal",
+      "url": "/assets/models/buildings/barracks_west_europe_feudal.glb",
+      "logicalKey": "barracks",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "archery_range_west_europe_feudal",
+      "url": "/assets/models/buildings/archery_range_west_europe_feudal.glb",
+      "logicalKey": "archery_range",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stable_west_europe_feudal",
+      "url": "/assets/models/buildings/stable_west_europe_feudal.glb",
+      "logicalKey": "stable",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "palisade_wall",
+      "url": "/assets/models/buildings/palisade_wall.glb",
+      "logicalKey": "palisade_wall",
+      "archStyle": "generic",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stone_wall",
+      "url": "/assets/models/buildings/stone_wall.glb",
+      "logicalKey": "stone_wall",
+      "archStyle": "generic",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "watch_tower_feudal",
+      "url": "/assets/models/buildings/watch_tower_feudal.glb",
+      "logicalKey": "watch_tower",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "villager",
+      "url": "/assets/models/units/villager.glb",
+      "logicalKey": "villager",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death",
+        "gather",
+        "build"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "militia",
+      "url": "/assets/models/units/militia.glb",
+      "logicalKey": "militia",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "spearman",
+      "url": "/assets/models/units/spearman.glb",
+      "logicalKey": "spearman",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "archer",
+      "url": "/assets/models/units/archer.glb",
+      "logicalKey": "archer",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "scout_cavalry",
+      "url": "/assets/models/units/scout_cavalry.glb",
+      "logicalKey": "scout_cavalry",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "knight",
+      "url": "/assets/models/units/knight.glb",
+      "logicalKey": "knight",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
       "scale": 1
     },
     {
@@ -75,34 +371,49 @@
       "scale": 1
     },
     {
-      "id": "villager",
-      "url": "/assets/models/units/villager.glb",
-      "logicalKey": "villager",
+      "id": "sheep",
+      "url": "/assets/models/nature/sheep.glb",
+      "logicalKey": "sheep",
       "archStyle": "generic",
-      "category": "infantry",
+      "category": "resource",
       "footprintTiles": [
-        0.9,
-        0.9
+        1,
+        1
       ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [],
-      "scale": 1
-    },
-    {
-      "id": "scout_cavalry",
-      "url": "/assets/models/units/scout_cavalry.glb",
-      "logicalKey": "scout_cavalry",
-      "archStyle": "generic",
-      "category": "cavalry_siege",
-      "footprintTiles": [
-        1.4,
-        1.4
+      "expectsTeamColor": false,
+      "expectedAnimations": [
+        "idle",
+        "walk"
       ],
-      "expectsTeamColor": true,
-      "expectedAnimations": [],
       "scale": 1
     }
   ],
-  "textures": {},
-  "icons": {}
+  "textures": {
+    "grass": "/assets/textures/grass.png",
+    "dirt_path": "/assets/textures/dirt_path.png",
+    "cliff_rock": "/assets/textures/cliff_rock.png",
+    "shallow_sand": "/assets/textures/shallow_sand.png"
+  },
+  "icons": {
+    "town_center_west_europe_dark": "/assets/icons/town_center_west_europe_dark.png",
+    "house_west_europe_dark": "/assets/icons/house_west_europe_dark.png",
+    "house_west_europe_feudal": "/assets/icons/house_west_europe_feudal.png",
+    "lumber_camp_dark": "/assets/icons/lumber_camp_dark.png",
+    "mining_camp_dark": "/assets/icons/mining_camp_dark.png",
+    "mill_dark": "/assets/icons/mill_dark.png",
+    "barracks_west_europe_dark": "/assets/icons/barracks_west_europe_dark.png",
+    "barracks_west_europe_feudal": "/assets/icons/barracks_west_europe_feudal.png",
+    "archery_range_west_europe_feudal": "/assets/icons/archery_range_west_europe_feudal.png",
+    "stable_west_europe_feudal": "/assets/icons/stable_west_europe_feudal.png",
+    "palisade_wall": "/assets/icons/palisade_wall.png",
+    "stone_wall": "/assets/icons/stone_wall.png",
+    "watch_tower_feudal": "/assets/icons/watch_tower_feudal.png",
+    "villager": "/assets/icons/villager.png",
+    "militia": "/assets/icons/militia.png",
+    "spearman": "/assets/icons/spearman.png",
+    "archer": "/assets/icons/archer.png",
+    "scout_cavalry": "/assets/icons/scout_cavalry.png",
+    "knight": "/assets/icons/knight.png",
+    "sheep": "/assets/icons/sheep.png"
+  }
 }

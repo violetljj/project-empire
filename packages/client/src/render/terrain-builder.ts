@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MapDocument, TerrainType } from '@empire/contracts';
+import type { AssetManager } from '../assets/asset-manager.js';
 
 const ELEVATION_STEP = 0.75;
 
@@ -7,22 +8,41 @@ function terrainRgb(t: TerrainType, x: number, y: number): [number, number, numb
   const jitter = ((((x * 73 + y * 31) ^ (x * 19 - y * 13)) & 15) - 7) * 0.006;
   switch (t) {
     case 'meadow':
-      return [0.35 + jitter, 0.56 + jitter, 0.24 + jitter];
+      return [0.38 + jitter, 0.58 + jitter, 0.27 + jitter];
     case 'dirt':
-      return [0.55 + jitter, 0.44 + jitter, 0.30 + jitter];
+      return [0.58 + jitter, 0.47 + jitter, 0.33 + jitter];
     case 'sand':
-      return [0.76 + jitter, 0.68 + jitter, 0.46 + jitter];
+      return [0.78 + jitter, 0.70 + jitter, 0.48 + jitter];
     case 'rock':
-      return [0.47 + jitter, 0.45 + jitter, 0.42 + jitter];
+      return [0.50 + jitter, 0.48 + jitter, 0.45 + jitter];
     case 'shallow_water':
-      return [0.42 + jitter, 0.54 + jitter, 0.46 + jitter];
+      return [0.46 + jitter, 0.58 + jitter, 0.50 + jitter];
     case 'deep_water':
-      return [0.16 + jitter, 0.32 + jitter, 0.44 + jitter];
+      return [0.18 + jitter, 0.34 + jitter, 0.46 + jitter];
     case 'snow':
       return [0.85 + jitter, 0.88 + jitter, 0.90 + jitter];
     case 'grass':
     default:
-      return [0.29 + jitter, 0.49 + jitter, 0.22 + jitter];
+      return [0.33 + jitter, 0.52 + jitter, 0.25 + jitter];
+  }
+}
+
+function terrainSplatWeights(t: TerrainType): [number, number, number, number] {
+  // (grass, dirt, rock, sand)
+  switch (t) {
+    case 'dirt':
+      return [0.15, 0.85, 0.0, 0.0];
+    case 'rock':
+      return [0.05, 0.1, 0.85, 0.0];
+    case 'sand':
+    case 'shallow_water':
+      return [0.0, 0.1, 0.0, 0.9];
+    case 'deep_water':
+      return [0.0, 0.0, 0.3, 0.7];
+    case 'meadow':
+    case 'grass':
+    default:
+      return [1.0, 0.0, 0.0, 0.0];
   }
 }
 
@@ -38,19 +58,20 @@ export interface TerrainRig {
 }
 
 /**
- * Builds stylized terraced 3D terrain mesh + translucent stylized water plane
- * + GPU smooth bilinearly filtered Dual-Layer Fog of War overlay shader.
+ * Builds stylized terraced 3D terrain mesh with multi-texture PBR splat blending
+ * (falling back cleanly to vertex colors if seamless textures aren't present),
+ * plus translucent water & GPU Dual-Layer Fog of War shader.
  */
-export function buildTerrainRig(map: MapDocument): TerrainRig {
+export function buildTerrainRig(map: MapDocument, assets?: AssetManager): TerrainRig {
   const group = new THREE.Group();
   const w = map.width;
   const h = map.height;
 
-  // Vertex grid of (w + 1) x (h + 1)
   const vxCount = w + 1;
   const vzCount = h + 1;
   const positions = new Float32Array(vxCount * vzCount * 3);
   const colors = new Float32Array(vxCount * vzCount * 3);
+  const splats = new Float32Array(vxCount * vzCount * 4);
   const uvs = new Float32Array(vxCount * vzCount * 2);
 
   const sampleElev = (tx: number, ty: number) => {
@@ -62,13 +83,12 @@ export function buildTerrainRig(map: MapDocument): TerrainRig {
   for (let vz = 0; vz < vzCount; vz++) {
     for (let vx = 0; vx < vxCount; vx++) {
       const i = vz * vxCount + vx;
-      // Average surrounding 4 tiles for smooth natural medieval slopes
-      const e =
-        (sampleElev(vx - 1, vz - 1) +
-          sampleElev(vx, vz - 1) +
-          sampleElev(vx - 1, vz) +
-          sampleElev(vx, vz)) *
-        0.25;
+      const e00 = sampleElev(vx - 1, vz - 1);
+      const e10 = sampleElev(vx, vz - 1);
+      const e01 = sampleElev(vx - 1, vz);
+      const e11 = sampleElev(vx, vz);
+      const e = (e00 + e10 + e01 + e11) * 0.25;
+      const slope = Math.max(Math.abs(e10 - e00), Math.abs(e01 - e00), Math.abs(e11 - e00));
 
       positions[i * 3] = vx;
       positions[i * 3 + 1] = e;
@@ -79,6 +99,17 @@ export function buildTerrainRig(map: MapDocument): TerrainRig {
       colors[i * 3] = r;
       colors[i * 3 + 1] = g;
       colors[i * 3 + 2] = b;
+
+      let [sg, sd, sr, ss] = terrainSplatWeights(t);
+      if (slope > 0.45) {
+        sr = Math.min(1, sr + 0.75);
+        sg *= 0.25;
+      }
+      const sum = sg + sd + sr + ss || 1;
+      splats[i * 4] = sg / sum;
+      splats[i * 4 + 1] = sd / sum;
+      splats[i * 4 + 2] = sr / sum;
+      splats[i * 4 + 3] = ss / sum;
 
       uvs[i * 2] = vx / w;
       uvs[i * 2 + 1] = vz / h;
@@ -99,16 +130,69 @@ export function buildTerrainRig(map: MapDocument): TerrainRig {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aSplat', new THREE.BufferAttribute(splats, 4));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+
+  const texGrass = assets?.getTexture('grass');
+  const texDirt = assets?.getTexture('dirt_path');
+  const texRock = assets?.getTexture('cliff_rock');
+  const texSand = assets?.getTexture('shallow_sand');
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.92,
     metalness: 0.02,
-    flatShading: true,
+    flatShading: !(texGrass && texDirt && texRock && texSand),
   });
+
+  // Inject seamless 4-texture terrain splatting while preserving Three.js PBR shadows & tone mapping
+  if (texGrass && texDirt && texRock && texSand) {
+    terrainMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTexGrass = { value: texGrass };
+      shader.uniforms.uTexDirt = { value: texDirt };
+      shader.uniforms.uTexRock = { value: texRock };
+      shader.uniforms.uTexSand = { value: texSand };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           attribute vec4 aSplat;
+           varying vec4 vSplat;
+           varying vec2 vWorldXz;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vSplat = aSplat;
+           vWorldXz = position.xz * 0.24;`,
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform sampler2D uTexGrass;
+           uniform sampler2D uTexDirt;
+           uniform sampler2D uTexRock;
+           uniform sampler2D uTexSand;
+           varying vec4 vSplat;
+           varying vec2 vWorldXz;`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `vec3 cGrass = texture2D(uTexGrass, vWorldXz).rgb;
+           vec3 cDirt  = texture2D(uTexDirt,  vWorldXz).rgb;
+           vec3 cRock  = texture2D(uTexRock,  vWorldXz).rgb;
+           vec3 cSand  = texture2D(uTexSand,  vWorldXz).rgb;
+           vec3 splatCol = cGrass * vSplat.x + cDirt * vSplat.y + cRock * vSplat.z + cSand * vSplat.w;
+           diffuseColor.rgb = mix(splatCol, splatCol * vColor.rgb * 1.9, 0.35);`,
+        );
+    };
+  }
+
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
@@ -160,7 +244,6 @@ export function buildTerrainRig(map: MapDocument): TerrainRig {
       varying vec2 vUv;
       void main() {
         float state = texture2D(uFogTex, vUv).r;
-        // state: 0.0 = Unexplored (dark ink shroud), 0.5 = Explored (dimmed haze), 1.0 = Visible (clear)
         float alpha = 1.0 - smoothstep(0.08, 0.92, state);
         if (state < 0.45) {
           alpha = mix(0.94, 0.52, smoothstep(0.0, 0.45, state));

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   MILLI_TILE,
   TEAM_COLORS,
+  type EntityActionState,
   type EntityId,
   type EntityRenderState,
   type MapDocument,
@@ -10,16 +11,27 @@ import {
 import type { AssetManager } from '../assets/asset-manager.js';
 import { IsometricCameraRig } from './camera-rig.js';
 import { buildTerrainRig, type TerrainRig } from './terrain-builder.js';
+import { VfxSystem } from './vfx-system.js';
 
 interface EntityVisualNode {
   root: THREE.Group;
   model: THREE.Group;
   selectionRing: THREE.Mesh;
+  mixer: THREE.AnimationMixer | null;
+  clips: Map<string, THREE.AnimationAction>;
+  activeClipName: string | null;
   prevPos: THREE.Vector3;
   targetPos: THREE.Vector3;
   defId: string;
+  kind: EntityRenderState['kind'];
   age: string;
   ownerId: number;
+  action: EntityActionState;
+  hp: number;
+  maxHp: number;
+  constructionProgress?: number;
+  footprintTilesX?: number;
+  phaseOffset: number;
 }
 
 interface PulseMarker {
@@ -28,20 +40,42 @@ interface PulseMarker {
   durationSec: number;
 }
 
+function desiredClipForAction(action: EntityActionState): string[] {
+  switch (action) {
+    case 'moving':
+    case 'returning':
+      return ['walk', 'idle'];
+    case 'gathering':
+      return ['gather', 'attack', 'idle'];
+    case 'building':
+      return ['build', 'gather', 'attack', 'idle'];
+    case 'attacking':
+      return ['attack', 'idle'];
+    case 'dead':
+      return ['death', 'idle'];
+    default:
+      return ['idle'];
+  }
+}
+
 export class WorldRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene: THREE.Scene;
   readonly cameraRig: IsometricCameraRig;
   readonly terrain: TerrainRig;
+  readonly vfx: VfxSystem;
 
   private readonly entityNodes = new Map<EntityId, EntityVisualNode>();
   private readonly projectileMeshes = new Map<number, THREE.Mesh>();
   private readonly pulses: PulseMarker[] = [];
   private readonly rallyMarker: THREE.Group;
-  private readonly buildGhost: THREE.Mesh;
+  private readonly buildGhostGroup: THREE.Group;
+  private readonly buildGhostFill: THREE.Mesh;
+  private readonly buildGhostBorder: THREE.LineSegments;
 
   private lastSnapshotTime = performance.now();
   private elapsedSec = 0;
+  private smokeTimer = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -70,7 +104,6 @@ export class WorldRenderer {
       window.innerHeight,
     );
 
-    // Warm medieval daylight lighting rig
     const hemi = new THREE.HemisphereLight(0xfff4d6, 0x3b4d63, 0.85);
     this.scene.add(hemi);
 
@@ -90,37 +123,47 @@ export class WorldRenderer {
     this.scene.add(sun);
     this.scene.add(sun.target);
 
-    // Terrain + Water + GPU Fog of War
-    this.terrain = buildTerrainRig(map);
+    this.terrain = buildTerrainRig(map, assets);
     this.scene.add(this.terrain.group);
+    this.vfx = new VfxSystem(this.scene);
 
     // Rally flag marker
     this.rallyMarker = new THREE.Group();
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6),
-      new THREE.MeshStandardMaterial({ color: 0xdddddd }),
+      new THREE.CylinderGeometry(0.03, 0.03, 1.35, 6),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }),
     );
-    pole.position.y = 0.65;
+    pole.position.y = 0.675;
     const flag = new THREE.Mesh(
-      new THREE.BoxGeometry(0.45, 0.28, 0.04),
+      new THREE.BoxGeometry(0.48, 0.28, 0.04),
       new THREE.MeshStandardMaterial({ color: 0xf6e05e, emissive: 0x5c4a08 }),
     );
-    flag.position.set(0.22, 1.12, 0);
+    flag.position.set(0.24, 1.15, 0);
     this.rallyMarker.add(pole, flag);
     this.rallyMarker.visible = false;
     this.scene.add(this.rallyMarker);
 
     // Building placement preview ghost
-    this.buildGhost = new THREE.Mesh(
-      new THREE.BoxGeometry(2, 1.2, 2),
+    this.buildGhostGroup = new THREE.Group();
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.buildGhostFill = new THREE.Mesh(
+      boxGeo,
       new THREE.MeshStandardMaterial({
         color: 0x38a169,
         transparent: true,
-        opacity: 0.48,
+        opacity: 0.42,
       }),
     );
-    this.buildGhost.visible = false;
-    this.scene.add(this.buildGhost);
+    this.buildGhostFill.position.y = 0.5;
+    const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+    this.buildGhostBorder = new THREE.LineSegments(
+      edgesGeo,
+      new THREE.LineBasicMaterial({ color: 0x68d391 }),
+    );
+    this.buildGhostBorder.position.y = 0.5;
+    this.buildGhostGroup.add(this.buildGhostFill, this.buildGhostBorder);
+    this.buildGhostGroup.visible = false;
+    this.scene.add(this.buildGhostGroup);
   }
 
   resize(widthPx: number, heightPx: number): void {
@@ -134,7 +177,7 @@ export class WorldRenderer {
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(geo, mat);
@@ -143,14 +186,45 @@ export class WorldRenderer {
     this.pulses.push({ mesh, ageSec: 0, durationSec: 0.55 });
   }
 
-  updateBuildGhost(tileX: number, tileY: number, tilesX: number, tilesY: number, visible: boolean): void {
-    this.buildGhost.visible = visible;
+  updateBuildGhost(
+    tileX: number,
+    tileY: number,
+    tilesX: number,
+    tilesY: number,
+    visible: boolean,
+    isValid = true,
+  ): void {
+    this.buildGhostGroup.visible = visible;
     if (!visible) return;
-    this.buildGhost.scale.set(tilesX * 0.48, 1, tilesY * 0.48);
+    this.buildGhostGroup.scale.set(tilesX * 0.96, 1.15, tilesY * 0.96);
     const cx = tileX + tilesX * 0.5;
     const cz = tileY + tilesY * 0.5;
     const y = this.terrain.getHeightAtWorld(cx, cz);
-    this.buildGhost.position.set(cx, y + 0.6, cz);
+    this.buildGhostGroup.position.set(cx, y + 0.04, cz);
+
+    const fillMat = this.buildGhostFill.material as THREE.MeshStandardMaterial;
+    const lineMat = this.buildGhostBorder.material as THREE.LineBasicMaterial;
+    fillMat.color.setHex(isValid ? 0x2f855a : 0xc53030);
+    lineMat.color.setHex(isValid ? 0x68d391 : 0xfc8181);
+  }
+
+  private playClip(node: EntityVisualNode, action: EntityActionState): void {
+    if (!node.mixer || node.clips.size === 0) return;
+    const candidates = desiredClipForAction(action);
+    let chosenName: string | null = null;
+    for (const c of candidates) {
+      if (node.clips.has(c)) {
+        chosenName = c;
+        break;
+      }
+    }
+    if (!chosenName || chosenName === node.activeClipName) return;
+
+    const nextAct = node.clips.get(chosenName)!;
+    const prevAct = node.activeClipName ? node.clips.get(node.activeClipName) : undefined;
+    nextAct.reset().fadeIn(0.14).play();
+    if (prevAct) prevAct.fadeOut(0.14);
+    node.activeClipName = chosenName;
   }
 
   syncSnapshot(snapshot: RenderSnapshot, selectedIds: ReadonlySet<EntityId>): void {
@@ -179,8 +253,14 @@ export class WorldRenderer {
 
       node.prevPos.copy(node.root.position);
       node.targetPos.set(wx, wy, wz);
+      node.action = e.action;
+      node.hp = e.hp;
+      node.maxHp = e.maxHp;
+      node.constructionProgress = e.constructionProgress;
+      node.footprintTilesX = e.footprintTilesX;
 
-      // Rotate unit toward facing direction (sim +X is 0 deg, +Z is 90 deg; model forward is +Z)
+      this.playClip(node, e.action);
+
       if (e.kind === 'unit') {
         const rad = (e.facingMilliDeg / 1000) * (Math.PI / 180);
         node.model.rotation.y = Math.PI / 2 - rad;
@@ -188,7 +268,6 @@ export class WorldRenderer {
         node.model.rotation.y = (e.facingMilliDeg / 1000) * (Math.PI / 180);
       }
 
-      // Scale buildings vertically during construction
       if (e.kind === 'building' && e.constructionProgress !== undefined) {
         const p = Math.max(0.18, e.constructionProgress);
         node.model.scale.y = p;
@@ -203,15 +282,14 @@ export class WorldRenderer {
       }
     }
 
-    // Remove dead/hidden entities
     for (const [id, node] of this.entityNodes.entries()) {
       if (!aliveIds.has(id)) {
+        node.mixer?.stopAllAction();
         this.scene.remove(node.root);
         this.entityNodes.delete(id);
       }
     }
 
-    // Sync rally flag
     if (showRally) {
       this.rallyMarker.visible = true;
       this.rallyMarker.position.set(
@@ -223,7 +301,6 @@ export class WorldRenderer {
       this.rallyMarker.visible = false;
     }
 
-    // Sync projectiles
     const aliveProj = new Set<number>();
     for (const p of snapshot.projectiles) {
       aliveProj.add(p.id);
@@ -261,8 +338,17 @@ export class WorldRenderer {
     const root = new THREE.Group();
     root.position.set(wx, wy, wz);
 
-    const model = this.assets.createEntityVisual(entity, colorIndex);
+    const { group: model, animations } = this.assets.createEntityVisual(entity, colorIndex);
     root.add(model);
+
+    let mixer: THREE.AnimationMixer | null = null;
+    const clips = new Map<string, THREE.AnimationAction>();
+    if (animations.length > 0) {
+      mixer = new THREE.AnimationMixer(model);
+      for (const clip of animations) {
+        clips.set(clip.name, mixer.clipAction(clip));
+      }
+    }
 
     const ringRadius =
       entity.kind === 'building'
@@ -274,7 +360,9 @@ export class WorldRenderer {
     const ringGeo = new THREE.RingGeometry(ringRadius * 0.84, ringRadius, 24);
     ringGeo.rotateX(-Math.PI / 2);
     const ringColor =
-      entity.ownerId >= 0 ? new THREE.Color(TEAM_COLORS[colorIndex] ?? '#f6e05e') : new THREE.Color(0xf6e05e);
+      entity.ownerId >= 0
+        ? new THREE.Color(TEAM_COLORS[colorIndex] ?? '#f6e05e')
+        : new THREE.Color(0xf6e05e);
     const ringMat = new THREE.MeshBasicMaterial({
       color: ringColor.lerp(new THREE.Color(0xffffff), 0.35),
       transparent: true,
@@ -286,34 +374,143 @@ export class WorldRenderer {
     selectionRing.visible = false;
     root.add(selectionRing);
 
-    return {
+    const node: EntityVisualNode = {
       root,
       model,
       selectionRing,
+      mixer,
+      clips,
+      activeClipName: null,
       prevPos: new THREE.Vector3(wx, wy, wz),
       targetPos: new THREE.Vector3(wx, wy, wz),
       defId: entity.defId,
+      kind: entity.kind,
       age: entity.age,
       ownerId: entity.ownerId,
+      action: entity.action,
+      hp: entity.hp,
+      maxHp: entity.maxHp,
+      constructionProgress: entity.constructionProgress,
+      footprintTilesX: entity.footprintTilesX,
+      phaseOffset: (entity.id * 1.37) % (Math.PI * 2),
     };
+    this.playClip(node, entity.action);
+    return node;
   }
 
   getEntityWorldPosition(id: EntityId): THREE.Vector3 | null {
     return this.entityNodes.get(id)?.root.position.clone() ?? null;
   }
 
+  renderWorldOverlay(
+    ctx: CanvasRenderingContext2D,
+    viewportRect: DOMRect,
+    selectedIds: ReadonlySet<EntityId>,
+  ): void {
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const dpr = ctx.canvas.width / Math.max(1, viewportRect.width);
+    const tmp = new THREE.Vector3();
+
+    for (const [id, node] of this.entityNodes.entries()) {
+      if (node.kind === 'resource') continue;
+      const isSelected = selectedIds.has(id);
+      const damaged = node.hp < node.maxHp;
+      const underBuild =
+        node.kind === 'building' &&
+        node.constructionProgress !== undefined &&
+        node.constructionProgress < 1;
+
+      if (!isSelected && !damaged && !underBuild) continue;
+
+      tmp.copy(node.root.position);
+      tmp.y += node.kind === 'building' ? 2.6 : 1.15;
+      const sp = this.cameraRig.projectWorldToScreen(tmp, viewportRect);
+      if (
+        sp.x < -40 ||
+        sp.x > viewportRect.width + 40 ||
+        sp.y < 42 ||
+        sp.y > viewportRect.height - 190
+      ) {
+        continue;
+      }
+
+      const barW = (node.kind === 'building' ? 54 : 30) * dpr;
+      const barH = (node.kind === 'building' ? 5.5 : 4) * dpr;
+      const x = (sp.x - viewportRect.left) * dpr - barW * 0.5;
+      const y = (sp.y - viewportRect.top) * dpr;
+
+      const ratio = underBuild
+        ? Math.max(0.02, Math.min(1, node.constructionProgress ?? 0))
+        : Math.max(0, Math.min(1, node.hp / Math.max(1, node.maxHp)));
+
+      ctx.fillStyle = 'rgba(10, 12, 16, 0.78)';
+      ctx.fillRect(x - 1, y - 1, barW + 2, barH + 2);
+
+      if (underBuild) {
+        ctx.fillStyle = '#f6e05e';
+      } else if (ratio > 0.55) {
+        ctx.fillStyle = node.ownerId === 0 ? '#48bb78' : '#ef4444';
+      } else if (ratio > 0.28) {
+        ctx.fillStyle = '#ecc94b';
+      } else {
+        ctx.fillStyle = '#f56565';
+      }
+      ctx.fillRect(x, y, barW * ratio, barH);
+    }
+  }
+
   renderFrame(dtSec: number): void {
     this.elapsedSec += dtSec;
+    this.smokeTimer += dtSec;
     this.cameraRig.update(dtSec);
     this.terrain.updateWater(this.elapsedSec);
+    this.vfx.update(dtSec);
 
-    // Smooth 20 TPS -> 60-144 FPS interpolation
     const alpha = Math.max(0, Math.min(1, (performance.now() - this.lastSnapshotTime) / 50));
+    const emitSmoke = this.smokeTimer >= 0.22;
+    if (emitSmoke) this.smokeTimer = 0;
+
     for (const node of this.entityNodes.values()) {
       node.root.position.lerpVectors(node.prevPos, node.targetPos, alpha);
+
+      if (node.mixer) {
+        node.mixer.update(dtSec);
+      } else if (node.kind === 'unit') {
+        // Fallback procedural bounce for models without embedded glTF animations
+        const t = this.elapsedSec * 10 + node.phaseOffset;
+        if (node.action === 'moving' || node.action === 'returning') {
+          node.model.position.y = Math.abs(Math.sin(t)) * 0.085;
+          node.model.rotation.z = Math.sin(t) * 0.07;
+          node.model.rotation.x = 0.06;
+        } else if (
+          node.action === 'gathering' ||
+          node.action === 'building' ||
+          node.action === 'attacking'
+        ) {
+          node.model.position.y = 0;
+          node.model.rotation.z = 0;
+          node.model.rotation.x = Math.max(0, Math.sin(t * 0.85)) * 0.34;
+        } else {
+          node.model.position.y = 0;
+          node.model.rotation.x = 0;
+          node.model.rotation.z = 0;
+        }
+      }
+
+      if (emitSmoke && node.kind === 'building') {
+        const hpRatio = node.hp / Math.max(1, node.maxHp);
+        const complete = (node.constructionProgress ?? 1) >= 1;
+        if (complete && hpRatio < 0.65) {
+          this.vfx.spawnDamageSmoke(
+            node.root.position.x,
+            node.root.position.y,
+            node.root.position.z,
+            hpRatio < 0.35,
+          );
+        }
+      }
     }
 
-    // Animate order pulses
     for (let i = this.pulses.length - 1; i >= 0; i--) {
       const p = this.pulses[i]!;
       p.ageSec += dtSec;

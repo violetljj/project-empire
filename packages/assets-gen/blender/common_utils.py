@@ -211,6 +211,65 @@ def add_socket(name: str, location: tuple[float, float, float]) -> bpy.types.Obj
     return empty
 
 
+def parent_rigid_parts_to_bones(source, rig):
+    """Represent each single-joint solid as an ordinary mesh child of its moving joint.
+
+    Three.js Object3D.clone(true) can then copy instances independently. A SkinnedMesh
+    clone keeps references to the prototype's bones. Keep the original mesh coordinates
+    and compensate the bone parent at rest so Blender and glTF agree on the bind pose.
+    """
+    group_for_vertex = []
+    for vertex in source.data.vertices:
+        groups = [g for g in vertex.groups if g.weight > 0]
+        if len(groups) != 1 or abs(groups[0].weight - 1.0) > 1e-6:
+            raise ValueError(f"{source.name}: vertex {vertex.index} requires a single rigid joint")
+        group_for_vertex.append(source.vertex_groups[groups[0].group].name)
+    for poly in source.data.polygons:
+        if len({group_for_vertex[i] for i in poly.vertices}) != 1:
+            raise ValueError(f"{source.name}: face {poly.index} spans multiple rigid joints")
+
+    rest_mode = rig.data.pose_position
+    rig.data.pose_position = 'REST'
+    bpy.context.view_layer.update()
+    rest_world = source.matrix_world.copy()
+    for name in sorted(set(group_for_vertex)):
+        if name not in rig.data.bones:
+            raise ValueError(f"{source.name}: missing bone {name}")
+        mesh = source.data.copy()
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        other = [v for v in bm.verts if group_for_vertex[v.index] != name]
+        bmesh.ops.delete(bm, geom=other, context='VERTS')
+        bm.to_mesh(mesh)
+        bm.free()
+        piece = bpy.data.objects.new(f"{source.name}_{name}", mesh)
+        bpy.context.collection.objects.link(piece)
+        piece.parent = rig
+        piece.parent_type = 'BONE'
+        piece.parent_bone = name
+        bpy.context.view_layer.update()
+        piece.matrix_world = rest_world
+    rig.data.pose_position = rest_mode
+    bpy.data.objects.remove(source, do_unlink=True)
+    bpy.context.view_layer.update()
+
+
+def export_glb(filepath: str, *, rigid_parts: bool = False, **export_options) -> None:
+    """Export prepared geometry without disturbing local pivots, skins or keyed transforms."""
+    os.makedirs(os.path.dirname(os.path.abspath(filepath)), exist_ok=True)
+    if rigid_parts:
+        for obj in list(bpy.context.scene.objects):
+            if obj.type == 'MESH':
+                rig = obj.find_armature()
+                if rig is not None:
+                    parent_rigid_parts_to_bones(obj, rig)
+    settings = dict(export_format="GLB", export_yup=True, export_apply=True,
+                    export_materials="EXPORT", export_normals=True)
+    settings.update(export_options)
+    bpy.ops.export_scene.gltf(filepath=filepath, **settings)
+    print(f"[blender-gen] Exported: {filepath}")
+
+
 def normalize_and_export_glb(
     filepath: str,
     center_xy: bool = True,
@@ -257,12 +316,4 @@ def normalize_and_export_glb(
         obj.data.transform(mat_world)
         obj.matrix_world = Matrix.Identity(4)
 
-    bpy.ops.export_scene.gltf(
-        filepath=filepath,
-        export_format="GLB",
-        export_yup=True,
-        export_apply=True,
-        export_materials="EXPORT",
-        export_normals=True,
-    )
-    print(f"[blender-gen] Exported: {filepath}")
+    export_glb(filepath)

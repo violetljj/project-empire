@@ -9,30 +9,32 @@
   <body>
     <div id="viewport-root">
       <canvas id="game-canvas"></canvas>
+      <canvas id="overlay-canvas"></canvas>
       <div id="selection-box" class="hidden"></div>
       <div id="toast-banner" class="hidden"></div>
+      <div id="control-group-bar"></div>
 
       <!-- Top Strategic Resource Bar -->
       <header id="top-bar">
         <div class="bar-group resources-group">
           <div class="res-pill" title="食物 (Food)">
             <span class="res-dot dot-food"></span>
-            <span class="res-label">食物</span>
+            <span class="res-label">食</span>
             <strong id="res-food">200</strong>
           </div>
           <div class="res-pill" title="木材 (Wood)">
             <span class="res-dot dot-wood"></span>
-            <span class="res-label">木材</span>
+            <span class="res-label">木</span>
             <strong id="res-wood">200</strong>
           </div>
           <div class="res-pill" title="黄金 (Gold)">
             <span class="res-dot dot-gold"></span>
-            <span class="res-label">黄金</span>
+            <span class="res-label">金</span>
             <strong id="res-gold">100</strong>
           </div>
           <div class="res-pill" title="石材 (Stone)">
             <span class="res-dot dot-stone"></span>
-            <span class="res-label">石材</span>
+            <span class="res-label">石</span>
             <strong id="res-stone">200</strong>
           </div>
           <div class="res-pill pop-pill" title="当前人口 / 人口上限">
@@ -40,7 +42,7 @@
             <strong id="res-pop">4 / 5</strong>
           </div>
           <button id="btn-idle-vil" class="hud-chip" title="定位闲置村民 (热键 .)">
-            闲置村民 <span id="idle-vil-count">3</span>
+            闲民 <span id="idle-vil-count">3</span>
           </button>
         </div>
 
@@ -48,17 +50,27 @@
           <span id="civ-badge">圣盾王国</span>
           <span class="divider">·</span>
           <span id="age-badge">黑暗时代</span>
+          <button id="btn-tech-tree" class="hud-chip" title="查看文明与四时代科技树 (热键 T)">
+            科技树 [T]
+          </button>
         </div>
 
         <div class="bar-group controls-group">
           <span id="match-clock">00:00</span>
           <span id="fps-badge">60 FPS</span>
+          <button id="btn-mute" class="hud-chip" title="静音 / 开启音效">🔊</button>
           <div class="speed-group">
             <button data-speed="0" class="speed-btn" title="暂停">⏸</button>
             <button data-speed="1" class="speed-btn active" title="1x 常速">1x</button>
             <button data-speed="2" class="speed-btn" title="2x 倍速">2x</button>
             <button data-speed="4" class="speed-btn" title="4x 极速">4x</button>
           </div>
+          <select id="map-select" title="选择随机地图模板">
+            <option value="open_plains">开阔平原</option>
+            <option value="twin_rivers">双河渡口</option>
+            <option value="golden_basin">中央金盆</option>
+            <option value="blackwood_pass">密林险道</option>
+          </select>
           <select id="civ-select" title="切换首发文明并重新开局">
             <option value="aegis_kingdom">圣盾王国</option>
             <option value="steppe_khanate">苍穹汗国</option>
@@ -84,7 +96,7 @@
         <section id="command-panel" class="dock-card">
           <div class="panel-header">
             <h3>指令面板</h3>
-            <span id="cmd-hint">右键地面移动 / 右键资源采集 / H 居中城镇</span>
+            <span id="cmd-hint">双击同类全选 · Alt框选村民 · A攻击移动 · Q/W/E/R热键</span>
           </div>
           <div id="command-grid"></div>
         </section>

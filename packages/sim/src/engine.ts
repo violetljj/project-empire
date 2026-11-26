@@ -29,11 +29,12 @@ import {
   tileToMilliCenter,
 } from '@empire/math';
 import { StarterAIController } from './ai/starter-ai.js';
+import { MarchPlanner } from './nav/march.js';
 import { NavGrid } from './nav/nav-grid.js';
 import { stepCombatSystem } from './systems/combat.js';
 import { stepEconomySystem } from './systems/economy.js';
 import { FogOfWarSystem } from './systems/fog.js';
-import { stepMovementSystem } from './systems/movement.js';
+import { MovementSystem } from './systems/movement.js';
 import { stepProductionSystem } from './systems/production.js';
 import type { SimEntity, SimInitConfig, SimPlayerState, SimProjectile } from './types.js';
 
@@ -41,6 +42,8 @@ export class SimEngine {
   readonly registry: ContentRegistry;
   readonly map: MapDocument;
   readonly nav: NavGrid;
+  private readonly march: MarchPlanner;
+  private readonly motion = new MovementSystem();
   readonly fog: FogOfWarSystem;
   readonly rng: SeededRng;
   readonly spatial = new SpatialHashGrid(4000);
@@ -66,6 +69,7 @@ export class SimEngine {
     this.maxPopCap = config.maxPopulationCap ?? 200;
     this.rng = new SeededRng(config.seed);
     this.nav = new NavGrid(config.map);
+    this.march = new MarchPlanner(this.nav);
 
     // Initialize players from declarative CivilizationDefs
     for (const pCfg of config.players) {
@@ -189,7 +193,7 @@ export class SimEngine {
       x = tileX * MILLI_TILE + Math.trunc((w * MILLI_TILE) / 2);
       y = tileY * MILLI_TILE + Math.trunc((h * MILLI_TILE) / 2);
       if (def.footprint.blocksMovement) {
-        this.nav.stampObstacle(tileX, tileY, w, h, 1);
+        this.nav.stampObstacle(tileX, tileY, w, h, 1, def.footprint.isGate ? owner?.team : undefined);
       }
     } else {
       x = tileToMilliCenter(tileX);
@@ -277,6 +281,21 @@ export class SimEngine {
     }
   }
 
+  private marchingUnits(ids: readonly EntityId[], playerId: PlayerId): SimEntity[] {
+    const result: SimEntity[] = [];
+    for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
+      const unit = this.entities.get(id);
+      if (!unit || unit.ownerId !== playerId || unit.action === 'dead' || unit.garrisonedInId !== undefined) continue;
+      if ((this.getDefForEntity(unit).locomotion?.speedMilliPerTick ?? 0) > 0) result.push(unit);
+    }
+    return result;
+  }
+
+  private cancelMarch(unit: SimEntity): void {
+    this.march.orders.delete(unit.id);
+    unit.attackMoveTarget = undefined;
+  }
+
   private executeCommand(cmd: SimCommand): void {
     const player = this.players.get(cmd.playerId);
     if (!player || player.defeated) return;
@@ -284,26 +303,11 @@ export class SimEngine {
     switch (cmd.type) {
       case 'move':
       case 'attack_move': {
-        const count = cmd.entityIds.length;
-        const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
-        for (let i = 0; i < count; i++) {
-          const e = this.entities.get(cmd.entityIds[i]!);
-          if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
-          const def = this.getDefForEntity(e);
-          if (!def.locomotion) continue;
-
-          const row = Math.floor(i / cols);
-          const col = i % cols;
-          const spacing = (cmd.formation ?? e.formation) === 'staggered' ? 1400 : 850;
-          const offsetX = Math.trunc((col - (cols - 1) / 2) * spacing);
-          const offsetY = Math.trunc((row - Math.floor((count - 1) / cols) / 2) * spacing);
-          const goal = { x: cmd.target.x + offsetX, y: cmd.target.y + offsetY };
-
-          e.gatherTargetId = undefined;
-          e.targetEntityId = undefined;
-          e.attackMoveTarget = cmd.type === 'attack_move' ? goal : undefined;
-          e.action = 'moving';
-          e.waypoints = this.nav.findPath({ x: e.x, y: e.y }, goal, def.footprint.passabilityMask);
+        const units = this.marchingUnits(cmd.entityIds, cmd.playerId);
+        const formation = cmd.formation ?? units[0]?.formation;
+        if (formation) {
+          this.march.issue(units, cmd.target, formation, cmd.type === 'attack_move',
+            player.team, e => this.getDefForEntity(e));
         }
         break;
       }
@@ -316,13 +320,14 @@ export class SimEngine {
           if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
           const def = this.getDefForEntity(e);
           if (!def.gatherer) continue;
+          this.cancelMarch(e);
           e.gatherTargetId = res.id;
           e.targetEntityId = undefined;
           e.action = 'gathering';
           e.waypoints = this.nav.findPath(
             { x: e.x, y: e.y },
             { x: res.x, y: res.y },
-            def.footprint.passabilityMask,
+            def.footprint.passabilityMask, undefined, player.team,
           );
         }
         break;
@@ -336,6 +341,7 @@ export class SimEngine {
           if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
           const def = this.getDefForEntity(e);
           if (!def.combat) continue;
+          this.cancelMarch(e);
           e.targetEntityId = target.id;
           e.gatherTargetId = undefined;
           e.action = 'attacking';
@@ -343,7 +349,7 @@ export class SimEngine {
             e.waypoints = this.nav.findPath(
               { x: e.x, y: e.y },
               { x: target.x, y: target.y },
-              def.footprint.passabilityMask,
+              def.footprint.passabilityMask, undefined, player.team,
             );
           }
         }
@@ -381,13 +387,14 @@ export class SimEngine {
           if (!builder || builder.ownerId !== cmd.playerId || builder.action === 'dead') continue;
           const uDef = this.getDefForEntity(builder);
           if (!uDef.gatherer) continue;
+          this.cancelMarch(builder);
           builder.action = 'building';
           builder.targetEntityId = site.id;
           builder.gatherTargetId = undefined;
           builder.waypoints = this.nav.findPath(
             { x: builder.x, y: builder.y },
             { x: site.x, y: site.y },
-            uDef.footprint.passabilityMask,
+            uDef.footprint.passabilityMask, undefined, player.team,
           );
         }
         break;
@@ -478,22 +485,19 @@ export class SimEngine {
       }
 
       case 'set_formation': {
-        for (const eid of cmd.entityIds) {
-          const e = this.entities.get(eid);
-          if (!e || e.ownerId !== cmd.playerId) continue;
-          e.formation = cmd.formation;
-        }
+        const units = this.marchingUnits(cmd.entityIds, cmd.playerId);
+        this.march.reform(units, cmd.formation, player.team, e => this.getDefForEntity(e));
         break;
       }
 
       case 'stop': {
         for (const eid of cmd.entityIds) {
           const e = this.entities.get(eid);
-          if (!e || e.ownerId !== cmd.playerId) continue;
+          if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
+          this.cancelMarch(e);
           e.waypoints = [];
           e.targetEntityId = undefined;
           e.gatherTargetId = undefined;
-          e.attackMoveTarget = undefined;
           e.action = 'idle';
         }
         break;
@@ -545,15 +549,18 @@ export class SimEngine {
         });
       },
       onResourceDepleted: (node) => {
+        this.cancelMarch(node);
         node.action = 'dead';
         const def = this.getDefForEntity(node);
-        if (def.resourceNode?.clearsObstacleOnDeplete && node.tileX !== undefined && node.tileY !== undefined) {
+        if (def.resourceNode?.clearsObstacleOnDeplete && def.footprint.blocksMovement &&
+            node.tileX !== undefined && node.tileY !== undefined) {
           this.nav.stampObstacle(
             node.tileX,
             node.tileY,
             def.footprint.tilesX ?? 1,
             def.footprint.tilesY ?? 1,
             -1,
+            def.footprint.isGate ? this.players.get(node.ownerId)?.team : undefined,
           );
         }
         this.pendingEvents.push({
@@ -578,7 +585,9 @@ export class SimEngine {
         const spawnTileX = (building.tileX ?? milliToTile(building.x)) + Math.floor((bDef.footprint.tilesX ?? 2) / 2);
         const spawnTileY = (building.tileY ?? milliToTile(building.y)) + (bDef.footprint.tilesY ?? 2);
         const uDef = this.players.get(building.ownerId)?.resolvedDefs.get(unitDefId) ?? this.registry.getEntity(unitDefId);
-        const free = this.nav.findNearestWalkableTile(spawnTileX, spawnTileY, uDef.footprint.passabilityMask, 5);
+        const free = this.nav.findNearestWalkableTile(
+          spawnTileX, spawnTileY, uDef.footprint.passabilityMask, 5, this.players.get(building.ownerId)?.team,
+        );
         const unit = this.spawnEntityAtTile(
           unitDefId,
           building.ownerId,
@@ -652,6 +661,7 @@ export class SimEngine {
       events: this.pendingEvents,
       getDef: (e) => this.getDefForEntity(e),
       onEntityDied: (entity) => {
+        this.cancelMarch(entity);
         entity.action = 'dead';
         const def = this.getDefForEntity(entity);
         if (def.footprint.blocksMovement && entity.tileX !== undefined && entity.tileY !== undefined) {
@@ -661,6 +671,7 @@ export class SimEngine {
             def.footprint.tilesX ?? 1,
             def.footprint.tilesY ?? 1,
             -1,
+            def.footprint.isGate ? this.players.get(entity.ownerId)?.team : undefined,
           );
         }
         this.recomputePopulations();
@@ -676,7 +687,9 @@ export class SimEngine {
       },
     });
 
-    stepMovementSystem({
+    this.motion.step({
+      march: this.march,
+      tick: this.tick,
       entities: this.entities,
       players: this.players,
       spatial: this.spatial,
@@ -725,6 +738,7 @@ export class SimEngine {
       h.writeInt(e.hp);
       h.writeInt(e.carryAmount);
       h.writeInt(e.resourceRemaining ?? -1);
+      this.motion.hashEntity(h, e, this.march.orders.get(e.id));
     }
     return h.digest();
   }

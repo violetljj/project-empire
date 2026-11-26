@@ -1,0 +1,304 @@
+import { type Vec2i } from '@empire/contracts';
+import { milliToTile, tileToMilliCenter } from '@empire/math';
+import type { NavGrid } from './nav-grid.js';
+
+export const CHUNK_SIZE = 16;
+const STRIDE = CHUNK_SIZE + 2;
+const CELLS = STRIDE * STRIDE;
+const ADJACENT = [-STRIDE, -1, 1, STRIDE] as const;
+
+interface Portal {
+  tile: number;
+  local: number;
+  crossings: number[];
+  distances?: Int16Array;
+}
+
+interface Chunk {
+  id: number;
+  version: number;
+  x: number;
+  y: number;
+  clear: boolean;
+  open: Uint8Array;
+  portals: Portal[];
+  byTile: Map<number, Portal>;
+}
+
+// The one-cell padding lets every local expansion use the same four checked moves.
+function flood(chunk: Chunk, source: number): Int16Array {
+  const distance = new Int16Array(CELLS).fill(-1);
+  const queue = new Uint16Array(CHUNK_SIZE * CHUNK_SIZE);
+  distance[source] = 0;
+  queue[0] = source;
+  let end = 1;
+  for (let head = 0; head < end; head++) {
+    const current = queue[head]!;
+    for (const step of ADJACENT) {
+      const next = current + step;
+      if (chunk.open[next] === 1 && distance[next] === -1) {
+        distance[next] = distance[current]! + 1;
+        queue[end++] = next;
+      }
+    }
+  }
+  return distance;
+}
+
+function localDistance(a: number, b: number, distances?: Int16Array): number {
+  if (distances) return distances[b]!;
+  return Math.abs(a % STRIDE - b % STRIDE) + Math.abs(Math.floor(a / STRIDE) - Math.floor(b / STRIDE));
+}
+
+/** Trace a previously checked segment between tile centers into adjacent grid steps. */
+function appendCenters(points: Vec2i[], from: Vec2i, to: Vec2i): void {
+  let x = milliToTile(from.x);
+  let y = milliToTile(from.y);
+  const endX = milliToTile(to.x);
+  const endY = milliToTile(to.y);
+  const dx = Math.abs(endX - x);
+  const dy = Math.abs(endY - y);
+  let crossX = dy;
+  let crossY = dx;
+  const stepX = Math.sign(endX - x);
+  const stepY = Math.sign(endY - y);
+  while (x !== endX || y !== endY) {
+    const advanceX = x !== endX && (y === endY || crossX <= crossY);
+    const advanceY = y !== endY && (x === endX || crossY <= crossX);
+    if (advanceX) { x += stepX; crossX += 2 * dy; }
+    if (advanceY) { y += stepY; crossY += 2 * dx; }
+    points.push({ x: tileToMilliCenter(x), y: tileToMilliCenter(y) });
+  }
+}
+
+interface FrontierNode {
+  tile: number;
+  cost: number;
+  priority: number;
+}
+
+function before(a: FrontierNode, b: FrontierNode): boolean {
+  if (a.priority !== b.priority) return a.priority < b.priority;
+  if (a.cost !== b.cost) return a.cost > b.cost;
+  return a.tile < b.tile;
+}
+
+class Frontier {
+  private readonly nodes: FrontierNode[] = [];
+
+  push(node: FrontierNode): void {
+    let slot = this.nodes.length;
+    this.nodes.push(node);
+    while (slot > 0) {
+      const parent = (slot - 1) >> 1;
+      if (!before(node, this.nodes[parent]!)) break;
+      this.nodes[slot] = this.nodes[parent]!;
+      slot = parent;
+    }
+    this.nodes[slot] = node;
+  }
+
+  pop(): FrontierNode | undefined {
+    const first = this.nodes[0];
+    const last = this.nodes.pop();
+    if (!last || !this.nodes.length) return first;
+    let slot = 0;
+    for (let child = 1; child < this.nodes.length; child = 2 * slot + 1) {
+      if (child + 1 < this.nodes.length && before(this.nodes[child + 1]!, this.nodes[child]!)) child++;
+      if (!before(this.nodes[child]!, last)) break;
+      this.nodes[slot] = this.nodes[child]!;
+      slot = child;
+    }
+    this.nodes[slot] = last;
+    return first;
+  }
+}
+
+export class HpaPathfinder {
+  private readonly chunkColumns: number;
+  private readonly layers = new Map<string, Array<Chunk | undefined>>();
+  // Search stamps avoid O(map area) initialization on each individual order.
+  private readonly seen: Uint32Array;
+  private readonly costs: Int32Array;
+  private readonly parent: Int32Array;
+  private searchId = 0;
+
+  constructor(private readonly grid: NavGrid) {
+    this.chunkColumns = Math.ceil(grid.width / CHUNK_SIZE);
+    const tiles = grid.width * grid.height;
+    this.seen = new Uint32Array(tiles);
+    this.costs = new Int32Array(tiles);
+    this.parent = new Int32Array(tiles);
+  }
+
+  private chunkId(x: number, y: number): number {
+    return (y >> 4) * this.chunkColumns + (x >> 4);
+  }
+
+  private localTile(chunk: Chunk, tile: number): number {
+    return (Math.floor(tile / this.grid.width) - chunk.y + 1) * STRIDE + tile % this.grid.width - chunk.x + 1;
+  }
+
+  private center(tile: number): Vec2i {
+    return { x: tileToMilliCenter(tile % this.grid.width), y: tileToMilliCenter(Math.floor(tile / this.grid.width)) };
+  }
+
+  private buildChunk(id: number, version: number, mask: number, team?: number): Chunk {
+    const x = (id % this.chunkColumns) * CHUNK_SIZE;
+    const y = Math.floor(id / this.chunkColumns) * CHUNK_SIZE;
+    const w = Math.min(CHUNK_SIZE, this.grid.width - x);
+    const h = Math.min(CHUNK_SIZE, this.grid.height - y);
+    const chunk: Chunk = { id, version, x, y, clear: true, open: new Uint8Array(CELLS), portals: [], byTile: new Map() };
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        if (this.grid.isWalkable(x + dx, y + dy, mask, team)) chunk.open[(dy + 1) * STRIDE + dx + 1] = 1;
+        else chunk.clear = false;
+      }
+    }
+
+    // Each maximal open run on a shared edge has the same representative on both sides.
+    const scan = (sx: number, sy: number, ax: number, ay: number, nx: number, ny: number, count: number) => {
+      let start = -1;
+      for (let i = 0; i <= count; i++) {
+        const tx = sx + ax * i;
+        const ty = sy + ay * i;
+        if (i < count && this.grid.isWalkable(tx, ty, mask, team) && this.grid.isWalkable(tx + nx, ty + ny, mask, team)) {
+          if (start < 0) start = i;
+          continue;
+        }
+        if (start < 0) continue;
+        const middle = (start + i - 1) >> 1;
+        const tile = this.grid.index(sx + ax * middle, sy + ay * middle);
+        let portal = chunk.byTile.get(tile);
+        if (!portal) {
+          portal = { tile, local: this.localTile(chunk, tile), crossings: [] };
+          chunk.byTile.set(tile, portal);
+          chunk.portals.push(portal);
+        }
+        portal.crossings.push(tile + ny * this.grid.width + nx);
+        start = -1;
+      }
+    };
+    if (x > 0) scan(x, y, 0, 1, -1, 0, h);
+    if (x + w < this.grid.width) scan(x + w - 1, y, 0, 1, 1, 0, h);
+    if (y > 0) scan(x, y, 1, 0, 0, -1, w);
+    if (y + h < this.grid.height) scan(x, y + h - 1, 1, 0, 0, 1, w);
+    if (!chunk.clear) {
+      for (const portal of chunk.portals) portal.distances = flood(chunk, portal.local);
+    }
+    return chunk;
+  }
+
+  findPath(start: Vec2i, requested: Vec2i, mask: number, maxExpansions = this.seen.length, team?: number, smooth = true): Vec2i[] {
+    const grid = this.grid;
+    const goal = grid.resolveGoal(requested, mask, team);
+    if (!goal || !grid.isWalkable(milliToTile(start.x), milliToTile(start.y), mask, team)) return [];
+    if (smooth && grid.canTravel(start, goal, mask, team)) return [goal];
+
+    const layerKey = mask + '/' + (team ?? '*');
+    let layer = this.layers.get(layerKey);
+    if (!layer) { layer = []; this.layers.set(layerKey, layer); }
+    const lookup = (tile: number): Chunk => {
+      const x = tile % grid.width;
+      const y = Math.floor(tile / grid.width);
+      const id = this.chunkId(x, y);
+      const version = grid.chunkVersion(x >> 4, y >> 4);
+      let chunk = layer[id];
+      if (!chunk || version !== chunk.version) layer[id] = chunk = this.buildChunk(id, version, mask, team);
+      return chunk;
+    };
+
+    const startTile = grid.index(milliToTile(start.x), milliToTile(start.y));
+    const gx = milliToTile(goal.x);
+    const gy = milliToTile(goal.y);
+    const goalTile = grid.index(gx, gy);
+    const first = lookup(startTile);
+    const last = lookup(goalTile);
+    const goalLocal = this.localTile(last, goalTile);
+    const goalDistances = last.clear ? undefined : last.byTile.get(goalTile)?.distances ?? flood(last, goalLocal);
+
+    const serial = this.searchId = (this.searchId + 1) >>> 0 || 1;
+    if (serial === 1) this.seen.fill(0);
+    const frontier = new Frontier();
+    const visit = (tile: number, cost: number, parent: number) => {
+      if (this.seen[tile] === serial && this.costs[tile]! <= cost) return;
+      this.seen[tile] = serial;
+      this.costs[tile] = cost;
+      this.parent[tile] = parent;
+      const h = Math.abs(tile % grid.width - gx) + Math.abs(Math.floor(tile / grid.width) - gy);
+      frontier.push({ tile, cost, priority: cost + h });
+    };
+    visit(startTile, 0, -1);
+    let expansions = 0;
+    for (let node = frontier.pop(); node && expansions < maxExpansions; node = frontier.pop()) {
+      const { tile, cost } = node;
+      if (cost !== this.costs[tile]) continue;
+      if (tile === goalTile) break;
+      expansions++;
+      const chunk = tile === startTile ? first : lookup(tile);
+      const local = this.localTile(chunk, tile);
+      const from = chunk.byTile.get(tile);
+      if (chunk.id === last.id) {
+        const distance = localDistance(goalLocal, local, goalDistances);
+        if (distance >= 0) visit(goalTile, cost + distance, tile);
+      }
+      for (const portal of chunk.portals) {
+        if (tile === portal.tile) continue;
+        const distance = localDistance(portal.local, local, portal.distances);
+        if (distance >= 0) visit(portal.tile, cost + distance, tile);
+      }
+      if (from) for (const other of from.crossings) visit(other, cost + 1, tile);
+    }
+    if (this.seen[goalTile] !== serial) return [];
+
+    const chain: number[] = [];
+    for (let tile = goalTile; tile !== startTile; tile = this.parent[tile]!) chain.push(tile);
+    chain.reverse();
+    const points: Vec2i[] = [this.center(startTile)];
+    let prev = startTile;
+    let chunk = first;
+    for (const tile of chain) {
+      const nextChunk = lookup(tile);
+      const end = this.center(tile);
+      if (chunk.id === nextChunk.id && !grid.canTravel(points[points.length - 1]!, end, mask, team)) {
+        const distances = tile === goalTile ? goalDistances : chunk.byTile.get(tile)?.distances;
+        if (!distances) throw new Error('Missing intra-chunk portal distances');
+        let local = this.localTile(chunk, prev);
+        while (distances[local]! > 0) {
+          const currentDistance = distances[local]!;
+          for (const step of ADJACENT) {
+            if (distances[local + step] !== currentDistance - 1) continue;
+            local += step;
+            break;
+          }
+          points.push({
+            x: tileToMilliCenter(chunk.x + local % STRIDE - 1),
+            y: tileToMilliCenter(chunk.y + Math.floor(local / STRIDE) - 1),
+          });
+        }
+      } else if (smooth) {
+        points.push(end);
+      } else {
+        appendCenters(points, points[points.length - 1]!, end);
+      }
+      prev = tile;
+      chunk = nextChunk;
+    }
+    const end = points[points.length - 1]!;
+    if (end.x !== goal.x || end.y !== goal.y) points.push(goal);
+    if (!smooth) {
+      if (points.length > 1 && points[0]!.x === start.x && points[0]!.y === start.y) points.shift();
+      return points;
+    }
+    const pulled: Vec2i[] = [];
+    let anchor = start;
+    // The previous candidate is always visible from the anchor. Keep it when the next bends behind terrain.
+    for (let i = 1; i < points.length; i++) {
+      if (grid.canTravel(anchor, points[i]!, mask, team)) continue;
+      anchor = points[i - 1]!;
+      pulled.push(anchor);
+    }
+    pulled.push(goal);
+    return pulled;
+  }
+}

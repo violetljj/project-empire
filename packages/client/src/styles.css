@@ -34,6 +34,19 @@ body,
   cursor: default;
 }
 
+#game-canvas.cursor-attack {
+  cursor: crosshair;
+}
+
+#overlay-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 15;
+}
+
 .hidden {
   display: none !important;
 }
@@ -48,19 +61,50 @@ body,
 
 #toast-banner {
   position: fixed;
-  top: 58px;
+  top: 52px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 8px 18px;
+  padding: 7px 16px;
   background: rgba(24, 19, 14, 0.94);
   border: 1px solid var(--border-gold);
   border-radius: 6px;
   color: #f8de9d;
-  font-size: 13px;
+  font-size: 12.5px;
   letter-spacing: 0.4px;
   z-index: 40;
   pointer-events: none;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+#control-group-bar {
+  position: fixed;
+  left: 14px;
+  bottom: 212px;
+  display: flex;
+  gap: 5px;
+  z-index: 28;
+}
+
+.cg-pill {
+  background: rgba(24, 20, 16, 0.92);
+  border: 1px solid var(--border-brass);
+  border-radius: 4px;
+  padding: 3px 8px;
+  color: #f3d488;
+  font-size: 11px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cg-pill:hover {
+  border-color: var(--border-gold);
+  background: rgba(96, 75, 41, 0.55);
+}
+
+.cg-pill span {
+  color: var(--text-muted);
 }
 
 #top-bar {
@@ -68,12 +112,12 @@ body,
   top: 0;
   left: 0;
   right: 0;
-  height: 42px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
   background: linear-gradient(180deg, rgba(24, 20, 16, 0.96), rgba(14, 12, 10, 0.88));
   border-bottom: 1.5px solid var(--border-brass);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
@@ -84,7 +128,7 @@ body,
 .bar-group {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -93,11 +137,11 @@ body,
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 7px;
+  padding: 3px 6px;
   background: rgba(255, 245, 220, 0.06);
   border: 1px solid rgba(140, 110, 59, 0.55);
   border-radius: 4px;
-  font-size: 11.5px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -108,13 +152,13 @@ body,
 .res-pill strong {
   font-variant-numeric: tabular-nums;
   color: #fff6e0;
-  min-width: 24px;
+  min-width: 22px;
   text-align: right;
 }
 
 .res-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   display: inline-block;
   flex-shrink: 0;
@@ -125,9 +169,9 @@ body,
 .dot-stone { background: #9ca3af; }
 
 .empire-center {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.3px;
   color: #f3d488;
   white-space: nowrap;
 }
@@ -138,7 +182,7 @@ body,
 
 #match-clock,
 #fps-badge {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -156,8 +200,8 @@ body,
   background: rgba(35, 30, 24, 0.9);
   color: var(--text-muted);
   border: none;
-  padding: 3px 6px;
-  font-size: 11.5px;
+  padding: 3px 5px;
+  font-size: 11px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -174,13 +218,14 @@ body,
 }
 
 .hud-chip,
-#civ-select {
+#civ-select,
+#map-select {
   background: rgba(36, 30, 24, 0.95);
   color: var(--text-ivory);
   border: 1px solid var(--border-brass);
   border-radius: 4px;
-  padding: 3px 7px;
-  font-size: 11.5px;
+  padding: 3px 6px;
+  font-size: 11px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -200,14 +245,14 @@ body,
 
 #idle-vil-count {
   display: inline-block;
-  min-width: 18px;
-  padding: 0 5px;
+  min-width: 16px;
+  padding: 0 4px;
   border-radius: 10px;
   background: #c53030;
   color: #fff;
   font-weight: 700;
   text-align: center;
-  margin-left: 3px;
+  margin-left: 2px;
 }
 
 #idle-vil-count.zero {
@@ -222,7 +267,7 @@ body,
   bottom: 10px;
   height: 196px;
   display: grid;
-  grid-template-columns: 300px 1fr 236px;
+  grid-template-columns: 290px 1fr 236px;
   gap: 10px;
   pointer-events: none;
   z-index: 30;
@@ -255,6 +300,7 @@ body,
   font-size: 14px;
   color: #f3d488;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 #sel-sub,
@@ -322,12 +368,13 @@ body,
 
 #command-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
   gap: 7px;
   overflow-y: auto;
 }
 
 .cmd-btn {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -353,15 +400,44 @@ body,
   box-shadow: 0 0 0 1px rgba(246, 224, 94, 0.5);
 }
 
-.cmd-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+.cmd-btn-key {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #d4af5f;
+  opacity: 0.85;
+}
+
+.cmd-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+}
+
+.cmd-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 175, 95, 0.55);
+  object-fit: cover;
+  flex-shrink: 0;
+  background: rgba(12, 10, 8, 0.8);
+}
+
+.cmd-btn-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .cmd-btn-title {
   font-size: 12px;
   font-weight: 600;
   color: #fae6b6;
+  padding-right: 16px;
 }
 
 .cmd-btn-cost {
@@ -407,4 +483,154 @@ body,
 
 .mini-btn:hover {
   border-color: var(--border-gold);
+}
+
+/* ==================== Data-Driven Tech Tree Modal ==================== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 8, 12, 0.78);
+  backdrop-filter: blur(4px);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.tt-dialog {
+  width: min(1040px, 95vw);
+  max-height: 86vh;
+  background: #171411;
+  border: 2px solid var(--border-gold);
+  border-radius: 8px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+}
+
+.tt-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.tt-header h2 {
+  font-size: 20px;
+  color: #f6d98d;
+}
+
+.tt-en {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-weight: 400;
+  margin-left: 6px;
+}
+
+.tt-tagline {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.tt-civ-banner {
+  background: rgba(212, 175, 95, 0.1);
+  border: 1px solid rgba(212, 175, 95, 0.35);
+  border-radius: 6px;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #f3e4c2;
+}
+
+.tt-columns {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.tt-col {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(140, 110, 59, 0.45);
+  border-radius: 6px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tt-col.unlocked {
+  border-color: var(--border-gold);
+  background: rgba(212, 175, 95, 0.05);
+}
+
+.tt-col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f6d98d;
+  border-bottom: 1px solid rgba(140, 110, 59, 0.35);
+  padding-bottom: 5px;
+}
+
+.tt-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(140, 110, 59, 0.3);
+  color: #f3e4c2;
+}
+
+.tt-section-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.tt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tt-node {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  border-left: 3px solid #6b7280;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.tt-node.node-bld { border-left-color: #c27803; }
+.tt-node.node-unit { border-left-color: #3b82f6; }
+.tt-node.node-tech { border-left-color: #10b981; }
+.tt-node.node-unique {
+  border-left-color: #a855f7;
+  background: rgba(168, 85, 247, 0.12);
+}
+.tt-node.node-done {
+  border-left-color: #facc15;
+  background: rgba(250, 204, 21, 0.14);
+}
+
+.tt-node-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.tt-empty {
+  font-size: 11px;
+  color: rgba(183, 168, 142, 0.55);
+  font-style: italic;
 }
