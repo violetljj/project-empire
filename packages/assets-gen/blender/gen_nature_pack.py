@@ -5,7 +5,6 @@ in a single headless Blender 5.3.0 execution.
 
 import math
 import os
-import random
 import sys
 
 import bpy
@@ -21,86 +20,12 @@ from common_utils import (
     add_icosphere,
     export_glb,
     make_pbr_material,
-    normalize_and_export_glb,
     reset_scene,
 )
 
 
 from gen_wilds import build_gold_mine, build_pine_tree
-
-
-def build_stone_mine(out_path: str) -> None:
-    reset_scene()
-    shadow = make_pbr_material("MAT_QUARRY_SHALE", (.24, .25, .27, 1))
-    granite = make_pbr_material("MAT_QUARRY_GRANITE", (.45, .46, .46, 1))
-    pale = make_pbr_material("MAT_QUARRY_SILVER", (.59, .59, .55, 1))
-    quartz = make_pbr_material("MAT_QUARRY_QUARTZ", (.74, .73, .65, 1))
-    # Battered corners and a shared dipping seam give the formation a cut face.
-    rng = random.Random(214)
-    for index, (cx, cy, width, depth, height, turn) in enumerate([
-        (-.16,.09,.57,.42,.48,-.28), (.21,.10,.45,.36,.37,.31),
-        (.02,-.18,.52,.30,.23,-.17), (-.35,-.12,.22,.19,.15,-.55),
-        (.34,-.17,.22,.20,.12,-.36), (-.24,.34,.27,.17,.17,.35),
-        (.08,.34,.26,.20,.22,.40),
-    ]):
-        corners = [(-.48,-.28),(-.25,-.51),(.32,-.46),(.52,-.18),
-                   (.46,.30),(.27,.50),(-.33,.46),(-.51,.22)]
-        levels = [(0,.88),(.17,1.02),(.52,.94),(.59,.96),(.84,.89),(1,.71)]
-        bands = [0,1,3,1,2]
-        if index >= 3:
-            # Small fragments are too short to read a quartz seam at game scale.
-            corners = [corners[j] for j in (0,1,3,4,6,7)]
-            levels, bands = [(0,.88),(.53,1),(1,.79)], [0,2]
-        count = len(corners)
-        verts, faces, slots = [], [], []
-        for level, radius in levels:
-            for x, y in corners:
-                px, py = x*width*radius, y*depth*radius
-                z = height*level + (px*.12 - py*.12 + rng.uniform(-.008,.008))*min(1,level*4)
-                verts.append((cx+px*math.cos(turn)-py*math.sin(turn), cy+px*math.sin(turn)+py*math.cos(turn), z))
-        for ring, material in enumerate(bands):
-            for j in range(count):
-                k = count*ring+j
-                next_k = count*ring+(j+1)%count
-                faces.append((k,next_k,next_k+count,k+count))
-                slots.append(material)
-        faces += [tuple(range(count-1,-1,-1)),tuple(range(len(verts)-count,len(verts)))]
-        slots += [0,2]
-        sculpt_mesh(f"Granite ledge {index+1}", verts, faces, [shadow,granite,pale,quartz], slots)
-
-    join_pieces("Silver granite outcrop")
-
-    normalize_and_export_glb(out_path, center_xy=True, ground_z_zero=True)
-
-
-def build_berry_bush(out_path: str) -> None:
-    reset_scene()
-    foliage = make_pbr_material("MAT_CURRANT_FOLIAGE", (.11,.25,.095,1))
-    laurel = make_pbr_material("MAT_CURRANT_LAUREL", (.20,.36,.11,1))
-    fresh = make_pbr_material("MAT_CURRANT_NEW_LEAF", (.36,.47,.14,1))
-    crimson = make_pbr_material("MAT_CURRANT_CRIMSON", (.55,.031,.044,1), roughness=.63)
-    vermilion = make_pbr_material("MAT_CURRANT_VERMILION", (.82,.074,.049,1), roughness=.55)
-    twig = make_pbr_material("MAT_CURRANT_BARK", (.24,.14,.075,1))
-    add_cylinder("Cane",.050,.037,.23,6,(0,0,.115),twig)
-    add_icosphere("Crown",.29,1,(0,0,.32),foliage,(1.08,1.04,.83))
-    for i in range(5):
-        a = 2*math.pi*i/5 - .84
-        ca, sa = math.cos(a), math.sin(a)
-        z = .26 + .035*math.sin(2*a)
-        add_icosphere("Leaf cushion",.22,1,(.23*ca,.23*sa,z),laurel if i%2 else foliage,(1.05,1,.9))
-        for side in (-1,1):
-            x, y = .29*ca - side*.047*sa, .29*sa + side*.047*ca
-            add_icosphere("Ripe currant",.068 if side==-1 else .052,1,(x,y,z+.15),crimson if side==-1 else vermilion)
-        # The leaf blade's central ridge catches light from each camera angle.
-        axis = Vector((ca,sa,.24))
-        cross = Vector((-sa,ca,0))
-        base = Vector((.06*ca,.06*sa,.48+.018*math.cos(a)))
-        verts = [base, base+.14*axis+.054*cross, base+.26*axis,
-                 base+.14*axis-.054*cross, base+.12*axis+Vector((0,0,.034))]
-        sculpt_mesh("Pointed leaf",verts,[(0,4,1),(1,4,2),(2,4,3),(3,4,0)],[fresh,laurel],[0,0,1,1])
-    join_pieces("Red currant bush")
-
-    normalize_and_export_glb(out_path, center_xy=True, ground_z_zero=True)
+from forage_quarry import build_berry_bush, build_stone_mine
 
 
 def sculpt_mesh(name, vertices, faces, materials, slots):
