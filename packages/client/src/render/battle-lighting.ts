@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 
-export const BATTLE_SUN_OFFSET = new THREE.Vector3(-28, 50, 32);
+export const BATTLE_SUN_OFFSET = new THREE.Vector3(-40, 31, 25);
 
 /** Bake linear sky radiance once, independently of the theme's painted backdrop. */
 function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): THREE.WebGLRenderTarget {
@@ -19,8 +19,8 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
       varying vec3 skyRay;
       void main() {
         vec3 dir = normalize(skyRay);
-        vec3 sky = mix(vec3(.94,.93,.80), vec3(.25,.48,.80), smoothstep(0., .90, dir.y));
-        sky = mix(vec3(.23,.20,.15), sky, smoothstep(-.30, .12, dir.y));
+        vec3 sky = mix(vec3(1.05,.82,.56), vec3(.15,.35,.77), smoothstep(0., .90, dir.y));
+        sky = mix(vec3(.115,.137,.084), sky, smoothstep(-.30, .12, dir.y));
         float cosine = max(dot(dir, sunDirection), 0.);
         // Broad sky around the sun reads on bronze and the narrower disc on polished steel.
         sky += vec3(1.72,1.03,.51) * pow(cosine, 18.);
@@ -40,7 +40,7 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
 }
 
 export class BattleLighting {
-  private readonly sun = new THREE.DirectionalLight(0xffe3bc, 2.28);
+  private readonly sun = new THREE.DirectionalLight(0xffd79e, 3.15);
   private readonly sunAxis = BATTLE_SUN_OFFSET.clone().normalize();
   private readonly right = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, this.sunAxis).normalize();
   private readonly up = new THREE.Vector3().crossVectors(this.sunAxis, this.right);
@@ -63,15 +63,18 @@ export class BattleLighting {
 
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
-    scene.environmentIntensity = 1.02;
-    const sky = new THREE.HemisphereLight(0xc5e0ff, 0xb39876, this.environment ? 0.86 : 1.44);
-    const bounce = new THREE.DirectionalLight(0xffebd0, 0.38);
-    bounce.position.set(2, 1, -1.8);
+    scene.environmentIntensity = 0.48;
+    const sky = new THREE.HemisphereLight(0x7ca6d8, 0x362d22, this.environment ? 0.34 : 0.78);
+    const rim = new THREE.DirectionalLight(0x9bc4ee, 0.28);
+    rim.position.set(30, 22, -38);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.bias = -0.00012;
-    this.sun.shadow.intensity = 0.84;
-    scene.add(sky, bounce, this.sun, this.sun.target);
+    renderer.shadowMap.type = THREE.PCFShadowMap; // This kernel honours shadow.radius in texels.
+    const resolution = Math.min(4096, renderer.capabilities.maxTextureSize);
+    this.sun.shadow.mapSize.set(resolution, resolution);
+    this.sun.shadow.bias = -0.00009;
+    this.sun.shadow.intensity = 1;
+    this.sun.shadow.radius = 2;
+    scene.add(sky, rim, this.sun, this.sun.target);
   }
 
   /** Project the visible ground rectangle into the sun's axes and allow headroom for tall roofs. */
@@ -90,7 +93,7 @@ export class BattleLighting {
       shadow.updateProjectionMatrix();
     }
     const texelX = 2 * spanX / this.sun.shadow.mapSize.x, texelY = 2 * spanY / this.sun.shadow.mapSize.y;
-    this.sun.shadow.normalBias = .012 + .60 * Math.max(texelX, texelY);
+    this.sun.shadow.normalBias = .008 + .54 * Math.max(texelX, texelY);
     const x = target.dot(this.right), y = target.dot(this.up);
     this.sun.target.position.copy(target)
       .addScaledVector(this.right, Math.round(x / texelX) * texelX - x)

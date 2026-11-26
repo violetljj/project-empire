@@ -6,6 +6,7 @@ export interface TravelProfile {
   mask: number;
   team?: number;
   radius: number;
+  excludedTiles?: ReadonlySet<number>;
 }
 
 function pointBoxSq(p: Vec2i, left: number, top: number): number {
@@ -36,8 +37,8 @@ function clearsTile(a: Vec2i, b: Vec2i, left: number, top: number, radius: numbe
 }
 
 export function clearSweep(nav: NavGrid, a: Vec2i, b: Vec2i, profile: TravelProfile): boolean {
-  const { mask, team, radius } = profile;
-  if (!nav.canTravel(a, b, mask, team)) return false;
+  const { mask, team, radius, excludedTiles } = profile;
+  if (!nav.canTravel(a, b, mask, team, excludedTiles)) return false;
   // Small slabs keep both the obstacle scan and the squared products bounded.
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -51,7 +52,7 @@ export function clearSweep(nav: NavGrid, a: Vec2i, b: Vec2i, profile: TravelProf
     const y1 = milliToTile(Math.max(prev.y, end.y) + radius);
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
-        if (!nav.isWalkable(tx, ty, mask, team) &&
+        if (!nav.isWalkable(tx, ty, mask, team, excludedTiles) &&
             !clearsTile(prev, end, tx * MILLI_TILE, ty * MILLI_TILE, radius)) return false;
       }
     }

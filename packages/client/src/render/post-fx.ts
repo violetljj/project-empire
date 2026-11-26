@@ -5,8 +5,9 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { Pass } from 'three/addons/postprocessing/Pass.js';
 import type { FogSubject } from './scenery-fog.js';
+import { SsaoGradePass } from './ssao-grade-pass.js';
 
 type Source = 'ore' | 'lamp' | 'flame';
 const seedVertex = /* glsl */ `
@@ -62,6 +63,7 @@ const seedFragment = /* glsl */ `
 
 /** Sample the opaque pass for occlusion. Only light-bearing geometry is drawn a second time. */
 class SelectiveBloom extends Pass {
+  readonly halo = { value: null as THREE.Texture | null };
   private readonly sources = new THREE.Scene();
   private readonly seeds = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   private readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .21, .28, .78);
@@ -71,9 +73,6 @@ class SelectiveBloom extends Pass {
     beauty: { value: null as THREE.Texture | null }, sceneDepth: { value: null as THREE.DepthTexture | null },
     inverseSize: { value: new THREE.Vector2(1, 1) },
   };
-  private readonly inverseVP = new THREE.Matrix4();
-  private readonly combine: THREE.ShaderMaterial;
-  private readonly quad: FullScreenQuad;
   private readonly fireMeshes = new WeakSet<THREE.Mesh>();
   private readonly oldClear = new THREE.Color();
   private readonly tileSize: THREE.Vector2;
@@ -85,25 +84,6 @@ class SelectiveBloom extends Pass {
     this.sources.matrixWorldAutoUpdate = false;
     this.unused.visible = false;
     this.tileSize = new THREE.Vector2(1 / fogTex.image.width, 1 / fogTex.image.height);
-    // Source clipping protects the emitter. This second test protects the neighbouring ground after blur.
-    this.combine = new THREE.ShaderMaterial({
-      uniforms: { ...this.uniforms, halo: { value: this.bloom.renderTargetsHorizontal[0]!.texture },
-        inverseVP: { value: this.inverseVP }, visibility: { value: fogTex } },
-      depthWrite: false, depthTest: false, toneMapped: false,
-      vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
-      fragmentShader: `varying vec2 vUv; uniform sampler2D beauty, halo, sceneDepth, visibility; uniform mat4 inverseVP;
-        void main() {
-          vec4 base = texture2D(beauty, vUv);
-          float depth = texture2D(sceneDepth, vUv).r;
-          vec4 p = inverseVP * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
-          ivec2 tile = ivec2(floor(p.xz / p.w)), size = textureSize(visibility, 0);
-          float seen = 0.;
-          if (depth < 1. && all(greaterThanEqual(tile, ivec2(0))) && all(lessThan(tile, size)))
-            seen = step(.99, texelFetch(visibility,tile,0).b);
-          gl_FragColor = vec4(base.rgb + seen * texture2D(halo, vUv).rgb, base.a);
-        }`,
-    });
-    this.quad = new FullScreenQuad(this.combine);
     scene.addEventListener('childadded', this.onEffect);
   }
 
@@ -192,8 +172,9 @@ class SelectiveBloom extends Pass {
   }
 
   override render(renderer: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget): void {
-    this.needsSwap = this.sources.children.length > 0;
-    if (!this.needsSwap) return;
+    // Leave both scene attachments in read. The grading pass consumes the original depth and adds this halo.
+    this.halo.value = this.sources.children.length ? this.bloom.renderTargetsHorizontal[0]!.texture : null;
+    if (!this.halo.value) return;
     this.uniforms.beauty.value = read.texture;
     this.uniforms.sceneDepth.value = read.depthTexture;
     const autoClear = renderer.autoClear, alpha = renderer.getClearAlpha();
@@ -205,9 +186,6 @@ class SelectiveBloom extends Pass {
     renderer.render(this.sources, this.camera);
     this.sources.clear();
     this.bloom.render(renderer, write, this.seeds, 0, false);
-    this.inverseVP.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
-    renderer.setRenderTarget(write);
-    this.quad.render(renderer);
     renderer.setClearColor(this.oldClear, alpha);
     renderer.autoClear = autoClear;
   }
@@ -218,8 +196,6 @@ class SelectiveBloom extends Pass {
     this.bloom.materialHighPassFilter.dispose();
     this.bloom.dispose();
     this.seeds.dispose();
-    this.quad.dispose();
-    this.combine.dispose();
     this.unused.dispose();
   }
 }
@@ -227,6 +203,7 @@ class SelectiveBloom extends Pass {
 export class PostFx {
   private readonly composer?: EffectComposer;
   private readonly selective?: SelectiveBloom;
+  private readonly grade?: SsaoGradePass;
   private readonly output?: OutputPass;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene,
@@ -241,9 +218,11 @@ export class PostFx {
       depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
     this.composer = new EffectComposer(renderer, target);
     this.selective = new SelectiveBloom(scene, camera, fogTexture);
+    this.grade = new SsaoGradePass(camera, fogTexture, this.selective.halo);
     this.output = new OutputPass();
     this.composer.addPass(new RenderPass(scene, camera));
     this.composer.addPass(this.selective);
+    this.composer.addPass(this.grade);
     this.composer.addPass(this.output);
     const size = renderer.getSize(new THREE.Vector2());
     this.resize(size.x, size.y);
@@ -266,6 +245,7 @@ export class PostFx {
 
   dispose(): void {
     this.selective?.dispose();
+    this.grade?.dispose();
     this.output?.dispose();
     this.composer?.dispose();
   }

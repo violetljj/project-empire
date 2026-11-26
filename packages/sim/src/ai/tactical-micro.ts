@@ -1,4 +1,4 @@
-import type { FormationType, Vec2i, VisibleEntityView } from '@empire/contracts';
+import type { AbilityDef, FormationType, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { cosDegMilli, distMilli, normalizeMilli, sinDegMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 import type { ScoutMemory } from './scout-memory.js';
@@ -49,7 +49,9 @@ export class TacticalMicro {
   private scoutId?: number;
   private scoutGoal?: { point: Vec2i; tick: number };
   private retreatUntil = -1;
-  private attacking = false;
+  private readonly deployed = new Set<number>();
+  // PlayerView exposes unit actions. Remember the global cooldown for commands we issued.
+  private readonly nextAbility = new Map<number, number>();
   private lastSpread = -1000;
 
   private move(frame: AIFrame, group: readonly Unit[], key: string, target: Vec2i,
@@ -158,14 +160,77 @@ export class TacticalMicro {
     }
   }
 
-  defend(frame: AIFrame, memory: ScoutMemory): void {
-    if (frame.rules.microDepth >= 2) this.siegeDiscipline(frame);
+  private activateAbilities(frame: AIFrame, abilities: Iterable<AbilityDef>): void {
+    if (frame.rules.microDepth < 2 || !frame.view.visibleEnemies.length) return;
+    const sorted = [...abilities].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    for (const ability of sorted) {
+      const effects = ability.effects;
+      const ready = frame.army.filter(u => {
+        if (!frame.budget.available(u.id) || (this.nextAbility.get(u.id) ?? 0) > frame.view.tick) return false;
+        const def = frame.defs.get(u.defId)!;
+        if (!ability.appliesToDefIds.includes(def.id) && !ability.appliesToTags.some(t => def.tags.includes(t))) return false;
+        const reach = def.combat!.weapons[0]?.maxRangeMilli ?? 0;
+        return frame.view.visibleEnemies.some(enemy => {
+          const mark = frame.enemyDefs.get(enemy.defId);
+          if (!mark) return false;
+          const edge = (def.footprint.radiusMilli ?? 300) + (mark.footprint.radiusMilli ??
+            Math.max(mark.footprint.tilesX ?? 1, mark.footprint.tilesY ?? 1) * 500);
+          const d = sq(u, enemy);
+          const threat = mark.combat?.weapons[0];
+          if ((effects.meleeArmorAdd > 0 || effects.pierceArmorAdd > 0) && threat &&
+              d <= (edge + Math.max(1700, threat.maxRangeMilli + 300)) ** 2) return true;
+          if (effects.attackCooldownPct > 0 && reach && d <= (edge + reach) ** 2) return true;
+          return (effects.chargeInstant || effects.speedPct > 0) && mark.kind === 'unit' &&
+            u.hp * 4 >= u.maxHp && d <= (edge + 7000) ** 2 &&
+            (d > (edge + reach) ** 2 || u.action === 'attacking');
+        });
+      });
+      if (ready.length && frame.budget.issue({ type: 'use_ability', playerId: frame.view.playerId,
+        entityIds: ids(ready), abilityId: ability.id })) {
+        for (const unit of ready) this.nextAbility.set(unit.id, frame.view.tick + ability.cooldownTicks);
+      }
+    }
+  }
+
+  private retreatFromForts(frame: AIFrame, memory: ScoutMemory, enemies: Unit[]): void {
+    const home = frame.home!;
+    for (const fort of memory.fortifications) {
+      // Count the fight at this position. Reinforcements at the TC cannot cover an assault party.
+      const local = frame.army.filter(u => sq(u, fort) < (fort.radius + 1800) ** 2);
+      const exposed = local.filter(u => {
+        if (sq(u, fort) >= fort.radius ** 2 || sq(u, home) <= 6500 ** 2 || !frame.budget.available(u.id)) return false;
+        const support = local.filter(ally => sq(ally, u) <= 6500 ** 2);
+        if (support.some(ally => frame.defs.get(ally.defId)?.tags.includes('siege'))) return false;
+        const defenders = enemies.filter(enemy => sq(enemy, u) <= 6500 ** 2);
+        return (defenders.length + 2) * 2 >= support.length * 3;
+      });
+      if (!exposed.length) continue;
+      const from = center(exposed);
+      const goal = memory.safeLeg(from, home) ? home : away(frame, from, fort, fort.radius + 1600);
+      const key = 'withdraw-fort-' + fort.id;
+      this.move(frame, exposed, key, goal, false, 'box', 80);
+      for (const unit of exposed) this.deployed.delete(unit.id);
+      frame.budget.hold(ids(exposed));
+    }
+    // Let withdrawing units finish clearing the firing line before they can join another wave.
+    const regrouping = frame.army.filter(u => {
+      const last = this.orders.get(u.id);
+      return last?.key.startsWith('withdraw-fort-') && frame.view.tick - last.tick < 160;
+    });
+    frame.budget.hold(ids(regrouping));
+  }
+
+  defend(frame: AIFrame, memory: ScoutMemory, abilities: Iterable<AbilityDef>): void {
+    this.siegeDiscipline(frame);
     const scout = frame.army.find(u => u.id === this.scoutId);
     // Emergency escape precedes build orders and normal scouting in the shared APM budget.
     if (scout) this.protectScout(frame, memory, scout);
     this.breakLostFocus(frame);
     const home = frame.home;
-    if (!home) return;
+    if (!home) {
+      this.activateAbilities(frame, abilities);
+      return;
+    }
     const enemies = frame.view.visibleEnemies.filter(e => {
       const def = frame.enemyDefs.get(e.defId);
       return def?.kind === 'unit' && def.combat && !def.gatherer;
@@ -230,11 +295,13 @@ export class TacticalMicro {
         })) this.shelterRequests.delete(buildingId);
       }
     }
+    this.retreatFromForts(frame, memory, enemies);
+    this.activateAbilities(frame, abilities);
     if (!invaders.length) return;
     const target = this.target(frame, home, invaders, false);
     if (target) {
       const defenders = frame.army.filter(u => (u.id !== scout?.id || sq(home, u) < 9000 ** 2) &&
-        (frame.rules.microDepth < 2 || !frame.defs.get(u.defId)?.tags.includes('siege')));
+        !frame.defs.get(u.defId)?.tags.includes('siege'));
       this.skirmish(frame, defenders, target);
       this.focus(frame, defenders, target);
       frame.budget.hold(ids(defenders));
@@ -480,11 +547,50 @@ export class TacticalMicro {
       objective, true, formation, 360);
   }
 
+  /** Form each replacement wave from troops which have actually reached one another. */
+  private muster(frame: AIFrame, memory: ScoutMemory, force: Unit[], home: Unit): Unit[] {
+    const known = memory.contacts.filter(e => !e.vacated);
+    const objective = nearest(home, known.filter(e => frame.enemyDefs.get(e.defId)?.kind === 'building')) ??
+      nearest(home, known);
+    if (!objective) return [];
+    if (force.filter(u => this.deployed.has(u.id)).length < 2) this.deployed.clear();
+    const isSiege = (u: Unit) => frame.defs.get(u.defId)?.tags.includes('siege');
+    const guards = force.filter(u => this.deployed.has(u.id) && !isSiege(u));
+    for (const gun of force.filter(isSiege)) {
+      if (guards.filter(u => sq(u, gun) <= 3500 ** 2).length >= 2) this.deployed.add(gun.id);
+    }
+    const recruits = force.filter(u => !this.deployed.has(u.id) && frame.budget.available(u.id));
+    const dir = normalizeMilli(objective.x - home.x, objective.y - home.y);
+    const distance = distMilli(home.x, home.y, objective.x, objective.y);
+    const stride = Math.min(6300, Math.trunc(distance / 2));
+    const forward = { x: home.x + Math.trunc(dir.x * stride / 1000), y: home.y + Math.trunc(dir.y * stride / 1000) };
+    const waitingGun = recruits.find(isSiege);
+    // Have escorts come to a new engine. An unguarded ram must not lead the march to muster.
+    const rally = waitingGun && memory.safeLeg(home, waitingGun) ? waitingGun :
+      memory.safeLeg(home, forward) ? forward : home;
+    // An already assembled force in the field need not march back via the rally point.
+    const front = recruits.filter(u => sq(u, rally) <= 3000 ** 2 ||
+      (sq(u, home) > 5200 ** 2 && sq(u, objective) < sq(home, objective)));
+    if (front.length >= frame.rules.attackSize) {
+      for (const lead of front) {
+        const column = front.filter(u => sq(u, lead) <= 3500 ** 2);
+        if (column.length < frame.rules.attackSize) continue;
+        if (column.some(isSiege) && column.filter(u => !isSiege(u)).length < 2) continue;
+        for (const u of column) this.deployed.add(u.id);
+        break;
+      }
+    }
+    const gathering = recruits.filter(u => !this.deployed.has(u.id) && !isSiege(u) &&
+      (sq(u, rally) > 1600 ** 2 || u.action === 'attacking'));
+    this.move(frame, gathering, 'muster', rally, false, 'box', 160);
+    return force.filter(u => this.deployed.has(u.id));
+  }
+
   maneuver(frame: AIFrame, memory: ScoutMemory): void {
     const home = frame.home;
     if (!home || !frame.army.length) return;
     const mobile = frame.army.filter(e => !frame.defs.get(e.defId)?.tags.includes('siege'));
-    const needEscorts = frame.rules.microDepth >= 2 && mobile.length < frame.army.length &&
+    const needEscorts = mobile.length < frame.army.length &&
       mobile.length <= 2 && memory.contacts.some(e => !e.vacated);
     if (needEscorts) this.scoutId = undefined;
     let scout = mobile.find(e => e.id === this.scoutId);
@@ -500,13 +606,12 @@ export class TacticalMicro {
       this.scoutGoal = undefined;
       this.retreatUntil = -1;
     }
-    const force = frame.army.filter(e => e.id !== scout?.id && frame.budget.available(e.id));
-    if (force.length >= frame.rules.attackSize && memory.contacts.length) this.attacking = true;
-    if (!force.length) this.attacking = false;
-    if (this.attacking) {
-      let main = frame.rules.microDepth >= 2 ? this.siegeColumn(frame, memory, force) : force;
+    const force = this.muster(frame, memory, frame.army.filter(e => e.id !== scout?.id), home);
+    if (force.length) {
+      let main = this.siegeColumn(frame, memory, force);
       if (frame.rules.microDepth >= 3 && main.length >= frame.rules.attackSize + 3) {
-        const raiders = main.filter(e => frame.defs.get(e.defId)?.tags.includes('cavalry')).slice(0, 2);
+        const mounted = main.filter(e => frame.defs.get(e.defId)?.tags.includes('cavalry'));
+        const raiders = mounted.length >= 2 ? mounted.slice(0, 2) : [];
         const reserve = nearest(home, main.filter(u => !raiders.includes(u)));
         this.advance(frame, memory, raiders, true);
         if (reserve && sq(reserve, home) > 7000 ** 2) this.move(frame, [reserve], 'guard', home, false, 'box', 400);
@@ -517,6 +622,8 @@ export class TacticalMicro {
     if (scout) this.scout(frame, memory, scout, home);
     // Forget orders for casualties; controllers are long-lived across the four ages.
     const living = new Set(frame.own.map(e => e.id));
+    for (const id of this.deployed) if (!living.has(id)) this.deployed.delete(id);
+    for (const id of this.nextAbility.keys()) if (!living.has(id)) this.nextAbility.delete(id);
     for (const id of this.orders.keys()) if (!living.has(id)) this.orders.delete(id);
     for (const id of this.manualSiege) if (!living.has(id)) this.manualSiege.delete(id);
     for (const id of this.evacuated) if (!living.has(id)) this.evacuated.delete(id);

@@ -1,4 +1,4 @@
-import type { EntityDef, ResourceBundle, ResourceType, Vec2i, VisibleEntityView } from '@empire/contracts';
+import { AGE_ORDER, SIM_TPS, type EntityDef, type ResourceBundle, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 
@@ -22,6 +22,27 @@ interface Assignment {
   since: number;
   checkpoint: Vec2i;
   checkedAt: number;
+}
+
+function walkDistance(dx: number, dy: number): number {
+  return Math.max(dx, dy) + Math.trunc(Math.min(dx, dy) * 2 / 5);
+}
+
+/** Compare the approach and the first loaded trip, including the time spent filling the basket. */
+function harvestTrip(frame: AIFrame, worker: VisibleEntityView, source: Source, load: number): number {
+  const def = frame.defs.get(worker.defId)!;
+  const node = source.node;
+  const tags = frame.defs.get(node.defId)!.tags;
+  const productivity = tags.includes('huntable') ? 125 : tags.includes('herdable') ? 105 :
+    source.farm ? 90 : tags.includes('berries') ? 95 : 100;
+  const gatherer = def.gatherer!;
+  const workTicks = Math.ceil(gatherer.carryCapacity * 100_000 /
+    ((gatherer.gatherPerTickMilli[source.type] ?? 20) * productivity));
+  const drop = frame.defs.get(source.drop.defId)!.footprint;
+  const approach = walkDistance(Math.abs(worker.x - node.x), Math.abs(worker.y - node.y));
+  const haul = walkDistance(Math.max(0, Math.abs(node.x - source.drop.x) - (drop.tilesX ?? 1) * 500),
+    Math.max(0, Math.abs(node.y - source.drop.y) - (drop.tilesY ?? 1) * 500));
+  return workTicks * def.locomotion!.speedMilliPerTick + approach + haul + load * 1200;
 }
 
 /** Resource sources with at least one open working face and a friendly drop-off. */
@@ -98,6 +119,7 @@ function apportion(count: number, demand: ResourceBundle, sources: readonly Sour
 
 export class EconomyManager {
   private readonly jobs = new Map<number, Assignment>();
+  private readonly repairTargets = new Map<number, number>();
   private readonly blockedJobs = new Map<number, { nodeId: number; until: number }>();
   private cachedView?: AIFrame['view'];
   private cachedSources: Source[] = [];
@@ -129,6 +151,45 @@ export class EconomyManager {
     const margin = Math.max(2, Math.min(producers + 1, 6));
     if (frame.view.populationCap + pendingCap - frame.view.population > margin) return;
     return frame.buildings.find(def => def.tags.includes('house') && def.populationProvided > 0);
+  }
+
+  expansion(frame: AIFrame): EntityDef | undefined {
+    const { view, home, workers } = frame;
+    if (!home || !workers.length || frame.rules.microDepth === 0 ||
+        AGE_ORDER.indexOf(view.age) < AGE_ORDER.indexOf('castle')) return;
+    const centers = frame.own.filter(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
+    if (centers.length !== 1 || !finished(centers[0]!)) return;
+    if (view.visibleEnemies.some(e => frame.enemyDefs.get(e.defId)?.combat && distance2(e, home) <= 10_000 ** 2)) return;
+    const center = frame.buildings.find(d => d.production?.canAdvanceAge);
+    const foodPerWorker = frame.defs.get(workers[0]!.defId)?.cost?.food ?? 0;
+    if (center?.cost && frame.budget.canAfford(center.cost) && frame.budget.funds.food >= center.cost.food + 2 * foodPerWorker) return center;
+  }
+
+  repair(frame: AIFrame): void {
+    const { view, budget } = frame;
+    const active = new Map<number, number>();
+    const repairing = new Set(frame.workers.filter(w => w.action === 'repairing').map(w => w.id));
+    budget.hold([...repairing]);
+    for (const [worker, site] of this.repairTargets) {
+      if (repairing.has(worker)) active.set(site, (active.get(site) ?? 0) + 1);
+      else this.repairTargets.delete(worker);
+    }
+    if (budget.funds.wood <= 0) return;
+    for (const site of frame.own) {
+      const def = frame.defs.get(site.defId);
+      if (!finished(site) || site.hp * 10 >= site.maxHp * 7 || def?.kind !== 'building' ||
+          !(def.production?.canAdvanceAge || def.tags.includes('castle') || def.tags.includes('tower'))) continue;
+      if (def.cost && def.cost.stone > def.cost.wood && budget.funds.stone <= 0) continue;
+      if (view.visibleEnemies.some(e => frame.enemyDefs.get(e.defId)?.combat && distance2(e, site) <= 6500 ** 2)) continue;
+      const needed = 2 - (active.get(site.id) ?? 0);
+      if (needed <= 0) continue;
+      const builders = frame.workers.filter(w => budget.available(w.id) && distance2(w, site) <= 10_000 ** 2 &&
+        (w.action === 'idle' || (w.action === 'gathering' && this.jobs.get(w.id)?.type === 'wood')) && frame.safeLeg(w, site))
+        .sort((a, b) => distance2(a, site) - distance2(b, site) || a.id - b.id).slice(0, needed).map(w => w.id);
+      if (builders.length && budget.issue({ type: 'repair', playerId: view.playerId, entityIds: builders, targetEntityId: site.id })) {
+        for (const id of builders) this.repairTargets.set(id, site.id);
+      }
+    }
   }
 
   infrastructure(frame: AIFrame): { def: EntityDef; anchor?: VisibleEntityView } | undefined {
@@ -219,9 +280,12 @@ export class EconomyManager {
         current.checkedAt = frame.view.tick;
         if (stalled) this.blockedJobs.set(worker.id, { nodeId: current.nodeId, until: frame.view.tick + 1200 });
       }
-      if (current && oldSource && !stalled && frame.safeLeg(worker, oldSource.node) &&
-          (employed[current.type] <= quotas[current.type] ||
-          frame.view.tick - current.since < 600)) continue;
+      if (current && oldSource && !stalled && frame.safeLeg(worker, oldSource.node)) {
+        const stock = frame.view.resources[current.type];
+        const imbalance = stock >= 300 && TYPES.some(r => quotas[r] > employed[r] && frame.view.resources[r] * 3 < stock);
+        if (employed[current.type] <= quotas[current.type] ||
+            frame.view.tick - current.since < (imbalance ? 3 : 30) * SIM_TPS) continue;
+      }
       let best: Source | undefined, bestNeed = -Infinity, bestTravel = Infinity;
       for (const source of sources) {
         const load = (occupied.get(source.node.id) ?? 0) - Number(current?.nodeId === source.node.id);
@@ -230,7 +294,8 @@ export class EconomyManager {
         if (blocked?.nodeId === source.node.id && blocked.until > frame.view.tick) continue;
         const need = quotas[source.type] - employed[source.type] + Number(current?.type === source.type);
         if (need < bestNeed || need <= 0 || !frame.safeLeg(worker, source.node)) continue;
-        const travel = distance2(worker, source.node) + source.haul2 + 7_000_000 * load;
+        const travel = frame.rules.microDepth >= 2 ? harvestTrip(frame, worker, source, load) :
+          distance2(worker, source.node) + source.haul2 + 7_000_000 * load;
         if (need > bestNeed || travel < bestTravel) { best = source; bestNeed = need; bestTravel = travel; }
       }
       if (!best) {

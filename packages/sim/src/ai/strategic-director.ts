@@ -121,8 +121,11 @@ export class StrategicDirector {
     const ageReady = !nextAge || builtThisAge.length >= nextAge.requiredPreviousAgeBuildings ||
       (view.age === 'castle' && builtThisAge.some(e => defs.get(e.defId)?.tags.includes('castle')));
     // A more economic opening invests a larger share of the eventual workforce immediately.
-    const workerGoal = nextAge ? Math.min(rules.targetWorkers,
-      Math.max(6, opening.ageWorkers + Math.trunc((rules.targetWorkers - 24) / 2)) + 6 * rank) : rules.targetWorkers;
+    const secondCenter = buildings.filter(e => (e.constructionProgress ?? 1) >= 1 &&
+      defs.get(e.defId)?.production?.canAdvanceAge).length >= 2;
+    const workerGoal = (nextAge ? Math.min(rules.targetWorkers,
+      Math.max(6, opening.ageWorkers + Math.trunc((rules.targetWorkers - 24) / 2)) + 6 * rank) : rules.targetWorkers) +
+      (secondCenter ? 6 : 0);
     const ageWorkers = Math.min(workerGoal, opening.ageWorkers + 4 * rank);
     const armyGoal = nextAge ? Math.max(opening.firstArmy, rules.attackSize) + 1 + rank * 4 + (threat ? 4 : 0) : rules.targetWorkers * 2;
     const counts = new Map<string, number>();
@@ -139,6 +142,8 @@ export class StrategicDirector {
     const enemies = memory.contacts.map(e => frame.enemyDefs.get(e.defId)).filter(
       (d): d is EntityDef => !!d && !!d.health && (d.tags.includes('military') || d.tags.includes('wall') || d.tags.includes('landmark')),
     );
+    const enemyArmy = enemies.filter(d => d.kind === 'unit');
+    const counterUnits = new Set<string>();
     const unitScores = new Map<string, number>();
     const producers: Array<{ def: EntityDef; value: number }> = [];
     for (const def of frame.buildings) {
@@ -150,6 +155,10 @@ export class StrategicDirector {
         const weapon = unit.combat.weapons[0];
         if (!weapon) continue;
         let counter = 0;
+        const counterTags = unit.tags.filter(t => t.startsWith('anti_')).map(t => t.slice(5));
+        const matchups = enemyArmy.filter(enemy => counterTags.some(tag => enemy.tags.includes(tag))).length;
+        const majority = matchups >= 2 && matchups * 2 >= enemyArmy.length;
+        if (majority) counterUnits.add(unit.id);
         for (const enemy of enemies) {
           const armor = enemy.health!.armorByClass;
           for (const key of Object.keys(armor) as Array<keyof typeof armor>) {
@@ -166,6 +175,7 @@ export class StrategicDirector {
         const specialist = countersSiege || breaksForts ? 12 + 5 * rules.counterWeight : 0;
         const value = 30 + preference + elite + siege + specialist + efficiencyBonus(unit, frame.enemyDefs.get(unit.id) ?? unit) +
           8 * AGE_ORDER.indexOf(unit.age) +
+          Math.trunc(24 * rules.counterWeight * matchups / Math.max(1, enemyArmy.length)) +
           Math.trunc(counter * rules.counterWeight / Math.max(1, enemies.length)) -
           Math.trunc(36 * (counts.get(unit.id) ?? 0) / Math.max(1, army.length));
         unitScores.set(unit.id, value);
@@ -195,11 +205,14 @@ export class StrategicDirector {
     }
 
     const castle = rules.microDepth > 0 ? frame.buildings.find(d => d.tags.includes('castle') && !existing.has(d.id)) : undefined;
+    const counterProducer = militaryBuilding && rules.counterWeight > 0 &&
+      trainedUnits(militaryBuilding, frame).some(u => counterUnits.has(u.id)) &&
+      !producers.some(p => existing.has(p.def.id) && trainedUnits(p.def, frame).some(u => counterUnits.has(u.id)));
     if (rules.microDepth > 0 && rank > 0 && bestExisting && (army.length >= 2 || workers.length >= ageWorkers)) {
       const smith = upgradeBuilding(frame, unitScores);
       // The first fighting producer of the new age opens the army. Its next support
       // building should improve that army before duplicating another production line.
-      if (smith && (!militaryBuilding || existing.has(militaryBuilding.id) ||
+      if (smith && !counterProducer && (!militaryBuilding || existing.has(militaryBuilding.id) ||
           buildings.some(e => defs.get(e.defId)?.age === view.age))) militaryBuilding = smith;
     }
     if (siegeGoal) {
@@ -215,13 +228,16 @@ export class StrategicDirector {
     // Stock targets reflect the actual pack prices of the next advance and army.
     const desired = producers[0] && trainedUnits(producers[0].def, frame)
       .sort((a, b) => (unitScores.get(b.id) ?? 0) - (unitScores.get(a.id) ?? 0))[0];
+    const shortOnMinerals = (['gold', 'stone'] as const).some(k => view.resources[k] < Math.max(
+      (nextAge?.advanceCost[k] ?? 0) + (desired?.cost?.[k] ?? 0) * 2,
+      militaryBuilding?.cost?.[k] ?? 0, castle?.cost?.[k] ?? 0));
     for (const key of resourceKeys) {
       const need = (nextAge?.advanceCost[key] ?? 0) + (desired?.cost?.[key] ?? 0) * 2;
       if (rank > 0 || key === 'food') demand[key] += Math.min(38, Math.ceil(Math.max(0, need - view.resources[key]) / 15));
       if (militaryBuilding?.cost && view.resources[key] < militaryBuilding.cost[key]) demand[key] += 18;
       if (frontierDefense?.cost && view.resources[key] < frontierDefense.cost[key]) demand[key] += 12;
       if (castle?.cost && castle.cost[key] > view.resources[key]) demand[key] += 18;
-      if (key !== 'food' && view.resources[key] > Math.max(180, need * 2)) demand[key] = Math.ceil(demand[key] / 3);
+      if ((key !== 'food' || shortOnMinerals) && view.resources[key] > Math.max(180, need * 2)) demand[key] = Math.ceil(demand[key] / 3);
     }
     const focus = strategy === 'boom_eco' ? 'economy' : 'military';
     const branch = nextAge?.branches.find(b => b.focus === focus) ?? nextAge?.branches[0];
@@ -263,13 +279,15 @@ export class StrategicDirector {
     // Spend the age reserve first. During the advance other producers can still train.
     const center = available.find(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
     if (center && plan.advance && plan.ageReady && frame.workers.length >= plan.ageWorkers &&
+      ![...this.production.values()].some(job => job.kind === 'age') &&
       budget.issue({ type: 'advance_age', playerId: view.playerId, buildingId: center.id,
         targetAge: plan.advance.id, branchId: plan.branchId }, plan.advance.advanceCost)) {
       this.production.set(center.id, { kind: 'age', until: view.tick + plan.advance.advanceTicks, age: plan.advance.id, pop: 0 });
     }
-    let workerCount = frame.workers.length, armyCount = frame.army.length;
     const workerFood = frame.workers.length ? frame.defs.get(frame.workers[0]!.defId)?.cost?.food ?? 0 : 0;
     const jobs = [...this.production.values()];
+    let workerCount = frame.workers.length + jobs.filter(j => j.kind === 'unit' && frame.defs.get(j.unitId)?.gatherer).length;
+    let armyCount = frame.army.length;
     const advancing = jobs.some(j => j.kind === 'age');
     const pendingTechs = new Set(jobs.flatMap(j => j.kind === 'tech' ? [j.techId] : []));
     const fieldAndQueue = [...frame.army.map(e => e.defId), ...jobs.flatMap(j => j.kind === 'unit' ? [j.unitId] : [])];

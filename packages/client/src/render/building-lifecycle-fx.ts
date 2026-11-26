@@ -120,7 +120,7 @@ function fitField(root: THREE.Group, model: THREE.Group, width: number, depth: n
 }
 
 /** Shared per battlefield. Cache UVs by footprint and course count, never by world position. */
-export interface BuildingBase { x: number; z: number; halfX: number; halfZ: number; blend: boolean }
+export interface BuildingBase { x: number; z: number; halfX: number; halfZ: number; blend: boolean; platformY?: number }
 
 // The ground plate and roof frequently share one GLB primitive. Measure vertices at the foot.
 function measureFoot(model: THREE.Group, base: BuildingBase, floor: number): void {
@@ -166,6 +166,7 @@ function contactField(terrain: TerrainRig): THREE.DataTexture {
 const contactPaint = `
   vec2 inset = uBase.zw - abs(vGround - uBase.xy);
   float edge = min(inset.x, inset.y), lift = vFoot.x - uBaseY;
+  float feather = max(.035, fwidth(edge));
   if (edge < .67 && lift < .17) {
     vec2 p = clamp(vGround, vec2(0.), vec2(textureSize(uBed,0)-1)-.0001);
     ivec2 cell = ivec2(floor(p)); vec2 f = fract(p);
@@ -176,14 +177,16 @@ const contactPaint = `
     vec4 bed = a + bc.x*(b-a) + bc.y*(c-a);
     float grain = .5*sin(dot(p,vec2(4.7,2.3))+1.4*sin(p.y*3.1)) + .25*sin(dot(p,vec2(-8.4,5.9)));
     float height = vFoot.x - bed.a;
-    // Let the apron break through the low lip in patches. Keep the exposed retaining wall intact.
-    if (abs(uBaseY-bed.a) < .075 && lift < .13 && edge < .016 + .132*grain) discard;
     float buried = 1.-smoothstep(.035,.125+.024*grain,height);
     float ledge = (.62 + .30*smoothstep(.35,.8,vFoot.y)) * (1.-smoothstep(.065,.15,abs(lift-.018)));
     float border = 1.-smoothstep(.06,.56,edge + .13*grain);
-    float sediment = border*max(buried, ledge);
+    float soilLip = 1.-smoothstep(.055,.13,abs(lift-.016));
+    // Blend across at least one pixel as the irregular lip approaches the graded shoulder.
+    float rim = edge - (.036 + .135*grain);
+    float lipBlend = soilLip * (1.-smoothstep(-feather,feather,rim));
+    float sediment = max(lipBlend, .94*border*max(buried, max(ledge, soilLip)));
     vec3 deposit = bed.rgb * (.89 + .095*grain + .13*dot(diffuseColor.rgb,vec3(.3,.6,.1)));
-    diffuseColor.rgb = mix(diffuseColor.rgb, deposit, .94*sediment) * (1.-.07*buried*border);
+    diffuseColor.rgb = mix(diffuseColor.rgb, deposit, sediment) * (1.-.07*buried*border);
   }`;
 
 export class BuildingFoundations {
@@ -233,7 +236,6 @@ export class BuildingFoundations {
     map: this.texture, bumpMap: this.texture, bumpScale: 0.014, roughness: 0.96,
   });
   private readonly coping = new THREE.MeshStandardMaterial({ color: 0xb3a48a, roughness: 0.89 });
-  private readonly capBox = new THREE.BoxGeometry();
   private readonly walls = new Map<string, THREE.BoxGeometry>();
 
   private wallBox(width: number, depth: number, courses: number): THREE.BoxGeometry {
@@ -290,12 +292,11 @@ export class BuildingFoundations {
     const box = this.wallBox(width, depth, Math.max(1, Math.round(wallHeight / 0.18)));
     const wall = new THREE.Mesh(box, this.stone);
     wall.scale.set(width + 0.065, wallHeight, depth + 0.065);
-    wall.position.y = -capHeight - wallHeight / 2;
-    const cap = new THREE.Mesh(this.capBox, this.coping);
+    wall.position.y = -capHeight - wallHeight / 2 - 0.010;
+    const cap = new THREE.Mesh(box, this.coping);
     cap.scale.set(width + 0.10, capHeight, depth + 0.10);
-    cap.position.y = -capHeight / 2;
+    cap.position.y = -capHeight / 2 - 0.010;
     wall.castShadow = wall.receiveShadow = cap.castShadow = cap.receiveShadow = true;
-    // Register the whole assembly with SceneryFog. Collapse moves only the building.
     const assembly = new THREE.Group();
     assembly.add(model, wall, cap);
     root.add(assembly);
@@ -306,12 +307,8 @@ export class BuildingFoundations {
 
   dispose(): void {
     this.field?.dispose();
-    this.walls.forEach(box => box.dispose());
+    for (const resource of [this.stone, this.coping, this.texture, ...this.walls.values()]) resource.dispose();
     this.walls.clear();
-    this.capBox.dispose();
-    this.stone.dispose();
-    this.coping.dispose();
-    this.texture.dispose();
   }
 }
 
@@ -344,10 +341,7 @@ export class BuildingGhost {
 
   dispose(): void {
     this.group.removeFromParent();
-    this.box.dispose();
-    this.edges.dispose();
-    this.fill.dispose();
-    this.border.dispose();
+    for (const resource of [this.box, this.edges, this.fill, this.border]) resource.dispose();
   }
 }
 
@@ -396,9 +390,8 @@ const gatePaint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness
 function partitionGate(mesh: THREE.Mesh, rig: GateRig): void {
   const source = mesh.geometry;
   const pos = source.getAttribute('position');
-  const index = source.index;
-  const count = index?.count ?? pos.count;
-  const vertex = (i: number) => index ? index.getX(i) : i;
+  const count = source.index?.count ?? pos.count;
+  const vertex = (i: number) => source.index?.getX(i) ?? i;
   const parent = new Int32Array(pos.count);
   const corners = new Map<string, number>();
   for (let i = 0; i < pos.count; i++) {
@@ -504,19 +497,17 @@ function fallbackGate(model: THREE.Group, rig: GateRig, wall: THREE.Object3D | u
 export function prepareGateModel(defId: string, model: THREE.Group): void {
   if (defId !== 'stone_gate' && defId !== 'palisade_gate') return;
   const stone = defId === 'stone_gate';
-  const pivots = stone ? [new THREE.Group()] : [new THREE.Group(), new THREE.Group()];
+  const leaves = stone ? ['portcullis'] : ['gate_leaf_left', 'gate_leaf_right'];
+  const named = leaves.map(name => model.getObjectByName(name));
+  const pivots = leaves.map(() => new THREE.Group());
   const rig = { stone, pivots, lift: 0.43, geometry: [] as THREE.BufferGeometry[] };
   const authored = model.getObjectByName(defId);
-  const named: Array<THREE.Object3D | undefined> = stone
-    ? [model.getObjectByProperty('name', 'portcullis')]
-    : [model.getObjectByName('gate_leaf_left'), model.getObjectByName('gate_leaf_right')];
   pivots.forEach((pivot, i) => { pivot.position.x = stone ? 0 : i ? 0.324 : -0.324; model.add(pivot); });
   if (named.every(node => node !== undefined)) {
     pivots.forEach((pivot, i) => pivot.attach(named[i]!));
   } else if (authored) {
-    const meshes: THREE.Mesh[] = [];
-    authored.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node); });
-    meshes.forEach(mesh => partitionGate(mesh, rig));
+    const meshes = authored.getObjectsByProperty('isMesh', true);
+    for (const mesh of meshes) if (mesh instanceof THREE.Mesh) partitionGate(mesh, rig);
   } else {
     fallbackGate(model, rig, model.getObjectByName(stone ? 'stone_wall' : 'palisade_wall'));
   }
@@ -536,9 +527,10 @@ function groundHalo(inner: number, color: number) {
   geometry.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
     color, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5,
   }));
-  mesh.position.y = 0.065;
-  mesh.visible = false;
+  mesh.position.y = .068;
+  mesh.renderOrder = 5;
   return mesh;
 }
 
@@ -562,8 +554,8 @@ function constructionSite(assets: AssetManager, width: number, depth: number, he
   const box = new THREE.BoxGeometry();
   const soil = new THREE.MeshStandardMaterial({ color: 0x927653, roughness: 1 });
   const slab = new THREE.Mesh(box, soil);
-  slab.scale.set(width * 0.99, 0.10, depth * 0.99);
-  slab.position.y = 0.035;
+  slab.scale.set(width * 0.99, .036, depth * 0.99);
+  slab.position.y = .016;
   slab.receiveShadow = true;
   group.add(slab);
 
@@ -591,9 +583,7 @@ function constructionSite(assets: AssetManager, width: number, depth: number, he
     group,
     dispose() {
       group.removeFromParent();
-      box.dispose();
-      soil.dispose();
-      timber?.dispose();
+      for (const resource of [box, soil, timber]) resource?.dispose();
     },
   };
 }
@@ -610,8 +600,7 @@ export class BuildingLifecycleFx {
   private readonly emitter = new THREE.Vector3();
   private readonly width: number;
   private readonly depth: number;
-  private readonly hearth: boolean;
-  private readonly smithy: boolean;
+  private readonly hearth?: string;
   private readonly gate?: GateRig;
   private gateTarget = 0;
   private gateTravel = 0;
@@ -628,8 +617,7 @@ export class BuildingLifecycleFx {
     this.depth = e.footprintTilesY ?? 2;
     this.phase = (e.id * 0.61803398875) % 1;
     this.nextPuff = 1.2 + 4 * this.phase;
-    this.smithy = e.defId === 'blacksmith';
-    this.hearth = this.smithy || e.defId === 'town_center' || e.defId === 'house';
+    this.hearth = ['blacksmith', 'town_center', 'house'].includes(e.defId) ? e.defId : undefined;
     this.chimney = model.getObjectByName('SOCKET_FIRE_01');
     this.gate = gateRigs.get(model);
   }
@@ -718,7 +706,7 @@ export class BuildingLifecycleFx {
       if (this.chimney) {
         this.chimney.getWorldPosition(this.emitter);
         // The smithy's fire socket is in the firebox below the roof outlet.
-        if (this.smithy) this.emitter.y = y + this.modelHeight * 0.98;
+        if (this.hearth === 'blacksmith') this.emitter.y = y + this.modelHeight * 0.98;
       } else {
         this.emitter.set(x + 0.15 * this.width, y + 0.90 * this.modelHeight, z - 0.19 * this.depth);
       }

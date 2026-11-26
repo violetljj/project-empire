@@ -87,10 +87,11 @@ export class NavGrid {
     }
   }
 
-  isWalkable(tx: number, ty: number, domainMask: number, team?: number): boolean {
+  isWalkable(tx: number, ty: number, domainMask: number, team?: number, excludedTiles?: ReadonlySet<number>): boolean {
     if (!this.inBounds(tx, ty)) return false;
     if ((domainMask & PassabilityDomain.AIR) !== 0) return true;
     const tile = this.index(tx, ty);
+    if (excludedTiles?.has(tile)) return false;
     if ((this.terrainMask[tile]! & domainMask) === 0) return false;
     const blocked = this.obstacleCount[tile]!;
     return blocked === 0 || (team !== undefined && this.gateCount.get(tile)?.get(team) === blocked);
@@ -140,12 +141,12 @@ export class NavGrid {
   }
 
   /** Exact integer grid traversal. A diagonal through a corner requires both side cells to be free. */
-  canTravel(from: Vec2i, to: Vec2i, mask: number, team?: number): boolean {
+  canTravel(from: Vec2i, to: Vec2i, mask: number, team?: number, excludedTiles?: ReadonlySet<number>): boolean {
     let x = milliToTile(from.x);
     let y = milliToTile(from.y);
     const endX = milliToTile(to.x);
     const endY = milliToTile(to.y);
-    if (!this.isWalkable(x, y, mask, team) || !this.isWalkable(endX, endY, mask, team)) return false;
+    if (!this.isWalkable(x, y, mask, team, excludedTiles) || !this.isWalkable(endX, endY, mask, team, excludedTiles)) return false;
     const stepX = Math.sign(to.x - from.x);
     const stepY = Math.sign(to.y - from.y);
     const dx = Math.abs(to.x - from.x);
@@ -156,10 +157,10 @@ export class NavGrid {
       const advanceX = x !== endX && (y === endY || crossX <= crossY);
       const advanceY = y !== endY && (x === endX || crossY <= crossX);
       if (advanceX && advanceY &&
-        (!this.isWalkable(x + stepX, y, mask, team) || !this.isWalkable(x, y + stepY, mask, team))) return false;
+        (!this.isWalkable(x + stepX, y, mask, team, excludedTiles) || !this.isWalkable(x, y + stepY, mask, team, excludedTiles))) return false;
       if (advanceX) { x += stepX; crossX += MILLI_TILE * dy; }
       if (advanceY) { y += stepY; crossY += MILLI_TILE * dx; }
-      if (!this.isWalkable(x, y, mask, team)) return false;
+      if (!this.isWalkable(x, y, mask, team, excludedTiles)) return false;
     }
     return true;
   }

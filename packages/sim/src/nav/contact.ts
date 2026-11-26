@@ -1,5 +1,5 @@
 import type { Vec2i } from '@empire/contracts';
-import type { SpatialHashGrid } from '@empire/math';
+import { cosDegMilli, isqrt, sinDegMilli, type SpatialHashGrid } from '@empire/math';
 import type { OrcaAgent } from './orca.js';
 
 interface Motion {
@@ -20,6 +20,40 @@ interface Contact {
   initialSq: number;
   radiusSq: number;
   queued: boolean;
+}
+
+/** Resting bodies yield only to actual penetration. Equal centres get independent,
+ * stable directions so a newly spawned group can spread in two dimensions. */
+export function restingPush(
+  a: OrcaAgent, agents: ReadonlyMap<number, OrcaAgent>, spatial: SpatialHashGrid, maxRadius: number,
+): Vec2i | undefined {
+  let x = 0, y = 0;
+  for (const id of spatial.queryRadius(a.x, a.y, a.radius + maxRadius)) {
+    const b = agents.get(id);
+    if (!b || a.id === id || a.layer !== b.layer) continue;
+    let dx = a.x - b.x, dy = a.y - b.y;
+    const squared = dx * dx + dy * dy;
+    const diameter = a.radius + b.radius;
+    if (squared >= diameter * diameter) continue;
+    let distance = isqrt(squared);
+    // Leave two milli-tiles for integer rounding when several neighbours share pressure.
+    const push = Math.ceil((diameter - distance + 2) / 2);
+    if (distance === 0) {
+      const angleA = a.id * 137 % 360, angleB = b.id * 137 % 360;
+      dx = cosDegMilli(angleA) - cosDegMilli(angleB);
+      dy = sinDegMilli(angleA) - sinDegMilli(angleB);
+      if (!dx && !dy) dx = a.id < b.id ? 1 : -1;
+      distance = isqrt(dx * dx + dy * dy);
+    }
+    x += Math.sign(dx) * Math.round(Math.abs(dx) * push / distance);
+    y += Math.sign(dy) * Math.round(Math.abs(dy) * push / distance);
+  }
+  if (!x && !y) return;
+  const limit = Math.max(1, Math.trunc(a.speed / 2));
+  const squared = x * x + y * y;
+  if (squared <= limit * limit) return { x, y };
+  const length = isqrt(squared - 1) + 1;
+  return { x: Math.trunc(x * limit / length), y: Math.trunc(y * limit / length) };
 }
 
 function gcd(a: number, b: number): number {
@@ -107,6 +141,9 @@ export function resolveContacts(
       const reach = radius + ownTravel + b.steps * b.stride;
       const initialSq = px * px + py * py;
       if (initialSq > reach * reach) continue;
+      // Resting pushes must transmit pressure through a packed line. Marching
+      // units still treat both walkers and resting neighbours as swept obstacles.
+      if (!p.moving && !b.agent.moving) continue;
       if (px * a.dx + py * a.dy <= 0 && px * b.dx + py * b.dy >= 0) continue;
       const c: Contact = { a, b, px, py, initialSq, radiusSq: radius * radius, queued: false };
       a.edges.push(c);

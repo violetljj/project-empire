@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { MILLI_TILE, type Vec2i } from '@empire/contracts';
 
+const NEAR = 4, FAR = 155;
+
 /**
  * Locked Orthographic Isometric 2.5D/3D Camera Rig (AoE2/AoE4 hybrid golden angle).
  * Azimuth 45 deg, Pitch ~38 deg for crisp 2.5D readability + genuine 3D elevation depth.
@@ -26,8 +28,9 @@ export class IsometricCameraRig {
   private readonly keysPressed = new Set<string>();
   private aspect = 16 / 9;
 
-  // Isometric camera offset direction (normalized * distance)
-  private readonly viewOffset = new THREE.Vector3(28, 30, 28);
+  // At maximum zoom-out the near edge can hold a highland tower. Centre the depth budget
+  // around the target; translation along this axis preserves orthographic framing and picking.
+  private readonly viewOffset = new THREE.Vector3(28, 30, 28).setLength((NEAR + FAR) * 0.5);
 
   constructor(mapWidth: number, mapHeight: number, widthPx: number, heightPx: number) {
     this.mapWidth = mapWidth;
@@ -36,7 +39,7 @@ export class IsometricCameraRig {
 
     const halfH = this.frustumHeight / 2;
     const halfW = halfH * this.aspect;
-    this.camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.5, 220);
+    this.camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, NEAR, FAR);
     this.syncCameraTransform();
   }
 

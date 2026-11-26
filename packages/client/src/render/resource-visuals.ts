@@ -4,190 +4,335 @@ import type { AssetManager } from '../assets/asset-manager.js';
 import type { EntitySurface } from './entity-death-fx.js';
 import type { VfxSystem } from './vfx-system.js';
 
-const trees = new Set(['pine_tree', 'oak_tree', 'palm_tree']);
+const treeLeaves: Record<string, number> = { oak_tree: 0x83994e, pine_tree: 0x2f855a, palm_tree: 0x768357 };
 const mines = new Set(['gold_mine', 'stone_mine']);
-const fallDuration = 0.65;
-const shakeDuration = 0.14;
-const cutWood = new THREE.MeshStandardMaterial({ color: 0x975d36, flatShading: true });
-const stumpShape = new THREE.CylinderGeometry(0.15, 0.23, 0.24, 8).translate(0, 0.12, 0);
+const up = new THREE.Vector3(0, 1, 0);
+const fallDuration = .65;
 
-interface WheatPatch {
-  mesh: THREE.Mesh;
-  full: THREE.BufferGeometry;
-  cut: THREE.BufferGeometry;
-}
+// Parts are shared for the battlefield lifetime, including stumps fading after their entity exits.
+class ResourceArt {
+  readonly timber = new THREE.CylinderGeometry(.91, 1, 1, 8);
+  readonly chip = new THREE.IcosahedronGeometry(1, 0);
+  private readonly pigments = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly clipped = new Map<THREE.BufferGeometry, Map<number, THREE.BufferGeometry>>();
 
-export class ResourceVisual {
-  static supports(defId: string): boolean {
-    return trees.has(defId) || mines.has(defId) || defId === 'berry_bush' ||
-      defId === 'farm' || defId === 'sheep' || defId === 'deer';
+  part(shape: THREE.BufferGeometry, pigment: number | number[]): THREE.Mesh {
+    const ink = (color: number) => {
+      let mat = this.pigments.get(color);
+      if (!mat) this.pigments.set(color, mat = new THREE.MeshStandardMaterial({ color, roughness: .91, flatShading: true }));
+      return mat;
+    };
+    const part = new THREE.Mesh(shape, Array.isArray(pigment) ? pigment.map(ink) : ink(pigment));
+    part.castShadow = part.receiveShadow = true;
+    return part;
   }
 
+  // Older GLBs bake berries, leaves and bark into a single painted primitive.
+  // Only remove coloured triangles in harvested sectors; preserve twigs, roots and green stems.
+  harvest(full: THREE.BufferGeometry, step: number, berries: boolean): THREE.BufferGeometry {
+    if (!step || !full.hasAttribute('color') || full.groups.length) return full;
+    let phases = this.clipped.get(full);
+    if (!phases) this.clipped.set(full, phases = new Map());
+    const cached = phases.get(step);
+    if (cached) return cached;
+    const color = full.getAttribute('color'), pos = full.getAttribute('position');
+    const indices: number[] = [], index = full.index;
+    for (let i = 0; i < (index?.count ?? pos.count); i += 3) {
+      const a = index ? index.getX(i) : i, b = index ? index.getX(i+1) : i+1, c = index ? index.getX(i+2) : i+2;
+      const r = color.getX(a), g = color.getY(a), blue = color.getZ(a);
+      const painted = berries ? r > g*2.4 && blue > g*.87 : g > r*.91 && g > blue*1.14;
+      const x = pos.getX(a)+pos.getX(b)+pos.getX(c), z = pos.getZ(a)+pos.getZ(b)+pos.getZ(c);
+      const sector = Math.floor((Math.atan2(z,x)+Math.PI) * (2/Math.PI)) % 4;
+      if (!painted || sector >= step) indices.push(a,b,c);
+    }
+    const cut = full.clone();
+    cut.setIndex(indices);
+    phases.set(step, cut);
+    return cut;
+  }
+
+  dispose(): void {
+    for (const phases of this.clipped.values()) for (const geometry of phases.values()) geometry.dispose();
+    for (const material of this.pigments.values()) material.dispose();
+    this.timber.dispose(); this.chip.dispose();
+  }
+}
+const artByScene = new WeakMap<VfxSystem, ResourceArt>();
+export class ResourceVisual {
+  static supports(id: string): boolean {
+    return Object.hasOwn(treeLeaves,id) || mines.has(id) || ['berry_bush','farm','sheep','deer'].includes(id);
+  }
+  static disposeShared(vfx: VfxSystem): void { artByScene.get(vfx)?.dispose(); artByScene.delete(vfx); }
   readonly isAnimal: boolean;
   isFelled = false;
-  private readonly defId: string;
+  private readonly id: string;
+  private readonly tree: boolean;
+  private readonly art: ResourceArt;
   private readonly phase: number;
-  private readonly baseScale: THREE.Vector3;
-  private readonly shakePart?: THREE.Object3D;
-  private readonly wheat: WheatPatch[] = [];
+  private readonly size = new THREE.Vector3();
+  private readonly meshes: { mesh: THREE.Mesh; full: THREE.BufferGeometry }[] = [];
+  private readonly tiers: THREE.Object3D[] = [];
+  private readonly debris = new THREE.Group();
+  private readonly direction = new THREE.Vector3();
+  private readonly blow = new THREE.Vector3();
+  private readonly axis = new THREE.Vector3();
+  private readonly point = new THREE.Vector3();
+  private readonly rest = new THREE.Quaternion();
+  private readonly rotation = new THREE.Quaternion();
   private readonly tint = new THREE.Color();
-  private readonly impactPoint = new THREE.Vector3();
+  private readonly floorY: number;
   private initial: number;
   private ratio = 1;
+  private step = -1;
   private fallTime = 0;
-  private shakeTime = 0;
-  private lastHarvestStep = 32;
-  private wasVisible = false;
+  private fallAngle = Math.PI/2;
+  private shake = 0;
+  private seen = false;
   private stump: THREE.Object3D | null = null;
 
-  constructor(
-    entity: EntityRenderState,
-    private readonly root: THREE.Group,
-    private readonly model: THREE.Group,
-    private readonly assets: AssetManager,
-    private readonly vfx: VfxSystem,
-    private readonly surface: EntitySurface,
-  ) {
-    this.defId = entity.defId;
-    this.isAnimal = this.defId === 'sheep' || this.defId === 'deer';
+  constructor(entity: EntityRenderState, private readonly root: THREE.Group, private readonly model: THREE.Group,
+    private readonly assets: AssetManager, private readonly vfx: VfxSystem, private readonly surface: EntitySurface,
+    private readonly heightAt: (x: number,z: number) => number) {
+    this.id = entity.defId;
+    this.tree = Object.hasOwn(treeLeaves,this.id);
+    this.isAnimal = this.id === 'sheep' || this.id === 'deer';
     this.initial = entity.resourceInitial ?? entity.resourceRemaining ?? 1;
     this.phase = entity.id * 2.39996;
-    this.baseScale = model.scale.clone();
-    this.shakePart = this.defId === 'farm' ? model.getObjectByName('Amber_ribbons_and_awns') : model;
+    this.direction.set(Math.cos(this.phase),0,Math.sin(this.phase));
+    this.blow.copy(this.direction);
+    this.floorY = model.position.y;
+    this.art = artByScene.get(vfx) ?? new ResourceArt();
+    artByScene.set(vfx,this.art);
+    const yaw = model.rotation.y;
+    if (this.isAnimal) model.rotation.y = 0; // Measure the flank in model space at every heading.
+    new THREE.Box3().setFromObject(model).getSize(this.size);
+    if (this.isAnimal) model.rotation.y = yaw;
+    model.traverse(part => {
+      if (part instanceof THREE.Mesh) this.meshes.push({ mesh: part, full: part.geometry });
+      if (/^(?:Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_)\d+/i.test(part.name) || (this.tree && /canopy|crown|frond/i.test(part.name))) this.tiers.push(part);
+    });
+    if (this.id === 'berry_bush' && !this.tiers.length && !this.meshes.some(p => p.full.hasAttribute('color'))) {
+      for (let i=0; i<4; i++) {
+        const berry = this.art.part(this.art.chip,0xac4152), a = i*Math.PI/2 + this.phase;
+        berry.position.set(.32*Math.sin(a),.48,.32*Math.cos(a)); berry.scale.set(.063,.071,.057);
+        this.debris.add(berry); this.tiers.push(berry);
+      }
+    }
+    this.tiers.sort((a,b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+    root.add(this.debris);
   }
 
-  sync(entity: EntityRenderState, visible: boolean): void {
+  sync(entity: EntityRenderState, visible: boolean, worker?: EntityRenderState): void {
+    this.debris.visible = visible;
     if (this.stump) this.stump.visible = visible;
     if (!visible) {
-      this.wasVisible = false;
-      if (this.shakeTime && this.shakePart && !trees.has(this.defId)) this.shakePart.position.x = 0;
-      this.shakeTime = 0;
-      if (this.isFelled) this.fallTime = fallDuration;
+      this.seen = false;
+      this.shake = 0;
+      if (this.isFelled && this.fallTime < fallDuration) { this.fallTime = fallDuration; this.pose(1); }
       return;
     }
     this.initial = entity.resourceInitial ?? Math.max(this.initial, entity.resourceRemaining ?? 0);
-    const ratio = this.initial > 0 && entity.resourceRemaining !== undefined
-      ? THREE.MathUtils.clamp(entity.resourceRemaining / this.initial, 0, 1) : 1;
-    if (!this.isFelled && (trees.has(this.defId) || this.isAnimal) && (entity.resourceFelled || ratio < 1)) {
+    this.ratio = THREE.MathUtils.clamp((entity.resourceRemaining ?? this.initial) / Math.max(1,this.initial),0,1);
+    if (!this.isFelled && (this.tree || this.isAnimal) && (entity.resourceFelled || this.ratio < 1)) {
+      if (this.tree && worker && (worker.x !== entity.x || worker.y !== entity.y))
+        this.blow.copy(this.direction.set(entity.x-worker.x,0,entity.y-worker.y).normalize());
       this.isFelled = true;
-      // A previously felled resource first encountered by a scout is already on the ground.
-      this.fallTime = this.wasVisible ? 0 : fallDuration;
-      if (!this.isAnimal) this.createStump();
+      this.fallTime = this.seen ? 0 : fallDuration;
+      this.rest.setFromAxisAngle(up,this.model.rotation.y);
+      if (this.isAnimal) this.direction.set(-Math.cos(this.model.rotation.y),0,Math.sin(this.model.rotation.y));
+      const reach = Math.max(.2,this.size.y);
+      const ground = this.ground(this.direction.x*reach,this.direction.z*reach);
+      this.fallAngle = Math.PI*.5 - Math.atan2(ground,reach) - (this.isAnimal ? .06 : 0);
+      if (this.tree) this.createStump();
+      this.pose(this.fallTime/fallDuration);
     }
-    this.wasVisible = true;
-    if (ratio === this.ratio) return;
-    this.ratio = ratio;
-    if (mines.has(this.defId)) {
-      const width = 0.62 + 0.38 * ratio;
-      this.model.scale.set(this.baseScale.x * width, this.baseScale.y * (0.25 + 0.75 * ratio), this.baseScale.z * width);
-      this.model.position.y = -0.12 * (1 - ratio);
-    } else if (this.defId === 'berry_bush') {
-      this.model.scale.copy(this.baseScale).multiplyScalar(0.56 + 0.44 * ratio);
-      const dry = 1 - ratio;
-      this.surface.setTint(this.tint.setRGB(1 - 0.12 * dry, 1 - 0.33 * dry, 1 - 0.49 * dry));
-    } else if (this.defId === 'farm') {
-      this.harvestRows(Math.round(ratio * 32));
+    this.seen = true;
+    const steps = this.id === 'farm' ? 32 : mines.has(this.id) ? 6 : this.tree ? 12 : 4;
+    const step = Math.min(steps,Math.floor((1-this.ratio)*steps+.00001));
+    if (this.step === step) return;
+    this.step = step;
+    if (this.tiers.length) {
+      const loss = (1-this.ratio) * (this.tree ? 3 : 1);
+      const removed = Math.min(this.tiers.length, Math.floor(loss*this.tiers.length+.00001));
+      // The ore asset numbers its surface first; the trees number their crown from the ground up.
+      this.tiers.forEach((part,i) => { part.visible = mines.has(this.id) ? i >= removed : i < this.tiers.length-removed; });
     }
+    if (this.tree || this.id === 'berry_bush') {
+      const berries = !this.tree;
+      if (!this.tiers.length) for (const { mesh,full } of this.meshes)
+        mesh.geometry = this.art.harvest(full, Math.min(4,step), berries);
+      if (this.tree && step >= 4) this.buckLog();
+    } else if (mines.has(this.id)) {
+      if (!this.tiers.length) this.model.position.y = this.floorY - this.size.y*.095*step;
+      if (step > 0) this.quarry();
+    } else if (this.id === 'farm') this.harvestRows();
+    else if (this.isAnimal && step > 0) this.dressCarcass();
   }
 
-  hit(): void {
-    if (!this.wasVisible) return;
-    this.shakeTime = shakeDuration;
-    if (mines.has(this.defId)) {
-      const { x, y, z } = this.root.position;
-      this.vfx.spawnBurst(x, y + 0.15, z, this.defId === 'gold_mine' ? 0xf2c573 : 0xa69b89, 3, 0.55, 0.31);
+  hit(worker: THREE.Vector3): void {
+    if (!this.seen) return;
+    const {x,y,z} = this.root.position;
+    this.blow.set(x-worker.x,0,z-worker.z).normalize();
+    if (!this.blow.lengthSq()) this.blow.copy(this.direction);
+    if (!this.isFelled) this.direction.copy(this.blow);
+    this.shake = .17;
+    const p = this.point.set(x-.24*this.blow.x,y+.16,z-.24*this.blow.z);
+    if (this.tree) {
+      if (this.isFelled) p.addScaledVector(this.direction, this.size.y*Math.max(.12,this.ratio*.68));
+      p.y = this.heightAt(p.x,p.z)+.15;
+      const leaf = treeLeaves[this.id]!;
+      if (this.id === 'palm_tree' && this.step < 4) this.vfx.spawnWorkBurst(p.x,p.y,p.z,'wood');
+      else this.vfx.spawnBurst(p.x,p.y,p.z,0xa77842,3,.69,.39);
+      if (this.step < 4) {
+        this.model.localToWorld(p.set(0,this.size.y*.64/this.model.scale.y,0));
+        this.vfx.spawnBurst(p.x,p.y,p.z,this.id === 'palm_tree' ? 0x83994e : leaf,2,.48,.66);
+      }
+    } else if (mines.has(this.id)) {
+      this.vfx.spawnBurst(p.x,p.y,p.z,this.id === 'gold_mine' ? 0xf2c573 : 0x9b8e75,4,.75,.39);
+      this.vfx.spawnSmokePuff(p.x,p.y,p.z,'hoof');
+    } else if (this.id === 'berry_bush') {
+      this.vfx.spawnWorkBurst(p.x,p.y+.1,p.z,'food',true);
+      this.vfx.spawnBurst(p.x,p.y+.1,p.z,0x2f855a,2,.45,.42);
+    } else if (this.id === 'farm') {
+      this.point.set((this.ratio-.5)*2.6,.20,THREE.MathUtils.clamp(worker.z-z,-1.2,1.2));
+      this.model.localToWorld(this.point);
+      this.vfx.spawnWorkBurst(p.x,this.heightAt(p.x,p.z)+.20,p.z,'food');
     }
   }
 
   frame(dt: number, elapsed: number, visible: boolean): void {
     if (!visible) return;
-    const shaking = this.shakeTime > 0;
-    if (!this.isFelled && !trees.has(this.defId) && !shaking) return;
-    this.shakeTime = Math.max(0, this.shakeTime - dt);
-    const shake = shaking ? Math.sin((shakeDuration - this.shakeTime) * 92) * this.shakeTime / shakeDuration : 0;
-    if (shaking && this.shakePart && !trees.has(this.defId)) {
-      this.shakePart.position.x = shake * (this.isAnimal || this.defId === 'farm' ? 0.017 : 0.042);
-    }
+    const wasShaking = this.shake > 0;
+    this.shake = Math.max(0,this.shake-dt);
+    const recoil = Math.sin((.17-this.shake)*72)*this.shake/.17;
     if (this.isFelled) {
+      if (this.fallTime >= fallDuration && !(this.tree && wasShaking)) return;
       const before = this.fallTime;
-      this.fallTime = Math.min(fallDuration, before + dt);
-      const t = this.fallTime / fallDuration;
-      if (this.isAnimal) {
-        const settle = t * t * (3 - 2 * t);
-        this.model.rotation.z = Math.PI * 0.46 * settle;
-        this.model.position.y = (this.defId === 'sheep' ? 0.105 : 0.055) * settle;
-        this.model.scale.copy(this.baseScale).multiplyScalar(0.79 + 0.21 * this.ratio);
-      } else {
-        const lean = t * t * (2 - t);
-        this.model.rotation.z = THREE.MathUtils.degToRad(82) * lean + shake * 0.025;
-        this.model.position.y = 0.14 * lean;
-        const length = 1 - lean * (1 - this.ratio);
-        const girth = 1 - lean * (1 - Math.sqrt(this.ratio));
-        this.model.scale.set(this.baseScale.x * girth, this.baseScale.y * length, this.baseScale.z * girth);
-        if (this.stump) this.stump.scale.setScalar(0.12 + 0.88 * lean);
-        if (before < fallDuration && this.fallTime === fallDuration) {
-          const p = this.model.localToWorld(this.impactPoint.set(0, 1.1, 0));
-          this.vfx.spawnBurst(p.x, p.y, p.z, 0x83994e, 6, 0.92, 0.51);
-          this.vfx.spawnBurst(p.x, p.y, p.z, 0xa77842, 4, 0.74, 0.37);
-        }
+      this.fallTime = Math.min(fallDuration,before+dt);
+      this.pose(this.fallTime/fallDuration,recoil);
+      if (before < fallDuration && this.fallTime === fallDuration) {
+        const {x,z} = this.root.position, reach = this.size.y*.70;
+        const px = x+this.direction.x*reach, pz = z+this.direction.z*reach;
+        this.vfx.spawnSmokePuff(px,this.heightAt(px,pz)+.07,pz,this.tree ? 'dust' : 'hoof');
+        if (this.tree) this.vfx.spawnBurst(px,this.heightAt(px,pz)+.10,pz,0x83994e,6,.82,.65);
       }
-    } else if (trees.has(this.defId)) {
-      this.model.rotation.z = Math.sin(elapsed * 1.3 + this.phase) * 0.014 + shake * 0.055;
+    } else if (this.tree) {
+      const sway = .011*Math.sin(elapsed*1.3+this.phase);
+      this.model.rotation.x = sway + this.blow.z*recoil*.056;
+      this.model.rotation.z = -this.blow.x*recoil*.056;
     }
   }
 
+  private ground(x: number,z: number): number {
+    return this.heightAt(this.root.position.x+x,this.root.position.z+z)-this.root.position.y;
+  }
+  private pose(t: number,recoil=0): void {
+    const lean = t*t*(2-t);
+    this.axis.set(this.direction.z,0,-this.direction.x);
+    this.rotation.setFromAxisAngle(this.axis,this.fallAngle*lean);
+    this.model.quaternion.copy(this.rotation).multiply(this.rest);
+    this.model.position.y = this.floorY + lean*(this.tree ? .13 : this.size.x*.46);
+    if (this.tree) {
+      this.rotation.setFromAxisAngle(this.axis.set(this.blow.z,0,-this.blow.x),.017*recoil);
+      this.model.quaternion.premultiply(this.rotation);
+      this.debris.quaternion.copy(this.rotation);
+    }
+  }
   private createStump(): void {
-    this.stump = this.assets.createPropVisual('prop_tree_stump') ?? new THREE.Mesh(stumpShape, cutWood);
+    this.stump = this.assets.createPropVisual('prop_tree_stump');
+    if (!this.stump) {
+      this.stump = this.art.part(this.art.timber,[0x765338,0xc8915d,0x674730]);
+      this.stump.scale.set(.16,.21,.16); this.stump.position.y = .1;
+    }
     this.stump.rotation.y = this.phase;
-    this.stump.scale.setScalar(this.fallTime === fallDuration ? 1 : 0.12);
     this.root.add(this.stump);
   }
-
   detachStump(depleted = false): THREE.Object3D | null {
-    if (!this.stump && depleted && trees.has(this.defId)) this.createStump();
+    if (!this.stump && depleted && this.tree) this.createStump();
     const stump = this.stump;
     if (!stump) return null;
     this.stump = null;
-    stump.scale.setScalar(1);
-    stump.updateWorldMatrix(true, false);
-    stump.removeFromParent();
-    stump.matrixWorld.decompose(stump.position, stump.quaternion, stump.scale);
+    stump.updateWorldMatrix(true,false); stump.removeFromParent();
+    stump.matrixWorld.decompose(stump.position,stump.quaternion,stump.scale);
     return stump;
   }
 
-  private harvestRows(step: number): void {
-    if (step === this.lastHarvestStep) return;
-    this.lastHarvestStep = step;
-    if (!this.wheat.length) {
-      this.model.traverse((mesh) => {
-        if (!(mesh instanceof THREE.Mesh) || !/farm|awn|wheat/i.test(mesh.name)) return;
-        const full = mesh.geometry;
-        const cut = full.clone();
-        mesh.geometry = cut;
-        this.wheat.push({ mesh, full, cut });
-      });
+  private buckLog(): void {
+    this.debris.clear();
+    for (const {mesh} of this.meshes) mesh.visible = false;
+    const length = this.size.y*.86/8, {x,z} = this.direction;
+    for (let i=0; i<Math.max(1,12-this.step); i++) {
+      const a = .13+i*length, b = a+length, r = this.size.y*(.068-.003*i);
+      const log = this.art.part(this.art.timber,[0x725337,0xc5945e,0xb57e4c]);
+      const dy = this.ground(x*b,z*b)-this.ground(x*a,z*a);
+      log.scale.set(r,Math.hypot(length,dy),r);
+      log.position.set(x*(a+b)/2,this.ground(x*(a+b)/2,z*(a+b)/2)+r,z*(a+b)/2);
+      log.quaternion.setFromUnitVectors(up,this.point.set(x*length,dy,z*length).normalize());
+      this.debris.add(log);
     }
-    // The authored field has eight rows along local X. Reap from the existing cut corner,
-    // leaving its earthen bank and furrows (below 0.094 m) at their original heights.
-    const edge = THREE.MathUtils.lerp(-1.55, 1.55, step / 32);
-    for (const { full, cut } of this.wheat) {
-      const rest = full.getAttribute('position');
-      const pos = cut.getAttribute('position');
-      for (let i = 0; i < pos.count; i++) {
-        const height = rest.getY(i);
-        if (height <= 0.094) continue;
-        const standing = THREE.MathUtils.smoothstep(edge - rest.getX(i), -0.11, 0.11);
-        pos.setY(i, THREE.MathUtils.lerp(0.075, height, standing));
-      }
-      pos.needsUpdate = true;
+    for (let i=0; i<Math.min(6,this.step-3); i++) {
+      const side = .27+(i%3)*.076, along = .24+(i%2)*.026;
+      const px = x*along-z*side, pz = z*along+x*side;
+      const wood = this.art.part(this.art.timber,[0x806041,0xd8ad71,0xb98755]);
+      wood.position.set(px,this.ground(px,pz)+.039+.065*Math.floor(i/3),pz);
+      wood.scale.set(.045,.255+.02*(i%2),.045);
+      wood.quaternion.setFromUnitVectors(up,this.direction);
+      this.debris.add(wood);
     }
   }
 
+  private quarry(): void {
+    this.debris.clear();
+    const radius = this.size.x*.47;
+    for (let i=0; i<3*this.step; i++) {
+      const a = this.phase+i*2.4, r = radius*(.86+.21*Math.sin(i*5));
+      const x = r*Math.sin(a), z = r*Math.cos(a), h = .035+.018*(i%3);
+      const chip = this.art.part(this.art.chip,i%3 === 0 ? 0x6b6459 : 0x504f49);
+      chip.position.set(x,this.ground(x,z)+h*.35,z); chip.scale.set(h*1.7,h,h*1.2);
+      chip.rotation.y = a; this.debris.add(chip);
+    }
+    this.surface.setTint(this.tint.setRGB(1-.027*this.step,1-.025*this.step,1-.021*this.step));
+  }
+
+  private dressCarcass(): void {
+    this.debris.clear();
+    this.model.add(this.debris);
+    const h = this.size.y, w = this.size.x*.42, d = this.size.z*.42;
+    for (let i=0; i<this.step; i++) {
+      const piece = this.art.part(this.art.chip,i === 0 ? 0x653d35 : 0xc2ad89);
+      piece.position.set(w*.91,h*(.54+.025*i),d*(i*.24-.45));
+      if (!i) piece.scale.set(w*.23,h*.14,d*.57);
+      else { piece.scale.set(w*.21,h*.115,d*.044); piece.rotation.x = -.22; }
+      this.debris.add(piece);
+    }
+  }
+
+  private harvestRows(): void {
+    const edge = THREE.MathUtils.lerp(1.55,-1.55,this.step/32);
+    for (const {mesh,full} of this.meshes) {
+      if (!/farm|awn|wheat/i.test(mesh.name) || (!this.step && mesh.geometry===full)) continue;
+      if (mesh.geometry===full) mesh.geometry = full.clone();
+      const source = full.getAttribute('position'), pos = mesh.geometry.getAttribute('position');
+      const base = full.getAttribute('color'), color = mesh.geometry.getAttribute('color');
+      for (let i=0;i<pos.count;i++) {
+        const x=source.getX(i), y=source.getY(i), z=source.getZ(i);
+        if (Math.abs(x)>1.31 || Math.abs(z)>1.31 || (x>.44 && z>.80)) continue;
+        const cut = 1-THREE.MathUtils.smoothstep(edge-x,-.11,.11);
+        if (y>.118) pos.setY(i,THREE.MathUtils.lerp(y,.091+.017*Math.abs(Math.sin(x*33+z*11)),cut));
+        if (color && base) {
+          const shade = 1-.26*cut*THREE.MathUtils.smoothstep(this.step,22,32);
+          color.setXYZ(i,base.getX(i)*shade,base.getY(i)*shade,base.getZ(i)*shade);
+        }
+      }
+      pos.needsUpdate=true;
+      if (color) color.needsUpdate=true;
+    }
+  }
   dispose(): void {
-    this.stump?.removeFromParent();
-    for (const { mesh, full, cut } of this.wheat) {
-      mesh.geometry = full;
-      cut.dispose();
+    this.stump?.removeFromParent(); this.debris.removeFromParent();
+    for (const {mesh,full} of this.meshes) {
+      if (this.id==='farm' && mesh.geometry !== full) mesh.geometry.dispose();
+      mesh.geometry=full;
     }
   }
 }

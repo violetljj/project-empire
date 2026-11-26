@@ -165,19 +165,46 @@ function buildWaterField(map: MapDocument) {
 
 // Base pigments in linear space. Texture grain modulates these large colour masses.
 const PALETTE = {
-  grass: new THREE.Color(0x9aa55e),
-  meadow: new THREE.Color(0xa7af66),
-  dirt: new THREE.Color(0xb19062),
-  rock: new THREE.Color(0x998e7c),
-  sand: new THREE.Color(0xd2bd8e),
+  grass: new THREE.Color(0x7d8c47),
+  meadow: new THREE.Color(0x8f984e),
+  dirt: new THREE.Color(0x9c7b50),
+  rock: new THREE.Color(0x7d7669),
+  sand: new THREE.Color(0xc7ad7c),
   shallow_water: new THREE.Color(0xb9ae85),
   deep_water: new THREE.Color(0x7a978d),
-  snow: new THREE.Color(0xe1e6e8),
+  snow: new THREE.Color(0xdbe4ea),
 } satisfies Record<TerrainType, THREE.Color>;
+
+// Bake valley shelter and convex ridges once. Native banks sample the same world-space field.
+function bakeLandform(w: number, h: number, groundAt: (x: number, z: number) => number): THREE.DataTexture {
+  const values = new Uint8Array((w + 1) * (h + 1) * 2);
+  const rays = [[1,0], [0,1], [-1,0], [0,-1], [1,1], [-1,1], [-1,-1], [1,-1]] as const;
+  const height = (x: number, z: number) => groundAt(Math.min(w, Math.max(0, x)), Math.min(h, Math.max(0, z)));
+  for (let z = 0; z <= h; z++) {
+    for (let x = 0; x <= w; x++) {
+      const ground = groundAt(x, z);
+      let shelter = 0, convexity = 0;
+      for (const [dx, dz] of rays) {
+        const near = (height(x + 2*dx, z + 2*dz) - ground) * .5;
+        const far = (height(x + 6*dx, z + 6*dz) - ground) / 6;
+        const inverseLength = dx && dz ? Math.SQRT1_2 : 1;
+        shelter += Math.max(0, near, far) * inverseLength;
+        convexity -= (.45*near + .55*far) * inverseLength;
+      }
+      const i = 2 * (z * (w + 1) + x);
+      values[i] = Math.round(255 * THREE.MathUtils.smoothstep(shelter / 8, 0, .48));
+      values[i+1] = Math.round(255 * THREE.MathUtils.smoothstep(convexity / 8, .015, .36));
+    }
+  }
+  const texture = new THREE.DataTexture(values, w + 1, h + 1, THREE.RGFormat);
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 export interface TerrainRig {
   group: THREE.Group;
-  terrainMesh: THREE.Mesh;
+  terrainMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   waterMesh: THREE.Mesh;
   fogTexture: THREE.DataTexture;
   updateFog: (fogGrid: Uint8Array) => void;
@@ -365,6 +392,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   };
   const fieldTime = { value: 0 };
   const groundAt = (x: number, z: number) => positions[3 * (z * stride + x) + 1]!;
+  const landform = bakeLandform(w, h, groundAt);
   const waterAt = (x: number, z: number) => waterLevels[z * stride + x]!;
   function sampleSurface(wx: number, wz: number, normal?: THREE.Vector3): number {
     const x = THREE.MathUtils.clamp(wx, 0, w);
@@ -412,7 +440,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     vec2 crossed = mat2(.82, .57, -.57, .82) * p * .185 + 2.3;
     vec3 turf = mix(texture2D(uGrass, uv).rgb, texture2D(uGrass, crossed).rgb, .31);
     turf = mix(turf, texture2D(uMeadow, crossed*1.94).rgb, .20 + vCover.y * .77);
-    turf *= 1.13;
+    turf *= vec3(.91,.96,.85);
     vec3 earth = texture2D(uEarth, crossed*1.43).rgb, stone = texture2D(uStone, uv*.82).rgb;
     vec3 sand = texture2D(uSand, crossed*1.14).rgb, snow = texture2D(uSnow,uv*.91).rgb;
     // Reveal fracture bands where the slope already exposes stone. Preserve the snowcap on level ground.
@@ -456,13 +484,14 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           '#include <common>',
           `#include <common>
         varying vec2 vGround;
-        ${isGround ? 'attribute vec4 aSplat, aCover; varying vec4 vSplat, vCover;' : 'varying float vSectionY;'}`,
+        ${isGround ? 'attribute vec4 aSplat, aCover; varying vec4 vSplat, vCover; uniform sampler2D uLandform; varying vec2 vLandform;' : 'varying float vSectionY;'}`,
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-          vGround = position.xz;
-          ${isGround ? 'vSplat = aSplat; vCover = aCover;' : 'vSectionY = position.y;'}`,
+          vGround = (modelMatrix * vec4(transformed, 1.)).xz;
+          ${isGround ? `vSplat = aSplat; vCover = aCover;
+          vLandform = texture2D(uLandform, (vGround+.5)/vec2(textureSize(uLandform,0))).rg;` : 'vSectionY = position.y;'}`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${FOG_GLSL}`)
@@ -473,10 +502,11 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         );
       if (isGround) {
         shader.uniforms.uTime = fieldTime;
+        shader.uniforms.uLandform = { value: landform };
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>
             uniform float uTime;
-            varying vec4 vSplat, vCover;`)
+            varying vec4 vSplat, vCover; varying vec2 vLandform;`)
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             vec3 surfaceX = dFdx(-vViewPosition), surfaceY = dFdy(-vViewPosition);
             vec3 facet = normalize(cross(surfaceX, surfaceY));
@@ -519,7 +549,10 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           .replace('#include <opaque_fragment>', `
             vec2 cloudUV = vGround * .064 + uTime * vec2(-.008,.004);
             float cloudBody = .74*fieldNoise(cloudUV + 5.) + .26*fieldNoise(cloudUV*2.37);
-            float daylight = mix(1.04, .86, smoothstep(.25,.72,cloudBody));
+            float daylight = mix(1.05, .80, smoothstep(.22,.78,cloudBody));
+            // Low sky exposure primarily attenuates indirect illumination; only lit crests catch warm paint.
+            outgoingLight -= .44*vLandform.x*reflectedLight.indirectDiffuse;
+            outgoingLight += vec3(.15,.073,.018)*vLandform.y*reflectedLight.directDiffuse;
             float inSight = texture2D(uFogTex, (floor(vGround)+.5)*uTileSize).b;
             #ifdef EMPIRE_SNOW
               if (vCover.x > .001) {
@@ -562,6 +595,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   }
 
   const terrainMesh = new THREE.Mesh(geo, groundMat);
+  terrainMesh.renderOrder = 0;
   terrainMesh.receiveShadow = true;
   const skirt = new THREE.Mesh(buildSkirt(map, groundAt, waterAt), skirtMat);
   skirt.receiveShadow = true;
@@ -724,6 +758,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
       skirtMat.dispose();
       waterGeo.dispose();
       waterMat.dispose();
+      landform.dispose();
       fogTexture.dispose();
     },
   };

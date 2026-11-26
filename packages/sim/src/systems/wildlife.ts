@@ -1,13 +1,29 @@
 import { GAIA_PLAYER_ID, MILLI_TILE, PassabilityDomain, type EntityId, type PlayerId, type Vec2i } from '@empire/contracts';
 import { atan2MilliDeg, cosDegMilli, isqrt, milliToTile, sinDegMilli } from '@empire/math';
 import type { SimEngine } from '../engine.js';
-import { clearSweep } from '../nav/clearance.js';
+import { clearSweep, exitPoint } from '../nav/clearance.js';
 import { planRoute } from '../nav/march.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 
 const STEP = 22;
+const MIN_GRAZING_RADIUS = 380;
 const HOME_RADIUS = 2200;
 const CLAIM_RADIUS_SQ = (3 * MILLI_TILE) ** 2;
+
+// Farmers may enter planted ground. Grazing and player-directed herding both skirt it.
+function grazingExclusions(engine: SimEngine): Set<number> {
+  const tiles = new Set<number>();
+  for (const e of engine.entities.values()) {
+    if (e.action === 'dead' || e.tileX === undefined || e.tileY === undefined) continue;
+    const def = engine.getDefForEntity(e);
+    if (def.kind !== 'building' || def.footprint.blocksMovement) continue;
+    const w = def.footprint.tilesX ?? 1, h = def.footprint.tilesY ?? 1;
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) tiles.add(engine.nav.index(e.tileX + dx, e.tileY + dy));
+    }
+  }
+  return tiles;
+}
 
 function soleNearbyOwner(animal: SimEntity, units: readonly SimEntity[]): PlayerId | undefined {
   let owner: PlayerId | undefined;
@@ -21,13 +37,17 @@ function soleNearbyOwner(animal: SimEntity, units: readonly SimEntity[]): Player
 
 /** Herdable resources use the same slow gait as grazing; unit definitions use the ordinary march system. */
 export function moveHerdables(engine: SimEngine, player: SimPlayerState, ids: readonly EntityId[], target: Vec2i): void {
+  let excludedTiles: Set<number> | undefined;
   for (const id of new Set(ids)) {
     const animal = engine.entities.get(id);
     if (!animal || animal.ownerId !== player.playerId || animal.action === 'dead' || animal.resourceFelled) continue;
     const def = engine.getDefForEntity(animal);
     if (def.locomotion || !def.tags.includes('herdable')) continue;
-    const ground = { mask: PassabilityDomain.LAND, radius: def.footprint.radiusMilli ?? 0, team: player.team };
-    const goal = engine.nav.resolveGoal(target, ground.mask, ground.team);
+    excludedTiles ??= grazingExclusions(engine);
+    const ground = { mask: PassabilityDomain.LAND, radius: Math.max(MIN_GRAZING_RADIUS, def.footprint.radiusMilli ?? 0),
+      team: player.team, excludedTiles };
+    let goal = engine.nav.resolveGoal(target, ground.mask, ground.team);
+    if (goal && !clearSweep(engine.nav, goal, goal, ground)) goal = exitPoint(engine.nav, goal, ground) ?? null;
     animal.waypoints = goal ? planRoute(engine.nav, animal, goal, ground) : [];
     animal.action = animal.waypoints.length ? 'moving' : 'idle';
   }
@@ -49,6 +69,7 @@ export class WildlifeSystem {
   stepWildlifeSystem(engine: SimEngine, seed: number): void {
     const claimed = new Set<number>();
     const units: SimEntity[] = [];
+    let excludedTiles: Set<number> | undefined;
     for (const e of engine.entities.values()) {
       if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
       if (e.gatherTargetId !== undefined) claimed.add(e.gatherTargetId);
@@ -76,8 +97,9 @@ export class WildlifeSystem {
 
       const wild = animal.ownerId === GAIA_PLAYER_ID;
       if (!wild && (def.locomotion || !animal.waypoints.length)) continue;
-      const ground = { mask: PassabilityDomain.LAND, radius: def.footprint.radiusMilli ?? 0,
-        team: engine.players.get(animal.ownerId)?.team };
+      excludedTiles ??= grazingExclusions(engine);
+      const ground = { mask: PassabilityDomain.LAND, radius: Math.max(MIN_GRAZING_RADIUS, def.footprint.radiusMilli ?? 0),
+        team: engine.players.get(animal.ownerId)?.team, excludedTiles };
       let state = wild ? this.grazing.get(animal) : undefined;
       if (wild && !state) {
         state = { home: { x: animal.x, y: animal.y }, nextWalk: engine.tick + grazeHash(seed, animal.id, 0) % 12 };
