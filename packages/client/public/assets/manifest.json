@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T13:26:57.251Z",
+  "generatedAt": "2026-11-26T14:03:30.457Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -199,6 +199,245 @@
       "scale": 1
     },
     {
+      "id": "town_center_west_europe_feudal",
+      "url": "/assets/models/buildings/town_center_west_europe_feudal.glb",
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_west_europe_castle",
+      "url": "/assets/models/buildings/town_center_west_europe_castle.glb",
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_west_europe_imperial",
+      "url": "/assets/models/buildings/town_center_west_europe_imperial.glb",
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "age": "imperial",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "blacksmith_west_europe_feudal",
+      "url": "/assets/models/buildings/blacksmith_west_europe_feudal.glb",
+      "logicalKey": "blacksmith",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "market_west_europe_feudal",
+      "url": "/assets/models/buildings/market_west_europe_feudal.glb",
+      "logicalKey": "market",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "monastery_west_europe_castle",
+      "url": "/assets/models/buildings/monastery_west_europe_castle.glb",
+      "logicalKey": "monastery",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "siege_workshop_west_europe_castle",
+      "url": "/assets/models/buildings/siege_workshop_west_europe_castle.glb",
+      "logicalKey": "siege_workshop",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "castle_west_europe_castle",
+      "url": "/assets/models/buildings/castle_west_europe_castle.glb",
+      "logicalKey": "castle",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_steppe_nomad_dark",
+      "url": "/assets/models/buildings/town_center_steppe_nomad_dark.glb",
+      "logicalKey": "town_center",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_steppe_nomad_dark",
+      "url": "/assets/models/buildings/house_steppe_nomad_dark.glb",
+      "logicalKey": "house",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_east_asia_dark",
+      "url": "/assets/models/buildings/town_center_east_asia_dark.glb",
+      "logicalKey": "town_center",
+      "archStyle": "east_asia",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_east_asia_dark",
+      "url": "/assets/models/buildings/house_east_asia_dark.glb",
+      "logicalKey": "house",
+      "archStyle": "east_asia",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_desert_oasis_dark",
+      "url": "/assets/models/buildings/town_center_desert_oasis_dark.glb",
+      "logicalKey": "town_center",
+      "archStyle": "desert_oasis",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_desert_oasis_dark",
+      "url": "/assets/models/buildings/house_desert_oasis_dark.glb",
+      "logicalKey": "house",
+      "archStyle": "desert_oasis",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "farm",
+      "url": "/assets/models/buildings/farm.glb",
+      "logicalKey": "farm",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_bridge_wood",
+      "url": "/assets/models/props/prop_bridge_wood.glb",
+      "logicalKey": "prop_bridge_wood",
+      "archStyle": "generic",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
       "id": "villager",
       "url": "/assets/models/units/villager.glb",
       "logicalKey": "villager",
@@ -386,13 +625,102 @@
         "walk"
       ],
       "scale": 1
+    },
+    {
+      "id": "oak_tree",
+      "url": "/assets/models/nature/oak_tree.glb",
+      "logicalKey": "oak_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "palm_tree",
+      "url": "/assets/models/nature/palm_tree.glb",
+      "logicalKey": "palm_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "deer",
+      "url": "/assets/models/nature/deer.glb",
+      "logicalKey": "deer",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [
+        "idle",
+        "walk"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "relic",
+      "url": "/assets/models/nature/relic.glb",
+      "logicalKey": "relic",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_rock_cluster",
+      "url": "/assets/models/props/prop_rock_cluster.glb",
+      "logicalKey": "prop_rock_cluster",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_flowers_grass",
+      "url": "/assets/models/props/prop_flowers_grass.glb",
+      "logicalKey": "prop_flowers_grass",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
     "grass": "/assets/textures/grass.png",
     "dirt_path": "/assets/textures/dirt_path.png",
     "cliff_rock": "/assets/textures/cliff_rock.png",
-    "shallow_sand": "/assets/textures/shallow_sand.png"
+    "shallow_sand": "/assets/textures/shallow_sand.png",
+    "meadow_flowers": "/assets/textures/meadow_flowers.png",
+    "snow": "/assets/textures/snow.png"
   },
   "icons": {
     "town_center_west_europe_dark": "/assets/icons/town_center_west_europe_dark.png",
@@ -408,12 +736,38 @@
     "palisade_wall": "/assets/icons/palisade_wall.png",
     "stone_wall": "/assets/icons/stone_wall.png",
     "watch_tower_feudal": "/assets/icons/watch_tower_feudal.png",
+    "town_center_west_europe_feudal": "/assets/icons/town_center_west_europe_feudal.png",
+    "town_center_west_europe_castle": "/assets/icons/town_center_west_europe_castle.png",
+    "town_center_west_europe_imperial": "/assets/icons/town_center_west_europe_imperial.png",
+    "blacksmith_west_europe_feudal": "/assets/icons/blacksmith_west_europe_feudal.png",
+    "market_west_europe_feudal": "/assets/icons/market_west_europe_feudal.png",
+    "monastery_west_europe_castle": "/assets/icons/monastery_west_europe_castle.png",
+    "siege_workshop_west_europe_castle": "/assets/icons/siege_workshop_west_europe_castle.png",
+    "castle_west_europe_castle": "/assets/icons/castle_west_europe_castle.png",
+    "town_center_steppe_nomad_dark": "/assets/icons/town_center_steppe_nomad_dark.png",
+    "house_steppe_nomad_dark": "/assets/icons/house_steppe_nomad_dark.png",
+    "town_center_east_asia_dark": "/assets/icons/town_center_east_asia_dark.png",
+    "house_east_asia_dark": "/assets/icons/house_east_asia_dark.png",
+    "town_center_desert_oasis_dark": "/assets/icons/town_center_desert_oasis_dark.png",
+    "house_desert_oasis_dark": "/assets/icons/house_desert_oasis_dark.png",
+    "farm": "/assets/icons/farm.png",
+    "prop_bridge_wood": "/assets/icons/prop_bridge_wood.png",
     "villager": "/assets/icons/villager.png",
     "militia": "/assets/icons/militia.png",
     "spearman": "/assets/icons/spearman.png",
     "archer": "/assets/icons/archer.png",
     "scout_cavalry": "/assets/icons/scout_cavalry.png",
     "knight": "/assets/icons/knight.png",
-    "sheep": "/assets/icons/sheep.png"
+    "pine_tree": "/assets/icons/pine_tree.png",
+    "gold_mine": "/assets/icons/gold_mine.png",
+    "stone_mine": "/assets/icons/stone_mine.png",
+    "berry_bush": "/assets/icons/berry_bush.png",
+    "sheep": "/assets/icons/sheep.png",
+    "oak_tree": "/assets/icons/oak_tree.png",
+    "palm_tree": "/assets/icons/palm_tree.png",
+    "deer": "/assets/icons/deer.png",
+    "relic": "/assets/icons/relic.png",
+    "prop_rock_cluster": "/assets/icons/prop_rock_cluster.png",
+    "prop_flowers_grass": "/assets/icons/prop_flowers_grass.png"
   }
 }

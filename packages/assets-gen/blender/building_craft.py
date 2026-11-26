@@ -2,6 +2,7 @@
 
 import math
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 import bpy
 from common_utils import make_pbr_material, make_team_color_material
 
@@ -19,7 +20,7 @@ COLORS = {
 }
 
 
-def palette():
+def palette(extra_colors=None):
     def linear(n):
         c = n / 255
         return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
@@ -34,7 +35,7 @@ def palette():
         mat.node_tree.links.new(node.outputs["Color"],
                                 mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
     pigments = {}
-    for name, value in COLORS.items():
+    for name, value in (COLORS | (extra_colors or {})).items():
         rgb = tuple(linear(int(value[i:i + 2], 16)) for i in (0, 2, 4))
         pigments[name] = (metal if name in ("iron", "metal", "brass") else matte, (*rgb, 1))
     pigments["team"] = (make_team_color_material(), (1., 1., 1., 1.))
@@ -80,6 +81,18 @@ class Joinery:
                 ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))]
         self.rings([[(px, py, level) for px, py in loop] for level in (z, z + h)], mat)
 
+    def bevel_box(self, x, y, z, w, d, h, mat, bevel=.025):
+        """Cut the four corners and slope the top and bottom edges of a dressed block."""
+        cut = min(bevel, w * .22, d * .22, h * .32)
+        loops = []
+        for level, inset in ((z, cut), (z+cut, 0), (z+h-cut, 0), (z+h, cut)):
+            a, b = w/2-inset, d/2-inset
+            corner = max(cut - inset * .6, .0001)
+            xy = [(-a+corner,-b),(a-corner,-b),(a,-b+corner),(a,b-corner),
+                  (a-corner,b),(-a+corner,b),(-a,b-corner),(-a,-b+corner)]
+            loops.append([(x+px,y+py,level) for px,py in xy])
+        self.rings(loops, mat)
+
     def stick(self, a, b, width, mat, end_width=None, n=4, squash=1):
         """Beam fitted between its ends. A four-sided beam has a square profile of 'width'."""
         a, b = Vector(a), Vector(b)
@@ -105,7 +118,7 @@ class Joinery:
     def horizontal(self, points, z, thickness, mat):
         self.rings([[(x, y, level) for x, y in points] for level in (z, z + thickness)], mat)
 
-    def object(self, name, materials):
+    def object(self, name, materials, ao=False):
         mesh = bpy.data.meshes.new(name)
         mesh.from_pydata(self.verts, [], self.faces)
         surface = [materials[key][0] for key in self.materials]
@@ -114,12 +127,51 @@ class Joinery:
             mesh.materials.append(mat)
         mesh.polygons.foreach_set("material_index", [slots.index(mat) for mat in surface])
         colors = mesh.color_attributes.new(name="Pigment", type="BYTE_COLOR", domain="CORNER")
-        colors.data.foreach_set("color", [c for key, face in zip(self.materials, self.faces)
-                                          for _ in face for c in materials[key][1]])
         mesh.update()
+        if ao:
+            values = self.occluded_colors(mesh, materials)
+        else:
+            values = [c for key, face in zip(self.materials, self.faces)
+                      for _ in face for c in materials[key][1]]
+        colors.data.foreach_set("color", values)
         obj = bpy.data.objects.new(name, mesh)
         bpy.context.collection.objects.link(obj)
         return obj
+
+    def occluded_colors(self, mesh, materials):
+        """Bake short-range, distance-weighted ambient occlusion into each painted corner."""
+        tree = BVHTree.FromPolygons(self.verts, self.faces)
+        z0 = min(v.z for v in self.verts)
+        height = max(max(v.z for v in self.verts) - z0, .01)
+        reach = min(.36, max(.08, height * .19))
+        # Deterministic hemisphere samples, distributed over the solid angle.
+        directions = []
+        for i in range(8):
+            nz = (i + .5) / 8
+            r = math.sqrt(1 - nz * nz)
+            directions.append((r*math.cos(i*2.39996), r*math.sin(i*2.39996), nz))
+        output = []
+        for poly, pigment in zip(mesh.polygons, self.materials):
+            color = materials[pigment][1]
+            normal = poly.normal
+            tangent = normal.orthogonal().normalized()
+            secondary = normal.cross(tangent)
+            rays = [tangent*x + secondary*y + normal*z for x,y,z in directions]
+            for index in poly.vertices:
+                v = self.verts[index]
+                if pigment == "team":
+                    output.extend((1, 1, 1, 1))
+                    continue
+                # Move inside the face before casting, so shared corners don't hit their own shell.
+                origin = v.lerp(poly.center, .035) + normal * .002
+                shadow = 0.0
+                for ray in rays:
+                    distance = tree.ray_cast(origin, ray, reach)[3]
+                    if distance is not None:
+                        shadow += 1 - distance / reach
+                value = (.86 + .14*(v.z-z0)/height + .065*max(0,normal.z)) * (1-.46*shadow/len(rays))
+                output.extend((*[min(1.0, c*value) for c in color[:3]], color[3]))
+        return output
 
 
 def plot(g, tiles):

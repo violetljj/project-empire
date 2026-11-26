@@ -7,8 +7,9 @@ import { AssetManifestSchema, type ModelAssetEntry } from '@empire/contracts';
 const packageDir = fileURLToPath(new URL('../', import.meta.url));
 const assetsDir = path.resolve(packageDir, '../client/public/assets');
 const previewsDir = path.join(packageDir, 'previews');
-const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand'];
+const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand', 'meadow_flowers', 'snow'];
 const unitClips = ['idle', 'walk', 'attack', 'death'];
+const archStyles = ['west_europe', 'steppe_nomad', 'east_asia', 'desert_oasis'] as const;
 
 function detectBlenderBinary(): { bin: string; version: string } {
   const candidates = [
@@ -45,12 +46,13 @@ function runBlenderScript(bin: string, script: string, args: string[]) {
 
 function building(
   id: string, logicalKey: string, tiles: number, age?: ModelAssetEntry['age'],
+  expectsTeamColor = true, folder = 'buildings',
 ): ModelAssetEntry {
   return {
-    id, logicalKey, url: `/assets/models/buildings/${id}.glb`,
-    archStyle: id.includes('_west_europe_') ? 'west_europe' : 'generic',
-    age, category: logicalKey === 'town_center' ? 'building_landmark' : 'building_standard',
-    footprintTiles: [tiles, tiles], expectsTeamColor: true, scale: 1,
+    id, logicalKey, url: `/assets/models/${folder}/${id}.glb`,
+    archStyle: archStyles.find(style => id.includes('_' + style + '_')) ?? 'generic',
+    age, category: ['town_center', 'castle'].includes(logicalKey) ? 'building_landmark' : 'building_standard',
+    footprintTiles: [tiles, tiles], expectsTeamColor, scale: 1,
     expectedAnimations: logicalKey === 'mill' ? ['idle'] : [],
   };
 }
@@ -65,9 +67,9 @@ function unit(id: string, mounted = false): ModelAssetEntry {
   };
 }
 
-function resource(id: string, size: number, expectedAnimations: string[] = []): ModelAssetEntry {
+function resource(id: string, size: number, expectedAnimations: string[] = [], folder = 'nature'): ModelAssetEntry {
   return {
-    id, logicalKey: id, url: `/assets/models/nature/${id}.glb`, archStyle: 'generic',
+    id, logicalKey: id, url: `/assets/models/${folder}/${id}.glb`, archStyle: 'generic',
     category: 'resource', footprintTiles: [size, size], expectsTeamColor: false,
     expectedAnimations, scale: 1,
   };
@@ -87,6 +89,19 @@ const buildings = [
   building('palisade_wall', 'palisade_wall', 1),
   building('stone_wall', 'stone_wall', 1),
   building('watch_tower_feudal', 'watch_tower', 1, 'feudal'),
+  ...(['feudal', 'castle', 'imperial'] as const).map(age =>
+    building('town_center_west_europe_' + age, 'town_center', 4, age)),
+  building('blacksmith_west_europe_feudal', 'blacksmith', 3, 'feudal'),
+  building('market_west_europe_feudal', 'market', 3, 'feudal'),
+  building('monastery_west_europe_castle', 'monastery', 3, 'castle'),
+  building('siege_workshop_west_europe_castle', 'siege_workshop', 3, 'castle'),
+  building('castle_west_europe_castle', 'castle', 4, 'castle'),
+  ...(['steppe_nomad', 'east_asia', 'desert_oasis'] as const).flatMap(style => [
+    building(`town_center_${style}_dark`, 'town_center', 4, 'dark'),
+    building(`house_${style}_dark`, 'house', 2, 'dark'),
+  ]),
+  building('farm', 'farm', 3, 'dark', false),
+  building('prop_bridge_wood', 'prop_bridge_wood', 2, undefined, false, 'props'),
 ];
 const units = [
   unit('villager'), unit('militia'), unit('spearman'), unit('archer'),
@@ -95,6 +110,9 @@ const units = [
 const resources = [
   resource('pine_tree', 1.4), resource('gold_mine', 1.2), resource('stone_mine', 1.2),
   resource('berry_bush', 1.2), resource('sheep', 1, ['idle', 'walk']),
+  resource('oak_tree', 1.4), resource('palm_tree', 1.4),
+  resource('deer', 1, ['idle', 'walk']), resource('relic', .9),
+  resource('prop_rock_cluster', 1.4, [], 'props'), resource('prop_flowers_grass', 1, [], 'props'),
 ];
 
 // The repository validator reads GLBs. Check the dimensions of each actual PNG before publishing its URL.
@@ -117,9 +135,12 @@ function main() {
   console.log(`[assets:build] Using ${version} (${bin})`);
   const modelsDir = path.join(assetsDir, 'models');
   const buildingsDir = path.join(modelsDir, 'buildings');
-  runBlenderScript(bin, 'gen_town_center.py', [path.join(buildingsDir, 'town_center_west_europe_dark.glb')]);
-  runBlenderScript(bin, 'gen_buildings.py', [buildingsDir]);
+  for (const script of ['gen_royal.py', 'gen_buildings.py', 'gen_guilds.py', 'gen_steppe.py', 'gen_courts.py']) {
+    runBlenderScript(bin, script, [buildingsDir]);
+  }
   runBlenderScript(bin, 'gen_nature_pack.py', [path.join(modelsDir, 'nature')]);
+  runBlenderScript(bin, 'gen_wilds.py', [path.join(modelsDir, 'nature')]);
+  runBlenderScript(bin, 'gen_landscape.py', [modelsDir]);
   runBlenderScript(bin, 'gen_starter_units.py', [path.join(modelsDir, 'units')]);
   const models = [...buildings, ...units, ...resources];
   for (const model of models) {
@@ -129,7 +150,7 @@ function main() {
   runBlenderScript(bin, 'gen_terrain.py', [path.join(assetsDir, 'textures')]);
   runBlenderScript(bin, 'gen_portraits.py', [assetsDir, previewsDir]);
 
-  const icons = pngEntries('icons', [...buildings, ...units].map(m => m.id).concat('sheep'), 128);
+  const icons = pngEntries('icons', models.map(m => m.id), 128);
   const textures = pngEntries('textures', terrainIds, 512);
   const manifest = AssetManifestSchema.parse({
     formatVersion: 1, generatedAt: new Date().toISOString(), blenderVersion: version,

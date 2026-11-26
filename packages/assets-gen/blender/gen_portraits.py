@@ -5,7 +5,7 @@ Cycles, ImBuf, BLF, the fonts and NumPy all ship with Blender.
 """
 
 from dataclasses import dataclass
-from math import ceil
+from math import ceil, hypot, radians, tan
 from pathlib import Path
 import sys
 import tempfile
@@ -40,8 +40,37 @@ UNITS = {
     "scout_cavalry": "斥候骑兵",
     "knight": "骑士",
 }
-NATURE = {"sheep": "绵羊"}
-GROUPS = {"buildings": BUILDINGS, "units": UNITS, "nature": NATURE}
+WEST = {
+    "town_center_west_europe_dark": "黑暗时代 · 议事长屋",
+    "town_center_west_europe_feudal": "封建时代 · 石门公馆",
+    "town_center_west_europe_castle": "城堡时代 · 双塔市政厅",
+    "town_center_west_europe_imperial": "帝王时代 · 皇家议政厅",
+    "castle_west_europe_castle": "圣盾城堡",
+    "blacksmith_west_europe_feudal": "铁匠铺",
+    "market_west_europe_feudal": "市集",
+    "monastery_west_europe_castle": "修道院",
+    "siege_workshop_west_europe_castle": "器械工坊",
+}
+CIVIC = {
+    "town_center_west_europe_dark": "圣盾王国 · 城镇中心",
+    "town_center_steppe_nomad_dark": "苍穹汗国 · 大汗金帐",
+    "town_center_east_asia_dark": "玄曜皇朝 · 重檐殿堂",
+    "town_center_desert_oasis_dark": "新月商邦 · 拱廊宫苑",
+    "house_west_europe_dark": "圣盾王国 · 茅顶民居",
+    "house_steppe_nomad_dark": "苍穹汗国 · 白毡家帐",
+    "house_east_asia_dark": "玄曜皇朝 · 青瓦民居",
+    "house_desert_oasis_dark": "新月商邦 · 沙岩庭院",
+}
+NATURE = {
+    "pine_tree": "风折松", "oak_tree": "老橡树", "palm_tree": "绿洲棕榈", "deer": "梅花鹿",
+    "gold_mine": "金矿脉", "relic": "圣物匣", "stone_mine": "花岗石矿", "berry_bush": "浆果丛",
+    "sheep": "绵羊",
+}
+PROPS = {"prop_rock_cluster": "苔岩", "prop_flowers_grass": "野花草簇", "prop_bridge_wood": "浅滩木桥"}
+ECOLOGY = ["pine_tree", "oak_tree", "palm_tree", "deer", "gold_mine", "prop_rock_cluster",
+           "prop_flowers_grass", "relic", "stone_mine", "berry_bush", "farm", "prop_bridge_wood"]
+GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | {"farm":"麦田"}, "units": UNITS,
+          "nature": NATURE, "props": PROPS}
 
 
 @dataclass
@@ -65,6 +94,10 @@ def studio_lamp(name, target, offset, size, power, color, span):
 
 
 def photograph(path, category, temp_png):
+    # Blender resolves render paths against the .blend file. Headless callers
+    # also use this function directly, so anchor both paths before resetting it.
+    path = Path(path).resolve()
+    temp_png = Path(temp_png).resolve()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(path))
     scene = bpy.context.scene
@@ -92,8 +125,8 @@ def photograph(path, category, temp_png):
         coords.append(pts.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3])
     coords = np.concatenate(coords)
     direction = Vector((0.93, -1.0, 1.01) if category == "buildings" else (0.80, -1.15, 0.72))
-    if path.stem == "town_center_west_europe_dark":  # The civic porch faces its north courtyard.
-        direction.y *= -1
+    if path.stem in CIVIC or path.stem in WEST or path.stem in ECOLOGY:
+        direction = Vector((.93, -1.0, hypot(.93, 1.0) * tan(radians(38))))
     if path.stem == "archer":  # Show the bowstring in silhouette beside the body.
         direction.x *= -1
     direction.normalize()
@@ -238,18 +271,15 @@ def draw_text(buf, font, size, x, baseline, color, copy):
         blf.draw_buffer(font, copy)
 
 
-def draw_plate(portraits, path, fonts, architecture):
-    # The windmill occupies a double-width, double-height plate. The remaining
-    # entries follow their typological order, with both age variants adjacent.
-    main = "mill_dark"
-    subjects = [p for p in portraits if p.key in (BUILDINGS if architecture else UNITS)]
+def draw_plate(portraits, path, fonts, keys, title, series, cols, hero_key=None, show_sheep=False):
+    by_key = {p.key: p for p in portraits}
+    subjects = [by_key[key] for key in keys if key in by_key]
     if not subjects:
         return
-    sheep = next((p for p in portraits if p.key == "sheep"), None)
-    cols = 4 if architecture else 3
-    col_w = 337 if architecture else 357
-    row_h = 261 if architecture else 346
-    hero = next((p for p in subjects if p.key == main), None) if architecture and len(subjects) >= 5 else None
+    sheep = by_key.get("sheep") if show_sheep else None
+    col_w = 357 if show_sheep else 337 if hero_key else 414
+    row_h = 346 if show_sheep else 261 if hero_key else 322
+    hero = by_key.get(hero_key) if len(subjects) >= 5 else None
     occupied = {(0, 0), (1, 0), (0, 1), (1, 1)} if hero else set()
     slots = [(hero, 0, 0, 2, 2)] if hero else []
     for p in subjects:
@@ -272,10 +302,10 @@ def draw_plate(portraits, path, fonts, architecture):
     canvas[:header-9, :, :3] = (38, 47, 43)
     canvas[header-12:header-9, :, :3] = (166, 130, 78)
     labels = [
-        (1, 14, margin, 30, (222, 180, 113), "PROJECT EMPIRE     /     " + ("ARCHITECTURE" if architecture else "MUSTER ROLL")),
-        (0, 38, margin-1, 84, (248, 237, 208), "西欧建筑图册" if architecture else "兵种图册"),
+        (1, 14, margin, 30, (222, 180, 113), "PROJECT EMPIRE     /     " + series),
+        (0, 38, margin-1, 84, (248, 237, 208), title),
     ]
-    if not architecture and sheep:
+    if sheep:
         composite_model(canvas, sheep.pixels, (width-183, 7, 110, 97), 1)
         labels.append((0, 15, width-70, 77, (232, 213, 175), "绵羊"))
     for p, c, r, across, down in slots:
@@ -285,7 +315,7 @@ def draw_plate(portraits, path, fonts, architecture):
         canvas[y+h-2:y+h-1, x+10:x+w-10, :3] = (155, 137, 108)
         composite_model(canvas, p.pixels, (x+13, y+7, w-26, h-78), 2 if p is hero else 1)
         labels.extend([
-            (0, 23, x+15, y+h-36, (47, 48, 39), p.name),
+            (0, 23, x+15, y+h-36, (47, 48, 39), keys[p.key] if isinstance(keys, dict) else p.name),
             (2, 11, x+16, y+h-16, (80, 71, 55), p.key),
             (2, 12, x+w-90, y+h-38, (87, 75, 57), f"H {p.height:.2f} m"),
         ])
@@ -308,15 +338,19 @@ def main(asset_root, previews):
             for key, name in group.items():
                 model = asset_root / "models" / category / f"{key}.glb"
                 if not model.is_file():
-                    continue
+                    raise FileNotFoundError(model)
                 pixels, height = photograph(model, category, Path(temp) / "exposure.png")
                 hud_icon(pixels, icons / f"{key}.png")
                 portraits.append(Portrait(key, name, pixels, height))
     if not portraits:
         raise RuntimeError(f"No pack GLBs were found under {asset_root}")
     fonts = load_fonts()
-    draw_plate(portraits, previews / "buildings.png", fonts, architecture=True)
-    draw_plate(portraits, previews / "units.png", fonts, architecture=False)
+    draw_plate(portraits, previews / "buildings.png", fonts, BUILDINGS, "西欧建筑图册",
+               "ARCHITECTURE", 4, hero_key="mill_dark")
+    draw_plate(portraits, previews / "units.png", fonts, UNITS, "兵种图册", "MUSTER ROLL", 3, show_sheep=True)
+    draw_plate(portraits, previews / "civilizations.png", fonts, CIVIC, "四文明 · 城镇与民居", "CIVILIZATIONS", 4)
+    draw_plate(portraits, previews / "western_landmarks.png", fonts, WEST, "圣盾王国 · 王廷与行会", "WESTERN REALM", 3)
+    draw_plate(portraits, previews / "ecology.png", fonts, ECOLOGY, "山林、田野与浅滩", "FIELD STUDIES", 4)
     print(f"[blender-gen] Rendered {len(portraits)} HUD icons and isometric plates")
 
 
