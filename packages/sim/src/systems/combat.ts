@@ -25,6 +25,9 @@ export interface CombatContext {
   events: SimEvent[];
   getDef: (entity: SimEntity) => EntityDef;
   isTileVisible: (playerId: PlayerId, tx: number, ty: number) => boolean;
+  influenceBonusPct: (entity: SimEntity) => number;
+  chargeBonusPct: (player: SimPlayerState) => number;
+  onKill: (ownerId: PlayerId, victim: SimEntity) => void;
   onEntityDied: (entity: SimEntity) => void;
 }
 
@@ -144,11 +147,15 @@ export function stepCombatSystem(ctx: CombatContext): void {
     attacker.facingMilliDeg = atan2MilliDeg(aim.y - attacker.y, aim.x - attacker.x);
 
     if (attacker.attackCooldownTicks > 0) continue;
-    attacker.attackCooldownTicks = weapon.reloadTicks;
+    const defense = aDef.kind === 'unit' ? ctx.influenceBonusPct(attacker) : 0;
+    attacker.attackCooldownTicks = Math.max(1, Math.round(weapon.reloadTicks * (100 - defense) / 100));
+    recentCombat.set(attacker, ctx.tick);
 
     const aElev = ctx.elevation[milliToTile(attacker.y) * ctx.mapWidth + milliToTile(attacker.x)] ?? 1;
-    const damage = veteranDamage(weapon.damageByClass, attacker.veteranRank ?? 0);
-    const chargeBonus = attacker.chargeReady ? Math.max(1, Math.trunc((damage.melee ?? damage.pierce ?? 0) * 40 / 100)) : 0;
+    const buff = aDef.kind === 'unit' && owner.civAttackBuffTicks ? owner.civAttackBuffPct ?? 0 : 0;
+    const damage = attackDamage(weapon.damageByClass, attacker.veteranRank ?? 0, buff);
+    const chargeBonus = attacker.chargeReady
+      ? Math.max(1, Math.trunc((damage.melee ?? damage.pierce ?? 0) * (40 + ctx.chargeBonusPct(owner)) / 100)) : 0;
     if (chargeBonus) {
       attacker.chargeReady = false;
       attacker.chargeDistMilli = 0;
@@ -248,10 +255,12 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, order
 }
 
 function dealDamage(ctx: CombatContext, target: SimEntity, dmg: number, source: SimEntity | undefined, ownerId: PlayerId): void {
+  recentCombat.set(target, ctx.tick);
   target.hp -= dmg;
   if (target.hp <= 0) {
     target.hp = 0;
     ctx.onEntityDied(target);
+    ctx.onKill(ownerId, target);
     const owner = ctx.players.get(ownerId);
     const defender = ctx.players.get(target.ownerId);
     if (!source || source.action === 'dead' || source.ownerId !== ownerId || !owner || !defender ||
@@ -270,10 +279,15 @@ function distanceSquared(a: Vec2i, b: Vec2i): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 }
 
-function veteranDamage(damage: Readonly<Record<string, number>>, rank: number): Readonly<Record<string, number>> {
-  if (!rank) return damage;
+function attackDamage(damage: Readonly<Record<string, number>>, rank: number, buffPct: number): Readonly<Record<string, number>> {
+  if (!rank && !buffPct) return damage;
   const channel = damage.melee !== undefined ? 'melee' : damage.pierce !== undefined ? 'pierce' : Object.keys(damage).sort()[0];
-  return channel ? { ...damage, [channel]: damage[channel]! + rank } : damage;
+  const adjusted = { ...damage };
+  if (rank && channel) adjusted[channel] = adjusted[channel]! + rank;
+  if (buffPct) {
+    for (const key of Object.keys(adjusted)) adjusted[key] = Math.round(adjusted[key]! * (100 + buffPct) / 100);
+  }
+  return adjusted;
 }
 
 function incomingAngle(target: SimEntity, source: Vec2i): number {
@@ -287,8 +301,14 @@ function flankingDamage(base: number, target: EntityDef, angle: number): number 
 }
 
 const motion = new WeakMap<SimEntity, { x: number; y: number; still: number }>();
+const recentCombat = new WeakMap<SimEntity, number>();
+
+export function lastCombatTick(entity: SimEntity): number | undefined {
+  return recentCombat.get(entity);
+}
 
 export function hashCombatMotion(h: StateHasher, e: SimEntity): void {
+  h.writeInt(lastCombatTick(e) ?? -1);
   const m = motion.get(e);
   if (!m) return;
   h.writeInt(m.x);

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -86,6 +87,20 @@ export interface OutputFile {
 
 export class RollbackError extends AggregateError {}
 
+function replaceFile(source: string, target: string): void {
+  try {
+    fs.renameSync(source, target);
+  } catch (error) {
+    // A Vite watcher can keep the old model open on Windows. ReplaceFileW
+    // can swap that file atomically while existing readers keep their handle.
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM' ||
+        !fs.existsSync(target)) throw error;
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference='Stop'; [IO.File]::Replace($env:EMPIRE_ASSET_SOURCE, $env:EMPIRE_ASSET_TARGET, [System.Management.Automation.Language.NullString]::Value)"],
+    { windowsHide: true, env: { ...process.env, EMPIRE_ASSET_SOURCE: source, EMPIRE_ASSET_TARGET: target } });
+  }
+}
+
 // Both the staged artifact and its backup live on the destination volume.
 // Replace complete files, publish the manifest last and undo earlier renames if
 // a later target is locked (e.g. a Windows viewer holding an old PNG open).
@@ -96,14 +111,14 @@ export function publish(files: OutputFile[]): void {
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const backup = fs.existsSync(target) ? staged + '.previous' : undefined;
       if (backup) fs.copyFileSync(target, backup);
-      fs.renameSync(staged, target);
+      replaceFile(staged, target);
       replaced.push({ target, backup });
     }
   } catch (error) {
     const failures: unknown[] = [];
     for (const {target, backup} of replaced.reverse()) {
       try {
-        if (backup) fs.renameSync(backup, target);
+        if (backup) replaceFile(backup, target);
         else fs.unlinkSync(target);
       } catch (restoreError) {
         failures.push(restoreError);

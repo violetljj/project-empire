@@ -48,8 +48,9 @@ function inspectSources(frame: AIFrame): Source[] {
     if (!finished(node) || (node.resourceRemaining ?? 0) <= 0) continue;
     const def = defs.get(node.defId), res = def?.resourceNode;
     if (!def || !res) continue;
+    if (res.isFarm && node.ownerId !== view.playerId) continue;
     if (enemyWeapons.some(enemy => distance2(enemy, node) < 5500 ** 2)) continue;
-    let capacity = res.maxGatherers;
+    let capacity = res.isFarm ? 1 : res.maxGatherers;
     if (def.footprint.blocksMovement) {
       const x = milliToTile(node.x), y = milliToTile(node.y);
       const open = (tx: number, ty: number) =>
@@ -100,6 +101,11 @@ export class EconomyManager {
   private readonly blockedJobs = new Map<number, { nodeId: number; until: number }>();
   private cachedView?: AIFrame['view'];
   private cachedSources: Source[] = [];
+
+  private remember(worker: VisibleEntityView, source: Source, tick: number): void {
+    this.jobs.set(worker.id, { type: source.type, nodeId: source.node.id, since: tick,
+      checkedAt: tick, checkpoint: { x: worker.x, y: worker.y } });
+  }
 
   private sources(frame: AIFrame): Source[] {
     if (this.cachedView !== frame.view) {
@@ -180,11 +186,23 @@ export class EconomyManager {
     const employed = zero();
     const occupied = new Map<number, number>();
     const byId = new Map(sources.map(source => [source.node.id, source]));
-    for (const worker of workers) {
+    for (const worker of frame.workers) {
+      if (worker.action === 'building') this.jobs.delete(worker.id);
       const job = this.jobs.get(worker.id);
       if (!job || (worker.action !== 'gathering' && worker.action !== 'returning')) continue;
-      employed[job.type]++;
+      if (frame.budget.available(worker.id)) employed[job.type]++;
       occupied.set(job.nodeId, (occupied.get(job.nodeId) ?? 0) + 1);
+    }
+    // Finishing a field starts its builder farming without an AI gather command.
+    // Adopt visible cultivators before allocating vacant fields to idle workers.
+    const farms = sources.filter(s => s.farm);
+    for (const worker of frame.workers) {
+      if (worker.action !== 'gathering' || this.jobs.has(worker.id)) continue;
+      const field = farms.find(s => !occupied.has(s.node.id) && distance2(worker, s.node) <= 1100 ** 2);
+      if (!field) continue;
+      this.remember(worker, field, frame.view.tick);
+      occupied.set(field.node.id, 1);
+      if (frame.budget.available(worker.id)) employed[field.type]++;
     }
     // Idle/rallied new workers get the first actions. Do not intercept a deposit.
     const order = [...workers].sort((a, b) => Number(this.jobs.has(a.id)) - Number(this.jobs.has(b.id)) || a.id - b.id);
@@ -234,8 +252,7 @@ export class EconomyManager {
       }
       employed[best.type]++;
       occupied.set(best.node.id, (occupied.get(best.node.id) ?? 0) + 1);
-      this.jobs.set(worker.id, { type: best.type, nodeId: best.node.id, since: frame.view.tick,
-        checkedAt: frame.view.tick, checkpoint: { x: worker.x, y: worker.y } });
+      this.remember(worker, best, frame.view.tick);
     }
   }
 }

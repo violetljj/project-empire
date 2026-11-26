@@ -1,4 +1,4 @@
-import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type AIDifficulty, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
+import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type AIDifficulty, type AutopilotMode, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { assets, centerOnTownCenter, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
@@ -33,21 +33,27 @@ const selGridEl = document.getElementById('sel-grid')!;
 const muteBtnEl = document.getElementById('btn-mute') as HTMLButtonElement;
 const selectionPanelEl = document.getElementById('selection-panel')!;
 const difficultyNames: Record<AIDifficulty, string> = { casual: '休闲', standard: '标准', hard: '困难', grandmaster: '宗师' };
+const modeNames: Record<AutopilotMode, string> = {
+  full: '全权托管', economy: '只托内政（手打团战）', military: '只托军团（安心种田）',
+};
 const autopilotButton = document.createElement('button');
 const autopilotStatus = document.createElement('section');
 const autopilotIntent = document.createElement('span');
 const autopilotLevel = document.createElement('select');
+const autopilotMode = document.createElement('select');
+const civBuff = document.createElement('span');
 
 let lastCivCrestId = '';
 
-function requestAutopilot(difficulty?: AIDifficulty): void {
+function requestAutopilot(changeSettings = false): void {
   const snapshot = game.latestSnapshot;
   const player = snapshot?.players.find(p => p.playerId === snapshot.viewerPlayerId);
   if (!player || player.defeated || game.matchEnded) return;
   sendCommand({
     type: 'set_player_autopilot', playerId: player.playerId,
-    enabled: difficulty !== undefined || !player.autopilotEnabled,
-    difficulty: difficulty ?? player.autopilotDifficulty ?? 'grandmaster',
+    enabled: changeSettings || !player.autopilotEnabled,
+    difficulty: changeSettings ? autopilotLevel.value as AIDifficulty : player.autopilotDifficulty ?? 'grandmaster',
+    mode: changeSettings ? autopilotMode.value as AutopilotMode : player.autopilotMode ?? 'full',
   });
 }
 
@@ -72,11 +78,13 @@ function mountAutopilot(): void {
   autopilotIntent.setAttribute('role', 'status');
   autopilotLevel.setAttribute('aria-label', '托管难度');
   for (const [value, label] of Object.entries(difficultyNames)) autopilotLevel.add(new Option(label, value));
-  autopilotLevel.addEventListener('change', () => requestAutopilot(autopilotLevel.value as AIDifficulty));
+  autopilotMode.setAttribute('aria-label', '托管分工');
+  for (const [value, label] of Object.entries(modeNames)) autopilotMode.add(new Option(label, value));
+  for (const choice of [autopilotLevel, autopilotMode]) choice.addEventListener('change', () => requestAutopilot(true));
   const takeOver = document.createElement('button');
   takeOver.innerHTML = '一键接管 <kbd>F6</kbd>';
   takeOver.addEventListener('click', toggleAutopilot);
-  autopilotStatus.append(autopilotIntent, autopilotLevel, takeOver);
+  autopilotStatus.append(autopilotIntent, autopilotLevel, autopilotMode, takeOver);
   victoryEl.after(autopilotStatus);
 }
 
@@ -88,6 +96,8 @@ function renderAutopilot(player: PlayerHudState): void {
   if (!enabled) return;
   const difficulty = player.autopilotDifficulty ?? 'grandmaster';
   if (autopilotLevel.value !== difficulty) autopilotLevel.value = difficulty;
+  const mode = player.autopilotMode ?? 'full';
+  if (autopilotMode.value !== mode) autopilotMode.value = mode;
   const intent = player.autopilotStatus ? `正在：${player.autopilotStatus}` : '等待决策';
   const summary = `AI 托管中（${difficultyNames[difficulty]}）· ${intent}`;
   if (autopilotIntent.textContent !== summary) autopilotIntent.textContent = summary;
@@ -134,6 +144,12 @@ function setTickingValue(el: HTMLElement, value: number, text = String(value)): 
 
 function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
   renderAutopilot(p0);
+  const buff = p0.activeCivBuff;
+  civBuff.hidden = !buff || buff.remainingTicks <= 0;
+  if (buff && !civBuff.hidden) {
+    const label = `${buff.label} ${Math.ceil(buff.remainingTicks / SIM_TPS)}s`;
+    if (civBuff.textContent !== label) civBuff.textContent = label;
+  }
   setTickingValue(resFoodEl, p0.resources.food);
   setTickingValue(resWoodEl, p0.resources.wood);
   setTickingValue(resGoldEl, p0.resources.gold);
@@ -216,6 +232,9 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
       const resName = resType ? RESOURCE_ZH[resType] ?? resType : '资源';
       chips.push(`<span class="stat-chip" title="剩余资源储量">${hudIcon(resType ?? 'gold')}<span>${first.resourceRemaining} ${resName}</span></span>`);
     }
+    if (first.influenceBonusPct) {
+      chips.push(`<span class="stat-chip">协同加成 +${first.influenceBonusPct}%</span>`);
+    }
     if (first.carryAmount && first.carryAmount > 0 && first.carryType) {
       const resName = RESOURCE_ZH[first.carryType] ?? first.carryType;
       chips.push(`<span class="stat-chip" title="当前携带资源">${hudIcon('carry')}<span>${first.carryAmount} ${resName}</span></span>`);
@@ -224,6 +243,9 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
     let statusText = '';
     if (first.constructionProgress !== undefined && first.constructionProgress < 1) {
       statusText = `建造进度：<strong>${Math.round(first.constructionProgress * 100)}%</strong>`;
+    } else if (resolvedDef?.resourceNode?.isFarm && first.maxGatherers !== undefined) {
+      const count = first.activeGatherers ?? 0;
+      statusText = `<strong>${count ? '耕作中' : '空闲农田'} (${count}/${first.maxGatherers})</strong>`;
     } else if (first.kind === 'resource') {
       statusText = '右键派遣村民即可开始采集';
     } else {
@@ -323,6 +345,7 @@ export function updateHud(): void {
 export function resetHudForSession(): void {
   eventTicker.reset();
   victoryEl.hidden = true;
+  civBuff.hidden = true;
   autopilotStatus.hidden = true;
   autopilotButton.disabled = true;
   autopilotButton.setAttribute('aria-pressed', 'false');
@@ -351,6 +374,11 @@ export function mountHudChrome(): void {
   const centerTcBtn = document.getElementById('btn-center-tc');
   if (centerTcBtn) centerTcBtn.innerHTML = `${hudIcon('home')}<span>回城</span><kbd>H</kbd>`;
   mountAutopilot();
+  civBuff.id = 'civ-buff';
+  civBuff.hidden = true;
+  civBuff.setAttribute('role', 'timer');
+  civBuff.setAttribute('aria-label', '文明增益剩余时间');
+  clockEl.before(civBuff);
   mountBuildTabs();
 }
 

@@ -3,6 +3,7 @@ import type { ContentRegistry } from '@empire/data';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { campaignDialog, campaignPortrait, specialty } from './campaign-heraldry.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
+import { renderCivRules } from './skirmish-lobby.js';
 import './tech-tree.css';
 
 interface MatrixRow {
@@ -36,48 +37,6 @@ function formatCostShort(cost?: { food: number; wood: number; gold: number; ston
   if (cost.gold > 0) parts.push(`${cost.gold}金`);
   if (cost.stone > 0) parts.push(`${cost.stone}石`);
   return parts.length > 0 ? parts.join(' ') : '免费';
-}
-
-function summarizeModifier(mod: CivilizationDef['modifiers'][number], registry: ContentRegistry): string {
-  const tags: Record<string, string> = {
-    farm: '农田', cavalry: '骑兵', defense: '城防', villager: '村民', camel: '骆驼',
-    infantry: '步兵', building: '建筑', anti_cavalry: '反骑部队', anti_archer: '反弓部队', siege: '攻城器械',
-  };
-  const target = mod.target.defIds?.map((id) => registry.entities.get(id)?.displayName ?? id).join('、')
-    ?? mod.target.tags?.map((tag) => tags[tag] ?? tag).join('、') ?? '全单位';
-  const statMap: Record<string, string> = {
-    'resourceNode.initialAmount': '储量',
-    'health.armorByClass.melee': '近防',
-    'health.armorByClass.pierce': '远防',
-    'health.maxHp': '生命',
-    'locomotion.speedMilliPerTick': '移速',
-    populationProvided: '人口上限',
-    visionRadiusTiles: '视野',
-    trainTicks: '训练耗时',
-    'cost.food': '食物成本',
-    'cost.wood': '木材成本',
-    'combat.primaryAttack.melee': '近攻',
-    'combat.primaryAttack.pierce': '远攻',
-    'combat.primaryMaxRangeMilli': '射程',
-    'gatherer.gatherPerTickMilli.food': '采食速率',
-    'gatherer.gatherPerTickMilli.wood': '伐木速率',
-    'gatherer.gatherPerTickMilli.gold': '采金速率',
-    'gatherer.gatherPerTickMilli.stone': '采石速率',
-  };
-  const label = statMap[mod.stat] ?? mod.stat;
-  let valStr = String(mod.value);
-  if (mod.op === 'mul') {
-    const pct = Math.round((mod.value - 1) * 100);
-    valStr = `${pct >= 0 ? '+' : ''}${pct}%`;
-  } else if (mod.op === 'add') {
-    valStr = `${mod.value >= 0 ? '+' : ''}${mod.value}`;
-  } else {
-    valStr = `=${mod.value}`;
-  }
-  const ageCond = mod.condition?.minAge ? `（${registry.getAge(mod.condition.minAge).displayName}起）` : '';
-  const value = mod.stat === 'combat.primaryMaxRangeMilli' && mod.op === 'add'
-    ? `${mod.value >= 0 ? '+' : ''}${mod.value / 1000} 格` : valStr;
-  return `${target}${label} ${value}${ageCond}`;
 }
 
 export class TechTreeModal {
@@ -302,10 +261,6 @@ export class TechTreeModal {
       ...civ.disabledTechIds.map((id) => this.registry.techs.get(id)?.displayName ?? id),
     ];
 
-    const passiveChips = civ.modifiers
-      .map((m) => `<span>${summarizeModifier(m, this.registry)}</span>`)
-      .join('');
-
     const rows = this.buildRowsForCiv(civ);
     const matrixHtml = rows
       .map((row) => {
@@ -397,9 +352,9 @@ export class TechTreeModal {
               </div>
               <div class="tt-tradition">${hudIcon('home')}<small>建筑传统</small><b>${ARCHITECTURE[civ.archStyle]}</b></div>
             </div>
+            <ul class="civ-rule-list" aria-label="文明规则"></ul>
             <details class="tt-civ-notes">
-              <summary>文明加成与禁用路线</summary>
-              <div class="tt-passives">${passiveChips}</div>
+              <summary>禁用路线</summary>
               <p>禁用路线　${disabledLabels.length > 0 ? disabledLabels.join('、') : '无'}</p>
             </details>
             <div class="tt-matrix-scroll" role="region" aria-label="四时代发展矩阵" tabindex="0">
@@ -415,6 +370,7 @@ export class TechTreeModal {
       </section>
     `;
 
+    renderCivRules(this.root.querySelector('.civ-rule-list')!, civ, this.registry);
     this.root.querySelector('#tt-close-btn')?.addEventListener('click', () => this.hide());
     this.root.querySelectorAll<HTMLButtonElement>('.tt-civ-tab').forEach((btn) => {
       btn.addEventListener('click', () => {

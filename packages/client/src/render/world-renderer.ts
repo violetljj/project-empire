@@ -13,6 +13,7 @@ import {
   type ResourceType,
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { game } from '../app/game-state.js';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { IsometricCameraRig } from './camera-rig.js';
 import { buildTerrainRig, type TerrainRig } from './terrain-builder.js';
@@ -23,7 +24,7 @@ import { SelectionRings } from './selection-rings.js';
 import { buildRiverbankProps } from './riverbank-props.js';
 import { RiverReflections } from './river-reflections.js';
 import { ResourceVisual } from './resource-visuals.js';
-import { BuildingFoundations, BuildingGhost, BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
+import { BuildingFoundations, BuildingGhost, BuildingLifecycleFx, FieldRings, prepareGateModel } from './building-lifecycle-fx.js';
 import { addMinimapFlare } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx, EntitySurface } from './entity-death-fx.js';
@@ -92,6 +93,7 @@ export class WorldRenderer {
   private readonly sceneryFog: SceneryFog;
   private readonly staticProps: FogSubject[] = [];
   private readonly rings: SelectionRings;
+  private readonly fieldRings: FieldRings;
   private readonly riverbank: ReturnType<typeof buildRiverbankProps>;
   private readonly reflections: RiverReflections;
   private readonly deaths = new EntityDeathFx();
@@ -99,6 +101,7 @@ export class WorldRenderer {
   private readonly rallyMarker: THREE.Group;
   private readonly foundations = new BuildingFoundations();
   private readonly buildGhost: BuildingGhost;
+  private previewDefId: string | null = null;
 
   private hoveredEntityId: EntityId | null = null;
   private lastSnapshotTime = performance.now();
@@ -137,6 +140,7 @@ export class WorldRenderer {
     this.post = new PostFx(this.renderer, this.scene, this.cameraRig.camera, this.terrain.fogTexture);
     this.reflections = new RiverReflections(map, this.terrain);
     this.rings = new SelectionRings(this.terrain.terrainMesh, map.width, map.height);
+    this.fieldRings = new FieldRings(this.scene, this.terrain);
     this.cameraRig.bindTerrain(this.terrain.terrainMesh, this.terrain.getHeightAtWorld);
     this.sceneryFog = new SceneryFog(this.terrain.fogTexture, map.width, map.height);
     this.scene.add(this.terrain.group);
@@ -305,6 +309,20 @@ export class WorldRenderer {
     isValid = true,
   ): void {
     this.buildGhost.update(tileX, tileY, tilesX, tilesY, visible, isValid);
+    // Input supplies the footprint. Equal-sized buildings use the active build order to choose their radius.
+    this.previewDefId = visible ? game.pendingBuildDefId : null;
+    if (this.previewDefId) {
+      const { x, z } = this.buildGhost.group.position;
+      this.fieldRings.influence('preview', this.previewDefId, x, z);
+    } else this.fieldRings.remove('preview');
+  }
+
+  private updateInfluence(node: EntityVisualNode, selected: boolean): void {
+    if (!node.building) return;
+    const { entity, targetPos } = node;
+    if (selected && node.fog.state === FogState.VISIBLE) {
+      this.fieldRings.influence(entity.id, entity.defId, targetPos.x, targetPos.z);
+    } else this.fieldRings.remove(entity.id);
   }
 
   private playClip(node: EntityVisualNode, action: EntityActionState, isTranslating: boolean): void {
@@ -354,6 +372,7 @@ export class WorldRenderer {
       if (!node || node.entity.defId !== e.defId || node.entity.age !== e.age || node.entity.ownerId !== e.ownerId) {
         const upgradedAge = Boolean(node && node.entity.age !== e.age && e.kind === 'building');
         if (node) {
+          this.fieldRings.remove(e.id);
           this.atmosphere.removeBuilding(e.id);
           this.reflections.untrack(node.fog);
           this.releaseNode(node);
@@ -415,6 +434,12 @@ export class WorldRenderer {
       }
 
       const isSelected = selectedIds.has(e.id);
+      if (e.defId === 'sacred_site') {
+        const index = e.sacredOwnerId === undefined ? undefined : colorIdxByPlayer.get(e.sacredOwnerId);
+        const color = index === undefined ? undefined : TEAM_COLORS[((index % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length];
+        if (visible) this.fieldRings.sacred(e.id, wx, wz, color);
+        else this.fieldRings.remove(e.id);
+      } else this.updateInfluence(node, isSelected);
       node.selectionRing.visible = isSelected;
       node.hoverRing.visible = this.hoveredEntityId === e.id && !isSelected;
     }
@@ -439,6 +464,7 @@ export class WorldRenderer {
     for (const [id, node] of this.entityNodes) {
       if (aliveIds.has(id)) continue;
       this.entityNodes.delete(id);
+      this.fieldRings.remove(id);
       this.atmosphere.removeBuilding(id);
       this.reflections.untrack(node.fog);
       const visible = snapshot.fogGrid[node.fog.tileIndex] === FogState.VISIBLE;
@@ -584,12 +610,15 @@ export class WorldRenderer {
     let selectionChanged = false;
     for (const [id, node] of this.entityNodes) {
       const selected = selectedIds.has(id);
-      if (node.selectionRing.visible !== selected) selectionChanged = true;
+      if (node.selectionRing.visible !== selected) {
+        selectionChanged = true;
+        this.updateInfluence(node, selected);
+      }
       node.selectionRing.visible = selected;
       node.hoverRing.visible = !selected && this.hoveredEntityId === id;
     }
     if (selectionChanged) this.updateRallyMarker(selectedIds);
-    this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, this.entityNodes, selectedIds, hoverBadge);
+    this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, this.entityNodes, selectedIds, hoverBadge, this.hoveredEntityId);
   }
 
   private animateLocomotion(node: EntityVisualNode, distance: number, dtSec: number): void {
@@ -668,6 +697,7 @@ export class WorldRenderer {
   }
 
   renderFrame(dtSec: number): void {
+    if (this.previewDefId && this.previewDefId !== game.pendingBuildDefId) this.updateBuildGhost(0, 0, 1, 1, false);
     const gameDt = dtSec * this.playbackSpeed;
     this.elapsedSec += gameDt;
     this.cameraRig.update(dtSec);
@@ -716,6 +746,7 @@ export class WorldRenderer {
     this.post.dispose();
     this.sceneryFog.dispose();
     this.buildGhost.dispose();
+    this.fieldRings.dispose();
     this.foundations.dispose();
     this.rings.dispose();
     this.riverbank.dispose();

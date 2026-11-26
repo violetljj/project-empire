@@ -4,8 +4,9 @@ import type { SimEngine } from '../engine.js';
 import type { EngineState } from '../engine/engine-state.js';
 import { cancelMarch, marchingUnits, releaseGarrison } from '../engine/unit-orders.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { matchParam } from './civ-hooks.js';
 import { isMutualAlly, marketFeePercent } from './diplomacy.js';
-import { isWithinInteractReach } from './economy.js';
+import { assignGatherTarget, isWithinInteractReach } from './economy.js';
 import { canInteract, interactionPath } from './relic-monk.js';
 
 const distanceSq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -30,8 +31,9 @@ function exchange(engine: SimEngine, state: EngineState, player: SimPlayerState,
   cmd: Extract<SimCommand, { type: 'market_trade' }>): void {
   const { resource, action, amount } = cmd;
   if (resource === 'gold' || amount % 100 !== 0) return;
-  const fee = marketFeePercent(engine, player);
-  if (fee === undefined) return;
+  const marketFee = marketFeePercent(engine, player);
+  if (marketFee === undefined) return;
+  const fee = Math.min(player.marketFeePercent ?? marketFee, marketFee);
   const stock = player.resources;
   for (let remaining = amount; remaining >= 100; remaining -= 100) {
     const price = state.marketPrices[resource];
@@ -79,7 +81,7 @@ function assignTrade(engine: SimEngine, state: EngineState, player: SimPlayerSta
   }
 }
 
-function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState): void {
+function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState, bonuses: ReadonlyMap<number, number>): void {
   const home = engine.entities.get(cart.tradeHomeMarketId!);
   const remote = engine.entities.get(cart.tradeRemoteMarketId!);
   if (!home || home.ownerId !== cart.ownerId || !isMarket(engine, home) || !remote || !remoteMarket(engine, owner, remote)) {
@@ -97,9 +99,12 @@ function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState): vo
   }
   if (outbound) {
     const distance = distMilli(home.x, home.y, remote.x, remote.y);
-    cart.tradeGoldCarried = Math.max(15, Math.min(180, Math.floor(distance * 24 / 10_000)));
+    const baseGold = Math.max(15, Math.min(180, Math.floor(distance * 24 / 10_000)));
+    const bonusPct = (bonuses.get(home.id) ?? 0) + matchParam(engine, owner, 'tradeBonusGoldPct');
+    cart.tradeGoldCarried = Math.floor(baseGold * (100 + bonusPct) / 100);
   } else {
     owner.resources.gold += cart.tradeGoldCarried ?? 0;
+    owner.resources.food += matchParam(engine, owner, 'tradeBonusFood');
     cart.tradeGoldCarried = 0;
   }
   cart.tradeLeg = outbound ? 'to_home' : 'to_remote';
@@ -137,7 +142,8 @@ function restoreJob(engine: SimEngine, worker: SimEntity): void {
     worker.targetEntityId = target.id;
   } else {
     if ((target.resourceRemaining ?? 0) <= 0) return;
-    worker.gatherTargetId = target.id;
+    assignGatherTarget(engine.entities, e => engine.getDefForEntity(e), worker, target);
+    return;
   }
   worker.action = saved.action;
 }
@@ -254,12 +260,12 @@ export function executeTradeCivicCommand(engine: SimEngine, state: EngineState, 
   return true;
 }
 
-export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState): void {
+export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState, bonuses: ReadonlyMap<number, number>): void {
   for (const entity of engine.entities.values()) {
     if (entity.action === 'dead') continue;
     const owner = engine.players.get(entity.ownerId);
     if (!owner || !entity.isComplete || entity.garrisonedInId !== undefined) continue;
-    if (entity.action === 'trading') stepCart(engine, entity, owner);
+    if (entity.action === 'trading') stepCart(engine, entity, owner, bonuses);
     if (entity.action === 'repairing' && !entity.waypoints.length && entity.targetEntityId !== undefined) {
       const target = engine.entities.get(entity.targetEntityId);
       if (target && !isWithinInteractReach(entity, engine.getDefForEntity(entity), target, engine.getDefForEntity(target))) {

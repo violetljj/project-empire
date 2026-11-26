@@ -203,6 +203,14 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
     });
   }
 
+  // Research discounts depend on the player's current age, including for earlier techs.
+  let researchCostMilli = 1000;
+  for (const hook of civ.hooks) {
+    const factor = hook.params[p0.age];
+    if (hook.event === 'onAgeUp' && typeof factor === 'number') {
+      researchCostMilli = Math.trunc(researchCostMilli * Math.round(factor * 1000) / 1000);
+    }
+  }
   for (const tDef of registry.techs.values()) {
     const techId = tDef.id;
     const ownUnique = civ.uniqueTechIds.includes(techId);
@@ -212,10 +220,12 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
     if (tDef.displayNameOverrides && Object.keys(tDef.displayNameOverrides).every(id => civ.disabledEntityIds.includes(id))) continue;
     if (AGE_ORDER.indexOf(tDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
     if (tDef.requiresTechIds.some((req) => !p0.researchedTechIds.includes(req))) continue;
+    const cost = { ...tDef.cost };
+    for (const [resource] of COST_GLYPHS) cost[resource] = Math.floor(cost[resource] * researchCostMilli / 1000);
     addBtn({
       title: `研发 ${tDef.displayName}`,
-      costHtml: formatCostHtml(tDef.cost, p0.resources),
-      affordable: canAfford(p0.resources, tDef.cost),
+      costHtml: formatCostHtml(cost, p0.resources),
+      affordable: canAfford(p0.resources, cost),
       fallbackIconKey: 'research',
       badge: queuedCount(techId),
       queueId: techId,

@@ -26,8 +26,10 @@ SURFACES = {
     'gold': (.16,.16,.18,.94,.30),
     'armour': (.32,.25,.45,.85,.16),
     'marble': (.64,.46,.64,.01,.28),
+    'fleece': (.20,.20,.91,0,.52), 'berry_skin': (.10,.10,.30,0,.08),
 }
-SMOOTH = {'bark','leaf','needle','cloth','leather','skin','hair','fur','steel','bronze','rope','armour'}
+SMOOTH = {'bark','leaf','needle','cloth','leather','skin','hair','fur','steel','bronze','rope','armour',
+          'fleece','berry_skin'}
 UV_NAME = 'Craft swatches'
 GUTTER = 4
 
@@ -93,6 +95,16 @@ def swatch(kind, size):
             midrib = np.abs((y*4)%1-.5)
             fans = np.sin(tau*(18*x+3.8*midrib+warp))
             h += .21*fans*(1-.8*midrib) + .21*np.exp(-(midrib/.055)**2)
+    elif kind=='fleece':
+        # Uneven rows of curled locks. Each ridge curls around its own tuft
+        # and fades where it disappears under the next row.
+        v = 7*y+.15*cloud
+        u = 7*x+.5*(np.floor(v)%2)+.13*grain
+        a, b = u%1-.5, v%1-.5
+        r = np.hypot(a,b)
+        phase = 3.7*r-np.arctan2(b,a)/tau
+        curl = np.exp(-((np.sin(pi*phase))/.38)**2)
+        h = .07*cloud + .06*grain + .30*curl*np.clip((.55-r)*5,0,1)
     elif kind=='fur':
         # Short coat breaks the highlight softly. Broken fine strokes leave the
         # chest and flank volumes readable at the gameplay camera distance.
@@ -231,11 +243,12 @@ def face_uv(face, points, kind):
     return xy - np.maximum(0.,xy.max(axis=0)-1.)
 
 
-def finish_pbr(obj, profiles):
+def finish_pbr(obj, profiles, *, emissive_materials=None):
     """Assign one profile per polygon. Preserve team slots, bevels and rigid weights."""
     mesh = obj.data
     profiles = list(profiles)
-    kinds = sorted(set(profiles)-{'team','amber'})
+    emissive_materials = emissive_materials or {}
+    kinds = sorted(set(profiles)-{'team','amber'}-emissive_materials.keys())
     mesh.update()
     bake_pigment(mesh)
     name = obj.name
@@ -250,6 +263,10 @@ def finish_pbr(obj, profiles):
         slots['amber'] = len(materials)
         materials.append(make_pbr_material('MAT_AMBER_WINDOW',(.83,.45,.13,1),roughness=.39,
             emission_color=(1,.72,.32,1),emission_strength=1.65))
+    for kind,material in emissive_materials.items():
+        if kind in profiles:
+            slots[kind]=len(materials)
+            materials.append(material)
     mesh.materials.clear()
     for mat in materials:
         mesh.materials.append(mat)

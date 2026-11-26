@@ -336,6 +336,41 @@ export function placeOasisResources(board: RmsBoard): void {
   }
 }
 
+/** Pick opposite clearings in midfield after every starting economy has been secured. */
+function placeSacredSites(board: RmsBoard): void {
+  const { width, height, terrain, playerStarts } = board.map;
+  const shortSide = Math.min(width, height);
+  const radius = Math.floor(shortSide / 6);
+  const clearance = Math.max(8, Math.floor(shortSide / 10));
+  const vacant = (tile: number) => !board.reserved[tile] && !board.occupied[tile] &&
+    !board.blocked[tile] && terrain[tile] !== 'deep_water' && terrain[tile] !== 'shallow_water';
+  let best = -1, bestScore = Infinity;
+  for (let y = Math.floor(height / 4); y < Math.ceil(height / 2); y++) {
+    for (let x = Math.floor(width / 4); x < Math.ceil(3 * width / 4); x++) {
+      const tile = y * width + x;
+      const opposite = terrain.length - 1 - tile;
+      if (tile >= opposite || !vacant(tile) || !vacant(opposite)) continue;
+      const mx = width - 1 - x, my = height - 1 - y;
+      const separationSq = (mx - x) ** 2 + (my - y) ** 2;
+      if (separationSq < radius ** 2) continue;
+      let nearestHome = Infinity;
+      for (const s of playerStarts) {
+        nearestHome = Math.min(nearestHome, (s.tileX - x) ** 2 + (s.tileY - y) ** 2,
+          (s.tileX - mx) ** 2 + (s.tileY - my) ** 2);
+      }
+      if (nearestHome < clearance ** 2) continue;
+      // Favour the central ring, then its open flanks away from either base.
+      const score = Math.abs(separationSq - 4 * radius ** 2) * 4 - nearestHome;
+      if (score < bestScore) { best = tile; bestScore = score; }
+    }
+  }
+  if (best < 0) throw new RmsLayoutError('No mirrored sacred sites in midfield on ' + board.map.id);
+  for (const tile of [best, terrain.length - 1 - best]) {
+    // Protected, walkable placements are included in the final connectivity certificate.
+    board.place('sacred_site', tile % width, Math.floor(tile / width), true);
+  }
+}
+
 export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
   const starts = board.map.playerStarts;
   if (!starts.length) return;
@@ -361,6 +396,7 @@ export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
     if (complete) {
       if (layout.canServiceAll()) {
         layout.commit();
+        placeSacredSites(board);
         return;
       }
       failed = 'a harvesting route after resolving overlapping resource rings';

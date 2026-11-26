@@ -2,8 +2,9 @@ import type { PlayerId } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { EngineState } from '../engine/engine-state.js';
-import type { SimPlayerState } from '../types.js';
+import type { SimEntity, SimPlayerState } from '../types.js';
 import { isMutualAlly } from './diplomacy.js';
+import { stepSacredSites } from './influence.js';
 
 export function startRegicide(engine: SimEngine, state: EngineState): void {
   if (state.victoryMode !== 'regicide') return;
@@ -41,6 +42,7 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   const fallenKings = new Set<PlayerId>();
   const wonderOwners = new Set<PlayerId>();
   const relicOwners = new Set<PlayerId>();
+  const sacredSites: SimEntity[] = [];
   let unclaimedRelic = false;
 
   for (const entity of engine.entities.values()) {
@@ -49,6 +51,7 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
       continue;
     }
     const def = engine.getDefForEntity(entity);
+    if (def.tags.includes('sacred_site')) sacredSites.push(entity);
     if (def.kind === 'unit' || (def.kind === 'building' && def.production?.trainableIds.length)) {
       forces.add(entity.ownerId);
     }
@@ -75,6 +78,7 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   for (const p of players) {
     if (!forces.has(p.playerId) || fallenKings.has(p.playerId)) p.defeated = true;
   }
+  stepSacredSites(engine, sacredSites.sort((a, b) => a.id - b.id), state.pendingEvents);
   const survivors = players.filter(p => !p.defeated);
   // A single-seat sandbox has no opponents to conquer.
   if (players.length > 1 && survivors.length && allied(survivors)) {
@@ -87,16 +91,21 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   const holders = survivors.filter(p => relicOwners.has(p.playerId));
   const relicLeader = !unclaimedRelic && holders.length === relicOwners.size && allied(holders)
     ? holders[0] : undefined;
+  const sacredOwners = new Set(sacredSites.map(site => site.sacredOwnerId));
+  const sacredHolders = survivors.filter(p => sacredOwners.has(p.playerId));
+  const sacredLeader = sacredHolders.length === sacredOwners.size && allied(sacredHolders)
+    ? sacredHolders[0] : undefined;
   const current = state.victoryCountdown;
   const incumbent = current && survivors.find(p => p.playerId === current.ownerPlayerId);
   if (current && incumbent && (
     (current.kind === 'wonder' && wonderOwners.has(incumbent.playerId)) ||
-    (current.kind === 'relics' && relicLeader && holders.every(p => isMutualAlly(incumbent, p)))
+    (current.kind === 'relics' && relicLeader && holders.every(p => isMutualAlly(incumbent, p))) ||
+    (current.kind === 'sacred_sites' && sacredLeader && sacredHolders.every(p => isMutualAlly(incumbent, p)))
   )) {
     current.remainingTicks--;
     if (current.remainingTicks === 0) {
       // winnerTeam names the leader's starting team; the player flags also identify cross-team allies.
-      const winners = current.kind === 'relics' ? holders : [incumbent];
+      const winners = current.kind === 'relics' ? holders : current.kind === 'sacred_sites' ? sacredHolders : [incumbent];
       for (const player of survivors) {
         if (!winners.every(winner => isMutualAlly(winner, player))) player.defeated = true;
       }
@@ -107,13 +116,13 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
 
   // The snapshot has one clock. Keep a valid clock above, then break simultaneous starts by kind and player ID.
   const wonderOwner = survivors.find(p => wonderOwners.has(p.playerId));
-  const owner = wonderOwner ?? relicLeader;
+  const owner = wonderOwner ?? relicLeader ?? sacredLeader;
   if (!owner) {
     state.victoryCountdown = undefined;
     return;
   }
-  const kind = wonderOwner ? 'wonder' : 'relics';
-  const totalTicks = wonderOwner ? 6000 : 4000;
+  const kind = wonderOwner ? 'wonder' : relicLeader ? 'relics' : 'sacred_sites';
+  const totalTicks = wonderOwner ? 6000 : relicLeader ? 4000 : 4800;
   state.victoryCountdown = {
     kind, ownerPlayerId: owner.playerId, ownerTeam: owner.team, totalTicks, remainingTicks: totalTicks,
   };

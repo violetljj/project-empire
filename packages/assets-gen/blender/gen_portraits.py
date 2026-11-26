@@ -68,7 +68,7 @@ CIVIC = {
 NATURE = {
     "pine_tree": "风折松", "oak_tree": "老橡树", "palm_tree": "绿洲棕榈", "deer": "梅花鹿",
     "gold_mine": "金矿脉", "relic": "圣物匣", "stone_mine": "花岗石矿", "berry_bush": "浆果丛",
-    "sheep": "绵羊",
+    "sheep": "绵羊", "sacred_site": "神圣遗址",
 }
 PROPS = {
     "prop_rock_cluster": "苔岩", "prop_flowers_grass": "野花草簇", "prop_bridge_wood": "浅滩木桥",
@@ -105,6 +105,7 @@ GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | {"farm":"麦田"},
 # Stage the character's signature gesture for the HUD, using only poses in
 # the shipped GLB. Azimuth is measured from the front, elevation is always 38°.
 PORTRAIT_POSES = {
+    "sheep": ("idle", 1, 43), "deer": ("walk", 4, 48), "sacred_site": ("idle", 1, 27),
     "militia": ("idle", 1, 24), "scout_cavalry": ("walk", 4, 46),
     "mill_dark": ("idle", 0, 22),
     "king": ("idle", 1, 25), "spearman": ("idle", 1, 24), "trade_cart": ("walk", 5, 53),

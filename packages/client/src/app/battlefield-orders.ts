@@ -1,4 +1,4 @@
-import { GAIA_PLAYER_ID, MILLI_TILE, type EntityRenderState, type RenderSnapshot, type Vec2i } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type EntityRenderState, type RenderSnapshot, type Vec2i } from '@empire/contracts';
 import type { WorldRenderer } from '../render/world-renderer.js';
 import type { DevDrawer } from '../ui/dev-drawer.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
@@ -98,6 +98,46 @@ export function advanceWallConstruction(snapshot: RenderSnapshot): void {
   }
 }
 
+/** Preview and build commands use the same tile, including Shift's unsnapped placement. */
+export function buildingPlacementAt(def: EntityDef, point: { x: number; z: number }, shift: boolean) {
+  const width = def.footprint.tilesX ?? 2;
+  const height = def.footprint.tilesY ?? 2;
+  let tileX = Math.floor(point.x - width / 2), tileY = Math.floor(point.z - height / 2);
+  const snapshot = game.latestSnapshot;
+  if (!shift && def.resourceNode?.isFarm && snapshot) {
+    let nearest = Infinity;
+    let bestClockwise = -Infinity;
+    for (const hub of snapshot.entities) {
+      if (hub.ownerId !== snapshot.viewerPlayerId || hub.kind !== 'building' || hub.action === 'dead' ||
+          (hub.constructionProgress ?? 1) < 1) continue;
+      const cx = hub.x / MILLI_TILE, cy = hub.y / MILLI_TILE;
+      if ((point.x - cx) ** 2 + (point.z - cy) ** 2 > 4.5 ** 2) continue;
+      const hubDef = registry.getEntity(hub.defId);
+      if (!hubDef.dropOffResources?.includes('food')) continue;
+      const halfW = (hub.footprintTilesX ?? hubDef.footprint.tilesX ?? 1) / 2;
+      const halfH = (hub.footprintTilesY ?? hubDef.footprint.tilesY ?? 1) / 2;
+      // A 3×3 field and a 2×2 mill have different parity. Try every flush tile along the rim.
+      const left = cx - halfW - width, right = cx + halfW;
+      const top = cy - halfH - height, bottom = cy + halfH;
+      for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+        if (x !== left && x !== right && y !== top && y !== bottom) continue;
+        const fx = x + width / 2, fy = y + height / 2;
+        const distance = (fx - point.x) ** 2 + (fy - point.z) ** 2;
+        // On a half-tile tie, turn clockwise so the four cardinal plots fit together.
+        const clockwise = (point.x - cx) * (fy - cy) - (point.z - cy) * (fx - cx);
+        if ((distance < nearest || (distance === nearest && clockwise > bestClockwise)) &&
+            canPlaceBuildingPreview(x, y, width, height)) {
+          nearest = distance;
+          bestClockwise = clockwise;
+          tileX = x;
+          tileY = y;
+        }
+      }
+    }
+  }
+  return { tileX, tileY, width, height, issue: buildingPlacementIssue(tileX, tileY, width, height) };
+}
+
 // A brush, attack-move or placement order consumes the primary click before drag selection starts.
 export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): boolean {
   const { currentMap } = game;
@@ -156,11 +196,7 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       .filter((e) => e.ownerId === 0 && e.defId === 'villager')
       .map((e) => e.id);
     if (worldPt && bDef && builders.length > 0) {
-      const wTiles = bDef.footprint.tilesX ?? 2;
-      const hTiles = bDef.footprint.tilesY ?? 2;
-      const tileX = Math.floor(worldPt.x - wTiles * 0.5);
-      const tileY = Math.floor(worldPt.z - hTiles * 0.5);
-      const issue = buildingPlacementIssue(tileX, tileY, wTiles, hTiles);
+      const { tileX, tileY, width, height, issue } = buildingPlacementAt(bDef, worldPt, ev.shiftKey);
       if (issue) {
         sound.playError();
         showToast(issue === 'cliff' ? '该处坡度过陡，无法建造' : '该区域被地形或建筑阻挡，无法放置', 'error');
@@ -176,7 +212,7 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       });
       cancelWallConstruction(builders);
       sound.playBuildPlace();
-      world.spawnOrderPulse(worldPt.x, worldPt.z, 0xf6e05e);
+      world.spawnOrderPulse(tileX + width / 2, tileY + height / 2, 0xf6e05e);
     }
     if (!ev.shiftKey) {
       game.pendingBuildDefId = null;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
-import type { EntityRenderState } from '@empire/contracts';
+import type { EntityId, EntityRenderState } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 import type { EntitySurface } from './entity-death-fx.js';
 import type { TerrainRig } from './terrain-builder.js';
@@ -233,6 +233,124 @@ export class BuildingGhost {
     this.edges.dispose();
     this.fill.dispose();
     this.border.dispose();
+  }
+}
+
+const defense = { radius: 7, ink: '#94bce0' };
+const industry = { radius: 4.5, ink: '#ebca81' };
+const influenceFields: Readonly<Partial<Record<string, typeof defense>>> = {
+  mill: { radius: 4.5, ink: '#82d7a0' }, blacksmith: industry, university: industry,
+  market: { radius: 5, ink: '#e7ac60' }, castle: defense, watch_tower: defense, town_center: defense,
+};
+type FieldKey = EntityId | 'preview';
+
+/** Ground decals exist only for the current selection, placement ghost and visible sacred sites. */
+export class FieldRings {
+  private readonly active = new Map<FieldKey, { mesh: THREE.Mesh; radius: number; ink: string }>();
+  private readonly paints = new Map<string, THREE.ShaderMaterial>();
+
+  constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig) {}
+
+  influence(key: FieldKey, defId: string, x: number, z: number): void {
+    const field = influenceFields[defId];
+    if (field) this.show(key, x, z, field.radius, field.ink, false);
+    else this.remove(key);
+  }
+
+  sacred(id: EntityId, x: number, z: number, ink = '#e3b675'): void {
+    this.show(id, x, z, 2.2, ink, true);
+  }
+
+  private show(key: FieldKey, x: number, z: number, radius: number, ink: string, sacred: boolean): void {
+    const prev = this.active.get(key);
+    if (prev && prev.radius === radius && prev.mesh.position.x === x && prev.mesh.position.z === z) {
+      if (prev.ink !== ink) {
+        prev.mesh.material = this.paint(radius, ink, sacred);
+        prev.ink = ink;
+      }
+      return;
+    }
+    this.remove(key);
+    const mesh = new THREE.Mesh(this.patch(x, z, radius), this.paint(radius, ink, sacred));
+    mesh.position.set(x, 0, z);
+    mesh.renderOrder = 1;
+    this.active.set(key, { mesh, radius, ink });
+    this.scene.add(mesh);
+  }
+
+  // Match the ground mesh's split at each tile. Only triangles bordering the annulus are drawn.
+  private patch(cx: number, cz: number, radius: number): THREE.BufferGeometry {
+    const { width, height } = this.terrain.fogTexture.image;
+    const x0 = Math.max(0, Math.floor(cx-radius-.25)), x1 = Math.min(width, Math.ceil(cx+radius+.25));
+    const z0 = Math.max(0, Math.floor(cz-radius-.25)), z1 = Math.min(height, Math.ceil(cz+radius+.25));
+    const vertices: number[] = [], indices: number[] = [];
+    const stride = x1 - x0 + 1;
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) {
+        vertices.push(x-cx, this.terrain.getHeightAtWorld(x,z)+.048, z-cz);
+        if (x === x1 || z === z1 || Math.abs(Math.hypot(x+.5-cx,z+.5-cz)-radius) > .96) continue;
+        const i = (z-z0)*stride + x-x0;
+        indices.push(i,i+stride,i+1, i+1,i+stride,i+stride+1);
+      }
+    }
+    const patch = new THREE.BufferGeometry();
+    patch.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    patch.setIndex(indices);
+    return patch;
+  }
+
+  private paint(radius: number, ink: string, sacred: boolean): THREE.ShaderMaterial {
+    const key = radius + ink;
+    let paint = this.paints.get(key);
+    if (paint) return paint;
+    paint = new THREE.ShaderMaterial({
+      uniforms: { vision: { value: this.terrain.fogTexture }, ink: { value: new THREE.Color(ink) },
+        radius: { value: radius }, sacred: { value: sacred } },
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+      vertexShader: `varying vec2 local, ground;
+        void main() {
+          local = position.xz;
+          vec4 p = modelMatrix * vec4(position,1.0);
+          ground = p.xz;
+          gl_Position = projectionMatrix * viewMatrix * p;
+        }`,
+      fragmentShader: `uniform sampler2D vision; uniform vec3 ink; uniform float radius; uniform bool sacred;
+        varying vec2 local, ground;
+        void main() {
+          if (texelFetch(vision, ivec2(floor(ground)), 0).b < .5) discard;
+          float d = length(local) - radius, aa = max(.008, fwidth(d));
+          float edge = abs(d);
+          float core = 1. - smoothstep(.014, .019 + aa, edge);
+          float halo = 1. - smoothstep(.018, .10 + aa, edge);
+          float turn = atan(local.y,local.x) / 6.2831853;
+          float segment = cos(turn * 6.2831853 * floor(radius * 7.));
+          float dash = smoothstep(-.43 - fwidth(segment), -.38 + fwidth(segment), segment);
+          float alpha = (.74 * core + .17 * halo) * (sacred ? 1. : dash);
+          if (sacred) {
+            float arc = smoothstep(.62,.90,cos(turn*50.26548));
+            alpha += .57 * arc * (1. - smoothstep(.014,.022+aa,abs(d+.13)));
+          }
+          if (alpha < .01) discard;
+          gl_FragColor = vec4(mix(ink, vec3(1.,.93,.74), .13*core), alpha);
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.paints.set(key, paint);
+    return paint;
+  }
+
+  remove(key: FieldKey): void {
+    const ring = this.active.get(key);
+    if (!ring) return;
+    ring.mesh.removeFromParent();
+    ring.mesh.geometry.dispose();
+    this.active.delete(key);
+  }
+
+  dispose(): void {
+    for (const key of this.active.keys()) this.remove(key);
+    this.paints.forEach(paint => paint.dispose());
+    this.paints.clear();
   }
 }
 

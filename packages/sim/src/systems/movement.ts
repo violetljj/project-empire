@@ -313,7 +313,10 @@ export class MovementSystem {
           if (next) {
             const look = toward(e, next, 18_000);
             const local = { x: e.x + look.x, y: e.y + look.y };
-            const detour = aroundParked(ctx.nav, a, local, p, ctx.spatial, e.waypoints.length === 1 ? occupied : agents);
+            const detour = aroundParked(
+              ctx.nav, a, local, p, ctx.spatial,
+              e.waypoints.length === 1 || state.attempts >= 2 ? occupied : agents,
+            );
             if (detour.length) {
               const reached = local.x === next.x && local.y === next.y;
               e.waypoints.splice(0, reached ? 1 : 0, ...detour);
