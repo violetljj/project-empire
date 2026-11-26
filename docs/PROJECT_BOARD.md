@@ -20,13 +20,19 @@
 | **M6** | **深度经济协同 · 一田一农 · 八文明规则级异化 · 神圣遗址 · 3D 资产 Wave 4**（农田严格 1/1 单农与磨坊自动吸附；空间影响圈邻接协同/城堡烽火网；通用 `EffectHook` 执行器激活 8 文明规则差异；神圣遗址僧侣占领产金与全占倒计时；分权 AI 副官全权/内政/军团；绵羊/鹿/浆果/棕榈/农田/铁匠铺/市场/修道院/攻城厂/遗址 10 件 PBR 精雕；修复多航点寻路拥堵死锁） | ✅ 已完成 (本轮归档) | **119/119 单测全绿**、**81/81 GLB PASS**、**55 实体 · 53 科技 · 8 文明**、`data:lint --strict` **47/47 (100.0%)** 0 警告、`qa:visual` **8/8 PASS (116–238 FPS · 均 194.3 FPS)**、**大文件告警 0** |
 | **M7** | **时代双路线抉择 · 帝国威望与敕令 · 主动战技 · 冲车进驻 · 反攻城/加农炮 · 3D 资产 Wave 5**（封建/城堡/帝王 2 选 1 战略路线、威望累积与 3 大限时帝国敕令、盾墙/急行/齐射主动战技 `[F]`、冲车进驻 4 步兵加速加伤、重型扭力弩炮 & 重型加农炮 + 火药弹道爆炸与炮鸣号角音效；6 大非西欧文明主城 + 2 新攻城器 + 4 后期资产 12 件次世代 PBR 升维；AI 停滞工地自动续建 + 停靠泊位防撞增强） | ✅ 已完成 (本轮归档) | **125/125 单测全绿**、**83/83 GLB PASS（累计 50 件次世代 PBR）**、**57 实体 · 53 科技 · 8 文明**、`data:lint --strict` **49/49 (100.0%)** 0 警告、`qa:visual` **8/8 PASS · 0 报错 · 0px 溢出**、**大文件告警 0** |
 | **Wave 6** | **全库 100% 次世代 PBR 资产大一统 + 建筑自然融地渲染升级**（剩余 27 件建筑/精锐/投石机/道具 PBR 精雕 → 全库 **83/83 (100%)** 次世代齐平；6 张 **1024×1024** 高清无缝地表；Three.js 有机 FBM 融地土裙、接触阴影 AO、微浮雕地形与水面日照倒影） | ✅ 已完成 (本轮归档) | **125/125 单测全绿**、**83/83 GLB PASS (100% PBR 齐平)**、**6 张 1024px 地表**、`data:lint --strict` **49/49 (100.0%)**、`qa:visual` **全场景 0 报错**、**大文件告警 0** |
-| **M8** | **时代与兵种可视演进 · 建筑兵种大扩编 · 8 文明专属特色建筑**（全文明 4 时代建筑蜕变 + 兵种 4 阶可视换装；粮仓/工匠行会/皇家兵工厂/要塞箭堡 4 新建筑 + 重弩手/骆驼骑兵/火绳枪手/攻城爆破手 4 新兵种 + 8 大文明各自 1 座专属特色建筑，含全套 Blender 5.3 PBR 模型） | 🔄 准备启动 | 100% 声明式零硬编码 + 100% 新模型 PBR 覆盖 + `qa:visual` 实机验收 |
+| **M8A** | **画质与体验质变：电影级光影(SSAO/黄金时刻) · 零闪烁 · 4 时代建筑/4 阶兵种蜕变 · 资源受损重构 · 防穿模 · 活体动态 · 核心 10 模型重制 · 智能 AI** | 🔄 进行中 | 全面回应实机全部 8 项画质/动画/穿模/AI 反馈，**4 线并发零重叠** |
+| **M8B** | **帝国内容大扩编：经济/科技/军事/防御 4 大新通用建筑 + 4 大新通用兵种 + 8 大文明专属特色建筑**（含全套 Blender 5.3 PBR 模型） | 📋 紧随 M8A | 100% 声明式零硬编码 + 100% 新模型 PBR 覆盖 |
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/`）
+## 2. 当前活跃工单（`docs/tasks/` — M8A 画质质变 · 时代蜕变 · 物理防穿模 · 智能 AI）
 
-> Wave 6（`TASK-043..046`）已验收归档；下一波 **M8（时代/兵种可视演进 + 建筑/兵种/8 文明专属特色建筑大扩编）** 工单即将派发。
+| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
+| :--- | :--- | :--- | :--- | :---: |
+| [TASK-047](./tasks/TASK-047-m8a-anti-clipping-physics-and-smart-ai.md) | 物理防穿模引擎革命 + 智能 AI 战术/内政大升级 | Codex 1 | `packages/sim/src/{nav,ai}/**`, `systems/{movement,combat,wildlife}.ts`, `tests/m8-anti-clipping-and-ai.test.ts` | 🔄 进行中 |
+| [TASK-048](./tasks/TASK-048-m8a-core-10-assets-remaster-and-animal-rigs.md) | 核心高频 10 大 3D 资产旗舰级重制 + 动物真骨骼动画 + 资源分层网格 | Codex 2 | `blender/gen_wave7_core_remaster.py` + 10 个核心 `.glb` | 🔄 进行中 |
+| [TASK-049](./tasks/TASK-049-m8a-age-unit-evolution-resource-fx-and-living-motion.md) | 全文明 4 时代建筑蜕变 + 兵种 4 阶可视换装 + 资源受损重构 + 活体动态 | Codex 3 | `client/src/render/{evolution-visuals,living-motion,resource-visuals,world-renderer}.ts` | 🔄 进行中 |
+| [TASK-050](./tasks/TASK-050-m8a-cinematic-lighting-ssao-and-zero-flicker.md) | 电影级光影大换血（黄金时刻/4096 阴影/SSAO/色彩分级）+ 零闪烁分层管线 | Codex 4 | `client/src/render/{battle-lighting,post-fx,ssao-grade-pass,terrain-builder,atmosphere-fx,selection-rings,building-lifecycle-fx,camera-rig}.ts` | 🔄 进行中 |
 
 ### 3D 次世代 PBR 资产升级波次追踪（✅ 全库 83/83 + 6 张 1024px 地表 100% 齐平！）
 - **Wave 1 (✅ M4A 已完工 · 8 件)**：`oak_tree`, `pine_tree`, `gold_mine`, `town_center_west_europe_dark`, `castle_west_europe_castle`, `villager`, `knight`, `archer`
