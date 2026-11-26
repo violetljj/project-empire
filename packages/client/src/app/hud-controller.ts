@@ -170,18 +170,29 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
       </div>
     `);
 
-    setMarkup(selQueueEl, (first.productionQueue ?? [])
-      .map((q, index) => {
-        const p = Math.round((q.progressTicks / q.totalTicks) * 100);
-        const label =
-          q.kind === 'unit'
-            ? registry.entities.get(q.id)?.displayName ?? q.id
-            : q.kind === 'tech'
-              ? registry.techs.get(q.id)?.displayName ?? q.id
-              : registry.ages.get(q.id as 'feudal')?.displayName ?? q.id;
-        return `<div class="queue-pill"><div class="queue-bar-bg" style="width:${p}%"></div><span>${index === 0 ? '进行中' : '等候'} · ${label}</span><span>${p}%</span></div>`;
-      })
-      .join(''));
+    const queue = first.productionQueue ?? [];
+    const queueLabel = (q: (typeof queue)[number]) =>
+      q.kind === 'unit'
+        ? registry.entities.get(q.id)?.displayName ?? q.id
+        : q.kind === 'tech'
+          ? registry.techs.get(q.id)?.displayName ?? q.id
+          : registry.ages.get(q.id as 'feudal')?.displayName ?? q.id;
+    const queueIcon = (q: (typeof queue)[number]) => {
+      if (q.kind !== 'unit') return hudIcon(q.kind === 'tech' ? 'research' : 'ageUp');
+      const url = assets.getIconUrl(q.id, first.archStyle, first.age);
+      return url ? `<img src="${url}" alt="" />` : hudIcon('sword');
+    };
+    const head = queue[0];
+    const headPct = head ? Math.round((head.progressTicks / Math.max(1, head.totalTicks)) * 100) : 0;
+    setMarkup(selQueueEl, head ? `
+      <div class="queue-head">
+        <span class="queue-icon">${queueIcon(head)}</span>
+        <div class="queue-body">
+          <div class="queue-row"><b>${queueLabel(head)}</b><span>${headPct}%</span></div>
+          <div class="queue-track"><i style="width:${headPct}%"></i></div>
+        </div>
+      </div>
+      ${queue.length > 1 ? `<div class="queue-rest"><small>等候</small>${queue.slice(1).map((q) => `<span class="queue-chip" title="${queueLabel(q)}">${queueIcon(q)}</span>`).join('')}</div>` : ''}` : '');
     setMarkup(selGridEl, '');
   } else {
     selTitleEl.textContent = '已选队伍';

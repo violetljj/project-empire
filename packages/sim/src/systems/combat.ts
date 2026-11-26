@@ -9,6 +9,7 @@ import {
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile } from '@empire/math';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState, SimProjectile } from '../types.js';
+import { getStance, isHostile } from './diplomacy.js';
 
 export interface CombatContext {
   tick: number;
@@ -21,7 +22,7 @@ export interface CombatContext {
   mapWidth: number;
   events: SimEvent[];
   getDef: (entity: SimEntity) => EntityDef;
-  isTileVisible: (team: number, tx: number, ty: number) => boolean;
+  isTileVisible: (playerId: PlayerId, tx: number, ty: number) => boolean;
   onEntityDied: (entity: SimEntity) => void;
 }
 
@@ -67,12 +68,17 @@ export function stepCombatSystem(ctx: CombatContext): void {
   // 2. Unit / defensive building combat
   for (const id of orderedIds) {
     const attacker = ctx.entities.get(id);
+    if (!attacker) continue;
+    const order = attacker.commandQueue[0];
+    if (order?.kind === 'attack' && (attacker.action !== 'attacking' || order.targetId !== attacker.targetEntityId)) {
+      attacker.commandQueue.shift();
+    }
     if (
-      !attacker ||
       attacker.action === 'dead' ||
       !attacker.isComplete ||
       attacker.garrisonedInId !== undefined ||
       attacker.action === 'building' ||
+      attacker.action === 'repairing' ||
       attacker.action === 'gathering' ||
       attacker.action === 'returning'
     ) {
@@ -90,11 +96,13 @@ export function stepCombatSystem(ctx: CombatContext): void {
     let target =
       attacker.targetEntityId !== undefined ? ctx.entities.get(attacker.targetEntityId) : undefined;
 
+    const forceNeutral = attacker.commandQueue[0]?.kind === 'attack';
     if (attacker.targetEntityId !== undefined &&
-        (!target || !canTarget(ctx, attacker, target, aDef, owner.team, weapon, canChase))) {
+        (!target || !canTarget(ctx, attacker, target, aDef, owner, weapon, canChase, forceNeutral))) {
+      if (forceNeutral) attacker.commandQueue.shift();
       attacker.targetEntityId = undefined;
       target = undefined;
-      if (attacker.action === 'attacking') {
+      if (attacker.action === 'idle' || attacker.action === 'attacking') {
         attacker.waypoints = [];
         attacker.action = attacker.attackMoveTarget ? 'moving' : 'idle';
       }
@@ -102,7 +110,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
 
     // Auto-acquire enemy within aggro range if idle or attack-moving
     if (!target && attacker.stance !== 'no_attack' && (attacker.action === 'idle' || attacker.attackMoveTarget)) {
-      target = findNearestEnemy(ctx, orderedIds, attacker, aDef, owner.team, weapon, canChase);
+      target = findNearestEnemy(ctx, orderedIds, attacker, aDef, owner, weapon, canChase);
       if (target) attacker.targetEntityId = target.id;
     }
 
@@ -180,10 +188,9 @@ function applyProjectileImpact(ctx: CombatContext, proj: SimProjectile, orderedI
     for (const id of orderedIds) {
       const entity = ctx.entities.get(id);
       if (!entity || entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
-      if (!proj.friendlyFire && owner) {
-        const otherOwner = ctx.players.get(entity.ownerId);
-        if (otherOwner && otherOwner.team === owner.team) continue;
-      }
+      // Only a weapon with splash friendly fire can hit an ally incidentally.
+      if (owner && (!proj.friendlyFire || id === proj.targetEntityId) &&
+          getStance(owner, entity.ownerId) === 'ally') continue;
       const hitDistSq = (entity.x - proj.targetX) ** 2 + (entity.y - proj.targetY) ** 2;
       if (hitDistSq <= radiusSq) {
         const def = ctx.getDef(entity);
@@ -201,7 +208,7 @@ function applyProjectileImpact(ctx: CombatContext, proj: SimProjectile, orderedI
   } else if (proj.targetEntityId !== undefined) {
     const target = ctx.entities.get(proj.targetEntityId);
     if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) return;
-    if (owner && !proj.friendlyFire && ctx.players.get(target.ownerId)?.team === owner.team) return;
+    if (owner && getStance(owner, target.ownerId) === 'ally') return;
     const def = ctx.getDef(target);
     if (!def.health) return;
     const tElev = ctx.elevation[milliToTile(target.y) * ctx.mapWidth + milliToTile(target.x)] ?? 1;
@@ -235,11 +242,12 @@ function strikeRange(weapon: WeaponDef, target: EntityDef): number {
 }
 
 function canTarget(
-  ctx: CombatContext, attacker: SimEntity, target: SimEntity, aDef: EntityDef, team: number,
-  weapon: WeaponDef, canChase: boolean,
+  ctx: CombatContext, attacker: SimEntity, target: SimEntity, aDef: EntityDef, owner: SimPlayerState,
+  weapon: WeaponDef, canChase: boolean, forceNeutral = false,
 ): boolean {
-  if (target.action === 'dead' || target.garrisonedInId !== undefined ||
-      ctx.players.get(target.ownerId)?.team === team) return false;
+  if (target.action === 'dead' || target.garrisonedInId !== undefined) return false;
+  const other = ctx.players.get(target.ownerId);
+  if (other && !isHostile(owner, other) && !(forceNeutral && getStance(owner, other.playerId) === 'neutral')) return false;
   const targetDef = ctx.getDef(target);
   if (!targetDef.health) return false;
   const d2 = distanceSquared(attacker, target);
@@ -249,12 +257,12 @@ function canTarget(
   const ty = milliToTile(target.y);
   const sightDistance = (tx - milliToTile(attacker.x)) ** 2 + (ty - milliToTile(attacker.y)) ** 2;
   return (aDef.visionRadiusTiles > 0 && sightDistance <= aDef.visionRadiusTiles ** 2) ||
-    ctx.isTileVisible(team, tx, ty);
+    ctx.isTileVisible(owner.playerId, tx, ty);
 }
 
 function findNearestEnemy(
   ctx: CombatContext, orderedIds: readonly EntityId[], attacker: SimEntity, aDef: EntityDef,
-  team: number, weapon: WeaponDef, canChase: boolean,
+  owner: SimPlayerState, weapon: WeaponDef, canChase: boolean,
 ): SimEntity | undefined {
   let best: SimEntity | undefined;
   let bestSq = aDef.combat!.aggroRangeMilli ** 2;
@@ -264,7 +272,7 @@ function findNearestEnemy(
     const d2 = distanceSquared(attacker, candidate);
     // IDs ascend, so the first candidate wins ties (including at the aggro limit).
     if (d2 > bestSq || (best && d2 === bestSq)) continue;
-    if (!canTarget(ctx, attacker, candidate, aDef, team, weapon, canChase)) continue;
+    if (!canTarget(ctx, attacker, candidate, aDef, owner, weapon, canChase)) continue;
     bestSq = d2;
     best = candidate;
   }

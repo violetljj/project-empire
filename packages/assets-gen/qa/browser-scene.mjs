@@ -10,12 +10,20 @@ function check(ok, message) {
 
 function meshStats(group, teamMaterial) {
   let triangles=0, teamMeshes=0;
+  let painted = false, hasPigment = false;
   const images = new Set();
   group.traverse(mesh => {
     if (!mesh.isMesh) return;
     triangles += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count)/3;
     for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
       if (mat === teamMaterial) teamMeshes++;
+      if (mat.name.startsWith('PBR ')) {
+        painted = true;
+        const color = mesh.geometry.getAttribute('color');
+        for (let i=0; color && !hasPigment && i<color.count; i++) {
+          hasPigment = Math.min(color.getX(i), color.getY(i), color.getZ(i)) < .9;
+        }
+      }
       for (const t of Object.values(mat)) {
         if (!t?.isTexture) continue;
         const src=t.source.data;
@@ -24,6 +32,7 @@ function meshStats(group, teamMaterial) {
       }
     }
   });
+  check(!painted || hasPigment, 'PBR miniature lost its painted vertex colors during export');
   return {triangles,teamMeshes,images:images.size};
 }
 
@@ -88,7 +97,7 @@ async function verify() {
     const other=meshStats(b.group,colors[1]);
     check(stats.triangles===expected[entry.id].triangles,entry.id+' geometry or manifest resolution mismatch');
     if (entry.id==='prop_flowers_grass') check(stats.triangles<=180,'groundcover exceeds 180 triangles');
-    if (entry.id==='castle_west_europe_castle') check(stats.triangles<=5500,'castle exceeds 5,500 triangles');
+    if (entry.id==='castle_west_europe_castle') check(stats.triangles<=12500,'remastered castle exceeds 12,500 triangles');
     check(stats.images===expected[entry.id].images,entry.id+' texture source count mismatch');
     check(a.group!==b.group && !meshStats(a.group,colors[1]).teamMeshes,entry.id+' shares player materials incorrectly');
     const blue=render(a.group);

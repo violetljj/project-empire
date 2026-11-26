@@ -1,11 +1,6 @@
-"""Painted forest, ore and reliquary studies for the miniature landscape.
-
-gen_nature_pack imports the revised spruce and gold seam. The CLI adds the
-deciduous tree, palm, deer and relic to the same nature directory.
-"""
+"""Build the oak, date palm, stag and reliquary for the miniature landscape."""
 from math import cos, sin, tau, pi
 from pathlib import Path
-import random
 import sys
 
 import bpy
@@ -15,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from building_craft import Joinery, palette
 from common_utils import export_glb, make_pbr_material, reset_scene
 from generator_cli import generator_args, selected_assets
-from wilds_paint import add_sprays, apply_atlas
+from hero_ecology import build_oak_tree
+from wilds_paint import apply_atlas
 
 
 PIGMENTS = {
@@ -60,29 +56,12 @@ class Landscape(Joinery):
         super().__init__()
         self.joint = None
         self.groups = {}
-        self.brush_uv = {}
-        self.species = None
 
     def solid(self, points, faces, mat):
         start = len(self.verts)
         super().solid(points, faces, mat)
         if self.joint:
             self.groups.setdefault(self.joint, []).extend(range(start, len(self.verts)))
-
-    def spray(self,x,y,z,angle,length,width,droop):
-        """Folded painted twigs fan directly from the crown into its silhouette."""
-        forward=Vector((cos(angle),sin(angle),0))
-        side=Vector((-sin(angle),cos(angle),0))
-        base=Vector((x,y,z))
-        points=[]
-        for t,width_at_t in [(0,width*.67),(1,width*.88)]:
-            axis=base+forward*length*t+Vector((0,0,.06*sin(pi*t)-droop*t))
-            points.extend([axis-side*width_at_t/2-Vector((0,0,.018)),
-                           axis+side*width_at_t/2+Vector((0,0,.048))])
-        start=len(self.verts)
-        self.solid(points,[(0,2,3,1)],"spray")
-        for index,uv in enumerate([(0,0),(0,1),(1,0),(1,1)]):
-            self.brush_uv[start+index]=uv
 
     def buried_rings(self, rings, material):
         # The root of a crystal, limb or ore ledge is embedded in opaque geometry.
@@ -122,23 +101,9 @@ class Landscape(Joinery):
         self.verts = [v+offset for v in self.verts]
         obj = self.object(name, pigments(), ao=True)
         apply_atlas(obj, self.materials, offset)
-        if self.brush_uv:
-            add_sprays(obj.data,bpy.data.materials["MAT_FOLIAGE_SPRAYS"], self.brush_uv, self.species)
         for joint, indices in self.groups.items():
             obj.vertex_groups.new(name=joint).add(indices, 1, 'REPLACE')
         return obj, offset
-
-
-def root_flare(g, radius):
-    for i in range(5):
-        a = i*tau/5+.25
-        c, s = cos(a), sin(a)
-        length = radius*(1+.12*sin(2*a))
-        p = [(0,0,.035),(c*length,s*length,.010),
-             (c*.12-s*.047,s*.12+c*.047,.012),(c*.12+s*.048,s*.12-c*.048,.012),
-             (c*.082,s*.082,.21),(c*.18,s*.18,.047)]
-        g.solid(p, [(0,2,1,3),(0,4,2),(0,3,4),(2,4,5),(4,3,5),(1,2,5),(3,1,5)],
-                ["bark_shade","bark","bark","lichen","bark_lit","lichen","lichen_gold"])
 
 
 def forest_floor(g, cx, cy):
@@ -146,129 +111,6 @@ def forest_floor(g, cx, cy):
         g.horizontal_rings([(cx+dx,cy+dy,0,r,r*.67),(cx+dx,cy+dy,.045,r*1.1,r*.72),
                             (cx+dx+.012,cy+dy,.09 if i<2 else .07,r*.66,r*.48)],
                            5,["shale"]+["slate"]*5+["rock_lit"]*5+["lichen"])
-
-
-def build_pine_tree(out_path):
-    reset_scene()
-    g = Landscape()
-    # A crooked spine carries horizontally fanned old boughs and an off-centre crown.
-    g.skin([(-.12,0,.025,.115),(-.10,-.02,.26,.095),(.015,-.025,.55,.083),
-            (.052,.018,.84,.063),(.164,.027,1.12,.048),(.140,.030,1.34,.030),
-            (.263,.038,1.52,.014)], 7, "bark")
-    first_root=len(g.verts)
-    root_flare(g,.31)
-    for v in g.verts[first_root:]:
-        v.x-=.12
-    forest_floor(g,-.103,0)
-    boughs=[((.00,-.02,.47),(-.42,-.02,.66),.23,.21),
-            ((.01,-.02,.57),(.39,.19,.76),.22,.21),
-            ((.03,0,.76),(-.26,-.27,.99),.22,.24),
-            ((.055,.01,.82),(.42,-.02,1.00),.26,.18),
-            ((.08,.012,.92),(-.15,.31,1.13),.23,.19),
-            ((.13,.02,1.10),(-.27,-.04,1.32),.23,.21),
-            ((.156,.03,1.17),(.38,.17,1.34),.21,.17),
-            ((.15,.03,1.34),(.24,-.095,1.52),.25,.22)]
-    rng=random.Random(993)
-    g.species="pine"
-    for idx,(start,end,w,d) in enumerate(boughs):
-        x,y,z=end
-        mid=(start[0]*.53+x*.47,start[1]*.50+y*.50,start[2]*.70+z*.30)
-        g.skin([(*start,.04 if idx<5 else .025),(*mid,.030),(*end,.012)],4,"bark_lit")
-        canopy_z=z+.077
-        for j in range(1):
-            a=idx*1.92+j*2.32
-            xx=x+.092*cos(a)
-            yy=y+.085*sin(a)
-            lift=.040*j+.020*rng.random()
-            reach=(.82+.18*rng.random())
-            count=7
-            rim=[]
-            for k in range(count):
-                t=tau*k/count+a
-                r=(1.15 if k%2 else .84)*reach*.80
-                rim.append((xx+w*r*cos(t),yy+d*r*sin(t),canopy_z+lift+.025*sin(t*2+.2)))
-            low=(xx,yy,canopy_z+lift-.056)
-            high=(xx+.034,yy-.022,canopy_z+lift+.103)
-            faces=[(count,k,(k+1)%count) for k in range(count)]+[(count+1,(k+1)%count,k) for k in range(count)]
-            colors=["spruce_deep"]*count+["spruce_light" if (k+j)%4==0 else "spruce_mid" for k in range(count)]
-            g.solid(rim+[low,high],faces,colors)
-        for j in range(2):
-            a=idx*.79+j*2.85
-            cx=x+w*.38*cos(a)
-            cy=y+d*.38*sin(a)
-            petal=[(cx+w*.45*cos(a+k*tau/6),cy+d*.50*sin(a+k*tau/6),
-                    canopy_z+.046+.021*cos(k*1.5)) for k in range(6)]
-            tip=(cx+.02,cy-.015,canopy_z+.142)
-            base=(cx,cy,canopy_z+.014)
-            g.solid(petal+[tip,base],[(i,(i+1)%6,6) for i in range(6)]+[(i,7,(i+1)%6) for i in range(6)],
-                    ["spruce_light" if (j+i)%4==0 else "spruce_mid" for i in range(6)]+["spruce"]*6)
-        for j in range(5):
-            a=idx*.68+j*tau/5
-            g.spray(x+.017*cos(a),y+.017*sin(a),canopy_z+.055*(j%2),a,
-                    w*(.96+.26*rng.random()),.17+.065*rng.random(),.012+.03*rng.random())
-    for v in g.verts:
-        v.x=.88*(v.x+.19*(v.z/1.75-.45))
-        v.y+=.14*(v.z/1.75-.45)
-    g.carve("Wind-carved highland pine")
-    export_glb(str(out_path), export_vertex_color='ACTIVE')
-
-
-def crown(g, rng, x,y,z, w,d,h, color, n=6):
-    """Interlocking scalloped pads with uneven rim breaks and an offset crest."""
-    rim=[]
-    cap=[]
-    for i in range(n):
-        a=i*tau/n+rng.uniform(-.12,.12)
-        r=rng.uniform(.84,1.12)
-        rim.append((x+w*r*cos(a),y+d*r*sin(a),z+h*rng.uniform(-.35,.09)))
-        cap.append((x+w*r*.66*cos(a+.28),y+d*r*.66*sin(a+.28),z+h*rng.uniform(.36,.75)))
-    bottom=(x,y,z-h*.63)
-    top=(x+w*.14,y-d*.12,z+h*.96)
-    inds=range(n)
-    faces=[(2*n,i,(i+1)%n) for i in inds]
-    faces += [(i,(i+1)%n,(i+1)%n+n,i+n) for i in inds]
-    faces += [(2*n+1,n+(i+1)%n,n+i) for i in inds]
-    g.solid(rim+cap+[bottom,top],faces,["oak_shade"]*n+[color]*n+[color]*n)
-
-
-def build_oak_tree(out_path):
-    reset_scene()
-    g=Landscape()
-    rng=random.Random(848)
-    root_flare(g,.36)
-    forest_floor(g,-.04,0)
-    g.skin([(0,0,.02,.157),(-.105,-.01,.32,.125),(.055,.007,.60,.116),
-            (.165,.030,.84,.100),(.08,.054,1.16,.056)], 6, "bark")
-    for angle, reach, base, top in [(3.24,.46,.52,.95),(-1.03,.43,.68,1.13),
-                                    (.76,.38,.71,1.19),(-2.05,.30,.86,1.34)]:
-        c,s=cos(angle),sin(angle)
-        g.skin([(.065,.004,base,.077),(c*reach*.6,s*reach*.6,base+.12,.058),
-                (c*reach,s*reach,top,.024)], 5, "bark_lit")
-    clusters=[(-.34,-.055,1.24,.36,.35,.27,"oak_green"),
-              (.25,-.26,1.42,.39,.33,.35,"oak_sage"),
-              (.34,.21,1.53,.35,.36,.32,"oak_green"),
-              (-.17,.29,1.58,.39,.32,.35,"oak_sage"),
-              (-.26,-.21,1.65,.33,.32,.31,"oak_lime"),
-              (.045,.045,1.83,.38,.36,.31,"oak_lime")]
-    g.species="oak"
-    for cluster in clusters:
-        x,y,z,w,d,h,color=cluster
-        crown(g,rng,x,y,z-.22,w*.72,d*.72,h*.53,color)
-        for j in range(2):
-            a=(j+.26)*pi+rng.uniform(-.42,.42)
-            xx=x+w*.47*cos(a)
-            yy=y+d*.47*sin(a)
-            crown(g,rng,xx,yy,z-.205+.032*j,w*.57,d*.55,h*.36,color,5)
-        phase=rng.uniform(0,tau)
-        for j in range(7):
-            angle=phase+j*tau/7
-            xx=x+w*.35*cos(angle)
-            yy=y+d*.35*sin(angle)
-            g.spray(xx,yy,z-.19+.042*(j%3),angle,w*.72,.212,.052)
-    for v in g.verts:
-        v.x*=.942
-    g.carve("Old split-limbed oak")
-    export_glb(str(out_path), export_vertex_color='ACTIVE')
 
 
 def build_palm_tree(out_path):
@@ -321,41 +163,6 @@ def build_palm_tree(out_path):
         v.y+=.12*(min(1,v.z/1.52)-.55)
     g.carve("Date palm with divided pinnae")
     export_glb(str(out_path), export_vertex_color='ACTIVE')
-
-def build_gold_mine(out_path):
-    reset_scene()
-    g=Landscape()
-    rng=random.Random(5410)
-    # A weathered gneiss rib with one dipping metal-bearing contact through each ledge.
-    for x,y,w,d,h,turn in [(-.08,.12,.42,.29,.49,.3),(.22,.13,.27,.24,.35,.9),
-                           (-.29,-.18,.23,.17,.22,1.0),(.18,-.21,.27,.18,.24,.32)]:
-        count=6
-        base=[(w*rng.uniform(.85,1.10)*cos(turn+i*tau/count),
-               d*rng.uniform(.88,1.08)*sin(turn+i*tau/count)) for i in range(count)]
-        rings=[]
-        for t,scale in [(0,.82),(.27,1),(.39,.97),(.44,.978),(1,.61)]:
-            rings.append([(x+px*scale+.11*t, y+py*scale, max(0,h*t+(px*.33-py*.23+.018*sin(12*py))*min(1,t*3)))
-                          for px,py in base])
-        bands=["shale","slate","ore","rock_lit"]
-        g.buried_rings(rings,["shale"]+[name for name in bands for i in range(count)]+["rock_lit"])
-    for x,y,z,rise,w,lean in [(-.16,-.035,.29,.31,.118,-.12),(-.028,-.02,.33,.35,.125,.105),
-                             (.123,.028,.28,.27,.110,.13),(-.26,-.17,.14,.19,.073,-.10),
-                             (.18,-.22,.14,.17,.079,-.035),(.30,.10,.23,.18,.091,.075)]:
-        n=5
-        phase=rng.uniform(0,tau)
-        rings=[]
-        for t,scale in [(0,.78),(.37,1.),(.74,.83),(1.,.30)]:
-            rings.append([(x+lean*t+w*scale*cos(phase+i*tau/n),
-                           y+.027*t+w*scale*sin(phase+i*tau/n),z+rise*t+.021*cos(phase+i*tau/n))
-                          for i in range(n)])
-        colors=["brass"]+["ore" if (i+j)%4 else "gold" for j in range(2) for i in range(n)]
-        colors+=["electrum" if i%3 else "gilt" for i in range(n)]+["electrum"]
-        g.buried_rings(rings,colors)
-    for x,y,size in [(-.36,-.36,.062),(.40,-.19,.046),(.11,-.409,.046),(-.035,-.31,.041),(.105,-.24,.038)]:
-        g.spec((x,y,.036),(size,size*.76,.035),"ore")
-    g.carve("Electrum seam in weathered gneiss")
-    export_glb(str(out_path), export_vertex_color='ACTIVE')
-
 
 def clipped_rectangle(x, y, z, width, depth, bevel):
     w,d=width/2,depth/2

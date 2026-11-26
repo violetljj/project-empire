@@ -12,6 +12,7 @@ import {
 } from '@empire/contracts';
 import { StateHasher, milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import { getStance, isHostile, isMutualAlly, takeSnapshotEvents } from '../systems/diplomacy.js';
 import type { EngineState } from './engine-state.js';
 
 export function computeStateHash(engine: SimEngine, state: EngineState): number {
@@ -19,7 +20,20 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
   h.writeInt(engine.tick);
   h.writeInt(state.nextEntityId);
   h.writeInt(state.nextProjectileSeq);
-  // Normal games retain their historical checkpoint format.
+  h.writeString(state.victoryMode);
+  h.writeInt(state.diplomacyLocked ? 1 : 0);
+  h.writeInt(state.gameOver ? 1 : 0);
+  h.writeInt(state.marketPrices.food);
+  h.writeInt(state.marketPrices.wood);
+  h.writeInt(state.marketPrices.stone);
+  const countdown = state.victoryCountdown;
+  h.writeString(countdown?.kind ?? '');
+  if (countdown) {
+    h.writeInt(countdown.ownerPlayerId);
+    h.writeInt(countdown.ownerTeam);
+    h.writeInt(countdown.remainingTicks);
+    h.writeInt(countdown.totalTicks);
+  }
   if (state.flags.instantBuild || state.flags.revealMode !== 'normal') {
     h.writeString('debug_set_flags');
     h.writeInt(state.flags.instantBuild ? 1 : 0);
@@ -35,6 +49,9 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(p.resources.stone);
     h.writeInt(p.population);
     h.writeString(p.age);
+    h.writeInt(p.defeated ? 1 : 0);
+    h.writeInt(p.autoReseedFarms ? 1 : 0);
+    for (const otherId of playerIds) h.writeString(getStance(p, otherId));
     h.writeInt(p.researchedTechIds.size);
     for (const techId of [...p.researchedTechIds].sort()) h.writeString(techId);
   }
@@ -53,12 +70,23 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(e.resourceFelled ? 1 : 0);
     h.writeString(e.action);
     h.writeInt(e.targetEntityId ?? -1);
+    const order = e.commandQueue[0];
+    h.writeInt(order?.kind === 'attack' ? order.targetId : -1);
     h.writeInt(e.gatherTargetId ?? -1);
     h.writeInt(e.dropOffTargetId ?? -1);
     h.writeInt(e.attackCooldownTicks);
     h.writeInt(e.carryingRelicId ?? -1);
     h.writeInt(e.relicCount ?? 0);
     h.writeInt(e.garrisonedInId ?? -1);
+    h.writeInt(e.gateLocked ? 1 : 0);
+    h.writeInt(e.gateOpen ? 1 : 0);
+    h.writeInt(e.townBellActive ? 1 : 0);
+    h.writeString(e.savedJob?.action ?? '');
+    h.writeInt(e.savedJob?.targetId ?? -1);
+    h.writeInt(e.tradeHomeMarketId ?? -1);
+    h.writeInt(e.tradeRemoteMarketId ?? -1);
+    h.writeString(e.tradeLeg ?? '');
+    h.writeInt(e.tradeGoldCarried ?? 0);
     const garrisonOrder = state.garrisonOrders.get(e.id);
     h.writeInt(garrisonOrder?.buildingId ?? -1);
     h.writeInt(garrisonOrder?.revision ?? -1);
@@ -100,6 +128,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
 export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView {
   const player = engine.players.get(playerId);
   if (!player) throw new Error(`Unknown playerId: ${playerId}`);
+  const fogGrid = engine.fog.getPlayerGrid(playerId);
 
   const ownEntities: VisibleEntityView[] = [];
   const visibleEnemies: VisibleEntityView[] = [];
@@ -131,7 +160,7 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
 
     const tx = milliToTile(e.x);
     const ty = milliToTile(e.y);
-    const fogVal = engine.fog.getTeamGrid(player.team)[ty * engine.map.width + tx] ?? 0;
+    const fogVal = fogGrid[ty * engine.map.width + tx] ?? 0;
 
     if (e.ownerId === GAIA_PLAYER_ID) {
       if ((fogVal >= FogState.EXPLORED && (e.resourceRemaining ?? 0) > 0) ||
@@ -140,7 +169,7 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
       }
     } else {
       const other = engine.players.get(e.ownerId);
-      if (other && other.team !== player.team && fogVal === FogState.VISIBLE) {
+      if (other && isHostile(player, other) && fogVal === FogState.VISIBLE) {
         visibleEnemies.push(viewItem);
       }
     }
@@ -159,7 +188,7 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
     ownEntities,
     visibleEnemies,
     visibleResources,
-    exploredRatio: engine.fog.getExploredRatio(player.team),
+    exploredRatio: engine.fog.getPlayerExploredRatio(playerId),
   };
 }
 
@@ -170,8 +199,7 @@ export function getRenderSnapshot(
   includeDebugOverlays = false,
 ): RenderSnapshot {
   const viewer = engine.players.get(viewerPlayerId);
-  const viewerTeam = viewer?.team ?? 0;
-  const fogGrid = new Uint8Array(engine.fog.getTeamGrid(viewerTeam));
+  const fogGrid = new Uint8Array(viewer ? engine.fog.getPlayerGrid(viewerPlayerId) : engine.fog.getTeamGrid(0));
   if (state.flags.revealMode === 'visible') fogGrid.fill(FogState.VISIBLE);
   if (state.flags.revealMode === 'explored') {
     for (let i = 0; i < fogGrid.length; i++) if (fogGrid[i] === FogState.UNEXPLORED) fogGrid[i] = FogState.EXPLORED;
@@ -199,7 +227,7 @@ export function getRenderSnapshot(
     const tx = milliToTile(e.x);
     const ty = milliToTile(e.y);
     const fogVal = fogGrid[ty * engine.map.width + tx] ?? 0;
-    const isFriendly = owner && owner.team === viewerTeam;
+    const isFriendly = owner && (viewer ? isMutualAlly(viewer, owner) : owner.team === 0);
     if (!isFriendly) {
       if (def.kind === 'unit' && fogVal < FogState.VISIBLE) continue;
       if (def.kind !== 'unit' && fogVal < FogState.EXPLORED) continue;
@@ -239,6 +267,9 @@ export function getRenderSnapshot(
       carryType: e.carryType,
       carryAmount: e.carryAmount,
       garrisonCount: e.garrisonedIds.length,
+      gateLocked: e.gateLocked,
+      gateOpen: e.gateOpen,
+      townBellActive: e.townBellActive,
       rallyX: e.rallyPoint?.x,
       rallyY: e.rallyPoint?.y,
       productionQueue: e.productionQueue.length > 0 ? e.productionQueue.map((q) => ({ ...q })) : undefined,
@@ -264,9 +295,11 @@ export function getRenderSnapshot(
     researchedTechIds: Array.from(p.researchedTechIds),
     score: p.score,
     defeated: p.defeated,
+    diplomacy: Object.fromEntries(p.diplomacy ?? []),
+    autoReseedFarms: p.autoReseedFarms ?? false,
   }));
 
-  const events = state.pendingEvents.splice(0, state.pendingEvents.length);
+  const events = takeSnapshotEvents(state, viewerPlayerId, engine.tick);
 
   return {
     tick: engine.tick,
@@ -289,6 +322,8 @@ export function getRenderSnapshot(
     })),
     fogGrid,
     debugFlags: { ...state.flags },
+    marketPrices: { ...state.marketPrices },
+    victoryCountdown: state.victoryCountdown && { ...state.victoryCountdown },
     events,
   };
 }

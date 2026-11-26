@@ -3,6 +3,8 @@ import { bindHudControls, mountHudChrome } from './app/hud-controller.js';
 import { bindInputEvents, scrollAtViewportEdge, selectNextIdleVillager } from './app/input-controller.js';
 import { SessionController } from './app/session-controller.js';
 import { renderDebugOverlay } from './render/debug-overlay.js';
+import { mountSettingsMenu } from './ui/settings-menu.js';
+import { initTheme } from './ui/theme.js';
 
 function startRenderLoop(session: SessionController): void {
   const fpsEl = document.getElementById('fps-badge')!;
@@ -44,10 +46,12 @@ function startRenderLoop(session: SessionController): void {
 }
 
 async function bootstrap(): Promise<void> {
+  initTheme();
   const session = new SessionController();
   syncOverlaySize();
   showLoadingToast();
   mountHudChrome();
+  mountSettingsMenu();
 
   await assets.init();
   bindInputEvents(session);

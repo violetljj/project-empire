@@ -6,7 +6,8 @@ import { DevDrawer } from '../ui/dev-drawer.js';
 import { SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
-import { assets, canvas, dismissBootSplash, game, minimapCanvas, registry, sendCommand, setAttackMoveMode, showToast, sound } from './game-state.js';
+import { assets, canvas, dismissBootSplash, game, minimapCanvas, registry, sendCommand, setAttackMoveMode, showAgeBanner, showToast, sound } from './game-state.js';
+import { AGE_ROMAN } from './entity-presentation.js';
 import { resetHudForSession, updateHud } from './hud-controller.js';
 
 function playSnapshotEvents(snapshot: RenderSnapshot): void {
@@ -20,7 +21,9 @@ function playSnapshotEvents(snapshot: RenderSnapshot): void {
         const wz = tc.y / MILLI_TILE;
         world.vfx.spawnAgeUpCelebration(wx, world.terrain.getHeightAtWorld(wx, wz), wz);
       }
-      showToast(`号角吹响！帝国晋升至【${registry.ages.get(e.newAge)?.displayName ?? e.newAge}】！`);
+      const ageName = registry.ages.get(e.newAge)?.displayName ?? e.newAge;
+      showAgeBanner(AGE_ROMAN[e.newAge] ?? '', ageName);
+      showToast(`号角吹响！帝国晋升至【${ageName}】`, 'success');
     } else if (e.type === 'building_completed' && e.ownerId === 0) {
       sound.playBuildComplete();
       const bEnt = snapshot.entities.find((x) => x.id === e.entityId);
@@ -30,7 +33,7 @@ function playSnapshotEvents(snapshot: RenderSnapshot): void {
         world.vfx.spawnBuildingComplete(wx, world.terrain.getHeightAtWorld(wx, wz), wz);
       }
       const bName = registry.entities.get(e.defId)?.displayName ?? e.defId;
-      showToast(`【${bName}】建造完成！`);
+      showToast(`【${bName}】建造完成`, 'success');
     } else if (e.type === 'entity_spawned' && e.ownerId === 0 && snapshot.tick > 5) {
       const d = registry.entities.get(e.defId);
       if (d?.kind === 'unit') sound.playTrainComplete();
@@ -55,7 +58,7 @@ function playSnapshotEvents(snapshot: RenderSnapshot): void {
       world.vfx.spawnBurst(wx, world.terrain.getHeightAtWorld(wx, wz), wz, 0xdc2626, 12, 1.8, 0.8);
     } else if (e.type === 'command_rejected' && e.playerId === 0) {
       sound.playError();
-      showToast(e.reason === 'insufficient_resources' ? '资源不足！' : '目标位置无法建造！');
+      showToast(e.reason === 'insufficient_resources' ? '资源不足' : '目标位置无法建造', 'error');
     }
   }
 }

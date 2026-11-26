@@ -208,6 +208,26 @@ export const ECONOMIC_BUILDINGS: EntityDef[] = [
     visionRadiusTiles: 1,
     visualAssetKey: 'farm',
   },
+  {
+    id: 'neutral_market',
+    name: 'Neutral Trading Post',
+    displayName: '中立古商驿',
+    kind: 'building',
+    age: 'dark',
+    tags: ['building', 'economic', 'trade_post', 'neutral_market', 'gaia'],
+    trainTicks: 0,
+    buildTicks: 0,
+    populationCost: 0,
+    populationProvided: 0,
+    formationRank: 10,
+    footprint: {
+      shape: 'grid', tilesX: 2, tilesY: 2,
+      passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: false,
+    },
+    health: { maxHp: 30000, armorByClass: { melee: 10, pierce: 12, building: 16 }, regenPerMinute: 0 },
+    visionRadiusTiles: 5,
+    visualAssetKey: 'market',
+  },
 ];
 
 export const MARKET: EntityDef = {
@@ -232,6 +252,7 @@ export const MARKET: EntityDef = {
     isGate: false,
   },
   health: { maxHp: 1800, armorByClass: { melee: 1, pierce: 8, building: 0 }, regenPerMinute: 0 },
+  production: { trainableIds: ['trade_cart'], researchableIds: [], canAdvanceAge: false },
   visionRadiusTiles: 6,
   visualAssetKey: 'market',
 };

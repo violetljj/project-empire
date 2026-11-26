@@ -24,7 +24,7 @@ from common_utils import (
 )
 
 
-from gen_wilds import build_gold_mine, build_pine_tree
+from hero_ecology import build_gold_mine, build_pine_tree
 from forage_quarry import build_berry_bush, build_stone_mine
 from generator_cli import generator_args, selected_assets
 

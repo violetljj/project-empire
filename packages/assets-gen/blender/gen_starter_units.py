@@ -269,13 +269,33 @@ def build_unit(kind, out_dir):
     reset_scene()
     mesh = UnitMesh(kind)
     mesh.bone("Root",(0,0,0))
-    if kind in CAVALRY:
-        horse(mesh,kind=="knight")
-    human(mesh,kind,.395 if kind in CAVALRY else 0)
+    hero = kind in {"villager", "archer", "knight"}
+    if hero:
+        from hero_figures import finish, human as sculpt_hero, pigments, ranger_tackle, work_axe
+        from hero_figures_mount import destrier
+        pigments(mesh)
+        height = .395 if kind=="knight" else 0
+        if kind=="knight":
+            destrier(mesh)
+        sculpt_hero(mesh,kind,height)
+        if kind=="knight":
+            sword(mesh.brush("Fore.R",height),-.169)
+            shield(mesh.brush("Fore.L",height),.178,False)
+        elif kind=="archer":
+            ranger_tackle(mesh)
+        else:
+            work_axe(mesh.brush("Fore.R"))
+    else:
+        if kind in CAVALRY:
+            horse(mesh, False)
+        human(mesh,kind,.395 if kind in CAVALRY else 0)
     arm = mesh.assemble()
+    if hero:
+        finish(mesh, arm)
     animate_unit(arm,kind,kind in CAVALRY)
+    surface_options = {"export_tangents": True, "export_vertex_color": "ACTIVE"} if hero else {}
     export_glb(os.path.join(out_dir, kind+".glb"), rigid_parts=True, export_animation_mode="ACTIONS",
-               export_skins=True, export_force_sampling=False)
+               export_skins=True, export_force_sampling=False, **surface_options)
 
 
 if __name__ == "__main__":

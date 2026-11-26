@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FogState } from '@empire/contracts';
 import { FOG_GLSL } from './terrain-builder.js';
+import { fogPaletteUniforms } from './scene-palette.js';
 
 interface FogMaterials {
   lit: THREE.Material | THREE.Material[];
@@ -76,6 +77,7 @@ export class SceneryFog {
       shader.uniforms.uFogTex = { value: this.texture };
       shader.uniforms.uTileSize = { value: this.tileSize };
       shader.uniforms.uVisibilityLimit = { value: remembered ? 0 : 1 };
+      Object.assign(shader.uniforms, fogPaletteUniforms);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
         .replace('#include <project_vertex>', `#include <project_vertex>

@@ -10,6 +10,7 @@ import {
 import { atan2MilliDeg, distMilli } from '@empire/math';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { isMutualAlly } from './diplomacy.js';
 
 export interface EconomyContext {
   tick: number;
@@ -78,12 +79,15 @@ export function isWithinInteractReach(actor: SimEntity, actorDef: EntityDef, tar
   let dx = Math.abs(actor.x - target.x);
   let dy = Math.abs(actor.y - target.y);
   const radius = actorDef.footprint.radiusMilli ?? 300;
-  if (targetDef.resourceNode?.isFarm) return dx * dx + dy * dy <= 1100 ** 2;
+  if (targetDef.resourceNode?.isFarm && actor.action !== 'repairing') return dx * dx + dy * dy <= 1100 ** 2;
   if (fp.shape === 'circle') return dx * dx + dy * dy <= computeInteractReach(targetDef, radius) ** 2;
 
   dx = Math.max(0, dx - (fp.tilesX ?? 1) * MILLI_TILE / 2);
   dy = Math.max(0, dy - (fp.tilesY ?? 1) * MILLI_TILE / 2);
-  const reach = radius + (targetDef.kind === 'building' ? 420 : 380);
+  // Repair routes dock at perimeter tile centres. At a corner that leaves 708 milli
+  // to the footprint, plus the movement system's 24-milli waypoint arrival tolerance.
+  const reach = actor.action === 'repairing' ? Math.max(radius + 420, 708) + 24
+    : radius + (targetDef.kind === 'building' ? 420 : 380);
   return dx * dx + dy * dy <= reach * reach;
 }
 
@@ -120,6 +124,34 @@ export function stepEconomySystem(ctx: EconomyContext): void {
     if (!owner) continue;
 
     if (e.action === 'idle' && e.carryAmount === 0) e.villagerRole = 'idle';
+
+    if (e.action === 'repairing') {
+      const target = e.targetEntityId === undefined ? undefined : ctx.entities.get(e.targetEntityId);
+      const targetOwner = target && ctx.players.get(target.ownerId);
+      if (target && targetOwner && isMutualAlly(owner, targetOwner) && target.isComplete &&
+          target.action !== 'dead' && target.garrisonedInId === undefined && target.hp < target.maxHp) {
+        const targetDef = ctx.getDef(target);
+        const masonry = targetDef.cost !== undefined && targetDef.cost.stone > targetDef.cost.wood;
+        if (owner.resources.wood > 0 && (!masonry || owner.resources.stone > 0)) {
+          e.villagerRole = 'builder';
+          if (!isWithinInteractReach(e, def, target, targetDef)) continue;
+          e.waypoints.length = 0;
+          e.facingMilliDeg = atan2MilliDeg(target.y - e.y, target.x - e.x);
+          const damage = target.maxHp - target.hp;
+          // Charge once per 25 HP (plus one stone per 100 HP for masonry), including the final partial bundle.
+          const wood = Math.ceil(damage / 25), stone = Math.ceil(damage / 100);
+          const remaining = Math.max(0, damage - Math.floor(def.gatherer.buildPowerPerTick * 3 / 2),
+            (wood - owner.resources.wood) * 25, masonry ? (stone - owner.resources.stone) * 100 : 0);
+          owner.resources.wood -= wood - Math.ceil(remaining / 25);
+          if (masonry) owner.resources.stone -= stone - Math.ceil(remaining / 100);
+          target.hp = target.maxHp - remaining;
+          if (remaining > 0 && owner.resources.wood > 0 && (!masonry || owner.resources.stone > 0)) continue;
+        }
+      }
+      e.targetEntityId = undefined;
+      gatherOrIdle(ctx, e);
+      continue;
+    }
 
     if (e.action === 'building') {
       const site = e.targetEntityId === undefined ? undefined : ctx.entities.get(e.targetEntityId);
@@ -193,7 +225,17 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         const taken = Math.min(whole, remaining, room);
         e.carryAmount += taken;
         node.resourceRemaining = remaining - taken;
-        if (node.resourceRemaining <= 0) ctx.onResourceDepleted(node);
+        if (node.resourceRemaining === 0) {
+          const resource = nodeDef.resourceNode;
+          const farmOwner = ctx.players.get(node.ownerId);
+          const reseedCost = nodeDef.cost?.wood ?? 0;
+          if (resource?.isFarm && farmOwner?.autoReseedFarms && farmOwner.resources.wood >= reseedCost) {
+            farmOwner.resources.wood -= reseedCost;
+            node.resourceRemaining = resource.initialAmount;
+          } else {
+            ctx.onResourceDepleted(node);
+          }
+        }
       }
 
       if (e.carryAmount >= def.gatherer.carryCapacity || (node.resourceRemaining ?? 0) <= 0) {

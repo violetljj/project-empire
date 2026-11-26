@@ -28,9 +28,12 @@ import { computeStateHash, exportReplay, getPlayerView, getRenderSnapshot } from
 import { stepGarrisonOrders } from './engine/unit-orders.js';
 import { NavGrid } from './nav/nav-grid.js';
 import { stepCombatSystem } from './systems/combat.js';
+import { initializeDiplomacy } from './systems/diplomacy.js';
 import { stepEconomySystem } from './systems/economy.js';
 import { FogOfWarSystem } from './systems/fog.js';
 import { stepRelicMonkSystem } from './systems/relic-monk.js';
+import { stepTradeAndGatesSystem } from './systems/trade-civic.js';
+import { startRegicide, stepVictorySystem } from './systems/victory.js';
 import { WildlifeSystem } from './systems/wildlife.js';
 import type { SimEntity, SimInitConfig, SimPlayerState, SimProjectile } from './types.js';
 
@@ -91,6 +94,7 @@ export class SimEngine {
       }
     }
 
+    initializeDiplomacy(this.players);
     this.fog = new FogOfWarSystem(config.map.width, config.map.height, Array.from(this.players.values()));
 
     // Spawn Gaia / Map placements
@@ -129,6 +133,7 @@ export class SimEngine {
       }
     }
 
+    startRegicide(this, this.state);
     recomputePopulations(this, this.state);
     this.fog.update(Array.from(this.entities.values()), this.players, this.registry);
   }
@@ -191,6 +196,7 @@ export class SimEngine {
       onResourceDepleted: node => resourceDepleted(this, this.state, node),
     });
 
+    stepTradeAndGatesSystem(this, this.state);
     stepProduction(this, this.state);
 
     stepCombatSystem({
@@ -202,7 +208,7 @@ export class SimEngine {
       nav: this.nav,
       elevation: this.map.elevation,
       mapWidth: this.map.width,
-      isTileVisible: (team, x, y) => this.fog.isTileVisible(team, x, y),
+      isTileVisible: (playerId, x, y) => this.fog.isTileVisibleForPlayer(playerId, x, y),
       events: this.state.pendingEvents,
       getDef: (e) => this.getDefForEntity(e),
       onEntityDied: (entity) => {
@@ -230,6 +236,8 @@ export class SimEngine {
     if (this.tick % 2 === 0) {
       this.fog.update(Array.from(this.entities.values()), this.players, this.registry);
     }
+
+    if (!this.state.gameOver) stepVictorySystem(this, this.state);
 
     // Periodic deterministic state hash checkpoint
     if (this.tick % 100 === 0) {

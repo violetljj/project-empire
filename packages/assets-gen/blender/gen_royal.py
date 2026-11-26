@@ -8,10 +8,11 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from building_craft import Joinery, barrel, doorway, fence, pennant, plot, ridge_cloth, shield, timber_hall, window
+from building_craft import Joinery, barrel, doorway, fence, pennant, plot, ridge_cloth, shield, window
 from architectural_paint import apply_architectural_paint
 from common_utils import add_socket, export_glb, reset_scene
 from generator_cli import generator_args, selected_assets
+from hero_royal import PROFILE, carved_gatepost, keep_crown, lamp, stone_well, thatched_hall, tower
 from royal_masonry import (TAU, battlement, clipped, crest_banner, lancet, masonry_face,
                            opening, place, remove_buried_faces, roof_panels, royal_palette, spun, turret)
 
@@ -122,7 +123,7 @@ def trestle(g,x,y,z):
 def dark_hall(g):
     court(g)
     # Open shire moot: old longhouse to the rear, public bench and bell facing the square.
-    timber_hall(g,-.43,.38,1.80,1.93,1.24,.82,False)
+    thatched_hall(g,-.43,.38)
     front=.38-1.93/2
     doorway(g,-.43,front,.105,.47,.84)
     for dx in (-.62,.62):
@@ -143,7 +144,7 @@ def dark_hall(g):
     g.front([(-1.03,1.17),(-.43,1.62),(.17,1.17)],front-.34,.10,"rush")
     for side in (-1,1):
         g.stick((-.43+side*.63,front-.36,1.14),(-.43,front-.36,1.64),.078,"wood")
-    ridge_cloth(g,-.43,.33,1.24,1.94,.82,.32)
+    ridge_cloth(g,-.43,.33,1.32,2.07,.82,.27)
     for shoulder in (-1,1):
         g.stick((-.43+shoulder*.17,front-.164,2.02),
                 (-.43-shoulder*.24,front-.19,2.27),.075,"oak",.044,n=5)
@@ -158,13 +159,20 @@ def dark_hall(g):
             g.box(1.06+sx*.31,.28+sy*.30,.27,.085,.091,.66,"wood")
     g.stick((.76,-.037,.32),(1.35,-.037,.89),.076,"wood")
     wooden_belfry(g,1.06,.28,.92,.93,.85,"thatch")
-    pennant(g,1.06,.28,2.10,.43,.43)
+    square_flag(g,1.06,.28,2.10,.49,.59)
     fence(g,(-1.65,-1.30),(-1.65,.26),5,.42)
-    trestle(g,-.68,-1.06,.095)
+    for xx in (-1.64,.41):
+        carved_gatepost(g,xx,-1.43)
+    fence(g,(-1.62,-1.43),(-1.02,-1.43),3,.32)
+    fence(g,(.41,-1.43),(.91,-1.43),3,.32)
+    trestle(g,-1.05,-1.035,.095)
     barrel(g,-1.34,-.84,.09,.15,.35)
-    well(g,1.20,-.96)
+    stone_well(g,1.20,-.96)
+    steps(g,-.43,-1.37,.62,3,.158,.031)
+    for dx in (-.52,.52):
+        lamp(g,-.43+dx,front-.37,1.02)
     for i in range(3):
-        g.box(-.65+i*.28,-1.04,.421,.16,.15,.038,
+        g.box(-1.33+i*.28,-1.04,.421,.16,.15,.038,
               "linen" if i%2==0 else "oxblood")
     # Exposed individual straws on top of the overlapping thatch sheaves.
     for s in (-1,1):
@@ -362,7 +370,7 @@ def fortress(g):
     shield(g,0,-1.526,top-.19,.31,.34)
     for xx in (-1.38,1.38):
         for yy in (-1.28,1.27):
-            turret(g,xx,yy,.083,.35,1.40 if yy<0 else 1.69,"red" if xx*yy<0 else "crenel")
+            tower(g,xx,yy,1.53 if yy<0 else 1.79)
     # Keep offset to the uphill corner; a slated stair-turret breaks the rectangle.
     x,y=-.23,.27
     clipped(g,x,y,.093,1.59,1.25,2.23,"mortar",.11)
@@ -374,7 +382,7 @@ def fortress(g):
         g.front([(xx-.09,.11),(xx+.09,.11),(xx+.068,1.10),(xx-.055,1.28)],
                 y-.72,.17,"ashlar")
     for xx in (x-.40,x,x+.40):
-        lancet(g,xx,y-.66,1.47,.22,.50,"creamstone",False)
+        lancet(g,xx,y-.66,1.47,.22,.50,"creamstone",True)
     clipped(g,x,y,2.24,1.72,1.39,.18,"ashlar",.12)
     # An open, crenellated fighting platform crowns the keep above the slated stair turret.
     clipped(g,x,y,2.41,1.56,1.23,.13,"slate",.08)
@@ -383,7 +391,8 @@ def fortress(g):
     for sx in (-1,1):
         battlement(g,x+sx*.72,y,2.53,1.07,.15,3,"y")
     turret(g,x-.61,y+.41,.085,.29,2.55,"spire")
-    square_flag(g,x,y,2.55,1.13,.84)
+    keep_crown(g,x,y)
+    square_flag(g,x,y,3.23,.79,.84)
     crest_banner(g,x+.17,y-.70,1.38,.41,.63)
     # Drawbridge front planks, long side runners, chains anchored in both gate piers.
     for j in range(5):
@@ -392,6 +401,7 @@ def fortress(g):
         xx=sign*.33
         g.box(xx,-1.66,.130,.034,.46,.018,"iron")
         g.stick((xx,-1.83,.147),(sign*.47,-1.48,.73),.021,"iron",n=5)
+        lamp(g,sign*.575,-1.537,.89)
     return (.0,-1.26,top+.11),(x,y,2.6)
 
 
@@ -403,12 +413,19 @@ def build_one(asset_id, recipe, out_path):
     g=Joinery()
     muzzle,fire=recipe(g)
     remove_buried_faces(g)
-    obj=g.object(asset_id,royal_palette(),ao=True)
-    apply_architectural_paint(obj,g.materials)
+    paints=royal_palette()
+    if recipe in (dark_hall,fortress):
+        from pbr_craft import finish_pbr
+        paints['cord']=paints['linen']
+        obj=g.object(asset_id,paints,ao=True)
+        finish_pbr(obj,[PROFILE[tag] for tag in g.materials])
+    else:
+        obj=g.object(asset_id,paints,ao=True)
+        apply_architectural_paint(obj,g.materials)
     add_socket("SOCKET_MUZZLE",muzzle)
     add_socket("SOCKET_RALLY",(0,-1.86,.10))
     add_socket("SOCKET_FIRE_01",fire)
-    export_glb(str(out_path),export_vertex_color="ACTIVE")
+    export_glb(str(out_path),export_vertex_color="ACTIVE",export_tangents=recipe in (dark_hall,fortress))
 
 
 def build_town_center(out_path):

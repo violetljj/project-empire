@@ -255,9 +255,55 @@ class ResourceLayout {
   }
 }
 
+/** A 180° rotation maps a 2×2 building's top-left to (width - 2 - x, height - 2 - y). */
+function placeNeutralMarkets(board: RmsBoard): void {
+  const { width, height, terrain, playerStarts } = board.map;
+  function clearSite(x: number, y: number): boolean {
+    // Keep both the building and its cart lane on dry ground.
+    for (let dy = -1; dy <= 2; dy++) for (let dx = -1; dx <= 2; dx++) {
+      const i = (y + dy) * width + x + dx;
+      if (board.occupied[i] || board.blocked[i] || terrain[i] === 'deep_water' || terrain[i] === 'shallow_water') return false;
+      if (dx >= 0 && dx < 2 && dy >= 0 && dy < 2 && board.reserved[i]) return false;
+    }
+    return true;
+  }
+
+  // The top and left edges cover one representative of every mirrored pair.
+  for (let inset = 1; inset < Math.min(width, height) / 4; inset++) {
+    let bestTile = -1, bestDistance = -1;
+    function consider(x: number, y: number): void {
+      const mx = width - 2 - x, my = height - 2 - y;
+      if (!clearSite(x, y) || !clearSite(mx, my)) return;
+      let distance = Infinity;
+      for (const s of playerStarts) {
+        distance = Math.min(distance, (x + 1 - s.tileX) ** 2 + (y + 1 - s.tileY) ** 2,
+          (mx + 1 - s.tileX) ** 2 + (my + 1 - s.tileY) ** 2);
+      }
+      if (distance >= 7 ** 2 && distance > bestDistance) {
+        bestDistance = distance;
+        bestTile = y * width + x;
+      }
+    }
+    for (let x = inset; x <= width - 2 - inset; x++) consider(x, inset);
+    for (let y = inset + 1; y < height - 2 - inset; y++) consider(inset, y);
+    if (bestTile >= 0) {
+      const x = bestTile % width, y = Math.floor(bestTile / width);
+      for (const [tx, ty] of [[x, y], [width - 2 - x, height - 2 - y]] as const) {
+        board.place('neutral_market', tx, ty, true);
+        for (let row = ty - 1; row <= ty + 2; row++) {
+          board.reserved.fill(1, row * width + tx - 1, row * width + tx + 3);
+        }
+      }
+      return;
+    }
+  }
+  throw new RmsLayoutError('No clear mirrored neutral market sites on ' + board.map.id);
+}
+
 export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
   const starts = board.map.playerStarts;
   if (!starts.length) return;
+  placeNeutralMarkets(board);
   let failed = '';
   for (let attempt = 0; attempt < 12; attempt++) {
     const layout = new ResourceLayout(board);

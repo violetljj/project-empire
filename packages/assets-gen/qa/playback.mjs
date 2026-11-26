@@ -98,7 +98,7 @@ function checkClip(scene, meshes, clip, entry, restHeight) {
   action.clampWhenFinished = true;
   action.play();
   const frames = [];
-  const siegeEngine = ['battering_ram', 'mangonel', 'trebuchet'].includes(entry.id);
+  const siegeEngine = ['battering_ram', 'mangonel', 'trebuchet'].some(id => entry.url.endsWith('/'+id+'.glb'));
   const wheels = [];
   if (siegeEngine && clip.name === 'walk') {
     for (const joint of ['WheelFrontL','WheelFrontR','WheelRearL','WheelRearR']) {

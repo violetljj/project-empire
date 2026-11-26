@@ -1,6 +1,8 @@
 import { AGE_ORDER, type ResourceBundle, type SimCommand } from '@empire/contracts';
 import type { SimEngine } from '../engine.js';
+import { executeDiplomacyCommand, getStance, marketFeePercent } from '../systems/diplomacy.js';
 import { assignMonkOrder } from '../systems/relic-monk.js';
+import { executeTradeCivicCommand } from '../systems/trade-civic.js';
 import type { SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
@@ -28,6 +30,35 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
   if (!player || (player.defeated && !cmd.type.startsWith('debug_'))) return;
 
   switch (cmd.type) {
+    case 'set_diplomacy':
+    case 'tribute':
+    case 'map_flare':
+      executeDiplomacyCommand(engine, state, player, cmd);
+      break;
+
+    case 'market_trade':
+    case 'repair':
+    case 'town_bell':
+    case 'toggle_gate_lock':
+    case 'toggle_auto_reseed':
+    case 'trade': {
+      if (executeTradeCivicCommand(engine, state, player, cmd) || cmd.type !== 'market_trade') break;
+      if (cmd.resource === 'gold' || !Number.isSafeInteger(cmd.amount) || cmd.amount <= 0) break;
+      const fee = marketFeePercent(engine, player);
+      if (fee === undefined) break;
+      const value = cmd.amount * state.marketPrices[cmd.resource];
+      if (cmd.action === 'buy') {
+        const price = Math.ceil(value / 100);
+        if (player.resources.gold < price) break;
+        player.resources.gold -= price;
+        player.resources[cmd.resource] += cmd.amount;
+      } else if (player.resources[cmd.resource] >= cmd.amount) {
+        player.resources[cmd.resource] -= cmd.amount;
+        player.resources.gold += Math.floor(value * (100 - fee) / 10_000);
+      }
+      break;
+    }
+
     case 'debug_grant_resources':
     case 'debug_set_flags':
     case 'debug_set_age':
@@ -134,8 +165,10 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
           continue;
         }
         const def = engine.getDefForEntity(e);
-        if (!def.combat || engine.players.get(target.ownerId)?.team === player.team) continue;
+        const stance = getStance(player, target.ownerId);
+        if (!def.combat || stance === 'ally') continue;
         cancelMarch(state, e);
+        e.commandQueue = stance === 'neutral' ? [{ kind: 'attack', targetId: target.id }] : [];
         e.targetEntityId = target.id;
         e.gatherTargetId = undefined;
         e.action = 'attacking';
