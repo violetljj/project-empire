@@ -295,7 +295,8 @@ def build_unit(kind, out_dir):
     animate_unit(arm,kind,kind in CAVALRY)
     surface_options = {"export_tangents": True, "export_vertex_color": "ACTIVE"} if hero else {}
     export_glb(os.path.join(out_dir, kind+".glb"), rigid_parts=True, export_animation_mode="ACTIONS",
-               export_skins=True, export_force_sampling=False, **surface_options)
+               # Sample the fingers and string together so glTF reproduces their contact.
+               export_skins=True, export_force_sampling=(kind == "archer"), **surface_options)
 
 
 if __name__ == "__main__":

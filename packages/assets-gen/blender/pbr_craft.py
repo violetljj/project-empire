@@ -21,11 +21,12 @@ SURFACES = {
     'plaster': (.86,.74,.90,0,.48), 'thatch': (.64,.41,.90,0,.88),
     'shingle': (.65,.53,.83,0,.95), 'cloth': (.24,.22,.85,0,.54),
     'leather': (.27,.23,.69,0,.55), 'skin': (.22,.18,.69,0,.22),
-    'fur': (.42,.26,.85,0,.54), 'hair': (.29,.19,.79,0,.52),
+    'fur': (.32,.19,.81,0,.28), 'hair': (.29,.19,.79,0,.52),
     'steel': (.23,.19,.25,.92,.60), 'bronze': (.22,.17,.29,.88,.65),
     'gold': (.16,.16,.18,.94,.30),
+    'armour': (.32,.25,.45,.85,.16),
 }
-SMOOTH = {'bark','leaf','needle','cloth','leather','skin','hair','fur','steel','bronze','rope'}
+SMOOTH = {'bark','leaf','needle','cloth','leather','skin','hair','fur','steel','bronze','rope','armour'}
 UV_NAME = 'Craft swatches'
 GUTTER = 4
 
@@ -87,7 +88,13 @@ def swatch(kind, size):
             midrib = np.abs((y*4)%1-.5)
             fans = np.sin(tau*(18*x+3.8*midrib+warp))
             h += .21*fans*(1-.8*midrib) + .21*np.exp(-(midrib/.055)**2)
-    elif kind in ('thatch','rope','fur','hair'):
+    elif kind=='fur':
+        # Short coat breaks the highlight softly. Broken fine strokes leave the
+        # chest and flank volumes readable at the gameplay camera distance.
+        nap = noise(x+warp,y,13,72,rng)
+        tips = np.sin(tau*(47*y+2*x+.48*cloud)) * np.maximum(0,grain)
+        h = .060*cloud + .050*nap + .036*tips
+    elif kind in ('thatch','rope','hair'):
         phase = (y*30+2*x+.7*cloud) if kind!='rope' else (x*13+y*3+.19*cloud)
         h += .20*np.sin(tau*phase) + .16*noise(x+warp,y,9,54,rng)
         if kind=='thatch':
@@ -95,6 +102,9 @@ def swatch(kind, size):
     elif kind=='cloth':
         u, v = np.sin(tau*(31*x+.10*cloud)), np.sin(tau*(28*y+.09*cloud))
         h += .17*(u+v) + .11*u*v
+    elif kind=='armour':
+        # Broad satin highlights keep small curved plates legible at RTS scale.
+        h = .09*cloud + .025*grain + .018*np.sin(tau*(41*y+.2*cloud))
     elif kind in ('steel','bronze','gold'):
         h += .31*noise(x,y,14,12,rng) + .14*grain
         if kind=='steel':

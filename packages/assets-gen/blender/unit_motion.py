@@ -1,9 +1,9 @@
 """Pose libraries for the six rigid-weight characters. Actions export on a single armature."""
 
-from math import atan, cos, degrees, hypot, pi, radians, sin
+from math import cos, pi, radians, sin
 
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 
 def ground_fall(rig, last_frame):
@@ -19,6 +19,33 @@ def ground_fall(rig, last_frame):
     for frame, height in adjustments:
         root.location.z = height
         root.keyframe_insert(data_path="location", frame=frame, group="Root")
+
+
+def animate_archer_contact(rig):
+    """Bake the two ends of the string against the animated fingers during contact."""
+    from hero_figures import ARCHER_GRIP, ARCHER_STRING_JOIN
+
+    bones = rig.pose.bones
+    hand, bow = bones["Fore.R"], bones["Fore.L"]
+    origin = bones["Root"].bone.head_local
+    hand_grip = hand.bone.matrix_local.inverted() @ (origin + Vector(ARCHER_GRIP))
+    bow_inverse = bow.bone.matrix_local.inverted()
+    neutral = bow_inverse @ (origin + Vector(ARCHER_STRING_JOIN))
+    tips = [(bones[name], bow_inverse @ bones[name].bone.head_local)
+            for name in ("UpperString", "LowerString")]
+
+    for frame in range(1, 31):
+        bpy.context.scene.frame_set(frame)
+        grip = bow.matrix.inverted() @ (hand.matrix @ hand_grip)
+        contact = min(1., max(0., (frame-1)/8), max(0., (20-frame)/3))
+        target = neutral.lerp(grip, contact * contact * (3 - 2 * contact))
+        for bone, tip in tips:
+            rest, posed = neutral-tip, target-tip
+            bone.rotation_euler = rest.rotation_difference(posed).to_euler("XYZ")
+            # Both halves lie along their local Z axes in the bind pose.
+            bone.scale = (1., 1., posed.length/rest.length)
+            bone.keyframe_insert(data_path="rotation_euler", frame=frame, group=bone.name)
+            bone.keyframe_insert(data_path="scale", frame=frame, group=bone.name)
 
 
 def animate_unit(rig, kind, mounted):
@@ -89,14 +116,9 @@ def animate_unit(rig, kind, mounted):
             turn("Head",frame,3*lift,0,18*lift)
             turn("Arm.L",frame,-54*lift,0,8*lift)
             turn("Fore.L",frame,43*lift)
-            turn("Arm.R",frame,-29*lift,-8*lift,9*lift)
-            turn("Fore.R",frame,-10*lift,0,28*draw)
-            for joint, rest_span in [("UpperString",.285),("LowerString",-.284)]:
-                deflection = .145 * draw / rest_span
-                turn(joint,frame,degrees(atan(deflection)))
-                bone = bones[joint]
-                bone.scale = (1,1,hypot(1,deflection))
-                bone.keyframe_insert(data_path="scale", frame=frame, group=joint)
+            turn("Arm.R",frame,-30*lift-25*draw,-39*draw,-52*draw)
+            turn("Fore.R",frame,-37*draw,-25*draw,53*draw)
+        animate_archer_contact(rig)
     elif kind in {"scout_cavalry","spearman"}:
         for frame, aim, drive in [(1,0,0),(8,1,-.3),(14,1,1),(17,1,.85),(29,0,0)]:
             turn("Chest",frame,7*drive,0,10*aim)

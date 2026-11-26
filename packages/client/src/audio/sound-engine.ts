@@ -180,4 +180,21 @@ export class SoundEngine {
     if (!this.canPlay('error', 140)) return;
     this.playTone(180, 130, 0.14, 'square', 0.045);
   }
+
+  // M4B Audio API contract — enriched by TASK-027 with reverb, layered Foley & adaptive medieval soundtrack
+  playTownBell(): void { this.playSelectBuilding(); }
+  playGateToggle(): void { this.playBuildPlace(); }
+  playTributeCoins(): void { this.playDepositResource(); }
+  playDiplomacyHorn(_stance: 'ally' | 'neutral' | 'enemy'): void { this.playAgeUpHorn(); }
+  playMapFlare(): void { this.playOrderMove(); }
+  playVictoryFanfare(_won: boolean): void { this.playAgeUpHorn(); }
+  playCombatHit(_kind: 'sword' | 'arrow' | 'siege'): void { /* implemented in TASK-027 */ }
+  setCombatIntensity(_level: number): void { /* implemented in TASK-027 */ }
+  startMusic(): void { /* implemented in TASK-027 */ }
+  getVolumes(): { music: number; sfx: number; musicEnabled: boolean } {
+    return { music: 0.45, sfx: 0.75, musicEnabled: true };
+  }
+  setMusicVolume(_v: number): void { /* implemented in TASK-027 */ }
+  setSfxVolume(_v: number): void { /* implemented in TASK-027 */ }
+  setMusicEnabled(_enabled: boolean): void { /* implemented in TASK-027 */ }
 }
