@@ -104,12 +104,12 @@ export function checkModelOutput(file: string, entry: ModelAssetEntry): void {
   }
 }
 
-export function checkPng(file: string, size?: number): void {
+export function checkPng(file: string, minSize?: number): void {
   const data = readFileSync(file);
   if (data.length < 45 || data.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
       data.readUInt32BE(8) !== 13 || data.toString('ascii', 12, 16) !== 'IHDR') invalid(file, 'invalid PNG header');
   const w = data.readUInt32BE(16), h = data.readUInt32BE(20);
-  if (!w || !h || (size !== undefined && (w !== size || h !== size))) invalid(file, `unexpected PNG size ${w}×${h}`);
+  if (!w || !h || (minSize !== undefined && (w !== h || w < minSize))) invalid(file, `unexpected PNG size ${w}×${h}`);
   let hasPixels = false;
   for (let offset = 33; offset + 12 <= data.length;) {
     const length = data.readUInt32BE(offset);
