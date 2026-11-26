@@ -4,7 +4,7 @@ import { constants } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
-import { summarizeChanges, summarizeManifest, summarizeVisual } from './status.js';
+import { scanWorkspace, summarizeChanges, summarizeManifest, summarizeVisual } from './status.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const exec = promisify(execFile);
@@ -52,13 +52,13 @@ async function main() {
   const start = performance.now();
   const { values } = parseArgs({ options: { fast: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
   if (values.help) {
-    console.log('pnpm squad:status [--fast]\n显示工作区改动、资产清单与最近的视觉报告。--fast 同时运行 pnpm verify:fast。');
+    console.log('pnpm squad:status [--fast]\n显示工作区改动、资产清单、视觉报告、超过 800 行的源码与疑似遗留的临时目录。--fast 同时运行 pnpm verify:fast。');
     return;
   }
-  const [git, manifest, visual] = await Promise.allSettled([
-    showChanges(), readJson('packages/client/public/assets/manifest.json').then(summarizeManifest), visualStatus(),
+  const [git, manifest, visual, hygiene] = await Promise.allSettled([
+    showChanges(), readJson('packages/client/public/assets/manifest.json').then(summarizeManifest), visualStatus(), scanWorkspace(root),
   ]);
-  for (const [label, result] of [['Git', git], ['资产清单', manifest], ['视觉巡检', visual]] as const) {
+  for (const [label, result] of [['Git', git], ['资产清单', manifest], ['视觉巡检', visual], ['源码与目录', hygiene]] as const) {
     if (result.status === 'rejected') {
       console.error(`${label}读取失败 · ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
       process.exitCode = 1;

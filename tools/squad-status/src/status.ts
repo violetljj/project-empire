@@ -1,3 +1,6 @@
+import { readFile, readdir } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+
 const areas = ['contracts', 'data', 'sim/core', 'sim/ai', 'assets-gen', 'client', 'tools', 'docs', 'repo/other'] as const;
 type Area = typeof areas[number];
 
@@ -74,4 +77,49 @@ export function summarizeVisual(value: unknown) {
   const fps = samples ? (fpsSum / samples).toFixed(1) : '无采样';
   return `${value.startedAt} · ${ok ? '绿灯' : '红灯'} · 通过 ${passed}/${value.checks.length} · 平均 FPS ${fps} · 报错 ${errors}`
     + `（页面/Console/WebGL/网络 ${diagnostics.join('/')}，断言 ${assertions}，工具 ${value.errors.length}）`;
+}
+
+const skippedDirs = new Set(['.git', 'node_modules', '.pnpm-store', 'dist', 'dist-types', '__pycache__']);
+const sourceExtensions = new Set(['.ts', '.tsx', '.py', '.css', '.mjs']);
+const temporaryDirName = /^(?:\.task.*-benchmark|cli-check-.*|emit-smoke-.*)$/;
+
+// Concurrent builds and tests can remove an entry between enumeration and reading.
+async function ifPresent<T>(read: Promise<T>): Promise<T | undefined> {
+  try {
+    return await read;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+export async function scanWorkspace(root: string): Promise<string> {
+  const largeFiles: Array<{ path: string; lines: number }> = [];
+  const temporaryDirs: string[] = [];
+  const directories = [''];
+  while (directories.length) {
+    const dir = directories.pop()!;
+    const entries = await ifPresent(readdir(join(root, dir), { withFileTypes: true }));
+    const scanSources = /^(?:packages|tools)(?:\/|$)/.test(dir);
+    for (const entry of entries ?? []) {
+      const path = dir ? dir + '/' + entry.name : entry.name;
+      if (entry.isDirectory() && !skippedDirs.has(entry.name)) {
+        if (temporaryDirName.test(entry.name)) temporaryDirs.push(path);
+        directories.push(path);
+      } else if (entry.isFile() && scanSources && sourceExtensions.has(extname(entry.name).toLowerCase())) {
+        const code = await ifPresent(readFile(join(root, path), 'utf8'));
+        if (!code) continue;
+        const breaks = code.match(/\r\n|[\r\n]/g)?.length ?? 0;
+        const lines = breaks + (/[\r\n]$/.test(code) ? 0 : 1);
+        if (lines > 800) largeFiles.push({ path, lines });
+      }
+    }
+  }
+  largeFiles.sort((a, b) => b.lines - a.lines || a.path.localeCompare(b.path));
+  return [
+    '大文件告警: ' + largeFiles.length,
+    ...largeFiles.map(file => '  ' + file.lines + ' 行 · ' + file.path),
+    '临时目录告警: ' + temporaryDirs.length,
+    ...temporaryDirs.sort().map(dir => '  ' + dir + '/'),
+  ].join('\n');
 }

@@ -1,5 +1,17 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { summarizeChanges, summarizeVisual } from '../src/status.js';
+import { scanWorkspace, summarizeChanges, summarizeVisual } from '../src/status.js';
+
+async function inTemporaryWorkspace(run: (root: string) => Promise<void>) {
+  const root = await mkdtemp(join(tmpdir(), 'empire-squad-status-'));
+  try {
+    await run(root);
+  } finally {
+    await rm(root, { recursive: true });
+  }
+}
 
 describe('squad status', () => {
   it('counts rename destinations once and preserves whitespace in NUL-delimited Git paths', () => {
@@ -24,5 +36,55 @@ describe('squad status', () => {
     const line = summarizeVisual(report);
     expect(line).toContain('红灯 · 通过 1/3 · 平均 FPS 30.0 · 报错 2');
     expect(() => summarizeVisual({ ...report, counts: {} })).toThrow('counts.pageerror');
+  });
+
+  it('counts physical lines in packages and tools, with a strict 800-line threshold', async () => {
+    await inTemporaryWorkspace(async root => {
+      const files = {
+        'packages/a/limit.ts': 'x\r\n'.repeat(800),
+        'packages/a/empty.ts': '',
+        'packages/a/over.ts': 'x\n'.repeat(801),
+        'packages/a/mixed.tsx': 'x\r\n'.repeat(800) + 'final',
+        'tools/a/blender.py': 'x\r'.repeat(802),
+        'tools/a/menu.css': '\n'.repeat(803),
+        'tools/a/probes.mjs': 'x\n'.repeat(803) + 'final',
+        'tools/a/output.json': '\n'.repeat(900),
+        'docs/demo.ts': '\n'.repeat(900),
+        'tools/a/dist/probes.mjs': '\n'.repeat(900),
+        'packages/a/node_modules/vendor/lib.ts': '\n'.repeat(900),
+        'packages/a/__pycache__/cached.py': '\n'.repeat(900),
+      };
+      for (const [path, contents] of Object.entries(files)) {
+        const file = join(root, path);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, contents);
+      }
+      expect((await scanWorkspace(root)).split('\n')).toEqual([
+        '大文件告警: 5',
+        '  804 行 · tools/a/probes.mjs',
+        '  803 行 · tools/a/menu.css',
+        '  802 行 · tools/a/blender.py',
+        '  801 行 · packages/a/mixed.tsx',
+        '  801 行 · packages/a/over.ts',
+        '临时目录告警: 0',
+      ]);
+    });
+  });
+
+  it('finds ignored scratch directories across the worktree and skips dependency and build trees', async () => {
+    await inTemporaryWorkspace(async root => {
+      expect(await scanWorkspace(root)).toBe('大文件告警: 0\n临时目录告警: 0');
+      for (const path of ['.task017-benchmark', 'packages/data/deep/cli-check-seed4',
+        'tools/replay-doctor/tests/emit-smoke-run', 'node_modules/cli-check-vendor',
+        'tools/sample/dist/emit-smoke-build', 'packages/sample/__pycache__/cli-check-cache',
+        'docs/cli-checker', 'tools/.task017-benchmark.md']) {
+        await mkdir(join(root, path), { recursive: true });
+      }
+      await writeFile(join(root, 'cli-check-file'), '');
+      expect((await scanWorkspace(root)).split('\n')).toEqual([
+        '大文件告警: 0', '临时目录告警: 3',
+        '  .task017-benchmark/', '  packages/data/deep/cli-check-seed4/', '  tools/replay-doctor/tests/emit-smoke-run/',
+      ]);
+    });
   });
 });
