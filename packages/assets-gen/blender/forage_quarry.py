@@ -1,4 +1,4 @@
-"""Cut granite benches and a fruiting currant, painted from the forage concept plate."""
+"""A fruiting currant, painted from the original forage concept plate."""
 
 from functools import lru_cache
 from math import cos, pi, sin, tau
@@ -8,7 +8,6 @@ import random
 import imbuf
 import numpy as np
 from mathutils import Vector
-from mathutils.bvhtree import BVHTree
 
 from building_craft import Joinery, palette
 from common_utils import export_glb, make_pbr_material, reset_scene
@@ -152,82 +151,6 @@ class Study(Joinery):
             raise ValueError(f"{name}: {count} tris, bounds {hi-lo}")
         export_glb(str(path),export_vertex_color='ACTIVE')
         print(f"[blender-gen] {name}: {count} tris")
-
-
-def slab(g, rng, x, y, w, d, z, h, rotation, top, chip=False):
-    # A shallow backwards dip cuts across all the tiers. Vary the chamfer at
-    # every corner rather than inflating a sphere or beveling a rectangular box.
-    corners = [(-.50,-.28),(-.30,-.50),(.26,-.47),(.50,-.28),
-               (.46,.28),(.29,.49),(-.24,.45),(-.51,.25)]
-    if chip:
-        corners = [corners[i] for i in (0,2,4,5,7)]
-    base = [(a*w*rng.uniform(.88,1.09),b*d*rng.uniform(.90,1.06)) for a,b in corners]
-    rough = [rng.uniform(-.09,.09) for _ in base]
-    profiles = [(0,.90),(.76,1),(.98,.86)] if not chip else [(0,1),(1,.69)]
-    loops = []
-    for t,r in profiles:
-        row = []
-        for i,(a,b) in enumerate(base):
-            xx,yy = a*r + .08*w*t,b*r + .11*d*t
-            zz = z+h*t + t*(b*.20-a*.14+h*rough[i])
-            row.append((x+xx*cos(rotation)-yy*sin(rotation),y+xx*sin(rotation)+yy*cos(rotation),max(0,zz)))
-        loops.append(row)
-    sides = len(base)
-    colors = ["scree"]+["cleft" if not chip else "scree"]*sides
-    if not chip:
-        colors.extend("crown" if i%4==1 else "cleft" for i in range(sides))
-    g.rings(loops,colors+[top])
-
-
-def build_stone_mine(out_path):
-    reset_scene()
-    g, rng = Study(), random.Random(637)
-    ledges = [(-.20,.15,.54,.48,0,.41,-.29),(-.12,.13,.61,.48,.32,.25,-.30),
-              (.19,.15,.29,.49,0,.36,-.27),(.21,.13,.30,.48,.30,.19,-.30),
-              (.10,-.12,.49,.34,0,.22,-.32),(.13,-.13,.49,.35,.195,.13,-.30),
-              (-.24,-.11,.27,.32,0,.28,-.25),(.28,-.33,.31,.22,0,.122,-.27)]
-    for i,ledge in enumerate(ledges):
-        slab(g,rng,*ledge,"lichen" if i in (1,3,5,7) else "crown")
-    for i in range(9):
-        a = i*tau/9+.28
-        w = rng.uniform(.054,.122)
-        slab(g,rng,.47*cos(a),.41*sin(a),w,w*.73,0,w*.54,a,"crown",True)
-    quarry = BVHTree.FromPolygons(g.verts,g.faces)
-
-    def stone_surface(point):
-        hit = quarry.ray_cast((point.x,point.y,1.2),(0,0,-1))[0]
-        if hit is None:
-            return None
-        return hit+Vector((0,0,.0016))
-
-    for x,y,length in [(-.16,.09,.17),(-.25,.19,.10),(.13,-.13,.18),(.24,.11,.09),
-                        (.17,-.19,.12),(.24,-.31,.08),(-.27,-.11,.11),(-.048,.14,.11)]:
-        pts = []
-        for t in (0,.31,.66,1):
-            p = Vector((x+(t-.5)*length,y+t*.053+(.012 if t==.31 else 0),0))
-            for side in (-1,1):
-                pts.append(stone_surface(p+Vector((0,side*(.0007+.004*sin(pi*t)),0))))
-        if all(p is not None for p in pts):
-            g.open_face(pts,[(0,1,3,2),(2,3,5,4),(4,5,7,6)],"fracture",[(u,v) for u in (0,.31,.66,1) for v in (0,1)])
-    # Creeping sheets of moss drape over the lip and disappear into the seams.
-    for x,y,z,angle in [(-.29,-.085,.350,-.24),(.13,-.27,.287,-.26),(.21,-.03,.455,-.42),
-                          (-.34,.07,.525,.25),(.30,-.36,.095,-.2),(-.38,-.15,.065,.64)]:
-        along = Vector((cos(angle),sin(angle),0))
-        outward = Vector((sin(angle),-cos(angle),0))
-        pts = []
-        for j in range(7):
-            middle = Vector((x,y,z)) + along*(j-3)*.018
-            pts.extend([middle-outward*(.012+rng.random()*.012),
-                        middle+outward*(.012+rng.random()*.015)-Vector((0,0,rng.random()*.021))])
-        pts=[stone_surface(p) for p in pts]
-        if all(p is not None for p in pts):
-            faces = [(2*j,2*j+1,2*j+3,2*j+2) for j in range(6)]
-            g.open_face(pts,faces,"moss",[(j/6,side) for j in range(7) for side in (0,1)])
-    for v in g.verts:
-        x,y = v.x,v.y
-        v.x, v.y = x*cos(.57)-y*sin(.57), x*sin(.57)+y*cos(.57)
-        v.z *= .82
-    g.finish("stone_mine",out_path)
 
 
 def blade(g, root, angle, length, pitch, breadth, key, tilt):

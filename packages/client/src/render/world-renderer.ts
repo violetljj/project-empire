@@ -23,7 +23,8 @@ import { SelectionRings } from './selection-rings.js';
 import { buildRiverbankProps } from './riverbank-props.js';
 import { RiverReflections } from './river-reflections.js';
 import { ResourceVisual } from './resource-visuals.js';
-import { BuildingLifecycleFx } from './building-lifecycle-fx.js';
+import { BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
+import { addMinimapFlare } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx, EntitySurface } from './entity-death-fx.js';
 import { AtmosphereFx } from './atmosphere-fx.js';
@@ -60,20 +61,21 @@ interface EntityVisualNode {
   stepTravel: number;
   phaseOffset: number;
   workFxTimer: number;
+  tradeOnReturn?: boolean;
+  tradeHome?: EntityId;
 }
 
+const hammerClips = ['build', 'gather', 'attack', 'idle'];
 const clipPriority: Partial<Record<EntityActionState, string[]>> = {
-  gathering: ['gather', 'attack', 'idle'], building: ['build', 'gather', 'attack', 'idle'],
+  gathering: ['gather', 'attack', 'idle'], building: hammerClips, repairing: hammerClips,
   attacking: ['attack', 'idle'], dead: ['death', 'idle'],
 };
 const walkClips = ['walk', 'idle'];
 const idleClips = ['idle'];
 
-const RESOURCE_LABEL_META: Record<ResourceType, { zh: string; color: string; particleHex: number }> = {
-  food: { zh: '食物', color: '#fb7185', particleHex: 0xe11d48 },
-  wood: { zh: '木材', color: '#d99b66', particleHex: 0x8b5a2b },
-  gold: { zh: '黄金', color: '#fde047', particleHex: 0xfacc15 },
-  stone: { zh: '石材', color: '#e2e8f0', particleHex: 0xcbd5e1 },
+const RESOURCE_LABEL_META: Record<ResourceType, { zh: string; color: string }> = {
+  food: { zh: '食物', color: '#e2b87a' }, wood: { zh: '木材', color: '#d99b66' },
+  gold: { zh: '黄金', color: '#fde047' }, stone: { zh: '石材', color: '#e2e8f0' },
 };
 
 export class WorldRenderer {
@@ -110,6 +112,7 @@ export class WorldRenderer {
 
   onDepositFeedback?: (resource: ResourceType, amount: number) => void;
   onWorkTickFeedback?: (kind: 'wood' | 'mine' | 'food' | 'build') => void;
+  onCombatHitFeedback?: (kind: 'sword' | 'arrow' | 'siege') => void;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -353,7 +356,13 @@ export class WorldRenderer {
 
     const colorIdxByPlayer = new Map<number, number>();
     for (const p of snapshot.players) colorIdxByPlayer.set(p.playerId, p.colorIndex);
-
+    const impacts: Array<{ x: number; z: number }> = [];
+    this.vfx.syncProjectiles(snapshot, (x, z, kind) => {
+      impacts.push({ x, z });
+      this.vfx.spawnCombatHit(x, this.terrain.getHeightAtWorld(x, z) + 0.21, z, kind);
+      this.onCombatHitFeedback?.(kind);
+    });
+    const markets = snapshot.entities.filter(e => (e.defId === 'market' || e.defId === 'neutral_market') && e.constructionProgress === 1);
     const aliveIds = new Set<EntityId>();
 
     for (const e of snapshot.entities) {
@@ -381,6 +390,7 @@ export class WorldRenderer {
         }
       }
 
+      const wasVisible = node.fog.state === FogState.VISIBLE;
       node.fog.tileIndex = tile;
       this.sceneryFog.update(node.fog, snapshot.fogGrid);
       node.root.visible = node.fog.state !== FogState.UNEXPLORED;
@@ -393,7 +403,19 @@ export class WorldRenderer {
         this.vfx.spawnFloatingLabel(wx, wy + 1.1, wz, `+${amount} ${meta.zh}`, meta.color);
         this.onDepositFeedback?.(previous.carryType, amount);
       }
-      if (visible && e.kind !== 'resource' && e.hp < previous.hp && e.hp > 0) node.surface.hit();
+      if (wasVisible && visible && e.kind !== 'resource' && e.hp < previous.hp && e.hp > 0) {
+        node.surface.hit();
+        const radius = Math.max(0.85, (e.footprintTilesX ?? 1) / 2, (e.footprintTilesY ?? 1) / 2);
+        if (!impacts.some(p => Math.hypot(wx - p.x, wz - p.z) <= radius)) {
+          this.vfx.spawnCombatHit(wx, wy + Math.min(0.65, node.modelHeight / 2), wz, 'sword');
+          this.onCombatHitFeedback?.('sword');
+        }
+      }
+      if (e.action === 'trading' && visible) this.updateTradeStop(node, e, markets, snapshot, wy);
+      else if (previous.action === 'trading' && e.action !== 'trading') {
+        node.tradeHome = undefined;
+        node.tradeOnReturn = false;
+      }
       node.entity = e;
       node.resource?.sync(e, visible);
       node.building?.sync(e, visible);
@@ -421,6 +443,19 @@ export class WorldRenderer {
     const exits = new Map<EntityId, 'entity_died' | 'resource_depleted'>();
     for (const event of snapshot.events) {
       if (event.type === 'entity_died' || event.type === 'resource_depleted') exits.set(event.entityId, event.type);
+      if (event.type === 'map_flare') {
+        const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE;
+        const color = TEAM_COLORS[colorIdxByPlayer.get(event.playerId) ?? 0] ?? '#e4c281';
+        const tile = Math.floor(z) * this.map.width + Math.floor(x);
+        const water = this.map.terrain[tile] === 'shallow_water' || this.map.terrain[tile] === 'deep_water';
+        const y = water ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z);
+        this.vfx.spawnMapFlare(x, y, z, new THREE.Color(color).getHex());
+        addMinimapFlare(this.map, x, z, color);
+      } else if (event.type === 'tribute_sent' && (event.fromPlayerId === snapshot.viewerPlayerId || event.toPlayerId === snapshot.viewerPlayerId)) {
+        const center = snapshot.entities.find(e => e.ownerId === snapshot.viewerPlayerId && e.defId === 'town_center');
+        const node = center && this.entityNodes.get(center.id);
+        if (node?.fog.state === FogState.VISIBLE) this.vfx.spawnTradeCoins(node.targetPos.x, node.targetPos.y + node.modelHeight * 0.7, node.targetPos.z);
+      }
     }
     for (const [id, node] of this.entityNodes) {
       if (aliveIds.has(id)) continue;
@@ -444,7 +479,25 @@ export class WorldRenderer {
       }
     }
     this.updateRallyMarker(selectedIds);
-    this.vfx.syncProjectiles(snapshot);
+  }
+
+  private updateTradeStop(node: EntityVisualNode, cart: EntityRenderState, markets: EntityRenderState[], snapshot: RenderSnapshot, ground: number): void {
+    const distance = (market: EntityRenderState) => Math.hypot(market.x - cart.x, market.y - cart.y);
+    const inReach = (m: EntityRenderState) => distance(m) <= MILLI_TILE * (1.25 + Math.max(m.footprintTilesX ?? 1, m.footprintTilesY ?? 1) / 2);
+    // The route starts at the nearest owned market. Snapshots expose visits but omit cargo and route legs.
+    if (node.tradeHome === undefined) {
+      node.tradeHome = markets.filter(m => m.ownerId === cart.ownerId).sort((a, b) => distance(a) - distance(b) || a.id - b.id)[0]?.id;
+    }
+    if (node.tradeOnReturn) {
+      if (!markets.some(m => m.id === node.tradeHome && inReach(m))) return;
+      this.vfx.spawnTradeCoins(cart.x / MILLI_TILE, ground + 0.35, cart.y / MILLI_TILE);
+      node.tradeOnReturn = false;
+    } else {
+      const owner = snapshot.players.find(p => p.playerId === cart.ownerId);
+      node.tradeOnReturn = markets.some(m => inReach(m) && (m.defId === 'neutral_market' ||
+        (m.ownerId !== cart.ownerId && owner?.diplomacy?.[m.ownerId] === 'ally' &&
+         snapshot.players.find(p => p.playerId === m.ownerId)?.diplomacy?.[cart.ownerId] === 'ally')));
+    }
   }
 
   private releaseNode(node: EntityVisualNode): void {
@@ -468,6 +521,7 @@ export class WorldRenderer {
     root.position.set(wx, wy, wz);
 
     const { group: model, animations } = this.assets.createEntityVisual(entity, colorIndex);
+    prepareGateModel(entity.defId, model);
     root.add(model);
 
     let mixer: THREE.AnimationMixer | null = null;
@@ -594,7 +648,7 @@ export class WorldRenderer {
       if (node.isTranslating) node.phaseOffset += distance * 15;
       else node.phaseOffset += gameDt * 6;
       const t = node.phaseOffset;
-      const working = ['gathering', 'building', 'attacking'].includes(node.entity.action);
+      const working = ['gathering', 'building', 'repairing', 'attacking'].includes(node.entity.action);
       node.model.position.y = node.isTranslating ? Math.abs(Math.sin(t)) * 0.032 : 0;
       node.model.rotation.z = node.isTranslating ? Math.sin(t) * 0.035 : 0;
       node.model.rotation.x = node.currentPitch + (working && !node.isTranslating ? Math.max(0, Math.sin(t)) * 0.22 : 0);
@@ -617,22 +671,20 @@ export class WorldRenderer {
 
   private updateWorkFx(node: EntityVisualNode, dt: number): void {
     const { action, interactTargetId, carryType, ownerId } = node.entity;
-    if (action !== 'building' && action !== 'gathering') return;
+    if (action !== 'building' && action !== 'repairing' && action !== 'gathering') return;
     node.workFxTimer -= dt;
     if (node.workFxTimer > 0) return;
     node.workFxTimer = 0.82;
     const target = interactTargetId !== undefined ? this.entityNodes.get(interactTargetId) : undefined;
-    if (target?.fog.state === FogState.VISIBLE) target.resource?.hit();
-    const resource = carryType ?? (target && this.registry.entities.get(target.entity.defId)?.resourceNode?.resourceType);
-    if (action !== 'building' && !resource) return;
+    if (action === 'gathering' && target?.fog.state === FogState.VISIBLE) target.resource?.hit();
+    const resource = (target && this.registry.entities.get(target.entity.defId)?.resourceNode?.resourceType) ?? carryType;
+    if (action === 'gathering' && !resource) return;
     const { x, y, z } = node.root.position;
     const reachX = Math.sin(node.currentYaw) * 0.42, reachZ = Math.cos(node.currentYaw) * 0.42;
-    const color = action === 'building' ? 0xd4af5f : RESOURCE_LABEL_META[resource!].particleHex;
-    this.vfx.spawnBurst(x + reachX, y + 0.35, z + reachZ, color, 4, 1.0, 0.42);
-    if (ownerId === 0) {
-      const sound = action === 'building' ? 'build' : resource === 'food' || resource === 'wood' ? resource : 'mine';
-      this.onWorkTickFeedback?.(sound);
-    }
+    const kind = action === 'building' ? 'build' : action === 'repairing' ? 'repair'
+      : resource === 'wood' || resource === 'food' ? resource : 'mine';
+    this.vfx.spawnWorkBurst(x + reachX, y + 0.35, z + reachZ, kind, target?.entity.defId === 'berry_bush');
+    if (ownerId === 0) this.onWorkTickFeedback?.(kind === 'repair' ? 'build' : kind);
   }
 
   renderFrame(dtSec: number): void {

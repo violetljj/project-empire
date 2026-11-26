@@ -252,7 +252,7 @@ def gold(g):
                       for j in range(5)] for z,scale in ((0,.86),(.016,1),(.048,.55))],'dust')
 
 
-def build_ecology(path, name, sculpt, span):
+def build_ecology(path, name, sculpt, span, colors=COLORS, profiles=PROFILE):
     from pbr_craft import finish_pbr
     reset_scene()
     g = Joinery()
@@ -261,8 +261,8 @@ def build_ecology(path, name, sculpt, span):
     offset = Vector(((hi.x+lo.x)*.5,(hi.y+lo.y)*.5,lo.z))
     scale = span/max(hi.x-lo.x,hi.y-lo.y)
     g.verts = [(v-offset)*scale for v in g.verts]
-    obj = g.object(name,palette(COLORS),ao=True)
-    finish_pbr(obj,[PROFILE[tag] for tag in g.materials])
+    obj = g.object(name,palette(colors),ao=True)
+    finish_pbr(obj,[profiles[tag] for tag in g.materials])
     export_glb(str(path),export_vertex_color='ACTIVE',export_tangents=True)
 
 

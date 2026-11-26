@@ -16,6 +16,14 @@ const RESOURCE_INK: Record<string, string> = {
   relic: '#ffe2a4', sheep: '#eee2b7', deer: '#9e6a42',
 };
 
+const FLARE_MS = 4000;
+const minimaps = new WeakMap<MapDocument, MinimapRenderer>();
+
+/** Route the event on snapshot receipt, even if several snapshots arrive between frames. */
+export function addMinimapFlare(map: MapDocument, wx: number, wz: number, color: string): void {
+  minimaps.get(map)?.addFlare(wx, wz, color);
+}
+
 function canvasLayer(width: number, height: number): CanvasRenderingContext2D {
   const layer = document.createElement('canvas');
   layer.width = width;
@@ -34,6 +42,7 @@ export class MinimapRenderer {
   private readonly unsubscribePalette: () => void;
   private readonly lastFog: Uint8Array;
   private readonly seenSites = new Map<number, EntityRenderState>();
+  private readonly flares: { x: number; z: number; color: string; started: number }[] = [];
   private readonly listeners = new AbortController();
   private readonly observer: ResizeObserver;
   private activePointer: number | null = null;
@@ -97,6 +106,7 @@ export class MinimapRenderer {
     canvas.addEventListener('lostpointercapture', (event) => {
       if (this.activePointer === event.pointerId) this.activePointer = null;
     }, options);
+    minimaps.set(map, this);
   }
 
   /**
@@ -181,11 +191,19 @@ export class MinimapRenderer {
       }
     }
 
-    const teamInk = new Map(snapshot.players.map((p) => [p.playerId, TEAM_COLORS[p.colorIndex] ?? '#dad5b8']));
+    const teamInk = new Map(snapshot.players.map(({ playerId, colorIndex }) => {
+      const i = ((colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
+      return [playerId, TEAM_COLORS[i]!] as const;
+    }));
+    const markets: { x: number; y: number; alpha: number }[] = [];
     const mark = (e: EntityRenderState) => {
       const x = e.x / MILLI_TILE * this.tileScale;
       const y = e.y / MILLI_TILE * this.tileScale;
       if (e.ownerId === GAIA_PLAYER_ID) {
+        if (e.defId === 'neutral_market') {
+          markets.push({ x, y, alpha: ctx.globalAlpha });
+          return;
+        }
         ctx.fillStyle = RESOURCE_INK[e.defId] ?? '#385c49';
         ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
         return;
@@ -210,6 +228,25 @@ export class MinimapRenderer {
       if (e.kind !== 'unit') this.seenSites.set(e.id, e);
       mark(e);
     }
+    // Keep the trading landmark legible beneath carts clustered at its door.
+    const r = Math.min(5.5, Math.max(3.6, this.tileScale * 1.55));
+    for (const { x, y, alpha } of markets) {
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.closePath();
+      ctx.fillStyle = '#f7c66a';
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#563820';
+      ctx.stroke();
+      ctx.fillStyle = '#fff2c4';
+      ctx.fillRect(x - 0.9, y - 0.9, 1.8, 1.8);
+    }
+    ctx.globalAlpha = 1;
   }
 
   render(snapshot: RenderSnapshot, cameraRig: IsometricCameraRig, viewportRect: DOMRect): void {
@@ -221,33 +258,67 @@ export class MinimapRenderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.chart.canvas, 0, 0);
     const corners = cameraRig.getVisibleWorldBounds(viewportRect);
-    if (!corners) return;
     ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
     ctx.save();
     ctx.translate(this.offsetX, this.offsetY);
     ctx.beginPath();
     ctx.rect(0, 0, this.map.width * this.tileScale, this.map.height * this.tileScale);
     ctx.clip();
-    ctx.beginPath();
-    ctx.moveTo(corners[0].x * this.tileScale, corners[0].z * this.tileScale);
-    for (let i = 1; i < 4; i++) ctx.lineTo(corners[i]!.x * this.tileScale, corners[i]!.z * this.tileScale);
-    ctx.closePath();
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = getScenePalette().minimap.frustumShadow;
-    ctx.stroke();
-    ctx.lineWidth = 1.15;
-    ctx.strokeStyle = '#f4dfaa';
-    ctx.stroke();
+    if (corners) {
+      ctx.beginPath();
+      ctx.moveTo(corners[0].x * this.tileScale, corners[0].z * this.tileScale);
+      for (let i = 1; i < 4; i++) ctx.lineTo(corners[i]!.x * this.tileScale, corners[i]!.z * this.tileScale);
+      ctx.closePath();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = getScenePalette().minimap.frustumShadow;
+      ctx.stroke();
+      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = '#f4dfaa';
+      ctx.stroke();
+    }
+    if (this.flares.length) this.drawFlares(performance.now());
     ctx.restore();
   }
 
-  /** M4B contract stub — enriched with animated rings by TASK-030. */
-  addFlare(_worldX: number, _worldZ: number, _color = '#f6e05e'): void {
-    // Implemented in TASK-030
+  addFlare(worldX: number, worldZ: number, color = '#f6e05e'): void {
+    const started = performance.now();
+    // Multiple feedback callbacks for one point in the same frame share its ink.
+    if (this.flares.some(f => started - f.started < 40 && f.x === worldX && f.z === worldZ && f.color === color)) return;
+    this.flares.push({ x: worldX, z: worldZ, color, started });
+  }
+
+  private drawFlares(now: number): void {
+    const ctx = this.ctx;
+    while (this.flares[0] && now - this.flares[0].started >= FLARE_MS) this.flares.shift();
+    for (const f of this.flares) {
+      const age = (now - f.started) / FLARE_MS;
+      const pulse = (age * 3) % 1;
+      const x = f.x * this.tileScale;
+      const y = f.z * this.tileScale;
+      ctx.globalAlpha = (1 - pulse) * (1 - age * age);
+      ctx.beginPath();
+      ctx.arc(x, y, 3 + 15 * pulse, 0, 2 * Math.PI);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#fff0be';
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = f.color;
+      ctx.stroke();
+      ctx.globalAlpha = 1 - age * age;
+      ctx.fillStyle = f.color;
+      ctx.beginPath();
+      ctx.arc(x, y, 2, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.lineWidth = 0.85;
+      ctx.strokeStyle = '#fff0be';
+      ctx.stroke();
+    }
   }
 
   dispose(): void {
+    if (minimaps.get(this.map) === this) minimaps.delete(this.map);
+    this.flares.length = 0;
     if (this.activePointer !== null && this.canvas.hasPointerCapture(this.activePointer)) {
       this.canvas.releasePointerCapture(this.activePointer);
     }

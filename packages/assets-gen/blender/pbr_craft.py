@@ -25,6 +25,7 @@ SURFACES = {
     'steel': (.23,.19,.25,.92,.60), 'bronze': (.22,.17,.29,.88,.65),
     'gold': (.16,.16,.18,.94,.30),
     'armour': (.32,.25,.45,.85,.16),
+    'marble': (.64,.46,.64,.01,.28),
 }
 SMOOTH = {'bark','leaf','needle','cloth','leather','skin','hair','fur','steel','bronze','rope','armour'}
 UV_NAME = 'Craft swatches'
@@ -70,6 +71,10 @@ def swatch(kind, size):
         if kind == 'shingle':
             h += .30*(1-fy) + .07*np.sin(tau*(32*x+warp))
         moss = np.clip((.17-joint)*3.5,0,.44)*np.clip(.5+cloud,0,1)
+    elif kind=='marble':
+        fold = y + .34*x + .13*noise(x,y,3,4,rng) + .023*grain
+        vein = np.exp(-(np.sin(tau*fold*2.1)/.13)**2)
+        h = .18*cloud + .13*grain - .68*vein
     elif kind in ('granite','stone','earth','plaster'):
         h += .22*grain + .12*noise(x,y,74,57,rng)
         if kind=='granite':

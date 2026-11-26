@@ -67,7 +67,7 @@ export const SUPPORT_UNITS: EntityDef[] = [
     health: { maxHp: 70, armorByClass: { melee: 0, pierce: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 100, turnRateDegPerTick: 16 },
     visionRadiusTiles: 6,
-    visualAssetKey: 'battering_ram',
+    visualAssetKey: 'trade_cart',
   },
   {
     id: 'king',
@@ -89,7 +89,7 @@ export const SUPPORT_UNITS: EntityDef[] = [
     health: { maxHp: 250, armorByClass: { melee: 2, pierce: 3 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 145, turnRateDegPerTick: 28 },
     visionRadiusTiles: 6,
-    visualAssetKey: 'monk',
+    visualAssetKey: 'king',
   },
   {
     id: 'monk',

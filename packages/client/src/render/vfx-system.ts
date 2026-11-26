@@ -26,9 +26,22 @@ const PUFF = {
   dust:   { color: 0xa99677, alpha: 0.52, rise: 0.35, life: 1.10, from: 1.75, to: 3.30, aspect: 0.68 },
 };
 type PuffKind = keyof typeof PUFF;
+type WorkKind = 'wood' | 'mine' | 'food' | 'build' | 'repair';
+type HitKind = 'sword' | 'arrow' | 'siege';
+type Fragment = 'wood' | 'leaf' | 'stone' | 'grain' | 'berry' | 'dust' | 'spark' | 'foil';
+type ParticleMaterial = THREE.MeshBasicMaterial | THREE.MeshStandardMaterial;
+
+// Older event producers supply pigment only (resource collapse, death, completion).
+const BURST_FRAGMENTS: Partial<Record<number, [Fragment, number]>> = {
+  [0xdc2626]: ['dust', 0xb59e7c], [0x2f855a]: ['leaf', 0x79805a],
+  [0x83994e]: ['leaf', 0x83994e], [0xa77842]: ['wood', 0xa77842],
+  [0x795637]: ['wood', 0x795637], [0x9b8e75]: ['stone', 0x9b8e75],
+  [0xf2c573]: ['spark', 0xffa32e], [0xa69b89]: ['stone', 0x827a6c],
+  [0xf6e05e]: ['foil', 0xeac578], [0xe9c97b]: ['foil', 0xe9c97b],
+};
 
 interface Particle {
-  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  mesh: THREE.Mesh<THREE.BufferGeometry, ParticleMaterial>;
   vx: number;
   vy: number;
   vz: number;
@@ -45,20 +58,35 @@ interface RingWave {
   age: number;
   life: number;
   maxScale: number;
-  realTime?: boolean;
+  startedAt?: number;
+  beam?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 }
 
 export class VfxSystem {
   private readonly particles: Particle[] = [];
   private readonly waves: RingWave[] = [];
-  private readonly cubeGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+  private readonly fragments = {
+    wood: new THREE.BoxGeometry(0.16, 0.03, 0.04),
+    leaf: new THREE.OctahedronGeometry(1).scale(0.058, 0.009, 0.032),
+    stone: new THREE.DodecahedronGeometry(1).scale(0.045, 0.032, 0.039),
+    grain: new THREE.OctahedronGeometry(1).scale(0.050, 0.021, 0.017),
+    berry: new THREE.IcosahedronGeometry(0.034, 0),
+    dust: new THREE.IcosahedronGeometry(1, 0).scale(0.062, 0.036, 0.051),
+    spark: new THREE.IcosahedronGeometry(1, 0).scale(0.019, 0.093, 0.019),
+    foil: new THREE.CylinderGeometry(0.065, 0.061, 0.009, 6),
+  };
+  private readonly fragmentMaterials = new Map<string, ParticleMaterial>();
+  private readonly flareRing = new THREE.RingGeometry(0.46, 0.49, 48).rotateX(-Math.PI / 2);
+  private readonly beamGeo = new THREE.CylinderGeometry(0.07, 0.21, 3.4, 20, 6, true).translate(0, 1.7, 0);
   private readonly puffGeo = new THREE.IcosahedronGeometry(0.15, 0);
   private readonly pulseGeo = new THREE.RingGeometry(0.18, 0.34, 20).rotateX(-Math.PI / 2);
   private readonly arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 5),
     new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0x4a3b00 }));
   private readonly boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18),
     new THREE.MeshStandardMaterial({ color: 0x6b7280 }));
-  private readonly projectiles = new Map<number, THREE.Mesh>();
+  private readonly projectiles = new Map<number, {
+    mesh: THREE.Mesh; tick: number; dx?: number; dz?: number; kind: 'arrow' | 'siege';
+  }>();
   private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number }> = [];
   private readonly overlayPoint = new THREE.Vector3();
   private fogGrid?: Uint8Array;
@@ -88,6 +116,13 @@ export class VfxSystem {
   constructor(private readonly scene: THREE.Scene) {
     this.ringGeo = new THREE.RingGeometry(0.45, 0.72, 28);
     this.ringGeo.rotateX(-Math.PI / 2);
+    const positions = this.beamGeo.getAttribute('position');
+    const colors: number[] = [];
+    for (let i = 0; i < positions.count; i++) {
+      const light = Math.pow(Math.max(0, 1 - positions.getY(i) / 3.4), 1.5);
+      colors.push(light, light, light);
+    }
+    this.beamGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   }
 
   spawnFootstep(x: number, surface: number, z: number, water: boolean, yaw: number): void {
@@ -103,37 +138,72 @@ export class VfxSystem {
     this.footsteps.push({ mesh, age: 0, water });
   }
 
-  spawnBurst(
-    wx: number,
-    wy: number,
-    wz: number,
-    colorHex: number,
-    count = 10,
-    speed = 1.6,
-    lifeSec = 0.75,
-  ): void {
-    for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: 0.9,
-      });
-      const mesh = new THREE.Mesh(this.cubeGeo, mat);
-      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
-      const spd = speed * (0.55 + Math.random() * 0.7);
-      mesh.position.set(wx + (Math.random() - 0.5) * 0.3, wy + 0.25, wz + (Math.random() - 0.5) * 0.3);
+  spawnWorkBurst(x: number, y: number, z: number, kind: WorkKind, berry = false): void {
+    const emit = (shape: Fragment, color: number, count: number) =>
+      this.scatter(x, y, z, shape, color, count, 0.80, 0.46);
+    switch (kind) {
+      case 'wood':
+        emit('wood', 0xb78351, 3);
+        emit('leaf', 0x768357, 1);
+        break;
+      case 'mine':
+        emit('spark', 0xffa32e, 2);
+        emit('spark', 0xffe7ae, 1);
+        emit('stone', 0x665e54, 2);
+        break;
+      case 'food':
+        emit(berry ? 'berry' : 'grain', berry ? 0x84434d : 0xcca35f, 4);
+        break;
+      case 'repair':
+      case 'build':
+        emit('wood', 0xbd8f5c, 2);
+        emit('dust', 0xc6ac84, 2);
+        if (kind === 'repair') emit('spark', 0xffe7ae, 1);
+        break;
+    }
+  }
+
+  spawnCombatHit(x: number, y: number, z: number, kind: HitKind): void {
+    if (kind === 'siege') {
+      this.scatter(x, y, z, 'stone', 0x786e61, 4, 1.32, 0.54);
+      this.scatter(x, y, z, 'dust', 0xc6ac84, 4, 0.88, 0.69);
+    } else if (kind === 'arrow') {
+      this.scatter(x, y, z, 'wood', 0xb78351, 2, 0.65, 0.32);
+    } else {
+      this.scatter(x, y, z, 'spark', 0xffe7ae, 3, 0.97, 0.31);
+    }
+  }
+
+  spawnBurst(x: number, y: number, z: number, colorHex: number, count = 10, speed = 1.6, life = 0.75): void {
+    const [shape, color] = BURST_FRAGMENTS[colorHex] ?? ['stone', colorHex];
+    this.scatter(x, y + 0.15, z, shape, color, count, speed, life);
+  }
+
+  private scatter(x: number, y: number, z: number, shape: Fragment, color: number, count: number,
+    speed: number, life: number): void {
+    const key = shape + color;
+    let material = this.fragmentMaterials.get(key);
+    if (!material) {
+      material = shape === 'spark' || shape === 'dust'
+        ? new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, opacity: shape === 'dust' ? 0.32 : 0.91 })
+        : new THREE.MeshStandardMaterial({ color, roughness: shape === 'foil' ? 0.24 : 0.82,
+          metalness: shape === 'foil' ? 0.77 : 0, flatShading: true });
+      this.fragmentMaterials.set(key, material);
+    }
+    const drifting = shape === 'foil' || shape === 'dust' || shape === 'leaf';
+    for (let i = 0; i < count && this.particles.length < 200; i++) {
+      const mesh = new THREE.Mesh(this.fragments[shape], material);
+      const angle = ((i + Math.random() * 0.6) / count) * Math.PI * 2;
+      const spread = speed * (0.48 + Math.random() * 0.58);
+      mesh.position.set(x + (Math.random() - 0.5) * 0.15, y, z + (Math.random() - 0.5) * 0.15);
+      if (!this.isVisible(mesh.position.x, mesh.position.z)) continue;
+      mesh.rotation.set(Math.random() * 2.2, angle, Math.random() * 2.4);
+      const startScale = 0.82 + Math.random() * 0.50;
+      mesh.scale.setScalar(startScale);
       this.scene.add(mesh);
-      this.particles.push({
-        mesh,
-        vx: Math.cos(angle) * spd,
-        vy: 1.4 + Math.random() * 1.5,
-        vz: Math.sin(angle) * spd,
-        gravity: 4.6,
-        age: 0,
-        life: lifeSec * (0.75 + Math.random() * 0.45),
-        startScale: 0.8 + Math.random() * 0.6,
-        endScale: 0.15,
-      });
+      this.particles.push({ mesh, vx: Math.cos(angle) * spread, vz: Math.sin(angle) * spread,
+        vy: (drifting ? 0.65 : 1.1) + Math.random() * 0.75, gravity: drifting ? 1.0 : 4.4,
+        age: 0, life: life * (0.86 + Math.random() * 0.25), startScale, endScale: 0.04 });
     }
   }
 
@@ -154,26 +224,50 @@ export class VfxSystem {
     });
   }
 
-  syncProjectiles(snapshot: RenderSnapshot): void {
+  private isVisible(x: number, z: number): boolean {
+    if (!this.fogGrid) return true;
+    const tx = Math.floor(x), tz = Math.floor(z);
+    return tx >= 0 && tx < this.mapWidth && this.fogGrid[tz * this.mapWidth + tx] === FogState.VISIBLE;
+  }
+
+  syncProjectiles(snapshot: RenderSnapshot, onImpact?: (x: number, z: number, kind: 'arrow' | 'siege') => void): void {
     this.fogGrid = snapshot.fogGrid;
     this.mapWidth = snapshot.mapWidth;
-    const visible = new Set<number>();
+    const live = new Set<number>();
     for (const shot of snapshot.projectiles) {
-      const x = shot.x / MILLI_TILE;
-      const z = shot.y / MILLI_TILE;
-      if (this.fogGrid[Math.floor(z) * this.mapWidth + Math.floor(x)] !== FogState.VISIBLE) continue;
-      visible.add(shot.id);
-      let mesh = this.projectiles.get(shot.id);
-      if (!mesh) {
-        mesh = (shot.kind === 'boulder' ? this.boulder : this.arrow).clone();
-        this.projectiles.set(shot.id, mesh);
-        this.scene.add(mesh);
+      live.add(shot.id);
+      const x = shot.x / MILLI_TILE, z = shot.y / MILLI_TILE;
+      let track = this.projectiles.get(shot.id);
+      if (!this.isVisible(x, z)) {
+        if (track) this.scene.remove(track.mesh);
+        this.projectiles.delete(shot.id);
+        continue;
       }
-      mesh.position.set(x, shot.z / MILLI_TILE, z);
+      if (!track) {
+        const mesh = (shot.kind === 'boulder' ? this.boulder : this.arrow).clone();
+        track = { mesh, tick: snapshot.tick, kind: shot.kind === 'boulder' ? 'siege' : 'arrow' };
+        this.projectiles.set(shot.id, track);
+        this.scene.add(mesh);
+      } else if (snapshot.tick > track.tick) {
+        // The snapshot currently exports zero velocities. The sim's horizontal path is linear.
+        track.dx = (x - track.mesh.position.x) / (snapshot.tick - track.tick);
+        track.dz = (z - track.mesh.position.z) / (snapshot.tick - track.tick);
+      }
+      track.mesh.position.set(x, shot.z / MILLI_TILE, z);
+      track.tick = snapshot.tick;
     }
-    for (const [id, mesh] of this.projectiles) {
-      if (visible.has(id)) continue;
-      this.scene.remove(mesh);
+    for (const [id, track] of this.projectiles) {
+      if (live.has(id)) continue;
+      const ticks = snapshot.tick - track.tick;
+      const { x, z } = track.mesh.position;
+      if (onImpact && ticks > 0 && track.dx !== undefined && track.dz !== undefined && this.isVisible(x, z)) {
+        // At fast-forward the impact can occur between snapshots. Require its tile to be unambiguous.
+        const firstX = x + track.dx, firstZ = z + track.dz;
+        const lastX = x + ticks * track.dx, lastZ = z + ticks * track.dz;
+        if (Math.floor(firstX) === Math.floor(lastX) && Math.floor(firstZ) === Math.floor(lastZ) &&
+            this.isVisible(firstX, firstZ)) onImpact((firstX + lastX) / 2, (firstZ + lastZ) / 2, track.kind);
+      }
+      this.scene.remove(track.mesh);
       this.projectiles.delete(id);
     }
   }
@@ -183,7 +277,7 @@ export class VfxSystem {
     const mesh = new THREE.Mesh(this.pulseGeo, material);
     mesh.position.set(x, y, z);
     this.scene.add(mesh);
-    this.waves.push({ mesh, age: 0, life: 0.55, maxScale: 2.1, realTime: true });
+    this.waves.push({ mesh, age: 0, life: 0.55, maxScale: 2.1, startedAt: performance.now() });
   }
 
   spawnFloatingLabel(x: number, y: number, z: number, text: string, color: string): void {
@@ -218,13 +312,21 @@ export class VfxSystem {
     this.waves.push({ mesh, age: 0, life: 0.7, maxScale: 3.4 });
   }
 
-  /** M4B contract stubs — enriched by TASK-030 with light beams & coin shimmer. */
   spawnMapFlare(wx: number, wy: number, wz: number, colorHex = 0xf6e05e): void {
-    this.spawnBurst(wx, wy + 0.3, wz, colorHex, 8, 1.4, 0.9);
+    const material = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true,
+      depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0.85 });
+    const ring = new THREE.Mesh(this.flareRing, material);
+    const beamMaterial = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true,
+      vertexColors: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.46 });
+    const beam = new THREE.Mesh(this.beamGeo, beamMaterial);
+    ring.position.set(wx, wy + 0.07, wz);
+    beam.position.copy(ring.position);
+    this.scene.add(ring, beam);
+    this.waves.push({ mesh: ring, beam, age: 0, life: 4, maxScale: 3.6, startedAt: performance.now() });
   }
 
   spawnTradeCoins(wx: number, wy: number, wz: number): void {
-    this.spawnBurst(wx, wy + 0.4, wz, 0xfacc15, 5, 0.9, 0.6);
+    this.scatter(wx, wy + 0.45, wz, 'foil', 0xedc36f, 5, 0.42, 0.95);
   }
 
   update(dtSec: number, realDt = dtSec): void {
@@ -253,7 +355,7 @@ export class VfxSystem {
       const t = p.age / p.life;
       if (t >= 1) {
         this.scene.remove(p.mesh);
-        p.mesh.material.dispose();
+        if (p.puff) p.mesh.material.dispose();
         this.particles.splice(i, 1);
       } else {
         p.vy -= p.gravity * dtSec;
@@ -261,32 +363,40 @@ export class VfxSystem {
         p.mesh.position.y = Math.max(0.1, p.mesh.position.y + p.vy * dtSec);
         p.mesh.position.z += p.vz * dtSec;
         const sc = p.startScale + (p.endScale - p.startScale) * t;
+        p.mesh.visible = this.isVisible(p.mesh.position.x, p.mesh.position.z);
         if (p.puff) {
           const style = PUFF[p.puff];
-          const tile = Math.floor(p.mesh.position.z) * this.mapWidth + Math.floor(p.mesh.position.x);
-          p.mesh.visible = !this.fogGrid || this.fogGrid[tile] === FogState.VISIBLE;
           p.mesh.scale.set(sc, sc * style.aspect, sc);
           p.mesh.material.opacity = style.alpha * Math.min(1, t * 8) * (1 - t);
         } else {
           p.mesh.rotation.x += dtSec * 3.5;
           p.mesh.rotation.y += dtSec * 2.7;
           p.mesh.scale.setScalar(sc);
-          p.mesh.material.opacity = 1 - t;
         }
       }
     }
 
     for (let i = this.waves.length - 1; i >= 0; i--) {
       const w = this.waves[i]!;
-      w.age += w.realTime ? realDt : dtSec;
+      w.age = w.startedAt === undefined ? w.age + dtSec : (performance.now() - w.startedAt) / 1000;
       const t = w.age / w.life;
       if (t >= 1) {
         this.scene.remove(w.mesh);
         w.mesh.material.dispose();
+        if (w.beam) {
+          this.scene.remove(w.beam);
+          w.beam.material.dispose();
+        }
         this.waves.splice(i, 1);
+      } else if (w.beam) {
+        const cycle = (t * 3) % 1;
+        w.mesh.scale.setScalar(1 + cycle * w.maxScale);
+        w.mesh.material.opacity = (1 - cycle) * (1 - t) * 0.88;
+        w.beam.scale.y = 0.83 + Math.min(1, t * 6) * 0.17;
+        w.beam.material.opacity = (0.40 + 0.08 * Math.cos(t * Math.PI * 6)) * (1 - t);
       } else {
         w.mesh.scale.setScalar(1 + t * w.maxScale);
-        w.mesh.material.opacity = (1 - t) * (w.realTime ? 0.9 : 0.85);
+        w.mesh.material.opacity = (1 - t) * (w.startedAt === undefined ? 0.85 : 0.9);
       }
     }
   }
@@ -393,21 +503,34 @@ export class VfxSystem {
   }
 
   dispose(): void {
-    for (const mesh of this.projectiles.values()) this.scene.remove(mesh);
+    for (const { mesh } of this.projectiles.values()) this.scene.remove(mesh);
     this.projectiles.clear();
     for (const template of [this.arrow, this.boulder]) {
       template.material.dispose();
       template.geometry.dispose();
     }
     this.labels.length = 0;
-    for (const { mesh } of [...this.footsteps, ...this.waves, ...this.particles]) {
+    for (const { beam } of this.waves) {
+      if (!beam) continue;
+      this.scene.remove(beam);
+      beam.material.dispose();
+    }
+    for (const { mesh } of [...this.footsteps, ...this.waves]) {
       this.scene.remove(mesh);
-      (mesh.material as THREE.Material).dispose();
+      mesh.material.dispose();
+    }
+    for (const p of this.particles) {
+      this.scene.remove(p.mesh);
+      if (p.puff) p.mesh.material.dispose();
     }
     this.footsteps.length = this.waves.length = this.particles.length = 0;
     this.stepGeo.dispose();
     this.stepInk.dispose();
-    this.cubeGeo.dispose();
+    for (const geo of Object.values(this.fragments)) geo.dispose();
+    for (const mat of this.fragmentMaterials.values()) mat.dispose();
+    this.fragmentMaterials.clear();
+    this.flareRing.dispose();
+    this.beamGeo.dispose();
     this.ringGeo.dispose();
     this.puffGeo.dispose();
     this.pulseGeo.dispose();

@@ -49,12 +49,20 @@
             <button data-speed="4" class="speed-btn" title="四倍速">4×</button>
           </div>
         </div>
+        <nav class="field-controls glass" aria-label="外交通讯">
+          <button id="btn-diplomacy" title="外交与进贡（F3）" aria-haspopup="dialog">外交 <kbd>F3</kbd></button>
+          <button id="btn-flare" title="在地图上标记信号（Alt+F）" aria-pressed="false">信号 <kbd>Alt+F</kbd></button>
+        </nav>
         <nav class="session-controls" aria-label="对局菜单">
           <button id="btn-mute" class="bar-button icon-btn" aria-label="静音" title="静音 / 开启音效"></button>
           <button id="btn-tech-tree" class="bar-button icon-btn" aria-label="科技树" title="查看文明科技树（T）"><span id="ico-tech-tree"></span></button>
           <button id="btn-lobby" class="bar-button" title="打开遭遇战大厅"><span id="ico-lobby"></span><span>开局大厅</span></button>
         </nav>
       </header>
+      <div id="victory-countdown" class="glass" role="timer" aria-label="胜利倒计时" hidden>
+        <span id="victory-objective"></span><time id="victory-clock"></time>
+      </div>
+      <aside id="event-ticker" aria-label="战况播报" role="log" aria-live="polite"></aside>
 
       <footer id="bottom-dock">
         <div id="orders-dock">

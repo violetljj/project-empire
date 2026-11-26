@@ -226,7 +226,7 @@ export const ECONOMIC_BUILDINGS: EntityDef[] = [
     },
     health: { maxHp: 30000, armorByClass: { melee: 10, pierce: 12, building: 16 }, regenPerMinute: 0 },
     visionRadiusTiles: 5,
-    visualAssetKey: 'market',
+    visualAssetKey: 'neutral_market',
   },
 ];
 
