@@ -2,11 +2,12 @@ import { PassabilityDomain, type EntityDef, type EntityId, type PlayerId, type V
 import type { ContentRegistry } from '@empire/data';
 import { SpatialHashGrid, StateHasher, atan2MilliDeg, distMilli, isqrt, milliToTile, tileToMilliCenter } from '@empire/math';
 import { clearSweep, exitPoint, standingPoint, type TravelProfile } from '../nav/clearance.js';
+import { buildingAttackPath, inBuildingStrikeRange } from '../nav/building-approach.js';
 import { MarchPlanner, planRoute, type MarchOrder } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import { DeploymentPlanner } from '../nav/deployment.js';
 import { ChokeTraffic } from '../nav/choke.js';
-import { resolveContacts } from '../nav/contact.js';
+import { resolveContacts, restingPush } from '../nav/contact.js';
 import { aroundParked } from '../nav/parked-path.js';
 import { OrcaSolver, type OrcaAgent } from '../nav/orca.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
@@ -61,6 +62,8 @@ function workTargetId(e: SimEntity): EntityId | undefined {
 }
 
 function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): SimEntity | undefined {
+  // Repair orders already carry a perimeter route and can also follow a damaged siege unit.
+  if (e.action === 'repairing') return;
   const working = e.action === 'gathering' || e.action === 'returning' || e.action === 'building';
   const id = working ? workTargetId(e) : e.targetEntityId;
   const t = id !== undefined ? ctx.entities.get(id) : undefined;
@@ -69,6 +72,11 @@ function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): SimEntit
   if (working && def.gatherer) {
     // Finish the docking route even after crossing the outer interaction radius.
     return e.waypoints.length || !isWithinInteractReach(e, def, t, td) ? t : undefined;
+  }
+  const weapon = def.combat?.weapons[0];
+  if (!working && weapon && td.kind === 'building' && td.footprint.shape === 'grid') {
+    if (e.stance !== 'stand_ground' && !inBuildingStrikeRange(e, t, td.footprint, weapon, def.footprint.radiusMilli ?? 300)) return t;
+    return;
   }
   const half =
     td.footprint.shape === 'grid'
@@ -249,6 +257,7 @@ export class MovementSystem {
     const ids = Array.from(ctx.entities.keys()).sort((a, b) => a - b);
     const agents = new Map<number, OrcaAgent>();
     const profiles = new Map<number, TravelProfile>();
+    let largestRadius = 0;
     const approachers: Parameters<ChokeTraffic['schedule']>[0][number][] = [];
     ctx.spatial.clear();
     for (const id of ids) {
@@ -278,6 +287,7 @@ export class MovementSystem {
         approachers.push({ id, position: e, route: e.waypoints, order: march });
       }
       profiles.set(id, p);
+      largestRadius = Math.max(largestRadius, p.radius);
       ctx.spatial.insertOrUpdate(id, e.x, e.y);
     }
     this.traffic ??= new ChokeTraffic(ctx.nav);
@@ -302,7 +312,16 @@ export class MovementSystem {
       const p = profiles.get(id)!;
       state.vx = 0;
       state.vy = 0;
-      if (!a.moving) continue;
+      if (!a.moving) {
+        const push = a.speed > 0 && restingPush(a, agents, ctx.spatial, largestRadius);
+        if (push) {
+          let v = this.terrainVelocity(ctx.nav, a, push, p);
+          // If the outward normal points straight into a wall, use its tangent.
+          if (!v.x && !v.y) v = this.terrainVelocity(ctx.nav, a, { x: -push.y, y: push.x }, p);
+          velocities.set(id, v);
+        }
+        continue;
+      }
       if (state.exit) {
         // Only actors embedded by a topology edit may leave solid ground. Progress
         // is bounded by speed and stops at the first legal position.
@@ -366,12 +385,13 @@ export class MovementSystem {
     }
 
     resolveContacts(agents, velocities, ctx.spatial);
-    for (const [id, a] of moving) {
+    for (const [id, a] of agents) {
       const e = ctx.entities.get(id)!;
       const state = this.memory.get(id)!;
       const p = profiles.get(id)!;
       const velocity = velocities.get(id);
-      if (velocity && (velocity.x || velocity.y)) this.apply(ctx, e, velocity, state);
+      if (velocity && (velocity.x || velocity.y)) this.apply(ctx, e, velocity, a.moving ? state : undefined);
+      if (!a.moving) continue;
       if (state.exit) {
         if (clearSweep(ctx.nav, e, e, p)) {
           state.exit = undefined;
@@ -414,8 +434,11 @@ export class MovementSystem {
       const job = jobTarget(ctx, e, def);
       const changedJob = job && (!state.job || job.x !== state.job.x || job.y !== state.job.y);
       if (job && (state.route !== e.waypoints || changedJob || state.revision !== ctx.nav.revision)) {
-        e.waypoints = def.gatherer && workTargetId(e) === job.id
-          ? workApproach(ctx, e, job, p) : approach(ctx, e, { x: job.x, y: job.y }, p);
+        const target = ctx.getDef(job);
+        if (def.gatherer && workTargetId(e) === job.id) e.waypoints = workApproach(ctx, e, job, p);
+        else if (def.combat && target.kind === 'building' && target.footprint.shape === 'grid') {
+          e.waypoints = buildingAttackPath(ctx.nav, e, job, target.footprint, p);
+        } else e.waypoints = approach(ctx, e, job, p);
       } else if (chasing && !job) e.waypoints = [];
       state.job = job && { x: job.x, y: job.y };
       state.engaged = chasing;
@@ -447,10 +470,9 @@ export class MovementSystem {
     return { x: 0, y: 0 };
   }
 
-  private apply(ctx: MovementContext, e: SimEntity, v: Vec2i, state: Motion): void {
+  private apply(ctx: MovementContext, e: SimEntity, v: Vec2i, state?: Motion): void {
     e.x += v.x;
     e.y += v.y;
-    e.facingMilliDeg = atan2MilliDeg(v.y, v.x);
     e.z = (ctx.elevation[milliToTile(e.y) * ctx.mapWidth + milliToTile(e.x)] ?? 1) * 750;
     for (const id of e.garrisonedIds) {
       const rider = ctx.entities.get(id)!;
@@ -458,6 +480,8 @@ export class MovementSystem {
       rider.y = e.y;
       rider.z = e.z;
     }
+    if (!state) return;
+    e.facingMilliDeg = atan2MilliDeg(v.y, v.x);
     state.vx = v.x;
     state.vy = v.y;
     if (Math.abs(v.x) + Math.abs(v.y) >= 15) state.lastTravel = ctx.tick;

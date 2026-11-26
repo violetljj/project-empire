@@ -6,6 +6,7 @@ const VISION = 1;
 const OCCUPIED = 2;
 const AISLE = 4;
 const HAUL = 8;
+const EXIT = 16;
 
 function distance2(a: Vec2i, b: Vec2i): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -50,7 +51,7 @@ class SiteMap {
     if (def.production?.trainableIds.length) {
       const exit = x + Math.floor(w / 2);
       for (let dy = 0; dy < 2; dy++) {
-        for (let dx = -1; dx <= 1; dx++) this.mark(exit + dx, y + h + dy, AISLE);
+        for (let dx = -1; dx <= 1; dx++) this.mark(exit + dx, y + h + dy, EXIT);
       }
     }
   }
@@ -64,12 +65,13 @@ class SiteMap {
     }
   }
 
-  footprintPenalty(x: number, y: number, w: number, h: number, producer: boolean): number {
+  footprintPenalty(x: number, y: number, w: number, h: number, producer: boolean, farm: boolean): number {
     let penalty = 0;
     for (let dy = 0; dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
         const cell = this.cells[(y + dy) * this.width + x + dx]!;
-        if (!(cell & VISION) || cell & (OCCUPIED | AISLE)) return Infinity;
+        // Fields are walkable. They may abut the mill or TC, but leave training exits open.
+        if (!(cell & VISION) || cell & (OCCUPIED | EXIT) || (!farm && cell & AISLE)) return Infinity;
         if (cell & HAUL) penalty += 100_000_000;
       }
     }
@@ -159,45 +161,54 @@ export class BasePlanner {
     if (!workers.length) return false;
     const sites = observedMap(frame);
     const defense = def.tags.includes('defense');
-    const focus = anchor && !defense ? anchor : home;
+    const farm = !!def.resourceNode?.isFarm;
+    const foodDrops = farm ? frame.own.filter(e => (e.constructionProgress ?? 1) >= 1 &&
+      frame.defs.get(e.defId)?.dropOffResources?.includes('food')) : [];
+    const foci = foodDrops.length ? foodDrops : [anchor && !defense ? anchor : home];
     const w = def.footprint.tilesX ?? 2, h = def.footprint.tilesY ?? 2;
     const producer = !!def.production?.trainableIds.length;
-    const ring = anchor && !defense ? 3 : defense || producer ? 7 : 5;
-    const tx = milliToTile(focus.x), ty = milliToTile(focus.y);
+    const ring = def.production?.canAdvanceAge ? 9 : anchor && !defense ? 3 : defense || producer ? 7 : 5;
     const threats = view.visibleEnemies.filter(e => frame.enemyDefs.get(e.defId)?.combat);
     const hostile = anchor ?? threats[0];
     let best: { x: number; y: number; worker: VisibleEntityView; key: string } | undefined;
-    let bestScore = Infinity;
+    let bestScore = Infinity, bestInfluence = false;
     for (const [key, until] of this.attempted) {
       if (until <= view.tick) this.attempted.delete(key);
     }
-    for (let y = Math.max(0, ty - 12); y <= Math.min(view.mapHeight - h, ty + 12); y++) {
-      for (let x = Math.max(0, tx - 12); x <= Math.min(view.mapWidth - w, tx + 12); x++) {
-        const key = `${x},${y},${w},${h}`;
-        if (this.attempted.has(key)) continue;
-        let score = sites.footprintPenalty(x, y, w, h, producer);
-        if (!Number.isFinite(score)) continue;
-        const center = { x: x * MILLI_TILE + w * 500, y: y * MILLI_TILE + h * 500 };
-        // Build in concentric rings; drops sit just off the resource face.
-        score += Math.abs(distance2(center, focus) - (ring * MILLI_TILE) ** 2);
-        if (anchor && def.tags.includes('drop_off') && distance2(center, anchor) > 4500 ** 2) continue;
-        if (defense && hostile) {
-          const dx = hostile.x - home.x, dy = hostile.y - home.y;
-          const span = Math.max(Math.abs(dx), Math.abs(dy), 1);
-          score -= Math.trunc(((center.x - home.x) * dx + (center.y - home.y) * dy) / span) * MILLI_TILE;
-        }
-        if (threats.some(e => distance2(e, center) < (defense ? 4500 : 7000) ** 2)) continue;
-        for (const worker of workers) {
-          const d = distance2(worker, center);
-          // The work reach extends beyond a worker's weapon reach. Leave the
-          // builder on that outside face, clear of the new blocking footprint.
-          const melee = frame.defs.get(worker.defId)?.combat?.weapons[0]?.maxRangeMilli ?? 0;
-          if (d <= (w * 500 + melee + 160) ** 2) continue;
-          const workScore = score + d * 2 + (worker.action === 'idle' ? 0 : 4_000_000) +
-            (this.stationaryBuilders.has(worker.id) ? 0 : 12_000_000);
-          if (workScore < bestScore) {
-            bestScore = workScore;
-            best = { x, y, worker, key };
+    for (const focus of foci) {
+      const tx = milliToTile(focus.x), ty = milliToTile(focus.y);
+      for (let y = Math.max(0, ty - 12); y <= Math.min(view.mapHeight - h, ty + 12); y++) {
+        for (let x = Math.max(0, tx - 12); x <= Math.min(view.mapWidth - w, tx + 12); x++) {
+          const key = `${x},${y},${w},${h}`;
+          if (this.attempted.has(key)) continue;
+          let score = sites.footprintPenalty(x, y, w, h, producer, farm);
+          if (!Number.isFinite(score)) continue;
+          const center = { x: x * MILLI_TILE + w * 500, y: y * MILLI_TILE + h * 500 };
+          const influenced = farm && foodDrops.length > 0 && distance2(center, focus) <= 4500 ** 2;
+          if (bestInfluence && !influenced) continue;
+          // Build in concentric rings; drops sit just off the resource face.
+          score += Math.abs(distance2(center, focus) - (ring * MILLI_TILE) ** 2);
+          if (anchor && def.tags.includes('drop_off') && distance2(center, anchor) > 4500 ** 2) continue;
+          if (defense && hostile) {
+            const dx = hostile.x - home.x, dy = hostile.y - home.y;
+            const span = Math.max(Math.abs(dx), Math.abs(dy), 1);
+            score -= Math.trunc(((center.x - home.x) * dx + (center.y - home.y) * dy) / span) * MILLI_TILE;
+          }
+          if (threats.some(e => distance2(e, center) < (defense ? 4500 : 7000) ** 2)) continue;
+          for (const worker of workers) {
+            const d = distance2(worker, center);
+            if (def.production?.canAdvanceAge && !frame.safeLeg(worker, center)) continue;
+            // The work reach extends beyond a worker's weapon reach. Leave the
+            // builder on that outside face, clear of the new blocking footprint.
+            const melee = frame.defs.get(worker.defId)?.combat?.weapons[0]?.maxRangeMilli ?? 0;
+            if (d <= (w * 500 + melee + 160) ** 2) continue;
+            const workScore = score + d * 2 + (worker.action === 'idle' ? 0 : 4_000_000) +
+              (this.stationaryBuilders.has(worker.id) ? 0 : 12_000_000);
+            if ((influenced && !bestInfluence) || workScore < bestScore) {
+              bestScore = workScore;
+              bestInfluence = influenced;
+              best = { x, y, worker, key };
+            }
           }
         }
       }

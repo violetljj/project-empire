@@ -10,6 +10,7 @@ const PROJECT_TO_TERRAIN = `
     ivec2 size = textureSize(groundHeights, 0);
     ivec2 cell = clamp(ivec2(floor(centre.xz) + position.xz), ivec2(0), size - 1);
     float groundY = texelFetch(groundHeights, cell, 0).r;
+    // Place each vertex above the terrain itself, independently of the parent mark's lift.
     vec3 world = vec3(float(cell.x), groundY + lift, float(cell.y));
     vec3 right = modelMatrix[0].xyz;
     vec3 forward = modelMatrix[2].xyz;
@@ -31,8 +32,9 @@ export class SelectionRings {
     this.heights = new THREE.DataTexture(field, width + 1, height + 1, THREE.RedFormat, THREE.FloatType);
     this.heights.needsUpdate = true;
     this.contact = new THREE.ShaderMaterial({
-      uniforms: { groundHeights: { value: this.heights }, lift: { value: 0.030 } },
+      uniforms: { groundHeights: { value: this.heights }, lift: { value: 0.025 } },
       transparent: true, depthWrite: false, toneMapped: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       vertexShader: PROJECT_TO_TERRAIN,
       fragmentShader: `varying vec2 vMark; void main() {
         float a = 1.0 - smoothstep(0.04, 1.0, dot(vMark, vMark));
@@ -65,6 +67,7 @@ export class SelectionRings {
 
   createContactShadow(radius: number): THREE.Mesh {
     const shadow = new THREE.Mesh(this.patch(radius), this.contact);
+    shadow.renderOrder = 2;
     shadow.scale.set(radius * 0.87, 1, radius * 0.72);
     return shadow;
   }
@@ -75,12 +78,12 @@ export class SelectionRings {
     if (!material) {
       material = new THREE.ShaderMaterial({
         uniforms: { ink: { value: color }, hover: { value: hover ? 1 : 0 },
-          groundHeights: { value: this.heights }, lift: { value: hover ? 0.039 : 0.036 } },
+          groundHeights: { value: this.heights }, lift: { value: hover ? 0.055 : 0.050 } },
         transparent: true,
         depthWrite: false,
         toneMapped: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
+        polygonOffsetFactor: -4, polygonOffsetUnits: -4,
         vertexShader: PROJECT_TO_TERRAIN,
         fragmentShader: `uniform vec3 ink; uniform float hover; varying vec2 vMark;
           void main() {
@@ -102,7 +105,7 @@ export class SelectionRings {
     }
     const ring = new THREE.Mesh(this.patch(radius * 1.15), material);
     ring.scale.setScalar(radius * (hover ? 1.07 : 1.15));
-    ring.position.y = hover ? 0.004 : 0.002;
+    ring.renderOrder = 4;
     ring.visible = false;
     return ring;
   }

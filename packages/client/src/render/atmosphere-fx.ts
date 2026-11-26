@@ -33,8 +33,11 @@ function grassField(map: MapDocument, terrain: TerrainRig, uniforms: Record<stri
     0,0,-.073, 0,0,-.008, 0,.23,-.09,  0,0,-.018, 0,0,.08, 0,.15,.13,
   ], 3));
   const material = new THREE.ShaderMaterial({
-    name: 'Meadow blades', uniforms, side: THREE.DoubleSide,
+    name: 'Meadow blades', lights: true, side: THREE.DoubleSide,
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...uniforms },
     vertexShader: `${field}
+      #include <common>
+      #include <shadowmap_pars_vertex>
       attribute float bladeHeight;
       uniform float uTime;
       varying vec2 vGround; varying float vTip, vHue;
@@ -50,14 +53,23 @@ function grassField(map: MapDocument, terrain: TerrainRig, uniforms: Record<stri
         p.xz += vTip*vTip * (vec2(.055,.025) * gust * reveal + vec2(.08,.03) * (1.-bladeHeight));
         p.y = mix(root.y, p.y, reveal);
         vGround = p.xz;
-        gl_Position = projectionMatrix * viewMatrix * vec4(p,1.);
+        vec4 worldPosition = vec4(p,1.);
+        vec3 transformedNormal = viewMatrix[1].xyz;
+        #include <shadowmap_vertex>
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
       }`,
     fragmentShader: `${field}
+      #include <common>
+      #include <packing>
+      #include <shadowmap_pars_fragment>
+      uniform bool receiveShadow;
+      #include <shadowmask_pars_fragment>
       varying vec2 vGround; varying float vTip, vHue;
       void main() {
         if (sight(vGround) < .06) discard;
-        vec3 straw = mix(vec3(.207,.247,.073), vec3(.365,.353,.117), vHue);
-        gl_FragColor = vec4(straw * (.75 + .53 * vTip), 1.);
+        vec3 straw = mix(vec3(.136,.162,.044), vec3(.239,.230,.068), vHue);
+        vec3 light = mix(vec3(.25,.32,.40), vec3(1.08,1.,.85), getShadowMask());
+        gl_FragColor = vec4(straw * light * (.66 + .50*vTip), 1.);
         ${output}
       }`,
   });
@@ -72,6 +84,7 @@ function grassField(map: MapDocument, terrain: TerrainRig, uniforms: Record<stri
   }
   const count = tiles.length ? THREE.MathUtils.clamp(map.width * map.height, 3000, 4500) : 0;
   const grass = new THREE.InstancedMesh(geometry, material, count);
+  grass.receiveShadow = true;
   const random = fieldRandom(map.seed ^ 0x174cff);
   const transform = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
@@ -127,6 +140,7 @@ function dustField(seed: number, uniforms: Record<string, THREE.IUniform>) {
   return dust;
 }
 
+// Flat, terrain-hugging compacted-earth apron around every building (zero raised bulges / zero Z-fighting).
 export class AtmosphereFx {
   private readonly time = { value: 0 };
   private readonly focus = { value: new THREE.Vector3() };
@@ -168,19 +182,13 @@ export class AtmosphereFx {
       name: 'Compacted earth', uniforms, transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       vertexShader: `attribute vec3 substrate, footprint;
-        varying vec2 vMark, vGround; varying vec3 vBiome, vFoot; varying float vBank;
+        varying vec2 vMark, vGround; varying vec3 vBiome, vFoot;
         void main() { vec4 p = modelMatrix * vec4(position,1.); vMark = uv; vGround = p.xz;
           vBiome = substrate; vFoot = footprint;
-          // Low, interrupted banks cross the plate seam where loose soil or snow collects.
-          vec2 q = abs(uv) - footprint.xy + .16;
-          float d = length(max(q,0.)) + min(max(q.x,q.y),0.) - .16;
-          float pockets = .52 + .30*sin(p.x*3.3+sin(p.z*2.1)) + .18*sin(p.z*5.1-p.x*1.3);
-          vBank = step(.9,footprint.z) * smoothstep(.26,.76,pockets)
-                * (1. - smoothstep(.065,.40,abs(d+.055)));
-          p.y += .14*vBank;
+          p.y += .015;
           gl_Position = projectionMatrix * viewMatrix * p; }`,
       fragmentShader: `${field}
-        varying vec2 vMark, vGround; varying vec3 vBiome, vFoot; varying float vBank;
+        varying vec2 vMark, vGround; varying vec3 vBiome, vFoot;
         float hash(vec2 p) {
           vec3 q = fract(p.xyx*vec3(.1031,.1030,.0973));
           q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z);
@@ -201,9 +209,8 @@ export class AtmosphereFx {
           float soil = .72*broad + .28*fine;
           float reach = mix(.43,1.35,smoothstep(.12,.86,soil))*vFoot.z;
           float worn = (1.-smoothstep(-.12,reach,d)) * (.20+.32*soil)*vFoot.z;
-          worn = mix(worn, .82, smoothstep(.12,.90,vBank));
           float ao = (1.-smoothstep(0.,mix(.12,.26,broad),max(d,0.))) * smoothstep(-.36,-.02,d);
-          ao *= mix(.34,.12,smoothstep(.24,.76,soil)) * (1.-vBank) * vFoot.z;
+          ao *= mix(.34,.12,smoothstep(.24,.76,soil)) * vFoot.z;
           // The ground texture shows through the thin compacted layer. Snow keeps a cool basin,
           // sand paler drift ridges, and the turf exposes earth interspersed with pale gravel.
           vec3 earth = mix(vec3(.25,.205,.11),vec3(.40,.335,.21),smoothstep(.30,.80,fine));
@@ -238,7 +245,7 @@ export class AtmosphereFx {
     for (let j=0; j<=rows; j++) {
       for (let i=0; i<=columns; i++) {
         const x = x0+i/subdivisions, z = z0+j/subdivisions;
-        p.set(x, this.terrain.getHeightAtWorld(x,z)+.011, z).applyMatrix4(inv);
+        p.set(x, this.terrain.getHeightAtWorld(x,z), z).applyMatrix4(inv);
         coords.push(p.x,p.y,p.z);
         uvs.push(x-cx,z-cz);
         footprint.push(halfX, halfZ, lightWear ? .56 : 1);
@@ -281,7 +288,7 @@ export class AtmosphereFx {
     patch.setAttribute('substrate', new THREE.Float32BufferAttribute(substrate,3));
     patch.setIndex(indices);
     const mesh = new THREE.Mesh(patch,this.decal);
-    mesh.renderOrder = -1;
+    mesh.renderOrder = 1;
     groundMarks.add(mesh);
     this.foundations.set(id, { mesh, tufts });
     if (tufts.length) this.bladeHeight.needsUpdate = true;
@@ -376,7 +383,7 @@ export class FieldRings {
     this.remove(key);
     const mesh = new THREE.Mesh(this.patch(x, z, radius), this.paint(radius, ink, sacred));
     mesh.position.set(x, 0, z);
-    mesh.renderOrder = 1;
+    mesh.renderOrder = 3;
     this.active.set(key, { mesh, radius, ink });
     this.scene.add(mesh);
   }
@@ -390,7 +397,7 @@ export class FieldRings {
     const stride = x1 - x0 + 1;
     for (let z = z0; z <= z1; z++) {
       for (let x = x0; x <= x1; x++) {
-        vertices.push(x-cx, this.terrain.getHeightAtWorld(x,z)+.048, z-cz);
+        vertices.push(x-cx, this.terrain.getHeightAtWorld(x,z)+.040, z-cz);
         if (x === x1 || z === z1 || Math.abs(Math.hypot(x+.5-cx,z+.5-cz)-radius) > .96) continue;
         const i = (z-z0)*stride + x-x0;
         indices.push(i,i+stride,i+1, i+1,i+stride,i+stride+1);
@@ -409,7 +416,7 @@ export class FieldRings {
     paint = new THREE.ShaderMaterial({
       uniforms: { vision: { value: this.terrain.fogTexture }, ink: { value: new THREE.Color(ink) },
         radius: { value: radius }, sacred: { value: sacred } },
-      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
       vertexShader: `varying vec2 local, ground;
         void main() {
           local = position.xz;

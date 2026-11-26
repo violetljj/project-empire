@@ -9,6 +9,7 @@ import {
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type StateHasher } from '@empire/math';
+import { inBuildingStrikeRange } from '../nav/building-approach.js';
 import { planRoute } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState, SimProjectile } from '../types.js';
@@ -159,8 +160,9 @@ export function stepCombatSystem(ctx: CombatContext): void {
       if (aDef.locomotion && !attacker.waypoints.length) approachGround(ctx, attacker, aDef, owner, ground, weapon);
       continue;
     }
-    if (target && rangeSq > strikeRange(weapon, ctx.getDef(target)) ** 2) {
-      if (canChase && attacker.waypoints.length === 0) {
+    if (target && !inStrikeRange(attacker, aDef, target, ctx.getDef(target), weapon)) {
+      // Movement routes grid attacks to exposed faces; never seed that chase with a centre waypoint.
+      if (canChase && attacker.waypoints.length === 0 && ctx.getDef(target).footprint.shape !== 'grid') {
         attacker.waypoints = ctx.nav.findPath(
           { x: attacker.x, y: attacker.y },
           { x: target.x, y: target.y },
@@ -389,10 +391,11 @@ function approachGround(ctx: CombatContext, e: SimEntity, def: EntityDef, owner:
   }
 }
 
-function strikeRange(weapon: WeaponDef, target: EntityDef): number {
-  const fp = target.footprint;
-  const half = fp.shape === 'grid' ? Math.max(fp.tilesX ?? 1, fp.tilesY ?? 1) * 500 : fp.radiusMilli ?? 300;
-  return weapon.maxRangeMilli + half;
+function inStrikeRange(attacker: Vec2i, aDef: EntityDef, target: Vec2i, def: EntityDef, weapon: WeaponDef): boolean {
+  if (def.footprint.shape === 'grid') {
+    return inBuildingStrikeRange(attacker, target, def.footprint, weapon, aDef.footprint.radiusMilli ?? 300);
+  }
+  return distanceSquared(attacker, target) <= (weapon.maxRangeMilli + (def.footprint.radiusMilli ?? 300)) ** 2;
 }
 
 function canTarget(
@@ -405,7 +408,7 @@ function canTarget(
   const targetDef = ctx.getDef(target);
   if (!targetDef.health) return false;
   const d2 = distanceSquared(attacker, target);
-  if (d2 < weapon.minRangeMilli ** 2 || (!canChase && d2 > strikeRange(weapon, targetDef) ** 2)) return false;
+  if (d2 < weapon.minRangeMilli ** 2 || (!canChase && !inStrikeRange(attacker, aDef, target, targetDef, weapon))) return false;
   // A newly spawned observer already sees its own sight disk between shared fog refreshes.
   const tx = milliToTile(target.x);
   const ty = milliToTile(target.y);
