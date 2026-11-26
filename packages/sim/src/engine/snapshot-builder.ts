@@ -1,0 +1,306 @@
+import {
+  FogState,
+  GAIA_PLAYER_ID,
+  type EntityId,
+  type EntityRenderState,
+  type PlayerHudState,
+  type PlayerId,
+  type PlayerView,
+  type RenderSnapshot,
+  type ReplayDocument,
+  type VisibleEntityView,
+} from '@empire/contracts';
+import { StateHasher, milliToTile } from '@empire/math';
+import type { SimEngine } from '../engine.js';
+import type { EngineState } from './engine-state.js';
+
+export function computeStateHash(engine: SimEngine, state: EngineState): number {
+  const h = new StateHasher();
+  h.writeInt(engine.tick);
+  h.writeInt(state.nextEntityId);
+  h.writeInt(state.nextProjectileSeq);
+  // Normal games retain their historical checkpoint format.
+  if (state.flags.instantBuild || state.flags.revealMode !== 'normal') {
+    h.writeString('debug_set_flags');
+    h.writeInt(state.flags.instantBuild ? 1 : 0);
+    h.writeString(state.flags.revealMode);
+  }
+  const playerIds = Array.from(engine.players.keys()).sort((a, b) => a - b);
+  for (const pid of playerIds) {
+    const p = engine.players.get(pid)!;
+    h.writeInt(p.playerId);
+    h.writeInt(p.resources.food);
+    h.writeInt(p.resources.wood);
+    h.writeInt(p.resources.gold);
+    h.writeInt(p.resources.stone);
+    h.writeInt(p.population);
+    h.writeString(p.age);
+    h.writeInt(p.researchedTechIds.size);
+    for (const techId of [...p.researchedTechIds].sort()) h.writeString(techId);
+  }
+  const entityIds = Array.from(engine.entities.keys()).sort((a, b) => a - b);
+  for (const eid of entityIds) {
+    const e = engine.entities.get(eid)!;
+    if (e.action === 'dead') continue;
+    h.writeInt(e.id);
+    h.writeString(e.defId);
+    h.writeInt(e.ownerId);
+    h.writeInt(e.x);
+    h.writeInt(e.y);
+    h.writeInt(e.hp);
+    h.writeInt(e.carryAmount);
+    h.writeInt(e.resourceRemaining ?? -1);
+    h.writeString(e.action);
+    h.writeInt(e.targetEntityId ?? -1);
+    h.writeInt(e.gatherTargetId ?? -1);
+    h.writeInt(e.dropOffTargetId ?? -1);
+    h.writeInt(e.attackCooldownTicks);
+    h.writeInt(e.carryingRelicId ?? -1);
+    h.writeInt(e.relicCount ?? 0);
+    h.writeInt(e.garrisonedInId ?? -1);
+    const garrisonOrder = state.garrisonOrders.get(e.id);
+    h.writeInt(garrisonOrder?.buildingId ?? -1);
+    h.writeInt(garrisonOrder?.revision ?? -1);
+    h.writeInt(e.garrisonedIds.length);
+    for (const occupant of e.garrisonedIds) h.writeInt(occupant);
+    h.writeInt(e.productionQueue.length);
+    for (const item of e.productionQueue) {
+      h.writeString(item.kind);
+      h.writeString(item.id);
+      h.writeInt(item.progressTicks);
+      h.writeInt(item.totalTicks);
+    }
+    state.motion.hashEntity(h, e, state.march.orders.get(e.id));
+  }
+  // In-flight shots may already differ before they cause any HP change.
+  h.writeInt(engine.projectiles.length);
+  for (const shot of engine.projectiles) {
+    h.writeInt(shot.id);
+    h.writeInt(shot.ownerId);
+    h.writeInt(shot.sourceEntityId);
+    h.writeInt(shot.targetEntityId ?? -1);
+    h.writeInt(shot.targetX);
+    h.writeInt(shot.targetY);
+    h.writeInt(shot.elapsedTicks);
+    h.writeInt(shot.totalTicks);
+    h.writeInt(shot.splashRadiusMilli);
+    h.writeInt(shot.sourceElevation);
+    h.writeInt(shot.friendlyFire ? 1 : 0);
+    const classes = Object.keys(shot.damageByClass).sort();
+    h.writeInt(classes.length);
+    for (const cls of classes) {
+      h.writeString(cls);
+      h.writeInt(shot.damageByClass[cls]!);
+    }
+  }
+  return h.digest();
+}
+
+export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView {
+  const player = engine.players.get(playerId);
+  if (!player) throw new Error(`Unknown playerId: ${playerId}`);
+
+  const ownEntities: VisibleEntityView[] = [];
+  const visibleEnemies: VisibleEntityView[] = [];
+  const visibleResources: VisibleEntityView[] = [];
+
+  const orderedIds = Array.from(engine.entities.keys()).sort((a, b) => a - b);
+  for (const id of orderedIds) {
+    const e = engine.entities.get(id)!;
+    if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+    const viewItem: VisibleEntityView = {
+      id: e.id,
+      defId: e.defId,
+      ownerId: e.ownerId,
+      x: e.x,
+      y: e.y,
+      hp: e.hp,
+      maxHp: e.maxHp,
+      action: e.action,
+      resourceRemaining: e.resourceRemaining,
+      constructionProgress: e.isComplete
+        ? 1
+        : e.constructionWorkDone / Math.max(1, e.constructionWorkTotal),
+    };
+
+    if (e.ownerId === playerId) {
+      ownEntities.push(viewItem);
+      continue;
+    }
+
+    const tx = milliToTile(e.x);
+    const ty = milliToTile(e.y);
+    const fogVal = engine.fog.getTeamGrid(player.team)[ty * engine.map.width + tx] ?? 0;
+
+    if (e.ownerId === GAIA_PLAYER_ID) {
+      if ((fogVal >= FogState.EXPLORED && (e.resourceRemaining ?? 0) > 0) ||
+          (fogVal === FogState.VISIBLE && engine.getDefForEntity(e).tags.includes('relic'))) {
+        visibleResources.push(viewItem);
+      }
+    } else {
+      const other = engine.players.get(e.ownerId);
+      if (other && other.team !== player.team && fogVal === FogState.VISIBLE) {
+        visibleEnemies.push(viewItem);
+      }
+    }
+  }
+
+  return {
+    tick: engine.tick,
+    playerId,
+    civId: player.civId,
+    age: player.age,
+    resources: { ...player.resources },
+    population: player.population,
+    populationCap: player.populationCap,
+    mapWidth: engine.map.width,
+    mapHeight: engine.map.height,
+    ownEntities,
+    visibleEnemies,
+    visibleResources,
+    exploredRatio: engine.fog.getExploredRatio(player.team),
+  };
+}
+
+export function getRenderSnapshot(
+  engine: SimEngine,
+  state: EngineState,
+  viewerPlayerId: PlayerId,
+  includeDebugOverlays = false,
+): RenderSnapshot {
+  const viewer = engine.players.get(viewerPlayerId);
+  const viewerTeam = viewer?.team ?? 0;
+  const fogGrid = new Uint8Array(engine.fog.getTeamGrid(viewerTeam));
+  if (state.flags.revealMode === 'visible') fogGrid.fill(FogState.VISIBLE);
+  if (state.flags.revealMode === 'explored') {
+    for (let i = 0; i < fogGrid.length; i++) if (fogGrid[i] === FogState.UNEXPLORED) fogGrid[i] = FogState.EXPLORED;
+  }
+  const showRoutes = includeDebugOverlays || state.flags.revealMode !== 'normal';
+
+  const idleByPlayer = new Map<PlayerId, EntityId[]>();
+  const entities: EntityRenderState[] = [];
+
+  for (const e of engine.entities.values()) {
+    if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+    const def = engine.getDefForEntity(e);
+    const owner = engine.players.get(e.ownerId);
+
+    if (def.tags.includes('villager') && e.action === 'idle') {
+      let arr = idleByPlayer.get(e.ownerId);
+      if (!arr) {
+        arr = [];
+        idleByPlayer.set(e.ownerId, arr);
+      }
+      arr.push(e.id);
+    }
+
+    // Apply fog visibility filtering for enemies
+    const tx = milliToTile(e.x);
+    const ty = milliToTile(e.y);
+    const fogVal = fogGrid[ty * engine.map.width + tx] ?? 0;
+    const isFriendly = owner && owner.team === viewerTeam;
+    if (!isFriendly) {
+      if (def.kind === 'unit' && fogVal < FogState.VISIBLE) continue;
+      if (def.kind !== 'unit' && fogVal < FogState.EXPLORED) continue;
+    }
+
+    entities.push({
+      id: e.id,
+      defId: e.defId,
+      kind: def.kind,
+      ownerId: e.ownerId,
+      archStyle: owner?.archStyle ?? 'generic',
+      age: owner?.age ?? 'dark',
+      x: e.x,
+      y: e.y,
+      z: e.z,
+      facingMilliDeg: e.facingMilliDeg,
+      hp: e.hp,
+      maxHp: e.maxHp,
+      action: e.action,
+      stance: e.stance,
+      formation: e.formation,
+      constructionProgress:
+        def.kind === 'building'
+          ? e.isComplete
+            ? 1
+            : e.constructionWorkDone / Math.max(1, e.constructionWorkTotal)
+          : undefined,
+      resourceRemaining: e.resourceRemaining,
+      carryType: e.carryType,
+      carryAmount: e.carryAmount,
+      garrisonCount: e.garrisonedIds.length,
+      rallyX: e.rallyPoint?.x,
+      rallyY: e.rallyPoint?.y,
+      productionQueue: e.productionQueue.length > 0 ? e.productionQueue.map((q) => ({ ...q })) : undefined,
+      footprintTilesX: def.footprint.tilesX,
+      footprintTilesY: def.footprint.tilesY,
+      radiusMilli: def.footprint.radiusMilli,
+      ...(showRoutes && e.waypoints.length ? { waypoints: e.waypoints.map(p => ({ x: p.x, y: p.y })) } : {}),
+    });
+  }
+
+  const players: PlayerHudState[] = Array.from(engine.players.values()).map((p) => ({
+    playerId: p.playerId,
+    name: p.name,
+    civId: p.civId,
+    archStyle: p.archStyle,
+    team: p.team,
+    colorIndex: p.colorIndex,
+    age: p.age,
+    resources: { ...p.resources },
+    population: p.population,
+    populationCap: p.populationCap,
+    idleVillagerIds: idleByPlayer.get(p.playerId) ?? [],
+    researchedTechIds: Array.from(p.researchedTechIds),
+    score: p.score,
+    defeated: p.defeated,
+  }));
+
+  const events = state.pendingEvents.splice(0, state.pendingEvents.length);
+
+  return {
+    tick: engine.tick,
+    stateHash: engine.computeStateHash(),
+    mapWidth: engine.map.width,
+    mapHeight: engine.map.height,
+    viewerPlayerId,
+    players,
+    entities,
+    projectiles: engine.projectiles.map((p) => ({
+      id: p.id,
+      ownerId: p.ownerId,
+      kind: p.kind,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+    })),
+    fogGrid,
+    debugFlags: { ...state.flags },
+    events,
+  };
+}
+
+export function exportReplay(engine: SimEngine, state: EngineState): ReplayDocument {
+  return {
+    formatVersion: 1,
+    seed: state.initSeed,
+    packIds: [...engine.registry.packIds],
+    mapTemplateId: engine.map.templateId,
+    mapSizeTiles: engine.map.width,
+    players: Array.from(engine.players.values()).map((p) => ({
+      playerId: p.playerId,
+      name: p.name,
+      civId: p.civId,
+      team: p.team,
+      colorIndex: p.colorIndex,
+      isAI: p.isAI,
+      aiDifficulty: p.aiDifficulty,
+    })),
+    commandLog: structuredClone(state.commandLog),
+    checksums: [...state.checksums],
+  };
+}

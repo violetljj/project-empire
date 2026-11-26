@@ -98,7 +98,7 @@ function checkClip(scene, meshes, clip, entry, restHeight) {
   action.clampWhenFinished = true;
   action.play();
   const frames = [];
-  const siegeEngine = ['battering_ram', 'mangonel'].includes(entry.id);
+  const siegeEngine = ['battering_ram', 'mangonel', 'trebuchet'].includes(entry.id);
   const wheels = [];
   if (siegeEngine && clip.name === 'walk') {
     for (const joint of ['WheelFrontL','WheelFrontR','WheelRearL','WheelRearR']) {
@@ -142,7 +142,7 @@ function checkClip(scene, meshes, clip, entry, restHeight) {
     sample.hoofTravel = checkFourFeet(frames, restHeight);
   }
   if (entry.logicalKey === 'mill' && clip.name === 'idle') sample.rotation = checkMill(frames);
-  return sample;
+  return {sample, first, last};
 }
 
 export function checkPlayback(entry, scene, animations) {
@@ -165,7 +165,7 @@ export function checkPlayback(entry, scene, animations) {
   if (entry.category === 'infantry' || entry.category === 'cavalry_siege') {
     required = ['idle', 'walk', 'attack', 'death'];
     if (entry.id === 'villager') required.push('gather', 'build');
-    if (entry.id === 'mangonel') required.push('pack','unpack','fire');
+    if (['mangonel', 'trebuchet'].includes(entry.id)) required.push('pack','unpack','fire');
   } else if (['sheep','deer'].includes(entry.id)) {
     required = ['idle', 'walk'];
   } else if (entry.logicalKey === 'mill') {
@@ -177,7 +177,23 @@ export function checkPlayback(entry, scene, animations) {
   const siblingMeshes=collectMeshes(sibling);
   const frozen=worldVertices(sibling,siblingMeshes);
   const samples={};
-  for (const clip of animations) samples[clip.name]=checkClip(scene,meshes,clip,entry,size.y);
+  const packedPoses = [];
+  for (const clip of animations) {
+    const {sample, first, last} = checkClip(scene, meshes, clip, entry, size.y);
+    samples[clip.name] = sample;
+    if (entry.id === 'trebuchet') {
+      if (clip.name === 'pack' || clip.name === 'unpack') {
+        const packing = clip.name === 'pack';
+        assert(maxDisplacement(original, packing ? first : last) < tolerance, clip.name + ' misses the deployed pose');
+        packedPoses.push(packing ? last : first);
+      } else if (clip.name === 'walk') {
+        packedPoses.push(first);
+      }
+    }
+  }
+  for (const pose of packedPoses.slice(1)) {
+    assert(maxDisplacement(packedPoses[0], pose) < tolerance, 'pose jumps between pack, walk and unpack');
+  }
   assert(maxDisplacement(frozen,worldVertices(sibling,siblingMeshes))<tolerance,'animating one clone altered a sibling');
   return samples;
 }

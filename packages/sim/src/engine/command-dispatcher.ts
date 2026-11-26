@@ -1,0 +1,349 @@
+import { AGE_ORDER, type ResourceBundle, type SimCommand } from '@empire/contracts';
+import type { SimEngine } from '../engine.js';
+import { assignMonkOrder } from '../systems/relic-monk.js';
+import type { SimPlayerState } from '../types.js';
+import { executeDebugCommand } from './debug-commands.js';
+import type { EngineState } from './engine-state.js';
+import { buildingCompleted } from './entity-lifecycle.js';
+import { cancelMarch, marchingUnits, releaseGarrison } from './unit-orders.js';
+
+function hasResources(player: SimPlayerState, cost: ResourceBundle): boolean {
+  return (
+    player.resources.food >= cost.food &&
+    player.resources.wood >= cost.wood &&
+    player.resources.gold >= cost.gold &&
+    player.resources.stone >= cost.stone
+  );
+}
+
+function spendResources(player: SimPlayerState, cost: ResourceBundle): void {
+  player.resources.food -= cost.food;
+  player.resources.wood -= cost.wood;
+  player.resources.gold -= cost.gold;
+  player.resources.stone -= cost.stone;
+}
+
+export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCommand): void {
+  const player = engine.players.get(cmd.playerId);
+  if (!player || (player.defeated && !cmd.type.startsWith('debug_'))) return;
+
+  switch (cmd.type) {
+    case 'debug_grant_resources':
+    case 'debug_set_flags':
+    case 'debug_set_age':
+    case 'debug_spawn_entity':
+    case 'debug_kill_entities':
+      executeDebugCommand(engine, state, player, cmd);
+      break;
+
+    case 'move':
+    case 'attack_move': {
+      const units = marchingUnits(engine, cmd.entityIds, cmd.playerId);
+      const formation = cmd.formation ?? units[0]?.formation;
+      if (formation) {
+        for (const unit of units) state.garrisonOrders.delete(unit.id);
+        state.march.issue(units, cmd.target, formation, cmd.type === 'attack_move',
+          player.team, e => engine.getDefForEntity(e));
+      }
+      break;
+    }
+
+    case 'gather': {
+      const res = engine.entities.get(cmd.resourceEntityId);
+      if (!res || res.action === 'dead' || res.garrisonedInId !== undefined) return;
+      const resDef = engine.getDefForEntity(res);
+      if (!resDef.resourceNode) {
+        for (const unit of marchingUnits(engine, cmd.entityIds, cmd.playerId)) {
+          if (assignMonkOrder(engine, unit, res, 'gather')) cancelMarch(state, unit);
+        }
+      }
+
+      // Allow right-clicking an incomplete friendly building to send/resume villagers building it
+      if (res.ownerId === cmd.playerId && resDef.kind === 'building' && !res.isComplete) {
+        for (const eid of cmd.entityIds) {
+          const e = engine.entities.get(eid);
+          if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+          const def = engine.getDefForEntity(e);
+          if (!def.gatherer) continue;
+          cancelMarch(state, e);
+          e.action = 'building';
+          e.targetEntityId = res.id;
+          e.gatherTargetId = undefined;
+          e.waypoints = engine.nav.findPath(
+            { x: e.x, y: e.y },
+            { x: res.x, y: res.y },
+            def.footprint.passabilityMask, undefined, player.team,
+          );
+        }
+        break;
+      }
+
+      // Allow right-clicking a friendly drop-off building to force manual resource deposit
+      if (
+        res.ownerId === cmd.playerId &&
+        resDef.kind === 'building' &&
+        res.isComplete &&
+        resDef.dropOffResources &&
+        resDef.dropOffResources.length > 0
+      ) {
+        for (const eid of cmd.entityIds) {
+          const e = engine.entities.get(eid);
+          if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+          const def = engine.getDefForEntity(e);
+          if (!def.gatherer || e.carryAmount <= 0 || !e.carryType) continue;
+          if (!resDef.dropOffResources.includes(e.carryType)) continue;
+          cancelMarch(state, e);
+          e.action = 'returning';
+          e.dropOffTargetId = res.id;
+          e.waypoints = engine.nav.findPath(
+            { x: e.x, y: e.y },
+            { x: res.x, y: res.y },
+            def.footprint.passabilityMask, undefined, player.team,
+          );
+        }
+        break;
+      }
+
+      if ((res.resourceRemaining ?? 0) <= 0) return;
+      for (const eid of cmd.entityIds) {
+        const e = engine.entities.get(eid);
+        if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+        const def = engine.getDefForEntity(e);
+        if (!def.gatherer) continue;
+        cancelMarch(state, e);
+        e.gatherTargetId = res.id;
+        e.targetEntityId = undefined;
+        e.action = 'gathering';
+        e.waypoints = engine.nav.findPath(
+          { x: e.x, y: e.y },
+          { x: res.x, y: res.y },
+          def.footprint.passabilityMask, undefined, player.team,
+        );
+      }
+      break;
+    }
+
+    case 'attack_target': {
+      const target = engine.entities.get(cmd.targetEntityId);
+      if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) return;
+      for (const eid of cmd.entityIds) {
+        const e = engine.entities.get(eid);
+        if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+        if (assignMonkOrder(engine, e, target, 'attack_target')) {
+          cancelMarch(state, e);
+          continue;
+        }
+        const def = engine.getDefForEntity(e);
+        if (!def.combat || engine.players.get(target.ownerId)?.team === player.team) continue;
+        cancelMarch(state, e);
+        e.targetEntityId = target.id;
+        e.gatherTargetId = undefined;
+        e.action = 'attacking';
+        if (def.locomotion) {
+          e.waypoints = engine.nav.findPath(
+            { x: e.x, y: e.y },
+            { x: target.x, y: target.y },
+            def.footprint.passabilityMask, undefined, player.team,
+          );
+        }
+      }
+      break;
+    }
+
+    case 'build': {
+      if (engine.registry.getCivilization(player.civId).disabledEntityIds.includes(cmd.buildingDefId)) return;
+      const bDef = player.resolvedDefs.get(cmd.buildingDefId);
+      if (!bDef || bDef.kind !== 'building' || !bDef.cost) return;
+      if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(bDef.age)) return;
+      const w = bDef.footprint.tilesX ?? 2;
+      const h = bDef.footprint.tilesY ?? 2;
+      if (!engine.nav.canPlaceBuilding(cmd.tileX, cmd.tileY, w, h)) {
+        state.pendingEvents.push({
+          type: 'command_rejected',
+          tick: engine.tick,
+          playerId: cmd.playerId,
+          reason: 'invalid_placement',
+        });
+        return;
+      }
+      if (!hasResources(player, bDef.cost)) {
+        state.pendingEvents.push({
+          type: 'command_rejected',
+          tick: engine.tick,
+          playerId: cmd.playerId,
+          reason: 'insufficient_resources',
+        });
+        return;
+      }
+      spendResources(player, bDef.cost);
+      const site = engine.spawnEntityAtTile(cmd.buildingDefId, cmd.playerId, cmd.tileX, cmd.tileY, state.flags.instantBuild);
+      if (site.isComplete) {
+        buildingCompleted(engine, state, site);
+        if (bDef.resourceNode?.isFarm) {
+          executeCommand(engine, state, { type: 'gather', playerId: player.playerId, entityIds: cmd.builderIds, resourceEntityId: site.id });
+        }
+        break;
+      }
+      for (const bid of cmd.builderIds) {
+        const builder = engine.entities.get(bid);
+        if (!builder || builder.ownerId !== cmd.playerId || builder.action === 'dead' || builder.garrisonedInId !== undefined) continue;
+        const uDef = engine.getDefForEntity(builder);
+        if (!uDef.gatherer) continue;
+        cancelMarch(state, builder);
+        builder.action = 'building';
+        builder.targetEntityId = site.id;
+        builder.gatherTargetId = undefined;
+        builder.waypoints = engine.nav.findPath(
+          { x: builder.x, y: builder.y },
+          { x: site.x, y: site.y },
+          uDef.footprint.passabilityMask, undefined, player.team,
+        );
+      }
+      break;
+    }
+
+    case 'train': {
+      const building = engine.entities.get(cmd.buildingId);
+      if (!building || building.ownerId !== cmd.playerId || !building.isComplete || building.action === 'dead') return;
+      const civ = engine.registry.getCivilization(player.civId);
+      if (civ.disabledEntityIds.includes(cmd.unitDefId)) return;
+      const bDef = engine.getDefForEntity(building);
+      const ownUnique = civ.uniqueUnitId === cmd.unitDefId;
+      if (!ownUnique && state.uniqueUnits.has(cmd.unitDefId)) return;
+      if (!bDef.production?.trainableIds.includes(cmd.unitDefId) && !(ownUnique && bDef.tags.includes('castle'))) return;
+      const uDef = player.resolvedDefs.get(cmd.unitDefId);
+      if (!uDef || uDef.kind !== 'unit' || !uDef.cost) return;
+      if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(uDef.age)) return;
+
+      for (let i = 0; i < cmd.count; i++) {
+        if (building.productionQueue.length >= 15) break;
+        if (!hasResources(player, uDef.cost)) break;
+        spendResources(player, uDef.cost);
+        building.productionQueue.push({
+          kind: 'unit',
+          id: uDef.id,
+          progressTicks: 0,
+          totalTicks: Math.max(1, uDef.trainTicks),
+        });
+      }
+      break;
+    }
+
+    case 'research': {
+      const building = engine.entities.get(cmd.buildingId);
+      if (!building || building.ownerId !== cmd.playerId || !building.isComplete || building.action === 'dead') return;
+      const civ = engine.registry.getCivilization(player.civId);
+      if (civ.disabledTechIds.includes(cmd.techId)) return;
+      if (player.researchedTechIds.has(cmd.techId)) return;
+      const tech = engine.registry.techs.get(cmd.techId);
+      if (!tech || !tech.requiresTechIds.every(id => player.researchedTechIds.has(id))) return;
+      const ownUnique = civ.uniqueTechIds.includes(tech.id);
+      if (!ownUnique && state.uniqueTechs.has(tech.id)) return;
+      if (!tech.researchedAtIds.includes(building.defId) && !(ownUnique && engine.getDefForEntity(building).tags.includes('castle'))) return;
+      if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(tech.age)) return;
+      for (const other of engine.entities.values()) {
+        if (other.ownerId === player.playerId && other.action !== 'dead' &&
+            other.productionQueue.some(q => q.kind === 'tech' && q.id === tech.id)) return;
+      }
+      if (!hasResources(player, tech.cost)) return;
+
+      spendResources(player, tech.cost);
+      building.productionQueue.push({
+        kind: 'tech',
+        id: tech.id,
+        progressTicks: 0,
+        totalTicks: Math.max(1, tech.researchTicks),
+      });
+      break;
+    }
+
+    case 'advance_age': {
+      const building = engine.entities.get(cmd.buildingId);
+      if (!building || building.ownerId !== cmd.playerId || !building.isComplete) return;
+      const bDef = engine.getDefForEntity(building);
+      if (!bDef.production?.canAdvanceAge) return;
+      const curIdx = AGE_ORDER.indexOf(player.age);
+      const targetIdx = AGE_ORDER.indexOf(cmd.targetAge);
+      if (targetIdx !== curIdx + 1) return;
+      const ageDef = engine.registry.getAge(cmd.targetAge);
+      if (building.productionQueue.some((q) => q.kind === 'age')) return;
+      if (!hasResources(player, ageDef.advanceCost)) return;
+
+      spendResources(player, ageDef.advanceCost);
+      building.productionQueue.push({
+        kind: 'age',
+        id: cmd.targetAge,
+        progressTicks: 0,
+        totalTicks: Math.max(1, ageDef.advanceTicks),
+      });
+      break;
+    }
+
+    case 'set_rally': {
+      for (const bid of cmd.buildingIds) {
+        const b = engine.entities.get(bid);
+        if (!b || b.ownerId !== cmd.playerId || b.action === 'dead') continue;
+        b.rallyPoint = { x: cmd.target.x, y: cmd.target.y };
+        b.rallyTargetEntityId = cmd.targetEntityId;
+      }
+      break;
+    }
+
+    case 'set_stance': {
+      for (const eid of cmd.entityIds) {
+        const e = engine.entities.get(eid);
+        if (!e || e.ownerId !== cmd.playerId) continue;
+        e.stance = cmd.stance;
+      }
+      break;
+    }
+
+    case 'set_formation': {
+      const units = marchingUnits(engine, cmd.entityIds, cmd.playerId);
+      for (const unit of units) state.garrisonOrders.delete(unit.id);
+      state.march.reform(units, cmd.formation, player.team, e => engine.getDefForEntity(e));
+      break;
+    }
+
+    case 'garrison': {
+      const host = engine.entities.get(cmd.buildingId);
+      if (!host || host.ownerId !== cmd.playerId || !host.isComplete || host.action === 'dead') return;
+      const def = engine.getDefForEntity(host);
+      if (def.kind !== 'building' || !def.garrison || host.garrisonedIds.length >= def.garrison.capacity) return;
+      const { allowedTags } = def.garrison;
+      for (const unit of marchingUnits(engine, cmd.entityIds, cmd.playerId)) {
+        if (!engine.getDefForEntity(unit).tags.some(t => allowedTags.includes(t))) continue;
+        cancelMarch(state, unit);
+        unit.gatherTargetId = undefined;
+        unit.dropOffTargetId = undefined;
+        unit.targetEntityId = undefined;
+        unit.action = 'moving';
+        unit.waypoints = [];
+        state.garrisonOrders.set(unit.id, { buildingId: host.id, revision: -1 });
+      }
+      break;
+    }
+
+    case 'ungarrison': {
+      const host = engine.entities.get(cmd.buildingId);
+      if (host?.ownerId === cmd.playerId && host.action !== 'dead') releaseGarrison(engine, host);
+      break;
+    }
+
+    case 'stop': {
+      for (const eid of cmd.entityIds) {
+        const e = engine.entities.get(eid);
+        if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
+        cancelMarch(state, e);
+        e.waypoints = [];
+        e.targetEntityId = undefined;
+        e.gatherTargetId = undefined;
+        e.action = 'idle';
+      }
+      break;
+    }
+
+    default:
+      break;
+  }
+}
