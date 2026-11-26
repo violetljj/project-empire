@@ -45,6 +45,14 @@ export function showLoadingToast(): void {
   toastEl.classList.remove('hidden');
 }
 
+/** Fades the boot splash out once the first battlefield is on screen. */
+export function dismissBootSplash(): void {
+  const splash = document.getElementById('boot-splash');
+  if (!splash || splash.classList.contains('done')) return;
+  splash.classList.add('done');
+  window.setTimeout(() => splash.remove(), 600);
+}
+
 export function showToast(text: string): void {
   toastEl.textContent = text;
   toastEl.classList.remove('hidden');

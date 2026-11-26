@@ -67,18 +67,13 @@ function canAfford(res: ResourceBundle, cost?: ResourceBundle): boolean {
   );
 }
 
+const COST_GLYPHS = [['food', '食'], ['wood', '木'], ['gold', '金'], ['stone', '石']] as const;
+
 function formatCostHtml(cost: ResourceBundle | undefined, res: ResourceBundle): string {
   if (!cost) return '';
-  const parts: string[] = [];
-  const push = (amt: number, have: number, suffix: string) => {
-    if (amt <= 0) return;
-    parts.push(have >= amt ? `${amt}${suffix}` : `<span class="cost-lack">${amt}${suffix}</span>`);
-  };
-  push(cost.food, res.food, '食');
-  push(cost.wood, res.wood, '木');
-  push(cost.gold, res.gold, '金');
-  push(cost.stone, res.stone, '石');
-  return parts.join(' ');
+  const parts = COST_GLYPHS.filter(([kind]) => cost[kind] > 0).map(([kind, glyph]) =>
+    `<span class="cost-item${res[kind] >= cost[kind] ? '' : ' lack'}">${cost[kind]}<i class="r-${kind}">${glyph}</i></span>`);
+  return parts.length ? `<span class="cmd-cost">${parts.join('')}</span>` : '';
 }
 
 export function mountBuildTabs(): void {
@@ -127,8 +122,10 @@ function createButtonAppender(p0: PlayerHudState): AddButton {
       ${opts.affordable !== undefined && opts.costHtml ? `<span class="cmd-btn-cost">${opts.costHtml}</span>` : ''}
     `;
     btn.addEventListener('click', opts.onClick);
-    const tip = (opts.tooltipHtml ?? `<strong>${opts.title}</strong>`) +
-      (opts.costHtml ? `<br/>${opts.affordable !== undefined ? '花费 · ' : ''}${opts.costHtml}` : '');
+    const costNote = opts.affordable !== undefined
+      ? `<div class="tip-cost"><span>花费</span>${opts.costHtml}</div>`
+      : `<br/>${opts.costHtml}`;
+    const tip = (opts.tooltipHtml ?? `<strong>${opts.title}</strong>`) + (opts.costHtml ? costNote : '');
     const showTip = () => showCmdTooltip(tip, btn);
     btn.addEventListener('mouseenter', showTip);
     btn.addEventListener('focus', showTip);
