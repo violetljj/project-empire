@@ -82,7 +82,7 @@ NEW_CIVS = {
 }
 SIEGE_SUPPORT = {
     "battering_ram": "包铁冲车", "mangonel": "配重投石车", "monk": "僧侣",
-    "skirmisher": "标枪散兵", "cavalry_archer": "轻装骑射手",
+    "skirmisher": "标枪散兵", "cavalry_archer": "轻装骑射手", "trebuchet": "巨型配重投石机",
 }
 UNIQUE_UNITS = {
     "templar_paladin": "圣盾王国 · 圣殿骑士", "steppe_mangudai": "苍穹汗国 · 怯薛骑射手",
@@ -100,6 +100,7 @@ PORTRAIT_POSES = {
     "cavalry_archer": ("attack", 14, -45), "steppe_mangudai": ("attack", 14, -45),
     "templar_paladin": ("idle", 1, 42), "cataphract": ("idle", 1, 42),
     "imperial_camel": ("idle", 1, 53), "monk": ("attack", 18, 33),
+    "trebuchet": ("idle", 1, 68),
 }
 
 @dataclass

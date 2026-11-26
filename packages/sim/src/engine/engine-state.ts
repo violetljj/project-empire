@@ -1,0 +1,40 @@
+import type { DebugFlags, EntityId, MapDocument, SimEvent, TickCommandBundle } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
+import { MarchPlanner } from '../nav/march.js';
+import type { NavGrid } from '../nav/nav-grid.js';
+import { MovementSystem } from '../systems/movement.js';
+import type { SimInitConfig } from '../types.js';
+
+/** Per-match state shared by engine modules, owned by a single SimEngine. */
+export class EngineState {
+  readonly march: MarchPlanner;
+  readonly motion = new MovementSystem();
+  readonly garrisonOrders = new Map<EntityId, { buildingId: EntityId; revision: number }>();
+  readonly uniqueUnits = new Set<string>();
+  readonly uniqueTechs = new Set<string>();
+
+  nextEntityId = 1;
+  nextProjectileSeq = 1;
+  readonly maxPopCap: number;
+  readonly pendingEvents: SimEvent[] = [];
+  readonly commandLog: TickCommandBundle[] = [];
+  readonly checksums: Array<{ tick: number; stateHash: number }> = [];
+  readonly initSeed: number;
+  flags: Readonly<DebugFlags> = Object.freeze({ instantBuild: false, revealMode: 'normal' });
+
+  constructor(nav: NavGrid, registry: ContentRegistry, config: SimInitConfig) {
+    this.initSeed = config.seed;
+    this.maxPopCap = config.maxPopulationCap ?? 200;
+    this.march = new MarchPlanner(nav);
+    for (const civ of registry.civilizations.values()) {
+      this.uniqueUnits.add(civ.uniqueUnitId);
+      for (const tech of civ.uniqueTechIds) this.uniqueTechs.add(tech);
+    }
+  }
+}
+
+export function getElevationAtTile(map: MapDocument, tx: number, ty: number): number {
+  const cx = Math.max(0, Math.min(map.width - 1, tx));
+  const cy = Math.max(0, Math.min(map.height - 1, ty));
+  return map.elevation[cy * map.width + cx] ?? 1;
+}

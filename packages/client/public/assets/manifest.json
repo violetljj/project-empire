@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T15:05:38.884Z",
+  "generatedAt": "2026-11-26T15:25:43.131Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -1090,6 +1090,29 @@
       "expectsTeamColor": false,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "trebuchet",
+      "url": "/assets/models/units/trebuchet.glb",
+      "logicalKey": "trebuchet",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.5,
+        1.5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death",
+        "pack",
+        "unpack",
+        "fire"
+      ],
+      "scale": 1
     }
   ],
   "textures": {
@@ -1167,6 +1190,7 @@
     "deer": "/assets/icons/deer.png",
     "relic": "/assets/icons/relic.png",
     "prop_rock_cluster": "/assets/icons/prop_rock_cluster.png",
-    "prop_flowers_grass": "/assets/icons/prop_flowers_grass.png"
+    "prop_flowers_grass": "/assets/icons/prop_flowers_grass.png",
+    "trebuchet": "/assets/icons/trebuchet.png"
   }
 }

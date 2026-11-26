@@ -1,0 +1,181 @@
+import { MILLI_TILE, type AgeId, type PlayerId } from '@empire/contracts';
+import { milliToTile, tileToMilliCenter } from '@empire/math';
+import type { SimEngine } from '../engine.js';
+import { dropHeldRelics } from '../systems/relic-monk.js';
+import type { SimEntity, SimPlayerState } from '../types.js';
+import { getElevationAtTile, type EngineState } from './engine-state.js';
+import { cancelMarch, releaseGarrison } from './unit-orders.js';
+
+export function spawnEntityAtTile(
+  engine: SimEngine,
+  state: EngineState,
+  defId: string,
+  ownerId: PlayerId,
+  tileX: number,
+  tileY: number,
+  isComplete: boolean,
+  facingMilliDeg = 0,
+): SimEntity {
+  const owner = engine.players.get(ownerId);
+  const def = owner?.resolvedDefs.get(defId) ?? engine.registry.getEntity(defId);
+  const id = state.nextEntityId++;
+
+  let x: number;
+  let y: number;
+  if (def.footprint.shape === 'grid') {
+    const w = def.footprint.tilesX ?? 1;
+    const h = def.footprint.tilesY ?? 1;
+    x = tileX * MILLI_TILE + Math.trunc((w * MILLI_TILE) / 2);
+    y = tileY * MILLI_TILE + Math.trunc((h * MILLI_TILE) / 2);
+    if (def.footprint.blocksMovement) {
+      engine.nav.stampObstacle(tileX, tileY, w, h, 1, def.footprint.isGate ? owner?.team : undefined);
+    }
+  } else {
+    x = tileToMilliCenter(tileX);
+    y = tileToMilliCenter(tileY);
+  }
+
+  const elev = getElevationAtTile(engine.map, milliToTile(x), milliToTile(y));
+  const maxHp = def.health?.maxHp ?? 100;
+  const workTotal = Math.max(1, def.buildTicks);
+
+  const entity: SimEntity = {
+    id,
+    defId,
+    ownerId,
+    x,
+    y,
+    z: elev * 750,
+    facingMilliDeg,
+    hp: isComplete ? maxHp : Math.max(1, Math.floor(maxHp * 0.1)),
+    maxHp,
+    action: 'idle',
+    stance: def.kind === 'unit' ? 'aggressive' : 'stand_ground',
+    formation: 'box',
+    waypoints: [],
+    commandQueue: [],
+    carryAmount: 0,
+    gatherAccumMilli: 0,
+    resourceRemaining: def.resourceNode?.initialAmount,
+    tileX: def.footprint.shape === 'grid' ? tileX : undefined,
+    tileY: def.footprint.shape === 'grid' ? tileY : undefined,
+    constructionWorkDone: isComplete ? workTotal : 0,
+    constructionWorkTotal: workTotal,
+    isComplete,
+    productionQueue: [],
+    garrisonedIds: [],
+    attackCooldownTicks: 0,
+  };
+
+  engine.entities.set(id, entity);
+  state.pendingEvents.push({
+    type: 'entity_spawned',
+    tick: engine.tick,
+    entityId: id,
+    defId,
+    ownerId,
+    x,
+    y,
+  });
+  return entity;
+}
+
+export function killEntity(engine: SimEngine, state: EngineState, entity: SimEntity): void {
+  cancelMarch(state, entity);
+  entity.hp = 0;
+  entity.action = 'dead';
+  const def = engine.getDefForEntity(entity);
+  if (def.footprint.blocksMovement && entity.tileX !== undefined && entity.tileY !== undefined) {
+    engine.nav.stampObstacle(entity.tileX, entity.tileY, def.footprint.tilesX ?? 1,
+      def.footprint.tilesY ?? 1, -1, def.footprint.isGate ? engine.players.get(entity.ownerId)?.team : undefined);
+  }
+  // Debug selection can include an occupant or stored relic independently of its host.
+  if (entity.garrisonedInId !== undefined) {
+    const host = engine.entities.get(entity.garrisonedInId);
+    if (host) {
+      host.garrisonedIds = host.garrisonedIds.filter(id => id !== entity.id);
+      if (host.carryingRelicId === entity.id) {
+        host.carryingRelicId = undefined;
+        if (host.action === 'returning') {
+          host.action = 'idle';
+          host.dropOffTargetId = undefined;
+          host.waypoints = [];
+        }
+      } else if (def.tags.includes('relic') && host.relicCount) host.relicCount--;
+    }
+    entity.garrisonedInId = undefined;
+  }
+  releaseGarrison(engine, entity);
+  dropHeldRelics(engine, entity);
+  state.pendingEvents.push({ type: 'entity_died', tick: engine.tick, entityId: entity.id,
+    defId: entity.defId, ownerId: entity.ownerId, x: entity.x, y: entity.y });
+}
+
+export function resourceDepleted(engine: SimEngine, state: EngineState, node: SimEntity): void {
+  cancelMarch(state, node);
+  node.action = 'dead';
+  const def = engine.getDefForEntity(node);
+  if (def.resourceNode?.clearsObstacleOnDeplete && def.footprint.blocksMovement &&
+      node.tileX !== undefined && node.tileY !== undefined) {
+    engine.nav.stampObstacle(
+      node.tileX,
+      node.tileY,
+      def.footprint.tilesX ?? 1,
+      def.footprint.tilesY ?? 1,
+      -1,
+      def.footprint.isGate ? engine.players.get(node.ownerId)?.team : undefined,
+    );
+  }
+  state.pendingEvents.push({
+    type: 'resource_depleted',
+    tick: engine.tick,
+    entityId: node.id,
+    tileX: node.tileX ?? milliToTile(node.x),
+    tileY: node.tileY ?? milliToTile(node.y),
+  });
+}
+
+export function rebuildResolvedDefs(engine: SimEngine, player: SimPlayerState): void {
+  player.resolvedDefs.clear();
+  for (const defId of engine.registry.entities.keys()) {
+    player.resolvedDefs.set(
+      defId,
+      engine.registry.resolveEntityDef(defId, player.civId, player.age, player.researchedTechIds),
+    );
+  }
+}
+
+export function recomputePopulations(engine: SimEngine, state: EngineState): void {
+  for (const p of engine.players.values()) {
+    p.population = 0;
+    p.populationCap = 0;
+  }
+  for (const e of engine.entities.values()) {
+    if (e.action === 'dead') continue;
+    const owner = engine.players.get(e.ownerId);
+    if (!owner) continue;
+    const def = engine.getDefForEntity(e);
+    owner.population += def.populationCost;
+    if (e.isComplete) {
+      owner.populationCap += def.populationProvided;
+    }
+  }
+  for (const p of engine.players.values()) {
+    p.populationCap = Math.min(state.maxPopCap, p.populationCap);
+  }
+}
+
+export function setAge(engine: SimEngine, state: EngineState, player: SimPlayerState, newAge: AgeId): void {
+  player.age = newAge;
+  rebuildResolvedDefs(engine, player);
+  recomputePopulations(engine, state);
+  state.pendingEvents.push({ type: 'age_advanced', tick: engine.tick, playerId: player.playerId, newAge });
+}
+
+export function buildingCompleted(engine: SimEngine, state: EngineState, site: SimEntity): void {
+  recomputePopulations(engine, state);
+  const owner = engine.players.get(site.ownerId);
+  if (owner) owner.score += 100;
+  state.pendingEvents.push({ type: 'building_completed', tick: engine.tick,
+    entityId: site.id, defId: site.defId, ownerId: site.ownerId });
+}

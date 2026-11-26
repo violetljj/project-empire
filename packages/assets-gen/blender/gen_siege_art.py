@@ -1,5 +1,6 @@
-"""Sculpt and pose two heraldic siege miniatures from the siege_monks concept plate."""
+"""Build the heraldic siege miniatures for the siege and support collection."""
 
+from functools import partial
 from math import cos, pi, radians, sin, tau
 from pathlib import Path
 import sys
@@ -386,7 +387,7 @@ def motion(rig, ram):
     scene.frame_set(1)
 
 
-def build(name,create,outdir):
+def build(name, create, animate, budget, outdir):
     reset_scene()
     mesh=UnitMesh(name)
     mesh.palette=palette()
@@ -394,18 +395,25 @@ def build(name,create,outdir):
     rig=mesh.assemble()
     obj=next(child for child in rig.children if child.type=="MESH")
     finish_surface(obj,mesh.face_materials)
-    motion(rig,name=="battering_ram")
+    animate(rig)
     obj.data.calc_loop_triangles()
     tris=len(obj.data.loop_triangles)
-    if tris>2000:
-        raise ValueError(f"{name} exceeds siege art budget: {tris}")
+    if tris > budget:
+        raise ValueError(f"{name} exceeds siege art budget: {tris} / {budget}")
     export_glb(str(outdir/(name+".glb")),rigid_parts=True,export_animation_mode="ACTIONS",
                export_skins=True,export_force_sampling=False,export_vertex_color="MATERIAL")
     print(f"[blender-gen] {name}: {tris} triangles")
 
 
 if __name__=="__main__":
+    from imperial_siege import make_trebuchet
+    from imperial_siege_motion import animate_trebuchet
+
     directory, only = generator_args()
-    recipes = (("battering_ram",make_ram),("mangonel",make_mangonel))
-    for name, create in selected_assets(recipes, only):
-        build(name,create,directory)
+    recipes = (
+        ("battering_ram", make_ram, partial(motion, ram=True), 2000),
+        ("mangonel", make_mangonel, partial(motion, ram=False), 2000),
+        ("trebuchet", make_trebuchet, animate_trebuchet, 2400),
+    )
+    for name, create, animate, budget in selected_assets(recipes, only):
+        build(name, create, animate, budget, directory)
