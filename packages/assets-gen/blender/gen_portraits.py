@@ -99,8 +99,20 @@ UNIQUE_UNITS = {
     "frost_berserker": "霜狼公国 · 狂战士", "cataphract": "紫宸拜占庭 · 具装圣骑",
     "jaguar_warrior": "曦阳神国 · 美洲豹战士", "hand_cannoneer_guard": "赤铁工坊邦 · 火铳近卫",
 }
-GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | {"farm":"麦田"},
-          "units": UNITS | SIEGE_SUPPORT | UNIQUE_UNITS,
+M8B_BUILDINGS = {
+    "granary": "皇家粮仓", "guild_hall": "工匠行会", "arsenal": "皇家兵工厂", "keep_tower": "要塞箭堡",
+    "chapter_house": "圣盾 · 骑士修会堂", "ovoo_pasture": "苍穹 · 大汗牧栏敖包",
+    "imperial_academy": "玄曜 · 司天观星台", "caravanserai_palace": "新月 · 绿洲大巴扎",
+    "mead_hall": "霜狼 · 英灵长厅", "aqueduct_cistern": "紫宸 · 帝国蓄水池",
+    "sun_pyramid": "曦阳 · 太阳神金字塔", "steam_foundry": "赤铁 · 蒸汽鼓风高炉",
+}
+M8B_UNITS = {
+    "heavy_crossbowman": "重甲劲弩手", "camel_rider": "轻装骆驼骑兵",
+    "hand_cannoneer": "火绳枪手", "petard": "攻城爆破手",
+    "eagle_scout": "曦阳 · 鹰羽斥候", "nomad_horse_archer": "苍穹 · 游牧轻弓骑",
+}
+GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | M8B_BUILDINGS | {"farm":"麦田"},
+          "units": UNITS | SIEGE_SUPPORT | UNIQUE_UNITS | M8B_UNITS,
           "nature": NATURE, "props": PROPS}
 
 # Stage the character's signature gesture for the HUD, using only poses in
@@ -116,6 +128,9 @@ PORTRAIT_POSES = {
     "templar_paladin": ("idle", 1, 42), "cataphract": ("idle", 1, 42),
     "imperial_camel": ("idle", 1, 53), "monk": ("attack", 18, 33),
     "trebuchet": ("idle", 1, 68),
+    "heavy_crossbowman": ("idle", 1, 30), "camel_rider": ("idle", 1, 50),
+    "hand_cannoneer": ("idle", 1, 32), "petard": ("walk", 4, 28),
+    "eagle_scout": ("walk", 4, 30), "nomad_horse_archer": ("attack", 14, -45),
 }
 
 @dataclass

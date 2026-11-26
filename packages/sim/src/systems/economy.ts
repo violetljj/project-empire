@@ -13,6 +13,8 @@ import { atan2MilliDeg, distMilli } from '@empire/math';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { edictEffects } from './abilities-edicts.js';
+import type { BuildingAuraBonus } from './building-auras.js';
+import { constructionPower } from './civ-hooks.js';
 import { isMutualAlly } from './diplomacy.js';
 
 export interface EconomyContext {
@@ -24,6 +26,8 @@ export interface EconomyContext {
   events: SimEvent[];
   getDef: (entity: SimEntity) => EntityDef;
   influenceBonusPct: (entity: SimEntity) => number;
+  auraBonus: BuildingAuraBonus;
+  carriedFarmIds: Map<EntityId, EntityId>;
   onBuildingCompleted: (building: SimEntity) => void;
   onResourceDepleted: (resource: SimEntity) => void;
 }
@@ -163,6 +167,52 @@ function foodSourcePercent(def: EntityDef): number {
     : def.tags.includes('herdable') ? 105 : def.tags.includes('berries') ? 95 : 100;
 }
 
+function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: SimPlayerState, ids: readonly EntityId[]): void {
+  const site = e.targetEntityId === undefined ? undefined : ctx.entities.get(e.targetEntityId);
+  if (!site || site.action === 'dead' || site.ownerId !== e.ownerId || site.isComplete) {
+    assignGatherTarget(ctx.entities, ctx.getDef, e, def.gatherer && site?.ownerId === e.ownerId ? site : undefined);
+    return;
+  }
+  const siteDef = ctx.getDef(site);
+  const power = constructionPower(ctx.registry.getCivilization(owner.civId), def, siteDef);
+  if (!power) {
+    gatherOrIdle(ctx.getDef, e);
+    return;
+  }
+  if (def.gatherer) e.villagerRole = 'builder';
+  if (e.waypoints.length || !isWithinInteractReach(e, def, site, siteDef)) return;
+
+  e.facingMilliDeg = atan2MilliDeg(site.y - e.y, site.x - e.x);
+  const buildPct = Math.max(0, 100 + (edictEffects(ctx.registry, owner)?.buildSpeedPct ?? 0) +
+    ctx.auraBonus(site, 'buildSpeedPct'));
+  site.constructionWorkDone = Math.min(site.constructionWorkTotal,
+    site.constructionWorkDone + workThisTick(power * buildPct, 100, ctx.tick));
+  site.hp = Math.max(1, Math.floor(site.maxHp * site.constructionWorkDone / Math.max(1, site.constructionWorkTotal)));
+  if (site.constructionWorkDone < site.constructionWorkTotal) return;
+  site.isComplete = true;
+  site.hp = site.maxHp;
+  ctx.onBuildingCompleted(site);
+
+  if (siteDef.resourceNode?.isFarm) {
+    for (const id of ids) {
+      const builder = ctx.entities.get(id)!;
+      if (builder.action === 'building' && builder.targetEntityId === site.id) {
+        assignGatherTarget(ctx.entities, ctx.getDef, builder, ctx.getDef(builder).gatherer ? site : undefined);
+      }
+    }
+  } else {
+    // Villagers can work the new camp. Field engineers return to their military role.
+    let next: SimEntity | undefined;
+    if (def.gatherer) {
+      for (const resource of siteDef.dropOffResources ?? []) {
+        next = findNearestSimilarResource(ctx, e, site, resource, 9 * MILLI_TILE);
+        if (next) break;
+      }
+    }
+    gatherOrIdle(ctx.getDef, e, next);
+  }
+}
+
 export function stepEconomySystem(ctx: EconomyContext): void {
   const orderedIds = Array.from(ctx.entities.keys()).sort((a, b) => a - b);
 
@@ -170,9 +220,14 @@ export function stepEconomySystem(ctx: EconomyContext): void {
     const e = ctx.entities.get(id);
     if (!e || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
     const def = ctx.getDef(e);
-    if (!def.gatherer) continue;
+    if (!def.gatherer && e.action !== 'building') continue;
     const owner = ctx.players.get(e.ownerId);
     if (!owner) continue;
+    if (e.action === 'building') {
+      stepBuilder(ctx, e, def, owner, orderedIds);
+      continue;
+    }
+    if (!def.gatherer) continue;
 
     if (e.action === 'idle' && e.carryAmount === 0) e.villagerRole = 'idle';
 
@@ -204,46 +259,6 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       continue;
     }
 
-    if (e.action === 'building') {
-      const site = e.targetEntityId === undefined ? undefined : ctx.entities.get(e.targetEntityId);
-      if (!site || site.action === 'dead' || site.isComplete) {
-        assignGatherTarget(ctx.entities, ctx.getDef, e, site);
-        continue;
-      }
-      e.villagerRole = 'builder';
-      const siteDef = ctx.getDef(site);
-      if (e.waypoints.length || !isWithinInteractReach(e, def, site, siteDef)) continue;
-
-      e.facingMilliDeg = atan2MilliDeg(site.y - e.y, site.x - e.x);
-      const buildPct = Math.max(0, 100 + (edictEffects(ctx.registry, owner)?.buildSpeedPct ?? 0));
-      site.constructionWorkDone = Math.min(site.constructionWorkTotal,
-        site.constructionWorkDone + workThisTick(def.gatherer.buildPowerPerTick * buildPct, 100, ctx.tick));
-      site.hp = Math.max(1, Math.min(site.maxHp,
-        Math.floor(site.maxHp * site.constructionWorkDone / Math.max(1, site.constructionWorkTotal))));
-      if (site.constructionWorkDone < site.constructionWorkTotal) continue;
-
-      site.isComplete = true;
-      site.hp = site.maxHp;
-      ctx.onBuildingCompleted(site);
-      // Start working the finished farm, or gather a resource accepted by the new camp.
-      if (siteDef.resourceNode?.isFarm) {
-        for (const builderId of orderedIds) {
-          const builder = ctx.entities.get(builderId)!;
-          if (builder.action === 'building' && builder.targetEntityId === site.id) {
-            assignGatherTarget(ctx.entities, ctx.getDef, builder, site);
-          }
-        }
-      } else {
-        let next: SimEntity | undefined;
-        for (const resource of siteDef.dropOffResources ?? []) {
-          next = findNearestSimilarResource(ctx, e, site, resource, 9 * MILLI_TILE);
-          if (next) break;
-        }
-        gatherOrIdle(ctx.getDef, e, next);
-      }
-      continue;
-    }
-
     if (e.action === 'gathering') {
       const node = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);
       if (!node || node.action === 'dead' || (node.resourceRemaining ?? 0) <= 0) {
@@ -267,6 +282,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       e.villagerRole = gatherRole(nodeDef);
       if (e.carryType && e.carryType !== resType) {
         e.carryAmount = 0;
+        ctx.carriedFarmIds.delete(e.id);
         e.gatherAccumMilli = 0;
       }
       e.carryType = resType;
@@ -279,15 +295,18 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       const baseRate = def.gatherer.gatherPerTickMilli[resType] ?? 20;
       const edictPct = Math.max(0, 100 + (edictEffects(ctx.registry, owner)?.gatherRatePct ?? 0));
       const farmPct = nodeDef.resourceNode?.isFarm ? 100 + ctx.influenceBonusPct(node) : 100;
+      const miningPct = resType === 'gold' || resType === 'stone' ? 100 + ctx.auraBonus(e, 'miningGatherPct') : 100;
       e.gatherAccumMilli += resType === 'food'
         ? workThisTick(baseRate * foodSourcePercent(nodeDef) * farmPct * edictPct, 1_000_000, ctx.tick)
-        : workThisTick(baseRate * edictPct, 100, ctx.tick);
+        : workThisTick(baseRate * miningPct * edictPct, 10_000, ctx.tick);
       if (e.gatherAccumMilli >= MILLI_TILE) {
         const whole = Math.floor(e.gatherAccumMilli / MILLI_TILE);
         e.gatherAccumMilli -= whole * MILLI_TILE;
         const remaining = node.resourceRemaining ?? 0;
         const room = Math.max(0, def.gatherer.carryCapacity - e.carryAmount);
         const taken = Math.min(whole, remaining, room);
+        // Preserve the harvest location even if a later order changes this worker's target.
+        if (taken > 0 && nodeDef.resourceNode?.isFarm) ctx.carriedFarmIds.set(e.id, node.id);
         e.carryAmount += taken;
         node.resourceRemaining = remaining - taken;
         if (node.resourceRemaining === 0) {
@@ -332,6 +351,12 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       if (e.waypoints.length || !isWithinInteractReach(e, def, drop, ctx.getDef(drop))) continue;
 
       e.facingMilliDeg = atan2MilliDeg(drop.y - e.y, drop.x - e.x);
+      const farmId = ctx.carriedFarmIds.get(e.id);
+      const farm = farmId === undefined ? undefined : ctx.entities.get(farmId);
+      if (e.carryType === 'food' && farm?.ownerId === owner.playerId) {
+        owner.resources.gold += ctx.auraBonus(farm, 'farmGoldPerDeposit');
+      }
+      ctx.carriedFarmIds.delete(e.id);
       owner.resources[e.carryType] += e.carryAmount;
       owner.score += e.carryAmount;
       e.carryAmount = 0;

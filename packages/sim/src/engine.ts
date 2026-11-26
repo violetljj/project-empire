@@ -28,6 +28,7 @@ import { computeStateHash, exportReplay, getPlayerView, getRenderSnapshot } from
 import { cancelMarch, stepGarrisonOrders } from './engine/unit-orders.js';
 import { NavGrid } from './nav/nav-grid.js';
 import { addPrestige, edictGoldIncome, stepAbilityEdictTimers } from './systems/abilities-edicts.js';
+import { stepBuildingAuras } from './systems/building-auras.js';
 import { stepCombatSystem } from './systems/combat.js';
 import { matchParam, onCivKill, startCivHooks, stepCivHooks } from './systems/civ-hooks.js';
 import { initializeDiplomacy, isHostile } from './systems/diplomacy.js';
@@ -267,7 +268,8 @@ export class SimEngine {
 
     stepGarrisonOrders(this, this.state);
 
-    const bonuses = computeInfluenceBonuses(this);
+    const auraBonus = stepBuildingAuras(this, this.state.maxPopCap);
+    const bonuses = computeInfluenceBonuses(this, auraBonus);
     const influenceBonusPct = (entity: SimEntity) => bonuses.get(entity.id) ?? 0;
     stepEconomySystem({
       tick: this.tick,
@@ -278,6 +280,8 @@ export class SimEngine {
       events: this.state.pendingEvents,
       getDef: (e) => this.getDefForEntity(e),
       influenceBonusPct,
+      auraBonus,
+      carriedFarmIds: this.state.carriedFarmIds,
       onBuildingCompleted: site => buildingCompleted(this, this.state, site),
       onResourceDepleted: node => resourceDepleted(this, this.state, node),
     });
@@ -300,6 +304,7 @@ export class SimEngine {
       events: this.state.pendingEvents,
       getDef: (e) => this.getDefForEntity(e),
       influenceBonusPct,
+      unitAttackBonusPct: entity => auraBonus(entity, 'unitAttackPct'),
       chargeBonusPct: player => matchParam(this, player, 'chargeBonusPct'),
       onKill: (ownerId, victim) => {
         onCivKill(this, this.state.pendingEvents, ownerId, victim);
@@ -362,7 +367,7 @@ export class SimEngine {
   }
 
   computeStateHash(): number {
-    return computeStateHash(this, this.state);
+    return this.state.hashFarmCargo(computeStateHash(this, this.state));
   }
 
   getPlayerView(playerId: PlayerId): PlayerView {

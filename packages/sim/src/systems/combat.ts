@@ -1,12 +1,4 @@
-import {
-  type ArmorClass,
-  type EntityDef,
-  type EntityId,
-  type PlayerId,
-  type SimEvent,
-  type Vec2i,
-  type WeaponDef,
-} from '@empire/contracts';
+import type { ArmorClass, EntityDef, EntityId, PlayerId, SimEvent, Vec2i, WeaponDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type StateHasher } from '@empire/math';
 import { inBuildingStrikeRange } from '../nav/building-approach.js';
@@ -30,6 +22,7 @@ export interface CombatContext {
   getDef: (entity: SimEntity) => EntityDef;
   isTileVisible: (playerId: PlayerId, tx: number, ty: number) => boolean;
   influenceBonusPct: (entity: SimEntity) => number;
+  unitAttackBonusPct: (entity: SimEntity) => number;
   chargeBonusPct: (player: SimPlayerState) => number;
   onKill: (ownerId: PlayerId, victim: SimEntity) => void;
   onEntityDied: (entity: SimEntity) => void;
@@ -48,7 +41,7 @@ export function computeArmorClassDamage(
     // A blast can cover all three, so resolve these against each actual victim.
     if (targetDef && ((cls === 'building' && targetDef.kind !== 'building') ||
         (cls === 'siege' && !targetDef.tags.includes('siege')) ||
-        (cls === 'stone_defense' && armorByClass.stone_defense === undefined))) continue;
+        ((cls === 'stone_defense' || cls === 'wall') && armorByClass[cls] === undefined))) continue;
     const armor = armorByClass[cls as ArmorClass] ?? 0;
     if (atk > armor) raw += atk - armor;
   }
@@ -186,7 +179,8 @@ export function stepCombatSystem(ctx: CombatContext): void {
 
     const aElev = ctx.elevation[milliToTile(attacker.y) * ctx.mapWidth + milliToTile(attacker.x)] ?? 1;
     const buff = aDef.kind === 'unit' && owner.civAttackBuffTicks ? owner.civAttackBuffPct ?? 0 : 0;
-    const damage = attackDamage(weapon.damageByClass, attacker.veteranRank ?? 0, buff);
+    const aura = aDef.kind === 'unit' && aDef.tags.includes('military') ? ctx.unitAttackBonusPct(attacker) : 0;
+    const damage = attackDamage(weapon.damageByClass, attacker.veteranRank ?? 0, buff + aura);
     const chargeBonus = attacker.chargeReady
       ? Math.max(1, Math.trunc((damage.melee ?? damage.pierce ?? 0) * (40 + ctx.chargeBonusPct(owner)) / 100)) : 0;
     if (chargeBonus) {
@@ -196,6 +190,22 @@ export function stepCombatSystem(ctx: CombatContext): void {
 
     if (weapon.projectileSpeedMilliPerTick <= 0) {
       if (!target) continue;
+      if (weapon.selfDestructOnHit) {
+        // Select the whole blast before deaths can eject a building's garrison.
+        const victims = weapon.splashRadiusMilli > 0 ? orderedIds.map(id => ctx.entities.get(id)!).filter(victim => {
+          if (victim.action === 'dead' || victim.garrisonedInId !== undefined ||
+              getStance(owner, victim.ownerId) === 'ally' || distanceSquared(victim, target) > weapon.splashRadiusMilli ** 2) return false;
+          const def = ctx.getDef(victim);
+          return !!def.health && (def.kind === 'unit' || def.kind === 'building');
+        }) : [target];
+        for (const victim of victims) {
+          const dmg = damageAtTarget(ctx, victim, ctx.getDef(victim), damage, aElev);
+          dealDamage(ctx, victim, dmg, attacker, owner.playerId);
+        }
+        attacker.hp = 0;
+        ctx.onEntityDied(attacker);
+        continue;
+      }
       const tDef = ctx.getDef(target);
       const angle = incomingAngle(target, attacker);
       const braced = chargeBonus > 0 && target.bracing && angle < 60_000;

@@ -13,6 +13,7 @@ import {
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { game } from '../app/game-state.js';
+import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { IsometricCameraRig } from './camera-rig.js';
 import { buildTerrainRig, type TerrainRig } from './terrain-builder.js';
@@ -102,6 +103,7 @@ export class WorldRenderer {
   onDepositFeedback?: (resource: ResourceType, amount: number) => void;
   onWorkTickFeedback?: (kind: 'wood' | 'mine' | 'food' | 'build') => void;
   onCombatHitFeedback?: (kind: 'sword' | 'arrow' | 'siege') => void;
+  onGunpowder?: (kind: 'matchlock' | 'petard') => void;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -127,7 +129,7 @@ export class WorldRenderer {
     this.post = new PostFx(this.renderer, this.scene, this.cameraRig.camera, this.terrain.fogTexture);
     this.reflections = new RiverReflections(map, this.terrain);
     this.rings = new SelectionRings(this.terrain.terrainMesh, map.width, map.height);
-    this.fieldRings = new FieldRings(this.scene, this.terrain);
+    this.fieldRings = new FieldRings(this.scene, this.terrain, registry);
     this.cameraRig.bindTerrain(this.terrain.terrainMesh, this.terrain.getHeightAtWorld);
     this.sceneryFog = new SceneryFog(this.terrain.fogTexture, map.width, map.height);
     this.scene.add(this.terrain.group);
@@ -314,13 +316,14 @@ export class WorldRenderer {
     } else this.fieldRings.remove(entity.id);
   }
 
-  syncSnapshot(snapshot: RenderSnapshot, selectedIds: ReadonlySet<EntityId>): void {
+  syncSnapshot(snapshot: ClientBattleSnapshot, selectedIds: ReadonlySet<EntityId>): void {
     const now = performance.now();
     const ticks = this.lastTick === null ? Math.max(1, this.playbackSpeed) : Math.max(1, snapshot.tick - this.lastTick);
     if (this.lastTick !== null && snapshot.tick > this.lastTick) {
       const arrival = THREE.MathUtils.clamp(now - this.lastSnapshotTime, 15, 200);
       this.snapshotIntervalMs = THREE.MathUtils.lerp(this.snapshotIntervalMs, arrival, 0.35);
     }
+    const fresh = snapshot.tick !== this.lastTick;
     this.lastTick = snapshot.tick;
     this.lastSnapshotTime = now;
     this.fogGrid = snapshot.fogGrid;
@@ -336,8 +339,9 @@ export class WorldRenderer {
       const normal = kind === 'cannonball' ? this.terrain.getNormalAtWorld(x, z, this.groundNormal) : undefined;
       this.vfx.spawnCombatHit(x, this.terrain.getHeightAtWorld(x, z) + 0.21, z, kind, normal);
       this.onCombatHitFeedback?.(kind === 'cannonball' ? 'siege' : kind);
-    }, this.terrain.getHeightAtWorld);
-    const markets = snapshot.entities.filter(e => (e.defId === 'market' || e.defId === 'neutral_market') && e.constructionProgress === 1);
+    }, this.terrain.getHeightAtWorld, snapshot.matchlockProjectileIds);
+    const markets = snapshot.entities.filter(e => e.kind === 'building' && e.constructionProgress === 1 &&
+      (e.defId === 'neutral_market' || this.registry.entities.get(e.defId)?.tags.includes('market')));
     const aliveIds = new Set<EntityId>();
 
     for (const incoming of snapshot.entities) {
@@ -426,6 +430,7 @@ export class WorldRenderer {
     const exits = new Map<EntityId, 'entity_died' | 'resource_depleted'>();
     for (const event of snapshot.events) {
       if (event.type === 'entity_died' || event.type === 'resource_depleted') exits.set(event.entityId, event.type);
+      if (fresh && event.type === 'entity_died' && event.defId === 'petard') this.petardBlast(event, snapshot);
       if (event.type === 'map_flare') {
         const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE;
         const color = TEAM_COLORS[colorIdxByPlayer.get(event.playerId) ?? 0] ?? '#e4c281';
@@ -462,9 +467,51 @@ export class WorldRenderer {
         this.releaseNode(node);
       }
     }
+    if (fresh && snapshot.muzzleFlashes) {
+      for (const flash of snapshot.muzzleFlashes) {
+        const x = flash.x / MILLI_TILE, z = flash.y / MILLI_TILE;
+        const source = this.entityNodes.get(flash.sourceId);
+        const y = this.terrain.getHeightAtWorld(x,z) + .67 * (source?.modelHeight ?? 1);
+        const yaw = Math.PI / 2 - THREE.MathUtils.degToRad(flash.facingMilliDeg / 1000);
+        this.vfx.spawnMatchlock(x,y,z,yaw);
+        source?.motion.strike();
+        this.gunpowderSound('matchlock', x,y,z);
+      }
+    }
     this.vfx.syncTactics(snapshot, this.entityNodes, this.terrain.getHeightAtWorld);
     this.abilityFx.sync(snapshot, this.entityNodes);
     this.updateRallyMarker(selectedIds);
+  }
+
+  private gunpowderSound(kind: 'matchlock' | 'petard', x: number, y: number, z: number): void {
+    const point = new THREE.Vector3(x,y,z).project(this.cameraRig.camera);
+    if (Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1 && Math.abs(point.z) <= 1) this.onGunpowder?.(kind);
+  }
+
+  private petardBlast(event: Extract<RenderSnapshot['events'][number], {type:'entity_died'}>, snapshot: RenderSnapshot): void {
+    const owner = snapshot.players.find(p => p.playerId === event.ownerId);
+    const petard = this.registry.getEntity(event.defId);
+    const reach = petard.combat?.weapons.find(w => w.selfDestructOnHit)?.maxRangeMilli;
+    if (!owner || reach === undefined) return;
+    const tile = (x: number,y: number) => Math.floor(y / MILLI_TILE)*snapshot.mapWidth + Math.floor(x / MILLI_TILE);
+    if (snapshot.fogGrid[tile(event.x,event.y)] !== FogState.VISIBLE) return;
+    const nearEnemy = (e: {ownerId: number; defId: string; x: number; y: number}) => {
+      const other = snapshot.players.find(p => p.playerId === e.ownerId);
+      if (!other || e.ownerId === owner.playerId || snapshot.fogGrid[tile(e.x,e.y)] !== FogState.VISIBLE ||
+          (owner.diplomacy?.[e.ownerId] ?? (owner.team === other.team ? 'ally' : 'enemy')) !== 'enemy') return false;
+      const def = this.registry.entities.get(e.defId);
+      if (!def || (def.kind !== 'building' && def.kind !== 'unit')) return false;
+      const {footprint} = def;
+      const dx = Math.max(0, Math.abs(e.x-event.x) - (footprint.tilesX ?? 0)*MILLI_TILE/2);
+      const dz = Math.max(0, Math.abs(e.y-event.y) - (footprint.tilesY ?? 0)*MILLI_TILE/2);
+      return Math.hypot(dx,dz) <= reach + (footprint.radiusMilli ?? 0);
+    };
+    // A single detonation can remove its target from the same snapshot.
+    if (!snapshot.entities.some(nearEnemy) && !snapshot.events.some(e =>
+      e.type === 'entity_died' && e.tick === event.tick && nearEnemy(e))) return;
+    const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE, y = this.terrain.getHeightAtWorld(x,z);
+    this.vfx.spawnPetardBlast(x,y,z,this.terrain.getNormalAtWorld(x,z,this.groundNormal));
+    this.gunpowderSound('petard', x,y,z);
   }
 
   private updateTradeStop(node: EntityVisualNode, cart: EntityRenderState, markets: EntityRenderState[], snapshot: RenderSnapshot, ground: number): void {
@@ -480,7 +527,8 @@ export class WorldRenderer {
       node.tradeOnReturn = false;
     } else {
       const owner = snapshot.players.find(p => p.playerId === cart.ownerId);
-      node.tradeOnReturn = markets.some(m => inReach(m) && (m.defId === 'neutral_market' ||
+      node.tradeOnReturn = markets.some(m => m.id !== node.tradeHome && inReach(m) && (m.defId === 'neutral_market' ||
+        (m.ownerId === cart.ownerId && this.registry.getEntity(m.defId).buildingAura?.isDomesticTradeHub) ||
         (m.ownerId !== cart.ownerId && owner?.diplomacy?.[m.ownerId] === 'ally' &&
          snapshot.players.find(p => p.playerId === m.ownerId)?.diplomacy?.[cart.ownerId] === 'ally')));
     }

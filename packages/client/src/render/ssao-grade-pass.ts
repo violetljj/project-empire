@@ -104,15 +104,15 @@ const gradeShader = /* glsl */ `${surface}
     if (vis < .005) { gl_FragColor = base; return; }
 
     float ao = contactAt(p.z);
-    vec3 lit = base.rgb * (1. - .28 * ao * vis) + texture2D(halo, vUv).rgb * vis;
+    vec3 lit = base.rgb * (1. - .27 * ao * vis) + texture2D(halo, vUv).rgb * vis;
     float luma = dot(lit, vec3(.2126, .7152, .0722));
     float tone = luma / (.50 + luma);
-    vec3 shadowTint = vec3(.985, .982, 1.038);
-    vec3 sunTint = vec3(1.028, 1.004, .972);
-    vec3 graded = mix(vec3(luma), lit, 1.04) * mix(shadowTint, sunTint, smoothstep(.15, .75, tone));
-    graded *= .97 + .07 * smoothstep(.15, .74, tone);
+    vec3 shadowTint = vec3(.978, .988, 1.045);
+    vec3 sunTint = vec3(1.062, 1.028, .978);
+    vec3 graded = mix(vec3(luma), lit, 1.07) * mix(shadowTint, sunTint, smoothstep(.14, .74, tone));
+    graded *= .985 + .115 * smoothstep(.16, .76, tone);
     vec2 edge = vUv * 2. - 1.;
-    graded *= 1. - .09 * smoothstep(.24, 1.65, dot(edge, edge));
+    graded *= 1. - .07 * smoothstep(.28, 1.68, dot(edge, edge));
     vec3 finalRgb = mix(base.rgb, max(graded, vec3(0.)), vis);
     gl_FragColor = vec4(finalRgb, base.a);
   }

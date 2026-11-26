@@ -440,7 +440,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     vec2 crossed = mat2(.82, .57, -.57, .82) * p * .185 + 2.3;
     vec3 turf = mix(texture2D(uGrass, uv).rgb, texture2D(uGrass, crossed).rgb, .31);
     turf = mix(turf, texture2D(uMeadow, crossed*1.94).rgb, .20 + vCover.y * .77);
-    turf *= vec3(.91,.96,.85);
+    turf *= vec3(.97,1.02,.90);
     vec3 earth = texture2D(uEarth, crossed*1.43).rgb, stone = texture2D(uStone, uv*.82).rgb;
     vec3 sand = texture2D(uSand, crossed*1.14).rgb, snow = texture2D(uSnow,uv*.91).rgb;
     // Reveal fracture bands where the slope already exposes stone. Preserve the snowcap on level ground.
@@ -458,7 +458,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     diffuseColor.rgb = mix(vColor.rgb, pigment, .62);
     float cover = vSplat.x * (1.-vCover.x);
     float grove = smoothstep(.25,.76,.68*broad + .32*fieldNoise(p*.41));
-    vec3 herbs = mix(vec3(.72,.91,1.14),vec3(1.10,1.06,.93),grove);
+    vec3 herbs = mix(vec3(.78,.94,1.12),vec3(1.12,1.08,.94),grove);
     diffuseColor.rgb *= mix(vec3(1.), herbs, cover);
     // Broken paired brush marks in the turf. Their direction follows the swath
     // while the seed, spacing and hue vary locally, including at low zoom.
@@ -549,9 +549,9 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           .replace('#include <opaque_fragment>', `
             vec2 cloudUV = vGround * .064 + uTime * vec2(-.008,.004);
             float cloudBody = .74*fieldNoise(cloudUV + 5.) + .26*fieldNoise(cloudUV*2.37);
-            float daylight = mix(1.05, .80, smoothstep(.22,.78,cloudBody));
+            float daylight = mix(1.07, .85, smoothstep(.23,.80,cloudBody));
             // Low sky exposure primarily attenuates indirect illumination; only lit crests catch warm paint.
-            outgoingLight -= .44*vLandform.x*reflectedLight.indirectDiffuse;
+            outgoingLight -= .38*vLandform.x*reflectedLight.indirectDiffuse;
             outgoingLight += vec3(.15,.073,.018)*vLandform.y*reflectedLight.directDiffuse;
             float inSight = texture2D(uFogTex, (floor(vGround)+.5)*uTileSize).b;
             #ifdef EMPIRE_SNOW

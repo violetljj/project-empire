@@ -4,7 +4,7 @@ import type { DevDrawer } from '../ui/dev-drawer.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { pickEntityAtScreen } from './battlefield-picking.js';
 import {
-  buildingPlacementIssue, canAttackGround, canPlaceBuildingPreview, game, getSelectedEntities, placeMapFlare, registry, sendCommand, setAttackOrder, setFlareMode, showToast, sound,
+  buildingPlacementIssue, canAttackGround, canBuildWith, canPlaceBuildingPreview, game, getSelectedEntities, placeMapFlare, registry, sendCommand, setAttackOrder, setFlareMode, showToast, sound,
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 
@@ -193,9 +193,10 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   if (game.pendingBuildDefId) {
     const worldPt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
     const bDef = registry.entities.get(game.pendingBuildDefId);
-    const builders = getSelectedEntities()
-      .filter((e) => e.ownerId === 0 && e.defId === 'villager')
-      .map((e) => e.id);
+    const snapshot = game.latestSnapshot;
+    const owner = snapshot?.players.find(p => p.playerId === snapshot.viewerPlayerId);
+    const civ = owner && registry.getCivilization(owner.civId);
+    const builders = bDef && civ ? getSelectedEntities().filter(e => canBuildWith(e, bDef, civ)).map(e => e.id) : [];
     if (worldPt && bDef && builders.length > 0) {
       const { tileX, tileY, width, height, issue } = buildingPlacementAt(bDef, worldPt, ev.shiftKey);
       if (issue) {
@@ -248,7 +249,8 @@ function civicOrder(sel: EntityRenderState[], target: EntityRenderState, preferR
   const def = registry.getEntity(target.defId);
   const allied = relationTo(target.ownerId).mutual;
   const post = target.ownerId === GAIA_PLAYER_ID && def.tags.includes('neutral_market');
-  if ((post || (allied && target.ownerId !== 0 && def.tags.includes('market'))) &&
+  const domestic = target.ownerId === game.latestSnapshot?.viewerPlayerId && def.buildingAura?.isDomesticTradeHub;
+  if ((post || domestic || (allied && target.ownerId !== 0 && def.tags.includes('market'))) &&
       sel.some(e => registry.getEntity(e.defId).tags.includes('trade'))) return 'trade';
   const canRepair = allied && target.hp < target.maxHp && (target.kind === 'building' || def.tags.includes('siege')) &&
     sel.some(e => registry.getEntity(e.defId).gatherer);

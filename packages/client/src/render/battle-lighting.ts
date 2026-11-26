@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 
-export const BATTLE_SUN_OFFSET = new THREE.Vector3(-40, 31, 25);
+export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 33, 25);
 
 /** Bake linear sky radiance once, independently of the theme's painted backdrop. */
 function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): THREE.WebGLRenderTarget {
@@ -19,8 +19,8 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
       varying vec3 skyRay;
       void main() {
         vec3 dir = normalize(skyRay);
-        vec3 sky = mix(vec3(1.05,.82,.56), vec3(.15,.35,.77), smoothstep(0., .90, dir.y));
-        sky = mix(vec3(.115,.137,.084), sky, smoothstep(-.30, .12, dir.y));
+        vec3 sky = mix(vec3(1.12,.90,.66), vec3(.20,.42,.84), smoothstep(0., .90, dir.y));
+        sky = mix(vec3(.16,.18,.11), sky, smoothstep(-.30, .12, dir.y));
         float cosine = max(dot(dir, sunDirection), 0.);
         // Broad sky around the sun reads on bronze and the narrower disc on polished steel.
         sky += vec3(1.72,1.03,.51) * pow(cosine, 18.);
@@ -40,7 +40,7 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
 }
 
 export class BattleLighting {
-  private readonly sun = new THREE.DirectionalLight(0xffd79e, 3.15);
+  private readonly sun = new THREE.DirectionalLight(0xffdfb0, 3.45);
   private readonly sunAxis = BATTLE_SUN_OFFSET.clone().normalize();
   private readonly right = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, this.sunAxis).normalize();
   private readonly up = new THREE.Vector3().crossVectors(this.sunAxis, this.right);
@@ -63,9 +63,9 @@ export class BattleLighting {
 
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
-    scene.environmentIntensity = 0.48;
-    const sky = new THREE.HemisphereLight(0x7ca6d8, 0x362d22, this.environment ? 0.34 : 0.78);
-    const rim = new THREE.DirectionalLight(0x9bc4ee, 0.28);
+    scene.environmentIntensity = 0.54;
+    const sky = new THREE.HemisphereLight(0x88b4e6, 0x3e3528, this.environment ? 0.40 : 0.84);
+    const rim = new THREE.DirectionalLight(0xa8cefa, 0.34);
     rim.position.set(30, 22, -38);
     this.sun.castShadow = true;
     renderer.shadowMap.type = THREE.PCFShadowMap; // This kernel honours shadow.radius in texels.

@@ -129,8 +129,16 @@
 .lobby-dossier-title h3 { font: 700 20px/1.2 var(--display); letter-spacing: .08em; color: var(--ivory); }
 .lobby-dossier-title i { font: italic 13px/1.2 var(--figures); color: var(--slate); }
 .lobby-dossier-text p { margin: 4px 0; font-size: 12px; line-height: 1.55; color: var(--ivory-dim); }
-.lobby-dossier-text small { color: var(--slate); font-size: 11px; }
-.lobby-dossier-text b { color: var(--gold-hi); font-weight: 600; margin-left: 4px; }
+.lobby-signatures {
+  grid-column: 1 / -1; display: grid; grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 12px; margin: 0; padding-block: 8px; border-block: 1px solid var(--line);
+  font: 12px/1.55 var(--font-sans); color: var(--ivory-dim);
+}
+.lobby-signatures dt { color: var(--gold); }
+.lobby-signatures dd { margin: 0; }
+.lobby-signatures b { font-weight: 600; color: var(--gold-hi); }
+.lobby-signatures small { display: block; font-size: 11px; }
+.lobby-signatures dd > span { display: inline-block; }
 .civ-rule-list {
   display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0;
   padding: 0; margin: 0; list-style: none;

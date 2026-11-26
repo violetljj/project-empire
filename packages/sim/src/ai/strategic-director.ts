@@ -28,10 +28,13 @@ function trainedUnits(building: EntityDef, frame: AIFrame): EntityDef[] {
   const result: EntityDef[] = [];
   const ids = new Set(building.production?.trainableIds);
   if (frame.uniqueUnit && building.tags.includes('castle')) ids.add(frame.uniqueUnit);
+  const age = AGE_ORDER.indexOf(frame.view.age);
   for (const id of ids) {
     if (frame.disabled.has(id)) continue;
     const unit = frame.defs.get(id);
-    if (unit?.kind === 'unit' && unit.cost && AGE_ORDER.indexOf(unit.age) <= AGE_ORDER.indexOf(frame.view.age)) result.push(unit);
+    const early = building.tags.includes('unique_building') && age >= AGE_ORDER.indexOf('castle') &&
+      building.production?.trainableIds.includes(id);
+    if (unit?.kind === 'unit' && unit.cost && (early || AGE_ORDER.indexOf(unit.age) <= age)) result.push(unit);
   }
   return result;
 }
@@ -60,11 +63,31 @@ export interface StrategyPlan {
   firstProducer?: EntityDef;
   militaryBuilding?: EntityDef;
   frontierDefense?: EntityDef;
+  civicProject?: { def: EntityDef; anchor?: VisibleEntityView };
   threat?: VisibleEntityView;
   demand: ResourceBundle;
   unitScores: Map<string, number>;
   siegeGoal: number;
   fort?: VisibleEntityView;
+}
+
+function civicProject(frame: AIFrame, buildings: VisibleEntityView[], existing: Set<string>): StrategyPlan['civicProject'] {
+  if (!frame.workers.length) return;
+  const missing = frame.buildings.filter(d => !existing.has(d.id) && d.cost && frame.budget.canAfford(d.cost));
+  const signature = missing.find(d => d.id === frame.uniqueBuilding);
+  if (signature) return { def: signature };
+  // Put support within reach of an actual beneficiary. New works also pay off
+  // in a growing Castle-age town even between foundation placements.
+  const farm = buildings.find(e => frame.defs.get(e.defId)?.resourceNode?.isFarm);
+  const drillYard = buildings.find(e => frame.defs.get(e.defId)?.production?.trainableIds.some(id =>
+    frame.defs.get(id)?.tags.includes('military')));
+  for (const def of missing) {
+    const aura = def.buildingAura;
+    if (!aura) continue;
+    if (aura.farmBonusPct && farm) return { def, anchor: farm };
+    if (aura.militaryTrainPct && drillYard && frame.army.length >= frame.rules.attackSize) return { def, anchor: drillYard };
+    if (aura.buildSpeedPct && frame.workers.length >= 12) return { def };
+  }
 }
 
 type Job =
@@ -154,6 +177,10 @@ export class StrategicDirector {
           v + (unit.tags.includes(tag) ? 24 - index * 10 : 0), 0);
         const weapon = unit.combat.weapons[0];
         if (!weapon) continue;
+        if (weapon.selfDestructOnHit && !fort) continue;
+        // Early access is a field response: save expensive advanced troops
+        // for an observed enemy army; siege handles an isolated fortification.
+        if (AGE_ORDER.indexOf(unit.age) > rank && !enemyArmy.length) continue;
         let counter = 0;
         const counterTags = unit.tags.filter(t => t.startsWith('anti_')).map(t => t.slice(5));
         const matchups = enemyArmy.filter(enemy => counterTags.some(tag => enemy.tags.includes(tag))).length;
@@ -168,7 +195,7 @@ export class StrategicDirector {
           }
           if (weapon.splashRadiusMilli && enemy.tags.includes('archer')) counter += 8;
         }
-        const elite = unit.id === frame.uniqueUnit ? 24 : 0;
+        const elite = frame.uniqueUnits.has(unit.id) ? 24 : 0;
         const siege = siegeGoal && unit.tags.includes('siege') ? (fort && !weapon.splashRadiusMilli ? 24 : 14) : 0;
         const countersSiege = enemySiege && unit.tags.includes('anti_siege');
         const breaksForts = fort && view.age === 'imperial' && unit.tags.includes('gunpowder') && unit.tags.includes('siege');
@@ -243,7 +270,8 @@ export class StrategicDirector {
     const branch = nextAge?.branches.find(b => b.focus === focus) ?? nextAge?.branches[0];
     return { armyGoal, workerGoal, ageWorkers, ageReady, advance: nextAge, branchId: branch?.id,
       firstProducer: bestExisting ? undefined : missing?.def,
-      militaryBuilding, frontierDefense, threat, demand, unitScores, siegeGoal, fort };
+      militaryBuilding, frontierDefense, civicProject: threat ? undefined : civicProject(frame, buildings, existing),
+      threat, demand, unitScores, siegeGoal, fort };
   }
 
   enactEdict(frame: AIFrame, plan: StrategyPlan, edicts: Iterable<RoyalEdictDef>): void {
@@ -292,7 +320,7 @@ export class StrategicDirector {
     const pendingTechs = new Set(jobs.flatMap(j => j.kind === 'tech' ? [j.techId] : []));
     const fieldAndQueue = [...frame.army.map(e => e.defId), ...jobs.flatMap(j => j.kind === 'unit' ? [j.unitId] : [])];
     let siegeCount = fieldAndQueue.filter(id => frame.defs.get(id)?.tags.includes('siege')).length;
-    let eliteCount = fieldAndQueue.filter(id => id === frame.uniqueUnit).length;
+    const represented = new Set(fieldAndQueue);
     const previousId = frame.own.at(-1)?.id ?? 0;
     // Keep the center free while the final prerequisite building is going up as well.
     const savingForAge = plan.advance && !advancing && workerCount >= plan.ageWorkers &&
@@ -303,7 +331,7 @@ export class StrategicDirector {
       if (frame.disabled.has(building.id)) continue;
       const roster = trainedUnits(building, frame);
       const needSpecialist = (u: EntityDef) =>
-        (u.id === frame.uniqueUnit && eliteCount === 0) || (u.tags.includes('siege') && siegeCount < plan.siegeGoal);
+        (frame.uniqueUnits.has(u.id) && !represented.has(u.id)) || (u.tags.includes('siege') && siegeCount < plan.siegeGoal);
       const priorityUnit = roster.some(u => u.cost && needSpecialist(u) && budget.canAfford(u.cost) &&
         view.population + reservedPop + u.populationCost <= view.populationCap);
       const canResearch = frame.rules.microDepth > 0 && view.age !== 'dark' && !priorityUnit &&
@@ -335,7 +363,7 @@ export class StrategicDirector {
         else {
           armyCount++;
           this.recruited++;
-          if (unit.id === frame.uniqueUnit) eliteCount++;
+          represented.add(unit.id);
           if (unit.tags.includes('siege')) siegeCount++;
         }
         break;

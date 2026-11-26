@@ -23,7 +23,8 @@ function isMarket(engine: SimEngine, entity: SimEntity): boolean {
 }
 
 function remoteMarket(engine: SimEngine, owner: SimPlayerState, entity: SimEntity): boolean {
-  if (!complete(entity) || entity.ownerId === owner.playerId) return false;
+  if (!complete(entity)) return false;
+  if (entity.ownerId === owner.playerId) return engine.getDefForEntity(entity).buildingAura?.isDomesticTradeHub === true;
   if (entity.ownerId === GAIA_PLAYER_ID) return engine.getDefForEntity(entity).tags.includes('neutral_market');
   return isMarket(engine, entity) && allied(engine, owner, entity.ownerId);
 }
@@ -64,7 +65,7 @@ function assignTrade(engine: SimEngine, state: EngineState, player: SimPlayerSta
   cmd: Extract<SimCommand, { type: 'trade' }>): void {
   const remote = engine.entities.get(cmd.targetMarketId);
   if (!remote || !remoteMarket(engine, player, remote)) return;
-  const homes = [...engine.entities.values()].filter(e => e.ownerId === player.playerId && isMarket(engine, e));
+  const homes = [...engine.entities.values()].filter(e => e.id !== remote.id && e.ownerId === player.playerId && isMarket(engine, e));
   for (const cart of marchingUnits(engine, cmd.entityIds, player.playerId)) {
     if (!engine.getDefForEntity(cart).tags.includes('trade')) continue;
     const home = homes.reduce<SimEntity | undefined>((best, e) => {
@@ -85,7 +86,8 @@ function assignTrade(engine: SimEngine, state: EngineState, player: SimPlayerSta
 function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState, bonuses: ReadonlyMap<number, number>): void {
   const home = engine.entities.get(cart.tradeHomeMarketId!);
   const remote = engine.entities.get(cart.tradeRemoteMarketId!);
-  if (!home || home.ownerId !== cart.ownerId || !isMarket(engine, home) || !remote || !remoteMarket(engine, owner, remote)) {
+  if (!home || home.ownerId !== cart.ownerId || !isMarket(engine, home) || !remote ||
+      home.id === remote.id || !remoteMarket(engine, owner, remote)) {
     cart.waypoints = [];
     cart.action = 'idle';
     cart.tradeHomeMarketId = cart.tradeRemoteMarketId = cart.tradeLeg = undefined;

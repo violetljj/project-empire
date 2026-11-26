@@ -1,0 +1,64 @@
+/**
+ * Fast manifest sync + missing/requested portrait render + GLB contract check.
+ * Avoids re-running Blender geometry generators when Codex already exported .glb files directly.
+ * Usage: pnpm assets:sync [--portraits id1,id2] [--all-portraits]
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { AssetManifestSchema } from '@empire/contracts';
+import { catalogue, terrainIds } from './asset-catalogue.js';
+import { assetsDir, detectBlenderBinary, previewsDir, runBlenderScript } from './blender-runtime.js';
+import { checkModelOutput, checkPng } from './check-output.js';
+
+const { values } = parseArgs({
+  args: process.argv.slice(2),
+  options: {
+    portraits: { type: 'string', multiple: true },
+    'all-portraits': { type: 'boolean' },
+    'skip-validate': { type: 'boolean' },
+  },
+});
+
+const models = catalogue.map((r) => r.model);
+const requested = new Set(
+  (values.portraits ?? []).flatMap((v) => v.split(',').map((s) => s.trim()).filter(Boolean)),
+);
+const missingIcons = models
+  .map((m) => m.id)
+  .filter((id) => !fs.existsSync(path.join(assetsDir, 'icons', `${id}.png`)));
+const toRender = values['all-portraits']
+  ? models.map((m) => m.id)
+  : [...new Set([...missingIcons, ...requested])];
+
+if (toRender.length > 0) {
+  const bin = detectBlenderBinary();
+  console.log(`[assets:sync] Rendering ${toRender.length} portrait(s) via Blender 5.3.0...`);
+  runBlenderScript(bin, 'gen_portraits.py', [
+    assetsDir, previewsDir, '--only', toRender.join(','), '--skip-previews',
+  ]);
+}
+
+const manifestPath = path.join(assetsDir, 'manifest.json');
+const existing = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : {};
+const manifest = AssetManifestSchema.parse({
+  ...existing,
+  formatVersion: 1,
+  generatedAt: new Date().toISOString(),
+  blenderVersion: 'Blender 5.3.0',
+  models,
+  textures: Object.fromEntries(terrainIds.map((id) => [id, `/assets/textures/${id}.png`])),
+  icons: Object.fromEntries(models.map((m) => [m.id, `/assets/icons/${m.id}.png`])),
+});
+fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+
+if (!values['skip-validate']) {
+  for (const model of models) {
+    checkModelOutput(path.join(assetsDir, model.url.slice('/assets/'.length)), model);
+    checkPng(path.join(assetsDir, 'icons', `${model.id}.png`), 128);
+  }
+  for (const id of terrainIds) {
+    checkPng(path.join(assetsDir, 'textures', `${id}.png`), 512);
+  }
+}
+console.log(`[assets:sync] Synced & verified ${models.length} models, ${models.length} icons, ${terrainIds.length} textures.`);

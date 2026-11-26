@@ -1,4 +1,4 @@
-import { PassabilityDomain, type EffectHook, type EntityDef, type ResourceBundle, type SimEvent, type Vec2i } from '@empire/contracts';
+import { PassabilityDomain, type CivilizationDef, type EffectHook, type EntityDef, type ResourceBundle, type SimEvent, type Vec2i } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
@@ -16,6 +16,17 @@ const matches = (def: EntityDef, p: Params): boolean =>
 
 function hooks(engine: SimEngine, player: SimPlayerState, event: EffectHook['event']): EffectHook[] {
   return engine.registry.getCivilization(player.civId).hooks.filter(h => h.event === event);
+}
+
+/** Work per tick at this site, shared by order validation and active construction. */
+export function constructionPower(civ: CivilizationDef, builder: EntityDef, site: EntityDef): number {
+  if (builder.kind !== 'unit' || site.kind !== 'building') return 0;
+  if (builder.gatherer) return builder.gatherer.buildPowerPerTick;
+  if (builder.canBuildTags?.some(tag => site.tags.includes(tag))) return 8;
+  const fieldEngineer = civ.hooks.some(({ event, params }) =>
+    event === 'onMatchStart' && typeof params.fieldBuilderTag === 'string' && builder.tags.includes(params.fieldBuilderTag) &&
+    Array.isArray(params.fieldBuildableTags) && params.fieldBuildableTags.some(tag => site.tags.includes(tag)));
+  return fieldEngineer ? 8 : 0;
 }
 
 export function matchParam(engine: SimEngine, player: SimPlayerState, key: string, fallback = 0): number {

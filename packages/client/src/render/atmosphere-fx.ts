@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { EntityId, MapDocument } from '@empire/contracts';
+import type { BuildingAuraDef, EntityId, MapDocument } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
 import type { BuildingBase } from './building-lifecycle-fx.js';
 import type { TerrainRig } from './terrain-builder.js';
 
@@ -352,6 +353,15 @@ const influenceFields: Readonly<Partial<Record<string, typeof defense>>> = {
   mill: { radius: 4.5, ink: '#82d7a0' }, blacksmith: industry, university: industry,
   market: { radius: 5, ink: '#e7ac60' }, castle: defense, watch_tower: defense, town_center: defense,
 };
+
+function auraInk(aura: BuildingAuraDef): string {
+  if (aura.networkScalePerCopyPct) return '#80c7e9';
+  if (aura.farmGoldPerDeposit || aura.goldPerNearbyHouse || aura.goldPerNearbyDistinctBuilding ||
+      aura.passiveGoldPer40Ticks || aura.isDomesticTradeHub) return '#edc46b';
+  if (aura.farmBonusPct || aura.miningGatherPct || aura.buildSpeedPct || aura.spawnEntityDefId) return '#82d7a0';
+  if (aura.unitAttackPct || aura.militaryTrainPct || aura.infantryHealPerInterval) return '#e58e82';
+  return '#82d7a0';
+}
 type FieldKey = EntityId | 'preview';
 
 /** Ground decals exist only for the current selection, placement ghost and visible sacred sites. */
@@ -359,9 +369,11 @@ export class FieldRings {
   private readonly active = new Map<FieldKey, { mesh: THREE.Mesh; radius: number; ink: string }>();
   private readonly paints = new Map<string, THREE.ShaderMaterial>();
 
-  constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig) {}
+  constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig, private readonly registry: ContentRegistry) {}
 
   influence(key: FieldKey, defId: string, x: number, z: number): void {
+    const aura = this.registry.entities.get(defId)?.buildingAura;
+    if (aura) return this.show(key, x, z, aura.radiusTiles, auraInk(aura), false);
     const field = influenceFields[defId];
     if (field) this.show(key, x, z, field.radius, field.ink, false);
     else this.remove(key);

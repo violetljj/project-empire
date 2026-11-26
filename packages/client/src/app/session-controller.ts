@@ -9,7 +9,7 @@ import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
 import { SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
-import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
+import type { ClientBattleSnapshot, ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
 import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, registry, sendCommand, setAttackMoveMode, setFlareMode, showAgeBanner, showToast, sound } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
 import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
@@ -56,7 +56,7 @@ function playSnapshotEvents(snapshot: RenderSnapshot): void {
         1.5,
         0.7,
       );
-    } else if (e.type === 'entity_died' && world) {
+    } else if (e.type === 'entity_died' && e.defId !== 'petard' && world) {
       const wx = e.x / MILLI_TILE;
       const wz = e.y / MILLI_TILE;
       if (snapshot.fogGrid[Math.floor(wz) * snapshot.mapWidth + Math.floor(wx)] !== FogState.VISIBLE) continue;
@@ -336,7 +336,7 @@ export class SessionController {
     this.combatIntensity = 0;
   }
 
-  private updateBattleAudio(snapshot: RenderSnapshot, previous: RenderSnapshot | null): void {
+  private updateBattleAudio(snapshot: ClientBattleSnapshot, previous: ClientBattleSnapshot | null): void {
     if (!previous || this.currentSpeed === 0 || snapshot.tick <= previous.tick) return;
     const visible = (x: number, y: number) =>
       snapshot.fogGrid[Math.floor(y / MILLI_TILE) * snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
@@ -353,10 +353,10 @@ export class SessionController {
     for (const p of snapshot.projectiles) {
       if (remaining.delete(p.id) || !visible(p.x, p.y)) continue;
       weight++;
-      if (audibleCannon(p)) blast = true;
+      if (!snapshot.matchlockProjectileIds?.has(p.id) && audibleCannon(p)) blast = true;
     }
     // Removed projectiles have reached their target. Use their last known position.
-    for (const p of remaining.values()) if (audibleCannon(p)) blast = true;
+    for (const p of remaining.values()) if (!previous.matchlockProjectileIds?.has(p.id) && audibleCannon(p)) blast = true;
     if (blast) sound.playCannonBlast();
     for (const e of snapshot.entities) if (e.hp < (hp.get(e.id) ?? e.hp) && visible(e.x, e.y)) weight++;
     for (const e of snapshot.events) if (e.type === 'entity_died' && visible(e.x, e.y)) weight += 2;
@@ -376,6 +376,7 @@ export class SessionController {
     game.world = world;
     world.onDepositFeedback = () => sound.playDepositResource();
     world.onWorkTickFeedback = (kind) => sound.playWorkTick(kind);
+    world.onGunpowder = kind => kind === 'petard' ? sound.playPetardBlast() : sound.playMatchlock();
     game.minimap = new MinimapRenderer(minimapCanvas, map, (tx, ty) => {
       if (game.flareMode) placeMapFlare(tx, ty);
       else game.world?.cameraRig.focusOnTile(tx, ty);

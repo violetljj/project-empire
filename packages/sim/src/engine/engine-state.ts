@@ -9,6 +9,7 @@ import type {
   VictoryMode,
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { StateHasher } from '@empire/math';
 import { MarchPlanner } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import { MovementSystem } from '../systems/movement.js';
@@ -19,7 +20,9 @@ export class EngineState {
   readonly march: MarchPlanner;
   readonly motion = new MovementSystem();
   readonly garrisonOrders = new Map<EntityId, { buildingId: EntityId; revision: number }>();
+  readonly carriedFarmIds = new Map<EntityId, EntityId>();
   readonly uniqueUnits = new Set<string>();
+  readonly uniqueBuildings = new Set<string>();
   readonly uniqueTechs = new Set<string>();
 
   nextEntityId = 1;
@@ -44,8 +47,21 @@ export class EngineState {
     this.march = new MarchPlanner(nav);
     for (const civ of registry.civilizations.values()) {
       this.uniqueUnits.add(civ.uniqueUnitId);
+      for (const id of civ.extraUniqueUnitIds ?? []) this.uniqueUnits.add(id);
+      if (civ.uniqueBuildingId) this.uniqueBuildings.add(civ.uniqueBuildingId);
       for (const tech of civ.uniqueTechIds) this.uniqueTechs.add(tech);
     }
+  }
+
+  hashFarmCargo(worldHash: number): number {
+    if (!this.carriedFarmIds.size) return worldHash;
+    const h = new StateHasher();
+    h.writeInt(worldHash);
+    for (const [worker, farm] of [...this.carriedFarmIds].sort(([a], [b]) => a - b)) {
+      h.writeInt(worker);
+      h.writeInt(farm);
+    }
+    return h.digest();
   }
 }
 

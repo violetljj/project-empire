@@ -24,13 +24,19 @@ interface TacticalNode extends OverlayNode { groundMarks: THREE.Group }
 const visionShader = `
   uniform sampler2D vision;
   varying vec3 fieldPosition;
-  bool inSight() {
-    return texelFetch(vision, ivec2(floor(fieldPosition.xz)), 0).b > 0.5;
+  bool inSight() { return texelFetch(vision, ivec2(floor(fieldPosition.xz)), 0).b > 0.5; }`;
+const fieldFragment = (inputs: string, shade: string) => `${visionShader}
+  ${inputs}
+  void main() { if (!inSight()) discard;
+    ${shade}
+    #include <colorspace_fragment>
   }`;
 
 const PUFF = {
   powder: { color: 0x48403b, alpha: 0.63, rise: 0.37, life: 0.66, from: 0.48, to: 1.45, aspect: 0.9 },
   flash:  { color: 0xff7737, alpha: 0.96, rise: 0.25, life: 0.22, from: 3.7, to: 0.7, aspect: 1.25 },
+  muzzle: { color: 0xffdb99, alpha: 0.99, rise: 0.04, life: 0.10, from: 0.93, to: 0.18, aspect: 0.78 },
+  smoke:  { color: 0xe2dbc9, alpha: 0.62, rise: 0.36, life: 0.82, from: 0.52, to: 1.56, aspect: 0.92 },
   hearth: { color: 0xd8cfc0, alpha: 0.27, rise: 0.50, life: 1.85, from: 0.48, to: 1.45, aspect: 1.15 },
   ash:    { color: 0xaaa59d, alpha: 0.42, rise: 0.64, life: 1.55, from: 0.72, to: 1.95, aspect: 1.16 },
   soot:   { color: 0x393432, alpha: 0.68, rise: 0.88, life: 1.80, from: 1.05, to: 2.60, aspect: 1.12 },
@@ -77,6 +83,11 @@ interface RingWave {
   beam?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 }
 
+function releaseSprite(mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.Material>): void {
+  mesh?.removeFromParent();
+  mesh?.material.dispose();
+}
+
 export class VfxSystem {
   private readonly particles: Particle[] = [];
   private readonly waves: RingWave[] = [];
@@ -116,12 +127,11 @@ export class VfxSystem {
     new THREE.MeshStandardMaterial({ color: 0x644233 }));
   private readonly projectiles = new Map<number, {
     mesh: THREE.Mesh; tick: number; end: THREE.Vector3; velocity: THREE.Vector3; trail: number;
-    kind: RenderSnapshot['projectiles'][number]['kind'];
+    kind: RenderSnapshot['projectiles'][number]['kind'] | 'matchlock';
   }>();
   private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number; gameTime: boolean }> = [];
   private readonly overlayPoint = new THREE.Vector3();
   private fogGrid?: Uint8Array;
-  private mapWidth = 0;
   private readonly ringGeo = new THREE.RingGeometry(0.45, 0.72, 28).rotateX(-Math.PI / 2);
   private readonly stepGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   private readonly spareSteps: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
@@ -169,17 +179,12 @@ export class VfxSystem {
           fieldPosition += transpose(mat3(viewMatrix)) * vec3(side * position.x * .15, 0.);
           gl_Position = projectionMatrix * viewMatrix * vec4(fieldPosition, 1.);
         }`,
-      fragmentShader: `${visionShader}
-        uniform float time; varying vec2 strip;
-        void main() {
-          if (!inSight()) discard;
+      fragmentShader: fieldFragment('uniform float time; varying vec2 strip;', `
           float r = abs(strip.x * 2. - 1.);
           float core = 1. - smoothstep(.04, .32, r);
           float wave = .5 + .5 * cos(16. * strip.y - time * 4.);
           float alpha = (.32 + .54 * wave) * (core + .27 * (1. - r));
-          gl_FragColor = vec4(mix(vec3(.85,.42,.10), vec3(1.,.83,.48), core), alpha);
-          #include <colorspace_fragment>
-        }`,
+          gl_FragColor = vec4(mix(vec3(.85,.42,.10), vec3(1.,.83,.48), core), alpha);`),
     });
     this.guardInk = new THREE.ShaderMaterial({
       uniforms: { vision }, transparent: true, depthWrite: false,
@@ -189,15 +194,11 @@ export class VfxSystem {
           fieldPosition = (modelMatrix * vec4(position, 1.)).xyz;
           gl_Position = projectionMatrix * viewMatrix * vec4(fieldPosition, 1.);
         }`,
-      fragmentShader: `${visionShader}
-        varying vec2 mark; void main() {
-          if (!inSight()) discard;
+      fragmentShader: fieldFragment('varying vec2 mark;', `
           float r = length(mark), aa = max(.016, fwidth(r));
           float rim = 1. - smoothstep(.008, aa + .025, abs(r - .78));
           float glow = 1. - smoothstep(.012, .14, abs(r - .78));
-          gl_FragColor = vec4(.32,.56,.72, .46 * rim + .22 * glow);
-          #include <colorspace_fragment>
-        }`,
+          gl_FragColor = vec4(.32,.56,.72, .46 * rim + .22 * glow);`),
     });
     const motes: number[] = [];
     for (let i = 0; i < 14; i++) {
@@ -217,13 +218,9 @@ export class VfxSystem {
           gl_Position = projectionMatrix * viewMatrix * vec4(fieldPosition,1.);
           gl_PointSize = 2. + 2.*position.y;
         }`,
-      fragmentShader: `${visionShader}
-        varying float fade; void main() {
-          if (!inSight()) discard;
+      fragmentShader: fieldFragment('varying float fade;', `
           float glow = 1.-smoothstep(.10,.49,length(gl_PointCoord-.5));
-          gl_FragColor = vec4(1.,.77,.36,glow*fade*.85);
-          #include <colorspace_fragment>
-        }`,
+          gl_FragColor = vec4(1.,.77,.36,glow*fade*.85);`),
     });
     const positions = this.beamGeo.getAttribute('position');
     const colors: number[] = [];
@@ -235,7 +232,7 @@ export class VfxSystem {
   }
 
   spawnFootstep(x: number, surface: number, z: number, water: boolean, yaw: number, charging = false): void {
-    if (charging && !water && this.isVisible(x, z)) this.spawnSmokePuff(x, surface + 0.09, z, 'hoof');
+    if (charging && !water) this.spawnSmokePuff(x, surface + 0.09, z, 'hoof');
     if (this.footsteps.length >= 48) return;
     const mesh = this.spareSteps.pop() ?? new THREE.Mesh(this.stepGeo, this.stepInk.clone());
     mesh.material.uniforms.water!.value = water ? 1 : 0;
@@ -258,13 +255,29 @@ export class VfxSystem {
     this.scatter(x, y, z, 'dust', 0xffcf6e, count, .35, .72);
   }
 
-  spawnCombatHit(x: number, y: number, z: number, kind: ImpactKind | 'sword', normal?: THREE.Vector3): void {
-    if (kind === 'cannonball') {
+  spawnPetardBlast(x: number, groundY: number, z: number, normal?: THREE.Vector3): void {
+    if (this.isVisible(x, z)) this.spawnCombatHit(x, groundY + .20, z, 'petard', normal);
+  }
+
+  spawnMatchlock(x: number, y: number, z: number, yaw: number): void {
+    const dx = Math.sin(yaw), dz = Math.cos(yaw);
+    if (!this.isVisible(x, z) || !this.isVisible(x + .46 * dx, z + .46 * dz)) return;
+    this.spawnSmokePuff(x + .46 * dx, y, z + .46 * dz, 'muzzle');
+    for (const reach of [.48, .62]) this.spawnSmokePuff(x + reach * dx, y, z + reach * dz, 'smoke', dx, dz);
+  }
+
+  spawnCombatHit(x: number, y: number, z: number, kind: ImpactKind | 'sword' | 'petard', normal?: THREE.Vector3): void {
+    if (kind === 'cannonball' || kind === 'petard') {
+      const keg = kind === 'petard';
       this.spawnSmokePuff(x, y + .18, z, 'flash');
+      if (keg) {
+        this.scatter(x, y, z, 'wood', 0xb78351, 10, 3.8, .89);
+        for (let i = 0; i < 5; i++) this.spawnSmokePuff(x + .4*Math.cos(i*2.4), y + .27, z + .4*Math.sin(i*2.4), 'flash');
+      }
       this.scatter(x, y, z, 'spark', 0xff9c31, 12, 2.4, .73);
-      this.scatter(x, y, z, 'stone', 0x58473d, 6, 1.7, .62);
-      for (let i = 0; i < 5; i++) this.spawnSmokePuff(x + .36*Math.cos(i*2.4), y, z + .36*Math.sin(i*2.4), 'soot');
-      this.spawnWave(x, y - .14, z, 0xff9754, this.flareRing, .66, 5.6, normal);
+      this.scatter(x, y, z, 'stone', 0x58473d, keg ? 10 : 6, keg ? 2.8 : 1.7, .68);
+      for (let i = 0; i < (keg ? 9 : 5); i++) this.spawnSmokePuff(x + .36*Math.cos(i*2.4), y, z + .36*Math.sin(i*2.4), 'soot');
+      this.spawnWave(x, y - .14, z, 0xff9754, this.flareRing, .66, keg ? 8 : 5.6, normal);
     } else if (kind === 'siege') {
       this.scatter(x, y, z, 'stone', 0x786e61, 4, 1.32, 0.54);
       this.scatter(x, y, z, 'dust', 0xc6ac84, 4, 0.88, 0.69);
@@ -289,7 +302,7 @@ export class VfxSystem {
         ? new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, opacity: shape === 'dust' ? 0.32 : 0.91 })
         : new THREE.MeshStandardMaterial({ color, roughness: shape === 'foil' ? 0.24 : 0.82,
           metalness: shape === 'foil' ? 0.77 : 0, flatShading: true });
-      this.fragmentMaterials.set(key, material);
+      this.fragmentMaterials.set(key, this.maskByVision(material));
     }
     const drifting = shape === 'foil' || shape === 'dust' || shape === 'leaf';
     for (let i = 0; i < count && this.particles.length < 200; i++) {
@@ -308,22 +321,21 @@ export class VfxSystem {
     }
   }
 
-  spawnSmokePuff(x: number, y: number, z: number, kind: PuffKind): void {
-    if (this.particles.length >= 200) return;
+  spawnSmokePuff(x: number, y: number, z: number, kind: PuffKind, dx = 0, dz = 0): void {
+    if (this.particles.length >= 200 || !this.isVisible(x, z)) return;
     const style = PUFF[kind];
-    const color = kind === 'flame' && Math.random() > 0.5 ? 0xf6641c : style.color;
     const mesh = this.sparePuffs.pop() ?? new THREE.Mesh(this.puffGeo,
-      new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
-    mesh.material.color.setHex(color);
-    mesh.material.opacity = kind === 'flash' ? style.alpha : 0;
-    mesh.visible = this.isVisible(x, z);
+      this.maskByVision(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
+    mesh.material.color.setHex(kind === 'flame' && Math.random() > 0.5 ? 0xf6641c : style.color);
+    mesh.material.opacity = kind === 'flash' || kind === 'muzzle' ? style.alpha : 0;
+    mesh.visible = true;
     mesh.scale.set(style.from, style.from * style.aspect, style.from);
     mesh.position.set(x, y, z);
     mesh.rotation.y = Math.random() * 6.28;
     this.scene.add(mesh);
     const drift = kind === 'dust' ? 1.1 : 0.18;
     this.particles.push({
-      mesh, vx: 0.10 + (Math.random() - 0.5) * drift, vz: (Math.random() - 0.5) * drift,
+      mesh, vx: dx + 0.10 + (Math.random() - 0.5) * drift, vz: dz + (Math.random() - 0.5) * drift,
       vy: style.rise, gravity: 0, age: 0, life: style.life * (0.85 + Math.random() * 0.3),
       startScale: style.from, endScale: style.to, puff: kind,
     });
@@ -331,8 +343,8 @@ export class VfxSystem {
 
   private isVisible(x: number, z: number): boolean {
     if (!this.fogGrid) return true;
-    const tx = Math.floor(x), tz = Math.floor(z);
-    return tx >= 0 && tx < this.mapWidth && this.fogGrid[tz * this.mapWidth + tx] === FogState.VISIBLE;
+    const tx = Math.floor(x), tz = Math.floor(z), { width } = this.fogTexture.image;
+    return tx >= 0 && tx < width && this.fogGrid[tz * width + tx] === FogState.VISIBLE;
   }
 
   private visibleFlight(from: THREE.Vector3, toX: number, toZ: number): boolean {
@@ -349,9 +361,8 @@ export class VfxSystem {
   }
 
   syncProjectiles(snapshot: RenderSnapshot, onImpact?: (x: number, z: number, kind: ImpactKind) => void,
-    heightAt?: (x: number, z: number) => number): void {
+    heightAt?: (x: number, z: number) => number, matchlockIds?: ReadonlySet<number>): void {
     this.fogGrid = snapshot.fogGrid;
-    this.mapWidth = snapshot.mapWidth;
     const live = new Set<number>();
     for (const shot of snapshot.projectiles) {
       const x = shot.x / MILLI_TILE, y = shot.z / MILLI_TILE, z = shot.y / MILLI_TILE;
@@ -364,9 +375,11 @@ export class VfxSystem {
       live.add(shot.id);
       if (!track) {
         const template = shot.kind === 'spear' ? this.arrow : this[shot.kind];
-        const mesh = template.clone();
+        const kind = matchlockIds?.has(shot.id) ? 'matchlock' : shot.kind;
+        const mesh = template.clone(kind !== 'matchlock');
+        if (kind === 'matchlock') mesh.scale.setScalar(.17);
         mesh.position.set(x, y, z);
-        track = { mesh, tick: snapshot.tick, kind: shot.kind, end: mesh.position.clone(), trail: 0,
+        track = { mesh, tick: snapshot.tick, kind, end: mesh.position.clone(), trail: 0,
           velocity: new THREE.Vector3(shot.vx, shot.vz, shot.vy).divideScalar(MILLI_TILE) };
         this.projectiles.set(shot.id, track);
         this.scene.add(mesh);
@@ -394,7 +407,7 @@ export class VfxSystem {
         if (Math.floor(firstX) !== Math.floor(lastX) || Math.floor(firstZ) !== Math.floor(lastZ)) known = false;
         else { hitX = (firstX + lastX) / 2; hitZ = (firstZ + lastZ) / 2; }
       }
-      if (ticks > 0 && known && this.visibleFlight(track.end, hitX, hitZ)) {
+      if (ticks > 0 && known && track.kind !== 'matchlock' && this.visibleFlight(track.end, hitX, hitZ)) {
         const kind = track.kind === 'cannonball' ? 'cannonball' : track.kind === 'boulder' ? 'siege' : 'arrow';
         onImpact?.(hitX, hitZ, kind);
       }
@@ -451,11 +464,7 @@ export class VfxSystem {
     return mesh;
   }
 
-  spawnMapFlare(wx: number, wy: number, wz: number, colorHex = 0xf6e05e): void {
-    this.spawnBeacon(wx, wy, wz, colorHex, false);
-  }
-
-  private maskByVision(material: ParticleMaterial): void {
+  private maskByVision<T extends ParticleMaterial>(material: T): T {
     material.onBeforeCompile = shader => {
       shader.uniforms.vision = { value: this.fogTexture };
       shader.vertexShader = 'varying vec3 fieldPosition;\n' + shader.vertexShader.replace('#include <project_vertex>',
@@ -463,9 +472,10 @@ export class VfxSystem {
       shader.fragmentShader = visionShader + '\n' + shader.fragmentShader.replace('#include <clipping_planes_fragment>',
         '#include <clipping_planes_fragment>\n if (!inSight()) discard;');
     };
+    return material;
   }
 
-  private spawnBeacon(wx: number, wy: number, wz: number, colorHex: number, capture: boolean): void {
+  spawnMapFlare(wx: number, wy: number, wz: number, colorHex = 0xf6e05e, capture = false): void {
     const material = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true,
       depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0.85 });
     const ring = new THREE.Mesh(this.flareRing, material);
@@ -509,17 +519,13 @@ export class VfxSystem {
       this.guards.delete(id);
     }
     for (const e of snapshot.entities) {
-      if (e.defId === 'sacred_site' && (e.sacredOwnerId ?? -1) >= 0 && !this.siteMotes.has(e.id)) {
-        const site = nodes.get(e.id);
-        if (site?.fog.state === FogState.VISIBLE) {
-          const motes = new THREE.Points(this.moteGeo, this.moteInk);
-          site.root.add(motes);
-          this.siteMotes.set(e.id, motes);
-        }
-      }
-      if (!e.bracing && e.convertingTargetId === undefined) continue;
       const node = nodes.get(e.id);
       if (!node || node.fog.state !== FogState.VISIBLE) continue;
+      if (e.defId === 'sacred_site' && (e.sacredOwnerId ?? -1) >= 0 && !this.siteMotes.has(e.id)) {
+        const motes = new THREE.Points(this.moteGeo, this.moteInk);
+        node.root.add(motes);
+        this.siteMotes.set(e.id, motes);
+      }
       if (e.bracing && !this.guards.has(e.id)) {
         const guard = new THREE.Mesh(this.stepGeo, this.guardInk);
         guard.position.y = .012;
@@ -541,7 +547,7 @@ export class VfxSystem {
       if (!this.isVisible(x, z)) continue;
       const y = heightAt(x, z);
       if (event.type === 'sacred_site_captured') {
-        this.spawnBeacon(x, y, z, 0xffda84, true);
+        this.spawnMapFlare(x, y, z, 0xffda84, true);
         continue;
       }
       if (event.type === 'civ_bonus_triggered') {
@@ -609,7 +615,7 @@ export class VfxSystem {
         if (p.puff) {
           const style = PUFF[p.puff];
           p.mesh.scale.set(sc, sc * style.aspect, sc);
-          p.mesh.material.opacity = style.alpha * (p.puff === 'flash' ? 1 : Math.min(1, t * 8)) * (1 - t);
+          p.mesh.material.opacity = style.alpha * (p.puff === 'flash' || p.puff === 'muzzle' ? 1 : Math.min(1, t * 8)) * (1 - t);
         } else {
           p.mesh.rotation.x += dtSec * 3.5;
           p.mesh.rotation.y += dtSec * 2.7;
@@ -623,12 +629,8 @@ export class VfxSystem {
       w.age = w.startedAt === undefined ? w.age + dtSec : (performance.now() - w.startedAt) / 1000;
       const t = w.age / w.life;
       if (t >= 1) {
-        this.scene.remove(w.mesh);
-        w.mesh.material.dispose();
-        if (w.beam) {
-          this.scene.remove(w.beam);
-          w.beam.material.dispose();
-        }
+        releaseSprite(w.mesh);
+        releaseSprite(w.beam);
         this.waves.splice(i, 1);
       } else if (w.beam) {
         const capture = w.startedAt === undefined;
@@ -779,11 +781,8 @@ export class VfxSystem {
       if (part instanceof THREE.Mesh) { part.material.dispose(); part.geometry.dispose(); }
     });
     this.labels.length = 0;
-    for (const { beam } of this.waves) {
-      beam?.removeFromParent();
-      beam?.material.dispose();
-    }
-    for (const { mesh } of [...this.footsteps, ...this.waves]) { mesh.removeFromParent(); mesh.material.dispose(); }
+    for (const { beam } of this.waves) releaseSprite(beam);
+    for (const { mesh } of [...this.footsteps, ...this.waves]) releaseSprite(mesh);
     for (const p of this.particles) {
       this.scene.remove(p.mesh);
       if (p.puff) p.mesh.material.dispose();

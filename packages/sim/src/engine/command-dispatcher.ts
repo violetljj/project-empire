@@ -1,15 +1,16 @@
-import { AGE_ORDER, type ResourceBundle, type SimCommand } from '@empire/contracts';
+import { AGE_ORDER, type EntityDef, type EntityId, type ResourceBundle, type SimCommand } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import { StarterAIController } from '../ai/starter-ai.js';
 import type { SimEngine } from '../engine.js';
+import { buildingAttackPath } from '../nav/building-approach.js';
 import { enactEdict, useAbility } from '../systems/abilities-edicts.js';
-import { rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
+import { constructionPower, rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
 import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
-import { assignGatherTarget } from '../systems/economy.js';
+import { assignGatherTarget, isWithinInteractReach } from '../systems/economy.js';
 import { assignMonkOrder } from '../systems/relic-monk.js';
 import { executeTradeCivicCommand } from '../systems/trade-civic.js';
 import { moveHerdables } from '../systems/wildlife.js';
-import type { SimPlayerState } from '../types.js';
+import type { SimEntity, SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
 import { buildingCompleted } from './entity-lifecycle.js';
@@ -29,6 +30,37 @@ function spendResources(player: SimPlayerState, cost: ResourceBundle): void {
   player.resources.wood -= cost.wood;
   player.resources.gold -= cost.gold;
   player.resources.stone -= cost.stone;
+}
+
+function buildersFor(engine: SimEngine, player: SimPlayerState, ids: readonly EntityId[], site: EntityDef): SimEntity[] {
+  const civ = engine.registry.getCivilization(player.civId);
+  const result: SimEntity[] = [];
+  for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
+    const builder = engine.entities.get(id);
+    if (builder?.ownerId === player.playerId && builder.isComplete && builder.action !== 'dead' &&
+        builder.garrisonedInId === undefined && constructionPower(civ, engine.getDefForEntity(builder), site) > 0) {
+      result.push(builder);
+    }
+  }
+  return result;
+}
+
+function assignBuilders(engine: SimEngine, state: EngineState, builders: SimEntity[], site: SimEntity, team: number): void {
+  const target = engine.getDefForEntity(site);
+  for (const builder of builders) {
+    const def = engine.getDefForEntity(builder);
+    cancelMarch(state, builder);
+    builder.action = 'building';
+    builder.targetEntityId = site.id;
+    builder.gatherTargetId = undefined;
+    const mask = def.footprint.passabilityMask;
+    if (!def.gatherer && target.footprint.shape === 'grid' && target.footprint.blocksMovement) {
+      builder.waypoints = isWithinInteractReach(builder, def, site, target) ? [] :
+        buildingAttackPath(engine.nav, builder, site, target.footprint, { mask, team, radius: def.footprint.radiusMilli ?? 300 });
+    } else {
+      builder.waypoints = engine.nav.findPath(builder, site, mask, undefined, team);
+    }
+  }
 }
 
 export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCommand): void {
@@ -110,23 +142,9 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
         }
       }
 
-      // Allow right-clicking an incomplete friendly building to send/resume villagers building it
+      // The initial build order and a right-click on an existing foundation admit the same builders.
       if (res.ownerId === cmd.playerId && resDef.kind === 'building' && !res.isComplete) {
-        for (const eid of cmd.entityIds) {
-          const e = engine.entities.get(eid);
-          if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
-          const def = engine.getDefForEntity(e);
-          if (!def.gatherer) continue;
-          cancelMarch(state, e);
-          e.action = 'building';
-          e.targetEntityId = res.id;
-          e.gatherTargetId = undefined;
-          e.waypoints = engine.nav.findPath(
-            { x: e.x, y: e.y },
-            { x: res.x, y: res.y },
-            def.footprint.passabilityMask, undefined, player.team,
-          );
-        }
+        assignBuilders(engine, state, buildersFor(engine, player, cmd.entityIds, resDef), res, player.team);
         break;
       }
 
@@ -217,10 +235,14 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
     }
 
     case 'build': {
-      if (engine.registry.getCivilization(player.civId).disabledEntityIds.includes(cmd.buildingDefId)) return;
+      const civ = engine.registry.getCivilization(player.civId);
+      if (civ.disabledEntityIds.includes(cmd.buildingDefId) ||
+          (state.uniqueBuildings.has(cmd.buildingDefId) && civ.uniqueBuildingId !== cmd.buildingDefId)) return;
       const bDef = player.resolvedDefs.get(cmd.buildingDefId);
       if (!bDef || bDef.kind !== 'building' || !bDef.cost) return;
       if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(bDef.age)) return;
+      const builders = buildersFor(engine, player, cmd.builderIds, bDef);
+      if (!builders.length) return;
       const w = bDef.footprint.tilesX ?? 2;
       const h = bDef.footprint.tilesY ?? 2;
       if (!engine.nav.canPlaceBuilding(cmd.tileX, cmd.tileY, w, h)) {
@@ -251,21 +273,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
         }
         break;
       }
-      for (const bid of cmd.builderIds) {
-        const builder = engine.entities.get(bid);
-        if (!builder || builder.ownerId !== cmd.playerId || builder.action === 'dead' || builder.garrisonedInId !== undefined) continue;
-        const uDef = engine.getDefForEntity(builder);
-        if (!uDef.gatherer) continue;
-        cancelMarch(state, builder);
-        builder.action = 'building';
-        builder.targetEntityId = site.id;
-        builder.gatherTargetId = undefined;
-        builder.waypoints = engine.nav.findPath(
-          { x: builder.x, y: builder.y },
-          { x: site.x, y: site.y },
-          uDef.footprint.passabilityMask, undefined, player.team,
-        );
-      }
+      assignBuilders(engine, state, builders, site, player.team);
       break;
     }
 
@@ -275,12 +283,16 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       const civ = engine.registry.getCivilization(player.civId);
       if (civ.disabledEntityIds.includes(cmd.unitDefId)) return;
       const bDef = engine.getDefForEntity(building);
-      const ownUnique = civ.uniqueUnitId === cmd.unitDefId;
+      const primary = civ.uniqueUnitId === cmd.unitDefId;
+      const ownUnique = primary || civ.extraUniqueUnitIds?.includes(cmd.unitDefId);
       if (!ownUnique && state.uniqueUnits.has(cmd.unitDefId)) return;
-      if (!bDef.production?.trainableIds.includes(cmd.unitDefId) && !(ownUnique && bDef.tags.includes('castle'))) return;
+      const listed = bDef.production?.trainableIds.includes(cmd.unitDefId);
+      if (!listed && !(primary && bDef.tags.includes('castle'))) return;
       const uDef = player.resolvedDefs.get(cmd.unitDefId);
       if (!uDef || uDef.kind !== 'unit' || !uDef.cost) return;
-      if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(uDef.age)) return;
+      const age = AGE_ORDER.indexOf(player.age);
+      const earlyTraining = listed && bDef.tags.includes('unique_building') && age >= AGE_ORDER.indexOf('castle');
+      if (!earlyTraining && age < AGE_ORDER.indexOf(uDef.age)) return;
 
       for (let i = 0; i < cmd.count; i++) {
         if (building.productionQueue.length >= 15) break;

@@ -63,6 +63,8 @@ export interface AIFrame {
   buildings: readonly EntityDef[];
   disabled: ReadonlySet<string>;
   uniqueUnit?: string;
+  uniqueUnits: ReadonlySet<string>;
+  uniqueBuilding?: string;
   uniqueTechs: ReadonlySet<string>;
   techs: readonly TechDef[];
   researched: ReadonlySet<string>;
