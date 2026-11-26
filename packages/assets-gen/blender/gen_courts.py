@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from building_craft import Joinery, palette
 from architectural_paint import apply_architectural_paint
 from common_utils import add_socket, export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 
 
 class CourtMesh(Joinery):
@@ -651,9 +652,9 @@ ASSETS = (
 )
 
 
-def build(directory):
+def build(directory, only=None):
     directory.mkdir(parents=True,exist_ok=True)
-    for name,recipe in ASSETS:
+    for name,recipe in selected_assets(ASSETS, only):
         reset_scene()
         geo=CourtMesh()
         recipe(geo)
@@ -664,4 +665,4 @@ def build(directory):
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[sys.argv.index("--")+1]))
+    build(*generator_args())

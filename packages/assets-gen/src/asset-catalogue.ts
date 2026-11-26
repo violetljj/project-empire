@@ -1,0 +1,125 @@
+import type { ModelAssetEntry } from '@empire/contracts';
+
+const unitClips = ['idle', 'walk', 'attack', 'death'];
+const archStyles = [
+  'west_europe', 'steppe_nomad', 'east_asia', 'desert_oasis',
+  'nordic_viking', 'byzantine_med', 'meso_sun',
+] as const;
+
+function building(
+  id: string, logicalKey: string, tiles: number, age?: ModelAssetEntry['age'],
+  expectsTeamColor = true, folder = 'buildings',
+): ModelAssetEntry {
+  return {
+    id, logicalKey, url: `/assets/models/${folder}/${id}.glb`,
+    archStyle: archStyles.find(style => id.includes('_' + style + '_')) ?? 'generic',
+    age, category: ['town_center', 'castle', 'wonder'].includes(logicalKey) ? 'building_landmark' : 'building_standard',
+    footprintTiles: [tiles, tiles], expectsTeamColor, scale: 1,
+    expectedAnimations: logicalKey === 'mill' ? ['idle'] : [],
+  };
+}
+
+function unit(
+  id: string, mounted = false, archStyle: ModelAssetEntry['archStyle'] = 'generic',
+  age?: ModelAssetEntry['age'], extraClips: string[] = [],
+): ModelAssetEntry {
+  const size = mounted ? 1.4 : 0.9;
+  return {
+    id, logicalKey: id, url: `/assets/models/units/${id}.glb`, archStyle, age,
+    category: mounted ? 'cavalry_siege' : 'infantry', footprintTiles: [size, size],
+    expectsTeamColor: true, scale: 1,
+    expectedAnimations: [...unitClips, ...extraClips],
+  };
+}
+
+function resource(id: string, size: number, expectedAnimations: string[] = [], folder = 'nature'): ModelAssetEntry {
+  return {
+    id, logicalKey: id, url: `/assets/models/${folder}/${id}.glb`, archStyle: 'generic',
+    category: 'resource', footprintTiles: [size, size], expectsTeamColor: false,
+    expectedAnimations, scale: 1,
+  };
+}
+
+export const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand', 'meadow_flowers', 'snow'];
+
+// Keep model metadata, recipe ownership and full-build ordering in one catalogue.
+function from(generator: string, ...models: ModelAssetEntry[]) {
+  return models.map(model => ({ generator, model }));
+}
+
+export const catalogue = [
+  ...from('gen_royal.py', building('town_center_west_europe_dark', 'town_center', 4, 'dark')),
+  ...from('gen_buildings.py',
+    building('house_west_europe_dark', 'house', 2, 'dark'),
+    building('house_west_europe_feudal', 'house', 2, 'feudal'),
+    building('lumber_camp_dark', 'lumber_camp', 2, 'dark'),
+    building('mining_camp_dark', 'mining_camp', 2, 'dark'),
+    building('mill_dark', 'mill', 2, 'dark'),
+    building('barracks_west_europe_dark', 'barracks', 3, 'dark'),
+    building('barracks_west_europe_feudal', 'barracks', 3, 'feudal'),
+    building('archery_range_west_europe_feudal', 'archery_range', 3, 'feudal'),
+    building('stable_west_europe_feudal', 'stable', 3, 'feudal'),
+    building('palisade_wall', 'palisade_wall', 1), building('stone_wall', 'stone_wall', 1),
+    building('watch_tower_feudal', 'watch_tower', 1, 'feudal')),
+  ...from('gen_royal.py', ...(['feudal', 'castle', 'imperial'] as const).map(age =>
+    building('town_center_west_europe_' + age, 'town_center', 4, age))),
+  ...from('gen_guilds.py',
+    building('blacksmith_west_europe_feudal', 'blacksmith', 3, 'feudal'),
+    building('market_west_europe_feudal', 'market', 3, 'feudal'),
+    building('monastery_west_europe_castle', 'monastery', 3, 'castle'),
+    building('siege_workshop_west_europe_castle', 'siege_workshop', 3, 'castle')),
+  ...from('gen_royal.py', building('castle_west_europe_castle', 'castle', 4, 'castle')),
+  ...from('gen_age_landmarks.py',
+    building('university_west_europe_castle', 'university', 3, 'castle'),
+    building('wonder_west_europe_imperial', 'wonder', 4, 'imperial')),
+  ...archStyles.filter(style => style !== 'west_europe').flatMap(style => {
+    const script = {steppe_nomad: 'gen_steppe.py', east_asia: 'gen_courts.py', desert_oasis: 'gen_courts.py',
+      nordic_viking: 'gen_new_civs.py', byzantine_med: 'gen_new_civs.py', meso_sun: 'gen_new_civs.py'}[style];
+    return from(script, building(`town_center_${style}_dark`, 'town_center', 4, 'dark'),
+      building(`house_${style}_dark`, 'house', 2, 'dark'));
+  }),
+  ...from('gen_landscape.py', building('farm', 'farm', 3, 'dark', false),
+    building('prop_bridge_wood', 'prop_bridge_wood', 2, undefined, false, 'props')),
+  ...from('gen_starter_units.py', unit('villager', false, 'generic', undefined, ['gather', 'build']),
+    unit('militia'), unit('spearman'), unit('archer'), unit('scout_cavalry', true), unit('knight', true)),
+  ...from('gen_siege_art.py', unit('battering_ram', true), unit('mangonel', true, 'generic', undefined, ['pack', 'unpack', 'fire'])),
+  ...from('gen_elite_infantry.py', unit('monk'), unit('skirmisher')),
+  ...from('gen_mounted_elites.py', unit('cavalry_archer', true), unit('templar_paladin', true, 'west_europe', 'castle'),
+    unit('steppe_mangudai', true, 'steppe_nomad', 'castle')),
+  ...from('gen_elite_infantry.py', unit('repeater_crossbowman', false, 'east_asia', 'castle')),
+  ...from('gen_mounted_elites.py', unit('imperial_camel', true, 'desert_oasis', 'castle')),
+  ...from('gen_elite_infantry.py', unit('frost_berserker', false, 'nordic_viking', 'castle')),
+  ...from('gen_mounted_elites.py', unit('cataphract', true, 'byzantine_med', 'castle')),
+  ...from('gen_elite_infantry.py', unit('jaguar_warrior', false, 'meso_sun', 'castle'),
+    unit('hand_cannoneer_guard', false, 'west_europe', 'castle')),
+  ...from('gen_nature_pack.py', resource('pine_tree', 1.4), resource('gold_mine', 1.2),
+    resource('stone_mine', 1.2), resource('berry_bush', 1.2), resource('sheep', 1, ['idle', 'walk'])),
+  ...from('gen_wilds.py', resource('oak_tree', 1.4), resource('palm_tree', 1.4),
+    resource('deer', 1, ['idle', 'walk']), resource('relic', .9)),
+  ...from('gen_landscape.py', resource('prop_rock_cluster', 1.4, [], 'props'), resource('prop_flowers_grass', 1, [], 'props')),
+];
+
+const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);
+export const groups = new Map<string, string[]>([
+  ...['nature', 'buildings', 'units', 'props'].map((folder): [string, string[]] =>
+    ['group:'+folder, groupIds(m => m.url.startsWith('/assets/models/'+folder+'/'))]),
+  ['group:siege', catalogue.filter(r => r.generator === 'gen_siege_art.py').map(r => r.model.id)],
+  ['group:civs', groupIds(m => ['town_center', 'house'].includes(m.logicalKey))],
+  ['group:textures', terrainIds],
+]);
+
+export function selectAssets(terms: string[]) {
+  const ids = new Set<string>();
+  for (const term of terms) {
+    const found = groups.get(term) ?? [
+      ...catalogue.filter(r => r.model.id === term || r.model.logicalKey === term).map(r => r.model.id),
+      ...terrainIds.filter(id => id === term),
+    ];
+    if (!found.length) throw new Error('Unknown asset or group: ' + term + '. Use --list to see available IDs.');
+    for (const id of found) ids.add(id);
+  }
+  return {
+    recipes: catalogue.filter(r => !terms.length || ids.has(r.model.id)),
+    textures: terrainIds.filter(id => !terms.length || ids.has(id)),
+  };
+}

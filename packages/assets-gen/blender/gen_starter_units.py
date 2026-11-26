@@ -8,6 +8,7 @@ import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common_utils import export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 from unit_mesh import UnitMesh
 from unit_motion import animate_unit
 
@@ -278,6 +279,6 @@ def build_unit(kind, out_dir):
 
 
 if __name__ == "__main__":
-    out_dir = sys.argv[sys.argv.index("--")+1] if "--" in sys.argv else "."
-    for unit in UNITS:
+    out_dir, only = generator_args(default_directory=".")
+    for unit in selected_assets(UNITS, only, key=str):
         build_unit(unit,out_dir)

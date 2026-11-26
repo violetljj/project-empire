@@ -1,6 +1,5 @@
 """Build six late-age infantry and supporting units with painted equipment and bespoke gestures."""
 
-import argparse
 from math import radians
 from pathlib import Path
 import sys
@@ -10,6 +9,7 @@ from mathutils import Matrix
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from common_utils import export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 from infantry_costumes import BOW, CAT, GUARD, MONK, SKIRM, UNITS, WOLF, add_anatomy
 from infantry_pigments import PaintedInfantry
 from infantry_regalia import regalia
@@ -127,8 +127,6 @@ def generate(kind, output):
 
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--outdir",type=Path,required=True)
-    args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
-    for unit in UNITS:
-        generate(unit,args.outdir.resolve())
+    directory, only = generator_args()
+    for unit in selected_assets(UNITS, only, key=str):
+        generate(unit,directory)

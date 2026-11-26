@@ -26,6 +26,7 @@ from common_utils import (
 
 from gen_wilds import build_gold_mine, build_pine_tree
 from forage_quarry import build_berry_bush, build_stone_mine
+from generator_cli import generator_args, selected_assets
 
 
 def sculpt_mesh(name, vertices, faces, materials, slots):
@@ -154,10 +155,8 @@ def build_sheep(out_path):
 
 
 if __name__ == "__main__":
-    argv = sys.argv
-    out_dir = argv[argv.index("--") + 1] if "--" in argv else "."
-    build_pine_tree(os.path.join(out_dir, "pine_tree.glb"))
-    build_gold_mine(os.path.join(out_dir, "gold_mine.glb"))
-    build_stone_mine(os.path.join(out_dir, "stone_mine.glb"))
-    build_berry_bush(os.path.join(out_dir, "berry_bush.glb"))
-    build_sheep(os.path.join(out_dir, "sheep.glb"))
+    directory, only = generator_args(default_directory=".")
+    recipes = (("pine_tree", build_pine_tree), ("gold_mine", build_gold_mine),
+               ("stone_mine", build_stone_mine), ("berry_bush", build_berry_bush), ("sheep", build_sheep))
+    for name, recipe in selected_assets(recipes, only):
+        recipe(str(directory / (name + ".glb")))

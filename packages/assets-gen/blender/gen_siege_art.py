@@ -1,6 +1,5 @@
 """Sculpt and pose two heraldic siege miniatures from the siege_monks concept plate."""
 
-import argparse
 from math import cos, pi, radians, sin, tau
 from pathlib import Path
 import sys
@@ -10,6 +9,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 from common_utils import export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 from siege6_paint import finish_surface, palette
 from unit_mesh import UnitMesh
 from unit_motion import ground_fall
@@ -405,8 +405,7 @@ def build(name,create,outdir):
 
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--outdir",type=Path,required=True)
-    args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
-    for name,create in (("battering_ram",make_ram),("mangonel",make_mangonel)):
-        build(name,create,args.outdir.resolve())
+    directory, only = generator_args()
+    recipes = (("battering_ram",make_ram),("mangonel",make_mangonel))
+    for name, create in selected_assets(recipes, only):
+        build(name,create,directory)

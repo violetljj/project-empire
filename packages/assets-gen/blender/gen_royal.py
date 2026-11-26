@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from building_craft import Joinery, barrel, doorway, fence, pennant, plot, ridge_cloth, shield, timber_hall, window
 from architectural_paint import apply_architectural_paint
 from common_utils import add_socket, export_glb, reset_scene
+from generator_cli import generator_args, selected_assets
 from royal_masonry import (TAU, battlement, clipped, crest_banner, lancet, masonry_face,
                            opening, place, remove_buried_faces, roof_panels, royal_palette, spun, turret)
 
@@ -414,14 +415,13 @@ def build_town_center(out_path):
     build_one("town_center_west_europe_dark",dark_hall,out_path)
 
 
-def main(out_dir):
+def main(out_dir, only=None):
     out_dir.mkdir(parents=True,exist_ok=True)
-    for age,recipe in SCHEMES.items():
-        key="town_center_west_europe_"+age
+    recipes = [("town_center_west_europe_" + age, recipe) for age, recipe in SCHEMES.items()]
+    recipes.append(("castle_west_europe_castle", fortress))
+    for key, recipe in selected_assets(recipes, only):
         build_one(key,recipe,out_dir/(key+".glb"))
-    key="castle_west_europe_castle"
-    build_one(key,fortress,out_dir/(key+".glb"))
 
 
 if __name__=="__main__":
-    main(Path(sys.argv[sys.argv.index("--")+1]))
+    main(*generator_args())
