@@ -122,6 +122,9 @@ export type DiplomaticStance = z.infer<typeof DiplomaticStanceSchema>;
 export const VictoryModeSchema = z.enum(['standard', 'conquest', 'regicide']);
 export type VictoryMode = z.infer<typeof VictoryModeSchema>;
 
+export const AutopilotModeSchema = z.enum(['full', 'economy', 'military']);
+export type AutopilotMode = z.infer<typeof AutopilotModeSchema>;
+
 export const VictoryCountdownSchema = z.object({
   kind: z.enum(['wonder', 'relics', 'sacred_sites']),
   ownerPlayerId: z.number().int(),

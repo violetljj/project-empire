@@ -2,6 +2,7 @@ import type {
   AIDifficulty,
   AgeId,
   ArchStyleId,
+  AutopilotMode,
   CombatStance,
   DiplomaticStance,
   EntityActionState,
@@ -94,6 +95,9 @@ export interface SimEntity {
   convertProgressTicks?: number;
   convertCooldownTicks?: number;
   attackGroundTarget?: Vec2i;
+  sacredOwnerId?: PlayerId;
+  sacredCaptureProgress?: number;
+  sacredCapturingPlayerId?: PlayerId;
 }
 
 export interface SimProjectile {
@@ -141,7 +145,13 @@ export interface SimPlayerState {
   autoReseedFarms?: boolean;
   autopilotEnabled?: boolean;
   autopilotDifficulty?: AIDifficulty;
+  autopilotMode?: AutopilotMode;
   autopilotStatus?: string;
+  civKillCounter?: number;
+  civAttackBuffTicks?: number;
+  civAttackBuffPct?: number;
+  civBuffLabel?: string;
+  marketFeePercent?: number;
 }
 
 export interface MatchPlayerConfig {
