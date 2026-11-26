@@ -61,8 +61,31 @@ export const WeaponDefSchema = z.object({
   burstCount: z.number().int().min(1).default(1),
   usesBallistics: z.boolean().default(false),
   requiresUnpacked: z.boolean().default(false),
+  selfDestructOnHit: z.boolean().optional(),
 });
 export type WeaponDef = z.infer<typeof WeaponDefSchema>;
+
+export const BuildingAuraDefSchema = z.object({
+  radiusTiles: z.number().int().min(1).max(16),
+  farmBonusPct: z.number().int().optional(),
+  farmGoldPerDeposit: z.number().int().optional(),
+  militaryTrainPct: z.number().int().optional(),
+  buildSpeedPct: z.number().int().optional(),
+  miningGatherPct: z.number().int().optional(),
+  infantryHealPerInterval: z.number().int().optional(),
+  buildingHealPerInterval: z.number().int().optional(),
+  unitAttackPct: z.number().int().optional(),
+  passiveGoldPer40Ticks: z.number().int().optional(),
+  goldPerNearbyDistinctBuilding: z.number().int().optional(),
+  goldPerNearbyHouse: z.number().int().optional(),
+  prestigePer60Ticks: z.number().int().optional(),
+  spawnEntityDefId: z.string().optional(),
+  spawnIntervalTicks: z.number().int().min(20).optional(),
+  spawnMaxNearby: z.number().int().min(1).optional(),
+  isDomesticTradeHub: z.boolean().optional(),
+  networkScalePerCopyPct: z.number().int().optional(),
+});
+export type BuildingAuraDef = z.infer<typeof BuildingAuraDefSchema>;
 
 export const EntityDefSchema = z.object({
   id: z.string(),
@@ -137,6 +160,8 @@ export const EntityDefSchema = z.object({
       speedBonusPerUnitPercent: z.number().int().min(0).default(0),
     })
     .optional(),
+  buildingAura: BuildingAuraDefSchema.optional(),
+  canBuildTags: z.array(z.string()).optional(),
   visionRadiusTiles: z.number().int().min(0).default(6),
   visualAssetKey: z.string(),
 });
@@ -259,6 +284,8 @@ export const CivilizationDefSchema = z.object({
   modifiers: z.array(StatModifierSchema).default([]),
   hooks: z.array(EffectHookSchema).default([]),
   uniqueUnitId: z.string(),
+  extraUniqueUnitIds: z.array(z.string()).optional(),
+  uniqueBuildingId: z.string().optional(),
   uniqueTechIds: z.array(z.string()),
   disabledEntityIds: z.array(z.string()).default([]),
   disabledTechIds: z.array(z.string()).default([]),

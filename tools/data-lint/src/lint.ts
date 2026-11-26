@@ -63,7 +63,8 @@ function checkAssets(registry: ContentRegistry, manifest: AssetManifest, report:
   const coverage = { total: 0, models: 0, icons: 0 };
   // The renderer resolves by defId. A visualAssetKey alias alone cannot load a model.
   const civilizations = [...registry.civilizations.values()];
-  const uniqueUnits = new Set(civilizations.map(c => c.uniqueUnitId));
+  const uniqueUnits = new Set(civilizations.flatMap(c => [c.uniqueUnitId, ...(c.extraUniqueUnitIds ?? [])]));
+  const uniqueBuildings = new Set(civilizations.flatMap(c => c.uniqueBuildingId ? [c.uniqueBuildingId] : []));
   for (const e of registry.entities.values()) {
     if (e.kind === 'resource') continue;
     coverage.total++;
@@ -73,7 +74,9 @@ function checkAssets(registry: ContentRegistry, manifest: AssetManifest, report:
     const entityStyles = new Set<ArchStyleId>();
     if (e.kind !== 'gaia') {
       for (const civ of civilizations) {
-        if (civ.disabledEntityIds.includes(e.id) || (uniqueUnits.has(e.id) && civ.uniqueUnitId !== e.id)) continue;
+        const ownsUnit = civ.uniqueUnitId === e.id || (civ.extraUniqueUnitIds?.includes(e.id) ?? false);
+        const ownsBuilding = civ.uniqueBuildingId === e.id;
+        if (civ.disabledEntityIds.includes(e.id) || (uniqueUnits.has(e.id) && !ownsUnit) || (uniqueBuildings.has(e.id) && !ownsBuilding)) continue;
         entityStyles.add(civ.archStyle);
       }
     }
@@ -151,6 +154,12 @@ export function lintContent(pack: ContentPack, manifest?: AssetManifest): LintRe
   const uniqueTechs = new Set(pack.civilizations.flatMap(c => c.uniqueTechIds));
   for (const civ of registry.civilizations.values()) {
     entityRef(civ.uniqueUnitId, `${civ.id}.uniqueUnitId`, 'unit');
+    for (const id of civ.extraUniqueUnitIds ?? []) entityRef(id, `${civ.id}.extraUniqueUnitIds`, 'unit');
+    if (civ.uniqueBuildingId) entityRef(civ.uniqueBuildingId, `${civ.id}.uniqueBuildingId`, 'building');
+    for (const [fromId, toId] of Object.entries(civ.replacesEntities ?? {})) {
+      entityRef(fromId, `${civ.id}.replacesEntities.${fromId}`);
+      entityRef(toId, `${civ.id}.replacesEntities.${fromId}->${toId}`);
+    }
     for (const { defId } of civ.startingUnits) entityRef(defId, `${civ.id}.startingUnits`, 'unit');
     for (const id of civ.uniqueTechIds) techRef(id, `${civ.id}.uniqueTechIds`);
     for (const id of civ.disabledTechIds) techRef(id, `${civ.id}.disabledTechIds`);
