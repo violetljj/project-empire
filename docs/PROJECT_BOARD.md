@@ -13,7 +13,7 @@
 | **M2** | 8 大非对称文明、44 科技、公平 RMS、4 层 AI、46 个精品模型 | ✅ 已完成 (`e59c3cf`) | 100×128² 地图认证、35/35 单测、46 GLB |
 | **M3** | 攻城/僧侣/圣物、67 模型、AAA 羊皮纸×墨绿 UI、高低坡平滑移动 + 全套极速复用工具链 | ✅ 已完成 (`3fe321c`) | **67/67 GLB PASS**、**80+ 单测全绿**、`qa:visual` 7/7 零报错 **193 FPS**、10 个复用工具 |
 | **M3.5** | **反屎山结构重构 & 首批平衡修正**（拆解 3 个超千行上帝文件 + 补齐 `trebuchet` 资产 + 修复长枪兵/弓手平衡 + `squad:status` 大文件告警） | ✅ 已完成 (本轮归档) | **68/68 GLB PASS**、**85/85 单测全绿**、`data:lint --strict` **40/40 (100%)** 0 警告、`qa:visual` **196.3 FPS**、克制三角 0 失衡告警 |
-| **M3.8** | **活体世界交互与表现细节**（村民贴身互动不打空气、树木倾倒/矿产塌缩/动物倒地、村民职业工具与携物装束、真实脚手架建造、建筑 4 阶战损燃烧坍塌、单位受击闪与完整死亡动画、城镇烟火微风 + `world-renderer.ts` 瘦身） | 📋 待派发（下一顺位） | 彻底消灭“打空气/纸片感”，大文件告警清零，详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
+| **M3.8** | **活体世界交互与表现细节**（村民贴身互动不打空气、树木倾倒/矿产塌缩/动物倒地、村民职业工具与携物装束、真实脚手架建造、建筑 4 阶战损燃烧坍塌、单位受击闪与完整死亡动画、城镇烟火微风 + `world-renderer.ts` 瘦身） | 🔄 进行中 (`TASK-019..022`) | 彻底消灭“打空气/纸片感”，大文件告警清零，详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 | **M4** | **战爽度与现代微操**（`BuffInstance` 原语 + 冲锋/拒马/侧背/高地射程/浅滩木桥/密林伏击/百战老兵/农田吸附/右键弧线阵） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 | **M5** | **中盘战略博弈**（`Zone/Aura` 原语 + 中立据点/古典疆域线/时代双地标/帝国敕令/城门登墙） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 | **M6** | **八文明灵魂机制 & 战地旗手**（`AbilityDef` + `EffectHook` 零硬编码） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
@@ -21,9 +21,14 @@
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/`）
+## 2. 当前活跃工单（`docs/tasks/` — M3.8 活体世界交互与演出升级）
 
-> 当前无阻塞中的遗留工单（M3.5 `TASK-015..018` 已全部通过 `pnpm verify` + `pnpm data:lint --strict` 验收并归档）。下一批将派发 **M3.8「活体世界交互与演出升级」**（`TASK-019..022`）。
+| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
+| :--- | :--- | :--- | :--- | :---: |
+| [TASK-019](./tasks/TASK-019-living-gather-reach-and-roles.md) | 村民贴身交互距离、职业角色与资源倒地状态 | Codex 1 | `packages/sim/src/systems/{economy,movement}.ts`, `engine/snapshot-builder.ts` | 🔄 进行中 |
+| [TASK-020](./tasks/TASK-020-living-world-props-kit.md) | 6 个轻量活体道具 GLB（树桩/脚手架/4 类携物） | Codex 2 | `packages/assets-gen/**`, `public/assets/**` | 🔄 进行中 |
+| [TASK-021](./tasks/TASK-021-wildlife-wander-and-living-sandbox.md) | 野生动物温和漫游 + `eco_stress` 活体沙盒 | Codex 3 | `packages/sim/src/systems/wildlife.ts`, `engine.ts`, `sandbox-scenarios.ts` | 🔄 进行中 |
+| [TASK-022](./tasks/TASK-022-living-world-visuals-and-renderer-slim.md) | 活体世界 3D 演出升级 + `world-renderer.ts` 瘦身 `<700 行` | Codex 4 | `packages/client/src/render/**`, `app/entity-presentation.ts` | 🔄 进行中 |
 
 ---
 

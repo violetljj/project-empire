@@ -13,6 +13,7 @@ import type {
   ResourceBundle,
   ResourceType,
   Vec2i,
+  VillagerRole,
 } from '@empire/contracts';
 
 export interface SimEntity {
@@ -46,11 +47,13 @@ export interface SimEntity {
   gatherAccumMilli: number;
   gatherTargetId?: EntityId;
   dropOffTargetId?: EntityId;
+  villagerRole?: VillagerRole;
   carryingRelicId?: EntityId;
   relicCount?: number;
 
   // Resource node
   resourceRemaining?: number;
+  resourceFelled?: boolean;
 
   // Construction (for buildings)
   tileX?: number;
