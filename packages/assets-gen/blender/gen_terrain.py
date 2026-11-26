@@ -1,4 +1,4 @@
-"""Paint four tileable sRGB terrain swatches with Blender's bundled NumPy."""
+"""Paint six tileable sRGB terrain swatches with Blender's bundled NumPy."""
 
 import math
 from pathlib import Path
@@ -137,37 +137,89 @@ def sand(rng):
     return image
 
 
+def meadow(rng):
+    # Flower colonies have clear green breathing room. Their centres and every
+    # petal are painted in wrapped coordinates, including colonies on the edge.
+    image = grass(rng) * np.array([.97, 1.035, .99])
+    groups = [((183,76,57), (224,107,75), (85,65,45)),
+              ((213,203,153), (244,230,190), (201,154,62)),
+              ((205,159,62), (240,196,88), (150,105,48))]
+    for _ in range(54):
+        center = rng.uniform(0, SIZE, 2)
+        mod = rng.choice([0, 1, 1, 2])
+        shade, bloom, heart = groups[mod]
+        for _ in range(rng.integers(3,9)):
+            x, y = center + rng.normal(0, rng.uniform(4,13), 2)
+            h = rng.uniform(3.2,7.5)
+            ink(image,[(x-1.0,y+h),(x-.15,y),(x+.8,y+h*.74)], (74,94,58), .9)
+            ink(image,[(x,y+h*.79),(x+3.9,y+h*.23),(x+1.8,y+h*.81)],(138,151,80), .88)
+            radius = rng.uniform(1.45,3.65)
+            n = 4 if mod==0 else 5
+            phase = rng.uniform(0,math.tau)
+            for j in range(n):
+                a = phase + math.tau*j/n
+                dx,dy=radius*math.cos(a),radius*math.sin(a)
+                points=[(x,y),(x+.66*dx-.38*dy,y+.48*dy+.28*dx),
+                        (x+dx,y+.76*dy),(x+.64*dx+.38*dy,y+.49*dy-.29*dx)]
+                ink(image, points, shade if j==0 else bloom)
+            ink(image,[(x-.8,y),(x,y-.65),(x+.8,y),(x,y+.62)],heart)
+    return image
+
+
+def snow(rng):
+    # Bent, interrupted wind lips give snow relief without high-contrast
+    # speckling. Integer periods keep both the drift field and its slope seamless.
+    broad = noise(rng, 4, 4)
+    drift = noise(rng, 10, 6, X+.046*noise(rng,4,4), Y+.028*noise(rng,6,5))
+    wind = X + 2*Y + .30*noise(rng, 4, 3) + .022*noise(rng, 12, 8)
+    wave = np.sin(math.tau*4*wind + 1.1*drift)
+    falloff = np.clip(.40+.85*noise(rng,6,7),.05,.85)
+    crest = np.maximum(wave, 0)**5
+    lee = np.maximum(np.sin(math.tau*4*wind+1.1*drift+.58),0)**4
+    light = .54 + .19*broad + .13*drift + falloff*(.18*crest-.14*lee)
+    image = gradient(light, [(152,174,182),(181,198,202),(205,216,215),(229,233,225),(246,245,229)])
+    for _ in range(310):
+        x,y = rng.uniform(0,SIZE,2)
+        w = rng.uniform(.8,4.1)
+        tone = (241,242,229) if rng.random()<.65 else (176,195,201)
+        ink(image,[(x-w,y+.35*w),(x-.2*w,y-.23*w),(x+w,y-.38*w),(x+.13*w,y+.14*w)],
+            tone,rng.uniform(.30,.74))
+    return image
+
+
 def write_png(path, rgb):
-    height, width, _ = rgb.shape
+    height, width, channels = rgb.shape
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
     rows = b''.join(b'\x00' + row.tobytes() for row in rgb)
     path.write_bytes(b'\x89PNG\r\n\x1a\n' +
-                     chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) +
+                     chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, {3:2,4:6}[channels], 0, 0, 0)) +
                      chunk(b'sRGB', b'\x00') + chunk(b'IDAT', zlib.compress(rows, 8)) + chunk(b'IEND', b''))
 
 
 def main(directory):
     directory.mkdir(parents=True, exist_ok=True)
     tiles = []
-    for seed, (name, painter) in enumerate([('grass', grass), ('dirt_path', dirt), ('cliff_rock', cliff), ('shallow_sand', sand)]):
+    painters = [('grass', grass), ('dirt_path', dirt), ('cliff_rock', cliff), ('shallow_sand', sand),
+                ('meadow_flowers', meadow), ('snow', snow)]
+    for seed, (name, painter) in enumerate(painters):
         rng = np.random.default_rng(411 + seed)
         paint = painter(rng) + rng.normal(0, .90, (SIZE, SIZE, 1))
         tile = np.clip(np.rint(paint), 0, 255).astype('uint8')
         write_png(directory / (name + '.png'), tile)
-        # At half scale, a 2x2 repeat fits in one preview quadrant.
+        # At half scale a two-by-two repeat fits in each sample.
         swatch = tile.reshape(256, 2, 256, 2, 3).mean((1, 3)).astype('uint8')
         tiles.append(np.tile(swatch, (2, 2, 1)))
-    preview = np.empty((1048, 1048, 3), dtype='uint8')
+    preview = np.empty((1048, 1568, 3), dtype='uint8')
     preview[:] = (52, 45, 39)
     for index, swatch in enumerate(tiles):
-        i, j = divmod(index, 2)
+        i, j = divmod(index, 3)
         top, left = 8 + i*520, 8 + j*520
         preview[top:top+512, left:left+512] = swatch
     preview_dir = Path(__file__).resolve().parents[1] / 'previews'
     preview_dir.mkdir(parents=True, exist_ok=True)
     write_png(preview_dir / 'terrain.png', preview)
-    print(f'[blender-gen] Painted 4 periodic terrain tiles -> {directory}')
+    print(f'[blender-gen] Painted {len(tiles)} periodic terrain tiles -> {directory}')
 
 
 if __name__ == '__main__':
