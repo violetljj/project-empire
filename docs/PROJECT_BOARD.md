@@ -20,9 +20,14 @@
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/`）
+## 2. 当前活跃工单（`docs/tasks/` — M3.5 反屎山与品质清零局）
 
-> 当前无进行中工单，4 条 Codex 线程均处于干净待命状态。
+| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
+| :--- | :--- | :--- | :--- | :---: |
+| [TASK-015](./tasks/TASK-015-refactor-sim-engine.md) | 拆解 `engine.ts` (1,213 行 → ≤ 450 行) | Codex 1 | `packages/sim/src/engine.ts`, `engine/**` | 🔄 进行中 |
+| [TASK-016](./tasks/TASK-016-trebuchet-100pct-assets.md) | 补齐 `trebuchet` 巨型投石机（100% 资产覆盖） | Codex 2 | `packages/assets-gen/**`, `public/assets/**` | 🔄 进行中 |
+| [TASK-017](./tasks/TASK-017-split-entities-balance-and-squad-lint.md) | 拆解 `entities.ts` + 克制三角平衡 + `squad:status` 大文件告警 | Codex 3 | `packages/data/src/packs/base/entities*`, `tools/squad-status/**` | 🔄 进行中 |
+| [TASK-018](./tasks/TASK-018-refactor-client-main.md) | 拆解 `main.ts` (1,559 行 → ≤ 450 行) | Codex 4 | `packages/client/src/main.ts`, `app/**` | 🔄 进行中 |
 
 ---
 
