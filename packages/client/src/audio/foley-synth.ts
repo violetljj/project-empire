@@ -160,6 +160,23 @@ export class FoleySynth {
     });
   }
 
+  playCannonBlast(): void {
+    this.cue('cannon-blast', 0.32, (t, p) => {
+      this.friction(t, 0.085, 5100, 1300, 0.27);
+      this.tone(t, 102 * p, 0.72, 0.28, 37 * p);
+      this.friction(t + 0.012, 0.83, 2100, 95, 0.52, 'lowpass', 0.009);
+      this.tone(t + 0.085, 62 * p, 0.48, 0.085, 42 * p);
+    });
+  }
+
+  playRoyalEdictHorn(): void {
+    this.cue('royal-edict', 1.3, (t, p) => {
+      const root = 196 * p;
+      this.horn(t, root, 1.2, 0.17);
+      this.horn(t + 0.11, root * 1.5, 1.05, 0.14);
+    });
+  }
+
   playTownBell(): void {
     this.cue('town-bell', 0.79, (t, p) => {
       this.modes(t, 185 * p, 0.15, BELL);

@@ -1,28 +1,30 @@
+import { AGE_ORDER, type ProductionQueueItemView } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import { applyAgeBranch, edictEffects } from '../systems/abilities-edicts.js';
 import { onCivUnitSpawn } from '../systems/civ-hooks.js';
 import { stepProductionSystem } from '../systems/production.js';
+import type { SimEntity } from '../types.js';
 import { executeCommand } from './command-dispatcher.js';
 import type { EngineState } from './engine-state.js';
-import { rebuildResolvedDefs, recomputePopulations, setAge } from './entity-lifecycle.js';
+import { rebuildResolvedDefs, recomputePopulations } from './entity-lifecycle.js';
 
 export function stepProduction(engine: SimEngine, state: EngineState, bonuses: ReadonlyMap<number, number>): void {
-  if (state.flags.instantBuild) {
-    // Advance only the active item. Production still handles population caps,
-    // rally points and completion hooks; waiting items keep their original duration.
-    for (const e of engine.entities.values()) {
-      const head = e.productionQueue[0];
-      if (head && e.action !== 'dead' && e.isComplete) head.progressTicks = head.totalTicks - 1;
-    }
-  } else {
-    // A shared integer cadence gives 20% synergy one extra training tick every five simulation ticks.
-    for (const [id, pct] of bonuses) {
-      const producer = engine.entities.get(id);
-      const head = producer?.productionQueue[0];
-      if (!producer || head?.kind !== 'unit' || !engine.getDefForEntity(producer).tags.includes('military')) continue;
-      const extra = Math.floor((engine.tick + 1) * pct / 100) - Math.floor(engine.tick * pct / 100);
+  const ageOrders: { building: SimEntity; head: ProductionQueueItemView }[] = [];
+  for (const building of engine.entities.values()) {
+    const head = building.productionQueue[0];
+    if (!head || building.action === 'dead' || !building.isComplete) continue;
+    if (state.flags.instantBuild) {
+      head.progressTicks = head.totalTicks - 1;
+    } else if (head.kind === 'unit' && engine.getDefForEntity(building).tags.includes('military')) {
+      const edict = edictEffects(engine.registry, engine.players.get(building.ownerId));
+      const pct = (bonuses.get(building.id) ?? 0) + (edict?.trainSpeedPct ?? 0);
+      // A 45% edict adds 45 training ticks per 100 frames without fractional queue progress.
+      const phase = engine.tick % 100;
+      const extra = Math.floor((phase + 1) * pct / 100) - Math.floor(phase * pct / 100);
       head.progressTicks = Math.min(head.totalTicks, head.progressTicks + extra);
     }
+    if (head.kind === 'age' && head.progressTicks + 1 >= head.totalTicks) ageOrders.push({ building, head });
   }
   stepProductionSystem({
     tick: engine.tick,
@@ -72,23 +74,17 @@ export function stepProduction(engine: SimEngine, state: EngineState, bonuses: R
       }
     },
     onAgeAdvanced: (player, newAge) => {
+      if (AGE_ORDER.indexOf(newAge) !== AGE_ORDER.indexOf(player.age) + 1) return;
+      // The production core has just removed this item. Keep its branch tied to that exact order.
+      const order = ageOrders.find(({ building, head }) => building.ownerId === player.playerId &&
+        head.id === newAge && building.productionQueue[0] !== head);
       player.score += 500;
-      setAge(engine, state, player, newAge);
+      applyAgeBranch(engine, state, player, newAge, order?.head.branchId);
     },
     onTechCompleted: (player, techId) => {
       player.researchedTechIds.add(techId);
       player.score += 150;
       rebuildResolvedDefs(engine, player);
-      // Apply maxHp increases to existing units/buildings cleanly
-      for (const e of engine.entities.values()) {
-        if (e.ownerId !== player.playerId || e.action === 'dead') continue;
-        const def = engine.getDefForEntity(e);
-        if (def.health && def.health.maxHp > e.maxHp) {
-          const delta = def.health.maxHp - e.maxHp;
-          e.maxHp = def.health.maxHp;
-          e.hp += delta;
-        }
-      }
       recomputePopulations(engine, state);
     },
   });

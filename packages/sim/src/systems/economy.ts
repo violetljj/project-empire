@@ -8,15 +8,18 @@ import {
   type Vec2i,
   type VillagerRole,
 } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli } from '@empire/math';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { edictEffects } from './abilities-edicts.js';
 import { isMutualAlly } from './diplomacy.js';
 
 export interface EconomyContext {
   tick: number;
   entities: Map<EntityId, SimEntity>;
   players: Map<PlayerId, SimPlayerState>;
+  registry: ContentRegistry;
   nav: NavGrid;
   events: SimEvent[];
   getDef: (entity: SimEntity) => EntityDef;
@@ -146,13 +149,18 @@ export function assignGatherTarget(entities: ReadonlyMap<EntityId, SimEntity>, g
   gatherOrIdle(getDef, worker, target);
 }
 
-function foodRateMilli(base: number, def: EntityDef, bonusPct: number, tick: number): number {
-  const pct = def.resourceNode?.isFarm ? 90 : def.tags.includes('huntable') ? 125
+// Distribute fractional work across ticks, including builders whose base rate is just one.
+function workThisTick(numerator: number, denominator: number, tick: number): number {
+  const whole = Math.floor(numerator / denominator);
+  const remainder = numerator % denominator;
+  if (!remainder) return whole;
+  const phase = tick % denominator;
+  return whole + Math.floor((phase + 1) * remainder / denominator) - Math.floor(phase * remainder / denominator);
+}
+
+function foodSourcePercent(def: EntityDef): number {
+  return def.resourceNode?.isFarm ? 90 : def.tags.includes('huntable') ? 125
     : def.tags.includes('herdable') ? 105 : def.tags.includes('berries') ? 95 : 100;
-  const numerator = base * pct * (100 + bonusPct);
-  // Distribute fractional milli-food across ticks without rounding away small bonuses or storing floats.
-  const phase = tick % 10_000;
-  return Math.floor((phase + 1) * numerator / 10_000) - Math.floor(phase * numerator / 10_000);
 }
 
 export function stepEconomySystem(ctx: EconomyContext): void {
@@ -207,8 +215,9 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       if (e.waypoints.length || !isWithinInteractReach(e, def, site, siteDef)) continue;
 
       e.facingMilliDeg = atan2MilliDeg(site.y - e.y, site.x - e.x);
+      const buildPct = Math.max(0, 100 + (edictEffects(ctx.registry, owner)?.buildSpeedPct ?? 0));
       site.constructionWorkDone = Math.min(site.constructionWorkTotal,
-        site.constructionWorkDone + def.gatherer.buildPowerPerTick);
+        site.constructionWorkDone + workThisTick(def.gatherer.buildPowerPerTick * buildPct, 100, ctx.tick));
       site.hp = Math.max(1, Math.min(site.maxHp,
         Math.floor(site.maxHp * site.constructionWorkDone / Math.max(1, site.constructionWorkTotal))));
       if (site.constructionWorkDone < site.constructionWorkTotal) continue;
@@ -268,9 +277,11 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         node.resourceFelled = true;
       }
       const baseRate = def.gatherer.gatherPerTickMilli[resType] ?? 20;
+      const edictPct = Math.max(0, 100 + (edictEffects(ctx.registry, owner)?.gatherRatePct ?? 0));
+      const farmPct = nodeDef.resourceNode?.isFarm ? 100 + ctx.influenceBonusPct(node) : 100;
       e.gatherAccumMilli += resType === 'food'
-        ? foodRateMilli(baseRate, nodeDef, nodeDef.resourceNode?.isFarm ? ctx.influenceBonusPct(node) : 0, ctx.tick)
-        : baseRate;
+        ? workThisTick(baseRate * foodSourcePercent(nodeDef) * farmPct * edictPct, 1_000_000, ctx.tick)
+        : workThisTick(baseRate * edictPct, 100, ctx.tick);
       if (e.gatherAccumMilli >= MILLI_TILE) {
         const whole = Math.floor(e.gatherAccumMilli / MILLI_TILE);
         e.gatherAccumMilli -= whole * MILLI_TILE;

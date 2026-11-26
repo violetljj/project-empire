@@ -27,9 +27,10 @@ import { stepProduction } from './engine/production-phase.js';
 import { computeStateHash, exportReplay, getPlayerView, getRenderSnapshot } from './engine/snapshot-builder.js';
 import { cancelMarch, stepGarrisonOrders } from './engine/unit-orders.js';
 import { NavGrid } from './nav/nav-grid.js';
+import { addPrestige, edictGoldIncome, stepAbilityEdictTimers } from './systems/abilities-edicts.js';
 import { stepCombatSystem } from './systems/combat.js';
 import { matchParam, onCivKill, startCivHooks, stepCivHooks } from './systems/civ-hooks.js';
-import { initializeDiplomacy } from './systems/diplomacy.js';
+import { initializeDiplomacy, isHostile } from './systems/diplomacy.js';
 import { stepEconomySystem } from './systems/economy.js';
 import { FogOfWarSystem } from './systems/fog.js';
 import { computeInfluenceBonuses } from './systems/influence.js';
@@ -92,6 +93,7 @@ function deputyOrder(engine: SimEngine, player: SimPlayerState, cmd: SimCommand)
         tech.researchedAtIds.some(id => player.resolvedDefs.get(id)?.tags.includes('economic'));
       return economic === economy ? cmd : undefined;
     }
+    case 'use_ability':
     case 'move': case 'attack_move': case 'attack_target': case 'attack_ground': {
       if (economy) return;
       const entityIds = ownedUnits(cmd.entityIds, militaryUnit);
@@ -146,6 +148,7 @@ export class SimEngine {
         resolvedDefs: new Map<string, EntityDef>(),
         score: 0,
         defeated: false,
+        prestige: 0,
       };
       rebuildResolvedDefs(this, player);
       this.players.set(player.playerId, player);
@@ -268,6 +271,7 @@ export class SimEngine {
     const influenceBonusPct = (entity: SimEntity) => bonuses.get(entity.id) ?? 0;
     stepEconomySystem({
       tick: this.tick,
+      registry: this.registry,
       entities: this.entities,
       players: this.players,
       nav: this.nav,
@@ -284,6 +288,7 @@ export class SimEngine {
     stepCivHooks(this);
     stepCombatSystem({
       tick: this.tick,
+      registry: this.registry,
       entities: this.entities,
       players: this.players,
       projectiles: this.projectiles,
@@ -296,19 +301,23 @@ export class SimEngine {
       getDef: (e) => this.getDefForEntity(e),
       influenceBonusPct,
       chargeBonusPct: player => matchParam(this, player, 'chargeBonusPct'),
-      onKill: (ownerId, victim) => onCivKill(this, this.state.pendingEvents, ownerId, victim),
+      onKill: (ownerId, victim) => {
+        onCivKill(this, this.state.pendingEvents, ownerId, victim);
+        const victor = this.players.get(ownerId), defender = this.players.get(victim.ownerId);
+        if (!victor || !defender || !isHostile(victor, defender)) return;
+        const kind = this.getDefForEntity(victim).kind;
+        if (kind === 'unit' || kind === 'building') addPrestige(victor, kind === 'building' ? 8 : 3);
+      },
       onEntityDied: (entity) => {
         killEntity(this, this.state, entity);
         recomputePopulations(this, this.state);
       },
     });
 
-    stepRelicMonkSystem(this, this.state.pendingEvents, target => {
-      cancelMarch(this.state, target);
-      recomputePopulations(this, this.state);
-    });
+    this.stepRelics();
     this.wildlife.stepWildlifeSystem(this, this.state.initSeed);
     this.state.motion.step({
+      registry: this.registry,
       march: this.state.march,
       tick: this.tick,
       entities: this.entities,
@@ -327,6 +336,7 @@ export class SimEngine {
     }
 
     if (!this.state.gameOver) stepVictorySystem(this, this.state);
+    stepAbilityEdictTimers(this);
 
     // Periodic deterministic state hash checkpoint
     if (this.tick % 100 === 0) {
@@ -334,6 +344,21 @@ export class SimEngine {
     }
 
     this.tick++;
+  }
+
+  private stepRelics(): void {
+    // This phase credits monastery gold. Scale only that income, including relics deposited this tick.
+    const balances = new Map<SimPlayerState, number>();
+    if ((this.tick + 1) % 40 === 0) {
+      for (const p of this.players.values()) if (p.activeEdictId) balances.set(p, p.resources.gold);
+    }
+    stepRelicMonkSystem(this, this.state.pendingEvents, target => {
+      cancelMarch(this.state, target);
+      recomputePopulations(this, this.state);
+    });
+    for (const [p, before] of balances) {
+      p.resources.gold = before + edictGoldIncome(this.registry, p, p.resources.gold - before);
+    }
   }
 
   computeStateHash(): number {

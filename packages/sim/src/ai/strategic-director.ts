@@ -1,6 +1,6 @@
 import {
   AGE_ORDER, SIM_TPS, type AgeDef, type AgeId, type CivilizationDef, type EntityDef, type PlayerView,
-  type ResourceBundle, type VisibleEntityView,
+  type ResourceBundle, type RoyalEdictDef, type VisibleEntityView,
 } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
 import { resourceKeys } from './ai-context.js';
@@ -55,6 +55,7 @@ export interface StrategyPlan {
   workerGoal: number;
   ageWorkers: number;
   advance?: AgeDef;
+  branchId?: string;
   ageReady: boolean;
   firstProducer?: EntityDef;
   militaryBuilding?: EntityDef;
@@ -130,8 +131,9 @@ export class StrategicDirector {
       const d = frame.enemyDefs.get(e.defId);
       return d?.kind === 'building' && (d.tags.includes('wall') || (d.combat && e.maxHp >= 1000));
     });
+    const enemySiege = memory.contacts.some(e => frame.enemyDefs.get(e.defId)?.tags.includes('siege'));
     const stalled = view.tick - this.ageStart >= SIM_TPS * 60 && army.length >= rules.attackSize;
-    const siegeGoal = rank >= AGE_ORDER.indexOf('castle') && rules.microDepth >= 2 && (fort || stalled) ?
+    const siegeGoal = rank >= AGE_ORDER.indexOf('castle') && rules.microDepth >= 2 && (fort || enemySiege || stalled) ?
       Math.min(3, 1 + Math.floor(army.length / 10)) : 0;
     // Key presence is meaningful: zero cavalry armor still identifies a cavalry target.
     const enemies = memory.contacts.map(e => frame.enemyDefs.get(e.defId)).filter(
@@ -159,7 +161,10 @@ export class StrategicDirector {
         }
         const elite = unit.id === frame.uniqueUnit ? 24 : 0;
         const siege = siegeGoal && unit.tags.includes('siege') ? (fort && !weapon.splashRadiusMilli ? 24 : 14) : 0;
-        const value = 30 + preference + elite + siege + efficiencyBonus(unit, frame.enemyDefs.get(unit.id) ?? unit) +
+        const countersSiege = enemySiege && unit.tags.includes('anti_siege');
+        const breaksForts = fort && view.age === 'imperial' && unit.tags.includes('gunpowder') && unit.tags.includes('siege');
+        const specialist = countersSiege || breaksForts ? 12 + 5 * rules.counterWeight : 0;
+        const value = 30 + preference + elite + siege + specialist + efficiencyBonus(unit, frame.enemyDefs.get(unit.id) ?? unit) +
           8 * AGE_ORDER.indexOf(unit.age) +
           Math.trunc(counter * rules.counterWeight / Math.max(1, enemies.length)) -
           Math.trunc(36 * (counts.get(unit.id) ?? 0) / Math.max(1, army.length));
@@ -218,9 +223,23 @@ export class StrategicDirector {
       if (castle?.cost && castle.cost[key] > view.resources[key]) demand[key] += 18;
       if (key !== 'food' && view.resources[key] > Math.max(180, need * 2)) demand[key] = Math.ceil(demand[key] / 3);
     }
-    return { armyGoal, workerGoal, ageWorkers, ageReady, advance: nextAge,
+    const focus = strategy === 'boom_eco' ? 'economy' : 'military';
+    const branch = nextAge?.branches.find(b => b.focus === focus) ?? nextAge?.branches[0];
+    return { armyGoal, workerGoal, ageWorkers, ageReady, advance: nextAge, branchId: branch?.id,
       firstProducer: bestExisting ? undefined : missing?.def,
       militaryBuilding, frontierDefense, threat, demand, unitScores, siegeGoal, fort };
+  }
+
+  enactEdict(frame: AIFrame, plan: StrategyPlan, edicts: Iterable<RoyalEdictDef>): void {
+    const { view } = frame;
+    const prestige = view.prestige ?? 0;
+    if (prestige < 50 || view.activeEdictId || (view.edictCooldownTicks ?? 0) > 0) return;
+    const affordable = [...edicts].filter(e => e.prestigeCost <= prestige);
+    const mustering = frame.army.length >= 2 * frame.rules.attackSize;
+    const edict = (plan.threat && affordable.find(e => e.spawnUnitsAtTc.length > 0)) ||
+      (mustering && affordable.find(e => e.effects.trainSpeedPct > 0)) ||
+      (prestige >= 70 && affordable.find(e => e.effects.goldIncomeMultiplierPct > 0));
+    if (edict) frame.budget.issue({ type: 'enact_edict', playerId: view.playerId, edictId: edict.id });
   }
 
   private research(frame: AIFrame, host: VisibleEntityView, building: EntityDef, scores: Map<string, number>,
@@ -244,7 +263,8 @@ export class StrategicDirector {
     // Spend the age reserve first. During the advance other producers can still train.
     const center = available.find(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
     if (center && plan.advance && plan.ageReady && frame.workers.length >= plan.ageWorkers &&
-      budget.issue({ type: 'advance_age', playerId: view.playerId, buildingId: center.id, targetAge: plan.advance.id }, plan.advance.advanceCost)) {
+      budget.issue({ type: 'advance_age', playerId: view.playerId, buildingId: center.id,
+        targetAge: plan.advance.id, branchId: plan.branchId }, plan.advance.advanceCost)) {
       this.production.set(center.id, { kind: 'age', until: view.tick + plan.advance.advanceTicks, age: plan.advance.id, pop: 0 });
     }
     let workerCount = frame.workers.length, armyCount = frame.army.length;

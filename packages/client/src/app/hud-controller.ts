@@ -42,6 +42,12 @@ const autopilotIntent = document.createElement('span');
 const autopilotLevel = document.createElement('select');
 const autopilotMode = document.createElement('select');
 const civBuff = document.createElement('span');
+const prestigeButton = document.createElement('button');
+const prestigeValue = document.createElement('strong');
+const activeEdict = document.createElement('span');
+const edictPanel = document.createElement('section');
+const edictCooldown = document.createElement('small');
+const edictButtons = new Map<string, HTMLButtonElement>();
 
 let lastCivCrestId = '';
 
@@ -103,6 +109,73 @@ function renderAutopilot(player: PlayerHudState): void {
   if (autopilotIntent.textContent !== summary) autopilotIntent.textContent = summary;
 }
 
+function mountEdicts(): void {
+  prestigeButton.id = 'btn-prestige';
+  prestigeButton.className = 'glass';
+  prestigeButton.title = '帝国威望 · 查看或颁布敕令';
+  prestigeButton.disabled = true;
+  activeEdict.id = 'active-edict';
+  activeEdict.hidden = true;
+  prestigeButton.append('⚡ 威望', prestigeValue, activeEdict);
+  edictPanel.id = 'edict-panel';
+  edictPanel.popover = 'auto';
+  edictPanel.setAttribute('aria-labelledby', 'edict-heading');
+  prestigeButton.popoverTargetElement = edictPanel;
+  const heading = document.createElement('h2');
+  heading.id = 'edict-heading';
+  heading.textContent = '帝国敕令';
+  heading.append(edictCooldown);
+  edictPanel.append(heading);
+  for (const edict of registry.edicts.values()) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.dataset.edict = edict.id;
+    const name = document.createElement('strong');
+    name.textContent = edict.displayName;
+    const cost = document.createElement('b');
+    cost.textContent = `⚡ ${edict.prestigeCost}`;
+    const detail = document.createElement('span');
+    detail.textContent = edict.description;
+    card.append(name, cost, detail);
+    card.addEventListener('click', () => {
+      const snapshot = game.latestSnapshot;
+      if (!snapshot || card.disabled || game.matchEnded) return;
+      sendCommand({ type: 'enact_edict', playerId: snapshot.viewerPlayerId, edictId: edict.id });
+      edictPanel.hidePopover();
+    });
+    edictButtons.set(edict.id, card);
+    edictPanel.append(card);
+  }
+  // Space activates the focused native button while the map also uses Space to recenter.
+  for (const el of [prestigeButton, edictPanel]) el.addEventListener('keydown', event => {
+    if (event.code === 'Space') event.stopPropagation();
+  });
+  document.getElementById('civ-crest-btn')!.after(prestigeButton, edictPanel);
+}
+
+function renderEdicts(player: PlayerHudState): void {
+  const prestige = player.prestige ?? 0;
+  if (prestigeValue.dataset.value !== String(prestige)) {
+    prestigeValue.dataset.value = String(prestige);
+    prestigeValue.textContent = `${prestige}/100`;
+    prestigeButton.style.setProperty('--prestige', `${prestige}%`);
+  }
+  prestigeButton.disabled = player.defeated || game.matchEnded;
+  if (prestigeButton.disabled && edictPanel.matches(':popover-open')) edictPanel.hidePopover();
+  const decree = player.activeEdict;
+  activeEdict.hidden = !decree || decree.remainingTicks <= 0;
+  if (decree && !activeEdict.hidden) {
+    const label = `♛ ${decree.label} ${Math.ceil(decree.remainingTicks / SIM_TPS)}s`;
+    if (activeEdict.textContent !== label) activeEdict.textContent = label;
+  }
+  const cooldown = player.edictCooldownTicks ?? 0;
+  const label = cooldown > 0 ? `冷却 ${Math.ceil(cooldown / SIM_TPS)}s` : '';
+  if (edictCooldown.textContent !== label) edictCooldown.textContent = label;
+  for (const [id, card] of edictButtons) {
+    card.disabled = prestigeButton.disabled || !activeEdict.hidden || cooldown > 0 || prestige < registry.edicts.get(id)!.prestigeCost;
+  }
+}
+
 // The worker publishes at 20 Hz. Keep unchanged buttons and portraits mounted
 // so pointer-down, keyboard focus and tooltip state survive adjacent ticks.
 const markupByElement = new WeakMap<HTMLElement, string>();
@@ -144,6 +217,7 @@ function setTickingValue(el: HTMLElement, value: number, text = String(value)): 
 
 function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
   renderAutopilot(p0);
+  renderEdicts(p0);
   const buff = p0.activeCivBuff;
   civBuff.hidden = !buff || buff.remainingTicks <= 0;
   if (buff && !civBuff.hidden) {
@@ -195,7 +269,8 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
   if (sel.length === 1) {
     const owner = game.latestSnapshot?.players.find(p => p.playerId === first.ownerId);
     const resolvedDef = owner
-      ? registry.resolveEntityDef(first.defId, owner.civId, owner.age, new Set(owner.researchedTechIds))
+      ? registry.resolveEntityDef(first.defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
+          new Set(Object.values(owner.chosenAgeBranches ?? {})))
       : def;
     const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
     selTitleEl.textContent = resolvedDef?.displayName ?? first.defId;
@@ -246,6 +321,9 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
     } else if (resolvedDef?.resourceNode?.isFarm && first.maxGatherers !== undefined) {
       const count = first.activeGatherers ?? 0;
       statusText = `<strong>${count ? '耕作中' : '空闲农田'} (${count}/${first.maxGatherers})</strong>`;
+    } else if (first.kind === 'unit' && resolvedDef?.garrison?.speedBonusPerUnitPercent) {
+      const crew = first.garrisonCount ?? 0;
+      statusText = `<strong>进驻 ${crew}/${resolvedDef.garrison.capacity}</strong> · +${crew * resolvedDef.garrison.speedBonusPerUnitPercent}% 移速 / +${crew * 20} 攻城`;
     } else if (first.kind === 'resource') {
       statusText = '右键派遣村民即可开始采集';
     } else {
@@ -344,6 +422,9 @@ export function updateHud(): void {
 
 export function resetHudForSession(): void {
   eventTicker.reset();
+  if (edictPanel.matches(':popover-open')) edictPanel.hidePopover();
+  prestigeButton.disabled = true;
+  activeEdict.hidden = true;
   victoryEl.hidden = true;
   civBuff.hidden = true;
   autopilotStatus.hidden = true;
@@ -374,6 +455,7 @@ export function mountHudChrome(): void {
   const centerTcBtn = document.getElementById('btn-center-tc');
   if (centerTcBtn) centerTcBtn.innerHTML = `${hudIcon('home')}<span>回城</span><kbd>H</kbd>`;
   mountAutopilot();
+  mountEdicts();
   civBuff.id = 'civ-buff';
   civBuff.hidden = true;
   civBuff.setAttribute('role', 'timer');

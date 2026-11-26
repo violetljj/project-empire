@@ -2,6 +2,7 @@ import { AGE_ORDER, MILLI_TILE, type AgeId, type PlayerId } from '@empire/contra
 import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { onCivAgeUp, onCivBuildingComplete } from '../systems/civ-hooks.js';
+import { veteranHitPoints } from '../systems/combat.js';
 import { dropHeldRelics } from '../systems/relic-monk.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { getElevationAtTile, type EngineState } from './engine-state.js';
@@ -137,12 +138,26 @@ export function resourceDepleted(engine: SimEngine, state: EngineState, node: Si
 }
 
 export function rebuildResolvedDefs(engine: SimEngine, player: SimPlayerState): void {
-  player.resolvedDefs.clear();
+  const branches = new Set(Object.values(player.chosenAgeBranches ?? {}));
+  const increasedHp = new Map<string, number>();
   for (const defId of engine.registry.entities.keys()) {
-    player.resolvedDefs.set(
-      defId,
-      engine.registry.resolveEntityDef(defId, player.civId, player.age, player.researchedTechIds),
-    );
+    const previous = player.resolvedDefs.get(defId)?.health?.maxHp;
+    const def = engine.registry.resolveEntityDef(defId, player.civId, player.age, player.researchedTechIds, branches);
+    player.resolvedDefs.set(defId, def);
+    if (previous !== undefined && def.health && def.health.maxHp > previous) {
+      increasedHp.set(defId, def.health.maxHp);
+    }
+  }
+  if (!increasedHp.size) return;
+  for (const entity of engine.entities.values()) {
+    if (entity.ownerId !== player.playerId || entity.action === 'dead') continue;
+    const baseMax = increasedHp.get(entity.defId);
+    if (baseMax === undefined) continue;
+    // Promotions compound independently of permanent upgrades. Keep the existing wound deficit.
+    const newMax = veteranHitPoints(baseMax, entity.veteranRank ?? 0);
+    if (newMax <= entity.maxHp) continue;
+    entity.hp += newMax - entity.maxHp;
+    entity.maxHp = newMax;
   }
 }
 

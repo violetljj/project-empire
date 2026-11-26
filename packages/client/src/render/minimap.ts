@@ -22,11 +22,16 @@ const SACRED_STAR = [[0.32, -0.32], [1, 0], [0.32, 0.32], [0, 1],
   [-0.32, 0.32], [-1, 0], [-0.32, -0.32]] as const;
 
 const FLARE_MS = 4000;
+const EDICT_MS = 2200;
 const minimaps = new WeakMap<MapDocument, MinimapRenderer>();
 
 /** Route the event on snapshot receipt, even if several snapshots arrive between frames. */
 export function addMinimapFlare(map: MapDocument, wx: number, wz: number, color: string): void {
   minimaps.get(map)?.addFlare(wx, wz, color);
+}
+
+export function addMinimapEdict(map: MapDocument, wx: number, wz: number): void {
+  minimaps.get(map)?.addEdict(wx, wz);
 }
 
 function canvasLayer(width: number, height: number): CanvasRenderingContext2D {
@@ -48,6 +53,7 @@ export class MinimapRenderer {
   private readonly lastFog: Uint8Array;
   private readonly seenSites = new Map<number, EntityRenderState>();
   private readonly flares: { x: number; z: number; color: string; started: number }[] = [];
+  private readonly edicts: { x: number; z: number; started: number }[] = [];
   private readonly listeners = new AbortController();
   private readonly observer: ResizeObserver;
   private activePointer: number | null = null;
@@ -296,6 +302,7 @@ export class MinimapRenderer {
       ctx.stroke();
     }
     if (this.flares.length) this.drawFlares(performance.now());
+    if (this.edicts.length) this.drawEdicts(performance.now(), snapshot.fogGrid);
     ctx.restore();
   }
 
@@ -304,6 +311,41 @@ export class MinimapRenderer {
     // Multiple feedback callbacks for one point in the same frame share its ink.
     if (this.flares.some(f => started - f.started < 40 && f.x === worldX && f.z === worldZ && f.color === color)) return;
     this.flares.push({ x: worldX, z: worldZ, color, started });
+  }
+
+  addEdict(x: number, z: number): void {
+    const started = performance.now();
+    if (this.edicts.some(e => e.x === x && e.z === z && started - e.started < EDICT_MS)) return;
+    this.edicts.push({ x, z, started });
+  }
+
+  private drawEdicts(now: number, fog: Uint8Array): void {
+    const ctx = this.ctx;
+    for (let i = this.edicts.length - 1; i >= 0; i--) {
+      const e = this.edicts[i]!;
+      const age = (now - e.started) / EDICT_MS;
+      if (age >= 1 || fog[Math.floor(e.z) * this.map.width + Math.floor(e.x)] !== FogState.VISIBLE) {
+        this.edicts.splice(i, 1);
+        continue;
+      }
+      const x = e.x * this.tileScale, y = e.z * this.tileScale;
+      const radius = 6 + 14 * (1 - (1 - age) ** 2);
+      ctx.globalAlpha = 1 - age * age;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
+      ctx.lineWidth = 3.1; ctx.strokeStyle = '#72512c'; ctx.stroke();
+      ctx.lineWidth = 1.55; ctx.strokeStyle = '#ffcf69'; ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, radius - 2.4, 0, 2 * Math.PI);
+      ctx.lineWidth = 0.8; ctx.strokeStyle = '#fff1bd'; ctx.stroke();
+      // Keep the crown above the town's team-color marker.
+      ctx.beginPath();
+      ctx.moveTo(x - 4.4, y - 8); ctx.lineTo(x - 1.8, y - 6.5);
+      ctx.lineTo(x, y - 9.7); ctx.lineTo(x + 1.8, y - 6.5); ctx.lineTo(x + 4.4, y - 8);
+      ctx.lineTo(x + 3.3, y - 4.4); ctx.lineTo(x - 3.3, y - 4.4); ctx.closePath();
+      ctx.lineJoin = 'round'; ctx.lineWidth = 1.5; ctx.strokeStyle = '#72512c'; ctx.stroke();
+      ctx.fillStyle = '#ffe198'; ctx.fill();
+    }
   }
 
   private drawFlares(now: number): void {
@@ -337,6 +379,7 @@ export class MinimapRenderer {
   dispose(): void {
     if (minimaps.get(this.map) === this) minimaps.delete(this.map);
     this.flares.length = 0;
+    this.edicts.length = 0;
     if (this.activePointer !== null && this.canvas.hasPointerCapture(this.activePointer)) {
       this.canvas.releasePointerCapture(this.activePointer);
     }

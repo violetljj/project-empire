@@ -244,6 +244,37 @@ const influenceFields: Readonly<Partial<Record<string, typeof defense>>> = {
 };
 type FieldKey = EntityId | 'preview';
 
+export function drawCaptureProgress(ctx: CanvasRenderingContext2D, sx: number, y: number, progress: number): void {
+  const bar = 72, left = sx - bar / 2;
+  ctx.fillStyle = 'rgba(42, 35, 24, .93)';
+  ctx.fillRect(left, y - 6, bar, 19);
+  ctx.strokeStyle = '#bb9b62';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(left + 0.5, y - 5.5, bar - 1, 18);
+  ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffe2a3';
+  ctx.fillText(`占领中 ${Math.min(99, Math.round(progress * 100))}%`, sx, y + 1);
+  ctx.fillStyle = '#e5b95f';
+  ctx.fillRect(left + 3, y + 9, (bar - 6) * progress, 2);
+}
+
+export function drawGoldBadge(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, showBar: boolean, label: string): void {
+  ctx.font = 'bold 11px Georgia, "Microsoft YaHei", serif';
+  const width = Math.ceil(ctx.measureText(label).width) + 9;
+  const left = showBar ? x + w + 4 : x + (w - width) / 2;
+  ctx.fillStyle = 'rgba(53,42,25,.94)';
+  ctx.fillRect(left, y - 4, width, 14);
+  ctx.strokeStyle = '#ab8c52';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(left + 0.5, y - 3.5, width - 1, 13);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f7d88c';
+  ctx.fillText(label, left + width / 2, y + 3);
+}
+
 /** Ground decals exist only for the current selection, placement ghost and visible sacred sites. */
 export class FieldRings {
   private readonly active = new Map<FieldKey, { mesh: THREE.Mesh; radius: number; ink: string }>();

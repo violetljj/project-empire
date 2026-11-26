@@ -1,8 +1,10 @@
-import { FogState, MILLI_TILE, type RenderSnapshot, type ReplayDocument } from '@empire/contracts';
+import { FogState, MILLI_TILE, type ProjectileRenderState, type RenderSnapshot, type ReplayDocument } from '@empire/contracts';
+import { Vector3 } from 'three';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { MinimapRenderer } from '../render/minimap.js';
 import { WorldRenderer } from '../render/world-renderer.js';
 import { DevDrawer } from '../ui/dev-drawer.js';
+import { closeAgeBranchModal } from '../ui/age-branch-modal.js';
 import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
 import { SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
@@ -190,8 +192,7 @@ export class SessionController {
   }
 
   isModalOpen(): boolean {
-    return this.techTreeModal.isOpen() || this.lobbyModal.isOpen() ||
-      this.diplomacyModal.isOpen() || this.postmatchModal.isOpen();
+    return document.querySelector('dialog[open]') !== null;
   }
 
   openTechTree(): void {
@@ -262,6 +263,7 @@ export class SessionController {
   }
 
   private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
+    closeAgeBranchModal();
     this.diplomacyModal.hide();
     this.postmatchModal.hide();
     this.resetBattleAudio();
@@ -322,6 +324,7 @@ export class SessionController {
     game.world?.updateBuildGhost(0, 0, 1, 1, false);
     this.diplomacyModal.hide();
     this.techTreeModal.hide();
+    closeAgeBranchModal();
     this.lobbyModal.hide();
     this.postmatchModal.show(snapshot, result);
     invalidateCommands();
@@ -337,10 +340,24 @@ export class SessionController {
     if (!previous || this.currentSpeed === 0 || snapshot.tick <= previous.tick) return;
     const visible = (x: number, y: number) =>
       snapshot.fogGrid[Math.floor(y / MILLI_TILE) * snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
-    const shots = new Set(previous.projectiles.map(p => p.id));
+    const remaining = new Map(previous.projectiles.map(p => [p.id, p]));
+    const audibleCannon = (shot: ProjectileRenderState) => {
+      if (shot.kind !== 'cannonball' || !game.world || !visible(shot.x, shot.y)) return false;
+      const point = new Vector3(shot.x / MILLI_TILE, shot.z / MILLI_TILE, shot.y / MILLI_TILE)
+        .project(game.world.cameraRig.camera);
+      return Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1 && Math.abs(point.z) <= 1;
+    };
     const hp = new Map(previous.entities.map(e => [e.id, e.hp]));
     let weight = 0;
-    for (const p of snapshot.projectiles) if (!shots.has(p.id) && visible(p.x, p.y)) weight++;
+    let blast = false;
+    for (const p of snapshot.projectiles) {
+      if (remaining.delete(p.id) || !visible(p.x, p.y)) continue;
+      weight++;
+      if (audibleCannon(p)) blast = true;
+    }
+    // Removed projectiles have reached their target. Use their last known position.
+    for (const p of remaining.values()) if (audibleCannon(p)) blast = true;
+    if (blast) sound.playCannonBlast();
     for (const e of snapshot.entities) if (e.hp < (hp.get(e.id) ?? e.hp) && visible(e.x, e.y)) weight++;
     for (const e of snapshot.events) if (e.type === 'entity_died' && visible(e.x, e.y)) weight += 2;
     const now = performance.now();

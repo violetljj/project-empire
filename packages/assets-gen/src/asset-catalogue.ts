@@ -78,14 +78,20 @@ export const catalogue = [
     building('market_west_europe_feudal', 'market', 3, 'feudal'),
     building('monastery_west_europe_castle', 'monastery', 3, 'castle')),
   ...from('gen_royal.py', building('castle_west_europe_castle', 'castle', 4, 'castle')),
+  ...from('gen_wave5_college.py', building('university_west_europe_castle', 'university', 3, 'castle')),
   ...from('gen_age_landmarks.py',
-    building('university_west_europe_castle', 'university', 3, 'castle'),
     building('wonder_west_europe_imperial', 'wonder', 4, 'imperial')),
   ...archStyles.filter(style => style !== 'west_europe').flatMap(style => {
-    const script = {steppe_nomad: 'gen_steppe.py', east_asia: 'gen_courts.py', desert_oasis: 'gen_courts.py',
-      nordic_viking: 'gen_new_civs.py', byzantine_med: 'gen_new_civs.py', meso_sun: 'gen_new_civs.py'}[style];
-    return from(script, building(`town_center_${style}_dark`, 'town_center', 4, 'dark'),
-      building(`house_${style}_dark`, 'house', 2, 'dark'));
+    const [town, house] = ({
+      steppe_nomad: ['gen_wave5_eastern.py', 'gen_steppe.py'],
+      east_asia: ['gen_wave5_eastern.py', 'gen_courts.py'],
+      desert_oasis: ['gen_wave5_southern.py', 'gen_courts.py'],
+      nordic_viking: ['gen_wave5_highlands.py', 'gen_new_civs.py'],
+      byzantine_med: ['gen_wave5_southern.py', 'gen_new_civs.py'],
+      meso_sun: ['gen_wave5_highlands.py', 'gen_new_civs.py'],
+    } as const)[style];
+    return [...from(town, building(`town_center_${style}_dark`, 'town_center', 4, 'dark')),
+      ...from(house, building(`house_${style}_dark`, 'house', 2, 'dark'))];
   }),
   ...from('gen_wave4_farm.py', building('farm', 'farm', 3, 'dark', false)),
   ...from('gen_landscape.py', building('prop_bridge_wood', 'prop_bridge_wood', 2, undefined, false, 'props')),
@@ -95,10 +101,15 @@ export const catalogue = [
   ...from('gen_wave2_figures.py', unit('spearman'),
     {...unit('king', false, 'generic', 'dark'), footprintTiles: [0.6, 0.6]}),
   ...from('gen_trade_cart.py', {...unit('trade_cart', true, 'generic', 'feudal'), footprintTiles: [0.72, 0.72], scale: 1.85}),
-  ...from('gen_siege_art.py', unit('battering_ram', true),
-    unit('mangonel', true, 'generic', undefined, ['pack', 'unpack', 'fire']),
+  ...from('gen_wave5_engines.py', unit('battering_ram', true),
+    unit('mangonel', true, 'generic', undefined, ['pack', 'unpack', 'fire'])),
+  ...from('gen_siege_art.py',
     {...unit('trebuchet', true, 'generic', 'imperial', ['pack', 'unpack', 'fire']), footprintTiles: [1.5, 1.5]}),
-  ...from('gen_elite_infantry.py', unit('monk'), unit('skirmisher')),
+  ...from('gen_wave5_carriages.py',
+    {...unit('springald', true, 'generic', 'castle'), footprintTiles: [0.84, 0.84]},
+    {...unit('bombard_cannon', true, 'generic', 'imperial'), footprintTiles: [0.96, 0.96]}),
+  ...from('gen_wave5_monk.py', unit('monk')),
+  ...from('gen_elite_infantry.py', unit('skirmisher')),
   ...from('gen_mounted_elites.py', unit('cavalry_archer', true), unit('templar_paladin', true, 'west_europe', 'castle'),
     unit('steppe_mangudai', true, 'steppe_nomad', 'castle')),
   ...from('gen_elite_infantry.py', unit('repeater_crossbowman', false, 'east_asia', 'castle')),
@@ -122,7 +133,7 @@ const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r 
 export const groups = new Map<string, string[]>([
   ...['nature', 'buildings', 'units', 'props'].map((folder): [string, string[]] =>
     ['group:'+folder, groupIds(m => m.url.startsWith('/assets/models/'+folder+'/'))]),
-  ['group:siege', catalogue.filter(r => r.generator === 'gen_siege_art.py').map(r => r.model.id)],
+  ['group:siege', groupIds(m => ['battering_ram', 'mangonel', 'trebuchet', 'springald', 'bombard_cannon'].includes(m.id))],
   ['group:civs', groupIds(m => ['town_center', 'house'].includes(m.logicalKey))],
   ['group:textures', terrainIds],
 ]);

@@ -18,26 +18,21 @@
 | **M4B** | **M4 前端实操闭环 · 史诗动态配乐拟音 · 3D 资产 Wave 2 齐平**（多方 1v1/2v2/FFA/弑君大厅 + 外交进贡面板 + 拖拽拉墙 + 警钟/修理/城门/贸易/续耕 + 战报与战后结算；Web Audio 动态中世纪配乐与多层物理拟音；6 个 M4 专属 PBR 高模 + 4 个高反差旧资产重制 + 精致粒子/地形微法线/城门动效） | ✅ 已完成 (本轮归档) | **104/104 单测全绿**、**80/80 GLB PASS**、`data:lint --strict` **46/46 (100%)** 0 警告、`qa:visual` **8/8 PASS (122–234 FPS)**、**大文件告警 0** |
 | **M5** | **AI 托管观摩 · 大兵团战法 · 建筑防穿模 · 两张史诗新图 · 3D 资产 Wave 3**（主控 F6 随时 AI 托管/接管；建筑陡崖禁建 + 自适应石砌挡土台基彻底根治穿模悬空；僧侣招降/跨时代兵种升级线/骑兵冲锋/长矛拒马/侧背增伤/老兵升星/斥候夺羊/攻城轰地；《霜脊高地》与《丝路绿洲》新图；主城建筑与步骑 10 件 PBR 升维） | ✅ 已完成 (本轮归档) | **113/113 单测全绿**、**80/80 GLB PASS**、**53 科技 · 6 地图**、`data:lint --strict` 0 警告、`qa:visual` **8/8 PASS (115–232 FPS)**、**大文件告警 0** |
 | **M6** | **深度经济协同 · 一田一农 · 八文明规则级异化 · 神圣遗址 · 3D 资产 Wave 4**（农田严格 1/1 单农与磨坊自动吸附；空间影响圈邻接协同/城堡烽火网；通用 `EffectHook` 执行器激活 8 文明规则差异；神圣遗址僧侣占领产金与全占倒计时；分权 AI 副官全权/内政/军团；绵羊/鹿/浆果/棕榈/农田/铁匠铺/市场/修道院/攻城厂/遗址 10 件 PBR 精雕；修复多航点寻路拥堵死锁） | ✅ 已完成 (本轮归档) | **119/119 单测全绿**、**81/81 GLB PASS**、**55 实体 · 53 科技 · 8 文明**、`data:lint --strict` **47/47 (100.0%)** 0 警告、`qa:visual` **8/8 PASS (116–238 FPS · 均 194.3 FPS)**、**大文件告警 0** |
-| **M7** | **时代双路线抉择 · 帝国威望与敕令 · 主动战技 · 冲车进驻 · 反攻城/加农炮 · 3D 资产 Wave 5**（封建/城堡/帝王 2 选 1 战略路线、威望累积与 3 大限时帝国敕令、盾墙/急行/齐射主动战技 `[F]`、冲车进驻 4 步兵加速加伤、重型扭力弩炮 & 重型加农炮 + 火药弹道爆炸音效；6 大非西欧文明主城 + 2 新攻城器 + 4 后期资产 12 件次世代 PBR 升维） | 🔄 进行中 (`TASK-039..042`) | 时代抉择有深度、团战有主动微操与反攻城博弈、8 大文明主城视觉全面齐平（累计 50 件次世代 PBR） |
+| **M7** | **时代双路线抉择 · 帝国威望与敕令 · 主动战技 · 冲车进驻 · 反攻城/加农炮 · 3D 资产 Wave 5**（封建/城堡/帝王 2 选 1 战略路线、威望累积与 3 大限时帝国敕令、盾墙/急行/齐射主动战技 `[F]`、冲车进驻 4 步兵加速加伤、重型扭力弩炮 & 重型加农炮 + 火药弹道爆炸与炮鸣号角音效；6 大非西欧文明主城 + 2 新攻城器 + 4 后期资产 12 件次世代 PBR 升维；AI 停滞工地自动续建 + 停靠泊位防撞增强） | ✅ 已完成 (本轮归档) | **125/125 单测全绿**、**83/83 GLB PASS（累计 50 件次世代 PBR）**、**57 实体 · 53 科技 · 8 文明**、`data:lint --strict` **49/49 (100.0%)** 0 警告、`qa:visual` **8/8 PASS · 0 报错 · 0px 溢出**、**大文件告警 0** |
 | **M8** | **文明规则异化 · 海陆群岛 · 动态昼夜/霜冬 · 肉鸽远征模式**（8 文明专属规则机制 + 码头/战船/群岛图 + 无缝战略缩放 + 5 关肉鸽遗物远征） | 📋 已规划 | 详见 [INNOVATION_GAMEPLAY_BLUEPRINT.md](./INNOVATION_GAMEPLAY_BLUEPRINT.md) |
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/` — M7 时代双路线 · 帝国敕令 · 主动战技 · 反攻城/重炮 · 资产 Wave 5）
+## 2. 当前活跃工单（`docs/tasks/`）
 
-| 工单 | 主题 | 负责线 | 文件边界（严格零重叠） | 状态 |
-| :--- | :--- | :--- | :--- | :---: |
-| [TASK-039](./tasks/TASK-039-m7-age-branches-edicts-abilities-ram-garrison.md) | 时代双路线晋升 · 帝国威望与敕令 · 主动战技 · 冲车进驻加速 · 炮弹/弩矢 | Codex 1 | `sim/systems/{abilities-edicts,combat,movement,economy,influence,trade-civic}.ts`, `sim/engine.ts`, `sim/engine/{command-dispatcher,entity-lifecycle,production-phase,snapshot-builder,unit-orders}.ts` | 🔄 进行中 |
-| [TASK-040](./tasks/TASK-040-assets-wave5-new-siege-6-civ-tcs-and-late-pbr.md) | 3D 资产 Wave 5：重弩炮/加农炮 + 6 大非西欧主城 + 冲车/投石车/僧侣/大学 12 件 PBR | Codex 2 | `packages/assets-gen/**`, `packages/client/public/assets/**` | 🔄 进行中 |
-| [TASK-041](./tasks/TASK-041-m7-age-branch-ui-edicts-abilities-sfx-and-ai.md) | 时代双选弹窗 · 威望敕令栏 · 战技 `[F]` 与冲车进驻交互 · 炮鸣号角 · AI 适配 | Codex 3 | `sim/ai/{strategic-director,hierarchical-ai}.ts`, `client/src/{app,ui,audio}/**` | 🔄 进行中 |
-| [TASK-042](./tasks/TASK-042-m7-ability-auras-cannonball-vfx-and-edict-fx.md) | 主动战技 3D 光环 · 加农炮火球爆炸与冲击波 · 冲车满载徽记 · 敕令金光脉冲 | Codex 4 | `client/src/render/{ability-fx,world-renderer,vfx-system,building-lifecycle-fx,minimap}.ts` | 🔄 进行中 |
+> M7 全部 4 条工单（`TASK-039..042`）均已验收合并并归档至 `docs/tasks/archive/`。下一阶段（M8 动态四季/霜冬冰河 · 海陆群岛 · 肉鸽远征模式 / Wave 6 其余 6 文明民居与 8 精锐高模）待立项派发。
 
 ### 3D 次世代 PBR 资产升级波次追踪（目标：全库视觉 100% 齐平）
 - **Wave 1 (✅ M4A 已完工 · 8 件)**：`oak_tree`, `pine_tree`, `gold_mine`, `town_center_west_europe_dark`, `castle_west_europe_castle`, `villager`, `knight`, `archer`
 - **Wave 2 (✅ M4B 已完工 · 10 件)**：`stone_gate`, `palisade_gate`, `trade_cart`, `neutral_market`, `outpost`, `king`（6 新高模）+ `stone_wall`, `watch_tower_feudal`, `stone_mine`, `spearman`（4 高反差重制）
 - **Wave 3 (✅ M5 已完工 · 10 件)**：`house_west_europe_{dark,feudal}`, `barracks_west_europe_dark`, `archery_range_west_europe_feudal`, `stable_west_europe_feudal`, `lumber_camp_dark`, `mining_camp_dark`, `mill_dark`, `militia`, `scout_cavalry`
 - **Wave 4 (✅ M6 已完工 · 10 件)**：`sheep`, `deer`, `berry_bush`, `palm_tree`, `farm`, `blacksmith_west_europe_feudal`, `market_west_europe_feudal`, `monastery_west_europe_castle`, `siege_workshop_west_europe_castle`, `sacred_site`
-- **Wave 5 (🔄 M7 进行中 · 12 件，完工后累计 50 件次世代 PBR)**：`springald`, `bombard_cannon`, 其余 6 大非西欧文明城镇中心 (`town_center_*_dark`), `battering_ram`, `mangonel`, `monk`, `university_west_europe_castle`
+- **Wave 5 (✅ M7 已完工 · 12 件，累计 50 件次世代 PBR)**：`springald`, `bombard_cannon`, 其余 6 大非西欧文明城镇中心 (`town_center_*_dark`), `battering_ram`, `mangonel`, `monk`, `university_west_europe_castle`
 - **Wave 6 (📋 后续)**：其余 6 大文明民居、8 精锐兵种高模精雕、`wonder` 奇观与地形贴图 Normal/Roughness 配套升级
 
 ---
@@ -98,3 +93,7 @@
 | [TASK-036](./tasks/archive/TASK-036-assets-wave4-sheep-eco-midgame-buildings-sacred-site.md) | 3D 资产 Wave 4：绵羊/鹿/浆果/棕榈/农田 + 中盘四大建筑 + 神圣遗址 10 件 PBR 精雕 | Codex 2 | ✅ |
 | [TASK-037](./tasks/archive/TASK-037-m6-civ-asymmetry-auto-farm-ring-co-commander-ui.md) | 8 文明规则 `hooks` 配置 · 地图神圣遗址 · 磨坊吸附农田圈 · 分权 AI 副官 UI | Codex 3 | ✅ |
 | [TASK-038](./tasks/archive/TASK-038-m6-influence-rings-sacred-site-and-civ-fx.md) | 建筑空间影响圈虚环 · 神圣遗址占领圣环与进度 · 文明特效反馈 · 小地图星标 | Codex 4 | ✅ |
+| [TASK-039](./tasks/archive/TASK-039-m7-age-branches-edicts-abilities-ram-garrison.md) | 时代双路线晋升 · 帝国威望与敕令 · 主动战技 · 冲车进驻加速 · 重弩/加农炮弹道 | Codex 1 | ✅ |
+| [TASK-040](./tasks/archive/TASK-040-assets-wave5-new-siege-6-civ-tcs-and-late-pbr.md) | 3D 资产 Wave 5：重弩炮/加农炮 + 6 大非西欧文明主城 + 冲车/投石车/僧侣/大学 12 件 PBR | Codex 2 | ✅ |
+| [TASK-041](./tasks/archive/TASK-041-m7-age-branch-ui-edicts-abilities-sfx-and-ai.md) | 时代双路线弹窗 · 威望敕令栏 · 战技 `[F]` 与冲车进驻交互 · 炮鸣号角音效 · AI 适配 | Codex 3 | ✅ |
+| [TASK-042](./tasks/archive/TASK-042-m7-ability-auras-cannonball-vfx-and-edict-fx.md) | 主动战技 3D 光环 · 加农炮炽热弹道与冲击波 · 冲车满载徽记 · 敕令金光脉冲 | Codex 4 | ✅ |

@@ -1,4 +1,5 @@
 import { PassabilityDomain, type EntityDef, type EntityId, type PlayerId, type Vec2i } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
 import { SpatialHashGrid, StateHasher, atan2MilliDeg, distMilli, isqrt, milliToTile, tileToMilliCenter } from '@empire/math';
 import { clearSweep, exitPoint, standingPoint, type TravelProfile } from '../nav/clearance.js';
 import { MarchPlanner, planRoute, type MarchOrder } from '../nav/march.js';
@@ -9,10 +10,12 @@ import { resolveContacts } from '../nav/contact.js';
 import { aroundParked } from '../nav/parked-path.js';
 import { OrcaSolver, type OrcaAgent } from '../nav/orca.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { abilityEffects, edictEffects } from './abilities-edicts.js';
 import { computeInteractReach, isWithinInteractReach } from './economy.js';
 
 export interface MovementContext {
   tick: number;
+  registry: ContentRegistry;
   entities: Map<EntityId, SimEntity>;
   players: Map<PlayerId, SimPlayerState>;
   spatial: SpatialHashGrid;
@@ -82,26 +85,31 @@ function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): SimEntit
 
 const workSlots = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]] as const;
 
-function workApproach(ctx: MovementContext, e: SimEntity, target: SimEntity, p: TravelProfile): Vec2i[] {
+function workApproach(ctx: MovementContext, e: SimEntity, target: SimEntity, p: TravelProfile, rotate = 0): Vec2i[] {
   const def = ctx.getDef(target);
   const fp = def.footprint;
   const halfX = (fp.tilesX ?? 1) * 500, halfY = (fp.tilesY ?? 1) * 500;
   const gap = p.radius + 70;
-  const coworkers: { position: Vec2i; radius: number }[] = [];
+  const blockers: { position: Vec2i; radius: number }[] = [];
+  let hasCoworker = false;
+  const checkRadiusSq = (Math.max(halfX, halfY) + gap + 1200) ** 2;
   for (const other of ctx.entities.values()) {
-    if (other.id === e.id || workTargetId(other) !== target.id) continue;
-    coworkers.push({
-      position: other.waypoints.at(-1) ?? other,
-      radius: ctx.getDef(other).footprint.radiusMilli ?? 300,
-    });
+    if (other.id === e.id || other.action === 'dead' || other.garrisonedInId !== undefined) continue;
+    const oDef = ctx.getDef(other);
+    if (!oDef.locomotion) continue;
+    const sameJob = workTargetId(other) === target.id;
+    if (sameJob) hasCoworker = true;
+    const position = sameJob ? (other.waypoints.at(-1) ?? other) : other;
+    if (!sameJob && (position.x - target.x) ** 2 + (position.y - target.y) ** 2 > checkRadiusSq) continue;
+    blockers.push({ position, radius: oDef.footprint.radiusMilli ?? 300 });
   }
   const candidates: { point: Vec2i; rank: number; travel: number; taken: boolean }[] = [];
   for (let rank = 0; rank < workSlots.length; rank++) {
-    const [dx, dy] = workSlots[(e.id + rank) % workSlots.length]!;
+    const [dx, dy] = workSlots[(e.id + rank + rotate) % workSlots.length]!;
     const add = (x: number, y: number) => {
       const point = { x: target.x + x, y: target.y + y };
       if (!clearSweep(ctx.nav, point, point, p)) return false;
-      const taken = coworkers.some(({ position, radius }) =>
+      const taken = blockers.some(({ position, radius }) =>
         (point.x - position.x) ** 2 + (point.y - position.y) ** 2 < (p.radius + radius) ** 2);
       candidates.push({ point, rank, travel: (point.x - e.x) ** 2 + (point.y - e.y) ** 2, taken });
       return true;
@@ -125,7 +133,7 @@ function workApproach(ctx: MovementContext, e: SimEntity, target: SimEntity, p: 
       }
     }
   }
-  const share = def.resourceNode?.isFarm || coworkers.length > 0;
+  const share = def.resourceNode?.isFarm || hasCoworker;
   candidates.sort((a, b) => Number(a.taken) - Number(b.taken)
     || (share ? a.rank - b.rank : 0) || a.travel - b.travel || a.rank - b.rank);
   for (const { point } of candidates) {
@@ -246,12 +254,17 @@ export class MovementSystem {
     for (const id of ids) {
       const e = ctx.entities.get(id)!;
       const def = ctx.getDef(e);
-      const speed = def.locomotion?.speedMilliPerTick;
-      if (!speed || e.action === 'dead' || e.garrisonedInId !== undefined) {
+      const baseSpeed = def.locomotion?.speedMilliPerTick;
+      if (!baseSpeed || e.action === 'dead' || e.garrisonedInId !== undefined) {
         this.memory.delete(id);
         continue;
       }
-      const p = { mask: def.footprint.passabilityMask, team: ctx.players.get(e.ownerId)?.team, radius: def.footprint.radiusMilli ?? 300 };
+      const owner = ctx.players.get(e.ownerId);
+      const skillPct = abilityEffects(ctx.registry, e)?.speedPct ?? 0;
+      const edictPct = def.tags.includes('military') ? edictEffects(ctx.registry, owner)?.unitSpeedPct ?? 0 : 0;
+      const crewPct = (def.garrison?.speedBonusPerUnitPercent ?? 0) * e.garrisonedIds.length;
+      const speed = Math.trunc(baseSpeed * (100 + crewPct) * Math.max(0, 100 + skillPct + edictPct) / 10_000);
+      const p = { mask: def.footprint.passabilityMask, team: owner?.team, radius: def.footprint.radiusMilli ?? 300 };
       const state = this.memory.get(id) ?? { vx: 0, vy: 0, remaining: 0, since: ctx.tick, attempts: 0, revision: -1, engaged: false, lastTravel: ctx.tick };
       this.memory.set(id, state);
       if (state.revision !== ctx.nav.revision) {
@@ -259,7 +272,7 @@ export class MovementSystem {
       }
       if (state.exit) state.revision = ctx.nav.revision;
       else this.prepare(ctx, e, state, p, def);
-      agents.set(id, { id, x: e.x, y: e.y, vx: state.vx, vy: state.vy, speed, radius: p.radius, layer: p.mask & PassabilityDomain.AIR, moving: !!state.exit || e.waypoints.length > 0 });
+      agents.set(id, { id, x: e.x, y: e.y, vx: state.vx, vy: state.vy, speed, radius: p.radius, layer: p.mask & PassabilityDomain.AIR, moving: speed > 0 && (!!state.exit || e.waypoints.length > 0) });
       const march = ctx.march.orders.get(id);
       if (march?.shared && !state.engaged && !state.exit && e.action === 'moving' && e.waypoints.length) {
         approachers.push({ id, position: e, route: e.waypoints, order: march });
@@ -322,11 +335,21 @@ export class MovementSystem {
               e.waypoints.splice(0, reached ? 1 : 0, ...detour);
               state.docking = true;
             } else {
-              state.escape = bypass(ctx, e, next, p, state, agents);
+              const nearBerth = e.waypoints.length === 1 && distMilli(e.x, e.y, next.x, next.y) <= 3000;
+              const workId = nearBerth && state.attempts % 2 === 0 && ctx.getDef(e).gatherer ? workTargetId(e) : undefined;
+              const workTarget = workId !== undefined ? ctx.entities.get(workId) : undefined;
+              const alt = workTarget && workTarget.action !== 'dead'
+                ? workApproach(ctx, e, workTarget, p, state.attempts) : [];
+              if (alt.length) {
+                e.waypoints = alt;
+                state.docking = false;
+              } else {
+                state.escape = bypass(ctx, e, next, p, state, agents);
+              }
             }
             state.route = e.waypoints;
-            state.checkpoint = next;
-            state.remaining = distMilli(e.x, e.y, next.x, next.y);
+            state.checkpoint = e.waypoints[0];
+            state.remaining = e.waypoints[0] ? distMilli(e.x, e.y, e.waypoints[0].x, e.waypoints[0].y) : 0;
           }
         }
         state.since = ctx.tick;
@@ -429,6 +452,12 @@ export class MovementSystem {
     e.y += v.y;
     e.facingMilliDeg = atan2MilliDeg(v.y, v.x);
     e.z = (ctx.elevation[milliToTile(e.y) * ctx.mapWidth + milliToTile(e.x)] ?? 1) * 750;
+    for (const id of e.garrisonedIds) {
+      const rider = ctx.entities.get(id)!;
+      rider.x = e.x;
+      rider.y = e.y;
+      rider.z = e.z;
+    }
     state.vx = v.x;
     state.vy = v.y;
     if (Math.abs(v.x) + Math.abs(v.y) >= 15) state.lastTravel = ctx.tick;

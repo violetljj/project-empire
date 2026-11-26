@@ -7,14 +7,17 @@ import {
   type Vec2i,
   type WeaponDef,
 } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type StateHasher } from '@empire/math';
 import { planRoute } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState, SimProjectile } from '../types.js';
+import { abilityEffects, edictEffects } from './abilities-edicts.js';
 import { getStance, isHostile } from './diplomacy.js';
 
 export interface CombatContext {
   tick: number;
+  registry: ContentRegistry;
   entities: Map<EntityId, SimEntity>;
   players: Map<PlayerId, SimPlayerState>;
   projectiles: SimProjectile[];
@@ -36,9 +39,15 @@ export function computeArmorClassDamage(
   armorByClass: Readonly<Record<string, number>>,
   attackerElev: number,
   targetElev: number,
+  targetDef?: EntityDef,
 ): number {
   let raw = 0;
   for (const [cls, atk] of Object.entries(attackByClass)) {
+    // Siege weapons carry separate bonuses for engines, buildings and masonry.
+    // A blast can cover all three, so resolve these against each actual victim.
+    if (targetDef && ((cls === 'building' && targetDef.kind !== 'building') ||
+        (cls === 'siege' && !targetDef.tags.includes('siege')) ||
+        (cls === 'stone_defense' && armorByClass.stone_defense === undefined))) continue;
     const armor = armorByClass[cls as ArmorClass] ?? 0;
     if (atk > armor) raw += atk - armor;
   }
@@ -46,6 +55,26 @@ export function computeArmorClassDamage(
   if (attackerElev > targetElev) return Math.max(1, Math.trunc((base * 125) / 100));
   if (attackerElev < targetElev) return Math.max(1, Math.trunc((base * 75) / 100));
   return base;
+}
+
+function damageAtTarget(ctx: CombatContext, target: SimEntity, def: EntityDef,
+  attack: Readonly<Record<string, number>>, sourceElevation: number): number {
+  let armor = def.health?.armorByClass ?? {};
+  if (def.kind === 'unit') {
+    const edictArmor = edictEffects(ctx.registry, ctx.players.get(target.ownerId))?.armorAdd ?? 0;
+    const ability = abilityEffects(ctx.registry, target);
+    const melee = edictArmor + (ability?.meleeArmorAdd ?? 0);
+    const pierce = edictArmor + (ability?.pierceArmorAdd ?? 0);
+    if (melee || pierce) armor = { ...armor, melee: (armor.melee ?? 0) + melee, pierce: (armor.pierce ?? 0) + pierce };
+  }
+  const elevation = ctx.elevation[milliToTile(target.y) * ctx.mapWidth + milliToTile(target.x)] ?? 1;
+  return computeArmorClassDamage(attack, armor, sourceElevation, elevation, def);
+}
+
+function projectileKind(weapon: WeaponDef, attacker: EntityDef): SimProjectile['kind'] {
+  if (weapon.id.includes('cannonball') || attacker.tags.includes('gunpowder')) return 'cannonball';
+  if (weapon.id.includes('bolt') || attacker.tags.includes('anti_siege')) return 'bolt';
+  return weapon.splashRadiusMilli > 0 ? 'boulder' : 'arrow';
 }
 
 export function stepCombatSystem(ctx: CombatContext): void {
@@ -147,8 +176,10 @@ export function stepCombatSystem(ctx: CombatContext): void {
     attacker.facingMilliDeg = atan2MilliDeg(aim.y - attacker.y, aim.x - attacker.x);
 
     if (attacker.attackCooldownTicks > 0) continue;
-    const defense = aDef.kind === 'unit' ? ctx.influenceBonusPct(attacker) : 0;
-    attacker.attackCooldownTicks = Math.max(1, Math.round(weapon.reloadTicks * (100 - defense) / 100));
+    const cooldownPct = aDef.kind === 'unit' ? ctx.influenceBonusPct(attacker) +
+      (edictEffects(ctx.registry, owner)?.attackCooldownPct ?? 0) +
+      (abilityEffects(ctx.registry, attacker)?.attackCooldownPct ?? 0) : 0;
+    attacker.attackCooldownTicks = Math.max(1, Math.round(weapon.reloadTicks * (100 - cooldownPct) / 100));
     recentCombat.set(attacker, ctx.tick);
 
     const aElev = ctx.elevation[milliToTile(attacker.y) * ctx.mapWidth + milliToTile(attacker.x)] ?? 1;
@@ -164,10 +195,12 @@ export function stepCombatSystem(ctx: CombatContext): void {
     if (weapon.projectileSpeedMilliPerTick <= 0) {
       if (!target) continue;
       const tDef = ctx.getDef(target);
-      const tElev = ctx.elevation[milliToTile(target.y) * ctx.mapWidth + milliToTile(target.x)] ?? 1;
       const angle = incomingAngle(target, attacker);
       const braced = chargeBonus > 0 && target.bracing && angle < 60_000;
-      const dmg = computeArmorClassDamage(damage, tDef.health?.armorByClass ?? {}, aElev, tElev);
+      const crew = tDef.kind === 'building' && aDef.locomotion && aDef.garrison && aDef.tags.includes('siege')
+        ? attacker.garrisonedIds.length : 0;
+      const blow = crew ? { ...damage, building: (damage.building ?? 0) + crew * 20 } : damage;
+      const dmg = damageAtTarget(ctx, target, tDef, blow, aElev);
       dealDamage(ctx, target, flankingDamage(dmg, tDef, angle) + (braced ? 0 : chargeBonus), attacker, attacker.ownerId);
       if (braced) dealDamage(ctx, attacker, 12, target, target.ownerId);
     } else {
@@ -181,7 +214,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
           ownerId: attacker.ownerId,
           sourceEntityId: attacker.id,
           targetEntityId: target?.id,
-          kind: weapon.splashRadiusMilli > 0 ? 'boulder' : 'arrow',
+          kind: projectileKind(weapon, aDef),
           x: attacker.x,
           y: attacker.y,
           z: attacker.z + 900,
@@ -226,13 +259,7 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, order
       if (hitDistSq <= radiusSq) {
         const def = ctx.getDef(entity);
         if (!def.health) continue;
-        const tElev = ctx.elevation[milliToTile(entity.y) * ctx.mapWidth + milliToTile(entity.x)] ?? 1;
-        const dmg = computeArmorClassDamage(
-          proj.damageByClass,
-          def.health.armorByClass,
-          proj.sourceElevation,
-          tElev,
-        );
+        const dmg = damageAtTarget(ctx, entity, def, proj.damageByClass, proj.sourceElevation);
         dealDamage(ctx, entity, 4 * hitDistSq > radiusSq ? Math.max(1, Math.trunc(dmg * 60 / 100)) : dmg, source, proj.ownerId);
       }
     }
@@ -242,16 +269,15 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, order
     if (owner && getStance(owner, target.ownerId) === 'ally') return;
     const def = ctx.getDef(target);
     if (!def.health) return;
-    const tElev = ctx.elevation[milliToTile(target.y) * ctx.mapWidth + milliToTile(target.x)] ?? 1;
-    const dmg = computeArmorClassDamage(
-      proj.damageByClass,
-      def.health.armorByClass,
-      proj.sourceElevation,
-      tElev,
-    );
+    const dmg = damageAtTarget(ctx, target, def, proj.damageByClass, proj.sourceElevation);
     const angle = incomingAngle(target, { x: proj.startX, y: proj.startY });
     dealDamage(ctx, target, flankingDamage(dmg, def, angle) + projectileChargeBonus(proj), source, proj.ownerId);
   }
+}
+
+export function veteranHitPoints(hp: number, ranks: number): number {
+  for (let rank = 0; rank < ranks; rank++) hp = Math.trunc(hp * 115 / 100);
+  return hp;
 }
 
 function dealDamage(ctx: CombatContext, target: SimEntity, dmg: number, source: SimEntity | undefined, ownerId: PlayerId): void {
@@ -268,8 +294,8 @@ function dealDamage(ctx: CombatContext, target: SimEntity, dmg: number, source: 
     source.killCount = (source.killCount ?? 0) + 1;
     if (source.killCount === 3 || source.killCount === 7) {
       source.veteranRank = source.killCount === 3 ? 1 : 2;
-      source.maxHp = Math.trunc(source.maxHp * 115 / 100);
-      source.hp = Math.trunc(source.hp * 115 / 100);
+      source.maxHp = veteranHitPoints(source.maxHp, 1);
+      source.hp = veteranHitPoints(source.hp, 1);
     }
   }
 }
@@ -326,11 +352,14 @@ function updateMomentum(ctx: CombatContext, e: SimEntity): void {
   if (!cavalry && !pike) return;
   const last = motion.get(e);
   const distance = last ? distMilli(last.x, last.y, e.x, e.y) : 0;
-  const still = distance ? 0 : Math.min(11, (last?.still ?? 0) + 1);
+  // An ability grants readiness before this phase, without any travelled distance.
+  const instantCharge = cavalry && e.chargeReady && e.chargeDistMilli === 0;
+  const still = distance || instantCharge ? 0 : Math.min(11, (last?.still ?? 0) + 1);
   motion.set(e, { x: e.x, y: e.y, still });
   if (pike) e.bracing = distance === 0 && e.garrisonedInId === undefined && (e.action === 'idle' || e.action === 'attacking');
   if (cavalry) {
-    e.chargeDistMilli = still > 10 || e.garrisonedInId !== undefined ? 0 : Math.min(2500, (e.chargeDistMilli ?? 0) + distance);
+    const accumulated = instantCharge ? 2500 : (e.chargeDistMilli ?? 0) + distance;
+    e.chargeDistMilli = still > 10 || e.garrisonedInId !== undefined ? 0 : Math.min(2500, accumulated);
     e.chargeReady = e.chargeDistMilli >= 2500;
   }
 }

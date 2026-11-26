@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T20:07:17.303Z",
+  "generatedAt": "2026-11-26T20:36:16.885Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -1311,6 +1311,46 @@
       "expectsTeamColor": false,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "springald",
+      "url": "/assets/models/units/springald.glb",
+      "logicalKey": "springald",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        0.84,
+        0.84
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "bombard_cannon",
+      "url": "/assets/models/units/bombard_cannon.glb",
+      "logicalKey": "bombard_cannon",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        0.96,
+        0.96
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
     }
   ],
   "textures": {
@@ -1402,6 +1442,8 @@
     "neutral_market": "/assets/icons/neutral_market.png",
     "trade_cart": "/assets/icons/trade_cart.png",
     "king": "/assets/icons/king.png",
-    "sacred_site": "/assets/icons/sacred_site.png"
+    "sacred_site": "/assets/icons/sacred_site.png",
+    "springald": "/assets/icons/springald.png",
+    "bombard_cannon": "/assets/icons/bombard_cannon.png"
   }
 }

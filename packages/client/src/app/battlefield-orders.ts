@@ -31,7 +31,8 @@ export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolea
   const owner = game.latestSnapshot?.players.find(p => p.playerId === 0);
   const builders = getSelectedEntities().filter(e => e.ownerId === 0 && registry.getEntity(e.defId).gatherer).map(e => e.id);
   if (!owner || !game.worker || !builders.length) return;
-  const cost = registry.resolveEntityDef(defId, owner.civId, owner.age, new Set(owner.researchedTechIds)).cost!;
+  const cost = registry.resolveEntityDef(defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
+    new Set(Object.values(owner.chosenAgeBranches ?? {}))).cost!;
   const budget = Math.min(...(['food', 'wood', 'gold', 'stone'] as const).filter(r => cost[r] > 0)
     .map(r => Math.floor(owner.resources[r] / cost[r])));
   const tiles = path.filter(p => canPlaceBuildingPreview(p.x, p.y, 1, 1)).slice(0, budget);
@@ -234,15 +235,26 @@ function relationTo(ownerId: number) {
   return { friendly, mutual: friendly && (ownerId === 0 || stanceToward(other, own) === 'ally') };
 }
 
-function civicOrder(sel: EntityRenderState[], target: EntityRenderState): 'trade' | 'repair' | undefined {
+function passengersFor(sel: EntityRenderState[], target: EntityRenderState): EntityRenderState[] {
+  if (target.kind !== 'unit' || target.ownerId !== game.latestSnapshot?.viewerPlayerId) return [];
+  const carrier = registry.getEntity(target.defId).garrison;
+  if (!carrier) return [];
+  return sel.filter(e => e.ownerId === target.ownerId && e.kind === 'unit' && e.id !== target.id &&
+    registry.getEntity(e.defId).tags.some(tag => carrier.allowedTags.includes(tag)));
+}
+
+function civicOrder(sel: EntityRenderState[], target: EntityRenderState, preferRepair = false): 'trade' | 'repair' | 'garrison' | undefined {
   if ((target.constructionProgress ?? 1) < 1 || target.action === 'dead') return;
   const def = registry.getEntity(target.defId);
   const allied = relationTo(target.ownerId).mutual;
   const post = target.ownerId === GAIA_PLAYER_ID && def.tags.includes('neutral_market');
   if ((post || (allied && target.ownerId !== 0 && def.tags.includes('market'))) &&
       sel.some(e => registry.getEntity(e.defId).tags.includes('trade'))) return 'trade';
-  if (allied && target.hp < target.maxHp && (target.kind === 'building' || def.tags.includes('siege')) &&
-      sel.some(e => registry.getEntity(e.defId).gatherer)) return 'repair';
+  const canRepair = allied && target.hp < target.maxHp && (target.kind === 'building' || def.tags.includes('siege')) &&
+    sel.some(e => registry.getEntity(e.defId).gatherer);
+  if (preferRepair && canRepair) return 'repair';
+  if (passengersFor(sel, target).length) return 'garrison';
+  if (canRepair) return 'repair';
 }
 
 // Keep hover text consistent with the right-click command, including newly negotiated alliances.
@@ -254,6 +266,13 @@ export function updateCivicHover(): void {
   const order = civicOrder(getSelectedEntities().filter(e => e.ownerId === 0), target);
   if (order === 'trade') badge.subtitle = '右键建立商路';
   else if (order === 'repair') badge.subtitle = `耐久 ${target.hp}/${target.maxHp} · 右键修理`;
+  else if (order === 'garrison') {
+    const capacity = registry.getEntity(target.defId).garrison!.capacity;
+    badge.subtitle = `进驻 ${target.garrisonCount ?? 0}/${capacity} · 右键登车`;
+    if (target.hp < target.maxHp && getSelectedEntities().some(e => e.ownerId === target.ownerId && registry.getEntity(e.defId).gatherer)) {
+      badge.subtitle += ' · Shift+右键修理';
+    }
+  }
   else if (target.ownerId > 0 && relationTo(target.ownerId).friendly) badge.subtitle = `友军 · ${target.hp}/${target.maxHp}`;
   else return;
   badge.accentColor = '#80bc9e';
@@ -299,8 +318,15 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
 
   const vils = sel.filter((e) => e.defId === 'villager').map((e) => e.id);
   if (targetEntity) {
-    const order = civicOrder(sel, targetEntity);
-    if (order === 'repair') {
+    const order = civicOrder(sel, targetEntity, ev.shiftKey);
+    if (order === 'garrison') {
+      const seats = registry.getEntity(targetEntity.defId).garrison!.capacity - (targetEntity.garrisonCount ?? 0);
+      if (seats <= 0) { showToast('乘员已满', 'warn'); return; }
+      const passengers = passengersFor(sel, targetEntity).slice(0, seats).map(e => e.id);
+      cancelWallConstruction(passengers);
+      sendCommand({ type: 'garrison', playerId: targetEntity.ownerId, entityIds: passengers, buildingId: targetEntity.id });
+      sound.playOrderMove();
+    } else if (order === 'repair') {
       cancelWallConstruction(vils);
       sendCommand({ type: 'repair', playerId: 0, entityIds: vils, targetEntityId: targetEntity.id });
       sound.playBuildPlace();

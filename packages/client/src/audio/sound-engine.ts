@@ -139,6 +139,8 @@ export class SoundEngine {
   playDiplomacyHorn(stance: 'ally' | 'neutral' | 'enemy'): void { this.sfx?.playDiplomacyHorn(stance); }
   playMapFlare(): void { this.sfx?.playMapFlare(); }
   playCombatHit(kind: 'sword' | 'arrow' | 'siege'): void { this.sfx?.playCombatHit(kind); }
+  playCannonBlast(): void { this.sfx?.playCannonBlast(); }
+  playRoyalEdictHorn(): void { this.sfx?.playRoyalEdictHorn(); }
   playAgeUpHorn(): void { if (this.sfx) this.music?.playStinger('age'); }
   playVictoryFanfare(won: boolean): void { if (this.sfx) this.music?.playStinger(won ? 'victory' : 'defeat'); }
 }
