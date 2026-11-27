@@ -397,7 +397,8 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       const ids = passengers.map(e => e.id);
       cancelWallConstruction(ids);
       sendCommand({ type: 'garrison', playerId: targetEntity.ownerId, entityIds: ids, buildingId: targetEntity.id });
-      sound.playOrderMove(registry.getEntity(passengers[0]!.defId).tags);
+      if (targetEntity.defId === 'stone_wall') sound.playWallMount(true);
+      else sound.playOrderMove(registry.getEntity(passengers[0]!.defId).tags);
     } else if (order === 'repair') {
       const vils = units.filter(e => registry.getEntity(e.defId).tags.includes('villager')).map(e => e.id);
       if (!ev.shiftKey) cancelWallConstruction(vils);

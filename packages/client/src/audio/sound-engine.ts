@@ -1,9 +1,22 @@
 import type { AgeId, ArchStyleId, SeasonId, TurretUpgradeId } from '@empire/contracts';
-import { AmbienceBed } from './ambience-bed.js';
+import { AmbienceBed, type SceneAmbienceMix } from './ambience-bed.js';
 import { FoleySynth, type BeastVoice, type GunpowderSound, type ProjectileRelease } from './foley-synth.js';
 export type { GunpowderSound } from './foley-synth.js';
 import { MedievalMusic } from './medieval-music.js';
-import { ReverbBus, readAudioPreferences, volume, writeAudioPreferences } from './reverb-bus.js';
+import { ReverbBus, readAudioPreferences, volume, writeAudioPreferences, type VoiceLanguage } from './reverb-bus.js';
+import { VoiceBank, type NarratorId, type VoiceClipId } from './voice-bank.js';
+
+function unitReply(tags: readonly string[], order: 'select' | 'move' | 'attack'): VoiceClipId | undefined {
+  if (tags.some(t => t === 'resource' || t === 'building' || t === 'gaia' || t === 'wildlife' || t === 'herdable')) return;
+  if (tags.includes('ship')) return 'ship_order';
+  if (tags.includes('siege')) return 'siege_order';
+  if (tags.includes('villager') && order !== 'attack') return order === 'select' ? 'villager_select' : 'villager_work';
+  if (tags.includes('cavalry')) return order === 'attack' ? 'cavalry_attack' : 'cavalry_select';
+  if (order !== 'move' && tags.some(t => t === 'archer' || t === 'ranged' || t === 'gunpowder')) {
+    return order === 'attack' ? 'ranged_attack' : 'ranged_select';
+  }
+  return order === 'attack' ? 'infantry_attack' : order === 'move' ? 'infantry_move' : 'infantry_select';
+}
 
 /** The client owns one mix. No AudioContext or scheduling timer exists before a user gesture. */
 export class SoundEngine {
@@ -13,6 +26,8 @@ export class SoundEngine {
   private foley?: FoleySynth;
   private music?: MedievalMusic;
   private ambience?: AmbienceBed;
+  private voices?: VoiceBank;
+  private selectedTags: readonly string[] = [];
   private archStyle: ArchStyleId = 'generic';
   private age: AgeId = 'dark';
   private civId?: string;
@@ -20,6 +35,8 @@ export class SoundEngine {
   private parked = false;
   private combatIntensity = 0;
   private countdownTension = 0;
+  private homeMode = true;
+  private readonly sceneAmbience: SceneAmbienceMix = { water: 0, town: 0, fire: 0, battle: 0 };
   private season?: SeasonId;
   private waterFrozen?: boolean;
 
@@ -55,6 +72,8 @@ export class SoundEngine {
   }
 
   private releaseAudio(): void {
+    this.voices?.dispose();
+    this.voices = undefined;
     this.music?.stop();
     this.ambience?.stop();
     this.bus?.dispose();
@@ -78,14 +97,17 @@ export class SoundEngine {
       try {
         this.ctx = new AudioCtx();
         this.bus = new ReverbBus(this.ctx, this.preferences);
+        this.voices = new VoiceBank(this.ctx, this.bus.voiceInput, this.preferences.voiceLanguage);
         this.foley = new FoleySynth(this.ctx, this.bus.sfxInput);
         this.music = new MedievalMusic(this.ctx, this.bus.musicInput, this.bus.sfxInput);
         this.ambience = new AmbienceBed(this.ctx, this.bus.sfxInput);
+        this.music.setHomeMode(this.homeMode);
         this.music.setMusicalContext(this.archStyle, this.age, this.civId);
         this.music.setCombatIntensity(this.combatIntensity);
         this.music.setCountdownTension(this.countdownTension);
         this.ambience.setCombatIntensity(this.combatIntensity);
         this.ambience.setSeasonAmbience(this.season);
+        this.ambience.setSceneAmbience(this.sceneAmbience);
         this.ctx.onstatechange = () => this.syncPlayback();
       } catch {
         // An unavailable audio device leaves gameplay usable; retry on the next gesture.
@@ -103,6 +125,7 @@ export class SoundEngine {
   private syncPlayback(): void {
     this.bus?.apply(this.preferences, this.inForeground);
     const audible = this.ctx?.state === 'running' && this.inForeground && !this.preferences.muted;
+    if (!audible || this.preferences.voiceVolume === 0) this.voices?.stop();
     if (audible && this.preferences.musicEnabled && this.preferences.musicVolume > 0) this.music?.start();
     else this.music?.stop();
     if (audible && this.preferences.sfxVolume > 0) this.ambience?.start();
@@ -142,6 +165,21 @@ export class SoundEngine {
     this.music?.setCountdownTension(level);
   }
 
+  setHomeMode(home: boolean): void {
+    if (this.homeMode === home) return;
+    this.homeMode = home;
+    this.voices?.stop();
+    this.selectedTags = [];
+    this.music?.setHomeMode(home);
+  }
+
+  setSceneAmbience(mix: SceneAmbienceMix): void {
+    const prev = this.sceneAmbience;
+    if (prev.water === mix.water && prev.town === mix.town && prev.fire === mix.fire && prev.battle === mix.battle) return;
+    Object.assign(prev, mix);
+    this.ambience?.setSceneAmbience(prev);
+  }
+
   setSeasonAmbience(season?: SeasonId, waterFrozen?: boolean): void {
     const frozen = season ? waterFrozen === true : undefined;
     if (this.season === season && this.waterFrozen === frozen) return;
@@ -174,6 +212,20 @@ export class SoundEngine {
     this.saveMix();
   }
 
+  getVoiceLanguage(): VoiceLanguage { return this.preferences.voiceLanguage; }
+  getVoiceVolume(): number { return this.preferences.voiceVolume; }
+
+  setVoiceLanguage(language: VoiceLanguage): void {
+    this.preferences.voiceLanguage = language;
+    this.voices?.setLanguage(language);
+    this.saveMix();
+  }
+
+  setVoiceVolume(v: number): void {
+    this.preferences.voiceVolume = volume(v, this.preferences.voiceVolume);
+    this.saveMix();
+  }
+
   setMusicEnabled(enabled: boolean): void {
     this.preferences.musicEnabled = enabled;
     this.saveMix();
@@ -184,12 +236,32 @@ export class SoundEngine {
       this.preferences.sfxVolume > 0 ? this.foley : undefined;
   }
 
-  playSelectUnit(tags?: readonly string[]): void { this.sfx?.playSelectUnit(tags); }
-  playSelectBuilding(defId?: string, tags?: readonly string[]): void { this.sfx?.playSelectBuilding(defId, tags); }
-  playOrderMove(tags?: readonly string[]): void { this.sfx?.playOrderMove(tags); }
-  playOrderGather(): void { this.sfx?.playOrderGather(); }
-  playOrderAttack(): void { this.sfx?.playOrderAttack(); }
-  playBuildPlace(): void { this.sfx?.playBuildPlace(); }
+  private speak(clip: VoiceClipId | undefined): void {
+    if (clip && this.ctx?.state === 'running' && this.inForeground && !this.preferences.muted &&
+        this.preferences.voiceVolume > 0 && this.preferences.voiceLanguage !== 'off') void this.voices?.play(clip);
+  }
+
+  playNarrator(clip: NarratorId): void { this.speak(clip); }
+
+  playSelectUnit(tags: readonly string[] = []): void {
+    this.selectedTags = tags;
+    this.sfx?.playSelectUnit(tags);
+    this.speak(unitReply(tags, 'select'));
+  }
+  playSelectBuilding(defId?: string, tags?: readonly string[]): void {
+    this.selectedTags = tags ?? ['building'];
+    this.sfx?.playSelectBuilding(defId, tags);
+  }
+  playOrderMove(tags?: readonly string[]): void {
+    this.sfx?.playOrderMove(tags);
+    this.speak(unitReply(tags ?? this.selectedTags, 'move'));
+  }
+  playOrderGather(): void { this.sfx?.playOrderGather(); this.speak('villager_work'); }
+  playOrderAttack(tags?: readonly string[]): void {
+    this.sfx?.playOrderAttack();
+    this.speak(unitReply(tags ?? this.selectedTags, 'attack'));
+  }
+  playBuildPlace(): void { this.sfx?.playBuildPlace(); this.speak('villager_build'); }
   playBuildComplete(): void { this.sfx?.playBuildComplete(); }
   playTrainComplete(): void { this.sfx?.playTrainComplete(); }
   playDepositResource(): void { this.sfx?.playDepositResource(); }
@@ -204,11 +276,25 @@ export class SoundEngine {
   playTributeCoins(): void { this.sfx?.playTributeCoins(); }
   playDiplomacyHorn(stance: 'ally' | 'neutral' | 'enemy'): void { this.sfx?.playDiplomacyHorn(stance); }
   playMapFlare(): void { this.sfx?.playMapFlare(); }
-  playCombatHit(kind: 'sword' | 'arrow' | 'siege'): void { this.sfx?.playCombatHit(kind); }
+  playCombatHit(kind: 'sword' | 'arrow' | 'siege', pan?: number, gain?: number): void { this.sfx?.playCombatHit(kind, pan, gain); }
   playProjectileRelease(kind: ProjectileRelease): void { this.sfx?.playProjectileRelease(kind); }
   playBeastSnarl(kind: BeastVoice): void { this.sfx?.playBeastSnarl(kind); }
-  playUnitFall(heavy = false): void { this.sfx?.playUnitFall(heavy); }
-  playChatChime(code?: string): void { this.sfx?.playChatChime(code); }
+  playUnitFall(heavy = false, pan?: number, gain?: number): void { this.sfx?.playUnitFall(heavy, pan, gain); }
+  playTacticalCallout(kind: 'charge' | 'brace' | 'stakes' | 'wall_breach' | 'ambush', pan?: number, gain?: number): void {
+    this.sfx?.playTacticalCallout(kind, pan, gain);
+  }
+  playAbility(abilityId: string): void { this.sfx?.playAbility(abilityId); }
+  playFormationDeploy(): void { this.sfx?.playFormationDeploy(); }
+  playWallMount(mounted: boolean): void { this.sfx?.playWallMount(mounted); }
+  playTreeFall(pan?: number, gain?: number): void { this.sfx?.playTreeFall(pan, gain); }
+  playBuildingCollapse(pan?: number, gain?: number): void { this.sfx?.playBuildingCollapse(pan, gain); }
+  playMonkChant(pan?: number, gain?: number): void { this.sfx?.playMonkChant(pan, gain); }
+  playRelicChime(): void { this.sfx?.playRelicChime(); }
+  playChatChime(code?: string): void {
+    this.sfx?.playChatChime(code);
+    const taunt = code?.trim();
+    if (taunt === '11' || taunt === '14' || taunt === '21' || taunt === '30') this.speak(`taunt_${taunt}`);
+  }
   playCannonBlast(pan?: number, gain?: number): void { this.sfx?.playCannonBlast(pan, gain); }
   playPetardBlast(): void { this.sfx?.playPetardBlast(); }
   playMatchlock(): void { this.sfx?.playMatchlock(); }
@@ -220,5 +306,8 @@ export class SoundEngine {
   playVeteranPromote(rank = 1): void { this.sfx?.playVeteranPromote(rank); }
   playTechComplete(): void { this.sfx?.playTechComplete(); }
   playAgeUpHorn(): void { if (this.sfx) this.music?.playStinger('age'); }
-  playVictoryFanfare(won: boolean): void { if (this.sfx) this.music?.playStinger(won ? 'victory' : 'defeat'); }
+  playVictoryFanfare(won: boolean): void {
+    if (this.sfx) this.music?.playStinger(won ? 'victory' : 'defeat');
+    this.playNarrator(won ? 'narrator_victory' : 'narrator_defeat');
+  }
 }

@@ -27,3 +27,5 @@ packages/assets-gen/previews/
 .DS_Store
 Thumbs.db
 .vscode/*.log
+
+.env.local

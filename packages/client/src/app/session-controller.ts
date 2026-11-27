@@ -350,6 +350,7 @@ export class SessionController {
     this.closeMatchDialogs();
     this.devDrawer.cancelBrush();
     document.body.classList.toggle('at-home', home);
+    (sound as { setHomeMode?: (value: boolean) => void }).setHomeMode?.(home);
     document.getElementById('hud')!.hidden = home;
     if (home) this.home.show();
     else this.home.hide();
@@ -461,7 +462,8 @@ export class SessionController {
           if (msg.discontinuity || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
             this.rebuildObserverView(msg.snapshot);
           }
-          if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera, this.currentSpeed > 0);
+          if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera,
+            this.currentSpeed > 0, !msg.discontinuity && (!this.playback || this.currentSpeed <= 1));
           if (!game.readOnly && !msg.discontinuity) playSnapshotEvents(msg.snapshot, game.latestSnapshot);
           game.latestSnapshot = msg.snapshot;
           this.techTreeModal.sync(msg.snapshot);
@@ -584,7 +586,7 @@ export class SessionController {
       dismissBootSplash();
       return;
     }
-    this.audio.update(snapshot, null);
+    this.audio.update(snapshot, null, undefined, true, !this.playback && snapshot.tick === 0);
     this.attachBattlefield(world, map);
     const tc = snapshot.entities.find((e) => e.ownerId === game.localPlayerId && e.defId === 'town_center');
     const transport = msg.scenarioId && snapshot.entities.find((e) => e.ownerId === game.localPlayerId && e.defId === 'transport_ship');

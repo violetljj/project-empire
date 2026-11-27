@@ -1,4 +1,5 @@
 import { game, sound } from '../app/game-state.js';
+import { isVoiceLanguage } from '../audio/reverb-bus.js';
 import { campaignDialog } from './campaign-heraldry.js';
 import { hudIcon } from './svg-icons.js';
 import { THEMES, applyTheme, currentTheme, isReducedMotion, setReducedMotion, type ThemeId } from './theme.js';
@@ -59,6 +60,14 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
         <label for="sp-sfx-volume">音效音量</label>
         <input type="range" id="sp-sfx-volume" min="0" max="100" step="1" />
         <output for="sp-sfx-volume" aria-hidden="true"></output>
+        <label for="sp-voice-language">语音语言</label>
+        <select id="sp-voice-language">
+          <option value="zh" lang="zh">中文</option><option value="en" lang="en">English</option>
+          <option value="ja" lang="ja">日本語</option><option value="off">关闭</option>
+        </select>
+        <label for="sp-voice-volume">语音音量</label>
+        <input type="range" id="sp-voice-volume" min="0" max="100" step="1" />
+        <output for="sp-voice-volume" aria-hidden="true"></output>
       </div>
     </fieldset>
     <footer class="sp-actions">
@@ -72,7 +81,10 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
   const themeButtons = Array.from(popover.querySelectorAll<HTMLButtonElement>('.sp-theme'));
   const motion = popover.querySelector<HTMLInputElement>('#sp-motion')!;
   const enabled = popover.querySelector<HTMLInputElement>('#sp-music-enabled')!;
-  const volumes = [...popover.querySelectorAll<HTMLInputElement>('.sp-volume input')];
+  const language = popover.querySelector<HTMLSelectElement>('#sp-voice-language')!;
+  const musicVolume = popover.querySelector<HTMLInputElement>('#sp-music-volume')!;
+  const sfxVolume = popover.querySelector<HTMLInputElement>('#sp-sfx-volume')!;
+  const voiceVolume = popover.querySelector<HTMLInputElement>('#sp-voice-volume')!;
   function showVolume(input: HTMLInputElement): void {
     const percent = `${input.value}%`;
     popover.querySelector<HTMLOutputElement>(`output[for="${input.id}"]`)!.value = percent;
@@ -84,8 +96,10 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
     motion.checked = isReducedMotion();
     const prefs = sound.getVolumes();
     enabled.checked = prefs.musicEnabled;
-    for (const input of volumes) {
-      input.value = String(Math.round(100 * (input.id === 'sp-music-volume' ? prefs.music : prefs.sfx)));
+    language.value = sound.getVoiceLanguage();
+    voiceVolume.disabled = language.value === 'off';
+    for (const [input, value] of [[musicVolume, prefs.music], [sfxVolume, prefs.sfx], [voiceVolume, sound.getVoiceVolume()]] as const) {
+      input.value = String(Math.round(100 * value));
       showVolume(input);
     }
   };
@@ -124,11 +138,17 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
   }
   motion.addEventListener('change', () => setReducedMotion(motion.checked));
   enabled.addEventListener('change', () => sound.setMusicEnabled(enabled.checked));
-  for (const input of volumes) {
+  language.addEventListener('change', () => {
+    if (isVoiceLanguage(language.value)) sound.setVoiceLanguage(language.value);
+    voiceVolume.disabled = language.value === 'off';
+  });
+  for (const [input, setVolume] of [
+    [musicVolume, (v: number) => sound.setMusicVolume(v)],
+    [sfxVolume, (v: number) => sound.setSfxVolume(v)],
+    [voiceVolume, (v: number) => sound.setVoiceVolume(v)],
+  ] as const) {
     input.addEventListener('input', () => {
-      const volume = input.valueAsNumber / 100;
-      if (input.id === 'sp-music-volume') sound.setMusicVolume(volume);
-      else sound.setSfxVolume(volume);
+      setVolume(input.valueAsNumber / 100);
       showVolume(input);
     });
   }

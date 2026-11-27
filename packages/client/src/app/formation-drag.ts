@@ -17,7 +17,7 @@ const milli = (p: Point) => ({ x: Math.round(p.x * MILLI_TILE), y: Math.round(p.
 
 /** Short clicks keep the context target under the initial press, including its modifiers. */
 export function formationDrag(click: (ev: PointerEvent) => void) {
-  let drag: { down: PointerEvent; start: Point; ids: number[]; tags: string[]; world: WorldRenderer; preview: boolean } | undefined;
+  let drag: { down: PointerEvent; start: Point; ids: number[]; world: WorldRenderer; preview: boolean } | undefined;
   const canCommand = () => !game.readOnly && !game.matchEnded && game.latestSnapshot?.viewerPlayerId === game.localPlayerId;
 
   function cancel() {
@@ -37,7 +37,7 @@ export function formationDrag(click: (ev: PointerEvent) => void) {
     });
     const start = units.length && mapPoint(ev, world);
     if (!start) return false;
-    drag = { down: ev, start, ids: units.map(e => e.id), tags: registry.getEntity(units[0]!.defId).tags, world, preview: false };
+    drag = { down: ev, start, ids: units.map(e => e.id), world, preview: false };
     canvas.setPointerCapture(ev.pointerId);
     return true;
   }
@@ -45,7 +45,7 @@ export function formationDrag(click: (ev: PointerEvent) => void) {
   function update(ev: PointerEvent, finish: boolean): boolean {
     if (!drag || ev.pointerId !== drag.down.pointerId) return false;
     if (!canCommand()) { cancel(); return true; }
-    const { world, down, start, ids, tags } = drag;
+    const { world, down, start, ids } = drag;
     const end = mapPoint(ev, world);
     const isLine = end && Math.hypot(end.x - start.x, end.z - start.z) >= 1.5;
     if (!finish) {
@@ -65,10 +65,8 @@ export function formationDrag(click: (ev: PointerEvent) => void) {
     if (!ev.shiftKey) cancelWallConstruction(ids);
     sendCommand({ type: attack ? 'attack_move' : 'move', playerId: game.localPlayerId, entityIds: ids,
       target, lineEnd, facingMilliDeg, queued: ev.shiftKey });
-    if (attack) {
-      sound.playOrderAttack();
-      if (!ev.shiftKey) { setAttackOrder(null); invalidateCommands(); updateHud(); }
-    } else sound.playOrderMove(tags);
+    sound.playFormationDeploy();
+    if (attack && !ev.shiftKey) { setAttackOrder(null); invalidateCommands(); updateHud(); }
     world.spawnOrderPulse((start.x + end.x) / 2, (start.z + end.z) / 2, attack ? 0xef4444 : 0x48bb78);
     return true;
   }
