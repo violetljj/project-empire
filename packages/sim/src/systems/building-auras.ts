@@ -104,7 +104,7 @@ function spawnNearby(engine: SimEngine, source: Source, defId: string, maxPopCap
         const sq = distanceSq(p, source.entity);
         if (sq >= bestSq) continue;
         if (fp.shape === 'grid') {
-          if (!engine.nav.canPlaceBuilding(x, y, w, h)) continue;
+          if (!engine.nav.canPlaceBuilding(x, y, w, h, fp.placementRule)) continue;
         } else if (!clearSweep(engine.nav, p, p, { mask: fp.passabilityMask, team: source.owner.team, radius: p.radius })) continue;
         if (occupied.some(other => overlaps(p, other))) continue;
         best = { x, y };
@@ -133,6 +133,7 @@ function pulseEconomy(engine: SimEngine, source: Source, nearby: SimEntity[], he
     }
     if (target.hp >= target.maxHp) continue;
     const heal = def.kind === 'building' ? aura.buildingHealPerInterval :
+      def.tags.includes('ship') ? aura.shipRepairPerInterval :
       def.kind === 'unit' && def.tags.includes('infantry') ? aura.infantryHealPerInterval : 0;
     if (heal) healing.set(target, Math.max(healing.get(target) ?? 0, scaled(source, heal)));
   }
@@ -150,7 +151,7 @@ export function stepBuildingAuras(engine: SimEngine, maxPopCap: number): Buildin
   for (const source of sources) {
     const { aura, owner } = source;
     if (aura.prestigePer60Ticks && elapsed % 60 === 0) addPrestige(owner, scaled(source, aura.prestigePer60Ticks));
-    const pulse = elapsed % 40 === 0 && (aura.infantryHealPerInterval || aura.buildingHealPerInterval ||
+    const pulse = elapsed % 40 === 0 && (aura.infantryHealPerInterval || aura.buildingHealPerInterval || aura.shipRepairPerInterval ||
       aura.passiveGoldPer40Ticks || aura.goldPerNearbyDistinctBuilding || aura.goldPerNearbyHouse);
     const spawn = aura.spawnIntervalTicks && elapsed % aura.spawnIntervalTicks === 0 && aura.spawnEntityDefId;
     if (!pulse && !spawn) continue;

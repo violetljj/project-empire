@@ -98,7 +98,8 @@ export class SnapshotAudio {
       weight++;
       if (!snapshot.matchlockProjectileIds?.has(shot.id)) hearCannon(shot);
     }
-    for (const shot of this.remainingShots.values()) {
+    // Resolved impacts already play terrain-appropriate foley. A lost track alone is silent.
+    if (!snapshot.artilleryImpacts) for (const shot of this.remainingShots.values()) {
       if (!previous.matchlockProjectileIds?.has(shot.id) && visible(previous, shot)) hearCannon(shot);
     }
     const now = performance.now();

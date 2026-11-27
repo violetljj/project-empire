@@ -1,9 +1,49 @@
 import { BASE_CONTENT_PACK } from '@empire/data';
 import { cosDegMilli, sinDegMilli } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
+import { isCompactBlackForest } from './extreme-land.js';
+import { needsForestBanks } from './starts.js';
 
 const roadStops = new Set(['neutral_market', 'trade_waystation', 'sacred_site']);
 const footprints = new Map(BASE_CONTENT_PACK.entities.filter(d => roadStops.has(d.id)).map(d => [d.id, d.footprint]));
+
+/** Before claims are staked, crowded villages share two service lanes and
+ * one cross-isthmus road. A TC's actual southern exit opens into its bank lane. */
+export function prepareTinyForestRoads(board: RmsBoard): boolean {
+  const { width, height, playerStarts, terrain, elevation } = board.map;
+  if (board.template.id !== 'black_forest_maze' || !needsForestBanks(width, height, playerStarts.length)) return false;
+  const west = Math.min(...playerStarts.map(s => s.tileX)) + 5;
+  const east = Math.max(...playerStarts.map(s => s.tileX)) - 5;
+  const wet = (tile: number) => terrain[tile] === 'shallow_water' || terrain[tile] === 'deep_water';
+  function lay(x: number, y: number): void {
+    const tile = y * width + x;
+    const ford = wet(tile);
+    board.reserved[tile] = 1;
+    board.woodland[tile] = 0;
+    terrain[tile] = ford ? 'shallow_water' : 'dirt';
+    elevation[tile] = ford ? 0 : 1;
+  }
+  for (let y = 0; y < height; y++) {
+    lay(west, y); lay(east, y);
+  }
+  for (const s of playerStarts) {
+    const lane = s.tileX < west ? west : east;
+    for (let x = Math.min(lane,s.tileX); x <= Math.max(lane,s.tileX); x++) lay(x,s.tileY+3);
+  }
+  // Cross between the middle villages, away from their inland hunting strips.
+  // A dry transect wins; a pond intercepting every transect gets one three-wide ford.
+  const middle = height >> 1;
+  let best = middle, bestCost = Infinity;
+  for (let center = middle-2; center <= middle+2; center++) {
+    let cost = Math.abs(center-middle);
+    for (let y = center-1; y <= center+1; y++) for (let x = west+1; x < east; x++) {
+      if (wet(y*width+x)) cost += 4;
+    }
+    if (cost < bestCost) { bestCost = cost; best = center; }
+  }
+  for (let y = best-1; y <= best+1; y++) for (let x = west+1; x < east; x++) lay(x,y);
+  return true;
+}
 
 /** Route through existing passes and fords. The anchor of a full-width road is
  * its northwestern tile; cardinal steps keep the two-tile carriageway joined. */
@@ -14,11 +54,13 @@ class RoadSurvey {
   private readonly visit: Uint16Array;
   private readonly distance: Int32Array;
   private readonly previous: Int32Array;
+  private readonly forestRoad: boolean;
   private routeId = 0;
 
   constructor(private readonly board: RmsBoard) {
     const { terrain, width, elevation } = board.map;
     const n = terrain.length;
+    this.forestRoad = board.template.id === 'black_forest_maze';
     this.cost = new Uint8Array(n);
     this.wide = new Uint8Array(n);
     this.built = new Uint8Array(n);
@@ -73,7 +115,7 @@ class RoadSurvey {
 
   /** Integer A* with bounded terrain costs. A small cross-track penalty keeps
    * a diagonal approach on its intended bearing instead of making two long right angles. */
-  connect(from: number, to: number): void {
+  connect(from: number, to: number, thirdLane = this.forestRoad): void {
     const { width, terrain, elevation } = this.board.map;
     const dx = to % width - from % width, dy = Math.floor(to / width) - Math.floor(from / width);
     const tx = to % width, ty = Math.floor(to / width);
@@ -94,6 +136,13 @@ class RoadSurvey {
           this.paint(tile);
           if (this.wide[tile]) {
             this.paint(tile + 1); this.paint(tile + width); this.paint(tile + width + 1);
+            // A third cart lane in the deep forest, wherever the shoulder is dry and unclaimed.
+            if (thirdLane) {
+              const x = tile % width;
+              for (const side of [x + 2 < width ? tile + 2 : -1, tile + 2 * width]) {
+                if (this.cost[side] && !this.board.occupied[side]) this.paint(side);
+              }
+            }
           }
           if (tile === from) return;
         }
@@ -149,7 +198,9 @@ class RoadSurvey {
         }
       }
     }
-    this.connect(best, trunk);
+    // The compact forest has one three-wide trunk. Two-wide village feeders
+    // reach its junctions without opening a second carriageway through every stand.
+    this.connect(best, trunk, this.forestRoad && !isCompactBlackForest(this.board));
   }
 }
 
@@ -164,20 +215,27 @@ export function layImperialRoads(board: RmsBoard): void {
   const alpine = board.template.id === 'frostspine_highlands';
   const desert = board.template.biome === 'desert';
   const phase = seed >>> 0;
-  const ring = Array.from({ length: 16 }, (_, i) => {
-    const angle = Math.round(i * 360 / 16);
-    const radius = 32 + (crown ? 0 : Math.trunc(2 * sinDegMilli((3 * angle + phase % 360) % 360) / 1000));
-    return scalePoint(angle, radius);
-  });
-  for (let i = 0; i < ring.length; i++) survey.connect(ring[i]!, ring[(i + 1) % ring.length]!);
-
   const hub = survey.dryAnchor(cx, cy);
-  const spokes = desert ? 2 : crown && playerStarts.length >= 5 ? 8 : 4;
-  for (let i = 0; i < spokes; i++) {
-    const angle = i * (360 / spokes);
-    const saddle = scalePoint((360 + angle + (alpine ? 27 : crown ? 0 : 8)) % 360, 15);
-    survey.connect(ring[i * ring.length / spokes]!, saddle);
-    survey.connect(saddle, hub);
+  if (board.template.id === 'black_forest_maze') {
+    // A winding trunk with branching lumber roads leaves defensible narrows.
+    // On compact maps a second imperial ring would consume entire forest stands.
+    const bend = phase % 360;
+    survey.connect(scalePoint(bend, 20), hub);
+    survey.connect(hub, scalePoint((bend + 135) % 360, 20));
+  } else {
+    const ring = Array.from({ length: 16 }, (_, i) => {
+      const angle = Math.round(i * 360 / 16);
+      const radius = 32 + (crown ? 0 : Math.trunc(2 * sinDegMilli((3 * angle + phase % 360) % 360) / 1000));
+      return scalePoint(angle, radius);
+    });
+    for (let i = 0; i < ring.length; i++) survey.connect(ring[i]!, ring[(i + 1) % ring.length]!);
+    const spokes = desert ? 2 : crown && playerStarts.length >= 5 ? 8 : 4;
+    for (let i = 0; i < spokes; i++) {
+      const angle = i * (360 / spokes);
+      const saddle = scalePoint((360 + angle + (alpine ? 27 : crown ? 0 : 8)) % 360, 15);
+      survey.connect(ring[i * ring.length / spokes]!, saddle);
+      survey.connect(saddle, hub);
+    }
   }
 
   for (const s of playerStarts) survey.attach([(s.tileY + 4) * width + s.tileX]);

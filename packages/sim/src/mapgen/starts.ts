@@ -1,12 +1,18 @@
 import type { MapGeneratorConfig, PlayerStartSlot } from '@empire/contracts';
 import { cosDegMilli, sinDegMilli, type SeededRng } from '@empire/math';
 
-function riverBanks(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot[] {
+export function needsForestBanks(width: number, height: number, seats: number): boolean {
+  return seats >= 5 && width * height < seats * 512;
+}
+
+function opposingBanks(config: MapGeneratorConfig, rng: SeededRng, forest = false): PlayerStartSlot[] {
   const { width, height, playerCount } = config;
-  const vertical = height >= width;
-  const across = Math.min(width, height);
-  const along = Math.max(width, height);
-  const bank = Math.floor(across / 5) + rng.nextInt(-1, 1);
+  // Forest villages use the west and east margins: even the southernmost
+  // villager exits remain on the map while the central north–south strip is wild.
+  const vertical = forest || height >= width;
+  const across = vertical ? width : height;
+  const along = vertical ? height : width;
+  const bank = forest ? 3 : Math.floor(across / 5) + rng.nextInt(-1, 1);
   const flipped = rng.nextInt(0, 1);
   const slots: PlayerStartSlot[] = [];
   const drift = rng.nextInt(-Math.floor(along / (playerCount * 12)), Math.floor(along / (playerCount * 12)));
@@ -14,8 +20,9 @@ function riverBanks(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot
     const half = i % 2;
     const side = half ^ flipped;
     const count = half ? Math.floor(playerCount / 2) : Math.ceil(playerCount / 2);
-    let v = Math.floor((2 * Math.floor(i / 2) + 1) * along / (2 * count)) + drift;
-    v = Math.max(6, Math.min(along - 7, v));
+    const middle = Math.floor((2 * Math.floor(i / 2) + 1) * along / (2 * count)) + drift;
+    let v = forest ? 4 + Math.round(Math.floor(i / 2) * (along - 9) / (count-1)) :
+      Math.max(6, Math.min(along - 7, middle));
     if (half) v = along - 1 - v;
     const u = side ? across - 1 - bank : bank;
     slots.push({ playerIndex: i, tileX: vertical ? u : v, tileY: vertical ? v : u });
@@ -44,13 +51,18 @@ function valleyRing(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot
 
 /** Equal arc lengths on a seeded rectangular ring, with antipodal pairs for even seat counts. */
 export function startingSlots(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot[] {
-  if (config.templateId === 'twin_rivers') return riverBanks(config, rng);
+  if (config.templateId === 'twin_rivers') return opposingBanks(config, rng);
+  if (config.templateId === 'black_forest_maze' && needsForestBanks(config.width, config.height, config.playerCount)) {
+    return opposingBanks(config, rng, true);
+  }
   if (['silk_road_oasis', 'frostspine_highlands', 'imperial_crown', 'highland_fjords'].includes(config.templateId)) {
     return valleyRing(config, rng);
   }
   const { width, height, playerCount } = config;
-  const mx = Math.max(6, Math.min(24, Math.floor(width / 6)));
-  const my = Math.max(6, Math.min(24, Math.floor(height / 6)));
+  // Rim villages leave the interior beyond wolf range even with eight TCs at 80².
+  const inset = config.templateId === 'black_forest_maze' && width * height <= 96 ** 2 ? 10 : 6;
+  const mx = Math.max(6, Math.min(24, Math.floor(width / inset)));
+  const my = Math.max(6, Math.min(24, Math.floor(height / inset)));
   const w = width - 1 - 2 * mx;
   const h = height - 1 - 2 * my;
   const perimeter = 2 * (w + h);

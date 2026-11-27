@@ -3,6 +3,7 @@ import { buildingFoley, unitFoley } from './building-foley.js';
 
 type Work = 'wood' | 'mine' | 'food' | 'build';
 type Hit = 'sword' | 'arrow' | 'siege';
+export type GunpowderSound = 'matchlock' | 'petard' | 'greek_fire' | 'water_hit' | 'raft_blast';
 
 const CHARTER_BELL = [[1, 1, 1.46], [2, .42, 1.02], [2.006, .18, .83], [2.98, .22, .61], [4.17, .094, .37]] as const;
 const PROMOTION_CALLS = [
@@ -80,6 +81,28 @@ export class FoleySynth extends FoleyVoices {
       this.tone(t + 0.06, 68 * pitch, 0.91, 0.18, 38 * pitch);
       this.timber(t + 0.19, 172 * pitch, 0.072);
       this.timber(t + 0.32, 121 * pitch, 0.042);
+    });
+  }
+
+  playGunpowder(kind: GunpowderSound): void {
+    if (kind === 'matchlock') return this.playMatchlock();
+    if (kind === 'petard') return this.playPetardBlast();
+    this.cue(kind, kind === 'greek_fire' ? .24 : .30, (t, pitch) => {
+      if (kind === 'greek_fire') {
+        this.friction(t,.30,370,1590,.32,'bandpass',.037);
+        this.friction(t+.08,.37,4300,1850,.17,'highpass',.022);
+        return;
+      }
+      if (kind === 'raft_blast') {
+        this.tone(t,124*pitch,.80,.28,35*pitch);
+        this.friction(t,.94,2660,110,.50,'lowpass');
+        this.timber(t+.046,156*pitch,.10);
+        this.timber(t+.128,106*pitch,.082);
+      }
+      const splash = t + (kind === 'raft_blast' ? .15 : 0);
+      this.tone(splash,155*pitch,.19,.13,59*pitch);
+      this.friction(splash,.36,850,2670,.30,'bandpass',.011);
+      this.friction(splash+.14,.61,3710,730,.20,'bandpass',.075);
     });
   }
 

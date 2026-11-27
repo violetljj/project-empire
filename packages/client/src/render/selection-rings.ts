@@ -72,8 +72,8 @@ export class SelectionRings {
     return shadow;
   }
 
-  create(radius: number, color: THREE.Color, hover: boolean): THREE.Mesh {
-    const key = color.getHexString() + (hover ? 'h' : 's');
+  create(radius: number, color: THREE.Color, hover: boolean, waterborne = false): THREE.Mesh {
+    const key = color.getHexString() + (hover ? 'h' : 's') + (waterborne ? 'w' : '');
     let material = this.inks.get(key);
     if (!material) {
       material = new THREE.ShaderMaterial({
@@ -84,7 +84,13 @@ export class SelectionRings {
         toneMapped: false,
         polygonOffset: true,
         polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-        vertexShader: PROJECT_TO_TERRAIN,
+        vertexShader: waterborne ? `uniform float lift; varying vec2 vMark;
+          void main() {
+            vMark = position.xz;
+            vec4 p = modelMatrix * vec4(position, 1.0);
+            p.y += lift;
+            gl_Position = projectionMatrix * viewMatrix * p;
+          }` : PROJECT_TO_TERRAIN,
         fragmentShader: `uniform vec3 ink; uniform float hover; varying vec2 vMark;
           void main() {
             float r = length(vMark);

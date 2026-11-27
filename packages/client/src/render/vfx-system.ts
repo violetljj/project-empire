@@ -6,6 +6,8 @@ import { drawCaptureProgress, drawGoldBadge } from './building-lifecycle-fx.js';
 import { drawVeteranBadge } from './ability-fx.js';
 import type { FogSubject } from './scenery-fog.js';
 import { drawCombatHealthBar } from './combat-health-overlay.js';
+import { NavalCombatFx } from './naval-combat-fx.js';
+import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 
 export interface HoverBadgeInfo {
   entityId: EntityId;
@@ -92,6 +94,7 @@ function releaseSprite(mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.Material>):
 }
 
 export class VfxSystem {
+  readonly naval: NavalCombatFx;
   private readonly particles: Particle[] = [];
   private readonly waves: RingWave[] = [];
   private readonly fragments = {
@@ -130,11 +133,12 @@ export class VfxSystem {
     new THREE.MeshStandardMaterial({ color: 0x644233 }));
   private readonly projectiles = new Map<number, {
     mesh: THREE.Mesh; tick: number; end: THREE.Vector3; velocity: THREE.Vector3; trail: number;
-    kind: RenderSnapshot['projectiles'][number]['kind'] | 'matchlock';
+    kind: RenderSnapshot['projectiles'][number]['kind'] | 'matchlock'; source?: THREE.Vector3;
   }>();
   private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number; gameTime: boolean }> = [];
   private readonly overlayPoint = new THREE.Vector3();
   private fogGrid?: Uint8Array;
+  private lastImpactTick = -1;
   private readonly ringGeo = new THREE.RingGeometry(0.45, 0.72, 28).rotateX(-Math.PI / 2);
   private readonly stepGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   private readonly spareSteps: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
@@ -159,6 +163,7 @@ export class VfxSystem {
   });
 
   constructor(private readonly scene: THREE.Scene, private readonly fogTexture: THREE.DataTexture) {
+    this.naval = new NavalCombatFx(scene, fogTexture);
     this.cannonball.add(new THREE.Mesh(new THREE.TorusGeometry(.178, .022, 5, 16).rotateX(.8),
       new THREE.MeshBasicMaterial({ color: 0xff7135 })));
     this.bolt.add(new THREE.Mesh(new THREE.ConeGeometry(.088, .28, 4).translate(0, .54, 0),
@@ -363,9 +368,13 @@ export class VfxSystem {
     return false;
   }
 
-  syncProjectiles(snapshot: RenderSnapshot, onImpact?: (x: number, z: number, kind: ImpactKind) => void,
+  syncProjectiles(snapshot: ClientBattleSnapshot, onImpact?: (x: number, z: number, kind: ImpactKind | 'fire_stream') => void,
     heightAt?: (x: number, z: number) => number, matchlockIds?: ReadonlySet<number>): void {
     this.fogGrid = snapshot.fogGrid;
+    if (snapshot.artilleryImpacts && this.lastImpactTick !== snapshot.tick) {
+      for (const hit of snapshot.artilleryImpacts) onImpact?.(hit.x/MILLI_TILE, hit.y/MILLI_TILE, hit.kind);
+      this.lastImpactTick = snapshot.tick;
+    }
     const live = new Set<number>();
     for (const shot of snapshot.projectiles) {
       const x = shot.x / MILLI_TILE, y = shot.z / MILLI_TILE, z = shot.y / MILLI_TILE;
@@ -377,13 +386,15 @@ export class VfxSystem {
       }
       live.add(shot.id);
       if (!track) {
-        const template = shot.kind === 'spear' ? this.arrow : this[shot.kind];
+        const template = shot.kind === 'fire_stream' ? this.naval.stream : shot.kind === 'spear' ? this.arrow : this[shot.kind];
         const kind = matchlockIds?.has(shot.id) ? 'matchlock' : shot.kind;
         const mesh = template.clone(kind !== 'matchlock');
         if (kind === 'matchlock') mesh.scale.setScalar(.17);
         mesh.position.set(x, y, z);
         track = { mesh, tick: snapshot.tick, kind, end: mesh.position.clone(), trail: 0,
+          source: kind === 'fire_stream' ? mesh.position.clone() : undefined,
           velocity: new THREE.Vector3(shot.vx, shot.vz, shot.vy).divideScalar(MILLI_TILE) };
+        if (track.source) mesh.scale.y = .15;
         this.projectiles.set(shot.id, track);
         this.scene.add(mesh);
       } else if (snapshot.tick > track.tick) {
@@ -391,7 +402,7 @@ export class VfxSystem {
       }
       track.end.set(x, y, z);
       track.tick = snapshot.tick;
-      if (track.velocity.lengthSq() > 0 && (shot.kind === 'bolt' || shot.kind === 'arrow' || shot.kind === 'spear'))
+      if (track.velocity.lengthSq() > 0 && (track.source || shot.kind === 'bolt' || shot.kind === 'arrow' || shot.kind === 'spear'))
         track.mesh.quaternion.setFromUnitVectors(this.up, this.chantDirection.copy(track.velocity).normalize());
     }
     for (const [id, track] of this.projectiles) {
@@ -399,7 +410,7 @@ export class VfxSystem {
       const ticks = snapshot.tick - track.tick, { x, z } = track.end;
       const step = track.velocity, firstX = x + step.x, firstZ = z + step.z;
       let hitX = firstX, hitZ = firstZ, known = step.x !== 0 || step.z !== 0;
-      if (ticks > 1 && track.kind === 'cannonball' && heightAt) {
+      if (ticks > 1 && (track.kind === 'cannonball' || track.kind === 'fire_stream') && heightAt) {
         // A fast snapshot may span the final approach. Follow the observed descent to ground level.
         for (let t = 1; t < ticks && this.isVisible(hitX, hitZ); t++) {
           if (track.end.y + step.y * t <= heightAt(hitX, hitZ) + .4) break;
@@ -410,8 +421,9 @@ export class VfxSystem {
         if (Math.floor(firstX) !== Math.floor(lastX) || Math.floor(firstZ) !== Math.floor(lastZ)) known = false;
         else { hitX = (firstX + lastX) / 2; hitZ = (firstZ + lastZ) / 2; }
       }
-      if (ticks > 0 && known && track.kind !== 'matchlock' && this.visibleFlight(track.end, hitX, hitZ)) {
-        const kind = track.kind === 'cannonball' ? 'cannonball' : track.kind === 'boulder' ? 'siege' : 'arrow';
+      const resolvedByWorker = snapshot.artilleryImpacts && (track.kind === 'cannonball' || track.kind === 'fire_stream');
+      if (!resolvedByWorker && ticks > 0 && known && track.kind !== 'matchlock' && this.visibleFlight(track.end, hitX, hitZ)) {
+        const kind = track.kind === 'cannonball' || track.kind === 'fire_stream' ? track.kind : track.kind === 'boulder' ? 'siege' : 'arrow';
         onImpact?.(hitX, hitZ, kind);
       }
       track.mesh.removeFromParent();
@@ -427,6 +439,11 @@ export class VfxSystem {
       if (distance < .001) continue;
       p.lerp(shot.end, Math.min(1, dt * SIM_TPS * shot.velocity.length() / distance));
       shot.mesh.visible = this.isVisible(p.x, p.z);
+      if (shot.source && shot.mesh.visible) {
+        shot.mesh.scale.y = Math.max(.15, Math.min(3.8, p.distanceTo(shot.source)));
+        shot.trail -= dt;
+        if (shot.trail <= 0) { this.naval.embers(p.x,p.y,p.z); shot.trail = .055; }
+      }
       if (shot.kind !== 'cannonball' || !shot.mesh.visible) continue;
       shot.trail -= dt;
       if (shot.trail <= 0) {
@@ -568,6 +585,7 @@ export class VfxSystem {
   }
 
   update(dtSec: number, realDt = dtSec): void {
+    this.naval.update(dtSec);
     this.advanceShots(dtSec);
     this.chantInk.uniforms.time!.value += dtSec;
     for (const { caster, target, ribbon } of this.chants.values()) {
@@ -748,6 +766,7 @@ export class VfxSystem {
   }
 
   dispose(): void {
+    this.naval.dispose();
     for (const motes of this.siteMotes.values()) motes.removeFromParent();
     this.siteMotes.clear();
     for (const { ribbon } of this.chants.values()) ribbon.removeFromParent();

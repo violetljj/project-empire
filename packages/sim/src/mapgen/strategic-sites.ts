@@ -1,6 +1,7 @@
 import { BASE_CONTENT_PACK } from '@empire/data';
 import { cosDegMilli, sinDegMilli } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
+import { isCompactBlackForest } from './extreme-land.js';
 
 const objectives = BASE_CONTENT_PACK.entities.filter(def =>
   def.isTradeWaystation || (def.gatherRateMultiplierPct ?? 100) > 100);
@@ -54,6 +55,10 @@ export function placeStrategicSites(board: RmsBoard): void {
   // The oasis keeps the traditional west/east caravan termini. Other trade routes run diagonally.
   const edgeX = Math.max(2, Math.floor(width / 16)), edgeY = Math.max(2, Math.floor(height / 16));
   landmark(board, 'neutral_market', 2, 2, edgeX, desert ? cy - 2 : edgeY, true);
+  if (isCompactBlackForest(board)) {
+    landmark(board, 'sacred_site', 1, 1, cx, cy, false);
+    return;
+  }
   if (seats >= 5 || span >= 144) {
     landmark(board, 'neutral_market', 2, 2, desert ? cx - 1 : width - edgeX - 2, edgeY, true);
   }

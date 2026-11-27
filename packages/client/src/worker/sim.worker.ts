@@ -48,11 +48,15 @@ export type ClientToWorkerMsg =
   | { type: 'export_replay' };
 
 interface MuzzleFlash { sourceId: number; x: number; y: number; facingMilliDeg: number }
+interface ArtilleryImpact { kind: 'fire_stream' | 'cannonball'; x: number; y: number }
 // Presentation data stays in the client worker protocol. The sim uses cannonballs for both firearms and artillery.
 export interface ClientBattleSnapshot extends RenderSnapshot {
   loadedTradeCartIds?: Set<number>;
+  garrisonCapacities?: Map<number, number>;
   matchlockProjectileIds?: Set<number>;
   muzzleFlashes?: MuzzleFlash[];
+  artilleryImpacts?: ArtilleryImpact[];
+  detonatedIds?: Set<number>;
 }
 
 export type WorkerToClientMsg =
@@ -67,6 +71,7 @@ let includeDebugOverlays = false;
 let timerId: number | null = null;
 const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
 const muzzleFlashes = new Map<number, MuzzleFlash>();
+const artilleryImpacts: ArtilleryImpact[] = [];
 
 function createRoster(registry: ContentRegistry, config: Extract<ClientToWorkerMsg, { type: 'init' }>): MatchPlayerConfig[] {
   const format = config.matchFormat ?? '1v1';
@@ -89,8 +94,15 @@ function createRoster(registry: ContentRegistry, config: Extract<ClientToWorkerM
 
 function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   const tick = sim.tick;
+  const initial = artilleryImpacts.length;
+  for (const p of sim.projectiles) {
+    if ((p.kind !== 'fire_stream' && p.kind !== 'cannonball') || matchlockRounds.has(p) || p.elapsedTicks + 1 !== p.totalTicks) continue;
+    const tile = Math.floor(p.targetY / MILLI_TILE)*sim.map.width + Math.floor(p.targetX / MILLI_TILE);
+    if (sim.debugFlags.revealMode === 'visible' || sim.fog.getPlayerGrid(0)[tile] === FogState.VISIBLE)
+      artilleryImpacts.push({ kind: p.kind, x: p.targetX, y: p.targetY });
+  }
   sim.step(commands);
-  if (sim.tick === tick) return;
+  if (sim.tick === tick) { artilleryImpacts.length = initial; return; }
   for (const shot of sim.projectiles) {
     if (shot.elapsedTicks !== 0) continue;
     const source = sim.entities.get(shot.sourceEntityId);
@@ -107,7 +119,31 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
 // already present in the viewer's fog-filtered snapshot.
 function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
   const snapshot: ClientBattleSnapshot = sim.getRenderSnapshot(0, includeDebugOverlays);
+  const visible = (x: number, y: number) =>
+    snapshot.fogGrid[Math.floor(y / MILLI_TILE)*snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
+  snapshot.artilleryImpacts = artilleryImpacts.filter(p => visible(p.x,p.y));
+  artilleryImpacts.length = 0;
+  for (const event of snapshot.events) {
+    if (event.type !== 'entity_died' || (event.defId !== 'demolition_raft' && event.defId !== 'petard') || !visible(event.x,event.y)) continue;
+    // A self-destruct weapon starts its reload immediately before killing its owner.
+    if ((sim.entities.get(event.entityId)?.attackCooldownTicks ?? 0) > 0) (snapshot.detonatedIds ??= new Set()).add(event.entityId);
+  }
+  // Both arrays use sim projectile order. Give the first visible frame a heading even for one-tick shots.
+  for (let i = 0; i < sim.projectiles.length; i++) {
+    const p = sim.projectiles[i]!;
+    if ((p.kind !== 'fire_stream' && p.kind !== 'cannonball') || !visible(p.x, p.y)) continue;
+    if (matchlockRounds.has(p)) (snapshot.matchlockProjectileIds ??= new Set()).add(p.id);
+    const ticks = p.totalTicks, shot = snapshot.projectiles[i]!;
+    shot.vx = Math.round((p.targetX-p.startX)/ticks);
+    shot.vy = Math.round((p.targetY-p.startY)/ticks);
+    shot.vz = Math.round((p.targetZ-p.startZ)/ticks + 4*p.arcHeightMilli*(ticks-2*p.elapsedTicks-1)/(ticks*ticks));
+  }
   for (const entity of snapshot.entities) {
+    if (entity.ownerId === snapshot.viewerPlayerId && sim.registry.entities.get(entity.defId)?.tags.includes('transport')) {
+      const carrier = sim.entities.get(entity.id)!;
+      const capacity = sim.getDefForEntity(carrier).garrison?.capacity;
+      if (capacity !== undefined) (snapshot.garrisonCapacities ??= new Map()).set(entity.id, capacity);
+    }
     if (entity.tradeCargoResource && (sim.entities.get(entity.id)?.tradeGoldCarried ?? 0) > 0) {
       (snapshot.loadedTradeCartIds ??= new Set()).add(entity.id);
     }
@@ -120,9 +156,6 @@ function emitSnapshot(): void {
   const snap = battleSnapshot(engine);
   const visible = (x: number, y: number) =>
     snap.fogGrid[Math.floor(y / MILLI_TILE) * snap.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
-  for (const shot of engine.projectiles) {
-    if (matchlockRounds.has(shot) && visible(shot.x, shot.y)) (snap.matchlockProjectileIds ??= new Set()).add(shot.id);
-  }
   if (muzzleFlashes.size) {
     snap.muzzleFlashes = Array.from(muzzleFlashes.values()).filter(f => visible(f.x, f.y));
     muzzleFlashes.clear();
@@ -162,6 +195,7 @@ function startLoop() {
 self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
   const msg = ev.data;
   if (msg.type === 'init') {
+    artilleryImpacts.length = 0;
     muzzleFlashes.clear();
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const players = msg.players ?? createRoster(registry, msg);
@@ -188,6 +222,7 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
     self.postMessage(out, [snap.fogGrid.buffer]);
     startLoop();
   } else if (msg.type === 'init_scenario') {
+    artilleryImpacts.length = 0;
     muzzleFlashes.clear();
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const scenario = createSandboxScenario(msg.scenarioId, registry, msg.seed);

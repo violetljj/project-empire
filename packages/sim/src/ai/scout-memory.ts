@@ -1,4 +1,4 @@
-import type { EntityDef, PlayerView, Vec2i, VisibleEntityView } from '@empire/contracts';
+import { GAIA_PLAYER_ID, type EntityDef, type PlayerView, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { cosDegMilli, milliToTile, sinDegMilli, tileToMilliCenter } from '@empire/math';
 import { selectFront } from './multiplayer-targeting.js';
 
@@ -57,7 +57,10 @@ export class ScoutMemory {
       }
     }
 
-    for (const e of view.visibleEnemies) this.byId.set(e.id, { ...e, lastSeenTick: view.tick });
+    for (const e of view.visibleEnemies) {
+      // Predators are local hazards. Their movements do not identify another player's front.
+      if (e.ownerId !== GAIA_PLAYER_ID) this.byId.set(e.id, { ...e, lastSeenTick: view.tick });
+    }
     for (const contact of this.byId.values()) {
       const clock = view.victoryCountdown;
       if (clock && clock.ownerTeam === view.playerTeam && contact.ownerId === clock.ownerPlayerId) {

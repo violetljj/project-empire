@@ -1,4 +1,4 @@
-import { GAIA_PLAYER_ID, type MapDocument, type MapTemplateDef } from '@empire/contracts';
+import { GAIA_PLAYER_ID, PassabilityDomain, type MapDocument, type MapTemplateDef } from '@empire/contracts';
 import { BASE_CONTENT_PACK } from '@empire/data';
 import type { SeededRng } from '@empire/math';
 
@@ -52,17 +52,22 @@ export class RmsBoard {
     }
   }
 
-  place(id: string, x: number, y: number, protect = false): boolean {
+  place(id: string, x: number, y: number, protect = false, allowReserved = false): boolean {
     const footprint = footprints.get(id);
     if (!footprint) throw new Error('Unknown RMS placement: ' + id);
     const w = footprint.tilesX ?? 1;
     const h = footprint.tilesY ?? 1;
+    // Land movers may ford shallows, but their starting placements must be dry.
+    const spawnMask = (footprint.passabilityMask & PassabilityDomain.LAND) || footprint.passabilityMask;
     const { width, height, terrain, placements } = this.map;
     if (x < 0 || y < 0 || x + w > width || y + h > height) return false;
     for (let dy = 0; dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
         const i = (y + dy) * width + x + dx;
-        if (this.occupied[i] || this.reserved[i] || terrain[i] === 'deep_water' || terrain[i] === 'shallow_water') return false;
+        const domain = terrain[i] === 'deep_water' ? PassabilityDomain.WATER :
+          terrain[i] === 'shallow_water' ? PassabilityDomain.SHALLOW : PassabilityDomain.LAND;
+        if (this.occupied[i] || this.blocked[i] || !(spawnMask & domain)) return false;
+        if (this.reserved[i] && !(allowReserved && !footprint.blocksMovement)) return false;
       }
     }
     placements.push({ defId: id, ownerId: GAIA_PLAYER_ID, tileX: x, tileY: y, facingMilliDeg: this.facing.nextInt(0, 359) * 1000 });

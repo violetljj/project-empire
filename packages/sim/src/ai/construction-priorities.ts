@@ -63,16 +63,38 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
         cost.wood > 0 && frame.budget.funds.wood < cost.wood + marketReserve) return false;
     if (plan.siegeReserve && def !== urgentYard && !def.dropOffResources?.includes('wood') &&
         resourceKeys.some(k => cost[k] && frame.budget.funds[k] < cost[k] + plan.siegeReserve![k])) return false;
+    if (plan.signatureReserve && def !== market && def !== urgentYard && !def.dropOffResources?.includes('wood') &&
+        !def.tags.includes('house') && !def.tags.includes('castle') &&
+        resourceKeys.some(k => cost[k] > 0 && plan.signatureReserve![k] > 0 &&
+          frame.budget.funds[k] < cost[k] + plan.signatureReserve![k])) return false;
     return base.build(frame, def, anchor, innerCity);
   };
 
   if (investment(market)) return;
   if (urgentYard && investment(urgentYard)) return;
+  if (frame.rules.microDepth && !plan.advance && !plan.threat && !frame.view.victoryCountdown &&
+      frame.workers.length >= 4 && !frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('wonder'))) {
+    const wonder = frame.buildings.find(def => def.tags.includes('wonder'));
+    const replacement = frame.defs.get(frame.workers[0]!.defId)?.cost;
+    const castleReady = frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('castle') && (e.constructionProgress ?? 1) >= 1);
+    const hasUniqueTech = frame.uniqueTechs.size === 0 || [...frame.uniqueTechs].some(id => frame.researched.has(id));
+    const wonderStoneReserve = !castleReady ? 650 : hasUniqueTech ? 0 : 400;
+    if (wonder?.cost && resourceKeys.every(k =>
+        frame.budget.funds[k] >= wonder.cost![k] + (replacement?.[k] ?? 0) + (k === 'stone' ? wonderStoneReserve : 0)) &&
+        investment(wonder)) return;
+  }
   if (frame.rules.microDepth === 1 && frame.view.age === 'feudal' && frame.workers.length >= 12 &&
       frame.army.length < 12 && frame.budget.funds.food >= 180 && yard?.production?.trainableIds.length &&
       investment(yard)) return;
   const infrastructure = economy.infrastructure(frame, plan.demand);
   const project = infrastructure?.def;
+  // A threatened hunt can disappear overnight. When too few villagers have a
+  // food job, spend the next field's timber before an optional district or yard.
+  if (project?.resourceNode?.isFarm && plan.advance && plan.ageReady && !plan.threat &&
+      frame.view.age === 'feudal' && frame.workers.length >= plan.ageWorkers &&
+      frame.budget.funds.food < plan.advance.advanceCost.food &&
+      frame.workers.filter(w => economy.harvestJob(w.id) === 'food').length * 3 < frame.workers.length &&
+      base.build(frame, project, infrastructure?.anchor)) return;
   const productiveWoodCamp = project?.tags.includes('drop_off') && project.dropOffResources?.includes('wood');
   // Timber finances the entire town. A working forest needs its camp even if
   // another drop-off was already built for berries or ore.

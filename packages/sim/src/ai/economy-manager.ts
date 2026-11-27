@@ -3,7 +3,7 @@ import type { AIFrame } from './ai-context.js';
 import { networkExtension } from './economic-districts.js';
 import { HarvestRoutes } from './harvest-routes.js';
 import { repairCountdownDefense } from './countdown-repair.js';
-import { atWorkFace, HarvestSafety, harvestTrip, inspectSources, type Source } from './harvest-sites.js';
+import { atWorkFace, HarvestSafety, harvestTrip, inspectSources, safeGatherLeg, type Source } from './harvest-sites.js';
 
 const TYPES: readonly ResourceType[] = ['food', 'wood', 'gold', 'stone'];
 const zero = (): ResourceBundle => ({ food: 0, wood: 0, gold: 0, stone: 0 });
@@ -267,7 +267,7 @@ export class EconomyManager {
     while (remaining.size) {
       let best: Source | undefined, group: VisibleEntityView[] = [], bestTravel = Infinity;
       for (const patch of patches) {
-        const reachable = [...remaining].filter(w => frame.safeLeg(w, patch.node))
+        const reachable = [...remaining].filter(w => safeGatherLeg(frame, w, patch.node))
           .sort((a, b) => distance2(a, patch.node) - distance2(b, patch.node) || a.id - b.id)
           .slice(0, patch.capacity);
         if (!reachable.length) continue;
@@ -348,7 +348,7 @@ export class EconomyManager {
         current.checkedAt = frame.view.tick;
         if (stalled) this.blockedJobs.set(worker.id, { point: { x: oldSource.node.x, y: oldSource.node.y }, until: frame.view.tick + 900 });
       }
-      if (current && oldSource && !stalled && frame.safeLeg(worker, oldSource.node)) {
+      if (current && oldSource && !stalled && safeGatherLeg(frame, worker, oldSource.node)) {
         const stock = frame.view.resources[current.type];
         const surplus = stock >= 300 && TYPES.some(r => quotas[r] > employed[r] && frame.view.resources[r] * 3 < stock);
         const gatherer = frame.defs.get(worker.defId)!.gatherer!;
@@ -369,7 +369,7 @@ export class EconomyManager {
             if (!(newDepot && this.openings.has(s.depotId)) && !(compareOre && s.ratePct > oldSource.ratePct) &&
                 !(compareTimber && s.haul + 1500 < oldSource.haul)) continue;
             if (s.type !== current.type || load >= s.capacity ||
-                (s.node.resourceRemaining ?? 0) < 3 * gatherer.carryCapacity || !frame.safeLeg(worker, s.node)) continue;
+                (s.node.resourceRemaining ?? 0) < 3 * gatherer.carryCapacity || !safeGatherLeg(frame, worker, s.node)) continue;
             if (s.ratePct > 100 && this.safety.exposed(s.node, worker, 0)) continue;
             const trial = harvestTrip(frame, worker, s, load, 3);
             if (trial < price) { next = s; price = trial; }
@@ -399,7 +399,7 @@ export class EconomyManager {
         // safe patch of the same resource before switching professions.
         const sameLoad = job?.type === source.type && (!current || !oldSource || stalled);
         const need = deficit + (sameLoad ? workers.length : 0);
-        if (need < bestNeed || !frame.safeLeg(worker, source.node) ||
+        if (need < bestNeed || !safeGatherLeg(frame, worker, source.node) ||
             (source.ratePct > 100 && this.safety.exposed(source.node, worker, 0))) continue;
         let nearby = 0;
         if (frame.rules.microDepth >= 2 && frame.defs.get(source.node.defId)?.footprint.shape === 'circle') {
@@ -414,7 +414,7 @@ export class EconomyManager {
         if (need > bestNeed || travel < bestTravel) { best = source; bestNeed = need; bestTravel = travel; }
       }
       if (!best) {
-        if (current && frame.home && (!oldSource || !frame.safeLeg(worker, oldSource.node)) &&
+        if (current && frame.home && (!oldSource || !safeGatherLeg(frame, worker, oldSource.node)) &&
             frame.budget.issue({ type: 'move', playerId: frame.view.playerId,
               entityIds: [worker.id], target: { x: frame.home.x, y: frame.home.y } })) {
           this.jobs.delete(worker.id);

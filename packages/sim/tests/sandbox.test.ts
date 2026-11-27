@@ -11,7 +11,7 @@ import {
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 const seed = 1010;
-const scenarioIds = ['civ_parade', 'slope_march', 'siege_battle', 'eco_stress', 'ai_watch', 'age_evolution', 'm10a_duel'] as const;
+const scenarioIds = ['civ_parade', 'slope_march', 'siege_battle', 'eco_stress', 'ai_watch', 'age_evolution', 'm10a_duel', 'naval_clash'] as const;
 
 function fixture(): SimEngine {
   const size = 48;
@@ -276,12 +276,18 @@ function checkScenario(id: SandboxScenarioId, sim: SimEngine): void {
       }
       break;
     }
+    case 'naval_clash': {
+      requireEntities(['dock', 'war_galley', 'fire_ship', 'transport_ship'], 0);
+      requireEntities(['dock', 'war_galley', 'castle'], 1);
+      requireEntities(['wild_boar', 'gray_wolf'], GAIA_PLAYER_ID);
+      break;
+    }
   }
   if (id !== 'eco_stress') expect(sim.getRenderSnapshot(0).fogGrid.every(v => v === FogState.VISIBLE)).toBe(true);
 }
 
 describe('one-click sandbox scenarios', () => {
-  it('lists all seven public scenario IDs exactly once', () => {
+  it('lists all eight public scenario IDs exactly once', () => {
     expect(SANDBOX_SCENARIOS.map(s => s.id).sort()).toEqual([...scenarioIds].sort());
   });
 

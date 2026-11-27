@@ -18,8 +18,9 @@ function buildModels(bin: string, stage: string, recipes: Selection['recipes']) 
   }
   const modelsDir = path.join(stage, 'models');
   for (const [generator, entries] of jobs) {
-    // Landscape, world-props, core-remaster and M8B generic pack span multiple folders.
-    const folder = ['gen_landscape.py', 'gen_wave6_world_props.py', 'gen_wave7_core_remaster.py', 'gen_m8b_generic_pack.py'].includes(generator) ? modelsDir :
+    // These generators take the models root even when an incremental run selects a single asset.
+    const folder = ['gen_landscape.py', 'gen_wave6_world_props.py', 'gen_wave7_core_remaster.py',
+      'gen_m8b_generic_pack.py', 'gen_m11_naval.py'].includes(generator) ? modelsDir :
       path.join(stage, path.dirname(entries[0]!.model.url.slice('/assets/'.length)));
     const args = ['gen_new_civs.py', 'gen_age_landmarks.py', 'gen_siege_art.py',
       'gen_elite_infantry.py', 'gen_mounted_elites.py'].includes(generator) ? ['--outdir', folder] : [folder];

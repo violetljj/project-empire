@@ -12,7 +12,7 @@ from building_craft import Joinery, barrel, doorway, fence, pennant, plot, ridge
 from architectural_paint import apply_architectural_paint
 from common_utils import add_socket, export_glb, reset_scene
 from generator_cli import generator_args, selected_assets
-from hero_royal import PROFILE, carved_gatepost, keep_crown, lamp, stone_well, thatched_hall, tower
+from hero_royal import PROFILE, carved_gatepost, lamp, stone_well, thatched_hall
 from royal_masonry import (TAU, battlement, clipped, crest_banner, lancet, masonry_face,
                            opening, place, remove_buried_faces, roof_panels, royal_palette, spun, turret)
 
@@ -346,63 +346,9 @@ def imperial_hall(g):
     return (0,.56,3.05),(0,.56,2.30)
 
 
-def curtain(g,length,height):
-    clipped(g,0,0,.084,length,.24,height,"mortar")
-    face=Joinery()
-    masonry_face(face,length-.02,height-.05,3)
-    place(g,face,0,-.118,.10)
-    g.box(0,0,.084+height-.045,length+.03,.31,.081,"creamstone")
-    battlement(g,0,0,.084+height+.033,length,.18,max(3,round(length/.34)))
-
-
 def fortress(g):
-    court(g)
-    # The enceinte is genuinely hollow. Walkways, open towers and the central donjon
-    # form three successively taller silhouettes behind the suspended outer grille.
-    for x in (-1.41,1.41):
-        wall=Joinery();curtain(wall,2.66,.78)
-        place(g,wall,x,0,0,math.pi/2 if x>0 else -math.pi/2)
-    back=Joinery();curtain(back,2.75,.79);place(g,back,0,1.32,0,math.pi)
-    for sign in (-1,1):
-        short=Joinery();curtain(short,.80,.67);place(g,short,sign*.96,-1.32)
-    top=gate_arch(g,0,-1.48,.093,1.36,.74,.47,True)
-    battlement(g,0,-1.22,top,1.39,.30,4)
-    shield(g,0,-1.526,top-.19,.31,.34)
-    for xx in (-1.38,1.38):
-        for yy in (-1.28,1.27):
-            tower(g,xx,yy,1.53 if yy<0 else 1.79)
-    # Keep offset to the uphill corner; a slated stair-turret breaks the rectangle.
-    x,y=-.23,.27
-    clipped(g,x,y,.093,1.59,1.25,2.23,"mortar",.11)
-    for a,l in ((0,1.49),(math.pi/2,1.15)):
-        facade=Joinery();masonry_face(facade,l,2.04,6)
-        place(g,facade,x+(.793 if a else 0),y-(0 if a else .619),.14,a)
-    for sign in (-1,1):
-        xx=x+sign*.65
-        g.front([(xx-.09,.11),(xx+.09,.11),(xx+.068,1.10),(xx-.055,1.28)],
-                y-.72,.17,"ashlar")
-    for xx in (x-.40,x,x+.40):
-        lancet(g,xx,y-.66,1.47,.22,.50,"creamstone",True)
-    clipped(g,x,y,2.24,1.72,1.39,.18,"ashlar",.12)
-    # An open, crenellated fighting platform crowns the keep above the slated stair turret.
-    clipped(g,x,y,2.41,1.56,1.23,.13,"slate",.08)
-    for sy in (-1,1):
-        battlement(g,x,y+sy*.61,2.53,1.60,.15,5)
-    for sx in (-1,1):
-        battlement(g,x+sx*.72,y,2.53,1.07,.15,3,"y")
-    turret(g,x-.61,y+.41,.085,.29,2.55,"spire")
-    keep_crown(g,x,y)
-    square_flag(g,x,y,3.23,.79,.84)
-    crest_banner(g,x+.17,y-.70,1.38,.41,.63)
-    # Drawbridge front planks, long side runners, chains anchored in both gate piers.
-    for j in range(5):
-        g.box(0,-1.52-j*.078,.09,.72,.072,.046,"oak" if j%3 else "sap")
-    for sign in (-1,1):
-        xx=sign*.33
-        g.box(xx,-1.66,.130,.034,.46,.018,"iron")
-        g.stick((xx,-1.83,.147),(sign*.47,-1.48,.73),.021,"iron",n=5)
-        lamp(g,sign*.575,-1.537,.89)
-    return (.0,-1.26,top+.11),(x,y,2.6)
+    from m11_castle import fortress as build_fortress
+    return build_fortress(g, gate_arch, square_flag)
 
 
 SCHEMES={"dark":dark_hall,"feudal":feudal_hall,"castle":castle_hall,"imperial":imperial_hall}
@@ -423,7 +369,7 @@ def build_one(asset_id, recipe, out_path):
         obj=g.object(asset_id,paints,ao=True)
         apply_architectural_paint(obj,g.materials)
     add_socket("SOCKET_MUZZLE",muzzle)
-    add_socket("SOCKET_RALLY",(0,-1.86,.10))
+    add_socket("SOCKET_RALLY",(0,-2.37 if recipe is fortress else -1.86,.10))
     add_socket("SOCKET_FIRE_01",fire)
     export_glb(str(out_path),export_vertex_color="ACTIVE",export_tangents=recipe in (dark_hall,fortress))
 

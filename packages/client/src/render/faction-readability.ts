@@ -3,6 +3,7 @@ import { FogState, TEAM_COLORS } from '@empire/contracts';
 import type { SelectionRings } from './selection-rings.js';
 
 interface MarkedUnit {
+  entity: { hp: number; wildlifeEnraged?: boolean };
   root: THREE.Group;
   fog: { state: number };
   selectionRing: THREE.Mesh;
@@ -14,7 +15,9 @@ const dyes = TEAM_COLORS.map(hex => new THREE.Color(hex));
 interface RingEntry {
   unit: MarkedUnit;
   radius: number;
+  waterborne: boolean;
   x: number;
+  y: number;
   z: number;
   dye?: number;
 }
@@ -29,40 +32,55 @@ export class FactionUnitRings {
 
   constructor(private readonly scene: THREE.Scene, rings: SelectionRings, fog: THREE.DataTexture) {
     this.ink = new THREE.ShaderMaterial({
-      uniforms: { heights: { value: rings.heights }, fogGrid: { value: fog } },
+      uniforms: { heights: { value: rings.heights }, fogGrid: { value: fog }, clock: { value: 0 } },
       transparent: true, depthWrite: false, toneMapped: false,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       vertexShader: `
         uniform highp sampler2D heights;
         varying vec2 delta, tile;
         varying vec3 dye;
+        varying float alert;
         void main() {
           vec2 centre = instanceMatrix[3].xz;
           ivec2 corner = clamp(ivec2(floor(centre) + position.xz), ivec2(0), textureSize(heights, 0) - 1);
           tile = vec2(corner);
           delta = (tile - centre) / instanceMatrix[0].x;
           dye = instanceColor;
-          float y = texelFetch(heights, corner, 0).r + .032;
+          // The unused Y scale encodes land (1), a ship (2), or enraged wildlife (-1).
+          float mode = instanceMatrix[1].y;
+          alert = float(mode < 0.);
+          float y = (mode > 1.5 ? instanceMatrix[3].y : texelFetch(heights, corner, 0).r) + .032;
           gl_Position = projectionMatrix * viewMatrix * vec4(tile.x, y, tile.y, 1.);
         }`,
       fragmentShader: `
         uniform highp sampler2D fogGrid;
+        uniform float clock;
         varying vec2 delta, tile;
         varying vec3 dye;
+        varying float alert;
         void main() {
           float radius = length(delta);
           float px = max(.018, fwidth(radius));
-          float stroke = abs(radius - 1.);
-          // Both edges soften by about one screen pixel, even at strategic zoom.
-          float core = 1. - smoothstep(max(.018, px*.42), .055 + px*.85, stroke);
-          float hem = 1. - smoothstep(.06 + px*.63, .09 + px*1.08, stroke);
-          if (hem < .02) discard;
           ivec2 cell = clamp(ivec2(floor(tile)), ivec2(0), textureSize(fogGrid, 0) - 1);
           if (texelFetch(fogGrid, cell, 0).b < .5) discard;
-          // Break the circumference into two arcs so a line of troops leaves the terrain legible.
-          float arc = smoothstep(.10, .24 + px, abs(delta.x + .25 * delta.y));
-          vec3 pigment = mix(vec3(.023, .022, .016), dye * 1.34 + .016, core);
-          gl_FragColor = vec4(pigment, arc * (.30 * hem + .51 * core));
+          if (alert > .5) {
+            float beat = fract(clock * 1.05);
+            float rim = 1. - smoothstep(.026, .070 + px, abs(radius - 1.));
+            float wake = (1. - smoothstep(.024, .08 + px, abs(radius - (.72 + .40 * beat)))) * (1. - beat);
+            float opacity = .83 * rim + .58 * wake;
+            if (opacity < .02) discard;
+            gl_FragColor = vec4(mix(vec3(.23,.005,.008), vec3(.72,.029,.012), .48*rim + .5*wake), opacity);
+          } else {
+            float stroke = abs(radius - 1.);
+            // Both edges soften by about one screen pixel, even at strategic zoom.
+            float core = 1. - smoothstep(max(.018, px*.42), .055 + px*.85, stroke);
+            float hem = 1. - smoothstep(.06 + px*.63, .09 + px*1.08, stroke);
+            if (hem < .02) discard;
+            // Two broken arcs keep the terrain visible through formations.
+            float arc = smoothstep(.10, .24 + px, abs(delta.x + .25 * delta.y));
+            vec3 pigment = mix(vec3(.023, .022, .016), dye * 1.34 + .016, core);
+            gl_FragColor = vec4(pigment, arc * (.30 * hem + .51 * core));
+          }
           #include <colorspace_fragment>
         }`,
     });
@@ -82,13 +100,14 @@ export class FactionUnitRings {
     return mesh;
   }
 
-  track(unit: MarkedUnit, radius: number): void {
-    this.units.set(unit.root, { unit, radius, x: NaN, z: NaN });
+  track(unit: MarkedUnit, radius: number, waterborne = false): void {
+    this.units.set(unit.root, { unit, radius, waterborne, x: NaN, y: NaN, z: NaN });
   }
 
   remove(root: THREE.Group): void { this.units.delete(root); }
 
-  frame(): void {
+  frame(dt: number): void {
+    this.ink.uniforms.clock!.value += dt;
     if (this.units.size > this.batch.instanceMatrix.count) {
       const previous = this.batch;
       this.batch = this.createBatch(previous.geometry, THREE.MathUtils.ceilPowerOfTwo(this.units.size));
@@ -99,18 +118,22 @@ export class FactionUnitRings {
     let count = 0, moved = false, recolored = false;
     for (const entry of this.units.values()) {
       const { unit, radius } = entry;
-      if (!unit.root.visible || unit.fog.state !== FogState.VISIBLE || unit.selectionRing.visible ||
-          unit.factionColorIndex === undefined) continue;
+      if (!unit.root.visible || unit.fog.state !== FogState.VISIBLE || unit.entity.hp <= 0) continue;
+      const alert = unit.entity.wildlifeEnraged === true;
+      if (!alert && (unit.selectionRing.visible || unit.factionColorIndex === undefined)) continue;
+      const dye = alert ? -1 : unit.factionColorIndex!;
       const { x, z } = unit.root.position;
+      const y = entry.waterborne ? unit.root.position.y : 0;
       const newSlot = entry !== this.order[count];
-      if (newSlot || entry.x !== x || entry.z !== z) {
-        this.batch.setMatrixAt(count, this.placement.makeScale(radius, 1, radius).setPosition(x, 0, z));
-        entry.x = x; entry.z = z;
+      if (newSlot || entry.x !== x || entry.y !== y || entry.z !== z || dye !== entry.dye) {
+        const size = alert ? radius * 1.25 : radius;
+        this.batch.setMatrixAt(count, this.placement.makeScale(size, alert ? -1 : entry.waterborne ? 2 : 1, size).setPosition(x, y, z));
+        entry.x = x; entry.y = y; entry.z = z;
         moved = true;
       }
-      if (newSlot || entry.dye !== unit.factionColorIndex) {
-        this.batch.setColorAt(count, dyes[unit.factionColorIndex]!);
-        entry.dye = unit.factionColorIndex;
+      if (newSlot || entry.dye !== dye) {
+        this.batch.setColorAt(count, dyes[Math.max(0, dye)]!);
+        entry.dye = dye;
         recolored = true;
       }
       this.order[count++] = entry;

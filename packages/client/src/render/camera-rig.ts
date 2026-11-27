@@ -25,6 +25,8 @@ export class IsometricCameraRig {
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.75);
   private terrainMesh: THREE.Mesh | null = null;
   private terrainGrid: THREE.BufferGeometry | null = null;
+  private waterGrid: THREE.BufferGeometry | null = null;
+  private waterOffsets?: Int32Array;
   private sampleGround?: (x: number, z: number) => number;
   private boundsCache: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] | null = null;
 
@@ -192,7 +194,7 @@ export class IsometricCameraRig {
     this.camera.updateMatrixWorld();
   }
 
-  bindTerrain(mesh: THREE.Mesh, sampleGround?: (x: number, z: number) => number): void {
+  bindTerrain(mesh: THREE.Mesh, sampleGround?: (x: number, z: number) => number, water?: THREE.Mesh): void {
     this.terrainMesh = mesh;
     this.sampleGround = sampleGround;
     mesh.updateWorldMatrix(true, false);
@@ -200,6 +202,17 @@ export class IsometricCameraRig {
     this.terrainGrid = geometry.hasAttribute('aSplat') && geometry.index?.count === this.mapWidth * this.mapHeight * 6
       && mesh.matrixWorld.equals(new THREE.Matrix4()) ? geometry : null;
     if (this.terrainGrid && !geometry.boundingBox) geometry.computeBoundingBox();
+    this.waterGrid = water?.visible ? water.geometry : null;
+    if (this.waterGrid) {
+      this.waterGrid.computeBoundingBox();
+      // Each wet tile has a four-triangle fan starting at its centre (terrain-builder).
+      const positions = this.waterGrid.getAttribute('position');
+      this.waterOffsets = new Int32Array(this.mapWidth * this.mapHeight).fill(-1);
+      for (let i = 0; i < positions.count; i += 5) {
+        const tile = Math.floor(positions.getZ(i)) * this.mapWidth + Math.floor(positions.getX(i));
+        this.waterOffsets[tile] = i / 5 * 12;
+      }
+    }
     this.boundsCache = null;
   }
 
@@ -229,25 +242,34 @@ export class IsometricCameraRig {
     const ray = this.raycaster.ray;
     const { origin, direction } = ray;
     const bounds = geometry.boundingBox!;
-    const start = (bounds.max.y - origin.y) / direction.y;
-    const end = (bounds.min.y - origin.y) / direction.y;
+    const wetBounds = this.waterGrid?.boundingBox;
+    const start = (Math.max(bounds.max.y, wetBounds?.max.y ?? -Infinity) - origin.y) / direction.y;
+    const end = (Math.min(bounds.min.y, wetBounds?.min.y ?? Infinity) - origin.y) / direction.y;
     const x1 = origin.x + start * direction.x, x2 = origin.x + end * direction.x;
     const z1 = origin.z + start * direction.z, z2 = origin.z + end * direction.z;
     const left = Math.max(0, Math.ceil(Math.min(x1, x2)) - 1), right = Math.min(this.mapWidth - 1, Math.floor(Math.max(x1, x2)));
     const top = Math.max(0, Math.ceil(Math.min(z1, z2)) - 1), bottom = Math.min(this.mapHeight - 1, Math.floor(Math.max(z1, z2)));
+    let highest = -Infinity;
+    for (let z = top; z <= bottom; z++) for (let x = left; x <= right; x++) {
+      const tile = z * this.mapWidth + x;
+      highest = Math.max(highest, this.hitTriangles(geometry, tile * 6, 6));
+      const wet = this.waterOffsets?.[tile] ?? -1;
+      if (wet >= 0 && this.waterGrid) highest = Math.max(highest, this.hitTriangles(this.waterGrid, wet, 12));
+    }
+    return highest === -Infinity ? null : ray.at((highest - origin.y) / direction.y, new THREE.Vector3());
+  }
+
+  private hitTriangles(geometry: THREE.BufferGeometry, start: number, count: number): number {
     const positions = geometry.getAttribute('position'), indices = geometry.index!;
     const [a, b, c] = this.triangle;
     let highest = -Infinity;
-    for (let z = top; z <= bottom; z++) for (let x = left; x <= right; x++) {
-      const offset = 6 * (z * this.mapWidth + x);
-      for (let i = offset; i < offset + 6; i += 3) {
-        a.fromBufferAttribute(positions, indices.getX(i));
-        b.fromBufferAttribute(positions, indices.getX(i + 1));
-        c.fromBufferAttribute(positions, indices.getX(i + 2));
-        if (ray.intersectTriangle(a, b, c, true, this.hit)) highest = Math.max(highest, this.hit.y);
-      }
+    for (let i = start; i < start + count; i += 3) {
+      a.fromBufferAttribute(positions, indices.getX(i));
+      b.fromBufferAttribute(positions, indices.getX(i + 1));
+      c.fromBufferAttribute(positions, indices.getX(i + 2));
+      if (this.raycaster.ray.intersectTriangle(a, b, c, true, this.hit)) highest = Math.max(highest, this.hit.y);
     }
-    return highest === -Infinity ? null : ray.at((highest - origin.y) / direction.y, new THREE.Vector3());
+    return highest;
   }
 
   screenToMilli(clientX: number, clientY: number, rect: DOMRect): Vec2i | null {

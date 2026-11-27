@@ -1,12 +1,14 @@
 import { MapGeneratorConfigSchema, type MapDocument, type MapGeneratorConfig, type TerrainType } from '@empire/contracts';
 import { BASE_CONTENT_PACK } from '@empire/data';
 import { SeededRng } from '@empire/math';
+import { archipelagoStarts, buildArchipelago } from './archipelago.js';
 import { RmsBoard, RmsLayoutError } from './board.js';
 import { ensureConnectivity } from './connectivity.js';
-import { paintLandscape, placeNeutralLandscape } from './landscape.js';
+import { isCompactBlackForest } from './extreme-land.js';
+import { fillCompactForestEdges, paintLandscape, placeNeutralLandscape } from './landscape.js';
 import { placeRelics } from './relics.js';
-import { placeStartingResources } from './resources.js';
-import { layImperialRoads } from './roads.js';
+import { placeMapEcology, placeStartingResources } from './resources.js';
+import { layImperialRoads, prepareTinyForestRoads } from './roads.js';
 import { startingSlots } from './starts.js';
 
 function flattenHomeGround(board: RmsBoard): void {
@@ -38,21 +40,34 @@ function build(config: MapGeneratorConfig, rng: SeededRng): MapDocument {
   const relics = rng.fork(4);
   const scenery = rng.fork(5);
   const facings = rng.fork(6);
+  const ecology = rng.fork(7);
+  const islands = template.biome === 'archipelago';
   const map: MapDocument = {
     formatVersion: 1, id: `rms_${templateId}_${seed}`, name: `${templateId} #${seed}`,
     templateId, seed, width, height,
     elevation: new Array<number>(width * height).fill(1),
     terrain: new Array<TerrainType>(width * height).fill('grass'),
-    playerStarts: startingSlots(config, seats), placements: [], triggers: [],
+    playerStarts: islands ? archipelagoStarts(config, seats) : startingSlots(config, seats),
+    placements: [], triggers: [],
   };
   const board = new RmsBoard(map, template, facings);
+  if (islands) {
+    buildArchipelago(board, terrainRng);
+    placeMapEcology(board, ecology);
+    ensureConnectivity(board);
+    return board.finish();
+  }
   paintLandscape(board, terrainRng);
   flattenHomeGround(board);
-  placeRelics(board, relics);
+  const hasVillageRoads = prepareTinyForestRoads(board);
+  if (!isCompactBlackForest(board)) placeRelics(board, relics);
   placeStartingResources(board, economy);
-  layImperialRoads(board);
+  if (!hasVillageRoads) layImperialRoads(board);
   placeNeutralLandscape(board, scenery);
   ensureConnectivity(board);
+  // Roads can turn deep water into fords. Locate fish on the finished shoreline.
+  placeMapEcology(board, ecology);
+  if (isCompactBlackForest(board)) fillCompactForestEdges(board, scenery);
   return board.finish();
 }
 

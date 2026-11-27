@@ -335,13 +335,13 @@ export const WONDER: EntityDef = {
   formationRank: 10,
   footprint: {
     shape: 'grid',
-    tilesX: 5,
-    tilesY: 5,
+    tilesX: 7,
+    tilesY: 7,
     passabilityMask: LAND_PASSABILITY,
     blocksMovement: true,
     isGate: false,
   },
-  health: { maxHp: 4800, armorByClass: { melee: 3, pierce: 10, building: 0 }, regenPerMinute: 0 },
-  visionRadiusTiles: 8,
+  health: { maxHp: 6800, armorByClass: { melee: 3, pierce: 10, building: 0 }, regenPerMinute: 0 },
+  visionRadiusTiles: 12,
   visualAssetKey: 'wonder',
 };

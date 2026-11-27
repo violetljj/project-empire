@@ -4,7 +4,7 @@ import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 import { createTerrainFog } from './terrain-fog.js';
 import { createRiverMaterial } from './river-water.js';
 import { fogPaletteUniforms } from './scene-palette.js';
-import type { MapDocument, TerrainType } from '@empire/contracts';
+import type { MapDocument, MapTemplateDef, TerrainType } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 
 const ELEVATION_STEP = 0.75;
@@ -188,6 +188,13 @@ const PALETTE = {
   snow: new THREE.Color(0xdbe4ea),
 } satisfies Record<TerrainType, THREE.Color>;
 
+const ISLAND = { ...PALETTE, sand: new THREE.Color(0xf1ddb2), grass: new THREE.Color(0x859546),
+  shallow_water: new THREE.Color(0xbdd6bc), deep_water: new THREE.Color(0x447b92) };
+const CRATER = { ...PALETTE, dirt: new THREE.Color(0xb07c39), rock: new THREE.Color(0x514339),
+  grass: new THREE.Color(0x837c43), sand: new THREE.Color(0xb78c58), shallow_water: new THREE.Color(0x938063) };
+const BLACK_FOREST = { ...PALETTE, grass: new THREE.Color(0x596e49), meadow: new THREE.Color(0x87965e),
+  dirt: new THREE.Color(0x978361), rock: new THREE.Color(0x6d7469) };
+
 // Bake valley shelter and convex ridges from the original terrain elevations.
 function bakeLandform(map: MapDocument, groundAt: (x: number, z: number) => number): THREE.DataTexture {
   const { width: w, height: h } = map;
@@ -249,8 +256,12 @@ export interface TerrainRig {
 }
 
 export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environment?: THREE.Texture | null,
-  maxAnisotropy = 1): TerrainRig {
+  maxAnisotropy = 1, biome?: MapTemplateDef['biome']): TerrainRig {
   const { width: w, height: h } = map;
+  // Staged scenarios use their own template ID instead of a registered RMS template.
+  if (map.templateId === 'naval_clash') biome = 'archipelago';
+  const palette = biome === 'archipelago' ? ISLAND : biome === 'mineral_crater' ? CRATER :
+    map.templateId === 'black_forest_maze' ? BLACK_FOREST : PALETTE;
   const group = new THREE.Group();
   const tileAt = (x: number, z: number) =>
     THREE.MathUtils.clamp(z, 0, h - 1) * w + THREE.MathUtils.clamp(x, 0, w - 1);
@@ -298,7 +309,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           else grass++;
           if (t === 'snow') snow++;
           if (t === 'meadow') meadow++;
-          const c = PALETTE[t];
+          const c = palette[t];
           r += c.r * 0.25;
           g += c.g * 0.25;
           b += c.b * 0.25;
@@ -330,9 +341,9 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
       const pigment = 0.25 * worn;
       colors.set(
         [
-          THREE.MathUtils.lerp(r, PALETTE.dirt.r, pigment),
-          THREE.MathUtils.lerp(g, PALETTE.dirt.g, pigment),
-          THREE.MathUtils.lerp(b, PALETTE.dirt.b, pigment),
+          THREE.MathUtils.lerp(r, palette.dirt.r, pigment),
+          THREE.MathUtils.lerp(g, palette.dirt.g, pigment),
+          THREE.MathUtils.lerp(b, palette.dirt.b, pigment),
         ],
         i * 3,
       );
@@ -393,7 +404,8 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     }
   }
   if (map.terrain.includes('snow')) groundMat.defines.EMPIRE_SNOW = 1;
-  if (map.terrain.includes('sand')) groundMat.defines.EMPIRE_DUNES = 1;
+  if (biome !== 'archipelago' && biome !== 'mineral_crater' && map.terrain.includes('sand')) groundMat.defines.EMPIRE_DUNES = 1;
+  if (biome === 'mineral_crater') groundMat.defines.EMPIRE_BASALT = 1;
   const skirtMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98 });
   const textures = {
     uGrass: assets?.getTexture('grass'),
@@ -423,19 +435,25 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   const groundTexture = /* glsl */ `
     vec2 uv = p * .32 + vec2(broad, fieldNoise(p*.14 + 2.1)) * .21;
     vec2 crossed = mat2(.82, .57, -.57, .82) * p * .185 + 2.3;
+    // Open water has a pure sand bed. Sample only contributing paints, keeping
+    // explicit gradients and a quad-wide margin for relief at material boundaries.
+    vec4 contributing = abs(vSplat) + fwidth(vSplat);
+    vec2 ux = dFdx(uv), uy = dFdy(uv), cx = dFdx(crossed), cy = dFdy(crossed);
     vec3 turf = vec3(0.), earth = vec3(0.), stone = vec3(0.), sand = vec3(0.);
     #ifdef EMPIRE_TURF
-      turf = mix(texture2D(uGrass, uv).rgb, texture2D(uGrass, crossed).rgb, .31);
-      turf = mix(turf, texture2D(uMeadow, crossed*1.94).rgb, .20 + vCover.y * .77) * vec3(.97,1.02,.90);
+      if (contributing.x > 0.) {
+        turf = mix(textureGrad(uGrass, uv, ux, uy).rgb, textureGrad(uGrass, crossed, cx, cy).rgb, .31);
+        turf = mix(turf, textureGrad(uMeadow, crossed*1.94, cx*1.94, cy*1.94).rgb, .20 + vCover.y * .77) * vec3(.97,1.02,.90);
+      }
     #endif
     #ifdef EMPIRE_EARTH
-      earth = texture2D(uEarth, crossed*1.43).rgb;
+      if (contributing.y > 0.) earth = textureGrad(uEarth, crossed*1.43, cx*1.43, cy*1.43).rgb;
     #endif
     #ifdef EMPIRE_STONE
-      stone = texture2D(uStone, uv*.82).rgb;
+      if (contributing.z > 0.) stone = textureGrad(uStone, uv*.82, ux*.82, uy*.82).rgb;
     #endif
     #ifdef EMPIRE_SAND
-      sand = texture2D(uSand, crossed*1.14).rgb;
+      if (contributing.w > 0.) sand = textureGrad(uSand, crossed*1.14, cx*1.14, cy*1.14).rgb;
     #endif
     // Reveal fracture bands where the slope already exposes stone. Preserve the snowcap on level ground.
     float outcrop = (.10 + .24*broad)*soils.z;
@@ -482,6 +500,11 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     float patina = vBiome.z * (.24+.46*soils.z) * (1.-vCover.x) * (1.-soils.w);
     vec3 warmGrey = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722)) * vec3(1.13,1.02,.88);
     diffuseColor.rgb = mix(diffuseColor.rgb, warmGrey, patina);
+    #ifdef EMPIRE_BASALT
+      // Cut faces expose dark basalt; weathered soil collects ochre on the terraces.
+      diffuseColor.rgb *= mix(vec3(1.), vec3(.65,.55,.52), soils.z);
+      diffuseColor.rgb *= mix(vec3(1.), vec3(1.12,.94,.74), soils.y);
+    #endif
   `;
 
   for (const mat of [groundMat, skirtMat]) {
@@ -693,7 +716,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   waterGeo.setAttribute('aWater', new THREE.Float32BufferAttribute(waterInfo, 3));
   waterGeo.setAttribute('aFlow', new THREE.Float32BufferAttribute(waterFlow, 2));
   waterGeo.setIndex(waterIndices);
-  const waterMat = createRiverMaterial(fogUniforms, FOG_GLSL, environment);
+  const waterMat = createRiverMaterial({ ...fogUniforms, fullyVisible }, FOG_GLSL, environment, biome);
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.visible = waterIndices.length > 0;
   group.add(waterMesh);

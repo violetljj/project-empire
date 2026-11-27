@@ -26,7 +26,7 @@ export const MATCH_FORMAT_LABELS: Record<MatchFormat, string> = {
   '1v1': '1v1 单挑', '2v2': '2v2 同盟战', '3v3': '3v3 同盟战', '4v4': '4v4 同盟战',
   ffa4: '4 国混战', ffa6: '6 国混战', ffa8: '8 国混战',
 };
-const MAP_SIZES = new Map([[64, '紧凑'], [80, '标准'], [96, '宏大'], [128, '辽阔'],
+const MAP_SIZES = new Map([[64, '紧凑'], [80, '标准'], [96, '宏大'], [112, '宽广'], [128, '辽阔'],
   [160, '史诗'], [192, '广袤'], [224, '帝国版图']]);
 const RECOMMENDED_SIZE: Record<MatchFormat, number> = {
   '1v1': 64, '2v2': 80, '3v3': 128, '4v4': 160, ffa4: 80, ffa6: 128, ffa8: 160,
@@ -234,7 +234,7 @@ export class SkirmishLobbyModal {
               <div class="lobby-diff-row">${DIFFICULTIES.map((d) => `<button class="lobby-opt-btn" data-diff="${d.id}" aria-pressed="${this.config.aiDifficulty === d.id}" title="${d.desc}">${d.name}</button>`).join('')}</div>
               <p class="lobby-help" id="lobby-diff-note">${difficulty?.desc ?? ''}</p>
             </fieldset>
-            <fieldset class="lobby-field"><legend>战场地图</legend>
+            <fieldset class="lobby-field" aria-describedby="lobby-map-note"><legend>战场地图</legend>
               <div class="lobby-map-list">${maps.map((m) => `<button class="lobby-map-btn" data-map="${m.id}" aria-pressed="${this.config.templateId === m.id}" title="${m.description}">${m.displayName}</button>`).join('')}</div>
               <p class="lobby-help" id="lobby-map-note">${map?.description ?? ''}</p>
             </fieldset>

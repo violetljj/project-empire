@@ -1,4 +1,4 @@
-"""The imperial cathedral, from the TASK-085 four-view architectural maquette."""
+"""Seven-tile imperial sanctuary with a ribbed crossing dome and four processional fronts."""
 from math import cos, pi, sin, sqrt, tau
 from pathlib import Path
 import sys
@@ -53,16 +53,19 @@ def gothic(r, spring, rise, steps=10):
             for i in range(steps+1)]
 
 
-def arch(g, x, y, bottom, r, spring, rise, band, depth, color, stonecut=False):
+def arch(g, x, y, bottom, r, spring, rise, band, depth, color, stonecut=False, backed=False):
     """Intrados, voussoirs and reverse face around a genuinely open pointed passage."""
-    segments=6 if r<.26 else 10
+    segments=4 if r<.26 else 10
     inner = [(r,bottom)] + gothic(r,spring,rise,segments) + [(-r,bottom)]
     outer = [(r+band,bottom)] + gothic(r+band,spring,rise+band,segments) + [(-r-band,bottom)]
     for i in range(len(inner)-1):
         a,b,c,d = inner[i],inner[i+1],outer[i+1],outer[i]
         points = [(x+u,yy,z) for yy in (y,y+depth) for u,z in (a,b,c,d)]
         tint = 'ivory' if stonecut and i % 4 == 2 else color
-        g.solid(points, [(0,1,2,3),(4,7,6,5),(0,4,5,1),(2,6,7,3)], tint)
+        faces=[(0,1,2,3),(0,4,5,1),(2,6,7,3)]
+        if not backed:
+            faces.append((4,7,6,5))
+        g.solid(points, faces, tint)
 
 
 def window(g, x, y, bottom, w, h):
@@ -79,7 +82,7 @@ def window(g, x, y, bottom, w, h):
                  (cx,bottom+.13*h)],y-.007,'garnet')
     glass(g,[(x-.11*w,bottom+.76*h),(x,bottom+.93*h),(x+.11*w,bottom+.76*h),
              (x,bottom+.67*h)],y-.007,'topaz')
-    arch(g,x,y-.018,bottom,r,spring,h*.34,.025,.030,'bone',True)
+    arch(g,x,y-.018,bottom,r,spring,h*.34,.025,.030,'bone',True,backed=True)
     g.box(x,y-.011,bottom-.025,w+.089,.068,.039,'ivory')
 
 
@@ -89,11 +92,11 @@ def needle(g,x,y,z,r,h):
 
 
 def foundation(g):
-    for z,size,h,color in [(0,4.72,.085,'dado'),(.082,4.58,.078,'pavement'),
-                           (.156,4.42,.091,'ivory'),(.244,4.27,.046,'bone')]:
+    for z,size,h,color in [(0,4.72,.099,'dado'),(.098,4.52,.113,'ivory'),
+                           (.210,4.29,.080,'bone')]:
         # Cut the broad west stair into each terrace; its lower treads sit below the plaza.
         a=size*.5
-        xy=[(-a+.11,-a),(-.62,-a),(-.62,-1.68),(.62,-1.68),(.62,-a),(a-.11,-a),
+        xy=[(-a+.11,-a),(-.74,-a),(-.74,-1.68),(.74,-1.68),(.74,-a),(a-.11,-a),
             (a,-a+.11),(a,a-.11),(a-.11,a),(-a+.11,a),(-a,a-.11),(-a,-a+.11)]
         surface(g,[(x,y,z+h) for x,y in xy],(0,0,1),color)
         surface(g,[(x,y,z) for x,y in xy],(0,0,-1),color)
@@ -102,9 +105,9 @@ def foundation(g):
                     (y2-y1,x1-x2,0),color)
     for k in range(7):
         top=.043+k*.041
-        g.box(0,-2.31+.097*k,0,1.24,.098,top,'ivory')
-        g.box(0,-2.315+.097*k,top-.010,1.24,.082,.012,'pale')
-    for x in (-.639,.639):
+        g.box(0,-2.31+.097*k,0,1.48,.098,top,'ivory')
+        g.box(0,-2.315+.097*k,top-.010,1.48,.082,.012,'pale')
+    for x in (-.758,.758):
         g.stick((x,-2.317,.078),(x,-1.687,.342),.061,'bone',n=4)
     for i in range(-7,8):
         for j in (-1,0):
@@ -146,7 +149,7 @@ def facade(g):
 def rose(g,x,y,z,r):
     def radial(angle,radius):
         return (x+radius*cos(angle),z+radius*sin(angle))
-    sides=36
+    sides=24
     for i in range(sides):
         a,b=tau*i/sides,tau*(i+1)/sides
         glass(g,[(x,z),radial(a,r),radial(b,r)],y,'sapphire')
@@ -159,8 +162,12 @@ def rose(g,x,y,z,r):
                  radial(a+.13,r*.68),radial(a+.153,r*.49)]
         glass(g,outline,y-.025,'garnet' if i%2 else 'sapphire')
         for j,(u,v) in enumerate(zip(outline,outline[1:]+outline[:1])):
-            g.stick((u[0],y-.037,u[1]),(v[0],y-.037,v[1]),r*.025,
-                    'honey' if j%3 else 'bone',n=4)
+            # Leadwork is inlaid into the glass, with only its front ribbon exposed.
+            dx,dz=v[0]-u[0],v[1]-u[1]
+            span=sqrt(dx*dx+dz*dz)
+            nx,nz=-dz*r*.015/span,dx*r*.015/span
+            glass(g,[(u[0]-nx,u[1]-nz),(v[0]-nx,v[1]-nz),
+                     (v[0]+nx,v[1]+nz),(u[0]+nx,u[1]+nz)],y-.029,'honey' if j%3 else 'bone')
     glass(g,[radial(tau*i/12,r*.14) for i in range(12)],y-.026,'topaz')
 
 
@@ -217,8 +224,42 @@ def wings(g):
             arcade(wing,2,.878)
             place(g,wing,side*1.233,end*1.607,0,0 if end<0 else pi)
         g.box(side*1.104,.02,.296,.708,2.97,.984,'ashlar')
-        for by in (-.90,.02,.94):
+        for by in (-.90,.94):
             buttress(g,side,by)
+        # The cross aisle meets the cloister under a projecting stained-glass gable.
+        transept=Joinery()
+        transept.front([(-.43,1.035),(.43,1.035),(.43,1.62),(0,2.13),(-.43,1.62)],
+                       0,.72,'ashlar')
+        for s in (-1,1):
+            transept.stick((s*.46,-.022,1.61),(0,-.022,2.15),.062,'pale',n=4)
+            transept.stick((s*.46,.69,1.61),(0,.69,2.15),.068,'slateedge',n=4)
+            surface(transept,[(s*.46,0,1.64),(s*.46,.70,1.64),(0,.70,2.16),(0,0,2.16)],
+                    (s,0,1),'lapis')
+        rose(transept,0,-.012,1.60,.276)
+        place(g,transept,side*1.75,.02,0,side*pi/2)
+
+
+def end_piers(g):
+    # Front and rear flying arches leave a clear central processional axis.
+    for end in (-1,1):
+        for side in (-1,1):
+            toe=Vector((side*1.01,end*1.981,1.02))
+            spring=Vector((side*.69,end*1.55,1.91))
+            x,y,_=toe
+            clipped(g,x,y,.29,.20,.23,.69,'ivory',.033)
+            clipped(g,x,y,.96,.235,.255,.076,'pale',.032)
+            needle(g,x,y,1.03,.098,.425)
+            transverse=Vector((.054,side*end*.039,0))
+            prev=None
+            for k in range(7):
+                u=k/6
+                upper=toe.lerp(spring,u)
+                lower=upper-Vector((0,0,.145+.055*cos(pi*u*2)))
+                loop=[lower-transverse,lower+transverse,upper+transverse,upper-transverse]
+                if prev:
+                    g.solid(prev+loop,[(j,(j+1)%4,(j+1)%4+4,j+4) for j in range(4)],
+                            'bone' if k%3 else 'ivory')
+                prev=loop
 
 
 def buttress(g,side,y):
@@ -312,7 +353,7 @@ def cupola(g):
     for i in range(8):
         a=a0+i*pi/4
         for (za,ra),(zb,rb) in zip(profile,profile[1:]):
-            g.stick((ra*cos(a),y+ra*sin(a),za),(rb*cos(a),y+rb*sin(a),zb),.037,'shine',n=5)
+            g.stick((ra*cos(a),y+ra*sin(a),za),(rb*cos(a),y+rb*sin(a),zb),.037,'shine',n=4)
     spun(g,0,y,[(4.024,.171),(4.082,.171),(4.095,.146),(4.235,.144),(4.265,.175),
                 (4.312,.145),(4.38,.057)],8,['honey','shine','recess','bone','honey','leafgold'],a0)
     for i in range(8):
@@ -331,16 +372,33 @@ def build(directory):
     foundation(g)
     nave(g)
     wings(g)
+    end_piers(g)
     for x in (-1.652,1.652):
         for y in (-1.364,1.364):
             bell_tower(g,x,y)
-    cupola(g)
+            heraldry=Joinery()
+            crest_banner(heraldry,0,0,1.98,.32,.91)
+            angle=pi if y>0 else 0
+            place(g,heraldry,x,y+(.24 if y>0 else -.24),0,angle)
+    drum=Joinery()
+    cupola(drum)
+    # Broaden the octagonal drum above the nave and lengthen the gilded ribs above its cornice.
+    for p in drum.verts:
+        p.x*=1.23
+        p.y=.20+(p.y-.20)*1.23
+        p.z+=max(0,min(.79,p.z-3.25))*.27
+    place(g,drum,0,0)
+    height=max(p.z for p in g.verts)
+    for p in g.verts:
+        p.x*=6.75/4.72
+        p.y*=6.75/4.72
+        p.z*=8.20/height
     model=finish_building(g,ID,COLORS)
     model.data.calc_loop_triangles()
     triangles=len(model.data.loop_triangles)
     print(f'{ID}: {triangles:,} triangles',flush=True)
-    if not 14000 <= triangles <= 22000:
-        raise ValueError('Imperial cathedral is outside its production triangle range')
+    if triangles>34_000:
+        raise ValueError('Imperial cathedral exceeds its monument budget')
     directory.mkdir(parents=True,exist_ok=True)
     export_glb(str(directory/(ID+'.glb')),export_yup=True,export_tangents=True,export_vertex_color='ACTIVE')
 

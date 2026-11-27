@@ -3,6 +3,10 @@ import { BASE_CONTENT_PACK } from '@empire/data';
 import { cosDegMilli, sinDegMilli, type SeededRng } from '@empire/math';
 import { placeStrategicSites } from './strategic-sites.js';
 import { RmsLayoutError, type RmsBoard } from './board.js';
+import { equipForestBanks, isCompactBlackForest, placeCompactGlades } from './extreme-land.js';
+import { needsForestBanks } from './starts.js';
+
+export { placeMapEcology } from './ecology.js';
 
 interface Patch {
   id: string;
@@ -23,6 +27,17 @@ const PATCHES: readonly Patch[] = [
   { id: 'deer',       kind: 32, count: 4, inner: 9,  outer: 15 },
   { id: 'gold_mine',  kind: 8,  count: 4, inner: 15, outer: 22 },
 ];
+// The new hunting grounds exchange two starting deer for the pair of boars.
+const MIXED_GAME_PATCHES = PATCHES.map(p => p.id === 'deer' ? { ...p, count: 2 } : p);
+// A single rich seam and four ordinary nodes hold 2,800 gold (the full kit has
+// 2,750). One rich quarry holds 1,400 stone. The surrounding forest is a second woodline.
+const FOREST_VILLAGE_PATCHES: readonly Patch[] = [
+  PATCHES[0]!, PATCHES[1]!, { ...PATCHES[2]!, count: 6, outer: 10 },
+  { id: 'rich_gold_mine', kind: 8, count: 1, inner: 7, outer: 10 },
+  { id: 'gold_mine', kind: 8, count: 4, inner: 8, outer: 11 },
+  { id: 'rich_stone_mine', kind: 16, count: 1, inner: 8, outer: 11 },
+  { id: 'deer', kind: 32, count: 2, inner: 9, outer: 12 },
+];
 // Same squared-distance and row-major tie order as the exhaustive annulus search.
 const NEAR_IDEAL = Array.from({ length: 49 }, (_, i) => ({ dx: i % 7 - 3, dy: Math.floor(i / 7) - 3 }))
   .filter(d => d.dx * d.dx + d.dy * d.dy <= 9)
@@ -41,6 +56,8 @@ const WOODLINES: Record<string, { oak: number; palm: number }> = {
   riverlands: { oak: 5, palm: 2 },
   alpine: { oak: 8, palm: 0 },
   desert: { oak: 0, palm: 8 },
+  archipelago: { oak: 4, palm: 4 },
+  mineral_crater: { oak: 4, palm: 0 },
 };
 
 /** Work on a provisional board. Nothing gets committed unless every TC can harvest every patch. */
@@ -58,11 +75,13 @@ class ResourceLayout {
   private generation = 0;
   private readonly w: number;
   private readonly h: number;
+  private readonly compactForest: boolean;
 
   constructor(private readonly board: RmsBoard) {
     const { map } = board;
     this.w = map.width;
     this.h = map.height;
+    this.compactForest = isCompactBlackForest(board);
     const size = map.width * map.height;
     this.used = board.occupied.slice();
     this.solid = board.blocked.slice();
@@ -166,7 +185,10 @@ class ResourceLayout {
     if (!reserve) return true;
     // Provisional routes may be rerouted by another player's gold or woodland.
     // Keep the actual harvest face free now and reserve its complete path once all berths are known.
-    for (const face of access) {
+    // A woodland village works a compact contiguous seam from its first face;
+    // after that tile depletes the next face opens. Do not clear parallel tracks
+    // to every trunk and every ore tile in the same small patch.
+    for (const face of this.compactForest ? access.slice(0, 1) : access) {
       this.reserved[face] = 1;
       if (final) for (let t = face; t >= 0; t = this.parents[t]!) this.reserved[t] = 1;
     }
@@ -295,8 +317,10 @@ class ResourceLayout {
       }
     }
     // The neutral ecological pass cannot merge two independent starting woodlines or ore veins.
-    for (let t = 0; t < this.halo.length; t++) {
-      if (this.halo[t] && !this.used[t]) this.reserved[t] = 1;
+    if (!this.compactForest) {
+      for (let t = 0; t < this.halo.length; t++) {
+        if (this.halo[t] && !this.used[t]) this.reserved[t] = 1;
+      }
     }
     this.board.reserved.set(this.reserved);
   }
@@ -319,7 +343,7 @@ export function placeOasisResources(board: RmsBoard): void {
   const groves = [
     { id: 'gold_mine', x: -45, y: -35, count: 4 },
     { id: 'berry_bush', x: 48, y: -30, count: 4 },
-    { id: 'deer', x: 15, y: -44, count: 3 },
+    { id: 'deer', x: 15, y: -44, count: 1 },
     { id: 'palm_tree', x: -61, y: -16, count: 4 },
   ];
   for (const grove of groves) {
@@ -337,13 +361,23 @@ export function placeOasisResources(board: RmsBoard): void {
 export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
   const starts = board.map.playerStarts;
   if (!starts.length) return;
+  const compact = isCompactBlackForest(board);
+  if (compact && needsForestBanks(board.map.width, board.map.height, starts.length)) {
+    placeCompactGlades(board, rng);
+    equipForestBanks(board);
+    placeStrategicSites(board);
+    return;
+  }
+  const patches = compact ? FOREST_VILLAGE_PATCHES : board.template.id === 'black_forest_maze' ||
+    board.template.biome === 'mineral_crater' || board.template.biome === 'archipelago' ? MIXED_GAME_PATCHES : PATCHES;
   placeStrategicSites(board);
+  if (compact) placeCompactGlades(board, rng);
   let failed = '';
   for (let attempt = 0; attempt < 12; attempt++) {
     const layout = new ResourceLayout(board);
     // Tightly packed shore districts can need a curved patch inside the same certified annulus.
     if (attempt < 2 && Math.min(board.map.width, board.map.height) >= 64) {
-      if (PATCHES.every(p => layout.placeMatching(starts, p, rng)) && layout.canServiceAll()) {
+      if (patches.every(p => layout.placeMatching(starts, p, rng)) && layout.canServiceAll()) {
         layout.commit();
         return;
       }
@@ -351,8 +385,8 @@ export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
     }
     const phases = starts.map(() => rng.nextInt(0, 359));
     let complete = true;
-    for (let k = 0; k < PATCHES.length && complete; k++) {
-      const p = PATCHES[k]!;
+    for (let k = 0; k < patches.length && complete; k++) {
+      const p = patches[k]!;
       const first = rng.nextInt(0, starts.length - 1);
       for (let j = 0; j < starts.length; j++) {
         const i = (first + j) % starts.length;

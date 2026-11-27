@@ -73,6 +73,9 @@ export class TacticalMicro {
   private readonly manualSiege = new Set<number>();
   private scoutId?: number;
   private scoutGoal?: { point: Vec2i; tick: number };
+  get scoutMarch(): { id: number; target: Vec2i } | undefined {
+    if (this.scoutId !== undefined && this.scoutGoal) return { id: this.scoutId, target: this.scoutGoal.point };
+  }
   private retreatUntil = -1;
   private readonly waves = new AssaultWaves();
   // PlayerView exposes unit actions. Remember the global cooldown for commands we issued.

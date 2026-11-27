@@ -3,7 +3,7 @@ import {
   type ResourceBundle, type RoyalEdictDef, type VisibleEntityView,
 } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
-import { resourceKeys } from './ai-context.js';
+import { isNavalBuilding, resourceKeys } from './ai-context.js';
 import { tradeDestination } from './trade-governance.js';
 import type { ScoutMemory } from './scout-memory.js';
 import { researchOptions, upgradeBuilding } from './research-planner.js';
@@ -51,6 +51,7 @@ export interface StrategyPlan {
   vulnerableUnits: ReadonlySet<string>;
   siegeGoal: number;
   siegeReserve?: ResourceBundle;
+  signatureReserve?: ResourceBundle;
   fort?: VisibleEntityView;
 }
 
@@ -275,7 +276,21 @@ export class StrategicDirector {
     const civic = threat ? undefined : civicProject(frame, buildings, existing, posture);
     const lab = rank > 0 && buildings.find(e => (e.constructionProgress ?? 1) >= 1 && !this.production.has(e.id) &&
       defs.get(e.defId)?.tags.includes('tech'));
-    const tech = lab && researchOptions(frame, defs.get(lab.defId)!, unitScores, undefined, this.pendingTechs())[0];
+    const pendingTechs = this.pendingTechs();
+    const tech = lab && researchOptions(frame, defs.get(lab.defId)!, unitScores, undefined, pendingTechs)[0];
+    let signatureReserve: ResourceBundle | undefined;
+    if (rules.microDepth >= 2 && !threat && view.tick - this.ageStart < 120 * SIM_TPS &&
+        ![...frame.uniqueTechs].some(id => pendingTechs.has(id) || frame.researched.has(id))) {
+      const sigHost = buildings.find(e => {
+        const def = defs.get(e.defId);
+        return def?.production && (view.age === 'castle' || (e.constructionProgress ?? 1) >= 1) &&
+          (def.tags.includes('castle') || frame.techs.some(t => frame.uniqueTechs.has(t.id) && t.researchedAtIds.includes(def.id)));
+      });
+      if (sigHost) {
+        signatureReserve = researchOptions(frame, defs.get(sigHost.defId)!, unitScores, undefined, pendingTechs)
+          .find(t => frame.uniqueTechs.has(t.id))?.cost;
+      }
+    }
     const demand = resourcePriorities(frame, opening.weights, [
       { cost: workers.length < workerGoal && workers[0] ? defs.get(workers[0].defId)?.cost : undefined, copies: 2, priority: 80 },
       { cost: advancing ? undefined : nextAge?.advanceCost, priority: openingBank ? 110 : posture === 'boom' ? 95 : ageReady ? 68 : 38 },
@@ -283,12 +298,12 @@ export class StrategicDirector {
       { cost: army.length < armyGoal ? desired?.cost : undefined, copies: posture === 'defend' || posture === 'raid' ? 4 : 2, priority: 82 },
       { cost: (frontierDefense ?? castle)?.cost, priority: threat ? 92 : 45 },
       { cost: civic?.def.cost, priority: posture === 'sacred' ? 83 : 40 },
-      { cost: tech ? tech.cost : undefined, priority: 52 },
+      { cost: signatureReserve ?? (tech ? tech.cost : undefined), priority: signatureReserve ? 90 : 52 },
     ]);
     return { posture, armyGoal, workerGoal, ageWorkers, ageReady, advance: nextAge, branchId: chooseBranch(frame, posture, nextAge, demand),
       firstProducer: bestExisting || deferYard ? undefined : missing?.def,
       militaryBuilding, frontierDefense, civicProject: civic,
-      threat, demand, unitScores, counterUnits, vulnerableUnits, siegeGoal, siegeReserve, fort };
+      threat, demand, unitScores, counterUnits, vulnerableUnits, siegeGoal, siegeReserve, signatureReserve, fort };
   }
 
   enactEdict(frame: AIFrame, plan: StrategyPlan, edicts: Iterable<RoyalEdictDef>): void {
@@ -314,8 +329,11 @@ export class StrategicDirector {
     const { view, budget } = frame;
     let reservedPop = 0;
     for (const job of this.production.values()) reservedPop += job.pop;
-    const available = frame.own.filter(e => !this.production.has(e.id) &&
-      (e.constructionProgress ?? 1) >= 1 && frame.defs.get(e.defId)?.production);
+    const available = frame.own.filter(e => {
+      const def = frame.defs.get(e.defId);
+      return def?.production && !isNavalBuilding(def) && !this.production.has(e.id) &&
+        (e.constructionProgress ?? 1) >= 1;
+    });
     if (frame.crisis && view.victoryCountdown) {
       const queued = [...this.production.values()].flatMap(j => j.kind === 'unit' ? [j.unitId] : []);
       const previousId = frame.own.at(-1)?.id ?? 0;
@@ -343,11 +361,13 @@ export class StrategicDirector {
           signatureReserve = undefined;
           break;
         }
-        // A paid lab can finish between decisions. Keep the first signature's price
-        // out of an Imperial advance until its doors open, with a bound for stalled sites.
-        if (!signatureReserve && view.age === 'castle' && view.tick - this.ageStart < 60 * SIM_TPS) {
+        // A paid lab can finish between decisions, or a completed Castle may be
+        // short a few resources for its first signature tech. Hold its price
+        // ahead of secondary spending for a bounded window so it actually starts.
+        if (!signatureReserve && (view.age === 'castle' || (host.constructionProgress ?? 1) >= 1) &&
+            view.tick - this.ageStart < 120 * SIM_TPS) {
           signatureReserve = researchOptions(frame, def, plan.unitScores, undefined, pendingTechs)
-            .find(t => frame.uniqueTechs.has(t.id) && budget.canAfford(t.cost))?.cost;
+            .find(t => frame.uniqueTechs.has(t.id))?.cost;
         }
       }
     }
@@ -411,6 +431,13 @@ export class StrategicDirector {
     // Keep the center free while the final prerequisite building is going up as well.
     const savingForAge = plan.advance && !advancing && workerCount >= plan.ageWorkers &&
       resourceKeys.every(k => view.resources[k] * 4 >= plan.advance!.advanceCost[k] * 3);
+    // A raid can keep two queues replacing the same casualties. Once a
+    // staffed town is closing its last Castle bills, finish that deposit
+    // before paying for replacements. Resume immediately after the advance
+    // is purchased, or if the foragers are driven off the food line.
+    const closeCastle = view.age === 'feudal' && frame.rules.microDepth >= 2 && savingForAge && plan.ageReady &&
+      frame.workers.filter(w => frame.harvestJob?.(w.id) === 'food' &&
+        (w.action === 'gathering' || w.action === 'returning')).length >= 2;
     for (const producer of available) {
       if (!budget.available(producer.id)) continue;
       const building = frame.defs.get(producer.defId)!;
@@ -429,6 +456,7 @@ export class StrategicDirector {
       const earlyResearch = view.age === 'dark' && building.production?.canAdvanceAge &&
         workerCount >= plan.workerGoal && !advancing;
       const canResearch = frame.rules.microDepth > 0 && (earlyResearch || view.age !== 'dark') && !priorityUnit &&
+        !signatureReserve &&
         (earlyResearch || !building.production?.canAdvanceAge || (!savingForAge &&
           (workerCount >= plan.workerGoal || budget.funds.food < workerFood || workerCount >= 16))) &&
         (building.production?.researchableIds.length || building.tags.includes('castle') ||
@@ -444,8 +472,13 @@ export class StrategicDirector {
         (plan.unitScores.get(b.id) ?? 0) - (plan.unitScores.get(a.id) ?? 0));
       for (const unit of choices) {
         if (!hasSupply(unit)) continue;
+        if (closeCastle && unit.cost && plan.advance && resourceKeys.some(k => unit.cost![k] > 0 &&
+            plan.advance!.advanceCost[k] > 0 && budget.funds[k] - unit.cost![k] < plan.advance!.advanceCost[k])) continue;
         if (castleDrive && unit.gatherer && workerCount >= 18 &&
             budget.funds.food < (plan.advance?.advanceCost.food ?? 0) + (unit.cost?.food ?? 0)) continue;
+        if (signatureReserve && unit.cost && !(unit.gatherer && workerCount < 18) && !needSpecialist(unit) &&
+            resourceKeys.some(k => unit.cost![k] > 0 && signatureReserve![k] > 0 &&
+              budget.funds[k] - unit.cost![k] < signatureReserve![k])) continue;
         if (plan.siegeReserve && unit.cost && !unit.tags.includes('siege') && !unit.gatherer &&
             resourceKeys.some(k => unit.cost![k] && budget.funds[k] < unit.cost![k] + plan.siegeReserve![k])) continue;
         if (castleDrive && (unit.cost?.food ?? 0) > 0 && !unit.gatherer &&

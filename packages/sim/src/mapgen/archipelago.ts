@@ -1,0 +1,196 @@
+import type { MapGeneratorConfig, PlayerStartSlot } from '@empire/contracts';
+import { cosDegMilli, sinDegMilli, type SeededRng } from '@empire/math';
+import { RmsLayoutError, type RmsBoard } from './board.js';
+import { noiseField } from './noise.js';
+
+// Eight outer islands surround the shrine. In smaller matches the unclaimed
+// islands remain available for naval expansion. All harbours face the open sea.
+const RING = [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1]] as const;
+
+function island(width: number, height: number, col: number, row: number) {
+  const x0 = Math.floor(col * width / 3), x1 = Math.floor((col + 1) * width / 3);
+  const y0 = Math.floor(row * height / 3), y1 = Math.floor((row + 1) * height / 3);
+  return { x0, x1, y0, y1, x: (x0 + x1 - 1) >> 1, y: (y0 + y1 - 1) >> 1 };
+}
+
+export function archipelagoStarts(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot[] {
+  const { width, height, playerCount } = config;
+  const phase = rng.nextInt(0, 7), direction = rng.nextInt(0, 1) ? 1 : -1;
+  return Array.from({ length: playerCount }, (_, i) => {
+    const [col, row] = RING[(8 + phase + direction * Math.floor(8 * i / playerCount)) % 8]!;
+    const home = island(width, height, col, row);
+    // On compact boards the seaward TC leaves a long inland hunting ground.
+    const dx = Math.max(3, Math.floor((home.x1 - home.x0) / 10));
+    const dy = Math.max(3, Math.floor((home.y1 - home.y0) / 10));
+    const compact = Math.min(home.x1 - home.x0, home.y1 - home.y0) <= 22;
+    const xSide = compact && col === 1 ? row - 1 : col - 1;
+    const ySide = compact && row === 1 ? 1 - col : row - 1;
+    let x = home.x + dx * xSide, y = home.y + dy * ySide;
+    // On minimum-size seas the four middle harbours are staggered along
+    // the outer shore, leaving an unclaimed 20-tile wildlife buffer at the shrine.
+    if (width <= 54 && row === 1) { x = col === 0 ? 2 : width - 4; y = home.y + 5 * ySide; }
+    if (height <= 54 && col === 1) { y = row === 0 ? 2 : height - 5; x = home.x + 5 * xSide; }
+    return { playerIndex: i, tileX: x, tileY: y };
+  });
+}
+
+type Island = ReturnType<typeof island>;
+
+function coast(board: RmsBoard, site: Island, central: boolean, grain: Uint8Array): void {
+  const { width, height, terrain, elevation } = board.map;
+  const w = site.x1 - site.x0, h = site.y1 - site.y0;
+  const radius = (s: number) => Math.min((s - 2) / 2, central ? s * .32 : Math.max(7, s * .371));
+  const rx = radius(w), ry = radius(h);
+  const col = site.x0 === 0 ? -1 : site.x1 === width ? 1 : 0;
+  const row = site.y0 === 0 ? -1 : site.y1 === height ? 1 : 0;
+  const compact = !central && Math.min(w, h) <= 22;
+  const slant = (col || row) * (row || -col);
+  for (let y = site.y0 + 1; y < site.y1 - 1; y++) for (let x = site.x0 + 1; x < site.x1 - 1; x++) {
+    const i = y * width + x;
+    const u = (x - site.x) / rx, v = (y - site.y) / ry;
+    const dx = Math.abs(u), dy = Math.abs(v);
+    const noise = grain[i]!;
+    const shore = 1 + (noise - 128) / 1350;
+    // Long diagonal capes leave a private 11–18 tile hunt even on a 48×48
+    // eight-player sea, while the two side coves retain open water and tidal flats.
+    const distance = compact ? Math.sqrt((u + slant * v) ** 2 + 6 * (u - slant * v) ** 2) / 2
+      : Math.max(dx, dy) + .33 * Math.min(dx, dy);
+    if (distance > shore) continue;
+    terrain[i] = distance > shore - .18 ? 'sand' : noise < 100 ? 'meadow' : 'grass';
+    elevation[i] = central && distance < .49 ? 2 : 1;
+  }
+}
+
+function shallows(board: RmsBoard, grain: Uint8Array): void {
+  const { width: w, height: h, terrain } = board.map;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    if (terrain[i] !== 'deep_water') continue;
+    // Leave a continuous two-cell deep seam between every pair of districts.
+    if (x === Math.floor(w / 3) - 1 || x === Math.floor(w / 3) || x === Math.floor(2 * w / 3) - 1 || x === Math.floor(2 * w / 3) ||
+      y === Math.floor(h / 3) - 1 || y === Math.floor(h / 3) || y === Math.floor(2 * h / 3) - 1 || y === Math.floor(2 * h / 3)) continue;
+    const beach = (t: number) => terrain[t] !== 'deep_water' && terrain[t] !== 'shallow_water';
+    // Opposite banks alternate between sandy tidal flats and direct deep-water landings.
+    const lee = ((x + 2 * y + (grain[i]! >> 5)) % 13) < 7;
+    if (lee && (beach(i - 1) || beach(i + 1) || beach(i - w) || beach(i + w))) terrain[i] = 'shallow_water';
+  }
+}
+
+const KIT = [
+  ['sheep', 4], ['berry_bush', 5], ['gold_mine', 7], ['palm_tree', 8], ['stone_mine', 5],
+  ['deer', 2], ['oak_tree', 8], ['gold_mine', 4],
+] as const;
+
+function equipHome(board: RmsBoard, site: Island, s: PlayerStartSlot, phase: number, clearings: Uint8Array): void {
+  const { width, terrain, elevation, playerStarts } = board.map;
+  const boarGround: number[] = [];
+  for (let y = site.y0 + 1; y < site.y1 - 1; y++) for (let x = site.x0 + 1; x < site.x1 - 1; x++) {
+    const i = y * width + x;
+    if (terrain[i] === 'deep_water' || terrain[i] === 'shallow_water') continue;
+    const d = (x - s.tileX) ** 2 + (y - s.tileY) ** 2;
+    if (d >= 121 && d <= 324 && !board.reserved[i] && playerStarts.every(p =>
+      p === s || (x - p.tileX) ** 2 + (y - p.tileY) ** 2 > d)) boarGround.push(i);
+    // Two clear, crossing paths give builders and hunters land access to the sea.
+    if (x === s.tileX || y === s.tileY + 3) board.reserved[i] = 1;
+  }
+  const hunt = new Set(boarGround.filter(t => !board.reserved[t]).slice(0, 4));
+  let farm = false;
+  // A three-by-three level farm next to the TC survives resource and scenery passes.
+  for (let r = 2; r <= 6 && !farm; r++) for (let dy = -r; dy <= r && !farm; dy++) for (let dx = -r; dx <= r && !farm; dx++) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+    const x = s.tileX + dx, y = s.tileY + dy;
+    if (x <= site.x0 + 1 || x >= site.x1 - 2 || y <= site.y0 + 1 || y >= site.y1 - 2) continue;
+    const t = y * width + x;
+    const cells = [t - width - 1, t - width, t - width + 1, t - 1, t, t + 1, t + width - 1, t + width, t + width + 1];
+    if (cells.some(i => board.blocked[i] || elevation[i] !== 1 || hunt.has(i))) continue;
+    for (const i of cells) board.reserved[i] = 1;
+    farm = true;
+  }
+  if (!farm) throw new RmsLayoutError('No level farm on island ' + s.playerIndex);
+  for (const i of hunt) clearings[i] = 1;
+  const radius = Math.min(13, Math.floor(Math.min(site.x1 - site.x0, site.y1 - site.y0) / 4));
+  for (const [k, [id, count]] of KIT.entries()) {
+    const bearing = (phase + k * 137) % 360;
+    const x = s.tileX + Math.trunc(radius * cosDegMilli(bearing) / 1000);
+    const y = s.tileY + Math.trunc(radius * sinDegMilli(bearing) / 1000);
+    let added = 0;
+    const claim = (px: number, py: number) => {
+      if (px <= site.x0 || py <= site.y0 || px >= site.x1 - 1 || py >= site.y1 - 1 || added === count) return;
+      const t = py * width + px;
+      if (hunt.has(t) || !board.place(id, px, py, true)) return;
+      added++;
+      // Keep grove trees away from the outside face of the starting wood and ore.
+      for (const face of [t - 1, t + 1, t - width, t + width]) clearings[face] = 1;
+    };
+    for (let ring = 0; added < count && ring < site.x1 - site.x0 + site.y1 - site.y0; ring++) {
+      for (let dx = -ring; dx <= ring && added < count; dx++) {
+        const dy = ring - Math.abs(dx);
+        claim(x + dx, y - dy);
+        if (dy) claim(x + dx, y + dy);
+      }
+    }
+    if (added !== count) throw new RmsLayoutError('No room for island starting ' + id);
+  }
+}
+
+function groves(board: RmsBoard, site: Island, grain: Uint8Array, clearings: Uint8Array, home?: PlayerStartSlot): void {
+  const { width, terrain } = board.map;
+  const patches = Array.from({ length: 32 }, () => [] as number[]);
+  let dry = 0;
+  for (let y = site.y0 + 1; y < site.y1 - 1; y++) for (let x = site.x0 + 1; x < site.x1 - 1; x++) {
+    const i = y * width + x;
+    if (terrain[i] === 'deep_water' || terrain[i] === 'shallow_water') continue;
+    dry++;
+    if (terrain[i] === 'sand' || board.occupied[i] || board.reserved[i] || clearings[i] ||
+      home && (x - home.tileX) ** 2 + (y - home.tileY) ** 2 <= 36) continue;
+    // Open woodland paths lead out to the sandy landing strip; high noise
+    // cells fill first, so the dense stands follow coves and ridges.
+    if ((x - site.x0) % 6 === 2 || (y - site.y0) % 6 === 2) continue;
+    patches[grain[i]! >> 3]!.push(i);
+  }
+  let remaining = Math.round(dry * board.template.forestDensityPercent / 100) - (home ? 16 : 0);
+  for (let k = patches.length - 1; k >= 0 && remaining > 0; k--) for (const i of patches[k]!) {
+    const id = remaining % 4 === 0 ? 'oak_tree' : 'palm_tree';
+    if (board.place(id, i % width, Math.floor(i / width))) {
+      board.woodland[i] = 1;
+      if (--remaining === 0) break;
+    }
+  }
+}
+
+export function buildArchipelago(board: RmsBoard, rng: SeededRng): void {
+  const { width, height, terrain, elevation, playerStarts } = board.map;
+  terrain.fill('deep_water');
+  elevation.fill(0);
+  const grain = noiseField(width, height, 8, rng);
+  const sites = RING.map(([col, row]) => island(width, height, col, row));
+  const heart = island(width, height, 1, 1);
+  const clearings = new Uint8Array(width * height);
+  for (const site of sites) coast(board, site, false, grain);
+  coast(board, heart, true, grain);
+  for (const s of playerStarts) {
+    for (let dy = -3; dy <= 4; dy++) for (let dx = -3; dx <= 2; dx++) {
+      if (dy === 4 && Math.abs(dx) > 1) continue;
+      const x = s.tileX + dx, y = s.tileY + dy;
+      if (x < 0 || x >= width || y < 0 || y >= height) continue;
+      const i = y * width + x;
+      terrain[i] = 'grass';
+      elevation[i] = 1;
+    }
+  }
+  shallows(board, grain);
+  const phase = rng.nextInt(0, 359);
+  for (const site of sites) {
+    const s = playerStarts.find(p => p.tileX >= site.x0 && p.tileX < site.x1 && p.tileY >= site.y0 && p.tileY < site.y1);
+    if (s) equipHome(board, site, s, phase, clearings);
+    groves(board, site, grain, clearings, s);
+  }
+  for (const [dx, dy, id] of [[0, 0, 'sacred_site'], [-2, 1, 'relic'], [-2, -2, 'rich_gold_mine'],
+  [2, -2, 'rich_gold_mine'], [2, 1, 'rich_stone_mine'], [0, 3, 'rich_stone_mine']] as const) {
+    if (!board.place(id, heart.x + dx, heart.y + dy, true)) throw new RmsLayoutError('No space for treasure island ' + id);
+    for (let yy = -1; yy <= 1; yy++) for (let xx = -1; xx <= 1; xx++) {
+      clearings[(heart.y + dy + yy) * width + heart.x + dx + xx] = 1;
+    }
+  }
+  groves(board, heart, grain, clearings);
+}

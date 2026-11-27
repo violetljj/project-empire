@@ -10,6 +10,7 @@ import {
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli } from '@empire/math';
+import { buildingAttackPath } from '../nav/building-approach.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { edictEffects } from './abilities-edicts.js';
@@ -33,21 +34,37 @@ export interface EconomyContext {
   onResourceDepleted: (resource: SimEntity) => void;
 }
 
+export function canGatherResource(worker: EntityDef, node: EntityDef): boolean {
+  if (!worker.gatherer || !node.resourceNode) return false;
+  if (worker.tags.includes('fishing_boat')) return node.tags.includes('fish');
+  return !node.tags.includes('fish') || node.tags.includes('shore_fish');
+}
+
+export function canDeliverResource(worker: EntityDef, drop: EntityDef, resource: ResourceType): boolean {
+  return !!drop.dropOffResources?.includes(resource) &&
+    (!worker.tags.includes('fishing_boat') || drop.tags.includes('dock'));
+}
+
 function findNearestDropOff(
   ctx: EconomyContext,
-  ownerId: PlayerId,
-  x: number,
-  y: number,
+  worker: SimEntity,
   resType: ResourceType,
 ): SimEntity | undefined {
+  const workerDef = ctx.getDef(worker);
+  const boat = workerDef.tags.includes('fishing_boat');
   let best: SimEntity | undefined;
   let bestDist = Number.MAX_SAFE_INTEGER;
   for (const e of ctx.entities.values()) {
-    if (e.ownerId !== ownerId || !e.isComplete || e.action === 'dead') continue;
+    if (e.ownerId !== worker.ownerId || !e.isComplete || e.action === 'dead') continue;
     const def = ctx.getDef(e);
-    if (!def.dropOffResources?.includes(resType)) continue;
-    const d = distMilli(x, y, e.x, e.y);
+    if (!canDeliverResource(workerDef, def, resType)) continue;
+    const d = distMilli(worker.x, worker.y, e.x, e.y);
     if (d < bestDist || (d === bestDist && best && e.id < best.id)) {
+      if (boat && !isWithinInteractReach(worker, workerDef, e, def) &&
+          !buildingAttackPath(ctx.nav, worker, e, def.footprint, {
+            mask: workerDef.footprint.passabilityMask, team: ctx.players.get(worker.ownerId)?.team,
+            radius: workerDef.footprint.radiusMilli ?? 300,
+          }).length) continue;
       bestDist = d;
       best = e;
     }
@@ -67,16 +84,19 @@ export function countGatherers(entities: Iterable<SimEntity>, excludeId?: Entity
 }
 
 function nearestResource(entities: ReadonlyMap<EntityId, SimEntity>, getDef: EconomyContext['getDef'],
-  counts: ReadonlyMap<EntityId, number>, ownerId: PlayerId, origin: Vec2i, type: ResourceType,
+  counts: ReadonlyMap<EntityId, number>, worker: SimEntity, origin: Vec2i, type: ResourceType,
   radius: number, farmsOnly = false): SimEntity | undefined {
+  const workerDef = getDef(worker);
   let best: SimEntity | undefined;
   let bestSq = radius * radius;
   for (const node of entities.values()) {
     if (!node.isComplete || node.action === 'dead' || (node.resourceRemaining ?? 0) <= 0) continue;
     const d2 = (origin.x - node.x) ** 2 + (origin.y - node.y) ** 2;
     if (d2 > bestSq || (d2 === bestSq && best && node.id >= best.id)) continue;
-    const res = getDef(node).resourceNode;
-    if (res?.resourceType !== type || (res.isFarm && node.ownerId !== ownerId) || (farmsOnly && !res.isFarm) ||
+    const def = getDef(node);
+    const res = def.resourceNode;
+    if (res?.resourceType !== type || !canGatherResource(workerDef, def) ||
+        (res.isFarm && node.ownerId !== worker.ownerId) || (farmsOnly && !res.isFarm) ||
         (counts.get(node.id) ?? 0) >= res.maxGatherers) continue;
     bestSq = d2;
     best = node;
@@ -87,7 +107,7 @@ function nearestResource(entities: ReadonlyMap<EntityId, SimEntity>, getDef: Eco
 function findNearestSimilarResource(ctx: EconomyContext, worker: SimEntity, origin: Vec2i, type: ResourceType,
   radius = 12 * MILLI_TILE): SimEntity | undefined {
   return nearestResource(ctx.entities, ctx.getDef, countGatherers(ctx.entities.values(), worker.id),
-    worker.ownerId, origin, type, radius);
+    worker, origin, type, radius);
 }
 
 // Monk transfers and garrison orders use a centre-distance check plus a walkable line to the face.
@@ -142,12 +162,13 @@ export function assignGatherTarget(entities: ReadonlyMap<EntityId, SimEntity>, g
   worker: SimEntity, requested?: SimEntity): void {
   let target: SimEntity | undefined;
   if (requested?.isComplete && requested.action !== 'dead' && (requested.resourceRemaining ?? 0) > 0) {
-    const resource = getDef(requested).resourceNode;
-    if (resource && (!resource.isFarm || requested.ownerId === worker.ownerId)) {
+    const def = getDef(requested);
+    const resource = def.resourceNode;
+    if (resource && canGatherResource(getDef(worker), def) && (!resource.isFarm || requested.ownerId === worker.ownerId)) {
       const counts = countGatherers(entities.values(), worker.id);
       if ((counts.get(requested.id) ?? 0) < resource.maxGatherers) target = requested;
       else if (resource.isFarm) {
-        target = nearestResource(entities, getDef, counts, worker.ownerId, requested, resource.resourceType, 8 * MILLI_TILE, true);
+        target = nearestResource(entities, getDef, counts, worker, requested, resource.resourceType, 8 * MILLI_TILE, true);
       }
     }
   }
@@ -274,7 +295,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
 
       const nodeDef = ctx.getDef(node);
       const resType = nodeDef.resourceNode?.resourceType;
-      if (!resType) {
+      if (!resType || !canGatherResource(def, nodeDef)) {
         gatherOrIdle(ctx.getDef, e);
         continue;
       }
@@ -288,6 +309,11 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       if (e.waypoints.length || !isWithinInteractReach(e, def, node, nodeDef)) continue;
 
       e.facingMilliDeg = atan2MilliDeg(node.y - e.y, node.x - e.x);
+      if (nodeDef.wildlifeBehavior?.temperament === 'retaliatory' && !node.resourceFelled) {
+        e.action = 'attacking';
+        e.targetEntityId = node.id;
+        continue;
+      }
       if (nodeDef.tags.includes('tree') || nodeDef.tags.includes('herdable') || nodeDef.tags.includes('huntable')) {
         node.resourceFelled = true;
       }
@@ -322,7 +348,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       }
 
       if (e.carryAmount >= def.gatherer.carryCapacity || (node.resourceRemaining ?? 0) <= 0) {
-        const drop = findNearestDropOff(ctx, e.ownerId, e.x, e.y, resType);
+        const drop = findNearestDropOff(ctx, e, resType);
         if (drop) {
           e.action = 'returning';
           e.dropOffTargetId = drop.id;
@@ -339,7 +365,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       if (!e.villagerRole || e.villagerRole === 'idle') e.villagerRole = carryRoles[e.carryType];
       let drop = e.dropOffTargetId === undefined ? undefined : ctx.entities.get(e.dropOffTargetId);
       if (!drop || drop.action === 'dead' || !drop.isComplete) {
-        drop = findNearestDropOff(ctx, e.ownerId, e.x, e.y, e.carryType);
+        drop = findNearestDropOff(ctx, e, e.carryType);
         e.dropOffTargetId = drop?.id;
         e.waypoints = [];
       }

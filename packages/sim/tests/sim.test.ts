@@ -97,9 +97,9 @@ describe('@empire/sim deterministic core', () => {
     expect(low).toBe(12);
   });
 
-  it('applies physical damage universally and bonus damage only to declared armor classes', () => {
+  it('applies physical and fire damage universally and bonus damage only to declared armor classes', () => {
     for (const cls of ArmorClassSchema.options) {
-      if (cls === 'melee' || cls === 'pierce') continue;
+      if (cls === 'melee' || cls === 'pierce' || cls === 'fire') continue;
       const attack = { melee: 2, pierce: 3, [cls]: 7 };
       expect(computeArmorClassDamage(attack, {}, 1, 1), cls).toBe(5);
       expect(computeArmorClassDamage(attack, { [cls]: 0 }, 1, 1), cls).toBe(12);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isModelMesh } from '../assets/model-nodes.js';
 import { FogState, TEAM_COLORS, type EntityDef, type EntityRenderState } from '@empire/contracts';
 import type { FogSubject } from './scenery-fog.js';
 
@@ -115,10 +116,30 @@ function roofAnchor(node: PennantNode): THREE.Vector3 {
   const anchor = root.position.clone();
   pick.ray.direction.set(0,-1,0);
   let highest = -Infinity;
+  if (Math.max(w,d) >= 5) {
+    // Towers need not be centred on the footprint. Pick a real upward-facing facet
+    // on the tallest solid roof; vertical banner/finial triangles cannot win.
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    model.traverseVisible(part => {
+      if (!isModelMesh(part) || /pennant|banner|flag/i.test(part.name)) return;
+      const geometry = part.geometry, position = geometry.getAttribute('position'), index = geometry.index;
+      const count = index?.count ?? position.count;
+      for (let i = 0; i < count; i += 3) {
+        a.fromBufferAttribute(position,index?.getX(i) ?? i).applyMatrix4(part.matrixWorld);
+        b.fromBufferAttribute(position,index?.getX(i+1) ?? i+1).applyMatrix4(part.matrixWorld);
+        c.fromBufferAttribute(position,index?.getX(i+2) ?? i+2).applyMatrix4(part.matrixWorld);
+        const y = (a.y + b.y + c.y) / 3;
+        if (y <= highest || (b.z-a.z)*(c.x-a.x) - (b.x-a.x)*(c.z-a.z) < .012) continue;
+        highest = y;
+        anchor.copy(a).add(b).add(c).multiplyScalar(1/3);
+      }
+    });
+    if (highest > -Infinity) return model.worldToLocal(anchor);
+  }
   for (const [u,v] of roofSamples) {
     pick.ray.origin.set(root.position.x + u*w, root.position.y + modelHeight + 3, root.position.z + v*d);
     hits.length = 0;
-    model.traverseVisible(part => { if (part instanceof THREE.Mesh) part.raycast(pick,hits); });
+    model.traverseVisible(part => { if (isModelMesh(part)) part.raycast(pick,hits); });
     for (const hit of hits) {
       if (hit.point.y > highest) { highest = hit.point.y; anchor.copy(hit.point); }
     }
@@ -166,7 +187,7 @@ export class FactionPennants {
     const span = Math.max(node.entity.footprintTilesX ?? 1,node.entity.footprintTilesY ?? 1);
     const ownership = def.tags.includes('sacred_site') ? 'sacredOwnerId'
       : def.tags.includes('trade_waystation') ? 'waystationOwnerId' : 'ownerId';
-    this.entries.set(node.root, {node,ownership,scale:Math.min(1.26,.75+.115*span),lastPose:new THREE.Matrix4()});
+    this.entries.set(node.root, {node,ownership,scale:Math.min(1.56,.75+.115*span),lastPose:new THREE.Matrix4()});
     if (this.entries.size > this.mesh.instanceMatrix.count) {
       const old = this.mesh;
       this.mesh = this.batch(old.instanceMatrix.count * 2);

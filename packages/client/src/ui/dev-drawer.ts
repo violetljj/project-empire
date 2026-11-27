@@ -194,7 +194,7 @@ export class DevDrawer {
 
     const scenarioBtns = SANDBOX_SCENARIOS.map(
       (s) =>
-        `<button class="dev-btn ${this.activeScenario === s.id ? 'active' : ''}" data-scenario="${s.id}" title="${s.description}">${s.name}</button>`,
+        `<button type="button" class="dev-btn ${this.activeScenario === s.id ? 'active' : ''}" data-scenario="${s.id}" aria-pressed="${this.activeScenario === s.id}" title="${s.description}">${s.id === 'naval_clash' ? '海战登陆' : s.name}</button>`,
     ).join('');
 
     this.root.innerHTML = `

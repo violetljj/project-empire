@@ -1,5 +1,51 @@
-import type { EntityDef } from '@empire/contracts';
+import { PassabilityDomain, type EntityDef, type WildlifeBehaviorDef } from '@empire/contracts';
 import { LAND_PASSABILITY } from './passability.js';
+
+function fish(id: string, name: string, displayName: string, passabilityMask: number, food: number): EntityDef {
+  return {
+    id, name, displayName, kind: 'resource', age: 'dark', tags: ['resource', 'fish', id, 'food'],
+    trainTicks: 0, buildTicks: 0, populationCost: 0, populationProvided: 0, formationRank: 10,
+    footprint: { shape: 'circle', radiusMilli: 360, passabilityMask, blocksMovement: false, isGate: false },
+    resourceNode: { resourceType: 'food', initialAmount: food, maxGatherers: 4, clearsObstacleOnDeplete: false, isFarm: false },
+    visionRadiusTiles: 0, visualAssetKey: id,
+  };
+}
+
+interface BeastSpec {
+  id: string;
+  name: string;
+  displayName: string;
+  tags: string[];
+  food?: number;
+  hp: number;
+  armor?: number;
+  radius: number;
+  damage: number;
+  reach: number;
+  reload: number;
+  behavior: WildlifeBehaviorDef;
+}
+
+function beast(spec: BeastSpec): EntityDef {
+  const { id, name, displayName, tags, food, hp, armor = 0, radius, damage, reach, reload, behavior } = spec;
+  return {
+    id, name, displayName, tags, kind: food ? 'resource' : 'gaia', age: 'dark',
+    trainTicks: 0, buildTicks: 0, populationCost: 0, populationProvided: 0, formationRank: 10,
+    footprint: { shape: 'circle', radiusMilli: radius, passabilityMask: LAND_PASSABILITY, blocksMovement: false, isGate: false },
+    health: { maxHp: hp, armorByClass: { melee: armor, pierce: armor }, regenPerMinute: 0 },
+    combat: {
+      aggroRangeMilli: behavior.aggroRadiusMilli,
+      weapons: [{
+        id: 'wildlife_melee', damageByClass: { melee: damage }, minRangeMilli: 0, maxRangeMilli: reach, reloadTicks: reload,
+        splashRadiusMilli: 0, friendlyFire: false, projectileSpeedMilliPerTick: 0, projectileArcHeightMilli: 0,
+        burstCount: 1, usesBallistics: false, requiresUnpacked: false,
+      }],
+    },
+    wildlifeBehavior: behavior,
+    resourceNode: food ? { resourceType: 'food', initialAmount: food, maxGatherers: 8, clearsObstacleOnDeplete: false, isFarm: false } : undefined,
+    visionRadiusTiles: 0, visualAssetKey: id,
+  };
+}
 
 export const GAIA_ENTITIES: EntityDef[] = [
   {
@@ -189,6 +235,9 @@ export const GAIA_ENTITIES: EntityDef[] = [
     kind: 'resource',
     age: 'dark',
     tags: ['resource', 'herdable', 'food'],
+    wildlifeBehavior: {
+      temperament: 'docile', aggroRadiusMilli: 0, leashRadiusMilli: 3000, chaseSpeedMilliPerTick: 60, bountyGold: 0,
+    },
     trainTicks: 0,
     buildTicks: 0,
     populationCost: 0,
@@ -218,6 +267,9 @@ export const GAIA_ENTITIES: EntityDef[] = [
     kind: 'resource',
     age: 'dark',
     tags: ['resource', 'huntable', 'food'],
+    wildlifeBehavior: {
+      temperament: 'timid', aggroRadiusMilli: 4200, leashRadiusMilli: 10000, chaseSpeedMilliPerTick: 120, bountyGold: 0,
+    },
     trainTicks: 0,
     buildTicks: 0,
     populationCost: 0,
@@ -284,4 +336,26 @@ export const GAIA_ENTITIES: EntityDef[] = [
     visionRadiusTiles: 0,
     visualAssetKey: 'sacred_site',
   },
+  fish('shore_fish', 'Shore Fish', '浅滩鱼群', PassabilityDomain.SHALLOW, 220),
+  fish('deep_fish', 'Deep Fish', '深海鱼群', PassabilityDomain.WATER, 320),
+  beast({
+    id: 'wild_boar', name: 'Wild Boar', displayName: '狂暴野猪', tags: ['resource', 'huntable', 'boar', 'wildlife', 'food'],
+    food: 360, hp: 75, radius: 360, damage: 7, reach: 750, reload: 36,
+    behavior: { temperament: 'retaliatory', aggroRadiusMilli: 0, leashRadiusMilli: 18000, chaseSpeedMilliPerTick: 96, bountyGold: 0 },
+  }),
+  beast({
+    id: 'gray_wolf', name: 'Gray Wolf', displayName: '灰狼', tags: ['gaia', 'predator', 'wolf', 'wildlife'],
+    hp: 30, radius: 280, damage: 4, reach: 700, reload: 34,
+    behavior: { temperament: 'aggressive', aggroRadiusMilli: 5000, leashRadiusMilli: 10000, chaseSpeedMilliPerTick: 108, bountyGold: 10 },
+  }),
+  beast({
+    id: 'brown_bear', name: 'Brown Bear', displayName: '棕熊', tags: ['gaia', 'predator', 'bear', 'wildlife'],
+    hp: 90, armor: 1, radius: 390, damage: 9, reach: 800, reload: 42,
+    behavior: { temperament: 'aggressive', aggroRadiusMilli: 5200, leashRadiusMilli: 9500, chaseSpeedMilliPerTick: 92, bountyGold: 25 },
+  }),
+  beast({
+    id: 'desert_lion', name: 'Desert Lion', displayName: '荒漠雄狮', tags: ['gaia', 'predator', 'lion', 'wildlife'],
+    hp: 65, radius: 340, damage: 8, reach: 780, reload: 36,
+    behavior: { temperament: 'aggressive', aggroRadiusMilli: 5800, leashRadiusMilli: 11000, chaseSpeedMilliPerTick: 114, bountyGold: 20 },
+  }),
 ];

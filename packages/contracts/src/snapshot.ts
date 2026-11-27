@@ -57,6 +57,7 @@ export const EntityRenderStateSchema = z.object({
   veteranRank: z.number().int().min(0).max(3).optional(),
   chargeReady: z.boolean().optional(),
   bracing: z.boolean().optional(),
+  wildlifeEnraged: z.boolean().optional(),
   convertingTargetId: z.number().int().optional(),
   activeGatherers: z.number().int().min(0).optional(),
   maxGatherers: z.number().int().min(1).optional(),
@@ -134,7 +135,7 @@ export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 export const ProjectileRenderStateSchema = z.object({
   id: z.number().int(),
   ownerId: z.number().int(),
-  kind: z.enum(['arrow', 'bolt', 'boulder', 'spear', 'cannonball']),
+  kind: z.enum(['arrow', 'bolt', 'boulder', 'spear', 'cannonball', 'fire_stream']),
   x: z.number().int(),
   y: z.number().int(),
   z: z.number().int(),
