@@ -95,6 +95,7 @@ export const EntityRenderStateSchema = z.object({
   stakeSlowed: z.boolean().optional(),
   frozenLocked: z.boolean().optional(),
   mountedOnWallId: z.number().int().optional(),
+  attackCooldownTicks: z.number().int().min(0).optional(),
 });
 export type EntityRenderState = z.infer<typeof EntityRenderStateSchema>;
 

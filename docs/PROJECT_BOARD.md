@@ -38,7 +38,9 @@
 
 ## 2. 当前活跃工单（`docs/tasks/`）
 
-> ✅ **M14（战场打击感与石墙登兵 · 拖拽展阵 · 盟友 AI 协同 · 确定性帧同步联机 · 拆包与渲染合批）全部 4 条并行工单已验收归档**，当前无进行中工单。下一阶段按需规划 **M15**。
+> 🚀 **M14.5（全军单位动作脱胎换骨大升级：告别慢动作攻击、滑冰步频、雕像上身与木桩下盘）双线并行施工中**：
+> - [TASK-136](./tasks/TASK-136_m145-fluid-living-motion-runtime.md)（Codex 4 · 前端 `LivingMotion` 运行时重构：攻击解耦爆发/真实步幅贴地/垫步转身/受击后仰/攻城 `fire` 接入）
+> - [TASK-137](./tasks/TASK-137_m145-blender-fluid-motion-library.md)（Codex 2 · Blender 5.3.0 全军底层骨骼动作库大升级与 29 单位无损重注：全身跨步发力/战马协同/解锁远程跑动/鲜活待机）
 
 ### 资产库总览（✅ 全库 **180/180 GLB** + **6 张 1024px 地表** + **180 图标** 100% 校验通过）
 - **7 档分级多边形预算金字塔（`ASSET_TRI_BUDGETS`）**：`resource (2,400)` · `infantry (3,600)` · `cavalry_siege (6,800)` · `hero_elite (10,000)` · `building_standard (9,500)` · `building_landmark (18,000)` · `building_monument (20,000 / hard 34,000)`；
