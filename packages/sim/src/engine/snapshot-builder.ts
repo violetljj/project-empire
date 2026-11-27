@@ -1,31 +1,29 @@
 import {
   AGE_ORDER,
   FogState,
-  GAIA_PLAYER_ID,
   SIM_TPS,
   type EntityDef,
   type EntityId,
   type EntityRenderState,
   type PlayerHudState,
   type PlayerId,
-  type PlayerView,
   type RenderSnapshot,
   type ReplayDocument,
   type ResourceBundle,
   type ResourceType,
-  type VisibleEntityView,
 } from '@empire/contracts';
 import { StateHasher, milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { paidBuildCost } from '../systems/civ-hooks.js';
 import { hashCombatMotion, projectileChargeBonus } from '../systems/combat.js';
-import { getStance, isHostile, isMutualAlly, takeSnapshotEvents } from '../systems/diplomacy.js';
+import { getStance, isMutualAlly, takeSnapshotEvents } from '../systems/diplomacy.js';
 import { canGatherResource, countGatherers } from '../systems/economy.js';
 import { computeInfluenceBonuses } from '../systems/influence.js';
 import { effectiveMarketPrices } from '../systems/trade-civic.js';
 import type { SimEntity } from '../types.js';
 import type { EngineState } from './engine-state.js';
 import { resolveQueuedWaypoint } from './order-queue.js';
+export { getPlayerView } from './player-view.js';
 
 export function computeStateHash(engine: SimEngine, state: EngineState): number {
   const h = new StateHasher();
@@ -89,9 +87,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(p.researchedTechIds.size);
     for (const techId of [...p.researchedTechIds].sort()) h.writeString(techId);
   }
-  const entityIds = Array.from(engine.entities.keys()).sort((a, b) => a - b);
-  for (const eid of entityIds) {
-    const e = engine.entities.get(eid)!;
+  for (const e of engine.entities.roster.liveEntities) {
     if (e.action === 'dead') continue;
     h.writeInt(e.id);
     h.writeString(e.defId);
@@ -223,110 +219,6 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
   return h.digest();
 }
 
-export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): PlayerView {
-  const player = engine.players.get(playerId);
-  if (!player) throw new Error(`Unknown playerId: ${playerId}`);
-  const fogGrid = engine.fog.getPlayerGrid(playerId);
-
-  const ownEntities: VisibleEntityView[] = [];
-  const visibleEnemies: VisibleEntityView[] = [];
-  const visibleResources: VisibleEntityView[] = [];
-  const visibleObjectives: VisibleEntityView[] = [];
-
-  for (const e of engine.entities.values()) {
-    let list: VisibleEntityView[];
-    let live = true;
-    let waystation = false;
-    let sacred = false;
-    if (e.ownerId === playerId) {
-      list = ownEntities;
-    } else {
-      const fog = fogGrid[milliToTile(e.y) * engine.map.width + milliToTile(e.x)] ?? FogState.UNEXPLORED;
-      const def = engine.getDefForEntity(e);
-      sacred = e.ownerId === GAIA_PLAYER_ID && def.tags.includes('sacred_site');
-      // Sacred sites are public map objectives once explored or during an active sacred countdown.
-      if (fog === FogState.UNEXPLORED && !(sacred && state.victoryCountdown?.kind === 'sacred_sites')) continue;
-      live = fog === FogState.VISIBLE;
-      if (e.ownerId === GAIA_PLAYER_ID) {
-        waystation = def.isTradeWaystation === true;
-        if (def.wildlifeBehavior && !e.resourceFelled && !live) continue;
-        if (waystation || def.tags.includes('neutral_market') || sacred) {
-          list = visibleObjectives;
-        } else if (live && def.wildlifeBehavior?.temperament === 'aggressive') {
-          list = visibleEnemies;
-        } else if ((e.resourceRemaining ?? 0) > 0 || (live && def.tags.includes('relic'))) {
-          list = visibleResources;
-        } else continue;
-      } else {
-        if (!live) continue;
-        const owner = engine.players.get(e.ownerId);
-        if (!owner || !isHostile(player, owner) || def.tags.includes('herdable')) continue;
-        list = visibleEnemies;
-      }
-    }
-    const knownSite = list === visibleObjectives && !live;
-    // Under explored fog this is a map landmark, with no fresh observations about the site.
-    if (!knownSite && (e.action === 'dead' || e.garrisonedInId !== undefined)) continue;
-    const item: VisibleEntityView = {
-      id: e.id,
-      defId: e.defId,
-      ownerId: e.ownerId,
-      x: e.x,
-      y: e.y,
-      hp: knownSite ? e.maxHp : e.hp,
-      maxHp: e.maxHp,
-      action: knownSite ? 'idle' : e.action,
-      resourceRemaining: knownSite ? undefined : e.resourceRemaining,
-      constructionProgress: knownSite || e.isComplete
-        ? 1
-        : e.constructionWorkDone / Math.max(1, e.constructionWorkTotal),
-    };
-
-    if (sacred) {
-      item.sacredOwnerId = e.sacredOwnerId;
-      item.sacredCaptureProgress = (e.sacredCaptureProgress ?? 0) / 100;
-    }
-    if (live && waystation) {
-      item.waystationOwnerId = e.waystationOwnerId;
-      item.waystationCaptureProgress = (e.waystationCaptureProgress ?? 0) / 100;
-    }
-    if ((list === ownEntities || list === visibleEnemies) && engine.getDefForEntity(e).tags.includes('trade')) {
-      item.tradeCargoResource = e.tradeCargoResource ?? 'gold';
-    }
-    list.push(item);
-  }
-  for (const list of [ownEntities, visibleEnemies, visibleResources, visibleObjectives]) list.sort((a, b) => a.id - b.id);
-
-  return {
-    tick: engine.tick,
-    playerId,
-    playerTeam: player.team,
-    civId: player.civId,
-    age: player.age,
-    resources: { ...player.resources },
-    population: player.population,
-    populationCap: player.populationCap,
-    prestige: player.prestige ?? 0,
-    activeEdictId: player.activeEdictId,
-    edictCooldownTicks: player.edictCooldownTicks ?? 0,
-    economicPolicyId: player.economicPolicyId,
-    policyCooldownTicks: player.policyCooldownTicks ?? 0,
-    doctrineId: player.doctrineId,
-    prosperityScore: player.prosperityScore ?? 0,
-    prosperityTier: player.prosperityTier ?? 0,
-    researchedTechIds: [...player.researchedTechIds].sort(),
-    chosenAgeBranches: { ...player.chosenAgeBranches },
-    mapWidth: engine.map.width,
-    mapHeight: engine.map.height,
-    ownEntities,
-    visibleEnemies,
-    visibleResources,
-    visibleObjectives,
-    victoryCountdown: state.victoryCountdown && { ...state.victoryCountdown },
-    exploredRatio: engine.fog.getPlayerExploredRatio(playerId),
-  };
-}
-
 function currentGatherResource(engine: SimEngine, worker: SimEntity, def: EntityDef): ResourceType | undefined {
   if (!def.gatherer) return;
   if (worker.action === 'returning') return worker.carryType;
@@ -358,7 +250,7 @@ export function getRenderSnapshot(
     workersByResource.set(playerId, { food: 0, wood: 0, gold: 0, stone: 0 });
   }
   const entities: EntityRenderState[] = [];
-  const gatherers = countGatherers(engine.entities.values());
+  const gatherers = countGatherers(engine.entities.roster.liveGatherers);
   const influence = computeInfluenceBonuses(engine);
 
   for (const e of engine.entities.values()) {

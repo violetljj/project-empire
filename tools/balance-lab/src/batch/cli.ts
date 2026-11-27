@@ -6,7 +6,7 @@ import { runBatch } from './pool.js';
 import { mergeShardFiles, shardRange } from './shards.js';
 import { shardSourceDigest } from './shard-source.js';
 import { batchReport, checkSummary, compareBatch, readBatchBaseline, saveBatchReport, scheduleConfig } from './report.js';
-import type { BatchConfig } from './types.js';
+import type { ActiveMatch, BatchConfig, BatchSummary } from './types.js';
 
 const help = `pnpm sim:batch [--mode skirmish|engine|rts] [--matches N] [--workers N]
   skirmish 事件驱动的简化地面小队战，默认 10000 局，800 tick 上限。
@@ -19,6 +19,7 @@ const help = `pnpm sim:batch [--mode skirmish|engine|rts] [--matches N] [--worke
   --civs aegis_kingdom,steppe_khanate --difficulty standard   RTS 文明与难度
   --seed 202611 --ticks N --hp knight=150   初始种子、每局上限、临时生命值（可重复）
   --calibrate N   从 skirmish 赛程抽 N 局与真实引擎逐局核对，默认最多 16 局，0 跳过
+  --workers N     默认最多 16 线程，并为系统预留 2 个可用逻辑核；小型赛程按工作量缩减
   --json FILE     保存赛程、调参与确定性汇总
   --compare FILE  按相同赛程比较基线与当前结果，允许调参或修改源码
   --shard 1/4     将赛程按种子切片，只跑第 1 片，可在不同机器上分别执行
@@ -40,6 +41,20 @@ function pair(value: string, flag: string): [string, string] {
   return [ids[0], ids[1]];
 }
 
+function printOutcomes(mode: BatchConfig['mode'], summary: BatchSummary, matches: number): void {
+  const { a, b, draw, limitA, limitB, limitDraw } = summary.counts;
+  const finished = a + b + draw;
+  console.log(`分出胜负  A 胜 ${a} / B 胜 ${b} / 平 ${draw}；打满上限  A 领先 ${limitA} / B 领先 ${limitB} / 同分 ${limitDraw}`);
+  console.log(`${mode === 'rts' ? '正式结算' : '限时内结束'} ${finished}/${matches} 局（${(100 * finished / matches).toFixed(1)}%），到时未结算 ${matches - finished}/${matches} 局（${(100 * (matches - finished) / matches).toFixed(1)}%）。`);
+  console.log(`平均 ${(summary.ticks / matches).toFixed(1)} tick，每局存活 A ${(summary.aRemaining / matches).toFixed(2)} / B ${(summary.bRemaining / matches).toFixed(2)}`);
+  const gold = summary.gold;
+  if (gold) {
+    console.log(`每局期末平均库存黄金 A ${(gold.a / gold.samples).toFixed(1)} / B ${(gold.b / gold.samples).toFixed(1)}（${gold.samples}/${matches} 局有记录）`);
+  } else if (mode === 'rts') {
+    console.log('本批次无期末库存黄金记录。');
+  }
+}
+
 async function main(): Promise<void> {
   const string = { type: 'string' } as const;
   const { values: v } = parseArgs({ options: {
@@ -58,6 +73,7 @@ async function main(): Promise<void> {
     if (Object.keys(v).some(key => !['merge', 'json', 'compare'].includes(key))) throw new Error('--merge 只接受输入文件、--json 和 --compare');
     const merged = await mergeShardFiles(v.merge);
     console.log(`[sim:batch] 完整合并 ${merged.fixture.matches} 局：${JSON.stringify(merged.summary.counts)}`);
+    printOutcomes(merged.fixture.mode, merged.summary, merged.fixture.matches);
     if (v.compare) {
       const differences = compareBatch(await readBatchBaseline(v.compare, merged.fixture), merged);
       console.log(differences.join('\n') || '与基线一致（汇总与逐局结果指纹）。');
@@ -90,9 +106,9 @@ async function main(): Promise<void> {
     hp.set(m[1]!, integer(m[2]!, 'hp'));
   }
   const available = availableParallelism();
-  // At this batch size a single warm event loop is cheaper than starting TS workers.
+  // Small event-driven fixtures cost less than starting another isolate.
   const defaultWorkers = mode === 'skirmish' ? Math.ceil(localMatches / 25000) : localMatches;
-  const suggested = Math.min(8, Math.max(1, available - 2), defaultWorkers);
+  const suggested = Math.min(16, Math.max(1, available - 2), defaultWorkers);
   const requested = v.workers === undefined ? undefined : integer(v.workers, 'workers');
   const hosts = v.host && (await import('./fleet.js')).fleetSlots(v.host, Math.min(requested ?? localMatches, localMatches));
   const config: BatchConfig = {
@@ -126,32 +142,33 @@ async function main(): Promise<void> {
   }
   if (mode === 'skirmish') console.log('简化平地交战：按单位结算伤害与弹道，省略寻路、碰撞和特殊战技；可用 --calibrate 核对。');
   const fleetHosts = hosts ?? (deadline === undefined ? undefined : Array<string>(config.workers).fill('local'));
-  const fleet = fleetHosts && await (await import('./fleet.js')).runFleet(config, range, fleetHosts,
-    done => console.error(`[sim:batch] 已正式完赛 ${done}/${localMatches} 局，分配了 ${fleetHosts.length} 个节点进程`),
-    deadline === undefined ? undefined : start + deadline * 1000);
-  const summary = fleet?.summary ?? await runBatch(config, (done, active) => {
-    if (active) {
-      console.error(`[sim:batch] 已完赛 ${done}/${localMatches} 局；运行中 index=${active.index} seed=${active.seed} tick=${active.tick}`);
-      return;
-    }
+  let firstCompletion: { done: number; seconds: number } | undefined;
+  const progress = (done: number, active: ActiveMatch | undefined, ticks: number) => {
     const seconds = (performance.now() - start) / 1000;
-    const remainingSeconds = Math.ceil(seconds * (localMatches - done) / done);
-    console.error(`[sim:batch] ${done}/${localMatches} 局，约剩 ${remainingSeconds} s`);
-  }, range);
+    if (done && !firstCompletion) firstCompletion = { done, seconds };
+    // Startup is paid once. Project remaining games from observed completions after startup.
+    const remaining = done === localMatches ? 0 : firstCompletion && done > firstCompletion.done
+      ? (localMatches - done) * (seconds - firstCompletion.seconds) / (done - firstCompletion.done) : undefined;
+    const eta = remaining === undefined ? '估算中' : `${remaining.toFixed(remaining < 10 ? 1 : 0)} s`;
+    const detail = active ? `；运行中 index=${active.index} seed=${active.seed} tick=${active.tick}` : '';
+    console.error(`[sim:batch] ${done}/${localMatches} 局（${(100 * done / localMatches).toFixed(1)}%），` +
+      `已耗 ${seconds.toFixed(1)} s，ETA ${eta}，${(done / seconds).toFixed(2)} matches/s，${Math.round(ticks / seconds)} ticks/s（已完赛）${detail}`);
+  };
+  const fleet = fleetHosts && await (await import('./fleet.js')).runFleet(config, range, fleetHosts, progress,
+    deadline === undefined ? undefined : start + deadline * 1000);
+  const summary = fleet?.summary ?? await runBatch(config, progress, range);
   const elapsed = (performance.now() - start) / 1000;
   checkSummary(summary, localMatches, range.start);
-  const { a, b, draw, limitA, limitB, limitDraw } = summary.counts;
-  console.log(`分出胜负  A 胜 ${a} / B 胜 ${b} / 平 ${draw}；打满上限  A 领先 ${limitA} / B 领先 ${limitB} / 同分 ${limitDraw}`);
-  console.log(`平均 ${(summary.ticks / localMatches).toFixed(1)} tick，每局存活 A ${(summary.aRemaining / localMatches).toFixed(2)} / B ${(summary.bRemaining / localMatches).toFixed(2)}`);
+  if (localMatches >= 8) progress(localMatches, undefined, summary.ticks);
+  printOutcomes(mode, summary, localMatches);
+  const { a, b, draw } = summary.counts;
   const rate = localMatches / elapsed;
+  const ticksPerSecond = summary.ticks / elapsed;
   const officialMatches = a + b + draw;
   const officialMatchesPerSecond = officialMatches / elapsed;
-  if (mode === 'rts') {
-    console.log(`批次 ${elapsed.toFixed(3)} s，正式结算 ${officialMatches}/${localMatches} 局（${officialMatchesPerSecond.toPrecision(3)} 局/s），到时未结算 ${localMatches - officialMatches} 局。`);
-  } else {
-    console.log(`批次 ${elapsed.toFixed(3)} s，${rate.toFixed(rate < 1 ? 3 : 1)} 局/s（含规则与线程初始化，另计 CLI 启动和抽查）。`);
-  }
-  const timing = { workers: config.workers, batchSeconds: elapsed, matchesPerSecond: rate,
+  console.log(`批次 ${elapsed.toFixed(3)} s，${rate.toFixed(rate < 1 ? 3 : 1)} matches/s，${Math.round(ticksPerSecond)} ticks/s` +
+    (mode === 'rts' ? `，正式结算 ${officialMatchesPerSecond.toPrecision(3)} 局/s。` : '（含规则与线程初始化，另计 CLI 启动和抽查）。'));
+  const timing = { workers: config.workers, batchSeconds: elapsed, matchesPerSecond: rate, ticksPerSecond,
     ...(mode === 'rts' && { officialMatches, officialMatchesPerSecond }) };
   const report = { ...batchReport(config, summary), timing, squads,
     ...(fleet && { kernelSha256: fleet.kernelSha256 }), ...(v.shard && { shard: range, sourceDigest }) };

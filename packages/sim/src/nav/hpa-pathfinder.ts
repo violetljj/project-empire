@@ -8,6 +8,7 @@ const CELLS = STRIDE * STRIDE;
 const ADJACENT = [-STRIDE, -1, 1, STRIDE] as const;
 const ROUTE_CACHE_SIZE = 256;
 const MAX_CACHED_WAYPOINTS = 256;
+const OPEN_CHUNK = new Uint8Array(0);
 
 interface Portal {
   tile: number;
@@ -28,9 +29,8 @@ interface Chunk {
 }
 
 // The one-cell padding lets every local expansion use the same four checked moves.
-function flood(chunk: Chunk, source: number): Int16Array {
+function flood(chunk: Chunk, source: number, queue: Uint16Array): Int16Array {
   const distance = new Int16Array(CELLS).fill(-1);
-  const queue = new Uint16Array(CHUNK_SIZE * CHUNK_SIZE);
   distance[source] = 0;
   queue[0] = source;
   let end = 1;
@@ -52,10 +52,10 @@ function localDistance(a: number, b: number, distances?: Int16Array): number {
   return Math.abs(a % STRIDE - b % STRIDE) + Math.abs(Math.floor(a / STRIDE) - Math.floor(b / STRIDE));
 }
 
-function distancesFrom(chunk: Chunk, source: number, portal?: Portal): Int16Array | undefined {
+function distancesFrom(chunk: Chunk, source: number, queue: Uint16Array, portal?: Portal): Int16Array | undefined {
   if (chunk.clear) return;
-  if (!portal) return flood(chunk, source);
-  return portal.distances ??= flood(chunk, source);
+  if (!portal) return flood(chunk, source, queue);
+  return portal.distances ??= flood(chunk, source, queue);
 }
 
 /** Trace a previously checked segment between tile centers into adjacent grid steps. */
@@ -93,10 +93,12 @@ function before(a: FrontierNode, b: FrontierNode): boolean {
 
 class Frontier {
   private readonly nodes: FrontierNode[] = [];
+  length = 0;
 
-  push(node: FrontierNode): void {
-    let slot = this.nodes.length;
-    this.nodes.push(node);
+  push(tile: number, cost: number, priority: number): void {
+    let slot = this.length++;
+    const node = this.nodes[slot] ?? { tile, cost, priority };
+    node.tile = tile; node.cost = cost; node.priority = priority;
     while (slot > 0) {
       const parent = (slot - 1) >> 1;
       if (!before(node, this.nodes[parent]!)) break;
@@ -107,12 +109,16 @@ class Frontier {
   }
 
   pop(): FrontierNode | undefined {
-    const first = this.nodes[0];
-    const last = this.nodes.pop();
-    if (!last || !this.nodes.length) return first;
+    if (!this.length) return;
+    const first = this.nodes[0]!;
+    const last = this.nodes[--this.length]!;
+    // The caller reads tile and cost before relaxing edges. Recycle the popped
+    // slot on the next insertion, keeping heap order and its tie breaks intact.
+    this.nodes[this.length] = first;
+    if (!this.length) return first;
     let slot = 0;
-    for (let child = 1; child < this.nodes.length; child = 2 * slot + 1) {
-      if (child + 1 < this.nodes.length && before(this.nodes[child + 1]!, this.nodes[child]!)) child++;
+    for (let child = 1; child < this.length; child = 2 * slot + 1) {
+      if (child + 1 < this.length && before(this.nodes[child + 1]!, this.nodes[child]!)) child++;
       if (!before(this.nodes[child]!, last)) break;
       this.nodes[slot] = this.nodes[child]!;
       slot = child;
@@ -126,6 +132,8 @@ export class HpaPathfinder {
   private readonly chunkColumns: number;
   private readonly layers = new Map<string, Array<Chunk | undefined>>();
   private readonly routes = new Map<string, Vec2i[]>();
+  private readonly frontier = new Frontier();
+  private readonly floodQueue = new Uint16Array(CHUNK_SIZE * CHUNK_SIZE);
   private routeRevision = -1;
   // Search stamps avoid O(map area) initialization on each individual order.
   private readonly seen: Uint32Array;
@@ -159,7 +167,7 @@ export class HpaPathfinder {
     const w = Math.min(CHUNK_SIZE, this.grid.width - x);
     const h = Math.min(CHUNK_SIZE, this.grid.height - y);
     const knownOpen = this.grid.openChunk(x >> 4, y >> 4, mask);
-    const chunk: Chunk = { id, version, x, y, clear: true, open: new Uint8Array(knownOpen ? 0 : CELLS), portals: [], byTile: new Map() };
+    const chunk: Chunk = { id, version, x, y, clear: true, open: knownOpen ? OPEN_CHUNK : new Uint8Array(CELLS), portals: [], byTile: new Map() };
     for (let dy = 0; !knownOpen && dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
         if (this.grid.isWalkable(x + dx, y + dy, mask, team)) chunk.open[(dy + 1) * STRIDE + dx + 1] = 1;
@@ -249,18 +257,19 @@ export class HpaPathfinder {
     const first = lookup(startTile);
     const last = lookup(goalTile);
     const goalLocal = this.localTile(last, goalTile);
-    const goalDistances = distancesFrom(last, goalLocal, last.byTile.get(goalTile));
+    const goalDistances = distancesFrom(last, goalLocal, this.floodQueue, last.byTile.get(goalTile));
 
     const serial = this.searchId = (this.searchId + 1) >>> 0 || 1;
     if (serial === 1) this.seen.fill(0);
-    const frontier = new Frontier();
+    const frontier = this.frontier;
+    frontier.length = 0;
     const visit = (tile: number, cost: number, parent: number) => {
       if (this.seen[tile] === serial && this.costs[tile]! <= cost) return;
       this.seen[tile] = serial;
       this.costs[tile] = cost;
       this.parent[tile] = parent;
       const h = Math.abs(tile % grid.width - gx) + Math.abs(Math.floor(tile / grid.width) - gy);
-      frontier.push({ tile, cost, priority: cost + h });
+      frontier.push(tile, cost, cost + h);
     };
     visit(startTile, 0, -1);
     let expansions = 0;
@@ -270,17 +279,22 @@ export class HpaPathfinder {
       if (tile === goalTile) break;
       expansions++;
       const chunk = tile === startTile ? first : lookup(tile);
-      const local = this.localTile(chunk, tile);
       const from = chunk.byTile.get(tile);
-      const distances = distancesFrom(chunk, local, from);
-      if (chunk.id === last.id) {
-        const distance = localDistance(goalLocal, local, goalDistances);
-        if (distance >= 0) visit(goalTile, cost + distance, tile);
-      }
-      for (const portal of chunk.portals) {
-        if (tile === portal.tile) continue;
-        const distance = localDistance(local, portal.local, distances);
-        if (distance >= 0) visit(portal.tile, cost + distance, tile);
+      // Distances within a chunk are exact. A predecessor in this same chunk
+      // already relaxed every reachable portal and the goal at equal or lower
+      // cost. Only its exit crossing can improve a path through this portal.
+      if (tile === startTile || from?.crossings.includes(this.parent[tile]!)) {
+        const local = from ? from.local : this.localTile(chunk, tile);
+        const distances = distancesFrom(chunk, local, this.floodQueue, from);
+        if (chunk.id === last.id) {
+          const distance = localDistance(goalLocal, local, goalDistances);
+          if (distance >= 0) visit(goalTile, cost + distance, tile);
+        }
+        for (const portal of chunk.portals) {
+          if (tile === portal.tile) continue;
+          const distance = localDistance(local, portal.local, distances);
+          if (distance >= 0) visit(portal.tile, cost + distance, tile);
+        }
       }
       if (from) for (const other of from.crossings) visit(other, cost + 1, tile);
     }
@@ -295,8 +309,8 @@ export class HpaPathfinder {
     for (const tile of chain) {
       const nextChunk = lookup(tile);
       const end = this.center(tile);
-      if (chunk.id === nextChunk.id && !grid.canTravel(points[points.length - 1]!, end, mask, team)) {
-        const distances = tile === goalTile ? goalDistances : distancesFrom(chunk, this.localTile(chunk, tile), chunk.byTile.get(tile));
+      if (chunk.id === nextChunk.id && !chunk.clear && !grid.canTravel(points[points.length - 1]!, end, mask, team)) {
+        const distances = tile === goalTile ? goalDistances : distancesFrom(chunk, this.localTile(chunk, tile), this.floodQueue, chunk.byTile.get(tile));
         if (!distances) throw new Error('Missing intra-chunk portal distances');
         let local = this.localTile(chunk, prev);
         while (distances[local]! > 0) {

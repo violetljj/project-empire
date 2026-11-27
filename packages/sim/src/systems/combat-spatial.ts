@@ -1,4 +1,4 @@
-import { GAIA_PLAYER_ID, type EntityId, type PlayerId } from '@empire/contracts';
+import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId } from '@empire/contracts';
 import { SpatialHashGrid } from '@empire/math';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import type { CombatContext } from './combat.js';
@@ -21,10 +21,11 @@ export class CombatFrame {
   private readonly exposed: SimEntity[] = [];
   readonly targetGroups = new Map<PlayerId, TargetGroup>();
   readonly actors: SimEntity[] = [];
+  readonly wildlife: SimEntity[] = [];
   readonly commanders: SimEntity[] = [];
   private readonly occupants = new Map<EntityId, SimEntity[]>();
 
-  constructor(private readonly ctx: CombatContext) {
+  constructor(private readonly ctx: CombatContext, trackMomentum: (e: SimEntity, def: EntityDef) => void) {
     for (const e of ctx.candidates ?? [...ctx.entities.values()].sort(byId)) {
       if (e.action === 'dead') continue;
       const def = ctx.registry.entities.get(e.defId)!;
@@ -37,10 +38,14 @@ export class CombatFrame {
           units.push(e);
         }
       }
-      if (e.ownerId !== GAIA_PLAYER_ID || def.combat || e.commandQueue.length) this.actors.push(e);
-    }
-    for (const e of this.actors) {
+      if (e.ownerId === GAIA_PLAYER_ID && !def.combat && !e.commandQueue.length) continue;
+      this.actors.push(e);
       if (e.veteranRank === 3 && e.isComplete && e.garrisonedInId === undefined) this.commanders.push(e);
+      if (e.ownerId === GAIA_PLAYER_ID) {
+        if (e.hp > 0 && def.wildlifeBehavior) this.wildlife.push(e);
+      } else if (def.kind === 'unit' && def.combat && ctx.players.has(e.ownerId)) {
+        trackMomentum(e, ctx.getDef(e));
+      }
     }
   }
 

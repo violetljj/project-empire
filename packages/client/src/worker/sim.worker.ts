@@ -11,7 +11,6 @@ import {
   type VictoryMode,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
-import { SeededRng } from '@empire/math';
 import {
   SimEngine,
   createSandboxScenario,
@@ -19,8 +18,12 @@ import {
   type MatchPlayerConfig,
   type SandboxScenarioId,
 } from '@empire/sim';
+import {
+  assignPlayerStarts, createRoster, openingAutopilot,
+  type LobbySeatConfig, type MatchFormat, type PopulationCap, type SpawnLayout,
+} from './roster-builder.js';
 
-export type MatchFormat = '1v1' | '2v2' | '3v3' | '4v4' | 'ffa4' | 'ffa6' | 'ffa8';
+export type { MatchFormat } from './roster-builder.js';
 
 export type ClientToWorkerMsg =
   | {
@@ -33,6 +36,9 @@ export type ClientToWorkerMsg =
       mapSize: number;
       matchFormat?: MatchFormat;
       victoryMode?: VictoryMode;
+      seats?: LobbySeatConfig[];
+      spawnLayout?: SpawnLayout;
+      maxPopulationCap?: PopulationCap;
       diplomacyLocked?: boolean;
       players?: MatchPlayerConfig[];
     }
@@ -76,25 +82,6 @@ let timerId: number | null = null;
 const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
 const muzzleFlashes = new Map<number, MuzzleFlash>();
 const artilleryImpacts: ArtilleryImpact[] = [];
-
-function createRoster(registry: ContentRegistry, config: Extract<ClientToWorkerMsg, { type: 'init' }>): MatchPlayerConfig[] {
-  const format = config.matchFormat ?? '1v1';
-  const seats = { '1v1': 2, '2v2': 4, '3v3': 6, '4v4': 8, ffa4: 4, ffa6: 6, ffa8: 8 }[format];
-  const rng = new SeededRng(config.seed);
-  const chosen = [config.playerCivId, config.enemyCivId].map(id => registry.civilizations.has(id) ? id : undefined);
-  if (chosen[0] === chosen[1]) chosen[1] = undefined;
-  // Reserve both explicit picks before drawing: a random human must never take the chosen rival.
-  const pool = [...registry.civilizations.keys()].filter(id => !chosen.includes(id)).sort();
-  return Array.from({ length: seats }, (_, playerId) => {
-    const civId = chosen[playerId] ?? pool.splice(rng.nextInt(0, pool.length - 1), 1)[0]!;
-    const team = format.startsWith('ffa') ? playerId : playerId % 2;
-    const isAI = playerId !== 0;
-    const civName = registry.getCivilization(civId).displayName;
-    return { playerId, team, civId, colorIndex: playerId, isAI,
-      name: isAI ? `${civName}（${team === 0 ? '盟友' : 'AI'}）` : '帝国统帅',
-      aiDifficulty: isAI ? config.aiDifficulty : undefined };
-  });
-}
 
 function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   const tick = sim.tick;
@@ -223,22 +210,27 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
     const players = msg.players ?? createRoster(registry, msg);
     const playerCount = players.length;
     const size = Math.max(48, Math.min(224, msg.mapSize || (playerCount > 2 ? 80 : 64)));
-    const map = generateStarterMap({
+    const generated = generateStarterMap({
       templateId: msg.templateId,
       seed: msg.seed,
       width: size,
       height: size,
       playerCount,
     });
+    const map = assignPlayerStarts(generated, players, msg.spawnLayout);
     engine = new SimEngine(registry, {
       seed: msg.seed,
       map,
       players,
       victoryMode: msg.victoryMode ?? 'standard',
+      maxPopulationCap: msg.maxPopulationCap,
       diplomacyLocked: msg.diplomacyLocked ?? false,
     });
     pendingCommands = [];
     speedMultiplier = 1;
+    // Run the tick-0 handoff before publishing the first frame or starting the interval.
+    const autopilot = openingAutopilot(msg.seats?.[0]);
+    if (autopilot) stepBattle(engine, [autopilot]);
     const snap = battleSnapshot(engine);
     const out: WorkerToClientMsg = { type: 'ready', map, snapshot: snap };
     self.postMessage(out, [snap.fogGrid.buffer]);

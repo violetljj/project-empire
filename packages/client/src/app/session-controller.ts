@@ -8,7 +8,8 @@ import { DevDrawer } from '../ui/dev-drawer.js';
 import { closeAgeBranchModal } from '../ui/age-branch-modal.js';
 import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
-import { MATCH_FORMAT_LABELS, restoreSkirmishConfig, SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
+import { describeSkirmish, restoreSkirmishConfig, type SkirmishLaunchConfig } from '../ui/lobby-roster.js';
+import { SkirmishLobbyModal } from '../ui/skirmish-lobby.js';
 import { HomeScreen } from '../ui/home-screen.js';
 import { mountSettingsMenu } from '../ui/settings-menu.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
@@ -26,21 +27,23 @@ function sessionAssets() {
   type Resource = BufferGeometry | Material | Texture;
   const seen = new WeakSet<Resource>();
   const resources = new Set<WeakRef<Resource>>();
-  function remember(resource: Resource) {
-    if (seen.has(resource)) return;
+  function remember<T extends Resource | undefined>(resource: T): T {
+    if (!resource || seen.has(resource)) return resource;
     seen.add(resource);
     resources.add(new WeakRef(resource));
     if (resource instanceof Material) {
       for (const value of Object.values(resource)) if (value instanceof Texture) remember(value);
     }
+    return resource;
   }
-  function rememberModel(model: Object3D) {
-    model.traverse(node => {
+  function rememberModel<T extends Object3D | null>(model: T): T {
+    model?.traverse(node => {
       if (!(node instanceof Mesh)) return;
       remember(node.geometry);
       if (Array.isArray(node.material)) node.material.forEach(remember);
       else remember(node.material);
     });
+    return model;
   }
   const shared: typeof assets = Object.create(assets);
   shared.createEntityVisual = (...args) => {
@@ -48,21 +51,9 @@ function sessionAssets() {
     rememberModel(visual.group);
     return visual;
   };
-  shared.createPropVisual = key => {
-    const model = assets.createPropVisual(key);
-    if (model) rememberModel(model);
-    return model;
-  };
-  shared.getTexture = key => {
-    const texture = assets.getTexture(key);
-    if (texture) remember(texture);
-    return texture;
-  };
-  shared.getTeamMaterial = index => {
-    const material = assets.getTeamMaterial(index);
-    remember(material);
-    return material;
-  };
+  shared.createPropVisual = key => rememberModel(assets.createPropVisual(key));
+  shared.getTexture = key => remember(assets.getTexture(key));
+  shared.getTeamMaterial = index => remember(assets.getTeamMaterial(index));
   return {
     shared,
     release() {
@@ -99,20 +90,11 @@ function playSnapshotEvents(snapshot: RenderSnapshot): void {
     } else if (e.type === 'entity_spawned' && e.ownerId === 0 && snapshot.tick > 5) {
       const d = registry.entities.get(e.defId);
       if (d?.kind === 'unit') sound.playTrainComplete();
-    } else if (
-      e.type === 'resource_depleted' &&
-      world &&
-      snapshot.fogGrid[e.tileY * snapshot.mapWidth + e.tileX] === FogState.VISIBLE
-    ) {
-      world.vfx.spawnBurst(
-        e.tileX + 0.5,
-        world.terrain.getHeightAtWorld(e.tileX + 0.5, e.tileY + 0.5),
-        e.tileY + 0.5,
-        0x2f855a,
-        10,
-        1.5,
-        0.7,
-      );
+    } else if (e.type === 'resource_depleted' && world) {
+      if (snapshot.fogGrid[e.tileY * snapshot.mapWidth + e.tileX] !== FogState.VISIBLE) continue;
+      const wx = e.tileX + 0.5;
+      const wz = e.tileY + 0.5;
+      world.vfx.spawnBurst(wx, world.terrain.getHeightAtWorld(wx, wz), wz, 0x2f855a, 10, 1.5, 0.7);
     } else if (e.type === 'entity_died' && e.defId !== 'petard' && world) {
       const wx = e.x / MILLI_TILE;
       const wz = e.y / MILLI_TILE;
@@ -136,18 +118,15 @@ function downloadReplay(replay: ReplayDocument): void {
   showToast('已导出确定性录像 JSON（可用 pnpm replay:doctor 诊断）');
 }
 
+function postToWorker(msg: ClientToWorkerMsg): void { game.worker?.postMessage(msg); }
+
+function debugOverlaysEnabled(options: ReturnType<DevDrawer['getOverlayOptions']>): boolean {
+  return options.showWaypoints || options.showRanges || options.showGrid || options.showCursor;
+}
+
 export class SessionController {
   readonly underAttack = new UnderAttackTracker();
-  private currentMatchConfig = restoreSkirmishConfig(registry, {
-    playerCivId: 'aegis_kingdom',
-    enemyCivId: 'steppe_khanate',
-    aiDifficulty: 'standard',
-    templateId: 'open_plains',
-    mapSize: 64,
-    seed: 202611,
-    matchFormat: '1v1',
-    victoryMode: 'standard',
-  });
+  private currentMatchConfig = restoreSkirmishConfig(registry);
   private readonly home: HomeScreen;
   private readonly settings: ReturnType<typeof mountSettingsMenu>;
   private currentSpeed = 1;
@@ -164,10 +143,7 @@ export class SessionController {
   readonly lobbyModal = new SkirmishLobbyModal(
     registry,
     this.currentMatchConfig,
-    (cfg) => {
-      this.currentMatchConfig = cfg;
-      this.startMatch(cfg);
-    },
+    cfg => this.startMatch(cfg),
     (civId) => this.techTreeModal.inspect(civId),
   );
 
@@ -175,20 +151,15 @@ export class SessionController {
     onLaunchScenario: (id) => this.startScenario(id),
     onReturnToSkirmish: () => this.startMatch(this.currentMatchConfig),
     onGrantResources: (amount) => {
-      sendCommand({
-        type: 'debug_grant_resources',
-        playerId: 0,
-        resources: { food: amount, wood: amount, gold: amount, stone: amount },
-      });
+      const resources = { food: amount, wood: amount, gold: amount, stone: amount };
+      sendCommand({ type: 'debug_grant_resources', playerId: 0, resources });
       showToast(`神模式：已注入 +${amount} 全资源`);
     },
     onSetAge: (age) => {
       sendCommand({ type: 'debug_set_age', playerId: 0, age });
       showToast(`神模式：已切换时代至【${registry.ages.get(age)?.displayName ?? age}】`);
     },
-    onSetFlags: (partial) => {
-      sendCommand({ type: 'debug_set_flags', playerId: 0, ...partial });
-    },
+    onSetFlags: partial => sendCommand({ type: 'debug_set_flags', playerId: 0, ...partial }),
     onKillSelected: () => {
       const ids = Array.from(game.selectedIds);
       if (ids.length === 0) return;
@@ -198,24 +169,11 @@ export class SessionController {
     },
     onSetSpeed: (spd) => this.setSpeed(spd),
     onStepTicks: (ticks) => {
-      if (!game.worker) return;
       if (this.currentSpeed !== 0) this.setSpeed(0);
-      const msg: ClientToWorkerMsg = { type: 'step_ticks', ticks };
-      game.worker.postMessage(msg);
+      postToWorker({ type: 'step_ticks', ticks });
     },
-    onExportReplay: () => {
-      if (!game.worker) return;
-      const msg: ClientToWorkerMsg = { type: 'export_replay' };
-      game.worker.postMessage(msg);
-    },
-    onOverlayChange: (opts) => {
-      if (!game.worker) return;
-      const msg: ClientToWorkerMsg = {
-        type: 'set_debug_overlays',
-        enabled: opts.showWaypoints || opts.showRanges || opts.showGrid || opts.showCursor,
-      };
-      game.worker.postMessage(msg);
-    },
+    onExportReplay: () => postToWorker({ type: 'export_replay' }),
+    onOverlayChange: opts => postToWorker({ type: 'set_debug_overlays', enabled: debugOverlaysEnabled(opts) }),
     onBrushChange: (brush) => {
       if (brush.active) {
         game.pendingBuildDefId = null;
@@ -242,9 +200,13 @@ export class SessionController {
       scenario: id => this.startScenario(id),
     });
     document.getElementById('btn-diplomacy')!.addEventListener('click', () => {
-      if (game.latestSnapshot && !this.postmatchModal.isOpen()) {
-        setFlareMode(false);
-        this.diplomacyModal.toggle(game.latestSnapshot);
+      if (!game.latestSnapshot || this.postmatchModal.isOpen()) return;
+      setFlareMode(false);
+      this.diplomacyModal.toggle(game.latestSnapshot);
+      if (this.scenarioId || !this.currentMatchConfig.diplomacyLocked) return;
+      for (const field of document.querySelectorAll<HTMLFieldSetElement>('#diplomacy-modal[open] fieldset:has([data-stance])')) {
+        field.disabled = true;
+        field.querySelector('legend')!.textContent = '我方立场 · 已锁定';
       }
     });
     document.getElementById('btn-flare')!.addEventListener('click', () => {
@@ -283,8 +245,7 @@ export class SessionController {
     if (!game.worker) return;
     this.currentSpeed = speed;
     if (speed === 0) this.audio.resetCombat();
-    const msg: ClientToWorkerMsg = { type: 'set_speed', speed };
-    game.worker.postMessage(msg);
+    postToWorker({ type: 'set_speed', speed });
     game.world?.setPlaybackSpeed(speed);
     this.devDrawer.syncState(game.latestSnapshot, speed);
     document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((b) => {
@@ -308,8 +269,7 @@ export class SessionController {
     const home = view === 'home';
     game.world?.cameraRig.setShowcaseOrbit(false);
     this.settings.hide();
-    this.techTreeModal.hide();
-    this.lobbyModal.hide();
+    this.closeMatchDialogs();
     this.devDrawer.cancelBrush();
     document.body.classList.toggle('at-home', home);
     document.getElementById('hud')!.hidden = home;
@@ -334,26 +294,11 @@ export class SessionController {
   }
 
   startMatch(cfg: SkirmishLaunchConfig): void {
+    this.currentMatchConfig = cfg;
     this.changeView('play');
     this.scenarioId = undefined;
     this.devDrawer.setScenario(null);
-    const civName = registry.civilizations.get(cfg.playerCivId)?.displayName ?? '随机文明';
-    const enemyName = registry.civilizations.get(cfg.enemyCivId)?.displayName ?? '随机文明';
-    const difficulty = { casual: '休闲', standard: '标准', hard: '困难', grandmaster: '宗师' }[cfg.aiDifficulty];
-    this.launchWorkerSession(
-      {
-        type: 'init',
-        seed: cfg.seed,
-        playerCivId: cfg.playerCivId,
-        enemyCivId: cfg.enemyCivId,
-        aiDifficulty: cfg.aiDifficulty,
-        templateId: cfg.templateId,
-        mapSize: cfg.mapSize,
-        matchFormat: cfg.matchFormat,
-        victoryMode: cfg.victoryMode,
-      },
-      `${MATCH_FORMAT_LABELS[cfg.matchFormat]} · ${civName} 对阵 ${enemyName} · ${difficulty}`,
-    );
+    this.launchWorkerSession({ type: 'init', ...cfg }, describeSkirmish(registry, cfg));
   }
 
   startScenario(scenarioId: SandboxScenarioId): void {
@@ -361,21 +306,20 @@ export class SessionController {
     this.scenarioId = scenarioId;
     const meta = SANDBOX_SCENARIOS.find((s) => s.id === scenarioId);
     this.devDrawer.setScenario(scenarioId);
-    this.launchWorkerSession(
-      {
-        type: 'init_scenario',
-        scenarioId,
-        seed: this.currentMatchConfig.seed,
-      },
-      `沙盒场景：${meta?.name ?? scenarioId}（按 F9 开关调试台）`,
-    );
+    this.launchWorkerSession({ type: 'init_scenario', scenarioId, seed: this.currentMatchConfig.seed },
+      `沙盒场景：${meta?.name ?? scenarioId}（按 F9 开关调试台）`);
+  }
+
+  private closeMatchDialogs(): void {
+    this.diplomacyModal.hide();
+    this.techTreeModal.hide();
+    closeAgeBranchModal();
+    this.lobbyModal.hide();
   }
 
   private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
     this.underAttack.reset();
     resetBattlefieldInput();
-    closeAgeBranchModal();
-    this.diplomacyModal.hide();
     this.postmatchModal.hide();
     this.audio.resetCombat();
     game.matchEnded = false;
@@ -407,9 +351,8 @@ export class SessionController {
 
     const worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module' });
     game.worker = worker;
-    worker.onmessage = (ev: MessageEvent<WorkerToClientMsg>) => {
+    worker.onmessage = ({ data: msg }: MessageEvent<WorkerToClientMsg>) => {
       if (worker !== game.worker) return;
-      const msg = ev.data;
       switch (msg.type) {
         case 'ready':
           this.onReady(msg, label);
@@ -446,10 +389,7 @@ export class SessionController {
     setFlareMode(false);
     game.pendingBuildDefId = null;
     game.world?.updateBuildGhost(0, 0, 1, 1, false);
-    this.diplomacyModal.hide();
-    this.techTreeModal.hide();
-    closeAgeBranchModal();
-    this.lobbyModal.hide();
+    this.closeMatchDialogs();
     this.postmatchModal.show(snapshot, result);
     invalidateCommands();
   }
@@ -489,35 +429,22 @@ export class SessionController {
     const transport = msg.scenarioId && snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'transport_ship');
     const centralBattle = msg.scenarioId === 'slope_march' || msg.scenarioId === 'siege_battle';
     const focus = transport ?? (centralBattle ? undefined : tc);
-    const focusTarget = focus ? { x: focus.x / MILLI_TILE, y: focus.y / MILLI_TILE } :
-      { x: map.width * 0.5, y: map.height * 0.5 };
-    if (tc && !msg.scenarioId) {
-      game.selectedIds.add(tc.id);
-    } else if (msg.scenarioId) {
-      const firstUnit = transport ?? snapshot.entities.find((e) => e.ownerId === 0 && e.kind === 'unit');
-      if (firstUnit) game.selectedIds.add(firstUnit.id);
-    }
-    world.cameraRig.focusOnTile(focusTarget.x, focusTarget.y);
+    const openingSelection = msg.scenarioId
+      ? transport ?? snapshot.entities.find(e => e.ownerId === 0 && e.kind === 'unit')
+      : tc;
+    if (openingSelection) game.selectedIds.add(openingSelection.id);
+    world.cameraRig.focusOnTile(focus ? focus.x / MILLI_TILE : map.width / 2, focus ? focus.y / MILLI_TILE : map.height / 2);
     world.syncSnapshot(snapshot, game.selectedIds);
-    this.devDrawer.syncState(snapshot, 1);
     this.handleMatchEvents(snapshot);
     updateHud();
 
-    const scenarioMeta = msg.scenarioId
-      ? SANDBOX_SCENARIOS.find((s) => s.id === msg.scenarioId)
-      : undefined;
-    const mapName =
-      scenarioMeta?.name ??
-      registry.mapTemplates.get(map.templateId)?.displayName ??
-      map.templateId;
+    const scenarioMeta = SANDBOX_SCENARIOS.find(s => s.id === msg.scenarioId);
+    const mapName = scenarioMeta?.name ?? registry.mapTemplates.get(map.templateId)?.displayName ?? map.templateId;
     document.getElementById('map-name')!.textContent = mapName;
     document.getElementById('map-scale')!.textContent = `${map.width} × ${map.height}`;
     showToast(label);
     dismissBootSplash();
     this.setSpeed(1);
-    const ov = this.devDrawer.getOverlayOptions();
-    if (ov.showWaypoints || ov.showRanges || ov.showGrid || ov.showCursor) {
-      game.worker?.postMessage({ type: 'set_debug_overlays', enabled: true } satisfies ClientToWorkerMsg);
-    }
+    if (debugOverlaysEnabled(this.devDrawer.getOverlayOptions())) postToWorker({ type: 'set_debug_overlays', enabled: true });
   }
 }

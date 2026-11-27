@@ -1,13 +1,14 @@
-import { GAIA_PLAYER_ID, type ResourceBundle, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, type ResourceBundle, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { normalizeMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 
 type Unit = VisibleEntityView;
 const squared = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const ready = (e: Unit): boolean => (e.constructionProgress ?? 1) >= 1 && e.action !== 'dead';
+export const MIN_TRADE_ROUTE_MILLI = 8 * MILLI_TILE;
 
 /** A convoy must survive both ends of the road and the ground between them. */
-function clearRoad(f: AIFrame, from: Vec2i, to: Vec2i): boolean {
+export function clearRoad(f: AIFrame, from: Vec2i, to: Vec2i): boolean {
   if (!f.safeLeg(from, to)) return false;
   const dx = to.x - from.x, dy = to.y - from.y;
   const length2 = Math.max(1, dx * dx + dy * dy);
@@ -33,9 +34,14 @@ export function tradeDestination(f: AIFrame, from: Unit, preferDomestic?: boolea
   let best: Unit | undefined, bestDistance = -1, bestPriority = 0;
   for (const remote of destinations) {
     let home: Unit | undefined;
+    let homeDistance = Infinity;
     for (const market of markets) {
-      if (market.id !== remote.id && (!home || squared(from, market) < squared(from, home) ||
-          (squared(from, market) === squared(from, home) && market.id < home.id))) home = market;
+      if (market.id === remote.id || squared(market, remote) < MIN_TRADE_ROUTE_MILLI ** 2) continue;
+      const distance = squared(from, market);
+      if (!home || distance < homeDistance || (distance === homeDistance && market.id < home.id)) {
+        home = market;
+        homeDistance = distance;
+      }
     }
     if (!home || !clearRoad(f, from, remote) || !clearRoad(f, home, remote)) continue;
     const distance = squared(home, remote);

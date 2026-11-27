@@ -91,7 +91,7 @@ export function killEntity(engine: SimEngine, state: EngineState, entity: SimEnt
   state.carriedFarmIds.delete(entity.id);
   cancelMarch(state, entity);
   entity.hp = 0;
-  entity.action = 'dead';
+  engine.entities.markDead(entity);
   const def = engine.getDefForEntity(entity);
   const owner = engine.players.get(entity.ownerId);
   if (owner && entity.isComplete && (def.prosperityPoints || def.tags.includes('town_center'))) {
@@ -132,7 +132,7 @@ export function killEntity(engine: SimEngine, state: EngineState, entity: SimEnt
 
 export function resourceDepleted(engine: SimEngine, state: EngineState, node: SimEntity): void {
   cancelMarch(state, node);
-  node.action = 'dead';
+  engine.entities.markDead(node);
   const def = engine.getDefForEntity(node);
   if (def.resourceNode?.clearsObstacleOnDeplete && def.footprint.blocksMovement &&
       node.tileX !== undefined && node.tileY !== undefined) {
@@ -188,8 +188,9 @@ export function rebuildResolvedDefs(engine: SimEngine, player: SimPlayerState): 
       changedHp.add(defId);
     }
   }
+  engine.entities.roster.resolvedDefinitionsChanged(player);
   if (!changedHp.size) return;
-  for (const entity of engine.entities.values()) {
+  for (const entity of engine.entities.roster.liveEntities) {
     if (entity.ownerId === player.playerId && entity.action !== 'dead' && changedHp.has(entity.defId)) {
       refreshEntityHealth(engine, entity);
     }
@@ -201,7 +202,7 @@ export function recomputePopulations(engine: SimEngine, state: EngineState): voi
     p.population = 0;
     p.populationCap = 0;
   }
-  for (const e of engine.entities.values()) {
+  for (const e of engine.entities.roster.populationSources) {
     if (e.action === 'dead') continue;
     const owner = engine.players.get(e.ownerId);
     if (!owner) continue;
@@ -226,6 +227,7 @@ export function setAge(engine: SimEngine, state: EngineState, player: SimPlayerS
 }
 
 export function buildingCompleted(engine: SimEngine, state: EngineState, site: SimEntity, advance: typeof applyAgeBranch): void {
+  engine.entities.roster.buildingTopologyVersion++;
   recomputePopulations(engine, state);
   const owner = engine.players.get(site.ownerId);
   if (owner) {

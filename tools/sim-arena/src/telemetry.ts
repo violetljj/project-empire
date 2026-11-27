@@ -116,7 +116,6 @@ export class Telemetry {
   private readonly counters = new Map<number, Counters>();
   private readonly units = new Map<number, UnitRecord>();
   private readonly restoreStock: Array<() => void> = [];
-  private entityCount = -1;
   private highestId = 0;
 
   constructor(engine: SimEngine, private readonly sampleEvery: number) {
@@ -146,19 +145,17 @@ export class Telemetry {
   }
 
   private updateCounters(engine: SimEngine): void {
-    // Entity IDs increase throughout a match. Skip trees, ore and buildings on the hot path.
-    if (this.entityCount !== engine.entities.size) {
-      const previousHighest = this.highestId;
-      this.entityCount = engine.entities.size;
-      for (const entity of engine.entities.values()) {
-        if (entity.id <= previousHighest) continue;
-        this.highestId = Math.max(this.highestId, entity.id);
-        const def = engine.getDefForEntity(entity);
-        if (def.kind === 'unit') this.units.set(entity.id, {
-          entity, owner: entity.ownerId, kills: 0, armyType: armyType(def),
-        });
-      }
+    // A newly spawned unit can die in the same tick. The actors roster still includes it.
+    const actors = engine.entities.roster.actors;
+    for (let i = actors.length - 1; i >= 0; i--) {
+      const entity = actors[i]!;
+      if (entity.id <= this.highestId) break;
+      const def = engine.getDefForEntity(entity);
+      if (def.kind === 'unit') this.units.set(entity.id, {
+        entity, owner: entity.ownerId, kills: 0, armyType: armyType(def),
+      });
     }
+    if (actors.length) this.highestId = Math.max(this.highestId, actors[actors.length - 1]!.id);
     for (const player of engine.players.values()) {
       const c = this.counters.get(player.playerId)!;
       c.ageArrivalTicks[player.age] ??= engine.tick;
@@ -189,7 +186,7 @@ export class Telemetry {
   private capture(engine: SimEngine): void {
     const players = [...engine.players.values()].sort((a, b) => a.playerId - b.playerId);
     const totals = new Map(players.map(p => [p.playerId, census()]));
-    for (const e of engine.entities.values()) {
+    for (const e of engine.entities.roster.actors) {
       if (e.action === 'dead' || e.hp <= 0) continue;
       const waystation = e.waystationOwnerId === undefined ? undefined : totals.get(e.waystationOwnerId);
       const sacredSite = e.sacredOwnerId === undefined ? undefined : totals.get(e.sacredOwnerId);

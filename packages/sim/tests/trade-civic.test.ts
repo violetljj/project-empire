@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { GAIA_PLAYER_ID, PassabilityDomain, type SimCommand } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, PassabilityDomain, type SimCommand } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { distMilli } from '@empire/math';
 import { SimEngine } from '../src/engine.js';
@@ -65,6 +65,51 @@ it('carries gold from the neutral trade post and deposits it only on reaching th
   expect(wallet.gold).toBe(before + payout);
   expect(cart.tradeLeg).toBe('to_remote');
   expect(cart.x).toBeLessThan((home.x + post.x) / 2);
+});
+
+it('rejects adjacent domestic markets and trades with a home market exactly eight tiles away', () => {
+  const sim = settlement();
+  sim.spawnEntityAtTile('market', 1, 13, 12, true);
+  const palace = sim.spawnEntityAtTile('caravanserai_palace', 1, 17, 12, true);
+  const cart = sim.spawnEntityAtTile('trade_cart', 1, 16, 13, true);
+  const wallet = sim.players.get(1)!.resources, before = { ...wallet };
+  const trade: SimCommand = { type: 'trade', playerId: 1, entityIds: [cart.id], targetMarketId: palace.id };
+
+  sim.step([trade]);
+  for (let i = 0; i < 30; i++) sim.step();
+  expect(cart.action).toBe('idle');
+  expect(cart.tradeRemoteMarketId).toBeUndefined();
+  expect(wallet).toEqual(before);
+
+  const home = sim.spawnEntityAtTile('market', 1, 9, 12, true);
+  expect(distMilli(home.x, home.y, palace.x, palace.y)).toBe(8 * MILLI_TILE);
+  sim.step([trade]);
+  expect(cart.tradeHomeMarketId).toBe(home.id);
+  until(sim, () => cart.tradeLeg === 'to_home', 360);
+  const shipment = cart.tradeGoldCarried!;
+  expect(shipment).toBeGreaterThan(0);
+  expect(wallet).toEqual(before);
+  until(sim, () => wallet.gold > before.gold, 360);
+  expect([wallet.gold, wallet.food]).toEqual([before.gold + shipment, before.food + 20]);
+});
+
+it('cancels an in-flight shipment when its route becomes shorter than eight tiles', () => {
+  const sim = settlement();
+  const home = sim.spawnEntityAtTile('market', 1, 9, 12, true);
+  const palace = sim.spawnEntityAtTile('caravanserai_palace', 1, 17, 12, true);
+  const cart = sim.spawnEntityAtTile('trade_cart', 1, 12, 13, true);
+  const wallet = sim.players.get(1)!.resources, before = { ...wallet };
+  sim.step([{ type: 'trade', playerId: 1, entityIds: [cart.id], targetMarketId: palace.id }]);
+  until(sim, () => cart.tradeLeg === 'to_home', 360);
+  expect(cart.tradeGoldCarried).toBeGreaterThan(0);
+
+  home.x += 1;
+  sim.step();
+  expect(cart).toMatchObject({
+    action: 'idle', tradeHomeMarketId: undefined, tradeRemoteMarketId: undefined,
+    tradeLeg: undefined, tradeGoldCarried: 0, waypoints: [],
+  });
+  expect(wallet).toEqual(before);
 });
 
 it('walks to a damaged house, spends wood on repairs and stops at full health', () => {

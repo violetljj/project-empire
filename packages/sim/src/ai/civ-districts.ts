@@ -1,10 +1,36 @@
-import type { EntityDef, Vec2i, VisibleEntityView } from '@empire/contracts';
+import { MILLI_TILE, type EntityDef, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { normalizeMilli } from '@empire/math';
 import { resourceKeys, type AIFrame } from './ai-context.js';
 import type { StrategyPlan } from './strategic-director.js';
+import { clearRoad, MIN_TRADE_ROUTE_MILLI } from './trade-governance.js';
 
 interface Project { def: EntityDef; anchor?: VisibleEntityView; activatesHub?: boolean }
 const distance2 = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const finished = (e: VisibleEntityView) => (e.constructionProgress ?? 1) >= 1;
+export const DOMESTIC_MARKET_SPACING = 14 * MILLI_TILE;
+
+/** Extend from the hub through the center of town. Near an edge, search along
+ * the tangent before considering the more exposed side of the hub. */
+export function domesticMarketSite(frame: AIFrame, def: EntityDef) {
+  if (!frame.home || !def.tags.includes('market') || def.buildingAura?.isDomesticTradeHub) return;
+  const hub = frame.own.find(e => e.action !== 'dead' && frame.defs.get(e.defId)?.buildingAura?.isDomesticTradeHub);
+  if (!hub) return;
+  const halfX = (def.footprint.tilesX ?? 2) * MILLI_TILE / 2;
+  const halfY = (def.footprint.tilesY ?? 2) * MILLI_TILE / 2;
+  const dx = frame.home.x - hub.x, dy = frame.home.y - hub.y;
+  const directions = [[dx, dy], [dx - dy, dx + dy], [dx + dy, dy - dx],
+    [-dy, dx], [dy, -dx], [1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+  for (const [x, y] of directions) {
+    if (!x && !y) continue;
+    const outward = normalizeMilli(x, y);
+    const target = {
+      x: Math.max(halfX, Math.min(frame.view.mapWidth * MILLI_TILE - halfX, hub.x + 17 * outward.x)),
+      y: Math.max(halfY, Math.min(frame.view.mapHeight * MILLI_TILE - halfY, hub.y + 17 * outward.y)),
+    };
+    if (distance2(hub, target) >= DOMESTIC_MARKET_SPACING ** 2 && clearRoad(frame, hub, target)) return { hub, target };
+  }
+  return { hub, target: frame.home };
+}
 
 function nearest(home: VisibleEntityView, candidates: VisibleEntityView[]): VisibleEntityView | undefined {
   return candidates.sort((a, b) => distance2(home, a) - distance2(home, b) || a.id - b.id)[0];
@@ -111,10 +137,10 @@ export function civDistrict(frame: AIFrame, plan: StrategyPlan): Project | undef
   }
   const radius2 = (aura.radiusTiles * 1000) ** 2;
   let project: Project | undefined;
-  if (aura.isDomesticTradeHub && profile.tradeBias >= 60 && !frame.own.some(e => e.id !== hub.id &&
-    frame.defs.get(e.defId)?.tags.includes('market'))) {
-    const market = frame.buildings.find(d => d.id !== def.id && d.tags.includes('market'));
-    if (market) project = { def: market, anchor: hub, activatesHub: true };
+  if (aura.isDomesticTradeHub && profile.tradeBias >= 60 && !frame.own.some(e => e.id !== hub.id && e.action !== 'dead' &&
+    frame.defs.get(e.defId)?.tags.includes('market') && distance2(e, hub) >= MIN_TRADE_ROUTE_MILLI ** 2)) {
+    const market = frame.buildings.find(d => d.tags.includes('market') && !d.buildingAura?.isDomesticTradeHub);
+    if (market) project = { def: market, activatesHub: true };
   } else if (aura.farmGoldPerDeposit) {
     const farms = frame.own.filter(e => frame.defs.get(e.defId)?.resourceNode?.isFarm && distance2(e, hub) <= radius2);
     const wanted = Math.min(6, Math.floor(workers.length / 4));

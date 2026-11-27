@@ -1,6 +1,7 @@
 import { GAIA_PLAYER_ID, type EntityDef, type PlayerView, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { cosDegMilli, milliToTile, sinDegMilli, tileToMilliCenter } from '@empire/math';
 import { selectFront } from './multiplayer-targeting.js';
+import { SightGrid } from './sight-grid.js';
 
 export interface Sighting extends VisibleEntityView {
   lastSeenTick: number;
@@ -25,6 +26,7 @@ export class ScoutMemory {
   private sectors: Vec2i[] = [];
   private lastSeen = new Int32Array(0);
   private lastOrdered = new Int32Array(0);
+  private readonly innerSight = new SightGrid();
 
   observe(view: PlayerView, defs: ReadonlyMap<string, EntityDef>, enemyDefs = defs): void {
     if (!this.columns) {
@@ -38,21 +40,25 @@ export class ScoutMemory {
       this.lastOrdered = new Int32Array(this.sectors.length).fill(-1);
     }
 
-    const eyes = view.ownEntities.map(e => ({
-      x: milliToTile(e.x), y: milliToTile(e.y), radius: defs.get(e.defId)?.visionRadiusTiles ?? 0,
-    }));
-    for (const eye of eyes) {
-      const left = Math.max(0, Math.floor((eye.x - eye.radius) / SECTOR));
-      const right = Math.min(this.columns - 1, Math.floor((eye.x + eye.radius) / SECTOR));
-      const top = Math.max(0, Math.floor((eye.y - eye.radius) / SECTOR));
-      const bottom = Math.min(this.rows - 1, Math.floor((eye.y + eye.radius) / SECTOR));
+    // Only older contacts can need a negative sighting. In peaceful openings
+    // the coarse sector itinerary is enough and no tile raster is necessary.
+    const revisit = this.byId.size > 0;
+    if (revisit) this.innerSight.begin(view.mapWidth, view.mapHeight);
+    for (const e of view.ownEntities) {
+      const x = milliToTile(e.x), y = milliToTile(e.y), radius = defs.get(e.defId)?.visionRadiusTiles ?? 0;
+      if (revisit && radius > 1) this.innerSight.paint(x, y, radius - 1);
+      const left = Math.max(0, Math.floor((x - radius) / SECTOR));
+      const right = Math.min(this.columns - 1, Math.floor((x + radius) / SECTOR));
+      const top = Math.max(0, Math.floor((y - radius) / SECTOR));
+      const bottom = Math.min(this.rows - 1, Math.floor((y + radius) / SECTOR));
       for (let row = top; row <= bottom; row++) {
         for (let col = left; col <= right; col++) {
           const i = row * this.columns + col;
           const sector = this.sectors[i]!;
-          const dx = milliToTile(sector.x) - eye.x;
-          const dy = milliToTile(sector.y) - eye.y;
-          if (dx * dx + dy * dy <= eye.radius * eye.radius) this.lastSeen[i] = view.tick;
+          if (this.lastSeen[i] === view.tick) continue;
+          const dx = milliToTile(sector.x) - x;
+          const dy = milliToTile(sector.y) - y;
+          if (dx * dx + dy * dy <= radius * radius) this.lastSeen[i] = view.tick;
         }
       }
     }
@@ -69,15 +75,11 @@ export class ScoutMemory {
       }
       if (contact.lastSeenTick === view.tick) continue;
       const mobile = enemyDefs.get(contact.defId)?.kind !== 'building';
-      const x = milliToTile(contact.x);
-      const y = milliToTile(contact.y);
       // Refreshes of the actual fog can lag movement by a tick. Use an inner circle
       // when deciding that a revisited position has been visibly vacated.
       if (mobile && view.tick - contact.lastSeenTick > MOBILE_MEMORY) {
         this.byId.delete(contact.id);
-      } else if (eyes.some(eye =>
-        eye.radius > 1 && (eye.x - x) ** 2 + (eye.y - y) ** 2 <= (eye.radius - 1) ** 2,
-      )) {
+      } else if (revisit && !contact.vacated && this.innerSight.sees(contact)) {
         if (mobile) contact.vacated = true;
         else this.byId.delete(contact.id);
       }
@@ -98,6 +100,7 @@ export class ScoutMemory {
   }
 
   safeLeg(start: Vec2i, end: Vec2i): boolean {
+    if (!this.fortifications.length) return true;
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const d2 = Math.max(1, dx * dx + dy * dy);

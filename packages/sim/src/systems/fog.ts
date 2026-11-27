@@ -1,8 +1,37 @@
-import { FogState, GAIA_PLAYER_ID, type PlayerId } from '@empire/contracts';
+import { FogState, GAIA_PLAYER_ID, type DiplomaticStance, type PlayerId } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { ContentRegistry } from '@empire/data';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { isMutualAlly } from './diplomacy.js';
+
+/** The sim exposes its diplomacy maps, so direct writes must also invalidate shared vision. */
+export class VersionedDiplomacy extends Map<PlayerId, DiplomaticStance> {
+  revision = 0;
+
+  constructor(initial?: ReadonlyMap<PlayerId, DiplomaticStance>) {
+    super();
+    if (initial) for (const [id, stance] of initial) super.set(id, stance);
+  }
+
+  override set(id: PlayerId, stance: DiplomaticStance): this {
+    if (this.get(id) !== stance) {
+      super.set(id, stance);
+      this.revision++;
+    }
+    return this;
+  }
+
+  override delete(id: PlayerId): boolean {
+    const removed = super.delete(id);
+    if (removed) this.revision++;
+    return removed;
+  }
+
+  override clear(): void {
+    if (this.size) this.revision++;
+    super.clear();
+  }
+}
 
 interface PlayerSight {
   player: SimPlayerState;
@@ -10,7 +39,9 @@ interface PlayerSight {
   grid: Uint8Array;
   coverage: Uint32Array;
   recipients: PlayerSight[];
-  exploredCount: number;
+  exploredTiles: number[];
+  diplomacy?: ReadonlyMap<PlayerId, DiplomaticStance>;
+  diplomacyRevision?: number;
 }
 
 interface SightSource {
@@ -34,7 +65,7 @@ export class FogOfWarSystem {
     this.empty = new Uint8Array(width * height);
     for (const player of [...players].sort((a, b) => a.playerId - b.playerId)) {
       const sight: PlayerSight = { player, personalMemory: new Uint8Array(this.empty.length),
-        grid: new Uint8Array(this.empty.length), coverage: new Uint32Array(this.empty.length), recipients: [], exploredCount: 0 };
+        grid: new Uint8Array(this.empty.length), coverage: new Uint32Array(this.empty.length), recipients: [], exploredTiles: [] };
       this.players.set(player.playerId, sight);
       if (!this.teams.has(player.team)) this.teams.set(player.team, sight);
     }
@@ -48,7 +79,18 @@ export class FogOfWarSystem {
     return this.players.get(playerId)?.grid ?? this.empty;
   }
 
-  update(entities: Iterable<SimEntity>, playersById: ReadonlyMap<PlayerId, SimPlayerState>, registry: ContentRegistry): void {
+  private refreshSharing(): void {
+    let dirty = this.updateNumber === 0;
+    for (const sight of this.players.values()) {
+      const diplomacy = sight.player.diplomacy;
+      const revision = diplomacy instanceof VersionedDiplomacy ? diplomacy.revision : undefined;
+      // Callers may supply or replace a plain Map. Its entries still need checking on each update.
+      if (sight.diplomacy !== diplomacy || sight.diplomacyRevision !== revision ||
+          (diplomacy !== undefined && revision === undefined)) dirty = true;
+      sight.diplomacy = diplomacy;
+      sight.diplomacyRevision = revision;
+    }
+    if (!dirty) return;
     let changed = false;
     for (const owner of this.players.values()) {
       for (const viewer of this.players.values()) {
@@ -64,7 +106,7 @@ export class FogOfWarSystem {
             for (let i = 0; i < owner.personalMemory.length; i++) {
               if (owner.personalMemory[i] && viewer.grid[i] === FogState.UNEXPLORED) {
                 viewer.grid[i] = FogState.EXPLORED;
-                viewer.exploredCount++;
+                viewer.exploredTiles.push(i);
               }
             }
           }
@@ -85,7 +127,10 @@ export class FogOfWarSystem {
         }
       }
     }
+  }
 
+  update(entities: Iterable<SimEntity>, playersById: ReadonlyMap<PlayerId, SimPlayerState>, registry: ContentRegistry): void {
+    this.refreshSharing();
     const update = ++this.updateNumber;
     let count = 0;
     for (const entity of entities) {
@@ -143,7 +188,7 @@ export class FogOfWarSystem {
         if (add) {
           for (let i = start; i <= end; i++) {
             if (viewer.coverage[i]!++ > 0) continue;
-            if (viewer.grid[i] === FogState.UNEXPLORED) viewer.exploredCount++;
+            if (viewer.grid[i] === FogState.UNEXPLORED) viewer.exploredTiles.push(i);
             viewer.grid[i] = FogState.VISIBLE;
           }
         } else {
@@ -168,10 +213,19 @@ export class FogOfWarSystem {
   }
 
   getExploredRatio(team: number): number {
-    return (this.teams.get(team)?.exploredCount ?? 0) / (this.empty.length || 1);
+    return (this.teams.get(team)?.exploredTiles.length ?? 0) / (this.empty.length || 1);
+  }
+
+  getPlayerExploredCount(playerId: PlayerId): number {
+    return this.players.get(playerId)?.exploredTiles.length ?? 0;
+  }
+
+  /** The tiles first explored after a previous count occupy the suffix starting at that count. */
+  getPlayerExploredTiles(playerId: PlayerId): readonly number[] {
+    return this.players.get(playerId)?.exploredTiles ?? [];
   }
 
   getPlayerExploredRatio(playerId: PlayerId): number {
-    return (this.players.get(playerId)?.exploredCount ?? 0) / (this.empty.length || 1);
+    return this.getPlayerExploredCount(playerId) / (this.empty.length || 1);
   }
 }

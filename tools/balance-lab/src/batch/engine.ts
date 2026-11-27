@@ -55,7 +55,7 @@ function playRts(registry: ContentRegistry, init: SimInitConfig, config: BatchCo
   active?: (game: ActiveMatch) => void) {
   if (!config.untilVictory) {
     if (config.ticks === null) throw new Error('定时 RTS 对局需要 tick 上限');
-    const game = new SimEngine(registry, init);
+    const game = new SimEngine(registry, { ...init, retainHistory: false });
     while (game.tick < config.ticks && !game.officialResult) game.step();
     return game;
   }
@@ -99,6 +99,7 @@ export function makeRtsRunner(config: BatchConfig, active?: (game: ActiveMatch) 
       if (entity.ownerId === a.playerId) aRemaining++;
       if (entity.ownerId === b.playerId) bRemaining++;
     }
-    return { outcome: outcome(advantage, !ending), ticks: sim.tick, aRemaining, bRemaining };
+    return { outcome: outcome(advantage, !ending), ticks: sim.tick, aRemaining, bRemaining,
+      aGold: a.resources.gold, bGold: b.resources.gold };
   };
 }

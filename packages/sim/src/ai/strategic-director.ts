@@ -3,7 +3,7 @@ import {
   type ResourceBundle, type RoyalEdictDef, type VisibleEntityView,
 } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
-import { isNavalBuilding, resourceKeys } from './ai-context.js';
+import { isNavalBuilding, resourceInterests, resourceKeys } from './ai-context.js';
 import { tradeDestination } from './trade-governance.js';
 import type { ScoutMemory } from './scout-memory.js';
 import { researchOptions, upgradeBuilding } from './research-planner.js';
@@ -40,6 +40,7 @@ export interface StrategyPlan {
   workerGoal: number;
   ageWorkers: number;
   advance?: AgeDef;
+  advancing?: boolean;
   branchId?: string;
   ageReady: boolean;
   firstProducer?: EntityDef;
@@ -98,7 +99,7 @@ function civicProject(frame: AIFrame, buildings: VisibleEntityView[], existing: 
 
 function needsMonk(frame: AIFrame): boolean {
   if (frame.profile?.preferredUnitTags.includes('monk') && frame.army.length >= 2) return true;
-  return [...frame.view.visibleResources, ...(frame.view.visibleObjectives ?? [])].some(e => {
+  return [...resourceInterests(frame, 'sacred'), ...(frame.view.visibleObjectives ?? [])].some(e => {
     const tags = frame.enemyDefs.get(e.defId)?.tags;
     return tags?.includes('relic') || tags?.includes('sacred_site');
   }) || frame.army.length >= frame.rules.attackSize * 2 ||
@@ -121,6 +122,7 @@ export class StrategicDirector {
   private age?: AgeId;
   private ageStart = 0;
   private recruited = 0;
+  private agePurchaseUntil = -1;
 
   constructor(private readonly governance: ImperialGovernance) {}
 
@@ -160,6 +162,7 @@ export class StrategicDirector {
       this.age = view.age;
       this.ageStart = view.tick;
       this.recruited = 0;
+      this.agePurchaseUntil = -1;
     }
     const opening = openings[strategy];
     const threat = homeIncursion(frame);
@@ -187,6 +190,11 @@ export class StrategicDirector {
     if (rules.microDepth && rank > 0) armyGoal = Math.max(armyGoal,
       rank === 1 ? 8 + Math.floor(workers.length / 5) : 18 + 6 * rank + Math.floor(workers.length / 4));
     const advancing = this.governance.advancement.pending(frame, nextAge) || [...this.production.values()].some(j => j.kind === 'age');
+    // The Imperial bill is already paid during the long TC research. Existing
+    // Castle yards can start filling the free military population immediately.
+    if (rules.microDepth && (view.age === 'imperial' || (advancing && nextAge?.id === 'imperial'))) {
+      armyGoal = Math.max(armyGoal, view.populationCap - workers.length);
+    }
     if (advancing && rules.microDepth) workerGoal = Math.max(workerGoal, rules.targetWorkers);
     // Bank an age behind a functioning food economy. Left unchecked, every
     // 50-food delivery goes straight back into the TC or an unneeded militia.
@@ -216,7 +224,7 @@ export class StrategicDirector {
     const artillery = frame.profile?.preferredUnitTags.includes('siege') && army.length >= 2 &&
       rank >= AGE_ORDER.indexOf(frame.profile.powerSpikeAge) && !threat;
     const siegeGoal = rank >= AGE_ORDER.indexOf('castle') && rules.microDepth && (fort || enemySiege || stalled || artillery || army.length >= 6) ?
-      Math.min(3, 1 + Math.floor(army.length / 10)) : 0;
+      Math.min(5, 2 + Math.floor(army.length / 10)) : 0;
     const { producers, unitScores, counterUnits, vulnerableUnits } = rankMilitary(frame, memory, opening.preferredTags, posture, siegeGoal, fort, enemySiege);
     const existing = new Set(buildings.map(e => e.defId));
     const bestExisting = producers.find(p => existing.has(p.def.id));
@@ -307,7 +315,7 @@ export class StrategicDirector {
       { cost: civic?.def.cost, priority: posture === 'sacred' ? 83 : 40 },
       { cost: signatureReserve ?? (tech ? tech.cost : undefined), priority: signatureReserve ? 90 : 52 },
     ]);
-    return { posture, armyGoal, workerGoal, ageWorkers, ageReady, advance: nextAge, branchId: chooseBranch(frame, posture, nextAge, demand),
+    return { posture, armyGoal, workerGoal, ageWorkers, ageReady, advancing, advance: nextAge, branchId: chooseBranch(frame, posture, nextAge, demand),
       firstProducer: bestExisting || deferYard ? undefined : missing?.def,
       militaryBuilding, frontierDefense, civicProject: civic,
       threat, demand, unitScores, counterUnits, vulnerableUnits, siegeGoal, siegeReserve, signatureReserve, fort };
@@ -362,7 +370,17 @@ export class StrategicDirector {
       ? Math.max(2, Math.ceil(frame.army.length / 2)) : 0;
     const fieldedCounters = counterGoal ? frame.army.filter(u => plan.counterUnits.has(u.defId)).length : 0;
     const responding = plan.counterUnits.size > 0 && fieldedCounters < counterGoal;
-    const wantsSignature = frame.rules.microDepth >= 2 && !plan.threat && !responding &&
+    // Trades settle in the engine after this decision. Give the purchased grain
+    // time to reach the next age command instead of immediately spending it on tech.
+    if (plan.advance && !plan.advancing && plan.ageReady && !plan.threat && frame.workers.length >= plan.ageWorkers &&
+        view.resources.food < plan.advance.advanceCost.food &&
+        view.resources.gold >= plan.advance.advanceCost.gold + 500 &&
+        budget.commands.some(c => c.type === 'market_trade' && c.action === 'buy' && c.resource === 'food')) {
+      this.agePurchaseUntil = view.tick + 120;
+    }
+    const payingAdvance = plan.advance && !plan.advancing && !plan.threat && plan.ageReady && view.tick < this.agePurchaseUntil &&
+      view.resources.gold >= plan.advance.advanceCost.gold;
+    const wantsSignature = frame.rules.microDepth >= 2 && !payingAdvance && !plan.threat && !responding &&
       ![...frame.uniqueTechs].some(id => pendingTechs.has(id) || frame.researched.has(id));
     let signatureReserve: ResourceBundle | undefined;
     if (wantsSignature) {
@@ -399,6 +417,7 @@ export class StrategicDirector {
     let workerCount = frame.workers.length + jobs.filter(j => j.kind === 'unit' && frame.defs.get(j.unitId)?.gatherer).length;
     let armyCount = frame.army.length;
     const advancing = jobs.some(j => j.kind === 'age') || this.governance.advancement.pending(frame, plan.advance);
+    if (payingAdvance && !advancing) return;
     const fieldAndQueue = [...frame.army.map(e => e.defId), ...jobs.flatMap(j => j.kind === 'unit' ? [j.unitId] : [])];
     const fielded = [...frame.own.map(e => e.defId), ...jobs.flatMap(j => j.kind === 'unit' ? [j.unitId] : [])];
     const supportCount = (tag: string) => fielded.filter(id => frame.defs.get(id)?.tags.includes(tag)).length;

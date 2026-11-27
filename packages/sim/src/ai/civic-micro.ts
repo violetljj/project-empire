@@ -1,6 +1,6 @@
 import { GAIA_PLAYER_ID, type AgeDef, type ResourceBundle, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { milliToTile, normalizeMilli } from '@empire/math';
-import type { AIFrame } from './ai-context.js';
+import { resourceInterests, type AIFrame } from './ai-context.js';
 import { MarketExchange } from './market-exchange.js';
 import { hostileVictoryCountdown, sacredInterception } from './multiplayer-targeting.js';
 
@@ -91,7 +91,7 @@ export class CivicMicro {
     let chosen: { scout: Unit; sheep: Unit; distance: number } | undefined;
     for (const scout of scouts) {
       const vision = f.defs.get(scout.defId)!.visionRadiusTiles;
-      for (const sheep of f.view.visibleResources) {
+      for (const sheep of resourceInterests(f, 'animals')) {
         // Explored resource entries can outlive current sight; only acquire sheep the scout can see now.
         if (sheep.ownerId !== GAIA_PLAYER_ID || (milliToTile(sheep.x) - milliToTile(scout.x)) ** 2 +
             (milliToTile(sheep.y) - milliToTile(scout.y)) ** 2 > vision ** 2 || !intact(sheep) ||
@@ -120,7 +120,7 @@ export class CivicMicro {
     }
     const monasteries = f.own.filter(e => complete(e) && tags(f, e).includes('religious'));
     const friendlySacredClock = f.view.victoryCountdown?.kind === 'sacred_sites' && !hostileVictoryCountdown(f.view);
-    const sites = [...(f.view.visibleObjectives ?? []), ...f.view.visibleResources, ...f.view.visibleEnemies].filter(e =>
+    const sites = [...(f.view.visibleObjectives ?? []), ...resourceInterests(f, 'sacred'), ...f.view.visibleEnemies].filter(e =>
       !friendlySacredClock && e.ownerId !== playerId && e.sacredOwnerId !== playerId && tags(f, e).includes('sacred_site') && !f.view.visibleEnemies.some(guard =>
         tags(f, guard).includes('monk') && sq(guard, e) <= 3000 ** 2));
     const canRespond = (m: Unit) => f.budget.available(m.id) && tags(f, m).includes('monk') &&
@@ -169,7 +169,7 @@ export class CivicMicro {
             interaction = 'attack_target';
           }
         }
-        if (!target) target = nearest(monk, f.view.visibleResources.filter(e => e.ownerId === GAIA_PLAYER_ID &&
+        if (!target) target = nearest(monk, resourceInterests(f, 'sacred').filter(e => e.ownerId === GAIA_PLAYER_ID &&
           tags(f, e).includes('relic') && healthyRoute(e) && monasteries.some(home => f.safeLeg(e, home))));
         if (!target) {
           target = nearest(monk, sites.filter(e => healthyRoute(e) && tick >= (this.guardedSites.get(e.id) ?? 0)));
@@ -217,8 +217,8 @@ export class CivicMicro {
     }
   }
 
-  exchange(f: AIFrame, demand: ResourceBundle, age?: AgeDef): void {
+  exchange(f: AIFrame, demand: ResourceBundle, age?: AgeDef, advanceReady = false): void {
     this.exchangeTick = f.view.tick;
-    this.market.run(f, demand, age);
+    this.market.run(f, demand, age, advanceReady);
   }
 }

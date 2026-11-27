@@ -1,4 +1,4 @@
-import { GAIA_PLAYER_ID, PassabilityDomain, type MarketPrices, type SimCommand, type Vec2i } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, PassabilityDomain, type MarketPrices, type SimCommand, type Vec2i } from '@empire/contracts';
 import { distMilli } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { BASE_MARKET_PRICES, type EngineState } from '../engine/engine-state.js';
@@ -11,6 +11,7 @@ import { assignGatherTarget, isWithinInteractReach } from './economy.js';
 import { tradeCargoValue, tradeYieldBonusPct } from './m10a-depth.js';
 import { canInteract, interactionPath } from './relic-monk.js';
 
+const MIN_TRADE_ROUTE_MILLI = 8 * MILLI_TILE;
 const distanceSq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const complete = (e: SimEntity): boolean => e.isComplete && e.action !== 'dead';
 
@@ -77,7 +78,8 @@ function assignTrade(engine: SimEngine, state: EngineState, player: SimPlayerSta
   cmd: Extract<SimCommand, { type: 'trade' }>): void {
   const remote = engine.entities.get(cmd.targetMarketId);
   if (!remote || !remoteMarket(engine, player, remote)) return;
-  const homes = [...engine.entities.values()].filter(e => e.id !== remote.id && e.ownerId === player.playerId && isMarket(engine, e));
+  const homes = [...engine.entities.values()].filter(e => e.ownerId === player.playerId &&
+    isMarket(engine, e) && distanceSq(e, remote) >= MIN_TRADE_ROUTE_MILLI ** 2);
   for (const cart of marchingUnits(engine, cmd.entityIds, player.playerId)) {
     if (!engine.getDefForEntity(cart).tags.includes('trade')) continue;
     const home = homes.reduce<SimEntity | undefined>((best, e) => {
@@ -99,7 +101,7 @@ function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState, bon
   const home = engine.entities.get(cart.tradeHomeMarketId!);
   const remote = engine.entities.get(cart.tradeRemoteMarketId!);
   if (!home || home.ownerId !== cart.ownerId || !isMarket(engine, home) || !remote ||
-      home.id === remote.id || !remoteMarket(engine, owner, remote)) {
+      distanceSq(home, remote) < MIN_TRADE_ROUTE_MILLI ** 2 || !remoteMarket(engine, owner, remote)) {
     cart.waypoints = [];
     cart.action = 'idle';
     cart.tradeHomeMarketId = cart.tradeRemoteMarketId = cart.tradeLeg = undefined;

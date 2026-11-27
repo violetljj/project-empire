@@ -3,12 +3,15 @@ import { cosDegMilli, isqrt, sinDegMilli, type SpatialHashGrid } from '@empire/m
 import type { OrcaAgent } from './orca.js';
 
 interface Motion {
+  id: number;
   agent: OrcaAgent;
   // steps * (dx,dy) stays exactly on the already terrain-tested integer segment.
   dx: number;
   dy: number;
   steps: number;
+  initialSteps: number;
   stride: number;
+  edgeCount: number;
   edges: Contact[];
 }
 
@@ -25,7 +28,7 @@ interface Contact {
 /** Resting bodies yield only to actual penetration. Equal centres get independent,
  * stable directions so a newly spawned group can spread in two dimensions. */
 export function restingPush(
-  a: OrcaAgent, agents: ReadonlyMap<number, OrcaAgent>, spatial: SpatialHashGrid, maxRadius: number,
+  a: OrcaAgent, agents: ReadonlyMap<number, OrcaAgent>, spatial: Pick<SpatialHashGrid, 'queryRadius'>, maxRadius: number,
 ): Vec2i | undefined {
   let x = 0, y = 0;
   for (const id of spatial.queryRadius(a.x, a.y, a.radius + maxRadius)) {
@@ -89,16 +92,39 @@ function clear(c: Contact, aSteps: number, bSteps: number): boolean {
 /** The forbidden finite-horizon velocity obstacle is convex. Along one velocity
  * ray with an unsafe upper endpoint, all feasible integer steps precede it. */
 function lastClear(c: Contact, varyA: boolean, fixed: number): number {
-  const pass = (count: number) => varyA ? clear(c, count, fixed) : clear(c, fixed, count);
   let high = varyA ? c.a.steps : c.b.steps;
-  if (pass(high)) return high;
+  if (varyA ? clear(c, high, fixed) : clear(c, fixed, high)) return high;
   let low = 0; // callers always supply a fixed motion clear against this parked unit
   while (high - low > 1) {
     const mid = Math.floor((low + high) / 2);
-    if (pass(mid)) low = mid;
+    if (varyA ? clear(c, mid, fixed) : clear(c, fixed, mid)) low = mid;
     else high = mid;
   }
   return low;
+}
+
+class ContactWorkspace {
+  // Typical match IDs fit directly; keep modded / long-running IDs sparse.
+  readonly local: (Motion | undefined)[] = [];
+  readonly distant = new Map<number, Motion>();
+  readonly frame: Motion[] = [];
+  readonly active: Motion[] = [];
+  readonly pairs: Contact[] = [];
+  readonly queue: Contact[] = [];
+}
+
+const workspaces = new WeakMap<ReadonlyMap<number, OrcaAgent>, ContactWorkspace>();
+
+function shorten(m: Motion, count: number, repaired: Contact, queue: Contact[]): void {
+  if (m.steps === count) return;
+  m.steps = count;
+  for (let i = 0; i < m.edgeCount; i++) {
+    const edge = m.edges[i]!;
+    if (edge !== repaired && !edge.queued) {
+      edge.queued = true;
+      queue.push(edge);
+    }
+  }
 }
 
 /**
@@ -107,63 +133,83 @@ function lastClear(c: Contact, varyA: boolean, fixed: number): number {
  * one integer step, and zero motion is feasible for every pair.
  */
 export function resolveContacts(
-  agents: ReadonlyMap<number, OrcaAgent>, velocities: Map<number, Vec2i>, spatial: SpatialHashGrid,
+  agents: ReadonlyMap<number, OrcaAgent>, velocities: Map<number, Vec2i>, spatial: Pick<SpatialHashGrid, 'queryRadius'>,
+  knownRadius?: number,
 ): void {
-  const motions = new Map<number, Motion>();
-  const active: Motion[] = [];
-  let maxRadius = 0;
-  let maxTravel = 0;
-  for (const id of Array.from(agents.keys()).sort((a, b) => a - b)) {
-    const agent = agents.get(id)!;
+  let work = workspaces.get(agents);
+  if (!work) workspaces.set(agents, work = new ContactWorkspace());
+  const { local, distant, frame, active, queue, pairs } = work;
+  active.length = queue.length = 0;
+  let maxTravel = 0, maxRadius = knownRadius ?? 0, count = 0;
+  let ordered = true, changed = frame.length !== agents.size;
+  for (const [id, agent] of agents) {
+    let m = frame[count++];
+    if (!m) {
+      m = { id, agent, dx: 0, dy: 0, steps: 0, initialSteps: 0, stride: 0, edgeCount: 0, edges: [] };
+      frame.push(m);
+    }
+    if (m.id !== id) changed = true;
+    m.id = id;
+    m.agent = agent;
+    m.edgeCount = 0;
+    if (knownRadius === undefined) maxRadius = Math.max(maxRadius, agent.radius);
     const v = velocities.get(id);
-    const vx = v?.x ?? 0;
-    const vy = v?.y ?? 0;
+    if (!v || (!v.x && !v.y)) {
+      m.dx = m.dy = m.steps = m.stride = 0;
+      continue;
+    }
+    const vx = v.x, vy = v.y;
     const steps = gcd(Math.abs(vx), Math.abs(vy));
-    const dx = steps ? vx / steps : 0;
-    const dy = steps ? vy / steps : 0;
-    const motion = { agent, dx, dy, steps, stride: Math.abs(dx) + Math.abs(dy), edges: [] };
-    motions.set(id, motion);
-    maxRadius = Math.max(maxRadius, agent.radius);
-    maxTravel = Math.max(maxTravel, motion.stride * steps);
-    if (steps) active.push(motion);
+    m.steps = m.initialSteps = steps;
+    m.dx = vx / steps; m.dy = vy / steps;
+    m.stride = Math.abs(m.dx) + Math.abs(m.dy);
+    maxTravel = Math.max(maxTravel, Math.abs(vx) + Math.abs(vy));
+    if (active.length && id < active[active.length - 1]!.id) ordered = false;
+    active.push(m);
   }
+  if (changed) {
+    frame.length = count;
+    local.length = 0;
+    distant.clear();
+    for (const m of frame) {
+      if (m.id >= 0 && m.id < 65536) local[m.id] = m;
+      else distant.set(m.id, m);
+    }
+  }
+  if (!active.length) return;
+  if (!ordered) active.sort((a, b) => a.id - b.id);
 
-  const queue: Contact[] = [];
+  let pairCount = 0;
   for (const a of active) {
     const p = a.agent;
     const ownTravel = a.stride * a.steps;
     for (const id of spatial.queryRadius(p.x, p.y, p.radius + maxRadius + ownTravel + maxTravel)) {
-      const b = motions.get(id);
+      const b = local[id] ?? distant.get(id);
       if (!b || id === p.id || (b.steps > 0 && id < p.id) || b.agent.layer !== p.layer) continue;
-      const px = b.agent.x - p.x;
-      const py = b.agent.y - p.y;
-      const radius = p.radius + b.agent.radius;
+      const other = b.agent;
+      const px = other.x - p.x;
+      const py = other.y - p.y;
+      const radius = p.radius + other.radius;
       const reach = radius + ownTravel + b.steps * b.stride;
       const initialSq = px * px + py * py;
       if (initialSq > reach * reach) continue;
       // A guard stepping aside still sweeps its full disc against other guards.
       if (px * a.dx + py * a.dy <= 0 && px * b.dx + py * b.dy >= 0) continue;
-      const c: Contact = { a, b, px, py, initialSq, radiusSq: radius * radius, queued: false };
-      a.edges.push(c);
-      b.edges.push(c);
+      let c = pairs[pairCount++];
+      if (c) {
+        c.a = a; c.b = b; c.px = px; c.py = py; c.initialSq = initialSq; c.radiusSq = radius * radius;
+      } else {
+        c = { a, b, px, py, initialSq, radiusSq: radius * radius, queued: false };
+        pairs.push(c);
+      }
+      a.edges[a.edgeCount++] = c;
+      if (b.steps) b.edges[b.edgeCount++] = c;
       if (!clear(c, a.steps, b.steps)) {
         c.queued = true;
         queue.push(c);
       }
     }
   }
-
-  const shorten = (m: Motion, count: number, repaired: Contact) => {
-    if (m.steps === count) return;
-    m.steps = count;
-    velocities.set(m.agent.id, count ? { x: count * m.dx, y: count * m.dy } : { x: 0, y: 0 });
-    for (const edge of m.edges) {
-      if (edge !== repaired && !edge.queued) {
-        edge.queued = true;
-        queue.push(edge);
-      }
-    }
-  };
 
   for (let i = 0; i < queue.length; i++) {
     const c = queue[i]!;
@@ -177,7 +223,12 @@ export function resolveContacts(
     const aAfterB = lastClear(c, true, bFirst);
     const preferA = aFirst * c.a.stride + bAfterA * c.b.stride
       >= aAfterB * c.a.stride + bFirst * c.b.stride;
-    shorten(c.a, preferA ? aFirst : aAfterB, c);
-    shorten(c.b, preferA ? bAfterA : bFirst, c);
+    shorten(c.a, preferA ? aFirst : aAfterB, c, queue);
+    shorten(c.b, preferA ? bAfterA : bFirst, c, queue);
+  }
+  for (const m of active) {
+    if (m.steps !== m.initialSteps) {
+      velocities.set(m.id, m.steps ? { x: m.steps * m.dx, y: m.steps * m.dy } : { x: 0, y: 0 });
+    }
   }
 }

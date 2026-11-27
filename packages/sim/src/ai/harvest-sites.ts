@@ -1,9 +1,8 @@
 import type { EntityDef, ResourceType, Vec2i, VisibleEntityView } from '@empire/contracts';
-import { milliToTile } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 import { harvestBenefits } from './economic-districts.js';
 import type { HarvestRoutes } from './harvest-routes.js';
-import { carcass, wildlifeLaneOpen } from './wildlife-ai.js';
+import { carcass, hasPredators, wildlifeLaneOpen } from './wildlife-ai.js';
 
 export const safeGatherLeg = (frame: AIFrame, from: Vec2i, to: Vec2i): boolean =>
   frame.safeLeg(from, to) && wildlifeLaneOpen(frame, from, to);
@@ -47,6 +46,7 @@ export class HarvestSafety {
   }
 
   exposed(node: VisibleEntityView, depot: VisibleEntityView, guardRange: number): boolean {
+    if (!this.raiders.size) return false;
     const dx = node.x - depot.x, dy = node.y - depot.y;
     const length2 = dx * dx + dy * dy;
     const covered = guardRange > 0 && length2 <= guardRange ** 2;
@@ -101,75 +101,96 @@ export function harvestTrip(frame: AIFrame, worker: VisibleEntityView, source: S
 /** Resource sources with at least one open working face and a friendly drop-off. */
 export function inspectSources(frame: AIFrame, safety: HarvestSafety, routes: HarvestRoutes): Source[] {
   const { view, defs } = frame;
-  const drops = frame.own.filter(e => finished(e) && defs.get(e.defId)?.dropOffResources?.length);
-  const known = [...view.visibleResources, ...frame.own];
-  const blocked = new Set<number>();
-  for (const e of known) {
-    const fp = defs.get(e.defId)?.footprint;
-    if (!fp?.blocksMovement || fp.shape !== 'grid') continue;
-    const w = fp.tilesX ?? 1, h = fp.tilesY ?? 1;
-    const x = milliToTile(e.x - w * 500), y = milliToTile(e.y - h * 500);
-    for (let j = 0; j < h; j++) {
-      for (let i = 0; i < w; i++) blocked.add((y + j) * view.mapWidth + x + i);
-    }
+  const drops: Record<ResourceType, { point: VisibleEntityView; def: EntityDef; guardRange: number }[]> =
+    { wood: [], food: [], stone: [], gold: [] };
+  const resources = view.visibleResources;
+  routes.begin(view.mapWidth, view.mapHeight);
+  routes.observeResources(resources, defs);
+  for (const point of frame.own) {
+    const def = defs.get(point.defId);
+    const fp = def?.footprint;
+    if (fp?.blocksMovement && fp.shape === 'grid') routes.block(point, fp);
+    if (!finished(point) || !def?.dropOffResources?.length) continue;
+    const drop = { point, def, guardRange: def.combat?.weapons[0]?.maxRangeMilli ?? 0 };
+    for (const type of def.dropOffResources) drops[type].push(drop);
   }
-  const sources: Source[] = [];
-  routes.observe(view.mapWidth, view.mapHeight, blocked);
+  routes.finish();
+  const sources: Source[] = [], distantOwnWood: VisibleEntityView[] = [];
+  const predators = hasPredators(frame);
+  const largeForest = frame.rules.microDepth > 0 && resources.length > 256;
+  if (largeForest) {
+    for (const drop of drops.wood) routes.markWorkArea(drop.point, 16);
+    for (const worker of frame.workers) routes.markWorkArea(worker, 8);
+  }
   const bonus = harvestBenefits(frame);
-  for (const node of known) {
-    if (!finished(node) || (node.resourceRemaining ?? 0) <= 0) continue;
+  const basket = frame.workers[0] && defs.get(frame.workers[0].defId)?.gatherer?.carryCapacity;
+  let localWoodSeats = 0;
+  function inspect(node: VisibleEntityView, deferOwnWood = false): void {
+    if ((node.resourceRemaining ?? 0) <= 0 || !finished(node)) return;
     const def = defs.get(node.defId), res = def?.resourceNode;
-    if (!def || !res) continue;
-    if (!canHarvestOnLand(def, node, view.playerId)) continue;
+    if (!def || !res || !drops[res.resourceType].length) return;
+    const fp = def.footprint;
+    const woodPath = res.resourceType === 'wood' && fp.blocksMovement && fp.shape === 'grid';
+    if (deferOwnWood && woodPath && !routes.inWorkArea(node)) {
+      distantOwnWood.push(node);
+      return;
+    }
+    if (!canHarvestOnLand(def, node, view.playerId)) return;
     // Let the shepherd finish the return trip before sending villagers into the field.
     if (frame.rules.microDepth && node.ownerId === view.playerId && def.tags.includes('herdable') &&
         (node.action === 'moving' || (node.resourceRemaining === res.initialAmount &&
-        frame.home && distance2(node, frame.home) > 4500 ** 2))) continue;
+        frame.home && distance2(node, frame.home) > 4500 ** 2))) return;
     let capacity = res.isFarm ? 1 : res.maxGatherers;
-    if (frame.rules.microDepth && def.footprint.shape === 'circle') {
+    if (frame.rules.microDepth && fp.shape === 'circle') {
       // Small animals have a short interaction radius. A shoulder-to-shoulder ring
       // around a single carcass can physically exclude the next assigned worker.
       capacity = Math.min(capacity, 2);
     }
-    if (def.footprint.blocksMovement) {
-      const x = milliToTile(node.x), y = milliToTile(node.y);
-      const open = (tx: number, ty: number) =>
-        tx >= 0 && ty >= 0 && tx < view.mapWidth && ty < view.mapHeight && !blocked.has(ty * view.mapWidth + tx);
-      const faces = Number(open(x - 1, y)) + Number(open(x + 1, y)) +
-        Number(open(x, y - 1)) + Number(open(x, y + 1));
-      capacity = Math.min(capacity, faces);
+    if (fp.blocksMovement) {
+      capacity = Math.min(capacity, routes.openFaces(node));
     }
-    if (capacity <= 0) continue;
+    if (capacity <= 0) return;
     const ratePct = def.gatherRateMultiplierPct ?? 100;
-    let drop: VisibleEntityView | undefined;
+    let drop: (typeof drops.wood)[number] | undefined;
     let haul2 = Infinity;
-    for (const e of drops) {
-      if (!defs.get(e.defId)?.dropOffResources?.includes(res.resourceType)) continue;
-      const d = distance2(e, node);
-      // A distant herd can be visible long after the scout left. Ten food per trip
-      // cannot sustain a cross-map commute. Plant local fields when local food runs out.
-      if (res.resourceType === 'food' && d > 14_000 ** 2) continue;
-      if (d >= haul2 || !safeGatherLeg(frame, e, node)) continue;
-      // A lone miner far beyond the last depot cannot react to a newly spotted raid.
+    for (const candidate of drops[res.resourceType]) {
+      const d = distance2(candidate.point, node);
+      // A long food commute cannot sustain a ten-food load. Keep farming local.
+      if (d >= haul2 || (res.resourceType === 'food' && d > 14_000 ** 2)) continue;
       if (ratePct > 100 && d > 16_000 ** 2 && !frame.army.some(u => distance2(u, node) <= 7000 ** 2)) continue;
-      if (!safety.exposed(node, e, defs.get(e.defId)?.combat?.weapons[0]?.maxRangeMilli ?? 0)) { drop = e; haul2 = d; }
+      if (!frame.safeLeg(candidate.point, node) || (predators && !wildlifeLaneOpen(frame, candidate.point, node)) ||
+          safety.exposed(node, candidate.point, candidate.guardRange)) continue;
+      drop = candidate;
+      haul2 = d;
     }
-    if (!drop) continue;
-    const depot = defs.get(drop.defId)!.footprint;
-    const halfX = def.footprint.radiusMilli ?? (def.footprint.tilesX ?? 1) * 500;
-    const halfY = def.footprint.radiusMilli ?? (def.footprint.tilesY ?? 1) * 500;
+    if (!drop) return;
+    const depot = drop.def.footprint;
+    const halfX = fp.radiusMilli ?? (fp.tilesX ?? 1) * 500;
+    const halfY = fp.radiusMilli ?? (fp.tilesY ?? 1) * 500;
     // Both jobs can reach into the lane between their faces. When the deposit
     // and depot share a docking lane the worker can unload without walking.
-    const dx = Math.max(0, Math.abs(node.x - drop.x) - (depot.tilesX ?? 1) * 500 - halfX);
-    const dy = Math.max(0, Math.abs(node.y - drop.y) - (depot.tilesY ?? 1) * 500 - halfY);
+    const dx = Math.max(0, Math.abs(node.x - drop.point.x) - (depot.tilesX ?? 1) * 500 - halfX);
+    const dy = Math.max(0, Math.abs(node.y - drop.point.y) - (depot.tilesY ?? 1) * 500 - halfY);
     let haul = Math.max(0, walkDistance(dx, dy) - 1000);
-    if (frame.rules.microDepth && res.resourceType === 'wood' && def.footprint.blocksMovement &&
-        def.footprint.shape === 'grid') {
-      haul = Math.max(haul, routes.distance(drop, defs.get(drop.defId)!, node, def));
-      if (!Number.isFinite(haul)) continue;
+    if (frame.rules.microDepth && woodPath) {
+      haul = Math.max(haul, routes.distance(drop.point, drop.def, node, def));
+      if (!Number.isFinite(haul)) return;
     }
-    sources.push({ node, type: res.resourceType, depotId: drop.id, capacity, haul2, haul, farm: res.isFarm,
+    sources.push({ node, type: res.resourceType, depotId: drop.point.id, capacity, haul2, haul, farm: res.isFarm,
       ratePct, yieldBonus: bonus(node, def) });
+    // Count only work faces that can keep a cutter busy for several trips.
+    if (res.resourceType === 'wood' && haul <= 16_000) {
+      localWoodSeats += Math.min(capacity, Math.floor(node.resourceRemaining! / (4 * (basket ?? 10))));
+    }
+  }
+  if (largeForest) routes.visitResources(resources, inspect, false);
+  else for (const node of resources) inspect(node);
+  for (const node of frame.own) inspect(node, largeForest);
+  // With too little safely reachable wood in town, search every remembered tree.
+  // This preserves the last remote island grove or an opening beyond a dense forest wall.
+  if (largeForest && localWoodSeats < Math.max(12, frame.workers.length)) {
+    routes.visitResources(resources, inspect, true);
+    for (const node of distantOwnWood) inspect(node);
   }
   return sources.sort((a, b) => a.node.id - b.node.id);
 }

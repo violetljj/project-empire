@@ -194,4 +194,6 @@ export interface SimInitConfig {
   maxPopulationCap?: number;
   victoryMode?: VictoryMode;
   diplomacyLocked?: boolean;
+  /** Retain commandLog, periodic checksums and snapshot event queues for replays. Default true. */
+  retainHistory?: boolean;
 }

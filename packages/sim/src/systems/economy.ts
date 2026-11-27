@@ -10,6 +10,7 @@ import {
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli } from '@empire/math';
+import type { EntityStore } from '../engine/entity-store.js';
 import { buildingAttackPath } from '../nav/building-approach.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
@@ -18,10 +19,15 @@ import type { BuildingAuraBonus } from './building-auras.js';
 import { constructionPower } from './civ-hooks.js';
 import { isMutualAlly } from './diplomacy.js';
 
+type EconomyEntities = ReadonlyMap<EntityId, SimEntity> & {
+  readonly roster?: EntityStore['roster'];
+  markStaticResourceChanged?(entity: SimEntity): void;
+};
+
 export interface EconomyContext {
   candidates?: readonly SimEntity[];
   tick: number;
-  entities: Map<EntityId, SimEntity>;
+  entities: Map<EntityId, SimEntity> & EconomyEntities;
   players: Map<PlayerId, SimPlayerState>;
   registry: ContentRegistry;
   nav: NavGrid;
@@ -54,7 +60,7 @@ function findNearestDropOff(
   const boat = workerDef.tags.includes('fishing_boat');
   let best: SimEntity | undefined;
   let bestDist = Number.MAX_SAFE_INTEGER;
-  for (const e of ctx.entities.values()) {
+  for (const e of ctx.entities.roster?.liveDropOffs ?? ctx.entities.values()) {
     if (e.ownerId !== worker.ownerId || !e.isComplete || e.action === 'dead') continue;
     const def = ctx.getDef(e);
     if (!canDeliverResource(workerDef, def, resType)) continue;
@@ -83,13 +89,13 @@ export function countGatherers(entities: Iterable<SimEntity>, excludeId?: Entity
   return counts;
 }
 
-function nearestResource(entities: ReadonlyMap<EntityId, SimEntity>, getDef: EconomyContext['getDef'],
+function nearestResource(entities: EconomyEntities, getDef: EconomyContext['getDef'],
   counts: ReadonlyMap<EntityId, number>, worker: SimEntity, origin: Vec2i, type: ResourceType,
   radius: number, farmsOnly = false): SimEntity | undefined {
   const workerDef = getDef(worker);
   let best: SimEntity | undefined;
   let bestSq = radius * radius;
-  for (const node of entities.values()) {
+  for (const node of entities.roster?.liveResourcesByType(type) ?? entities.values()) {
     if (!node.isComplete || node.action === 'dead' || (node.resourceRemaining ?? 0) <= 0) continue;
     const d2 = (origin.x - node.x) ** 2 + (origin.y - node.y) ** 2;
     if (d2 > bestSq || (d2 === bestSq && best && node.id >= best.id)) continue;
@@ -106,8 +112,8 @@ function nearestResource(entities: ReadonlyMap<EntityId, SimEntity>, getDef: Eco
 
 function findNearestSimilarResource(ctx: EconomyContext, worker: SimEntity, origin: Vec2i, type: ResourceType,
   radius = 12 * MILLI_TILE): SimEntity | undefined {
-  return nearestResource(ctx.entities, ctx.getDef, countGatherers(ctx.entities.values(), worker.id),
-    worker, origin, type, radius);
+  const counts = countGatherers(ctx.entities.roster?.liveGatherers ?? ctx.entities.values(), worker.id);
+  return nearestResource(ctx.entities, ctx.getDef, counts, worker, origin, type, radius);
 }
 
 // Monk transfers and garrison orders use a centre-distance check plus a walkable line to the face.
@@ -158,14 +164,14 @@ function gatherOrIdle(getDef: EconomyContext['getDef'], e: SimEntity, node?: Sim
 }
 
 /** Assign a job immediately so later commands and builders in this tick see the new reservation. */
-export function assignGatherTarget(entities: ReadonlyMap<EntityId, SimEntity>, getDef: EconomyContext['getDef'],
+export function assignGatherTarget(entities: EconomyEntities, getDef: EconomyContext['getDef'],
   worker: SimEntity, requested?: SimEntity): void {
   let target: SimEntity | undefined;
   if (requested?.isComplete && requested.action !== 'dead' && (requested.resourceRemaining ?? 0) > 0) {
     const def = getDef(requested);
     const resource = def.resourceNode;
     if (resource && canGatherResource(getDef(worker), def) && (!resource.isFarm || requested.ownerId === worker.ownerId)) {
-      const counts = countGatherers(entities.values(), worker.id);
+      const counts = countGatherers(entities.roster?.liveGatherers ?? entities.values(), worker.id);
       if ((counts.get(requested.id) ?? 0) < resource.maxGatherers) target = requested;
       else if (resource.isFarm) {
         target = nearestResource(entities, getDef, counts, worker, requested, resource.resourceType, 8 * MILLI_TILE, true);
@@ -240,7 +246,8 @@ function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: S
 }
 
 export function stepEconomySystem(ctx: EconomyContext): void {
-  const candidates = ctx.candidates ?? [...ctx.entities.values()].sort((a, b) => a.id - b.id);
+  const candidates = ctx.candidates ?? ctx.entities.roster?.liveBuildersAndGatherers ??
+    [...ctx.entities.values()].sort((a, b) => a.id - b.id);
   for (const e of candidates) {
     if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
     const def = ctx.getDef(e);
@@ -342,6 +349,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         if (taken > 0 && nodeDef.resourceNode?.isFarm) ctx.carriedFarmIds.set(e.id, node.id);
         e.carryAmount += taken;
         node.resourceRemaining = remaining - taken;
+        if (taken > 0) ctx.entities.markStaticResourceChanged?.(node);
         if (node.resourceRemaining === 0) {
           const resource = nodeDef.resourceNode;
           const farmOwner = ctx.players.get(node.ownerId);

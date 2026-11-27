@@ -1,6 +1,6 @@
 import { AGE_ORDER, GAIA_PLAYER_ID, type Vec2i, type VisibleEntityView as Unit } from '@empire/contracts';
 import { distMilli } from '@empire/math';
-import type { AIFrame } from './ai-context.js';
+import { resourceInterests, type AIFrame } from './ai-context.js';
 import type { ScoutMemory, Sighting } from './scout-memory.js';
 
 const distance = (a: Vec2i, b: Vec2i) => distMilli(a.x, a.y, b.x, b.y);
@@ -23,7 +23,7 @@ function separates(dock: Unit, enemy: Unit, mark: Vec2i): boolean {
 
 function destination(frame: AIFrame, memory: ScoutMemory, docks: readonly Unit[], ships: readonly Unit[],
     reachedOnFoot: (site: Unit) => boolean) {
-  const water: Vec2i[] = [...ships, ...frame.view.visibleResources.filter(r =>
+  const water: Vec2i[] = [...ships, ...resourceInterests(frame, 'fish').filter(r =>
     frame.defs.get(r.defId)?.tags.includes('fish'))];
   const marks = memory.contacts.filter(e => {
     const d = frame.enemyDefs.get(e.defId);

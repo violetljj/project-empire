@@ -17,6 +17,9 @@ export class NavGrid {
   private readonly terrainMask: Uint8Array;
   /** Four terrain-domain nibbles per anchor: NW, NE, SW, SE. Blocked cells are zero. */
   private readonly openQuads: Uint16Array;
+  /** Unobstructed tile bits in groups of 32, one word per ground domain. */
+  private readonly rowWords: number;
+  private readonly openRows: Uint32Array;
   private readonly elevation: readonly number[];
   private readonly obstacleCount: Uint32Array;
   private readonly gateTotal: Uint32Array;
@@ -33,6 +36,8 @@ export class NavGrid {
     const total = this.width * this.height;
     this.terrainMask = new Uint8Array(total);
     this.openQuads = new Uint16Array(total);
+    this.rowWords = Math.ceil(this.width / 32);
+    this.openRows = new Uint32Array(this.rowWords * this.height * 3);
     this.obstacleCount = new Uint32Array(total);
     this.gateTotal = new Uint32Array(total);
     this.chunkColumns = Math.ceil(this.width / CHUNK_SIZE);
@@ -48,6 +53,7 @@ export class NavGrid {
       for (let x = 0; x < this.width; x++) {
         const tile = this.index(x, y);
         let quad = this.terrainMask[tile]!;
+        this.setRowBit(x, y, quad, true);
         if (x + 1 < this.width) quad |= this.terrainMask[tile + 1]! << 4;
         if (y + 1 < this.height) {
           quad |= this.terrainMask[tile + this.width]! << 8;
@@ -78,7 +84,6 @@ export class NavGrid {
       || (this.chunkBlocked[id] === 0 && (this.chunkTerrain[id]! & ~mask) === 0);
   }
 
-  /** Sufficient all-team clearance for a bounding box at most 2x2 tiles. */
   /** One high bit per blocked tile in a rectangle of at most 2x2 tiles. */
   blockedQuad(x0: number, y0: number, x1: number, y1: number, mask: number, team?: number, excluded?: ReadonlySet<number>): number {
     if (x0 >= 0 && y0 >= 0 && x1 < this.width && y1 < this.height) {
@@ -87,12 +92,53 @@ export class NavGrid {
       // Adding seven sets each nibble's high bit iff it matched a ground domain.
       const needed = y1 === y0 ? (x1 === x0 ? 0x8 : 0x88) : (x1 === x0 ? 0x808 : 0x8888);
       const blocked = ~(lanes + 0x7777) & needed;
-      if (!excluded && (!blocked || !this.gateCount.size || team === undefined)) return blocked;
+      if (!excluded) {
+        if (!blocked || !this.gateCount.size || team === undefined) return blocked;
+        const tile = this.index(x0, y0);
+        let result = blocked;
+        for (let bits = blocked; bits; bits &= bits - 1) {
+          const bit = 31 - Math.clz32(bits & -bits);
+          const id = tile + ((bit >> 2) & 1) + (bit >> 3) * this.width;
+          if (this.gateTotal[id] && this.walkableIndex(id, mask & 7, team)) result ^= 1 << bit;
+        }
+        return result;
+      }
     }
     let blocked = 0;
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         if (!this.isWalkable(x, y, mask, team, excluded)) blocked |= 8 << (8 * (y - y0) + 4 * (x - x0));
+      }
+    }
+    return blocked;
+  }
+
+  private setRowBit(x: number, y: number, terrain: number, open: boolean): void {
+    const word = 3 * (y * this.rowWords + (x >>> 5)) + (terrain >>> 1);
+    const bit = 1 << (x & 31);
+    const old = this.openRows[word]!;
+    this.openRows[word] = open ? old | bit : old & ~bit;
+  }
+
+  /** Blocked tiles in the given in-bounds row word. Requested bits select its X range. */
+  blockedRow(wordX: number, y: number, requested: number, mask: number, team?: number, excluded?: ReadonlySet<number>): number {
+    if (mask & PassabilityDomain.AIR) return 0;
+    const word = 3 * (y * this.rowWords + wordX);
+    let open = mask & PassabilityDomain.LAND ? this.openRows[word]! : 0;
+    if (mask & PassabilityDomain.SHALLOW) open |= this.openRows[word + 1]!;
+    if (mask & PassabilityDomain.WATER) open |= this.openRows[word + 2]!;
+    let blocked = requested & ~open;
+    const start = y * this.width + wordX * 32;
+    if (team !== undefined && this.gateCount.size) {
+      for (let bits = blocked; bits; bits &= bits - 1) {
+        const bit = bits & -bits, id = start + 31 - Math.clz32(bit);
+        if (this.gateTotal[id] && this.walkableIndex(id, mask & 7, team)) blocked ^= bit;
+      }
+    }
+    if (excluded) {
+      for (let bits = requested & ~blocked; bits; bits &= bits - 1) {
+        const bit = bits & -bits;
+        if (excluded.has(start + 31 - Math.clz32(bit))) blocked |= bit;
       }
     }
     return blocked;
@@ -142,6 +188,7 @@ export class NavGrid {
         this.obstacleCount[tile] = total + delta;
         if (total === 0 || total + delta === 0) {
           this.updateQuads(x, y, tile, total === 0 ? 0 : this.terrainMask[tile]!);
+          this.setRowBit(x, y, this.terrainMask[tile]!, total + delta === 0);
           const chunk = (y >> 4) * this.chunkColumns + (x >> 4);
           this.chunkBlocked[chunk] = this.chunkBlocked[chunk]! + delta;
         }

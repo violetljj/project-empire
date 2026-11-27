@@ -6,7 +6,7 @@ import { siegeApproach } from './building-approach.js';
 import { clearSweep, type TravelProfile } from './clearance.js';
 import { findClearancePath } from './clearance-path.js';
 import type { OrcaAgent } from './orca.js';
-import { aroundParked } from './parked-path.js';
+import { aroundParked, type ParkedAgent, type ParkedQuery } from './parked-path.js';
 import { workApproach, workTargetId, type WorkCrews } from './work-approach.js';
 
 export interface Motion {
@@ -17,6 +17,7 @@ export interface Motion {
   remaining: number;
   since: number;
   attempts: number;
+  parkedFailures: number;
   revision: number;
   engaged: boolean;
   lastTravel: number;
@@ -37,8 +38,41 @@ export function toward(a: Vec2i, b: Vec2i, speed: number): Vec2i {
   return { x: Math.trunc(dx * speed / length), y: Math.trunc(dy * speed / length) };
 }
 
-type Agents = ReadonlyMap<number, OrcaAgent>;
+type Agents = ReadonlyMap<number, ParkedAgent>;
 const turns = [[707, 707], [707, -707], [0, 1000], [0, -1000], [-707, 707], [-707, -707]] as const;
+/** Only build the parked list when a stalled unit actually requests it. The
+ * mobile roster is ID-ordered and the borrowed results preserve that order. */
+export class RecoveryFrame {
+  readonly restingRadius: [number, number] = [0, 0];
+  readonly occupiedRadius: [number, number] = [0, 0];
+  readonly query: ParkedQuery = { includeStalled: false, blocked: false, empty: [] };
+  private frame?: readonly ParkedAgent[];
+  private readonly candidates: ParkedAgent[] = [];
+  private readonly result: number[] = [];
+
+  begin(frame: readonly ParkedAgent[]): void {
+    this.frame = frame;
+    this.restingRadius.fill(0);
+    this.occupiedRadius.fill(0);
+  }
+
+  queryRadius(x: number, y: number, radius: number): number[] {
+    if (this.frame) {
+      this.candidates.length = 0;
+      for (const a of this.frame) if (!a.moving || a.stalled) this.candidates.push(a);
+      this.frame = undefined;
+    }
+    // Use the same inclusive 4-tile cell bounds as the engine's movement grid.
+    const left = Math.floor((x - radius) / 4000) * 4000, right = (Math.floor((x + radius) / 4000) + 1) * 4000;
+    const top = Math.floor((y - radius) / 4000) * 4000, bottom = (Math.floor((y + radius) / 4000) + 1) * 4000;
+    const result = this.result;
+    result.length = 0;
+    for (const a of this.candidates) {
+      if (a.x >= left && a.x < right && a.y >= top && a.y < bottom) result.push(a.id);
+    }
+    return result;
+  }
+}
 
 function bypass(ctx: MovementContext, a: OrcaAgent, target: Vec2i, p: TravelProfile, state: Motion, agents: Agents) {
   const axis = toward(a, target, 1000);
@@ -70,7 +104,7 @@ function bypass(ctx: MovementContext, a: OrcaAgent, target: Vec2i, p: TravelProf
 
 /** A traffic hold never calls this function. Each escalation preserves the final order. */
 export function recoverMotion(ctx: MovementContext, e: SimEntity, state: Motion, p: TravelProfile,
-                              a: OrcaAgent, agents: Agents, occupied: Agents, crews: WorkCrews): void {
+                              a: OrcaAgent, agents: Agents, crews: WorkCrews, frame: RecoveryFrame): void {
   state.since = ctx.tick;
   state.attempts++;
   state.escape = undefined;
@@ -100,13 +134,23 @@ export function recoverMotion(ctx: MovementContext, e: SimEntity, state: Motion,
   if (replacement.length) {
     e.waypoints = replacement;
     state.docking = false;
+    state.parkedFailures = 0;
   } else {
-    const detour = aroundParked(ctx.nav, a, local, p, ctx.spatial,
-      e.waypoints.length === 1 || state.attempts >= 2 ? occupied : agents);
+    // Moving bodies can open a sub-tile gap without changing the terrain revision.
+    // Allow an occasional full probe if the unit has made no progress at all.
+    const skipFineOnExhaustion = state.parkedFailures >= 3 && (state.parkedFailures + 1) % 8 !== 0;
+    const query = frame.query;
+    query.includeStalled = e.waypoints.length === 1 || state.attempts >= 2;
+    const largest = (query.includeStalled ? frame.occupiedRadius : frame.restingRadius)[a.layer ? 1 : 0];
+    const detour = aroundParked(ctx.nav, a, local, p, frame, agents, largest, skipFineOnExhaustion, query);
     if (detour.length) {
+      state.parkedFailures = 0;
       e.waypoints.splice(0, local.x === head.x && local.y === head.y ? 1 : 0, ...detour);
       state.docking = true;
     } else {
+      // An empty route can also mean the straight line is free of parked bodies.
+      // Keep the short recovery cadence for traffic that is still moving.
+      state.parkedFailures = query.blocked ? state.parkedFailures + 1 : 0;
       state.escape = bypass(ctx, a, head, p, state, agents);
     }
   }

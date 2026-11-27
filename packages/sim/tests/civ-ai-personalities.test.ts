@@ -94,7 +94,7 @@ it('Crescent opens the second end of its domestic route and directs a cart to th
 
 it('Frostwolf builds a forward barracks with its field infantry', () => {
   const soldiers = [at(12, 'militia', 22, 16), at(13, 'militia', 22, 17), at(14, 'militia', 23, 17)];
-  const v = position('frostwolf_jarldom', [yard, ...workers(6), ...soldiers], { visibleEnemies: [at(80, 'villager', 28, 16, 1)] });
+  const v = position('frostwolf_jarldom', [yard, ...workers(12), ...soldiers], { visibleEnemies: [at(80, 'villager', 28, 16, 1)] });
   const orders = decide(v), order = built(orders).find(c => registry.getEntity(c.buildingDefId).tags.includes('barracks') &&
     c.builderIds.some(id => soldiers.some(s => s.id === id)));
   expect(order, JSON.stringify(orders)).toBeDefined();

@@ -1,6 +1,6 @@
 import type { EntityDef, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { distMilli, normalizeMilli } from '@empire/math';
-import type { AIFrame } from './ai-context.js';
+import { resourceInterests, type AIFrame } from './ai-context.js';
 import type { BasePlanner } from './base-planner.js';
 import type { BattleOrders } from './combined-arms.js';
 import type { ScoutMemory } from './scout-memory.js';
@@ -19,9 +19,11 @@ function canBuild(frame: AIFrame, soldier: Unit, building: EntityDef): boolean {
 }
 
 /** After the home defense orders, use a safe foothold to shorten the next reinforcement trip. */
-export function layFieldworks(frame: AIFrame, memory: ScoutMemory, posture: Posture, base: BasePlanner): void {
+export function layFieldworks(frame: AIFrame, memory: ScoutMemory, posture: Posture, base: BasePlanner,
+  reservedWood: () => number): void {
   const { home, view, budget } = frame;
-  if (!home || !frame.profile || frame.profile.forwardBuildBias < 60 || posture === 'defend') return;
+  if (!home || !frame.profile || frame.profile.forwardBuildBias < 60 || posture === 'defend' ||
+      view.age === 'dark' || frame.workers.length < 12 || budget.funds.wood < 200) return;
   budget.hold(frame.army.filter(u => u.action === 'building').map(u => u.id));
   const fronts = memory.campaignContacts.filter(e => !e.vacated && (frame.enemyDefs.get(e.defId)?.kind === 'building' ||
     view.tick - e.lastSeenTick < 360));
@@ -33,13 +35,24 @@ export function layFieldworks(frame: AIFrame, memory: ScoutMemory, posture: Post
       return !def?.gatherer && def?.combat?.weapons.some(w => sq(e, u) < Math.max(5500, w.maxRangeMilli + 1800) ** 2);
     }));
   if (!eligible.length) return;
-  const projects = frame.buildings.filter(b => b.cost && budget.canAfford(b.cost) && eligible.some(u => canBuild(frame, u, b)));
+  const yard = (d: EntityDef) => !!d.production?.trainableIds.some(id => !frame.disabled.has(id) &&
+    frame.defs.get(id)?.tags.includes('military'));
+  const field = frame.own.filter(e => frame.defs.get(e.defId)?.kind === 'building' && sq(e, home) >= 7000 ** 2);
+  if (field.some(e => (e.constructionProgress ?? 1) < 1)) return;
+  const yards = field.filter(e => yard(frame.defs.get(e.defId)!)).length;
+  const towers = field.filter(e => {
+    const d = frame.defs.get(e.defId)!;
+    return !yard(d) && (d.tags.includes('defense') || eligible.some(u => canBuild(frame, u, d)));
+  }).length;
+  const farm = frame.buildings.find(d => d.resourceNode?.isFarm);
+  const shortFood = budget.funds.food < 4 * (frame.defs.get(frame.workers[0]!.defId)?.cost?.food ?? 0);
+  const wood = 200 + reservedWood() + (shortFood ? farm?.cost?.wood ?? 0 : 0);
+  const projects = frame.buildings.filter(b => b.cost && budget.funds.wood >= wood + b.cost.wood &&
+    budget.canAfford(b.cost) && (yard(b) ? yards < 2 : towers < 2) && eligible.some(u => canBuild(frame, u, b)));
   const nearestEnemy = [...fronts].sort(nearest(home))[0]!;
   eligible.sort(nearest(nearestEnemy));
   // First establish a production base, then add sight or defense. Do not repeat either
   // role simply because the formation moved from one side of its new barracks to the other.
-  const yard = (d: EntityDef) => !!d.production?.trainableIds.some(id => !frame.disabled.has(id) &&
-    frame.defs.get(id)?.tags.includes('military'));
   projects.sort((a, b) => Number(yard(b)) - Number(yard(a)) || a.buildTicks - b.buildTicks || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const def of projects) {
     const crew = eligible.filter(u => canBuild(frame, u, def));
@@ -118,7 +131,7 @@ function harass(frame: AIFrame, memory: ScoutMemory, orders: BattleOrders): void
 /** Fast foot troops cover the conversion/capture party instead of mustering at home. */
 function guardMonk(frame: AIFrame, orders: BattleOrders): void {
   const monks = frame.own.filter(u => frame.defs.get(u.defId)?.tags.includes('monk'));
-  const sites = [...(frame.view.visibleObjectives ?? []), ...frame.view.visibleResources].filter(s =>
+  const sites = [...(frame.view.visibleObjectives ?? []), ...resourceInterests(frame, 'sacred')].filter(s =>
     s.ownerId !== frame.view.playerId && frame.enemyDefs.get(s.defId)?.tags.some(t => t === 'sacred_site' || t === 'relic'));
   if (!monks.length || !sites.length) return;
   const monk = monks.find(m => m.action === 'moving' || m.action === 'gathering') ?? monks[0]!;
@@ -146,8 +159,9 @@ function guardMonk(frame: AIFrame, orders: BattleOrders): void {
 }
 
 /** An unsupported raiding cavalry group can ride past a walled town; it cannot besiege it. */
-export function attackableOnRaid(frame: AIFrame, group: Unit[]): (enemy: Unit) => boolean {
-  if ((frame.profile?.raidHarassWeight ?? 0) < 70 || !group.every(u => frame.defs.get(u.defId)?.tags.includes('cavalry'))) return () => true;
+export function attackableOnRaid(frame: AIFrame, group: Unit[], mainPush = false): (enemy: Unit) => boolean {
+  if (mainPush || group.length >= 10 || (frame.profile?.raidHarassWeight ?? 0) < 70 ||
+      !group.every(u => frame.defs.get(u.defId)?.tags.includes('cavalry'))) return () => true;
   return enemy => {
     const d = frame.enemyDefs.get(enemy.defId);
     return d?.kind !== 'building' || (!d.combat && !d.tags.includes('wall'));

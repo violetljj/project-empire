@@ -1,4 +1,4 @@
-import { cpus } from 'node:os';
+import { availableParallelism } from 'node:os';
 import { parseArgs } from 'node:util';
 import { AIDifficultySchema, MapGeneratorConfigSchema } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
@@ -11,7 +11,7 @@ export const help = `pnpm sim:arena [--matches N] [--ticks N] [--seed N] [--work
   --civA CIV --civB CIV or --mirror-civ CIV. One pinned civilization is supported.
   --round-robin: all civilizations in both seats; --matches repeats the entire circuit.
   Civ comparisons default to standard vs standard. One explicit level sets both.
-  --workers N: default min(CPU count - 2, matches, 12), minimum 1. Use 1 for serial.
+  --workers N: default min(availableParallelism() - 2, matches, 16), minimum 1. Use 1 for serial.
   --fast: one live pass. --verify-replay all|first|none overrides this (default all).
   --template ID|all: cycle templates by map seed, keeping return legs on the same map.
   --size N: square map, 48..256 tiles. --sample-every N: game ticks, default 600.
@@ -84,7 +84,7 @@ export function options(args: string[]) {
       difficultyA, difficultyB, sampleEvery, verify: verification === 'all' || (verification === 'first' && index === 0),
       stopOnGameover, profile, dumpReplay: v['dump-replay'], dumpReplayOnLoss: v['dump-replay-on-loss'] ?? false });
   }
-  const requested = v.workers === undefined ? Math.min(Math.max(1, cpus().length - 2), 12) : integer(v.workers, 'workers', 1);
+  const requested = v.workers === undefined ? Math.min(Math.max(1, availableParallelism() - 2), 16) : integer(v.workers, 'workers', 1);
   return { jobs, workers: Math.min(requested, jobs.length), tournament, ticks, difficultyA, difficultyB, sampleEvery,
     stopOnGameover, verification, profile, civIds, json: v.json, compare: v.compare };
 }

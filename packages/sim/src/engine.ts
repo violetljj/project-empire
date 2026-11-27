@@ -22,7 +22,7 @@ import { computeStateHash, exportReplay, getPlayerView, getRenderSnapshot } from
 import { NavGrid } from './nav/nav-grid.js';
 import { startCivHooks } from './systems/civ-hooks.js';
 import { initializeDiplomacy } from './systems/diplomacy.js';
-import { FogOfWarSystem } from './systems/fog.js';
+import { FogOfWarSystem, VersionedDiplomacy } from './systems/fog.js';
 import { startRegicide } from './systems/victory.js';
 import type { SimEntity, SimInitConfig, SimPlayerState, SimProjectile } from './types.js';
 
@@ -129,13 +129,38 @@ function deputyOrder(engine: SimEngine, player: SimPlayerState, cmd: SimCommand)
   }
 }
 
+interface SeatController extends IAIController {
+  shouldDecide?(tick: number, playerId?: PlayerId): boolean;
+}
+
+/** Replay hosts may clear or replace controllers directly through the public Map. */
+class AIControllerMap extends Map<PlayerId, SeatController> {
+  private order?: PlayerId[];
+  get sortedIds(): readonly PlayerId[] {
+    return this.order ??= Array.from(this.keys()).sort((a, b) => a - b);
+  }
+  override set(id: PlayerId, controller: SeatController): this {
+    if (!this.has(id)) this.order = undefined;
+    return super.set(id, controller);
+  }
+  override delete(id: PlayerId): boolean {
+    const removed = super.delete(id);
+    if (removed) this.order = undefined;
+    return removed;
+  }
+  override clear(): void {
+    super.clear();
+    this.order = undefined;
+  }
+}
+
 export class SimEngine {
   readonly registry: ContentRegistry;
   readonly map: MapDocument;
   readonly nav: NavGrid;
   private readonly state: EngineState;
   private readonly pipeline: TickPipeline;
-  private retainHistory = true;
+  private readonly retainHistory: boolean;
   readonly fog: FogOfWarSystem;
   readonly rng: SeededRng;
   readonly spatial = new SpatialHashGrid(4000);
@@ -143,7 +168,7 @@ export class SimEngine {
   readonly players = new Map<PlayerId, SimPlayerState>();
   readonly entities: EntityStore;
   readonly projectiles: SimProjectile[] = [];
-  readonly aiControllers = new Map<PlayerId, IAIController>();
+  readonly aiControllers = new AIControllerMap();
 
   tick = 0;
 
@@ -154,14 +179,12 @@ export class SimEngine {
   /** Uses the same gameplay kernel with bounded observer memory for unattended matches. */
   static forSettlement(registry: ContentRegistry, config: SimInitConfig): Pick<SimEngine,
     'tick' | 'players' | 'entities' | 'officialResult' | 'runUntilVictory' | 'computeStateHash' | 'getPlayerView'> {
-    const engine = new SimEngine(registry, config);
-    engine.retainHistory = false;
-    engine.state.pendingEvents.length = 0;
-    return engine;
+    return new SimEngine(registry, { ...config, retainHistory: false });
   }
 
   constructor(registry: ContentRegistry, config: SimInitConfig) {
     this.registry = registry;
+    this.retainHistory = config.retainHistory ?? true;
     this.entities = new EntityStore(registry);
     this.map = config.map;
     this.rng = new SeededRng(config.seed);
@@ -205,6 +228,7 @@ export class SimEngine {
     }
 
     initializeDiplomacy(this.players);
+    for (const p of this.players.values()) p.diplomacy = new VersionedDiplomacy(p.diplomacy);
     this.fog = new FogOfWarSystem(config.map.width, config.map.height, Array.from(this.players.values()));
 
     // Spawn Gaia / Map placements
@@ -247,10 +271,11 @@ export class SimEngine {
     this.pipeline = new TickPipeline(this, this.state);
     startRegicide(this, this.state);
     recomputePopulations(this, this.state);
-    this.fog.update(this.entities.values(), this.players, this.registry);
+    this.fog.update(this.entities.roster.sightSources, this.players, this.registry);
+    if (!this.retainHistory) this.state.pendingEvents.length = 0;
   }
 
-  setAIController(playerId: PlayerId, controller: IAIController): void {
+  setAIController(playerId: PlayerId, controller: SeatController): void {
     this.aiControllers.set(playerId, controller);
   }
 
@@ -275,20 +300,20 @@ export class SimEngine {
   }
 
   private dispatchTick(externalCommands: readonly SimCommand[]): void {
+    if (!externalCommands.length && !this.aiControllers.size) return;
     // Hand a seat over before polling it; disabling on a decision tick issues no last AI order.
     for (const cmd of externalCommands) {
       if (cmd.type === 'set_player_autopilot') executeCommand(this, this.state, cmd);
     }
-    const recorded: SimCommand[] = [...externalCommands];
-    const autopilot: SimCommand[] = [];
+    let recorded: SimCommand[] | undefined;
+    let autopilot: SimCommand[] | undefined;
 
     // Poll AI controllers via strict Fog-of-War PlayerView
-    const aiPlayerIds = Array.from(this.aiControllers.keys()).sort((a, b) => a - b);
-    for (const pid of aiPlayerIds) {
+    for (const pid of this.aiControllers.sortedIds) {
       const ai = this.aiControllers.get(pid);
       const player = this.players.get(pid);
       if (!ai || !player || player.defeated) continue;
-      if (ai.shouldDecide && !ai.shouldDecide(this.tick)) continue;
+      if (ai.shouldDecide && !ai.shouldDecide(this.tick, pid)) continue;
       const cmds: SimCommand[] = [];
       for (const proposed of ai.decide(this.getPlayerView(pid))) {
         const order = deputyOrder(this, player, proposed);
@@ -296,16 +321,20 @@ export class SimEngine {
       }
       if (cmds.length === 0) continue;
       player.autopilotStatus = describeOrders(cmds);
-      (player.autopilotEnabled ? autopilot : recorded).push(...cmds);
+      if (player.autopilotEnabled) (autopilot ??= []).push(...cmds);
+      else (recorded ??= [...externalCommands]).push(...cmds);
     }
 
     // Ordinary AI seats play back from the command log. Toggled seats regenerate their
     // decisions from the recorded handoff and the same pre-command fog view, exactly once.
-    if (this.retainHistory && recorded.length) this.state.commandLog.push({ tick: this.tick, commands: structuredClone(recorded) });
-    for (const cmd of recorded) {
+    const commands = recorded ?? externalCommands;
+    if (this.retainHistory && commands.length) {
+      this.state.commandLog.push({ tick: this.tick, commands: structuredClone(recorded ?? [...externalCommands]) });
+    }
+    for (const cmd of commands) {
       if (cmd.type !== 'set_player_autopilot') executeCommand(this, this.state, cmd);
     }
-    for (const cmd of autopilot) executeCommand(this, this.state, cmd);
+    if (autopilot) for (const cmd of autopilot) executeCommand(this, this.state, cmd);
   }
 
   step(externalCommands: readonly SimCommand[] = []): void {

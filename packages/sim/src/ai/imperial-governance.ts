@@ -186,6 +186,11 @@ export class ImperialGovernance {
 
   startResearch(frame: AIFrame, host: VisibleEntityView, building: EntityDef, scores: ReadonlyMap<string, number>,
     pending: Set<string>, reserve?: AgeDef, signatureOnly = false): TechDef | undefined {
+    const castle = building.tags.includes('castle');
+    if (!frame.techs.some(t => !frame.researched.has(t.id) && !pending.has(t.id) &&
+        (!signatureOnly || frame.uniqueTechs.has(t.id)) &&
+        (t.researchedAtIds.includes(building.id) || (castle && frame.uniqueTechs.has(t.id))) &&
+        frame.budget.canAfford(t.cost))) return;
     const tech = researchOptions(frame, building, scores, reserve, pending)
       .find(option => (!signatureOnly || frame.uniqueTechs.has(option.id)) && frame.budget.canAfford(option.cost));
     if (!tech || !frame.budget.issue({ type: 'research', playerId: frame.view.playerId,

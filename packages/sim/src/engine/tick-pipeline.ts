@@ -74,7 +74,7 @@ export class TickPipeline {
     this.aura = stepBuildingAuras(engine, state.maxPopCap);
     this.bonuses = computeInfluenceBonuses(engine, this.aura);
     this.economy.tick = tick;
-    this.economy.candidates = engine.entities.roster.actors;
+    this.economy.candidates = engine.entities.roster.liveBuildersAndGatherers;
     stepEconomySystem(this.economy);
     const waystationVisionChanged = stepM10aDepth(engine);
     stepTradeAndGatesSystem(engine, state, this.bonuses);
@@ -83,7 +83,7 @@ export class TickPipeline {
 
     // Production can add actors in this tick. Combat can remove them before movement.
     this.combat.tick = tick;
-    this.combat.candidates = engine.entities.roster.actors;
+    this.combat.candidates = engine.entities.roster.liveActors;
     stepCombatSystem(this.combat);
     this.stepRelics(tick);
     this.wildlife.stepWildlifeSystem(engine, state.initSeed);
@@ -91,7 +91,7 @@ export class TickPipeline {
     this.movement.mobile = engine.entities.roster.mobile;
     state.motion.step(this.movement);
     if (tick % 2 === 0 || waystationVisionChanged) {
-      engine.fog.update(engine.entities.values(), engine.players, engine.registry);
+      engine.fog.update(engine.entities.roster.sightSources, engine.players, engine.registry);
     }
     if (!state.gameOver) stepVictorySystem(engine, state);
     stepAbilityEdictTimers(engine);

@@ -1,5 +1,5 @@
 import { AGE_ORDER, SIM_TPS, type AgeDef, type CivilizationDef, type ResourceBundle, type RoyalEdictDef, type VisibleEntityView } from '@empire/contracts';
-import { resourceKeys, type AIFrame } from './ai-context.js';
+import { resourceInterests, resourceKeys, type AIFrame } from './ai-context.js';
 import type { ScoutMemory } from './scout-memory.js';
 
 export type Posture = 'pressure' | 'boom' | 'defend' | 'raid' | 'siege' | 'sacred';
@@ -56,7 +56,7 @@ export class PostureDirector {
       frame.enemyDefs.get(e.defId)?.tags.includes('trade')) &&
       !memory.fortifications.some(f => (f.x - e.x) ** 2 + (f.y - e.y) ** 2 < f.radius ** 2));
     const mounted = army.filter(e => frame.defs.get(e.defId)?.tags.includes('cavalry')).length;
-    const objective = [...view.visibleResources, ...(view.visibleObjectives ?? [])].some(e => {
+    const objective = age >= AGE_ORDER.indexOf('castle') && [...resourceInterests(frame, 'sacred'), ...(view.visibleObjectives ?? [])].some(e => {
       const d = frame.enemyDefs.get(e.defId);
       return (d?.tags.includes('relic') || d?.tags.includes('sacred_site')) && (!home || frame.safeLeg(home, e));
     });

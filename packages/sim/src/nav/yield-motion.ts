@@ -47,6 +47,13 @@ interface Request {
   cross: number;
 }
 
+class YieldWorkspace {
+  readonly requests = new Map<number, Request>();
+  readonly pool: Request[] = [];
+}
+
+const workspaces = new WeakMap<ReadonlyMap<number, OrcaAgent>, YieldWorkspace>();
+
 /** Offer just the next step of a sidestep. A new request is required on each
  * tick, so a guard never chases a temporary waypoint or loses its stance. */
 function sidestep(nav: NavGrid, parked: OrcaAgent, p: TravelProfile, r: Request): Vec2i | undefined {
@@ -72,13 +79,27 @@ function sidestep(nav: NavGrid, parked: OrcaAgent, p: TravelProfile, r: Request)
 
 export function yieldToTraffic(
   nav: NavGrid, agents: ReadonlyMap<number, OrcaAgent>, profiles: ReadonlyMap<number, TravelProfile>,
-  spatial: SpatialHashGrid, velocities: Map<number, Vec2i>, entities: ReadonlyMap<number, SimEntity>,
-  orders: ReadonlyMap<number, MarchOrder>,
+  spatial: Pick<SpatialHashGrid, 'queryRadius'>, velocities: Map<number, Vec2i>, entities: ReadonlyMap<number, SimEntity>,
+  orders: ReadonlyMap<number, MarchOrder>, maxParkedRadius?: number,
 ): void {
-  let largest = 0;
-  for (const a of agents.values()) if (!a.moving) largest = Math.max(largest, a.radius);
-  if (!largest) return;
-  const requests = new Map<number, Request>();
+  if (maxParkedRadius === 0) return;
+  let largest = maxParkedRadius ?? 0, hasIdle = false;
+  for (const a of agents.values()) {
+    if (a.moving) continue;
+    if (maxParkedRadius === undefined) largest = Math.max(largest, a.radius);
+    if (!hasIdle && a.speed && !velocities.has(a.id)) {
+      const other = entities.get(a.id)!;
+      hasIdle = other.action === 'idle' && other.targetEntityId === undefined;
+      if (hasIdle && maxParkedRadius !== undefined) break;
+    }
+  }
+  // Busy stationary gatherers and attackers never yield. Avoid a spatial query
+  // per stalled walker when the frame has nobody who can respond.
+  if (!largest || !hasIdle) return;
+  let work = workspaces.get(agents);
+  if (!work) workspaces.set(agents, work = new YieldWorkspace());
+  const {requests, pool} = work;
+  requests.clear();
   for (const walker of agents.values()) {
     if (!walker.moving) continue;
     const unit = entities.get(walker.id)!;
@@ -109,10 +130,14 @@ export function yieldToTraffic(
       if (along <= 0 || along >= sq || Math.abs(cross) >= clearance * length) continue;
       const distanceSq = px * px + py * py;
       if (distanceSq > (clearance + lookahead) ** 2) continue;
-      const existing = requests.get(id);
-      if (!existing || distanceSq < existing.distanceSq || (distanceSq === existing.distanceSq && walker.id < existing.walker.id)) {
-        requests.set(id, { distanceSq, walker, dx, dy, length, cross });
+      let r = requests.get(id);
+      if (r && (distanceSq > r.distanceSq || (distanceSq === r.distanceSq && walker.id >= r.walker.id))) continue;
+      if (!r) {
+        const index = requests.size;
+        r = pool[index] ?? (pool[index] = { distanceSq, walker, dx, dy, length, cross });
+        requests.set(id, r);
       }
+      r.distanceSq = distanceSq; r.walker = walker; r.dx = dx; r.dy = dy; r.length = length; r.cross = cross;
     }
   }
   for (const [id, request] of requests) {
