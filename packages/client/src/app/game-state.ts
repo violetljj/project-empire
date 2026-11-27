@@ -31,6 +31,7 @@ class GameState {
   get attackMoveMode(): boolean { return this.attackOrder === 'attack_move'; }
   flareMode = false;
   matchEnded = false;
+  readOnly = false;
   currentHoverBadge: HoverBadgeInfo | null = null;
   lastCursorWorld: Vector3 | null = null;
 }
@@ -110,6 +111,7 @@ export function canBuildWith(entity: EntityRenderState, building: EntityDef, civ
   if (entity.ownerId !== 0 || entity.action === 'dead' || entity.kind !== 'unit') return false;
   const unit = registry.getEntity(entity.defId);
   if (unit.gatherer && unit.tags.includes('villager')) return true;
+  if (building.tags.includes('stakes') && unit.tags.includes('infantry')) return true;
   if (unit.canBuildTags?.some(tag => building.tags.includes(tag))) return true;
   return civ.hooks.some(({ event, params }) => event === 'onMatchStart' &&
     typeof params.fieldBuilderTag === 'string' && unit.tags.includes(params.fieldBuilderTag) &&
@@ -149,6 +151,7 @@ export function getMarketFeePercent(player: PlayerHudState): number {
 }
 
 export function sendCommand(command: SimCommand): void {
+  if (game.readOnly) return;
   if (!game.worker) return;
   if (game.matchEnded && !command.type.startsWith('debug_')) return;
   const msg: ClientToWorkerMsg = { type: 'command', command };

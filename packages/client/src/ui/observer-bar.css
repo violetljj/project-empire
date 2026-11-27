@@ -1,0 +1,47 @@
+#observer-bar {
+  position: absolute; z-index: 7; top: calc(var(--autopilot-top, 105px) + 30px); right: var(--edge);
+  width: min(323px, calc(100vw - 2 * var(--edge))); padding: 7px;
+  border-radius: var(--radius-m); background: var(--glass-strong); color: var(--ivory);
+  font: 12px/1.3 var(--font-sans); font-variant-numeric: tabular-nums; pointer-events: auto;
+}
+#observer-bar[hidden], #observer-bar [hidden] { display: none; }
+.observer-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#observer-bar :is(select, button) {
+  min-width: 0; border: 1px solid var(--line); border-radius: 4px;
+  padding: 4px 7px; background: rgb(var(--deep-rgb) / .5); color: inherit; font: inherit; cursor: pointer;
+}
+#observer-bar select option { background: var(--base-2); }
+#observer-bar :is(select, button:enabled):hover { border-color: var(--gold); }
+#observer-bar :is(input, select, button):focus-visible { outline: 2px solid var(--gold-hi); outline-offset: -2px; }
+#observer-bar .observer-expand { color: var(--gold-hi); font-weight: 700; }
+.observer-expand::before { content: '▸'; display: inline-block; margin-inline-end: 5px; }
+.observer-expand[aria-expanded="true"]::before { transform: rotate(90deg); }
+#observer-view { flex: 1; }
+#observer-roster {
+  display: grid; gap: 3px; max-height: min(38vh, 255px); margin-top: 6px;
+  overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
+}
+#observer-bar .observer-seat {
+  display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(0, .8fr) repeat(2, minmax(0, 1fr));
+  gap: 3px 6px; align-items: baseline; text-align: left; border-inline-start: 3px solid var(--seat-color);
+}
+#observer-bar .observer-seat[aria-pressed="true"] { background: rgb(var(--gold-rgb) / .15); }
+#observer-bar .observer-seat:disabled { cursor: default; opacity: 1; }
+#observer-bar .observer-eliminated .observer-name { text-decoration: line-through; color: var(--slate); }
+.observer-name, .observer-seat > [data-score], .observer-seat > [data-pop], .observer-res {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.observer-resources { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; color: var(--ivory-dim); }
+.observer-food b { color: var(--r-food); }
+.observer-wood b { color: var(--r-wood); }
+.observer-gold b { color: var(--r-gold); }
+.observer-stone b { color: var(--r-stone); }
+#replay-controls {
+  display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 4px;
+  margin-top: 6px; padding-top: 7px; border-top: 1px solid var(--line);
+}
+#replay-time { text-align: center; color: var(--gold-hi); white-space: nowrap; }
+#replay-seek { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--gold); }
+#hud:has(#observer-bar:not([hidden])) #event-ticker {
+  inset-inline: var(--edge) auto; top: calc(var(--autopilot-top, 105px) + 42px); justify-items: start;
+}

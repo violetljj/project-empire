@@ -1,10 +1,11 @@
 import {
-  FogState, GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type PlayerView, type VisibleEntityView,
+  FogState, GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type VisibleEntityView,
 } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { isHostile } from '../systems/diplomacy.js';
-import type { SimEntity } from '../types.js';
+import { isEntityVisible, tacticsObservation } from '../systems/tactics-m10b.js';
+import type { SimEntity, SimPlayerView } from '../types.js';
 import type { EngineState } from './engine-state.js';
 
 function observed(e: SimEntity, remembered = false): VisibleEntityView {
@@ -167,7 +168,7 @@ class StaticResourceViews {
 
 const staticViews = new WeakMap<SimEngine, StaticResourceViews>();
 
-export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): PlayerView {
+export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): SimPlayerView {
   const player = engine.players.get(playerId);
   if (!player) throw new Error(`Unknown playerId: ${playerId}`);
   const fogGrid = engine.fog.getPlayerGrid(playerId);
@@ -199,11 +200,13 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
         else continue;
       } else {
         const owner = engine.players.get(e.ownerId);
-        if (!live || !owner || !isHostile(player, owner) || def.tags.includes('herdable')) continue;
+        if (!live || !owner || !isHostile(player, owner) || def.tags.includes('herdable') ||
+            (e.stealthed && !isEntityVisible(engine, player, e))) continue;
         list = visibleEnemies;
       }
     }
     const item = observed(e);
+    if (e.turretUpgrade || e.pendingTurretUpgrade || e.stealthed) Object.assign(item, tacticsObservation(e));
     if (list !== dynamicResources && def.tags.includes('trade')) item.tradeCargoResource = e.tradeCargoResource ?? 'gold';
     list.push(item);
   }
@@ -257,5 +260,9 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     visibleObjectives,
     victoryCountdown: state.victoryCountdown && { ...state.victoryCountdown },
     exploredRatio: engine.fog.getPlayerExploredRatio(playerId),
+    ...state.seasons?.snapshot(),
+    ...(state.replayRules.treatyMinutes ? { treatyRemainingTicks: state.treatyRemainingTicks } : {}),
+    ...(state.replayRules.startingAge ? { startingAge: state.replayRules.startingAge } : {}),
+    ...(state.replayRules.startingResourcesMode ? { startingResourcesMode: state.replayRules.startingResourcesMode } : {}),
   };
 }

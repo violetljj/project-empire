@@ -15,6 +15,7 @@ import { OrcaSolver, type OrcaAgent } from '../nav/orca.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { abilityEffects, edictEffects } from './abilities-edicts.js';
 import { computeInteractReach, isWithinInteractReach } from './economy.js';
+import { canHideInForest, forestGrid, updateConcealment, wading } from './tactics-m10b.js';
 
 export interface MovementContext {
   mobile: readonly SimEntity[];
@@ -29,6 +30,7 @@ export interface MovementContext {
   mapWidth: number;
   mapHeight: number;
   getDef: (entity: SimEntity) => EntityDef;
+  seasonSpeedPct?: (e: SimEntity, def: EntityDef) => number;
 }
 
 type Approacher = Parameters<ChokeTraffic['schedule']>[0][number];
@@ -175,6 +177,9 @@ export class MovementSystem {
 
   step(ctx: MovementContext): void {
     this.deployment.update(ctx);
+    const forest = forestGrid(ctx.nav);
+    const { seasonSpeedPct } = ctx;
+    const { hasShallows } = ctx.nav;
     const mobiles = this.mobiles;
     mobiles.length = 0;
     const { agents, frame, velocities } = this;
@@ -222,6 +227,16 @@ export class MovementSystem {
         const edictPct = def.tags.includes('military') ? edictEffects(ctx.registry, owner)?.unitSpeedPct ?? 0 : 0;
         const crewPct = (def.garrison?.speedBonusPerUnitPercent ?? 0) * e.garrisonedIds.length;
         speed = Math.trunc(baseSpeed * (100 + crewPct) * Math.max(0, 100 + skillPct + edictPct) / 10_000);
+      }
+      const formation = e.tacticalFormation;
+      const stakeSlow = e.stakeSlowTicks;
+      if (seasonSpeedPct || hasShallows || formation || stakeSlow) {
+        let tacticsPct = seasonSpeedPct?.(e, def) ?? 0;
+        if (formation === 'box') tacticsPct -= 8;
+        else if (formation === 'flank') tacticsPct += 8;
+        if (stakeSlow) tacticsPct -= 35;
+        if (hasShallows && wading(ctx.nav, e, def)) tacticsPct -= 20;
+        if (tacticsPct) speed = Math.trunc(speed * Math.max(0, 100 + tacticsPct) / 100);
       }
       let a = this.memory.get(id);
       if (!a) {
@@ -368,7 +383,7 @@ export class MovementSystem {
       const { id, entity: e, motion: state } = a;
       const p = a;
       const velocity = velocities.get(id);
-      if (velocity && (velocity.x || velocity.y)) this.apply(ctx, e, velocity, a.moving ? state : undefined);
+      if (velocity && (velocity.x || velocity.y)) this.apply(ctx, e, velocity, a.moving ? state : undefined, forest);
       if (!a.moving) continue;
       if (state.exit) {
         if (clearSweep(ctx.nav, e, e, p)) {
@@ -455,10 +470,15 @@ export class MovementSystem {
     state.revision = ctx.nav.revision;
   }
 
-  private apply(ctx: MovementContext, e: SimEntity, v: Vec2i, state?: Motion): void {
+  private apply(ctx: MovementContext, e: SimEntity, v: Vec2i, state?: Motion, forest?: Uint8Array): void {
+    const previousTile = forest ? milliToTile(e.y) * ctx.mapWidth + milliToTile(e.x) : -1;
     e.x += v.x;
     e.y += v.y;
-    e.z = (ctx.elevation[milliToTile(e.y) * ctx.mapWidth + milliToTile(e.x)] ?? 1) * 750;
+    const tile = milliToTile(e.y) * ctx.mapWidth + milliToTile(e.x);
+    e.z = (ctx.elevation[tile] ?? 1) * 750;
+    if (forest && tile !== previousTile && (e.stealthed || ((forest[tile] ?? 0) >= 2 && canHideInForest(ctx.getDef(e))))) {
+      updateConcealment(ctx.nav, forest, e, ctx.tick);
+    }
     for (const id of e.garrisonedIds) {
       const rider = ctx.entities.get(id)!;
       rider.x = e.x;

@@ -4,6 +4,7 @@ import { resourceInterests, type AIFrame } from './ai-context.js';
 import type { BasePlanner } from './base-planner.js';
 import { hullRole, isPort, NavalFleet, selectWarship, type HullRole } from './naval-fleet.js';
 import type { ScoutMemory } from './scout-memory.js';
+import { treatyActive } from './treaty-muster.js';
 
 type Unit = VisibleEntityView;
 const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -47,8 +48,9 @@ export class NavalAI {
     const boats = ships.filter(u => fishing(f.defs.get(u.defId)!));
     const ferries = ships.filter(u => transport(f.defs.get(u.defId)!));
     const navy = ships.filter(u => fighting(f.defs.get(u.defId)!));
-    const enemies = waters.filter(u => f.view.tick - u.lastSeenTick <= 1000 && fighting(f.enemyDefs.get(u.defId)!));
-    const needFerry = !f.crisis && this.landing.run(f, memory, complete, ferries, navy);
+    const peace = treatyActive(f.view);
+    const enemies = peace ? [] : waters.filter(u => f.view.tick - u.lastSeenTick <= 1000 && fighting(f.enemyDefs.get(u.defId)!));
+    const needFerry = !peace && !f.crisis && this.landing.run(f, memory, complete, ferries, navy);
     this.settleQueues(f, complete, ships);
     this.fish(f, complete, boats, fish, enemies);
     const port = f.buildings.find(isPort);
@@ -64,7 +66,7 @@ export class NavalAI {
       if (!f.crisis && port && docks.length === 1 && boats.length >= 3 && (fish.length >= 2 || enemies.length >= 3) &&
           f.budget.funds.wood >= (port.cost?.wood ?? 0) + 100) this.tryDock(f, base, port, docks, [...fish, ...ships, ...waters]);
     }
-    this.fleet.run(f, memory, complete, fish, navy);
+    if (!peace) this.fleet.run(f, memory, complete, fish, navy);
   }
 
   private tryDock(f: AIFrame, base: BasePlanner, port: EntityDef, docks: Unit[], observations: Unit[]): void {

@@ -34,6 +34,8 @@ export interface EconomyContext {
   events: SimEvent[];
   getDef: (entity: SimEntity) => EntityDef;
   influenceBonusPct: (entity: SimEntity) => number;
+  seasonalFarmBonusPct?: () => number;
+  onResourceDeposited?: (playerId: PlayerId, resource: ResourceType, amount: number) => void;
   auraBonus: BuildingAuraBonus;
   carriedFarmIds: Map<EntityId, EntityId>;
   onBuildingCompleted: (building: SimEntity) => void;
@@ -334,7 +336,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       }
       const baseRate = def.gatherer.gatherPerTickMilli[resType] ?? 20;
       const edictPct = Math.max(0, 100 + (edictEffects(ctx.registry, owner)?.gatherRatePct ?? 0));
-      const farmPct = nodeDef.resourceNode?.isFarm ? 100 + ctx.influenceBonusPct(node) : 100;
+      const farmPct = nodeDef.resourceNode?.isFarm ? 100 + ctx.influenceBonusPct(node) + (ctx.seasonalFarmBonusPct?.() ?? 0) : 100;
       const miningPct = resType === 'gold' || resType === 'stone' ? 100 + ctx.auraBonus(e, 'miningGatherPct') : 100;
       const sourcePct = nodeDef.gatherRateMultiplierPct ?? 100;
       const localBonus = resType === 'food' ? foodSourcePercent(nodeDef) * farmPct : miningPct * 100;
@@ -414,6 +416,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       }
       ctx.carriedFarmIds.delete(e.id);
       owner.resources[e.carryType] += e.carryAmount;
+      ctx.onResourceDeposited?.(owner.playerId, e.carryType, e.carryAmount);
       owner.score += e.carryAmount;
       e.carryAmount = 0;
       let next = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);

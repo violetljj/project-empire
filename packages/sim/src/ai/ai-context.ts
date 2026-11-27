@@ -1,5 +1,5 @@
 import {
-  SIM_TPS, type AIDifficulty, type CivAIProfile, type CivilizationDef, type EntityDef, type PlayerView, type ProsperityTierDef, type ResourceBundle,
+  AGE_ORDER, SIM_TPS, type AIDifficulty, type CivAIProfile, type CivilizationDef, type EntityDef, type PlayerView, type ProsperityTierDef, type ResourceBundle,
   type ResourceType, type SimCommand, type TechDef, type Vec2i, type VisibleEntityView,
 } from '@empire/contracts';
 import type { CountdownPlan } from './countdown-crisis.js';
@@ -23,6 +23,13 @@ export const DIFFICULTIES: Record<AIDifficulty, DifficultyRules> = {
 };
 
 export const resourceKeys = ['food', 'wood', 'gold', 'stone'] as const;
+
+export function acceleratedOpening(view: PlayerView): boolean {
+  if (view.tick >= 180 * SIM_TPS) return false;
+  return view.startingResourcesMode === 'deathmatch' || view.startingResourcesMode === 'high' ||
+    (view.startingAge !== undefined && AGE_ORDER.indexOf(view.startingAge) >= AGE_ORDER.indexOf('castle')) ||
+    (view.age !== 'dark' && view.resources.food >= 3000 && view.resources.wood >= 3000);
+}
 
 export function entitiesById(entities: readonly VisibleEntityView[]): readonly VisibleEntityView[] {
   for (let i = 1; i < entities.length; i++) {

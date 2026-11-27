@@ -1,20 +1,22 @@
 import { MILLI_TILE, PassabilityDomain, type EntityDef, type MapDocument, type TerrainType, type Vec2i } from '@empire/contracts';
 import { clampInt, milliToTile, tileToMilliCenter } from '@empire/math';
 import { HpaPathfinder, CHUNK_SIZE } from './hpa-pathfinder.js';
+import { terrainPassability, winterCrossings } from './winter-crossings.js';
 
-function terrainPassability(terrain: TerrainType): number {
-  if (terrain === 'deep_water') return PassabilityDomain.WATER;
-  if (terrain === 'shallow_water') return PassabilityDomain.SHALLOW;
-  return PassabilityDomain.LAND;
-}
+export { isBridgeProp } from './winter-crossings.js';
 
 export class NavGrid {
   readonly width: number;
   readonly height: number;
   readonly pathfinder: HpaPathfinder;
+  readonly hasShallows: boolean;
   revision = 0;
+  waterFrozen = false;
 
   private readonly terrainMask: Uint8Array;
+  private readonly terrain: readonly TerrainType[];
+  private bridges?: Uint16Array;
+  private ice?: ReturnType<typeof winterCrossings>;
   /** Four terrain-domain nibbles per anchor: NW, NE, SW, SE. Blocked cells are zero. */
   private readonly openQuads: Uint16Array;
   /** Unobstructed tile bits in groups of 32, one word per ground domain. */
@@ -33,6 +35,7 @@ export class NavGrid {
     this.width = map.width;
     this.height = map.height;
     this.elevation = map.elevation;
+    this.terrain = map.terrain;
     const total = this.width * this.height;
     this.terrainMask = new Uint8Array(total);
     this.openQuads = new Uint16Array(total);
@@ -44,11 +47,14 @@ export class NavGrid {
     this.versions = new Array<number>(this.chunkColumns * Math.ceil(this.height / CHUNK_SIZE)).fill(0);
     this.chunkTerrain = new Uint8Array(this.versions.length);
     this.chunkBlocked = new Uint16Array(this.versions.length);
+    let domains = 0;
     for (let i = 0; i < total; i++) {
-      this.terrainMask[i] = terrainPassability(map.terrain[i] ?? 'grass');
+      this.terrainMask[i] = terrainPassability(this.terrain[i]);
+      domains |= this.terrainMask[i]!;
       const chunk = (Math.floor(i / this.width) >> 4) * this.chunkColumns + ((i % this.width) >> 4);
       this.chunkTerrain[chunk] = this.chunkTerrain[chunk]! | this.terrainMask[i]!;
     }
+    this.hasShallows = !!(domains & PassabilityDomain.SHALLOW);
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
         const tile = this.index(x, y);
@@ -71,6 +77,65 @@ export class NavGrid {
 
   index(tx: number, ty: number): number {
     return ty * this.width + tx;
+  }
+
+  isUnfrozenShallows(tile: number): boolean {
+    return !this.waterFrozen && this.terrainMask[tile] === PassabilityDomain.SHALLOW;
+  }
+
+  isWinterIce(tile: number): boolean {
+    return this.waterFrozen && !!this.ice?.mask[tile] && !this.bridges?.[tile];
+  }
+
+  setWinterFreeze(frozen: boolean): void {
+    if (frozen === this.waterFrozen) return;
+    this.waterFrozen = frozen;
+    this.ice ??= winterCrossings(this.terrain, this.width, this.height);
+    this.updateLandAccess(this.ice.tiles);
+  }
+
+  stampBridge(tileX: number, tileY: number, width = 1, height = 1, delta: 1 | -1 = 1): void {
+    const bridges = this.bridges ??= new Uint16Array(this.terrainMask.length);
+    const tiles: number[] = [];
+    for (let y = Math.max(0, tileY); y < Math.min(this.height, tileY + height); y++) {
+      for (let x = Math.max(0, tileX); x < Math.min(this.width, tileX + width); x++) {
+        const tile = this.index(x, y);
+        const old = bridges[tile]!;
+        if (old === 0 && delta < 0) continue;
+        bridges[tile] = old + delta;
+        if (old === 0 || old + delta === 0) tiles.push(tile);
+      }
+    }
+    this.updateLandAccess(tiles);
+  }
+
+  private updateLandAccess(tiles: readonly number[]): void {
+    const chunks = new Set<number>();
+    const version = this.revision + 1;
+    for (const tile of tiles) {
+      const native = terrainPassability(this.terrain[tile]);
+      const land = !!(native & PassabilityDomain.LAND) || !!this.bridges?.[tile] || this.isWinterIce(tile);
+      const next = land ? native | PassabilityDomain.LAND : native;
+      if (next === this.terrainMask[tile]) continue;
+      this.terrainMask[tile] = next;
+      const x = tile % this.width, y = Math.floor(tile / this.width);
+      if (!this.obstacleCount[tile]) {
+        this.updateQuads(x, y, tile, next);
+        this.setRowBit(x, y, PassabilityDomain.LAND, land);
+      }
+      chunks.add((y >> 4) * this.chunkColumns + (x >> 4));
+      this.dirtyTile(x, y, version);
+    }
+    for (const chunk of chunks) {
+      const x0 = (chunk % this.chunkColumns) * CHUNK_SIZE;
+      const y0 = Math.floor(chunk / this.chunkColumns) * CHUNK_SIZE;
+      let domain = 0;
+      for (let y = y0; y < Math.min(this.height, y0 + CHUNK_SIZE); y++) {
+        for (let x = x0; x < Math.min(this.width, x0 + CHUNK_SIZE); x++) domain |= this.terrainMask[this.index(x, y)]!;
+      }
+      this.chunkTerrain[chunk] = domain;
+    }
+    if (chunks.size) this.revision = version;
   }
 
   chunkVersion(cx: number, cy: number): number {
@@ -188,7 +253,9 @@ export class NavGrid {
         this.obstacleCount[tile] = total + delta;
         if (total === 0 || total + delta === 0) {
           this.updateQuads(x, y, tile, total === 0 ? 0 : this.terrainMask[tile]!);
-          this.setRowBit(x, y, this.terrainMask[tile]!, total + delta === 0);
+          for (let domains = this.terrainMask[tile]!; domains; domains &= domains - 1) {
+            this.setRowBit(x, y, domains & -domains, total + delta === 0);
+          }
           const chunk = (y >> 4) * this.chunkColumns + (x >> 4);
           this.chunkBlocked[chunk] = this.chunkBlocked[chunk]! + delta;
         }
@@ -223,13 +290,14 @@ export class NavGrid {
         const x = tileX + dx, y = tileY + dy;
         if (!this.isWalkable(x, y, mask)) return false;
         const index = this.index(x, y);
+        if (this.waterFrozen && !coastal && this.isWinterIce(index)) return false;
         const height = this.elevation[index]!;
         lowest = Math.min(lowest, height);
         highest = Math.max(highest, height);
         if (highest - lowest > 1) return false;
         if (coastal) {
           if (height > 1) return false;
-          touchesLand ||= this.terrainMask[index] === PassabilityDomain.LAND;
+          touchesLand ||= (this.terrainMask[index]! & water) === 0;
           coversWater ||= (this.terrainMask[index]! & water) !== 0;
         }
       }
@@ -242,7 +310,7 @@ export class NavGrid {
       for (let x = tileX - margin; x < tileX + tilesX + margin; x++) {
         if (x >= tileX && x < tileX + tilesX && y >= tileY && y < tileY + tilesY) continue;
         if (coastal) {
-          touchesLand ||= this.isWalkable(x, y, PassabilityDomain.LAND);
+          touchesLand ||= this.isWalkable(x, y, PassabilityDomain.LAND) && (this.terrainMask[this.index(x, y)]! & water) === 0;
           launchWater ||= this.isWalkable(x, y, PassabilityDomain.WATER);
           if (touchesLand && launchWater) return true;
         } else if (this.isWalkable(x, y, water)) return true;

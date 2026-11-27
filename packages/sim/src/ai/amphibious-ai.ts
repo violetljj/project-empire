@@ -67,6 +67,8 @@ export class AmphibiousAI {
   private walkers = new Map<number, Vec2i>();
   private walkedAt = new Map<number, number>();
   private lastSurvey = -1;
+  private readonly iceProbes = new Map<number, number>();
+  private frozen = false;
 
   /** A scout that walked continuously from home round a bay disproves the island
    * hypothesis at its observed destination. Boarding breaks that chain of sightings. */
@@ -99,6 +101,14 @@ export class AmphibiousAI {
    * order never advances a mission. Conventional home defense keeps priority. */
   run(frame: AIFrame, memory: ScoutMemory, docks: readonly Unit[], transports: readonly Unit[], escorts: readonly Unit[]): boolean {
     const { view, budget } = frame, tick = view.tick;
+    if (this.frozen && !view.waterFrozen) {
+      // Armies seen on the opposite bank may have walked over ice. These trips
+      // are no longer evidence of a permanent overland route after the thaw.
+      this.walkers.clear();
+      this.walkedAt.clear();
+      this.iceProbes.clear();
+    }
+    this.frozen = !!view.waterFrozen;
     this.chartLand(frame);
     this.pressLanding(frame);
     let m = this.mission;
@@ -115,6 +125,16 @@ export class AmphibiousAI {
           distance(site.port, e) < 6500;
       })) return false;
       const { port, target } = site;
+      if (this.frozen && distance(port, target) <= 17_000) {
+        const crossing = { x: Math.trunc((port.x + target.x) / 2), y: Math.trunc((port.y + target.y) / 2) };
+        if (frame.safeLeg(port, crossing) && frame.army.filter(u => distance(port, u) <= 8500).length >= MIN_PARTY) {
+          // Favor overland movement across a nearby channel while it may be
+          // iced. Give each observed target one probe before restoring ferries.
+          const until = this.iceProbes.get(target.id) ?? tick + 320;
+          this.iceProbes.set(target.id, until);
+          if (tick < until) return false;
+        }
+      }
       const ship = [...transports].sort(nearest(port))[0];
       const vessel = ship ? frame.defs.get(ship.defId) : frame.defs.get(port.defId)?.production?.trainableIds
         .map(id => frame.defs.get(id)).find(d => d?.tags.includes('transport') && !frame.disabled.has(d.id) &&

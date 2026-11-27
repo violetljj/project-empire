@@ -1,0 +1,215 @@
+import type { AgeId, PlayerHudState, RenderSnapshot, ResourceType } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
+import { factionColor, formatMatchTime } from './postmatch-charts.js';
+import './observer-bar.css';
+
+export interface ObserverControls {
+  onPlay(playing: boolean): void;
+  onSpeed(speed: number): void;
+  onSeek(tick: number): void;
+  onView(playerId: number): void;
+  onExit(): void;
+}
+
+export interface ObserverBarState {
+  visible: boolean;
+  viewable: boolean;
+  replay?: { endTick: number; playing: boolean; speed: number };
+}
+
+const AGES: Record<AgeId, string> = { dark: '黑暗', feudal: '封建', castle: '城堡', imperial: '帝王' };
+const RESOURCES = { food: '食', wood: '木', gold: '金', stone: '石' } satisfies Record<ResourceType, string>;
+const RESOURCE_KEYS = Object.keys(RESOURCES) as ResourceType[];
+const SPEEDS = [0.5, 1, 2, 4, 8];
+type SeatRow = {
+  row: HTMLButtonElement;
+  age: HTMLElement;
+  score: HTMLElement;
+  population: HTMLElement;
+  resources: HTMLElement[];
+};
+
+export class ObserverBar {
+  private readonly root = document.createElement('aside');
+  private readonly toggle: HTMLButtonElement;
+  private readonly roster: HTMLElement;
+  private readonly viewer: HTMLSelectElement;
+  private readonly transport: HTMLElement;
+  private readonly togglePlayback: HTMLButtonElement;
+  private readonly speed: HTMLSelectElement;
+  private readonly scrubber: HTMLInputElement;
+  private readonly time: HTMLElement;
+  private readonly rows = new Map<number, SeatRow>();
+  private rosterKey = '';
+  private controlsKey = '';
+  private expanded = true;
+  private scrubbing = false;
+  private lastRefresh = -Infinity;
+  private latestSnapshot: RenderSnapshot | null = null;
+  private state?: ObserverBarState;
+
+  constructor(
+    private readonly actions: ObserverControls,
+    private readonly registry?: Pick<ContentRegistry, 'civilizations'>,
+  ) {
+    this.root.id = 'observer-bar';
+    this.root.className = 'glass';
+    this.root.hidden = true;
+    this.root.setAttribute('aria-label', '对局观战');
+    this.root.innerHTML = `
+      <div class="observer-header">
+        <button type="button" class="observer-expand" aria-controls="observer-roster" aria-expanded="true">势力概览</button>
+        <select id="observer-view" aria-label="观战视角" hidden></select>
+      </div>
+      <div id="observer-roster" aria-label="各势力当前状态"></div>
+      <div id="replay-controls" aria-label="录像回放控制" hidden>
+        <button id="replay-toggle" type="button">暂停</button>
+        <select id="replay-speed" aria-label="回放倍速">
+          ${SPEEDS.map(speed => `<option value="${speed}">${speed}×</option>`).join('')}
+        </select>
+        <span id="replay-time"></span>
+        <button id="replay-exit" type="button">退出回放</button>
+        <input id="replay-seek" aria-label="录像进度" type="range" min="0" max="0" value="0">
+      </div>`;
+    document.getElementById('hud')!.append(this.root);
+    this.toggle = this.root.querySelector('.observer-expand')!;
+    this.roster = this.root.querySelector('#observer-roster')!;
+    this.viewer = this.root.querySelector('#observer-view')!;
+    this.transport = this.root.querySelector('#replay-controls')!;
+    this.togglePlayback = this.root.querySelector('#replay-toggle')!;
+    this.speed = this.root.querySelector('#replay-speed')!;
+    this.scrubber = this.root.querySelector('#replay-seek')!;
+    this.time = this.root.querySelector('#replay-time')!;
+
+    this.toggle.addEventListener('click', () => {
+      this.expanded = !this.expanded;
+      this.toggle.setAttribute('aria-expanded', String(this.expanded));
+      this.roster.hidden = !this.expanded;
+      this.lastRefresh = -Infinity;
+      if (this.expanded) this.sync(this.latestSnapshot, this.state);
+    });
+    this.viewer.addEventListener('change', () => actions.onView(Number(this.viewer.value)));
+    this.togglePlayback.addEventListener('click', () => {
+      if (this.state?.replay) actions.onPlay(!this.state.replay.playing);
+    });
+    this.speed.addEventListener('change', () => actions.onSpeed(Number(this.speed.value)));
+    this.scrubber.addEventListener('input', () => {
+      this.scrubbing = true;
+      this.updateTime(this.scrubber.valueAsNumber);
+    });
+    this.scrubber.addEventListener('change', () => {
+      this.scrubbing = false;
+      this.lastRefresh = -Infinity;
+      actions.onSeek(this.scrubber.valueAsNumber);
+    });
+    this.scrubber.addEventListener('pointercancel', () => {
+      this.scrubbing = false;
+      this.lastRefresh = -Infinity;
+    });
+    this.root.querySelector('#replay-exit')!.addEventListener('click', actions.onExit);
+  }
+
+  sync(snapshot: RenderSnapshot | null, state?: ObserverBarState): void {
+    if (!snapshot || !state?.visible) {
+      if (!this.root.hidden) {
+        this.root.hidden = true;
+        this.lastRefresh = -Infinity;
+        this.scrubbing = false;
+        this.controlsKey = '';
+      }
+      this.latestSnapshot = null;
+      this.state = undefined;
+      return;
+    }
+    if (this.root.hidden) this.root.hidden = false;
+    this.latestSnapshot = snapshot;
+    this.state = state;
+    const rosterKey = snapshot.players.map(player => `${player.playerId}/${player.civId}/${player.colorIndex}`).join(';');
+    const rosterChanged = this.rosterKey !== rosterKey;
+    if (rosterChanged) {
+      this.rosterKey = rosterKey;
+      this.rebuildRoster(snapshot.players);
+    }
+    const replay = state.replay;
+    const controlsKey = `${snapshot.viewerPlayerId}:${state.viewable}:${replay?.endTick}:${replay?.playing}:${replay?.speed}`;
+    if (rosterChanged || controlsKey !== this.controlsKey) {
+      this.controlsKey = controlsKey;
+      this.updateControls(snapshot.viewerPlayerId, state);
+      this.lastRefresh = -Infinity;
+    }
+    const now = performance.now();
+    if (now - this.lastRefresh < 250) return;
+    this.lastRefresh = now;
+    if (this.expanded) {
+      for (const player of snapshot.players) this.updateRow(this.rows.get(player.playerId)!, player);
+    }
+    if (replay && !this.scrubbing) {
+      const tick = Math.min(snapshot.tick, replay.endTick);
+      this.scrubber.value = String(tick);
+      this.updateTime(tick);
+    }
+  }
+
+  private rebuildRoster(players: readonly PlayerHudState[]): void {
+    const all = new Option('上帝全图视角', '-1');
+    this.viewer.replaceChildren(all);
+    this.rows.clear();
+    this.roster.replaceChildren();
+    for (const player of players) {
+      const name = this.registry?.civilizations.get(player.civId)?.displayName ?? player.name;
+      this.viewer.add(new Option(`${player.playerId + 1} 号 · ${name}`, String(player.playerId)));
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'observer-seat';
+      row.style.setProperty('--seat-color', factionColor(player.colorIndex));
+      row.innerHTML = `
+        <strong class="observer-name"></strong><span data-age></span><span data-score></span><span data-pop></span>
+        <span class="observer-resources">
+          ${RESOURCE_KEYS.map(key => `<span class="observer-res observer-${key}"><b>${RESOURCES[key]}</b> <span data-amount></span></span>`).join('')}
+        </span>`;
+      row.querySelector('.observer-name')!.textContent = `${player.playerId + 1} · ${name}`;
+      row.addEventListener('click', () => this.actions.onView(player.playerId));
+      this.roster.append(row);
+      this.rows.set(player.playerId, {
+        row,
+        age: row.querySelector('[data-age]')!,
+        score: row.querySelector('[data-score]')!,
+        population: row.querySelector('[data-pop]')!,
+        resources: [...row.querySelectorAll<HTMLElement>('[data-amount]')],
+      });
+    }
+  }
+
+  private updateControls(playerId: number, state: ObserverBarState): void {
+    this.viewer.hidden = !state.viewable;
+    this.viewer.value = String(playerId);
+    for (const [id, seat] of this.rows) {
+      seat.row.disabled = !state.viewable;
+      if (state.viewable) seat.row.setAttribute('aria-pressed', String(id === playerId));
+      else seat.row.removeAttribute('aria-pressed');
+    }
+    const replay = state.replay;
+    this.transport.hidden = !replay;
+    if (!replay) return;
+    this.speed.value = String(replay.speed);
+    this.togglePlayback.textContent = replay.playing ? '暂停' : '播放';
+    this.scrubber.max = String(replay.endTick);
+    this.scrubber.disabled = replay.endTick === 0;
+  }
+
+  private updateTime(tick: number): void {
+    const time = formatMatchTime(tick);
+    const total = formatMatchTime(this.state?.replay?.endTick ?? 0);
+    this.time.textContent = `${time} / ${total}`;
+    this.scrubber.setAttribute('aria-valuetext', `${time}，总时长 ${total}`);
+  }
+
+  private updateRow(seat: SeatRow, player: PlayerHudState): void {
+    seat.age.textContent = AGES[player.age];
+    seat.score.textContent = `${player.score} 分`;
+    seat.population.textContent = `${player.population}/${player.populationCap}`;
+    seat.population.title = '人口 / 人口上限';
+    seat.row.classList.toggle('observer-eliminated', player.defeated);
+    RESOURCE_KEYS.forEach((key, index) => { seat.resources[index]!.textContent = String(player.resources[key]); });
+  }
+}

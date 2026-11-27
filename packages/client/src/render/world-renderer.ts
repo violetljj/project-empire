@@ -23,14 +23,14 @@ import { EntityVariety } from './entity-variety.js';
 import { LivingAmbience, TownVfx } from './living-ambience.js';
 import { AbilityFx } from './ability-fx.js';
 import { BattleLighting } from './battle-lighting.js';
-import { SceneryFog, type FogSubject } from './scenery-fog.js';
+import { SceneryFog } from './scenery-fog.js';
 import { SelectionRings } from './selection-rings.js';
 import { MapScenery } from './map-scenery.js';
 import { isTreeResource } from './cultural-scenery.js';
 import { QueuePathVisuals } from './queue-path-visuals.js';
 import { RiverReflections } from './river-reflections.js';
 import { ResourceVisual } from './resource-visuals.js';
-import { EvolutionVisuals, type EvolutionRig } from './evolution-visuals.js';
+import { EvolutionVisuals } from './evolution-visuals.js';
 import { createEvolutionModel, needsModelSwap } from './evolution-model.js';
 import { LivingMotion } from './living-motion.js';
 import { NavalVisuals, navalKind } from './naval-visuals.js';
@@ -48,37 +48,13 @@ import { FactionUnitRings } from './faction-readability.js';
 import { FactionPennants } from './faction-pennants.js';
 import { WallBatches } from './wall-batches.js';
 import { SnapshotVisualIndex } from './snapshot-visual-index.js';
+import type { EntityVisualNode } from './entity-visual-node.js';
+import { EntityFrame } from './entity-frame.js';
+import { syncWoodland } from './woodland-visuals.js';
+import { SeasonVisuals } from './season-visuals.js';
+import { TurretVisuals } from './turret-visuals.js';
 
 export type { HoverBadgeInfo } from './vfx-system.js';
-
-interface EntityVisualNode {
-  seen: number;
-  factionColorIndex: number | undefined;
-  entity: EntityRenderState;
-  surface: ScenerySurface;
-  normal: THREE.Vector3;
-  waterborne: boolean;
-  resource?: ResourceVisual;
-  building?: BuildingLifecycleFx;
-  villager?: VillagerRoleVisuals;
-  evolution?: EvolutionRig;
-  motion: LivingMotion;
-  root: THREE.Group;
-  model: THREE.Group;
-  fog: FogSubject;
-  modelHeight: number;
-  cullRadius: number;
-  groundMarks: THREE.Group;
-  selectionRing: THREE.Mesh;
-  hoverRing: THREE.Mesh;
-  prevPos: THREE.Vector3;
-  targetPos: THREE.Vector3;
-  readonly isTranslating: boolean;
-  readonly currentYaw: number;
-  workFxTimer: number;
-  tradeOnReturn?: boolean;
-  tradeHome?: EntityId;
-}
 
 const RESOURCE_LABEL_META: Record<ResourceType, { zh: string; color: string }> = {
   food: { zh: '食物', color: '#e2b87a' }, wood: { zh: '木材', color: '#d99b66' },
@@ -100,8 +76,12 @@ export class WorldRenderer {
   private readonly naval: NavalVisuals;
   private readonly walls: WallBatches;
   private readonly soundPoint = new THREE.Vector3();
+  private readonly flareColor = new THREE.Color();
   private readonly budget = new RenderBudget();
+  private readonly entityFrame: EntityFrame;
   private readonly lighting: BattleLighting;
+  private readonly turrets: TurretVisuals;
+  private seasons?: SeasonVisuals;
   private readonly atmosphere: AtmosphereFx;
   private readonly variety = new EntityVariety();
   private readonly ambience: LivingAmbience;
@@ -154,6 +134,7 @@ export class WorldRenderer {
 
     this.scene = new THREE.Scene();
     this.scene.matrixWorldAutoUpdate = false;
+    this.scene.matrixAutoUpdate = false;
     this.contacts = new ContactShadows(this.scene);
     this.walls = new WallBatches(this.scene);
     this.lighting = new BattleLighting(this.scene, this.renderer);
@@ -161,6 +142,7 @@ export class WorldRenderer {
     this.cameraRig = new IsometricCameraRig(map.width, map.height, window.innerWidth, window.innerHeight);
     const biome = registry.mapTemplates.get(map.templateId)?.biome;
     this.terrain = buildTerrainRig(map, assets, this.scene.environment, this.renderer.capabilities.getMaxAnisotropy(), biome);
+    this.entityFrame = new EntityFrame(this.terrain, this.budget, map);
     this.queuePaths = new QueuePathVisuals(this.scene, this.terrain);
     this.naval = new NavalVisuals(this.scene, this.terrain, map);
     this.budget.update(this.cameraRig.camera, this.terrain.fogTexture.version);
@@ -177,6 +159,7 @@ export class WorldRenderer {
     this.scene.add(this.terrain.group);
     this.scenery = new MapScenery(this.scene, map, assets, this.terrain, this.sceneryFog, this.reflections, biome);
     this.vfx = new TownVfx(this.scene, this.terrain.fogTexture);
+    this.turrets = new TurretVisuals(assets, this.sceneryFog, this.vfx);
     this.abilityFx = new AbilityFx(this.scene, this.terrain, this.vfx, (x, z) => addMinimapEdict(this.map, x, z));
     this.evolution = new EvolutionVisuals(registry, assets, this.sceneryFog, this.post, this.vfx);
 
@@ -287,6 +270,8 @@ export class WorldRenderer {
 
   syncSnapshot(snapshot: ClientBattleSnapshot, selectedIds: ReadonlySet<EntityId>): void {
     this.lighting.invalidateShadows();
+    if (snapshot.season !== undefined) (this.seasons ??= new SeasonVisuals(this.scene, this.lighting, this.terrain, this.map)).sync(snapshot);
+    else if (this.seasons) { this.seasons.dispose(); this.seasons = undefined; }
     const now = performance.now();
     const ticks = this.lastTick === null ? Math.max(1, this.playbackSpeed) : Math.max(1, snapshot.tick - this.lastTick);
     if (this.lastTick !== null && snapshot.tick > this.lastTick) {
@@ -370,11 +355,16 @@ export class WorldRenderer {
         const firstCut = visible && wasVisible && e.resourceFelled && !node.resource.isFelled;
         const worker = firstCut ? snapshot.entities.find(actor =>
           actor.action === 'gathering' && actor.interactTargetId === e.id) : undefined;
-        node.resource.sync(e, visible, worker);
+        if (node.resource.sync(e, visible, worker)) node.root.invalidateMatrix();
       }
-      node.building?.sync(e, visible);
-      if (node.root.visible) node.villager?.sync(e, visible);
+      if (node.building?.sync(e, visible)) node.root.invalidateMatrix();
+      if (node.inView && node.villager?.sync(e, visible)) node.root.invalidateMatrix();
       const refitted = node.evolution?.sync(e, visible, e.ownerId === snapshot.viewerPlayerId, priorTier);
+      syncWoodland(node, e, snapshot, this.index.players, visible, this.vfx);
+      const turretMoved = this.turrets.sync(node, e, snapshot, fresh);
+      if (refitted || turretMoved || e.kind === 'resource' && previous.facingMilliDeg !== e.facingMilliDeg) {
+        node.root.invalidateMatrix();
+      }
       if (refitted || replaced) {
         if (!replaced) this.reflections.untrack(node.fog);
         this.reflections.track(node.fog);
@@ -386,7 +376,10 @@ export class WorldRenderer {
       node.motion.sync(e, dx, dz, ticks, node.resource?.isFelled);
       node.prevPos.copy(node.root.visible ? node.root.position : node.targetPos);
       node.targetPos.set(wx, wy, wz);
-      if (!node.root.visible && !node.building) node.root.position.copy(node.targetPos);
+      if (!node.root.visible && !node.building && !node.root.position.equals(node.targetPos)) {
+        node.root.position.copy(node.targetPos);
+        node.root.invalidateMatrix();
+      }
 
       const isSelected = selectedIds.has(e.id);
       if (e.defId === 'sacred_site') {
@@ -406,7 +399,7 @@ export class WorldRenderer {
         const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE;
         const color = TEAM_COLORS[this.index.players.get(event.playerId)?.colorIndex ?? 0] ?? '#e4c281';
         const y = this.terrain.getWaterHeightAtWorld(x, z);
-        this.vfx.spawnMapFlare(x, y, z, new THREE.Color(color).getHex());
+        this.vfx.spawnMapFlare(x, y, z, this.flareColor.set(color).getHex());
         addMinimapFlare(this.map, x, z, color);
       } else if (event.type === 'tribute_sent' && (event.fromPlayerId === snapshot.viewerPlayerId || event.toPlayerId === snapshot.viewerPlayerId)) {
         const center = snapshot.entities.find(e => e.ownerId === snapshot.viewerPlayerId && e.defId === 'town_center');
@@ -427,6 +420,7 @@ export class WorldRenderer {
       const visible = snapshot.fogGrid[node.fog.tileIndex] === FogState.VISIBLE;
       const reason = visible ? this.index.exits.get(id) : undefined;
       node.groundMarks.visible = false;
+      node.root.retiring = true;
       this.ambience.untrack(node.root);
       this.walls.untrack(node.root);
       if (reason === 'entity_died' && node.entity.kind === 'unit') {
@@ -476,6 +470,7 @@ export class WorldRenderer {
       return;
     }
     if (kind === 'fire_stream') {
+      this.turrets.impact(x, y, z);
       this.vfx.naval.landFire(x, y, z);
       this.gunpowderSound('greek_fire', x, y, z);
       return;
@@ -502,6 +497,7 @@ export class WorldRenderer {
   }
 
   private releaseNode(node: EntityVisualNode): void {
+    this.turrets.release(node);
     this.naval.remove(node.root);
     this.unitRings.remove(node.root);
     this.pennants.remove(node.root);
@@ -595,6 +591,7 @@ export class WorldRenderer {
       groundMarks, selectionRing, hoverRing, waterborne,
       prevPos: root.position.clone(),
       targetPos: root.position.clone(), normal: this.groundNormal.clone(),
+      inView: false, concealed: false,
       get isTranslating() { return motion.isTranslating; },
       get currentYaw() { return motion.currentYaw; },
       workFxTimer: 0.2 + ((entity.id * 0.23) % 0.6),
@@ -641,8 +638,10 @@ export class WorldRenderer {
   private spawnFootstep(node: EntityVisualNode): void {
     const x = node.root.position.x - Math.sin(node.currentYaw) * 0.14;
     const z = node.root.position.z - Math.cos(node.currentYaw) * 0.14;
-    const water = this.map.terrain[Math.floor(z) * this.map.width + Math.floor(x)] === 'shallow_water';
-    const ground = water ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z);
+    const tile = Math.floor(z) * this.map.width + Math.floor(x);
+    const shallow = this.map.terrain[tile] === 'shallow_water' || !!node.onIce;
+    const water = shallow && (this.seasons?.iceCover ?? 0) < .6;
+    const ground = shallow ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z);
     const heavy = node.entity.chargeReady || (node.entity.garrisonCount ?? 0) > 0;
     this.vfx.spawnFootstep(x, ground, z, water, node.currentYaw, heavy);
   }
@@ -685,43 +684,16 @@ export class WorldRenderer {
     const cull = viewChanged || this.culledGeneration !== this.index.generation;
     this.culledGeneration = this.index.generation;
     this.lighting.frame(this.cameraRig.camera, this.cameraRig.target);
+    this.seasons?.frame(frameDt, this.cameraRig);
     this.terrain.updateWater(this.elapsedSec);
     this.atmosphere.frame(this.elapsedSec, this.cameraRig.target);
     if (this.fogGrid) this.deaths.update(gameDt, this.fogGrid, this.map.width);
     const alpha = THREE.MathUtils.clamp((performance.now() - this.lastSnapshotTime) / this.snapshotIntervalMs, 0, 1);
-    for (const node of this.entityNodes.values()) {
-      const wasRendered = node.root.visible;
-      if (cull) node.root.visible = node.fog.state !== FogState.UNEXPLORED &&
-        this.budget.contains(node.targetPos, node.cullRadius, node.modelHeight);
-      if (!node.root.visible) continue;
-      if (!wasRendered) {
-        node.villager?.sync(node.entity, node.fog.state === FogState.VISIBLE);
-        if (!node.building) node.root.position.copy(node.targetPos);
-      }
-      if (gameDt <= 0) continue;
-      const position = node.root.position;
-      let distance = 0;
-      // Foundation decals are already fitted vertex by vertex. Only mobile ground marks follow the centre normal.
-      if (!node.building && (!wasRendered || position.x !== node.targetPos.x || position.z !== node.targetPos.z)) {
-        const x = THREE.MathUtils.lerp(node.prevPos.x, node.targetPos.x, alpha);
-        const z = THREE.MathUtils.lerp(node.prevPos.z, node.targetPos.z, alpha);
-        distance = Math.hypot(x - position.x, z - position.z);
-        position.set(x, node.waterborne ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z), z);
-        if (!node.waterborne && (node.entity.kind === 'unit' || node.resource?.isAnimal || distance > 0)) {
-          this.terrain.getNormalAtWorld(x, z, node.normal);
-          node.groundMarks.quaternion.setFromUnitVectors(this.up, node.normal);
-          node.groundMarks.position.copy(node.normal).multiplyScalar(0.034);
-        }
-      }
-      const visible = node.fog.state === FogState.VISIBLE;
-      const step = node.motion.frame(node.entity, distance, frameDt, gameDt, node.normal);
-      if (step && visible && !node.waterborne) this.spawnFootstep(node);
-      node.evolution?.frame(gameDt);
-      node.resource?.frame(gameDt, this.elapsedSec, visible);
-      node.building?.frame(gameDt, visible);
-      node.surface.frame(gameDt);
-
-      if (visible && !node.waterborne && node.entity.kind === 'unit' && !node.isTranslating) this.updateWorkFx(node, gameDt);
+    this.entityFrame.begin(alpha, this.elapsedSec, frameDt, gameDt, cull, this.seasons);
+    for (const node of this.entityFrame.nodes(this.entityNodes)) {
+      if (this.entityFrame.update(node)) this.spawnFootstep(node);
+      if (gameDt > 0 && node.inView && node.fog.state === FogState.VISIBLE &&
+          !node.waterborne && node.entity.kind === 'unit' && !node.isTranslating) this.updateWorkFx(node, gameDt);
     }
     this.naval.frame(this.elapsedSec, gameDt);
     this.abilityFx.update(gameDt);
@@ -738,11 +710,13 @@ export class WorldRenderer {
   }
 
   dispose(): void {
+    this.seasons?.dispose();
     this.queuePaths.dispose();
     this.abilityFx.dispose();
     this.deaths.dispose();
     for (const node of this.entityNodes.values()) this.releaseNode(node);
     this.entityNodes.clear();
+    this.entityFrame.clear();
     this.naval.dispose();
     this.evolution.dispose();
     ResourceVisual.disposeShared(this.vfx);
@@ -752,6 +726,7 @@ export class WorldRenderer {
     this.contacts.dispose();
     this.unitRings.dispose();
     this.pennants.dispose();
+    this.turrets.dispose();
     this.atmosphere.dispose();
     this.post.dispose();
     this.sceneryFog.dispose();

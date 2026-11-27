@@ -11,6 +11,7 @@ import type {
   FormationType,
   MapDocument,
   PlayerId,
+  PlayerView,
   ProductionQueueItemView,
   ResourceBundle,
   ResourceType,
@@ -19,8 +20,20 @@ import type {
   TurretUpgradeId,
   Vec2i,
   VictoryMode,
+  VisibleEntityView,
   VillagerRole,
 } from '@empire/contracts';
+
+/** Simulation projections for fields absent from the shared AI interface. */
+export interface SimPlayerView extends PlayerView {
+  seasonProgress?: number;
+  ownEntities: readonly SimVisibleEntityView[];
+  visibleEnemies: readonly SimVisibleEntityView[];
+}
+
+interface SimVisibleEntityView extends VisibleEntityView {
+  turretUpgradeProgress?: number;
+}
 
 export type QueuedOrder =
   | { kind: 'move' | 'attack_move'; x: number; y: number; formation?: FormationType; slot?: Vec2i }
@@ -122,7 +135,10 @@ export interface SimEntity {
   turretCooldownTicks?: number;
   stealthed?: boolean;
   ambushReady?: boolean;
+  lastTacticalAttackTick?: number;
+  tacticalFormation?: FormationType;
   stakeSlowTicks?: number;
+  stakeCooldownTicks?: number;
 }
 
 export interface SimProjectile {
@@ -147,6 +163,8 @@ export interface SimProjectile {
   friendlyFire: boolean;
   damageByClass: Record<string, number>;
   sourceElevation: number;
+  ambush?: boolean;
+  flankBonus?: boolean;
 }
 
 export interface SimPlayerState {

@@ -1,8 +1,9 @@
-import { FogState, GAIA_PLAYER_ID, type DiplomaticStance, type PlayerId } from '@empire/contracts';
+import { FogState, GAIA_PLAYER_ID, type DiplomaticStance, type PlayerId, type RevealMode } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { ContentRegistry } from '@empire/data';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { isMutualAlly } from './diplomacy.js';
+import { highGroundSight } from './tactics-m10b.js';
 
 /** The sim exposes its diplomacy maps, so direct writes must also invalidate shared vision. */
 export class VersionedDiplomacy extends Map<PlayerId, DiplomaticStance> {
@@ -60,8 +61,10 @@ export class FogOfWarSystem {
   private updateNumber = 0;
   private readonly discWidths = new Map<number, number[]>();
   private readonly empty: Uint8Array;
+  private alwaysVisible = false;
 
-  constructor(readonly width: number, readonly height: number, players: readonly SimPlayerState[]) {
+  constructor(readonly width: number, readonly height: number, players: readonly SimPlayerState[],
+    private readonly elevation?: readonly number[]) {
     this.empty = new Uint8Array(width * height);
     for (const player of [...players].sort((a, b) => a.playerId - b.playerId)) {
       const sight: PlayerSight = { player, personalMemory: new Uint8Array(this.empty.length),
@@ -77,6 +80,20 @@ export class FogOfWarSystem {
 
   getPlayerGrid(playerId: PlayerId): Uint8Array {
     return this.players.get(playerId)?.grid ?? this.empty;
+  }
+
+  /** Initialize exploration before any observers have taken a PlayerView. */
+  setInitialReveal(mode: RevealMode): void {
+    if (mode === 'normal') return;
+    this.alwaysVisible = mode === 'visible';
+    for (const sight of this.players.values()) {
+      for (let i = 0; i < sight.grid.length; i++) {
+        if (sight.grid[i] !== FogState.UNEXPLORED) continue;
+        sight.exploredTiles.push(i);
+        sight.grid[i] = FogState.EXPLORED;
+      }
+      if (this.alwaysVisible) sight.grid.fill(FogState.VISIBLE);
+    }
   }
 
   private refreshSharing(): void {
@@ -130,6 +147,7 @@ export class FogOfWarSystem {
   }
 
   update(entities: Iterable<SimEntity>, playersById: ReadonlyMap<PlayerId, SimPlayerState>, registry: ContentRegistry): void {
+    if (this.alwaysVisible) return;
     this.refreshSharing();
     const update = ++this.updateNumber;
     let count = 0;
@@ -141,7 +159,8 @@ export class FogOfWarSystem {
       if (!owner) continue;
       const def = playersById.get(ownerId)?.resolvedDefs.get(entity.defId) ?? registry.entities.get(entity.defId);
       if (!def || def.visionRadiusTiles <= 0) continue;
-      const x = milliToTile(entity.x), y = milliToTile(entity.y), radius = def.visionRadiusTiles;
+      const x = milliToTile(entity.x), y = milliToTile(entity.y);
+      const radius = def.visionRadiusTiles + highGroundSight(this.elevation?.[y * this.width + x] ?? Math.trunc(entity.z / 750));
       count++;
       const old = this.sources.get(entity.id);
       if (old) {

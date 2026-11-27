@@ -120,12 +120,15 @@ export class EconomyManager {
     if (!home || !workers.length || frame.rules.microDepth === 0 ||
         AGE_ORDER.indexOf(view.age) < AGE_ORDER.indexOf('feudal')) return;
     const centers = frame.own.filter(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
-    if (centers.length !== 1 || !finished(centers[0]!)) return;
+    const treaty = (view.treatyRemainingTicks ?? 0) > 30 * SIM_TPS;
+    if (!centers.length || centers.length >= (treaty && workers.length >= 24 ? 3 : 2) || centers.some(e => !finished(e))) return;
     if (view.visibleEnemies.some(e => frame.enemyDefs.get(e.defId)?.combat && distance2(e, home) <= 10_000 ** 2)) return;
     const center = frame.buildings.find(d => d.production?.canAdvanceAge);
     const foodPerWorker = frame.defs.get(workers[0]!.defId)?.cost?.food ?? 0;
     if (!center?.cost || !frame.budget.canAfford(center.cost)) return;
     const cash = frame.budget.funds;
+    if (treaty && workers.length >= 8 && TYPES.every(k => cash[k] >=
+        center.cost![k] + (nextAgeCost?.[k] ?? 0) + (k === 'food' ? 2 * foodPerWorker : 0))) return center;
     if (view.age === 'feudal') {
       const farmers = workers.filter(w => this.jobs.get(w.id)?.type === 'food').length;
       // An extra queue needs working farms and room for two houses. Keep the

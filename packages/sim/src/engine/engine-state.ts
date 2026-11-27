@@ -4,6 +4,7 @@ import type {
   EntityId,
   MapDocument,
   MarketPrices,
+  ReplayDocument,
   SimEvent,
   TickCommandBundle,
   VictoryCountdown,
@@ -15,6 +16,9 @@ import { MarchPlanner } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimInitConfig } from '../types.js';
 import { MovementPhase } from './movement-phase.js';
+import type { MatchAnalyticsTracker } from './match-analytics.js';
+import { treatyTicks } from './match-setup.js';
+import { SeasonSystem } from '../systems/seasons.js';
 
 export const BASE_MARKET_PRICES: Readonly<MarketPrices> = { food: 100, wood: 100, stone: 130 };
 
@@ -47,6 +51,11 @@ export class EngineState {
   readonly initSeed: number;
   readonly victoryMode: VictoryMode;
   readonly diplomacyLocked: boolean;
+  readonly replayRules: Pick<ReplayDocument, 'victoryMode' | 'maxPopulationCap' | 'diplomacyLocked' |
+    'startingAge' | 'startingResourcesMode' | 'revealMode' | 'treatyMinutes' | 'seasonsEnabled'>;
+  readonly seasons?: SeasonSystem;
+  treatyRemainingTicks: number;
+  analytics?: MatchAnalyticsTracker;
   readonly marketPrices: MarketPrices = { ...BASE_MARKET_PRICES };
   victoryCountdown?: VictoryCountdown;
   gameOver?: Readonly<Extract<SimEvent, { type: 'game_over' }>>;
@@ -58,6 +67,15 @@ export class EngineState {
     this.maxPopCap = config.maxPopulationCap ?? 200;
     this.victoryMode = config.victoryMode ?? 'standard';
     this.diplomacyLocked = config.diplomacyLocked ?? false;
+    this.replayRules = {
+      victoryMode: config.victoryMode, maxPopulationCap: config.maxPopulationCap,
+      diplomacyLocked: config.diplomacyLocked, startingAge: config.startingAge,
+      startingResourcesMode: config.startingResourcesMode, revealMode: config.revealMode,
+      treatyMinutes: config.treatyMinutes, seasonsEnabled: config.seasonsEnabled,
+    };
+    this.treatyRemainingTicks = treatyTicks(config.treatyMinutes);
+    if (config.seasonsEnabled) this.seasons = new SeasonSystem();
+    if (config.revealMode && config.revealMode !== 'normal') this.flags = Object.freeze({ ...this.flags, revealMode: config.revealMode });
     this.march = new MarchPlanner(nav);
     for (const civ of registry.civilizations.values()) {
       this.uniqueUnits.add(civ.uniqueUnitId);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FogState, type EntityRenderState, type MapDocument } from '@empire/contracts';
 import type { TerrainRig } from './terrain-builder.js';
+import type { EntityGroup } from './render-budget.js';
 
 export type NavalKind = 'ship' | 'fish';
 
@@ -11,9 +12,10 @@ export function navalKind(tags?: readonly string[]): NavalKind | undefined {
 
 interface NavalNode {
   entity: EntityRenderState;
-  root: THREE.Group;
+  root: EntityGroup;
   model: THREE.Group;
   fog: { state: number };
+  inView: boolean;
   readonly currentYaw: number;
 }
 
@@ -176,7 +178,7 @@ export class NavalVisuals {
     for (const rig of this.rigs.values()) {
       const {node} = rig;
       const {root, model} = node;
-      const shown = root.visible && node.fog.state === FogState.VISIBLE;
+      const shown = node.inView && node.fog.state === FogState.VISIBLE;
       if (!shown) { rig.inView = false; continue; }
       const {x,z} = root.position;
       if (dt > 0 && rig.inView) {
@@ -199,6 +201,7 @@ export class NavalVisuals {
                            rig.origin.z+.067*Math.sin(yaw));
         model.rotation.set(Math.sin(t)*.024,yaw,Math.sin(t*1.42)*.037,'YXZ');
       }
+      root.invalidateMatrix();
       if (rig.kind === 'ship' && s < .025) continue;
       this.centres.setXYZW(count,x,y,z,yaw);
       this.shapes.setXYZW(count,rig.width,rig.length,rig.kind==='fish' ? -1 : s,rig.phase);

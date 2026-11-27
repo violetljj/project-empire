@@ -66,9 +66,9 @@ export function fieldTemplate(original: THREE.BufferGeometry): THREE.BufferGeome
   return template;
 }
 
-// The authored earth bank spans nearly three tiles in a single edge. Add vertices
-// on folded ground, while keeping bind-pose heights for ResourceVisual.harvestRows.
-function fitField(root: THREE.Group, model: THREE.Group, width: number, depth: number, terrain: TerrainRig): void {
+// A field or stake row spans the fold between terrain triangles. Add vertices on
+// folded ground while keeping bind-pose heights for ResourceVisual.harvestRows.
+function conformFootprint(root: THREE.Group, model: THREE.Group, width: number, depth: number, terrain: TerrainRig): void {
   const { x, y, z } = root.position;
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(root.quaternion);
   let residual = 0;
@@ -258,12 +258,13 @@ export class BuildingFoundations {
     const width = e.footprintTilesX ?? 2, depth = e.footprintTilesY ?? 2;
     const { x, z } = root.position;
     const coastal = rule === 'coastal';
-    const base: BuildingBase = { x, z, halfX: width / 2, halfZ: depth / 2, blend: !coastal && e.defId !== 'farm' && !/_(wall|gate)$/.test(e.defId) };
-    const height = fitBuildingFootprint(root, width, depth, e.defId === 'farm', terrain, coastal ? dockDeckLevel(model) : undefined);
+    const followsSlope = e.defId === 'farm' || e.defId === 'field_stakes';
+    const base: BuildingBase = { x, z, halfX: width / 2, halfZ: depth / 2, blend: !coastal && !followsSlope && !/_(wall|gate)$/.test(e.defId) };
+    const height = fitBuildingFootprint(root, width, depth, followsSlope, terrain, coastal ? dockDeckLevel(model) : undefined);
     marks.quaternion.identity();
     marks.position.set(0, 0.034, 0);
-    if (e.defId === 'farm') {
-      fitField(root, model, width, depth, terrain);
+    if (followsSlope) {
+      conformFootprint(root, model, width, depth, terrain);
       return { group: model, base };
     }
 
@@ -550,6 +551,7 @@ export class BuildingLifecycleFx {
   private readonly emitter = new THREE.Vector3();
   private readonly width: number;
   private readonly depth: number;
+  private readonly stakes: boolean;
   private readonly hearth?: string;
   private readonly gate?: GateRig;
   private gateTarget = 0;
@@ -565,6 +567,7 @@ export class BuildingLifecycleFx {
     private readonly vfx: VfxSystem, private readonly surface: EntitySurface) {
     this.width = e.footprintTilesX ?? 2;
     this.depth = e.footprintTilesY ?? 2;
+    this.stakes = e.defId === 'field_stakes';
     this.phase = (e.id * 0.61803398875) % 1;
     this.nextPuff = 1.2 + 4 * this.phase;
     this.hearth = ['blacksmith', 'town_center', 'house'].includes(e.defId) ? e.defId : undefined;
@@ -572,19 +575,22 @@ export class BuildingLifecycleFx {
     this.gate = gateRigs.get(model);
   }
 
-  sync(e: EntityRenderState, visible: boolean): void {
+  sync(e: EntityRenderState, visible: boolean): boolean {
     const progress = e.constructionProgress ?? 1;
+    let changed = this.progress !== progress;
     if (progress < 1) {
-      if (!this.site) {
-        this.site = constructionSite(this.assets, this.width, this.depth, this.modelHeight);
-        this.root.add(this.site.group);
+      if (!this.clip) {
+        if (!this.stakes) {
+          this.site = constructionSite(this.assets, this.width, this.depth, this.modelHeight);
+          this.root.add(this.site.group);
+        }
         this.clip = new THREE.Plane(new THREE.Vector3(0, -1, 0));
         this.surface.setClipPlane(this.clip);
       }
-      this.site.group.visible = visible;
-      this.clip!.constant = this.root.position.y + 0.085 + progress * this.modelHeight;
-    } else if (this.site) {
-      this.site.dispose();
+      if (this.site) this.site.group.visible = visible;
+      this.clip.constant = this.root.position.y + 0.085 + progress * this.modelHeight;
+    } else if (this.clip) {
+      this.site?.dispose();
       this.site = undefined;
       this.clip = undefined;
       this.surface.setClipPlane(null);
@@ -604,38 +610,48 @@ export class BuildingLifecycleFx {
         this.lock = bronzeLock();
         this.lock.position.y = this.modelHeight + 0.045;
         this.root.add(this.lock);
+        changed = true;
       }
       if (this.lock) this.lock.visible = active && !!e.gateLocked;
     }
     this.bell = active && e.defId === 'town_center' && !!e.townBellActive;
     if (!this.halo && active && (this.gateTarget || this.bell)) {
       this.halo = groundHalo(this.gate ? 0.48 : 0.89, this.gate ? 0xe5be77 : 0xff9c54);
+      if (this.gate) this.halo.scale.set(0.30, 1, 0.47);
       this.root.add(this.halo);
+      changed = true;
     }
     if (this.halo) this.halo.visible = active && (this.bell || !!this.gate && this.gateTravel > 0.03);
 
     const ratio = progress < 1 ? 1 : e.hp / Math.max(1, e.maxHp);
     const stage = ratio >= 0.75 ? 0 : ratio >= 0.5 ? 1 : ratio >= 0.25 ? 2 : 3;
-    if (stage === this.damage) return;
+    if (stage === this.damage) return changed;
     this.damage = stage;
     this.surface.setTint(CHAR[stage]);
-    if (stage < 3) this.model.rotation.z = 0;
+    if (stage < 3 && this.model.rotation.z !== 0) {
+      this.model.rotation.z = 0;
+      changed = true;
+    }
     this.nextPuff = stage ? this.phase * 0.24 : 2 + 4 * this.phase;
+    return changed;
   }
 
-  frame(dt: number, visible: boolean): void {
-    if (!visible || this.progress < 1) return;
+  frame(dt: number, visible: boolean): boolean {
+    if (!visible || this.progress < 1) return false;
     this.clock += dt;
+    let changed = false;
     if (this.gate && this.gateTravel !== this.gateTarget) {
       const p = THREE.MathUtils.damp(this.gateTravel, this.gateTarget, 6.2, dt);
       this.gateTravel = Math.abs(p - this.gateTarget) < 0.002 ? this.gateTarget : p;
       const eased = THREE.MathUtils.smoothstep(this.gateTravel, 0, 1);
       if (this.gate.stone) this.gate.pivots[0]!.position.y = eased * this.gate.lift;
-      else this.gate.pivots.forEach((pivot, i) => { pivot.rotation.y = (i ? -1 : 1) * eased * 1.48; });
+      else for (let i = 0; i < this.gate.pivots.length; i++) {
+        this.gate.pivots[i]!.rotation.y = (i ? -1 : 1) * eased * 1.48;
+      }
+      changed = true;
     }
     if (this.halo && this.gate) {
       this.halo.visible = this.gateTravel > 0.03;
-      this.halo.scale.set(0.30, 1, 0.47);
       this.halo.material.opacity = this.gateTravel * 0.44;
     } else if (this.halo && this.bell) {
       const cycle = (this.clock * 0.76) % 1;
@@ -643,13 +659,15 @@ export class BuildingLifecycleFx {
       this.halo.scale.set(radius, 1, radius);
       this.halo.material.opacity = 0.67 * Math.sin(Math.PI * cycle);
       this.halo.material.color.setRGB(1, 0.41 - cycle * 0.25, 0.075);
+      changed = true;
     }
-    if (!this.damage && !this.hearth) return;
+    if (!this.damage && !this.hearth) return changed;
     if (this.damage === 3) {
       this.model.rotation.z = (0.042 + 0.008 * Math.sin(this.clock * 3 + this.phase)) * (this.phase < 0.5 ? -1 : 1);
+      changed = true;
     }
     this.nextPuff -= dt;
-    if (this.nextPuff > 0) return;
+    if (this.nextPuff > 0) return changed;
 
     const { x, y, z } = this.root.position;
     if (!this.damage) {
@@ -662,7 +680,7 @@ export class BuildingLifecycleFx {
       }
       this.vfx.spawnSmokePuff(this.emitter.x, this.emitter.y, this.emitter.z, 'hearth');
       this.nextPuff = 4.5 + Math.random() * 2.7;
-      return;
+      return changed;
     }
 
     const fx = x + Math.sin(this.clock * 3) * this.width * 0.19;
@@ -671,6 +689,7 @@ export class BuildingLifecycleFx {
     this.vfx.spawnSmokePuff(fx, fy, fz, this.damage === 1 ? 'ash' : 'soot');
     if (this.damage >= 2) this.vfx.spawnSmokePuff(fx, fy - 0.08, fz, 'flame');
     this.nextPuff = this.damage === 1 ? 1.45 : this.damage === 2 ? 0.36 : 0.15;
+    return changed;
   }
 
   startCollapse(): void {
@@ -685,9 +704,11 @@ export class BuildingLifecycleFx {
     const lean = (this.phase < 0.5 ? -1 : 1) * 0.16 * t;
     this.model.position.y = -drop;
     this.model.rotation.z = this.collapseTilt + lean;
-    if (this.site && this.clip) {
+    if (this.site) {
       this.site.group.position.y = -drop;
       this.site.group.rotation.z = lean;
+    }
+    if (this.clip) {
       this.clip.constant = this.root.position.y + 0.085 + this.progress * this.modelHeight - drop;
     }
     if (!this.impact && t >= 0.58) {

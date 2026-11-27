@@ -6,11 +6,11 @@ import { CombinedArms, type BattleOrders } from './combined-arms.js';
 import { attackableOnRaid, deployFieldParties, layFieldworks } from './civ-fieldcraft.js';
 import { WorkerShelter } from './worker-shelter.js';
 import { RamCrews } from './ram-crews.js';
+import { treatyActive, TreatyMuster } from './treaty-muster.js';
 import type { Posture } from './strategic-posture.js';
 import type { ScoutMemory } from './scout-memory.js';
 import { breaksBuildings, clearSiegeShot, escorted, exposedAtFort, structurePriority } from './siege-support.js';
 export { clearSiegeShot } from './siege-support.js';
-
 type Unit = VisibleEntityView;
 const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const ids = (units: readonly Unit[]) => units.map(u => u.id);
@@ -45,17 +45,16 @@ function away(frame: AIFrame, from: Vec2i, threat: Vec2i, distance: number): Vec
 interface LastOrder {
   key: string;
   tick: number;
-  // Only explicit focus fire needs cancellation when sight breaks.
   focus?: { id: number; x: number; y: number };
 }
 
 export class TacticalMicro {
   readonly fieldworks = layFieldworks;
+  private readonly treaty = new TreatyMuster();
   private readonly combined = new CombinedArms();
   private readonly ramCrews = new RamCrews();
   private previousOpponents = new Set<number>();
   private readonly orders = new Map<number, LastOrder>();
-
   private readonly shelter = new WorkerShelter();
   private readonly manualSiege = new Set<number>();
   private scoutId?: number;
@@ -65,10 +64,8 @@ export class TacticalMicro {
   }
   private retreatUntil = -1;
   private readonly waves = new AssaultWaves();
-  // PlayerView exposes unit actions. Remember the global cooldown for commands we issued.
   private readonly nextAbility = new Map<number, number>();
   private lastSpread = -1000;
-
   private move(frame: AIFrame, group: readonly Unit[], key: string, target: Vec2i,
     assault: boolean, formation: FormationType, interval: number): boolean {
     const units = group.filter(u => this.ready(frame, u, key, interval));
@@ -238,10 +235,10 @@ export class TacticalMicro {
   }
 
   defend(frame: AIFrame, memory: ScoutMemory, abilities: Iterable<AbilityDef>): void {
+    if (treatyActive(frame.view)) return;
     this.siegeDiscipline(frame);
     const scout = frame.army.find(u => u.id === this.scoutId);
     const skills = [...abilities];
-    // Emergency escape precedes build orders and normal scouting in the shared APM budget.
     if (scout) this.protectScout(frame, memory, scout, skills);
     this.breakLostFocus(frame);
     const home = frame.home;
@@ -256,8 +253,10 @@ export class TacticalMicro {
       const def = frame.enemyDefs.get(e.defId);
       return def?.kind === 'unit' && def.combat && !def.gatherer;
     });
-    const invaders = enemies.filter(e => sq(home, e) < 10_000 ** 2 &&
-      (e.action === 'attacking' || sq(home, e) < 6300 ** 2));
+    const alarm = frame.view.waterFrozen ? 12_000 : 10_000;
+    const immediate = frame.view.waterFrozen ? 8000 : 6300;
+    const invaders = enemies.filter(e => sq(home, e) < alarm ** 2 &&
+      (e.action === 'attacking' || sq(home, e) < immediate ** 2));
     this.retreatFromForts(frame, memory, enemies);
     this.ramCrews.update(frame, memory, this.scoutId);
     const fieldTroops = frame.army.filter(u => u.id !== scout?.id && !this.ramCrews.boarding(u.id) &&
@@ -275,14 +274,13 @@ export class TacticalMicro {
       const defenders = [...responders].sort((a, b) => sq(target, a) - sq(target, b) || a.id - b.id)
         .slice(0, Math.max(2, invaders.length * 2));
       if (frame.rules.microDepth) {
-        const nearHome = frame.view.visibleEnemies.filter(e => sq(home, e) < 10_000 ** 2);
+        const nearHome = frame.view.visibleEnemies.filter(e => sq(home, e) < alarm ** 2);
         this.combined.engage(frame, defenders, nearHome, this.battleOrders(frame), true);
       } else this.focus(frame, defenders, target);
       frame.budget.hold(ids(defenders));
     }
   }
 
-  /** Concentrate fire on vulnerable specialists; raiders give exposed workers first priority. */
   private target(frame: AIFrame, from: Vec2i, choices: readonly Unit[], raid: boolean): Unit | undefined {
     let best: Unit | undefined, bestScore = -Infinity;
     for (const enemy of choices) {
@@ -336,7 +334,6 @@ export class TacticalMicro {
       const weapon = def?.combat?.weapons[0];
       if (def?.kind !== 'unit' || !weapon || def.gatherer) return false;
       // A mounted defender can close several tiles in the time it takes to turn.
-      // Break contact before aggro if its speed allows it to run the scout down.
       const speed = def.locomotion?.speedMilliPerTick ?? 0;
       const fast = speed * 10 >= (frame.defs.get(scout.defId)?.locomotion?.speedMilliPerTick ?? 1) * 8;
       const reach = fast ? Math.max(def.combat!.aggroRangeMilli + speed * 18, weapon.maxRangeMilli + 3000) : weapon.maxRangeMilli + 2000;
@@ -600,6 +597,10 @@ export class TacticalMicro {
   maneuver(frame: AIFrame, memory: ScoutMemory, posture: Posture): void {
     const home = frame.home;
     if (!home || !frame.army.length) return;
+    if (treatyActive(frame.view)) {
+      this.treaty.stage(frame, memory);
+      return;
+    }
     deployFieldParties(frame, memory, posture, this.battleOrders(frame));
     const mobile = frame.army.filter(e => !frame.defs.get(e.defId)?.tags.includes('siege') && !this.ramCrews.boarding(e.id));
     const needEscorts = mobile.length < frame.army.length &&
@@ -641,7 +642,6 @@ export class TacticalMicro {
       this.advance(frame, memory, main, false);
     }
     if (scout) this.scout(frame, memory, scout, home);
-    // Forget orders for casualties; controllers are long-lived across the four ages.
     const living = new Set(frame.own.map(e => e.id));
     for (const id of this.nextAbility.keys()) if (!living.has(id)) this.nextAbility.delete(id);
     for (const id of this.orders.keys()) if (!living.has(id)) this.orders.delete(id);

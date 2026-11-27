@@ -1,11 +1,13 @@
 import { AGE_ORDER, MILLI_TILE, type AgeId, type PlayerId } from '@empire/contracts';
 import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import { isBridgeProp } from '../nav/nav-grid.js';
 import type { applyAgeBranch } from '../systems/abilities-edicts.js';
 import { onCivAgeUp, onCivBuildingComplete } from '../systems/civ-hooks.js';
 import { veteranHitPoints } from '../systems/combat.js';
 import { recomputeProsperity } from '../systems/m10a-depth.js';
 import { dropHeldRelics } from '../systems/relic-monk.js';
+import { completeTacticsEntity, registerTacticsEntity, removeTacticsEntity } from '../systems/tactics-m10b.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { getElevationAtTile, type EngineState } from './engine-state.js';
 import { cancelMarch, releaseGarrison } from './unit-orders.js';
@@ -72,6 +74,8 @@ export function spawnEntityAtTile(
   };
 
   engine.entities.set(id, entity);
+  if (isBridgeProp(defId)) engine.nav.stampBridge(tileX, tileY, def.footprint.tilesX, def.footprint.tilesY);
+  registerTacticsEntity(engine, entity);
   if (owner && isComplete && (def.prosperityPoints || def.tags.includes('town_center'))) {
     recomputeProsperity(engine, owner);
   }
@@ -88,11 +92,17 @@ export function spawnEntityAtTile(
 }
 
 export function killEntity(engine: SimEngine, state: EngineState, entity: SimEntity): void {
+  if (entity.action === 'dead') return;
   state.carriedFarmIds.delete(entity.id);
   cancelMarch(state, entity);
   entity.hp = 0;
+  removeTacticsEntity(engine, entity);
   engine.entities.markDead(entity);
   const def = engine.getDefForEntity(entity);
+  state.analytics?.recordLoss(entity, def);
+  if (isBridgeProp(entity.defId) && entity.tileX !== undefined && entity.tileY !== undefined) {
+    engine.nav.stampBridge(entity.tileX, entity.tileY, def.footprint.tilesX, def.footprint.tilesY, -1);
+  }
   const owner = engine.players.get(entity.ownerId);
   if (owner && entity.isComplete && (def.prosperityPoints || def.tags.includes('town_center'))) {
     recomputeProsperity(engine, owner);
@@ -132,6 +142,7 @@ export function killEntity(engine: SimEngine, state: EngineState, entity: SimEnt
 
 export function resourceDepleted(engine: SimEngine, state: EngineState, node: SimEntity): void {
   cancelMarch(state, node);
+  removeTacticsEntity(engine, node);
   engine.entities.markDead(node);
   const def = engine.getDefForEntity(node);
   if (def.resourceNode?.clearsObstacleOnDeplete && def.footprint.blocksMovement &&
@@ -214,12 +225,14 @@ export function recomputePopulations(engine: SimEngine, state: EngineState): voi
   }
   for (const p of engine.players.values()) {
     p.populationCap = Math.min(state.maxPopCap, p.populationCap);
+    state.analytics?.recordPopulation(p.playerId, p.population);
   }
 }
 
 export function setAge(engine: SimEngine, state: EngineState, player: SimPlayerState, newAge: AgeId): void {
   const advancing = AGE_ORDER.indexOf(newAge) > AGE_ORDER.indexOf(player.age);
   player.age = newAge;
+  state.analytics?.recordAge(player.playerId, newAge, engine.tick);
   rebuildResolvedDefs(engine, player);
   recomputePopulations(engine, state);
   state.pendingEvents.push({ type: 'age_advanced', tick: engine.tick, playerId: player.playerId, newAge });
@@ -227,6 +240,7 @@ export function setAge(engine: SimEngine, state: EngineState, player: SimPlayerS
 }
 
 export function buildingCompleted(engine: SimEngine, state: EngineState, site: SimEntity, advance: typeof applyAgeBranch): void {
+  completeTacticsEntity(engine, site);
   engine.entities.roster.buildingTopologyVersion++;
   recomputePopulations(engine, state);
   const owner = engine.players.get(site.ownerId);

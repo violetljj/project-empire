@@ -6,7 +6,15 @@ import { SimEngine } from '../src/engine.js';
 import { EntityStore } from '../src/engine/entity-store.js';
 import { computeInfluenceBonuses } from '../src/systems/influence.js';
 
-const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+const registry = new ContentRegistry([{
+  ...BASE_CONTENT_PACK,
+  civilizations: BASE_CONTENT_PACK.civilizations.map(civ => civ.id === 'aegis_kingdom' ? {
+    ...civ,
+    // Pin the economy used by the replay fixture independently of live balance patches.
+    startingResources: { food: 200, wood: 200, gold: 100, stone: 200 },
+    modifiers: civ.modifiers.filter(modifier => !modifier.stat.startsWith('gatherer.gatherPerTickMilli.')),
+  } : civ),
+}]);
 const placements = [
   ['town', 'town_center', 0, 1, 1], ['enemyTown', 'town_center', 1, 33, 33],
   ['king', 'king', 0, 5, 2], ['enemyKing', 'king', 1, 32, 35],
@@ -42,7 +50,8 @@ const orders = new Map<number, SimCommand[]>([
   [1199, [{ type: 'debug_kill_entities', playerId: 0, entityIds: [id('enemyKing')] }]],
 ]);
 
-// Public computeStateHash() after these ticks, captured before the roster/phase optimizations.
+// The original 1,200-tick fixture hashes also match the pre-M13 kernel (b2bfa24)
+// with the pinned opening economy above.
 const referenceHashes = new Map([
   [1, 1853818819], [66, 3254132107], [121, 2441092394], [123, 925178651],
   [162, 2696526764], [222, 3419413776], [1200, 2921584040],

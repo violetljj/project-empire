@@ -159,14 +159,15 @@ export class VillagerRoleVisuals {
     this.chest.add(this.chestOutfit, this.packMount);
   }
 
-  sync(entity: EntityRenderState, visible: boolean): void {
+  sync(entity: EntityRenderState, visible: boolean): boolean {
     this.head.visible = this.chest.visible = visible;
     const carried = (entity.carryAmount ?? 0) > 0 ? entity.carryType : undefined;
     this.packMount.visible = visible && Boolean(carried);
-    if (!visible) return;
+    if (!visible) return false;
 
     const role = entity.villagerRole ?? 'idle';
-    if (role !== this.role) {
+    const changedRole = role !== this.role;
+    if (changedRole) {
       this.role = role;
       this.head.clear();
       this.chestOutfit.clear();
@@ -182,7 +183,9 @@ export class VillagerRoleVisuals {
       bag.rotation.z = -0.1;
       bag.scale.multiplyScalar(0.87);
       this.packMount.add(bag);
+      return true;
     }
+    return changedRole;
   }
 
   dispose(): void {

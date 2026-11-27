@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { createNavalFallback } from '../render/naval-fallback.js';
 import { CulturalFallbacks } from './cultural-fallbacks.js';
 import { createVolleyGunFallback } from './volley-gun-fallback.js';
+import { createTacticalFallback } from './tactical-fallbacks.js';
 import { isModelMesh, isModelSkin } from './model-nodes.js';
 import type { ContentRegistry } from '@empire/data';
 import {
@@ -220,11 +221,20 @@ export class AssetManager {
     return this.families.get(logicalKey)?.some(family => family.firstLoaded !== undefined) ?? false;
   }
 
-  createPropVisual(logicalKey: string): THREE.Group | null {
+  createPropVisual(logicalKey: string, teamIndex?: number): THREE.Group | null {
     const entry = this.resolveModelVariant(logicalKey, 'generic', 'dark', 0);
     const proto = entry ? this.prototypeCache.get(entry.id) : undefined;
-    if (!proto) return this.culturalFallbacks.create(logicalKey);
-    return cloneModel(proto);
+    if (!proto) {
+      const cultural = this.culturalFallbacks.create(logicalKey);
+      if (cultural) return cultural;
+      return logicalKey.startsWith('turret_') ? this.tacticalFallback(logicalKey, this.getTeamMaterial(teamIndex)) : null;
+    }
+    const group = cloneModel(proto);
+    if (teamIndex !== undefined) {
+      this.paintTeam(group, teamIndex);
+      if (entry && entry.scale !== 1) group.scale.setScalar(entry.scale);
+    }
+    return group;
   }
 
   getIconUrl(defId: string, archStyle: ArchStyleId = 'west_europe', age: AgeId = 'dark'): string | undefined {
@@ -298,17 +308,7 @@ export class AssetManager {
 
     if (proto) {
       const clonedRoot = cloneModel(proto);
-      // Pennants and sails are single sheets. Recolouring must keep their authored reverse face.
-      const paint = (mat: THREE.Material) => mat.name === TEAM_COLOR_MATERIAL_NAME ? this.getTeamMaterial(teamIndex,mat.side) : mat;
-      clonedRoot.traverse((obj) => {
-        if (isModelMesh(obj)) {
-          if (Array.isArray(obj.material)) {
-            obj.material = obj.material.map(paint);
-          } else if (obj.material && obj.material.name === TEAM_COLOR_MATERIAL_NAME) {
-            obj.material = paint(obj.material);
-          }
-        }
-      });
+      this.paintTeam(clonedRoot, teamIndex);
       if (entry && entry.scale !== 1) {
         clonedRoot.scale.setScalar(entry.scale);
       }
@@ -331,7 +331,22 @@ export class AssetManager {
     this.fallbackGeometry.delete(model);
   }
 
+  private paintTeam(root: THREE.Group, teamIndex: number | undefined): void {
+    // Pennants and sails are single sheets. Keep their authored reverse face.
+    const paint = (mat: THREE.Material) => mat.name === TEAM_COLOR_MATERIAL_NAME ? this.getTeamMaterial(teamIndex, mat.side) : mat;
+    root.traverse(obj => {
+      if (isModelMesh(obj)) obj.material = Array.isArray(obj.material) ? obj.material.map(paint) : paint(obj.material);
+    });
+  }
+
+  private tacticalFallback(key: string, team: THREE.Material): THREE.Group | null {
+    const group = createTacticalFallback(key, team);
+    if (group) this.fallbackGeometry.set(group, group.children.filter((obj): obj is THREE.Mesh => isModelMesh(obj)).map(obj => obj.geometry));
+    return group;
+  }
+
   private createFallbackMesh(entity: EntityRenderState, teamMat: THREE.MeshStandardMaterial): THREE.Group {
+    if (entity.defId === 'field_stakes') return this.tacticalFallback(entity.defId, teamMat)!;
     const cultural = this.culturalFallbacks.create(entity.defId);
     if (cultural) return cultural;
     let prototype = this.paintedFallbacks.get(entity.defId);

@@ -2,6 +2,7 @@ import { GAIA_PLAYER_ID, MILLI_TILE, PassabilityDomain, type MarketPrices, type 
 import { distMilli } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { BASE_MARKET_PRICES, type EngineState } from '../engine/engine-state.js';
+import type { MatchAnalyticsTracker } from '../engine/match-analytics.js';
 import { cancelMarch, marchingUnits, releaseGarrison } from '../engine/unit-orders.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { edictGoldIncome } from './abilities-edicts.js';
@@ -97,7 +98,8 @@ function assignTrade(engine: SimEngine, state: EngineState, player: SimPlayerSta
   }
 }
 
-function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState, bonuses: ReadonlyMap<number, number>): void {
+function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState, bonuses: ReadonlyMap<number, number>,
+  analytics?: MatchAnalyticsTracker): void {
   const home = engine.entities.get(cart.tradeHomeMarketId!);
   const remote = engine.entities.get(cart.tradeRemoteMarketId!);
   if (!home || home.ownerId !== cart.ownerId || !isMarket(engine, home) || !remote ||
@@ -122,7 +124,13 @@ function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState, bon
   } else {
     const cargo = cart.tradeCargoResource ?? 'gold';
     const value = tradeCargoValue(cart);
-    owner.resources[cargo] += cargo === 'gold' ? edictGoldIncome(engine.registry, owner, value) : value;
+    if (cargo === 'gold') {
+      const gold = edictGoldIncome(engine.registry, owner, value);
+      owner.resources.gold += gold;
+      analytics?.recordTradeGold(owner.playerId, gold);
+    } else {
+      owner.resources[cargo] += value;
+    }
     owner.resources.food += matchParam(engine, owner, 'tradeBonusFood');
     cart.tradeGoldCarried = 0;
   }
@@ -280,18 +288,21 @@ export function executeTradeCivicCommand(engine: SimEngine, state: EngineState, 
 }
 
 export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState, bonuses: ReadonlyMap<number, number>): void {
-  for (const entity of engine.entities.roster.tradeRepairGates) {
+  const { roster } = engine.entities;
+  for (const entity of roster.tradeRepairGates) {
     if (entity.action === 'dead') continue;
+    const gate = roster.isGate(entity);
+    if (!gate && entity.action !== 'trading' && entity.action !== 'repairing') continue;
     const owner = engine.players.get(entity.ownerId);
     if (!owner || !entity.isComplete || entity.garrisonedInId !== undefined) continue;
-    if (entity.action === 'trading') stepCart(engine, entity, owner, bonuses);
+    if (entity.action === 'trading') stepCart(engine, entity, owner, bonuses, state.analytics);
     if (entity.action === 'repairing' && !entity.waypoints.length && entity.targetEntityId !== undefined) {
       const target = engine.entities.get(entity.targetEntityId);
       if (target && !isWithinInteractReach(entity, engine.getDefForEntity(entity), target, engine.getDefForEntity(target))) {
         entity.waypoints = interactionPath(engine, entity, target);
       }
     }
-    if (!engine.getDefForEntity(entity).footprint.isGate) continue;
+    if (!gate) continue;
     syncGateAccess(engine, state, entity, owner);
     entity.gateOpen = false;
     if (entity.gateLocked) continue;

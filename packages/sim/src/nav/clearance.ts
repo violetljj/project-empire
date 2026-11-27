@@ -130,7 +130,9 @@ export function standingPoint(nav: NavGrid, p: Vec2i, profile: TravelProfile): V
 
 
 /** A new building can cover an existing unit. Find the nearest standing tile for evacuation. */
-export function exitPoint(nav: NavGrid, from: Vec2i, profile: TravelProfile): Vec2i | undefined {
+export function exitPoint(
+  nav: NavGrid, from: Vec2i, profile: TravelProfile, accept?: (point: Vec2i) => boolean,
+): Vec2i | undefined {
   const tx = milliToTile(from.x);
   const ty = milliToTile(from.y);
   let best: Vec2i | undefined;
@@ -143,7 +145,7 @@ export function exitPoint(nav: NavGrid, from: Vec2i, profile: TravelProfile): Ve
         const candidate = standingPoint(nav, { x: tileToMilliCenter(x), y: tileToMilliCenter(y) }, profile);
         if (!candidate) continue;
         const sq = (candidate.x - from.x) ** 2 + (candidate.y - from.y) ** 2;
-        if (sq < bestSq) { bestSq = sq; best = candidate; }
+        if (sq < bestSq && (!accept || accept(candidate))) { bestSq = sq; best = candidate; }
       }
     }
   }

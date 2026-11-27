@@ -5,7 +5,7 @@ import { THEMES, applyTheme, currentTheme, isReducedMotion, setReducedMotion, ty
 import './settings-menu.css';
 
 /** A single settings dialog shared by the home screen and the in-game toolbar. */
-export function mountSettingsMenu(onHome: () => void): { show(): void; hide(): void } {
+export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { show(): void; hide(): void } {
   const controls = document.querySelector<HTMLElement>('#top-bar .session-controls')!;
   const lobbyBtn = document.getElementById('btn-lobby')!;
 
@@ -61,8 +61,13 @@ export function mountSettingsMenu(onHome: () => void): { show(): void; hide(): v
         <output for="sp-sfx-volume" aria-hidden="true"></output>
       </div>
     </fieldset>
-    <footer class="sp-actions"><button type="button" data-home>返回主页</button></footer>`;
+    <footer class="sp-actions">
+      <button type="button" data-save-match hidden>保存进度</button>
+      <button type="button" data-home>返回主页</button>
+    </footer>`;
   dialog.appendChild(popover);
+  const save = popover.querySelector<HTMLButtonElement>('[data-save-match]')!;
+  save.addEventListener('click', () => { dialog.close(); onSave?.(); });
 
   const themeButtons = Array.from(popover.querySelectorAll<HTMLButtonElement>('.sp-theme'));
   const motion = popover.querySelector<HTMLInputElement>('#sp-motion')!;
@@ -88,6 +93,7 @@ export function mountSettingsMenu(onHome: () => void): { show(): void; hide(): v
   function open(inGame: boolean): void {
     if (dialog.open) return;
     dialog.dataset.location = inGame ? 'game' : 'home';
+    save.hidden = !inGame || !onSave;
     if (inGame) {
       const host = controls.getBoundingClientRect();
       const anchor = button.getBoundingClientRect();

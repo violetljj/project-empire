@@ -6,7 +6,6 @@ import type {
   MapDocument,
   MatchAnalytics,
   PlayerId,
-  PlayerView,
   RenderSnapshot,
   ReplayDocument,
   SimCommand,
@@ -20,12 +19,15 @@ import { EntityStore } from './engine/entity-store.js';
 import { rebuildResolvedDefs, recomputePopulations, spawnEntityAtTile } from './engine/entity-lifecycle.js';
 import { TickPipeline } from './engine/tick-pipeline.js';
 import { computeStateHash, exportReplay, getPlayerView, getRenderSnapshot } from './engine/snapshot-builder.js';
-import { NavGrid } from './nav/nav-grid.js';
+import { isBridgeProp, NavGrid } from './nav/nav-grid.js';
+import { emptyMatchAnalytics, MatchAnalyticsTracker } from './engine/match-analytics.js';
+import { placeStartingBuildings, startingResources } from './engine/match-setup.js';
 import { startCivHooks } from './systems/civ-hooks.js';
 import { initializeDiplomacy } from './systems/diplomacy.js';
 import { FogOfWarSystem, VersionedDiplomacy } from './systems/fog.js';
 import { startRegicide } from './systems/victory.js';
-import type { SimEntity, SimInitConfig, SimPlayerState, SimProjectile } from './types.js';
+import { initializeForestConcealment } from './systems/tactics-m10b.js';
+import type { SimEntity, SimInitConfig, SimPlayerState, SimPlayerView, SimProjectile } from './types.js';
 
 function describeOrders(commands: readonly SimCommand[]): string {
   const types = new Set(commands.map(cmd => cmd.type));
@@ -174,6 +176,7 @@ export class SimEngine {
   tick = 0;
 
   get debugFlags(): Readonly<DebugFlags> { return this.state.flags; }
+  get treatyRemainingTicks(): number { return this.state.treatyRemainingTicks; }
   /** Authoritative finish, retained even after a viewer consumes its event queue. */
   get officialResult() { return this.state.gameOver; }
 
@@ -204,8 +207,8 @@ export class SimEngine {
         colorIndex: pCfg.colorIndex,
         isAI: pCfg.isAI,
         aiDifficulty: pCfg.aiDifficulty,
-        age: 'dark',
-        resources: { ...civ.startingResources },
+        age: config.startingAge ?? 'dark',
+        resources: startingResources(civ.startingResources, config.startingResourcesMode),
         population: 0,
         populationCap: 0,
         researchedTechIds: new Set<string>(),
@@ -230,10 +233,15 @@ export class SimEngine {
 
     initializeDiplomacy(this.players);
     for (const p of this.players.values()) p.diplomacy = new VersionedDiplomacy(p.diplomacy);
-    this.fog = new FogOfWarSystem(config.map.width, config.map.height, Array.from(this.players.values()));
+    this.fog = new FogOfWarSystem(config.map.width, config.map.height, Array.from(this.players.values()), config.map.elevation);
+    if (config.revealMode && config.revealMode !== 'normal') this.fog.setInitialReveal(config.revealMode);
 
     // Spawn Gaia / Map placements
     for (const pl of config.map.placements) {
+      if (isBridgeProp(pl.defId) && !registry.entities.has(pl.defId)) {
+        this.nav.stampBridge(pl.tileX, pl.tileY);
+        continue;
+      }
       this.spawnEntityAtTile(pl.defId, pl.ownerId, pl.tileX, pl.tileY, true, pl.facingMilliDeg);
     }
 
@@ -271,9 +279,15 @@ export class SimEngine {
 
     this.pipeline = new TickPipeline(this, this.state);
     startRegicide(this, this.state);
+    placeStartingBuildings(this, config.startingAge);
     recomputePopulations(this, this.state);
+    initializeForestConcealment(this);
     this.fog.update(this.entities.roster.sightSources, this.players, this.registry);
-    if (!this.retainHistory) this.state.pendingEvents.length = 0;
+    if (this.retainHistory) {
+      this.state.analytics = new MatchAnalyticsTracker(this.players);
+      this.state.analytics.capture(this, 0);
+      this.pipeline.startAnalytics();
+    } else this.state.pendingEvents.length = 0;
   }
 
   setAIController(playerId: PlayerId, controller: SeatController): void {
@@ -343,6 +357,7 @@ export class SimEngine {
 
     this.pipeline.step();
     if (this.retainHistory) {
+      this.state.analytics!.step(this, this.state.gameOver);
       if (this.tick % 100 === 0) {
         this.state.checksums.push({ tick: this.tick, stateHash: this.computeStateHash() });
       }
@@ -365,7 +380,7 @@ export class SimEngine {
     return this.state.hashFarmCargo(computeStateHash(this, this.state));
   }
 
-  getPlayerView(playerId: PlayerId): PlayerView {
+  getPlayerView(playerId: PlayerId): SimPlayerView {
     return getPlayerView(this, this.state, playerId);
   }
 
@@ -379,27 +394,6 @@ export class SimEngine {
   }
 
   getMatchAnalytics(): MatchAnalytics {
-    return {
-      finalTick: this.tick,
-      sampleIntervalTicks: 600,
-      players: Array.from(this.players.values())
-        .sort((a, b) => a.playerId - b.playerId)
-        .map((p) => ({
-          playerId: p.playerId,
-          name: p.name,
-          civId: p.civId,
-          team: p.team,
-          colorIndex: p.colorIndex,
-          unitsKilled: 0,
-          unitsLost: 0,
-          buildingsDestroyed: 0,
-          buildingsLost: 0,
-          resourcesCollected: { food: 0, wood: 0, gold: 0, stone: 0 },
-          tradeGoldEarned: 0,
-          peakPopulation: p.population,
-          ageReachedTicks: { dark: 0 },
-          timeline: [],
-        })),
-    };
+    return this.state.analytics?.report(this) ?? emptyMatchAnalytics(this.officialResult?.tick ?? this.tick);
   }
 }

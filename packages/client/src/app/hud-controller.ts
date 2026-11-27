@@ -1,4 +1,4 @@
-import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type AIDifficulty, type AutopilotMode, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
+import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type AIDifficulty, type AutopilotMode, type EntityRenderState, type PlayerHudState, type RenderSnapshot, type SeasonId } from '@empire/contracts';
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
@@ -18,7 +18,7 @@ const resGoldEl = document.getElementById('res-gold')!;
 const resStoneEl = document.getElementById('res-stone')!;
 const resPopEl = document.getElementById('res-pop')!;
 const idleCountEl = document.getElementById('idle-vil-count')!;
-const idleBtnEl = document.getElementById('btn-idle-vil');
+const idleBtnEl = document.querySelector<HTMLButtonElement>('#btn-idle-vil');
 const civCrestSlotEl = document.getElementById('civ-crest-slot')!;
 const civBadgeEl = document.getElementById('civ-badge')!;
 const ageBadgeEl = document.getElementById('age-badge')!;
@@ -47,6 +47,9 @@ const autopilotIntent = document.createElement('span');
 const autopilotLevel = document.createElement('select');
 const autopilotMode = document.createElement('select');
 const civBuff = document.createElement('span');
+const seasonPill = document.createElement('span');
+const treatyPill = document.createElement('span');
+const seasonNames: Record<SeasonId, string> = { spring: '春霖', summer: '盛夏', autumn: '金秋', winter: '霜冬' };
 const prestigeButton = document.createElement('button');
 const prestigeValue = document.createElement('strong');
 const activeEdict = document.createElement('span');
@@ -59,7 +62,7 @@ let lastCivCrestId = '';
 function requestAutopilot(changeSettings = false): void {
   const snapshot = game.latestSnapshot;
   const player = snapshot?.players.find(p => p.playerId === snapshot.viewerPlayerId);
-  if (!player || player.defeated || game.matchEnded) return;
+  if (!player || player.defeated || game.matchEnded || game.readOnly) return;
   sendCommand({
     type: 'set_player_autopilot', playerId: player.playerId,
     enabled: changeSettings || !player.autopilotEnabled,
@@ -100,7 +103,7 @@ function mountAutopilot(): void {
 }
 
 function renderAutopilot(player: PlayerHudState): void {
-  autopilotButton.disabled = player.defeated || game.matchEnded;
+  autopilotButton.disabled = player.defeated || game.matchEnded || game.readOnly;
   const enabled = !!player.autopilotEnabled && !autopilotButton.disabled;
   autopilotButton.setAttribute('aria-pressed', String(enabled));
   autopilotStatus.hidden = !enabled;
@@ -165,7 +168,7 @@ function renderEdicts(player: PlayerHudState): void {
     prestigeValue.textContent = `${prestige}/100`;
     prestigeButton.style.setProperty('--prestige', `${prestige}%`);
   }
-  prestigeButton.disabled = player.defeated || game.matchEnded;
+  prestigeButton.disabled = player.defeated || game.matchEnded || game.readOnly;
   if (prestigeButton.disabled && edictPanel.matches(':popover-open')) edictPanel.hidePopover();
   const decree = player.activeEdict;
   activeEdict.hidden = !decree || decree.remainingTicks <= 0;
@@ -221,7 +224,8 @@ function setTickingValue(el: HTMLElement, value: number, text = String(value)): 
 }
 
 function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
-  updateGathererCounts(p0);
+  const readOnly = game.readOnly || game.matchEnded;
+  updateGathererCounts(readOnly ? undefined : p0);
   imperialPolicy.update(p0);
   renderAutopilot(p0);
   renderEdicts(p0);
@@ -238,10 +242,11 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
   setTickingValue(resPopEl, p0.population, `${p0.population} / ${p0.populationCap}`);
   resPopEl.closest('.population')?.classList.toggle('capped', p0.population >= p0.populationCap);
 
-  const idleCount = p0.idleVillagerIds.length;
+  const idleCount = readOnly ? 0 : p0.idleVillagerIds.length;
   idleCountEl.textContent = String(idleCount);
   idleCountEl.classList.toggle('zero', idleCount === 0);
   idleBtnEl?.classList.toggle('has-idle', idleCount > 0);
+  if (idleBtnEl) idleBtnEl.disabled = readOnly;
 
   const civ = registry.civilizations.get(p0.civId);
   if (lastCivCrestId !== p0.civId) {
@@ -254,6 +259,7 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
   agePipEls.forEach((pip, index) => pip.classList.toggle('on', index <= ageIndex));
 
   clockEl.textContent = formatClock(Math.floor(latestSnapshot.tick / SIM_TPS));
+  renderMatchRules(latestSnapshot);
   const countdown = latestSnapshot.victoryCountdown;
   victoryEl.hidden = !countdown;
   if (countdown) {
@@ -263,6 +269,20 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
     victoryClockEl.textContent = formatClock(Math.ceil(countdown.remainingTicks / SIM_TPS));
   }
   hashEl.textContent = `SYNC 0x${latestSnapshot.stateHash.toString(16).padStart(8, '0')}`;
+}
+
+function renderMatchRules({ season, waterFrozen, treatyRemainingTicks = 0 }: RenderSnapshot): void {
+  seasonPill.hidden = !season;
+  if (season) {
+    if (seasonPill.dataset.season !== season) seasonPill.dataset.season = season;
+    const label = season === 'winter' && waterFrozen ? '霜冬·冰封' : seasonNames[season];
+    if (seasonPill.textContent !== label) seasonPill.textContent = label;
+  }
+  treatyPill.hidden = treatyRemainingTicks <= 0;
+  if (treatyRemainingTicks > 0) {
+    const label = `停战 ${formatClock(Math.ceil(treatyRemainingTicks / SIM_TPS))}`;
+    if (treatyPill.textContent !== label) treatyPill.textContent = label;
+  }
 }
 
 function formatClock(seconds: number): string {
@@ -420,8 +440,12 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState, sn
 export function updateHud(): void {
   const { latestSnapshot, selectedIds } = game;
   if (!latestSnapshot) return;
-  const p0 = latestSnapshot.players.find((p) => p.playerId === latestSnapshot.viewerPlayerId);
-  if (!p0) return;
+  const p0 = latestSnapshot.players.find(p => p.playerId === latestSnapshot.viewerPlayerId) ?? latestSnapshot.players[0];
+  if (!p0) {
+    selectionPanelEl.hidden = true;
+    clearCommandSelection();
+    return;
+  }
   renderTopBar(latestSnapshot, p0);
   eventTicker.update(latestSnapshot);
 
@@ -438,7 +462,7 @@ export function updateHud(): void {
     return;
   }
   renderSelectionDetails(sel, p0, latestSnapshot);
-  if (game.matchEnded) clearCommandSelection();
+  if (game.matchEnded || game.readOnly) clearCommandSelection();
   else renderCommandButtons(sel.filter(e => e.ownerId === p0.playerId), p0, updateHud);
 }
 
@@ -451,6 +475,8 @@ export function resetHudForSession(): void {
   activeEdict.hidden = true;
   victoryEl.hidden = true;
   civBuff.hidden = true;
+  seasonPill.hidden = true;
+  treatyPill.hidden = true;
   autopilotStatus.hidden = true;
   autopilotButton.disabled = true;
   autopilotButton.setAttribute('aria-pressed', 'false');
@@ -487,6 +513,13 @@ export function mountHudChrome(): void {
   civBuff.setAttribute('role', 'timer');
   civBuff.setAttribute('aria-label', '文明增益剩余时间');
   clockEl.before(civBuff);
+  seasonPill.id = 'season-pill';
+  seasonPill.hidden = true;
+  seasonPill.title = '当前季节';
+  treatyPill.id = 'treaty-pill';
+  treatyPill.hidden = true;
+  treatyPill.title = '停战剩余时间';
+  clockEl.before(seasonPill, treatyPill);
   mountBuildTabs();
 }
 

@@ -1,18 +1,20 @@
 import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type ResourceType } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { canHideInForest } from '../systems/tactics-m10b.js';
 
 // One bit per live list. Definition roles never depend on an entity's current job or owner.
 const enum Role {
   Unit, Building, Mobile, Actor, Wildlife, Waystation, Healer, Monastery, Relic, SacredSite,
   Wonder, Force, FoodDrop, TechNeighbor, House, MilitaryUnit, AuraBuilding, ProductionHost,
-  TradeRepairGate, DropOff, Gatherer, WorkerCandidate, StaticResource, SightCandidate, Population, Count,
+  TradeRepairGate, DropOff, Gatherer, WorkerCandidate, StaticResource, SightCandidate, Population, Concealable, Count,
 }
 const bit = (role: Role) => 1 << role;
 const STATIC_CHANGE_WINDOW = 1024;
 
 interface DefinitionRoles {
   mask: number;
+  gate: boolean;
   mapObjective: boolean;
   resourceType?: ResourceType;
   vision: number;
@@ -52,7 +54,8 @@ function classify(def: EntityDef, researchHosts: Set<string>, fieldBuilderTags: 
   }
   if (def.visionRadiusTiles > 0 || def.isTradeWaystation) mask |= bit(Role.SightCandidate);
   if (def.populationCost || def.populationProvided) mask |= bit(Role.Population);
-  return { mask, resourceType: def.resourceNode?.resourceType, vision: def.visionRadiusTiles,
+  if (canHideInForest(def)) mask |= bit(Role.Concealable);
+  return { mask, gate: def.footprint.isGate, resourceType: def.resourceNode?.resourceType, vision: def.visionRadiusTiles,
     mapObjective: !!def.isTradeWaystation || sacred || def.tags.includes('neutral_market') };
 }
 
@@ -95,6 +98,7 @@ class TickRoster {
   readonly techNeighbors = this.lists[Role.TechNeighbor]!;
   readonly houses = this.lists[Role.House]!;
   readonly militaryUnits = this.lists[Role.MilitaryUnit]!;
+  readonly concealableUnits = this.lists[Role.Concealable]!;
   readonly auraBuildings = this.lists[Role.AuraBuilding]!;
   readonly productionHosts = this.lists[Role.ProductionHost]!;
   readonly tradeRepairGates = this.lists[Role.TradeRepairGate]!;
@@ -125,17 +129,31 @@ class TickRoster {
 
   liveResourcesByType(type: ResourceType): readonly SimEntity[] { return this.byResource[type]; }
 
+  trackBuilder(entity: SimEntity): void {
+    const candidates = this.lists[Role.WorkerCandidate]!;
+    if (!(this.definitions.get(entity.defId)!.mask & bit(Role.WorkerCandidate)) && !candidates.includes(entity)) {
+      updateSorted(candidates, entity, true);
+    }
+  }
+
   isStaticResource(entity: SimEntity): boolean {
     return !!(this.definitions.get(entity.defId)!.mask & bit(Role.StaticResource));
   }
 
+  isGate(entity: SimEntity): boolean {
+    return this.definitions.get(entity.defId)!.gate;
+  }
+
   get liveBuildersAndGatherers(): readonly SimEntity[] {
     const candidates = this.lists[Role.WorkerCandidate]!;
-    const onlyGatherers = candidates.length === this.liveGatherers.length;
     // Completing a landmark can spawn units. Economy processes the workers present at phase entry.
     this.workerFrame.length = 0;
+    let nextGatherer = 0;
     for (const e of candidates) {
-      if (onlyGatherers || e.action === 'building' || (this.definitions.get(e.defId)!.mask & bit(Role.Gatherer))) {
+      if (this.liveGatherers[nextGatherer] === e) {
+        nextGatherer++;
+        this.workerFrame.push(e);
+      } else if (e.action === 'building') {
         this.workerFrame.push(e);
       }
     }
@@ -187,6 +205,7 @@ class TickRoster {
     if (def.resourceType) updateSorted(this.byResource[def.resourceType], entity, add);
     let mask = def.mask;
     if (entity.productionQueue.length || !add) mask |= bit(Role.ProductionHost);
+    if (!add) mask |= bit(Role.WorkerCandidate);
     if (mask & (bit(Role.Building) | bit(Role.FoodDrop) | bit(Role.TechNeighbor) | bit(Role.House))) this.buildingTopologyVersion++;
     if (mask & bit(Role.StaticResource)) this.staticResourceVersion++;
     while (mask) {

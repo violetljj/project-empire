@@ -7,6 +7,7 @@ import './home-screen.css';
 interface HomeActions {
   lobby(): void;
   quickPlay(): void;
+  archive(): void;
   encyclopedia(): void;
   settings(): void;
   scenario(id: SandboxScenarioId): void;
@@ -24,6 +25,7 @@ const scenarios = [
 const navigation = [
   ['lobby', '遭遇战部署', 'lobby'],
   ['quickPlay', '快速开局', 'sword'],
+  ['archive', '存档与录像', 'techTree'],
   ['encyclopedia', '文明百科与科技树', 'techTree'],
   ['gallery', '沙盒阅兵场', 'formationBox'],
   ['settings', '音画与主题设置', 'palette'],
@@ -50,7 +52,8 @@ export class HomeScreen {
         </header>
         <nav class="home-nav" aria-label="主菜单">
           ${navigation.map(([action, label, icon]) => `
-            <button type="button" data-home-action="${action}"${action === 'gallery' ? ' aria-controls="home-gallery" aria-haspopup="dialog"' : ''}>
+            <button type="button" data-home-action="${action}"${action === 'gallery' ? ' aria-controls="home-gallery" aria-haspopup="dialog"' :
+              action === 'archive' ? ' aria-controls="archive-modal" aria-haspopup="dialog"' : ''}>
               ${hudIcon(icon)}<span>${label}</span><i class="home-arrow" aria-hidden="true"></i>
             </button>`).join('')}
         </nav>

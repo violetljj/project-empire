@@ -158,6 +158,10 @@ export class LivingMotion {
   private pitch = 0;
   private bank = 0;
   private felled = false;
+  private pendingTime = 0;
+  private pendingFrame = 0;
+  private pendingTravel = 0;
+  private posedInView = false;
 
   constructor(e: EntityRenderState, private readonly model: THREE.Group, animations: readonly THREE.AnimationClip[], def?: EntityDef) {
     const tags = def?.tags ?? [];
@@ -265,7 +269,27 @@ export class LivingMotion {
 
   strike(): void { this.pulse = 0; }
 
-  frame(e: EntityRenderState, distance: number, dt: number, gameDt: number, normal: THREE.Vector3): boolean {
+  get animated(): boolean { return !this.felled && (this.mobile || this.mixer !== null); }
+
+  frame(e: EntityRenderState, distance: number, dt: number, gameDt: number, normal: THREE.Vector3,
+    due: boolean): boolean | undefined {
+    this.pendingTime += gameDt;
+    this.pendingFrame += dt;
+    this.pendingTravel += distance;
+    if (!due && this.posedInView) return;
+    this.posedInView = true;
+    const step = this.pose(e, this.pendingTravel, this.pendingFrame, this.pendingTime, normal);
+    this.pendingTime = this.pendingFrame = this.pendingTravel = 0;
+    return step;
+  }
+
+  hidePose(): void {
+    if (!this.posedInView) return;
+    this.posedInView = false;
+    this.pendingTime = this.pendingFrame = this.pendingTravel = 0;
+  }
+
+  private pose(e: EntityRenderState, distance: number, dt: number, gameDt: number, normal: THREE.Vector3): boolean {
     if (this.felled || gameDt <= 0) return false;
     if (!this.mobile) { this.mixer?.update(gameDt); return false; }
     const previous = this.smoothedSpeed;

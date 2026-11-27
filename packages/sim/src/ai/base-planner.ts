@@ -325,6 +325,38 @@ export class BasePlanner {
     return accepted;
   }
 
+  /** Small field traps have a prescribed approach to cover. Validate the same
+   * observed footprint and work lanes used for ordinary construction. */
+  buildTrap(frame: AIFrame, def: EntityDef, points: readonly Vec2i[]): boolean {
+    if (!def.cost || !frame.budget.canAfford(def.cost)) return false;
+    const workers = this.availableBuilders(frame);
+    if (!workers.length) return false;
+    const { view, budget } = frame;
+    const w = def.footprint.tilesX ?? 1, h = def.footprint.tilesY ?? 1;
+    for (const point of points) {
+      const x = milliToTile(point.x - (w - 1) * 500), y = milliToTile(point.y - (h - 1) * 500);
+      if (x < 0 || y < 0 || x + w > view.mapWidth || y + h > view.mapHeight) continue;
+      const key = `${x},${y},${w},${h}`;
+      if ((this.attempted.get(key) ?? 0) > view.tick) continue;
+      const center = { x: x * MILLI_TILE + w * 500, y: y * MILLI_TILE + h * 500 };
+      let builder: VisibleEntityView | undefined, best = 8000 ** 2;
+      for (const worker of workers) {
+        if (worker.hp * 2 < worker.maxHp) continue;
+        const distance = distance2(center, worker);
+        if (distance >= best || !frame.safeLeg(worker, center)) continue;
+        builder = worker;
+        best = distance;
+      }
+      if (builder && this.siteMap(frame, false).footprintPenalty(x, y, w, h, false, false, false) === 0 &&
+          budget.issue({ type: 'build', playerId: view.playerId, builderIds: [builder.id],
+        buildingDefId: def.id, tileX: x, tileY: y }, def.cost)) {
+        this.attempted.set(key, view.tick + 1200);
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** The next age unlocks this structure. The host accepts it only as part of advance_age. */
   placeLandmark(frame: AIFrame, def: EntityDef): { landmarkTile: Vec2i; builderIds: number[] } | undefined {
     if (def.kind !== 'building' || frame.disabled.has(def.id)) return;
@@ -361,6 +393,15 @@ export class BasePlanner {
     return frame.workers.filter(w => w.action !== 'building' && w.action !== 'returning' && frame.budget.available(w.id));
   }
 
+  private siteMap(frame: AIFrame, freshSight: boolean): SiteMap {
+    // Placements which were chosen earlier in the same decision reserve their footprint now.
+    const placements = frame.budget.commands.filter(c => c.type === 'build').length;
+    if (this.cachedMap?.frame !== frame || this.cachedMap.placements !== placements || this.cachedMap.freshSight !== freshSight) {
+      this.cachedMap = { frame, placements, freshSight, sites: observedMap(frame, freshSight) };
+    }
+    return this.cachedMap.sites;
+  }
+
   private selectSite(frame: AIFrame, def: EntityDef, workers: VisibleEntityView[], anchor: VisibleEntityView | undefined,
     purpose: 'ordinary' | 'civic' | 'landmark' | 'field', landmarkRadius = 8000, probe = 0) {
     const { home, view } = frame;
@@ -368,12 +409,7 @@ export class BasePlanner {
     const w = def.footprint.tilesX ?? 2, h = def.footprint.tilesY ?? 2;
     const large = Math.max(w, h) >= 5;
     const freshSight = (large || shoreRule(def)) && (view.tick === 0 || view.tick % 2 === 1);
-    // Different placement requests in this decision share the same sight and work lanes.
-    const placements = frame.budget.commands.filter(c => c.type === 'build').length;
-    if (this.cachedMap?.frame !== frame || this.cachedMap.placements !== placements || this.cachedMap.freshSight !== freshSight) {
-      this.cachedMap = { frame, placements, freshSight, sites: observedMap(frame, freshSight) };
-    }
-    const sites = this.cachedMap.sites;
+    const sites = this.siteMap(frame, freshSight);
     const defense = def.tags.includes('defense');
     const farm = !!def.resourceNode?.isFarm;
     const shore = shoreRule(def) ? shoreline(frame, def, anchor, probe) : undefined;

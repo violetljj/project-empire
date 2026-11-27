@@ -3,6 +3,8 @@ import { SIM_TICK_MS } from '@empire/contracts';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 
 export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 33, 25);
+export const BATTLE_SUN_COLOR = 0xffecce;
+export const BATTLE_SKY_COLOR = 0x82b2e8;
 
 /** Bake linear sky radiance once, independently of the theme's painted backdrop. */
 function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): THREE.WebGLRenderTarget {
@@ -49,7 +51,8 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
 }
 
 export class BattleLighting {
-  private readonly sun = new THREE.DirectionalLight(0xffecce, 3.48);
+  private readonly sun = new THREE.DirectionalLight(BATTLE_SUN_COLOR, 3.48);
+  private readonly sky: THREE.HemisphereLight;
   private readonly sunAxis = BATTLE_SUN_OFFSET.clone().normalize();
   private readonly right = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, this.sunAxis).normalize();
   private readonly up = new THREE.Vector3().crossVectors(this.sunAxis, this.right);
@@ -76,7 +79,7 @@ export class BattleLighting {
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
     scene.environmentIntensity = 0.54;
-    const sky = new THREE.HemisphereLight(0x82b2e8, 0x483b28, this.environment ? 0.36 : 0.84);
+    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, 0x483b28, this.environment ? 0.36 : 0.84);
     const rim = new THREE.DirectionalLight(0x9bc9ff, 0.38);
     rim.position.set(30, 22, -38);
     this.sun.castShadow = true;
@@ -88,7 +91,12 @@ export class BattleLighting {
     this.sun.shadow.bias = -0.00009;
     this.sun.shadow.intensity = 1;
     this.sun.shadow.radius = 1.75;
-    scene.add(sky, rim, this.sun, this.sun.target);
+    scene.add(this.sky, rim, this.sun, this.sun.target);
+  }
+
+  tintDaylight(sun: THREE.Color, sky: THREE.Color): void {
+    this.sun.color.copy(sun);
+    this.sky.color.copy(sky);
   }
 
   /** Project the visible ground rectangle into the sun's axes and allow headroom for tall roofs. */

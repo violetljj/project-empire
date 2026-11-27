@@ -6,8 +6,10 @@ import { planRoute } from '../nav/march.js';
 import type { SimEntity } from '../types.js';
 import { computeInteractReach } from './economy.js';
 import { isHostile } from './diplomacy.js';
+import { isEntityVisible } from './tactics-m10b.js';
 
-type MonkContext = Pick<SimEngine, 'tick' | 'entities' | 'players' | 'nav' | 'map' | 'fog' | 'registry' | 'getDefForEntity' | 'spawnEntityAtTile'>;
+type MonkContext = Pick<SimEngine, 'tick' | 'entities' | 'players' | 'nav' | 'map' | 'fog' | 'registry' |
+  'getDefForEntity' | 'spawnEntityAtTile'> & { readonly treatyRemainingTicks?: number };
 
 const HEAL_RANGE = 4 * MILLI_TILE;
 const CONVERT_RANGE = 7 * MILLI_TILE;
@@ -89,10 +91,10 @@ function finishOrder(monk: SimEntity): void {
 }
 
 function canConvert(ctx: MonkContext, monk: SimEntity, target: SimEntity): boolean {
-  if (!active(target) || target.hp <= 0) return false;
+  if (ctx.treatyRemainingTicks || !active(target) || target.hp <= 0) return false;
   const from = ctx.players.get(monk.ownerId);
   const to = ctx.players.get(target.ownerId);
-  if (!from || !to || !isHostile(from, to)) return false;
+  if (!from || !to || !isHostile(from, to) || !isEntityVisible(ctx, from, target)) return false;
   const def = ctx.getDefForEntity(target);
   if (def.kind !== 'unit' || def.tags.includes('king') || def.tags.includes('siege')) return false;
   const tx = milliToTile(target.x), ty = milliToTile(target.y);

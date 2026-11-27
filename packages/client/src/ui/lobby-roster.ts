@@ -4,8 +4,9 @@ import {
   POPULATION_CAPS, defaultLobbySeats, firstOpponentIndex,
   type LobbySeatConfig, type MatchFormat, type PopulationCap, type SpawnLayout,
 } from '../worker/roster-builder.js';
+import { restoreClassicMatchRules, type ClassicMatchRules } from './classic-match-rules.js';
 
-export interface SkirmishLaunchConfig {
+export interface SkirmishLaunchConfig extends ClassicMatchRules {
   matchFormat: MatchFormat;
   victoryMode: VictoryMode;
   playerCivId: string;
@@ -31,7 +32,7 @@ const defaults = {
   matchFormat: '1v1', victoryMode: 'standard', playerCivId: 'aegis_kingdom', enemyCivId: 'steppe_khanate',
   aiDifficulty: 'standard', templateId: 'open_plains', mapSize: 64, seed: 202611,
   spawnLayout: 'together', maxPopulationCap: 200, diplomacyLocked: false,
-} satisfies Omit<SkirmishLaunchConfig, 'seats'>;
+} satisfies Omit<SkirmishLaunchConfig, 'seats' | keyof ClassicMatchRules>;
 
 const difficulties: Record<AIDifficulty, { name: string; description: string }> = {
   casual: { name: '休闲', description: '发展缓慢，适合熟悉战场。' },
@@ -68,6 +69,7 @@ export function restoreSkirmishConfig(registry: ContentRegistry): SkirmishLaunch
   const validCiv = (id: unknown): id is string => typeof id === 'string' && (id === 'random' || registry.civilizations.has(id));
   const difficulty = (value: unknown) => AIDifficultySchema.safeParse(value).data;
   const base: Omit<SkirmishLaunchConfig, 'seats'> = {
+    ...restoreClassicMatchRules(stored),
     matchFormat: typeof stored.matchFormat === 'string' && Object.hasOwn(MATCH_FORMAT_LABELS, stored.matchFormat)
       ? stored.matchFormat : defaults.matchFormat,
     victoryMode: stored.victoryMode === 'conquest' || stored.victoryMode === 'regicide' ? stored.victoryMode : defaults.victoryMode,

@@ -135,6 +135,15 @@
   border: 1px solid var(--gold-lo); background: rgb(var(--gold-rgb) / .15); color: var(--gold-hi);
   font: 600 12px/1.2 var(--font-display); font-variant-numeric: tabular-nums;
 }
+#season-pill, #treaty-pill {
+  flex: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 7px;
+  background: rgb(var(--gold-rgb) / .1); color: var(--gold-hi);
+  font: 600 11px/1.15 var(--font-sans);
+}
+#season-pill[data-season="winter"], #treaty-pill {
+  background: rgb(var(--cool-rgb) / .24); color: #c5e1f5;
+}
+#season-pill[hidden], #treaty-pill[hidden] { display: none; }
 .speed-group { display: flex; gap: 2px; }
 #top-bar .speed-btn { width: 28px; height: 22px; border-radius: 999px; color: var(--slate); font: 600 12px var(--figures); }
 #top-bar .speed-btn:hover { color: var(--ivory); background: rgba(255, 255, 255, .06); }

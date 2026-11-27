@@ -2,6 +2,8 @@ import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId } from '@e
 import { SpatialHashGrid } from '@empire/math';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import type { CombatContext } from './combat.js';
+import { isHostile } from './diplomacy.js';
+import { canHideInForest, forestGrid, updateConcealment } from './tactics-m10b.js';
 
 const byId = (a: SimEntity, b: SimEntity): number => a.id - b.id;
 
@@ -20,12 +22,15 @@ export class CombatFrame {
   private impactGrid?: SpatialHashGrid;
   private readonly exposed: SimEntity[] = [];
   readonly targetGroups = new Map<PlayerId, TargetGroup>();
+  private readonly hostileGroups = new Map<PlayerId, TargetGroup[]>();
   readonly actors: SimEntity[] = [];
   readonly wildlife: SimEntity[] = [];
   readonly commanders: SimEntity[] = [];
   private readonly occupants = new Map<EntityId, SimEntity[]>();
+  readonly forest: Uint8Array | undefined;
 
   constructor(private readonly ctx: CombatContext, trackMomentum: (e: SimEntity, def: EntityDef) => void) {
+    this.forest = forestGrid(ctx.nav);
     for (const e of ctx.candidates ?? [...ctx.entities.values()].sort(byId)) {
       if (e.action === 'dead') continue;
       const def = ctx.registry.entities.get(e.defId)!;
@@ -47,6 +52,15 @@ export class CombatFrame {
         trackMomentum(e, ctx.getDef(e));
       }
     }
+    if (this.forest) {
+      if (ctx.concealableUnits) {
+        for (const unit of ctx.concealableUnits) updateConcealment(ctx.nav, this.forest, unit, ctx.tick);
+      } else {
+        for (const unit of this.actors) {
+          if (canHideInForest(ctx.getDef(unit))) updateConcealment(ctx.nav, this.forest, unit, ctx.tick);
+        }
+      }
+    }
   }
 
   private expose(entity: SimEntity): void {
@@ -58,6 +72,7 @@ export class CombatFrame {
     const group = this.targetGroups.get(ownerId);
     if (!group) {
       this.targetGroups.set(ownerId, { player, targets: [entity], minX: x, maxX: x, minY: y, maxY: y });
+      if (this.hostileGroups.size) this.hostileGroups.clear();
       return;
     }
     group.targets.push(entity);
@@ -65,6 +80,16 @@ export class CombatFrame {
     group.maxX = Math.max(group.maxX, x);
     group.minY = Math.min(group.minY, y);
     group.maxY = Math.max(group.maxY, y);
+  }
+
+  enemiesOf(owner: SimPlayerState): readonly TargetGroup[] {
+    let groups = this.hostileGroups.get(owner.playerId);
+    if (!groups) {
+      groups = [];
+      for (const group of this.targetGroups.values()) if (isHostile(owner, group.player)) groups.push(group);
+      this.hostileGroups.set(owner.playerId, groups);
+    }
+    return groups;
   }
 
   get spatial(): SpatialHashGrid {
