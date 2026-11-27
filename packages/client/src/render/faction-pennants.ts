@@ -8,6 +8,7 @@ interface PennantNode {
   model: THREE.Group;
   entity: EntityRenderState;
   modelHeight: number;
+  inView: boolean;
   factionColorIndex: number | undefined;
   fog: Pick<FogSubject, 'state'>;
 }
@@ -206,7 +207,7 @@ export class FactionPennants {
     let count = 0, changed = false;
     for (const entry of this.entries.values()) {
       const { node } = entry, { entity, model } = node;
-      if (!node.root.visible || node.fog.state !== FogState.VISIBLE || entity.hp <= 0 ||
+      if (!node.inView || node.fog.state !== FogState.VISIBLE || entity.hp <= 0 ||
           (entity.constructionProgress ?? 1) < 1) continue;
       const owner = entity[entry.ownership];
       if (owner === undefined || owner < 0) continue;

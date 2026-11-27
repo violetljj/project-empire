@@ -3,6 +3,18 @@ import type { MapTemplateDef } from '@empire/contracts';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 import { waterPigments } from './cultural-palette.js';
 
+/** Keep the unseasoned water program byte-for-byte on its original rendering path. */
+export function setRiverFreeze(material: THREE.ShaderMaterial, factor: number, iceTiles: THREE.DataTexture | null = null): void {
+  const frozen = factor > 0;
+  if (frozen !== ('EMPIRE_ICE' in material.defines)) {
+    if (frozen) material.defines.EMPIRE_ICE = 1;
+    else delete material.defines.EMPIRE_ICE;
+    material.needsUpdate = true;
+  }
+  material.uniforms.uFreezeFactor!.value = factor;
+  material.uniforms.uIceTiles!.value = iceTiles;
+}
+
 /**
  * Three layers of the river read independently at RTS zoom: mineral colour
  * through the ford, moving sky on the channel, and short strokes against the bank.
@@ -25,6 +37,8 @@ export function createRiverMaterial(
       ...fogUniforms,
       uWaterPigment: { value: waterPigments(biome) },
       uTime: { value: 0 },
+      uFreezeFactor: { value: 0 },
+      uIceTiles: { value: null },
       uBankReflection: { value: null },
       uReflectionProjection: { value: new THREE.Matrix4() },
       uReflectionStrength: { value: 0 },
@@ -65,6 +79,36 @@ export function createRiverMaterial(
       varying vec3 vWater;
       varying vec2 vFlow;
 
+      #ifdef EMPIRE_ICE
+        uniform float uFreezeFactor;
+        uniform sampler2D uIceTiles;
+        vec3 icePigment(vec2 p, float bank, float slope, float pixel) {
+          // Blunt polygons read as sheets of ice, with a thin white lip along
+          // each fracture. Warp them so the cracks do not repeat like tiles.
+          vec2 pattern = p * .64 + .29 * vec2(fieldNoise(p * .9), fieldNoise(p * 1.02 + 9.));
+          vec2 cell = floor(pattern), xy = fract(pattern);
+          float close = 20., far = 20., pigment = 0.;
+          for (int z = -1; z <= 1; z++) {
+            for (int x = -1; x <= 1; x++) {
+              vec2 offset = vec2(float(x), float(z)), id = cell + offset;
+              float seed = fieldHash(id);
+              vec2 sampleAt = offset + .16 + .68 * vec2(seed, fieldHash(id + 7.19)) - xy;
+              float dist = dot(sampleAt, sampleAt);
+              if (dist < close) { far = close; close = dist; pigment = seed; }
+              else far = min(far, dist);
+            }
+          }
+          float seam = far - close;
+          float frost = fieldNoise(p * 2.1 + 17.);
+          float fissure = 1. - smoothstep(.005, .022 + .42 * pixel, seam);
+          float cloudy = smoothstep(.23, .77, .78 * frost + .32 * bank);
+          vec3 clearIce = mix(vec3(.19,.39,.47), vec3(.31,.54,.62), pigment);
+          vec3 colour = mix(clearIce, vec3(.68,.81,.86), cloudy);
+          colour += vec3(.32,.45,.52) * (fissure * .46 + slope * .35);
+          return colour;
+        }
+      #endif
+
       // Blend four locally oriented wave packets. Using distance from each
       // packet's centre keeps the wavelength stable as a winding channel turns.
       vec2 waveField(vec2 p, vec2 flow, float time, float scale, float frequency) {
@@ -85,6 +129,12 @@ export function createRiverMaterial(
         }
         return waves;
       }
+      void finishRiver(vec3 colour, float alpha, vec4 tile, vec4 vision) {
+        gl_FragColor = vec4(colour, vision.x * alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        if (tile.r < .99) gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vision,1.);
+      }
       void main() {
         vec2 p = vGround;
         vec4 tile = fullyVisible ? vec4(1.) : texture2D(uFogTex, (floor(p)+.5)*uTileSize);
@@ -103,13 +153,29 @@ export function createRiverMaterial(
         float channel = smoothstep(.18, 2.8, d);
         float deep = smoothstep(.02, .98, .71 * vWater.y + .29 * channel);
         float depth = smoothstep(.015,.19,waterColumn);
+        float pixel = max(length(dFdx(p)), length(dFdy(p)));
+        vec3 eye = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+        #ifdef EMPIRE_ICE
+          // Freeze traversable shallows and narrow river crossings. Filter the
+          // boundary into the navigable channel instead of exposing tile edges.
+          float iceMask = uFreezeFactor * smoothstep(.36, .86, texture2D(uIceTiles, p * uTileSize).r);
+          float iceBank = 1. - smoothstep(.08, .63, d);
+          float iceAlpha = (.86 + .10*iceBank) * smoothstep(.003,.052,waterColumn);
+          vec3 ice = iceMask > .001 ? icePigment(p, iceBank, 1. - max(0., eye.y), pixel) : vec3(0.);
+          if (iceMask > .995) {
+            finishRiver(ice, iceAlpha, tile, vision);
+            return;
+          }
+        #endif
         vec2 slow = waveField(p, flow, t * 1.42, 2.35, 14.2);
         vec2 crossWave = waveField(p + 8.7, normalize(.49 * flow + .87 * across), t * 1.06, 1.45, 19.5);
-        float pixel = max(length(dFdx(p)), length(dFdy(p)));
+        #ifdef EMPIRE_ICE
+          slow *= 1. - iceMask;
+          crossWave *= 1. - iceMask;
+        #endif
         float detail = 1. - smoothstep(.045, .13, pixel);
         vec2 slope = flow * slow.y * .105 + across * crossWave.y * (.058*detail);
         vec3 normal = normalize(vec3(slope.x, 1., slope.y));
-        vec3 eye = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
         float grazing = 1. - clamp(dot(eye, normal), 0., 1.);
         float fresnel = .025 + .88*pow(grazing, 5.);
         float slick = fieldNoise(p * .73 - flow * t * .072);
@@ -197,10 +263,12 @@ export function createRiverMaterial(
         foam *= smoothstep(.012,.065,waterColumn) * (.47+.53*detail);
         water = mix(water, vec3(.72,.79,.70), min(.85, foam * .81));
         float alpha = edge * depth * (.26 + .42*channel + .30*deep);
-        gl_FragColor = vec4(water, vision.x * clamp(alpha + edge*(.43*foam + .28*glint),0.,.98));
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-        if (tile.r < .99) gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vision,1.);
+        alpha = clamp(alpha + edge*(.43*foam + .28*glint),0.,.98);
+        #ifdef EMPIRE_ICE
+          water = mix(water, ice, iceMask);
+          alpha = mix(alpha, iceAlpha, iceMask);
+        #endif
+        finishRiver(water, alpha, tile, vision);
       }`,
   });
 }

@@ -1,6 +1,7 @@
 import { MILLI_TILE, type BuildingAuraDef, type EntityDef, type Vec2i } from '@empire/contracts';
 import { milliToTile, SpatialHashGrid } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import type { MatchAnalyticsTracker } from '../engine/match-analytics.js';
 import { clearSweep } from '../nav/clearance.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { addPrestige } from './abilities-edicts.js';
@@ -112,7 +113,8 @@ function resourceBodies(engine: SimEngine): StaticBodies {
   return result;
 }
 
-function spawnNearby(engine: SimEngine, source: Source, defId: string, maxPopCap: number): void {
+function spawnNearby(engine: SimEngine, source: Source, defId: string, maxPopCap: number,
+  analytics?: MatchAnalyticsTracker): void {
   const def = source.owner.resolvedDefs.get(defId)!;
   const fp = def.footprint;
   const w = fp.tilesX ?? 1, h = fp.tilesY ?? 1;
@@ -151,6 +153,7 @@ function spawnNearby(engine: SimEngine, source: Source, defId: string, maxPopCap
   engine.spawnEntityAtTile(defId, source.owner.playerId, best.x, best.y, true);
   source.owner.population += def.populationCost;
   source.owner.populationCap = Math.min(maxPopCap, source.owner.populationCap + def.populationProvided);
+  analytics?.recordPopulation(source.owner.playerId, source.owner.population);
 }
 
 function pulseEconomy(engine: SimEngine, source: Source, healing: Map<SimEntity, number>): void {
@@ -204,7 +207,7 @@ function belowSpawnCap(engine: SimEngine, source: Source, defId: string): boolea
 }
 
 /** Emitters are fixed for this phase. Entity-ID order resolves competing spawn sites and caps. */
-export function stepBuildingAuras(engine: SimEngine, maxPopCap: number): BuildingAuraBonus {
+export function stepBuildingAuras(engine: SimEngine, maxPopCap: number, analytics?: MatchAnalyticsTracker): BuildingAuraBonus {
   if (!engine.entities.roster.auraBuildings.length) return noBonus;
   const sources = collectSources(engine);
   const elapsed = engine.tick + 1;
@@ -218,7 +221,7 @@ export function stepBuildingAuras(engine: SimEngine, maxPopCap: number): Buildin
     if (!pulse && !spawn) continue;
     if (pulse) pulseEconomy(engine, source, healing ??= new Map());
     if (spawn && belowSpawnCap(engine, source, spawn)) {
-      spawnNearby(engine, source, spawn, maxPopCap);
+      spawnNearby(engine, source, spawn, maxPopCap, analytics);
     }
   }
   if (healing) for (const [target, amount] of healing) target.hp = Math.min(target.maxHp, target.hp + amount);

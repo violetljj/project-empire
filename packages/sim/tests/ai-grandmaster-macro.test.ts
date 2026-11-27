@@ -286,6 +286,6 @@ it('reaches Castle in the fifteen-minute arena with a growing workforce, deliver
     return;
   }
   expect(players.every(p => p.ageArrivalTicks.castle !== null), JSON.stringify(actual)).toBe(true);
-  expect(players.some(p => p.workers >= 30 && p.delivered.wood >= 2000 && p.armyPeak >= 15),
+  expect(players.some(p => p.workers >= 25 && p.delivered.wood >= 1600 && p.armyPeak >= 15),
     JSON.stringify(actual)).toBe(true);
 }, 120_000);

@@ -1,4 +1,4 @@
-import { FogState, MILLI_TILE, type RenderSnapshot, type ReplayDocument } from '@empire/contracts';
+import { FogState, MILLI_TILE, type MapDocument, type MatchAnalytics, type RenderSnapshot } from '@empire/contracts';
 import { Material, Mesh, Texture, type BufferGeometry, type Object3D } from 'three';
 import { SnapshotAudio } from '../audio/snapshot-audio.js';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
@@ -8,6 +8,9 @@ import { DevDrawer } from '../ui/dev-drawer.js';
 import { closeAgeBranchModal } from '../ui/age-branch-modal.js';
 import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
+import { ArchiveModal } from '../ui/archive-modal.js';
+import { ObserverBar } from '../ui/observer-bar.js';
+import type { ArchiveEntry } from '../storage/match-archive.js';
 import { describeSkirmish, restoreSkirmishConfig, type SkirmishLaunchConfig } from '../ui/lobby-roster.js';
 import { SkirmishLobbyModal } from '../ui/skirmish-lobby.js';
 import { HomeScreen } from '../ui/home-screen.js';
@@ -19,6 +22,7 @@ import { AGE_ROMAN } from './entity-presentation.js';
 import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
 import { advanceWallConstruction, resetBattlefieldInput } from './input-controller.js';
 import { issueMinimapOrder } from './minimap-orders.js';
+import { MatchRecordings } from './match-recordings.js';
 import { UnderAttackTracker } from './under-attack-tracker.js';
 
 // Cached models share CPU geometry and images across matches. Release their renderer-specific
@@ -107,17 +111,6 @@ function playSnapshotEvents(snapshot: RenderSnapshot): void {
   }
 }
 
-function downloadReplay(replay: ReplayDocument): void {
-  const blob = new Blob([JSON.stringify(replay, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `empire-replay-seed${replay.seed}-t${game.latestSnapshot?.tick ?? 0}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-  showToast('已导出确定性录像 JSON（可用 pnpm replay:doctor 诊断）');
-}
-
 function postToWorker(msg: ClientToWorkerMsg): void { game.worker?.postMessage(msg); }
 
 function debugOverlaysEnabled(options: ReturnType<DevDrawer['getOverlayOptions']>): boolean {
@@ -131,6 +124,28 @@ export class SessionController {
   private readonly settings: ReturnType<typeof mountSettingsMenu>;
   private currentSpeed = 1;
   private scenarioId?: SandboxScenarioId;
+  private playback?: { endTick: number; speed: number };
+  private diplomacyLocked = false;
+  private readonly recordings = new MatchRecordings();
+  private readonly archive = new ArchiveModal({ onOpen: entry => this.openArchiveEntry(entry) });
+  private readonly observer = new ObserverBar({
+    onPlay: playing => {
+      if (!this.playback) return;
+      if (playing && game.latestSnapshot && game.latestSnapshot.tick >= this.playback.endTick) {
+        postToWorker({ type: 'seek_replay', tick: 0 });
+      }
+      this.setSpeed(playing ? this.playback.speed : 0);
+    },
+    onSpeed: speed => {
+      if (!this.playback) return;
+      this.playback.speed = speed;
+      if (this.currentSpeed > 0) this.setSpeed(speed);
+      else this.syncObserver();
+    },
+    onSeek: tick => { if (this.playback) postToWorker({ type: 'seek_replay', tick }); },
+    onView: playerId => { if (game.readOnly) postToWorker({ type: 'set_viewer', playerId }); },
+    onExit: () => this.openHome(),
+  }, registry);
   private readonly audio = new SnapshotAudio(sound);
   private worldAssets?: ReturnType<typeof sessionAssets>;
   readonly techTreeModal = new TechTreeModal(registry, assets);
@@ -138,7 +153,11 @@ export class SessionController {
   readonly postmatchModal = new PostmatchModal(registry, sound, () => {
     if (this.scenarioId) this.startScenario(this.scenarioId);
     else this.startMatch(this.currentMatchConfig);
-  }, () => this.openHome());
+  }, () => this.openHome(), download => this.recordings.request('replay', download, message => this.postmatchModal.setSaveStatus(message)), () => {
+    game.readOnly = true;
+    postToWorker({ type: 'set_viewer', playerId: -1 });
+    this.syncObserver();
+  });
 
   readonly lobbyModal = new SkirmishLobbyModal(
     registry,
@@ -169,6 +188,7 @@ export class SessionController {
     },
     onSetSpeed: (spd) => this.setSpeed(spd),
     onStepTicks: (ticks) => {
+      if (game.readOnly) return;
       if (this.currentSpeed !== 0) this.setSpeed(0);
       postToWorker({ type: 'step_ticks', ticks });
     },
@@ -187,9 +207,10 @@ export class SessionController {
   });
 
   constructor() {
-    this.settings = mountSettingsMenu(() => this.openHome());
+    this.settings = mountSettingsMenu(() => this.openHome(), () => this.recordings.request('save'));
     this.home = new HomeScreen(document.getElementById('home-screen')!, {
       lobby: () => this.openLobby(),
+      archive: () => this.archive.show(),
       quickPlay: () => this.startMatch(this.currentMatchConfig),
       encyclopedia: () => {
         const civ = registry.civilizations.has(this.currentMatchConfig.playerCivId)
@@ -200,10 +221,10 @@ export class SessionController {
       scenario: id => this.startScenario(id),
     });
     document.getElementById('btn-diplomacy')!.addEventListener('click', () => {
-      if (!game.latestSnapshot || this.postmatchModal.isOpen()) return;
+      if (!game.latestSnapshot || game.readOnly || this.postmatchModal.isOpen()) return;
       setFlareMode(false);
       this.diplomacyModal.toggle(game.latestSnapshot);
-      if (this.scenarioId || !this.currentMatchConfig.diplomacyLocked) return;
+      if (!this.diplomacyLocked) return;
       for (const field of document.querySelectorAll<HTMLFieldSetElement>('#diplomacy-modal[open] fieldset:has([data-stance])')) {
         field.disabled = true;
         field.querySelector('legend')!.textContent = '我方立场 · 已锁定';
@@ -243,6 +264,7 @@ export class SessionController {
 
   setSpeed(speed: number): void {
     if (!game.worker) return;
+    if (this.playback && speed > 0) this.playback.speed = speed;
     this.currentSpeed = speed;
     if (speed === 0) this.audio.resetCombat();
     postToWorker({ type: 'set_speed', speed });
@@ -253,6 +275,7 @@ export class SessionController {
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', String(active));
     });
+    this.syncObserver();
   }
 
   startFromUrl(params: URLSearchParams): void {
@@ -265,10 +288,11 @@ export class SessionController {
     else this.openHome();
   }
 
-  private changeView(view: 'home' | 'play' | SandboxScenarioId): void {
+  private changeView(view: 'home' | 'play' | 'archive-match' | SandboxScenarioId): void {
     const home = view === 'home';
     game.world?.cameraRig.setShowcaseOrbit(false);
     this.settings.hide();
+    this.archive.hide();
     this.closeMatchDialogs();
     this.devDrawer.cancelBrush();
     document.body.classList.toggle('at-home', home);
@@ -280,7 +304,7 @@ export class SessionController {
     url.searchParams.delete('play');
     if (home) url.searchParams.delete('dev');
     else if (view === 'play') url.searchParams.set('play', '1');
-    else url.searchParams.set('scenario', view);
+    else if (view !== 'archive-match') url.searchParams.set('scenario', view);
     if (url.href !== location.href) history.replaceState(null, '', url);
   }
 
@@ -310,6 +334,24 @@ export class SessionController {
       `沙盒场景：${meta?.name ?? scenarioId}（按 F9 开关调试台）`);
   }
 
+  private openArchiveEntry(entry: ArchiveEntry): void {
+    this.changeView('archive-match');
+    this.scenarioId = SANDBOX_SCENARIOS.find(s => s.id === entry.replay.mapTemplateId)?.id;
+    this.devDrawer.setScenario(this.scenarioId ?? null);
+    this.launchWorkerSession({ type: 'init_replay', replay: entry.replay, resume: entry.kind === 'save' }, entry.name);
+    if (entry.kind === 'replay') this.playback = { endTick: entry.finalTick, speed: 1 };
+  }
+
+  private syncObserver(): void {
+    const snapshot = game.latestSnapshot;
+    const autopilot = snapshot?.players.some(p => p.playerId === 0 && p.autopilotEnabled);
+    this.observer.sync(snapshot, {
+      visible: !!snapshot && !this.atHome && (game.readOnly || !!autopilot),
+      viewable: game.readOnly,
+      replay: this.playback && { ...this.playback, playing: this.currentSpeed > 0 },
+    });
+  }
+
   private closeMatchDialogs(): void {
     this.diplomacyModal.hide();
     this.techTreeModal.hide();
@@ -318,25 +360,21 @@ export class SessionController {
   }
 
   private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
+    this.playback = undefined;
+    this.recordings.clear();
+    this.observer.sync(null);
+    const isPlayback = initMsg.type === 'init_replay' && !initMsg.resume;
+    this.diplomacyLocked = (initMsg.type === 'init' ? initMsg.diplomacyLocked
+      : initMsg.type === 'init_replay' ? initMsg.replay.diplomacyLocked : false) ?? false;
     this.underAttack.reset();
     resetBattlefieldInput();
     this.postmatchModal.hide();
     this.audio.resetCombat();
-    game.matchEnded = false;
-    document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = false;
+    game.readOnly = isPlayback || this.scenarioId === 'ai_watch';
+    game.matchEnded = isPlayback;
+    document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = game.readOnly;
     game.worker?.terminate();
-    game.minimap?.dispose();
-    game.minimap = null;
-    if (game.world) {
-      const gl = game.world.renderer.getContext();
-      this.worldAssets?.release();
-      this.worldAssets = undefined;
-      game.world.dispose();
-      // Three reuses this canvas context and allocates array/3D textures during construction.
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    }
-    game.world = null;
+    this.disposeWorld();
     game.selectedIds.clear();
     game.controlGroups.clear();
     game.currentHoverBadge = null;
@@ -358,25 +396,38 @@ export class SessionController {
           this.onReady(msg, label);
           break;
         case 'snapshot':
+          if (msg.discontinuity || (game.readOnly && msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId)) {
+            this.rebuildObserverView(msg.snapshot);
+          }
           if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera, this.currentSpeed > 0);
           game.latestSnapshot = msg.snapshot;
           this.techTreeModal.sync(msg.snapshot);
-          playSnapshotEvents(msg.snapshot);
+          if (!game.readOnly) playSnapshotEvents(msg.snapshot);
           game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
           this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
-          this.handleMatchEvents(msg.snapshot);
-          advanceWallConstruction(msg.snapshot);
+          this.handleMatchEvents(msg.snapshot, msg.analytics);
+          if (!game.readOnly) advanceWallConstruction(msg.snapshot);
+          if (this.playback && this.currentSpeed > 0 && msg.snapshot.tick >= this.playback.endTick) this.setSpeed(0);
+          this.syncObserver();
           updateHud();
           break;
         case 'replay':
-          downloadReplay(msg.replay);
+          void this.recordings.receive(msg.replay, msg.requestId);
+          break;
+        case 'analytics':
+          this.postmatchModal.setAnalytics(msg.analytics);
+          break;
+        case 'error':
+          if (!game.latestSnapshot) this.openHome();
+          showToast(msg.message, 'error');
           break;
       }
     };
     worker.postMessage(initMsg);
   }
 
-  private handleMatchEvents(snapshot: RenderSnapshot): void {
+  private handleMatchEvents(snapshot: RenderSnapshot, analytics?: MatchAnalytics): void {
+    if (this.playback) return;
     this.diplomacyModal.update(snapshot);
     const result = snapshot.events.find(e => e.type === 'game_over');
     if (!result && !game.matchEnded && !this.atHome) this.underAttack.receive(snapshot);
@@ -390,17 +441,62 @@ export class SessionController {
     game.pendingBuildDefId = null;
     game.world?.updateBuildGhost(0, 0, 1, 1, false);
     this.closeMatchDialogs();
-    this.postmatchModal.show(snapshot, result);
+    this.setSpeed(0);
+    this.postmatchModal.show(snapshot, result, analytics);
+    if (!analytics) postToWorker({ type: 'get_analytics' });
     invalidateCommands();
+  }
+
+  private disposeWorld(): void {
+    game.minimap?.dispose();
+    game.minimap = null;
+    if (!game.world) return;
+    const gl = game.world.renderer.getContext();
+    this.worldAssets?.release();
+    this.worldAssets = undefined;
+    game.world.dispose();
+    game.world = null;
+    // The next renderer reuses the context and allocates 3D and array textures.
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  }
+
+  private createWorld(map: MapDocument): WorldRenderer {
+    this.worldAssets = sessionAssets();
+    return game.world = new WorldRenderer(canvas, map, this.worldAssets.shared, registry);
+  }
+
+  private attachBattlefield(world: WorldRenderer, map: MapDocument): void {
+    world.onCombatHitFeedback = kind => this.audio.combatHit(kind);
+    world.onDepositFeedback = () => sound.playDepositResource();
+    world.onWorkTickFeedback = kind => sound.playWorkTick(kind);
+    world.onGunpowder = kind => sound.playGunpowder(kind);
+    game.minimap = new MinimapRenderer(minimapCanvas, map, (tx, ty) => {
+      if (game.flareMode) placeMapFlare(tx, ty);
+      else game.world?.cameraRig.focusOnTile(tx, ty);
+    }, issueMinimapOrder, registry.mapTemplates.get(map.templateId)?.biome);
+  }
+
+  private rebuildObserverView(snapshot: RenderSnapshot): void {
+    const map = game.currentMap;
+    if (!game.readOnly || !map) return;
+    const target = game.world?.cameraRig.target;
+    const viewerChanged = game.latestSnapshot?.viewerPlayerId !== snapshot.viewerPlayerId;
+    const start = viewerChanged ? map.playerStarts[snapshot.viewerPlayerId] : undefined;
+    this.disposeWorld();
+    game.selectedIds.clear();
+    resetHudForSession();
+    const world = this.createWorld(map);
+    this.attachBattlefield(world, map);
+    world.cameraRig.focusOnTile(start?.tileX ?? target?.x ?? map.width / 2, start?.tileY ?? target?.z ?? map.height / 2);
+    world.setPlaybackSpeed(this.currentSpeed);
   }
 
   private onReady(msg: Extract<WorkerToClientMsg, { type: 'ready' }>, label: string): void {
     const { map, snapshot } = msg;
     game.currentMap = map;
     game.latestSnapshot = snapshot;
-    this.worldAssets = sessionAssets();
-    const world = new WorldRenderer(canvas, map, this.worldAssets.shared, registry);
-    game.world = world;
+    const world = this.createWorld(map);
     if (this.atHome) {
       // The diorama keeps its first revealed snapshot. Only the camera and scenery keep moving.
       game.worker?.terminate();
@@ -417,14 +513,7 @@ export class SessionController {
       return;
     }
     this.audio.update(snapshot, null);
-    world.onCombatHitFeedback = kind => this.audio.combatHit(kind);
-    world.onDepositFeedback = () => sound.playDepositResource();
-    world.onWorkTickFeedback = (kind) => sound.playWorkTick(kind);
-    world.onGunpowder = kind => sound.playGunpowder(kind);
-    game.minimap = new MinimapRenderer(minimapCanvas, map, (tx, ty) => {
-      if (game.flareMode) placeMapFlare(tx, ty);
-      else game.world?.cameraRig.focusOnTile(tx, ty);
-    }, issueMinimapOrder, registry.mapTemplates.get(map.templateId)?.biome);
+    this.attachBattlefield(world, map);
     const tc = snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
     const transport = msg.scenarioId && snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'transport_ship');
     const centralBattle = msg.scenarioId === 'slope_march' || msg.scenarioId === 'siege_battle';
@@ -435,7 +524,7 @@ export class SessionController {
     if (openingSelection) game.selectedIds.add(openingSelection.id);
     world.cameraRig.focusOnTile(focus ? focus.x / MILLI_TILE : map.width / 2, focus ? focus.y / MILLI_TILE : map.height / 2);
     world.syncSnapshot(snapshot, game.selectedIds);
-    this.handleMatchEvents(snapshot);
+    this.handleMatchEvents(snapshot, msg.analytics);
     updateHud();
 
     const scenarioMeta = SANDBOX_SCENARIOS.find(s => s.id === msg.scenarioId);
@@ -444,7 +533,7 @@ export class SessionController {
     document.getElementById('map-scale')!.textContent = `${map.width} × ${map.height}`;
     showToast(label);
     dismissBootSplash();
-    this.setSpeed(1);
+    this.setSpeed(this.playback || game.matchEnded ? 0 : 1);
     if (debugOverlaysEnabled(this.devDrawer.getOverlayOptions())) postToWorker({ type: 'set_debug_overlays', enabled: true });
   }
 }

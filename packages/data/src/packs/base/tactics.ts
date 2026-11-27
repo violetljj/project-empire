@@ -26,7 +26,7 @@ export const M10B_ENTITIES: EntityDef[] = [
     },
     health: {
       maxHp: 180,
-      armorByClass: { melee: 1, pierce: 6, building: 0 },
+      armorByClass: { melee: 1, pierce: 6, fire: 0, building: 0 },
       regenPerMinute: 0,
     },
     visionRadiusTiles: 3,

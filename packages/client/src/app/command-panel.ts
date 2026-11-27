@@ -47,10 +47,10 @@ const buildMenu: Record<BuildTab, string[]> = {
   eco: ['house', 'farm', 'lumber_camp', 'mill', 'granary', 'mining_camp', 'dock', 'market', 'town_center', 'treasury_vault'],
   tech: ['blacksmith', 'guild_hall', 'university', 'monastery', 'wonder'],
   mil: ['barracks', 'archery_range', 'stable', 'siege_workshop', 'arsenal', 'war_camp'],
-  def: ['outpost', 'palisade_wall', 'palisade_gate', 'watch_tower', 'stone_wall', 'stone_gate', 'harbor_fort', 'keep_tower', 'castle', 'stone_bastion'],
+  def: ['outpost', 'field_stakes', 'palisade_wall', 'palisade_gate', 'watch_tower', 'stone_wall', 'stone_gate', 'harbor_fort', 'keep_tower', 'castle', 'stone_bastion'],
 };
 const categoryTags: Record<BuildTab, string[]> = { eco: ['economic'], tech: ['tech', 'religious'], mil: ['military'], def: ['defense'] };
-const fieldBuildings = ['barracks', 'watch_tower', 'outpost'];
+const fieldBuildings = ['field_stakes', 'barracks', 'watch_tower', 'outpost'];
 let lastCommandKey = '';
 let hoveredCmdIndex = -1;
 
@@ -154,7 +154,8 @@ function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddBut
     btn.className = `cmd-btn${opts.active ? ' active' : ''}${opts.disabled || opts.affordable === false ? ' cant-afford' : ''}`;
     if (opts.unique) btn.classList.add('cmd-unique');
     btn.disabled = !!opts.disabled;
-    if (opts.status) btn.title = opts.reason ?? opts.status;
+    const explanation = opts.reason ?? opts.status;
+    if (explanation) btn.title = explanation;
     btn.setAttribute('aria-label', [opts.title + (key ? `（${key}）` : ''), opts.unique && '文明专属', opts.specialization && '二选一专精', opts.reason ?? opts.status].filter(Boolean).join(' · '));
     if (opts.active !== undefined) btn.setAttribute('aria-pressed', String(opts.active));
     const shortTitle = opts.shortTitle ?? opts.title.replace(/^(训练 |研发 |升至)/, '');
@@ -335,7 +336,7 @@ function addBuildCommands(
     if (!unique && uniqueBuildingIds.has(bId)) continue;
     const bDef = registry.resolveEntityDef(bId, p0.civId, p0.age, researched, branches);
     const locked = AGE_ORDER.indexOf(bDef.age) > AGE_ORDER.indexOf(p0.age);
-    if (locked && !unique && !bDef.tags.includes('harbor_fort')) continue;
+    if (locked && !unique && !bDef.tags.includes('harbor_fort') && !bDef.tags.includes('stakes')) continue;
     if (bId === 'town_center' && AGE_ORDER.indexOf(p0.age) < AGE_ORDER.indexOf('castle')) continue;
     addBtn({
       title: bDef.displayName,
@@ -348,6 +349,7 @@ function addBuildCommands(
       fallbackIconKey: 'home',
       tooltipHtml: `<strong>建造 ${bDef.displayName}</strong>${unique ? ' <span class="hl-purple">文明专属建筑</span>' : ''}
         <div class="tip-desc">占地 ${bDef.footprint.tilesX ?? 2}×${bDef.footprint.tilesY ?? 2} · 生命 ${bDef.health?.maxHp ?? 0}${bDef.populationProvided ? ` · 人口上限 +${bDef.populationProvided}` : ''}</div>
+        ${bDef.tags.includes('stakes') ? '<div class="tip-desc">村民与步兵均可部署，用于减缓并伤害接近的敌方骑兵。</div>' : ''}
         ${bDef.buildingAura ? `<div class="tip-desc">${summarizeBuildingAura(bDef.buildingAura, registry)}</div>` : ''}`,
       onClick: () => {
         setFlareMode(false);
@@ -435,6 +437,40 @@ function addCivicCommands(building: EntityRenderState, p0: PlayerHudState, add: 
         },
       });
     }
+  }
+}
+
+const turretQueueId = (id: string) => `turret:${id}`;
+
+function addTurretCommands(building: EntityRenderState, player: PlayerHudState, add: AddButton): void {
+  const tags = registry.getEntity(building.defId).tags;
+  const installed = building.turretUpgrade;
+  const pending = building.pendingTurretUpgrade;
+  const chosen = pending ?? installed;
+  const age = AGE_ORDER.indexOf(player.age);
+  for (const turret of registry.turretUpgrades.values()) {
+    if (chosen ? turret.id !== chosen : !turret.applicableTags.some(tag => tags.includes(tag))) continue;
+    const unlocked = age >= AGE_ORDER.indexOf(turret.minAge);
+    const ageName = registry.getAge(turret.minAge).displayName;
+    const affordable = canAfford(player.resources, turret.cost);
+    const costNote = COST_GLYPHS.filter(([kind]) => turret.cost[kind] > 0)
+      .map(([kind, glyph]) => `${turret.cost[kind]}${glyph}`).join(' / ');
+    const reason = !unlocked ? `${ageName}解锁 · ${costNote}` : !affordable ? `资源不足 · ${costNote}` : undefined;
+    add({
+      title: chosen ? turret.displayName : `安装 ${turret.displayName}`,
+      shortTitle: turret.displayName,
+      fallbackIconKey: turret.id === 'cannon' ? 'attackMove' : turret.id === 'springald' ? 'sword' : 'shield',
+      costHtml: formatCostHtml(turret.cost, player.resources),
+      affordable: chosen ? undefined : affordable,
+      active: chosen ? true : undefined,
+      disabled: !!chosen || !unlocked || !affordable,
+      status: pending ? '安装中' : installed ? '已安装' : !unlocked ? `${ageName}解锁` : undefined,
+      reason: chosen ? undefined : reason,
+      queueId: pending ? turretQueueId(pending) : undefined,
+      tooltipHtml: `<strong>${turret.displayName}</strong><div class="tip-desc">${turret.description}</div>
+        <div class="tip-desc">${ageName}解锁 · 每座建筑限装一项 · ${Math.ceil(turret.researchTicks / SIM_TPS)} 秒</div>`,
+      onClick: () => sendCommand({ type: 'upgrade_turret', playerId: player.playerId, buildingId: building.id, turretId: turret.id }),
+    });
   }
 }
 
@@ -564,11 +600,18 @@ export function renderCommandButtons(
   const buildings = sel.every(e => e.kind === 'building' && e.ownerId === p0.playerId && e.action !== 'dead' &&
     (e.constructionProgress ?? 1) >= 1);
   const isSingleBuilding = buildings && sel.length === 1;
+  const infantrySites = buildings || hasVillager ? [] : fieldBuildings.filter(id => {
+    const def = registry.entities.get(id);
+    return !!def && sel.some(e => canBuildWith(e, def, civ));
+  });
 
-  vilBuildTabsEl.classList.toggle('hidden', isSingleBuilding || !hasVillager);
-  if (!isSingleBuilding && hasVillager) {
+  vilBuildTabsEl.classList.toggle('hidden', !hasVillager && infantrySites.length === 0);
+  if (hasVillager || infantrySites.length) {
+    const tab = hasVillager ? game.villagerBuildTab : 'def';
+    vilBuildTabsEl.querySelector('kbd')!.hidden = !hasVillager;
     vilBuildTabsEl.querySelectorAll<HTMLButtonElement>('.cmd-seg-btn').forEach((btn) => {
-      const active = btn.dataset.tab === game.villagerBuildTab;
+      const active = btn.dataset.tab === tab;
+      btn.disabled = !hasVillager && !active;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
@@ -578,7 +621,8 @@ export function renderCommandButtons(
   const queueKey = buildings ? sel.map(e => e.productionQueue?.map(q => q.id).join(',') ?? '').join('|') : '';
   const prices = game.latestSnapshot?.marketPrices;
   const choices = isSingleBuilding ? exclusiveChoices(registry, p0, game.latestSnapshot?.entities ?? []) : undefined;
-  const civicKey = [first.townBellActive, first.gateLocked, p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone,
+  const civicKey = [first.townBellActive, first.gateLocked, first.turretUpgrade, first.pendingTurretUpgrade,
+    p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone,
     ...(choices ? [...choices.values()].map(tech => tech.id) : [])].join('/');
   const nextAge = AGE_ORDER[AGE_ORDER.indexOf(p0.age) + 1];
   const ageIssue = isSingleBuilding && nextAge && registry.getEntity(first.defId).production?.canAdvanceAge
@@ -606,6 +650,7 @@ export function renderCommandButtons(
   if (!buildings && !hasVillager) for (const key of ['Q', 'W', 'E']) reserved.add(key);
   const addBtn = createButtonAppender(p0, reserved);
   if (buildings) {
+    if (isSingleBuilding) addTurretCommands(first, p0, addBtn);
     addTrainingCommands(sel, p0, civ, addBtn);
     if (choices) {
       addResearchCommands(first, p0, civ, addBtn, choices, ageIssue);
@@ -615,8 +660,7 @@ export function renderCommandButtons(
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
   } else if (sel.some(e => e.kind === 'unit')) {
     addTacticalCommands(sel, addBtn, updateHud);
-    const buildables = fieldBuildings.filter(id => sel.every(e => canBuildWith(e, registry.getEntity(id), civ)));
-    addBuildCommands(buildables, p0, civ, addBtn, updateHud);
+    addBuildCommands(infantrySites, p0, civ, addBtn, updateHud);
   }
   for (const button of abilities) addBtn(button);
   if (sel.length === 1 && first.kind === 'unit' && registry.getEntity(first.defId).garrison) {
@@ -658,10 +702,17 @@ function syncProductionProgress(buildings: EntityRenderState[]): void {
   for (const building of buildings) {
     const head = building.productionQueue?.[0];
     if (head) progress.set(head.id, Math.max(progress.get(head.id) ?? 0, Math.min(1, head.progressTicks / Math.max(1, head.totalTicks))));
+    if (building.pendingTurretUpgrade) progress.set(turretQueueId(building.pendingTurretUpgrade), building.turretUpgradeProgress ?? 0);
   }
   for (const tile of cmdGridEl.querySelectorAll<HTMLElement>('[data-queue-id]')) {
-    const value = progress.get(tile.dataset.queueId!);
+    const id = tile.dataset.queueId!;
+    const value = progress.get(id);
     if (value !== undefined) tile.style.setProperty('--progress', value.toFixed(3));
     else tile.style.removeProperty('--progress');
+    if (value !== undefined && id.startsWith('turret:')) {
+      const status = tile.querySelector<HTMLElement>('.cmd-btn-cost')!;
+      const label = `安装中 ${Math.floor(value * 100)}%`;
+      if (status.textContent !== label) status.textContent = label;
+    }
   }
 }

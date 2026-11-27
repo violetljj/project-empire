@@ -1,0 +1,42 @@
+import type * as THREE from 'three';
+import type { EntityId, EntityRenderState } from '@empire/contracts';
+import type { BuildingLifecycleFx } from './building-lifecycle-fx.js';
+import type { EvolutionRig } from './evolution-visuals.js';
+import type { LivingMotion } from './living-motion.js';
+import type { EntityGroup } from './render-budget.js';
+import type { ResourceVisual } from './resource-visuals.js';
+import type { FogSubject } from './scenery-fog.js';
+import type { ScenerySurface } from './scenery-surface.js';
+import type { VillagerRoleVisuals } from './villager-role-visuals.js';
+
+export interface EntityVisualNode {
+  seen: number;
+  factionColorIndex: number | undefined;
+  entity: EntityRenderState;
+  surface: ScenerySurface;
+  normal: THREE.Vector3;
+  waterborne: boolean;
+  resource?: ResourceVisual;
+  building?: BuildingLifecycleFx;
+  villager?: VillagerRoleVisuals;
+  evolution?: EvolutionRig;
+  motion: LivingMotion;
+  root: EntityGroup;
+  model: THREE.Group;
+  fog: FogSubject;
+  modelHeight: number;
+  cullRadius: number;
+  groundMarks: THREE.Group;
+  selectionRing: THREE.Mesh;
+  hoverRing: THREE.Mesh;
+  prevPos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  readonly isTranslating: boolean;
+  readonly currentYaw: number;
+  workFxTimer: number;
+  tradeOnReturn?: boolean;
+  tradeHome?: EntityId;
+  inView: boolean;
+  concealed: boolean;
+  onIce?: boolean;
+}

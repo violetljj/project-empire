@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 
-// Scene.updateMatrixWorld normally walks even invisible subtrees, including every bone.
+// The world scene has a fixed identity transform. Only a changed actor needs
+// to propagate its matrices to its meshes, sockets and bones.
 export class EntityGroup extends THREE.Group {
+  private matrixDirty = true;
+  retiring = false;
+
+  invalidateMatrix(): void { this.matrixDirty = true; }
+
   override updateMatrixWorld(force?: boolean): void {
-    if (this.visible) super.updateMatrixWorld(force);
+    if (!this.visible || (!force && !this.matrixDirty && !this.retiring)) return;
+    super.updateMatrixWorld(true);
+    this.matrixDirty = false;
   }
 }
 
@@ -15,12 +23,14 @@ export class RenderBudget {
   readonly frustum = new THREE.Frustum();
   private readonly reach = Array.from({ length: 6 }, () => ({ across: 0, vertical: 0 }));
   private lastFogVersion = -1;
+  distant = false;
   private readonly lobby = document.getElementById('skirmish-lobby-modal') as HTMLDialogElement | null;
   private readonly tree = document.getElementById('tech-tree-modal') as HTMLDialogElement | null;
 
   get modalOpen(): boolean { return !!(this.lobby?.open || this.tree?.open); }
 
   update(camera: THREE.OrthographicCamera, fogVersion: number): boolean {
+    this.distant = (camera.top - camera.bottom) / camera.zoom >= 41;
     this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     if (this.clip.equals(this.lastClip) && this.lastFogVersion === fogVersion) return false;
     this.lastClip.copy(this.clip);
@@ -41,6 +51,15 @@ export class RenderBudget {
     for (let i = 0; i < 6; i++) {
       const reach = this.reach[i]!;
       if (this.frustum.planes[i]!.distanceToPoint(foot) + radius * reach.across + height * reach.vertical < -4) return false;
+    }
+    return true;
+  }
+
+  containsPose(foot: THREE.Vector3, radius: number, height: number): boolean {
+    for (let i = 0; i < 6; i++) {
+      const plane = this.frustum.planes[i]!;
+      const reach = radius * this.reach[i]!.across + height * Math.max(0, plane.normal.y);
+      if (plane.distanceToPoint(foot) + reach < -.35) return false;
     }
     return true;
   }

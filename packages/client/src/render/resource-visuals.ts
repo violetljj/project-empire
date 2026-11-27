@@ -142,15 +142,18 @@ export class ResourceVisual {
     (this.id === 'berry_bush' ? model : root).add(this.debris);
   }
 
-  sync(entity: EntityRenderState, visible: boolean, worker?: EntityRenderState): void {
+  sync(entity: EntityRenderState, visible: boolean, worker?: EntityRenderState): boolean {
     this.debris.visible = visible;
     if (this.stump) this.stump.visible = visible;
     if (!visible) {
       this.seen = false;
       this.shake = 0;
-      if (this.isFelled && this.fallTime < fallDuration) { this.fallTime = fallDuration; this.pose(1); }
-      return;
+      if (!this.isFelled || this.fallTime >= fallDuration) return false;
+      this.fallTime = fallDuration;
+      this.pose(1);
+      return true;
     }
+    let changed = false;
     this.initial = entity.resourceInitial ?? Math.max(this.initial, entity.resourceRemaining ?? 0);
     this.ratio = THREE.MathUtils.clamp((entity.resourceRemaining ?? this.initial) / Math.max(1,this.initial),0,1);
     if (!this.isFelled && (this.tree || this.isAnimal) && (entity.resourceFelled || this.ratio < 1)) {
@@ -166,11 +169,12 @@ export class ResourceVisual {
       this.fallAngle = Math.PI*.5 - Math.atan2(ground,reach) - (this.isAnimal ? .06 : 0);
       if (this.tree) this.createStump();
       this.pose(this.fallTime/fallDuration);
+      changed = true;
     }
     this.seen = true;
     const steps = this.id === 'farm' ? 32 : mines.has(this.id) ? 6 : this.tree ? 12 : 4;
     const step = Math.min(steps,Math.floor((1-this.ratio)*steps+.00001));
-    if (this.step === step) return;
+    if (this.step === step) return changed;
     this.step = step;
     if (this.tiers.length) {
       const loss = (1-this.ratio) * (this.tree ? 3 : 1);
@@ -182,12 +186,16 @@ export class ResourceVisual {
       const berries = !this.tree;
       if (!this.tiers.length) for (const { mesh,full } of this.meshes)
         mesh.geometry = this.art.harvest(full, Math.min(4,step), berries);
-      if (this.tree && step >= 4) this.buckLog();
+      if (this.tree && step >= 4) { this.buckLog(); return true; }
     } else if (mines.has(this.id)) {
-      if (!this.tiers.length) this.model.position.y = this.floorY - this.size.y*.095*step;
-      if (step > 0) this.quarry();
+      if (!this.tiers.length) {
+        const y = this.floorY - this.size.y*.095*step;
+        if (this.model.position.y !== y) { this.model.position.y = y; changed = true; }
+      }
+      if (step > 0) { this.quarry(); return true; }
     } else if (this.id === 'farm') this.harvestRows();
-    else if (this.isAnimal && step > 0) this.dressCarcass();
+    else if (this.isAnimal && step > 0) { this.dressCarcass(); return true; }
+    return changed;
   }
 
   hit(worker: THREE.Vector3): void {
@@ -222,13 +230,13 @@ export class ResourceVisual {
     }
   }
 
-  frame(dt: number, elapsed: number, visible: boolean): void {
-    if (!visible || (!this.isFelled && !this.windBounds)) return;
+  frame(dt: number, elapsed: number, visible: boolean, ambientWind = true): boolean {
+    if (!visible || (!this.isFelled && !this.windBounds)) return false;
     const wasShaking = this.shake > 0;
     this.shake = Math.max(0,this.shake-dt);
     const recoil = this.shake > 0 ? Math.sin((.17-this.shake)*72)*this.shake/.17 : 0;
     if (this.isFelled) {
-      if (this.fallTime >= fallDuration && !(this.tree && wasShaking)) return;
+      if (this.fallTime >= fallDuration && !(this.tree && wasShaking)) return false;
       const before = this.fallTime;
       this.fallTime = Math.min(fallDuration,before+dt);
       this.pose(this.fallTime/fallDuration,recoil);
@@ -238,7 +246,9 @@ export class ResourceVisual {
         this.vfx.spawnSmokePuff(px,this.heightAt(px,pz)+.07,pz,this.tree ? 'dust' : 'hoof');
         if (this.tree) this.vfx.spawnBurst(px,this.heightAt(px,pz)+.10,pz,treeLeaves[this.id] ?? 0x83994e,6,.82,.65);
       }
-    } else if (this.windBounds && this.cameraFrustum.intersectsSphere(this.windBounds)) {
+      return true;
+    }
+    if ((ambientWind || wasShaking) && this.windBounds && this.cameraFrustum.intersectsSphere(this.windBounds)) {
       const gust = Math.sin(elapsed*1.3 + this.phase);
       const tip = Math.sin(elapsed*1.67 + this.phase*.71);
       const sway = this.tree ? .009 : .018;
@@ -247,7 +257,9 @@ export class ResourceVisual {
       for (const {part, restZ, flex} of this.crown) {
         if (part.visible) part.rotation.z = restZ + flex * (.7*tip + .3*gust);
       }
+      return true;
     }
+    return false;
   }
 
   private ground(x: number,z: number): number {

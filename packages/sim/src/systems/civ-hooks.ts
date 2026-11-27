@@ -22,6 +22,7 @@ function hooks(engine: SimEngine, player: SimPlayerState, event: EffectHook['eve
 export function constructionPower(civ: CivilizationDef, builder: EntityDef, site: EntityDef): number {
   if (builder.kind !== 'unit' || site.kind !== 'building') return 0;
   if (builder.gatherer) return builder.gatherer.buildPowerPerTick;
+  if (site.tags.includes('stakes') && builder.tags.includes('infantry')) return 8;
   if (builder.canBuildTags?.some(tag => site.tags.includes(tag))) return 8;
   const fieldEngineer = civ.hooks.some(({ event, params }) =>
     event === 'onMatchStart' && typeof params.fieldBuilderTag === 'string' && builder.tags.includes(params.fieldBuilderTag) &&

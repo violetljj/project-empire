@@ -13,9 +13,11 @@ import { stepRelicMonkSystem } from '../systems/relic-monk.js';
 import { stepTradeAndGatesSystem } from '../systems/trade-civic.js';
 import { stepVictorySystem } from '../systems/victory.js';
 import { WildlifeSystem } from '../systems/wildlife.js';
+import { isEntityVisible, stepTurretUpgrades } from '../systems/tactics-m10b.js';
 import type { EngineState } from './engine-state.js';
 import { buildingCompleted, killEntity, recomputePopulations, refreshEntityHealth, resourceDepleted } from './entity-lifecycle.js';
 import { stepProduction } from './production-phase.js';
+import { stepTreaty } from './match-setup.js';
 import { cancelMarch, stepGarrisonOrders } from './unit-orders.js';
 
 /** The playable game and settlement runners share one ordered sequence of authoritative phases. */
@@ -31,26 +33,35 @@ export class TickPipeline {
 
   constructor(private readonly engine: SimEngine, private readonly state: EngineState) {
     const { registry, entities, players, spatial, nav, map } = engine;
+    const seasons = state.seasons;
     const shared = { registry, entities, players, nav, tick: 0,
       getDef: (entity: SimEntity) => engine.getDefForEntity(entity) };
     const influenceBonusPct = (entity: SimEntity) => this.bonuses.get(entity.id) ?? 0;
     this.economy = {
       ...shared, events: state.pendingEvents, influenceBonusPct, carriedFarmIds: state.carriedFarmIds,
       auraBonus: (entity, effect) => this.aura(entity, effect),
+      seasonalFarmBonusPct: seasons && (() => seasons.farmBonusPct),
       onBuildingCompleted: site => buildingCompleted(engine, state, site, applyAgeBranch),
       onResourceDepleted: node => resourceDepleted(engine, state, node),
     };
     this.combat = {
       ...shared, events: state.pendingEvents, spatial, projectiles: engine.projectiles, influenceBonusPct,
+      concealableUnits: entities.roster.concealableUnits,
       elevation: map.elevation, mapWidth: map.width, nextProjectileId: () => state.nextProjectileSeq++,
       isTileVisible: (id, x, y) => engine.fog.isTileVisibleForPlayer(id, x, y),
+      isStealthVisible: (id, target) => {
+        const viewer = players.get(id);
+        return !!viewer && isEntityVisible(engine, viewer, target);
+      },
       unitAttackBonusPct: entity => this.aura(entity, 'unitAttackPct'),
       chargeBonusPct: player => matchParam(engine, player, 'chargeBonusPct'),
       onKill: (ownerId, victim) => {
         onCivKill(engine, state.pendingEvents, ownerId, victim);
         const victor = players.get(ownerId), defender = players.get(victim.ownerId);
         if (!victor || !defender || !isHostile(victor, defender)) return;
-        const kind = engine.getDefForEntity(victim).kind;
+        const def = engine.getDefForEntity(victim);
+        state.analytics?.recordKill(ownerId, victim, def);
+        const kind = def.kind;
         if (kind === 'unit' || kind === 'building') addPrestige(victor, kind === 'building' ? 8 : 3);
       },
       onEntityDied: entity => {
@@ -59,7 +70,8 @@ export class TickPipeline {
       },
     };
     this.movement = { ...shared, spatial, march: state.march, mobile: [],
-      elevation: map.elevation, mapWidth: map.width, mapHeight: map.height };
+      elevation: map.elevation, mapWidth: map.width, mapHeight: map.height,
+      seasonSpeedPct: seasons && ((entity, def) => seasons.movementPct(engine, entity, def, influenceBonusPct(entity))) };
     this.converted = entity => {
       cancelMarch(state, entity);
       refreshEntityHealth(engine, entity);
@@ -67,11 +79,17 @@ export class TickPipeline {
     };
   }
 
+  startAnalytics(): void {
+    const analytics = this.state.analytics!;
+    this.economy.onResourceDeposited = (id, type, amount) => analytics.recordDeposit(id, type, amount);
+  }
+
   step(): void {
     const { engine, state } = this;
     const tick = engine.tick;
+    state.seasons?.step(engine, state);
     stepGarrisonOrders(engine, state);
-    this.aura = stepBuildingAuras(engine, state.maxPopCap);
+    this.aura = stepBuildingAuras(engine, state.maxPopCap, state.analytics);
     this.bonuses = computeInfluenceBonuses(engine, this.aura);
     this.economy.tick = tick;
     this.economy.candidates = engine.entities.roster.liveBuildersAndGatherers;
@@ -79,10 +97,12 @@ export class TickPipeline {
     const waystationVisionChanged = stepM10aDepth(engine);
     stepTradeAndGatesSystem(engine, state, this.bonuses);
     stepProduction(engine, state, this.bonuses);
+    stepTurretUpgrades(engine, state.pendingEvents);
     stepCivHooks(engine);
 
     // Production can add actors in this tick. Combat can remove them before movement.
     this.combat.tick = tick;
+    this.combat.treatyRemainingTicks = state.treatyRemainingTicks;
     this.combat.candidates = engine.entities.roster.liveActors;
     stepCombatSystem(this.combat);
     this.stepRelics(tick);
@@ -95,6 +115,7 @@ export class TickPipeline {
     }
     if (!state.gameOver) stepVictorySystem(engine, state);
     stepAbilityEdictTimers(engine);
+    if (state.treatyRemainingTicks > 0) stepTreaty(engine, state);
   }
 
   private stepRelics(tick: number): void {

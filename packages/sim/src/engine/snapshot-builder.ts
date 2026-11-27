@@ -20,6 +20,7 @@ import { getStance, isMutualAlly, takeSnapshotEvents } from '../systems/diplomac
 import { canGatherResource, countGatherers } from '../systems/economy.js';
 import { computeInfluenceBonuses } from '../systems/influence.js';
 import { effectiveMarketPrices } from '../systems/trade-civic.js';
+import { hashTacticsEntity, isEntityVisible, tacticsObservation } from '../systems/tactics-m10b.js';
 import type { SimEntity } from '../types.js';
 import type { EngineState } from './engine-state.js';
 import { resolveQueuedWaypoint } from './order-queue.js';
@@ -37,6 +38,12 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
   h.writeInt(state.marketPrices.wood);
   h.writeInt(state.marketPrices.stone);
   h.writeInt(state.lastAttackAlertTick.size);
+  state.seasons?.hash(h);
+  if (state.treatyRemainingTicks > 0) {
+    h.writeString('treaty');
+    h.writeInt(state.treatyRemainingTicks);
+  }
+  if (state.replayRules.revealMode && state.replayRules.revealMode !== 'normal') h.writeString(state.replayRules.revealMode);
   for (const region of [...state.lastAttackAlertTick.keys()].sort()) {
     h.writeString(region);
     h.writeInt(state.lastAttackAlertTick.get(region)!);
@@ -87,7 +94,11 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(p.researchedTechIds.size);
     for (const techId of [...p.researchedTechIds].sort()) h.writeString(techId);
   }
-  for (const e of engine.entities.roster.liveEntities) {
+  const { liveEntities, liveStaticResources } = engine.entities.roster;
+  let nextStatic = 0;
+  for (const e of liveEntities) {
+    const staticResource = liveStaticResources[nextStatic] === e;
+    if (staticResource) nextStatic++;
     if (e.action === 'dead') continue;
     h.writeInt(e.id);
     h.writeString(e.defId);
@@ -111,6 +122,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
       h.writeInt(e.transportLanding.y);
     }
     h.writeString(e.action);
+    if (!staticResource) hashTacticsEntity(h, e);
     h.writeInt(e.targetEntityId ?? -1);
     h.writeInt(e.explicitAttackTargetId ?? -1);
     h.writeInt(e.commandQueue.length);
@@ -194,6 +206,11 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
   // In-flight shots may already differ before they cause any HP change.
   h.writeInt(engine.projectiles.length);
   for (const shot of engine.projectiles) {
+    if (shot.ambush || shot.flankBonus) {
+      h.writeString('tactical-shot');
+      h.writeInt(shot.ambush ? 1 : 0);
+      h.writeInt(shot.flankBonus ? 1 : 0);
+    }
     h.writeInt(shot.id);
     h.writeString(shot.kind);
     h.writeInt(shot.ownerId);
@@ -236,9 +253,10 @@ export function getRenderSnapshot(
   viewerPlayerId: PlayerId,
   includeDebugOverlays = false,
 ): RenderSnapshot {
+  const observer = viewerPlayerId === -1;
   const viewer = engine.players.get(viewerPlayerId);
   const fogGrid = new Uint8Array(viewer ? engine.fog.getPlayerGrid(viewerPlayerId) : engine.fog.getTeamGrid(0));
-  if (state.flags.revealMode === 'visible') fogGrid.fill(FogState.VISIBLE);
+  if (observer || state.flags.revealMode === 'visible') fogGrid.fill(FogState.VISIBLE);
   if (state.flags.revealMode === 'explored') {
     for (let i = 0; i < fogGrid.length; i++) if (fogGrid[i] === FogState.UNEXPLORED) fogGrid[i] = FogState.EXPLORED;
   }
@@ -254,7 +272,7 @@ export function getRenderSnapshot(
   const influence = computeInfluenceBonuses(engine);
 
   for (const e of engine.entities.values()) {
-    if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+    if (e.action === 'dead' || (!observer && e.garrisonedInId !== undefined)) continue;
     const def = engine.getDefForEntity(e);
     const owner = engine.players.get(e.ownerId);
 
@@ -275,7 +293,8 @@ export function getRenderSnapshot(
     const ty = milliToTile(e.y);
     const fogVal = fogGrid[ty * engine.map.width + tx] ?? 0;
     const isFriendly = owner && (viewer ? isMutualAlly(viewer, owner) : owner.team === 0);
-    if (!isFriendly) {
+    if (!observer && !isFriendly) {
+      if (viewer && e.stealthed && !isEntityVisible(engine, viewer, e)) continue;
       if ((def.kind === 'unit' || (def.wildlifeBehavior && !e.resourceFelled)) && fogVal < FogState.VISIBLE) continue;
       if (def.kind !== 'unit' && fogVal < FogState.EXPLORED) continue;
     }
@@ -300,6 +319,7 @@ export function getRenderSnapshot(
       action: e.action,
       stance: e.stance,
       formation: e.formation,
+      ...((e.turretUpgrade || e.pendingTurretUpgrade || e.stealthed) && tacticsObservation(e)),
       constructionProgress:
         def.kind === 'building'
           ? e.isComplete
@@ -350,7 +370,7 @@ export function getRenderSnapshot(
   // Resolve against the filtered snapshot: a queued attack must not reveal a target that left sight.
   let visibleTargets: Map<EntityId, EntityRenderState> | undefined;
   for (const unit of entities) {
-    if (unit.ownerId !== viewerPlayerId || unit.kind !== 'unit') continue;
+    if ((!observer && unit.ownerId !== viewerPlayerId) || unit.kind !== 'unit') continue;
     const queue = engine.entities.get(unit.id)!.commandQueue;
     if (!queue.length) continue;
     visibleTargets ??= new Map(entities.map(e => [e.id, e]));
@@ -398,7 +418,7 @@ export function getRenderSnapshot(
     prosperityTier: p.prosperityTier ?? 0,
   }));
 
-  const events = takeSnapshotEvents(state, viewerPlayerId, engine.tick).filter(event => {
+  const events = observer ? structuredClone([...state.pendingEvents]) : takeSnapshotEvents(state, viewerPlayerId, engine.tick).filter(event => {
     if (event.type !== 'under_attack' || event.playerId === viewerPlayerId) return true;
     // Another player may request their snapshot later in the same tick.
     if (engine.tick - event.tick <= 5 * SIM_TPS) state.pendingEvents.push(event);
@@ -428,6 +448,8 @@ export function getRenderSnapshot(
     debugFlags: { ...state.flags },
     marketPrices: { ...effectiveMarketPrices(engine, state, viewer) },
     victoryCountdown: state.victoryCountdown && { ...state.victoryCountdown },
+    ...state.seasons?.snapshot(),
+    ...(state.replayRules.treatyMinutes ? { treatyRemainingTicks: state.treatyRemainingTicks } : {}),
     events,
   };
 }
@@ -435,6 +457,8 @@ export function getRenderSnapshot(
 export function exportReplay(engine: SimEngine, state: EngineState): ReplayDocument {
   return {
     formatVersion: 1,
+    ...state.replayRules,
+    finalTick: engine.tick,
     seed: state.initSeed,
     packIds: [...engine.registry.packIds],
     mapTemplateId: engine.map.templateId,

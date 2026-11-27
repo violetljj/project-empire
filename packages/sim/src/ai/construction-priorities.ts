@@ -48,7 +48,23 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
     if (plan.militaryBuilding) base.build(frame, plan.militaryBuilding);
     return;
   }
-  if (house && base.build(frame, house)) return;
+  const housed = house && base.build(frame, house);
+  if (plan.openingIndustry?.length && !plan.threat && frame.workers.length >= 3) {
+    const queued = frame.own.filter(e => (e.constructionProgress ?? 1) < 1 &&
+      frame.defs.get(e.defId)?.kind === 'building').length;
+    const capacity = Math.max(2, Math.min(4, Math.floor(frame.workers.length / 2)));
+    const advance = plan.ageReady && !plan.advancing && plan.advance &&
+      frame.budget.canAfford(plan.advance.advanceCost) ? plan.advance.advanceCost : undefined;
+    const worker = frame.workers[0] && frame.defs.get(frame.workers[0].defId);
+    let started = 0;
+    for (const def of plan.openingIndustry) {
+      if (queued + started + Number(!!housed) >= capacity) break;
+      if (def.cost && resourceKeys.every(k => frame.budget.funds[k] >=
+          def.cost![k] + (advance?.[k] ?? 0) + (worker?.cost?.[k] ?? 0)) && base.build(frame, def)) started++;
+    }
+    if (started) return;
+  }
+  if (housed) return;
   const reserve = housingReserve(frame), houseCost = reserve?.cost;
   const localTimber = market && frame.view.visibleResources.some(e => frame.defs.get(e.defId)?.resourceNode?.resourceType === 'wood');
   const marketReserve = localTimber ? market.cost?.wood ?? 0 : 0;

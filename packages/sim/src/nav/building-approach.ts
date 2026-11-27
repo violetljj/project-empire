@@ -9,11 +9,11 @@ type Footprint = EntityDef['footprint'];
 const DOCK_MARGIN = 80;
 
 export function inBuildingStrikeRange(
-  from: Vec2i, center: Vec2i, footprint: Footprint, weapon: WeaponDef, radius: number,
+  from: Vec2i, center: Vec2i, footprint: Footprint, weapon: WeaponDef, radius: number, extraRange = 0,
 ): boolean {
   const dx = Math.max(0, Math.abs(from.x - center.x) - (footprint.tilesX ?? 1) * MILLI_TILE / 2);
   const dy = Math.max(0, Math.abs(from.y - center.y) - (footprint.tilesY ?? 1) * MILLI_TILE / 2);
-  const reach = Math.max(weapon.maxRangeMilli, radius + DOCK_MARGIN);
+  const reach = Math.max(weapon.maxRangeMilli + extraRange, radius + DOCK_MARGIN);
   return dx * dx + dy * dy <= reach * reach;
 }
 

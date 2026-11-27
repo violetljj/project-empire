@@ -26,7 +26,12 @@ export function startRegicide(engine: SimEngine, state: EngineState): void {
 }
 
 function allied(players: SimPlayerState[]): boolean {
-  return players.every((a, i) => players.slice(i + 1).every(b => isMutualAlly(a, b)));
+  for (let i = 0; i < players.length - 1; i++) {
+    for (let j = i + 1; j < players.length; j++) {
+      if (!isMutualAlly(players[i]!, players[j]!)) return false;
+    }
+  }
+  return true;
 }
 
 function gameOver(engine: SimEngine, state: EngineState, winnerTeam: number, reason: string): void {
@@ -62,6 +67,9 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
     return;
   }
   if (!standard) return;
+  if (!state.victoryCountdown && !roster.wonders.length &&
+      !sacredSites.some(site => site.sacredOwnerId !== undefined) &&
+      (!roster.relics.length || roster.relics.some(relic => alive(relic) && relic.garrisonedInId === undefined))) return;
 
   const wonderOwners = new Set(roster.wonders.filter(e => e.isComplete && alive(e)).map(e => e.ownerId));
   const relicOwners = new Set<PlayerId>();

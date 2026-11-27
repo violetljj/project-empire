@@ -1,0 +1,155 @@
+import { MILLI_TILE, PassabilityDomain, SEASON_ORDER, SIM_TPS, type EntityDef, type PlayerId, type Vec2i } from '@empire/contracts';
+import { milliToTile, SpatialHashGrid, type StateHasher } from '@empire/math';
+import type { SimEngine } from '../engine.js';
+import type { EngineState } from '../engine/engine-state.js';
+import { cancelMarch } from '../engine/unit-orders.js';
+import { clearSweep, exitPoint, type TravelProfile } from '../nav/clearance.js';
+import type { SimEntity } from '../types.js';
+
+const SEASON_TICKS = 4 * 60 * SIM_TPS;
+const FREEZE_START = SEASON_TICKS * 15 / 100;
+const FREEZE_END = SEASON_TICKS * 90 / 100;
+const SHELTER_RADIUS = 10 * MILLI_TILE;
+const distanceSq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+
+type ThawGuest = { entity: SimEntity; profile: TravelProfile; onIce: boolean };
+type ShelterIndex = { grid: SpatialHashGrid; neighborhoods: Map<number, number[]> };
+
+/** Catch an ice crossing under a unit's footprint as well as under its center. */
+function touchesIce(engine: SimEngine, entity: SimEntity, radius: number): boolean {
+  const { nav } = engine;
+  const left = Math.max(0, milliToTile(entity.x - radius));
+  const right = Math.min(nav.width - 1, milliToTile(entity.x + radius));
+  const top = Math.max(0, milliToTile(entity.y - radius));
+  const bottom = Math.min(nav.height - 1, milliToTile(entity.y + radius));
+  for (let y = top; y <= bottom; y++) {
+    for (let x = left; x <= right; x++) if (nav.isWinterIce(nav.index(x, y))) return true;
+  }
+  return false;
+}
+
+function thaw(engine: SimEngine, state: EngineState): void {
+  const occupants: { entity: SimEntity; radius: number }[] = [];
+  const guests: ThawGuest[] = [];
+  for (const entity of engine.entities.roster.liveActors) {
+    if (entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
+    const def = engine.getDefForEntity(entity);
+    const animal = def.tags.includes('herdable') || def.tags.includes('huntable') || !!def.wildlifeBehavior;
+    if (!def.locomotion && !animal) continue;
+    const mask = def.locomotion ? def.footprint.passabilityMask : PassabilityDomain.LAND;
+    if (mask & PassabilityDomain.AIR) continue;
+    const radius = Math.max(animal ? 380 : 0, def.footprint.radiusMilli ?? 300);
+    occupants.push({ entity, radius });
+    if (!(mask & PassabilityDomain.LAND) || !touchesIce(engine, entity, radius)) continue;
+    guests.push({
+      entity, profile: { mask, radius, team: engine.players.get(entity.ownerId)?.team },
+      onIce: engine.nav.isWinterIce(engine.nav.index(milliToTile(entity.x), milliToTile(entity.y))),
+    });
+  }
+  engine.nav.setWinterFreeze(false);
+  for (const { entity, profile, onIce } of guests) {
+    if (!onIce && clearSweep(engine.nav, entity, entity, profile)) continue;
+    const free = (point: Vec2i) => occupants.every(other => other.entity === entity ||
+      distanceSq(point, other.entity) >= (profile.radius + other.radius) ** 2);
+    const shore = exitPoint(engine.nav, entity, { ...profile, mask: PassabilityDomain.LAND }, free) ??
+      exitPoint(engine.nav, entity, profile, free);
+    if (!shore) continue;
+    entity.x = shore.x;
+    entity.y = shore.y;
+    entity.z = (engine.map.elevation[engine.nav.index(milliToTile(shore.x), milliToTile(shore.y))] ?? 1) * 750;
+    for (const id of entity.garrisonedIds) {
+      const passenger = engine.entities.get(id);
+      if (passenger) { passenger.x = entity.x; passenger.y = entity.y; passenger.z = entity.z; }
+    }
+    cancelMarch(state, entity);
+    entity.waypoints = [];
+    if (entity.action === 'moving') entity.action = 'idle';
+  }
+}
+
+export class SeasonSystem {
+  private index = 0;
+  private elapsed = 0;
+  private frozen = false;
+  private shelterVersion = -1;
+  private readonly shelters = new Map<PlayerId, ShelterIndex>();
+
+  get season() { return SEASON_ORDER[this.index]!; }
+  get farmBonusPct(): number { return this.season === 'autumn' ? 20 : 0; }
+
+  snapshot() {
+    return { season: this.season, seasonProgress: this.elapsed / SEASON_TICKS, waterFrozen: this.frozen };
+  }
+
+  hash(hasher: StateHasher): void {
+    hasher.writeInt(this.index);
+    hasher.writeInt(this.elapsed);
+    hasher.writeInt(this.frozen ? 1 : 0);
+  }
+
+  step(engine: SimEngine, state: EngineState): void {
+    const tick = engine.tick;
+    const next = Math.floor(tick / SEASON_TICKS) % SEASON_ORDER.length;
+    const changed = next !== this.index;
+    this.index = next;
+    this.elapsed = tick % SEASON_TICKS;
+    const season = this.season;
+    const frozen = season === 'winter' && this.elapsed >= FREEZE_START && this.elapsed <= FREEZE_END;
+    if (frozen !== this.frozen) {
+      this.frozen = frozen;
+      if (frozen) engine.nav.setWinterFreeze(true);
+      else thaw(engine, state);
+    }
+    if (changed) state.pendingEvents.push({ type: 'season_changed', tick, season, waterFrozen: frozen });
+    if (season !== 'spring' || tick === 0 || tick % 200 !== 0) return;
+    for (const node of engine.entities.roster.liveResourcesByType('food')) {
+      const amount = node.resourceRemaining ?? 0;
+      if (amount <= 0) continue;
+      const def = engine.getDefForEntity(node);
+      const max = def.resourceNode?.initialAmount ?? 0;
+      if (!def.tags.includes('berries') || amount >= max) continue;
+      node.resourceRemaining = Math.min(amount + 5, max);
+      engine.entities.markStaticResourceChanged(node);
+    }
+  }
+
+  movementPct(engine: SimEngine, entity: SimEntity, def: EntityDef, influenceBonusPct: number): number {
+    const season = this.season;
+    if (season === 'summer') return def.tags.includes('cavalry') ? 5 : 0;
+    if (season !== 'winter' || def.kind !== 'unit' || influenceBonusPct > 0 ||
+        engine.players.get(entity.ownerId)?.archStyle === 'nordic_viking') return 0;
+    this.refreshShelters(engine);
+    const shelter = this.shelters.get(entity.ownerId);
+    if (!shelter) return -8;
+    // A query with the same radius as the grid cell has the same nine candidate
+    // buckets throughout the cell. Check exact distances against those cached IDs.
+    const stride = Math.ceil(engine.nav.width * MILLI_TILE / SHELTER_RADIUS);
+    const key = Math.floor(entity.y / SHELTER_RADIUS) * stride + Math.floor(entity.x / SHELTER_RADIUS);
+    let nearby = shelter.neighborhoods.get(key);
+    if (!nearby) {
+      nearby = shelter.grid.queryRadius(entity.x, entity.y, SHELTER_RADIUS);
+      shelter.neighborhoods.set(key, nearby);
+    }
+    for (const id of nearby) if (distanceSq(engine.entities.get(id)!, entity) <= SHELTER_RADIUS ** 2) return 0;
+    return -8;
+  }
+
+  private refreshShelters(engine: SimEngine): void {
+    const version = engine.entities.buildingTopologyVersion;
+    if (this.shelterVersion === version) return;
+    this.shelterVersion = version;
+    for (const shelter of this.shelters.values()) {
+      shelter.grid.clear();
+      shelter.neighborhoods.clear();
+    }
+    for (const building of engine.entities.roster.liveBuildings) {
+      if (building.action === 'dead') continue;
+      let shelter = this.shelters.get(building.ownerId);
+      if (!shelter) {
+        shelter = { grid: new SpatialHashGrid(SHELTER_RADIUS), neighborhoods: new Map() };
+        this.shelters.set(building.ownerId, shelter);
+      }
+      shelter.grid.insertOrUpdate(building.id, building.x, building.y);
+    }
+  }
+}

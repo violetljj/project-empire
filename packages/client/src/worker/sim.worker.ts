@@ -3,12 +3,11 @@ import {
   MILLI_TILE,
   SIM_TICK_MS,
   type AIDifficulty,
-  type EntityRenderState,
   type MapDocument,
+  type MatchAnalytics,
   type RenderSnapshot,
   type ReplayDocument,
   type SimCommand,
-  type VictoryMode,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import {
@@ -22,6 +21,7 @@ import {
   assignPlayerStarts, createRoster, openingAutopilot,
   type LobbySeatConfig, type MatchFormat, type PopulationCap, type SpawnLayout,
 } from './roster-builder.js';
+import { ReplayRuntime, replayRules, type ReplayRules } from './replay-runtime.js';
 
 export type { MatchFormat } from './roster-builder.js';
 
@@ -35,13 +35,12 @@ export type ClientToWorkerMsg =
       templateId: string;
       mapSize: number;
       matchFormat?: MatchFormat;
-      victoryMode?: VictoryMode;
       seats?: LobbySeatConfig[];
       spawnLayout?: SpawnLayout;
       maxPopulationCap?: PopulationCap;
       diplomacyLocked?: boolean;
       players?: MatchPlayerConfig[];
-    }
+    } & ReplayRules
   | {
       type: 'init_scenario';
       scenarioId: SandboxScenarioId;
@@ -52,7 +51,11 @@ export type ClientToWorkerMsg =
   | { type: 'set_speed'; speed: number }
   | { type: 'step_ticks'; ticks: number }
   | { type: 'set_debug_overlays'; enabled: boolean }
-  | { type: 'export_replay' };
+  | { type: 'init_replay'; replay: ReplayDocument; resume?: boolean }
+  | { type: 'seek_replay'; tick: number }
+  | { type: 'set_viewer'; playerId: number }
+  | { type: 'get_analytics' }
+  | { type: 'export_replay'; requestId?: number };
 
 interface MuzzleFlash {
   sourceId: number; tick: number; x: number; y: number; z: number; yaw: number;
@@ -70,18 +73,32 @@ export interface ClientBattleSnapshot extends RenderSnapshot {
 }
 
 export type WorkerToClientMsg =
-  | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId }
-  | { type: 'snapshot'; snapshot: ClientBattleSnapshot }
-  | { type: 'replay'; replay: ReplayDocument };
+  | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId; analytics?: MatchAnalytics }
+  | { type: 'snapshot'; snapshot: ClientBattleSnapshot; analytics?: MatchAnalytics; discontinuity?: boolean }
+  | { type: 'replay'; replay: ReplayDocument; requestId?: number }
+  | { type: 'analytics'; analytics: MatchAnalytics }
+  | { type: 'error'; message: string };
 
 let engine: SimEngine | null = null;
 let pendingCommands: SimCommand[] = [];
 let speedMultiplier = 1;
 let includeDebugOverlays = false;
 let timerId: number | null = null;
+let playback: ReplayRuntime | undefined;
+let replaySource: ReplayDocument | undefined;
+let openingRules: ReplayRules = {};
+let scenarioId: SandboxScenarioId | undefined;
+let viewerId = 0;
+let playbackSteps = 0;
+let observerTick: number | undefined;
+let lastObserverDrain = 0;
 const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
 const muzzleFlashes = new Map<number, MuzzleFlash>();
 const artilleryImpacts: ArtilleryImpact[] = [];
+
+function seesTile(sim: SimEngine, tile: number): boolean {
+  return viewerId === -1 || sim.debugFlags.revealMode === 'visible' || sim.fog.getPlayerGrid(viewerId)[tile] === FogState.VISIBLE;
+}
 
 function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   const tick = sim.tick;
@@ -89,7 +106,7 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   for (const p of sim.projectiles) {
     if ((p.kind !== 'fire_stream' && p.kind !== 'cannonball') || matchlockRounds.has(p) || p.elapsedTicks + 1 !== p.totalTicks) continue;
     const tile = Math.floor(p.targetY / MILLI_TILE)*sim.map.width + Math.floor(p.targetX / MILLI_TILE);
-    if (sim.debugFlags.revealMode === 'visible' || sim.fog.getPlayerGrid(0)[tile] === FogState.VISIBLE)
+    if (seesTile(sim, tile))
       artilleryImpacts.push({ kind: p.kind, x: p.targetX, y: p.targetY, z: p.targetZ });
   }
   sim.step(commands);
@@ -103,7 +120,7 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
       : def.kind === 'unit' && def.tags.includes('gunpowder') && !def.tags.includes('siege') ? 'matchlock' : 'cannon';
     if (kind === 'matchlock') matchlockRounds.add(shot);
     const tile = Math.floor(shot.startY / MILLI_TILE) * sim.map.width + Math.floor(shot.startX / MILLI_TILE);
-    if (sim.debugFlags.revealMode !== 'visible' && sim.fog.getPlayerGrid(0)[tile] !== FogState.VISIBLE) continue;
+    if (!seesTile(sim, tile)) continue;
     const volley = muzzleFlashes.get(source.id);
     if (volley?.tick === sim.tick) volley.rounds++;
     else muzzleFlashes.set(source.id, { sourceId: source.id, tick: sim.tick, x: shot.startX, y: shot.startY,
@@ -114,12 +131,24 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
 // Trade loads are stored separately from villagers' bundles. Project only carts
 // already present in the viewer's fog-filtered snapshot.
 function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
-  const snapshot: ClientBattleSnapshot = sim.getRenderSnapshot(0, includeDebugOverlays);
+  const snapshot: ClientBattleSnapshot = sim.getRenderSnapshot(viewerId, includeDebugOverlays);
+  if (viewerId === -1) {
+    const backlog = snapshot.events.length;
+    const published = observerTick;
+    if (backlog && published !== undefined) snapshot.events = snapshot.events.filter(event => event.tick >= published);
+    observerTick = sim.tick;
+    // The authoritative God snapshot is read-only. Bound its event backlog
+    // with an occasional normal drain, without publishing that extra snapshot.
+    if (backlog && (published === undefined || backlog >= 64 || sim.tick - lastObserverDrain >= 120)) {
+      sim.getRenderSnapshot(0);
+      lastObserverDrain = sim.tick;
+    }
+  }
   const visible = (x: number, y: number) =>
     snapshot.fogGrid[Math.floor(y / MILLI_TILE)*snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
-  snapshot.artilleryImpacts = artilleryImpacts.filter(p => visible(p.x,p.y));
+  if (artilleryImpacts.length) snapshot.artilleryImpacts = artilleryImpacts.filter(p => visible(p.x, p.y));
   artilleryImpacts.length = 0;
-  snapshot.muzzleFlashes = muzzleFlashes.size ? [...muzzleFlashes.values()].filter(f => visible(f.x, f.y)) : [];
+  if (muzzleFlashes.size) snapshot.muzzleFlashes = [...muzzleFlashes.values()].filter(f => visible(f.x, f.y));
   muzzleFlashes.clear();
   for (const event of snapshot.events) {
     if (event.type !== 'entity_died' || (event.defId !== 'demolition_raft' && event.defId !== 'petard') || !visible(event.x,event.y)) continue;
@@ -136,16 +165,15 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
     shot.vy = Math.round((p.targetY-p.startY)/ticks);
     shot.vz = Math.round((p.targetZ-p.startZ)/ticks + 4*p.arcHeightMilli*(ticks-2*p.elapsedTicks-1)/(ticks*ticks));
   }
-  let routeTargets: Map<number, EntityRenderState> | undefined;
   for (const entity of snapshot.entities) {
     if (entity.ownerId === snapshot.viewerPlayerId && entity.queuedWaypoints?.length && !entity.waypoints) {
       const actor = sim.entities.get(entity.id)!;
       const targetId = entity.interactTargetId ?? actor.targetEntityId ?? actor.gatherTargetId;
       let head = actor.attackMoveTarget;
       if (!head && targetId !== undefined) {
-        routeTargets ??= new Map(snapshot.entities.map(e => [e.id, e]));
-        const target = routeTargets.get(targetId);
-        if (target && (target.ownerId === snapshot.viewerPlayerId || visible(target.x, target.y))) head = target;
+        const target = sim.entities.get(targetId);
+        if (target && target.action !== 'dead' && target.garrisonedInId === undefined &&
+            (target.ownerId === viewerId || visible(target.x, target.y))) head = target;
       } else if (!head) head = actor.waypoints.at(-1);
       if (head) entity.waypoints = [{ x: head.x, y: head.y }];
     }
@@ -166,17 +194,64 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
   return snapshot;
 }
 
-function emitSnapshot(): void {
+function emitSnapshot(discontinuity = false): void {
   if (!engine) return;
   const snap = battleSnapshot(engine);
-  const msg: WorkerToClientMsg = { type: 'snapshot', snapshot: snap };
+  if (discontinuity) snap.events = [];
+  const analytics = snap.events.some(event => event.type === 'game_over') ? engine.getMatchAnalytics() : undefined;
+  const msg: WorkerToClientMsg = { type: 'snapshot', snapshot: snap, analytics, discontinuity };
   self.postMessage(msg, [snap.fogGrid.buffer]);
+}
+
+function canObserve(sim: SimEngine): boolean {
+  return !!playback || scenarioId === 'ai_watch' || !!sim.officialResult || sim.players.get(0)?.defeated === true;
+}
+
+function clearPresentation(): void {
+  artilleryImpacts.length = 0;
+  muzzleFlashes.clear();
+  observerTick = undefined;
+  lastObserverDrain = 0;
+}
+
+function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
+  if (timerId !== null) clearInterval(timerId);
+  timerId = null;
+  engine = sim;
+  scenarioId = scenario;
+  viewerId = 0;
+  speedMultiplier = 1;
+  playbackSteps = 0;
+  pendingCommands = [];
+  playback = undefined;
+  replaySource = undefined;
+  openingRules = {};
+  clearPresentation();
+}
+
+function postReady(sim: SimEngine, restored = false): void {
+  const snapshot = battleSnapshot(sim);
+  const result = sim.officialResult;
+  if (restored) snapshot.events = result ? [result] : [];
+  const analytics = result ? sim.getMatchAnalytics() : undefined;
+  const out: WorkerToClientMsg = { type: 'ready', map: sim.map, snapshot, scenarioId, analytics };
+  self.postMessage(out, [snapshot.fogGrid.buffer]);
 }
 
 function startLoop() {
   if (timerId !== null) clearInterval(timerId);
   timerId = self.setInterval(() => {
     if (!engine) return;
+    if (playback) {
+      if (speedMultiplier <= 0 || engine.tick >= playback.finalTick) return;
+      playbackSteps += speedMultiplier;
+      const count = Math.floor(playbackSteps);
+      playbackSteps -= count;
+      if (!count) return;
+      for (let i = 0; i < count; i++) playback.step(stepBattle);
+      emitSnapshot();
+      return;
+    }
     if (speedMultiplier <= 0) {
       // Flush immediate debug/UI commands even while paused (without advancing sim ticks)
       if (pendingCommands.length > 0) {
@@ -201,11 +276,8 @@ function startLoop() {
   }, SIM_TICK_MS);
 }
 
-self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
-  const msg = ev.data;
+function receive(msg: ClientToWorkerMsg): void {
   if (msg.type === 'init') {
-    artilleryImpacts.length = 0;
-    muzzleFlashes.clear();
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const players = msg.players ?? createRoster(registry, msg);
     const playerCount = players.length;
@@ -218,59 +290,68 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
       playerCount,
     });
     const map = assignPlayerStarts(generated, players, msg.spawnLayout);
-    engine = new SimEngine(registry, {
-      seed: msg.seed,
-      map,
-      players,
-      victoryMode: msg.victoryMode ?? 'standard',
-      maxPopulationCap: msg.maxPopulationCap,
-      diplomacyLocked: msg.diplomacyLocked ?? false,
-    });
-    pendingCommands = [];
-    speedMultiplier = 1;
+    const rules = replayRules({ ...msg, spawnLayout: msg.spawnLayout ?? 'together' });
+    const sim = new SimEngine(registry, { ...rules, seed: msg.seed, map, players });
+    resetSession(sim);
+    openingRules = rules;
     // Run the tick-0 handoff before publishing the first frame or starting the interval.
     const autopilot = openingAutopilot(msg.seats?.[0]);
-    if (autopilot) stepBattle(engine, [autopilot]);
-    const snap = battleSnapshot(engine);
-    const out: WorkerToClientMsg = { type: 'ready', map, snapshot: snap };
-    self.postMessage(out, [snap.fogGrid.buffer]);
+    if (autopilot) stepBattle(sim, [autopilot]);
+    postReady(sim);
     startLoop();
   } else if (msg.type === 'init_scenario') {
-    artilleryImpacts.length = 0;
-    muzzleFlashes.clear();
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const scenario = createSandboxScenario(msg.scenarioId, registry, msg.seed);
-    engine = new SimEngine(registry, {
+    const sim = new SimEngine(registry, {
       seed: msg.seed,
       map: scenario.map,
       players: scenario.players,
     });
-    scenario.setup(engine);
-    pendingCommands = [];
-    speedMultiplier = msg.showcase ? 0 : 1;
-    const snap = battleSnapshot(engine);
-    const out: WorkerToClientMsg = {
-      type: 'ready',
-      map: scenario.map,
-      snapshot: snap,
-      scenarioId: msg.scenarioId,
-    };
-    self.postMessage(out, [snap.fogGrid.buffer]);
-    if (msg.showcase) {
-      // Scenario setup has already revealed the diorama. Only the camera needs a live clock.
-      if (timerId !== null) clearInterval(timerId);
-      timerId = null;
-    } else startLoop();
+    scenario.setup(sim);
+    resetSession(sim, msg.scenarioId);
+    postReady(sim);
+    // Scenario setup has already revealed the diorama. Only the camera needs a live clock.
+    if (!msg.showcase) startLoop();
+  } else if (msg.type === 'init_replay') {
+    const runtime = new ReplayRuntime(msg.replay, msg.resume);
+    const sim = msg.resume ? runtime.restore() : runtime.engine;
+    resetSession(sim, runtime.scenarioId);
+    openingRules = replayRules(msg.replay);
+    if (!msg.resume) {
+      playback = runtime;
+      replaySource = msg.replay;
+      speedMultiplier = 0;
+      viewerId = -1;
+    }
+    postReady(sim, !!msg.resume);
+    startLoop();
+  } else if (msg.type === 'seek_replay') {
+    if (!playback || !Number.isFinite(msg.tick)) return;
+    clearPresentation();
+    playback.seek(msg.tick);
+    engine = playback.engine;
+    playbackSteps = 0;
+    emitSnapshot(true);
+  } else if (msg.type === 'set_viewer') {
+    if (!engine || !canObserve(engine) || (msg.playerId !== -1 && !engine.players.has(msg.playerId))) return;
+    if (viewerId === msg.playerId) return;
+    viewerId = msg.playerId;
+    clearPresentation();
+    emitSnapshot(true);
+  } else if (msg.type === 'get_analytics') {
+    if (!engine) return;
+    const out: WorkerToClientMsg = { type: 'analytics', analytics: engine.getMatchAnalytics() };
+    self.postMessage(out);
   } else if (msg.type === 'command') {
-    pendingCommands.push(msg.command);
+    if (!playback && viewerId === 0) pendingCommands.push(msg.command);
   } else if (msg.type === 'set_speed') {
-    speedMultiplier = msg.speed;
+    if (Number.isFinite(msg.speed)) speedMultiplier = Math.max(0, Math.min(16, msg.speed));
   } else if (msg.type === 'step_ticks') {
     if (!engine) return;
     const count = Math.max(1, Math.min(200, Math.round(msg.ticks)));
     for (let i = 0; i < count; i++) {
-      const batch = i === 0 ? pendingCommands.splice(0, pendingCommands.length) : [];
-      stepBattle(engine, batch);
+      if (playback) playback.step(stepBattle);
+      else stepBattle(engine, i === 0 ? pendingCommands.splice(0, pendingCommands.length) : []);
     }
     emitSnapshot();
   } else if (msg.type === 'set_debug_overlays') {
@@ -278,7 +359,20 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
     emitSnapshot();
   } else if (msg.type === 'export_replay') {
     if (!engine) return;
-    const out: WorkerToClientMsg = { type: 'replay', replay: engine.exportReplay() };
+    const replay = replaySource ?? {
+      ...engine.exportReplay(), ...openingRules, mapTemplateId: scenarioId ?? engine.map.templateId, finalTick: engine.tick,
+    };
+    const out: WorkerToClientMsg = { type: 'replay', replay, requestId: msg.requestId };
+    self.postMessage(out);
+  }
+}
+
+self.onmessage = ({ data }: MessageEvent<ClientToWorkerMsg>) => {
+  try {
+    receive(data);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const out: WorkerToClientMsg = { type: 'error', message };
     self.postMessage(out);
   }
 };

@@ -161,7 +161,8 @@ export class CivicMicro {
       let interaction: 'gather' | 'attack_target' | 'move' = intercepting ? 'move' : target ? 'attack_target' : 'gather';
       if (!target && tags(f, monk).includes('monk')) {
         const nearby = f.view.visibleEnemies.filter(e => sq(monk, e) <= 7000 ** 2 && f.enemyDefs.get(e.defId)?.combat);
-        if (nearby.length === 1 && tick >= (this.convertAfter.get(monk.id) ?? 0)) {
+        if ((f.view.treatyRemainingTicks ?? 0) <= 0 &&
+            nearby.length === 1 && tick >= (this.convertAfter.get(monk.id) ?? 0)) {
           const enemy = nearby[0]!, d = f.enemyDefs.get(enemy.defId)!;
           if (free(enemy) && d.kind === 'unit' && !d.tags.some(t => t === 'king' || t === 'siege') &&
               d.tags.some(t => t === 'cavalry' || t === 'heavy' || t === 'hero')) {

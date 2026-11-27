@@ -9,7 +9,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
     ageUpFocus: { feudal: 'economy', castle: 'military', imperial: 'military' },
     preferredDoctrineId: 'chivalry_charter', preferredUnitTags: ['heavy_cavalry', 'cavalry'],
     avoidUnitTags: ['camel'], counterPriorityTags: ['anti_archer', 'anti_cavalry', 'anti_heavy'],
-    ecoPriorityWeights: { food: 75, wood: 38, gold: 19, stone: 6 },
+    ecoPriorityWeights: { food: 76, wood: 44, gold: 19, stone: 6 },
   },
   steppe_khanate: {
     playstyleName: '双牧栏轮转弓骑', powerSpikeAge: 'feudal',
@@ -27,7 +27,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
     ageUpFocus: { feudal: 'economy', castle: 'economy', imperial: 'military' },
     preferredDoctrineId: 'grand_guild_league', preferredUnitTags: ['archer', 'ranged'],
     avoidUnitTags: ['camel'], counterPriorityTags: ['anti_archer', 'anti_cavalry', 'anti_heavy'],
-    ecoPriorityWeights: { food: 55, wood: 48, gold: 27, stone: 6 },
+    ecoPriorityWeights: { food: 64, wood: 48, gold: 22, stone: 6 },
   },
   crescent_sultanate: {
     playstyleName: '巴扎商路与驼骑护航', powerSpikeAge: 'castle',
@@ -40,7 +40,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   frostwolf_jarldom: {
     playstyleName: '长厅集结与步兵前营', powerSpikeAge: 'feudal',
-    aggression: 83, boomBias: 45, tradeBias: 25, fortifyBias: 25, forwardBuildBias: 90,
+    aggression: 76, boomBias: 45, tradeBias: 25, fortifyBias: 25, forwardBuildBias: 90,
     raidHarassWeight: 70, uniqueBuildingTargetCount: 1,
     ageUpFocus: { feudal: 'military', castle: 'military', imperial: 'military' },
     preferredDoctrineId: 'grand_guild_league', preferredUnitTags: ['infantry'],
@@ -49,12 +49,12 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   aurelian_empire: {
     playstyleName: '蓄水池城防与反制军', powerSpikeAge: 'castle',
-    aggression: 30, boomBias: 71, tradeBias: 25, fortifyBias: 80, forwardBuildBias: 20,
+    aggression: 35, boomBias: 71, tradeBias: 25, fortifyBias: 68, forwardBuildBias: 20,
     raidHarassWeight: 30, uniqueBuildingTargetCount: 4,
     ageUpFocus: { feudal: 'economy', castle: 'economy', imperial: 'military' },
     preferredDoctrineId: 'fortress_engineers', preferredUnitTags: ['anti_archer', 'anti_cavalry', 'cavalry', 'heavy_cavalry'],
     avoidUnitTags: [], counterPriorityTags: ['anti_archer', 'anti_cavalry', 'anti_heavy'],
-    ecoPriorityWeights: { food: 55, wood: 43, gold: 19, stone: 20 },
+    ecoPriorityWeights: { food: 64, wood: 46, gold: 19, stone: 14 },
   },
   solaris_dominion: {
     playstyleName: '鹰探豹袭与僧侣控图', powerSpikeAge: 'feudal',
@@ -67,11 +67,11 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   ironforge_guild: {
     playstyleName: '矿区高炉与炮列推进', powerSpikeAge: 'castle',
-    aggression: 30, boomBias: 63, tradeBias: 25, fortifyBias: 80, forwardBuildBias: 20,
+    aggression: 36, boomBias: 67, tradeBias: 25, fortifyBias: 68, forwardBuildBias: 20,
     raidHarassWeight: 30, uniqueBuildingTargetCount: 1,
     ageUpFocus: { feudal: 'economy', castle: 'military', imperial: 'military' },
     preferredDoctrineId: 'fortress_engineers', preferredUnitTags: ['gunpowder', 'siege', 'archer', 'ranged'],
     avoidUnitTags: ['camel'], counterPriorityTags: ['anti_siege', 'anti_archer', 'anti_cavalry', 'anti_heavy'],
-    ecoPriorityWeights: { food: 55, wood: 31, gold: 34, stone: 41 },
+    ecoPriorityWeights: { food: 65, wood: 42, gold: 29, stone: 25 },
   },
 };

@@ -3,7 +3,7 @@ import {
   type ResourceBundle, type RoyalEdictDef, type VisibleEntityView,
 } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
-import { isNavalBuilding, resourceInterests, resourceKeys } from './ai-context.js';
+import { acceleratedOpening, isNavalBuilding, resourceInterests, resourceKeys } from './ai-context.js';
 import { tradeDestination } from './trade-governance.js';
 import type { ScoutMemory } from './scout-memory.js';
 import { researchOptions, upgradeBuilding } from './research-planner.js';
@@ -45,6 +45,7 @@ export interface StrategyPlan {
   ageReady: boolean;
   firstProducer?: EntityDef;
   militaryBuilding?: EntityDef;
+  openingIndustry?: readonly EntityDef[];
   frontierDefense?: EntityDef;
   civicProject?: { def: EntityDef; anchor?: VisibleEntityView; capitalWork?: boolean };
   threat?: VisibleEntityView;
@@ -165,10 +166,12 @@ export class StrategicDirector {
       this.agePurchaseUntil = -1;
     }
     const opening = openings[strategy];
-    const threat = homeIncursion(frame);
+    const treaty = (view.treatyRemainingTicks ?? 0) > 0;
+    const rapid = acceleratedOpening(view);
+    const threat = treaty ? undefined : homeIncursion(frame);
     const crisis = countdownStrategy(frame, memory, threat);
     if (crisis) return crisis;
-    const posture = this.campaign.evaluate(frame, memory, strategy, threat);
+    const posture = treaty ? 'boom' : this.campaign.evaluate(frame, memory, strategy, threat);
     const rank = AGE_ORDER.indexOf(view.age);
     const buildings = frame.own.filter(e => defs.get(e.defId)?.kind === 'building');
     const builtThisAge = buildings.filter(e =>
@@ -184,7 +187,8 @@ export class StrategicDirector {
     if (rules.microDepth && rank > 0) {
       workerGoal = rules.targetWorkers + 4 * rank + (secondCenter ? 8 : 0);
     }
-    const ageWorkers = Math.min(workerGoal, opening.ageWorkers + 4 * rank);
+    if (treaty) workerGoal += rules.microDepth ? 10 : 4;
+    const ageWorkers = Math.min(workerGoal, rapid && rank >= 2 ? 4 : opening.ageWorkers + 4 * rank);
     let armyGoal = nextAge ? Math.max(opening.firstArmy, rules.attackSize) + 1 + rank * 4 +
       (posture === 'defend' ? 4 : posture === 'raid' ? 3 : 0) : rules.targetWorkers * 2;
     if (rules.microDepth && rank > 0) armyGoal = Math.max(armyGoal,
@@ -196,6 +200,7 @@ export class StrategicDirector {
       armyGoal = Math.max(armyGoal, view.populationCap - workers.length);
     }
     if (advancing && rules.microDepth) workerGoal = Math.max(workerGoal, rules.targetWorkers);
+    if (rapid || (treaty && rank > 0)) armyGoal = Math.max(armyGoal, view.populationCap - workers.length);
     // Bank an age behind a functioning food economy. Left unchecked, every
     // 50-food delivery goes straight back into the TC or an unneeded militia.
     const assault = threat && view.visibleEnemies.filter(e => defs.get(e.defId)?.combat && !defs.get(e.defId)?.gatherer &&
@@ -207,7 +212,7 @@ export class StrategicDirector {
       const fieldAdvance = rules.microDepth >= 2 && frame.placeLandmark && nextAge.branches.some(b => b.landmarkBuildingId);
       workerGoal = ageWorkers + (fieldAdvance ? 1 : 0);
     }
-    const openingBank = transition && !assault;
+    const openingBank = transition && !assault && !rapid;
     if (openingBank) {
       const rush = strategy === 'feudal_scout_rush' || strategy === 'archer_push';
       const exposed = rush && memory.contacts.some(e => !e.vacated && view.tick - e.lastSeenTick < 300 &&
@@ -273,6 +278,14 @@ export class StrategicDirector {
           .sort((a, b) => resourceKeys.reduce((diff, k) => diff + a.cost![k] - b.cost![k], 0))[0]?.cost;
       }
     }
+    const smith = rapid ? upgradeBuilding(frame, unitScores) : undefined;
+    const trainable = rapid ? producers.filter(p => !existing.has(p.def.id) &&
+      !frame.uniqueBuildings.has(p.def.id) && trainedUnits(p.def, frame).some(u =>
+        u.combat && !u.gatherer && !u.tags.includes('monk'))).map(p => p.def) : [];
+    const openingIndustry = rapid ? [...new Set([
+      ...trainable.filter(d => !d.tags.includes('castle') && !d.tags.includes('siege_production')).slice(0, 2),
+      smith, trainable.find(d => d.tags.includes('siege_production')), castle, ...trainable,
+    ].filter((d): d is EntityDef => d !== undefined))] : undefined;
     // Give a slow power spike one screened approach while there is still time to
     // build. Once a staffed defense exists, invest the next timber in production.
     const screen = frame.profile && frame.profile.fortifyBias >= 70 && rank >= 1 &&
@@ -317,7 +330,7 @@ export class StrategicDirector {
     ]);
     return { posture, armyGoal, workerGoal, ageWorkers, ageReady, advancing, advance: nextAge, branchId: chooseBranch(frame, posture, nextAge, demand),
       firstProducer: bestExisting || deferYard ? undefined : missing?.def,
-      militaryBuilding, frontierDefense, civicProject: civic,
+      militaryBuilding, openingIndustry, frontierDefense, civicProject: civic,
       threat, demand, unitScores, counterUnits, vulnerableUnits, siegeGoal, siegeReserve, signatureReserve, fort };
   }
 

@@ -9,12 +9,14 @@ import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
 import { assignGatherTarget, canDeliverResource, canGatherResource, isWithinInteractReach } from '../systems/economy.js';
 import { executeDepthCommand, hasExclusiveResearchConflict, hasPendingAge, landmarkForSite } from '../systems/m10a-depth.js';
 import { assignMonkOrder } from '../systems/relic-monk.js';
+import { assignTurretUpgrade, isEntityVisible } from '../systems/tactics-m10b.js';
 import { executeTradeCivicCommand } from '../systems/trade-civic.js';
 import { moveHerdables } from '../systems/wildlife.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
 import { buildingCompleted, rebuildResolvedDefs } from './entity-lifecycle.js';
+import { isTreatyProtected } from './match-setup.js';
 import { deferOrder, issueQueuedSelection } from './order-queue.js';
 import { cancelMarch, marchingUnits, orderUngarrison } from './unit-orders.js';
 
@@ -53,6 +55,7 @@ function assignBuilders(engine: SimEngine, state: EngineState, builders: SimEnti
     const def = engine.getDefForEntity(builder);
     cancelMarch(state, builder);
     builder.action = 'building';
+    if (!def.gatherer) engine.entities.roster.trackBuilder(builder);
     builder.targetEntityId = site.id;
     builder.gatherTargetId = undefined;
     const mask = def.footprint.passabilityMask;
@@ -66,6 +69,10 @@ function assignBuilders(engine: SimEngine, state: EngineState, builders: SimEnti
 }
 
 export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCommand): void {
+  if (cmd.type === 'attack_target' && state.treatyRemainingTicks > 0) {
+    const target = engine.entities.get(cmd.targetEntityId);
+    if (target && isTreatyProtected(engine.players, state.treatyRemainingTicks, cmd.playerId, target.ownerId)) return;
+  }
   if (cmd.queued && (cmd.type === 'move' || cmd.type === 'attack_move' || cmd.type === 'attack_target' ||
       cmd.type === 'gather' || cmd.type === 'repair')) {
     const player = engine.players.get(cmd.playerId);
@@ -97,6 +104,9 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       break;
     case 'enact_edict':
       enactEdict(engine, state, player, cmd.edictId);
+      break;
+    case 'upgrade_turret':
+      assignTurretUpgrade(engine, player, cmd.buildingId, cmd.turretId);
       break;
     case 'set_player_autopilot': {
       const difficulty = cmd.difficulty ?? 'grandmaster';
@@ -147,6 +157,7 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       const formation = cmd.formation ?? units[0]?.formation;
       if (formation) {
         for (const unit of units) {
+          if (cmd.formation || unit.tacticalFormation) unit.tacticalFormation = formation;
           state.garrisonOrders.delete(unit.id);
           unit.transportLanding = undefined;
           unit.attackGroundTarget = undefined;
@@ -233,6 +244,8 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
     case 'attack_target': {
       const target = engine.entities.get(cmd.targetEntityId);
       if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) return;
+      if (isTreatyProtected(engine.players, state.treatyRemainingTicks, cmd.playerId, target.ownerId) ||
+          (target.stealthed && !isEntityVisible(engine, player, target))) return;
       const prey = engine.getDefForEntity(target).wildlifeBehavior !== undefined;
       if (prey && (target.resourceFelled || target.hp <= 0)) return;
       for (const eid of cmd.entityIds) {
@@ -433,6 +446,7 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
     case 'set_formation': {
       const units = marchingUnits(engine, cmd.entityIds, cmd.playerId);
       for (const unit of units) {
+        unit.tacticalFormation = cmd.formation;
         state.garrisonOrders.delete(unit.id);
         unit.transportLanding = undefined;
       }

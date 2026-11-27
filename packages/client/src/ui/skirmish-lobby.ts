@@ -3,6 +3,7 @@ import type { ContentRegistry } from '@empire/data';
 import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
 import type { MatchFormat } from '../worker/roster-builder.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
+import { bindClassicMatchRules, renderClassicMatchRules } from './classic-match-rules.js';
 import { LobbyRoster, MAP_SIZES, MATCH_FORMAT_LABELS, renderDeployment, SKIRMISH_STORAGE_KEY, type SkirmishLaunchConfig } from './lobby-roster.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 
@@ -204,6 +205,7 @@ export class SkirmishLobbyModal {
                 </label>
               </div>
               ${renderDeployment()}
+              ${renderClassicMatchRules()}
               <fieldset class="lobby-field" aria-describedby="lobby-map-note"><legend>战场地图</legend>
                 <div class="lobby-map-filters" role="group" aria-label="地图分类">
                   ${groups.map(group => `<button type="button" data-map-group="${group}" aria-pressed="${group === currentGroup}">${group}</button>`).join('')}
@@ -271,6 +273,7 @@ export class SkirmishLobbyModal {
       renderCivRules(this.root.querySelector('.civ-rule-list')!, civ, this.registry);
       this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));
     };
+    bindClassicMatchRules(this.root, this.config);
     const roster = new LobbyRoster(this.root, this.registry, this.config, () => {
       this.markSelection('[data-civ]', this.root.querySelector(`[data-civ="${this.config.playerCivId}"]`));
       updateDossier();

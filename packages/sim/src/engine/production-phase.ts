@@ -71,6 +71,7 @@ export function stepProduction(engine: SimEngine, state: EngineState, bonuses: R
     if (head.kind === 'age' && head.progressTicks + 1 >= head.totalTicks) ageOrders.push({ building, head });
     producing.push(building);
   }
+  if (!producing.length) return;
   stepProductionSystem({
     tick: engine.tick,
     producing,
