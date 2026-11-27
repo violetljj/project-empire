@@ -3,6 +3,7 @@ import { isqrt, milliToTile, type SpatialHashGrid } from '@empire/math';
 import { clearSweep, type TravelProfile } from './clearance.js';
 import type { NavGrid } from './nav-grid.js';
 import type { OrcaAgent } from './orca.js';
+import { PARKED_COARSE_BUDGET, PARKED_FINE_BUDGET, ParkedWorkspace } from './parked-workspace.js';
 
 interface Disc extends Vec2i {
   id: number;
@@ -28,6 +29,7 @@ function passesDisc(a: Vec2i, b: Vec2i, disc: Disc): boolean {
 }
 
 const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+const workspaces = new WeakMap<NavGrid, ParkedWorkspace>();
 
 /** Local detour around parked bodies; the dynamic agents still use normal ORCA. */
 export function aroundParked(
@@ -166,43 +168,65 @@ export function aroundParked(
     if (width <= 0 || height <= 0) return [];
     const targetX = Math.round((start.x - x0) / step);
     const targetY = Math.round((start.y - y0) / step);
-    const home = ((goal.y - y0) / step) * width + (goal.x - x0) / step;
-    // A long diagonal order needs only the visited subset of the fine lattice.
-    const dense = width * height <= 1_000_000 ? new Int32Array(width * height) : undefined;
+    // These are the only lattice nodes that can terminate a search. A unit
+    // boxed into an obstacle may have no legal first segment to any of them.
+    let canEnter = false;
+    for (let y = Math.max(0, targetY - 2); !canEnter && y <= Math.min(height - 1, targetY + 2); y++) {
+      for (let x = Math.max(0, targetX - 2); x <= Math.min(width - 1, targetX + 2); x++) {
+        if (canPass(start, { x: x0 + x * step, y: y0 + y * step })) { canEnter = true; break; }
+      }
+    }
+    if (!canEnter) return [];
+    const shift = 32 - Math.clz32(width - 1), stride = 2 ** shift, xMask = stride - 1;
+    const home = ((goal.y - y0) / step) * stride + (goal.x - x0) / step;
+    const offsets = [1, -1, stride, -stride, stride + 1, 1 - stride, stride - 1, -1 - stride];
+    let workspace = workspaces.get(nav);
+    if (!workspace) { workspace = new ParkedWorkspace(); workspaces.set(nav, workspace); }
+    const { parents: dense, heads } = workspace.begin(stride * height, width, height, targetX, targetY);
     const sparse = dense ? undefined : new Map<number, number>();
     function parent(node: number): number {
-      return dense ? dense[node]! - 1 : sparse!.get(node) ?? -1;
+      return node - offsets[(dense ? dense[node]! : sparse!.get(node)!) - 1]!;
     }
-    function link(node: number, next: number): void {
-      if (dense) dense[node] = next + 1;
-      else sparse!.set(node, next);
-    }
-    link(home, home);
-    const buckets: number[][] = [[home]];
+    if (dense) dense[home] = 9;
+    else sparse!.set(home, 9);
+    workspace.push(home, 0);
     let entries = 1;
     let priority = 0;
     // This planner runs inside a tick against a transient occupancy snapshot.
     // A sealed source cannot justify flooding a full 256x256 map at 40-milli resolution.
-    const budget = step === 160 ? 8192 : 16384;
+    const budget = step === 160 ? PARKED_COARSE_BUDGET : PARKED_FINE_BUDGET;
     function point(id: number): Vec2i {
-      return { x: x0 + (id % width) * step, y: y0 + Math.floor(id / width) * step };
+      return { x: x0 + (id & xMask) * step, y: y0 + (id >>> shift) * step };
     }
     // All eight lattice edges are at most one step from their origin on each axis.
     // Cache only unconditional clearance. A tile with a nearby obstacle or disc
     // still gets the original directed segment test, including overlap escape rules.
     const clearance = new Uint8Array(nav.width * nav.height);
-    function openEdges(p: Vec2i): number {
-      const tx = milliToTile(p.x), ty = milliToTile(p.y);
-      const key = ty * nav.width + tx;
+    const nearTiles: Array<Disc[] | undefined> = [];
+    function openEdges(tx: number, ty: number, key: number): number {
       if (clearance[key]) return clearance[key]!;
       let flags = 1; // evaluated
-      let empty = true;
-      for (let y = Math.max(0, ty - 1); empty && y <= Math.min(nav.height - 1, ty + 1); y++) {
+      // A short edge stays in this 3x3 tile neighborhood. Collect the disc
+      // list once per tile; the exact sweep below stays directed child -> parent.
+      const nearby: Disc[] = [];
+      const minX = tx * MILLI_TILE - step, maxX = (tx + 1) * MILLI_TILE - 1 + step;
+      const minY = ty * MILLI_TILE - step, maxY = (ty + 1) * MILLI_TILE - 1 + step;
+      visit++;
+      for (let y = Math.max(0, ty - 1); y <= Math.min(nav.height - 1, ty + 1); y++) {
         for (let x = Math.max(0, tx - 1); x <= Math.min(nav.width - 1, tx + 1); x++) {
-          if (cells.has(y * nav.width + x)) { empty = false; break; }
+          const bucket = cells.get(y * nav.width + x);
+          if (!bucket) continue;
+          for (const disc of bucket) {
+            if (disc.visit === visit) continue;
+            disc.visit = visit;
+            const dx = Math.max(minX - disc.x, 0, disc.x - maxX);
+            const dy = Math.max(minY - disc.y, 0, disc.y - maxY);
+            if (dx * dx + dy * dy < disc.radiusSq) nearby.push(disc);
+          }
         }
       }
-      if (empty) flags |= 2;
+      if (nearby.length) nearTiles[key] = nearby;
+      else flags |= 2;
       const pad = Math.ceil((step + profile.radius) / MILLI_TILE);
       let walkable = true;
       for (let y = ty - pad; walkable && y <= ty + pad; y++) {
@@ -215,13 +239,17 @@ export function aroundParked(
       return flags;
     }
     const candidate = { x: 0, y: 0 };
+    const p = { x: 0, y: 0 };
+    const risks: Disc[] = [];
     for (let expanded = 0; entries > 0 && expanded < budget; expanded++) {
-      while (!buckets[priority]?.length) priority++;
-      const id = buckets[priority]!.pop()!;
+      while (!heads[priority]) priority++;
+      const slot = heads[priority]!;
+      const id = workspace.nodes[slot]!;
+      heads[priority] = workspace.next[slot]!;
       entries--;
-      const x = id % width;
-      const y = Math.floor(id / width);
-      const p = { x: x0 + x * step, y: y0 + y * step };
+      const x = id & xMask, y = id >>> shift;
+      p.x = x0 + x * step;
+      p.y = y0 + y * step;
       if (Math.abs(x - targetX) <= 2 && Math.abs(y - targetY) <= 2 && canPass(start, p)) {
         const path: Vec2i[] = [];
         let anchor: Vec2i = start;
@@ -245,21 +273,36 @@ export function aroundParked(
         }
         return corners;
       }
-      const clear = openEdges(p);
-      for (let n = 0; n < neighbors.length; n++) {
+      const tx = milliToTile(p.x), ty = milliToTile(p.y), tile = ty * nav.width + tx;
+      const clear = openEdges(tx, ty, tile);
+      let riskCount = 0;
+      if (!(clear & 2)) for (const disc of nearTiles[tile]!) {
+        // Distance to the bounding square of all eight edges rejects only
+        // discs that every segment clears (tangency is allowed).
+        const dx = Math.max(0, Math.abs(disc.x - p.x) - step);
+        const dy = Math.max(0, Math.abs(disc.y - p.y) - step);
+        if (dx * dx + dy * dy < disc.radiusSq) risks[riskCount++] = disc;
+      }
+      const edge = x === 0 || x === width - 1 || y === 0 || y === height - 1;
+      neighbor: for (let n = 0; n < neighbors.length; n++) {
         const dx = neighbors[n]![0], dy = neighbors[n]![1];
         const nx = x + dx;
         const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        const child = ny * width + nx;
+        if (edge && (nx < 0 || ny < 0 || nx >= width || ny >= height)) continue;
+        const child = id + offsets[n]!;
         if (dense ? dense[child] !== 0 : sparse!.has(child)) continue;
-        candidate.x = p.x + dx * step;
-        candidate.y = p.y + dy * step;
-        if (!(clear & 2) && !clearPeople(candidate, p)) continue;
-        if (!(clear & 4) && !clearSweep(nav, candidate, p, profile)) continue;
-        link(child, id);
+        if (riskCount || !(clear & 4)) {
+          candidate.x = p.x + dx * step;
+          candidate.y = p.y + dy * step;
+          for (let i = 0; i < riskCount; i++) {
+            if (!passesDisc(candidate, p, risks[i]!)) continue neighbor;
+          }
+          if (!(clear & 4) && !clearSweep(nav, candidate, p, profile)) continue;
+        }
+        if (dense) dense[child] = n + 1;
+        else sparse!.set(child, n + 1);
         const rank = Math.abs(nx - targetX) + Math.abs(ny - targetY);
-        (buckets[rank] ??= []).push(child);
+        workspace.push(child, rank);
         priority = Math.min(priority, rank);
         entries++;
       }

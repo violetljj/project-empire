@@ -13,8 +13,7 @@ import { rebuildResolvedDefs, recomputePopulations } from './entity-lifecycle.js
 export function stepProduction(engine: SimEngine, state: EngineState, bonuses: ReadonlyMap<number, number>): void {
   const ageOrders: { building: SimEntity; head: ProductionQueueItemView }[] = [];
   const producing: SimEntity[] = [];
-  for (const e of engine.entities.values()) if (e.productionQueue.length) producing.push(e);
-  producing.sort((a, b) => a.id - b.id);
+  for (const e of engine.entities.roster.productionHosts) if (e.productionQueue.length) producing.push(e);
   for (const building of producing) {
     const head = building.productionQueue[0];
     if (!head || building.action === 'dead' || !building.isComplete) continue;

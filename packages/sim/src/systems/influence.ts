@@ -1,5 +1,4 @@
 import { type EntityId, type SimEvent, type Vec2i } from '@empire/contracts';
-import { SpatialHashGrid } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { SimEntity } from '../types.js';
 import { addPrestige, edictGoldIncome } from './abilities-edicts.js';
@@ -13,55 +12,50 @@ function inRange(a: Vec2i, b: Vec2i, radius: number): boolean {
 
 const active = (e: SimEntity) => e.isComplete && e.action !== 'dead' && e.hp > 0 && e.garrisonedInId === undefined;
 
+function countFriendly(building: SimEntity, candidates: readonly SimEntity[], radius: number, limit: number): number {
+  let count = 0;
+  for (const other of candidates) {
+    if (other !== building && other.ownerId === building.ownerId && active(other) && inRange(building, other, radius)) {
+      if (++count === limit) break;
+    }
+  }
+  return count;
+}
+
 /** Bonuses are derived from this phase's positions and diplomacy, with no persistent aura state. */
 export function computeInfluenceBonuses(engine: SimEngine, auraBonus = computeBuildingAuraBonus(engine)): Map<EntityId, number> {
   const bonuses = new Map<EntityId, number>();
-  const grid = new SpatialHashGrid(5000);
-  const buildings: SimEntity[] = [];
-  const soldiers = new Set<EntityId>();
-  for (const e of engine.entities.roster.actors) {
-    if (!engine.players.has(e.ownerId) || !active(e)) continue;
-    const def = engine.getDefForEntity(e);
-    if (def.kind === 'building') buildings.push(e);
-    else if (def.kind === 'unit' && def.tags.includes('military')) soldiers.add(e.id);
-    else continue;
-    grid.insertOrUpdate(e.id, e.x, e.y);
-  }
-  const multipliers = new Map([...engine.players.values()].map(p =>
-    [p.playerId, Math.round(100 * matchParam(engine, p, 'influenceMultiplier', 1))]));
-  const nearby = (e: SimEntity, radius: number) => grid.queryRadius(e.x, e.y, radius)
-    .map(id => engine.entities.get(id)!).filter(other => other !== e && inRange(e, other, radius));
-
-  for (const building of buildings) {
+  const roster = engine.entities.roster;
+  const multipliers = new Map<number, number>();
+  for (const p of engine.players.values()) multipliers.set(p.playerId, Math.round(100 * matchParam(engine, p, 'influenceMultiplier', 1)));
+  for (const building of roster.buildings) {
+    const owner = engine.players.get(building.ownerId);
+    if (!owner || !active(building)) continue;
     const def = engine.getDefForEntity(building);
-    const owner = engine.players.get(building.ownerId)!;
     const pct = multipliers.get(owner.playerId)!;
     if (def.resourceNode?.isFarm) {
-      const nearDrop = nearby(building, 4500).some(e => {
-        if (e.ownerId !== owner.playerId) return false;
-        const neighbor = engine.getDefForEntity(e);
-        return !neighbor.buildingAura && neighbor.dropOffResources?.includes('food');
-      });
+      const nearDrop = countFriendly(building, roster.foodDrops, 4500, 1);
       const bonus = Math.max(nearDrop ? 15 : 0, auraBonus(building, 'farmBonusPct'));
       if (bonus) bonuses.set(building.id, bonus);
     } else if (def.tags.includes('military') && def.production?.trainableIds.length) {
-      const nearTech = nearby(building, 4500).some(e => {
-        if (e.ownerId !== owner.playerId) return false;
-        const neighbor = engine.getDefForEntity(e);
-        return !neighbor.buildingAura && neighbor.tags.includes('tech');
-      });
+      const nearTech = countFriendly(building, roster.techNeighbors, 4500, 1);
       const bonus = Math.max(nearTech ? Math.round(20 * pct / 100) : 0, auraBonus(building, 'militaryTrainPct'));
       if (bonus) bonuses.set(building.id, bonus);
     } else if (def.tags.includes('market')) {
-      const houses = nearby(building, 5000).filter(e => e.ownerId === owner.playerId &&
-        engine.getDefForEntity(e).tags.includes('house')).length;
-      if (houses) bonuses.set(building.id, Math.min(24, 4 * houses));
+      const houses = countFriendly(building, roster.houses, 5000, 6);
+      if (houses) bonuses.set(building.id, 4 * houses);
     }
     if (!def.tags.some(tag => tag === 'castle' || tag === 'tower' || tag === 'town_center')) continue;
-    const army = nearby(building, 7000).filter(e => soldiers.has(e.id));
-    if (army.some(e => isHostile(owner, engine.players.get(e.ownerId)!))) {
-      for (const unit of army) {
-        if (unit.ownerId === owner.playerId) bonuses.set(unit.id, Math.round(15 * pct / 100));
+    const threatened = roster.militaryUnits.some(unit => {
+      if (unit.ownerId === owner.playerId || !active(unit) || !inRange(building, unit, 7000)) return false;
+      const other = engine.players.get(unit.ownerId);
+      return other && isHostile(owner, other);
+    });
+    if (threatened) {
+      for (const unit of roster.militaryUnits) {
+        if (unit.ownerId === owner.playerId && active(unit) && inRange(building, unit, 7000)) {
+          bonuses.set(unit.id, Math.round(15 * pct / 100));
+        }
       }
     }
   }

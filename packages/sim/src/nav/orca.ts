@@ -82,6 +82,23 @@ function speedLimit(v: Vec2i, speed: number): Vec2i {
   return { x: Math.trunc(v.x * speed / length), y: Math.trunc(v.y * speed / length) };
 }
 
+const COLUMN_BLOCK = 32;
+
+/** Bound all feasible integer y at columns [left, right]. For a single column the bound is exact. */
+function clipColumns(
+  min: number, max: number, left: number, right: number, planes: readonly HalfPlane[], slack: number,
+): { min: number; max: number } | undefined {
+  for (const { nx, ny, offset } of planes) {
+    // The most favourable x for this plane gives a necessary bound throughout the block.
+    const remaining = offset - slack - nx * (nx >= 0 ? right : left);
+    if (ny > 0) min = Math.max(min, Math.ceil(remaining / ny));
+    else if (ny < 0) max = Math.min(max, Math.floor(remaining / ny));
+    else if (remaining > 0) return;
+    if (min > max) return;
+  }
+  return { min, max };
+}
+
 export class OrcaSolver {
   private snapshot?: ReadonlyMap<number, OrcaAgent>;
   private maxSpeed = 0;
@@ -142,7 +159,7 @@ export class OrcaSolver {
     let low = 1;
     while (low < high) {
       const mid = Math.floor((low + high) / 2);
-      if (this.closestVelocity(desired, a.speed, spans, planes, mid * Q)) high = mid;
+      if (this.closestVelocity(desired, a.speed, spans, planes, mid * Q, true)) high = mid;
       else low = mid + 1;
     }
     return this.closestVelocity(desired, a.speed, spans, planes, low * Q) ?? { x: 0, y: 0 };
@@ -165,35 +182,41 @@ export class OrcaSolver {
   /**
    * Solve directly on the integer velocity lattice. Each x-column intersects
    * the speed disc and all half-planes in a single (possibly empty) y-interval.
-   * Visiting columns nearest the objective first gives an exact early exit and
-   * avoids rounding a continuous LP result back into another agent's VO.
+   * First discard whole blocks whose bounding rectangle is empty or too far
+   * from the goal. Then evaluate the surviving columns exactly.
    */
   private closestVelocity(
     goal: Vec2i, speed: number, spans: Int32Array | undefined, planes: readonly HalfPlane[], slack: number,
+    feasibilityOnly = false,
   ): Vec2i | undefined {
     let best: Vec2i | undefined;
     let bestSq = Number.MAX_SAFE_INTEGER;
-    for (let offset = 0; offset <= speed + Math.abs(goal.x) && offset * offset <= bestSq; offset++) {
-      for (let side = 0; side < (offset === 0 ? 1 : 2); side++) {
-        const x = side === 0 ? goal.x - offset : goal.x + offset;
-        if (Math.abs(x) > speed) continue;
-        const span = spans?.[Math.abs(x)] ?? isqrt(speed * speed - x * x);
-        let minY = -span;
-        let maxY = span;
-        for (const { nx, ny, offset: boundary } of planes) {
-          const remaining = boundary - slack - nx * x;
-          if (ny > 0) minY = Math.max(minY, Math.ceil(remaining / ny));
-          else if (ny < 0) maxY = Math.min(maxY, Math.floor(remaining / ny));
-          else if (remaining > 0) minY = maxY + 1;
-          if (minY > maxY) break;
-        }
-        if (minY > maxY) continue;
-        const y = Math.max(minY, Math.min(goal.y, maxY));
-        const dy = goal.y - y;
-        const sq = offset * offset + dy * dy;
-        if (sq < bestSq) {
-          bestSq = sq;
-          best = { x, y };
+    let bestDx = Infinity;
+    for (let d = 0; d <= speed + Math.abs(goal.x) && d * d <= bestSq; d += COLUMN_BLOCK) {
+      for (const sign of [-1, 1]) {
+        const near = sign < 0 ? goal.x - d : goal.x + d + 1;
+        if (Math.abs(near) > speed) continue;
+        const far = Math.max(-speed, Math.min(speed, near + sign * (COLUMN_BLOCK - 1)));
+        const left = Math.min(near, far), right = Math.max(near, far);
+        const center = Math.max(left, Math.min(0, right));
+        const span = spans?.[Math.abs(center)] ?? isqrt(speed * speed - center * center);
+        const block = clipColumns(-span, span, left, right, planes, slack);
+        if (!block) continue;
+        const minDy = Math.max(0, block.min - goal.y, goal.y - block.max);
+        const minDySq = minDy * minDy;
+        for (let x = near; sign < 0 ? x >= far : x <= far; x += sign) {
+          const dx = Math.abs(x - goal.x), dxSq = dx * dx;
+          if (dxSq + minDySq > bestSq) break;
+          const height = spans?.[Math.abs(x)] ?? isqrt(speed * speed - x * x);
+          const column = clipColumns(Math.max(block.min, -height), Math.min(block.max, height), x, x, planes, slack);
+          if (!column) continue;
+          const y = Math.max(column.min, Math.min(goal.y, column.max));
+          if (feasibilityOnly) return { x, y };
+          const dy = goal.y - y, sq = dxSq + dy * dy;
+          // Preserve the original order for equal distances: smallest |dx|, then smallest x.
+          if (sq < bestSq || (sq === bestSq && best && (dx < bestDx || (dx === bestDx && x < best.x)))) {
+            bestSq = sq; bestDx = dx; best = { x, y };
+          }
         }
       }
     }

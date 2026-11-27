@@ -278,7 +278,7 @@ export function executeTradeCivicCommand(engine: SimEngine, state: EngineState, 
 }
 
 export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState, bonuses: ReadonlyMap<number, number>): void {
-  for (const entity of engine.entities.values()) {
+  for (const entity of engine.entities.roster.tradeRepairGates) {
     if (entity.action === 'dead') continue;
     const owner = engine.players.get(entity.ownerId);
     if (!owner || !entity.isComplete || entity.garrisonedInId !== undefined) continue;
@@ -293,9 +293,9 @@ export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState, b
     syncGateAccess(engine, state, entity, owner);
     entity.gateOpen = false;
     if (entity.gateLocked) continue;
-    for (const unit of engine.entities.values()) {
+    for (const unit of engine.entities.roster.units) {
       if (unit.action !== 'dead' && unit.garrisonedInId === undefined && distanceSq(unit, entity) <= 1800 ** 2 &&
-          engine.getDefForEntity(unit).kind === 'unit' && allied(engine, owner, unit.ownerId)) {
+          allied(engine, owner, unit.ownerId)) {
         entity.gateOpen = true;
         break;
       }

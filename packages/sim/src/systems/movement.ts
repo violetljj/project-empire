@@ -31,6 +31,25 @@ export interface MovementContext {
   getDef: (entity: SimEntity) => EntityDef;
 }
 
+// The ORCA velocity is a pre-move snapshot, independent of motion.vx/vy written during solving.
+interface FrameAgent extends OrcaAgent, TravelProfile {
+  entity: SimEntity;
+  motion: Motion;
+  noRestingPush: boolean;
+}
+
+// A resting body outside every changed disc's old and new bounds has exactly the same
+// penetration sum as last frame. Mark coarse cells conservatively; any key collision only
+// forces an extra exact check. Speed, terrain and route state do not affect a zero sum.
+const CONTACT_CELL = 4000;
+function markContactCells(cells: Set<number>, x: number, y: number, reach: number, stride: number): void {
+  const x0 = Math.floor((x - reach) / CONTACT_CELL), x1 = Math.floor((x + reach) / CONTACT_CELL);
+  const y0 = Math.floor((y - reach) / CONTACT_CELL), y1 = Math.floor((y + reach) / CONTACT_CELL);
+  for (let cy = y0; cy <= y1; cy++) {
+    for (let cx = x0; cx <= x1; cx++) cells.add(cy * stride + cx);
+  }
+}
+
 function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): SimEntity | undefined {
   // Repair orders already carry a perimeter route and can also follow a damaged siege unit.
   if (e.action === 'repairing') return;
@@ -96,10 +115,18 @@ export class MovementSystem {
   private readonly dockingOrca = new OrcaSolver();
   private readonly deployment = new DeploymentPlanner();
   private traffic?: ChokeTraffic;
-  private readonly memory = new Map<number, Motion>();
+  private readonly memory = new Map<number, FrameAgent>();
+  private readonly agents = new Map<number, FrameAgent>();
+  private readonly frame: FrameAgent[] = [];
+  private readonly mobiles: SimEntity[] = [];
+  private readonly velocities = new Map<number, Vec2i>();
+  private readonly moving = new Map<number, OrcaAgent>();
+  private readonly occupied = new Map<number, OrcaAgent>();
+  private readonly contactCells = new Set<number>();
+  private lastRadius = 0;
 
   hashEntity(h: StateHasher, e: SimEntity, order?: MarchOrder): void {
-    const state = this.memory.get(e.id);
+    const state = this.memory.get(e.id)?.motion;
     this.deployment.hashOrder(h, order);
     h.writeInt(e.facingMilliDeg);
     h.writeString(e.formation);
@@ -138,13 +165,17 @@ export class MovementSystem {
 
   step(ctx: MovementContext): void {
     this.deployment.update(ctx);
-    const mobiles: SimEntity[] = [];
+    const mobiles = this.mobiles;
+    mobiles.length = 0;
     for (const e of ctx.mobile) {
       if (e.action !== 'dead' && e.garrisonedInId === undefined) mobiles.push(e);
       else this.memory.delete(e.id);
     }
-    const agents = new Map<number, OrcaAgent>();
-    const profiles = new Map<number, TravelProfile>();
+    const { agents, frame, velocities } = this;
+    let count = 0, membershipChanged = false;
+    const stride = Math.max(1, Math.ceil(ctx.mapWidth / 4));
+    let checkAllContacts = this.lastRadius > CONTACT_CELL;
+    this.contactCells.clear();
     let largestRadius = 0;
     const approachers: Parameters<ChokeTraffic['schedule']>[0][number][] = [];
     const crews = new Map<EntityId, EntityId[]>();
@@ -167,50 +198,76 @@ export class MovementSystem {
         continue;
       }
       const owner = ctx.players.get(e.ownerId);
-      const skillPct = abilityEffects(ctx.registry, e)?.speedPct ?? 0;
-      const edictPct = def.tags.includes('military') ? edictEffects(ctx.registry, owner)?.unitSpeedPct ?? 0 : 0;
-      const crewPct = (def.garrison?.speedBonusPerUnitPercent ?? 0) * e.garrisonedIds.length;
-      const speed = Math.trunc(baseSpeed * (100 + crewPct) * Math.max(0, 100 + skillPct + edictPct) / 10_000);
-      const p = { mask: def.footprint.passabilityMask, team: owner?.team, radius: def.footprint.radiusMilli ?? 300 };
-      const state = this.memory.get(id) ?? { vx: 0, vy: 0, remaining: 0, since: ctx.tick, attempts: 0, revision: -1, engaged: false, lastTravel: ctx.tick };
-      this.memory.set(id, state);
+      let speed = baseSpeed;
+      if (e.activeAbilityTicks || owner?.activeEdictTicks || e.garrisonedIds.length) {
+        const skillPct = abilityEffects(ctx.registry, e)?.speedPct ?? 0;
+        const edictPct = def.tags.includes('military') ? edictEffects(ctx.registry, owner)?.unitSpeedPct ?? 0 : 0;
+        const crewPct = (def.garrison?.speedBonusPerUnitPercent ?? 0) * e.garrisonedIds.length;
+        speed = Math.trunc(baseSpeed * (100 + crewPct) * Math.max(0, 100 + skillPct + edictPct) / 10_000);
+      }
+      let a = this.memory.get(id);
+      if (!a) {
+        const motion = { vx: 0, vy: 0, remaining: 0, since: ctx.tick, attempts: 0, revision: -1, engaged: false, lastTravel: ctx.tick };
+        a = { id, entity: e, motion, x: 0, y: 0, vx: 0, vy: 0, speed: 0, radius: 0, layer: 0, mask: 0, moving: false, noRestingPush: false };
+        this.memory.set(id, a);
+      }
+      if (frame[count] !== a) { frame[count] = a; membershipChanged = true; }
+      count++;
+      a.entity = e;
+      a.mask = def.footprint.passabilityMask;
+      a.team = owner?.team;
+      const radius = def.footprint.radiusMilli ?? 300, layer = a.mask & PassabilityDomain.AIR;
+      if (a.radius !== radius || a.layer !== layer) checkAllContacts = true;
+      if (!checkAllContacts && (a.x !== e.x || a.y !== e.y)) {
+        markContactCells(this.contactCells, a.x, a.y, radius + this.lastRadius, stride);
+        markContactCells(this.contactCells, e.x, e.y, radius + this.lastRadius, stride);
+      }
+      a.radius = radius;
+      const state = a.motion;
       if (state.revision !== ctx.nav.revision) {
-        state.exit = clearSweep(ctx.nav, e, e, p) ? undefined : exitPoint(ctx.nav, e, p);
+        state.exit = clearSweep(ctx.nav, e, e, a) ? undefined : exitPoint(ctx.nav, e, a);
       }
       if (state.exit) state.revision = ctx.nav.revision;
-      else this.prepare(ctx, e, state, p, def, crews);
-      agents.set(id, { id, x: e.x, y: e.y, vx: state.vx, vy: state.vy, speed, radius: p.radius, layer: p.mask & PassabilityDomain.AIR, moving: speed > 0 && (!!state.exit || e.waypoints.length > 0) });
+      else this.prepare(ctx, e, state, a, def, crews);
+      a.x = e.x; a.y = e.y;
+      a.vx = state.vx; a.vy = state.vy;
+      a.speed = speed;
+      a.layer = layer;
+      a.moving = speed > 0 && (!!state.exit || e.waypoints.length > 0);
       const march = ctx.march.orders.get(id);
       if (march && !state.engaged && !state.exit && e.action === 'moving' && e.waypoints.length) {
         approachers.push({ id, position: e, route: e.waypoints, order: march });
       }
-      profiles.set(id, p);
-      largestRadius = Math.max(largestRadius, p.radius);
+      largestRadius = Math.max(largestRadius, a.radius);
     }
+    // Rebuild on membership/order changes only. Map iteration must follow this phase's entity-ID order.
+    if (membershipChanged || frame.length !== count) {
+      checkAllContacts = true;
+      frame.length = count;
+      agents.clear();
+      for (const a of frame) agents.set(a.id, a);
+    }
+    this.lastRadius = largestRadius;
     this.traffic ??= new ChokeTraffic(ctx.nav);
     for (const id of this.traffic.schedule(approachers)) {
       agents.get(id)!.moving = false;
-      this.memory.get(id)!.since = ctx.tick;
+      agents.get(id)!.motion.since = ctx.tick;
     }
     // A wedged unit can still have a live order. It occupies real space, just
     // like a parked body, when planning a short recovery path through the ranks.
-    const occupied = new Map<number, OrcaAgent>();
-    for (const [id, a] of agents) {
-      const paused = a.moving && ctx.tick - this.memory.get(id)!.lastTravel >= 12;
-      occupied.set(id, paused ? { ...a, moving: false } : a);
-    }
-    this.orca.beginFrame(agents);
-    const moving = new Map([...agents].filter(([, a]) => a.moving));
-    this.dockingOrca.beginFrame(moving);
-    const velocities = new Map<number, Vec2i>();
-    for (const [id, a] of agents) {
-      const e = ctx.entities.get(id)!;
-      const state = this.memory.get(id)!;
-      const p = profiles.get(id)!;
+    let occupiedReady = false, dockingReady = false, hasMoving = false;
+    velocities.clear();
+    for (const a of frame) {
+      const { id, entity: e, motion: state } = a;
+      const p = a;
       state.vx = 0;
       state.vy = 0;
       if (!a.moving) {
-        const push = a.speed > 0 && restingPush(a, agents, ctx.spatial, largestRadius);
+        if (a.speed <= 0) { a.noRestingPush = false; continue; }
+        if (a.noRestingPush && !checkAllContacts &&
+            !this.contactCells.has(Math.floor(a.y / CONTACT_CELL) * stride + Math.floor(a.x / CONTACT_CELL))) continue;
+        const push = restingPush(a, agents, ctx.spatial, largestRadius);
+        a.noRestingPush = !push;
         if (push) {
           let v = terrainVelocity(ctx.nav, a, push, p);
           // If the outward normal points straight into a wall, use its tangent.
@@ -219,6 +276,8 @@ export class MovementSystem {
         }
         continue;
       }
+      a.noRestingPush = false;
+      if (!hasMoving) { this.orca.beginFrame(agents); hasMoving = true; }
       if (state.exit) {
         // Only actors embedded by a topology edit may leave solid ground. Progress
         // is bounded by speed and stops at the first legal position.
@@ -241,25 +300,40 @@ export class MovementSystem {
         state.remaining = distance;
         state.since = ctx.tick;
       } else if (ctx.tick - state.since >= 12) {
-        recoverMotion(ctx, e, state, p, a, agents, occupied, crews);
+        if (!occupiedReady) {
+          this.occupied.clear();
+          for (const body of frame) {
+            const paused = body.moving && ctx.tick - body.motion.lastTravel >= 12;
+            this.occupied.set(body.id, paused ? { ...body, moving: false } : body);
+          }
+          occupiedReady = true;
+        }
+        recoverMotion(ctx, e, state, p, a, agents, this.occupied, crews);
       }
       if (!e.waypoints.length) continue;
       const aim = state.escape ?? e.waypoints[0]!;
       const desired = toward(e, aim, a.speed);
       // A docking path already skirts stationary discs and has explicit turning
       // points. Extrapolating the current leg beyond its turn can seal a legal aisle.
-      const v = state.docking && !state.escape
-        ? this.dockingOrca.solve(a, desired, ctx.spatial, moving)
+      const dock = state.docking && !state.escape;
+      if (dock && !dockingReady) {
+        this.moving.clear();
+        for (const body of frame) if (body.moving) this.moving.set(body.id, body);
+        this.dockingOrca.beginFrame(this.moving);
+        dockingReady = true;
+      }
+      const v = dock
+        ? this.dockingOrca.solve(a, desired, ctx.spatial, this.moving)
         : this.orca.solve(a, desired, ctx.spatial, agents);
       velocities.set(id, terrainVelocity(ctx.nav, a, v, p, desired));
     }
 
-    yieldToTraffic(ctx.nav, agents, profiles, ctx.spatial, velocities, ctx.entities, ctx.march.orders);
-    resolveContacts(agents, velocities, ctx.spatial);
-    for (const [id, a] of agents) {
-      const e = ctx.entities.get(id)!;
-      const state = this.memory.get(id)!;
-      const p = profiles.get(id)!;
+    if (hasMoving) yieldToTraffic(ctx.nav, agents, agents, ctx.spatial, velocities, ctx.entities, ctx.march.orders);
+    if (velocities.size) resolveContacts(agents, velocities, ctx.spatial);
+    else if (!hasMoving) return;
+    for (const a of frame) {
+      const { id, entity: e, motion: state } = a;
+      const p = a;
       const velocity = velocities.get(id);
       if (velocity && (velocity.x || velocity.y)) this.apply(ctx, e, velocity, a.moving ? state : undefined);
       if (!a.moving) continue;
