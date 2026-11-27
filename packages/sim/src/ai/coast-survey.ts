@@ -1,5 +1,5 @@
 import type { EntityDef, Vec2i } from '@empire/contracts';
-import type { AIFrame } from './ai-context.js';
+import { resourceInterests, type AIFrame } from './ai-context.js';
 import type { BasePlanner } from './base-planner.js';
 
 const gap = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -15,7 +15,7 @@ export class CoastSurvey {
     if (!march || !port?.cost || !frame.home || frame.crisis || !frame.workers.length ||
         frame.budget.funds.wood < port.cost.wood + 100 || frame.view.tick < this.nextProbe ||
         frame.own.some(u => u.defId === port.id || frame.defs.get(u.defId)?.tags.includes('ship')) ||
-        frame.view.visibleResources.some(u => frame.defs.get(u.defId)?.tags.includes('fish'))) {
+        resourceInterests(frame, 'fish').some(u => frame.defs.get(u.defId)?.tags.includes('fish'))) {
       this.last = undefined; return;
     }
     const scout = frame.army.find(u => u.id === march.id);

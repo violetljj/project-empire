@@ -1,5 +1,5 @@
 import { AGE_ORDER, GAIA_PLAYER_ID, type EntityDef, type Vec2i, type VisibleEntityView } from '@empire/contracts';
-import type { AIFrame } from './ai-context.js';
+import { resourceInterests, type AIFrame } from './ai-context.js';
 
 function estimatedStrike(attack: Readonly<Record<string, number>>, armor: Readonly<Record<string, number>>): number {
   let raw = 0;
@@ -26,25 +26,33 @@ function survey(frame: AIFrame): Survey {
   const cached = surveys.get(frame);
   if (cached) return cached;
   const seen = new Set<number>(), predators: Sighting[] = [], boars: Sighting[] = [];
-  for (const animal of [...frame.view.visibleResources, ...frame.view.visibleEnemies, ...(frame.view.visibleObjectives ?? [])]) {
-    if (animal.ownerId !== GAIA_PLAYER_ID || seen.has(animal.id) || carcass(animal) || animal.action === 'dead') continue;
-    seen.add(animal.id);
-    const def = frame.defs.get(animal.defId);
-    if (!def?.health || !def.combat?.weapons.length) continue;
-    if (def.wildlifeBehavior?.temperament === 'aggressive') predators.push({ animal, def });
-    if (def.wildlifeBehavior?.temperament === 'retaliatory' && def.resourceNode?.resourceType === 'food' &&
-        (animal.resourceRemaining ?? 0) > 0) boars.push({ animal, def });
+  for (const group of [resourceInterests(frame, 'animals'), frame.view.visibleEnemies, frame.view.visibleObjectives ?? []]) {
+    for (const animal of group) {
+      if (animal.ownerId !== GAIA_PLAYER_ID || animal.action === 'dead' || carcass(animal)) continue;
+      const def = frame.defs.get(animal.defId);
+      if (!def?.wildlifeBehavior || !def.health || !def.combat?.weapons.length || seen.has(animal.id)) continue;
+      seen.add(animal.id);
+      if (def.wildlifeBehavior.temperament === 'aggressive') predators.push({ animal, def });
+      if (def.wildlifeBehavior.temperament === 'retaliatory' && def.resourceNode?.resourceType === 'food' &&
+          (animal.resourceRemaining ?? 0) > 0) boars.push({ animal, def });
+    }
   }
   const result = { predators, boars };
   surveys.set(frame, result);
   return result;
 }
 
+export function hasPredators(frame: AIFrame): boolean {
+  return survey(frame).predators.length > 0;
+}
+
 /** The full approach and loaded trip must clear visible aggro disks. A
  * villager already inside may take a leg leading straight out of danger. */
 export function wildlifeLaneOpen(frame: AIFrame, from: Vec2i, to: Vec2i): boolean {
+  const predators = survey(frame).predators;
+  if (!predators.length) return true;
   const dx = to.x - from.x, dy = to.y - from.y, len = Math.max(1, dx * dx + dy * dy);
-  return survey(frame).predators.every(({ animal, def }) => {
+  return predators.every(({ animal, def }) => {
     const range = def.wildlifeBehavior!.aggroRadiusMilli + 600;
     const dot = (animal.x - from.x) * dx + (animal.y - from.y) * dy;
     if (sq(from, animal) < range ** 2 && dot <= 0 && sq(to, animal) >= range ** 2) return true;

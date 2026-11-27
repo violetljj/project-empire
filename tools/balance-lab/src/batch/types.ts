@@ -25,9 +25,10 @@ export interface BatchResult {
   ticks: number;
   aRemaining: number;
   bRemaining: number;
+  /** Final stockpiles for the two scheduled sides, when this mode has an economy. */
+  aGold?: number;
+  bGold?: number;
 }
-
-export interface ActiveMatch { index: number; seed: number; tick: number }
 
 export interface BatchSummary {
   counts: Record<Outcome, number>;
@@ -36,4 +37,6 @@ export interface BatchSummary {
   aRemaining: number;
   bRemaining: number;
   checksum: number;
+  /** Additive telemetry. Older reports and squad fixtures have no economy samples. */
+  gold?: { samples: number; a: number; b: number };
 }

@@ -3,7 +3,7 @@ import {
   type PlayerView, type SimCommand, type TechDef, type VisibleEntityView,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
-import { DIFFICULTIES, isNavalBuilding, OrderBudget, uniqueBuildingIds, type AIFrame } from './ai-context.js';
+import { DIFFICULTIES, entitiesById, isNavalBuilding, OrderBudget, uniqueBuildingIds, type AIFrame } from './ai-context.js';
 import { BasePlanner } from './base-planner.js';
 import { CivicMicro } from './civic-micro.js';
 import { CoastSurvey } from './coast-survey.js';
@@ -22,7 +22,6 @@ import { TacticalMicro } from './tactical-micro.js';
 import { WildlifeAI } from './wildlife-ai.js';
 
 let defaultRuleset: ContentRegistry | undefined;
-const byId = (a: VisibleEntityView, b: VisibleEntityView) => a.id - b.id;
 
 class Seat {
   readonly memory = new ScoutMemory();
@@ -99,6 +98,7 @@ export class HierarchicalAIController implements IAIController {
       this.seats.set(input.playerId, seat);
     }
     if (seat.lastTick === input.tick) return [];
+    const firstDecision = seat.lastTick < 0;
     seat.lastTick = input.tick;
     seat.director.observe(input);
     const researched = seat.director.researched;
@@ -142,13 +142,14 @@ export class HierarchicalAIController implements IAIController {
         d.production?.trainableIds.some(id => seat!.defs.get(id)?.tags.includes('ship')));
     }
     const defs = seat.defs;
-    const own = [...input.ownEntities].sort(byId);
-    const view = { ...input, ownEntities: own, visibleEnemies: [...input.visibleEnemies].sort(byId),
+    const own = entitiesById(input.ownEntities);
+    const view = { ...input, ownEntities: own, visibleEnemies: entitiesById(input.visibleEnemies),
       visibleResources: seat.resources.observe(input, defs) };
     const memory = seat.memory;
     memory.observe(view, defs, this.registry.entities);
     const frame: AIFrame = {
       view, rules, defs, enemyDefs: this.registry.entities, buildings: seat.landBuildings, disabled: seat.disabled,
+      resourceInterests: seat.resources.interests,
       profile: seat.profile, civHooks: civ?.hooks,
       uniqueUnit: civ?.uniqueUnitId, uniqueUnits: seat.uniqueUnits, uniqueBuilding: civ?.uniqueBuildingId,
       uniqueBuildings: seat.uniqueBuildings, techs: seat.techs, uniqueTechs: seat.uniqueTechs, researched,
@@ -175,7 +176,8 @@ export class HierarchicalAIController implements IAIController {
     const nextAge = AGE_ORDER[AGE_ORDER.indexOf(view.age) + 1];
     const plan = seat.director.plan(frame, rules.microDepth >= 2 && civ ? civ.aiPreferredStrategy : 'balanced', seat.memory,
       nextAge ? this.registry.ages.get(nextAge) : undefined);
-    if (!crisis && view.tick === 0 && view.age === 'dark' && frame.workers.length < plan.ageWorkers &&
+    const openingCrew = firstDecision || (frame.workers.length <= 4 && frame.workers.every(w => w.action === 'idle'));
+    if (!crisis && view.age === 'dark' && openingCrew && frame.workers.length < plan.ageWorkers &&
         !plan.threat && view.population < view.populationCap) seat.economy.startCrew(frame);
     if (crisis) {
       const phase = [view.victoryCountdown!.ownerPlayerId, crisis.kind, crisis.mode,
@@ -193,7 +195,8 @@ export class HierarchicalAIController implements IAIController {
     if (!crisis && !seat.governance.govern(frame, plan.posture, this.registry)) {
       seat.director.enactEdict(frame, plan, this.registry.edicts.values());
     }
-    seat.civic.exchange(frame, plan.demand, plan.advance);
+    seat.civic.exchange(frame, plan.demand, plan.advancing ? undefined : plan.advance,
+      plan.ageReady && frame.workers.length >= plan.ageWorkers);
     seat.wildlife.run(frame);
     seat.tactics.protectWorkers(frame);
     seat.navy.run({ ...frame, buildings: seat.buildings }, memory, seat.base);
@@ -202,7 +205,9 @@ export class HierarchicalAIController implements IAIController {
     frame.budget.useTacticalLane(reserve);
     if (!crisis) {
       seat.tactics.defend(frame, seat.memory, this.registry.abilities.values());
-      seat.tactics.fieldworks(frame, seat.memory, plan.posture, seat.base);
+      seat.tactics.fieldworks(frame, seat.memory, plan.posture, seat.base, () =>
+        (marketInvestment(frame, plan)?.cost?.wood ?? 0) + (seat.economy.housing(frame)?.cost?.wood ?? 0) +
+        (plan.ageReady ? plan.advance?.advanceCost.wood ?? 0 : 0));
     }
     seat.civic.manage(frame, plan.demand);
     seat.governance.trade.manage(frame, plan.demand);
@@ -215,7 +220,7 @@ export class HierarchicalAIController implements IAIController {
     }
     developSettlement(frame, plan, seat.economy, seat.base, market);
     seat.director.produce(frame, plan);
-    seat.economy.gather(frame, plan.demand);
+    seat.economy.gather(frame, plan.demand, firstDecision && view.tick > 0);
     frame.budget.useTacticalLane(0);
     if (!crisis) seat.tactics.maneuver(frame, seat.memory, plan.posture);
     return frame.budget.commands;

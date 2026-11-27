@@ -1,6 +1,6 @@
 import {
   AGE_ORDER, SIM_TPS, type AgeDef, type AgeId, type CivilizationDef, type EntityDef, type ResourceBundle, type ResourceType,
-  type StatModifier, type TechDef,
+  type StatModifier, type TechDef, type VisibleEntityView,
 } from '@empire/contracts';
 import { resourceKeys, type AIFrame } from './ai-context.js';
 
@@ -37,7 +37,11 @@ function observe(frame: AIFrame): ResearchEvidence {
   if (cached) return cached;
   const crews = new Map<EntityDef, ResourceBundle>();
   const income = emptyBundle();
-  const sources = [...frame.view.visibleResources, ...frame.own].filter(e => (e.resourceRemaining ?? 0) > 0);
+  // Most workers already have a job recorded. Build this local lookup only for
+  // an untracked gather order, then share it between all such workers.
+  let sources: Map<number, VisibleEntityView[]> | undefined;
+  const cell = 2000;
+  const stride = Math.ceil(frame.view.mapWidth * 1000 / cell) + 2;
   for (const worker of frame.workers) {
     if (worker.action !== 'gathering' && worker.action !== 'returning') continue;
     const def = frame.defs.get(worker.defId);
@@ -47,10 +51,26 @@ function observe(frame: AIFrame): ResearchEvidence {
     if (!job && worker.action === 'gathering') {
       let best = 1800 ** 2 + 1;
       let id = Infinity;
-      for (const node of sources) {
-        const type = frame.defs.get(node.defId)?.resourceNode?.resourceType;
-        const d = (worker.x - node.x) ** 2 + (worker.y - node.y) ** 2;
-        if (type && (d < best || (d === best && node.id < id))) { best = d; id = node.id; job = type; }
+      if (!sources) {
+        sources = new Map();
+        for (const group of [frame.view.visibleResources, frame.own]) for (const node of group) {
+          if ((node.resourceRemaining ?? 0) <= 0) continue;
+          const key = Math.floor(node.y / cell) * stride + Math.floor(node.x / cell);
+          const bucket = sources.get(key);
+          if (bucket) bucket.push(node);
+          else sources.set(key, [node]);
+        }
+      }
+      const key = Math.floor(worker.y / cell) * stride + Math.floor(worker.x / cell);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const neighbors = sources.get(key + dy * stride + dx);
+        if (!neighbors) continue;
+        for (const node of neighbors) {
+          const d = (worker.x - node.x) ** 2 + (worker.y - node.y) ** 2;
+          if (d > best || (d === best && node.id >= id)) continue;
+          const type = frame.defs.get(node.defId)?.resourceNode?.resourceType;
+          if (type) { best = d; id = node.id; job = type; }
+        }
       }
     }
     if (!job) continue;

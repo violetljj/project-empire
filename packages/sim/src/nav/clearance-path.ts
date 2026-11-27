@@ -132,9 +132,16 @@ export function findClearancePath(nav: NavGrid, start: Vec2i, goal: Vec2i, profi
   const points: Vec2i[] = [];
   let previous = start;
   for (const tile of tiles) {
+    // A clear swept disc includes its endpoint. Most guides are long runs of
+    // ordinary tile centres, which need neither a second sweep nor a new point.
+    if (clearSweep(nav, previous, tile, profile)) {
+      points.push(tile);
+      previous = tile;
+      continue;
+    }
     const point = standingPoint(nav, tile, profile);
     if (!point) break;
-    if (!clearSweep(nav, previous, point, profile)) {
+    if (point === tile || !clearSweep(nav, previous, point, profile)) {
       if (Math.abs(previous.x - point.x) > 2 * MILLI_TILE || Math.abs(previous.y - point.y) > 2 * MILLI_TILE) break;
       const repair = latticePath(nav, previous, point, profile, true);
       if (!repair.length) break;

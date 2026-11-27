@@ -3,6 +3,8 @@ import { distMilli, normalizeMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 import type { BattleOrders } from './combined-arms.js';
 import type { ScoutMemory } from './scout-memory.js';
+import { EndgameSweep } from './endgame-sweep.js';
+import { breaksBuildings, escorted, structurePriority } from './siege-support.js';
 
 type Unit = VisibleEntityView;
 const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -17,16 +19,22 @@ export function assaultSize(age: AgeId, profile?: CivAIProfile): number {
 
 export class AssaultWaves {
   private readonly deployed = new Set<number>();
+  private readonly search = new EndgameSweep();
   private assemblingSince?: number;
   recall(id: number): void { this.deployed.delete(id); }
 
   muster(frame: AIFrame, memory: ScoutMemory, force: Unit[], home: Unit, orders: BattleOrders,
-    crewSize: (ramId: number) => number): Unit[] {
+    crewSize: (ramId: number) => number,
+    sweep: (units: Unit[], sector: number, point: Vec2i) => boolean): Unit[] {
     const known = memory.campaignContacts.filter(e => !e.vacated);
     const nearest = (a: Unit, b: Unit) => sq(home, a) - sq(home, b) || a.id - b.id;
-    const objective = memory.campaignObjective ?? known.filter(e => frame.enemyDefs.get(e.defId)?.kind === 'building')
-      .sort(nearest)[0] ?? known.sort(nearest)[0];
-    if (!objective) return [];
+    const objective = memory.campaignObjective ?? known.sort((a, b) =>
+      structurePriority(frame.enemyDefs.get(b.defId)) - structurePriority(frame.enemyDefs.get(a.defId)) || nearest(a, b))[0];
+    if (!objective) {
+      this.search.run(frame, memory, force, home, sweep);
+      return [];
+    }
+    this.search.release(this.deployed);
     const living = new Set(force.map(u => u.id));
     for (const id of this.deployed) if (!living.has(id)) this.deployed.delete(id);
     const isSiege = (u: Unit) => frame.defs.get(u.defId)?.tags.includes('siege');
@@ -34,14 +42,14 @@ export class AssaultWaves {
     if (old.length < 2 && !old.some(isSiege)) this.deployed.clear();
     const guards = old.filter(u => !isSiege(u));
     for (const gun of force.filter(isSiege)) {
-      if (guards.filter(u => sq(u, gun) <= 4200 ** 2).length >= 2) this.deployed.add(gun.id);
+      if (escorted(gun, guards)) this.deployed.add(gun.id);
     }
     const recruits = force.filter(u => !this.deployed.has(u.id) && frame.budget.available(u.id));
     const dir = normalizeMilli(objective.x - home.x, objective.y - home.y);
     const distance = distMilli(home.x, home.y, objective.x, objective.y);
     const stride = Math.min(6300, Math.trunc(distance / 2));
     const forward = { x: home.x + Math.trunc(dir.x * stride / 1000), y: home.y + Math.trunc(dir.y * stride / 1000) };
-    const waitingGun = recruits.find(isSiege);
+    const waitingGun = recruits.find(u => breaksBuildings(frame.defs.get(u.defId))) ?? recruits.find(isSiege);
     const rally = waitingGun && memory.safeLeg(home, waitingGun) ? waitingGun : memory.safeLeg(home, forward) ? forward : home;
     const assembly = recruits.filter(u => sq(u, rally) <= 5300 ** 2 ||
       (sq(u, home) > 5200 ** 2 && sq(u, objective) < sq(home, objective)));

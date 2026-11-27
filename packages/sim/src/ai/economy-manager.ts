@@ -311,7 +311,7 @@ export class EconomyManager {
     }
   }
 
-  gather(frame: AIFrame, demand: ResourceBundle): void {
+  gather(frame: AIFrame, demand: ResourceBundle, takeover = false): void {
     const sources = this.sources(frame);
     const rich = frame.rules.microDepth > 0 && sources.some(source => source.ratePct > 100);
     const workers = frame.workers.filter(w => w.action !== 'building' && frame.budget.available(w.id));
@@ -334,8 +334,10 @@ export class EconomyManager {
       occupied.set(job.nodeId, (occupied.get(job.nodeId) ?? 0) + 1);
     }
     // F6 can hand us an entire working town. Adopt a visible job only when
-    // the reachable faces agree on the resource. Give workers already on the
-    // approach time to reach it before treating their assignment as unknown.
+    // the reachable faces agree on the resource. During a handoff, give inherited
+    // orders two seconds to leave evidence. Later automatic rally assignments
+    // still have a normal approach window before the AI replaces them.
+    const adoptAfter = frame.view.tick + (takeover ? 2 : 8) * SIM_TPS;
     for (const worker of frame.workers) {
       if (worker.action !== 'gathering' || this.jobs.has(worker.id)) {
         this.unidentified.delete(worker.id);
@@ -349,15 +351,15 @@ export class EconomyManager {
         occupied.set(face.node.id, 1 + (occupied.get(face.node.id) ?? 0));
         if (frame.budget.available(worker.id)) employed[face.type]++;
       } else {
-        if (!this.unidentified.has(worker.id)) this.unidentified.set(worker.id, frame.view.tick);
+        if (!this.unidentified.has(worker.id)) this.unidentified.set(worker.id, adoptAfter);
       }
     }
     // Idle/rallied new workers get the first actions. Do not intercept a deposit.
     const order = [...workers].sort((a, b) => Number(this.jobs.has(a.id)) - Number(this.jobs.has(b.id)) || a.id - b.id);
     for (const worker of order) {
       if (worker.action === 'returning') continue;
-      const firstSeen = this.unidentified.get(worker.id);
-      if (firstSeen !== undefined && frame.view.tick - firstSeen < 160) continue;
+      const observeUntil = this.unidentified.get(worker.id);
+      if (worker.action === 'gathering' && observeUntil !== undefined && frame.view.tick < observeUntil) continue;
       const job = this.jobs.get(worker.id);
       const current = worker.action === 'gathering' ? job : undefined;
       const oldSource = current && byId.get(current.nodeId);

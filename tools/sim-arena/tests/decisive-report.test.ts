@@ -21,7 +21,8 @@ const options = { ...job, ticks: 120 * SIM_TPS };
 function leg(seatA: 0 | 1, formal: boolean): MatchOutput {
   const players = sample.telemetry.players.map(player => {
     const feudal = player.playerId === seatA ? (seatA === 0 ? 60 : null) : 30;
-    return { ...player, ageArrivalTicks: { dark: 0, feudal: feudal === null ? null : feudal * SIM_TPS,
+    return { ...player, resources: { ...player.resources, gold: 100 * player.playerId + 30 * seatA },
+      ageArrivalTicks: { dark: 0, feudal: feudal === null ? null : feudal * SIM_TPS,
       castle: null, imperial: null } };
   });
   return {
@@ -45,9 +46,9 @@ it('attributes outcomes and arrival times to the profile across swapped seats', 
   });
   expect(standingsTable(report, job.civs)).toMatchObject([
     { civilization: job.civs[0], decisive: '1-0-0', timed: '0-1-0', 'decisive %': '50.0', 'timed %': '0.0',
-      feudal: '0:45 (2/2, 100%)', castle: '— (0/2, 0%)' },
+      feudal: '0:45 (2/2, 100%)', castle: '— (0/2, 0%)', 'mean final gold': '15.0' },
     { civilization: job.civs[1], decisive: '0-1-0', timed: '1-0-0', 'decisive %': '0.0', 'timed %': '50.0',
-      feudal: '0:30 (1/2, 50%)', castle: '— (0/2, 0%)' },
+      feudal: '0:30 (1/2, 50%)', castle: '— (0/2, 0%)', 'mean final gold': '115.0' },
   ]);
 });
 
@@ -58,7 +59,7 @@ it('compares a v1 baseline when a timed lead becomes a formal win at the same co
   const file = join(tmpdir(), `empire-arena-${randomUUID()}.json`);
   // Serialize just the fields available in v1 before the outcome and age metrics were added.
   const legacy = JSON.stringify(baseline, function (key, value) {
-    if (['decisiveWinPct', 'timedLeadPct', 'reachPct', 'decisiveWinsByReason'].includes(key)) return undefined;
+    if (['decisiveWinPct', 'timedLeadPct', 'reachPct', 'decisiveWinsByReason', 'meanFinalGold'].includes(key)) return undefined;
     if (key === 'ageArrivals' && this === baseline.global) return undefined;
     return value;
   });

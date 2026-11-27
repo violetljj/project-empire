@@ -152,7 +152,8 @@ export function runMatch(job: MatchJob): MatchOutput {
   const mapStart = performance.now();
   const map = makeMap(job);
   const mapgenMs = performance.now() - mapStart;
-  const live = new SimEngine(registry, { seed, map, players });
+  const recordReplay = job.verify || Boolean(job.dumpReplay);
+  const live = new SimEngine(registry, { seed, map, players, retainHistory: recordReplay });
   const observer = new Telemetry(live, job.sampleEvery);
   const a = live.players.get(0)!;
   const b = live.players.get(1)!;
@@ -173,19 +174,20 @@ export function runMatch(job: MatchJob): MatchOutput {
   const liveMs = performance.now() - liveStart;
   const ticksPlayed = live.tick;
   const telemetry = observer.finish(live);
-  const { stateHash: finalHash, events } = live.getRenderSnapshot(0);
-  const result = adjudicate(telemetry.players, events);
-  const gameOver = events.find(e => e.type === 'game_over');
+  const finalHash = live.computeStateHash();
+  const gameOver = live.officialResult;
+  const result = adjudicate(telemetry.players, gameOver);
   const finishTick = gameOver ? gameOver.tick + 1 : mutualEliminationTick;
-  const recording = live.exportReplay();
-  const checkpoints = recording.checksums.length;
-  if (job.verify) {
+  const recording = recordReplay ? live.exportReplay() : undefined;
+  const checkpoints = recording?.checksums.length ?? 0;
+  if (job.verify && recording) {
     verifyPass(job, recording, ticksPlayed, finalHash, false);
     verifyPass(job, recording, ticksPlayed, finalHash, true);
   }
   const shouldDump = !job.dumpReplayOnLoss || result.mode === 'time-score' ||
     (result.winner !== undefined && result.winner !== seatA);
-  const replayPath = job.dumpReplay && shouldDump ? dumpRecording(job.dumpReplay, index, live, recording) : undefined;
+  const replayPath = job.dumpReplay && shouldDump && recording
+    ? dumpRecording(job.dumpReplay, index, live, recording) : undefined;
   const profile = durations && stepProfile(durations);
   return {
     index, seed, civs, seatA, templateId, size, ticksPlayed, finishTick, victoryReason: gameOver?.reason,

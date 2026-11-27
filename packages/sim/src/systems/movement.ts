@@ -8,7 +8,7 @@ import type { NavGrid } from '../nav/nav-grid.js';
 import { DeploymentPlanner } from '../nav/deployment.js';
 import { ChokeTraffic } from '../nav/choke.js';
 import { resolveContacts, restingPush } from '../nav/contact.js';
-import { recoverMotion, reachedMarchSlot, toward, type Motion } from '../nav/motion-recovery.js';
+import { recoverMotion, reachedMarchSlot, RecoveryFrame, toward, type Motion } from '../nav/motion-recovery.js';
 import { workApproach, workTargetId, type WorkCrews } from '../nav/work-approach.js';
 import { terrainVelocity, yieldToTraffic } from '../nav/yield-motion.js';
 import { OrcaSolver, type OrcaAgent } from '../nav/orca.js';
@@ -31,22 +31,28 @@ export interface MovementContext {
   getDef: (entity: SimEntity) => EntityDef;
 }
 
+type Approacher = Parameters<ChokeTraffic['schedule']>[0][number];
+
 // The ORCA velocity is a pre-move snapshot, independent of motion.vx/vy written during solving.
 interface FrameAgent extends OrcaAgent, TravelProfile {
   entity: SimEntity;
   motion: Motion;
   noRestingPush: boolean;
+  stalled: boolean;
+  approacher?: Approacher;
 }
 
 // A resting body outside every changed disc's old and new bounds has exactly the same
-// penetration sum as last frame. Mark coarse cells conservatively; any key collision only
-// forces an extra exact check. Speed, terrain and route state do not affect a zero sum.
+// penetration sum as last frame. Mark its swept bounding rectangle conservatively.
 const CONTACT_CELL = 4000;
-function markContactCells(cells: Set<number>, x: number, y: number, reach: number, stride: number): void {
-  const x0 = Math.floor((x - reach) / CONTACT_CELL), x1 = Math.floor((x + reach) / CONTACT_CELL);
-  const y0 = Math.floor((y - reach) / CONTACT_CELL), y1 = Math.floor((y + reach) / CONTACT_CELL);
+function markContactCells(cells: Uint8Array, ax: number, ay: number, bx: number, by: number,
+                          reach: number, stride: number, rows: number): void {
+  const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach) / CONTACT_CELL));
+  const x1 = Math.min(stride - 1, Math.floor((Math.max(ax, bx) + reach) / CONTACT_CELL));
+  const y0 = Math.max(0, Math.floor((Math.min(ay, by) - reach) / CONTACT_CELL));
+  const y1 = Math.min(rows - 1, Math.floor((Math.max(ay, by) + reach) / CONTACT_CELL));
   for (let cy = y0; cy <= y1; cy++) {
-    for (let cx = x0; cx <= x1; cx++) cells.add(cy * stride + cx);
+    for (let cx = x0; cx <= x1; cx++) cells[cy * stride + cx] = 1;
   }
 }
 
@@ -121,8 +127,11 @@ export class MovementSystem {
   private readonly mobiles: SimEntity[] = [];
   private readonly velocities = new Map<number, Vec2i>();
   private readonly moving = new Map<number, OrcaAgent>();
-  private readonly occupied = new Map<number, OrcaAgent>();
-  private readonly contactCells = new Set<number>();
+  private readonly recovery = new RecoveryFrame();
+  private readonly approachers: Approacher[] = [];
+  private readonly crews = new Map<EntityId, EntityId[]>();
+  private readonly crewLists: EntityId[][] = [];
+  private contactCells = new Uint8Array(0);
   private lastRadius = 0;
 
   hashEntity(h: StateHasher, e: SimEntity, order?: MarchOrder): void {
@@ -161,33 +170,42 @@ export class MovementSystem {
     h.writeInt(state?.attempts ?? 0);
     h.writeInt(state?.escape?.x ?? -1);
     h.writeInt(state?.escape?.y ?? -1);
+    if (state?.parkedFailures) h.writeInt(state.parkedFailures);
   }
 
   step(ctx: MovementContext): void {
     this.deployment.update(ctx);
     const mobiles = this.mobiles;
     mobiles.length = 0;
-    for (const e of ctx.mobile) {
-      if (e.action !== 'dead' && e.garrisonedInId === undefined) mobiles.push(e);
-      else this.memory.delete(e.id);
-    }
     const { agents, frame, velocities } = this;
     let count = 0, membershipChanged = false;
     const stride = Math.max(1, Math.ceil(ctx.mapWidth / 4));
+    const rows = Math.max(1, Math.ceil(ctx.mapHeight / 4));
     let checkAllContacts = this.lastRadius > CONTACT_CELL;
-    this.contactCells.clear();
+    if (this.contactCells.length !== stride * rows) this.contactCells = new Uint8Array(stride * rows);
+    else this.contactCells.fill(0);
     let largestRadius = 0;
-    const approachers: Parameters<ChokeTraffic['schedule']>[0][number][] = [];
-    const crews = new Map<EntityId, EntityId[]>();
+    const { restingRadius, occupiedRadius } = this.recovery;
+    this.recovery.begin(frame);
+    let fastest = 0;
+    const { approachers, crews } = this;
+    approachers.length = 0;
+    crews.clear();
     // All current positions must be visible before the lowest-ID worker picks a berth.
     ctx.spatial.clear();
-    for (const e of mobiles) {
+    for (const e of ctx.mobile) {
+      if (e.action === 'dead' || e.garrisonedInId !== undefined) { this.memory.delete(e.id); continue; }
+      mobiles.push(e);
       ctx.spatial.insertOrUpdate(e.id, e.x, e.y);
       const targetId = workTargetId(e) ?? e.targetEntityId;
       if (targetId === undefined) continue;
-      const crew = crews.get(targetId);
-      if (crew) crew.push(e.id);
-      else crews.set(targetId, [e.id]);
+      let crew = crews.get(targetId);
+      if (!crew) {
+        crew = this.crewLists[crews.size] ??= [];
+        crew.length = 0;
+        crews.set(targetId, crew);
+      }
+      crew.push(e.id);
     }
     for (const e of mobiles) {
       const id = e.id;
@@ -207,8 +225,10 @@ export class MovementSystem {
       }
       let a = this.memory.get(id);
       if (!a) {
-        const motion = { vx: 0, vy: 0, remaining: 0, since: ctx.tick, attempts: 0, revision: -1, engaged: false, lastTravel: ctx.tick };
-        a = { id, entity: e, motion, x: 0, y: 0, vx: 0, vy: 0, speed: 0, radius: 0, layer: 0, mask: 0, moving: false, noRestingPush: false };
+        const motion: Motion = { vx: 0, vy: 0, remaining: 0, since: ctx.tick, attempts: 0,
+          parkedFailures: 0, revision: -1, engaged: false, lastTravel: ctx.tick };
+        a = { id, entity: e, motion, x: 0, y: 0, vx: 0, vy: 0, speed: 0, radius: 0, layer: 0, mask: 0,
+          team: undefined, moving: false, stalled: false, noRestingPush: false, approacher: undefined };
         this.memory.set(id, a);
       }
       if (frame[count] !== a) { frame[count] = a; membershipChanged = true; }
@@ -219,24 +239,37 @@ export class MovementSystem {
       const radius = def.footprint.radiusMilli ?? 300, layer = a.mask & PassabilityDomain.AIR;
       if (a.radius !== radius || a.layer !== layer) checkAllContacts = true;
       if (!checkAllContacts && (a.x !== e.x || a.y !== e.y)) {
-        markContactCells(this.contactCells, a.x, a.y, radius + this.lastRadius, stride);
-        markContactCells(this.contactCells, e.x, e.y, radius + this.lastRadius, stride);
+        markContactCells(this.contactCells, a.x, a.y, e.x, e.y, radius + this.lastRadius, stride, rows);
       }
       a.radius = radius;
       const state = a.motion;
       if (state.revision !== ctx.nav.revision) {
+        state.parkedFailures = 0;
         state.exit = clearSweep(ctx.nav, e, e, a) ? undefined : exitPoint(ctx.nav, e, a);
       }
       if (state.exit) state.revision = ctx.nav.revision;
-      else this.prepare(ctx, e, state, a, def, crews);
+      else if (e.action !== 'idle' || e.targetEntityId !== undefined || e.waypoints.length ||
+               state.route !== e.waypoints || state.revision !== ctx.nav.revision || state.engaged || state.jobId !== undefined) {
+        this.prepare(ctx, e, state, a, def, crews);
+      }
       a.x = e.x; a.y = e.y;
       a.vx = state.vx; a.vy = state.vy;
       a.speed = speed;
+      fastest = Math.max(fastest, speed);
       a.layer = layer;
       a.moving = speed > 0 && (!!state.exit || e.waypoints.length > 0);
-      const march = ctx.march.orders.get(id);
-      if (march && !state.engaged && !state.exit && e.action === 'moving' && e.waypoints.length) {
-        approachers.push({ id, position: e, route: e.waypoints, order: march });
+      a.stalled = a.moving && ctx.tick - state.lastTravel >= 12;
+      const band = layer ? 1 : 0;
+      if (!a.moving) restingRadius[band] = Math.max(restingRadius[band], radius);
+      if (!a.moving || a.stalled) occupiedRadius[band] = Math.max(occupiedRadius[band], radius);
+      const march = e.action === 'moving' && e.waypoints.length && !state.engaged && !state.exit
+        ? ctx.march.orders.get(id) : undefined;
+      if (march) {
+        const entry = a.approacher ??= { id, position: e, route: e.waypoints, order: march };
+        entry.position = e;
+        entry.route = e.waypoints;
+        entry.order = march;
+        approachers.push(entry);
       }
       largestRadius = Math.max(largestRadius, a.radius);
     }
@@ -250,12 +283,16 @@ export class MovementSystem {
     this.lastRadius = largestRadius;
     this.traffic ??= new ChokeTraffic(ctx.nav);
     for (const id of this.traffic.schedule(approachers)) {
-      agents.get(id)!.moving = false;
-      agents.get(id)!.motion.since = ctx.tick;
+      const held = agents.get(id)!;
+      held.moving = false;
+      held.motion.since = ctx.tick;
+      const band = held.layer ? 1 : 0;
+      restingRadius[band] = Math.max(restingRadius[band], held.radius);
+      occupiedRadius[band] = Math.max(occupiedRadius[band], held.radius);
     }
     // A wedged unit can still have a live order. It occupies real space, just
     // like a parked body, when planning a short recovery path through the ranks.
-    let occupiedReady = false, dockingReady = false, hasMoving = false;
+    let dockingReady = false, hasMoving = false;
     velocities.clear();
     for (const a of frame) {
       const { id, entity: e, motion: state } = a;
@@ -264,8 +301,10 @@ export class MovementSystem {
       state.vy = 0;
       if (!a.moving) {
         if (a.speed <= 0) { a.noRestingPush = false; continue; }
-        if (a.noRestingPush && !checkAllContacts &&
-            !this.contactCells.has(Math.floor(a.y / CONTACT_CELL) * stride + Math.floor(a.x / CONTACT_CELL))) continue;
+        if (a.noRestingPush && !checkAllContacts) {
+          const col = Math.floor(a.x / CONTACT_CELL), row = Math.floor(a.y / CONTACT_CELL);
+          if (col >= 0 && col < stride && row >= 0 && row < rows && !this.contactCells[row * stride + col]) continue;
+        }
         const push = restingPush(a, agents, ctx.spatial, largestRadius);
         a.noRestingPush = !push;
         if (push) {
@@ -277,7 +316,7 @@ export class MovementSystem {
         continue;
       }
       a.noRestingPush = false;
-      if (!hasMoving) { this.orca.beginFrame(agents); hasMoving = true; }
+      if (!hasMoving) { this.orca.beginFrame(agents, fastest, largestRadius); hasMoving = true; }
       if (state.exit) {
         // Only actors embedded by a topology edit may leave solid ground. Progress
         // is bounded by speed and stops at the first legal position.
@@ -299,16 +338,9 @@ export class MovementSystem {
         state.checkpoint = aimPoint;
         state.remaining = distance;
         state.since = ctx.tick;
-      } else if (ctx.tick - state.since >= 12) {
-        if (!occupiedReady) {
-          this.occupied.clear();
-          for (const body of frame) {
-            const paused = body.moving && ctx.tick - body.motion.lastTravel >= 12;
-            this.occupied.set(body.id, paused ? { ...body, moving: false } : body);
-          }
-          occupiedReady = true;
-        }
-        recoverMotion(ctx, e, state, p, a, agents, this.occupied, crews);
+        state.parkedFailures = 0;
+      } else if (ctx.tick - state.since >= 12 * (1 + Math.max(0, Math.min(3, state.parkedFailures - 2)))) {
+        recoverMotion(ctx, e, state, p, a, agents, crews, this.recovery);
       }
       if (!e.waypoints.length) continue;
       const aim = state.escape ?? e.waypoints[0]!;
@@ -319,7 +351,7 @@ export class MovementSystem {
       if (dock && !dockingReady) {
         this.moving.clear();
         for (const body of frame) if (body.moving) this.moving.set(body.id, body);
-        this.dockingOrca.beginFrame(this.moving);
+        this.dockingOrca.beginFrame(this.moving, fastest, largestRadius);
         dockingReady = true;
       }
       const v = dock
@@ -328,8 +360,9 @@ export class MovementSystem {
       velocities.set(id, terrainVelocity(ctx.nav, a, v, p, desired));
     }
 
-    if (hasMoving) yieldToTraffic(ctx.nav, agents, agents, ctx.spatial, velocities, ctx.entities, ctx.march.orders);
-    if (velocities.size) resolveContacts(agents, velocities, ctx.spatial);
+    if (hasMoving) yieldToTraffic(ctx.nav, agents, agents, ctx.spatial, velocities, ctx.entities, ctx.march.orders,
+      Math.max(restingRadius[0], restingRadius[1]));
+    if (velocities.size) resolveContacts(agents, velocities, ctx.spatial, largestRadius);
     else if (!hasMoving) return;
     for (const a of frame) {
       const { id, entity: e, motion: state } = a;
@@ -416,6 +449,7 @@ export class MovementSystem {
       state.docking = false;
       state.since = ctx.tick;
       state.attempts = 0;
+      state.parkedFailures = 0;
       state.side = undefined;
     }
     state.revision = ctx.nav.revision;
@@ -435,6 +469,9 @@ export class MovementSystem {
     e.facingMilliDeg = atan2MilliDeg(v.y, v.x);
     state.vx = v.x;
     state.vy = v.y;
-    if (Math.abs(v.x) + Math.abs(v.y) >= 15) state.lastTravel = ctx.tick;
+    if (Math.abs(v.x) + Math.abs(v.y) >= 15) {
+      state.lastTravel = ctx.tick;
+      state.parkedFailures = 0;
+    }
   }
 }

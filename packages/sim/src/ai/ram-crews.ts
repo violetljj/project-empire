@@ -37,16 +37,18 @@ export class RamCrews {
 
   update(frame: AIFrame, memory: ScoutMemory, scoutId?: number): void {
     if (frame.rules.microDepth < 1) return;
+    const rams = frame.army.filter(r => crewedRam(frame.defs.get(r.defId)));
+    this.approaching.clear();
+    if (!rams.length && !this.missions.size && !this.resting.size) return;
     const { tick, visibleEnemies } = frame.view;
     const own = new Map(frame.own.map(e => [e.id, e]));
-    const rams = frame.army.filter(r => crewedRam(frame.defs.get(r.defId)));
-    const structures = memory.campaignContacts.filter(e => !e.vacated && frame.enemyDefs.get(e.defId)?.kind === 'building');
-    this.approaching.clear();
     for (const id of this.missions.keys()) if (!own.has(id)) this.missions.delete(id);
     for (const crew of this.missions.values()) {
       for (const id of crew.boarding) if (own.has(id)) this.approaching.add(id);
     }
     for (const [id, until] of this.resting) if (!own.has(id) || tick >= until) this.resting.delete(id);
+    if (!rams.length) return;
+    const structures = memory.campaignContacts.filter(e => !e.vacated && frame.enemyDefs.get(e.defId)?.kind === 'building');
     for (const ram of rams) {
       const objective = structures.reduce<Unit | undefined>((nearest, e) =>
         !nearest || squared(e, ram) < squared(nearest, ram) ? e : nearest, undefined);

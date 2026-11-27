@@ -1,7 +1,9 @@
 import { MILLI_TILE, type EntityDef, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
+import { domesticMarketSite, DOMESTIC_MARKET_SPACING } from './civ-districts.js';
 import { districtPlacement } from './economic-districts.js';
+import { clearRoad } from './trade-governance.js';
 import { civicSiting } from './urban-planning.js';
 import { openDistricts, shoreRule, shoreline } from './site-placement.js';
 
@@ -11,6 +13,7 @@ const AISLE = 4;
 const HAUL = 8;
 const EXIT = 16;
 const BLOCKED = 32;
+const MARKET_CORNER_UNCERTAINTY = 1_000_000_000_000;
 
 function distance2(a: Vec2i, b: Vec2i): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -145,13 +148,31 @@ class SiteMap {
     }
   }
 
-  footprintPenalty(x: number, y: number, w: number, h: number, producer: boolean, farm: boolean): number {
+  seesApproach(from: Vec2i, to: Vec2i): boolean {
+    const x = milliToTile(from.x), y = milliToTile(from.y);
+    const dx = milliToTile(to.x) - x, dy = milliToTile(to.y) - y;
+    const steps = Math.max(Math.abs(dx), Math.abs(dy), 1);
+    for (let i = 0; i <= steps; i++) {
+      const tx = x + Math.round(dx * i / steps), ty = y + Math.round(dy * i / steps);
+      if (!(this.cells[ty * this.width + tx]! & VISION)) return false;
+    }
+    return true;
+  }
+
+  footprintPenalty(x: number, y: number, w: number, h: number, producer: boolean, farm: boolean, market: boolean): number {
     let penalty = 0;
     for (let dy = 0; dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
         const cell = this.cells[(y + dy) * this.width + x + dx]!;
         // Fields are walkable. They may abut the mill or TC, but leave training exits open.
-        if (!(cell & VISION) || cell & (OCCUPIED | EXIT) || (!farm && cell & AISLE)) return Infinity;
+        if (cell & (OCCUPIED | EXIT) || (!farm && cell & AISLE)) return Infinity;
+        if (!(cell & VISION)) {
+          // Circular sight sometimes clips one corner of a distant market's lot.
+          // Prefer completely observed lots. The engine still validates the footprint.
+          if (!market || w < 3 || h < 3 || penalty >= MARKET_CORNER_UNCERTAINTY ||
+              (dx !== 0 && dx !== w - 1) || (dy !== 0 && dy !== h - 1)) return Infinity;
+          penalty += MARKET_CORNER_UNCERTAINTY;
+        }
         if (!farm && cell & HAUL) penalty += 100_000_000;
       }
     }
@@ -363,12 +384,13 @@ export class BasePlanner {
     const city = civicSiting(frame, def);
     const landmark = purpose === 'landmark';
     const field = purpose === 'field' && anchor;
+    const market = domesticMarketSite(frame, def);
     const foci: Vec2i[] = shore ? [shore.aim] : field ? [field] :
-      foodDrops.length ? [...foodDrops] : [anchor && !defense ? anchor : home];
+      market ? [market.target, home] : foodDrops.length ? [...foodDrops] : [anchor && !defense ? anchor : home];
     for (const point of landmark || field || shore ? [] : [...district.anchors, ...(city?.centers ?? [])]) {
       if (foci.every(other => distance2(point, other) >= 6500 ** 2)) foci.push(point);
     }
-    if (large && !field && !landmark && !shore) openDistricts(frame, foci);
+    if ((large || market) && !field && !landmark && !shore) openDistricts(frame, foci);
     const producer = !!def.production?.trainableIds.length;
     const accepts = def.dropOffResources;
     const logging = anchor && accepts?.includes('wood') && def.tags.includes('drop_off') &&
@@ -413,9 +435,12 @@ export class BasePlanner {
           const key = `${x},${y},${w},${h}`;
           if (this.attempted.has(key)) continue;
           // Ships leave through the nearest navigable water beside the footprint.
-          let score = sites.footprintPenalty(x, y, w, h, producer && def.footprint.placementRule !== 'coastal', farm);
+          let score = sites.footprintPenalty(x, y, w, h, producer && def.footprint.placementRule !== 'coastal', farm, !!market);
           if (!Number.isFinite(score)) continue;
+          const marketEdge = score >= MARKET_CORNER_UNCERTAINTY;
           const center = { x: x * MILLI_TILE + w * 500, y: y * MILLI_TILE + h * 500 };
+          if (market && (distance2(center, market.hub) < DOMESTIC_MARKET_SPACING ** 2 ||
+              !clearRoad(frame, market.hub, center))) continue;
           if (logging && distance2(center, anchor) > 4000 ** 2) continue;
           const radius2 = distance2(center, home);
           if (shore && distance2(center, shore.origin) > 10_000 ** 2) continue;
@@ -468,13 +493,15 @@ export class BasePlanner {
             score -= Math.trunc(((center.x - home.x) * dx + (center.y - home.y) * dy) / span) * MILLI_TILE;
           }
           if (unsafeBuildZones.some(zone => distance2(zone.enemy, center) < zone.radius2)) continue;
-          const approaches = landmark || large ? sites.buildingApproaches(x, y, w, h) : 0;
-          if ((landmark || large) && !approaches) continue;
+          const needsApproach = landmark || large || marketEdge;
+          const approaches = needsApproach ? sites.buildingApproaches(x, y, w, h) : 0;
+          if (needsApproach && !approaches) continue;
           const crew: VisibleEntityView[] | undefined = landmark || large ? [] : undefined;
           let siteScore = Infinity, builder: VisibleEntityView | undefined;
           for (const worker of workers) {
             const d = distance2(worker, center);
-            if ((large || landmark) && !(approaches & approachSide(worker, center))) continue;
+            if (needsApproach && !(approaches & approachSide(worker, center))) continue;
+            if (marketEdge && !sites.seesApproach(worker, center)) continue;
             if (landmark && d > 10_000 ** 2) continue;
             if (!frame.safeLeg(worker, center)) continue;
             // A solid foundation must leave the builder's whole collision disc outside it.

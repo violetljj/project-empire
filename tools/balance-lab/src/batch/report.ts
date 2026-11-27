@@ -48,6 +48,11 @@ export function checkSummary(value: unknown, matches: number, start = 0): assert
     total += count;
   }
   if (total !== matches) throw new Error(`批次报告记录了 ${total} 局，赛程要求 ${matches} 局`);
+  const gold = value.gold;
+  if (gold !== undefined && (!record(gold) || !nonnegativeInteger(gold.samples) || gold.samples < 1 ||
+      gold.samples > matches || !nonnegativeInteger(gold.a) || !nonnegativeInteger(gold.b))) {
+    throw new Error('批次报告的期末黄金或样本数无效');
+  }
   for (const [outcome, index] of Object.entries(value.firstIndex)) {
     if (!Object.hasOwn(counts, outcome) || !nonnegativeInteger(index) || index < start || index >= start + matches) {
       throw new Error('批次报告的样例对局编号无效');
@@ -93,6 +98,12 @@ export function compareBatch(before: BatchSummary, current: BatchReport): string
     const newMean = Number((after[key] / matches).toFixed(4));
     const detail = oldMean === newMean ? `（总数 ${before[key]} → ${after[key]}）` : '';
     lines.push(`${averages[key]}  ${oldMean} → ${newMean}${detail}`);
+  }
+  if (before.gold?.samples === matches && after.gold?.samples === matches) {
+    for (const side of ['a', 'b'] as const) {
+      if (before.gold[side] === after.gold[side]) continue;
+      lines.push(`${side.toUpperCase()} 期末黄金总量  ${before.gold[side]} → ${after.gold[side]}`);
+    }
   }
   if (before.checksum !== after.checksum) {
     const hex = (checksum: number) => checksum.toString(16).padStart(8, '0');

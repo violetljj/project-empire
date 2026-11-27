@@ -8,6 +8,8 @@ import { WorkerShelter } from './worker-shelter.js';
 import { RamCrews } from './ram-crews.js';
 import type { Posture } from './strategic-posture.js';
 import type { ScoutMemory } from './scout-memory.js';
+import { breaksBuildings, clearSiegeShot, escorted, exposedAtFort, structurePriority } from './siege-support.js';
+export { clearSiegeShot } from './siege-support.js';
 
 type Unit = VisibleEntityView;
 const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -38,21 +40,6 @@ function away(frame: AIFrame, from: Vec2i, threat: Vec2i, distance: number): Vec
     x: Math.max(500, Math.min(frame.view.mapWidth * 1000 - 500, from.x + Math.trunc(dir.x * distance / 1000))),
     y: Math.max(500, Math.min(frame.view.mapHeight * 1000 - 500, from.y + Math.trunc(dir.y * distance / 1000))),
   };
-}
-
-/** The engine resolves splash at the recorded impact point after projectile flight. */
-export function clearSiegeShot(frame: AIFrame, gun: Unit, target: Unit): boolean {
-  const weapon = frame.defs.get(gun.defId)?.combat?.weapons[0];
-  if (!weapon || !weapon.friendlyFire || !weapon.splashRadiusMilli) return true;
-  const distance = distMilli(gun.x, gun.y, target.x, target.y);
-  if (distance < weapon.minRangeMilli) return false;
-  const flight = Math.ceil(distance / Math.max(1, weapon.projectileSpeedMilliPerTick));
-  return frame.own.every(ally => {
-    const speed = frame.defs.get(ally.defId)?.locomotion?.speedMilliPerTick ?? 0;
-    // An actor can start moving before our next observation (including a fresh escort order).
-    const margin = weapon.splashRadiusMilli + speed * (flight + frame.rules.cadence);
-    return sq(ally, target) > margin * margin;
-  });
 }
 
 interface LastOrder {
@@ -141,6 +128,8 @@ export class TacticalMicro {
 
   private siegeDiscipline(frame: AIFrame): void {
     const machines = frame.army.filter(u => frame.defs.get(u.defId)?.tags.includes('siege'));
+    if (!machines.length) return;
+    const troops = frame.army.filter(u => !frame.defs.get(u.defId)?.tags.includes('siege'));
     const unarmed: Unit[] = [];
     const halt: Unit[] = [];
     for (const gun of machines) {
@@ -163,9 +152,7 @@ export class TacticalMicro {
       const lock = this.orders.get(gun.id)?.focus;
       if (!lock) continue;
       const enemy = frame.view.visibleEnemies.find(e => e.id === lock.id);
-      const cover = frame.army.filter(e => e.id !== this.scoutId && !frame.defs.get(e.defId)?.tags.includes('siege') &&
-        sq(gun, e) <= 5200 ** 2);
-      if (!enemy || cover.length < 2 || !clearSiegeShot(frame, gun, enemy)) halt.push(gun);
+      if (!enemy || !escorted(gun, troops) || !clearSiegeShot(frame, gun, enemy)) halt.push(gun);
     }
     if (halt.length && frame.budget.issue({ type: 'stop', playerId: frame.view.playerId, entityIds: ids(halt) })) {
       for (const gun of halt) this.orders.delete(gun.id);
@@ -223,15 +210,7 @@ export class TacticalMicro {
   private retreatFromForts(frame: AIFrame, memory: ScoutMemory, enemies: Unit[]): void {
     const home = frame.home!;
     for (const fort of memory.fortifications) {
-      // Count the fight at this position. Reinforcements at the TC cannot cover an assault party.
-      const local = frame.army.filter(u => sq(u, fort) < (fort.radius + 1800) ** 2);
-      const exposed = local.filter(u => {
-        if (sq(u, fort) >= fort.radius ** 2 || sq(u, home) <= 6500 ** 2 || !frame.budget.available(u.id)) return false;
-        const support = local.filter(ally => sq(ally, u) <= 6500 ** 2);
-        if (support.some(ally => frame.defs.get(ally.defId)?.tags.includes('siege'))) return false;
-        const defenders = enemies.filter(enemy => sq(enemy, u) <= 6500 ** 2);
-        return support.length < 6 || (defenders.length + 2) * 2 >= support.length * 3;
-      });
+      const exposed = exposedAtFort(frame, fort, enemies);
       if (!exposed.length) continue;
       const from = center(exposed);
       const goal = memory.safeLeg(from, home) ? home : away(frame, from, fort, fort.radius + 1600);
@@ -310,7 +289,7 @@ export class TacticalMicro {
       const def = frame.enemyDefs.get(enemy.defId);
       if (!def) continue;
       const priority = def.tags.includes('siege') || def.tags.includes('monk') ? 90 :
-        def.gatherer ? (raid ? 120 : 56) : def.kind === 'unit' ? 65 : def.production?.canAdvanceAge ? 50 : 20;
+        def.gatherer ? (raid ? 120 : 56) : def.kind === 'unit' ? 65 : 18 * structurePriority(def);
       const score = (priority + Math.trunc(18 * (enemy.maxHp - enemy.hp) / Math.max(1, enemy.maxHp))) * 1_000_000 -
         Math.trunc(sq(from, enemy) / 5);
       if (score > bestScore || (score === bestScore && best && enemy.id < best.id)) { best = enemy; bestScore = score; }
@@ -461,23 +440,18 @@ export class TacticalMicro {
   private siegeColumn(frame: AIFrame, memory: ScoutMemory, force: Unit[]): Unit[] {
     const machines = force.filter(e => frame.defs.get(e.defId)?.tags.includes('siege'));
     if (!machines.length) return force;
-    const battery = machines[0]!; // Stable lead engine; a distant reinforcement must not pull the escort away.
+    const battery = machines.find(u => breaksBuildings(frame.defs.get(u.defId))) ?? machines[0]!;
     const troops = force.filter(e => !frame.defs.get(e.defId)?.tags.includes('siege') && !this.ramCrews.boarding(e.id));
+    const localScreen = frame.army.filter(u => !frame.defs.get(u.defId)?.tags.includes('siege'));
     const guards = [...troops].sort((a, b) => sq(a, battery) - sq(b, battery) || a.id - b.id).slice(0, 2);
     const remainder = troops.filter(e => !guards.includes(e));
     const visible = new Set(frame.view.visibleEnemies.map(e => e.id));
     const targets = memory.campaignContacts.filter(e => !e.vacated);
-    const buildingScore = (e: Unit) => {
-      const def = frame.enemyDefs.get(e.defId);
-      const fortified = def?.tags.includes('wall') || def?.tags.includes('defense') || def?.combat;
-      const priority = def?.tags.includes('wonder') ? 165 : def?.production?.canAdvanceAge ? 150 :
-        def?.production?.trainableIds.length ? 105 : fortified ? 90 : 15;
-      return priority * 1000 + Math.min(5000, e.hp) - Math.trunc(sq(e, battery) / 18000);
-    };
+    const buildingRank = (e: Unit) => structurePriority(frame.enemyDefs.get(e.defId));
     const structures = targets.filter(e => frame.enemyDefs.get(e.defId)?.kind === 'building')
-      .sort((a, b) => buildingScore(b) - buildingScore(a) || a.id - b.id);
+      .sort((a, b) => buildingRank(b) - buildingRank(a) || sq(a, battery) - sq(b, battery) || a.id - b.id);
     const primary = memory.campaignObjective;
-    if (primary && frame.enemyDefs.get(primary.defId)?.kind === 'building') {
+    if (primary && structures[0] && buildingRank(primary) >= buildingRank(structures[0])) {
       const index = structures.findIndex(e => e.id === primary.id);
       if (index > 0) structures.unshift(structures.splice(index, 1)[0]!);
     }
@@ -501,7 +475,7 @@ export class TacticalMicro {
 
     for (const gun of machines) {
       if (!this.manualSiege.has(gun.id) || !frame.budget.available(gun.id)) continue;
-      const guarded = guards.length === 2 && guards.every(g => sq(gun, g) <= 5200 ** 2);
+      const guarded = escorted(gun, localScreen);
       if (!guarded) {
         if (gun.id !== battery.id && guardsClose && frame.home && sq(gun, frame.home) < sq(battery, frame.home) &&
             memory.safeLeg(gun, battery)) {
@@ -549,7 +523,7 @@ export class TacticalMicro {
     // Small waves can deny exposed work, but cannot trade effectively under a fresh TC.
     const probe = frame.rules.microDepth > 0 && (raid || group.length < 6) && !frame.army.some(u =>
       frame.defs.get(u.defId)?.tags.includes('siege') && sq(u, from) < 7500 ** 2);
-    const attackable = attackableOnRaid(frame, group);
+    const attackable = attackableOnRaid(frame, group, !probe && !raid);
     const targets = frame.view.visibleEnemies.filter(e => attackable(e) && sq(from, e) < 8600 ** 2 &&
       (memory.focusEnemyId === undefined || e.ownerId === memory.focusEnemyId ||
         (e.action === 'attacking' && group.some(u => sq(u, e) <= 5500 ** 2))) &&
@@ -557,10 +531,10 @@ export class TacticalMicro {
       (!raidObjective || !frame.enemyDefs.get(e.defId)?.gatherer || sq(e, raidObjective) < 4000 ** 2));
     const target = this.target(frame, from, targets, raid);
     if (target) {
-      const strongpoint = targets.find(e => e.id === memory.campaignObjective?.id &&
-        frame.enemyDefs.get(e.defId)?.kind === 'building') ??
-        nearest(from, targets.filter(e => frame.enemyDefs.get(e.defId)?.production?.canAdvanceAge)) ??
-        nearest(from, targets.filter(e => frame.enemyDefs.get(e.defId)?.production?.trainableIds.length));
+      const strongpoint = nearest(from, targets.filter(e => frame.enemyDefs.get(e.defId)?.production?.canAdvanceAge)) ??
+        nearest(from, targets.filter(e => frame.enemyDefs.get(e.defId)?.production?.trainableIds.length)) ??
+        targets.find(e => e.id === memory.campaignObjective?.id && frame.enemyDefs.get(e.defId)?.kind === 'building') ??
+        nearest(from, targets.filter(e => structurePriority(frame.enemyDefs.get(e.defId)) >= 2));
       if (!raid && !probe && strongpoint && (group.length >= 10 || frame.army.some(u =>
         frame.defs.get(u.defId)?.tags.includes('siege') && sq(u, strongpoint) <= 9000 ** 2))) {
         // Keep a decisive contingent on the production centre when a few
@@ -649,7 +623,8 @@ export class TacticalMicro {
       if (scout) this.protectScout(frame, memory, scout);
     }
     const force = this.waves.muster(frame, memory, frame.army.filter(e => e.id !== scout?.id &&
-      !this.ramCrews.boarding(e.id)), home, this.battleOrders(frame), id => this.ramCrews.crewSize(id));
+      !this.ramCrews.boarding(e.id)), home, this.battleOrders(frame), id => this.ramCrews.crewSize(id),
+      (group, sector, point) => this.move(frame, group, 'sweep-' + sector, point, true, 'line', 80));
     if (force.length) {
       let main = this.siegeColumn(frame, memory, force);
       if (posture !== 'defend' && (frame.rules.microDepth >= 2 || (frame.rules.microDepth && posture === 'raid')) &&

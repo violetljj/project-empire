@@ -21,7 +21,7 @@ function newRecord(civId: string) {
   return {
     civId, games: 0, ticks: 0, workerTicks: 0, idleWorkerTicks: 0, verified: 0,
     decisive: { wins: 0, losses: 0, draws: 0 }, timed: { wins: 0, losses: 0, draws: 0 },
-    income: 0, delivered: 0, kills: 0, unitLosses: 0, armyPeak: 0,
+    income: 0, delivered: 0, finalGold: 0, kills: 0, unitLosses: 0, armyPeak: 0,
     arrivals: newArrivals(),
   };
 }
@@ -46,9 +46,10 @@ function ageSummary(arrivals: ReturnType<typeof newArrivals>, games: number): Re
 }
 
 function summarize(row: ReturnType<typeof newRecord>) {
-  const { arrivals, ...stats } = row;
+  const { arrivals, finalGold, ...stats } = row;
   return {
     ...stats,
+    meanFinalGold: finalGold / row.games,
     decisiveWinPct: row.decisive.wins * 100 / row.games,
     timedLeadPct: row.timed.wins * 100 / row.games,
     winPct: (row.decisive.wins + row.timed.wins) * 100 / row.games,
@@ -96,6 +97,7 @@ export function buildReport(matches: readonly MatchOutput[], options: ReportOpti
       row.idleWorkerTicks += p.idleWorkerTicks;
       row.income += total(p.income);
       row.delivered += total(p.delivered);
+      row.finalGold += p.resources.gold;
       row.kills += p.kills;
       row.unitLosses += p.unitLosses;
       row.armyPeak = Math.max(row.armyPeak, p.armyPeak);
@@ -132,6 +134,7 @@ export function buildReport(matches: readonly MatchOutput[], options: ReportOpti
         idleWorkerPct: '100 * idle worker-ticks / total worker-ticks, observed at the start of each step.',
         decisiveWinPct: 'Formal wins / all games × 100.',
         timedLeadPct: 'Score leads in unfinished games at the time limit / all games × 100.',
+        meanFinalGold: 'Gold in the final stockpile per player-game for this civilization.',
         winPct: 'Combined formal wins and time-limit leads / all games × 100.',
         ageArrivals: 'Mean simulated seconds among those reaching the age. Reach percentage uses all games.',
         killDeathRatio: 'Enemy unit kills credited by the engine / own unit deaths, including workers. Null for zero deaths.',
@@ -163,6 +166,7 @@ export function standingsTable(report: ArenaReport, civIds: readonly string[]) {
       'decisive %': row.decisiveWinPct.toFixed(1), 'timed %': row.timedLeadPct.toFixed(1),
       feudal: formatAgeArrival(row.ageArrivals.feudal, row.games), castle: formatAgeArrival(row.ageArrivals.castle, row.games),
       imperial: formatAgeArrival(row.ageArrivals.imperial, row.games),
+      'mean final gold': row.meanFinalGold.toFixed(1),
       'res/min': row.deliveredPerMinute.toFixed(1), 'res/worker-min': row.deliveredPerWorkerMinute?.toFixed(2) ?? '--',
       verified: `${row.verified}/${row.games}`,
     }];
@@ -186,6 +190,7 @@ export function buildTimings(matches: readonly MatchOutput[], workers: number, w
   return {
     formatVersion: 1, workers, wallMs, liveWallMs, workerLiveMs,
     liveTicksPerSecond: rate(liveWallMs), wallTicksPerSecond: rate(wallMs),
+    matchesPerSecond: wallMs > 0 ? matches.length * 1000 / wallMs : 0,
     perWorkerLiveTicksPerSecond: rate(workerLiveMs), msPerTick: ticks ? workerLiveMs / ticks : 0,
     matches: [...matches].sort((a, b) => a.index - b.index).map(match => ({
       index: match.index, fixtureKey: fixtureKey(match), ticksPlayed: match.ticksPlayed, ...match.timing,

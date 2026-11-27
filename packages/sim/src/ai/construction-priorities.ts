@@ -5,6 +5,7 @@ import type { EconomyManager } from './economy-manager.js';
 import type { StrategyPlan } from './strategic-director.js';
 import { prosperityProject } from './urban-planning.js';
 import { civDistrict } from './civ-districts.js';
+import { wonderStoneReserve } from './macro-expansion.js';
 
 /** Keep enough wood for the next house when the queues could fill the remaining supply.
  * A foundation already paid for contributes its future capacity. */
@@ -28,13 +29,15 @@ export function marketInvestment(frame: AIFrame, plan: StrategyPlan): EntityDef 
   if (frame.crisis) return;
   const stock = frame.budget.funds;
   if (frame.rules.microDepth < 1 || !frame.workers.length || stock.gold < 260 ||
-      (plan.advance && frame.budget.canAfford(plan.advance.advanceCost))) return;
+      (plan.advance && plan.ageReady && frame.workers.length >= plan.ageWorkers &&
+       frame.budget.canAfford(plan.advance.advanceCost))) return;
   if (frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('market'))) return;
   const transitioning = frame.view.age === 'dark' && frame.own.some(e => (e.constructionProgress ?? 1) < 1 &&
     frame.defs.get(e.defId)?.tags.includes('age_landmark'));
   const roster = transitioning ? [...frame.defs.values()] : frame.buildings;
   const market = roster.find(d => d.tags.includes('market') && d.cost && !frame.disabled.has(d.id) && !d.tags.includes('unique_building'));
-  if (market?.cost && (stock.food < (plan.advance?.advanceCost.food ?? 300) || stock.wood < 2 * market.cost.wood)) return market;
+  if (market?.cost && ((frame.view.age !== 'dark' && stock.gold >= 550) ||
+      stock.food < (plan.advance?.advanceCost.food ?? 300) || stock.wood < 2 * market.cost.wood)) return market;
 }
 
 export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: EconomyManager, base: BasePlanner,
@@ -76,17 +79,20 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
     return base.build(frame, def, additional ? civic?.anchor : anchor, innerCity);
   };
 
+  // A surplus market can wait one foundation in a balanced, stone-rich imperial
+  // town. Give an already payable fort or revenue district its construction crew.
+  if (market && civic?.capitalWork && frame.view.age === 'imperial' &&
+      frame.budget.funds.gold < frame.budget.funds.food + frame.budget.funds.wood &&
+      investment(civic.def, civic.anchor)) return;
   if (investment(market)) return;
   if (urgentYard && investment(urgentYard)) return;
   if (frame.rules.microDepth && !plan.advance && !plan.threat && !frame.view.victoryCountdown &&
       frame.workers.length >= 4 && !frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('wonder'))) {
     const wonder = frame.buildings.find(def => def.tags.includes('wonder'));
     const replacement = frame.defs.get(frame.workers[0]!.defId)?.cost;
-    const castleReady = frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('castle') && (e.constructionProgress ?? 1) >= 1);
-    const hasUniqueTech = frame.uniqueTechs.size === 0 || [...frame.uniqueTechs].some(id => frame.researched.has(id));
-    const wonderStoneReserve = !castleReady ? 650 : hasUniqueTech ? 0 : 400;
+    const stoneReserve = wonderStoneReserve(frame);
     if (wonder?.cost && resourceKeys.every(k =>
-        frame.budget.funds[k] >= wonder.cost![k] + (replacement?.[k] ?? 0) + (k === 'stone' ? wonderStoneReserve : 0)) &&
+        frame.budget.funds[k] >= wonder.cost![k] + (replacement?.[k] ?? 0) + (k === 'stone' ? stoneReserve : 0)) &&
         investment(wonder)) return;
   }
   if (frame.rules.microDepth === 1 && frame.view.age === 'feudal' && frame.workers.length >= 12 &&

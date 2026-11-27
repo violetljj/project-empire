@@ -9,10 +9,16 @@ import type { SimEntity, SimPlayerState } from '../types.js';
 const STEP = 22;
 const MIN_GRAZING_RADIUS = 380;
 const HOME_RADIUS = 2200;
-const CLAIM_RADIUS_SQ = (3 * MILLI_TILE) ** 2;
+const CLAIM_RADIUS = 3 * MILLI_TILE;
+const CLAIM_RADIUS_SQ = CLAIM_RADIUS ** 2;
+
+const grazingTiles = new WeakMap<SimEngine, { version: number; tiles: ReadonlySet<number> }>();
 
 // Farmers may enter planted ground. Grazing and player-directed herding both skirt it.
-function grazingExclusions(engine: SimEngine): Set<number> {
+function grazingExclusions(engine: SimEngine): ReadonlySet<number> {
+  const version = engine.entities.buildingTopologyVersion;
+  const cached = grazingTiles.get(engine);
+  if (cached?.version === version) return cached.tiles;
   const tiles = new Set<number>();
   for (const e of engine.entities.roster.buildings) {
     if (e.action === 'dead' || e.tileX === undefined || e.tileY === undefined) continue;
@@ -23,12 +29,27 @@ function grazingExclusions(engine: SimEngine): Set<number> {
       for (let dx = 0; dx < w; dx++) tiles.add(engine.nav.index(e.tileX + dx, e.tileY + dy));
     }
   }
+  grazingTiles.set(engine, { version, tiles });
   return tiles;
 }
 
-function soleNearbyOwner(animal: SimEntity, units: readonly SimEntity[]): PlayerId | undefined {
+interface NearbyUnits {
+  units: SimEntity[];
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function withinUnitBounds(animal: Vec2i, radius: number, nearby: NearbyUnits): boolean {
+  return animal.x >= nearby.minX - radius && animal.x <= nearby.maxX + radius &&
+    animal.y >= nearby.minY - radius && animal.y <= nearby.maxY + radius;
+}
+
+function soleNearbyOwner(animal: SimEntity, nearby: NearbyUnits): PlayerId | undefined {
+  if (!withinUnitBounds(animal, CLAIM_RADIUS, nearby)) return;
   let owner: PlayerId | undefined;
-  for (const unit of units) {
+  for (const unit of nearby.units) {
     if ((unit.x - animal.x) ** 2 + (unit.y - animal.y) ** 2 > CLAIM_RADIUS_SQ) continue;
     if (owner !== undefined && owner !== unit.ownerId) return;
     owner = unit.ownerId;
@@ -38,7 +59,7 @@ function soleNearbyOwner(animal: SimEntity, units: readonly SimEntity[]): Player
 
 /** Herdable resources use the same slow gait as grazing; unit definitions use the ordinary march system. */
 export function moveHerdables(engine: SimEngine, player: SimPlayerState, ids: readonly EntityId[], target: Vec2i): void {
-  let excludedTiles: Set<number> | undefined;
+  let excludedTiles: ReadonlySet<number> | undefined;
   for (const id of new Set(ids)) {
     const animal = engine.entities.get(id);
     if (!animal || animal.ownerId !== player.playerId || animal.action === 'dead' || animal.resourceFelled) continue;
@@ -66,10 +87,11 @@ function grazeHash(seed: number, id: number, tick: number): number {
 
 const distanceSq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
-function nearestUnit(animal: SimEntity, units: readonly SimEntity[], radius: number): SimEntity | undefined {
+function nearestUnit(animal: SimEntity, nearby: NearbyUnits, radius: number): SimEntity | undefined {
+  if (!withinUnitBounds(animal, radius, nearby)) return;
   let best: SimEntity | undefined;
   let bestDistance = radius * radius;
-  for (const unit of units) {
+  for (const unit of nearby.units) {
     const distance = distanceSq(unit, animal);
     if (distance < bestDistance || (distance === bestDistance && (!best || unit.id < best.id))) {
       best = unit;
@@ -112,7 +134,7 @@ function pursue(engine: SimEngine, animal: SimEntity, goal: Vec2i, speed: number
 }
 
 /** Gaia animals maintain a territory independently of player movement orders. */
-function stepTerritory(engine: SimEngine, animal: SimEntity, def: EntityDef, units: readonly SimEntity[], ground: TravelProfile): void {
+function stepTerritory(engine: SimEngine, animal: SimEntity, def: EntityDef, nearby: NearbyUnits, ground: TravelProfile): void {
   const behavior = def.wildlifeBehavior!;
   const home = animal.wildlifeHome ??= { x: animal.x, y: animal.y };
   let target = animal.targetEntityId === undefined ? undefined : engine.entities.get(animal.targetEntityId);
@@ -134,7 +156,7 @@ function stepTerritory(engine: SimEngine, animal: SimEntity, def: EntityDef, uni
     return;
   }
   if (!target && behavior.temperament === 'aggressive') {
-    target = nearestUnit(animal, units, behavior.aggroRadiusMilli);
+    target = nearestUnit(animal, nearby, behavior.aggroRadiusMilli);
     if (target) {
       animal.targetEntityId = target.id;
       animal.wildlifeEnraged = true;
@@ -159,24 +181,32 @@ export class WildlifeSystem {
   private readonly grazing = new WeakMap<SimEntity, { home: Vec2i; nextWalk: number }>();
 
   stepWildlifeSystem(engine: SimEngine, seed: number): void {
+    const wildlife = engine.entities.roster.wildlife;
+    if (!wildlife.length) return;
     const claimed = new Set<number>();
-    const units: SimEntity[] = [];
-    let excludedTiles: Set<number> | undefined;
+    const nearby: NearbyUnits = { units: [], minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+    let excludedTiles: ReadonlySet<number> | undefined;
     for (const e of engine.entities.roster.units) {
       if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
       if (e.gatherTargetId !== undefined) claimed.add(e.gatherTargetId);
       if (e.ownerId !== GAIA_PLAYER_ID && e.hp > 0 && !engine.players.get(e.ownerId)?.defeated) {
         const def = engine.getDefForEntity(e);
-        if (def.kind === 'unit' && !def.tags.includes('herdable') && (def.footprint.passabilityMask & PassabilityDomain.LAND)) units.push(e);
+        if (def.kind === 'unit' && !def.tags.includes('herdable') && (def.footprint.passabilityMask & PassabilityDomain.LAND)) {
+          nearby.units.push(e);
+          nearby.minX = Math.min(nearby.minX, e.x);
+          nearby.maxX = Math.max(nearby.maxX, e.x);
+          nearby.minY = Math.min(nearby.minY, e.y);
+          nearby.maxY = Math.max(nearby.maxY, e.y);
+        }
       }
     }
-    for (const animal of engine.entities.roster.actors) {
+    for (const animal of wildlife) {
       if (animal.action === 'dead' || animal.resourceRemaining === 0) continue;
       const def = engine.getDefForEntity(animal);
       const behavior = def.wildlifeBehavior;
       const herdable = def.tags.includes('herdable');
       if (!herdable && (animal.ownerId !== GAIA_PLAYER_ID || (!behavior && !def.tags.includes('huntable')))) continue;
-      const owner = herdable && !animal.resourceFelled ? soleNearbyOwner(animal, units) : undefined;
+      const owner = herdable && !animal.resourceFelled ? soleNearbyOwner(animal, nearby) : undefined;
       if (owner !== undefined && owner !== animal.ownerId) {
         animal.ownerId = owner;
         animal.waypoints.length = 0;
@@ -195,11 +225,11 @@ export class WildlifeSystem {
       const ground = { mask: PassabilityDomain.LAND, radius: Math.max(MIN_GRAZING_RADIUS, def.footprint.radiusMilli ?? 0),
         team: engine.players.get(animal.ownerId)?.team, excludedTiles };
       if (territorial && wild) {
-        stepTerritory(engine, animal, def, units, ground);
+        stepTerritory(engine, animal, def, nearby, ground);
         continue;
       }
       if (wild && behavior?.temperament === 'timid') {
-        const threat = nearestUnit(animal, units, behavior.aggroRadiusMilli);
+        const threat = nearestUnit(animal, nearby, behavior.aggroRadiusMilli);
         if (threat) {
           const direction = animal.x === threat.x && animal.y === threat.y ? animal.id % 360 :
             Math.trunc(atan2MilliDeg(animal.y - threat.y, animal.x - threat.x) / 1000);

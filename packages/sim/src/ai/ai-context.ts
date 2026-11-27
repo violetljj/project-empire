@@ -24,6 +24,24 @@ export const DIFFICULTIES: Record<AIDifficulty, DifficultyRules> = {
 
 export const resourceKeys = ['food', 'wood', 'gold', 'stone'] as const;
 
+export function entitiesById(entities: readonly VisibleEntityView[]): readonly VisibleEntityView[] {
+  for (let i = 1; i < entities.length; i++) {
+    if (entities[i - 1]!.id > entities[i]!.id) return [...entities].sort((a, b) => a.id - b.id);
+  }
+  return entities;
+}
+
+export interface ResourceInterests {
+  readonly fish: readonly VisibleEntityView[];
+  readonly animals: readonly VisibleEntityView[];
+  readonly sacred: readonly VisibleEntityView[];
+}
+
+/** Specialized planners share the subsets prepared when reconciling sightings. */
+export function resourceInterests(frame: AIFrame, kind: keyof ResourceInterests): readonly VisibleEntityView[] {
+  return frame.resourceInterests?.[kind] ?? frame.view.visibleResources;
+}
+
 export function uniqueBuildingIds(civ: CivilizationDef): string[] {
   return [...(civ.uniqueBuildingId ? [civ.uniqueBuildingId] : []), ...(civ.extraUniqueBuildingIds ?? [])];
 }
@@ -107,6 +125,7 @@ export class OrderBudget {
 
 export interface AIFrame {
   view: PlayerView;
+  resourceInterests?: ResourceInterests;
   /** Survey point inside the scout's own sight, awaiting a legal coastal foundation. */
   scoutedShore?: Vec2i;
   crisis?: CountdownPlan;
@@ -129,7 +148,7 @@ export interface AIFrame {
   harvestJob?: (workerId: number) => ResourceType | undefined;
   placeLandmark?: (def: EntityDef) => { landmarkTile: Vec2i; builderIds: number[] } | undefined;
   rules: DifficultyRules;
-  own: VisibleEntityView[];
+  own: readonly VisibleEntityView[];
   workers: VisibleEntityView[];
   army: VisibleEntityView[];
   home: VisibleEntityView | undefined;

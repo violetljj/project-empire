@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import { bundleBatchEntry } from './kernel.js';
+import { progressReporter, type BatchProgress } from './lane.js';
 import type { BatchRange } from './pool.js';
 import { addResult, emptySummary } from './summary.js';
 import { startFleetWorker } from '../fleet/transport.js';
@@ -30,17 +29,11 @@ export function fleetSlots(specs: string[], limit: number): string[] {
 
 /** Bundle current rules, AI, content and worker entry once. All lanes execute the very same bytes. */
 export async function buildFleetKernel(): Promise<string> {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const result = await build({
-    stdin: { contents: "export { makeRtsRunner as createRunner } from './engine.ts'", resolveDir: here, loader: 'ts' },
-    platform: 'node', target: 'node22', format: 'cjs', bundle: true, write: false,
-    tsconfig: resolve(here, '../../tsconfig.quick.json'), minifyWhitespace: true,
-  });
-  return result.outputFiles[0]!.text;
+  return bundleBatchEntry("export { makeRtsRunner as createRunner } from './engine.ts'");
 }
 
 export async function runFleet(config: BatchConfig, range: BatchRange, hosts: string[],
-  onProgress: (done: number) => void, deadlineAt?: number) {
+  onProgress: BatchProgress, deadlineAt?: number) {
   if (!hosts.length || !config.untilVictory || config.mode !== 'rts') throw new Error('工作节点只运行正式终局赛程');
   const kernel = await buildFleetKernel();
   const summary = emptySummary();
@@ -59,13 +52,8 @@ export async function runFleet(config: BatchConfig, range: BatchRange, hosts: st
   }
   const timeout = deadlineAt === undefined ? undefined : setTimeout(timedOut, deadlineAt - performance.now());
   const interrupted = () => stop(new Error('工作节点赛程已中断'));
-  let reported = -1;
-  const timer = setInterval(() => {
-    if (completed !== reported) {
-      reported = completed;
-      onProgress(completed);
-    }
-  }, 3000);
+  const report = progressReporter(range.end - range.start, onProgress);
+  const timer = setInterval(() => report(completed, undefined, summary.ticks), 3000);
   process.on('SIGINT', interrupted);
   process.on('SIGTERM', interrupted);
   try {
@@ -80,6 +68,7 @@ export async function runFleet(config: BatchConfig, range: BatchRange, hosts: st
           if (result.outcome !== 'a' && result.outcome !== 'b') throw new Error(`index=${index} 未分出胜负`);
           addResult(summary, index, result);
           completed++;
+          report(completed, undefined, summary.ticks);
         }
       } finally {
         active.delete(worker);

@@ -1,5 +1,5 @@
 import { MILLI_TILE, type BuildingAuraDef, type EntityDef, type Vec2i } from '@empire/contracts';
-import { milliToTile } from '@empire/math';
+import { milliToTile, SpatialHashGrid } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { clearSweep } from '../nav/clearance.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
@@ -20,6 +20,7 @@ interface Source {
 const present = (e: SimEntity) => e.hp > 0 && e.action !== 'dead' && e.garrisonedInId === undefined;
 const distanceSq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const scaled = (source: Source, amount = 0) => Math.trunc(amount * source.scale / 100);
+const noBonus: BuildingAuraBonus = () => 0;
 
 function collectSources(engine: SimEngine): Source[] {
   const sources: Source[] = [];
@@ -60,6 +61,7 @@ function spatialBonus(sources: readonly Source[]): BuildingAuraBonus {
 
 /** Snapshot queries must never pay income, heal units or generate a spawn. */
 export function computeBuildingAuraBonus(engine: SimEngine): BuildingAuraBonus {
+  if (!engine.entities.roster.auraBuildings.length) return noBonus;
   return spatialBonus(collectSources(engine));
 }
 
@@ -85,6 +87,31 @@ function overlaps(a: Body, b: Body): boolean {
   return Math.max(0, dx) ** 2 + Math.max(0, dy) ** 2 < gap ** 2;
 }
 
+// Some stationary resources (notably fish) never stamp the navigation grid.
+// Index their centres for the rare spawn pulse, then apply the precise footprint test.
+interface StaticBodies {
+  version: number;
+  grid: SpatialHashGrid;
+  maxExtent: number;
+}
+const staticBodies = new WeakMap<SimEngine, StaticBodies>();
+
+function resourceBodies(engine: SimEngine): StaticBodies {
+  const version = engine.entities.staticResourceVersion;
+  const cached = staticBodies.get(engine);
+  if (cached && cached.version === version) return cached;
+  const grid = new SpatialHashGrid();
+  let maxExtent = 0;
+  for (const node of engine.entities.roster.liveStaticResources) {
+    const shape = body(node, engine.getDefForEntity(node));
+    grid.insertOrUpdate(node.id, node.x, node.y);
+    maxExtent = Math.max(maxExtent, shape.radius, shape.halfX, shape.halfY);
+  }
+  const result = { version, grid, maxExtent };
+  staticBodies.set(engine, result);
+  return result;
+}
+
 function spawnNearby(engine: SimEngine, source: Source, defId: string, maxPopCap: number): void {
   const def = source.owner.resolvedDefs.get(defId)!;
   const fp = def.footprint;
@@ -92,7 +119,8 @@ function spawnNearby(engine: SimEngine, source: Source, defId: string, maxPopCap
   const offsetX = w * MILLI_TILE / 2, offsetY = h * MILLI_TILE / 2;
   const cx = milliToTile(source.entity.x - offsetX), cy = milliToTile(source.entity.y - offsetY);
   // Include farms, units and earlier spawns in this pulse; these do not stamp the navigation grid.
-  const occupied = [...engine.entities.values()].filter(present).map(e => body(e, engine.getDefForEntity(e)));
+  const occupied = engine.entities.roster.liveActors.filter(present).map(e => body(e, engine.getDefForEntity(e)));
+  const resources = resourceBodies(engine);
   let best: Vec2i | undefined;
   let bestSq = Infinity;
   const limit = Math.max(engine.nav.width, engine.nav.height);
@@ -107,6 +135,11 @@ function spawnNearby(engine: SimEngine, source: Source, defId: string, maxPopCap
           if (!engine.nav.canPlaceBuilding(x, y, w, h, fp.placementRule)) continue;
         } else if (!clearSweep(engine.nav, p, p, { mask: fp.passabilityMask, team: source.owner.team, radius: p.radius })) continue;
         if (occupied.some(other => overlaps(p, other))) continue;
+        const radius = Math.max(p.halfX, p.halfY, p.radius) + resources.maxExtent;
+        if (resources.grid.queryRadius(p.x, p.y, radius).some(id => {
+          const node = engine.entities.get(id)!;
+          return present(node) && overlaps(p, body(node, engine.getDefForEntity(node)));
+        })) continue;
         best = { x, y };
         bestSq = sq;
       }
@@ -120,12 +153,18 @@ function spawnNearby(engine: SimEngine, source: Source, defId: string, maxPopCap
   source.owner.populationCap = Math.min(maxPopCap, source.owner.populationCap + def.populationProvided);
 }
 
-function pulseEconomy(engine: SimEngine, source: Source, nearby: SimEntity[], healing: Map<SimEntity, number>): void {
+function pulseEconomy(engine: SimEngine, source: Source, healing: Map<SimEntity, number>): void {
   const { entity, owner, aura } = source;
+  const passiveGold = scaled(source, aura.passiveGoldPer40Ticks);
+  if (!aura.goldPerNearbyDistinctBuilding && !aura.goldPerNearbyHouse && !aura.shipRepairPerInterval &&
+      !aura.buildingHealPerInterval && !aura.infantryHealPerInterval) {
+    owner.resources.gold += passiveGold;
+    return;
+  }
   const distinct = new Set<string>();
   let houses = 0;
-  for (const target of nearby) {
-    if (target.ownerId !== entity.ownerId) continue;
+  for (const target of engine.entities.roster.liveActors) {
+    if (target.ownerId !== entity.ownerId || !present(target) || distanceSq(target, entity) > source.radiusSq) continue;
     const def = engine.getDefForEntity(target);
     if (target !== entity && def.kind === 'building' && target.isComplete) {
       distinct.add(target.defId);
@@ -137,17 +176,39 @@ function pulseEconomy(engine: SimEngine, source: Source, nearby: SimEntity[], he
       def.kind === 'unit' && def.tags.includes('infantry') ? aura.infantryHealPerInterval : 0;
     if (heal) healing.set(target, Math.max(healing.get(target) ?? 0, scaled(source, heal)));
   }
-  const gold = scaled(source, aura.passiveGoldPer40Ticks) +
+  const gold = passiveGold +
     Math.min(10, scaled(source, distinct.size * (aura.goldPerNearbyDistinctBuilding ?? 0))) +
     Math.min(10, scaled(source, houses * (aura.goldPerNearbyHouse ?? 0)));
   owner.resources.gold += gold;
 }
 
+function belowSpawnCap(engine: SimEngine, source: Source, defId: string): boolean {
+  const cap = source.aura.spawnMaxNearby;
+  if (cap === undefined) return true;
+  if (cap === 0) return false;
+  let count = 0;
+  const matches = (e: SimEntity) => e.defId === defId && !e.resourceFelled && present(e) &&
+    distanceSq(e, source.entity) <= source.radiusSq;
+  for (const e of engine.entities.roster.liveActors) {
+    if (matches(e) && ++count >= cap) return false;
+  }
+  // Extension packs may spawn a stationary resource. Animals and buildings are already actors.
+  const def = engine.registry.getEntity(defId);
+  if (def.kind === 'resource' && !def.wildlifeBehavior) {
+    const { x, y } = source.entity;
+    for (const id of resourceBodies(engine).grid.queryRadius(x, y, source.aura.radiusTiles * MILLI_TILE)) {
+      if (matches(engine.entities.get(id)!) && ++count >= cap) return false;
+    }
+  }
+  return true;
+}
+
 /** Emitters are fixed for this phase. Entity-ID order resolves competing spawn sites and caps. */
 export function stepBuildingAuras(engine: SimEngine, maxPopCap: number): BuildingAuraBonus {
+  if (!engine.entities.roster.auraBuildings.length) return noBonus;
   const sources = collectSources(engine);
   const elapsed = engine.tick + 1;
-  const healing = new Map<SimEntity, number>();
+  let healing: Map<SimEntity, number> | undefined;
   for (const source of sources) {
     const { aura, owner } = source;
     if (aura.prestigePer60Ticks && elapsed % 60 === 0) addPrestige(owner, scaled(source, aura.prestigePer60Ticks));
@@ -155,12 +216,11 @@ export function stepBuildingAuras(engine: SimEngine, maxPopCap: number): Buildin
       aura.passiveGoldPer40Ticks || aura.goldPerNearbyDistinctBuilding || aura.goldPerNearbyHouse);
     const spawn = aura.spawnIntervalTicks && elapsed % aura.spawnIntervalTicks === 0 && aura.spawnEntityDefId;
     if (!pulse && !spawn) continue;
-    const nearby = [...engine.entities.values()].filter(e => present(e) && distanceSq(e, source.entity) <= source.radiusSq);
-    if (pulse) pulseEconomy(engine, source, nearby, healing);
-    if (spawn && nearby.filter(e => e.defId === spawn && !e.resourceFelled).length < (aura.spawnMaxNearby ?? Infinity)) {
+    if (pulse) pulseEconomy(engine, source, healing ??= new Map());
+    if (spawn && belowSpawnCap(engine, source, spawn)) {
       spawnNearby(engine, source, spawn, maxPopCap);
     }
   }
-  for (const [target, amount] of healing) target.hp = Math.min(target.maxHp, target.hp + amount);
+  if (healing) for (const [target, amount] of healing) target.hp = Math.min(target.maxHp, target.hp + amount);
   return spatialBonus(sources);
 }

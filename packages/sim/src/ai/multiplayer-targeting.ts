@@ -59,23 +59,34 @@ export function selectFront(view: PlayerView, defs: ReadonlyMap<string, EntityDe
   contacts: readonly Sighting[], incumbent?: number): {ownerId: number; objective?: Sighting} | undefined {
   const clock = hostileVictoryCountdown(view);
   const groups = new Map<number, Sighting[]>();
+  let attacking = false;
   for (const e of contacts) {
     const def = enemies.get(e.defId);
     if (!def || e.vacated || e.hp <= 0 || e.ownerId === view.playerId ||
         (def.kind !== 'building' && view.tick - e.lastSeenTick > 360)) continue;
+    if (e.lastSeenTick === view.tick && e.action === 'attacking' && def.kind === 'unit' &&
+        def.combat?.weapons.length && !def.gatherer) attacking = true;
     const group = groups.get(e.ownerId);
     if (group) group.push(e);
     else groups.set(e.ownerId, [e]);
   }
-  if (groups.size < 2 && !clock) return;
+  // Rescue can matter before a second opponent is scouted. Keep normal single-opponent
+  // targeting unchanged unless an active attack was observed through shared sight.
+  const reliefOnly = groups.size < 2 && !clock;
+  if (reliefOnly && !attacking) return;
   const bases = view.ownEntities.filter(e => defs.get(e.defId)?.production?.canAdvanceAge && (e.constructionProgress ?? 1) >= 1);
   if (!bases.length && view.ownEntities[0]) bases.push(view.ownEntities[0]);
   if (!bases.length) return;
+  const rescueRange = Math.max(48_000, Math.max(view.mapWidth, view.mapHeight) * 700);
 
   // Non-personal live sightings can come from mutual allies. Include captured waystations
   // among personal eyes, as they too grant vision without an owned unit on the tile.
-  const eyes = [...view.ownEntities, ...(view.visibleObjectives ?? []).filter(e => e.waystationOwnerId === view.playerId)]
-    .map(e => ({ x: milliToTile(e.x), y: milliToTile(e.y), r: (defs.get(e.defId)?.visionRadiusTiles ?? 0) + 1 }));
+  const eyes = attacking ? [...view.ownEntities, ...(view.visibleObjectives ?? []).filter(e => e.waystationOwnerId === view.playerId)]
+    .map(e => ({ x: milliToTile(e.x), y: milliToTile(e.y), radiusSq: ((defs.get(e.defId)?.visionRadiusTiles ?? 0) + 1) ** 2 })) : [];
+  const personalSight = (e: Sighting) => {
+    const x = milliToTile(e.x), y = milliToTile(e.y);
+    return eyes.some(o => (o.x - x) ** 2 + (o.y - y) ** 2 <= o.radiusSq);
+  };
   const sacred = (view.visibleObjectives ?? []).filter(e => enemies.get(e.defId)?.tags.includes('sacred_site'));
   let best: Front | undefined;
   const site = clock?.kind === 'sacred_sites' ? sacredInterception(view, defs) : undefined;
@@ -99,8 +110,8 @@ export function selectFront(view: PlayerView, defs: ReadonlyMap<string, EntityDe
         priority = 7;
       } else if (def.tags.includes('wonder') && (e.constructionProgress ?? 1) >= 1) {
         priority = 3;
-      } else if (warUnit && e.lastSeenTick === view.tick && e.action === 'attacking' && distance <= 36000 &&
-          !eyes.some(o => (o.x - milliToTile(e.x)) ** 2 + (o.y - milliToTile(e.y)) ** 2 <= o.r ** 2)) {
+      } else if (warUnit && e.lastSeenTick === view.tick && e.action === 'attacking' &&
+          distance <= rescueRange && !personalSight(e)) {
         priority = 2;
       } else if (def.kind === 'building' || def.gatherer || def.tags.includes('trade')) {
         priority = 1;
@@ -123,6 +134,7 @@ export function selectFront(view: PlayerView, defs: ReadonlyMap<string, EntityDe
           priority = 5;
         }
       }
+      if (reliefOnly && priority !== 2) continue;
       const candidate = { ownerId, objective: e, priority, cost };
       if (better(candidate, front)) front = candidate;
     }

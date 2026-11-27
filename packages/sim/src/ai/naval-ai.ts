@@ -1,6 +1,6 @@
 import { AGE_ORDER, PassabilityDomain, type EntityDef, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { AmphibiousAI } from './amphibious-ai.js';
-import type { AIFrame } from './ai-context.js';
+import { resourceInterests, type AIFrame } from './ai-context.js';
 import type { BasePlanner } from './base-planner.js';
 import { hullRole, isPort, NavalFleet, selectWarship, type HullRole } from './naval-fleet.js';
 import type { ScoutMemory } from './scout-memory.js';
@@ -34,7 +34,7 @@ export class NavalAI {
   run(f: AIFrame, memory: ScoutMemory, base: BasePlanner): void {
     const docks = f.own.filter(u => isPort(f.defs.get(u.defId)));
     const ships = f.own.filter(u => f.defs.get(u.defId)?.tags.includes('ship') && f.defs.get(u.defId)?.kind === 'unit');
-    const fish = f.view.visibleResources.filter(e => {
+    const fish = resourceInterests(f, 'fish').filter(e => {
       const def = f.defs.get(e.defId);
       return def?.tags.includes('fish') && def.resourceNode?.resourceType === 'food' && (e.resourceRemaining ?? 0) > 0;
     });

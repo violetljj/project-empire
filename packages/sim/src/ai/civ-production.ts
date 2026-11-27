@@ -2,6 +2,7 @@ import { AGE_ORDER, type EntityDef, type VisibleEntityView } from '@empire/contr
 import { resourceKeys, type AIFrame } from './ai-context.js';
 import type { ScoutMemory } from './scout-memory.js';
 import type { Posture } from './strategic-posture.js';
+import { breaksBuildings } from './siege-support.js';
 
 export function trainedUnits(building: EntityDef, frame: AIFrame): EntityDef[] {
   if (frame.disabled.has(building.id)) return [];
@@ -83,6 +84,9 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
       (d.tags.includes('military') || d.tags.includes('monk') || d.tags.includes('wall') || d.tags.includes('landmark')),
   );
   const enemyArmy = enemies.filter(d => d.kind === 'unit');
+  const theirSiege = enemyArmy.filter(d => d.tags.includes('siege')).length;
+  const counterBattery = (d: EntityDef) => d.tags.includes('siege') && d.tags.includes('anti_siege') && !breaksBuildings(d);
+  const ownCounters = army.filter(u => counterBattery(frame.defs.get(u.defId)!)).length;
   const fieldRole = fieldRoles(frame, enemyArmy, !!fort, siegeGoal);
   const profile = frame.profile;
   const mainTags = profile?.preferredUnitTags ?? fallbackTags;
@@ -130,16 +134,18 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
         if (weapon.splashRadiusMilli && enemy.tags.includes('archer')) counter += 8;
       }
       const elite = frame.uniqueUnits.has(unit.id) ? 24 : 0;
-      const siege = siegeGoal && unit.tags.includes('siege') ? (fort && !weapon.splashRadiusMilli ? 24 : 14) : 0;
+      const breaker = breaksBuildings(unit);
+      const siege = siegeGoal && unit.tags.includes('siege') ? (fort && breaker ? 28 : 14) : 0;
       const countersSiege = enemySiege && unit.tags.includes('anti_siege');
-      const breaksForts = fort && view.age === 'imperial' && unit.tags.includes('gunpowder') && unit.tags.includes('siege');
+      const breaksForts = fort && view.age === 'imperial' && unit.tags.includes('gunpowder') && breaker;
       const specialist = countersSiege || breaksForts ? 12 + 5 * rules.counterWeight : 0;
       const campaignBonus = posture === 'raid' && unit.tags.includes('cavalry') ? 18 :
         posture === 'defend' && majority ? 20 : posture === 'siege' && weapon.selfDestructOnHit && fort ? 16 : 0;
       const bias = (vulnerable || (profile && posture === 'defend')) ? Math.trunc(preference / 4) : preference;
       const counterPriority = majority && profile?.counterPriorityTags.some(tag => unit.tags.includes(tag)) ? 25 : 0;
       const avoid = profile?.avoidUnitTags.some(tag => unit.tags.includes(tag)) && !majority ? 32 : 0;
-      const value = 30 + bias + (vulnerable ? -65 : elite) + siege + specialist + campaignBonus + counterPriority + role.bonus - avoid +
+      const redundant = ownCounters >= 2 && ownCounters > theirSiege && counterBattery(unit) ? 140 : 0;
+      const value = 30 + bias + (vulnerable ? -65 : elite) + siege + specialist + campaignBonus + counterPriority + role.bonus - avoid - redundant +
         (outrangesScreen ? 65 : 0) + (spike && preference && !vulnerable ? 8 : 0) +
         efficiencyBonus(unit, frame.enemyDefs.get(unit.id) ?? unit) +
         8 * AGE_ORDER.indexOf(unit.age) +

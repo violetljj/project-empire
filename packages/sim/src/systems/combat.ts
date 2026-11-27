@@ -74,13 +74,7 @@ function projectileKind(weapon: WeaponDef, attacker: EntityDef): SimProjectile['
 }
 
 export function stepCombatSystem(ctx: CombatContext): void {
-  const frame = new CombatFrame(ctx);
-  const wildlife: SimEntity[] = [];
-  for (const e of frame.actors) {
-    if (e.ownerId === GAIA_PLAYER_ID) {
-      if (ctx.getDef(e).wildlifeBehavior && e.hp > 0) wildlife.push(e);
-    } else updateMomentum(ctx, e);
-  }
+  const frame = new CombatFrame(ctx, updateMomentum);
 
   // 1. Advance projectiles
   for (let i = ctx.projectiles.length - 1; i >= 0; i--) {
@@ -162,7 +156,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
     // Auto-acquire enemy within aggro range if idle or attack-moving
     if (!ground && !target && attacker.stance !== 'no_attack' &&
         ((attacker.action === 'idle' && !attacker.commandQueue.length) || attacker.attackMoveTarget)) {
-      target = findNearestEnemy(ctx, frame, wildlife, attacker, aDef, owner, weapon, canChase);
+      target = findNearestEnemy(ctx, frame, attacker, aDef, owner, weapon, canChase);
       if (target) attacker.targetEntityId = target.id;
     }
 
@@ -414,10 +408,8 @@ export function hashCombatMotion(h: StateHasher, e: SimEntity): void {
   h.writeInt(m.still);
 }
 
-function updateMomentum(ctx: CombatContext, e: SimEntity): void {
-  if (e.action === 'dead' || !ctx.players.has(e.ownerId)) return;
-  const def = ctx.getDef(e);
-  if (def.kind !== 'unit' || !def.combat) return;
+function updateMomentum(e: SimEntity, def: EntityDef): void {
+  if (!def.combat) return;
   const cavalry = def.tags.includes('cavalry');
   const pike = def.tags.includes('anti_cavalry') || (def.tags.includes('infantry') &&
     def.combat.weapons.some(w => (w.damageByClass.cavalry ?? 0) > 0));
@@ -497,7 +489,7 @@ function canTarget(
 }
 
 function findNearestEnemy(
-  ctx: CombatContext, frame: CombatFrame, wildlife: readonly SimEntity[], attacker: SimEntity, aDef: EntityDef,
+  ctx: CombatContext, frame: CombatFrame, attacker: SimEntity, aDef: EntityDef,
   owner: SimPlayerState, weapon: WeaponDef, canChase: boolean,
 ): SimEntity | undefined {
   let best: SimEntity | undefined;
@@ -524,7 +516,7 @@ function findNearestEnemy(
       best = candidate;
     }
   }
-  for (const animal of wildlife) {
+  for (const animal of frame.wildlife) {
     if (animal.hp <= 0 || (!animal.wildlifeEnraged && ctx.getDef(animal).wildlifeBehavior?.temperament !== 'aggressive')) continue;
     const d2 = distanceSquared(attacker, animal);
     if (d2 > bestSq || (d2 === bestSq && best && animal.id >= best.id)) continue;

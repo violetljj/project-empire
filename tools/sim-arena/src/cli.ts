@@ -41,9 +41,10 @@ function showProfile(match: MatchOutput): void {
 
 function showSummary(report: ArenaReport): void {
   const { matches, decisive, timed, decisiveWinsByReason, ageArrivals } = report.global;
+  const finished = decisive.a + decisive.b + decisive.draws;
   const reasons = { conquest: 0, sacred_sites: 0, wonder: 0, relics: 0, ...decisiveWinsByReason };
   const breakdown = Object.entries(reasons).map(([reason, wins]) => `${reason}=${wins}`).join(', ');
-  console.log(`[sim-arena] Decisive outcomes ${decisive.a + decisive.b + decisive.draws}/${matches}: ` +
+  console.log(`[sim-arena] Decisive outcomes ${finished}/${matches} (${(100 * finished / matches).toFixed(1)}%): ` +
     `A wins=${decisive.a}, B wins=${decisive.b}, draws=${decisive.draws}. Wins by reason: ${breakdown}.`);
   console.log(`[sim-arena] Unfinished at time limit ${timed.a + timed.b + timed.draws}/${matches}: ` +
     `A led=${timed.a}, B led=${timed.b}, tied=${timed.draws} (engine score).`);
@@ -62,15 +63,27 @@ async function main(): Promise<void> {
     config.verification === 'first' ? 'independent AI rerun + AI-off command replay on first fixture' : 'live only';
   console.log(`[sim-arena] ${tournament ? 'Double round-robin: ' : ''}${count} matches x ${config.ticks} ticks: A=${difficultyA} B=${difficultyB}; ${verification}.`);
   const started = performance.now();
-  const matches = await runFixtures(jobs, workers, completed => {
-    if (count >= 8 && (completed % Math.ceil(count / 8) === 0 || completed === count)) {
-      console.error(`[sim-arena] ${completed}/${count} fixtures finished.`);
-    }
+  let completedTicks = 0;
+  let lastProgress = started;
+  const interval = Math.ceil(count / 8);
+  const matches = await runFixtures(jobs, workers, (completed, match) => {
+    if (count < 8) return;
+    completedTicks += match.ticksPlayed;
+    const now = performance.now();
+    if (completed !== 1 && completed !== count && completed % interval !== 0 && now - lastProgress < 5000) return;
+    lastProgress = now;
+    const seconds = (now - started) / 1000;
+    const rate = completed / seconds;
+    console.error(`[sim-arena] ${completed}/${count} fixtures (${(100 * completed / count).toFixed(1)}%) | ` +
+      `elapsed ${seconds.toFixed(1)}s, ETA ${((count - completed) / rate).toFixed(1)}s | ` +
+      `${rate.toFixed(2)} matches/s, ${(completedTicks / seconds).toFixed(1)} ticks/s`);
   });
   const timings = buildTimings(matches, workers, performance.now() - started);
   const report = buildReport(matches, config);
   const { verified, verifiedCheckpoints } = report.global;
   showSummary(report);
+  const withoutHistory = jobs.filter(job => !job.verify && !job.dumpReplay).length;
+  if (withoutHistory) console.log(`[sim-arena] Replay history disabled for ${withoutHistory}/${count} fixtures: 0 checkpoints, final state hash retained.`);
   if (config.compare) console.log(compareBaseline(config.compare, report, timings));
   console.log('[sim-arena] Decisive = wins-losses-draws; timed = leads-trails-ties. Both rates use all games. ' +
     'Ages = mean m:ss among arrivals (reached/played, %).');
@@ -84,7 +97,7 @@ async function main(): Promise<void> {
   for (const match of matches) if (match.replayPath) console.log(`[sim-arena] Replay #${match.index + 1}: ${match.replayPath}`);
   console.log(`[sim-arena] ${workers} worker(s), ${report.global.ticksPlayed} live ticks in ${(timings.wallMs / 1000).toFixed(3)}s wall | ` +
     `${timings.liveTicksPerSecond.toFixed(1)} aggregate live ticks/s, ${timings.wallTicksPerSecond.toFixed(1)} wall ticks/s, ` +
-    `${timings.msPerTick.toFixed(3)} worker ms/live tick.`);
+    `${timings.matchesPerSecond.toFixed(2)} matches/s, ${timings.msPerTick.toFixed(3)} worker ms/live tick.`);
   if (config.json) {
     writeReport(config.json, report, timings);
     console.log(`[sim-arena] Results: ${config.json} | Timings: ${timingPath(config.json)}`);

@@ -14,7 +14,7 @@ interface WorkerLoad {
 /** Observe completed trips. Stockpile deltas alone miss deliveries on purchasing ticks. */
 export class DepositCounter {
   private readonly workers = new Map<number, WorkerLoad>();
-  private entityCount = -1;
+  private highestActorId = 0;
   readonly totals = new Map<number, ResourceBundle>();
   readonly workerTicks = new Map<number, number>();
   readonly idleWorkerTicks = new Map<number, number>();
@@ -29,15 +29,16 @@ export class DepositCounter {
   }
 
   sample(engine: SimEngine): void {
-    if (this.entityCount !== engine.entities.size) {
-      this.entityCount = engine.entities.size;
-      for (const worker of engine.entities.values()) {
-        if (worker.action === 'dead' || !this.totals.has(worker.ownerId) || this.workers.has(worker.id)) continue;
-        if (engine.getDefForEntity(worker).gatherer) {
-          this.workers.set(worker.id, { worker, ownerId: worker.ownerId, amount: 0, alive: false, idle: false });
-        }
+    const actors = engine.entities.roster.actors;
+    // Monotonic IDs and an ID-sorted roster let us discover only newly spawned gatherers.
+    for (let i = actors.length - 1; i >= 0; i--) {
+      const worker = actors[i]!;
+      if (worker.id <= this.highestActorId) break;
+      if (worker.action !== 'dead' && this.totals.has(worker.ownerId) && engine.getDefForEntity(worker).gatherer) {
+        this.workers.set(worker.id, { worker, ownerId: worker.ownerId, amount: 0, alive: false, idle: false });
       }
     }
+    if (actors.length) this.highestActorId = Math.max(this.highestActorId, actors[actors.length - 1]!.id);
     for (const load of this.workers.values()) {
       const worker = load.worker;
       if (load.alive) {
@@ -65,9 +66,9 @@ export type MatchResult = { mode: 'conquest' | 'game-over' | 'time-score'; winne
 
 export function adjudicate(
   sides: PlayerTelemetry[],
-  events: SimEvent[],
+  outcome: SimEvent[] | SimEngine['officialResult'],
 ): MatchResult {
-  const gameOver = events.find(event => event.type === 'game_over');
+  const gameOver = Array.isArray(outcome) ? outcome.find(event => event.type === 'game_over') : outcome;
   if (gameOver) {
     return { mode: 'game-over', winner: sides.find(s => s.team === gameOver.winnerTeam)?.playerId };
   }
