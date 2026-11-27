@@ -24,7 +24,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     ],
     hooks: [
       { id: 'aegis_beacons', event: 'onMatchStart', params: { influenceMultiplier: 1.6, chargeBonusPct: 20 } },
-      { id: 'aegis_royal_farms', event: 'onBuildingComplete', params: { tagFilter: 'farm', flatWoodRefund: 15 } },
+      { id: 'aegis_royal_farms', event: 'onBuildingComplete', params: { tagFilter: 'farm', flatWoodRefund: 12 } },
     ],
     uniqueUnitId: 'templar_paladin',
     uniqueBuildingId: 'chapter_house',
@@ -52,7 +52,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     ],
     hooks: [
       { id: 'steppe_herd', event: 'onMatchStart', params: { bonusSheep: 2 } },
-      { id: 'steppe_plunder', event: 'onKill', params: { victimKind: 'building', food: 75, gold: 75 } },
+      { id: 'steppe_plunder', event: 'onKill', params: { victimKind: 'building', food: 30, gold: 20 } },
     ],
     uniqueUnitId: 'steppe_mangudai',
     extraUniqueUnitIds: ['nomad_horse_archer'],
@@ -78,7 +78,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { id: 'xuanyao_tc_pop', target: { defIds: ['town_center'] }, stat: 'populationProvided', op: 'add', value: 5 },
     ],
     hooks: [
-      { id: 'xuanyao_tech_discount', event: 'onAgeUp', params: { feudal: 0.9, castle: 0.85, imperial: 0.8, ageUpGoldBonus: 120 } },
+      { id: 'xuanyao_tech_discount', event: 'onAgeUp', params: { feudal: 0.9, castle: 0.85, imperial: 0.8, ageUpGoldBonus: 90 } },
       { id: 'xuanyao_construction', event: 'onBuildingComplete', params: { refundPercent: 10 } },
     ],
     uniqueUnitId: 'repeater_crossbowman',
@@ -102,7 +102,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     ],
     modifiers: [
       { id: 'crescent_camel_hp', target: { tags: ['camel'] }, stat: 'health.maxHp', op: 'mul', value: 1.2 },
-      { id: 'crescent_gold_rate', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.gold', op: 'mul', value: 1.15 },
+      { id: 'crescent_gold_rate', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.gold', op: 'mul', value: 1.1 },
     ],
     hooks: [
       { id: 'crescent_market_fee', event: 'onMatchStart', params: { marketFeePercent: 5, tradeBonusGoldPct: 30, tradeBonusFood: 20 } },
@@ -129,12 +129,12 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     modifiers: [
       { id: 'frost_inf_hp', target: { tags: ['infantry'] }, stat: 'health.maxHp', op: 'mul', value: 1.2 },
       { id: 'frost_inf_spd', target: { tags: ['infantry'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.1 },
-      { id: 'frost_inf_train', target: { tags: ['infantry'] }, stat: 'trainTicks', op: 'mul', value: 0.75 },
+      { id: 'frost_inf_train', target: { tags: ['infantry'] }, stat: 'trainTicks', op: 'mul', value: 0.85 },
       { id: 'frost_wood_rate', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.wood', op: 'mul', value: 1.15 },
     ],
     hooks: [
       { id: 'frostwolf_field_engineers', event: 'onMatchStart', params: { fieldBuilderTag: 'infantry', fieldBuildableTags: ['barracks', 'tower', 'outpost'] } },
-      { id: 'frostwolf_spoils', event: 'onKill', params: { victimKind: 'unit', gold: 15 } },
+      { id: 'frostwolf_spoils', event: 'onKill', params: { victimKind: 'unit', gold: 10 } },
       { id: 'frostwolf_recovery', event: 'periodicAura', params: { intervalTicks: 40, targetKind: 'unit', tagFilter: 'infantry', healAmount: 2, outOfCombatOnly: true } },
     ],
     uniqueUnitId: 'frost_berserker',
@@ -158,8 +158,8 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     ],
     modifiers: [
       { id: 'aur_bld_hp', target: { tags: ['building'] }, stat: 'health.maxHp', op: 'mul', value: 1.25 },
-      { id: 'aur_counter_food', target: { tags: ['anti_cavalry'] }, stat: 'cost.food', op: 'mul', value: 0.75 },
-      { id: 'aur_counter_wood', target: { tags: ['anti_archer'] }, stat: 'cost.wood', op: 'mul', value: 0.75 },
+      { id: 'aur_counter_food', target: { tags: ['anti_cavalry'] }, stat: 'cost.food', op: 'mul', value: 0.8 },
+      { id: 'aur_counter_wood', target: { tags: ['anti_archer'] }, stat: 'cost.wood', op: 'mul', value: 0.8 },
       { id: 'aur_tc_los', target: { defIds: ['town_center'] }, stat: 'visionRadiusTiles', op: 'add', value: 2 },
     ],
     hooks: [
@@ -186,7 +186,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
       { defId: 'eagle_scout', count: 1 },
     ],
     modifiers: [
-      { id: 'sol_inf_atk', target: { tags: ['infantry'] }, stat: 'combat.primaryAttack.melee', op: 'add', value: 1 },
+      { id: 'sol_inf_atk', target: { tags: ['infantry'] }, stat: 'combat.primaryAttack.melee', op: 'add', value: 1, condition: { minAge: 'castle' } },
       { id: 'sol_inf_spd', target: { tags: ['infantry'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.12 },
       { id: 'sol_gold_rate', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.gold', op: 'mul', value: 1.2 },
     ],
@@ -208,7 +208,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     englishName: 'Ironforge Guild',
     tagline: '蒸汽鼓风高炉联锁矿场与兵工，城堡时代即可部署火绳枪与爆破奇兵。',
     archStyle: 'west_europe',
-    startingResources: { food: 175, wood: 200, gold: 150, stone: 250 },
+    startingResources: { food: 190, wood: 200, gold: 150, stone: 250 },
     startingUnits: [
       { defId: 'villager', count: 3 },
       { defId: 'scout_cavalry', count: 1 },

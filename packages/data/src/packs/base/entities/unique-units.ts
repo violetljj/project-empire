@@ -10,7 +10,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
     age: 'castle',
     tags: ['unit', 'military', 'cavalry', 'heavy_cavalry', 'unique'],
     cost: { food: 75, wood: 0, gold: 80, stone: 0 },
-    trainTicks: 520,
+    trainTicks: 680,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -44,7 +44,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
       ],
     },
     visionRadiusTiles: 7,
-    visualAssetKey: 'knight',
+    visualAssetKey: 'templar_paladin',
   },
   {
     id: 'steppe_mangudai',
@@ -53,8 +53,8 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
     kind: 'unit',
     age: 'castle',
     tags: ['unit', 'military', 'cavalry', 'archer', 'ranged', 'unique'],
-    cost: { food: 0, wood: 55, gold: 65, stone: 0 },
-    trainTicks: 520,
+    cost: { food: 0, wood: 50, gold: 55, stone: 0 },
+    trainTicks: 640,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -67,7 +67,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
       isGate: false,
     },
     health: {
-      maxHp: 60,
+      maxHp: 70,
       armorByClass: { melee: 0, pierce: 1, cavalry: 0, archer: 0 },
       regenPerMinute: 0,
     },
@@ -77,7 +77,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
       weapons: [
         {
           id: 'mangudai_bow',
-          damageByClass: { pierce: 7, siege: 5 },
+          damageByClass: { pierce: 9, siege: 5 },
           minRangeMilli: 0,
           maxRangeMilli: 5000,
           reloadTicks: 32,
@@ -92,7 +92,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
       ],
     },
     visionRadiusTiles: 8,
-    visualAssetKey: 'cavalry_archer',
+    visualAssetKey: 'steppe_mangudai',
   },
   {
     id: 'repeater_crossbowman',
@@ -102,7 +102,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
     age: 'castle',
     tags: ['unit', 'military', 'archer', 'ranged', 'unique'],
     cost: { food: 0, wood: 40, gold: 35, stone: 0 },
-    trainTicks: 380,
+    trainTicks: 540,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -121,10 +121,10 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
       weapons: [
         {
           id: 'chu_ko_nu',
-          damageByClass: { pierce: 4 },
+          damageByClass: { pierce: 5 },
           minRangeMilli: 0,
           maxRangeMilli: 5000,
-          reloadTicks: 46,
+          reloadTicks: 52,
           splashRadiusMilli: 0,
           friendlyFire: false,
           projectileSpeedMilliPerTick: 480,
@@ -136,7 +136,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
       ],
     },
     visionRadiusTiles: 7,
-    visualAssetKey: 'archer',
+    visualAssetKey: 'repeater_crossbowman',
   },
   {
     id: 'imperial_camel',
@@ -146,7 +146,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
     age: 'castle',
     tags: ['unit', 'military', 'camel', 'melee', 'anti_cavalry', 'unique'],
     cost: { food: 55, wood: 0, gold: 65, stone: 0 },
-    trainTicks: 460,
+    trainTicks: 600,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -165,7 +165,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
       weapons: [
         {
           id: 'scimitar',
-          damageByClass: { melee: 9, cavalry: 14 },
+          damageByClass: { melee: 9, cavalry: 24 },
           minRangeMilli: 0,
           maxRangeMilli: 850,
           reloadTicks: 38,
@@ -180,7 +180,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
       ],
     },
     visionRadiusTiles: 7,
-    visualAssetKey: 'scout_cavalry',
+    visualAssetKey: 'imperial_camel',
   },
 ];
 
@@ -193,7 +193,7 @@ export const EXPANSION_UNIQUE_UNITS: EntityDef[] = [
     age: 'castle',
     tags: ['unit', 'military', 'infantry', 'melee', 'unique'],
     cost: { food: 65, wood: 0, gold: 25, stone: 0 },
-    trainTicks: 340,
+    trainTicks: 430,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -231,7 +231,7 @@ export const EXPANSION_UNIQUE_UNITS: EntityDef[] = [
       ],
     },
     visionRadiusTiles: 7,
-    visualAssetKey: 'militia',
+    visualAssetKey: 'frost_berserker',
   },
   {
     id: 'cataphract',
@@ -241,7 +241,7 @@ export const EXPANSION_UNIQUE_UNITS: EntityDef[] = [
     age: 'castle',
     tags: ['unit', 'military', 'cavalry', 'heavy_cavalry', 'melee', 'unique'],
     cost: { food: 70, wood: 0, gold: 75, stone: 0 },
-    trainTicks: 460,
+    trainTicks: 640,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -279,7 +279,7 @@ export const EXPANSION_UNIQUE_UNITS: EntityDef[] = [
       ],
     },
     visionRadiusTiles: 7,
-    visualAssetKey: 'knight',
+    visualAssetKey: 'cataphract',
   },
   {
     id: 'jaguar_warrior',
@@ -289,7 +289,7 @@ export const EXPANSION_UNIQUE_UNITS: EntityDef[] = [
     age: 'castle',
     tags: ['unit', 'military', 'infantry', 'melee', 'unique'],
     cost: { food: 60, wood: 0, gold: 30, stone: 0 },
-    trainTicks: 360,
+    trainTicks: 480,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -327,7 +327,7 @@ export const EXPANSION_UNIQUE_UNITS: EntityDef[] = [
       ],
     },
     visionRadiusTiles: 7,
-    visualAssetKey: 'spearman',
+    visualAssetKey: 'jaguar_warrior',
   },
   {
     id: 'hand_cannoneer_guard',
@@ -337,7 +337,7 @@ export const EXPANSION_UNIQUE_UNITS: EntityDef[] = [
     age: 'castle',
     tags: ['unit', 'military', 'archer', 'ranged', 'gunpowder', 'unique'],
     cost: { food: 45, wood: 0, gold: 65, stone: 0 },
-    trainTicks: 520,
+    trainTicks: 660,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -360,10 +360,10 @@ export const EXPANSION_UNIQUE_UNITS: EntityDef[] = [
       weapons: [
         {
           id: 'heavy_hand_cannon',
-          damageByClass: { pierce: 17, infantry: 10 },
+          damageByClass: { pierce: 18, infantry: 10 },
           minRangeMilli: 0,
           maxRangeMilli: 7000,
-          reloadTicks: 64,
+          reloadTicks: 60,
           splashRadiusMilli: 0,
           friendlyFire: false,
           projectileSpeedMilliPerTick: 580,
@@ -375,6 +375,6 @@ export const EXPANSION_UNIQUE_UNITS: EntityDef[] = [
       ],
     },
     visionRadiusTiles: 8,
-    visualAssetKey: 'archer',
+    visualAssetKey: 'hand_cannoneer_guard',
   },
 ];

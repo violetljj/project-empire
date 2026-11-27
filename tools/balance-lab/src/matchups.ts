@@ -4,7 +4,7 @@ import { SimEngine } from '../../../packages/sim/src/engine.js';
 import type { SimEntity } from '../../../packages/sim/src/types.js';
 
 const MAP_SIZE = 32;
-const MAX_TICKS = 800;
+export const MATCHUP_TICK_LIMIT = 800;
 const SEED = 1313;
 const BASELINE_CIV = 'balance_lab_neutral';
 type Catalogue = Pick<ContentRegistry, 'entities' | 'civilizations'>;
@@ -45,6 +45,7 @@ function baselineRegistry(registry: Catalogue, forces: Force[]): ContentRegistry
   return new ContentRegistry([{
     id: 'matchup_lab', displayName: '兵种对位实验', version: '1', dependencies: [],
     entities: forces.map(f => f.def), techs: [], ages: [], triggers: [], mapTemplates: [],
+    abilities: [], edicts: [], economicPolicies: [], doctrines: [], prosperityTiers: [],
     civilizations: [{
       ...civ, id: BASELINE_CIV, modifiers: [], hooks: [], startingUnits: [],
       uniqueUnitId: forces[0]!.def.id, uniqueTechIds: [], disabledEntityIds: [], disabledTechIds: [], replacesEntities: {},
@@ -90,7 +91,7 @@ function fight(registry: ContentRegistry, west: Force, east: Force): Round {
     target: { x: ((id === 0 ? 25 : 6) * MILLI_TILE) + MILLI_TILE / 2, y: 15 * MILLI_TILE + MILLI_TILE / 2 },
   }));
   let westHp = westMax, eastHp = eastMax;
-  while (engine.tick < MAX_TICKS) {
+  while (engine.tick < MATCHUP_TICK_LIMIT) {
     engine.step(engine.tick === 0 ? orders : []);
     westHp = health(sides[0]!);
     eastHp = health(sides[1]!);
@@ -109,7 +110,7 @@ const percent = (p: number) => `${Number(p.toFixed(1))}%`;
 const heat = (wins: number, games: number) => `${wins === games ? '🟩' : wins === 0 ? '🟥' : '🟨'} ${percent(100 * wins / games)}`;
 const targets = (a: Force, b: Force) => a.def.tags.some(tag => tag.startsWith('anti_') && b.def.tags.includes(tag.slice(5)));
 
-export function runMatchups(registry: Catalogue, unitIds: readonly string[], budget: number): string {
+export function simulateMatchups(registry: Catalogue, unitIds: readonly string[], budget: number) {
   if (!Number.isSafeInteger(budget) || budget <= 0) throw new Error('对位预算须为正整数');
   if (unitIds.length < 2 || new Set(unitIds).size !== unitIds.length) throw new Error('请选择至少两种互不重复的兵种');
   const forces = unitIds.map(id => chooseForce(registry, id, budget));
@@ -121,10 +122,15 @@ export function runMatchups(registry: Catalogue, unitIds: readonly string[], bud
       rounds.push(fight(neutral, west, east), fight(neutral, east, west));
     }
   }
+  return { forces, rounds };
+}
+
+export function runMatchups(registry: Catalogue, unitIds: readonly string[], budget: number): string {
+  const { forces, rounds } = simulateMatchups(registry, unitIds, budget);
   const output = [
     '## 等预算兵种克制矩阵', '',
     `双方预算各 ${budget}，食木金石按 1∶1 折算。32×32 平坦草地，无文明加成、科技、建筑或 AI 微操。`,
-    `每组以相同阵形交换东西席位及先后实体 ID，各攻移一局。胜率为胜局数除以局数，平局计入分母。限时 ${MAX_TICKS} tick，双方尚存时按各自剩余总血量占开局总血量的比例判定，相等记平。`,
+    `每组以相同阵形交换东西席位及先后实体 ID，各攻移一局。胜率为胜局数除以局数，平局计入分母。限时 ${MATCHUP_TICK_LIMIT} tick，双方尚存时按各自剩余总血量占开局总血量的比例判定，相等记平。`,
     '', '| 行方 ＼ 对手 | ' + forces.map(f => f.def.displayName).join(' | ') + ' | 总胜率（胜／平／负） |',
     '| --- | ' + forces.map(() => '---:').join(' | ') + ' | ---: |',
   ];

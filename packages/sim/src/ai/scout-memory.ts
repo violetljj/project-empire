@@ -1,5 +1,5 @@
 import type { EntityDef, PlayerView, Vec2i, VisibleEntityView } from '@empire/contracts';
-import { milliToTile, tileToMilliCenter } from '@empire/math';
+import { cosDegMilli, milliToTile, sinDegMilli, tileToMilliCenter } from '@empire/math';
 
 export interface Sighting extends VisibleEntityView {
   lastSeenTick: number;
@@ -74,8 +74,9 @@ export class ScoutMemory {
       const def = enemyDefs.get(e.defId);
       if (def?.kind !== 'building' || !def.combat?.weapons.length) return [];
       const reach = Math.max(...def.combat.weapons.map(w => w.maxRangeMilli));
-      const half = Math.max(def.footprint.tilesX ?? 1, def.footprint.tilesY ?? 1) * 500;
-      return [{ id: e.id, x: e.x, y: e.y, radius: reach + half + 900 }];
+      // A stationary weapon shoots from the building centre. Its footprint
+      // affects a melee attack *against* it, not how far its arrows fly.
+      return [{ id: e.id, x: e.x, y: e.y, radius: reach + 1000 }];
     });
   }
 
@@ -93,6 +94,23 @@ export class ScoutMemory {
       const y = start.y + Math.trunc(dy * t / 1000) - fort.y;
       return x * x + y * y >= fort.radius * fort.radius;
     });
+  }
+
+  /** Approach a defended sighting far enough to see its outskirts without entering its weapons envelope. */
+  observationPost(view: PlayerView, from: Vec2i, objective: Vec2i): Vec2i | undefined {
+    const fort = this.fortifications.find(f => (objective.x - f.x) ** 2 + (objective.y - f.y) ** 2 <= f.radius ** 2);
+    if (!fort) return;
+    let chosen: Vec2i | undefined, cost = Infinity;
+    for (let angle = 0; angle < 360; angle += 30) {
+      const distance = fort.radius + 2300;
+      const p = { x: fort.x + Math.trunc(cosDegMilli(angle) * distance / 1000),
+        y: fort.y + Math.trunc(sinDegMilli(angle) * distance / 1000) };
+      if (p.x < 1000 || p.y < 1000 || p.x > (view.mapWidth - 1) * 1000 || p.y > (view.mapHeight - 1) * 1000 ||
+          !this.safeLeg(from, p)) continue;
+      const d = (p.x - from.x) ** 2 + (p.y - from.y) ** 2;
+      if (d < cost) { cost = d; chosen = p; }
+    }
+    return chosen;
   }
 
   /** Pick fresh ground in a forward fan, switching sectors if a destination proves unreachable. */

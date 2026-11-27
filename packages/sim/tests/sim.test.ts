@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { ArmorClassSchema } from '@empire/contracts';
+import { DIFFICULTIES } from '../src/ai/ai-context.js';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { SimEngine, computeArmorClassDamage, generateStarterMap } from '../src/index.js';
 
@@ -38,6 +40,27 @@ function createTestSim(seed = 2026) {
 }
 
 describe('@empire/sim deterministic core', () => {
+  it('builds a player view only on decision ticks and polls unhinted controllers every tick', () => {
+    const sim = createTestSim(83);
+    sim.aiControllers.delete(1);
+    const views = vi.spyOn(sim, 'getPlayerView');
+    const cadence = DIFFICULTIES.standard.cadence;
+    for (let t = 0; t <= cadence; t++) sim.step();
+    expect(views.mock.results.map(call => call.value.tick)).toEqual([0, cadence]);
+
+    const decide = vi.fn(() => []);
+    sim.setAIController(0, { id: 'custom', difficulty: 'casual', shouldDecide: tick => tick === cadence + 2, decide });
+    sim.step();
+    sim.step();
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(views).toHaveBeenCalledTimes(3);
+    sim.setAIController(0, { id: 'unhinted', difficulty: 'casual', decide });
+    sim.step();
+    sim.step();
+    expect(decide).toHaveBeenCalledTimes(3);
+    expect(views).toHaveBeenCalledTimes(5);
+  });
+
   it('produces identical stateHash across two independent runs', () => {
     const simA = createTestSim(777);
     const simB = createTestSim(777);
@@ -72,6 +95,27 @@ describe('@empire/sim deterministic core', () => {
     const low = computeArmorClassDamage({ melee: 4, cavalry: 15 }, { melee: 2, cavalry: 0 }, 1, 2);
     expect(high).toBe(21);
     expect(low).toBe(12);
+  });
+
+  it('applies physical damage universally and bonus damage only to declared armor classes', () => {
+    for (const cls of ArmorClassSchema.options) {
+      if (cls === 'melee' || cls === 'pierce') continue;
+      const attack = { melee: 2, pierce: 3, [cls]: 7 };
+      expect(computeArmorClassDamage(attack, {}, 1, 1), cls).toBe(5);
+      expect(computeArmorClassDamage(attack, { [cls]: 0 }, 1, 1), cls).toBe(12);
+      expect(computeArmorClassDamage(attack, { [cls]: 4 }, 1, 1), cls).toBe(8);
+    }
+    expect(computeArmorClassDamage({ pierce: 3, ship: 100 }, { pierce: 9 }, 1, 2)).toBe(1);
+
+    const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+    const spear = registry.getEntity('spearman').combat!.weapons[0]!.damageByClass;
+    for (const id of ['knight', 'villager']) {
+      const target = registry.getEntity(id);
+      const armor = target.health!.armorByClass;
+      const physical = Math.max(0, (spear.melee ?? 0) - (armor.melee ?? 0));
+      const cavalryBonus = id === 'knight' ? Math.max(0, (spear.cavalry ?? 0) - (armor.cavalry ?? 0)) : 0;
+      expect(computeArmorClassDamage(spear, armor, 1, 1, target), id).toBe(Math.max(1, physical + cavalryBonus));
+    }
   });
 
   it('gathers diagonally adjacent 1x1 trees without stalling, faces target, and auto-works completed farms', () => {

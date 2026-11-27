@@ -1,0 +1,21 @@
+.branch-actions {
+  display: grid;
+  align-self: stretch;
+  gap: 7px;
+  margin-top: auto;
+  padding-top: 16px;
+}
+.branch-actions strong { color: var(--gold-hi); font: 600 16px/1.35 var(--display); }
+.branch-aura { min-height: 2.8em; color: var(--ivory-dim); font: 13px/1.4 var(--font-sans); }
+.age-branch-card [data-action="landmark"] {
+  margin-top: 5px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 6px;
+  background: linear-gradient(120deg, var(--medal-hi), var(--medal-lo)); color: var(--gold-hi);
+  font: 600 15px/1.5 var(--display); letter-spacing: .06em;
+}
+.age-branch-card [data-action="landmark"]:enabled:hover { border-color: var(--gold); }
+.age-branch-card [data-action="landmark"]:disabled { opacity: .5; cursor: default; }
+.age-branch-card [data-action="quick"] {
+  justify-self: center; padding: 5px 10px; color: var(--ivory-dim); font: 13px/1.5 var(--font-sans);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.age-branch-card [data-action="quick"]:hover { color: var(--ivory); }

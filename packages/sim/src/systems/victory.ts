@@ -45,7 +45,7 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   const sacredSites: SimEntity[] = [];
   let unclaimedRelic = false;
 
-  for (const entity of engine.entities.values()) {
+  for (const entity of engine.entities.roster.actors) {
     if (entity.action === 'dead' || entity.hp <= 0) {
       if (entity.defId === king?.id) fallenKings.add(entity.ownerId);
       continue;

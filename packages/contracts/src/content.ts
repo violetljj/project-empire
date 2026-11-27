@@ -162,6 +162,9 @@ export const EntityDefSchema = z.object({
     .optional(),
   buildingAura: BuildingAuraDefSchema.optional(),
   canBuildTags: z.array(z.string()).optional(),
+  prosperityPoints: z.number().int().min(0).optional(),
+  isTradeWaystation: z.boolean().optional(),
+  gatherRateMultiplierPct: z.number().int().min(100).optional(),
   visionRadiusTiles: z.number().int().min(0).default(6),
   visualAssetKey: z.string(),
 });
@@ -175,6 +178,7 @@ export const TechDefSchema = z.object({
   cost: ResourceBundleSchema,
   researchTicks: z.number().int().min(1),
   requiresTechIds: z.array(z.string()).default([]),
+  exclusiveGroup: z.string().optional(),
   researchedAtIds: z.array(z.string()),
   modifiers: z.array(StatModifierSchema).default([]),
   hooks: z.array(EffectHookSchema).default([]),
@@ -196,6 +200,7 @@ export const AgeBranchDefSchema = z.object({
   subtitle: z.string(),
   description: z.string(),
   focus: z.enum(['economy', 'military']),
+  landmarkBuildingId: z.string().optional(),
   modifiers: z.array(StatModifierSchema).default([]),
   grantResources: ResourceBundleSchema.optional(),
   grantUnits: z
@@ -268,6 +273,34 @@ export const RoyalEdictDefSchema = z.object({
 });
 export type RoyalEdictDef = z.infer<typeof RoyalEdictDefSchema>;
 
+export const CivAIProfileSchema = z.object({
+  playstyleName: z.string(),
+  powerSpikeAge: AgeIdSchema,
+  aggression: z.number().int().min(0).max(100),
+  boomBias: z.number().int().min(0).max(100),
+  tradeBias: z.number().int().min(0).max(100),
+  fortifyBias: z.number().int().min(0).max(100),
+  forwardBuildBias: z.number().int().min(0).max(100).default(20),
+  raidHarassWeight: z.number().int().min(0).max(100).default(30),
+  uniqueBuildingTargetCount: z.number().int().min(1).max(6).default(1),
+  ageUpFocus: z.object({
+    feudal: z.enum(['economy', 'military']),
+    castle: z.enum(['economy', 'military']),
+    imperial: z.enum(['economy', 'military']),
+  }),
+  preferredDoctrineId: z.string().optional(),
+  preferredUnitTags: z.array(z.string()).default([]),
+  avoidUnitTags: z.array(z.string()).default([]),
+  counterPriorityTags: z.array(z.string()).default([]),
+  ecoPriorityWeights: z.object({
+    food: z.number().int().min(10).max(100),
+    wood: z.number().int().min(10).max(100),
+    gold: z.number().int().min(10).max(100),
+    stone: z.number().int().min(0).max(100),
+  }),
+});
+export type CivAIProfile = z.infer<typeof CivAIProfileSchema>;
+
 export const CivilizationDefSchema = z.object({
   id: z.string(),
   displayName: z.string(),
@@ -296,6 +329,7 @@ export const CivilizationDefSchema = z.object({
     'fast_castle_knights',
     'boom_eco',
   ]),
+  aiProfile: CivAIProfileSchema.optional(),
   emblemKey: z.string().optional(),
 });
 export type CivilizationDef = z.infer<typeof CivilizationDefSchema>;
@@ -340,6 +374,43 @@ export const TriggerDefSchema = z.object({
 });
 export type TriggerDef = z.infer<typeof TriggerDefSchema>;
 
+export const EconomicPolicyDefSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  subtitle: z.string(),
+  description: z.string(),
+  cooldownTicks: z.number().int().min(1).default(600),
+  modifiers: z.array(StatModifierSchema).default([]),
+  prosperityTaxBonusPct: z.number().int().default(0),
+  tradeYieldPct: z.number().int().default(0),
+  marketFeeDiscountPct: z.number().int().default(0),
+});
+export type EconomicPolicyDef = z.infer<typeof EconomicPolicyDefSchema>;
+
+export const ImperialDoctrineDefSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  subtitle: z.string(),
+  description: z.string(),
+  minAge: AgeIdSchema.default('castle'),
+  prestigeCost: z.number().int().min(1),
+  modifiers: z.array(StatModifierSchema).default([]),
+  fortRepairPer40Ticks: z.number().int().min(0).default(0),
+  tradeYieldPct: z.number().int().default(0),
+  marketNoPricePenalty: z.boolean().default(false),
+});
+export type ImperialDoctrineDef = z.infer<typeof ImperialDoctrineDefSchema>;
+
+export const ProsperityTierDefSchema = z.object({
+  tier: z.number().int().min(1).max(3),
+  label: z.string(),
+  minScore: z.number().int().min(1),
+  taxGoldPer60Ticks: z.number().int().min(0),
+  villagerTrainPct: z.number().int().min(0),
+  tcAttackBonusPct: z.number().int().min(0),
+});
+export type ProsperityTierDef = z.infer<typeof ProsperityTierDefSchema>;
+
 export const ContentPackSchema = z.object({
   id: z.string(),
   version: z.string(),
@@ -353,5 +424,8 @@ export const ContentPackSchema = z.object({
   triggers: z.array(TriggerDefSchema).default([]),
   abilities: z.array(AbilityDefSchema).default([]),
   edicts: z.array(RoyalEdictDefSchema).default([]),
+  economicPolicies: z.array(EconomicPolicyDefSchema).default([]),
+  doctrines: z.array(ImperialDoctrineDefSchema).default([]),
+  prosperityTiers: z.array(ProsperityTierDefSchema).default([]),
 });
 export type ContentPack = z.infer<typeof ContentPackSchema>;

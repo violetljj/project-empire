@@ -70,8 +70,10 @@ export class ResourceVisual {
   private readonly art: ResourceArt;
   private readonly phase: number;
   private readonly size = new THREE.Vector3();
+  private readonly windBounds?: THREE.Sphere;
   private readonly meshes: { mesh: THREE.Mesh; full: THREE.BufferGeometry }[] = [];
   private readonly tiers: THREE.Object3D[] = [];
+  private readonly crown: { part: THREE.Object3D; restZ: number; flex: number }[] = [];
   private readonly debris = new THREE.Group();
   private readonly direction = new THREE.Vector3();
   private readonly blow = new THREE.Vector3();
@@ -92,7 +94,7 @@ export class ResourceVisual {
 
   constructor(entity: EntityRenderState, private readonly root: THREE.Group, private readonly model: THREE.Group,
     private readonly assets: AssetManager, private readonly vfx: VfxSystem, private readonly surface: EntitySurface,
-    private readonly heightAt: (x: number,z: number) => number) {
+    private readonly heightAt: (x: number,z: number) => number, private readonly cameraFrustum: THREE.Frustum) {
     this.id = entity.defId;
     this.tree = Object.hasOwn(treeLeaves,this.id);
     this.isAnimal = this.id === 'sheep' || this.id === 'deer';
@@ -105,11 +107,23 @@ export class ResourceVisual {
     artByScene.set(vfx,this.art);
     const yaw = model.rotation.y;
     if (this.isAnimal) model.rotation.y = 0; // Measure the flank in model space at every heading.
-    new THREE.Box3().setFromObject(model).getSize(this.size);
+    model.updateWorldMatrix(true, false);
+    const bounds = new THREE.Box3().setFromObject(model);
+    bounds.getSize(this.size);
+    if (this.tree || this.id === 'berry_bush') {
+      this.windBounds = bounds.getBoundingSphere(new THREE.Sphere());
+      this.windBounds.radius += .06 * this.size.y;
+    }
     if (this.isAnimal) model.rotation.y = yaw;
     model.traverse(part => {
       if (part instanceof THREE.Mesh) this.meshes.push({ mesh: part, full: part.geometry });
-      if (/^(?:Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_)\d+/i.test(part.name) || (this.tree && /canopy|crown|frond/i.test(part.name))) this.tiers.push(part);
+      if (/^(?:Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_)\d+/i.test(part.name) || (this.tree && /canopy|crown|frond/i.test(part.name))) {
+        // A GLB tier may itself contain named primitives for bark and leaves.
+        for (let parent = part.parent; parent && parent !== model; parent = parent.parent) {
+          if (this.tiers.includes(parent)) return;
+        }
+        this.tiers.push(part);
+      }
     });
     if (this.id === 'berry_bush' && !this.tiers.length && !this.meshes.some(p => p.full.hasAttribute('color'))) {
       for (let i=0; i<4; i++) {
@@ -119,7 +133,10 @@ export class ResourceVisual {
       }
     }
     this.tiers.sort((a,b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
-    root.add(this.debris);
+    if (this.tree) this.tiers.forEach((part, i) => {
+      this.crown.push({ part, restZ: part.rotation.z, flex: .005 + .010 * (i + 1) / this.tiers.length });
+    });
+    (this.id === 'berry_bush' ? model : root).add(this.debris);
   }
 
   sync(entity: EntityRenderState, visible: boolean, worker?: EntityRenderState): void {
@@ -137,6 +154,7 @@ export class ResourceVisual {
       if (this.tree && worker && (worker.x !== entity.x || worker.y !== entity.y))
         this.blow.copy(this.direction.set(entity.x-worker.x,0,entity.y-worker.y).normalize());
       this.isFelled = true;
+      for (const branch of this.crown) branch.part.rotation.z = branch.restZ;
       this.fallTime = this.seen ? 0 : fallDuration;
       this.rest.setFromAxisAngle(up,this.model.rotation.y);
       if (this.isAnimal) this.direction.set(-Math.cos(this.model.rotation.y),0,Math.sin(this.model.rotation.y));
@@ -194,17 +212,18 @@ export class ResourceVisual {
       this.vfx.spawnWorkBurst(p.x,p.y+.1,p.z,'food',true);
       this.vfx.spawnBurst(p.x,p.y+.1,p.z,0x2f855a,2,.45,.42);
     } else if (this.id === 'farm') {
-      this.point.set((this.ratio-.5)*2.6,.20,THREE.MathUtils.clamp(worker.z-z,-1.2,1.2));
-      this.model.localToWorld(this.point);
+      this.model.worldToLocal(p.copy(worker));
+      p.set((this.ratio-.5)*2.6, .20, THREE.MathUtils.clamp(p.z,-1.2,1.2));
+      this.model.localToWorld(p);
       this.vfx.spawnWorkBurst(p.x,this.heightAt(p.x,p.z)+.20,p.z,'food');
     }
   }
 
   frame(dt: number, elapsed: number, visible: boolean): void {
-    if (!visible) return;
+    if (!visible || (!this.isFelled && !this.windBounds)) return;
     const wasShaking = this.shake > 0;
     this.shake = Math.max(0,this.shake-dt);
-    const recoil = Math.sin((.17-this.shake)*72)*this.shake/.17;
+    const recoil = this.shake > 0 ? Math.sin((.17-this.shake)*72)*this.shake/.17 : 0;
     if (this.isFelled) {
       if (this.fallTime >= fallDuration && !(this.tree && wasShaking)) return;
       const before = this.fallTime;
@@ -216,10 +235,15 @@ export class ResourceVisual {
         this.vfx.spawnSmokePuff(px,this.heightAt(px,pz)+.07,pz,this.tree ? 'dust' : 'hoof');
         if (this.tree) this.vfx.spawnBurst(px,this.heightAt(px,pz)+.10,pz,0x83994e,6,.82,.65);
       }
-    } else if (this.tree) {
-      const sway = .011*Math.sin(elapsed*1.3+this.phase);
-      this.model.rotation.x = sway + this.blow.z*recoil*.056;
-      this.model.rotation.z = -this.blow.x*recoil*.056;
+    } else if (this.windBounds && this.cameraFrustum.intersectsSphere(this.windBounds)) {
+      const gust = Math.sin(elapsed*1.3 + this.phase);
+      const tip = Math.sin(elapsed*1.67 + this.phase*.71);
+      const sway = this.tree ? .009 : .018;
+      this.model.rotation.set(sway*gust + this.blow.z*recoil*.056, this.model.rotation.y,
+        sway*tip*.45 - this.blow.x*recoil*.056);
+      for (const {part, restZ, flex} of this.crown) {
+        if (part.visible) part.rotation.z = restZ + flex * (.7*tip + .3*gust);
+      }
     }
   }
 
@@ -245,6 +269,8 @@ export class ResourceVisual {
       this.stump.scale.set(.16,.21,.16); this.stump.position.y = .1;
     }
     this.stump.rotation.y = this.phase;
+    this.stump.scale.multiply(this.model.scale);
+    this.stump.castShadow = false;
     this.root.add(this.stump);
   }
   detachStump(depleted = false): THREE.Object3D | null {
@@ -297,7 +323,8 @@ export class ResourceVisual {
   private dressCarcass(): void {
     this.debris.clear();
     this.model.add(this.debris);
-    const h = this.size.y, w = this.size.x*.42, d = this.size.z*.42;
+    // Attachments inherit the animal's varied scale; these measurements belong in its local frame.
+    const h = this.size.y / this.model.scale.y, w = .42*this.size.x / this.model.scale.x, d = .42*this.size.z / this.model.scale.z;
     for (let i=0; i<this.step; i++) {
       const piece = this.art.part(this.art.chip,i === 0 ? 0x653d35 : 0xc2ad89);
       piece.position.set(w*.91,h*(.54+.025*i),d*(i*.24-.45));
@@ -310,13 +337,20 @@ export class ResourceVisual {
   private harvestRows(): void {
     const edge = THREE.MathUtils.lerp(1.55,-1.55,this.step/32);
     for (const {mesh,full} of this.meshes) {
-      if (!/farm|awn|wheat/i.test(mesh.name) || (!this.step && mesh.geometry===full)) continue;
+      const rows = /wind.bent.rows|awn|wheat|oat|barley/i.test(mesh.name);
+      if (!rows && !/farm/i.test(mesh.name)) continue;
+      if (!this.step) {
+        if (mesh.geometry !== full) mesh.geometry.dispose();
+        mesh.geometry = full;
+        continue;
+      }
       if (mesh.geometry===full) mesh.geometry = full.clone();
       const source = full.getAttribute('position'), pos = mesh.geometry.getAttribute('position');
       const base = full.getAttribute('color'), color = mesh.geometry.getAttribute('color');
       for (let i=0;i<pos.count;i++) {
         const x=source.getX(i), y=source.getY(i), z=source.getZ(i);
-        if (Math.abs(x)>1.31 || Math.abs(z)>1.31 || (x>.44 && z>.80)) continue;
+        // Older fields have the fence and sheaves in the same primitive as the crop.
+        if (!rows && (Math.abs(x)>1.31 || Math.abs(z)>1.31 || (x>.44 && z>.80))) continue;
         const cut = 1-THREE.MathUtils.smoothstep(edge-x,-.11,.11);
         if (y>.118) pos.setY(i,THREE.MathUtils.lerp(y,.091+.017*Math.abs(Math.sin(x*33+z*11)),cut));
         if (color && base) {

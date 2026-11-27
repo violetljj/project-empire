@@ -28,6 +28,27 @@ export function fixture(fork: 'none' | 'train' | 'temporary') {
   return prepare(engine.exportReplay());
 }
 
+function testDepthFork(doc: ReplayDocument) {
+  const recordings = ['agrarian', 'mercantile'].map(policyId => {
+    const engine = createEngine(doc);
+    engine.step([{ type: 'debug_spawn_entity', playerId: 0, ownerId: 0, defId: 'trade_cart', tileX: 16, tileY: 16 }]);
+    const cart = [...engine.entities.values()].find(e => e.defId === 'trade_cart' && e.ownerId === 0)!;
+    const commands: SimCommand[] = [{ type: 'set_economic_policy', playerId: 0, policyId }];
+    if (policyId === 'mercantile') commands.push({ type: 'set_trade_cargo', playerId: 0, entityIds: [cart.id], resource: 'wood' });
+    engine.step(commands);
+    return prepare(engine.exportReplay());
+  });
+  const { split, verifiedA, verifiedB } = compare(recordings[0]!, recordings[1]!);
+  assert.equal(verifiedA.mismatches + verifiedB.mismatches, 0);
+  assert.ok(split?.reproduced);
+  assert.equal(split.tick, 1);
+  const fields = stateDiff(split.left, split.right);
+  assert.ok(fields.includes('player[0].economicPolicyId: "agrarian" -> "mercantile"'));
+  assert.ok(fields.some(line => line.startsWith('player[0].policyCooldownTicks:')));
+  assert.ok(fields.some(line => line.includes('trade_cart].tradeCargoResource:') && line.endsWith(' -> "wood"')));
+  console.log('[replay:doctor] PASS · M10A divergence at command tick 1:\n  ' + fields.join('\n  '));
+}
+
 export function selfTest() {
   const base = fixture('none'), changed = fixture('train');
   assert.equal(verify(base).mismatches, 0);
@@ -53,4 +74,5 @@ export function selfTest() {
     + ' checkpoints. Single-file corruption: first failed checkpoint 200 (previous match 100).');
   console.log('[replay:doctor] First divergent command tick ' + split.tick + ' (A -> B):\n  ' + fields.join('\n  '));
   console.log('[replay:doctor] PASS · one-tick divergence at ' + forkTick + ' also detected despite all recorded checksums matching.');
+  testDepthFork(base.doc);
 }

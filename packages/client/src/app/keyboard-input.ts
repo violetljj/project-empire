@@ -1,6 +1,6 @@
 import { MILLI_TILE } from '@empire/contracts';
 import {
-  centerOnSelection, centerOnTownCenter, game, setAttackMoveMode, showToast, sound,
+  centerOnSelection, centerOnTownCenter, game, playSelectionSound, setAttackMoveMode, showToast,
 } from './game-state.js';
 import { activeCommandHotkeys, invalidateCommands, renderControlGroupBar, toggleAutopilot, updateHud } from './hud-controller.js';
 import type { SessionController } from './session-controller.js';
@@ -36,7 +36,7 @@ export function bindKeyboardInput(session: SessionController): void {
     if (ev.code === 'Escape') {
       if (devDrawer.getBrush().active) {
         devDrawer.cancelBrush();
-        return;
+        if (!game.pendingPlacement?.advance) return;
       }
       if (techTreeModal.isOpen()) {
         techTreeModal.hide();
@@ -84,7 +84,7 @@ export function bindKeyboardInput(session: SessionController): void {
             }
             lastControlGroupPress = { num, time: now };
             invalidateCommands();
-            sound.playSelectUnit();
+            playSelectionSound();
             updateHud();
           }
         }
@@ -114,7 +114,7 @@ export function selectNextIdleVillager(): void {
   game.selectedIds.add(id);
   const ent = latestSnapshot.entities.find((e) => e.id === id);
   if (ent) world.cameraRig.focusOnTile(ent.x / MILLI_TILE, ent.y / MILLI_TILE);
-  sound.playSelectUnit();
+  if (ent) playSelectionSound(ent);
   invalidateCommands();
   updateHud();
 }

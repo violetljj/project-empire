@@ -86,7 +86,7 @@ export async function measure(page) {
     const metrics = {
       width: innerWidth, height: innerHeight, buttons: buttons.length,
       overflowPx: Math.ceil(Math.max(topBarOverflowPx, documentOverflowPx)), topBarOverflowPx, documentOverflowPx,
-      frames: 0, fps: 0, pixelSamples: 0, litPixelFraction: 0, failures,
+      frames: 0, fps: 0, drawCallsPerFrame: null, peakDrawCalls: null, pixelSamples: 0, litPixelFraction: 0, failures,
     };
     const gl = window.__empireQaGameContext;
     const canvas = document.querySelector('#game-canvas');
@@ -107,6 +107,7 @@ export async function measure(page) {
     thumbnail.height = 32;
     const ctx = thumbnail.getContext('2d', { willReadFrequently: true });
     const stamps = [];
+    const draws = [];
     const samples = [];
     function sample() {
       ctx.drawImage(canvas, 0, 0, thumbnail.width, thumbnail.height);
@@ -124,18 +125,27 @@ export async function measure(page) {
     }
 
     let queued = false;
+    let calls = 0;
     let active = true;
     let lastSample = -Infinity;
     let done;
     const observation = new Promise(resolve => { done = resolve; });
     const onDraw = () => {
+      calls++;
       if (queued) return;
       queued = true;
       queueMicrotask(() => {
         queued = false;
+        const count = calls;
+        calls = 0;
         const stamp = document.timeline.currentTime;
-        if (!active || stamp === null || stamp === stamps.at(-1)) return;
+        if (!active || stamp === null) return;
+        if (stamp === stamps.at(-1)) {
+          draws[draws.length - 1] += count;
+          return;
+        }
         stamps.push(stamp);
+        draws.push(count);
         try {
           if (stamp - lastSample >= 210) {
             samples.push(sample());
@@ -171,6 +181,12 @@ export async function measure(page) {
     metrics.frames = stamps.length;
     const elapsed = stamps.length ? stamps.at(-1) - stamps[0] : 0;
     metrics.fps = elapsed > 0 ? Math.round((stamps.length - 1) * 10000 / elapsed) / 10 : 0;
+    // The hooks may attach or detach partway through the first and last display frames.
+    const complete = draws.slice(1, -1);
+    if (complete.length) {
+      metrics.drawCallsPerFrame = Math.round(10 * complete.reduce((sum, count) => sum + count, 0) / complete.length) / 10;
+      metrics.peakDrawCalls = Math.max(...complete);
+    }
     metrics.pixelSamples = samples.length;
     metrics.litPixelFraction = samples.at(-1)?.lit ?? 0;
     if (metrics.frames < 3 || elapsed < 500) failures.push(`#game-canvas stopped rendering: ${metrics.frames} WebGL frames over ${Math.round(elapsed)} ms`);

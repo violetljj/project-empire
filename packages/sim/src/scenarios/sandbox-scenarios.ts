@@ -4,6 +4,7 @@ import { tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { generateFairMap } from '../mapgen/generator.js';
 import type { MatchPlayerConfig, SimEntity } from '../types.js';
+import { evolutionPlayers, layOutEvolution, layOutDuel, startEvolution } from './evolution-and-duel.js';
 
 export const SANDBOX_SCENARIOS = [
   { id: 'civ_parade', name: '八文明大阅兵', description: '在同一片草坪上检阅八种阵营色、建筑和文明专属精锐。' },
@@ -11,6 +12,8 @@ export const SANDBOX_SCENARIOS = [
   { id: 'siege_battle', name: '城堡攻防战', description: '冲车、投石车与骑兵进攻山堡，僧侣在两翼争夺圣物。' },
   { id: 'eco_stress', name: '采集微操压测', description: '八名村民在城镇中心旁伐木、采矿、采果、猎鹿、牧羊、种田和建房，另有一羊一鹿在草地漫步。' },
   { id: 'ai_watch', name: '上帝视角 AI 观战', description: '全图观看最高难度与困难 AI 在公平随机平原上的对局。' },
+  { id: 'age_evolution', name: '时代跃迁与奇观阅兵场', description: '沿检阅道逐列比较四代城镇中心、升代地标、军备与八文明精锐。' },
+  { id: 'm10a_duel', name: 'M10A 高级 AI 对决', description: '苍穹汗国与紫宸拜占庭两位宗师在平原商道上争夺驿站与富矿。' },
 ] as const;
 
 export type SandboxScenarioId = typeof SANDBOX_SCENARIOS[number]['id'];
@@ -19,7 +22,7 @@ export interface SandboxScenario {
   map: MapDocument;
   players: MatchPlayerConfig[];
   initialDebugFlags: DebugFlags;
-  /** Run once on a fresh engine. The opening orders are recorded at tick zero. */
+  /** Run once on a fresh engine. Opening orders are included in the replay. */
   setup(engine: SimEngine): void;
 }
 
@@ -191,11 +194,13 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
   if (!civIds.length) throw new Error('Sandbox scenarios require a registered civilization');
   const paradeMode = scenarioId === 'civ_parade';
   const watching = scenarioId === 'ai_watch';
-  const playerCount = paradeMode ? Math.min(8, civIds.length) : watching || scenarioId === 'siege_battle' ? 2 : 1;
-  const players: MatchPlayerConfig[] = Array.from({ length: playerCount }, (_, playerId) => {
-    const civ = registry.getCivilization(civIds[playerId % civIds.length]!);
+  const duel = scenarioId === 'm10a_duel';
+  const playerCount = paradeMode ? Math.min(8, civIds.length) : watching || duel || scenarioId === 'siege_battle' ? 2 : 1;
+  const seats = duel ? ['steppe_khanate', 'aurelian_empire'] : civIds.slice(0, playerCount);
+  const players: MatchPlayerConfig[] = scenarioId === 'age_evolution' ? evolutionPlayers(registry) : Array.from({ length: playerCount }, (_, playerId) => {
+    const civ = registry.getCivilization(seats[playerId % seats.length]!);
     return { playerId, civId: civ.id, name: civ.displayName, team: paradeMode ? 0 : playerId, colorIndex: playerId,
-      isAI: watching, aiDifficulty: watching ? (playerId === 0 ? 'grandmaster' : 'hard') : undefined };
+      isAI: watching || duel, aiDifficulty: duel ? 'grandmaster' : watching ? (playerId === 0 ? 'grandmaster' : 'hard') : undefined };
   });
   const size = scenarioId === 'slope_march' || scenarioId === 'eco_stress' ? 48 : 64;
   // The staged maps place their exact cast themselves. Player starts would
@@ -210,11 +215,14 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
     case 'slope_march': slopeMarch(map); break;
     case 'siege_battle': siegeBattle(map); break;
     case 'eco_stress': ecoStress(map); break;
+    case 'age_evolution': layOutEvolution(map, registry, players); break;
+    case 'm10a_duel': layOutDuel(map); break;
   }
   const initialDebugFlags: DebugFlags = { instantBuild: false, revealMode: 'visible' };
   return {
     map, players, initialDebugFlags,
     setup(engine) {
+      if (scenarioId === 'age_evolution') return startEvolution(engine, initialDebugFlags);
       const orders: SimCommand[] = [{ type: 'debug_set_flags', playerId: 0, ...initialDebugFlags }];
       if (paradeMode) {
         for (const { playerId } of players) orders.push({ type: 'debug_set_age', playerId, age: 'imperial' });

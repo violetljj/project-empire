@@ -24,7 +24,7 @@ const scaled = (source: Source, amount = 0) => Math.trunc(amount * source.scale 
 function collectSources(engine: SimEngine): Source[] {
   const sources: Source[] = [];
   const copies = new Map<string, number>();
-  for (const entity of engine.entities.values()) {
+  for (const entity of engine.entities.roster.buildings) {
     if (!entity.isComplete || !present(entity)) continue;
     const owner = engine.players.get(entity.ownerId);
     if (!owner || owner.defeated) continue;

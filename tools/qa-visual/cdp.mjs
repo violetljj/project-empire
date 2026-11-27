@@ -197,7 +197,9 @@ export async function createPage(cdp, width, height) {
       }
     },
     async screenshot(path) {
-      const { data } = await send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false });
+      const { data } = await send('Page.captureScreenshot', {
+        format: 'png', fromSurface: true, captureBeyondViewport: false, optimizeForSpeed: true,
+      });
       await writeFile(path, Buffer.from(data, 'base64'));
     },
     async close() {

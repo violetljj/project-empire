@@ -1,27 +1,31 @@
-import { AGE_ORDER, type AgeBranchDef, type AgeId, type PlayerHudState } from '@empire/contracts';
+import { AGE_ORDER, type AgeBranchDef, type AgeId, type EntityDef, type PlayerHudState } from '@empire/contracts';
 import { AGE_ROMAN, RESOURCE_ZH } from '../app/entity-presentation.js';
-import { game, registry, sendCommand, showToast } from '../app/game-state.js';
-import { campaignDialog } from './campaign-heraldry.js';
+import { game, registry, sendCommand, setAttackOrder, setFlareMode, showToast } from '../app/game-state.js';
+import { campaignDialog, summarizeBuildingAura } from './campaign-heraldry.js';
 import { hudIcon } from './svg-icons.js';
+import './age-branch.css';
 
 const resources = ['food', 'wood', 'gold', 'stone'] as const;
 let dialog: HTMLDialogElement | undefined;
 
-export function ageAdvanceIssue(buildingId: number, targetAge: AgeId): string | undefined {
+export function ageAdvanceIssue(buildingId: number, targetAge: AgeId, landmark?: EntityDef): string | undefined {
   const snapshot = game.latestSnapshot;
   const player = snapshot?.players.find(p => p.playerId === snapshot.viewerPlayerId);
   if (!snapshot || !player || game.matchEnded || player.defeated) return '当前无法晋升时代';
   if (AGE_ORDER[AGE_ORDER.indexOf(player.age) + 1] !== targetAge) return '只能晋升至下一时代';
   const buildings = snapshot.entities.filter(e => e.ownerId === player.playerId && e.kind === 'building' &&
-    e.action !== 'dead' && (e.constructionProgress ?? 1) >= 1);
-  const town = buildings.find(b => b.id === buildingId);
+    e.action !== 'dead' && e.hp > 0);
+  const complete = buildings.filter(b => (b.constructionProgress ?? 1) >= 1);
+  const town = complete.find(b => b.id === buildingId);
   if (!town || !registry.getEntity(town.defId).production?.canAdvanceAge) return '需要一座已建成的城镇中心';
-  if (buildings.some(b => b.productionQueue?.some(q => q.kind === 'age'))) return '正在晋升时代';
+  if (buildings.some(b => ((b.constructionProgress ?? 1) < 1 && b.landmarkAgeTarget) ||
+      b.productionQueue?.some(q => q.kind === 'age'))) return '正在晋升时代';
+  if (landmark && registry.getCivilization(player.civId).disabledEntityIds.includes(landmark.id)) return '本文明无法兴建该地标';
   const age = registry.getAge(targetAge);
   if (resources.some(r => player.resources[r] < age.advanceCost[r])) return '晋升资源不足';
-  const current = buildings.map(b => registry.getEntity(b.defId)).filter(b => b.age === player.age);
-  if (current.length < age.requiredPreviousAgeBuildings &&
-      !(player.age === 'castle' && current.some(b => b.tags.includes('castle')))) {
+  const current = complete.map(b => registry.getEntity(b.defId)).filter(b => b.age === player.age);
+  const castleShortcut = !landmark && player.age === 'castle' && current.some(b => b.tags.includes('castle'));
+  if (current.length < age.requiredPreviousAgeBuildings && !castleShortcut) {
     return `需要 ${age.requiredPreviousAgeBuildings} 座${registry.getAge(player.age).displayName}建筑（已建 ${current.length} 座）`;
   }
 }
@@ -30,17 +34,18 @@ export function closeAgeBranchModal(): void {
   if (dialog?.open) dialog.close();
 }
 
-function branchCard(branch: AgeBranchDef, player: PlayerHudState, choose: () => void): HTMLButtonElement {
-  const card = document.createElement('button');
-  card.type = 'button';
+function branchCard(branch: AgeBranchDef, player: PlayerHudState, buildingId: number, targetAge: AgeId,
+                    choose: (branchId: string, landmark?: EntityDef) => void): HTMLElement {
+  const card = document.createElement('article');
   card.className = 'age-branch-card';
   card.dataset.branchId = branch.id;
   card.innerHTML = `<span class="branch-emblem">${hudIcon(branch.focus === 'economy' ? 'ecoTab' : 'milTab')}</span>
     <strong class="branch-name"></strong><span class="branch-subtitle"></span><span class="branch-description"></span>`;
   card.querySelector('.branch-name')!.textContent = branch.displayName;
   card.querySelector('.branch-subtitle')!.textContent = branch.subtitle;
-  // Preserve authored benefits and break long descriptions at their clause boundaries.
-  card.querySelector('.branch-description')!.textContent = branch.description.replaceAll('；', '；\n');
+  const landmark = branch.landmarkBuildingId ? registry.getEntity(branch.landmarkBuildingId) : undefined;
+  const benefits = landmark ? branch.description.replace(`可选址兴建地标「${landmark.displayName}」。`, '') : branch.description;
+  card.querySelector('.branch-description')!.textContent = benefits.replaceAll('；', '；\n');
   const civ = registry.getCivilization(player.civId);
   if (branch.fallbackUnitDefId && branch.grantUnits.some(u => civ.disabledEntityIds.includes(u.defId))) {
     const reinforcement = document.createElement('span');
@@ -51,7 +56,35 @@ function branchCard(branch: AgeBranchDef, player: PlayerHudState, choose: () => 
     }).join('、');
     card.append(reinforcement);
   }
-  card.addEventListener('click', choose);
+  const footer = document.createElement('footer');
+  footer.className = 'branch-actions';
+  if (landmark) {
+    const title = document.createElement('strong');
+    title.textContent = landmark.displayName;
+    footer.append(title);
+    if (landmark.buildingAura) {
+      const aura = document.createElement('span');
+      aura.className = 'branch-aura';
+      aura.textContent = summarizeBuildingAura(landmark.buildingAura, registry);
+      footer.append(aura);
+    }
+    const place = document.createElement('button');
+    place.type = 'button';
+    place.dataset.action = 'landmark';
+    place.textContent = '选址兴建地标升代';
+    const issue = ageAdvanceIssue(buildingId, targetAge, landmark);
+    place.disabled = !!issue;
+    place.title = issue ?? '选择空地，村民建成地标后晋升时代';
+    place.addEventListener('click', () => choose(branch.id, landmark));
+    footer.append(place);
+  }
+  const quick = document.createElement('button');
+  quick.type = 'button';
+  quick.dataset.action = 'quick';
+  quick.textContent = '快速在城镇中心升代';
+  quick.addEventListener('click', () => choose(branch.id));
+  footer.append(quick);
+  card.append(footer);
   return card;
 }
 
@@ -61,13 +94,23 @@ export function openAgeBranchModal(buildingId: number, targetAge: AgeId): void {
   const snapshot = game.latestSnapshot!;
   const player = snapshot.players.find(p => p.playerId === snapshot.viewerPlayerId)!;
   const age = registry.getAge(targetAge);
-  const choose = (branchId?: string) => {
-    const issue = ageAdvanceIssue(buildingId, targetAge);
+  const choose = (branchId?: string, landmark?: EntityDef) => {
+    const issue = ageAdvanceIssue(buildingId, targetAge, landmark);
     closeAgeBranchModal();
     if (issue) { showToast(issue, 'warn'); return; }
-    sendCommand({ type: 'advance_age', playerId: player.playerId, buildingId, targetAge, branchId });
+    const advance = { type: 'advance_age' as const, playerId: player.playerId, buildingId, targetAge, branchId };
+    setFlareMode(false);
+    setAttackOrder(null);
+    game.world?.updateBuildGhost(0, 0, 1, 1, false);
+    if (landmark) {
+      game.pendingPlacement = { defId: landmark.id, advance };
+      showToast(`为${landmark.displayName}选址 · 左键兴建，Shift 点选村民，右键或 Esc 取消`);
+    } else {
+      game.pendingBuildDefId = null;
+      sendCommand(advance);
+    }
   };
-  if (age.branches.length < 2) { choose(age.branches[0]?.id); return; }
+  if (age.branches.length < 2 && !age.branches[0]?.landmarkBuildingId) { choose(age.branches[0]?.id); return; }
   dialog ??= campaignDialog('age-branch-modal', 'age-branch-title', closeAgeBranchModal);
   dialog.innerHTML = `<section class="campaign-book age-branch-book">
     <header class="campaign-header">
@@ -82,7 +125,7 @@ export function openAgeBranchModal(buildingId: number, targetAge: AgeId): void {
     .map(r => `${age.advanceCost[r]} ${RESOURCE_ZH[r]}`).join('　');
   dialog.querySelector('.campaign-close')!.addEventListener('click', closeAgeBranchModal);
   const choices = dialog.querySelector('.age-branch-choices')!;
-  for (const branch of age.branches) choices.append(branchCard(branch, player, () => choose(branch.id)));
+  for (const branch of age.branches) choices.append(branchCard(branch, player, buildingId, targetAge, choose));
   if (!dialog.open) dialog.showModal();
-  choices.querySelector('button')?.focus();
+  choices.querySelector<HTMLButtonElement>('button:enabled')?.focus();
 }

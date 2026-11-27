@@ -60,7 +60,7 @@ export function executeDiplomacyCommand(engine: SimEngine, state: EngineState, p
     player.diplomacy!.set(target.playerId, cmd.stance);
     state.pendingEvents.push({ type: 'diplomacy_changed', tick, playerId: player.playerId,
       targetPlayerId: target.playerId, stance: cmd.stance });
-    engine.fog.update([...engine.entities.values()], engine.players, engine.registry);
+    engine.fog.update(engine.entities.values(), engine.players, engine.registry);
     return;
   }
 

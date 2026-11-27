@@ -3,40 +3,75 @@ import { FogState } from '@empire/contracts';
 import { FOG_GLSL } from './terrain-builder.js';
 import { fogPaletteUniforms } from './scene-palette.js';
 
+type Slot = THREE.Material | THREE.Material[];
+
 interface FogMaterials {
-  lit: THREE.Material | THREE.Material[];
-  remembered: THREE.Material | THREE.Material[];
+  lit: Slot;
+  remembered: Slot;
+}
+
+// Separate GLBs often export the exact same lamp or metal. Compare their real linear
+// parameters, keeping texture references, custom shaders and team pigments distinct.
+function sameMaterial(a: THREE.MeshStandardMaterial, b: THREE.MeshStandardMaterial): boolean {
+  if (a.constructor !== b.constructor) return false;
+  for (const key of Object.keys(a)) {
+    if (key === 'uuid' || key === 'version' || key === '_listeners') continue;
+    const x: unknown = Reflect.get(a, key), y: unknown = Reflect.get(b, key);
+    if (x === y) continue;
+    if (x instanceof THREE.Color && y instanceof THREE.Color && x.equals(y)) continue;
+    if (x instanceof THREE.Vector2 && y instanceof THREE.Vector2 && x.equals(y)) continue;
+    if (x instanceof THREE.Euler && y instanceof THREE.Euler && x.equals(y)) continue;
+    if (Array.isArray(x) && Array.isArray(y) && x.length === y.length && x.every((n, i) => n === y[i])) continue;
+    if ((key === 'userData' || key === 'defines') && x && y && typeof x === 'object' && typeof y === 'object') {
+      const keys = Object.keys(x);
+      if (keys.length === Object.keys(y).length && keys.every(k => Reflect.get(x, k) === Reflect.get(y, k))) continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+// Most actors spend their entire lifetime in sight. Foundation blending and damage
+// can still replace either slot on one part without changing any other subject.
+class FogPart implements FogMaterials {
+  readonly castsShadow: boolean;
+  lit: Slot;
+  private memoryOverride?: Slot;
+
+  constructor(readonly mesh: THREE.Mesh, private readonly shared: FogMaterials) {
+    this.castsShadow = mesh.castShadow;
+    this.lit = mesh.material = shared.lit;
+  }
+
+  get remembered(): Slot { return this.memoryOverride ?? this.shared.remembered; }
+  set remembered(slot: Slot) { this.memoryOverride = slot; }
 }
 
 export interface FogSubject {
   root: THREE.Object3D;
   tileIndex: number;
   state: number;
-  parts: Array<FogMaterials & { mesh: THREE.Mesh }>;
+  parts: FogPart[];
 }
 
-/** Model fragments and terrain use the same map-space visibility texture, including overhanging geometry. */
+/** Read-only variants are scoped to the battlefield's fog texture and shared by all its models. */
 export class SceneryFog {
-  private readonly variants = new Map<THREE.Material, { lit: THREE.Material; remembered: THREE.Material }>();
+  private readonly slots = new WeakMap<Slot, FogMaterials>();
+  private readonly lit = new Map<THREE.Material, THREE.Material>();
+  private readonly memory = new Map<THREE.Material, THREE.Material>();
+  private readonly catalog = new Map<string, THREE.MeshStandardMaterial[]>();
+  private readonly originals = new WeakMap<THREE.Material, THREE.Material>();
   private readonly tileSize: THREE.Vector2;
 
-  constructor(private readonly texture: THREE.DataTexture, width: number, height: number) {
+  constructor(private readonly texture: THREE.DataTexture, width: number, height: number,
+    private readonly fullyVisible: THREE.IUniform<boolean>) {
     this.tileSize = new THREE.Vector2(1 / width, 1 / height);
   }
 
   track(root: THREE.Object3D, tileIndex: number): FogSubject {
-    const parts: FogSubject['parts'] = [];
-    root.traverse((mesh) => {
-      if (!(mesh instanceof THREE.Mesh)) return;
-      const source = mesh.material;
-      const lit = Array.isArray(source)
-        ? source.map((m) => this.forMaterial(m).lit)
-        : this.forMaterial(source).lit;
-      const remembered = Array.isArray(source)
-        ? source.map((m) => this.forMaterial(m).remembered)
-        : this.forMaterial(source).remembered;
-      parts.push({ mesh, lit, remembered });
-      mesh.material = lit;
+    const parts: FogPart[] = [];
+    root.traverse(mesh => {
+      if (mesh instanceof THREE.Mesh) parts.push(new FogPart(mesh, this.forSlot(mesh.material)));
     });
     root.visible = false;
     return { root, tileIndex, state: FogState.UNEXPLORED, parts };
@@ -47,47 +82,79 @@ export class SceneryFog {
     if (subject.state === state) return;
     subject.state = state;
     subject.root.visible = state !== FogState.UNEXPLORED;
-    if (!subject.root.visible) return;
     for (const p of subject.parts) {
-      p.mesh.material = state === FogState.VISIBLE ? p.lit : p.remembered;
+      p.mesh.castShadow = state === FogState.VISIBLE && p.castsShadow;
+      if (subject.root.visible) p.mesh.material = state === FogState.VISIBLE ? p.lit : p.remembered;
     }
   }
 
   dispose(): void {
-    for (const { lit, remembered } of this.variants.values()) {
-      lit.dispose();
-      remembered.dispose();
+    for (const cache of [this.lit, this.memory]) {
+      for (const material of cache.values()) material.dispose();
+      cache.clear();
     }
-    this.variants.clear();
+    this.catalog.clear();
   }
 
-  private forMaterial(source: THREE.Material) {
-    let pair = this.variants.get(source);
-    if (!pair) {
-      pair = { lit: this.createVariant(source, false), remembered: this.createVariant(source, true) };
-      this.variants.set(source, pair);
+  private forSlot(source: Slot): FogMaterials {
+    let slots = this.slots.get(source);
+    if (!slots) {
+      const map = (remembered: boolean): Slot => Array.isArray(source)
+        ? source.map(mat => this.forMaterial(mat, remembered)) : this.forMaterial(source, remembered);
+      let memory: Slot | undefined;
+      slots = { lit: map(false), get remembered() { return memory ??= map(true); } };
+      this.slots.set(source, slots);
     }
-    return pair;
+    return slots;
   }
 
-  private createVariant(source: THREE.Material, remembered: boolean): THREE.Material {
+  private sharedSource(mat: THREE.Material): THREE.Material {
+    if (!(mat instanceof THREE.MeshStandardMaterial) || !mat.name || mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ||
+        mat.onBeforeRender !== THREE.Material.prototype.onBeforeRender ||
+        mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey) return mat;
+    const prior = this.originals.get(mat);
+    if (prior) return prior;
+    let peers = this.catalog.get(mat.name);
+    if (!peers) this.catalog.set(mat.name, peers = []);
+    let source = peers.find(other => sameMaterial(mat, other));
+    if (!source) { peers.push(mat); source = mat; }
+    this.originals.set(mat, source);
+    return source;
+  }
+
+  private forMaterial(mat: THREE.Material, remembered: boolean): THREE.Material {
+    const source = this.sharedSource(mat);
+    const cache = remembered ? this.memory : this.lit;
+    const prior = cache.get(source);
+    if (prior) return prior;
     const material = source.clone();
-    material.customProgramCacheKey = () => 'empire-scenery-fog';
-    material.onBeforeCompile = (shader) => {
+    material.onBeforeRender = source.onBeforeRender;
+    const key = source.customProgramCacheKey() + '/empire-scenery-fog';
+    material.customProgramCacheKey = () => key;
+    material.onBeforeCompile = (shader, renderer) => {
+      source.onBeforeCompile(shader, renderer);
       shader.uniforms.uFogTex = { value: this.texture };
       shader.uniforms.uTileSize = { value: this.tileSize };
       shader.uniforms.uVisibilityLimit = { value: remembered ? 0 : 1 };
+      shader.uniforms.fullyVisible = this.fullyVisible;
       Object.assign(shader.uniforms, fogPaletteUniforms);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
         .replace('#include <project_vertex>', `#include <project_vertex>
-          vGround = (modelMatrix * vec4(transformed, 1.0)).xz;`);
+          vec4 fogPosition = vec4(transformed, 1.);
+          #ifdef USE_INSTANCING
+            fogPosition = instanceMatrix * fogPosition;
+          #endif
+          vGround = (modelMatrix * fogPosition).xz;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${FOG_GLSL}\nuniform float uVisibilityLimit;`)
+        .replace('#include <common>', `#include <common>\n${FOG_GLSL}\nuniform float uVisibilityLimit; uniform bool fullyVisible;`)
         .replace('#include <fog_fragment>', `#include <fog_fragment>
-          if (texture2D(uFogTex, (floor(vGround) + 0.5) * uTileSize).g < 0.1) discard;
-          gl_FragColor.rgb = fieldFog(gl_FragColor.rgb, vGround, uVisibilityLimit);`);
+          vec4 tileFog = fullyVisible ? vec4(1.) : texture2D(uFogTex, (floor(vGround) + .5) * uTileSize);
+          if (tileFog.g < .1) discard;
+          if (tileFog.r < .99 || uVisibilityLimit < .5)
+            gl_FragColor.rgb = fieldFog(gl_FragColor.rgb, fieldVisibility(vGround, tileFog.r), uVisibilityLimit);`);
     };
+    cache.set(source, material);
     return material;
   }
 }

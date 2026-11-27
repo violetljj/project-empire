@@ -143,7 +143,11 @@ describe('M7 age branches, edicts and siege tactics', () => {
       ...horses.map(h => march(h, 9000))]);
     expect(shield.hp - plain.hp).toBe(3);
     expect(horses[0]!.chargeReady).toBe(true);
-    expect([bows[0]!.attackCooldownTicks, bows[1]!.attackCooldownTicks]).toEqual([21, 30]);
+    const baseReload = sim.getDefForEntity(bows[0]!).combat!.weapons[0]!.reloadTicks;
+    expect([bows[0]!.attackCooldownTicks, bows[1]!.attackCooldownTicks]).toEqual([
+      Math.round(baseReload * 0.7),
+      baseReload,
+    ]);
     const snapshot = sim.getRenderSnapshot(0);
     expect(snapshot.entities.find(e => e.id === shield.id)?.activeAbility).toMatchObject({ id: 'shield_wall', label: '盾墙结阵' });
     expect(snapshot.events.filter(e => e.type === 'ability_activated' && e.abilityId === 'shield_wall')).toHaveLength(1);

@@ -257,26 +257,36 @@ class ResourceLayout {
   }
 }
 
-/** A 180° rotation maps a 2×2 building's top-left to (width - 2 - x, height - 2 - y). */
-function placeNeutralMarkets(board: RmsBoard): void {
-  const { width, height, terrain, playerStarts } = board.map;
-  const silkRoad = board.template.biome === 'desert';
-  function clearSite(x: number, y: number): boolean {
-    // Keep both the building and its cart lane on dry ground.
-    for (let dy = -1; dy <= 2; dy++) for (let dx = -1; dx <= 2; dx++) {
-      const i = (y + dy) * width + x + dx;
-      if (board.occupied[i] || board.blocked[i] || terrain[i] === 'deep_water' || terrain[i] === 'shallow_water') return false;
-      if (dx >= 0 && dx < 2 && dy >= 0 && dy < 2 && board.reserved[i]) return false;
-    }
-    return true;
+/** Keep a dry, open apron around contested deposits and trade endpoints. */
+function clearApproach(board: RmsBoard, x: number, y: number, w: number, h: number): boolean {
+  const { width, terrain } = board.map;
+  for (let dy = -1; dy <= h; dy++) for (let dx = -1; dx <= w; dx++) {
+    const i = (y + dy) * width + x + dx;
+    if (board.occupied[i] || board.blocked[i] || terrain[i] === 'deep_water' || terrain[i] === 'shallow_water') return false;
+    if (dx >= 0 && dx < w && dy >= 0 && dy < h && board.reserved[i]) return false;
   }
+  return true;
+}
 
+function placeOppositePair(board: RmsBoard, id: string, x: number, y: number, w: number, h: number): void {
+  const { width, height } = board.map;
+  for (const [tx, ty] of [[x, y], [width - w - x, height - h - y]] as const) {
+    board.place(id, tx, ty, true);
+    for (let row = ty - 1; row <= ty + h; row++) {
+      board.reserved.fill(1, row * width + tx - 1, row * width + tx + w + 1);
+    }
+  }
+}
+
+function placeNeutralMarkets(board: RmsBoard): void {
+  const { width, height, playerStarts } = board.map;
+  const silkRoad = board.template.biome === 'desert';
   // The top and left edges cover one representative of every mirrored pair.
   for (let inset = 1; inset < Math.min(width, height) / 4; inset++) {
     let bestTile = -1, bestScore = -Infinity;
     function consider(x: number, y: number): void {
       const mx = width - 2 - x, my = height - 2 - y;
-      if (!clearSite(x, y) || !clearSite(mx, my)) return;
+      if (!clearApproach(board, x, y, 2, 2) || !clearApproach(board, mx, my, 2, 2)) return;
       let distance = Infinity;
       for (const s of playerStarts) {
         distance = Math.min(distance, (x + 1 - s.tileX) ** 2 + (y + 1 - s.tileY) ** 2,
@@ -292,16 +302,44 @@ function placeNeutralMarkets(board: RmsBoard): void {
     for (let y = inset + 1; y < height - 2 - inset; y++) consider(inset, y);
     if (bestTile >= 0) {
       const x = bestTile % width, y = Math.floor(bestTile / width);
-      for (const [tx, ty] of [[x, y], [width - 2 - x, height - 2 - y]] as const) {
-        board.place('neutral_market', tx, ty, true);
-        for (let row = ty - 1; row <= ty + 2; row++) {
-          board.reserved.fill(1, row * width + tx - 1, row * width + tx + 3);
-        }
-      }
+      placeOppositePair(board, 'neutral_market', x, y, 2, 2);
       return;
     }
   }
   throw new RmsLayoutError('No clear mirrored neutral market sites on ' + board.map.id);
+}
+
+/** Distribute paired strategic objectives around the disputed central ring. */
+function placeStrategicNodes(board: RmsBoard): void {
+  const { width, height, playerStarts } = board.map;
+  const nodes = BASE_CONTENT_PACK.entities.filter(def => def.isTradeWaystation || (def.gatherRateMultiplierPct ?? 100) > 100);
+  const radius = Math.floor(Math.min(width, height) / 6);
+  const clearance = Math.max(8, Math.floor(Math.min(width, height) / 10));
+  for (const [index, def] of nodes.entries()) {
+    const w = def.footprint.tilesX ?? 1, h = def.footprint.tilesY ?? 1;
+    const bearing = Math.floor(180 * index / nodes.length);
+    const idealX = Math.floor((width - w) / 2) + Math.trunc(radius * cosDegMilli(bearing) / 1000);
+    const idealY = Math.floor((height - h) / 2) - Math.trunc(radius * sinDegMilli(bearing) / 1000);
+    let best = -1;
+    for (let ring = 0; best < 0 && ring <= width + height; ring++) {
+      for (let dx = -ring; dx <= ring && best < 0; dx++) {
+        const x = idealX + dx, dy = ring - Math.abs(dx);
+        if (4 * x < width || 4 * x > 3 * width) continue;
+        for (const y of dy === 0 ? [idealY] : [idealY - dy, idealY + dy]) {
+          if (4 * y < height || 4 * y > 3 * height) continue;
+          const mx = width - w - x, my = height - h - y;
+          if ((mx - x) ** 2 + (my - y) ** 2 < radius ** 2) continue;
+          if (playerStarts.some(s => (x - s.tileX) ** 2 + (y - s.tileY) ** 2 < clearance ** 2 ||
+              (mx - s.tileX) ** 2 + (my - s.tileY) ** 2 < clearance ** 2)) continue;
+          if (!clearApproach(board, x, y, w, h) || !clearApproach(board, mx, my, w, h)) continue;
+          best = y * width + x;
+          break;
+        }
+      }
+    }
+    if (best < 0) throw new RmsLayoutError('No mirrored ' + def.id + ' sites on ' + board.map.id);
+    placeOppositePair(board, def.id, best % width, Math.floor(best / width), w, h);
+  }
 }
 
 /** Mirror the neutral harvests across the lake. Starting claims and their access lanes have first choice. */
@@ -375,6 +413,7 @@ export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
   const starts = board.map.playerStarts;
   if (!starts.length) return;
   placeNeutralMarkets(board);
+  placeStrategicNodes(board);
   let failed = '';
   for (let attempt = 0; attempt < 12; attempt++) {
     const layout = new ResourceLayout(board);

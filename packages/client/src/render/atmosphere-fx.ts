@@ -2,18 +2,9 @@ import * as THREE from 'three';
 import type { BuildingAuraDef, EntityId, MapDocument } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { BuildingBase } from './building-lifecycle-fx.js';
+import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
+import { SunlightMotes, visibleGroundGLSL as field } from './sunlight-atmosphere.js';
 import type { TerrainRig } from './terrain-builder.js';
-
-// Read the actual cell before feathering inwards. A neighbouring visible texel cannot reveal this cell.
-const field = /* glsl */ `
-  uniform sampler2D uFog;
-  uniform vec2 uInvSize;
-  float sight(vec2 p) {
-    if (any(lessThan(p, vec2(0.))) || any(greaterThanEqual(p * uInvSize, vec2(1.)))) return 0.;
-    vec4 cell = texture2D(uFog, (floor(p) + .5) * uInvSize);
-    vec4 edge = texture2D(uFog, p * uInvSize);
-    return cell.b * smoothstep(.32, .93, edge.b) * smoothstep(.30, .74, edge.a);
-  }`;
 const output = /* glsl */ `
   #include <tonemapping_fragment>
   #include <colorspace_fragment>`;
@@ -35,24 +26,29 @@ function grassField(map: MapDocument, terrain: TerrainRig, uniforms: Record<stri
   ], 3));
   const material = new THREE.ShaderMaterial({
     name: 'Meadow blades', lights: true, side: THREE.DoubleSide,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...uniforms },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...uniforms,
+      uSun: { value: new THREE.Vector2(BATTLE_SUN_OFFSET.x, BATTLE_SUN_OFFSET.z).normalize() } },
     vertexShader: `${field}
       #include <common>
       #include <shadowmap_pars_vertex>
-      attribute float bladeHeight;
-      uniform float uTime;
-      varying vec2 vGround; varying float vTip, vHue;
+      attribute float bladeHeight, woodland;
+      uniform float uTime; uniform vec2 uSun;
+      varying vec2 vGround; varying vec3 vBlade; varying float vTip, vFacing;
       void main() {
         vec3 root = instanceMatrix[3].xyz;
         float reveal = bladeHeight * sight(root.xz);
         if (reveal < .01) { gl_Position = vec4(2.,2.,2.,1.); return; }
         vec3 p = (instanceMatrix * vec4(position, 1.)).xyz;
         vTip = position.y / .26;
-        vHue = fract(root.x * .674 + root.z * .438);
+        float hue = fract(root.x * .674 + root.z * .438);
+        vBlade = mix(mix(vec3(.125,.183,.054), vec3(.217,.242,.078), hue),
+                     mix(vec3(.078,.147,.062), vec3(.142,.211,.088), hue), woodland);
+        vec2 leafNormal = abs(position.x) > 0. ? instanceMatrix[2].xz : instanceMatrix[0].xz;
+        vFacing = abs(dot(normalize(leafNormal), uSun));
         float gust = sin(dot(root.xz,vec2(.72,.39))-uTime*1.16)
                    + .36*sin(root.z*1.82 + root.x*.28 - uTime*1.79);
         p.xz += vTip*vTip * (vec2(.055,.025) * gust * reveal + vec2(.08,.03) * (1.-bladeHeight));
-        p.y = mix(root.y, p.y, reveal);
+        p.y = mix(root.y, p.y, reveal * (1.-.43*woodland));
         vGround = p.xz;
         vec4 worldPosition = vec4(p,1.);
         vec3 transformedNormal = viewMatrix[1].xyz;
@@ -65,12 +61,13 @@ function grassField(map: MapDocument, terrain: TerrainRig, uniforms: Record<stri
       #include <shadowmap_pars_fragment>
       uniform bool receiveShadow;
       #include <shadowmask_pars_fragment>
-      varying vec2 vGround; varying float vTip, vHue;
+      varying vec2 vGround; varying vec3 vBlade; varying float vTip, vFacing;
       void main() {
         if (sight(vGround) < .06) discard;
-        vec3 straw = mix(vec3(.136,.162,.044), vec3(.239,.230,.068), vHue);
-        vec3 light = mix(vec3(.25,.32,.40), vec3(1.08,1.,.85), getShadowMask());
-        gl_FragColor = vec4(straw * light * (.66 + .50*vTip), 1.);
+        vec3 skylight = vBlade * vec3(.21,.31,.43) * (.72+.24*vTip);
+        vec3 sunlight = vBlade * (.76+.25*vFacing+.23*vTip);
+        sunlight += vec3(.047,.040,.013) * vFacing*vTip*vTip;
+        gl_FragColor = vec4(mix(skylight, sunlight, getShadowMask()), 1.);
         ${output}
       }`,
   });
@@ -105,54 +102,19 @@ function grassField(map: MapDocument, terrain: TerrainRig, uniforms: Record<stri
   return grass;
 }
 
-function dustField(seed: number, uniforms: Record<string, THREE.IUniform>) {
-  const random = fieldRandom(seed ^ 0x76ba3);
-  const positions = new Float32Array(60 * 3);
-  for (let i = 0; i < positions.length; i++) positions[i] = random();
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const material = new THREE.ShaderMaterial({
-    name: 'Sunlit pollen', uniforms, transparent: true, depthWrite: false,
-    vertexShader: `${field}
-      uniform float uTime; uniform vec3 uFocus; uniform sampler2D uLand;
-      varying float vLight;
-      void main() {
-        vec2 drift = vec2(uTime * .062 + .17 * sin(uTime*.48 + position.z*17.), uTime*.025);
-        vec2 offset = mod(position.xz*26. + drift - uFocus.xz + 13., 26.) - 13.;
-        vec2 p = uFocus.xz + offset;
-        float y = texture2D(uLand, (floor(p)+.5)*uInvSize).r * 6.;
-        y += .28 + position.y*1.05 + .15 * sin(uTime*.55 + position.z*28.);
-        vLight = sight(p) * (1.-smoothstep(9.,12.8,max(abs(offset.x),abs(offset.y))))
-               * (.14+.23*pow(.5+.5*sin(position.x*42. + uTime*.65),2.));
-        gl_Position = projectionMatrix * viewMatrix * vec4(p.x,y,p.y,1.);
-        gl_PointSize = 1.7 + 1.4*position.y;
-      }`,
-    fragmentShader: `varying float vLight;
-      void main() {
-        float a = (1.-smoothstep(.03,.5,length(gl_PointCoord-.5))) * vLight;
-        if (a < .016) discard;
-        gl_FragColor = vec4(.98,.74,.32,a);
-        ${output}
-      }`,
-  });
-  const dust = new THREE.Points(geometry, material);
-  dust.frustumCulled = false;
-  dust.name = 'Sunlit pollen';
-  return dust;
-}
-
 // Flat, terrain-hugging compacted-earth apron around every building (zero raised bulges / zero Z-fighting).
 export class AtmosphereFx {
   private readonly time = { value: 0 };
   private readonly focus = { value: new THREE.Vector3() };
   private readonly land: THREE.DataTexture;
   private readonly grass: ReturnType<typeof grassField>;
-  private readonly dust: ReturnType<typeof dustField>;
+  private readonly dust: SunlightMotes;
   private readonly decal: THREE.ShaderMaterial;
   private readonly foundations = new Map<EntityId, { mesh: THREE.Mesh; tufts: number[] }>();
   private readonly tuftsByTile = new Map<number, number[]>();
   private readonly pressures = new Map<number, Map<EntityId, number>>();
   private readonly bladeHeight: THREE.InstancedBufferAttribute;
+  private readonly woodland: THREE.InstancedBufferAttribute;
 
   constructor(scene: THREE.Scene, private readonly map: MapDocument, private readonly terrain: TerrainRig) {
     const { width, height } = map;
@@ -169,6 +131,8 @@ export class AtmosphereFx {
     this.bladeHeight = new THREE.InstancedBufferAttribute(new Float32Array(this.grass.count).fill(1), 1);
     this.bladeHeight.setUsage(THREE.DynamicDrawUsage);
     this.grass.geometry.setAttribute('bladeHeight', this.bladeHeight);
+    this.woodland = new THREE.InstancedBufferAttribute(new Float32Array(this.grass.count), 1);
+    this.grass.geometry.setAttribute('woodland', this.woodland);
     // A building changes only nearby tufts. The wind shader keeps its single draw call.
     const matrices = this.grass.instanceMatrix.array;
     for (let i = 0; i < this.grass.count; i++) {
@@ -177,7 +141,7 @@ export class AtmosphereFx {
       if (tufts) tufts.push(i);
       else this.tuftsByTile.set(tile, [i]);
     }
-    this.dust = dustField(map.seed, uniforms);
+    this.dust = new SunlightMotes(map, uniforms);
     scene.add(this.grass, this.dust);
     this.decal = new THREE.ShaderMaterial({
       name: 'Compacted earth', uniforms, transparent: true, depthWrite: false,
@@ -225,6 +189,25 @@ export class AtmosphereFx {
           ${output}
         }`,
     });
+  }
+
+  /** Low woodland groundcover persists in the clearing after a tree is felled. */
+  shadeWoodland(x: number, z: number, radius: number): void {
+    const matrices = this.grass.instanceMatrix.array;
+    for (let iz = Math.max(0, Math.floor(z-radius)); iz <= Math.min(this.map.height-1, Math.floor(z+radius)); iz++) {
+      for (let ix = Math.max(0, Math.floor(x-radius)); ix <= Math.min(this.map.width-1, Math.floor(x+radius)); ix++) {
+        const tufts = this.tuftsByTile.get(iz*this.map.width+ix);
+        if (!tufts) continue;
+        for (const tuft of tufts) {
+          const dx = matrices[16*tuft+12]! - x, dz = matrices[16*tuft+14]! - z;
+          const shade = 1 - THREE.MathUtils.smoothstep(dx*dx+dz*dz, 0, radius*radius);
+          if (shade > this.woodland.getX(tuft)) {
+            this.woodland.setX(tuft, shade);
+            this.woodland.needsUpdate = true;
+          }
+        }
+      }
+    }
   }
 
   addBuilding(id: EntityId, groundMarks: THREE.Group, base: BuildingBase, lightWear: boolean): void {
@@ -292,12 +275,14 @@ export class AtmosphereFx {
     mesh.renderOrder = 1;
     groundMarks.add(mesh);
     this.foundations.set(id, { mesh, tufts });
+    if (!lightWear) this.dust.addYard(id, base);
     if (tufts.length) this.bladeHeight.needsUpdate = true;
   }
 
   removeBuilding(id: EntityId): void {
     const patch = this.foundations.get(id);
     if (!patch) return;
+    this.dust.removeYard(id);
     patch.mesh.removeFromParent();
     patch.mesh.geometry.dispose();
     // Where yards overlap, each surviving building still presses the same blades.
@@ -332,6 +317,7 @@ export class AtmosphereFx {
   frame(elapsed: number, cameraTarget: THREE.Vector3): void {
     this.time.value = elapsed;
     this.focus.value.copy(cameraTarget);
+    this.dust.update();
   }
 
   dispose(): void {

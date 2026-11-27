@@ -18,6 +18,7 @@ import { constructionPower } from './civ-hooks.js';
 import { isMutualAlly } from './diplomacy.js';
 
 export interface EconomyContext {
+  candidates?: readonly SimEntity[];
   tick: number;
   entities: Map<EntityId, SimEntity>;
   players: Map<PlayerId, SimPlayerState>;
@@ -158,7 +159,8 @@ function workThisTick(numerator: number, denominator: number, tick: number): num
   const whole = Math.floor(numerator / denominator);
   const remainder = numerator % denominator;
   if (!remainder) return whole;
-  const phase = tick % denominator;
+  // Center the residue so even four stacked percent modifiers stay within exact integer precision.
+  const phase = (tick + Math.floor(denominator / 2)) % denominator - Math.floor(denominator / 2);
   return whole + Math.floor((phase + 1) * remainder / denominator) - Math.floor(phase * remainder / denominator);
 }
 
@@ -167,7 +169,7 @@ function foodSourcePercent(def: EntityDef): number {
     : def.tags.includes('herdable') ? 105 : def.tags.includes('berries') ? 95 : 100;
 }
 
-function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: SimPlayerState, ids: readonly EntityId[]): void {
+function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: SimPlayerState, candidates: readonly SimEntity[]): void {
   const site = e.targetEntityId === undefined ? undefined : ctx.entities.get(e.targetEntityId);
   if (!site || site.action === 'dead' || site.ownerId !== e.ownerId || site.isComplete) {
     assignGatherTarget(ctx.entities, ctx.getDef, e, def.gatherer && site?.ownerId === e.ownerId ? site : undefined);
@@ -194,8 +196,7 @@ function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: S
   ctx.onBuildingCompleted(site);
 
   if (siteDef.resourceNode?.isFarm) {
-    for (const id of ids) {
-      const builder = ctx.entities.get(id)!;
+    for (const builder of candidates) {
       if (builder.action === 'building' && builder.targetEntityId === site.id) {
         assignGatherTarget(ctx.entities, ctx.getDef, builder, ctx.getDef(builder).gatherer ? site : undefined);
       }
@@ -214,17 +215,15 @@ function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: S
 }
 
 export function stepEconomySystem(ctx: EconomyContext): void {
-  const orderedIds = Array.from(ctx.entities.keys()).sort((a, b) => a - b);
-
-  for (const id of orderedIds) {
-    const e = ctx.entities.get(id);
-    if (!e || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+  const candidates = ctx.candidates ?? [...ctx.entities.values()].sort((a, b) => a.id - b.id);
+  for (const e of candidates) {
+    if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
     const def = ctx.getDef(e);
     if (!def.gatherer && e.action !== 'building') continue;
     const owner = ctx.players.get(e.ownerId);
     if (!owner) continue;
     if (e.action === 'building') {
-      stepBuilder(ctx, e, def, owner, orderedIds);
+      stepBuilder(ctx, e, def, owner, candidates);
       continue;
     }
     if (!def.gatherer) continue;
@@ -296,9 +295,9 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       const edictPct = Math.max(0, 100 + (edictEffects(ctx.registry, owner)?.gatherRatePct ?? 0));
       const farmPct = nodeDef.resourceNode?.isFarm ? 100 + ctx.influenceBonusPct(node) : 100;
       const miningPct = resType === 'gold' || resType === 'stone' ? 100 + ctx.auraBonus(e, 'miningGatherPct') : 100;
-      e.gatherAccumMilli += resType === 'food'
-        ? workThisTick(baseRate * foodSourcePercent(nodeDef) * farmPct * edictPct, 1_000_000, ctx.tick)
-        : workThisTick(baseRate * miningPct * edictPct, 10_000, ctx.tick);
+      const sourcePct = nodeDef.gatherRateMultiplierPct ?? 100;
+      const localBonus = resType === 'food' ? foodSourcePercent(nodeDef) * farmPct : miningPct * 100;
+      e.gatherAccumMilli += workThisTick(baseRate * sourcePct * localBonus * edictPct, 100_000_000, ctx.tick);
       if (e.gatherAccumMilli >= MILLI_TILE) {
         const whole = Math.floor(e.gatherAccumMilli / MILLI_TILE);
         e.gatherAccumMilli -= whole * MILLI_TILE;

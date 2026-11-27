@@ -1,11 +1,11 @@
 import type { Vector3 } from 'three';
-import { MILLI_TILE, type CivilizationDef, type EntityDef, type EntityId, type EntityRenderState, type MapDocument, type PlayerHudState, type RenderSnapshot, type SimCommand } from '@empire/contracts';
+import { MILLI_TILE, type CivilizationDef, type EntityDef, type EntityId, type EntityRenderState, type MapDocument, type PlayerHudState, type SimCommand } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { AssetManager } from '../assets/asset-manager.js';
 import { SoundEngine } from '../audio/sound-engine.js';
 import type { MinimapRenderer } from '../render/minimap.js';
 import type { WorldRenderer, HoverBadgeInfo } from '../render/world-renderer.js';
-import type { ClientToWorkerMsg } from '../worker/sim.worker.js';
+import type { ClientBattleSnapshot, ClientToWorkerMsg } from '../worker/sim.worker.js';
 
 export const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 export const assets = new AssetManager();
@@ -19,10 +19,12 @@ class GameState {
   world: WorldRenderer | null = null;
   minimap: MinimapRenderer | null = null;
   currentMap: MapDocument | null = null;
-  latestSnapshot: RenderSnapshot | null = null;
+  latestSnapshot: ClientBattleSnapshot | null = null;
   readonly selectedIds = new Set<EntityId>();
   readonly controlGroups = new Map<number, EntityId[]>();
-  pendingBuildDefId: string | null = null;
+  pendingPlacement: { defId: string; advance?: Extract<SimCommand, { type: 'advance_age' }> } | null = null;
+  get pendingBuildDefId(): string | null { return this.pendingPlacement?.defId ?? null; }
+  set pendingBuildDefId(defId: string | null) { this.pendingPlacement = defId ? { defId } : null; }
   villagerBuildTab: BuildTab = 'eco';
   attackOrder: 'attack_move' | 'attack_ground' | null = null;
   get attackMoveMode(): boolean { return this.attackOrder === 'attack_move'; }
@@ -159,6 +161,13 @@ export function getSelectedEntities(): EntityRenderState[] {
     if (game.selectedIds.has(e.id)) list.push(e);
   }
   return list;
+}
+
+export function playSelectionSound(entity = getSelectedEntities()[0]): void {
+  if (!entity) return;
+  const { tags } = registry.getEntity(entity.defId);
+  if (entity.kind === 'building') sound.playSelectBuilding(entity.defId, tags);
+  else sound.playSelectUnit(tags);
 }
 
 export function centerOnTownCenter(): void {

@@ -2,7 +2,7 @@ import type { EntityId, EntityRenderState, Vec2i } from '@empire/contracts';
 import { buildingPlacementAt, issueContextOrder, issuePrimaryOrder, placeWallLine, updateCivicHover } from './battlefield-orders.js';
 import { pickEntityAtScreen, selectAllVisibleOfType, updateHoverFeedback } from './battlefield-picking.js';
 import {
-  canPlaceBuildingPreview, canvas, centerOnSelection, game, registry, setFlareMode, showToast, sound, syncOverlaySize,
+  canPlaceBuildingPreview, canvas, centerOnSelection, game, playSelectionSound, registry, setFlareMode, showToast, syncOverlaySize,
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 import { bindKeyboardInput } from './keyboard-input.js';
@@ -37,12 +37,18 @@ export function bindInputEvents(session: SessionController): void {
   const { devDrawer } = session;
   let lastClickTime = 0;
   let lastClickedEntityId: EntityId | null = null;
-  let dragMode: 'none' | 'select' | 'pan' = 'none';
+  let lastMiddleClickTime = 0;
+  let dragMode: 'none' | 'select' | 'pan' | 'orbit' = 'none';
+  let middlePointerId: number | null = null;
+  let middleMoved = false;
   let wallDrag: { id: number; defId: string; start: Vec2i; cells: Vec2i[]; horizontal?: boolean } | null = null;
   function previewBuilding(shift: boolean, rect: DOMRect): void {
     if (!game.world || !game.pendingBuildDefId) return;
     const pt = game.world.cameraRig.screenToWorld(pointerClientX, pointerClientY, rect);
-    if (!pt) return;
+    if (!pt) {
+      game.world.updateBuildGhost(0, 0, 1, 1, false);
+      return;
+    }
     const def = registry.getEntity(game.pendingBuildDefId);
     const { tileX, tileY, width, height, issue } = buildingPlacementAt(def, pt, shift);
     game.world.updateBuildGhost(tileX, tileY, width, height, true, !issue);
@@ -71,6 +77,25 @@ export function bindInputEvents(session: SessionController): void {
     wallDrag = null;
     game.world?.updateBuildGhost(0, 0, 1, 1, false);
   }
+  function cancelMiddleDrag(): void {
+    if (dragMode !== 'orbit' && dragMode !== 'pan') return;
+    if (middlePointerId !== null && canvas.hasPointerCapture(middlePointerId)) {
+      try { canvas.releasePointerCapture(middlePointerId); } catch {}
+    }
+    middlePointerId = null;
+    dragMode = 'none';
+    canvas.style.cursor = '';
+  }
+  const resetCameraOrbit = () => {
+    if (!game.world) return;
+    game.world.cameraRig.resetOrbit();
+    showToast('视角已重置为默认等距方向');
+  };
+  document.querySelector<HTMLElement>('.map-north')?.addEventListener('click', resetCameraOrbit);
+  document.querySelector<HTMLElement>('.map-north')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); resetCameraOrbit(); }
+  });
+  document.querySelector<HTMLElement>('.map-compass')?.addEventListener('click', resetCameraOrbit);
   let startX = 0;
   let startY = 0;
   let lastPanX = 0;
@@ -79,7 +104,7 @@ export function bindInputEvents(session: SessionController): void {
     game.selectedIds.clear();
     for (const id of ids) game.selectedIds.add(id);
     invalidateCommands();
-    sound.playSelectUnit();
+    playSelectionSound();
     updateHud();
   };
   selGridEl.addEventListener('click', event => {
@@ -94,6 +119,8 @@ export function bindInputEvents(session: SessionController): void {
   cgBarEl.addEventListener('dblclick', centerOnSelection);
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+  canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
   document.addEventListener('pointerleave', () => {
     pointerInsideWindow = false;
   });
@@ -104,14 +131,29 @@ export function bindInputEvents(session: SessionController): void {
     const rect = canvas.getBoundingClientRect();
 
     if (ev.button === 1) {
-      dragMode = 'pan';
+      ev.preventDefault();
+      dragMode = ev.shiftKey ? 'pan' : 'orbit';
+      middlePointerId = ev.pointerId;
+      middleMoved = false;
       lastPanX = ev.clientX;
       lastPanY = ev.clientY;
+      canvas.style.cursor = 'grabbing';
+      try { canvas.setPointerCapture(ev.pointerId); } catch {}
       return;
     }
 
     if (ev.button === 0) {
       const defId = game.pendingBuildDefId;
+      if (game.pendingPlacement?.advance && ev.shiftKey) {
+        const worker = pickEntityAtScreen(ev.clientX, ev.clientY);
+        if (worker?.ownerId === game.latestSnapshot.viewerPlayerId && worker.hp > 0 &&
+            registry.getEntity(worker.defId).tags.includes('villager')) {
+          const crew = game.latestSnapshot.entities.filter(e => game.selectedIds.has(e.id) &&
+            e.ownerId === worker.ownerId && registry.getEntity(e.defId).tags.includes('villager')).map(e => e.id);
+          chooseIds([...crew, worker.id]);
+          return;
+        }
+      }
       if (defId && registry.getEntity(defId).tags.includes('wall') && !devDrawer.getBrush().active && !game.flareMode) {
         const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
         if (pt) {
@@ -168,8 +210,18 @@ export function bindInputEvents(session: SessionController): void {
     }
     previewBuilding(ev.shiftKey, rect);
 
-    if (dragMode === 'pan') {
-      world.cameraRig.panByScreenDelta(ev.clientX - lastPanX, ev.clientY - lastPanY, rect.height);
+    if (dragMode === 'orbit') {
+      const dx = ev.clientX - lastPanX;
+      const dy = ev.clientY - lastPanY;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) middleMoved = true;
+      world.cameraRig.orbitByScreenDelta(dx, dy);
+      lastPanX = ev.clientX;
+      lastPanY = ev.clientY;
+    } else if (dragMode === 'pan') {
+      const dx = ev.clientX - lastPanX;
+      const dy = ev.clientY - lastPanY;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) middleMoved = true;
+      world.cameraRig.panByScreenDelta(dx, dy, rect.height);
       lastPanX = ev.clientX;
       lastPanY = ev.clientY;
     } else if (dragMode === 'select') {
@@ -200,6 +252,20 @@ export function bindInputEvents(session: SessionController): void {
       if (defId === game.pendingBuildDefId && !session.isModalOpen()) placeWallLine(defId, cells, ev.shiftKey);
       return;
     }
+    if ((dragMode === 'orbit' || dragMode === 'pan') && ev.button === 1) {
+      const wasStaticClick = !middleMoved;
+      cancelMiddleDrag();
+      if (wasStaticClick && world) {
+        const now = performance.now();
+        if (now - lastMiddleClickTime < 340) {
+          resetCameraOrbit();
+          lastMiddleClickTime = 0;
+        } else {
+          lastMiddleClickTime = now;
+        }
+      }
+      return;
+    }
     if (dragMode === 'select' && world && latestSnapshot) {
       selBoxEl.classList.add('hidden');
       const dx = Math.abs(ev.clientX - startX);
@@ -227,8 +293,7 @@ export function bindInputEvents(session: SessionController): void {
           }
           lastClickTime = now;
           lastClickedEntityId = hit.id;
-          if (hit.kind === 'building') sound.playSelectBuilding();
-          else sound.playSelectUnit();
+          playSelectionSound(hit);
         }
       } else {
         const minX = Math.min(startX, ev.clientX);
@@ -251,15 +316,20 @@ export function bindInputEvents(session: SessionController): void {
         const villagers = boxed.filter((u) => u.defId === 'villager');
         const chosen = ev.altKey ? villagers : military.length > 0 ? military : boxed;
         for (const u of chosen) game.selectedIds.add(u.id);
-        if (chosen.length > 0) sound.playSelectUnit();
+        if (chosen.length > 0) playSelectionSound(chosen[0]);
       }
       invalidateCommands();
       updateHud();
     }
     dragMode = 'none';
   });
-  canvas.addEventListener('pointercancel', cancelWallDrag);
-  canvas.addEventListener('lostpointercapture', cancelWallDrag);
+  const cancelActiveDrags = () => {
+    cancelWallDrag();
+    cancelMiddleDrag();
+  };
+  canvas.addEventListener('pointercancel', cancelActiveDrags);
+  canvas.addEventListener('lostpointercapture', cancelActiveDrags);
+  window.addEventListener('blur', cancelMiddleDrag);
 
   canvas.addEventListener(
     'wheel',

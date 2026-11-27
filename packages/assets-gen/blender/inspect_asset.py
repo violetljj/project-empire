@@ -1,4 +1,4 @@
-"""One-shot GLB inspection plate. All angles share one Cycles scene and one render."""
+"""Render a batch of GLB inspection plates, with one isolated scene and render per asset."""
 
 import json
 import math
@@ -379,18 +379,35 @@ def draw_card(path, views, entry, info):
     buf.free()
 
 
-def main():
-    if bpy.app.version != (5, 3, 0):
-        raise RuntimeError(f"Expected Blender 5.3.0; got {bpy.app.version_string}")
-    src, image, metadata = sys.argv[sys.argv.index("--")+1:]
-    source, output = Path(src).resolve(), Path(image).resolve()
-    entry = json.loads(metadata)
+def inspect_asset(source, output, entry):
+    # read_geometry resets all Blender datablocks before importing the next asset.
     points, pieces, result = read_geometry(source, entry)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".inspection-", dir=output.parent) as tmp:
         views = photograph(points, pieces, entry, result, Path(tmp)/"views.png")
-    draw_card(output,views,entry,result)
-    print("[asset-inspect] "+json.dumps(result,separators=(",",":"),allow_nan=False))
+    draw_card(output, views, entry, result)
+    return result
+
+
+def main():
+    if bpy.app.version != (5, 3, 0):
+        raise RuntimeError(f"Expected Blender 5.3.0; got {bpy.app.version_string}")
+    args = sys.argv[sys.argv.index("--") + 1:]
+    if len(args) == 2 and args[0] == "--batch":
+        batch = Path(args[1])
+        results = []
+        for job in json.loads(batch.read_text(encoding="utf-8")):
+            entry = job["entry"]
+            output = batch.parent / f"inspect_{entry['id']}.png"
+            try:
+                results.append(inspect_asset(Path(job["source"]), output, entry))
+            except Exception as exc:
+                raise RuntimeError(f"Failed to inspect {entry['id']}") from exc
+        (batch.parent / "reports.json").write_text(json.dumps(results, allow_nan=False), encoding="utf-8")
+    else:
+        source, output, metadata = args
+        result = inspect_asset(Path(source).resolve(), Path(output).resolve(), json.loads(metadata))
+        print("[asset-inspect] " + json.dumps(result, separators=(",", ":"), allow_nan=False))
 
 
 if __name__ == "__main__":

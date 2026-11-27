@@ -1,24 +1,56 @@
 import * as THREE from 'three';
-import { FogState, MILLI_TILE, type EntityId, type EntityRenderState, type RenderSnapshot } from '@empire/contracts';
+import { FogState, MILLI_TILE, TEAM_COLORS, type EntityId, type EntityRenderState, type RenderSnapshot } from '@empire/contracts';
 import type { TerrainRig } from './terrain-builder.js';
 import type { VfxSystem } from './vfx-system.js';
 
 const styles = new Map([['shield_wall', 1], ['forced_march', 2], ['volley_salvo', 3]]);
-const RIPPLE = 4, EDICT = 5;
+const RIPPLE = 4, EDICT = 5, COMMANDER = 6, WAYSTATION = 7;
+const teamInk = TEAM_COLORS.map(hex => new THREE.Color(hex));
+const neutralInk = new THREE.Color('#cfae74');
 interface Actor {
   entity: EntityRenderState;
   root: THREE.Group;
   fog: { state: number };
+  selectionRing: { visible: boolean };
   currentYaw: number;
   isTranslating: boolean;
 }
 interface Pulse { x: number; z: number; style: number; age: number; life: number }
 
+export function drawVeteranBadge(ctx: CanvasRenderingContext2D, x: number, y: number, rank: number): void {
+  const ace = rank === 3;
+  if (ace) {
+    // A small enamelled crest keeps the stars legible against snow and pale rooftops.
+    ctx.beginPath();
+    ctx.moveTo(x - 17, y - 13);
+    ctx.lineTo(x + 17, y - 13);
+    ctx.lineTo(x + 15, y - 2);
+    ctx.lineTo(x, y + 1);
+    ctx.lineTo(x - 15, y - 2);
+    ctx.closePath();
+    ctx.fillStyle = '#493821';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#dab575';
+    ctx.stroke();
+  }
+  const stars = ace ? '★★★' : rank === 2 ? '★★' : '★';
+  ctx.font = 'bold 11px Georgia, "Microsoft YaHei", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#554125';
+  ctx.strokeText(stars, x, y);
+  ctx.fillStyle = ace ? '#ffe4a0' : '#f9d88d';
+  ctx.fillText(stars, x, y);
+}
+
 // Project the patch onto precisely the same corners and diagonal as the terrain mesh.
 const vertexShader = `
   uniform highp sampler2D heights;
   varying vec2 mark, worldXZ;
-  varying float style, strength;
+  varying float style, strength, progress;
+  varying vec3 heraldry;
   void main() {
     vec2 centre = instanceMatrix[3].xz;
     ivec2 corner = clamp(ivec2(floor(centre) + position.xz), ivec2(0), textureSize(heights, 0)-1);
@@ -26,6 +58,8 @@ const vertexShader = `
     mark = (worldXZ - centre) / instanceMatrix[0].x;
     style = instanceMatrix[1].y;
     strength = instanceMatrix[2].z;
+    heraldry = vec3(instanceMatrix[0].yz, instanceMatrix[1].x);
+    progress = instanceMatrix[1].z;
     float y = texelFetch(heights, corner, 0).r + .055;
     gl_Position = projectionMatrix * viewMatrix * vec4(worldXZ.x, y, worldXZ.y, 1.);
   }`;
@@ -33,7 +67,8 @@ const fragmentShader = `
   uniform sampler2D vision;
   uniform float clock;
   varying vec2 mark, worldXZ;
-  varying float style, strength;
+  varying float style, strength, progress;
+  varying vec3 heraldry;
   float stroke(float d, float width, float aa) { return 1. - smoothstep(width, width+aa, abs(d)); }
   void main() {
     if (texelFetch(vision, ivec2(floor(worldXZ)), 0).b < .5) discard;
@@ -56,6 +91,15 @@ const fragmentShader = `
       float fire = stroke(r-chevron, .035, aa) * (.68+.22*sin(5.*clock));
       ink = mix(vec3(1.,.22,.035), gold, rim);
       alpha += fire;
+    } else if (style > 6.5) {
+      float turn = fract(a / 6.283185 + .25);
+      float arc = progress > 0. && progress < 1. ? step(turn, progress) : 0.;
+      float rail = stroke(r-.85, .027, aa);
+      ink = mix(heraldry, vec3(1.,.83,.42), arc * rail);
+      alpha = .8*rim + .23*halo + rail*(.13 + .86*arc);
+    } else if (style > 5.5) {
+      float dashes = smoothstep(-.55,-.05,cos(36.*a));
+      alpha = stroke(r-1., .004, aa) * (.18 + .62*dashes);
     } else if (style > 4.5) {
       float seal = stroke(r-.86, .007, aa);
       float rays = smoothstep(.80,.98,cos(24.*a)) * stroke(r-.89,.030,aa);
@@ -75,6 +119,9 @@ export class AbilityFx {
   private units: THREE.InstancedMesh;
   private royal: THREE.InstancedMesh;
   private readonly active: Actor[] = [];
+  private readonly commanders: Actor[] = [];
+  private readonly stations: Actor[] = [];
+  private readonly playerInk = new Map<number, THREE.Color>();
   private readonly pulses: Pulse[] = [];
 
   constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig,
@@ -88,7 +135,8 @@ export class AbilityFx {
     this.ink = new THREE.ShaderMaterial({ vertexShader, fragmentShader, transparent: true, depthWrite: false,
       uniforms: { heights: { value: this.heights }, vision: { value: terrain.fogTexture }, clock: { value: 0 } } });
     this.units = this.batch(new THREE.PlaneGeometry(6, 6, 6, 6).rotateX(-Math.PI / 2), 32);
-    this.royal = this.batch(new THREE.PlaneGeometry(14, 14, 14, 14).rotateX(-Math.PI / 2), 2);
+    this.royal = this.batch(new THREE.PlaneGeometry(14, 14, 14, 14).rotateX(-Math.PI / 2), 4);
+    this.royal.name = 'ability-ground-fields';
   }
 
   private batch(geometry: THREE.BufferGeometry, capacity: number): THREE.InstancedMesh {
@@ -105,16 +153,23 @@ export class AbilityFx {
     if (mesh.instanceMatrix.count >= count) return mesh;
     mesh.removeFromParent();
     mesh.dispose();
-    return this.batch(mesh.geometry, THREE.MathUtils.ceilPowerOfTwo(count));
+    const next = this.batch(mesh.geometry, THREE.MathUtils.ceilPowerOfTwo(count));
+    next.name = mesh.name;
+    return next;
   }
 
   sync(snapshot: RenderSnapshot, nodes: ReadonlyMap<EntityId, Actor>): void {
     const visible = (x: number, z: number) => snapshot.fogGrid[Math.floor(z)*snapshot.mapWidth + Math.floor(x)] === FogState.VISIBLE;
-    this.active.length = 0;
+    this.active.length = this.commanders.length = this.stations.length = 0;
+    this.playerInk.clear();
+    for (const p of snapshot.players) this.playerInk.set(p.playerId, teamInk[p.colorIndex] ?? neutralInk);
     for (const actor of nodes.values()) {
-      const ability = actor.entity.activeAbility;
-      if (actor.entity.kind === 'unit' && actor.fog.state === FogState.VISIBLE &&
-          ability && ability.remainingTicks > 0 && styles.has(ability.id)) this.active.push(actor);
+      if (actor.fog.state !== FogState.VISIBLE || actor.entity.hp <= 0) continue;
+      const { kind, activeAbility, veteranRank, defId } = actor.entity;
+      if (kind === 'unit') {
+        if (activeAbility && activeAbility.remainingTicks > 0 && styles.has(activeAbility.id)) this.active.push(actor);
+        if (veteranRank === 3) this.commanders.push(actor);
+      } else if (defId === 'trade_waystation') this.stations.push(actor);
     }
     for (let i = this.pulses.length - 1; i >= 0; i--) {
       const p = this.pulses[i]!;
@@ -137,12 +192,17 @@ export class AbilityFx {
     }
     const royals = this.pulses.filter(p => p.style === EDICT).length;
     this.units = this.reserve(this.units, this.active.length + this.pulses.length - royals);
-    this.royal = this.reserve(this.royal, royals);
+    this.royal = this.reserve(this.royal, royals + this.commanders.length + this.stations.length);
   }
 
-  private ring(mesh: THREE.InstancedMesh, x: number, z: number, radius: number, style: number, alpha: number): void {
-    // Each instance carries its radius, style and opacity in the unused scale axes.
+  private ring(mesh: THREE.InstancedMesh, x: number, z: number, radius: number, style: number, alpha: number,
+    color?: THREE.Color, progress = 0): void {
+    // The shader reads the axes as attributes; translation remains the map position.
     this.matrix.makeScale(radius, style, alpha).setPosition(x, 0, z);
+    if (color) {
+      const m = this.matrix.elements;
+      m[1] = color.r; m[2] = color.g; m[4] = color.b; m[6] = progress;
+    }
     mesh.setMatrixAt(mesh.count++, this.matrix);
   }
 
@@ -151,6 +211,15 @@ export class AbilityFx {
     const before = clock.value as number, now = before + dt;
     clock.value = now;
     this.units.count = this.royal.count = 0;
+    for (const { root, selectionRing } of this.commanders) {
+      if (root.visible) this.ring(this.royal, root.position.x, root.position.z, 4, COMMANDER, selectionRing.visible ? .92 : .48);
+    }
+    for (const { entity, root } of this.stations) {
+      if (!root.visible) continue;
+      const color = entity.waystationOwnerId === undefined ? neutralInk : this.playerInk.get(entity.waystationOwnerId) ?? neutralInk;
+      const radius = .62*Math.hypot(entity.footprintTilesX ?? 2, entity.footprintTilesY ?? 2) + .25;
+      this.ring(this.royal, root.position.x, root.position.z, radius, WAYSTATION, .96, color, entity.waystationCaptureProgress);
+    }
     for (const actor of this.active) {
       const { x, z } = actor.root.position;
       const style = styles.get(actor.entity.activeAbility!.id)!;
@@ -190,6 +259,6 @@ export class AbilityFx {
     }
     this.heights.dispose();
     this.ink.dispose();
-    this.active.length = this.pulses.length = 0;
+    this.active.length = this.pulses.length = this.commanders.length = this.stations.length = 0;
   }
 }

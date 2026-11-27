@@ -111,9 +111,30 @@ M8B_UNITS = {
     "hand_cannoneer": "火绳枪手", "petard": "攻城爆破手",
     "eagle_scout": "曦阳 · 鹰羽斥候", "nomad_horse_archer": "苍穹 · 游牧轻弓骑",
 }
-GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | M8B_BUILDINGS | {"farm":"麦田"},
+M10_BUILDINGS = {
+    "town_center_steppe_nomad_castle": "苍穹汗国 · 黄金大汗牙帐",
+    "town_center_east_asia_castle": "玄曜皇朝 · 重檐琉璃宫殿",
+    "town_center_desert_oasis_castle": "新月商邦 · 拱穹苏丹宫",
+    "town_center_nordic_viking_castle": "霜狼公国 · 霜石龙头王厅",
+    "town_center_byzantine_med_castle": "紫宸拜占庭 · 紫金圣穹宫廷",
+    "town_center_meso_sun_castle": "曦阳神国 · 羽蛇太阳神庙宫",
+    "house_west_europe_castle": "城堡时代 · 双山墙贵族民居",
+    "barracks_west_europe_castle": "城堡时代 · 双塔演武堡",
+    "landmark_feudal_eco": "皇家商会金库", "landmark_feudal_mil": "铁砧演武要塞",
+    "landmark_castle_eco": "帝国圣辉大修院", "landmark_castle_mil": "雄狮皇家军学院",
+    "landmark_imperial_eco": "万国大交易所", "landmark_imperial_mil": "皇家火药统帅部",
+    "trade_waystation": "古商道驿站", "field_stakes": "野战拒马阵",
+}
+M10_NATURE = {
+    "rich_gold_mine": "王者富金矿脉", "rich_stone_mine": "皇家富大理石矿",
+}
+M10_PROPS = {
+    "turret_boiling_oil": "滚油城防槽", "turret_springald": "城楼扭力弩台",
+    "turret_cannon": "城防加农炮座",
+}
+GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | M8B_BUILDINGS | M10_BUILDINGS | {"farm":"麦田"},
           "units": UNITS | SIEGE_SUPPORT | UNIQUE_UNITS | M8B_UNITS,
-          "nature": NATURE, "props": PROPS}
+          "nature": NATURE | M10_NATURE, "props": PROPS | M10_PROPS}
 
 # Stage the character's signature gesture for the HUD, using only poses in
 # the shipped GLB. Azimuth is measured from the front, elevation is always 38°.

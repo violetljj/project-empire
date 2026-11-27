@@ -82,6 +82,12 @@
 .tt-card-body { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .tt-card-name { font: 600 12px/1.3 var(--display); letter-spacing: .03em; }
 .tt-card-sub { color: var(--slate); font: 10px/1.25 var(--figures); }
+.tt-specialization {
+  align-self: flex-start; padding: 1px 5px; border-radius: 1px 5px 1px 5px;
+  color: var(--gold-hi); background: rgb(var(--gold-rgb) / .13);
+  border-left: 1px solid var(--gold); font: 600 10px/1.2 var(--display); white-space: nowrap;
+}
+.campaign-screen .tt-card:disabled { filter: saturate(.25); opacity: .7; cursor: help; }
 .tt-card.node-banned { opacity: .55; }
 .tt-card.node-banned .tt-card-name { color: #f0a59a; text-decoration: line-through; }
 .tt-card.node-banned .tt-card-sub { color: var(--crimson); }
@@ -90,7 +96,7 @@
 .tt-card.node-unique .tt-card-name { color: var(--gold-hi); }
 .tt-card.node-done .tt-card-sub { color: var(--emerald); }
 .tt-card.node-done .hud-svg { color: var(--emerald); background: rgba(127, 214, 160, .12); }
-.campaign-screen .tt-card:is(:hover, :focus-visible) { background: rgb(var(--gold-rgb) / .1); border-color: var(--line-strong); transform: translateX(2px); }
+.campaign-screen .tt-card:enabled:is(:hover, :focus-visible) { background: rgb(var(--gold-rgb) / .1); border-color: var(--line-strong); transform: translateX(2px); }
 .tt-dash { color: var(--slate-lo); font-size: 13px; padding: 4px; }
 .tt-inspector {
   flex: none; display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 10px 24px;

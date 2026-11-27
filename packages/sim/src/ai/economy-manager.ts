@@ -1,99 +1,22 @@
 import { AGE_ORDER, SIM_TPS, type EntityDef, type ResourceBundle, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
-import { milliToTile } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
+import { networkExtension } from './economic-districts.js';
+import { atWorkFace, HarvestSafety, harvestTrip, inspectSources, type Source } from './harvest-sites.js';
 
 const TYPES: readonly ResourceType[] = ['food', 'wood', 'gold', 'stone'];
 const zero = (): ResourceBundle => ({ food: 0, wood: 0, gold: 0, stone: 0 });
 const finished = (e: VisibleEntityView): boolean => (e.constructionProgress ?? 1) >= 1;
 const distance2 = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
-interface Source {
-  node: VisibleEntityView;
-  type: ResourceType;
-  capacity: number;
-  drop: VisibleEntityView;
-  haul2: number;
-  farm: boolean;
-}
-
 interface Assignment {
   type: ResourceType;
   nodeId: number;
   since: number;
-  checkpoint: Vec2i;
+  distance: number;
+  remaining: number;
   checkedAt: number;
-}
-
-function walkDistance(dx: number, dy: number): number {
-  return Math.max(dx, dy) + Math.trunc(Math.min(dx, dy) * 2 / 5);
-}
-
-/** Compare the approach and the first loaded trip, including the time spent filling the basket. */
-function harvestTrip(frame: AIFrame, worker: VisibleEntityView, source: Source, load: number): number {
-  const def = frame.defs.get(worker.defId)!;
-  const node = source.node;
-  const tags = frame.defs.get(node.defId)!.tags;
-  const productivity = tags.includes('huntable') ? 125 : tags.includes('herdable') ? 105 :
-    source.farm ? 90 : tags.includes('berries') ? 95 : 100;
-  const gatherer = def.gatherer!;
-  const workTicks = Math.ceil(gatherer.carryCapacity * 100_000 /
-    ((gatherer.gatherPerTickMilli[source.type] ?? 20) * productivity));
-  const drop = frame.defs.get(source.drop.defId)!.footprint;
-  const approach = walkDistance(Math.abs(worker.x - node.x), Math.abs(worker.y - node.y));
-  const haul = walkDistance(Math.max(0, Math.abs(node.x - source.drop.x) - (drop.tilesX ?? 1) * 500),
-    Math.max(0, Math.abs(node.y - source.drop.y) - (drop.tilesY ?? 1) * 500));
-  return workTicks * def.locomotion!.speedMilliPerTick + approach + haul + load * 1200;
-}
-
-/** Resource sources with at least one open working face and a friendly drop-off. */
-function inspectSources(frame: AIFrame): Source[] {
-  const { view, defs } = frame;
-  const drops = frame.own.filter(e => finished(e) && defs.get(e.defId)?.dropOffResources?.length);
-  const known = [...view.visibleResources, ...frame.own];
-  const blocked = new Set<number>();
-  for (const e of known) {
-    const fp = defs.get(e.defId)?.footprint;
-    if (!fp?.blocksMovement || fp.shape !== 'grid') continue;
-    const w = fp.tilesX ?? 1, h = fp.tilesY ?? 1;
-    const x = milliToTile(e.x - w * 500), y = milliToTile(e.y - h * 500);
-    for (let j = 0; j < h; j++) {
-      for (let i = 0; i < w; i++) blocked.add((y + j) * view.mapWidth + x + i);
-    }
-  }
-  const enemyWeapons = view.visibleEnemies.filter(e => {
-    const def = frame.enemyDefs.get(e.defId);
-    return def?.combat && !def.gatherer;
-  });
-  const sources: Source[] = [];
-  for (const node of known) {
-    if (!finished(node) || (node.resourceRemaining ?? 0) <= 0) continue;
-    const def = defs.get(node.defId), res = def?.resourceNode;
-    if (!def || !res) continue;
-    if (res.isFarm && node.ownerId !== view.playerId) continue;
-    if (enemyWeapons.some(enemy => distance2(enemy, node) < 5500 ** 2)) continue;
-    let capacity = res.isFarm ? 1 : res.maxGatherers;
-    if (def.footprint.blocksMovement) {
-      const x = milliToTile(node.x), y = milliToTile(node.y);
-      const open = (tx: number, ty: number) =>
-        tx >= 0 && ty >= 0 && tx < view.mapWidth && ty < view.mapHeight && !blocked.has(ty * view.mapWidth + tx);
-      const faces = Number(open(x - 1, y)) + Number(open(x + 1, y)) +
-        Number(open(x, y - 1)) + Number(open(x, y + 1));
-      capacity = Math.min(capacity, faces);
-    }
-    if (capacity <= 0) continue;
-    let drop: VisibleEntityView | undefined;
-    let haul2 = Infinity;
-    for (const e of drops) {
-      if (!defs.get(e.defId)?.dropOffResources?.includes(res.resourceType)) continue;
-      const d = distance2(e, node);
-      // A distant herd can be visible long after the scout left. Ten food per trip
-      // cannot sustain a cross-map commute. Plant local fields when local food runs out.
-      if (res.resourceType === 'food' && d > 14_000 ** 2) continue;
-      if (d < haul2 && frame.safeLeg(e, node)) { drop = e; haul2 = d; }
-    }
-    if (drop) sources.push({ node, type: res.resourceType, capacity, drop, haul2, farm: res.isFarm });
-  }
-  return sources.sort((a, b) => a.node.id - b.node.id);
+  returning: boolean;
+  deliveredAt?: number;
 }
 
 /** Largest remainder allocation, with resource order as the deterministic tie break. */
@@ -120,19 +43,33 @@ function apportion(count: number, demand: ResourceBundle, sources: readonly Sour
 export class EconomyManager {
   private readonly jobs = new Map<number, Assignment>();
   private readonly repairTargets = new Map<number, number>();
-  private readonly blockedJobs = new Map<number, { nodeId: number; until: number }>();
+  private readonly blockedJobs = new Map<number, { point: Vec2i; until: number }>();
+  private readonly unidentified = new Map<number, number>();
+  private readonly safety = new HarvestSafety();
+  private readonly depots = new Set<number>();
+  private readonly openings = new Map<number, number>();
   private cachedView?: AIFrame['view'];
   private cachedSources: Source[] = [];
 
+  harvestJob(workerId: number): ResourceType | undefined { return this.jobs.get(workerId)?.type; }
+
   private remember(worker: VisibleEntityView, source: Source, tick: number): void {
     this.jobs.set(worker.id, { type: source.type, nodeId: source.node.id, since: tick,
-      checkedAt: tick, checkpoint: { x: worker.x, y: worker.y } });
+      checkedAt: tick, distance: distance2(worker, source.node), remaining: source.node.resourceRemaining ?? 0, returning: false });
   }
 
   private sources(frame: AIFrame): Source[] {
     if (this.cachedView !== frame.view) {
+      const initial = !this.cachedView;
       this.cachedView = frame.view;
-      this.cachedSources = inspectSources(frame);
+      for (const [id, until] of this.openings) if (until <= frame.view.tick) this.openings.delete(id);
+      for (const e of frame.own) {
+        if (!finished(e) || !frame.defs.get(e.defId)?.dropOffResources?.length || this.depots.has(e.id)) continue;
+        this.depots.add(e.id);
+        if (!initial) this.openings.set(e.id, frame.view.tick + 280);
+      }
+      this.safety.observe(frame);
+      this.cachedSources = inspectSources(frame, this.safety);
     }
     return this.cachedSources;
   }
@@ -153,16 +90,27 @@ export class EconomyManager {
     return frame.buildings.find(def => def.tags.includes('house') && def.populationProvided > 0);
   }
 
-  expansion(frame: AIFrame): EntityDef | undefined {
+  expansion(frame: AIFrame, nextAgeCost?: ResourceBundle): EntityDef | undefined {
     const { view, home, workers } = frame;
     if (!home || !workers.length || frame.rules.microDepth === 0 ||
-        AGE_ORDER.indexOf(view.age) < AGE_ORDER.indexOf('castle')) return;
+        AGE_ORDER.indexOf(view.age) < AGE_ORDER.indexOf('feudal')) return;
     const centers = frame.own.filter(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
     if (centers.length !== 1 || !finished(centers[0]!)) return;
     if (view.visibleEnemies.some(e => frame.enemyDefs.get(e.defId)?.combat && distance2(e, home) <= 10_000 ** 2)) return;
     const center = frame.buildings.find(d => d.production?.canAdvanceAge);
     const foodPerWorker = frame.defs.get(workers[0]!.defId)?.cost?.food ?? 0;
-    if (center?.cost && frame.budget.canAfford(center.cost) && frame.budget.funds.food >= center.cost.food + 2 * foodPerWorker) return center;
+    if (!center?.cost || !frame.budget.canAfford(center.cost)) return;
+    const cash = frame.budget.funds;
+    if (view.age === 'feudal') {
+      const farmers = workers.filter(w => this.jobs.get(w.id)?.type === 'food').length;
+      // An extra queue needs working farms and room for two houses. Keep the
+      // next age's deposit intact if the existing town is close to paying it.
+      const house = frame.buildings.find(d => d.tags.includes('house'))?.cost?.wood ?? 0;
+      if (workers.length < 12 || farmers < 6 || cash.wood < center.cost.wood + 2 * house ||
+          cash.food < center.cost.food + 4 * foodPerWorker || (nextAgeCost &&
+          cash.food * 4 >= nextAgeCost.food * 3 && TYPES.some(k => cash[k] - center.cost![k] < nextAgeCost[k]))) return;
+    }
+    if (cash.food >= center.cost.food + 2 * foodPerWorker) return center;
   }
 
   repair(frame: AIFrame): void {
@@ -192,17 +140,22 @@ export class EconomyManager {
     }
   }
 
-  infrastructure(frame: AIFrame): { def: EntityDef; anchor?: VisibleEntityView } | undefined {
+  infrastructure(frame: AIFrame, demand?: ResourceBundle): { def: EntityDef; anchor?: VisibleEntityView } | undefined {
     if (!frame.home) return;
     const sources = this.sources(frame);
     const food = sources.filter(e => e.type === 'food' && e.haul2 <= 12_000 ** 2);
     const farms = frame.own.filter(e => frame.defs.get(e.defId)?.resourceNode?.isFarm);
-    const wantedFarmers = Math.max(2, Math.ceil(frame.workers.length / 2));
-    // Farms vanish from the view on depletion. Keep replacement capacity rising
-    // as nearby berries, herdables and game run out, before the food queue stalls.
-    const naturalFood = food.reduce((n, s) => n + (s.farm ? 0 : s.node.resourceRemaining ?? 0), 0);
-    if (naturalFood < 35 * wantedFarmers && farms.length < wantedFarmers &&
-        !farms.some(e => !finished(e))) {
+    const total = demand ? TYPES.reduce((sum, k) => sum + demand[k], 0) : 0;
+    const wantedFarmers = Math.max(1, demand && total ? Math.ceil(frame.workers.length * demand.food / total) :
+      Math.ceil(frame.workers.length / 2));
+    const basket = frame.workers[0] && frame.defs.get(frame.workers[0].defId)?.gatherer?.carryCapacity;
+    // A nearly empty bush or a crowded herd cannot feed a full crew for several
+    // more deposits. Seed one field as each projected gathering slot disappears.
+    // Reserve only reachable seats with several round trips left. A hunt almost
+    // twelve tiles out is an expedition, not a replacement for a garden at home.
+    const naturalSlots = food.reduce((sum, s) => sum + (s.farm || s.haul > 6500 ? 0 :
+      Math.min(s.capacity, Math.trunc((s.node.resourceRemaining ?? 0) / (4 * (basket ?? 10))))), 0);
+    if (naturalSlots + farms.length < wantedFarmers && !farms.some(e => !finished(e))) {
       const farm = frame.buildings.find(d => d.resourceNode?.isFarm);
       if (farm?.cost && frame.budget.canAfford(farm.cost)) {
         const foodDrop = frame.own.find(e => finished(e) && frame.defs.get(e.defId)?.tags.includes('drop_off') &&
@@ -210,7 +163,10 @@ export class EconomyManager {
         return { def: farm, anchor: foodDrop ?? frame.home };
       }
     }
-    if (frame.workers.length < 4) return;
+    const extension = networkExtension(frame);
+    if (extension) return { def: extension };
+    const villager = frame.workers[0] && frame.defs.get(frame.workers[0].defId);
+    if (frame.workers.length < 4 || !villager?.gatherer || !villager.locomotion) return;
     const active = new Map<number, number>();
     for (const worker of frame.workers) {
       const job = this.jobs.get(worker.id);
@@ -222,28 +178,90 @@ export class EconomyManager {
     let best: { def: EntityDef; anchor: VisibleEntityView } | undefined;
     let bestScore = 0;
     for (const source of sources) {
-      const holders = active.get(source.node.id) ?? 0;
-      if (!holders || source.farm || source.haul2 < frame.rules.campDistance ** 2) continue;
-      if (frame.own.some(e => !finished(e) && frame.defs.get(e.defId)?.dropOffResources?.includes(source.type))) continue;
+      const upcomingFood = frame.rules.microDepth >= 2 && source.type === 'food' && source.haul2 <= 12_000 ** 2 &&
+        wantedFarmers >= 3 && frame.defs.get(source.node.defId)?.tags.includes('huntable');
+      if ((!upcomingFood && !active.has(source.node.id)) || source.farm || source.haul2 < frame.rules.campDistance ** 2) continue;
+      if (frame.own.some(e => frame.defs.get(e.defId)?.dropOffResources?.includes(source.type) &&
+          (!finished(e) || (frame.defs.get(e.defId)?.tags.includes('drop_off') && distance2(e, source.node) < 6500 ** 2)))) continue;
       const camp = camps.find(d => d.dropOffResources?.includes(source.type));
       if (!camp) continue;
-      const reserves = sources.filter(other => other.type === source.type &&
-        distance2(other.node, source.node) <= 5000 ** 2).reduce((n, s) => n + (s.node.resourceRemaining ?? 0), 0);
-      if (reserves < 100) continue;
-      const score = holders * source.haul2 * Math.min(1000, reserves);
+      const cluster = sources.filter(s => s.type === source.type && distance2(s.node, source.node) <= 4500 ** 2);
+      const reserves = cluster.reduce((n, s) => n + (s.node.resourceRemaining ?? 0), 0);
+      const activeCrew = cluster.reduce((n, s) => n + (active.get(s.node.id) ?? 0), 0);
+      // The first hunting lodge has to be planned before anyone works there.
+      // Deduct the time to eat the herd already at home from its payback window.
+      const crew = upcomingFood ? Math.max(activeCrew,
+        Math.min(wantedFarmers, cluster.reduce((sum, s) => sum + s.capacity, 0))) : activeCrew;
+      // Amortize the construction over the next six minutes or until this patch
+      // runs dry. Compare workers' saved walking ticks with the ticks required to
+      // gather the camp's price, including one builder's own opportunity cost.
+      const speed = villager.locomotion.speedMilliPerTick;
+      const rate = Math.max(1, Math.trunc((villager.gatherer.gatherPerTickMilli[source.type] ?? 20) * source.ratePct / 100));
+      const capacity = villager.gatherer.carryCapacity;
+      const cycle = Math.ceil(1000 * capacity / rate) + Math.ceil(2 * source.haul / speed);
+      const nearbyFood = upcomingFood ? food.reduce((sum, s) =>
+        sum + (s.haul < 1800 && !s.farm ? s.node.resourceRemaining ?? 0 : 0), 0) : 0;
+      const horizon = Math.max(0, 360 * SIM_TPS - Math.trunc(1000 * nearbyFood / Math.max(1, crew * rate)));
+      const trips = Math.min(Math.trunc(reserves / capacity), Math.trunc(crew * horizon / cycle));
+      const savedTicks = Math.trunc(2 * Math.max(0, source.haul - 1000) / speed) * trips;
+      const paidTicks = TYPES.reduce((n, type) => n +
+        Math.ceil(1000 * camp.cost![type] / (villager.gatherer!.gatherPerTickMilli[type] ?? 20)), 0);
+      const woodAbundant = demand && demand[source.type] > 2 * demand.wood &&
+        frame.budget.funds.wood >= camp.cost!.wood + 2 * (frame.buildings.find(d => d.tags.includes('house'))?.cost?.wood ?? 0);
+      const score = savedTicks - (woodAbundant ? Math.ceil(paidTicks / 2) : paidTicks) -
+        Math.ceil(camp.buildTicks / villager.gatherer.buildPowerPerTick);
       if (score > bestScore) { best = { def: camp, anchor: source.node }; bestScore = score; }
     }
     return best;
   }
 
+  /** A starter crew can take one group order, including on a one-order casual turn. */
+  startCrew(frame: AIFrame): void {
+    const crew = frame.workers;
+    if (!crew.length || crew.some(w => w.action !== 'idle')) return;
+    const patches = this.sources(frame).filter(s => s.type === 'food' || s.type === 'wood');
+    const remaining = new Set(crew);
+    while (remaining.size) {
+      let best: Source | undefined, group: VisibleEntityView[] = [], bestTravel = Infinity;
+      for (const patch of patches) {
+        const reachable = [...remaining].filter(w => frame.safeLeg(w, patch.node))
+          .sort((a, b) => distance2(a, patch.node) - distance2(b, patch.node) || a.id - b.id)
+          .slice(0, patch.capacity);
+        if (!reachable.length) continue;
+        const travel = harvestTrip(frame, reachable[0]!, patch, 0);
+        if (!best || reachable.length > group.length || (reachable.length === group.length &&
+            (patch.type !== best.type ? patch.type === 'food' : travel < bestTravel))) {
+          best = patch; group = reachable; bestTravel = travel;
+        }
+      }
+      if (!best || !frame.budget.issue({ type: 'gather', playerId: frame.view.playerId,
+        entityIds: group.map(w => w.id), resourceEntityId: best.node.id })) break;
+      patches.splice(patches.indexOf(best), 1);
+      for (const worker of group) {
+        this.remember(worker, best, frame.view.tick);
+        remaining.delete(worker);
+      }
+    }
+  }
+
   gather(frame: AIFrame, demand: ResourceBundle): void {
     const sources = this.sources(frame);
+    const rich = frame.rules.microDepth > 0 && sources.some(source => source.ratePct > 100);
     const workers = frame.workers.filter(w => w.action !== 'building' && frame.budget.available(w.id));
     const live = new Set(frame.workers.map(w => w.id));
     for (const id of this.jobs.keys()) {
       if (!live.has(id)) { this.jobs.delete(id); this.blockedJobs.delete(id); }
     }
+    for (const id of this.unidentified.keys()) if (!live.has(id)) this.unidentified.delete(id);
     const quotas = apportion(workers.length, demand, sources);
+    // A town relying entirely on hunting can still lose its queue to the first
+    // housing bill. Start a wood line while food for the next worker is banked.
+    if (frame.rules.microDepth >= 2 && frame.view.age === AGE_ORDER[0] &&
+        sources.some(s => s.type === 'wood') && quotas.food > 1 &&
+        frame.view.resources.wood < 250 && workers.length >= 3) {
+      const reserve = Math.min(2, Math.trunc((workers.length + 1) / 4));
+      if (quotas.wood < reserve) { quotas.wood++; quotas.food--; }
+    }
     const employed = zero();
     const occupied = new Map<number, number>();
     const byId = new Map(sources.map(source => [source.node.id, source]));
@@ -251,50 +269,107 @@ export class EconomyManager {
       if (worker.action === 'building') this.jobs.delete(worker.id);
       const job = this.jobs.get(worker.id);
       if (!job || (worker.action !== 'gathering' && worker.action !== 'returning')) continue;
+      if (job.returning && worker.action === 'gathering') job.deliveredAt = frame.view.tick;
+      job.returning = worker.action === 'returning';
       if (frame.budget.available(worker.id)) employed[job.type]++;
       occupied.set(job.nodeId, (occupied.get(job.nodeId) ?? 0) + 1);
     }
-    // Finishing a field starts its builder farming without an AI gather command.
-    // Adopt visible cultivators before allocating vacant fields to idle workers.
-    const farms = sources.filter(s => s.farm);
+    // F6 can hand us an entire working town. Adopt a visible job only when
+    // the reachable faces agree on the resource. Give workers already on the
+    // approach time to reach it before treating their assignment as unknown.
     for (const worker of frame.workers) {
-      if (worker.action !== 'gathering' || this.jobs.has(worker.id)) continue;
-      const field = farms.find(s => !occupied.has(s.node.id) && distance2(worker, s.node) <= 1100 ** 2);
-      if (!field) continue;
-      this.remember(worker, field, frame.view.tick);
-      occupied.set(field.node.id, 1);
-      if (frame.budget.available(worker.id)) employed[field.type]++;
+      if (worker.action !== 'gathering' || this.jobs.has(worker.id)) {
+        this.unidentified.delete(worker.id);
+        continue;
+      }
+      const faces = sources.filter(s => (occupied.get(s.node.id) ?? 0) < s.capacity && atWorkFace(frame, worker, s));
+      const face = faces.sort((a, b) => distance2(worker, a.node) - distance2(worker, b.node) || a.node.id - b.node.id)[0];
+      if (face && faces.every(s => s.type === face.type)) {
+        this.remember(worker, face, frame.view.tick);
+        this.unidentified.delete(worker.id);
+        occupied.set(face.node.id, 1 + (occupied.get(face.node.id) ?? 0));
+        if (frame.budget.available(worker.id)) employed[face.type]++;
+      } else {
+        if (!this.unidentified.has(worker.id)) this.unidentified.set(worker.id, frame.view.tick);
+      }
     }
     // Idle/rallied new workers get the first actions. Do not intercept a deposit.
     const order = [...workers].sort((a, b) => Number(this.jobs.has(a.id)) - Number(this.jobs.has(b.id)) || a.id - b.id);
     for (const worker of order) {
       if (worker.action === 'returning') continue;
+      const firstSeen = this.unidentified.get(worker.id);
+      if (firstSeen !== undefined && frame.view.tick - firstSeen < 160) continue;
       const job = this.jobs.get(worker.id);
       const current = worker.action === 'gathering' ? job : undefined;
       const oldSource = current && byId.get(current.nodeId);
       let stalled = false;
-      if (current && oldSource && frame.view.tick - current.checkedAt >= 320) {
-        stalled = distance2(worker, current.checkpoint) < 450 ** 2 &&
-          distance2(worker, oldSource.node) > 1500 ** 2;
-        current.checkpoint = { x: worker.x, y: worker.y };
+      if (current && oldSource && frame.view.tick - current.checkedAt >= 160) {
+        const distance = distance2(worker, oldSource.node);
+        const remaining = oldSource.node.resourceRemaining ?? 0;
+        stalled = (current.deliveredAt ?? -Infinity) < current.checkedAt && distance + 500 ** 2 >= current.distance &&
+          (!atWorkFace(frame, worker, oldSource) || current.remaining === remaining);
+        current.distance = distance;
+        current.remaining = remaining;
         current.checkedAt = frame.view.tick;
-        if (stalled) this.blockedJobs.set(worker.id, { nodeId: current.nodeId, until: frame.view.tick + 1200 });
+        if (stalled) this.blockedJobs.set(worker.id, { point: { x: oldSource.node.x, y: oldSource.node.y }, until: frame.view.tick + 900 });
       }
       if (current && oldSource && !stalled && frame.safeLeg(worker, oldSource.node)) {
         const stock = frame.view.resources[current.type];
-        const imbalance = stock >= 300 && TYPES.some(r => quotas[r] > employed[r] && frame.view.resources[r] * 3 < stock);
-        if (employed[current.type] <= quotas[current.type] ||
-            frame.view.tick - current.since < (imbalance ? 3 : 30) * SIM_TPS) continue;
+        const surplus = stock >= 300 && TYPES.some(r => quotas[r] > employed[r] && frame.view.resources[r] * 3 < stock);
+        const gatherer = frame.defs.get(worker.defId)!.gatherer!;
+        const loadTicks = Math.ceil(1000 * gatherer.carryCapacity / (gatherer.gatherPerTickMilli[current.type] ?? 20));
+        const justUnloaded = current.deliveredAt === frame.view.tick;
+        // A new camp improves the haul immediately. Reassign established miners
+        // at a deposit boundary when scouting reveals a faster seam.
+        const newDepot = frame.rules.microDepth >= 2 && this.openings.size > 0 && !this.openings.has(oldSource.depotId);
+        const compareOre = rich && justUnloaded && (current.type === 'gold' || current.type === 'stone');
+        if ((newDepot || compareOre) && employed[current.type] <= quotas[current.type]) {
+          let next: Source | undefined;
+          let price = Math.trunc(harvestTrip(frame, worker, oldSource, 0, 3) * 94 / 100);
+          for (const s of sources) {
+            const load = occupied.get(s.node.id) ?? 0;
+            if (!(newDepot && this.openings.has(s.depotId)) && !(compareOre && s.ratePct > oldSource.ratePct)) continue;
+            if (s.type !== current.type || load >= s.capacity ||
+                (s.node.resourceRemaining ?? 0) < 3 * gatherer.carryCapacity || !frame.safeLeg(worker, s.node)) continue;
+            if (s.ratePct > 100 && this.safety.exposed(s.node, worker, 0)) continue;
+            const trial = harvestTrip(frame, worker, s, load, 3);
+            if (trial < price) { next = s; price = trial; }
+          }
+          if (next && frame.budget.issue({ type: 'gather', playerId: frame.view.playerId,
+              entityIds: [worker.id], resourceEntityId: next.node.id })) {
+            occupied.set(oldSource.node.id, Math.max(0, (occupied.get(oldSource.node.id) ?? 1) - 1));
+            occupied.set(next.node.id, (occupied.get(next.node.id) ?? 0) + 1);
+            this.remember(worker, next, frame.view.tick);
+            continue;
+          }
+        }
+        // During a normal change of priorities let the current basket finish.
+        // An extreme stock surplus warrants an immediate shift to the scarce good.
+        if (employed[current.type] <= quotas[current.type] || (!justUnloaded &&
+            frame.view.tick - current.since < (surplus ? 3 * SIM_TPS : loadTicks + 6 * SIM_TPS))) continue;
       }
       let best: Source | undefined, bestNeed = -Infinity, bestTravel = Infinity;
       for (const source of sources) {
         const load = (occupied.get(source.node.id) ?? 0) - Number(current?.nodeId === source.node.id);
         if (load >= source.capacity) continue;
         const blocked = this.blockedJobs.get(worker.id);
-        if (blocked?.nodeId === source.node.id && blocked.until > frame.view.tick) continue;
-        const need = quotas[source.type] - employed[source.type] + Number(current?.type === source.type);
-        if (need < bestNeed || need <= 0 || !frame.safeLeg(worker, source.node)) continue;
-        const travel = frame.rules.microDepth >= 2 ? harvestTrip(frame, worker, source, load) :
+        if (blocked && blocked.until > frame.view.tick && distance2(blocked.point, source.node) < 900 ** 2) continue;
+        const deficit = quotas[source.type] - employed[source.type] + Number(current?.type === source.type);
+        if (deficit <= 0) continue;
+        // Displaced foragers often still carry food. Let them relocate to a
+        // safe patch of the same resource before switching professions.
+        const sameLoad = job?.type === source.type && (!current || !oldSource || stalled);
+        const need = deficit + (sameLoad ? workers.length : 0);
+        if (need < bestNeed || !frame.safeLeg(worker, source.node) ||
+            (source.ratePct > 100 && this.safety.exposed(source.node, worker, 0))) continue;
+        let nearby = 0;
+        if (frame.rules.microDepth >= 2 && frame.defs.get(source.node.defId)?.footprint.shape === 'circle') {
+          for (const [id, count] of occupied) {
+            const neighbor = byId.get(id);
+            if (id !== source.node.id && neighbor && distance2(source.node, neighbor.node) < 1200 ** 2) nearby += count;
+          }
+        }
+        const travel = frame.rules.microDepth >= 2 || rich ? harvestTrip(frame, worker, source, load + nearby) :
           distance2(worker, source.node) + source.haul2 + 7_000_000 * load;
         if (need > bestNeed || travel < bestTravel) { best = source; bestNeed = need; bestTravel = travel; }
       }

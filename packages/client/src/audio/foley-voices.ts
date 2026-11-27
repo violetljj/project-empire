@@ -1,0 +1,127 @@
+type Mode = readonly [frequencyRatio: number, amplitude: number, decay: number];
+
+// Modal frequencies and independent ring times distinguish hollow timber, a thin
+// steel edge and bronze. The bell's split second mode gives a slow audible beat.
+const WOOD: readonly Mode[] = [[1, 1, 0.13], [2.68, 0.39, 0.072], [5.16, 0.21, 0.034]];
+export const STEEL: readonly Mode[] = [[1, 1, 0.24], [1.54, 0.53, 0.15], [2.71, 0.19, 0.07]];
+export const BELL: readonly Mode[] = [
+  [1, 0.88, 3.4], [2, 0.63, 2.7], [2.012, 0.22, 2.5],
+  [2.4, 0.58, 2.05], [3, 0.37, 1.5], [4.18, 0.22, 0.88], [5.43, 0.1, 0.47],
+];
+
+function variation(): number {
+  return 0.94 + Math.random() * 0.12;
+}
+
+/** One placement per gesture keeps the harmonics of a hoof, blade or bell together. */
+export class FoleyVoices {
+  private gesture?: { pan: StereoPannerNode; gain: number; sources: number };
+  private readonly noise: AudioBuffer;
+  private readonly hornWave: PeriodicWave;
+  private readonly nextCue = new Map<string, number>();
+
+  constructor(private readonly ctx: BaseAudioContext, private readonly output: AudioNode) {
+    this.noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 1.25), ctx.sampleRate);
+    const samples = this.noise.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    const harmonics = new Float32Array([0, 1, 0.59, 0.42, 0.26, 0.22, 0.12, 0.07, 0.035]);
+    this.hornWave = ctx.createPeriodicWave(new Float32Array(harmonics.length), harmonics);
+  }
+
+  protected cue(key: string, interval: number, play: (time: number, pitch: number) => void,
+                pan = (Math.random() - 0.5) * 0.32, gain = 1): void {
+    const now = this.ctx.currentTime;
+    if (gain <= 0 || now < (this.nextCue.get(key) ?? 0)) return;
+    this.nextCue.set(key, now + interval);
+    const placement = this.ctx.createStereoPanner();
+    placement.pan.value = Math.max(-1, Math.min(1, pan));
+    placement.connect(this.output);
+    const gesture = { pan: placement, gain: Math.min(1, gain), sources: 0 };
+    this.gesture = gesture;
+    try {
+      play(now + 0.004, variation());
+    } finally {
+      this.gesture = undefined;
+      if (!gesture.sources) placement.disconnect();
+    }
+  }
+
+  private envelope(source: AudioScheduledSourceNode, time: number, life: number, level: number,
+                   attack = 0.003, filter?: BiquadFilterNode, hold = 0): void {
+    const gesture = this.gesture!;
+    gesture.sources++;
+    level *= gesture.gain;
+    const amp = this.ctx.createGain();
+    amp.gain.setValueAtTime(0, time);
+    amp.gain.linearRampToValueAtTime(level, time + attack);
+    if (hold) amp.gain.setValueAtTime(level, time + attack + hold);
+    amp.gain.exponentialRampToValueAtTime(level * 0.001, time + life - 0.002);
+    amp.gain.linearRampToValueAtTime(0, time + life);
+    if (filter) source.connect(filter).connect(amp);
+    else source.connect(amp);
+    amp.connect(gesture.pan);
+    source.onended = () => {
+      source.disconnect();
+      filter?.disconnect();
+      amp.disconnect();
+      if (--gesture.sources === 0) gesture.pan.disconnect();
+    };
+  }
+
+  tone(time: number, hz: number, life: number, level: number, endHz = hz): void {
+    const osc = this.ctx.createOscillator();
+    osc.frequency.setValueAtTime(hz, time);
+    if (endHz !== hz) osc.frequency.exponentialRampToValueAtTime(endHz, time + life * 0.8);
+    this.envelope(osc, time, life, level);
+    osc.start(time);
+    osc.stop(time + life + 0.006);
+  }
+
+  modes(time: number, base: number, level: number, modes: readonly Mode[]): void {
+    for (const [ratio, amplitude, decay] of modes) this.tone(time, base * ratio, decay, amplitude * level);
+  }
+
+  friction(time: number, life: number, startHz: number, endHz: number, level: number,
+                   type: BiquadFilterType = 'bandpass', attack = 0.003): void {
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = 0.85;
+    const drift = variation();
+    filter.frequency.setValueAtTime(startHz * drift, time);
+    filter.frequency.exponentialRampToValueAtTime(endHz * drift, time + life);
+    this.envelope(src, time, life, level, attack, filter);
+    // Each scrape takes a different section of the one shared noise recording.
+    src.start(time, Math.random() * (this.noise.duration - life), life);
+  }
+
+  timber(time: number, hz: number, level: number): void {
+    this.modes(time, hz, level, WOOD);
+    this.friction(time, 0.035, 1780, 630, level * 0.8);
+  }
+
+  pluck(time: number, hz: number, level: number, life = 0.4): void {
+    this.tone(time, hz * 1.012, life, level, hz);
+    this.tone(time, hz * 2, life * 0.475, level * 0.41);
+    this.tone(time, hz * 3.01, life * 0.23, level * 0.24);
+    this.friction(time, 0.019, 2300, 1100, level * 0.4);
+  }
+
+  horn(time: number, hz: number, life: number, level: number): void {
+    const reed = this.ctx.createOscillator();
+    reed.setPeriodicWave(this.hornWave);
+    reed.frequency.setValueAtTime(hz * 0.97, time);
+    reed.frequency.exponentialRampToValueAtTime(hz, time + 0.065);
+    const bell = this.ctx.createBiquadFilter();
+    bell.type = 'lowpass';
+    bell.Q.value = 0.6;
+    bell.frequency.setValueAtTime(510, time);
+    bell.frequency.exponentialRampToValueAtTime(1580, time + life * 0.35);
+    bell.frequency.exponentialRampToValueAtTime(640, time + life);
+    this.envelope(reed, time, life, level, 0.07, bell, life * 0.34);
+    this.friction(time, 0.11, 940, 550, level * 0.26, 'bandpass', 0.022);
+    reed.start(time);
+    reed.stop(time + life + 0.006);
+  }
+}

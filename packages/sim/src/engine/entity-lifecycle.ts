@@ -1,8 +1,10 @@
 import { AGE_ORDER, MILLI_TILE, type AgeId, type PlayerId } from '@empire/contracts';
 import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import type { applyAgeBranch } from '../systems/abilities-edicts.js';
 import { onCivAgeUp, onCivBuildingComplete } from '../systems/civ-hooks.js';
 import { veteranHitPoints } from '../systems/combat.js';
+import { recomputeProsperity } from '../systems/m10a-depth.js';
 import { dropHeldRelics } from '../systems/relic-monk.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { getElevationAtTile, type EngineState } from './engine-state.js';
@@ -70,6 +72,9 @@ export function spawnEntityAtTile(
   };
 
   engine.entities.set(id, entity);
+  if (owner && isComplete && (def.prosperityPoints || def.tags.includes('town_center'))) {
+    recomputeProsperity(engine, owner);
+  }
   state.pendingEvents.push({
     type: 'entity_spawned',
     tick: engine.tick,
@@ -88,6 +93,10 @@ export function killEntity(engine: SimEngine, state: EngineState, entity: SimEnt
   entity.hp = 0;
   entity.action = 'dead';
   const def = engine.getDefForEntity(entity);
+  const owner = engine.players.get(entity.ownerId);
+  if (owner && entity.isComplete && (def.prosperityPoints || def.tags.includes('town_center'))) {
+    recomputeProsperity(engine, owner);
+  }
   if (def.footprint.blocksMovement && entity.tileX !== undefined && entity.tileY !== undefined) {
     engine.nav.stampObstacle(entity.tileX, entity.tileY, def.footprint.tilesX ?? 1,
       def.footprint.tilesY ?? 1, -1, def.footprint.isGate ? engine.players.get(entity.ownerId)?.team : undefined);
@@ -138,27 +147,31 @@ export function resourceDepleted(engine: SimEngine, state: EngineState, node: Si
   });
 }
 
+/** Promotions compound independently of permanent upgrades. Keep the existing wound deficit. */
+export function refreshEntityHealth(engine: SimEngine, entity: SimEntity): void {
+  const baseMax = engine.getDefForEntity(entity).health?.maxHp ?? 100;
+  const newMax = veteranHitPoints(baseMax, entity.veteranRank ?? 0);
+  entity.hp = Math.max(1, Math.min(newMax, entity.hp + newMax - entity.maxHp));
+  entity.maxHp = newMax;
+}
+
 export function rebuildResolvedDefs(engine: SimEngine, player: SimPlayerState): void {
   const branches = new Set(Object.values(player.chosenAgeBranches ?? {}));
-  const increasedHp = new Map<string, number>();
+  const changedHp = new Set<string>();
   for (const defId of engine.registry.entities.keys()) {
     const previous = player.resolvedDefs.get(defId)?.health?.maxHp;
-    const def = engine.registry.resolveEntityDef(defId, player.civId, player.age, player.researchedTechIds, branches);
+    const def = engine.registry.resolveEntityDef(defId, player.civId, player.age, player.researchedTechIds, branches,
+      player.economicPolicyId, player.doctrineId);
     player.resolvedDefs.set(defId, def);
-    if (previous !== undefined && def.health && def.health.maxHp > previous) {
-      increasedHp.set(defId, def.health.maxHp);
+    if (previous !== undefined && def.health && def.health.maxHp !== previous) {
+      changedHp.add(defId);
     }
   }
-  if (!increasedHp.size) return;
+  if (!changedHp.size) return;
   for (const entity of engine.entities.values()) {
-    if (entity.ownerId !== player.playerId || entity.action === 'dead') continue;
-    const baseMax = increasedHp.get(entity.defId);
-    if (baseMax === undefined) continue;
-    // Promotions compound independently of permanent upgrades. Keep the existing wound deficit.
-    const newMax = veteranHitPoints(baseMax, entity.veteranRank ?? 0);
-    if (newMax <= entity.maxHp) continue;
-    entity.hp += newMax - entity.maxHp;
-    entity.maxHp = newMax;
+    if (entity.ownerId === player.playerId && entity.action !== 'dead' && changedHp.has(entity.defId)) {
+      refreshEntityHealth(engine, entity);
+    }
   }
 }
 
@@ -191,12 +204,14 @@ export function setAge(engine: SimEngine, state: EngineState, player: SimPlayerS
   if (advancing) onCivAgeUp(engine, state.pendingEvents, player);
 }
 
-export function buildingCompleted(engine: SimEngine, state: EngineState, site: SimEntity): void {
+export function buildingCompleted(engine: SimEngine, state: EngineState, site: SimEntity, advance: typeof applyAgeBranch): void {
   recomputePopulations(engine, state);
   const owner = engine.players.get(site.ownerId);
   if (owner) {
     owner.score += 100;
     onCivBuildingComplete(engine, state.pendingEvents, owner, site);
+    recomputeProsperity(engine, owner);
+    if (site.landmarkAgeTarget) advance(engine, state, owner, site.landmarkAgeTarget, site.landmarkBranchId, site);
   }
   state.pendingEvents.push({ type: 'building_completed', tick: engine.tick,
     entityId: site.id, defId: site.defId, ownerId: site.ownerId });

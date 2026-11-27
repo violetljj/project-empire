@@ -1,79 +1,195 @@
 import * as THREE from 'three';
 import type { MapDocument } from '@empire/contracts';
-import type { AssetManager } from '../assets/asset-manager.js';
-import type { TerrainRig } from './terrain-builder.js';
+import { fogPaletteUniforms } from './scene-palette.js';
+import { FOG_GLSL, type TerrainRig } from './terrain-builder.js';
 
-function rushLeaves(): THREE.BufferGeometry {
-  const verts: number[] = [], colors: number[] = [], indices: number[] = [];
-  const straw = new THREE.Color('#bbc078');
-  const olive = new THREE.Color('#727943');
-  const base = new THREE.Color('#545c36');
-  for (let i = 0; i < 16; i++) {
-    const a = i * 2.40, dx = Math.cos(a), dz = Math.sin(a);
-    const reach = 0.10 + (i % 5) * 0.032, h = 0.29 + ((i * 3) % 7) * 0.048;
-    const x = dx * 0.12, z = dz * 0.12, width = 0.016 + (i % 3) * 0.006;
-    const c = i % 4 === 0 ? straw : olive;
-    const k = verts.length / 3;
-    verts.push(x - dz * width, 0, z + dx * width, x + dz * width, 0, z - dx * width,
-      x + dx * reach * 0.34 - dz * width, h * 0.70, z + dz * reach * 0.34 + dx * width,
-      x + dx * reach * 0.34 + dz * width, h * 0.70, z + dz * reach * 0.34 - dx * width,
-      x + dx * reach, h, z + dz * reach);
-    for (const col of [base, base, c, c, straw]) colors.push(col.r, col.g, col.b);
-    indices.push(k, k + 1, k + 2, k + 2, k + 1, k + 3, k + 2, k + 3, k + 4);
+const neighbours = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+
+function reedClump(): THREE.BufferGeometry {
+  const vertices: number[] = [], colors: number[] = [], indices: number[] = [];
+  const root = new THREE.Color('#51633f'), leaf = new THREE.Color('#889957'), tip = new THREE.Color('#bfbb72');
+  const stalk = new THREE.Color('#ad9f60'), husk = new THREE.Color('#725538');
+  function vertex(x: number, y: number, z: number, c: THREE.Color) {
+    vertices.push(x, y, z); colors.push(c.r, c.g, c.b);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  // A folded midrib catches a thin sunlit edge as the leaves turn in the wind.
+  for (let i = 0; i < 12; i++) {
+    const angle = i * 2.4, dx = Math.cos(angle), dz = Math.sin(angle);
+    const reach = .11 + (i % 5) * .03, height = .28 + ((i * 3) % 7) * .045;
+    const width = .023 + (i % 3) * .005, x = dx * .058, z = dz * .058;
+    const k = vertices.length / 3, midX = x + dx * reach * .36, midZ = z + dz * reach * .36;
+    vertex(x - dz * width, -.012, z + dx * width, root);
+    vertex(x + dz * width, -.012, z - dx * width, root);
+    vertex(midX - dz * width, height * .68, midZ + dx * width, leaf);
+    vertex(midX + dx * .016, height * .70, midZ + dz * .016, tip);
+    vertex(midX + dz * width, height * .68, midZ - dx * width, leaf);
+    vertex(x + dx * reach, height, z + dz * reach, tip);
+    indices.push(k,k+1,k+3, k,k+3,k+2, k+3,k+1,k+4, k+2,k+3,k+5, k+3,k+4,k+5);
+  }
+  for (let i = 0; i < 3; i++) {
+    const a = i * 2.4 + .57, scale = .82 + .12 * i;
+    const rings = [[0,.011,root], [.44,.009,stalk], [.45,.024,husk], [.56,.021,husk],
+      [.575,.007,stalk], [.61,.001,tip]] as const;
+    for (let j = 0; j < rings.length; j++) {
+      const [y, radius, c] = rings[j]!;
+      const k = vertices.length / 3;
+      for (let s = 0; s < 5; s++) {
+        const az = s * Math.PI * .4;
+        vertex(Math.cos(a) * (.072 + y * .09) + radius * Math.cos(az), y * scale,
+          Math.sin(a) * (.072 + y * .09) + radius * Math.sin(az), c);
+        if (j) {
+          const next = (s + 1) % 5;
+          indices.push(k-5+s, k+s, k+next, k-5+s, k+next, k-5+next);
+        }
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function pebble(): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(1, 8, 5);
+  const p = g.getAttribute('position'), colors = new Float32Array(p.count * 3);
+  const silt = new THREE.Color('#6d6758'), quartz = new THREE.Color('#b5b1a0'), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const round = 1 + .08 * Math.sin(3*x + 2*z) + .04 * Math.cos(4*z - y);
+    p.setXYZ(i, x * round + .08 * y, y * (1 - .10 * Math.abs(z)), z * round);
+    c.copy(silt).lerp(quartz, THREE.MathUtils.clamp(.44 + y*.43 + .07*Math.sin(5*x+3*y), 0, 1)).toArray(colors, i*3);
+  }
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  g.setIndex(indices);
   g.computeVertexNormals();
   return g;
 }
 
-/** Spaced groups sit on the dry lip of the bank; crossings and starting resources stay clear. */
-export function buildRiverbankProps(map: MapDocument, assets: AssetManager, terrain: TerrainRig, occupied: ReadonlySet<number>) {
-  const spots: Array<{ x: number; z: number; rank: number }> = [];
-  const offsets = [[1,0], [0,1], [-1,0], [0,-1]] as const;
-  for (let z = 1; z < map.height - 1; z++) {
-    for (let x = 1; x < map.width - 1; x++) {
-      const index = z * map.width + x;
-      const land = map.terrain[index];
-      if (occupied.has(index) || !land || !['sand', 'grass', 'meadow', 'dirt'].includes(land)) continue;
-      for (const [dx, dz] of offsets) {
-        const wet = map.terrain[index + dx + dz * map.width];
-        if (wet !== 'shallow_water' && wet !== 'deep_water') continue;
-        const rank = Math.imul(x * 73856093 ^ z * 19349663 ^ map.seed, 0x27d4eb2d) >>> 0;
-        spots.push({ x: x + 0.5 + dx * 0.35, z: z + 0.5 + dz * 0.35, rank });
-        break;
+function bankMaterial(terrain: TerrainRig, reeds: boolean) {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: reeds ? .94 : .71,
+    side: reeds ? THREE.DoubleSide : THREE.FrontSide });
+  mat.name = reeds ? 'Cattails and rushes' : 'Waterworn shingle';
+  mat.customProgramCacheKey = () => reeds ? 'river-reed' : 'river-stone';
+  mat.onBeforeCompile = shader => {
+    const { uTime, uFogTex, uTileSize } = terrain.waterMesh.material.uniforms;
+    Object.assign(shader.uniforms, { uTime, uFogTex, uTileSize }, fogPaletteUniforms);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
+      uniform sampler2D uFogTex; uniform vec2 uTileSize; uniform float uTime;
+      varying vec2 vGround; varying float vBankLit, vPigment;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec2 foot = instanceMatrix[3].xz;
+        vBankLit = texture2D(uFogTex, (floor(foot)+.5)*uTileSize).b;
+        vPigment = fract(dot(foot,vec2(.847,.691)));
+        ${reeds ? `float time = uTime * vBankLit;
+          float wave = sin(dot(foot,vec2(.78,.38)) - time*1.32) + .31*sin(foot.y*1.73-time*2.11);
+          vec2 bend = position.y * position.y * wave * vec2(.16,.065);
+          transformed.xz += vec2(dot(instanceMatrix[0].xz,bend),dot(instanceMatrix[2].xz,bend));` : ''}
+        vGround = (instanceMatrix * vec4(transformed,1.)).xz;`);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      ${FOG_GLSL}
+      varying float vBankLit, vPigment;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec4 tile = texture2D(uFogTex,(floor(vGround)+.5)*uTileSize);
+        if (tile.g < .5) discard;
+        vec4 vision = fieldVisibility(vGround,tile.r);
+        if (vision.x < .035) discard;
+        diffuseColor.rgb *= mix(vec3(.81,.87,.88),vec3(1.10,1.02,.92),vPigment);`)
+      .replace('#include <fog_fragment>', `#include <fog_fragment>
+        gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vision,vBankLit);`);
+  };
+  return mat;
+}
+
+function makeBatch(matrices: number[], geometry: THREE.BufferGeometry, material: THREE.Material, width: number) {
+  const source = Float32Array.from(matrices);
+  const mesh = new THREE.InstancedMesh(geometry, material, matrices.length / 16);
+  mesh.name = material.name;
+  mesh.instanceMatrix.array.set(source);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.receiveShadow = true;
+  mesh.matrixAutoUpdate = false;
+  mesh.computeBoundingSphere();
+  mesh.boundingSphere!.radius += .12; // Allow for the reed tips at the edge of the camera.
+  const tiles = Uint32Array.from({length: mesh.count}, (_, i) =>
+    Math.floor(source[16*i+12]!) + width * Math.floor(source[16*i+14]!));
+  const shown = new Uint8Array(mesh.count);
+  mesh.count = 0;
+  mesh.visible = false;
+  return { mesh, updateFog(grid: Uint8Array) {
+    let changed = false;
+    for (let i = 0; i < tiles.length; i++) {
+      const known = Number(grid[tiles[i]!] !== 0);
+      if (shown[i] !== known) { shown[i] = known; changed = true; }
+    }
+    if (!changed) return;
+    // One compact draw for explored roots; foliage crossing a tile edge is clipped in the shader.
+    let n = 0;
+    for (let i = 0; i < tiles.length; i++) if (shown[i]) {
+      for (let j = 0; j < 16; j++) mesh.instanceMatrix.array[16*n+j] = source[16*i+j]!;
+      n++;
+    }
+    mesh.count = n;
+    mesh.visible = n > 0;
+    mesh.instanceMatrix.needsUpdate = true;
+  }};
+}
+
+export function buildRiverbankProps(map: MapDocument, terrain: TerrainRig, occupied: ReadonlySet<number>) {
+  const reeds: number[] = [], stones: number[] = [];
+  const normal = new THREE.Vector3(), up = new THREE.Vector3(0,1,0), pose = new THREE.Object3D();
+  const tileAt = (x: number, z: number) => Math.floor(x) + map.width * Math.floor(z);
+  let seed = map.seed | 0;
+  const random = () => ((seed = Math.imul(seed,1664525) + 1013904223 | 0) >>> 0) / 4294967296;
+  for (let z = 1; z < map.height-1; z++) for (let x = 1; x < map.width-1; x++) {
+    const tile = tileAt(x,z), land = map.terrain[tile];
+    if (occupied.has(tile) || land === 'shallow_water' || land === 'deep_water') continue;
+    for (const [dx,dz] of neighbours) {
+      const adjacent = tile + dx + dz * map.width, wet = map.terrain[adjacent];
+      if ((wet !== 'shallow_water' && wet !== 'deep_water') || occupied.has(adjacent)) continue;
+      // Broken patches of sedge alternate with small gravel bars. Stay clear of reserved ford approaches.
+      seed = Math.imul(x * 73856093 ^ z * 19349663 ^ map.seed, 0x27d4eb2d);
+      const drift = (random()-.5)*.45, bx = x+.5+.5*dx-dz*drift, bz = z+.5+.5*dz+dx*drift;
+      const surface = terrain.getWaterHeightAtWorld(bx+.09*dx,bz+.09*dz);
+      const n = random() < (land === 'rock' || land === 'snow' ? .08 : .39) ? 1 + Math.floor(random()*3) : 0;
+      for (let j = 0; j < n; j++) {
+        const along = (random()-.5)*.76, across = random()*.29-.17;
+        const wx = bx - dz*along + dx*across, wz = bz + dx*along + dz*across;
+        const floor = terrain.getHeightAtWorld(wx,wz);
+        if (occupied.has(tileAt(wx,wz)) || Math.abs(floor-surface) > .38 || terrain.getNormalAtWorld(wx,wz,normal).y < .82) continue;
+        pose.position.set(wx, floor-.015,wz);
+        pose.rotation.set(0,random()*2*Math.PI,0);
+        pose.scale.setScalar(.74 + .40*random());
+        pose.updateMatrix(); reeds.push(...pose.matrix.elements);
       }
+      const count = random() < .46 ? 2 + Math.floor(random()*5) : 0;
+      for (let j = 0; j < count; j++) {
+        const along = (random()-.5)*1.17, across = (random()-.40)*.77;
+        const wx = bx - dz*along + dx*across, wz = bz + dx*along + dz*across;
+        if (occupied.has(tileAt(wx,wz)) || terrain.getNormalAtWorld(wx,wz,normal).y < .73) continue;
+        const radius = .058 + random()**2*.115;
+        pose.scale.set(radius, radius*(.36+.27*random()), radius*(.61+.44*random()));
+        pose.position.set(wx,terrain.getHeightAtWorld(wx,wz)+pose.scale.y*.33,wz);
+        pose.quaternion.setFromUnitVectors(up,normal);
+        pose.rotateY(random()*2*Math.PI);
+        pose.updateMatrix(); stones.push(...pose.matrix.elements);
+      }
+      break;
     }
   }
-  const rush = rushLeaves();
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 });
-  const props: THREE.Group[] = [];
-  for (const spot of spots.sort((a, b) => a.rank - b.rank)) {
-    if (props.some((p) => Math.hypot(p.position.x - spot.x, p.position.z - spot.z) < 4.7)) continue;
-    const { x, z, rank } = spot;
-    const clump = new THREE.Group();
-    clump.name = 'Riverbank';
-    clump.position.set(x, terrain.getHeightAtWorld(x, z), z);
-    clump.rotation.y = (rank % 360) * Math.PI / 180;
-    const scale = 0.37 + ((rank >>> 8) % 17) / 100;
-    if (rank % 3 !== 0) {
-      const stones = assets.createPropVisual('prop_rock_cluster');
-      if (stones) {
-        stones.scale.set(scale, scale * 0.68, scale);
-        clump.add(stones);
-      }
-    }
-    if (rank % 3 !== 1 || !clump.children.length) {
-      const leaves = new THREE.Mesh(rush, material);
-      leaves.scale.setScalar(0.71 + ((rank >>> 15) % 36) / 100);
-      leaves.position.x = clump.children.length ? 0.14 : 0;
-      leaves.castShadow = leaves.receiveShadow = true;
-      clump.add(leaves);
-    }
-    props.push(clump);
-    if (props.length >= Math.ceil(Math.max(map.width, map.height) * 0.43)) break;
-  }
-  return { props, dispose() { rush.dispose(); material.dispose(); } };
+  const group = new THREE.Group(), batches: ReturnType<typeof makeBatch>[] = [];
+  if (reeds.length) batches.push(makeBatch(reeds, reedClump(), bankMaterial(terrain,true), map.width));
+  if (stones.length) batches.push(makeBatch(stones, pebble(), bankMaterial(terrain,false), map.width));
+  group.name = 'Riverbank ecology';
+  for (const batch of batches) group.add(batch.mesh);
+  let fogVersion = -1;
+  return { group, updateFog(grid: Uint8Array) {
+    if (fogVersion === terrain.fogTexture.version) return;
+    fogVersion = terrain.fogTexture.version;
+    for (const batch of batches) batch.updateFog(grid);
+  }, dispose() {
+    group.removeFromParent();
+    for (const {mesh} of batches) { mesh.geometry.dispose(); mesh.material.dispose(); mesh.dispose(); }
+  }};
 }

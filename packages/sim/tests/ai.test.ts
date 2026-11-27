@@ -9,6 +9,7 @@ import {
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { SimEngine } from '../src/engine.js';
+import { generateStarterMap } from '../src/mapgen/starter-map.js';
 import { StarterAIController } from '../src/ai/starter-ai.js';
 import { DIFFICULTIES } from '../src/ai/ai-context.js';
 
@@ -88,6 +89,35 @@ function auditCommands(view: PlayerView, commands: readonly SimCommand[], engine
 }
 
 describe('hierarchical AI', () => {
+  it('delivers food and timber without a prolonged housing block in the open-plains arena opening', () => {
+    const seed = 1000;
+    const map = generateStarterMap({ templateId: 'open_plains', seed, width: 64, height: 64, playerCount: 2 });
+    const sim = new SimEngine(registry, { seed, map, players: ['aegis_kingdom', 'steppe_khanate'].map((civId, playerId) => ({
+      playerId, civId, team: playerId, colorIndex: playerId, name: `P${playerId}`, isAI: true,
+      aiDifficulty: playerId === 0 ? 'grandmaster' : 'casual',
+    })) });
+    const town = [...sim.entities.values()].find(e => e.ownerId === 0 && sim.getDefForEntity(e).production?.canAdvanceAge)!;
+    const player = sim.players.get(0)!;
+    let food = 0, wood = 0, housingIdle = 0;
+    for (let tick = 0; tick < 3 * 60 * SIM_TPS; tick++) {
+      const returning = [...sim.entities.values()].filter(e => e.ownerId === 0 && e.action === 'returning' && e.carryAmount > 0)
+        .map(e => ({ e, type: e.carryType, load: e.carryAmount }));
+      sim.step();
+      for (const { e, type, load } of returning) {
+        if (e.carryAmount || e.carryType !== type) continue;
+        if (type === 'food') food += load;
+        if (type === 'wood') wood += load;
+      }
+      if (!town.productionQueue.length && player.population === player.populationCap) housingIdle++;
+    }
+    // The reported regression produced 210 food / 30 wood and spent 870 ticks blocked.
+    // Starting resources, edict grants and purchases are excluded from these totals.
+    expect(food).toBeGreaterThan(210);
+    expect(wood).toBeGreaterThan(30);
+    expect(food + wood).toBeGreaterThanOrEqual(300);
+    expect(housingIdle).toBeLessThan(10 * SIM_TPS);
+  }, 30_000);
+
   it('isolates controller imports from the engine, world, map generator and fog grid', () => {
     const root = fileURLToPath(new URL('../src/ai/', import.meta.url));
     for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts'))) {

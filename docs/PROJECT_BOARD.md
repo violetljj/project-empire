@@ -1,119 +1,150 @@
 # 《代号：帝国 (Project Empire)》项目总控看板 (PROJECT BOARD)
 
-> 本文件是整个仓库�?*唯一实时进度看板**：记录里程碑进展、已归档工单、当前待�?进行中工单、技术债（超大文件拆解计划）与自动化平衡预警。每次里程碑验收提交后必须同步更新�?
+> 本文件是整个仓库的**唯一实时进度看板**：记录里程碑进展、已归档工单、当前待办/进行中工单、技术债（超大文件拆解计划）与自动化平衡预警。每次里程碑验收提交后必须同步更新。
+
 ---
 
-## 1. 里程碑全景状�?
-| 里程�?| 主题 | 状�?| 关键验收指标 |
+## 1. 里程碑全景状态
+
+| 里程碑 | 主题 | 状态 | 关键验收指标 |
 | :--- | :--- | :---: | :--- |
-| **M0** | Monorepo 骨架、契约、确定性内核、基础 3D 渲染 | �?已完�?(`d004ad1`) | 5 �?DAG、定点数学、基础建造采�?|
-| **M1** | HPA*/流场/ORCA 寻路�?4 �?Blender 5.3 模型、微操与音效 | �?已完�?(`10c358b`) | 210 人过门不卡死、骨骼动画�? 贴图地形 |
-| **M2** | 8 大非对称文明�?4 科技、公�?RMS�? �?AI�?6 个精品模�?| �?已完�?(`e59c3cf`) | 100×128² 地图认证�?5/35 单测�?6 GLB |
-| **M3** | 攻城/僧侣/圣物�?7 模型、AAA 羊皮纸×墨�?UI、高低坡平滑移动 + 全套极速复用工具链 | �?已完�?(`3fe321c`) | **67/67 GLB PASS**�?*80+ 单测全绿**、`qa:visual` 7/7 零报�?**193 FPS**�?0 个复用工�?|
-| **M3.5** | **反屎山结构重�?& 首批平衡修正**（拆�?3 个超千行上帝文件 + 补齐 `trebuchet` 资产 + 修复长枪�?弓手平衡 + `squad:status` 大文件告警） | �?已完�?(`0e88af6`) | **68/68 GLB PASS**�?*85/85 单测全绿**、`data:lint --strict` **40/40 (100%)** 0 警告、`qa:visual` **196.3 FPS**、克制三�?0 失衡告警 |
-| **M3.8** | **活体世界交互与表现细�?+ 朱漆鎏金 UI 升级**（村民贴边不打空气、树木倾倒留树桩/矿脉塌缩/动物侧卧/温和漫游、村民职业外观与携物、真脚手架建造、建�?4 阶战损坍塌、受击白闪与完整死亡动画、Opus 朱漆鎏金 UI + `world-renderer.ts` 瘦身�?| �?已完�?(本轮合并) | **74/74 GLB PASS**�?*93/93 单测全绿**�?*大文件告�?0**、`data:lint --strict` 0 警告、`qa:visual` **7/7 PASS (115�?40 FPS)** |
-| **M4A** | **双核起飞：次世代 3D 视觉标杆 + 帝国核心后端骨架**�?× 面数预算解锁 + `pbr_craft.py` + 8 大王牌精雕重�?+ PMREM IBL/Bloom/云影/3D 草浪/融地贴花；动态外交三�?进贡/盟友视野/奇观圣物弑君胜利；贸易马�?中立商驿/动态物�?木门石门锁定/修理/警钟/自动续耕） | �?已完�?(本轮归档) | **104/104 单测全绿**�?*80/80 GLB PASS**、`data:lint --strict` **46/46 (100%)** 0 警告、`qa:visual` **8/8 PASS (132�?38 FPS)**�?*大文件告�?0** |
-| **M4B** | **M4 前端实操闭环 · 史诗动态配乐拟�?· 3D 资产 Wave 2 齐平**（多�?1v1/2v2/FFA/弑君大厅 + 外交进贡面板 + 拖拽拉墙 + 警钟/修理/城门/贸易/续�?+ 战报与战后结算；Web Audio 动态中世纪配乐与多层物理拟音；6 �?M4 专属 PBR 高模 + 4 个高反差旧资产重�?+ 精致粒子/地形微法�?城门动效�?| �?已完�?(本轮归档) | **104/104 单测全绿**�?*80/80 GLB PASS**、`data:lint --strict` **46/46 (100%)** 0 警告、`qa:visual` **8/8 PASS (122�?34 FPS)**�?*大文件告�?0** |
-| **M5** | **AI 托管观摩 · 大兵团战�?· 建筑防穿�?· 两张史诗新图 · 3D 资产 Wave 3**（主�?F6 随时 AI 托管/接管；建筑陡崖禁�?+ 自适应石砌挡土台基彻底根治穿模悬空；僧侣招�?跨时代兵种升级线/骑兵冲锋/长矛拒马/侧背增伤/老兵升星/斥候夺�?攻城轰地；《霜脊高地》与《丝路绿洲》新图；主城建筑与步�?10 �?PBR 升维�?| �?已完�?(本轮归档) | **113/113 单测全绿**�?*80/80 GLB PASS**�?*53 科技 · 6 地图**、`data:lint --strict` 0 警告、`qa:visual` **8/8 PASS (115�?32 FPS)**�?*大文件告�?0** |
-| **M6** | **深度经济协同 · 一田一�?· 八文明规则级异化 · 神圣遗址 · 3D 资产 Wave 4**（农田严�?1/1 单农与磨坊自动吸附；空间影响圈邻接协�?城堡烽火网；通用 `EffectHook` 执行器激�?8 文明规则差异；神圣遗址僧侣占领产金与全占倒计时；分权 AI 副官全权/内政/军团；绵�?�?浆果/棕榈/农田/铁匠�?市场/修道�?攻城�?遗址 10 �?PBR 精雕；修复多航点寻路拥堵死锁�?| �?已完�?(本轮归档) | **119/119 单测全绿**�?*81/81 GLB PASS**�?*55 实体 · 53 科技 · 8 文明**、`data:lint --strict` **47/47 (100.0%)** 0 警告、`qa:visual` **8/8 PASS (116�?38 FPS · �?194.3 FPS)**�?*大文件告�?0** |
-| **M7** | **时代双路线抉�?· 帝国威望与敕�?· 主动战技 · 冲车进驻 · 反攻�?加农�?· 3D 资产 Wave 5**（封�?城堡/帝王 2 �?1 战略路线、威望累积与 3 大限时帝国敕令、盾�?急行/齐射主动战技 `[F]`、冲车进�?4 步兵加速加伤、重型扭力弩�?& 重型加农�?+ 火药弹道爆炸与炮鸣号角音效；6 大非西欧文明主城 + 2 新攻城器 + 4 后期资产 12 件次世代 PBR 升维；AI 停滞工地自动续建 + 停靠泊位防撞增强�?| �?已完�?(本轮归档) | **125/125 单测全绿**�?*83/83 GLB PASS（累�?50 件次世代 PBR�?*�?*57 实体 · 53 科技 · 8 文明**、`data:lint --strict` **49/49 (100.0%)** 0 警告、`qa:visual` **8/8 PASS · 0 报错 · 0px 溢出**�?*大文件告�?0** |
-| **Wave 6** | **全库 100% 次世�?PBR 资产大一�?+ 建筑自然融地渲染升级**（剩�?27 件建�?精锐/投石�?道具 PBR 精雕 �?全库 **83/83 (100%)** 次世代齐平；6 �?**1024×1024** 高清无缝地表；Three.js 有机 FBM 融地土裙、接触阴�?AO、微浮雕地形与水面日照倒影�?| �?已完�?(本轮归档) | **125/125 单测全绿**�?*83/83 GLB PASS (100% PBR 齐平)**�?*6 �?1024px 地表**、`data:lint --strict` **49/49 (100.0%)**、`qa:visual` **全场�?0 报错**�?*大文件告�?0** |
-| **M8A** | **画质与体验质变：电影级光�?SSAO/黄金时刻) · 零闪�?· 4 时代建筑/4 阶兵种蜕�?· 资源受损重构 · 防穿�?· 活体动�?· 核心 10 模型重制 · 智能 AI**�?3° 黄金时刻 + 4096 阴影 + WebGL2 深度�?SSAO/色彩分级；消除建筑地面鼓包与全层 Z-fighting 闪烁；全 8 文明建筑 4 时代演化 + 兵种 4 阶可视换装；分层矿脉/摘果/锯木资源受损重构；单�?动物骨骼活体微动；静止单位软分离 + 近战/冲车贴边攻城 + 动物防穿建筑；AI 经济重平�?�?TC/修城/齐推/主动战技�?0 大高频核心资产旗舰重制） | �?已完�?(本轮归档) | **136/136 单测全绿**�?*83/83 GLB PASS**、`data:lint --strict` **49/49 (100.0%)**、`qa:visual` **8/8 PASS (124�?36 FPS · 0 报错 · 0px 溢出)**�?*大文件告�?0** |
-| **M8B** | **8 大文明规则级大分�?· 经济/科技/军事/防御 4 新通用建筑 · 6 新兵�?· 8 座文明专属特色建�?· 7 新科技**（全套声明式 `buildingAura` 光环/联网缩放/生羊/威望/国内商贸、爆破自爆、霜狼步兵筑城�? 分类建造栏、大�?科技�?8 文明全展示、AI 全面适配�?18 件新 PBR `.glb`�?| �?已完�?(本轮归档) | **147/147 单测全绿**�?*101/101 GLB PASS**�?*75 实体 · 60 科技 · 8 文明**、`data:lint --strict` **67/67 (100.0%)**、`qa:visual` **8/8 PASS**�?*大文件告�?0** |
-| **M9** | **全库 101 �?3D 资产�?D 概念三视图先�?�?Blender 5.3.0 精雕重制 �?双图自检」全量重构（M9A→M9D 四波次）+ 电影级通透立体光影大师级升级** | 🔄 进行�?(M9A) | 全资�?100% 概念三视图存�?+ 英雄 1:6 有机雕塑重制 + 电影级通透高对比光影 |
+| **M0** | Monorepo 骨架、契约、确定性内核、基础 3D 渲染 | ✅ 已完成 (`d004ad1`) | 5 包 DAG、定点数学、基础建造采集 |
+| **M1** | HPA*/流场/ORCA 寻路、24 个 Blender 5.3 模型、微操与音效 | ✅ 已完成 (`10c358b`) | 210 人过门不卡死、骨骼动画、4 贴图地形 |
+| **M2** | 8 大非对称文明、44 科技、公平 RMS、4 层 AI、46 个精品模型 | ✅ 已完成 (`e59c3cf`) | 100×128² 地图认证、35/35 单测、46 GLB |
+| **M3** | 攻城/僧侣/圣物、67 模型、AAA 羊皮纸×墨绿 UI、高低坡平滑移动 + 全套极速复用工具链 | ✅ 已完成 (`3fe321c`) | **67/67 GLB PASS**、**80+ 单测全绿**、`qa:visual` 7/7 零报错 **193 FPS**、10 个复用工具 |
+| **M3.5** | **反屎山结构重构 & 首批平衡修正**（拆解 3 个超千行上帝文件 + 补齐 `trebuchet` 资产 + 修复长枪兵/弓手平衡 + `squad:status` 大文件告警） | ✅ 已完成 (`0e88af6`) | **68/68 GLB PASS**、**85/85 单测全绿**、`data:lint --strict` **40/40 (100%)** 0 警告、`qa:visual` **196.3 FPS**、克制三角 0 失衡告警 |
+| **M3.8** | **活体世界交互与表现细节 + 朱漆鎏金 UI 升级**（村民贴边不打空气、树木倾倒留树桩/矿脉塌缩/动物侧卧/温和漫游、村民职业外观与携物、真脚手架建造、建筑 4 阶战损坍塌、受击白闪与完整死亡动画、Opus 朱漆鎏金 UI + `world-renderer.ts` 瘦身） | ✅ 已完成 (本轮合并) | **74/74 GLB PASS**、**93/93 单测全绿**、**大文件告警 0**、`data:lint --strict` 0 警告、`qa:visual` **7/7 PASS (115–240 FPS)** |
+| **M4A** | **双核起飞：次世代 3D 视觉标杆 + 帝国核心后端骨架**（3× 面数预算解锁 + `pbr_craft.py` + 8 大王牌精雕重制 + PMREM IBL/Bloom/云影/3D 草浪/融地贴花；动态外交三态/进贡/盟友视野/奇观圣物弑君胜利；贸易马车/中立商驿/动态物价/木门石门锁定/修理/警钟/自动续耕） | ✅ 已完成 (本轮归档) | **104/104 单测全绿**、**80/80 GLB PASS**、`data:lint --strict` **46/46 (100%)** 0 警告、`qa:visual` **8/8 PASS (132–238 FPS)**、**大文件告警 0** |
+| **M4B** | **M4 前端实操闭环 · 史诗动态配乐拟音 · 3D 资产 Wave 2 齐平**（多方 1v1/2v2/FFA/弑君大厅 + 外交进贡面板 + 拖拽拉墙 + 警钟/修理/城门/贸易/续耕 + 战报与战后结算；Web Audio 动态中世纪配乐与多层物理拟音；6 个 M4 专属 PBR 高模 + 4 个高反差旧资产重制 + 精致粒子/地形微法线/城门动效） | ✅ 已完成 (本轮归档) | **104/104 单测全绿**、**80/80 GLB PASS**、`data:lint --strict` **46/46 (100%)** 0 警告、`qa:visual` **8/8 PASS (122–234 FPS)**、**大文件告警 0** |
+| **M5** | **AI 托管观摩 · 大兵团战法 · 建筑防穿模 · 两张史诗新图 · 3D 资产 Wave 3**（主控 F6 随时 AI 托管/接管；建筑陡崖禁建 + 自适应石砌挡土台基彻底根治穿模悬空；僧侣招降/跨时代兵种升级线/骑兵冲锋/长矛拒马/侧背增伤/老兵升星/斥候夺羊/攻城轰地；《霜脊高地》与《丝路绿洲》新图；主城建筑与步骑 10 件 PBR 升维） | ✅ 已完成 (本轮归档) | **113/113 单测全绿**、**80/80 GLB PASS**、**53 科技 · 6 地图**、`data:lint --strict` 0 警告、`qa:visual` **8/8 PASS (115–232 FPS)**、**大文件告警 0** |
+| **M6** | **深度经济协同 · 一田一农 · 八文明规则级异化 · 神圣遗址 · 3D 资产 Wave 4**（农田严格 1/1 单农与磨坊自动吸附；空间影响圈邻接协同/城堡烽火网；通用 `EffectHook` 执行器激活 8 文明规则差异；神圣遗址僧侣占领产金与全占倒计时；分权 AI 副官全权/内政/军团；绵羊/鹿/浆果/棕榈/农田/铁匠铺/市场/修道院/攻城厂/遗址 10 件 PBR 精雕；修复多航点寻路拥堵死锁） | ✅ 已完成 (本轮归档) | **119/119 单测全绿**、**81/81 GLB PASS**、**55 实体 · 53 科技 · 8 文明**、`data:lint --strict` **47/47 (100.0%)** 0 警告、`qa:visual` **8/8 PASS (116–238 FPS · 均 194.3 FPS)**、**大文件告警 0** |
+| **M7** | **时代双路线抉择 · 帝国威望与敕令 · 主动战技 · 冲车进驻 · 反攻城/加农炮 · 3D 资产 Wave 5**（封建/城堡/帝王 2 选 1 战略路线、威望累积与 3 大限时帝国敕令、盾墙/急行/齐射主动战技 `[F]`、冲车进驻 4 步兵加速加伤、重型扭力弩炮 & 重型加农炮 + 火药弹道爆炸与炮鸣号角音效；6 大非西欧文明主城 + 2 新攻城器 + 4 后期资产 12 件次世代 PBR 升维；AI 停滞工地自动续建 + 停靠泊位防撞增强） | ✅ 已完成 (本轮归档) | **125/125 单测全绿**、**83/83 GLB PASS（累计 50 件次世代 PBR）**、**57 实体 · 53 科技 · 8 文明**、`data:lint --strict` **49/49 (100.0%)** 0 警告、`qa:visual` **8/8 PASS · 0 报错 · 0px 溢出**、**大文件告警 0** |
+| **Wave 6** | **全库 100% 次世代 PBR 资产大一统 + 建筑自然融地渲染升级**（剩余 27 件建筑/精锐/投石机/道具 PBR 精雕 → 全库 **83/83 (100%)** 次世代齐平；6 张 **1024×1024** 高清无缝地表；Three.js 有机 FBM 融地土裙、接触阴影 AO、微浮雕地形与水面日照倒影） | ✅ 已完成 (本轮归档) | **125/125 单测全绿**、**83/83 GLB PASS (100% PBR 齐平)**、**6 张 1024px 地表**、`data:lint --strict` **49/49 (100.0%)**、`qa:visual` **全场景 0 报错**、**大文件告警 0** |
+| **M8A** | **画质与体验质变：电影级光影(SSAO/黄金时刻) · 零闪烁 · 4 时代建筑/4 阶兵种蜕变 · 资源受损重构 · 防穿模 · 活体动态 · 核心 10 模型重制 · 智能 AI**（33° 黄金时刻 + 4096 阴影 + WebGL2 深度图 SSAO/色彩分级；消除建筑地面鼓包与全层 Z-fighting 闪烁；全 8 文明建筑 4 时代演化 + 兵种 4 阶可视换装；分层矿脉/摘果/锯木资源受损重构；单位/动物骨骼活体微动；静止单位软分离 + 近战/冲车贴边攻城 + 动物防穿建筑；AI 经济重平衡/多 TC/修城/齐推/主动战技；10 大高频核心资产旗舰重制） | ✅ 已完成 (本轮归档) | **136/136 单测全绿**、**83/83 GLB PASS**、`data:lint --strict` **49/49 (100.0%)**、`qa:visual` **8/8 PASS (124–236 FPS · 0 报错 · 0px 溢出)**、**大文件告警 0** |
+| **M8B** | **8 大文明规则级大分化 · 经济/科技/军事/防御 4 新通用建筑 · 6 新兵种 · 8 座文明专属特色建筑 · 7 新科技**（全套声明式 `buildingAura` 光环/联网缩放/生羊/威望/国内商贸、爆破自爆、霜狼步兵筑城、4 分类建造栏、大厅/科技树 8 文明全展示、AI 全面适配、18 件新 PBR `.glb` 与极速同步工具 `assets:sync`） | ✅ 已完成 (`56483f7`) | **147 单测(`verify:fast`+M8B 11/11 全绿)**、**101/101 GLB PASS**、**75 实体 · 60 科技 · 8 文明**、`data:lint --strict` **67/67 (100.0%)**、`qa:visual` **5/5 PASS (均 202.8 FPS)**、**大文件告警 0** |
+| **M9** | **全库 101 模型 + 全部地图资产「2D 概念三视图先行 → Blender 5.3.0 精雕重制」+ 电影级通透光影 + WebGL2 性能翻倍 + 活体多样性 + AI 诊断大进化**（M9A→M9D 全覆盖 + 11 件轻量多形态变体 + 流体动作运行时/底层骨骼动作库 + 200+ FPS 渲染合批） | ✅ 已完成 (本轮归档) | **101/101 全库概念重制 + 11 变体**、`qa:visual` **206–212 FPS**（`siege_battle` +105%）、AI 实战 42/42 PASS、大文件告警 0 |
+| **M10A** | **帝国深度内政/经济/数值工程/音频/视觉进化/个性 AI/多核工具链全景升级**（城镇繁荣度/经济政策/实体地标晋升/国策学说/互斥科技/富矿驿站/三星统帅；全量数值重算清零 777 护甲泄露；20 项功能型建筑科技；8 文明「扬长避短」个性 AI；7 档分级多边形预算 + `5×5` 奇观 + 4 英雄 + 8 城堡期新建筑；录音室级 SFX & 自适应 BGM；建筑/兵种跨时代真视觉进化；按住滚轮 360° 自由转视角；18 核 `sim:arena` & 8 核 `balance:lab` & `F9` AI 检视器） | ✅ 已完成 (本轮合并) | **133/133 GLB PASS**、**84 实体 · 88 科技 · 8 文明**、`data:lint --strict` **74/74 (100%) 0 警告**、`balance:lab --mode audit` **0 护甲泄露 · 24/24 时代达标**、`sim:arena` **18,512 ticks/s**、大文件告警 0 |
+| **M10B** | **军事与城防战术深度（下一里程碑）**（高地射程+1 / 浅滩渡河惩罚 / 树林伏击隐蔽；城堡/箭塔三选一炮塔升级【沸油/扭力弩/加农炮塔】；野战拒马桩；士气与溃退链；阵列战术取舍；AI 精通 M10B 战术） | ⏳ 待启动 | 复用 M10A 已预置的 `turret_{boiling_oil,springald,cannon}.glb` 与 `field_stakes.glb` |
 
 ---
 
-## 2. 当前活跃工单（`docs/tasks/` �?M9A 首批 19 件核心有�?兵种/英雄概念驱动重制 + 电影级通透光影）
+## 2. 当前活跃工单（`docs/tasks/`）
 
-| 工单 | 主题 | 负责�?| 文件边界（严格零重叠�?| 状�?|
-| :--- | :--- | :--- | :--- | :---: |
-| [TASK-055](./tasks/TASK-055-m9-concept-organic-core-remaster.md) | M9A 有机核心 5 件概念驱动重制（村民/绵羊/�?弓箭�?僧侣�?| Codex 1 | `concepts/{deer,archer,monk}_concept.*` + `gen_m9_organic_core.py` + 5 `.glb` | 🔄 进行�?|
-| [TASK-056](./tasks/TASK-056-m9-concept-core-military-remaster.md) | M9A 核心主力步骑 6 件概念驱动重制（民兵/长枪/散兵/斥候骑/骑士/弓骑�?| Codex 2 | `concepts/{militia..cavalry_archer}_concept.*` + `gen_m9_core_military.py` + 6 `.glb` | 🔄 进行�?|
-| [TASK-057](./tasks/TASK-057-m9-concept-8civ-unique-heroes-remaster.md) | M9A 8 大文明王牌英雄兵种概念驱动重制（8 件文明招牌兵�?| Codex 3 | `concepts/{templar_paladin..hand_cannoneer_guard}_concept.*` + `gen_m9_civ_heroes.py` + 8 `.glb` | 🔄 进行�?|
-| [TASK-058](./tasks/TASK-058-m9-cinematic-luminous-lighting-mastery.md) | M9A 电影级通透立体白昼光影、空气透视、日光微粒与高动态分�?| Codex 4 | `packages/client/src/render/{battle-lighting,ssao-grade-pass,post-fx,terrain-builder,atmosphere-fx,river-water,scene-palette,world-renderer,sunlight-atmosphere}.ts` | 🔄 进行�?|
+> 当前 `docs/tasks/` 已随 M9 + M10A 里程碑闭环全部归档清零；下一波次待派发 **M10B 军事与城防战术深度** 工单。
 
-### M9 全库 101 资产�?D 概念三视图先�?�?Blender 5.3.0 精雕重制」四波次规划
-- **M9A（�?当前进行�?· 19 �?+ 电影级通透光影）**：高频有机角色与动物�?�? 主力常备步骑�?�? 8 大文明专属王牌英雄兵�?�? 电影级通透立体光影；
-- **M9B（⏳ 待派�?· 27 件）**：剩余全部单位与攻城器械�?3：`king`/`trade_cart`/5 大攻城器/6 �?M8B 新兵�? 全部自然资源与场景道具（14）；
-- **M9C（⏳ 待派�?· 35 件）**：全部通用经济/科技/军事/防御建筑�?4 时代演化核心建筑�?5）；
-- **M9D（⏳ 待派�?· 20 件）**�? 大非西欧文明主城/民居�?2�? 8 大文明专属特色地标建筑（8）→ 实现 **101/101 全资�?100% 概念三视图驱动精雕闭�?*�?
-### 3D 次世�?PBR 资产升级波次追踪（✅ 全库 83/83 + 6 �?1024px 地表 100% 齐平！）
-- **Wave 1 (�?M4A 已完�?· 8 �?**：`oak_tree`, `pine_tree`, `gold_mine`, `town_center_west_europe_dark`, `castle_west_europe_castle`, `villager`, `knight`, `archer`
-- **Wave 2 (�?M4B 已完�?· 10 �?**：`stone_gate`, `palisade_gate`, `trade_cart`, `neutral_market`, `outpost`, `king`�? 新高模）+ `stone_wall`, `watch_tower_feudal`, `stone_mine`, `spearman`�? 高反差重制）
-- **Wave 3 (�?M5 已完�?· 10 �?**：`house_west_europe_{dark,feudal}`, `barracks_west_europe_dark`, `archery_range_west_europe_feudal`, `stable_west_europe_feudal`, `lumber_camp_dark`, `mining_camp_dark`, `mill_dark`, `militia`, `scout_cavalry`
-- **Wave 4 (�?M6 已完�?· 10 �?**：`sheep`, `deer`, `berry_bush`, `palm_tree`, `farm`, `blacksmith_west_europe_feudal`, `market_west_europe_feudal`, `monastery_west_europe_castle`, `siege_workshop_west_europe_castle`, `sacred_site`
-- **Wave 5 (�?M7 已完�?· 12 �?**：`springald`, `bombard_cannon`, 其余 6 大非西欧文明城镇中心 (`town_center_*_dark`), `battering_ram`, `mangonel`, `monk`, `university_west_europe_castle`
-- **Wave 6 (�?已完�?· 剩余全部 27 �?+ 6 �?1024px 地表 + 建筑有机融地渲染 �?100% 全库大一统！)**：西欧封�?城堡/帝王主城 + 奇观 + 封建兵营/木栅�?+ 6 大文明民居（12）；8 大文明专属精�?+ 巨型投石�?+ 掷矛/骑射�?1）；圣物/木桥/巨岩/野花�?�? 6 �?1024px 高清地表贴图 + Three.js 建筑自然融地与终极光影精�?
+### 资产库总览（✅ 全库 **133/133 GLB** + **6 张 1024px 地表** + **133 图标** 100% 校验通过）
+- **7 档分级多边形预算金字塔（`ASSET_TRI_BUDGETS`）**：`resource (2,400)` · `infantry (3,600)` · `cavalry_siege (6,800)` · `hero_elite (10,000)` · `building_standard (9,500)` · `building_landmark (18,000)` · `building_monument (26,000)`；
+- **全库覆盖**：基础核心与 8 文明建筑/单位（101）+ 轻量自然/民居多形态变体（11）+ M10 地标/富矿/驿站/拒马/3 炮塔（13）+ 8 栋跨时代城堡期建筑高模（6 异域城堡主城 + 城堡民居/兵营）= **133/133**。
+
 ---
 
-## 3. 技术债与反“屎山”追踪清�?
-| 优先�?| 目标文件 / 问题 | 现状指标 | 状�?/ 计划 |
+## 3. 技术债与反“屎山”追踪清单
+
+| 优先级 | 目标文件 / 问题 | 现状指标 | 状态 / 计划 |
 | :---: | :--- | :---: | :--- |
-| **P0** | `packages/data/src/packs/base/entities.ts` | ~~1,811 行~~ �?已拆�?7 个领域模�?| �?M3.5 清零 (`d48f268`) |
-| **P0** | `packages/client/src/main.ts` | ~~1,679 行~~ �?已拆�?9 �?`app/` 控制�?| �?M3.5 清零 (`b9657da`) |
-| **P0** | `packages/sim/src/engine.ts` | ~~1,301 行~~ �?已拆�?`engine/` 7 个核心模�?| �?M3.5 清零 (`0e88af6`) |
-| **P1** | `trebuchet` 3D 模型与图标缺�?| `data:lint --strict` **40/40 (100.0%)** | �?M3.5 清零 (`0e88af6`) |
-| **P1** | 长枪�?弓箭手基础数值失�?| `balance:lab` 4/6 兵种矩阵 **0 失衡告警** | �?M3.5 清零 (`d48f268`) |
-| **P2** | `tools/squad-status` 反屎山自动体检 | 自动扫描 `>800 行` 源码与临时目录残�?| �?M3.5 清零 (`d48f268`) |
-| **P1** | `packages/client/src/render/world-renderer.ts` | ~~946 行~~ �?已拆�?4 个活体演出模块，全仓 `>800 行` 告警 **`0`** | �?M3.8 清零 |
+| **P0** | `packages/data/src/packs/base/entities.ts` | ~~1,811 行~~ → 已拆为 7 个领域模块 | ✅ M3.5 清零 (`d48f268`) |
+| **P0** | `packages/client/src/main.ts` | ~~1,679 行~~ → 已拆为 9 个 `app/` 控制器 | ✅ M3.5 清零 (`b9657da`) |
+| **P0** | `packages/sim/src/engine.ts` | ~~1,301 行~~ → 已拆为 `engine/` 7 个核心模块 | ✅ M3.5 清零 (`0e88af6`) |
+| **P1** | `trebuchet` 3D 模型与图标缺口 | `data:lint --strict` **40/40 (100.0%)** | ✅ M3.5 清零 (`0e88af6`) |
+| **P1** | 长枪兵/弓箭手基础数值失衡 | `balance:lab` 4/6 兵种矩阵 **0 失衡告警** | ✅ M3.5 清零 (`d48f268`) |
+| **P2** | `tools/squad-status` 反屎山自动体检 | 自动扫描 `>800 行` 源码与临时目录残留 | ✅ M3.5 清零 (`d48f268`) |
+| **P1** | `packages/client/src/render/world-renderer.ts` | ~~946 行~~ → 已拆出 4 个活体演出模块，全仓 `>800 行` 告警 **`0`** | ✅ M3.8 清零 |
 
 ---
 
-## 4. 已归档工单总览（`docs/tasks/archive/`�?
-| 工单 | 主题 | 负责�?| 状�?|
+## 4. 已归档工单总览（`docs/tasks/archive/`）
+
+| 工单 | 主题 | 负责线 | 状态 |
 | :--- | :--- | :--- | :---: |
-| [TASK-001](./tasks/archive/TASK-001-pathfinding-flowfield-orca.md) | HPA* + 流场 + ORCA 避障与阵�?| Codex 1 | �?|
-| [TASK-002](./tasks/archive/TASK-002-fair-rms-generator.md) | 四模板公平随机地图生成器（RMS�?| Codex 1 | �?|
-| [TASK-003](./tasks/archive/TASK-003-hierarchical-tactical-ai.md) | 四层不作弊战�?AI + Arena 统计 | Codex 3 | �?|
-| [TASK-004](./tasks/archive/TASK-004-blender53-dark-feudal-asset-pack.md) | 黑暗/封建首批 24 �?Blender 5.3 模型与贴�?| Codex 2 | �?|
-| [TASK-005](./tasks/archive/TASK-005-scene-civs-castle-assets.md) | 概念先行生态、四文明建筑、四时代 TC 与城堡包 | Codex 2 | �?|
-| [TASK-006](./tasks/archive/TASK-006-siege-unique-units-assets.md) | 三新文明建筑、大学奇观、攻城僧侣�? 精锐与石�?浆果重制 | Codex 2 | �?|
-| [TASK-007](./tasks/archive/TASK-007-siege-monk-relic-sim.md) | 攻城最小射�?溅射、防卫火力、僧侣圣物与数据驱动禁限 | Codex 1 | �?|
-| [TASK-008](./tasks/archive/TASK-008-asymmetric-civ-ai-arena.md) | 八大非对称文明自适应 AI + Round-Robin Arena | Codex 3 | �?|
-| [TASK-009](./tasks/archive/TASK-009-aaa-ui-and-visual-art-direction.md) | 羊皮纸×墨�?AAA UI 重构 + 3D 光影/地台/迷雾/高低坡平滑移�?| Codex 4 | �?|
-| [TASK-010](./tasks/archive/TASK-010-sim-debug-godmode-scenarios.md) | 确定�?`debug_*` 神模式指�?+ 5 大一键沙盒场�?| Codex 1 | �?|
-| [TASK-011](./tasks/archive/TASK-011-fast-incremental-asset-pipeline.md) | Blender `--only` 极速增量构�?+ 3 秒单体审片卡 | Codex 2 | �?|
-| [TASK-012](./tasks/archive/TASK-012-fast-verify-and-visual-qa-cli.md) | 2 秒快检 `verify:fast` + 16 秒多视角视觉巡检 `qa:visual` | Codex 3 | �?|
-| [TASK-013](./tasks/archive/TASK-013-balance-lab-and-data-lint.md) | 等造价兵种克制实验�?`balance:lab` + 数据体检 `data:lint` | Codex 1 | �?|
-| [TASK-014](./tasks/archive/TASK-014-replay-doctor-scaffold-squad-status.md) | 录像医生 `replay:doctor` + 脚手�?`pack:scaffold` + 总控 `squad:status` | Codex 3 | �?|
-| [TASK-015](./tasks/archive/TASK-015-refactor-sim-engine.md) | 拆解 `packages/sim/src/engine.ts` 为职责清晰的 `engine/` 模块 | Codex 1 | �?|
-| [TASK-016](./tasks/archive/TASK-016-trebuchet-100pct-assets.md) | 补齐 `trebuchet` 巨型配重投石机，实现 40/40 (100%) 资产覆盖 | Codex 2 | �?|
-| [TASK-017](./tasks/archive/TASK-017-split-entities-balance-and-squad-lint.md) | 拆解 `entities.ts` + 克制三角平衡修正 + `squad:status` 大文�?临时目录告警 | Codex 3 | �?|
-| [TASK-018](./tasks/archive/TASK-018-refactor-client-main.md) | 拆解 `packages/client/src/main.ts` �?9 �?`app/` 控制器模�?| Codex 4 | �?|
-| [TASK-019](./tasks/archive/TASK-019-living-gather-reach-and-roles.md) | 村民贴边交互不打空气、职业角色与资源倒地状�?| Codex 1 | �?|
-| [TASK-020](./tasks/archive/TASK-020-living-world-props-kit.md) | 6 个轻量活体世�?3D 道具（树桩、脚手架�? 类携物） | Codex 2 | �?|
-| [TASK-021](./tasks/archive/TASK-021-wildlife-wander-and-living-sandbox.md) | 野生动物确定性温和漫游与 `eco_stress` 活体沙盒 | Codex 3 | �?|
-| [TASK-022](./tasks/archive/TASK-022-living-world-visuals-and-renderer-slim.md) | 活体世界 3D 演出升级 + `world-renderer.ts` 瘦身清零大文件告�?| Codex 4 | �?|
-| [TASK-023](./tasks/archive/TASK-023-m4-diplomacy-tribute-victory.md) | 动态外交三�?· 进贡 · 盟友视野 · 奇观/圣物/弑君多模式胜�?| Codex 1 | �?|
-| [TASK-024](./tasks/archive/TASK-024-nextgen-pbr-hero-assets-remaster.md) | Blender 5.3 次世�?PBR 管线 + 8 大王牌资产精雕重制（3× 预算�?| Codex 2 | �?|
-| [TASK-025](./tasks/archive/TASK-025-m4-trade-gates-repair-bell.md) | 贸易马车/中立商驿 · 动态物�?· 城门锁定 · 修理 · 警钟 · 自动续�?| Codex 3 | �?|
-| [TASK-026](./tasks/archive/TASK-026-nextgen-threejs-cinematic-rendering.md) | Three.js 电影级渲染升维（PMREM IBL/Bloom/云影/3D 草浪/融地贴花�?| Codex 4 | �?|
-| [TASK-027](./tasks/archive/TASK-027-audio-music-and-foley-overhaul.md) | 次世�?Web Audio 动态中世纪配乐 + 混响母线 + 多层拟真拟音 + 音量设置 | Codex 1 | �?|
-| [TASK-028](./tasks/archive/TASK-028-assets-wave2-m4-bespoke-and-seam-remaster.md) | 3D 资产 Wave 2�? �?M4 专属 PBR 高模 + 4 个高反差旧资产重�?| Codex 2 | �?|
-| [TASK-029](./tasks/archive/TASK-029-m4-frontend-diplomacy-trade-controls.md) | M4 前端实操闭环（多方大�?外交进贡/拖拽拉墙/警钟/修理/城门/贸易/结算�?| Codex 3 | �?|
-| [TASK-030](./tasks/archive/TASK-030-vfx-polish-gates-terrain-microrelief.md) | 3D 视觉精修（精致粒�?城门开关动�?信号光柱/地形微法�?4 方小地图�?| Codex 4 | �?|
-| [TASK-031](./tasks/archive/TASK-031-m5-autopilot-tactics-and-slope-build.md) | 主控 AI 随时托管 · 陡崖禁建 · 招降/冲锋/拒马/侧背/老兵/夺羊/轰地 | Codex 1 | �?|
-| [TASK-032](./tasks/archive/TASK-032-assets-wave3-town-and-starter-units-pbr.md) | 3D 资产 Wave 3：主城日常建�?& 民兵/轻骑 10 件次世代 PBR 升维 | Codex 2 | �?|
-| [TASK-033](./tasks/archive/TASK-033-m5-two-epic-maps-upgrades-and-autopilot-ui.md) | 《霜脊高地》《丝路绿洲�? 张史诗新�?· 9 项兵种升级线 · AI 托管前端闭环 | Codex 3 | �?|
-| [TASK-034](./tasks/archive/TASK-034-building-slope-plinth-and-m5-visuals.md) | 根治不平地形建筑穿模（石砌挡土台基）· M5 战法视觉 · 雪原/沙漠增强 | Codex 4 | �?|
-| [TASK-035](./tasks/archive/TASK-035-m6-farm-cap-influence-civ-hooks-sacred-sites.md) | 一田一�?· 采食梯度 · 空间影响圈协�?· 通用 `EffectHook` 执行�?· 神圣遗址 · 分权 AI | Codex 1 | �?|
-| [TASK-036](./tasks/archive/TASK-036-assets-wave4-sheep-eco-midgame-buildings-sacred-site.md) | 3D 资产 Wave 4：绵�?�?浆果/棕榈/农田 + 中盘四大建筑 + 神圣遗址 10 �?PBR 精雕 | Codex 2 | �?|
-| [TASK-037](./tasks/archive/TASK-037-m6-civ-asymmetry-auto-farm-ring-co-commander-ui.md) | 8 文明规则 `hooks` 配置 · 地图神圣遗址 · 磨坊吸附农田�?· 分权 AI 副官 UI | Codex 3 | �?|
-| [TASK-038](./tasks/archive/TASK-038-m6-influence-rings-sacred-site-and-civ-fx.md) | 建筑空间影响圈虚�?· 神圣遗址占领圣环与进�?· 文明特效反馈 · 小地图星�?| Codex 4 | �?|
-| [TASK-039](./tasks/archive/TASK-039-m7-age-branches-edicts-abilities-ram-garrison.md) | 时代双路线晋�?· 帝国威望与敕�?· 主动战技 · 冲车进驻加�?· 重弩/加农炮弹�?| Codex 1 | �?|
-| [TASK-040](./tasks/archive/TASK-040-assets-wave5-new-siege-6-civ-tcs-and-late-pbr.md) | 3D 资产 Wave 5：重弩炮/加农�?+ 6 大非西欧文明主城 + 冲车/投石�?僧侣/大学 12 �?PBR | Codex 2 | �?|
-| [TASK-041](./tasks/archive/TASK-041-m7-age-branch-ui-edicts-abilities-sfx-and-ai.md) | 时代双路线弹�?· 威望敕令�?· 战技 `[F]` 与冲车进驻交�?· 炮鸣号角音效 · AI 适配 | Codex 3 | �?|
-| [TASK-042](./tasks/archive/TASK-042-m7-ability-auras-cannonball-vfx-and-edict-fx.md) | 主动战技 3D 光环 · 加农炮炽热弹道与冲击�?· 冲车满载徽记 · 敕令金光脉冲 | Codex 4 | �?|
-| [TASK-043](./tasks/archive/TASK-043-wave6a-12-remaining-buildings-and-wonder-pbr.md) | Wave 6A：剩余全�?12 栋建筑与世界奇观次世�?PBR 精雕 | Codex 1 | �?|
-| [TASK-044](./tasks/archive/TASK-044-wave6b-8-unique-elites-trebuchet-and-units-pbr.md) | Wave 6B�? 大文明精�?+ 巨型投石�?+ 掷矛/骑射 11 �?PBR 精雕 | Codex 2 | �?|
-| [TASK-045](./tasks/archive/TASK-045-wave6c-relic-bridge-props-and-1024px-terrain-textures.md) | Wave 6C：圣�?木桥/巨岩/野花 4 �?+ 6 �?1024×1024 高清无缝地表贴图 | Codex 3 | �?|
-| [TASK-046](./tasks/archive/TASK-046-wave6d-threejs-full-pbr-lighting-terrain-water-polish.md) | Wave 6D：Three.js 建筑有机融地土裙�?024px 微浮雕地形、水面光学与 PBR 精修 | Codex 4 | �?|
-| [TASK-047](./tasks/archive/TASK-047-m8a-anti-clipping-physics-and-smart-ai.md) | M8A：物理防穿模引擎革命（静止软分离/贴边攻城/动物防穿�? 智能 AI 战术内政大升�?| Codex 1 | �?|
-| [TASK-048](./tasks/archive/TASK-048-m8a-core-10-assets-remaster-and-animal-rigs.md) | M8A：核心高�?10 大资产旗舰重�?+ 动物真骨骼动�?+ 资源分层子网�?| Codex 2 | �?|
-| [TASK-049](./tasks/archive/TASK-049-m8a-age-unit-evolution-resource-fx-and-living-motion.md) | M8A：全文明 4 时代建筑蜕变 + 兵种 4 阶换�?+ 资源受损重构 + 活体生物动�?| Codex 3 | �?|
-| [TASK-050](./tasks/archive/TASK-050-m8a-cinematic-lighting-ssao-and-zero-flicker.md) | M8A：电影级光影大换血（黄金时�?4096 阴影/SSAO/色彩分级�? 根治地面鼓包与全层闪�?| Codex 4 | �?|
-| [TASK-051](./tasks/archive/TASK-051-m8b-declarative-civ-auras-petard-and-ai.md) | M8B：声明式 `buildingAura` 光环引擎 · 爆破自爆 · 步兵筑城 · 8 文明 AI 全面适配 | Codex 1 | �?|
-| [TASK-052](./tasks/archive/TASK-052-m8b-blender-generic-buildings-and-units.md) | M8B：Blender 5.3 工厂 A�? 通用新建�?+ 6 新兵�?= 10 �?PBR `.glb`�?| Codex 2 | �?|
-| [TASK-053](./tasks/archive/TASK-053-m8b-blender-8-civ-unique-buildings.md) | M8B：Blender 5.3 工厂 B�? 大文明专属地标建�?= 8 �?PBR `.glb`�?| Codex 3 | �?|
-| [TASK-054](./tasks/archive/TASK-054-m8b-client-build-tabs-civ-showcase-and-fx.md) | M8B：前�?4 分类建造栏 · 8 文明专属档案/科技�?· 爆破火枪视听特效 · 影响�?| Codex 4 | �?|
+| [TASK-001](./tasks/archive/TASK-001-pathfinding-flowfield-orca.md) | HPA* + 流场 + ORCA 避障与阵型 | Codex 1 | ✅ |
+| [TASK-002](./tasks/archive/TASK-002-fair-rms-generator.md) | 四模板公平随机地图生成器（RMS） | Codex 1 | ✅ |
+| [TASK-003](./tasks/archive/TASK-003-hierarchical-tactical-ai.md) | 四层不作弊战术 AI + Arena 统计 | Codex 3 | ✅ |
+| [TASK-004](./tasks/archive/TASK-004-blender53-dark-feudal-asset-pack.md) | 黑暗/封建首批 24 个 Blender 5.3 模型与贴图 | Codex 2 | ✅ |
+| [TASK-005](./tasks/archive/TASK-005-scene-civs-castle-assets.md) | 概念先行生态、四文明建筑、四时代 TC 与城堡包 | Codex 2 | ✅ |
+| [TASK-006](./tasks/archive/TASK-006-siege-unique-units-assets.md) | 三新文明建筑、大学奇观、攻城僧侣、8 精锐与石矿/浆果重制 | Codex 2 | ✅ |
+| [TASK-007](./tasks/archive/TASK-007-siege-monk-relic-sim.md) | 攻城最小射程/溅射、防卫火力、僧侣圣物与数据驱动禁限 | Codex 1 | ✅ |
+| [TASK-008](./tasks/archive/TASK-008-asymmetric-civ-ai-arena.md) | 八大非对称文明自适应 AI + Round-Robin Arena | Codex 3 | ✅ |
+| [TASK-009](./tasks/archive/TASK-009-aaa-ui-and-visual-art-direction.md) | 羊皮纸×墨绿 AAA UI 重构 + 3D 光影/地台/迷雾/高低坡平滑移动 | Codex 4 | ✅ |
+| [TASK-010](./tasks/archive/TASK-010-sim-debug-godmode-scenarios.md) | 确定性 `debug_*` 神模式指令 + 5 大一键沙盒场景 | Codex 1 | ✅ |
+| [TASK-011](./tasks/archive/TASK-011-fast-incremental-asset-pipeline.md) | Blender `--only` 极速增量构建 + 3 秒单体审片卡 | Codex 2 | ✅ |
+| [TASK-012](./tasks/archive/TASK-012-fast-verify-and-visual-qa-cli.md) | 2 秒快检 `verify:fast` + 16 秒多视角视觉巡检 `qa:visual` | Codex 3 | ✅ |
+| [TASK-013](./tasks/archive/TASK-013-balance-lab-and-data-lint.md) | 等造价兵种克制实验室 `balance:lab` + 数据体检 `data:lint` | Codex 1 | ✅ |
+| [TASK-014](./tasks/archive/TASK-014-replay-doctor-scaffold-squad-status.md) | 录像医生 `replay:doctor` + 脚手架 `pack:scaffold` + 总控 `squad:status` | Codex 3 | ✅ |
+| [TASK-015](./tasks/archive/TASK-015-refactor-sim-engine.md) | 拆解 `packages/sim/src/engine.ts` 为职责清晰的 `engine/` 模块 | Codex 1 | ✅ |
+| [TASK-016](./tasks/archive/TASK-016-trebuchet-100pct-assets.md) | 补齐 `trebuchet` 巨型配重投石机，实现 40/40 (100%) 资产覆盖 | Codex 2 | ✅ |
+| [TASK-017](./tasks/archive/TASK-017-split-entities-balance-and-squad-lint.md) | 拆解 `entities.ts` + 克制三角平衡修正 + `squad:status` 大文件/临时目录告警 | Codex 3 | ✅ |
+| [TASK-018](./tasks/archive/TASK-018-refactor-client-main.md) | 拆解 `packages/client/src/main.ts` 为 9 个 `app/` 控制器模块 | Codex 4 | ✅ |
+| [TASK-019](./tasks/archive/TASK-019-living-gather-reach-and-roles.md) | 村民贴边交互不打空气、职业角色与资源倒地状态 | Codex 1 | ✅ |
+| [TASK-020](./tasks/archive/TASK-020-living-world-props-kit.md) | 6 个轻量活体世界 3D 道具（树桩、脚手架、4 类携物） | Codex 2 | ✅ |
+| [TASK-021](./tasks/archive/TASK-021-wildlife-wander-and-living-sandbox.md) | 野生动物确定性温和漫游与 `eco_stress` 活体沙盒 | Codex 3 | ✅ |
+| [TASK-022](./tasks/archive/TASK-022-living-world-visuals-and-renderer-slim.md) | 活体世界 3D 演出升级 + `world-renderer.ts` 瘦身清零大文件告警 | Codex 4 | ✅ |
+| [TASK-023](./tasks/archive/TASK-023-m4-diplomacy-tribute-victory.md) | 动态外交三态 · 进贡 · 盟友视野 · 奇观/圣物/弑君多模式胜利 | Codex 1 | ✅ |
+| [TASK-024](./tasks/archive/TASK-024-nextgen-pbr-hero-assets-remaster.md) | Blender 5.3 次世代 PBR 管线 + 8 大王牌资产精雕重制（3× 预算） | Codex 2 | ✅ |
+| [TASK-025](./tasks/archive/TASK-025-m4-trade-gates-repair-bell.md) | 贸易马车/中立商驿 · 动态物价 · 城门锁定 · 修理 · 警钟 · 自动续耕 | Codex 3 | ✅ |
+| [TASK-026](./tasks/archive/TASK-026-nextgen-threejs-cinematic-rendering.md) | Three.js 电影级渲染升维（PMREM IBL/Bloom/云影/3D 草浪/融地贴花） | Codex 4 | ✅ |
+| [TASK-027](./tasks/archive/TASK-027-audio-music-and-foley-overhaul.md) | 次世代 Web Audio 动态中世纪配乐 + 混响母线 + 多层拟真拟音 + 音量设置 | Codex 1 | ✅ |
+| [TASK-028](./tasks/archive/TASK-028-assets-wave2-m4-bespoke-and-seam-remaster.md) | 3D 资产 Wave 2：6 个 M4 专属 PBR 高模 + 4 个高反差旧资产重制 | Codex 2 | ✅ |
+| [TASK-029](./tasks/archive/TASK-029-m4-frontend-diplomacy-trade-controls.md) | M4 前端实操闭环（多方大厅/外交进贡/拖拽拉墙/警钟/修理/城门/贸易/结算） | Codex 3 | ✅ |
+| [TASK-030](./tasks/archive/TASK-030-vfx-polish-gates-terrain-microrelief.md) | 3D 视觉精修（精致粒子/城门开关动画/信号光柱/地形微法线/4 方小地图） | Codex 4 | ✅ |
+| [TASK-031](./tasks/archive/TASK-031-m5-autopilot-tactics-and-slope-build.md) | 主控 AI 随时托管 · 陡崖禁建 · 招降/冲锋/拒马/侧背/老兵/夺羊/轰地 | Codex 1 | ✅ |
+| [TASK-032](./tasks/archive/TASK-032-assets-wave3-town-and-starter-units-pbr.md) | 3D 资产 Wave 3：主城日常建筑 & 民兵/轻骑 10 件次世代 PBR 升维 | Codex 2 | ✅ |
+| [TASK-033](./tasks/archive/TASK-033-m5-two-epic-maps-upgrades-and-autopilot-ui.md) | 《霜脊高地》《丝路绿洲》2 张史诗新图 · 9 项兵种升级线 · AI 托管前端闭环 | Codex 3 | ✅ |
+| [TASK-034](./tasks/archive/TASK-034-building-slope-plinth-and-m5-visuals.md) | 根治不平地形建筑穿模（石砌挡土台基）· M5 战法视觉 · 雪原/沙漠增强 | Codex 4 | ✅ |
+| [TASK-035](./tasks/archive/TASK-035-m6-farm-cap-influence-civ-hooks-sacred-sites.md) | 一田一农 · 采食梯度 · 空间影响圈协同 · 通用 `EffectHook` 执行器 · 神圣遗址 · 分权 AI | Codex 1 | ✅ |
+| [TASK-036](./tasks/archive/TASK-036-assets-wave4-sheep-eco-midgame-buildings-sacred-site.md) | 3D 资产 Wave 4：绵羊/鹿/浆果/棕榈/农田 + 中盘四大建筑 + 神圣遗址 10 件 PBR 精雕 | Codex 2 | ✅ |
+| [TASK-037](./tasks/archive/TASK-037-m6-civ-asymmetry-auto-farm-ring-co-commander-ui.md) | 8 文明规则 `hooks` 配置 · 地图神圣遗址 · 磨坊吸附农田圈 · 分权 AI 副官 UI | Codex 3 | ✅ |
+| [TASK-038](./tasks/archive/TASK-038-m6-influence-rings-sacred-site-and-civ-fx.md) | 建筑空间影响圈虚环 · 神圣遗址占领圣环与进度 · 文明特效反馈 · 小地图星标 | Codex 4 | ✅ |
+| [TASK-039](./tasks/archive/TASK-039-m7-age-branches-edicts-abilities-ram-garrison.md) | 时代双路线晋升 · 帝国威望与敕令 · 主动战技 · 冲车进驻加速 · 重弩/加农炮弹道 | Codex 1 | ✅ |
+| [TASK-040](./tasks/archive/TASK-040-assets-wave5-new-siege-6-civ-tcs-and-late-pbr.md) | 3D 资产 Wave 5：重弩炮/加农炮 + 6 大非西欧文明主城 + 冲车/投石车/僧侣/大学 12 件 PBR | Codex 2 | ✅ |
+| [TASK-041](./tasks/archive/TASK-041-m7-age-branch-ui-edicts-abilities-sfx-and-ai.md) | 时代双路线弹窗 · 威望敕令栏 · 战技 `[F]` 与冲车进驻交互 · 炮鸣号角音效 · AI 适配 | Codex 3 | ✅ |
+| [TASK-042](./tasks/archive/TASK-042-m7-ability-auras-cannonball-vfx-and-edict-fx.md) | 主动战技 3D 光环 · 加农炮炽热弹道与冲击波 · 冲车满载徽记 · 敕令金光脉冲 | Codex 4 | ✅ |
+| [TASK-043](./tasks/archive/TASK-043-wave6a-12-remaining-buildings-and-wonder-pbr.md) | Wave 6A：剩余全部 12 栋建筑与世界奇观次世代 PBR 精雕 | Codex 1 | ✅ |
+| [TASK-044](./tasks/archive/TASK-044-wave6b-8-unique-elites-trebuchet-and-units-pbr.md) | Wave 6B：8 大文明精锐 + 巨型投石机 + 掷矛/骑射 11 件 PBR 精雕 | Codex 2 | ✅ |
+| [TASK-045](./tasks/archive/TASK-045-wave6c-relic-bridge-props-and-1024px-terrain-textures.md) | Wave 6C：圣物/木桥/巨岩/野花 4 件 + 6 张 1024×1024 高清无缝地表贴图 | Codex 3 | ✅ |
+| [TASK-046](./tasks/archive/TASK-046-wave6d-threejs-full-pbr-lighting-terrain-water-polish.md) | Wave 6D：Three.js 建筑有机融地土裙、1024px 微浮雕地形、水面光学与 PBR 精修 | Codex 4 | ✅ |
+| [TASK-047](./tasks/archive/TASK-047-m8a-anti-clipping-physics-and-smart-ai.md) | M8A：物理防穿模引擎革命（静止软分离/贴边攻城/动物防穿）+ 智能 AI 战术内政大升级 | Codex 1 | ✅ |
+| [TASK-048](./tasks/archive/TASK-048-m8a-core-10-assets-remaster-and-animal-rigs.md) | M8A：核心高频 10 大资产旗舰重制 + 动物真骨骼动画 + 资源分层子网格 | Codex 2 | ✅ |
+| [TASK-049](./tasks/archive/TASK-049-m8a-age-unit-evolution-resource-fx-and-living-motion.md) | M8A：全文明 4 时代建筑蜕变 + 兵种 4 阶换装 + 资源受损重构 + 活体生物动态 | Codex 3 | ✅ |
+| [TASK-050](./tasks/archive/TASK-050-m8a-cinematic-lighting-ssao-and-zero-flicker.md) | M8A：电影级光影大换血（黄金时刻/4096 阴影/SSAO/色彩分级）+ 根治地面鼓包与全层闪烁 | Codex 4 | ✅ |
+| [TASK-051](./tasks/archive/TASK-051-m8b-declarative-civ-auras-petard-and-ai.md) | M8B：声明式 `buildingAura` 光环引擎 · 爆破自爆 · 步兵筑城 · 8 文明 AI 全面适配 | Codex 1 | ✅ |
+| [TASK-052](./tasks/archive/TASK-052-m8b-blender-generic-buildings-and-units.md) | M8B：Blender 5.3 工厂 A（4 通用新建筑 + 6 新兵种 = 10 件 PBR `.glb`） | Codex 2 | ✅ |
+| [TASK-053](./tasks/archive/TASK-053-m8b-blender-8-civ-unique-buildings.md) | M8B：Blender 5.3 工厂 B（8 大文明专属地标建筑 = 8 件 PBR `.glb`） | Codex 3 | ✅ |
+| [TASK-054](./tasks/archive/TASK-054-m8b-client-build-tabs-civ-showcase-and-fx.md) | M8B：前端 4 分类建造栏 · 8 文明专属档案/科技树 · 爆破火枪视听特效 · 影响圈 | Codex 4 | ✅ |
+| [TASK-055](./tasks/archive/TASK-055-m9-concept-organic-core-remaster.md) | M9A：有机核心 5 件概念驱动重制（新版 1:6 骨架） | Codex 1 | ✅ |
+| [TASK-056](./tasks/archive/TASK-056-m9-concept-core-military-remaster.md) | M9A：核心主力步骑 6 件概念驱动重制（新版 1:6 骨架） | Codex 2 | ✅ |
+| [TASK-057](./tasks/archive/TASK-057-m9-concept-8civ-unique-heroes-remaster.md) | M9A：8 大文明王牌英雄兵种重制（全面切换 1:6 骨架） | Codex 3 | ✅ |
+| [TASK-058](./tasks/archive/TASK-058-m9-cinematic-luminous-lighting-mastery.md) | M9A：电影级通透立体白昼光影、空气透视与日光微粒 | Codex 4 | ✅ |
+| [TASK-059](./tasks/archive/TASK-059-m9b-concept-map-nature-and-sacred-remaster.md) | M9B-1：地图自然资源与圣迹 8 件概念先行精雕重制 | Codex 5 | ✅ |
+| [TASK-060](./tasks/archive/TASK-060-m9-webgl-renderer-performance-overhaul.md) | M9：WebGL2 渲染性能极致优化（`siege_battle` +105%） | Codex 4 | ✅ |
+| [TASK-061](./tasks/archive/TASK-061-m9b-concept-siege-and-remaining-units.md) | M9B-2：剩余 13 攻城器与兵种概念精雕重制 | Codex 1 | ✅ |
+| [TASK-062](./tasks/archive/TASK-062-m9b-concept-map-textures-and-props.md) | M9B-3：6×1024px 地貌贴图 + 9 件地图生态道具概念升级 | Codex 2 | ✅ |
+| [TASK-063](./tasks/archive/TASK-063-m9-fluid-living-motion-runtime.md) | M9：单位与生物动作流畅度运行时大升级 | Codex 4 | ✅ |
+| [TASK-064](./tasks/archive/TASK-064-m9b-natural-mines-and-lush-farm-redesign.md) | M9B-4：金矿/石矿/中世纪金浪麦田写实历史风彻底重构 | Codex 5 | ✅ |
+| [TASK-065](./tasks/archive/TASK-065-m9c-concept-eco-tech-buildings.md) | M9C-1：经济/商贸/科技建筑 12 栋概念先行精雕重制 | Codex 1 | ✅ |
+| [TASK-066](./tasks/archive/TASK-066-m9c-concept-mil-def-and-west-landmarks.md) | M9C-2：军事营房/城防墙塔/西欧城堡与奇观 15 栋概念重制 | Codex 2 | ✅ |
+| [TASK-067](./tasks/archive/TASK-067-m9d-concept-civ-towns-and-houses.md) | M9D-1：全 8 文明主城与 6 异域民居 16 栋概念重制 | Codex 3 | ✅ |
+| [TASK-068](./tasks/archive/TASK-068-m9b-map-diorama-skirt-and-riverbank-ecology.md) | M9B-5：二期性能压榨（合批/去阴影/零GC）+ 沙盘地质底座与河岸生态 | Codex 4 | ✅ |
+| [TASK-069](./tasks/archive/TASK-069-m9-smart-lively-combined-arms-ai.md) | M9：智能灵动 AI 大脑进化（战略变通/动态经济/分兵协同） | Codex 5 | ✅ |
+| [TASK-070](./tasks/archive/TASK-070-m9-immersion-variety-and-living-ambience.md) | M9：沉浸感多样性革命（林矿色差/农田拼布/飞鸟炊烟/多变体加载） | Codex 4 | ✅ |
+| [TASK-071](./tasks/archive/TASK-071-m9-nature-and-mine-silhouette-variants.md) | M9：树种/矿脉/麦田/民居 11 件轻量多形态变体包 | Codex 1 | ✅ |
+| [TASK-072](./tasks/archive/TASK-072-m9d-concept-8civ-unique-landmarks.md) | M9D-2：8 座文明专属特色地标重制（达成 101/101 全覆盖） | Codex 2 | ✅ |
+| [TASK-073](./tasks/archive/TASK-073-m9-fluid-blender-unit-motion-library.md) | M9：底层骨骼动作库大升级与全军无损重注动作 | Codex 3 | ✅ |
+| [TASK-074](./tasks/archive/TASK-074-dev-toolkit-turbo-batch-inspect-and-fast-qa.md) | 效率工具链涡轮提速（批量审片 + 定向 `qa:visual --only`） | Codex 5 | ✅ |
+| [TASK-075](./tasks/archive/TASK-075-ai-grandmaster-diagnosis-and-autonomous-overhaul.md) | 实机对局诊断驱动的 AI 终极进化（42/42 PASS） | Codex 5 | ✅ |
+| [TASK-076](./tasks/archive/TASK-076-m10a-blender-6-age-landmarks.md) | M10A：6 座时代地标建筑 Blender 5.3 高模 | Codex 1 | ✅ |
+| [TASK-077](./tasks/archive/TASK-077-m10-blender-strategic-nodes-and-fort-modules.md) | M10：富矿/贸易驿站/拒马桩/3 炮塔模块 7 件高模 | Codex 2 | ✅ |
+| [TASK-078](./tasks/archive/TASK-078-m10a-sim-prosperity-policies-landmarks-doctrines-trade.md) | M10A：繁荣度/经济政策/实体地标/国策学说/互斥科技/商驿/三星统帅内核 | Codex 3 | ✅ |
+| [TASK-079](./tasks/archive/TASK-079-m10a-client-ui-and-visuals.md) | M10A：帝国政令面板/地标弹窗/专精科技/商车切货前端闭环 | Codex 4 | ✅ |
+| [TASK-080](./tasks/archive/TASK-080-m10-numerical-engineering-and-asymmetric-balance.md) | M10：全量数值工程与非对称平衡重算（777→0 护甲泄露，24/24 达标） | Codex 3 | ✅ |
+| [TASK-081](./tasks/archive/TASK-081-balance-lab-quantitative-audit.md) | 工具：`balance:lab --mode audit` 全量定量体检仪 | Codex 2 | ✅ |
+| [TASK-082](./tasks/archive/TASK-082-turbo-sim-arena-parallel-and-telemetry.md) | 工具：18 核并行 `sim:arena` 压测与性能剖析引擎 | Codex 1 | ✅ |
+| [TASK-083](./tasks/archive/TASK-083-sim-hotpath-perf-and-m10a-polish.md) | 模拟核热路径涡轮提速（空间网格/实体槽位/O(1) 迷雾）+ 繁荣度防刷屋 | Codex 3 | ✅ |
+| [TASK-084](./tasks/archive/TASK-084-ai-mastery-of-m10a-systems.md) | AI 精通 M10A 全机制（内政/地标/国策/驿站/切货） | Codex 5 | ✅ |
+| [TASK-085](./tasks/archive/TASK-085-monumental-wonder-and-hero-elites.md) | 分级预算标杆：`5×5` 纪念碑奇观 + 4 大 `hero_elite` 王牌精锐重制 | Codex 1 | ✅ |
+| [TASK-086](./tasks/archive/TASK-086-parallel-balance-lab-and-replay-doctor.md) | 工具：8 核并行 `balance:lab`（9.8× 提速）+ `replay:doctor` 升级 | Codex 2 | ✅ |
+| [TASK-087](./tasks/archive/TASK-087-audio-sfx-and-adaptive-bgm.md) | 录音室级物理拟音 + 7 建筑风 × 4 时代自适应 BGM 系统 | Codex 4 | ✅ |
+| [TASK-088](./tasks/archive/TASK-088-functional-building-techs.md) | 20 项功能型建筑科技（伐木场/磨坊/矿场/市场/修道院/军营等全覆盖） | Codex 2 | ✅ |
+| [TASK-089](./tasks/archive/TASK-089-baseline-and-personalized-civ-ai.md) | AI 基线 + 8 文明声明式个性化「扬长避短」战略档案 | Codex 5 | ✅ |
+| [TASK-090](./tasks/archive/TASK-090-age-and-upgrade-visual-evolution.md) | 建筑跨时代真进化（GLB 热切换）与 6 大兵种线随科技升级视觉换装 | Codex 4 | ✅ |
+| [TASK-091](./tasks/archive/TASK-091-multi-age-exotic-tcs-and-castle-buildings.md) | 8 栋跨时代城堡期建筑高模（6 异域城堡主城 + 城堡民居/兵营） | Codex 1 | ✅ |
+| [TASK-092](./tasks/archive/TASK-092-f9-ai-inspector-and-evolution-sandbox.md) | `F9` 实时 AI 战略检视器 + `8×` 观战倍速 + 时代进化/M10A 对决沙盒 | Codex 2 | ✅ |

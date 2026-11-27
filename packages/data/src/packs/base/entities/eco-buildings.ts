@@ -70,6 +70,7 @@ export const ECONOMIC_BUILDINGS: EntityDef[] = [
     buildTicks: 500,
     populationCost: 0,
     populationProvided: 5,
+    prosperityPoints: 2,
     formationRank: 10,
     footprint: {
       shape: 'grid',
@@ -157,6 +158,7 @@ export const ECONOMIC_BUILDINGS: EntityDef[] = [
     buildTicks: 700,
     populationCost: 0,
     populationProvided: 0,
+    prosperityPoints: 2,
     formationRank: 10,
     footprint: {
       shape: 'grid',
@@ -242,6 +244,7 @@ export const MARKET: EntityDef = {
   buildTicks: 1200,
   populationCost: 0,
   populationProvided: 0,
+  prosperityPoints: 4,
   formationRank: 10,
   footprint: {
     shape: 'grid',
@@ -269,6 +272,7 @@ export const MONASTERY: EntityDef = {
   buildTicks: 800,
   populationCost: 0,
   populationProvided: 0,
+  prosperityPoints: 4,
   formationRank: 10,
   footprint: {
     shape: 'grid',
@@ -296,6 +300,7 @@ export const UNIVERSITY: EntityDef = {
   buildTicks: 1200,
   populationCost: 0,
   populationProvided: 0,
+  prosperityPoints: 5,
   formationRank: 10,
   footprint: {
     shape: 'grid',
@@ -330,8 +335,8 @@ export const WONDER: EntityDef = {
   formationRank: 10,
   footprint: {
     shape: 'grid',
-    tilesX: 4,
-    tilesY: 4,
+    tilesX: 5,
+    tilesY: 5,
     passabilityMask: LAND_PASSABILITY,
     blocksMovement: true,
     isGate: false,

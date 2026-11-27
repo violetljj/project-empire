@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 import {
   ASSET_TRI_BUDGETS, AssetManifestSchema, TEAM_COLORS, TEAM_COLOR_MATERIAL_NAME,
 } from '@empire/contracts';
@@ -20,56 +21,75 @@ function modelPath(url: string): string {
   return filename;
 }
 
+function requestedIds(args: string[]): string[] {
+  const { values } = parseArgs({
+    args: args[0] === '--' ? args.slice(1) : args,
+    options: { id: { type: 'string', multiple: true } },
+  });
+  if (!values.id) throw new Error('Usage: pnpm assets:inspect --id modelId[,modelId...]');
+  const ids = values.id.flatMap(list => list.split(',').map(id => id.trim()));
+  for (const id of ids) {
+    if (!id || /[<>:"/\\|?*\x00-\x1f]/u.test(id) || id === '.' || id === '..') {
+      throw new Error(`Invalid model ID: ${JSON.stringify(id)}`);
+    }
+  }
+  return [...new Set(ids)];
+}
+
 function inspect(args: string[]) {
-  if (args[0] === '--') args = args.slice(1);
-  const [flag, id] = args;
-  if (flag !== '--id' || !id || args.length !== 2) {
-    throw new Error('Usage: pnpm --filter @empire/assets-gen inspect -- --id <modelId>');
-  }
-  if (/[<>:"/\\|?*\x00-\x1f]/u.test(id) || id === '.' || id === '..') {
-    throw new Error(`Invalid model ID: ${JSON.stringify(id)}`);
-  }
+  const ids = requestedIds(args);
   const manifest = AssetManifestSchema.parse(JSON.parse(fs.readFileSync(path.join(assetsDir, 'manifest.json'), 'utf8')));
-  const [entry, duplicate] = manifest.models.filter(model => model.id === id);
-  if (!entry) throw new Error(`Unknown model ID: ${id}. Use build -- --list to see all IDs.`);
-  if (duplicate) throw new Error(`Duplicate model ID in manifest: ${id}`);
-  const glb = modelPath(entry.url);
-  const metadata = {
-    ...entry, ...ASSET_TRI_BUDGETS[entry.category],
-    teamColors: TEAM_COLORS.slice(0, 2), teamMaterial: TEAM_COLOR_MATERIAL_NAME,
-  };
+  const jobs = ids.map(id => {
+    const [entry, duplicate] = manifest.models.filter(model => model.id === id);
+    if (!entry) throw new Error(`Unknown model ID: ${id}. Use pnpm assets:build --list to see all IDs.`);
+    if (duplicate) throw new Error(`Duplicate model ID in manifest: ${id}`);
+    return {
+      source: modelPath(entry.url),
+      entry: { ...entry, ...ASSET_TRI_BUDGETS[entry.category],
+        teamColors: TEAM_COLORS.slice(0, 2), teamMaterial: TEAM_COLOR_MATERIAL_NAME },
+    };
+  });
   const bin = blenderBinary();
   fs.mkdirSync(previewsDir, { recursive: true });
   const temporary = fs.mkdtempSync(path.join(previewsDir, '.inspect-'));
-  const card = path.join(previewsDir, `inspect_${id}.png`);
-  const staged = path.join(temporary, path.basename(card));
   try {
-    const render = spawnSync(bin, [
-      '--background', '--factory-startup', '--python-exit-code', '1',
-      '--python-expr', 'import sys; sys.dont_write_bytecode = True',
-      '--python', path.join(packageDir, 'blender', 'inspect_asset.py'),
-      '--', glb, staged, JSON.stringify(metadata),
-    ], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
-    if (render.error) throw render.error;
-    const prefix = '[asset-inspect] ';
-    const line = render.stdout.split(/\r?\n/).findLast(value => value.startsWith(prefix));
-    if (render.status !== 0 || !line) {
-      const diagnostics = (render.stdout + '\n' + render.stderr).trim();
-      throw new Error(`Blender inspection failed (${render.status ?? render.signal}).\n${diagnostics}`);
+    // Pass paths and metadata on disk: the full catalogue can exceed the Windows argv limit.
+    const batch = path.join(temporary, 'jobs.json');
+    fs.writeFileSync(batch, JSON.stringify(jobs));
+    const log = fs.openSync(path.join(temporary, 'blender.log'), 'w+');
+    try {
+      const render = spawnSync(bin, [
+        '--background', '--factory-startup', '--python-exit-code', '1',
+        '--python-expr', 'import sys; sys.dont_write_bytecode = True',
+        '--python', path.join(packageDir, 'blender', 'inspect_asset.py'), '--', '--batch', batch,
+      ], { windowsHide: true, stdio: ['ignore', log, log] });
+      if (render.error) throw render.error;
+      if (render.status !== 0) {
+        const size = fs.fstatSync(log).size;
+        const tail = Buffer.alloc(Math.min(32 * 1024, size));
+        fs.readSync(log, tail, 0, tail.length, size - tail.length);
+        throw new Error(`Blender inspection failed (${render.status ?? render.signal}).\n${tail.toString('utf8').trim()}`);
+      }
+    } finally {
+      fs.closeSync(log);
     }
-    const report = JSON.parse(line.slice(prefix.length)) as Record<string, unknown>;
-    if (report.id !== id || typeof report.ok !== 'boolean') {
-      throw new Error(`Unexpected Blender inspection summary: ${line}`);
-    }
-    // A renderer or disk failure must leave the previous card intact.
-    const bytes = fs.readFileSync(staged);
-    if (bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
-        bytes.subarray(-12).toString('hex') !== '0000000049454e44ae426082') {
-      throw new Error(`Blender produced an incomplete PNG for ${id}`);
-    }
-    fs.renameSync(staged, card);
-    console.log(JSON.stringify({ ...report, card }, null, 2));
-    return report.ok ? 0 : 1;
+    const results: unknown = JSON.parse(fs.readFileSync(path.join(temporary, 'reports.json'), 'utf8'));
+    if (!Array.isArray(results) || results.length !== ids.length) throw new Error('Incomplete batch inspection report');
+    // Verify the whole batch before replacing any previous card. A failing model check still gets its FAIL card.
+    const reports = ids.map((id, index) => {
+      const report = results[index] as Record<string, unknown> | null;
+      if (report?.id !== id || typeof report.ok !== 'boolean') throw new Error(`Missing inspection report for ${id}`);
+      const name = `inspect_${id}.png`;
+      const bytes = fs.readFileSync(path.join(temporary, name));
+      if (bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
+          bytes.subarray(-12).toString('hex') !== '0000000049454e44ae426082') {
+        throw new Error(`Blender produced an incomplete PNG for ${id}`);
+      }
+      return { ...report, ok: report.ok, card: path.join(previewsDir, name) };
+    });
+    for (const { card } of reports) fs.renameSync(path.join(temporary, path.basename(card)), card);
+    console.log(JSON.stringify(reports.length === 1 ? reports[0] : reports, null, 2));
+    return reports.every(report => report.ok) ? 0 : 1;
   } finally {
     fs.rmSync(temporary, { recursive: true });
   }

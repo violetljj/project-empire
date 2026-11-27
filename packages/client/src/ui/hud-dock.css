@@ -68,6 +68,9 @@
   font: 600 11px var(--figures); color: var(--ivory-dim);
 }
 .stat-chip .hud-svg { width: 12px; height: 12px; color: var(--gold); }
+.stat-chip.rich-vein, .faction-badge.ace {
+  color: var(--gold-hi); border-color: rgb(var(--gold-rgb) / .5); background: rgb(var(--gold-rgb) / .15);
+}
 .sel-status-line { margin-top: 7px; color: var(--slate); font: 11px/1.4 var(--font-sans); }
 .sel-status-line strong { font-weight: 600; color: var(--ivory-dim); }
 #sel-queue { display: grid; gap: 7px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); }
@@ -149,6 +152,29 @@
   color: var(--gold-hi); background: rgb(var(--deep-rgb) / .78); border: 1px solid var(--line); text-align: center;
   font: 700 10px/13px var(--figures);
 }
+.cmd-specialization {
+  position: absolute; top: 1px; right: 1px; padding: 1px 4px; border-radius: 0 9px 0 6px;
+  color: var(--gold-hi); background: linear-gradient(100deg, #3b2e19, #5a4021);
+  font: 600 9px/12px var(--font-display); white-space: nowrap;
+}
+.cmd-btn:has(.cmd-specialization) .cmd-btn-key { top: 16px; }
+.cmd-btn:has(.cmd-specialization) .cmd-icon-frame { padding-top: 8px; }
+.cmd-btn:disabled:has(.cmd-specialization) { filter: saturate(.5); cursor: help; transform: none; }
+.cmd-trade-cargo {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px;
+  padding-top: 5px; border-top: 1px solid var(--line);
+}
+.cmd-trade-cargo button {
+  display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; gap: 1px 5px;
+  padding: 3px 2px; border: 1px solid var(--line); border-radius: 6px; background: rgb(var(--deep-rgb) / .48);
+  color: var(--ivory-dim); font: 600 11px/1.15 var(--font-display);
+}
+.cmd-trade-cargo .hud-svg { grid-row: span 2; width: 15px; height: 15px; }
+.cmd-trade-cargo small { font: 10px/1 var(--figures); }
+.cmd-trade-cargo button:is(:focus-visible, :hover) { border-color: var(--gold); }
+.cmd-trade-cargo button[aria-pressed="true"] {
+  color: var(--gold-hi); border-color: var(--gold); background: rgb(var(--gold-rgb) / .2);
+}
 .cmd-icon-frame { display: grid; place-items: center; flex: 1; width: 100%; min-height: 0; }
 .cmd-icon-frame .cmd-icon {
   width: 36px; height: 36px; display: block; border-radius: 8px;
@@ -178,10 +204,14 @@
 }
 .map-caption { height: 20px; gap: 7px; margin: 0 2px 8px; }
 .map-caption h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; letter-spacing: .16em; }
-.map-compass { color: var(--gold); font: 15px/1 var(--figures); text-shadow: 0 0 8px rgb(var(--gold-rgb) / .5); }
+.map-compass { display: inline-block; color: var(--gold); font: 15px/1 var(--figures); text-shadow: 0 0 8px rgb(var(--gold-rgb) / .5); cursor: pointer; transition: transform .08s linear; }
 .map-north {
   display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 50%;
   border: 1px solid var(--line-strong); font: italic 10px var(--figures); color: var(--gold-hi);
+  cursor: pointer; transition: border-color .15s, background .15s, box-shadow .15s;
+}
+.map-north:is(:hover, :focus-visible) {
+  border-color: var(--gold-hi); background: rgb(var(--gold-rgb) / .18); box-shadow: 0 0 8px rgb(var(--gold-rgb) / .45);
 }
 .minimap-bezel { position: relative; overflow: hidden; border-radius: 9px; border: 1px solid var(--line); background: var(--base-1); box-shadow: 0 0 0 3px rgb(var(--deep-rgb) / .45); }
 .minimap-bezel::after {

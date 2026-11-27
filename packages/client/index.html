@@ -47,9 +47,13 @@
             <button data-speed="1" class="speed-btn active" title="常速">1×</button>
             <button data-speed="2" class="speed-btn" title="两倍速">2×</button>
             <button data-speed="4" class="speed-btn" title="四倍速">4×</button>
+            <button data-speed="8" class="speed-btn" title="八倍速观战">8×</button>
           </div>
         </div>
-        <nav class="field-controls glass" aria-label="外交通讯">
+        <nav class="field-controls glass" aria-label="战场指挥">
+          <button type="button" id="btn-imperial-policy" aria-label="国政与繁荣" aria-haspopup="dialog" aria-controls="imperial-policy-modal" disabled>
+            <span class="policy-seal" aria-hidden="true"></span><span class="policy-abbr">国策</span><span class="policy-stars">✦0</span>
+          </button>
           <button id="btn-diplomacy" title="外交与进贡（F3）" aria-haspopup="dialog">外交 <kbd>F3</kbd></button>
           <button id="btn-flare" title="在地图上标记信号（Alt+F）" aria-pressed="false">信号 <kbd>Alt+F</kbd></button>
         </nav>
@@ -90,7 +94,7 @@
           </section>
         </div>
         <aside id="minimap-panel" class="dock-card" aria-label="战场小地图">
-          <div class="map-caption"><span class="map-compass" aria-hidden="true">✥</span><h3 id="map-name">战场舆图</h3><span class="map-north" title="正北">N</span></div>
+          <div class="map-caption"><span class="map-compass" title="点击重置默认视角（按住滚轮拖动可旋转视角）" aria-hidden="true">✥</span><h3 id="map-name">战场舆图</h3><span class="map-north" role="button" tabindex="0" title="点击重置默认视角（按住滚轮拖动旋转视角，双击滚轮重置）">N</span></div>
           <div class="minimap-bezel"><canvas id="minimap-canvas" width="200" height="200" aria-label="战场舆图，点击或拖动定位"></canvas></div>
           <div class="map-footer">
             <span id="map-scale"></span>

@@ -6,19 +6,42 @@ const archStyles = [
   'nordic_viking', 'byzantine_med', 'meso_sun',
 ] as const;
 
+const MONUMENT_IDS = new Set([
+  'wonder_west_europe_imperial',
+  'town_center_west_europe_imperial',
+  'landmark_imperial_eco',
+  'landmark_imperial_mil',
+]);
+
+const LANDMARK_KEYS = new Set([
+  'town_center', 'castle', 'wonder', 'neutral_market', 'trade_waystation',
+  'chapter_house', 'ovoo_pasture', 'imperial_academy', 'caravanserai_palace',
+  'mead_hall', 'aqueduct_cistern', 'sun_pyramid', 'steam_foundry',
+  'landmark_feudal_eco', 'landmark_feudal_mil',
+  'landmark_castle_eco', 'landmark_castle_mil',
+  'landmark_imperial_eco', 'landmark_imperial_mil',
+]);
+
+const HERO_ELITE_IDS = new Set([
+  'king', 'trebuchet', 'bombard_cannon',
+  'templar_paladin', 'steppe_mangudai', 'repeater_crossbowman', 'imperial_camel',
+  'frost_berserker', 'cataphract', 'jaguar_warrior', 'hand_cannoneer_guard',
+]);
+
 function building(
-  id: string, logicalKey: string, tiles: number, age?: ModelAssetEntry['age'],
+  id: string, logicalKey: string, tiles: number | [number, number], age?: ModelAssetEntry['age'],
   expectsTeamColor = true, folder = 'buildings',
 ): ModelAssetEntry {
+  const footprintTiles: [number, number] = Array.isArray(tiles) ? tiles : [tiles, tiles];
+  const category: ModelAssetEntry['category'] = MONUMENT_IDS.has(id)
+    ? 'building_monument'
+    : LANDMARK_KEYS.has(logicalKey)
+      ? 'building_landmark'
+      : 'building_standard';
   return {
     id, logicalKey, url: `/assets/models/${folder}/${id}.glb`,
     archStyle: archStyles.find(style => id.includes('_' + style + '_')) ?? 'generic',
-    age, category: [
-      'town_center', 'castle', 'wonder', 'neutral_market',
-      'chapter_house', 'ovoo_pasture', 'imperial_academy', 'caravanserai_palace',
-      'mead_hall', 'aqueduct_cistern', 'sun_pyramid', 'steam_foundry',
-    ].includes(logicalKey) ? 'building_landmark' : 'building_standard',
-    footprintTiles: [tiles, tiles], expectsTeamColor, scale: 1,
+    age, category, footprintTiles, expectsTeamColor, scale: 1,
     expectedAnimations: logicalKey === 'mill' ? ['idle'] : [],
   };
 }
@@ -28,17 +51,24 @@ function unit(
   age?: ModelAssetEntry['age'], extraClips: string[] = [],
 ): ModelAssetEntry {
   const size = mounted ? 1.4 : 0.9;
+  const category: ModelAssetEntry['category'] = HERO_ELITE_IDS.has(id)
+    ? 'hero_elite'
+    : mounted
+      ? 'cavalry_siege'
+      : 'infantry';
   return {
     id, logicalKey: id, url: `/assets/models/units/${id}.glb`, archStyle, age,
-    category: mounted ? 'cavalry_siege' : 'infantry', footprintTiles: [size, size],
+    category, footprintTiles: [size, size],
     expectsTeamColor: true, scale: 1,
     expectedAnimations: [...unitClips, ...extraClips],
   };
 }
 
-function resource(id: string, size: number, expectedAnimations: string[] = [], folder = 'nature'): ModelAssetEntry {
+function resource(
+  id: string, size: number, expectedAnimations: string[] = [], folder = 'nature', logicalKey = id,
+): ModelAssetEntry {
   return {
-    id, logicalKey: id, url: `/assets/models/${folder}/${id}.glb`, archStyle: 'generic',
+    id, logicalKey, url: `/assets/models/${folder}/${id}.glb`, archStyle: 'generic',
     category: 'resource', footprintTiles: [size, size], expectsTeamColor: false,
     expectedAnimations, scale: 1,
   };
@@ -83,8 +113,8 @@ export const catalogue = [
     building('monastery_west_europe_castle', 'monastery', 3, 'castle')),
   ...from('gen_royal.py', building('castle_west_europe_castle', 'castle', 4, 'castle')),
   ...from('gen_wave5_college.py', building('university_west_europe_castle', 'university', 3, 'castle')),
-  ...from('gen_wave6_royal_ages.py',
-    building('wonder_west_europe_imperial', 'wonder', 4, 'imperial')),
+  ...from('gen_m10_wonder.py',
+    building('wonder_west_europe_imperial', 'wonder', 5, 'imperial')),
   ...archStyles.filter(style => style !== 'west_europe').flatMap(style => {
     const town = ({
       steppe_nomad: 'gen_wave5_eastern.py',
@@ -97,6 +127,17 @@ export const catalogue = [
     return [...from(town, building(`town_center_${style}_dark`, 'town_center', 4, 'dark')),
       ...from('gen_wave6_civ_houses.py', building(`house_${style}_dark`, 'house', 2, 'dark'))];
   }),
+  ...from('gen_m10_eastern_courts.py',
+    building('town_center_steppe_nomad_castle', 'town_center', 4, 'castle'),
+    building('town_center_east_asia_castle', 'town_center', 4, 'castle')),
+  ...from('gen_m10_domed_courts.py',
+    building('town_center_desert_oasis_castle', 'town_center', 4, 'castle'),
+    building('town_center_byzantine_med_castle', 'town_center', 4, 'castle')),
+  ...from('gen_m10_nordic_hall.py', building('town_center_nordic_viking_castle', 'town_center', 4, 'castle')),
+  ...from('gen_m10_sun_court.py', building('town_center_meso_sun_castle', 'town_center', 4, 'castle')),
+  ...from('gen_m10_castle_quarter.py',
+    building('house_west_europe_castle', 'house', 2, 'castle'),
+    building('barracks_west_europe_castle', 'barracks', 3, 'castle')),
   ...from('gen_wave4_farm.py', building('farm', 'farm', 3, 'dark', false)),
   ...from('gen_wave6_world_props.py', building('prop_bridge_wood', 'prop_bridge_wood', 2, undefined, false, 'props')),
   ...from('gen_wave7_core_remaster.py', unit('villager', false, 'generic', undefined, ['gather', 'build']),
@@ -114,12 +155,13 @@ export const catalogue = [
     {...unit('bombard_cannon', true, 'generic', 'imperial'), footprintTiles: [0.96, 0.96]}),
   ...from('gen_wave5_monk.py', unit('monk')),
   ...from('gen_wave6_foot_elites.py', unit('skirmisher')),
-  ...from('gen_wave6_mounted_elites.py', unit('cavalry_archer', true), unit('templar_paladin', true, 'west_europe', 'castle'),
-    unit('steppe_mangudai', true, 'steppe_nomad', 'castle')),
-  ...from('gen_wave6_foot_elites.py', unit('repeater_crossbowman', false, 'east_asia', 'castle')),
+  ...from('gen_wave6_mounted_elites.py', unit('cavalry_archer', true)),
+  ...from('gen_m10_armoured_riders.py', unit('templar_paladin', true, 'west_europe', 'castle')),
+  ...from('gen_m10_mangudai.py', unit('steppe_mangudai', true, 'steppe_nomad', 'castle')),
+  ...from('gen_m10_repeater.py', unit('repeater_crossbowman', false, 'east_asia', 'castle')),
   ...from('gen_wave6_mounted_elites.py', unit('imperial_camel', true, 'desert_oasis', 'castle')),
   ...from('gen_wave6_foot_elites.py', unit('frost_berserker', false, 'nordic_viking', 'castle')),
-  ...from('gen_wave6_mounted_elites.py', unit('cataphract', true, 'byzantine_med', 'castle')),
+  ...from('gen_m10_armoured_riders.py', unit('cataphract', true, 'byzantine_med', 'castle')),
   ...from('gen_wave6_foot_elites.py', unit('jaguar_warrior', false, 'meso_sun', 'castle'),
     unit('hand_cannoneer_guard', false, 'west_europe', 'castle')),
   ...from('gen_wave7_core_remaster.py', resource('pine_tree', 1.4), resource('gold_mine', 1.2), resource('stone_mine', 1.2),
@@ -152,6 +194,36 @@ export const catalogue = [
     building('aqueduct_cistern', 'aqueduct_cistern', 2, 'dark'),
     building('sun_pyramid', 'sun_pyramid', 3, 'feudal'),
     building('steam_foundry', 'steam_foundry', 3, 'feudal')),
+  // M9 TASK-071: Anti-copy-paste lightweight silhouette variants (share parent logicalKey)
+  ...from('gen_m9_env_variants.py',
+    resource('oak_tree_v2', 1.4, [], 'nature', 'oak_tree'),
+    resource('oak_tree_v3', 1.4, [], 'nature', 'oak_tree'),
+    resource('pine_tree_v2', 1.4, [], 'nature', 'pine_tree'),
+    resource('pine_tree_v3', 1.4, [], 'nature', 'pine_tree'),
+    resource('palm_tree_v2', 1.4, [], 'nature', 'palm_tree'),
+    resource('gold_mine_v2', 1.2, [], 'nature', 'gold_mine'),
+    resource('gold_mine_v3', 1.2, [], 'nature', 'gold_mine'),
+    resource('stone_mine_v2', 1.2, [], 'nature', 'stone_mine'),
+    resource('stone_mine_v3', 1.2, [], 'nature', 'stone_mine'),
+    building('farm_v2', 'farm', 3, 'dark', false),
+    building('house_west_europe_dark_v2', 'house', 2, 'dark')),
+  // M10A TASK-076: 6 Physical Age-Up Landmarks
+  ...from('gen_m10a_age_landmarks.py',
+    building('landmark_feudal_eco', 'landmark_feudal_eco', 3, 'feudal'),
+    building('landmark_feudal_mil', 'landmark_feudal_mil', 3, 'feudal'),
+    building('landmark_castle_eco', 'landmark_castle_eco', 3, 'castle'),
+    building('landmark_castle_mil', 'landmark_castle_mil', 3, 'castle'),
+    building('landmark_imperial_eco', 'landmark_imperial_eco', 4, 'imperial'),
+    building('landmark_imperial_mil', 'landmark_imperial_mil', 4, 'imperial')),
+  // M10 TASK-077: Strategic Map Nodes & Fortification Modules
+  ...from('gen_m10_strategic_and_forts.py',
+    resource('rich_gold_mine', 1.4),
+    resource('rich_stone_mine', 1.4),
+    building('trade_waystation', 'trade_waystation', 2, 'dark', false),
+    building('field_stakes', 'field_stakes', 1, 'feudal', false),
+    resource('turret_boiling_oil', 1, [], 'props'),
+    resource('turret_springald', 1, [], 'props'),
+    resource('turret_cannon', 1, [], 'props')),
 ];
 
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);

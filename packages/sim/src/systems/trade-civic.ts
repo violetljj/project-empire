@@ -1,13 +1,14 @@
-import { GAIA_PLAYER_ID, PassabilityDomain, type SimCommand, type Vec2i } from '@empire/contracts';
+import { GAIA_PLAYER_ID, PassabilityDomain, type MarketPrices, type SimCommand, type Vec2i } from '@empire/contracts';
 import { distMilli } from '@empire/math';
 import type { SimEngine } from '../engine.js';
-import type { EngineState } from '../engine/engine-state.js';
+import { BASE_MARKET_PRICES, type EngineState } from '../engine/engine-state.js';
 import { cancelMarch, marchingUnits, releaseGarrison } from '../engine/unit-orders.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { edictGoldIncome } from './abilities-edicts.js';
 import { matchParam } from './civ-hooks.js';
 import { isMutualAlly, marketFeePercent } from './diplomacy.js';
 import { assignGatherTarget, isWithinInteractReach } from './economy.js';
+import { tradeCargoValue, tradeYieldBonusPct } from './m10a-depth.js';
 import { canInteract, interactionPath } from './relic-monk.js';
 
 const distanceSq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -25,8 +26,16 @@ function isMarket(engine: SimEngine, entity: SimEntity): boolean {
 function remoteMarket(engine: SimEngine, owner: SimPlayerState, entity: SimEntity): boolean {
   if (!complete(entity)) return false;
   if (entity.ownerId === owner.playerId) return engine.getDefForEntity(entity).buildingAura?.isDomesticTradeHub === true;
-  if (entity.ownerId === GAIA_PLAYER_ID) return engine.getDefForEntity(entity).tags.includes('neutral_market');
+  if (entity.ownerId === GAIA_PLAYER_ID) {
+    const def = engine.getDefForEntity(entity);
+    return def.isTradeWaystation === true || def.tags.includes('neutral_market');
+  }
   return isMarket(engine, entity) && allied(engine, owner, entity.ownerId);
+}
+
+export function effectiveMarketPrices(engine: SimEngine, state: EngineState, player?: SimPlayerState): Readonly<MarketPrices> {
+  return player?.doctrineId && engine.registry.doctrines.get(player.doctrineId)?.marketNoPricePenalty
+    ? BASE_MARKET_PRICES : state.marketPrices;
 }
 
 function exchange(engine: SimEngine, state: EngineState, player: SimPlayerState,
@@ -36,19 +45,22 @@ function exchange(engine: SimEngine, state: EngineState, player: SimPlayerState,
   const marketFee = marketFeePercent(engine, player);
   if (marketFee === undefined) return;
   const fee = Math.min(player.marketFeePercent ?? marketFee, marketFee);
+  const discount = engine.registry.economicPolicies.get(player.economicPolicyId ?? 'agrarian')?.marketFeeDiscountPct ?? 0;
+  const feeBasisPoints = fee * Math.max(0, 100 - discount);
+  const prices = effectiveMarketPrices(engine, state, player);
   const stock = player.resources;
   for (let remaining = amount; remaining >= 100; remaining -= 100) {
-    const price = state.marketPrices[resource];
+    const price = prices[resource];
     if (action === 'buy') {
       if (stock.gold < price) break;
       stock.gold -= price;
       stock[resource] += 100;
-      state.marketPrices[resource] = Math.min(300, price + 3);
+      if (prices === state.marketPrices) state.marketPrices[resource] = Math.min(300, price + 3);
     } else {
       if (stock[resource] < 100) break;
       stock[resource] -= 100;
-      stock.gold += Math.floor(price * (100 - fee) / 100);
-      state.marketPrices[resource] = Math.max(20, price - 3);
+      stock.gold += Math.floor(price * (10_000 - feeBasisPoints) / 10_000);
+      if (prices === state.marketPrices) state.marketPrices[resource] = Math.max(20, price - 3);
     }
   }
 }
@@ -103,10 +115,12 @@ function stepCart(engine: SimEngine, cart: SimEntity, owner: SimPlayerState, bon
   if (outbound) {
     const distance = distMilli(home.x, home.y, remote.x, remote.y);
     const baseGold = Math.max(15, Math.min(180, Math.floor(distance * 24 / 10_000)));
-    const bonusPct = (bonuses.get(home.id) ?? 0) + matchParam(engine, owner, 'tradeBonusGoldPct');
-    cart.tradeGoldCarried = Math.floor(baseGold * (100 + bonusPct) / 100);
+    const bonusPct = (bonuses.get(home.id) ?? 0) + matchParam(engine, owner, 'tradeBonusGoldPct') + tradeYieldBonusPct(engine, owner);
+    cart.tradeGoldCarried = Math.max(0, Math.floor(baseGold * (100 + bonusPct) / 100));
   } else {
-    owner.resources.gold += edictGoldIncome(engine.registry, owner, cart.tradeGoldCarried ?? 0);
+    const cargo = cart.tradeCargoResource ?? 'gold';
+    const value = tradeCargoValue(cart);
+    owner.resources[cargo] += cargo === 'gold' ? edictGoldIncome(engine.registry, owner, value) : value;
     owner.resources.food += matchParam(engine, owner, 'tradeBonusFood');
     cart.tradeGoldCarried = 0;
   }

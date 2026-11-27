@@ -2,10 +2,15 @@ import * as THREE from 'three';
 import { MILLI_TILE, type Vec2i } from '@empire/contracts';
 
 const NEAR = 4, FAR = 155;
+const DEFAULT_AZIMUTH = Math.PI / 4;
+const DEFAULT_PITCH = Math.atan2(30, Math.hypot(28, 28));
+const MIN_PITCH = 0.42; // ~24 deg cinematic low battle angle
+const MAX_PITCH = 1.08; // ~62 deg high tactical overview
+const ORBIT_DISTANCE = (NEAR + FAR) * 0.5;
 
 /**
- * Locked Orthographic Isometric 2.5D/3D Camera Rig (AoE2/AoE4 hybrid golden angle).
- * Azimuth 45 deg, Pitch ~38 deg for crisp 2.5D readability + genuine 3D elevation depth.
+ * Orthographic Isometric 2.5D/3D Camera Rig (AoE2/AoE4 hybrid golden angle).
+ * Default Azimuth 45 deg, Pitch ~37 deg; supports smooth 360 deg middle-mouse orbit & pitch tilt.
  */
 export class IsometricCameraRig {
   readonly camera: THREE.OrthographicCamera;
@@ -23,6 +28,8 @@ export class IsometricCameraRig {
   } | null = null;
 
   frustumHeight = 16.5;
+  azimuth = DEFAULT_AZIMUTH;
+  pitch = DEFAULT_PITCH;
   private readonly minZoom = 9;
   private readonly maxZoom = 44;
   private readonly keysPressed = new Set<string>();
@@ -30,7 +37,7 @@ export class IsometricCameraRig {
 
   // At maximum zoom-out the near edge can hold a highland tower. Centre the depth budget
   // around the target; translation along this axis preserves orthographic framing and picking.
-  private readonly viewOffset = new THREE.Vector3(28, 30, 28).setLength((NEAR + FAR) * 0.5);
+  private readonly viewOffset = new THREE.Vector3();
 
   constructor(mapWidth: number, mapHeight: number, widthPx: number, heightPx: number) {
     this.mapWidth = mapWidth;
@@ -40,6 +47,30 @@ export class IsometricCameraRig {
     const halfH = this.frustumHeight / 2;
     const halfW = halfH * this.aspect;
     this.camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, NEAR, FAR);
+    this.updateViewOffset();
+    this.syncCameraTransform();
+  }
+
+  private updateViewOffset(): void {
+    const horiz = Math.cos(this.pitch) * ORBIT_DISTANCE;
+    this.viewOffset.set(
+      Math.sin(this.azimuth) * horiz,
+      Math.sin(this.pitch) * ORBIT_DISTANCE,
+      Math.cos(this.azimuth) * horiz,
+    );
+  }
+
+  orbitByScreenDelta(dxPx: number, dyPx: number): void {
+    this.azimuth -= dxPx * 0.0065;
+    this.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, this.pitch + dyPx * 0.0045));
+    this.updateViewOffset();
+    this.syncCameraTransform();
+  }
+
+  resetOrbit(): void {
+    this.azimuth = DEFAULT_AZIMUTH;
+    this.pitch = DEFAULT_PITCH;
+    this.updateViewOffset();
     this.syncCameraTransform();
   }
 
@@ -75,14 +106,15 @@ export class IsometricCameraRig {
 
   panByScreenDelta(dxPx: number, dyPx: number, viewportHeightPx: number): void {
     const worldPerPx = this.frustumHeight / Math.max(1, viewportHeightPx);
-    // Screen right in isometric 45° view is (+X, -Z); screen down is (+X, +Z)
-    const rightX = 0.7071;
-    const rightZ = -0.7071;
-    const downX = 0.7071;
-    const downZ = 0.7071;
+    const cosA = Math.cos(this.azimuth);
+    const sinA = Math.sin(this.azimuth);
+    const rightX = cosA;
+    const rightZ = -sinA;
+    const downX = sinA;
+    const downZ = cosA;
 
     const moveRight = -dxPx * worldPerPx;
-    const moveDown = -dyPx * worldPerPx * 1.4;
+    const moveDown = -dyPx * worldPerPx / Math.max(0.45, Math.sin(this.pitch));
 
     this.target.x += moveRight * rightX + moveDown * downX;
     this.target.z += moveRight * rightZ + moveDown * downZ;
@@ -105,10 +137,12 @@ export class IsometricCameraRig {
 
     if (sx !== 0 || sy !== 0) {
       const speed = this.frustumHeight * 1.15 * dtSec;
-      const rightX = 0.7071;
-      const rightZ = -0.7071;
-      const downX = 0.7071;
-      const downZ = 0.7071;
+      const cosA = Math.cos(this.azimuth);
+      const sinA = Math.sin(this.azimuth);
+      const rightX = cosA;
+      const rightZ = -sinA;
+      const downX = sinA;
+      const downZ = cosA;
 
       this.target.x += (sx * rightX + sy * downX) * speed;
       this.target.z += (sx * rightZ + sy * downZ) * speed;
@@ -167,7 +201,7 @@ export class IsometricCameraRig {
 
   getVisibleWorldBounds(rect: DOMRect): [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] | null {
     const key = [this.target.x, this.target.y, this.target.z, this.frustumHeight, this.aspect,
-      rect.width, rect.height].join('/');
+      this.azimuth, this.pitch, rect.width, rect.height].join('/');
     if (this.boundsCache?.key === key) return this.boundsCache.corners;
     const tl = this.screenToWorld(rect.left, rect.top, rect);
     const tr = this.screenToWorld(rect.right, rect.top, rect);

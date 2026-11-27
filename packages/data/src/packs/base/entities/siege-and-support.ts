@@ -28,7 +28,7 @@ export const TREBUCHET: EntityDef = {
     weapons: [
       {
         id: 'trebuchet_boulder',
-        damageByClass: { pierce: 200, building: 250, stone_defense: 150 },
+        damageByClass: { pierce: 32, building: 350, stone_defense: 200 },
         minRangeMilli: 4000,
         maxRangeMilli: 16000,
         reloadTicks: 180,
@@ -143,10 +143,10 @@ export const SUPPORT_UNITS: EntityDef[] = [
       weapons: [
         {
           id: 'ram_bash',
-          damageByClass: { melee: 2, building: 125, siege: 40 },
+          damageByClass: { melee: 2, building: 160, wall: 15, siege: 40 },
           minRangeMilli: 0,
           maxRangeMilli: 800,
-          reloadTicks: 100,
+          reloadTicks: 85,
           splashRadiusMilli: 0,
           friendlyFire: false,
           projectileSpeedMilliPerTick: 0,
@@ -281,7 +281,7 @@ export const SUPPORT_UNITS: EntityDef[] = [
       weapons: [
         {
           id: 'bombard_cannonball',
-          damageByClass: { melee: 55, building: 190, stone_defense: 110, siege: 45 },
+          damageByClass: { melee: 48, building: 200, stone_defense: 130, siege: 45 },
           minRangeMilli: 3500,
           maxRangeMilli: 12000,
           reloadTicks: 130,

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   AssetManifestSchema,
   TEAM_COLORS,
@@ -15,11 +16,92 @@ import {
 interface CachedModel {
   scene: THREE.Group;
   animations: THREE.AnimationClip[];
+  skinned: boolean;
+  bindBoundsReady?: boolean;
+}
+
+interface ModelFamily {
+  archStyle: ArchStyleId;
+  age?: AgeId;
+  variants: ModelAssetEntry[];
+  firstLoaded?: ModelAssetEntry;
 }
 
 export interface CreatedEntityVisual {
   group: THREE.Group;
   animations: THREE.AnimationClip[];
+}
+
+// These nodes are addressed by the gate, harvest and construction systems, even in GLBs without clips.
+const articulated = /^(?:SOCKET_|Canopy_|Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_|gate_leaf|portcullis|Mill_Axle|Canvas_Sails)/i;
+
+/** Bake rigid, opaque primitives with the same material into prototype space once, before any clones exist. */
+function batchStaticModel(root: THREE.Group): void {
+  const batches = new Map<string, THREE.Mesh[]>();
+  root.updateWorldMatrix(true, true);
+  const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4();
+  function collect(node: THREE.Object3D): void {
+    if (!node.visible || articulated.test(node.name)) return;
+    if (node instanceof THREE.Mesh && !node.children.length && !(node instanceof THREE.InstancedMesh) &&
+        !Array.isArray(node.material) && !node.material.transparent && !node.morphTargetInfluences?.length &&
+        node.matrixWorld.determinant() > 0 && !node.geometry.groups.length &&
+        node.geometry.drawRange.start === 0 && node.geometry.drawRange.count === Infinity) {
+      const geo: THREE.BufferGeometry = node.geometry;
+      const layout = Object.keys(geo.attributes).sort().map(name => {
+        const a = geo.getAttribute(name);
+        return [name, a.itemSize, a.normalized, a.array.constructor.name].join(':');
+      });
+      const key = [node.material.uuid, !!geo.index, node.renderOrder, node.layers.mask, ...layout].join('/');
+      const list = batches.get(key);
+      if (list) list.push(node); else batches.set(key, [node]);
+    }
+    for (const child of node.children) collect(child);
+  }
+  collect(root);
+  for (const list of batches.values()) {
+    if (list.length < 2) continue;
+    const parts = list.map(mesh => mesh.geometry.clone().applyMatrix4(relative.multiplyMatrices(inverse, mesh.matrixWorld)));
+    const geometry = mergeGeometries(parts);
+    for (const part of parts) part.dispose();
+    if (!geometry) continue;
+    const first = list[0]!, combined = new THREE.Mesh(geometry, first.material);
+    combined.name = first.name;
+    combined.renderOrder = first.renderOrder;
+    combined.layers.mask = first.layers.mask;
+    root.add(combined);
+    for (const mesh of list) mesh.removeFromParent();
+  }
+}
+
+function castsModelShadow(key: string): boolean {
+  return key !== 'farm' && key !== 'prop_flowers_grass' && key !== 'prop_tree_stump' && !key.startsWith('prop_carry_');
+}
+function cloneModel(proto: CachedModel): THREE.Group {
+  if (!proto.skinned) return proto.scene.clone(true);
+  // Each clone needs the same local bind-pose bounds for its initial footprint.
+  // SkinnedMesh.copy copies this box, avoiding a full CPU skinning pass at every spawn.
+  if (!proto.bindBoundsReady) {
+    proto.scene.updateMatrixWorld(true);
+    proto.scene.traverse(mesh => {
+      if (!(mesh instanceof THREE.SkinnedMesh)) return;
+      if (!mesh.boundingBox) mesh.computeBoundingBox();
+      // Depth sorting and picking also request a sphere. This encloses the existing pick box.
+      mesh.boundingSphere ??= mesh.boundingBox!.getBoundingSphere(new THREE.Sphere());
+    });
+    proto.bindBoundsReady = true;
+  }
+  const clone = SkeletonUtils.clone(proto.scene) as THREE.Group;
+  // glTF primitives can share a skin. SkeletonUtils binds each mesh separately,
+  // preserving the inverse-bind array but allocating another matrix palette.
+  const palettes = new Map<THREE.Matrix4[], THREE.Skeleton>();
+  clone.traverse(mesh => {
+    if (!(mesh instanceof THREE.SkinnedMesh)) return;
+    const skin = mesh.skeleton, shared = palettes.get(skin.boneInverses);
+    if (shared && shared.bones.length === skin.bones.length && shared.bones.every((bone, i) => bone === skin.bones[i])) {
+      mesh.skeleton = shared;
+    } else palettes.set(skin.boneInverses, skin);
+  });
+  return clone;
 }
 
 /**
@@ -32,8 +114,14 @@ export class AssetManager {
   private readonly loader = new GLTFLoader();
   private readonly texLoader = new THREE.TextureLoader();
   private readonly prototypeCache = new Map<string, CachedModel>();
+  private readonly families = new Map<string, ModelFamily[]>();
   private readonly textureCache = new Map<string, THREE.Texture>();
   private readonly teamMaterials = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly fallbackGeometry = new WeakMap<THREE.Group, THREE.BufferGeometry[]>();
+  private readonly fallbackStone = new THREE.MeshStandardMaterial({ name: 'Rough stone', color: 0x9b9284, roughness: 0.88, flatShading: true });
+  private readonly fallbackTimber = new THREE.MeshStandardMaterial({ name: 'Timber', color: 0x6b4423, roughness: 0.85, flatShading: true });
+  private readonly fallbackRoof = new THREE.MeshStandardMaterial({ name: 'Roof tile', color: 0xa44a2a, roughness: 0.75, flatShading: true });
+  private readonly fallbackSkin = new THREE.MeshStandardMaterial({ name: 'Skin', color: 0xe6bfa0, roughness: 0.7, flatShading: true });
 
   async init(): Promise<void> {
     try {
@@ -42,24 +130,11 @@ export class AssetManager {
       const json = await res.json();
       this.manifest = AssetManifestSchema.parse(json);
 
+      // Keep large binary buffers and embedded image decodes from piling up at startup.
+      const models = this.manifest.models.values();
       await Promise.all([
-        ...this.manifest.models.map(async (entry) => {
-          try {
-            const gltf = await this.loader.loadAsync(entry.url);
-            const root = gltf.scene;
-            root.traverse((obj) => {
-              if (obj instanceof THREE.Mesh) {
-                obj.castShadow = true;
-                obj.receiveShadow = true;
-              }
-            });
-            this.prototypeCache.set(entry.id, {
-              scene: root,
-              animations: gltf.animations ?? [],
-            });
-          } catch (err) {
-            console.warn(`[AssetManager] Failed loading ${entry.url}, using fallback:`, err);
-          }
+        ...Array.from({ length: Math.min(6, this.manifest.models.length) }, async () => {
+          for (const entry of models) await this.loadModel(entry);
         }),
         ...Object.entries(this.manifest.textures).map(async ([key, url]) => {
           try {
@@ -74,8 +149,50 @@ export class AssetManager {
           }
         }),
       ]);
+      this.indexFamilies(this.manifest.models);
     } catch (err) {
       console.warn('[AssetManager] Manifest load failed, running in pure fallback mode:', err);
+    }
+  }
+
+  private indexFamilies(models: ModelAssetEntry[]): void {
+    this.families.clear();
+    for (const model of models) {
+      let families = this.families.get(model.logicalKey);
+      if (!families) this.families.set(model.logicalKey, families = []);
+      let family = families.find(f => f.archStyle === model.archStyle && f.age === model.age);
+      if (!family) {
+        family = { archStyle: model.archStyle, age: model.age, variants: [] };
+        families.push(family);
+      }
+      family.variants.push(model);
+    }
+    for (const families of this.families.values()) for (const family of families) {
+      // Stable ordering also puts a base ID before its _v2/_v3 additions.
+      family.variants.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      family.firstLoaded = family.variants.find(entry => this.prototypeCache.has(entry.id));
+    }
+  }
+
+  private async loadModel(entry: ModelAssetEntry): Promise<void> {
+    try {
+      const gltf = await this.loader.loadAsync(entry.url);
+      const root = gltf.scene;
+      const skinned = !!root.getObjectByProperty('isSkinnedMesh', true);
+      const staticAsset = entry.category.startsWith('building_') || entry.logicalKey.startsWith('prop_');
+      if (staticAsset && !skinned && !gltf.animations.length && entry.logicalKey !== 'farm' && !entry.logicalKey.endsWith('_gate')) {
+        batchStaticModel(root);
+      }
+      const castShadow = castsModelShadow(entry.logicalKey);
+      root.traverse(obj => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = castShadow;
+          obj.receiveShadow = true;
+        }
+      });
+      this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned });
+    } catch (err) {
+      console.warn(`[AssetManager] Failed loading ${entry.url}, using fallback:`, err);
     }
   }
 
@@ -84,44 +201,31 @@ export class AssetManager {
   }
 
   hasModel(logicalKey: string): boolean {
-    if (!this.manifest) return false;
-    const entry = this.manifest.models.find((m) => m.logicalKey === logicalKey);
-    return Boolean(entry && this.prototypeCache.has(entry.id));
+    return this.families.get(logicalKey)?.some(family => family.firstLoaded !== undefined) ?? false;
   }
 
   createPropVisual(logicalKey: string): THREE.Group | null {
-    if (!this.manifest) return null;
-    const entry = this.manifest.models.find((m) => m.logicalKey === logicalKey);
+    const entry = this.resolveModelVariant(logicalKey, 'generic', 'dark', 0);
     const proto = entry ? this.prototypeCache.get(entry.id) : undefined;
     if (!proto) return null;
-    const clone = SkeletonUtils.clone(proto.scene) as THREE.Group;
-    clone.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-      }
-    });
-    return clone;
+    return cloneModel(proto);
   }
 
   getIconUrl(defId: string, archStyle: ArchStyleId = 'west_europe', age: AgeId = 'dark'): string | undefined {
     if (!this.manifest) return undefined;
-    const entry = this.resolveEntry(defId, archStyle, age);
-    if (entry && this.manifest.icons[entry.id]) {
-      return this.manifest.icons[entry.id];
-    }
-    if (this.manifest.icons[defId]) {
-      return this.manifest.icons[defId];
-    }
-    return undefined;
+    const icons = this.manifest.icons;
+    const family = this.resolveFamily(defId, archStyle, age, false);
+    const entry = family?.variants.find(variant => icons[variant.id]);
+    return entry ? icons[entry.id] : icons[defId];
   }
 
-  getTeamMaterial(colorIndex: number): THREE.MeshStandardMaterial {
-    const idx = ((colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
+  getTeamMaterial(colorIndex?: number): THREE.MeshStandardMaterial {
+    const idx = colorIndex === undefined ? -1 : ((colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
     let mat = this.teamMaterials.get(idx);
     if (!mat) {
       mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(TEAM_COLORS[idx] ?? '#2b6cb0'),
+        name: TEAM_COLOR_MATERIAL_NAME,
+        color: new THREE.Color(TEAM_COLORS[idx] ?? '#cfae74'),
         roughness: 0.58,
         metalness: 0.08,
         flatShading: true,
@@ -131,28 +235,42 @@ export class AssetManager {
     return mat;
   }
 
-  private resolveEntry(defId: string, archStyle: ArchStyleId, age: AgeId): ModelAssetEntry | undefined {
-    if (!this.manifest) return undefined;
-    let match = this.manifest.models.find(
-      (m) => m.logicalKey === defId && m.archStyle === archStyle && m.age === age,
-    );
-    if (match) return match;
-    match = this.manifest.models.find((m) => m.logicalKey === defId && m.archStyle === archStyle);
-    if (match) return match;
-    match = this.manifest.models.find(
-      (m) => m.logicalKey === defId && m.archStyle === 'west_europe' && m.age === age,
-    );
-    if (match) return match;
-    return this.manifest.models.find((m) => m.logicalKey === defId);
+  private resolveFamily(defId: string, archStyle: ArchStyleId, age: AgeId, loadedOnly: boolean): ModelFamily | undefined {
+    const families = this.families.get(defId);
+    if (!families) return undefined;
+    let sameStyle: ModelFamily | undefined;
+    let westernAge: ModelFamily | undefined;
+    let first: ModelFamily | undefined;
+    for (const family of families) {
+      if (loadedOnly && !family.firstLoaded) continue;
+      if (family.archStyle === archStyle && family.age === age) return family;
+      if (family.archStyle === archStyle) sameStyle ??= family;
+      if (family.archStyle === 'west_europe' && family.age === age) westernAge ??= family;
+      first ??= family;
+    }
+    return sameStyle ?? westernAge ?? first;
+  }
+
+  resolveModelVariant(defId: string, archStyle: ArchStyleId, age: AgeId, variantSeed: number): ModelAssetEntry | undefined {
+    const family = this.resolveFamily(defId, archStyle, age, true);
+    if (!family || family.variants.length === 1) return family?.firstLoaded;
+    const hash = Math.imul(variantSeed ^ (variantSeed >>> 16), 0x45d9f3b);
+    const index = ((hash ^ (hash >>> 16)) >>> 0) % family.variants.length;
+    const chosen = family.variants[index]!;
+    return this.prototypeCache.has(chosen.id) ? chosen : family.firstLoaded;
   }
 
   createEntityVisual(entity: EntityRenderState, colorIndex: number): CreatedEntityVisual {
-    const entry = this.resolveEntry(entity.defId, entity.archStyle, entity.age);
+    const resolve = (id: string) => this.resolveModelVariant(id, entity.archStyle, entity.age, entity.id);
+    let entry = resolve(entity.defId);
+    if (!entry && (entity.defId === 'rich_gold_mine' || entity.defId === 'rich_stone_mine')) {
+      entry = resolve(entity.defId.slice('rich_'.length));
+    }
     const proto = entry ? this.prototypeCache.get(entry.id) : undefined;
+    const teamMat = this.getTeamMaterial(entity.defId === 'trade_waystation' && entity.waystationOwnerId === undefined ? undefined : colorIndex);
 
     if (proto) {
-      const clonedRoot = SkeletonUtils.clone(proto.scene) as THREE.Group;
-      const teamMat = this.getTeamMaterial(colorIndex);
+      const clonedRoot = cloneModel(proto);
       clonedRoot.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           if (Array.isArray(obj.material)) {
@@ -162,8 +280,6 @@ export class AssetManager {
           } else if (obj.material && obj.material.name === TEAM_COLOR_MATERIAL_NAME) {
             obj.material = teamMat;
           }
-          obj.castShadow = true;
-          obj.receiveShadow = true;
         }
       });
       if (entry && entry.scale !== 1) {
@@ -176,33 +292,36 @@ export class AssetManager {
     }
 
     return {
-      group: this.createFallbackMesh(entity, colorIndex),
+      group: this.createFallbackMesh(entity, teamMat),
       animations: [],
     };
   }
 
-  private createFallbackMesh(entity: EntityRenderState, colorIndex: number): THREE.Group {
+  releaseFallbackGeometry(model: THREE.Group): void {
+    const geometries = this.fallbackGeometry.get(model);
+    if (!geometries) return;
+    for (const geometry of geometries) geometry.dispose();
+    this.fallbackGeometry.delete(model);
+  }
+
+  private createFallbackMesh(entity: EntityRenderState, teamMat: THREE.MeshStandardMaterial): THREE.Group {
     const group = new THREE.Group();
-    const teamMat = this.getTeamMaterial(colorIndex);
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9b9284, roughness: 0.88, flatShading: true });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.85, flatShading: true });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0xa44a2a, roughness: 0.75, flatShading: true });
 
     if (entity.kind === 'building') {
       const w = (entity.footprintTilesX ?? 2) * 0.88;
       const d = (entity.footprintTilesY ?? 2) * 0.88;
       const h = entity.defId === 'watch_tower' ? 2.6 : entity.defId === 'barracks' ? 1.4 : 1.05;
 
-      const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stoneMat);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.fallbackStone);
       base.position.y = h / 2;
-      base.castShadow = true;
+      base.castShadow = castsModelShadow(entity.defId);
       base.receiveShadow = true;
       group.add(base);
 
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.72, 0.85, 4), roofMat);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.72, 0.85, 4), this.fallbackRoof);
       roof.position.y = h + 0.42;
       roof.rotation.y = Math.PI / 4;
-      roof.castShadow = true;
+      roof.castShadow = castsModelShadow(entity.defId);
       group.add(roof);
 
       const banner = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.42), teamMat);
@@ -216,18 +335,20 @@ export class AssetManager {
 
       const head = new THREE.Mesh(
         new THREE.IcosahedronGeometry(0.13, 0),
-        new THREE.MeshStandardMaterial({ color: 0xe6bfa0, roughness: 0.7, flatShading: true }),
+        this.fallbackSkin,
       );
       head.position.y = 0.66;
       head.castShadow = true;
       group.add(head);
     } else {
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), woodMat);
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0),
+        entity.defId.endsWith('_mine') ? this.fallbackStone : this.fallbackTimber);
       rock.position.y = 0.35;
       rock.castShadow = true;
       group.add(rock);
     }
 
+    this.fallbackGeometry.set(group, group.children.filter((child): child is THREE.Mesh => child instanceof THREE.Mesh).map(child => child.geometry));
     return group;
   }
 }

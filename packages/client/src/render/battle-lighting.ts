@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SIM_TICK_MS } from '@empire/contracts';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 
 export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 33, 25);
@@ -19,12 +20,20 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
       varying vec3 skyRay;
       void main() {
         vec3 dir = normalize(skyRay);
-        vec3 sky = mix(vec3(1.12,.90,.66), vec3(.20,.42,.84), smoothstep(0., .90, dir.y));
-        sky = mix(vec3(.16,.18,.11), sky, smoothstep(-.30, .12, dir.y));
-        float cosine = max(dot(dir, sunDirection), 0.);
-        // Broad sky around the sun reads on bronze and the narrower disc on polished steel.
-        sky += vec3(1.72,1.03,.51) * pow(cosine, 18.);
-        sky += vec3(11.,8.8,5.6) * smoothstep(.994, .9996, cosine);
+        float mu = dot(dir, sunDirection), height = max(dir.y, 0.);
+        float rayleigh = .75 * (1. + mu * mu);
+        vec3 zenith = vec3(.12,.30,.68) + vec3(.045,.102,.196) * rayleigh;
+        vec3 horizon = mix(vec3(.70,.79,.89), vec3(1.40,1.02,.59), smoothstep(-.45,.82,mu));
+        vec3 lowSky = mix(vec3(.39,.60,.91), horizon, exp(-8.5 * height));
+        vec3 sky = mix(zenith, lowSky, exp(-3.1 * height));
+        vec3 ground = mix(vec3(.13,.12,.075), vec3(.30,.255,.15), smoothstep(-.9,-.08,dir.y));
+        sky = mix(ground, sky, smoothstep(-.16,.02,dir.y));
+
+        // Forward haze survives rough mips. The resolvable solar disc gives polished metal a sharp catchlight.
+        float sun = max(mu, 0.);
+        sky += vec3(2.15,1.64,.94) * pow(sun, 14.);
+        sky += vec3(4.1,3.35,2.29) * pow(sun, 222.);
+        sky += vec3(20.5,17.8,13.1) * smoothstep(.9987, .99982, sun);
         gl_FragColor = vec4(sky, 1.);
       }`,
   });
@@ -40,19 +49,22 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
 }
 
 export class BattleLighting {
-  private readonly sun = new THREE.DirectionalLight(0xffdfb0, 3.45);
+  private readonly sun = new THREE.DirectionalLight(0xffecce, 3.48);
   private readonly sunAxis = BATTLE_SUN_OFFSET.clone().normalize();
   private readonly right = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, this.sunAxis).normalize();
   private readonly up = new THREE.Vector3().crossVectors(this.sunAxis, this.right);
   private readonly viewRight = new THREE.Vector3();
   private readonly groundUp = new THREE.Vector3();
   private readonly viewBack = new THREE.Vector3();
+  private readonly snappedTarget = new THREE.Vector3();
+  private lastShadowTime = -Infinity;
+  private lastSnapshotTime = -Infinity;
   private readonly backdrop: THREE.CanvasTexture;
   private readonly paper = document.createElement('canvas');
   private readonly unsubscribe: () => void;
   private readonly environment: THREE.WebGLRenderTarget | null;
 
-  constructor(private readonly scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
+  constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGLRenderer) {
     this.paper.width = 640;
     this.paper.height = 400;
     this.backdrop = new THREE.CanvasTexture(this.paper);
@@ -64,16 +76,18 @@ export class BattleLighting {
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
     scene.environmentIntensity = 0.54;
-    const sky = new THREE.HemisphereLight(0x88b4e6, 0x3e3528, this.environment ? 0.40 : 0.84);
-    const rim = new THREE.DirectionalLight(0xa8cefa, 0.34);
+    const sky = new THREE.HemisphereLight(0x82b2e8, 0x483b28, this.environment ? 0.36 : 0.84);
+    const rim = new THREE.DirectionalLight(0x9bc9ff, 0.38);
     rim.position.set(30, 22, -38);
     this.sun.castShadow = true;
     renderer.shadowMap.type = THREE.PCFShadowMap; // This kernel honours shadow.radius in texels.
-    const resolution = Math.min(4096, renderer.capabilities.maxTextureSize);
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
+    const resolution = Math.min(2048, renderer.capabilities.maxTextureSize);
     this.sun.shadow.mapSize.set(resolution, resolution);
     this.sun.shadow.bias = -0.00009;
     this.sun.shadow.intensity = 1;
-    this.sun.shadow.radius = 2;
+    this.sun.shadow.radius = 1.75;
     scene.add(sky, rim, this.sun, this.sun.target);
   }
 
@@ -91,14 +105,29 @@ export class BattleLighting {
       shadow.bottom = -spanY; shadow.top = spanY;
       shadow.near = 1; shadow.far = 2 * depth;
       shadow.updateProjectionMatrix();
+      this.renderer.shadowMap.needsUpdate = true;
     }
     const texelX = 2 * spanX / this.sun.shadow.mapSize.x, texelY = 2 * spanY / this.sun.shadow.mapSize.y;
     this.sun.shadow.normalBias = .008 + .54 * Math.max(texelX, texelY);
     const x = target.dot(this.right), y = target.dot(this.up);
-    this.sun.target.position.copy(target)
+    this.snappedTarget.copy(target)
       .addScaledVector(this.right, Math.round(x / texelX) * texelX - x)
       .addScaledVector(this.up, Math.round(y / texelY) * texelY - y);
+    // A regular 20 Hz snapshot already refreshes moving casters. Only fill gaps between snapshots.
+    const now = performance.now();
+    const animationDue = now - this.lastSnapshotTime > 1.5 * SIM_TICK_MS && now - this.lastShadowTime >= 1000 / 30;
+    if (animationDue || !this.sun.target.position.equals(this.snappedTarget)) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    // The reflection and bloom proxy scenes have no shadow-casting lights, so only the beauty pass consumes this flag.
+    if (this.renderer.shadowMap.needsUpdate) this.lastShadowTime = now;
+    this.sun.target.position.copy(this.snappedTarget);
     this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunAxis, depth);
+  }
+
+  invalidateShadows(): void {
+    this.lastSnapshotTime = performance.now();
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   private shadowExtent(axis: THREE.Vector3, camera: THREE.OrthographicCamera): number {

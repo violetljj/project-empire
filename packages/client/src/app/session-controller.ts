@@ -1,5 +1,5 @@
-import { FogState, MILLI_TILE, type ProjectileRenderState, type RenderSnapshot, type ReplayDocument } from '@empire/contracts';
-import { Vector3 } from 'three';
+import { FogState, MILLI_TILE, type RenderSnapshot, type ReplayDocument } from '@empire/contracts';
+import { SnapshotAudio } from '../audio/snapshot-audio.js';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { MinimapRenderer } from '../render/minimap.js';
 import { WorldRenderer } from '../render/world-renderer.js';
@@ -9,7 +9,7 @@ import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
 import { SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
-import type { ClientBattleSnapshot, ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
+import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
 import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, registry, sendCommand, setAttackMoveMode, setFlareMode, showAgeBanner, showToast, sound } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
 import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
@@ -92,8 +92,7 @@ export class SessionController {
   };
   private currentSpeed = 1;
   private scenarioId?: SandboxScenarioId;
-  private readonly battleBursts: Array<{ time: number; weight: number }> = [];
-  private combatIntensity = 0;
+  private readonly audio = new SnapshotAudio(sound);
   readonly techTreeModal = new TechTreeModal(registry, assets);
   readonly diplomacyModal = new DiplomacyModal(registry, sendCommand, sound);
   readonly postmatchModal = new PostmatchModal(registry, sound, () => {
@@ -197,7 +196,7 @@ export class SessionController {
 
   openTechTree(): void {
     const player = game.latestSnapshot?.players.find((p) => p.playerId === 0);
-    if (player) this.techTreeModal.toggle(player.civId, player.age, player.researchedTechIds);
+    if (player && game.latestSnapshot) this.techTreeModal.toggle(player, game.latestSnapshot.entities);
   }
 
   openLobby(): void {
@@ -207,7 +206,7 @@ export class SessionController {
   setSpeed(speed: number): void {
     if (!game.worker) return;
     this.currentSpeed = speed;
-    if (speed === 0) this.resetBattleAudio();
+    if (speed === 0) this.audio.resetCombat();
     const msg: ClientToWorkerMsg = { type: 'set_speed', speed };
     game.worker.postMessage(msg);
     game.world?.setPlaybackSpeed(speed);
@@ -266,7 +265,7 @@ export class SessionController {
     closeAgeBranchModal();
     this.diplomacyModal.hide();
     this.postmatchModal.hide();
-    this.resetBattleAudio();
+    this.audio.resetCombat();
     game.matchEnded = false;
     document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = false;
     game.worker?.terminate();
@@ -294,8 +293,9 @@ export class SessionController {
           this.onReady(msg, label);
           break;
         case 'snapshot':
-          if (!game.matchEnded) this.updateBattleAudio(msg.snapshot, game.latestSnapshot);
+          if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera, this.currentSpeed > 0);
           game.latestSnapshot = msg.snapshot;
+          this.techTreeModal.sync(msg.snapshot);
           playSnapshotEvents(msg.snapshot);
           game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
           this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
@@ -317,7 +317,7 @@ export class SessionController {
     if (!result || game.matchEnded) return;
     game.matchEnded = true;
     document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = true;
-    this.resetBattleAudio();
+    this.audio.resetCombat();
     setAttackMoveMode(false);
     setFlareMode(false);
     game.pendingBuildDefId = null;
@@ -330,50 +330,14 @@ export class SessionController {
     invalidateCommands();
   }
 
-  private resetBattleAudio(): void {
-    this.battleBursts.length = 0;
-    if (this.combatIntensity > 0) sound.setCombatIntensity(0);
-    this.combatIntensity = 0;
-  }
-
-  private updateBattleAudio(snapshot: ClientBattleSnapshot, previous: ClientBattleSnapshot | null): void {
-    if (!previous || this.currentSpeed === 0 || snapshot.tick <= previous.tick) return;
-    const visible = (x: number, y: number) =>
-      snapshot.fogGrid[Math.floor(y / MILLI_TILE) * snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
-    const remaining = new Map(previous.projectiles.map(p => [p.id, p]));
-    const audibleCannon = (shot: ProjectileRenderState) => {
-      if (shot.kind !== 'cannonball' || !game.world || !visible(shot.x, shot.y)) return false;
-      const point = new Vector3(shot.x / MILLI_TILE, shot.z / MILLI_TILE, shot.y / MILLI_TILE)
-        .project(game.world.cameraRig.camera);
-      return Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1 && Math.abs(point.z) <= 1;
-    };
-    const hp = new Map(previous.entities.map(e => [e.id, e.hp]));
-    let weight = 0;
-    let blast = false;
-    for (const p of snapshot.projectiles) {
-      if (remaining.delete(p.id) || !visible(p.x, p.y)) continue;
-      weight++;
-      if (!snapshot.matchlockProjectileIds?.has(p.id) && audibleCannon(p)) blast = true;
-    }
-    // Removed projectiles have reached their target. Use their last known position.
-    for (const p of remaining.values()) if (!previous.matchlockProjectileIds?.has(p.id) && audibleCannon(p)) blast = true;
-    if (blast) sound.playCannonBlast();
-    for (const e of snapshot.entities) if (e.hp < (hp.get(e.id) ?? e.hp) && visible(e.x, e.y)) weight++;
-    for (const e of snapshot.events) if (e.type === 'entity_died' && visible(e.x, e.y)) weight += 2;
-    const now = performance.now();
-    if (weight) this.battleBursts.push({ time: now, weight });
-    while (this.battleBursts.length && this.battleBursts[0]!.time <= now - 5000) this.battleBursts.shift();
-    const intensity = Math.min(1, this.battleBursts.reduce((sum, burst) => sum + burst.weight, 0) / 16);
-    if (intensity !== this.combatIntensity) sound.setCombatIntensity(intensity);
-    this.combatIntensity = intensity;
-  }
-
   private onReady(msg: Extract<WorkerToClientMsg, { type: 'ready' }>, label: string): void {
     const { map, snapshot } = msg;
     game.currentMap = map;
     game.latestSnapshot = snapshot;
+    this.audio.update(snapshot, null);
     const world = new WorldRenderer(canvas, map, assets, registry);
     game.world = world;
+    world.onCombatHitFeedback = kind => this.audio.combatHit(kind);
     world.onDepositFeedback = () => sound.playDepositResource();
     world.onWorkTickFeedback = (kind) => sound.playWorkTick(kind);
     world.onGunpowder = kind => kind === 'petard' ? sound.playPetardBlast() : sound.playMatchlock();

@@ -1,17 +1,21 @@
-import type { ArmorClass, EntityDef, EntityId, PlayerId, SimEvent, Vec2i, WeaponDef } from '@empire/contracts';
+import type { EntityDef, EntityId, PlayerId, SimEvent, Vec2i, WeaponDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
-import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type StateHasher } from '@empire/math';
+import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type SpatialHashGrid, type StateHasher } from '@empire/math';
 import { inBuildingStrikeRange } from '../nav/building-approach.js';
 import { planRoute } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState, SimProjectile } from '../types.js';
 import { abilityEffects, edictEffects } from './abilities-edicts.js';
+import { CombatFrame } from './combat-spatial.js';
 import { getStance, isHostile } from './diplomacy.js';
+import { commanderBonus, prosperityTierDef, tradeCargoValue } from './m10a-depth.js';
 
 export interface CombatContext {
+  candidates?: readonly SimEntity[];
   tick: number;
   registry: ContentRegistry;
   entities: Map<EntityId, SimEntity>;
+  spatial?: SpatialHashGrid;
   players: Map<PlayerId, SimPlayerState>;
   projectiles: SimProjectile[];
   nextProjectileId: () => number;
@@ -33,17 +37,14 @@ export function computeArmorClassDamage(
   armorByClass: Readonly<Record<string, number>>,
   attackerElev: number,
   targetElev: number,
-  targetDef?: EntityDef,
+  _targetDef?: EntityDef,
 ): number {
   let raw = 0;
   for (const [cls, atk] of Object.entries(attackByClass)) {
-    // Siege weapons carry separate bonuses for engines, buildings and masonry.
-    // A blast can cover all three, so resolve these against each actual victim.
-    if (targetDef && ((cls === 'building' && targetDef.kind !== 'building') ||
-        (cls === 'siege' && !targetDef.tags.includes('siege')) ||
-        ((cls === 'stone_defense' || cls === 'wall') && armorByClass[cls] === undefined))) continue;
-    const armor = armorByClass[cls as ArmorClass] ?? 0;
-    if (atk > armor) raw += atk - armor;
+    // Zero marks membership in a bonus class. An absent class never takes that bonus.
+    const armor = armorByClass[cls];
+    if (armor === undefined && cls !== 'melee' && cls !== 'pierce') continue;
+    raw += Math.max(0, atk - (armor ?? 0));
   }
   const base = Math.max(1, raw);
   if (attackerElev > targetElev) return Math.max(1, Math.trunc((base * 125) / 100));
@@ -72,15 +73,15 @@ function projectileKind(weapon: WeaponDef, attacker: EntityDef): SimProjectile['
 }
 
 export function stepCombatSystem(ctx: CombatContext): void {
-  const orderedIds = Array.from(ctx.entities.keys()).sort((a, b) => a - b);
-  for (const id of orderedIds) updateMomentum(ctx, ctx.entities.get(id)!);
+  const frame = new CombatFrame(ctx);
+  for (const e of frame.actors) updateMomentum(ctx, e);
 
   // 1. Advance projectiles
   for (let i = ctx.projectiles.length - 1; i >= 0; i--) {
     const p = ctx.projectiles[i]!;
     p.elapsedTicks++;
     if (p.elapsedTicks >= p.totalTicks) {
-      applyProjectileImpact(ctx, p, orderedIds);
+      applyProjectileImpact(ctx, p, frame);
       ctx.projectiles.splice(i, 1);
     } else {
       const num = p.elapsedTicks;
@@ -95,9 +96,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
   }
 
   // 2. Unit / defensive building combat
-  for (const id of orderedIds) {
-    const attacker = ctx.entities.get(id);
-    if (!attacker) continue;
+  for (const attacker of frame.actors) {
     const order = attacker.commandQueue[0];
     if (order?.kind === 'attack' && (attacker.action !== 'attacking' || order.targetId !== attacker.targetEntityId)) {
       attacker.commandQueue.shift();
@@ -142,7 +141,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
 
     // Auto-acquire enemy within aggro range if idle or attack-moving
     if (!ground && !target && attacker.stance !== 'no_attack' && (attacker.action === 'idle' || attacker.attackMoveTarget)) {
-      target = findNearestEnemy(ctx, orderedIds, attacker, aDef, owner, weapon, canChase);
+      target = findNearestEnemy(ctx, frame.spatial, attacker, aDef, owner, weapon, canChase);
       if (target) attacker.targetEntityId = target.id;
     }
 
@@ -171,7 +170,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
     attacker.facingMilliDeg = atan2MilliDeg(aim.y - attacker.y, aim.x - attacker.x);
 
     if (attacker.attackCooldownTicks > 0) continue;
-    const cooldownPct = aDef.kind === 'unit' ? ctx.influenceBonusPct(attacker) +
+    const cooldownPct = aDef.kind === 'unit' ? ctx.influenceBonusPct(attacker) + commanderBonus(ctx, attacker, owner, frame.commanders) +
       (edictEffects(ctx.registry, owner)?.attackCooldownPct ?? 0) +
       (abilityEffects(ctx.registry, attacker)?.attackCooldownPct ?? 0) : 0;
     attacker.attackCooldownTicks = Math.max(1, Math.round(weapon.reloadTicks * (100 - cooldownPct) / 100));
@@ -180,7 +179,9 @@ export function stepCombatSystem(ctx: CombatContext): void {
     const aElev = ctx.elevation[milliToTile(attacker.y) * ctx.mapWidth + milliToTile(attacker.x)] ?? 1;
     const buff = aDef.kind === 'unit' && owner.civAttackBuffTicks ? owner.civAttackBuffPct ?? 0 : 0;
     const aura = aDef.kind === 'unit' && aDef.tags.includes('military') ? ctx.unitAttackBonusPct(attacker) : 0;
-    const damage = attackDamage(weapon.damageByClass, attacker.veteranRank ?? 0, buff + aura);
+    const townBonus = aDef.tags.includes('town_center') ? prosperityTierDef(ctx, owner)?.tcAttackBonusPct ?? 0 : 0;
+    const rank = attacker.veteranRank ?? 0;
+    const damage = attackDamage(weapon.damageByClass, Math.min(rank, 2), buff + aura + townBonus + (rank === 3 ? 15 : 0));
     const chargeBonus = attacker.chargeReady
       ? Math.max(1, Math.trunc((damage.melee ?? damage.pierce ?? 0) * (40 + ctx.chargeBonusPct(owner)) / 100)) : 0;
     if (chargeBonus) {
@@ -192,18 +193,20 @@ export function stepCombatSystem(ctx: CombatContext): void {
       if (!target) continue;
       if (weapon.selfDestructOnHit) {
         // Select the whole blast before deaths can eject a building's garrison.
-        const victims = weapon.splashRadiusMilli > 0 ? orderedIds.map(id => ctx.entities.get(id)!).filter(victim => {
-          if (victim.action === 'dead' || victim.garrisonedInId !== undefined ||
-              getStance(owner, victim.ownerId) === 'ally' || distanceSquared(victim, target) > weapon.splashRadiusMilli ** 2) return false;
-          const def = ctx.getDef(victim);
-          return !!def.health && (def.kind === 'unit' || def.kind === 'building');
-        }) : [target];
+        const victims = weapon.splashRadiusMilli > 0
+          ? frame.spatial.queryRadius(target.x, target.y, weapon.splashRadiusMilli).map(id => ctx.entities.get(id)!).filter(victim => {
+              if (victim.action === 'dead' || getStance(owner, victim.ownerId) === 'ally' ||
+                  distanceSquared(victim, target) > weapon.splashRadiusMilli ** 2) return false;
+              const def = ctx.getDef(victim);
+              return def.kind === 'unit' || def.kind === 'building';
+            })
+          : [target];
         for (const victim of victims) {
           const dmg = damageAtTarget(ctx, victim, ctx.getDef(victim), damage, aElev);
-          dealDamage(ctx, victim, dmg, attacker, owner.playerId);
+          dealDamage(ctx, frame, victim, dmg, attacker, owner.playerId);
         }
         attacker.hp = 0;
-        ctx.onEntityDied(attacker);
+        frame.died(attacker);
         continue;
       }
       const tDef = ctx.getDef(target);
@@ -213,8 +216,8 @@ export function stepCombatSystem(ctx: CombatContext): void {
         ? attacker.garrisonedIds.length : 0;
       const blow = crew ? { ...damage, building: (damage.building ?? 0) + crew * 20 } : damage;
       const dmg = damageAtTarget(ctx, target, tDef, blow, aElev);
-      dealDamage(ctx, target, flankingDamage(dmg, tDef, angle) + (braced ? 0 : chargeBonus), attacker, attacker.ownerId);
-      if (braced) dealDamage(ctx, attacker, 12, target, target.ownerId);
+      dealDamage(ctx, frame, target, flankingDamage(dmg, tDef, angle) + (braced ? 0 : chargeBonus), attacker, attacker.ownerId);
+      if (braced) dealDamage(ctx, frame, attacker, 12, target, target.ownerId);
     } else {
       const dist = distMilli(attacker.x, attacker.y, aim.x, aim.y);
       const travelTicks = Math.max(1, Math.ceil(dist / weapon.projectileSpeedMilliPerTick));
@@ -256,12 +259,12 @@ export function projectileChargeBonus(proj: CombatProjectile): number {
   return proj.chargeBonus ?? 0;
 }
 
-function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, orderedIds: readonly EntityId[]): void {
+function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, frame: CombatFrame): void {
   const owner = ctx.players.get(proj.ownerId);
   const source = ctx.entities.get(proj.sourceEntityId);
   if (proj.splashRadiusMilli > 0) {
     const radiusSq = proj.splashRadiusMilli ** 2;
-    for (const id of orderedIds) {
+    for (const id of frame.impactCandidates(proj.targetX, proj.targetY, proj.splashRadiusMilli)) {
       const entity = ctx.entities.get(id);
       if (!entity || entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
       // Only a weapon with splash friendly fire can hit an ally incidentally.
@@ -272,7 +275,7 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, order
         const def = ctx.getDef(entity);
         if (!def.health) continue;
         const dmg = damageAtTarget(ctx, entity, def, proj.damageByClass, proj.sourceElevation);
-        dealDamage(ctx, entity, 4 * hitDistSq > radiusSq ? Math.max(1, Math.trunc(dmg * 60 / 100)) : dmg, source, proj.ownerId);
+        dealDamage(ctx, frame, entity, 4 * hitDistSq > radiusSq ? Math.max(1, Math.trunc(dmg * 60 / 100)) : dmg, source, proj.ownerId);
       }
     }
   } else if (proj.targetEntityId !== undefined) {
@@ -283,7 +286,7 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, order
     if (!def.health) return;
     const dmg = damageAtTarget(ctx, target, def, proj.damageByClass, proj.sourceElevation);
     const angle = incomingAngle(target, { x: proj.startX, y: proj.startY });
-    dealDamage(ctx, target, flankingDamage(dmg, def, angle) + projectileChargeBonus(proj), source, proj.ownerId);
+    dealDamage(ctx, frame, target, flankingDamage(dmg, def, angle) + projectileChargeBonus(proj), source, proj.ownerId);
   }
 }
 
@@ -292,22 +295,30 @@ export function veteranHitPoints(hp: number, ranks: number): number {
   return hp;
 }
 
-function dealDamage(ctx: CombatContext, target: SimEntity, dmg: number, source: SimEntity | undefined, ownerId: PlayerId): void {
+function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, dmg: number, source: SimEntity | undefined, ownerId: PlayerId): void {
   recentCombat.set(target, ctx.tick);
   target.hp -= dmg;
   if (target.hp <= 0) {
     target.hp = 0;
-    ctx.onEntityDied(target);
-    ctx.onKill(ownerId, target);
     const owner = ctx.players.get(ownerId);
+    if (owner && (target.tradeGoldCarried ?? 0) > 0 && getStance(owner, target.ownerId) !== 'ally' &&
+        ctx.getDef(target).tags.includes('trade')) {
+      owner.resources[target.tradeCargoResource ?? 'gold'] += Math.floor(tradeCargoValue(target) / 2);
+      target.tradeGoldCarried = 0;
+    }
+    frame.died(target);
+    ctx.onKill(ownerId, target);
     const defender = ctx.players.get(target.ownerId);
     if (!source || source.action === 'dead' || source.ownerId !== ownerId || !owner || !defender ||
         !isHostile(owner, defender) || ctx.getDef(source).kind !== 'unit' || ctx.getDef(target).kind !== 'unit') return;
     source.killCount = (source.killCount ?? 0) + 1;
-    if (source.killCount === 3 || source.killCount === 7) {
-      source.veteranRank = source.killCount === 3 ? 1 : 2;
-      source.maxHp = veteranHitPoints(source.maxHp, 1);
-      source.hp = veteranHitPoints(source.hp, 1);
+    const rank = source.killCount >= 10 ? 3 : source.killCount >= 5 ? 2 : source.killCount >= 2 ? 1 : 0;
+    const gained = rank - (source.veteranRank ?? 0);
+    if (gained > 0) {
+      source.veteranRank = rank;
+      if (rank === 3) frame.promoted(source);
+      source.maxHp = veteranHitPoints(source.maxHp, gained);
+      source.hp = veteranHitPoints(source.hp, gained);
     }
   }
 }
@@ -428,12 +439,12 @@ function canTarget(
 }
 
 function findNearestEnemy(
-  ctx: CombatContext, orderedIds: readonly EntityId[], attacker: SimEntity, aDef: EntityDef,
+  ctx: CombatContext, spatial: SpatialHashGrid, attacker: SimEntity, aDef: EntityDef,
   owner: SimPlayerState, weapon: WeaponDef, canChase: boolean,
 ): SimEntity | undefined {
   let best: SimEntity | undefined;
   let bestSq = aDef.combat!.aggroRangeMilli ** 2;
-  for (const id of orderedIds) {
+  for (const id of spatial.queryRadius(attacker.x, attacker.y, aDef.combat!.aggroRangeMilli)) {
     const candidate = ctx.entities.get(id);
     if (!candidate || !ctx.players.has(candidate.ownerId)) continue;
     const d2 = distanceSquared(attacker, candidate);

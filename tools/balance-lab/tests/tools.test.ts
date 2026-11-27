@@ -34,22 +34,25 @@ describe('balance lab', () => {
       { playerId: 0, team: 0, colorIndex: 0, name: civ.displayName, civId: civ.id, isAI: true, aiDifficulty: 'standard' },
     ] });
     engine.setAIController(0, new StarterAIController('standard', r));
-    let deposited = 0;
+    const startingGold = engine.players.get(0)!.resources.gold;
+    let depositedNonGold = 0;
     for (let tick = 0; tick < ticks; tick++) {
-      // Independent counter for this early opening, which has neither relics nor trade.
+      // In this opening purchases use food/wood. Gold can arrive from a held waystation as well as mining.
       const loads = [...engine.entities.values()].filter(e => e.ownerId === 0 && e.carryAmount > 0)
         .map(e => ({ worker: e, amount: e.carryAmount, resource: e.carryType }));
       engine.step();
       for (const { worker, amount, resource } of loads) {
-        if (worker.carryAmount === 0 && worker.carryType === resource) deposited += amount;
+        if (resource !== 'gold' && worker.carryAmount === 0 && worker.carryType === resource) depositedNonGold += amount;
       }
     }
     const hash = engine.computeStateHash().toString(16).padStart(8, '0');
     const report = runEconomy(r, ticks);
     const row = report.split('\n').find(line => line.startsWith(`| ${civ.displayName} |`))!.split('|');
-    expect(deposited).toBeGreaterThan(0);
-    expect(Number(row[4])).toBe(deposited);
-    expect(Number(row[6])).toBeLessThan(Number(row[3]) + deposited);
+    const goldIncome = engine.players.get(0)!.resources.gold - startingGold;
+    expect(depositedNonGold).toBeGreaterThan(0);
+    expect(Number(row[5]!.split('/')[2])).toBe(goldIncome);
+    expect(Number(row[4])).toBe(depositedNonGold + goldIncome);
+    expect(Number(row[6])).toBeLessThan(Number(row[3]) + depositedNonGold + goldIncome);
     expect(report).toContain(`0x${hash}`);
   });
 });

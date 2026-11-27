@@ -134,9 +134,9 @@ describe('M5 autopilot, placement and battlefield orders', () => {
       knight.attackCooldownTicks = 0;
       sim.step([attack(knight, enemy)]);
       expect(knight.killCount).toBe(kills);
-      const rank = kills >= 7 ? 2 : kills >= 3 ? 1 : 0;
+      const rank = kills >= 5 ? 2 : kills >= 2 ? 1 : 0;
       expect(knight.veteranRank ?? 0).toBe(rank);
-      if (kills === 3 || kills === 7) {
+      if (kills === 2 || kills === 5) {
         hp = Math.floor(hp * 115 / 100);
         expect(knight.hp).toBe(hp);
         expect(knight.maxHp).toBe(hp);

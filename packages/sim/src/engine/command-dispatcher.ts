@@ -3,17 +3,18 @@ import { milliToTile } from '@empire/math';
 import { StarterAIController } from '../ai/starter-ai.js';
 import type { SimEngine } from '../engine.js';
 import { buildingAttackPath } from '../nav/building-approach.js';
-import { enactEdict, useAbility } from '../systems/abilities-edicts.js';
+import { applyAgeBranch, enactEdict, useAbility } from '../systems/abilities-edicts.js';
 import { constructionPower, rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
 import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
 import { assignGatherTarget, isWithinInteractReach } from '../systems/economy.js';
+import { executeDepthCommand, hasExclusiveResearchConflict, hasPendingAge, landmarkForSite } from '../systems/m10a-depth.js';
 import { assignMonkOrder } from '../systems/relic-monk.js';
 import { executeTradeCivicCommand } from '../systems/trade-civic.js';
 import { moveHerdables } from '../systems/wildlife.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
-import { buildingCompleted } from './entity-lifecycle.js';
+import { buildingCompleted, rebuildResolvedDefs } from './entity-lifecycle.js';
 import { cancelMarch, marchingUnits, releaseGarrison } from './unit-orders.js';
 
 function hasResources(player: SimPlayerState, cost: ResourceBundle): boolean {
@@ -68,6 +69,11 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
   if (!player || (player.defeated && !cmd.type.startsWith('debug_'))) return;
 
   switch (cmd.type) {
+    case 'set_economic_policy':
+    case 'adopt_doctrine':
+    case 'set_trade_cargo':
+      if (executeDepthCommand(engine, player, cmd)) rebuildResolvedDefs(engine, player);
+      break;
     case 'use_ability':
       useAbility(engine, state, player, cmd.entityIds, cmd.abilityId);
       break;
@@ -239,7 +245,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       if (civ.disabledEntityIds.includes(cmd.buildingDefId) ||
           (state.uniqueBuildings.has(cmd.buildingDefId) && civ.uniqueBuildingId !== cmd.buildingDefId)) return;
       const bDef = player.resolvedDefs.get(cmd.buildingDefId);
-      if (!bDef || bDef.kind !== 'building' || !bDef.cost) return;
+      if (!bDef || bDef.kind !== 'building' || !bDef.cost || bDef.isTradeWaystation || bDef.tags.includes('age_landmark')) return;
       if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(bDef.age)) return;
       const builders = buildersFor(engine, player, cmd.builderIds, bDef);
       if (!builders.length) return;
@@ -267,7 +273,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       const site = engine.spawnEntityAtTile(cmd.buildingDefId, cmd.playerId, cmd.tileX, cmd.tileY, state.flags.instantBuild);
       rememberBuildPayment(site, bDef.cost);
       if (site.isComplete) {
-        buildingCompleted(engine, state, site);
+        buildingCompleted(engine, state, site, applyAgeBranch);
         if (bDef.resourceNode?.isFarm) {
           executeCommand(engine, state, { type: 'gather', playerId: player.playerId, entityIds: cmd.builderIds, resourceEntityId: site.id });
         }
@@ -316,6 +322,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       if (player.researchedTechIds.has(cmd.techId)) return;
       const tech = engine.registry.techs.get(cmd.techId);
       if (!tech || !tech.requiresTechIds.every(id => player.researchedTechIds.has(id))) return;
+      if (hasExclusiveResearchConflict(engine, player, tech)) return;
       const ownUnique = civ.uniqueTechIds.includes(tech.id);
       if (!ownUnique && state.uniqueTechs.has(tech.id)) return;
       if (!tech.researchedAtIds.includes(building.defId) && !(ownUnique && engine.getDefForEntity(building).tags.includes('castle'))) return;
@@ -345,10 +352,21 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       const targetIdx = AGE_ORDER.indexOf(cmd.targetAge);
       if (targetIdx !== curIdx + 1) return;
       const ageDef = engine.registry.getAge(cmd.targetAge);
-      for (const host of engine.entities.values()) {
-        if (host.ownerId === cmd.playerId && host.action !== 'dead' && host.productionQueue.some(q => q.kind === 'age')) return;
+      if (hasPendingAge(engine, player) || !hasResources(player, ageDef.advanceCost)) return;
+
+      if (cmd.landmarkTile) {
+        const landmark = landmarkForSite(engine, player, ageDef, cmd.landmarkTile, cmd.branchId);
+        if (!landmark) return;
+        const { x, y } = cmd.landmarkTile;
+        spendResources(player, ageDef.advanceCost);
+        const site = engine.spawnEntityAtTile(landmark.id, player.playerId, x, y, false);
+        site.landmarkAgeTarget = cmd.targetAge;
+        site.landmarkBranchId = cmd.branchId;
+        const builders = buildersFor(engine, player, cmd.builderIds ?? [], landmark)
+          .filter(e => engine.getDefForEntity(e).tags.includes('villager'));
+        assignBuilders(engine, state, builders, site, player.team);
+        break;
       }
-      if (!hasResources(player, ageDef.advanceCost)) return;
 
       spendResources(player, ageDef.advanceCost);
       building.productionQueue.push({
