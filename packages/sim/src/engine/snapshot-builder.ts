@@ -374,6 +374,7 @@ export function getRenderSnapshot(
       carryAmount: e.carryAmount,
       garrisonCount: e.garrisonedIds.length,
       ...(e.mountedOnWallId !== undefined && { mountedOnWallId: e.mountedOnWallId }),
+      ...(e.attackCooldownTicks > 0 && { attackCooldownTicks: e.attackCooldownTicks }),
       gateLocked: e.gateLocked,
       gateOpen: e.gateOpen,
       townBellActive: e.townBellActive,
