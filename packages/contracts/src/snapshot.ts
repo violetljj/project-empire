@@ -81,6 +81,7 @@ export const EntityRenderStateSchema = z.object({
   abilityCooldownTicks: z.number().int().min(0).optional(),
   rallyX: z.number().int().optional(),
   rallyY: z.number().int().optional(),
+  rallyTargetEntityId: z.number().int().optional(),
   productionQueue: z.array(ProductionQueueItemViewSchema).optional(),
   footprintTilesX: z.number().int().optional(),
   footprintTilesY: z.number().int().optional(),
@@ -91,8 +92,19 @@ export const EntityRenderStateSchema = z.object({
   pendingTurretUpgrade: TurretUpgradeIdSchema.optional(),
   turretUpgradeProgress: z.number().min(0).max(1).optional(),
   stealthed: z.boolean().optional(),
+  stakeSlowed: z.boolean().optional(),
+  frozenLocked: z.boolean().optional(),
 });
 export type EntityRenderState = z.infer<typeof EntityRenderStateSchema>;
+
+export const PlayerPowerBreakdownSchema = z.object({
+  total: z.number().int().min(0),
+  economy: z.number().int().min(0),
+  military: z.number().int().min(0),
+  technology: z.number().int().min(0),
+  expansion: z.number().int().min(0),
+});
+export type PlayerPowerBreakdown = z.infer<typeof PlayerPowerBreakdownSchema>;
 
 export const PlayerHudStateSchema = z.object({
   playerId: z.number().int(),
@@ -137,6 +149,7 @@ export const PlayerHudStateSchema = z.object({
   doctrineId: z.string().optional(),
   prosperityScore: z.number().int().min(0).optional(),
   prosperityTier: z.number().int().min(0).max(3).optional(),
+  powerRating: PlayerPowerBreakdownSchema.optional(),
 });
 export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 
