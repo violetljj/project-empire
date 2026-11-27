@@ -64,7 +64,10 @@ function checkAssets(registry: ContentRegistry, manifest: AssetManifest, report:
   // The renderer resolves by defId. A visualAssetKey alias alone cannot load a model.
   const civilizations = [...registry.civilizations.values()];
   const uniqueUnits = new Set(civilizations.flatMap(c => [c.uniqueUnitId, ...(c.extraUniqueUnitIds ?? [])]));
-  const uniqueBuildings = new Set(civilizations.flatMap(c => c.uniqueBuildingId ? [c.uniqueBuildingId] : []));
+  const uniqueBuildings = new Set(civilizations.flatMap(c => [
+    ...(c.uniqueBuildingId ? [c.uniqueBuildingId] : []),
+    ...(c.extraUniqueBuildingIds ?? []),
+  ]));
   for (const e of registry.entities.values()) {
     if (e.kind === 'resource') continue;
     coverage.total++;
@@ -75,7 +78,7 @@ function checkAssets(registry: ContentRegistry, manifest: AssetManifest, report:
     if (e.kind !== 'gaia') {
       for (const civ of civilizations) {
         const ownsUnit = civ.uniqueUnitId === e.id || (civ.extraUniqueUnitIds?.includes(e.id) ?? false);
-        const ownsBuilding = civ.uniqueBuildingId === e.id;
+        const ownsBuilding = civ.uniqueBuildingId === e.id || (civ.extraUniqueBuildingIds?.includes(e.id) ?? false);
         if (civ.disabledEntityIds.includes(e.id) || (uniqueUnits.has(e.id) && !ownsUnit) || (uniqueBuildings.has(e.id) && !ownsBuilding)) continue;
         entityStyles.add(civ.archStyle);
       }
@@ -156,6 +159,7 @@ export function lintContent(pack: ContentPack, manifest?: AssetManifest): LintRe
     entityRef(civ.uniqueUnitId, `${civ.id}.uniqueUnitId`, 'unit');
     for (const id of civ.extraUniqueUnitIds ?? []) entityRef(id, `${civ.id}.extraUniqueUnitIds`, 'unit');
     if (civ.uniqueBuildingId) entityRef(civ.uniqueBuildingId, `${civ.id}.uniqueBuildingId`, 'building');
+    for (const id of civ.extraUniqueBuildingIds ?? []) entityRef(id, `${civ.id}.extraUniqueBuildingIds`, 'building');
     for (const [fromId, toId] of Object.entries(civ.replacesEntities ?? {})) {
       entityRef(fromId, `${civ.id}.replacesEntities.${fromId}`);
       entityRef(toId, `${civ.id}.replacesEntities.${fromId}->${toId}`);

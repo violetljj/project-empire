@@ -1,11 +1,13 @@
 import * as THREE from 'three';
-import { FogState, MILLI_TILE, SIM_TPS, type EntityId, type EntityRenderState, type RenderSnapshot } from '@empire/contracts';
+import { FogState, MILLI_TILE, type EntityId, type EntityRenderState, type RenderSnapshot } from '@empire/contracts';
 import { roleName } from '../app/entity-presentation.js';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { drawCaptureProgress, drawGoldBadge } from './building-lifecycle-fx.js';
 import { drawVeteranBadge } from './ability-fx.js';
 import type { FogSubject } from './scenery-fog.js';
 import { drawCombatHealthBar } from './combat-health-overlay.js';
+import { ProjectileVisuals, type ProjectileImpact } from './projectile-visuals.js';
+import { fireModelPorts } from './artillery-muzzles.js';
 import { NavalCombatFx } from './naval-combat-fx.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 
@@ -41,6 +43,7 @@ const PUFF = {
   powder: { color: 0x48403b, alpha: 0.63, rise: 0.37, life: 0.66, from: 0.48, to: 1.45, aspect: 0.9 },
   flash:  { color: 0xff7737, alpha: 0.96, rise: 0.25, life: 0.22, from: 3.7, to: 0.7, aspect: 1.25 },
   muzzle: { color: 0xffdb99, alpha: 0.99, rise: 0.04, life: 0.10, from: 0.93, to: 0.18, aspect: 0.78 },
+  salvo:  { color: 0xffab45, alpha: 0.98, rise: 0.03, life: 0.13, from: 1.35, to: 0.38, aspect: 1.12 },
   smoke:  { color: 0xe2dbc9, alpha: 0.62, rise: 0.36, life: 0.82, from: 0.52, to: 1.56, aspect: 0.92 },
   hearth: { color: 0xd8cfc0, alpha: 0.27, rise: 0.50, life: 1.85, from: 0.48, to: 1.45, aspect: 1.15 },
   ash:    { color: 0xaaa59d, alpha: 0.42, rise: 0.64, life: 1.55, from: 0.72, to: 1.95, aspect: 1.16 },
@@ -112,6 +115,8 @@ export class VfxSystem {
   private readonly beamGeo = new THREE.CylinderGeometry(0.07, 0.21, 3.4, 20, 6, true).translate(0, 1.7, 0);
   private readonly sparePuffs: Particle['mesh'][] = [];
   private readonly puffGeo = new THREE.IcosahedronGeometry(0.15, 0);
+  private readonly jetGeo = new THREE.ConeGeometry(.064, .34, 7).translate(0, .17, 0);
+  private readonly jetAxis = new THREE.Vector3();
   private readonly pulseGeo = new THREE.RingGeometry(0.18, 0.34, 20).rotateX(-Math.PI / 2);
   private readonly chantGeo = new THREE.PlaneGeometry(1, 1, 1, 16);
   private readonly chants = new Map<EntityId, { caster: TacticalNode; target: TacticalNode; ribbon: THREE.Mesh }>();
@@ -123,22 +128,10 @@ export class VfxSystem {
   private readonly guardInk: THREE.ShaderMaterial;
   private readonly chantDirection = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
-  private readonly arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 5),
-    new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0x4a3b00 }));
-  private readonly boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18),
-    new THREE.MeshStandardMaterial({ color: 0x6b7280 }));
-  private readonly cannonball = new THREE.Mesh(new THREE.IcosahedronGeometry(.19, 1),
-    new THREE.MeshStandardMaterial({ color: 0x291f1c, roughness: .46, metalness: .64, emissive: 0x3a0e06 }));
-  private readonly bolt = new THREE.Mesh(new THREE.CylinderGeometry(.035, .046, .92, 7),
-    new THREE.MeshStandardMaterial({ color: 0x644233 }));
-  private readonly projectiles = new Map<number, {
-    mesh: THREE.Mesh; tick: number; end: THREE.Vector3; velocity: THREE.Vector3; trail: number;
-    kind: RenderSnapshot['projectiles'][number]['kind'] | 'matchlock'; source?: THREE.Vector3;
-  }>();
+  private readonly shots: ProjectileVisuals;
   private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number; gameTime: boolean }> = [];
   private readonly overlayPoint = new THREE.Vector3();
   private fogGrid?: Uint8Array;
-  private lastImpactTick = -1;
   private readonly ringGeo = new THREE.RingGeometry(0.45, 0.72, 28).rotateX(-Math.PI / 2);
   private readonly stepGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   private readonly spareSteps: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
@@ -164,15 +157,11 @@ export class VfxSystem {
 
   constructor(private readonly scene: THREE.Scene, private readonly fogTexture: THREE.DataTexture) {
     this.naval = new NavalCombatFx(scene, fogTexture);
-    this.cannonball.add(new THREE.Mesh(new THREE.TorusGeometry(.178, .022, 5, 16).rotateX(.8),
-      new THREE.MeshBasicMaterial({ color: 0xff7135 })));
-    this.bolt.add(new THREE.Mesh(new THREE.ConeGeometry(.088, .28, 4).translate(0, .54, 0),
-      new THREE.MeshStandardMaterial({ color: 0xd9e7ef, metalness: .70, roughness: .25 })));
-    this.bolt.add(new THREE.Mesh(new THREE.ConeGeometry(.054, .60, 5).rotateZ(Math.PI).translate(0, -.70, 0),
-      new THREE.MeshBasicMaterial({ color: 0xcae9fa, transparent: true, opacity: .52, depthWrite: false })));
-    for (const template of [this.bolt, this.cannonball]) template.traverse(part => {
-      if (part instanceof THREE.Mesh) this.maskByVision(part.material);
-    });
+    this.shots = new ProjectileVisuals(scene, this.naval, m => this.maskByVision(m), (x, z) => this.isVisible(x, z),
+      (x, y, z) => {
+        this.spawnSmokePuff(x, y, z, 'powder');
+        this.scatter(x, y, z, 'spark', 0xff962e, 2, .27, .34);
+      });
     const vision = { value: fogTexture };
     this.chantInk = new THREE.ShaderMaterial({
       uniforms: { vision, time: { value: 0 } },
@@ -274,6 +263,36 @@ export class VfxSystem {
     for (const reach of [.48, .62]) this.spawnSmokePuff(x + reach * dx, y, z + reach * dz, 'smoke', dx, dz);
   }
 
+  private readonly flashBarrel = (x: number, y: number, z: number, dx: number, dy: number, dz: number): void => {
+    this.spawnSmokePuff(x, y, z, 'salvo', dx, dz, dy);
+    this.spawnSmokePuff(x + dx * .09, y + dy * .09, z + dz * .09, 'powder', dx, dz);
+  };
+
+  spawnCannonVolley(x: number, y: number, z: number, yaw: number, rounds: number, radius: number,
+    hullYaw?: number, model?: THREE.Group): void {
+    if (!this.isVisible(x, z)) return;
+    if (model && fireModelPorts(model, hullYaw !== undefined, yaw, rounds, this.flashBarrel)) return;
+    const dx = Math.sin(yaw), dz = Math.cos(yaw);
+    let muzzleX = x + dx * radius * .86, muzzleZ = z + dz * radius * .86;
+    let rowX = dz * radius * .48, rowZ = -dx * radius * .48;
+    if (hullYaw !== undefined) {
+      const forwardX = Math.sin(hullYaw), forwardZ = Math.cos(hullYaw);
+      const across = dx * forwardZ - dz * forwardX;
+      if (Math.abs(across) > .4) {
+        const beam = Math.sign(across) * radius * .45;
+        muzzleX = x + forwardZ * beam; muzzleZ = z - forwardX * beam;
+        rowX = forwardX * radius * .46; rowZ = forwardZ * radius * .46;
+      }
+    }
+    const count = Math.min(rounds, 5);
+    for (let i = 0; i < count; i++) {
+      const lane = count === 1 ? 0 : 2 * i / (count - 1) - 1;
+      const mx = muzzleX + rowX * lane, mz = muzzleZ + rowZ * lane;
+      this.flashBarrel(mx, y, mz, dx, 0, dz);
+    }
+    this.spawnSmokePuff(muzzleX + dx * .34, y + .03, muzzleZ + dz * .34, 'smoke', dx, dz);
+  }
+
   spawnCombatHit(x: number, y: number, z: number, kind: ImpactKind | 'sword' | 'petard', normal?: THREE.Vector3): void {
     if (kind === 'cannonball' || kind === 'petard') {
       const keg = kind === 'petard';
@@ -329,17 +348,19 @@ export class VfxSystem {
     }
   }
 
-  spawnSmokePuff(x: number, y: number, z: number, kind: PuffKind, dx = 0, dz = 0): void {
+  spawnSmokePuff(x: number, y: number, z: number, kind: PuffKind, dx = 0, dz = 0, dy = 0): void {
     if (this.particles.length >= 200 || !this.isVisible(x, z)) return;
     const style = PUFF[kind];
     const mesh = this.sparePuffs.pop() ?? new THREE.Mesh(this.puffGeo,
       this.maskByVision(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
+    mesh.geometry = kind === 'salvo' ? this.jetGeo : this.puffGeo;
     mesh.material.color.setHex(kind === 'flame' && Math.random() > 0.5 ? 0xf6641c : style.color);
-    mesh.material.opacity = kind === 'flash' || kind === 'muzzle' ? style.alpha : 0;
+    mesh.material.opacity = kind === 'flash' || kind === 'muzzle' || kind === 'salvo' ? style.alpha : 0;
     mesh.visible = true;
     mesh.scale.set(style.from, style.from * style.aspect, style.from);
     mesh.position.set(x, y, z);
-    mesh.rotation.y = Math.random() * 6.28;
+    if (kind === 'salvo') mesh.quaternion.setFromUnitVectors(this.up, this.jetAxis.set(dx, dy, dz).normalize());
+    else mesh.rotation.set(0, Math.random() * 6.28, 0);
     this.scene.add(mesh);
     const drift = kind === 'dust' ? 1.1 : 0.18;
     this.particles.push({
@@ -355,103 +376,9 @@ export class VfxSystem {
     return tx >= 0 && tx < width && this.fogGrid[tz * width + tx] === FogState.VISIBLE;
   }
 
-  private visibleFlight(from: THREE.Vector3, toX: number, toZ: number): boolean {
-    const dx = toX - from.x, dz = toZ - from.z, sx = Math.sign(dx), sz = Math.sign(dz);
-    let x = Math.floor(from.x), z = Math.floor(from.z);
-    while (this.isVisible(x, z)) {
-      if (x === Math.floor(toX) && z === Math.floor(toZ)) return true;
-      const tx = dx ? (x + (sx > 0 ? 1 : 0) - from.x) / dx : Infinity;
-      const tz = dz ? (z + (sz > 0 ? 1 : 0) - from.z) / dz : Infinity;
-      if (tx <= tz) x += sx;
-      if (tz <= tx) z += sz;
-    }
-    return false;
-  }
-
-  syncProjectiles(snapshot: ClientBattleSnapshot, onImpact?: (x: number, z: number, kind: ImpactKind | 'fire_stream') => void,
-    heightAt?: (x: number, z: number) => number, matchlockIds?: ReadonlySet<number>): void {
+  syncProjectiles(snapshot: ClientBattleSnapshot, onImpact?: ProjectileImpact, heightAt?: (x: number, z: number) => number): void {
     this.fogGrid = snapshot.fogGrid;
-    if (snapshot.artilleryImpacts && this.lastImpactTick !== snapshot.tick) {
-      for (const hit of snapshot.artilleryImpacts) onImpact?.(hit.x/MILLI_TILE, hit.y/MILLI_TILE, hit.kind);
-      this.lastImpactTick = snapshot.tick;
-    }
-    const live = new Set<number>();
-    for (const shot of snapshot.projectiles) {
-      const x = shot.x / MILLI_TILE, y = shot.z / MILLI_TILE, z = shot.y / MILLI_TILE;
-      let track = this.projectiles.get(shot.id);
-      if (!this.isVisible(x, z)) {
-        track?.mesh.removeFromParent();
-        this.projectiles.delete(shot.id);
-        continue;
-      }
-      live.add(shot.id);
-      if (!track) {
-        const template = shot.kind === 'fire_stream' ? this.naval.stream : shot.kind === 'spear' ? this.arrow : this[shot.kind];
-        const kind = matchlockIds?.has(shot.id) ? 'matchlock' : shot.kind;
-        const mesh = template.clone(kind !== 'matchlock');
-        if (kind === 'matchlock') mesh.scale.setScalar(.17);
-        mesh.position.set(x, y, z);
-        track = { mesh, tick: snapshot.tick, kind, end: mesh.position.clone(), trail: 0,
-          source: kind === 'fire_stream' ? mesh.position.clone() : undefined,
-          velocity: new THREE.Vector3(shot.vx, shot.vz, shot.vy).divideScalar(MILLI_TILE) };
-        if (track.source) mesh.scale.y = .15;
-        this.projectiles.set(shot.id, track);
-        this.scene.add(mesh);
-      } else if (snapshot.tick > track.tick) {
-        track.velocity.set(x, y, z).sub(track.end).divideScalar(snapshot.tick - track.tick);
-      }
-      track.end.set(x, y, z);
-      track.tick = snapshot.tick;
-      if (track.velocity.lengthSq() > 0 && (track.source || shot.kind === 'bolt' || shot.kind === 'arrow' || shot.kind === 'spear'))
-        track.mesh.quaternion.setFromUnitVectors(this.up, this.chantDirection.copy(track.velocity).normalize());
-    }
-    for (const [id, track] of this.projectiles) {
-      if (live.has(id)) continue;
-      const ticks = snapshot.tick - track.tick, { x, z } = track.end;
-      const step = track.velocity, firstX = x + step.x, firstZ = z + step.z;
-      let hitX = firstX, hitZ = firstZ, known = step.x !== 0 || step.z !== 0;
-      if (ticks > 1 && (track.kind === 'cannonball' || track.kind === 'fire_stream') && heightAt) {
-        // A fast snapshot may span the final approach. Follow the observed descent to ground level.
-        for (let t = 1; t < ticks && this.isVisible(hitX, hitZ); t++) {
-          if (track.end.y + step.y * t <= heightAt(hitX, hitZ) + .4) break;
-          hitX += step.x; hitZ += step.z;
-        }
-      } else if (ticks > 1) {
-        const lastX = x + ticks * step.x, lastZ = z + ticks * step.z;
-        if (Math.floor(firstX) !== Math.floor(lastX) || Math.floor(firstZ) !== Math.floor(lastZ)) known = false;
-        else { hitX = (firstX + lastX) / 2; hitZ = (firstZ + lastZ) / 2; }
-      }
-      const resolvedByWorker = snapshot.artilleryImpacts && (track.kind === 'cannonball' || track.kind === 'fire_stream');
-      if (!resolvedByWorker && ticks > 0 && known && track.kind !== 'matchlock' && this.visibleFlight(track.end, hitX, hitZ)) {
-        const kind = track.kind === 'cannonball' || track.kind === 'fire_stream' ? track.kind : track.kind === 'boulder' ? 'siege' : 'arrow';
-        onImpact?.(hitX, hitZ, kind);
-      }
-      track.mesh.removeFromParent();
-      this.projectiles.delete(id);
-    }
-  }
-
-  private advanceShots(dt: number): void {
-    if (!dt) return;
-    for (const shot of this.projectiles.values()) {
-      const p = shot.mesh.position;
-      const distance = p.distanceTo(shot.end);
-      if (distance < .001) continue;
-      p.lerp(shot.end, Math.min(1, dt * SIM_TPS * shot.velocity.length() / distance));
-      shot.mesh.visible = this.isVisible(p.x, p.z);
-      if (shot.source && shot.mesh.visible) {
-        shot.mesh.scale.y = Math.max(.15, Math.min(3.8, p.distanceTo(shot.source)));
-        shot.trail -= dt;
-        if (shot.trail <= 0) { this.naval.embers(p.x,p.y,p.z); shot.trail = .055; }
-      }
-      if (shot.kind !== 'cannonball' || !shot.mesh.visible) continue;
-      shot.trail -= dt;
-      if (shot.trail <= 0) {
-        this.spawnSmokePuff(p.x, p.y, p.z, 'powder');
-        this.scatter(p.x, p.y, p.z, 'spark', 0xff962e, 2, .27, .34);
-        shot.trail = .065;
-      }
-    }
+    this.shots.sync(snapshot, onImpact, heightAt);
   }
 
   spawnOrderPulse(x: number, y: number, z: number, color: number): void {
@@ -586,7 +513,7 @@ export class VfxSystem {
 
   update(dtSec: number, realDt = dtSec): void {
     this.naval.update(dtSec);
-    this.advanceShots(dtSec);
+    this.shots.advance(dtSec);
     this.chantInk.uniforms.time!.value += dtSec;
     for (const { caster, target, ribbon } of this.chants.values()) {
       const a = caster.root.position, b = target.root.position;
@@ -636,7 +563,8 @@ export class VfxSystem {
         if (p.puff) {
           const style = PUFF[p.puff];
           p.mesh.scale.set(sc, sc * style.aspect, sc);
-          p.mesh.material.opacity = style.alpha * (p.puff === 'flash' || p.puff === 'muzzle' ? 1 : Math.min(1, t * 8)) * (1 - t);
+          const ignition = p.puff === 'flash' || p.puff === 'muzzle' || p.puff === 'salvo';
+          p.mesh.material.opacity = style.alpha * (ignition ? 1 : Math.min(1, t * 8)) * (1 - t);
         } else {
           p.mesh.rotation.x += dtSec * 3.5;
           p.mesh.rotation.y += dtSec * 2.7;
@@ -773,11 +701,7 @@ export class VfxSystem {
     for (const guard of this.guards.values()) guard.removeFromParent();
     this.chants.clear();
     this.guards.clear();
-    for (const { mesh } of this.projectiles.values()) this.scene.remove(mesh);
-    this.projectiles.clear();
-    for (const template of [this.arrow, this.boulder, this.bolt, this.cannonball]) template.traverse(part => {
-      if (part instanceof THREE.Mesh) { part.material.dispose(); part.geometry.dispose(); }
-    });
+    this.shots.dispose();
     this.labels.length = 0;
     for (const { beam } of this.waves) releaseSprite(beam);
     for (const { mesh } of [...this.footsteps, ...this.waves]) releaseSprite(mesh);
@@ -789,7 +713,7 @@ export class VfxSystem {
     for (const mesh of [...this.spareSteps, ...this.sparePuffs]) mesh.material.dispose();
     this.spareSteps.length = this.sparePuffs.length = 0;
     for (const resource of [this.moteInk, this.moteGeo, this.chantInk, this.chantGeo, this.guardInk,
-      this.stepGeo, this.stepInk, this.flareRing, this.beamGeo, this.ringGeo, this.puffGeo, this.pulseGeo,
+      this.stepGeo, this.stepInk, this.flareRing, this.beamGeo, this.ringGeo, this.puffGeo, this.jetGeo, this.pulseGeo,
       ...Object.values(this.fragments), ...this.fragmentMaterials.values()]) resource.dispose();
     this.fragmentMaterials.clear();
   }

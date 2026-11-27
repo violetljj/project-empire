@@ -1,4 +1,4 @@
-import { MILLI_TILE, type EntityDef, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { MILLI_TILE, PassabilityDomain, type EntityDef, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
 
 const sq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -42,6 +42,14 @@ export function shoreline(frame: AIFrame, def: EntityDef, anchor: Unit | undefin
   const span = Math.max(MILLI_TILE, Math.abs(dx), Math.abs(dy));
   const nx = Math.trunc(MILLI_TILE * dx / span), ny = Math.trunc(MILLI_TILE * dy / span);
   const coastal = def.footprint.placementRule === 'coastal';
+  const school = water && defs.get(water.defId);
+  if (coastal && !harbor && school?.tags.includes('fish') &&
+      !(school.footprint.passabilityMask & PassabilityDomain.WATER) && probe < 2) {
+    // A shallow school marks the bank itself. Try beside it in both directions
+    // before probing across the shore; its occupied tile cannot host the dock.
+    const flank = (probe ? -1 : 1) * Math.ceil(Math.max(def.footprint.tilesX ?? 1, def.footprint.tilesY ?? 1) / 2);
+    return { origin: landmark, aim: { x: landmark.x + nx - ny * flank, y: landmark.y + ny + nx * flank } };
+  }
   if (harbor && !coastal) {
     // A fort directly behind the port is screened from the water by the dock's
     // footprint and access lane. Test its two flanks first, keeping the center

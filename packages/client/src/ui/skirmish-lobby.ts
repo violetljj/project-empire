@@ -1,5 +1,6 @@
 import { AGE_ORDER, SIM_TPS, type AIDifficulty, type CivilizationDef, type EffectHook, type MapTemplateDef, type VictoryMode } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
 import type { MatchFormat } from '../worker/sim.worker.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
@@ -284,13 +285,19 @@ export class SkirmishLobbyModal {
         return;
       }
       const civ = this.registry.getCivilization(this.config.playerCivId);
-      const building = civ.uniqueBuildingId && this.registry.entities.get(civ.uniqueBuildingId);
-      const units = [...(civ.extraUniqueUnitIds ?? []), civ.uniqueUnitId].map(id => {
-        const unit = this.registry.getEntity(id);
+      const signatures = (ids: string[]) => ids.map(id => {
+        const def = this.registry.getEntity(id);
+        const age = this.registry.getAge(def.age).displayName;
         const replaces = Object.entries(civ.replacesEntities).find(([, replacement]) => replacement === id)?.[0];
-        const role = replaces ? `替换${this.registry.getEntity(replaces).displayName}` : id === civ.uniqueUnitId ? '城堡精锐' : '早期兵种';
-        return `<span><b>${unit.displayName}</b>（${this.registry.getAge(unit.age).displayName} · ${role}）</span>`;
-      });
+        const role = replaces ? `替换${this.registry.getEntity(replaces).displayName}`
+          : def.tags.includes('ship') ? '海上旗舰' : id === civ.uniqueUnitId ? '城堡精锐' : '专属兵种';
+        const detail = def.kind === 'building'
+          ? def.buildingAura && summarizeBuildingAura(def.buildingAura, this.registry)
+          : role;
+        return `<div class="lobby-signature" data-entity="${id}" title="${[def.displayName, age, detail].filter(Boolean).join(' · ')}">
+          <b>${def.displayName}</b><small>${age}${def.kind === 'unit' ? ' · ' + role : ''}</small></div>`;
+      }).join('');
+      const buildings = uniqueBuildingsOf(civ);
       const bans = [...civ.disabledEntityIds.map((id) => this.registry.entities.get(id)?.displayName ?? id),
         ...civ.disabledTechIds.map((id) => this.registry.techs.get(id)?.displayName ?? id)];
       this.root.querySelector<HTMLElement>('#lobby-dossier')!.innerHTML = `
@@ -301,8 +308,8 @@ export class SkirmishLobbyModal {
         </div>
         <button class="campaign-leaf" id="lobby-inspect-tt" title="${bans.length ? '禁用路线 · ' + bans.join('、') : '完整科技路线'}">${hudIcon('techTree')}<span>科技树</span></button>
         <dl class="lobby-signatures">
-          ${building ? `<dt>专属建筑</dt><dd><b>${building.displayName}</b>（${this.registry.getAge(building.age).displayName}）${building.buildingAura ? `<small>${summarizeBuildingAura(building.buildingAura, this.registry)}</small>` : ''}</dd>` : ''}
-          <dt>专属兵种</dt><dd>${units.join('　')}</dd>
+          ${buildings.length ? `<dt>专属建筑</dt><dd>${signatures(buildings)}</dd>` : ''}
+          <dt>专属兵种</dt><dd>${signatures(uniqueUnitsOf(civ))}</dd>
         </dl>
         <ul class="civ-rule-list" aria-label="文明规则"></ul>`;
       renderCivRules(this.root.querySelector('.civ-rule-list')!, civ, this.registry);

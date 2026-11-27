@@ -2,7 +2,7 @@ import { AGE_ORDER, PassabilityDomain, type EntityDef, type Vec2i, type VisibleE
 import { AmphibiousAI } from './amphibious-ai.js';
 import type { AIFrame } from './ai-context.js';
 import type { BasePlanner } from './base-planner.js';
-import { hullRole, isPort, NavalFleet, type HullRole } from './naval-fleet.js';
+import { hullRole, isPort, NavalFleet, selectWarship, type HullRole } from './naval-fleet.js';
 import type { ScoutMemory } from './scout-memory.js';
 
 type Unit = VisibleEntityView;
@@ -202,22 +202,27 @@ export class NavalAI {
       const room = f.view.populationCap - f.view.population - pending.reduce((n, d) => n + d.populationCost, 0);
       const options = (yard.production?.trainableIds ?? []).flatMap(id => {
         const d = f.defs.get(id);
-        return d && d.kind === 'unit' && d.tags.includes('ship') && !f.disabled.has(id) && AGE_ORDER.indexOf(d.age) <= rank &&
-          d.populationCost <= room ? [d] : [];
+        return d?.kind === 'unit' && d.tags.includes('ship') && !f.disabled.has(id) && AGE_ORDER.indexOf(d.age) <= rank &&
+          d.populationCost <= room && d.cost && f.budget.canAfford(d.cost) ? [d] : [];
       });
       const boatsDue = boats.length + pending.filter(fishing).length;
-      const own = [...navy.map(u => f.defs.get(u.defId)!), ...pending.filter(fighting)].map(hullRole);
+      const fleet = [...navy.map(u => f.defs.get(u.defId)!), ...pending.filter(fighting)];
+      const own = fleet.map(hullRole);
       const foes = enemies.map(u => hullRole(f.enemyDefs.get(u.defId)!));
       const count = (roles: HullRole[], role: HullRole) => roles.filter(r => r === role).length;
       let wanted: EntityDef | undefined;
-      const choose = (r: HullRole) => options.find(d => fighting(d) && hullRole(d) === r);
+      const warships = options.filter(fighting);
+      const choose = (role: HullRole | 'patrol') => selectWarship(warships, fleet, f.uniqueUnits, role);
       if (needFerry && !pending.some(transport)) wanted = options.find(transport);
       if (!wanted && count(foes, 'fire') >= 2 && count(own, 'demolition') * 2 < count(foes, 'fire')) wanted = choose('demolition');
       if (!wanted && count(foes, 'galley') >= 2 && count(own, 'fire') < count(foes, 'galley')) wanted = choose('fire');
       if (!wanted && enemyPort && !count(own, 'bombard')) wanted = choose('bombard');
-      if (!wanted && !own.length && (boatsDue || enemies.length || !fish.length)) wanted = choose('galley');
+      if (!wanted && !own.length && (boatsDue || enemies.length || !fish.length)) wanted = choose('patrol');
       if (!wanted && boatsDue < fishingGoal) wanted = options.find(fishing);
-      if (!wanted && own.length < fleetGoal) wanted = choose('galley') ?? options.find(fighting);
+      if (!wanted && own.length < fleetGoal) wanted = choose('patrol');
+      if (!wanted && own.length === fleetGoal && !fleet.some(d => f.uniqueUnits.has(d.id))) {
+        wanted = selectWarship(warships.filter(d => f.uniqueUnits.has(d.id)), fleet, f.uniqueUnits, 'patrol');
+      }
       if (!wanted?.cost || !f.budget.issue({ type: 'train', playerId: f.view.playerId, buildingId: dock.id,
         unitDefId: wanted.id, count: 1 }, wanted.cost)) continue;
       const previousId = Math.max(0, ...f.own.filter(e => e.defId === wanted.id).map(e => e.id));

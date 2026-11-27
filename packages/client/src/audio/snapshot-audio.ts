@@ -86,23 +86,32 @@ export class SnapshotAudio {
     this.remainingShots.clear();
     for (const shot of previous.projectiles) this.remainingShots.set(shot.id, shot);
     let gain = 0, pan = 0;
-    const hearCannon = (shot: ProjectileRenderState) => {
-      if (!camera || shot.kind !== 'cannonball' || !visible(snapshot, shot)) return;
-      const p = this.projection.set(shot.x / MILLI_TILE, shot.z / MILLI_TILE, shot.y / MILLI_TILE).project(camera);
+    const hearCannon = (point: { x: number; y: number }, height: number, volume = 1) => {
+      if (!camera || !visible(snapshot, point)) return;
+      const p = this.projection.set(point.x / MILLI_TILE, height / MILLI_TILE, point.y / MILLI_TILE).project(camera);
       if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1) return;
-      const level = 1 - .28 * (p.x * p.x + p.y * p.y);
+      const level = volume * (1 - .28 * (p.x * p.x + p.y * p.y));
       if (level > gain) { pan = .8 * p.x; gain = level; }
     };
+    // The worker retains the discharge even if every round lands between two snapshots.
+    for (const volley of snapshot.muzzleFlashes ?? []) {
+      if (volley.kind !== 'matchlock') hearCannon(volley, volley.z);
+    }
     for (const shot of snapshot.projectiles) {
       if (this.remainingShots.delete(shot.id) || !visible(snapshot, shot)) continue;
       weight++;
-      if (!snapshot.matchlockProjectileIds?.has(shot.id)) hearCannon(shot);
+      if (!snapshot.muzzleFlashes && shot.kind === 'cannonball' && !snapshot.matchlockProjectileIds?.has(shot.id)) hearCannon(shot, shot.z);
     }
     // Resolved impacts already play terrain-appropriate foley. A lost track alone is silent.
     if (!snapshot.artilleryImpacts) for (const shot of this.remainingShots.values()) {
-      if (!previous.matchlockProjectileIds?.has(shot.id) && visible(previous, shot)) hearCannon(shot);
+      if (shot.kind === 'cannonball' && !previous.matchlockProjectileIds?.has(shot.id) && visible(previous, shot)) hearCannon(shot, shot.z);
     }
     const now = performance.now();
+    if (!gain && now - this.lastBlast >= 320 && snapshot.artilleryImpacts) {
+      for (const hit of snapshot.artilleryImpacts) {
+        if (hit.kind === 'cannonball') hearCannon(hit, hit.z, .55);
+      }
+    }
     if (gain) {
       this.sound.playCannonBlast(pan, gain);
       this.lastBlast = now;

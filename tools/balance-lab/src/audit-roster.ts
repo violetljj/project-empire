@@ -117,11 +117,17 @@ export function auditRoster(pack: ContentPack = BASE_CONTENT_PACK): string {
   ];
   const exceptional: string[] = [];
   for (const civ of pack.civilizations) {
-    const producer = civ.uniqueBuildingId ? byId.get(civ.uniqueBuildingId) : undefined;
-    if (!producer || !producer.tags.includes('unique_building') || AGE_ORDER.indexOf(producer.age) > AGE_ORDER.indexOf('castle')) continue;
-    for (const id of producer.production?.trainableIds ?? []) {
-      const unit = byId.get(id);
-      if (unit?.age === 'imperial' && !civ.disabledEntityIds.includes(id)) exceptional.push(`${civ.displayName}可在城堡时代通过${producer.displayName}提前训练${unit.displayName}`);
+    const uniqueBuildingIds = [
+      ...(civ.uniqueBuildingId ? [civ.uniqueBuildingId] : []),
+      ...(civ.extraUniqueBuildingIds ?? []),
+    ];
+    for (const bId of uniqueBuildingIds) {
+      const producer = byId.get(bId);
+      if (!producer || !producer.tags.includes('unique_building') || AGE_ORDER.indexOf(producer.age) > AGE_ORDER.indexOf('castle')) continue;
+      for (const id of producer.production?.trainableIds ?? []) {
+        const unit = byId.get(id);
+        if (unit?.age === 'imperial' && !civ.disabledEntityIds.includes(id)) exceptional.push(`${civ.displayName}可在城堡时代通过${producer.displayName}提前训练${unit.displayName}`);
+      }
     }
   }
   if (exceptional.length) report.push(...exceptional.map(rule => rule + '。'));

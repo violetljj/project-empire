@@ -4,7 +4,9 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createNavalFallback } from '../render/naval-fallback.js';
 import { CulturalFallbacks } from './cultural-fallbacks.js';
+import { createVolleyGunFallback } from './volley-gun-fallback.js';
 import { isModelMesh, isModelSkin } from './model-nodes.js';
+import type { ContentRegistry } from '@empire/data';
 import {
   AssetManifestSchema,
   GAIA_PLAYER_ID,
@@ -114,6 +116,7 @@ function cloneModel(proto: CachedModel): THREE.Group {
  * dynamically swaps MAT_TEAM_COLOR slots, and resolves 2D icons & seamless terrain textures.
  */
 export class AssetManager {
+  constructor(private readonly registry?: Pick<ContentRegistry,'entities'>) {}
   private readonly culturalFallbacks = new CulturalFallbacks();
   private manifest: AssetManifest | null = null;
   private readonly loader = new GLTFLoader();
@@ -123,6 +126,7 @@ export class AssetManager {
   private readonly textureCache = new Map<string, THREE.Texture>();
   private readonly teamMaterials = new Map<number, THREE.MeshStandardMaterial>();
   private readonly fallbackGeometry = new WeakMap<THREE.Group, THREE.BufferGeometry[]>();
+  private readonly paintedFallbacks = new Map<string, THREE.Group>();
   private readonly fallbackStone = new THREE.MeshStandardMaterial({ name: 'Rough stone', color: 0x9b9284, roughness: 0.88, flatShading: true });
   private readonly fallbackTimber = new THREE.MeshStandardMaterial({ name: 'Timber', color: 0x6b4423, roughness: 0.85, flatShading: true });
   private readonly fallbackRoof = new THREE.MeshStandardMaterial({ name: 'Roof tile', color: 0xa44a2a, roughness: 0.75, flatShading: true });
@@ -183,6 +187,13 @@ export class AssetManager {
     try {
       const gltf = await this.loader.loadAsync(entry.url);
       const root = gltf.scene;
+      if (this.registry?.entities.get(entry.logicalKey)?.tags.includes('ship')) {
+        for (const clip of gltf.animations) {
+          const name = clip.name.toLowerCase();
+          if (name === 'move') clip.name = 'walk';
+          else if (name === 'walk' || name === 'idle' || name === 'attack' || name === 'death') clip.name = name;
+        }
+      }
       const skinned = !!root.getObjectByProperty('isSkinnedMesh', true);
       const staticAsset = entry.category.startsWith('building_') || entry.logicalKey.startsWith('prop_');
       if (staticAsset && !skinned && !gltf.animations.length && entry.logicalKey !== 'farm' && !entry.logicalKey.endsWith('_gate')) {
@@ -224,9 +235,10 @@ export class AssetManager {
     return entry ? icons[entry.id] : icons[defId];
   }
 
-  getTeamMaterial(colorIndex?: number): THREE.MeshStandardMaterial {
+  getTeamMaterial(colorIndex?: number, side: THREE.Side = THREE.FrontSide): THREE.MeshStandardMaterial {
     const idx = colorIndex === undefined ? -1 : ((colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
-    let mat = this.teamMaterials.get(idx);
+    const key = (idx + 1) * 3 + side;
+    let mat = this.teamMaterials.get(key);
     if (!mat) {
       const pigment = new THREE.Color(TEAM_COLORS[idx] ?? '#cfae74');
       if (idx >= 0) {
@@ -236,6 +248,7 @@ export class AssetManager {
       }
       mat = new THREE.MeshStandardMaterial({
         name: TEAM_COLOR_MATERIAL_NAME,
+        side,
         color: pigment,
         emissive: idx >= 0 ? pigment : 0,
         emissiveIntensity: idx >= 0 ? .19 : 0,
@@ -243,7 +256,7 @@ export class AssetManager {
         metalness: 0.08,
         flatShading: true,
       });
-      this.teamMaterials.set(idx, mat);
+      this.teamMaterials.set(key, mat);
     }
     return mat;
   }
@@ -281,18 +294,18 @@ export class AssetManager {
     }
     const proto = entry ? this.prototypeCache.get(entry.id) : undefined;
     const controller = entity.waystationOwnerId ?? entity.sacredOwnerId ?? entity.ownerId;
-    const teamMat = this.getTeamMaterial(controller === GAIA_PLAYER_ID ? undefined : colorIndex);
+    const teamIndex = controller === GAIA_PLAYER_ID ? undefined : colorIndex;
 
     if (proto) {
       const clonedRoot = cloneModel(proto);
+      // Pennants and sails are single sheets. Recolouring must keep their authored reverse face.
+      const paint = (mat: THREE.Material) => mat.name === TEAM_COLOR_MATERIAL_NAME ? this.getTeamMaterial(teamIndex,mat.side) : mat;
       clonedRoot.traverse((obj) => {
         if (isModelMesh(obj)) {
           if (Array.isArray(obj.material)) {
-            obj.material = obj.material.map((m) =>
-              m.name === TEAM_COLOR_MATERIAL_NAME ? teamMat : m,
-            );
+            obj.material = obj.material.map(paint);
           } else if (obj.material && obj.material.name === TEAM_COLOR_MATERIAL_NAME) {
-            obj.material = teamMat;
+            obj.material = paint(obj.material);
           }
         }
       });
@@ -306,7 +319,7 @@ export class AssetManager {
     }
 
     return {
-      group: this.createFallbackMesh(entity, teamMat),
+      group: this.createFallbackMesh(entity, this.getTeamMaterial(teamIndex)),
       animations: [],
     };
   }
@@ -321,10 +334,22 @@ export class AssetManager {
   private createFallbackMesh(entity: EntityRenderState, teamMat: THREE.MeshStandardMaterial): THREE.Group {
     const cultural = this.culturalFallbacks.create(entity.defId);
     if (cultural) return cultural;
-    const afloat = createNavalFallback(entity.defId, teamMat);
-    if (afloat) {
-      this.fallbackGeometry.set(afloat, afloat.children.filter((part): part is THREE.Mesh => part instanceof THREE.Mesh).map(part => part.geometry));
-      return afloat;
+    let prototype = this.paintedFallbacks.get(entity.defId);
+    if (!prototype) {
+      const def = this.registry?.entities.get(entity.defId);
+      prototype = createNavalFallback(entity.defId, teamMat, def);
+      if (!prototype && def?.tags.includes('siege') && def.tags.includes('gunpowder')) {
+        const salvo = def.combat?.weapons.find(weapon => weapon.burstCount > 1);
+        if (salvo) prototype = createVolleyGunFallback(teamMat,salvo.burstCount);
+      }
+      if (prototype) this.paintedFallbacks.set(entity.defId,prototype);
+    }
+    if (prototype) {
+      const clone = prototype.clone();
+      for (const part of clone.children) {
+        if (isModelMesh(part) && !Array.isArray(part.material) && part.material.name === TEAM_COLOR_MATERIAL_NAME) part.material = teamMat;
+      }
+      return clone;
     }
     const group = new THREE.Group();
 

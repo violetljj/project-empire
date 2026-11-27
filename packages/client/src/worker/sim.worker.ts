@@ -48,8 +48,11 @@ export type ClientToWorkerMsg =
   | { type: 'set_debug_overlays'; enabled: boolean }
   | { type: 'export_replay' };
 
-interface MuzzleFlash { sourceId: number; x: number; y: number; facingMilliDeg: number }
-interface ArtilleryImpact { kind: 'fire_stream' | 'cannonball'; x: number; y: number }
+interface MuzzleFlash {
+  sourceId: number; tick: number; x: number; y: number; z: number; yaw: number;
+  kind: 'matchlock' | 'cannon' | 'ship'; rounds: number;
+}
+interface ArtilleryImpact { kind: 'fire_stream' | 'cannonball'; x: number; y: number; z: number }
 // Presentation data stays in the client worker protocol. The sim uses cannonballs for both firearms and artillery.
 export interface ClientBattleSnapshot extends RenderSnapshot {
   loadedTradeCartIds?: Set<number>;
@@ -100,19 +103,24 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
     if ((p.kind !== 'fire_stream' && p.kind !== 'cannonball') || matchlockRounds.has(p) || p.elapsedTicks + 1 !== p.totalTicks) continue;
     const tile = Math.floor(p.targetY / MILLI_TILE)*sim.map.width + Math.floor(p.targetX / MILLI_TILE);
     if (sim.debugFlags.revealMode === 'visible' || sim.fog.getPlayerGrid(0)[tile] === FogState.VISIBLE)
-      artilleryImpacts.push({ kind: p.kind, x: p.targetX, y: p.targetY });
+      artilleryImpacts.push({ kind: p.kind, x: p.targetX, y: p.targetY, z: p.targetZ });
   }
   sim.step(commands);
   if (sim.tick === tick) { artilleryImpacts.length = initial; return; }
   for (const shot of sim.projectiles) {
-    if (shot.elapsedTicks !== 0) continue;
+    if (shot.elapsedTicks !== 0 || shot.kind !== 'cannonball') continue;
     const source = sim.entities.get(shot.sourceEntityId);
-    if (source?.defId !== 'hand_cannoneer' && source?.defId !== 'hand_cannoneer_guard') continue;
-    matchlockRounds.add(shot);
+    if (!source) continue;
+    const def = sim.getDefForEntity(source);
+    const kind = def.tags.includes('ship') ? 'ship'
+      : def.kind === 'unit' && def.tags.includes('gunpowder') && !def.tags.includes('siege') ? 'matchlock' : 'cannon';
+    if (kind === 'matchlock') matchlockRounds.add(shot);
     const tile = Math.floor(shot.startY / MILLI_TILE) * sim.map.width + Math.floor(shot.startX / MILLI_TILE);
-    if (sim.debugFlags.revealMode === 'visible' || sim.fog.getPlayerGrid(0)[tile] === FogState.VISIBLE) {
-      muzzleFlashes.set(source.id, {sourceId: source.id, x: shot.startX, y: shot.startY, facingMilliDeg: source.facingMilliDeg});
-    }
+    if (sim.debugFlags.revealMode !== 'visible' && sim.fog.getPlayerGrid(0)[tile] !== FogState.VISIBLE) continue;
+    const volley = muzzleFlashes.get(source.id);
+    if (volley?.tick === sim.tick) volley.rounds++;
+    else muzzleFlashes.set(source.id, { sourceId: source.id, tick: sim.tick, x: shot.startX, y: shot.startY,
+      z: shot.startZ, yaw: Math.atan2(shot.targetX - shot.startX, shot.targetY - shot.startY), kind, rounds: 1 });
   }
 }
 
@@ -124,6 +132,8 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
     snapshot.fogGrid[Math.floor(y / MILLI_TILE)*snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
   snapshot.artilleryImpacts = artilleryImpacts.filter(p => visible(p.x,p.y));
   artilleryImpacts.length = 0;
+  snapshot.muzzleFlashes = muzzleFlashes.size ? [...muzzleFlashes.values()].filter(f => visible(f.x, f.y)) : [];
+  muzzleFlashes.clear();
   for (const event of snapshot.events) {
     if (event.type !== 'entity_died' || (event.defId !== 'demolition_raft' && event.defId !== 'petard') || !visible(event.x,event.y)) continue;
     // A self-destruct weapon starts its reload immediately before killing its owner.
@@ -172,12 +182,6 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
 function emitSnapshot(): void {
   if (!engine) return;
   const snap = battleSnapshot(engine);
-  const visible = (x: number, y: number) =>
-    snap.fogGrid[Math.floor(y / MILLI_TILE) * snap.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
-  if (muzzleFlashes.size) {
-    snap.muzzleFlashes = Array.from(muzzleFlashes.values()).filter(f => visible(f.x, f.y));
-    muzzleFlashes.clear();
-  }
   const msg: WorkerToClientMsg = { type: 'snapshot', snapshot: snap };
   self.postMessage(msg, [snap.fogGrid.buffer]);
 }

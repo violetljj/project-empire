@@ -11,7 +11,7 @@ type ShipSpec = Pick<EntityDef, 'id' | 'name' | 'displayName' | 'age' | 'tags' |
   armor?: NonNullable<EntityDef['health']>['armorByClass'];
 };
 
-function ship({ wood, gold = 0, maxHp, speed, radius, armor, tags, ...def }: ShipSpec): EntityDef {
+export function ship({ wood, gold = 0, maxHp, speed, radius, armor, tags, ...def }: ShipSpec): EntityDef {
   return {
     ...def, kind: 'unit', tags: ['unit', 'naval', 'ship', ...tags],
     cost: { food: 0, wood, gold, stone: 0 },
@@ -23,9 +23,9 @@ function ship({ wood, gold = 0, maxHp, speed, radius, armor, tags, ...def }: Shi
   };
 }
 
-type NavalWeapon = Pick<WeaponDef, 'id' | 'damageByClass' | 'maxRangeMilli' | 'reloadTicks'> & Partial<WeaponDef>;
+type ArmamentSpec = Pick<WeaponDef, 'id' | 'damageByClass' | 'maxRangeMilli' | 'reloadTicks'> & Partial<WeaponDef>;
 
-function armament(weapon: NavalWeapon): NonNullable<EntityDef['combat']> {
+export function armament(weapon: ArmamentSpec): NonNullable<EntityDef['combat']> {
   return {
     aggroRangeMilli: weapon.maxRangeMilli,
     weapons: [{
@@ -105,7 +105,8 @@ export const NAVAL_ENTITIES: EntityDef[] = [
     dropOffResources: ['food'],
     buildingAura: { radiusTiles: 6, shipRepairPerInterval: 10 },
     production: {
-      trainableIds: SHIPS.map(s => s.id), researchableIds: ['careening', 'dry_dock', 'shipwright'], canAdvanceAge: false,
+      trainableIds: [...SHIPS.map(s => s.id), 'treasure_junk', 'mamluk_dhow', 'viking_longboat', 'dromon_fire_ship'],
+      researchableIds: ['careening', 'dry_dock', 'shipwright'], canAdvanceAge: false,
     },
     visionRadiusTiles: 8, visualAssetKey: 'dock',
   },

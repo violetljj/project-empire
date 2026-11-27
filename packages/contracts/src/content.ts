@@ -331,6 +331,7 @@ export const CivilizationDefSchema = z.object({
   uniqueUnitId: z.string(),
   extraUniqueUnitIds: z.array(z.string()).optional(),
   uniqueBuildingId: z.string().optional(),
+  extraUniqueBuildingIds: z.array(z.string()).optional(),
   uniqueTechIds: z.array(z.string()),
   disabledEntityIds: z.array(z.string()).default([]),
   disabledTechIds: z.array(z.string()).default([]),

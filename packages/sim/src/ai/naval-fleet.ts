@@ -10,9 +10,33 @@ const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 export function hullRole(d: EntityDef): HullRole {
   const w = d.combat!.weapons;
   if (d.tags.includes('demolisher') || w.some(k => k.selfDestructOnHit)) return 'demolition';
-  if (d.tags.includes('fire_ship') || w.some(k => k.damageByClass.fire && k.maxRangeMilli <= 4000)) return 'fire';
   if (w.some(k => k.damageByClass.building && k.maxRangeMilli >= 8000)) return 'bombard';
+  if (d.tags.includes('fire_ship') || w.some(k => k.damageByClass.fire)) return 'fire';
   return 'galley';
+}
+
+/** Counter orders need an exact weapon role. Patrols can mix in a signature hull
+ * and add a long-range battery once a screen is afloat or already on order. */
+export function selectWarship(options: EntityDef[], fleet: EntityDef[], uniques: ReadonlySet<string>,
+  mission: HullRole | 'patrol'): EntityDef | undefined {
+  const roles = fleet.map(hullRole);
+  const hasScreen = roles.some(role => role === 'galley' || role === 'fire');
+  let best: EntityDef | undefined, bestScore = -Infinity;
+  for (const def of options) {
+    const role = hullRole(def);
+    let fit = 0;
+    if (mission === 'patrol') {
+      if (role === 'demolition' || (role === 'bombard' && !hasScreen)) continue;
+      fit = (role === 'galley' ? 30 : role === 'fire' ? 10 : 0) - 12 * roles.filter(r => r === role).length;
+    } else if (role !== mission) continue;
+    const signature = uniques.has(def.id) ? (fleet.some(h => h.id === def.id) ? 16 : 48) : 0;
+    const score = fit + signature;
+    if (score > bestScore || (score === bestScore && best && def.id < best.id)) {
+      best = def;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 export function isPort(d?: EntityDef): boolean {
