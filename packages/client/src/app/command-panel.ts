@@ -41,10 +41,10 @@ export const activeCommandHotkeys = new Map<string, () => void>();
 const uniqueTechIds = new Set([...registry.civilizations.values()].flatMap(civ => civ.uniqueTechIds));
 const uniqueUnitIds = new Set([...registry.civilizations.values()].flatMap(civ => [civ.uniqueUnitId, ...(civ.extraUniqueUnitIds ?? [])]));
 const buildMenu: Record<BuildTab, string[]> = {
-  eco: ['house', 'farm', 'lumber_camp', 'mill', 'granary', 'mining_camp', 'market', 'town_center'],
+  eco: ['house', 'farm', 'lumber_camp', 'mill', 'granary', 'mining_camp', 'dock', 'market', 'town_center'],
   tech: ['blacksmith', 'guild_hall', 'university', 'monastery', 'wonder'],
   mil: ['barracks', 'archery_range', 'stable', 'siege_workshop', 'arsenal'],
-  def: ['outpost', 'palisade_wall', 'palisade_gate', 'watch_tower', 'stone_wall', 'stone_gate', 'keep_tower', 'castle'],
+  def: ['outpost', 'palisade_wall', 'palisade_gate', 'watch_tower', 'stone_wall', 'stone_gate', 'harbor_fort', 'keep_tower', 'castle'],
 };
 const categoryTags: Record<BuildTab, string[]> = { eco: [], tech: ['tech', 'religious'], mil: ['military'], def: ['defense'] };
 const fieldBuildings = ['barracks', 'watch_tower', 'outpost'];
@@ -62,6 +62,7 @@ export function resetCommandPanel(): void {
 }
 
 export function clearCommandSelection(): void {
+  if (game.attackOrder === 'land_transport') setAttackOrder(null);
   commandPanelEl.hidden = true;
   vilBuildTabsEl.classList.add('hidden');
   cmdGridEl.innerHTML = '';
@@ -193,6 +194,7 @@ function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddBut
 
 function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, choices: ReadonlyMap<string, TechDef>, ageIssue?: string): void {
   const bDef = registry.entities.get(first.defId);
+  const dock = bDef?.tags.includes('dock');
   const listed = bDef?.production?.trainableIds ?? [];
   const trainableIds = bDef?.tags.includes('castle') && !listed.includes(civ.uniqueUnitId) ? [civ.uniqueUnitId, ...listed] : listed;
   const advancedTraining = bDef?.tags.includes('unique_building') && AGE_ORDER.indexOf(p0.age) >= AGE_ORDER.indexOf('castle');
@@ -206,7 +208,8 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
     const ownUnique = uId === civ.uniqueUnitId || !!civ.extraUniqueUnitIds?.includes(uId);
     if (!ownUnique && uniqueUnitIds.has(uId)) continue;
     const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, researched, branches);
-    if (AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age) && !(advancedTraining && listed.includes(uId))) continue;
+    const locked = AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age) && !(advancedTraining && listed.includes(uId));
+    if (locked && !dock) continue;
     const w = uDef.combat?.weapons[0];
     const attack = w
       ? Object.entries(w.damageByClass).map(([k, v]) => `${DAMAGE_ZH[k] ?? k} ${v}`).join(' / ')
@@ -225,6 +228,8 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
       badge: queuedCount(uId),
       queueId: uId,
       unique: ownUnique,
+      disabled: locked,
+      status: locked ? `${registry.ages.get(uDef.age)?.displayName}解锁` : undefined,
       tooltipHtml: `<strong>${uDef.displayName}</strong>${ownUnique ? ' <span class="hl-purple">文明专属</span>' : ''}
         <div class="tip-stats">${stats.map(([k, v]) => `<span><small>${k}</small>${v}</span>`).join('')}</div>`,
       onClick: () => {
@@ -247,15 +252,17 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
     const ownUnique = civ.uniqueTechIds.includes(techId);
     if (!tDef.researchedAtIds.includes(first.defId) && !(ownUnique && bDef?.tags.includes('castle'))) continue;
     if (uniqueTechIds.has(techId) && !ownUnique) continue;
-    if (civ.disabledTechIds.includes(techId) || (researched.has(techId) && !tDef.exclusiveGroup)) continue;
+    if (civ.disabledTechIds.includes(techId) || (researched.has(techId) && !tDef.exclusiveGroup && !dock)) continue;
     if (tDef.displayNameOverrides && Object.keys(tDef.displayNameOverrides).every(id => civ.disabledEntityIds.includes(id))) continue;
-    if (AGE_ORDER.indexOf(tDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
-    if (tDef.requiresTechIds.some((req) => !p0.researchedTechIds.includes(req))) continue;
+    const ageLocked = AGE_ORDER.indexOf(tDef.age) > AGE_ORDER.indexOf(p0.age);
+    const prerequisite = tDef.requiresTechIds.find(req => !researched.has(req));
+    if ((ageLocked || prerequisite) && !dock) continue;
     const cost = { ...tDef.cost };
     for (const [resource] of COST_GLYPHS) cost[resource] = Math.floor(cost[resource] * researchCostMilli / 1000);
     const lock = exclusiveLock(tDef, choices, p0.researchedTechIds);
     const reserved = tDef.exclusiveGroup && choices.get(tDef.exclusiveGroup)?.id === techId;
-    const status = lock ? '已互斥锁定' : reserved ? (researched.has(techId) ? '已研发' : '研发中') : undefined;
+    const status = lock ? '已互斥锁定' : researched.has(techId) ? '已研发' : reserved || (dock && queuedCount(techId)) ? '研发中' :
+      ageLocked ? `${registry.ages.get(tDef.age)?.displayName}解锁` : prerequisite ? `需${registry.getTech(prerequisite).displayName}` : undefined;
     addBtn({
       title: `研发 ${tDef.displayName}`,
       shortTitle: tDef.exclusiveGroup ? tDef.displayName.replace(/^专精\s*·\s*/, '') : undefined,
@@ -307,11 +314,11 @@ function addBuildCommands(
 ): void {
   const researched = new Set(p0.researchedTechIds), branches = new Set(Object.values(p0.chosenAgeBranches ?? {}));
   for (const bId of buildables) {
-    if (civ.disabledEntityIds.includes(bId)) continue;
+    if (!registry.entities.has(bId) || civ.disabledEntityIds.includes(bId)) continue;
     const bDef = registry.resolveEntityDef(bId, p0.civId, p0.age, researched, branches);
     const unique = bId === civ.uniqueBuildingId;
     const locked = AGE_ORDER.indexOf(bDef.age) > AGE_ORDER.indexOf(p0.age);
-    if (locked && !unique) continue;
+    if (locked && !unique && !bDef.tags.includes('harbor_fort')) continue;
     if (bId === 'town_center' && AGE_ORDER.indexOf(p0.age) < AGE_ORDER.indexOf('castle')) continue;
     addBtn({
       title: bDef.displayName,
@@ -331,7 +338,8 @@ function addBuildCommands(
         game.pendingBuildDefId = game.pendingBuildDefId === bId ? null : bId;
         invalidateCommands();
         if (game.pendingBuildDefId) {
-          showToast(bDef.tags.includes('wall')
+          showToast(bDef.footprint.placementRule === 'coastal' ? '沿海岸放置码头，并朝向深水航道' :
+            bDef.footprint.placementRule === 'shore_land' ? '在距水两格内的陆地放置海防炮台' : bDef.tags.includes('wall')
             ? `按住左键拖出${bDef.displayName}，松开建造，最多 20 格`
             : `左键放置【${bDef.displayName}】，按住 Shift 可连续摆放`);
         }
@@ -516,6 +524,8 @@ export function renderCommandButtons(
   updateHud: () => void,
 ): void {
   const first = sel[0];
+  if (game.attackOrder === 'land_transport' && (sel.length !== 1 || first?.ownerId !== p0.playerId ||
+      !first.garrisonCount || !registry.getEntity(first.defId).tags.includes('transport'))) setAttackOrder(null);
   if (!first || first.ownerId !== 0) {
     commandPanelEl.hidden = true;
     vilBuildTabsEl.classList.add('hidden');
@@ -529,7 +539,7 @@ export function renderCommandButtons(
   }
 
   const civ = registry.getCivilization(p0.civId);
-  const hasVillager = sel.some(e => e.ownerId === p0.playerId && e.kind === 'unit' && !!registry.getEntity(e.defId).gatherer);
+  const hasVillager = sel.some(e => e.ownerId === p0.playerId && e.kind === 'unit' && registry.getEntity(e.defId).tags.includes('villager'));
   const isSingleBuilding =
     sel.length === 1 && first.kind === 'building' && (first.constructionProgress ?? 1) >= 1;
 
@@ -582,9 +592,17 @@ export function renderCommandButtons(
   }
   for (const button of abilities) addBtn(button);
   if (sel.length === 1 && first.kind === 'unit' && registry.getEntity(first.defId).garrison) {
-    addBtn({ title: '全体下车', explicitKey: 'U', costHtml: '让全部乘员在车旁下车',
-      disabled: !first.garrisonCount, fallbackIconKey: 'carry',
-      onClick: () => sendCommand({ type: 'ungarrison', playerId: p0.playerId, buildingId: first.id }) });
+    const transport = registry.getEntity(first.defId).tags.includes('transport');
+    addBtn({ title: transport ? '抢滩登陆 / 卸载' : '全体下车', shortTitle: transport ? '抢滩登陆' : undefined, explicitKey: 'U',
+      costHtml: transport ? '选择登陆海岸，运输船靠岸后全员卸载' : '让全部乘员在车旁下车',
+      active: transport ? game.attackOrder === 'land_transport' : undefined,
+      disabled: !first.garrisonCount, fallbackIconKey: 'carry', onClick: () => {
+        if (transport) {
+          setAttackOrder(game.attackOrder === 'land_transport' ? null : 'land_transport');
+          if (game.attackOrder) showToast('左键选择登陆海岸，右键或 Esc 取消');
+          updateHud();
+        } else sendCommand({ type: 'ungarrison', playerId: p0.playerId, buildingId: first.id });
+      } });
   }
   if (sel.some(canAttackGround)) {
     addBtn({

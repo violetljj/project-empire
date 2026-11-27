@@ -57,6 +57,9 @@ export interface SimEntity {
   // Resource node
   resourceRemaining?: number;
   resourceFelled?: boolean;
+  wildlifeHome?: Vec2i;
+  wildlifeEnraged?: boolean;
+  wildlifeReturning?: boolean;
 
   // Construction (for buildings)
   tileX?: number;
@@ -75,6 +78,7 @@ export interface SimEntity {
   // Garrison
   garrisonedIds: EntityId[];
   garrisonedInId?: EntityId;
+  transportLanding?: Vec2i;
 
   // Civic / Gates / Trade (M4)
   gateLocked?: boolean;
@@ -114,7 +118,7 @@ export interface SimProjectile {
   ownerId: PlayerId;
   sourceEntityId: EntityId;
   targetEntityId?: EntityId;
-  kind: 'arrow' | 'bolt' | 'boulder' | 'spear' | 'cannonball';
+  kind: 'arrow' | 'bolt' | 'boulder' | 'spear' | 'cannonball' | 'fire_stream';
   x: number;
   y: number;
   z: number;

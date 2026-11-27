@@ -6,7 +6,7 @@ import { buildingAttackPath } from '../nav/building-approach.js';
 import { applyAgeBranch, enactEdict, useAbility } from '../systems/abilities-edicts.js';
 import { constructionPower, rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
 import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
-import { assignGatherTarget, isWithinInteractReach } from '../systems/economy.js';
+import { assignGatherTarget, canDeliverResource, canGatherResource, isWithinInteractReach } from '../systems/economy.js';
 import { executeDepthCommand, hasExclusiveResearchConflict, hasPendingAge, landmarkForSite } from '../systems/m10a-depth.js';
 import { assignMonkOrder } from '../systems/relic-monk.js';
 import { executeTradeCivicCommand } from '../systems/trade-civic.js';
@@ -15,7 +15,7 @@ import type { SimEntity, SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
 import { buildingCompleted, rebuildResolvedDefs } from './entity-lifecycle.js';
-import { cancelMarch, marchingUnits, releaseGarrison } from './unit-orders.js';
+import { cancelMarch, marchingUnits, orderUngarrison } from './unit-orders.js';
 
 function hasResources(player: SimPlayerState, cost: ResourceBundle): boolean {
   return (
@@ -130,6 +130,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       if (formation) {
         for (const unit of units) {
           state.garrisonOrders.delete(unit.id);
+          unit.transportLanding = undefined;
           unit.attackGroundTarget = undefined;
         }
         state.march.issue(units, cmd.target, formation, cmd.type === 'attack_move',
@@ -167,7 +168,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
           if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
           const def = engine.getDefForEntity(e);
           if (!def.gatherer || e.carryAmount <= 0 || !e.carryType) continue;
-          if (!resDef.dropOffResources.includes(e.carryType)) continue;
+          if (!canDeliverResource(def, resDef, e.carryType)) continue;
           cancelMarch(state, e);
           e.action = 'returning';
           e.dropOffTargetId = res.id;
@@ -185,7 +186,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
         const e = engine.entities.get(eid);
         if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
         const def = engine.getDefForEntity(e);
-        if (!def.gatherer) continue;
+        if (!def.gatherer || !canGatherResource(def, resDef)) continue;
         cancelMarch(state, e);
         assignGatherTarget(engine.entities, unit => engine.getDefForEntity(unit), e, res);
       }
@@ -213,6 +214,8 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
     case 'attack_target': {
       const target = engine.entities.get(cmd.targetEntityId);
       if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) return;
+      const prey = engine.getDefForEntity(target).wildlifeBehavior !== undefined;
+      if (prey && (target.resourceFelled || target.hp <= 0)) return;
       for (const eid of cmd.entityIds) {
         const e = engine.entities.get(eid);
         if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
@@ -225,7 +228,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
         if (!def.combat || stance === 'ally') continue;
         cancelMarch(state, e);
         e.attackGroundTarget = undefined;
-        e.commandQueue = stance === 'neutral' ? [{ kind: 'attack', targetId: target.id }] : [];
+        e.commandQueue = stance === 'neutral' || prey ? [{ kind: 'attack', targetId: target.id }] : [];
         e.targetEntityId = target.id;
         e.gatherTargetId = undefined;
         e.action = 'attacking';
@@ -251,7 +254,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       if (!builders.length) return;
       const w = bDef.footprint.tilesX ?? 2;
       const h = bDef.footprint.tilesY ?? 2;
-      if (!engine.nav.canPlaceBuilding(cmd.tileX, cmd.tileY, w, h)) {
+      if (!engine.nav.canPlaceBuilding(cmd.tileX, cmd.tileY, w, h, bDef.footprint.placementRule)) {
         state.pendingEvents.push({
           type: 'command_rejected',
           tick: engine.tick,
@@ -400,7 +403,10 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
 
     case 'set_formation': {
       const units = marchingUnits(engine, cmd.entityIds, cmd.playerId);
-      for (const unit of units) state.garrisonOrders.delete(unit.id);
+      for (const unit of units) {
+        state.garrisonOrders.delete(unit.id);
+        unit.transportLanding = undefined;
+      }
       state.march.reform(units, cmd.formation, player.team, e => engine.getDefForEntity(e));
       break;
     }
@@ -426,7 +432,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
 
     case 'ungarrison': {
       const host = engine.entities.get(cmd.buildingId);
-      if (host?.ownerId === cmd.playerId && host.action !== 'dead') releaseGarrison(engine, host);
+      if (host?.ownerId === cmd.playerId && host.action !== 'dead') orderUngarrison(engine, state, host, cmd.target);
       break;
     }
 

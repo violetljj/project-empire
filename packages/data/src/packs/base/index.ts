@@ -15,6 +15,7 @@ import {
   M10A_TECHS,
 } from './m10a-progression.js';
 import { BASE_MAP_TEMPLATES } from './maps.js';
+import { NAVAL_TECHS } from './naval-techs.js';
 import { BASE_TECHS } from './techs.js';
 
 export const BASE_CONTENT_PACK: ContentPack = ContentPackSchema.parse({
@@ -24,7 +25,7 @@ export const BASE_CONTENT_PACK: ContentPack = ContentPackSchema.parse({
   dependencies: [],
   ages: BASE_AGES,
   entities: [...BASE_ENTITIES, ...M10A_ENTITIES],
-  techs: [...BASE_TECHS, ...EXPANDED_TECHS, ...M10A_TECHS, ...FUNCTIONAL_BUILDING_TECHS],
+  techs: [...BASE_TECHS, ...EXPANDED_TECHS, ...M10A_TECHS, ...FUNCTIONAL_BUILDING_TECHS, ...NAVAL_TECHS],
   civilizations: BASE_CIVILIZATIONS.map((civ) => ({
     ...civ,
     aiProfile: civ.aiProfile ?? CIV_AI_PROFILES[civ.id],

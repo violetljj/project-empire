@@ -10,6 +10,7 @@ export const SANDBOX_SCENARIOS = [
   { id: 'civ_parade', name: '八文明大阅兵', description: '在同一片草坪上检阅八种阵营色、建筑和文明专属精锐。' },
   { id: 'slope_march', name: '高低坡与浅滩行军', description: '六种部队沿两处浅滩来回穿越河谷与四级台地。' },
   { id: 'siege_battle', name: '城堡攻防战', description: '冲车、投石车与骑兵进攻山堡，僧侣在两翼争夺圣物。' },
+  { id: 'naval_clash', name: '两岸海战', description: '两支舰队交锋于海峡，渔船沿岸作业，十二名骑士在运输船上待命登陆。' },
   { id: 'eco_stress', name: '采集微操压测', description: '八名村民在城镇中心旁伐木、采矿、采果、猎鹿、牧羊、种田和建房，另有一羊一鹿在草地漫步。' },
   { id: 'ai_watch', name: '上帝视角 AI 观战', description: '全图观看最高难度与困难 AI 在公平随机平原上的对局。' },
   { id: 'age_evolution', name: '时代跃迁与奇观阅兵场', description: '沿检阅道逐列比较四代城镇中心、升代地标、军备与八文明精锐。' },
@@ -48,7 +49,7 @@ function parade(map: MapDocument, players: MatchPlayerConfig[], registry: Conten
     const uniqueUnit = registry.getCivilization(p.civId).uniqueUnitId;
     const exhibits = [
       ['town_center', 1, 2], ['castle', 10, 2], ['house', 2, 9], ['blacksmith', 10, 9],
-      ['university', 1, 15], ['wonder', 10, 15], ['monastery', 1, 21], ['siege_workshop', 10, 21],
+      ['university', 1, 15], ['wonder', 9, 14], ['monastery', 1, 21], ['siege_workshop', 10, 22],
       [uniqueUnit, 2, 28], ['battering_ram', 5, 28], ['mangonel', 9, 28], ['monk', 13, 28],
     ] as const;
     for (const [id, dx, dy] of exhibits) place(map, id, p.playerId, x + dx, y + dy, 90000);
@@ -154,6 +155,56 @@ function siegeOrders(engine: SimEngine): SimCommand[] {
   return orders;
 }
 
+const warships = ['war_galley', 'fire_ship', 'demolition_raft', 'cannon_galleon'] as const;
+
+function navalClash(map: MapDocument): void {
+  for (let y = 0; y < map.height; y++) {
+    // The southern tidal shelf is shared by mounted troops and shallow-draft ships.
+    const westShelf = 16 + Math.max(0, 3 - Math.abs(y - 45));
+    for (let x = 0; x < map.width; x++) {
+      const i = y * map.width + x;
+      map.elevation[i] = x >= 15 && x <= 48 ? 0 : 1;
+      map.terrain[i] = x < 15 || x > 48 ? 'grass' : x === 15 || x === 48 ? 'sand'
+        : x <= westShelf || x === 47 ? 'shallow_water' : 'deep_water';
+    }
+  }
+  for (const owner of [0, 1]) {
+    const west = owner === 0;
+    place(map, 'dock', owner, west ? 15 : 46, 16);
+    place(map, 'fishing_boat', owner, west ? 19 : 44, 18);
+    place(map, 'deep_fish', GAIA_PLAYER_ID, west ? 21 : 42, 18);
+    for (const [i, id] of warships.entries()) {
+      place(map, id, owner, west ? 25 - i % 2 : 38 + i % 2, 26 + i * 3, west ? 0 : 180000);
+    }
+  }
+  place(map, 'castle', 1, 48, 35);
+  place(map, 'transport_ship', 0, 16, 45);
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const r2 = dx * dx + dy * dy;
+      if (r2 > 0 && r2 <= 4) place(map, 'knight', 0, 16 + dx, 45 + dy);
+    }
+  }
+  place(map, 'wild_boar', GAIA_PLAYER_ID, 8, 29);
+  for (const y of [28, 30, 32]) place(map, 'gray_wolf', GAIA_PLAYER_ID, 57, y);
+}
+
+function navalOrders(engine: SimEngine): SimCommand[] {
+  const orders: SimCommand[] = [];
+  const fish = actors(engine, GAIA_PLAYER_ID, 'deep_fish').sort((a, b) => a.x - b.x);
+  for (const playerId of [0, 1]) {
+    orders.push({ type: 'debug_set_age', playerId, age: 'imperial' });
+    orders.push({ type: 'gather', playerId, entityIds: actors(engine, playerId, 'fishing_boat').map(e => e.id),
+      resourceEntityId: fish[playerId]!.id });
+    orders.push({ type: 'attack_move', playerId,
+      entityIds: actors(engine, playerId).filter(e => engine.getDefForEntity(e).tags.includes('ship') && engine.getDefForEntity(e).combat).map(e => e.id),
+      target: { x: tileToMilliCenter(playerId === 0 ? 38 : 25), y: tileToMilliCenter(31) } });
+  }
+  orders.push({ type: 'garrison', playerId: 0, buildingId: actors(engine, 0, 'transport_ship')[0]!.id,
+    entityIds: actors(engine, 0, 'knight').map(e => e.id) });
+  return orders;
+}
+
 const ecoJobs = [
   // Each worker starts beside its resource or construction site.
   // [job, worker X, worker Y, target X, target Y]
@@ -195,7 +246,7 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
   const paradeMode = scenarioId === 'civ_parade';
   const watching = scenarioId === 'ai_watch';
   const duel = scenarioId === 'm10a_duel';
-  const playerCount = paradeMode ? Math.min(8, civIds.length) : watching || duel || scenarioId === 'siege_battle' ? 2 : 1;
+  const playerCount = paradeMode ? Math.min(8, civIds.length) : watching || duel || scenarioId === 'siege_battle' || scenarioId === 'naval_clash' ? 2 : 1;
   const seats = duel ? ['steppe_khanate', 'aurelian_empire'] : civIds.slice(0, playerCount);
   const players: MatchPlayerConfig[] = scenarioId === 'age_evolution' ? evolutionPlayers(registry) : Array.from({ length: playerCount }, (_, playerId) => {
     const civ = registry.getCivilization(seats[playerId % seats.length]!);
@@ -214,6 +265,7 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
     case 'civ_parade': parade(map, players, registry); break;
     case 'slope_march': slopeMarch(map); break;
     case 'siege_battle': siegeBattle(map); break;
+    case 'naval_clash': navalClash(map); break;
     case 'eco_stress': ecoStress(map); break;
     case 'age_evolution': layOutEvolution(map, registry, players); break;
     case 'm10a_duel': layOutDuel(map); break;
@@ -235,6 +287,7 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
         for (const { playerId } of players) orders.push({ type: 'debug_set_age', playerId, age: 'imperial' });
       } else if (scenarioId === 'slope_march') startPatrol(engine);
       else if (scenarioId === 'siege_battle') orders.push(...siegeOrders(engine));
+      else if (scenarioId === 'naval_clash') orders.push(...navalOrders(engine));
       else if (scenarioId === 'eco_stress') orders.push(...ecoOrders(engine));
       engine.step(orders);
     },

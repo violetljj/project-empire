@@ -26,13 +26,14 @@ export class ResourceMemory {
     for (const e of view.visibleResources) {
       if (ownIds.has(e.id)) continue;
       const d = defs.get(e.defId);
+      if (d?.wildlifeBehavior && !observed(e)) continue;
       if (e.ownerId !== GAIA_PLAYER_ID || !d?.resourceNode) {
         current.set(e.id, e);
         continue;
       }
       if (!observed(e) || (e.resourceRemaining ?? 0) <= 0) continue;
       current.set(e.id, e);
-      if (!d.locomotion && !d.tags.some(t => t === 'herdable' || t === 'huntable')) this.deposits.set(e.id, { ...e });
+      if (!d.locomotion && !d.wildlifeBehavior && !d.tags.some(t => t === 'herdable' || t === 'huntable')) this.deposits.set(e.id, { ...e });
     }
     for (const [id, last] of this.deposits) {
       if (current.has(id)) continue;

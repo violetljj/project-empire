@@ -24,6 +24,11 @@ export const DIFFICULTIES: Record<AIDifficulty, DifficultyRules> = {
 
 export const resourceKeys = ['food', 'wood', 'gold', 'stone'] as const;
 
+export function isNavalBuilding(def: EntityDef): boolean {
+  return def.kind === 'building' && (def.tags.includes('naval') || def.tags.includes('dock') ||
+    def.footprint.placementRule === 'coastal' || def.footprint.placementRule === 'shore_land');
+}
+
 /** Reassess an ongoing engagement more often than a march to a distant sighting. */
 export function combatInterval(rules: DifficultyRules): number {
   return Math.min(90, 40 + (3 - rules.microDepth) * 16);
@@ -98,6 +103,8 @@ export class OrderBudget {
 
 export interface AIFrame {
   view: PlayerView;
+  /** Survey point inside the scout's own sight, awaiting a legal coastal foundation. */
+  scoutedShore?: Vec2i;
   crisis?: CountdownPlan;
   profile?: CivAIProfile;
   civHooks?: CivilizationDef['hooks'];

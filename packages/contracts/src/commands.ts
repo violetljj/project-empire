@@ -101,6 +101,7 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
   BaseCommandSchema.extend({
     type: z.literal('ungarrison'),
     buildingId: z.number().int().min(1),
+    target: Vec2iSchema.optional(),
   }),
   BaseCommandSchema.extend({
     type: z.literal('stop'),

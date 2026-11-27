@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { MapTemplateDef } from '@empire/contracts';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 
 /**
@@ -8,15 +9,19 @@ import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
  */
 export function createRiverMaterial(
   fogUniforms: Record<string, THREE.IUniform>, fogGLSL: string, environment?: THREE.Texture | null,
+  biome?: MapTemplateDef['biome'],
 ): THREE.ShaderMaterial {
   const sky = environment?.mapping === THREE.CubeUVReflectionMapping ? environment : null;
   const atlas = sky?.image as { width: number; height: number } | undefined;
+  const defines: Record<string, number | string> = atlas ? {
+    ENVMAP_TYPE_CUBE_UV: 1, CUBEUV_TEXEL_WIDTH: 1 / atlas.width, CUBEUV_TEXEL_HEIGHT: 1 / atlas.height,
+    CUBEUV_MAX_MIP: (Math.log2(atlas.height) - 2).toFixed(1),
+  } : {};
+  if (biome === 'archipelago') defines.ISLAND_SEA = 1;
+  if (biome === 'mineral_crater') defines.CRATER_POOL = 1;
   return new THREE.ShaderMaterial({
     name: 'River water',
-    defines: atlas ? {
-      ENVMAP_TYPE_CUBE_UV: 1, CUBEUV_TEXEL_WIDTH: 1 / atlas.width, CUBEUV_TEXEL_HEIGHT: 1 / atlas.height,
-      CUBEUV_MAX_MIP: (Math.log2(atlas.height) - 2).toFixed(1),
-    } : {},
+    defines,
     uniforms: {
       ...fogUniforms,
       uTime: { value: 0 },
@@ -32,6 +37,8 @@ export function createRiverMaterial(
       attribute vec3 aWater;
       attribute vec2 aFlow;
       uniform mat4 uReflectionProjection;
+      uniform vec3 uSun;
+      varying vec3 vHalfSun;
       varying vec4 vReflection;
       varying vec3 vWater;
       varying vec2 vFlow;
@@ -42,6 +49,7 @@ export function createRiverMaterial(
         vFlow = aFlow;
         vWater = aWater;
         vReflection = uReflectionProjection * world;
+        vHalfSun = normalize(uSun + vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]));
         gl_Position = projectionMatrix * viewMatrix * world;
       }`,
     fragmentShader: /* glsl */ `
@@ -49,7 +57,8 @@ export function createRiverMaterial(
       uniform float uTime, uReflectionStrength;
       uniform sampler2D uBankReflection;
       uniform sampler2D uSkyReflection;
-      uniform vec3 uSun;
+      uniform bool fullyVisible;
+      varying vec3 vHalfSun;
       #include <cube_uv_reflection_fragment>
       varying vec4 vReflection;
       varying vec3 vWater;
@@ -77,7 +86,7 @@ export function createRiverMaterial(
       }
       void main() {
         vec2 p = vGround;
-        vec4 tile = texture2D(uFogTex, (floor(p)+.5)*uTileSize);
+        vec4 tile = fullyVisible ? vec4(1.) : texture2D(uFogTex, (floor(p)+.5)*uTileSize);
         if (tile.g < .5) discard;
         vec4 vision = fieldVisibility(p,tile.r);
         if (vision.x < .001) discard;
@@ -100,7 +109,6 @@ export function createRiverMaterial(
         vec2 slope = flow * slow.y * .105 + across * crossWave.y * (.058*detail);
         vec3 normal = normalize(vec3(slope.x, 1., slope.y));
         vec3 eye = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
-        vec3 halfSun = normalize(uSun + eye);
         float grazing = 1. - clamp(dot(eye, normal), 0., 1.);
         float fresnel = .025 + .88*pow(grazing, 5.);
         float slick = fieldNoise(p * .73 - flow * t * .072);
@@ -116,7 +124,7 @@ export function createRiverMaterial(
         // the mean water normal still carries an undisturbed reflection of the sky.
         vec2 facetSlope = slope + .39 * slow.y * flow + .35 * crossWave.y * across;
         vec3 facetNormal = normalize(vec3(facetSlope.x, 1., facetSlope.y));
-        float sunFacet = pow(max(dot(facetNormal, halfSun), 0.), 12.);
+        float sunFacet = pow(max(dot(facetNormal, vHalfSun), 0.), 12.);
         float glint = inSight ? sunFacet * crest * detail : 0.;
 
         // The pale bed shows through the thin green margin. Broken caustic
@@ -127,7 +135,16 @@ export function createRiverMaterial(
         float c2 = cos(bed.y*9.8 - bed.x*3.2 + 1.8 * sin(bed.x*4.4+t*.31) - t*.48);
         float weave = c1+c2*.84;
         float caustic = (1.-smoothstep(.025,.12+fwidth(weave),abs(weave))) * (.35+.65*sand) * detail;
-        vec3 shallows = mix(vec3(.107,.223,.153), vec3(.35,.407,.241), gravel);
+        #ifdef ISLAND_SEA
+          vec3 shallows = mix(vec3(.12,.41,.38), vec3(.54,.67,.48), gravel);
+          vec3 deepLight = mix(vec3(.012,.086,.205), vec3(.026,.174,.252), breadth);
+        #elif defined(CRATER_POOL)
+          vec3 shallows = mix(vec3(.11,.13,.095), vec3(.37,.29,.18), gravel);
+          vec3 deepLight = mix(vec3(.043,.077,.083), vec3(.073,.123,.119), breadth);
+        #else
+          vec3 shallows = mix(vec3(.107,.223,.153), vec3(.35,.407,.241), gravel);
+          vec3 deepLight = mix(vec3(.017,.115,.140), vec3(.029,.173,.176), breadth);
+        #endif
         // A few rounded stones beneath the surface anchor the refraction. Their
         // muted upper facets remain readable between caustics at close zoom.
         vec2 gravelGrid = bed * 3.7;
@@ -147,7 +164,6 @@ export function createRiverMaterial(
         // The bed loses red first as the sightline travels through more water.
         float path = (.22*channel + .92*deep + .28*waterColumn) / max(.38, eye.y);
         vec3 transmission = exp(-path * vec3(2.55,1.50,.91));
-        vec3 deepLight = mix(vec3(.017,.115,.140), vec3(.029,.173,.176), breadth);
         vec3 water = mix(deepLight, shallows, transmission);
         water += vec3(.002,.006,.008) * slow.x;
 
@@ -191,7 +207,7 @@ export function createRiverMaterial(
         gl_FragColor = vec4(water, vision.x * clamp(alpha + edge*(.43*foam + .28*glint),0.,.98));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vision,1.);
+        if (tile.r < .99) gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vision,1.);
       }`,
   });
 }

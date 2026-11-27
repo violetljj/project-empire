@@ -118,6 +118,13 @@ export function killEntity(engine: SimEngine, state: EngineState, entity: SimEnt
     entity.garrisonedInId = undefined;
   }
   releaseGarrison(engine, entity);
+  if (def.tags.includes('transport')) {
+    // Only passengers for whom there was no safe exit remain aboard the wreck.
+    for (const id of [...entity.garrisonedIds]) {
+      const passenger = engine.entities.get(id);
+      if (passenger) killEntity(engine, state, passenger);
+    }
+  }
   dropHeldRelics(engine, entity);
   state.pendingEvents.push({ type: 'entity_died', tick: engine.tick, entityId: entity.id,
     defId: entity.defId, ownerId: entity.ownerId, x: entity.x, y: entity.y });
@@ -158,10 +165,24 @@ export function refreshEntityHealth(engine: SimEngine, entity: SimEntity): void 
 export function rebuildResolvedDefs(engine: SimEngine, player: SimPlayerState): void {
   const branches = new Set(Object.values(player.chosenAgeBranches ?? {}));
   const changedHp = new Set<string>();
+  const capacityMods = [...player.researchedTechIds].map(id => engine.registry.techs.get(id)).filter(tech => tech !== undefined)
+    .sort((a, b) => AGE_ORDER.indexOf(a.age) - AGE_ORDER.indexOf(b.age) || a.id.localeCompare(b.id))
+    .flatMap(tech => tech.modifiers).filter(mod => mod.stat === 'garrison.capacity');
   for (const defId of engine.registry.entities.keys()) {
     const previous = player.resolvedDefs.get(defId)?.health?.maxHp;
     const def = engine.registry.resolveEntityDef(defId, player.civId, player.age, player.researchedTechIds, branches,
       player.economicPolicyId, player.doctrineId);
+    if (def.garrison) {
+      for (const { target, condition, op, value } of capacityMods) {
+        if ((target.defIds?.length && !target.defIds.includes(defId)) ||
+            target.tags?.some(tag => !def.tags.includes(tag)) || target.notTags?.some(tag => def.tags.includes(tag)) ||
+            (condition?.minAge && AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(condition.minAge)) ||
+            (condition?.maxAge && AGE_ORDER.indexOf(player.age) > AGE_ORDER.indexOf(condition.maxAge)) ||
+            (condition?.requiresTech && !player.researchedTechIds.has(condition.requiresTech))) continue;
+        const current = def.garrison.capacity;
+        def.garrison.capacity = Math.max(0, Math.round(op === 'add' ? current + value : op === 'mul' ? current * value : value));
+      }
+    }
     player.resolvedDefs.set(defId, def);
     if (previous !== undefined && def.health && def.health.maxHp !== previous) {
       changedHp.add(defId);

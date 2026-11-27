@@ -1,7 +1,8 @@
-import { GAIA_PLAYER_ID, MILLI_TILE, PassabilityDomain, type EntityId, type PlayerId, type Vec2i } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, PassabilityDomain, type EntityDef, type EntityId, type PlayerId, type Vec2i } from '@empire/contracts';
 import { atan2MilliDeg, cosDegMilli, isqrt, milliToTile, sinDegMilli } from '@empire/math';
 import type { SimEngine } from '../engine.js';
-import { clearSweep, exitPoint } from '../nav/clearance.js';
+import { inBuildingStrikeRange } from '../nav/building-approach.js';
+import { clearSweep, exitPoint, type TravelProfile } from '../nav/clearance.js';
 import { planRoute } from '../nav/march.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 
@@ -63,6 +64,97 @@ function grazeHash(seed: number, id: number, tick: number): number {
   return (mixed ^ (mixed >>> 15)) >>> 0;
 }
 
+const distanceSq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+
+function nearestUnit(animal: SimEntity, units: readonly SimEntity[], radius: number): SimEntity | undefined {
+  let best: SimEntity | undefined;
+  let bestDistance = radius * radius;
+  for (const unit of units) {
+    const distance = distanceSq(unit, animal);
+    if (distance < bestDistance || (distance === bestDistance && (!best || unit.id < best.id))) {
+      best = unit;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function stepToward(engine: SimEngine, animal: SimEntity, goal: Vec2i, speed: number, ground: TravelProfile, pasture?: Vec2i): boolean {
+  const dx = goal.x - animal.x, dy = goal.y - animal.y;
+  const squared = dx * dx + dy * dy;
+  const length = isqrt(squared) + 1;
+  const next = squared <= speed * speed ? goal : {
+    x: animal.x + Math.trunc(dx * speed / length), y: animal.y + Math.trunc(dy * speed / length),
+  };
+  if ((pasture && !withinPasture(next, pasture)) || !clearSweep(engine.nav, animal, next, ground)) return false;
+  animal.facingMilliDeg = atan2MilliDeg(next.y - animal.y, next.x - animal.x);
+  animal.x = next.x;
+  animal.y = next.y;
+  animal.z = engine.map.elevation[milliToTile(next.y) * engine.map.width + milliToTile(next.x)]! * 750;
+  animal.action = 'moving';
+  return true;
+}
+
+function pursue(engine: SimEngine, animal: SimEntity, goal: Vec2i, speed: number, ground: TravelProfile): void {
+  if (clearSweep(engine.nav, animal, goal, ground)) {
+    animal.waypoints.length = 0;
+    stepToward(engine, animal, goal, speed, ground);
+    return;
+  }
+  if (!animal.waypoints.length || engine.tick % 24 === animal.id % 24) {
+    animal.waypoints = planRoute(engine.nav, animal, goal, ground);
+  }
+  const next = animal.waypoints[0];
+  if (!next || !stepToward(engine, animal, next, speed, ground)) {
+    animal.waypoints.length = 0;
+    animal.action = 'idle';
+  } else if (animal.x === next.x && animal.y === next.y) animal.waypoints.shift();
+}
+
+/** Gaia animals maintain a territory independently of player movement orders. */
+function stepTerritory(engine: SimEngine, animal: SimEntity, def: EntityDef, units: readonly SimEntity[], ground: TravelProfile): void {
+  const behavior = def.wildlifeBehavior!;
+  const home = animal.wildlifeHome ??= { x: animal.x, y: animal.y };
+  let target = animal.targetEntityId === undefined ? undefined : engine.entities.get(animal.targetEntityId);
+  if (animal.wildlifeEnraged && (!target || target.action === 'dead' || target.garrisonedInId !== undefined ||
+      engine.players.get(target.ownerId)?.defeated || distanceSq(home, target) > behavior.leashRadiusMilli ** 2 ||
+      distanceSq(home, animal) > behavior.leashRadiusMilli ** 2)) {
+    animal.wildlifeEnraged = false;
+    animal.targetEntityId = undefined;
+    animal.waypoints.length = 0;
+    animal.wildlifeReturning = true;
+    target = undefined;
+  }
+  if (animal.wildlifeReturning) {
+    pursue(engine, animal, home, behavior.chaseSpeedMilliPerTick, ground);
+    if (animal.x === home.x && animal.y === home.y) {
+      animal.wildlifeReturning = false;
+      animal.action = 'idle';
+    }
+    return;
+  }
+  if (!target && behavior.temperament === 'aggressive') {
+    target = nearestUnit(animal, units, behavior.aggroRadiusMilli);
+    if (target) {
+      animal.targetEntityId = target.id;
+      animal.wildlifeEnraged = true;
+    }
+  }
+  if (!target) return;
+  const weapon = def.combat!.weapons[0]!;
+  const footprint = engine.getDefForEntity(target).footprint;
+  const inRange = footprint.shape === 'grid'
+    ? inBuildingStrikeRange(animal, target, footprint, weapon, ground.radius)
+    : distanceSq(animal, target) <= (weapon.maxRangeMilli + (footprint.radiusMilli ?? 300)) ** 2;
+  if (inRange) {
+    animal.waypoints.length = 0;
+    animal.action = 'attacking';
+    animal.facingMilliDeg = atan2MilliDeg(target.y - animal.y, target.x - animal.x);
+  } else {
+    pursue(engine, animal, target, behavior.chaseSpeedMilliPerTick, ground);
+  }
+}
+
 export class WildlifeSystem {
   private readonly grazing = new WeakMap<SimEntity, { home: Vec2i; nextWalk: number }>();
 
@@ -75,21 +167,23 @@ export class WildlifeSystem {
       if (e.gatherTargetId !== undefined) claimed.add(e.gatherTargetId);
       if (e.ownerId !== GAIA_PLAYER_ID && e.hp > 0 && !engine.players.get(e.ownerId)?.defeated) {
         const def = engine.getDefForEntity(e);
-        if (def.kind === 'unit' && !def.tags.includes('herdable')) units.push(e);
+        if (def.kind === 'unit' && !def.tags.includes('herdable') && (def.footprint.passabilityMask & PassabilityDomain.LAND)) units.push(e);
       }
     }
-    for (const animal of engine.entities.roster.wildlife) {
-      if (animal.action === 'dead' || (animal.resourceRemaining ?? 0) <= 0) continue;
+    for (const animal of engine.entities.roster.actors) {
+      if (animal.action === 'dead' || animal.resourceRemaining === 0) continue;
       const def = engine.getDefForEntity(animal);
+      const behavior = def.wildlifeBehavior;
       const herdable = def.tags.includes('herdable');
-      if (!herdable && (animal.ownerId !== GAIA_PLAYER_ID || !def.tags.includes('huntable'))) continue;
+      if (!herdable && (animal.ownerId !== GAIA_PLAYER_ID || (!behavior && !def.tags.includes('huntable')))) continue;
       const owner = herdable && !animal.resourceFelled ? soleNearbyOwner(animal, units) : undefined;
       if (owner !== undefined && owner !== animal.ownerId) {
         animal.ownerId = owner;
         animal.waypoints.length = 0;
         animal.action = 'idle';
       }
-      if (animal.resourceFelled || claimed.has(animal.id)) {
+      const territorial = behavior?.temperament === 'aggressive' || behavior?.temperament === 'retaliatory';
+      if (animal.resourceFelled || (!territorial && claimed.has(animal.id))) {
         animal.waypoints.length = 0;
         if (animal.action === 'moving') animal.action = 'idle';
         continue;
@@ -100,6 +194,27 @@ export class WildlifeSystem {
       excludedTiles ??= grazingExclusions(engine);
       const ground = { mask: PassabilityDomain.LAND, radius: Math.max(MIN_GRAZING_RADIUS, def.footprint.radiusMilli ?? 0),
         team: engine.players.get(animal.ownerId)?.team, excludedTiles };
+      if (territorial && wild) {
+        stepTerritory(engine, animal, def, units, ground);
+        continue;
+      }
+      if (wild && behavior?.temperament === 'timid') {
+        const threat = nearestUnit(animal, units, behavior.aggroRadiusMilli);
+        if (threat) {
+          const direction = animal.x === threat.x && animal.y === threat.y ? animal.id % 360 :
+            Math.trunc(atan2MilliDeg(animal.y - threat.y, animal.x - threat.x) / 1000);
+          animal.waypoints.length = 0;
+          animal.action = 'idle';
+          for (const offset of [0, 45, -45, 90, -90]) {
+            const angle = direction + offset;
+            const goal = { x: animal.x + cosDegMilli(angle), y: animal.y + sinDegMilli(angle) };
+            if (stepToward(engine, animal, goal, behavior.chaseSpeedMilliPerTick, ground)) break;
+          }
+          // Resume grazing where the herd settled, so scouts can push deer to a new pasture.
+          this.grazing.delete(animal);
+          continue;
+        }
+      }
       let state = wild ? this.grazing.get(animal) : undefined;
       if (wild && !state) {
         state = { home: { x: animal.x, y: animal.y }, nextWalk: engine.tick + grazeHash(seed, animal.id, 0) % 12 };
@@ -124,25 +239,13 @@ export class WildlifeSystem {
 
       const goal = animal.waypoints[0];
       if (!goal) continue;
-      const dx = goal.x - animal.x, dy = goal.y - animal.y;
-      const squared = dx * dx + dy * dy;
-      const arrived = squared <= STEP * STEP;
-      const length = isqrt(squared) + 1;
-      const next = arrived ? goal : {
-        x: animal.x + Math.trunc(dx * STEP / length),
-        y: animal.y + Math.trunc(dy * STEP / length),
-      };
       // A foundation can block grass that was clear when this leg began.
-      if ((state && !withinPasture(next, state.home)) || !clearSweep(engine.nav, animal, next, ground)) {
+      if (!stepToward(engine, animal, goal, STEP, ground, state?.home)) {
         animal.waypoints.length = 0;
         animal.action = 'idle';
         continue;
       }
-      animal.facingMilliDeg = atan2MilliDeg(next.y - animal.y, next.x - animal.x);
-      animal.x = next.x;
-      animal.y = next.y;
-      animal.z = engine.map.elevation[milliToTile(next.y) * engine.map.width + milliToTile(next.x)]! * 750;
-      if (arrived) animal.waypoints.shift();
+      if (animal.x === goal.x && animal.y === goal.y) animal.waypoints.shift();
       animal.action = animal.waypoints.length ? 'moving' : 'idle';
     }
   }

@@ -27,8 +27,8 @@ export const ASSET_TRI_BUDGETS: Record<
   building_standard: { targetMax: 5500, hardLimit: 9500 },
   // Castles, civ unique buildings, higher-age TCs, and Feudal/Castle age landmarks.
   building_landmark: { targetMax: 11000, hardLimit: 18000 },
-  // Monumental Imperial TCs, Imperial Age-Up Landmarks, and Wonders (4x4 / 5x5).
-  building_monument: { targetMax: 16000, hardLimit: 26000 },
+  // Monumental Imperial TCs, 5x5 Castles, Imperial Landmarks, and 7x7 Colossal Wonders.
+  building_monument: { targetMax: 20000, hardLimit: 34000 },
 };
 
 export const ModelAssetEntrySchema = z.object({

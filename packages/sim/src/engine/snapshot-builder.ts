@@ -93,6 +93,16 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     h.writeInt(e.gatherAccumMilli);
     h.writeInt(e.resourceRemaining ?? -1);
     h.writeInt(e.resourceFelled ? 1 : 0);
+    if (e.wildlifeHome) {
+      h.writeInt(e.wildlifeHome.x);
+      h.writeInt(e.wildlifeHome.y);
+      h.writeInt(e.wildlifeEnraged ? 1 : 0);
+      h.writeInt(e.wildlifeReturning ? 1 : 0);
+    }
+    if (e.transportLanding) {
+      h.writeInt(e.transportLanding.x);
+      h.writeInt(e.transportLanding.y);
+    }
     h.writeString(e.action);
     h.writeInt(e.targetEntityId ?? -1);
     const order = e.commandQueue[0];
@@ -216,8 +226,11 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
       live = fog === FogState.VISIBLE;
       if (e.ownerId === GAIA_PLAYER_ID) {
         waystation = def.isTradeWaystation === true;
+        if (def.wildlifeBehavior && !e.resourceFelled && !live) continue;
         if (waystation || def.tags.includes('neutral_market') || sacred) {
           list = visibleObjectives;
+        } else if (live && def.wildlifeBehavior?.temperament === 'aggressive') {
+          list = visibleEnemies;
         } else if ((e.resourceRemaining ?? 0) > 0 || (live && def.tags.includes('relic'))) {
           list = visibleResources;
         } else continue;
@@ -330,7 +343,7 @@ export function getRenderSnapshot(
     const fogVal = fogGrid[ty * engine.map.width + tx] ?? 0;
     const isFriendly = owner && (viewer ? isMutualAlly(viewer, owner) : owner.team === 0);
     if (!isFriendly) {
-      if (def.kind === 'unit' && fogVal < FogState.VISIBLE) continue;
+      if ((def.kind === 'unit' || (def.wildlifeBehavior && !e.resourceFelled)) && fogVal < FogState.VISIBLE) continue;
       if (def.kind !== 'unit' && fogVal < FogState.EXPLORED) continue;
     }
 
@@ -375,6 +388,7 @@ export function getRenderSnapshot(
         landmarkAgeTarget: e.landmarkAgeTarget, landmarkBranchId: e.landmarkBranchId,
       }),
       ...(e.resourceFelled && { resourceFelled: true }),
+      ...(def.wildlifeBehavior && { wildlifeEnraged: e.wildlifeEnraged === true }),
       ...(def.tags.includes('villager') && { villagerRole: e.villagerRole ?? 'idle' }),
       ...(interactTargetId !== undefined && { interactTargetId }),
       carryType: e.carryType,

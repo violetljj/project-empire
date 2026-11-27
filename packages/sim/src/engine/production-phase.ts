@@ -1,8 +1,10 @@
-import type { ProductionQueueItemView } from '@empire/contracts';
-import { milliToTile } from '@empire/math';
+import type { EntityDef, ProductionQueueItemView, Vec2i } from '@empire/contracts';
+import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
+import { clearSweep } from '../nav/clearance.js';
 import { applyAgeBranch, edictEffects } from '../systems/abilities-edicts.js';
 import { onCivUnitSpawn } from '../systems/civ-hooks.js';
+import { canGatherResource } from '../systems/economy.js';
 import { prosperityTierDef } from '../systems/m10a-depth.js';
 import { stepProductionSystem } from '../systems/production.js';
 import type { SimEntity } from '../types.js';
@@ -10,11 +12,35 @@ import { executeCommand } from './command-dispatcher.js';
 import type { EngineState } from './engine-state.js';
 import { rebuildResolvedDefs, recomputePopulations } from './entity-lifecycle.js';
 
+/** Launch from the nearest free water tile bordering the actual footprint. */
+function launchTile(engine: SimEngine, dock: SimEntity, ship: EntityDef): Vec2i | undefined {
+  const footprint = engine.getDefForEntity(dock).footprint;
+  const x0 = dock.tileX!, y0 = dock.tileY!;
+  const x1 = x0 + (footprint.tilesX ?? 1), y1 = y0 + (footprint.tilesY ?? 1);
+  const profile = { mask: ship.footprint.passabilityMask, team: engine.players.get(dock.ownerId)?.team,
+    radius: ship.footprint.radiusMilli ?? 300 };
+  let best: Vec2i | undefined, bestSq = Infinity;
+  for (let y = y0 - 1; y <= y1; y++) {
+    for (let x = x0 - 1; x <= x1; x++) {
+      if (x >= x0 && x < x1 && y >= y0 && y < y1) continue;
+      const p = { x: tileToMilliCenter(x), y: tileToMilliCenter(y) };
+      const sq = (p.x - dock.x) ** 2 + (p.y - dock.y) ** 2;
+      if (sq >= bestSq || !clearSweep(engine.nav, p, p, profile)) continue;
+      if (engine.entities.roster.mobile.some(other => other.action !== 'dead' && other.garrisonedInId === undefined &&
+        (p.x - other.x) ** 2 + (p.y - other.y) ** 2 <
+          (profile.radius + (engine.getDefForEntity(other).footprint.radiusMilli ?? 300)) ** 2)) continue;
+      best = { x, y };
+      bestSq = sq;
+    }
+  }
+  return best;
+}
+
 export function stepProduction(engine: SimEngine, state: EngineState, bonuses: ReadonlyMap<number, number>): void {
   const ageOrders: { building: SimEntity; head: ProductionQueueItemView }[] = [];
+  const shipOrders = new Map<SimEntity, ProductionQueueItemView>();
   const producing: SimEntity[] = [];
-  for (const e of engine.entities.roster.productionHosts) if (e.productionQueue.length) producing.push(e);
-  for (const building of producing) {
+  for (const building of engine.entities.roster.productionHosts) {
     const head = building.productionQueue[0];
     if (!head || building.action === 'dead' || !building.isComplete) continue;
     if (state.flags.instantBuild) {
@@ -32,7 +58,12 @@ export function stepProduction(engine: SimEngine, state: EngineState, bonuses: R
       const extra = Math.floor((phase + 1) * pct / 100) - Math.floor(phase * pct / 100);
       head.progressTicks = Math.min(head.totalTicks, head.progressTicks + extra);
     }
+    if (head.kind === 'unit' && head.progressTicks + 1 >= head.totalTicks &&
+        engine.registry.getEntity(head.id).tags.includes('ship')) {
+      shipOrders.set(building, head);
+    }
     if (head.kind === 'age' && head.progressTicks + 1 >= head.totalTicks) ageOrders.push({ building, head });
+    producing.push(building);
   }
   stepProductionSystem({
     tick: engine.tick,
@@ -46,9 +77,14 @@ export function stepProduction(engine: SimEngine, state: EngineState, bonuses: R
       const spawnTileX = (building.tileX ?? milliToTile(building.x)) + Math.floor((bDef.footprint.tilesX ?? 2) / 2);
       const spawnTileY = (building.tileY ?? milliToTile(building.y)) + (bDef.footprint.tilesY ?? 2);
       const uDef = engine.players.get(building.ownerId)?.resolvedDefs.get(unitDefId) ?? engine.registry.getEntity(unitDefId);
-      const free = engine.nav.findNearestWalkableTile(
-        spawnTileX, spawnTileY, uDef.footprint.passabilityMask, 5, engine.players.get(building.ownerId)?.team,
-      );
+      const shipOrder = shipOrders.get(building);
+      const free = shipOrder ? launchTile(engine, building, uDef) : engine.nav.findNearestWalkableTile(
+        spawnTileX, spawnTileY, uDef.footprint.passabilityMask, 5, engine.players.get(building.ownerId)?.team);
+      if (shipOrder && !free) {
+        // Production removed the completed head. Keep the paid ship queued until a berth opens.
+        building.productionQueue.unshift(shipOrder);
+        return;
+      }
       const unit = engine.spawnEntityAtTile(
         unitDefId,
         building.ownerId,
@@ -62,7 +98,7 @@ export function stepProduction(engine: SimEngine, state: EngineState, bonuses: R
       // Execute building rally point automatically
       if (building.rallyTargetEntityId !== undefined) {
         const rTarget = engine.entities.get(building.rallyTargetEntityId);
-        if (rTarget && (rTarget.resourceRemaining ?? 0) > 0 && uDef.gatherer) {
+        if (rTarget && (rTarget.resourceRemaining ?? 0) > 0 && canGatherResource(uDef, engine.getDefForEntity(rTarget))) {
           executeCommand(engine, state, {
             type: 'gather',
             playerId: building.ownerId,

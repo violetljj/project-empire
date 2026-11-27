@@ -4,6 +4,7 @@ import { ageAdvanceIssue } from '../ui/age-branch-modal.js';
 import type { DevDrawer } from '../ui/dev-drawer.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { pickEntityAtScreen } from './battlefield-picking.js';
+import { economicAction, isLandingGround, isLoadedTransport } from './naval-orders.js';
 import {
   buildingPlacementIssue, canAttackGround, canBuildWith, canPlaceBuildingPreview, game, getSelectedEntities, placeMapFlare, registry, sendCommand, setAttackOrder, setFlareMode, showToast, sound,
 } from './game-state.js';
@@ -30,7 +31,7 @@ export function cancelWallConstruction(ids: readonly number[]): void {
 
 export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolean): void {
   const owner = game.latestSnapshot?.players.find(p => p.playerId === 0);
-  const builders = getSelectedEntities().filter(e => e.ownerId === 0 && registry.getEntity(e.defId).gatherer).map(e => e.id);
+  const builders = getSelectedEntities().filter(e => e.ownerId === 0 && registry.getEntity(e.defId).tags.includes('villager')).map(e => e.id);
   if (!owner || !game.worker || !builders.length) return;
   const cost = registry.resolveEntityDef(defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
     new Set(Object.values(owner.chosenAgeBranches ?? {}))).cost!;
@@ -128,7 +129,7 @@ export function buildingPlacementAt(def: EntityDef, point: { x: number; z: numbe
         // On a half-tile tie, turn clockwise so the four cardinal plots fit together.
         const clockwise = (point.x - cx) * (fy - cy) - (point.z - cy) * (fx - cx);
         if ((distance < nearest || (distance === nearest && clockwise > bestClockwise)) &&
-            canPlaceBuildingPreview(x, y, width, height)) {
+            canPlaceBuildingPreview(x, y, width, height, def.footprint.placementRule)) {
           nearest = distance;
           bestClockwise = clockwise;
           tileX = x;
@@ -137,7 +138,7 @@ export function buildingPlacementAt(def: EntityDef, point: { x: number; z: numbe
       }
     }
   }
-  return { tileX, tileY, width, height, issue: buildingPlacementIssue(tileX, tileY, width, height) };
+  return { tileX, tileY, width, height, issue: buildingPlacementIssue(tileX, tileY, width, height, def.footprint.placementRule) };
 }
 
 function landmarkBuilders(snapshot: RenderSnapshot, owner: PlayerHudState, def: EntityDef, x: number, y: number): number[] {
@@ -171,6 +172,17 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   const attackOrder = game.attackOrder;
   if (attackOrder) {
     const target = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
+    if (attackOrder === 'land_transport') {
+      if (!target || !isLandingGround(currentMap, target, true)) {
+        showToast('请选择陆地或浅滩作为登陆点', 'warn');
+        return true;
+      }
+      landTransports(getSelectedEntities().filter(e => e.ownerId === 0 && isLoadedTransport(e, registry.getEntity(e.defId))), target, world);
+      setAttackOrder(null);
+      invalidateCommands();
+      updateHud();
+      return true;
+    }
     if (attackOrder === 'attack_ground' && (!target || !currentMap || target.x < 0 || target.y < 0 ||
         target.x >= currentMap.width * MILLI_TILE || target.y >= currentMap.height * MILLI_TILE)) {
       showToast('请在地图内选择轰击位置', 'warn');
@@ -222,7 +234,10 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     const { tileX, tileY, width, height, issue } = buildingPlacementAt(bDef, worldPt, ev.shiftKey);
     if (issue) {
       sound.playError();
-      showToast(issue === 'cliff' ? '该处坡度过陡，无法建造' : '该区域被地形或建筑阻挡，无法放置', 'error');
+      const rule = bDef.footprint.placementRule;
+      const hint = rule === 'coastal' ? '码头需沿岸建造，并留出深水航道' :
+        rule === 'shore_land' ? '海防炮台需建在距水两格内的空旷陆地' : '该区域被地形或建筑阻挡，无法放置';
+      showToast(issue === 'cliff' ? '该处坡度过陡，无法建造' : hint, 'error');
       return true;
     }
     const advance = placement.advance;
@@ -274,8 +289,21 @@ function passengersFor(sel: EntityRenderState[], target: EntityRenderState): Ent
   if (target.kind !== 'unit' || target.ownerId !== game.latestSnapshot?.viewerPlayerId) return [];
   const carrier = registry.getEntity(target.defId).garrison;
   if (!carrier) return [];
-  return sel.filter(e => e.ownerId === target.ownerId && e.kind === 'unit' && e.id !== target.id &&
+  return sel.filter(e => e.ownerId === target.ownerId && e.kind === 'unit' && e.action !== 'dead' && e.id !== target.id &&
+    !registry.getEntity(e.defId).tags.includes('ship') &&
     registry.getEntity(e.defId).tags.some(tag => carrier.allowedTags.includes(tag)));
+}
+
+function seatCapacity(target: EntityRenderState): number {
+  return game.latestSnapshot?.garrisonCapacities?.get(target.id) ?? registry.getEntity(target.defId).garrison!.capacity;
+}
+
+function landTransports(ships: EntityRenderState[], target: Vec2i, world: WorldRenderer): void {
+  if (!ships.length) return;
+  for (const ship of ships) sendCommand({ type: 'ungarrison', playerId: ship.ownerId, buildingId: ship.id, target });
+  if (game.attackOrder === 'land_transport') showToast('已下达登陆指令');
+  world.spawnOrderPulse(target.x / MILLI_TILE, target.y / MILLI_TILE, 0x77dbce);
+  sound.playOrderMove(registry.getEntity(ships[0]!.defId).tags);
 }
 
 function civicOrder(sel: EntityRenderState[], target: EntityRenderState, preferRepair = false): 'trade' | 'repair' | 'garrison' | undefined {
@@ -287,7 +315,7 @@ function civicOrder(sel: EntityRenderState[], target: EntityRenderState, preferR
   if ((post || domestic || (allied && target.ownerId !== 0 && def.tags.includes('market'))) &&
       sel.some(e => registry.getEntity(e.defId).tags.includes('trade'))) return 'trade';
   const canRepair = allied && target.hp < target.maxHp && (target.kind === 'building' || def.tags.includes('siege')) &&
-    sel.some(e => registry.getEntity(e.defId).gatherer);
+    sel.some(e => registry.getEntity(e.defId).tags.includes('villager'));
   if (preferRepair && canRepair) return 'repair';
   if (passengersFor(sel, target).length) return 'garrison';
   if (canRepair) return 'repair';
@@ -296,16 +324,20 @@ function civicOrder(sel: EntityRenderState[], target: EntityRenderState, preferR
 // Keep hover text consistent with the right-click command, including newly negotiated alliances.
 export function updateCivicHover(): void {
   const badge = game.currentHoverBadge;
-  if (!badge) return;
+  if (!badge || game.attackOrder === 'land_transport') return;
   const target = game.latestSnapshot?.entities.find(e => e.id === badge.entityId);
   if (!target) return;
-  const order = civicOrder(getSelectedEntities().filter(e => e.ownerId === 0), target);
+  const sel = getSelectedEntities().filter(e => e.ownerId === 0);
+  if (!game.attackOrder && isLandingGround(game.currentMap, target) && !registry.getEntity(target.defId).tags.includes('ship') &&
+      sel.some(e => isLoadedTransport(e, registry.getEntity(e.defId)))) return;
+  const order = civicOrder(sel, target);
   if (order === 'trade') badge.subtitle = '右键建立商路';
   else if (order === 'repair') badge.subtitle = `耐久 ${target.hp}/${target.maxHp} · 右键修理`;
   else if (order === 'garrison') {
-    const capacity = registry.getEntity(target.defId).garrison!.capacity;
-    badge.subtitle = `进驻 ${target.garrisonCount ?? 0}/${capacity} · 右键登车`;
-    if (target.hp < target.maxHp && getSelectedEntities().some(e => e.ownerId === target.ownerId && registry.getEntity(e.defId).gatherer)) {
+    const transport = registry.getEntity(target.defId).tags.includes('transport');
+    const used = target.garrisonCount ?? 0, capacity = seatCapacity(target);
+    badge.subtitle = `${transport ? '载员' : '进驻'} ${used}/${capacity} · ${used >= capacity ? '已满载' : transport ? '右键登船' : '右键登车'}`;
+    if (!transport && target.hp < target.maxHp && getSelectedEntities().some(e => e.ownerId === target.ownerId && registry.getEntity(e.defId).tags.includes('villager'))) {
       badge.subtitle += ' · Shift+右键修理';
     }
   }
@@ -350,58 +382,51 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     return;
   }
 
-  const units = sel.filter((e) => e.kind === 'unit');
+  let units = sel.filter((e) => e.kind === 'unit');
+  const landingPoint = targetEntity ? { x: targetEntity.x, y: targetEntity.y } : targetMilli;
+  if ((!targetEntity || !registry.getEntity(targetEntity.defId).tags.includes('ship')) && isLandingGround(game.currentMap, landingPoint)) {
+    const transports = units.filter(e => isLoadedTransport(e, registry.getEntity(e.defId)));
+    if (transports.length) {
+      landTransports(transports, landingPoint, world);
+      units = units.filter(e => !transports.includes(e));
+    }
+  }
   const lead = units[0];
   if (!lead) return;
   const unitIds = units.map(e => e.id);
 
-  const vils = sel.filter((e) => e.defId === 'villager').map((e) => e.id);
   if (targetEntity) {
-    const order = civicOrder(sel, targetEntity, ev.shiftKey);
+    const order = civicOrder(units, targetEntity, ev.shiftKey);
     if (order === 'garrison') {
-      const seats = registry.getEntity(targetEntity.defId).garrison!.capacity - (targetEntity.garrisonCount ?? 0);
+      const seats = seatCapacity(targetEntity) - (targetEntity.garrisonCount ?? 0);
       if (seats <= 0) { showToast('乘员已满', 'warn'); return; }
-      const passengers = passengersFor(sel, targetEntity).slice(0, seats);
+      const passengers = passengersFor(units, targetEntity).slice(0, seats);
       const ids = passengers.map(e => e.id);
       cancelWallConstruction(ids);
       sendCommand({ type: 'garrison', playerId: targetEntity.ownerId, entityIds: ids, buildingId: targetEntity.id });
       sound.playOrderMove(registry.getEntity(passengers[0]!.defId).tags);
     } else if (order === 'repair') {
+      const vils = units.filter(e => registry.getEntity(e.defId).tags.includes('villager')).map(e => e.id);
       cancelWallConstruction(vils);
       sendCommand({ type: 'repair', playerId: 0, entityIds: vils, targetEntityId: targetEntity.id });
       sound.playBuildPlace();
     } else if (order === 'trade') {
-      const carts = sel.filter(e => registry.getEntity(e.defId).tags.includes('trade'));
+      const carts = units.filter(e => registry.getEntity(e.defId).tags.includes('trade'));
       sendCommand({ type: 'trade', playerId: 0, entityIds: carts.map(e => e.id), targetMarketId: targetEntity.id });
       sound.playOrderMove(registry.getEntity(carts[0]!.defId).tags);
     }
     if (order) { world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xd5ac57); return; }
-  }
-  if (targetEntity && vils.length > 0) {
-    const tDef = registry.entities.get(targetEntity.defId);
-    const isGatherable =
-      targetEntity.kind === 'resource' ||
-      ((targetEntity.resourceRemaining ?? 0) > 0 && (targetEntity.constructionProgress ?? 1) >= 1);
-    const isUnfinishedFriendly =
-      targetEntity.ownerId === 0 &&
-      targetEntity.kind === 'building' &&
-      (targetEntity.constructionProgress ?? 1) < 1;
-    const isFriendlyDropOff =
-      targetEntity.ownerId === 0 &&
-      targetEntity.kind === 'building' &&
-      (targetEntity.constructionProgress ?? 1) >= 1 &&
-      Boolean(tDef?.dropOffResources?.length) &&
-      sel.some((u) => u.defId === 'villager' && (u.carryAmount ?? 0) > 0);
-
-    if (isGatherable || isUnfinishedFriendly || isFriendlyDropOff) {
-      cancelWallConstruction(vils);
+    const tDef = registry.getEntity(targetEntity.defId);
+    const workers = units.filter(e => economicAction(e, registry.getEntity(e.defId), targetEntity, tDef)).map(e => e.id);
+    if (workers.length) {
+      cancelWallConstruction(workers);
       sendCommand({
         type: 'gather',
         playerId: 0,
-        entityIds: vils,
+        entityIds: workers,
         resourceEntityId: targetEntity.id,
       });
-      if (isUnfinishedFriendly) {
+      if ((targetEntity.constructionProgress ?? 1) < 1) {
         sound.playBuildPlace();
         world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xf6e05e);
       } else {

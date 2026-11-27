@@ -1,4 +1,4 @@
-import type { EntityDef, EntityId, PlayerId, SimEvent, Vec2i, WeaponDef } from '@empire/contracts';
+import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type SimEvent, type Vec2i, type WeaponDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type SpatialHashGrid, type StateHasher } from '@empire/math';
 import { inBuildingStrikeRange } from '../nav/building-approach.js';
@@ -43,7 +43,7 @@ export function computeArmorClassDamage(
   for (const [cls, atk] of Object.entries(attackByClass)) {
     // Zero marks membership in a bonus class. An absent class never takes that bonus.
     const armor = armorByClass[cls];
-    if (armor === undefined && cls !== 'melee' && cls !== 'pierce') continue;
+    if (armor === undefined && cls !== 'melee' && cls !== 'pierce' && cls !== 'fire') continue;
     raw += Math.max(0, atk - (armor ?? 0));
   }
   const base = Math.max(1, raw);
@@ -67,6 +67,7 @@ function damageAtTarget(ctx: CombatContext, target: SimEntity, def: EntityDef,
 }
 
 function projectileKind(weapon: WeaponDef, attacker: EntityDef): SimProjectile['kind'] {
+  if (attacker.tags.includes('naval') && (weapon.damageByClass.fire ?? 0) > 0) return 'fire_stream';
   if (weapon.id.includes('cannonball') || attacker.tags.includes('gunpowder')) return 'cannonball';
   if (weapon.id.includes('bolt') || attacker.tags.includes('anti_siege')) return 'bolt';
   return weapon.splashRadiusMilli > 0 ? 'boulder' : 'arrow';
@@ -74,7 +75,12 @@ function projectileKind(weapon: WeaponDef, attacker: EntityDef): SimProjectile['
 
 export function stepCombatSystem(ctx: CombatContext): void {
   const frame = new CombatFrame(ctx);
-  for (const e of frame.actors) updateMomentum(ctx, e);
+  const wildlife: SimEntity[] = [];
+  for (const e of frame.actors) {
+    if (e.ownerId === GAIA_PLAYER_ID) {
+      if (ctx.getDef(e).wildlifeBehavior && e.hp > 0) wildlife.push(e);
+    } else updateMomentum(ctx, e);
+  }
 
   // 1. Advance projectiles
   for (let i = ctx.projectiles.length - 1; i >= 0; i--) {
@@ -117,7 +123,21 @@ export function stepCombatSystem(ctx: CombatContext): void {
     if (attacker.attackCooldownTicks > 0) attacker.attackCooldownTicks--;
 
     const owner = ctx.players.get(attacker.ownerId);
-    if (!owner) continue;
+    if (!owner) {
+      if (attacker.wildlifeEnraged && attacker.hp > 0) {
+        const prey = attacker.targetEntityId === undefined ? undefined : ctx.entities.get(attacker.targetEntityId);
+        const weapon = aDef.combat.weapons[0]!;
+        if (prey && prey.hp > 0 && prey.garrisonedInId === undefined && !attacker.attackCooldownTicks &&
+            (!attacker.wildlifeHome || distanceSquared(prey, attacker.wildlifeHome) <= aDef.wildlifeBehavior!.leashRadiusMilli ** 2) &&
+            inStrikeRange(attacker, aDef, prey, ctx.getDef(prey), weapon)) {
+          const elev = ctx.elevation[milliToTile(attacker.y) * ctx.mapWidth + milliToTile(attacker.x)] ?? 1;
+          attacker.attackCooldownTicks = weapon.reloadTicks;
+          recentCombat.set(attacker, ctx.tick);
+          dealDamage(ctx, frame, prey, damageAtTarget(ctx, prey, ctx.getDef(prey), weapon.damageByClass, elev), attacker, attacker.ownerId);
+        }
+      }
+      continue;
+    }
 
     if (attacker.action !== 'attacking' || attacker.targetEntityId !== undefined) attacker.attackGroundTarget = undefined;
     const ground = attacker.attackGroundTarget;
@@ -135,13 +155,13 @@ export function stepCombatSystem(ctx: CombatContext): void {
       target = undefined;
       if (attacker.action === 'idle' || attacker.action === 'attacking') {
         attacker.waypoints = [];
-        attacker.action = attacker.attackMoveTarget ? 'moving' : 'idle';
+        attacker.action = attacker.gatherTargetId !== undefined ? 'gathering' : attacker.attackMoveTarget ? 'moving' : 'idle';
       }
     }
 
     // Auto-acquire enemy within aggro range if idle or attack-moving
     if (!ground && !target && attacker.stance !== 'no_attack' && (attacker.action === 'idle' || attacker.attackMoveTarget)) {
-      target = findNearestEnemy(ctx, frame, attacker, aDef, owner, weapon, canChase);
+      target = findNearestEnemy(ctx, frame, wildlife, attacker, aDef, owner, weapon, canChase);
       if (target) attacker.targetEntityId = target.id;
     }
 
@@ -296,11 +316,38 @@ export function veteranHitPoints(hp: number, ranks: number): number {
 }
 
 function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, dmg: number, source: SimEntity | undefined, ownerId: PlayerId): void {
+  if (target.hp <= 0) return;
   recentCombat.set(target, ctx.tick);
   target.hp -= dmg;
+  const def = ctx.getDef(target);
+  const behavior = def.wildlifeBehavior;
+  if (target.hp > 0 && target.ownerId === GAIA_PLAYER_ID && behavior && !target.wildlifeReturning && !target.wildlifeEnraged &&
+      (behavior.temperament === 'retaliatory' || behavior.temperament === 'aggressive') &&
+      source && source.hp > 0 && ctx.players.has(ownerId)) {
+    target.wildlifeEnraged = true;
+    target.targetEntityId = source.id;
+  }
+  if (target.hp > 0 && source?.wildlifeEnraged && target.action === 'gathering' &&
+      target.stance !== 'no_attack' && def.combat) {
+    target.action = 'attacking';
+    target.targetEntityId = source.id;
+    target.waypoints = [];
+  }
   if (target.hp <= 0) {
     target.hp = 0;
     const owner = ctx.players.get(ownerId);
+    if (behavior) {
+      target.wildlifeEnraged = false;
+      target.wildlifeReturning = false;
+      target.targetEntityId = undefined;
+      target.waypoints.length = 0;
+      if (target.ownerId === GAIA_PLAYER_ID && owner) owner.resources.gold += behavior.bountyGold;
+      if (def.resourceNode) {
+        target.resourceFelled = true;
+        target.action = 'idle';
+        return;
+      }
+    }
     if (owner && (target.tradeGoldCarried ?? 0) > 0 && getStance(owner, target.ownerId) !== 'ally' &&
         ctx.getDef(target).tags.includes('trade')) {
       owner.resources[target.tradeCargoResource ?? 'gold'] += Math.floor(tradeCargoValue(target) / 2);
@@ -429,11 +476,14 @@ function canTarget(
   ctx: CombatContext, attacker: SimEntity, target: SimEntity, aDef: EntityDef, owner: SimPlayerState,
   weapon: WeaponDef, canChase: boolean, forceNeutral = false,
 ): boolean {
-  if (target.action === 'dead' || target.garrisonedInId !== undefined) return false;
+  if (target.action === 'dead' || target.hp <= 0 || target.garrisonedInId !== undefined) return false;
   const other = ctx.players.get(target.ownerId);
   if (other && !isHostile(owner, other) && !(forceNeutral && getStance(owner, other.playerId) === 'neutral')) return false;
   const targetDef = ctx.getDef(target);
   if (!targetDef.health) return false;
+  const behavior = targetDef.wildlifeBehavior;
+  if (behavior && target.ownerId === GAIA_PLAYER_ID && !forceNeutral && attacker.gatherTargetId !== target.id &&
+      !target.wildlifeEnraged && behavior.temperament !== 'aggressive') return false;
   const d2 = distanceSquared(attacker, target);
   if (d2 < weapon.minRangeMilli ** 2 || (!canChase && !inStrikeRange(attacker, aDef, target, targetDef, weapon))) return false;
   // A newly spawned observer already sees its own sight disk between shared fog refreshes.
@@ -445,7 +495,7 @@ function canTarget(
 }
 
 function findNearestEnemy(
-  ctx: CombatContext, frame: CombatFrame, attacker: SimEntity, aDef: EntityDef,
+  ctx: CombatContext, frame: CombatFrame, wildlife: readonly SimEntity[], attacker: SimEntity, aDef: EntityDef,
   owner: SimPlayerState, weapon: WeaponDef, canChase: boolean,
 ): SimEntity | undefined {
   let best: SimEntity | undefined;
@@ -471,6 +521,14 @@ function findNearestEnemy(
       bestSq = d2;
       best = candidate;
     }
+  }
+  for (const animal of wildlife) {
+    if (animal.hp <= 0 || (!animal.wildlifeEnraged && ctx.getDef(animal).wildlifeBehavior?.temperament !== 'aggressive')) continue;
+    const d2 = distanceSquared(attacker, animal);
+    if (d2 > bestSq || (d2 === bestSq && best && animal.id >= best.id)) continue;
+    if (!canTarget(ctx, attacker, animal, aDef, owner, weapon, canChase)) continue;
+    best = animal;
+    bestSq = d2;
   }
   return best;
 }

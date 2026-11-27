@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { fitBuildingFootprint } from './building-footprint.js';
+import type { PlacementRule } from './build-placement.js';
+import { dockDeckLevel, fitBuildingFootprint } from './building-footprint.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import type { EntityRenderState } from '@empire/contracts';
 import type { FogSubject } from './scenery-fog.js';
@@ -253,11 +254,12 @@ export class BuildingFoundations {
     return box;
   }
 
-  place(e: EntityRenderState, root: THREE.Group, model: THREE.Group, marks: THREE.Group, terrain: TerrainRig) {
+  place(e: EntityRenderState, root: THREE.Group, model: THREE.Group, marks: THREE.Group, terrain: TerrainRig, rule?: PlacementRule) {
     const width = e.footprintTilesX ?? 2, depth = e.footprintTilesY ?? 2;
     const { x, z } = root.position;
-    const base: BuildingBase = { x, z, halfX: width / 2, halfZ: depth / 2, blend: e.defId !== 'farm' && !/_(wall|gate)$/.test(e.defId) };
-    const height = fitBuildingFootprint(root, width, depth, e.defId === 'farm', terrain);
+    const coastal = rule === 'coastal';
+    const base: BuildingBase = { x, z, halfX: width / 2, halfZ: depth / 2, blend: !coastal && e.defId !== 'farm' && !/_(wall|gate)$/.test(e.defId) };
+    const height = fitBuildingFootprint(root, width, depth, e.defId === 'farm', terrain, coastal ? dockDeckLevel(model) : undefined);
     marks.quaternion.identity();
     marks.position.set(0, 0.034, 0);
     if (e.defId === 'farm') {

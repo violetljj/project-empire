@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { createNavalFallback } from '../render/naval-fallback.js';
+import { isModelMesh, isModelSkin } from './model-nodes.js';
 import {
   AssetManifestSchema,
   GAIA_PLAYER_ID,
@@ -43,7 +45,7 @@ function batchStaticModel(root: THREE.Group): void {
   const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4();
   function collect(node: THREE.Object3D): void {
     if (!node.visible || articulated.test(node.name)) return;
-    if (node instanceof THREE.Mesh && !node.children.length && !(node instanceof THREE.InstancedMesh) &&
+    if (isModelMesh(node) && !node.children.length && !('isInstancedMesh' in node) &&
         !Array.isArray(node.material) && !node.material.transparent && !node.morphTargetInfluences?.length &&
         node.matrixWorld.determinant() > 0 && !node.geometry.groups.length &&
         node.geometry.drawRange.start === 0 && node.geometry.drawRange.count === Infinity) {
@@ -84,7 +86,7 @@ function cloneModel(proto: CachedModel): THREE.Group {
   if (!proto.bindBoundsReady) {
     proto.scene.updateMatrixWorld(true);
     proto.scene.traverse(mesh => {
-      if (!(mesh instanceof THREE.SkinnedMesh)) return;
+      if (!isModelSkin(mesh)) return;
       if (!mesh.boundingBox) mesh.computeBoundingBox();
       // Depth sorting and picking also request a sphere. This encloses the existing pick box.
       mesh.boundingSphere ??= mesh.boundingBox!.getBoundingSphere(new THREE.Sphere());
@@ -96,7 +98,7 @@ function cloneModel(proto: CachedModel): THREE.Group {
   // preserving the inverse-bind array but allocating another matrix palette.
   const palettes = new Map<THREE.Matrix4[], THREE.Skeleton>();
   clone.traverse(mesh => {
-    if (!(mesh instanceof THREE.SkinnedMesh)) return;
+    if (!isModelSkin(mesh)) return;
     const skin = mesh.skeleton, shared = palettes.get(skin.boneInverses);
     if (shared && shared.bones.length === skin.bones.length && shared.bones.every((bone, i) => bone === skin.bones[i])) {
       mesh.skeleton = shared;
@@ -186,7 +188,7 @@ export class AssetManager {
       }
       const castShadow = castsModelShadow(entry.logicalKey);
       root.traverse(obj => {
-        if (obj instanceof THREE.Mesh) {
+        if (isModelMesh(obj)) {
           obj.castShadow = castShadow;
           obj.receiveShadow = true;
         }
@@ -282,7 +284,7 @@ export class AssetManager {
     if (proto) {
       const clonedRoot = cloneModel(proto);
       clonedRoot.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
+        if (isModelMesh(obj)) {
           if (Array.isArray(obj.material)) {
             obj.material = obj.material.map((m) =>
               m.name === TEAM_COLOR_MATERIAL_NAME ? teamMat : m,
@@ -315,6 +317,11 @@ export class AssetManager {
   }
 
   private createFallbackMesh(entity: EntityRenderState, teamMat: THREE.MeshStandardMaterial): THREE.Group {
+    const afloat = createNavalFallback(entity.defId, teamMat);
+    if (afloat) {
+      this.fallbackGeometry.set(afloat, afloat.children.filter((part): part is THREE.Mesh => part instanceof THREE.Mesh).map(part => part.geometry));
+      return afloat;
+    }
     const group = new THREE.Group();
 
     if (entity.kind === 'building') {

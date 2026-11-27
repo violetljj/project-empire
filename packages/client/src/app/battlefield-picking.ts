@@ -1,6 +1,7 @@
 import type { EntityRenderState } from '@empire/contracts';
 import { ACTION_ZH, RESOURCE_ZH, roleName } from './entity-presentation.js';
 import { canvas, game, getSelectedEntities, registry } from './game-state.js';
+import { economicAction, isLandingGround, isLoadedTransport } from './naval-orders.js';
 
 export function pickEntityAtScreen(clientX: number, clientY: number): EntityRenderState | null {
   const { world, latestSnapshot } = game;
@@ -45,6 +46,21 @@ export function updateHoverFeedback(clientX: number, clientY: number, modalOpen:
   }
 
   const hit = pickEntityAtScreen(clientX, clientY);
+  const sel = game.selectedIds.size ? getSelectedEntities().filter(e => e.ownerId === latestSnapshot.viewerPlayerId) : [];
+  const hasTransport = sel.some(e => isLoadedTransport(e, registry.getEntity(e.defId)));
+  const choosingBeach = game.attackOrder === 'land_transport';
+  if (hasTransport && (choosingBeach || !game.attackOrder)) {
+    const point = hit && !choosingBeach ? hit : world.cameraRig.screenToMilli(clientX, clientY, canvas.getBoundingClientRect());
+    const canLand = point && (!hit || choosingBeach || !registry.getEntity(hit.defId).tags.includes('ship')) &&
+      isLandingGround(game.currentMap, point, choosingBeach);
+    if (canLand || choosingBeach) {
+      world.setHoveredEntity(hit?.id ?? null);
+      game.currentHoverBadge = hit ? { entityId: hit.id, title: registry.getEntity(hit.defId).displayName,
+        subtitle: canLand ? (choosingBeach ? '左键确认登陆点' : '右键抢滩登陆') : '请选择陆地或浅滩', accentColor: '#82d1c9' } : null;
+      canvas.style.cursor = canLand ? 'crosshair' : 'not-allowed';
+      return;
+    }
+  }
   if (!hit) {
     world.setHoveredEntity(null);
     game.currentHoverBadge = null;
@@ -54,23 +70,26 @@ export function updateHoverFeedback(clientX: number, clientY: number, modalOpen:
 
   world.setHoveredEntity(hit.id);
   const def = registry.entities.get(hit.defId);
-  const sel = getSelectedEntities().filter((e) => e.ownerId === 0);
-  const hasVillagerSelected = sel.some((e) => e.defId === 'villager');
+  const hasVillagerSelected = sel.some(e => registry.getEntity(e.defId).tags.includes('villager'));
   const hasUnitSelected = sel.some((e) => e.kind === 'unit');
 
-  if (hit.kind === 'resource' || (hit.resourceRemaining !== undefined && hit.resourceRemaining > 0)) {
+  if (def?.tags.includes('dock') && hit.ownerId === latestSnapshot.viewerPlayerId && (hit.constructionProgress ?? 1) >= 1 &&
+      sel.some(e => economicAction(e, registry.getEntity(e.defId), hit, def) === 'deposit')) {
+    game.currentHoverBadge = { entityId: hit.id, title: def.displayName, subtitle: '右键卸货 · 交付携带食物', accentColor: '#80bc9e' };
+    if (!game.attackOrder) canvas.style.cursor = 'pointer';
+  } else if (hit.kind === 'resource' || (hit.resourceRemaining !== undefined && hit.resourceRemaining > 0)) {
     const rt = def?.resourceNode?.resourceType;
     const rName = rt ? RESOURCE_ZH[rt] ?? rt : '资源';
-    const hint = hasVillagerSelected
-      ? `剩余 ${hit.resourceRemaining ?? 0} ${rName} · 右键采集`
-      : `剩余 ${hit.resourceRemaining ?? 0} ${rName}`;
+    const gather = def && sel.some(e => economicAction(e, registry.getEntity(e.defId), hit, def) === 'gather');
+    const hint = `剩余 ${hit.resourceRemaining ?? 0} ${rName}` + (gather ? (def.tags.includes('fish') ? ' · 右键捕鱼' : ' · 右键采集') :
+      def?.tags.includes('deep_fish') ? ' · 需渔船' : '');
     game.currentHoverBadge = {
       entityId: hit.id,
       title: def?.displayName ?? hit.defId,
       subtitle: hint,
       accentColor: '#d0c292',
     };
-    if (!game.attackMoveMode) canvas.style.cursor = hasVillagerSelected ? 'pointer' : 'default';
+    if (!game.attackOrder) canvas.style.cursor = gather ? 'pointer' : 'default';
   } else if (hit.ownerId === 0 && hit.kind === 'building' && (hit.constructionProgress ?? 1) < 1) {
     const pct = Math.round((hit.constructionProgress ?? 0) * 100);
     game.currentHoverBadge = {

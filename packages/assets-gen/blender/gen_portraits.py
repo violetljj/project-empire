@@ -132,9 +132,18 @@ M10_PROPS = {
     "turret_boiling_oil": "滚油城防槽", "turret_springald": "城楼扭力弩台",
     "turret_cannon": "城防加农炮座",
 }
-GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | M8B_BUILDINGS | M10_BUILDINGS | {"farm":"麦田"},
-          "units": UNITS | SIEGE_SUPPORT | UNIQUE_UNITS | M8B_UNITS,
-          "nature": NATURE | M10_NATURE, "props": PROPS | M10_PROPS}
+M11_WILDLIFE = {
+    "wild_boar": "狂暴野猪", "gray_wolf": "灰狼", "brown_bear": "棕熊", "desert_lion": "荒漠雄狮",
+    "shore_fish": "浅滩鱼群", "deep_fish": "深海鱼群",
+}
+M11_SHIPS = {
+    "fishing_boat": "渔船", "transport_ship": "运输船", "war_galley": "桨帆战舰",
+    "fire_ship": "喷火战船", "demolition_raft": "爆破火船", "cannon_galleon": "重炮盖伦",
+}
+GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | M8B_BUILDINGS | M10_BUILDINGS
+                       | {"farm": "麦田", "dock": "码头", "harbor_fort": "海防炮台"},
+          "units": UNITS | SIEGE_SUPPORT | UNIQUE_UNITS | M8B_UNITS | M11_SHIPS,
+          "nature": NATURE | M10_NATURE | M11_WILDLIFE, "props": PROPS | M10_PROPS}
 
 # Stage the character's signature gesture for the HUD, using only poses in
 # the shipped GLB. Azimuth is measured from the front, elevation is always 38°.
@@ -152,6 +161,11 @@ PORTRAIT_POSES = {
     "heavy_crossbowman": ("idle", 1, 30), "camel_rider": ("idle", 1, 50),
     "hand_cannoneer": ("idle", 1, 32), "petard": ("walk", 4, 28),
     "eagle_scout": ("walk", 4, 30), "nomad_horse_archer": ("attack", 14, -45),
+    "wild_boar": ("idle", 1, 48), "gray_wolf": ("walk", 4, 55),
+    "brown_bear": ("idle", 1, 35), "desert_lion": ("idle", 1, 45),
+    "fishing_boat": ("idle", 1, 46), "transport_ship": ("idle", 1, 48),
+    "war_galley": ("idle", 1, 55), "fire_ship": ("idle", 1, 48),
+    "demolition_raft": ("idle", 1, 42), "cannon_galleon": ("idle", 1, 58),
 }
 
 @dataclass

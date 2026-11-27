@@ -1,8 +1,18 @@
-import type { ResourceType, Vec2i, VisibleEntityView } from '@empire/contracts';
+import type { EntityDef, ResourceType, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 import { harvestBenefits } from './economic-districts.js';
 import type { HarvestRoutes } from './harvest-routes.js';
+import { carcass, wildlifeLaneOpen } from './wildlife-ai.js';
+
+export const safeGatherLeg = (frame: AIFrame, from: Vec2i, to: Vec2i): boolean =>
+  frame.safeLeg(from, to) && wildlifeLaneOpen(frame, from, to);
+
+export function canHarvestOnLand(def: EntityDef, node: VisibleEntityView, playerId: number): boolean {
+  return (!def.tags.includes('fish') || def.tags.includes('shore_fish')) &&
+    (def.wildlifeBehavior?.temperament !== 'retaliatory' || carcass(node)) &&
+    (!def.resourceNode?.isFarm || node.ownerId === playerId);
+}
 
 const finished = (e: VisibleEntityView): boolean => (e.constructionProgress ?? 1) >= 1;
 const distance2 = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -110,7 +120,7 @@ export function inspectSources(frame: AIFrame, safety: HarvestSafety, routes: Ha
     if (!finished(node) || (node.resourceRemaining ?? 0) <= 0) continue;
     const def = defs.get(node.defId), res = def?.resourceNode;
     if (!def || !res) continue;
-    if (res.isFarm && node.ownerId !== view.playerId) continue;
+    if (!canHarvestOnLand(def, node, view.playerId)) continue;
     // Let the shepherd finish the return trip before sending villagers into the field.
     if (frame.rules.microDepth && node.ownerId === view.playerId && def.tags.includes('herdable') &&
         (node.action === 'moving' || (node.resourceRemaining === res.initialAmount &&
@@ -139,7 +149,7 @@ export function inspectSources(frame: AIFrame, safety: HarvestSafety, routes: Ha
       // A distant herd can be visible long after the scout left. Ten food per trip
       // cannot sustain a cross-map commute. Plant local fields when local food runs out.
       if (res.resourceType === 'food' && d > 14_000 ** 2) continue;
-      if (d >= haul2 || !frame.safeLeg(e, node)) continue;
+      if (d >= haul2 || !safeGatherLeg(frame, e, node)) continue;
       // A lone miner far beyond the last depot cannot react to a newly spotted raid.
       if (ratePct > 100 && d > 16_000 ** 2 && !frame.army.some(u => distance2(u, node) <= 7000 ** 2)) continue;
       if (!safety.exposed(node, e, defs.get(e.defId)?.combat?.weapons[0]?.maxRangeMilli ?? 0)) { drop = e; haul2 = d; }

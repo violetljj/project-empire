@@ -1,4 +1,4 @@
-import { MILLI_TILE, PassabilityDomain, type MapDocument, type TerrainType, type Vec2i } from '@empire/contracts';
+import { MILLI_TILE, PassabilityDomain, type EntityDef, type MapDocument, type TerrainType, type Vec2i } from '@empire/contracts';
 import { clampInt, milliToTile, tileToMilliCenter } from '@empire/math';
 import { HpaPathfinder, CHUNK_SIZE } from './hpa-pathfinder.js';
 
@@ -164,19 +164,44 @@ export class NavGrid {
       this.gateCount.get(tile)?.get(team) === this.obstacleCount[tile];
   }
 
-  canPlaceBuilding(tileX: number, tileY: number, tilesX: number, tilesY: number): boolean {
+  canPlaceBuilding(tileX: number, tileY: number, tilesX: number, tilesY: number,
+                   placementRule: EntityDef['footprint']['placementRule'] = 'land'): boolean {
+    const water = PassabilityDomain.WATER | PassabilityDomain.SHALLOW;
+    const coastal = placementRule === 'coastal';
+    const mask = coastal ? PassabilityDomain.LAND | water : PassabilityDomain.LAND;
+    let touchesLand = false, coversWater = false;
     let lowest = Infinity, highest = -Infinity;
     for (let dy = 0; dy < tilesY; dy++) {
       for (let dx = 0; dx < tilesX; dx++) {
         const x = tileX + dx, y = tileY + dy;
-        if (!this.isWalkable(x, y, PassabilityDomain.LAND)) return false;
-        const height = this.elevation[this.index(x, y)]!;
+        if (!this.isWalkable(x, y, mask)) return false;
+        const index = this.index(x, y);
+        const height = this.elevation[index]!;
         lowest = Math.min(lowest, height);
         highest = Math.max(highest, height);
         if (highest - lowest > 1) return false;
+        if (coastal) {
+          if (height > 1) return false;
+          touchesLand ||= this.terrainMask[index] === PassabilityDomain.LAND;
+          coversWater ||= (this.terrainMask[index]! & water) !== 0;
+        }
       }
     }
-    return true;
+    if (placementRule === 'land') return true;
+    if (coastal && !coversWater) return false;
+    const margin = coastal ? 1 : 2;
+    let launchWater = false;
+    for (let y = tileY - margin; y < tileY + tilesY + margin; y++) {
+      for (let x = tileX - margin; x < tileX + tilesX + margin; x++) {
+        if (x >= tileX && x < tileX + tilesX && y >= tileY && y < tileY + tilesY) continue;
+        if (coastal) {
+          touchesLand ||= this.isWalkable(x, y, PassabilityDomain.LAND);
+          launchWater ||= this.isWalkable(x, y, PassabilityDomain.WATER);
+          if (touchesLand && launchWater) return true;
+        } else if (this.isWalkable(x, y, water)) return true;
+      }
+    }
+    return false;
   }
 
   findNearestWalkableTile(tx: number, ty: number, domainMask: number, maxRadius = 8, team?: number): Vec2i | null {

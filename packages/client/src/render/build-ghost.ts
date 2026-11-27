@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import type { AgeId, ArchStyleId, MapDocument, PlayerHudState, RenderSnapshot } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
 import type { AssetManager } from '../assets/asset-manager.js';
+import { isModelMesh, isModelSkin } from '../assets/model-nodes.js';
 import { BuildBlueprint } from './build-blueprint.js';
 import { fieldTemplate } from './building-lifecycle-fx.js';
-import { fitBuildingFootprint } from './building-footprint.js';
+import { dockDeckLevel, fitBuildingFootprint } from './building-footprint.js';
 import { createEvolutionModel } from './evolution-model.js';
 import type { TerrainRig } from './terrain-builder.js';
 
 type WallCell = { tileX: number; tileY: number; valid: boolean };
-interface Template { geometry: THREE.BufferGeometry; modelId: string | null }
+interface Template { geometry: THREE.BufferGeometry; modelId: string | null; deckY?: number }
 interface WallPair { depth: THREE.InstancedMesh; surface: THREE.InstancedMesh }
 
 const vertex = /* glsl */ `
@@ -73,11 +75,11 @@ function templateFromGLB(model: THREE.Group, field: boolean): THREE.BufferGeomet
   const p = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
   model.updateMatrixWorld(true);
   model.traverseVisible(part => {
-    if (!(part instanceof THREE.Mesh)) return;
+    if (!isModelMesh(part)) return;
     const shape = field ? fieldTemplate(part.geometry) : part.geometry;
     const xyz = shape.getAttribute('position'), norm = shape.getAttribute('normal'), pigment = shape.getAttribute('color');
     const mat = Array.isArray(part.material) ? part.material[0] : part.material;
-    const shade = mat instanceof THREE.MeshStandardMaterial ? mat.color : undefined;
+    const shade = (mat as THREE.MeshStandardMaterial | undefined)?.color;
     const base = positions.length / 3;
     nm.getNormalMatrix(part.matrixWorld);
     for (let i = 0; i < xyz.count; i++) {
@@ -138,8 +140,9 @@ export class BuildingGhost {
   private wallId: string | null = null;
   private cells: readonly WallCell[] = [];
 
-  constructor(private readonly terrain: TerrainRig, map: MapDocument, private readonly assets: AssetManager) {
-    this.blueprint = new BuildBlueprint(map,terrain);
+  constructor(private readonly terrain: TerrainRig, map: MapDocument, private readonly assets: AssetManager,
+    private readonly registry: ContentRegistry) {
+    this.blueprint = new BuildBlueprint(map,terrain,registry);
     this.group.name = 'Construction previews';
     this.wire.name = 'Hologram wire fallback';
     this.wire.uniforms = this.uniforms;
@@ -169,19 +172,20 @@ export class BuildingGhost {
     return this.blueprint.gateYaw(x, z, width, depth, owner);
   }
 
-  private template(defId: string | null, width: number, depth: number): Template {
+  private template(defId: string | null, width: number, depth: number, coastal = false): Template {
     const archStyle: ArchStyleId = this.player?.archStyle ?? 'west_europe', age: AgeId = this.player?.age ?? 'dark';
     const key = [defId, archStyle, age, width, depth].join('/');
     const prior = this.templates.get(key);
     if (prior) return prior;
     let mesh: Template;
-    if (defId && this.assets.hasModel(defId)) {
+    if (defId && (coastal || this.assets.hasModel(defId))) {
       const { group } = createEvolutionModel(this.assets,{
         id: 0, defId, kind: 'building', ownerId: this.player?.playerId ?? 0, age, archStyle, x:0, y:0, z:0,
         facingMilliDeg:0, hp:1, maxHp:1, action:'idle', footprintTilesX:width, footprintTilesY:depth,
       },this.player?.colorIndex ?? 0);
-      mesh = { geometry: templateFromGLB(group, defId === 'farm'), modelId: group.userData.evolutionModelId ?? null };
-      group.traverse(part => { if (part instanceof THREE.SkinnedMesh) part.skeleton.dispose(); });
+      mesh = { geometry: templateFromGLB(group, defId === 'farm'), modelId: group.userData.evolutionModelId ?? 'timber-dock',
+        deckY: coastal ? dockDeckLevel(group) : undefined };
+      group.traverse(part => { if (isModelSkin(part)) part.skeleton.dispose(); });
       this.assets.releaseFallbackGeometry(group);
     } else {
       const h = Math.max(.68, Math.min(width, depth)*.65);
@@ -205,14 +209,15 @@ export class BuildingGhost {
 
   private redrawSingle(): boolean {
     const { tx, tz, width, depthTiles, singleId } = this;
-    const visual = this.template(singleId,width,depthTiles);
+    const rule = singleId ? this.registry.entities.get(singleId)?.footprint.placementRule : undefined;
+    const visual = this.template(singleId,width,depthTiles,rule === 'coastal');
     this.surface.userData.modelId = visual.modelId;
     this.depth.visible = !!visual.modelId;
     this.surface.material = visual.modelId ? this.glass : this.wire;
-    const clear = this.blueprint.draw(tx,tz,width,depthTiles);
+    const clear = this.blueprint.draw(tx,tz,width,depthTiles,rule);
     this.uniforms.valid.value = Number(clear && !this.externalBlock);
     this.pose.position.set(tx + width/2,0,tz + depthTiles/2);
-    const height = fitBuildingFootprint(this.pose,width,depthTiles,singleId === 'farm',this.terrain);
+    const height = fitBuildingFootprint(this.pose,width,depthTiles,singleId === 'farm',this.terrain,visual.deckY);
     this.surface.geometry = this.depth.geometry = singleId === 'farm' && visual.modelId
       ? this.fitFarm(visual.geometry) : visual.geometry;
     this.architecture.rotation.y = singleId?.endsWith('_gate') ? this.gateYaw(tx,tz,width,depthTiles) : 0;

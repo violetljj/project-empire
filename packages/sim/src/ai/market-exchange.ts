@@ -58,7 +58,11 @@ export class MarketExchange {
     }
     const wantGold = Math.max(120, ageGold + (castleFund && stock.food < targetFood ? 200 : 0));
     if (stock.gold >= wantGold && !buy) return;
-    const keep = { food: Math.max(operatingFood, ageFood), wood: targetWood, stone: castleFund ? 100 : Math.max(180, targetStone) };
+    // A distant second TC is not a payable bill when the timber is missing.
+    // Liquidate its stone for the final food lots of a funded Castle advance.
+    const finishAge = castleFund && imminent && stock.food < ageFood && !targetStone;
+    const keep = { food: Math.max(operatingFood, ageFood), wood: targetWood,
+      stone: finishAge ? age.advanceCost.stone : castleFund ? 100 : Math.max(180, targetStone) };
     const donor = goods.filter(k => k !== buy && stock[k] >= keep[k] + (castleFund ? 100 : 200))
       .sort((a, b) => stock[b] - keep[b] - stock[a] + keep[a])[0];
     if (!donor || (stock.gold >= wantGold && stock[donor] < 850)) return;

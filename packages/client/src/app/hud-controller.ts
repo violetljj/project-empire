@@ -332,11 +332,15 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState, sn
     } else if (resolvedDef?.resourceNode?.isFarm && first.maxGatherers !== undefined) {
       const count = first.activeGatherers ?? 0;
       statusText = `<strong>${count ? '耕作中' : '空闲农田'} (${count}/${first.maxGatherers})</strong>`;
+    } else if (resolvedDef?.garrison && resolvedDef.tags.includes('transport')) {
+      const capacity = snapshot.garrisonCapacities?.get(first.id) ?? resolvedDef.garrison.capacity;
+      statusText = `<strong>载员 ${first.garrisonCount ?? 0} / ${capacity}</strong> · ${first.garrisonCount ? '右键海岸登陆' : '可接载陆军'}`;
     } else if (first.kind === 'unit' && resolvedDef?.garrison?.speedBonusPerUnitPercent) {
       const crew = first.garrisonCount ?? 0;
       statusText = `<strong>进驻 ${crew}/${resolvedDef.garrison.capacity}</strong> · +${crew * resolvedDef.garrison.speedBonusPerUnitPercent}% 移速 / +${crew * 20} 攻城`;
     } else if (first.kind === 'resource') {
-      statusText = '右键派遣村民即可开始采集';
+      statusText = resolvedDef?.tags.includes('deep_fish') ? '派渔船右键捕鱼，满载后返回己方码头' :
+        resolvedDef?.tags.includes('shore_fish') ? '渔船或村民可采集浅滩鱼群' : '右键派遣村民即可开始采集';
     } else if (!statusText) {
       const formLabel = first.formation && first.kind === 'unit' && !resolvedDef?.gatherer ? ` · ${FORMATION_ZH[first.formation] ?? first.formation}` : '';
       statusText = `<strong>${actionLabel}</strong>${formLabel}`;

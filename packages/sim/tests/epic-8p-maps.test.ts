@@ -29,10 +29,16 @@ function audit(map: MapDocument) {
 
   function occupy(id: string, x: number, y: number) {
     const f = footprint(id), w = f.tilesX ?? 1, h = f.tilesY ?? 1;
+    const isFish = id === 'shore_fish' || id === 'deep_fish';
     if (x < 0 || y < 0 || x + w > width || y + h > height) throw Error(`${context} ${id} outside map`);
     for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
       const tile = index(x + dx, y + dy);
-      if (occupied[tile] || terrain[tile] === 'deep_water' || terrain[tile] === 'shallow_water') {
+      if (isFish) {
+        const expected = id === 'shore_fish' ? 'shallow_water' : 'deep_water';
+        if (occupied[tile] || terrain[tile] !== expected) {
+          throw Error(`${context} ${id} invalid water placement at ${x + dx},${y + dy}`);
+        }
+      } else if (occupied[tile] || terrain[tile] === 'deep_water' || terrain[tile] === 'shallow_water') {
         throw Error(`${context} ${id} overlaps another footprint or water at ${x + dx},${y + dy}`);
       }
       occupied[tile] = 1;

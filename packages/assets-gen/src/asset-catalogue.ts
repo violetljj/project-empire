@@ -8,6 +8,7 @@ const archStyles = [
 ] as const;
 
 const MONUMENT_IDS = new Set([
+  'castle_west_europe_castle',
   'wonder_west_europe_imperial',
   'town_center_west_europe_imperial',
   'landmark_imperial_eco',
@@ -15,7 +16,7 @@ const MONUMENT_IDS = new Set([
 ]);
 
 const LANDMARK_KEYS = new Set([
-  'town_center', 'castle', 'wonder', 'neutral_market', 'trade_waystation',
+  'town_center', 'castle', 'wonder', 'neutral_market', 'trade_waystation', 'dock',
   'chapter_house', 'ovoo_pasture', 'imperial_academy', 'caravanserai_palace',
   'mead_hall', 'aqueduct_cistern', 'sun_pyramid', 'steam_foundry',
   'landmark_feudal_eco', 'landmark_feudal_mil',
@@ -24,7 +25,7 @@ const LANDMARK_KEYS = new Set([
 ]);
 
 const HERO_ELITE_IDS = new Set([
-  'king', 'trebuchet', 'bombard_cannon',
+  'king', 'trebuchet', 'bombard_cannon', 'cannon_galleon',
   'templar_paladin', 'steppe_mangudai', 'repeater_crossbowman', 'imperial_camel',
   'frost_berserker', 'cataphract', 'jaguar_warrior', 'hand_cannoneer_guard',
 ]);
@@ -75,6 +76,14 @@ function resource(
   };
 }
 
+function beast(id: string, width: number, length: number): ModelAssetEntry {
+  return { ...resource(id, width, unitClips), category: 'infantry', footprintTiles: [width, length] };
+}
+
+function ship(id: string, width: number, length: number): ModelAssetEntry {
+  return { ...unit(id, true), footprintTiles: [width, length] };
+}
+
 export const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand', 'meadow_flowers', 'snow'];
 
 // Keep model metadata, recipe ownership and full-build ordering in one catalogue.
@@ -112,10 +121,10 @@ export const catalogue = [
   ...from('gen_wave4_civic.py',
     building('market_west_europe_feudal', 'market', 3, 'feudal'),
     building('monastery_west_europe_castle', 'monastery', 3, 'castle')),
-  ...from('gen_royal.py', building('castle_west_europe_castle', 'castle', 4, 'castle')),
+  ...from('gen_royal.py', building('castle_west_europe_castle', 'castle', 5, 'castle')),
   ...from('gen_wave5_college.py', building('university_west_europe_castle', 'university', 3, 'castle')),
   ...from('gen_m10_wonder.py',
-    building('wonder_west_europe_imperial', 'wonder', 5, 'imperial')),
+    building('wonder_west_europe_imperial', 'wonder', 7, 'imperial')),
   ...archStyles.filter(style => style !== 'west_europe').flatMap(style => {
     const town = ({
       steppe_nomad: 'gen_wave5_eastern.py',
@@ -228,6 +237,15 @@ export const catalogue = [
     resource('turret_boiling_oil', 1, [], 'props'),
     resource('turret_springald', 1, [], 'props'),
     resource('turret_cannon', 1, [], 'props')),
+  ...from('gen_m11_wildlife_fish.py',
+    beast('wild_boar', 0.95, 1.15), beast('gray_wolf', 0.85, 1.25),
+    beast('brown_bear', 1.25, 1.55), beast('desert_lion', 1.05, 1.45),
+    resource('shore_fish', 1.3), resource('deep_fish', 1.5)),
+  ...from('gen_m11_naval.py',
+    building('dock', 'dock', 3), building('harbor_fort', 'harbor_fort', 2),
+    ship('fishing_boat', 1.1, 1.5), ship('transport_ship', 1.4, 2),
+    ship('war_galley', 1.2, 2.2), ship('fire_ship', 1.2, 2.1),
+    ship('demolition_raft', 1.15, 1.75), ship('cannon_galleon', 1.65, 2.65)),
 ];
 
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);

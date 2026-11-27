@@ -5,6 +5,7 @@ import { REGULAR_UNITS } from './entities/units.js';
 import { SUPPORT_UNITS, TREBUCHET } from './entities/siege-and-support.js';
 import { CORE_UNIQUE_UNITS, EXPANSION_UNIQUE_UNITS } from './entities/unique-units.js';
 import { GAIA_ENTITIES } from './entities/nature.js';
+import { NAVAL_ENTITIES } from './entities/naval.js';
 import { EXPANDED_BUILDINGS } from './entities/expanded-buildings.js';
 import { EXPANDED_UNITS } from './entities/expanded-units.js';
 import { CIV_UNIQUE_BUILDINGS } from './entities/civ-buildings.js';
@@ -21,4 +22,5 @@ export const BASE_ENTITIES: EntityDef[] = [
   ...EXPANDED_BUILDINGS,
   ...EXPANDED_UNITS,
   ...CIV_UNIQUE_BUILDINGS,
+  ...NAVAL_ENTITIES,
 ];

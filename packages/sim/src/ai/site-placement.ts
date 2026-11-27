@@ -1,0 +1,76 @@
+import { MILLI_TILE, type EntityDef, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import type { AIFrame } from './ai-context.js';
+
+const sq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+type Unit = VisibleEntityView;
+
+export function shoreRule(def: EntityDef): boolean {
+  return def.footprint.placementRule === 'coastal' || def.footprint.placementRule === 'shore_land';
+}
+
+/** PlayerView exposes no terrain grid. Bracket the coast between an observed
+ * water user and dry-ground evidence. A confirmed port is a much better landmark.
+ * Alternate across and along the transect after rejected orders. */
+export function shoreline(frame: AIFrame, def: EntityDef, anchor: Unit | undefined, probe: number) {
+  const { home, view, defs } = frame;
+  if (!home) return;
+  const observed = [...frame.own, ...view.visibleResources, ...view.visibleEnemies, ...(view.visibleObjectives ?? [])];
+  const wet = (e: Unit) => {
+    const d = defs.get(e.defId);
+    return d?.tags.includes('fish') || d?.tags.includes('ship');
+  };
+  const port = (e: Unit) => defs.get(e.defId)?.footprint.placementRule === 'coastal';
+  const nearest = (from: Vec2i, entities: Unit[]) => entities.sort((a, b) => sq(from, a) - sq(from, b) || a.id - b.id)[0];
+  const water = anchor && wet(anchor) ? anchor : nearest(anchor ?? home, observed.filter(wet));
+  const harbor = anchor && port(anchor) ? anchor : nearest(water ?? home, frame.own.filter(e =>
+    port(e) && (!water || sq(e, water) <= 10_000 ** 2)));
+  const landmark = harbor ?? water;
+  if (!landmark) {
+    const coast = frame.scoutedShore;
+    if (coast && def.footprint.placementRule === 'coastal') return { aim: coast, origin: coast };
+    return;
+  }
+  const land = nearest(landmark, observed.filter(e => {
+    const d = defs.get(e.defId);
+    if (!d || wet(e) || shoreRule(d)) return false;
+    if (e.ownerId === view.playerId) return d.kind === 'building' || !!d.gatherer;
+    return !!d.resourceNode && d.resourceNode.resourceType !== 'food' &&
+      frame.workers.some(worker => sq(worker, e) <= 6000 ** 2);
+  })) ?? home;
+  const dx = (harbor && water ? water.x - harbor.x : landmark.x - land.x);
+  const dy = (harbor && water ? water.y - harbor.y : landmark.y - land.y);
+  const span = Math.max(MILLI_TILE, Math.abs(dx), Math.abs(dy));
+  const nx = Math.trunc(MILLI_TILE * dx / span), ny = Math.trunc(MILLI_TILE * dy / span);
+  const coastal = def.footprint.placementRule === 'coastal';
+  if (harbor && !coastal) {
+    // A fort directly behind the port is screened from the water by the dock's
+    // footprint and access lane. Test its two flanks first, keeping the center
+    // close to the observed waterline rather than repeatedly probing inland.
+    const fp = defs.get(harbor.defId)!.footprint;
+    const flank = Math.ceil((Math.max(fp.tilesX ?? 1, fp.tilesY ?? 1) +
+      Math.max(def.footprint.tilesX ?? 1, def.footprint.tilesY ?? 1)) / 2) + 1;
+    const depth = [1, 2, 0, 3, 4][Math.floor(probe / 2) % 5]!;
+    const offset = (probe % 2 ? -1 : 1) * (flank + 2 * (Math.floor(probe / 10) % 3));
+    const aim = { x: harbor.x - nx * depth - ny * offset, y: harbor.y - ny * depth + nx * offset };
+    return { aim, origin: harbor };
+  }
+  // Probe both sides of the first estimate. Each group covers the same depths
+  // on another stretch of coast, including obstructed or steep headlands.
+  const across = [0, 1, -1, 3, -3, 5, -5];
+  const along = [0, 3, -3, 6, -6];
+  const depth = across[probe % across.length]! + (coastal ? 0 : -2);
+  const offset = along[Math.floor(probe / across.length) % along.length]!;
+  const origin = harbor ?? { x: Math.trunc((land.x + landmark.x) / 2), y: Math.trunc((land.y + landmark.y) / 2) };
+  const aim = { x: origin.x + nx * depth - ny * offset, y: origin.y + ny * depth + nx * offset };
+  return { aim, origin };
+}
+
+/** A packed TC ring can hide a perfectly serviceable building site at the far
+ * end of a visible work district. Bound the search by distinct nearby work areas. */
+export function openDistricts(frame: AIFrame, foci: Vec2i[]): void {
+  if (!frame.home) return;
+  for (const worker of frame.workers) {
+    if (foci.length >= 6) break;
+    if (sq(worker, frame.home) <= 24_000 ** 2 && foci.every(p => sq(worker, p) >= 8000 ** 2)) foci.push(worker);
+  }
+}

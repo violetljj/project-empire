@@ -2,6 +2,7 @@ import type { Vector3 } from 'three';
 import { MILLI_TILE, type CivilizationDef, type EntityDef, type EntityId, type EntityRenderState, type MapDocument, type PlayerHudState, type SimCommand } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { AssetManager } from '../assets/asset-manager.js';
+import { placementFor, type PlacementRule } from '../render/build-placement.js';
 import { SoundEngine } from '../audio/sound-engine.js';
 import type { MinimapRenderer } from '../render/minimap.js';
 import type { WorldRenderer, HoverBadgeInfo } from '../render/world-renderer.js';
@@ -26,7 +27,7 @@ class GameState {
   get pendingBuildDefId(): string | null { return this.pendingPlacement?.defId ?? null; }
   set pendingBuildDefId(defId: string | null) { this.pendingPlacement = defId ? { defId } : null; }
   villagerBuildTab: BuildTab = 'eco';
-  attackOrder: 'attack_move' | 'attack_ground' | null = null;
+  attackOrder: 'attack_move' | 'attack_ground' | 'land_transport' | null = null;
   get attackMoveMode(): boolean { return this.attackOrder === 'attack_move'; }
   flareMode = false;
   matchEnded = false;
@@ -108,7 +109,7 @@ export function canAttackGround(entity: EntityRenderState): boolean {
 export function canBuildWith(entity: EntityRenderState, building: EntityDef, civ: CivilizationDef): boolean {
   if (entity.ownerId !== 0 || entity.action === 'dead' || entity.kind !== 'unit') return false;
   const unit = registry.getEntity(entity.defId);
-  if (unit.gatherer) return true;
+  if (unit.gatherer && unit.tags.includes('villager')) return true;
   if (unit.canBuildTags?.some(tag => building.tags.includes(tag))) return true;
   return civ.hooks.some(({ event, params }) => event === 'onMatchStart' &&
     typeof params.fieldBuilderTag === 'string' && unit.tags.includes(params.fieldBuilderTag) &&
@@ -191,41 +192,13 @@ export function centerOnSelection(): void {
   game.world.cameraRig.focusOnTile(sx / sel.length, sy / sel.length);
 }
 
-export function canPlaceBuildingPreview(tileX: number, tileY: number, wTiles: number, hTiles: number): boolean {
-  return buildingPlacementIssue(tileX, tileY, wTiles, hTiles) === undefined;
+export function canPlaceBuildingPreview(x: number, y: number, w: number, h: number, rule?: PlacementRule): boolean {
+  return buildingPlacementIssue(x, y, w, h, rule) === undefined;
 }
 
-export function buildingPlacementIssue(tileX: number, tileY: number, wTiles: number, hTiles: number): 'blocked' | 'cliff' | undefined {
-  const map = game.currentMap;
-  if (!map || !game.latestSnapshot) return 'blocked';
-  if (
-    tileX < 1 ||
-    tileY < 1 ||
-    tileX + wTiles >= map.width - 1 ||
-    tileY + hTiles >= map.height - 1
-  ) {
-    return 'blocked';
-  }
-  let low = Infinity, high = -Infinity;
-  for (let dy = 0; dy < hTiles; dy++) {
-    for (let dx = 0; dx < wTiles; dx++) {
-      const index = (tileY + dy) * map.width + tileX + dx;
-      const t = map.terrain[index];
-      if (t === 'deep_water' || t === 'shallow_water') return 'blocked';
-      const height = map.elevation[index]!;
-      low = Math.min(low, height);
-      high = Math.max(high, height);
-    }
-  }
-  if (high - low > 1) return 'cliff';
-  for (const e of game.latestSnapshot.entities) {
-    if (e.kind === 'unit') continue;
-    const ex = e.x / MILLI_TILE;
-    const ey = e.y / MILLI_TILE;
-    const halfW = (e.footprintTilesX ?? 1) * 0.5;
-    const halfH = (e.footprintTilesY ?? 1) * 0.5;
-    const overlapX = tileX < ex + halfW && tileX + wTiles > ex - halfW;
-    const overlapY = tileY < ey + halfH && tileY + hTiles > ey - halfH;
-    if (overlapX && overlapY) return 'blocked';
-  }
+export function buildingPlacementIssue(x: number, y: number, w: number, h: number, rule?: PlacementRule) {
+  const { currentMap, latestSnapshot, pendingBuildDefId } = game;
+  if (!currentMap || !latestSnapshot) return 'blocked' as const;
+  const placementRule = rule ?? (pendingBuildDefId ? registry.entities.get(pendingBuildDefId)?.footprint.placementRule : undefined);
+  return placementFor(currentMap, registry, latestSnapshot).issue(x, y, w, h, placementRule);
 }

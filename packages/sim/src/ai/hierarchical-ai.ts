@@ -3,20 +3,23 @@ import {
   type PlayerView, type SimCommand, type TechDef, type VisibleEntityView,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
-import { DIFFICULTIES, OrderBudget, type AIFrame } from './ai-context.js';
+import { DIFFICULTIES, isNavalBuilding, OrderBudget, type AIFrame } from './ai-context.js';
 import { BasePlanner } from './base-planner.js';
 import { CivicMicro } from './civic-micro.js';
+import { CoastSurvey } from './coast-survey.js';
 import { CountdownBattle } from './countdown-battle.js';
 import { CountdownStrategy, nextCountdownDecision } from './countdown-crisis.js';
 import { resolveCivDoctrine } from './civ-doctrine.js';
 import { developSettlement, marketInvestment } from './construction-priorities.js';
 import { EconomyManager } from './economy-manager.js';
 import { ImperialGovernance } from './imperial-governance.js';
+import { NavalAI } from './naval-ai.js';
 import { ScoutMemory } from './scout-memory.js';
 import { ResourceMemory } from './resource-memory.js';
 import { pricedResearch } from './research-planner.js';
 import { StrategicDirector } from './strategic-director.js';
 import { TacticalMicro } from './tactical-micro.js';
+import { WildlifeAI } from './wildlife-ai.js';
 
 let defaultRuleset: ContentRegistry | undefined;
 const byId = (a: VisibleEntityView, b: VisibleEntityView) => a.id - b.id;
@@ -30,6 +33,9 @@ class Seat {
   readonly civic = new CivicMicro();
   readonly base = new BasePlanner();
   readonly tactics = new TacticalMicro();
+  readonly navy = new NavalAI();
+  readonly coast = new CoastSurvey();
+  readonly wildlife = new WildlifeAI();
   readonly countdown = new CountdownStrategy();
   readonly countdownBattle = new CountdownBattle();
   countdownPhase?: string;
@@ -38,6 +44,8 @@ class Seat {
   readonly tacticalHistory: number[] = [];
   readonly defs = new Map<string, EntityDef>();
   buildings: EntityDef[] = [];
+  landBuildings: EntityDef[] = [];
+  port?: EntityDef;
   disabled = new Set<string>();
   uniqueUnits = new Set<string>();
   uniqueTechs = new Set<string>();
@@ -127,6 +135,9 @@ export class HierarchicalAIController implements IAIController {
           !def.tags.some(tag => tag === 'age_landmark' || tag === 'neutral_objective') &&
           AGE_ORDER.indexOf(def.age) <= AGE_ORDER.indexOf(input.age)) seat.buildings.push(def);
       }
+      seat.landBuildings = seat.buildings.filter(def => !isNavalBuilding(def));
+      seat.port = seat.buildings.find(d => d.footprint.placementRule === 'coastal' &&
+        d.production?.trainableIds.some(id => seat!.defs.get(id)?.tags.includes('ship')));
     }
     const defs = seat.defs;
     const own = [...input.ownEntities].sort(byId);
@@ -135,7 +146,7 @@ export class HierarchicalAIController implements IAIController {
     const memory = seat.memory;
     memory.observe(view, defs, this.registry.entities);
     const frame: AIFrame = {
-      view, rules, defs, enemyDefs: this.registry.entities, buildings: seat.buildings, disabled: seat.disabled,
+      view, rules, defs, enemyDefs: this.registry.entities, buildings: seat.landBuildings, disabled: seat.disabled,
       profile: seat.profile, civHooks: civ?.hooks,
       uniqueUnit: civ?.uniqueUnitId, uniqueUnits: seat.uniqueUnits, uniqueBuilding: civ?.uniqueBuildingId,
       techs: seat.techs, uniqueTechs: seat.uniqueTechs, researched,
@@ -143,11 +154,14 @@ export class HierarchicalAIController implements IAIController {
       safeLeg: (from, to) => memory.safeLeg(from, to),
       harvestJob: id => seat.economy.harvestJob(id),
       placeLandmark: def => seat.base.placeLandmark(frame, def),
-      own, workers: own.filter(e => !!defs.get(e.defId)?.gatherer),
+      own, workers: own.filter(e => {
+        const d = defs.get(e.defId);
+        return d?.gatherer && !d.tags.includes('ship');
+      }),
       army: own.filter(e => {
         const d = defs.get(e.defId);
         return d?.kind === 'unit' && d.combat && !d.gatherer &&
-          !d.tags.some(tag => tag === 'monk' || tag === 'healer' || tag === 'trade');
+          !d.tags.some(tag => tag === 'monk' || tag === 'healer' || tag === 'trade' || tag === 'ship');
       }),
       home: own.find(e => defs.get(e.defId)?.production?.canAdvanceAge) ??
         own.find(e => defs.get(e.defId)?.dropOffResources?.length) ?? own.find(e => defs.get(e.defId)?.gatherer),
@@ -178,7 +192,10 @@ export class HierarchicalAIController implements IAIController {
       seat.director.enactEdict(frame, plan, this.registry.edicts.values());
     }
     seat.civic.exchange(frame, plan.demand, plan.advance);
+    seat.wildlife.run(frame);
     seat.tactics.protectWorkers(frame);
+    seat.navy.run({ ...frame, buildings: seat.buildings }, memory, seat.base);
+    seat.coast.run(frame, seat.tactics.scoutMarch, seat.port, seat.base);
     const reserve = frame.workers.length && rules.microDepth ? 2 : 0;
     frame.budget.useTacticalLane(reserve);
     if (!crisis) {

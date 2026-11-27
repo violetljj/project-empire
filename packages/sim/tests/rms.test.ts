@@ -29,10 +29,16 @@ function battlefield(map: MapDocument) {
   const index = (x: number, y: number) => x + y * width;
   function occupy(x: number, y: number, w: number, h: number, block: boolean, kind: string) {
     requireMap(x >= 0 && y >= 0 && x + w <= width && y + h <= height, map, `${kind} outside map at ${x},${y}`);
+    const isFish = kind === 'shore_fish' || kind === 'deep_fish';
     for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
       const i = index(x + dx, y + dy);
       requireMap(!occupied[i], map, `${kind} overlaps ${kinds[i]} at ${x+dx},${y+dy}`);
-      requireMap(!water(map.terrain[i]!), map, `${kind} in water at ${x+dx},${y+dy}`);
+      if (isFish) {
+        const expected = kind === 'shore_fish' ? 'shallow_water' : 'deep_water';
+        requireMap(map.terrain[i] === expected, map, `${kind} on wrong water at ${x+dx},${y+dy}`);
+      } else {
+        requireMap(!water(map.terrain[i]!), map, `${kind} in water at ${x+dx},${y+dy}`);
+      }
       occupied[i] = 1;
       kinds[i] = kind;
       if (block) ground[i] = 0;

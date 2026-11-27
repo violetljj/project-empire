@@ -1,5 +1,6 @@
 import type { EntityDef, ResourceType, Vec2i, VisibleEntityView } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
+import { canHarvestOnLand, safeGatherLeg } from './harvest-sites.js';
 
 type Unit = VisibleEntityView;
 const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -117,7 +118,8 @@ export class WorkerShelter {
     const nodes = [...frame.view.visibleResources, ...frame.own].filter(node => {
       const def = frame.defs.get(node.defId);
       return def?.resourceNode && (node.resourceRemaining ?? 0) > 0 && (node.constructionProgress ?? 1) >= 1 &&
-        frame.safeLeg(host, node) && enemies.every(e => sq(e, node) > 5000 ** 2);
+        canHarvestOnLand(def, node, frame.view.playerId) && safeGatherLeg(frame, host, node) &&
+        enemies.every(e => sq(e, node) > 5000 ** 2);
     }).sort(nearest(host));
     const jobs = new Map<Unit, number[]>();
     const idle: number[] = [];

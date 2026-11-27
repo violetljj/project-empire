@@ -75,6 +75,7 @@ export function roleName(def: EntityDef | undefined, entity: EntityRenderState):
   if (entity.defId === 'villager') return VILLAGER_ROLES[entity.villagerRole ?? 'idle'];
   const tags = def?.tags ?? [];
   const roles = [
+    ['dock', '海军生产与渔获交付'], ['transport', '两栖运输'], ['fishing_boat', '渔业船只'], ['ship', '海军舰船'],
     ['trade', '贸易马车'], ['relic', '圣物'], ['villager', '平民工匠'], ['defense', '城防建筑'],
     ['town_center', '城镇中枢'], ['religious', '宗教建筑'], ['monk', '宗教单位'],
     ['camel', '骆驼骑兵'], ['cavalry', tags.includes('archer') ? '骑射单位' : '骑兵单位'],

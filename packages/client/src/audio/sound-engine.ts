@@ -1,6 +1,7 @@
 import type { AgeId, ArchStyleId } from '@empire/contracts';
 import { AmbienceBed } from './ambience-bed.js';
-import { FoleySynth } from './foley-synth.js';
+import { FoleySynth, type GunpowderSound } from './foley-synth.js';
+export type { GunpowderSound } from './foley-synth.js';
 import { MedievalMusic } from './medieval-music.js';
 import { ReverbBus, readAudioPreferences, volume, writeAudioPreferences } from './reverb-bus.js';
 
@@ -189,6 +190,7 @@ export class SoundEngine {
   playCannonBlast(pan?: number, gain?: number): void { this.sfx?.playCannonBlast(pan, gain); }
   playPetardBlast(): void { this.sfx?.playPetardBlast(); }
   playMatchlock(): void { this.sfx?.playMatchlock(); }
+  playGunpowder(kind: GunpowderSound): void { this.sfx?.playGunpowder(kind); }
   playRoyalEdictHorn(): void { this.sfx?.playRoyalEdictHorn(); }
   playPolicySwitch(): void { this.sfx?.playPolicySwitch(); }
   playDoctrineAdopt(): void { this.sfx?.playDoctrineAdopt(); }

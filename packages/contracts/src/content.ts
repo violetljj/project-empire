@@ -84,8 +84,18 @@ export const BuildingAuraDefSchema = z.object({
   spawnMaxNearby: z.number().int().min(1).optional(),
   isDomesticTradeHub: z.boolean().optional(),
   networkScalePerCopyPct: z.number().int().optional(),
+  shipRepairPerInterval: z.number().int().optional(),
 });
 export type BuildingAuraDef = z.infer<typeof BuildingAuraDefSchema>;
+
+export const WildlifeBehaviorDefSchema = z.object({
+  temperament: z.enum(['docile', 'timid', 'retaliatory', 'aggressive']),
+  aggroRadiusMilli: z.number().int().min(0).default(0),
+  leashRadiusMilli: z.number().int().min(1000).default(8000),
+  chaseSpeedMilliPerTick: z.number().int().min(20).default(92),
+  bountyGold: z.number().int().min(0).default(0),
+});
+export type WildlifeBehaviorDef = z.infer<typeof WildlifeBehaviorDefSchema>;
 
 export const EntityDefSchema = z.object({
   id: z.string(),
@@ -108,6 +118,7 @@ export const EntityDefSchema = z.object({
     passabilityMask: z.number().int().min(0),
     blocksMovement: z.boolean().default(false),
     isGate: z.boolean().default(false),
+    placementRule: z.enum(['land', 'coastal', 'shore_land']).optional(),
   }),
   health: z
     .object({
@@ -161,6 +172,7 @@ export const EntityDefSchema = z.object({
     })
     .optional(),
   buildingAura: BuildingAuraDefSchema.optional(),
+  wildlifeBehavior: WildlifeBehaviorDefSchema.optional(),
   canBuildTags: z.array(z.string()).optional(),
   prosperityPoints: z.number().int().min(0).optional(),
   isTradeWaystation: z.boolean().optional(),
@@ -338,10 +350,19 @@ export const MapTemplateDefSchema = z.object({
   id: z.string(),
   displayName: z.string(),
   description: z.string(),
-  biome: z.enum(['temperate', 'forest', 'golden_highland', 'riverlands', 'desert', 'alpine']),
+  biome: z.enum([
+    'temperate',
+    'forest',
+    'golden_highland',
+    'riverlands',
+    'desert',
+    'alpine',
+    'archipelago',
+    'mineral_crater',
+  ]),
   defaultSizeTiles: z.number().int().min(48).max(256).default(96),
-  waterCoveragePercent: z.number().int().min(0).max(60).default(5),
-  forestDensityPercent: z.number().int().min(5).max(75).default(22),
+  waterCoveragePercent: z.number().int().min(0).max(75).default(5),
+  forestDensityPercent: z.number().int().min(5).max(80).default(22),
   elevationBands: z.number().int().min(1).max(6).default(3),
   centerResourceCluster: z.boolean().default(false),
 });

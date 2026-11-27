@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-27T10:15:13.319Z",
+  "generatedAt": "2026-11-27T12:07:27.753Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -369,10 +369,10 @@
       "logicalKey": "castle",
       "archStyle": "west_europe",
       "age": "castle",
-      "category": "building_landmark",
+      "category": "building_monument",
       "footprintTiles": [
-        4,
-        4
+        5,
+        5
       ],
       "expectsTeamColor": true,
       "expectedAnimations": [],
@@ -401,8 +401,8 @@
       "age": "imperial",
       "category": "building_monument",
       "footprintTiles": [
-        5,
-        5
+        7,
+        7
       ],
       "expectsTeamColor": true,
       "expectedAnimations": [],
@@ -2187,6 +2187,252 @@
       "expectsTeamColor": false,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "wild_boar",
+      "url": "/assets/models/nature/wild_boar.glb",
+      "logicalKey": "wild_boar",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.95,
+        1.15
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "gray_wolf",
+      "url": "/assets/models/nature/gray_wolf.glb",
+      "logicalKey": "gray_wolf",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.85,
+        1.25
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "brown_bear",
+      "url": "/assets/models/nature/brown_bear.glb",
+      "logicalKey": "brown_bear",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        1.25,
+        1.55
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "desert_lion",
+      "url": "/assets/models/nature/desert_lion.glb",
+      "logicalKey": "desert_lion",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        1.05,
+        1.45
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "shore_fish",
+      "url": "/assets/models/nature/shore_fish.glb",
+      "logicalKey": "shore_fish",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.3,
+        1.3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "deep_fish",
+      "url": "/assets/models/nature/deep_fish.glb",
+      "logicalKey": "deep_fish",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.5,
+        1.5
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "dock",
+      "url": "/assets/models/buildings/dock.glb",
+      "logicalKey": "dock",
+      "archStyle": "generic",
+      "category": "building_landmark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "harbor_fort",
+      "url": "/assets/models/buildings/harbor_fort.glb",
+      "logicalKey": "harbor_fort",
+      "archStyle": "generic",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "fishing_boat",
+      "url": "/assets/models/units/fishing_boat.glb",
+      "logicalKey": "fishing_boat",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.1,
+        1.5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "transport_ship",
+      "url": "/assets/models/units/transport_ship.glb",
+      "logicalKey": "transport_ship",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "war_galley",
+      "url": "/assets/models/units/war_galley.glb",
+      "logicalKey": "war_galley",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.2,
+        2.2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "fire_ship",
+      "url": "/assets/models/units/fire_ship.glb",
+      "logicalKey": "fire_ship",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.2,
+        2.1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "demolition_raft",
+      "url": "/assets/models/units/demolition_raft.glb",
+      "logicalKey": "demolition_raft",
+      "archStyle": "generic",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.15,
+        1.75
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "cannon_galleon",
+      "url": "/assets/models/units/cannon_galleon.glb",
+      "logicalKey": "cannon_galleon",
+      "archStyle": "generic",
+      "category": "hero_elite",
+      "footprintTiles": [
+        1.65,
+        2.65
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
     }
   ],
   "textures": {
@@ -2335,6 +2581,20 @@
     "prop_ancient_ruins": "/assets/icons/props/prop_ancient_ruins.png",
     "prop_cliff_outcrop": "/assets/icons/props/prop_cliff_outcrop.png",
     "prop_hedgerow_bush": "/assets/icons/props/prop_hedgerow_bush.png",
-    "prop_stone_arch_bridge": "/assets/icons/props/prop_stone_arch_bridge.png"
+    "prop_stone_arch_bridge": "/assets/icons/props/prop_stone_arch_bridge.png",
+    "wild_boar": "/assets/icons/wild_boar.png",
+    "gray_wolf": "/assets/icons/gray_wolf.png",
+    "brown_bear": "/assets/icons/brown_bear.png",
+    "desert_lion": "/assets/icons/desert_lion.png",
+    "shore_fish": "/assets/icons/shore_fish.png",
+    "deep_fish": "/assets/icons/deep_fish.png",
+    "dock": "/assets/icons/dock.png",
+    "harbor_fort": "/assets/icons/harbor_fort.png",
+    "fishing_boat": "/assets/icons/fishing_boat.png",
+    "transport_ship": "/assets/icons/transport_ship.png",
+    "war_galley": "/assets/icons/war_galley.png",
+    "fire_ship": "/assets/icons/fire_ship.png",
+    "demolition_raft": "/assets/icons/demolition_raft.png",
+    "cannon_galleon": "/assets/icons/cannon_galleon.png"
   }
 }

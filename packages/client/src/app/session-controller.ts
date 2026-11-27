@@ -474,22 +474,21 @@ export class SessionController {
     world.onCombatHitFeedback = kind => this.audio.combatHit(kind);
     world.onDepositFeedback = () => sound.playDepositResource();
     world.onWorkTickFeedback = (kind) => sound.playWorkTick(kind);
-    world.onGunpowder = kind => kind === 'petard' ? sound.playPetardBlast() : sound.playMatchlock();
+    world.onGunpowder = kind => sound.playGunpowder(kind);
     game.minimap = new MinimapRenderer(minimapCanvas, map, (tx, ty) => {
       if (game.flareMode) placeMapFlare(tx, ty);
       else game.world?.cameraRig.focusOnTile(tx, ty);
     });
     const tc = snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
-    const focusTarget =
-      msg.scenarioId === 'slope_march' || msg.scenarioId === 'siege_battle'
-        ? { x: map.width * 0.5, y: map.height * 0.5 }
-        : tc
-          ? { x: tc.x / MILLI_TILE, y: tc.y / MILLI_TILE }
-          : { x: map.width * 0.5, y: map.height * 0.5 };
+    const transport = msg.scenarioId && snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'transport_ship');
+    const centralBattle = msg.scenarioId === 'slope_march' || msg.scenarioId === 'siege_battle';
+    const focus = transport ?? (centralBattle ? undefined : tc);
+    const focusTarget = focus ? { x: focus.x / MILLI_TILE, y: focus.y / MILLI_TILE } :
+      { x: map.width * 0.5, y: map.height * 0.5 };
     if (tc && !msg.scenarioId) {
       game.selectedIds.add(tc.id);
     } else if (msg.scenarioId) {
-      const firstUnit = snapshot.entities.find((e) => e.ownerId === 0 && e.kind === 'unit');
+      const firstUnit = transport ?? snapshot.entities.find((e) => e.ownerId === 0 && e.kind === 'unit');
       if (firstUnit) game.selectedIds.add(firstUnit.id);
     }
     world.cameraRig.focusOnTile(focusTarget.x, focusTarget.y);

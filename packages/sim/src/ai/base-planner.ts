@@ -3,6 +3,7 @@ import { milliToTile } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 import { districtPlacement } from './economic-districts.js';
 import { civicSiting } from './urban-planning.js';
+import { openDistricts, shoreRule, shoreline } from './site-placement.js';
 
 const VISION = 1;
 const OCCUPIED = 2;
@@ -35,10 +36,10 @@ class SiteMap {
     this.cells[i] = this.cells[i]! | flag;
   }
 
-  vision(e: VisibleEntityView, def: EntityDef): void {
+  vision(e: VisibleEntityView, def: EntityDef, freshSight: boolean): void {
     const cx = milliToTile(e.x), cy = milliToTile(e.y);
     // Moving observers can cross a tile between the engine's two sight updates.
-    const radius = Math.max(0, def.visionRadiusTiles - (def.locomotion ? 2 : 0));
+    const radius = Math.max(0, def.visionRadiusTiles - (def.locomotion && !freshSight ? 2 : 0));
     for (let dy = -radius; dy <= radius; dy++) {
       for (let dx = -radius; dx <= radius; dx++) {
         if (dx * dx + dy * dy <= radius * radius) this.mark(cx + dx, cy + dy, VISION);
@@ -167,12 +168,12 @@ class SiteMap {
   }
 }
 
-function observedMap(frame: AIFrame): SiteMap {
+function observedMap(frame: AIFrame, freshSight: boolean): SiteMap {
   const { view, defs } = frame;
   const sites = new SiteMap(view.mapWidth, view.mapHeight);
   for (const e of frame.own) {
     const def = defs.get(e.defId);
-    if (def) sites.vision(e, def);
+    if (def) sites.vision(e, def, freshSight);
   }
   for (const e of [...frame.own, ...view.visibleResources, ...view.visibleEnemies, ...(view.visibleObjectives ?? [])]) {
     const def = defs.get(e.defId);
@@ -215,11 +216,11 @@ function observedMap(frame: AIFrame): SiteMap {
 export class BasePlanner {
   // The view has no terrain or rejection events. Rotate away from a rejected footprint.
   private readonly attempted = new Map<string, number>();
-  private readonly submitted = new Map<string, { center: Vec2i; tick: number; delay: number }>();
+  private readonly submitted = new Map<string, { center: Vec2i; tick: number; delay: number; probe: number }>();
   private proposedLandmark?: { commands: AIFrame['budget']['commands']; tile: Vec2i; key: string; tick: number };
   private readonly siteProgress = new Map<number, { progress: number; since: number }>();
   private readonly reinforced = new Map<number, number>();
-  private cachedMap?: { frame: AIFrame; placements: number; sites: SiteMap };
+  private cachedMap?: { frame: AIFrame; placements: number; freshSight: boolean; sites: SiteMap };
 
   /** Resume abandoned or stalled foundations (e.g. builder killed, evacuated, or wedged). */
   resume(frame: AIFrame): void {
@@ -281,18 +282,23 @@ export class BasePlanner {
       } else if (frame.view.tick - previous.tick < previous.delay) return false;
     }
     const builders = fieldBuilders?.filter(e => frame.budget.available(e.id)) ?? this.availableBuilders(frame);
-    const site = this.selectSite(frame, def, builders, anchor, fieldBuilders ? 'field' : innerCity ? 'civic' : 'ordinary');
+    const probe = previous?.probe ?? 0;
+    const site = this.selectSite(frame, def, builders, anchor, fieldBuilders ? 'field' : innerCity ? 'civic' : 'ordinary', 8000, probe);
     if (!site) return false;
+    const center = { x: site.x * MILLI_TILE + (def.footprint.tilesX ?? 2) * 500,
+      y: site.y * MILLI_TILE + (def.footprint.tilesY ?? 2) * 500 };
+    const helpers = site.crew?.filter(w => w.id !== site.worker.id && distance2(w, center) <= 11_000 ** 2)
+      .sort((a, b) => distance2(a, center) - distance2(b, center) || a.id - b.id) ?? [];
+    const count = Math.min(5, Math.max(2, Math.floor(builders.length / 3)));
     const accepted = frame.budget.issue({
-      type: 'build', playerId: frame.view.playerId, builderIds: [site.worker.id],
+      type: 'build', playerId: frame.view.playerId, builderIds: [site.worker.id, ...helpers.slice(0, count - 1).map(w => w.id)],
       buildingDefId: def.id, tileX: site.x, tileY: site.y,
     }, def.cost);
     if (accepted) {
       this.attempted.set(site.key, frame.view.tick + 1200);
       this.submitted.set(def.id, {
-        center: { x: site.x * MILLI_TILE + (def.footprint.tilesX ?? 2) * 500,
-          y: site.y * MILLI_TILE + (def.footprint.tilesY ?? 2) * 500 },
-        tick: frame.view.tick, delay: previous ? Math.min(600, 2 * previous.delay) : frame.rules.cadence,
+        center, tick: frame.view.tick, probe: probe + 1,
+        delay: previous ? Math.min(shoreRule(def) ? 80 : 600, 2 * previous.delay) : frame.rules.cadence,
       });
     }
     return accepted;
@@ -335,28 +341,34 @@ export class BasePlanner {
   }
 
   private selectSite(frame: AIFrame, def: EntityDef, workers: VisibleEntityView[], anchor: VisibleEntityView | undefined,
-    purpose: 'ordinary' | 'civic' | 'landmark' | 'field', landmarkRadius = 8000) {
+    purpose: 'ordinary' | 'civic' | 'landmark' | 'field', landmarkRadius = 8000, probe = 0) {
     const { home, view } = frame;
     if (!home || !workers.length) return;
+    const w = def.footprint.tilesX ?? 2, h = def.footprint.tilesY ?? 2;
+    const large = Math.max(w, h) >= 5;
+    const freshSight = (large || shoreRule(def)) && (view.tick === 0 || view.tick % 2 === 1);
     // Different placement requests in this decision share the same sight and work lanes.
     const placements = frame.budget.commands.filter(c => c.type === 'build').length;
-    if (this.cachedMap?.frame !== frame || this.cachedMap.placements !== placements) {
-      this.cachedMap = { frame, placements, sites: observedMap(frame) };
+    if (this.cachedMap?.frame !== frame || this.cachedMap.placements !== placements || this.cachedMap.freshSight !== freshSight) {
+      this.cachedMap = { frame, placements, freshSight, sites: observedMap(frame, freshSight) };
     }
     const sites = this.cachedMap.sites;
     const defense = def.tags.includes('defense');
     const farm = !!def.resourceNode?.isFarm;
+    const shore = shoreRule(def) ? shoreline(frame, def, anchor, probe) : undefined;
+    if (shoreRule(def) && !shore) return;
     const foodDrops = farm ? frame.own.filter(e => (e.constructionProgress ?? 1) >= 1 &&
       frame.defs.get(e.defId)?.dropOffResources?.includes('food')) : [];
     const district = districtPlacement(frame, def);
     const city = civicSiting(frame, def);
     const landmark = purpose === 'landmark';
     const field = purpose === 'field' && anchor;
-    const foci = field ? [field] : foodDrops.length ? [...foodDrops] : [anchor && !defense ? anchor : home];
-    for (const point of landmark || field ? [] : [...district.anchors, ...(city?.centers ?? [])]) {
+    const foci: Vec2i[] = shore ? [shore.aim] : field ? [field] :
+      foodDrops.length ? [...foodDrops] : [anchor && !defense ? anchor : home];
+    for (const point of landmark || field || shore ? [] : [...district.anchors, ...(city?.centers ?? [])]) {
       if (foci.every(other => distance2(point, other) >= 6500 ** 2)) foci.push(point);
     }
-    const w = def.footprint.tilesX ?? 2, h = def.footprint.tilesY ?? 2;
+    if (large && !field && !landmark && !shore) openDistricts(frame, foci);
     const producer = !!def.production?.trainableIds.length;
     const accepts = def.dropOffResources;
     const logging = anchor && accepts?.includes('wood') && def.tags.includes('drop_off') &&
@@ -394,11 +406,13 @@ export class BasePlanner {
         for (let x = Math.max(0, tx - 12); x <= Math.min(view.mapWidth - w, tx + 12); x++) {
           const key = `${x},${y},${w},${h}`;
           if (this.attempted.has(key)) continue;
-          let score = sites.footprintPenalty(x, y, w, h, producer, farm);
+          // Ships leave through the nearest navigable water beside the footprint.
+          let score = sites.footprintPenalty(x, y, w, h, producer && def.footprint.placementRule !== 'coastal', farm);
           if (!Number.isFinite(score)) continue;
           const center = { x: x * MILLI_TILE + w * 500, y: y * MILLI_TILE + h * 500 };
           if (logging && distance2(center, anchor) > 4000 ** 2) continue;
           const radius2 = distance2(center, home);
+          if (shore && distance2(center, shore.origin) > 10_000 ** 2) continue;
           if (field && (radius2 < 7000 ** 2 || distance2(center, field) > 4000 ** 2)) continue;
           if (anchor && cluster && distance2(center, anchor) > (anchorAura.radiusTiles * MILLI_TILE) ** 2) continue;
           if (landmark && (radius2 < 4000 ** 2 || radius2 > landmarkRadius ** 2)) continue;
@@ -412,6 +426,7 @@ export class BasePlanner {
           // Build in concentric rings; drops sit just off the resource face.
           // Keep haul lanes clear even when a densely covered district is valuable.
           score = score * 20 + Math.abs(distance2(center, focus) - (ring * MILLI_TILE) ** 2) - influence * 5_000_000;
+          if (shore) score += distance2(center, shore.aim) * 18;
           if (city && insideCity) score -= city.weight * 3_000_000;
           if (landmark) {
             const dx = approach.x - home.x, dy = approach.y - home.y;
@@ -439,7 +454,7 @@ export class BasePlanner {
             }
             if (Number.isFinite(dockDistance)) score += dockDistance * 10;
           }
-          if (anchor && frame.defs.get(anchor.defId)?.resourceNode && !frame.defs.get(anchor.defId)?.resourceNode?.isFarm &&
+          if (!shore && anchor && frame.defs.get(anchor.defId)?.resourceNode && !frame.defs.get(anchor.defId)?.resourceNode?.isFarm &&
               def.tags.includes('drop_off') && distance2(center, anchor) > 4500 ** 2) continue;
           if (defense && hostile) {
             const dx = hostile.x - home.x, dy = hostile.y - home.y;
@@ -447,12 +462,14 @@ export class BasePlanner {
             score -= Math.trunc(((center.x - home.x) * dx + (center.y - home.y) * dy) / span) * MILLI_TILE;
           }
           if (unsafeBuildZones.some(zone => distance2(zone.enemy, center) < zone.radius2)) continue;
-          const approaches = landmark ? sites.buildingApproaches(x, y, w, h) : 0;
-          const crew: VisibleEntityView[] | undefined = landmark ? [] : undefined;
+          const approaches = landmark || large ? sites.buildingApproaches(x, y, w, h) : 0;
+          if ((landmark || large) && !approaches) continue;
+          const crew: VisibleEntityView[] | undefined = landmark || large ? [] : undefined;
           let siteScore = Infinity, builder: VisibleEntityView | undefined;
           for (const worker of workers) {
             const d = distance2(worker, center);
-            if (landmark && (d > 10_000 ** 2 || !(approaches & approachSide(worker, center)))) continue;
+            if ((large || landmark) && !(approaches & approachSide(worker, center))) continue;
+            if (landmark && d > 10_000 ** 2) continue;
             if (!frame.safeLeg(worker, center)) continue;
             // A solid foundation must leave the builder's whole collision disc outside it.
             const dx = Math.max(0, Math.abs(center.x - worker.x) - w * 500);
@@ -463,7 +480,7 @@ export class BasePlanner {
             const workScore = score + d * 2 + (worker.action === 'idle' ? 0 : 4_000_000);
             if (workScore < siteScore) { siteScore = workScore; builder = worker; }
           }
-          if (builder && (!crew || crew.length >= 2) && ((influenced && !bestInfluence) || siteScore < bestScore)) {
+          if (builder && (!landmark || crew!.length >= 2) && ((influenced && !bestInfluence) || siteScore < bestScore)) {
             bestScore = siteScore;
             bestInfluence = influenced;
             best = { x, y, worker: builder, key, crew };
