@@ -1,6 +1,7 @@
 import { AGE_ORDER, type MatchAnalytics, type RenderSnapshot, type SimEvent } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { SoundEngine } from '../audio/sound-engine.js';
+import { game } from '../app/game-state.js';
 import { campaignDialog } from './campaign-heraldry.js';
 import { buildTimelineSvg, CHART_METRICS, factionColor, formatMatchTime, type ChartMetric } from './postmatch-charts.js';
 import { getCivCrestSvg } from './svg-icons.js';
@@ -114,7 +115,7 @@ export class PostmatchModal {
   show(snapshot: RenderSnapshot, event: Extract<SimEvent, { type: 'game_over' }>, analytics?: MatchAnalytics): void {
     if (this.root.open) return;
     const viewer = snapshot.players.find(p => p.playerId === snapshot.viewerPlayerId)
-      ?? snapshot.players.find(p => p.playerId === 0);
+      ?? snapshot.players.find(p => p.playerId === game.localPlayerId);
     if (!viewer) return;
     const winner = snapshot.players.find(p => !p.defeated && p.team === event.winnerTeam);
     // In conquest and timed victories the simulation also keeps cross-team allied winners alive.
@@ -130,6 +131,10 @@ export class PostmatchModal {
     this.metric = 'score';
     this.setSaveStatus('');
     this.selectTab('overview');
+    for (const btn of this.root.querySelectorAll<HTMLButtonElement>('[data-save-replay], [data-download-replay], [data-watch]')) {
+      btn.hidden = game.multiplayer;
+    }
+    this.root.querySelector('[data-rematch]')!.textContent = game.multiplayer ? '返回联机大厅' : '再来一局';
     this.root.showModal();
     this.sound.playVictoryFanfare(won);
   }
@@ -179,7 +184,7 @@ export class PostmatchModal {
       row.insertCell().textContent = String(index + 1);
       const faction = row.insertCell();
       const seat = document.createElement('small');
-      const home = snapshot.viewerPlayerId < 0 ? 0 : snapshot.viewerPlayerId;
+      const home = snapshot.viewerPlayerId < 0 ? game.localPlayerId : snapshot.viewerPlayerId;
       seat.textContent = `${player.playerId + 1} 号 · 第 ${player.team + 1} 队${player.playerId === home ? ' · 我方' : ''}`;
       faction.append(factionLabel(this.civName(player.civId), player.colorIndex), seat);
       row.insertCell().textContent = this.registry.ages.get(player.age)?.displayName ?? player.age;

@@ -23,7 +23,7 @@ import { isBridgeProp, NavGrid } from './nav/nav-grid.js';
 import { emptyMatchAnalytics, MatchAnalyticsTracker } from './engine/match-analytics.js';
 import { placeStartingBuildings, startingResources } from './engine/match-setup.js';
 import { startCivHooks } from './systems/civ-hooks.js';
-import { initializeDiplomacy } from './systems/diplomacy.js';
+import { expireFlares, initializeDiplomacy } from './systems/diplomacy.js';
 import { FogOfWarSystem, VersionedDiplomacy } from './systems/fog.js';
 import { startRegicide } from './systems/victory.js';
 import { initializeForestConcealment } from './systems/tactics-m10b.js';
@@ -366,6 +366,7 @@ export class SimEngine {
       this.state.pendingEvents.length = 0;
     }
     this.tick++;
+    if (this.state.recentFlares.length) expireFlares(this.state, this.tick);
   }
 
   /** Advance the same match to its official ending, an absolute tick boundary, or mutual elimination. */

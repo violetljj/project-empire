@@ -6,6 +6,7 @@ import {
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 import { bindKeyboardInput } from './keyboard-input.js';
+import { formationDrag } from './formation-drag.js';
 import type { SessionController } from './session-controller.js';
 
 export { selectNextIdleVillager } from './keyboard-input.js';
@@ -43,6 +44,9 @@ function wallPath(start: Vec2i, end: Vec2i, horizontal: boolean): Vec2i[] {
 
 export function bindInputEvents(session: SessionController): void {
   const { devDrawer } = session;
+  const formation = formationDrag(ev => {
+    if (game.world) issueContextOrder(ev, canvas.getBoundingClientRect(), game.world, devDrawer);
+  });
   let lastClickTime = 0;
   let lastClickedEntityId: EntityId | null = null;
   let lastMiddleClickTime = 0;
@@ -192,6 +196,7 @@ export function bindInputEvents(session: SessionController): void {
 
     if (ev.button === 2) {
       cancelWallDrag();
+      if (!devDrawer.getBrush().active && formation.begin(ev, world)) return;
       issueContextOrder(ev, rect, world, devDrawer);
     }
   });
@@ -202,6 +207,8 @@ export function bindInputEvents(session: SessionController): void {
     pointerInsideWindow = true;
     const { world, currentMap } = game;
     if (atHome() || !world) return;
+    if (session.isModalOpen()) formation.cancel();
+    else if (formation.update(ev, false)) return;
     const rect = canvas.getBoundingClientRect();
     if (wallDrag) {
       if (wallDrag.defId !== game.pendingBuildDefId || session.isModalOpen()) cancelWallDrag();
@@ -269,6 +276,8 @@ export function bindInputEvents(session: SessionController): void {
   window.addEventListener('pointerup', (ev) => {
     if (atHome()) return;
     const { world, latestSnapshot } = game;
+    if (session.isModalOpen()) formation.cancel();
+    else if (ev.button === 2 && formation.update(ev, true)) return;
     if (wallDrag && ev.pointerId === wallDrag.id && ev.button === 0) {
       previewWall(ev);
       const { defId, cells } = wallDrag;
@@ -303,12 +312,12 @@ export function bindInputEvents(session: SessionController): void {
         if (hit) {
           const now = performance.now();
           if (
-            hit.ownerId === 0 &&
+            hit.ownerId === game.localPlayerId &&
             hit.kind === 'unit' &&
             hit.id === lastClickedEntityId &&
             now - lastClickTime < 340
           ) {
-            selectAllVisibleOfType(hit.defId, 0);
+            selectAllVisibleOfType(hit.defId, game.localPlayerId);
             showToast(
               `已选中屏幕内全部【${registry.entities.get(hit.defId)?.displayName ?? hit.defId}】`,
             );
@@ -327,7 +336,7 @@ export function bindInputEvents(session: SessionController): void {
 
         const boxed: EntityRenderState[] = [];
         for (const e of latestSnapshot.entities) {
-          if (e.ownerId !== 0 || e.kind !== 'unit') continue;
+          if (e.ownerId !== game.localPlayerId || e.kind !== 'unit') continue;
           const pos = world.getEntityWorldPosition(e.id);
           if (!pos) continue;
           const sp = world.cameraRig.projectWorldToScreen(pos, rect);
@@ -348,6 +357,7 @@ export function bindInputEvents(session: SessionController): void {
     dragMode = 'none';
   });
   cancelActiveDrags = () => {
+    formation.cancel();
     cancelWallDrag();
     cancelMiddleDrag();
     dragMode = 'none';
@@ -391,6 +401,7 @@ export function bindInputEvents(session: SessionController): void {
       // Native dialog navigation and dismissal retain their browser defaults.
       if (['KeyT', 'F9', 'Escape'].includes(ev.code)) ev.stopPropagation();
     } else if (ev.code === 'Escape' && !typing) {
+      formation.cancel();
       cancelWallDrag();
       if (game.flareMode) setFlareMode(false);
     }

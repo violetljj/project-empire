@@ -72,8 +72,8 @@ export class SelectionRings {
     return shadow;
   }
 
-  create(radius: number, color: THREE.Color, hover: boolean, waterborne = false): THREE.Mesh {
-    const key = color.getHexString() + (hover ? 'h' : 's') + (waterborne ? 'w' : '');
+  private ringInk(color: THREE.Color, hover: boolean, elevated: boolean): THREE.ShaderMaterial {
+    const key = color.getHexString() + (hover ? 'h' : 's') + (elevated ? 'w' : '');
     let material = this.inks.get(key);
     if (!material) {
       material = new THREE.ShaderMaterial({
@@ -84,7 +84,7 @@ export class SelectionRings {
         toneMapped: false,
         polygonOffset: true,
         polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-        vertexShader: waterborne ? `uniform float lift; varying vec2 vMark;
+        vertexShader: elevated ? `uniform float lift; varying vec2 vMark;
           void main() {
             vMark = position.xz;
             vec4 p = modelMatrix * vec4(position, 1.0);
@@ -109,7 +109,16 @@ export class SelectionRings {
       });
       this.inks.set(key, material);
     }
-    const ring = new THREE.Mesh(this.terrainPatch(radius * 1.15), material);
+    return material;
+  }
+
+  setElevated(ring: THREE.Mesh, elevated: boolean): void {
+    const { ink, hover } = (ring.material as THREE.ShaderMaterial).uniforms;
+    ring.material = this.ringInk(ink!.value, hover!.value === 1, elevated);
+  }
+
+  create(radius: number, color: THREE.Color, hover: boolean, waterborne = false): THREE.Mesh {
+    const ring = new THREE.Mesh(this.terrainPatch(radius * 1.15), this.ringInk(color, hover, waterborne));
     ring.scale.setScalar(radius * (hover ? 1.07 : 1.15));
     ring.renderOrder = 4;
     ring.visible = false;

@@ -3,7 +3,7 @@ import { FogState, TEAM_COLORS } from '@empire/contracts';
 import type { SelectionRings } from './selection-rings.js';
 
 interface MarkedUnit {
-  entity: { hp: number; wildlifeEnraged?: boolean };
+  entity: { hp: number; wildlifeEnraged?: boolean; mountedOnWallId?: number };
   root: THREE.Group;
   fog: { state: number };
   selectionRing: THREE.Mesh;
@@ -123,11 +123,12 @@ export class FactionUnitRings {
       if (!alert && (unit.selectionRing.visible || unit.factionColorIndex === undefined)) continue;
       const dye = alert ? -1 : unit.factionColorIndex!;
       const { x, z } = unit.root.position;
-      const y = entry.waterborne ? unit.root.position.y : 0;
+      const elevated = entry.waterborne || unit.entity.mountedOnWallId !== undefined;
+      const y = elevated ? unit.root.position.y : 0;
       const newSlot = entry !== this.order[count];
       if (newSlot || entry.x !== x || entry.y !== y || entry.z !== z || dye !== entry.dye) {
         const size = alert ? radius * 1.25 : radius;
-        this.batch.setMatrixAt(count, this.placement.makeScale(size, alert ? -1 : entry.waterborne ? 2 : 1, size).setPosition(x, y, z));
+        this.batch.setMatrixAt(count, this.placement.makeScale(size, alert ? -1 : elevated ? 2 : 1, size).setPosition(x, y, z));
         entry.x = x; entry.y = y; entry.z = z;
         moved = true;
       }

@@ -16,6 +16,7 @@ import type {
   ResourceBundle,
   ResourceType,
   RevealMode,
+  SimEvent,
   StartingResourcesMode,
   TurretUpgradeId,
   Vec2i,
@@ -35,8 +36,11 @@ interface SimVisibleEntityView extends VisibleEntityView {
   turretUpgradeProgress?: number;
 }
 
+export type TacticalCallout = (tick: number, kind: Extract<SimEvent, { type: 'tactical_callout' }>['kind'],
+  x: number, y: number) => void;
+
 export type QueuedOrder =
-  | { kind: 'move' | 'attack_move'; x: number; y: number; formation?: FormationType; slot?: Vec2i }
+  | { kind: 'move' | 'attack_move'; x: number; y: number; formation?: FormationType; slot?: Vec2i; facingMilliDeg?: number }
   | { kind: 'gather' | 'build' | 'attack' | 'repair'; targetId: EntityId };
 
 export interface SimEntity {
@@ -94,6 +98,7 @@ export interface SimEntity {
   // Garrison
   garrisonedIds: EntityId[];
   garrisonedInId?: EntityId;
+  mountedOnWallId?: EntityId;
   transportLanding?: Vec2i;
 
   // Civic / Gates / Trade (M4)

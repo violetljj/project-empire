@@ -3,6 +3,7 @@ import { isModelMesh } from '../assets/model-nodes.js';
 import { FogState } from '@empire/contracts';
 import { FOG_GLSL } from './terrain-builder.js';
 import { fogPaletteUniforms } from './scene-palette.js';
+import { swatchBases } from './entity-variety.js';
 
 type Slot = THREE.Material | THREE.Material[];
 
@@ -129,6 +130,8 @@ export class SceneryFog {
     const prior = cache.get(source);
     if (prior) return prior;
     const material = source.clone();
+    const swatch = swatchBases.get(mat);
+    if (!remembered && swatch) swatchBases.set(material, swatch);
     material.onBeforeRender = source.onBeforeRender;
     const key = source.customProgramCacheKey() + '/empire-scenery-fog';
     material.customProgramCacheKey = () => key;

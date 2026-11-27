@@ -4,8 +4,10 @@ import {
   SIM_TICK_MS,
   type AIDifficulty,
   type FormationType,
+  type LockstepTurnBundle,
   type MapDocument,
   type MatchAnalytics,
+  type NetRoomState,
   type RenderSnapshot,
   type ReplayDocument,
   type SimCommand,
@@ -24,6 +26,7 @@ import {
 } from './roster-builder.js';
 import { ReplayRuntime, replayRules, type ReplayRules } from './replay-runtime.js';
 import { RollingAutosave } from '../app/rolling-autosave.js';
+import { LockstepRuntime } from './lockstep-runtime.js';
 
 export type { MatchFormat } from './roster-builder.js';
 
@@ -50,6 +53,9 @@ export type ClientToWorkerMsg =
       showcase?: boolean;
     }
   | { type: 'command'; command: SimCommand }
+  | { type: 'init_lockstep'; room: NetRoomState; localPlayerId: number }
+  | { type: 'turn_bundle'; bundle: LockstepTurnBundle }
+  | { type: 'player_disconnected'; seatIndex: number; replacedByAI: boolean }
   | { type: 'set_speed'; speed: number }
   | { type: 'step_ticks'; ticks: number }
   | { type: 'set_debug_overlays'; enabled: boolean }
@@ -76,6 +82,7 @@ export interface ClientBattleSnapshot extends RenderSnapshot {
 }
 
 export type WorkerToClientMsg =
+  | { type: 'hash_report'; tick: number; stateHash: number }
   | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId; analytics?: MatchAnalytics }
   | { type: 'snapshot'; snapshot: ClientBattleSnapshot; analytics?: MatchAnalytics; discontinuity?: boolean }
   | { type: 'replay'; replay: ReplayDocument; requestId?: number }
@@ -88,6 +95,7 @@ let speedMultiplier = 1;
 let includeDebugOverlays = false;
 let timerId: number | null = null;
 let playback: ReplayRuntime | undefined;
+let lockstep: LockstepRuntime | undefined;
 let replaySource: ReplayDocument | undefined;
 let openingRules: ReplayRules = {};
 let scenarioId: SandboxScenarioId | undefined;
@@ -203,7 +211,7 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
 function emitSnapshot(discontinuity = false): void {
   if (!engine) return;
   const sim = engine;
-  if (viewerId !== 0 && !canObserve(sim)) {
+  if (!lockstep && viewerId !== 0 && !canObserve(sim)) {
     viewerId = 0;
     clearPresentation();
   }
@@ -212,7 +220,7 @@ function emitSnapshot(discontinuity = false): void {
   const analytics = snap.events.some(event => event.type === 'game_over') ? engine.getMatchAnalytics() : undefined;
   const msg: WorkerToClientMsg = { type: 'snapshot', snapshot: snap, analytics, discontinuity };
   self.postMessage(msg, [snap.fogGrid.buffer]);
-  if (!scenarioId && !playback && !sim.officialResult) autosave.update(sim.tick, () => currentReplay(sim));
+  if (!scenarioId && !playback && !lockstep && !sim.officialResult) autosave.update(sim.tick, () => currentReplay(sim));
 }
 
 function canObserve(sim: SimEngine): boolean {
@@ -242,6 +250,7 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   playbackSteps = 0;
   pendingCommands = [];
   playback = undefined;
+  lockstep = undefined;
   replaySource = undefined;
   openingRules = {};
   clearPresentation();
@@ -295,7 +304,21 @@ function startLoop() {
 }
 
 function receive(msg: ClientToWorkerMsg): void {
-  if (msg.type === 'init') {
+  if (msg.type === 'init_lockstep') {
+    const runtime = new LockstepRuntime(msg.room, msg.localPlayerId);
+    resetSession(runtime.engine);
+    lockstep = runtime;
+    viewerId = runtime.localPlayerId;
+    includeDebugOverlays = false;
+    openingRules = replayRules(msg.room.config);
+    postReady(runtime.engine);
+  } else if (msg.type === 'turn_bundle') {
+    if (lockstep?.apply(msg.bundle, stepBattle, (tick, stateHash) => {
+      self.postMessage({ type: 'hash_report', tick, stateHash } satisfies WorkerToClientMsg);
+    })) emitSnapshot();
+  } else if (msg.type === 'player_disconnected') {
+    if (msg.replacedByAI) lockstep?.replaceDisconnectedSeat(msg.seatIndex);
+  } else if (msg.type === 'init') {
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const players = msg.players ?? createRoster(registry, msg);
     const playerCount = players.length;
@@ -351,7 +374,7 @@ function receive(msg: ClientToWorkerMsg): void {
     playbackSteps = 0;
     emitSnapshot(true);
   } else if (msg.type === 'set_viewer') {
-    if (!engine || !canObserve(engine) || (msg.playerId !== -1 && !engine.players.has(msg.playerId))) return;
+    if (!engine || lockstep || !canObserve(engine) || (msg.playerId !== -1 && !engine.players.has(msg.playerId))) return;
     if (viewerId === msg.playerId) return;
     viewerId = msg.playerId;
     clearPresentation();
@@ -361,12 +384,13 @@ function receive(msg: ClientToWorkerMsg): void {
     const out: WorkerToClientMsg = { type: 'analytics', analytics: engine.getMatchAnalytics() };
     self.postMessage(out);
   } else if (msg.type === 'command') {
+    if (lockstep) return;
     const localHandoff = msg.command.type === 'set_player_autopilot' && msg.command.playerId === 0 && engine?.players.get(0)?.autopilotEnabled;
     if (!playback && (viewerId === 0 || localHandoff)) pendingCommands.push(msg.command);
   } else if (msg.type === 'set_speed') {
-    if (Number.isFinite(msg.speed)) speedMultiplier = Math.max(0, Math.min(16, msg.speed));
+    if (!lockstep && Number.isFinite(msg.speed)) speedMultiplier = Math.max(0, Math.min(16, msg.speed));
   } else if (msg.type === 'step_ticks') {
-    if (!engine) return;
+    if (!engine || lockstep) return;
     const count = Math.max(1, Math.min(200, Math.round(msg.ticks)));
     for (let i = 0; i < count; i++) {
       if (playback) playback.step(stepBattle);
@@ -374,6 +398,7 @@ function receive(msg: ClientToWorkerMsg): void {
     }
     emitSnapshot();
   } else if (msg.type === 'set_debug_overlays') {
+    if (lockstep) return;
     includeDebugOverlays = msg.enabled;
     emitSnapshot();
   } else if (msg.type === 'export_replay') {

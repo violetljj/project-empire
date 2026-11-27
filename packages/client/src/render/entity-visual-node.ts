@@ -27,6 +27,8 @@ export interface EntityVisualNode {
   modelHeight: number;
   cullRadius: number;
   groundMarks: THREE.Group;
+  contactShadow?: THREE.Mesh;
+  wallOffset?: number;
   selectionRing: THREE.Mesh;
   hoverRing: THREE.Mesh;
   prevPos: THREE.Vector3;

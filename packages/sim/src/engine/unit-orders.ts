@@ -4,6 +4,7 @@ import type { SimEngine } from '../engine.js';
 import { clearSweep, exitPoint, standingPoint, type TravelProfile } from '../nav/clearance.js';
 import { planRoute } from '../nav/march.js';
 import { canInteract, interactionPath } from '../systems/relic-monk.js';
+import { hasBattlements } from '../systems/wall-battlements.js';
 import type { SimEntity } from '../types.js';
 import { getElevationAtTile, type EngineState } from './engine-state.js';
 
@@ -148,10 +149,12 @@ export function stepGarrisonOrders(engine: SimEngine, state: EngineState): void 
       unit.waypoints = [];
       unit.action = 'idle';
       unit.garrisonedInId = host.id;
-      if (mobile) {
+      const wall = hasBattlements(hostDef);
+      if (wall) unit.mountedOnWallId = host.id;
+      if (mobile || wall) {
         unit.x = host.x;
         unit.y = host.y;
-        unit.z = host.z;
+        unit.z = host.z + (wall ? 1400 : 0);
       }
       host.garrisonedIds.push(id);
       host.garrisonedIds.sort((a, b) => a - b);
@@ -238,15 +241,24 @@ export function releaseGarrison(engine: SimEngine, host: SimEntity): void {
     // A new foundation can overlap the edge of the vehicle's disc. Start the
     // exit sweep from a clear point in the same tile, on this side of the wall.
     const hatch = mobile ? standingPoint(engine.nav, host, profile) : null;
+    const unoccupied = (p: Vec2i) => nearbyUnits.every(e => (e.x - p.x) ** 2 + (e.y - p.y) ** 2 >=
+      (profile.radius + (engine.getDefForEntity(e).footprint.radiusMilli ?? 300)) ** 2);
     const freeExit = (x: number, y: number) => {
       const p = standingPoint(engine.nav, { x, y }, profile);
-      return p && (!mobile || (hatch && clearSweep(engine.nav, hatch, p, profile))) &&
-        nearbyUnits.every(e => (e.x - p.x) ** 2 + (e.y - p.y) ** 2 >=
-        (profile.radius + (engine.getDefForEntity(e).footprint.radiusMilli ?? 300)) ** 2) ? p : null;
+      return p && (!mobile || (hatch && clearSweep(engine.nav, hatch, p, profile))) && unoccupied(p) ? p : null;
     };
     // Buildings keep the entry position. A vehicle unloads at its current position;
     // try a second ring when the immediate perimeter is occupied.
     let exit = mobile ? null : freeExit(unit.x, unit.y);
+    if (host.action === 'dead' && unit.mountedOnWallId !== undefined && host.garrisonedIds.length > 1) {
+      // Two archers drop to opposite sides of the same tile when their hulls fit.
+      const r = profile.radius;
+      for (const [dx, dy] of [[-r, 0], [r, 0], [0, -r], [0, r]] as const) {
+        const x = host.x + dx, y = host.y + dy;
+        const landing = freeExit(x, y);
+        if (landing?.x === x && landing.y === y) { exit = landing; break; }
+      }
+    }
     for (let r = 1; !exit && r <= (mobile ? 2 : 1); r++) {
       for (let y = top - r; y < bottom + r && !exit; y++) {
         for (let x = left - r; x < right + r && !exit; x++) {
@@ -255,9 +267,12 @@ export function releaseGarrison(engine: SimEngine, host: SimEntity): void {
         }
       }
     }
-    if (!exit && host.action === 'dead') exit = exitPoint(engine.nav, host, profile) ?? null;
+    if (!exit && host.action === 'dead') {
+      exit = exitPoint(engine.nav, host, profile, unit.mountedOnWallId !== undefined ? unoccupied : undefined) ?? null;
+    }
     if (!exit) { retained.push(id); continue; }
     unit.garrisonedInId = undefined;
+    unit.mountedOnWallId = undefined;
     unit.x = exit.x;
     unit.y = exit.y;
     unit.z = getElevationAtTile(engine.map, milliToTile(exit.x), milliToTile(exit.y)) * 750;

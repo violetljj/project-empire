@@ -2,6 +2,7 @@ import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId } from '@e
 import { SpatialHashGrid } from '@empire/math';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import type { CombatContext } from './combat.js';
+import { isInsideGarrison } from './wall-battlements.js';
 import { isHostile } from './diplomacy.js';
 import { canHideInForest, forestGrid, updateConcealment } from './tactics-m10b.js';
 
@@ -35,8 +36,8 @@ export class CombatFrame {
       if (e.action === 'dead') continue;
       const def = ctx.registry.entities.get(e.defId)!;
       if (def.health) {
-        if (e.garrisonedInId === undefined) this.expose(e);
-        else {
+        if (!isInsideGarrison(e)) this.expose(e);
+        if (e.garrisonedInId !== undefined) {
           const host = e.garrisonedInId;
           let units = this.occupants.get(host);
           if (!units) this.occupants.set(host, units = []);
@@ -63,9 +64,9 @@ export class CombatFrame {
     }
   }
 
-  private expose(entity: SimEntity): void {
+  private expose(entity: SimEntity, reposition = false): void {
     const { ownerId, x, y } = entity;
-    this.exposed.push(entity);
+    if (!reposition) this.exposed.push(entity);
     this.impactGrid?.insertOrUpdate(entity.id, x, y);
     const player = this.ctx.players.get(ownerId);
     if (!player) return;
@@ -75,7 +76,7 @@ export class CombatFrame {
       if (this.hostileGroups.size) this.hostileGroups.clear();
       return;
     }
-    group.targets.push(entity);
+    if (!reposition) group.targets.push(entity);
     group.minX = Math.min(group.minX, x);
     group.maxX = Math.max(group.maxX, x);
     group.minY = Math.min(group.minY, y);
@@ -108,19 +109,20 @@ export class CombatFrame {
     const originalSize = ids.length;
     for (let i = 0; i < ids.length; i++) {
       const units = this.occupants.get(ids[i]!);
-      if (units) for (const unit of units) ids.push(unit.id);
+      if (units) for (const unit of units) if (isInsideGarrison(unit)) ids.push(unit.id);
     }
     return ids.length === originalSize ? ids : ids.sort((a, b) => a - b);
   }
 
   died(entity: SimEntity): void {
-    this.ctx.onEntityDied(entity);
     const units = this.occupants.get(entity.id);
+    const onWall = units?.some(u => u.mountedOnWallId === entity.id) ?? false;
+    this.ctx.onEntityDied(entity);
     if (!units) return;
     this.occupants.delete(entity.id);
     for (const unit of units) {
       if (unit.garrisonedInId !== undefined || unit.action === 'dead') continue;
-      this.expose(unit);
+      this.expose(unit, onWall);
       if (unit.veteranRank === 3) this.promoted(unit);
     }
   }

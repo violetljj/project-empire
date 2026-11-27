@@ -386,18 +386,22 @@ function addVillagerCommands(sel: EntityRenderState[], p0: PlayerHudState, civ: 
     onClick: () => {
       const entityIds = sel.map(e => e.id);
       cancelWallConstruction(entityIds);
-      sendCommand({ type: 'stop', playerId: 0, entityIds });
+      sendCommand({ type: 'stop', playerId: game.localPlayerId, entityIds });
     },
   });
 }
 
 function addCivicCommands(building: EntityRenderState, p0: PlayerHudState, add: AddButton): void {
   const def = registry.getEntity(building.defId);
+  if (def.id === 'stone_wall' && building.garrisonCount) {
+    add({ title: '撤离城墙', costHtml: `城垛上的 ${building.garrisonCount} 名弓手下墙`, fallbackIconKey: 'shield',
+      onClick: () => sendCommand({ type: 'ungarrison', playerId: p0.playerId, buildingId: building.id }) });
+  }
   if (def.tags.includes('town_center')) {
     add({ title: building.townBellActive ? '解除复工' : '警钟避难', active: !!building.townBellActive,
       costHtml: '召集附近村民在城镇中心避难，解除后恢复原工作', fallbackIconKey: 'idle',
       onClick: () => {
-        sendCommand({ type: 'town_bell', playerId: 0, buildingId: building.id, ring: !building.townBellActive });
+        sendCommand({ type: 'town_bell', playerId: game.localPlayerId, buildingId: building.id, ring: !building.townBellActive });
         sound.playTownBell();
       },
     });
@@ -405,14 +409,14 @@ function addCivicCommands(building: EntityRenderState, p0: PlayerHudState, add: 
   if (def.resourceNode?.isFarm || ['mill', 'granary', 'ovoo_pasture'].includes(def.id)) {
     add({ title: '农田自动续耕', active: !!p0.autoReseedFarms, fallbackIconKey: 'food',
       costHtml: p0.autoReseedFarms ? '已开启，点击关闭' : '耗尽时按农田造价扣木续种，点击开启',
-      onClick: () => sendCommand({ type: 'toggle_auto_reseed', playerId: 0, enabled: !p0.autoReseedFarms }),
+      onClick: () => sendCommand({ type: 'toggle_auto_reseed', playerId: game.localPlayerId, enabled: !p0.autoReseedFarms }),
     });
   }
   if (def.footprint.isGate) {
     add({ title: building.gateLocked ? '解锁城门' : '锁定城门', active: !!building.gateLocked,
       fallbackIconKey: 'shield', costHtml: building.gateLocked ? '恢复友军通行' : '关门并禁止所有地面单位通行',
       onClick: () => {
-        sendCommand({ type: 'toggle_gate_lock', playerId: 0, buildingId: building.id, locked: !building.gateLocked });
+        sendCommand({ type: 'toggle_gate_lock', playerId: game.localPlayerId, buildingId: building.id, locked: !building.gateLocked });
         sound.playGateToggle();
       },
     });
@@ -432,7 +436,7 @@ function addCivicCommands(building: EntityRenderState, p0: PlayerHudState, add: 
         costLabel: buying ? '支付' : `实收 · 费率 ${fee}%`,
         onClick: () => {
           if (!affordable) { sound.playError(); showToast('库存不足，无法完成这笔交易', 'warn'); return; }
-          sendCommand({ type: 'market_trade', playerId: 0, action, resource, amount: 100 });
+          sendCommand({ type: 'market_trade', playerId: game.localPlayerId, action, resource, amount: 100 });
           sound.playTributeCoins();
         },
       });
@@ -484,7 +488,7 @@ function addTacticalCommands(sel: EntityRenderState[], addBtn: AddButton, update
     onClick: () => {
       setAttackMoveMode(!game.attackMoveMode);
       invalidateCommands();
-      if (game.attackMoveMode) showToast('攻击移动模式：左键目标区域出击，右键取消');
+      if (game.attackMoveMode) showToast('左键指定进攻目标，或右键拖动展开阵线；右键点按取消');
       updateHud();
     },
   });
@@ -496,7 +500,7 @@ function addTacticalCommands(sel: EntityRenderState[], addBtn: AddButton, update
     onClick: () => {
       sendCommand({
         type: 'set_formation',
-        playerId: 0,
+        playerId: game.localPlayerId,
         entityIds: sel.map((e) => e.id),
         formation: 'box',
       });
@@ -511,7 +515,7 @@ function addTacticalCommands(sel: EntityRenderState[], addBtn: AddButton, update
     onClick: () => {
       sendCommand({
         type: 'set_formation',
-        playerId: 0,
+        playerId: game.localPlayerId,
         entityIds: sel.map((e) => e.id),
         formation: 'staggered',
       });
@@ -526,7 +530,7 @@ function addTacticalCommands(sel: EntityRenderState[], addBtn: AddButton, update
     onClick: () => {
       sendCommand({
         type: 'set_formation',
-        playerId: 0,
+        playerId: game.localPlayerId,
         entityIds: sel.map((e) => e.id),
         formation: 'flank',
       });
@@ -538,7 +542,7 @@ function addTacticalCommands(sel: EntityRenderState[], addBtn: AddButton, update
     costHtml: '原地警戒',
     explicitKey: 'S',
     fallbackIconKey: 'stop',
-    onClick: () => sendCommand({ type: 'stop', playerId: 0, entityIds: sel.map((e) => e.id) }),
+    onClick: () => sendCommand({ type: 'stop', playerId: game.localPlayerId, entityIds: sel.map((e) => e.id) }),
   });
 }
 
@@ -583,7 +587,7 @@ export function renderCommandButtons(
   const first = sel[0];
   if (game.attackOrder === 'land_transport' && (sel.length !== 1 || first?.ownerId !== p0.playerId ||
       !first.garrisonCount || !registry.getEntity(first.defId).tags.includes('transport'))) setAttackOrder(null);
-  if (!first || first.ownerId !== 0) {
+  if (!first || first.ownerId !== game.localPlayerId) {
     commandPanelEl.hidden = true;
     vilBuildTabsEl.classList.add('hidden');
     if (lastCommandKey !== 'none') {

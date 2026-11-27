@@ -27,7 +27,7 @@ export function cancelWallConstruction(ids: readonly number[]): void {
 }
 
 export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolean): void {
-  const owner = game.latestSnapshot?.players.find(p => p.playerId === 0);
+  const owner = game.latestSnapshot?.players.find(p => p.playerId === game.localPlayerId);
   if (!owner || !game.worker || game.readOnly || game.matchEnded) return;
   const def = registry.resolveEntityDef(defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
     new Set(Object.values(owner.chosenAgeBranches ?? {})));
@@ -45,7 +45,7 @@ export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolea
   }
   if (!keepBuilding) cancelWallConstruction(builders);
   for (const [index, p] of tiles.entries()) {
-    sendCommand({ type: 'build', playerId: 0, buildingDefId: defId, builderIds: builders, tileX: p.x, tileY: p.y,
+    sendCommand({ type: 'build', playerId: game.localPlayerId, buildingDefId: defId, builderIds: builders, tileX: p.x, tileY: p.y,
       queued: keepBuilding || index > 0 });
   }
   if (keepBuilding || tiles.length > 17) {
@@ -163,7 +163,7 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
         showToast('请选择陆地或浅滩作为登陆点', 'warn');
         return true;
       }
-      landTransports(getSelectedEntities().filter(e => e.ownerId === 0 && isLoadedTransport(e, registry.getEntity(e.defId))), target, world);
+      landTransports(getSelectedEntities().filter(e => e.ownerId === game.localPlayerId && isLoadedTransport(e, registry.getEntity(e.defId))), target, world);
       setAttackOrder(null);
       invalidateCommands();
       updateHud();
@@ -175,12 +175,12 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       return true;
     }
     const unitIds = getSelectedEntities()
-      .filter(e => attackOrder === 'attack_ground' ? canAttackGround(e) : e.ownerId === 0 && e.kind === 'unit')
+      .filter(e => attackOrder === 'attack_ground' ? canAttackGround(e) : e.ownerId === game.localPlayerId && e.kind === 'unit')
       .map(e => e.id);
     if (target && unitIds.length) {
       const queued = attackOrder === 'attack_move' && ev.shiftKey;
       if (!queued) cancelWallConstruction(unitIds);
-      sendCommand({ type: attackOrder, playerId: 0, entityIds: unitIds, target, queued });
+      sendCommand({ type: attackOrder, playerId: game.localPlayerId, entityIds: unitIds, target, queued });
       world.spawnOrderPulse(target.x / MILLI_TILE, target.y / MILLI_TILE, 0xef4444);
       sound.playOrderAttack();
     }
@@ -198,7 +198,7 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       const tileY = Math.max(1, Math.min(currentMap.height - 2, Math.floor(pt.z)));
       sendCommand({
         type: 'debug_spawn_entity',
-        playerId: 0,
+        playerId: game.localPlayerId,
         ownerId: brush.ownerId,
         defId: brush.defId,
         tileX,
@@ -265,20 +265,24 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
 
 function relationTo(ownerId: number) {
   const players = game.latestSnapshot?.players;
-  const own = players?.find(p => p.playerId === 0);
+  const own = players?.find(p => p.playerId === game.localPlayerId);
   const other = players?.find(p => p.playerId === ownerId);
   if (!own || !other) return { mutual: false, friendly: false };
-  const friendly = ownerId === 0 || stanceToward(own, other) === 'ally';
-  return { friendly, mutual: friendly && (ownerId === 0 || stanceToward(other, own) === 'ally') };
+  const friendly = ownerId === game.localPlayerId || stanceToward(own, other) === 'ally';
+  return { friendly, mutual: friendly && (ownerId === game.localPlayerId || stanceToward(other, own) === 'ally') };
 }
 
 function passengersFor(sel: EntityRenderState[], target: EntityRenderState): EntityRenderState[] {
-  if (target.kind !== 'unit' || target.ownerId !== game.latestSnapshot?.viewerPlayerId) return [];
+  const wall = target.defId === 'stone_wall';
+  if ((!wall && target.kind !== 'unit') || target.ownerId !== game.localPlayerId) return [];
   const carrier = registry.getEntity(target.defId).garrison;
   if (!carrier) return [];
-  return sel.filter(e => e.ownerId === target.ownerId && e.kind === 'unit' && e.action !== 'dead' && e.id !== target.id &&
-    !registry.getEntity(e.defId).tags.includes('ship') &&
-    registry.getEntity(e.defId).tags.some(tag => carrier.allowedTags.includes(tag)));
+  return sel.filter(e => {
+    if (e.ownerId !== target.ownerId || e.kind !== 'unit' || e.action === 'dead' || e.id === target.id || e.mountedOnWallId !== undefined) return false;
+    const tags = registry.getEntity(e.defId).tags;
+    if (wall && (!tags.includes('archer') || tags.some(tag => ['cavalry', 'camel', 'siege'].includes(tag)))) return false;
+    return !tags.includes('ship') && tags.some(tag => carrier.allowedTags.includes(tag));
+  });
 }
 
 function seatCapacity(target: EntityRenderState): number {
@@ -299,7 +303,7 @@ function civicOrder(sel: EntityRenderState[], target: EntityRenderState, preferR
   const allied = relationTo(target.ownerId).mutual;
   const post = target.ownerId === GAIA_PLAYER_ID && def.tags.includes('neutral_market');
   const domestic = target.ownerId === game.latestSnapshot?.viewerPlayerId && def.buildingAura?.isDomesticTradeHub;
-  if ((post || domestic || (allied && target.ownerId !== 0 && def.tags.includes('market'))) &&
+  if ((post || domestic || (allied && target.ownerId !== game.localPlayerId && def.tags.includes('market'))) &&
       sel.some(e => registry.getEntity(e.defId).tags.includes('trade'))) return 'trade';
   const canRepair = allied && target.hp < target.maxHp && (target.kind === 'building' || def.tags.includes('siege')) &&
     sel.some(e => registry.getEntity(e.defId).tags.includes('villager'));
@@ -314,7 +318,7 @@ export function updateCivicHover(): void {
   if (!badge || game.attackOrder === 'land_transport') return;
   const target = game.latestSnapshot?.entities.find(e => e.id === badge.entityId);
   if (!target) return;
-  const sel = getSelectedEntities().filter(e => e.ownerId === 0);
+  const sel = getSelectedEntities().filter(e => e.ownerId === game.localPlayerId);
   if (!game.attackOrder && isLandingGround(game.currentMap, target) && !registry.getEntity(target.defId).tags.includes('ship') &&
       sel.some(e => isLoadedTransport(e, registry.getEntity(e.defId)))) return;
   const order = civicOrder(sel, target);
@@ -323,17 +327,19 @@ export function updateCivicHover(): void {
   else if (order === 'garrison') {
     const transport = registry.getEntity(target.defId).tags.includes('transport');
     const used = target.garrisonCount ?? 0, capacity = seatCapacity(target);
-    badge.subtitle = `${transport ? '载员' : '进驻'} ${used}/${capacity} · ${used >= capacity ? '已满载' : transport ? '右键登船' : '右键登车'}`;
+    const wall = target.defId === 'stone_wall';
+    badge.subtitle = `${wall ? '城垛' : transport ? '载员' : '进驻'} ${used}/${capacity} · ${used >= capacity ? '已满员' : wall ? '右键登墙' : transport ? '右键登船' : '右键登车'}`;
     if (!transport && target.hp < target.maxHp && getSelectedEntities().some(e => e.ownerId === target.ownerId && registry.getEntity(e.defId).tags.includes('villager'))) {
       badge.subtitle += ' · Shift+右键修理';
     }
   }
-  else if (target.ownerId > 0 && relationTo(target.ownerId).friendly) badge.subtitle = `友军 · ${target.hp}/${target.maxHp}`;
+  else if (target.ownerId >= 0 && target.ownerId !== game.localPlayerId && relationTo(target.ownerId).friendly) badge.subtitle = `友军 · ${target.hp}/${target.maxHp}`;
   else return;
   badge.accentColor = '#80bc9e';
 }
 
 export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): void {
+  if (game.readOnly || game.matchEnded || game.latestSnapshot?.viewerPlayerId !== game.localPlayerId) return;
   if (game.flareMode) { setFlareMode(false); return; }
   if (game.pendingBuildDefId || game.attackOrder) {
     if (game.pendingPlacement?.advance) devDrawer.cancelBrush();
@@ -349,7 +355,7 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     return;
   }
 
-  const sel = getSelectedEntities().filter((e) => e.ownerId === 0);
+  const sel = getSelectedEntities().filter((e) => e.ownerId === game.localPlayerId);
   if (sel.length === 0) return;
 
   const targetEntity = pickEntityAtScreen(ev.clientX, ev.clientY);
@@ -359,7 +365,7 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   if (sel.every((e) => e.kind === 'building')) {
     sendCommand({
       type: 'set_rally',
-      playerId: 0,
+      playerId: game.localPlayerId,
       buildingIds: sel.map((e) => e.id),
       target: targetMilli,
       targetEntityId: targetEntity?.id,
@@ -395,11 +401,11 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     } else if (order === 'repair') {
       const vils = units.filter(e => registry.getEntity(e.defId).tags.includes('villager')).map(e => e.id);
       if (!ev.shiftKey) cancelWallConstruction(vils);
-      sendCommand({ type: 'repair', playerId: 0, entityIds: vils, targetEntityId: targetEntity.id, queued: ev.shiftKey });
+      sendCommand({ type: 'repair', playerId: game.localPlayerId, entityIds: vils, targetEntityId: targetEntity.id, queued: ev.shiftKey });
       sound.playBuildPlace();
     } else if (order === 'trade') {
       const carts = units.filter(e => registry.getEntity(e.defId).tags.includes('trade'));
-      sendCommand({ type: 'trade', playerId: 0, entityIds: carts.map(e => e.id), targetMarketId: targetEntity.id });
+      sendCommand({ type: 'trade', playerId: game.localPlayerId, entityIds: carts.map(e => e.id), targetMarketId: targetEntity.id });
       sound.playOrderMove(registry.getEntity(carts[0]!.defId).tags);
     }
     if (order) { world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xd5ac57); return; }
@@ -409,7 +415,7 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       if (!ev.shiftKey) cancelWallConstruction(workers);
       sendCommand({
         type: 'gather',
-        playerId: 0,
+        playerId: game.localPlayerId,
         entityIds: workers,
         resourceEntityId: targetEntity.id,
         queued: ev.shiftKey,
@@ -426,10 +432,10 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   }
 
   if (!ev.shiftKey) cancelWallConstruction(unitIds);
-  if (targetEntity && targetEntity.ownerId >= 0 && targetEntity.ownerId !== 0 && !relationTo(targetEntity.ownerId).friendly) {
+  if (targetEntity && targetEntity.ownerId >= 0 && targetEntity.ownerId !== game.localPlayerId && !relationTo(targetEntity.ownerId).friendly) {
     sendCommand({
       type: 'attack_target',
-      playerId: 0,
+      playerId: game.localPlayerId,
       entityIds: unitIds,
       targetEntityId: targetEntity.id,
       queued: ev.shiftKey,
@@ -439,7 +445,7 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     return;
   }
 
-  sendCommand({ type: 'move', playerId: 0, entityIds: unitIds, target: targetMilli, queued: ev.shiftKey });
+  sendCommand({ type: 'move', playerId: game.localPlayerId, entityIds: unitIds, target: targetMilli, queued: ev.shiftKey });
   sound.playOrderMove(registry.getEntity(lead.defId).tags);
   world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0x48bb78);
 }

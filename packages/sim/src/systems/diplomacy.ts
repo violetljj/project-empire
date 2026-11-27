@@ -1,4 +1,4 @@
-import { SIM_TPS, type DiplomaticStance, type PlayerId, type SimCommand, type SimEvent } from '@empire/contracts';
+import { SIM_TPS, type AlliedFlareView, type DiplomaticStance, type PlayerId, type SimCommand, type SimEvent } from '@empire/contracts';
 import type { SimEngine } from '../engine.js';
 import type { EngineState } from '../engine/engine-state.js';
 import type { SimPlayerState } from '../types.js';
@@ -42,13 +42,37 @@ export function marketFeePercent(engine: SimEngine, player: SimPlayerState): num
 type Flare = Extract<SimEvent, { type: 'map_flare' }>;
 const flareRecipients = new WeakMap<Flare, Set<PlayerId>>();
 
+export function expireFlares(state: EngineState, tick: number): void {
+  const flares = state.recentFlares;
+  let count = 0;
+  while (count < flares.length && tick - flares[count]!.flare.tick >= 60 * SIM_TPS) count++;
+  if (count) flares.splice(0, count);
+}
+
+const NO_FLARES: readonly AlliedFlareView[] = Object.freeze([]);
+
+export function alliedFlares(engine: SimEngine, state: EngineState, player: SimPlayerState): readonly AlliedFlareView[] {
+  if (!state.recentFlares.length) return NO_FLARES;
+  const result: AlliedFlareView[] = [];
+  for (const { flare, recipients } of state.recentFlares) {
+    if (recipients.includes(player.playerId) && isMutualAlly(player, engine.players.get(flare.playerId)!)) {
+      result.push({ ...flare });
+    }
+  }
+  return result.length ? result : NO_FLARES;
+}
+
 type DiplomacyCommand = Extract<SimCommand, { type: 'set_diplomacy' | 'tribute' | 'map_flare' }>;
 export function executeDiplomacyCommand(engine: SimEngine, state: EngineState, player: SimPlayerState, cmd: DiplomacyCommand): void {
   const tick = engine.tick;
   if (cmd.type === 'map_flare') {
-    const event: Flare = { type: 'map_flare', tick, playerId: player.playerId, x: cmd.target.x, y: cmd.target.y };
-    const recipients = [...engine.players.values()].filter(p => isMutualAlly(player, p));
-    flareRecipients.set(event, new Set(recipients.map(p => p.playerId)));
+    const flare: AlliedFlareView = { tick, playerId: player.playerId, x: cmd.target.x, y: cmd.target.y,
+      intent: cmd.intent ?? 'ping', ...(cmd.note !== undefined && { note: cmd.note }) };
+    const recipients = [...engine.players.values()].filter(p => p !== player && isMutualAlly(player, p))
+      .map(p => p.playerId).sort((a, b) => a - b);
+    state.recentFlares.push({ flare, recipients });
+    const event: Flare = { type: 'map_flare', ...flare };
+    flareRecipients.set(event, new Set([player.playerId, ...recipients]));
     state.pendingEvents.push(event);
     return;
   }
@@ -75,7 +99,7 @@ export function executeDiplomacyCommand(engine: SimEngine, state: EngineState, p
 }
 
 /** A snapshot consumes ordinary events once; each ally can read their own copy of a live flare. */
-export function takeSnapshotEvents(state: EngineState, viewer: PlayerId, tick: number): SimEvent[] {
+export function takeSnapshotEvents(engine: SimEngine, state: EngineState, viewer: PlayerId): SimEvent[] {
   const events: SimEvent[] = [];
   for (const event of state.pendingEvents.splice(0)) {
     if (event.type !== 'map_flare') {
@@ -83,8 +107,9 @@ export function takeSnapshotEvents(state: EngineState, viewer: PlayerId, tick: n
       continue;
     }
     const recipients = flareRecipients.get(event);
-    if (!recipients || tick - event.tick > 5 * SIM_TPS) continue;
-    if (recipients.delete(viewer)) events.push(event);
+    if (!recipients || engine.tick - event.tick > 5 * SIM_TPS) continue;
+    const player = engine.players.get(viewer);
+    if (recipients.delete(viewer) && player && isMutualAlly(player, engine.players.get(event.playerId)!)) events.push({ ...event });
     if (recipients.size) state.pendingEvents.push(event);
   }
   return events;

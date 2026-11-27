@@ -46,6 +46,7 @@ export class TickPipeline {
     };
     this.combat = {
       ...shared, events: state.pendingEvents, spatial, projectiles: engine.projectiles, influenceBonusPct,
+      tacticalCallout: state.tacticalCallout,
       concealableUnits: entities.roster.concealableUnits,
       elevation: map.elevation, mapWidth: map.width, nextProjectileId: () => state.nextProjectileSeq++,
       isTileVisible: (id, x, y) => engine.fog.isTileVisibleForPlayer(id, x, y),

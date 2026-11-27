@@ -12,6 +12,8 @@ function sample(id: number, channel: number): number {
 }
 
 type Pigment = readonly [red: number, green: number, blue: number];
+// These exact material siblings differ only in their linear diffuse colour.
+export const swatchBases = new WeakMap<THREE.Material, THREE.MeshStandardMaterial>();
 // Linear multipliers retain the original painted albedo, grain and PBR response.
 const leaves: Pigment[] = [[1.16,1.04,.79], [.90,1.06,.88], [.73,.88,.93], [.96,1,.98], [1.54,.85,.55]];
 const blossoms: Pigment[] = [[1.07,1,.98],[1.05,.91,.90],[1,.94,1.06],[.99,1.06,1.02],[1.08,.89,.97]];
@@ -201,6 +203,7 @@ export class EntityVariety {
     mat.onBeforeCompile = source.onBeforeCompile;
     mat.customProgramCacheKey = source.customProgramCacheKey;
     mat.color.multiply(tint);
+    swatchBases.set(mat, source);
     variants.set(key, mat);
     return mat;
   }

@@ -22,6 +22,7 @@ import { computeInfluenceBonuses } from '../systems/influence.js';
 import { effectiveMarketPrices } from '../systems/trade-civic.js';
 import { hashTacticsEntity, isEntityVisible, tacticsObservation } from '../systems/tactics-m10b.js';
 import type { SimEntity } from '../types.js';
+import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { EngineState } from './engine-state.js';
 import { resolveQueuedWaypoint } from './order-queue.js';
 import { computePowerRatings } from './power-rating.js';
@@ -39,6 +40,21 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
   h.writeInt(state.marketPrices.wood);
   h.writeInt(state.marketPrices.stone);
   h.writeInt(state.lastAttackAlertTick.size);
+  if (state.recentFlares.length) {
+    h.writeString('flares');
+    h.writeInt(state.recentFlares.length);
+    for (const { flare, recipients } of state.recentFlares) {
+      h.writeInt(flare.tick);
+      h.writeInt(flare.playerId);
+      h.writeInt(flare.x);
+      h.writeInt(flare.y);
+      h.writeString(flare.intent);
+      h.writeInt(flare.note === undefined ? -1 : flare.note.length);
+      if (flare.note !== undefined) h.writeString(flare.note);
+      h.writeInt(recipients.length);
+      for (const playerId of recipients) h.writeInt(playerId);
+    }
+  }
   state.seasons?.hash(h);
   if (state.treatyRemainingTicks > 0) {
     h.writeString('treaty');
@@ -138,6 +154,10 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
         h.writeString(order.formation ?? '');
         h.writeInt(order.slot?.x ?? -1);
         h.writeInt(order.slot?.y ?? -1);
+        if (order.facingMilliDeg !== undefined) {
+          h.writeString('lineFacing');
+          h.writeInt(order.facingMilliDeg);
+        }
       }
     }
     h.writeInt(e.gatherTargetId ?? -1);
@@ -170,6 +190,10 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
       h.writeInt(paid.stone);
     }
     h.writeInt(e.garrisonedInId ?? -1);
+    if (e.mountedOnWallId !== undefined) {
+      h.writeString('wallTop');
+      h.writeInt(e.mountedOnWallId);
+    }
     h.writeInt(e.gateLocked ? 1 : 0);
     h.writeInt(e.gateOpen ? 1 : 0);
     h.writeInt(e.townBellActive ? 1 : 0);
@@ -274,7 +298,7 @@ export function getRenderSnapshot(
   const influence = computeInfluenceBonuses(engine);
 
   for (const e of engine.entities.values()) {
-    if (e.action === 'dead' || (!observer && e.garrisonedInId !== undefined)) continue;
+    if (e.action === 'dead' || (!observer && isInsideGarrison(e))) continue;
     const def = engine.getDefForEntity(e);
     const owner = engine.players.get(e.ownerId);
 
@@ -349,6 +373,7 @@ export function getRenderSnapshot(
       carryType: e.carryType,
       carryAmount: e.carryAmount,
       garrisonCount: e.garrisonedIds.length,
+      ...(e.mountedOnWallId !== undefined && { mountedOnWallId: e.mountedOnWallId }),
       gateLocked: e.gateLocked,
       gateOpen: e.gateOpen,
       townBellActive: e.townBellActive,
@@ -427,7 +452,10 @@ export function getRenderSnapshot(
     prosperityTier: p.prosperityTier ?? 0,
   }));
 
-  const events = observer ? structuredClone([...state.pendingEvents]) : takeSnapshotEvents(state, viewerPlayerId, engine.tick).filter(event => {
+  const events = observer ? structuredClone([...state.pendingEvents]) : takeSnapshotEvents(engine, state, viewerPlayerId).filter(event => {
+    if (event.type === 'tactical_callout') {
+      return fogGrid[milliToTile(event.y) * engine.map.width + milliToTile(event.x)] === FogState.VISIBLE;
+    }
     if (event.type !== 'under_attack' || event.playerId === viewerPlayerId) return true;
     // Another player may request their snapshot later in the same tick.
     if (engine.tick - event.tick <= 5 * SIM_TPS) state.pendingEvents.push(event);

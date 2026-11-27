@@ -231,6 +231,7 @@ export interface TerrainRig {
   fullyVisible: THREE.IUniform<boolean>;
   updateFog: (fogGrid: Uint8Array) => void;
   updateWater: (elapsedSec: number) => void;
+  updateView: (camera: THREE.OrthographicCamera) => void;
   getHeightAtWorld: (wx: number, wz: number) => number;
   getWaterHeightAtWorld: (wx: number, wz: number) => number;
   getNormalAtWorld: (wx: number, wz: number, target?: THREE.Vector3) => THREE.Vector3;
@@ -648,7 +649,9 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     waterFlow: number[] = [],
     waterIndices: number[] = [];
   const waterField = map.terrain.some(isWater) ? buildWaterField(map) : null;
+  const waterRows = new Uint32Array(h + 1);
   for (let z = 0; z < h; z++) {
+    waterRows[z] = waterIndices.length;
     for (let x = 0; x < w; x++) {
       const tile = z * w + x;
       const kind = map.terrain[tile];
@@ -712,10 +715,15 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   waterGeo.setAttribute('aWater', new THREE.Float32BufferAttribute(waterInfo, 3));
   waterGeo.setAttribute('aFlow', new THREE.Float32BufferAttribute(waterFlow, 2));
   waterGeo.setIndex(waterIndices);
+  waterRows[h] = waterIndices.length;
   const waterMat = createRiverMaterial({ ...fogUniforms, fullyVisible }, FOG_GLSL, environment, biome);
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.visible = waterIndices.length > 0;
   group.add(waterMesh);
+  geo.computeBoundingBox();
+  if (waterIndices.length) waterGeo.computeBoundingBox();
+  const minY = Math.min(geo.boundingBox!.min.y, waterGeo.boundingBox?.min.y ?? Infinity);
+  const maxY = Math.max(geo.boundingBox!.max.y, waterGeo.boundingBox?.max.y ?? -Infinity);
 
   return {
     group,
@@ -724,6 +732,20 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     fogTexture,
     fullyVisible,
     updateFog,
+    updateView(camera) {
+      // Both index buffers are sorted by map row. Intersect the four parallel
+      // corner rays with the entire elevation range; only these rows can reach the screen.
+      const m = camera.matrixWorld.elements, p = camera.projectionMatrixInverse.elements;
+      const slope = m[10]! / m[9]!;
+      const right = m[2]! - slope * m[1]!, up = m[6]! - slope * m[5]!;
+      const centre = m[14]! - slope * m[13]! + p[12]! * right + p[13]! * up;
+      const reach = Math.abs(p[0]! * right) + Math.abs(p[5]! * up);
+      const low = Math.min(slope * minY, slope * maxY), high = Math.max(slope * minY, slope * maxY);
+      const start = THREE.MathUtils.clamp(Math.floor(centre + low - reach) - 1, 0, h);
+      const end = THREE.MathUtils.clamp(Math.ceil(centre + high + reach) + 1, 0, h);
+      geo.setDrawRange(start * w * 6, (end - start) * w * 6);
+      waterGeo.setDrawRange(waterRows[start]!, waterRows[end]! - waterRows[start]!);
+    },
     updateWater(elapsedSec) {
       fieldTime.value = elapsedSec;
       waterMat.uniforms.uTime!.value = elapsedSec;

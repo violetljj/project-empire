@@ -1,6 +1,7 @@
 import { FogState, MILLI_TILE, type RenderSnapshot, type SimEvent, type VictoryCountdown } from '@empire/contracts';
 import { game, registry, sound } from '../app/game-state.js';
 import { RESOURCE_ZH } from '../app/entity-presentation.js';
+import { signalLabels } from './flare-wheel.js';
 
 export const victoryObjective: Record<VictoryCountdown['kind'], string> = {
   wonder: '帝国奇观', relics: '全圣物', sacred_sites: '圣地控制',
@@ -62,13 +63,14 @@ function describe(event: SimEvent, snapshot: RenderSnapshot): Report | undefined
       const building = snapshot.entities.find(e => e.id === event.entityId);
       if (!building) return;
       const tile = Math.floor(building.y / MILLI_TILE) * snapshot.mapWidth + Math.floor(building.x / MILLI_TILE);
-      if (building.ownerId !== 0 && snapshot.fogGrid[tile] !== FogState.VISIBLE) return;
+      if (building.ownerId !== snapshot.viewerPlayerId && snapshot.fogGrid[tile] !== FogState.VISIBLE) return;
       return { text: `${realm(event.ownerId)}的${registry.entities.get(event.defId)?.displayName ?? event.defId}已建成`, place: building };
     }
     case 'map_flare': {
       const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE;
       sound.playMapFlare();
-      return { text: `${realm(event.playerId)}标记战场信号（${Math.floor(x)}, ${Math.floor(z)}）`, place: event };
+      const [icon, label] = signalLabels[event.intent ?? 'ping'];
+      return { text: `${icon} ${realm(event.playerId)} · ${event.note || label}（${Math.floor(x)}, ${Math.floor(z)}）`, place: event };
     }
   }
 }
@@ -90,6 +92,13 @@ export class EventTicker {
       const element = document.createElement(place ? 'button' : 'div');
       element.className = 'battle-report';
       element.textContent = text;
+      if (event.type === 'map_flare') {
+        element.dataset.intent = event.intent ?? 'ping';
+        const badge = document.createElement('b');
+        badge.className = 'flare-badge';
+        badge.textContent = snapshot.viewerPlayerId < 0 ? '通联' : event.playerId === snapshot.viewerPlayerId ? '我方' : '盟友';
+        element.prepend(badge);
+      }
       if (place) {
         const { x, y } = place;
         element.title = locationLabel ?? '移至事发地点';

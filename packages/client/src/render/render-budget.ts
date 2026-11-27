@@ -5,6 +5,7 @@ import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 // to propagate its matrices to its meshes, sockets and bones.
 export class EntityGroup extends THREE.Group {
   private matrixDirty = true;
+  matrixVersion = 0;
   retiring = false;
 
   invalidateMatrix(): void { this.matrixDirty = true; }
@@ -12,6 +13,7 @@ export class EntityGroup extends THREE.Group {
   override updateMatrixWorld(force?: boolean): void {
     if (!this.visible || (!force && !this.matrixDirty && !this.retiring)) return;
     super.updateMatrixWorld(true);
+    this.matrixVersion++;
     this.matrixDirty = false;
   }
 }

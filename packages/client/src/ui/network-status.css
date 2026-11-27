@@ -1,0 +1,8 @@
+#net-status {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px;
+  font: 600 11px/1.4 var(--font-sans); color: var(--ivory); white-space: nowrap;
+}
+#net-status[hidden] { display: none; }
+#net-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--emerald); }
+#net-status[data-alert] { color: #ffe4c2; background: #722f37; border-radius: 4px; }
+#net-status[data-alert]::before { background: #ffab7c; }

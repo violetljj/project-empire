@@ -69,7 +69,7 @@ export class EntityFrame {
 
     const position = root.position;
     let distance = 0;
-    const canWalkOnIce = (this.ice > 0 || this.iceChanged) && !node.waterborne &&
+    const canWalkOnIce = (this.ice > 0 || this.iceChanged) && !node.waterborne && entity.mountedOnWallId === undefined &&
       (entity.kind === 'unit' || node.resource?.isAnimal === true);
     const refreshIce = canWalkOnIce && (this.iceChanged || this.ice > 0 && node.inView && !wasInView);
     if (!node.building && (!wasRendered || position.x !== targetPos.x || position.z !== targetPos.z ||

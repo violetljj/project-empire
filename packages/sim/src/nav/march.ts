@@ -1,10 +1,11 @@
 import { type EntityDef, type FormationType, type Vec2i } from '@empire/contracts';
-import { milliToTile, tileToMilliCenter } from '@empire/math';
+import { cosDegMilli, milliToTile, sinDegMilli, tileToMilliCenter } from '@empire/math';
 import type { SimEntity } from '../types.js';
 import { clearSweep, standingPoint, type TravelProfile } from './clearance.js';
 import { findClearancePath } from './clearance-path.js';
 import { FlowFieldCache, type FlowField } from './flow-field.js';
 import { FormationPlanner } from './formation.js';
+import { planDrawnLine } from './line-deploy.js';
 import type { NavGrid } from './nav-grid.js';
 
 export function centroid(units: readonly Vec2i[]): Vec2i {
@@ -18,6 +19,7 @@ interface MarchGroup {
   size: number;
   target: Vec2i;
   facing: Vec2i;
+  arrivalFacingMilliDeg?: number;
   attackMove: boolean;
 }
 export interface MarchOrder {
@@ -90,10 +92,18 @@ export class MarchPlanner {
   constructor(readonly nav: NavGrid) { this.fields = new FlowFieldCache(nav); }
 
   issue(units: SimEntity[], target: Vec2i, formation: FormationType, attackMove: boolean,
-        team: number, getDef: (e: SimEntity) => EntityDef, facing?: Vec2i): void {
+        team: number, getDef: (e: SimEntity) => EntityDef, facing?: Vec2i,
+        deployment?: { facingMilliDeg: number; lineEnd?: Vec2i }): void {
     if (units.length === 0) return;
     const center = centroid(units);
-    const group = { size: units.length, target, attackMove, facing: facing ?? { x: target.x - center.x, y: target.y - center.y } };
+    const end = deployment?.lineEnd;
+    const group: MarchGroup = { size: units.length, target: end ? centroid([target, end]) : target,
+      attackMove, facing: facing ?? { x: target.x - center.x, y: target.y - center.y } };
+    if (deployment) {
+      group.arrivalFacingMilliDeg = deployment.facingMilliDeg;
+      const deg = deployment.facingMilliDeg / 1000;
+      group.facing = { x: cosDegMilli(deg), y: sinDegMilli(deg) };
+    }
     const counts = new Map<number, number>();
     const members = units.map(e => {
       const def = getDef(e);
@@ -101,14 +111,15 @@ export class MarchPlanner {
       counts.set(mask, (counts.get(mask) ?? 0) + 1);
       return { id: e.id, x: e.x, y: e.y, rank: def.formationRank, radius: def.footprint.radiusMilli ?? 300 };
     });
-    const slots = FormationPlanner.plan(members, target, formation, group.facing);
+    const slots = end && deployment ? planDrawnLine(members, target, end, deployment.facingMilliDeg)
+      : FormationPlanner.plan(members, target, formation, group.facing);
     const reservations = new Map<number, Reserved[]>();
     for (const e of units) {
       const def = getDef(e);
       const mask = def.footprint.passabilityMask;
       const profile = { mask, team, radius: def.footprint.radiusMilli ?? 300 };
       const shared = counts.get(mask)! >= 12;
-      const field = shared ? this.fields.get(target, mask, team) : null;
+      const field = shared ? this.fields.get(group.target, mask, team) : null;
       const reserved = reservations.get(mask) ?? [];
       reservations.set(mask, reserved);
       const requested = slots.get(e.id)!;
