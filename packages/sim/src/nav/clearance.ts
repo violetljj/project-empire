@@ -48,16 +48,18 @@ export function clearSweep(nav: NavGrid, a: Vec2i, b: Vec2i, profile: TravelProf
   // An ordinary movement step fits in at most four tiles. If those are open,
   // so is the centreline, including both incident tiles at a diagonal corner.
   if (x1 - x0 <= 1 && y1 - y0 <= 1) {
-    let checkedLine = false;
-    for (let ty = y0; ty <= y1; ty++) {
-      for (let tx = x0; tx <= x1; tx++) {
-        if (nav.isWalkable(tx, ty, mask, team, excludedTiles)) continue;
-        if (!clearsTile(a, b, tx * MILLI_TILE, ty * MILLI_TILE, radius)) return false;
-        if (!checkedLine && !nav.canTravel(a, b, mask, team, excludedTiles)) return false;
-        checkedLine = true;
-      }
+    let blocked = nav.blockedQuad(x0, y0, x1, y1, mask, team, excludedTiles);
+    if (!blocked) return true;
+    while (blocked) {
+      const bit = 31 - Math.clz32(blocked);
+      const tx = x0 + ((bit >> 2) & 1), ty = y0 + (bit >> 3);
+      if (!clearsTile(a, b, tx * MILLI_TILE, ty * MILLI_TILE, radius)) return false;
+      blocked ^= 1 << bit;
     }
-    return true;
+    // A positive-radius capsule entirely in one centre tile already checked
+    // its endpoints against every blocked tile. Only tile crossings need DDA.
+    return (radius > 0 && milliToTile(a.x) === milliToTile(b.x) && milliToTile(a.y) === milliToTile(b.y)) ||
+      nav.canTravel(a, b, mask, team, excludedTiles);
   }
   if (!excludedTiles) {
     if (nav.inBounds(x0, y0) && nav.inBounds(x1, y1)) {

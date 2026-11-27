@@ -10,6 +10,12 @@ class TickRoster {
   readonly actors: SimEntity[] = [];
   readonly wildlife: SimEntity[] = [];
   readonly waystations: SimEntity[] = [];
+  readonly healers: SimEntity[] = [];
+  readonly monasteries: SimEntity[] = [];
+  readonly relics: SimEntity[] = [];
+  readonly sacredSites: SimEntity[] = [];
+  readonly wonders: SimEntity[] = [];
+  readonly forces: SimEntity[] = [];
 
   constructor(entities: Iterable<SimEntity>, registry: ContentRegistry) {
     for (const e of entities) {
@@ -23,8 +29,15 @@ class TickRoster {
       if (def.kind !== 'resource' || animal || def.health || def.combat || def.locomotion || def.gatherer ||
           def.tags.includes('sacred_site') || def.tags.includes('relic')) this.actors.push(e);
       if (def.isTradeWaystation) this.waystations.push(e);
+      if (def.tags.includes('healer') || def.tags.includes('monk')) this.healers.push(e);
+      if (def.tags.includes('religious') && def.kind === 'building') this.monasteries.push(e);
+      if (def.tags.includes('relic')) this.relics.push(e);
+      if (def.tags.includes('sacred_site')) this.sacredSites.push(e);
+      if (def.kind === 'building' && def.tags.includes('wonder')) this.wonders.push(e);
+      if (def.kind === 'unit' || (def.kind === 'building' && def.production?.trainableIds.length)) this.forces.push(e);
     }
-    for (const list of [this.units, this.buildings, this.mobile, this.actors, this.wildlife, this.waystations]) {
+    for (const list of [this.units, this.buildings, this.mobile, this.actors, this.wildlife, this.waystations,
+      this.healers, this.monasteries, this.relics, this.sacredSites, this.wonders, this.forces]) {
       list.sort((a, b) => a.id - b.id);
     }
   }

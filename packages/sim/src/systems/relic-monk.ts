@@ -252,34 +252,29 @@ function stepConversion(ctx: MonkContext, monk: SimEntity, target: SimEntity, ev
 }
 
 export function stepRelicMonkSystem(ctx: MonkContext, events: SimEvent[], onConverted: (unit: SimEntity) => void): void {
+  const roster = ctx.entities.roster;
+  const incomePulse = (ctx.tick + 1) % 40 === 0;
+  if (!roster.healers.length && (!incomePulse || !roster.monasteries.length)) return;
   const healPulse = (ctx.tick + 1) % 10 === 0;
   const monks: SimEntity[] = [];
-  const homes: SimEntity[] = [];
-  const injured: SimEntity[] = [];
-  const units: SimEntity[] = [];
-  for (const entity of ctx.entities.values()) {
+  for (const entity of roster.healers) {
     if (entity.convertCooldownTicks && entity.action !== 'dead') entity.convertCooldownTicks--;
     if (entity.convertTargetId !== undefined && !active(entity)) {
       entity.convertTargetId = undefined;
       entity.convertProgressTicks = undefined;
     }
-    if (entity.ownerId === GAIA_PLAYER_ID || !active(entity)) continue;
-    const def = ctx.getDefForEntity(entity);
-    if (healer(def)) monks.push(entity);
-    if (monastery(def)) homes.push(entity);
-    if (def.kind === 'unit') {
-      units.push(entity);
-      if (entity.hp < entity.maxHp) injured.push(entity);
-    }
+    if (entity.ownerId !== GAIA_PLAYER_ID && active(entity)) monks.push(entity);
   }
-  homes.sort(byId);
-  injured.sort(byId);
+  if (!monks.length && !incomePulse) return;
+  const homes = roster.monasteries.filter(entity => entity.ownerId !== GAIA_PLAYER_ID && active(entity));
+  const injured = monks.length ? roster.units.filter(unit =>
+    unit.hp < unit.maxHp && unit.ownerId !== GAIA_PLAYER_ID && active(unit)) : [];
   const converted = new Set<number>();
   const transfer = (unit: SimEntity) => {
     converted.add(unit.id);
     onConverted(unit);
   };
-  for (const monk of monks.sort(byId)) {
+  for (const monk of monks) {
     // Simultaneous chants resolve by monk ID; the new owner acts from the next tick.
     if (converted.has(monk.id)) continue;
     if (monk.convertTargetId !== undefined && monk.action !== 'attacking') {
@@ -316,7 +311,7 @@ export function stepRelicMonkSystem(ctx: MonkContext, events: SimEvent[], onConv
     }
     if (monk.action !== 'idle' || stepHealing(ctx, monk, injured, healPulse)) continue;
   }
-  if ((ctx.tick + 1) % 40 === 0) {
+  if (incomePulse) {
     for (const home of homes) {
       const owner = ctx.players.get(home.ownerId);
       if (owner && home.relicCount) owner.resources.gold += home.relicCount;
@@ -342,8 +337,7 @@ function* dropTiles(ctx: MonkContext, origin: SimEntity, mask: number, occupied:
 export function dropHeldRelics(ctx: MonkContext, holder: SimEntity): void {
   const count = (holder.relicCount ?? 0) + Number(holder.carryingRelicId !== undefined);
   if (!count) return;
-  const relics = [...ctx.entities.values()].filter(e =>
-    e.ownerId === GAIA_PLAYER_ID && e.action !== 'dead' && relicDef(ctx.getDefForEntity(e))).sort(byId);
+  const relics = ctx.entities.roster.relics.filter(e => e.ownerId === GAIA_PLAYER_ID && e.action !== 'dead');
   const held = relics.filter(e => e.garrisonedInId === holder.id);
   const occupied = new Set(relics.filter(e => e.garrisonedInId === undefined).map(e =>
     ctx.nav.index(milliToTile(e.x), milliToTile(e.y))));

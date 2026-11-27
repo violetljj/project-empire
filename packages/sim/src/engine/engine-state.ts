@@ -39,6 +39,7 @@ export class EngineState {
   readonly marketPrices: MarketPrices = { ...BASE_MARKET_PRICES };
   victoryCountdown?: VictoryCountdown;
   gameOver?: Readonly<Extract<SimEvent, { type: 'game_over' }>>;
+  allPlayersDefeated = false;
   flags: Readonly<DebugFlags> = Object.freeze({ instantBuild: false, revealMode: 'normal' });
 
   constructor(nav: NavGrid, registry: ContentRegistry, config: SimInitConfig) {

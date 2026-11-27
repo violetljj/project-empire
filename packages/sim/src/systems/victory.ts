@@ -38,48 +38,23 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   if (state.gameOver) return;
   const standard = state.victoryMode === 'standard';
   const king = state.victoryMode === 'regicide' ? engine.registry.entities.get('king') : undefined;
-  const forces = new Set<PlayerId>();
-  const fallenKings = new Set<PlayerId>();
-  const wonderOwners = new Set<PlayerId>();
-  const relicOwners = new Set<PlayerId>();
-  const sacredSites: SimEntity[] = [];
-  let unclaimedRelic = false;
-
-  for (const entity of engine.entities.roster.actors) {
-    if (entity.action === 'dead' || entity.hp <= 0) {
-      if (entity.defId === king?.id) fallenKings.add(entity.ownerId);
-      continue;
-    }
-    const def = engine.getDefForEntity(entity);
-    if (def.tags.includes('sacred_site')) sacredSites.push(entity);
-    if (def.kind === 'unit' || (def.kind === 'building' && def.production?.trainableIds.length)) {
-      forces.add(entity.ownerId);
-    }
-    if (!standard) continue;
-    if (entity.isComplete && def.kind === 'building' && def.tags.includes('wonder')) {
-      wonderOwners.add(entity.ownerId);
-    }
-    if (def.tags.includes('relic')) {
-      const host = entity.garrisonedInId === undefined ? undefined : engine.entities.get(entity.garrisonedInId);
-      if (host && host.action !== 'dead' && host.hp > 0 && host.isComplete) {
-        const hostDef = engine.getDefForEntity(host);
-        if (hostDef.kind === 'building' && hostDef.tags.includes('religious')) {
-          relicOwners.add(host.ownerId);
-          continue;
-        }
-      }
-      // A relic on the ground or in a monk's hands breaks the monopoly.
-      unclaimedRelic = true;
-    }
-  }
-
+  const roster = engine.entities.roster;
+  const alive = (entity: SimEntity) => entity.action !== 'dead' && entity.hp > 0;
   const players = [...engine.players.values()].sort((a, b) => a.playerId - b.playerId);
-  const kingJustLost = players.some(p => !p.defeated && fallenKings.has(p.playerId));
+  let kingJustLost = false;
   for (const p of players) {
-    if (!forces.has(p.playerId) || fallenKings.has(p.playerId)) p.defeated = true;
+    if (p.defeated) continue;
+    if (king && roster.actors.some(e => e.ownerId === p.playerId && e.defId === king.id && !alive(e))) {
+      kingJustLost = true;
+      p.defeated = true;
+    } else if (!roster.forces.some(e => e.ownerId === p.playerId && alive(e))) {
+      p.defeated = true;
+    }
   }
-  stepSacredSites(engine, sacredSites.sort((a, b) => a.id - b.id), state.pendingEvents);
+  const sacredSites = roster.sacredSites.filter(alive);
+  stepSacredSites(engine, sacredSites, state.pendingEvents);
   const survivors = players.filter(p => !p.defeated);
+  state.allPlayersDefeated = players.length > 0 && survivors.length === 0;
   // A single-seat sandbox has no opponents to conquer.
   if (players.length > 1 && survivors.length && allied(survivors)) {
     state.victoryCountdown = undefined;
@@ -88,6 +63,23 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   }
   if (!standard) return;
 
+  const wonderOwners = new Set(roster.wonders.filter(e => e.isComplete && alive(e)).map(e => e.ownerId));
+  const relicOwners = new Set<PlayerId>();
+  let unclaimedRelic = false;
+  for (const relic of roster.relics) {
+    if (!alive(relic)) continue;
+    const host = relic.garrisonedInId === undefined ? undefined : engine.entities.get(relic.garrisonedInId);
+    if (host && alive(host) && host.isComplete) {
+      const def = engine.getDefForEntity(host);
+      if (def.kind === 'building' && def.tags.includes('religious')) {
+        relicOwners.add(host.ownerId);
+        continue;
+      }
+    }
+    // A relic on the ground or in a monk's hands breaks the monopoly.
+    unclaimedRelic = true;
+    break;
+  }
   const holders = survivors.filter(p => relicOwners.has(p.playerId));
   const relicLeader = !unclaimedRelic && holders.length === relicOwners.size && allied(holders)
     ? holders[0] : undefined;

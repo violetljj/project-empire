@@ -15,6 +15,8 @@ export class NavGrid {
   revision = 0;
 
   private readonly terrainMask: Uint8Array;
+  /** Four terrain-domain nibbles per anchor: NW, NE, SW, SE. Blocked cells are zero. */
+  private readonly openQuads: Uint16Array;
   private readonly elevation: readonly number[];
   private readonly obstacleCount: Uint32Array;
   private readonly gateTotal: Uint32Array;
@@ -30,6 +32,7 @@ export class NavGrid {
     this.elevation = map.elevation;
     const total = this.width * this.height;
     this.terrainMask = new Uint8Array(total);
+    this.openQuads = new Uint16Array(total);
     this.obstacleCount = new Uint32Array(total);
     this.gateTotal = new Uint32Array(total);
     this.chunkColumns = Math.ceil(this.width / CHUNK_SIZE);
@@ -40,6 +43,18 @@ export class NavGrid {
       this.terrainMask[i] = terrainPassability(map.terrain[i] ?? 'grass');
       const chunk = (Math.floor(i / this.width) >> 4) * this.chunkColumns + ((i % this.width) >> 4);
       this.chunkTerrain[chunk] = this.chunkTerrain[chunk]! | this.terrainMask[i]!;
+    }
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        const tile = this.index(x, y);
+        let quad = this.terrainMask[tile]!;
+        if (x + 1 < this.width) quad |= this.terrainMask[tile + 1]! << 4;
+        if (y + 1 < this.height) {
+          quad |= this.terrainMask[tile + this.width]! << 8;
+          if (x + 1 < this.width) quad |= this.terrainMask[tile + this.width + 1]! << 12;
+        }
+        this.openQuads[tile] = quad;
+      }
     }
     this.pathfinder = new HpaPathfinder(this);
   }
@@ -61,6 +76,37 @@ export class NavGrid {
     const id = cy * this.chunkColumns + cx;
     return (mask & PassabilityDomain.AIR) !== 0
       || (this.chunkBlocked[id] === 0 && (this.chunkTerrain[id]! & ~mask) === 0);
+  }
+
+  /** Sufficient all-team clearance for a bounding box at most 2x2 tiles. */
+  /** One high bit per blocked tile in a rectangle of at most 2x2 tiles. */
+  blockedQuad(x0: number, y0: number, x1: number, y1: number, mask: number, team?: number, excluded?: ReadonlySet<number>): number {
+    if (x0 >= 0 && y0 >= 0 && x1 < this.width && y1 < this.height) {
+      if (mask & PassabilityDomain.AIR) return 0;
+      const lanes = this.openQuads[this.index(x0, y0)]! & ((mask & 7) * 0x1111);
+      // Adding seven sets each nibble's high bit iff it matched a ground domain.
+      const needed = y1 === y0 ? (x1 === x0 ? 0x8 : 0x88) : (x1 === x0 ? 0x808 : 0x8888);
+      const blocked = ~(lanes + 0x7777) & needed;
+      if (!excluded && (!blocked || !this.gateCount.size || team === undefined)) return blocked;
+    }
+    let blocked = 0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (!this.isWalkable(x, y, mask, team, excluded)) blocked |= 8 << (8 * (y - y0) + 4 * (x - x0));
+      }
+    }
+    return blocked;
+  }
+
+  private updateQuads(x: number, y: number, tile: number, domain: number): void {
+    const quads = this.openQuads;
+    quads[tile] = (quads[tile]! & 0xfff0) | domain;
+    if (x) quads[tile - 1] = (quads[tile - 1]! & 0xff0f) | (domain << 4);
+    if (y) {
+      const north = tile - this.width;
+      quads[north] = (quads[north]! & 0xf0ff) | (domain << 8);
+      if (x) quads[north - 1] = (quads[north - 1]! & 0x0fff) | (domain << 12);
+    }
   }
 
   /** Border portals depend on both incident chunks, interior distances only on their own chunk. */
@@ -95,6 +141,7 @@ export class NavGrid {
         }
         this.obstacleCount[tile] = total + delta;
         if (total === 0 || total + delta === 0) {
+          this.updateQuads(x, y, tile, total === 0 ? 0 : this.terrainMask[tile]!);
           const chunk = (y >> 4) * this.chunkColumns + (x >> 4);
           this.chunkBlocked[chunk] = this.chunkBlocked[chunk]! + delta;
         }
@@ -107,11 +154,14 @@ export class NavGrid {
   isWalkable(tx: number, ty: number, domainMask: number, team?: number, excludedTiles?: ReadonlySet<number>): boolean {
     if (!this.inBounds(tx, ty)) return false;
     if ((domainMask & PassabilityDomain.AIR) !== 0) return true;
-    const tile = this.index(tx, ty);
+    return this.walkableIndex(this.index(tx, ty), domainMask & 7, team, excludedTiles);
+  }
+
+  private walkableIndex(tile: number, mask: number, team?: number, excludedTiles?: ReadonlySet<number>): boolean {
     if (excludedTiles?.has(tile)) return false;
-    if ((this.terrainMask[tile]! & domainMask) === 0) return false;
-    const blocked = this.obstacleCount[tile]!;
-    return blocked === 0 || (team !== undefined && this.gateCount.get(tile)?.get(team) === blocked);
+    if (this.openQuads[tile]! & mask) return true;
+    return team !== undefined && this.gateTotal[tile]! !== 0 && (this.terrainMask[tile]! & mask) !== 0 &&
+      this.gateCount.get(tile)?.get(team) === this.obstacleCount[tile];
   }
 
   canPlaceBuilding(tileX: number, tileY: number, tilesX: number, tilesY: number): boolean {
@@ -163,21 +213,29 @@ export class NavGrid {
     let y = milliToTile(from.y);
     const endX = milliToTile(to.x);
     const endY = milliToTile(to.y);
-    if (!this.isWalkable(x, y, mask, team, excludedTiles) || !this.isWalkable(endX, endY, mask, team, excludedTiles)) return false;
+    if (!this.inBounds(x, y) || !this.inBounds(endX, endY)) return false;
+    if ((mask & PassabilityDomain.AIR) !== 0) return true;
+    mask &= 7;
+    let tile = this.index(x, y);
+    const last = this.index(endX, endY);
+    if (!this.walkableIndex(tile, mask, team, excludedTiles)) return false;
+    if (tile === last) return true;
+    if (!this.walkableIndex(last, mask, team, excludedTiles)) return false;
     const stepX = Math.sign(to.x - from.x);
     const stepY = Math.sign(to.y - from.y);
     const dx = Math.abs(to.x - from.x);
     const dy = Math.abs(to.y - from.y);
+    const rowStep = stepY * this.width;
     let crossX = Math.abs((x + (stepX > 0 ? 1 : 0)) * MILLI_TILE - from.x) * dy;
     let crossY = Math.abs((y + (stepY > 0 ? 1 : 0)) * MILLI_TILE - from.y) * dx;
-    while (x !== endX || y !== endY) {
+    while (tile !== last) {
       const advanceX = x !== endX && (y === endY || crossX <= crossY);
       const advanceY = y !== endY && (x === endX || crossY <= crossX);
       if (advanceX && advanceY &&
-        (!this.isWalkable(x + stepX, y, mask, team, excludedTiles) || !this.isWalkable(x, y + stepY, mask, team, excludedTiles))) return false;
-      if (advanceX) { x += stepX; crossX += MILLI_TILE * dy; }
-      if (advanceY) { y += stepY; crossY += MILLI_TILE * dx; }
-      if (!this.isWalkable(x, y, mask, team, excludedTiles)) return false;
+        (!this.walkableIndex(tile + stepX, mask, team, excludedTiles) || !this.walkableIndex(tile + rowStep, mask, team, excludedTiles))) return false;
+      if (advanceX) { x += stepX; tile += stepX; crossX += MILLI_TILE * dy; }
+      if (advanceY) { y += stepY; tile += rowStep; crossY += MILLI_TILE * dx; }
+      if (!this.walkableIndex(tile, mask, team, excludedTiles)) return false;
     }
     return true;
   }

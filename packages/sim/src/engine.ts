@@ -16,32 +16,14 @@ import { StarterAIController } from './ai/starter-ai.js';
 import { executeCommand } from './engine/command-dispatcher.js';
 import { EngineState } from './engine/engine-state.js';
 import { EntityStore } from './engine/entity-store.js';
-import {
-  buildingCompleted,
-  killEntity,
-  rebuildResolvedDefs,
-  recomputePopulations,
-  refreshEntityHealth,
-  resourceDepleted,
-  spawnEntityAtTile,
-} from './engine/entity-lifecycle.js';
-import { stepProduction } from './engine/production-phase.js';
+import { rebuildResolvedDefs, recomputePopulations, spawnEntityAtTile } from './engine/entity-lifecycle.js';
+import { TickPipeline } from './engine/tick-pipeline.js';
 import { computeStateHash, exportReplay, getPlayerView, getRenderSnapshot } from './engine/snapshot-builder.js';
-import { cancelMarch, stepGarrisonOrders } from './engine/unit-orders.js';
 import { NavGrid } from './nav/nav-grid.js';
-import { addPrestige, applyAgeBranch, edictGoldIncome, stepAbilityEdictTimers } from './systems/abilities-edicts.js';
-import { stepBuildingAuras } from './systems/building-auras.js';
-import { stepCombatSystem } from './systems/combat.js';
-import { matchParam, onCivKill, startCivHooks, stepCivHooks } from './systems/civ-hooks.js';
-import { initializeDiplomacy, isHostile } from './systems/diplomacy.js';
-import { stepEconomySystem } from './systems/economy.js';
+import { startCivHooks } from './systems/civ-hooks.js';
+import { initializeDiplomacy } from './systems/diplomacy.js';
 import { FogOfWarSystem } from './systems/fog.js';
-import { computeInfluenceBonuses } from './systems/influence.js';
-import { stepM10aDepth } from './systems/m10a-depth.js';
-import { stepRelicMonkSystem } from './systems/relic-monk.js';
-import { stepTradeAndGatesSystem } from './systems/trade-civic.js';
-import { startRegicide, stepVictorySystem } from './systems/victory.js';
-import { WildlifeSystem } from './systems/wildlife.js';
+import { startRegicide } from './systems/victory.js';
 import type { SimEntity, SimInitConfig, SimPlayerState, SimProjectile } from './types.js';
 
 function describeOrders(commands: readonly SimCommand[]): string {
@@ -152,7 +134,8 @@ export class SimEngine {
   readonly map: MapDocument;
   readonly nav: NavGrid;
   private readonly state: EngineState;
-  private readonly wildlife = new WildlifeSystem();
+  private readonly pipeline: TickPipeline;
+  private retainHistory = true;
   readonly fog: FogOfWarSystem;
   readonly rng: SeededRng;
   readonly spatial = new SpatialHashGrid(4000);
@@ -167,6 +150,15 @@ export class SimEngine {
   get debugFlags(): Readonly<DebugFlags> { return this.state.flags; }
   /** Authoritative finish, retained even after a viewer consumes its event queue. */
   get officialResult() { return this.state.gameOver; }
+
+  /** Uses the same gameplay kernel with bounded observer memory for unattended matches. */
+  static forSettlement(registry: ContentRegistry, config: SimInitConfig): Pick<SimEngine,
+    'tick' | 'players' | 'entities' | 'officialResult' | 'runUntilVictory' | 'computeStateHash' | 'getPlayerView'> {
+    const engine = new SimEngine(registry, config);
+    engine.retainHistory = false;
+    engine.state.pendingEvents.length = 0;
+    return engine;
+  }
 
   constructor(registry: ContentRegistry, config: SimInitConfig) {
     this.registry = registry;
@@ -252,6 +244,7 @@ export class SimEngine {
       startCivHooks(this, this.players.get(pCfg.playerId)!, tc);
     }
 
+    this.pipeline = new TickPipeline(this, this.state);
     startRegicide(this, this.state);
     recomputePopulations(this, this.state);
     this.fog.update(this.entities.values(), this.players, this.registry);
@@ -308,7 +301,7 @@ export class SimEngine {
 
     // Ordinary AI seats play back from the command log. Toggled seats regenerate their
     // decisions from the recorded handoff and the same pre-command fog view, exactly once.
-    if (recorded.length) this.state.commandLog.push({ tick: this.tick, commands: structuredClone(recorded) });
+    if (this.retainHistory && recorded.length) this.state.commandLog.push({ tick: this.tick, commands: structuredClone(recorded) });
     for (const cmd of recorded) {
       if (cmd.type !== 'set_player_autopilot') executeCommand(this, this.state, cmd);
     }
@@ -318,110 +311,24 @@ export class SimEngine {
   step(externalCommands: readonly SimCommand[] = []): void {
     this.dispatchTick(externalCommands);
 
-    stepGarrisonOrders(this, this.state);
-
-    const auraBonus = stepBuildingAuras(this, this.state.maxPopCap);
-    const bonuses = computeInfluenceBonuses(this, auraBonus);
-    const influenceBonusPct = (entity: SimEntity) => bonuses.get(entity.id) ?? 0;
-    stepEconomySystem({
-      tick: this.tick,
-      candidates: this.entities.roster.actors,
-      registry: this.registry,
-      entities: this.entities,
-      players: this.players,
-      nav: this.nav,
-      events: this.state.pendingEvents,
-      getDef: (e) => this.getDefForEntity(e),
-      influenceBonusPct,
-      auraBonus,
-      carriedFarmIds: this.state.carriedFarmIds,
-      onBuildingCompleted: site => buildingCompleted(this, this.state, site, applyAgeBranch),
-      onResourceDepleted: node => resourceDepleted(this, this.state, node),
-    });
-
-    const waystationVisionChanged = stepM10aDepth(this);
-    stepTradeAndGatesSystem(this, this.state, bonuses);
-    stepProduction(this, this.state, bonuses);
-
-    stepCivHooks(this);
-    stepCombatSystem({
-      tick: this.tick,
-      candidates: this.entities.roster.actors,
-      spatial: this.spatial,
-      registry: this.registry,
-      entities: this.entities,
-      players: this.players,
-      projectiles: this.projectiles,
-      nextProjectileId: () => this.state.nextProjectileSeq++,
-      nav: this.nav,
-      elevation: this.map.elevation,
-      mapWidth: this.map.width,
-      isTileVisible: (playerId, x, y) => this.fog.isTileVisibleForPlayer(playerId, x, y),
-      events: this.state.pendingEvents,
-      getDef: (e) => this.getDefForEntity(e),
-      influenceBonusPct,
-      unitAttackBonusPct: entity => auraBonus(entity, 'unitAttackPct'),
-      chargeBonusPct: player => matchParam(this, player, 'chargeBonusPct'),
-      onKill: (ownerId, victim) => {
-        onCivKill(this, this.state.pendingEvents, ownerId, victim);
-        const victor = this.players.get(ownerId), defender = this.players.get(victim.ownerId);
-        if (!victor || !defender || !isHostile(victor, defender)) return;
-        const kind = this.getDefForEntity(victim).kind;
-        if (kind === 'unit' || kind === 'building') addPrestige(victor, kind === 'building' ? 8 : 3);
-      },
-      onEntityDied: (entity) => {
-        killEntity(this, this.state, entity);
-        recomputePopulations(this, this.state);
-      },
-    });
-
-    this.stepRelics();
-    this.wildlife.stepWildlifeSystem(this, this.state.initSeed);
-    this.state.motion.step({
-      mobile: this.entities.roster.mobile,
-      registry: this.registry,
-      march: this.state.march,
-      tick: this.tick,
-      entities: this.entities,
-      players: this.players,
-      spatial: this.spatial,
-      nav: this.nav,
-      elevation: this.map.elevation,
-      mapWidth: this.map.width,
-      mapHeight: this.map.height,
-      getDef: (e) => this.getDefForEntity(e),
-    });
-
-    // Update Fog of War every 2 ticks (10 Hz) to keep CPU lean
-    if (this.tick % 2 === 0 || waystationVisionChanged) {
-      this.fog.update(this.entities.values(), this.players, this.registry);
+    this.pipeline.step();
+    if (this.retainHistory) {
+      if (this.tick % 100 === 0) {
+        this.state.checksums.push({ tick: this.tick, stateHash: this.computeStateHash() });
+      }
+    } else if (this.state.pendingEvents.length) {
+      // Gameplay reads its own state and the official result. Only snapshots consume this queue.
+      this.state.pendingEvents.length = 0;
     }
-
-    if (!this.state.gameOver) stepVictorySystem(this, this.state);
-    stepAbilityEdictTimers(this);
-
-    // Periodic deterministic state hash checkpoint
-    if (this.tick % 100 === 0) {
-      this.state.checksums.push({ tick: this.tick, stateHash: this.computeStateHash() });
-    }
-
     this.tick++;
   }
 
-  private stepRelics(): void {
-    // This phase credits monastery gold. Scale only that income, including relics deposited this tick.
-    const balances = new Map<SimPlayerState, number>();
-    if ((this.tick + 1) % 40 === 0) {
-      for (const p of this.players.values()) if (p.activeEdictId) balances.set(p, p.resources.gold);
+  /** Advance the same match to its official ending, an absolute tick boundary, or mutual elimination. */
+  runUntilVictory(endTick = Infinity): void {
+    if (endTick !== Infinity && (!Number.isSafeInteger(endTick) || endTick < 0)) {
+      throw new RangeError('Expected a nonnegative integer tick boundary');
     }
-    stepRelicMonkSystem(this, this.state.pendingEvents, target => {
-      cancelMarch(this.state, target);
-      refreshEntityHealth(this, target);
-      recomputePopulations(this, this.state);
-    });
-    for (const [p, before] of balances) {
-      p.resources.gold = before + edictGoldIncome(this.registry, p, p.resources.gold - before);
-    }
+    while (this.tick < endTick && !this.state.gameOver && !this.state.allPlayersDefeated) this.step();
   }
 
   computeStateHash(): number {
@@ -437,6 +344,7 @@ export class SimEngine {
   }
 
   exportReplay(): ReplayDocument {
+    if (!this.retainHistory) throw new Error('Create a recording SimEngine to export a replay');
     return exportReplay(this, this.state);
   }
 }

@@ -72,14 +72,11 @@ export function computeInfluenceBonuses(engine: SimEngine, auraBonus = computeBu
 export function stepSacredSites(engine: SimEngine, sites: readonly SimEntity[], events: SimEvent[]): void {
   if (!sites.length) return;
   const monks: SimEntity[] = [];
-  const soldiers: SimEntity[] = [];
-  for (const e of engine.entities.roster.units) {
+  for (const e of engine.entities.roster.healers) {
     const owner = engine.players.get(e.ownerId);
     if (!owner || owner.defeated || !active(e)) continue;
     const def = engine.getDefForEntity(e);
-    if (def.kind !== 'unit') continue;
-    if (def.tags.includes('monk')) monks.push(e);
-    if (def.tags.includes('military')) soldiers.push(e);
+    if (def.kind === 'unit' && def.tags.includes('monk')) monks.push(e);
   }
   for (const site of sites) {
     let owner = site.sacredOwnerId === undefined ? undefined : engine.players.get(site.sacredOwnerId);
@@ -93,10 +90,11 @@ export function stepSacredSites(engine: SimEngine, sites: readonly SimEntity[], 
       site.sacredCapturingPlayerId = undefined;
       site.sacredCaptureProgress = owner ? 100 : 0;
     } else if (claimants.every((p, i) => claimants.slice(i + 1).every(q => isMutualAlly(p, q)))) {
-      const contested = soldiers.some(e => inRange(e, site, 3000) && claimants.some(p => {
-        const guard = engine.players.get(e.ownerId)!;
-        return isHostile(p, guard) || isHostile(guard, p);
-      }));
+      const contested = engine.entities.roster.units.some(e => {
+        if (!active(e) || !inRange(e, site, 3000) || !engine.getDefForEntity(e).tags.includes('military')) return false;
+        const guard = engine.players.get(e.ownerId);
+        return guard && !guard.defeated && claimants.some(p => isHostile(p, guard) || isHostile(guard, p));
+      });
       if (!contested) {
         // Allied monks cooperate at the normal rate. Keep the initiator while present.
         const claimant = claimants.find(p => p.playerId === site.sacredCapturingPlayerId) ?? claimants[0]!;
