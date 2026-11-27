@@ -14,6 +14,9 @@ import type {
   ProductionQueueItemView,
   ResourceBundle,
   ResourceType,
+  RevealMode,
+  StartingResourcesMode,
+  TurretUpgradeId,
   Vec2i,
   VictoryMode,
   VillagerRole,
@@ -111,6 +114,15 @@ export interface SimEntity {
   activeAbilityId?: string;
   activeAbilityTicks?: number;
   abilityCooldownTicks?: number;
+  // M10B tactics (turrets, forest ambush stealth, anti-cavalry stakes)
+  turretUpgrade?: TurretUpgradeId;
+  pendingTurretUpgrade?: TurretUpgradeId;
+  turretUpgradeTicks?: number;
+  turretUpgradeTotalTicks?: number;
+  turretCooldownTicks?: number;
+  stealthed?: boolean;
+  ambushReady?: boolean;
+  stakeSlowTicks?: number;
 }
 
 export interface SimProjectile {
@@ -194,6 +206,12 @@ export interface SimInitConfig {
   maxPopulationCap?: number;
   victoryMode?: VictoryMode;
   diplomacyLocked?: boolean;
+  /** Optional M13 match rules (defaults preserve exact legacy behavior). */
+  startingAge?: AgeId;
+  startingResourcesMode?: StartingResourcesMode;
+  revealMode?: RevealMode;
+  treatyMinutes?: number;
+  seasonsEnabled?: boolean;
   /** Retain commandLog, periodic checksums and snapshot event queues for replays. Default true. */
   retainHistory?: boolean;
 }

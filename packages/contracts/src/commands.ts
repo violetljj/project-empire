@@ -8,10 +8,14 @@ import {
   GAIA_PLAYER_ID,
   ResourceBundleSchema,
   ResourceTypeSchema,
+  StartingResourcesModeSchema,
+  TurretUpgradeIdSchema,
   Vec2iSchema,
+  VictoryModeSchema,
 } from './primitives.js';
 
 export const RevealModeSchema = z.enum(['normal', 'explored', 'visible']);
+export type RevealMode = z.infer<typeof RevealModeSchema>;
 export const DebugFlagsSchema = z.object({
   instantBuild: z.boolean(),
   revealMode: RevealModeSchema,
@@ -190,6 +194,11 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     resource: ResourceTypeSchema,
   }),
   BaseCommandSchema.extend({
+    type: z.literal('upgrade_turret'),
+    buildingId: z.number().int().min(1),
+    turretId: TurretUpgradeIdSchema,
+  }),
+  BaseCommandSchema.extend({
     type: z.literal('debug_grant_resources'),
     resources: ResourceBundleSchema,
   }),
@@ -246,5 +255,15 @@ export const ReplayDocumentSchema = z.object({
       stateHash: z.number().int(),
     }),
   ),
+  victoryMode: VictoryModeSchema.optional(),
+  maxPopulationCap: z.number().int().min(50).max(500).optional(),
+  diplomacyLocked: z.boolean().optional(),
+  startingAge: AgeIdSchema.optional(),
+  startingResourcesMode: StartingResourcesModeSchema.optional(),
+  revealMode: RevealModeSchema.optional(),
+  treatyMinutes: z.number().int().min(0).max(30).optional(),
+  seasonsEnabled: z.boolean().optional(),
+  spawnLayout: z.enum(['together', 'interleaved', 'random']).optional(),
+  finalTick: z.number().int().min(0).optional(),
 });
 export type ReplayDocument = z.infer<typeof ReplayDocumentSchema>;

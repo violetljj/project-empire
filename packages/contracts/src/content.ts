@@ -6,6 +6,7 @@ import {
   EntityKindSchema,
   ResourceBundleSchema,
   ResourceTypeSchema,
+  TurretUpgradeIdSchema,
 } from './primitives.js';
 
 export const TagSelectorSchema = z.object({
@@ -438,6 +439,19 @@ export const ProsperityTierDefSchema = z.object({
 });
 export type ProsperityTierDef = z.infer<typeof ProsperityTierDefSchema>;
 
+export const TurretUpgradeDefSchema = z.object({
+  id: TurretUpgradeIdSchema,
+  displayName: z.string(),
+  description: z.string(),
+  minAge: AgeIdSchema,
+  cost: ResourceBundleSchema,
+  researchTicks: z.number().int().min(1),
+  applicableTags: z.array(z.string()).min(1),
+  weapon: WeaponDefSchema,
+  visualAssetKey: z.string(),
+});
+export type TurretUpgradeDef = z.infer<typeof TurretUpgradeDefSchema>;
+
 export const ContentPackSchema = z.object({
   id: z.string(),
   version: z.string(),
@@ -454,5 +468,6 @@ export const ContentPackSchema = z.object({
   economicPolicies: z.array(EconomicPolicyDefSchema).default([]),
   doctrines: z.array(ImperialDoctrineDefSchema).default([]),
   prosperityTiers: z.array(ProsperityTierDefSchema).default([]),
+  turretUpgrades: z.array(TurretUpgradeDefSchema).default([]),
 });
 export type ContentPack = z.infer<typeof ContentPackSchema>;

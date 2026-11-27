@@ -1,6 +1,17 @@
 import { z } from 'zod';
 import type { SimCommand } from './commands.js';
-import type { AgeId, EntityActionState, EntityId, PlayerId, ResourceBundle, ResourceType, VictoryCountdown } from './primitives.js';
+import type {
+  AgeId,
+  EntityActionState,
+  EntityId,
+  PlayerId,
+  ResourceBundle,
+  ResourceType,
+  SeasonId,
+  StartingResourcesMode,
+  TurretUpgradeId,
+  VictoryCountdown,
+} from './primitives.js';
 
 export const AIDifficultySchema = z.enum(['casual', 'standard', 'hard', 'grandmaster']);
 export type AIDifficulty = z.infer<typeof AIDifficultySchema>;
@@ -21,6 +32,9 @@ export interface VisibleEntityView {
   waystationOwnerId?: PlayerId;
   waystationCaptureProgress?: number;
   tradeCargoResource?: ResourceType;
+  turretUpgrade?: TurretUpgradeId;
+  pendingTurretUpgrade?: TurretUpgradeId;
+  stealthed?: boolean;
 }
 
 /**
@@ -54,6 +68,11 @@ export interface PlayerView {
   prosperityTier?: number;
   researchedTechIds?: readonly string[];
   chosenAgeBranches?: Partial<Record<AgeId, string>>;
+  season?: SeasonId;
+  waterFrozen?: boolean;
+  treatyRemainingTicks?: number;
+  startingAge?: AgeId;
+  startingResourcesMode?: StartingResourcesMode;
 }
 
 export interface IAIController {

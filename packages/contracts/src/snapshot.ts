@@ -12,6 +12,8 @@ import {
   FormationTypeSchema,
   ResourceBundleSchema,
   ResourceTypeSchema,
+  SeasonIdSchema,
+  TurretUpgradeIdSchema,
   Vec2iSchema,
   VictoryCountdownSchema,
   VillagerRoleSchema,
@@ -85,6 +87,10 @@ export const EntityRenderStateSchema = z.object({
   radiusMilli: z.number().int().optional(),
   waypoints: z.array(Vec2iSchema).optional(),
   queuedWaypoints: z.array(Vec2iSchema).optional(),
+  turretUpgrade: TurretUpgradeIdSchema.optional(),
+  pendingTurretUpgrade: TurretUpgradeIdSchema.optional(),
+  turretUpgradeProgress: z.number().min(0).max(1).optional(),
+  stealthed: z.boolean().optional(),
 });
 export type EntityRenderState = z.infer<typeof EntityRenderStateSchema>;
 
@@ -282,8 +288,60 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     x: z.number().int(),
     y: z.number().int(),
   }),
+  z.object({
+    type: z.literal('season_changed'),
+    tick: z.number().int(),
+    season: SeasonIdSchema,
+    waterFrozen: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('treaty_ended'),
+    tick: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('turret_upgraded'),
+    tick: z.number().int(),
+    entityId: z.number().int(),
+    ownerId: z.number().int(),
+    turretId: TurretUpgradeIdSchema,
+  }),
 ]);
 export type SimEvent = z.infer<typeof SimEventSchema>;
+
+export const PlayerAnalyticsSampleSchema = z.object({
+  tick: z.number().int().min(0),
+  score: z.number().int(),
+  totalResources: z.number().int().min(0),
+  villagers: z.number().int().min(0),
+  military: z.number().int().min(0),
+  population: z.number().int().min(0),
+});
+export type PlayerAnalyticsSample = z.infer<typeof PlayerAnalyticsSampleSchema>;
+
+export const PlayerMatchSummarySchema = z.object({
+  playerId: z.number().int(),
+  name: z.string(),
+  civId: z.string(),
+  team: z.number().int(),
+  colorIndex: z.number().int(),
+  unitsKilled: z.number().int().min(0),
+  unitsLost: z.number().int().min(0),
+  buildingsDestroyed: z.number().int().min(0),
+  buildingsLost: z.number().int().min(0),
+  resourcesCollected: ResourceBundleSchema,
+  tradeGoldEarned: z.number().int().min(0),
+  peakPopulation: z.number().int().min(0),
+  ageReachedTicks: z.record(z.string(), z.number().int().min(0)),
+  timeline: z.array(PlayerAnalyticsSampleSchema),
+});
+export type PlayerMatchSummary = z.infer<typeof PlayerMatchSummarySchema>;
+
+export const MatchAnalyticsSchema = z.object({
+  finalTick: z.number().int().min(0),
+  sampleIntervalTicks: z.number().int().positive(),
+  players: z.array(PlayerMatchSummarySchema),
+});
+export type MatchAnalytics = z.infer<typeof MatchAnalyticsSchema>;
 
 export const MarketPricesSchema = z.object({
   food: z.number().int().positive(),
@@ -307,6 +365,10 @@ export const RenderSnapshotSchema = z.object({
   debugFlags: DebugFlagsSchema.optional(),
   marketPrices: MarketPricesSchema.optional(),
   victoryCountdown: VictoryCountdownSchema.optional(),
+  season: SeasonIdSchema.optional(),
+  seasonProgress: z.number().min(0).max(1).optional(),
+  waterFrozen: z.boolean().optional(),
+  treatyRemainingTicks: z.number().int().min(0).optional(),
 }).refine(snapshot => snapshot.fogGrid.length === snapshot.mapWidth * snapshot.mapHeight, {
   path: ['fogGrid'],
   message: 'Expected one fog cell per map tile',

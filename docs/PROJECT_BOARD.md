@@ -35,7 +35,11 @@
 
 ## 2. 当前活跃工单（`docs/tasks/`）
 
-> 🎉 **M12-Turbo（`TASK-118`–`TASK-124`，含模拟/寻路/AI/批量压测极限提速、刷金漏洞与 F6/3v3 修复、帝国时代式自定义大厅）已全部验收归档！** 当前无遗留进行中工单。
+> 🚀 **M13（立体战术与炮塔 · 动态四季冰河 · 战后曲线/录像/存读档/观战条 · 8 文明千局平衡 · 渲染与模拟性能再压榨）四线并行施工中**：
+> - [TASK-125](./tasks/TASK-125_m13-sim-tactics-seasons-analytics.md)（Codex 1 · 模拟核）
+> - [TASK-126](./tasks/TASK-126_m13-client-visuals-seasons-render-perf.md)（Codex 2 · 3D 视觉与 WebGL2 性能）
+> - [TASK-127](./tasks/TASK-127_m13-client-analytics-replay-save-lobby.md)（Codex 4 · 战后复盘/录像/存读档/观战条/大厅）
+> - [TASK-128](./tasks/TASK-128_m13-civ-balance-and-ai-mastery.md)（Codex 5 · 8 文明千局平衡与 M13 AI）
 
 ### 资产库总览（✅ 全库 **180/180 GLB** + **6 张 1024px 地表** + **180 图标** 100% 校验通过）
 - **7 档分级多边形预算金字塔（`ASSET_TRI_BUDGETS`）**：`resource (2,400)` · `infantry (3,600)` · `cavalry_siege (6,800)` · `hero_elite (10,000)` · `building_standard (9,500)` · `building_landmark (18,000)` · `building_monument (20,000 / hard 34,000)`；

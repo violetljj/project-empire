@@ -16,6 +16,8 @@ import {
   type StatModifier,
   type TechDef,
   type TriggerDef,
+  type TurretUpgradeDef,
+  type TurretUpgradeId,
 } from '@empire/contracts';
 
 function ageRank(age: AgeId): number {
@@ -129,6 +131,7 @@ export class ContentRegistry {
   readonly economicPolicies = new Map<string, EconomicPolicyDef>();
   readonly doctrines = new Map<string, ImperialDoctrineDef>();
   readonly prosperityTiers: ProsperityTierDef[] = [];
+  readonly turretUpgrades = new Map<TurretUpgradeId, TurretUpgradeDef>();
 
   constructor(packs: readonly ContentPack[]) {
     const sorted = this.sortByDependencies(packs);
@@ -148,6 +151,7 @@ export class ContentRegistry {
       for (const ed of pack.edicts) this.edicts.set(ed.id, ed);
       for (const pol of pack.economicPolicies) this.economicPolicies.set(pol.id, pol);
       for (const doc of pack.doctrines) this.doctrines.set(doc.id, doc);
+      for (const turret of pack.turretUpgrades) this.turretUpgrades.set(turret.id, turret);
       if (pack.prosperityTiers.length > 0) {
         this.prosperityTiers.length = 0;
         this.prosperityTiers.push(...[...pack.prosperityTiers].sort((a, b) => a.tier - b.tier));
