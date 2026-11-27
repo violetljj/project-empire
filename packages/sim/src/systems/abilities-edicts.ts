@@ -137,7 +137,7 @@ export function stepAbilityEdictTimers(engine: SimEngine): void {
     if (p.activeEdictTicks && --p.activeEdictTicks === 0) p.activeEdictId = undefined;
     if (p.edictCooldownTicks) p.edictCooldownTicks--;
   }
-  for (const e of engine.entities.values()) {
+  for (const e of engine.entities.roster.units) {
     if (e.activeAbilityTicks && --e.activeAbilityTicks === 0) e.activeAbilityId = undefined;
     if (e.abilityCooldownTicks) e.abilityCooldownTicks--;
   }

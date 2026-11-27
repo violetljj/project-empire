@@ -1,25 +1,35 @@
-import { GAIA_PLAYER_ID, type EntityId } from '@empire/contracts';
+import { GAIA_PLAYER_ID, type EntityId, type PlayerId } from '@empire/contracts';
 import { SpatialHashGrid } from '@empire/math';
-import type { SimEntity } from '../types.js';
+import type { SimEntity, SimPlayerState } from '../types.js';
 import type { CombatContext } from './combat.js';
 
 const byId = (a: SimEntity, b: SimEntity): number => a.id - b.id;
 
+/** Broad phase for automatic acquisition. Death only makes these bounds conservative. */
+interface TargetGroup {
+  player: SimPlayerState;
+  targets: SimEntity[];
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
 /** Positions between production and movement, including units trained this tick. */
 export class CombatFrame {
-  readonly spatial: SpatialHashGrid;
+  private impactGrid?: SpatialHashGrid;
+  private readonly exposed: SimEntity[] = [];
+  readonly targetGroups = new Map<PlayerId, TargetGroup>();
   readonly actors: SimEntity[] = [];
   readonly commanders: SimEntity[] = [];
   private readonly occupants = new Map<EntityId, SimEntity[]>();
 
   constructor(private readonly ctx: CombatContext) {
-    this.spatial = ctx.spatial ?? new SpatialHashGrid(4000);
-    this.spatial.clear();
     for (const e of ctx.candidates ?? [...ctx.entities.values()].sort(byId)) {
       if (e.action === 'dead') continue;
       const def = ctx.registry.entities.get(e.defId)!;
       if (def.health) {
-        if (e.garrisonedInId === undefined) this.spatial.insertOrUpdate(e.id, e.x, e.y);
+        if (e.garrisonedInId === undefined) this.expose(e);
         else {
           const host = e.garrisonedInId;
           let units = this.occupants.get(host);
@@ -32,6 +42,33 @@ export class CombatFrame {
     for (const e of this.actors) {
       if (e.veteranRank === 3 && e.isComplete && e.garrisonedInId === undefined) this.commanders.push(e);
     }
+  }
+
+  private expose(entity: SimEntity): void {
+    const { ownerId, x, y } = entity;
+    this.exposed.push(entity);
+    this.impactGrid?.insertOrUpdate(entity.id, x, y);
+    const player = this.ctx.players.get(ownerId);
+    if (!player) return;
+    const group = this.targetGroups.get(ownerId);
+    if (!group) {
+      this.targetGroups.set(ownerId, { player, targets: [entity], minX: x, maxX: x, minY: y, maxY: y });
+      return;
+    }
+    group.targets.push(entity);
+    group.minX = Math.min(group.minX, x);
+    group.maxX = Math.max(group.maxX, x);
+    group.minY = Math.min(group.minY, y);
+    group.maxY = Math.max(group.maxY, y);
+  }
+
+  get spatial(): SpatialHashGrid {
+    if (!this.impactGrid) {
+      this.impactGrid = this.ctx.spatial ?? new SpatialHashGrid(4000);
+      this.impactGrid.clear();
+      for (const e of this.exposed) this.impactGrid.insertOrUpdate(e.id, e.x, e.y);
+    }
+    return this.impactGrid;
   }
 
   impactCandidates(x: number, y: number, radius: number): EntityId[] {
@@ -53,7 +90,7 @@ export class CombatFrame {
     this.occupants.delete(entity.id);
     for (const unit of units) {
       if (unit.garrisonedInId !== undefined || unit.action === 'dead') continue;
-      this.spatial.insertOrUpdate(unit.id, unit.x, unit.y);
+      this.expose(unit);
       if (unit.veteranRank === 3) this.promoted(unit);
     }
   }

@@ -141,7 +141,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
 
     // Auto-acquire enemy within aggro range if idle or attack-moving
     if (!ground && !target && attacker.stance !== 'no_attack' && (attacker.action === 'idle' || attacker.attackMoveTarget)) {
-      target = findNearestEnemy(ctx, frame.spatial, attacker, aDef, owner, weapon, canChase);
+      target = findNearestEnemy(ctx, frame, attacker, aDef, owner, weapon, canChase);
       if (target) attacker.targetEntityId = target.id;
     }
 
@@ -378,7 +378,13 @@ function updateMomentum(ctx: CombatContext, e: SimEntity): void {
   // An ability grants readiness before this phase, without any travelled distance.
   const instantCharge = cavalry && e.chargeReady && e.chargeDistMilli === 0;
   const still = distance || instantCharge ? 0 : Math.min(11, (last?.still ?? 0) + 1);
-  motion.set(e, { x: e.x, y: e.y, still });
+  if (last) {
+    last.x = e.x;
+    last.y = e.y;
+    last.still = still;
+  } else {
+    motion.set(e, { x: e.x, y: e.y, still });
+  }
   if (pike) e.bracing = distance === 0 && e.garrisonedInId === undefined && (e.action === 'idle' || e.action === 'attacking');
   if (cavalry) {
     const accumulated = instantCharge ? 2500 : (e.chargeDistMilli ?? 0) + distance;
@@ -439,20 +445,32 @@ function canTarget(
 }
 
 function findNearestEnemy(
-  ctx: CombatContext, spatial: SpatialHashGrid, attacker: SimEntity, aDef: EntityDef,
+  ctx: CombatContext, frame: CombatFrame, attacker: SimEntity, aDef: EntityDef,
   owner: SimPlayerState, weapon: WeaponDef, canChase: boolean,
 ): SimEntity | undefined {
   let best: SimEntity | undefined;
   let bestSq = aDef.combat!.aggroRangeMilli ** 2;
-  for (const id of spatial.queryRadius(attacker.x, attacker.y, aDef.combat!.aggroRangeMilli)) {
-    const candidate = ctx.entities.get(id);
-    if (!candidate || !ctx.players.has(candidate.ownerId)) continue;
-    const d2 = distanceSquared(attacker, candidate);
-    // IDs ascend, so the first candidate wins ties (including at the aggro limit).
-    if (d2 > bestSq || (best && d2 === bestSq)) continue;
-    if (!canTarget(ctx, attacker, candidate, aDef, owner, weapon, canChase)) continue;
-    bestSq = d2;
-    best = candidate;
+  let localIds: EntityId[] | undefined;
+  for (const group of frame.targetGroups.values()) {
+    if (!isHostile(owner, group.player)) continue;
+    const dx = Math.max(0, group.minX - attacker.x, attacker.x - group.maxX);
+    const dy = Math.max(0, group.minY - attacker.y, attacker.y - group.maxY);
+    if (dx * dx + dy * dy > bestSq) continue;
+    // Large armies can spread across the whole map. Use the shared grid once
+    // per attacker when scanning a faction would cost more than a local query.
+    const useGrid = group.targets.length > 128;
+    if (useGrid) localIds ??= frame.spatial.queryRadius(attacker.x, attacker.y, aDef.combat!.aggroRangeMilli);
+    const size = useGrid ? localIds!.length : group.targets.length;
+    for (let i = 0; i < size; i++) {
+      const candidate = useGrid ? ctx.entities.get(localIds![i]!) : group.targets[i]!;
+      if (!candidate || (useGrid && candidate.ownerId !== group.player.playerId)) continue;
+      const d2 = distanceSquared(attacker, candidate);
+      // Factions and newly ejected occupants may be visited out of entity-ID order.
+      if (d2 > bestSq || (d2 === bestSq && best && candidate.id >= best.id)) continue;
+      if (!canTarget(ctx, attacker, candidate, aDef, owner, weapon, canChase)) continue;
+      bestSq = d2;
+      best = candidate;
+    }
   }
   return best;
 }

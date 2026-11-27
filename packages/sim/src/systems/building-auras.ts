@@ -24,7 +24,7 @@ const scaled = (source: Source, amount = 0) => Math.trunc(amount * source.scale 
 function collectSources(engine: SimEngine): Source[] {
   const sources: Source[] = [];
   const copies = new Map<string, number>();
-  for (const entity of engine.entities.roster.buildings) {
+  for (const entity of engine.entities.roster.auraBuildings) {
     if (!entity.isComplete || !present(entity)) continue;
     const owner = engine.players.get(entity.ownerId);
     if (!owner || owner.defeated) continue;
@@ -42,7 +42,7 @@ function collectSources(engine: SimEngine): Source[] {
     const count = copies.get(source.entity.ownerId + ':' + source.entity.defId)!;
     source.scale += (count - 1) * source.aura.networkScalePerCopyPct;
   }
-  return sources.sort((a, b) => a.entity.id - b.entity.id);
+  return sources;
 }
 
 function spatialBonus(sources: readonly Source[]): BuildingAuraBonus {

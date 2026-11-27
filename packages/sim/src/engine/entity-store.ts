@@ -16,8 +16,15 @@ class TickRoster {
   readonly sacredSites: SimEntity[] = [];
   readonly wonders: SimEntity[] = [];
   readonly forces: SimEntity[] = [];
+  readonly foodDrops: SimEntity[] = [];
+  readonly techNeighbors: SimEntity[] = [];
+  readonly houses: SimEntity[] = [];
+  readonly militaryUnits: SimEntity[] = [];
+  readonly auraBuildings: SimEntity[] = [];
+  readonly productionHosts: SimEntity[] = [];
+  readonly tradeRepairGates: SimEntity[] = [];
 
-  constructor(entities: Iterable<SimEntity>, registry: ContentRegistry) {
+  constructor(entities: Iterable<SimEntity>, registry: ContentRegistry, researchHosts: ReadonlySet<string>) {
     for (const e of entities) {
       const def = registry.getEntity(e.defId);
       if (def.kind === 'unit') this.units.push(e);
@@ -35,9 +42,23 @@ class TickRoster {
       if (def.tags.includes('sacred_site')) this.sacredSites.push(e);
       if (def.kind === 'building' && def.tags.includes('wonder')) this.wonders.push(e);
       if (def.kind === 'unit' || (def.kind === 'building' && def.production?.trainableIds.length)) this.forces.push(e);
+      const militaryUnit = def.kind === 'unit' && def.tags.includes('military');
+      if (militaryUnit) this.militaryUnits.push(e);
+      if (def.kind === 'building' || militaryUnit) {
+        if (!def.buildingAura && def.dropOffResources?.includes('food')) this.foodDrops.push(e);
+        if (!def.buildingAura && def.tags.includes('tech')) this.techNeighbors.push(e);
+        if (def.tags.includes('house')) this.houses.push(e);
+      }
+      if (def.kind === 'building' && def.buildingAura) this.auraBuildings.push(e);
+      if (def.kind === 'building' || def.production || def.tags.includes('castle') || researchHosts.has(e.defId) ||
+          e.productionQueue.length) this.productionHosts.push(e);
+      if (def.footprint.isGate || (def.locomotion && (def.gatherer || def.tags.includes('trade')))) {
+        this.tradeRepairGates.push(e);
+      }
     }
     for (const list of [this.units, this.buildings, this.mobile, this.actors, this.wildlife, this.waystations,
-      this.healers, this.monasteries, this.relics, this.sacredSites, this.wonders, this.forces]) {
+      this.healers, this.monasteries, this.relics, this.sacredSites, this.wonders, this.forces,
+      this.auraBuildings, this.productionHosts]) {
       list.sort((a, b) => a.id - b.id);
     }
   }
@@ -46,10 +67,14 @@ class TickRoster {
 /** Retain normal Map lookups for resources and targets; rebuild small phase lists only on membership changes. */
 export class EntityStore extends Map<EntityId, SimEntity> {
   private cached?: TickRoster;
+  private readonly researchHosts: Set<string>;
 
-  constructor(private readonly registry: ContentRegistry) { super(); }
+  constructor(private readonly registry: ContentRegistry) {
+    super();
+    this.researchHosts = new Set([...registry.techs.values()].flatMap(tech => tech.researchedAtIds));
+  }
 
-  get roster(): TickRoster { return this.cached ??= new TickRoster(this.values(), this.registry); }
+  get roster(): TickRoster { return this.cached ??= new TickRoster(this.values(), this.registry, this.researchHosts); }
 
   override set(id: EntityId, entity: SimEntity): this {
     this.cached = undefined;

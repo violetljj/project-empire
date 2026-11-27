@@ -27,6 +27,21 @@ function stance(playerId: number, targetPlayerId: number, stance: DiplomaticStan
 }
 
 describe('diplomacy and victory', () => {
+  it.each([0, 130])('breaks equal-distance targeting ties with %i extra enemies', extra => {
+    const sim = new SimEngine(base, config([0, 1, 2]));
+    const attacker = sim.spawnEntityAtTile('militia', 0, 20, 20, true);
+    // Both factions already have units on the map. The first faction scanned
+    // holds the higher-ID target, and the lower-ID target must replace it.
+    const lower = sim.spawnEntityAtTile('militia', 2, 19, 20, true);
+    const higher = sim.spawnEntityAtTile('militia', 1, 21, 20, true);
+    lower.stance = higher.stance = 'no_attack';
+    for (let i = 0; i < extra; i++) {
+      sim.spawnEntityAtTile('militia', 1, 2 + i % 13, 2 + Math.floor(i / 13), true).stance = 'no_attack';
+    }
+    sim.step();
+    expect(attacker.targetEntityId).toBe(lower.id);
+  });
+
   it('stops automatic attacks on neutrals, permits a forced attack and protects allies', () => {
     const sim = new SimEngine(base, config());
     const attacker = sim.spawnEntityAtTile('militia', 0, 18, 13, true);
