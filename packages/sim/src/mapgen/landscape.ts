@@ -1,11 +1,13 @@
 import type { SeededRng } from '@empire/math';
 import { BASE_CONTENT_PACK } from '@empire/data';
 import { RmsLayoutError, type RmsBoard } from './board.js';
+import { culturalTree, paintCulturalLandscape } from './cultural-maps.js';
 import { placeOasisResources } from './resources.js';
 import { paintLandscape as paintClassicLandscape } from './epic-templates.js';
 import { paintExtremeLand, placeCraterVeins, plantBlackForest } from './extreme-land.js';
 
 export function paintLandscape(board: RmsBoard, rng: SeededRng): void {
+  if (paintCulturalLandscape(board, rng)) return;
   if (board.template.id === 'black_forest_maze' || board.template.biome === 'mineral_crater') {
     paintExtremeLand(board, rng);
   } else {
@@ -144,10 +146,11 @@ export function placeNeutralLandscape(board: RmsBoard, rng: SeededRng): void {
       buffer.fill(1, y * width + Math.max(0, p.tileX - r), y * width + Math.min(width, p.tileX + r + 1));
     }
   }
+  const nativeTree = culturalTree(board);
   for (let i = 0; i < board.woodland.length; i++) {
     const kind = board.woodland[i]!;
     if (kind && !buffer[i] && !board.occupied[i] && !board.reserved[i]) {
-      board.place(TREES[kind]!, i % width, Math.floor(i / width));
+      board.place(nativeTree ?? TREES[kind]!, i % width, Math.floor(i / width));
     }
   }
 }

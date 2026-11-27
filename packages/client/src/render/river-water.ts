@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { MapTemplateDef } from '@empire/contracts';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
+import { waterPigments } from './cultural-palette.js';
 
 /**
  * Three layers of the river read independently at RTS zoom: mineral colour
@@ -17,13 +18,12 @@ export function createRiverMaterial(
     ENVMAP_TYPE_CUBE_UV: 1, CUBEUV_TEXEL_WIDTH: 1 / atlas.width, CUBEUV_TEXEL_HEIGHT: 1 / atlas.height,
     CUBEUV_MAX_MIP: (Math.log2(atlas.height) - 2).toFixed(1),
   } : {};
-  if (biome === 'archipelago') defines.ISLAND_SEA = 1;
-  if (biome === 'mineral_crater') defines.CRATER_POOL = 1;
   return new THREE.ShaderMaterial({
     name: 'River water',
     defines,
     uniforms: {
       ...fogUniforms,
+      uWaterPigment: { value: waterPigments(biome) },
       uTime: { value: 0 },
       uBankReflection: { value: null },
       uReflectionProjection: { value: new THREE.Matrix4() },
@@ -55,6 +55,7 @@ export function createRiverMaterial(
     fragmentShader: /* glsl */ `
       ${fogGLSL}
       uniform float uTime, uReflectionStrength;
+      uniform vec3 uWaterPigment[4];
       uniform sampler2D uBankReflection;
       uniform sampler2D uSkyReflection;
       uniform bool fullyVisible;
@@ -135,16 +136,8 @@ export function createRiverMaterial(
         float c2 = cos(bed.y*9.8 - bed.x*3.2 + 1.8 * sin(bed.x*4.4+t*.31) - t*.48);
         float weave = c1+c2*.84;
         float caustic = (1.-smoothstep(.025,.12+fwidth(weave),abs(weave))) * (.35+.65*sand) * detail;
-        #ifdef ISLAND_SEA
-          vec3 shallows = mix(vec3(.12,.41,.38), vec3(.54,.67,.48), gravel);
-          vec3 deepLight = mix(vec3(.012,.086,.205), vec3(.026,.174,.252), breadth);
-        #elif defined(CRATER_POOL)
-          vec3 shallows = mix(vec3(.11,.13,.095), vec3(.37,.29,.18), gravel);
-          vec3 deepLight = mix(vec3(.043,.077,.083), vec3(.073,.123,.119), breadth);
-        #else
-          vec3 shallows = mix(vec3(.107,.223,.153), vec3(.35,.407,.241), gravel);
-          vec3 deepLight = mix(vec3(.017,.115,.140), vec3(.029,.173,.176), breadth);
-        #endif
+        vec3 shallows = mix(uWaterPigment[0], uWaterPigment[1], gravel);
+        vec3 deepLight = mix(uWaterPigment[2], uWaterPigment[3], breadth);
         // A few rounded stones beneath the surface anchor the refraction. Their
         // muted upper facets remain readable between caustics at close zoom.
         vec2 gravelGrid = bed * 3.7;

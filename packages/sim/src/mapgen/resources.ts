@@ -5,6 +5,7 @@ import { placeStrategicSites } from './strategic-sites.js';
 import { RmsLayoutError, type RmsBoard } from './board.js';
 import { equipForestBanks, isCompactBlackForest, placeCompactGlades } from './extreme-land.js';
 import { needsForestBanks } from './starts.js';
+import { culturalOpening, culturalTree, plantHomeFringe, plantOasisBanks } from './cultural-maps.js';
 
 export { placeMapEcology } from './ecology.js';
 
@@ -205,11 +206,12 @@ class ResourceLayout {
     }
     this.groups.push({ start: s, nodes });
     const recipe = WOODLINES[this.board.template.biome] ?? WOODLINES.temperate!;
+    const nativeTree = culturalTree(this.board);
     for (const [j, t] of nodes.entries()) {
       this.used[t] = 1;
       const species = (5 * j + dir) % 8;
       const id = p.id === 'wood'
-        ? (species < recipe.oak ? 'oak_tree' : species < recipe.oak + recipe.palm ? 'palm_tree' : 'pine_tree')
+        ? (nativeTree ?? (species < recipe.oak ? 'oak_tree' : species < recipe.oak + recipe.palm ? 'palm_tree' : 'pine_tree'))
         : p.id;
       this.nodes.push({ id, tile: t });
       for (let d = 0; d < 4; d++) {
@@ -323,6 +325,7 @@ class ResourceLayout {
       }
     }
     this.board.reserved.set(this.reserved);
+    plantOasisBanks(this.board);
   }
 }
 
@@ -361,6 +364,7 @@ export function placeOasisResources(board: RmsBoard): void {
 export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
   const starts = board.map.playerStarts;
   if (!starts.length) return;
+  plantHomeFringe(board);
   const compact = isCompactBlackForest(board);
   if (compact && needsForestBanks(board.map.width, board.map.height, starts.length)) {
     placeCompactGlades(board, rng);
@@ -369,7 +373,7 @@ export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
     return;
   }
   const patches = compact ? FOREST_VILLAGE_PATCHES : board.template.id === 'black_forest_maze' ||
-    board.template.biome === 'mineral_crater' || board.template.biome === 'archipelago' ? MIXED_GAME_PATCHES : PATCHES;
+    board.template.biome === 'mineral_crater' || board.template.biome === 'archipelago' ? MIXED_GAME_PATCHES : culturalOpening(board, PATCHES);
   placeStrategicSites(board);
   if (compact) placeCompactGlades(board, rng);
   let failed = '';

@@ -193,7 +193,8 @@ function foodSourcePercent(def: EntityDef): number {
 function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: SimPlayerState, candidates: readonly SimEntity[]): void {
   const site = e.targetEntityId === undefined ? undefined : ctx.entities.get(e.targetEntityId);
   if (!site || site.action === 'dead' || site.ownerId !== e.ownerId || site.isComplete) {
-    assignGatherTarget(ctx.entities, ctx.getDef, e, def.gatherer && site?.ownerId === e.ownerId ? site : undefined);
+    const farm = !e.commandQueue.length && def.gatherer && site?.ownerId === e.ownerId ? site : undefined;
+    assignGatherTarget(ctx.entities, ctx.getDef, e, farm);
     return;
   }
   const siteDef = ctx.getDef(site);
@@ -216,13 +217,16 @@ function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: S
   site.hp = site.maxHp;
   ctx.onBuildingCompleted(site);
 
-  if (siteDef.resourceNode?.isFarm) {
-    for (const builder of candidates) {
-      if (builder.action === 'building' && builder.targetEntityId === site.id) {
-        assignGatherTarget(ctx.entities, ctx.getDef, builder, ctx.getDef(builder).gatherer ? site : undefined);
-      }
+  // Release the whole crew, including workers already processed earlier this tick.
+  for (const builder of candidates) {
+    if (builder.action !== 'building' || builder.targetEntityId !== site.id) continue;
+    if (builder.commandQueue.length) {
+      gatherOrIdle(ctx.getDef, builder);
+    } else if (siteDef.resourceNode?.isFarm) {
+      assignGatherTarget(ctx.entities, ctx.getDef, builder, ctx.getDef(builder).gatherer ? site : undefined);
     }
-  } else {
+  }
+  if (!siteDef.resourceNode?.isFarm && !e.commandQueue.length) {
     // Villagers can work the new camp. Field engineers return to their military role.
     let next: SimEntity | undefined;
     if (def.gatherer) {
@@ -282,6 +286,10 @@ export function stepEconomySystem(ctx: EconomyContext): void {
     if (e.action === 'gathering') {
       const node = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);
       if (!node || node.action === 'dead' || (node.resourceRemaining ?? 0) <= 0) {
+        if (e.commandQueue.length) {
+          gatherOrIdle(ctx.getDef, e);
+          continue;
+        }
         const alt = e.carryType && findNearestSimilarResource(ctx, e, e, e.carryType);
         if (!alt && e.carryAmount > 0 && e.carryType) {
           e.action = 'returning';
@@ -344,6 +352,14 @@ export function stepEconomySystem(ctx: EconomyContext): void {
           } else {
             ctx.onResourceDepleted(node);
           }
+          // All workers finish this harvest, even if the farm immediately starts a new crop.
+          for (const worker of candidates) {
+            if (worker.gatherTargetId === node.id && worker.commandQueue.length &&
+                (worker.action === 'gathering' || worker.action === 'returning' || worker.action === 'moving')) {
+              gatherOrIdle(ctx.getDef, worker);
+            }
+          }
+          if (e.commandQueue.length) continue;
         }
       }
 
@@ -358,6 +374,13 @@ export function stepEconomySystem(ctx: EconomyContext): void {
     }
 
     if (e.action === 'returning') {
+      if (e.commandQueue.length && e.gatherTargetId !== undefined) {
+        const source = ctx.entities.get(e.gatherTargetId);
+        if (!source || source.action === 'dead' || (source.resourceRemaining ?? 0) <= 0) {
+          gatherOrIdle(ctx.getDef, e);
+          continue;
+        }
+      }
       if (!e.carryType || e.carryAmount <= 0) {
         assignGatherTarget(ctx.entities, ctx.getDef, e, e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId));
         continue;
@@ -387,7 +410,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       e.carryAmount = 0;
       let next = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);
       if (!next || next.action === 'dead' || (next.resourceRemaining ?? 0) <= 0) {
-        next = findNearestSimilarResource(ctx, e, drop, e.carryType);
+        next = e.commandQueue.length ? undefined : findNearestSimilarResource(ctx, e, drop, e.carryType);
       }
       gatherOrIdle(ctx.getDef, e, next);
     }

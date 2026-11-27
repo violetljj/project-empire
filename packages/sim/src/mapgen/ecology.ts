@@ -1,5 +1,6 @@
 import { cosDegMilli, sinDegMilli, type SeededRng } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
+import { culturalTree, stockFjordHarbors } from './cultural-maps.js';
 
 interface Tile { tileX: number; tileY: number }
 const sqDistance = (a: Tile, x: number, y: number) => (a.tileX - x) ** 2 + (a.tileY - y) ** 2;
@@ -89,8 +90,8 @@ function placeFish(board: RmsBoard, rng: SeededRng, islands?: Uint8Array): void 
   }
   if (!wet) return;
   const used = new Uint8Array(terrain.length);
-  function stock(x: number, y: number, kind: number): boolean {
-    if (!board.place(kind === 1 ? 'shore_fish' : 'deep_fish', x, y, true)) return false;
+  function stock(x: number, y: number, kind: number, allowReserved = false): boolean {
+    if ((used[y * width + x]! & kind) || !board.place(kind === 1 ? 'shore_fish' : 'deep_fish', x, y, true, allowReserved)) return false;
     // Keep separate fishing spots a boat length apart even across generation blocks.
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
       const tx = x + dx, ty = y + dy;
@@ -101,6 +102,7 @@ function placeFish(board: RmsBoard, rng: SeededRng, islands?: Uint8Array): void 
     }
     return true;
   }
+  stockFjordHarbors(board, stock);
   if (islands) for (const s of playerStarts) {
     const needed = [0, 3, 4];
     // Expand out from the TC. Rotate each search ring so tied bearings vary with the seed.
@@ -145,11 +147,14 @@ DEN_OFFSETS.sort((a, b) => sqDistance(a, 0, 0) - sqDistance(b, 0, 0));
 function guardSite(board: RmsBoard, site: Tile, defId: string, count: number, turn: number): boolean {
   const { width, height, terrain } = board.map;
   const available: Tile[] = [];
+  const culture = culturalTree(board);
   for (const d of DEN_OFFSETS) {
     const x = site.tileX + (turn & 1 ? d.tileY : d.tileX) * (turn & 2 ? -1 : 1);
     const y = site.tileY + (turn & 1 ? d.tileX : d.tileY) * (turn & 4 ? -1 : 1);
     const t = y * width + x;
-    if (x < 0 || y < 0 || x >= width || y >= height || board.local[t] || board.reserved[t] ||
+    const guardClearance = board.map.playerStarts.length >= 6 && Math.min(width, height) <= 72 ? 11 : 14;
+    const nearTown = board.local[t] && (!culture || board.map.playerStarts.some(s => sqDistance(s, x, y) < guardClearance ** 2));
+    if (x < 0 || y < 0 || x >= width || y >= height || nearTown || board.reserved[t] ||
         board.occupied[t] || board.blocked[t] || isWater(terrain[t])) continue;
     available.push({ tileX: x, tileY: y });
   }
@@ -163,22 +168,27 @@ function guardSite(board: RmsBoard, site: Tile, defId: string, count: number, tu
 }
 
 function placePredators(board: RmsBoard, rng: SeededRng): void {
+  if (board.template.biome === 'east_asia_jiangnan') return;
   const { placements, playerStarts, width, height } = board.map;
   const relics = placements.filter(p => p.defId === 'relic');
   const gold = placements.filter(p => p.defId === 'rich_gold_mine');
   const center = { tileX: Math.floor(width / 2), tileY: Math.floor(height / 2) };
   const maze = board.template.id === 'black_forest_maze';
   const clearings = maze ? relics.filter(p => gold.some(g => sqDistance(g, p.tileX, p.tileY) <= 25)) : [];
-  const sites = [...clearings, center, ...gold, ...relics, ...placements.filter(p => p.defId === 'sacred_site')];
+  const shrine = board.template.biome === 'japanese_sakura';
+  if (shrine) guardSite(board, center, 'deer', 2, 0);
+  const sites = shrine ? [...gold, ...placements.filter(p => p.defId === 'rich_stone_mine')] :
+    [...clearings, center, ...gold, ...relics, ...placements.filter(p => p.defId === 'sacred_site')];
   const guarded: Tile[] = [];
   const limit = maze ? Math.max(4, clearings.length) : Math.max(2, Math.ceil(playerStarts.length / 2));
-  const desert = board.template.biome === 'desert';
+  const desert = board.template.biome === 'desert' || board.template.biome === 'desert_oasis';
+  const bears = !culturalTree(board) || board.template.biome === 'nordic_fjord';
   for (const site of sites) {
     if (guarded.some(p => sqDistance(p, site.tileX, site.tileY) < 36)) continue;
     const turn = rng.nextInt(0, 7);
-    const count = desert ? 1 : rng.nextInt(2, 3);
+    const count = board.template.biome === 'desert' ? 1 : rng.nextInt(2, 3);
     if (!guardSite(board, site, desert ? 'desert_lion' : 'gray_wolf', count, turn)) continue;
-    if (!desert && guarded.length % 3 === 0) guardSite(board, site, 'brown_bear', 1, turn ^ 6);
+    if (!desert && bears && guarded.length % 3 === 0) guardSite(board, site, 'brown_bear', 1, turn ^ 6);
     guarded.push(site);
     if (guarded.length >= limit) break;
   }

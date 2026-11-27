@@ -12,15 +12,15 @@ import type { ContentRegistry } from '@empire/data';
 import { StateHasher } from '@empire/math';
 import { MarchPlanner } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
-import { MovementSystem } from '../systems/movement.js';
-import type { SimInitConfig } from '../types.js';
+import type { SimEntity, SimInitConfig } from '../types.js';
+import { MovementPhase } from './movement-phase.js';
 
 export const BASE_MARKET_PRICES: Readonly<MarketPrices> = { food: 100, wood: 100, stone: 130 };
 
 /** Per-match state shared by engine modules, owned by a single SimEngine. */
 export class EngineState {
   readonly march: MarchPlanner;
-  readonly motion = new MovementSystem();
+  readonly motion = new MovementPhase();
   readonly garrisonOrders = new Map<EntityId, { buildingId: EntityId; revision: number }>();
   readonly carriedFarmIds = new Map<EntityId, EntityId>();
   readonly uniqueUnits = new Set<string>();
@@ -30,7 +30,17 @@ export class EngineState {
   nextEntityId = 1;
   nextProjectileSeq = 1;
   readonly maxPopCap: number;
-  readonly pendingEvents: SimEvent[] = [];
+  readonly lastAttackAlertTick = new Map<string, number>();
+  readonly pendingEvents = Object.assign([] as SimEvent[], {
+    reportAttack: (tick: number, target: SimEntity): void => {
+      const area = `${target.ownerId}/${Math.floor(target.x / 12000)}/${Math.floor(target.y / 12000)}`;
+      const last = this.lastAttackAlertTick.get(area);
+      if (last !== undefined && tick - last < 100) return;
+      this.lastAttackAlertTick.set(area, tick);
+      this.pendingEvents.push({ type: 'under_attack', tick, playerId: target.ownerId,
+        entityId: target.id, x: target.x, y: target.y });
+    },
+  });
   readonly commandLog: TickCommandBundle[] = [];
   readonly checksums: Array<{ tick: number; stateHash: number }> = [];
   readonly initSeed: number;

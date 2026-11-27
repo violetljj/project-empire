@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { buildMapSection, sectionPigment, sectionNormal } from './map-section.js';
+import { buildMapSection, sectionPigment, sectionNormal, sectionUniforms } from './map-section.js';
+import { culturalPalette, groundPigments } from './cultural-palette.js';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 import { createTerrainFog } from './terrain-fog.js';
 import { createRiverMaterial } from './river-water.js';
@@ -176,25 +177,6 @@ function buildWaterField(map: MapDocument) {
   return { flow, distanceAt: (x: number, z: number) => bank[2 * z * cols + 2 * x]! };
 }
 
-// Base pigments in linear space. Texture grain modulates these large colour masses.
-const PALETTE = {
-  grass: new THREE.Color(0x7d8c47),
-  meadow: new THREE.Color(0x8f984e),
-  dirt: new THREE.Color(0x9c7b50),
-  rock: new THREE.Color(0x7d7669),
-  sand: new THREE.Color(0xc7ad7c),
-  shallow_water: new THREE.Color(0xb9ae85),
-  deep_water: new THREE.Color(0x7a978d),
-  snow: new THREE.Color(0xdbe4ea),
-} satisfies Record<TerrainType, THREE.Color>;
-
-const ISLAND = { ...PALETTE, sand: new THREE.Color(0xf1ddb2), grass: new THREE.Color(0x859546),
-  shallow_water: new THREE.Color(0xbdd6bc), deep_water: new THREE.Color(0x447b92) };
-const CRATER = { ...PALETTE, dirt: new THREE.Color(0xb07c39), rock: new THREE.Color(0x514339),
-  grass: new THREE.Color(0x837c43), sand: new THREE.Color(0xb78c58), shallow_water: new THREE.Color(0x938063) };
-const BLACK_FOREST = { ...PALETTE, grass: new THREE.Color(0x596e49), meadow: new THREE.Color(0x87965e),
-  dirt: new THREE.Color(0x978361), rock: new THREE.Color(0x6d7469) };
-
 // Bake valley shelter and convex ridges from the original terrain elevations.
 function bakeLandform(map: MapDocument, groundAt: (x: number, z: number) => number): THREE.DataTexture {
   const { width: w, height: h } = map;
@@ -225,7 +207,7 @@ function bakeLandform(map: MapDocument, groundAt: (x: number, z: number) => numb
   }
   // Woodland pigment stays in the soil after harvesting. Overlapping crowns darken the forest interior.
   for (const { defId, tileX, tileY } of map.placements) {
-    if (!defId.endsWith('_tree')) continue;
+    if (!defId.endsWith('_tree') && defId !== 'bamboo_grove') continue;
     for (let z = Math.max(0, tileY-3); z <= Math.min(h, tileY+4); z++) {
       for (let x = Math.max(0, tileX-3); x <= Math.min(w, tileX+4); x++) {
         const dx = x-tileX-.5, dz = z-tileY-.5;
@@ -260,8 +242,8 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   const { width: w, height: h } = map;
   // Staged scenarios use their own template ID instead of a registered RMS template.
   if (map.templateId === 'naval_clash') biome = 'archipelago';
-  const palette = biome === 'archipelago' ? ISLAND : biome === 'mineral_crater' ? CRATER :
-    map.templateId === 'black_forest_maze' ? BLACK_FOREST : PALETTE;
+  const culture = culturalPalette(biome);
+  const palette = groundPigments(map.templateId, biome);
   const group = new THREE.Group();
   const tileAt = (x: number, z: number) =>
     THREE.MathUtils.clamp(z, 0, h - 1) * w + THREE.MathUtils.clamp(x, 0, w - 1);
@@ -404,7 +386,10 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     }
   }
   if (map.terrain.includes('snow')) groundMat.defines.EMPIRE_SNOW = 1;
-  if (biome !== 'archipelago' && biome !== 'mineral_crater' && map.terrain.includes('sand')) groundMat.defines.EMPIRE_DUNES = 1;
+  const dunes = culture ? biome === 'desert_oasis' : biome !== 'archipelago' && biome !== 'mineral_crater';
+  if (dunes && map.terrain.includes('sand')) groundMat.defines.EMPIRE_DUNES = 1;
+  if (biome === 'east_asia_jiangnan') groundMat.defines.EMPIRE_JIANGNAN = 1;
+  if (biome === 'japanese_sakura') groundMat.defines.EMPIRE_SAKURA = 1;
   if (biome === 'mineral_crater') groundMat.defines.EMPIRE_BASALT = 1;
   const skirtMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98 });
   const textures = {
@@ -489,6 +474,11 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     float grain = (1.-smoothstep(.018,.042+fwidth(blade.x)*.44,min(stem,pair)))
                 * smoothstep(-.035,.012,blade.y) * (1.-smoothstep(.12,.24,blade.y));
     diffuseColor.rgb += vec3(.080,.075,.028) * grain * cover * smoothstep(.49,.84,seed);
+    #ifdef EMPIRE_SAKURA
+      // A few pale petal flecks settle in the sheltered turf under the canopy.
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.78,.51,.54),
+        grain*cover*vBiome.y*smoothstep(.83,.96,seed)*.7);
+    #endif
   `;
 
   const biomePigment = /* glsl */ `
@@ -500,6 +490,11 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     float patina = vBiome.z * (.24+.46*soils.z) * (1.-vCover.x) * (1.-soils.w);
     vec3 warmGrey = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722)) * vec3(1.13,1.02,.88);
     diffuseColor.rgb = mix(diffuseColor.rgb, warmGrey, patina);
+    #ifdef EMPIRE_JIANGNAN
+      // Celadon river mist pools on sheltered low slopes, leaving ridges legible.
+      float mist = (1.-vBiome.z)*(.10+.26*vLandform.x)*(.45+.55*broad);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.24,.37,.32),mist);
+    #endif
     #ifdef EMPIRE_BASALT
       // Cut faces expose dark basalt; weathered soil collects ochre on the terraces.
       diffuseColor.rgb *= mix(vec3(1.), vec3(.65,.55,.52), soils.z);
@@ -628,8 +623,9 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
               uniform sampler2D uGrass, uMeadow, uEarth, uStone, uSand, uSnow;`);
         }
       } else {
+        Object.assign(shader.uniforms, sectionUniforms(culture?.ground));
         shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', '#include <common>\nvarying vec2 vSection;')
+          .replace('#include <common>', '#include <common>\nvarying vec2 vSection; uniform vec3 uStrata[5];')
           .replace('#include <color_fragment>', sectionPigment)
           .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + sectionNormal);
       }

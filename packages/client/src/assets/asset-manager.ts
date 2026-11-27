@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createNavalFallback } from '../render/naval-fallback.js';
+import { CulturalFallbacks } from './cultural-fallbacks.js';
 import { isModelMesh, isModelSkin } from './model-nodes.js';
 import {
   AssetManifestSchema,
@@ -113,6 +114,7 @@ function cloneModel(proto: CachedModel): THREE.Group {
  * dynamically swaps MAT_TEAM_COLOR slots, and resolves 2D icons & seamless terrain textures.
  */
 export class AssetManager {
+  private readonly culturalFallbacks = new CulturalFallbacks();
   private manifest: AssetManifest | null = null;
   private readonly loader = new GLTFLoader();
   private readonly texLoader = new THREE.TextureLoader();
@@ -210,7 +212,7 @@ export class AssetManager {
   createPropVisual(logicalKey: string): THREE.Group | null {
     const entry = this.resolveModelVariant(logicalKey, 'generic', 'dark', 0);
     const proto = entry ? this.prototypeCache.get(entry.id) : undefined;
-    if (!proto) return null;
+    if (!proto) return this.culturalFallbacks.create(logicalKey);
     return cloneModel(proto);
   }
 
@@ -317,6 +319,8 @@ export class AssetManager {
   }
 
   private createFallbackMesh(entity: EntityRenderState, teamMat: THREE.MeshStandardMaterial): THREE.Group {
+    const cultural = this.culturalFallbacks.create(entity.defId);
+    if (cultural) return cultural;
     const afloat = createNavalFallback(entity.defId, teamMat);
     if (afloat) {
       this.fallbackGeometry.set(afloat, afloat.children.filter((part): part is THREE.Mesh => part instanceof THREE.Mesh).map(part => part.geometry));

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { TEAM_COLOR_MATERIAL_NAME, type EntityDef, type EntityRenderState } from '@empire/contracts';
+import { isModelMesh } from '../assets/model-nodes.js';
+import { isTreeResource } from './cultural-scenery.js';
 
 // Independent samples let neighbours keep their appearance across era changes, fog and replays.
 function sample(id: number, channel: number): number {
@@ -12,12 +14,17 @@ function sample(id: number, channel: number): number {
 type Pigment = readonly [red: number, green: number, blue: number];
 // Linear multipliers retain the original painted albedo, grain and PBR response.
 const leaves: Pigment[] = [[1.16,1.04,.79], [.90,1.06,.88], [.73,.88,.93], [.96,1,.98], [1.54,.85,.55]];
+const blossoms: Pigment[] = [[1.07,1,.98],[1.05,.91,.90],[1,.94,1.06],[.99,1.06,1.02],[1.08,.89,.97]];
 const stone: Pigment[] = [[1.10,1,.89], [.88,.95,1.07], [1,.99,.98]];
 const grain: Pigment[] = [[.74,1.11,.70], [1.08,1.01,.85], [1.18,.86,.58]];
 const masonry: Pigment[] = [[1.08,.99,.88], [.87,.94,1.02], [.98,.96,.93]];
 const fleece: Pigment[] = [[1.02,1,.94], [1,.86,.65], [.14,.085,.06]];
 const coats: Pigment[] = [[1.17,.84,.74], [1.02,1.04,.93], [.63,.67,.75]];
 const moss: Pigment = [.79,.95,.71];
+
+function isStandard(mat: THREE.Material): mat is THREE.MeshStandardMaterial {
+  return 'isMeshStandardMaterial' in mat && mat.isMeshStandardMaterial === true;
+}
 
 // The outer group belongs to the pose systems (heading, recoil, fall). Keep authored
 // variation one level below it so a snapshot or a chop never erases a tree's silhouette.
@@ -44,7 +51,7 @@ export class EntityVariety {
     const { defId: key, id } = entity;
     const width = sample(id, 0), height = sample(id, 1), colour = sample(id, 5);
     const shade = Math.floor(colour * 3);
-    const tree = key.endsWith('_tree'), bush = key === 'berry_bush';
+    const tree = isTreeResource(key), bush = key === 'berry_bush';
     const mine = key === 'stone_mine' || key === 'gold_mine';
     const farm = key === 'farm', house = key === 'house', wall = key.endsWith('_wall');
     const animal = key === 'sheep' || key === 'deer';
@@ -78,13 +85,17 @@ export class EntityVariety {
     const leaf = colour > .94 ? 4 : Math.floor(colour * 4 / .94);
     const wool = colour < .12 ? 2 : colour < .53 ? 1 : 0;
     model.traverse(mesh => {
-      if (!(mesh instanceof THREE.Mesh)) return;
+      if (!isModelMesh(mesh)) return;
       // GLTFLoader splits primitives by material. A custom multi-slot mesh can share
       // vertices across face groups; keep its masks off the other slots.
       const single = !Array.isArray(mesh.material) || mesh.material.length === 1;
       const select = (mat: THREE.Material): THREE.Material => {
-        if (!(mat instanceof THREE.MeshStandardMaterial) || mat.name === TEAM_COLOR_MATERIAL_NAME) return mat;
+        if (!isStandard(mat) || mat.name === TEAM_COLOR_MATERIAL_NAME) return mat;
         const name = mat.name;
+        if (key === 'sakura_tree' && /sakura|petal|blossom|canopy/i.test(name+' '+mesh.name))
+          return this.swatch(mat, blossoms[leaf]!);
+        if (key === 'bamboo_grove' && /bamboo|cane|culm/i.test(name+' '+mesh.name))
+          return this.swatch(mat, leaves[shade]!);
         // Wheat cards have neutral transmitted light. Preserve it so fields do not seed the lamp bloom.
         if (farm && /wheat|awn|barley|oat|crop/i.test(name)) return this.swatch(mat, grain[shade]!);
         if (mat.emissive.r || mat.emissive.g || mat.emissive.b) return mat;

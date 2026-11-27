@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import type { MapDocument } from '@empire/contracts';
 
+type SectionInks = Record<'rock' | 'dirt' | 'deep_water', THREE.Color>;
+export function sectionUniforms(ink?: SectionInks) {
+  const beds = ink ? [ink.rock.clone().multiplyScalar(.36), ink.rock.clone().multiplyScalar(.76),
+    ink.dirt.clone().multiplyScalar(.43), ink.dirt.clone().multiplyScalar(.83), ink.deep_water]
+    : [new THREE.Color(.087,.10,.108), new THREE.Color(.181,.153,.116),
+      new THREE.Color(.116,.065,.040), new THREE.Color(.232,.143,.084), new THREE.Color(.087,.214,.195)];
+  return { uStrata: { value: beds } };
+}
+
 /** A single watertight strip down to a bevel. The upper rim shares the exact terrain vertices. */
 export function buildMapSection(map: MapDocument, groundAt: (x: number, z: number) => number,
   waterAt: (x: number, z: number) => number, groundColors: Float32Array): THREE.BufferGeometry {
@@ -61,7 +70,7 @@ export const sectionPigment = /* glsl */ `
   float width = .05+.27*lens;
   float lamina = (1.-smoothstep(.018,width,abs(band))) * smoothstep(.21,.71,lens);
   float mineral = fieldNoise(cut*vec2(1.41,2.13)+vec2(2.8,4.7)*fold);
-  vec3 shale = mix(vec3(.087,.10,.108), vec3(.181,.153,.116), .69*mineral+.31*drift);
+  vec3 shale = mix(uStrata[0], uStrata[1], .69*mineral+.31*drift);
   shale += vec3(.041,.034,.022)*lamina + (fleck-.5)*vec3(.030,.027,.021);
 
   // Short, differently inclined joint segments; the tapered ends die inside each patch.
@@ -82,11 +91,11 @@ export const sectionPigment = /* glsl */ `
   float radius = length(chip*vec2(.85,1.32));
   float grainSize = .077+.095*fract(seed*17.9);
   float grit = (1.-smoothstep(grainSize*.50,grainSize+fwidth(radius),radius)) * smoothstep(.38,.76,seed);
-  vec3 earth = mix(vec3(.116,.065,.040), vec3(.232,.143,.084), .35*fold+.65*fleck);
+  vec3 earth = mix(uStrata[2], uStrata[3], .35*fold+.65*fleck);
   earth = mix(earth, mix(vec3(.13,.093,.066),vec3(.25,.194,.129),seed), .67*grit);
   vec3 cap = vColor.rgb * (.85+.23*fleck);
   diffuseColor.rgb = mix(mix(cap, earth, smoothstep(-.047,.043,skin)), shale, bedrock);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.087,.214,.195), smoothstep(.005,.13,-below));
+  diffuseColor.rgb = mix(diffuseColor.rgb, uStrata[4], smoothstep(.005,.13,-below));
   float cutRelief = mix(.005*grit-.006*smoothstep(-.047,.043,skin),
     .009*lamina + .007*mineral - .005*joint, bedrock);
 `;

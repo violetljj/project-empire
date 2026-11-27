@@ -26,6 +26,8 @@ import { BattleLighting } from './battle-lighting.js';
 import { SceneryFog, type FogSubject } from './scenery-fog.js';
 import { SelectionRings } from './selection-rings.js';
 import { MapScenery } from './map-scenery.js';
+import { isTreeResource } from './cultural-scenery.js';
+import { QueuePathVisuals } from './queue-path-visuals.js';
 import { RiverReflections } from './river-reflections.js';
 import { ResourceVisual } from './resource-visuals.js';
 import { EvolutionVisuals, type EvolutionRig } from './evolution-visuals.js';
@@ -106,6 +108,7 @@ export class WorldRenderer {
   private readonly post: PostFx;
   private readonly sceneryFog: SceneryFog;
   private readonly scenery: MapScenery;
+  private readonly queuePaths: QueuePathVisuals;
   private readonly rings: SelectionRings;
   private readonly unitRings: FactionUnitRings;
   private readonly pennants: FactionPennants;
@@ -156,11 +159,13 @@ export class WorldRenderer {
     this.lighting = new BattleLighting(this.scene, this.renderer);
 
     this.cameraRig = new IsometricCameraRig(map.width, map.height, window.innerWidth, window.innerHeight);
-    this.terrain = buildTerrainRig(map, assets, this.scene.environment, this.renderer.capabilities.getMaxAnisotropy(), registry.mapTemplates.get(map.templateId)?.biome);
+    const biome = registry.mapTemplates.get(map.templateId)?.biome;
+    this.terrain = buildTerrainRig(map, assets, this.scene.environment, this.renderer.capabilities.getMaxAnisotropy(), biome);
+    this.queuePaths = new QueuePathVisuals(this.scene, this.terrain);
     this.naval = new NavalVisuals(this.scene, this.terrain, map);
     this.budget.update(this.cameraRig.camera, this.terrain.fogTexture.version);
     this.atmosphere = new AtmosphereFx(this.scene, map, this.terrain);
-    this.ambience = new LivingAmbience(this.scene, map, this.terrain);
+    this.ambience = new LivingAmbience(this.scene, map, this.terrain, biome);
     this.post = new PostFx(this.renderer, this.scene, this.cameraRig.camera, this.cameraRig.target, this.terrain.fogTexture, this.terrain.fullyVisible);
     this.reflections = new RiverReflections(map, this.terrain);
     this.rings = new SelectionRings(this.terrain.terrainMesh, map.width, map.height);
@@ -170,7 +175,7 @@ export class WorldRenderer {
     this.cameraRig.bindTerrain(this.terrain.terrainMesh, this.terrain.getWaterHeightAtWorld, this.terrain.waterMesh);
     this.sceneryFog = new SceneryFog(this.terrain.fogTexture, map.width, map.height, this.terrain.fullyVisible);
     this.scene.add(this.terrain.group);
-    this.scenery = new MapScenery(this.scene, map, assets, this.terrain, this.sceneryFog, this.reflections);
+    this.scenery = new MapScenery(this.scene, map, assets, this.terrain, this.sceneryFog, this.reflections, biome);
     this.vfx = new TownVfx(this.scene, this.terrain.fogTexture);
     this.abilityFx = new AbilityFx(this.scene, this.terrain, this.vfx, (x, z) => addMinimapEdict(this.map, x, z));
     this.evolution = new EvolutionVisuals(registry, assets, this.sceneryFog, this.post, this.vfx);
@@ -295,6 +300,7 @@ export class WorldRenderer {
     this.evolution.tiers.research(snapshot.players);
     this.terrain.updateFog(snapshot.fogGrid);
     this.buildGhost.syncSnapshot(snapshot);
+    this.queuePaths.sync(snapshot, selectedIds);
     this.index.update(snapshot, this.registry);
     this.vfx.syncProjectiles(snapshot, this.projectileImpact, this.terrain.getWaterHeightAtWorld, snapshot.matchlockProjectileIds);
 
@@ -335,7 +341,7 @@ export class WorldRenderer {
       if (node.fog.state === FogState.UNEXPLORED) node.root.visible = false;
 
       const visible = node.fog.state === FogState.VISIBLE;
-      if (visible && !wasVisible && e.defId.endsWith('_tree') && !e.resourceFelled)
+      if (visible && !wasVisible && isTreeResource(e.defId) && !e.resourceFelled)
         this.atmosphere.shadeWoodland(wx, wz, Math.min(2.2, node.cullRadius));
       const previous = node.entity;
       const amount = previous.carryAmount ?? 0;
@@ -618,7 +624,10 @@ export class WorldRenderer {
       node.selectionRing.visible = selected;
       node.hoverRing.visible = !selected && this.hoveredEntityId === id;
     }
-    if (selectionChanged) this.updateRallyMarker(selectedIds);
+    if (selectionChanged) {
+      this.updateRallyMarker(selectedIds);
+      this.queuePaths.select(selectedIds);
+    }
     this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, this.entityNodes, selectedIds, hoverBadge, this.hoveredEntityId);
   }
 
@@ -722,6 +731,7 @@ export class WorldRenderer {
   }
 
   dispose(): void {
+    this.queuePaths.dispose();
     this.abilityFx.dispose();
     this.deaths.dispose();
     for (const node of this.entityNodes.values()) this.releaseNode(node);

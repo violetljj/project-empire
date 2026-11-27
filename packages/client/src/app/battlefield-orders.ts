@@ -16,9 +16,6 @@ interface WallCrew {
   tiles: Vec2i[];
   builders: number[];
   assignedTick: number;
-  targetId?: number;
-  activity?: string;
-  lastActiveTick: number;
 }
 const wallCrews = new Set<WallCrew>();
 
@@ -43,14 +40,14 @@ export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolea
     showToast(budget < 1 ? '资源不足，无法建造这段城墙' : '这段路径没有可建造的空格', 'warn');
     return;
   }
-  cancelWallConstruction(builders);
-  // Each build places its foundation immediately and assigns the crew. Send the starting end last.
-  for (const p of [...tiles].reverse()) {
-    sendCommand({ type: 'build', playerId: 0, buildingDefId: defId, builderIds: builders, tileX: p.x, tileY: p.y });
+  if (!keepBuilding) cancelWallConstruction(builders);
+  for (const [index, p] of tiles.entries()) {
+    sendCommand({ type: 'build', playerId: 0, buildingDefId: defId, builderIds: builders, tileX: p.x, tileY: p.y,
+      queued: keepBuilding || index > 0 });
   }
-  if (tiles.length > 1) {
+  if (keepBuilding || tiles.length > 17) {
     const tick = game.latestSnapshot!.tick;
-    wallCrews.add({ worker: game.worker, defId, tiles, builders, assignedTick: tick, lastActiveTick: tick });
+    wallCrews.add({ worker: game.worker, defId, tiles, builders, assignedTick: tick });
   }
   sound.playBuildPlace();
   if (!keepBuilding) {
@@ -61,43 +58,29 @@ export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolea
   updateHud();
 }
 
-// A completed wall releases its builders to idle. Resume their next paid foundation using a normal order.
+// A drag can place 20 foundations, longer than the sim's 16 pending orders.
+// Only offer unfinished segments to idle builders once their explicit orders have drained.
 export function advanceWallConstruction(snapshot: RenderSnapshot): void {
   for (const crew of wallCrews) {
     if (crew.worker !== game.worker || game.matchEnded) { wallCrews.delete(crew); continue; }
-    const walls = snapshot.entities.filter(e => e.ownerId === 0 && e.defId === crew.defId && e.action !== 'dead');
-    const sites = crew.tiles.map(p => walls.find(w => Math.floor(w.x / MILLI_TILE) === p.x && Math.floor(w.y / MILLI_TILE) === p.y));
-    const pending = sites.filter(e => e && (e.constructionProgress ?? 1) < 1);
-    const villagers = snapshot.entities.filter(e => crew.builders.includes(e.id));
-    if (crew.targetId === undefined) {
-      const target = pending.find(w => w && villagers.some(v => v.interactTargetId === w.id)) ??
-        sites.find(w => w && w.constructionProgress === 1 && snapshot.events.some(e => e.type === 'building_completed' && e.entityId === w.id));
-      if (!target) {
-        if (snapshot.tick - crew.assignedTick > 8) wallCrews.delete(crew);
-        continue;
-      }
-      crew.targetId = target.id;
-    }
-    const current = sites.find(e => e?.id === crew.targetId);
-    if (!current || !pending.length || !villagers.length) { wallCrews.delete(crew); continue; }
-    const complete = (current.constructionProgress ?? 1) >= 1;
-    const workers = villagers.filter(v => (v.action === 'building' && v.interactTargetId === current.id) ||
-      (complete && v.action === 'idle'));
-    if (!workers.length) {
+    if (snapshot.tick <= crew.assignedTick) continue;
+    const builders = snapshot.entities.filter(e => crew.builders.includes(e.id));
+    if (!builders.length) { wallCrews.delete(crew); continue; }
+    const walls = snapshot.entities.filter(e => e.ownerId === snapshot.viewerPlayerId && e.defId === crew.defId &&
+      e.action !== 'dead' && (e.constructionProgress ?? 1) < 1);
+    const next = crew.tiles.findIndex(p => walls.some(w => Math.floor(w.x / MILLI_TILE) === p.x && Math.floor(w.y / MILLI_TILE) === p.y));
+    if (next < 0) {
+      // A snapshot already in flight can precede the accepted foundations.
       if (snapshot.tick - crew.assignedTick > 8) wallCrews.delete(crew);
       continue;
     }
-    crew.builders = workers.map(v => v.id);
-    const activity = [current.hp, ...workers.flatMap(v => [v.x, v.y])].join(',');
-    if (activity !== crew.activity) { crew.activity = activity; crew.lastActiveTick = snapshot.tick; }
-    if (!complete && snapshot.tick - crew.lastActiveTick < 160) continue;
-    // A sealed approach cannot stall the rest of this wall.
-    crew.tiles = crew.tiles.filter(p => Math.floor(current.x / MILLI_TILE) !== p.x || Math.floor(current.y / MILLI_TILE) !== p.y);
-    const next = pending.find(w => w && w.id !== current.id);
-    if (!next) { wallCrews.delete(crew); continue; }
-    sendCommand({ type: 'gather', playerId: 0, entityIds: crew.builders, resourceEntityId: next.id });
-    crew.targetId = next.id;
-    crew.assignedTick = crew.lastActiveTick = snapshot.tick;
+    const idle = builders.filter(e => e.action === 'idle' && !e.queuedWaypoints?.length);
+    if (!idle.length) continue;
+    const p = crew.tiles[next]!;
+    const wall = walls.find(w => Math.floor(w.x / MILLI_TILE) === p.x && Math.floor(w.y / MILLI_TILE) === p.y)!;
+    sendCommand({ type: 'gather', playerId: snapshot.viewerPlayerId, entityIds: idle.map(e => e.id), resourceEntityId: wall.id, queued: true });
+    crew.tiles.splice(0, next + 1);
+    crew.assignedTick = snapshot.tick;
   }
 }
 
@@ -192,12 +175,13 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       .filter(e => attackOrder === 'attack_ground' ? canAttackGround(e) : e.ownerId === 0 && e.kind === 'unit')
       .map(e => e.id);
     if (target && unitIds.length) {
-      cancelWallConstruction(unitIds);
-      sendCommand({ type: attackOrder, playerId: 0, entityIds: unitIds, target });
+      const queued = attackOrder === 'attack_move' && ev.shiftKey;
+      if (!queued) cancelWallConstruction(unitIds);
+      sendCommand({ type: attackOrder, playerId: 0, entityIds: unitIds, target, queued });
       world.spawnOrderPulse(target.x / MILLI_TILE, target.y / MILLI_TILE, 0xef4444);
       sound.playOrderAttack();
     }
-    setAttackOrder(null);
+    if (attackOrder !== 'attack_move' || !ev.shiftKey) setAttackOrder(null);
     invalidateCommands();
     updateHud();
     return true;
@@ -258,10 +242,10 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       }
       sendCommand({ ...advance, builderIds: builders, landmarkTile: { x: tileX, y: tileY } });
     } else if (builders.length) {
-      sendCommand({ type: 'build', playerId: owner.playerId, buildingDefId: bDef.id, builderIds: builders, tileX, tileY });
+      sendCommand({ type: 'build', playerId: owner.playerId, buildingDefId: bDef.id, builderIds: builders, tileX, tileY, queued: ev.shiftKey });
     }
     if (builders.length) {
-      cancelWallConstruction(builders);
+      if (advance || !ev.shiftKey) cancelWallConstruction(builders);
       sound.playBuildPlace();
       world.spawnOrderPulse(tileX + width / 2, tileY + height / 2, 0xf6e05e);
     }
@@ -407,8 +391,8 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       sound.playOrderMove(registry.getEntity(passengers[0]!.defId).tags);
     } else if (order === 'repair') {
       const vils = units.filter(e => registry.getEntity(e.defId).tags.includes('villager')).map(e => e.id);
-      cancelWallConstruction(vils);
-      sendCommand({ type: 'repair', playerId: 0, entityIds: vils, targetEntityId: targetEntity.id });
+      if (!ev.shiftKey) cancelWallConstruction(vils);
+      sendCommand({ type: 'repair', playerId: 0, entityIds: vils, targetEntityId: targetEntity.id, queued: ev.shiftKey });
       sound.playBuildPlace();
     } else if (order === 'trade') {
       const carts = units.filter(e => registry.getEntity(e.defId).tags.includes('trade'));
@@ -419,12 +403,13 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     const tDef = registry.getEntity(targetEntity.defId);
     const workers = units.filter(e => economicAction(e, registry.getEntity(e.defId), targetEntity, tDef)).map(e => e.id);
     if (workers.length) {
-      cancelWallConstruction(workers);
+      if (!ev.shiftKey) cancelWallConstruction(workers);
       sendCommand({
         type: 'gather',
         playerId: 0,
         entityIds: workers,
         resourceEntityId: targetEntity.id,
+        queued: ev.shiftKey,
       });
       if ((targetEntity.constructionProgress ?? 1) < 1) {
         sound.playBuildPlace();
@@ -437,20 +422,21 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     }
   }
 
-  cancelWallConstruction(unitIds);
+  if (!ev.shiftKey) cancelWallConstruction(unitIds);
   if (targetEntity && targetEntity.ownerId >= 0 && targetEntity.ownerId !== 0 && !relationTo(targetEntity.ownerId).friendly) {
     sendCommand({
       type: 'attack_target',
       playerId: 0,
       entityIds: unitIds,
       targetEntityId: targetEntity.id,
+      queued: ev.shiftKey,
     });
     sound.playOrderAttack();
     world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xef4444);
     return;
   }
 
-  sendCommand({ type: 'move', playerId: 0, entityIds: unitIds, target: targetMilli });
+  sendCommand({ type: 'move', playerId: 0, entityIds: unitIds, target: targetMilli, queued: ev.shiftKey });
   sound.playOrderMove(registry.getEntity(lead.defId).tags);
   world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0x48bb78);
 }

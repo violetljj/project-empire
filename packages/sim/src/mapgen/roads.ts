@@ -1,6 +1,7 @@
 import { BASE_CONTENT_PACK } from '@empire/data';
 import { cosDegMilli, sinDegMilli } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
+import { culturalTree } from './cultural-maps.js';
 import { isCompactBlackForest } from './extreme-land.js';
 import { needsForestBanks } from './starts.js';
 
@@ -216,7 +217,11 @@ export function layImperialRoads(board: RmsBoard): void {
   const desert = board.template.biome === 'desert';
   const phase = seed >>> 0;
   const hub = survey.dryAnchor(cx, cy);
-  if (board.template.id === 'black_forest_maze') {
+  if (culturalTree(board)) {
+    // Cultural landscapes already have fords and processional avenues.
+    // Connect towns and trade stops to the central junction over those passes.
+    survey.connect(hub, hub);
+  } else if (board.template.id === 'black_forest_maze') {
     // A winding trunk with branching lumber roads leaves defensible narrows.
     // On compact maps a second imperial ring would consume entire forest stands.
     const bend = phase % 360;

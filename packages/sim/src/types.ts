@@ -19,6 +19,10 @@ import type {
   VillagerRole,
 } from '@empire/contracts';
 
+export type QueuedOrder =
+  | { kind: 'move' | 'attack_move'; x: number; y: number; formation?: FormationType; slot?: Vec2i }
+  | { kind: 'gather' | 'build' | 'attack' | 'repair'; targetId: EntityId };
+
 export interface SimEntity {
   id: EntityId;
   defId: string;
@@ -37,12 +41,8 @@ export interface SimEntity {
   waypoints: Vec2i[];
   attackMoveTarget?: Vec2i;
   targetEntityId?: EntityId;
-  commandQueue: Array<
-    | { kind: 'move'; x: number; y: number }
-    | { kind: 'gather'; targetId: EntityId }
-    | { kind: 'build'; targetId: EntityId }
-    | { kind: 'attack'; targetId: EntityId }
-  >;
+  explicitAttackTargetId?: EntityId;
+  commandQueue: QueuedOrder[];
 
   // Gathering
   carryType?: ResourceType;

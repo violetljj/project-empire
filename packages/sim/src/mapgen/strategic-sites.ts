@@ -2,6 +2,7 @@ import { BASE_CONTENT_PACK } from '@empire/data';
 import { cosDegMilli, sinDegMilli } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
 import { isCompactBlackForest } from './extreme-land.js';
+import { placeCulturalSites } from './cultural-maps.js';
 
 const objectives = BASE_CONTENT_PACK.entities.filter(def =>
   def.isTradeWaystation || (def.gatherRateMultiplierPct ?? 100) > 100);
@@ -19,7 +20,8 @@ function clear(board: RmsBoard, x: number, y: number, w: number, h: number): boo
 }
 
 /** Search out from a design anchor. The reflected footprint must fit the same terrain rules. */
-function landmark(board: RmsBoard, id: string, w: number, h: number, anchorX: number, anchorY: number, pair: boolean): void {
+function landmark(board: RmsBoard, id: string, w: number, h: number, anchorX: number, anchorY: number, pair: boolean,
+  qualifies?: (x: number, y: number) => boolean): void {
   const { width, height, playerStarts } = board.map;
   const clearance = Math.max(7, Math.min(23, Math.floor(Math.min(width, height) / 9)));
   const awayFromHome = (x: number, y: number) => playerStarts.every(s =>
@@ -34,10 +36,10 @@ function landmark(board: RmsBoard, id: string, w: number, h: number, anchorX: nu
     for (let dx = -ring; dx <= ring; dx++) {
       const x = anchorX + dx, dy = ring - Math.abs(dx);
       for (const y of dy === 0 ? [anchorY] : [anchorY - dy, anchorY + dy]) {
-        if (!clear(board, x, y, w, h) || !awayFromHome(x, y)) continue;
+        if (!clear(board, x, y, w, h) || !awayFromHome(x, y) || (qualifies && !qualifies(x, y))) continue;
         const mx = width - w - x, my = height - h - y;
         if (pair && (Math.abs(x - mx) < w + 2 && Math.abs(y - my) < h + 2 ||
-            !clear(board, mx, my, w, h) || !awayFromHome(mx, my))) continue;
+            !clear(board, mx, my, w, h) || !awayFromHome(mx, my) || (qualifies && !qualifies(mx, my)))) continue;
         stamp(x, y);
         if (pair) stamp(mx, my);
         return;
@@ -62,6 +64,7 @@ export function placeStrategicSites(board: RmsBoard): void {
   if (seats >= 5 || span >= 144) {
     landmark(board, 'neutral_market', 2, 2, desert ? cx - 1 : width - edgeX - 2, edgeY, true);
   }
+  if (placeCulturalSites(board, (...args) => landmark(board, ...args))) return;
 
   // One pair in the central arena; larger battles also have a second set in the outer valleys.
   const rings = seats >= 6 || span >= 128 ? 2 : 1;

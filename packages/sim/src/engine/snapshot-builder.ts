@@ -2,6 +2,8 @@ import {
   AGE_ORDER,
   FogState,
   GAIA_PLAYER_ID,
+  SIM_TPS,
+  type EntityDef,
   type EntityId,
   type EntityRenderState,
   type PlayerHudState,
@@ -9,6 +11,8 @@ import {
   type PlayerView,
   type RenderSnapshot,
   type ReplayDocument,
+  type ResourceBundle,
+  type ResourceType,
   type VisibleEntityView,
 } from '@empire/contracts';
 import { StateHasher, milliToTile } from '@empire/math';
@@ -16,10 +20,12 @@ import type { SimEngine } from '../engine.js';
 import { paidBuildCost } from '../systems/civ-hooks.js';
 import { hashCombatMotion, projectileChargeBonus } from '../systems/combat.js';
 import { getStance, isHostile, isMutualAlly, takeSnapshotEvents } from '../systems/diplomacy.js';
-import { countGatherers } from '../systems/economy.js';
+import { canGatherResource, countGatherers } from '../systems/economy.js';
 import { computeInfluenceBonuses } from '../systems/influence.js';
 import { effectiveMarketPrices } from '../systems/trade-civic.js';
+import type { SimEntity } from '../types.js';
 import type { EngineState } from './engine-state.js';
+import { resolveQueuedWaypoint } from './order-queue.js';
 
 export function computeStateHash(engine: SimEngine, state: EngineState): number {
   const h = new StateHasher();
@@ -32,6 +38,11 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
   h.writeInt(state.marketPrices.food);
   h.writeInt(state.marketPrices.wood);
   h.writeInt(state.marketPrices.stone);
+  h.writeInt(state.lastAttackAlertTick.size);
+  for (const region of [...state.lastAttackAlertTick.keys()].sort()) {
+    h.writeString(region);
+    h.writeInt(state.lastAttackAlertTick.get(region)!);
+  }
   const countdown = state.victoryCountdown;
   h.writeString(countdown?.kind ?? '');
   if (countdown) {
@@ -105,8 +116,20 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     }
     h.writeString(e.action);
     h.writeInt(e.targetEntityId ?? -1);
-    const order = e.commandQueue[0];
-    h.writeInt(order?.kind === 'attack' ? order.targetId : -1);
+    h.writeInt(e.explicitAttackTargetId ?? -1);
+    h.writeInt(e.commandQueue.length);
+    for (const order of e.commandQueue) {
+      h.writeString(order.kind);
+      if ('targetId' in order) {
+        h.writeInt(order.targetId);
+      } else {
+        h.writeInt(order.x);
+        h.writeInt(order.y);
+        h.writeString(order.formation ?? '');
+        h.writeInt(order.slot?.x ?? -1);
+        h.writeInt(order.slot?.y ?? -1);
+      }
+    }
     h.writeInt(e.gatherTargetId ?? -1);
     h.writeInt(e.dropOffTargetId ?? -1);
     h.writeInt(e.attackCooldownTicks);
@@ -304,6 +327,17 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
   };
 }
 
+function currentGatherResource(engine: SimEngine, worker: SimEntity, def: EntityDef): ResourceType | undefined {
+  if (!def.gatherer) return;
+  if (worker.action === 'returning') return worker.carryType;
+  if ((worker.action !== 'moving' && worker.action !== 'gathering') || worker.gatherTargetId === undefined) return;
+  const target = engine.entities.get(worker.gatherTargetId);
+  if (!target || !target.isComplete || target.action === 'dead' || target.garrisonedInId !== undefined ||
+      (target.resourceRemaining ?? 0) <= 0) return;
+  const node = engine.getDefForEntity(target);
+  return canGatherResource(def, node) ? node.resourceNode?.resourceType : undefined;
+}
+
 export function getRenderSnapshot(
   engine: SimEngine,
   state: EngineState,
@@ -319,6 +353,10 @@ export function getRenderSnapshot(
   const showRoutes = includeDebugOverlays || state.flags.revealMode !== 'normal';
 
   const idleByPlayer = new Map<PlayerId, EntityId[]>();
+  const workersByResource = new Map<PlayerId, ResourceBundle>();
+  for (const playerId of engine.players.keys()) {
+    workersByResource.set(playerId, { food: 0, wood: 0, gold: 0, stone: 0 });
+  }
   const entities: EntityRenderState[] = [];
   const gatherers = countGatherers(engine.entities.values());
   const influence = computeInfluenceBonuses(engine);
@@ -327,6 +365,9 @@ export function getRenderSnapshot(
     if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
     const def = engine.getDefForEntity(e);
     const owner = engine.players.get(e.ownerId);
+
+    const resource = currentGatherResource(engine, e, def);
+    if (resource && owner) workersByResource.get(e.ownerId)![resource]++;
 
     if (def.tags.includes('villager') && e.action === 'idle') {
       let arr = idleByPlayer.get(e.ownerId);
@@ -414,6 +455,21 @@ export function getRenderSnapshot(
     });
   }
 
+  // Resolve against the filtered snapshot: a queued attack must not reveal a target that left sight.
+  let visibleTargets: Map<EntityId, EntityRenderState> | undefined;
+  for (const unit of entities) {
+    if (unit.ownerId !== viewerPlayerId || unit.kind !== 'unit') continue;
+    const queue = engine.entities.get(unit.id)!.commandQueue;
+    if (!queue.length) continue;
+    visibleTargets ??= new Map(entities.map(e => [e.id, e]));
+    const points = [];
+    for (const order of queue.slice(0, 12)) {
+      const point = resolveQueuedWaypoint(order, visibleTargets);
+      if (point) points.push(point);
+    }
+    if (points.length) unit.queuedWaypoints = points;
+  }
+
   const players: PlayerHudState[] = Array.from(engine.players.values()).map((p) => ({
     playerId: p.playerId,
     name: p.name,
@@ -423,6 +479,7 @@ export function getRenderSnapshot(
     colorIndex: p.colorIndex,
     age: p.age,
     resources: { ...p.resources },
+    gatherersByResource: workersByResource.get(p.playerId)!,
     population: p.population,
     populationCap: p.populationCap,
     idleVillagerIds: idleByPlayer.get(p.playerId) ?? [],
@@ -449,7 +506,12 @@ export function getRenderSnapshot(
     prosperityTier: p.prosperityTier ?? 0,
   }));
 
-  const events = takeSnapshotEvents(state, viewerPlayerId, engine.tick);
+  const events = takeSnapshotEvents(state, viewerPlayerId, engine.tick).filter(event => {
+    if (event.type !== 'under_attack' || event.playerId === viewerPlayerId) return true;
+    // Another player may request their snapshot later in the same tick.
+    if (engine.tick - event.tick <= 5 * SIM_TPS) state.pendingEvents.push(event);
+    return false;
+  });
 
   return {
     tick: engine.tick,

@@ -184,14 +184,25 @@
 .lobby-diff-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; padding: 3px; border-radius: 12px; background: rgb(var(--deep-rgb) / .6); border: 1px solid rgba(255, 255, 255, .07); }
 .lobby-row-inline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .lobby-map-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 72px), 1fr)); gap: 4px; }
+.lobby-map-list[hidden] { display: none; }
+.lobby-map-filters { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.campaign-screen .lobby-map-filters button {
+  flex: 1; padding: 5px 2px; color: var(--slate); font: 600 12px var(--font-sans);
+  border-bottom: 2px solid transparent;
+}
+.campaign-screen .lobby-map-filters button[aria-pressed=true] { color: var(--gold-hi); border-color: var(--gold); }
+.lobby-map-filters button:hover { color: var(--ivory); }
 .campaign-screen .lobby-opt-btn, .campaign-screen .lobby-map-btn {
   min-height: 32px; color: var(--ivory-dim); font-size: 12px; letter-spacing: .06em;
   transition: background .15s, color .15s, border-color .15s, box-shadow .15s;
 }
 .campaign-screen .lobby-opt-btn { border-radius: 9px; }
 .campaign-screen .lobby-map-btn {
-  min-width: 0; min-height: 30px; text-align: center; padding: 4px 2px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .03);
+  display: grid; align-content: center; justify-items: center; gap: 2px;
+  min-width: 0; min-height: 38px; text-align: center; padding: 4px 2px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .03);
 }
+.lobby-map-btn small { color: var(--slate); font-size: 10px; line-height: 1; letter-spacing: .03em; }
+.lobby-map-btn[aria-pressed=true] small { color: #56421f; }
 .campaign-screen :is(.lobby-opt-btn, .lobby-map-btn):hover { background: rgb(var(--gold-rgb) / .1); color: var(--ivory); }
 .campaign-screen :is(.lobby-opt-btn, .lobby-map-btn)[aria-pressed=true] {
   color: #231b0c; background: var(--gold-face); border-color: transparent; font-weight: 700;
