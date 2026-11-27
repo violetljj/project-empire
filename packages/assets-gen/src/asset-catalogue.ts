@@ -159,6 +159,10 @@ export const catalogue = [
   ...from('gen_wave6_world_props.py', building('prop_bridge_wood', 'prop_bridge_wood', 2, undefined, false, 'props')),
   ...from('gen_wave7_core_remaster.py', unit('villager', false, 'generic', undefined, ['gather', 'build']),
     unit('archer'), unit('knight', true)),
+  ...from('gen_m9_organic_core.py', {
+    ...unit('villager_female', false, 'generic', undefined, ['gather', 'build']),
+    url: '/assets/models/villager_female.glb',
+  }),
   ...from('gen_wave3_starters.py', unit('militia'), unit('scout_cavalry', true)),
   ...from('gen_wave2_figures.py', unit('spearman'),
     {...unit('king', false, 'generic', 'dark'), footprintTiles: [0.6, 0.6]}),
@@ -287,7 +291,8 @@ export const catalogue = [
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);
 export const groups = new Map<string, string[]>([
   ...['nature', 'buildings', 'units', 'props'].map((folder): [string, string[]] =>
-    ['group:'+folder, groupIds(m => m.url.startsWith('/assets/models/'+folder+'/'))]),
+    ['group:'+folder, groupIds(m => m.url.startsWith('/assets/models/'+folder+'/') ||
+      (folder === 'units' && m.category === 'infantry'))]),
   ['group:siege', groupIds(m => ['battering_ram', 'mangonel', 'trebuchet', 'springald', 'bombard_cannon', 'organ_gun'].includes(m.id))],
   ['group:civs', groupIds(m => ['town_center', 'house'].includes(m.logicalKey))],
   ['group:textures', terrainIds],

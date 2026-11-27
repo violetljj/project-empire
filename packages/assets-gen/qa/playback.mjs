@@ -165,7 +165,7 @@ export function checkPlayback(entry, scene, animations) {
   let required = [];
   if (entry.category === 'infantry' || entry.category === 'cavalry_siege') {
     required = ['idle', 'walk', 'attack', 'death'];
-    if (entry.id === 'villager') required.push('gather', 'build');
+    if (['villager','villager_female'].includes(entry.id)) required.push('gather', 'build');
     if (['mangonel', 'trebuchet'].includes(entry.id)) required.push('pack','unpack','fire');
   } else if (['sheep','deer'].includes(entry.id)) {
     required = ['idle', 'walk'];

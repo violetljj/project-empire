@@ -5,7 +5,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { culturalGenerator, groups, rosterGenerator, selectAssets } from './asset-catalogue.js';
 import { assetsDir, detectBlenderBinary, packageDir, previewsDir, renderHudIcons, runBlenderScript } from './blender-runtime.js';
-import { iconPath } from './map-landmark-props.js';
+import { iconPath, portraitId } from './map-landmark-props.js';
 
 type Selection = ReturnType<typeof selectAssets>;
 const generatorsWithIcons = [culturalGenerator, rosterGenerator];
@@ -61,7 +61,8 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
         runBlenderScript(bin, 'gen_terrain.py', args);
       }
       // These generators render transparent icons from their own staged GLBs.
-      const portraitIds = recipes.filter(r => !generatorsWithIcons.includes(r.generator)).map(r => r.model.id);
+      const portraitIds = recipes.filter(r => !generatorsWithIcons.includes(r.generator) &&
+        portraitId(r.model.id) === r.model.id).map(r => r.model.id);
       if (portraitIds.length) {
         renderHudIcons(bin, stage, stagedPlates, portraitIds, {
           skipPreviews, fullBuild: !incremental, sourceRoot: incremental ? assetsDir : undefined,
@@ -76,7 +77,10 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
       }
       for (const model of models) {
         checkModelOutput(add(model.url.slice('/assets/'.length)), model);
-        checkPng(add(iconPath(model.id)), 128);
+        if (portraitId(model.id) === model.id) checkPng(add(iconPath(model.id)), 128);
+        else if (!models.some(m => m.id === portraitId(model.id))) {
+          checkPng(path.join(assetsDir, iconPath(model.id)), 128);
+        }
       }
       for (const id of textures) checkPng(add('textures/' + id + '.png'), 512);
       if (previewStage) {
@@ -96,7 +100,8 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
       const manifest = incremental ? mergeManifest(readExisting(file), updates) : updates;
       fs.writeFileSync(add('manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
       publish(files);
-      console.log(`[assets:build] Published ${models.length} models, ${models.length} icons, ${textures.length} textures; manifest contains ${manifest.models.length} models.`);
+      const icons = models.filter(m => portraitId(m.id) === m.id).length;
+      console.log(`[assets:build] Published ${models.length} models, ${icons} icons, ${textures.length} textures; manifest contains ${manifest.models.length} models.`);
     } catch (error) {
       if (error instanceof RollbackError) {
         keepBackups = true;

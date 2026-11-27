@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-27T12:57:42.991Z",
+  "generatedAt": "2026-11-27T20:04:34.434Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -2890,6 +2890,27 @@
       "expectsTeamColor": true,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "villager_female",
+      "url": "/assets/models/villager_female.glb",
+      "logicalKey": "villager_female",
+      "archStyle": "generic",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death",
+        "gather",
+        "build"
+      ],
+      "scale": 1
     }
   ],
   "textures": {
@@ -3080,6 +3101,7 @@
     "runestone_circle": "/assets/icons/runestone_circle.png",
     "theodosian_bastion": "/assets/icons/theodosian_bastion.png",
     "obsidian_forge": "/assets/icons/obsidian_forge.png",
-    "iron_rail_depot": "/assets/icons/iron_rail_depot.png"
+    "iron_rail_depot": "/assets/icons/iron_rail_depot.png",
+    "villager_female": "/assets/icons/villager.png"
   }
 }
