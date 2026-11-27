@@ -15,6 +15,7 @@ import { abilityEffects, edictEffects } from './abilities-edicts.js';
 import { computeInteractReach, isWithinInteractReach } from './economy.js';
 
 export interface MovementContext {
+  mobile: readonly SimEntity[];
   tick: number;
   registry: ContentRegistry;
   entities: Map<EntityId, SimEntity>;
@@ -93,7 +94,10 @@ function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): SimEntit
 
 const workSlots = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]] as const;
 
-function workApproach(ctx: MovementContext, e: SimEntity, target: SimEntity, p: TravelProfile, rotate = 0): Vec2i[] {
+type WorkCrews = ReadonlyMap<EntityId, EntityId[]>;
+
+function workApproach(ctx: MovementContext, e: SimEntity, target: SimEntity, p: TravelProfile,
+                      crews: WorkCrews, rotate = 0): Vec2i[] {
   const def = ctx.getDef(target);
   const fp = def.footprint;
   const halfX = (fp.tilesX ?? 1) * 500, halfY = (fp.tilesY ?? 1) * 500;
@@ -101,15 +105,18 @@ function workApproach(ctx: MovementContext, e: SimEntity, target: SimEntity, p: 
   const blockers: { position: Vec2i; radius: number }[] = [];
   let hasCoworker = false;
   const checkRadiusSq = (Math.max(halfX, halfY) + gap + 1200) ** 2;
-  for (const other of ctx.entities.values()) {
-    if (other.id === e.id || other.action === 'dead' || other.garrisonedInId !== undefined) continue;
-    const oDef = ctx.getDef(other);
-    if (!oDef.locomotion) continue;
+  const nearby = ctx.spatial.queryRadius(target.x, target.y, Math.max(halfX, halfY) + gap + 2000);
+  // A worker still crossing the map reserves its final waypoint at this job.
+  const crew = crews.get(target.id);
+  const ids = crew && crew.length > 1 ? [...new Set(nearby.concat(crew))].sort((a, b) => a - b) : nearby;
+  for (const id of ids) {
+    if (id === e.id) continue;
+    const other = ctx.entities.get(id)!;
     const sameJob = workTargetId(other) === target.id;
     if (sameJob) hasCoworker = true;
     const position = sameJob ? (other.waypoints.at(-1) ?? other) : other;
     if (!sameJob && (position.x - target.x) ** 2 + (position.y - target.y) ** 2 > checkRadiusSq) continue;
-    blockers.push({ position, radius: oDef.footprint.radiusMilli ?? 300 });
+    blockers.push({ position, radius: ctx.getDef(other).footprint.radiusMilli ?? 300 });
   }
   const candidates: { point: Vec2i; rank: number; travel: number; taken: boolean }[] = [];
   for (let rank = 0; rank < workSlots.length; rank++) {
@@ -254,17 +261,31 @@ export class MovementSystem {
 
   step(ctx: MovementContext): void {
     this.deployment.update(ctx);
-    const ids = Array.from(ctx.entities.keys()).sort((a, b) => a - b);
+    const mobiles: SimEntity[] = [];
+    for (const e of ctx.mobile) {
+      if (e.action !== 'dead' && e.garrisonedInId === undefined) mobiles.push(e);
+      else this.memory.delete(e.id);
+    }
     const agents = new Map<number, OrcaAgent>();
     const profiles = new Map<number, TravelProfile>();
     let largestRadius = 0;
     const approachers: Parameters<ChokeTraffic['schedule']>[0][number][] = [];
+    const crews = new Map<EntityId, EntityId[]>();
+    // All current positions must be visible before the lowest-ID worker picks a berth.
     ctx.spatial.clear();
-    for (const id of ids) {
-      const e = ctx.entities.get(id)!;
+    for (const e of mobiles) {
+      ctx.spatial.insertOrUpdate(e.id, e.x, e.y);
+      const targetId = workTargetId(e);
+      if (targetId === undefined) continue;
+      const crew = crews.get(targetId);
+      if (crew) crew.push(e.id);
+      else crews.set(targetId, [e.id]);
+    }
+    for (const e of mobiles) {
+      const id = e.id;
       const def = ctx.getDef(e);
-      const baseSpeed = def.locomotion?.speedMilliPerTick;
-      if (!baseSpeed || e.action === 'dead' || e.garrisonedInId !== undefined) {
+      const baseSpeed = def.locomotion!.speedMilliPerTick;
+      if (!baseSpeed) {
         this.memory.delete(id);
         continue;
       }
@@ -280,7 +301,7 @@ export class MovementSystem {
         state.exit = clearSweep(ctx.nav, e, e, p) ? undefined : exitPoint(ctx.nav, e, p);
       }
       if (state.exit) state.revision = ctx.nav.revision;
-      else this.prepare(ctx, e, state, p, def);
+      else this.prepare(ctx, e, state, p, def, crews);
       agents.set(id, { id, x: e.x, y: e.y, vx: state.vx, vy: state.vy, speed, radius: p.radius, layer: p.mask & PassabilityDomain.AIR, moving: speed > 0 && (!!state.exit || e.waypoints.length > 0) });
       const march = ctx.march.orders.get(id);
       if (march?.shared && !state.engaged && !state.exit && e.action === 'moving' && e.waypoints.length) {
@@ -288,7 +309,6 @@ export class MovementSystem {
       }
       profiles.set(id, p);
       largestRadius = Math.max(largestRadius, p.radius);
-      ctx.spatial.insertOrUpdate(id, e.x, e.y);
     }
     this.traffic ??= new ChokeTraffic(ctx.nav);
     for (const id of this.traffic.schedule(approachers)) {
@@ -358,7 +378,7 @@ export class MovementSystem {
               const workId = nearBerth && state.attempts % 2 === 0 && ctx.getDef(e).gatherer ? workTargetId(e) : undefined;
               const workTarget = workId !== undefined ? ctx.entities.get(workId) : undefined;
               const alt = workTarget && workTarget.action !== 'dead'
-                ? workApproach(ctx, e, workTarget, p, state.attempts) : [];
+                ? workApproach(ctx, e, workTarget, p, crews, state.attempts) : [];
               if (alt.length) {
                 e.waypoints = alt;
                 state.docking = false;
@@ -419,7 +439,7 @@ export class MovementSystem {
     }
   }
 
-  private prepare(ctx: MovementContext, e: SimEntity, state: Motion, p: TravelProfile, def: EntityDef): void {
+  private prepare(ctx: MovementContext, e: SimEntity, state: Motion, p: TravelProfile, def: EntityDef, crews: WorkCrews): void {
     const order = ctx.march.orders.get(e.id);
     const chasing = e.attackMoveTarget !== undefined && e.targetEntityId !== undefined;
     if (order && !chasing && (e.action === 'moving' || state.engaged && e.attackMoveTarget)) {
@@ -435,7 +455,7 @@ export class MovementSystem {
       const changedJob = job && (!state.job || job.x !== state.job.x || job.y !== state.job.y);
       if (job && (state.route !== e.waypoints || changedJob || state.revision !== ctx.nav.revision)) {
         const target = ctx.getDef(job);
-        if (def.gatherer && workTargetId(e) === job.id) e.waypoints = workApproach(ctx, e, job, p);
+        if (def.gatherer && workTargetId(e) === job.id) e.waypoints = workApproach(ctx, e, job, p, crews);
         else if (def.combat && target.kind === 'building' && target.footprint.shape === 'grid') {
           e.waypoints = buildingAttackPath(ctx.nav, e, job, target.footprint, p);
         } else e.waypoints = approach(ctx, e, job, p);

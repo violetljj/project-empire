@@ -15,6 +15,8 @@ import type { NavGrid } from '../nav/nav-grid.js';
 import { MovementSystem } from '../systems/movement.js';
 import type { SimInitConfig } from '../types.js';
 
+export const BASE_MARKET_PRICES: Readonly<MarketPrices> = { food: 100, wood: 100, stone: 130 };
+
 /** Per-match state shared by engine modules, owned by a single SimEngine. */
 export class EngineState {
   readonly march: MarchPlanner;
@@ -34,7 +36,7 @@ export class EngineState {
   readonly initSeed: number;
   readonly victoryMode: VictoryMode;
   readonly diplomacyLocked: boolean;
-  readonly marketPrices: MarketPrices = { food: 100, wood: 100, stone: 130 };
+  readonly marketPrices: MarketPrices = { ...BASE_MARKET_PRICES };
   victoryCountdown?: VictoryCountdown;
   gameOver = false;
   flags: Readonly<DebugFlags> = Object.freeze({ instantBuild: false, revealMode: 'normal' });

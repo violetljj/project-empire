@@ -1,3 +1,5 @@
+import type { AgeId, ArchStyleId } from '@empire/contracts';
+import { AmbienceBed } from './ambience-bed.js';
 import { FoleySynth } from './foley-synth.js';
 import { MedievalMusic } from './medieval-music.js';
 import { ReverbBus, readAudioPreferences, volume, writeAudioPreferences } from './reverb-bus.js';
@@ -9,7 +11,11 @@ export class SoundEngine {
   private bus?: ReverbBus;
   private foley?: FoleySynth;
   private music?: MedievalMusic;
+  private ambience?: AmbienceBed;
+  private archStyle: ArchStyleId = 'generic';
+  private age: AgeId = 'dark';
   private resuming = false;
+  private parked = false;
   private combatIntensity = 0;
 
   constructor() {
@@ -23,21 +29,43 @@ export class SoundEngine {
     for (const event of ['pointerdown', 'pointerup', 'click', 'keydown']) {
       window.addEventListener(event, onGesture, options);
     }
-    document.addEventListener('visibilitychange', () => this.syncMusic(), options);
+    document.addEventListener('visibilitychange', () => this.syncPlayback(), options);
     window.addEventListener('pagehide', (event) => {
-      this.music?.stop();
-      if (event.persisted) return;
-      listeners.abort();
-      if (this.ctx) {
-        this.ctx.onstatechange = null;
-        void this.ctx.close().catch(() => {});
+      this.parked = true;
+      if (event.persisted) {
+        this.syncPlayback();
+      } else {
+        listeners.abort();
+        this.releaseAudio();
       }
     }, options);
-    window.addEventListener('pageshow', () => this.syncMusic(), options);
+    window.addEventListener('pageshow', () => {
+      this.parked = false;
+      this.syncPlayback();
+    }, options);
+  }
+
+  private get inForeground(): boolean {
+    return !this.parked && !document.hidden;
+  }
+
+  private releaseAudio(): void {
+    this.music?.stop();
+    this.ambience?.stop();
+    this.bus?.dispose();
+    if (this.ctx) {
+      this.ctx.onstatechange = null;
+      void this.ctx.close().catch(() => {});
+    }
+    this.ambience = undefined;
+    this.music = undefined;
+    this.foley = undefined;
+    this.bus = undefined;
+    this.ctx = undefined;
   }
 
   private unlock(): void {
-    if (this.preferences.muted || document.hidden || this.ctx?.state === 'running') return;
+    if (this.preferences.muted || !this.inForeground || this.ctx?.state === 'running') return;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext ??
         (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -47,34 +75,35 @@ export class SoundEngine {
         this.bus = new ReverbBus(this.ctx, this.preferences);
         this.foley = new FoleySynth(this.ctx, this.bus.sfxInput);
         this.music = new MedievalMusic(this.ctx, this.bus.musicInput, this.bus.sfxInput);
+        this.ambience = new AmbienceBed(this.ctx, this.bus.sfxInput);
+        this.music.setMusicalContext(this.archStyle, this.age);
         this.music.setCombatIntensity(this.combatIntensity);
-        this.ctx.onstatechange = () => this.syncMusic();
+        this.ambience.setCombatIntensity(this.combatIntensity);
+        this.ctx.onstatechange = () => this.syncPlayback();
       } catch {
         // An unavailable audio device leaves gameplay usable; retry on the next gesture.
-        if (this.ctx) void this.ctx.close().catch(() => {});
-        this.ctx = undefined;
+        this.releaseAudio();
         return;
       }
     }
     if (this.ctx.state !== 'running' && !this.resuming) {
       this.resuming = true;
-      void this.ctx.resume().then(() => this.syncMusic(), () => {}).finally(() => { this.resuming = false; });
+      void this.ctx.resume().then(() => this.syncPlayback(), () => {}).finally(() => { this.resuming = false; });
     }
-    this.syncMusic();
+    this.syncPlayback();
   }
 
-  private syncMusic(): void {
-    if (this.ctx?.state === 'running' && !document.hidden && !this.preferences.muted &&
-        this.preferences.musicEnabled && this.preferences.musicVolume > 0) {
-      this.music?.start();
-    } else {
-      this.music?.stop();
-    }
+  private syncPlayback(): void {
+    this.bus?.apply(this.preferences, this.inForeground);
+    const audible = this.ctx?.state === 'running' && this.inForeground && !this.preferences.muted;
+    if (audible && this.preferences.musicEnabled && this.preferences.musicVolume > 0) this.music?.start();
+    else this.music?.stop();
+    if (audible && this.preferences.sfxVolume > 0) this.ambience?.start();
+    else this.ambience?.stop();
   }
 
   private saveMix(): void {
     writeAudioPreferences(this.preferences);
-    this.bus?.apply(this.preferences);
     this.startMusic();
   }
 
@@ -89,12 +118,20 @@ export class SoundEngine {
   startMusic(): void {
     if (typeof window === 'undefined') return;
     if (navigator.userActivation?.isActive) this.unlock();
-    this.syncMusic();
+    this.syncPlayback();
+  }
+
+  setMusicalContext(archStyle: ArchStyleId, age: AgeId): void {
+    if (this.archStyle === archStyle && this.age === age) return;
+    this.archStyle = archStyle;
+    this.age = age;
+    this.music?.setMusicalContext(archStyle, age);
   }
 
   setCombatIntensity(level: number): void {
     this.combatIntensity = volume(level, 0);
     this.music?.setCombatIntensity(this.combatIntensity);
+    this.ambience?.setCombatIntensity(this.combatIntensity);
   }
 
   getVolumes(): { music: number; sfx: number; musicEnabled: boolean } {
@@ -118,13 +155,13 @@ export class SoundEngine {
   }
 
   private get sfx(): FoleySynth | undefined {
-    return this.ctx?.state === 'running' && !document.hidden && !this.preferences.muted &&
+    return this.ctx?.state === 'running' && this.inForeground && !this.preferences.muted &&
       this.preferences.sfxVolume > 0 ? this.foley : undefined;
   }
 
-  playSelectUnit(): void { this.sfx?.playSelectUnit(); }
-  playSelectBuilding(): void { this.sfx?.playSelectBuilding(); }
-  playOrderMove(): void { this.sfx?.playOrderMove(); }
+  playSelectUnit(tags?: readonly string[]): void { this.sfx?.playSelectUnit(tags); }
+  playSelectBuilding(defId?: string, tags?: readonly string[]): void { this.sfx?.playSelectBuilding(defId, tags); }
+  playOrderMove(tags?: readonly string[]): void { this.sfx?.playOrderMove(tags); }
   playOrderGather(): void { this.sfx?.playOrderGather(); }
   playOrderAttack(): void { this.sfx?.playOrderAttack(); }
   playBuildPlace(): void { this.sfx?.playBuildPlace(); }
@@ -139,10 +176,15 @@ export class SoundEngine {
   playDiplomacyHorn(stance: 'ally' | 'neutral' | 'enemy'): void { this.sfx?.playDiplomacyHorn(stance); }
   playMapFlare(): void { this.sfx?.playMapFlare(); }
   playCombatHit(kind: 'sword' | 'arrow' | 'siege'): void { this.sfx?.playCombatHit(kind); }
-  playCannonBlast(): void { this.sfx?.playCannonBlast(); }
+  playCannonBlast(pan?: number, gain?: number): void { this.sfx?.playCannonBlast(pan, gain); }
   playPetardBlast(): void { this.sfx?.playPetardBlast(); }
   playMatchlock(): void { this.sfx?.playMatchlock(); }
   playRoyalEdictHorn(): void { this.sfx?.playRoyalEdictHorn(); }
+  playPolicySwitch(): void { this.sfx?.playPolicySwitch(); }
+  playDoctrineAdopt(): void { this.sfx?.playDoctrineAdopt(); }
+  playWaystationCapture(): void { this.sfx?.playWaystationCapture(); }
+  playVeteranPromote(rank = 1): void { this.sfx?.playVeteranPromote(rank); }
+  playTechComplete(): void { this.sfx?.playTechComplete(); }
   playAgeUpHorn(): void { if (this.sfx) this.music?.playStinger('age'); }
   playVictoryFanfare(won: boolean): void { if (this.sfx) this.music?.playStinger(won ? 'victory' : 'defeat'); }
 }

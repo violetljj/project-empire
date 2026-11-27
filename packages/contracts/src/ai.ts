@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { SimCommand } from './commands.js';
-import type { AgeId, EntityActionState, EntityId, PlayerId, ResourceBundle } from './primitives.js';
+import type { AgeId, EntityActionState, EntityId, PlayerId, ResourceBundle, ResourceType } from './primitives.js';
 
 export const AIDifficultySchema = z.enum(['casual', 'standard', 'hard', 'grandmaster']);
 export type AIDifficulty = z.infer<typeof AIDifficultySchema>;
@@ -16,6 +16,9 @@ export interface VisibleEntityView {
   action: EntityActionState;
   resourceRemaining?: number;
   constructionProgress?: number;
+  waystationOwnerId?: PlayerId;
+  waystationCaptureProgress?: number;
+  tradeCargoResource?: ResourceType;
 }
 
 /**
@@ -35,14 +38,24 @@ export interface PlayerView {
   ownEntities: readonly VisibleEntityView[];
   visibleEnemies: readonly VisibleEntityView[];
   visibleResources: readonly VisibleEntityView[];
+  visibleObjectives?: readonly VisibleEntityView[];
   exploredRatio: number;
   prestige?: number;
   activeEdictId?: string;
   edictCooldownTicks?: number;
+  economicPolicyId?: string;
+  policyCooldownTicks?: number;
+  doctrineId?: string;
+  prosperityScore?: number;
+  prosperityTier?: number;
+  researchedTechIds?: readonly string[];
+  chosenAgeBranches?: Partial<Record<AgeId, string>>;
 }
 
 export interface IAIController {
   readonly id: string;
   readonly difficulty: AIDifficulty;
+  /** Optional cadence hint so SimEngine skips building PlayerView on non-decision ticks. */
+  shouldDecide?(tick: number): boolean;
   decide(view: PlayerView): SimCommand[];
 }

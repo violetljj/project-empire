@@ -74,6 +74,8 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     buildingId: z.number().int().min(1),
     targetAge: AgeIdSchema,
     branchId: z.string().optional(),
+    landmarkTile: Vec2iSchema.optional(),
+    builderIds: z.array(z.number().int().min(1)).optional(),
   }),
   BaseCommandSchema.extend({
     type: z.literal('set_rally'),
@@ -172,6 +174,19 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
   BaseCommandSchema.extend({
     type: z.literal('enact_edict'),
     edictId: z.string().min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('set_economic_policy'),
+    policyId: z.string().min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('adopt_doctrine'),
+    doctrineId: z.string().min(1),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('set_trade_cargo'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    resource: ResourceTypeSchema,
   }),
   BaseCommandSchema.extend({
     type: z.literal('debug_grant_resources'),

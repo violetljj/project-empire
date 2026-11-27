@@ -18,6 +18,7 @@ export const CIV_UNIQUE_BUILDINGS: EntityDef[] = [
     populationCost: 0,
     populationProvided: 5,
     formationRank: 10,
+    prosperityPoints: 4,
     footprint: {
       shape: 'grid', tilesX: 3, tilesY: 3,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: false,
@@ -46,6 +47,7 @@ export const CIV_UNIQUE_BUILDINGS: EntityDef[] = [
     populationCost: 0,
     populationProvided: 15,
     formationRank: 10,
+    prosperityPoints: 4,
     footprint: {
       shape: 'grid', tilesX: 2, tilesY: 2,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: false,
@@ -76,6 +78,7 @@ export const CIV_UNIQUE_BUILDINGS: EntityDef[] = [
     populationCost: 0,
     populationProvided: 5,
     formationRank: 10,
+    prosperityPoints: 4,
     footprint: {
       shape: 'grid', tilesX: 3, tilesY: 3,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: false,
@@ -103,6 +106,7 @@ export const CIV_UNIQUE_BUILDINGS: EntityDef[] = [
     populationCost: 0,
     populationProvided: 5,
     formationRank: 10,
+    prosperityPoints: 4,
     footprint: {
       shape: 'grid', tilesX: 3, tilesY: 3,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: false,
@@ -130,6 +134,7 @@ export const CIV_UNIQUE_BUILDINGS: EntityDef[] = [
     populationCost: 0,
     populationProvided: 10,
     formationRank: 10,
+    prosperityPoints: 4,
     footprint: {
       shape: 'grid', tilesX: 3, tilesY: 3,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: false,
@@ -157,6 +162,7 @@ export const CIV_UNIQUE_BUILDINGS: EntityDef[] = [
     populationCost: 0,
     populationProvided: 0,
     formationRank: 10,
+    prosperityPoints: 4,
     footprint: {
       shape: 'grid', tilesX: 2, tilesY: 2,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: false,
@@ -186,6 +192,7 @@ export const CIV_UNIQUE_BUILDINGS: EntityDef[] = [
     populationCost: 0,
     populationProvided: 5,
     formationRank: 10,
+    prosperityPoints: 4,
     footprint: {
       shape: 'grid', tilesX: 3, tilesY: 3,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: false,
@@ -213,6 +220,7 @@ export const CIV_UNIQUE_BUILDINGS: EntityDef[] = [
     populationCost: 0,
     populationProvided: 0,
     formationRank: 10,
+    prosperityPoints: 4,
     footprint: {
       shape: 'grid', tilesX: 3, tilesY: 3,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: false,

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-26T22:01:11.249Z",
+  "generatedAt": "2026-11-27T00:48:25.857Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -294,7 +294,7 @@
       "logicalKey": "town_center",
       "archStyle": "west_europe",
       "age": "imperial",
-      "category": "building_landmark",
+      "category": "building_monument",
       "footprintTiles": [
         4,
         4
@@ -399,10 +399,10 @@
       "logicalKey": "wonder",
       "archStyle": "west_europe",
       "age": "imperial",
-      "category": "building_landmark",
+      "category": "building_monument",
       "footprintTiles": [
-        4,
-        4
+        5,
+        5
       ],
       "expectsTeamColor": true,
       "expectedAnimations": [],
@@ -589,6 +589,126 @@
       "scale": 1
     },
     {
+      "id": "town_center_steppe_nomad_castle",
+      "url": "/assets/models/buildings/town_center_steppe_nomad_castle.glb",
+      "logicalKey": "town_center",
+      "archStyle": "steppe_nomad",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_east_asia_castle",
+      "url": "/assets/models/buildings/town_center_east_asia_castle.glb",
+      "logicalKey": "town_center",
+      "archStyle": "east_asia",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_desert_oasis_castle",
+      "url": "/assets/models/buildings/town_center_desert_oasis_castle.glb",
+      "logicalKey": "town_center",
+      "archStyle": "desert_oasis",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_byzantine_med_castle",
+      "url": "/assets/models/buildings/town_center_byzantine_med_castle.glb",
+      "logicalKey": "town_center",
+      "archStyle": "byzantine_med",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_nordic_viking_castle",
+      "url": "/assets/models/buildings/town_center_nordic_viking_castle.glb",
+      "logicalKey": "town_center",
+      "archStyle": "nordic_viking",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_meso_sun_castle",
+      "url": "/assets/models/buildings/town_center_meso_sun_castle.glb",
+      "logicalKey": "town_center",
+      "archStyle": "meso_sun",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_west_europe_castle",
+      "url": "/assets/models/buildings/house_west_europe_castle.glb",
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "barracks_west_europe_castle",
+      "url": "/assets/models/buildings/barracks_west_europe_castle.glb",
+      "logicalKey": "barracks",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
       "id": "farm",
       "url": "/assets/models/buildings/farm.glb",
       "logicalKey": "farm",
@@ -739,7 +859,7 @@
       "logicalKey": "king",
       "archStyle": "generic",
       "age": "dark",
-      "category": "infantry",
+      "category": "hero_elite",
       "footprintTiles": [
         0.6,
         0.6
@@ -820,7 +940,7 @@
       "logicalKey": "trebuchet",
       "archStyle": "generic",
       "age": "imperial",
-      "category": "cavalry_siege",
+      "category": "hero_elite",
       "footprintTiles": [
         1.5,
         1.5
@@ -863,7 +983,7 @@
       "logicalKey": "bombard_cannon",
       "archStyle": "generic",
       "age": "imperial",
-      "category": "cavalry_siege",
+      "category": "hero_elite",
       "footprintTiles": [
         0.96,
         0.96
@@ -940,7 +1060,7 @@
       "logicalKey": "templar_paladin",
       "archStyle": "west_europe",
       "age": "castle",
-      "category": "cavalry_siege",
+      "category": "hero_elite",
       "footprintTiles": [
         1.4,
         1.4
@@ -960,7 +1080,7 @@
       "logicalKey": "steppe_mangudai",
       "archStyle": "steppe_nomad",
       "age": "castle",
-      "category": "cavalry_siege",
+      "category": "hero_elite",
       "footprintTiles": [
         1.4,
         1.4
@@ -980,7 +1100,7 @@
       "logicalKey": "repeater_crossbowman",
       "archStyle": "east_asia",
       "age": "castle",
-      "category": "infantry",
+      "category": "hero_elite",
       "footprintTiles": [
         0.9,
         0.9
@@ -1000,7 +1120,7 @@
       "logicalKey": "imperial_camel",
       "archStyle": "desert_oasis",
       "age": "castle",
-      "category": "cavalry_siege",
+      "category": "hero_elite",
       "footprintTiles": [
         1.4,
         1.4
@@ -1020,7 +1140,7 @@
       "logicalKey": "frost_berserker",
       "archStyle": "nordic_viking",
       "age": "castle",
-      "category": "infantry",
+      "category": "hero_elite",
       "footprintTiles": [
         0.9,
         0.9
@@ -1040,7 +1160,7 @@
       "logicalKey": "cataphract",
       "archStyle": "byzantine_med",
       "age": "castle",
-      "category": "cavalry_siege",
+      "category": "hero_elite",
       "footprintTiles": [
         1.4,
         1.4
@@ -1060,7 +1180,7 @@
       "logicalKey": "jaguar_warrior",
       "archStyle": "meso_sun",
       "age": "castle",
-      "category": "infantry",
+      "category": "hero_elite",
       "footprintTiles": [
         0.9,
         0.9
@@ -1080,7 +1200,7 @@
       "logicalKey": "hand_cannoneer_guard",
       "archStyle": "west_europe",
       "age": "castle",
-      "category": "infantry",
+      "category": "hero_elite",
       "footprintTiles": [
         0.9,
         0.9
@@ -1651,6 +1771,352 @@
       "expectsTeamColor": true,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "oak_tree_v2",
+      "url": "/assets/models/nature/oak_tree_v2.glb",
+      "logicalKey": "oak_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "oak_tree_v3",
+      "url": "/assets/models/nature/oak_tree_v3.glb",
+      "logicalKey": "oak_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "pine_tree_v2",
+      "url": "/assets/models/nature/pine_tree_v2.glb",
+      "logicalKey": "pine_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "pine_tree_v3",
+      "url": "/assets/models/nature/pine_tree_v3.glb",
+      "logicalKey": "pine_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "palm_tree_v2",
+      "url": "/assets/models/nature/palm_tree_v2.glb",
+      "logicalKey": "palm_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "gold_mine_v2",
+      "url": "/assets/models/nature/gold_mine_v2.glb",
+      "logicalKey": "gold_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.2,
+        1.2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "gold_mine_v3",
+      "url": "/assets/models/nature/gold_mine_v3.glb",
+      "logicalKey": "gold_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.2,
+        1.2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stone_mine_v2",
+      "url": "/assets/models/nature/stone_mine_v2.glb",
+      "logicalKey": "stone_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.2,
+        1.2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stone_mine_v3",
+      "url": "/assets/models/nature/stone_mine_v3.glb",
+      "logicalKey": "stone_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.2,
+        1.2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "farm_v2",
+      "url": "/assets/models/buildings/farm_v2.glb",
+      "logicalKey": "farm",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_west_europe_dark_v2",
+      "url": "/assets/models/buildings/house_west_europe_dark_v2.glb",
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "landmark_feudal_eco",
+      "url": "/assets/models/buildings/landmark_feudal_eco.glb",
+      "logicalKey": "landmark_feudal_eco",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "landmark_feudal_mil",
+      "url": "/assets/models/buildings/landmark_feudal_mil.glb",
+      "logicalKey": "landmark_feudal_mil",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "landmark_castle_eco",
+      "url": "/assets/models/buildings/landmark_castle_eco.glb",
+      "logicalKey": "landmark_castle_eco",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "landmark_castle_mil",
+      "url": "/assets/models/buildings/landmark_castle_mil.glb",
+      "logicalKey": "landmark_castle_mil",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "landmark_imperial_eco",
+      "url": "/assets/models/buildings/landmark_imperial_eco.glb",
+      "logicalKey": "landmark_imperial_eco",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "building_monument",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "landmark_imperial_mil",
+      "url": "/assets/models/buildings/landmark_imperial_mil.glb",
+      "logicalKey": "landmark_imperial_mil",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "building_monument",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "rich_gold_mine",
+      "url": "/assets/models/nature/rich_gold_mine.glb",
+      "logicalKey": "rich_gold_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "rich_stone_mine",
+      "url": "/assets/models/nature/rich_stone_mine.glb",
+      "logicalKey": "rich_stone_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "trade_waystation",
+      "url": "/assets/models/buildings/trade_waystation.glb",
+      "logicalKey": "trade_waystation",
+      "archStyle": "generic",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "field_stakes",
+      "url": "/assets/models/buildings/field_stakes.glb",
+      "logicalKey": "field_stakes",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "turret_boiling_oil",
+      "url": "/assets/models/props/turret_boiling_oil.glb",
+      "logicalKey": "turret_boiling_oil",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "turret_springald",
+      "url": "/assets/models/props/turret_springald.glb",
+      "logicalKey": "turret_springald",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "turret_cannon",
+      "url": "/assets/models/props/turret_cannon.glb",
+      "logicalKey": "turret_cannon",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -1701,6 +2167,14 @@
     "house_byzantine_med_dark": "/assets/icons/house_byzantine_med_dark.png",
     "town_center_meso_sun_dark": "/assets/icons/town_center_meso_sun_dark.png",
     "house_meso_sun_dark": "/assets/icons/house_meso_sun_dark.png",
+    "town_center_steppe_nomad_castle": "/assets/icons/town_center_steppe_nomad_castle.png",
+    "town_center_east_asia_castle": "/assets/icons/town_center_east_asia_castle.png",
+    "town_center_desert_oasis_castle": "/assets/icons/town_center_desert_oasis_castle.png",
+    "town_center_byzantine_med_castle": "/assets/icons/town_center_byzantine_med_castle.png",
+    "town_center_nordic_viking_castle": "/assets/icons/town_center_nordic_viking_castle.png",
+    "town_center_meso_sun_castle": "/assets/icons/town_center_meso_sun_castle.png",
+    "house_west_europe_castle": "/assets/icons/house_west_europe_castle.png",
+    "barracks_west_europe_castle": "/assets/icons/barracks_west_europe_castle.png",
     "farm": "/assets/icons/farm.png",
     "prop_bridge_wood": "/assets/icons/prop_bridge_wood.png",
     "villager": "/assets/icons/villager.png",
@@ -1762,6 +2236,30 @@
     "mead_hall": "/assets/icons/mead_hall.png",
     "aqueduct_cistern": "/assets/icons/aqueduct_cistern.png",
     "sun_pyramid": "/assets/icons/sun_pyramid.png",
-    "steam_foundry": "/assets/icons/steam_foundry.png"
+    "steam_foundry": "/assets/icons/steam_foundry.png",
+    "oak_tree_v2": "/assets/icons/oak_tree.png",
+    "oak_tree_v3": "/assets/icons/oak_tree.png",
+    "pine_tree_v2": "/assets/icons/pine_tree.png",
+    "pine_tree_v3": "/assets/icons/pine_tree.png",
+    "palm_tree_v2": "/assets/icons/palm_tree.png",
+    "gold_mine_v2": "/assets/icons/gold_mine.png",
+    "gold_mine_v3": "/assets/icons/gold_mine.png",
+    "stone_mine_v2": "/assets/icons/stone_mine.png",
+    "stone_mine_v3": "/assets/icons/stone_mine.png",
+    "farm_v2": "/assets/icons/farm.png",
+    "house_west_europe_dark_v2": "/assets/icons/house_west_europe_dark.png",
+    "landmark_feudal_eco": "/assets/icons/landmark_feudal_eco.png",
+    "landmark_feudal_mil": "/assets/icons/landmark_feudal_mil.png",
+    "landmark_castle_eco": "/assets/icons/landmark_castle_eco.png",
+    "landmark_castle_mil": "/assets/icons/landmark_castle_mil.png",
+    "landmark_imperial_eco": "/assets/icons/landmark_imperial_eco.png",
+    "landmark_imperial_mil": "/assets/icons/landmark_imperial_mil.png",
+    "rich_gold_mine": "/assets/icons/rich_gold_mine.png",
+    "rich_stone_mine": "/assets/icons/rich_stone_mine.png",
+    "trade_waystation": "/assets/icons/trade_waystation.png",
+    "field_stakes": "/assets/icons/field_stakes.png",
+    "turret_boiling_oil": "/assets/icons/turret_boiling_oil.png",
+    "turret_springald": "/assets/icons/turret_springald.png",
+    "turret_cannon": "/assets/icons/turret_cannon.png"
   }
 }

@@ -8,6 +8,8 @@ import { initTheme } from './ui/theme.js';
 
 function startRenderLoop(session: SessionController): void {
   const fpsEl = document.getElementById('fps-badge')!;
+  const compassEl = document.querySelector<HTMLElement>('.map-compass');
+  let lastCompassAzimuth = Number.NaN;
   let prevTime = performance.now();
   let fpsFrames = 0;
   let fpsAccum = 0;
@@ -28,6 +30,11 @@ function startRenderLoop(session: SessionController): void {
     if (world) {
       scrollAtViewportEdge(dt, session);
       world.renderFrame(dt);
+      if (compassEl && world.cameraRig.azimuth !== lastCompassAzimuth) {
+        lastCompassAzimuth = world.cameraRig.azimuth;
+        const deg = ((lastCompassAzimuth - Math.PI / 4) * 180) / Math.PI;
+        compassEl.style.transform = Math.abs(deg) < 0.25 ? '' : `rotate(${deg.toFixed(1)}deg)`;
+      }
       const rect = canvas.getBoundingClientRect();
       world.renderWorldOverlay(overlayCtx, rect, selectedIds, game.currentHoverBadge);
       if (currentMap && latestSnapshot) {

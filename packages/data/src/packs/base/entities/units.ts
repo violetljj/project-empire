@@ -1,10 +1,6 @@
 import type { EntityDef } from '@empire/contracts';
 import { LAND_PASSABILITY } from './passability.js';
 
-// Absent armor classes resolve to zero. Foot troops resist both spear bonuses;
-// horse armor absorbs the camel channel so only the cavalry bonus lands.
-const SPEAR_BONUSES = { cavalry: 15, camel: 12 };
-
 export const REGULAR_UNITS: EntityDef[] = [
   {
     id: 'villager',
@@ -75,7 +71,7 @@ export const REGULAR_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 45, armorByClass: { melee: 0, pierce: 1, infantry: 0, archer: 4, ...SPEAR_BONUSES }, regenPerMinute: 0 },
+    health: { maxHp: 48, armorByClass: { melee: 0, pierce: 1, infantry: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 92, turnRateDegPerTick: 24 },
     combat: {
       aggroRangeMilli: 6000,
@@ -119,14 +115,14 @@ export const REGULAR_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 40, armorByClass: { melee: 0, pierce: 0, infantry: 0, ...SPEAR_BONUSES }, regenPerMinute: 0 },
+    health: { maxHp: 40, armorByClass: { melee: 0, pierce: 0, infantry: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 100, turnRateDegPerTick: 24 },
     combat: {
       aggroRangeMilli: 6000,
       weapons: [
         {
           id: 'spear',
-          damageByClass: { melee: 3, ...SPEAR_BONUSES },
+          damageByClass: { melee: 3, cavalry: 15, camel: 12 },
           minRangeMilli: 0,
           maxRangeMilli: 900,
           reloadTicks: 50,
@@ -151,7 +147,7 @@ export const REGULAR_UNITS: EntityDef[] = [
     age: 'feudal',
     tags: ['unit', 'military', 'archer', 'ranged'],
     cost: { food: 0, wood: 25, gold: 45, stone: 0 },
-    trainTicks: 700,
+    trainTicks: 520,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -163,17 +159,17 @@ export const REGULAR_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 30, armorByClass: { melee: 0, pierce: 0, archer: 0, ...SPEAR_BONUSES }, regenPerMinute: 0 },
+    health: { maxHp: 30, armorByClass: { melee: 0, pierce: 0, archer: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 96, turnRateDegPerTick: 26 },
     combat: {
       aggroRangeMilli: 7000,
       weapons: [
         {
           id: 'recurve_bow',
-          damageByClass: { pierce: 7 },
+          damageByClass: { pierce: 6 },
           minRangeMilli: 0,
           maxRangeMilli: 6000,
-          reloadTicks: 30,
+          reloadTicks: 34,
           splashRadiusMilli: 0,
           friendlyFire: false,
           projectileSpeedMilliPerTick: 420,
@@ -207,7 +203,7 @@ export const REGULAR_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 35, armorByClass: { melee: 0, pierce: 3, archer: 0, ...SPEAR_BONUSES }, regenPerMinute: 0 },
+    health: { maxHp: 35, armorByClass: { melee: 0, pierce: 3, archer: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 96, turnRateDegPerTick: 24 },
     combat: {
       aggroRangeMilli: 7000,
@@ -251,7 +247,7 @@ export const REGULAR_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 45, armorByClass: { melee: 0, pierce: 2, cavalry: 0, camel: SPEAR_BONUSES.camel }, regenPerMinute: 0 },
+    health: { maxHp: 45, armorByClass: { melee: 0, pierce: 2, cavalry: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 145, turnRateDegPerTick: 22 },
     combat: {
       aggroRangeMilli: 8000,
@@ -295,7 +291,7 @@ export const REGULAR_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 100, armorByClass: { melee: 2, pierce: 2, cavalry: 0, camel: SPEAR_BONUSES.camel }, regenPerMinute: 0 },
+    health: { maxHp: 100, armorByClass: { melee: 2, pierce: 2, cavalry: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 135, turnRateDegPerTick: 20 },
     combat: {
       aggroRangeMilli: 7000,
@@ -327,7 +323,7 @@ export const REGULAR_UNITS: EntityDef[] = [
     age: 'castle',
     tags: ['unit', 'military', 'cavalry', 'archer', 'ranged'],
     cost: { food: 0, wood: 40, gold: 60, stone: 0 },
-    trainTicks: 680,
+    trainTicks: 640,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -341,7 +337,7 @@ export const REGULAR_UNITS: EntityDef[] = [
     },
     health: {
       maxHp: 50,
-      armorByClass: { melee: 0, pierce: 0, cavalry: 0, archer: 0, camel: SPEAR_BONUSES.camel },
+      armorByClass: { melee: 0, pierce: 0, cavalry: 0, archer: 0 },
       regenPerMinute: 0,
     },
     locomotion: { speedMilliPerTick: 140, turnRateDegPerTick: 22 },
@@ -350,10 +346,10 @@ export const REGULAR_UNITS: EntityDef[] = [
       weapons: [
         {
           id: 'composite_bow',
-          damageByClass: { pierce: 6 },
+          damageByClass: { pierce: 8 },
           minRangeMilli: 0,
           maxRangeMilli: 5000,
-          reloadTicks: 40,
+          reloadTicks: 38,
           splashRadiusMilli: 0,
           friendlyFire: false,
           projectileSpeedMilliPerTick: 450,

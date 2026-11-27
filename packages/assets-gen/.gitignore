@@ -1,5 +1,10 @@
 __pycache__/
 
+# Intermediate 2D concept plates generated during modeling (kept locally on disk)
+/concepts/*_concept.png
+/concepts/task*/
+/concepts/m9*_*.png
+
 # Keep the deliverable contact sheets; intermediate renders stay local.
 !previews/
 /previews/*

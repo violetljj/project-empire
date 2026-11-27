@@ -1,5 +1,6 @@
-import { GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type EntityRenderState, type RenderSnapshot, type Vec2i } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type EntityRenderState, type PlayerHudState, type RenderSnapshot, type Vec2i } from '@empire/contracts';
 import type { WorldRenderer } from '../render/world-renderer.js';
+import { ageAdvanceIssue } from '../ui/age-branch-modal.js';
 import type { DevDrawer } from '../ui/dev-drawer.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { pickEntityAtScreen } from './battlefield-picking.js';
@@ -139,6 +140,26 @@ export function buildingPlacementAt(def: EntityDef, point: { x: number; z: numbe
   return { tileX, tileY, width, height, issue: buildingPlacementIssue(tileX, tileY, width, height) };
 }
 
+function landmarkBuilders(snapshot: RenderSnapshot, owner: PlayerHudState, def: EntityDef, x: number, y: number): number[] {
+  const civ = registry.getCivilization(owner.civId);
+  const selected: number[] = [];
+  let nearest: EntityRenderState | undefined;
+  let shortest = Infinity;
+  for (const unit of snapshot.entities) {
+    if (unit.ownerId !== owner.playerId || unit.hp <= 0 || !canBuildWith(unit, def, civ) ||
+        !registry.getEntity(unit.defId).tags.includes('villager')) continue;
+    if (game.selectedIds.has(unit.id)) selected.push(unit.id);
+    if (unit.action !== 'idle') continue;
+    const distance = (unit.x / MILLI_TILE - x) ** 2 + (unit.y / MILLI_TILE - y) ** 2;
+    if (distance < shortest || (distance === shortest && nearest && unit.id < nearest.id)) {
+      nearest = unit;
+      shortest = distance;
+    }
+  }
+  if (selected.length) return selected;
+  return nearest ? [nearest.id] : [];
+}
+
 // A brush, attack-move or placement order consumes the primary click before drag selection starts.
 export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): boolean {
   const { currentMap } = game;
@@ -169,6 +190,7 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     updateHud();
     return true;
   }
+  if (game.pendingPlacement?.advance) devDrawer.cancelBrush();
   const brush = devDrawer.getBrush();
   if (brush.active) {
     const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
@@ -190,33 +212,45 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     return true;
   }
 
-  if (game.pendingBuildDefId) {
+  const placement = game.pendingPlacement;
+  if (placement) {
     const worldPt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
-    const bDef = registry.entities.get(game.pendingBuildDefId);
+    const bDef = registry.getEntity(placement.defId);
     const snapshot = game.latestSnapshot;
     const owner = snapshot?.players.find(p => p.playerId === snapshot.viewerPlayerId);
-    const civ = owner && registry.getCivilization(owner.civId);
-    const builders = bDef && civ ? getSelectedEntities().filter(e => canBuildWith(e, bDef, civ)).map(e => e.id) : [];
-    if (worldPt && bDef && builders.length > 0) {
-      const { tileX, tileY, width, height, issue } = buildingPlacementAt(bDef, worldPt, ev.shiftKey);
-      if (issue) {
-        sound.playError();
-        showToast(issue === 'cliff' ? '该处坡度过陡，无法建造' : '该区域被地形或建筑阻挡，无法放置', 'error');
+    if (!worldPt || !snapshot || !owner) return true;
+    const { tileX, tileY, width, height, issue } = buildingPlacementAt(bDef, worldPt, ev.shiftKey);
+    if (issue) {
+      sound.playError();
+      showToast(issue === 'cliff' ? '该处坡度过陡，无法建造' : '该区域被地形或建筑阻挡，无法放置', 'error');
+      return true;
+    }
+    const advance = placement.advance;
+    const civ = registry.getCivilization(owner.civId);
+    const builders = advance ? landmarkBuilders(snapshot, owner, bDef, tileX + width / 2, tileY + height / 2) :
+      getSelectedEntities().filter(e => canBuildWith(e, bDef, civ)).map(e => e.id);
+    if (advance) {
+      const reason = ageAdvanceIssue(advance.buildingId, advance.targetAge, bDef);
+      if (reason) {
+        showToast(reason, 'warn');
+        game.pendingBuildDefId = null;
+        world.updateBuildGhost(0, 0, 1, 1, false);
         return true;
       }
-      sendCommand({
-        type: 'build',
-        playerId: 0,
-        builderIds: builders,
-        buildingDefId: game.pendingBuildDefId,
-        tileX,
-        tileY,
-      });
+      if (!builders.length) {
+        showToast('没有空闲村民 · Shift 点选己方村民后再选址', 'warn');
+        return true;
+      }
+      sendCommand({ ...advance, builderIds: builders, landmarkTile: { x: tileX, y: tileY } });
+    } else if (builders.length) {
+      sendCommand({ type: 'build', playerId: owner.playerId, buildingDefId: bDef.id, builderIds: builders, tileX, tileY });
+    }
+    if (builders.length) {
       cancelWallConstruction(builders);
       sound.playBuildPlace();
       world.spawnOrderPulse(tileX + width / 2, tileY + height / 2, 0xf6e05e);
     }
-    if (!ev.shiftKey) {
+    if (advance || !ev.shiftKey) {
       game.pendingBuildDefId = null;
       world.updateBuildGhost(0, 0, 2, 2, false);
     }
@@ -283,6 +317,7 @@ export function updateCivicHover(): void {
 export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): void {
   if (game.flareMode) { setFlareMode(false); return; }
   if (game.pendingBuildDefId || game.attackOrder) {
+    if (game.pendingPlacement?.advance) devDrawer.cancelBrush();
     game.pendingBuildDefId = null;
     setAttackOrder(null);
     world.updateBuildGhost(0, 0, 2, 2, false);
@@ -315,8 +350,10 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     return;
   }
 
-  const unitIds = sel.filter((e) => e.kind === 'unit').map((e) => e.id);
-  if (unitIds.length === 0) return;
+  const units = sel.filter((e) => e.kind === 'unit');
+  const lead = units[0];
+  if (!lead) return;
+  const unitIds = units.map(e => e.id);
 
   const vils = sel.filter((e) => e.defId === 'villager').map((e) => e.id);
   if (targetEntity) {
@@ -324,10 +361,11 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     if (order === 'garrison') {
       const seats = registry.getEntity(targetEntity.defId).garrison!.capacity - (targetEntity.garrisonCount ?? 0);
       if (seats <= 0) { showToast('乘员已满', 'warn'); return; }
-      const passengers = passengersFor(sel, targetEntity).slice(0, seats).map(e => e.id);
-      cancelWallConstruction(passengers);
-      sendCommand({ type: 'garrison', playerId: targetEntity.ownerId, entityIds: passengers, buildingId: targetEntity.id });
-      sound.playOrderMove();
+      const passengers = passengersFor(sel, targetEntity).slice(0, seats);
+      const ids = passengers.map(e => e.id);
+      cancelWallConstruction(ids);
+      sendCommand({ type: 'garrison', playerId: targetEntity.ownerId, entityIds: ids, buildingId: targetEntity.id });
+      sound.playOrderMove(registry.getEntity(passengers[0]!.defId).tags);
     } else if (order === 'repair') {
       cancelWallConstruction(vils);
       sendCommand({ type: 'repair', playerId: 0, entityIds: vils, targetEntityId: targetEntity.id });
@@ -335,7 +373,7 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     } else if (order === 'trade') {
       const carts = sel.filter(e => registry.getEntity(e.defId).tags.includes('trade'));
       sendCommand({ type: 'trade', playerId: 0, entityIds: carts.map(e => e.id), targetMarketId: targetEntity.id });
-      sound.playOrderMove();
+      sound.playOrderMove(registry.getEntity(carts[0]!.defId).tags);
     }
     if (order) { world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xd5ac57); return; }
   }
@@ -388,6 +426,6 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   }
 
   sendCommand({ type: 'move', playerId: 0, entityIds: unitIds, target: targetMilli });
-  sound.playOrderMove();
+  sound.playOrderMove(registry.getEntity(lead.defId).tags);
   world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0x48bb78);
 }

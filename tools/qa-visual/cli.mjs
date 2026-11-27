@@ -8,8 +8,13 @@ import { installProbes, measure, showScenario, waitForGame } from './probes.mjs'
 import { connectServer } from './server.mjs';
 
 const supported = ['default', 'lobby', 'techtree'];
+const hudChecks = ['main', 'villager', 'narrow', 'lobby', 'techtree'];
+const sandboxChecks = ['civ_parade', 'slope_march', 'siege_battle', 'eco_stress', 'ai_watch'];
 const help = `pnpm qa:visual [--url http://127.0.0.1:5173] [--out tools/qa-visual/out]
                [--scenarios default,lobby,techtree] [--extra-scenarios civ_parade,slope_march]
+               [--only main,siege_battle] [--no-overview]
+--only selects individual checks from ${[...hudChecks, ...sandboxChecks].join(', ')}.
+Additional sandbox names can be registered with --extra-scenarios.
 Use QA_BROWSER_PATH to select an installed Chrome/Chromium/Edge executable.
 Extra scenarios are requested via ?scenario=<id> on clients that implement sandbox scenarios.`;
 
@@ -18,7 +23,8 @@ function options() {
     url: { type: 'string', default: 'http://127.0.0.1:5173' },
     out: { type: 'string', default: fileURLToPath(new URL('./out/', import.meta.url)) },
     scenarios: { type: 'string', default: supported.join(',') },
-    'extra-scenarios': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+    'extra-scenarios': { type: 'string' }, only: { type: 'string' }, 'no-overview': { type: 'boolean' },
+    help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) return null;
   const url = new URL(values.url);
@@ -28,30 +34,81 @@ function options() {
   }
   const scenarios = list(values.scenarios);
   const extras = values['extra-scenarios'] === undefined ? [] : list(values['extra-scenarios']);
+  const only = values.only === undefined ? null : list(values.only);
   for (const name of scenarios) if (!supported.includes(name)) throw new Error('Unknown --scenarios value: ' + name);
   for (const name of extras) if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name)) throw new Error('Invalid extra scenario ID: ' + name);
-  return { url: url.href, out: resolve(values.out), scenarios, extras };
+  if (only) {
+    const valid = new Set([...hudChecks, ...sandboxChecks, ...extras]);
+    for (const name of only) if (!valid.has(name)) throw new Error('Unknown --only check: ' + JSON.stringify(name) + '. See --help.');
+  }
+  return { url: url.href, out: resolve(values.out), only, overview: !values['no-overview'],
+    scenarios: only ? only.filter(name => hudChecks.includes(name)) : scenarios,
+    extras: only ? only.filter(name => !hudChecks.includes(name)) : extras };
 }
 
 function groups(config, baseUrl) {
-  const { scenarios, extras } = config;
+  const { scenarios, extras, only } = config;
   const standard = scenarios.includes('default');
   const wide = [];
-  if (standard) wide.push(['01_main_1280x800', 'main'], ['02_villager_1280x800', 'villager']);
+  if (standard || scenarios.includes('main')) wide.push(['01_main_1280x800', 'main']);
+  if (standard || scenarios.includes('villager')) wide.push(['02_villager_1280x800', 'villager']);
   if (scenarios.includes('lobby')) wide.push(['04_lobby', 'lobby']);
   if (scenarios.includes('techtree')) wide.push(['05_techtree', 'techtree']);
-  const narrow = standard ? [['03_narrow_1024x768', 'main']] :
-    wide.map(([file, name]) => [file + '_1024x768', name]);
-  return [
-    { url: baseUrl, width: 1280, height: 800, steps: wide },
-    { url: baseUrl, width: 1024, height: 768, steps: narrow },
-    ...extras.map((id, index) => {
+  const narrow = standard || scenarios.includes('narrow') ? [['03_narrow_1024x768', 'main']] :
+    only ? [] : wide.map(([file, name]) => [file + '_1024x768', name]);
+  const widePage = { url: baseUrl, width: 1280, height: 800, steps: wide };
+  const narrowPage = { url: baseUrl, width: 1024, height: 768, steps: narrow };
+  // Targeted checks can reuse a game tab and its loaded modules. Keep the original
+  // direct-URL path for custom sandboxes and full sweeps, and never carry an open modal across checks.
+  const pages = [widePage, narrowPage].filter(group => group.steps.length);
+  let gamePage = wide.length && !scenarios.some(name => name === 'techtree' || name === 'lobby') ? widePage : undefined;
+  for (const [index, id] of extras.entries()) {
+    const file = String(index + 6).padStart(2, '0') + '_' + id;
+    const step = [file, 'main', id];
+    const reuse = only && sandboxChecks.includes(id);
+    if (reuse && gamePage) {
+      gamePage.steps.push(step);
+    } else {
       const url = new URL(baseUrl);
       url.searchParams.set('scenario', id);
-      const file = String(index + 6).padStart(2, '0') + '_' + id;
-      return { url: url.href, width: 1280, height: 800, steps: [[file, 'main']], extra: id };
-    }),
-  ];
+      const sandbox = { url: url.href, width: 1280, height: 800, steps: [step] };
+      pages.push(sandbox);
+      if (reuse) gamePage = sandbox;
+    }
+  }
+  return pages;
+}
+
+async function verifySandboxUrl(page, id) {
+  const active = await page.evaluate(() => {
+    const drawer = document.querySelector('#dev-drawer');
+    if (!drawer) return null;
+    return drawer.querySelector('button.active[data-scenario]')?.dataset.scenario ?? '';
+  });
+  if (active !== null && active !== id) throw new Error('Requested sandbox ' + id + ', loaded ' + (active || 'main'));
+}
+
+async function switchSandbox(page, id, url) {
+  const switched = await page.evaluate(async id => {
+    const button = document.querySelector(`#dev-drawer button[data-scenario="${id}"]`);
+    const map = document.querySelector('#map-name');
+    if (!button || !map) return false;
+    button.click();
+    const name = button.textContent.trim();
+    // The button switches immediately. The map name is written only when the new
+    // simulation worker sends its ready snapshot and the renderer has bound that map.
+    const deadline = performance.now() + 20_000;
+    do {
+      if (map.textContent.trim() === name &&
+          document.querySelector(`#dev-drawer button[data-scenario="${id}"].active`)) return true;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    } while (performance.now() < deadline);
+    throw new Error('Sandbox did not load: ' + id);
+  }, id);
+  if (!switched) await page.goto(url);
+  await waitForGame(page);
+  if (!switched) await verifySandboxUrl(page, id);
+  return switched ? 'scenario-control' : 'url';
 }
 
 async function captureGroup(browser, group, report, out) {
@@ -61,22 +118,28 @@ async function captureGroup(browser, group, report, out) {
   const unsubscribe = page.onIssue(issue => current.issues.push(issue));
   try {
     let startupError;
-    for (const [index, [file, state]] of group.steps.entries()) {
+    for (const [index, [file, state, extra]] of group.steps.entries()) {
       const start = performance.now();
-      const row = { name: group.extra ? '?scenario=' + group.extra : (file.startsWith('03_') ? 'narrow' : state),
-        width, height, url, screenshot: null, issues: [], failures: [], metrics: null };
-      if (group.extra) row.requestedScenario = group.extra;
+      const checkUrl = new URL(url);
+      if (extra) checkUrl.searchParams.set('scenario', extra);
+      const name = extra ? (report.only ? extra : '?scenario=' + extra) : file.startsWith('03_') ? 'narrow' : state;
+      const row = { name, width, height, url: checkUrl.href, screenshot: null, issues: [], failures: [], metrics: null };
+      if (extra) row.requestedScenario = extra;
       report.checks.push(row);
       current = row;
-      if (index === 0) {
+      const navigate = index === 0 || (startupError && extra);
+      if (navigate) {
         try {
-          await installProbes(page);
-          await page.goto(url);
+          if (index === 0) await installProbes(page);
+          await page.goto(checkUrl.href);
           await waitForGame(page);
+          if (report.only && extra) await verifySandboxUrl(page, extra);
+          startupError = null;
         } catch (error) { startupError = error.message; }
       }
       try {
         if (startupError) throw new Error(startupError);
+        if (extra && !navigate) row.entryPoint = await switchSandbox(page, extra, checkUrl.href);
         if (state !== 'main') await showScenario(page, state);
         const { failures, ...metrics } = await measure(page);
         row.metrics = metrics;
@@ -109,6 +172,7 @@ function showReport(report, reportPath) {
   console.table(report.checks.map(row => ({
     scene: row.name, viewport: row.width + '×' + row.height, result: row.ok ? 'PASS' : 'FAIL',
     ms: row.elapsedMs, 'overflow px': row.metrics?.overflowPx ?? '—', FPS: row.metrics?.fps ?? '—',
+    'draws/frame': row.metrics?.drawCallsPerFrame ?? '—',
     ...row.counts, PNG: row.screenshot ? basename(row.screenshot) : '—',
   })));
   for (const row of report.checks.filter(row => !row.ok)) {
@@ -124,6 +188,7 @@ async function run(config) {
   await mkdir(config.out, { recursive: true });
   const start = performance.now();
   const report = { requestedUrl: config.url, scenarios: config.scenarios, extraScenarios: config.extras,
+    ...(config.only && { only: config.only }),
     startedAt: new Date().toISOString(), server: null, browser: null, checks: [], errors: [], overview: null };
   let browser, server;
   let interrupted = false;
@@ -140,11 +205,14 @@ async function run(config) {
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
   try {
-    server = await connectServer(config.url);
+    const launches = await Promise.allSettled([
+      connectServer(config.url).then(result => { server = result; }),
+      launchBrowser().then(result => { browser = result; }),
+    ]);
+    for (const result of launches) if (result.status === 'rejected') throw result.reason;
     if (interrupted) throw new Error('Interrupted');
     report.server = { url: server.url, reused: server.reused };
     console.log('[qa:visual] ' + (server.reused ? 'Reusing ' : 'Started temporary Vite at ') + server.url);
-    browser = await launchBrowser();
     report.browser = browser.description;
     console.log('[qa:visual] ' + browser.description);
     if (config.extras.length) console.log('[qa:visual] Extra scene names come from ?scenario=. The client must implement the requested scenarios.');
@@ -159,7 +227,7 @@ async function run(config) {
       row.ok = !row.failures.length && !row.issues.length && Boolean(row.screenshot);
     }
     if (interrupted) throw new Error('Interrupted');
-    report.overview = await writeOverview(browser, report.checks, join(config.out, 'overview.png'));
+    if (config.overview) report.overview = await writeOverview(browser, report.checks, join(config.out, 'overview.png'));
   } catch (error) { report.errors.push(error.message); }
   finally {
     await stop();

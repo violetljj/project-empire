@@ -7,8 +7,11 @@ import {
   type AgeId,
   type CivilizationDef,
   type ContentPack,
+  type EconomicPolicyDef,
   type EntityDef,
+  type ImperialDoctrineDef,
   type MapTemplateDef,
+  type ProsperityTierDef,
   type RoyalEdictDef,
   type StatModifier,
   type TechDef,
@@ -123,6 +126,9 @@ export class ContentRegistry {
   readonly triggers = new Map<string, TriggerDef>();
   readonly abilities = new Map<string, AbilityDef>();
   readonly edicts = new Map<string, RoyalEdictDef>();
+  readonly economicPolicies = new Map<string, EconomicPolicyDef>();
+  readonly doctrines = new Map<string, ImperialDoctrineDef>();
+  readonly prosperityTiers: ProsperityTierDef[] = [];
 
   constructor(packs: readonly ContentPack[]) {
     const sorted = this.sortByDependencies(packs);
@@ -140,6 +146,12 @@ export class ContentRegistry {
       for (const trg of pack.triggers) this.triggers.set(trg.id, trg);
       for (const ab of pack.abilities) this.abilities.set(ab.id, ab);
       for (const ed of pack.edicts) this.edicts.set(ed.id, ed);
+      for (const pol of pack.economicPolicies) this.economicPolicies.set(pol.id, pol);
+      for (const doc of pack.doctrines) this.doctrines.set(doc.id, doc);
+      if (pack.prosperityTiers.length > 0) {
+        this.prosperityTiers.length = 0;
+        this.prosperityTiers.push(...[...pack.prosperityTiers].sort((a, b) => a.tier - b.tier));
+      }
     }
   }
 
@@ -207,6 +219,8 @@ export class ContentRegistry {
     currentAge: AgeId,
     researchedTechIds: ReadonlySet<string>,
     chosenBranchIds?: ReadonlySet<string>,
+    activePolicyId?: string,
+    doctrineId?: string,
   ): EntityDef {
     const base = this.getEntity(defId);
     const civ = this.civilizations.get(civId);
@@ -224,6 +238,14 @@ export class ContentRegistry {
       for (const branch of orderedBranches) {
         allMods.push(...branch.modifiers);
       }
+    }
+    if (activePolicyId) {
+      const pol = this.economicPolicies.get(activePolicyId);
+      if (pol) allMods.push(...pol.modifiers);
+    }
+    if (doctrineId) {
+      const doc = this.doctrines.get(doctrineId);
+      if (doc) allMods.push(...doc.modifiers);
     }
     const orderedTechs = [...researchedTechIds]
       .map((id) => this.techs.get(id))

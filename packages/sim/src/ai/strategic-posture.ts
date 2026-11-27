@@ -1,0 +1,161 @@
+import { AGE_ORDER, SIM_TPS, type AgeDef, type CivilizationDef, type ResourceBundle, type RoyalEdictDef, type VisibleEntityView } from '@empire/contracts';
+import { resourceKeys, type AIFrame } from './ai-context.js';
+import type { ScoutMemory } from './scout-memory.js';
+
+export type Posture = 'pressure' | 'boom' | 'defend' | 'raid' | 'siege' | 'sacred';
+type Opening = CivilizationDef['aiPreferredStrategy'] | 'balanced';
+
+/** A passing scout inside town vision shouldn't mobilize the entire economy.
+ * Workers under fire and groups that can contest the town warrant a response. */
+export function homeIncursion(frame: AIFrame): VisibleEntityView | undefined {
+  const { home, workers, view } = frame;
+  if (!home) return;
+  const raiders = view.visibleEnemies.filter(e => {
+    const def = frame.enemyDefs.get(e.defId);
+    return def?.kind === 'unit' && def.combat && !def.gatherer &&
+      (home.x - e.x) ** 2 + (home.y - e.y) ** 2 < 9000 ** 2;
+  });
+  if (raiders.length >= 2) return raiders[0];
+  const lone = raiders[0];
+  if (lone && (lone.action === 'attacking' || workers.some(w => w.hp < w.maxHp &&
+      (w.x - lone.x) ** 2 + (w.y - lone.y) ** 2 < 4000 ** 2))) return lone;
+}
+
+/** One campaign per seat. A new home incursion interrupts immediately. Else a small
+ * preference for the current campaign keeps a single disappearing contact from flipping it. */
+export class PostureDirector {
+  private current?: Posture;
+  private previousForce = 0;
+  private rebuildingUntil = -1;
+
+  evaluate(frame: AIFrame, memory: ScoutMemory, opening: Opening, homeThreat?: VisibleEntityView): Posture {
+    const { view, home, army, workers } = frame;
+    const age = AGE_ORDER.indexOf(view.age);
+    const boomOpening = opening === 'boom_eco' ||
+      (opening === 'balanced' && workers.length * 4 < frame.rules.targetWorkers * 3);
+    if (homeThreat) return this.current = 'defend';
+    if (!frame.rules.microDepth) return boomOpening ? 'boom' : 'pressure';
+    if (this.previousForce >= 4 && army.length * 3 <= this.previousForce * 2) this.rebuildingUntil = view.tick + 240;
+    this.previousForce = army.length;
+    const military = (id: string) => {
+      const d = frame.enemyDefs.get(id);
+      return d?.kind === 'unit' && !!d.combat && !d.gatherer;
+    };
+    const contacts = memory.contacts.filter(e => !e.vacated && (view.tick - e.lastSeenTick < 600 ||
+      frame.enemyDefs.get(e.defId)?.kind === 'building'));
+    const hostileArmy = contacts.filter(e => military(e.defId));
+    const enemyAge = contacts.reduce((rank, e) => {
+      const d = frame.enemyDefs.get(e.defId);
+      return d ? Math.max(rank, AGE_ORDER.indexOf(d.age)) : rank;
+    }, 0);
+    const fort = contacts.some(e => {
+      const d = frame.enemyDefs.get(e.defId);
+      return d?.kind === 'building' && (d.tags.includes('wall') || !!d.combat || d.tags.includes('wonder'));
+    });
+    const exposedWorkers = contacts.filter(e => (frame.enemyDefs.get(e.defId)?.gatherer ||
+      frame.enemyDefs.get(e.defId)?.tags.includes('trade')) &&
+      !memory.fortifications.some(f => (f.x - e.x) ** 2 + (f.y - e.y) ** 2 < f.radius ** 2));
+    const mounted = army.filter(e => frame.defs.get(e.defId)?.tags.includes('cavalry')).length;
+    const objective = [...view.visibleResources, ...(view.visibleObjectives ?? [])].some(e => {
+      const d = frame.enemyDefs.get(e.defId);
+      return (d?.tags.includes('relic') || d?.tags.includes('sacred_site')) && (!home || frame.safeLeg(home, e));
+    });
+    const scores: Record<Posture, number> = {
+      pressure: (boomOpening ? 28 : 44) + Math.min(14, army.length) + (hostileArmy.length && army.length > hostileArmy.length ? 18 : 0),
+      boom: (boomOpening ? 53 : 30) + (enemyAge > age && !hostileArmy.length ? 22 : 0) +
+        (view.tick < this.rebuildingUntil ? 25 : 0) + (workers.length < 5 && view.exploredRatio >= 0.4 ? 17 : 0),
+      defend: hostileArmy.length >= 3 && hostileArmy.length > army.length ? 59 + Math.min(24, hostileArmy.length - army.length) : 0,
+      raid: exposedWorkers.length && mounted >= 2 ? 72 + Math.min(12, mounted + exposedWorkers.length) : 0,
+      siege: fort && age >= 2 ? 82 + Math.min(8, army.length) : 0,
+      sacred: objective && age >= 2 ? 78 + (army.length < frame.rules.attackSize ? 9 : 0) : 0,
+    };
+    const profile = frame.profile;
+    if (profile) {
+      if (hostileArmy.length >= 3 && hostileArmy.length * 2 > army.length * 3) return this.current = 'defend';
+      scores.pressure += Math.trunc((profile.aggression - 50) / 4);
+      scores.boom += Math.trunc((profile.boomBias - 50) / 4);
+      if (scores.raid) scores.raid += Math.trunc((profile.raidHarassWeight - 40) / 3);
+      if (scores.sacred && profile.preferredUnitTags.includes('monk')) scores.sacred += 17;
+      if (scores.siege && army.some(u => frame.defs.get(u.defId)?.tags.includes('siege'))) scores.siege += 12;
+    }
+    let best: Posture = 'pressure', bestScore = -1;
+    for (const stance of Object.keys(scores) as Posture[]) {
+      const score = scores[stance] + (stance === this.current && scores[stance] > 0 ? 6 : 0);
+      if (score > bestScore) { best = stance; bestScore = score; }
+    }
+    return this.current = best;
+  }
+}
+
+export function chooseBranch(frame: AIFrame, posture: Posture, next: AgeDef | undefined, demand: ResourceBundle): string | undefined {
+  if (!next) return;
+  // Bank an observed local advantage between fights. A blank map or a lone scout
+  // says too little about the opposing army to abandon the opening's military branch.
+  const enemyForce = frame.view.visibleEnemies.filter(e => {
+    const def = frame.enemyDefs.get(e.defId);
+    return def?.kind === 'unit' && def.combat && !def.gatherer;
+  });
+  const secureLead = frame.rules.microDepth > 0 && posture === 'pressure' && enemyForce.length >= 2 &&
+    frame.army.length >= 2 * enemyForce.length + frame.rules.attackSize &&
+    !frame.army.some(u => u.action === 'attacking') && !enemyForce.some(u => u.action === 'attacking');
+  const preference = next.id !== 'dark' && frame.profile?.ageUpFocus[next.id];
+  const fighting = posture === 'defend' || posture === 'siege' || posture === 'raid' ||
+    (posture === 'pressure' && frame.army.some(u => u.action === 'attacking'));
+  const economic = !fighting && (secureLead || (preference ? preference === 'economy' : posture === 'boom' || posture === 'sacred'));
+  let choice: string | undefined, best = -Infinity;
+  for (const branch of next.branches) {
+    let score = branch.focus === (economic ? 'economy' : 'military') ? 200 : 0;
+    for (const grant of branch.grantUnits) {
+      const unit = frame.defs.get(frame.disabled.has(grant.defId) ? branch.fallbackUnitDefId ?? '' : grant.defId);
+      if (!unit) continue;
+      if (economic && unit.gatherer) score += grant.count * 20;
+      if (!economic && unit.combat) score += grant.count * 14;
+      if (posture === 'siege' && unit.tags.includes('siege')) score += 50;
+    }
+    for (const key of resourceKeys) {
+      score += Math.trunc(Math.min(250, branch.grantResources?.[key] ?? 0) * Math.min(100, demand[key]) / 500);
+    }
+    if (score > best || (score === best && choice !== undefined && branch.id < choice)) { best = score; choice = branch.id; }
+  }
+  return choice;
+}
+
+export function chooseEdict(frame: AIFrame, posture: Posture, edicts: Iterable<RoyalEdictDef>, age?: AgeDef): RoyalEdictDef | undefined {
+  const { view, army, workers } = frame;
+  if (view.activeEdictId || (view.edictCooldownTicks ?? 0) > 0) return;
+  const fighting = army.filter(u => u.action === 'attacking').length;
+  const enemiesAtHome = frame.home ? view.visibleEnemies.filter(e => frame.enemyDefs.get(e.defId)?.combat &&
+    !frame.enemyDefs.get(e.defId)?.gatherer && (frame.home!.x - e.x) ** 2 + (frame.home!.y - e.y) ** 2 < 9000 ** 2) : [];
+  const emergency = posture === 'defend' && (enemiesAtHome.length >= 2 || enemiesAtHome.some(e =>
+    frame.enemyDefs.get(e.defId)?.tags.includes('siege')));
+  const yards = frame.own.filter(e => (e.constructionProgress ?? 1) >= 1 &&
+    frame.defs.get(e.defId)?.production?.trainableIds.some(id => frame.defs.get(id)?.tags.includes('military'))).length;
+  const works = frame.own.filter(e => (e.constructionProgress ?? 1) < 1).length;
+  let result: RoyalEdictDef | undefined, best = 0;
+  for (const edict of edicts) {
+    if (edict.prestigeCost > (view.prestige ?? 0)) continue;
+    const effect = edict.effects;
+    const combat = emergency ? Math.max(4, fighting) : fighting;
+    let utility = combat * (effect.attackCooldownPct + 10 * effect.armorAdd) +
+      (emergency ? 75 : 0) * edict.spawnUnitsAtTc.reduce((n, stack) => n + stack.count, 0);
+    if (army.length >= frame.rules.attackSize && yards && !fighting && posture !== 'boom') {
+      utility += Math.min(4, yards) * (effect.trainSpeedPct + effect.unitSpeedPct);
+    }
+    utility += works * effect.buildSpeedPct + Math.trunc(workers.length * effect.gatherRatePct / 2);
+    for (const k of resourceKeys) {
+      const gap = Math.max(0, (age?.advanceCost[k] ?? 0) - view.resources[k]);
+      utility += Math.min(gap, edict.grantResources?.[k] ?? 0);
+    }
+    // Finishing the last few food/gold deposits can advance every age unlock by an
+    // entire training cycle, even when the grant exceeds the outstanding amount.
+    if (age && edict.grantResources && resourceKeys.some(k => view.resources[k] < age.advanceCost[k]) &&
+        resourceKeys.every(k => view.resources[k] + (edict.grantResources?.[k] ?? 0) >= age.advanceCost[k])) {
+      utility += Math.trunc(age.advanceTicks / SIM_TPS);
+    }
+    // Keep prestige in reserve if the effect would mostly run out before there is work.
+    if (utility < edict.prestigeCost) continue;
+    const score = Math.trunc(100 * utility / edict.prestigeCost);
+    if (score > best || (score === best && result && edict.id < result.id)) { best = score; result = edict; }
+  }
+  return result;
+}

@@ -5,6 +5,8 @@ import { SimEngine, type SimEntity } from '../src/index.js';
 
 // An expansion civilization exercises the hooks independently of the eight base civilizations.
 const pack = structuredClone(BASE_CONTENT_PACK);
+// Keep the mill's 15% contribution measurable against the fixture's unmodified food rate.
+pack.economicPolicies = [];
 const civId = 'm6_test_civ';
 pack.civilizations.push({
   ...pack.civilizations[0]!, id: civId, modifiers: [], startingResources: { food: 500, wood: 500, gold: 500, stone: 500 },

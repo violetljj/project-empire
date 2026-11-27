@@ -1,0 +1,98 @@
+import type { EntityDef, VisibleEntityView } from '@empire/contracts';
+import { resourceKeys, type AIFrame } from './ai-context.js';
+import type { BasePlanner } from './base-planner.js';
+import type { EconomyManager } from './economy-manager.js';
+import type { StrategyPlan } from './strategic-director.js';
+import { prosperityProject } from './urban-planning.js';
+import { civDistrict } from './civ-districts.js';
+
+/** Keep enough wood for the next house when the queues could fill the remaining supply.
+ * A foundation already paid for contributes its future capacity. */
+function housingReserve(frame: AIFrame): EntityDef | undefined {
+  if (!frame.rules.microDepth) return;
+  const house = frame.buildings.find(d => d.tags.includes('house') && d.populationProvided > 0);
+  if (!house?.cost) return;
+  let completeSupply = 0, comingSupply = 0;
+  for (const e of frame.own) {
+    const supply = frame.defs.get(e.defId)?.populationProvided ?? 0;
+    if ((e.constructionProgress ?? 1) >= 1) completeSupply += supply;
+    else comingSupply += supply;
+  }
+  if (completeSupply > frame.view.populationCap) return;
+  if (frame.view.populationCap + comingSupply - frame.view.population <= house.populationProvided) return house;
+}
+
+/** A market converts an otherwise unusable treasury into food and timber. Plan it before
+ * it is affordable, or small timber purchases can postpone it indefinitely. */
+export function marketInvestment(frame: AIFrame, plan: StrategyPlan): EntityDef | undefined {
+  const stock = frame.budget.funds;
+  if (frame.rules.microDepth < 1 || !frame.workers.length || stock.gold - (plan.advance?.advanceCost.gold ?? 0) < 550) return;
+  if (frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('market'))) return;
+  const market = frame.buildings.find(d => d.tags.includes('market') && d.cost && !d.tags.includes('unique_building'));
+  if (market?.cost && (stock.food < 300 || stock.wood < 2 * market.cost.wood)) return market;
+}
+
+export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: EconomyManager, base: BasePlanner,
+  market?: EntityDef): void {
+  const house = economy.housing(frame);
+  if (house && base.build(frame, house)) return;
+  const reserve = housingReserve(frame), houseCost = reserve?.cost;
+  const localTimber = market && frame.view.visibleResources.some(e => frame.defs.get(e.defId)?.resourceNode?.resourceType === 'wood');
+  const marketReserve = localTimber && frame.army.length > 0 && !plan.threat ? market.cost?.wood ?? 0 : 0;
+  const yard = plan.militaryBuilding;
+  const urgentYard = frame.profile && yard &&
+    ((plan.fort && plan.siegeGoal && yard.tags.includes('siege_production')) ||
+     ((plan.threat || plan.vulnerableUnits.size) && yard.production?.trainableIds.some(id => plan.counterUnits.has(id)))) ?
+    yard : undefined;
+  const investment = (def?: EntityDef, anchor?: VisibleEntityView, innerCity = false) => {
+    const cost = def?.cost;
+    if (!def || !cost) return false;
+    if (reserve && houseCost && def.populationProvided < reserve.populationProvided && !plan.threat &&
+        resourceKeys.some(k => frame.budget.funds[k] < cost[k] + houseCost[k])) return false;
+    if (marketReserve && def !== market && cost.wood > 0 && frame.budget.funds.wood < cost.wood + marketReserve) return false;
+    return base.build(frame, def, anchor, innerCity);
+  };
+
+  if (urgentYard && investment(urgentYard)) return;
+  if (!plan.threat && investment(market)) return;
+  const district = civDistrict(frame, plan);
+  // Put the first field or domestic trade endpoint to work before buying another TC.
+  // Further fields compete with expansion and defense normally.
+  if (district?.activatesHub && investment(district.def, district.anchor)) return;
+  if (plan.posture !== 'defend' && investment(economy.expansion(frame, plan.advance?.advanceCost))) return;
+  const castle = plan.frontierDefense?.tags.includes('castle') ? plan.frontierDefense : undefined;
+  if (investment(castle, plan.threat ?? plan.fort)) return;
+  const civic = plan.civicProject;
+  if (district && !district.activatesHub && investment(district.def, district.anchor)) return;
+  if (civic && (civic.def.id === frame.uniqueBuilding || plan.posture === 'sacred') && investment(civic.def, civic.anchor)) return;
+
+  const infrastructure = economy.infrastructure(frame, plan.demand);
+  const project = infrastructure?.def;
+  const worker = frame.workers[0] && frame.defs.get(frame.workers[0].defId);
+  const emergencyFood = project?.resourceNode?.isFarm && frame.budget.funds.food < 2 * (worker?.cost?.food ?? 0);
+  // Pick the first productive camp while a small, unthreatened settlement is coming online.
+  // Once built, later camps compete with the military producer for wood on normal terms.
+  const openingCamp = project?.dropOffResources?.length && frame.workers.length <= plan.ageWorkers &&
+    !frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('drop_off'));
+  if (frame.rules.microDepth && !plan.threat && (emergencyFood || openingCamp) &&
+      investment(project, infrastructure?.anchor)) return;
+
+  // Either building can satisfy the next age's two-building prerequisite.
+  // Pick the missing civic type before doubling a peaceful town's existing yard.
+  const duplicateYard = yard && frame.own.some(e => e.defId === yard.id);
+  const urban = prosperityProject(frame, plan);
+  if (duplicateYard && !plan.ageReady && urban?.def.age === frame.view.age && investment(urban.def, undefined, true)) return;
+  if (investment(yard)) return;
+  if (!castle && investment(plan.frontierDefense, plan.threat ?? plan.fort)) return;
+  if (civic && civic.def.id !== frame.uniqueBuilding && investment(civic.def, civic.anchor)) return;
+  const projectCost = project?.cost;
+  const industry = (yard ?? plan.firstProducer)?.cost;
+  // A gold shortage at the yard must not freeze a wood-only mill in a timber-rich town.
+  const leavesIndustryFunded = (cost: NonNullable<EntityDef['cost']>) =>
+    !industry || resourceKeys.every(k => cost[k] === 0 || frame.budget.funds[k] - cost[k] >= industry[k]);
+  const canInvestInTown = urban?.def.cost && leavesIndustryFunded(urban.def.cost);
+  if (urban?.reachesTier && canInvestInTown && !emergencyFood && investment(urban.def, undefined, true)) return;
+  if (projectCost && (emergencyFood || leavesIndustryFunded(projectCost)) &&
+      investment(project, infrastructure?.anchor)) return;
+  if (urban && canInvestInTown) investment(urban.def, undefined, true);
+}

@@ -54,7 +54,7 @@ export const EntityRenderStateSchema = z.object({
   gateLocked: z.boolean().optional(),
   gateOpen: z.boolean().optional(),
   townBellActive: z.boolean().optional(),
-  veteranRank: z.number().int().min(0).max(2).optional(),
+  veteranRank: z.number().int().min(0).max(3).optional(),
   chargeReady: z.boolean().optional(),
   bracing: z.boolean().optional(),
   convertingTargetId: z.number().int().optional(),
@@ -63,6 +63,11 @@ export const EntityRenderStateSchema = z.object({
   influenceBonusPct: z.number().int().min(0).optional(),
   sacredOwnerId: z.number().int().optional(),
   sacredCaptureProgress: z.number().min(0).max(1).optional(),
+  waystationOwnerId: z.number().int().optional(),
+  waystationCaptureProgress: z.number().min(0).max(1).optional(),
+  tradeCargoResource: ResourceTypeSchema.optional(),
+  landmarkAgeTarget: AgeIdSchema.optional(),
+  landmarkBranchId: z.string().optional(),
   activeAbility: z
     .object({
       id: z.string(),
@@ -118,6 +123,11 @@ export const PlayerHudStateSchema = z.object({
     })
     .optional(),
   edictCooldownTicks: z.number().int().min(0).optional(),
+  economicPolicyId: z.string().optional(),
+  policyCooldownTicks: z.number().int().min(0).optional(),
+  doctrineId: z.string().optional(),
+  prosperityScore: z.number().int().min(0).optional(),
+  prosperityTier: z.number().int().min(0).max(3).optional(),
 });
 export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 

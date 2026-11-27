@@ -1,7 +1,6 @@
 import {
   type AgeId,
   type EntityDef,
-  type EntityId,
   type PlayerId,
   type SimEvent,
 } from '@empire/contracts';
@@ -10,7 +9,7 @@ import type { SimEntity, SimPlayerState } from '../types.js';
 
 export interface ProductionContext {
   tick: number;
-  entities: Map<EntityId, SimEntity>;
+  producing: readonly SimEntity[];
   players: Map<PlayerId, SimPlayerState>;
   registry: ContentRegistry;
   events: SimEvent[];
@@ -21,11 +20,8 @@ export interface ProductionContext {
 }
 
 export function stepProductionSystem(ctx: ProductionContext): void {
-  const orderedIds = Array.from(ctx.entities.keys()).sort((a, b) => a - b);
-
-  for (const id of orderedIds) {
-    const building = ctx.entities.get(id);
-    if (!building || building.action === 'dead' || !building.isComplete) continue;
+  for (const building of ctx.producing) {
+    if (building.action === 'dead' || !building.isComplete) continue;
     if (building.productionQueue.length === 0) continue;
 
     const owner = ctx.players.get(building.ownerId);

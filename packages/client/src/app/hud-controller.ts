@@ -1,8 +1,10 @@
 import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type AIDifficulty, type AutopilotMode, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
+import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
+import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
 import { assets, centerOnTownCenter, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
-import { ACTION_ZH, AGE_ROMAN, FORMATION_ZH, RESOURCE_ZH, roleName } from './entity-presentation.js';
+import { ACTION_ZH, AGE_ROMAN, FORMATION_ZH, RESOURCE_ZH, roleName, stationOwner, strategicStatus } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
 
 export { activeCommandHotkeys, invalidateCommands } from './command-panel.js';
@@ -24,6 +26,7 @@ const victoryEl = document.getElementById('victory-countdown')!;
 const objectiveEl = document.getElementById('victory-objective')!;
 const victoryClockEl = document.getElementById('victory-clock')!;
 const eventTicker = new EventTicker(document.getElementById('event-ticker')!);
+let imperialPolicy: ImperialPolicyPanel;
 const hashEl = document.getElementById('hash-readout')!;
 const selTitleEl = document.getElementById('sel-title')!;
 const selSubEl = document.getElementById('sel-sub')!;
@@ -216,6 +219,7 @@ function setTickingValue(el: HTMLElement, value: number, text = String(value)): 
 }
 
 function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
+  imperialPolicy.update(p0);
   renderAutopilot(p0);
   renderEdicts(p0);
   const buff = p0.activeCivBuff;
@@ -262,26 +266,28 @@ function formatClock(seconds: number): string {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): void {
+function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState, snapshot: ClientBattleSnapshot): void {
   const first = sel[0]!;
   const def = registry.entities.get(first.defId);
 
   if (sel.length === 1) {
-    const owner = game.latestSnapshot?.players.find(p => p.playerId === first.ownerId);
+    const owner = snapshot.players.find(p => p.playerId === first.ownerId);
     const resolvedDef = owner
       ? registry.resolveEntityDef(first.defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
           new Set(Object.values(owner.chosenAgeBranches ?? {})))
       : def;
     const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
     selTitleEl.textContent = resolvedDef?.displayName ?? first.defId;
-    const other = first.ownerId !== p0.playerId && first.ownerId !== GAIA_PLAYER_ID;
-    const stance = other ? p0.diplomacy?.[first.ownerId] : undefined;
+    const ownerId = resolvedDef?.isTradeWaystation ? first.waystationOwnerId ?? GAIA_PLAYER_ID : first.ownerId;
+    const other = ownerId !== p0.playerId && ownerId !== GAIA_PLAYER_ID;
+    const stance = other ? p0.diplomacy?.[ownerId] : undefined;
     const faction = other ? { ally: '盟方', neutral: '中立', enemy: '敌方' }[stance ?? 'enemy'] : '';
     const role = roleName(resolvedDef, first);
-    const rank = first.veteranRank === 2 ? '★★ 百战统领' : first.veteranRank === 1 ? '★ 老兵' : '';
-    selSubEl.textContent = (faction ? `${faction} · ` : '') + (rank || role);
+    const rank = ['', '★ 老兵', '★★ 百战统领', '★★★ 王牌老兵'][first.veteranRank ?? 0];
+    selSubEl.textContent = resolvedDef?.isTradeWaystation ? stationOwner(first, snapshot)
+      : (faction ? `${faction} · ` : '') + (rank || role);
     selSubEl.title = role;
-    selSubEl.className = `faction-badge ${faction === '敌方' ? 'enemy' : 'ally'}`;
+    selSubEl.className = `faction-badge ${faction === '敌方' ? 'enemy' : 'ally'}${first.veteranRank === 3 ? ' ace' : ''}`;
 
     const pct = Math.max(0, Math.min(100, Math.round((first.hp / Math.max(1, first.maxHp)) * 100)));
     const hpCls = pct > 55 ? '' : pct > 28 ? 'warn' : 'crit';
@@ -307,6 +313,9 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
       const resName = resType ? RESOURCE_ZH[resType] ?? resType : '资源';
       chips.push(`<span class="stat-chip" title="剩余资源储量">${hudIcon(resType ?? 'gold')}<span>${first.resourceRemaining} ${resName}</span></span>`);
     }
+    if (resolvedDef?.tags.includes('rich_resource')) {
+      chips.push(`<span class="stat-chip rich-vein">⚡ ${resolvedDef.gatherRateMultiplierPct ?? 100}% 极速采集 · 富矿脉</span>`);
+    }
     if (first.influenceBonusPct) {
       chips.push(`<span class="stat-chip">协同加成 +${first.influenceBonusPct}%</span>`);
     }
@@ -315,9 +324,11 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
       chips.push(`<span class="stat-chip" title="当前携带资源">${hudIcon('carry')}<span>${first.carryAmount} ${resName}</span></span>`);
     }
 
-    let statusText = '';
+    let statusText = strategicStatus(resolvedDef, first, snapshot);
     if (first.constructionProgress !== undefined && first.constructionProgress < 1) {
-      statusText = `建造进度：<strong>${Math.round(first.constructionProgress * 100)}%</strong>`;
+      const target = first.landmarkAgeTarget && registry.ages.get(first.landmarkAgeTarget);
+      const action = target ? `升至${target.displayName}` : '建造进度';
+      statusText = `${action}：<strong>${Math.round(first.constructionProgress * 100)}%</strong>`;
     } else if (resolvedDef?.resourceNode?.isFarm && first.maxGatherers !== undefined) {
       const count = first.activeGatherers ?? 0;
       statusText = `<strong>${count ? '耕作中' : '空闲农田'} (${count}/${first.maxGatherers})</strong>`;
@@ -326,7 +337,7 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState): v
       statusText = `<strong>进驻 ${crew}/${resolvedDef.garrison.capacity}</strong> · +${crew * resolvedDef.garrison.speedBonusPerUnitPercent}% 移速 / +${crew * 20} 攻城`;
     } else if (first.kind === 'resource') {
       statusText = '右键派遣村民即可开始采集';
-    } else {
+    } else if (!statusText) {
       const formLabel = first.formation && first.kind === 'unit' && !resolvedDef?.gatherer ? ` · ${FORMATION_ZH[first.formation] ?? first.formation}` : '';
       statusText = `<strong>${actionLabel}</strong>${formLabel}`;
     }
@@ -415,12 +426,13 @@ export function updateHud(): void {
     clearCommandSelection();
     return;
   }
-  renderSelectionDetails(sel, p0);
+  renderSelectionDetails(sel, p0, latestSnapshot);
   if (game.matchEnded) clearCommandSelection();
   else renderCommandButtons(sel.filter(e => e.ownerId === p0.playerId), p0, updateHud);
 }
 
 export function resetHudForSession(): void {
+  imperialPolicy.reset();
   eventTicker.reset();
   if (edictPanel.matches(':popover-open')) edictPanel.hidePopover();
   prestigeButton.disabled = true;
@@ -437,6 +449,7 @@ export function resetHudForSession(): void {
 }
 
 export function mountHudChrome(): void {
+  imperialPolicy = new ImperialPolicyPanel();
   const mountSvg = (id: string, key: Parameters<typeof hudIcon>[0]) => {
     const el = document.getElementById(id);
     if (el) el.innerHTML = hudIcon(key);

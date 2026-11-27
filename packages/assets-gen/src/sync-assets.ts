@@ -21,14 +21,16 @@ const { values } = parseArgs({
 });
 
 const models = catalogue.map((r) => r.model);
+const iconKeyFor = (id: string) => id.replace(/_v\d+$/, '');
+const primaryIconIds = [...new Set(models.map((m) => iconKeyFor(m.id)))];
 const requested = new Set(
   (values.portraits ?? []).flatMap((v) => v.split(',').map((s) => s.trim()).filter(Boolean)),
 );
-const missingIcons = models
-  .map((m) => m.id)
-  .filter((id) => !fs.existsSync(path.join(assetsDir, 'icons', `${id}.png`)));
+const missingIcons = primaryIconIds.filter(
+  (id) => !fs.existsSync(path.join(assetsDir, 'icons', `${id}.png`)),
+);
 const toRender = values['all-portraits']
-  ? models.map((m) => m.id)
+  ? primaryIconIds
   : [...new Set([...missingIcons, ...requested])];
 
 if (toRender.length > 0) {
@@ -48,17 +50,17 @@ const manifest = AssetManifestSchema.parse({
   blenderVersion: 'Blender 5.3.0',
   models,
   textures: Object.fromEntries(terrainIds.map((id) => [id, `/assets/textures/${id}.png`])),
-  icons: Object.fromEntries(models.map((m) => [m.id, `/assets/icons/${m.id}.png`])),
+  icons: Object.fromEntries(models.map((m) => [m.id, `/assets/icons/${iconKeyFor(m.id)}.png`])),
 });
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 
 if (!values['skip-validate']) {
   for (const model of models) {
     checkModelOutput(path.join(assetsDir, model.url.slice('/assets/'.length)), model);
-    checkPng(path.join(assetsDir, 'icons', `${model.id}.png`), 128);
+    checkPng(path.join(assetsDir, 'icons', `${iconKeyFor(model.id)}.png`), 128);
   }
   for (const id of terrainIds) {
     checkPng(path.join(assetsDir, 'textures', `${id}.png`), 512);
   }
 }
-console.log(`[assets:sync] Synced & verified ${models.length} models, ${models.length} icons, ${terrainIds.length} textures.`);
+console.log(`[assets:sync] Synced & verified ${models.length} models, ${primaryIconIds.length} icons, ${terrainIds.length} textures.`);

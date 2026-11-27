@@ -1,0 +1,99 @@
+import { FogState, MILLI_TILE, type EntityRenderState, type ProjectileRenderState, type RenderSnapshot } from '@empire/contracts';
+import { Vector3, type Camera } from 'three';
+import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
+import type { SoundEngine } from './sound-engine.js';
+
+function visible(snapshot: RenderSnapshot, point: { x: number; y: number }): boolean {
+  const tile = Math.floor(point.y / MILLI_TILE) * snapshot.mapWidth + Math.floor(point.x / MILLI_TILE);
+  return snapshot.fogGrid[tile] === FogState.VISIBLE;
+}
+
+/** Turn authoritative changes into one audible cue per kind, even at accelerated playback. */
+export class SnapshotAudio {
+  private readonly priorEntities = new Map<number, EntityRenderState>();
+  private readonly remainingShots = new Map<number, ProjectileRenderState>();
+  private readonly projection = new Vector3();
+  private readonly bursts: { time: number; weight: number }[] = [];
+  private intensity = 0;
+  private lastBlast = -Infinity;
+
+  constructor(private readonly sound: SoundEngine) {}
+
+  resetCombat(): void {
+    this.bursts.length = 0;
+    this.priorEntities.clear();
+    this.remainingShots.clear();
+    this.lastBlast = -Infinity;
+    if (this.intensity) this.sound.setCombatIntensity(0);
+    this.intensity = 0;
+  }
+
+  combatHit(kind: 'sword' | 'arrow' | 'siege'): void {
+    // An onscreen cannon impact already supplied a spatialized low-frequency tail.
+    if (kind !== 'siege' || performance.now() - this.lastBlast > 160) this.sound.playCombatHit(kind);
+  }
+
+  update(snapshot: ClientBattleSnapshot, previous: ClientBattleSnapshot | null, camera?: Camera, playing = true): void {
+    const { viewerPlayerId } = snapshot;
+    const player = snapshot.players.find(p => p.playerId === viewerPlayerId);
+    const prior = previous?.players.find(p => p.playerId === viewerPlayerId);
+    if (!player) return;
+    if (!prior || player.archStyle !== prior.archStyle || player.age !== prior.age) {
+      this.sound.setMusicalContext(player.archStyle, player.age);
+    }
+    if (!previous || !prior || snapshot.tick <= previous.tick) return;
+    if (player.economicPolicyId && player.economicPolicyId !== prior.economicPolicyId) this.sound.playPolicySwitch();
+    if (player.doctrineId && player.doctrineId !== prior.doctrineId) this.sound.playDoctrineAdopt();
+    if (player.researchedTechIds.length > prior.researchedTechIds.length) this.sound.playTechComplete();
+
+    this.priorEntities.clear();
+    for (const entity of previous.entities) this.priorEntities.set(entity.id, entity);
+    let promotion = 0, weight = 0, captured = false;
+    for (const entity of snapshot.entities) {
+      const old = this.priorEntities.get(entity.id);
+      if (!old) continue;
+      if (entity.ownerId === viewerPlayerId && old.ownerId === viewerPlayerId &&
+          (entity.veteranRank ?? 0) > (old.veteranRank ?? 0)) {
+        promotion = Math.max(promotion, entity.veteranRank!);
+      }
+      // A remembered station can reappear without having changed hands.
+      if (entity.waystationOwnerId === viewerPlayerId && old.waystationOwnerId !== viewerPlayerId &&
+          old.waystationCaptureProgress !== undefined && visible(snapshot, entity) && visible(previous, old)) captured = true;
+      if (playing && entity.hp < old.hp && visible(snapshot, entity) && visible(previous, old)) weight++;
+    }
+    if (captured) this.sound.playWaystationCapture();
+    if (promotion) this.sound.playVeteranPromote(promotion);
+    if (!playing) return;
+
+    this.remainingShots.clear();
+    for (const shot of previous.projectiles) this.remainingShots.set(shot.id, shot);
+    let gain = 0, pan = 0;
+    const hearCannon = (shot: ProjectileRenderState) => {
+      if (!camera || shot.kind !== 'cannonball' || !visible(snapshot, shot)) return;
+      const p = this.projection.set(shot.x / MILLI_TILE, shot.z / MILLI_TILE, shot.y / MILLI_TILE).project(camera);
+      if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1) return;
+      const level = 1 - .28 * (p.x * p.x + p.y * p.y);
+      if (level > gain) { pan = .8 * p.x; gain = level; }
+    };
+    for (const shot of snapshot.projectiles) {
+      if (this.remainingShots.delete(shot.id) || !visible(snapshot, shot)) continue;
+      weight++;
+      if (!snapshot.matchlockProjectileIds?.has(shot.id)) hearCannon(shot);
+    }
+    for (const shot of this.remainingShots.values()) {
+      if (!previous.matchlockProjectileIds?.has(shot.id) && visible(previous, shot)) hearCannon(shot);
+    }
+    const now = performance.now();
+    if (gain) {
+      this.sound.playCannonBlast(pan, gain);
+      this.lastBlast = now;
+    }
+    for (const event of snapshot.events) if (event.type === 'entity_died' && visible(snapshot, event)) weight += 2;
+    if (weight) this.bursts.push({ time: now, weight });
+    while (this.bursts.length && this.bursts[0]!.time <= now - 5000) this.bursts.shift();
+    const attacks = this.bursts.reduce((sum, burst) => sum + burst.weight, 0);
+    const level = attacks ? Math.min(1, .16 + (attacks - 1) * .055) : 0;
+    if (this.intensity !== level) this.sound.setCombatIntensity(level);
+    this.intensity = level;
+  }
+}

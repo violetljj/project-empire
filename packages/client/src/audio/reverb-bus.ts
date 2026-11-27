@@ -64,16 +64,28 @@ export class ReverbBus {
   private readonly sfxGain: GainNode;
   private readonly musicGain: GainNode;
   private readonly master: GainNode;
+  private readonly nodes: AudioNode[] = [];
 
   constructor(private readonly ctx: BaseAudioContext, settings: AudioPreferences) {
     this.master = ctx.createGain();
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -8;
-    limiter.knee.value = 3;
-    limiter.ratio.value = 20;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 14;
     limiter.attack.value = 0.002;
     limiter.release.value = 0.16;
-    this.master.connect(limiter).connect(ctx.destination);
+    // Dry voices and both hall returns meet before the compressor. The last
+    // soft knee catches transients during its attack and leaves 1.4 dB headroom.
+    const ceiling = ctx.createWaveShaper();
+    const curve = new Float32Array(1025);
+    for (let i = 0; i < curve.length; i++) {
+      const x = 2 * i / (curve.length - 1) - 1;
+      const excess = Math.max(0, Math.abs(x) - .7);
+      curve[i] = x - Math.sign(x) * excess * excess / .6;
+    }
+    ceiling.curve = curve;
+    this.master.connect(limiter).connect(ceiling).connect(ctx.destination);
+    this.nodes.push(this.master, limiter, ceiling);
 
     const impulse = hallImpulse(ctx);
     this.sfxGain = ctx.createGain();
@@ -94,13 +106,19 @@ export class ReverbBus {
     input.connect(hall).connect(wet).connect(level);
     input.connect(level);
     level.connect(this.master);
+    this.nodes.push(input, hall, wet, level);
     return input;
   }
 
-  apply(settings: AudioPreferences): void {
+  apply(settings: AudioPreferences, foreground = true): void {
     const now = this.ctx.currentTime;
-    this.master.gain.setTargetAtTime(settings.muted ? 0 : 0.82, now, 0.012);
+    this.master.gain.setTargetAtTime(foreground && !settings.muted ? 0.82 : 0, now, 0.012);
     this.sfxGain.gain.setTargetAtTime(settings.sfxVolume, now, 0.02);
     this.musicGain.gain.setTargetAtTime(settings.musicEnabled ? settings.musicVolume : 0, now, 0.045);
+  }
+
+  dispose(): void {
+    for (const node of this.nodes) node.disconnect();
+    this.nodes.length = 0;
   }
 }

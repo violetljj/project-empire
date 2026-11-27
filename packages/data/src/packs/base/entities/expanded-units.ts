@@ -1,8 +1,6 @@
 import type { EntityDef } from '@empire/contracts';
 import { LAND_PASSABILITY } from './passability.js';
 
-const SPEAR_BONUSES = { cavalry: 15, camel: 12 };
-
 /**
  * M8B Expanded Generic Units & Early Civilization Signature Units.
  */
@@ -15,7 +13,7 @@ export const EXPANDED_UNITS: EntityDef[] = [
     age: 'castle',
     tags: ['unit', 'military', 'archer', 'ranged', 'anti_heavy'],
     cost: { food: 0, wood: 35, gold: 50, stone: 0 },
-    trainTicks: 760,
+    trainTicks: 600,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -27,17 +25,17 @@ export const EXPANDED_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 45, armorByClass: { melee: 1, pierce: 2, archer: 0, ...SPEAR_BONUSES }, regenPerMinute: 0 },
+    health: { maxHp: 45, armorByClass: { melee: 1, pierce: 2, archer: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 92, turnRateDegPerTick: 24 },
     combat: {
       aggroRangeMilli: 7500,
       weapons: [
         {
           id: 'heavy_crossbow_bolt',
-          damageByClass: { pierce: 11, infantry: 2, cavalry: 2 },
+          damageByClass: { pierce: 11, infantry: 2, cavalry: 19 },
           minRangeMilli: 0,
           maxRangeMilli: 6500,
-          reloadTicks: 46,
+          reloadTicks: 48,
           splashRadiusMilli: 0,
           friendlyFire: false,
           projectileSpeedMilliPerTick: 520,
@@ -71,14 +69,14 @@ export const EXPANDED_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 90, armorByClass: { melee: 0, pierce: 0, camel: 0 }, regenPerMinute: 0 },
+    health: { maxHp: 78, armorByClass: { melee: 0, pierce: 0, camel: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 145, turnRateDegPerTick: 22 },
     combat: {
       aggroRangeMilli: 7000,
       weapons: [
         {
           id: 'camel_scimitar',
-          damageByClass: { melee: 7, cavalry: 11 },
+          damageByClass: { melee: 6, cavalry: 11 },
           minRangeMilli: 0,
           maxRangeMilli: 850,
           reloadTicks: 40,
@@ -103,7 +101,7 @@ export const EXPANDED_UNITS: EntityDef[] = [
     age: 'imperial',
     tags: ['unit', 'military', 'archer', 'ranged', 'gunpowder'],
     cost: { food: 45, wood: 0, gold: 50, stone: 0 },
-    trainTicks: 680,
+    trainTicks: 760,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -115,17 +113,17 @@ export const EXPANDED_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 42, armorByClass: { melee: 1, pierce: 1, archer: 0, ...SPEAR_BONUSES }, regenPerMinute: 0 },
+    health: { maxHp: 42, armorByClass: { melee: 1, pierce: 1, archer: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 96, turnRateDegPerTick: 24 },
     combat: {
       aggroRangeMilli: 7500,
       weapons: [
         {
           id: 'matchlock_musket',
-          damageByClass: { pierce: 17, infantry: 8 },
+          damageByClass: { pierce: 20, infantry: 8 },
           minRangeMilli: 0,
           maxRangeMilli: 7000,
-          reloadTicks: 66,
+          reloadTicks: 56,
           splashRadiusMilli: 0,
           friendlyFire: false,
           projectileSpeedMilliPerTick: 600,
@@ -191,7 +189,7 @@ export const EXPANDED_UNITS: EntityDef[] = [
     kind: 'unit',
     age: 'dark',
     tags: ['unit', 'military', 'infantry', 'melee', 'unique'],
-    cost: { food: 30, wood: 0, gold: 45, stone: 0 },
+    cost: { food: 30, wood: 0, gold: 55, stone: 0 },
     trainTicks: 560,
     buildTicks: 0,
     populationCost: 1,
@@ -204,14 +202,14 @@ export const EXPANDED_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 55, armorByClass: { melee: 0, pierce: 3, infantry: 0, ...SPEAR_BONUSES }, regenPerMinute: 0 },
+    health: { maxHp: 44, armorByClass: { melee: 0, pierce: 2, infantry: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 132, turnRateDegPerTick: 28 },
     combat: {
       aggroRangeMilli: 7500,
       weapons: [
         {
           id: 'eagle_club',
-          damageByClass: { melee: 7, archer: 3, monk: 8, siege: 4 },
+          damageByClass: { melee: 4, archer: 4, monk: 8, siege: 4 },
           minRangeMilli: 0,
           maxRangeMilli: 750,
           reloadTicks: 38,
@@ -236,7 +234,7 @@ export const EXPANDED_UNITS: EntityDef[] = [
     age: 'feudal',
     tags: ['unit', 'military', 'cavalry', 'archer', 'ranged', 'unique'],
     cost: { food: 0, wood: 35, gold: 45, stone: 0 },
-    trainTicks: 560,
+    trainTicks: 520,
     buildTicks: 0,
     populationCost: 1,
     populationProvided: 0,
@@ -248,14 +246,14 @@ export const EXPANDED_UNITS: EntityDef[] = [
       blocksMovement: false,
       isGate: false,
     },
-    health: { maxHp: 46, armorByClass: { melee: 0, pierce: 0, cavalry: 0, archer: 0, camel: SPEAR_BONUSES.camel }, regenPerMinute: 0 },
+    health: { maxHp: 52, armorByClass: { melee: 0, pierce: 0, cavalry: 0, archer: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 146, turnRateDegPerTick: 24 },
     combat: {
       aggroRangeMilli: 7000,
       weapons: [
         {
           id: 'steppe_shortbow',
-          damageByClass: { pierce: 5 },
+          damageByClass: { pierce: 6 },
           minRangeMilli: 0,
           maxRangeMilli: 5000,
           reloadTicks: 36,

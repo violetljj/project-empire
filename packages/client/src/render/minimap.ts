@@ -58,6 +58,7 @@ export class MinimapRenderer {
   private readonly observer: ResizeObserver;
   private activePointer: number | null = null;
   private snapshot: RenderSnapshot | null = null;
+  private lastCorners?: ReturnType<IsometricCameraRig['getVisibleWorldBounds']>;
   private width = 1;
   private height = 1;
   private tileScale = 1;
@@ -274,14 +275,15 @@ export class MinimapRenderer {
   }
 
   render(snapshot: RenderSnapshot, cameraRig: IsometricCameraRig, viewportRect: DOMRect): void {
+    const corners = cameraRig.getVisibleWorldBounds(viewportRect);
     if (this.snapshot !== snapshot) {
       this.updateChart(snapshot);
       this.snapshot = snapshot;
-    }
+    } else if (corners === this.lastCorners && !this.flares.length && !this.edicts.length) return;
+    this.lastCorners = corners;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.chart.canvas, 0, 0);
-    const corners = cameraRig.getVisibleWorldBounds(viewportRect);
     ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
     ctx.save();
     ctx.translate(this.offsetX, this.offsetY);

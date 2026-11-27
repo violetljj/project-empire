@@ -48,12 +48,13 @@ export type ClientToWorkerMsg =
 interface MuzzleFlash { sourceId: number; x: number; y: number; facingMilliDeg: number }
 // Presentation data stays in the client worker protocol. The sim uses cannonballs for both firearms and artillery.
 export interface ClientBattleSnapshot extends RenderSnapshot {
+  loadedTradeCartIds?: Set<number>;
   matchlockProjectileIds?: Set<number>;
   muzzleFlashes?: MuzzleFlash[];
 }
 
 export type WorkerToClientMsg =
-  | { type: 'ready'; map: MapDocument; snapshot: RenderSnapshot; scenarioId?: SandboxScenarioId }
+  | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId }
   | { type: 'snapshot'; snapshot: ClientBattleSnapshot }
   | { type: 'replay'; replay: ReplayDocument };
 
@@ -81,9 +82,21 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   }
 }
 
+// Trade loads are stored separately from villagers' bundles. Project only carts
+// already present in the viewer's fog-filtered snapshot.
+function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
+  const snapshot: ClientBattleSnapshot = sim.getRenderSnapshot(0, includeDebugOverlays);
+  for (const entity of snapshot.entities) {
+    if (entity.tradeCargoResource && (sim.entities.get(entity.id)?.tradeGoldCarried ?? 0) > 0) {
+      (snapshot.loadedTradeCartIds ??= new Set()).add(entity.id);
+    }
+  }
+  return snapshot;
+}
+
 function emitSnapshot(): void {
   if (!engine) return;
-  const snap: ClientBattleSnapshot = engine.getRenderSnapshot(0, includeDebugOverlays);
+  const snap = battleSnapshot(engine);
   const visible = (x: number, y: number) =>
     snap.fogGrid[Math.floor(y / MILLI_TILE) * snap.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
   for (const shot of engine.projectiles) {
@@ -227,7 +240,7 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
     });
     pendingCommands = [];
     speedMultiplier = 1;
-    const snap = engine.getRenderSnapshot(0, includeDebugOverlays);
+    const snap = battleSnapshot(engine);
     const out: WorkerToClientMsg = { type: 'ready', map, snapshot: snap };
     self.postMessage(out, [snap.fogGrid.buffer]);
     startLoop();
@@ -243,7 +256,7 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
     scenario.setup(engine);
     pendingCommands = [];
     speedMultiplier = 1;
-    const snap = engine.getRenderSnapshot(0, includeDebugOverlays);
+    const snap = battleSnapshot(engine);
     const out: WorkerToClientMsg = {
       type: 'ready',
       map: scenario.map,

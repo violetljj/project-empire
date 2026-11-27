@@ -3,6 +3,8 @@
   top: 52px;
   right: 12px;
   width: 292px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
   max-height: calc(100vh - 285px);
   display: flex;
   flex-direction: column;
@@ -47,6 +49,7 @@
 }
 
 .dev-body {
+  min-height: 0;
   padding: 8px 10px 10px;
   overflow-y: auto;
   display: flex;
@@ -72,6 +75,60 @@
   color: #c8b37f;
   text-transform: uppercase;
   letter-spacing: 0.5px;
+}
+
+#dev-ai-inspector {
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(232, 196, 126, 0.2);
+}
+
+#dev-ai-inspector summary {
+  cursor: pointer;
+}
+
+#dev-ai-players {
+  display: grid;
+  gap: 5px;
+}
+
+.dev-player-card {
+  min-width: 0;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid #48505a;
+  border-radius: 4px;
+  background: #171f2b;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.dev-player-card header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 6px;
+  color: #f3dc9e;
+}
+
+.dev-player-card p, .dev-player-card dd {
+  margin: 0;
+}
+
+.dev-player-card dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 1px 8px;
+  margin: 4px 0 0;
+}
+
+.dev-player-card dt, .dev-await-players {
+  color: #b2b9bd;
+}
+
+#dev-ai-players:not(:empty) + .dev-await-players {
+  display: none;
 }
 
 .dev-grid-2 {

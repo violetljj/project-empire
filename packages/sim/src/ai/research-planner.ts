@@ -1,17 +1,92 @@
-import { AGE_ORDER, type EntityDef, type StatModifier, type TechDef } from '@empire/contracts';
-import type { AIFrame } from './ai-context.js';
+import {
+  AGE_ORDER, SIM_TPS, type AgeDef, type AgeId, type CivilizationDef, type EntityDef, type ResourceBundle, type ResourceType,
+  type StatModifier, type TechDef,
+} from '@empire/contracts';
+import { resourceKeys, type AIFrame } from './ai-context.js';
+
+/** Match the price paid by the command handler, including successive age-hook discounts. */
+export function pricedResearch(techs: readonly TechDef[], civ: CivilizationDef | undefined, age: AgeId): TechDef[] {
+  let milli = 1000;
+  for (const hook of civ?.hooks ?? []) {
+    const factor = hook.params[age];
+    if (hook.event === 'onAgeUp' && typeof factor === 'number') {
+      milli = Math.trunc(milli * Math.round(factor * 1000) / 1000);
+    }
+  }
+  return techs.map(tech => {
+    if (milli === 1000) return tech;
+    const cost = { ...tech.cost };
+    for (const k of resourceKeys) cost[k] = Math.floor(cost[k] * milli / 1000);
+    return { ...tech, cost };
+  });
+}
+
+const emptyBundle = (): ResourceBundle => ({ food: 0, wood: 0, gold: 0, stone: 0 });
+const resource = (key: string | undefined): ResourceType | undefined => resourceKeys.find(r => r === key);
+
+interface ResearchEvidence {
+  crews: Map<EntityDef, ResourceBundle>;
+  income: ResourceBundle;
+  opponents: Map<EntityDef, number>;
+}
+
+// Each decision has a fresh frame. Every producer sees the same workers and visible opponents.
+const observations = new WeakMap<AIFrame, ResearchEvidence>();
+function observe(frame: AIFrame): ResearchEvidence {
+  const cached = observations.get(frame);
+  if (cached) return cached;
+  const crews = new Map<EntityDef, ResourceBundle>();
+  const income = emptyBundle();
+  const sources = [...frame.view.visibleResources, ...frame.own].filter(e => (e.resourceRemaining ?? 0) > 0);
+  for (const worker of frame.workers) {
+    if (worker.action !== 'gathering' && worker.action !== 'returning') continue;
+    const def = frame.defs.get(worker.defId);
+    if (!def?.gatherer) continue;
+    let job = frame.harvestJob?.(worker.id);
+    // Scenario-start workers and automatic farm assignments can predate the AI's own orders.
+    if (!job && worker.action === 'gathering') {
+      let best = 1800 ** 2 + 1;
+      let id = Infinity;
+      for (const node of sources) {
+        const type = frame.defs.get(node.defId)?.resourceNode?.resourceType;
+        const d = (worker.x - node.x) ** 2 + (worker.y - node.y) ** 2;
+        if (type && (d < best || (d === best && node.id < id))) { best = d; id = node.id; job = type; }
+      }
+    }
+    if (!job) continue;
+    const count = crews.get(def) ?? emptyBundle();
+    count[job]++;
+    crews.set(def, count);
+    income[job] += def.gatherer.gatherPerTickMilli[job] ?? 0;
+  }
+  // Leave one quarter of the work cycle for trips to a drop-off.
+  for (const k of resourceKeys) income[k] = Math.trunc(income[k] * 3 / 4);
+  const opponents = new Map<EntityDef, number>();
+  for (const e of frame.view.visibleEnemies) {
+    const def = frame.enemyDefs.get(e.defId);
+    if (def?.combat?.weapons.length && !def.gatherer) opponents.set(def, (opponents.get(def) ?? 0) + 1);
+  }
+  const evidence = { crews, income, opponents };
+  observations.set(frame, evidence);
+  return evidence;
+}
 
 function compareId(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+interface Beneficiary { fielded: number; planned: number }
+
 /** A planned wave counts like three fielded units. Share that weight between
  * near-equal training choices, so a long roster does not outweigh the actual army. */
-function beneficiaries(frame: AIFrame, unitScores: ReadonlyMap<string, number>): Map<EntityDef, number> {
-  const weights = new Map<EntityDef, number>();
+function beneficiaries(frame: AIFrame, unitScores: ReadonlyMap<string, number>): Map<EntityDef, Beneficiary> {
+  const weights = new Map<EntityDef, Beneficiary>();
   for (const e of frame.own) {
     const def = frame.defs.get(e.defId);
-    if (def) weights.set(def, (weights.get(def) ?? 0) + 100);
+    if (!def) continue;
+    const weight = weights.get(def);
+    if (weight) weight.fielded += 100;
+    else weights.set(def, { fielded: 100, planned: 0 });
   }
   const scores = [...unitScores].filter(([id]) => !frame.disabled.has(id) && frame.defs.has(id));
   const peak = scores.reduce((v, [, score]) => Math.max(v, score), -Infinity);
@@ -19,18 +94,18 @@ function beneficiaries(frame: AIFrame, unitScores: ReadonlyMap<string, number>):
   const total = wave.reduce((n, [, score]) => n + score - peak + 12, 0);
   for (const [id, score] of wave) {
     const def = frame.defs.get(id)!;
-    weights.set(def, (weights.get(def) ?? 0) + Math.round(300 * (score - peak + 12) / total));
+    weights.set(def, { fielded: weights.get(def)?.fielded ?? 0, planned: Math.round(300 * (score - peak + 12) / total) });
   }
   // An improvement to newly planted fields has value before the first farm exists.
   if (frame.workers.length >= 4) {
     for (const def of frame.buildings) {
-      if (def.resourceNode?.isFarm && !weights.has(def)) weights.set(def, 100);
+      if (def.resourceNode?.isFarm && !weights.has(def)) weights.set(def, { fielded: 0, planned: 100 });
     }
   }
   return weights;
 }
 
-function matches(def: EntityDef, mod: StatModifier): boolean {
+export function matchesModifier(def: EntityDef, mod: StatModifier): boolean {
   const { defIds, tags, notTags } = mod.target;
   return (!defIds?.length || defIds.includes(def.id)) &&
     (!tags || tags.every(tag => def.tags.includes(tag))) &&
@@ -38,7 +113,15 @@ function matches(def: EntityDef, mod: StatModifier): boolean {
 }
 
 /** Get a comparable percentage improvement from the exact statistic the pack changes. */
-function benefit(def: EntityDef, mod: StatModifier): number {
+function changedStat(before: number, mod: StatModifier): number {
+  // Content packs express multipliers as decimal numbers, convert once at this boundary.
+  const scale = 10_000;
+  const amount = Math.round(mod.value * scale);
+  const fixed = mod.op === 'mul' ? before * amount : mod.op === 'add' ? before * scale + amount : amount;
+  return Math.floor((fixed + scale / 2) / scale);
+}
+
+export function modifierBenefit(def: EntityDef, mod: StatModifier, opponents?: ReadonlyMap<EntityDef, number>): number {
   const [group, field, key] = mod.stat.split('.');
   const weapon = def.combat?.weapons[0];
   let before: number | undefined;
@@ -60,29 +143,85 @@ function benefit(def: EntityDef, mod: StatModifier): number {
   else if (group === 'populationProvided') before = def.populationProvided;
   else if (group === 'visionRadiusTiles') before = def.visionRadiusTiles;
   if (before === undefined) return 0;
-  const after = Math.round(mod.op === 'mul' ? before * mod.value : mod.op === 'add' ? before + mod.value : mod.value);
+  const after = changedStat(before, mod);
   const gain = group === 'cost' || group === 'trainTicks' ? before - after : after - before;
-  return Math.max(0, Math.round(100 * gain / Math.max(baselineFloor, before)));
+  const baseline = Math.round(100 * gain / Math.max(baselineFloor, before));
+  if (gain <= 0 || !opponents?.size || !key || (field !== 'primaryAttack' && field !== 'armorByClass')) return baseline;
+  // Measure how many points of this upgrade actually cross each opponent's armor / attack value.
+  let useful = 0, count = 0;
+  for (const [enemy, number] of opponents) {
+    count += number;
+    if (field === 'armorByClass') {
+      const attack = enemy.combat!.weapons[0]!.damageByClass;
+      useful += number * Math.min(gain, Math.max(0, (attack[key as keyof typeof attack] ?? 0) - before));
+    } else {
+      const armor = enemy.health?.armorByClass ?? {};
+      const protection = armor[key as keyof typeof armor] ?? 0;
+      if (key !== 'melee' && key !== 'pierce' && !(key in armor) && !enemy.tags.includes(key)) continue;
+      useful += number * Math.min(gain, Math.max(0, after - protection));
+    }
+  }
+  return Math.trunc(baseline * (25 + Math.trunc(125 * useful / (count * gain))) / 100);
 }
 
-function ranked(frame: AIFrame, building: EntityDef, weights: ReadonlyMap<EntityDef, number>, militaryOnly: boolean) {
+/** Estimate when the age can be paid, including income earned while the proposed research is running. */
+function keepsAgeTiming(frame: AIFrame, age: AgeDef, building: EntityDef, tech: TechDef,
+  income: ResourceBundle, extraIncome: ResourceBundle): boolean {
+  let current = 0;
+  let after = building.production?.canAdvanceAge ? tech.researchTicks : 0;
+  for (const key of resourceKeys) {
+    if (!age.advanceCost[key]) continue;
+    const short = Math.max(0, age.advanceCost[key] - frame.budget.funds[key]) * 1000;
+    const paidShort = Math.max(0, age.advanceCost[key] + tech.cost[key] - frame.budget.funds[key]) * 1000;
+    if (!income[key]) {
+      // No observed income to replace a payment. Do not assume someone will mine that gold later.
+      if (paidShort > short) return false;
+      continue;
+    }
+    current = Math.max(current, Math.ceil(short / income[key]));
+    const earnedDuringResearch = tech.researchTicks * income[key];
+    const arrival = paidShort <= earnedDuringResearch ? Math.ceil(paidShort / income[key]) :
+      tech.researchTicks + Math.ceil((paidShort - earnedDuringResearch) / (income[key] + extraIncome[key]));
+    after = Math.max(after, arrival);
+  }
+  return after <= current;
+}
+
+function ranked(frame: AIFrame, building: EntityDef, weights: ReadonlyMap<EntityDef, Beneficiary>, militaryOnly: boolean,
+  age?: AgeDef, pending?: ReadonlySet<string>) {
   const options: Array<{ tech: TechDef; score: number }> = [];
   const rank = AGE_ORDER.indexOf(frame.view.age);
+  const { crews, income, opponents } = observe(frame);
+  const reservedGroups = new Set<string>();
+  for (const tech of frame.techs) {
+    if (tech.exclusiveGroup && (frame.researched.has(tech.id) || pending?.has(tech.id))) reservedGroups.add(tech.exclusiveGroup);
+  }
   for (const tech of frame.techs) {
     const unique = frame.uniqueTechs.has(tech.id);
     const validHost = tech.researchedAtIds.includes(building.id) || (unique && building.tags.includes('castle'));
-    if (!validHost || frame.researched.has(tech.id) ||
+    if (!validHost || frame.researched.has(tech.id) || pending?.has(tech.id) ||
+        (tech.exclusiveGroup && reservedGroups.has(tech.exclusiveGroup)) ||
         AGE_ORDER.indexOf(tech.age) > rank || !tech.requiresTechIds.every(id => frame.researched.has(id))) continue;
     let value = 0;
+    const extraIncome = emptyBundle();
     for (const mod of tech.modifiers) {
       const cond = mod.condition;
       if ((cond?.minAge && AGE_ORDER.indexOf(cond.minAge) > rank) ||
           (cond?.maxAge && AGE_ORDER.indexOf(cond.maxAge) < rank) ||
           (cond?.requiresTech && cond.requiresTech !== tech.id && !frame.researched.has(cond.requiresTech))) continue;
       if (militaryOnly && !mod.stat.startsWith('combat.') && !mod.stat.startsWith('health.')) continue;
-      for (const [def, weight] of weights) {
+      const gathering = mod.stat.startsWith('gatherer.gatherPerTickMilli.') ? resource(mod.stat.split('.')[2]) : undefined;
+      for (const [def, { fielded, planned }] of weights) {
         if (militaryOnly && (!def.combat || def.kind !== 'unit' || def.gatherer)) continue;
-        if (matches(def, mod)) value += benefit(def, mod) * weight;
+        if (!matchesModifier(def, mod)) continue;
+        // A permanent specialization favors the army in the field. Give its projected reinforcements one unit of weight.
+        const weight = fielded + (tech.exclusiveGroup ? Math.trunc(planned / 3) : planned);
+        if (gathering && def.gatherer) {
+          const crew = crews.get(def)?.[gathering] ?? 0;
+          const rate = def.gatherer.gatherPerTickMilli[gathering] ?? 0;
+          extraIncome[gathering] += Math.trunc(crew * Math.max(0, changedStat(rate, mod) - rate) * 3 / 4);
+          value += modifierBenefit(def, mod, opponents) * crew * 100;
+        } else value += modifierBenefit(def, mod, opponents) * weight;
       }
     }
     if (!militaryOnly) {
@@ -90,16 +229,28 @@ function ranked(frame: AIFrame, building: EntityDef, weights: ReadonlyMap<Entity
       // A future unique army or building can still benefit after this research completes.
       if (unique) value = Math.max(100, Math.trunc(value * 5 / 4));
     }
-    if (!value) continue;
+    if (value <= 0 || (age && !keepsAgeTiming(frame, age, building, tech, income, extraIncome))) continue;
     const price = tech.cost.food + tech.cost.wood + tech.cost.gold + tech.cost.stone;
-    options.push({ tech, score: Math.round(value * 100 / (100 + price)) });
+    // A long upgrade at a unit producer also blocks several reinforcements during contact.
+    const busyProducer = opponents.size && building.production?.trainableIds.length;
+    const horizon = SIM_TPS * (busyProducer ? 60 : 180);
+    const score = Math.round(value * 100 * horizon / ((100 + price) * (horizon + tech.researchTicks)));
+    options.push({ tech, score });
   }
-  return options.sort((a, b) => b.score - a.score || a.tech.researchTicks - b.tech.researchTicks || compareId(a.tech.id, b.tech.id));
+  options.sort((a, b) => b.score - a.score || a.tech.researchTicks - b.tech.researchTicks || compareId(a.tech.id, b.tech.id));
+  // A second choice from the same group can never add value to this lab or follow the first choice in its queue.
+  return options.filter(({ tech }) => {
+    if (!tech.exclusiveGroup) return true;
+    if (reservedGroups.has(tech.exclusiveGroup)) return false;
+    reservedGroups.add(tech.exclusiveGroup);
+    return true;
+  });
 }
 
-export function researchOptions(frame: AIFrame, building: EntityDef, unitScores: ReadonlyMap<string, number>): TechDef[] {
+export function researchOptions(frame: AIFrame, building: EntityDef, unitScores: ReadonlyMap<string, number>,
+  ageReserve?: AgeDef, pending?: ReadonlySet<string>): TechDef[] {
   if (frame.disabled.has(building.id)) return [];
-  return ranked(frame, building, beneficiaries(frame, unitScores), false).map(o => o.tech);
+  return ranked(frame, building, beneficiaries(frame, unitScores), false, ageReserve, pending).map(o => o.tech);
 }
 
 export function upgradeBuilding(frame: AIFrame, unitScores: ReadonlyMap<string, number>): EntityDef | undefined {

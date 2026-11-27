@@ -64,6 +64,8 @@ export interface SimEntity {
   constructionWorkDone: number;
   constructionWorkTotal: number;
   isComplete: boolean;
+  landmarkAgeTarget?: AgeId;
+  landmarkBranchId?: string;
 
   // Production & rally
   productionQueue: ProductionQueueItemView[];
@@ -83,6 +85,10 @@ export interface SimEntity {
   tradeRemoteMarketId?: EntityId;
   tradeLeg?: 'to_remote' | 'to_home';
   tradeGoldCarried?: number;
+  tradeCargoResource?: ResourceType;
+  waystationOwnerId?: PlayerId;
+  waystationCapturingPlayerId?: PlayerId;
+  waystationCaptureProgress?: number;
 
   // Combat cooldown & M5 tactics
   attackCooldownTicks: number;
@@ -160,6 +166,11 @@ export interface SimPlayerState {
   activeEdictId?: string;
   activeEdictTicks?: number;
   edictCooldownTicks?: number;
+  economicPolicyId?: string;
+  policyCooldownTicks?: number;
+  doctrineId?: string;
+  prosperityScore?: number;
+  prosperityTier?: number;
 }
 
 export interface MatchPlayerConfig {

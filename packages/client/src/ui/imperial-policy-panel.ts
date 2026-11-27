@@ -1,0 +1,160 @@
+import { AGE_ORDER, SIM_TPS, type ImperialDoctrineDef, type PlayerHudState } from '@empire/contracts';
+import { game, registry, sendCommand } from '../app/game-state.js';
+import { campaignDialog } from './campaign-heraldry.js';
+import { hudIcon } from './svg-icons.js';
+import './imperial-policy.css';
+
+function canAdopt(player: PlayerHudState, doctrine: ImperialDoctrineDef): boolean {
+  return !player.doctrineId && AGE_ORDER.indexOf(player.age) >= AGE_ORDER.indexOf(doctrine.minAge)
+    && (player.prestige ?? 0) >= doctrine.prestigeCost;
+}
+
+function makeChoice(name: string, description: string): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'imperial-choice';
+  button.innerHTML = '<strong></strong><span class="imperial-description"></span><small></small>';
+  button.querySelector('strong')!.textContent = name;
+  button.querySelector('.imperial-description')!.textContent = description;
+  return button;
+}
+
+function setChoice(button: HTMLButtonElement, selected: boolean, enabled: boolean, label: string): void {
+  button.disabled = !enabled;
+  button.setAttribute('aria-pressed', String(selected));
+  button.querySelector('small')!.textContent = label;
+}
+
+export class ImperialPolicyPanel {
+  private readonly trigger = document.querySelector<HTMLButtonElement>('#btn-imperial-policy')!;
+  private readonly dialog = campaignDialog('imperial-policy-modal', 'imperial-policy-title', () => this.dialog.close());
+  private readonly policies = new Map<string, HTMLButtonElement>();
+  private readonly doctrines = new Map<string, HTMLButtonElement>();
+  private lastState = '';
+
+  constructor() {
+    this.trigger.querySelector('.policy-seal')!.innerHTML = hudIcon('techTree');
+    this.dialog.innerHTML = `
+      <article class="campaign-book imperial-book">
+        <header class="campaign-header">
+          <div class="campaign-heading"><span class="campaign-header-mark" aria-hidden="true">${hudIcon('techTree')}</span>
+            <h2 id="imperial-policy-title">帝国国政</h2></div>
+          <button type="button" class="campaign-close" aria-label="关闭国政面板" autofocus>${hudIcon('close')}</button>
+        </header>
+        <div class="imperial-pages">
+          <section class="imperial-prosperity" aria-labelledby="prosperity-level">
+            <div class="prosperity-summary"><h3 id="prosperity-level"></h3><strong id="prosperity-score"></strong></div>
+            <progress id="prosperity-progress" aria-label="城镇繁荣度"></progress>
+            <p id="prosperity-benefits"></p>
+            <p class="prosperity-help">在城镇中心 9 格内建造民居、磨坊、粮仓、市场、行会、大学或文明地标可提升繁荣度。</p>
+          </section>
+          <section aria-labelledby="policy-heading">
+            <div class="imperial-section-head"><h3 id="policy-heading">经济政策</h3><span id="policy-cooldown"></span></div>
+            <div id="economic-policy-choices" class="imperial-choices"></div>
+          </section>
+          <section aria-labelledby="doctrine-heading">
+            <div class="imperial-section-head"><h3 id="doctrine-heading">帝国信条</h3><span id="doctrine-prestige"></span></div>
+            <div id="imperial-doctrine-choices" class="imperial-choices"></div>
+          </section>
+        </div>
+      </article>`;
+    this.dialog.querySelector('.campaign-close')!.addEventListener('click', () => this.dialog.close());
+    this.dialog.addEventListener('keydown', event => event.stopPropagation());
+    this.trigger.addEventListener('keydown', event => {
+      if (event.code === 'Space') event.stopPropagation();
+    });
+    this.trigger.addEventListener('click', () => this.dialog.showModal());
+
+    for (const policy of registry.economicPolicies.values()) {
+      const button = makeChoice(policy.displayName, policy.description);
+      button.dataset.policyId = policy.id;
+      button.addEventListener('click', () => {
+        const player = this.player;
+        if (player && !button.disabled && !game.matchEnded) {
+          sendCommand({ type: 'set_economic_policy', playerId: player.playerId, policyId: policy.id });
+        }
+      });
+      this.policies.set(policy.id, button);
+      this.dialog.querySelector('#economic-policy-choices')!.append(button);
+    }
+    for (const doctrine of registry.doctrines.values()) {
+      const button = makeChoice(doctrine.displayName, doctrine.description);
+      button.dataset.doctrineId = doctrine.id;
+      button.addEventListener('click', () => {
+        const player = this.player;
+        if (player && !button.disabled && !game.matchEnded) {
+          sendCommand({ type: 'adopt_doctrine', playerId: player.playerId, doctrineId: doctrine.id });
+        }
+      });
+      this.doctrines.set(doctrine.id, button);
+      this.dialog.querySelector('#imperial-doctrine-choices')!.append(button);
+    }
+  }
+
+  private player?: PlayerHudState;
+
+  reset(): void {
+    if (this.dialog.open) this.dialog.close();
+    this.trigger.disabled = true;
+    this.player = undefined;
+    this.lastState = '';
+  }
+
+  update(player: PlayerHudState): void {
+    this.player = player;
+    const cooldown = Math.ceil((player.policyCooldownTicks ?? 0) / SIM_TPS);
+    const tier = player.prosperityTier ?? 0;
+    const score = player.prosperityScore ?? 0;
+    const prestige = player.prestige ?? 0;
+    const canIssue = !game.matchEnded && !player.defeated;
+    const state = [player.playerId, player.age, player.economicPolicyId, cooldown, tier, score,
+      prestige, player.doctrineId, canIssue].join('|');
+    if (state === this.lastState) return;
+    this.lastState = state;
+
+    const policy = player.economicPolicyId ? registry.economicPolicies.get(player.economicPolicyId) : undefined;
+    const title = policy?.displayName ?? '未定国策';
+    const ready = canIssue && Array.from(registry.doctrines.values()).some(doctrine => canAdopt(player, doctrine));
+    this.trigger.disabled = false;
+    this.trigger.title = `帝国国政 · ${title} · 繁荣 ${tier} 档${ready ? ' · 可采纳帝国信条' : ''}`;
+    this.trigger.setAttribute('aria-label', this.trigger.title);
+    this.trigger.querySelector('.policy-abbr')!.textContent = policy ? title.match(/重农|兴商|战备/)?.[0] ?? title.slice(0, 2) : '国策';
+    this.trigger.querySelector('.policy-stars')!.textContent = `✦${tier}`;
+    this.trigger.classList.toggle('doctrine-ready', ready);
+
+    const tiers = registry.prosperityTiers;
+    const current = tiers.find(entry => entry.tier === tier);
+    const next = tiers.find(entry => entry.tier > tier);
+    this.dialog.querySelector('#prosperity-level')!.textContent = `城镇繁荣 · ${current?.label ?? '初建聚落'}`;
+    const pointsLeft = next ? next.minScore - score : 0;
+    const nextStep = pointsLeft > 0 ? `还需 ${pointsLeft} 点` : '分数已足，需增加建筑种类';
+    this.dialog.querySelector('#prosperity-score')!.textContent = next
+      ? `${score} / ${next.minScore}　${next.label} · ${nextStep}`
+      : `${score} 点 · 最高档`;
+    const progress = this.dialog.querySelector<HTMLProgressElement>('#prosperity-progress')!;
+    progress.max = next?.minScore ?? current?.minScore ?? 1;
+    progress.value = Math.min(score, progress.max);
+    const tax = Math.floor((current?.taxGoldPer60Ticks ?? 0) * (100 + (policy?.prosperityTaxBonusPct ?? 0)) / 100);
+    this.dialog.querySelector('#prosperity-benefits')!.textContent = current
+      ? `每 ${60 / SIM_TPS} 秒税赋 +${tax} 金　·　村民训练 +${current.villagerTrainPct}%　·　城镇中心火力 +${current.tcAttackBonusPct}%`
+      : '提升至首档即可获得税金、村民训练与城镇中心火力加成。';
+
+    this.dialog.querySelector('#policy-cooldown')!.textContent = cooldown ? `更换冷却 · ${cooldown} 秒` : '';
+    for (const [id, button] of this.policies) {
+      const active = id === player.economicPolicyId;
+      const duration = Math.ceil(registry.economicPolicies.get(id)!.cooldownTicks / SIM_TPS);
+      setChoice(button, active, canIssue && !active && !cooldown, active ? '◆ 施行中' : cooldown ? '更换冷却中' : `施行 · 冷却 ${duration} 秒`);
+    }
+    this.dialog.querySelector('#doctrine-prestige')!.textContent = `三选一 · 永久生效　威望 ${prestige}`;
+    for (const [id, button] of this.doctrines) {
+      const doctrine = registry.doctrines.get(id)!;
+      const active = player.doctrineId === id;
+      const oldEnough = AGE_ORDER.indexOf(player.age) >= AGE_ORDER.indexOf(doctrine.minAge);
+      let label = `采纳 · ${doctrine.prestigeCost} 威望`;
+      if (player.doctrineId) label = active ? '♛ 已采纳 · 永久' : '已择他典';
+      else if (!oldEnough) label = `${registry.getAge(doctrine.minAge).displayName}解锁 · ${doctrine.prestigeCost} 威望`;
+      else if (prestige < doctrine.prestigeCost) label = `需 ${doctrine.prestigeCost} 威望 · 尚缺 ${doctrine.prestigeCost - prestige}`;
+      setChoice(button, active, canIssue && canAdopt(player, doctrine), label);
+    }
+  }
+}

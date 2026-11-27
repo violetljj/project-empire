@@ -17,6 +17,7 @@ export const EXPANDED_BUILDINGS: EntityDef[] = [
     buildTicks: 900,
     populationCost: 0,
     populationProvided: 0,
+    prosperityPoints: 3,
     formationRank: 10,
     footprint: {
       shape: 'grid',
@@ -52,6 +53,7 @@ export const EXPANDED_BUILDINGS: EntityDef[] = [
     buildTicks: 1100,
     populationCost: 0,
     populationProvided: 0,
+    prosperityPoints: 4,
     formationRank: 10,
     footprint: {
       shape: 'grid',
@@ -130,7 +132,7 @@ export const EXPANDED_BUILDINGS: EntityDef[] = [
       isGate: false,
     },
     health: {
-      maxHp: 2200,
+      maxHp: 2100,
       armorByClass: { melee: 4, pierce: 9, building: 4, stone_defense: 4 },
       regenPerMinute: 0,
     },

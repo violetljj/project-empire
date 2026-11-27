@@ -4,8 +4,7 @@ import { FogState } from '@empire/contracts';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { Pass } from 'three/addons/postprocessing/Pass.js';
+import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import type { FogSubject } from './scenery-fog.js';
 import { SsaoGradePass } from './ssao-grade-pass.js';
 
@@ -48,7 +47,9 @@ const seedFragment = /* glsl */ `
         pigment = radiance;
       #endif
       float gold = smoothstep(.08, .28, (pigment.r - pigment.b) / max(.02, pigment.r));
-      radiance *= 1.10 * gold;
+      // Specular seams may bloom, the diffuse gold pigment itself should stay sharp.
+      float glint = smoothstep(.70, 1.55, max(radiance.r, max(radiance.g, radiance.b)));
+      radiance *= 1.18 * gold * glint;
     #else
       vec3 emitted = pigment * emission * intensity;
       float peak = max(emitted.r, max(emitted.g, emitted.b));
@@ -66,7 +67,7 @@ class SelectiveBloom extends Pass {
   readonly halo = { value: null as THREE.Texture | null };
   private readonly sources = new THREE.Scene();
   private readonly seeds = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
-  private readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .21, .28, .78);
+  private readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .19, .16, .86);
   private readonly unused = new THREE.Material();
   private readonly masks = new Map<string, THREE.ShaderMaterial>();
   private readonly uniforms = {
@@ -83,6 +84,11 @@ class SelectiveBloom extends Pass {
     this.needsSwap = false;
     this.sources.matrixWorldAutoUpdate = false;
     this.unused.visible = false;
+    // Grading reads the combined halo directly. Its additive copy back into seeds is never sampled.
+    this.bloom.blendMaterial.visible = false;
+    this.bloom.renderTargetBright.depthBuffer = false;
+    for (const target of this.bloom.renderTargetsHorizontal) target.depthBuffer = false;
+    for (const target of this.bloom.renderTargetsVertical) target.depthBuffer = false;
     this.tileSize = new THREE.Vector2(1 / fogTex.image.width, 1 / fogTex.image.height);
     scene.addEventListener('childadded', this.onEffect);
   }
@@ -123,7 +129,7 @@ class SelectiveBloom extends Pass {
     const previous = mesh.onBeforeRender;
     mesh.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
       previous.call(mesh, renderer, scene, camera, geometry, material, group);
-      if (scene !== this.scene || camera !== this.camera || (fog && fog.state !== FogState.VISIBLE)) return;
+      if (!this.enabled || scene !== this.scene || camera !== this.camera || (fog && fog.state !== FogState.VISIBLE)) return;
       if (flame && !this.isFire(material)) return;
       if (proxy.parent) return;
       proxy.matrixWorld.copy(mesh.matrixWorld);
@@ -136,10 +142,11 @@ class SelectiveBloom extends Pass {
       if (!(mesh instanceof THREE.Mesh)) return;
       const slot = (mat: THREE.Material): THREE.Material => {
         if (!(mat instanceof THREE.MeshStandardMaterial)) return this.unused;
-        if (entity.defId === 'gold_mine' && /hardware|ore|gold|electrum|metal/i.test(mat.name)) {
+        if ((entity.defId === 'gold_mine' || entity.defId === 'rich_gold_mine') && /hardware|ore|gold|electrum|metal/i.test(mat.name)) {
           return this.mask('ore', mat);
         }
-        if (mat.emissiveIntensity * Math.max(mat.emissive.r, mat.emissive.g, mat.emissive.b) > .025) {
+        if (entity.kind === 'building' && mat.emissive.r > mat.emissive.b &&
+            mat.emissiveIntensity * mat.emissive.r > .025) {
           return this.mask('lamp', mat);
         }
         return this.unused;
@@ -184,7 +191,9 @@ class SelectiveBloom extends Pass {
     renderer.setClearColor(0, 0);
     renderer.clear();
     renderer.render(this.sources, this.camera);
-    this.sources.clear();
+    // Transient, private draw proxies. Object3D.clear() spreads and splices this array per lamp.
+    for (const proxy of this.sources.children) proxy.parent = null;
+    this.sources.children.length = 0;
     this.bloom.render(renderer, write, this.seeds, 0, false);
     renderer.setClearColor(this.oldClear, alpha);
     renderer.autoClear = autoClear;
@@ -204,27 +213,43 @@ export class PostFx {
   private readonly composer?: EffectComposer;
   private readonly selective?: SelectiveBloom;
   private readonly grade?: SsaoGradePass;
-  private readonly output?: OutputPass;
+  private readonly view = new THREE.Matrix4();
+  private readonly projection = new THREE.Matrix4();
+  private readonly drawingSize = new THREE.Vector2();
+  private readonly presentMaterial = new THREE.ShaderMaterial({
+    name: 'Dialog battlefield backdrop', toneMapped: false, depthTest: false, depthWrite: false,
+    uniforms: { frame: { value: null as THREE.FramebufferTexture | null } },
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 0., 1.); }',
+    // The framebuffer already contains display-encoded, graded light. Replay those exact pixels.
+    fragmentShader: 'uniform sampler2D frame; void main() { gl_FragColor = texelFetch(frame, ivec2(gl_FragCoord.xy), 0); }',
+  });
+  private readonly presentQuad = new FullScreenQuad(this.presentMaterial);
+  private backdrop?: THREE.FramebufferTexture;
+  private fogVersion = -1;
+  private modalOpen = false;
+  private nextCapture = 0;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene,
-    private readonly camera: THREE.Camera, fogTexture: THREE.DataTexture) {
+    private readonly camera: THREE.Camera, focus: THREE.Vector3, private readonly fogTexture: THREE.DataTexture,
+    fullyVisible: THREE.IUniform<boolean>) {
     if (!renderer.extensions.has('EXT_color_buffer_float')) return;
     // Canvas MSAA does not cover offscreen passes. Keep rooflines and grass tips antialiased.
     const gl = renderer.getContext() as WebGL2RenderingContext;
     const counts: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
-    const samples = counts.find(count => count <= 4) ?? 0;
+    // WebGL can round this request up if the driver only offers 4 samples for RGBA16F.
+    const samples = Math.min(2, counts[0] ?? 0);
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType,
       samples,
       depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
     this.composer = new EffectComposer(renderer, target);
+    this.composer.setPixelRatio(1); // resize() supplies integer framebuffer dimensions.
     this.selective = new SelectiveBloom(scene, camera, fogTexture);
-    this.grade = new SsaoGradePass(camera, fogTexture, this.selective.halo);
-    this.output = new OutputPass();
+    this.grade = new SsaoGradePass(camera, focus, fogTexture, this.selective.halo, fullyVisible);
+    this.grade.needsSwap = false; // Screen output needs only one full-resolution MSAA beauty/depth buffer.
     this.composer.addPass(new RenderPass(scene, camera));
     this.composer.addPass(this.selective);
     this.composer.addPass(this.grade);
-    this.composer.addPass(this.output);
-    const size = renderer.getSize(new THREE.Vector2());
+    const size = renderer.getSize(this.drawingSize);
     this.resize(size.x, size.y);
   }
 
@@ -232,21 +257,54 @@ export class PostFx {
     this.selective?.tagModel(model, entity, fog);
   }
 
+  /** A blurred dialog presents live snapshots between full world draws. The HUD remains native. */
+  presentCached(modalOpen: boolean): boolean {
+    if (modalOpen !== this.modalOpen) {
+      this.modalOpen = modalOpen;
+      this.nextCapture = 0;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    if (!modalOpen || !this.backdrop || performance.now() >= this.nextCapture ||
+        this.fogVersion !== this.fogTexture.version || !this.view.equals(this.camera.matrixWorld) ||
+        !this.projection.equals(this.camera.projectionMatrix)) return false;
+    const autoClear = this.renderer.autoClear;
+    this.renderer.autoClear = false;
+    this.presentQuad.render(this.renderer);
+    this.renderer.autoClear = autoClear;
+    return true;
+  }
+
   render(): void {
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
+    if (!this.modalOpen) return;
+    if (!this.backdrop) {
+      this.renderer.getDrawingBufferSize(this.drawingSize);
+      this.backdrop = new THREE.FramebufferTexture(this.drawingSize.x, this.drawingSize.y);
+      this.presentMaterial.uniforms.frame!.value = this.backdrop;
+    }
+    this.renderer.copyFramebufferToTexture(this.backdrop);
+    this.nextCapture = performance.now() + 1000 / 15;
+    this.fogVersion = this.fogTexture.version;
+    this.view.copy(this.camera.matrixWorld);
+    this.projection.copy(this.camera.projectionMatrix);
   }
 
   resize(width: number, height: number): void {
-    if (!this.composer) return;
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.composer.setSize(width, height);
+    const scale = this.renderer.getPixelRatio();
+    this.composer?.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+    this.backdrop?.dispose();
+    this.backdrop = undefined;
+    this.presentMaterial.uniforms.frame!.value = null;
+    this.nextCapture = 0;
   }
 
   dispose(): void {
+    this.backdrop?.dispose();
+    this.presentMaterial.dispose();
+    this.presentQuad.dispose();
     this.selective?.dispose();
     this.grade?.dispose();
-    this.output?.dispose();
     this.composer?.dispose();
   }
 }

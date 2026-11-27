@@ -46,6 +46,9 @@ export class DevDrawer {
     ownerId: 0,
   };
   private readoutEl: HTMLDivElement | null = null;
+  private players: RenderSnapshot['players'] = [];
+  private inspector: HTMLDetailsElement | null = null;
+  private playerList: HTMLDivElement | null = null;
 
   constructor(
     private readonly registry: ContentRegistry,
@@ -71,6 +74,7 @@ export class DevDrawer {
   show(): void {
     this.open = true;
     this.root.classList.remove('hidden');
+    this.render();
   }
 
   hide(): void {
@@ -100,10 +104,12 @@ export class DevDrawer {
 
   setScenario(id: SandboxScenarioId | null): void {
     this.activeScenario = id;
+    this.players = [];
     this.render();
   }
 
   syncState(snapshot: RenderSnapshot | null, speed: number): void {
+    this.players = snapshot?.players ?? [];
     let dirty = false;
     if (speed !== this.currentSpeed) {
       this.currentSpeed = speed;
@@ -118,7 +124,9 @@ export class DevDrawer {
       this.currentFlags = { ...flags };
       dirty = true;
     }
-    if (dirty && this.open) this.render();
+    if (!this.open) return;
+    if (dirty) this.render();
+    else this.updateInspector();
   }
 
   updateCursorReadout(text: string): void {
@@ -127,7 +135,51 @@ export class DevDrawer {
     }
   }
 
+  private updateInspector(): void {
+    if (!this.open || !this.inspector?.open || !this.playerList) return;
+    const list = this.playerList;
+    this.players.forEach((player, index) => {
+      let card = list.children.item(index);
+      if (card?.getAttribute('data-player-id') !== String(player.playerId)) {
+        const article = document.createElement('article');
+        article.className = 'dev-player-card';
+        article.dataset.playerId = String(player.playerId);
+        article.innerHTML = `
+          <header><strong data-field="player"></strong><span data-field="age"></span></header>
+          <p data-field="totals"></p><p data-field="resources"></p>
+          <dl>
+            <dt>经济国策</dt><dd data-field="policy"></dd>
+            <dt>繁荣度</dt><dd data-field="prosperity"></dd>
+            <dt>帝国信条</dt><dd data-field="doctrine"></dd>
+            <dt>最新行动</dt><dd data-field="action"></dd>
+          </dl>`;
+        if (card) card.replaceWith(article);
+        else list.appendChild(article);
+        card = article;
+      }
+      const { food, wood, gold, stone } = player.resources;
+      const { economicPolicyId: policy, doctrineId: doctrine, prosperityTier: tier } = player;
+      const fields = {
+        player: `P${player.playerId} · ${this.registry.civilizations.get(player.civId)?.displayName ?? player.civId}`,
+        age: `${this.registry.ages.get(player.age)?.displayName ?? player.age}${player.defeated ? ' · 已败' : ''}`,
+        totals: `人口 ${player.population}/${player.populationCap}　得分 ${player.score}　已研科技 ${player.researchedTechIds.length}`,
+        resources: `食 ${food}　木 ${wood}　金 ${gold}　石 ${stone}`,
+        policy: policy ? this.registry.economicPolicies.get(policy)?.displayName ?? policy : '未推行',
+        prosperity: `${tier === undefined ? '—' : `${tier} 档`} · ${player.prosperityScore ?? '—'} 分`,
+        doctrine: doctrine ? this.registry.doctrines.get(doctrine)?.displayName ?? doctrine : '未采纳',
+        action: player.autopilotStatus || '暂无行动记录',
+      };
+      for (const [field, value] of Object.entries(fields)) {
+        const node = card.querySelector(`[data-field="${field}"]`)!;
+        if (node.textContent !== value) node.textContent = value;
+      }
+    });
+    while (list.childElementCount > this.players.length) list.lastElementChild!.remove();
+  }
+
   private render(): void {
+    const scrollTop = this.root.querySelector('.dev-body')?.scrollTop ?? 0;
+    const inspectorOpen = this.inspector?.open ?? true;
     const units = Array.from(this.registry.entities.values()).filter((e) => e.kind === 'unit');
     const buildings = Array.from(this.registry.entities.values()).filter((e) => e.kind === 'building');
     const resources = Array.from(this.registry.entities.values()).filter((e) => e.kind === 'resource');
@@ -152,7 +204,7 @@ export class DevDrawer {
       </div>
       <div class="dev-body">
         <div class="dev-section">
-          <div class="dev-sec-title">1. 五大一键沙盒场景</div>
+          <div class="dev-sec-title">一键沙盒场景</div>
           <div class="dev-grid-2">
             ${scenarioBtns}
             <button class="dev-btn ${this.activeScenario === null ? 'active' : ''}" id="dev-skirmish">返回正常遭遇战</button>
@@ -160,7 +212,27 @@ export class DevDrawer {
         </div>
 
         <div class="dev-section">
-          <div class="dev-sec-title">2. 资源 / 时代 / 规则开关</div>
+          <div class="dev-sec-title">观战倍速与逐帧步进</div>
+          <div class="dev-grid-5">
+            ${[0, 1, 4, 8, 16].map((speed) =>
+              `<button class="dev-btn ${this.currentSpeed === speed ? 'active' : ''}" data-spd="${speed}"
+                aria-pressed="${this.currentSpeed === speed}">${speed === 0 ? '暂停' : `${speed}×`}</button>`,
+            ).join('')}
+          </div>
+          <div class="dev-grid-2">
+            <button class="dev-btn" id="dev-step-1">单步 +1 Tick</button>
+            <button class="dev-btn" id="dev-step-20">快进 +20 Tick</button>
+          </div>
+        </div>
+
+        <details id="dev-ai-inspector" ${inspectorOpen ? 'open' : ''}>
+          <summary class="dev-sec-title">AI 实时策略透视</summary>
+          <div id="dev-ai-players"></div>
+          <p class="dev-await-players">等待玩家快照…</p>
+        </details>
+
+        <div class="dev-section">
+          <div class="dev-sec-title">资源 / 时代 / 规则开关</div>
           <div class="dev-grid-2">
             <button class="dev-btn" id="dev-res-1k">+1000 全资源</button>
             <button class="dev-btn" id="dev-res-5k">+5000 全资源</button>
@@ -184,22 +256,7 @@ export class DevDrawer {
         </div>
 
         <div class="dev-section">
-          <div class="dev-sec-title">3. 极速倍速 & 逐帧步进</div>
-          <div class="dev-grid-5">
-            <button class="dev-btn ${this.currentSpeed === 0 ? 'active' : ''}" data-spd="0">暂停</button>
-            <button class="dev-btn ${this.currentSpeed === 1 ? 'active' : ''}" data-spd="1">1×</button>
-            <button class="dev-btn ${this.currentSpeed === 4 ? 'active' : ''}" data-spd="4">4×</button>
-            <button class="dev-btn ${this.currentSpeed === 8 ? 'active' : ''}" data-spd="8">8×</button>
-            <button class="dev-btn ${this.currentSpeed === 16 ? 'active' : ''}" data-spd="16">16×</button>
-          </div>
-          <div class="dev-grid-2">
-            <button class="dev-btn" id="dev-step-1">单步 +1 Tick</button>
-            <button class="dev-btn" id="dev-step-20">快进 +20 Tick</button>
-          </div>
-        </div>
-
-        <div class="dev-section">
-          <div class="dev-sec-title">4. 点地刷兵 / 刷建筑笔刷</div>
+          <div class="dev-sec-title">点地刷兵 / 刷建筑笔刷</div>
           <select id="dev-brush-def" class="dev-select">
             ${optGroup('单位与精锐', units)}
             ${optGroup('建筑与奇观', buildings)}
@@ -218,7 +275,7 @@ export class DevDrawer {
         </div>
 
         <div class="dev-section">
-          <div class="dev-sec-title">5. 3D 调试叠加层</div>
+          <div class="dev-sec-title">3D 调试叠加层</div>
           <div class="dev-check-list">
             <label class="dev-check"><input type="checkbox" id="ov-wp" ${this.overlays.showWaypoints ? 'checked' : ''} /> 寻路折线</label>
             <label class="dev-check"><input type="checkbox" id="ov-range" ${this.overlays.showRanges ? 'checked' : ''} /> 射程/最小射程</label>
@@ -230,6 +287,11 @@ export class DevDrawer {
       </div>
     `;
 
+    this.inspector = this.root.querySelector('#dev-ai-inspector');
+    this.playerList = this.root.querySelector('#dev-ai-players');
+    this.inspector?.addEventListener('toggle', () => this.updateInspector());
+    this.updateInspector();
+    this.root.querySelector('.dev-body')!.scrollTop = scrollTop;
     this.readoutEl = this.root.querySelector('#dev-cursor-readout');
     this.root.querySelector('#dev-close')?.addEventListener('click', () => this.hide());
     this.root.querySelector('#dev-skirmish')?.addEventListener('click', () => {

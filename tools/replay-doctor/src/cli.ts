@@ -3,18 +3,17 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { SimEngine } from '../../../packages/sim/dist/index.js';
 import { hex, stateDiff } from './diff.js';
-import { emitTest } from './emit-test.js';
-import { compare, engineAt, prepare, verify, type Recording } from './playback.js';
-import { selfTest } from './self-test.js';
+import type { Recording, verify } from './playback.js';
 
 const usage = [
   'pnpm replay:doctor --self-test',
   'pnpm replay:doctor --file <replay.json> [--emit-test <out.test.ts>]',
+  'pnpm replay:doctor --file <replay.json> --summary',
   'pnpm replay:doctor --compare <replayA.json> <replayB.json>',
 ].join('\n');
 
-async function load(path: string) {
-  try { return prepare(JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''))); }
+async function load<T>(path: string, decode: (input: unknown) => T): Promise<T> {
+  try { return decode(JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''))); }
   catch (error) { throw new Error(path + ': ' + (error instanceof Error ? error.message : String(error))); }
 }
 
@@ -32,8 +31,7 @@ function printResources(engine: SimEngine, label: string) {
   for (const p of engine.players.values()) console.log('  ' + label + ' player[' + p.playerId + '].resources ' + JSON.stringify(p.resources));
 }
 
-function printCheckpointContext(rec: Recording, tick: number, previous = -1) {
-  const engine = engineAt(rec, tick);
+function printCheckpointContext(engine: SimEngine, rec: Recording, tick: number, previous = -1) {
   printResources(engine, 'replayed');
   const ids = new Set<number>();
   const recent = [...rec.orders.keys()].filter(t => t > previous && t <= tick).sort((a, b) => b - a);
@@ -58,28 +56,40 @@ function printCheckpointContext(rec: Recording, tick: number, previous = -1) {
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     'self-test': { type: 'boolean' }, file: { type: 'string' }, compare: { type: 'string' },
-    'emit-test': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+    'emit-test': { type: 'string' }, summary: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) { console.log(usage); return; }
   if ([values['self-test'], values.file, values.compare].filter(Boolean).length !== 1 ||
-      positionals.length !== (values.compare ? 1 : 0) || (values['emit-test'] !== undefined && !values.file)) throw new Error(usage);
-  if (values['self-test']) { selfTest(); return; }
+      positionals.length !== (values.compare ? 1 : 0) || (values['emit-test'] !== undefined && !values.file)
+      || (values.summary && (!values.file || values['emit-test'] !== undefined))) throw new Error(usage);
+  if (values.summary && values.file) {
+    const { summarizeReplay } = await import('./summary.js');
+    console.log(await load(values.file, summarizeReplay));
+    return;
+  }
+  if (values['self-test']) {
+    const { selfTest } = await import('./self-test.js');
+    selfTest();
+    return;
+  }
+  const { compare, engineAt, prepare, verify } = await import('./playback.js');
   if (values.file) {
-    const rec = await load(values.file);
+    const rec = await load(values.file, prepare);
     const check = reportCheck(rec, values.file, verify(rec));
     if (check.first) {
-      printCheckpointContext(rec, check.first.tick, check.first.previous);
+      printCheckpointContext(engineAt(rec, check.first.tick), rec, check.first.tick, check.first.previous);
       console.error('Replay v1 stores hashes, not historical fields. Use --compare with a reference recording to locate the exact tick and field diff.');
     }
     if (values['emit-test'] !== undefined) {
       if (!values['emit-test']) throw new Error('--emit-test requires a file path');
+      const { emitTest } = await import('./emit-test.js');
       await emitTest(rec.doc, values['emit-test']);
       console.log('Vitest regression written to ' + resolve(values['emit-test']));
     }
     if (!check.ok) process.exitCode = 1;
     return;
   }
-  const [a, b] = await Promise.all([load(values.compare!), load(positionals[0]!)]);
+  const [a, b] = await Promise.all([load(values.compare!, prepare), load(positionals[0]!, prepare)]);
   const { verifiedA, verifiedB, split } = compare(a, b);
   const left = reportCheck(a, 'A', verifiedA), right = reportCheck(b, 'B', verifiedB);
   if (split) {

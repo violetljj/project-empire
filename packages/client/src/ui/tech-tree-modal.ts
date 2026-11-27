@@ -1,9 +1,10 @@
-import { AGE_ORDER, type AgeId, type ArchStyleId, type ArmorClass, type CivilizationDef, type EntityDef, type TechDef } from '@empire/contracts';
+import { AGE_ORDER, type AgeId, type ArchStyleId, type ArmorClass, type CivilizationDef, type EntityDef, type EntityRenderState, type PlayerHudState, type RenderSnapshot, type TechDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 import { renderCivRules } from './skirmish-lobby.js';
+import { exclusiveChoices, exclusiveLock } from './exclusive-research.js';
 import './tech-tree.css';
 
 interface MatrixRow {
@@ -50,6 +51,9 @@ export class TechTreeModal {
   private activeCivId = 'aegis_kingdom';
   private activeAge: AgeId = 'dark';
   private researchedIds: readonly string[] = [];
+  private choices = new Map<string, TechDef>();
+  private livePlayerId?: number;
+  private researchKey = '';
 
   constructor(
     private readonly registry: ContentRegistry,
@@ -73,21 +77,39 @@ export class TechTreeModal {
     this.root.close();
   }
 
-  toggle(civId: string, currentAge: AgeId, researchedTechIds: readonly string[]): void {
+  toggle(player: PlayerHudState, entities: readonly EntityRenderState[]): void {
     if (this.root.open) this.hide();
-    else this.show(civId, currentAge, researchedTechIds);
+    else {
+      this.livePlayerId = player.playerId;
+      this.activeCivId = player.civId;
+      this.readResearch(player, entities);
+      this.openCodex(player.civId);
+    }
   }
 
-  show(civId: string, currentAge: AgeId, researchedTechIds: readonly string[]): void {
-    this.activeCivId = civId;
-    this.activeAge = currentAge;
-    this.researchedIds = researchedTechIds;
-    this.openCodex(civId);
+  private readResearch(player: PlayerHudState, entities: readonly EntityRenderState[]): boolean {
+    const choices = exclusiveChoices(this.registry, player, entities);
+    const key = [player.age, ...player.researchedTechIds, '|', ...Array.from(choices.values(), tech => tech.id)].join('/');
+    if (key === this.researchKey) return false;
+    this.researchKey = key;
+    this.choices = choices;
+    this.activeAge = player.age;
+    this.researchedIds = player.researchedTechIds;
+    return true;
+  }
+
+  sync(snapshot: RenderSnapshot): void {
+    if (!this.root.open || this.livePlayerId === undefined) return;
+    const player = snapshot.players.find(p => p.playerId === this.livePlayerId);
+    if (player && this.readResearch(player, snapshot.entities) && this.viewingCivId === this.activeCivId) this.paintLiveState();
   }
 
   inspect(civId: string): void {
     this.activeCivId = '';
+    this.livePlayerId = undefined;
+    this.researchKey = '';
     this.researchedIds = [];
+    this.choices.clear();
     this.openCodex(civId);
   }
 
@@ -196,11 +218,26 @@ export class TechTreeModal {
     return `${status}<strong>${tech.displayName}</strong>（${formatCostShort(tech.cost)}）· ${workshops} · ${req}${tech.description}`;
   }
 
+  private paintLiveState(): void {
+    const own = this.viewingCivId === this.activeCivId;
+    const age = own ? AGE_ORDER.indexOf(this.activeAge) : AGE_ORDER.length;
+    for (const cell of this.root.querySelectorAll<HTMLElement>('[data-age-index]')) {
+      cell.classList.toggle('unlocked', Number(cell.dataset.ageIndex) <= age);
+    }
+    for (const card of this.root.querySelectorAll<HTMLButtonElement>('[data-kind="tech"]')) {
+      const tech = this.registry.getTech(card.dataset.id!);
+      const done = own && this.researchedIds.includes(tech.id);
+      const lock = own ? exclusiveLock(tech, this.choices, this.researchedIds) : '';
+      const queued = own && tech.exclusiveGroup && this.choices.get(tech.exclusiveGroup)?.id === tech.id;
+      card.disabled = !!lock;
+      card.classList.toggle('node-done', done);
+      card.title = lock;
+      card.querySelector('.tt-card-sub')!.textContent = lock ? '已互斥锁定' : done ? '已研发' : queued ? '研发中' : card.dataset.label!;
+    }
+  }
+
   private render(): void {
     const civ = this.registry.getCivilization(this.viewingCivId);
-    const isOwnCiv = this.viewingCivId === this.activeCivId;
-    const researchedSet = isOwnCiv ? new Set(this.researchedIds) : new Set<string>();
-    const curAgeIdx = isOwnCiv ? AGE_ORDER.indexOf(this.activeAge) : 3;
 
     const civTabsHtml = Array.from(this.registry.civilizations.values())
       .map((c) => {
@@ -225,7 +262,6 @@ export class TechTreeModal {
     const matrixHtml = rows
       .map((row) => {
         const ageCells = AGE_ORDER.map((ageId, ageIdx) => {
-          const unlocked = ageIdx <= curAgeIdx;
           const nodesHtml = row.items
             .map((ref) => {
               if (ref.kind === 'entity') {
@@ -259,22 +295,17 @@ export class TechTreeModal {
                 const targets = Object.keys(tech.displayNameOverrides ?? {});
                 const disabled = civ.disabledTechIds.includes(tech.id) ||
                   (targets.length > 0 && targets.every(id => civ.disabledEntityIds.includes(id)));
-                const done = researchedSet.has(tech.id);
                 const isUnique = civ.uniqueTechIds.includes(tech.id);
                 const hasReq = tech.requiresTechIds.length > 0;
-                const cls = disabled
-                  ? 'node-banned'
-                  : done
-                    ? 'node-done'
-                    : isUnique
-                      ? 'node-unique'
-                      : 'node-tech';
+                const cls = disabled ? 'node-banned' : isUnique ? 'node-unique' : 'node-tech';
+                const label = disabled ? '禁用' : isUnique ? '独特科技' : formatCostShort(tech.cost);
                 return `
-                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}">
+                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}" data-label="${label}">
                     ${hudIcon('techTree')}
                     <div class="tt-card-body">
                       <span class="tt-card-name">${hasReq ? '↳ ' : ''}${tech.displayName}</span>
-                      <span class="tt-card-sub">${disabled ? '禁用' : done ? '已研发' : isUnique ? '独特科技' : formatCostShort(tech.cost)}</span>
+                      <span class="tt-card-sub">${label}</span>
+                      ${tech.exclusiveGroup ? '<small class="tt-specialization">二选一专精</small>' : ''}
                     </div>
                   </button>
                 `;
@@ -283,7 +314,7 @@ export class TechTreeModal {
             .filter(Boolean)
             .join('');
 
-          return `<div class="tt-cell ${unlocked ? 'unlocked' : ''}">${nodesHtml || '<span class="tt-dash">—</span>'}</div>`;
+          return `<div class="tt-cell" data-age-index="${ageIdx}">${nodesHtml || '<span class="tt-dash">—</span>'}</div>`;
         }).join('');
 
         return `
@@ -324,7 +355,7 @@ export class TechTreeModal {
             <div class="tt-matrix-scroll" role="region" aria-label="四时代发展矩阵" tabindex="0">
               <div class="tt-matrix-head">
                 <div class="tt-row-label">发展分支</div>
-                ${AGE_ORDER.map((id, i) => `<div class="tt-age-head ${i <= curAgeIdx ? 'unlocked' : ''}"><i>${AGE_ROMAN[id]}</i> ${this.registry.getAge(id).displayName}</div>`).join('')}
+                ${AGE_ORDER.map((id, i) => `<div class="tt-age-head" data-age-index="${i}"><i>${AGE_ROMAN[id]}</i> ${this.registry.getAge(id).displayName}</div>`).join('')}
               </div>
               <div class="tt-matrix-body">${matrixHtml}</div>
             </div>
@@ -334,6 +365,7 @@ export class TechTreeModal {
       </section>
     `;
 
+    this.paintLiveState();
     renderCivRules(this.root.querySelector('.civ-rule-list')!, civ, this.registry);
     this.root.querySelector('#tt-close-btn')?.addEventListener('click', () => this.hide());
     this.root.querySelectorAll<HTMLButtonElement>('.tt-civ-tab').forEach((btn) => {
@@ -358,7 +390,7 @@ export class TechTreeModal {
           if (def) inspector.innerHTML = this.describeEntity(def, disabled, sites.get(id) ?? []);
         } else if (kind === 'tech') {
           const tech = this.registry.techs.get(id);
-          if (tech) inspector.innerHTML = this.describeTech(tech, disabled);
+          if (tech) inspector.innerHTML = [this.describeTech(tech, disabled), card.title].filter(Boolean).join(' · ');
         }
       };
       card.addEventListener('mouseenter', inspect);

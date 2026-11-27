@@ -73,22 +73,23 @@ function grantUnits(engine: SimEngine, state: EngineState, player: SimPlayerStat
   recomputePopulations(engine, state);
 }
 
-/** Normal age production selects the permanent branch before resolving the new age's stats. */
+/** Record the branch before resolving stats and grant its rewards at the completed landmark or TC. */
 export function applyAgeBranch(engine: SimEngine, state: EngineState, player: SimPlayerState,
-                               newAge: AgeId, branchId?: string): void {
-  if (AGE_ORDER.indexOf(newAge) <= AGE_ORDER.indexOf(player.age)) return;
+                               newAge: AgeId, branchId?: string, rewardSite?: SimEntity): void {
+  if (AGE_ORDER.indexOf(newAge) !== AGE_ORDER.indexOf(player.age) + 1) return;
   const { branches } = engine.registry.getAge(newAge);
   const focus = engine.registry.getCivilization(player.civId).aiPreferredStrategy === 'boom_eco' ? 'economy' : 'military';
   const branch = branches.find(b => b.id === branchId) ?? branches.find(b => b.focus === focus) ?? branches[0];
   if (branch) (player.chosenAgeBranches ??= {})[newAge] = branch.id;
+  player.score += 500;
   setAge(engine, state, player, newAge);
   addPrestige(player, 15);
   if (!branch) return;
-  const tc = townCenter(engine, player);
+  const origin = rewardSite ?? townCenter(engine, player);
   grantResources(player, branch.grantResources);
-  grantUnits(engine, state, player, tc, branch.grantUnits, branch.fallbackUnitDefId);
+  grantUnits(engine, state, player, origin, branch.grantUnits, branch.fallbackUnitDefId);
   state.pendingEvents.push({ type: 'civ_bonus_triggered', tick: engine.tick, playerId: player.playerId,
-    title: branch.displayName, detail: branch.description, x: tc?.x, y: tc?.y });
+    title: branch.displayName, detail: branch.description, x: origin?.x, y: origin?.y });
 }
 
 export function enactEdict(engine: SimEngine, state: EngineState, player: SimPlayerState, edictId: string): void {

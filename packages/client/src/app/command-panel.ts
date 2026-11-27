@@ -1,7 +1,9 @@
-import { AGE_ORDER, SIM_TPS, type CivilizationDef, type EntityRenderState, type PlayerHudState, type ResourceBundle } from '@empire/contracts';
+import { AGE_ORDER, SIM_TPS, type CivilizationDef, type EntityRenderState, type PlayerHudState, type ResourceBundle, type TechDef } from '@empire/contracts';
 import { ageAdvanceIssue, openAgeBranchModal } from '../ui/age-branch-modal.js';
 import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
+import { exclusiveChoices, exclusiveLock } from '../ui/exclusive-research.js';
+import { appendTradeCargo } from './trade-cargo.js';
 import { cancelWallConstruction } from './battlefield-orders.js';
 import { assets, BUILD_TABS, type BuildTab, canAttackGround, canBuildWith, game, getMarketFeePercent, registry, sendCommand, setAttackMoveMode, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
 
@@ -22,6 +24,8 @@ interface CommandButton {
   affordable?: boolean;
   disabled?: boolean;
   unique?: boolean;
+  specialization?: boolean;
+  reason?: string;
   status?: string;
   explicitKey?: string;
   iconDefId?: string;
@@ -145,12 +149,13 @@ function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddBut
     btn.className = `cmd-btn${opts.active ? ' active' : ''}${opts.disabled || opts.affordable === false ? ' cant-afford' : ''}`;
     if (opts.unique) btn.classList.add('cmd-unique');
     btn.disabled = !!opts.disabled;
-    if (opts.status) btn.title = opts.status;
-    btn.setAttribute('aria-label', opts.title + (key ? `（${key}）` : ''));
+    if (opts.status) btn.title = opts.reason ?? opts.status;
+    btn.setAttribute('aria-label', [opts.title + (key ? `（${key}）` : ''), opts.specialization && '二选一专精', opts.reason ?? opts.status].filter(Boolean).join(' · '));
     if (opts.active !== undefined) btn.setAttribute('aria-pressed', String(opts.active));
     const shortTitle = opts.shortTitle ?? opts.title.replace(/^(训练 |研发 |升至)/, '');
     btn.innerHTML = `
       ${key ? `<span class="cmd-btn-key">${key}</span>` : ''}
+      ${opts.specialization ? '<span class="cmd-specialization">二选一专精</span>' : ''}
       ${opts.badge ? `<span class="cmd-btn-badge">${opts.badge}</span>` : ''}
       <span class="cmd-icon-frame">${glyphHtml}</span>
       <span class="cmd-btn-title">${shortTitle}</span>
@@ -186,7 +191,7 @@ function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddBut
   };
 }
 
-function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, ageIssue?: string): void {
+function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, choices: ReadonlyMap<string, TechDef>, ageIssue?: string): void {
   const bDef = registry.entities.get(first.defId);
   const listed = bDef?.production?.trainableIds ?? [];
   const trainableIds = bDef?.tags.includes('castle') && !listed.includes(civ.uniqueUnitId) ? [civ.uniqueUnitId, ...listed] : listed;
@@ -223,7 +228,7 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
       tooltipHtml: `<strong>${uDef.displayName}</strong>${ownUnique ? ' <span class="hl-purple">文明专属</span>' : ''}
         <div class="tip-stats">${stats.map(([k, v]) => `<span><small>${k}</small>${v}</span>`).join('')}</div>`,
       onClick: () => {
-        sound.playSelectBuilding();
+        sound.playSelectBuilding(first.defId, bDef?.tags);
         sendCommand({ type: 'train', playerId: 0, buildingId: first.id, unitDefId: uId, count: 1 });
       },
     });
@@ -242,23 +247,28 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
     const ownUnique = civ.uniqueTechIds.includes(techId);
     if (!tDef.researchedAtIds.includes(first.defId) && !(ownUnique && bDef?.tags.includes('castle'))) continue;
     if (uniqueTechIds.has(techId) && !ownUnique) continue;
-    if (civ.disabledTechIds.includes(techId) || p0.researchedTechIds.includes(techId)) continue;
+    if (civ.disabledTechIds.includes(techId) || (researched.has(techId) && !tDef.exclusiveGroup)) continue;
     if (tDef.displayNameOverrides && Object.keys(tDef.displayNameOverrides).every(id => civ.disabledEntityIds.includes(id))) continue;
     if (AGE_ORDER.indexOf(tDef.age) > AGE_ORDER.indexOf(p0.age)) continue;
     if (tDef.requiresTechIds.some((req) => !p0.researchedTechIds.includes(req))) continue;
     const cost = { ...tDef.cost };
     for (const [resource] of COST_GLYPHS) cost[resource] = Math.floor(cost[resource] * researchCostMilli / 1000);
+    const lock = exclusiveLock(tDef, choices, p0.researchedTechIds);
+    const reserved = tDef.exclusiveGroup && choices.get(tDef.exclusiveGroup)?.id === techId;
+    const status = lock ? '已互斥锁定' : reserved ? (researched.has(techId) ? '已研发' : '研发中') : undefined;
     addBtn({
       title: `研发 ${tDef.displayName}`,
+      shortTitle: tDef.exclusiveGroup ? tDef.displayName.replace(/^专精\s*·\s*/, '') : undefined,
       costHtml: formatCostHtml(cost, p0.resources),
       affordable: canAfford(p0.resources, cost),
       fallbackIconKey: 'research',
-      badge: queuedCount(techId),
+      badge: tDef.exclusiveGroup ? undefined : queuedCount(techId),
+      specialization: !!tDef.exclusiveGroup, disabled: !!status, status, reason: lock || undefined,
       queueId: techId,
-      tooltipHtml: `<strong>${tDef.displayName}</strong><div class="tip-desc">${tDef.description}</div>`,
+      tooltipHtml: `<strong>${tDef.displayName}</strong><div class="tip-desc">${lock || tDef.description}</div>`,
       onClick: () => {
-        sound.playSelectBuilding();
-        sendCommand({ type: 'research', playerId: 0, buildingId: first.id, techId });
+        sound.playSelectBuilding(first.defId, bDef?.tags);
+        sendCommand({ type: 'research', playerId: p0.playerId, buildingId: first.id, techId });
       },
     });
   }
@@ -279,7 +289,7 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
           queueId: nextAge,
           tooltipHtml: `<strong>晋升 ${ageDef.displayName}</strong><div class="tip-desc">${ageIssue ? `${ageIssue}。` : ''}解锁全新建筑、精锐兵种、高阶科技与双路线战略抉择。</div>`,
           onClick: () => {
-            sound.playSelectBuilding();
+            sound.playSelectBuilding(first.defId, bDef?.tags);
             openAgeBranchModal(first.id, nextAge);
           },
         });
@@ -535,12 +545,14 @@ export function renderCommandButtons(
   const resKey = [p0.resources.food, p0.resources.wood, p0.resources.gold, p0.resources.stone].join('/');
   const queueKey = (first.productionQueue ?? []).map((q) => q.id).join(',');
   const prices = game.latestSnapshot?.marketPrices;
-  const civicKey = [first.townBellActive, first.gateLocked, p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone].join('/');
+  const choices = isSingleBuilding ? exclusiveChoices(registry, p0, game.latestSnapshot?.entities ?? []) : undefined;
+  const civicKey = [first.townBellActive, first.gateLocked, p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone,
+    ...(choices ? [...choices.values()].map(tech => tech.id) : [])].join('/');
   const nextAge = AGE_ORDER[AGE_ORDER.indexOf(p0.age) + 1];
   const ageIssue = isSingleBuilding && nextAge && registry.getEntity(first.defId).production?.canAdvanceAge
     ? ageAdvanceIssue(first.id, nextAge) : undefined;
   const selectionKey = sel.map(e => [e.id, e.defId, e.ownerId, e.action === 'dead', e.activeAbility?.id, seconds(e.activeAbility?.remainingTicks),
-    seconds(e.abilityCooldownTicks), e.garrisonCount].join('/')).join(',');
+    seconds(e.abilityCooldownTicks), e.garrisonCount, e.tradeCargoResource].join('/')).join(',');
   const cmdKey = `${selectionKey}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.civId}:${p0.age}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
   if (cmdKey === lastCommandKey) {
     syncProductionProgress(first);
@@ -558,8 +570,8 @@ export function renderCommandButtons(
   const reserved = new Set(abilities.map(a => a.explicitKey));
   if (!isSingleBuilding && !hasVillager) for (const key of ['Q', 'W', 'E']) reserved.add(key);
   const addBtn = createButtonAppender(p0, reserved);
-  if (isSingleBuilding) {
-    addProductionCommands(first, p0, civ, addBtn, ageIssue);
+  if (choices) {
+    addProductionCommands(first, p0, civ, addBtn, choices, ageIssue);
     addCivicCommands(first, p0, addBtn);
   } else if (hasVillager) {
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
@@ -587,6 +599,7 @@ export function renderCommandButtons(
   }
   commandPanelEl.hidden = cmdGridEl.childElementCount === 0;
   cmdGridEl.style.setProperty('--cols', String(Math.min(6, cmdGridEl.childElementCount)));
+  appendTradeCargo(cmdGridEl, sel, p0.playerId);
   syncProductionProgress(first);
   // Rebuilds happen on every resource tick; keep the tooltip on the tile under the cursor.
   const stillHovered = cmdGridEl.children[hoveredIndex];

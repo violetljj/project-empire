@@ -7,8 +7,10 @@ export const AssetBudgetCategorySchema = z.enum([
   'resource',
   'infantry',
   'cavalry_siege',
+  'hero_elite',
   'building_standard',
   'building_landmark',
+  'building_monument',
 ]);
 export type AssetBudgetCategory = z.infer<typeof AssetBudgetCategorySchema>;
 
@@ -16,11 +18,17 @@ export const ASSET_TRI_BUDGETS: Record<
   AssetBudgetCategory,
   { targetMax: number; hardLimit: number }
 > = {
+  // High-frequency repeated map elements stay lean and rely on multi-variant silhouettes.
   resource: { targetMax: 1400, hardLimit: 2400 },
-  infantry: { targetMax: 1800, hardLimit: 3000 },
-  cavalry_siege: { targetMax: 3600, hardLimit: 5800 },
-  building_standard: { targetMax: 5000, hardLimit: 8000 },
-  building_landmark: { targetMax: 9500, hardLimit: 15000 },
+  infantry: { targetMax: 2200, hardLimit: 3600 },
+  cavalry_siege: { targetMax: 4200, hardLimit: 6800 },
+  // Unique civ elites, kings, and flagship imperial siege engines enjoy relaxed detail budgets.
+  hero_elite: { targetMax: 6500, hardLimit: 10000 },
+  building_standard: { targetMax: 5500, hardLimit: 9500 },
+  // Castles, civ unique buildings, higher-age TCs, and Feudal/Castle age landmarks.
+  building_landmark: { targetMax: 11000, hardLimit: 18000 },
+  // Monumental Imperial TCs, Imperial Age-Up Landmarks, and Wonders (4x4 / 5x5).
+  building_monument: { targetMax: 16000, hardLimit: 26000 },
 };
 
 export const ModelAssetEntrySchema = z.object({

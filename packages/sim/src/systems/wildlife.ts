@@ -13,7 +13,7 @@ const CLAIM_RADIUS_SQ = (3 * MILLI_TILE) ** 2;
 // Farmers may enter planted ground. Grazing and player-directed herding both skirt it.
 function grazingExclusions(engine: SimEngine): Set<number> {
   const tiles = new Set<number>();
-  for (const e of engine.entities.values()) {
+  for (const e of engine.entities.roster.buildings) {
     if (e.action === 'dead' || e.tileX === undefined || e.tileY === undefined) continue;
     const def = engine.getDefForEntity(e);
     if (def.kind !== 'building' || def.footprint.blocksMovement) continue;
@@ -70,7 +70,7 @@ export class WildlifeSystem {
     const claimed = new Set<number>();
     const units: SimEntity[] = [];
     let excludedTiles: Set<number> | undefined;
-    for (const e of engine.entities.values()) {
+    for (const e of engine.entities.roster.units) {
       if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
       if (e.gatherTargetId !== undefined) claimed.add(e.gatherTargetId);
       if (e.ownerId !== GAIA_PLAYER_ID && e.hp > 0 && !engine.players.get(e.ownerId)?.defeated) {
@@ -78,7 +78,7 @@ export class WildlifeSystem {
         if (def.kind === 'unit' && !def.tags.includes('herdable')) units.push(e);
       }
     }
-    for (const animal of engine.entities.values()) {
+    for (const animal of engine.entities.roster.wildlife) {
       if (animal.action === 'dead' || (animal.resourceRemaining ?? 0) <= 0) continue;
       const def = engine.getDefForEntity(animal);
       const herdable = def.tags.includes('herdable');

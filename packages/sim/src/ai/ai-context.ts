@@ -1,6 +1,6 @@
 import {
-  SIM_TPS, type AIDifficulty, type EntityDef, type PlayerView, type ResourceBundle,
-  type SimCommand, type TechDef, type Vec2i, type VisibleEntityView,
+  SIM_TPS, type AIDifficulty, type CivAIProfile, type CivilizationDef, type EntityDef, type PlayerView, type ProsperityTierDef, type ResourceBundle,
+  type ResourceType, type SimCommand, type TechDef, type Vec2i, type VisibleEntityView,
 } from '@empire/contracts';
 
 export interface DifficultyRules {
@@ -23,6 +23,15 @@ export const DIFFICULTIES: Record<AIDifficulty, DifficultyRules> = {
 
 export const resourceKeys = ['food', 'wood', 'gold', 'stone'] as const;
 
+/** Reassess an ongoing engagement more often than a march to a distant sighting. */
+export function combatInterval(rules: DifficultyRules): number {
+  return Math.min(90, 40 + (3 - rules.microDepth) * 16);
+}
+
+export function advanceInterval(rules: DifficultyRules): number {
+  return Math.min(180, 140 + (3 - rules.microDepth) * 20);
+}
+
 /** Each seat owns one rolling-minute command history; sleeping decisions accumulate no debt. */
 export class OrderBudget {
   readonly commands: SimCommand[] = [];
@@ -44,7 +53,8 @@ export class OrderBudget {
 
   issue(cmd: SimCommand, cost?: ResourceBundle): boolean {
     if (this.commands.length >= this.limit || (cost && !this.canAfford(cost))) return false;
-    const ids = 'entityIds' in cmd ? cmd.entityIds : 'builderIds' in cmd ? cmd.builderIds :
+    const ids = cmd.type === 'advance_age' ? [cmd.buildingId, ...(cmd.builderIds ?? [])] :
+      'entityIds' in cmd ? cmd.entityIds : 'builderIds' in cmd ? cmd.builderIds :
       'buildingIds' in cmd ? cmd.buildingIds : 'buildingId' in cmd ? [cmd.buildingId] : [];
     if (ids.some(id => !this.available(id))) return false;
     this.hold(ids);
@@ -57,6 +67,8 @@ export class OrderBudget {
 
 export interface AIFrame {
   view: PlayerView;
+  profile?: CivAIProfile;
+  civHooks?: CivilizationDef['hooks'];
   /** Own civilization's effective definitions and the neutral public unit catalogue. */
   defs: ReadonlyMap<string, EntityDef>;
   enemyDefs: ReadonlyMap<string, EntityDef>;
@@ -68,7 +80,10 @@ export interface AIFrame {
   uniqueTechs: ReadonlySet<string>;
   techs: readonly TechDef[];
   researched: ReadonlySet<string>;
+  prosperityTiers?: readonly ProsperityTierDef[];
   safeLeg: (from: Vec2i, to: Vec2i) => boolean;
+  harvestJob?: (workerId: number) => ResourceType | undefined;
+  placeLandmark?: (def: EntityDef) => { landmarkTile: Vec2i; builderIds: number[] } | undefined;
   rules: DifficultyRules;
   own: VisibleEntityView[];
   workers: VisibleEntityView[];

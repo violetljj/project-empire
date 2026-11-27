@@ -54,7 +54,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'gold',
-      initialAmount: 800,
+      initialAmount: 250,
       maxGatherers: 6,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -84,7 +84,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'stone',
-      initialAmount: 350,
+      initialAmount: 220,
       maxGatherers: 6,
       clearsObstacleOnDeplete: true,
       isFarm: false,

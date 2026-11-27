@@ -45,6 +45,25 @@ function seat(own: VisibleEntityView[], enemies: VisibleEntityView[] = []): Play
 }
 
 describe('M8 physical contact', () => {
+  it('reserves separate berths for distant miners and avoids a newly arrived body before docking', () => {
+    const sim = field();
+    const mine = sim.spawnEntityAtTile('gold_mine', GAIA_PLAYER_ID, 24, 15, true);
+    const miners = [4, 6].map(x => sim.spawnEntityAtTile('villager', 0, x, 15, true));
+    const ids = miners.map(worker => worker.id);
+    const harvest = () => sim.step([{ type: 'gather', playerId: 0, entityIds: ids, resourceEntityId: mine.id }]);
+    const radius = sim.getDefForEntity(miners[0]!).footprint.radiusMilli!;
+    harvest();
+    const firstBerth = miners[0]!.waypoints.at(-1)!;
+    expect(sq(firstBerth, miners[1]!.waypoints.at(-1)!)).toBeGreaterThanOrEqual((2 * radius) ** 2);
+
+    sim.step([{ type: 'stop', playerId: 0, entityIds: ids }]);
+    const rider = sim.spawnEntityAtTile('knight', 0, 24, 15, true);
+    Object.assign(rider, firstBerth);
+    harvest();
+    const clearance = radius + sim.getDefForEntity(rider).footprint.radiusMilli!;
+    for (const worker of miners) expect(sq(worker.waypoints.at(-1)!, firstBerth)).toBeGreaterThanOrEqual(clearance ** 2);
+  });
+
   it('separates two idle knights pinned against a wall with bounded steps and a stable resting pose', () => {
     const sim = field();
     const wall = sim.spawnEntityAtTile('stone_wall', 0, 12, 12, true);

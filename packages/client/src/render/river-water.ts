@@ -77,11 +77,13 @@ export function createRiverMaterial(
       }
       void main() {
         vec2 p = vGround;
-        vec4 vision = fieldVisibility(p);
+        vec4 tile = texture2D(uFogTex, (floor(p)+.5)*uTileSize);
+        if (tile.g < .5) discard;
+        vec4 vision = fieldVisibility(p,tile.r);
         if (vision.x < .001) discard;
         vec2 flow = normalize(vFlow + vec2(.0001, .0002));
         vec2 across = vec2(-flow.y, flow.x);
-        bool inSight = texture2D(uFogTex, (floor(p)+.5)*uTileSize).b > .99;
+        bool inSight = tile.b > .99;
         float t = inSight ? uTime : 0.;
         float sand = fieldNoise(p * 1.65 + 13.);
         float breadth = fieldNoise(p * .42);
@@ -102,17 +104,20 @@ export function createRiverMaterial(
         float grazing = 1. - clamp(dot(eye, normal), 0., 1.);
         float fresnel = .025 + .88*pow(grazing, 5.);
         float slick = fieldNoise(p * .73 - flow * t * .072);
-        // Most of the surface is quiet. Only the up-sun edge of an occasional
-        // wavelet carries a broken hairline, narrower than a painted roof tile.
+        // Pixel averaging widens a distant crest and reduces its intensity by
+        // the same ratio, so a narrow glint cannot blink on and off while panning.
         float ridge = slow.x + .23 * crossWave.y - .34;
-        float aa = max(fwidth(ridge), .03);
-        float stroke = 1. - smoothstep(.015, .066 + .62*aa, abs(ridge));
-        float gust = smoothstep(.48,.77,slick) * smoothstep(.15,.78,slow.y);
+        float width = .13 + .48 * fwidth(ridge);
+        float stroke = (1. - smoothstep(.02, width, abs(ridge))) * (.13 / width);
+        float gust = smoothstep(.39,.74,slick);
         float brush = fieldNoise(p*2.7 + vec2(.3,-.4)*crossWave.x - flow*t*.12);
-        float crest = stroke * gust * mix(.16, 1., smoothstep(.31,.67,brush));
-        // A finite sun lobe and pixel-filtered capillary normals avoid one-pixel scintillation.
-        float sunFacet = pow(max(dot(normal, halfSun), 0.), 18.);
-        float glint = sunFacet * (.09 + .91*gust) * (.24 + .76*stroke) * detail;
+        float crest = stroke * gust * smoothstep(.24,.67,brush);
+        // A single small face of the capillary wave can catch the low sun while
+        // the mean water normal still carries an undisturbed reflection of the sky.
+        vec2 facetSlope = slope + .39 * slow.y * flow + .35 * crossWave.y * across;
+        vec3 facetNormal = normalize(vec3(facetSlope.x, 1., facetSlope.y));
+        float sunFacet = pow(max(dot(facetNormal, halfSun), 0.), 12.);
+        float glint = inSight ? sunFacet * crest * detail : 0.;
 
         // The pale bed shows through the thin green margin. Broken caustic
         // threads are strongest over the ford and die away in the blue trough.
@@ -133,9 +138,11 @@ export function createRiverMaterial(
         facet.x += .32 * facet.y;
         float pebble = length(facet * vec2(1.,1.42));
         float radius = .09 + .19*seed;
-        float cobble = (1.-smoothstep(radius*.73,radius,pebble)) * smoothstep(.54,.72,sand);
-        vec3 mineral = mix(vec3(.084,.118,.095), vec3(.40,.38,.267), smoothstep(-.10,.13,facet.y-facet.x));
-        shallows = mix(shallows, mineral, cobble * .77);
+        float footprint = max(.012, pixel * 3.7);
+        float cobble = (1.-smoothstep(radius-footprint,radius+footprint,pebble)) * smoothstep(.41,.68,sand);
+        float crown = smoothstep(-.10,.13,facet.y-facet.x) * (1.-.42*smoothstep(0.,radius,pebble));
+        vec3 mineral = mix(vec3(.068,.099,.087), vec3(.55,.50,.37), crown);
+        shallows = mix(shallows, mineral, cobble * detail);
         shallows += vec3(.115,.123,.067) * caustic;
         // The bed loses red first as the sightline travels through more water.
         float path = (.22*channel + .92*deep + .28*waterColumn) / max(.38, eye.y);
@@ -144,12 +151,16 @@ export function createRiverMaterial(
         vec3 water = mix(deepLight, shallows, transmission);
         water += vec3(.002,.006,.008) * slow.x;
 
-        #ifdef ENVMAP_TYPE_CUBE_UV
-          if (inSight) {
-            vec3 sky = textureCubeUV(uSkyReflection, reflect(-eye, normal), .34 + .12*(1.-detail)).rgb;
-            water = mix(water, sky, fresnel * (.40 + .60*channel));
-          }
-        #endif
+        if (inSight) {
+          vec3 skyRay = reflect(-eye, normal);
+          #ifdef ENVMAP_TYPE_CUBE_UV
+            vec3 sky = textureCubeUV(uSkyReflection, skyRay, .25 + .17*(1.-detail)).rgb;
+          #else
+            vec3 sky = mix(vec3(.96,.83,.64), vec3(.17,.42,.85), smoothstep(.02,.90,skyRay.y));
+          #endif
+          float skyWeight = fresnel * (.48 + .52*channel) + .07*channel + .055*deep;
+          water = mix(water, sky, skyWeight);
+        }
 
         if (inSight && uReflectionStrength > .001) {
           vec2 uv = vReflection.xy / vReflection.w * .5 + .5;
@@ -166,16 +177,21 @@ export function createRiverMaterial(
         }
 
         // Only small facets catch the sun; broad patches still reflect the cool sky.
-        water += vec3(.046,.074,.070)*crest + vec3(1.05,.82,.47)*glint;
-        float grit = fieldNoise(p*5.9);
-        float shoreBand = d + .028*sin(t*1.45 + p.x*2.4 + p.y*1.7) - .043*(grit-.5);
-        float lace = (1.-smoothstep(.018,.082,abs(shoreBand - .165))) * smoothstep(.52,.78,sand);
-        water = mix(water, vec3(.49,.52,.355), lace * .47);
-        float alpha = edge * depth * (.32 + .37*channel + .29*deep);
-        gl_FragColor = vec4(water, vision.x * clamp(alpha + edge*(.18*lace + .28*glint),0.,.98));
+        water += vec3(.046,.074,.070)*crest + vec3(1.95,1.35,.63)*glint;
+        // On a cut bank the submerged bed can meet the water inside the tile.
+        // Follow that contour and break the swash into short uneven strokes.
+        float shore = min(d, waterColumn * pixel / max(.001, fwidth(vWater.z)));
+        float rim = shore + .035 * slow.x + .076 * (gravel-.5);
+        float aa = max(.009, pixel * .72);
+        float foam = (1.-smoothstep(.012,.039+aa,abs(rim-.15))) * smoothstep(.36,.67,sand+.13*crossWave.x);
+        foam += .36 * (1.-smoothstep(.008,.029+aa,abs(rim-.29))) * smoothstep(.53,.78,brush);
+        foam *= smoothstep(.012,.065,waterColumn) * (.47+.53*detail);
+        water = mix(water, vec3(.72,.79,.70), min(.85, foam * .81));
+        float alpha = edge * depth * (.26 + .42*channel + .30*deep);
+        gl_FragColor = vec4(water, vision.x * clamp(alpha + edge*(.43*foam + .28*glint),0.,.98));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,p);
+        gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vision,1.);
       }`,
   });
 }

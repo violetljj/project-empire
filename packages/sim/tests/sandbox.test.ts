@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FogState, GAIA_PLAYER_ID, MapDocumentSchema, PassabilityDomain, RenderSnapshotSchema,
+  AGE_ORDER, FogState, GAIA_PLAYER_ID, MapDocumentSchema, PassabilityDomain, RenderSnapshotSchema,
   ReplayDocumentSchema, SimCommandSchema, type MapDocument, type SimCommand,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
@@ -11,7 +11,7 @@ import {
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 const seed = 1010;
-const scenarioIds = ['civ_parade', 'slope_march', 'siege_battle', 'eco_stress', 'ai_watch'] as const;
+const scenarioIds = ['civ_parade', 'slope_march', 'siege_battle', 'eco_stress', 'ai_watch', 'age_evolution', 'm10a_duel'] as const;
 
 function fixture(): SimEngine {
   const size = 48;
@@ -246,12 +246,42 @@ function checkScenario(id: SandboxScenarioId, sim: SimEngine): void {
       });
       break;
     }
+    case 'age_evolution': {
+      const snap = sim.getRenderSnapshot(0);
+      const tcs = snap.entities.filter(e => e.defId === 'town_center' && e.archStyle === 'west_europe');
+      expect(tcs.sort((a, b) => a.x - b.x).map(tc => tc.age)).toEqual(AGE_ORDER);
+      expect(snap.entities.some(e => e.defId === 'town_center' && e.archStyle === 'east_asia')).toBe(true);
+      expect(snap.entities.find(e => e.defId === 'wonder')?.age).toBe('imperial');
+      expect(new Set(sim.map.elevation).size).toBe(1);
+      requireEntities(['militia', 'spearman', 'archer', 'knight', 'rich_gold_mine', 'rich_stone_mine', 'trade_waystation']);
+      requireEntities([...registry.civilizations.values()].map(c => c.uniqueUnitId));
+      for (const age of registry.ages.values()) {
+        for (const branch of age.branches) if (branch.landmarkBuildingId) requireEntities([branch.landmarkBuildingId]);
+      }
+      const imperial = sim.players.get(tcs[3]!.ownerId)!;
+      for (const tech of ['champion', 'halberdier', 'arbalester', 'cavalier']) expect(imperial.researchedTechIds.has(tech)).toBe(true);
+      expect(Math.min(...Object.values(imperial.resources))).toBeGreaterThan(3000);
+      break;
+    }
+    case 'm10a_duel': {
+      const players = [...sim.players.values()];
+      expect(players.map(p => [p.isAI, p.aiDifficulty])).toEqual([[true, 'grandmaster'], [true, 'grandmaster']]);
+      expect(players[0]!.civId).not.toBe(players[1]!.civId);
+      expect(players[0]!.team).not.toBe(players[1]!.team);
+      for (const p of players) requireEntities(['town_center', 'villager', 'scout_cavalry'], p.playerId);
+      const mid = size / 2;
+      for (const defId of ['rich_gold_mine', 'rich_stone_mine', 'trade_waystation']) {
+        const [node] = alive(sim, defId, GAIA_PLAYER_ID);
+        expect(Math.abs(milliToTile(node!.x) - mid)).toBeLessThanOrEqual(1);
+      }
+      break;
+    }
   }
   if (id !== 'eco_stress') expect(sim.getRenderSnapshot(0).fogGrid.every(v => v === FogState.VISIBLE)).toBe(true);
 }
 
 describe('one-click sandbox scenarios', () => {
-  it('lists all five public scenario IDs exactly once', () => {
+  it('lists all seven public scenario IDs exactly once', () => {
     expect(SANDBOX_SCENARIOS.map(s => s.id).sort()).toEqual([...scenarioIds].sort());
   });
 
@@ -281,7 +311,7 @@ describe('one-click sandbox scenarios', () => {
     if (id === 'slope_march') expect(movers.some(p => live.entities.get(p.id)!.x !== p.x || live.entities.get(p.id)!.y !== p.y)).toBe(true);
     if (id === 'siege_battle') expect(sawCombat).toBe(true);
     if (id === 'eco_stress') expect(alive(live, 'villager', 0).some(e => e.carryAmount > 0 || e.action === 'gathering')).toBe(true);
-    if (id === 'ai_watch') {
+    if (id === 'ai_watch' || id === 'm10a_duel') {
       const issued = live.exportReplay().commandLog.flatMap(bundle => bundle.commands).filter(cmd => !cmd.type.startsWith('debug_'));
       expect(new Set(issued.map(cmd => cmd.playerId))).toEqual(new Set([0, 1]));
     }

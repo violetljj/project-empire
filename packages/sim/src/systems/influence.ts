@@ -19,7 +19,7 @@ export function computeInfluenceBonuses(engine: SimEngine, auraBonus = computeBu
   const grid = new SpatialHashGrid(5000);
   const buildings: SimEntity[] = [];
   const soldiers = new Set<EntityId>();
-  for (const e of engine.entities.values()) {
+  for (const e of engine.entities.roster.actors) {
     if (!engine.players.has(e.ownerId) || !active(e)) continue;
     const def = engine.getDefForEntity(e);
     if (def.kind === 'building') buildings.push(e);
@@ -73,7 +73,7 @@ export function stepSacredSites(engine: SimEngine, sites: readonly SimEntity[], 
   if (!sites.length) return;
   const monks: SimEntity[] = [];
   const soldiers: SimEntity[] = [];
-  for (const e of engine.entities.values()) {
+  for (const e of engine.entities.roster.units) {
     const owner = engine.players.get(e.ownerId);
     if (!owner || owner.defeated || !active(e)) continue;
     const def = engine.getDefForEntity(e);

@@ -3,6 +3,7 @@ import { FogState, MILLI_TILE, SIM_TPS, type EntityId, type EntityRenderState, t
 import { roleName } from '../app/entity-presentation.js';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { drawCaptureProgress, drawGoldBadge } from './building-lifecycle-fx.js';
+import { drawVeteranBadge } from './ability-fx.js';
 import type { FogSubject } from './scenery-fog.js';
 
 export interface HoverBadgeInfo {
@@ -686,18 +687,7 @@ export class VfxSystem {
         continue;
       }
       if (bonus || crew) drawGoldBadge(ctx, x, y, w, showBar, crew ? `⚔×${crew}` : `+${bonus}%`);
-      if (rank) {
-        const stars = rank === 2 ? '★★' : '★';
-        const sx = x + w / 2, sy = y - (showBar ? 5 : 0);
-        ctx.font = 'bold 11px Georgia, "Microsoft YaHei", serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#554125';
-        ctx.strokeText(stars, sx, sy);
-        ctx.fillStyle = '#f9d88d';
-        ctx.fillText(stars, sx, sy);
-      }
+      if (rank) drawVeteranBadge(ctx, x + w / 2, y - (showBar ? 5 : 0), rank);
       if (!showBar) continue;
       const ratio = underBuild ? progress : Math.max(0, Math.min(1, entity.hp / Math.max(1, entity.maxHp)));
       ctx.fillStyle = 'rgba(25, 33, 28, 0.94)';

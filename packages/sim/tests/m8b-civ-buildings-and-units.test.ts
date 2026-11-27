@@ -3,9 +3,11 @@ import { GAIA_PLAYER_ID, PassabilityDomain, type SimCommand } from '@empire/cont
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { DIFFICULTIES } from '../src/ai/ai-context.js';
 import { StarterAIController } from '../src/ai/starter-ai.js';
-import { SimEngine, type SimEntity } from '../src/index.js';
+import { SimEngine, computeArmorClassDamage, type SimEntity } from '../src/index.js';
 
 const pack = structuredClone(BASE_CONTENT_PACK);
+// Measure the building auras against the fixture's base gathering rates.
+pack.economicPolicies = [];
 const definition = (id: string) => pack.entities.find(d => d.id === id)!;
 // Shorten work cycles, retaining the real command, docking, gathering and production phases.
 definition('barracks').buildTicks = 96;
@@ -14,7 +16,12 @@ definition('militia').trainTicks = 100;
 const gatherer = definition('villager').gatherer!;
 Object.assign(gatherer.gatherPerTickMilli, { food: 1000, gold: 1000, stone: 1000 });
 gatherer.carryCapacity = 100;
-pack.entities.push({ ...definition('petard'), id: 'test_demolisher' });
+const demolisher = structuredClone(definition('petard'));
+demolisher.id = 'test_demolisher';
+// A nonlethal blast leaves both victims available for the second-tick assertion.
+const blast = { melee: 18, building: 70, wall: 30 };
+demolisher.combat!.weapons[0]!.damageByClass = blast;
+pack.entities.push(demolisher);
 pack.entities.push({ ...definition('archer'), id: 'test_sapper', canBuildTags: ['outpost'] });
 pack.entities.push({ ...definition('house'), id: 'test_mint', buildingAura: {
   radiusTiles: 12, passiveGoldPer40Ticks: 2, goldPerNearbyHouse: 1, goldPerNearbyDistinctBuilding: 1,
@@ -108,14 +115,16 @@ describe('M8B declarations through simulation commands', () => {
     const ally = sim.spawnEntityAtTile('villager', 2, 20, 21, true);
     const outside = sim.spawnEntityAtTile('villager', 1, 22, 20, true);
     for (const unit of [victim, ally, outside]) unit.stance = 'no_attack';
+    const damage = (target: SimEntity) => computeArmorClassDamage(blast, sim.getDefForEntity(target).health!.armorByClass, 1, 1);
+    const wallHit = damage(wall), infantryHit = damage(victim);
+    expect(wallHit).toBeGreaterThan(infantryHit);
     sim.step([{ type: 'attack_target', playerId: 0, entityIds: [bomb.id], targetEntityId: wall.id }]);
     expect(bomb).toMatchObject({ hp: 0, action: 'dead' });
-    expect(wall.maxHp - wall.hp).toBe(1352);
-    expect(victim.maxHp - victim.hp).toBe(28);
+    expect([wall.maxHp - wall.hp, victim.maxHp - victim.hp]).toEqual([wallHit, infantryHit]);
     expect([ally.hp, outside.hp]).toEqual([ally.maxHp, outside.maxHp]);
     expect(sim.getRenderSnapshot(0).events.filter(e => e.type === 'entity_died' && e.entityId === bomb.id)).toHaveLength(1);
     step(sim, 3);
-    expect(wall.maxHp - wall.hp).toBe(1352);
+    expect([wall.maxHp - wall.hp, victim.maxHp - victim.hp]).toEqual([wallHit, infantryHit]);
   });
 
   it('takes a domestic shipment home and refuses an ordinary friendly market as its destination', () => {

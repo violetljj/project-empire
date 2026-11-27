@@ -1,60 +1,67 @@
-// D Dorian: D E F G A B C. The raised sixth comes through in the G-major answers.
-const BEAT = 60 / 76;
-const STEP = BEAT / 2;
-const VOICINGS = [
-  [50, 57, 62, 65], [43, 55, 59, 62], [48, 55, 60, 64], [50, 57, 62, 65],
-  [53, 57, 60, 65], [45, 55, 60, 64], [43, 55, 59, 62], [50, 57, 62, 65],
-] as const;
-const ARPEGGIOS = [[0, 2, 1, 3, 1, 2, 3, 1], [0, 1, 3, 2, 1, 3, 2, 1]] as const;
-// Eighth-note onset, MIDI pitch, length in eighths. The rests leave room for the lute.
-const FLUTE_VERSES = [
-  [[0, 69, 2.6], [3, 71, .8], [4, 72, 1.8], [6, 67, 1.5], [8, 69, 2], [11, 65, 1], [12, 62, 3.2]],
-  [[1, 67, 1.6], [3, 69, .8], [4, 71, 2.4], [7, 69, .7], [8, 65, 2.6], [11, 64, .8], [12, 62, 3.2]],
-] as const;
+import type { AgeId, ArchStyleId } from '@empire/contracts';
+import { MOTIFS, pitch, scoreBar, type Motif } from './civ-motifs.js';
+import { hold, ScoreVoices } from './score-voices.js';
+
 type Stinger = 'age' | 'victory' | 'defeat';
-const FANFARES = {
-  age:     [[0, 57, 50, .38], [.39, 62, 53, .4], [.84, 69, 62, 1.14]],
-  victory: [[0, 62, 50, .35], [.37, 65, 57, .35], [.74, 69, 62, .58], [1.36, 74, 66, 1.55]],
-  defeat:  [[0, 62, 50, .78], [.83, 60, 48, .7], [1.6, 57, 50, 1.6]],
+// Onset in seconds, tune and answering horn in modal degrees, held length.
+const fanfares = {
+  age:     [[0, -3, -7, .38], [.40, 0, -5, .4], [.85, 4, 0, 1.13]],
+  victory: [[0, 0, -7, .35], [.38, 2, -3, .35], [.76, 4, 0, .55], [1.36, 7, 2, 1.50]],
+  defeat:  [[0, 0, -7, .76], [.83, -1, -8, .7], [1.61, -3, -7, 1.58]],
 } as const;
-const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
+const ageLayer: Record<AgeId, number> = { dark: 0, feudal: 1, castle: 2, imperial: 3 };
+const notesPerBar = 8;
 
 export class MedievalMusic {
+  private readonly peace: GainNode;
+  private readonly skirmish: GainNode;
+  private readonly siege: GainNode;
   private readonly fade: GainNode;
   private readonly duck: GainNode;
-  private readonly peace: GainNode;
-  private readonly battle: GainNode;
-  private readonly breath: AudioBuffer;
-  private readonly strings = new Map<number, AudioBuffer>();
-  private readonly playing = new Set<AudioScheduledSourceNode>();
+  private readonly voices: ScoreVoices;
   private timer?: number;
   private next = 0;
-  private pulse = 0;
+  private eighth = 0;
+  private motif = MOTIFS.west_europe;
+  private age: AgeId = 'dark';
+  private nextMotif = this.motif;
+  private nextAge: AgeId = this.age;
   private level = 0;
-  private releaseAt = -Infinity;
-  private mix = 0;
+  private skirmishMix = 0;
+  private siegeMix = 0;
   private readonly nextStinger = new Map<Stinger, number>();
 
   constructor(private readonly ctx: AudioContext, musicOut: AudioNode, private readonly stingerOut: AudioNode) {
     this.peace = ctx.createGain();
-    this.battle = ctx.createGain();
+    this.skirmish = ctx.createGain();
+    this.siege = ctx.createGain();
     this.duck = ctx.createGain();
     this.fade = ctx.createGain();
-    this.battle.gain.value = this.fade.gain.value = 0;
+    this.skirmish.gain.value = this.siege.gain.value = this.fade.gain.value = 0;
     this.peace.connect(this.duck);
-    this.battle.connect(this.duck);
+    this.skirmish.connect(this.duck);
+    this.siege.connect(this.duck);
     this.duck.connect(this.fade).connect(musicOut);
+    this.voices = new ScoreVoices(ctx, stingerOut);
+  }
 
-    this.breath = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * .43), ctx.sampleRate);
-    const noise = this.breath.getChannelData(0);
-    for (let i = 0; i < noise.length; i++) noise[i] = 2 * Math.random() - 1;
+  setMusicalContext(archStyle: ArchStyleId, age: AgeId): void {
+    this.nextMotif = MOTIFS[archStyle];
+    this.nextAge = age;
+    if (this.timer === undefined) {
+      this.motif = this.nextMotif;
+      this.age = age;
+    }
+  }
+
+  setCombatIntensity(level: number): void {
+    this.level = Math.max(0, Math.min(1, level));
   }
 
   start(): void {
     if (this.timer !== undefined || this.ctx.state !== 'running') return;
     this.next = this.ctx.currentTime + .045;
-    this.mix = 0;
-    this.fade.gain.setTargetAtTime(1, this.ctx.currentTime, .42);
+    this.fade.gain.setTargetAtTime(1, this.ctx.currentTime, .32);
     this.schedule();
     this.timer = window.setInterval(() => this.schedule(), 80);
   }
@@ -64,212 +71,156 @@ export class MedievalMusic {
     window.clearInterval(this.timer);
     this.timer = undefined;
     const now = this.ctx.currentTime;
-    this.fade.gain.setTargetAtTime(0, now, .014);
-    for (const source of this.playing) source.stop(now + .08);
-    this.playing.clear();
-    // Restart on a downbeat rather than resume a half-finished cadence.
-    this.pulse = Math.ceil(this.pulse / 8) * 8;
-  }
-
-  setCombatIntensity(level: number): void {
-    // The session reports changes, so an unchanged positive level can represent a long battle.
-    if (level > 0) {
-      this.level = Math.min(1, level);
-      this.releaseAt = Infinity;
-    } else if (this.releaseAt === Infinity) {
-      this.releaseAt = performance.now() / 1000 + 8;
-    }
+    this.fade.gain.setTargetAtTime(0, now, .016);
+    this.voices.release(now, .075);
+    this.eighth = Math.ceil(this.eighth / notesPerBar) * notesPerBar;
   }
 
   playStinger(kind: Stinger): void {
     if (this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime + .012;
     if (t < (this.nextStinger.get(kind) ?? 0)) return;
-    const phrase = FANFARES[kind];
+    const phrase = fanfares[kind];
     const last = phrase[phrase.length - 1]!;
-    this.nextStinger.set(kind, t + (kind === 'age' ? .6 : last[0] + last[3]));
-    this.duck.gain.cancelScheduledValues(t);
-    this.duck.gain.setTargetAtTime(.32, t, .045);
-    this.duck.gain.setTargetAtTime(1, t + last[0] + last[3] - .15, .45);
+    const end = t + last[0] + last[3];
+    this.nextStinger.set(kind, end);
+    hold(this.duck.gain, t);
+    this.duck.gain.setTargetAtTime(.34, t, .055);
+    this.duck.gain.setTargetAtTime(1, end - .12, .40);
     for (const [offset, melody, harmony, duration] of phrase) {
-      this.horn(this.stingerOut, t + offset, melody, duration, .14, .2);
-      this.horn(this.stingerOut, t + offset + .017, harmony, duration, .103, -.26);
+      this.voices.horn(this.stingerOut, t + offset, pitch(this.nextMotif, melody), duration, .13, .22, true);
+      this.voices.horn(this.stingerOut, t + offset + .017, pitch(this.nextMotif, harmony), duration, .085, -.3);
     }
-    this.bow(this.stingerOut, t, 38, last[0] + last[3], .13, -.15);
+    this.voices.bow(this.stingerOut, t, this.nextMotif.root - 24, end - t, .10, -.17);
   }
 
   private schedule(): void {
     const now = this.ctx.currentTime;
     if (this.ctx.state !== 'running') return;
+    let step = 30 / this.motif.bpm;
     if (this.next < now) {
-      // Background throttling or a long frame: skip missed notes instead of firing them together.
-      const skipped = Math.ceil((now - this.next) / STEP);
-      this.pulse += skipped;
-      this.next += skipped * STEP;
+      const skipped = Math.ceil((now - this.next) / step);
+      this.eighth += skipped;
+      this.next += skipped * step;
     }
     while (this.next < now + .22) {
-      const target = performance.now() / 1000 < this.releaseAt ? this.level : 0;
-      this.mix += (target - this.mix) * (target > this.mix ? .47 : .18);
-      this.battle.gain.setTargetAtTime(this.mix, this.next, .19);
-      this.peace.gain.setTargetAtTime(1 - .57 * this.mix, this.next, .31);
-      this.barStep(this.pulse++, this.next);
-      this.next += STEP;
+      const slot = this.eighth % notesPerBar;
+      if (slot === 0 && (this.nextAge !== this.age || this.nextMotif !== this.motif)) {
+        // Let the outgoing harmony and room decay across the incoming downbeat.
+        if (this.nextMotif !== this.motif) this.voices.release(this.next, .38);
+        this.motif = this.nextMotif;
+        this.age = this.nextAge;
+        step = 30 / this.motif.bpm;
+      }
+      this.mixCombat(this.next, step);
+      const bar = Math.floor(this.eighth / notesPerBar);
+      this.playStep(bar, slot, this.next, step);
+      this.next += step;
+      this.eighth++;
     }
   }
 
-  private barStep(pulse: number, t: number): void {
-    const bar = Math.floor(pulse / 8);
-    const slot = pulse % 8;
-    const chord = VOICINGS[bar % VOICINGS.length]!;
-    const verse = Math.floor(bar / VOICINGS.length);
-    const pattern = ARPEGGIOS[(verse + Math.floor(bar / 4)) % 2]!;
-    if (slot !== 7 || bar % 2 === 0) {
-      const pitch = chord[pattern[slot]!]!;
-      // Delayed weak notes give the phrase a hand-plucked lilt.
-      this.pluck(t + (slot % 2 ? .018 : 0), pitch, slot === 0 ? .29 : .2, -.32 + (slot % 3) * .12);
-    }
-    if (slot === 0) {
-      this.bow(this.peace, t, chord[0] - 12, 4 * BEAT + .16, .126, -.22);
-      this.bow(this.peace, t + .07, chord[1] - 12, 4 * BEAT, .061, .23);
-    }
-    if (bar % 4 >= 2) {
-      const melody = FLUTE_VERSES[(verse + Math.floor(bar / 4)) % 2]!;
-      for (const [onset, pitch, length] of melody) {
-        if (onset === (bar % 2) * 8 + slot) this.flute(t + .024, pitch, length * STEP);
+  private mixCombat(t: number, step: number): void {
+    const skirmish = this.level >= .15 ? .43 + .45 * this.level : 0;
+    const siege = this.level > .55 ? .42 + .58 * ((this.level - .55) / .45) : 0;
+    const ease = (current: number, target: number) => current +
+      (target - current) * (1 - Math.exp(-step / (target > current ? .78 : 2.25)));
+    this.skirmishMix = ease(this.skirmishMix, skirmish);
+    this.siegeMix = ease(this.siegeMix, siege);
+    this.skirmish.gain.setTargetAtTime(this.skirmishMix, t, .17);
+    this.siege.gain.setTargetAtTime(this.siegeMix, t, .22);
+    this.peace.gain.setTargetAtTime(1 - .34 * this.skirmishMix - .21 * this.siegeMix, t, .28);
+  }
+
+  private playStep(bar: number, slot: number, t: number, step: number): void {
+    const part = scoreBar(bar);
+    const m = this.motif;
+    const layer = ageLayer[this.age];
+    const bass = pitch(m, part.root - 7);
+    if (this.skirmishMix > .012) this.battleStep(bar, slot, t, step, bass);
+    // The fourth and eighth bars rest for two beats; the end of C rests for four.
+    const cadence = part.measure % 4 === 3;
+    if ((part.interlude && part.measure === 3) || (cadence && slot >= 4)) return;
+    const answer = part.cycle % 2 === 1;
+    const note = part.notes.find(n => n[0] === slot);
+    if (note) {
+      const [, degree, length] = note;
+      // Across returns, the last answer resolves to a different chord tone;
+      // keep the initial call and the final tonic recognisable.
+      const turn = part.cycle % 3;
+      const cadenceDegree = cadence && slot === 0 && part.measure === 3
+        ? [degree, part.root + 2, part.root + 4][turn]! : degree;
+      const harmonic = part.interlude && turn === 2 && part.measure === 2;
+      const midi = pitch(m, cadenceDegree) + (harmonic ? 12 : 0);
+      this.voices.pluck(this.peace, t, midi, length * step + .19, part.interlude ? .20 : .32, -.17, m.plucked);
+      // A paired string, a short approach note and a bell answer give three
+      // picking traditions different articulations, even during a dark-age solo.
+      if (m.plucked === 'zither' && slot === 0 && part.measure % 2 === 0) {
+        this.voices.pluck(this.peace, t + .043, midi + 12, step * 1.8, .085, .12, 'zither');
+      } else if (m.plucked === 'oud' && part.development && slot === 3) {
+        this.voices.pluck(this.peace, t + step * .55, pitch(m, degree - 1), step * .40, .14, -.23, 'oud');
+      } else if (m.pulse === 'bronze' && part.interlude && slot === 0) {
+        this.voices.bell(this.peace, t + .03, midi + 12, .074);
       }
     }
-    if (this.mix < .012) return;
-    if (slot === 0 || slot === 4 || slot === 6 || (slot === 3 && bar % 2 === 1)) {
-      this.drum(t, slot === 0 || slot === 4);
+    if (!part.interlude && (slot === 0 || (slot === (answer ? 5 : 4) && !cadence))) {
+      const degree = part.root - 7 + (slot === 0 ? 0 : 4);
+      this.voices.pluck(this.peace, t + .022, pitch(m, degree), step * 3.05, .205, -.37, m.plucked);
     }
-    if (slot === 0 && bar % 2 === 0) this.horn(this.battle, t, chord[0], BEAT * 2.8, .135, .1);
-    const ostinato = chord[slot % 4 === 3 ? 1 : 0];
-    this.bow(this.battle, t, ostinato, .17, .08, -.08);
-    if (slot % 4 === 3 && this.mix > .4) this.bow(this.battle, t + STEP / 2, ostinato + 7, .12, .06, .12);
-  }
-
-  private filter(type: BiquadFilterType, cutoff: number, q = .7): BiquadFilterNode {
-    const node = this.ctx.createBiquadFilter();
-    node.type = type;
-    node.frequency.value = cutoff;
-    node.Q.value = q;
-    return node;
-  }
-
-  private oscillator(type: OscillatorType, frequency: number, cents = 0): OscillatorNode {
-    const osc = this.ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.value = frequency;
-    osc.detune.value = cents;
-    return osc;
-  }
-
-  private noise(): AudioBufferSourceNode {
-    const source = this.ctx.createBufferSource();
-    source.buffer = this.breath;
-    source.loop = true;
-    return source;
-  }
-
-  private voice(source: AudioScheduledSourceNode, out: AudioNode, t: number, duration: number,
-                peak: number, attack: number, release: number, pan: number, filter?: BiquadFilterNode): void {
-    const env = this.ctx.createGain();
-    const panner = this.ctx.createStereoPanner();
-    panner.pan.value = pan;
-    const end = t + duration;
-    env.gain.setValueAtTime(0, t);
-    env.gain.linearRampToValueAtTime(peak, t + attack);
-    env.gain.linearRampToValueAtTime(peak * .78, Math.max(t + attack, end - release));
-    env.gain.exponentialRampToValueAtTime(.0001, end);
-    if (filter) source.connect(filter).connect(env);
-    else source.connect(env);
-    env.connect(panner).connect(out);
-    if (out !== this.stingerOut) this.playing.add(source);
-    source.onended = () => {
-      this.playing.delete(source);
-      source.disconnect();
-      filter?.disconnect();
-      env.disconnect();
-      panner.disconnect();
-    };
-    source.start(t);
-    source.stop(end + .006);
-  }
-
-  private pluck(t: number, midi: number, gain: number, pan: number): void {
-    let buffer = this.strings.get(midi);
-    if (!buffer) {
-      // Karplus–Strong string with an off-centre triangular displacement and pick scrape.
-      const rate = this.ctx.sampleRate;
-      const period = Math.max(2, Math.round(rate / hz(midi) + .5));
-      const ring = new Float32Array(period);
-      for (let i = 0; i < period; i++) {
-        const phase = i / period;
-        const displacement = phase < .22 ? phase / .22 : (1 - phase) / .78;
-        ring[i] = (displacement - .5) * 1.45 + (Math.random() - .5) * .35;
-      }
-      buffer = this.ctx.createBuffer(1, Math.ceil(rate * 1.65), rate);
-      const wave = buffer.getChannelData(0);
-      let read = 0;
-      for (let i = 0; i < wave.length; i++) {
-        const following = (read + 1) % period;
-        wave[i] = ring[read]!;
-        ring[read] = .494 * (wave[i]! + ring[following]!);
-        read = following;
-      }
-      this.strings.set(midi, buffer);
+    if (layer === 0) return;
+    if (slot === 0) this.sustain(m, bass, part.root, t, step * (cadence ? 3.45 : 7.55), layer, part.interlude);
+    // Leave the first phrase un-doubled. A later woodwind enters in the gaps.
+    const counter = part.measure % 2 === 0 ? 6 : 2;
+    if (!part.interlude && slot === counter && (!note || part.development)) {
+      const degree = part.root + (answer ? 4 : 2);
+      this.voices.flute(this.peace, t + .037, pitch(m, degree) + 12, step * (cadence ? 1.25 : 2.25),
+        m.pulse === 'clay' ? .105 : .078, .34, m.plucked === 'zither');
     }
-    const source = this.ctx.createBufferSource();
-    source.buffer = buffer;
-    source.detune.value = (Math.random() - .5) * 5;
-    this.voice(source, this.peace, t, 1.64, gain, .003, .13, pan);
+    if (!part.interlude && !cadence) this.danceAccent(slot, bar, t);
+    if (layer >= 2 && slot === 0 && part.measure % (layer === 3 ? 2 : 4) === 0 && !part.interlude) {
+      this.voices.horn(this.peace, t + .09, pitch(m, part.root + 2) - 12, step * 4.25, .060, .46, m.pulse === 'hide');
+      if (layer === 3) this.voices.horn(this.peace, t + step, pitch(m, part.root + 4) - 12, step * 3, .049, -.48);
+    }
   }
 
-  private bow(out: AudioNode, t: number, midi: number, duration: number, gain: number, pan: number): void {
-    const f = hz(midi);
-    const attack = Math.min(.42, duration * .22);
-    this.voice(this.oscillator('sawtooth', f, -3.5), out, t, duration, gain * .48, attack,
-      duration * .27, pan, this.filter('lowpass', Math.min(930, f * 5.5)));
-    this.voice(this.oscillator('triangle', f, 3), out, t, duration, gain * .62, attack,
-      duration * .26, pan + .1, this.filter('lowpass', 760));
+  private sustain(m: Motif, bass: number, root: number, t: number, length: number, layer: number, interlude: boolean): void {
+    const level = interlude ? .046 : .078;
+    const third = pitch(m, root + 2);
+    if (m.pulse === 'bronze') {
+      this.voices.chant(this.peace, t + .035, bass, length, level, -.27);
+      this.voices.chant(this.peace, t + .08, third, length, level * .78, .25);
+    } else {
+      this.voices.bow(this.peace, t + .03, bass + 7, length, level, -.31, m.pulse === 'hooves');
+    }
+    if (m.pulse === 'hooves' || m.pulse === 'hide' || layer === 3) {
+      this.voices.bow(this.peace, t, m.root - 24, length, level * .8, .08, m.pulse === 'hooves');
+    }
+    if (layer >= 2) this.voices.bow(this.peace, t + .06, bass - 12, length, level * 1.05, -.13);
+    if (layer === 3) this.voices.bow(this.peace, t + .15, third, length * .88, level * .76, .58);
   }
 
-  private flute(t: number, midi: number, duration: number): void {
-    const f = hz(midi);
-    const pipe = this.oscillator('sine', f);
-    const vibrato = this.oscillator('sine', 5.1);
-    const depth = this.ctx.createGain();
-    depth.gain.setValueAtTime(0, t);
-    depth.gain.linearRampToValueAtTime(9, t + duration * .54);
-    vibrato.connect(depth).connect(pipe.detune);
-    vibrato.onended = () => { vibrato.disconnect(); depth.disconnect(); };
-    vibrato.start(t);
-    vibrato.stop(t + duration);
-    this.voice(pipe, this.peace, t, duration, .115, .055, duration * .26, .32);
-    this.voice(this.oscillator('sine', f * 2), this.peace, t, duration * .93, .017, .065, duration * .2, .31);
-    this.voice(this.noise(), this.peace, t, duration, .035, .025, duration * .4, .29, this.filter('bandpass', 1760, 1.1));
+  private danceAccent(slot: number, bar: number, t: number): void {
+    const kind = this.motif.pulse;
+    const hoof = kind === 'hooves' && (slot === 3 || slot === 6);
+    const frame = kind === 'frame' && bar % 2 === 1 && (slot === 3 || slot === 7);
+    const clay = kind === 'clay' && (slot === 0 || slot === 5);
+    if (hoof || frame || clay) this.voices.drum(this.peace, t + .018, kind, slot === 0, .086, .21);
   }
 
-  private horn(out: AudioNode, t: number, midi: number, duration: number, gain: number, pan: number): void {
-    const f = hz(midi);
-    const bell = this.filter('lowpass', 420);
-    bell.frequency.setValueAtTime(f * 2.3, t);
-    bell.frequency.exponentialRampToValueAtTime(f * 6, t + duration * .32);
-    bell.frequency.exponentialRampToValueAtTime(f * 3, t + duration);
-    const lip = this.oscillator('sawtooth', f);
-    lip.detune.setValueAtTime(-18, t);
-    lip.detune.linearRampToValueAtTime(-1, t + .12);
-    this.voice(lip, out, t, duration, gain, .08, duration * .23, pan, bell);
-    this.voice(this.oscillator('triangle', f, 4), out, t, duration, gain * .5, .09, duration * .3, pan + .08);
-  }
-
-  private drum(t: number, downbeat: boolean): void {
-    const membrane = this.oscillator('sine', 94);
-    membrane.frequency.setValueAtTime(downbeat ? 126 : 180, t);
-    membrane.frequency.exponentialRampToValueAtTime(downbeat ? 62 : 99, t + .14);
-    this.voice(membrane, this.battle, t, downbeat ? .48 : .24, downbeat ? .37 : .2, .004,
-      downbeat ? .45 : .21, downbeat ? -.1 : .26);
-    this.voice(this.noise(), this.battle, t, .105, downbeat ? .15 : .21, .002, .098, .1,
-      this.filter('bandpass', downbeat ? 370 : 1420, .8));
+  private battleStep(bar: number, slot: number, t: number, step: number, bass: number): void {
+    const kind = this.motif.pulse;
+    if (slot === 0 || slot === 4 || (slot === 6 && bar % 2 === 1)) {
+      this.voices.drum(this.skirmish, t, kind, slot !== 6, slot === 0 ? .27 : .18, -.16);
+    }
+    if (slot % 2 === 0 || (kind === 'hooves' && slot === 3)) {
+      this.voices.bow(this.skirmish, t + .016, bass + (slot === 6 ? 7 : 0), step * .51, .12, .18);
+    }
+    if (this.siegeMix < .012) return;
+    if (slot === 0 || slot === 3 || slot === 6) this.voices.drum(this.siege, t + .009, 'hide', true, .29, .28);
+    if (slot === 0 && bar % 2 === 0) {
+      this.voices.horn(this.siege, t + .024, bass + 12, step * 3.2, .13, -.39, true);
+      this.voices.horn(this.siege, t + .048, bass + 7, step * 3.6, .095, .42, true);
+    }
+    if (slot === 7 && bar % 4 === 3) this.voices.bell(this.siege, t, this.motif.root + 12, .11);
   }
 }
