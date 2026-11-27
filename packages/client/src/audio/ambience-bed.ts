@@ -1,22 +1,41 @@
-/** A quiet, stereo outdoor bed on the effects fader. Birds and wind share its fade. */
+import type { SeasonId } from '@empire/contracts';
+
+// Band centre, resonance, gust depth/rate and trim against the native canopy.
+const WEATHER = {
+  spring: { hz: 3300, q: .55, depth: 190, rate: .19, trim: .86 },
+  autumn: { hz: 1250, q: .78, depth: 450, rate: .105, trim: .70 },
+  winter: { hz: 640, q: 3.7, depth: 185, rate: .072, trim: .69 },
+} as const;
+
+/** A quiet, stereo outdoor bed on the effects fader. Birds and weather share its combat duck. */
 export class AmbienceBed {
   private leaves?: AudioBuffer;
+  private pink?: AudioBuffer;
+  private season?: SeasonId;
   private wind?: { source: AudioBufferSourceNode; swell: OscillatorNode; gain: GainNode };
+  private weather?: { source: AudioBufferSourceNode; filter: BiquadFilterNode; gust: OscillatorNode; depth: GainNode; trim: GainNode };
   private birdTimer?: number;
   private combat = 0;
 
   constructor(private readonly ctx: BaseAudioContext, private readonly out: AudioNode) {}
 
-  private leafNoise(): AudioBuffer {
+  private airNoise(pink = false): AudioBuffer {
     // Independent air on the two sides. Crossfade the unused tail into the head
     // so the canopy can loop without a pulse or a click at the splice.
     const rate = 16000, length = 4 * rate, overlap = rate / 8;
     const buffer = this.ctx.createBuffer(2, length, rate);
     for (let side = 0; side < 2; side++) {
       const samples = buffer.getChannelData(side);
-      let air = 0;
+      let air = 0, slow = 0, mid = 0, fast = 0;
       for (let i = 0; i < length + overlap; i++) {
-        air += .43 * (Math.random() * 2 - 1 - air);
+        const white = Math.random() * 2 - 1;
+        if (pink) {
+          // Three poles span the octave bands of rain and moving air.
+          slow = .99765 * slow + .099046 * white;
+          mid = .963 * mid + .2965164 * white;
+          fast = .57 * fast + 1.0526913 * white;
+          air = (slow + mid + fast + .1848 * white) * .18;
+        } else air += .43 * (white - air);
         if (i < length) samples[i] = air;
         else {
           const head = i - length, blend = head / overlap;
@@ -30,7 +49,7 @@ export class AmbienceBed {
   start(): void {
     if (this.wind || this.ctx.state === 'closed') return;
     const t = this.ctx.currentTime;
-    this.leaves ??= this.leafNoise();
+    this.leaves ??= this.airNoise();
     const wind = this.ctx.createBufferSource();
     wind.buffer = this.leaves;
     wind.loop = true;
@@ -55,7 +74,50 @@ export class AmbienceBed {
     wind.start(t, Math.random() * this.leaves.duration);
     swell.start(t);
     this.balance(1.25);
+    this.updateWeather();
     this.scheduleBird();
+  }
+
+  setSeasonAmbience(season?: SeasonId): void {
+    if (this.season === season) return;
+    this.season = season;
+    this.updateWeather();
+  }
+
+  private updateWeather(): void {
+    if (!this.wind) return;
+    const profile = this.season && this.season !== 'summer' ? WEATHER[this.season] : undefined;
+    const t = this.ctx.currentTime;
+    if (!profile) {
+      this.weather?.trim.gain.setTargetAtTime(0, t, .65);
+      return;
+    }
+    if (!this.weather) {
+      this.pink ??= this.airNoise(true);
+      const source = this.ctx.createBufferSource(), filter = this.ctx.createBiquadFilter();
+      const gust = this.ctx.createOscillator(), depth = this.ctx.createGain(), trim = this.ctx.createGain();
+      source.buffer = this.pink;
+      source.loop = true;
+      filter.type = 'bandpass';
+      filter.frequency.value = profile.hz;
+      depth.gain.value = profile.depth;
+      gust.frequency.value = profile.rate;
+      trim.gain.value = 0;
+      source.connect(filter).connect(trim).connect(this.wind.gain);
+      gust.connect(depth).connect(filter.frequency);
+      source.onended = () => {
+        source.disconnect(); filter.disconnect(); trim.disconnect(); gust.disconnect(); depth.disconnect();
+      };
+      source.start(t);
+      gust.start(t);
+      this.weather = { source, filter, gust, depth, trim };
+    }
+    const { filter, gust, depth, trim } = this.weather;
+    filter.frequency.setTargetAtTime(profile.hz, t, .55);
+    filter.Q.setTargetAtTime(profile.q, t, .55);
+    gust.frequency.setTargetAtTime(profile.rate, t, .65);
+    depth.gain.setTargetAtTime(profile.depth, t, .65);
+    trim.gain.setTargetAtTime(profile.trim, t, .65);
   }
 
   stop(): void {
@@ -70,6 +132,11 @@ export class AmbienceBed {
     if (end === t) gain.disconnect();
     source.stop(end);
     swell.stop(end);
+    if (this.weather) {
+      this.weather.source.stop(end);
+      this.weather.gust.stop(end);
+      this.weather = undefined;
+    }
   }
 
   setCombatIntensity(level: number): void {
@@ -86,7 +153,7 @@ export class AmbienceBed {
   private scheduleBird(): void {
     this.birdTimer = window.setTimeout(() => {
       if (!this.wind) return;
-      if (this.ctx.state === 'running' && this.combat < .15) this.bird(this.wind.gain);
+      if (this.ctx.state === 'running' && this.combat < .15 && this.season !== 'winter') this.bird(this.wind.gain);
       this.scheduleBird();
     }, (12 + Math.random() * 21) * 1000);
   }

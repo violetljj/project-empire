@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   FogState, GAIA_PLAYER_ID, MatchAnalyticsSchema, PassabilityDomain, ReplayDocumentSchema, SIM_TPS,
   type FormationType, type MapDocument, type SimCommand, type TurretUpgradeId,
@@ -6,6 +6,7 @@ import {
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { milliToTile, tileToMilliCenter } from '@empire/math';
 import { SimEngine } from '../src/engine.js';
+import * as rating from '../src/engine/power-rating.js';
 import type { SimEntity, SimInitConfig } from '../src/types.js';
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
@@ -18,7 +19,7 @@ const players = [0, 1].map(playerId => ({
   playerId, team: playerId, colorIndex: playerId, civId: 'aegis_kingdom', name: 'P' + playerId, isAI: false,
 }));
 
-function field(extra: Placement[], rules: Rules = {}, edit?: (map: MapDocument) => void): SimEngine {
+function field(extra: Placement[], rules: Rules = {}, edit?: (map: MapDocument) => void, seats = players): SimEngine {
   const map: MapDocument = {
     formatVersion: 1, id: 'm13_range', name: 'M13 range', templateId: 'open_plains', seed: 125,
     width: size, height: size, terrain: Array(size * size).fill('grass'), elevation: Array(size * size).fill(1),
@@ -26,7 +27,7 @@ function field(extra: Placement[], rules: Rules = {}, edit?: (map: MapDocument) 
     triggers: [],
   };
   edit?.(map);
-  return new SimEngine(registry, { seed: map.seed, map, players, ...rules });
+  return new SimEngine(registry, { seed: map.seed, map, players: seats, ...rules });
 }
 
 function find(sim: SimEngine, defId: string, ownerId: number): SimEntity {
@@ -91,11 +92,13 @@ describe('M13 siege upgrades and battlefield rules', () => {
       type: 'turret_upgraded', entityId: building.id, ownerId: 0, turretId: turret,
     }));
 
+    const tileX = buildingId === 'castle' ? 21 : 16, tileY = buildingId === 'castle' ? 16 : 14;
     sim.step([order(other), {
       type: 'debug_spawn_entity', playerId: 1, ownerId: 1, defId: target,
-      tileX: buildingId === 'castle' ? 21 : 16, tileY: buildingId === 'castle' ? 16 : 14,
+      tileX, tileY,
     }]);
-    const enemy = find(sim, target, 1);
+    const enemy = sim.entities.roster.liveEntities.find(e => e.ownerId === 1 && e.defId === target &&
+      (e.tileX ?? milliToTile(e.x)) === tileX && (e.tileY ?? milliToTile(e.y)) === tileY)!;
     expect(building.pendingTurretUpgrade).toBeUndefined();
     until(sim, () => (building.turretCooldownTicks ?? 0) > 0 && building.attackCooldownTicks > 0, 10);
     const shots = sim.projectiles.filter(p => p.sourceEntityId === building.id && p.targetEntityId === enemy.id);
@@ -117,6 +120,7 @@ describe('M13 siege upgrades and battlefield rules', () => {
     sim.step([walk(knight, 14, 14)]);
     until(sim, () => knight.chargeReady === true, 40);
     until(sim, () => (knight.stakeSlowTicks ?? 0) > 0, 40);
+    expect(sim.getRenderSnapshot(1).entities.find(e => e.id === knight.id)?.stakeSlowed).toBe(true);
     expect(knight.chargeReady).toBe(false);
     expect(knight.hp).toBe(knight.maxHp - 38);
     expect(stakes.hp).toBe(stakes.maxHp - 45);
@@ -218,9 +222,111 @@ describe('M13 siege upgrades and battlefield rules', () => {
 });
 
 describe('M13 seasons, skirmish options and analytics', () => {
+  it('computes weighted empire strength only for render snapshots, scoring all players in one call', () => {
+    const spy = vi.spyOn(rating, 'computePowerRatings');
+    try {
+      const sim = field([], { retainHistory: false, revealMode: 'explored' });
+      sim.step();
+      sim.computeStateHash();
+      expect(sim.getPlayerView(0)).not.toHaveProperty('powerRating');
+      expect(spy).not.toHaveBeenCalled();
+      const read = () => sim.getRenderSnapshot(-1).players.map(p => p.powerRating!);
+      const [base] = read();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(base!.expansion).toBe(425); // Full map and one town center.
+      const owner = sim.players.get(0)!;
+      const soldier = sim.spawnEntityAtTile('militia', 0, 8, 10, true);
+      sim.spawnEntityAtTile('villager', 0, 8, 11, true);
+      sim.spawnEntityAtTile('trade_cart', 0, 8, 12, true);
+      sim.spawnEntityAtTile('mill', 0, 10, 10, true);
+      sim.spawnEntityAtTile('watch_tower', 0, 14, 14, false);
+      sim.spawnEntityAtTile('sacred_site', GAIA_PLAYER_ID, 18, 18, true).sacredOwnerId = 0;
+      sim.spawnEntityAtTile('trade_waystation', GAIA_PLAYER_ID, 21, 21, true).waystationOwnerId = 0;
+      owner.age = 'feudal';
+      owner.researchedTechIds.add('loom');
+      owner.resources.gold += 25;
+      const hash = sim.computeStateHash();
+      const [stronger, other] = read();
+      expect(sim.computeStateHash()).toBe(hash);
+      const expected = {
+        economy: 160 + 35 + 40 + 35 + (owner.prosperityScore ?? 0) * 8 +
+          Math.floor(Object.values(owner.resources).reduce((a, b) => a + b, 0) / 25),
+        military: 36, technology: 280 + 45 + 12, expansion: 425 + 25 + 220 + 140,
+      };
+      expect(stronger).toEqual({ ...expected, total: Object.values(expected).reduce((a, b) => a + b, 0) });
+      expect(stronger!.total).toBeGreaterThan(other!.total);
+      soldier.veteranRank = 2;
+      soldier.hp = Math.floor(soldier.maxHp / 2);
+      expect(read()[0]!.military).toBe(22);
+      owner.defeated = true;
+      expect(read()[0]).toEqual({ total: 0, economy: 0, military: 0, technology: 0, expansion: 0 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('keeps rally entity targets private to their owner and the observer', () => {
+    const sim = field([place('oak_tree', GAIA_PLAYER_ID, 8, 8)], { revealMode: 'visible' });
+    const tc = find(sim, 'town_center', 0), oak = find(sim, 'oak_tree', GAIA_PLAYER_ID);
+    sim.step([{ type: 'set_rally', playerId: 0, buildingIds: [tc.id], targetEntityId: oak.id,
+      target: { x: oak.x, y: oak.y } }]);
+    const rally = (viewer: number) => sim.getRenderSnapshot(viewer).entities.find(e => e.id === tc.id)!;
+    expect(rally(0).rallyTargetEntityId).toBe(oak.id);
+    expect(rally(-1).rallyTargetEntityId).toBe(oak.id);
+    expect(rally(1)).not.toHaveProperty('rallyTargetEntityId');
+    expect(rally(0)).not.toHaveProperty('stakeSlowed');
+  });
+
+  it('rejects buildings and landmarks inside the treaty zone before spending, and allows exactly 16 tiles', () => {
+    const sim = field([place('villager', 0, 10, 26), place('mill', 0, 6, 6)],
+      { startingResourcesMode: 'deathmatch', treatyMinutes: 5 });
+    const owner = sim.players.get(0)!, before = { ...owner.resources }, builderIds = [find(sim, 'villager', 0).id];
+    const house = { type: 'build', playerId: 0, builderIds, buildingDefId: 'house', tileX: 16, tileY: 31 } as const;
+    const landmark = { type: 'advance_age', playerId: 0, builderIds, buildingId: find(sim, 'town_center', 0).id,
+      branchId: 'feudal_eco_charter', targetAge: 'feudal', landmarkTile: { x: 24, y: 25 } } as const;
+    sim.step([house, landmark]);
+    const rejected = sim.getRenderSnapshot(0).events.filter(e => e.type === 'command_rejected');
+    expect(rejected.map(e => e.reason)).toEqual(['treaty_zone', 'treaty_zone']);
+    expect(owner.resources).toEqual(before);
+    sim.step([{ ...house, tileX: 15 }]);
+    expect(find(sim, 'house', 0).tileX).toBe(15);
+    sim.step([{ type: 'set_diplomacy', playerId: 0, targetPlayerId: 1, stance: 'ally' },
+      { type: 'set_diplomacy', playerId: 1, targetPlayerId: 0, stance: 'ally' }, landmark]);
+    expect(find(sim, 'landmark_feudal_eco', 0).isComplete).toBe(false);
+  });
+
+  it('equips higher-age starts with workers, completed buildings and earlier eligible technologies', () => {
+    const make = (startingAge: 'feudal' | 'castle' | 'imperial') => field([], { startingAge }, map => {
+      map.placements.length = 0;
+      map.playerStarts = [{ playerIndex: 0, tileX: 6, tileY: 6 }, { playerIndex: 1, tileX: 29, tileY: 29 }];
+    }, players.map(p => ({ ...p, civId: p.playerId ? 'solaris_dominion' : 'aurelian_empire' })));
+    for (const [age, minimum, houses] of [['feudal', 5, 2], ['castle', 8, 2], ['imperial', 11, 3]] as const) {
+      const sim = make(age), p = sim.players.get(0)!;
+      const count = (id: string, owner = 0) => sim.entities.roster.liveEntities.filter(e =>
+        e.ownerId === owner && e.defId === id && e.isComplete).length;
+      expect(count('villager')).toBe(minimum);
+      expect(count('house')).toBe(houses);
+      expect(p.population).toBeGreaterThanOrEqual(minimum);
+      expect(p.researchedTechIds.has('loom')).toBe(true);
+      expect(p.researchedTechIds.has('wheelbarrow')).toBe(age !== 'feudal');
+      expect(p.researchedTechIds.has('man_at_arms')).toBe(age !== 'feudal');
+      expect(p.researchedTechIds.has('long_swordsman')).toBe(age === 'imperial');
+      expect(p.researchedTechIds.has('heavy_plow')).toBe(false); // Disabled by Aurelian Empire.
+      expect([...p.researchedTechIds].some(id => registry.getTech(id).exclusiveGroup)).toBe(false);
+      if (age === 'imperial') {
+        for (const id of ['barracks', 'archery_range', 'stable', 'blacksmith', 'siege_workshop']) expect(count(id)).toBe(1);
+        expect(count('stable', 1)).toBe(0); // Solaris Dominion has no stable.
+        expect(sim.players.get(1)!.researchedTechIds.has('heavy_plow')).toBe(true);
+        expect(sim.computeStateHash()).toBe(make(age).computeStateHash());
+      }
+    }
+  });
+
   it('rotates all seasons, regenerates berries, crosses a frozen river and thaws to a safe shore on replay', () => {
-    const make = () => field([place('villager', 0, 14, 17), place('berry_bush', GAIA_PLAYER_ID, 4, 10)],
+    const make = () => field([place('villager', 0, 14, 17), place('berry_bush', GAIA_PLAYER_ID, 4, 10),
+      place('fishing_boat', 0, 22, 7), place('transport_ship', 0, 17, 26)],
       { seasonsEnabled: true }, map => {
+        map.terrain[7 * size + 22] = 'shallow_water';
         for (let y = 0; y < size; y++) {
           map.terrain[y * size + 16] = 'shallow_water';
           map.terrain[y * size + 17] = 'deep_water';
@@ -251,10 +357,24 @@ describe('M13 seasons, skirmish options and analytics', () => {
     expect(sim.getPlayerView(0)).toMatchObject({ season: 'winter', waterFrozen: true });
     expect(crossable()).toBe(true);
     expect(sim.nav.isWalkable(24, 17, PassabilityDomain.LAND)).toBe(false);
-    sim.step([walk(worker, 17, 17)]);
+    const boat = find(sim, 'fishing_boat', 0), ship = find(sim, 'transport_ship', 0);
+    expect([milliToTile(boat.x), milliToTile(boat.y)]).toEqual([23, 7]);
+    expect(boat.waypoints).toEqual([]);
+    expect(boat.frozenLocked).toBeUndefined();
+    expect(sim.getRenderSnapshot(-1).entities.find(e => e.id === ship.id)?.frozenLocked).toBe(true);
+    const lockedHash = sim.computeStateHash();
+    ship.frozenLocked = undefined;
+    expect(sim.computeStateHash()).not.toBe(lockedHash);
+    ship.frozenLocked = true;
+    sim.step([walk(worker, 17, 17), walk(ship, 17, 30)]);
     until(sim, () => milliToTile(worker.x) === 17, 100);
+    expect([ship.x, ship.y]).toEqual([tileToMilliCenter(17), tileToMilliCenter(26)]);
     toTick(sim, 18723);
     expect(sim.getRenderSnapshot(0).waterFrozen).toBe(false);
+    expect(ship.frozenLocked).toBeUndefined();
+    expect(sim.getRenderSnapshot(-1).entities.find(e => e.id === ship.id)).not.toHaveProperty('frozenLocked');
+    sim.step([walk(ship, 17, 30)]);
+    until(sim, () => milliToTile(ship.y) > 26, 40);
     expect(crossable()).toBe(false);
     const x = milliToTile(worker.x), y = milliToTile(worker.y);
     expect(sim.nav.isWalkable(x, y, PassabilityDomain.LAND)).toBe(true);
@@ -339,13 +459,14 @@ describe('M13 seasons, skirmish options and analytics', () => {
       return sim.computeStateHash();
     };
     const normal = make(true), fast = make(false);
+    const enemyUnits = normal.entities.roster.units.filter(e => e.ownerId === 1).length;
     expect(run(normal)).toBe(run(fast));
     const analytics = MatchAnalyticsSchema.parse(normal.getMatchAnalytics());
     expect(analytics.sampleIntervalTicks).toBe(600);
     const team = analytics.players.find(p => p.playerId === 0)!;
     const opponent = analytics.players.find(p => p.playerId === 1)!;
     expect(team.unitsKilled).toBe(1);
-    expect(opponent.unitsLost).toBe(1);
+    expect(opponent.unitsLost).toBe(enemyUnits);
     expect(team.buildingsDestroyed).toBe(1);
     expect(opponent.buildingsLost).toBeGreaterThanOrEqual(1);
     expect(team.resourcesCollected.food).toBeGreaterThan(0);

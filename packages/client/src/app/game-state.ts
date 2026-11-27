@@ -152,6 +152,7 @@ export function getMarketFeePercent(player: PlayerHudState): number {
 
 export function sendCommand(command: SimCommand): void {
   if (game.readOnly) return;
+  if (game.latestSnapshot && game.latestSnapshot.viewerPlayerId !== 0 && command.type !== 'set_player_autopilot') return;
   if (!game.worker) return;
   if (game.matchEnded && !command.type.startsWith('debug_')) return;
   const msg: ClientToWorkerMsg = { type: 'command', command };

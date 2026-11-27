@@ -1,3 +1,4 @@
+import type { TurretUpgradeId } from '@empire/contracts';
 import { FoleyVoices, BELL, STEEL } from './foley-voices.js';
 import { buildingFoley, unitFoley } from './building-foley.js';
 
@@ -119,6 +120,72 @@ export class FoleySynth extends FoleyVoices {
       const root = 196 * p;
       this.horn(t, root, 1.2, 0.17);
       this.horn(t + 0.11, root * 1.5, 1.05, 0.14);
+    });
+  }
+
+  playIceTransition(frozen: boolean): void {
+    if (frozen) {
+      this.cue('ice-crack', .5, (t, p) => {
+        this.friction(t, .032, 5600, 1700, .21, 'highpass');
+        this.tone(t + .009, 1950 * p, .24, .071, 540 * p);
+        this.friction(t + .073, .053, 3800, 1260, .14);
+        this.tone(t + .077, 980 * p, .25, .048, 270 * p);
+      });
+    } else {
+      this.cue('ice-thaw', .5, (t, p) => {
+        this.friction(t, .54, 2300, 780, .12, 'bandpass', .075);
+        this.tone(t + .063, 690 * p, .086, .047, 1140 * p);
+        this.tone(t + .235, 520 * p, .11, .042, 920 * p);
+        this.tone(t + .371, 610 * p, .104, .033, 1020 * p);
+      });
+    }
+  }
+
+  playTreatyTick(): void {
+    this.cue('treaty-tick', .07, (t, p) => {
+      this.tone(t, 1370 * p, .046, .066);
+      this.tone(t, 2380 * p, .018, .029);
+    }, 0);
+  }
+
+  playTreatyHorn(): void {
+    this.cue('treaty-horn', 1.5, (t, p) => {
+      this.horn(t, 110 * p, .36, .17);
+      this.horn(t + .28, 146.83 * p, .34, .17);
+      this.horn(t + .56, 164.81 * p, 1.07, .19);
+      this.horn(t + .61, 82.405 * p, .96, .10);
+    }, 0);
+  }
+
+  playTurretComplete(id: TurretUpgradeId): void {
+    if (id === 'cannon') {
+      this.cue('turret-cannon', .45, (t, p) => {
+        this.timber(t, 130 * p, .080);
+        this.tone(t + .107, 90 * p, .68, .22, 39 * p);
+        this.friction(t + .112, .61, 1680, 100, .38, 'lowpass');
+      });
+    } else if (id === 'boiling_oil') {
+      this.cue('turret-oil', .45, (t, p) => {
+        this.friction(t, .65, 1250, 4200, .24, 'bandpass', .08);
+        for (let i = 0; i < 4; i++) {
+          this.tone(t + .07 + .094 * i, (252 + 33 * i) * p, .06, .054, (410 + 47 * i) * p);
+        }
+      });
+    } else {
+      this.cue('turret-springald', .45, (t, p) => {
+        for (let i = 0; i < 4; i++) {
+          this.timber(t + i * .061, (180 + 25 * i) * p, .061);
+        }
+        this.pluck(t + .266, 430 * p, .10, .41);
+      });
+    }
+  }
+
+  playAmbushStrike(): void {
+    this.cue('ambush-strike', .25, (t, p) => {
+      this.friction(t, .103, 1300, 6250, .24, 'bandpass', .032);
+      this.modes(t + .072, 740 * p, .086, STEEL);
+      this.tone(t + .073, 210 * p, .145, .127, 74 * p);
     });
   }
 

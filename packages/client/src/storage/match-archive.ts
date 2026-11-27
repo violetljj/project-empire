@@ -3,6 +3,7 @@ import { BrowserStorageAdapter } from './indexeddb-storage.js';
 
 const INDEX = 'match-archive-index';
 const RECORDS = 'match-archive-replays';
+export const AUTOSAVE_ID = 'autosave';
 
 export type ArchiveKind = 'save' | 'replay';
 
@@ -47,20 +48,23 @@ function readSummary(text: string | null, id: string): ArchiveSummary | null {
   } catch { return null; }
 }
 
+function summarize(replay: ReplayDocument, id: string, kind: ArchiveKind, name: string): ArchiveSummary {
+  return {
+    id, kind, name, savedAt: Date.now(),
+    finalTick: archiveFinalTick(replay), mapTemplateId: replay.mapTemplateId,
+    playerCivId: replay.players.find(player => player.playerId === 0)?.civId ?? '',
+  };
+}
+
 export class MatchArchive {
   private readonly transient = new Map<string, ArchiveSummary>();
 
   constructor(private readonly storage: IStorageAdapter = new BrowserStorageAdapter()) {}
 
   async save(replay: ReplayDocument, kind: ArchiveKind, name?: string): Promise<ArchiveEntry> {
-    const savedAt = Date.now();
-    const id = globalThis.crypto.randomUUID?.() ?? `${savedAt}-${globalThis.crypto.getRandomValues(new Uint32Array(2)).join('-')}`;
+    const id = globalThis.crypto.randomUUID?.() ?? `${Date.now()}-${globalThis.crypto.getRandomValues(new Uint32Array(2)).join('-')}`;
     const label = kind === 'save' ? '战场存档' : '对局录像';
-    const summary: ArchiveSummary = {
-      id, kind, savedAt, name: name?.trim() || label,
-      finalTick: archiveFinalTick(replay), mapTemplateId: replay.mapTemplateId,
-      playerCivId: replay.players.find(player => player.playerId === 0)?.civId ?? '',
-    };
+    const summary = summarize(replay, id, kind, name?.trim() || label);
     // The index is small, so listing the library never needs to load the command logs.
     await this.storage.setItem(RECORDS, id, JSON.stringify(replay));
     try {
@@ -83,7 +87,8 @@ export class MatchArchive {
     const stored = await Promise.all(keys.map(async id => readSummary(await this.storage.getItem(INDEX, id), id)));
     const summaries = [...stored, ...this.transient.values()];
     return summaries.flatMap(summary => summary ? [this.withVisibility(summary)] : [])
-      .sort((a, b) => b.savedAt - a.savedAt || a.id.localeCompare(b.id));
+      .sort((a, b) => Number(b.id === AUTOSAVE_ID) - Number(a.id === AUTOSAVE_ID)
+        || b.savedAt - a.savedAt || a.id.localeCompare(b.id));
   }
 
   async read(id: string): Promise<ArchiveEntry | null> {
@@ -107,7 +112,14 @@ export class MatchArchive {
   }
 }
 
-export const matchArchive = new MatchArchive();
+const browserStorage = new BrowserStorageAdapter();
+export const matchArchive = new MatchArchive(browserStorage);
+
+/** Called from the simulation worker so large replay documents stay off the render thread. */
+export function saveAutomaticMatch(replay: ReplayDocument): Promise<boolean> {
+  const summary = summarize(replay, AUTOSAVE_ID, 'save', '自动存档');
+  return browserStorage.writeCheckpoint(AUTOSAVE_ID, RECORDS, JSON.stringify(replay), INDEX, JSON.stringify(summary));
+}
 
 export function saveArchiveEntry(replay: ReplayDocument, kind: ArchiveKind, name?: string): Promise<ArchiveEntry> {
   return matchArchive.save(replay, kind, name);

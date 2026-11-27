@@ -16,7 +16,7 @@ import type { SimEntity, SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
 import { buildingCompleted, rebuildResolvedDefs } from './entity-lifecycle.js';
-import { isTreatyProtected } from './match-setup.js';
+import { isTreatyBuildBlocked, isTreatyProtected } from './match-setup.js';
 import { deferOrder, issueQueuedSelection } from './order-queue.js';
 import { cancelMarch, marchingUnits, orderUngarrison } from './unit-orders.js';
 
@@ -34,6 +34,12 @@ function spendResources(player: SimPlayerState, cost: ResourceBundle): void {
   player.resources.wood -= cost.wood;
   player.resources.gold -= cost.gold;
   player.resources.stone -= cost.stone;
+}
+
+function rejectTreatySite(engine: SimEngine, state: EngineState, player: SimPlayerState, x: number, y: number, def: EntityDef): boolean {
+  if (!isTreatyBuildBlocked(engine, state, player, x, y, def.footprint.tilesX ?? 1, def.footprint.tilesY ?? 1)) return false;
+  state.pendingEvents.push({ type: 'command_rejected', tick: engine.tick, playerId: player.playerId, reason: 'treaty_zone' });
+  return true;
 }
 
 function buildersFor(engine: SimEngine, player: SimPlayerState, ids: readonly EntityId[], site: EntityDef): SimEntity[] {
@@ -285,6 +291,7 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(bDef.age)) return;
       const builders = buildersFor(engine, player, cmd.builderIds, bDef);
       if (!builders.length) return;
+      if (rejectTreatySite(engine, state, player, cmd.tileX, cmd.tileY, bDef)) return;
       const w = bDef.footprint.tilesX ?? 2;
       const h = bDef.footprint.tilesY ?? 2;
       if (!engine.nav.canPlaceBuilding(cmd.tileX, cmd.tileY, w, h, bDef.footprint.placementRule)) {
@@ -403,6 +410,7 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
         const landmark = landmarkForSite(engine, player, ageDef, cmd.landmarkTile, cmd.branchId);
         if (!landmark) return;
         const { x, y } = cmd.landmarkTile;
+        if (rejectTreatySite(engine, state, player, x, y, landmark)) return;
         spendResources(player, ageDef.advanceCost);
         const site = engine.spawnEntityAtTile(landmark.id, player.playerId, x, y, false);
         site.landmarkAgeTarget = cmd.targetAge;

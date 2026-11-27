@@ -1,0 +1,24 @@
+#sel-inspector:has(.sel-tactics) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.sel-tactics {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.sel-tactics .stat-chip {
+  padding: 2px 5px;
+  font: 600 10px/1.25 var(--font-sans);
+  white-space: nowrap;
+}
+
+.sel-stat-grid .stat-chip small { color: var(--gold-hi); font-size: 10px; }
+.sel-tactics .tactic-terrain, .sel-tactics .tactic-gold { color: #f0d59b; background: #98743830; }
+.sel-tactics .tactic-cover { color: #c2dfa9; background: #406c3d4a; }
+.sel-tactics .tactic-water { color: #b3d9ef; background: #3c718142; }
+.sel-tactics .tactic-formation { color: #c9d5ea; background: #54678742; }
+.sel-tactics .tactic-danger { color: #efbc9c; background: #8f4a3447; }

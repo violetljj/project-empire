@@ -20,6 +20,7 @@ export class IsometricCameraRig {
   private readonly mapHeight: number;
   private readonly raycaster = new THREE.Raycaster();
   private readonly screenPoint = new THREE.Vector2();
+  private readonly projected = new THREE.Vector3();
   private readonly triangle = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] as const;
   private readonly hit = new THREE.Vector3();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.75);
@@ -281,12 +282,11 @@ export class IsometricCameraRig {
     };
   }
 
-  projectWorldToScreen(pos: THREE.Vector3, rect: DOMRect): { x: number; y: number } {
-    const v = pos.clone().project(this.camera);
-    return {
-      x: rect.left + (v.x * 0.5 + 0.5) * rect.width,
-      y: rect.top + (-v.y * 0.5 + 0.5) * rect.height,
-    };
+  projectWorldToScreen(pos: THREE.Vector3, rect: DOMRect, out = { x: 0, y: 0 }): { x: number; y: number } {
+    const v = this.projected.copy(pos).project(this.camera);
+    out.x = rect.left + (v.x * 0.5 + 0.5) * rect.width;
+    out.y = rect.top + (-v.y * 0.5 + 0.5) * rect.height;
+    return out;
   }
 
   getVisibleWorldBounds(_rect: DOMRect): [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] | null {

@@ -1,4 +1,4 @@
-import type { AgeId, ArchStyleId } from '@empire/contracts';
+import type { AgeId, ArchStyleId, SeasonId, TurretUpgradeId } from '@empire/contracts';
 import { AmbienceBed } from './ambience-bed.js';
 import { FoleySynth, type GunpowderSound } from './foley-synth.js';
 export type { GunpowderSound } from './foley-synth.js';
@@ -20,6 +20,8 @@ export class SoundEngine {
   private parked = false;
   private combatIntensity = 0;
   private countdownTension = 0;
+  private season?: SeasonId;
+  private waterFrozen?: boolean;
 
   constructor() {
     if (typeof window === 'undefined') return;
@@ -83,6 +85,7 @@ export class SoundEngine {
         this.music.setCombatIntensity(this.combatIntensity);
         this.music.setCountdownTension(this.countdownTension);
         this.ambience.setCombatIntensity(this.combatIntensity);
+        this.ambience.setSeasonAmbience(this.season);
         this.ctx.onstatechange = () => this.syncPlayback();
       } catch {
         // An unavailable audio device leaves gameplay usable; retry on the next gesture.
@@ -139,6 +142,17 @@ export class SoundEngine {
     this.music?.setCountdownTension(level);
   }
 
+  setSeasonAmbience(season?: SeasonId, waterFrozen?: boolean): void {
+    const frozen = season ? waterFrozen === true : undefined;
+    if (this.season === season && this.waterFrozen === frozen) return;
+    if (this.waterFrozen !== undefined && frozen !== undefined && this.waterFrozen !== frozen) {
+      this.sfx?.playIceTransition(frozen);
+    }
+    this.waterFrozen = frozen;
+    this.season = season;
+    this.ambience?.setSeasonAmbience(season);
+  }
+
   setCombatIntensity(level: number): void {
     this.combatIntensity = volume(level, 0);
     this.music?.setCombatIntensity(this.combatIntensity);
@@ -182,6 +196,10 @@ export class SoundEngine {
   playWorkTick(kind: 'wood' | 'mine' | 'food' | 'build'): void { this.sfx?.playWorkTick(kind); }
   playError(): void { this.sfx?.playError(); }
   playTownBell(): void { this.sfx?.playTownBell(); }
+  playTreatyTick(): void { this.sfx?.playTreatyTick(); }
+  playTreatyHorn(): void { this.sfx?.playTreatyHorn(); }
+  playTurretComplete(id: TurretUpgradeId): void { this.sfx?.playTurretComplete(id); }
+  playAmbushStrike(): void { this.sfx?.playAmbushStrike(); }
   playGateToggle(): void { this.sfx?.playGateToggle(); }
   playTributeCoins(): void { this.sfx?.playTributeCoins(); }
   playDiplomacyHorn(stance: 'ally' | 'neutral' | 'enemy'): void { this.sfx?.playDiplomacyHorn(stance); }

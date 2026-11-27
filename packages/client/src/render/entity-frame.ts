@@ -42,6 +42,8 @@ export class EntityFrame {
 
   clear(): void { this.rendered.length = 0; }
 
+  get visibleNodes(): readonly EntityVisualNode[] { return this.rendered; }
+
   update(node: EntityVisualNode): boolean {
     const { root, targetPos, prevPos, motion, entity, groundMarks, normal } = node;
     const wasRendered = root.visible, wasInView = node.inView;

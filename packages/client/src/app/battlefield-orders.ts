@@ -28,16 +28,19 @@ export function cancelWallConstruction(ids: readonly number[]): void {
 
 export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolean): void {
   const owner = game.latestSnapshot?.players.find(p => p.playerId === 0);
-  const builders = getSelectedEntities().filter(e => e.ownerId === 0 && registry.getEntity(e.defId).tags.includes('villager')).map(e => e.id);
-  if (!owner || !game.worker || !builders.length) return;
-  const cost = registry.resolveEntityDef(defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
-    new Set(Object.values(owner.chosenAgeBranches ?? {}))).cost!;
+  if (!owner || !game.worker || game.readOnly || game.matchEnded) return;
+  const def = registry.resolveEntityDef(defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
+    new Set(Object.values(owner.chosenAgeBranches ?? {})));
+  const civ = registry.getCivilization(owner.civId);
+  const builders = getSelectedEntities().filter(e => canBuildWith(e, def, civ)).map(e => e.id);
+  if (!builders.length) return;
+  const cost = def.cost!;
   const budget = Math.min(...(['food', 'wood', 'gold', 'stone'] as const).filter(r => cost[r] > 0)
     .map(r => Math.floor(owner.resources[r] / cost[r])));
   const tiles = path.filter(p => canPlaceBuildingPreview(p.x, p.y, 1, 1)).slice(0, budget);
   if (!tiles.length) {
     sound.playError();
-    showToast(budget < 1 ? '资源不足，无法建造这段城墙' : '这段路径没有可建造的空格', 'warn');
+    showToast(budget < 1 ? `资源不足，无法铺设${def.displayName}` : '这段路径没有可建造的空格', 'warn');
     return;
   }
   if (!keepBuilding) cancelWallConstruction(builders);

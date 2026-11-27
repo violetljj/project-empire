@@ -1,0 +1,81 @@
+.production-strip-slot {
+  position: absolute;
+  z-index: 6;
+  inset-inline-start: var(--edge);
+  top: 25%;
+  bottom: 32%;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.production-strip-slot:has(> [hidden]) { display: none; }
+#orders-dock { anchor-name: --production-orders; }
+#control-group-bar { anchor-name: --production-groups; }
+@supports (top: anchor(--production-groups bottom)) {
+  .production-strip-slot {
+    top: max(22%, calc(anchor(--production-groups bottom, 120px) + 10px));
+    bottom: max(24%, calc(anchor(--production-orders top, 24%) + 8px));
+  }
+}
+#hud:has(#production-strip:not([hidden])):has(#observer-bar:not([hidden])) #event-ticker {
+  inset-inline-start: calc(var(--edge) + 56px);
+}
+#production-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  max-height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: var(--glass-strong);
+  box-shadow: var(--sheen), var(--shadow-float);
+  pointer-events: auto;
+  scrollbar-width: thin;
+}
+#production-strip button {
+  --work-progress: 0%;
+  --work-color: var(--gold-hi);
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 3px;
+  border: 0;
+  border-radius: 50%;
+  color: var(--work-color);
+  background: conic-gradient(var(--work-color) var(--work-progress), var(--gold-lo) 0);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .11);
+}
+#production-strip button[data-kind="tech"] { --work-color: #a8d5d0; }
+#production-strip button[data-kind="age"] { --work-color: #ffcf73; }
+#production-strip button[data-kind="turret"] { --work-color: #e5ac93; }
+#production-strip button:is(:hover, :focus-visible) { outline: 1px solid var(--ivory); outline-offset: 1px; }
+#production-strip .work-emblem {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 50%;
+  background: radial-gradient(at 30% 20%, var(--medal-hi), var(--base-1));
+}
+#production-strip .hud-svg { width: 17px; height: 17px; }
+#production-strip img { width: 100%; height: 100%; object-fit: cover; }
+#production-strip small {
+  position: absolute;
+  bottom: -1px;
+  inset-inline-end: -2px;
+  padding: 1px 3px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--base-1);
+  color: var(--ivory);
+  font: 700 10px/1 var(--figures);
+}
+#production-strip small:empty { display: none; }

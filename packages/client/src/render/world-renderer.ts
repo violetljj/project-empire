@@ -27,6 +27,7 @@ import { SceneryFog } from './scenery-fog.js';
 import { SelectionRings } from './selection-rings.js';
 import { MapScenery } from './map-scenery.js';
 import { isTreeResource } from './cultural-scenery.js';
+import { RallyVisuals } from './rally-visuals.js';
 import { QueuePathVisuals } from './queue-path-visuals.js';
 import { RiverReflections } from './river-reflections.js';
 import { ResourceVisual } from './resource-visuals.js';
@@ -96,13 +97,15 @@ export class WorldRenderer {
   private readonly reflections: RiverReflections;
   private readonly deaths = new EntityDeathFx();
   private fogGrid: Uint8Array | null = null;
-  private readonly rallyMarker: THREE.Group;
+  private readonly rally: RallyVisuals;
+  private viewerPlayerId = -1;
   private readonly foundations = new BuildingFoundations();
   private readonly buildGhost: BuildingGhost;
   private wallDefId: string | null = null;
   private previewOrder: string | null = null;
   private culledGeneration = -1;
   private hoveredEntityId: EntityId | null = null;
+  private readonly markedSelection: EntityId[] = [];
   private lastSnapshotTime = performance.now();
   private snapshotIntervalMs = SIM_TICK_MS;
   private lastTick: number | null = null;
@@ -163,21 +166,7 @@ export class WorldRenderer {
     this.abilityFx = new AbilityFx(this.scene, this.terrain, this.vfx, (x, z) => addMinimapEdict(this.map, x, z));
     this.evolution = new EvolutionVisuals(registry, assets, this.sceneryFog, this.post, this.vfx);
 
-    this.rallyMarker = new THREE.Group();
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.03, 0.03, 1.35, 6),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }),
-    );
-    pole.position.y = 0.675;
-    const flag = new THREE.Mesh(
-      new THREE.BoxGeometry(0.48, 0.28, 0.04, 6, 1, 1),
-      new THREE.MeshStandardMaterial({ color: 0xf6e05e, emissive: 0x5c4a08 }),
-    );
-    flag.position.set(0.24, 1.15, 0);
-    this.atmosphere.bindPennant(flag);
-    this.rallyMarker.add(pole, flag);
-    this.rallyMarker.visible = false;
-    this.scene.add(this.rallyMarker);
+    this.rally = new RallyVisuals(this.scene, this.terrain, registry, map.width, this.atmosphere);
 
     this.buildGhost = new BuildingGhost(this.terrain, map, assets, registry);
     this.scene.add(this.buildGhost.group);
@@ -209,20 +198,7 @@ export class WorldRenderer {
     this.hoveredEntityId = id;
     if (id !== null) {
       const next = this.entityNodes.get(id);
-      if (next) next.hoverRing.visible = next.root.visible && !next.selectionRing.visible;
-    }
-  }
-
-  private updateRallyMarker(selected: ReadonlySet<EntityId>): void {
-    this.rallyMarker.visible = false;
-    for (const id of selected) {
-      const node = this.entityNodes.get(id);
-      if (node?.entity.rallyX === undefined || node.entity.rallyY === undefined) continue;
-      const x = node.entity.rallyX / MILLI_TILE;
-      const z = node.entity.rallyY / MILLI_TILE;
-      this.rallyMarker.visible = true;
-      this.rallyMarker.position.set(x, this.terrain.getWaterHeightAtWorld(x, z), z);
-      return;
+      if (next) next.hoverRing.visible = !next.selectionRing.visible;
     }
   }
 
@@ -282,6 +258,7 @@ export class WorldRenderer {
     this.lastTick = snapshot.tick;
     this.lastSnapshotTime = now;
     this.fogGrid = snapshot.fogGrid;
+    this.viewerPlayerId = snapshot.viewerPlayerId;
     this.evolution.tiers.research(snapshot.players);
     this.terrain.updateFog(snapshot.fogGrid);
     this.buildGhost.syncSnapshot(snapshot);
@@ -456,7 +433,14 @@ export class WorldRenderer {
     }
     this.vfx.syncTactics(snapshot, this.entityNodes, this.terrain.getWaterHeightAtWorld);
     this.abilityFx.sync(snapshot, this.entityNodes);
-    this.updateRallyMarker(selectedIds);
+    this.rally.sync(selectedIds, this.entityNodes, this.viewerPlayerId, this.index.players);
+    this.rememberSelection(selectedIds);
+  }
+
+  private rememberSelection(ids: ReadonlySet<EntityId>): void {
+    let i = 0;
+    for (const id of ids) this.markedSelection[i++] = id;
+    this.markedSelection.length = i;
   }
 
   private readonly projectileImpact = (x: number, z: number, kind: 'arrow' | 'siege' | 'cannonball' | 'fire_stream'): void => {
@@ -617,22 +601,34 @@ export class WorldRenderer {
     selectedIds: ReadonlySet<EntityId>,
     hoverBadge?: HoverBadgeInfo | null,
   ): void {
-    let selectionChanged = false;
-    for (const node of this.entityNodes.values()) {
-      const id = node.entity.id;
-      const selected = selectedIds.has(id);
-      if (node.selectionRing.visible !== selected) {
-        selectionChanged = true;
-        this.updateInfluence(node, selected);
-      }
-      node.selectionRing.visible = selected;
-      node.hoverRing.visible = !selected && this.hoveredEntityId === id;
+    // Snapshots initialize new nodes and setHoveredEntity handles cursor changes.
+    // Between snapshots only selection edits can change the remaining markers.
+    let selectionChanged = this.markedSelection.length !== selectedIds.size;
+    for (let i = 0; i < this.markedSelection.length; i++) {
+      const id = this.markedSelection[i]!;
+      if (selectedIds.has(id)) continue;
+      selectionChanged = true;
+      const node = this.entityNodes.get(id);
+      if (!node) continue;
+      node.selectionRing.visible = false;
+      node.hoverRing.visible = this.hoveredEntityId === id;
+      this.updateInfluence(node, false);
     }
     if (selectionChanged) {
-      this.updateRallyMarker(selectedIds);
+      for (const id of selectedIds) {
+        const node = this.entityNodes.get(id);
+        if (!node || node.selectionRing.visible) continue;
+        node.selectionRing.visible = true;
+        node.hoverRing.visible = false;
+        this.updateInfluence(node, true);
+      }
+      this.rememberSelection(selectedIds);
+      this.rally.sync(selectedIds, this.entityNodes, this.viewerPlayerId, this.index.players);
       this.queuePaths.select(selectedIds);
     }
-    this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, this.entityNodes, selectedIds, hoverBadge, this.hoveredEntityId);
+    const drawn = this.culledGeneration === this.index.generation ? this.entityFrame.visibleNodes : this.entityNodes.values();
+    this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, drawn, selectedIds, hoverBadge,
+      this.hoveredEntityId, hoverBadge && this.entityNodes.get(hoverBadge.entityId));
   }
 
   private spawnFootstep(node: EntityVisualNode): void {
@@ -712,6 +708,7 @@ export class WorldRenderer {
   dispose(): void {
     this.seasons?.dispose();
     this.queuePaths.dispose();
+    this.rally.dispose();
     this.abilityFx.dispose();
     this.deaths.dispose();
     for (const node of this.entityNodes.values()) this.releaseNode(node);
