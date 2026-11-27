@@ -8,6 +8,7 @@ import { distMilli, tileToMilliCenter } from '@empire/math';
 import { SimEngine, type SimEntity } from '../src/index.js';
 import { FlowFieldCache } from '../src/nav/flow-field.js';
 import { FormationPlanner } from '../src/nav/formation.js';
+import { clearSweep } from '../src/nav/clearance.js';
 
 const { LAND, WATER, SHALLOW, AIR } = PassabilityDomain;
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
@@ -64,6 +65,20 @@ function distanceToWallSquared(x: number, y: number, left: number, top: number, 
 }
 
 describe('deterministic navigation', () => {
+  it('sweeps short steps past tangent walls and enforces corner permissions', () => {
+    const { nav } = createSim();
+    nav.stampObstacle(6, 5, 1, 1, 1, 1);
+    const enemy = { mask: LAND, team: 0, radius: 0 };
+    const ally = { ...enemy, team: 1 };
+    const a = center(5, 5), b = center(6, 6);
+    expect(clearSweep(nav, a, b, enemy)).toBe(false);
+    expect(clearSweep(nav, a, b, ally)).toBe(true);
+    expect(clearSweep(nav, a, b, { ...ally, excludedTiles: new Set([nav.index(5, 6)]) })).toBe(false);
+    const from = { x: 5650, y: 5400 }, to = { x: 5650, y: 5600 };
+    expect(clearSweep(nav, from, to, { ...enemy, radius: 350 })).toBe(true);
+    expect(clearSweep(nav, from, to, { ...enemy, radius: 351 })).toBe(false);
+  });
+
   it('moves 40 units around a wall and through its two-tile opening, then stays at rest', () => {
     const sim = createSim();
     const goal = center(36, 10);

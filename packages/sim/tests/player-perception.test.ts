@@ -74,3 +74,23 @@ it('counts shared exploration once and retains personal discoveries through dipl
   update();
   expect(view[4 * width + 26]).toBe(FogState.EXPLORED);
 });
+
+it('keeps overlapping sight until the last source moves, changes owner, or disappears', () => {
+  const sim = field();
+  const first = sim.spawnEntityAtTile('scout_cavalry', 0, 8, 8, true);
+  const second = sim.spawnEntityAtTile('scout_cavalry', 0, 9, 8, true);
+  const cell = 8 * sim.map.width + 8;
+  const grid = sim.fog.getPlayerGrid(0);
+  const update = () => sim.fog.update(sim.entities.values(), sim.players, registry);
+  update();
+  first.x += 30_000;
+  update();
+  expect(grid[cell]).toBe(FogState.VISIBLE);
+  second.ownerId = 1;
+  update();
+  expect(grid[cell]).toBe(FogState.EXPLORED);
+  expect(sim.fog.getPlayerGrid(1)[cell]).toBe(FogState.VISIBLE);
+  sim.entities.delete(second.id);
+  update();
+  expect(sim.fog.getPlayerGrid(1)[cell]).toBe(FogState.EXPLORED);
+});

@@ -165,6 +165,8 @@ export class SimEngine {
   tick = 0;
 
   get debugFlags(): Readonly<DebugFlags> { return this.state.flags; }
+  /** Authoritative finish, retained even after a viewer consumes its event queue. */
+  get officialResult() { return this.state.gameOver; }
 
   constructor(registry: ContentRegistry, config: SimInitConfig) {
     this.registry = registry;

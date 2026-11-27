@@ -187,13 +187,41 @@ export function aroundParked(
     function point(id: number): Vec2i {
       return { x: x0 + (id % width) * step, y: y0 + Math.floor(id / width) * step };
     }
+    // All eight lattice edges are at most one step from their origin on each axis.
+    // Cache only unconditional clearance. A tile with a nearby obstacle or disc
+    // still gets the original directed segment test, including overlap escape rules.
+    const clearance = new Uint8Array(nav.width * nav.height);
+    function openEdges(p: Vec2i): number {
+      const tx = milliToTile(p.x), ty = milliToTile(p.y);
+      const key = ty * nav.width + tx;
+      if (clearance[key]) return clearance[key]!;
+      let flags = 1; // evaluated
+      let empty = true;
+      for (let y = Math.max(0, ty - 1); empty && y <= Math.min(nav.height - 1, ty + 1); y++) {
+        for (let x = Math.max(0, tx - 1); x <= Math.min(nav.width - 1, tx + 1); x++) {
+          if (cells.has(y * nav.width + x)) { empty = false; break; }
+        }
+      }
+      if (empty) flags |= 2;
+      const pad = Math.ceil((step + profile.radius) / MILLI_TILE);
+      let walkable = true;
+      for (let y = ty - pad; walkable && y <= ty + pad; y++) {
+        for (let x = tx - pad; x <= tx + pad; x++) {
+          if (!nav.isWalkable(x, y, profile.mask, profile.team, profile.excludedTiles)) { walkable = false; break; }
+        }
+      }
+      if (walkable) flags |= 4;
+      clearance[key] = flags;
+      return flags;
+    }
+    const candidate = { x: 0, y: 0 };
     for (let expanded = 0; entries > 0 && expanded < budget; expanded++) {
       while (!buckets[priority]?.length) priority++;
       const id = buckets[priority]!.pop()!;
       entries--;
       const x = id % width;
       const y = Math.floor(id / width);
-      const p = point(id);
+      const p = { x: x0 + x * step, y: y0 + y * step };
       if (Math.abs(x - targetX) <= 2 && Math.abs(y - targetY) <= 2 && canPass(start, p)) {
         const path: Vec2i[] = [];
         let anchor: Vec2i = start;
@@ -217,12 +245,18 @@ export function aroundParked(
         }
         return corners;
       }
-      for (const [dx, dy] of neighbors) {
+      const clear = openEdges(p);
+      for (let n = 0; n < neighbors.length; n++) {
+        const dx = neighbors[n]![0], dy = neighbors[n]![1];
         const nx = x + dx;
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
         const child = ny * width + nx;
-        if (parent(child) !== -1 || !canPass(point(child), p)) continue;
+        if (dense ? dense[child] !== 0 : sparse!.has(child)) continue;
+        candidate.x = p.x + dx * step;
+        candidate.y = p.y + dy * step;
+        if (!(clear & 2) && !clearPeople(candidate, p)) continue;
+        if (!(clear & 4) && !clearSweep(nav, candidate, p, profile)) continue;
         link(child, id);
         const rank = Math.abs(nx - targetX) + Math.abs(ny - targetY);
         (buckets[rank] ??= []).push(child);
