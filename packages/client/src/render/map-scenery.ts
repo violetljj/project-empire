@@ -243,9 +243,9 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
         if (step <= drop || wet(map.terrain[i+sx+sz*width])) continue;
         drop = step; dx = sx; dz = sz;
       }
-      if (drop >= 1 && hash%3 === 0) {
-        place(outcrop, x+.5+dx*.27, z+.5+dz*.27, Math.atan2(-dz,dx), .78+((hash>>>13)%34)/100, .13, true);
-        reserve(x,z,2,ridge);
+      if (drop === 1 && hash%6 === 0) {
+        place(outcrop, x+.5+dx*.20, z+.5+dz*.20, Math.atan2(-dz,dx), .74+((hash>>>13)%26)/100, .26, true);
+        reserve(x,z,3,ridge);
         continue;
       }
     }

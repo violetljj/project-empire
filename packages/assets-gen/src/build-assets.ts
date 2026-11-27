@@ -21,7 +21,7 @@ function buildModels(bin: string, stage: string, recipes: Selection['recipes']) 
   for (const [generator, entries] of jobs) {
     // These generators take the models root even when an incremental run selects a single asset.
     const folder = ['gen_landscape.py', 'gen_wave6_world_props.py', 'gen_wave7_core_remaster.py',
-      'gen_m8b_generic_pack.py', 'gen_m11_naval.py', ...generatorsWithIcons].includes(generator) ? modelsDir :
+      'gen_m8b_generic_pack.py', 'gen_m11_naval.py', 'gen_m15_highcraft_infantry.py', ...generatorsWithIcons].includes(generator) ? modelsDir :
       path.join(stage, path.dirname(entries[0]!.model.url.slice('/assets/'.length)));
     const args = ['gen_new_civs.py', 'gen_age_landmarks.py', 'gen_siege_art.py',
       'gen_elite_infantry.py', 'gen_mounted_elites.py'].includes(generator) ? ['--outdir', folder] : [folder];

@@ -30,6 +30,7 @@ const AGE_ROMAN: Record<AgeId, string> = {
 const ARCHITECTURE: Record<ArchStyleId, string> = {
   generic: '传统城镇', west_europe: '西欧城镇', steppe_nomad: '草原毡帐', east_asia: '东方重檐',
   desert_oasis: '沙漠绿洲', nordic_viking: '北境木构', byzantine_med: '拜占庭穹顶', meso_sun: '丛林神庙',
+  ironforge_guild: '钢铁工坊',
 };
 
 const DAMAGE_CLASS: Record<ArmorClass, string> = {
