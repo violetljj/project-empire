@@ -7,6 +7,7 @@ import {
 import { invalidateCommands, updateHud } from './hud-controller.js';
 import { bindKeyboardInput } from './keyboard-input.js';
 import { formationDrag } from './formation-drag.js';
+import { getGamePreferences } from './game-preferences.js';
 import type { SessionController } from './session-controller.js';
 
 export { selectNextIdleVillager } from './keyboard-input.js';
@@ -344,9 +345,13 @@ export function bindInputEvents(session: SessionController): void {
           }
         }
 
-        const military = boxed.filter((u) => u.defId !== 'villager');
-        const villagers = boxed.filter((u) => u.defId === 'villager');
-        const chosen = ev.altKey ? villagers : military.length > 0 ? military : boxed;
+        let chosen = boxed;
+        if (ev.altKey) {
+          chosen = boxed.filter(u => registry.getEntity(u.defId).tags.includes('villager'));
+        } else if (getGamePreferences().preferMilitary) {
+          const military = boxed.filter(u => registry.getEntity(u.defId).tags.includes('military'));
+          if (military.length) chosen = military;
+        }
         for (const u of chosen) game.selectedIds.add(u.id);
         if (chosen.length > 0) playSelectionSound(chosen[0]);
       }
@@ -417,7 +422,7 @@ export function bindInputEvents(session: SessionController): void {
 
 export function scrollAtViewportEdge(dt: number, session: SessionController): void {
   const { world } = game;
-  if (!world || !pointerInsideWindow || atHome() || session.isModalOpen()) return;
+  if (!world || !pointerInsideWindow || !getGamePreferences().edgeScroll || atHome() || session.isModalOpen()) return;
   if (document.elementFromPoint(pointerClientX, pointerClientY) !== canvas) return;
   const edge = 10;
   const speedPx = 420 * dt;

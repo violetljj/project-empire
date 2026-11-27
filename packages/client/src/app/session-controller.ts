@@ -18,6 +18,7 @@ import type { ArchiveEntry } from '../storage/match-archive.js';
 import { describeSkirmish, restoreSkirmishConfig, type SkirmishLaunchConfig } from '../ui/lobby-roster.js';
 import { SkirmishLobbyModal } from '../ui/skirmish-lobby.js';
 import { HomeScreen } from '../ui/home-screen.js';
+import { LoadingCurtain, type SessionInit } from '../ui/loading-curtain.js';
 import { mountSettingsMenu } from '../ui/settings-menu.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
@@ -138,6 +139,8 @@ export class SessionController {
   readonly underAttack = new UnderAttackTracker();
   private currentMatchConfig = restoreSkirmishConfig(registry);
   private readonly home: HomeScreen;
+  private readonly curtain = new LoadingCurtain();
+  private homeRequested = false;
   private readonly settings: ReturnType<typeof mountSettingsMenu>;
   private currentSpeed = 1;
   private resumeSpeed = 1;
@@ -305,7 +308,10 @@ export class SessionController {
     if (!this.atHome && !game.readOnly && !game.multiplayer) this.recordings.request('save');
   }
 
-  togglePowerScoreboard(): void { this.scoreboard.toggle(); }
+  togglePowerScoreboard(): void {
+    if (this.observer.isVisible()) this.observer.toggleRoster();
+    else this.scoreboard.toggle();
+  }
 
   togglePause(): void {
     if (!game.worker || game.multiplayer || this.atHome || (game.matchEnded && !this.playback)) return;
@@ -344,16 +350,13 @@ export class SessionController {
 
   private changeView(view: 'home' | 'play' | 'archive-match' | 'multiplayer' | SandboxScenarioId): void {
     const home = view === 'home';
+    this.homeRequested = home;
     game.world?.cameraRig.setShowcaseOrbit(false);
     this.settings.hide();
     this.archive.hide();
     this.closeMatchDialogs();
     this.devDrawer.cancelBrush();
-    document.body.classList.toggle('at-home', home);
     (sound as { setHomeMode?: (value: boolean) => void }).setHomeMode?.(home);
-    document.getElementById('hud')!.hidden = home;
-    if (home) this.home.show();
-    else this.home.hide();
     const url = new URL(location.href);
     url.searchParams.delete('scenario');
     url.searchParams.delete('play');
@@ -363,8 +366,15 @@ export class SessionController {
     if (url.href !== location.href) history.replaceState(null, '', url);
   }
 
+  private presentView(): void {
+    document.body.classList.toggle('at-home', this.homeRequested);
+    document.getElementById('hud')!.hidden = this.homeRequested;
+    if (this.homeRequested) this.home.show();
+    else this.home.hide();
+  }
+
   openHome(): void {
-    if (this.atHome) return;
+    if (this.homeRequested) return;
     this.changeView('home');
     this.scenarioId = undefined;
     this.devDrawer.hide();
@@ -394,17 +404,19 @@ export class SessionController {
     this.scenarioId = SANDBOX_SCENARIOS.find(s => s.id === entry.replay.mapTemplateId)?.id;
     this.devDrawer.setScenario(this.scenarioId ?? null);
     this.launchWorkerSession({ type: 'init_replay', replay: entry.replay, resume: entry.kind === 'save' }, entry.name);
-    if (entry.kind === 'replay') this.playback = { endTick: entry.finalTick, speed: 1 };
+    if (entry.kind === 'replay' && !this.homeRequested) this.playback = { endTick: entry.finalTick, speed: 1 };
   }
 
   private syncObserver(): void {
     const snapshot = game.latestSnapshot;
     const autopilot = snapshot?.players.some(p => p.playerId === game.localPlayerId && p.autopilotEnabled);
+    const visible = !!snapshot && !game.multiplayer && !this.atHome && (game.readOnly || !!autopilot);
     this.observer.sync(snapshot, {
-      visible: !!snapshot && !game.multiplayer && !this.atHome && (game.readOnly || !!autopilot),
+      visible,
       viewable: game.readOnly || !!autopilot,
       replay: this.playback && { ...this.playback, playing: this.currentSpeed > 0 },
     });
+    this.scoreboard.setSuppressed(visible);
   }
 
   private closeMatchDialogs(): void {
@@ -414,7 +426,8 @@ export class SessionController {
     this.lobbyModal.hide();
   }
 
-  private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
+  private launchWorkerSession(initMsg: SessionInit, label: string): void {
+    const curtain = this.curtain.startSession(initMsg, label, registry);
     if (game.multiplayer && initMsg.type !== 'init_lockstep') this.online.leave();
     game.network = initMsg.type === 'init_lockstep' ? this.online.client : null;
     game.localPlayerId = initMsg.type === 'init_lockstep' ? initMsg.localPlayerId : 0;
@@ -423,6 +436,7 @@ export class SessionController {
     this.resumeSpeed = this.currentSpeed = 1;
     this.recordings.clear();
     this.observer.sync(null);
+    this.scoreboard.setSuppressed(false);
     this.scoreboard.sync(null);
     this.production.sync(null);
     const isPlayback = initMsg.type === 'init_replay' && !initMsg.resume;
@@ -437,7 +451,6 @@ export class SessionController {
     game.matchEnded = isPlayback;
     document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = game.readOnly;
     game.worker?.terminate();
-    this.disposeWorld();
     game.selectedIds.clear();
     game.controlGroups.clear();
     game.currentHoverBadge = null;
@@ -447,17 +460,43 @@ export class SessionController {
     game.pendingBuildDefId = null;
     setAttackMoveMode(false);
     setFlareMode(false);
-    resetHudForSession();
     document.getElementById('age-banner')?.remove();
 
-    const worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module' });
-    game.worker = worker;
+    const fail = (message: string, initializing = !game.latestSnapshot) => {
+      curtain?.dismiss();
+      if (initializing) {
+        game.worker?.terminate();
+        game.worker = null;
+        if (!this.homeRequested) this.openHome();
+        else { this.presentView(); dismissBootSplash(); }
+      }
+      showToast(message, 'error');
+    };
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module' });
+      game.worker = worker;
+      worker.postMessage(initMsg);
+    } catch (error) {
+      fail(String(error));
+      return;
+    }
+    worker.onerror = event => { if (worker === game.worker) fail(event.message); };
     worker.onmessage = ({ data: msg }: MessageEvent<WorkerToClientMsg>) => {
       if (worker !== game.worker) return;
       switch (msg.type) {
-        case 'ready':
-          this.onReady(msg, label);
+        case 'ready': {
+          curtain?.rendering(msg.map, msg.snapshot, game.localPlayerId);
+          try {
+            // Keep the outgoing world on screen until its replacement has a snapshot.
+            this.disposeWorld();
+            this.presentView();
+            resetHudForSession();
+            this.onReady(msg, label);
+            curtain?.reveal();
+          } catch (error) { fail(String(error), true); }
           break;
+        }
         case 'snapshot':
           if (msg.discontinuity || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
             this.rebuildObserverView(msg.snapshot);
@@ -487,12 +526,10 @@ export class SessionController {
           this.postmatchModal.setAnalytics(msg.analytics);
           break;
         case 'error':
-          if (!game.latestSnapshot) this.openHome();
-          showToast(msg.message, 'error');
+          fail(msg.message);
           break;
       }
     };
-    worker.postMessage(initMsg);
   }
 
   private handleMatchEvents(snapshot: RenderSnapshot, analytics?: MatchAnalytics): void {

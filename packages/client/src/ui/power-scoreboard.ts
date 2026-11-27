@@ -57,6 +57,7 @@ export class PowerScoreboard {
   private readonly compact = matchMedia('(max-width: 1060px)');
   private expanded = !this.compact.matches;
   private visible = true;
+  private suppressed = false;
   private latest: RenderSnapshot | null = null;
   private lastSync = -Infinity;
   private teamKey = '';
@@ -98,9 +99,16 @@ export class PowerScoreboard {
     this.sync(this.latest);
   }
 
+  setSuppressed(suppressed: boolean): void {
+    if (this.suppressed === suppressed) return;
+    this.suppressed = suppressed;
+    this.lastSync = -Infinity;
+    this.sync(this.latest);
+  }
+
   sync(snapshot: RenderSnapshot | null): void {
     this.latest = snapshot;
-    this.root.hidden = !this.visible || !snapshot?.players.length;
+    this.root.hidden = this.suppressed || !this.visible || !snapshot?.players.length;
     if (this.root.hidden || !snapshot) {
       this.lastSync = -Infinity;
       this.closeTip();

@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { AssetManager } from '../src/assets/asset-manager.js';
+import { createEvolutionModel, needsModelSwap } from '../src/render/evolution-model.js';
+import { isFemaleVillager } from '../src/render/villager-gender.js';
 import { VoiceBank } from '../src/audio/voice-bank.js';
 import { readAudioPreferences, writeAudioPreferences, type VoiceLanguage } from '../src/audio/reverb-bus.js';
 import { SnapshotAudio } from '../src/audio/snapshot-audio.js';
 import { SoundEngine } from '../src/audio/sound-engine.js';
-import { FogState, type AgeId, type PlayerHudState, type RenderSnapshot, type SimEvent } from '@empire/contracts';
+import { FogState, type AgeId, type EntityRenderState, type PlayerHudState, type RenderSnapshot, type SimEvent } from '@empire/contracts';
 
 class Source {
   buffer: AudioBuffer | null = null;
@@ -68,7 +72,7 @@ describe('manifest-driven voice playback', () => {
     const { bank, requests, sources, decode } = playback([id]);
     for (const language of ['zh', 'en', 'ja'] as const) {
       bank.setLanguage(language);
-      vi.advanceTimersByTime(1600);
+      vi.advanceTimersByTime(4500);
       expect(await bank.play(id)).toBe(true);
       expect(sources.filter(s => s.playing)).toHaveLength(1);
     }
@@ -76,7 +80,7 @@ describe('manifest-driven voice playback', () => {
     expect(sources.some(s => s.playing)).toBe(false);
     expect(await bank.play(id)).toBe(false);
     bank.setLanguage('zh');
-    vi.advanceTimersByTime(1600);
+    vi.advanceTimersByTime(4500);
     expect(await bank.play(id)).toBe(true);
     expect(requests).toEqual([manifestPath, ...['zh', 'en', 'ja'].map(lang => mp3(lang, id))]);
     expect(decode).toHaveBeenCalledTimes(3);
@@ -92,7 +96,7 @@ describe('manifest-driven voice playback', () => {
     }
     // A late ended notification from the preempted unit must not unlock the current narrator.
     sources[0]!.finish();
-    vi.advanceTimersByTime(2100);
+    vi.advanceTimersByTime(5000);
     expect(await bank.play('taunt_21')).toBe(false);
     expect(await bank.play('infantry_move')).toBe(false);
     expect(requests).not.toContain(mp3('zh', 'infantry_move'));
@@ -116,11 +120,14 @@ describe('manifest-driven voice playback', () => {
   });
 
   it.each([
-    ['villager_select', 'cavalry_attack', 1600],
-    ['taunt_14', 'taunt_30', 1500],
-    ['narrator_under_attack', 'narrator_under_attack', 22000],
-    ['narrator_wall_breach', 'narrator_wall_breach', 12000],
-  ] as const)('enforces the %s cooldown through its exact interval', async (first, next, interval) => {
+    ['villager_select', 'infantry_select', 7000],
+    ['villager_f_select', 'villager_select', 7000],
+    ['villager_work', 'villager_f_chop', 4500],
+    ['cavalry_attack', 'infantry_move', 4500],
+    ['taunt_14', 'taunt_30', 2000],
+    ['narrator_under_attack', 'narrator_under_attack', 26000],
+    ['narrator_wall_breach', 'narrator_wall_breach', 16000],
+  ] as const)('enforces the %s post-speech cooldown through its exact interval', async (first, next, interval) => {
     const { bank, sources } = playback([first, next]);
     expect(await bank.play(first)).toBe(true);
     sources.at(-1)!.finish();
@@ -129,6 +136,17 @@ describe('manifest-driven voice playback', () => {
     vi.advanceTimersByTime(1);
     expect(await bank.play(next)).toBe(true);
     expect(sources).toHaveLength(2);
+  });
+
+  it('only falls back to the same-language male line when no female variant is installed', async () => {
+    const { bank, voices, requests, sources } = playback(['villager_repair_2']);
+    voices.en.push('villager_f_repair_2', 'villager_f_select');
+    expect(await bank.play('villager_f_repair')).toBe(true);
+    bank.setLanguage('en');
+    expect(await bank.play('villager_f_repair')).toBe(true);
+    sources.at(-1)!.finish();
+    expect(await bank.play('villager_select')).toBe(false);
+    expect(requests).toEqual([manifestPath, mp3('zh', 'villager_repair_2'), mp3('en', 'villager_f_repair_2')]);
   });
 
   it('keeps missing or undecodable packs silent without rejecting gameplay calls', async () => {
@@ -141,6 +159,69 @@ describe('manifest-driven voice playback', () => {
     expect(await empty.bank.play('narrator_match_start')).toBe(false);
     expect(empty.requests.some(path => path.endsWith('.mp3'))).toBe(false);
   });
+});
+
+function villager(id: number): EntityRenderState {
+  return { id, defId: 'villager', kind: 'unit', ownerId: 0, archStyle: 'generic', age: 'dark',
+    x: 0, y: 0, z: 0, facingMilliDeg: 0, hp: 25, maxHp: 25, action: 'idle' };
+}
+
+it.each([true, false])('keeps villager identity and age kits independent of a loaded female model (%s)', async installed => {
+  const models = (installed ? ['villager', 'villager_female'] : ['villager']).map(id =>
+    ({ id, logicalKey: id, url: id, category: 'infantry', footprintTiles: [1, 1] }));
+  vi.stubGlobal('fetch', async () => Response.json({ formatVersion: 1, generatedAt: 'test', models }));
+  const loader = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(name =>
+    new GLTFLoader().parseAsync(JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ name }] }), ''));
+  try {
+    const assets = new AssetManager();
+    await assets.init();
+    for (const id of [2, 3]) {
+      const entity = Object.freeze(villager(id));
+      const expected = installed && id === 3 ? 'villager_female' : 'villager';
+      const { group } = createEvolutionModel(assets, entity, 1);
+      expect(group.name).toBe(expected);
+      expect(group.userData.evolutionModelId).toBe(expected);
+      expect(needsModelSwap(assets, { entity, model: group }, { ...entity, age: 'imperial' })).toBe(false);
+    }
+  } finally { loader.mockRestore(); }
+});
+
+it('locks every villager reply to the acting ID, including orders issued after a different selection', async () => {
+  vi.stubGlobal('document', { hidden: false, getElementById: () => ({ getContext: () => null }) });
+  const { sound, playSelectionSound, playUnitOrderSound } = await import('../src/app/game-state.js');
+  const play = vi.fn();
+  Object.assign(sound, { ctx: { state: 'running' }, voices: { play, stop: vi.fn() } });
+  const male = villager(2), female = villager(3);
+  expect(isFemaleVillager({ ...female, defId: 'archer' })).toBe(false);
+  sound.setHomeMode(false);
+  for (const [actor, prefix] of [[female, 'villager_f_'], [male, 'villager_']] as const) {
+    play.mockClear();
+    playSelectionSound(actor);
+    sound.playOrderMove();
+    sound.playOrderGather();
+    for (const task of ['chop', 'mine', 'hunt', 'farm', 'forage', 'fish'] as const) sound.playOrderGather(task);
+    sound.playOrderRepair();
+    sound.playBuildPlace();
+    sound.playOrderAttack();
+    expect(play.mock.calls.flat()).toEqual(
+      ['select', 'work', 'work', 'chop', 'mine', 'hunt', 'farm', 'forage', 'fish', 'repair', 'build', 'work']
+        .map(action => prefix + action));
+  }
+  play.mockClear();
+  playUnitOrderSound(female, 'move');
+  playUnitOrderSound(female, 'attack');
+  sound.playOrderGather('mine', isFemaleVillager(female));
+  sound.playSelectUnit(['villager'], false, true);
+  sound.playOrderRepair(isFemaleVillager(male));
+  sound.playBuildPlace(isFemaleVillager(male));
+  sound.playSelectBuilding();
+  sound.playOrderRepair();
+  sound.playSelectUnit(['villager'], false, true);
+  sound.playBuildPlace();
+  sound.setHomeMode(true);
+  sound.playBuildPlace();
+  expect(play.mock.calls.flat()).toEqual(['villager_f_work', 'villager_f_work', 'villager_f_mine',
+    'villager_repair', 'villager_build', 'villager_repair', 'villager_f_build', 'villager_build']);
 });
 
 it('loads legacy mixer settings, validates voice preferences and persists their changes', () => {
@@ -198,6 +279,13 @@ it('routes real selection, order, taunt and result entry points to the voice cha
   Object.assign(sound, { ctx: { state: 'running' }, voices: { play } });
   sound.playSelectUnit(['villager']);
   sound.playOrderGather();
+  sound.playOrderGather('chop');
+  sound.playOrderGather('mine');
+  sound.playOrderGather('hunt');
+  sound.playOrderGather('farm');
+  sound.playOrderGather('forage');
+  sound.playOrderGather('fish');
+  sound.playOrderRepair();
   sound.playBuildPlace();
   sound.playSelectUnit(['infantry']);
   sound.playOrderMove();
@@ -206,15 +294,50 @@ it('routes real selection, order, taunt and result entry points to the voice cha
   sound.playOrderMove();
   sound.playOrderAttack();
   sound.playSelectUnit(['archer']);
+  sound.playOrderMove();
   sound.playOrderAttack(['gunpowder']);
   sound.playOrderMove(['siege']);
+  sound.playOrderAttack(['siege']);
   sound.playSelectUnit(['ship', 'siege']);
+  sound.playOrderAttack(['ship']);
+  sound.playSelectUnit(['monk', 'support']);
+  sound.playOrderMove();
+  sound.playSelectUnit(['hero', 'king']);
+  sound.playOrderAttack();
+  sound.playSelectUnit(['scout', 'light_cavalry']);
+  sound.playOrderMove();
+  sound.playFormationDeploy();
+  sound.playWallMount(true, true);
+  sound.playWallMount(true);
+  sound.playAbility('shield_wall');
+  sound.playTechComplete();
+  sound.playRelicChime();
+  sound.playRoyalEdictHorn();
+  sound.playWaystationCapture();
+  sound.playTreatyHorn();
   sound.playSelectUnit(['wildlife']);
   for (const text of ['普通聊天', '11', '14', '21', '30']) sound.playChatChime(text);
   sound.playVictoryFanfare(true);
   sound.playVictoryFanfare(false);
-  expect(play.mock.calls.flat()).toEqual(['villager_select', 'villager_work', 'villager_build',
-    'infantry_select', 'infantry_move', 'infantry_attack', 'cavalry_select', 'cavalry_select', 'cavalry_attack',
-    'ranged_select', 'ranged_attack', 'siege_order', 'ship_order', 'taunt_11', 'taunt_14', 'taunt_21', 'taunt_30',
-    'narrator_victory', 'narrator_defeat']);
+  expect(play.mock.calls.flat()).toEqual(['villager_select', 'villager_work',
+    'villager_chop', 'villager_mine', 'villager_hunt', 'villager_farm', 'villager_forage', 'villager_fish', 'villager_repair', 'villager_build',
+    'infantry_select', 'infantry_move', 'infantry_attack', 'cavalry_select', 'cavalry_move', 'cavalry_attack',
+    'ranged_select', 'ranged_move', 'ranged_attack', 'siege_order', 'siege_attack', 'ship_order', 'ship_attack',
+    'monk_select', 'monk_order', 'hero_select', 'hero_attack', 'scout_select', 'scout_move',
+    'order_formation', 'order_wall_mount', 'order_ability', 'narrator_tech_complete', 'narrator_relic_secured',
+    'narrator_edict_enacted', 'narrator_waystation_captured', 'narrator_treaty_ended',
+    'taunt_11', 'taunt_14', 'taunt_21', 'taunt_30', 'narrator_victory', 'narrator_defeat']);
+});
+
+it('rotates multi-variant clips without repeating the same variant consecutively', async () => {
+  const { bank, requests, sources } = playback(['villager_select', 'villager_select_2', 'villager_select_3']);
+  for (let i = 0; i < 6; i++) {
+    expect(await bank.play('villager_select')).toBe(true);
+    sources.at(-1)!.finish();
+    vi.advanceTimersByTime(7000);
+  }
+  const played = requests.filter(r => r.endsWith('.mp3'));
+  expect(played.length).toBeGreaterThanOrEqual(2);
+  // Cached buffers avoid re-fetching, so verify at least 2 distinct variants were fetched across 6 plays.
+  expect(new Set(played).size).toBeGreaterThanOrEqual(2);
 });

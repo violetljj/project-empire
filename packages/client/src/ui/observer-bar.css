@@ -31,9 +31,11 @@
   overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
 }
 #observer-bar .observer-seat {
-  display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(0, .8fr) repeat(2, minmax(0, 1fr));
+  display: grid; grid-template-columns: minmax(0, 2fr) auto auto auto auto;
   gap: 3px 6px; align-items: baseline; text-align: left; border-inline-start: 3px solid var(--seat-color);
 }
+#observer-bar .observer-seat > [data-team] { color: var(--slate); font-size: 10px; }
+#observer-bar .observer-seat > [data-score] { color: var(--gold-hi); font-weight: 700; }
 #observer-bar .observer-seat[aria-pressed="true"] { background: rgb(var(--gold-rgb) / .15); }
 #observer-bar .observer-seat:disabled { cursor: default; opacity: 1; }
 #observer-bar .observer-eliminated .observer-name { text-decoration: line-through; color: var(--slate); }
@@ -45,6 +47,14 @@
 .observer-wood b { color: var(--r-wood); }
 .observer-gold b { color: var(--r-gold); }
 .observer-stone b { color: var(--r-stone); }
+.observer-teams {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 6px;
+  margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
+}
+.observer-teams span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ivory-dim); font-size: 11px; }
+.observer-teams span::before { content: ''; display: inline-block; height: .8em; border-left: 2px solid var(--seat-color); margin-right: 4px; }
+.observer-team-bar { grid-column: 1 / -1; display: flex; gap: 1px; height: 3px; overflow: hidden; border-radius: 2px; background: var(--base-1); }
+.observer-team-bar i { flex: 0 1 0; }
 #replay-controls {
   display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 4px;
   margin-top: 6px; padding-top: 7px; border-top: 1px solid var(--line);

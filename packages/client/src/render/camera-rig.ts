@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MILLI_TILE, type Vec2i } from '@empire/contracts';
+import { getGamePreferences } from '../app/game-preferences.js';
 
 const NEAR = 4;
 const DEFAULT_AZIMUTH = Math.PI / 4;
@@ -126,7 +127,7 @@ export class IsometricCameraRig {
     if (this.showcasePitch !== null) return;
     this.frustumHeight = Math.max(
       this.minZoom,
-      Math.min(this.maxZoom, this.frustumHeight + delta * 1.8),
+      Math.min(this.maxZoom, this.frustumHeight + delta * 1.8 * (getGamePreferences().zoomSensitivity / 100)),
     );
     this.updateProjection();
   }
@@ -140,7 +141,7 @@ export class IsometricCameraRig {
 
   panByScreenDelta(dxPx: number, dyPx: number, viewportHeightPx: number): void {
     if (this.showcasePitch !== null) return;
-    const worldPerPx = this.frustumHeight / Math.max(1, viewportHeightPx);
+    const worldPerPx = this.frustumHeight / Math.max(1, viewportHeightPx) * (getGamePreferences().panSpeed / 100);
     const cosA = Math.cos(this.azimuth);
     const sinA = Math.sin(this.azimuth);
     const rightX = cosA;
@@ -178,7 +179,7 @@ export class IsometricCameraRig {
     if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) sy += 1;
 
     if (sx !== 0 || sy !== 0) {
-      const speed = this.frustumHeight * 1.15 * dtSec;
+      const speed = this.frustumHeight * 1.15 * dtSec * (getGamePreferences().panSpeed / 100);
       const cosA = Math.cos(this.azimuth);
       const sinA = Math.sin(this.azimuth);
       const rightX = cosA;

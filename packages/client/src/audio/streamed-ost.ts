@@ -24,13 +24,19 @@ interface Slot {
 }
 
 export const OST_CROSSFADE_SECONDS = 1.8;
+export const OST_COMBAT_ENTER_LEVEL = .68;
+export const OST_COMBAT_EXIT_LEVEL = .35;
+export const OST_COMBAT_ENTER_MS = 2500;
+export const OST_COMBAT_CALM_MS = 5000;
 
 export class StreamedOst {
   private readonly scene: OstScene = { homeMode: false, combat: false, countdownTension: 0 };
   private readonly installed = new Set<string>();
   private readonly failed = new Set<string>();
   private readonly slots: Slot[] = [];
+  private enterTimer?: ReturnType<typeof setTimeout>;
   private calmTimer?: ReturnType<typeof setTimeout>;
+  private manifestState: 'pending' | 'ready' = 'pending';
   private running = false;
   private playing = false;
 
@@ -42,14 +48,18 @@ export class StreamedOst {
   private async readManifest(): Promise<void> {
     try {
       const response = await fetch('/assets/music/manifest.json');
-      if (!response.ok) return;
-      const manifest: unknown = await response.json();
-      if (!manifest || typeof manifest !== 'object' || !('tracks' in manifest) || !Array.isArray(manifest.tracks)) return;
-      for (const id of manifest.tracks) {
-        if (typeof id === 'string' && /^[a-z0-9_]+$/.test(id)) this.installed.add(id);
+      if (response.ok) {
+        const manifest: unknown = await response.json();
+        if (manifest && typeof manifest === 'object' && 'tracks' in manifest && Array.isArray(manifest.tracks)) {
+          for (const id of manifest.tracks) {
+            if (typeof id === 'string' && /^[a-z0-9_]+$/.test(id)) this.installed.add(id);
+          }
+        }
       }
     } catch {
-      return; // The procedural score is already running.
+      // Missing manifest falls back cleanly to the procedural score once marked ready.
+    } finally {
+      this.manifestState = 'ready';
     }
     this.route();
   }
@@ -64,6 +74,9 @@ export class StreamedOst {
   stop(): void {
     if (!this.running) return;
     this.running = false;
+    clearTimeout(this.enterTimer);
+    clearTimeout(this.calmTimer);
+    this.enterTimer = this.calmTimer = undefined;
     this.notify(false);
     for (const slot of this.slots) {
       if (slot.phase === 'loading') this.park(slot, true);
@@ -71,47 +84,72 @@ export class StreamedOst {
     }
   }
 
+  dispose(): void {
+    this.running = false;
+    clearTimeout(this.enterTimer);
+    clearTimeout(this.calmTimer);
+    this.enterTimer = this.calmTimer = undefined;
+    for (const slot of this.slots) this.park(slot, true);
+  }
+
   setHomeMode(home: boolean): void {
+    if (this.scene.homeMode === home) return;
     this.scene.homeMode = home;
+    clearTimeout(this.enterTimer);
+    clearTimeout(this.calmTimer);
+    this.enterTimer = this.calmTimer = undefined;
+    this.scene.combat = false;
+    if (home) this.scene.countdownTension = 0;
     this.route();
   }
 
   setCiv(civId: string | undefined): void {
+    if (this.scene.civId === civId) return;
     this.scene.civId = civId;
     this.route();
   }
 
   setCountdownTension(level: number): void {
+    if (this.scene.countdownTension === level) return;
     this.scene.countdownTension = level;
     this.route();
   }
 
   setCombatIntensity(level: number): void {
-    if (level >= .22) {
+    if (level >= OST_COMBAT_EXIT_LEVEL) {
       clearTimeout(this.calmTimer);
       this.calmTimer = undefined;
-      if (level >= .48 && !this.scene.combat) {
-        this.scene.combat = true;
-        this.route();
-      }
     } else if (this.scene.combat && this.calmTimer === undefined) {
       this.calmTimer = setTimeout(() => {
         this.calmTimer = undefined;
         this.scene.combat = false;
         this.route();
-      }, 3500);
+      }, OST_COMBAT_CALM_MS);
+    }
+    if (level >= OST_COMBAT_ENTER_LEVEL) {
+      if (!this.scene.combat && this.enterTimer === undefined) {
+        this.enterTimer = setTimeout(() => {
+          this.enterTimer = undefined;
+          this.scene.combat = true;
+          this.route();
+        }, OST_COMBAT_ENTER_MS);
+      }
+    } else if (this.enterTimer !== undefined) {
+      clearTimeout(this.enterTimer);
+      this.enterTimer = undefined;
     }
   }
 
   private route(): void {
-    if (!this.running) return;
+    if (!this.running || this.manifestState === 'pending') return;
     const target = resolveOstTrack(this.scene, this.installed);
     const wanted = target && !this.failed.has(target) ? target : undefined;
     for (const slot of this.slots) {
       if (slot.phase === 'loading' && slot.id !== wanted) this.park(slot, true);
     }
     if (!wanted) {
-      this.notify(false);
+      this.playing = false;
+      this.onPlayingChange(false);
       for (const slot of this.slots) if (slot.phase === 'playing') this.retire(slot, OST_CROSSFADE_SECONDS, true);
       return;
     }
@@ -161,7 +199,8 @@ export class StreamedOst {
     try {
       if (changed) slot.media.src = '/assets/music/' + id + '.mp3';
       void slot.media.play().then(() => {
-        if (generation === slot.generation) this.activate(slot);
+        if (generation === slot.generation && this.running) this.activate(slot);
+        else slot.media.pause();
       }, fail);
     } catch {
       fail();
@@ -174,7 +213,9 @@ export class StreamedOst {
     this.ramp(slot, 1, OST_CROSSFADE_SECONDS);
     this.notify(true);
     for (const other of this.slots) {
-      if (other !== slot && other.phase === 'playing') this.retire(other, OST_CROSSFADE_SECONDS, true);
+      if (other === slot) continue;
+      if (other.phase === 'loading') this.park(other, true);
+      else if (other.phase === 'playing') this.retire(other, OST_CROSSFADE_SECONDS, true);
     }
   }
 

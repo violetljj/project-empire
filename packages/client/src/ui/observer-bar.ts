@@ -1,6 +1,7 @@
 import type { AgeId, PlayerHudState, RenderSnapshot, ResourceType } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { factionColor, formatMatchTime } from './postmatch-charts.js';
+import { rankPowers } from './power-scoreboard.js';
 import './observer-bar.css';
 
 export interface ObserverControls {
@@ -21,8 +22,10 @@ const AGES: Record<AgeId, string> = { dark: '黑暗', feudal: '封建', castle: 
 const RESOURCES = { food: '食', wood: '木', gold: '金', stone: '石' } satisfies Record<ResourceType, string>;
 const RESOURCE_KEYS = Object.keys(RESOURCES) as ResourceType[];
 const SPEEDS = [0.5, 1, 2, 4, 8];
+const POINTS = new Intl.NumberFormat('zh-CN');
 type SeatRow = {
   row: HTMLButtonElement;
+  team: HTMLElement;
   age: HTMLElement;
   score: HTMLElement;
   population: HTMLElement;
@@ -33,6 +36,7 @@ export class ObserverBar {
   private readonly root = document.createElement('aside');
   private readonly toggle: HTMLButtonElement;
   private readonly roster: HTMLElement;
+  private readonly teams: HTMLElement;
   private readonly viewer: HTMLSelectElement;
   private readonly transport: HTMLElement;
   private readonly togglePlayback: HTMLButtonElement;
@@ -42,6 +46,7 @@ export class ObserverBar {
   private readonly rows = new Map<number, SeatRow>();
   private rosterKey = '';
   private controlsKey = '';
+  private teamKey = '';
   private expanded = true;
   private scrubbing = false;
   private lastRefresh = -Infinity;
@@ -55,13 +60,14 @@ export class ObserverBar {
     this.root.id = 'observer-bar';
     this.root.className = 'glass';
     this.root.hidden = true;
-    this.root.setAttribute('aria-label', '对局观战');
+    this.root.setAttribute('aria-label', '观战总览与强度榜');
     this.root.innerHTML = `
       <div class="observer-header">
-        <button type="button" class="observer-expand" aria-controls="observer-roster" aria-expanded="true">势力概览</button>
+        <button type="button" class="observer-expand" aria-controls="observer-roster" aria-expanded="true" title="展开或收起观战总览（F4）">观战总览</button>
         <select id="observer-view" aria-label="观战视角" hidden></select>
       </div>
-      <div id="observer-roster" aria-label="各势力当前状态"></div>
+      <div id="observer-roster" aria-label="各势力强度与经济总览"></div>
+      <div class="observer-teams" hidden></div>
       <div id="replay-controls" aria-label="录像回放控制" hidden>
         <button id="replay-toggle" type="button">暂停</button>
         <select id="replay-speed" aria-label="回放倍速">
@@ -74,6 +80,7 @@ export class ObserverBar {
     document.getElementById('hud')!.append(this.root);
     this.toggle = this.root.querySelector('.observer-expand')!;
     this.roster = this.root.querySelector('#observer-roster')!;
+    this.teams = this.root.querySelector('.observer-teams')!;
     this.viewer = this.root.querySelector('#observer-view')!;
     this.transport = this.root.querySelector('#replay-controls')!;
     this.togglePlayback = this.root.querySelector('#replay-toggle')!;
@@ -81,13 +88,7 @@ export class ObserverBar {
     this.scrubber = this.root.querySelector('#replay-seek')!;
     this.time = this.root.querySelector('#replay-time')!;
 
-    this.toggle.addEventListener('click', () => {
-      this.expanded = !this.expanded;
-      this.toggle.setAttribute('aria-expanded', String(this.expanded));
-      this.roster.hidden = !this.expanded;
-      this.lastRefresh = -Infinity;
-      if (this.expanded) this.sync(this.latestSnapshot, this.state);
-    });
+    this.toggle.addEventListener('click', () => this.toggleRoster());
     this.viewer.addEventListener('change', () => actions.onView(Number(this.viewer.value)));
     this.togglePlayback.addEventListener('click', () => {
       if (this.state?.replay) actions.onPlay(!this.state.replay.playing);
@@ -107,6 +108,19 @@ export class ObserverBar {
       this.lastRefresh = -Infinity;
     });
     this.root.querySelector('#replay-exit')!.addEventListener('click', actions.onExit);
+  }
+
+  isVisible(): boolean {
+    return !this.root.hidden;
+  }
+
+  toggleRoster(): void {
+    this.expanded = !this.expanded;
+    this.toggle.setAttribute('aria-expanded', String(this.expanded));
+    this.roster.hidden = !this.expanded;
+    if (!this.expanded) this.teams.hidden = true;
+    this.lastRefresh = -Infinity;
+    if (this.expanded) this.sync(this.latestSnapshot, this.state);
   }
 
   sync(snapshot: RenderSnapshot | null, state?: ObserverBarState): void {
@@ -141,7 +155,16 @@ export class ObserverBar {
     if (now - this.lastRefresh < 250) return;
     this.lastRefresh = now;
     if (this.expanded) {
-      for (const player of snapshot.players) this.updateRow(this.rows.get(player.playerId)!, player);
+      const { standings, comparison, multipleTeams } = rankPowers(snapshot.players);
+      standings.forEach(({ player, total }, index) => {
+        const seat = this.rows.get(player.playerId)!;
+        const slot = this.roster.children[index] ?? null;
+        if (seat.row !== slot) this.roster.insertBefore(seat.row, slot);
+        this.updateRow(seat, player, total, multipleTeams);
+      });
+      this.updateTeams(comparison);
+    } else {
+      this.teams.hidden = true;
     }
     if (replay && !this.scrubbing) {
       const tick = Math.min(snapshot.tick, replay.endTick);
@@ -163,7 +186,7 @@ export class ObserverBar {
       row.className = 'observer-seat';
       row.style.setProperty('--seat-color', factionColor(player.colorIndex));
       row.innerHTML = `
-        <strong class="observer-name"></strong><span data-age></span><span data-score></span><span data-pop></span>
+        <strong class="observer-name"></strong><small data-team></small><span data-age></span><span data-score></span><span data-pop></span>
         <span class="observer-resources">
           ${RESOURCE_KEYS.map(key => `<span class="observer-res observer-${key}"><b>${RESOURCES[key]}</b> <span data-amount></span></span>`).join('')}
         </span>`;
@@ -172,6 +195,7 @@ export class ObserverBar {
       this.roster.append(row);
       this.rows.set(player.playerId, {
         row,
+        team: row.querySelector('[data-team]')!,
         age: row.querySelector('[data-age]')!,
         score: row.querySelector('[data-score]')!,
         population: row.querySelector('[data-pop]')!,
@@ -204,12 +228,43 @@ export class ObserverBar {
     this.scrubber.setAttribute('aria-valuetext', `${time}，总时长 ${total}`);
   }
 
-  private updateRow(seat: SeatRow, player: PlayerHudState): void {
+  private updateRow(seat: SeatRow, player: PlayerHudState, powerTotal: number, multipleTeams: boolean): void {
+    seat.team.textContent = multipleTeams ? `${player.team + 1}队` : '';
     seat.age.textContent = AGES[player.age];
-    seat.score.textContent = `${player.score} 分`;
+    seat.score.textContent = POINTS.format(powerTotal);
     seat.population.textContent = `${player.population}/${player.populationCap}`;
     seat.population.title = '人口 / 人口上限';
+    const r = player.powerRating;
+    seat.row.title = r
+      ? `综合强度 ${POINTS.format(powerTotal)}（经济 ${POINTS.format(r.economy)} · 军事 ${POINTS.format(r.military)} · 科技 ${POINTS.format(r.technology)} · 疆域 ${POINTS.format(r.expansion)}）· 点击切换视角`
+      : `积分 ${POINTS.format(powerTotal)} · 点击切换视角`;
     seat.row.classList.toggle('observer-eliminated', player.defeated);
     RESOURCE_KEYS.forEach((key, index) => { seat.resources[index]!.textContent = String(player.resources[key]); });
+  }
+
+  private updateTeams(teams: readonly { team: number; total: number; colorIndex: number }[]): void {
+    const key = teams.map(t => `${t.team}/${t.total}/${t.colorIndex}`).join(';');
+    if (key === this.teamKey) {
+      this.teams.hidden = !teams.length;
+      return;
+    }
+    this.teamKey = key;
+    this.teams.replaceChildren();
+    this.teams.hidden = !teams.length;
+    if (!teams.length) return;
+    const bar = document.createElement('div');
+    bar.className = 'observer-team-bar';
+    for (const team of teams) {
+      const label = document.createElement('span');
+      label.textContent = `第${team.team + 1}队 ${POINTS.format(team.total)}`;
+      const color = factionColor(team.colorIndex);
+      label.style.setProperty('--seat-color', color);
+      this.teams.append(label);
+      const seg = document.createElement('i');
+      seg.style.flexGrow = String(Math.max(0, team.total));
+      seg.style.background = color;
+      bar.append(seg);
+    }
+    this.teams.append(bar);
   }
 }
