@@ -325,9 +325,10 @@ describe('random map scripts', () => {
     }
     expect(() => battlefield(map)).toThrow(/isolated walkable tile at 20,8/);
     for (let y = 0; y < height; y++) for (let x = 27; x <= 31; x++) {
-      map.elevation[y*width+x] = 4;
       expect(board.place('pine_tree', x, y)).toBe(true);
     }
+    // Inject the cliff after planting: the ecology-aware placement API rejects cliff edges.
+    for (let y = 0; y < height; y++) map.elevation.fill(4, y*width+27, y*width+32);
     expect(board.place('gold_mine', 18, 20, true)).toBe(true);
     expect(() => battlefield(map)).toThrow(/blocked unit spawn/);
     ensureConnectivity(board);

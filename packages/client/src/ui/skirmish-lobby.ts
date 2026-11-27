@@ -6,6 +6,7 @@ import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } fr
 import { bindClassicMatchRules, renderClassicMatchRules } from './classic-match-rules.js';
 import { LobbyRoster, MAP_SIZES, MATCH_FORMAT_LABELS, renderDeployment, SKIRMISH_STORAGE_KEY, type SkirmishLaunchConfig } from './lobby-roster.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
+import './skirmish-lobby.css';
 
 const RECOMMENDED_SIZE: Record<MatchFormat, number> = {
   '1v1': 64, '2v2': 80, '3v3': 128, '4v4': 160, ffa4: 80, ffa6: 128, ffa8: 160,
@@ -87,15 +88,20 @@ function summarizeHook({ event, params: p }: EffectHook, registry: ContentRegist
   return rules;
 }
 
-export function renderCivRules(list: HTMLElement, civ: CivilizationDef, registry: ContentRegistry): void {
-  const add = (label: string, passive = false) => {
+export function renderCivRules(list: HTMLElement, civ: CivilizationDef, registry: ContentRegistry, passiveList = list): void {
+  const add = (targetList: HTMLElement, label: string, className: string) => {
     const chip = document.createElement('li');
-    if (passive) chip.className = 'civ-passive';
+    chip.className = className;
     chip.textContent = label;
-    list.append(chip);
+    targetList.append(chip);
   };
-  for (const hook of civ.hooks) for (const label of summarizeHook(hook, registry)) add(label);
-  for (const mod of civ.modifiers) add(summarizeModifier(mod, registry), true);
+  for (const hook of civ.hooks) {
+    for (const label of summarizeHook(hook, registry)) add(list, label, 'civ-signature-rule');
+  }
+  for (const mod of civ.modifiers) {
+    const economic = /^(cost\.|gatherer\.|resourceNode\.|populationProvided$)/.test(mod.stat);
+    add(passiveList, summarizeModifier(mod, registry), economic ? 'civ-passive civ-economic' : 'civ-passive');
+  }
 }
 
 function summarizeModifier(mod: CivilizationDef['modifiers'][number], registry: ContentRegistry): string {
@@ -204,8 +210,8 @@ export class SkirmishLobbyModal {
                   </select>
                 </label>
               </div>
-              ${renderDeployment()}
               ${renderClassicMatchRules()}
+              ${renderDeployment()}
               <fieldset class="lobby-field" aria-describedby="lobby-map-note"><legend>战场地图</legend>
                 <div class="lobby-map-filters" role="group" aria-label="地图分类">
                   ${groups.map(group => `<button type="button" data-map-group="${group}" aria-pressed="${group === currentGroup}">${group}</button>`).join('')}
@@ -269,8 +275,13 @@ export class SkirmishLobbyModal {
           ${buildings.length ? `<dt>专属建筑</dt><dd>${signatures(buildings)}</dd>` : ''}
           <dt>专属兵种</dt><dd>${signatures(uniqueUnitsOf(civ))}</dd>
         </dl>
-        <ul class="civ-rule-list" aria-label="文明规则"></ul>`;
-      renderCivRules(this.root.querySelector('.civ-rule-list')!, civ, this.registry);
+        <section class="lobby-traits" aria-label="文明特性">
+          <ul class="civ-rule-list lobby-core-rules" aria-label="专属特性"></ul>
+          <ul class="civ-rule-list lobby-passives" aria-label="常规加成"></ul>
+        </section>`;
+      const coreRules = this.root.querySelector<HTMLUListElement>('.lobby-core-rules')!;
+      const passiveRules = this.root.querySelector<HTMLUListElement>('.lobby-passives')!;
+      renderCivRules(coreRules, civ, this.registry, passiveRules);
       this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));
     };
     bindClassicMatchRules(this.root, this.config);

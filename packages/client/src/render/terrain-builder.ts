@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { groundBlend, groundTexture, biomePigment, plainWarmth } from './terrain-pigments.js';
 import { buildMapSection, sectionPigment, sectionNormal, sectionUniforms } from './map-section.js';
 import { culturalPalette, groundPigments } from './cultural-palette.js';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
@@ -178,7 +179,7 @@ function buildWaterField(map: MapDocument) {
 }
 
 // Bake valley shelter and convex ridges from the original terrain elevations.
-function bakeLandform(map: MapDocument, groundAt: (x: number, z: number) => number): THREE.DataTexture {
+function bakeLandform(map: MapDocument, groundAt: (x: number, z: number) => number): THREE.BufferAttribute {
   const { width: w, height: h } = map;
   const values = new Uint8Array((w + 1) * (h + 1) * 4);
   const sun = BATTLE_SUN_OFFSET.clone().setY(0).normalize();
@@ -201,8 +202,8 @@ function bakeLandform(map: MapDocument, groundAt: (x: number, z: number) => numb
       values[i] = Math.round(255 * THREE.MathUtils.smoothstep(shelter / 8, 0, .48));
       values[i+1] = Math.round(255 * THREE.MathUtils.smoothstep(convexity / 8, .015, .36));
       // Low-frequency warmth across open plains; the facing slope dominates on ridgelines.
-      const plain = .075*Math.sin(x*.092 + z*.047) + .045*Math.sin(z*.123 - x*.041);
-      values[i+2] = Math.round(255 * THREE.MathUtils.smoothstep(sunSlope / 4 + plain, -.21, .21));
+      const plain = .29 * (plainWarmth(x,z) - .5);
+      values[i+2] = Math.round(255 * THREE.MathUtils.smoothstep(sunSlope / 4 + plain, -.107, .107));
     }
   }
   // Woodland pigment stays in the soil after harvesting. Overlapping crowns darken the forest interior.
@@ -217,10 +218,7 @@ function bakeLandform(map: MapDocument, groundAt: (x: number, z: number) => numb
       }
     }
   }
-  const texture = new THREE.DataTexture(values, w + 1, h + 1, THREE.RGBAFormat);
-  texture.minFilter = texture.magFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
+  return new THREE.BufferAttribute(values, 4, true);
 }
 
 export interface TerrainRig {
@@ -357,7 +355,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   };
   const fieldTime = { value: 0 };
   const groundAt = (x: number, z: number) => positions[3 * (z * stride + x) + 1]!;
-  const landform = bakeLandform(map, groundAt);
+  geo.setAttribute('aLandform', bakeLandform(map, groundAt));
   const waterAt = (x: number, z: number) => waterLevels[z * stride + x]!;
   function sampleSurface(wx: number, wz: number, normal?: THREE.Vector3): number {
     const x = THREE.MathUtils.clamp(wx, 0, w);
@@ -386,6 +384,10 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
       if (weights[i]! > 0) { groundMat.defines[define] = 1; break; }
     }
   }
+  const groundNormals = geo.getAttribute('normal');
+  for (let i=0; i<groundNormals.count; i++) {
+    if (groundNormals.getY(i) < .993) { groundMat.defines.EMPIRE_CLIFF = 1; break; }
+  }
   if (map.terrain.includes('snow')) groundMat.defines.EMPIRE_SNOW = 1;
   const dunes = culture ? biome === 'desert_oasis' : biome !== 'archipelago' && biome !== 'mineral_crater';
   if (dunes && map.terrain.includes('sand')) groundMat.defines.EMPIRE_DUNES = 1;
@@ -408,101 +410,6 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     texture.anisotropy = anisotropy;
     texture.needsUpdate = true;
   }
-  const groundBlend = /* glsl */ `
-    vec2 p = vGround;
-    float broad = fieldNoise(p * .172 + 4.1);
-    float chips = fieldNoise(p * 3.2);
-    // Break up just the interface: all four weights stay positive and sum to one.
-    float breakup = vSplat.z * (1.17*(chips-.5) + .64*(broad-.5));
-    vec4 soils = vSplat * (1.-breakup);
-    soils.z += breakup;
-    float roadLip = 4. * soils.y * (1.-soils.y);
-  `;
-  const groundTexture = /* glsl */ `
-    vec2 uv = p * .32 + vec2(broad, fieldNoise(p*.14 + 2.1)) * .21;
-    vec2 crossed = mat2(.82, .57, -.57, .82) * p * .185 + 2.3;
-    // Open water has a pure sand bed. Sample only contributing paints, keeping
-    // explicit gradients and a quad-wide margin for relief at material boundaries.
-    vec4 contributing = abs(vSplat) + fwidth(vSplat);
-    vec2 ux = dFdx(uv), uy = dFdy(uv), cx = dFdx(crossed), cy = dFdy(crossed);
-    vec3 turf = vec3(0.), earth = vec3(0.), stone = vec3(0.), sand = vec3(0.);
-    #ifdef EMPIRE_TURF
-      if (contributing.x > 0.) {
-        turf = mix(textureGrad(uGrass, uv, ux, uy).rgb, textureGrad(uGrass, crossed, cx, cy).rgb, .31);
-        turf = mix(turf, textureGrad(uMeadow, crossed*1.94, cx*1.94, cy*1.94).rgb, .20 + vCover.y * .77) * vec3(.97,1.02,.90);
-      }
-    #endif
-    #ifdef EMPIRE_EARTH
-      if (contributing.y > 0.) earth = textureGrad(uEarth, crossed*1.43, cx*1.43, cy*1.43).rgb;
-    #endif
-    #ifdef EMPIRE_STONE
-      if (contributing.z > 0.) stone = textureGrad(uStone, uv*.82, ux*.82, uy*.82).rgb;
-    #endif
-    #ifdef EMPIRE_SAND
-      if (contributing.w > 0.) sand = textureGrad(uSand, crossed*1.14, cx*1.14, cy*1.14).rgb;
-    #endif
-    // Reveal fracture bands where the slope already exposes stone. Preserve the snowcap on level ground.
-    float outcrop = (.10 + .24*broad)*soils.z;
-    vec3 pigment = turf*soils.x + earth*soils.y + stone*soils.z + sand*soils.w;
-    #ifdef EMPIRE_SNOW
-      vec3 snow = texture2D(uSnow,uv*.91).rgb;
-      pigment = mix(pigment, snow, vCover.x);
-    #endif
-    pigment = mix(pigment, stone, outcrop);
-    // Differentiate each paint sample before blending. A biome colour change alone cannot form a raised seam.
-    const vec3 lightness = vec3(.2126,.7152,.0722);
-    vec4 paint = vec4(dot(turf,lightness), dot(earth,lightness), dot(stone,lightness), dot(sand,lightness));
-    vec4 depthBySoil = (1.-vCover.x)*(1.-outcrop)*soils*vec4(.026,.095+.074*roadLip,.215,.049);
-    depthBySoil.z += .185*outcrop;
-    vec2 paintStep = vec2(dot(depthBySoil,dFdx(paint)), dot(depthBySoil,dFdy(paint)));
-    #ifdef EMPIRE_SNOW
-      float icePaint = dot(snow,lightness);
-      paintStep += .082*vCover.x*(1.-outcrop)*vec2(dFdx(icePaint),dFdy(icePaint));
-    #endif
-    diffuseColor.rgb = mix(vColor.rgb, pigment, .62);
-    float cover = soils.x * (1.-vCover.x);
-    float grove = smoothstep(.25,.76,.68*broad + .32*fieldNoise(p*.41));
-    vec3 herbs = mix(vec3(.78,.94,1.12),vec3(1.12,1.08,.94),grove);
-    diffuseColor.rgb *= mix(vec3(1.), herbs, cover);
-    // Broken paired brush marks in the turf. Their direction follows the swath
-    // while the seed, spacing and hue vary locally, including at low zoom.
-    vec2 g = mat2(.93,.37,-.37,.93)*p*3.2 + broad*.92;
-    float seed = fieldHash(floor(g));
-    vec2 blade = fract(g)-.5 - (vec2(seed,fieldHash(floor(g)+3.7))-.5)*.43;
-    blade.x += blade.y*(1.6*seed-.78);
-    float stem = abs(blade.x - clamp(blade.y,.0,.22)*.60);
-    float pair = abs(blade.x + clamp(blade.y,.0,.16)*.48);
-    float grain = (1.-smoothstep(.018,.042+fwidth(blade.x)*.44,min(stem,pair)))
-                * smoothstep(-.035,.012,blade.y) * (1.-smoothstep(.12,.24,blade.y));
-    diffuseColor.rgb += vec3(.080,.075,.028) * grain * cover * smoothstep(.49,.84,seed);
-    #ifdef EMPIRE_SAKURA
-      // A few pale petal flecks settle in the sheltered turf under the canopy.
-      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.78,.51,.54),
-        grain*cover*vBiome.y*smoothstep(.83,.96,seed)*.7);
-    #endif
-  `;
-
-  const biomePigment = /* glsl */ `
-    float turfCover = soils.x*(1.-vCover.x);
-    vec3 warmTurf = mix(vec3(.90,1.01,.98), vec3(1.13,1.075,.87), vBiome.x);
-    vec3 groveInk = mix(warmTurf, vec3(.72,.88,.76), vBiome.y*.82);
-    diffuseColor.rgb *= mix(vec3(1.), groveInk, turfCover);
-    diffuseColor.rgb *= mix(vec3(1.), vec3(.95,.89,.83), roadLip*turfCover);
-    float patina = vBiome.z * (.24+.46*soils.z) * (1.-vCover.x) * (1.-soils.w);
-    vec3 warmGrey = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722)) * vec3(1.13,1.02,.88);
-    diffuseColor.rgb = mix(diffuseColor.rgb, warmGrey, patina);
-    #ifdef EMPIRE_JIANGNAN
-      // Celadon river mist pools on sheltered low slopes, leaving ridges legible.
-      float mist = (1.-vBiome.z)*(.10+.26*vLandform.x)*(.45+.55*broad);
-      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.24,.37,.32),mist);
-    #endif
-    #ifdef EMPIRE_BASALT
-      // Cut faces expose dark basalt; weathered soil collects ochre on the terraces.
-      diffuseColor.rgb *= mix(vec3(1.), vec3(.65,.55,.52), soils.z);
-      diffuseColor.rgb *= mix(vec3(1.), vec3(1.12,.94,.74), soils.y);
-    #endif
-  `;
-
   for (const mat of [groundMat, skirtMat]) {
     const isGround = mat === groundMat;
     mat.customProgramCacheKey = () =>
@@ -514,15 +421,21 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           '#include <common>',
           `#include <common>
         varying vec2 vGround;
-        ${isGround ? 'attribute vec4 aSplat, aCover; varying vec4 vSplat, vCover; uniform sampler2D uLandform; varying vec2 vLandform; varying vec3 vBiome;' : 'attribute float aSoilDepth; varying vec2 vSection;'}`,
+        ${isGround ? 'attribute vec4 aSplat, aCover; varying vec4 vSplat, vCover; attribute vec4 aLandform; varying vec3 vLandform; varying vec2 vGrade; varying vec3 vBiome; varying vec3 vFieldAir; uniform float uTime;' + NOISE_GLSL : 'attribute float aSoilDepth; varying vec2 vSection;'}`,
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
           vGround = (modelMatrix * vec4(transformed, 1.)).xz;
           ${isGround ? `vSplat = aSplat; vCover = aCover;
-          vec4 land = texture2D(uLandform, (vGround+.5)/vec2(textureSize(uLandform,0)));
-          vLandform = land.rg;
+          vec4 land = aLandform;
+          // Cloud cover and the slow UV warp span several tiles. Interpolate them
+          // from the ground vertices so each covered pixel only shades fine detail.
+          vec2 cloudUV = vGround*.064 + uTime*vec2(-.008,.004);
+          vFieldAir = vec3(fieldNoise(vGround*.172+4.1), fieldNoise(vGround*.14+2.1),
+                           .74*fieldNoise(cloudUV+5.)+.26*fieldNoise(cloudUV*2.37));
+          vLandform = vec3(land.rg,position.y);
+          vGrade = normal.xz / max(.01,normal.y);
           vBiome = vec3(land.b, max(land.r, land.a), smoothstep(1.3, 3.25, position.y));` : 'vSection = vec2(position.y, aSoilDepth);'}`,
         );
       shader.fragmentShader = shader.fragmentShader
@@ -536,19 +449,18 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         );
       if (isGround) {
         shader.uniforms.uTime = fieldTime;
-        shader.uniforms.uLandform = { value: landform };
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>
             uniform float uTime;
-            varying vec4 vSplat, vCover; varying vec2 vLandform; varying vec3 vBiome;`)
+            varying vec4 vSplat, vCover; varying vec3 vLandform; varying vec2 vGrade; varying vec3 vBiome; varying vec3 vFieldAir;`)
           .replace('#include <color_fragment>', groundBlend + (textured ? groundTexture : `#include <color_fragment>
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.205,.183,.147), .37*soils.z);`) + biomePigment)
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             vec3 surfaceX = dFdx(-vViewPosition), surfaceY = dFdy(-vViewPosition);
             vec3 facet = normalize(cross(surfaceX, surfaceY));
-            float rockFace = smoothstep(.10,.76,soils.z) * (1. - vCover.x);
+            float rockFace = smoothstep(.10,.76,soils.z) * (1. - snowCover);
             float grassSlope = smoothstep(.012,.18, 1. - dot(facet, viewMatrix[1].xyz))
-                            * vSplat.x * (1. - vCover.x);
+                            * vSplat.x * (1. - snowCover);
             // Three height fields in tile units: embedded gravel, incised seams and turf hummocks.
             float ribs = sin(dot(vGround,vec2(.84,-.54))*9. + chips*2.1 + broad*4.8);
             vec3 relief = vec3(smoothstep(.38,.78,chips), smoothstep(.20,.92,ribs)*(.4+.6*chips),
@@ -556,7 +468,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             // Fade each frequency before its features shrink below a few screen pixels.
             float pixelSpan = length(fwidth(vGround));
             vec3 band = 1. - smoothstep(vec3(.18), vec3(.50), pixelSpan * vec3(5.,4.,1.2));
-            vec3 depth = band * vec3(.047*roadLip*(1.-vCover.x), -.052*rockFace, .055*grassSlope);
+            vec3 depth = band * vec3(.047*roadLip*(1.-snowCover), -.052*rockFace, .055*grassSlope);
             normal = normalize(mix(normal, facet, .38*rockFace));
             vec3 acrossX = cross(surfaceY, normal), acrossY = cross(normal, surfaceX);
             float area = dot(surfaceX, acrossX);
@@ -567,7 +479,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             // The interpolated wet neighbour count extends damp, smoother soil just above the waterline.
             float damp = smoothstep(.018,.64, vCover.w*(.82+.35*chips));
             diffuseColor.rgb *= mix(vec3(1.), vec3(.69,.76,.74), damp);
-            roughnessFactor -= .28*damp;
+            roughnessFactor -= .28*damp + .095*soils.y + .13*cliff*(1.-bedding);
             #ifdef EMPIRE_DUNES
               // Narrow crests and broad troughs catch the scene light across the prevailing wind.
               float phase = dot(vGround, vec2(12.6,-5.1)) + 1.7*relief.z + 1.15*sin(vGround.y*.79);
@@ -582,16 +494,14 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             diffuseColor.rgb *= 1. + band.x*roadLip*(.16*chips-.095) + band.y*.042*rockFace*ribs;`)
           .replace('#include <lights_fragment_begin>', `
             float inSight = fogCell.b;
-            vec2 cloudUV = vGround * .064 + uTime * vec2(-.008,.004);
-            float cloudBody = .74*fieldNoise(cloudUV + 5.) + .26*fieldNoise(cloudUV*2.37);
-            float cloudCover = smoothstep(.30,.80,cloudBody) * inSight;
+            float cloudCover = smoothstep(.30,.80,vFieldAir.z) * inSight;
             ${THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );', `
               getDirectionalLightInfo( directionalLight, directLight );
               // Three orders shadow casters first. Modulate sunlight before its normal PCF/BRDF evaluation.
               #if UNROLLED_LOOP_INDEX == 0
                 float facingSun = smoothstep(.13,.84,dot(geometryNormal,directLight.direction));
                 float grazing = 1. - saturate(dot(geometryNormal,geometryViewDir));
-                float liveTurf = soils.x*(1.-vCover.x)*(1.-damp);
+                float liveTurf = soils.x*(1.-snowCover)*(1.-damp);
                 float nap = liveTurf*(.18 + .82*smoothstep(.05,.68,grazing))*(.65 + .35*relief.z);
                 vec3 highlights = vec3(.17,.20,.075)*nap + vec3(.22,.12,.024)*vLandform.y;
                 directLight.color *= 1. + highlights*facingSun*inSight*(1.-cloudCover);
@@ -602,17 +512,17 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             vec3 skyFill = (1.-.38*vLandform.x) * mix(vec3(1.), vec3(.97,1.035,1.16), cloudCover);
             outgoingLight += (skyFill-1.) * reflectedLight.indirectDiffuse;
             #ifdef EMPIRE_SNOW
-              if (vCover.x > .001) {
+              if (snowCover > .001) {
                 // Direct diffuse already includes cast shadows. Skylight colours the shaded side of a snowbank.
                 const vec3 luma = vec3(.2126,.7152,.0722);
                 float sunlit = smoothstep(.13,.45, dot(reflectedLight.directDiffuse,luma) / max(.04,dot(diffuseColor.rgb,luma)));
-                outgoingLight += reflectedLight.indirectDiffuse * vec3(-.30,-.09,.24) * vCover.x * (1.-.72*sunlit);
+                outgoingLight += reflectedLight.indirectDiffuse * vec3(-.30,-.09,.24) * snowCover * (1.-.72*sunlit);
                 vec2 ice = vGround*2.7;
                 float seed = fieldHash(floor(ice));
                 vec2 flake = fract(ice) - (.24 + .52*fract(seed*vec2(17.1,29.7)));
                 float grain = (1.-smoothstep(.035,.14+.6*pixelSpan,length(flake))) * smoothstep(.62,.89,seed);
                 float glint = .35 + .65*smoothstep(.25,.96,sin(37.*seed + uTime*.85));
-                outgoingLight += vec3(.35,.39,.42)*grain*glint*sunlit*vCover.x*inSight*(1.-cloudCover)
+                outgoingLight += vec3(.35,.39,.42)*grain*glint*sunlit*snowCover*inSight*(1.-cloudCover)
                                * (1.-smoothstep(.06,.14,pixelSpan));
               }
             #endif
@@ -785,7 +695,6 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
       skirtMat.dispose();
       waterGeo.dispose();
       waterMat.dispose();
-      landform.dispose();
       fogTexture.dispose();
     },
   };

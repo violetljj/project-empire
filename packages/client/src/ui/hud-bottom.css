@@ -1,0 +1,79 @@
+/* Command portraits sit inside their own metal bezel. Each row reserves its text space. */
+@media (min-width: 960px) {
+  #command-panel #command-grid { grid-template-columns: repeat(var(--cols, 3), clamp(76px, 6.25vw, 86px)); }
+  #command-panel:has(#vil-build-tabs:not(.hidden)) #command-grid { grid-template-columns: repeat(5, 80px); }
+}
+#command-grid .cmd-btn {
+  width: 100%; height: auto; min-height: calc(var(--command-size) + 18px);
+  padding: 4px 2px 5px; row-gap: 2px;
+}
+#command-grid .cmd-icon-frame { min-height: 34px; }
+#command-grid .cmd-icon-frame > .hud-svg { width: 32px; height: 32px; }
+#command-grid .cmd-portrait {
+  position: relative; display: grid; place-items: center; overflow: hidden; border-radius: 30%;
+  width: 37px; height: 37px; background: #5d5037;
+  box-shadow: 0 1px 3px #080b0c80;
+}
+#command-grid .cmd-portrait::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #d7bd827a, inset 0 1px 1px #ffecba8a, inset 0 -2px 4px #302c244a;
+}
+#command-grid .cmd-portrait .cmd-icon {
+  width: 100%; height: 100%; border-radius: 0; box-shadow: none; transform: scale(1.15);
+}
+#command-grid .cmd-btn:enabled:is(:hover, :focus-visible) {
+  border-color: #e4c98b; transform: translateY(-2px);
+  box-shadow: inset 0 1px 1px #ffe4a94d, 0 0 0 1px #e6bd6b30, 0 2px 15px -1px #d0a45555;
+}
+#command-grid .cmd-btn:enabled:is(:hover, :focus-visible) .cmd-icon { transform: scale(1.22); }
+#command-grid .cmd-btn:enabled:active { transform: translateY(1px) scale(.97); }
+#command-grid .cmd-btn:disabled { cursor: help; transform: none; }
+#command-grid .cmd-btn-title { margin: 0; font-size: 12px; line-height: 1.3; }
+#command-grid .cant-afford .cmd-icon-frame { filter: saturate(.64) brightness(.9); }
+#command-grid .cant-afford .cmd-btn-title { color: #e6decf; }
+#command-grid .cmd-unique .cmd-btn-title { color: #f0dec5; }
+#command-grid .cmd-btn-cost { overflow: visible; line-height: 1.2; }
+
+/* The lock and the required age stay legible at opposite ends of the tile. */
+#command-grid .cmd-lock-seal {
+  position: absolute; right: 3px; top: 3px; z-index: 1; width: 17px; height: 17px;
+  border: 1px solid #b49a64a8; border-radius: 5px; background: #27241ee3; color: #e9d3a0;
+}
+.cmd-lock-seal::before, .cmd-lock-seal::after { content: ''; position: absolute; left: 50%; transform: translateX(-50%); }
+.cmd-lock-seal::before { top: 2px; width: 6px; height: 6px; border: 1.5px solid currentColor; border-radius: 4px 4px 0 0; }
+.cmd-lock-seal::after { top: 7px; width: 8px; height: 6px; background: currentColor; border-radius: 1.5px; }
+#command-grid .cmd-btn:has(.cmd-lock-seal)::before { display: none; }
+#command-grid .cmd-btn:has(.cmd-specialization, .cmd-btn-badge) .cmd-lock-seal { top: 17px; }
+#command-grid .cmd-age-label {
+  display: inline-block; padding: 1px 5px; border-radius: 4px; border: 1px solid #b8a17769;
+  color: #efdbb6; background: #51453382; font: 600 10px/1.15 var(--font-sans);
+}
+
+/* The resource glyph and value share a tint; a shortfall gets an extra dotted rule. */
+:is(#command-panel, #cmd-tooltip) .cost-item {
+  display: inline-flex; align-items: baseline; justify-content: center; padding: 1px 2px;
+  border-radius: 4px; color: var(--cost-ink); background: var(--cost-wash);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cost-ink) 23%, transparent);
+  font: 650 10px/1.2 var(--figures); font-variant-numeric: tabular-nums;
+}
+.cost-item[data-resource="food"] { --cost-ink: #f0dcac; --cost-wash: #514638; }
+.cost-item[data-resource="wood"] { --cost-ink: #ffcd97; --cost-wash: #543c2e; }
+.cost-item[data-resource="gold"] { --cost-ink: #ffe181; --cost-wash: #514126; }
+.cost-item[data-resource="stone"] { --cost-ink: #dde4eb; --cost-wash: #3c4652; }
+:is(#command-panel, #cmd-tooltip) .cost-item i { color: var(--cost-ink); margin-left: 1px; }
+:is(#command-panel, #cmd-tooltip) .cost-item.lack { color: #ffb4a8; text-decoration: underline dotted; text-underline-offset: 2px; }
+#command-grid .cmd-cost { justify-content: center; flex-wrap: wrap; gap: 2px; }
+#command-grid .cmd-cost:has(> :nth-child(3)) { display: grid; grid-template-columns: repeat(2, auto); gap: 2px; }
+
+#sel-inspector .sel-stat-grid .stat-chip {
+  color: #eee8da; background: #edf0fb0f; border-color: #bfd2e32e; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#sel-inspector .sel-stat-grid .stat-chip .hud-svg { color: #f0d49a; }
+#sel-inspector .sel-stat-grid .stat-chip.rich-vein { color: var(--gold-hi); border-color: var(--line-strong); }
+#sel-inspector .sel-status-line {
+  align-self: flex-start; max-width: 100%; margin-top: 6px; padding: 2px 6px;
+  color: #d9ded9; border-left: 2px solid #c5ac72; border-radius: 0 4px 4px 0;
+  background: linear-gradient(90deg, #c2b08220, transparent); font: 500 11px/1.4 var(--font-sans);
+}
+#sel-inspector .sel-status-line strong { color: #fff0ce; font-weight: 700; }

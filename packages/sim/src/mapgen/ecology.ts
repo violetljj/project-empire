@@ -1,6 +1,7 @@
 import { cosDegMilli, sinDegMilli, type SeededRng } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
 import { culturalTree, stockFjordHarbors } from './cultural-maps.js';
+import { canSettle, habitatScore } from './habitat.js';
 
 interface Tile { tileX: number; tileY: number }
 const sqDistance = (a: Tile, x: number, y: number) => (a.tileX - x) ** 2 + (a.tileY - y) ** 2;
@@ -37,8 +38,8 @@ for (let y = -18; y <= 18; y++) for (let x = -18; x <= 18; x++) {
   if (d >= 121 && d <= 324) BOAR_GROUNDS.push({ tileX: x, tileY: y });
 }
 
-function placeBoars(board: RmsBoard, rng: SeededRng, islands?: Uint8Array): void {
-  const { width, height, terrain, playerStarts } = board.map;
+export function placeBoars(board: RmsBoard, rng: SeededRng, islands?: Uint8Array): void {
+  const { width, height, playerStarts } = board.map;
   const bearings = playerStarts.map(() => rng.nextInt(0, 359));
   const counts = new Uint8Array(playerStarts.length);
   // First assign private hunting grounds to everyone. On a crowded 48x48 map a
@@ -54,10 +55,13 @@ function placeBoars(board: RmsBoard, rng: SeededRng, islands?: Uint8Array): void
         const x = seat.tileX + offset.tileX, y = seat.tileY + offset.tileY, t = y * width + x;
         if (x < 0 || y < 0 || x >= width || y >= height || (!shared && board.local[t] !== owner) ||
             islands && islands[t] !== owner || board.occupied[t] ||
-            board.blocked[t] || isWater(terrain[t])) continue;
+            board.blocked[t] || !canSettle(board, 'wild_boar', t)) continue;
         // Even a shared hunt remains >=10 tiles from every TC, including spawn exits.
         if (shared && playerStarts.some(other => sqDistance(other, x, y) < 100)) continue;
-        const score = (offset.tileX - targetX) ** 2 + (offset.tileY - targetY) ** 2 + (board.reserved[t] ? 4096 : 0);
+        // Keep the pair in its hunting ring; prefer existing forage to a reclaimed clearing.
+        const habitat = habitatScore(board, 'wild_boar', t);
+        const score = (offset.tileX - targetX) ** 2 + (offset.tileY - targetY) ** 2 +
+          (board.reserved[t] ? 4096 : 0) + (habitat < 0 ? 8192 : 0);
         if (score < bestScore) { best = t; bestScore = score; }
       }
       if (best < 0 && !shared) break;
@@ -145,7 +149,7 @@ for (let y = -6; y <= 6; y++) for (let x = -6; x <= 6; x++) {
 DEN_OFFSETS.sort((a, b) => sqDistance(a, 0, 0) - sqDistance(b, 0, 0));
 
 function guardSite(board: RmsBoard, site: Tile, defId: string, count: number, turn: number): boolean {
-  const { width, height, terrain } = board.map;
+  const { width, height } = board.map;
   const available: Tile[] = [];
   const culture = culturalTree(board);
   for (const d of DEN_OFFSETS) {
@@ -155,7 +159,7 @@ function guardSite(board: RmsBoard, site: Tile, defId: string, count: number, tu
     const guardClearance = board.map.playerStarts.length >= 6 && Math.min(width, height) <= 72 ? 11 : 14;
     const nearTown = board.local[t] && (!culture || board.map.playerStarts.some(s => sqDistance(s, x, y) < guardClearance ** 2));
     if (x < 0 || y < 0 || x >= width || y >= height || nearTown || board.reserved[t] ||
-        board.occupied[t] || board.blocked[t] || isWater(terrain[t])) continue;
+        board.occupied[t] || board.blocked[t] || habitatScore(board, defId, t) < 0) continue;
     available.push({ tileX: x, tileY: y });
   }
   for (const center of available) {
@@ -196,7 +200,7 @@ function placePredators(board: RmsBoard, rng: SeededRng): void {
 
 export function placeMapEcology(board: RmsBoard, rng: SeededRng): void {
   const islands = board.template.biome === 'archipelago' ? homeIslands(board) : undefined;
-  placeBoars(board, rng.fork(1), islands);
+  if (board.template.id !== 'black_forest_maze') placeBoars(board, rng.fork(1), islands);
   placeFish(board, rng.fork(2), islands);
   placePredators(board, rng.fork(3));
 }

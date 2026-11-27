@@ -1,0 +1,39 @@
+/* The six research seals share their heraldry with the command panel. */
+.tt-dialog .tt-cell { gap: 5px; padding: 7px; }
+.tt-dialog .tt-card { gap: 9px; padding: 7px 8px; }
+.tt-dialog .tt-card .tt-mini-icon { width: 36px; height: 36px; }
+.tt-dialog .tt-card .tt-domain-emblem {
+  width: 37px;
+  height: 37px;
+  padding: 2px;
+  border: 1px solid rgb(var(--tt-enamel) / .55);
+  background: radial-gradient(ellipse at 35% 25%, rgb(var(--tt-enamel) / .23), #18232e 80%);
+  box-shadow: inset 0 1px 0 #fff1ce1c, 0 2px 4px #10131a55;
+}
+.tt-dialog [data-domain=techWeapons] { --tt-enamel: 205 124 95; }
+.tt-dialog [data-domain=techArmor] { --tt-enamel: 145 181 214; }
+.tt-dialog [data-domain=techEconomy] { --tt-enamel: 157 183 115; }
+.tt-dialog [data-domain=techFortification] { --tt-enamel: 191 153 108; }
+.tt-dialog [data-domain=techNaval] { --tt-enamel: 104 185 188; }
+.tt-dialog [data-domain=techImperial] { --tt-enamel: 194 147 191; }
+
+.tt-dialog .tt-card-body { gap: 3px; }
+.tt-dialog .tt-card-name { font-size: 15px; font-weight: 700; line-height: 1.35; }
+.tt-dialog .tt-card-sub { gap: 1px 7px; }
+.tt-dialog .tt-price[data-resource=food] { color: #ebd694; }
+.tt-dialog .tt-price[data-resource=wood] { color: #e2af80; }
+.tt-dialog .tt-price[data-resource=gold] { color: #ffdb84; }
+.tt-dialog .tt-price[data-resource=stone] { color: #c8d6e5; }
+.tt-dialog .tt-card-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.tt-dialog .tt-card-marks:has(> [hidden]:only-child) { display: none; }
+.tt-dialog .tt-specialization { padding: 2px 5px; line-height: 1.25; }
+.tt-dialog .tt-prereq, .tt-dialog .tt-card-state { font-size: 11px; line-height: 1.35; }
+.tt-dialog .tt-inspector > .hud-svg { width: 23px; height: 23px; flex: none; }
+
+@media (max-width: 1100px) {
+  .tt-dialog .tt-cell { padding: 4px; }
+  .tt-dialog .tt-card { gap: 6px; padding: 6px; }
+  .tt-dialog .tt-card :is(.tt-domain-emblem, .tt-mini-icon) { width: 32px; height: 32px; }
+  .tt-dialog .tt-card-name { font-size: 14px; }
+  .tt-dialog .tt-card-sub { gap: 0 5px; font-size: 11px; }
+}

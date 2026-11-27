@@ -3,10 +3,11 @@ import type { ContentRegistry } from '@empire/data';
 import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
-import { getCivCrestSvg, hudIcon } from './svg-icons.js';
+import { getCivCrestSvg, hudIcon, techIconKey } from './svg-icons.js';
 import { renderCivRules } from './skirmish-lobby.js';
 import { exclusiveChoices, exclusiveLock } from './exclusive-research.js';
 import './tech-tree.css';
+import './tech-tree-modal.css';
 
 interface MatrixRow {
   label: string;
@@ -308,8 +309,10 @@ export class TechTreeModal {
                     <div class="tt-card-body">
                       <span class="tt-card-name">${def.displayName}</span>
                       <span class="tt-card-sub">${costMarkup(def.cost)}</span>
-                      ${isUnique ? `<small class="tt-specialization">${role}</small>` : ''}
-                      <span class="tt-card-state" hidden></span>
+                      <span class="tt-card-marks">
+                        ${isUnique ? `<small class="tt-specialization">${role}</small>` : ''}
+                        <span class="tt-card-state" hidden></span>
+                      </span>
                     </div>
                   </button>
                 `;
@@ -320,17 +323,20 @@ export class TechTreeModal {
                 const disabled = civ.disabledTechIds.includes(tech.id) ||
                   (targets.length > 0 && targets.every(id => civ.disabledEntityIds.includes(id)));
                 const isUnique = civ.uniqueTechIds.includes(tech.id);
+                const domain = techIconKey(tech, this.registry.entities, isUnique);
                 const prerequisites = tech.requiresTechIds.map(id => this.registry.getTech(id).displayName);
                 const cls = disabled ? 'node-banned' : isUnique ? 'node-unique' : 'node-tech';
                 return `
-                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}">
-                    ${hudIcon('techTree')}
+                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-domain="${domain}" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}">
+                    ${hudIcon(domain, 'hud-svg tt-domain-emblem')}
                     <div class="tt-card-body">
                       <span class="tt-card-name">${tech.displayName}</span>
                       <span class="tt-card-sub">${costMarkup(tech.cost)}</span>
                       ${prerequisites.length ? `<span class="tt-prereq">前置 · ${prerequisites.join('、')}</span>` : ''}
-                      ${tech.exclusiveGroup || isUnique ? `<small class="tt-specialization">${tech.exclusiveGroup ? '二选一专精' : '独特科技'}</small>` : ''}
-                      <span class="tt-card-state" hidden></span>
+                      <span class="tt-card-marks">
+                        ${tech.exclusiveGroup || isUnique ? `<small class="tt-specialization">${tech.exclusiveGroup ? '二选一专精' : '独特科技'}</small>` : ''}
+                        <span class="tt-card-state" hidden></span>
+                      </span>
                     </div>
                   </button>
                 `;
@@ -354,7 +360,7 @@ export class TechTreeModal {
     this.root.innerHTML = `
       <section class="campaign-book tt-dialog">
         <header class="campaign-header">
-          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('techTree')}</span><h2 id="tt-title">文明科技树</h2></div>
+          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('codex')}</span><h2 id="tt-title">文明科技树</h2></div>
           <button id="tt-close-btn" class="campaign-close" aria-label="关闭科技树" title="关闭 · T / Esc">${hudIcon('close')}</button>
         </header>
         <div class="tt-folio">

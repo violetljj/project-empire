@@ -43,15 +43,22 @@ function playback(tracks: string[], playTrack: (url: string) => Promise<void> = 
   class TestAudio extends EventTarget {
     private url = '';
     currentTime = 0;
+    duration = 60;
+    ended = false;
     paused = true;
     crossOrigin = '';
     loop = false;
     constructor() { super(); media.push(this); }
-    set src(value: string) { this.url = value; if (value) requests.push(value); }
+    set src(value: string) { this.url = value; this.ended = false; if (value) requests.push(value); }
     get src() { return this.url; }
     get currentSrc() { return this.url; }
     async play() { await playTrack(this.url); this.paused = false; }
     pause() { this.paused = true; }
+    finish() {
+      this.currentTime = this.duration;
+      this.ended = this.paused = true;
+      this.dispatchEvent(new Event('ended'));
+    }
     removeAttribute(name: string) { if (name === 'src') this.url = ''; }
     load() {}
   }
@@ -95,6 +102,140 @@ function playback(tracks: string[], playTrack: (url: string) => Promise<void> = 
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const url = (track: string) => '/assets/music/' + track + '.mp3';
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe('civilization playlists', () => {
+  const civ = 'civ_' + peace.civId;
+  async function startPlaylist(tracks: string[], playTrack?: (path: string) => Promise<void>) {
+    const player = playback(tracks, playTrack);
+    player.stream.setCiv(peace.civId);
+    player.stream.start();
+    await advance(2000);
+    const current = () => {
+      const playing = player.media.filter(el => !el.paused);
+      expect(playing).toHaveLength(1);
+      return playing[0]!;
+    };
+    const finishTrack = async () => {
+      current().finish();
+      await advance(2000);
+    };
+    return { ...player, current, finishTrack };
+  }
+
+  it('cycles numbered tracks in numeric order, wraps, and ignores other civilization IDs', async () => {
+    const sequence = [civ, civ + '_2', civ + '_3', civ + '_10'];
+    const { requests, current, finishTrack, media } = await startPlaylist([
+      civ + '_10', civ + '_2', civ + '_east_2', civ, civ + '_2', civ + '_3', civ + '_alt',
+    ]);
+    for (const id of sequence) {
+      expect(current().src).toBe(url(id));
+      expect(current().loop).toBe(false);
+      await finishTrack();
+    }
+    expect(requests).toEqual([...sequence, civ].map(url));
+    expect(media).toHaveLength(2);
+  });
+
+  it('crossfades near the end and ignores the retiring track ending during the fade', async () => {
+    const { media, requests, channel, current } = await startPlaylist([civ, civ + '_2', civ + '_3']);
+    const outgoing = current();
+    outgoing.currentTime = outgoing.duration - 4;
+    outgoing.dispatchEvent(new Event('timeupdate'));
+    expect(requests).toHaveLength(1);
+    outgoing.currentTime = outgoing.duration - 1.8;
+    outgoing.dispatchEvent(new Event('timeupdate'));
+    outgoing.dispatchEvent(new Event('timeupdate'));
+    await advance(900);
+    expect(requests).toEqual([url(civ), url(civ + '_2')]);
+    expect(media.filter(el => !el.paused)).toHaveLength(2);
+    for (const { gain } of channel.values()) expect(gain.value ** 2).toBeCloseTo(.5, 2);
+    outgoing.finish();
+    await advance(1000);
+    expect(current().src).toBe(url(civ + '_2'));
+    expect(requests).toHaveLength(2);
+  });
+
+  it('defers imperial selection until natural completion and then resumes the full rotation', async () => {
+    const { stream, requests, current, finishTrack } = await startPlaylist([civ, civ + '_2', civ + '_3']);
+    stream.setAge('imperial');
+    await advance(2000);
+    expect(current().src).toBe(url(civ));
+    for (let i = 0; i < 3; i++) {
+      stream.setAge('imperial');
+      await finishTrack();
+    }
+    expect(requests).toEqual([civ, civ + '_3', civ, civ + '_2'].map(url));
+  });
+
+  it.each(['feudal', 'castle'] as const)('prefers the prosperity theme at the next boundary in %s', async age => {
+    const { stream, current, finishTrack } = await startPlaylist([civ, civ + '_2', civ + '_3']);
+    await finishTrack();
+    await finishTrack();
+    stream.setAge(age);
+    expect(current().src).toBe(url(civ + '_3'));
+    await finishTrack();
+    expect(current().src).toBe(url(civ + '_2'));
+  });
+
+  it('rotates on returning from battle, honoring a new age and keeping the battle loop intact', async () => {
+    const { stream, requests, current, finishTrack } = await startPlaylist([civ, civ + '_2', civ + '_3', 'battle_skirmish']);
+    await finishTrack();
+    stream.setCombatIntensity(.68);
+    await advance(4500);
+    expect(current().src).toBe(url('battle_skirmish'));
+    expect(current().loop).toBe(true);
+    stream.setAge('imperial');
+    stream.setCombatIntensity(.34);
+    await advance(4999);
+    expect(requests).toHaveLength(3);
+    await advance(2000);
+    expect(current().src).toBe(url(civ + '_3'));
+    stream.setCombatIntensity(.68);
+    await advance(4500);
+    stream.setCombatIntensity(0);
+    await advance(7000);
+    expect(current().src).toBe(url(civ));
+    expect(current().loop).toBe(false);
+  });
+
+  it('keeps the sole playable variation looping when another file fails to decode', async () => {
+    const { current, requests } = await startPlaylist([civ, civ + '_2'], async path => {
+      if (path === url(civ)) throw new Error('decode failed');
+    });
+    expect(requests).toEqual([url(civ), url(civ + '_2')]);
+    expect(current().loop).toBe(true);
+  });
+
+  it('skips an unreadable age preference without replaying the outgoing theme', async () => {
+    const { stream, current, requests, finishTrack } = await startPlaylist([civ, civ + '_2', civ + '_3'], async path => {
+      if (path === url(civ + '_3')) throw new Error('decode failed');
+    });
+    stream.setAge('imperial');
+    await finishTrack();
+    expect(current().src).toBe(url(civ + '_2'));
+    expect(requests).toEqual([civ, civ + '_3', civ + '_2'].map(url));
+  });
+
+  it('keeps the home stream playing when a superseded playlist play promise settles on its slot', async () => {
+    let finishLoading!: () => void;
+    const { stream, current, requests, media } = await startPlaylist([civ, civ + '_2', 'home_overture'], path =>
+      path === url(civ + '_2') ? new Promise<void>(resolve => { finishLoading = resolve; }) : Promise.resolve());
+    current().finish();
+    await advance(0);
+    stream.setHomeMode(true);
+    await advance(2000);
+    expect(current().src).toBe(url('home_overture'));
+    finishLoading();
+    await advance(0);
+    expect(current().src).toBe(url('home_overture'));
+    expect(requests).toEqual([civ, civ + '_2', 'home_overture'].map(url));
+    stream.dispose();
+    for (const track of media) track.dispatchEvent(new Event('ended'));
+    await advance(2000);
+    expect(media.every(track => track.paused)).toBe(true);
+    expect(requests).toHaveLength(3);
+  });
+});
 
 describe('stream handoff on the audio clock', () => {
   it('fetches only the manifest in an empty installation, even when the scene changes', async () => {
