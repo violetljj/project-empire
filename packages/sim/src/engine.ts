@@ -4,6 +4,7 @@ import type {
   EntityId,
   IAIController,
   MapDocument,
+  MatchAnalytics,
   PlayerId,
   PlayerView,
   RenderSnapshot,
@@ -375,5 +376,30 @@ export class SimEngine {
   exportReplay(): ReplayDocument {
     if (!this.retainHistory) throw new Error('Create a recording SimEngine to export a replay');
     return exportReplay(this, this.state);
+  }
+
+  getMatchAnalytics(): MatchAnalytics {
+    return {
+      finalTick: this.tick,
+      sampleIntervalTicks: 600,
+      players: Array.from(this.players.values())
+        .sort((a, b) => a.playerId - b.playerId)
+        .map((p) => ({
+          playerId: p.playerId,
+          name: p.name,
+          civId: p.civId,
+          team: p.team,
+          colorIndex: p.colorIndex,
+          unitsKilled: 0,
+          unitsLost: 0,
+          buildingsDestroyed: 0,
+          buildingsLost: 0,
+          resourcesCollected: { food: 0, wood: 0, gold: 0, stone: 0 },
+          tradeGoldEarned: 0,
+          peakPopulation: p.population,
+          ageReachedTicks: { dark: 0 },
+          timeline: [],
+        })),
+    };
   }
 }

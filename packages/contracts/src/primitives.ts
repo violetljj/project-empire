@@ -122,6 +122,16 @@ export type DiplomaticStance = z.infer<typeof DiplomaticStanceSchema>;
 export const VictoryModeSchema = z.enum(['standard', 'conquest', 'regicide']);
 export type VictoryMode = z.infer<typeof VictoryModeSchema>;
 
+export const SeasonIdSchema = z.enum(['spring', 'summer', 'autumn', 'winter']);
+export type SeasonId = z.infer<typeof SeasonIdSchema>;
+export const SEASON_ORDER: readonly SeasonId[] = ['spring', 'summer', 'autumn', 'winter'] as const;
+
+export const TurretUpgradeIdSchema = z.enum(['boiling_oil', 'springald', 'cannon']);
+export type TurretUpgradeId = z.infer<typeof TurretUpgradeIdSchema>;
+
+export const StartingResourcesModeSchema = z.enum(['standard', 'high', 'deathmatch']);
+export type StartingResourcesMode = z.infer<typeof StartingResourcesModeSchema>;
+
 export const AutopilotModeSchema = z.enum(['full', 'economy', 'military']);
 export type AutopilotMode = z.infer<typeof AutopilotModeSchema>;
 
