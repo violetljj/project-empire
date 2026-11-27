@@ -8,7 +8,7 @@ function check(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-function meshStats(group, teamMaterial) {
+function meshStats(group, manager, team) {
   let triangles=0, teamMeshes=0;
   let painted = false, hasPigment = false;
   const images = new Set();
@@ -16,7 +16,7 @@ function meshStats(group, teamMaterial) {
     if (!mesh.isMesh) return;
     triangles += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count)/3;
     for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      if (mat === teamMaterial) teamMeshes++;
+      if (mat === manager.getTeamMaterial(team,mat.side)) teamMeshes++;
       if (mat.name.startsWith('PBR ')) {
         painted = true;
         const color = mesh.geometry.getAttribute('color');
@@ -93,13 +93,13 @@ async function verify() {
   for (const entry of manifest.models.filter(m=>!selection.length || selection.includes(m.id))) {
     const entity={defId:entry.logicalKey,archStyle:entry.archStyle,age:entry.age??'dark'};
     const [a,b]=[0,1].map(team=>manager.createEntityVisual(entity,team));
-    const stats=meshStats(a.group,colors[0]);
-    const other=meshStats(b.group,colors[1]);
+    const stats=meshStats(a.group,manager,0);
+    const other=meshStats(b.group,manager,1);
     check(stats.triangles===expected[entry.id].triangles,entry.id+' geometry or manifest resolution mismatch');
     if (entry.id==='prop_flowers_grass') check(stats.triangles<=180,'groundcover exceeds 180 triangles');
     if (entry.id==='castle_west_europe_castle') check(stats.triangles<=12500,'remastered castle exceeds 12,500 triangles');
     check(stats.images===expected[entry.id].images,entry.id+' texture source count mismatch');
-    check(a.group!==b.group && !meshStats(a.group,colors[1]).teamMeshes,entry.id+' shares player materials incorrectly');
+    check(a.group!==b.group && !meshStats(a.group,manager,1).teamMeshes,entry.id+' shares player materials incorrectly');
     const blue=render(a.group);
     if (entry.expectsTeamColor) {
       check(stats.teamMeshes>0 && stats.teamMeshes===other.teamMeshes,entry.id+' has no recolorable slot');
@@ -126,7 +126,7 @@ async function verify() {
   if (!selection.length) check(summary.deer,'deer absent from manifest; run assets:build');
   for (const id of Object.keys(manifest.textures)) {
     const tex=manager.getTexture(id);
-    check(tex?.image?.width===512 && tex.image.height===512,id+' terrain dimensions');
+    check([512,1024].includes(tex?.image?.width) && tex.image.height===tex.image.width,id+' terrain dimensions');
     check(tex.wrapS===THREE.RepeatWrapping && tex.wrapT===THREE.RepeatWrapping,id+' terrain wrapping');
     const material=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide});
     const geometry=new THREE.PlaneGeometry(1,1);

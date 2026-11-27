@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { AssetManifestSchema } from '@empire/contracts';
 import { catalogue, terrainIds } from './asset-catalogue.js';
 import { assetsDir, detectBlenderBinary, previewsDir, renderHudIcons } from './blender-runtime.js';
-import { iconPath } from './map-landmark-props.js';
+import { iconPath, portraitId } from './map-landmark-props.js';
 import { checkModelOutput, checkPng } from './check-output.js';
 
 const { values } = parseArgs({
@@ -22,10 +22,10 @@ const { values } = parseArgs({
 });
 
 const models = catalogue.map((r) => r.model);
-const iconKeyFor = (id: string) => id.replace(/_v\d+$/, '');
+const iconKeyFor = (id: string) => portraitId(id.replace(/_v\d+$/, ''));
 const primaryIconIds = [...new Set(models.map((m) => iconKeyFor(m.id)))];
 const requested = new Set(
-  (values.portraits ?? []).flatMap((v) => v.split(',').map((s) => s.trim()).filter(Boolean)),
+  (values.portraits ?? []).flatMap((v) => v.split(',').map((s) => s.trim()).filter(Boolean).map(portraitId)),
 );
 const missingIcons = primaryIconIds.filter(
   (id) => !fs.existsSync(path.join(assetsDir, iconPath(id))),

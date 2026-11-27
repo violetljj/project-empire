@@ -81,6 +81,14 @@ def portrait(mesh, kind):
         brow = [lid(.013,.931,-.002),lid(.024,.936,-.002),lid(.041,.935,-.002),
                 lid(.054,.928),lid(.040,.930,-.003),lid(.021,.930,-.003)]
         head.solid(brow,[(0,1,5),(1,2,4,5),(2,3,4)],hair)
+    if kind == 'villager_female':
+        head.solid([(-.021,-.065,.867),(-.007,-.072,.873),(0,-.073,.871),
+                    (.007,-.072,.873),(.021,-.065,.867),(0,-.073,.864)],
+                   [(0,1,2,5),(2,3,4,5)],'lip')
+        for i in mesh.groups['Head']:
+            v = mesh.vertices[i]
+            v.x *= .90 + .09*min(1., max(0., (v.z-.843)/.060))
+        return
     # Beard follows the jaw and stops before the lips. Its arcing upper edge
     # runs from the sideburn to the chin, leaving the cheeks visible.
     def beard_ring(t):
@@ -344,7 +352,11 @@ def woodsman(mesh):
                 (0,-.117,.751,.011,.008)],'team',6,(False,True))
     straw_hat(hat)
     basket(chest)
-    mesh.bone('WorkTool',(-.190,-.095,.485),'Fore.R')
+    woodsman_tool(mesh)
+
+
+def woodsman_tool(mesh):
+    mesh.bone('WorkTool',GRIPS['villager']['R'],'Fore.R')
     axe=mesh.brush('WorkTool')
     # The edge sweeps out below the socket, forming the characteristic beard.
     axe.loft([(-.190,-.049,.366,.012,.012),(-.190,-.069,.420,.014,.013),
@@ -636,6 +648,7 @@ def animate_person(rig, kind):
 
 
 def build_person(kind):
+    female = kind == 'villager_female'
     mesh = UnitMesh(kind)
     pigments(mesh)
     dye = mesh.palette['team'].node_tree.nodes['Principled BSDF']
@@ -643,6 +656,9 @@ def build_person(kind):
     dye.inputs['Roughness'].default_value = .83
     dye.inputs['Metallic'].default_value = 0
     palette = BODY_PIGMENTS | COSTUME_PIGMENTS
+    if female:
+        from villager_kirtle import FABRICS, dress, bind_cloth
+        palette.update(FABRICS)
     for tag,(hex_value,_) in palette.items():
         rgb = [int(hex_value[i:i+2],16)/255 for i in (0,2,4)]
         color = [c/12.92 if c<=.04045 else ((c+.055)/1.055)**2.4 for c in rgb]
@@ -660,9 +676,13 @@ def build_person(kind):
                (0,.005,.851,.041,.043)],'warm_skin',10,OPEN)
     portrait(mesh,kind)
     for s,side in ((-1,'R'),(1,'L')):
-        legs(mesh,kind,s,side)
-        arms(mesh,kind,s,side)
-    costume(mesh,kind)
+        legs(mesh,'monk' if female else kind,s,side)
+        arms(mesh,'villager' if female else kind,s,side)
+    if female:
+        cloth_weights = dress(mesh)
+        woodsman_tool(mesh)
+    else:
+        costume(mesh,kind)
     # Lift the chin into the gameplay camera, keeping clothing attached at the nape.
     neck_pivot = mesh.bones['Head'][0]
     lift = Quaternion((1,0,0),radians(-10 if kind!='monk' else -8))
@@ -680,6 +700,8 @@ def build_person(kind):
     mesh.vertices = [v*BODY_SCALE for v in mesh.vertices]
     mesh.bones = {key:(pos*BODY_SCALE,parent) for key,(pos,parent) in mesh.bones.items()}
     rig = mesh.assemble()
+    if female:
+        bind_cloth(rig.children[0],cloth_weights)
     if kind=='archer':
         bpy.ops.object.mode_set(mode='EDIT')
         for name in ('UpperString','LowerString'):
@@ -696,12 +718,16 @@ def build_person(kind):
         r,g,b,a = tint.data[loop.index].color
         tint.data[loop.index].color = (min(1,r*(.70+.34*height)),min(1,g*(.76+.27*height)),
                                        min(1,b*(.84+.16*height)),a)
-    animate_person(rig,kind)
+    if female:
+        animate_unit(rig,'villager',False)
+    else:
+        animate_person(rig,kind)
 
 
 def export_asset(directory, kind):
     reset_scene()
-    human = kind in PEOPLE
+    female = kind == 'villager_female'
+    human = kind in PEOPLE or female
     if human:
         build_person(kind)
     else:
@@ -710,16 +736,22 @@ def export_asset(directory, kind):
     model = next(o for o in bpy.context.scene.objects if o.type=='MESH')
     model.data.calc_loop_triangles()
     triangles = len(model.data.loop_triangles)
-    cap = 3000 if human else 2400
+    cap = 3600 if female else 3000 if human else 2400
     if triangles > cap:
         raise ValueError(f'{kind}: {triangles} triangles, limit {cap}')
-    path = directory/('units' if human else 'nature')/(kind+'.glb')
-    export_glb(str(path),rigid_parts=human,export_animation_mode='ACTIONS',
-               export_skins=True,export_force_sampling=kind=='archer' or not human,
+    folder = directory if female else directory/('units' if human else 'nature')
+    path = folder/(kind+'.glb')
+    export_glb(str(path),rigid_parts=human and not female,export_animation_mode='ACTIONS',
+               export_skins=True,export_force_sampling=female or kind=='archer' or not human,
                export_tangents=True,export_vertex_color='ACTIVE')
+    if female:
+        from reanimate_m9_units import AnimationBuffer, Glb
+        from unit_motion_grounding import plant_root_tracks
+        model = Glb(path.read_bytes())
+        path.write_bytes(plant_root_tracks(model,kind,AnimationBuffer(model)))
 
 
 if __name__ == '__main__':
     outdir,only = generator_args()
-    for asset in selected_assets(PEOPLE+('sheep','deer'),only,key=str):
+    for asset in selected_assets(PEOPLE+('sheep','deer','villager_female'),only,key=str):
         export_asset(outdir,asset)

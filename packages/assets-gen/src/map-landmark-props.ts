@@ -7,6 +7,12 @@ export const mapPropSpecs = new Map<string, { footprint: [number, number]; hardL
   ['prop_stone_arch_bridge',  { footprint: [2.60, 1.65], hardLimit: 2200 }],
 ]);
 
+// Cosmetic villagers share the command-card portrait of their simulation entity.
+export function portraitId(id: string): string {
+  return id === 'villager_female' ? 'villager' : id;
+}
+
 export function iconPath(id: string): string {
+  id = portraitId(id);
   return mapPropSpecs.has(id) ? `icons/props/${id}.png` : `icons/${id}.png`;
 }
