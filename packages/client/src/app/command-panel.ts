@@ -358,7 +358,7 @@ function addBuildCommands(
         invalidateCommands();
         if (game.pendingBuildDefId) {
           showToast(bDef.footprint.placementRule === 'coastal' ? '沿海岸放置码头，并朝向深水航道' :
-            bDef.footprint.placementRule === 'shore_land' ? '在距水两格内的陆地放置海防炮台' : bDef.tags.includes('wall')
+            bDef.footprint.placementRule === 'shore_land' ? '在距水两格内的陆地放置海防炮台' : bDef.tags.some(tag => tag === 'wall' || tag === 'stakes')
             ? `按住左键拖出${bDef.displayName}，松开建造，最多 20 格`
             : `左键放置【${bDef.displayName}】，按住 Shift 可连续摆放`);
         }

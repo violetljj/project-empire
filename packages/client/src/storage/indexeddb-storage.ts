@@ -37,9 +37,13 @@ export class BrowserStorageAdapter implements IStorageAdapter {
     try {
       return await new Promise<{ value: T } | undefined>(resolve => {
         const transaction = db.transaction(STORE, mode);
-        const request = operation(transaction.objectStore(STORE));
-        transaction.oncomplete = () => resolve({ value: request.result });
         transaction.onabort = () => resolve(undefined);
+        try {
+          const request = operation(transaction.objectStore(STORE));
+          transaction.oncomplete = () => resolve({ value: request.result });
+        } catch {
+          transaction.abort();
+        }
       });
     } catch { return undefined; }
   }
@@ -72,6 +76,17 @@ export class BrowserStorageAdapter implements IStorageAdapter {
       }
     } catch { /* Keep the entry available in this tab. */ }
     this.memory.set(flat, value);
+  }
+
+  /** Commit the checkpoint and its library row together, or keep the previous pair. */
+  async writeCheckpoint(
+    key: string, recordNamespace: string, record: string, indexNamespace: string, summary: string,
+  ): Promise<boolean> {
+    const committed = await this.run('readwrite', store => {
+      store.put(record, [recordNamespace, key]);
+      return store.put(summary, [indexNamespace, key]);
+    });
+    return committed !== undefined;
   }
 
   async deleteItem(namespace: string, key: string): Promise<void> {

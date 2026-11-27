@@ -1,4 +1,4 @@
-import { FogState, MILLI_TILE, type MapDocument, type MatchAnalytics, type RenderSnapshot } from '@empire/contracts';
+import { FogState, MILLI_TILE, type MapDocument, type MatchAnalytics, type RenderSnapshot, type SeasonId } from '@empire/contracts';
 import { Material, Mesh, Texture, type BufferGeometry, type Object3D } from 'three';
 import { SnapshotAudio } from '../audio/snapshot-audio.js';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
@@ -10,6 +10,8 @@ import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
 import { ArchiveModal } from '../ui/archive-modal.js';
 import { ObserverBar } from '../ui/observer-bar.js';
+import { PowerScoreboard } from '../ui/power-scoreboard.js';
+import { ProductionStrip } from '../ui/production-strip.js';
 import type { ArchiveEntry } from '../storage/match-archive.js';
 import { describeSkirmish, restoreSkirmishConfig, type SkirmishLaunchConfig } from '../ui/lobby-roster.js';
 import { SkirmishLobbyModal } from '../ui/skirmish-lobby.js';
@@ -17,7 +19,7 @@ import { HomeScreen } from '../ui/home-screen.js';
 import { mountSettingsMenu } from '../ui/settings-menu.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
-import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, registry, sendCommand, setAttackMoveMode, setFlareMode, showAgeBanner, showToast, sound } from './game-state.js';
+import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, playSelectionSound, registry, sendCommand, setAttackMoveMode, setFlareMode, showAgeBanner, showToast, sound } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
 import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
 import { advanceWallConstruction, resetBattlefieldInput } from './input-controller.js';
@@ -67,10 +69,20 @@ function sessionAssets() {
   };
 }
 
-function playSnapshotEvents(snapshot: RenderSnapshot): void {
+const seasonNames: Record<SeasonId, string> = { spring: '春霖', summer: '盛夏', autumn: '金秋', winter: '霜冬' };
+
+function playSnapshotEvents(snapshot: RenderSnapshot, previous: RenderSnapshot | null): void {
   const { world } = game;
+  const reports: string[] = [];
   for (const e of snapshot.events) {
-    if (e.type === 'age_advanced' && e.playerId === 0) {
+    if (e.type === 'treaty_ended') {
+      reports.push('停战结束！全军开战');
+    } else if (e.type === 'season_changed') {
+      reports.push(`进入${seasonNames[e.season]}`);
+    } else if (e.type === 'turret_upgraded' && e.ownerId === 0) {
+      const turret = registry.turretUpgrades.get(e.turretId);
+      reports.push(`${turret?.displayName ?? '炮塔'}安装完工`);
+    } else if (e.type === 'age_advanced' && e.playerId === 0) {
       sound.playAgeUpHorn();
       const tc = snapshot.entities.find((x) => x.ownerId === 0 && x.defId === 'town_center');
       if (tc && world) {
@@ -104,11 +116,14 @@ function playSnapshotEvents(snapshot: RenderSnapshot): void {
       const wz = e.y / MILLI_TILE;
       if (snapshot.fogGrid[Math.floor(wz) * snapshot.mapWidth + Math.floor(wx)] !== FogState.VISIBLE) continue;
       world.vfx.spawnBurst(wx, world.terrain.getHeightAtWorld(wx, wz), wz, 0xdc2626, 12, 1.8, 0.8);
-    } else if (e.type === 'command_rejected' && e.playerId === 0) {
+    } else if (e.type === 'command_rejected' && e.playerId === 0 && snapshot.viewerPlayerId === 0) {
       sound.playError();
-      showToast(e.reason === 'insufficient_resources' ? '资源不足' : '目标位置无法建造', 'error');
+      showToast(e.reason === 'treaty_zone' ? '停战期间禁止在敌方 16 格内建造'
+        : e.reason === 'insufficient_resources' ? '资源不足' : '目标位置无法建造', 'error');
     }
   }
+  if (snapshot.waterFrozen && !previous?.waterFrozen) reports.push('霜冬河面结冰，浅滩可供步行，受困舰船须等候解冻');
+  if (reports.length) showToast(reports.join('　·　'));
 }
 
 function postToWorker(msg: ClientToWorkerMsg): void { game.worker?.postMessage(msg); }
@@ -123,10 +138,22 @@ export class SessionController {
   private readonly home: HomeScreen;
   private readonly settings: ReturnType<typeof mountSettingsMenu>;
   private currentSpeed = 1;
+  private resumeSpeed = 1;
   private scenarioId?: SandboxScenarioId;
   private playback?: { endTick: number; speed: number };
   private diplomacyLocked = false;
   private readonly recordings = new MatchRecordings();
+  private readonly scoreboard = new PowerScoreboard(registry);
+  private readonly production = new ProductionStrip(id => {
+    const entity = game.latestSnapshot?.entities.find(e => e.id === id);
+    if (!entity || !game.world) return;
+    game.selectedIds.clear();
+    game.selectedIds.add(id);
+    game.world.cameraRig.focusOnTile(entity.x / MILLI_TILE, entity.y / MILLI_TILE);
+    invalidateCommands();
+    playSelectionSound(entity);
+    updateHud();
+  });
   private readonly archive = new ArchiveModal({ onOpen: entry => this.openArchiveEntry(entry) });
   private readonly observer = new ObserverBar({
     onPlay: playing => {
@@ -143,7 +170,7 @@ export class SessionController {
       else this.syncObserver();
     },
     onSeek: tick => { if (this.playback) postToWorker({ type: 'seek_replay', tick }); },
-    onView: playerId => { if (game.readOnly) postToWorker({ type: 'set_viewer', playerId }); },
+    onView: playerId => postToWorker({ type: 'set_viewer', playerId }),
     onExit: () => this.openHome(),
   }, registry);
   private readonly audio = new SnapshotAudio(sound);
@@ -262,9 +289,24 @@ export class SessionController {
     this.lobbyModal.show(this.currentMatchConfig);
   }
 
+  quickSave(): void {
+    if (!this.atHome && !game.readOnly) this.recordings.request('save');
+  }
+
+  togglePowerScoreboard(): void { this.scoreboard.toggle(); }
+
+  togglePause(): void {
+    if (!game.worker || this.atHome || (game.matchEnded && !this.playback)) return;
+    if (this.playback && this.currentSpeed === 0 && (game.latestSnapshot?.tick ?? 0) >= this.playback.endTick) {
+      postToWorker({ type: 'seek_replay', tick: 0 });
+    }
+    this.setSpeed(this.currentSpeed > 0 ? 0 : this.playback?.speed ?? this.resumeSpeed);
+  }
+
   setSpeed(speed: number): void {
     if (!game.worker) return;
     if (this.playback && speed > 0) this.playback.speed = speed;
+    if (speed > 0) this.resumeSpeed = speed;
     this.currentSpeed = speed;
     if (speed === 0) this.audio.resetCombat();
     postToWorker({ type: 'set_speed', speed });
@@ -347,7 +389,7 @@ export class SessionController {
     const autopilot = snapshot?.players.some(p => p.playerId === 0 && p.autopilotEnabled);
     this.observer.sync(snapshot, {
       visible: !!snapshot && !this.atHome && (game.readOnly || !!autopilot),
-      viewable: game.readOnly,
+      viewable: game.readOnly || !!autopilot,
       replay: this.playback && { ...this.playback, playing: this.currentSpeed > 0 },
     });
   }
@@ -361,8 +403,11 @@ export class SessionController {
 
   private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
     this.playback = undefined;
+    this.resumeSpeed = 1;
     this.recordings.clear();
     this.observer.sync(null);
+    this.scoreboard.sync(null);
+    this.production.sync(null);
     const isPlayback = initMsg.type === 'init_replay' && !initMsg.resume;
     this.diplomacyLocked = (initMsg.type === 'init' ? initMsg.diplomacyLocked
       : initMsg.type === 'init_replay' ? initMsg.replay.diplomacyLocked : false) ?? false;
@@ -396,19 +441,21 @@ export class SessionController {
           this.onReady(msg, label);
           break;
         case 'snapshot':
-          if (msg.discontinuity || (game.readOnly && msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId)) {
+          if (msg.discontinuity || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
             this.rebuildObserverView(msg.snapshot);
           }
           if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera, this.currentSpeed > 0);
+          if (!game.readOnly && !msg.discontinuity) playSnapshotEvents(msg.snapshot, game.latestSnapshot);
           game.latestSnapshot = msg.snapshot;
           this.techTreeModal.sync(msg.snapshot);
-          if (!game.readOnly) playSnapshotEvents(msg.snapshot);
           game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
           this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
           this.handleMatchEvents(msg.snapshot, msg.analytics);
-          if (!game.readOnly) advanceWallConstruction(msg.snapshot);
+          if (!game.readOnly && msg.snapshot.viewerPlayerId === 0) advanceWallConstruction(msg.snapshot);
           if (this.playback && this.currentSpeed > 0 && msg.snapshot.tick >= this.playback.endTick) this.setSpeed(0);
           this.syncObserver();
+          this.scoreboard.sync(msg.snapshot);
+          this.production.sync(msg.snapshot);
           updateHud();
           break;
         case 'replay':
@@ -479,12 +526,17 @@ export class SessionController {
 
   private rebuildObserverView(snapshot: RenderSnapshot): void {
     const map = game.currentMap;
-    if (!game.readOnly || !map) return;
+    if (!map) return;
     const target = game.world?.cameraRig.target;
     const viewerChanged = game.latestSnapshot?.viewerPlayerId !== snapshot.viewerPlayerId;
     const start = viewerChanged ? map.playerStarts[snapshot.viewerPlayerId] : undefined;
     this.disposeWorld();
     game.selectedIds.clear();
+    game.pendingBuildDefId = null;
+    setAttackMoveMode(false);
+    setFlareMode(false);
+    this.underAttack.reset();
+    resetBattlefieldInput();
     resetHudForSession();
     const world = this.createWorld(map);
     this.attachBattlefield(world, map);
@@ -525,6 +577,8 @@ export class SessionController {
     world.cameraRig.focusOnTile(focus ? focus.x / MILLI_TILE : map.width / 2, focus ? focus.y / MILLI_TILE : map.height / 2);
     world.syncSnapshot(snapshot, game.selectedIds);
     this.handleMatchEvents(snapshot, msg.analytics);
+    this.scoreboard.sync(snapshot);
+    this.production.sync(snapshot);
     updateHud();
 
     const scenarioMeta = SANDBOX_SCENARIOS.find(s => s.id === msg.scenarioId);

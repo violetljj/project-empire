@@ -1,6 +1,7 @@
-import { MILLI_TILE } from '@empire/contracts';
+import { MILLI_TILE, type EntityRenderState } from '@empire/contracts';
+import { mountHotkeyHelp } from '../ui/hotkey-help-modal.js';
 import {
-  centerOnSelection, centerOnTownCenter, game, playSelectionSound, setAttackMoveMode, showToast,
+  centerOnSelection, centerOnTownCenter, game, playSelectionSound, registry, setAttackMoveMode, showToast,
 } from './game-state.js';
 import { activeCommandHotkeys, invalidateCommands, renderControlGroupBar, toggleAutopilot, updateHud } from './hud-controller.js';
 import type { SessionController } from './session-controller.js';
@@ -10,6 +11,7 @@ let lastControlGroupPress = { num: -1, time: 0 };
 
 export function bindKeyboardInput(session: SessionController): void {
   const { devDrawer, lobbyModal, techTreeModal } = session;
+  const showHelp = mountHotkeyHelp();
   window.addEventListener('keydown', (ev) => {
     if (ev.code === 'F9') {
       ev.preventDefault();
@@ -56,6 +58,34 @@ export function bindKeyboardInput(session: SessionController): void {
 
     if (session.isModalOpen()) return;
 
+    const plain = !ev.ctrlKey && !ev.altKey && !ev.metaKey;
+    if (ev.code === 'KeyS' && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
+      ev.preventDefault();
+      if (!ev.repeat) session.quickSave();
+      return;
+    }
+    if (plain && (ev.code === 'F1' || ev.key === '?')) {
+      ev.preventDefault();
+      if (!ev.repeat) showHelp();
+      return;
+    }
+    if (plain && !ev.shiftKey) {
+      switch (ev.code) {
+        case 'F4':
+          ev.preventDefault();
+          if (!ev.repeat) session.togglePowerScoreboard();
+          return;
+        case 'KeyP':
+        case 'Pause':
+          ev.preventDefault();
+          if (!ev.repeat) session.togglePause();
+          return;
+        case 'Comma':
+          ev.preventDefault();
+          if (!ev.repeat) selectNextIdleMilitary();
+          return;
+      }
+    }
     if (ev.code === 'Tab' && !devDrawer.isOpen() && !ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && session.underAttack.active) {
       ev.preventDefault();
       if (!ev.repeat) session.underAttack.jump();
@@ -79,7 +109,15 @@ export function bindKeyboardInput(session: SessionController): void {
           game.controlGroups.set(num, Array.from(game.selectedIds));
           renderControlGroupBar();
           showToast(`已编队至 [${num}]`);
-        } else {
+        } else if (ev.shiftKey && plain) {
+          ev.preventDefault();
+          if (ev.repeat || !game.selectedIds.size) return;
+          const group = new Set(game.controlGroups.get(num));
+          for (const id of game.selectedIds) group.add(id);
+          game.controlGroups.set(num, [...group]);
+          renderControlGroupBar();
+          showToast(`已追加至编队 [${num}] · 共 ${group.size} 个成员`);
+        } else if (plain) {
           const ids = game.controlGroups.get(num);
           if (ids && ids.length > 0) {
             game.selectedIds.clear();
@@ -106,6 +144,32 @@ export function bindKeyboardInput(session: SessionController): void {
   });
 }
 
+function selectAndFocus(entity: EntityRenderState): void {
+  game.selectedIds.clear();
+  game.selectedIds.add(entity.id);
+  game.world?.cameraRig.focusOnTile(entity.x / MILLI_TILE, entity.y / MILLI_TILE);
+  playSelectionSound(entity);
+  invalidateCommands();
+  updateHud();
+}
+
+function selectNextIdleMilitary(): void {
+  const snapshot = game.latestSnapshot;
+  if (!snapshot || !game.world) return;
+  // Entity IDs give a stable cycle even as soldiers receive orders and rejoin the idle list.
+  const current = game.selectedIds.size === 1 ? [...game.selectedIds][0]! : -1;
+  let first: EntityRenderState | undefined, next: EntityRenderState | undefined;
+  for (const entity of snapshot.entities) {
+    if (entity.ownerId !== 0 || entity.kind !== 'unit' || entity.action !== 'idle' || entity.hp <= 0 ||
+        entity.queuedWaypoints?.length || !registry.getEntity(entity.defId).tags.includes('military')) continue;
+    if (!first || entity.id < first.id) first = entity;
+    if (entity.id > current && (!next || entity.id < next.id)) next = entity;
+  }
+  const chosen = next ?? first;
+  if (chosen) selectAndFocus(chosen);
+  else showToast('当前没有闲置军事单位', 'warn');
+}
+
 export function selectNextIdleVillager(): void {
   const { latestSnapshot, world } = game;
   if (!latestSnapshot || !world) return;
@@ -116,11 +180,6 @@ export function selectNextIdleVillager(): void {
   }
   const id = p0.idleVillagerIds[idleCycleIdx % p0.idleVillagerIds.length]!;
   idleCycleIdx++;
-  game.selectedIds.clear();
-  game.selectedIds.add(id);
   const ent = latestSnapshot.entities.find((e) => e.id === id);
-  if (ent) world.cameraRig.focusOnTile(ent.x / MILLI_TILE, ent.y / MILLI_TILE);
-  if (ent) playSelectionSound(ent);
-  invalidateCommands();
-  updateHud();
+  if (ent) selectAndFocus(ent);
 }

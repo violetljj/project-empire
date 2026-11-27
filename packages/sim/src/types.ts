@@ -139,6 +139,7 @@ export interface SimEntity {
   tacticalFormation?: FormationType;
   stakeSlowTicks?: number;
   stakeCooldownTicks?: number;
+  frozenLocked?: boolean;
 }
 
 export interface SimProjectile {

@@ -172,7 +172,8 @@ export function bindInputEvents(session: SessionController): void {
           return;
         }
       }
-      if (defId && registry.getEntity(defId).tags.includes('wall') && !devDrawer.getBrush().active && !game.flareMode) {
+      if (defId && registry.getEntity(defId).tags.some(tag => tag === 'wall' || tag === 'stakes') &&
+          !devDrawer.getBrush().active && !game.flareMode) {
         const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
         if (pt) {
           wallDrag = { id: ev.pointerId, defId, start: { x: Math.floor(pt.x - 0.5), y: Math.floor(pt.z - 0.5) }, cells: [] };

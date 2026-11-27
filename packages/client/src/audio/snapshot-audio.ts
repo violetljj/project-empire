@@ -1,5 +1,5 @@
-import { FogState, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState, type ProjectileRenderState,
-  type RenderSnapshot, type VictoryCountdown } from '@empire/contracts';
+import { FogState, MILLI_TILE, SIM_TPS, type PlayerHudState, type RenderSnapshot,
+  type TurretUpgradeId, type VictoryCountdown } from '@empire/contracts';
 import { Vector3, type Camera } from 'three';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import type { SoundEngine } from './sound-engine.js';
@@ -9,10 +9,11 @@ function visible(snapshot: RenderSnapshot, point: { x: number; y: number }): boo
   return snapshot.fogGrid[tile] === FogState.VISIBLE;
 }
 
-function countdownTension(countdown: VictoryCountdown | undefined, viewer: PlayerHudState): number {
+function countdownTension(countdown: VictoryCountdown | undefined, viewer?: PlayerHudState): number {
   if (!countdown || countdown.remainingTicks === 0) return 0;
   const seconds = countdown.remainingTicks / SIM_TPS;
   if (seconds <= 60) return .42 + .58 * (1 - seconds / 60);
+  if (!viewer) return 0;
   const stance = viewer.diplomacy?.[countdown.ownerPlayerId] ?? (viewer.team === countdown.ownerTeam ? 'ally' : 'enemy');
   if (seconds <= 90 && countdown.ownerPlayerId !== viewer.playerId && stance === 'enemy') {
     return .16 + .26 * (90 - seconds) / 30;
@@ -20,25 +21,44 @@ function countdownTension(countdown: VictoryCountdown | undefined, viewer: Playe
   return 0;
 }
 
+const turretVoice: Record<TurretUpgradeId, number> = { boiling_oil: 1, springald: 2, cannon: 4 };
+
+function viewerOf(snapshot: RenderSnapshot): PlayerHudState | undefined {
+  for (const player of snapshot.players) if (player.playerId === snapshot.viewerPlayerId) return player;
+}
+
+function visibleTurret(snapshot: RenderSnapshot, entityId: number): boolean {
+  // An explored building can remain in the snapshot after it leaves sight.
+  for (const entity of snapshot.entities) if (entity.id === entityId) return visible(snapshot, entity);
+  return false;
+}
+
 /** Turn authoritative changes into one audible cue per kind, even at accelerated playback. */
 export class SnapshotAudio {
-  private readonly priorEntities = new Map<number, EntityRenderState>();
-  private readonly remainingShots = new Map<number, ProjectileRenderState>();
+  private readonly entitySlots: number[] = [];
   private readonly projection = new Vector3();
-  private readonly bursts: { time: number; weight: number }[] = [];
+  private readonly burstTimes: number[] = [];
+  private readonly burstWeights: number[] = [];
+  private burstCount = 0;
   private intensity = 0;
   private lastBlast = -Infinity;
+  private blastGain = 0;
+  private blastPan = 0;
+  private lastTick = -1;
+  private lastEventTick = -1;
+  private lastTickSoundTime = -Infinity;
 
   constructor(private readonly sound: SoundEngine) {}
 
   resetCombat(): void {
-    this.bursts.length = 0;
-    this.priorEntities.clear();
-    this.remainingShots.clear();
+    this.burstCount = 0;
     this.lastBlast = -Infinity;
+    this.lastTick = this.lastEventTick = -1;
+    this.lastTickSoundTime = -Infinity;
     if (this.intensity) this.sound.setCombatIntensity(0);
     this.intensity = 0;
     this.sound.setCountdownTension(0);
+    this.sound.setSeasonAmbience();
   }
 
   combatHit(kind: 'sword' | 'arrow' | 'siege'): void {
@@ -48,80 +68,137 @@ export class SnapshotAudio {
 
   update(snapshot: ClientBattleSnapshot, previous: ClientBattleSnapshot | null, camera?: Camera, playing = true): void {
     const { viewerPlayerId } = snapshot;
-    const player = snapshot.players.find(p => p.playerId === viewerPlayerId);
+    const player = viewerOf(snapshot);
     const continuous = previous && previous.viewerPlayerId === viewerPlayerId && snapshot.tick >= previous.tick;
-    const prior = continuous ? previous.players.find(p => p.playerId === viewerPlayerId) : undefined;
-    if (!prior || !player) this.resetCombat();
-    if (!player) return;
-    if (!prior || player.civId !== prior.civId || player.archStyle !== prior.archStyle || player.age !== prior.age) {
+    if (!continuous) this.resetCombat();
+    this.sound.setSeasonAmbience(snapshot.season, snapshot.waterFrozen);
+    const prior = continuous ? viewerOf(previous) : undefined;
+    if (player && (!prior || player.civId !== prior.civId || player.archStyle !== prior.archStyle || player.age !== prior.age)) {
       this.sound.setMusicalContext(player.archStyle, player.age, player.civId);
     }
-    const countdown = playing && snapshot.victoryCountdown && !snapshot.events.some(e => e.type === 'game_over')
-      ? snapshot.victoryCountdown : undefined;
+    let countdown = playing ? snapshot.victoryCountdown : undefined;
+    if (countdown) for (const event of snapshot.events) if (event.type === 'game_over') { countdown = undefined; break; }
     this.sound.setCountdownTension(countdownTension(countdown, player));
-    if (!previous || !prior || snapshot.tick <= previous.tick) return;
-    if (player.economicPolicyId && player.economicPolicyId !== prior.economicPolicyId) this.sound.playPolicySwitch();
-    if (player.doctrineId && player.doctrineId !== prior.doctrineId) this.sound.playDoctrineAdopt();
-    if (player.researchedTechIds.length > prior.researchedTechIds.length) this.sound.playTechComplete();
+    if (snapshot.tick === this.lastTick) return;
+    this.lastTick = snapshot.tick;
+    if (!continuous || snapshot.tick <= previous.tick) return;
+    if (player && prior) {
+      if (player.economicPolicyId && player.economicPolicyId !== prior.economicPolicyId) this.sound.playPolicySwitch();
+      if (player.doctrineId && player.doctrineId !== prior.doctrineId) this.sound.playDoctrineAdopt();
+      if (player.researchedTechIds.length > prior.researchedTechIds.length) this.sound.playTechComplete();
+    }
 
-    this.priorEntities.clear();
-    for (const entity of previous.entities) this.priorEntities.set(entity.id, entity);
-    let promotion = 0, weight = 0, captured = false;
+    const now = performance.now();
+    if (playing) this.treatyAndTurrets(snapshot, previous, now);
+    for (let i = 0; i < previous.entities.length; i++) this.entitySlots[previous.entities[i]!.id] = i;
+    let promotion = 0, weight = 0, captured = false, ambush = false;
     for (const entity of snapshot.entities) {
-      const old = this.priorEntities.get(entity.id);
-      if (!old) continue;
-      if (entity.ownerId === viewerPlayerId && old.ownerId === viewerPlayerId &&
+      const slot = this.entitySlots[entity.id];
+      const old = slot === undefined ? undefined : previous.entities[slot];
+      if (old?.id !== entity.id) continue;
+      if (player && entity.ownerId === viewerPlayerId && old.ownerId === viewerPlayerId &&
           (entity.veteranRank ?? 0) > (old.veteranRank ?? 0)) {
         promotion = Math.max(promotion, entity.veteranRank!);
       }
       // A remembered station can reappear without having changed hands.
-      if (entity.waystationOwnerId === viewerPlayerId && old.waystationOwnerId !== viewerPlayerId &&
+      if (player && entity.waystationOwnerId === viewerPlayerId && old.waystationOwnerId !== viewerPlayerId &&
           old.waystationCaptureProgress !== undefined && visible(snapshot, entity) && visible(previous, old)) captured = true;
-      if (playing && entity.hp < old.hp && visible(snapshot, entity) && visible(previous, old)) weight++;
+      const hurt = entity.hp < old.hp;
+      const revealed = entity.kind === 'unit' && old.stealthed === true && entity.stealthed !== true &&
+        (hurt || entity.action === 'attacking');
+      if (playing && (hurt || revealed) && visible(snapshot, entity) && visible(previous, old)) {
+        if (hurt) weight++;
+        if (revealed) ambush = true;
+      }
     }
     if (captured) this.sound.playWaystationCapture();
     if (promotion) this.sound.playVeteranPromote(promotion);
     if (!playing) return;
+    if (ambush) this.sound.playAmbushStrike();
 
-    this.remainingShots.clear();
-    for (const shot of previous.projectiles) this.remainingShots.set(shot.id, shot);
-    let gain = 0, pan = 0;
-    const hearCannon = (point: { x: number; y: number }, height: number, volume = 1) => {
-      if (!camera || !visible(snapshot, point)) return;
-      const p = this.projection.set(point.x / MILLI_TILE, height / MILLI_TILE, point.y / MILLI_TILE).project(camera);
-      if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1) return;
-      const level = volume * (1 - .28 * (p.x * p.x + p.y * p.y));
-      if (level > gain) { pan = .8 * p.x; gain = level; }
-    };
+    this.blastGain = 0;
     // The worker retains the discharge even if every round lands between two snapshots.
-    for (const volley of snapshot.muzzleFlashes ?? []) {
-      if (volley.kind !== 'matchlock') hearCannon(volley, volley.z);
+    if (snapshot.muzzleFlashes) for (const volley of snapshot.muzzleFlashes) {
+      if (volley.kind !== 'matchlock') this.hearCannon(snapshot, camera, volley);
     }
+    // Projectile IDs increase with each launch and survivors retain launch order.
+    // Merge both ordered rosters once without rebuilding a map each snapshot.
+    let priorShot = 0;
     for (const shot of snapshot.projectiles) {
-      if (this.remainingShots.delete(shot.id) || !visible(snapshot, shot)) continue;
+      while (priorShot < previous.projectiles.length && previous.projectiles[priorShot]!.id < shot.id) {
+        this.lostShot(snapshot, previous, camera, priorShot++);
+      }
+      if (previous.projectiles[priorShot]?.id === shot.id) { priorShot++; continue; }
+      if (!visible(snapshot, shot)) continue;
       weight++;
-      if (!snapshot.muzzleFlashes && shot.kind === 'cannonball' && !snapshot.matchlockProjectileIds?.has(shot.id)) hearCannon(shot, shot.z);
+      if (!snapshot.muzzleFlashes && shot.kind === 'cannonball' && !snapshot.matchlockProjectileIds?.has(shot.id)) this.hearCannon(snapshot, camera, shot);
     }
-    // Resolved impacts already play terrain-appropriate foley. A lost track alone is silent.
-    if (!snapshot.artilleryImpacts) for (const shot of this.remainingShots.values()) {
-      if (shot.kind === 'cannonball' && !previous.matchlockProjectileIds?.has(shot.id) && visible(previous, shot)) hearCannon(shot, shot.z);
-    }
-    const now = performance.now();
-    if (!gain && now - this.lastBlast >= 320 && snapshot.artilleryImpacts) {
+    while (priorShot < previous.projectiles.length) this.lostShot(snapshot, previous, camera, priorShot++);
+    if (!this.blastGain && now - this.lastBlast >= 320 && snapshot.artilleryImpacts) {
       for (const hit of snapshot.artilleryImpacts) {
-        if (hit.kind === 'cannonball') hearCannon(hit, hit.z, .55);
+        if (hit.kind === 'cannonball') this.hearCannon(snapshot, camera, hit, .55);
       }
     }
-    if (gain) {
-      this.sound.playCannonBlast(pan, gain);
+    if (this.blastGain) {
+      this.sound.playCannonBlast(this.blastPan, this.blastGain);
       this.lastBlast = now;
     }
     for (const event of snapshot.events) if (event.type === 'entity_died' && visible(snapshot, event)) weight += 2;
-    if (weight) this.bursts.push({ time: now, weight });
-    while (this.bursts.length && this.bursts[0]!.time <= now - 5000) this.bursts.shift();
-    const attacks = this.bursts.reduce((sum, burst) => sum + burst.weight, 0);
+    if (weight) {
+      this.burstTimes[this.burstCount] = now;
+      this.burstWeights[this.burstCount++] = weight;
+    }
+    let first = 0, attacks = 0;
+    while (first < this.burstCount && this.burstTimes[first]! <= now - 5000) first++;
+    if (first) {
+      this.burstTimes.copyWithin(0, first, this.burstCount);
+      this.burstWeights.copyWithin(0, first, this.burstCount);
+      this.burstCount -= first;
+    }
+    for (let i = 0; i < this.burstCount; i++) attacks += this.burstWeights[i]!;
     const level = attacks ? Math.min(1, .16 + (attacks - 1) * .055) : 0;
     if (this.intensity !== level) this.sound.setCombatIntensity(level);
     this.intensity = level;
+  }
+
+  private treatyAndTurrets(snapshot: RenderSnapshot, previous: RenderSnapshot, now: number): void {
+    const second = Math.ceil((snapshot.treatyRemainingTicks ?? 0) / SIM_TPS);
+    const priorSecond = Math.ceil((previous.treatyRemainingTicks ?? 0) / SIM_TPS);
+    // At 8x/16x coalesce skipped seconds and keep the audible clock at human speed.
+    if (second > 0 && second <= 10 && second < priorSecond &&
+        (snapshot.tick - previous.tick === 1 || now - this.lastTickSoundTime >= 1000)) {
+      this.sound.playTreatyTick();
+      this.lastTickSoundTime = now;
+    }
+    let horn = false, voices = 0, latest = this.lastEventTick;
+    for (const event of snapshot.events) {
+      if (event.tick < previous.tick || event.tick <= this.lastEventTick) continue;
+      if (event.type === 'treaty_ended') horn = true;
+      else if (event.type === 'turret_upgraded') {
+        const bit = turretVoice[event.turretId];
+        if (!(voices & bit) && (event.ownerId === snapshot.viewerPlayerId || visibleTurret(snapshot, event.entityId))) {
+          this.sound.playTurretComplete(event.turretId);
+          voices |= bit;
+        }
+      } else continue;
+      latest = Math.max(latest, event.tick);
+    }
+    this.lastEventTick = latest;
+    if (horn) this.sound.playTreatyHorn();
+  }
+
+  private lostShot(snapshot: ClientBattleSnapshot, previous: ClientBattleSnapshot, camera: Camera | undefined, index: number): void {
+    const shot = previous.projectiles[index]!;
+    if (!snapshot.artilleryImpacts && shot.kind === 'cannonball' && !previous.matchlockProjectileIds?.has(shot.id) && visible(previous, shot)) {
+      this.hearCannon(snapshot, camera, shot);
+    }
+  }
+
+  private hearCannon(snapshot: RenderSnapshot, camera: Camera | undefined, point: { x: number; y: number; z: number }, volume = 1): void {
+    if (!camera || !visible(snapshot, point)) return;
+    const p = this.projection.set(point.x / MILLI_TILE, point.z / MILLI_TILE, point.y / MILLI_TILE).project(camera);
+    if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1) return;
+    const level = volume * (1 - .28 * (p.x * p.x + p.y * p.y));
+    if (level > this.blastGain) { this.blastPan = .8 * p.x; this.blastGain = level; }
   }
 }

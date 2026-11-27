@@ -24,6 +24,7 @@ import { hashTacticsEntity, isEntityVisible, tacticsObservation } from '../syste
 import type { SimEntity } from '../types.js';
 import type { EngineState } from './engine-state.js';
 import { resolveQueuedWaypoint } from './order-queue.js';
+import { computePowerRatings } from './power-rating.js';
 export { getPlayerView } from './player-view.js';
 
 export function computeStateHash(engine: SimEngine, state: EngineState): number {
@@ -122,6 +123,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
       h.writeInt(e.transportLanding.y);
     }
     h.writeString(e.action);
+    if (e.frozenLocked) h.writeString('frozenLocked');
     if (!staticResource) hashTacticsEntity(h, e);
     h.writeInt(e.targetEntityId ?? -1);
     h.writeInt(e.explicitAttackTargetId ?? -1);
@@ -359,6 +361,11 @@ export function getRenderSnapshot(
       abilityCooldownTicks: e.abilityCooldownTicks ?? 0,
       rallyX: e.rallyPoint?.x,
       rallyY: e.rallyPoint?.y,
+      ...((observer || e.ownerId === viewerPlayerId) && e.rallyTargetEntityId !== undefined && {
+        rallyTargetEntityId: e.rallyTargetEntityId,
+      }),
+      ...((e.stakeSlowTicks ?? 0) > 0 && { stakeSlowed: true }),
+      ...(e.frozenLocked && { frozenLocked: true }),
       productionQueue: e.productionQueue.length > 0 ? e.productionQueue.map((q) => ({ ...q })) : undefined,
       footprintTilesX: def.footprint.tilesX,
       footprintTilesY: def.footprint.tilesY,
@@ -382,6 +389,7 @@ export function getRenderSnapshot(
     if (points.length) unit.queuedWaypoints = points;
   }
 
+  const powerRatings = computePowerRatings(engine);
   const players: PlayerHudState[] = Array.from(engine.players.values()).map((p) => ({
     playerId: p.playerId,
     name: p.name,
@@ -397,6 +405,7 @@ export function getRenderSnapshot(
     idleVillagerIds: idleByPlayer.get(p.playerId) ?? [],
     researchedTechIds: Array.from(p.researchedTechIds),
     score: p.score,
+    powerRating: powerRatings.get(p.playerId)!,
     defeated: p.defeated,
     diplomacy: Object.fromEntries(p.diplomacy ?? []),
     autoReseedFarms: p.autoReseedFarms ?? false,

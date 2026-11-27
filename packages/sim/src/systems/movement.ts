@@ -258,14 +258,20 @@ export class MovementSystem {
       }
       a.radius = radius;
       const state = a.motion;
-      if (state.revision !== ctx.nav.revision) {
-        state.parkedFailures = 0;
-        state.exit = clearSweep(ctx.nav, e, e, a) ? undefined : exitPoint(ctx.nav, e, a);
-      }
-      if (state.exit) state.revision = ctx.nav.revision;
-      else if (e.action !== 'idle' || e.targetEntityId !== undefined || e.waypoints.length ||
-               state.route !== e.waypoints || state.revision !== ctx.nav.revision || state.engaged || state.jobId !== undefined) {
-        this.prepare(ctx, e, state, a, def, crews);
+      if (e.frozenLocked) {
+        // Keep the hull in contact solving as an immovable obstacle until thaw.
+        speed = 0;
+        state.exit = undefined;
+      } else {
+        if (state.revision !== ctx.nav.revision) {
+          state.parkedFailures = 0;
+          state.exit = clearSweep(ctx.nav, e, e, a) ? undefined : exitPoint(ctx.nav, e, a);
+        }
+        if (state.exit) state.revision = ctx.nav.revision;
+        else if (e.action !== 'idle' || e.targetEntityId !== undefined || e.waypoints.length ||
+                 state.route !== e.waypoints || state.revision !== ctx.nav.revision || state.engaged || state.jobId !== undefined) {
+          this.prepare(ctx, e, state, a, def, crews);
+        }
       }
       a.x = e.x; a.y = e.y;
       a.vx = state.vx; a.vy = state.vy;
@@ -277,7 +283,7 @@ export class MovementSystem {
       const band = layer ? 1 : 0;
       if (!a.moving) restingRadius[band] = Math.max(restingRadius[band], radius);
       if (!a.moving || a.stalled) occupiedRadius[band] = Math.max(occupiedRadius[band], radius);
-      const march = e.action === 'moving' && e.waypoints.length && !state.engaged && !state.exit
+      const march = a.moving && e.action === 'moving' && e.waypoints.length && !state.engaged && !state.exit
         ? ctx.march.orders.get(id) : undefined;
       if (march) {
         const entry = a.approacher ??= { id, position: e, route: e.waypoints, order: march };

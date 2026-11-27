@@ -131,6 +131,7 @@ export class VfxSystem {
   private readonly shots: ProjectileVisuals;
   private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number; gameTime: boolean }> = [];
   private readonly overlayPoint = new THREE.Vector3();
+  private readonly overlayScreen = { x: 0, y: 0 };
   private fogGrid?: Uint8Array;
   private readonly ringGeo = new THREE.RingGeometry(0.45, 0.72, 28).rotateX(-Math.PI / 2);
   private readonly stepGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -597,8 +598,8 @@ export class VfxSystem {
   }
 
   drawOverlay(ctx: CanvasRenderingContext2D, viewportRect: DOMRect, cameraRig: IsometricCameraRig,
-    nodes: ReadonlyMap<EntityId, OverlayNode>, selectedIds: ReadonlySet<EntityId>,
-    hoverBadge?: HoverBadgeInfo | null, hoveredId: EntityId | null | undefined = hoverBadge?.entityId): void {
+    nodes: Iterable<OverlayNode>, selectedIds: ReadonlySet<EntityId>,
+    hoverBadge?: HoverBadgeInfo | null, hoveredId?: EntityId | null, hovered?: OverlayNode | null): void {
     const { width, height, left, top } = viewportRect;
     const dpr = ctx.canvas.width / Math.max(1, width);
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -606,10 +607,10 @@ export class VfxSystem {
     ctx.scale(dpr, dpr);
     const tmp = this.overlayPoint;
 
-    for (const [id, node] of nodes) {
+    for (const node of nodes) {
       const { entity } = node;
-      const isSelected = selectedIds.has(id);
       if (!node.root.visible || node.fog.state !== FogState.VISIBLE || entity.kind === 'resource') continue;
+      const id = entity.id, isSelected = selectedIds.has(id);
 
       const progress = entity.constructionProgress ?? 1;
       const underBuild = entity.kind === 'building' && progress < 1;
@@ -624,7 +625,7 @@ export class VfxSystem {
 
       tmp.copy(node.root.position);
       tmp.y += node.modelHeight * Math.max(0.18, progress) + 0.16;
-      const sp = cameraRig.projectWorldToScreen(tmp, viewportRect);
+      const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
       const w = entity.kind === 'building' ? 51 : 27;
       const h = entity.kind === 'building' ? 4 : 3;
       const x = Math.round(sp.x - left - w * 0.5);
@@ -648,7 +649,7 @@ export class VfxSystem {
       if (!this.isVisible(lbl.x, lbl.z)) continue;
       const t = lbl.age / 1.35;
       tmp.set(lbl.x, lbl.y + t * 1.15, lbl.z);
-      const sp = cameraRig.projectWorldToScreen(tmp, viewportRect);
+      const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
       ctx.globalAlpha = Math.max(0, 1 - t * t);
       ctx.lineWidth = 2.6;
       ctx.strokeStyle = '#273027';
@@ -658,11 +659,10 @@ export class VfxSystem {
     }
     ctx.globalAlpha = 1;
 
-    const hovered = hoverBadge && nodes.get(hoverBadge.entityId);
     if (hoverBadge && hovered?.root.visible) {
       tmp.copy(hovered.root.position);
       tmp.y += hovered.modelHeight * Math.max(0.18, hovered.entity.constructionProgress ?? 1) + 0.18;
-      const sp = cameraRig.projectWorldToScreen(tmp, viewportRect);
+      const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
       ctx.font = 'bold 13px "Songti SC", SimSun, serif';
       const titleWidth = ctx.measureText(hoverBadge.title).width;
       const subtitle = hovered.entity.defId === 'villager' && hovered.entity.ownerId > 0

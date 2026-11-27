@@ -1,11 +1,12 @@
 import {
-  AGE_ORDER, SIM_TPS, type AgeId, type EntityDef, type PlayerId, type ResourceBundle, type StartingResourcesMode, type Vec2i,
+  AGE_ORDER, MILLI_TILE, SIM_TPS, type AgeId, type EntityDef, type PlayerId, type ResourceBundle, type StartingResourcesMode, type Vec2i,
 } from '@empire/contracts';
-import { milliToTile } from '@empire/math';
+import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
-import { getStance } from '../systems/diplomacy.js';
+import { getStance, isMutualAlly } from '../systems/diplomacy.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import type { EngineState } from './engine-state.js';
+import { rebuildResolvedDefs } from './entity-lifecycle.js';
 
 export function startingResources(base: ResourceBundle, mode: StartingResourcesMode = 'standard'): ResourceBundle {
   if (mode === 'deathmatch') return { food: 10_000, wood: 10_000, gold: 8_000, stone: 4_000 };
@@ -57,36 +58,58 @@ function freeAnchor(engine: SimEngine, occupied: Uint8Array, center: Vec2i, def:
   }
 }
 
-const STARTING_BUILDINGS: Record<Exclude<AgeId, 'dark'>, readonly string[]> = {
-  feudal: ['house', 'house'],
-  castle: ['barracks', 'blacksmith'],
-  imperial: ['barracks', 'blacksmith'],
+const STARTING_KITS = {
+  feudal: { villagers: 5, buildings: ['house', 'house'] },
+  castle: { villagers: 8, buildings: ['house', 'house', 'barracks', 'blacksmith'] },
+  imperial: { villagers: 11, buildings: ['house', 'house', 'house', 'barracks', 'archery_range', 'stable', 'blacksmith', 'siege_workshop'] },
 };
 
-/** Free starting sites use the same placement rules as player construction. */
+// Core economy and line promotions, in prerequisite order. Specialist research stays a player choice.
+const CORE_TECHS = [
+  'loom', 'wheelbarrow', 'double_bit_axe', 'horse_collar', 'gold_mining', 'stone_mining', 'man_at_arms',
+  'hand_cart', 'bow_saw', 'heavy_plow', 'gold_shaft_mining', 'stone_shaft_mining',
+  'long_swordsman', 'pikeman', 'crossbowman', 'light_cavalry',
+];
+
+/** Late starts are applied once, after civilization/map units spawn and before the initial population and fog pass. */
 export function placeStartingBuildings(engine: SimEngine, age?: AgeId): void {
   if (!age || age === 'dark') return;
+  const kit = STARTING_KITS[age];
   const occupied = new Uint8Array(engine.nav.width * engine.nav.height);
   for (const entity of engine.entities.roster.liveEntities) occupyEntity(engine, occupied, entity);
   const players = [...engine.players.values()].sort((a, b) => a.playerId - b.playerId);
   for (const player of players) {
+    const civ = engine.registry.getCivilization(player.civId);
+    for (const id of CORE_TECHS) {
+      const tech = engine.registry.techs.get(id);
+      if (!tech || tech.exclusiveGroup || civ.disabledTechIds.includes(id) || AGE_ORDER.indexOf(tech.age) >= AGE_ORDER.indexOf(age)) continue;
+      if (tech.researchedAtIds.every(host => civ.disabledEntityIds.includes(host)) ||
+          !tech.requiresTechIds.every(pre => player.researchedTechIds.has(pre))) continue;
+      player.researchedTechIds.add(id);
+    }
+    rebuildResolvedDefs(engine, player);
     const owned = engine.entities.roster.liveBuildings.filter(e => e.ownerId === player.playerId);
     const home = owned.find(e => engine.getDefForEntity(e).tags.includes('town_center')) ?? owned[0] ??
       engine.entities.roster.liveActors.find(e => e.ownerId === player.playerId);
     if (!home) continue;
     const center = { x: milliToTile(home.x), y: milliToTile(home.y) };
-    const civ = engine.registry.getCivilization(player.civId);
-    for (const desired of STARTING_BUILDINGS[age]) {
-      for (const id of desired === 'house' ? [desired] : [desired, 'house']) {
-        const def = player.resolvedDefs.get(id);
-        if (def?.kind !== 'building' || civ.disabledEntityIds.includes(id) ||
-            AGE_ORDER.indexOf(def.age) > AGE_ORDER.indexOf(age)) continue;
-        const site = freeAnchor(engine, occupied, center, def);
-        if (!site) continue;
-        const entity = engine.spawnEntityAtTile(id, player.playerId, site.x, site.y, true);
-        occupyEntity(engine, occupied, entity);
-        break;
+    const spawnFree = (def: EntityDef, near: Vec2i): boolean => {
+      const site = freeAnchor(engine, occupied, near, def);
+      if (!site) return false;
+      occupyEntity(engine, occupied, engine.spawnEntityAtTile(def.id, player.playerId, site.x, site.y, true));
+      return true;
+    };
+    const villager = civ.startingUnits.map(stack => player.resolvedDefs.get(stack.defId)).find(def => def?.tags.includes('villager'));
+    if (villager && !civ.disabledEntityIds.includes(villager.id)) {
+      const villagers = engine.entities.roster.units.filter(unit => unit.ownerId === player.playerId && engine.getDefForEntity(unit).tags.includes('villager'));
+      const near = home.rallyPoint ? { x: milliToTile(home.rallyPoint.x), y: milliToTile(home.rallyPoint.y) } : center;
+      for (let count = villagers.length; count < kit.villagers; count++) {
+        if (!spawnFree(villager, near)) break;
       }
+    }
+    for (const id of kit.buildings) {
+      const def = player.resolvedDefs.get(id);
+      if (def?.kind === 'building' && !civ.disabledEntityIds.includes(id) && AGE_ORDER.indexOf(def.age) <= AGE_ORDER.indexOf(age)) spawnFree(def, center);
     }
   }
 }
@@ -105,6 +128,27 @@ export function isTreatyProtected(
   if (remainingTicks <= 0 || sourceOwner === targetOwner) return false;
   const source = players.get(sourceOwner);
   return !!source && players.has(targetOwner) && getStance(source, targetOwner) !== 'ally';
+}
+
+export function isTreatyBuildBlocked(
+  engine: SimEngine, state: EngineState, player: SimPlayerState, tileX: number, tileY: number, tilesX: number, tilesY: number,
+): boolean {
+  if (state.treatyRemainingTicks <= 0) return false;
+  const x = tileX * MILLI_TILE + tilesX * MILLI_TILE / 2;
+  const y = tileY * MILLI_TILE + tilesY * MILLI_TILE / 2;
+  const inside = (cx: number, cy: number) => (x - cx) ** 2 + (y - cy) ** 2 < (16 * MILLI_TILE) ** 2;
+  for (const other of engine.players.values()) {
+    if (other.defeated || isMutualAlly(player, other)) continue;
+    let hasCenter = false;
+    for (const site of engine.entities.roster.liveBuildings) {
+      if (site.ownerId !== other.playerId || !engine.getDefForEntity(site).tags.includes('town_center')) continue;
+      if (inside(site.x, site.y)) return true;
+      hasCenter = true;
+    }
+    const start = engine.map.playerStarts[other.playerId];
+    if (!hasCenter && start && inside(tileToMilliCenter(start.tileX), tileToMilliCenter(start.tileY))) return true;
+  }
+  return false;
 }
 
 export function stepTreaty(engine: SimEngine, state: EngineState): void {

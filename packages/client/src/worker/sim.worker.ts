@@ -3,6 +3,7 @@ import {
   MILLI_TILE,
   SIM_TICK_MS,
   type AIDifficulty,
+  type FormationType,
   type MapDocument,
   type MatchAnalytics,
   type RenderSnapshot,
@@ -22,6 +23,7 @@ import {
   type LobbySeatConfig, type MatchFormat, type PopulationCap, type SpawnLayout,
 } from './roster-builder.js';
 import { ReplayRuntime, replayRules, type ReplayRules } from './replay-runtime.js';
+import { RollingAutosave } from '../app/rolling-autosave.js';
 
 export type { MatchFormat } from './roster-builder.js';
 
@@ -64,6 +66,7 @@ interface MuzzleFlash {
 interface ArtilleryImpact { kind: 'fire_stream' | 'cannonball'; x: number; y: number; z: number }
 // Presentation data stays in the client worker protocol. The sim uses cannonballs for both firearms and artillery.
 export interface ClientBattleSnapshot extends RenderSnapshot {
+  activeFormations?: Map<number, FormationType>;
   loadedTradeCartIds?: Set<number>;
   garrisonCapacities?: Map<number, number>;
   matchlockProjectileIds?: Set<number>;
@@ -95,6 +98,7 @@ let lastObserverDrain = 0;
 const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
 const muzzleFlashes = new Map<number, MuzzleFlash>();
 const artilleryImpacts: ArtilleryImpact[] = [];
+const autosave = new RollingAutosave();
 
 function seesTile(sim: SimEngine, tile: number): boolean {
   return viewerId === -1 || sim.debugFlags.revealMode === 'visible' || sim.fog.getPlayerGrid(viewerId)[tile] === FogState.VISIBLE;
@@ -166,6 +170,8 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
     shot.vz = Math.round((p.targetZ-p.startZ)/ticks + 4*p.arcHeightMilli*(ticks-2*p.elapsedTicks-1)/(ticks*ticks));
   }
   for (const entity of snapshot.entities) {
+    const formation = entity.kind === 'unit' && sim.entities.get(entity.id)?.tacticalFormation;
+    if (formation) (snapshot.activeFormations ??= new Map()).set(entity.id, formation);
     if (entity.ownerId === snapshot.viewerPlayerId && entity.queuedWaypoints?.length && !entity.waypoints) {
       const actor = sim.entities.get(entity.id)!;
       const targetId = entity.interactTargetId ?? actor.targetEntityId ?? actor.gatherTargetId;
@@ -196,15 +202,26 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
 
 function emitSnapshot(discontinuity = false): void {
   if (!engine) return;
-  const snap = battleSnapshot(engine);
+  const sim = engine;
+  if (viewerId !== 0 && !canObserve(sim)) {
+    viewerId = 0;
+    clearPresentation();
+  }
+  const snap = battleSnapshot(sim);
   if (discontinuity) snap.events = [];
   const analytics = snap.events.some(event => event.type === 'game_over') ? engine.getMatchAnalytics() : undefined;
   const msg: WorkerToClientMsg = { type: 'snapshot', snapshot: snap, analytics, discontinuity };
   self.postMessage(msg, [snap.fogGrid.buffer]);
+  if (!scenarioId && !playback && !sim.officialResult) autosave.update(sim.tick, () => currentReplay(sim));
 }
 
 function canObserve(sim: SimEngine): boolean {
-  return !!playback || scenarioId === 'ai_watch' || !!sim.officialResult || sim.players.get(0)?.defeated === true;
+  const local = sim.players.get(0);
+  return !!playback || scenarioId === 'ai_watch' || !!sim.officialResult || !!local?.defeated || !!local?.autopilotEnabled;
+}
+
+function currentReplay(sim: SimEngine): ReplayDocument {
+  return replaySource ?? { ...sim.exportReplay(), ...openingRules, mapTemplateId: scenarioId ?? sim.map.templateId, finalTick: sim.tick };
 }
 
 function clearPresentation(): void {
@@ -218,6 +235,7 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   if (timerId !== null) clearInterval(timerId);
   timerId = null;
   engine = sim;
+  autosave.reset(sim.tick);
   scenarioId = scenario;
   viewerId = 0;
   speedMultiplier = 1;
@@ -343,7 +361,8 @@ function receive(msg: ClientToWorkerMsg): void {
     const out: WorkerToClientMsg = { type: 'analytics', analytics: engine.getMatchAnalytics() };
     self.postMessage(out);
   } else if (msg.type === 'command') {
-    if (!playback && viewerId === 0) pendingCommands.push(msg.command);
+    const localHandoff = msg.command.type === 'set_player_autopilot' && msg.command.playerId === 0 && engine?.players.get(0)?.autopilotEnabled;
+    if (!playback && (viewerId === 0 || localHandoff)) pendingCommands.push(msg.command);
   } else if (msg.type === 'set_speed') {
     if (Number.isFinite(msg.speed)) speedMultiplier = Math.max(0, Math.min(16, msg.speed));
   } else if (msg.type === 'step_ticks') {
@@ -359,9 +378,7 @@ function receive(msg: ClientToWorkerMsg): void {
     emitSnapshot();
   } else if (msg.type === 'export_replay') {
     if (!engine) return;
-    const replay = replaySource ?? {
-      ...engine.exportReplay(), ...openingRules, mapTemplateId: scenarioId ?? engine.map.templateId, finalTick: engine.tick,
-    };
+    const replay = currentReplay(engine);
     const out: WorkerToClientMsg = { type: 'replay', replay, requestId: msg.requestId };
     self.postMessage(out);
   }

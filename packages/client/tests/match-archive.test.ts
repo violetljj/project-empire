@@ -2,6 +2,7 @@ import type { ReplayDocument } from '@empire/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserStorageAdapter } from '../src/storage/indexeddb-storage.js';
 import { MatchArchive, archiveFinalTick, parseArchiveReplay } from '../src/storage/match-archive.js';
+import { RollingAutosave } from '../src/app/rolling-autosave.js';
 
 const replay: ReplayDocument = {
   formatVersion: 1,
@@ -94,4 +95,19 @@ it('imports legacy replay JSON and derives its duration from all recorded ticks'
   expect(archiveFinalTick(parseArchiveReplay(JSON.stringify(old)))).toBe(101);
   expect(archiveFinalTick({ ...old, commandLog: [], checksums: [] })).toBe(0);
   expect(() => parseArchiveReplay(JSON.stringify({ ...old, players: [] }))).toThrow();
+});
+
+it('captures once per five simulation minutes and re-arms at the next boundary after loading a save', async () => {
+  const write = vi.fn(async (_replay: ReplayDocument) => true);
+  const capture = vi.fn(() => replay);
+  const autosave = new RollingAutosave(write);
+  expect(autosave.update(5999, capture)).toBeUndefined();
+  expect(await autosave.update(6001, capture)).toBe(true);
+  expect(autosave.update(6001, capture)).toBeUndefined();
+  expect(await autosave.update(12000, capture)).toBe(true);
+  autosave.reset(18320);
+  expect(autosave.update(18321, capture)).toBeUndefined();
+  expect(await autosave.update(24000, capture)).toBe(true);
+  expect(capture).toHaveBeenCalledTimes(3);
+  expect(write).toHaveBeenCalledTimes(3);
 });

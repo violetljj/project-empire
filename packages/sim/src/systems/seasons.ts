@@ -1,9 +1,9 @@
 import { MILLI_TILE, PassabilityDomain, SEASON_ORDER, SIM_TPS, type EntityDef, type PlayerId, type Vec2i } from '@empire/contracts';
-import { milliToTile, SpatialHashGrid, type StateHasher } from '@empire/math';
+import { milliToTile, SpatialHashGrid, tileToMilliCenter, type StateHasher } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { EngineState } from '../engine/engine-state.js';
 import { cancelMarch } from '../engine/unit-orders.js';
-import { clearSweep, exitPoint, type TravelProfile } from '../nav/clearance.js';
+import { clearSweep, exitPoint, standingPoint, type TravelProfile } from '../nav/clearance.js';
 import type { SimEntity } from '../types.js';
 
 const SEASON_TICKS = 4 * 60 * SIM_TPS;
@@ -14,6 +14,81 @@ const distanceSq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
 type ThawGuest = { entity: SimEntity; profile: TravelProfile; onIce: boolean };
 type ShelterIndex = { grid: SpatialHashGrid; neighborhoods: Map<number, number[]> };
+type Occupant = { entity: SimEntity; radius: number };
+
+function relocate(engine: SimEngine, entity: SimEntity, point: Vec2i): void {
+  entity.x = point.x;
+  entity.y = point.y;
+  entity.z = (engine.map.elevation[engine.nav.index(milliToTile(point.x), milliToTile(point.y))] ?? 1) * 750;
+  for (const id of entity.garrisonedIds) {
+    const passenger = engine.entities.get(id);
+    if (passenger) { passenger.x = entity.x; passenger.y = entity.y; passenger.z = entity.z; }
+  }
+}
+
+function stopRoute(state: EngineState, entity: SimEntity): void {
+  cancelMarch(state, entity);
+  entity.waypoints = [];
+  if (entity.action === 'moving') entity.action = 'idle';
+}
+
+const neighbors = [[0, -1], [-1, 0], [1, 0], [0, 1]] as const;
+
+/** Search the ship's own inlet, so a nearby lake across dry land is never an escape. */
+function nearestOpenWater(engine: SimEngine, ship: SimEntity, p: TravelProfile, occupants: Occupant[]): Vec2i | undefined {
+  const { nav } = engine;
+  const sx = milliToTile(ship.x), sy = milliToTile(ship.y);
+  const frontier = [nav.index(sx, sy)], seen = new Set(frontier);
+  let best: Vec2i | undefined, bestTile = Infinity, bestSq = (3 * MILLI_TILE) ** 2;
+  for (let i = 0; i < frontier.length; i++) {
+    const tile = frontier[i]!, x = tile % nav.width, y = Math.floor(tile / nav.width);
+    if (!nav.isWinterIce(tile) && engine.map.terrain[tile] === 'deep_water') {
+      const point = standingPoint(nav, { x: tileToMilliCenter(x), y: tileToMilliCenter(y) }, p);
+      if (point) {
+        const sq = distanceSq(ship, point);
+        if ((sq < bestSq || sq === bestSq && tile < bestTile) && occupants.every(other => other.entity === ship ||
+            distanceSq(other.entity, point) >= (p.radius + other.radius) ** 2)) {
+          best = point; bestSq = sq; bestTile = tile;
+        }
+      }
+    }
+    for (const [dx, dy] of neighbors) {
+      const nx = x + dx, ny = y + dy;
+      if (!nav.inBounds(nx, ny) || Math.abs(nx - sx) > 3 || Math.abs(ny - sy) > 3) continue;
+      const next = nav.index(nx, ny);
+      if (seen.has(next)) continue;
+      seen.add(next);
+      const mask = nav.isWinterIce(next) ? PassabilityDomain.LAND : p.mask;
+      if (nav.isWalkable(nx, ny, mask, p.team)) frontier.push(next);
+    }
+  }
+  return best;
+}
+
+function freeze(engine: SimEngine, state: EngineState): void {
+  const { nav } = engine;
+  nav.setWinterFreeze(true);
+  const occupants: Occupant[] = [];
+  const ships: Occupant[] = [];
+  for (const entity of engine.entities.roster.mobile) {
+    if (entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
+    const { passabilityMask: mask, radiusMilli } = engine.getDefForEntity(entity).footprint;
+    if (mask & PassabilityDomain.AIR) continue;
+    const occupant = { entity, radius: radiusMilli ?? 300 };
+    occupants.push(occupant);
+    if ((mask & PassabilityDomain.WATER) && !(mask & PassabilityDomain.LAND) &&
+        nav.isWinterIce(nav.index(milliToTile(entity.x), milliToTile(entity.y)))) ships.push(occupant);
+  }
+  // Roster order is entity ID order. Later ships see the berths already taken this transition.
+  for (const { entity, radius } of ships) {
+    const profile = { radius, mask: engine.getDefForEntity(entity).footprint.passabilityMask,
+      team: engine.players.get(entity.ownerId)?.team };
+    const water = nearestOpenWater(engine, entity, profile, occupants);
+    stopRoute(state, entity);
+    if (water) relocate(engine, entity, water);
+    else entity.frozenLocked = true;
+  }
+}
 
 /** Catch an ice crossing under a unit's footprint as well as under its center. */
 function touchesIce(engine: SimEngine, entity: SimEntity, radius: number): boolean {
@@ -29,9 +104,10 @@ function touchesIce(engine: SimEngine, entity: SimEntity, radius: number): boole
 }
 
 function thaw(engine: SimEngine, state: EngineState): void {
-  const occupants: { entity: SimEntity; radius: number }[] = [];
+  const occupants: Occupant[] = [];
   const guests: ThawGuest[] = [];
-  for (const entity of engine.entities.roster.liveActors) {
+  for (const entity of engine.entities.roster.actors) {
+    if (entity.frozenLocked) entity.frozenLocked = undefined;
     if (entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
     const def = engine.getDefForEntity(entity);
     const animal = def.tags.includes('herdable') || def.tags.includes('huntable') || !!def.wildlifeBehavior;
@@ -54,16 +130,8 @@ function thaw(engine: SimEngine, state: EngineState): void {
     const shore = exitPoint(engine.nav, entity, { ...profile, mask: PassabilityDomain.LAND }, free) ??
       exitPoint(engine.nav, entity, profile, free);
     if (!shore) continue;
-    entity.x = shore.x;
-    entity.y = shore.y;
-    entity.z = (engine.map.elevation[engine.nav.index(milliToTile(shore.x), milliToTile(shore.y))] ?? 1) * 750;
-    for (const id of entity.garrisonedIds) {
-      const passenger = engine.entities.get(id);
-      if (passenger) { passenger.x = entity.x; passenger.y = entity.y; passenger.z = entity.z; }
-    }
-    cancelMarch(state, entity);
-    entity.waypoints = [];
-    if (entity.action === 'moving') entity.action = 'idle';
+    relocate(engine, entity, shore);
+    stopRoute(state, entity);
   }
 }
 
@@ -97,7 +165,7 @@ export class SeasonSystem {
     const frozen = season === 'winter' && this.elapsed >= FREEZE_START && this.elapsed <= FREEZE_END;
     if (frozen !== this.frozen) {
       this.frozen = frozen;
-      if (frozen) engine.nav.setWinterFreeze(true);
+      if (frozen) freeze(engine, state);
       else thaw(engine, state);
     }
     if (changed) state.pendingEvents.push({ type: 'season_changed', tick, season, waterFrozen: frozen });

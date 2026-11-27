@@ -5,6 +5,15 @@
   font: 12px/1.3 var(--font-sans); font-variant-numeric: tabular-nums; pointer-events: auto;
 }
 #observer-bar[hidden], #observer-bar [hidden] { display: none; }
+#hud:has(#autopilot-status:not([hidden])) #observer-bar {
+  top: calc(var(--autopilot-top) + 40px);
+}
+@media (min-width: 960px) {
+  #viewport-root:has(#observer-bar:not([hidden])) #toast-banner {
+    max-width: calc(100% - 2 * (var(--edge) + 332px));
+    white-space: normal;
+  }
+}
 .observer-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 #observer-bar :is(select, button) {
   min-width: 0; border: 1px solid var(--line); border-radius: 4px;

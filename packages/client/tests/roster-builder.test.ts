@@ -147,6 +147,21 @@ it('runs the opening handoff before posting ready and applies the requested matc
     const rules = messages.at(-1);
     if (rules?.type !== 'snapshot') throw new Error('Worker never posted the manual step');
     expect(rules.snapshot.players[0]).toMatchObject({ populationCap: 100, diplomacy: { '1': 'enemy' } });
+    send({ type: 'set_viewer', playerId: -1 });
+    const observed = messages.at(-1);
+    if (observed?.type !== 'snapshot') throw new Error('Missing observer snapshot');
+    expect(observed.snapshot.viewerPlayerId).toBe(-1);
+    expect(observed.snapshot.stateHash).toBe(rules.snapshot.stateHash);
+    send({ type: 'set_viewer', playerId: 1 });
+    send({ type: 'command', command: { type: 'set_player_autopilot', playerId: 0, enabled: false } });
+    send({ type: 'step_ticks', ticks: 1 });
+    const manual = messages.at(-1);
+    if (manual?.type !== 'snapshot') throw new Error('Missing takeover snapshot');
+    expect(manual.snapshot.viewerPlayerId).toBe(0);
+    expect(manual.snapshot.players[0]?.autopilotEnabled).toBe(false);
+    expect(manual.snapshot.fogGrid).toContain(0);
+    send({ type: 'set_viewer', playerId: -1 });
+    expect(messages.at(-1)).toBe(manual);
   } finally {
     vi.unstubAllGlobals();
   }

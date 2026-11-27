@@ -149,7 +149,7 @@ it('uses visible frozen water as a land opportunity and keeps the ferry plan in 
   const sim = field([at('dock', 0, 18, 19), at('deep_fish', GAIA_PLAYER_ID, 22, 20),
     at('house', 1, 29, 18), at('war_galley', 0, 22, 19),
     at('house', 0, 8, 11), at('house', 0, 11, 11), at('house', 0, 15, 11),
-    ...crew('militia', 12, 15, 17)],
+    ...crew('militia', 16, 15, 17)],
   { startingAge: 'castle', seasonsEnabled: true }, true);
   resources(sim, stocked);
   for (const unit of sim.entities.roster.units) unit.stance = 'no_attack';

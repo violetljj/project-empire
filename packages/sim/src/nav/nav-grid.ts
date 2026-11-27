@@ -114,14 +114,18 @@ export class NavGrid {
     const version = this.revision + 1;
     for (const tile of tiles) {
       const native = terrainPassability(this.terrain[tile]);
-      const land = !!(native & PassabilityDomain.LAND) || !!this.bridges?.[tile] || this.isWinterIce(tile);
-      const next = land ? native | PassabilityDomain.LAND : native;
-      if (next === this.terrainMask[tile]) continue;
+      const next = this.isWinterIce(tile) ? PassabilityDomain.LAND
+        : this.bridges?.[tile] ? native | PassabilityDomain.LAND : native;
+      const previous = this.terrainMask[tile]!;
+      if (next === previous) continue;
       this.terrainMask[tile] = next;
       const x = tile % this.width, y = Math.floor(tile / this.width);
       if (!this.obstacleCount[tile]) {
         this.updateQuads(x, y, tile, next);
-        this.setRowBit(x, y, PassabilityDomain.LAND, land);
+        for (let changed = previous ^ next; changed; changed &= changed - 1) {
+          const bit = changed & -changed;
+          this.setRowBit(x, y, bit, (next & bit) !== 0);
+        }
       }
       chunks.add((y >> 4) * this.chunkColumns + (x >> 4));
       this.dirtyTile(x, y, version);
@@ -297,8 +301,9 @@ export class NavGrid {
         if (highest - lowest > 1) return false;
         if (coastal) {
           if (height > 1) return false;
-          touchesLand ||= (this.terrainMask[index]! & water) === 0;
-          coversWater ||= (this.terrainMask[index]! & water) !== 0;
+          const nativeWater = terrainPassability(this.terrain[index]) & water;
+          touchesLand ||= !nativeWater;
+          coversWater ||= !!nativeWater;
         }
       }
     }
@@ -310,7 +315,8 @@ export class NavGrid {
       for (let x = tileX - margin; x < tileX + tilesX + margin; x++) {
         if (x >= tileX && x < tileX + tilesX && y >= tileY && y < tileY + tilesY) continue;
         if (coastal) {
-          touchesLand ||= this.isWalkable(x, y, PassabilityDomain.LAND) && (this.terrainMask[this.index(x, y)]! & water) === 0;
+          touchesLand ||= this.isWalkable(x, y, PassabilityDomain.LAND) &&
+            !(terrainPassability(this.terrain[this.index(x, y)]) & water);
           launchWater ||= this.isWalkable(x, y, PassabilityDomain.WATER);
           if (touchesLand && launchWater) return true;
         } else if (this.isWalkable(x, y, water)) return true;

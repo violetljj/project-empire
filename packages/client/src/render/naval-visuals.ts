@@ -97,7 +97,17 @@ const waterFragment = /* glsl */ `
     if(any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,textureSize(vision,0)))) discard;
     if(texelFetch(surface,cell,0).g < -999. || texelFetch(vision,cell,0).b < .5) discard;
     float t=clock+hull.w, foam=0.;
-    if(hull.z < 0.) {
+    vec3 pigment=vec3(.71,.91,.94);
+    if(hull.z < -1.5) {
+      // A chipped, stationary collar of ice. Normalised hull space keeps it
+      // at the waterline on both narrow galleys and broad flagships.
+      float a=atan(local.y,local.x);
+      float rim=length(local)-1.10-.025*cos(6.*a+hull.w)-.016*cos(11.*a);
+      float lip=line(rim,.023);
+      float shelf=line(rim+.053,.032);
+      foam=.78*lip+.28*shelf;
+      pigment=mix(vec3(.17,.59,.74),vec3(.69,.93,1.),lip);
+    } else if(hull.z < 0.) {
       vec2 p=local-vec2(.09*sin(t*.77),.07*cos(t*.57));
       float r=length(p), wave=fract(t*.28);
       float crest=line(r-(.30+.82*wave),.011);
@@ -113,13 +123,14 @@ const waterFragment = /* glsl */ `
       foam=clamp(wake*.81+wash*.29+bow*.88,0.,1.)*smoothstep(.025,.85,speed);
     }
     if(foam<.012) discard;
-    gl_FragColor=vec4(vec3(.71,.91,.94),foam);
+    gl_FragColor=vec4(pigment,foam);
     #include <colorspace_fragment>
   }`;
 
 /** Moving hulls and schooling fish share one instanced pass for their surface disturbance. */
 export class NavalVisuals {
-  private readonly rigs = new Map<THREE.Group, FloatRig>();
+  private readonly rigs: FloatRig[] = [];
+  private readonly slots = new Map<THREE.Group, number>();
   private atlas?: THREE.DataTexture;
   private batch?: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private centres!: THREE.InstancedBufferAttribute;
@@ -135,15 +146,17 @@ export class NavalVisuals {
     const {x,z} = node.root.position;
     // A broad flagship displaces more water but rides the swell more steadily than a light galley.
     const displacement = kind === 'ship' ? THREE.MathUtils.smoothstep(width * length, .78, 1.72) : 0;
-    this.rigs.set(node.root, { node, kind, width:width*(1+.10*displacement), length,
+    this.remove(node.root);
+    this.slots.set(node.root, this.rigs.length);
+    this.rigs.push({ node, kind, width:width*(1+.10*displacement), length,
       rollResponse:1-.32*displacement, lastX:x, lastZ:z, speed:0, inView:false,
       origin:node.model.position.clone(), draft: kind === 'ship' ? Math.min(.13, width*.20) : .045,
       phase:(Math.imul(node.entity.id, 0x9e3779b1) >>> 0) * (6.2831853 / 0x100000000) });
-    if (!this.batch || this.centres.count < this.rigs.size) this.resize();
+    if (!this.batch || this.centres.count < this.rigs.length) this.resize();
   }
 
   private resize(): void {
-    const capacity = Math.max(16,THREE.MathUtils.ceilPowerOfTwo(this.rigs.size));
+    const capacity = Math.max(16,THREE.MathUtils.ceilPowerOfTwo(this.rigs.length));
     const attribute = () => new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(THREE.DynamicDrawUsage);
     const old = this.batch;
     this.atlas ??= waterAtlas(this.terrain,this.map);
@@ -175,13 +188,17 @@ export class NavalVisuals {
     if (!batch) return;
     let count = 0;
     const damping = -Math.expm1(-dt*6.5);
-    for (const rig of this.rigs.values()) {
+    for (let i = 0; i < this.rigs.length; i++) {
+      const rig = this.rigs[i]!;
       const {node} = rig;
       const {root, model} = node;
       const shown = node.inView && node.fog.state === FogState.VISIBLE;
       if (!shown) { rig.inView = false; continue; }
       const {x,z} = root.position;
-      if (dt > 0 && rig.inView) {
+      const locked = rig.kind === 'ship' && node.entity.frozenLocked === true;
+      // Discard pre-freeze momentum so a stationary thaw never emits a stale wake.
+      if (locked) rig.speed = 0;
+      else if (dt > 0 && rig.inView) {
         const speed = Math.min(4, Math.hypot(x-rig.lastX,z-rig.lastZ)/dt);
         rig.speed += (speed-rig.speed)*damping;
       } else if (!rig.inView) rig.speed=0;
@@ -189,7 +206,10 @@ export class NavalVisuals {
       const y = root.position.y = this.terrain.getWaterHeightAtWorld(x,z);
       const t = time+rig.phase, s = Math.min(1,rig.speed/1.55);
       let yaw = node.currentYaw;
-      if (rig.kind === 'ship') {
+      if (locked) {
+        model.position.set(rig.origin.x, rig.origin.y-rig.draft, rig.origin.z);
+        model.rotation.set(0, yaw, 0, 'YXZ');
+      } else if (rig.kind === 'ship') {
         const swell = Math.sin(t*1.36+Math.cos(t*.43)*.35);
         model.position.set(rig.origin.x,rig.origin.y-rig.draft+swell*(.017+s*.011),rig.origin.z);
         model.rotation.set((swell*(.017+s*.016)-s*.019)*rig.rollResponse,yaw,
@@ -202,9 +222,13 @@ export class NavalVisuals {
         model.rotation.set(Math.sin(t)*.024,yaw,Math.sin(t*1.42)*.037,'YXZ');
       }
       root.invalidateMatrix();
-      if (rig.kind === 'ship' && s < .025) continue;
+      if (rig.kind === 'ship' && !locked && s < .025) continue;
+      // The shader multiplexes three waterline effects in the existing fleet draw.
+      let effect = s;
+      if (rig.kind === 'fish') effect = -1;
+      else if (locked) effect = -2;
       this.centres.setXYZW(count,x,y,z,yaw);
-      this.shapes.setXYZW(count,rig.width,rig.length,rig.kind==='fish' ? -1 : s,rig.phase);
+      this.shapes.setXYZW(count,rig.width,rig.length,effect,rig.phase);
       count++;
     }
     batch.material.uniforms.clock!.value = time;
@@ -213,10 +237,20 @@ export class NavalVisuals {
     if (count) this.centres.needsUpdate = this.shapes.needsUpdate = true;
   }
 
-  remove(root: THREE.Group): void { this.rigs.delete(root); }
+  remove(root: THREE.Group): void {
+    const slot = this.slots.get(root);
+    if (slot === undefined) return;
+    this.slots.delete(root);
+    const last = this.rigs.pop()!;
+    if (slot < this.rigs.length) {
+      this.rigs[slot] = last;
+      this.slots.set(last.node.root, slot);
+    }
+  }
 
   dispose(): void {
-    this.rigs.clear();
+    this.rigs.length = 0;
+    this.slots.clear();
     this.batch?.removeFromParent();
     this.batch?.geometry.dispose();
     this.batch?.material.dispose();
