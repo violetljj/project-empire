@@ -6,14 +6,28 @@ import { MedievalMusic } from './medieval-music.js';
 import { ReverbBus, readAudioPreferences, volume, writeAudioPreferences, type VoiceLanguage } from './reverb-bus.js';
 import { VoiceBank, type NarratorId, type VoiceClipId } from './voice-bank.js';
 
-function unitReply(tags: readonly string[], order: 'select' | 'move' | 'attack'): VoiceClipId | undefined {
+export type GatherVoiceTask = 'chop' | 'mine' | 'hunt' | 'farm' | 'forage' | 'fish' | 'relic';
+
+type VillagerReply = Exclude<GatherVoiceTask, 'relic'> | 'work' | 'select' | 'build' | 'repair';
+
+function villagerReply(action: VillagerReply, female: boolean): VoiceClipId {
+  return female ? `villager_f_${action}` : `villager_${action}`;
+}
+
+function unitReply(tags: readonly string[], order: 'select' | 'move' | 'attack', female: boolean): VoiceClipId | undefined {
   if (tags.some(t => t === 'resource' || t === 'building' || t === 'gaia' || t === 'wildlife' || t === 'herdable')) return;
-  if (tags.includes('ship')) return 'ship_order';
-  if (tags.includes('siege')) return 'siege_order';
-  if (tags.includes('villager') && order !== 'attack') return order === 'select' ? 'villager_select' : 'villager_work';
-  if (tags.includes('cavalry')) return order === 'attack' ? 'cavalry_attack' : 'cavalry_select';
-  if (order !== 'move' && tags.some(t => t === 'archer' || t === 'ranged' || t === 'gunpowder')) {
-    return order === 'attack' ? 'ranged_attack' : 'ranged_select';
+  if (tags.includes('hero')) return order === 'attack' ? 'hero_attack' : order === 'move' ? 'hero_move' : 'hero_select';
+  if (tags.includes('monk')) return order === 'select' ? 'monk_select' : 'monk_order';
+  if (tags.includes('ship')) return order === 'attack' ? 'ship_attack' : 'ship_order';
+  if (tags.includes('siege')) return order === 'attack' ? 'siege_attack' : 'siege_order';
+  // Villagers have no attack line. Use their own acknowledgement rather than an infantry voice.
+  if (tags.includes('villager')) return villagerReply(order === 'select' ? 'select' : 'work', female);
+  if (tags.includes('scout') && order !== 'attack') return order === 'select' ? 'scout_select' : 'scout_move';
+  if (tags.includes('cavalry') || tags.includes('camel')) {
+    return order === 'attack' ? 'cavalry_attack' : order === 'move' ? 'cavalry_move' : 'cavalry_select';
+  }
+  if (tags.some(t => t === 'archer' || t === 'ranged' || t === 'gunpowder')) {
+    return order === 'attack' ? 'ranged_attack' : order === 'move' ? 'ranged_move' : 'ranged_select';
   }
   return order === 'attack' ? 'infantry_attack' : order === 'move' ? 'infantry_move' : 'infantry_select';
 }
@@ -28,6 +42,7 @@ export class SoundEngine {
   private ambience?: AmbienceBed;
   private voices?: VoiceBank;
   private selectedTags: readonly string[] = [];
+  private selectedFemale = false;
   private archStyle: ArchStyleId = 'generic';
   private age: AgeId = 'dark';
   private civId?: string;
@@ -74,7 +89,7 @@ export class SoundEngine {
   private releaseAudio(): void {
     this.voices?.dispose();
     this.voices = undefined;
-    this.music?.stop();
+    this.music?.dispose();
     this.ambience?.stop();
     this.bus?.dispose();
     if (this.ctx) {
@@ -86,6 +101,10 @@ export class SoundEngine {
     this.foley = undefined;
     this.bus = undefined;
     this.ctx = undefined;
+  }
+
+  dispose(): void {
+    this.releaseAudio();
   }
 
   private unlock(): void {
@@ -170,6 +189,7 @@ export class SoundEngine {
     this.homeMode = home;
     this.voices?.stop();
     this.selectedTags = [];
+    this.selectedFemale = false;
     this.music?.setHomeMode(home);
   }
 
@@ -243,25 +263,37 @@ export class SoundEngine {
 
   playNarrator(clip: NarratorId): void { this.speak(clip); }
 
-  playSelectUnit(tags: readonly string[] = []): void {
+  playSelectUnit(tags: readonly string[] = [], speak = true, female = false): void {
     this.selectedTags = tags;
+    this.selectedFemale = female;
     this.sfx?.playSelectUnit(tags);
-    this.speak(unitReply(tags, 'select'));
+    if (speak) this.speak(unitReply(tags, 'select', female));
   }
   playSelectBuilding(defId?: string, tags?: readonly string[]): void {
     this.selectedTags = tags ?? ['building'];
+    this.selectedFemale = false;
     this.sfx?.playSelectBuilding(defId, tags);
   }
-  playOrderMove(tags?: readonly string[]): void {
+  playOrderMove(tags?: readonly string[], female = this.selectedFemale): void {
     this.sfx?.playOrderMove(tags);
-    this.speak(unitReply(tags ?? this.selectedTags, 'move'));
+    this.speak(unitReply(tags ?? this.selectedTags, 'move', female));
   }
-  playOrderGather(): void { this.sfx?.playOrderGather(); this.speak('villager_work'); }
-  playOrderAttack(tags?: readonly string[]): void {
+  playOrderGather(task?: GatherVoiceTask, female = this.selectedFemale): void {
+    this.sfx?.playOrderGather();
+    this.speak(task === 'relic' ? 'monk_order' : villagerReply(task ?? 'work', female));
+  }
+  playOrderRepair(female = this.selectedFemale): void {
+    this.sfx?.playBuildPlace();
+    this.speak(villagerReply('repair', female));
+  }
+  playOrderAttack(tags?: readonly string[], female = this.selectedFemale): void {
     this.sfx?.playOrderAttack();
-    this.speak(unitReply(tags ?? this.selectedTags, 'attack'));
+    this.speak(unitReply(tags ?? this.selectedTags, 'attack', female));
   }
-  playBuildPlace(): void { this.sfx?.playBuildPlace(); this.speak('villager_build'); }
+  playBuildPlace(female = this.selectedFemale): void {
+    this.sfx?.playBuildPlace();
+    this.speak(villagerReply('build', female));
+  }
   playBuildComplete(): void { this.sfx?.playBuildComplete(); }
   playTrainComplete(): void { this.sfx?.playTrainComplete(); }
   playDepositResource(): void { this.sfx?.playDepositResource(); }
@@ -269,9 +301,9 @@ export class SoundEngine {
   playError(): void { this.sfx?.playError(); }
   playTownBell(): void { this.sfx?.playTownBell(); }
   playTreatyTick(): void { this.sfx?.playTreatyTick(); }
-  playTreatyHorn(): void { this.sfx?.playTreatyHorn(); }
+  playTreatyHorn(): void { this.sfx?.playTreatyHorn(); this.playNarrator('narrator_treaty_ended'); }
   playTurretComplete(id: TurretUpgradeId): void { this.sfx?.playTurretComplete(id); }
-  playAmbushStrike(): void { this.sfx?.playAmbushStrike(); }
+  playAmbushStrike(): void { this.sfx?.playAmbushStrike(); this.playNarrator('narrator_ambush'); }
   playGateToggle(): void { this.sfx?.playGateToggle(); }
   playTributeCoins(): void { this.sfx?.playTributeCoins(); }
   playDiplomacyHorn(stance: 'ally' | 'neutral' | 'enemy'): void { this.sfx?.playDiplomacyHorn(stance); }
@@ -282,14 +314,18 @@ export class SoundEngine {
   playUnitFall(heavy = false, pan?: number, gain?: number): void { this.sfx?.playUnitFall(heavy, pan, gain); }
   playTacticalCallout(kind: 'charge' | 'brace' | 'stakes' | 'wall_breach' | 'ambush', pan?: number, gain?: number): void {
     this.sfx?.playTacticalCallout(kind, pan, gain);
+    if (kind === 'ambush') this.playNarrator('narrator_ambush');
   }
-  playAbility(abilityId: string): void { this.sfx?.playAbility(abilityId); }
-  playFormationDeploy(): void { this.sfx?.playFormationDeploy(); }
-  playWallMount(mounted: boolean): void { this.sfx?.playWallMount(mounted); }
+  playAbility(abilityId: string): void { this.sfx?.playAbility(abilityId); this.speak('order_ability'); }
+  playFormationDeploy(): void { this.sfx?.playFormationDeploy(); this.speak('order_formation'); }
+  playWallMount(mounted: boolean, speak = false): void {
+    this.sfx?.playWallMount(mounted);
+    if (mounted && speak) this.speak('order_wall_mount');
+  }
   playTreeFall(pan?: number, gain?: number): void { this.sfx?.playTreeFall(pan, gain); }
   playBuildingCollapse(pan?: number, gain?: number): void { this.sfx?.playBuildingCollapse(pan, gain); }
   playMonkChant(pan?: number, gain?: number): void { this.sfx?.playMonkChant(pan, gain); }
-  playRelicChime(): void { this.sfx?.playRelicChime(); }
+  playRelicChime(): void { this.sfx?.playRelicChime(); this.playNarrator('narrator_relic_secured'); }
   playChatChime(code?: string): void {
     this.sfx?.playChatChime(code);
     const taunt = code?.trim();
@@ -299,12 +335,12 @@ export class SoundEngine {
   playPetardBlast(): void { this.sfx?.playPetardBlast(); }
   playMatchlock(): void { this.sfx?.playMatchlock(); }
   playGunpowder(kind: GunpowderSound): void { this.sfx?.playGunpowder(kind); }
-  playRoyalEdictHorn(): void { this.sfx?.playRoyalEdictHorn(); }
+  playRoyalEdictHorn(): void { this.sfx?.playRoyalEdictHorn(); this.playNarrator('narrator_edict_enacted'); }
   playPolicySwitch(): void { this.sfx?.playPolicySwitch(); }
   playDoctrineAdopt(): void { this.sfx?.playDoctrineAdopt(); }
-  playWaystationCapture(): void { this.sfx?.playWaystationCapture(); }
+  playWaystationCapture(): void { this.sfx?.playWaystationCapture(); this.playNarrator('narrator_waystation_captured'); }
   playVeteranPromote(rank = 1): void { this.sfx?.playVeteranPromote(rank); }
-  playTechComplete(): void { this.sfx?.playTechComplete(); }
+  playTechComplete(): void { this.sfx?.playTechComplete(); this.playNarrator('narrator_tech_complete'); }
   playAgeUpHorn(): void { if (this.sfx) this.music?.playStinger('age'); }
   playVictoryFanfare(won: boolean): void {
     if (this.sfx) this.music?.playStinger(won ? 'victory' : 'defeat');

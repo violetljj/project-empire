@@ -33,7 +33,8 @@ export type HudIconKey =
   | 'ecoTab'
   | 'milTab'
   | 'compass'
-  | 'palette';
+  | 'palette'
+  | 'gear';
 
 const HUD_SVG_MAP: Record<HudIconKey, string> = {
   food: `<svg viewBox="0 0 32 32" fill="none" stroke-linejoin="round"><path d="m6 29 16-24M11 23l13-18" stroke="#986b37" stroke-width="2"/><g fill="#e3b959" stroke="#845d30" stroke-width=".8"><path d="M11 21c-5-1-6-6-4-10 4 2 6 6 4 10Zm4-6c-4-2-5-7-3-11 4 3 5 6 3 11Zm4-5c-2-2-1-5 2-9 2 3 1 6-2 9ZM12 22c6 1 10-1 13-6-6-1-10 1-13 6Zm4-7c6 0 10-2 12-7-6 1-9 3-12 7Z"/></g><path d="m7 27 6-8m7-5 5-4" stroke="#f5d993" stroke-width="1.3"/></svg>`,
@@ -66,6 +67,7 @@ const HUD_SVG_MAP: Record<HudIconKey, string> = {
   milTab: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z" fill="currentColor" fill-opacity="0.18"/><path d="M9 15l6-6M9 9l6 6"/></svg>`,
   compass: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><polygon points="12,5 14.5,12 12,11 9.5,12" fill="currentColor"/></svg>`,
   palette: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.3.3-2.4 1.7-2.4H18a3 3 0 0 0 3-3C21 7.5 17 3 12 3Z" fill="currentColor" fill-opacity="0.16"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7" r="1.2" fill="currentColor"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor"/></svg>`,
+  gear: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" fill="currentColor" fill-opacity="0.18"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`,
 };
 
 export function hudIcon(key: HudIconKey, className = 'hud-svg'): string {

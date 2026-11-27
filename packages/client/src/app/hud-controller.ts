@@ -384,12 +384,6 @@ export function bindHudControls(actions: HudActions): void {
   document.getElementById('civ-crest-btn')?.addEventListener('click', actions.openTechTree);
   document.getElementById('btn-lobby')?.addEventListener('click', actions.openLobby);
   bindBuildTabs(updateHud);
-  muteBtnEl.addEventListener('click', () => {
-    const muted = sound.toggleMute();
-    muteBtnEl.innerHTML = hudIcon(muted ? 'soundOff' : 'soundOn');
-    muteBtnEl.setAttribute('aria-pressed', String(muted));
-    muteBtnEl.setAttribute('aria-label', muted ? '开启音效' : '静音');
-  });
   document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((btn) => {
     btn.addEventListener('click', () => actions.setSpeed(Number(btn.dataset.speed)));
   });

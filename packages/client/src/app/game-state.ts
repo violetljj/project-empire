@@ -5,6 +5,7 @@ import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { AssetManager } from '../assets/asset-manager.js';
 import { placementFor, type PlacementRule } from '../render/build-placement.js';
 import { SoundEngine } from '../audio/sound-engine.js';
+import { isFemaleVillager } from '../render/villager-gender.js';
 import type { MinimapRenderer } from '../render/minimap.js';
 import type { WorldRenderer, HoverBadgeInfo } from '../render/world-renderer.js';
 import type { ClientBattleSnapshot, ClientToWorkerMsg } from '../worker/sim.worker.js';
@@ -12,6 +13,7 @@ import type { ClientBattleSnapshot, ClientToWorkerMsg } from '../worker/sim.work
 export const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 export const assets = new AssetManager(registry);
 export const sound = new SoundEngine();
+(import.meta as ImportMeta & { hot?: { dispose(cb: () => void): void } }).hot?.dispose(() => sound.dispose());
 
 export const BUILD_TABS = ['eco', 'tech', 'mil', 'def'] as const;
 export type BuildTab = typeof BUILD_TABS[number];
@@ -183,7 +185,13 @@ export function playSelectionSound(entity = getSelectedEntities()[0]): void {
   if (!entity) return;
   const { tags } = registry.getEntity(entity.defId);
   if (entity.kind === 'building') sound.playSelectBuilding(entity.defId, tags);
-  else sound.playSelectUnit(tags);
+  else sound.playSelectUnit(tags, !game.readOnly && entity.ownerId === game.localPlayerId, isFemaleVillager(entity));
+}
+
+export function playUnitOrderSound(lead: EntityRenderState, order: 'move' | 'attack'): void {
+  const { tags } = registry.getEntity(lead.defId);
+  if (order === 'attack') sound.playOrderAttack(tags, isFemaleVillager(lead));
+  else sound.playOrderMove(tags, isFemaleVillager(lead));
 }
 
 export function centerOnTownCenter(): void {

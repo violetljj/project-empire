@@ -3,6 +3,7 @@ import { FogState, MILLI_TILE, SIM_TICK_MS, TEAM_COLORS, type EntityId, type Ent
   type MapDocument, type RenderSnapshot, type ResourceType } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { game } from '../app/game-state.js';
+import { getGamePreferences, subscribeGamePreferences } from '../app/game-preferences.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { isModelSkin } from '../assets/model-nodes.js';
@@ -84,6 +85,7 @@ export class WorldRenderer {
   private readonly variety = new EntityVariety();
   private readonly ambience: LivingAmbience;
   private readonly post: PostFx;
+  private readonly unsubscribePreferences: () => void;
   private readonly sceneryFog: SceneryFog;
   private readonly scenery: MapScenery;
   private readonly queuePaths: QueuePathVisuals;
@@ -125,10 +127,8 @@ export class WorldRenderer {
     private readonly registry: ContentRegistry,
   ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.localClippingEnabled = true;
-    this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
 
@@ -170,11 +170,11 @@ export class WorldRenderer {
 
     this.buildGhost = new BuildingGhost(this.terrain, map, assets, registry);
     this.scene.add(this.buildGhost.group);
+    this.post.applyGraphicsQuality(getGamePreferences().graphicsQuality);
+    this.unsubscribePreferences = subscribeGamePreferences(prefs => this.post.applyGraphicsQuality(prefs.graphicsQuality));
   }
 
   resize(widthPx: number, heightPx: number): void {
-    const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
-    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(widthPx, heightPx, false);
     this.cameraRig.resize(widthPx, heightPx);
     this.post.resize(widthPx, heightPx);
@@ -310,7 +310,7 @@ export class WorldRenderer {
       const amount = previous.carryAmount ?? 0;
       if (visible && e.ownerId === this.viewerPlayerId && previous.action === 'returning' && amount > 0 && !e.carryAmount && previous.carryType) {
         const meta = RESOURCE_LABEL_META[previous.carryType];
-        this.vfx.spawnFloatingLabel(wx, wy + 1.1, wz, `+${amount} ${meta.zh}`, meta.color);
+        this.vfx.spawnFloatingLabel(wx, wy + 1.1, wz, `+${amount} ${meta.zh}`, meta.color, 'deposit');
         this.onDepositFeedback?.(previous.carryType, amount);
       }
       if (wasVisible && visible && (e.kind !== 'resource' || node.motion.isAnimal && !e.resourceFelled) && e.hp < previous.hp && e.hp > 0) {
@@ -720,6 +720,7 @@ export class WorldRenderer {
   }
 
   dispose(): void {
+    this.unsubscribePreferences();
     this.formationPreview.dispose();
     this.combatJuice.dispose();
     this.seasons?.dispose();

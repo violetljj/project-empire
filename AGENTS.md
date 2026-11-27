@@ -138,8 +138,10 @@ pnpm verify
    * `docs/tasks/` **只保留当前进行中或待派发的工单**；工单验收通过并合并提交后，立即移入 `docs/tasks/archive/` 并同步更新 [docs/PROJECT_BOARD.md](./docs/PROJECT_BOARD.md)。
 4. **文档单一真相源（Single Source of Truth）**：
    * 禁止随意在根目录或子包乱建零散 `.md` 笔记；所有设计、工具、架构、里程碑更新必须落入第 5 节指定的对应权威文档。
-5. **多 AI 并发文件边界与小步提交**：
-   * 并行派单前必须明确零重叠的文件写入边界；每个绿灯里程碑完成后及时执行 `pnpm verify` + `pnpm squad:status` 体检并以规范 Conventional Commit（`feat(mX): ...`、`refactor(...): ...`、`chore(repo): ...`）安全提交。
+5. **多 AI 并发文件边界、Codex 桌面端派单与小步提交**：
+   * 并行派单前必须明确零重叠的文件写入边界；
+   * **向本机 Codex 桌面端线程派活**必须使用 `& "E:\codex-tools\bin\codex.exe" queue --resume --thread <THREAD_UUID> --message "<工单说明>"`（将指令直接排入用户可见的 Codex 桌面会话，**严禁**误用 `codex exec resume` 撞写锁或私自改跑桌面端不可见的 `codex exec --ephemeral`）；
+   * 每个绿灯里程碑完成后及时执行 `pnpm verify` + `pnpm squad:status` 体检并以规范 Conventional Commit（`feat(mX): ...`、`refactor(...): ...`、`chore(repo): ...`）安全提交。
 6. **务实简洁与反过度工程原则（Anti-Over-Engineering）**：
    * **拒绝“雷霆大测试”**：单测聚焦核心玩法不变量与真实回归场景（日常测试目标 `< 2s`），**严禁**为了验一个小改动而克隆整个仓库跑全量镜像基准、或生成大量临时脚手架文件做冗余暴力测试。
    * **克制防御性编程**：信任同仓库内经 Zod Schema 与 TS `strict` 校验的内部契约，不为假想的极端输入层层套娃兜底，也不做无意义的过度抽象（模块拆解以“职责单一、好读好改”为准，而非机械凑细碎文件）。

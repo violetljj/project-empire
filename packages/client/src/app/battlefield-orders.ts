@@ -1,12 +1,14 @@
 import { GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type EntityRenderState, type PlayerHudState, type RenderSnapshot, type Vec2i } from '@empire/contracts';
+import type { GatherVoiceTask } from '../audio/sound-engine.js';
 import type { WorldRenderer } from '../render/world-renderer.js';
+import { isFemaleVillager } from '../render/villager-gender.js';
 import { ageAdvanceIssue } from '../ui/age-branch-modal.js';
 import type { DevDrawer } from '../ui/dev-drawer.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { pickEntityAtScreen } from './battlefield-picking.js';
 import { economicAction, isLandingGround, isLoadedTransport } from './naval-orders.js';
 import {
-  buildingPlacementIssue, canAttackGround, canBuildWith, canPlaceBuildingPreview, game, getSelectedEntities, placeMapFlare, registry, sendCommand, setAttackOrder, setFlareMode, showToast, sound,
+  buildingPlacementIssue, canAttackGround, canBuildWith, canPlaceBuildingPreview, game, getSelectedEntities, placeMapFlare, playUnitOrderSound, registry, sendCommand, setAttackOrder, setFlareMode, showToast, sound,
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 
@@ -32,8 +34,10 @@ export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolea
   const def = registry.resolveEntityDef(defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
     new Set(Object.values(owner.chosenAgeBranches ?? {})));
   const civ = registry.getCivilization(owner.civId);
-  const builders = getSelectedEntities().filter(e => canBuildWith(e, def, civ)).map(e => e.id);
-  if (!builders.length) return;
+  const crew = getSelectedEntities().filter(e => canBuildWith(e, def, civ));
+  const lead = crew[0];
+  if (!lead) return;
+  const builders = crew.map(e => e.id);
   const cost = def.cost!;
   const budget = Math.min(...(['food', 'wood', 'gold', 'stone'] as const).filter(r => cost[r] > 0)
     .map(r => Math.floor(owner.resources[r] / cost[r])));
@@ -52,7 +56,7 @@ export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolea
     const tick = game.latestSnapshot!.tick;
     wallCrews.add({ worker: game.worker, defId, tiles, builders, assignedTick: tick });
   }
-  sound.playBuildPlace();
+  sound.playBuildPlace(isFemaleVillager(lead));
   if (!keepBuilding) {
     game.pendingBuildDefId = null;
     game.world?.updateBuildGhost(0, 0, 1, 1, false);
@@ -85,6 +89,19 @@ export function advanceWallConstruction(snapshot: RenderSnapshot): void {
     crew.tiles.splice(0, next + 1);
     crew.assignedTick = snapshot.tick;
   }
+}
+
+function gatherTaskFor(def: EntityDef): GatherVoiceTask | undefined {
+  const tags = def.tags;
+  if (tags.includes('relic')) return 'relic';
+  const res = def.resourceNode?.resourceType;
+  if (tags.includes('tree') || res === 'wood') return 'chop';
+  if (res === 'gold' || res === 'stone' || tags.includes('mine')) return 'mine';
+  if (tags.includes('farm') || def.resourceNode?.isFarm) return 'farm';
+  if (tags.includes('fish')) return 'fish';
+  if (tags.some(t => t === 'huntable' || t === 'herdable' || t === 'wildlife' || t === 'deer' || t === 'boar' || t === 'sheep')) return 'hunt';
+  if (tags.includes('berry') || res === 'food') return 'forage';
+  return undefined;
 }
 
 /** Preview and build commands use the same tile, including Shift's unsnapped placement. */
@@ -127,15 +144,15 @@ export function buildingPlacementAt(def: EntityDef, point: { x: number; z: numbe
   return { tileX, tileY, width, height, issue: buildingPlacementIssue(tileX, tileY, width, height, def.footprint.placementRule) };
 }
 
-function landmarkBuilders(snapshot: RenderSnapshot, owner: PlayerHudState, def: EntityDef, x: number, y: number): number[] {
+function landmarkBuilders(snapshot: RenderSnapshot, owner: PlayerHudState, def: EntityDef, x: number, y: number): EntityRenderState[] {
   const civ = registry.getCivilization(owner.civId);
-  const selected: number[] = [];
+  const selected: EntityRenderState[] = [];
   let nearest: EntityRenderState | undefined;
   let shortest = Infinity;
   for (const unit of snapshot.entities) {
     if (unit.ownerId !== owner.playerId || unit.hp <= 0 || !canBuildWith(unit, def, civ) ||
         !registry.getEntity(unit.defId).tags.includes('villager')) continue;
-    if (game.selectedIds.has(unit.id)) selected.push(unit.id);
+    if (game.selectedIds.has(unit.id)) selected.push(unit);
     if (unit.action !== 'idle') continue;
     const distance = (unit.x / MILLI_TILE - x) ** 2 + (unit.y / MILLI_TILE - y) ** 2;
     if (distance < shortest || (distance === shortest && nearest && unit.id < nearest.id)) {
@@ -144,7 +161,7 @@ function landmarkBuilders(snapshot: RenderSnapshot, owner: PlayerHudState, def: 
     }
   }
   if (selected.length) return selected;
-  return nearest ? [nearest.id] : [];
+  return nearest ? [nearest] : [];
 }
 
 // A brush, attack-move or placement order consumes the primary click before drag selection starts.
@@ -174,15 +191,16 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       showToast('请在地图内选择轰击位置', 'warn');
       return true;
     }
-    const unitIds = getSelectedEntities()
-      .filter(e => attackOrder === 'attack_ground' ? canAttackGround(e) : e.ownerId === game.localPlayerId && e.kind === 'unit')
-      .map(e => e.id);
-    if (target && unitIds.length) {
+    const units = getSelectedEntities()
+      .filter(e => attackOrder === 'attack_ground' ? canAttackGround(e) : e.ownerId === game.localPlayerId && e.kind === 'unit');
+    const lead = units[0];
+    if (target && lead) {
+      const unitIds = units.map(e => e.id);
       const queued = attackOrder === 'attack_move' && ev.shiftKey;
       if (!queued) cancelWallConstruction(unitIds);
       sendCommand({ type: attackOrder, playerId: game.localPlayerId, entityIds: unitIds, target, queued });
       world.spawnOrderPulse(target.x / MILLI_TILE, target.y / MILLI_TILE, 0xef4444);
-      sound.playOrderAttack();
+      playUnitOrderSound(lead, 'attack');
     }
     if (attackOrder !== 'attack_move' || !ev.shiftKey) setAttackOrder(null);
     invalidateCommands();
@@ -229,8 +247,10 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     }
     const advance = placement.advance;
     const civ = registry.getCivilization(owner.civId);
-    const builders = advance ? landmarkBuilders(snapshot, owner, bDef, tileX + width / 2, tileY + height / 2) :
-      getSelectedEntities().filter(e => canBuildWith(e, bDef, civ)).map(e => e.id);
+    const crew = advance ? landmarkBuilders(snapshot, owner, bDef, tileX + width / 2, tileY + height / 2) :
+      getSelectedEntities().filter(e => canBuildWith(e, bDef, civ));
+    const lead = crew[0];
+    const builders = crew.map(e => e.id);
     if (advance) {
       const reason = ageAdvanceIssue(advance.buildingId, advance.targetAge, bDef);
       if (reason) {
@@ -239,17 +259,17 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
         world.updateBuildGhost(0, 0, 1, 1, false);
         return true;
       }
-      if (!builders.length) {
+      if (!lead) {
         showToast('没有空闲村民 · Shift 点选己方村民后再选址', 'warn');
         return true;
       }
       sendCommand({ ...advance, builderIds: builders, landmarkTile: { x: tileX, y: tileY } });
-    } else if (builders.length) {
+    } else if (lead) {
       sendCommand({ type: 'build', playerId: owner.playerId, buildingDefId: bDef.id, builderIds: builders, tileX, tileY, queued: ev.shiftKey });
     }
-    if (builders.length) {
+    if (lead) {
       if (advance || !ev.shiftKey) cancelWallConstruction(builders);
-      sound.playBuildPlace();
+      sound.playBuildPlace(isFemaleVillager(lead));
       world.spawnOrderPulse(tileX + width / 2, tileY + height / 2, 0xf6e05e);
     }
     if (advance || !ev.shiftKey) {
@@ -294,7 +314,7 @@ function landTransports(ships: EntityRenderState[], target: Vec2i, world: WorldR
   for (const ship of ships) sendCommand({ type: 'ungarrison', playerId: ship.ownerId, buildingId: ship.id, target });
   if (game.attackOrder === 'land_transport') showToast('已下达登陆指令');
   world.spawnOrderPulse(target.x / MILLI_TILE, target.y / MILLI_TILE, 0x77dbce);
-  sound.playOrderMove(registry.getEntity(ships[0]!.defId).tags);
+  playUnitOrderSound(ships[0]!, 'move');
 }
 
 function civicOrder(sel: EntityRenderState[], target: EntityRenderState, preferRepair = false): 'trade' | 'repair' | 'garrison' | undefined {
@@ -370,7 +390,7 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       target: targetMilli,
       targetEntityId: targetEntity?.id,
     });
-    sound.playOrderMove();
+    playUnitOrderSound(sel[0]!, 'move');
     world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0xf6e05e);
     return;
   }
@@ -397,22 +417,25 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       const ids = passengers.map(e => e.id);
       cancelWallConstruction(ids);
       sendCommand({ type: 'garrison', playerId: targetEntity.ownerId, entityIds: ids, buildingId: targetEntity.id });
-      if (targetEntity.defId === 'stone_wall') sound.playWallMount(true);
-      else sound.playOrderMove(registry.getEntity(passengers[0]!.defId).tags);
+      if (targetEntity.defId === 'stone_wall') sound.playWallMount(true, true);
+      else playUnitOrderSound(passengers[0]!, 'move');
     } else if (order === 'repair') {
-      const vils = units.filter(e => registry.getEntity(e.defId).tags.includes('villager')).map(e => e.id);
+      const repairers = units.filter(e => registry.getEntity(e.defId).tags.includes('villager'));
+      const vils = repairers.map(e => e.id);
       if (!ev.shiftKey) cancelWallConstruction(vils);
       sendCommand({ type: 'repair', playerId: game.localPlayerId, entityIds: vils, targetEntityId: targetEntity.id, queued: ev.shiftKey });
-      sound.playBuildPlace();
+      sound.playOrderRepair(isFemaleVillager(repairers[0]!));
     } else if (order === 'trade') {
       const carts = units.filter(e => registry.getEntity(e.defId).tags.includes('trade'));
       sendCommand({ type: 'trade', playerId: game.localPlayerId, entityIds: carts.map(e => e.id), targetMarketId: targetEntity.id });
-      sound.playOrderMove(registry.getEntity(carts[0]!.defId).tags);
+      playUnitOrderSound(carts[0]!, 'move');
     }
     if (order) { world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xd5ac57); return; }
     const tDef = registry.getEntity(targetEntity.defId);
-    const workers = units.filter(e => economicAction(e, registry.getEntity(e.defId), targetEntity, tDef)).map(e => e.id);
-    if (workers.length) {
+    const crew = units.filter(e => economicAction(e, registry.getEntity(e.defId), targetEntity, tDef));
+    const worker = crew[0];
+    if (worker) {
+      const workers = crew.map(e => e.id);
       if (!ev.shiftKey) cancelWallConstruction(workers);
       sendCommand({
         type: 'gather',
@@ -422,10 +445,10 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
         queued: ev.shiftKey,
       });
       if ((targetEntity.constructionProgress ?? 1) < 1) {
-        sound.playBuildPlace();
+        sound.playBuildPlace(isFemaleVillager(worker));
         world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xf6e05e);
       } else {
-        sound.playOrderGather();
+        sound.playOrderGather(gatherTaskFor(tDef), isFemaleVillager(worker));
         world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0x38bdf8);
       }
       return;
@@ -441,12 +464,12 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       targetEntityId: targetEntity.id,
       queued: ev.shiftKey,
     });
-    sound.playOrderAttack();
+    playUnitOrderSound(lead, 'attack');
     world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xef4444);
     return;
   }
 
   sendCommand({ type: 'move', playerId: game.localPlayerId, entityIds: unitIds, target: targetMilli, queued: ev.shiftKey });
-  sound.playOrderMove(registry.getEntity(lead.defId).tags);
+  playUnitOrderSound(lead, 'move');
   world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0x48bb78);
 }

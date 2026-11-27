@@ -62,6 +62,12 @@ export class MedievalMusic {
     this.ost = new StreamedOst(ctx, this.duck, playing => {
       if (!this.running) return;
       if (!playing) { this.startScore(); return; }
+      if (this.timer === undefined) {
+        const now = ctx.currentTime;
+        hold(this.score.gain, now);
+        this.score.gain.setValueAtTime(0, now);
+        return;
+      }
       // Queue the final phrase once so short plucked notes carry across the full fade.
       this.schedule(OST_CROSSFADE_SECONDS);
       const now = ctx.currentTime;
@@ -99,7 +105,7 @@ export class MedievalMusic {
     if (this.running || this.ctx.state !== 'running') return;
     this.running = true;
     this.fade.gain.setTargetAtTime(1, this.ctx.currentTime, .32);
-    this.startScore();
+    // Let StreamedOst take priority cleanly without clashing with procedural synth on startup.
     this.ost.start();
   }
 
@@ -114,6 +120,11 @@ export class MedievalMusic {
     this.climax.gain.setTargetAtTime(0, now, .035);
     this.stopScore();
     this.voices.release(now, .075);
+  }
+
+  dispose(): void {
+    this.stop();
+    this.ost.dispose();
   }
 
   private startScore(): void {

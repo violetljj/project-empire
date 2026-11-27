@@ -112,15 +112,24 @@ describe('stream handoff on the audio clock', () => {
     expect(handoff).not.toHaveBeenCalledWith(true);
   });
 
-  it('keeps both loops playing during the fade and requires 3.5 uninterrupted quiet seconds to leave battle', async () => {
+  it('requires sustained heavy combat to enter battle, keeps both loops playing during fade, and needs 5 quiet seconds to leave', async () => {
     const civ = 'civ_' + peace.civId;
     const { stream, requests, media, channel } = playback([civ, 'battle_skirmish']);
     stream.setCiv(peace.civId);
     stream.start();
     await advance(2000);
-    stream.setCombatIntensity(.479);
+    // Light skirmishes or brief bursts under 2.5s must keep the peaceful civ theme playing.
+    stream.setCombatIntensity(.67);
+    await advance(3000);
     expect(requests).toEqual([url(civ)]);
-    stream.setCombatIntensity(.48);
+    stream.setCombatIntensity(.75);
+    await advance(1500);
+    stream.setCombatIntensity(.5);
+    await advance(2000);
+    expect(requests).toEqual([url(civ)]);
+    // Sustained heavy battle (>= 0.68 for 2.5s) enters battle_skirmish with equal-power crossfade.
+    stream.setCombatIntensity(.68);
+    await advance(2500);
     await advance(900);
     expect(requests).toEqual([url(civ), url('battle_skirmish')]);
     expect(media.filter(el => !el.paused && el.loop && el.crossOrigin === 'anonymous')).toHaveLength(2);
@@ -131,12 +140,12 @@ describe('stream handoff on the audio clock', () => {
     expect(old.paused).toBe(true);
     expect(old.currentTime).toBe(0);
 
-    stream.setCombatIntensity(.21);
-    await advance(3000);
-    stream.setCombatIntensity(.22);
+    stream.setCombatIntensity(.34);
+    await advance(4000);
+    stream.setCombatIntensity(.35);
     await advance(1000);
-    stream.setCombatIntensity(.21);
-    await advance(3499);
+    stream.setCombatIntensity(.34);
+    await advance(4999);
     expect(requests).toHaveLength(2);
     await advance(2);
     expect(media.filter(el => !el.paused).map(el => el.src)).toContain(url(civ));
@@ -149,7 +158,7 @@ describe('stream handoff on the audio clock', () => {
     stream.start();
     await advance(2000);
     stream.setCombatIntensity(1);
-    await advance(300);
+    await advance(2600);
     stream.setCountdownTension(1);
     stream.setHomeMode(true);
     await advance(4000);
@@ -169,6 +178,25 @@ describe('stream handoff on the audio clock', () => {
     stream.setHomeMode(false);
     await advance(2000);
     expect(handoff).toHaveBeenLastCalledWith(false);
+  });
+
+  it('resets stale combat state on home transitions and pauses late-resolving audio plays', async () => {
+    const civ = 'civ_' + peace.civId;
+    const { stream, media } = playback([civ, 'home_overture', 'battle_skirmish']);
+    stream.setCiv(peace.civId);
+    stream.start();
+    await advance(2000);
+    stream.setCombatIntensity(1);
+    await advance(2600);
+    await advance(2000);
+    expect(media.filter(el => !el.paused).map(el => el.src)).toEqual([url('battle_skirmish')]);
+    stream.setHomeMode(true);
+    await advance(2000);
+    expect(media.filter(el => !el.paused).map(el => el.src)).toEqual([url('home_overture')]);
+    // Leaving home for a fresh match must start on the peaceful civ theme, never stale combat.
+    stream.setHomeMode(false);
+    await advance(2000);
+    expect(media.filter(el => !el.paused).map(el => el.src)).toEqual([url(civ)]);
   });
 
   it('ignores late play completion after stopping and can start again', async () => {

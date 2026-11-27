@@ -6,6 +6,14 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import type { FogSubject } from './scenery-fog.js';
 import { SsaoGradePass } from './ssao-grade-pass.js';
+import type { GamePreferences } from '../app/game-preferences.js';
+
+const qualityPresets = {
+  low: { ratio: .75, shadow: 0, bloom: false },
+  medium: { ratio: 1, shadow: 1024, bloom: false },
+  high: { ratio: 1.5, shadow: 2048, bloom: true },
+  ultra: { ratio: 2, shadow: 4096, bloom: true },
+} as const;
 
 type Source = 'ore' | 'lamp' | 'flame';
 const seedVertex = /* glsl */ `
@@ -209,6 +217,8 @@ class SelectiveBloom extends Pass {
 }
 
 export class PostFx {
+  private quality?: GamePreferences['graphicsQuality'];
+  private readonly sun?: THREE.DirectionalLight;
   private readonly composer?: EffectComposer;
   private readonly selective?: SelectiveBloom;
   private readonly grade?: SsaoGradePass;
@@ -231,6 +241,8 @@ export class PostFx {
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene,
     private readonly camera: THREE.Camera, focus: THREE.Vector3, private readonly fogTexture: THREE.DataTexture,
     fullyVisible: THREE.IUniform<boolean>) {
+    this.sun = scene.children.find((light): light is THREE.DirectionalLight =>
+      light instanceof THREE.DirectionalLight && light.castShadow);
     if (!renderer.extensions.has('EXT_color_buffer_float')) return;
     // Canvas MSAA does not cover offscreen passes. Keep rooflines and grass tips antialiased.
     const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -248,7 +260,30 @@ export class PostFx {
     this.composer.addPass(new RenderPass(scene, camera));
     this.composer.addPass(this.selective);
     this.composer.addPass(this.grade);
-    const size = renderer.getSize(this.drawingSize);
+  }
+
+  applyGraphicsQuality(quality: GamePreferences['graphicsQuality']): void {
+    if (this.quality === quality) return;
+    this.quality = quality;
+    const { ratio, shadow, bloom } = qualityPresets[quality];
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.shadowMap.enabled = shadow > 0;
+    if (this.sun) {
+      this.sun.castShadow = shadow > 0;
+      const target = this.sun.shadow;
+      const size = Math.min(shadow, this.renderer.capabilities.maxTextureSize);
+      if (!size || target.mapSize.x !== size) {
+        target.map?.dispose();
+        target.map = null;
+        if (size) target.mapSize.set(size, size);
+      }
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    if (this.selective) {
+      this.selective.enabled = bloom;
+      if (!bloom) this.selective.halo.value = null;
+    }
+    const size = this.renderer.getSize(this.drawingSize);
     this.resize(size.x, size.y);
   }
 
@@ -274,7 +309,7 @@ export class PostFx {
   }
 
   render(): void {
-    if (this.composer) this.composer.render();
+    if (this.composer && this.quality !== 'low') this.composer.render();
     else this.renderer.render(this.scene, this.camera);
     if (!this.modalOpen) return;
     if (!this.backdrop) {
@@ -290,8 +325,8 @@ export class PostFx {
   }
 
   resize(width: number, height: number): void {
-    const scale = this.renderer.getPixelRatio();
-    this.composer?.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+    const scale = this.quality === 'low' ? 0 : this.renderer.getPixelRatio();
+    this.composer?.setSize(Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)));
     this.backdrop?.dispose();
     this.backdrop = undefined;
     this.presentMaterial.uniforms.frame!.value = null;

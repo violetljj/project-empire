@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FogState, MILLI_TILE, type EntityId, type EntityRenderState, type RenderSnapshot } from '@empire/contracts';
 import { roleName } from '../app/entity-presentation.js';
+import { getGamePreferences } from '../app/game-preferences.js';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { drawCaptureProgress, drawGoldBadge } from './building-lifecycle-fx.js';
 import { drawVeteranBadge } from './ability-fx.js';
@@ -55,6 +56,7 @@ const PUFF = {
   hoof:   { color: 0xcbb48e, alpha: 0.32, rise: 0.36, life: 0.52, from: 0.60, to: 1.60, aspect: 0.58 },
 };
 type PuffKind = keyof typeof PUFF;
+type LabelKind = 'tactical' | 'deposit' | 'civBonus';
 const MAX_PARTICLES = 199;
 type WorkKind = 'wood' | 'mine' | 'food' | 'build' | 'repair';
 type ImpactKind = 'arrow' | 'siege' | 'cannonball';
@@ -132,7 +134,7 @@ export class VfxSystem {
   private readonly chantDirection = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly shots: ProjectileVisuals;
-  private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number; gameTime: boolean }> = [];
+  private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number; kind: LabelKind }> = [];
   private readonly overlayPoint = new THREE.Vector3();
   private readonly overlayScreen = { x: 0, y: 0 };
   private fogGrid?: Uint8Array;
@@ -397,8 +399,9 @@ export class VfxSystem {
     this.spawnWave(x, y, z, color, this.pulseGeo, .55, 2.1, undefined, performance.now());
   }
 
-  spawnFloatingLabel(x: number, y: number, z: number, text: string, color: string, gameTime = false): void {
-    this.labels.push({ x, y, z, text, color, age: 0, gameTime });
+  spawnFloatingLabel(x: number, y: number, z: number, text: string, color: string, kind: LabelKind = 'tactical'): void {
+    if (kind === 'tactical' && !getGamePreferences().tacticalCallouts) return;
+    this.labels.push({ x, y, z, text, color, age: 0, kind });
   }
 
   spawnAgeUpCelebration(wx: number, wy: number, wz: number): void {
@@ -513,7 +516,7 @@ export class VfxSystem {
         const reward = /^(食物|木材|黄金|石料)\s*\+(\d+)$/.exec(event.detail.trim());
         const label = reward ? `+${reward[2]}${reward[1] === '黄金' ? '金' : reward[1]}` : event.title;
         if (/金|掠夺|贸易|商贸|返|税|战利/.test(event.title + event.detail)) this.spawnTradeCoins(x, y, z);
-        this.spawnFloatingLabel(x, y + 1.15, z, label, '#ffdb8e', true);
+        this.spawnFloatingLabel(x, y + 1.15, z, label, '#ffdb8e', 'civBonus');
         continue;
       }
       this.scatter(x, y + .12, z, 'spark', 0xffdb87, 12, 1.15, .69);
@@ -540,7 +543,7 @@ export class VfxSystem {
     }
     for (let i = this.labels.length - 1; i >= 0; i--) {
       const label = this.labels[i]!;
-      label.age += label.gameTime ? dtSec : realDt;
+      label.age += label.kind === 'civBonus' ? dtSec : realDt;
       if (label.age >= 1.35) this.labels.splice(i, 1);
     }
     for (let i = this.footsteps.length - 1; i >= 0; i--) {
@@ -617,6 +620,7 @@ export class VfxSystem {
     ctx.save();
     ctx.scale(dpr, dpr);
     const tmp = this.overlayPoint;
+    const { healthBars, tacticalCallouts } = getGamePreferences();
 
     for (const node of nodes) {
       const { entity } = node;
@@ -625,8 +629,8 @@ export class VfxSystem {
 
       const progress = entity.constructionProgress ?? 1;
       const underBuild = entity.kind === 'building' && progress < 1;
-      const showBar = isSelected || underBuild || entity.hp < entity.maxHp ||
-        (entity.kind === 'unit' && entity.action === 'attacking');
+      const showBar = isSelected || healthBars === 'always' || (healthBars === 'smart' &&
+        (underBuild || entity.hp < entity.maxHp || entity.kind === 'unit' && entity.action === 'attacking'));
       const rank = entity.kind === 'unit' ? entity.veteranRank ?? 0 : 0;
       const bonus = entity.kind === 'building' && (isSelected || hoveredId === id) ? entity.influenceBonusPct ?? 0 : 0;
       const capture = entity.defId === 'sacred_site' ? entity.sacredCaptureProgress ?? 0 : 0;
@@ -657,7 +661,7 @@ export class VfxSystem {
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 13px Georgia, "Microsoft YaHei", sans-serif';
     for (const lbl of this.labels) {
-      if (!this.isVisible(lbl.x, lbl.z)) continue;
+      if (lbl.kind === 'tactical' && !tacticalCallouts || !this.isVisible(lbl.x, lbl.z)) continue;
       const t = lbl.age / 1.35;
       tmp.set(lbl.x, lbl.y + t * 1.15, lbl.z);
       const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);

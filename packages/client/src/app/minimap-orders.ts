@@ -1,6 +1,6 @@
 import { MILLI_TILE } from '@empire/contracts';
 import { cancelWallConstruction } from './battlefield-orders.js';
-import { game, getSelectedEntities, sendCommand, setAttackOrder, setFlareMode, sound } from './game-state.js';
+import { game, getSelectedEntities, playUnitOrderSound, sendCommand, setAttackOrder, setFlareMode } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 
 export function issueMinimapOrder(x: number, z: number, queued: boolean): void {
@@ -12,11 +12,13 @@ export function issueMinimapOrder(x: number, z: number, queued: boolean): void {
     x: Math.min(snapshot.mapWidth * MILLI_TILE - 1, Math.round(x * MILLI_TILE)),
     y: Math.min(snapshot.mapHeight * MILLI_TILE - 1, Math.round(z * MILLI_TILE)),
   };
-  const units = actors.filter(e => e.kind === 'unit').map(e => e.id);
-  const attack = units.length > 0 && game.attackMoveMode;
-  if (units.length) {
-    if (!queued) cancelWallConstruction(units);
-    sendCommand({ type: attack ? 'attack_move' : 'move', entityIds: units, playerId, target, queued: queued || undefined });
+  const units = actors.filter(e => e.kind === 'unit');
+  const lead = units[0];
+  const attack = !!lead && game.attackMoveMode;
+  if (lead) {
+    const entityIds = units.map(e => e.id);
+    if (!queued) cancelWallConstruction(entityIds);
+    sendCommand({ type: attack ? 'attack_move' : 'move', entityIds, playerId, target, queued: queued || undefined });
   } else if (actors.length && actors.every(e => e.kind === 'building')) {
     sendCommand({ type: 'set_rally', buildingIds: actors.map(e => e.id), playerId, target });
   } else return;
@@ -28,7 +30,7 @@ export function issueMinimapOrder(x: number, z: number, queued: boolean): void {
     invalidateCommands();
     updateHud();
   }
-  if (attack) sound.playOrderAttack(); else sound.playOrderMove();
+  playUnitOrderSound(lead ?? actors[0]!, attack ? 'attack' : 'move');
   game.minimap?.addOrder(x, z, attack);
   game.world?.spawnOrderPulse(x, z, attack ? 0xf07869 : 0x65c894);
 }

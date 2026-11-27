@@ -45,7 +45,7 @@
         <div class="time-group" aria-label="时间与倍速">
           <time id="match-clock">00:00</time>
           <div class="speed-group">
-            <button data-speed="0" class="speed-btn" aria-label="暂停" title="暂停"></button>
+            <button data-speed="0" class="speed-btn" aria-label="暂停" title="暂停 / 继续（P）"></button>
             <button data-speed="1" class="speed-btn active" title="常速">1×</button>
             <button data-speed="2" class="speed-btn" title="两倍速">2×</button>
             <button data-speed="4" class="speed-btn" title="四倍速">4×</button>
@@ -60,8 +60,8 @@
           <button id="btn-flare" title="在地图上标记信号（Alt+F）" aria-pressed="false">信号 <kbd>Alt+F</kbd></button>
         </nav>
         <nav class="session-controls" aria-label="对局菜单">
-          <button id="btn-mute" class="bar-button icon-btn" aria-label="静音" title="静音 / 开启音效"></button>
-          <button id="btn-tech-tree" class="bar-button icon-btn" aria-label="科技树" title="查看文明科技树（T）"><span id="ico-tech-tree"></span></button>
+          <button id="btn-mute" class="bar-button icon-btn" aria-label="声音与语音调节" aria-haspopup="true" aria-expanded="false" title="声音与语音调节（左键展开调音台 · 右键一键静音）"></button>
+          <button id="btn-tech-tree" class="bar-button icon-btn" aria-label="科技树" title="科技树与文明图鉴（T）"><span id="ico-tech-tree"></span></button>
           <button id="btn-lobby" class="bar-button" title="打开遭遇战大厅"><span id="ico-lobby"></span><span>开局大厅</span></button>
         </nav>
       </header>

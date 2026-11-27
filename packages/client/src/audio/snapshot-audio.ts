@@ -190,7 +190,11 @@ export class SnapshotAudio {
       const revealed = entity.kind === 'unit' && old.stealthed === true && entity.stealthed !== true &&
         (hurt || entity.action === 'attacking');
       if (playing && (hurt || revealed) && seen && visible(previous, old)) {
-        if (hurt) weight++;
+        if (hurt && entity.ownerId >= 0 && (entity.kind === 'unit' || entity.kind === 'building')) {
+          const relevant = !camera || (viewerPlayerId >= 0 && entity.ownerId === viewerPlayerId) ||
+            spatialOf(camera, entity, this.spatial) !== null;
+          if (relevant) weight++;
+        }
         if (revealed) {
           if (!camera) ambush = true;
           else {
@@ -229,7 +233,7 @@ export class SnapshotAudio {
       }
       if (previous.projectiles[priorShot]?.id === shot.id) { priorShot++; continue; }
       if (!visible(snapshot, shot)) continue;
-      weight++;
+      if (!camera || spatialOf(camera, shot, this.spatial) !== null) weight += .5;
       if ((shot.kind === 'arrow' || shot.kind === 'bolt' || shot.kind === 'spear') &&
           !(releases & releaseBits[shot.kind]) && !snapshot.matchlockProjectileIds?.has(shot.id)) {
         this.sound.playProjectileRelease(shot.kind);
@@ -260,12 +264,14 @@ export class SnapshotAudio {
         if (camera && event.kind === 'ambush') ambush = false;
         continue;
       }
-      weight += 2;
       const slot = this.entitySlots[event.entityId];
       const candidate = slot === undefined ? undefined : previous.entities[slot];
       const unit = candidate?.id === event.entityId ? candidate : undefined;
       const def = definitions.get(event.defId);
       const cue = camera && spatialOf(camera, event, this.spatial);
+      if ((unit?.ownerId ?? event.ownerId) >= 0 && ((unit?.kind ?? def?.kind) === 'unit' || (unit?.kind ?? def?.kind) === 'building')) {
+        if (!camera || cue || (viewerPlayerId >= 0 && (unit?.ownerId ?? event.ownerId) === viewerPlayerId)) weight += 2;
+      }
       if (camera && !cue) continue;
       if (unit?.kind === 'building' && (unit.constructionProgress ?? 1) >= 1 && cue) {
         this.sound.playBuildingCollapse(cue.pan, cue.gain);
@@ -299,7 +305,7 @@ export class SnapshotAudio {
       this.burstCount -= first;
     }
     for (let i = 0; i < this.burstCount; i++) attacks += this.burstWeights[i]!;
-    const level = attacks ? Math.min(1, .16 + (attacks - 1) * .055) : 0;
+    const level = attacks > 0 ? Math.min(1, attacks / 32) : 0;
     if (this.intensity !== level) this.sound.setCombatIntensity(level);
     this.intensity = level;
     if (camera) this.sceneMix(water, town, fire, level);
