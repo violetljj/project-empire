@@ -318,7 +318,16 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
       dirt += worn;
       const cliff = THREE.MathUtils.smoothstep(high - low, 0.55, 1.7) * 0.78;
       const keep = 1 - cliff;
-      positions.set([x, height, z], i * 3);
+      // Gentle pure-visual rolling micro-relief breaks dead-flat tabletop plains while
+      // keeping shorelines, borders, steep cliffs and starting TC plazas strictly level.
+      let roll = 0;
+      if (wet === 0 && high - low < 0.05 && x > 2 && x < w - 2 && z > 2 && z < h - 2) {
+        const edgeFade = THREE.MathUtils.smoothstep(Math.min(x - 2, w - 2 - x, z - 2, h - 2 - z), 0, 4);
+        const plazaKeep = 1 - THREE.MathUtils.clamp(wear * 1.25, 0, 1);
+        const wave = (plainWarmth(x * 0.62 + 13.4, z * 0.62 - 7.1) - 0.5) * 0.22;
+        roll = wave * edgeFade * plazaKeep;
+      }
+      positions.set([x, height + roll, z], i * 3);
       const pigment = 0.25 * worn;
       colors.set(
         [

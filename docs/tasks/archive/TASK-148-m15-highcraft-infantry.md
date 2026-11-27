@@ -5,6 +5,7 @@
 
 ## 独占文件边界（严禁修改范围外文件）
 - 仅新增/编辑：
+  - `packages/assets-gen/concepts/m15_{villager,villager_female,militia,spearman,archer,frost_berserker,repeater_crossbowman}_concept.png`（**必须先由 Codex 用内置文生图出 2D 四视角概念三视图**，已存在且满意的既有 `concepts/` 稿可复用或升级重绘）
   - `packages/assets-gen/blender/gen_m15_highcraft_infantry.py`
   - `packages/assets-gen/blender/m15_humanoid_craft.py`（高精度人体/甲胄/服饰雕刻与 1024px PBR 精绘纹理工具）
   - `packages/assets-gen/blender/m15_humanoid_motion.py`（柔和蒙皮权重混合 + 24fps 精修动作 + 披风/衣摆/羽饰二次随动）
@@ -13,9 +14,10 @@
   - 其余 6 个单位输出到 `<outdir>/units/<id>.glb`
 - **切勿修改 `asset-catalogue.ts`、`pbr_craft.py` 或客户端源码**。
 
-## 2D 视觉质感参考（可读图对照！）
-- `C:\Users\26442\.gemini\antigravity\brain\8280a116-39c2-4f34-b860-a9bbaeab4d6c\hunyuan3d_test_pack\01_xuanyao_officer_apose.jpg`（唐宋重甲将官：札甲层次、兽首金带、朱红领缘与盔缨）
-- `C:\Users\26442\.gemini\antigravity\brain\8280a116-39c2-4f34-b860-a9bbaeab4d6c\hunyuan3d_test_pack\03_frostwolf_berserker_apose.jpg`（霜狼狂战士：维京眼罩盔、厚重雕塑狼皮大氅、钢蓝北欧编结战袍、狼首皮带）
+## 强制闭环流程（Codex 全权负责 2D 设计稿 + 3D 实现）
+- **第一步（2D 概念三视图先行）**：由 Codex 自己使用内置文生图为本批次单位产出高质量 2D 四视角设定稿（含精绘铠甲纹样、布料刺绣、五官胡须与配色层次），存至 `packages/assets-gen/concepts/m15_<id>_concept.png`；
+- **第二步（四维精雕实现）**：严格对照自己的 2D 设计稿完成 4× 面数高精度建模 + 1024px 精绘 PBR 贴图 + 柔和关节蒙皮 + 二次随动骨骼动作；
+- **第三步（双图对比验收）**：跑完 `pnpm assets:inspect` 后亲眼将 3D 审片卡与自己的 2D 概念稿并排核对，直到高度贴合 2D 质感！
 
 ## 7 个重制单位清单
 1. **`villager`**（男村民，`9,000–13,500` tris，动作：`idle/walk/attack/death/gather/build`）：精雕自然面部与草帽/布帽、立领亚麻衫褶皱、皮革工具腰带与钱袋、卷袖手臂与手指、精雕木柄伐木斧/镐、平滑裙摆/膝肘蒙皮。

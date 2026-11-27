@@ -62,7 +62,7 @@ export class HomeScreen {
         </nav>
       </div>
       <footer class="home-foot">
-        <div class="home-edition"><span class="home-orbit-mark" aria-hidden="true"></span>实景巡航<i></i><span lang="en">M14.7</span></div>
+        <div class="home-edition"><span class="home-orbit-mark" aria-hidden="true"></span>实景巡航<i></i><span lang="en">M15</span></div>
         <div class="home-hints" aria-label="战场操作提示"><span>滚轮缩放 · 按住滚轮旋转</span><span><kbd>F6</kbd> AI 副官</span><span><kbd>F9</kbd> 调试台</span></div>
       </footer>
       <dialog id="home-gallery" aria-labelledby="home-gallery-title">

@@ -64,7 +64,7 @@ export const groundTexture = /* glsl */ `
           vec3 bloom = mix(textureGrad(uMeadow,u0,a*ux,a*uy).rgb,textureGrad(uMeadow,u1,b*ux,b*uy).rgb,blend);
           turf = mix(turf,bloom,flowers);
         }
-        turf *= vec3(.97,1.02,.90);
+        turf *= vec3(.96,.95,.89);
       }
     #endif
     #ifdef EMPIRE_EARTH
@@ -149,8 +149,8 @@ export const groundTexture = /* glsl */ `
 
 export const biomePigment = /* glsl */ `
     float turfCover = soils.x*(1.-snowCover);
-    vec3 warmTurf = mix(vec3(.75,.92,.85), vec3(1.25,1.105,.81), vBiome.x);
-    vec3 groveInk = mix(warmTurf, vec3(.61,.80,.70), vBiome.y*.82);
+    vec3 warmTurf = mix(vec3(.80,.90,.82), vec3(1.16,1.06,.83), vBiome.x);
+    vec3 groveInk = mix(warmTurf, vec3(.65,.78,.69), vBiome.y*.80);
     diffuseColor.rgb *= mix(vec3(1.), groveInk, turfCover);
     diffuseColor.rgb *= mix(vec3(1.), vec3(.95,.89,.83), roadLip*turfCover);
     float weather = vBiome.x*.78 + broad*.22;

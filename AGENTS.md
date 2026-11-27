@@ -9,7 +9,7 @@
 | 角色 | 主导模块 | 核心职责 |
 | :--- | :--- | :--- |
 | **Antigravity** | `packages/contracts`, `packages/data`, `packages/client`, `docs/`, 全局集成 | 契约维护、内容包 Schema、ECS/核心玩法状态机、Three.js 渲染/Shader/迷雾、微操与 HUD、音效、浏览器实机验收、编写任务工单 |
-| **Codex** | `packages/sim` 算法子系统, `packages/assets-gen`, `tools/` 算法压测 | HPA*/流场/ORCA 避障与阵型、公平随机地图生成器（RMS）、四层智能 AI、Blender 5.3.0 参数化 3D 模型与动画脚本、风格化无缝贴图与 2D 图标/UI 美术 |
+| **Codex** | `packages/sim` 算法子系统, `packages/assets-gen`, `tools/` 算法压测 | HPA*/流场/ORCA 避障与阵型、公平随机地图生成器（RMS）、四层智能 AI、**2D 概念三视图设计稿（内置文生图）→ Blender 5.3.0 高精 3D 建模/PBR 贴图/柔和蒙皮与动作全闭环**、风格化无缝贴图与 2D 图标/UI 美术 |
 
 ### 模块依赖红线（严格 DAG，禁止反向或循环依赖）
 ```text

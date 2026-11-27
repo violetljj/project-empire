@@ -5,15 +5,17 @@
 
 ## 独占文件边界（严禁修改范围外文件）
 - 仅新增/编辑：
+  - `packages/assets-gen/concepts/m15_{scout_cavalry,knight,templar_paladin,cataphract,steppe_mangudai}_concept.png`（**必须先由 Codex 用内置文生图出 2D 多视角概念三视图**）
   - `packages/assets-gen/blender/gen_m15_highcraft_cavalry.py`
   - `packages/assets-gen/blender/m15_equine_craft.py`（解剖级战马雕刻、披甲马衣、骑手铠甲与 1024px PBR 精绘贴图）
   - `packages/assets-gen/blender/m15_cavalry_motion.py`（马匹与骑手柔和蒙皮 + 四蹄驰骋/冲锋/开弓/人仰马翻 24fps 动作）
 - 输出到 `<outdir>/<id>.glb`（`build-assets.ts` 会传入 `.../models/units`）。
 - **切勿修改 `asset-catalogue.ts`、`pbr_craft.py` 或客户端源码**。
 
-## 2D 视觉质感参考（可读图对照！）
-- `C:\Users\26442\.gemini\antigravity\brain\8280a116-39c2-4f34-b860-a9bbaeab4d6c\hunyuan3d_test_pack\04_heavy_knight_mounted.jpg`（帝国重装板甲骑兵：全覆板甲+羽饰闭面盔+加粗稳固骑枪+鸢盾+钢制马面甲/颈甲+皇家蓝金褶皱马衣）
-- `C:\Users\26442\.gemini\antigravity\brain\8280a116-39c2-4f34-b860-a9bbaeab4d6c\hunyuan3d_test_pack\02_aegis_templar_apose.jpg`（圣殿骑士：金冠大桶盔、精雕肩甲、十字罩袍与盾面）
+## 强制闭环流程（Codex 全权负责 2D 设计稿 + 3D 实现）
+- **第一步（2D 概念三视图先行）**：由 Codex 自己使用内置文生图为 5 个骑兵单位产出高质量 2D 多视角设定稿（明确骏马体态、马衣纹章、盔甲层级与武器比例），存至 `packages/assets-gen/concepts/m15_<id>_concept.png`；
+- **第二步（四维精雕实现）**：严格对照自己的 2D 设计稿完成 3.8× 面数解剖级战马与骑手建模 + 1024px 精绘 PBR 贴图 + 全柔和关节蒙皮 + 四蹄踏步/冲锋/弓射/倒地动作；
+- **第三步（双图对比验收）**：跑完 `pnpm assets:inspect` 后亲眼将 3D 审片卡与自己的 2D 概念稿并排核对，直到真正接近 2D 概念稿质感！
 
 ## 5 个重制骑兵清单（全部具备 `idle/walk/attack/death` 4 套动画）
 1. **`scout_cavalry`**（斥候轻骑，`15,000–23,000` tris）：矫健高大侦察骏马（流畅头颈胸肌、分簇雕塑鬃毛与飞扬马尾、皮革鞍囊与马镫）+ 锅盔皮甲轻骑兵（披风 `MAT_TEAM_COLOR`、腰悬弯剑与号角）。

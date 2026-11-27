@@ -190,11 +190,7 @@ export function stampBuilding(put: Stamp, family: BuildingFamily, tier: number, 
   if (family === 'farm') return fieldMarker(put, tier);
   if (family === 'wall' || family === 'gate') return pierCaps(put, tier, family === 'gate');
   if (family === 'wonder') {
-    cornerStones(put, tier, false);
-    // Leave the wonder's authored, culture-specific roof silhouette intact.
-    put('shaft', tier === 3 ? 'gold' : 'bronze', 0, .008, 0, .057, .021, .057, 'roof');
-    if (tier >= 2) put('orb', 'bronze', 0, .031, 0, .044, .041, .044, 'roof');
-    if (tier === 3) put('spire', 'gold', 0, .070, 0, .029, .060, .029, 'roof');
+    // Wonders are bespoke imperial monuments; never stamp generic corner cubes or spires onto them.
     return;
   }
   const tower = family === 'tower';

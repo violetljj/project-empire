@@ -87,6 +87,13 @@ NEW_CIVS = {
     "house_byzantine_med_dark": "紫宸拜占庭 · 红瓦民居",
     "house_meso_sun_dark": "曦阳神国 · 茅顶民居",
     "wonder_west_europe_imperial": "奇观 · 金顶大教堂",
+    "wonder_east_asia_imperial": "玄曜 · 皇极天坛祈年殿",
+    "wonder_steppe_nomad_imperial": "苍穹 · 大汗金顶斡耳朵",
+    "wonder_desert_oasis_imperial": "新月 · 智慧宫黄金碧穹圣殿",
+    "wonder_meso_sun_imperial": "曦阳 · 太阳羽蛇神九阶金字塔",
+    "wonder_nordic_viking_imperial": "霜狼 · 瓦尔哈拉英灵巨殿",
+    "wonder_byzantine_med_imperial": "紫宸 · 圣索菲亚紫穹大圣堂",
+    "wonder_ironforge_guild_imperial": "赤铁 · 帝国星盘大钟楼与蒸汽圣炉",
 }
 SIEGE_SUPPORT = {
     "springald": "重型弩炮", "bombard_cannon": "重型加农炮",
@@ -141,7 +148,11 @@ M11_SHIPS = {
     "fire_ship": "喷火战船", "demolition_raft": "爆破火船", "cannon_galleon": "重炮盖伦",
 }
 GROUPS = {"buildings": BUILDINGS | WEST | CIVIC | NEW_CIVS | M8B_BUILDINGS | M10_BUILDINGS
-                       | {"farm": "麦田", "dock": "码头", "harbor_fort": "海防炮台"},
+                       | {"farm": "麦田", "dock": "码头", "harbor_fort": "海防炮台",
+                          "castle_east_asia_castle": "玄曜 · 重檐瓮城", "castle_steppe_nomad_castle": "苍穹 · 汗廷大牙帐",
+                          "castle_desert_oasis_castle": "新月 · 绿洲堡垒", "castle_nordic_viking_castle": "霜狼 · 龙首长厅",
+                          "castle_byzantine_med_castle": "紫宸 · 八角帝堡", "castle_meso_sun_castle": "曦阳 · 羽蛇神殿",
+                          "castle_ironforge_guild_castle": "赤铁 · 黄铜星堡"},
           "units": UNITS | SIEGE_SUPPORT | UNIQUE_UNITS | M8B_UNITS | M11_SHIPS,
           "nature": NATURE | M10_NATURE | M11_WILDLIFE, "props": PROPS | M10_PROPS}
 
