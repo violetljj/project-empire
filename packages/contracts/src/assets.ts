@@ -24,11 +24,11 @@ export const ASSET_TRI_BUDGETS: Record<
   cavalry_siege: { targetMax: 16000, hardLimit: 26000 },
   // Unique civ elites, kings, and flagship imperial siege engines enjoy sculpted showcase budgets.
   hero_elite: { targetMax: 22000, hardLimit: 36000 },
-  building_standard: { targetMax: 15000, hardLimit: 26000 },
+  building_standard: { targetMax: 26000, hardLimit: 45000 },
   // 5x5 Castles, civ unique buildings, higher-age TCs, and Feudal/Castle age landmarks.
-  building_landmark: { targetMax: 26000, hardLimit: 44000 },
+  building_landmark: { targetMax: 48000, hardLimit: 80000 },
   // Monumental Imperial TCs, Imperial Landmarks, and 7x7 Colossal Civilization Wonders.
-  building_monument: { targetMax: 42000, hardLimit: 70000 },
+  building_monument: { targetMax: 80000, hardLimit: 130000 },
 };
 
 export const ModelAssetEntrySchema = z.object({
