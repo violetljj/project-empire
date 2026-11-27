@@ -468,18 +468,18 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             // Fade each frequency before its features shrink below a few screen pixels.
             float pixelSpan = length(fwidth(vGround));
             vec3 band = 1. - smoothstep(vec3(.18), vec3(.50), pixelSpan * vec3(5.,4.,1.2));
-            vec3 depth = band * vec3(.047*roadLip*(1.-snowCover), -.052*rockFace, .055*grassSlope);
-            normal = normalize(mix(normal, facet, .38*rockFace));
+            vec3 depth = band * vec3(.047*roadLip*(1.-snowCover), -.022*rockFace, .055*grassSlope);
+            normal = normalize(mix(normal, facet, .28*rockFace));
             vec3 acrossX = cross(surfaceY, normal), acrossY = cross(normal, surfaceX);
             float area = dot(surfaceX, acrossX);
             vec3 gradient = acrossX*dot(depth,dFdx(relief)) + acrossY*dot(depth,dFdy(relief));
-            ${textured ? `vec2 limit = .24*vec2(length(surfaceX), length(surfaceY));
+            ${textured ? `vec2 limit = .18*vec2(length(surfaceX), length(surfaceY));
             vec2 fine = clamp(paintStep, -limit, limit);
             gradient += (acrossX*fine.x + acrossY*fine.y)*(1.-smoothstep(.07,.25,pixelSpan));` : ''}
             // The interpolated wet neighbour count extends damp, smoother soil just above the waterline.
             float damp = smoothstep(.018,.64, vCover.w*(.82+.35*chips));
             diffuseColor.rgb *= mix(vec3(1.), vec3(.69,.76,.74), damp);
-            roughnessFactor -= .28*damp + .095*soils.y + .13*cliff*(1.-bedding);
+            roughnessFactor -= .28*damp + .095*soils.y + .03*cliff*(1.-bedding);
             #ifdef EMPIRE_DUNES
               // Narrow crests and broad troughs catch the scene light across the prevailing wind.
               float phase = dot(vGround, vec2(12.6,-5.1)) + 1.7*relief.z + 1.15*sin(vGround.y*.79);

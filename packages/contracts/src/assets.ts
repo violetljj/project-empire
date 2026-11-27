@@ -18,17 +18,17 @@ export const ASSET_TRI_BUDGETS: Record<
   AssetBudgetCategory,
   { targetMax: number; hardLimit: number }
 > = {
-  // High-frequency repeated map elements stay lean and rely on multi-variant silhouettes.
-  resource: { targetMax: 1400, hardLimit: 2400 },
-  infantry: { targetMax: 2200, hardLimit: 3600 },
-  cavalry_siege: { targetMax: 4200, hardLimit: 6800 },
-  // Unique civ elites, kings, and flagship imperial siege engines enjoy relaxed detail budgets.
-  hero_elite: { targetMax: 6500, hardLimit: 10000 },
-  building_standard: { targetMax: 5500, hardLimit: 9500 },
-  // Castles, civ unique buildings, higher-age TCs, and Feudal/Castle age landmarks.
-  building_landmark: { targetMax: 11000, hardLimit: 18000 },
-  // Monumental Imperial TCs, 5x5 Castles, Imperial Landmarks, and 7x7 Colossal Wonders.
-  building_monument: { targetMax: 20000, hardLimit: 34000 },
+  // M15 Generational High-Craft Budgets (1024px-2048px PBR + sculpted bevels/anatomy + smooth skinning).
+  resource: { targetMax: 2800, hardLimit: 4500 },
+  infantry: { targetMax: 9000, hardLimit: 15000 },
+  cavalry_siege: { targetMax: 16000, hardLimit: 26000 },
+  // Unique civ elites, kings, and flagship imperial siege engines enjoy sculpted showcase budgets.
+  hero_elite: { targetMax: 22000, hardLimit: 36000 },
+  building_standard: { targetMax: 15000, hardLimit: 26000 },
+  // 5x5 Castles, civ unique buildings, higher-age TCs, and Feudal/Castle age landmarks.
+  building_landmark: { targetMax: 26000, hardLimit: 44000 },
+  // Monumental Imperial TCs, Imperial Landmarks, and 7x7 Colossal Civilization Wonders.
+  building_monument: { targetMax: 42000, hardLimit: 70000 },
 };
 
 export const ModelAssetEntrySchema = z.object({

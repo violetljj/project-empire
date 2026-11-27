@@ -23,13 +23,17 @@ SURFACES = {
     'leather': (.27,.23,.69,0,.55), 'skin': (.22,.18,.69,0,.22),
     'fur': (.32,.19,.81,0,.28), 'hair': (.29,.19,.79,0,.52),
     'steel': (.23,.19,.25,.92,.60), 'bronze': (.22,.17,.29,.88,.65),
-    'gold': (.16,.16,.18,.94,.30),
-    'armour': (.32,.25,.45,.85,.16),
-    'marble': (.64,.46,.64,.01,.28),
+    'gold': (.16,.16,.18,.94,.30), 'gilt_bronze': (.20,.16,.24,.90,.42),
+    'cast_iron': (.34,.28,.46,.82,.78), 'armour': (.32,.25,.38,.88,.24),
+    'mail': (.12,.12,.38,.82,.92), 'lamellar': (.28,.22,.36,.78,.84),
+    'quilt': (.22,.22,.84,0,.70), 'silk': (.18,.18,.52,.04,.34),
+    'marble': (.64,.46,.56,.01,.28), 'porphyry': (.58,.44,.48,.02,.32),
+    'obsidian': (.36,.32,.22,.12,.40), 'glazed_tile': (.48,.38,.30,.06,.82),
     'fleece': (.20,.20,.91,0,.52), 'berry_skin': (.10,.10,.30,0,.08),
 }
 SMOOTH = {'bark','leaf','needle','cloth','leather','skin','hair','fur','steel','bronze','rope','armour',
-          'fleece','berry_skin'}
+          'fleece','berry_skin','mail','lamellar','quilt','silk','gilt_bronze','cast_iron','porphyry',
+          'obsidian','glazed_tile','marble','gold'}
 UV_NAME = 'Craft swatches'
 GUTTER = 4
 
@@ -122,9 +126,48 @@ def swatch(kind, size):
     elif kind=='armour':
         # Broad satin highlights keep small curved plates legible at RTS scale.
         h = .09*cloud + .025*grain + .018*np.sin(tau*(41*y+.2*cloud))
-    elif kind in ('steel','bronze','gold'):
+    elif kind=='mail':
+        def links(ux, vy, slant):
+            ux, vy = ux % 1 - .5, vy % 1 - .5
+            r = np.hypot((ux + slant * vy) * 2.65, vy * 2.15)
+            return np.exp(-((r - .73) / .19) ** 2)
+        wire = np.maximum(links(x * 8, y * 8, .38), links(x * 8 + .5, y * 8 + .5, -.38))
+        h = .48 * wire + .06 * grain
+    elif kind=='lamellar':
+        row = y * 12
+        lx, ly = (x * 12 + .5 * np.floor(row)) % 1 - .5, row % 1
+        edge = np.minimum(.5 - np.abs(lx), np.minimum(ly, 1 - ly))
+        plate = np.clip(edge * 14, 0, 1)
+        stud = np.exp(-((np.abs(lx) - .26) ** 2 + (ly - .76) ** 2) / .005)
+        h = .28 * plate * (1 - .62 * ly) + .24 * stud + .05 * grain
+    elif kind=='quilt':
+        qa, qb = (x + y) * 3.5, (x - y) * 3.5
+        seams = np.minimum(np.abs(np.sin(pi * qa)), np.abs(np.sin(pi * qb)))
+        cushion = np.tanh(3.2 * seams)
+        thread = np.exp(-(seams / .13) ** 2) * (.5 + .5 * np.cos(tau * 14 * x)) ** 2
+        h = .22 * cushion + .12 * thread + .04 * grain
+    elif kind=='silk':
+        u, v = np.sin(tau*(44*x+.06*cloud)), np.sin(tau*(40*y+.06*cloud))
+        brocade = np.sin(tau*(6*x+6*y)) * np.sin(tau*(6*x-6*y))
+        h = .08*(u+v) + .12*np.maximum(0, brocade) + .03*cloud
+    elif kind=='glazed_tile':
+        flute = .5 + .5 * np.cos(tau * 8 * x)
+        lap = (y * 6) % 1
+        h = .34 * flute + .26 * (1 - lap) - .32 * np.exp(-((lap) / .06) ** 2) + .04 * cloud
+    elif kind=='porphyry':
+        fold = y + .28*x + .14*noise(x,y,4,4,rng)
+        fleck = np.maximum(0, noise(x,y,46,46,rng) - .42)
+        h = .12*cloud + .18*fleck - .36*np.exp(-(np.sin(tau*fold*2.2)/.14)**2)
+    elif kind=='obsidian':
+        conch = np.sin(tau*(3.5*np.hypot(x-.5, y-.5) + .25*cloud))
+        h = .18*conch + .08*grain
+    elif kind=='cast_iron':
+        pit = noise(x,y,52,52,rng)
+        rivet = np.exp(-((np.hypot((x*4)%1-.5, (y*4)%1-.5))/.11)**2)
+        h = .20*cloud + .18*pit + .28*rivet
+    elif kind in ('steel','bronze','gold','gilt_bronze'):
         h += .31*noise(x,y,14,12,rng) + .14*grain
-        if kind=='steel':
+        if kind in ('steel','gilt_bronze'):
             # Raised stud and lightly chased border on a brushed field.
             d = np.hypot((x*3)%1-.5,(y*3)%1-.5)
             h += .25*np.exp(-(d/.108)**2) + .045*np.sin(tau*(63*y+warp))
@@ -209,8 +252,9 @@ def painted_material(name, images):
 def bake_pigment(mesh):
     if mesh.color_attributes.get('Pigment'):
         return
-    # Rigid characters carry pigment in the original slots. Reuse the same
-    # hemisphere bake as scenery before replacing the slots with the PBR atlas.
+    # Rigid & smooth characters carry pigment in the original slots. Combine
+    # hemisphere AO with subtle miniature top-down lighting and curvature edge lift
+    # so armor rims gleam and under-plate crevices read crisply at RTS camera range.
     g = Joinery()
     g.verts = [v.co.copy() for v in mesh.vertices]
     g.faces = [list(p.vertices) for p in mesh.polygons]
@@ -219,8 +263,38 @@ def bake_pigment(mesh):
     colors = {mat.name:(mat,mat.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value[:])
               for mat in mesh.materials}
     colors['team'] = (None,(1,1,1,1))
+    raw = np.asarray(g.occluded_colors(mesh,colors), dtype=np.float32).reshape(-1, 4)
+    if len(g.verts) > 0:
+        zs = np.array([v.z for v in g.verts], dtype=np.float32)
+        z_lo, z_span = float(zs.min()), max(0.05, float(zs.max() - zs.min()))
+        # Compute gentle per-vertex curvature (convex edges catch warm top light, crevices darken).
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        curv = np.zeros(len(bm.verts), dtype=np.float32)
+        for v in bm.verts:
+            if not v.link_edges:
+                continue
+            avg = Vector((0.0, 0.0, 0.0))
+            for e in v.link_edges:
+                avg += e.other_vert(v).co
+            avg /= len(v.link_edges)
+            curv[v.index] = float((v.co - avg).dot(v.normal))
+        bm.free()
+        scale = float(np.percentile(np.abs(curv), 92)) + 1e-4
+        curv = np.clip(curv / scale, -1.0, 1.0)
+        loop_idx = 0
+        for p in mesh.polygons:
+            is_team = mesh.materials[p.material_index].name == 'MAT_TEAM_COLOR'
+            for vi in p.vertices:
+                h_norm = (zs[vi] - z_lo) / z_span
+                # Subtle miniature gradient: grounded boots/plinths -> luminous shoulders/crowns.
+                grad = 0.87 + 0.20 * (h_norm ** 0.85)
+                edge = 1.0 + (0.07 if is_team else 0.11) * curv[vi]
+                raw[loop_idx, :3] = np.clip(raw[loop_idx, :3] * grad * edge, 0.0, 1.0)
+                loop_idx += 1
     attr = mesh.color_attributes.new(name='Pigment',type='BYTE_COLOR',domain='CORNER')
-    attr.data.foreach_set('color',g.occluded_colors(mesh,colors))
+    attr.data.foreach_set('color', raw.ravel())
 
 
 def face_uv(face, points, kind):
@@ -243,8 +317,8 @@ def face_uv(face, points, kind):
     return xy - np.maximum(0.,xy.max(axis=0)-1.)
 
 
-def finish_pbr(obj, profiles, *, emissive_materials=None):
-    """Assign one profile per polygon. Preserve team slots, bevels and rigid weights."""
+def finish_pbr(obj, profiles, *, emissive_materials=None, texture_size=None):
+    """Assign one profile per polygon. Preserve team slots, bevels and smooth/rigid weights."""
     mesh = obj.data
     profiles = list(profiles)
     emissive_materials = emissive_materials or {}
@@ -252,7 +326,8 @@ def finish_pbr(obj, profiles, *, emissive_materials=None):
     mesh.update()
     bake_pigment(mesh)
     name = obj.name
-    size = 1024 if max(obj.dimensions)>3 else 512
+    # M15: upgrade units and standard structures to 1024px PBR atlases, monuments to 2048px.
+    size = texture_size if texture_size else (2048 if max(obj.dimensions) > 5.5 else 1024)
     images, cols, cell = atlas_images(name,kinds,size)
     materials = [painted_material('PBR '+name,images)]
     slots = dict.fromkeys(kinds,0)
@@ -281,6 +356,11 @@ def finish_pbr(obj, profiles, *, emissive_materials=None):
             points = [mesh.vertices[i].co for i in face.vertices]
             coords = (offsets[kind] + face_uv(face,points,kind)*(cell-2*GUTTER-1))/size
             for loop,pair in zip(face.loop_indices,coords):
+                uv.data[loop].uv = pair
+        elif kind == 'team':
+            points = [mesh.vertices[i].co for i in face.vertices]
+            coords = face_uv(face, points, 'cloth')
+            for loop, pair in zip(face.loop_indices, coords):
                 uv.data[loop].uv = pair
     # Blender's tangent solver accepts only triangles and quads. Retain the painted
     # corner UVs, sharp edges and bone weights when tessellating cap polygons.

@@ -223,7 +223,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     displayName: '赤铁工坊邦',
     englishName: 'Ironforge Guild',
     tagline: '蒸汽鼓风高炉联锁矿场与兵工，城堡时代即可部署火绳枪与爆破奇兵。',
-    archStyle: 'west_europe',
+    archStyle: 'ironforge_guild',
     startingResources: { food: 200, wood: 225, gold: 150, stone: 250 },
     startingUnits: [
       { defId: 'villager', count: 3 },

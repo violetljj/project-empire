@@ -155,7 +155,7 @@ const solaris: Motif = {
 
 export const MOTIFS: Record<ArchStyleId, Motif> = {
   generic: aegis, west_europe: aegis, east_asia: xuanyao, steppe_nomad: steppe, desert_oasis: crescent,
-  nordic_viking: frostwolf, byzantine_med: aurelian, meso_sun: solaris,
+  nordic_viking: frostwolf, byzantine_med: aurelian, meso_sun: solaris, ironforge_guild: ironforge,
 };
 
 const civilizations = new Map<string, Motif>([

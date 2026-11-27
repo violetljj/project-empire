@@ -126,6 +126,7 @@ export class AssetManager {
   private readonly families = new Map<string, ModelFamily[]>();
   private readonly textureCache = new Map<string, THREE.Texture>();
   private readonly teamMaterials = new Map<number, THREE.MeshStandardMaterial>();
+  private teamClothNormal?: THREE.DataTexture;
   private readonly fallbackGeometry = new WeakMap<THREE.Group, THREE.BufferGeometry[]>();
   private readonly paintedFallbacks = new Map<string, THREE.Group>();
   private readonly fallbackStone = new THREE.MeshStandardMaterial({ name: 'Rough stone', color: 0x9b9284, roughness: 0.88, flatShading: true });
@@ -245,9 +246,40 @@ export class AssetManager {
     return entry ? icons[entry.id] : icons[defId];
   }
 
-  getTeamMaterial(colorIndex?: number, side: THREE.Side = THREE.FrontSide): THREE.MeshStandardMaterial {
+  private getTeamClothNormal(): THREE.DataTexture {
+    if (this.teamClothNormal) return this.teamClothNormal;
+    const size = 128;
+    const data = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        // Subtle woven linen/wool twill + faint stitched rib so team capes, surcoats & banners read as cloth.
+        const u = (x / size) * Math.PI * 2;
+        const v = (y / size) * Math.PI * 2;
+        const gx = Math.cos(u * 24 + Math.sin(v * 6) * 0.4) * 0.35 + Math.cos((u + v) * 16) * 0.22;
+        const gy = Math.cos(v * 24 + Math.sin(u * 6) * 0.4) * 0.35 - Math.cos((u - v) * 16) * 0.18;
+        const inv = 1 / Math.hypot(gx, gy, 1);
+        const i = (y * size + x) * 4;
+        data[i] = Math.round((gx * inv * 0.5 + 0.5) * 255);
+        data[i + 1] = Math.round((gy * inv * 0.5 + 0.5) * 255);
+        data[i + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+        data[i + 3] = 255;
+      }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    this.teamClothNormal = tex;
+    return tex;
+  }
+
+  getTeamMaterial(colorIndex?: number, side: THREE.Side = THREE.FrontSide, vertexColors = false, hasUv = false): THREE.MeshStandardMaterial {
     const idx = colorIndex === undefined ? -1 : ((colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
-    const key = (idx + 1) * 3 + side;
+    const key = (((idx + 1) * 3 + side) * 2 + (vertexColors ? 1 : 0)) * 2 + (hasUv ? 1 : 0);
     let mat = this.teamMaterials.get(key);
     if (!mat) {
       const pigment = new THREE.Color(TEAM_COLORS[idx] ?? '#cfae74');
@@ -261,10 +293,11 @@ export class AssetManager {
         side,
         color: pigment,
         emissive: idx >= 0 ? pigment : 0,
-        emissiveIntensity: idx >= 0 ? .19 : 0,
-        roughness: 0.58,
-        metalness: 0.08,
-        flatShading: true,
+        emissiveIntensity: idx >= 0 ? .14 : 0,
+        roughness: 0.64,
+        metalness: 0.05,
+        vertexColors,
+        ...(hasUv ? { normalMap: this.getTeamClothNormal(), normalScale: new THREE.Vector2(0.45, 0.45) } : {}),
       });
       this.teamMaterials.set(key, mat);
     }
@@ -332,10 +365,14 @@ export class AssetManager {
   }
 
   private paintTeam(root: THREE.Group, teamIndex: number | undefined): void {
-    // Pennants and sails are single sheets. Keep their authored reverse face.
-    const paint = (mat: THREE.Material) => mat.name === TEAM_COLOR_MATERIAL_NAME ? this.getTeamMaterial(teamIndex, mat.side) : mat;
+    // Pennants and sails are single sheets. Keep their authored reverse face, baked AO pigment and cloth UVs.
     root.traverse(obj => {
-      if (isModelMesh(obj)) obj.material = Array.isArray(obj.material) ? obj.material.map(paint) : paint(obj.material);
+      if (!isModelMesh(obj)) return;
+      const hasColor = obj.geometry.hasAttribute('color');
+      const hasUv = obj.geometry.hasAttribute('uv');
+      const paint = (mat: THREE.Material) =>
+        mat.name === TEAM_COLOR_MATERIAL_NAME ? this.getTeamMaterial(teamIndex, mat.side, hasColor, hasUv) : mat;
+      obj.material = Array.isArray(obj.material) ? obj.material.map(paint) : paint(obj.material);
     });
   }
 

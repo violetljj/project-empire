@@ -48,6 +48,7 @@ export const ArchStyleIdSchema = z.enum([
   'nordic_viking',
   'byzantine_med',
   'meso_sun',
+  'ironforge_guild',
 ]);
 export type ArchStyleId = z.infer<typeof ArchStyleIdSchema>;
 

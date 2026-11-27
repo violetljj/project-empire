@@ -14,6 +14,7 @@ export const BUILDING_PALETTES: Record<ArchStyleId, Stonework> = {
   nordic_viking: { stone: 0x8a9290, marble: 0xc4caca, bronze: 0x967957, gold: 0xd0a664 },
   byzantine_med: { stone: 0xaa897b, marble: 0xf1d9c6, bronze: 0xae7550, gold: 0xf6c971 },
   meso_sun:      { stone: 0x9a9c7f, marble: 0xe1cfac, bronze: 0x548e79, gold: 0xe9b94e },
+  ironforge_guild: { stone: 0x5d626a, marble: 0xc9c0b2, bronze: 0xb67b3c, gold: 0xebb954 },
 };
 
 export function buildingFamily(def: EntityDef): BuildingFamily {
@@ -135,6 +136,11 @@ function roofCrown(put: Stamp, tier: number, tower: boolean, style: ArchStyleId)
           w*.026, .073, w*.016, 'roof', -n*.27);
       }
       put('orb', 'gold', 0, .163, w*.012, w*.075, .066, w*.018, 'roof');
+      break;
+    case 'ironforge_guild':
+      put('shaft', 'iron', 0, .168, 0, w*.052, .086, w*.052, 'roof');
+      put('box', 'bronze', 0, .186, 0, w*.096, .022, w*.096, 'roof');
+      put('orb', 'gold', 0, .218, 0, w*.044, .042, w*.044, 'roof');
       break;
     default:
       put('spire', 'gold', 0, .161, 0, w*.046, .057, w*.046, 'roof');

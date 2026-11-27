@@ -87,14 +87,14 @@ export const groundTexture = /* glsl */ `
       if (cliff > .001) {
         vec2 axisWeight = vGrade*vGrade;
         float side = axisWeight.x / max(.0001,axisWeight.x+axisWeight.y);
-        vec2 scale = vec2(.34,.83);
+        vec2 scale = vec2(.28,.44);
         vec3 zy = vec3(0.), xy = vec3(0.);
         if (side > 0.) zy = textureGrad(uStone,world.zy*scale+vec2(.37,.18),sx.zy*scale,sy.zy*scale).rgb;
         if (side < 1.) xy = textureGrad(uStone,world.xy*scale+vec2(.13,.41),sx.xy*scale,sy.xy*scale).rgb;
-        float bed = world.y*15. + dot(p,vec2(.19,-.11)) + 2.8*broad;
+        float bed = world.y*4.6 + dot(p,vec2(.19,-.11)) + 3.1*broad;
         float ledge = .5+.5*cos(bed);
-        bedding = smoothstep(.59,.97,1.-ledge);
-        vec3 face = mix(xy,zy,side) * mix(vec3(.79,.79,.82), vec3(1.13,1.055,.93), ledge);
+        bedding = smoothstep(.62,.97,1.-ledge);
+        vec3 face = mix(xy,zy,side) * mix(vec3(.91,.90,.88), vec3(1.04,1.02,.98), ledge);
         float exposed = cliff + soils.z*(1.-cliff);
         stone = mix(stone,face,cliff/exposed);
         soils = mix(soils,vec4(0.,0.,1.,0.),cliff);
@@ -116,13 +116,14 @@ export const groundTexture = /* glsl */ `
       snowCover = smoothstep(.19,.79,vCover.x + drift*(4.*vCover.x*(1.-vCover.x))) * (1.-cliff);
       pigment = mix(pigment,snow,snowCover);
     #endif
-    vec4 depthBySoil = (1.-snowCover)*soils*vec4(.026,.095+.074*roadLip,.215,.049);
+    vec4 depthBySoil = (1.-snowCover)*soils*vec4(.026,.090+.065*roadLip,.085,.049);
     vec2 paintStep = vec2(dot(depthBySoil,dFdx(paint)), dot(depthBySoil,dFdy(paint)));
     #ifdef EMPIRE_SNOW
       float icePaint = dot(snow,lightness);
-      paintStep += .082*snowCover*vec2(dFdx(icePaint),dFdy(icePaint));
+      paintStep += .068*snowCover*vec2(dFdx(icePaint),dFdy(icePaint));
     #endif
-    diffuseColor.rgb = mix(vColor.rgb, pigment, .62+.20*cliff);
+    vec3 cliffBase = mix(vColor.rgb, vec3(dot(vColor.rgb, lightness)) * vec3(1.03, 1.00, .94), cliff * .72);
+    diffuseColor.rgb = mix(cliffBase, pigment, .62+.24*cliff);
     float cover = soils.x * (1.-snowCover);
     float grove = smoothstep(.25,.76,.68*broad + .32*fieldNoise(p*.41));
     vec3 herbs = mix(vec3(.78,.94,1.12),vec3(1.12,1.08,.94),grove);
