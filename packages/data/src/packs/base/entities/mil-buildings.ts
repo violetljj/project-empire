@@ -324,6 +324,7 @@ export const WALLS: EntityDef[] = [
       armorByClass: { melee: 6, pierce: 10, building: 8, stone_defense: 8, wall: 8 },
       regenPerMinute: 0,
     },
+    garrison: { capacity: 2, allowedTags: ['archer'], extraArrowsPerUnit: 0, speedBonusPerUnitPercent: 0 },
     visionRadiusTiles: 2,
     visualAssetKey: 'stone_wall',
   },

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 interface ContactStamp {
   root: THREE.Group;
   anchor: THREE.Group;
-  scale: THREE.Vector3;
+  stamp: THREE.Mesh;
   position: THREE.Vector3;
   rotation: THREE.Quaternion;
 }
@@ -43,7 +43,7 @@ export class ContactShadows {
       group = { mesh, entries: group?.entries ?? new Map(), order: [] };
       this.groups.set(geometry, group);
     }
-    group.entries.set(root, { root, anchor, scale: stamp.scale, position: new THREE.Vector3(), rotation: new THREE.Quaternion() });
+    group.entries.set(root, { root, anchor, stamp, position: new THREE.Vector3(), rotation: new THREE.Quaternion() });
   }
 
   remove(root: THREE.Group): void {
@@ -54,12 +54,12 @@ export class ContactShadows {
     for (const { mesh, entries, order } of this.groups.values()) {
       let count = 0, changed = false;
       for (const entry of entries.values()) {
-        const { root, anchor, scale, position, rotation } = entry;
-        if (!root.visible || !anchor.visible) continue;
+        const { root, anchor, stamp, position, rotation } = entry;
+        if (!root.visible || !anchor.visible || !stamp.visible) continue;
         // Non-building anchors translate in world coordinates. Their children follow the slope normal.
         this.position.addVectors(root.position, anchor.position);
         if (order[count] !== entry || !position.equals(this.position) || !rotation.equals(anchor.quaternion)) {
-          mesh.setMatrixAt(count, this.matrix.compose(position.copy(this.position), rotation.copy(anchor.quaternion), scale));
+          mesh.setMatrixAt(count, this.matrix.compose(position.copy(this.position), rotation.copy(anchor.quaternion), stamp.scale));
           order[count] = entry;
           changed = true;
         }

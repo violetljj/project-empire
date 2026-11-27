@@ -2,6 +2,7 @@ import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type Reso
 import type { ContentRegistry } from '@empire/data';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { canHideInForest } from '../systems/tactics-m10b.js';
+import { isInsideGarrison } from '../systems/wall-battlements.js';
 
 // One bit per live list. Definition roles never depend on an entity's current job or owner.
 const enum Role {
@@ -164,7 +165,7 @@ class TickRoster {
     this.sightFrame.length = 0;
     for (const e of this.lists[Role.SightCandidate]!) {
       const owner = e.waystationOwnerId ?? e.ownerId;
-      if (owner === GAIA_PLAYER_ID || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+      if (owner === GAIA_PLAYER_ID || e.action === 'dead' || isInsideGarrison(e)) continue;
       const vision = this.playerDefinitions.get(owner)?.get(e.defId)?.visionRadiusTiles ?? this.definitions.get(e.defId)!.vision;
       if (vision > 0 || e.waystationOwnerId !== undefined) this.sightFrame.push(e);
     }

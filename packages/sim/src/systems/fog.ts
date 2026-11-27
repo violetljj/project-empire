@@ -4,6 +4,7 @@ import type { ContentRegistry } from '@empire/data';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { isMutualAlly } from './diplomacy.js';
 import { highGroundSight } from './tactics-m10b.js';
+import { isInsideGarrison } from './wall-battlements.js';
 
 /** The sim exposes its diplomacy maps, so direct writes must also invalidate shared vision. */
 export class VersionedDiplomacy extends Map<PlayerId, DiplomaticStance> {
@@ -153,14 +154,16 @@ export class FogOfWarSystem {
     let count = 0;
     for (const entity of entities) {
       if (entity.ownerId === GAIA_PLAYER_ID && entity.waystationOwnerId === undefined) continue;
-      if (entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
+      if (entity.action === 'dead' || isInsideGarrison(entity)) continue;
       const ownerId = entity.waystationOwnerId ?? entity.ownerId;
       const owner = this.players.get(ownerId);
       if (!owner) continue;
       const def = playersById.get(ownerId)?.resolvedDefs.get(entity.defId) ?? registry.entities.get(entity.defId);
       if (!def || def.visionRadiusTiles <= 0) continue;
       const x = milliToTile(entity.x), y = milliToTile(entity.y);
-      const radius = def.visionRadiusTiles + highGroundSight(this.elevation?.[y * this.width + x] ?? Math.trunc(entity.z / 750));
+      const ground = this.elevation?.[y * this.width + x];
+      const elevation = ground === undefined ? Math.trunc(entity.z / 750) : ground + Number(entity.mountedOnWallId !== undefined);
+      const radius = def.visionRadiusTiles + highGroundSight(elevation);
       count++;
       const old = this.sources.get(entity.id);
       if (old) {

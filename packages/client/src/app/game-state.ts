@@ -1,5 +1,6 @@
 import type { Vector3 } from 'three';
-import { MILLI_TILE, type CivilizationDef, type EntityDef, type EntityId, type EntityRenderState, type MapDocument, type PlayerHudState, type SimCommand } from '@empire/contracts';
+import { MILLI_TILE, type CivilizationDef, type EntityDef, type EntityId, type EntityRenderState, type FlareIntent, type MapDocument, type PlayerHudState, type SimCommand } from '@empire/contracts';
+import type { LockstepClient } from '../net/lockstep-client.js';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { AssetManager } from '../assets/asset-manager.js';
 import { placementFor, type PlacementRule } from '../render/build-placement.js';
@@ -16,6 +17,9 @@ export const BUILD_TABS = ['eco', 'tech', 'mil', 'def'] as const;
 export type BuildTab = typeof BUILD_TABS[number];
 
 class GameState {
+  localPlayerId = 0;
+  network: LockstepClient | null = null;
+  get multiplayer(): boolean { return this.network !== null; }
   worker: Worker | null = null;
   world: WorldRenderer | null = null;
   minimap: MinimapRenderer | null = null;
@@ -30,6 +34,7 @@ class GameState {
   attackOrder: 'attack_move' | 'attack_ground' | 'land_transport' | null = null;
   get attackMoveMode(): boolean { return this.attackOrder === 'attack_move'; }
   flareMode = false;
+  flareIntent: FlareIntent = 'ping';
   matchEnded = false;
   readOnly = false;
   currentHoverBadge: HoverBadgeInfo | null = null;
@@ -102,13 +107,13 @@ export function setAttackOrder(order: GameState['attackOrder']): void {
 }
 
 export function canAttackGround(entity: EntityRenderState): boolean {
-  if (entity.ownerId !== 0 || entity.kind !== 'unit' || entity.action === 'dead') return false;
+  if (entity.ownerId !== game.localPlayerId || entity.kind !== 'unit' || entity.action === 'dead') return false;
   const def = registry.getEntity(entity.defId);
   return def.tags.includes('siege') && !!def.combat?.weapons.some(w => w.splashRadiusMilli > 0 && w.projectileSpeedMilliPerTick > 0);
 }
 
 export function canBuildWith(entity: EntityRenderState, building: EntityDef, civ: CivilizationDef): boolean {
-  if (entity.ownerId !== 0 || entity.action === 'dead' || entity.kind !== 'unit') return false;
+  if (entity.ownerId !== game.localPlayerId || entity.action === 'dead' || entity.kind !== 'unit') return false;
   const unit = registry.getEntity(entity.defId);
   if (unit.gatherer && unit.tags.includes('villager')) return true;
   if (building.tags.includes('stakes') && unit.tags.includes('infantry')) return true;
@@ -134,7 +139,7 @@ export function placeMapFlare(worldX: number, worldZ: number): void {
   if (!snapshot || !game.flareMode) return;
   const x = Math.max(0, Math.min(snapshot.mapWidth * MILLI_TILE - 1, Math.round(worldX * MILLI_TILE)));
   const y = Math.max(0, Math.min(snapshot.mapHeight * MILLI_TILE - 1, Math.round(worldZ * MILLI_TILE)));
-  sendCommand({ type: 'map_flare', playerId: snapshot.viewerPlayerId, target: { x, y } });
+  sendCommand({ type: 'map_flare', playerId: game.localPlayerId, target: { x, y }, intent: game.flareIntent });
   setFlareMode(false);
 }
 
@@ -152,9 +157,15 @@ export function getMarketFeePercent(player: PlayerHudState): number {
 
 export function sendCommand(command: SimCommand): void {
   if (game.readOnly) return;
-  if (game.latestSnapshot && game.latestSnapshot.viewerPlayerId !== 0 && command.type !== 'set_player_autopilot') return;
+  if (game.latestSnapshot && game.latestSnapshot.viewerPlayerId !== game.localPlayerId && command.type !== 'set_player_autopilot') return;
   if (!game.worker) return;
   if (game.matchEnded && !command.type.startsWith('debug_')) return;
+  if (game.network) {
+    if (command.playerId === game.localPlayerId && !command.type.startsWith('debug_') && command.type !== 'set_player_autopilot') {
+      game.network.queueCommand(command);
+    }
+    return;
+  }
   const msg: ClientToWorkerMsg = { type: 'command', command };
   game.worker.postMessage(msg);
 }
@@ -177,7 +188,7 @@ export function playSelectionSound(entity = getSelectedEntities()[0]): void {
 
 export function centerOnTownCenter(): void {
   if (!game.latestSnapshot || !game.world) return;
-  const tc = game.latestSnapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
+  const tc = game.latestSnapshot.entities.find((e) => e.ownerId === game.localPlayerId && e.defId === 'town_center');
   if (tc) {
     game.world.cameraRig.focusOnTile(tc.x / MILLI_TILE, tc.y / MILLI_TILE);
   }

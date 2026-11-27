@@ -3,6 +3,7 @@ import { milliToTile } from '@empire/math';
 import { StarterAIController } from '../ai/starter-ai.js';
 import type { SimEngine } from '../engine.js';
 import { buildingAttackPath } from '../nav/building-approach.js';
+import { lineFacing } from '../nav/line-deploy.js';
 import { applyAgeBranch, enactEdict, useAbility } from '../systems/abilities-edicts.js';
 import { constructionPower, rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
 import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
@@ -12,6 +13,7 @@ import { assignMonkOrder } from '../systems/relic-monk.js';
 import { assignTurretUpgrade, isEntityVisible } from '../systems/tactics-m10b.js';
 import { executeTradeCivicCommand } from '../systems/trade-civic.js';
 import { moveHerdables } from '../systems/wildlife.js';
+import { hasBattlements, isInsideGarrison } from '../systems/wall-battlements.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
@@ -95,7 +97,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
   executeImmediateCommand(engine, state, cmd);
 }
 
-function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: SimCommand): void {
+function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: SimCommand, queuedFacing?: number): void {
   const player = engine.players.get(cmd.playerId);
   if (!player || (player.defeated && !cmd.type.startsWith('debug_'))) return;
 
@@ -160,10 +162,11 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
     case 'attack_move': {
       if (cmd.type === 'move') moveHerdables(engine, player, cmd.entityIds, cmd.target);
       const units = marchingUnits(engine, cmd.entityIds, cmd.playerId);
-      const formation = cmd.formation ?? units[0]?.formation;
+      const facing = queuedFacing ?? lineFacing(cmd.target, cmd.lineEnd, cmd.facingMilliDeg);
+      const formation = cmd.formation ?? (facing !== undefined ? 'line' : units[0]?.formation);
       if (formation) {
         for (const unit of units) {
-          if (cmd.formation || unit.tacticalFormation) unit.tacticalFormation = formation;
+          if (cmd.formation || unit.tacticalFormation || facing !== undefined) unit.tacticalFormation = formation;
           state.garrisonOrders.delete(unit.id);
           unit.transportLanding = undefined;
           unit.attackGroundTarget = undefined;
@@ -171,7 +174,8 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
           unit.dropOffTargetId = undefined;
         }
         state.march.issue(units, cmd.target, formation, cmd.type === 'attack_move',
-          player.team, e => engine.getDefForEntity(e));
+          player.team, e => engine.getDefForEntity(e), undefined,
+          facing === undefined ? undefined : { facingMilliDeg: facing, lineEnd: cmd.lineEnd });
       }
       break;
     }
@@ -249,14 +253,14 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
 
     case 'attack_target': {
       const target = engine.entities.get(cmd.targetEntityId);
-      if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) return;
+      if (!target || target.action === 'dead' || isInsideGarrison(target)) return;
       if (isTreatyProtected(engine.players, state.treatyRemainingTicks, cmd.playerId, target.ownerId) ||
           (target.stealthed && !isEntityVisible(engine, player, target))) return;
       const prey = engine.getDefForEntity(target).wildlifeBehavior !== undefined;
       if (prey && (target.resourceFelled || target.hp <= 0)) return;
       for (const eid of cmd.entityIds) {
         const e = engine.entities.get(eid);
-        if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+        if (!e || e.ownerId !== cmd.playerId || e.action === 'dead' || isInsideGarrison(e)) continue;
         if (assignMonkOrder(engine, e, target, 'attack_target')) {
           cancelMarch(state, e);
           continue;
@@ -270,7 +274,7 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
         e.targetEntityId = target.id;
         e.gatherTargetId = undefined;
         e.action = 'attacking';
-        if (def.locomotion) {
+        if (def.locomotion && e.mountedOnWallId === undefined) {
           e.waypoints = engine.nav.findPath(
             { x: e.x, y: e.y },
             { x: target.x, y: target.y },
@@ -468,8 +472,11 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       const def = engine.getDefForEntity(host);
       if (!def.garrison || host.garrisonedInId !== undefined || host.garrisonedIds.length >= def.garrison.capacity) return;
       const { allowedTags } = def.garrison;
+      const wall = hasBattlements(def);
       for (const unit of marchingUnits(engine, cmd.entityIds, cmd.playerId)) {
-        if (unit.id === host.id || unit.garrisonedIds.length || !engine.getDefForEntity(unit).tags.some(t => allowedTags.includes(t))) continue;
+        const tags = engine.getDefForEntity(unit).tags;
+        if (unit.id === host.id || unit.garrisonedIds.length || !tags.some(t => allowedTags.includes(t))) continue;
+        if (wall && (tags.includes('cavalry') || tags.includes('camel') || tags.includes('siege'))) continue;
         cancelMarch(state, unit);
         unit.gatherTargetId = undefined;
         unit.dropOffTargetId = undefined;

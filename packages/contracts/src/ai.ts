@@ -82,6 +82,7 @@ export interface PlayerView {
   treatyRemainingTicks?: number;
   startingAge?: AgeId;
   startingResourcesMode?: StartingResourcesMode;
+  alliedPlayerIds?: readonly PlayerId[];
   alliedFlares?: readonly AlliedFlareView[];
 }
 

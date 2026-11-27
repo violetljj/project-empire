@@ -1,9 +1,11 @@
 import type {
+  AlliedFlareView,
   CivilizationDef,
   DebugFlags,
   EntityId,
   MapDocument,
   MarketPrices,
+  PlayerId,
   ReplayDocument,
   SimEvent,
   TickCommandBundle,
@@ -14,7 +16,7 @@ import type { ContentRegistry } from '@empire/data';
 import { StateHasher } from '@empire/math';
 import { MarchPlanner } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
-import type { SimEntity, SimInitConfig } from '../types.js';
+import type { SimEntity, SimInitConfig, TacticalCallout } from '../types.js';
 import { MovementPhase } from './movement-phase.js';
 import type { MatchAnalyticsTracker } from './match-analytics.js';
 import { treatyTicks } from './match-setup.js';
@@ -36,6 +38,8 @@ export class EngineState {
   nextProjectileSeq = 1;
   readonly maxPopCap: number;
   readonly lastAttackAlertTick = new Map<string, number>();
+  readonly recentFlares: { flare: AlliedFlareView; recipients: PlayerId[] }[] = [];
+  readonly tacticalCallout?: TacticalCallout;
   readonly pendingEvents = Object.assign([] as SimEvent[], {
     reportAttack: (tick: number, target: SimEntity): void => {
       const area = `${target.ownerId}/${Math.floor(target.x / 12000)}/${Math.floor(target.y / 12000)}`;
@@ -64,6 +68,16 @@ export class EngineState {
 
   constructor(nav: NavGrid, registry: ContentRegistry, config: SimInitConfig) {
     this.initSeed = config.seed;
+    if (config.retainHistory !== false) {
+      const lastCallout = new Map<string, number>();
+      this.tacticalCallout = (tick, kind, x, y) => {
+        const area = `${kind}/${Math.floor(x / 8000)}/${Math.floor(y / 8000)}`;
+        const last = lastCallout.get(area);
+        if (last !== undefined && tick - last < 40) return;
+        lastCallout.set(area, tick);
+        this.pendingEvents.push({ type: 'tactical_callout', tick, kind, x, y });
+      };
+    }
     this.maxPopCap = config.maxPopulationCap ?? 200;
     this.victoryMode = config.victoryMode ?? 'standard';
     this.diplomacyLocked = config.diplomacyLocked ?? false;

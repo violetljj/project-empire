@@ -1,0 +1,15 @@
+#flare-wheel {
+  display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 2;
+  grid-template-columns: repeat(2, max-content); gap: 4px; padding: 5px;
+  border: 1px solid var(--line-strong); border-radius: 9px; background: var(--base-2); box-shadow: var(--shadow-float);
+}
+#btn-flare[aria-pressed="true"] + #flare-wheel { display: grid; }
+#top-bar #flare-wheel button {
+  padding: 6px 8px; border: 1px solid transparent; border-radius: 5px; color: var(--ivory);
+  background: var(--base-1); font: 12px var(--font-sans); text-align: left;
+}
+#top-bar #flare-wheel button[aria-pressed="true"], #top-bar #flare-wheel button:hover {
+  color: var(--gold-hi); border-color: var(--gold-lo);
+}
+.battle-report[data-intent] { border-inline-start-color: var(--emerald); }
+.flare-badge { flex: none; border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; color: var(--gold-hi); font-size: 10px; }

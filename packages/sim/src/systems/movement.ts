@@ -150,6 +150,10 @@ export class MovementSystem {
     h.writeInt(order?.goal.y ?? -1);
     h.writeInt(order?.group.facing.x ?? 0);
     h.writeInt(order?.group.facing.y ?? 0);
+    if (order?.group.arrivalFacingMilliDeg !== undefined) {
+      h.writeString('lineFacing');
+      h.writeInt(order.group.arrivalFacingMilliDeg);
+    }
     h.writeInt(order?.shared ? 1 : 0);
     h.writeInt(order?.group.attackMove ? 1 : 0);
     h.writeInt(order?.revision ?? -1);
@@ -413,6 +417,8 @@ export class MovementSystem {
         if (!e.waypoints.length && e.action === 'moving' && !state.engaged) {
           e.action = 'idle';
           e.attackMoveTarget = undefined;
+          const facing = ctx.march.orders.get(id)?.group.arrivalFacingMilliDeg;
+          if (facing !== undefined) e.facingMilliDeg = facing;
         }
       }
     }

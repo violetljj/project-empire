@@ -44,6 +44,16 @@ export class IsometricCameraRig {
   // At maximum zoom-out the near edge can hold a highland tower. Centre the depth budget
   // around the target; translation along this axis preserves orthographic framing and picking.
   private readonly viewOffset = new THREE.Vector3();
+  private impactRight = 0;
+  private impactUp = 0;
+
+  /** A view-space impulse leaves the player's focus, orbit and orders untouched. */
+  setImpactOffset(right: number, up: number): void {
+    if (right === this.impactRight && up === this.impactUp) return;
+    this.impactRight = right;
+    this.impactUp = up;
+    this.syncCameraTransform();
+  }
 
   constructor(mapWidth: number, mapHeight: number, widthPx: number, heightPx: number) {
     this.mapWidth = mapWidth;
@@ -192,6 +202,10 @@ export class IsometricCameraRig {
     this.boundsCache = null;
     this.camera.position.copy(this.target).add(this.viewOffset);
     this.camera.lookAt(this.target);
+    if (this.impactRight || this.impactUp) {
+      this.camera.translateX(this.impactRight);
+      this.camera.translateY(this.impactUp);
+    }
     this.camera.updateMatrixWorld();
   }
 

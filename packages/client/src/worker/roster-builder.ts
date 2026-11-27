@@ -40,16 +40,23 @@ export function firstOpponentIndex(seats: readonly LobbySeatConfig[]): number {
   return seats.findIndex((seat, index) => index > 0 && (seat.team === 'solo' || seat.team !== hostTeam));
 }
 
+export function resolveSeatCivilizations(registry: ContentRegistry, seed: number, seats: readonly { civId: string }[]): string[] {
+  const rng = new SeededRng(seed);
+  const civIds = [...registry.civilizations.keys()].sort();
+  const picks = seats.map(seat => registry.civilizations.has(seat.civId) ? seat.civId : undefined);
+  // Reserve every fixed civilization before resolving any random seat.
+  const pool = civIds.filter(id => !picks.includes(id));
+  return picks.map(id => id ?? (pool.length
+    ? pool.splice(rng.nextInt(0, pool.length - 1), 1)[0]!
+    : civIds[rng.nextInt(0, civIds.length - 1)]!));
+}
+
 export function createRoster(
   registry: ContentRegistry,
   config: RosterDefaults & { seed: number; seats?: readonly LobbySeatConfig[] },
 ): MatchPlayerConfig[] {
   const seats = config.seats ?? defaultLobbySeats(config);
-  const rng = new SeededRng(config.seed);
-  const civIds = [...registry.civilizations.keys()].sort();
-  const picks = seats.map(seat => registry.civilizations.has(seat.civId) ? seat.civId : undefined);
-  // Reserve every fixed civilization before resolving any random seat.
-  const pool = civIds.filter(id => !picks.includes(id));
+  const civIds = resolveSeatCivilizations(registry, config.seed, seats);
   const reservedTeams = new Set(seats.map(seat => seat.team));
   let nextSoloTeam = 0;
   const teams = seats.map(seat => {
@@ -58,9 +65,7 @@ export function createRoster(
     return nextSoloTeam++;
   });
   return seats.map((seat, playerId) => {
-    const civId = picks[playerId] ?? (pool.length
-      ? pool.splice(rng.nextInt(0, pool.length - 1), 1)[0]!
-      : civIds[rng.nextInt(0, civIds.length - 1)]!);
+    const civId = civIds[playerId]!;
     const team = teams[playerId]!;
     const isAI = playerId !== 0;
     const civName = registry.getCivilization(civId).displayName;

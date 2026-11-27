@@ -1,15 +1,6 @@
 import * as THREE from 'three';
-import {
-  FogState,
-  MILLI_TILE,
-  SIM_TICK_MS,
-  TEAM_COLORS,
-  type EntityId,
-  type EntityRenderState,
-  type MapDocument,
-  type RenderSnapshot,
-  type ResourceType,
-} from '@empire/contracts';
+import { FogState, MILLI_TILE, SIM_TICK_MS, TEAM_COLORS, type EntityId, type EntityRenderState,
+  type MapDocument, type RenderSnapshot, type ResourceType } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { game } from '../app/game-state.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
@@ -54,6 +45,9 @@ import { EntityFrame } from './entity-frame.js';
 import { syncWoodland } from './woodland-visuals.js';
 import { SeasonVisuals } from './season-visuals.js';
 import { TurretVisuals } from './turret-visuals.js';
+import { CombatJuice } from './combat-juice.js';
+import { FormationPreview } from './formation-preview.js';
+import { WallTopArchers } from './wall-top-archers.js';
 
 export type { HoverBadgeInfo } from './vfx-system.js';
 
@@ -74,6 +68,9 @@ export class WorldRenderer {
   private readonly entityNodes = new Map<EntityId, EntityVisualNode>();
   private readonly index = new SnapshotVisualIndex();
   private readonly contacts: ContactShadows;
+  private readonly combatJuice: CombatJuice;
+  private readonly formationPreview: FormationPreview;
+  private readonly wallArchers: WallTopArchers;
   private readonly naval: NavalVisuals;
   private readonly walls: WallBatches;
   private readonly soundPoint = new THREE.Vector3();
@@ -154,6 +151,8 @@ export class WorldRenderer {
     this.post = new PostFx(this.renderer, this.scene, this.cameraRig.camera, this.cameraRig.target, this.terrain.fogTexture, this.terrain.fullyVisible);
     this.reflections = new RiverReflections(map, this.terrain);
     this.rings = new SelectionRings(this.terrain.terrainMesh, map.width, map.height);
+    this.wallArchers = new WallTopArchers(this.terrain, this.rings);
+    this.formationPreview = new FormationPreview(this.scene, this.terrain);
     this.unitRings = new FactionUnitRings(this.scene, this.rings, this.terrain.fogTexture);
     this.pennants = new FactionPennants(this.scene);
     this.fieldRings = new FieldRings(this.scene, this.terrain, registry);
@@ -162,6 +161,7 @@ export class WorldRenderer {
     this.scene.add(this.terrain.group);
     this.scenery = new MapScenery(this.scene, map, assets, this.terrain, this.sceneryFog, this.reflections, biome);
     this.vfx = new TownVfx(this.scene, this.terrain.fogTexture);
+    this.combatJuice = new CombatJuice(this.scene, this.terrain, this.cameraRig, this.vfx, map);
     this.turrets = new TurretVisuals(assets, this.sceneryFog, this.vfx);
     this.abilityFx = new AbilityFx(this.scene, this.terrain, this.vfx, (x, z) => addMinimapEdict(this.map, x, z));
     this.evolution = new EvolutionVisuals(registry, assets, this.sceneryFog, this.post, this.vfx);
@@ -265,6 +265,7 @@ export class WorldRenderer {
     this.queuePaths.sync(snapshot, selectedIds);
     this.index.update(snapshot, this.registry);
     this.vfx.syncProjectiles(snapshot, this.projectileImpact, this.terrain.getWaterHeightAtWorld);
+    this.combatJuice.sync(snapshot);
 
     for (const incoming of snapshot.entities) {
       const wx = incoming.x / MILLI_TILE;
@@ -348,8 +349,8 @@ export class WorldRenderer {
         this.walls.track(node);
       }
 
-      const dx = wx - node.targetPos.x;
-      const dz = wz - node.targetPos.z;
+      const dx = e.mountedOnWallId === undefined ? wx - node.targetPos.x : 0;
+      const dz = e.mountedOnWallId === undefined ? wz - node.targetPos.z : 0;
       node.motion.sync(e, dx, dz, ticks, node.resource?.isFelled);
       node.prevPos.copy(node.root.visible ? node.root.position : node.targetPos);
       node.targetPos.set(wx, wy, wz);
@@ -359,6 +360,7 @@ export class WorldRenderer {
       }
 
       const isSelected = selectedIds.has(e.id);
+      this.wallArchers.observe(node);
       if (e.defId === 'sacred_site') {
         const index = e.sacredOwnerId === undefined ? undefined : this.index.players.get(e.sacredOwnerId)?.colorIndex;
         const color = index === undefined ? undefined : TEAM_COLORS[((index % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length];
@@ -431,6 +433,7 @@ export class WorldRenderer {
         source?.motion.strike();
       }
     }
+    this.wallArchers.place(this.entityNodes);
     this.vfx.syncTactics(snapshot, this.entityNodes, this.terrain.getWaterHeightAtWorld);
     this.abilityFx.sync(snapshot, this.entityNodes);
     this.rally.sync(selectedIds, this.entityNodes, this.viewerPlayerId, this.index.players);
@@ -459,6 +462,7 @@ export class WorldRenderer {
       this.gunpowderSound('greek_fire', x, y, z);
       return;
     }
+    if (kind === 'cannonball' || kind === 'siege') this.combatJuice.impact(x, z, kind);
     const normal = kind === 'cannonball' ? this.terrain.getNormalAtWorld(x, z, this.groundNormal) : undefined;
     this.vfx.spawnCombatHit(x, y + .21, z, kind, normal);
     this.onCombatHitFeedback?.(kind === 'cannonball' ? 'siege' : kind);
@@ -542,7 +546,8 @@ export class WorldRenderer {
     const hoverColor = entity.ownerId < 0 ? '#c4d0b0' : entity.ownerId === 0 ? '#e8cc83' : '#e8a58d';
     const hoverRing = this.rings.create(ringRadius, new THREE.Color(hoverColor), true, waterborne);
     const groundMarks = new THREE.Group();
-    if (!waterborne && entity.kind !== 'building') this.contacts.add(root, groundMarks, this.rings.createContactShadow(ringRadius));
+    const contactShadow = !waterborne && entity.kind !== 'building' ? this.rings.createContactShadow(ringRadius) : undefined;
+    if (contactShadow) this.contacts.add(root, groundMarks, contactShadow);
     groundMarks.add(selectionRing, hoverRing);
     root.add(groundMarks);
     if (waterborne) this.groundNormal.copy(this.up);
@@ -572,7 +577,7 @@ export class WorldRenderer {
     const motion = new LivingMotion(entity, model, animations, def);
     const node: EntityVisualNode = {
       seen: this.index.generation, entity, factionColorIndex, root, model, modelHeight, cullRadius, fog, surface, resource, building, villager, evolution, motion,
-      groundMarks, selectionRing, hoverRing, waterborne,
+      groundMarks, contactShadow, selectionRing, hoverRing, waterborne,
       prevPos: root.position.clone(),
       targetPos: root.position.clone(), normal: this.groundNormal.clone(),
       inView: false, concealed: false,
@@ -667,6 +672,7 @@ export class WorldRenderer {
   renderFrame(dtSec: number): void {
     if (this.previewOrder && this.previewOrder !== game.pendingBuildDefId) this.updateBuildGhost(0, 0, 1, 1, false);
     this.cameraRig.update(dtSec);
+    this.combatJuice.frame(dtSec, dtSec * this.playbackSpeed);
     this.pendingGameTime += dtSec * this.playbackSpeed;
     this.pendingFrameTime += dtSec;
     // The dialog presents a cached field. Advance its poses and effects when that field is drawn again.
@@ -675,6 +681,7 @@ export class WorldRenderer {
     this.pendingGameTime = this.pendingFrameTime = 0;
     this.elapsedSec += gameDt;
     const viewChanged = this.budget.update(this.cameraRig.camera, this.terrain.fogTexture.version);
+    if (viewChanged) this.terrain.updateView(this.cameraRig.camera);
     if (viewChanged && this.fogGrid) this.scenery.update(this.fogGrid, this.budget.frustum);
     if (this.buildGhost.group.visible) this.buildGhost.frame(performance.now() * .001);
     const cull = viewChanged || this.culledGeneration !== this.index.generation;
@@ -705,11 +712,13 @@ export class WorldRenderer {
     this.post.render();
   }
 
-  updateFormationPreview(_start?: { x: number; z: number }, _end?: { x: number; z: number }, _count?: number): void {
-    // Implemented in M14 render polish (TASK-133)
+  updateFormationPreview(start?: { x: number; z: number }, end?: { x: number; z: number }, count?: number): void {
+    this.formationPreview.update(start, end, count);
   }
 
   dispose(): void {
+    this.formationPreview.dispose();
+    this.combatJuice.dispose();
     this.seasons?.dispose();
     this.queuePaths.dispose();
     this.rally.dispose();

@@ -145,6 +145,7 @@
 }
 #season-pill[hidden], #treaty-pill[hidden] { display: none; }
 .speed-group { display: flex; gap: 2px; }
+body.multiplayer #top-bar :is(.speed-group, #btn-autopilot, #btn-lobby) { display: none; }
 #top-bar .speed-btn { width: 28px; height: 22px; border-radius: 999px; color: var(--slate); font: 600 12px var(--figures); }
 #top-bar .speed-btn:hover { color: var(--ivory); background: rgba(255, 255, 255, .06); }
 .speed-btn .hud-svg { width: 11px; height: 11px; }
@@ -253,8 +254,8 @@ button.battle-report:hover { color: var(--gold-hi); border-color: var(--line-str
 }
 .cg-pill span { font: 12px var(--figures); color: var(--ivory-dim); }
 
-@keyframes drop-in { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
-@keyframes drop-in-center { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes drop-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes drop-in-center { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 @media (max-width: 1180px) {
   #autopilot-status { gap: 4px; padding-inline-start: 9px; }

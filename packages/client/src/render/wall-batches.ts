@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { FogState, type EntityRenderState } from '@empire/contracts';
 import type { FogSubject } from './scenery-fog.js';
+import { swatchBases } from './entity-variety.js';
+import { surfaceOrigins } from './entity-death-fx.js';
+import type { EntityGroup } from './render-budget.js';
 
 interface ActorNode {
-  root: THREE.Group;
+  root: EntityGroup;
   model: THREE.Group;
   fog: FogSubject;
   entity: EntityRenderState;
@@ -12,8 +15,10 @@ interface ActorNode {
 interface ActorPart {
   node: ActorNode;
   source: THREE.Mesh;
+  ink: THREE.MeshStandardMaterial;
   layers: number;
   eligible: boolean;
+  matrixVersion: number;
   batch: Batch;
 }
 interface Batch {
@@ -22,6 +27,7 @@ interface Batch {
   material: THREE.MeshStandardMaterial;
   dynamic: boolean;
   castsShadow: boolean;
+  coloured: boolean;
   parts: ActorPart[];
   mesh?: THREE.InstancedMesh;
   dirty: boolean;
@@ -33,6 +39,7 @@ function sameSurface(mat: THREE.Material | THREE.Material[], base: THREE.MeshSta
   return mat === base || (mat instanceof THREE.MeshStandardMaterial && mat.map === base.map &&
     mat.onBeforeCompile === base.onBeforeCompile && mat.clippingPlanes === base.clippingPlanes &&
     mat.transparent === base.transparent && mat.depthWrite === base.depthWrite && mat.opacity === base.opacity &&
+    mat.alphaTest === base.alphaTest && mat.alphaMap === base.alphaMap &&
     mat.color.equals(base.color) && mat.emissive.equals(base.emissive) && mat.emissiveIntensity === base.emissiveIntensity);
 }
 
@@ -80,28 +87,32 @@ export class WallBatches {
       !node.entity.defId.endsWith('_gate') && node.entity.defId !== 'farm';
     const batchBase = dynamic || masonry;
     if (!batchBase && node.entity.ownerId < 0) return;
-    if (node.entity.kind === 'building') node.model.updateWorldMatrix(true, true);
+    if (node.entity.kind === 'building') node.fog.root.updateWorldMatrix(true, true);
     const members: ActorPart[] = [];
-    for (const { mesh: source, lit, castsShadow } of node.fog.parts) {
+    for (const { mesh: source, lit: slot, castsShadow } of node.fog.parts) {
+      if (Array.isArray(slot)) continue;
+      const lit = surfaceOrigins.get(slot) ?? slot;
       const gear = source.parent?.name.startsWith('Evolution_') === true;
       if (!gear && !batchBase) continue;
       if (node.entity.kind === 'building' && source.matrixWorld.determinant() <= 0) continue;
-      if (!(lit instanceof THREE.MeshStandardMaterial) || lit.transparent || lit.opacity !== 1 || lit.alphaTest > 0 || lit.alphaHash ||
-          lit instanceof THREE.MeshPhysicalMaterial && lit.transmission > 0 || lit.emissive.r || lit.emissive.g || lit.emissive.b ||
+      if (!(lit instanceof THREE.MeshStandardMaterial) || lit.transparent || lit.opacity !== 1 || lit.alphaHash ||
+          lit instanceof THREE.MeshPhysicalMaterial && lit.transmission > 0 ||
           source instanceof THREE.InstancedMesh || source instanceof THREE.SkinnedMesh || source.morphTargetInfluences?.length ||
+          source.customDepthMaterial || source.customDistanceMaterial ||
           source.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender || source.onBeforeShadow !== THREE.Object3D.prototype.onBeforeShadow ||
           lit.onBeforeRender !== THREE.Material.prototype.onBeforeRender || (!gear && !castsShadow)) continue;
       let parent = source.parent;
-      while (parent && parent !== node.model) parent = parent.parent;
-      if (parent !== node.model) continue;
+      while (parent && parent !== node.fog.root) parent = parent.parent;
+      if (parent !== node.fog.root) continue;
       const moving = dynamic || gear && node.entity.kind === 'unit';
-      const key = [source.geometry.id, lit.id, moving, castsShadow, source.receiveShadow, source.layers.mask, source.renderOrder].join('/');
+      const base = swatchBases.get(lit);
+      const key = [source.geometry.id, base?.id ?? lit.id, !!base, moving, castsShadow, source.receiveShadow, source.layers.mask, source.renderOrder].join('/');
       let batch = this.batches.get(key);
       if (!batch) {
-        batch = { key, geometry: source.geometry, material: lit, dynamic: moving, castsShadow, parts: [], dirty: true };
+        batch = { key, geometry: source.geometry, material: lit, dynamic: moving, coloured: !!base, castsShadow, parts: [], dirty: true };
         this.batches.set(key, batch);
       }
-      const part = { node, source, layers: source.layers.mask, eligible: false, batch };
+      const part = { node, source, ink: lit, layers: source.layers.mask, eligible: false, matrixVersion: -1, batch };
       members.push(part);
       batch.parts.push(part);
       if (batch.parts.length === 2) this.repeated.add(batch);
@@ -137,27 +148,35 @@ export class WallBatches {
   frame(): void { this.repeated.forEach(this.updateBatch, this); }
 
   private updateBatch(batch: Batch): void {
-    let count = 0;
+    let count = 0, moved = false;
     for (const part of batch.parts) {
       const { node, source } = part;
       const eligible = node.root.visible && node.fog.root.visible && node.fog.state === FogState.VISIBLE &&
         (batch.dynamic ? node.entity.action !== 'dead' && source.matrixWorld.determinant() > 0 :
-          (node.entity.constructionProgress ?? 1) >= 1 && node.entity.hp === node.entity.maxHp) &&
+          (node.entity.constructionProgress ?? 1) >= 1 && node.entity.action !== 'dead') &&
         source.geometry === batch.geometry && source.castShadow === batch.castsShadow &&
-        sameSurface(source.material, batch.material) && visibleInModel(source, node.model);
+        sameSurface(source.material, part.ink) && visibleInModel(source, node.fog.root);
       if (eligible !== part.eligible) { part.eligible = eligible; batch.dirty = true; }
-      if (eligible) count++;
+      if (eligible) {
+        count++;
+        moved ||= node.root.matrixVersion !== part.matrixVersion;
+      }
     }
-    if (!batch.dirty && (!batch.dynamic || count < 2)) return;
+    if (!batch.dirty && (!moved || count < 2)) return;
+    const membershipChanged = batch.dirty;
     batch.dirty = false;
     if (count > 1 && (!batch.mesh || count > batch.mesh.instanceMatrix.count)) {
       batch.mesh?.removeFromParent().dispose();
       const source = batch.parts[0]!.source;
       const capacity = THREE.MathUtils.ceilPowerOfTwo(count);
       let material = batch.material;
-      if (batch.dynamic) {
+      if (batch.dynamic || batch.coloured) {
         let pose = this.poseMaterials.get(material);
-        if (!pose) this.poseMaterials.set(material, pose = poseMaterial(material));
+        if (!pose) {
+          pose = poseMaterial(material);
+          if (batch.coloured) pose.color.setRGB(1, 1, 1);
+          this.poseMaterials.set(material, pose);
+        }
         material = pose;
       }
       const mesh = new THREE.InstancedMesh(batch.geometry, material, capacity);
@@ -177,13 +196,19 @@ export class WallBatches {
       // Layers exclude only this draw, so child effects and the reflection system can still follow the source.
       part.source.layers.mask = batched ? 0 : part.layers;
       if (batched) {
-        batch.mesh!.setMatrixAt(instance++, part.source.matrixWorld);
+        if (batch.coloured && membershipChanged) batch.mesh!.setColorAt(instance, part.ink.color);
+        if (membershipChanged || part.matrixVersion !== part.node.root.matrixVersion) {
+          batch.mesh!.setMatrixAt(instance, part.source.matrixWorld);
+          part.matrixVersion = part.node.root.matrixVersion;
+        }
+        instance++;
       }
     }
     if (batch.mesh) {
       batch.mesh.count = instance;
       batch.mesh.visible = instance > 0;
       if (instance) batch.mesh.instanceMatrix.needsUpdate = true;
+      if (membershipChanged && batch.mesh.instanceColor) batch.mesh.instanceColor.needsUpdate = true;
     }
   }
 

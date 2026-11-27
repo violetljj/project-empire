@@ -9,6 +9,8 @@ import { closeAgeBranchModal } from '../ui/age-branch-modal.js';
 import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
 import { ArchiveModal } from '../ui/archive-modal.js';
+import { MultiplayerSession } from './multiplayer-session.js';
+import { mountFlareWheel } from '../ui/flare-wheel.js';
 import { ObserverBar } from '../ui/observer-bar.js';
 import { PowerScoreboard } from '../ui/power-scoreboard.js';
 import { ProductionStrip } from '../ui/production-strip.js';
@@ -79,12 +81,12 @@ function playSnapshotEvents(snapshot: RenderSnapshot, previous: RenderSnapshot |
       reports.push('停战结束！全军开战');
     } else if (e.type === 'season_changed') {
       reports.push(`进入${seasonNames[e.season]}`);
-    } else if (e.type === 'turret_upgraded' && e.ownerId === 0) {
+    } else if (e.type === 'turret_upgraded' && e.ownerId === game.localPlayerId) {
       const turret = registry.turretUpgrades.get(e.turretId);
       reports.push(`${turret?.displayName ?? '炮塔'}安装完工`);
-    } else if (e.type === 'age_advanced' && e.playerId === 0) {
+    } else if (e.type === 'age_advanced' && e.playerId === game.localPlayerId) {
       sound.playAgeUpHorn();
-      const tc = snapshot.entities.find((x) => x.ownerId === 0 && x.defId === 'town_center');
+      const tc = snapshot.entities.find((x) => x.ownerId === game.localPlayerId && x.defId === 'town_center');
       if (tc && world) {
         const wx = tc.x / MILLI_TILE;
         const wz = tc.y / MILLI_TILE;
@@ -93,7 +95,7 @@ function playSnapshotEvents(snapshot: RenderSnapshot, previous: RenderSnapshot |
       const ageName = registry.ages.get(e.newAge)?.displayName ?? e.newAge;
       showAgeBanner(AGE_ROMAN[e.newAge] ?? '', ageName);
       showToast(`号角吹响！帝国晋升至【${ageName}】`, 'success');
-    } else if (e.type === 'building_completed' && e.ownerId === 0) {
+    } else if (e.type === 'building_completed' && e.ownerId === game.localPlayerId) {
       sound.playBuildComplete();
       const bEnt = snapshot.entities.find((x) => x.id === e.entityId);
       if (bEnt && world) {
@@ -103,7 +105,7 @@ function playSnapshotEvents(snapshot: RenderSnapshot, previous: RenderSnapshot |
       }
       const bName = registry.entities.get(e.defId)?.displayName ?? e.defId;
       showToast(`【${bName}】建造完成`, 'success');
-    } else if (e.type === 'entity_spawned' && e.ownerId === 0 && snapshot.tick > 5) {
+    } else if (e.type === 'entity_spawned' && e.ownerId === game.localPlayerId && snapshot.tick > 5) {
       const d = registry.entities.get(e.defId);
       if (d?.kind === 'unit') sound.playTrainComplete();
     } else if (e.type === 'resource_depleted' && world) {
@@ -116,7 +118,7 @@ function playSnapshotEvents(snapshot: RenderSnapshot, previous: RenderSnapshot |
       const wz = e.y / MILLI_TILE;
       if (snapshot.fogGrid[Math.floor(wz) * snapshot.mapWidth + Math.floor(wx)] !== FogState.VISIBLE) continue;
       world.vfx.spawnBurst(wx, world.terrain.getHeightAtWorld(wx, wz), wz, 0xdc2626, 12, 1.8, 0.8);
-    } else if (e.type === 'command_rejected' && e.playerId === 0 && snapshot.viewerPlayerId === 0) {
+    } else if (e.type === 'command_rejected' && e.playerId === game.localPlayerId && snapshot.viewerPlayerId === game.localPlayerId) {
       sound.playError();
       showToast(e.reason === 'treaty_zone' ? '停战期间禁止在敌方 16 格内建造'
         : e.reason === 'insufficient_resources' ? '资源不足' : '目标位置无法建造', 'error');
@@ -142,6 +144,13 @@ export class SessionController {
   private scenarioId?: SandboxScenarioId;
   private playback?: { endTick: number; speed: number };
   private diplomacyLocked = false;
+  private readonly online = new MultiplayerSession((room, localPlayerId) => {
+    this.changeView('multiplayer');
+    this.scenarioId = undefined;
+    this.devDrawer.hide();
+    this.devDrawer.setScenario(null);
+    this.launchWorkerSession({ type: 'init_lockstep', room, localPlayerId }, `联机开局 · 你是 ${localPlayerId + 1} 号席位`);
+  });
   private readonly recordings = new MatchRecordings();
   private readonly scoreboard = new PowerScoreboard(registry);
   private readonly production = new ProductionStrip(id => {
@@ -178,6 +187,7 @@ export class SessionController {
   readonly techTreeModal = new TechTreeModal(registry, assets);
   readonly diplomacyModal = new DiplomacyModal(registry, sendCommand, sound);
   readonly postmatchModal = new PostmatchModal(registry, sound, () => {
+    if (game.multiplayer) { this.openHome(); this.online.lobby.show(); return; }
     if (this.scenarioId) this.startScenario(this.scenarioId);
     else this.startMatch(this.currentMatchConfig);
   }, () => this.openHome(), download => this.recordings.request('replay', download, message => this.postmatchModal.setSaveStatus(message)), () => {
@@ -234,9 +244,11 @@ export class SessionController {
   });
 
   constructor() {
-    this.settings = mountSettingsMenu(() => this.openHome(), () => this.recordings.request('save'));
+    this.settings = mountSettingsMenu(() => this.openHome(), () => this.quickSave());
+    mountFlareWheel(intent => { game.flareIntent = intent; });
     this.home = new HomeScreen(document.getElementById('home-screen')!, {
       lobby: () => this.openLobby(),
+      multiplayer: () => this.online.lobby.show(),
       archive: () => this.archive.show(),
       quickPlay: () => this.startMatch(this.currentMatchConfig),
       encyclopedia: () => {
@@ -258,7 +270,7 @@ export class SessionController {
       }
     });
     document.getElementById('btn-flare')!.addEventListener('click', () => {
-      if (!game.latestSnapshot || game.matchEnded || this.isModalOpen()) return;
+      if (!game.latestSnapshot || game.matchEnded || game.readOnly || game.latestSnapshot.viewerPlayerId !== game.localPlayerId || this.isModalOpen()) return;
       this.devDrawer.cancelBrush();
       setFlareMode(!game.flareMode);
       invalidateCommands();
@@ -281,7 +293,7 @@ export class SessionController {
   }
 
   openTechTree(): void {
-    const player = game.latestSnapshot?.players.find((p) => p.playerId === 0);
+    const player = game.latestSnapshot?.players.find((p) => p.playerId === game.localPlayerId);
     if (player && game.latestSnapshot) this.techTreeModal.toggle(player, game.latestSnapshot.entities);
   }
 
@@ -290,13 +302,13 @@ export class SessionController {
   }
 
   quickSave(): void {
-    if (!this.atHome && !game.readOnly) this.recordings.request('save');
+    if (!this.atHome && !game.readOnly && !game.multiplayer) this.recordings.request('save');
   }
 
   togglePowerScoreboard(): void { this.scoreboard.toggle(); }
 
   togglePause(): void {
-    if (!game.worker || this.atHome || (game.matchEnded && !this.playback)) return;
+    if (!game.worker || game.multiplayer || this.atHome || (game.matchEnded && !this.playback)) return;
     if (this.playback && this.currentSpeed === 0 && (game.latestSnapshot?.tick ?? 0) >= this.playback.endTick) {
       postToWorker({ type: 'seek_replay', tick: 0 });
     }
@@ -304,7 +316,7 @@ export class SessionController {
   }
 
   setSpeed(speed: number): void {
-    if (!game.worker) return;
+    if (!game.worker || game.multiplayer) return;
     if (this.playback && speed > 0) this.playback.speed = speed;
     if (speed > 0) this.resumeSpeed = speed;
     this.currentSpeed = speed;
@@ -330,7 +342,7 @@ export class SessionController {
     else this.openHome();
   }
 
-  private changeView(view: 'home' | 'play' | 'archive-match' | SandboxScenarioId): void {
+  private changeView(view: 'home' | 'play' | 'archive-match' | 'multiplayer' | SandboxScenarioId): void {
     const home = view === 'home';
     game.world?.cameraRig.setShowcaseOrbit(false);
     this.settings.hide();
@@ -346,7 +358,7 @@ export class SessionController {
     url.searchParams.delete('play');
     if (home) url.searchParams.delete('dev');
     else if (view === 'play') url.searchParams.set('play', '1');
-    else if (view !== 'archive-match') url.searchParams.set('scenario', view);
+    else if (view !== 'archive-match' && view !== 'multiplayer') url.searchParams.set('scenario', view);
     if (url.href !== location.href) history.replaceState(null, '', url);
   }
 
@@ -386,9 +398,9 @@ export class SessionController {
 
   private syncObserver(): void {
     const snapshot = game.latestSnapshot;
-    const autopilot = snapshot?.players.some(p => p.playerId === 0 && p.autopilotEnabled);
+    const autopilot = snapshot?.players.some(p => p.playerId === game.localPlayerId && p.autopilotEnabled);
     this.observer.sync(snapshot, {
-      visible: !!snapshot && !this.atHome && (game.readOnly || !!autopilot),
+      visible: !!snapshot && !game.multiplayer && !this.atHome && (game.readOnly || !!autopilot),
       viewable: game.readOnly || !!autopilot,
       replay: this.playback && { ...this.playback, playing: this.currentSpeed > 0 },
     });
@@ -402,14 +414,19 @@ export class SessionController {
   }
 
   private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
+    if (game.multiplayer && initMsg.type !== 'init_lockstep') this.online.leave();
+    game.network = initMsg.type === 'init_lockstep' ? this.online.client : null;
+    game.localPlayerId = initMsg.type === 'init_lockstep' ? initMsg.localPlayerId : 0;
+    document.body.classList.toggle('multiplayer', game.multiplayer);
     this.playback = undefined;
-    this.resumeSpeed = 1;
+    this.resumeSpeed = this.currentSpeed = 1;
     this.recordings.clear();
     this.observer.sync(null);
     this.scoreboard.sync(null);
     this.production.sync(null);
     const isPlayback = initMsg.type === 'init_replay' && !initMsg.resume;
     this.diplomacyLocked = (initMsg.type === 'init' ? initMsg.diplomacyLocked
+      : initMsg.type === 'init_lockstep' ? initMsg.room.config.diplomacyLocked
       : initMsg.type === 'init_replay' ? initMsg.replay.diplomacyLocked : false) ?? false;
     this.underAttack.reset();
     resetBattlefieldInput();
@@ -451,7 +468,7 @@ export class SessionController {
           game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
           this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
           this.handleMatchEvents(msg.snapshot, msg.analytics);
-          if (!game.readOnly && msg.snapshot.viewerPlayerId === 0) advanceWallConstruction(msg.snapshot);
+          if (!game.readOnly && msg.snapshot.viewerPlayerId === game.localPlayerId) advanceWallConstruction(msg.snapshot);
           if (this.playback && this.currentSpeed > 0 && msg.snapshot.tick >= this.playback.endTick) this.setSpeed(0);
           this.syncObserver();
           this.scoreboard.sync(msg.snapshot);
@@ -460,6 +477,9 @@ export class SessionController {
           break;
         case 'replay':
           void this.recordings.receive(msg.replay, msg.requestId);
+          break;
+        case 'hash_report':
+          game.network?.send(msg);
           break;
         case 'analytics':
           this.postmatchModal.setAnalytics(msg.analytics);
@@ -566,12 +586,12 @@ export class SessionController {
     }
     this.audio.update(snapshot, null);
     this.attachBattlefield(world, map);
-    const tc = snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
-    const transport = msg.scenarioId && snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'transport_ship');
+    const tc = snapshot.entities.find((e) => e.ownerId === game.localPlayerId && e.defId === 'town_center');
+    const transport = msg.scenarioId && snapshot.entities.find((e) => e.ownerId === game.localPlayerId && e.defId === 'transport_ship');
     const centralBattle = msg.scenarioId === 'slope_march' || msg.scenarioId === 'siege_battle';
     const focus = transport ?? (centralBattle ? undefined : tc);
     const openingSelection = msg.scenarioId
-      ? transport ?? snapshot.entities.find(e => e.ownerId === 0 && e.kind === 'unit')
+      ? transport ?? snapshot.entities.find(e => e.ownerId === game.localPlayerId && e.kind === 'unit')
       : tc;
     if (openingSelection) game.selectedIds.add(openingSelection.id);
     world.cameraRig.focusOnTile(focus ? focus.x / MILLI_TILE : map.width / 2, focus ? focus.y / MILLI_TILE : map.height / 2);

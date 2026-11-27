@@ -5,8 +5,8 @@ import { invalidateCommands, updateHud } from './hud-controller.js';
 
 export function issueMinimapOrder(x: number, z: number, queued: boolean): void {
   const snapshot = game.latestSnapshot;
-  if (!snapshot || game.matchEnded) return;
-  const playerId = snapshot.viewerPlayerId;
+  const playerId = game.localPlayerId;
+  if (!snapshot || game.matchEnded || game.readOnly || snapshot.viewerPlayerId !== playerId) return;
   const actors = getSelectedEntities().filter(e => e.ownerId === playerId && e.hp > 0 && e.action !== 'dead');
   const target = {
     x: Math.min(snapshot.mapWidth * MILLI_TILE - 1, Math.round(x * MILLI_TILE)),

@@ -15,7 +15,7 @@ export function bindKeyboardInput(session: SessionController): void {
   window.addEventListener('keydown', (ev) => {
     if (ev.code === 'F9') {
       ev.preventDefault();
-      devDrawer.toggle();
+      if (!game.multiplayer) devDrawer.toggle();
       return;
     }
     if (ev.code === 'F6' && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !document.querySelector('dialog[open]')) {
@@ -61,7 +61,7 @@ export function bindKeyboardInput(session: SessionController): void {
     const plain = !ev.ctrlKey && !ev.altKey && !ev.metaKey;
     if (ev.code === 'KeyS' && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
       ev.preventDefault();
-      if (!ev.repeat) session.quickSave();
+      if (!ev.repeat && !game.multiplayer) session.quickSave();
       return;
     }
     if (plain && (ev.code === 'F1' || ev.key === '?')) {
@@ -78,7 +78,7 @@ export function bindKeyboardInput(session: SessionController): void {
         case 'KeyP':
         case 'Pause':
           ev.preventDefault();
-          if (!ev.repeat) session.togglePause();
+          if (!ev.repeat && !game.multiplayer) session.togglePause();
           return;
         case 'Comma':
           ev.preventDefault();
@@ -160,7 +160,7 @@ function selectNextIdleMilitary(): void {
   const current = game.selectedIds.size === 1 ? [...game.selectedIds][0]! : -1;
   let first: EntityRenderState | undefined, next: EntityRenderState | undefined;
   for (const entity of snapshot.entities) {
-    if (entity.ownerId !== 0 || entity.kind !== 'unit' || entity.action !== 'idle' || entity.hp <= 0 ||
+    if (entity.ownerId !== game.localPlayerId || entity.kind !== 'unit' || entity.action !== 'idle' || entity.hp <= 0 ||
         entity.queuedWaypoints?.length || !registry.getEntity(entity.defId).tags.includes('military')) continue;
     if (!first || entity.id < first.id) first = entity;
     if (entity.id > current && (!next || entity.id < next.id)) next = entity;
@@ -173,7 +173,7 @@ function selectNextIdleMilitary(): void {
 export function selectNextIdleVillager(): void {
   const { latestSnapshot, world } = game;
   if (!latestSnapshot || !world) return;
-  const p0 = latestSnapshot.players.find((p) => p.playerId === 0);
+  const p0 = latestSnapshot.players.find((p) => p.playerId === game.localPlayerId);
   if (!p0 || p0.idleVillagerIds.length === 0) {
     showToast('当前没有闲置村民', 'warn');
     return;

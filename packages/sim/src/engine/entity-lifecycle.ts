@@ -7,6 +7,7 @@ import { onCivAgeUp, onCivBuildingComplete } from '../systems/civ-hooks.js';
 import { veteranHitPoints } from '../systems/combat.js';
 import { recomputeProsperity } from '../systems/m10a-depth.js';
 import { dropHeldRelics } from '../systems/relic-monk.js';
+import { hasBattlements } from '../systems/wall-battlements.js';
 import { completeTacticsEntity, registerTacticsEntity, removeTacticsEntity } from '../systems/tactics-m10b.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { getElevationAtTile, type EngineState } from './engine-state.js';
@@ -126,6 +127,16 @@ export function killEntity(engine: SimEngine, state: EngineState, entity: SimEnt
       } else if (def.tags.includes('relic') && host.relicCount) host.relicCount--;
     }
     entity.garrisonedInId = undefined;
+    entity.mountedOnWallId = undefined;
+  }
+  if (hasBattlements(def)) {
+    state.tacticalCallout?.(engine.tick, 'wall_breach', entity.x, entity.y);
+    for (const id of entity.garrisonedIds) {
+      const archer = engine.entities.get(id);
+      if (archer?.mountedOnWallId === entity.id) {
+        archer.hp = Math.max(1, archer.hp - Math.floor(archer.maxHp / 4));
+      }
+    }
   }
   releaseGarrison(engine, entity);
   if (def.tags.includes('transport')) {

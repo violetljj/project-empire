@@ -3,8 +3,9 @@ import {
 } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
-import { isHostile } from '../systems/diplomacy.js';
+import { alliedFlares, isHostile, isMutualAlly } from '../systems/diplomacy.js';
 import { isEntityVisible, tacticsObservation } from '../systems/tactics-m10b.js';
+import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { SimEntity, SimPlayerView } from '../types.js';
 import type { EngineState } from './engine-state.js';
 
@@ -184,7 +185,7 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
 
   const actors = playerId === GAIA_PLAYER_ID ? liveEntities : mergeById(liveActors, statics.owned);
   for (const e of actors) {
-    if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
+    if (e.action === 'dead' || isInsideGarrison(e)) continue;
     const def = engine.getDefForEntity(e);
     let list: VisibleEntityView[];
     if (e.ownerId === playerId) {
@@ -255,6 +256,11 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     mapWidth: engine.map.width,
     mapHeight: engine.map.height,
     ownEntities,
+    alliedPlayerIds: [...engine.players.values()]
+      .filter(other => other.playerId !== playerId && !other.defeated && isMutualAlly(player, other))
+      .map(other => other.playerId)
+      .sort((a, b) => a - b),
+    alliedFlares: alliedFlares(engine, state, player),
     visibleEnemies,
     visibleResources: playerId === GAIA_PLAYER_ID ? dynamicResources : mergeById(statics.forPlayer(engine, playerId, fogGrid), dynamicResources),
     visibleObjectives,

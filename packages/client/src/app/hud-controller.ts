@@ -55,8 +55,8 @@ let lastCivCrestId = '';
 
 function requestAutopilot(changeSettings = false): void {
   const snapshot = game.latestSnapshot;
-  const player = snapshot?.players.find(p => p.playerId === 0);
-  if (!player || player.defeated || game.matchEnded || game.readOnly) return;
+  const player = snapshot?.players.find(p => p.playerId === game.localPlayerId);
+  if (!player || player.defeated || game.matchEnded || game.readOnly || game.multiplayer) return;
   sendCommand({
     type: 'set_player_autopilot', playerId: player.playerId,
     enabled: changeSettings || !player.autopilotEnabled,
@@ -97,7 +97,7 @@ function mountAutopilot(): void {
 }
 
 function renderAutopilot(player: PlayerHudState): void {
-  autopilotButton.disabled = player.defeated || game.matchEnded || game.readOnly;
+  autopilotButton.disabled = player.defeated || game.matchEnded || game.readOnly || game.multiplayer;
   const enabled = !!player.autopilotEnabled && !autopilotButton.disabled;
   autopilotButton.setAttribute('aria-pressed', String(enabled));
   autopilotStatus.hidden = !enabled;
@@ -162,7 +162,7 @@ function renderEdicts(player: PlayerHudState): void {
     prestigeValue.textContent = `${prestige}/100`;
     prestigeButton.style.setProperty('--prestige', `${prestige}%`);
   }
-  prestigeButton.disabled = player.defeated || game.matchEnded || game.readOnly || game.latestSnapshot?.viewerPlayerId !== 0;
+  prestigeButton.disabled = player.defeated || game.matchEnded || game.readOnly || game.latestSnapshot?.viewerPlayerId !== game.localPlayerId;
   if (prestigeButton.disabled && edictPanel.matches(':popover-open')) edictPanel.hidePopover();
   const decree = player.activeEdict;
   activeEdict.hidden = !decree || decree.remainingTicks <= 0;
@@ -218,10 +218,10 @@ function setTickingValue(el: HTMLElement, value: number, text = String(value)): 
 }
 
 function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
-  const readOnly = game.readOnly || game.matchEnded || latestSnapshot.viewerPlayerId !== 0;
+  const readOnly = game.readOnly || game.matchEnded || latestSnapshot.viewerPlayerId !== game.localPlayerId;
   updateGathererCounts(readOnly ? undefined : p0);
   imperialPolicy.update(p0);
-  const localPlayer = latestSnapshot.players.find(player => player.playerId === 0);
+  const localPlayer = latestSnapshot.players.find(player => player.playerId === game.localPlayerId);
   if (localPlayer) renderAutopilot(localPlayer);
   renderEdicts(p0);
   const buff = p0.activeCivBuff;
@@ -309,7 +309,7 @@ export function updateHud(): void {
     return;
   }
   renderSelectionDetails(sel, p0, latestSnapshot, setMarkup);
-  if (game.matchEnded || game.readOnly || latestSnapshot.viewerPlayerId !== 0) clearCommandSelection();
+  if (game.matchEnded || game.readOnly || latestSnapshot.viewerPlayerId !== game.localPlayerId) clearCommandSelection();
   else renderCommandButtons(sel.filter(e => e.ownerId === p0.playerId), p0, updateHud);
 }
 

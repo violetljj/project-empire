@@ -1,22 +1,25 @@
 import type { EntityId, SimCommand, Vec2i } from '@empire/contracts';
 import type { SimEngine } from '../engine.js';
 import { FormationPlanner } from '../nav/formation.js';
+import { lineFacing, planDrawnLine } from '../nav/line-deploy.js';
+import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { QueuedOrder, SimEntity } from '../types.js';
 import type { EngineState } from './engine-state.js';
 import { cancelMarch } from './unit-orders.js';
 
-type Issue = (engine: SimEngine, state: EngineState, cmd: SimCommand) => void;
+type Issue = (engine: SimEngine, state: EngineState, cmd: SimCommand, queuedFacing?: number) => void;
 type UnitOrder = Extract<SimCommand, { type: 'move' | 'attack_move' | 'gather' | 'attack_target' | 'repair' }>;
 
 export function resolveQueuedWaypoint(order: QueuedOrder, targets: ReadonlyMap<EntityId, Vec2i>): Vec2i | undefined {
-  const point = 'targetId' in order ? targets.get(order.targetId) : order;
+  const point = 'targetId' in order ? targets.get(order.targetId)
+    : order.facingMilliDeg !== undefined && order.slot ? order.slot : order;
   return point && { x: point.x, y: point.y };
 }
 
 function activeOrder(engine: SimEngine, state: EngineState, unit: SimEntity): boolean {
   const live = (id?: EntityId) => {
     const target = id === undefined ? undefined : engine.entities.get(id);
-    return target && target.action !== 'dead' && target.garrisonedInId === undefined ? target : undefined;
+    return target && target.action !== 'dead' && !isInsideGarrison(target) ? target : undefined;
   };
   switch (unit.action) {
     case 'idle':
@@ -43,7 +46,8 @@ function activeOrder(engine: SimEngine, state: EngineState, unit: SimEntity): bo
 
 function advanceCommandQueue(engine: SimEngine, state: EngineState, unit: SimEntity, issue: Issue): boolean {
   if (!unit.commandQueue.length || unit.action === 'dead') return false;
-  if (unit.garrisonedInId !== undefined || activeOrder(engine, state, unit)) return true;
+  if (isInsideGarrison(unit) || (unit.mountedOnWallId !== undefined && unit.commandQueue[0]!.kind !== 'attack') ||
+      activeOrder(engine, state, unit)) return true;
 
   cancelMarch(state, unit);
   unit.waypoints = [];
@@ -56,7 +60,7 @@ function advanceCommandQueue(engine: SimEngine, state: EngineState, unit: SimEnt
     const order = unit.commandQueue.shift()!;
     if ('targetId' in order) {
       const target = engine.entities.get(order.targetId);
-      if (!target || target.action === 'dead' || target.garrisonedInId !== undefined) continue;
+      if (!target || target.action === 'dead' || isInsideGarrison(target)) continue;
       if (order.kind === 'build' && (target.ownerId !== playerId || target.isComplete)) continue;
       if (order.kind === 'gather' || order.kind === 'build') {
         issue(engine, state, { type: 'gather', playerId, entityIds, resourceEntityId: target.id });
@@ -66,7 +70,7 @@ function advanceCommandQueue(engine: SimEngine, state: EngineState, unit: SimEnt
       }
     } else {
       issue(engine, state, { type: order.kind, playerId, entityIds, target: order.slot ?? { x: order.x, y: order.y },
-        formation: order.formation });
+        formation: order.formation }, order.facingMilliDeg);
     }
     if (activeOrder(engine, state, unit)) break;
   }
@@ -97,11 +101,14 @@ export function issueQueuedSelection(engine: SimEngine, state: EngineState, cmd:
   const selected: SimEntity[] = [];
   for (const id of [...new Set(cmd.entityIds)].sort((a, b) => a - b)) {
     const unit = engine.entities.get(id);
-    if (!unit || unit.ownerId !== cmd.playerId || unit.action === 'dead' || unit.garrisonedInId !== undefined) continue;
+    if (!unit || unit.ownerId !== cmd.playerId || unit.action === 'dead') continue;
+    if (unit.garrisonedInId !== undefined && (cmd.type !== 'attack_target' || isInsideGarrison(unit))) continue;
     selected.push(unit);
   }
   const now: EntityId[] = [], order = queuedOrder(cmd);
-  if ((cmd.type === 'move' || cmd.type === 'attack_move') && selected.length > 1 &&
+  const move = cmd.type === 'move' || cmd.type === 'attack_move';
+  const facingMilliDeg = move ? lineFacing(cmd.target, cmd.lineEnd, cmd.facingMilliDeg) : undefined;
+  if (move && (selected.length > 1 || facingMilliDeg !== undefined) &&
       selected.some(u => u.commandQueue.length || activeOrder(engine, state, u))) {
     const members = selected.filter(u => engine.getDefForEntity(u).locomotion).map(u => {
       const def = engine.getDefForEntity(u);
@@ -109,12 +116,13 @@ export function issueQueuedSelection(engine: SimEngine, state: EngineState, cmd:
       const origin = last && 'x' in last ? last.slot ?? last : state.march.orders.get(u.id)?.goal ?? u;
       return { id: u.id, x: origin.x, y: origin.y, rank: def.formationRank, radius: def.footprint.radiusMilli ?? 300 };
     });
-    const formation = cmd.formation ?? selected[0]!.formation;
-    const slots = FormationPlanner.plan(members, cmd.target, formation);
+    const formation = cmd.formation ?? (facingMilliDeg !== undefined ? 'line' : selected[0]!.formation);
+    const slots = facingMilliDeg !== undefined && cmd.lineEnd ? planDrawnLine(members, cmd.target, cmd.lineEnd, facingMilliDeg)
+      : FormationPlanner.plan(members, cmd.target, formation);
     for (const unit of selected) {
       const slot = slots.get(unit.id);
-      if (!deferOrder(engine, state, unit, { kind: cmd.type, ...cmd.target, formation, slot }, issue)) {
-        issue(engine, state, { ...cmd, entityIds: [unit.id], target: slot ?? cmd.target, formation });
+      if (!deferOrder(engine, state, unit, { kind: cmd.type, ...cmd.target, formation, slot, facingMilliDeg }, issue)) {
+        issue(engine, state, { ...cmd, entityIds: [unit.id], target: slot ?? cmd.target, formation, lineEnd: undefined }, facingMilliDeg);
       }
     }
     return;

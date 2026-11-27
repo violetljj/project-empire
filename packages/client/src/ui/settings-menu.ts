@@ -1,4 +1,4 @@
-import { sound } from '../app/game-state.js';
+import { game, sound } from '../app/game-state.js';
 import { campaignDialog } from './campaign-heraldry.js';
 import { hudIcon } from './svg-icons.js';
 import { THEMES, applyTheme, currentTheme, isReducedMotion, setReducedMotion, type ThemeId } from './theme.js';
@@ -93,7 +93,7 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
   function open(inGame: boolean): void {
     if (dialog.open) return;
     dialog.dataset.location = inGame ? 'game' : 'home';
-    save.hidden = !inGame || !onSave;
+    save.hidden = !inGame || !onSave || game.multiplayer;
     if (inGame) {
       const host = controls.getBoundingClientRect();
       const anchor = button.getBoundingClientRect();

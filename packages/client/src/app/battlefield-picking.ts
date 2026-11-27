@@ -90,7 +90,7 @@ export function updateHoverFeedback(clientX: number, clientY: number, modalOpen:
       accentColor: '#d0c292',
     };
     if (!game.attackOrder) canvas.style.cursor = gather ? 'pointer' : 'default';
-  } else if (hit.ownerId === 0 && hit.kind === 'building' && (hit.constructionProgress ?? 1) < 1) {
+  } else if (hit.ownerId === game.localPlayerId && hit.kind === 'building' && (hit.constructionProgress ?? 1) < 1) {
     const pct = Math.round((hit.constructionProgress ?? 0) * 100);
     game.currentHoverBadge = {
       entityId: hit.id,
@@ -99,7 +99,7 @@ export function updateHoverFeedback(clientX: number, clientY: number, modalOpen:
       accentColor: '#f6e05e',
     };
     if (!game.attackMoveMode) canvas.style.cursor = hasVillagerSelected ? 'pointer' : 'default';
-  } else if (hit.ownerId >= 0 && hit.ownerId !== 0) {
+  } else if (hit.ownerId >= 0 && hit.ownerId !== game.localPlayerId) {
     game.currentHoverBadge = {
       entityId: hit.id,
       title: def?.displayName ?? hit.defId,

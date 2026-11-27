@@ -11,6 +11,9 @@ type SurfaceMaterial = THREE.Material & {
 type Slot = THREE.Material | THREE.Material[];
 const hitColor = new THREE.Color(0xffe9c7);
 const flashSeconds = 0.10;
+// A hit can arrive on the same tick as a model refit. Batch against the shared
+// original once its temporary char/flash/clip has cleared.
+export const surfaceOrigins = new WeakMap<THREE.Material, THREE.Material>();
 
 /** The fog variants normally belong to the whole scene. Only an altered entity needs its own copies. */
 export class EntitySurface {
@@ -30,6 +33,7 @@ export class EntitySurface {
       let mat = copies.get(source);
       if (!mat) {
         mat = source.clone();
+        surfaceOrigins.set(mat, source);
         mat.onBeforeCompile = source.onBeforeCompile;
         mat.customProgramCacheKey = source.customProgramCacheKey;
         copies.set(source, mat);
