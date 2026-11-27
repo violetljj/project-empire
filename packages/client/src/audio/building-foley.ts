@@ -74,6 +74,31 @@ const gate: Gesture = (v, t, p) => {
   v.horn(t + .032, 164.8 * p, .279, .071);
 };
 
+const splash: Gesture = (v, t, p) => {
+  v.tone(t, 188 * p, .07, .046, 76 * p);
+  v.friction(t, .16, 2420, 390, .14, 'lowpass', .011);
+};
+
+const dock: Gesture = (v, t, p) => {
+  splash(v, t, p);
+  v.friction(t + .075, .14, 460, 1250, .083, 'bandpass', .035);
+  v.timber(t + .19, 137 * p, .074);
+};
+
+const academy: Gesture = (v, t, p) => {
+  v.friction(t, .11, 1650, 5100, .123, 'highpass', .028);
+  v.friction(t + .089, .063, 3500, 1360, .084);
+  v.tone(t + .14, 880 * p, .41, .041);
+  v.tone(t + .14, 2117 * p, .24, .017);
+};
+
+const masonry: Gesture = (v, t, p) => {
+  v.tone(t, 119 * p, .165, .107, 51 * p);
+  v.friction(t, .136, 850, 215, .16, 'lowpass');
+  v.tone(t + .084, 453 * p, .182, .053);
+  v.tone(t + .098, 1163 * p, .143, .03);
+};
+
 // IDs name the workshops whose data has only general "building" / "economic" tags.
 // New regional variants inherit the sound of the workshop named by their tags.
 const workshops: Readonly<Record<string, Gesture>> = {
@@ -84,6 +109,9 @@ const workshops: Readonly<Record<string, Gesture>> = {
   barracks: blade, mead_hall: blade, archery_range: bow,
   monastery: chapel, religious: chapel, sun_pyramid: chapel,
   castle: gate, wonder: gate, town_center: gate, age_landmark: gate,
+  dock, harbor_fort: dock,
+  university: academy, imperial_academy: academy, madrasa_dome: academy,
+  stone_wall: masonry, stone_gate: masonry, stone_bastion: masonry, watch_tower: masonry, keep_tower: masonry,
 };
 
 export function buildingFoley(v: FoleyVoices, t: number, p: number, id: string | undefined, tags: readonly string[]): void {
@@ -95,7 +123,26 @@ export function buildingFoley(v: FoleyVoices, t: number, p: number, id: string |
 export function unitFoley(v: FoleyVoices, t: number, p: number, tags: readonly string[], moving: boolean): void {
   // An order has a second, lighter footfall or tool movement in the same acoustic space.
   const pitch = p * (moving ? .91 : 1);
-  if (tags.includes('siege') || tags.includes('trade')) {
+  if (tags.includes('ship')) {
+    v.timber(t, 96 * pitch, .067);
+    v.tone(t + .025, 152 * pitch, .164, .039, 219 * pitch);
+    v.friction(t + .019, .32, 450, 1430, .135, 'lowpass', .077);
+    if (moving) {
+      splash(v, t + .14, pitch);
+      splash(v, t + .326, pitch * .89);
+    }
+  } else if (tags.includes('hero') || tags.includes('king')) {
+    v.horn(t, 294 * pitch, .285, .081);
+    v.tone(t + .124, 717 * pitch, .153, .043);
+    v.tone(t + .133, 1943 * pitch, .088, .028);
+    if (moving) v.timber(t + .223, 147 * pitch, .057);
+  } else if (tags.includes('gunpowder')) {
+    v.friction(t, .049, 2180, 4800, .126);
+    v.tone(t + .031, 2075 * pitch, .047, .062, 1410 * pitch);
+    v.tone(t + .099, 781 * pitch, .157, .047);
+    v.tone(t + .101, 1798 * pitch, .083, .025);
+    if (moving) v.timber(t + .172, 168 * pitch, .048);
+  } else if (tags.includes('siege') || tags.includes('trade')) {
     wheel(v, t, pitch);
     if (moving) v.timber(t + .187, 112 * p, .039);
   } else if (tags.includes('monk')) {

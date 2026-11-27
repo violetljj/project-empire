@@ -2,6 +2,7 @@ import type { AgeId, ArchStyleId } from '@empire/contracts';
 import { MOTIFS, pitch, resolveMotif, scoreBar, type Motif } from './civ-motifs.js';
 import { playSignature } from './civ-performance.js';
 import { hold, ScoreVoices } from './score-voices.js';
+import { OST_CROSSFADE_SECONDS, StreamedOst } from './streamed-ost.js';
 
 type Stinger = 'age' | 'victory' | 'defeat';
 // Onset in seconds, tune and answering horn in modal degrees, held length.
@@ -20,7 +21,10 @@ export class MedievalMusic {
   private readonly climax: GainNode;
   private readonly fade: GainNode;
   private readonly duck: GainNode;
+  private readonly score: GainNode;
+  private readonly ost: StreamedOst;
   private readonly voices: ScoreVoices;
+  private running = false;
   private timer?: number;
   private next = 0;
   private eighth = 0;
@@ -42,18 +46,33 @@ export class MedievalMusic {
     this.climax = ctx.createGain();
     this.duck = ctx.createGain();
     this.fade = ctx.createGain();
+    this.score = ctx.createGain();
     this.skirmish.gain.value = this.siege.gain.value = this.climax.gain.value = this.fade.gain.value = 0;
-    this.peace.connect(this.duck);
-    this.skirmish.connect(this.duck);
-    this.siege.connect(this.duck);
+    this.peace.connect(this.score);
+    this.skirmish.connect(this.score);
+    this.siege.connect(this.score);
     const warmth = ctx.createBiquadFilter();
     warmth.type = 'lowpass';
     warmth.frequency.value = 2300;
     warmth.Q.value = .65;
-    this.climax.connect(warmth).connect(this.duck);
+    this.climax.connect(warmth).connect(this.score);
+    this.score.connect(this.duck);
     this.duck.connect(this.fade).connect(musicOut);
     this.voices = new ScoreVoices(ctx, stingerOut);
+    this.ost = new StreamedOst(ctx, this.duck, playing => {
+      if (!this.running) return;
+      if (!playing) { this.startScore(); return; }
+      // Queue the final phrase once so short plucked notes carry across the full fade.
+      this.schedule(OST_CROSSFADE_SECONDS);
+      const now = ctx.currentTime;
+      hold(this.score.gain, now);
+      this.score.gain.linearRampToValueAtTime(0, now + OST_CROSSFADE_SECONDS);
+      this.stopScore();
+      this.voices.release(now + OST_CROSSFADE_SECONDS, .016);
+    });
   }
+
+  setHomeMode(home: boolean): void { this.ost.setHomeMode(home); }
 
   setMusicalContext(archStyle: ArchStyleId, age: AgeId, civId?: string): void {
     this.nextMotif = resolveMotif(civId, archStyle);
@@ -63,34 +82,56 @@ export class MedievalMusic {
       this.motif = this.nextMotif;
       this.age = age;
     }
+    this.ost.setCiv(civId);
   }
 
   setCombatIntensity(level: number): void {
     this.level = Math.max(0, Math.min(1, level));
+    this.ost.setCombatIntensity(this.level);
   }
 
   setCountdownTension(level: number): void {
     this.countdown = Math.max(0, Math.min(1, level));
+    this.ost.setCountdownTension(this.countdown);
   }
 
   start(): void {
-    if (this.timer !== undefined || this.ctx.state !== 'running') return;
-    this.next = this.ctx.currentTime + .045;
+    if (this.running || this.ctx.state !== 'running') return;
+    this.running = true;
     this.fade.gain.setTargetAtTime(1, this.ctx.currentTime, .32);
-    this.schedule();
-    this.timer = window.setInterval(() => this.schedule(), 80);
+    this.startScore();
+    this.ost.start();
   }
 
   stop(): void {
-    if (this.timer === undefined) return;
-    window.clearInterval(this.timer);
-    this.timer = undefined;
+    if (!this.running) return;
+    this.running = false;
+    this.ost.stop();
     const now = this.ctx.currentTime;
     this.fade.gain.setTargetAtTime(0, now, .016);
     this.climaxMix = 0;
     this.climax.gain.cancelScheduledValues(now);
     this.climax.gain.setTargetAtTime(0, now, .035);
+    this.stopScore();
     this.voices.release(now, .075);
+  }
+
+  private startScore(): void {
+    if (this.timer !== undefined) return;
+    const now = this.ctx.currentTime;
+    // A stream can fail before the outgoing score has finished its last phrase.
+    this.voices.release(now, .04);
+    for (const layer of [this.peace, this.skirmish, this.siege, this.climax]) hold(layer.gain, now);
+    hold(this.score.gain, now);
+    this.score.gain.linearRampToValueAtTime(1, now + .12);
+    this.next = now + .045;
+    this.schedule();
+    this.timer = window.setInterval(() => this.schedule(), 80);
+  }
+
+  private stopScore(): void {
+    window.clearInterval(this.timer);
+    this.timer = undefined;
     this.eighth = Math.ceil(this.eighth / notesPerBar) * notesPerBar;
   }
 
@@ -112,7 +153,7 @@ export class MedievalMusic {
     this.voices.bow(this.stingerOut, t, this.nextMotif.root - 24, end - t, .10, -.17);
   }
 
-  private schedule(): void {
+  private schedule(lookahead = .22): void {
     const now = this.ctx.currentTime;
     if (this.ctx.state !== 'running') return;
     let step = this.stepDuration();
@@ -121,7 +162,7 @@ export class MedievalMusic {
       this.eighth += skipped;
       this.next += skipped * step;
     }
-    while (this.next < now + .22) {
+    while (this.next < now + lookahead) {
       if (this.eighth % 2 === 0 && this.nextMotif !== this.motif) {
         // Release the previous ensemble on the beat. A new civ enters with its opening call.
         this.voices.release(this.next, .30);

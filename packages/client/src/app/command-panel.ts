@@ -566,7 +566,10 @@ function abilityButtons(selection: EntityRenderState[], playerId: number): Abili
       costHtml: '', disabled: ready.length === 0,
       fallbackIconKey: ability.effects.meleeArmorAdd ? 'shield' : ability.effects.speedPct > 0 ? 'speed' : 'attackMove',
       tooltipHtml: `<strong>${ability.displayName}</strong><div class="tip-desc">${ability.description}</div>`,
-      onClick: () => sendCommand({ type: 'use_ability', playerId, abilityId: ability.id, entityIds: ready.map(e => e.id) }),
+      onClick: () => {
+        sendCommand({ type: 'use_ability', playerId, abilityId: ability.id, entityIds: ready.map(e => e.id) });
+        sound.playAbility(ability.id);
+      },
     });
   }
   // A shared hotkey triggers the first ready card; the remaining cards stay clickable.

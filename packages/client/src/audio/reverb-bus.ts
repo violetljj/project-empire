@@ -1,12 +1,22 @@
+export type VoiceLanguage = 'zh' | 'en' | 'ja' | 'off';
+
 export interface AudioPreferences {
   musicVolume: number;
   sfxVolume: number;
+  voiceVolume: number;
+  voiceLanguage: VoiceLanguage;
   musicEnabled: boolean;
   muted: boolean;
 }
 
 const storageKey = 'empire.audio';
-const defaults: AudioPreferences = { musicVolume: 0.45, sfxVolume: 0.75, musicEnabled: true, muted: false };
+const defaults: AudioPreferences = {
+  musicVolume: 0.45, sfxVolume: 0.75, voiceVolume: 0.85, voiceLanguage: 'zh', musicEnabled: true, muted: false,
+};
+
+export function isVoiceLanguage(value: unknown): value is VoiceLanguage {
+  return value === 'zh' || value === 'en' || value === 'ja' || value === 'off';
+}
 
 export function volume(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
@@ -18,6 +28,8 @@ export function readAudioPreferences(): AudioPreferences {
     return {
       musicVolume: volume(saved?.musicVolume, defaults.musicVolume),
       sfxVolume: volume(saved?.sfxVolume, defaults.sfxVolume),
+      voiceVolume: volume(saved?.voiceVolume, defaults.voiceVolume),
+      voiceLanguage: isVoiceLanguage(saved?.voiceLanguage) ? saved.voiceLanguage : defaults.voiceLanguage,
       musicEnabled: typeof saved?.musicEnabled === 'boolean' ? saved.musicEnabled : defaults.musicEnabled,
       muted: typeof saved?.muted === 'boolean' ? saved.muted : defaults.muted,
     };
@@ -61,6 +73,7 @@ function hallImpulse(ctx: BaseAudioContext): AudioBuffer {
 export class ReverbBus {
   readonly sfxInput: GainNode;
   readonly musicInput: GainNode;
+  readonly voiceInput: GainNode;
   private readonly sfxGain: GainNode;
   private readonly musicGain: GainNode;
   private readonly master: GainNode;
@@ -92,6 +105,11 @@ export class ReverbBus {
     this.musicGain = ctx.createGain();
     this.sfxInput = this.channel(this.sfxGain, impulse, 0.19);
     this.musicInput = this.channel(this.musicGain, impulse, 0.27);
+    // Keep spoken consonants clear above the score and battlefield reflections.
+    this.voiceInput = ctx.createGain();
+    this.voiceInput.connect(this.master);
+    this.nodes.push(this.voiceInput);
+    this.voiceInput.gain.value = settings.voiceLanguage === 'off' ? 0 : settings.voiceVolume;
     this.master.gain.value = settings.muted ? 0 : 0.82;
     this.sfxGain.gain.value = settings.sfxVolume;
     this.musicGain.gain.value = settings.musicEnabled ? settings.musicVolume : 0;
@@ -115,6 +133,7 @@ export class ReverbBus {
     this.master.gain.setTargetAtTime(foreground && !settings.muted ? 0.82 : 0, now, 0.012);
     this.sfxGain.gain.setTargetAtTime(settings.sfxVolume, now, 0.02);
     this.musicGain.gain.setTargetAtTime(settings.musicEnabled ? settings.musicVolume : 0, now, 0.045);
+    this.voiceInput.gain.setTargetAtTime(settings.voiceLanguage === 'off' ? 0 : settings.voiceVolume, now, 0.012);
   }
 
   dispose(): void {

@@ -4,6 +4,7 @@ import { buildingFoley, unitFoley } from './building-foley.js';
 
 type Work = 'wood' | 'mine' | 'food' | 'build';
 type Hit = 'sword' | 'arrow' | 'siege';
+type TacticalCallout = 'charge' | 'brace' | 'stakes' | 'wall_breach' | 'ambush';
 export type ProjectileRelease = 'arrow' | 'bolt' | 'spear';
 export type BeastVoice = 'wolf' | 'bear' | 'lion' | 'boar';
 export type GunpowderSound = 'matchlock' | 'petard' | 'greek_fire' | 'water_hit' | 'raft_blast';
@@ -53,12 +54,12 @@ export class FoleySynth extends FoleyVoices {
     });
   }
 
-  playUnitFall(heavy = false): void {
+  playUnitFall(heavy = false, pan?: number, gain?: number): void {
     this.cue('unit-fall', .26, (t, p) => {
       this.tone(t, (heavy ? 104 : 136) * p, heavy ? .35 : .19, heavy ? .17 : .10, (heavy ? 40 : 66) * p);
       this.friction(t, heavy ? .23 : .12, 780, 168, heavy ? .19 : .11, 'lowpass');
       this.modes(t + .036, (heavy ? 435 : 924) * p, heavy ? .066 : .025, STEEL);
-    });
+    }, pan, gain);
   }
 
   playChatChime(code?: string): void {
@@ -106,6 +107,7 @@ export class FoleySynth extends FoleyVoices {
           this.friction(t + 0.106, 0.041, 2940, 1620, 0.045);
           break;
         case 'build':
+          this.impact(t, 185 * p, 82 * p, .058, .051);
           this.timber(t, 133 * p, 0.105);
           this.tone(t, 882 * p, 0.094, 0.033);
           this.timber(t + 0.125, 183 * p, 0.064);
@@ -118,10 +120,11 @@ export class FoleySynth extends FoleyVoices {
     });
   }
 
-  playCombatHit(kind: Hit): void {
+  playCombatHit(kind: Hit, pan?: number, gain?: number): void {
     this.cue(`hit-${kind}`, kind === 'siege' ? 0.30 : 0.11, (t, p) => {
       switch (kind) {
         case 'sword':
+          this.impact(t, 419 * p, 168 * p, .044, .06);
           this.friction(t, 0.086, 4650, 1930, 0.18);
           this.modes(t + 0.011, 808 * p, 0.064, STEEL);
           this.tone(t + 0.02, 605 * p, 0.136, 0.045, 584 * p);
@@ -133,13 +136,13 @@ export class FoleySynth extends FoleyVoices {
           this.friction(t + 0.097, 0.075, 1250, 410, 0.21, 'lowpass');
           break;
         case 'siege':
-          this.tone(t, 112 * p, 0.69, 0.19, 41 * p);
+          this.impact(t, 127 * p, 43 * p, .52, .17);
           this.friction(t, 0.65, 780, 90, 0.5, 'lowpass');
           this.timber(t + 0.08, 110 * p, 0.073);
           this.friction(t + 0.18, 0.34, 1820, 430, 0.14);
           break;
       }
-    });
+    }, pan, gain);
   }
 
   playCannonBlast(pan?: number, gain?: number): void {
@@ -187,7 +190,7 @@ export class FoleySynth extends FoleyVoices {
   playMatchlock(): void {
     this.cue('matchlock', 0.055, (t, pitch) => {
       this.friction(t, 0.055, 6800, 2100, 0.55, 'highpass', 0.001);
-      this.tone(t + 0.002, 360 * pitch, 0.092, 0.17, 102 * pitch);
+      this.impact(t + .002, 360 * pitch, 102 * pitch, .092, .15);
       this.friction(t + 0.009, 0.18, 3100, 380, 0.36, 'lowpass');
     });
   }
@@ -259,10 +262,117 @@ export class FoleySynth extends FoleyVoices {
   }
 
   playAmbushStrike(): void {
-    this.cue('ambush-strike', .25, (t, p) => {
-      this.friction(t, .103, 1300, 6250, .24, 'bandpass', .032);
-      this.modes(t + .072, 740 * p, .086, STEEL);
-      this.tone(t + .073, 210 * p, .145, .127, 74 * p);
+    this.playTacticalCallout('ambush');
+  }
+
+  playTacticalCallout(kind: TacticalCallout, pan?: number, gain?: number): void {
+    this.cue('tactic-' + kind, kind === 'ambush' ? .25 : .72, (t, p) => {
+      switch (kind) {
+        case 'charge':
+          this.horn(t, 247 * p, .20, .106);
+          this.horn(t + .16, 370 * p, .36, .11);
+          for (const beat of [.02, .12, .18, .36]) this.impact(t + beat, 111 * p, 52 * p, .12, .086);
+          break;
+        case 'brace':
+          this.timber(t, 163 * p, .11);
+          this.timber(t + .026, 139 * p, .083);
+          this.modes(t + .04, 1140 * p, .052, STEEL);
+          break;
+        case 'stakes':
+          this.timber(t, 230 * p, .105);
+          this.friction(t + .014, .08, 4350, 910, .18);
+          this.tone(t + .06, 140 * p, .19, .09, 338 * p);
+          this.friction(t + .12, .29, 1550, 570, .107, 'bandpass', .045);
+          break;
+        case 'wall_breach':
+          this.friction(t, .66, 1220, 150, .29, 'lowpass');
+          this.fallingMasonry(t, p);
+          break;
+        case 'ambush':
+          this.friction(t, .103, 1300, 6250, .24, 'bandpass', .032);
+          this.modes(t + .072, 740 * p, .086, STEEL);
+          this.tone(t + .073, 210 * p, .145, .127, 74 * p);
+      }
+    }, pan, gain);
+  }
+
+  playAbility(abilityId: string): void {
+    this.cue('ability', .24, (t, p) => {
+      if (abilityId.includes('shield')) {
+        for (const beat of [0, .046]) {
+          this.impact(t + beat, 186 * p, 81 * p, .14, .10);
+          this.modes(t + beat, 478 * p, .050, STEEL);
+        }
+      } else if (abilityId.includes('march')) {
+        for (const beat of [0, .095, .19]) {
+          this.impact(t + beat, 145 * p, 61 * p, .15, .11);
+          this.friction(t + beat, .055, 1300, 370, .062);
+        }
+      } else if (abilityId.includes('volley') || abilityId.includes('salvo')) {
+        this.tone(t, 1640 * p, .14, .059, 2160 * p);
+        for (const [i, hz] of [426, 492, 458].entries()) this.pluck(t + .14 + i * .021, hz * p, .06, .15);
+      } else {
+        this.horn(t, 293.66 * p, .22, .097);
+      }
+    });
+  }
+
+  playFormationDeploy(): void {
+    this.cue('formation', .31, (t, p) => {
+      for (const beat of [0, .145]) {
+        this.impact(t + beat, 144 * p, 67 * p, .12, .10);
+        this.friction(t + beat, .077, 1120, 280, .084, 'lowpass');
+      }
+      this.modes(t + .19, 940 * p, .038, STEEL);
+    });
+  }
+
+  playWallMount(mounted: boolean): void {
+    this.cue('wall-mount', .36, (t, p) => {
+      const steps = mounted ? [167, 209, 252] : [225, 178, 113];
+      for (const [i, hz] of steps.entries()) this.timber(t + i * .083, hz * p, .071);
+      this.friction(t + .20, .074, 2780, 1400, .077);
+      this.tone(t + .219, 1190 * p, .04, .033);
+    });
+  }
+
+  playTreeFall(pan?: number, gain?: number): void {
+    this.cue('tree-fall', .51, (t, p) => {
+      this.friction(t, .24, 490, 1970, .17, 'bandpass', .06);
+      this.timber(t + .16, 172 * p, .11);
+      this.timber(t + .193, 228 * p, .077);
+      this.friction(t + .22, .49, 3530, 390, .22, 'lowpass', .078);
+      this.impact(t + .36, 105 * p, 42 * p, .29, .12);
+    }, pan, gain);
+  }
+
+  private fallingMasonry(t: number, p: number): void {
+    this.impact(t, 132 * p, 37 * p, .52, .18);
+    for (const [i, beat] of [.14, .31, .42, .52].entries()) {
+      this.impact(t + beat, (198 + 35 * i) * p, 68 * p, .16, .09 - .015 * i);
+      this.friction(t + beat, .10, 1560, 360, .085 - .012 * i);
+    }
+  }
+
+  playBuildingCollapse(pan?: number, gain?: number): void {
+    this.cue('building-collapse', .83, (t, p) => {
+      this.timber(t, 166 * p, .12);
+      this.timber(t + .072, 112 * p, .095);
+      this.friction(t + .06, 1.04, 1720, 95, .31, 'lowpass', .10);
+      this.fallingMasonry(t + .19, p);
+    }, pan, gain);
+  }
+
+  playMonkChant(pan?: number, gain?: number): void {
+    this.cue('monk-chant', 1.8, (t, p) => {
+      this.chantVoice(t, 146.83 * p, 1.48, .095);
+      this.chantVoice(t + .092, 146.83 * 1.5 * p, 1.35, .074);
+    }, pan, gain);
+  }
+
+  playRelicChime(): void {
+    this.cue('relic-chime', 1.05, (t, p) => {
+      for (const [i, hz] of [261.63, 329.63, 392].entries()) this.modes(t + i * .165, hz * p, .064, BELL);
     });
   }
 

@@ -8,6 +8,9 @@ export const BELL: readonly Mode[] = [
   [1, 0.88, 3.4], [2, 0.63, 2.7], [2.012, 0.22, 2.5],
   [2.4, 0.58, 2.05], [3, 0.37, 1.5], [4.18, 0.22, 0.88], [5.43, 0.1, 0.47],
 ];
+// A unit-amplitude input spans three soft-knee widths at maximum drive.
+const IMPACT_CURVE = Float32Array.from({ length: 513 }, (_, i) => Math.tanh((i - 256) * 3 / 256));
+const VOWEL_FORMANTS = [[440, 590, 1], [1240, 940, 0.48]] as const;
 
 function variation(): number {
   return 0.94 + Math.random() * 0.12;
@@ -47,7 +50,7 @@ export class FoleyVoices {
   }
 
   private envelope(source: AudioScheduledSourceNode, time: number, life: number, level: number,
-                   attack = 0.003, filter?: BiquadFilterNode, hold = 0): void {
+                   attack = 0.003, input?: AudioNode, hold = 0, output = input): void {
     const gesture = this.gesture!;
     gesture.sources++;
     level *= gesture.gain;
@@ -57,12 +60,15 @@ export class FoleyVoices {
     if (hold) amp.gain.setValueAtTime(level, time + attack + hold);
     amp.gain.exponentialRampToValueAtTime(level * 0.001, time + life - 0.002);
     amp.gain.linearRampToValueAtTime(0, time + life);
-    if (filter) source.connect(filter).connect(amp);
-    else source.connect(amp);
+    if (input && output) {
+      source.connect(input);
+      output.connect(amp);
+    } else source.connect(amp);
     amp.connect(gesture.pan);
     source.onended = () => {
       source.disconnect();
-      filter?.disconnect();
+      input?.disconnect();
+      if (output !== input) output?.disconnect();
       amp.disconnect();
       if (--gesture.sources === 0) gesture.pan.disconnect();
     };
@@ -75,6 +81,39 @@ export class FoleyVoices {
     this.envelope(osc, time, life, level);
     osc.start(time);
     osc.stop(time + life + 0.006);
+  }
+
+  impact(time: number, hz: number, endHz: number, life: number, level: number, drive = 2): void {
+    const core = this.ctx.createOscillator();
+    core.frequency.setValueAtTime(hz, time);
+    core.frequency.exponentialRampToValueAtTime(endHz, time + life * 0.65);
+    const input = this.ctx.createGain();
+    input.gain.value = Math.max(0, Math.min(3, drive)) / 3;
+    const knee = this.ctx.createWaveShaper();
+    knee.curve = IMPACT_CURVE;
+    knee.oversample = '2x';
+    input.connect(knee);
+    this.envelope(core, time, life, Math.min(0.24, level), 0.002, input, 0, knee);
+    core.start(time);
+    core.stop(time + life + 0.006);
+  }
+
+  chantVoice(time: number, hz: number, life: number, level: number): void {
+    for (const [open, closed, strength] of VOWEL_FORMANTS) {
+      const throat = this.ctx.createOscillator();
+      throat.type = 'sawtooth';
+      throat.frequency.setValueAtTime(hz * 0.992, time);
+      throat.frequency.exponentialRampToValueAtTime(hz, time + 0.16);
+      throat.frequency.exponentialRampToValueAtTime(hz * 0.997, time + life);
+      const mouth = this.ctx.createBiquadFilter();
+      mouth.type = 'bandpass';
+      mouth.Q.value = 2.6;
+      mouth.frequency.setValueAtTime(open, time);
+      mouth.frequency.exponentialRampToValueAtTime(closed, time + life * 0.8);
+      this.envelope(throat, time, life, level * strength, 0.14, mouth, life * 0.46);
+      throat.start(time);
+      throat.stop(time + life + 0.006);
+    }
   }
 
   modes(time: number, base: number, level: number, modes: readonly Mode[]): void {
