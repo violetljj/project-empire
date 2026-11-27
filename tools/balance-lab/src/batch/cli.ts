@@ -5,13 +5,16 @@ import { AIDifficultySchema } from '@empire/contracts';
 import { runBatch } from './pool.js';
 import { mergeShardFiles, shardRange } from './shards.js';
 import { shardSourceDigest } from './shard-source.js';
-import { batchReport, compareBatch, readBatchBaseline, saveBatchReport, scheduleConfig } from './report.js';
-import { outcomes, type BatchConfig } from './types.js';
+import { batchReport, checkSummary, compareBatch, readBatchBaseline, saveBatchReport, scheduleConfig } from './report.js';
+import type { BatchConfig } from './types.js';
 
 const help = `pnpm sim:batch [--mode skirmish|engine|rts] [--matches N] [--workers N]
   skirmish 事件驱动的简化地面小队战，默认 10000 局，800 tick 上限。
   engine   正式 SimEngine 的平地小队战，默认 32 局，800 tick 上限。
   rts      正式 SimEngine 和战争迷雾 AI，64×64 开阔平原，默认 2 局，36000 tick 上限。
+  --until-victory  RTS 逐局推进到官方胜利，默认不限 tick。另给 --ticks N 时，触顶未完赛会报错退出。
+  --host local=4  在指定主机上运行正式终局，可重复（如 --host user@worker=8），主机进程通过 SSH 启动。
+  --deadline-seconds N  正式终局整批墙钟验收时限，超时停止所有工作进程并报告实际完赛数。
   --units spearman,knight --budget 1000     小队战 A/B 兵种与各自的资源预算
   --civs aegis_kingdom,steppe_khanate --difficulty standard   RTS 文明与难度
   --seed 202611 --ticks N --hp knight=150   初始种子、每局上限、临时生命值（可重复）
@@ -42,7 +45,8 @@ async function main(): Promise<void> {
   const { values: v } = parseArgs({ options: {
     mode: string, matches: string, workers: string, seed: string, ticks: string, units: string,
     budget: string, civs: string, difficulty: string, calibrate: string, json: string, compare: string,
-    shard: string, merge: { type: 'string', multiple: true },
+    shard: string, merge: { type: 'string', multiple: true }, 'until-victory': { type: 'boolean' },
+    host: { type: 'string', multiple: true }, 'deadline-seconds': string,
     hp: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' },
   } });
   if (v.help) { console.log(help); return; }
@@ -63,12 +67,17 @@ async function main(): Promise<void> {
   }
   const mode = v.mode ?? 'skirmish';
   if (mode !== 'skirmish' && mode !== 'engine' && mode !== 'rts') throw new Error('未知模式 ' + mode);
+  const untilVictory = v['until-victory'];
+  if (untilVictory && mode !== 'rts') throw new Error('--until-victory 仅用于 rts');
   if (mode === 'rts' && (v.units !== undefined || v.budget !== undefined)) throw new Error('--units/--budget 用于小队战');
   if (mode !== 'rts' && (v.civs !== undefined || v.difficulty !== undefined)) throw new Error('--civs/--difficulty 用于 rts');
   if (v.calibrate !== undefined && mode !== 'skirmish') throw new Error('--calibrate 用于 skirmish');
   const matches = integer(v.matches ?? ({ skirmish: '10000', engine: '32', rts: '2' })[mode], 'matches');
   const range = v.shard === undefined ? { start: 0, end: matches } : shardRange(matches, v.shard);
   const localMatches = range.end - range.start;
+  if (v.host && !untilVictory) throw new Error('--host 需要 --mode rts --until-victory');
+  const deadline = v['deadline-seconds'] === undefined ? undefined : integer(v['deadline-seconds'], 'deadline-seconds', 1, 2147483);
+  if (deadline && !untilVictory) throw new Error('--deadline-seconds 仅用于正式终局赛程');
   if (v.shard && v.compare) throw new Error('请在合并完整赛程时用 --compare 对比');
   const calibrateCount = v.calibrate === undefined ? (mode === 'skirmish' ? Math.min(16, localMatches) : 0)
     : integer(v.calibrate, 'calibrate', 0, localMatches);
@@ -84,20 +93,25 @@ async function main(): Promise<void> {
   // At this batch size a single warm event loop is cheaper than starting TS workers.
   const defaultWorkers = mode === 'skirmish' ? Math.ceil(localMatches / 25000) : localMatches;
   const suggested = Math.min(8, Math.max(1, available - 2), defaultWorkers);
+  const requested = v.workers === undefined ? undefined : integer(v.workers, 'workers');
+  const hosts = v.host && (await import('./fleet.js')).fleetSlots(v.host, Math.min(requested ?? localMatches, localMatches));
   const config: BatchConfig = {
-    mode, matches, units, workers: Math.min(integer(v.workers ?? String(suggested), 'workers'), localMatches, available),
+    mode, matches, units, workers: hosts?.length ?? Math.min(requested ?? suggested, localMatches, available),
     seed: integer(v.seed ?? '202611', 'seed', 0, 0xffffffff),
-    ticks: integer(v.ticks ?? (mode === 'rts' ? '36000' : '800'), 'ticks'),
+    ticks: untilVictory && v.ticks === undefined ? null : integer(v.ticks ?? (mode === 'rts' ? '36000' : '800'), 'ticks'),
+    untilVictory,
     budget: integer(v.budget ?? '1000', 'budget'), hp: Object.fromEntries(hp),
     civs: pair(v.civs ?? 'aegis_kingdom,steppe_khanate', 'civs'),
     difficulty: AIDifficultySchema.parse(v.difficulty ?? 'standard'),
   };
   const sides = mode === 'rts' ? config.civs : units;
-  if (!Number.isSafeInteger(matches * config.ticks)) throw new Error('总模拟 tick 超出安全整数范围');
+  if (config.ticks !== null && !Number.isSafeInteger(matches * config.ticks)) throw new Error('总模拟 tick 超出安全整数范围');
   const baseline = v.compare ? await readBatchBaseline(v.compare, scheduleConfig(config)) : undefined;
   const sourceDigest = v.shard ? await shardSourceDigest() : undefined;
   const start = performance.now();
-  console.log(`[sim:batch] ${mode}  A=${sides[0]}  B=${sides[1]}  ${localMatches} 局 / ${Math.ceil(localMatches / 2)} 种子 / ${config.workers} 线程 / 上限 ${config.ticks} tick`);
+  const stop = untilVictory ? '官方胜利' + (config.ticks === null ? '（不限 tick）' : `（保护上限 ${config.ticks} tick）`)
+    : `上限 ${config.ticks} tick`;
+  console.log(`[sim:batch] ${mode}  A=${sides[0]}  B=${sides[1]}  ${localMatches} 局 / ${Math.ceil(localMatches / 2)} 种子 / ${config.workers} 线程 / ${stop}`);
   if (v.shard) console.log(`分片 ${v.shard}，完整赛程 ${matches} 局，本片全局区间 [${range.start}, ${range.end})`);
   let squads;
   if (mode !== 'rts') {
@@ -111,13 +125,21 @@ async function main(): Promise<void> {
     console.log(`每方预算 ${config.budget}；` + squads.map(s => `${s.count} × ${s.id}（${s.hp} HP，支出 ${s.spent}）`).join(' vs '));
   }
   if (mode === 'skirmish') console.log('简化平地交战：按单位结算伤害与弹道，省略寻路、碰撞和特殊战技；可用 --calibrate 核对。');
-  const summary = await runBatch(config, done => {
+  const fleetHosts = hosts ?? (deadline === undefined ? undefined : Array<string>(config.workers).fill('local'));
+  const fleet = fleetHosts && await (await import('./fleet.js')).runFleet(config, range, fleetHosts,
+    done => console.error(`[sim:batch] 已正式完赛 ${done}/${localMatches} 局，分配了 ${fleetHosts.length} 个节点进程`),
+    deadline === undefined ? undefined : start + deadline * 1000);
+  const summary = fleet?.summary ?? await runBatch(config, (done, active) => {
+    if (active) {
+      console.error(`[sim:batch] 已完赛 ${done}/${localMatches} 局；运行中 index=${active.index} seed=${active.seed} tick=${active.tick}`);
+      return;
+    }
     const seconds = (performance.now() - start) / 1000;
     const remainingSeconds = Math.ceil(seconds * (localMatches - done) / done);
     console.error(`[sim:batch] ${done}/${localMatches} 局，约剩 ${remainingSeconds} s`);
   }, range);
   const elapsed = (performance.now() - start) / 1000;
-  if (outcomes.reduce((n, key) => n + summary.counts[key], 0) !== localMatches) throw new Error('汇总局数不完整');
+  checkSummary(summary, localMatches, range.start);
   const { a, b, draw, limitA, limitB, limitDraw } = summary.counts;
   console.log(`分出胜负  A 胜 ${a} / B 胜 ${b} / 平 ${draw}；打满上限  A 领先 ${limitA} / B 领先 ${limitB} / 同分 ${limitDraw}`);
   console.log(`平均 ${(summary.ticks / localMatches).toFixed(1)} tick，每局存活 A ${(summary.aRemaining / localMatches).toFixed(2)} / B ${(summary.bRemaining / localMatches).toFixed(2)}`);
@@ -131,7 +153,8 @@ async function main(): Promise<void> {
   }
   const timing = { workers: config.workers, batchSeconds: elapsed, matchesPerSecond: rate,
     ...(mode === 'rts' && { officialMatches, officialMatchesPerSecond }) };
-  const report = { ...batchReport(config, summary), timing, squads, ...(v.shard && { shard: range, sourceDigest }) };
+  const report = { ...batchReport(config, summary), timing, squads,
+    ...(fleet && { kernelSha256: fleet.kernelSha256 }), ...(v.shard && { shard: range, sourceDigest }) };
   if (baseline) {
     const diff = compareBatch(baseline, report);
     console.log(diff.length ? diff.join('\n') : '与基线一致（汇总与逐局结果指纹）。');

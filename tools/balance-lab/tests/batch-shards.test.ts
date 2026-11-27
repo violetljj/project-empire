@@ -62,3 +62,33 @@ it('restores the full batch from unordered shards and rejects gaps, overlaps and
     await rm(dir, { recursive: true });
   }
 });
+
+it('preserves uncapped official-victory schedules and rejects mixed limits or nonterminal counts', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'empire-rts-shards-'));
+  try {
+    const natural: BatchConfig = { ...config, mode: 'rts', matches: 4, untilVictory: true, ticks: null };
+    const write = async (start: number, cfg: BatchConfig, corrupt = false) => {
+      const summary = emptySummary();
+      for (let i = start; i < start + 2; i++) addResult(summary, i, { outcome: 'a', ticks: 7, aRemaining: 1, bRemaining: 0 });
+      const report = { ...batchReport(cfg, summary), shard: { start, end: start + 2 }, sourceDigest: 'a'.repeat(64) };
+      if (corrupt) {
+        summary.counts.a = 0; summary.counts.limitA = 2;
+        summary.firstIndex = { limitA: start };
+      }
+      const path = join(dir, String(start) + '.json');
+      await saveBatchReport(path, report);
+      return path;
+    };
+    const first = await write(0, natural);
+    const second = await write(2, natural);
+    expect((await mergeShardFiles([first, second])).fixture).toMatchObject({ untilVictory: true, ticks: null });
+    await write(2, { ...natural, ticks: 500 });
+    await expect(mergeShardFiles([first, second])).rejects.toThrow(/分片赛程/);
+    await write(2, { ...natural, ticks: 500, untilVictory: false });
+    await expect(mergeShardFiles([first, second])).rejects.toThrow(/分片赛程/);
+    await write(2, natural, true);
+    await expect(mergeShardFiles([first, second])).rejects.toThrow(/未完赛/);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});

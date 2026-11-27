@@ -6,11 +6,18 @@ import { outcomes, type BatchConfig, type BatchSummary, type Outcome } from './t
 export function scheduleConfig(config: BatchConfig) {
   const { mode, matches, seed, ticks, civs, difficulty, units, budget } = config;
   const base = { matches, seed, ticks };
-  return mode === 'rts' ? { mode, ...base, civs, difficulty } : { mode, ...base, units, budget };
+  return mode === 'rts' ? { mode, ...base, civs, difficulty, ...(config.untilVictory && { untilVictory: true as const }) }
+    : { mode, ...base, units, budget };
 }
 
 export function batchReport(config: BatchConfig, summary: BatchSummary) {
+  if (config.untilVictory) checkOfficialOnly(summary);
   return { version: 1 as const, fixture: scheduleConfig(config), hp: config.hp, summary };
+}
+
+export function checkOfficialOnly(summary: BatchSummary): void {
+  const { limitA, limitB, limitDraw } = summary.counts;
+  if (limitA || limitB || limitDraw) throw new Error('自然终局报告包含到时未完赛的对局');
 }
 
 type BatchReport = ReturnType<typeof batchReport>;
@@ -66,6 +73,7 @@ export async function readBatchBaseline(path: string, fixture: BatchReport['fixt
   }
   const before = input.summary;
   checkSummary(before, fixture.matches);
+  if (fixture.mode === 'rts' && fixture.untilVictory) checkOfficialOnly(before);
   return before;
 }
 

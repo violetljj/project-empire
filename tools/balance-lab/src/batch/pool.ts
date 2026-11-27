@@ -1,7 +1,7 @@
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { addResult, emptySummary, mergeSummary } from './summary.js';
-import type { BatchConfig, BatchResult, BatchSummary } from './types.js';
+import type { ActiveMatch, BatchConfig, BatchResult, BatchSummary } from './types.js';
 
 const progressIntervalMs = 3000;
 
@@ -10,22 +10,22 @@ export interface BatchRange {
   end: number;
 }
 
-async function makeRunner(config: BatchConfig): Promise<(index: number) => BatchResult> {
+async function makeRunner(config: BatchConfig, active?: (match: ActiveMatch) => void): Promise<(index: number) => BatchResult> {
   if (config.mode === 'skirmish') {
     const { makeSkirmish } = await import('./skirmish.js');
     return makeSkirmish(config);
   }
   const { makeEngineRunner, makeRtsRunner } = await import('./engine.js');
-  return config.mode === 'rts' ? makeRtsRunner(config) : makeEngineRunner(config);
+  return config.mode === 'rts' ? makeRtsRunner(config, active) : makeEngineRunner(config);
 }
 
 // Each isolate initializes the rules once and keeps its counters local. The shared
 // cursor counts chunks, not games, so even very cheap games avoid per-game messaging.
 export async function runLane(
   config: BatchConfig, range: BatchRange, chunkSize: number, cursor?: Int32Array,
-  advance?: (completedSinceLastUpdate: number) => void,
+  advance?: (completedSinceLastUpdate: number) => void, active?: (match: ActiveMatch) => void,
 ): Promise<BatchSummary> {
-  const run = await makeRunner(config);
+  const run = await makeRunner(config, active);
   const summary = emptySummary();
   const stride = config.mode === 'skirmish' ? 128 : 1;
   let pending = 0;
@@ -51,7 +51,7 @@ export async function runLane(
 }
 
 export async function runBatch(
-  config: BatchConfig, onProgress?: (done: number) => void, range: BatchRange = { start: 0, end: config.matches },
+  config: BatchConfig, onProgress?: (done: number, active?: ActiveMatch) => void, range: BatchRange = { start: 0, end: config.matches },
 ): Promise<BatchSummary> {
   if (!Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
     range.start < 0 || range.start > range.end || range.end > config.matches) {
@@ -64,38 +64,46 @@ export async function runBatch(
     if (!onProgress) return runLane(config, range, count);
     // This lane runs synchronously; a timer cannot fire while it is simulating.
     let done = 0, next = performance.now() + progressIntervalMs;
-    return runLane(config, range, count, undefined, delta => {
-      done += delta;
+    const report = (match?: ActiveMatch) => {
       const now = performance.now();
       if (now >= next && done < count) {
-        onProgress(done);
+        onProgress(done, match);
         next = now + progressIntervalMs;
       }
-    });
+    };
+    return runLane(config, range, count, undefined, delta => { done += delta; report(); }, report);
   }
   // Slot 0 allocates work. Slot 1, when requested, counts only completed games.
   const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * (onProgress ? 2 : 1)));
-  const chunkSize = Math.ceil(count / (lanes * 16));
+  // Natural finishes have very different lengths. A slow game should not reserve
+  // any future fixtures while other lanes are available to run them.
+  const chunkSize = config.untilVictory ? 1 : Math.ceil(count / (lanes * 16));
   const workers: Worker[] = [];
   let reportTimer: ReturnType<typeof setInterval> | undefined;
   try {
-    const jobs = Array.from({ length: lanes }, () => new Promise<BatchSummary>((resolve, reject) => {
+    const activeMatches = new Map<number, ActiveMatch>();
+    const jobs = Array.from({ length: lanes }, (_, lane) => new Promise<BatchSummary>((resolve, reject) => {
       const worker = new Worker(new URL('./worker.mjs', import.meta.url), {
         workerData: { config, chunkSize, cursor, range }, execArgv: [],
       });
       workers.push(worker);
       worker.once('error', reject);
       worker.once('exit', code => reject(new Error(`Batch worker exited before returning results (code ${code})`)));
-      worker.once('message', resolve);
+      worker.on('message', (msg: BatchSummary | { active: ActiveMatch }) => {
+        if ('active' in msg) activeMatches.set(lane, msg.active);
+        else { activeMatches.delete(lane); resolve(msg); }
+      });
     }));
     const parts = await new Promise<BatchSummary[]>((resolve, reject) => {
       if (onProgress) {
         let last = 0;
         reportTimer = setInterval(() => {
           const done = Atomics.load(cursor, 1);
-          if (done === last || done === count) return;
+          if (done === count) return;
+          const match = done === last ? activeMatches.values().next().value : undefined;
+          if (done === last && !match) return;
           last = done;
-          try { onProgress(done); } catch (cause) { reject(cause); }
+          try { onProgress(done, match); } catch (cause) { reject(cause); }
         }, progressIntervalMs);
       }
       Promise.all(jobs).then(resolve, reject);

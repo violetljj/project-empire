@@ -1,11 +1,12 @@
 import { BASE_CONTENT_PACK, ContentRegistry } from '../../../../packages/data/src/index.js';
 import { SimEngine } from '../../../../packages/sim/src/engine.js';
 import { generateStarterMap } from '../../../../packages/sim/src/mapgen/starter-map.js';
+import type { SimInitConfig } from '../../../../packages/sim/src/types.js';
 import { baselineRegistry, fight } from '../matchups.js';
 import { chooseForce } from '../force.js';
 import { formation } from './deployment.js';
 import { planFixture } from './fixture.js';
-import type { BatchConfig, BatchResult } from './types.js';
+import type { ActiveMatch, BatchConfig, BatchResult } from './types.js';
 
 function configuredRegistry(hp: Record<string, number>): ContentRegistry {
   const registry = new ContentRegistry([BASE_CONTENT_PACK]);
@@ -27,6 +28,8 @@ function outcome(aAdvantage: number, timed: boolean): BatchResult['outcome'] {
 }
 
 export function makeEngineRunner(config: BatchConfig): (index: number) => BatchResult {
+  const ticks = config.ticks;
+  if (ticks === null || config.untilVictory) throw new Error('小队交战需要固定 tick 上限');
   const registry = configuredRegistry(config.hp);
   const a = chooseForce(registry, config.units[0], config.budget);
   const b = chooseForce(registry, config.units[1], config.budget);
@@ -36,7 +39,7 @@ export function makeEngineRunner(config: BatchConfig): (index: number) => BatchR
     const tiles = formation(fixture, a.count, b.count);
     const aWest = fixture.aWest;
     const round = fight(neutral, aWest ? a : b, aWest ? b : a, {
-      seed: fixture.seed, ticks: config.ticks,
+      seed: fixture.seed, ticks,
       west: aWest ? tiles.a : tiles.b, east: aWest ? tiles.b : tiles.a,
     });
     const advantage = round.winner === a ? 1 : round.winner === b ? -1 : 0;
@@ -48,21 +51,44 @@ export function makeEngineRunner(config: BatchConfig): (index: number) => BatchR
   };
 }
 
-export function makeRtsRunner(config: BatchConfig): (index: number) => BatchResult {
+function playRts(registry: ContentRegistry, init: SimInitConfig, config: BatchConfig, index: number,
+  active?: (game: ActiveMatch) => void) {
+  if (!config.untilVictory) {
+    if (config.ticks === null) throw new Error('定时 RTS 对局需要 tick 上限');
+    const game = new SimEngine(registry, init);
+    while (game.tick < config.ticks && !game.officialResult) game.step();
+    return game;
+  }
+  const game = SimEngine.forSettlement(registry, init);
+  active?.({ index, seed: init.seed, tick: game.tick });
+  while (!game.officialResult) {
+    const next = game.tick + 2048;
+    game.runUntilVictory(config.ticks === null ? next : Math.min(next, config.ticks));
+    if (game.officialResult) break;
+    const where = `index=${index} seed=${init.seed} tick=${game.tick}`;
+    if ([...game.players.values()].every(player => player.defeated)) {
+      throw new Error(`双方都已战败，无法触发正式胜利（${where}）`);
+    }
+    if (config.ticks !== null && game.tick >= config.ticks) {
+      throw new Error(`达到 --ticks 保护上限仍无正式胜利（${where}）`);
+    }
+    active?.({ index, seed: init.seed, tick: game.tick });
+  }
+  return game;
+}
+
+export function makeRtsRunner(config: BatchConfig, active?: (game: ActiveMatch) => void): (index: number) => BatchResult {
   const registry = configuredRegistry(config.hp);
   for (const civ of config.civs) registry.getCivilization(civ);
   return index => {
     const { seed, aWest } = planFixture(config.seed, index);
     const map = generateStarterMap({ templateId: 'open_plains', seed, width: 64, height: 64, playerCount: 2 });
     const civs = aWest ? config.civs : [config.civs[1], config.civs[0]];
-    const sim = new SimEngine(registry, { map, seed, players: civs.map((civId, playerId) => ({
+    const sim = playRts(registry, { map, seed, players: civs.map((civId, playerId) => ({
       playerId, civId, team: playerId, colorIndex: playerId, name: civId, isAI: true, aiDifficulty: config.difficulty,
-    })) });
+    })) }, config, index, active);
     const a = sim.players.get(aWest ? 0 : 1)!;
     const b = sim.players.get(aWest ? 1 : 0)!;
-    while (sim.tick < config.ticks && !sim.officialResult) {
-      sim.step();
-    }
     const ending = sim.officialResult;
     const advantage = ending
       ? Number(ending.winnerTeam === a.team) - Number(ending.winnerTeam === b.team)

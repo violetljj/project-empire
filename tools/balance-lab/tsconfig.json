@@ -1,6 +1,15 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "noEmit": true, "composite": false },
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "paths": {
+      "@empire/contracts": ["../../packages/contracts/src/index.ts"],
+      "@empire/math": ["../../packages/math/src/index.ts"],
+      "@empire/data": ["../../packages/data/src/index.ts"],
+      "@empire/sim": ["../../packages/sim/src/index.ts"]
+    }
+  },
   "include": ["src", "tests"],
   "references": [
     { "path": "../../packages/contracts" },

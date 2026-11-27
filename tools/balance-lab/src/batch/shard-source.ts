@@ -11,7 +11,7 @@ const sourceDirs = ['packages/contracts/src', 'packages/math/src', 'packages/dat
 // A baseline comparison deliberately permits different revisions. Shards of one
 // dataset must instead have run the same code, dependency lock and Node version.
 export async function shardSourceDigest(): Promise<string> {
-  const files = ['pnpm-lock.yaml', 'tools/balance-lab/tsconfig.quick.json'];
+  const files = ['pnpm-lock.yaml', 'tsconfig.base.json', 'tools/balance-lab/tsconfig.json', 'tools/balance-lab/tsconfig.quick.json'];
   for (const dir of sourceDirs) {
     for (const name of await readdir(join(root, dir), { recursive: true })) {
       if (/\.(?:m?[jt]s|json)$/.test(name)) files.push(dir + '/' + name.replaceAll('\\', '/'));

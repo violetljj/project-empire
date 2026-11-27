@@ -99,6 +99,9 @@ pnpm sim:batch --mode engine --matches 2000 --units spearman,knight --hp knight=
 # 检验 AI 改动：两边同难度、两张图各换边，允许自然结束；扩大赛程可增加 --matches
 pnpm sim:batch --mode rts --matches 4 --ticks 36000 --difficulty standard --seed 202611 --workers 4
 
+# 从标准开局一直跑到官方胜利；每个种子换边，所有局均须正式结算才出报告
+pnpm sim:batch --mode rts --until-victory --matches 1000 --workers 8 --seed 202611 --json tmp/batch/official.json
+
 # 定位单处变化：门洞通过率、迷雾情报下的补兵决策、单组兵种参数
 pnpm sim:quick nav
 pnpm sim:quick ai
@@ -112,10 +115,20 @@ pnpm sim:quick combat --units spearman,knight --hp knight=180
 长赛程可以分机器或分时段运行。下面两条模拟命令共覆盖 10,000 局，各自处理 5,000 局；两台机器使用同一份仿真源码、锁文件和 Node 版本。某片中断只需重跑该片。收齐报告后执行合并命令，工具校验源码指纹、赛程连续性和计数，重复、缺失或配置不一致的分片均会报错。
 
 ```powershell
-pnpm sim:batch --mode rts --matches 10000 --ticks 36000 --shard 1/2 --json tmp/batch/p1.json
-pnpm sim:batch --mode rts --matches 10000 --ticks 36000 --shard 2/2 --json tmp/batch/p2.json
+pnpm sim:batch --mode rts --until-victory --matches 10000 --shard 1/2 --json tmp/batch/p1.json
+pnpm sim:batch --mode rts --until-victory --matches 10000 --shard 2/2 --json tmp/batch/p2.json
 pnpm sim:batch --merge tmp/batch/p1.json --merge tmp/batch/p2.json --json tmp/batch/combined.json
 ```
+
+`--until-victory` 默认不限时。可另给 `--ticks N` 作为诊断上限，触顶仍未产生正式结果时整批报错，输出原始 seed、index 和 tick。双方均已战败且无法再产生胜方时也会报错。其他有存活方的僵局会继续按游戏规则推进。交互游戏、录像和无人值守对局共用同一套逐 tick 系统；结算模式只保存本局必需状态，调试录像可按同种子、席位和配置在录制模式下重跑。
+
+有多台机器时可让一个进程统一派局。下面的 `sim-a` 是要替换的 SSH 主机名，每台工作机需要 Node.js 22 或更新版本，远程节点需要事先配好免交互 SSH 登录和主机密钥。本机把当前仿真源码、内容包和 AI 打包一次，走 SSH 标准输入发给所列节点。每个工作进程每次领一局，按全局编号返回结果，报告附仿真包的 SHA-256。批次用时包括打包、启动和收齐结果。
+
+```powershell
+pnpm sim:batch --mode rts --until-victory --matches 10000 --host local=6 --host sim-a=16 --json tmp/batch/fleet.json
+```
+
+要验证“10 秒产出 10,000 个正式赛果”，在上述命令中添加 `--deadline-seconds 10`。计时包括仿真包构建、工作进程启动和对局计算。超时时会退出并显示已正式结束的场数，只有整批成功才写结果报告。
 
 #### 录像与全量遥测
 

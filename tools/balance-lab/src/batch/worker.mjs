@@ -8,4 +8,5 @@ register({ tsconfig: fileURLToPath(new URL('../../tsconfig.quick.json', import.m
 const { runLane } = await import('./pool.ts');
 const { config, chunkSize, cursor, range } = workerData;
 const advance = cursor.length > 1 ? delta => Atomics.add(cursor, 1, delta) : undefined;
-parentPort.postMessage(await runLane(config, range, chunkSize, cursor, advance));
+const active = advance && config.untilVictory ? match => parentPort.postMessage({ active: match }) : undefined;
+parentPort.postMessage(await runLane(config, range, chunkSize, cursor, advance, active));
