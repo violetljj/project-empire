@@ -5,13 +5,17 @@ export interface BatchConfig {
   matches: number;
   seed: number;
   workers: number;
-  ticks: number;
+  /** Null is an uncapped official-victory run. Finite ticks are a watchdog in that mode. */
+  ticks: number | null;
+  untilVictory?: boolean;
   units: [string, string];
   budget: number;
   hp: Record<string, number>;
   civs: [string, string];
   difficulty: AIDifficulty;
 }
+
+export interface ActiveMatch { index: number; seed: number; tick: number }
 
 export const outcomes = ['a', 'b', 'draw', 'limitA', 'limitB', 'limitDraw'] as const;
 export type Outcome = typeof outcomes[number];
@@ -22,6 +26,8 @@ export interface BatchResult {
   aRemaining: number;
   bRemaining: number;
 }
+
+export interface ActiveMatch { index: number; seed: number; tick: number }
 
 export interface BatchSummary {
   counts: Record<Outcome, number>;

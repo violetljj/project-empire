@@ -160,6 +160,8 @@ function fight(a: Army, b: Army, aWest: boolean, horizon: number): BatchResult {
  * flanking, veteran ranks, heals, civilization effects or micro. Single-target
  * volleys use the game's per-projectile armor calculation and retain their target. */
 export function makeSkirmish(config: BatchConfig): (index: number) => BatchResult {
+  const ticks = config.ticks;
+  if (ticks === null || config.untilVictory) throw new Error('小队交战需要固定 tick 上限');
   const registry = new ContentRegistry([BASE_CONTENT_PACK]);
   const [idA, idB] = config.units;
   const aSquad = chooseForce(registry, idA, config.budget);
@@ -169,6 +171,6 @@ export function makeSkirmish(config: BatchConfig): (index: number) => BatchResul
   return index => {
     const fixture = planFixture(config.seed, index);
     const tiles = formation(fixture, a.count, b.count);
-    return fight(deploy(a, tiles.a), deploy(b, tiles.b), fixture.aWest, config.ticks);
+    return fight(deploy(a, tiles.a), deploy(b, tiles.b), fixture.aWest, ticks);
   };
 }

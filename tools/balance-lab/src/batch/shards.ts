@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { AIDifficultySchema } from '../../../../packages/contracts/src/ai.js';
-import { type batchReport, checkSummary } from './report.js';
+import { type batchReport, checkOfficialOnly, checkSummary } from './report.js';
 import { emptySummary, mergeSummary } from './summary.js';
 import { outcomes } from './types.js';
 
@@ -37,8 +37,9 @@ function pair(value: unknown): value is [string, string] {
 }
 
 function isFixture(value: unknown): value is BatchReport['fixture'] {
-  if (!record(value) || !integer(value.matches, 1) || !integer(value.ticks, 1) ||
-      !integer(value.seed) || value.seed > 0xffffffff) return false;
+  if (!record(value) || !integer(value.matches, 1) || !integer(value.seed) || value.seed > 0xffffffff) return false;
+  if (value.untilVictory !== undefined && !(value.untilVictory === true && value.mode === 'rts')) return false;
+  if (!integer(value.ticks, 1) && !(value.untilVictory === true && value.ticks === null)) return false;
   if (value.mode === 'rts') return pair(value.civs) && AIDifficultySchema.safeParse(value.difficulty).success;
   return (value.mode === 'skirmish' || value.mode === 'engine') && pair(value.units) && integer(value.budget, 1);
 }
@@ -63,6 +64,7 @@ function readShard(input: unknown): BatchShardReport {
   }
   const summary = input.summary;
   checkSummary(summary, end - start, start);
+  if (input.fixture.mode === 'rts' && input.fixture.untilVictory) checkOfficialOnly(summary);
   const indexSet = new Set(Object.values(summary.firstIndex));
   if (Object.keys(summary.counts).length !== outcomes.length ||
       outcomes.some(key => (summary.counts[key] > 0) !== Object.hasOwn(summary.firstIndex, key)) ||
