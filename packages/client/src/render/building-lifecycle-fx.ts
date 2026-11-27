@@ -575,7 +575,7 @@ export class BuildingLifecycleFx {
     this.gate = gateRigs.get(model);
   }
 
-  sync(e: EntityRenderState, visible: boolean): boolean {
+  sync(e: EntityRenderState, visible: boolean, viewerPlayerId = 0): boolean {
     const progress = e.constructionProgress ?? 1;
     let changed = this.progress !== progress;
     if (progress < 1) {
@@ -595,7 +595,7 @@ export class BuildingLifecycleFx {
       this.clip = undefined;
       this.surface.setClipPlane(null);
       // The local player's completion event already supplies its gold dust and sound.
-      if (visible && e.ownerId !== 0) {
+      if (visible && e.ownerId !== viewerPlayerId) {
         const { x, y, z } = this.root.position;
         this.vfx.spawnBuildingComplete(x, y, z);
       }

@@ -1,4 +1,5 @@
-import type { ClientNetMessage, NetRoomConfig, NetRoomState, NetSeatState } from '@empire/contracts';
+import { TEAM_COLORS, type ClientNetMessage, type MapTemplateDef, type NetRoomConfig, type NetRoomState, type NetSeatState } from '@empire/contracts';
+import { SeededRng } from '@empire/math';
 import type { ContentRegistry } from '@empire/data';
 import { campaignDialog } from './campaign-heraldry.js';
 import { MAP_SIZES } from './lobby-roster.js';
@@ -25,6 +26,78 @@ function options(select: HTMLSelectElement, choices: Iterable<readonly [string |
   for (const [value, label] of choices) select.add(new Option(label, String(value)));
 }
 
+// Land, contour, canopy and water inks for the small topographic sketch.
+const inks: Record<MapTemplateDef['biome'], [string, string, string, string]> = {
+  temperate: ['#959767','#d8c78c','#4e684d','#679799'],
+  forest: ['#747c55','#b3b487','#354e3b','#62898b'],
+  golden_highland: ['#a38a59','#e3c58b','#53624b','#729595'],
+  riverlands: ['#87966c','#c8c799','#486a51','#53868c'],
+  desert: ['#c69e65','#f0d698','#6c8454','#559c99'],
+  alpine: ['#b2c4be','#f4f0da','#507572','#81a3ab'],
+  archipelago: ['#a0a479','#dbd4a5','#4c745b','#507e89'],
+  mineral_crater: ['#988369','#d6b985','#586249','#657f84'],
+  east_asia_jiangnan: ['#879f86','#c3cea5','#456e60','#6c9b9c'],
+  japanese_sakura: ['#a89984','#e6d3ab','#cf929c','#829d9b'],
+  european_valley: ['#91926a','#d8c89e','#546c52','#648493'],
+  desert_oasis: ['#bd9563','#efd093','#73875b','#5e9d91'],
+  nordic_fjord: ['#bac7c1','#f3ead8','#547777','#547e92'],
+};
+
+/** A terrain schematic. Markers show the room's team arrangement, not surveyed starting coordinates. */
+export function terrainPreview(map: MapTemplateDef, config: NetRoomConfig, seats: readonly NetSeatState[]): string {
+  const [land, contour, forest, water] = inks[map.biome];
+  const rng = new SeededRng(config.seed ^ 0x51a9c3);
+  const teams = new Map<number, number>();
+  const markers = seats.map(s => {
+    const rank = teams.get(s.team) ?? 0;
+    teams.set(s.team, rank + 1);
+    return { seat: s.seatIndex, team: s.team, rank };
+  });
+  if (config.spawnLayout === 'random') {
+    for (let i = markers.length - 1; i > 0; i--) {
+      const j = rng.nextInt(0, i);
+      [markers[i], markers[j]] = [markers[j]!, markers[i]!];
+    }
+  } else markers.sort((a, b) => (config.spawnLayout === 'interleaved' ? a.rank - b.rank : 0) || a.team - b.team || a.seat - b.seat);
+  const sites = markers.map((marker, i) => {
+    const angle = Math.PI * (1.12 + 2 * i / markers.length);
+    return { ...marker, x: Math.round(112 + 81 * Math.cos(angle)), y: Math.round(49 + 32 * Math.sin(angle)) };
+  });
+  const islands = map.biome === 'archipelago';
+  const contours = Array.from({ length: 5 }, (_, i) =>
+    `<path d="M-8 ${20 + i * 6} Q31 ${-14 + i * 4} 62 ${8 + i * 5} T122 ${-9 + i * 4} M92 ${107 - i * 3} Q133 ${63 - i * 5} 174 ${75 - i * 5} T235 ${49 - i * 5}"/>`).join('');
+  const river = (d: string, width: number) => `<path d="${d}" fill="none" stroke="${contour}" stroke-width="${width + 2}"/><path d="${d}" fill="none" stroke="${water}" stroke-width="${width}"/>`;
+  const meander = 'M62 -5C49 17 109 28 90 52S54 76 96 105';
+  let terrain = '';
+  if (islands) {
+    terrain = [...sites, { x:112, y:49 }].map(({ x,y }) =>
+      `<path transform="translate(${x} ${y})" d="M-22 3Q-26-9-9-10Q0-18 14-8Q30-1 17 6Q13 15-3 12Q-18 15-22 3Z" fill="${land}" stroke="${contour}" stroke-width="2"/>`).join('');
+  } else if (map.biome === 'nordic_fjord' || map.id === 'highland_fjords') {
+    terrain = river('M145 -8Q167 9 130 33T106 60Q90 74 61 80', 15) + river('M131 34Q154 29 169 41T207 45', 5);
+  } else if (map.biome === 'desert' || map.biome === 'desert_oasis') {
+    terrain = `<path d="M64 63Q93 22 155 34Q125 35 110 53Q85 76 64 63Z" fill="${water}" stroke="${contour}" stroke-width="3"/>`;
+  } else if (map.biome === 'east_asia_jiangnan') {
+    terrain = river('M9 -4L51 35 70 40 138 102 M131 -5L170 29 175 46 221 77', 5) +
+      river('M-5 88L58 59 95 57 169 28 228 12', 4);
+  } else if (map.biome === 'golden_highland' || map.biome === 'mineral_crater') {
+    terrain = [0,1,2].map(i => `<ellipse cx="112" cy="50" rx="${55 - i * 11}" ry="${29 - i * 6}" fill="none" stroke="${contour}" stroke-width="2"/>`).join('');
+  } else if (map.waterCoveragePercent > 0) {
+    terrain = river(meander, map.waterCoveragePercent >= 18 ? 8 : 3);
+    if (map.biome === 'riverlands') terrain += river('M158 -4Q185 17 154 46T159 104', 6);
+  }
+  const ridges = (map.biome === 'alpine' || map.biome === 'nordic_fjord') ?
+    `<path d="M17 31l19-22 17 18 13-12 20 17 M119 85l18-17 9 8 16-20 27 24" fill="none" stroke="${contour}" stroke-width="4"/>` : '';
+  const grove = (x: number, y: number) => `<g fill="${forest}" transform="translate(${x} ${y})"><path d="M-6 1l3-6 3 6zm5 2 4-8 4 8zM0-2l3-6 3 6z"/></g>`;
+  const woods = (islands ? sites.map(p => [p.x+9, p.y+1]) :
+    [[18,14],[42,22],[175,16],[192,18],[48,83],[175,76],[195,65],[26,68],[151,61],[139,70]])
+    .slice(0, Math.max(3, Math.ceil(map.forestDensityPercent / 4))).map(([x,y]) => grove(x!,y!)).join('');
+  const flags = sites.map(p => `<g data-seat="${p.seat}" transform="translate(${p.x} ${p.y})">
+    <circle r="6.8" fill="${TEAM_COLORS[p.seat]}" stroke="#f4e7bf" stroke-width="1.3"/>
+    <text y="3.1" text-anchor="middle" fill="white" font-size="9" font-weight="bold">${p.seat + 1}</text></g>`).join('');
+  return `<svg viewBox="0 0 224 98" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="224" height="98" fill="${islands ? water : land}"/>
+    <g stroke="${contour}" fill="none" opacity=".46" stroke-width="1">${contours}</g>${terrain}${ridges}${woods}${flags}</svg>`;
+}
+
 export class MultiplayerLobby {
   private readonly dialog = campaignDialog('multiplayer-lobby', 'mp-title', () => this.close());
   private readonly get = <T extends HTMLElement>(selector: string) => this.dialog.querySelector<T>(selector)!;
@@ -32,7 +105,7 @@ export class MultiplayerLobby {
   private localSeat = -1;
   private rows: HTMLElement[] = [];
 
-  constructor(registry: ContentRegistry, private readonly actions: RoomActions) {
+  constructor(private readonly registry: ContentRegistry, private readonly actions: RoomActions) {
     this.dialog.innerHTML = `
       <section class="campaign-book mp-book">
         <header class="campaign-header">
@@ -62,6 +135,8 @@ export class MultiplayerLobby {
                   <button type="submit" id="mp-chat-send">发送</button></form>
               </section>
             </div>
+            <figure class="mp-map-card"><div class="mp-chart"></div><figcaption>
+              <h3></h3><p></p><small></small></figcaption></figure>
             <details id="mp-rules"><summary>开局规则 <span id="mp-map-summary"></span></summary><fieldset class="mp-rules-grid"></fieldset></details>
           </div>
         </div>
@@ -103,9 +178,11 @@ export class MultiplayerLobby {
       input.value = '';
       input.focus();
     };
+    const mapSizes = [...new Set([...MAP_SIZES.keys(), ...Array.from(registry.mapTemplates.values(), m => m.defaultSizeTiles)])]
+      .sort((a, b) => a - b);
     const choices: Partial<Record<Rule, Iterable<readonly [string | number, string]>>> = {
       templateId: Array.from(registry.mapTemplates.values(), m => [m.id, m.displayName]),
-      mapSize: Array.from(MAP_SIZES, ([n, label]) => [n, `${label} · ${n}×${n}`]),
+      mapSize: mapSizes.map(n => [n, [MAP_SIZES.get(n), `${n}×${n}`].filter(Boolean).join(' · ')]),
       victoryMode: Object.entries({ standard: '标准', conquest: '征服', regicide: '弑君' }),
       spawnLayout: Object.entries({ together: '同队同侧', interleaved: '敌我交错', random: '完全随机' }),
       startingAge: Object.entries({ dark: '黑暗', feudal: '封建', castle: '城堡', imperial: '帝王' }),
@@ -129,7 +206,11 @@ export class MultiplayerLobby {
           (!input.value || !Number.isSafeInteger(input.valueAsNumber))) { input.value = String(this.room.config[key]); return; }
         const value = input instanceof HTMLInputElement && input.type === 'checkbox' ? input.checked
           : typeof this.room.config[key] === 'number' ? Number(input.value) : input.value;
-        actions.send({ type: 'update_room_config', config: { [key]: value } });
+        const config = { [key]: value };
+        if (key === 'templateId' || key === 'spawnLayout' || key === 'seed') {
+          this.preview({ ...this.room.config, ...config }, this.room.seats);
+        }
+        actions.send({ type: 'update_room_config', config });
       };
       label.append(input);
       fieldset.append(label);
@@ -137,6 +218,21 @@ export class MultiplayerLobby {
     this.civs = Array.from(registry.civilizations.values(), c => [c.id, c.displayName]);
   }
   private readonly civs: [string, string][];
+
+  private preview(config: NetRoomConfig, seats: NetSeatState[]) {
+    const card = this.get('.mp-map-card');
+    const map = this.registry.mapTemplates.get(config.templateId);
+    card.hidden = !map;
+    if (!map) return;
+    const key = [map.id, config.seed, config.spawnLayout, ...seats.map(s => s.team)].join('/');
+    if (card.dataset.chart === key) return;
+    card.dataset.chart = key;
+    this.get('.mp-chart').innerHTML = terrainPreview(map, config, seats);
+    this.get('.mp-map-card h3').textContent = map.displayName;
+    this.get('.mp-map-card p').textContent = map.description;
+    const layout = { together: '同队同侧', interleaved: '敌我交错', random: '随机分布' }[config.spawnLayout];
+    this.get('.mp-map-card small').textContent = `推荐 ${map.defaultSizeTiles}×${map.defaultSizeTiles} 格 · 出生示意：${layout}`;
+  }
 
   private enter(join: boolean, name: HTMLInputElement, address: HTMLInputElement, code: HTMLInputElement, seatCount: number) {
     const playerName = name.value.trim();
@@ -266,6 +362,7 @@ export class MultiplayerLobby {
     if (!this.dialog.open || room.phase !== 'lobby') return;
     if (this.room?.roomCode !== room.roomCode) this.resetRoom();
     this.room = room;
+    this.preview(room.config, room.seats);
     this.localSeat = yourSeatIndex;
     this.busy(false);
     this.notice();

@@ -1,13 +1,16 @@
 import type { NetRoomState, ServerNetMessage } from '@empire/contracts';
 import { LockstepClient } from '../net/lockstep-client.js';
 import { MultiplayerLobby } from '../ui/multiplayer-lobby.js';
-import { game, registry, showToast } from './game-state.js';
+import { formatChatText, MpChatBar } from '../ui/mp-chat-bar.js';
+import { setMultiplayerArchiveViewer } from '../storage/match-archive.js';
+import { game, registry, showToast, sound } from './game-state.js';
 import '../ui/network-status.css';
 
 export class MultiplayerSession {
   readonly client: LockstepClient;
   readonly lobby: MultiplayerLobby;
   private readonly status = document.createElement('span');
+  private chatBar?: MpChatBar;
   private roomCode = '';
   private connection = 0;
   private warning = false;
@@ -18,6 +21,7 @@ export class MultiplayerSession {
       onMessage: message => this.receive(message),
       onLatency: ms => { this.rtt = Math.round(ms); this.showLatency(); },
       onDisconnect: reason => {
+        this.closeChatBar();
         if (!game.multiplayer) { this.lobby.error(reason, true); return; }
         game.readOnly = true;
         this.alert('房间连接已断开', '可从 F10 返回主页。');
@@ -33,7 +37,10 @@ export class MultiplayerSession {
           if (attempt === this.connection) this.lobby.error(error instanceof Error ? error.message : '连接房间服失败', true);
         }
       },
-      send: message => { if (!this.client.send(message)) this.lobby.error('与房间服的连接已中断', true); },
+      send: message => {
+        const sent = message.type === 'chat' ? this.client.sendChat(message.text) : this.client.send(message);
+        if (!sent) this.lobby.error('与房间服的连接已中断', true);
+      },
       leave: () => this.leave(),
     });
     this.status.id = 'net-status';
@@ -61,20 +68,29 @@ export class MultiplayerSession {
         if (!game.multiplayer) this.lobby.sync(msg.room, msg.yourSeatIndex);
         break;
       case 'chat':
-        this.lobby.chat(msg.senderName, msg.text);
+        sound.playChatChime(msg.text.trim());
+        if (this.chatBar) this.chatBar.showMessage(msg.senderName, formatChatText(msg.text), msg.seatIndex);
+        else this.lobby.chat(msg.senderName, formatChatText(msg.text));
         break;
       case 'error':
         if (game.multiplayer) showToast(msg.message, 'warn');
         else this.lobby.error(msg.message);
         break;
       case 'match_started':
+        this.closeChatBar();
         this.roomCode = msg.room.roomCode;
         this.warning = false;
         delete this.status.dataset.alert;
         this.status.hidden = false;
         this.showLatency();
         this.lobby.hide();
+        setMultiplayerArchiveViewer(msg.yourSeatIndex);
         this.launch(msg.room, msg.yourSeatIndex);
+        this.chatBar = new MpChatBar(document.getElementById('orders-dock')!, text => {
+          if (this.client.sendChat(text)) return true;
+          showToast('聊天消息未能发送，请检查房间连接。', 'warn');
+          return false;
+        });
         break;
       case 'turn_bundle':
         if (game.multiplayer && !game.matchEnded) game.worker?.postMessage(msg);
@@ -91,9 +107,16 @@ export class MultiplayerSession {
     }
   }
 
+  private closeChatBar(): void {
+    this.chatBar?.dispose();
+    this.chatBar = undefined;
+  }
+
   leave(): void {
     this.connection++;
     this.client.close();
+    this.closeChatBar();
+    setMultiplayerArchiveViewer(undefined);
     this.status.hidden = true;
     this.roomCode = '';
     this.warning = false;

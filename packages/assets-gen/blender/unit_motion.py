@@ -1,8 +1,10 @@
 """Shared 24 fps Blender poses. Rig-local +X leans the torso towards Blender -Y."""
-from math import asin, atan2, cos, degrees, hypot, pi, radians, sin, sqrt, tau
+from math import cos, pi, radians, sin, tau
 
 import bpy
 from mathutils import Matrix, Quaternion, Vector
+from unit_ground_actions import chant, ground_stance, strike, work_body
+from unit_mounted_motion import canter, mounted_attack, mounted_idle
 
 
 def ground_fall(rig, last_frame):
@@ -81,29 +83,51 @@ class Pose:
 
 
 # Both hands are already sculpted on a single grip, stock, or bowstring.
-TWO_HANDED = {"archer", "bowman", "repeater_crossbowman", "hand_cannoneer_guard",
+TWO_HANDED = {"archer", "bowman", "royal_longbowman", "cavalry_archer", "steppe_mangudai",
+              "nomad_horse_archer", "repeater_crossbowman", "hand_cannoneer_guard",
               "heavy_crossbowman", "hand_cannoneer", "petard", "king"}
-SHIELD = {"spearman", "skirmisher", "militia", "jaguar_warrior", "eagle_scout"}
+SHIELD = {"spearman", "skirmisher", "militia", "jaguar_warrior", "eagle_scout", "shield_swordsman"}
+
+
+def carry_bounce(p, frame, forward, rise):
+    """Translate both shoulder sockets and any chest-mounted gun together.
+
+    Writing the same armature-space displacement in each joint's rest basis
+    keeps the distance from either hand to the weapon invariant between keys.
+    A bow or weapon parented to a forearm already inherits this motion.
+    """
+    offset = Vector((0, forward, rise))
+    for name in ("Arm.L", "Arm.R", "Weapon"):
+        bone = p.bones.get(name)
+        if bone and bone.parent == p.bones["Chest"]:
+            p.key(name, "location", frame, bone.bone.matrix_local.to_3x3().inverted() @ offset)
 
 
 def idle(p, kind, mounted):
     # Slow weight shift and two breaths. The glance has a short hold independent of respiration.
-    for f, breath, weight, look, flick in [(1,0,0,0,0),(12,.8,.42,0,.1),(20,1,.71,.1,0),
-            (29,.28,.78,.90,.15),(35,0,.49,1,.8),(40,.12,.22,.77,-.42),(48,.70,-.34,.18,0),
-            (54,.92,-.68,-.08,0),(63,.36,-.45,-.12,-.16),(73,0,0,0,0)]:
+    for f, breath, weight, look in [(1,0,0,-.12),(12,.8,.42,-.42),(20,1,.71,-.38),
+            (29,.28,.78,.69),(35,0,.49,1),(40,.12,.22,.92),(48,.70,-.34,.27),
+            (54,.92,-.68,-.46),(63,.36,-.45,-.50),(73,0,0,-.12)]:
         if "Chest" in p.bones:
-            p.move("Chest",f,.005*weight,0,.006*breath)
-            p.key("Chest","scale",f,(1+.015*breath,1+.022*breath,1+.006*breath))
-            p.turn("Chest",f,-2.7*breath,2*weight,2.8*weight)
-            p.turn("Head",f,1.5*breath,-1.4*weight,15*look-2*weight)
-            if kind not in TWO_HANDED and "Weapon" not in p.bones and "UpperString" not in p.bones:
-                p.turn("Arm.R",f,-2.1*breath,0,1.8*weight)
-                p.turn("Fore.R",f,-3.5*breath)
-        if mounted:
-            unit = .34 if kind == "trade_cart" else 1.
-            p.move("Withers",f,z=unit*.005*breath)
-            p.turn("HorseHead",f,4*breath+4*look,0,-5*weight)
-            p.turn("Tail",f,3*breath,0,17*flick)
+            p.move("Chest",f,.009*weight,0,.014*breath)
+            p.key("Chest","scale",f,(1+.016*breath,1+.024*breath,1+.006*breath))
+            p.turn("Chest",f,-4*breath,3.4*weight,5.3*weight)
+            p.turn("Head",f,2.4*breath,-2*weight,19*look-3*weight)
+            if kind in TWO_HANDED or "Weapon" in p.bones or "UpperString" in p.bones:
+                carry_bounce(p,f,-.002*breath,.0035*breath)
+            else:
+                # The scout's sword is a chest socket; its hand follows the chest with it.
+                if "Sword" not in p.bones:
+                    p.turn("Arm.R",f,-3.8*breath,0,3.5*weight)
+                    p.turn("Fore.R",f,-5*breath)
+                p.turn("Arm.L",f,2.8*weight,1.5*breath,-2.5*weight)
+            if not mounted:
+                p.move("Root",f,.009*weight,0,-.008-.003*abs(weight))
+                p.turn("Root",f,0,1.3*weight,-2.2*weight)
+    if mounted:
+        mounted_idle(p,kind)
+    else:
+        ground_stance(p,73)
 
 
 def ground_stride(p):
@@ -127,124 +151,34 @@ def ground_stride(p):
 
 def foot_run(p, kind):
     # Contact, compression, passing, toe-off and recovery. One leg leads by half a cycle.
-    thighs = (-31,-22,-12,0,14,29,38,30,12,-8,-27,-38)
-    knees = (7,10,8,4,0,4,18,35,44,39,24,11)
-    locked = kind in TWO_HANDED or "Weapon" in p.bones
+    thighs = (-29,-21,-11,0,19,34,42,32,13,-9,-30,-36)
+    knees = (8,12,9,4,1,6,22,41,50,43,28,13)
+    carries = kind in TWO_HANDED or "Weapon" in p.bones or "UpperString" in p.bones
     for i in range(13):
         f, t = 1+2*i, tau*i/12
         sway = cos(t)
-        p.turn("Root",f,0,1.7*sway,-4*sway)
-        p.move("Chest",f,.004*sway,0,.0105*(1-cos(2*t)))
-        p.turn("Chest",f,11+cos(2*t),-2*sway,10*sway)
-        p.turn("Head",f,-8-.7*cos(2*t),.6*sway,-5.5*sway)
+        p.turn("Root",f,0,2*sway,-5.5*sway)
+        p.move("Chest",f,.005*sway,0,.012*(1-cos(2*t)))
+        p.turn("Chest",f,13+2.2*cos(2*t),-2.7*sway,13.5*sway)
+        p.turn("Head",f,-9.5-1.8*cos(2*t),1.2*sway,-7.5*sway)
+        if carries:
+            carry_bounce(p,f,.003*sin(2*t),.0045*sin(2*t-.52))
         for leg,side in ((i,"R"),(i+6,"L")):
             k = leg % 12
             p.turn("Thigh."+side,f,thighs[k])
             p.turn("Shin."+side,f,knees[k])
-            if locked:
+            if carries:
                 continue
-            swing = -thighs[k]/38
+            swing = -thighs[k]/42
             # Spear and shield stay close to the body; compensate a long shaft at the elbow.
             if kind in SHIELD or kind == "monk":
-                arm = (9 if side=="L" else 13)*swing
+                arm = (17 if side=="L" else 20)*swing
                 p.turn("Arm."+side,f,arm)
                 p.turn("Fore."+side,f,-7-.74*arm)
             else:
-                p.turn("Arm."+side,f,26*swing)
-                p.turn("Fore."+side,f,-37+15*swing)
+                p.turn("Arm."+side,f,33*swing)
+                p.turn("Fore."+side,f,-34-17*thighs[(k-1)%12]/42)
     ground_stride(p)
-
-
-def hoof_bind(p, name):
-    mesh = next(obj for obj in p.rig.children if obj.type == "MESH")
-    lower = name+".lower"
-    group = mesh.vertex_groups[lower].index
-    foot = [v.co.copy() for v in mesh.data.vertices if any(w.group==group and w.weight>.5 for w in v.groups)]
-    hip,knee = (p.bones[n].bone.head_local for n in (name,lower))
-    depth = hip.z-min(v.z for v in foot)
-    sole = [v for v in foot if v.z < hip.z-.90*depth]
-    center = sum(sole,Vector())/len(sole)
-    return hip,knee,center,sole,depth
-
-
-def place_hoof(p, name, f, u, bind, pitch, withers, surge, heave):
-    """Two-link sagittal IK: the rear hoof, diagonal pair and leading hoof each own a landing.
-
-    Solve against the lowest *rotated* edge of the hoof instead of its pivot. The
-    foot rolls from heel to toe while loaded; all four clear the turf in suspension.
-    """
-    hip,knee,center,sole,depth = bind
-    c,s = cos(pitch),sin(pitch)
-    d = hip-withers
-    hy = withers.y+c*d.y-s*d.z+surge
-    hz = withers.z+s*d.y+c*d.z+heave
-    upper,lower = knee-hip,center-knee
-    dy = center.y + depth*.61*sin(tau*(u-.15))-hy
-    lift = sin(pi*(u-.30)/.70)**1.6 if u>.30 else 0.
-    goal = depth*.105*lift
-    sign = 1 if name.startswith("Front") else -1
-    # Prescribe the carpal/hock fold to stay on the same IK branch throughout
-    # recovery. Find the upper joint from horizontal reach and the real sole edge.
-    fold = 46*sin(pi*(u-.30)/.70)**1.3 if u>.30 else 6*sin(pi*u/.30)**2
-    shin = sign*radians(fold)
-    c,s = cos(shin),sin(shin)
-    y,z = upper.y+c*lower.y-s*lower.z, upper.z+s*lower.y+c*lower.z
-    reach = hypot(y,z)
-    span = sqrt(max(.002*depth**2,reach**2-(hz-center.z-goal)**2)) + depth*.12*lift
-    dy = max(-span,min(span,dy))
-    rot = asin(dy/reach)-atan2(y,-z)
-    sy,cz = sin(rot+shin),cos(rot+shin)
-    heel = min(sy*(v.y-knee.y)+cz*(v.z-knee.z) for v in sole)
-    actual,thigh = hz+sin(rot)*upper.y+cos(rot)*upper.z+heel,rot-pitch
-    # A short elastic reach absorbs the residual when bounded knee flexion and
-    # the curved sole cannot satisfy both coordinates. Never scale the body or cart.
-    target = min(goal,max(actual,.032*depth*lift))
-    # A folded, airborne leg may naturally clear its target. Release the ground
-    # constraint smoothly rather than lengthening the leg to pull the hoof down.
-    release = min(1.,lift/.45)
-    target += release*release*(3-2*release)*max(0.,actual-goal)
-    stretch = (hz-target)/(hz-actual)
-    p.key(name,"scale",f,(stretch,)*3)
-    p.turn(name,f,degrees(thigh))
-    p.turn(name+".lower",f,degrees(shin))
-
-
-def canter(p, kind):
-    # Right hind lands first, then left hind + right fore, then the leading left fore.
-    beats = (("Hind.R",0),("Hind.L",.275),("Front.R",.275),("Front.L",.55))
-    cart = kind == "trade_cart"
-    size = .34 if cart else 1.
-    binds = {name:hoof_bind(p,name) for name,_ in beats}
-    withers = p.bones["Withers"].bone.head_local
-    for i in range(73 if cart else 25):
-        t = (i%24)/24
-        f, a = i+1,tau*t
-        pitch = -4.8*cos(a-.5)
-        surge = -size*.014*sin(a)
-        heave = size*(-.017+.014*(1-cos(a)))
-        flight = size*.028*sin(pi*(t-.85)/.15)**2 if t>.85 else 0.
-        p.move("Withers",f,y=surge,z=heave+(flight if cart else 0.))
-        if not cart:
-            p.move("Root",f,z=flight)
-        p.turn("Withers",f,pitch)
-        p.turn("HorseHead",f,11*sin(a-.97),0,1.7*cos(a))
-        p.turn("Tail",f,-9-10*cos(a-.8),0,18*sin(a-1.05))
-        for name,beat in beats:
-            u = (t-beat)%1
-            place_hoof(p,name,f,u,binds[name],radians(pitch),withers,surge,heave)
-        if not cart:
-            # Both hips are siblings of Chest. Dampen the saddle pitch and post in the stirrups.
-            post = .5-.5*cos(a-.49)
-            p.move("Chest",f,y=-.009*post,z=.018*post)
-            p.turn("Chest",f,8-1.35*pitch,0,-2*sin(a))
-            p.turn("Head",f,-5+.42*pitch,0,sin(a))
-            for side in ("L","R"):
-                p.move("Thigh."+side,f,y=-.009*post,z=.018*post)
-                p.turn("Thigh."+side,f,-5*post)
-                p.turn("Shin."+side,f,8*post)
-                if "BowGrip" not in p.bones and "UpperString" not in p.bones and "Sword" not in p.bones:
-                    p.turn("Arm."+side,f,-2*pitch/4.5)
-                    p.turn("Fore."+side,f,1.5*pitch/4.5)
 
 
 # Identical impact poses hold the contact from frame 16 through frame 18.
@@ -253,8 +187,11 @@ STRIKE = ((1,0,0),(5,.30,0),(11,1,-.08),(12,.98,-.06),(15,.06,1),
 
 
 def attack(p, kind, mounted):
+    if kind == "monk":
+        chant(p)
+        return
     for f,wind,hit in STRIKE:
-        if kind in {"spearman","scout_cavalry","templar_paladin","cataphract"}:
+        if kind in {"spearman","halberdier","scout_cavalry","templar_paladin","cataphract"}:
             aim = min(1.,wind+hit)
             p.turn("Chest",f,-7*wind+14*hit,0,-12*wind+15*hit)
             # Counter-rotate the upper arm while the hand levels the upright spear.
@@ -275,8 +212,10 @@ def attack(p, kind, mounted):
             p.turn("Fore.R",f,-23*wind+62*hit)
             p.turn("Arm.L",f,-19*wind-12*hit)
         p.turn("Head",f,6*wind-9*hit,0,10*wind-6*hit)
-        if mounted:
-            p.turn("HorseHead",f,-7*wind+5*hit)
+    if mounted:
+        mounted_attack(p,kind,STRIKE)
+    elif kind not in {"archer", "bowman"}:
+        strike(p,kind,STRIKE)
     if kind == "archer" and "UpperString" in p.bones and "BowGrip" not in p.bones:
         animate_archer_contact(p.rig)
 
@@ -290,6 +229,7 @@ def work(p, build):
         p.turn("Arm.R",f,-94*lift-23*hit,-5*lift,9*hit)
         p.turn("Fore.R",f,-16*lift+64*hit)
         p.turn("Arm.L",f,-19*lift-29*hit)
+    work_body(p,build,keys)
     if build and "WorkTool" in p.bones:
         tool = p.bones["WorkTool"]
         tool.rotation_mode = "QUATERNION"

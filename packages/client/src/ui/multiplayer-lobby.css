@@ -52,7 +52,15 @@
 #mp-chat-form { display: flex; align-items: stretch; gap: 5px; padding-top: 7px; }
 #mp-chat-form input { min-width: 0; flex: 1; }
 #mp-chat-form button { flex: none; padding-inline: 8px; }
-#mp-rules { margin-top: 14px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; }
+.mp-map-card { display: grid; grid-template-columns: minmax(130px, 27%) 1fr; align-items: center; gap: 16px;
+  margin: 14px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: rgb(var(--deep-rgb) / .22); }
+.mp-chart { border: 1px solid var(--line-strong); border-radius: 3px; overflow: hidden; }
+.mp-chart svg { display: block; width: 100%; aspect-ratio: 224 / 98; }
+.mp-map-card figcaption { min-width: 0; padding-inline-end: 8px; }
+.mp-map-card h3 { margin: 0 0 4px; }
+.mp-map-card p { margin: 0; color: var(--ivory); font: 13px/1.55 var(--font-sans); }
+.mp-map-card small { display: block; margin-top: 5px; color: var(--ivory-dim); font: 11px/1.45 var(--font-sans); }
+#mp-rules { margin-top: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; }
 #mp-rules summary { color: var(--gold-hi); font: 600 14px/1.5 var(--font-display); }
 #mp-map-summary { margin-left: 9px; color: var(--ivory-dim); font: 12px var(--font-sans); }
 .mp-rules-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px 12px; border: 0; margin: 10px 0 0; padding: 0; }
@@ -67,6 +75,7 @@
   .mp-rules-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 620px) {
+  .mp-map-card { grid-template-columns: minmax(85px, 28%) 1fr; gap: 8px; }
   #multiplayer-lobby { padding: 8px; }
   .mp-content { padding-inline: 12px; }
   .mp-paths, .mp-identity { grid-template-columns: 1fr; gap: 10px; }

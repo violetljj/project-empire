@@ -1,6 +1,6 @@
 import type { AgeId, ArchStyleId, SeasonId, TurretUpgradeId } from '@empire/contracts';
 import { AmbienceBed } from './ambience-bed.js';
-import { FoleySynth, type GunpowderSound } from './foley-synth.js';
+import { FoleySynth, type BeastVoice, type GunpowderSound, type ProjectileRelease } from './foley-synth.js';
 export type { GunpowderSound } from './foley-synth.js';
 import { MedievalMusic } from './medieval-music.js';
 import { ReverbBus, readAudioPreferences, volume, writeAudioPreferences } from './reverb-bus.js';
@@ -205,6 +205,10 @@ export class SoundEngine {
   playDiplomacyHorn(stance: 'ally' | 'neutral' | 'enemy'): void { this.sfx?.playDiplomacyHorn(stance); }
   playMapFlare(): void { this.sfx?.playMapFlare(); }
   playCombatHit(kind: 'sword' | 'arrow' | 'siege'): void { this.sfx?.playCombatHit(kind); }
+  playProjectileRelease(kind: ProjectileRelease): void { this.sfx?.playProjectileRelease(kind); }
+  playBeastSnarl(kind: BeastVoice): void { this.sfx?.playBeastSnarl(kind); }
+  playUnitFall(heavy = false): void { this.sfx?.playUnitFall(heavy); }
+  playChatChime(code?: string): void { this.sfx?.playChatChime(code); }
   playCannonBlast(pan?: number, gain?: number): void { this.sfx?.playCannonBlast(pan, gain); }
   playPetardBlast(): void { this.sfx?.playPetardBlast(); }
   playMatchlock(): void { this.sfx?.playMatchlock(); }

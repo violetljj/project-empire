@@ -30,6 +30,11 @@ interface FloatRig {
   phase: number;
   lastX: number;
   lastZ: number;
+  lastYaw: number;
+  turnBank: number;
+  recoilVel: number;
+  recoilRoll: number;
+  recoilLeft: number;
   speed: number;
   inView: boolean;
 }
@@ -150,9 +155,19 @@ export class NavalVisuals {
     this.slots.set(node.root, this.rigs.length);
     this.rigs.push({ node, kind, width:width*(1+.10*displacement), length,
       rollResponse:1-.32*displacement, lastX:x, lastZ:z, speed:0, inView:false,
+      lastYaw:node.currentYaw, turnBank:0, recoilVel:0, recoilRoll:0, recoilLeft:0,
       origin:node.model.position.clone(), draft: kind === 'ship' ? Math.min(.13, width*.20) : .045,
       phase:(Math.imul(node.entity.id, 0x9e3779b1) >>> 0) * (6.2831853 / 0x100000000) });
     if (!this.batch || this.centres.count < this.rigs.length) this.resize();
+  }
+
+  recoil(root: THREE.Group, intensity = 1): void {
+    const slot = this.slots.get(root);
+    if (slot === undefined) return;
+    const rig = this.rigs[slot]!;
+    if (rig.kind !== 'ship' || rig.node.entity.frozenLocked || !rig.node.inView || rig.node.fog.state !== FogState.VISIBLE) return;
+    rig.recoilVel = Math.min(4, rig.recoilVel + THREE.MathUtils.clamp(intensity, 0, 2) * 2.5 * rig.rollResponse);
+    rig.recoilLeft = .45;
   }
 
   private resize(): void {
@@ -193,7 +208,11 @@ export class NavalVisuals {
       const {node} = rig;
       const {root, model} = node;
       const shown = node.inView && node.fog.state === FogState.VISIBLE;
-      if (!shown) { rig.inView = false; continue; }
+      if (!shown) {
+        rig.inView = false;
+        rig.turnBank = rig.recoilRoll = rig.recoilVel = rig.recoilLeft = 0;
+        continue;
+      }
       const {x,z} = root.position;
       const locked = rig.kind === 'ship' && node.entity.frozenLocked === true;
       // Discard pre-freeze momentum so a stationary thaw never emits a stale wake.
@@ -202,18 +221,36 @@ export class NavalVisuals {
         const speed = Math.min(4, Math.hypot(x-rig.lastX,z-rig.lastZ)/dt);
         rig.speed += (speed-rig.speed)*damping;
       } else if (!rig.inView) rig.speed=0;
-      rig.lastX=x; rig.lastZ=z; rig.inView=true;
+      const yawDelta = rig.inView ? node.currentYaw - rig.lastYaw : 0;
+      rig.lastX=x; rig.lastZ=z; rig.lastYaw=node.currentYaw; rig.inView=true;
       const y = root.position.y = this.terrain.getWaterHeightAtWorld(x,z);
       const t = time+rig.phase, s = Math.min(1,rig.speed/1.55);
       let yaw = node.currentYaw;
       if (locked) {
+        rig.turnBank = rig.recoilRoll = rig.recoilVel = rig.recoilLeft = 0;
         model.position.set(rig.origin.x, rig.origin.y-rig.draft, rig.origin.z);
         model.rotation.set(0, yaw, 0, 'YXZ');
       } else if (rig.kind === 'ship') {
+        if (dt > 0) {
+          const yawRate = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) / dt;
+          const target = THREE.MathUtils.clamp(yawRate * .095 * s * rig.rollResponse, -.14, .14);
+          rig.turnBank += (target - rig.turnBank) * damping;
+          if (rig.recoilLeft > 0) {
+            rig.recoilLeft = Math.max(0, rig.recoilLeft - dt);
+            if (!rig.recoilLeft) rig.recoilVel = rig.recoilRoll = 0;
+            else {
+              // Exact underdamped spring step, including the small return swing.
+              const decay = Math.exp(-10 * dt), c = Math.cos(14 * dt), k = Math.sin(14 * dt) / 14;
+              const roll = rig.recoilRoll, vel = rig.recoilVel;
+              rig.recoilRoll = decay * (roll * c + (vel + 10 * roll) * k);
+              rig.recoilVel = decay * (vel * c - (296 * roll + 10 * vel) * k);
+            }
+          }
+        }
         const swell = Math.sin(t*1.36+Math.cos(t*.43)*.35);
         model.position.set(rig.origin.x,rig.origin.y-rig.draft+swell*(.017+s*.011),rig.origin.z);
         model.rotation.set((swell*(.017+s*.016)-s*.019)*rig.rollResponse,yaw,
-          Math.sin(t*.93)*(.026+s*.016)*rig.rollResponse,'YXZ');
+          Math.sin(t*.93)*(.026+s*.016)*rig.rollResponse + rig.turnBank + rig.recoilRoll,'YXZ');
       } else {
         if (node.entity.resourceRemaining === 0) continue;
         yaw = rig.phase+time*.23+.16*Math.sin(t*.74);

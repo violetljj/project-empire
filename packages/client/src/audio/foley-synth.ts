@@ -4,6 +4,8 @@ import { buildingFoley, unitFoley } from './building-foley.js';
 
 type Work = 'wood' | 'mine' | 'food' | 'build';
 type Hit = 'sword' | 'arrow' | 'siege';
+export type ProjectileRelease = 'arrow' | 'bolt' | 'spear';
+export type BeastVoice = 'wolf' | 'bear' | 'lion' | 'boar';
 export type GunpowderSound = 'matchlock' | 'petard' | 'greek_fire' | 'water_hit' | 'raft_blast';
 
 const CHARTER_BELL = [[1, 1, 1.46], [2, .42, 1.02], [2.006, .18, .83], [2.98, .22, .61], [4.17, .094, .37]] as const;
@@ -12,8 +14,83 @@ const PROMOTION_CALLS = [
   [1, 1.25, 1.5],
   [1, 1.333, 1.5, 2],
 ] as const;
+const RELEASE_INTERVAL = { arrow: .14, bolt: .16, spear: .18 } as const;
+// The chest fundamental, its rise and fall, the breath formant and the length of each call.
+const BEAST_CALLS = {
+  wolf: { low: 197, peak: 374, end: 226, formant: 1230, duration: .72 },
+  bear: { low: 55, peak: 77, end: 39, formant: 405, duration: .69 },
+  lion: { low: 82, peak: 145, end: 59, formant: 790, duration: .79 },
+  boar: { low: 119, peak: 157, end: 77, formant: 965, duration: .20 },
+} as const;
 
 export class FoleySynth extends FoleyVoices {
+  playProjectileRelease(kind: ProjectileRelease): void {
+    this.cue('release-' + kind, RELEASE_INTERVAL[kind], (t, p) => {
+      if (kind === 'arrow') {
+        this.pluck(t, 475 * p, .081, .12);
+        this.timber(t + .005, 204 * p, .041);
+        this.friction(t + .017, .087, 3400, 1250, .078, 'bandpass', .013);
+      } else if (kind === 'bolt') {
+        this.friction(t, .022, 5150, 2800, .14, 'highpass');
+        this.modes(t, 1370 * p, .023, STEEL);
+        this.pluck(t + .008, 710 * p, .088, .071);
+      } else {
+        this.friction(t, .17, 490, 1970, .16, 'bandpass', .056);
+        this.tone(t + .041, 152 * p, .11, .052, 78 * p);
+      }
+    });
+  }
+
+  playBeastSnarl(kind: BeastVoice): void {
+    this.cue('beast-snarl', 1.2, (t, p) => {
+      const { low, peak, end, formant, duration } = BEAST_CALLS[kind];
+      const crest = duration * .32;
+      this.tone(t, low * p, crest + .022, .13, peak * p);
+      this.tone(t + crest, peak * p, duration - crest, .13, end * p);
+      this.friction(t, duration, formant, formant * .38, kind === 'wolf' ? .07 : .21, 'bandpass', crest * .45);
+      if (kind === 'boar') this.friction(t + .22, .12, 1430, 540, .14, 'bandpass', .012);
+      else this.tone(t + crest, peak * p * 2.04, duration * .53, .049, end * p * 1.97);
+    });
+  }
+
+  playUnitFall(heavy = false): void {
+    this.cue('unit-fall', .26, (t, p) => {
+      this.tone(t, (heavy ? 104 : 136) * p, heavy ? .35 : .19, heavy ? .17 : .10, (heavy ? 40 : 66) * p);
+      this.friction(t, heavy ? .23 : .12, 780, 168, heavy ? .19 : .11, 'lowpass');
+      this.modes(t + .036, (heavy ? 435 : 924) * p, heavy ? .066 : .025, STEEL);
+    });
+  }
+
+  playChatChime(code?: string): void {
+    this.cue('chat', .22, (t, p) => {
+      switch (code?.trim()) {
+        case '11':
+          for (const [beat, hz] of [314, 387, 338].entries()) {
+            this.tone(t + beat * .128, hz * p, .106, .081, hz * .74 * p);
+            this.friction(t + beat * .128, .064, 1040, 460, .043);
+          }
+          break;
+        case '14':
+          this.horn(t, 329.63 * p, .14, .091);
+          this.horn(t + .17, 440 * p, .22, .103);
+          break;
+        case '21':
+          for (const [beat, offset] of [0, .10, .20, .39].entries()) {
+            this.tone(t + offset, 127 * p, beat === 3 ? .28 : .14, .13, 53 * p);
+            this.timber(t + offset, 191 * p, .039);
+          }
+          break;
+        case '30':
+          this.modes(t, 718 * p, .074, BELL);
+          this.modes(t + .22, 718 * p, .083, BELL);
+          break;
+        default:
+          this.timber(t, 388 * p, .055);
+          this.pluck(t + .017, 587 * p, .048, .23);
+      }
+    }, 0);
+  }
+
   playWorkTick(kind: Work): void {
     this.cue(`work-${kind}`, 0.44, (t, p) => {
       switch (kind) {

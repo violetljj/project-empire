@@ -5,6 +5,7 @@ import { AssaultWaves } from './assault-waves.js';
 import { CombinedArms, type BattleOrders } from './combined-arms.js';
 import { attackableOnRaid, deployFieldParties, layFieldworks } from './civ-fieldcraft.js';
 import { WorkerShelter } from './worker-shelter.js';
+import { WallArchers } from './wall-archers.js';
 import { RamCrews } from './ram-crews.js';
 import { treatyActive, TreatyMuster } from './treaty-muster.js';
 import type { Posture } from './strategic-posture.js';
@@ -56,6 +57,7 @@ export class TacticalMicro {
   private previousOpponents = new Set<number>();
   private readonly orders = new Map<number, LastOrder>();
   private readonly shelter = new WorkerShelter();
+  private readonly wallArchers = new WallArchers();
   private readonly manualSiege = new Set<number>();
   private scoutId?: number;
   private scoutGoal?: { point: Vec2i; tick: number };
@@ -232,6 +234,7 @@ export class TacticalMicro {
       return def?.kind === 'unit' && def.combat?.weapons.length && (!def.gatherer || e.action === 'attacking');
     });
     this.shelter.update(frame, threats);
+    this.wallArchers.defend(frame, threats);
   }
 
   defend(frame: AIFrame, memory: ScoutMemory, abilities: Iterable<AbilityDef>): void {
@@ -601,6 +604,7 @@ export class TacticalMicro {
       this.treaty.stage(frame, memory);
       return;
     }
+    this.wallArchers.recallForAssault(frame, posture);
     deployFieldParties(frame, memory, posture, this.battleOrders(frame));
     const mobile = frame.army.filter(e => !frame.defs.get(e.defId)?.tags.includes('siege') && !this.ramCrews.boarding(e.id));
     const needEscorts = mobile.length < frame.army.length &&

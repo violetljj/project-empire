@@ -1,4 +1,5 @@
-import type { EntityRenderState } from '@empire/contracts';
+import { GAIA_PLAYER_ID, type EntityDef, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
+import { stanceToward } from '../ui/diplomacy-modal.js';
 import { ACTION_ZH, RESOURCE_ZH, roleName } from './entity-presentation.js';
 import { canvas, game, getSelectedEntities, registry } from './game-state.js';
 import { economicAction, isLandingGround, isLoadedTransport } from './naval-orders.js';
@@ -36,8 +37,52 @@ export function pickEntityAtScreen(clientX: number, clientY: number): EntityRend
   return best;
 }
 
+export function contextualHover(hit: EntityRenderState, selected: readonly EntityRenderState[],
+  players: readonly PlayerHudState[], viewerId: number, defs: ReadonlyMap<string, EntityDef>, capacity?: number) {
+  const self = hit.ownerId === viewerId;
+  const viewer = players.find(p => p.playerId === viewerId), owner = players.find(p => p.playerId === hit.ownerId);
+  const stance = viewer && owner ? stanceToward(viewer, owner) : 'neutral';
+  const mutual = self || (stance === 'ally' && viewer && owner && stanceToward(owner, viewer) === 'ally');
+  const def = defs.get(hit.defId);
+  const ally = !self && stance === 'ally';
+  const status = `${roleName(def, hit)} · ${ACTION_ZH[hit.action] ?? hit.action}`;
+  const accentColor = ally ? '#67d4c8' : '#80bc9e';
+  const action = (hint: string, cursor = 'pointer') => ({
+    subtitle: (ally ? '盟友 · ' : '') + hint, accentColor, cursor,
+  });
+  const ownUnits = selected.filter(e => e.ownerId === viewerId && e.kind === 'unit' && e.action !== 'dead');
+  if (def && (hit.constructionProgress ?? 1) >= 1 && hit.action !== 'dead' && ownUnits.length) {
+    const someTag = (tag: string) => ownUnits.some(u => defs.get(u.defId)?.tags.includes(tag));
+    const trade = hit.ownerId === GAIA_PLAYER_ID ? def.isTradeWaystation || def.tags.includes('neutral_market') :
+      self ? def.buildingAura?.isDomesticTradeHub : mutual && def.tags.includes('market');
+    if (trade && someTag('trade')) return action('右键建立商路');
+    const wall = hit.defId === 'stone_wall';
+    const carrier = def.garrison;
+    const repair = mutual && hit.hp < hit.maxHp && (hit.kind === 'building' || def.tags.includes('siege')) && someTag('villager');
+    if (self && carrier && (wall || hit.kind === 'unit') && ownUnits.some(u => {
+      if (u.id === hit.id || u.mountedOnWallId !== undefined) return false;
+      const tags = defs.get(u.defId)?.tags ?? [];
+      return !tags.includes('ship') && tags.some(t => carrier.allowedTags.includes(t)) &&
+        (!wall || (tags.includes('archer') && !tags.some(t => ['cavalry', 'camel', 'siege'].includes(t))));
+    })) {
+      const used = hit.garrisonCount ?? 0, max = capacity ?? carrier.capacity;
+      const board = wall ? '右键登墙驻守' : def.tags.includes('transport') ? '右键登船' : '右键登车';
+      const hint = used < max ? board : '已满员';
+      return action(`${hint} (${used}/${max})` + (repair ? ' · Shift+右键修理' : ''), used < max ? 'pointer' : 'default');
+    }
+    if (repair) return action(`右键修理 (${hit.hp}/${hit.maxHp})`);
+  }
+  if (self || hit.ownerId === GAIA_PLAYER_ID) return;
+  if (ally) return action(status);
+  if (stance === 'neutral') return { subtitle: '中立 · ' + status, accentColor: '#c4d0b0', cursor: 'default' };
+  return { subtitle: `敌方 (${hit.hp}/${hit.maxHp})` + (ownUnits.length ? ' · 右键攻击' : ''),
+    accentColor: '#f87171', cursor: ownUnits.length ? 'crosshair' : 'default' };
+}
+
 export function updateHoverFeedback(clientX: number, clientY: number, modalOpen: boolean): void {
   const { world, latestSnapshot } = game;
+  // Restore the selected targeting mode as soon as the pointer leaves a friendly unit.
+  if (canvas.style.getPropertyPriority('cursor')) canvas.style.removeProperty('cursor');
   if (!world || !latestSnapshot || modalOpen || game.pendingBuildDefId) {
     world?.setHoveredEntity(null);
     game.currentHoverBadge = null;
@@ -71,9 +116,14 @@ export function updateHoverFeedback(clientX: number, clientY: number, modalOpen:
   world.setHoveredEntity(hit.id);
   const def = registry.entities.get(hit.defId);
   const hasVillagerSelected = sel.some(e => registry.getEntity(e.defId).tags.includes('villager'));
-  const hasUnitSelected = sel.some((e) => e.kind === 'unit');
+  const hint = contextualHover(hit, sel, latestSnapshot.players, latestSnapshot.viewerPlayerId, registry.entities,
+    latestSnapshot.garrisonCapacities?.get(hit.id));
 
-  if (def?.tags.includes('dock') && hit.ownerId === latestSnapshot.viewerPlayerId && (hit.constructionProgress ?? 1) >= 1 &&
+  if (hint) {
+    game.currentHoverBadge = { entityId: hit.id, title: def?.displayName ?? hit.defId,
+      subtitle: hint.subtitle, accentColor: hint.accentColor };
+    canvas.style.setProperty('cursor', hint.cursor, game.attackOrder && hint.cursor !== 'crosshair' ? 'important' : '');
+  } else if (def?.tags.includes('dock') && hit.ownerId === latestSnapshot.viewerPlayerId && (hit.constructionProgress ?? 1) >= 1 &&
       sel.some(e => economicAction(e, registry.getEntity(e.defId), hit, def) === 'deposit')) {
     game.currentHoverBadge = { entityId: hit.id, title: def.displayName, subtitle: '右键卸货 · 交付携带食物', accentColor: '#80bc9e' };
     if (!game.attackOrder) canvas.style.cursor = 'pointer';
@@ -90,7 +140,7 @@ export function updateHoverFeedback(clientX: number, clientY: number, modalOpen:
       accentColor: '#d0c292',
     };
     if (!game.attackOrder) canvas.style.cursor = gather ? 'pointer' : 'default';
-  } else if (hit.ownerId === game.localPlayerId && hit.kind === 'building' && (hit.constructionProgress ?? 1) < 1) {
+  } else if (hit.ownerId === latestSnapshot.viewerPlayerId && hit.kind === 'building' && (hit.constructionProgress ?? 1) < 1) {
     const pct = Math.round((hit.constructionProgress ?? 0) * 100);
     game.currentHoverBadge = {
       entityId: hit.id,
@@ -99,14 +149,6 @@ export function updateHoverFeedback(clientX: number, clientY: number, modalOpen:
       accentColor: '#f6e05e',
     };
     if (!game.attackMoveMode) canvas.style.cursor = hasVillagerSelected ? 'pointer' : 'default';
-  } else if (hit.ownerId >= 0 && hit.ownerId !== game.localPlayerId) {
-    game.currentHoverBadge = {
-      entityId: hit.id,
-      title: def?.displayName ?? hit.defId,
-      subtitle: hasUnitSelected ? `敌方 (${hit.hp}/${hit.maxHp}) · 右键攻击` : `敌方 (${hit.hp}/${hit.maxHp})`,
-      accentColor: '#f87171',
-    };
-    if (!game.attackMoveMode) canvas.style.cursor = hasUnitSelected ? 'crosshair' : 'default';
   } else {
     game.currentHoverBadge = {
       entityId: hit.id,

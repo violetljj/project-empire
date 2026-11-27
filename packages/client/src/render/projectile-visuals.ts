@@ -6,14 +6,57 @@ import type { NavalCombatFx } from './naval-combat-fx.js';
 type ImpactKind = 'arrow' | 'siege' | 'cannonball' | 'fire_stream';
 export type ProjectileImpact = (x: number, z: number, kind: ImpactKind) => void;
 
+/** Vertex RGBA keeps the shaft, point, fletching and translucent tracer in one draw. */
+function makeDart(kind: 'arrow' | 'spear'): THREE.Mesh {
+  const positions: number[] = [], colors: number[] = [];
+  function piece(shape: THREE.BufferGeometry, rgb: number, alpha = 1): void {
+    const vertices = shape.getAttribute('position');
+    const color = new THREE.Color(rgb);
+    const index = shape.index;
+    for (let i = 0; i < (index?.count ?? vertices.count); i++) {
+      const j = index ? index.getX(i) : i;
+      positions.push(vertices.getX(j), vertices.getY(j), vertices.getZ(j));
+      colors.push(color.r, color.g, color.b, alpha);
+    }
+    shape.dispose();
+  }
+  const spear = kind === 'spear';
+  const length = spear ? .92 : .51, radius = spear ? .023 : .015;
+  piece(new THREE.CylinderGeometry(radius, radius, length, 5), spear ? 0xac713e : 0xce9656);
+  // A flattened, faceted leaf catches light differently along its two edges.
+  const head = new THREE.OctahedronGeometry(1).scale(spear ? .067 : .045, spear ? .17 : .095, .021);
+  head.translate(0, length / 2 + (spear ? .105 : .055), 0);
+  piece(head, 0xe2edf5);
+  if (spear) {
+    piece(new THREE.CylinderGeometry(.028, .028, .15, 5).translate(0, .34, 0), 0x872e22);
+    for (const y of [.276, .397]) piece(new THREE.CylinderGeometry(.03, .03, .015, 5).translate(0, y, 0), 0xe4b85c);
+  } else {
+    for (let i = 0; i < 3; i++) {
+      const feather = new THREE.OctahedronGeometry(1).scale(.024, .080, .006)
+        .rotateZ(.32).translate(.030, -.185, 0).rotateY(i * 2 * Math.PI / 3);
+      piece(feather, 0xfff7e1);
+    }
+    piece(new THREE.ConeGeometry(.012, .29, 3).rotateZ(Math.PI).translate(0, -.40, 0), 0xf3deb1, .27);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: .48, metalness: .16, transparent: !spear, depthWrite: spear,
+  }));
+  mesh.name = kind;
+  return mesh;
+}
+
 /** Owns the models and interpolation tracks for shots between authoritative snapshots. */
 export class ProjectileVisuals {
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly direction = new THREE.Vector3();
   private readonly live = new Set<number>();
   private lastImpactTick = -1;
-  private readonly arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 5),
-    new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0x4a3b00 }));
+  private readonly arrow = makeDart('arrow');
+  private readonly spear = makeDart('spear');
   private readonly boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18),
     new THREE.MeshStandardMaterial({ color: 0x6b7280 }));
   private readonly cannonball = new THREE.Mesh(new THREE.IcosahedronGeometry(.19, 1),
@@ -35,7 +78,7 @@ export class ProjectileVisuals {
       new THREE.MeshStandardMaterial({ color: 0xd9e7ef, metalness: .70, roughness: .25 })));
     this.bolt.add(new THREE.Mesh(new THREE.ConeGeometry(.054, .60, 5).rotateZ(Math.PI).translate(0, -.70, 0),
       new THREE.MeshBasicMaterial({ color: 0xcae9fa, transparent: true, opacity: .52, depthWrite: false })));
-    for (const template of [this.bolt, this.cannonball]) template.traverse(part => {
+    for (const template of [this.arrow, this.spear, this.bolt, this.cannonball]) template.traverse(part => {
       if (part instanceof THREE.Mesh) maskByVision(part.material);
     });
   }
@@ -69,7 +112,7 @@ export class ProjectileVisuals {
       }
       this.live.add(shot.id);
       if (!track) {
-        const template = shot.kind === 'fire_stream' ? this.naval.stream : shot.kind === 'spear' ? this.arrow : this[shot.kind];
+        const template = shot.kind === 'fire_stream' ? this.naval.stream : this[shot.kind];
         const kind = snapshot.matchlockProjectileIds?.has(shot.id) ? 'matchlock' : shot.kind;
         const mesh = template.clone(kind !== 'matchlock');
         if (kind === 'matchlock') mesh.scale.setScalar(.17);
@@ -139,7 +182,7 @@ export class ProjectileVisuals {
   dispose(): void {
     for (const { mesh } of this.projectiles.values()) this.scene.remove(mesh);
     this.projectiles.clear();
-    for (const template of [this.arrow, this.boulder, this.bolt, this.cannonball]) template.traverse(part => {
+    for (const template of [this.arrow, this.spear, this.boulder, this.bolt, this.cannonball]) template.traverse(part => {
       if (part instanceof THREE.Mesh) { part.material.dispose(); part.geometry.dispose(); }
     });
   }

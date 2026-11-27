@@ -156,22 +156,24 @@ export class EntityDeathFx {
     death: THREE.AnimationAction | undefined, surface: EntitySurface, cleanup: () => void): void {
     const ground = root.position.y;
     const tilt = model.rotation.z;
-    const fallTime = 1.2;
+    const fallTime = death ? THREE.MathUtils.clamp(death.getClip().duration, 0.9, 2.2) : 1.15;
+    const lingerTime = 1.6;
     const fadeTime = 0.8;
+    const fadeStart = fallTime + lingerTime;
     mixer?.stopAllAction();
     if (death) {
-      death.reset().setLoop(THREE.LoopOnce, 1).setDuration(fallTime);
+      death.reset().setLoop(THREE.LoopOnce, 1).setEffectiveTimeScale(1);
       death.clampWhenFinished = true;
       death.play();
     }
     this.retiring.push({
-      root, age: 0, duration: fallTime + fadeTime, cleanup,
+      root, age: 0, duration: fadeStart + fadeTime, cleanup,
       animate(age, dt) {
         surface.frame(dt);
         if (death) mixer?.update(dt);
         else model.rotation.z = tilt + THREE.MathUtils.smoothstep(age, 0, fallTime) * 1.47;
-        if (age > fallTime) {
-          const sink = THREE.MathUtils.smoothstep(age, fallTime, fallTime + fadeTime);
+        if (age > fadeStart) {
+          const sink = THREE.MathUtils.smoothstep(age, fadeStart, fadeStart + fadeTime);
           root.position.y = ground - sink * 0.65;
           surface.fade(1 - sink);
         }

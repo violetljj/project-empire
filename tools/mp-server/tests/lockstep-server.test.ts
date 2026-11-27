@@ -1,5 +1,5 @@
 import { on } from 'node:events';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   LOCKSTEP_TURN_TICKS, ServerNetMessageSchema, type ClientNetMessage, type LockstepTurnBundle,
   type NetRoomState, type ServerNetMessage, type SimCommand,
@@ -152,6 +152,55 @@ it('relays ordered turns between live sockets with identical per-turn engine has
     expect(remaining.tick).toBe(39);
     expect(remaining.aiControllers.has(handoff.seatIndex)).toBe(true);
   } finally {
+    host.socket.close();
+    guest.socket.close();
+    await server.close();
+  }
+});
+
+it('broadcasts lobby and match chat and taunts with a sliding limit per connection', async () => {
+  const server = createMpServer();
+  const port = await server.listen(0, '127.0.0.1');
+  const host = new Client(port), guest = new Client(port);
+  const both = <T extends ServerNetMessage['type']>(type: T) => Promise.all([host.next(type), guest.next(type)]);
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const chat = async (sender: Client, text: string) => {
+    sender.send({ type: 'chat', text });
+    const [first, second] = await both('chat');
+    expect(first).toEqual({ type: 'chat', seatIndex: sender === host ? 0 : 1,
+      senderName: sender === host ? '房主' : '客人', text: text.trim() });
+    expect(second).toEqual(first);
+  };
+  try {
+    await both('welcome');
+    host.send({ type: 'create_room', seatCount: 2, playerName: '房主' });
+    const { room } = await host.next('room_state');
+    guest.send({ type: 'join_room', roomCode: room.roomCode, playerName: '客人' });
+    await both('room_state');
+    for (const text of ['   ', '长'.repeat(161)]) {
+      host.send({ type: 'chat', text });
+      expect((await host.next('error')).code).toBe('invalid_message');
+    }
+    await chat(host, '  准备开局  ');
+
+    host.send({ type: 'start_match' });
+    await both('match_started');
+    await both('turn_bundle');
+    now.mockReturnValue(100);
+    for (const text of ['11', '14', '21', '30']) await chat(host, text);
+    now.mockReturnValue(1999);
+    host.send({ type: 'chat', text: '超额' });
+    expect((await host.next('error')).code).toBe('CHAT_RATE_LIMIT');
+    await chat(guest, '  收到  ');
+    now.mockReturnValue(2000);
+    await chat(host, '窗口首条已过期');
+    host.send({ type: 'chat', text: '其余四条仍在窗口内' });
+    expect((await host.next('error')).code).toBe('CHAT_RATE_LIMIT');
+
+    for (const peer of [host, guest]) peer.send({ type: 'turn_commands', turn: 1, commands: [] });
+    for (const message of await both('turn_bundle')) expect(message.bundle.turn).toBe(1);
+  } finally {
+    now.mockRestore();
     host.socket.close();
     guest.socket.close();
     await server.close();

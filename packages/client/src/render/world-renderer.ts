@@ -71,7 +71,7 @@ export class WorldRenderer {
   private readonly combatJuice: CombatJuice;
   private readonly formationPreview: FormationPreview;
   private readonly wallArchers: WallTopArchers;
-  private readonly naval: NavalVisuals;
+  private readonly naval: NavalVisuals & { recoil?(root: THREE.Group, intensity: number): void };
   private readonly walls: WallBatches;
   private readonly soundPoint = new THREE.Vector3();
   private readonly flareColor = new THREE.Color();
@@ -198,7 +198,7 @@ export class WorldRenderer {
     this.hoveredEntityId = id;
     if (id !== null) {
       const next = this.entityNodes.get(id);
-      if (next) next.hoverRing.visible = !next.selectionRing.visible;
+      if (next) this.entityFrame.showHover(next, this.rings, this.viewerPlayerId, this.index.players);
     }
   }
 
@@ -308,13 +308,14 @@ export class WorldRenderer {
         this.atmosphere.shadeWoodland(wx, wz, Math.min(2.2, node.cullRadius));
       const previous = node.entity;
       const amount = previous.carryAmount ?? 0;
-      if (visible && e.ownerId === 0 && previous.action === 'returning' && amount > 0 && !e.carryAmount && previous.carryType) {
+      if (visible && e.ownerId === this.viewerPlayerId && previous.action === 'returning' && amount > 0 && !e.carryAmount && previous.carryType) {
         const meta = RESOURCE_LABEL_META[previous.carryType];
         this.vfx.spawnFloatingLabel(wx, wy + 1.1, wz, `+${amount} ${meta.zh}`, meta.color);
         this.onDepositFeedback?.(previous.carryType, amount);
       }
-      if (wasVisible && visible && e.kind !== 'resource' && e.hp < previous.hp && e.hp > 0) {
+      if (wasVisible && visible && (e.kind !== 'resource' || node.motion.isAnimal && !e.resourceFelled) && e.hp < previous.hp && e.hp > 0) {
         node.surface.hit();
+        node.motion.flinch(THREE.MathUtils.clamp(.45 + 2 * (previous.hp - e.hp) / e.maxHp, .45, 1.15));
         const radius = Math.max(0.85, (e.footprintTilesX ?? 1) / 2, (e.footprintTilesY ?? 1) / 2);
         if (!this.index.hasImpact(wx, wz, radius)) {
           this.vfx.spawnCombatHit(wx, wy + Math.min(0.65, node.modelHeight / 2), wz, 'sword');
@@ -335,12 +336,13 @@ export class WorldRenderer {
           actor.action === 'gathering' && actor.interactTargetId === e.id) : undefined;
         if (node.resource.sync(e, visible, worker)) node.root.invalidateMatrix();
       }
-      if (node.building?.sync(e, visible)) node.root.invalidateMatrix();
+      const building: { sync(e: EntityRenderState, visible: boolean, viewerId: number): boolean } | undefined = node.building;
+      if (building?.sync(e, visible, this.viewerPlayerId)) node.root.invalidateMatrix();
       if (node.inView && node.villager?.sync(e, visible)) node.root.invalidateMatrix();
       const refitted = node.evolution?.sync(e, visible, e.ownerId === snapshot.viewerPlayerId, priorTier);
       syncWoodland(node, e, snapshot, this.index.players, visible, this.vfx);
       const turretMoved = this.turrets.sync(node, e, snapshot, fresh);
-      if (refitted || turretMoved || e.kind === 'resource' && previous.facingMilliDeg !== e.facingMilliDeg) {
+      if (refitted || turretMoved || e.kind === 'resource' && (previous.facingMilliDeg !== e.facingMilliDeg || previous.resourceFelled !== e.resourceFelled)) {
         node.root.invalidateMatrix();
       }
       if (refitted || replaced) {
@@ -351,7 +353,7 @@ export class WorldRenderer {
 
       const dx = e.mountedOnWallId === undefined ? wx - node.targetPos.x : 0;
       const dz = e.mountedOnWallId === undefined ? wz - node.targetPos.z : 0;
-      node.motion.sync(e, dx, dz, ticks, node.resource?.isFelled);
+      node.motion.sync(e, dx, dz, ticks, node.resource?.isFelled, visible && (replaced || node.inView));
       node.prevPos.copy(node.root.visible ? node.root.position : node.targetPos);
       node.targetPos.set(wx, wy, wz);
       if (!node.root.visible && !node.building && !node.root.position.equals(node.targetPos)) {
@@ -368,7 +370,7 @@ export class WorldRenderer {
         else this.fieldRings.remove(e.id);
       } else this.updateInfluence(node, isSelected);
       node.selectionRing.visible = isSelected;
-      node.hoverRing.visible = this.hoveredEntityId === e.id && !isSelected;
+      if (this.hoveredEntityId === e.id) this.entityFrame.showHover(node, this.rings, this.viewerPlayerId, this.index.players);
     }
 
     for (const event of snapshot.events) {
@@ -402,8 +404,9 @@ export class WorldRenderer {
       node.root.retiring = true;
       this.ambience.untrack(node.root);
       this.walls.untrack(node.root);
-      if (reason === 'entity_died' && node.entity.kind === 'unit') {
-        this.deaths.startUnit(node.root, node.model, node.motion.mixer, node.motion.deathClip, node.surface, () => this.releaseNode(node));
+      const death = reason === 'entity_died' && (node.entity.kind === 'unit' || node.motion.isAnimal) ? node.motion.deathClip : undefined;
+      if (reason === 'entity_died' && (node.entity.kind === 'unit' || death)) {
+        this.deaths.startUnit(node.root, node.model, node.motion.mixer, death, node.surface, () => this.releaseNode(node));
       } else if (reason === 'entity_died' && node.building) {
         this.deaths.startBuilding(node.root, node.building, () => this.releaseNode(node));
       } else {
@@ -430,7 +433,8 @@ export class WorldRenderer {
           this.vfx.spawnCannonVolley(x, y, z, flash.yaw, flash.rounds, source?.cullRadius ?? .8,
             ship ? source?.currentYaw : undefined, source?.model);
         }
-        source?.motion.strike();
+        if (ship && source) this.naval.recoil?.(source.root, Math.min(1.4, .7 + flash.rounds * .2));
+        if (source?.inView) source.motion.strike();
       }
     }
     this.wallArchers.place(this.entityNodes);
@@ -543,8 +547,7 @@ export class WorldRenderer {
         ? new THREE.Color(TEAM_COLORS[colorIndex] ?? '#e4c281').lerp(new THREE.Color('#f9edc8'), 0.55)
         : new THREE.Color('#e4c281');
     const selectionRing = this.rings.create(ringRadius, entity.kind === 'unit' ? new THREE.Color('#f4d48a') : ringColor, false, waterborne);
-    const hoverColor = entity.ownerId < 0 ? '#c4d0b0' : entity.ownerId === 0 ? '#e8cc83' : '#e8a58d';
-    const hoverRing = this.rings.create(ringRadius, new THREE.Color(hoverColor), true, waterborne);
+    const hoverRing = this.rings.create(ringRadius, new THREE.Color(0xc4d0b0), true, waterborne);
     const groundMarks = new THREE.Group();
     const contactShadow = !waterborne && entity.kind !== 'building' ? this.rings.createContactShadow(ringRadius) : undefined;
     if (contactShadow) this.contacts.add(root, groundMarks, contactShadow);
@@ -666,7 +669,7 @@ export class WorldRenderer {
     } else {
       this.vfx.spawnWorkBurst(x + reachX, y + 0.35, z + reachZ, kind);
     }
-    if (ownerId === 0) this.onWorkTickFeedback?.(kind === 'repair' ? 'build' : kind);
+    if (ownerId === this.viewerPlayerId) this.onWorkTickFeedback?.(kind === 'repair' ? 'build' : kind);
   }
 
   renderFrame(dtSec: number): void {

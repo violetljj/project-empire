@@ -20,16 +20,23 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 from common_utils import export_glb
 from generator_cli import generator_args, selected_assets
+import m11w3_generic as roster
 import gen_m9_organic_core as organic
 import gen_m9_core_military as military
 import gen_m9_civ_heroes as heroes
 import gen_m9b_siege_and_units as field
-from unit_motion import animate_unit
+import gen_m10_armoured_riders as armoured
+import gen_m10_mangudai as mangudai
+import gen_m10_repeater as repeater
+from unit_motion import Pose, animate_unit
+from unit_bow_guard import fit_bow_guard, grips
+from unit_motion_grounding import plant_root_tracks
 
 
 UNIT_DIR = Path(__file__).resolve().parents[2] / 'client/public/assets/models/units'
 GENERAL_ATTACK = {'villager', 'militia', 'spearman', 'eagle_scout', 'knight', 'templar_paladin',
-                  'cataphract', 'imperial_camel', 'camel_rider'}
+                  'cataphract', 'imperial_camel', 'camel_rider', 'monk', 'shield_swordsman',
+                  'halberdier', 'hussar_raider'}
 # The keys are source frames of maximum anticipation, contact, and initial recoil.
 # All hands, weapons, strings and projectile visibility travel on the same clock.
 CONTACT_FRAMES = {
@@ -38,9 +45,10 @@ CONTACT_FRAMES = {
     'frost_berserker':(12,18,23), 'jaguar_warrior':(12,18,23),
     'repeater_crossbowman':(15,18,22), 'hand_cannoneer_guard':(15,18,22),
     'heavy_crossbowman':(13,18,21), 'hand_cannoneer':(13,18,21),
-    'king':(9,15,19), 'petard':(9,15,19), 'monk':(9,18,27),
+    'king':(9,15,19), 'petard':(9,15,19), 'royal_longbowman':(10,14,18),
 }
 TRS = {'translation':(0,0,0), 'rotation':(0,0,0,1), 'scale':(1,1,1)}
+REFIT_STRINGS = {'cavalry_archer','nomad_horse_archer'}
 
 
 class Glb:
@@ -194,18 +202,16 @@ def clip_channels(pool, original, donor, kind, original_clip, donor_clip):
     name = original_clip['name']
     source = donor if donor_clip else original
     clip = donor_clip or original_clip
-    timing = (CONTACT_FRAMES.get(kind) if name=='attack' and (kind=='archer' or not donor_clip)
-              and not clip.get('extras',{}).get('m9ContactTiming') else None)
+    timing = CONTACT_FRAMES.get(kind) if name=='attack' and donor_clip else None
     output = dict(clip,channels=[],samplers=[])
     if timing:
         output['extras'] = dict(clip.get('extras',{}),m9ContactTiming=1)
     original_names = {n['name']:i for i,n in enumerate(original.doc['nodes'])}
-    def transfer(asset, take, cart_part=None):
+    def transfer(asset, take, include):
         samplers={}
         for channel in take['channels']:
             node = asset.doc['nodes'][channel['target']['node']]
-            is_cart = node['name']=='Wagon' or node['name'].startswith('Wheel_')
-            if cart_part is not None and is_cart!=cart_part:
+            if not include(node['name']):
                 continue
             dest = original_names[node['name']]
             if asset is donor:
@@ -216,15 +222,30 @@ def clip_channels(pool, original, donor, kind, original_clip, donor_clip):
             idx = channel['sampler']
             if idx not in samplers:
                 sampler = take['samplers'][idx]
-                copy = (timed_contact(asset,sampler,timing,pool) if timing else
+                copy = (timed_contact(asset,sampler,timing,pool) if timing and not take.get('extras',{}).get('m9ContactTiming') else
                         dict(sampler,input=pool.copy(asset,sampler['input']),output=pool.copy(asset,sampler['output'])))
                 samplers[idx]=len(output['samplers'])
                 output['samplers'].append(copy)
             output['channels'].append(dict(channel,sampler=samplers[idx],target=dict(channel['target'],node=dest)))
-    cart_walk = kind=='trade_cart' and name=='walk'
-    transfer(source,clip,False if cart_walk else None)
-    if cart_walk:
-        transfer(original,original_clip,True)
+    if kind=='trade_cart' and name=='walk':
+        def original_part(n):
+            return n=='Wagon' or n.startswith('Wheel_')
+    elif timing:
+        # Preserve the production elbow IK, loaded bowstring and projectile visibility.
+        # Only their shared ancestors and the supporting body are re-authored. Existing
+        # M9 contact timing is applied to the new body and never repeated on the hands.
+        def original_part(n):
+            if kind in REFIT_STRINGS and n in ('UpperString','LowerString'):
+                return False
+            return n not in ('Root','Chest','Head','Withers','HorseHead','Tail') and not n.startswith(('Thigh.','Shin.','Front.','Hind.'))
+    elif donor_clip and kind in (*armoured.RIDERS,mangudai.ID,repeater.ID):
+        def original_part(n):
+            return n in ('Crest','HorsehairCrest','Mantle.L','Mantle.R','Tassel.L','Tassel.R')
+    else:
+        transfer(source,clip,lambda n: True)
+        return output
+    transfer(source,clip,lambda n: not original_part(n))
+    transfer(original,original_clip,original_part)
     return output
 
 
@@ -290,11 +311,37 @@ def make_donor(kind, source_module, run_recipe, directory):
         animate_unit(rig,kind,'Withers' in rig.pose.bones,clips=authored)
         if kind=='archer':
             draw_with_elbow_hinge(rig)
+        if kind in REFIT_STRINGS:
+            from m9_hero_helpers import draw_string
+            palm,_ = grips(kind,rig.pose.bones)
+            draw_string(rig,{'R':palm-rig.data.bones['Root'].head_local},0.)
+        if kind in CONTACT_FRAMES:
+            # The source recipe authored the specialist clip on this exact bind rig.
+            # Add the body on its native frame clock before applying shared hit timing.
+            pose = Pose(rig)
+            action = bpy.data.actions['attack']
+            rig.animation_data.action = action
+            wind,impact,recoil = CONTACT_FRAMES[kind]
+            if 'Withers' in pose.bones:
+                from unit_mounted_motion import mounted_attack
+                end = int(action.frame_range[1])
+                beats = ((1,0,0),(wind,1,0),(impact,0,1),(recoil,0,.62),(end,0,0))
+                mounted_attack(pose,kind,beats)
+            else:
+                from unit_ground_actions import specialist_body
+                specialist_body(pose,kind,(wind,impact,recoil))
+            pose.clear()
             authored.add('attack')
-        # Reuse the source recipe's grounded fall, including the shield and pelt
-        # choreography. Its death action was built against the final posed mesh.
-        if kind!='trade_cart':
-            authored.add('death')
+            if kind in REFIT_STRINGS:
+                for name in ('UpperString','LowerString'):
+                    rig.pose.bones[name].rotation_mode='QUATERNION'
+            # The specialist recipes animate these sockets with quaternions.
+            # Restore their evaluation mode after clearing the body pose.
+            for socket in ('Sword','Weapon'):
+                if socket in rig.pose.bones:
+                    rig.pose.bones[socket].rotation_mode='QUATERNION'
+        fit_bow_guard(rig,kind)
+        # Fallen equipment and wagon mechanics keep the original production tracks.
         for action in list(bpy.data.actions):
             if action.name not in authored:
                 bpy.data.actions.remove(action)
@@ -309,10 +356,17 @@ def make_donor(kind, source_module, run_recipe, directory):
 
 
 def routes():
+    # Four M10 remasters kept their entity IDs but fitted new rigs to the final sculpture.
+    updated = (*armoured.RIDERS,mangudai.ID,repeater.ID)
     return ([(k,organic,organic.export_asset) for k in organic.PEOPLE] +
             [(k,military,military.export_unit) for k in (*military.FOOT,*military.MOUNTED)] +
-            [(k,heroes,lambda directory,kind: heroes.build(kind,directory)) for k in (*heroes.INFANTRY,*heroes.RIDERS)] +
+            [(k,heroes,lambda directory,kind: heroes.build(kind,directory)) for k in (*heroes.INFANTRY,*heroes.RIDERS) if k not in updated] +
+            [(k,armoured,lambda directory,kind: armoured.build(kind,directory)) for k in armoured.RIDERS] +
+            [(mangudai.ID,mangudai,lambda directory,_: mangudai.build(directory)),
+             (repeater.ID,repeater,lambda directory,_: repeater.build(directory))] +
             [(k,field,field.export_asset) for k in (*field.FOOT,*field.CARAVAN)] +
+            [(k,roster,lambda directory,kind: roster.build_figure(kind,directory))
+             for k in ('shield_swordsman','halberdier','hussar_raider','royal_longbowman')] +
             [(k,None,None) for k in field.SIEGE])
 
 
@@ -322,6 +376,8 @@ def main():
     directory,only = generator_args(default_directory=UNIT_DIR)
     with TemporaryDirectory(prefix='m9-motion-') as tmp:
         for kind,module,run_recipe in selected_assets(routes(),only):
+            if module is None and only is None:
+                continue
             path = directory/(kind+'.glb')
             before = path.read_bytes()
             original = Glb(before)
@@ -342,7 +398,8 @@ def main():
             if not {'idle','walk'}<=fresh.keys() or not fresh.keys()<=names:
                 raise ValueError(f'{kind}: mismatched motion library {sorted(fresh)} vs {sorted(names)}')
             pool = AnimationBuffer(original)
-            result = pool.finish(original,[clip_channels(pool,original,donor,kind,a,fresh.get(a['name'])) for a in clips])
+            merged = Glb(pool.finish(original,[clip_channels(pool,original,donor,kind,a,fresh.get(a['name'])) for a in clips]))
+            result = plant_root_tracks(merged,kind,AnimationBuffer(merged))
             if result != before:
                 with NamedTemporaryFile(dir=directory,suffix='.glb',delete=False) as staged:
                     temporary = Path(staged.name)
