@@ -169,5 +169,15 @@ describe('diplomacy and victory', () => {
     expect(royal.getRenderSnapshot(0).events).toContainEqual(expect.objectContaining({ type: 'game_over', reason: 'regicide', winnerTeam: 0 }));
     royal.step();
     expect(royal.getRenderSnapshot(0).events.some(e => e.type === 'game_over')).toBe(false);
+    expect(royal.officialResult).toEqual({ type: 'game_over', reason: 'regicide', winnerTeam: 0, tick: 0 });
+  });
+
+  it('does not report an official draw when both players lose their last force on the same tick', () => {
+    const sim = new SimEngine(base, config([0, 1], 'conquest'));
+    const entityIds = [...sim.entities.values()].filter(e => e.ownerId === 0 || e.ownerId === 1).map(e => e.id);
+    sim.step([{ type: 'debug_kill_entities', playerId: 0, entityIds }]);
+    expect([...sim.players.values()].every(p => p.defeated)).toBe(true);
+    expect(sim.getRenderSnapshot(0).events.some(e => e.type === 'game_over')).toBe(false);
+    expect(sim.officialResult).toBeUndefined();
   });
 });

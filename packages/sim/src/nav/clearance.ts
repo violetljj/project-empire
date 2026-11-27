@@ -43,9 +43,23 @@ function clearsTile(a: Vec2i, b: Vec2i, left: number, top: number, radius: numbe
 
 export function clearSweep(nav: NavGrid, a: Vec2i, b: Vec2i, profile: TravelProfile): boolean {
   const { mask, team, radius, excludedTiles } = profile;
+  const x0 = milliToTile(Math.min(a.x, b.x) - radius), x1 = milliToTile(Math.max(a.x, b.x) + radius);
+  const y0 = milliToTile(Math.min(a.y, b.y) - radius), y1 = milliToTile(Math.max(a.y, b.y) + radius);
+  // An ordinary movement step fits in at most four tiles. If those are open,
+  // so is the centreline, including both incident tiles at a diagonal corner.
+  if (x1 - x0 <= 1 && y1 - y0 <= 1) {
+    let checkedLine = false;
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        if (nav.isWalkable(tx, ty, mask, team, excludedTiles)) continue;
+        if (!clearsTile(a, b, tx * MILLI_TILE, ty * MILLI_TILE, radius)) return false;
+        if (!checkedLine && !nav.canTravel(a, b, mask, team, excludedTiles)) return false;
+        checkedLine = true;
+      }
+    }
+    return true;
+  }
   if (!excludedTiles) {
-    const x0 = milliToTile(Math.min(a.x, b.x) - radius), x1 = milliToTile(Math.max(a.x, b.x) + radius);
-    const y0 = milliToTile(Math.min(a.y, b.y) - radius), y1 = milliToTile(Math.max(a.y, b.y) + radius);
     if (nav.inBounds(x0, y0) && nav.inBounds(x1, y1)) {
       let clear = true;
       for (let cy = y0 >> 4; clear && cy <= (y1 >> 4); cy++) {

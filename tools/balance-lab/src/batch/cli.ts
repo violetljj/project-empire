@@ -122,8 +122,15 @@ async function main(): Promise<void> {
   console.log(`分出胜负  A 胜 ${a} / B 胜 ${b} / 平 ${draw}；打满上限  A 领先 ${limitA} / B 领先 ${limitB} / 同分 ${limitDraw}`);
   console.log(`平均 ${(summary.ticks / localMatches).toFixed(1)} tick，每局存活 A ${(summary.aRemaining / localMatches).toFixed(2)} / B ${(summary.bRemaining / localMatches).toFixed(2)}`);
   const rate = localMatches / elapsed;
-  console.log(`批次 ${elapsed.toFixed(3)} s，${rate.toFixed(rate < 1 ? 3 : 1)} 局/s（含规则与线程初始化，另计 CLI 启动和抽查）。`);
-  const timing = { workers: config.workers, batchSeconds: elapsed, matchesPerSecond: rate };
+  const officialMatches = a + b + draw;
+  const officialMatchesPerSecond = officialMatches / elapsed;
+  if (mode === 'rts') {
+    console.log(`批次 ${elapsed.toFixed(3)} s，正式结算 ${officialMatches}/${localMatches} 局（${officialMatchesPerSecond.toPrecision(3)} 局/s），到时未结算 ${localMatches - officialMatches} 局。`);
+  } else {
+    console.log(`批次 ${elapsed.toFixed(3)} s，${rate.toFixed(rate < 1 ? 3 : 1)} 局/s（含规则与线程初始化，另计 CLI 启动和抽查）。`);
+  }
+  const timing = { workers: config.workers, batchSeconds: elapsed, matchesPerSecond: rate,
+    ...(mode === 'rts' && { officialMatches, officialMatchesPerSecond }) };
   const report = { ...batchReport(config, summary), timing, squads, ...(v.shard && { shard: range, sourceDigest }) };
   if (baseline) {
     const diff = compareBatch(baseline, report);

@@ -30,8 +30,8 @@ function allied(players: SimPlayerState[]): boolean {
 }
 
 function gameOver(engine: SimEngine, state: EngineState, winnerTeam: number, reason: string): void {
-  state.gameOver = true;
-  state.pendingEvents.push({ type: 'game_over', tick: engine.tick, winnerTeam, reason });
+  state.gameOver = Object.freeze({ type: 'game_over', tick: engine.tick, winnerTeam, reason });
+  state.pendingEvents.push(state.gameOver);
 }
 
 export function stepVictorySystem(engine: SimEngine, state: EngineState): void {

@@ -8,13 +8,13 @@ interface PlayerSight {
   player: SimPlayerState;
   personalMemory: Uint8Array;
   grid: Uint8Array;
-  visibleTiles: number[];
+  coverage: Uint32Array;
   recipients: PlayerSight[];
   exploredCount: number;
 }
 
 interface SightSource {
-  id: number;
+  seenOnUpdate: number;
   x: number;
   y: number;
   radius: number;
@@ -25,7 +25,8 @@ interface SightSource {
 export class FogOfWarSystem {
   private readonly players = new Map<PlayerId, PlayerSight>();
   private readonly teams = new Map<number, PlayerSight>();
-  private readonly sources: SightSource[] = [];
+  private readonly sources = new Map<number, SightSource>();
+  private updateNumber = 0;
   private readonly discWidths = new Map<number, number[]>();
   private readonly empty: Uint8Array;
 
@@ -33,7 +34,7 @@ export class FogOfWarSystem {
     this.empty = new Uint8Array(width * height);
     for (const player of [...players].sort((a, b) => a.playerId - b.playerId)) {
       const sight: PlayerSight = { player, personalMemory: new Uint8Array(this.empty.length),
-        grid: new Uint8Array(this.empty.length), visibleTiles: [], recipients: [], exploredCount: 0 };
+        grid: new Uint8Array(this.empty.length), coverage: new Uint32Array(this.empty.length), recipients: [], exploredCount: 0 };
       this.players.set(player.playerId, sight);
       if (!this.teams.has(player.team)) this.teams.set(player.team, sight);
     }
@@ -73,6 +74,19 @@ export class FogOfWarSystem {
       }
     }
 
+    // An alliance change alters which viewers receive every existing source.
+    // Keep explored terrain, then rebuild live coverage with the new recipients.
+    if (changed) {
+      this.sources.clear();
+      for (const viewer of this.players.values()) {
+        viewer.coverage.fill(0);
+        for (let i = 0; i < viewer.grid.length; i++) {
+          if (viewer.grid[i] === FogState.VISIBLE) viewer.grid[i] = FogState.EXPLORED;
+        }
+      }
+    }
+
+    const update = ++this.updateNumber;
     let count = 0;
     for (const entity of entities) {
       if (entity.ownerId === GAIA_PLAYER_ID && entity.waystationOwnerId === undefined) continue;
@@ -83,45 +97,58 @@ export class FogOfWarSystem {
       const def = playersById.get(ownerId)?.resolvedDefs.get(entity.defId) ?? registry.entities.get(entity.defId);
       if (!def || def.visionRadiusTiles <= 0) continue;
       const x = milliToTile(entity.x), y = milliToTile(entity.y), radius = def.visionRadiusTiles;
-      const old = this.sources[count];
-      if (!old || old.id !== entity.id || old.owner !== owner || old.x !== x || old.y !== y || old.radius !== radius) {
-        this.sources[count] = { id: entity.id, x, y, radius, owner };
-        changed = true;
-      }
       count++;
-    }
-    if (!changed && count === this.sources.length) return;
-    this.sources.length = count;
-    this.sources.sort((a, b) => a.id - b.id);
-
-    for (const viewer of this.players.values()) {
-      for (const cell of viewer.visibleTiles) viewer.grid[cell] = FogState.EXPLORED;
-      viewer.visibleTiles.length = 0;
-    }
-    for (const { x, y, radius, owner } of this.sources) {
-      let widths = this.discWidths.get(radius);
-      if (!widths) {
-        widths = [];
-        let dx = radius;
-        for (let dy = 0; dy <= radius; dy++) {
-          while (dx * dx + dy * dy > radius * radius) dx--;
-          widths.push(dx);
-        }
-        this.discWidths.set(radius, widths);
+      const old = this.sources.get(entity.id);
+      if (old) {
+        old.seenOnUpdate = update;
+        if (old.owner === owner && old.x === x && old.y === y && old.radius === radius) continue;
+        this.coverDisc(old, false);
+        old.x = x;
+        old.y = y;
+        old.owner = owner;
+        old.radius = radius;
+        this.coverDisc(old, true);
+      } else {
+        const source = { x, y, radius, owner, seenOnUpdate: update };
+        this.sources.set(entity.id, source);
+        this.coverDisc(source, true);
       }
-      const minY = Math.max(0, y - radius), maxY = Math.min(this.height - 1, y + radius);
-      for (let ty = minY; ty <= maxY; ty++) {
-        const extent = widths[Math.abs(ty - y)]!;
-        const start = ty * this.width + Math.max(0, x - extent);
-        const end = ty * this.width + Math.min(this.width - 1, x + extent);
-        owner.personalMemory.fill(1, start, end + 1);
-        for (const viewer of owner.recipients) {
+    }
+    if (count === this.sources.size) return;
+    for (const [id, source] of this.sources) {
+      if (source.seenOnUpdate === update) continue;
+      this.coverDisc(source, false);
+      this.sources.delete(id);
+    }
+  }
+
+  private coverDisc({ x, y, radius, owner }: SightSource, add: boolean): void {
+    let widths = this.discWidths.get(radius);
+    if (!widths) {
+      widths = [];
+      let dx = radius;
+      for (let dy = 0; dy <= radius; dy++) {
+        while (dx * dx + dy * dy > radius * radius) dx--;
+        widths.push(dx);
+      }
+      this.discWidths.set(radius, widths);
+    }
+    const minY = Math.max(0, y - radius), maxY = Math.min(this.height - 1, y + radius);
+    for (let ty = minY; ty <= maxY; ty++) {
+      const extent = widths[Math.abs(ty - y)]!;
+      const start = ty * this.width + Math.max(0, x - extent);
+      const end = ty * this.width + Math.min(this.width - 1, x + extent);
+      if (add) owner.personalMemory.fill(1, start, end + 1);
+      for (const viewer of owner.recipients) {
+        if (add) {
           for (let i = start; i <= end; i++) {
-            const previous = viewer.grid[i];
-            if (previous === FogState.VISIBLE) continue;
-            if (previous === FogState.UNEXPLORED) viewer.exploredCount++;
+            if (viewer.coverage[i]!++ > 0) continue;
+            if (viewer.grid[i] === FogState.UNEXPLORED) viewer.exploredCount++;
             viewer.grid[i] = FogState.VISIBLE;
-            viewer.visibleTiles.push(i);
+          }
+        } else {
+          for (let i = start; i <= end; i++) {
+            if (--viewer.coverage[i]! === 0) viewer.grid[i] = FogState.EXPLORED;
           }
         }
       }

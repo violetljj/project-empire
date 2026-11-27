@@ -1,7 +1,6 @@
 import { BASE_CONTENT_PACK, ContentRegistry } from '../../../../packages/data/src/index.js';
 import { SimEngine } from '../../../../packages/sim/src/engine.js';
 import { generateStarterMap } from '../../../../packages/sim/src/mapgen/starter-map.js';
-import { isMutualAlly } from '../../../../packages/sim/src/systems/diplomacy.js';
 import { baselineRegistry, fight } from '../matchups.js';
 import { chooseForce } from '../force.js';
 import { formation } from './deployment.js';
@@ -61,26 +60,19 @@ export function makeRtsRunner(config: BatchConfig): (index: number) => BatchResu
     })) });
     const a = sim.players.get(aWest ? 0 : 1)!;
     const b = sim.players.get(aWest ? 1 : 0)!;
-    let finished = false;
-    while (sim.tick < config.ticks) {
+    while (sim.tick < config.ticks && !sim.officialResult) {
       sim.step();
-      // In a two-player standard match, all official endings either defeat a seat or ally both.
-      finished = a.defeated || b.defeated || isMutualAlly(a, b);
-      if (finished) break;
     }
-    let advantage = a.score - b.score;
-    if (finished) {
-      const ending = sim.getRenderSnapshot(0).events.find(event => event.type === 'game_over');
-      // Simultaneous elimination can leave no surviving team and no game_over event.
-      advantage = ending ? Number(ending.winnerTeam === a.team) - Number(ending.winnerTeam === b.team)
-        : Number(b.defeated) - Number(a.defeated);
-    }
+    const ending = sim.officialResult;
+    const advantage = ending
+      ? Number(ending.winnerTeam === a.team) - Number(ending.winnerTeam === b.team)
+      : a.score - b.score;
     let aRemaining = 0, bRemaining = 0;
     for (const entity of sim.entities.roster.actors) {
       if (entity.hp <= 0 || entity.action === 'dead' || registry.getEntity(entity.defId).kind !== 'unit') continue;
       if (entity.ownerId === a.playerId) aRemaining++;
       if (entity.ownerId === b.playerId) bRemaining++;
     }
-    return { outcome: outcome(advantage, !finished), ticks: sim.tick, aRemaining, bRemaining };
+    return { outcome: outcome(advantage, !ending), ticks: sim.tick, aRemaining, bRemaining };
   };
 }
