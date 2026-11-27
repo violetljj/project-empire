@@ -33,7 +33,14 @@ export function isqrtBigInt(n: bigint): bigint {
 /** Exact deterministic integer square root for safe non-negative integer */
 export function isqrt(n: number): number {
   if (n <= 0) return 0;
-  return Number(isqrtBigInt(BigInt(Math.trunc(n))));
+  const integer = Math.trunc(n);
+  if (Number.isSafeInteger(integer)) {
+    const r = Math.floor(Math.sqrt(integer));
+    // Accept the hardware estimate only when integer bounds prove the exact floor.
+    // A square above MAX_SAFE_INTEGER also compares greater than any safe input.
+    if (r * r <= integer && (r + 1) * (r + 1) > integer) return r;
+  }
+  return Number(isqrtBigInt(BigInt(integer)));
 }
 
 export function distSqBigInt(ax: number, ay: number, bx: number, by: number): bigint {
@@ -43,6 +50,9 @@ export function distSqBigInt(ax: number, ay: number, bx: number, by: number): bi
 }
 
 export function distMilli(ax: number, ay: number, bx: number, by: number): number {
+  const dx = (bx | 0) - (ax | 0), dy = (by | 0) - (ay | 0);
+  const square = dx * dx + dy * dy;
+  if (Number.isSafeInteger(square)) return isqrt(square);
   return Number(isqrtBigInt(distSqBigInt(ax, ay, bx, by)));
 }
 

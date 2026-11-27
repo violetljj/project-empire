@@ -6,6 +6,8 @@ export const CHUNK_SIZE = 16;
 const STRIDE = CHUNK_SIZE + 2;
 const CELLS = STRIDE * STRIDE;
 const ADJACENT = [-STRIDE, -1, 1, STRIDE] as const;
+const ROUTE_CACHE_SIZE = 256;
+const MAX_CACHED_WAYPOINTS = 256;
 
 interface Portal {
   tile: number;
@@ -123,6 +125,8 @@ class Frontier {
 export class HpaPathfinder {
   private readonly chunkColumns: number;
   private readonly layers = new Map<string, Array<Chunk | undefined>>();
+  private readonly routes = new Map<string, Vec2i[]>();
+  private routeRevision = -1;
   // Search stamps avoid O(map area) initialization on each individual order.
   private readonly seen: Uint32Array;
   private readonly costs: Int32Array;
@@ -205,6 +209,26 @@ export class HpaPathfinder {
     if (!goal || !grid.isWalkable(milliToTile(start.x), milliToTile(start.y), mask, team)) return [];
     if (smooth && grid.canTravel(start, goal, mask, team)) return [goal];
 
+    // Both unreachable goals and chosen detours can change when obstacles or gates change anywhere.
+    if (this.routeRevision !== grid.revision) {
+      this.routes.clear();
+      this.routeRevision = grid.revision;
+    }
+    const key = `${start.x},${start.y}/${goal.x},${goal.y}/${mask}/${team ?? '*'}/${maxExpansions}/${+smooth}`;
+    const cached = this.routes.get(key);
+    if (cached) return cached.map(p => ({ ...p }));
+
+    const path = this.search(start, goal, mask, maxExpansions, team, smooth);
+    if (path.length <= MAX_CACHED_WAYPOINTS) {
+      if (this.routes.size === ROUTE_CACHE_SIZE) this.routes.delete(this.routes.keys().next().value!);
+      // Movement owns the returned waypoints and can consume or edit them.
+      this.routes.set(key, path.map(p => ({ ...p })));
+    }
+    return path;
+  }
+
+  private search(start: Vec2i, goal: Vec2i, mask: number, maxExpansions: number, team: number | undefined, smooth: boolean): Vec2i[] {
+    const grid = this.grid;
     const layerKey = mask + '/' + (team ?? '*');
     let layer = this.layers.get(layerKey);
     if (!layer) { layer = []; this.layers.set(layerKey, layer); }

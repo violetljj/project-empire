@@ -42,6 +42,16 @@ describe('@empire/math determinism', () => {
     expect(h1.digest()).toBe(h2.digest());
   });
 
+  it('proves the integer distance near square-root rounding and world-coordinate limits', () => {
+    const r = 94_906_265;
+    expect(isqrt(r * r - 1)).toBe(r - 1);
+    expect(isqrt(r * r)).toBe(r);
+    expect(isqrt(r * r + 1)).toBe(r);
+    expect(isqrt(Number.MAX_SAFE_INTEGER)).toBe(r);
+    expect(distMilli(-2_147_483_648, 0, 2_147_483_647, 0)).toBe(4_294_967_295);
+    expect(distMilli(-2_147_483_648, -2_147_483_648, 2_147_483_647, 2_147_483_647)).toBe(6_074_000_998);
+  });
+
   it('SpatialHashGrid returns sorted deterministic entity IDs', () => {
     const grid = new SpatialHashGrid(4000);
     grid.insertOrUpdate(10, 5000, 5000);

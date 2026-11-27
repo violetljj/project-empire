@@ -32,6 +32,8 @@
   * `LockstepTransport`（M5 预留）：汇总所有联机玩家 tick 指令并比对 `stateHash`。
 * 录像文件仅需记录 `{ formatVersion, seed, mapConfig, players, packs, commandsByTick, checkpoints }`，单局体积 < 100 KB。
 
+**批量 AI 正式对局。** 客户端的 `SimEngine.step()` 与 `SimEngine.forSettlement(...).runUntilVictory()` 使用同一个 `TickPipeline`。引擎先用迷雾视野收集 AI 指令，再依次推进经济、生产、战斗、移动、视野与判胜。每局拥有自己的实体索引、导航缓存和系统上下文。结算模式在每步结束时释放显示事件，按需计算状态哈希；录像模式额外保存指令和定期校验点。跨机器并行以一场完整对局为最小工作单位，赛果按种子和全局场次编号汇总。运行示例见[工具手册](./DEV_TOOLKIT.md)。
+
 ### 2.4 战役与模式触发器（`TriggerEngine`）
 * 统一采用 `Event -> Condition[] -> Action[]` 图结构，挂接在 `SimEngine` 的 tick 尾阶段执行。
 * 标准遭遇战的征服胜利、圣物倒计时、奇观倒计时也以内置 Trigger 规则实现，确保未来地图编辑器与剧情战役 100% 复用同一套内核。
