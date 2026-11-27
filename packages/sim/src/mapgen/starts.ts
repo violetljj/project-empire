@@ -1,5 +1,5 @@
 import type { MapGeneratorConfig, PlayerStartSlot } from '@empire/contracts';
-import type { SeededRng } from '@empire/math';
+import { cosDegMilli, sinDegMilli, type SeededRng } from '@empire/math';
 
 function riverBanks(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot[] {
   const { width, height, playerCount } = config;
@@ -23,22 +23,32 @@ function riverBanks(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot
   return slots;
 }
 
+/** Space seats around the outer valleys, leaving both the summit and caravan gates neutral. */
+function valleyRing(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot[] {
+  const { width, height, playerCount } = config;
+  const insetX = Math.max(7, Math.floor(width / 9));
+  const insetY = Math.max(7, Math.floor(height / 9));
+  // The bays cut diagonally between headlands; the older two- and four-seat maps open in corner valleys.
+  const angle = (config.templateId === 'highland_fjords' ? 20 : 43) + rng.nextInt(-5, 5) + 90 * rng.nextInt(0, 3);
+  const slots: PlayerStartSlot[] = [];
+  for (let i = 0; i < playerCount; i++) {
+    const opposite = playerCount % 2 === 0 && i >= playerCount / 2 ? slots[i - playerCount / 2] : undefined;
+    const bearing = (angle + Math.trunc(i * 360 / playerCount)) % 360;
+    slots.push({ playerIndex: i,
+      tileX: opposite ? width - 1 - opposite.tileX : Math.floor(((width - 1) * 1000 + (width - 1 - 2 * insetX) * cosDegMilli(bearing)) / 2000),
+      tileY: opposite ? height - 1 - opposite.tileY : Math.floor(((height - 1) * 1000 + (height - 1 - 2 * insetY) * sinDegMilli(bearing)) / 2000),
+    });
+  }
+  return slots;
+}
+
 /** Equal arc lengths on a seeded rectangular ring, with antipodal pairs for even seat counts. */
 export function startingSlots(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot[] {
   if (config.templateId === 'twin_rivers') return riverBanks(config, rng);
-  const { width, height, playerCount } = config;
-  if ((config.templateId === 'silk_road_oasis' || config.templateId === 'frostspine_highlands')
-    && (playerCount === 2 || playerCount === 4)) {
-    // Corner valleys leave both caravan termini and all four mountain approaches neutral.
-    const x = Math.floor(width / 5) + rng.nextInt(-1, 1);
-    const y = Math.floor(height / 5) + rng.nextInt(-1, 1);
-    const first = rng.nextInt(0, 3);
-    return [0, 3, 1, 2].slice(0, playerCount).map((corner, playerIndex) => ({
-      playerIndex,
-      tileX: (corner ^ first) & 1 ? width - 1 - x : x,
-      tileY: (corner ^ first) & 2 ? height - 1 - y : y,
-    }));
+  if (['silk_road_oasis', 'frostspine_highlands', 'imperial_crown', 'highland_fjords'].includes(config.templateId)) {
+    return valleyRing(config, rng);
   }
+  const { width, height, playerCount } = config;
   const mx = Math.max(6, Math.min(24, Math.floor(width / 6)));
   const my = Math.max(6, Math.min(24, Math.floor(height / 6)));
   const w = width - 1 - 2 * mx;

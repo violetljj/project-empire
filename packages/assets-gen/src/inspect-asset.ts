@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  ASSET_TRI_BUDGETS, AssetManifestSchema, TEAM_COLORS, TEAM_COLOR_MATERIAL_NAME,
+  AssetManifestSchema, TEAM_COLORS, TEAM_COLOR_MATERIAL_NAME,
 } from '@empire/contracts';
 import { assetsDir, blenderBinary, packageDir, previewsDir } from './blender-runtime.js';
+import { modelBudget } from './check-output.js';
 
 function modelPath(url: string): string {
   const prefix = '/assets/models/';
@@ -45,7 +46,7 @@ function inspect(args: string[]) {
     if (duplicate) throw new Error(`Duplicate model ID in manifest: ${id}`);
     return {
       source: modelPath(entry.url),
-      entry: { ...entry, ...ASSET_TRI_BUDGETS[entry.category],
+      entry: { ...entry, ...modelBudget(entry),
         teamColors: TEAM_COLORS.slice(0, 2), teamMaterial: TEAM_COLOR_MATERIAL_NAME },
     };
   });

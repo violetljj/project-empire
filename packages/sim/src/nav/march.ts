@@ -15,6 +15,7 @@ export function centroid(units: readonly Vec2i[]): Vec2i {
 }
 
 interface MarchGroup {
+  size: number;
   target: Vec2i;
   facing: Vec2i;
   attackMove: boolean;
@@ -25,21 +26,6 @@ export interface MarchOrder {
   goal: Vec2i;
   shared: boolean;
   revision: number;
-}
-
-function pull(nav: NavGrid, from: Vec2i, raw: Vec2i[], profile: TravelProfile): Vec2i[] {
-  const result: Vec2i[] = [];
-  let anchor = from;
-  let next = 0;
-  while (next < raw.length) {
-    let last = next - 1;
-    while (last + 1 < raw.length && clearSweep(nav, anchor, raw[last + 1]!, profile)) last++;
-    if (last < next) return [];
-    anchor = raw[last]!;
-    result.push(anchor);
-    next = last + 1;
-  }
-  return result;
 }
 
 export function planRoute(nav: NavGrid, start: Vec2i, goal: Vec2i, profile: TravelProfile, field?: FlowField | null): Vec2i[] {
@@ -63,15 +49,7 @@ export function planRoute(nav: NavGrid, start: Vec2i, goal: Vec2i, profile: Trav
   if (raw.at(-1) !== goal) {
     raw = nav.findPath(start, goal, profile.mask, undefined, profile.team, false);
   }
-  if (raw.length === 0) return [];
-  const points: Vec2i[] = [];
-  for (const tile of raw) {
-    const p = standingPoint(nav, tile, profile);
-    if (!p) return findClearancePath(nav, start, goal, profile);
-    points.push(p);
-  }
-  const path = pull(nav, start, points, profile);
-  return path.length > 0 ? path : findClearancePath(nav, start, goal, profile);
+  return raw.length ? findClearancePath(nav, start, goal, profile, raw) : [];
 }
 
 interface Reserved extends Vec2i { radius: number }
@@ -115,7 +93,7 @@ export class MarchPlanner {
         team: number, getDef: (e: SimEntity) => EntityDef, facing?: Vec2i): void {
     if (units.length === 0) return;
     const center = centroid(units);
-    const group = { target, attackMove, facing: facing ?? { x: target.x - center.x, y: target.y - center.y } };
+    const group = { size: units.length, target, attackMove, facing: facing ?? { x: target.x - center.x, y: target.y - center.y } };
     const counts = new Map<number, number>();
     const members = units.map(e => {
       const def = getDef(e);

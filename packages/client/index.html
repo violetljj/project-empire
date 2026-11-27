@@ -18,6 +18,8 @@
   <body>
     <main id="viewport-root" aria-label="帝国战场">
       <canvas id="game-canvas" aria-label="三维战场"></canvas>
+      <section id="home-screen" aria-label="帝国主页" hidden></section>
+      <div id="hud" hidden>
       <canvas id="overlay-canvas" aria-hidden="true"></canvas>
       <div id="selection-box" class="hidden"></div>
       <div id="toast-banner" class="hidden" role="status"></div>
@@ -103,6 +105,7 @@
           <span id="map-diagnostics" tabindex="0" aria-label="对局同步信息"><span id="hash-readout"></span><span id="fps-badge"></span></span>
         </aside>
       </footer>
+      </div>
     </main>
     <script type="module" src="/src/main.ts"></script>
     <div id="boot-splash" role="status" aria-label="正在载入">

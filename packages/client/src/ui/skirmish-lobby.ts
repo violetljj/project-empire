@@ -22,6 +22,33 @@ const DIFFICULTIES: Array<{ id: AIDifficulty; name: string; desc: string }> = [
   { id: 'grandmaster', name: '宗师', desc: '敌军发起多线袭扰，频繁拉扯部队。' },
 ];
 
+export const MATCH_FORMAT_LABELS: Record<MatchFormat, string> = {
+  '1v1': '1v1 单挑', '2v2': '2v2 同盟战', '3v3': '3v3 同盟战', '4v4': '4v4 同盟战',
+  ffa4: '4 国混战', ffa6: '6 国混战', ffa8: '8 国混战',
+};
+const MAP_SIZES = new Map([[64, '紧凑'], [80, '标准'], [96, '宏大'], [128, '辽阔'],
+  [160, '史诗'], [192, '广袤'], [224, '帝国版图']]);
+const RECOMMENDED_SIZE: Record<MatchFormat, number> = {
+  '1v1': 64, '2v2': 80, '3v3': 128, '4v4': 160, ffa4: 80, ffa6: 128, ffa8: 160,
+};
+const STORAGE_KEY = 'empire.skirmish.last';
+
+export function restoreSkirmishConfig(registry: ContentRegistry, defaults: SkirmishLaunchConfig): SkirmishLaunchConfig {
+  try {
+    const stored: Partial<SkirmishLaunchConfig> | null = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+    if (!stored) return defaults;
+    const validCiv = (id?: string) => id === 'random' || (!!id && registry.civilizations.has(id));
+    if (!Object.hasOwn(MATCH_FORMAT_LABELS, stored.matchFormat ?? '') ||
+        !['standard', 'conquest', 'regicide'].includes(stored.victoryMode ?? '') ||
+        !validCiv(stored.playerCivId) || !validCiv(stored.enemyCivId) ||
+        !registry.mapTemplates.has(stored.templateId ?? '') || !MAP_SIZES.has(stored.mapSize ?? 0) ||
+        !Number.isSafeInteger(stored.seed) || !DIFFICULTIES.some(d => d.id === stored.aiDifficulty)) return defaults;
+    return { ...defaults, ...stored };
+  } catch {
+    return defaults;
+  }
+}
+
 const ruleTargets: Record<string, string> = {
   unit: '单位', farm: '农田', cavalry: '骑兵', defense: '城防', villager: '村民', camel: '骆驼',
   infantry: '步兵', building: '建筑', anti_cavalry: '反骑部队', anti_archer: '反弓部队', siege: '攻城器械',
@@ -163,10 +190,9 @@ export class SkirmishLobbyModal {
   private render(): void {
     const civs = Array.from(this.registry.civilizations.values());
     const maps = Array.from(this.registry.mapTemplates.values());
-    const chosen = this.registry.getCivilization(this.config.playerCivId);
     const map = this.registry.mapTemplates.get(this.config.templateId);
     const cards = civs.map((c) => `
-      <button type="button" class="lobby-civ-card" data-civ="${c.id}" aria-pressed="${chosen.id === c.id}">
+      <button type="button" class="lobby-civ-card" data-civ="${c.id}" aria-pressed="${this.config.playerCivId === c.id}">
         <span class="lobby-plate">${campaignPortrait(c.id)}</span>
         <span class="lobby-caption">
           <strong>${c.displayName}</strong><small>${specialty(c.id)}</small>
@@ -181,7 +207,7 @@ export class SkirmishLobbyModal {
         </header>
         <div class="lobby-body">
           <section class="lobby-atlas">
-            <div class="campaign-section"><h3>选择文明</h3><span>专属兵种图鉴</span></div>
+            <div class="campaign-section"><h3>选择文明</h3><label class="lobby-random-civs"><input type="checkbox" id="lobby-random-civs"> 全随机八国</label></div>
             <div class="lobby-civ-grid" aria-label="我方文明">${cards}</div>
             <div class="lobby-dossier" id="lobby-dossier"></div>
           </section>
@@ -190,7 +216,7 @@ export class SkirmishLobbyModal {
             <div class="lobby-row-inline">
               <label class="lobby-field">对战规模
                 <select id="lobby-format-select">
-                  <option value="1v1">1v1 单挑</option><option value="2v2">2v2 同盟战</option><option value="ffa4">4 人混战 (FFA)</option>
+                  ${Object.entries(MATCH_FORMAT_LABELS).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}
                 </select>
               </label>
               <label class="lobby-field">胜利规则
@@ -214,19 +240,27 @@ export class SkirmishLobbyModal {
             </fieldset>
             <div class="lobby-row-inline">
               <label class="lobby-field">地图尺寸
-                <select id="lobby-size-select"><option value="64">紧凑 · 64 × 64</option><option value="80">标准 · 80 × 80</option><option value="96">宏大 · 96 × 96</option></select>
+                <select id="lobby-size-select">${Array.from(MAP_SIZES, ([size, name]) =>
+                  `<option value="${size}">${name} · ${size} × ${size}</option>`).join('')}</select>
               </label>
               <div class="lobby-field"><label for="lobby-seed-input">地图种子</label><div class="lobby-seed">
-                <input id="lobby-seed-input" type="number" step="1" value="${this.config.seed}"/>
+                <input id="lobby-seed-input" type="number" step="1" min="${Number.MIN_SAFE_INTEGER}" max="${Number.MAX_SAFE_INTEGER}" required value="${this.config.seed}"/>
                 <button id="lobby-rand-seed" aria-label="随机地图种子" title="随机地图种子">${hudIcon('dice')}</button>
               </div></div>
             </div>
+            <p class="lobby-help" id="lobby-size-note" role="status" hidden></p>
             <button id="lobby-launch-btn" class="lobby-launch-btn">${hudIcon('lobby')}<span>开始遭遇战</span></button>
           </section>
         </div>
       </section>`;
 
     const updateDossier = () => {
+      if (this.config.playerCivId === 'random') {
+        this.root.querySelector<HTMLElement>('#lobby-dossier')!.innerHTML = `
+          <div class="lobby-dossier-text lobby-random-dossier"><h3>全随机八国</h3>
+          <p>按地图种子为每个席位抽取不同文明。点选上方旗帜可指定我方文明。</p></div>`;
+        return;
+      }
       const civ = this.registry.getCivilization(this.config.playerCivId);
       const building = civ.uniqueBuildingId && this.registry.entities.get(civ.uniqueBuildingId);
       const units = [...(civ.extraUniqueUnitIds ?? []), civ.uniqueUnitId].map(id => {
@@ -252,14 +286,32 @@ export class SkirmishLobbyModal {
       renderCivRules(this.root.querySelector('.civ-rule-list')!, civ, this.registry);
       this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));
     };
-    updateDossier();
-
+    const enemy = this.root.querySelector<HTMLSelectElement>('#lobby-enemy-select')!;
+    const random = this.root.querySelector<HTMLInputElement>('#lobby-random-civs')!;
+    let preferredCiv = this.config.playerCivId === 'random' ? civs[0]!.id : this.config.playerCivId;
+    let preferredEnemy = this.config.enemyCivId;
+    const syncCivSelection = () => {
+      random.checked = this.config.playerCivId === 'random';
+      enemy.disabled = random.checked;
+      if (random.checked || this.config.enemyCivId === this.config.playerCivId) this.config.enemyCivId = 'random';
+      enemy.value = this.config.enemyCivId;
+      for (const option of enemy.options) option.disabled = option.value === this.config.playerCivId && !random.checked;
+      this.markSelection('[data-civ]', this.root.querySelector(`[data-civ="${this.config.playerCivId}"]`));
+      updateDossier();
+    };
+    syncCivSelection();
+    enemy.addEventListener('change', () => { this.config.enemyCivId = preferredEnemy = enemy.value; });
+    random.addEventListener('change', () => {
+      this.config.playerCivId = random.checked ? 'random' : preferredCiv;
+      this.config.enemyCivId = random.checked ? 'random' : preferredEnemy;
+      syncCivSelection();
+    });
     this.root.querySelector('#lobby-close')!.addEventListener('click', () => this.hide());
     this.root.querySelectorAll<HTMLButtonElement>('[data-civ]').forEach((card) => {
       card.addEventListener('click', () => {
-        this.config.playerCivId = card.dataset.civ!;
-        this.markSelection('[data-civ]', card);
-        updateDossier();
+        this.config.playerCivId = preferredCiv = card.dataset.civ!;
+        this.config.enemyCivId = preferredEnemy;
+        syncCivSelection();
       });
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((button) => {
@@ -280,37 +332,43 @@ export class SkirmishLobbyModal {
     });
     const format = this.root.querySelector<HTMLSelectElement>('#lobby-format-select')!;
     format.value = this.config.matchFormat;
-    format.addEventListener('change', () => { this.config.matchFormat = format.value as MatchFormat; });
     const victory = this.root.querySelector<HTMLSelectElement>('#lobby-victory-select')!;
     victory.value = this.config.victoryMode;
     victory.addEventListener('change', () => { this.config.victoryMode = victory.value as VictoryMode; });
-    const enemy = this.root.querySelector<HTMLSelectElement>('#lobby-enemy-select')!;
-    enemy.value = this.config.enemyCivId;
-    enemy.addEventListener('change', () => { this.config.enemyCivId = enemy.value; });
     const size = this.root.querySelector<HTMLSelectElement>('#lobby-size-select')!;
+    const sizeNote = this.root.querySelector<HTMLElement>('#lobby-size-note')!;
     size.value = String(this.config.mapSize);
-    size.addEventListener('change', () => { this.config.mapSize = Number(size.value); });
+    format.addEventListener('change', () => {
+      this.config.matchFormat = format.value as MatchFormat;
+      const recommendation = RECOMMENDED_SIZE[this.config.matchFormat];
+      sizeNote.hidden = this.config.mapSize >= recommendation;
+      if (!sizeNote.hidden) {
+        this.config.mapSize = recommendation;
+        size.value = String(recommendation);
+        sizeNote.textContent = `已按对战规模调整至 ${recommendation} × ${recommendation}。`;
+      }
+    });
+    size.addEventListener('change', () => {
+      this.config.mapSize = Number(size.value);
+      sizeNote.hidden = true;
+    });
     const seed = this.root.querySelector<HTMLInputElement>('#lobby-seed-input')!;
     seed.addEventListener('input', () => {
-      if (Number.isFinite(seed.valueAsNumber)) this.config.seed = Math.floor(seed.valueAsNumber);
+      if (Number.isSafeInteger(seed.valueAsNumber)) this.config.seed = seed.valueAsNumber;
     });
     this.root.querySelector('#lobby-rand-seed')!.addEventListener('click', () => {
       this.config.seed = Math.floor(100000 + Math.random() * 899999);
       seed.value = String(this.config.seed);
     });
     this.root.querySelector('#lobby-launch-btn')!.addEventListener('click', () => {
-      let enemyId = this.config.enemyCivId;
-      if (enemyId === 'random') {
-        const index = (Math.abs(this.config.seed) + 3) % civs.length;
-        const candidate = civs[index]!;
-        enemyId = candidate.id === this.config.playerCivId ? civs[(index + 1) % civs.length]!.id : candidate.id;
-      }
+      if (!seed.reportValidity()) return;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config)); } catch { /* Storage can be disabled. */ }
       this.hide();
-      this.onLaunch({ ...this.config, enemyCivId: enemyId });
+      this.onLaunch({ ...this.config });
     });
   }
 
-  private markSelection(selector: string, selected: Element): void {
+  private markSelection(selector: string, selected: Element | null): void {
     for (const item of this.root.querySelectorAll(selector)) {
       item.setAttribute('aria-pressed', String(item === selected));
     }

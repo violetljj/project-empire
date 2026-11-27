@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { MILLI_TILE, type Vec2i } from '@empire/contracts';
 
-const NEAR = 4, FAR = 155;
+const NEAR = 4;
 const DEFAULT_AZIMUTH = Math.PI / 4;
 const DEFAULT_PITCH = Math.atan2(30, Math.hypot(28, 28));
 const MIN_PITCH = 0.42; // ~24 deg cinematic low battle angle
 const MAX_PITCH = 1.08; // ~62 deg high tactical overview
-const ORBIT_DISTANCE = (NEAR + FAR) * 0.5;
+const SHOWCASE_SPEED = .065;
 
 /**
  * Orthographic Isometric 2.5D/3D Camera Rig (AoE2/AoE4 hybrid golden angle).
@@ -19,19 +19,22 @@ export class IsometricCameraRig {
   private readonly mapWidth: number;
   private readonly mapHeight: number;
   private readonly raycaster = new THREE.Raycaster();
+  private readonly screenPoint = new THREE.Vector2();
+  private readonly triangle = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] as const;
+  private readonly hit = new THREE.Vector3();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.75);
   private terrainMesh: THREE.Mesh | null = null;
+  private terrainGrid: THREE.BufferGeometry | null = null;
   private sampleGround?: (x: number, z: number) => number;
-  private boundsCache: {
-    key: string;
-    corners: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
-  } | null = null;
+  private boundsCache: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] | null = null;
 
   frustumHeight = 16.5;
   azimuth = DEFAULT_AZIMUTH;
   pitch = DEFAULT_PITCH;
   private readonly minZoom = 9;
-  private readonly maxZoom = 44;
+  private readonly maxZoom: number;
+  private readonly orbitDistance: number;
+  private showcasePitch: number | null = null;
   private readonly keysPressed = new Set<string>();
   private aspect = 16 / 9;
 
@@ -43,24 +46,39 @@ export class IsometricCameraRig {
     this.mapWidth = mapWidth;
     this.mapHeight = mapHeight;
     this.aspect = Math.max(0.5, widthPx / Math.max(1, heightPx));
+    const extent = Math.max(mapWidth, mapHeight);
+    this.maxZoom = 44 + 14 * THREE.MathUtils.clamp((extent - 96) / 32, 0, 1)
+                      + 8 * THREE.MathUtils.clamp((extent - 128) / 96, 0, 1);
+    // At the lowest pitch, a corner is halfHeight*cot(pitch) deeper than the focus.
+    // Keep another twelve world units of vertical clearance for highland roofs and the map skirt.
+    const depth = this.maxZoom * .5 / Math.tan(MIN_PITCH) + 12 / Math.sin(MIN_PITCH);
+    const far = Math.max(155, NEAR + 2 * Math.ceil(depth));
+    this.orbitDistance = (NEAR + far) * .5;
 
     const halfH = this.frustumHeight / 2;
     const halfW = halfH * this.aspect;
-    this.camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, NEAR, FAR);
+    this.camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, NEAR, far);
     this.updateViewOffset();
     this.syncCameraTransform();
   }
 
   private updateViewOffset(): void {
-    const horiz = Math.cos(this.pitch) * ORBIT_DISTANCE;
+    const horiz = Math.cos(this.pitch) * this.orbitDistance;
     this.viewOffset.set(
       Math.sin(this.azimuth) * horiz,
-      Math.sin(this.pitch) * ORBIT_DISTANCE,
+      Math.sin(this.pitch) * this.orbitDistance,
       Math.cos(this.azimuth) * horiz,
     );
   }
 
+  /** Start touring the current focus; switching back keeps the exact last view. */
+  setShowcaseOrbit(enabled: boolean): void {
+    if (enabled && this.showcasePitch === null) this.showcasePitch = Math.min(this.pitch, DEFAULT_PITCH - .12);
+    if (!enabled) this.showcasePitch = null;
+  }
+
   orbitByScreenDelta(dxPx: number, dyPx: number): void {
+    if (this.showcasePitch !== null) return;
     this.azimuth -= dxPx * 0.0065;
     this.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, this.pitch + dyPx * 0.0045));
     this.updateViewOffset();
@@ -68,6 +86,7 @@ export class IsometricCameraRig {
   }
 
   resetOrbit(): void {
+    if (this.showcasePitch !== null) return;
     this.azimuth = DEFAULT_AZIMUTH;
     this.pitch = DEFAULT_PITCH;
     this.updateViewOffset();
@@ -87,9 +106,11 @@ export class IsometricCameraRig {
     this.camera.top = halfH;
     this.camera.bottom = -halfH;
     this.camera.updateProjectionMatrix();
+    this.boundsCache = null;
   }
 
   zoomBy(delta: number): void {
+    if (this.showcasePitch !== null) return;
     this.frustumHeight = Math.max(
       this.minZoom,
       Math.min(this.maxZoom, this.frustumHeight + delta * 1.8),
@@ -105,6 +126,7 @@ export class IsometricCameraRig {
   }
 
   panByScreenDelta(dxPx: number, dyPx: number, viewportHeightPx: number): void {
+    if (this.showcasePitch !== null) return;
     const worldPerPx = this.frustumHeight / Math.max(1, viewportHeightPx);
     const cosA = Math.cos(this.azimuth);
     const sinA = Math.sin(this.azimuth);
@@ -128,6 +150,13 @@ export class IsometricCameraRig {
   }
 
   update(dtSec: number): void {
+    if (this.showcasePitch !== null) {
+      this.azimuth += SHOWCASE_SPEED * dtSec;
+      this.pitch = THREE.MathUtils.damp(this.pitch, this.showcasePitch, 1.4, dtSec);
+      this.updateViewOffset();
+      this.syncCameraTransform();
+      return;
+    }
     let sx = 0;
     let sy = 0;
     if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) sx -= 1;
@@ -157,6 +186,7 @@ export class IsometricCameraRig {
   }
 
   private syncCameraTransform(): void {
+    this.boundsCache = null;
     this.camera.position.copy(this.target).add(this.viewOffset);
     this.camera.lookAt(this.target);
     this.camera.updateMatrixWorld();
@@ -166,20 +196,58 @@ export class IsometricCameraRig {
     this.terrainMesh = mesh;
     this.sampleGround = sampleGround;
     mesh.updateWorldMatrix(true, false);
+    const geometry = mesh.geometry;
+    this.terrainGrid = geometry.hasAttribute('aSplat') && geometry.index?.count === this.mapWidth * this.mapHeight * 6
+      && mesh.matrixWorld.equals(new THREE.Matrix4()) ? geometry : null;
+    if (this.terrainGrid && !geometry.boundingBox) geometry.computeBoundingBox();
     this.boundsCache = null;
   }
 
   screenToWorld(clientX: number, clientY: number, rect: DOMRect): THREE.Vector3 | null {
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
-    if (this.terrainMesh) {
+    return this.cast(ndcX, ndcY);
+  }
+
+  private cast(ndcX: number, ndcY: number): THREE.Vector3 | null {
+    this.raycaster.setFromCamera(this.screenPoint.set(ndcX, ndcY), this.camera);
+    if (this.terrainGrid) {
+      const surface = this.hitTerrainGrid(this.terrainGrid);
+      if (surface) return surface;
+    } else if (this.terrainMesh) {
       const surface = this.raycaster.intersectObject(this.terrainMesh, false)[0];
       if (surface) return surface.point;
     }
     // Outside the board the continuation of the view still has a minimap footprint.
     const hit = new THREE.Vector3();
     return this.raycaster.ray.intersectPlane(this.groundPlane, hit) ? hit : null;
+  }
+
+  /** The ray can only hit tiles between the highest and lowest terrain vertices.
+   * Test their actual indexed triangles, including the near face of a steep ridge. */
+  private hitTerrainGrid(geometry: THREE.BufferGeometry): THREE.Vector3 | null {
+    const ray = this.raycaster.ray;
+    const { origin, direction } = ray;
+    const bounds = geometry.boundingBox!;
+    const start = (bounds.max.y - origin.y) / direction.y;
+    const end = (bounds.min.y - origin.y) / direction.y;
+    const x1 = origin.x + start * direction.x, x2 = origin.x + end * direction.x;
+    const z1 = origin.z + start * direction.z, z2 = origin.z + end * direction.z;
+    const left = Math.max(0, Math.ceil(Math.min(x1, x2)) - 1), right = Math.min(this.mapWidth - 1, Math.floor(Math.max(x1, x2)));
+    const top = Math.max(0, Math.ceil(Math.min(z1, z2)) - 1), bottom = Math.min(this.mapHeight - 1, Math.floor(Math.max(z1, z2)));
+    const positions = geometry.getAttribute('position'), indices = geometry.index!;
+    const [a, b, c] = this.triangle;
+    let highest = -Infinity;
+    for (let z = top; z <= bottom; z++) for (let x = left; x <= right; x++) {
+      const offset = 6 * (z * this.mapWidth + x);
+      for (let i = offset; i < offset + 6; i += 3) {
+        a.fromBufferAttribute(positions, indices.getX(i));
+        b.fromBufferAttribute(positions, indices.getX(i + 1));
+        c.fromBufferAttribute(positions, indices.getX(i + 2));
+        if (ray.intersectTriangle(a, b, c, true, this.hit)) highest = Math.max(highest, this.hit.y);
+      }
+    }
+    return highest === -Infinity ? null : ray.at((highest - origin.y) / direction.y, new THREE.Vector3());
   }
 
   screenToMilli(clientX: number, clientY: number, rect: DOMRect): Vec2i | null {
@@ -199,17 +267,11 @@ export class IsometricCameraRig {
     };
   }
 
-  getVisibleWorldBounds(rect: DOMRect): [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] | null {
-    const key = [this.target.x, this.target.y, this.target.z, this.frustumHeight, this.aspect,
-      this.azimuth, this.pitch, rect.width, rect.height].join('/');
-    if (this.boundsCache?.key === key) return this.boundsCache.corners;
-    const tl = this.screenToWorld(rect.left, rect.top, rect);
-    const tr = this.screenToWorld(rect.right, rect.top, rect);
-    const br = this.screenToWorld(rect.right, rect.bottom, rect);
-    const bl = this.screenToWorld(rect.left, rect.bottom, rect);
+  getVisibleWorldBounds(_rect: DOMRect): [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] | null {
+    if (this.boundsCache) return this.boundsCache;
+    const tl = this.cast(-1, 1), tr = this.cast(1, 1);
+    const br = this.cast(1, -1), bl = this.cast(-1, -1);
     if (!tl || !tr || !br || !bl) return null;
-    const corners: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] = [tl, tr, br, bl];
-    this.boundsCache = { key, corners };
-    return corners;
+    return this.boundsCache = [tl, tr, br, bl];
   }
 }

@@ -22,7 +22,7 @@ const PROJECT_TO_TERRAIN = `
 export class SelectionRings {
   private readonly patches = new Map<number, THREE.BufferGeometry>();
   private readonly inks = new Map<string, THREE.ShaderMaterial>();
-  private readonly heights: THREE.DataTexture;
+  readonly heights: THREE.DataTexture;
   private readonly contact: THREE.ShaderMaterial;
 
   constructor(terrain: THREE.Mesh, width: number, height: number) {
@@ -45,7 +45,7 @@ export class SelectionRings {
     });
   }
 
-  private patch(radius: number): THREE.BufferGeometry {
+  terrainPatch(radius: number): THREE.BufferGeometry {
     const span = Math.ceil(radius) + 1;
     let geo = this.patches.get(span);
     if (geo) return geo;
@@ -66,7 +66,7 @@ export class SelectionRings {
   }
 
   createContactShadow(radius: number): THREE.Mesh {
-    const shadow = new THREE.Mesh(this.patch(radius), this.contact);
+    const shadow = new THREE.Mesh(this.terrainPatch(radius), this.contact);
     shadow.renderOrder = 2;
     shadow.scale.set(radius * 0.87, 1, radius * 0.72);
     return shadow;
@@ -103,7 +103,7 @@ export class SelectionRings {
       });
       this.inks.set(key, material);
     }
-    const ring = new THREE.Mesh(this.patch(radius * 1.15), material);
+    const ring = new THREE.Mesh(this.terrainPatch(radius * 1.15), material);
     ring.scale.setScalar(radius * (hover ? 1.07 : 1.15));
     ring.renderOrder = 4;
     ring.visible = false;

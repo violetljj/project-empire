@@ -23,7 +23,7 @@ export function layFieldworks(frame: AIFrame, memory: ScoutMemory, posture: Post
   const { home, view, budget } = frame;
   if (!home || !frame.profile || frame.profile.forwardBuildBias < 60 || posture === 'defend') return;
   budget.hold(frame.army.filter(u => u.action === 'building').map(u => u.id));
-  const fronts = memory.contacts.filter(e => !e.vacated && (frame.enemyDefs.get(e.defId)?.kind === 'building' ||
+  const fronts = memory.campaignContacts.filter(e => !e.vacated && (frame.enemyDefs.get(e.defId)?.kind === 'building' ||
     view.tick - e.lastSeenTick < 360));
   if (!fronts.length || view.population + 1 >= view.populationCap) return;
   const eligible = frame.army.filter(u => (u.action === 'idle' || u.action === 'moving') && u.hp * 4 >= u.maxHp * 3 &&
@@ -81,14 +81,15 @@ function raidLeg(frame: AIFrame, start: Unit, target: Unit, blocks: Obstacle[]):
 }
 
 function harass(frame: AIFrame, memory: ScoutMemory, orders: BattleOrders): void {
-  const prey = memory.contacts.filter(e => {
+  const prey = memory.campaignContacts.filter(e => {
     const def = frame.enemyDefs.get(e.defId);
     return !e.vacated && frame.view.tick - e.lastSeenTick < 360 && (def?.gatherer || def?.tags.includes('trade'));
   });
   if (!prey.length) return;
   const riders = frame.army.filter(u => frame.defs.get(u.defId)?.tags.includes('cavalry') && frame.budget.available(u.id) &&
     u.hp * 3 >= u.maxHp * 2 && u.action !== 'building');
-  if (riders.length < 2) return;
+  const minimum = frame.workers.length ? 4 : 2;
+  if (riders.length < minimum) return;
   const blocks: Obstacle[] = [...memory.fortifications];
   for (const e of memory.contacts) {
     const d = frame.enemyDefs.get(e.defId);
@@ -103,8 +104,8 @@ function harass(frame: AIFrame, memory: ScoutMemory, orders: BattleOrders): void
     const point = raidLeg(frame, lead, target, blocks);
     if (!point) continue;
     const squad = riders.filter(u => sq(lead, u) <= 4500 ** 2 && frame.safeLeg(u, point) &&
-      !blocks.some(b => clips(u, point, b))).sort(nearest(lead)).slice(0, 4);
-    if (squad.length < 2) continue;
+      !blocks.some(b => clips(u, point, b))).sort(nearest(lead)).slice(0, 5);
+    if (squad.length < minimum) continue;
     const seen = point === target && frame.view.visibleEnemies.find(e => e.id === target.id);
     if (seen && sq(lead, seen) <= 8200 ** 2) orders.focus(squad, seen);
     else orders.move(squad, 'raid-route-' + target.id + (point === target ? '-approach' : '-bypass'),

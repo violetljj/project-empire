@@ -17,13 +17,18 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gen_portraits import GROUPS, draw_text, load_fonts, resize, to_imbuf
 
-TILE = 400
+TILE = 352
+ASSETS = Path(__file__).resolve().parents[2] / "client" / "public" / "assets"
+# camera-rig.ts default orbit, converted from Three (+Y up) to Blender (+Z up).
+GAME_DIRECTION = Vector((28, -28, 30))
+GAME_PX = 800 / 16.5  # Native pixels per tile at the 800px reference viewport.
 
 
 @dataclass
 class View:
     pixels: np.ndarray
     contacts: np.ndarray
+    pixels_per_tile: float
 
 
 def read_geometry(source, entry):
@@ -216,11 +221,35 @@ def pbr_studio(scene):
         obj.rotation_euler = (-Vector(direction)).to_track_quat("-Z", "Y").to_euler()
 
 
+def wall_reference(scene, index, axes):
+    """Photograph five joined bays of the shipped stone wall in the same strip."""
+    library = bpy.data.scenes.new("Wall source")
+    bpy.context.window.scene = library
+    bpy.ops.import_scene.gltf(filepath=str(ASSETS / "models/buildings/stone_wall.glb"))
+    meshes = [obj for obj in library.objects if obj.type == "MESH"]
+    neutral = team_paint("Neutral wall fittings", "#776d59")
+    for obj in meshes:
+        for slot in obj.material_slots:
+            if slot.material and slot.material.name.split(".")[0] == "MAT_TEAM_COLOR":
+                slot.material = neutral
+    center = np.asarray(axes @ Vector((0, 0, .4)))
+    scale = .21
+    base = (Matrix.Translation((index+.5, 0, 0)) @ Matrix.Scale(scale, 4)
+            @ Matrix.Translation(-Vector(center)) @ axes.to_4x4())
+    for x in range(-2, 3):
+        for obj in meshes:
+            copy = bpy.data.objects.new("Wall bay", obj.data)
+            scene.collection.objects.link(copy)
+            copy.matrix_world = base @ Matrix.Translation((x, 0, 0)) @ obj.matrix_world
+    bpy.context.window.scene = scene
+    feet = np.array([(x, 0, 0) for x in np.linspace(-2.5, 2.5, 15)])
+    return axes, center, scale, TILE, feet
+
+
 def photograph(points, pieces, entry, info, scratch):
     scene = bpy.data.scenes.new("Inspection studio")
     bpy.context.window.scene = scene
-    az = math.radians(40)
-    front = Vector((math.sin(az), -math.cos(az), math.tan(math.radians(38))))
+    front = GAME_DIRECTION
     back = Vector((-front.x, -front.y, front.z))
     directions = [front, back, Vector((1, 0, 0))]
     paints = [None, None, None]
@@ -233,10 +262,20 @@ def photograph(points, pieces, entry, info, scratch):
         axes = (-direction).to_track_quat("-Z", "Y").to_matrix().transposed()
         projected = points @ np.asarray(axes).T
         low, high = projected.min(axis=0), projected.max(axis=0)
-        projections.append((axes, (high+low)/2, max((high-low)[:2])))
-    scale = .92/max(span for _, _, span in projections)
-    for i, ((axes, center, _), paint) in enumerate(zip(projections, paints)):
-        affine = (Matrix.Translation((i+.5, 0, 0)) @ Matrix.Scale(scale, 4)
+        projections.append((axes, (high+low)/2, (high-low)[:2]))
+    scale = .95/max(max(span) for _, _, span in projections)
+    cursor, panels = 0, []
+    for (axes, center, span), paint in zip(projections, paints):
+        view_scale = scale
+        if paint:
+            # Keep enough texels for the larger of the game crop and the team close-up.
+            thumb_px = min(np.array((203, 130)) / np.maximum(span, .001))
+            view_scale = min(scale, 1.12 * max(thumb_px, GAME_PX * entry.get("scale", 1)) / TILE)
+        width = math.ceil(span[0] * view_scale * TILE) + 8
+        panel_center = (cursor + width/2) / TILE
+        cursor += width
+        panels.append((axes, center, view_scale, width))
+        affine = (Matrix.Translation((panel_center, 0, 0)) @ Matrix.Scale(view_scale, 4)
                   @ Matrix.Translation(-Vector(center)) @ axes.to_4x4())
         for mesh, world, slots in pieces:
             obj = bpy.data.objects.new(mesh.name, mesh)
@@ -246,27 +285,28 @@ def photograph(points, pieces, entry, info, scratch):
                 for j in slots:
                     obj.material_slots[j].link = "OBJECT"
                     obj.material_slots[j].material = paint
-    n = len(directions)
+    wall = wall_reference(scene, cursor/TILE, projections[0][0])
+    strip_width = cursor + TILE
     camera = bpy.data.objects.new("Orthographic views", bpy.data.cameras.new("Orthographic views"))
     scene.collection.objects.link(camera)
-    camera.location = (n/2, 0, 10)
+    camera.location = (strip_width/(2*TILE), 0, 10)
     camera.data.type = "ORTHO"
-    camera.data.ortho_scale = n
+    camera.data.ortho_scale = strip_width/TILE
     scene.camera = camera
     pbr = info["pbrMappedMaterials"] > 0
     if pbr:
         pbr_studio(scene)
     else:
-        for mat in set(m for mesh, _, _ in pieces for m in mesh.materials if m) | set(filter(None, paints)):
+        materials = {m for obj in scene.objects if obj.type == "MESH" for m in obj.data.materials if m}
+        for mat in materials | set(filter(None, paints)):
             studio_material(mat)
     scene.render.engine = "CYCLES"
-    scene.cycles.samples = 16 if pbr else 4
+    scene.cycles.samples = 6 if pbr else 4
     scene.cycles.max_bounces = 3 if pbr else 1
     scene.cycles.use_denoising = pbr
-    scene.render.threads_mode = "FIXED"
-    scene.render.threads = 12
+    scene.cycles.denoising_quality = "FAST"
     scene.render.film_transparent = True
-    scene.render.resolution_x, scene.render.resolution_y = n*TILE, TILE
+    scene.render.resolution_x, scene.render.resolution_y = strip_width, TILE
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
@@ -282,16 +322,19 @@ def photograph(points, pieces, entry, info, scratch):
     _, samples = np.unique(np.round(low[:,:2]*scale/.07),axis=0,return_index=True)
     feet = low[samples]
     feet[:,2] = points[:,2].min()
-    for tile, (axes,center,_) in zip(np.split(strip, n, axis=1),projections):
+    cursor = 0
+    for axes, center, scale, width, feet in [(*panel, feet) for panel in panels] + [wall]:
+        tile = strip[:, cursor:cursor+width]
+        cursor += width
         ys, xs = np.where(tile[:,:,3] > 32)
         if not xs.size:
             raise ValueError("Empty rendered view")
         left,top = max(0,xs.min()-2),max(0,ys.min()-2)
         crop = tile[top:ys.max()+3,left:xs.max()+3].copy()
         projected = (feet @ np.asarray(axes).T - center)[:,:2]
-        uv = ((.5+projected*np.array((scale,-scale)))*TILE-(left,top))/crop.shape[1::-1]
-        result.append(View(crop,uv))
-    return result
+        uv = ((width/2,TILE/2) + projected*np.array((scale,-scale))*TILE - (left,top))/crop.shape[1::-1]
+        result.append(View(crop, uv, TILE*scale))
+    return result[:-1], result[-1]
 
 
 INK, MUTED, GOLD, LIGHT = (38,48,49), (99,94,77), (207,168,99), (245,236,213)
@@ -321,15 +364,45 @@ def place(canvas, view, box, silhouette=False):
         shadow = np.exp(-((yy-cy)/ry)**2-((xx-cx)/rx)**2)
         np.maximum(mask[t:b,l:r],shadow,out=mask[t:b,l:r])
     patch[:] = patch*(1-.21*mask[:,:,None])
-    rgba = resize(source,w,h)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(canvas.shape[1], x+w), min(canvas.shape[0], y+h)
+    if x1 <= x0 or y1 <= y0:
+        return
+    rgba = resize(source,w,h)[y0-y:y1-y,x0-x:x1-x]
     alpha = rgba[:,:,3:4].astype(np.float32)/255
     ink = (52,62,59) if silhouette else rgba[:,:,:3]
-    dest = canvas[y:y+h,x:x+w,:3]
+    dest = canvas[y0:y1,x0:x1,:3]
     dest[:] = ink*alpha + dest*(1-alpha)
 
 
-def draw_card(path, views, entry, info):
-    width, height = 1160, 690
+def field_size(view, model_scale=1):
+    return tuple(max(1, round(n*GAME_PX*model_scale/view.pixels_per_tile))
+                 for n in view.pixels.shape[1::-1])
+
+
+def field_background(width, height, wall):
+    buf = imbuf.load(str(ASSETS / "textures/grass.png"))
+    with buf.with_buffer() as view:
+        grass = resize(np.asarray(view)[::-1].copy(), 160, 160)
+    buf.free()
+    # Invert the camera's ground projection; terrain shader UVs repeat every 1/.32 tiles.
+    y, x = np.ogrid[:height, :width]
+    across = x / GAME_PX
+    along = -y / (GAME_PX * GAME_DIRECTION.normalized().z)
+    stride = grass.shape[0] * .32 / math.sqrt(2)
+    field = grass[((along-across)*stride).astype(int) % grass.shape[0],
+                  ((along+across)*stride).astype(int) % grass.shape[1]].copy()
+    w,h = field_size(wall)
+    place(field,wall,(18,16,w,h))
+    return field
+
+
+def draw_card(path, views, wall, entry, info):
+    width = 1160
+    field_views = views[3:] if len(views) == 5 else [views[0]]*2
+    scale = entry.get("scale", 1)
+    panel_w, panel_h = 538, max(216, field_size(field_views[0], scale)[1]+36)
+    height = 754 + panel_h + 24
     canvas = np.full((height,width,4),255,np.uint8)
     canvas[:,:,:3] = (236,229,209)
     canvas[:100,:,:3] = INK
@@ -367,6 +440,16 @@ def draw_card(path, views, entry, info):
             labels.append((zh,16,x+84,669,colour,name))
     else:
         labels.append((zh,17,691,555,MUTED,"不适用 · 模型无阵营色面"))
+    canvas[688:690,30:-30,:3] = (177,160,129)
+    labels.extend(((zh,20,32,722,INK,"实机镜头 · 蓝红对照"),
+                   (zh,15,273,721,MUTED,"45° 方位  /  37° 俯角  /  800 px · 正交视野高 16.5 m")))
+    field = field_background(panel_w, panel_h, wall)
+    for view, x, name in zip(field_views, (32,590), ("蓝方","红方")):
+        panel = canvas[754:754+panel_h,x:x+panel_w]
+        panel[:] = field
+        w,h = field_size(view, scale)
+        place(panel,view,((panel_w-w)//2+28,(panel_h-h)//2+7,w,h))
+        labels.append((zh,15,x,747,INK,name if info["teamTriangles"] else "中立材质"))
     buf = to_imbuf(canvas)
     for font, size, x, baseline, colour, value in labels:
         blf.size(font, size)
@@ -384,8 +467,8 @@ def inspect_asset(source, output, entry):
     points, pieces, result = read_geometry(source, entry)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".inspection-", dir=output.parent) as tmp:
-        views = photograph(points, pieces, entry, result, Path(tmp)/"views.png")
-    draw_card(output, views, entry, result)
+        views, wall = photograph(points, pieces, entry, result, Path(tmp)/"views.png")
+    draw_card(output, views, wall, entry, result)
     return result
 
 

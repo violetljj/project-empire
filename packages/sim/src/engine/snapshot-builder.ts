@@ -190,7 +190,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
   return h.digest();
 }
 
-export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView {
+export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): PlayerView {
   const player = engine.players.get(playerId);
   if (!player) throw new Error(`Unknown playerId: ${playerId}`);
   const fogGrid = engine.fog.getPlayerGrid(playerId);
@@ -204,16 +204,19 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
     let list: VisibleEntityView[];
     let live = true;
     let waystation = false;
+    let sacred = false;
     if (e.ownerId === playerId) {
       list = ownEntities;
     } else {
       const fog = fogGrid[milliToTile(e.y) * engine.map.width + milliToTile(e.x)] ?? FogState.UNEXPLORED;
-      if (fog === FogState.UNEXPLORED) continue;
+      const def = engine.getDefForEntity(e);
+      sacred = e.ownerId === GAIA_PLAYER_ID && def.tags.includes('sacred_site');
+      // Sacred sites are public map objectives once explored or during an active sacred countdown.
+      if (fog === FogState.UNEXPLORED && !(sacred && state.victoryCountdown?.kind === 'sacred_sites')) continue;
       live = fog === FogState.VISIBLE;
       if (e.ownerId === GAIA_PLAYER_ID) {
-        const def = engine.getDefForEntity(e);
         waystation = def.isTradeWaystation === true;
-        if (waystation || def.tags.includes('neutral_market') || def.tags.includes('sacred_site')) {
+        if (waystation || def.tags.includes('neutral_market') || sacred) {
           list = visibleObjectives;
         } else if ((e.resourceRemaining ?? 0) > 0 || (live && def.tags.includes('relic'))) {
           list = visibleResources;
@@ -221,7 +224,7 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
       } else {
         if (!live) continue;
         const owner = engine.players.get(e.ownerId);
-        if (!owner || !isHostile(player, owner) || engine.getDefForEntity(e).tags.includes('herdable')) continue;
+        if (!owner || !isHostile(player, owner) || def.tags.includes('herdable')) continue;
         list = visibleEnemies;
       }
     }
@@ -243,6 +246,10 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
         : e.constructionWorkDone / Math.max(1, e.constructionWorkTotal),
     };
 
+    if (sacred) {
+      item.sacredOwnerId = e.sacredOwnerId;
+      item.sacredCaptureProgress = (e.sacredCaptureProgress ?? 0) / 100;
+    }
     if (live && waystation) {
       item.waystationOwnerId = e.waystationOwnerId;
       item.waystationCaptureProgress = (e.waystationCaptureProgress ?? 0) / 100;
@@ -257,6 +264,7 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
   return {
     tick: engine.tick,
     playerId,
+    playerTeam: player.team,
     civId: player.civId,
     age: player.age,
     resources: { ...player.resources },
@@ -278,6 +286,7 @@ export function getPlayerView(engine: SimEngine, playerId: PlayerId): PlayerView
     visibleEnemies,
     visibleResources,
     visibleObjectives,
+    victoryCountdown: state.victoryCountdown && { ...state.victoryCountdown },
     exploredRatio: engine.fog.getPlayerExploredRatio(playerId),
   };
 }

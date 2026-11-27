@@ -35,14 +35,12 @@ const DAMAGE_CLASS: Record<ArmorClass, string> = {
   monk: '僧侣', villager: '村民', ship: '舰船', hero: '英雄',
 };
 
-function formatCostShort(cost?: { food: number; wood: number; gold: number; stone: number }): string {
-  if (!cost) return '免费';
-  const parts: string[] = [];
-  if (cost.food > 0) parts.push(`${cost.food}食`);
-  if (cost.wood > 0) parts.push(`${cost.wood}木`);
-  if (cost.gold > 0) parts.push(`${cost.gold}金`);
-  if (cost.stone > 0) parts.push(`${cost.stone}石`);
-  return parts.length > 0 ? parts.join(' ') : '免费';
+const resourceLabels = [['food', '食'], ['wood', '木'], ['gold', '金'], ['stone', '石']] as const;
+
+function costMarkup(cost: EntityDef['cost']): string {
+  const parts = resourceLabels.flatMap(([key, label]) => cost && cost[key] > 0
+    ? [`<span class="tt-price" data-resource="${key}">${cost[key]} ${label}</span>`] : []);
+  return parts.join(' ') || '免费';
 }
 
 export class TechTreeModal {
@@ -187,7 +185,7 @@ export class TechTreeModal {
   }
 
   private describeEntity(def: EntityDef, disabled: boolean, sites: TrainingSite[]): string {
-    const cost = formatCostShort(def.cost);
+    const cost = costMarkup(def.cost);
     const hp = def.health ? `生命 ${def.health.maxHp}` : '';
     const armor = def.health
       ? `护甲 ${def.health.armorByClass.melee ?? 0}/${def.health.armorByClass.pierce ?? 0}`
@@ -215,24 +213,41 @@ export class TechTreeModal {
         : '';
     const status = disabled ? '【该文明禁用此科技】 ' : '';
     const workshops = tech.researchedAtIds.map((id) => this.registry.entities.get(id)?.displayName ?? id).join('、');
-    return `${status}<strong>${tech.displayName}</strong>（${formatCostShort(tech.cost)}）· ${workshops} · ${req}${tech.description}`;
+    return `${status}<strong>${tech.displayName}</strong>（${costMarkup(tech.cost)}）· ${workshops} · ${req}${tech.description}`;
   }
 
   private paintLiveState(): void {
     const own = this.viewingCivId === this.activeCivId;
-    const age = own ? AGE_ORDER.indexOf(this.activeAge) : AGE_ORDER.length;
+    const age = AGE_ORDER.indexOf(this.activeAge);
     for (const cell of this.root.querySelectorAll<HTMLElement>('[data-age-index]')) {
-      cell.classList.toggle('unlocked', Number(cell.dataset.ageIndex) <= age);
-    }
-    for (const card of this.root.querySelectorAll<HTMLButtonElement>('[data-kind="tech"]')) {
-      const tech = this.registry.getTech(card.dataset.id!);
-      const done = own && this.researchedIds.includes(tech.id);
-      const lock = own ? exclusiveLock(tech, this.choices, this.researchedIds) : '';
-      const queued = own && tech.exclusiveGroup && this.choices.get(tech.exclusiveGroup)?.id === tech.id;
-      card.disabled = !!lock;
-      card.classList.toggle('node-done', done);
-      card.title = lock;
-      card.querySelector('.tt-card-sub')!.textContent = lock ? '已互斥锁定' : done ? '已研发' : queued ? '研发中' : card.dataset.label!;
+      const index = Number(cell.dataset.ageIndex);
+      const future = own && index > age;
+      cell.classList.toggle('unlocked', own && !future);
+      cell.classList.toggle('tt-future', future);
+      const mark = cell.querySelector<HTMLElement>('.tt-age-mark');
+      if (mark) {
+        mark.hidden = !own;
+        mark.textContent = future ? '' : '✦';
+        mark.setAttribute('aria-label', future ? '尚待升代' : '时代已解锁');
+      }
+      for (const card of cell.querySelectorAll<HTMLButtonElement>('.tt-card')) {
+        const tech = card.dataset.kind === 'tech' ? this.registry.getTech(card.dataset.id!) : undefined;
+        const done = own && !!tech && this.researchedIds.includes(tech.id);
+        const lock = own && tech ? exclusiveLock(tech, this.choices, this.researchedIds) : '';
+        const queued = own && tech?.exclusiveGroup && this.choices.get(tech.exclusiveGroup)?.id === tech.id;
+        const banned = card.classList.contains('node-banned');
+        const status = banned ? '本文明禁用' : lock ? '已互斥锁定' : done ? '已研发' : queued ? '研发中'
+          : future ? `需${this.registry.getAge(AGE_ORDER[index]!).displayName}` : '';
+        const badge = card.querySelector<HTMLElement>('.tt-card-state')!;
+        badge.textContent = status;
+        badge.hidden = !status;
+        badge.classList.toggle('tt-locked', !banned && (!!lock || future && !done && !queued));
+        const prerequisite = card.querySelector('.tt-prereq');
+        if (prerequisite && tech) prerequisite.classList.toggle('tt-locked', own && !status &&
+          tech.requiresTechIds.some(id => !this.researchedIds.includes(id)));
+        card.classList.toggle('node-done', done);
+        card.title = banned ? status : lock || status;
+      }
     }
   }
 
@@ -285,7 +300,9 @@ export class TechTreeModal {
                     ${icon ? `<img class="tt-mini-icon" src="${icon}" alt="" />` : hudIcon(def.kind === 'building' ? 'home' : 'sword')}
                     <div class="tt-card-body">
                       <span class="tt-card-name">${def.displayName}</span>
-                      <span class="tt-card-sub">${disabled ? '禁用' : isUnique ? role : formatCostShort(def.cost)}</span>
+                      <span class="tt-card-sub">${costMarkup(def.cost)}</span>
+                      ${isUnique ? `<small class="tt-specialization">${role}</small>` : ''}
+                      <span class="tt-card-state" hidden></span>
                     </div>
                   </button>
                 `;
@@ -296,16 +313,17 @@ export class TechTreeModal {
                 const disabled = civ.disabledTechIds.includes(tech.id) ||
                   (targets.length > 0 && targets.every(id => civ.disabledEntityIds.includes(id)));
                 const isUnique = civ.uniqueTechIds.includes(tech.id);
-                const hasReq = tech.requiresTechIds.length > 0;
+                const prerequisites = tech.requiresTechIds.map(id => this.registry.getTech(id).displayName);
                 const cls = disabled ? 'node-banned' : isUnique ? 'node-unique' : 'node-tech';
-                const label = disabled ? '禁用' : isUnique ? '独特科技' : formatCostShort(tech.cost);
                 return `
-                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}" data-label="${label}">
+                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}">
                     ${hudIcon('techTree')}
                     <div class="tt-card-body">
-                      <span class="tt-card-name">${hasReq ? '↳ ' : ''}${tech.displayName}</span>
-                      <span class="tt-card-sub">${label}</span>
-                      ${tech.exclusiveGroup ? '<small class="tt-specialization">二选一专精</small>' : ''}
+                      <span class="tt-card-name">${tech.displayName}</span>
+                      <span class="tt-card-sub">${costMarkup(tech.cost)}</span>
+                      ${prerequisites.length ? `<span class="tt-prereq">前置 · ${prerequisites.join('、')}</span>` : ''}
+                      ${tech.exclusiveGroup || isUnique ? `<small class="tt-specialization">${tech.exclusiveGroup ? '二选一专精' : '独特科技'}</small>` : ''}
+                      <span class="tt-card-state" hidden></span>
                     </div>
                   </button>
                 `;
@@ -355,7 +373,7 @@ export class TechTreeModal {
             <div class="tt-matrix-scroll" role="region" aria-label="四时代发展矩阵" tabindex="0">
               <div class="tt-matrix-head">
                 <div class="tt-row-label">发展分支</div>
-                ${AGE_ORDER.map((id, i) => `<div class="tt-age-head" data-age-index="${i}"><i>${AGE_ROMAN[id]}</i> ${this.registry.getAge(id).displayName}</div>`).join('')}
+                ${AGE_ORDER.map((id, i) => `<div class="tt-age-head" data-age-index="${i}"><i>${AGE_ROMAN[id]}</i> ${this.registry.getAge(id).displayName}<span class="tt-age-mark" role="img" hidden></span></div>`).join('')}
               </div>
               <div class="tt-matrix-body">${matrixHtml}</div>
             </div>

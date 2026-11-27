@@ -10,6 +10,7 @@ import {
   type VictoryMode,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
+import { SeededRng } from '@empire/math';
 import {
   SimEngine,
   createSandboxScenario,
@@ -18,7 +19,7 @@ import {
   type SandboxScenarioId,
 } from '@empire/sim';
 
-export type MatchFormat = '1v1' | '2v2' | 'ffa4';
+export type MatchFormat = '1v1' | '2v2' | '3v3' | '4v4' | 'ffa4' | 'ffa6' | 'ffa8';
 
 export type ClientToWorkerMsg =
   | {
@@ -38,6 +39,7 @@ export type ClientToWorkerMsg =
       type: 'init_scenario';
       scenarioId: SandboxScenarioId;
       seed: number;
+      showcase?: boolean;
     }
   | { type: 'command'; command: SimCommand }
   | { type: 'set_speed'; speed: number }
@@ -65,6 +67,25 @@ let includeDebugOverlays = false;
 let timerId: number | null = null;
 const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
 const muzzleFlashes = new Map<number, MuzzleFlash>();
+
+function createRoster(registry: ContentRegistry, config: Extract<ClientToWorkerMsg, { type: 'init' }>): MatchPlayerConfig[] {
+  const format = config.matchFormat ?? '1v1';
+  const seats = { '1v1': 2, '2v2': 4, '3v3': 6, '4v4': 8, ffa4: 4, ffa6: 6, ffa8: 8 }[format];
+  const rng = new SeededRng(config.seed);
+  const chosen = [config.playerCivId, config.enemyCivId].map(id => registry.civilizations.has(id) ? id : undefined);
+  if (chosen[0] === chosen[1]) chosen[1] = undefined;
+  // Reserve both explicit picks before drawing: a random human must never take the chosen rival.
+  const pool = [...registry.civilizations.keys()].filter(id => !chosen.includes(id)).sort();
+  return Array.from({ length: seats }, (_, playerId) => {
+    const civId = chosen[playerId] ?? pool.splice(rng.nextInt(0, pool.length - 1), 1)[0]!;
+    const team = format.startsWith('ffa') ? playerId : playerId % 2;
+    const isAI = playerId !== 0;
+    const civName = registry.getCivilization(civId).displayName;
+    return { playerId, team, civId, colorIndex: playerId, isAI,
+      name: isAI ? `${civName}（${team === 0 ? '盟友' : 'AI'}）` : '帝国统帅',
+      aiDifficulty: isAI ? config.aiDifficulty : undefined };
+  });
+}
 
 function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   const tick = sim.tick;
@@ -143,10 +164,9 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
   if (msg.type === 'init') {
     muzzleFlashes.clear();
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
-    const civIds = [...registry.civilizations.keys()].sort();
-    const format: MatchFormat = msg.matchFormat ?? '1v1';
-    const playerCount = msg.players?.length ?? (format === '1v1' ? 2 : 4);
-    const size = Math.max(48, Math.min(128, msg.mapSize || (playerCount > 2 ? 80 : 64)));
+    const players = msg.players ?? createRoster(registry, msg);
+    const playerCount = players.length;
+    const size = Math.max(48, Math.min(224, msg.mapSize || (playerCount > 2 ? 80 : 64)));
     const map = generateStarterMap({
       templateId: msg.templateId,
       seed: msg.seed,
@@ -154,83 +174,6 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
       height: size,
       playerCount,
     });
-    const pickCiv = (slot: number, avoid?: string) => {
-      const id = civIds[(Math.abs(msg.seed) + slot * 3) % civIds.length] ?? msg.enemyCivId;
-      if (id === avoid && civIds.length > 1) {
-        return civIds[(civIds.indexOf(id) + 1) % civIds.length]!;
-      }
-      return id;
-    };
-    const players: MatchPlayerConfig[] = msg.players ?? (() => {
-      const enemyCiv = registry.civilizations.get(msg.enemyCivId);
-      const base: MatchPlayerConfig[] = [
-        {
-          playerId: 0,
-          name: '帝国统帅',
-          civId: msg.playerCivId,
-          team: 0,
-          colorIndex: 0,
-          isAI: false,
-        },
-        {
-          playerId: 1,
-          name: `${enemyCiv?.displayName ?? '边境劲敌'} (AI)`,
-          civId: msg.enemyCivId,
-          team: 1,
-          colorIndex: 1,
-          isAI: true,
-          aiDifficulty: msg.aiDifficulty,
-        },
-      ];
-      if (format === '2v2') {
-        const allyCivId = pickCiv(2, msg.playerCivId);
-        const foe2CivId = pickCiv(3, msg.enemyCivId);
-        base.push(
-          {
-            playerId: 2,
-            name: `${registry.civilizations.get(allyCivId)?.displayName ?? '盟军'} (AI 盟友)`,
-            civId: allyCivId,
-            team: 0,
-            colorIndex: 2,
-            isAI: true,
-            aiDifficulty: msg.aiDifficulty,
-          },
-          {
-            playerId: 3,
-            name: `${registry.civilizations.get(foe2CivId)?.displayName ?? '敌盟'} (AI)`,
-            civId: foe2CivId,
-            team: 1,
-            colorIndex: 3,
-            isAI: true,
-            aiDifficulty: msg.aiDifficulty,
-          },
-        );
-      } else if (format === 'ffa4') {
-        const c2 = pickCiv(2, msg.playerCivId);
-        const c3 = pickCiv(3, msg.enemyCivId);
-        base.push(
-          {
-            playerId: 2,
-            name: `${registry.civilizations.get(c2)?.displayName ?? '诸侯丙'} (AI)`,
-            civId: c2,
-            team: 2,
-            colorIndex: 2,
-            isAI: true,
-            aiDifficulty: msg.aiDifficulty,
-          },
-          {
-            playerId: 3,
-            name: `${registry.civilizations.get(c3)?.displayName ?? '诸侯丁'} (AI)`,
-            civId: c3,
-            team: 3,
-            colorIndex: 3,
-            isAI: true,
-            aiDifficulty: msg.aiDifficulty,
-          },
-        );
-      }
-      return base;
-    })();
     engine = new SimEngine(registry, {
       seed: msg.seed,
       map,
@@ -255,7 +198,7 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
     });
     scenario.setup(engine);
     pendingCommands = [];
-    speedMultiplier = 1;
+    speedMultiplier = msg.showcase ? 0 : 1;
     const snap = battleSnapshot(engine);
     const out: WorkerToClientMsg = {
       type: 'ready',
@@ -264,7 +207,11 @@ self.onmessage = (ev: MessageEvent<ClientToWorkerMsg>) => {
       scenarioId: msg.scenarioId,
     };
     self.postMessage(out, [snap.fogGrid.buffer]);
-    startLoop();
+    if (msg.showcase) {
+      // Scenario setup has already revealed the diorama. Only the camera needs a live clock.
+      if (timerId !== null) clearInterval(timerId);
+      timerId = null;
+    } else startLoop();
   } else if (msg.type === 'command') {
     pendingCommands.push(msg.command);
   } else if (msg.type === 'set_speed') {

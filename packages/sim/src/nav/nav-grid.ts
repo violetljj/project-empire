@@ -21,6 +21,8 @@ export class NavGrid {
   private readonly gateCount = new Map<number, Map<number, number>>();
   private readonly chunkColumns: number;
   private readonly versions: number[];
+  private readonly chunkTerrain: Uint8Array;
+  private readonly chunkBlocked: Uint16Array;
 
   constructor(map: MapDocument) {
     this.width = map.width;
@@ -32,8 +34,12 @@ export class NavGrid {
     this.gateTotal = new Uint32Array(total);
     this.chunkColumns = Math.ceil(this.width / CHUNK_SIZE);
     this.versions = new Array<number>(this.chunkColumns * Math.ceil(this.height / CHUNK_SIZE)).fill(0);
+    this.chunkTerrain = new Uint8Array(this.versions.length);
+    this.chunkBlocked = new Uint16Array(this.versions.length);
     for (let i = 0; i < total; i++) {
       this.terrainMask[i] = terrainPassability(map.terrain[i] ?? 'grass');
+      const chunk = (Math.floor(i / this.width) >> 4) * this.chunkColumns + ((i % this.width) >> 4);
+      this.chunkTerrain[chunk] = this.chunkTerrain[chunk]! | this.terrainMask[i]!;
     }
     this.pathfinder = new HpaPathfinder(this);
   }
@@ -48,6 +54,13 @@ export class NavGrid {
 
   chunkVersion(cx: number, cy: number): number {
     return this.versions[cy * this.chunkColumns + cx] ?? 0;
+  }
+
+  /** Sufficient test for an open chunk. Gates still use the team-aware tile checks. */
+  openChunk(cx: number, cy: number, mask: number): boolean {
+    const id = cy * this.chunkColumns + cx;
+    return (mask & PassabilityDomain.AIR) !== 0
+      || (this.chunkBlocked[id] === 0 && (this.chunkTerrain[id]! & ~mask) === 0);
   }
 
   /** Border portals depend on both incident chunks, interior distances only on their own chunk. */
@@ -81,6 +94,10 @@ export class NavGrid {
           continue;
         }
         this.obstacleCount[tile] = total + delta;
+        if (total === 0 || total + delta === 0) {
+          const chunk = (y >> 4) * this.chunkColumns + (x >> 4);
+          this.chunkBlocked[chunk] = this.chunkBlocked[chunk]! + delta;
+        }
         this.dirtyTile(x, y, version);
         this.revision = version;
       }

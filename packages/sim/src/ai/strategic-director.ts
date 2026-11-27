@@ -11,6 +11,8 @@ import { chooseBranch, chooseEdict, homeIncursion, PostureDirector, type Posture
 import { resourcePriorities } from './resource-priorities.js';
 import type { ImperialGovernance } from './imperial-governance.js';
 import { rankMilitary, trainedUnits } from './civ-production.js';
+import { extraMilitaryProducer, fieldingFirstWave } from './macro-expansion.js';
+import { countdownStrategy, trainCountdownRelief } from './countdown-macro.js';
 
 type Strategy = CivilizationDef['aiPreferredStrategy'] | 'balanced';
 interface Opening {
@@ -48,6 +50,7 @@ export interface StrategyPlan {
   counterUnits: ReadonlySet<string>;
   vulnerableUnits: ReadonlySet<string>;
   siegeGoal: number;
+  siegeReserve?: ResourceBundle;
   fort?: VisibleEntityView;
 }
 
@@ -152,6 +155,8 @@ export class StrategicDirector {
     }
     const opening = openings[strategy];
     const threat = homeIncursion(frame);
+    const crisis = countdownStrategy(frame, memory, threat);
+    if (crisis) return crisis;
     const posture = this.campaign.evaluate(frame, memory, strategy, threat);
     const rank = AGE_ORDER.indexOf(view.age);
     const buildings = frame.own.filter(e => defs.get(e.defId)?.kind === 'building');
@@ -165,10 +170,16 @@ export class StrategicDirector {
     let workerGoal = (nextAge ? Math.min(rules.targetWorkers,
       Math.max(6, opening.ageWorkers + Math.trunc((rules.targetWorkers - 24) / 2)) + 6 * rank) : rules.targetWorkers) +
       (secondCenter ? 6 : 0) + (posture === 'boom' && rank > 0 ? 2 : 0);
+    if (rules.microDepth && rank > 0) {
+      workerGoal = rules.targetWorkers + 4 * rank + (secondCenter ? 8 : 0);
+    }
     const ageWorkers = Math.min(workerGoal, opening.ageWorkers + 4 * rank);
     let armyGoal = nextAge ? Math.max(opening.firstArmy, rules.attackSize) + 1 + rank * 4 +
       (posture === 'defend' ? 4 : posture === 'raid' ? 3 : 0) : rules.targetWorkers * 2;
+    if (rules.microDepth && rank > 0) armyGoal = Math.max(armyGoal,
+      rank === 1 ? 8 + Math.floor(workers.length / 5) : 18 + 6 * rank + Math.floor(workers.length / 4));
     const advancing = this.governance.advancement.pending(frame, nextAge) || [...this.production.values()].some(j => j.kind === 'age');
+    if (advancing && rules.microDepth) workerGoal = Math.max(workerGoal, rules.targetWorkers);
     // Bank an age behind a functioning food economy. Left unchecked, every
     // 50-food delivery goes straight back into the TC or an unneeded militia.
     const assault = threat && view.visibleEnemies.filter(e => defs.get(e.defId)?.combat && !defs.get(e.defId)?.gatherer &&
@@ -188,15 +199,15 @@ export class StrategicDirector {
           (e.x - f.x) ** 2 + (e.y - f.y) ** 2 < f.radius ** 2));
       armyGoal = exposed ? opening.firstArmy : army.length;
     }
-    const fort = memory.contacts.find(e => {
+    const fort = memory.campaignContacts.find(e => {
       const d = frame.enemyDefs.get(e.defId);
       return d?.kind === 'building' && (d.tags.includes('wall') || (d.combat && e.maxHp >= 1000));
     });
-    const enemySiege = memory.contacts.some(e => frame.enemyDefs.get(e.defId)?.tags.includes('siege'));
+    const enemySiege = memory.campaignContacts.some(e => frame.enemyDefs.get(e.defId)?.tags.includes('siege'));
     const stalled = view.tick - this.ageStart >= SIM_TPS * 60 && army.length >= rules.attackSize;
     const artillery = frame.profile?.preferredUnitTags.includes('siege') && army.length >= 2 &&
       rank >= AGE_ORDER.indexOf(frame.profile.powerSpikeAge) && !threat;
-    const siegeGoal = rank >= AGE_ORDER.indexOf('castle') && rules.microDepth && (fort || enemySiege || stalled || artillery) ?
+    const siegeGoal = rank >= AGE_ORDER.indexOf('castle') && rules.microDepth && (fort || enemySiege || stalled || artillery || army.length >= 6) ?
       Math.min(3, 1 + Math.floor(army.length / 10)) : 0;
     const { producers, unitScores, counterUnits, vulnerableUnits } = rankMilitary(frame, memory, opening.preferredTags, posture, siegeGoal, fort, enemySiege);
     const existing = new Set(buildings.map(e => e.defId));
@@ -233,10 +244,18 @@ export class StrategicDirector {
       if (smith && !counterProducer && (!militaryBuilding || existing.has(militaryBuilding.id) ||
           buildings.some(e => defs.get(e.defId)?.age === view.age))) militaryBuilding = smith;
     }
+    if (!militaryBuilding || fieldingFirstWave(frame)) militaryBuilding = extraMilitaryProducer(frame, producers) ?? militaryBuilding;
+    let siegeReserve: ResourceBundle | undefined;
     if (siegeGoal) {
       const workshop = producers.find(p => p.def.tags.includes('siege_production') &&
         trainedUnits(p.def, frame).some(u => u.tags.includes('siege')));
       if (workshop && !existing.has(workshop.def.id)) militaryBuilding = workshop.def;
+      if (workshop && army.length >= 5 && !army.some(e => defs.get(e.defId)?.tags.includes('siege')) &&
+          ![...this.production.values()].some(j => j.kind === 'unit' && defs.get(j.unitId)?.tags.includes('siege'))) {
+        siegeReserve = !existing.has(workshop.def.id) ? workshop.def.cost : trainedUnits(workshop.def, frame)
+          .filter(u => u.tags.includes('siege') && u.cost)
+          .sort((a, b) => resourceKeys.reduce((diff, k) => diff + a.cost![k] - b.cost![k], 0))[0]?.cost;
+      }
     }
     // Give a slow power spike one screened approach while there is still time to
     // build. Once a staffed defense exists, invest the next timber in production.
@@ -269,7 +288,7 @@ export class StrategicDirector {
     return { posture, armyGoal, workerGoal, ageWorkers, ageReady, advance: nextAge, branchId: chooseBranch(frame, posture, nextAge, demand),
       firstProducer: bestExisting || deferYard ? undefined : missing?.def,
       militaryBuilding, frontierDefense, civicProject: civic,
-      threat, demand, unitScores, counterUnits, vulnerableUnits, siegeGoal, fort };
+      threat, demand, unitScores, counterUnits, vulnerableUnits, siegeGoal, siegeReserve, fort };
   }
 
   enactEdict(frame: AIFrame, plan: StrategyPlan, edicts: Iterable<RoyalEdictDef>): void {
@@ -297,6 +316,14 @@ export class StrategicDirector {
     for (const job of this.production.values()) reservedPop += job.pop;
     const available = frame.own.filter(e => !this.production.has(e.id) &&
       (e.constructionProgress ?? 1) >= 1 && frame.defs.get(e.defId)?.production);
+    if (frame.crisis && view.victoryCountdown) {
+      const queued = [...this.production.values()].flatMap(j => j.kind === 'unit' ? [j.unitId] : []);
+      const previousId = frame.own.at(-1)?.id ?? 0;
+      for (const { host, unit } of trainCountdownRelief(frame, plan, available, reservedPop, queued)) {
+        this.production.set(host.id, { kind: 'unit', until: view.tick + unit.trainTicks, unitId: unit.id, pop: unit.populationCost, previousId });
+      }
+      return;
+    }
     const pendingTechs = this.pendingTechs();
     const exposed = frame.army.filter(u => plan.vulnerableUnits.has(u.defId)).length;
     const counterGoal = frame.profile && (plan.threat || (exposed > 0 && 3 * exposed >= frame.army.length))
@@ -371,6 +398,16 @@ export class StrategicDirector {
       available.sort((a, b) => Number(eliteHosts.has(b.id)) - Number(eliteHosts.has(a.id)) || a.id - b.id);
     }
     const previousId = frame.own.at(-1)?.id ?? 0;
+    const invaders = frame.home ? view.visibleEnemies.filter(e => {
+      const enemy = frame.enemyDefs.get(e.defId);
+      return enemy?.kind === 'unit' && enemy.combat && !enemy.gatherer &&
+        (e.x - frame.home!.x) ** 2 + (e.y - frame.home!.y) ** 2 <= 8000 ** 2;
+    }).length : 0;
+    // Standard spends longer between commands. Let its first Feudal wave
+    // assemble before attempting the tighter Castle timing used by higher levels.
+    const firstWave = frame.rules.microDepth === 1 ? 14 : 4;
+    const castleDrive = frame.rules.microDepth && view.age === 'feudal' && !advancing && plan.ageReady &&
+      workerCount >= plan.ageWorkers && invaders <= Math.max(2, frame.army.length);
     // Keep the center free while the final prerequisite building is going up as well.
     const savingForAge = plan.advance && !advancing && workerCount >= plan.ageWorkers &&
       resourceKeys.every(k => view.resources[k] * 4 >= plan.advance!.advanceCost[k] * 3);
@@ -392,11 +429,12 @@ export class StrategicDirector {
       const earlyResearch = view.age === 'dark' && building.production?.canAdvanceAge &&
         workerCount >= plan.workerGoal && !advancing;
       const canResearch = frame.rules.microDepth > 0 && (earlyResearch || view.age !== 'dark') && !priorityUnit &&
-        (earlyResearch || !building.production?.canAdvanceAge || (!savingForAge && workerCount >= Math.min(8, plan.workerGoal))) &&
+        (earlyResearch || !building.production?.canAdvanceAge || (!savingForAge &&
+          (workerCount >= plan.workerGoal || budget.funds.food < workerFood || workerCount >= 16))) &&
         (building.production?.researchableIds.length || building.tags.includes('castle') ||
           frame.techs.some(t => t.researchedAtIds.includes(building.id)));
       if (canResearch && this.research(frame, producer, building, plan.unitScores, pendingTechs,
-        earlyResearch || savingForAge ? plan.advance : undefined)) continue;
+        earlyResearch || savingForAge || (view.age === 'feudal' && !advancing) ? plan.advance : undefined)) continue;
       const choices = roster.filter(u => u.gatherer ? workerCount < plan.workerGoal :
         supportDuty(u) || (plan.unitScores.has(u.id) && (armyCount < plan.armyGoal || needSpecialist(u))));
       choices.sort((a, b) => Number(needsCounter(b)) - Number(needsCounter(a)) ||
@@ -406,17 +444,29 @@ export class StrategicDirector {
         (plan.unitScores.get(b.id) ?? 0) - (plan.unitScores.get(a.id) ?? 0));
       for (const unit of choices) {
         if (!hasSupply(unit)) continue;
+        if (castleDrive && unit.gatherer && workerCount >= 18 &&
+            budget.funds.food < (plan.advance?.advanceCost.food ?? 0) + (unit.cost?.food ?? 0)) continue;
+        if (plan.siegeReserve && unit.cost && !unit.tags.includes('siege') && !unit.gatherer &&
+            resourceKeys.some(k => unit.cost![k] && budget.funds[k] < unit.cost![k] + plan.siegeReserve![k])) continue;
+        if (castleDrive && (unit.cost?.food ?? 0) > 0 && !unit.gatherer &&
+            (armyCount >= firstWave || this.recruited >= firstWave + 3) && !(needsCounter(unit) && counterCount === 0) &&
+            budget.funds.food < (plan.advance?.advanceCost.food ?? 0) + unit.cost!.food) continue;
         // Let the response reach the field before spending the next batch of food
         // on the very line it is meant to relieve. An isolated stable can still recruit.
         if (counterInProduction && fieldedCounters < counterGoal &&
             plan.vulnerableUnits.has(unit.id) && !plan.counterUnits.has(unit.id)) continue;
         if (!unit.gatherer && !plan.threat && !needSpecialist(unit)) {
+          // Once a Feudal screen is in place, finance Castle before replenishing
+          // every lost raider. A raid-sized army still leaves the TC working.
+          if (frame.rules.microDepth && view.age === 'feudal' && !advancing && plan.advance &&
+              this.recruited >= firstWave + 1 && budget.funds.food < plan.advance.advanceCost.food + (unit.cost?.food ?? 0)) continue;
           // Keep replacing field casualties after the next age is paid for. Before then,
           // repeated tower losses must not consume the same age-up food indefinitely.
           if (plan.advance && this.recruited >= plan.armyGoal && !advancing &&
               resourceKeys.some(k => (unit.cost?.[k] ?? 0) > 0 &&
                 budget.funds[k] - (unit.cost?.[k] ?? 0) < plan.advance!.advanceCost[k])) continue;
-          const investWorkers = Math.min(plan.workerGoal - 1, Math.trunc(frame.rules.targetWorkers / 4));
+          const investWorkers = frame.rules.microDepth && view.age !== 'dark' ? Math.min(30, plan.workerGoal) :
+            Math.min(plan.workerGoal - 1, Math.trunc(frame.rules.targetWorkers / 4));
           const food = unit.cost?.food ?? 0;
           if (food > 0 && workerCount < investWorkers && budget.funds.food < food + workerFood) continue;
         }

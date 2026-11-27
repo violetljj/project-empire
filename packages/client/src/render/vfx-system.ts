@@ -5,6 +5,7 @@ import type { IsometricCameraRig } from './camera-rig.js';
 import { drawCaptureProgress, drawGoldBadge } from './building-lifecycle-fx.js';
 import { drawVeteranBadge } from './ability-fx.js';
 import type { FogSubject } from './scenery-fog.js';
+import { drawCombatHealthBar } from './combat-health-overlay.js';
 
 export interface HoverBadgeInfo {
   entityId: EntityId;
@@ -18,6 +19,7 @@ interface OverlayNode {
   entity: EntityRenderState;
   modelHeight: number;
   fog: FogSubject;
+  factionColorIndex: number | undefined;
 }
 
 interface TacticalNode extends OverlayNode { groundMarks: THREE.Group }
@@ -661,11 +663,12 @@ export class VfxSystem {
     for (const [id, node] of nodes) {
       const { entity } = node;
       const isSelected = selectedIds.has(id);
-      if (node.fog.state !== FogState.VISIBLE || entity.kind === 'resource') continue;
+      if (!node.root.visible || node.fog.state !== FogState.VISIBLE || entity.kind === 'resource') continue;
 
       const progress = entity.constructionProgress ?? 1;
       const underBuild = entity.kind === 'building' && progress < 1;
-      const showBar = isSelected || underBuild || entity.hp < entity.maxHp;
+      const showBar = isSelected || underBuild || entity.hp < entity.maxHp ||
+        (entity.kind === 'unit' && entity.action === 'attacking');
       const rank = entity.kind === 'unit' ? entity.veteranRank ?? 0 : 0;
       const bonus = entity.kind === 'building' && (isSelected || hoveredId === id) ? entity.influenceBonusPct ?? 0 : 0;
       const capture = entity.defId === 'sacred_site' ? entity.sacredCaptureProgress ?? 0 : 0;
@@ -689,21 +692,7 @@ export class VfxSystem {
       if (bonus || crew) drawGoldBadge(ctx, x, y, w, showBar, crew ? `⚔×${crew}` : `+${bonus}%`);
       if (rank) drawVeteranBadge(ctx, x + w / 2, y - (showBar ? 5 : 0), rank);
       if (!showBar) continue;
-      const ratio = underBuild ? progress : Math.max(0, Math.min(1, entity.hp / Math.max(1, entity.maxHp)));
-      ctx.fillStyle = 'rgba(25, 33, 28, 0.94)';
-      ctx.fillRect(x - 2, y - 1, w + 4, h + 2);
-      ctx.fillStyle = underBuild ? '#e5bc6c' : ratio < 0.28 ? '#df8065'
-        : ratio < 0.55 ? '#dfbc65' : entity.ownerId === 0 ? '#b5d29c' : '#d98d79';
-      ctx.fillRect(x, y, Math.round(w * ratio), h);
-      ctx.fillStyle = 'rgba(255, 244, 201, 0.42)';
-      ctx.fillRect(x, y, Math.round(w * ratio), 1);
-      if (entity.kind === 'building') {
-        ctx.fillStyle = 'rgba(34, 42, 34, 0.58)';
-        for (let j = 1; j < 4; j++) ctx.fillRect(x + Math.round(w * j / 4), y + 1, 1, h - 1);
-      }
-      ctx.fillStyle = '#beab7d';
-      ctx.fillRect(x - 2, y, 1, h);
-      ctx.fillRect(x + w + 1, y, 1, h);
+      drawCombatHealthBar(ctx, x, y, w, h, entity, underBuild ? progress : undefined, node.factionColorIndex);
     }
 
     ctx.textAlign = 'center';

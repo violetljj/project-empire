@@ -1,6 +1,7 @@
 import type { PlayerStartSlot } from '@empire/contracts';
 import { BASE_CONTENT_PACK } from '@empire/data';
 import { cosDegMilli, sinDegMilli, type SeededRng } from '@empire/math';
+import { placeStrategicSites } from './strategic-sites.js';
 import { RmsLayoutError, type RmsBoard } from './board.js';
 
 interface Patch {
@@ -121,7 +122,7 @@ class ResourceLayout {
 
   /** A connected solid patch cannot cut off formerly walkable ground if all its
    * exposed neighboring cells are still in the spawn component after stamping it. */
-  private connect(s: PlayerStartSlot, nodes: readonly number[], final = false): boolean {
+  private connect(s: PlayerStartSlot, nodes: readonly number[], final = false, reserve = true): boolean {
     const touched: number[] = [];
     const access: number[] = [];
     const blocking = this.solid[nodes[0]!] === 1;
@@ -162,6 +163,7 @@ class ResourceLayout {
     }
     for (const tile of touched) this.faces[tile] = 0;
     if (wanted || boundary > 0) return false;
+    if (!reserve) return true;
     // Provisional routes may be rerouted by another player's gold or woodland.
     // Keep the actual harvest face free now and reserve its complete path once all berths are known.
     for (const face of access) {
@@ -171,33 +173,76 @@ class ResourceLayout {
     return true;
   }
 
+  private claim(s: PlayerStartSlot, p: Patch, nodes: number[], dir: number, preview = false): boolean {
+    const blocking = p.id === 'wood' || SOLID.has(p.id);
+    if (blocking) for (const t of nodes) this.solid[t] = 1;
+    const reachable = this.connect(s, nodes, false, !preview);
+    if (!reachable || preview) {
+      if (blocking) for (const t of nodes) this.solid[t] = 0;
+      return reachable;
+    }
+    this.groups.push({ start: s, nodes });
+    const recipe = WOODLINES[this.board.template.biome] ?? WOODLINES.temperate!;
+    for (const [j, t] of nodes.entries()) {
+      this.used[t] = 1;
+      const species = (5 * j + dir) % 8;
+      const id = p.id === 'wood'
+        ? (species < recipe.oak ? 'oak_tree' : species < recipe.oak + recipe.palm ? 'palm_tree' : 'pine_tree')
+        : p.id;
+      this.nodes.push({ id, tile: t });
+      for (let d = 0; d < 4; d++) {
+        const n = this.neighbor(t, d);
+        if (n >= 0) this.halo[n] = this.halo[n]! | p.kind;
+      }
+    }
+    return true;
+  }
+
   private tryAnchor(s: PlayerStartSlot, p: Patch, tile: number, orientation: number, flexible: boolean): boolean {
     for (let i = 0; i < 4; i++) {
       const dir = (orientation + i) % 4;
       const nodes = flexible ? this.grow(s, p, tile, dir) : this.pattern(s, p, tile, dir);
-      if (!nodes.length) continue;
-      const blocking = p.id === 'wood' || SOLID.has(p.id);
-      if (blocking) for (const t of nodes) this.solid[t] = 1;
-      if (!this.connect(s, nodes)) {
-        if (blocking) for (const t of nodes) this.solid[t] = 0;
-        continue;
-      }
-      this.groups.push({ start: s, nodes });
-      const recipe = WOODLINES[this.board.template.biome] ?? WOODLINES.temperate!;
-      for (let j = 0; j < nodes.length; j++) {
-        const t = nodes[j]!;
-        this.used[t] = 1;
-        const species = (5 * j + dir) % 8;
-        const id = p.id === 'wood'
-          ? (species < recipe.oak ? 'oak_tree' : species < recipe.oak + recipe.palm ? 'palm_tree' : 'pine_tree')
-          : p.id;
-        this.nodes.push({ id, tile: t });
-        for (let d = 0; d < 4; d++) {
-          const n = this.neighbor(t, d);
-          if (n >= 0) this.halo[n] = this.halo[n]! | p.kind;
+      if (nodes.length && this.claim(s, p, nodes, dir)) return true;
+    }
+    return false;
+  }
+
+  /** Fit the same deposit in every district by rotations/reflections about its TC.
+   * This preserves every individual node's distance and species, including both gold veins. */
+  placeMatching(starts: PlayerStartSlot[], p: Patch, rng: SeededRng): boolean {
+    const turns = starts.map(() => rng.nextInt(0, 7));
+    const phase = rng.nextInt(0, 44);
+    const radius = Math.floor((p.inner + p.outer) / 2);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const angle = (phase + attempt * 17) % 45;
+      const ax = Math.trunc(radius * cosDegMilli(angle) / 1000);
+      const ay = Math.trunc(radius * sinDegMilli(angle) / 1000);
+      const claims: number[][] = [];
+      const fringe = new Set<number>();
+      for (const s of starts) {
+        let found = false;
+        for (let trial = 0; trial < 8 && !found; trial++) {
+          const turn = (turns[s.playerIndex]! + trial) % 8;
+          const nodes: number[] = [];
+          for (let j = 0; j < p.count; j++) {
+            const u = ax + (j % 2), v = ay + (j >> 1) - Math.floor((p.count - 1) / 4);
+            const dx = (turn & 1 ? u : v) * (turn & 2 ? -1 : 1);
+            const dy = (turn & 1 ? v : u) * (turn & 4 ? -1 : 1);
+            const x = s.tileX + dx, y = s.tileY + dy, t = y * this.w + x;
+            if (!this.free(s, p, x, y) || fringe.has(t)) break;
+            nodes.push(t);
+          }
+          if (nodes.length !== p.count || !this.claim(s, p, nodes, 0, true)) continue;
+          claims.push(nodes);
+          for (const t of nodes) {
+            fringe.add(t);
+            for (let d = 0; d < 4; d++) fringe.add(this.neighbor(t, d));
+          }
+          found = true;
         }
+        if (!found) break;
       }
-      return true;
+      if (claims.length === starts.length) return starts.every((s, i) => this.claim(s, p, claims[i]!, 0));
     }
     return false;
   }
@@ -257,91 +302,6 @@ class ResourceLayout {
   }
 }
 
-/** Keep a dry, open apron around contested deposits and trade endpoints. */
-function clearApproach(board: RmsBoard, x: number, y: number, w: number, h: number): boolean {
-  const { width, terrain } = board.map;
-  for (let dy = -1; dy <= h; dy++) for (let dx = -1; dx <= w; dx++) {
-    const i = (y + dy) * width + x + dx;
-    if (board.occupied[i] || board.blocked[i] || terrain[i] === 'deep_water' || terrain[i] === 'shallow_water') return false;
-    if (dx >= 0 && dx < w && dy >= 0 && dy < h && board.reserved[i]) return false;
-  }
-  return true;
-}
-
-function placeOppositePair(board: RmsBoard, id: string, x: number, y: number, w: number, h: number): void {
-  const { width, height } = board.map;
-  for (const [tx, ty] of [[x, y], [width - w - x, height - h - y]] as const) {
-    board.place(id, tx, ty, true);
-    for (let row = ty - 1; row <= ty + h; row++) {
-      board.reserved.fill(1, row * width + tx - 1, row * width + tx + w + 1);
-    }
-  }
-}
-
-function placeNeutralMarkets(board: RmsBoard): void {
-  const { width, height, playerStarts } = board.map;
-  const silkRoad = board.template.biome === 'desert';
-  // The top and left edges cover one representative of every mirrored pair.
-  for (let inset = 1; inset < Math.min(width, height) / 4; inset++) {
-    let bestTile = -1, bestScore = -Infinity;
-    function consider(x: number, y: number): void {
-      const mx = width - 2 - x, my = height - 2 - y;
-      if (!clearApproach(board, x, y, 2, 2) || !clearApproach(board, mx, my, 2, 2)) return;
-      let distance = Infinity;
-      for (const s of playerStarts) {
-        distance = Math.min(distance, (x + 1 - s.tileX) ** 2 + (y + 1 - s.tileY) ** 2,
-          (mx + 1 - s.tileX) ** 2 + (my + 1 - s.tileY) ** 2);
-      }
-      const score = silkRoad ? -Math.abs(2 * y + 6 - height) : distance;
-      if (distance >= 7 ** 2 && score > bestScore) {
-        bestScore = score;
-        bestTile = y * width + x;
-      }
-    }
-    if (!silkRoad) for (let x = inset; x <= width - 2 - inset; x++) consider(x, inset);
-    for (let y = inset + 1; y < height - 2 - inset; y++) consider(inset, y);
-    if (bestTile >= 0) {
-      const x = bestTile % width, y = Math.floor(bestTile / width);
-      placeOppositePair(board, 'neutral_market', x, y, 2, 2);
-      return;
-    }
-  }
-  throw new RmsLayoutError('No clear mirrored neutral market sites on ' + board.map.id);
-}
-
-/** Distribute paired strategic objectives around the disputed central ring. */
-function placeStrategicNodes(board: RmsBoard): void {
-  const { width, height, playerStarts } = board.map;
-  const nodes = BASE_CONTENT_PACK.entities.filter(def => def.isTradeWaystation || (def.gatherRateMultiplierPct ?? 100) > 100);
-  const radius = Math.floor(Math.min(width, height) / 6);
-  const clearance = Math.max(8, Math.floor(Math.min(width, height) / 10));
-  for (const [index, def] of nodes.entries()) {
-    const w = def.footprint.tilesX ?? 1, h = def.footprint.tilesY ?? 1;
-    const bearing = Math.floor(180 * index / nodes.length);
-    const idealX = Math.floor((width - w) / 2) + Math.trunc(radius * cosDegMilli(bearing) / 1000);
-    const idealY = Math.floor((height - h) / 2) - Math.trunc(radius * sinDegMilli(bearing) / 1000);
-    let best = -1;
-    for (let ring = 0; best < 0 && ring <= width + height; ring++) {
-      for (let dx = -ring; dx <= ring && best < 0; dx++) {
-        const x = idealX + dx, dy = ring - Math.abs(dx);
-        if (4 * x < width || 4 * x > 3 * width) continue;
-        for (const y of dy === 0 ? [idealY] : [idealY - dy, idealY + dy]) {
-          if (4 * y < height || 4 * y > 3 * height) continue;
-          const mx = width - w - x, my = height - h - y;
-          if ((mx - x) ** 2 + (my - y) ** 2 < radius ** 2) continue;
-          if (playerStarts.some(s => (x - s.tileX) ** 2 + (y - s.tileY) ** 2 < clearance ** 2 ||
-              (mx - s.tileX) ** 2 + (my - s.tileY) ** 2 < clearance ** 2)) continue;
-          if (!clearApproach(board, x, y, w, h) || !clearApproach(board, mx, my, w, h)) continue;
-          best = y * width + x;
-          break;
-        }
-      }
-    }
-    if (best < 0) throw new RmsLayoutError('No mirrored ' + def.id + ' sites on ' + board.map.id);
-    placeOppositePair(board, def.id, best % width, Math.floor(best / width), w, h);
-  }
-}
-
 /** Mirror the neutral harvests across the lake. Starting claims and their access lanes have first choice. */
 export function placeOasisResources(board: RmsBoard): void {
   const { width, height, terrain } = board.map;
@@ -374,49 +334,21 @@ export function placeOasisResources(board: RmsBoard): void {
   }
 }
 
-/** Pick opposite clearings in midfield after every starting economy has been secured. */
-function placeSacredSites(board: RmsBoard): void {
-  const { width, height, terrain, playerStarts } = board.map;
-  const shortSide = Math.min(width, height);
-  const radius = Math.floor(shortSide / 6);
-  const clearance = Math.max(8, Math.floor(shortSide / 10));
-  const vacant = (tile: number) => !board.reserved[tile] && !board.occupied[tile] &&
-    !board.blocked[tile] && terrain[tile] !== 'deep_water' && terrain[tile] !== 'shallow_water';
-  let best = -1, bestScore = Infinity;
-  for (let y = Math.floor(height / 4); y < Math.ceil(height / 2); y++) {
-    for (let x = Math.floor(width / 4); x < Math.ceil(3 * width / 4); x++) {
-      const tile = y * width + x;
-      const opposite = terrain.length - 1 - tile;
-      if (tile >= opposite || !vacant(tile) || !vacant(opposite)) continue;
-      const mx = width - 1 - x, my = height - 1 - y;
-      const separationSq = (mx - x) ** 2 + (my - y) ** 2;
-      if (separationSq < radius ** 2) continue;
-      let nearestHome = Infinity;
-      for (const s of playerStarts) {
-        nearestHome = Math.min(nearestHome, (s.tileX - x) ** 2 + (s.tileY - y) ** 2,
-          (s.tileX - mx) ** 2 + (s.tileY - my) ** 2);
-      }
-      if (nearestHome < clearance ** 2) continue;
-      // Favour the central ring, then its open flanks away from either base.
-      const score = Math.abs(separationSq - 4 * radius ** 2) * 4 - nearestHome;
-      if (score < bestScore) { best = tile; bestScore = score; }
-    }
-  }
-  if (best < 0) throw new RmsLayoutError('No mirrored sacred sites in midfield on ' + board.map.id);
-  for (const tile of [best, terrain.length - 1 - best]) {
-    // Protected, walkable placements are included in the final connectivity certificate.
-    board.place('sacred_site', tile % width, Math.floor(tile / width), true);
-  }
-}
-
 export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
   const starts = board.map.playerStarts;
   if (!starts.length) return;
-  placeNeutralMarkets(board);
-  placeStrategicNodes(board);
+  placeStrategicSites(board);
   let failed = '';
   for (let attempt = 0; attempt < 12; attempt++) {
     const layout = new ResourceLayout(board);
+    // Tightly packed shore districts can need a curved patch inside the same certified annulus.
+    if (attempt < 2 && Math.min(board.map.width, board.map.height) >= 64) {
+      if (PATCHES.every(p => layout.placeMatching(starts, p, rng)) && layout.canServiceAll()) {
+        layout.commit();
+        return;
+      }
+      continue;
+    }
     const phases = starts.map(() => rng.nextInt(0, 359));
     let complete = true;
     for (let k = 0; k < PATCHES.length && complete; k++) {
@@ -435,7 +367,6 @@ export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
     if (complete) {
       if (layout.canServiceAll()) {
         layout.commit();
-        placeSacredSites(board);
         return;
       }
       failed = 'a harvesting route after resolving overlapping resource rings';

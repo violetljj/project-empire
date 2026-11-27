@@ -131,8 +131,10 @@ export class BattleLighting {
   }
 
   private shadowExtent(axis: THREE.Vector3, camera: THREE.OrthographicCamera): number {
+    // At strategic zoom a highland wonder and its crown can sit at the very edge of the view.
+    const headroom = 7 + THREE.MathUtils.clamp(camera.top - 22, 0, 2.5);
     return Math.ceil(camera.right * Math.abs(axis.dot(this.viewRight)) + camera.top * Math.abs(axis.dot(this.groundUp))
-      + 7 * Math.abs(axis.dot(this.viewBack) / this.viewBack.y) + 2);
+      + headroom * Math.abs(axis.dot(this.viewBack) / this.viewBack.y) + 2);
   }
 
   /** Radial wash behind the island; recoloured whenever the UI theme changes. */

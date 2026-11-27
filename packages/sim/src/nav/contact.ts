@@ -141,9 +141,7 @@ export function resolveContacts(
       const reach = radius + ownTravel + b.steps * b.stride;
       const initialSq = px * px + py * py;
       if (initialSq > reach * reach) continue;
-      // Resting pushes must transmit pressure through a packed line. Marching
-      // units still treat both walkers and resting neighbours as swept obstacles.
-      if (!p.moving && !b.agent.moving) continue;
+      // A guard stepping aside still sweeps its full disc against other guards.
       if (px * a.dx + py * a.dy <= 0 && px * b.dx + py * b.dy >= 0) continue;
       const c: Contact = { a, b, px, py, initialSq, radiusSq: radius * radius, queued: false };
       a.edges.push(c);

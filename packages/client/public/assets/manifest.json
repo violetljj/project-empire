@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-27T00:48:25.857Z",
+  "generatedAt": "2026-11-27T10:15:13.319Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -2117,6 +2117,76 @@
       "expectsTeamColor": false,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "prop_waystone_milestone",
+      "url": "/assets/models/props/prop_waystone_milestone.glb",
+      "logicalKey": "prop_waystone_milestone",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.42,
+        0.42
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_ancient_ruins",
+      "url": "/assets/models/props/prop_ancient_ruins.glb",
+      "logicalKey": "prop_ancient_ruins",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.35,
+        1.15
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_cliff_outcrop",
+      "url": "/assets/models/props/prop_cliff_outcrop.glb",
+      "logicalKey": "prop_cliff_outcrop",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.45,
+        1.1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_hedgerow_bush",
+      "url": "/assets/models/props/prop_hedgerow_bush.glb",
+      "logicalKey": "prop_hedgerow_bush",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.25,
+        0.95
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_stone_arch_bridge",
+      "url": "/assets/models/props/prop_stone_arch_bridge.glb",
+      "logicalKey": "prop_stone_arch_bridge",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        2.6,
+        1.65
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -2260,6 +2330,11 @@
     "field_stakes": "/assets/icons/field_stakes.png",
     "turret_boiling_oil": "/assets/icons/turret_boiling_oil.png",
     "turret_springald": "/assets/icons/turret_springald.png",
-    "turret_cannon": "/assets/icons/turret_cannon.png"
+    "turret_cannon": "/assets/icons/turret_cannon.png",
+    "prop_waystone_milestone": "/assets/icons/props/prop_waystone_milestone.png",
+    "prop_ancient_ruins": "/assets/icons/props/prop_ancient_ruins.png",
+    "prop_cliff_outcrop": "/assets/icons/props/prop_cliff_outcrop.png",
+    "prop_hedgerow_bush": "/assets/icons/props/prop_hedgerow_bush.png",
+    "prop_stone_arch_bridge": "/assets/icons/props/prop_stone_arch_bridge.png"
   }
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { ASSET_TRI_BUDGETS, TEAM_COLOR_MATERIAL_NAME, type ModelAssetEntry } from '@empire/contracts';
+import { mapPropSpecs } from './map-landmark-props.js';
 
 type Accessor = { count: number; min?: number[]; max?: number[] };
 type Primitive = { attributes: { POSITION: number }; indices?: number; mode?: number; material?: number };
@@ -51,6 +52,12 @@ function readGlb(file: string): Glb {
   return gltf;
 }
 
+export function modelBudget(entry: ModelAssetEntry) {
+  const budget = ASSET_TRI_BUDGETS[entry.category];
+  const spec = mapPropSpecs.get(entry.id);
+  return spec ? { targetMax: Math.min(budget.targetMax, spec.hardLimit), hardLimit: spec.hardLimit } : budget;
+}
+
 export function checkModelOutput(file: string, entry: ModelAssetEntry): void {
   const gltf = readGlb(file);
   const roots = gltf.scenes?.[gltf.scene ?? 0]?.nodes;
@@ -90,7 +97,7 @@ export function checkModelOutput(file: string, entry: ModelAssetEntry): void {
       if (prim.material !== undefined && gltf.materials?.[prim.material]?.name === TEAM_COLOR_MATERIAL_NAME) teamColor = true;
     }
   }
-  const limit = ASSET_TRI_BUDGETS[entry.category].hardLimit;
+  const limit = modelBudget(entry).hardLimit;
   if (!triangles || triangles > limit) invalid(file, `triangle count ${triangles} outside 1–${limit}`);
   // Match the repository validator's POSITION-accessor envelope and tolerances.
   // These are the exported bind-space coordinates for the animated miniatures.

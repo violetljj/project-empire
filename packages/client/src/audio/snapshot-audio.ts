@@ -1,4 +1,5 @@
-import { FogState, MILLI_TILE, type EntityRenderState, type ProjectileRenderState, type RenderSnapshot } from '@empire/contracts';
+import { FogState, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState, type ProjectileRenderState,
+  type RenderSnapshot, type VictoryCountdown } from '@empire/contracts';
 import { Vector3, type Camera } from 'three';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import type { SoundEngine } from './sound-engine.js';
@@ -6,6 +7,17 @@ import type { SoundEngine } from './sound-engine.js';
 function visible(snapshot: RenderSnapshot, point: { x: number; y: number }): boolean {
   const tile = Math.floor(point.y / MILLI_TILE) * snapshot.mapWidth + Math.floor(point.x / MILLI_TILE);
   return snapshot.fogGrid[tile] === FogState.VISIBLE;
+}
+
+function countdownTension(countdown: VictoryCountdown | undefined, viewer: PlayerHudState): number {
+  if (!countdown || countdown.remainingTicks === 0) return 0;
+  const seconds = countdown.remainingTicks / SIM_TPS;
+  if (seconds <= 60) return .42 + .58 * (1 - seconds / 60);
+  const stance = viewer.diplomacy?.[countdown.ownerPlayerId] ?? (viewer.team === countdown.ownerTeam ? 'ally' : 'enemy');
+  if (seconds <= 90 && countdown.ownerPlayerId !== viewer.playerId && stance === 'enemy') {
+    return .16 + .26 * (90 - seconds) / 30;
+  }
+  return 0;
 }
 
 /** Turn authoritative changes into one audible cue per kind, even at accelerated playback. */
@@ -26,6 +38,7 @@ export class SnapshotAudio {
     this.lastBlast = -Infinity;
     if (this.intensity) this.sound.setCombatIntensity(0);
     this.intensity = 0;
+    this.sound.setCountdownTension(0);
   }
 
   combatHit(kind: 'sword' | 'arrow' | 'siege'): void {
@@ -36,11 +49,16 @@ export class SnapshotAudio {
   update(snapshot: ClientBattleSnapshot, previous: ClientBattleSnapshot | null, camera?: Camera, playing = true): void {
     const { viewerPlayerId } = snapshot;
     const player = snapshot.players.find(p => p.playerId === viewerPlayerId);
-    const prior = previous?.players.find(p => p.playerId === viewerPlayerId);
+    const continuous = previous && previous.viewerPlayerId === viewerPlayerId && snapshot.tick >= previous.tick;
+    const prior = continuous ? previous.players.find(p => p.playerId === viewerPlayerId) : undefined;
+    if (!prior || !player) this.resetCombat();
     if (!player) return;
-    if (!prior || player.archStyle !== prior.archStyle || player.age !== prior.age) {
-      this.sound.setMusicalContext(player.archStyle, player.age);
+    if (!prior || player.civId !== prior.civId || player.archStyle !== prior.archStyle || player.age !== prior.age) {
+      this.sound.setMusicalContext(player.archStyle, player.age, player.civId);
     }
+    const countdown = playing && snapshot.victoryCountdown && !snapshot.events.some(e => e.type === 'game_over')
+      ? snapshot.victoryCountdown : undefined;
+    this.sound.setCountdownTension(countdownTension(countdown, player));
     if (!previous || !prior || snapshot.tick <= previous.tick) return;
     if (player.economicPolicyId && player.economicPolicyId !== prior.economicPolicyId) this.sound.playPolicySwitch();
     if (player.doctrineId && player.doctrineId !== prior.doctrineId) this.sound.playDoctrineAdopt();

@@ -18,6 +18,14 @@ const topBarEl = document.getElementById('top-bar')!;
 let pointerClientX = window.innerWidth * 0.5;
 let pointerClientY = window.innerHeight * 0.5;
 let pointerInsideWindow = false;
+let cancelActiveDrags: (() => void) | undefined;
+
+const atHome = () => document.body.classList.contains('at-home');
+
+export function resetBattlefieldInput(): void {
+  cancelActiveDrags?.();
+  pointerInsideWindow = false;
+}
 
 // A straight drag stays on its axis; dragging across it adds one right-angle turn.
 function wallPath(start: Vec2i, end: Vec2i, horizontal: boolean): Vec2i[] {
@@ -41,7 +49,8 @@ export function bindInputEvents(session: SessionController): void {
   let dragMode: 'none' | 'select' | 'pan' | 'orbit' = 'none';
   let middlePointerId: number | null = null;
   let middleMoved = false;
-  let wallDrag: { id: number; defId: string; start: Vec2i; cells: Vec2i[]; horizontal?: boolean } | null = null;
+  let wallDrag: { id: number; defId: string; start: Vec2i; cells: Vec2i[]; horizontal?: boolean;
+    end?: Vec2i; previewTick?: number } | null = null;
   function previewBuilding(shift: boolean, rect: DOMRect): void {
     if (!game.world || !game.pendingBuildDefId) return;
     const pt = game.world.cameraRig.screenToWorld(pointerClientX, pointerClientY, rect);
@@ -56,26 +65,35 @@ export function bindInputEvents(session: SessionController): void {
   function previewWall(ev: PointerEvent): void {
     if (!wallDrag || wallDrag.id !== ev.pointerId) return;
     const pt = game.world?.cameraRig.screenToWorld(ev.clientX, ev.clientY, canvas.getBoundingClientRect());
-    if (!pt || !game.world) return;
-    const end = { x: Math.floor(pt.x - 0.5), y: Math.floor(pt.z - 0.5) };
-    const { start } = wallDrag;
-    if (start.x !== end.x || start.y !== end.y) wallDrag.horizontal ??= Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
-    const cells = wallPath(start, end, wallDrag.horizontal ?? true);
-    for (const cell of cells) {
-      if (wallDrag.cells.some(p => p.x === cell.x && p.y === cell.y)) continue;
-      const valid = canPlaceBuildingPreview(cell.x, cell.y, 1, 1);
-      game.world.spawnOrderPulse(cell.x + 0.5, cell.y + 0.5, valid ? 0xd5ac57 : 0xd96960);
+    if (!pt || !game.world) {
+      wallDrag.end = undefined;
+      wallDrag.cells = [];
+      game.world?.updateWallGhost([]);
+      return;
     }
-    wallDrag.cells = cells;
-    const last = cells[cells.length - 1]!;
-    game.world.updateBuildGhost(last.x, last.y, 1, 1, true, canPlaceBuildingPreview(last.x, last.y, 1, 1));
+    const end = { x: Math.floor(pt.x - 0.5), y: Math.floor(pt.z - 0.5) };
+    const drag = wallDrag;
+    const tick = game.latestSnapshot?.tick;
+    if (end.x === drag.end?.x && end.y === drag.end.y && drag.previewTick === tick) return;
+    const { start } = drag;
+    if (start.x !== end.x || start.y !== end.y) drag.horizontal ??= Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
+    const cells = wallPath(start, end, drag.horizontal ?? true);
+    const world = game.world;
+    world.updateWallGhost(cells.map(({ x, y }) => {
+      const valid = canPlaceBuildingPreview(x, y, 1, 1);
+      if (!drag.cells.some(p => p.x === x && p.y === y)) world.spawnOrderPulse(x + 0.5, y + 0.5, valid ? 0xd5ac57 : 0xd96960);
+      return { tileX: x, tileY: y, valid };
+    }), drag.defId);
+    drag.cells = cells;
+    drag.end = end;
+    drag.previewTick = tick;
   }
 
   function cancelWallDrag(): void {
     if (!wallDrag) return;
     if (canvas.hasPointerCapture(wallDrag.id)) canvas.releasePointerCapture(wallDrag.id);
     wallDrag = null;
-    game.world?.updateBuildGhost(0, 0, 1, 1, false);
+    game.world?.updateWallGhost([]);
   }
   function cancelMiddleDrag(): void {
     if (dragMode !== 'orbit' && dragMode !== 'pan') return;
@@ -127,7 +145,7 @@ export function bindInputEvents(session: SessionController): void {
 
   canvas.addEventListener('pointerdown', (ev) => {
     const { world } = game;
-    if (!world || !game.latestSnapshot || session.isModalOpen()) return;
+    if (atHome() || !world || !game.latestSnapshot || session.isModalOpen()) return;
     const rect = canvas.getBoundingClientRect();
 
     if (ev.button === 1) {
@@ -182,9 +200,13 @@ export function bindInputEvents(session: SessionController): void {
     pointerClientY = ev.clientY;
     pointerInsideWindow = true;
     const { world, currentMap } = game;
-    if (!world) return;
+    if (atHome() || !world) return;
     const rect = canvas.getBoundingClientRect();
-    if (wallDrag) { previewWall(ev); return; }
+    if (wallDrag) {
+      if (wallDrag.defId !== game.pendingBuildDefId || session.isModalOpen()) cancelWallDrag();
+      else previewWall(ev);
+      return;
+    }
 
     if (dragMode === 'none' && ev.target !== canvas) {
       world.setHoveredEntity(null);
@@ -244,6 +266,7 @@ export function bindInputEvents(session: SessionController): void {
   });
 
   window.addEventListener('pointerup', (ev) => {
+    if (atHome()) return;
     const { world, latestSnapshot } = game;
     if (wallDrag && ev.pointerId === wallDrag.id && ev.button === 0) {
       previewWall(ev);
@@ -323,17 +346,20 @@ export function bindInputEvents(session: SessionController): void {
     }
     dragMode = 'none';
   });
-  const cancelActiveDrags = () => {
+  cancelActiveDrags = () => {
     cancelWallDrag();
     cancelMiddleDrag();
+    dragMode = 'none';
+    selBoxEl.classList.add('hidden');
   };
   canvas.addEventListener('pointercancel', cancelActiveDrags);
   canvas.addEventListener('lostpointercapture', cancelActiveDrags);
-  window.addEventListener('blur', cancelMiddleDrag);
+  window.addEventListener('blur', resetBattlefieldInput);
 
   canvas.addEventListener(
     'wheel',
     (ev) => {
+      if (atHome() || session.isModalOpen()) return;
       ev.preventDefault();
       game.world?.cameraRig.zoomBy(Math.sign(ev.deltaY));
     },
@@ -341,7 +367,7 @@ export function bindInputEvents(session: SessionController): void {
   );
 
   const refreshFarmOnShift = (ev: KeyboardEvent) => {
-    if (ev.key !== 'Shift' || ev.repeat || !game.pendingBuildDefId || !pointerInsideWindow ||
+    if (atHome() || ev.key !== 'Shift' || ev.repeat || !game.pendingBuildDefId || !pointerInsideWindow ||
         !registry.getEntity(game.pendingBuildDefId).resourceNode?.isFarm ||
         document.elementFromPoint(pointerClientX, pointerClientY) !== canvas || session.isModalOpen()) return;
     previewBuilding(ev.shiftKey, canvas.getBoundingClientRect());
@@ -350,6 +376,7 @@ export function bindInputEvents(session: SessionController): void {
   window.addEventListener('keyup', refreshFarmOnShift);
 
   window.addEventListener('keydown', ev => {
+    if (atHome()) return;
     const typing = ev.target instanceof HTMLElement &&
       (ev.target.matches('input,select,textarea') || ev.target.isContentEditable);
     const dialog = document.querySelector('dialog[open]');
@@ -367,6 +394,8 @@ export function bindInputEvents(session: SessionController): void {
       if (game.flareMode) setFlareMode(false);
     }
   }, true);
+  // Let focused home buttons and dialogs handle their keys before the battlefield shortcuts.
+  window.addEventListener('keydown', ev => { if (atHome()) ev.stopImmediatePropagation(); });
   bindKeyboardInput(session);
 
   window.addEventListener('resize', () => {
@@ -377,7 +406,7 @@ export function bindInputEvents(session: SessionController): void {
 
 export function scrollAtViewportEdge(dt: number, session: SessionController): void {
   const { world } = game;
-  if (!world || !pointerInsideWindow || session.isModalOpen()) return;
+  if (!world || !pointerInsideWindow || atHome() || session.isModalOpen()) return;
   if (document.elementFromPoint(pointerClientX, pointerClientY) !== canvas) return;
   const edge = 10;
   const speedPx = 420 * dt;

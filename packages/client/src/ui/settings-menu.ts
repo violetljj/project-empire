@@ -1,13 +1,13 @@
 import { sound } from '../app/game-state.js';
+import { campaignDialog } from './campaign-heraldry.js';
 import { hudIcon } from './svg-icons.js';
 import { THEMES, applyTheme, currentTheme, isReducedMotion, setReducedMotion, type ThemeId } from './theme.js';
 import './settings-menu.css';
 
-/** Top-bar appearance and audio preferences (F10). */
-export function mountSettingsMenu(): void {
-  const controls = document.querySelector<HTMLElement>('#top-bar .session-controls');
-  const lobbyBtn = document.getElementById('btn-lobby');
-  if (!controls || !lobbyBtn) return;
+/** A single settings dialog shared by the home screen and the in-game toolbar. */
+export function mountSettingsMenu(onHome: () => void): { show(): void; hide(): void } {
+  const controls = document.querySelector<HTMLElement>('#top-bar .session-controls')!;
+  const lobbyBtn = document.getElementById('btn-lobby')!;
 
   const muteButton = controls.querySelector<HTMLButtonElement>('#btn-mute');
   if (muteButton) {
@@ -22,19 +22,18 @@ export function mountSettingsMenu(): void {
   button.className = 'bar-button icon-btn';
   button.title = '界面与音频设置（F10）';
   button.setAttribute('aria-label', '界面与音频设置');
-  button.setAttribute('aria-controls', 'settings-popover');
+  button.setAttribute('aria-controls', 'settings-dialog');
   button.setAttribute('aria-haspopup', 'dialog');
   button.setAttribute('aria-expanded', 'false');
   button.innerHTML = hudIcon('palette');
   controls.insertBefore(button, lobbyBtn);
 
-  const popover = document.createElement('div');
+  const dialog = campaignDialog('settings-dialog', 'settings-title', () => dialog.close());
+  const popover = document.createElement('section');
   popover.id = 'settings-popover';
-  popover.setAttribute('role', 'dialog');
-  popover.setAttribute('aria-label', '界面与音频设置');
-  popover.hidden = true;
   popover.innerHTML = `
-    <div class="sp-head"><strong>界面风格</strong><kbd>F10</kbd></div>
+    <div class="sp-head"><strong id="settings-title">音画与主题设置</strong>
+      <button type="button" class="campaign-close" aria-label="关闭设置">${hudIcon('close')}</button></div>
     <div class="sp-themes" role="radiogroup" aria-label="色调">
       ${THEMES.map((t) => `
         <button type="button" class="sp-theme" role="radio" data-theme-id="${t.id}">
@@ -61,8 +60,9 @@ export function mountSettingsMenu(): void {
         <input type="range" id="sp-sfx-volume" min="0" max="100" step="1" />
         <output for="sp-sfx-volume" aria-hidden="true"></output>
       </div>
-    </fieldset>`;
-  controls.appendChild(popover);
+    </fieldset>
+    <footer class="sp-actions"><button type="button" data-home>返回主页</button></footer>`;
+  dialog.appendChild(popover);
 
   const themeButtons = Array.from(popover.querySelectorAll<HTMLButtonElement>('.sp-theme'));
   const motion = popover.querySelector<HTMLInputElement>('#sp-motion')!;
@@ -85,20 +85,31 @@ export function mountSettingsMenu(): void {
     }
   };
 
-  const setOpen = (open: boolean) => {
-    if (open) {
-      syncState();
+  function open(inGame: boolean): void {
+    if (dialog.open) return;
+    dialog.dataset.location = inGame ? 'game' : 'home';
+    if (inGame) {
       const host = controls.getBoundingClientRect();
       const anchor = button.getBoundingClientRect();
-      popover.style.setProperty('--arrow-right', `${host.right - anchor.right + anchor.width / 2 - 6}px`);
+      dialog.style.setProperty('--settings-top', `${anchor.bottom + 12}px`);
+      dialog.style.setProperty('--settings-right', `${Math.max(8, window.innerWidth - host.right)}px`);
     }
-    popover.hidden = !open;
-    button.setAttribute('aria-expanded', String(open));
-    button.classList.toggle('active', open);
-    if (open) popover.querySelector<HTMLButtonElement>('.sp-theme[aria-checked="true"]')?.focus({ preventScroll: true });
-  };
+    popover.querySelector<HTMLElement>('.sp-actions')!.hidden = !inGame;
+    syncState();
+    dialog.showModal();
+    button.setAttribute('aria-expanded', 'true');
+    button.classList.add('active');
+    popover.querySelector<HTMLButtonElement>('.sp-theme[aria-checked="true"]')?.focus({ preventScroll: true });
+  }
 
-  button.addEventListener('click', () => setOpen(popover.hidden));
+  dialog.addEventListener('close', () => {
+    button.setAttribute('aria-expanded', 'false');
+    button.classList.remove('active');
+  });
+  const hide = () => dialog.close();
+  button.addEventListener('click', () => open(true));
+  popover.querySelector('.campaign-close')!.addEventListener('click', hide);
+  popover.querySelector('[data-home]')!.addEventListener('click', () => { hide(); onHome(); });
   for (const btn of themeButtons) {
     btn.addEventListener('click', () => {
       applyTheme(btn.dataset.themeId as ThemeId);
@@ -115,22 +126,15 @@ export function mountSettingsMenu(): void {
       showVolume(input);
     });
   }
-  // Keep native keyboard controls, including arrow keys and Space, inside the menu.
-  popover.addEventListener('keydown', event => event.stopPropagation());
-
-  document.addEventListener('pointerdown', (event) => {
-    if (popover.hidden) return;
-    const target = event.target as Node;
-    if (!popover.contains(target) && !button.contains(target)) setOpen(false);
-  }, true);
   window.addEventListener('keydown', (event) => {
-    if (event.code === 'F10') {
+    if (event.code === 'F10' && (dialog.open || !document.querySelector('dialog[open]'))) {
       event.preventDefault();
-      setOpen(popover.hidden);
-    } else if (event.key === 'Escape' && !popover.hidden) {
       event.stopImmediatePropagation();
-      setOpen(false);
-      button.focus({ preventScroll: true });
+      if (!event.repeat) {
+        if (dialog.open) hide();
+        else open(button.getClientRects().length > 0 && getComputedStyle(button).visibility !== 'hidden');
+      }
     }
   }, true);
+  return { show: () => open(false), hide };
 }

@@ -43,6 +43,22 @@ function ageMetric(row: Record<string, unknown>, age: string) {
   return { meanSeconds: nullable(item.meanSeconds, age), reached: number(item.reached, `${age}.reached`) };
 }
 
+function baselineRate(row: Record<string, unknown>, category: 'decisive' | 'timed', field: 'a' | 'wins', games: number) {
+  return number(object(row[category], category)[field], `${category}.${field}`) * 100 / games;
+}
+
+function rateChange(before: number, now: number): string {
+  return `${before.toFixed(2)}%→${now.toFixed(2)}% (${signed(now - before)} pp)`;
+}
+
+function ageChange(before: ReturnType<typeof ageMetric>, now: ReturnType<typeof ageMetric>, games: number): string {
+  const time = (seconds: number | null) => seconds === null ? '—' : `${seconds.toFixed(1)}s`;
+  const reach = (n: number) => `${n}/${games} (${(100 * n / games).toFixed(1)}%)`;
+  const delta = difference(before.meanSeconds, now.meanSeconds);
+  return `${time(before.meanSeconds)}→${time(now.meanSeconds)} (Δ ${delta}${delta === '—' ? '' : 's'}), ` +
+    `${reach(before.reached)}→${reach(now.reached)}`;
+}
+
 function baselineFixtureKey(item: unknown): string {
   const match = object(item, 'match');
   const civs = array(match.civs, 'match.civs').map(id => string(id, 'match.civs'));
@@ -78,31 +94,32 @@ export function compareBaseline(filename: string, current: ArenaReport, timings:
   if (previous.size !== current.civilizations.length) throw new Error('Baseline civilizations differ from the current cohort');
   // Civ-only win rates hide profile changes in mirror matches, where each civ occupies both seats.
   const global = object(baseline.global, 'global');
-  const beforeWinsA = number(object(global.decisive, 'decisive').a, 'decisive.a') +
-    number(object(global.timed, 'timed').a, 'timed.a');
-  const beforeWinPctA = beforeWinsA * 100 / keys.length;
-  const winPctA = (current.global.decisive.a + current.global.timed.a) * 100 / keys.length;
+  const beforeDecisive = baselineRate(global, 'decisive', 'a', keys.length);
+  const beforeTimed = baselineRate(global, 'timed', 'a', keys.length);
+  const nowDecisive = current.global.decisive.a * 100 / keys.length;
+  const nowTimed = current.global.timed.a * 100 / keys.length;
   const lines = [
     `[sim-arena] A/B comparison, current minus baseline (${keys.length} matched fixtures).`,
     `Difficulty A ${string(meta.difficultyA, 'difficultyA')}→${current.metadata.difficultyA}, ` +
       `B ${string(meta.difficultyB, 'difficultyB')}→${current.metadata.difficultyB}. ` +
       `Stop on game over ${meta.stopOnGameover}→${current.metadata.stopOnGameover}.`,
-    `A win rate ${beforeWinPctA.toFixed(2)}%→${winPctA.toFixed(2)}% (${signed(winPctA - beforeWinPctA)} pp).`,
+    `A decisive win % ${rateChange(beforeDecisive, nowDecisive)}.`,
+    `A timed lead % ${rateChange(beforeTimed, nowTimed)}.`,
+    `A combined % ${rateChange(beforeDecisive + beforeTimed, nowDecisive + nowTimed)}. Rates use all matched fixtures.`,
     '',
-    '| Civilization | Win Δ pp | res/min Δ | Idle workers Δ pp | Feudal Δ s (reached A→B) | Castle Δ s (reached A→B) |',
-    '|---|---:|---:|---:|---:|---:|',
+    '| Civilization | Decisive Δ pp | Timed Δ pp | Combined Δ pp | res/min Δ | Idle workers Δ pp | Feudal (mean time, reach) | Castle (mean time, reach) |',
+    '|---|---:|---:|---:|---:|---:|---:|---:|',
   ];
   for (const row of current.civilizations) {
     const old = previous.get(row.civId);
     if (!old) throw new Error(`Missing baseline civilization ${row.civId}`);
     if (number(old.games, 'games') !== row.games) throw new Error(`Baseline game count differs for ${row.civId}`);
-    const ages = (['feudal', 'castle'] as const).map(age => {
-      const a = ageMetric(old, age);
-      const b = row.ageArrivals[age];
-      return `${difference(a.meanSeconds, b.meanSeconds)} (${a.reached}→${b.reached})`;
-    });
+    const ages = (['feudal', 'castle'] as const).map(age => ageChange(ageMetric(old, age), row.ageArrivals[age], row.games));
+    const oldDecisive = baselineRate(old, 'decisive', 'wins', row.games);
+    const oldTimed = baselineRate(old, 'timed', 'wins', row.games);
     const id = row.civId.replaceAll('|', '\\|');
-    lines.push(`| ${id} | ${difference(number(old.winPct, 'winPct'), row.winPct)} | ` +
+    lines.push(`| ${id} | ${signed(row.decisiveWinPct - oldDecisive)} | ${signed(row.timedLeadPct - oldTimed)} | ` +
+      `${signed(row.winPct - (oldDecisive + oldTimed))} | ` +
       `${difference(number(old.resPerMinute, 'resPerMinute'), row.resPerMinute)} | ` +
       `${difference(nullable(old.idleWorkerPct, 'idleWorkerPct'), row.idleWorkerPct)} | ${ages.join(' | ')} |`);
   }

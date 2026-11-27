@@ -44,7 +44,11 @@ pnpm qa:visual --only main,siege_battle           # 仅检查 1280×800 主界�
 pnpm qa:visual --only main,villager --no-overview # 保留逐场 PNG 与报告，跳过拼图
 ```
 
-`--only` 可选 `main`、`villager`、`narrow`（1024×768）、`lobby`、`techtree` 和上表五个沙盒 ID。每次运行的截图清单、FPS、溢出和错误数见 `tools/qa-visual/out/report.json`。其中 `drawCallsPerFrame` 与 `peakDrawCalls` 是游戏画布在采样窗口内每个完整显示帧的 WebGL 绘制调用均值和峰值，缺少样本时为 `null`。默认另生成 `overview.png`。
+`--only` 可选 `home`、`main`、`villager`、`narrow`（1024×768）、`lobby`、`techtree` 和 `--help` 列出的沙盒 ID。每次运行的截图清单、FPS、溢出和错误数见 `tools/qa-visual/out/report.json`。其中 `drawCallsPerFrame` 与 `peakDrawCalls` 是游戏画布在采样窗口内每个完整显示帧的 WebGL 绘制调用均值和峰值，缺少样本时为 `null`。默认另生成 `overview.png`。
+
+巡检同时检查玩家看到的画面。战场与沙盒出现结算或意外弹窗、启动画面仍在遮挡时，该项标为 `FAIL` 并保留现场 PNG。`home` 检查主页入口和实景巡航，`lobby`、`techtree` 检查各自的弹窗和八文明入口。`civ_parade` 按当前玩家可见的存活单位或建筑统计八个不同文明，报告列出各文明的实体数。`villager` 实际点击闲置村民与建造按钮，核对三维预览及 Escape 取消，再右键资源，等待同一村民对该资源采集并在面板显示背货。
+
+同组首屏启动超时，首项记为 `FAIL`；后续依赖该页面的项目记为 `SKIP`（`startup timeout; skipped`），独立页面继续运行。报告分别统计三种结果，整体仍返回失败退出码。运行 `node --test tools/qa-visual/*.test.mjs` 可复查语义断言与超时归因。
 
 ### B. 数据体检、数值平衡与内容脚手架
 ```powershell
@@ -71,6 +75,50 @@ pnpm pack:scaffold --kind tech --id steel_stirrups --name 精钢马镫 --age cas
 经济实验默认使用 `standard`，可选 `casual`、`standard`、`hard`、`grandmaster`。闲置率按全程闲置农工 tick 除以存活农工 tick 计算。升代列记录实际到达的游戏秒数，尚未到达时 JSON 为 `null`。用 `--workers 1` 串行复查，Markdown 和 JSON 均按文明 ID 排序，运行耗时输出到 stderr。
 
 ### C. 确定性录像诊断与多文明 AI 竞技场
+
+#### 批量调数值与算法回归
+
+用 `pnpm sim:batch` 跑几千到几万局。相邻两局共用一个种子并交换席位，种子决定战术布阵或 RTS 地图。兵种实验里 A、B 分别是 `--units` 的第一、第二项。两方均按预算取整，每方至少 1 名、最多 20 名。快速和正式两种交战模式使用相同的阵型、单位和基础数值。
+
+| 模式 | 每局怎么跑 | 看什么结果 |
+| --- | --- | --- |
+| `skirmish` | 平地单目标逐兵交战，按接敌、装填和命中事件推进 | 数值变化的方向、候选参数敏感区。省略寻路、碰撞、冲锋和架枪等机制，带溅射等不支持的兵器会提示切换引擎 |
+| `engine` | 真实 `SimEngine.step()`，两军进行平地攻移 | 正式移动、碰撞、伤害和弹道共同作用后的换边结果 |
+| `rts` | 两文明在 64×64 开阔平原随机图上，用相同难度的真实 AI 经营、争夺目标，直至正式结算或达到上限 | 战略 AI、经济和胜利机制。20 tick 为 1 游戏秒，36,000 tick 是 30 分钟 |
+
+```powershell
+# 1 万局兵种快筛，并在相同赛程里抽 32 局与正式引擎核对
+pnpm sim:batch --matches 10000 --units spearman,knight --budget 1000 --calibrate 32 --json tmp/batch/base.json
+
+# 只在内存中将骑士设为 180 HP；比较逐项胜负、时长和生还数
+pnpm sim:batch --matches 10000 --units spearman,knight --hp knight=180 --compare tmp/batch/base.json --json tmp/batch/variant.json
+
+# 同一对阵与数值，2,000 局改由真实引擎逐 tick 跑，8 线程
+pnpm sim:batch --mode engine --matches 2000 --units spearman,knight --hp knight=180 --workers 8
+
+# 检验 AI 改动：两边同难度、两张图各换边，允许自然结束；扩大赛程可增加 --matches
+pnpm sim:batch --mode rts --matches 4 --ticks 36000 --difficulty standard --seed 202611 --workers 4
+
+# 定位单处变化：门洞通过率、迷雾情报下的补兵决策、单组兵种参数
+pnpm sim:quick nav
+pnpm sim:quick ai
+pnpm sim:quick combat --units spearman,knight --hp knight=180
+```
+
+报告单列正式胜负、到时领先与同分。小队交战到时比较剩余总血比例，RTS 到时比较引擎积分。小队生还数按单位计，RTS 含村民、不含建筑。同一命令使用当前工作树源码，修改算法或数值后可立即重跑。`--compare` 检查种子、局数、时限、模式、对阵等条件是否一致，允许 HP、工作线程数或代码变化；不同模式用 `--calibrate` 逐局比对。若快模与引擎在临界点给出相反方向，以引擎结果评估平衡。
+
+快模默认抽取最多 16 局对照正式引擎。反向获胜的数量、生还误差及可复现的差异样例都会输出。`--calibrate 0` 可单独测快模吞吐。批次计时从规则初始化到所有 worker 汇总，命令启动和额外抽查耗时另计。JSON 保留每类结果的首个索引 `summary.firstIndex`。要复现第 i 局，可将 `(起始种子 + floor(i/2)) mod 2³²` 作为 `--seed`，按同样配置跑两局。偶数索引对应 A 在西，奇数索引对应 A 在东。需要逐 tick 哈希、命令录像或经济遥测时，使用下方的 `sim:arena` 与 `replay:doctor`。
+
+长赛程可以分机器或分时段运行。下面两条模拟命令共覆盖 10,000 局，各自处理 5,000 局；两台机器使用同一份仿真源码、锁文件和 Node 版本。某片中断只需重跑该片。收齐报告后执行合并命令，工具校验源码指纹、赛程连续性和计数，重复、缺失或配置不一致的分片均会报错。
+
+```powershell
+pnpm sim:batch --mode rts --matches 10000 --ticks 36000 --shard 1/2 --json tmp/batch/p1.json
+pnpm sim:batch --mode rts --matches 10000 --ticks 36000 --shard 2/2 --json tmp/batch/p2.json
+pnpm sim:batch --merge tmp/batch/p1.json --merge tmp/batch/p2.json --json tmp/batch/combined.json
+```
+
+#### 录像与全量遥测
+
 ```powershell
 # 1. 从 F9 或竞技场录像查玩家命令频次、APM、最长空窗及政策／升代／信条指令
 pnpm replay:doctor --file path/to/empire-replay.json --summary

@@ -1,5 +1,6 @@
 import type { EntityDef, PlayerView, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { cosDegMilli, milliToTile, sinDegMilli, tileToMilliCenter } from '@empire/math';
+import { selectFront } from './multiplayer-targeting.js';
 
 export interface Sighting extends VisibleEntityView {
   lastSeenTick: number;
@@ -14,6 +15,10 @@ const MOBILE_MEMORY = 1200;
 export class ScoutMemory {
   private readonly byId = new Map<number, Sighting>();
   contacts: readonly Sighting[] = [];
+  focusEnemyId?: number;
+  campaignObjective?: Sighting;
+  private focusedContacts?: readonly Sighting[];
+  get campaignContacts(): readonly Sighting[] { return this.focusedContacts ?? this.contacts; }
   fortifications: readonly (Vec2i & { radius: number; id: number })[] = [];
   private columns = 0;
   private rows = 0;
@@ -54,6 +59,11 @@ export class ScoutMemory {
 
     for (const e of view.visibleEnemies) this.byId.set(e.id, { ...e, lastSeenTick: view.tick });
     for (const contact of this.byId.values()) {
+      const clock = view.victoryCountdown;
+      if (clock && clock.ownerTeam === view.playerTeam && contact.ownerId === clock.ownerPlayerId) {
+        this.byId.delete(contact.id);
+        continue;
+      }
       if (contact.lastSeenTick === view.tick) continue;
       const mobile = enemyDefs.get(contact.defId)?.kind !== 'building';
       const x = milliToTile(contact.x);
@@ -70,6 +80,10 @@ export class ScoutMemory {
       }
     }
     this.contacts = [...this.byId.values()].sort((a, b) => a.id - b.id);
+    const front = selectFront(view, defs, enemyDefs, this.contacts, this.focusEnemyId);
+    this.focusEnemyId = front?.ownerId;
+    this.campaignObjective = front?.objective;
+    this.focusedContacts = front && this.contacts.filter(e => e.ownerId === front.ownerId);
     this.fortifications = this.contacts.flatMap(e => {
       const def = enemyDefs.get(e.defId);
       if (def?.kind !== 'building' || !def.combat?.weapons.length) return [];

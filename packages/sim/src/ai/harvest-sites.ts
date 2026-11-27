@@ -2,6 +2,7 @@ import type { ResourceType, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 import { harvestBenefits } from './economic-districts.js';
+import type { HarvestRoutes } from './harvest-routes.js';
 
 const finished = (e: VisibleEntityView): boolean => (e.constructionProgress ?? 1) >= 1;
 const distance2 = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -88,7 +89,7 @@ export function harvestTrip(frame: AIFrame, worker: VisibleEntityView, source: S
 }
 
 /** Resource sources with at least one open working face and a friendly drop-off. */
-export function inspectSources(frame: AIFrame, safety: HarvestSafety): Source[] {
+export function inspectSources(frame: AIFrame, safety: HarvestSafety, routes: HarvestRoutes): Source[] {
   const { view, defs } = frame;
   const drops = frame.own.filter(e => finished(e) && defs.get(e.defId)?.dropOffResources?.length);
   const known = [...view.visibleResources, ...frame.own];
@@ -103,6 +104,7 @@ export function inspectSources(frame: AIFrame, safety: HarvestSafety): Source[] 
     }
   }
   const sources: Source[] = [];
+  routes.observe(view.mapWidth, view.mapHeight, blocked);
   const bonus = harvestBenefits(frame);
   for (const node of known) {
     if (!finished(node) || (node.resourceRemaining ?? 0) <= 0) continue;
@@ -150,7 +152,12 @@ export function inspectSources(frame: AIFrame, safety: HarvestSafety): Source[] 
     // and depot share a docking lane the worker can unload without walking.
     const dx = Math.max(0, Math.abs(node.x - drop.x) - (depot.tilesX ?? 1) * 500 - halfX);
     const dy = Math.max(0, Math.abs(node.y - drop.y) - (depot.tilesY ?? 1) * 500 - halfY);
-    const haul = Math.max(0, walkDistance(dx, dy) - 1000);
+    let haul = Math.max(0, walkDistance(dx, dy) - 1000);
+    if (frame.rules.microDepth && res.resourceType === 'wood' && def.footprint.blocksMovement &&
+        def.footprint.shape === 'grid') {
+      haul = Math.max(haul, routes.distance(drop, defs.get(drop.defId)!, node, def));
+      if (!Number.isFinite(haul)) continue;
+    }
     sources.push({ node, type: res.resourceType, depotId: drop.id, capacity, haul2, haul, farm: res.isFarm,
       ratePct, yieldBonus: bonus(node, def) });
   }

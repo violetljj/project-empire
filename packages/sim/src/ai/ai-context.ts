@@ -2,6 +2,7 @@ import {
   SIM_TPS, type AIDifficulty, type CivAIProfile, type CivilizationDef, type EntityDef, type PlayerView, type ProsperityTierDef, type ResourceBundle,
   type ResourceType, type SimCommand, type TechDef, type Vec2i, type VisibleEntityView,
 } from '@empire/contracts';
+import type { CountdownPlan } from './countdown-crisis.js';
 
 export interface DifficultyRules {
   cadence: number;
@@ -16,9 +17,9 @@ export interface DifficultyRules {
 
 export const DIFFICULTIES: Record<AIDifficulty, DifficultyRules> = {
   casual:      { cadence: 100, apm: 12,  burst: 1, counterWeight: 0, microDepth: 0, attackSize: 7, targetWorkers: 18, campDistance: 9000 },
-  standard:    { cadence: 30,  apm: 48,  burst: 4, counterWeight: 2, microDepth: 1, attackSize: 4, targetWorkers: 24, campDistance: 7000 },
-  hard:        { cadence: 16,  apm: 90,  burst: 5, counterWeight: 4, microDepth: 2, attackSize: 3, targetWorkers: 28, campDistance: 6000 },
-  grandmaster: { cadence: 10,  apm: 150, burst: 7, counterWeight: 7, microDepth: 3, attackSize: 3, targetWorkers: 32, campDistance: 5500 },
+  standard:    { cadence: 30,  apm: 72,  burst: 7, counterWeight: 2, microDepth: 1, attackSize: 4, targetWorkers: 24, campDistance: 7000 },
+  hard:        { cadence: 16,  apm: 120, burst: 9, counterWeight: 4, microDepth: 2, attackSize: 3, targetWorkers: 28, campDistance: 6000 },
+  grandmaster: { cadence: 10,  apm: 200, burst: 12, counterWeight: 7, microDepth: 3, attackSize: 3, targetWorkers: 32, campDistance: 5500 },
 };
 
 export const resourceKeys = ['food', 'wood', 'gold', 'stone'] as const;
@@ -38,12 +39,27 @@ export class OrderBudget {
   readonly funds: ResourceBundle;
   private readonly busy = new Set<number>();
   private readonly limit: number;
+  private readonly clockReserve: number;
+  private mobilizing = false;
+  private tactical = false;
+  private reserved = 0;
 
-  constructor(private view: PlayerView, rules: DifficultyRules, private history: number[]) {
+  constructor(private view: PlayerView, private rules: DifficultyRules, private history: number[],
+    private tacticalHistory: number[] = []) {
     this.funds = { ...view.resources };
     while (history.length && history[0]! <= view.tick - SIM_TPS * 60) history.shift();
-    this.limit = Math.min(rules.burst, rules.apm - history.length);
+    while (tacticalHistory.length && tacticalHistory[0]! <= view.tick - SIM_TPS * 60) tacticalHistory.shift();
+    // A clock is announced well before mobilisation. Bank a few of this seat's
+    // normal actions so a full minute of routine orders cannot delay the recall.
+    this.clockReserve = view.victoryCountdown ? Math.min(4, rules.apm) : 0;
+    this.limit = Math.min(Math.max(rules.burst, this.clockReserve), rules.apm - history.length);
   }
+
+  spendCountdownReserve(active: boolean): void { this.mobilizing = active; }
+
+  /** Keep room for production, shelter and work orders during an engagement. */
+  useTacticalLane(reserve: number): void { this.tactical = true; this.reserved = reserve; }
+  useEconomicLane(): void { this.tactical = false; this.reserved = 0; }
 
   available(id: number): boolean { return !this.busy.has(id); }
   hold(ids: readonly number[]): void { for (const id of ids) this.busy.add(id); }
@@ -52,21 +68,37 @@ export class OrderBudget {
   }
 
   issue(cmd: SimCommand, cost?: ResourceBundle): boolean {
-    if (this.commands.length >= this.limit || (cost && !this.canAfford(cost))) return false;
+    if (cost && !this.canAfford(cost)) return false;
     const ids = cmd.type === 'advance_age' ? [cmd.buildingId, ...(cmd.builderIds ?? [])] :
       'entityIds' in cmd ? cmd.entityIds : 'builderIds' in cmd ? cmd.builderIds :
       'buildingIds' in cmd ? cmd.buildingIds : 'buildingId' in cmd ? [cmd.buildingId] : [];
     if (ids.some(id => !this.available(id))) return false;
+    if (cmd.type === 'gather' && !cost) {
+      const group = this.commands.find(order => order.type === 'gather' &&
+        order.playerId === cmd.playerId && order.resourceEntityId === cmd.resourceEntityId);
+      if (group?.type === 'gather') {
+        group.entityIds.push(...ids);
+        this.hold(ids);
+        return true;
+      }
+    }
+    const burst = this.mobilizing ? this.limit : Math.min(this.rules.burst, this.limit);
+    if (this.commands.length >= burst - this.reserved ||
+        (!this.mobilizing && this.history.length >= this.rules.apm - this.clockReserve)) return false;
+    if (this.tactical && this.rules.microDepth > 0 &&
+        this.tacticalHistory.length >= Math.ceil(this.rules.apm * 2 / 3)) return false;
     this.hold(ids);
     if (cost) for (const key of resourceKeys) this.funds[key] -= cost[key];
     this.commands.push(cmd);
     this.history.push(this.view.tick);
+    if (this.tactical) this.tacticalHistory.push(this.view.tick);
     return true;
   }
 }
 
 export interface AIFrame {
   view: PlayerView;
+  crisis?: CountdownPlan;
   profile?: CivAIProfile;
   civHooks?: CivilizationDef['hooks'];
   /** Own civilization's effective definitions and the neutral public unit catalogue. */

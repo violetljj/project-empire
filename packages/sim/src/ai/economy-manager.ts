@@ -1,6 +1,8 @@
 import { AGE_ORDER, SIM_TPS, type EntityDef, type ResourceBundle, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
 import { networkExtension } from './economic-districts.js';
+import { HarvestRoutes } from './harvest-routes.js';
+import { repairCountdownDefense } from './countdown-repair.js';
 import { atWorkFace, HarvestSafety, harvestTrip, inspectSources, type Source } from './harvest-sites.js';
 
 const TYPES: readonly ResourceType[] = ['food', 'wood', 'gold', 'stone'];
@@ -20,14 +22,15 @@ interface Assignment {
 }
 
 /** Largest remainder allocation, with resource order as the deterministic tie break. */
-function apportion(count: number, demand: ResourceBundle, sources: readonly Source[]): ResourceBundle {
+function apportion(count: number, demand: ResourceBundle, sources: readonly Source[], lumberCrew: number): ResourceBundle {
   const capacity = zero();
   for (const entry of sources) capacity[entry.type] += entry.capacity;
   const wanted = zero();
+  wanted.wood = Math.min(lumberCrew, capacity.wood);
   const weights = TYPES.map(r => capacity[r] > 0 ? demand[r] : 0);
   const total = weights.reduce((a, b) => a + b, 0);
   if (total === 0) return wanted;
-  for (let n = 0; n < count; n++) {
+  for (let n = wanted.wood; n < count; n++) {
     let best: ResourceType | undefined;
     let maxDeficit = -Infinity;
     for (const [i, type] of TYPES.entries()) {
@@ -40,12 +43,34 @@ function apportion(count: number, demand: ResourceBundle, sources: readonly Sour
   return wanted;
 }
 
+/** Houses, fields and military queues consume wood continuously. A paid bill
+ * only removes its immediate deficit, it does not make the lumber line obsolete. */
+function lumberCrew(frame: AIFrame, available: number): number {
+  if (!frame.rules.microDepth || available < 4) return 0;
+  const cash = frame.budget.funds;
+  const stocked = cash.wood >= Math.max(400, available * 25);
+  if (stocked) return Math.floor(available / 7);
+  // A small town still needs a food crew that can keep its first TC running.
+  if (frame.view.age === 'dark') return Math.floor((available + 1) / 3);
+  if (AGE_ORDER.indexOf(frame.view.age) >= AGE_ORDER.indexOf('castle') && cash.wood < available * 14) {
+    return Math.floor(available * 3 / 5);
+  }
+  const nextVillager = frame.workers[0] && frame.defs.get(frame.workers[0].defId)?.cost?.food;
+  // When the next villager is funded, put half the workforce behind new
+  // fields and production buildings until the town can absorb another bill.
+  if (cash.wood < Math.max(225, available * 12) && nextVillager && cash.food >= nextVillager) {
+    return Math.floor(available / 2);
+  }
+  return Math.floor((available * 2 + 2) / 5);
+}
+
 export class EconomyManager {
   private readonly jobs = new Map<number, Assignment>();
   private readonly repairTargets = new Map<number, number>();
   private readonly blockedJobs = new Map<number, { point: Vec2i; until: number }>();
   private readonly unidentified = new Map<number, number>();
   private readonly safety = new HarvestSafety();
+  private readonly routes = new HarvestRoutes();
   private readonly depots = new Set<number>();
   private readonly openings = new Map<number, number>();
   private cachedView?: AIFrame['view'];
@@ -69,7 +94,7 @@ export class EconomyManager {
         if (!initial) this.openings.set(e.id, frame.view.tick + 280);
       }
       this.safety.observe(frame);
-      this.cachedSources = inspectSources(frame, this.safety);
+      this.cachedSources = inspectSources(frame, this.safety, this.routes);
     }
     return this.cachedSources;
   }
@@ -122,6 +147,10 @@ export class EconomyManager {
       if (repairing.has(worker)) active.set(site, (active.get(site) ?? 0) + 1);
       else this.repairTargets.delete(worker);
     }
+    if (frame.crisis?.mode === 'hold') {
+      repairCountdownDefense(frame, active, this.repairTargets);
+      return;
+    }
     if (budget.funds.wood <= 0) return;
     for (const site of frame.own) {
       const def = frame.defs.get(site.defId);
@@ -155,18 +184,24 @@ export class EconomyManager {
     // twelve tiles out is an expedition, not a replacement for a garden at home.
     const naturalSlots = food.reduce((sum, s) => sum + (s.farm || s.haul > 6500 ? 0 :
       Math.min(s.capacity, Math.trunc((s.node.resourceRemaining ?? 0) / (4 * (basket ?? 10))))), 0);
+    let field: { def: EntityDef; anchor: VisibleEntityView } | undefined;
     if (naturalSlots + farms.length < wantedFarmers && !farms.some(e => !finished(e))) {
       const farm = frame.buildings.find(d => d.resourceNode?.isFarm);
       if (farm?.cost && frame.budget.canAfford(farm.cost)) {
         const foodDrop = frame.own.find(e => finished(e) && frame.defs.get(e.defId)?.tags.includes('drop_off') &&
           frame.defs.get(e.defId)?.dropOffResources?.includes('food'));
-        return { def: farm, anchor: foodDrop ?? frame.home };
+        field = { def: farm, anchor: foodDrop ?? frame.home };
       }
     }
+    if (field && naturalSlots + farms.length < 3) return field;
     const extension = networkExtension(frame);
-    if (extension) return { def: extension };
     const villager = frame.workers[0] && frame.defs.get(frame.workers[0].defId);
-    if (frame.workers.length < 4 || !villager?.gatherer || !villager.locomotion) return;
+    if (frame.workers.length < 4 || !villager?.gatherer || !villager.locomotion) return field ?? (extension && { def: extension });
+    const plannedWood = lumberCrew(frame, frame.workers.length);
+    const firstLoggingCamp = !frame.own.some(e => {
+      const def = frame.defs.get(e.defId);
+      return def?.tags.includes('drop_off') && def.dropOffResources?.includes('wood');
+    });
     const active = new Map<number, number>();
     for (const worker of frame.workers) {
       const job = this.jobs.get(worker.id);
@@ -180,18 +215,25 @@ export class EconomyManager {
     for (const source of sources) {
       const upcomingFood = frame.rules.microDepth >= 2 && source.type === 'food' && source.haul2 <= 12_000 ** 2 &&
         wantedFarmers >= 3 && frame.defs.get(source.node.defId)?.tags.includes('huntable');
-      if ((!upcomingFood && !active.has(source.node.id)) || source.farm || source.haul2 < frame.rules.campDistance ** 2) continue;
+      const openingTimber = firstLoggingCamp && plannedWood >= 2 && source.type === 'wood' &&
+        source.haul2 <= 14_000 ** 2;
+      if ((!openingTimber && !upcomingFood && !active.has(source.node.id)) || source.farm ||
+          source.haul2 < frame.rules.campDistance ** 2) continue;
+      const localRadius = source.type === 'wood' ? 4300 : 6500;
       if (frame.own.some(e => frame.defs.get(e.defId)?.dropOffResources?.includes(source.type) &&
-          (!finished(e) || (frame.defs.get(e.defId)?.tags.includes('drop_off') && distance2(e, source.node) < 6500 ** 2)))) continue;
+          (!finished(e) || (frame.defs.get(e.defId)?.tags.includes('drop_off') && distance2(e, source.node) < localRadius ** 2)))) continue;
       const camp = camps.find(d => d.dropOffResources?.includes(source.type));
       if (!camp) continue;
       const cluster = sources.filter(s => s.type === source.type && distance2(s.node, source.node) <= 4500 ** 2);
       const reserves = cluster.reduce((n, s) => n + (s.node.resourceRemaining ?? 0), 0);
       const activeCrew = cluster.reduce((n, s) => n + (active.get(s.node.id) ?? 0), 0);
+      // Place the first camp on a worked forest edge. The most distant tree
+      // has the biggest theoretical saving even if nobody ever works there.
+      if (openingTimber && !activeCrew) continue;
       // The first hunting lodge has to be planned before anyone works there.
       // Deduct the time to eat the herd already at home from its payback window.
-      const crew = upcomingFood ? Math.max(activeCrew,
-        Math.min(wantedFarmers, cluster.reduce((sum, s) => sum + s.capacity, 0))) : activeCrew;
+      const potential = openingTimber ? Math.min(plannedWood, activeCrew + 2) : upcomingFood ? wantedFarmers : 0;
+      const crew = Math.max(activeCrew, Math.min(potential, cluster.reduce((sum, s) => sum + s.capacity, 0)));
       // Amortize the construction over the next six minutes or until this patch
       // runs dry. Compare workers' saved walking ticks with the ticks required to
       // gather the camp's price, including one builder's own opportunity cost.
@@ -212,7 +254,8 @@ export class EconomyManager {
         Math.ceil(camp.buildTicks / villager.gatherer.buildPowerPerTick);
       if (score > bestScore) { best = { def: camp, anchor: source.node }; bestScore = score; }
     }
-    return best;
+    if (best?.def.dropOffResources?.includes('wood')) return best;
+    return field ?? (extension && { def: extension }) ?? best;
   }
 
   /** A starter crew can take one group order, including on a one-order casual turn. */
@@ -253,15 +296,7 @@ export class EconomyManager {
       if (!live.has(id)) { this.jobs.delete(id); this.blockedJobs.delete(id); }
     }
     for (const id of this.unidentified.keys()) if (!live.has(id)) this.unidentified.delete(id);
-    const quotas = apportion(workers.length, demand, sources);
-    // A town relying entirely on hunting can still lose its queue to the first
-    // housing bill. Start a wood line while food for the next worker is banked.
-    if (frame.rules.microDepth >= 2 && frame.view.age === AGE_ORDER[0] &&
-        sources.some(s => s.type === 'wood') && quotas.food > 1 &&
-        frame.view.resources.wood < 250 && workers.length >= 3) {
-      const reserve = Math.min(2, Math.trunc((workers.length + 1) / 4));
-      if (quotas.wood < reserve) { quotas.wood++; quotas.food--; }
-    }
+    const quotas = apportion(workers.length, demand, sources, lumberCrew(frame, workers.length));
     const employed = zero();
     const occupied = new Map<number, number>();
     const byId = new Map(sources.map(source => [source.node.id, source]));
@@ -323,12 +358,16 @@ export class EconomyManager {
         // at a deposit boundary when scouting reveals a faster seam.
         const newDepot = frame.rules.microDepth >= 2 && this.openings.size > 0 && !this.openings.has(oldSource.depotId);
         const compareOre = rich && justUnloaded && (current.type === 'gold' || current.type === 'stone');
-        if ((newDepot || compareOre) && employed[current.type] <= quotas[current.type]) {
+        // The first trees beside a camp eventually fall and new villagers may
+        // open a second wood line. Recheck the commute when the basket is empty.
+        const compareTimber = frame.rules.microDepth > 0 && current.type === 'wood' && justUnloaded && oldSource.haul > 2200;
+        if ((newDepot || compareOre || compareTimber) && employed[current.type] <= quotas[current.type]) {
           let next: Source | undefined;
           let price = Math.trunc(harvestTrip(frame, worker, oldSource, 0, 3) * 94 / 100);
           for (const s of sources) {
             const load = occupied.get(s.node.id) ?? 0;
-            if (!(newDepot && this.openings.has(s.depotId)) && !(compareOre && s.ratePct > oldSource.ratePct)) continue;
+            if (!(newDepot && this.openings.has(s.depotId)) && !(compareOre && s.ratePct > oldSource.ratePct) &&
+                !(compareTimber && s.haul + 1500 < oldSource.haul)) continue;
             if (s.type !== current.type || load >= s.capacity ||
                 (s.node.resourceRemaining ?? 0) < 3 * gatherer.carryCapacity || !frame.safeLeg(worker, s.node)) continue;
             if (s.ratePct > 100 && this.safety.exposed(s.node, worker, 0)) continue;
@@ -369,7 +408,8 @@ export class EconomyManager {
             if (id !== source.node.id && neighbor && distance2(source.node, neighbor.node) < 1200 ** 2) nearby += count;
           }
         }
-        const travel = frame.rules.microDepth >= 2 || rich ? harvestTrip(frame, worker, source, load + nearby) :
+        const trips = source.type === 'wood' ? 3 : 1;
+        const travel = frame.rules.microDepth >= 2 || rich ? Math.trunc(harvestTrip(frame, worker, source, load + nearby, trips) / trips) :
           distance2(worker, source.node) + source.haul2 + 7_000_000 * load;
         if (need > bestNeed || travel < bestTravel) { best = source; bestNeed = need; bestTravel = travel; }
       }
