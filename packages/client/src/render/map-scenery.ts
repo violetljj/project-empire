@@ -206,7 +206,18 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
         const cell = z*width+x;
         if (!inside(x,z,2) || occupied.has(cell) || wet(map.terrain[cell]) || map.terrain[cell] === 'dirt') continue;
         if (terrain.getNormalAtWorld(x+.5,z+.5,normal).y < .91) continue;
-        place(ruins, x+.5, z+.5, a + .7, .82 + .17 * placed, .045);
+        place(ruins, x+.5, z+.5, a + .7, .82 + .17 * placed, .06);
+        // Tuck overgrown shrubs & meadow grass around the column base so ruins feel reclaimed by nature.
+        if (props.has(hedge) && grass(map.terrain[cell])) {
+          const ba = a + 2.1 + placed * 1.3;
+          place(hedge, x + .5 + Math.cos(ba) * .68, z + .5 + Math.sin(ba) * .68, ba, .58, .08);
+        }
+        if (props.has(flowers) && grass(map.terrain[cell])) {
+          for (let k = 0; k < 2; k++) {
+            const fa = a + k * 2.5 + .4;
+            place(flowers, x + .5 + Math.cos(fa) * .85, z + .5 + Math.sin(fa) * .85, fa, .85 + .18 * k);
+          }
+        }
         reserve(x,z,1); placed++;
       }
     }
@@ -243,9 +254,20 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
         if (step <= drop || wet(map.terrain[i+sx+sz*width])) continue;
         drop = step; dx = sx; dz = sz;
       }
-      if (drop === 1 && hash%6 === 0) {
-        place(outcrop, x+.5+dx*.20, z+.5+dz*.20, Math.atan2(-dz,dx), .74+((hash>>>13)%26)/100, .26, true);
-        reserve(x,z,3,ridge);
+      if (drop === 1 && hash%11 === 0) {
+        const bx = x+.5+dx*.16, bz = z+.5+dz*.16;
+        place(outcrop, bx, bz, Math.atan2(-dz,dx), .68+((hash>>>13)%22)/100, .30, true);
+        // Pair each cliff outcrop with a tucked companion rock & shrub instead of a lone bollard.
+        if (props.has(rocks)) {
+          const sx = bx - dz * .62, sz = bz + dx * .62;
+          if (inside(Math.floor(sx), Math.floor(sz), 2) && !wet(map.terrain[Math.floor(sz)*width+Math.floor(sx)])) {
+            place(rocks, sx, sz, angle + 1.1, .52, .16, true);
+          }
+        }
+        if (props.has(hedge) && grass(kind)) {
+          place(hedge, bx + dz * .64, bz - dx * .64, angle, .54, .09);
+        }
+        reserve(x,z,4,ridge);
         continue;
       }
     }
@@ -255,17 +277,43 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
         if (!trees.has(i+dx+dz*width)) continue;
         count++; towardX += dx; towardZ += dz;
       }
-      if (count >= 2 && count < 12 && towardX*towardX+towardZ*towardZ > 3 && hash%3 === 0) {
+      if (count >= 2 && count < 12 && towardX*towardX+towardZ*towardZ > 3 && hash%2 === 0) {
         const along = Math.atan2(-towardX, -towardZ);
-        place(hedge, x+.5, z+.5, along, .73+((hash>>>9)%28)/100, .045);
+        const s0 = .68+((hash>>>9)%28)/100;
+        place(hedge, x+.5, z+.5, along, s0, .06);
+        // Add a soft nested companion shrub + wildflower tuft for an organic forest skirt.
+        if ((hash >>> 17) % 2 === 0) {
+          const tx = x + .5 + Math.cos(along) * .58, tz = z + .5 + Math.sin(along) * .58;
+          if (inside(Math.floor(tx), Math.floor(tz), 2) && grass(map.terrain[Math.floor(tz)*width+Math.floor(tx)])) {
+            place(hedge, tx, tz, along + 1.4, s0 * .72, .08);
+          }
+        }
+        if (props.has(flowers) && props.get(flowers)!.poses.length < flowerLimit) {
+          place(flowers, x + .5 - Math.cos(along) * .52, z + .5 - Math.sin(along) * .52, angle, .92);
+        }
         reserve(x,z,2,edge);
         continue;
       }
     }
-    if (props.has(flowers) && grass(kind) && hash%29 === 0 && props.get(flowers)!.poses.length < flowerLimit) {
-      place(flowers, x+.25+((hash>>>8)%50)/100, z+.25+((hash>>>16)%50)/100, angle, .8+((hash>>>24)%45)/100);
-    } else if (props.has(rocks) && (kind === 'rock' || kind === 'snow') && hash%19 === 0 && props.get(rocks)!.poses.length < rockLimit) {
-      place(rocks, x+.5, z+.5, angle, .75+((hash>>>24)%40)/100);
+    if (props.has(flowers) && grass(kind) && hash%37 === 0 && props.get(flowers)!.poses.length < flowerLimit) {
+      // Natural meadow drifts of 2-3 clustered tufts instead of evenly spaced lone blades.
+      const cx = x+.35+((hash>>>8)%30)/100, cz = z+.35+((hash>>>16)%30)/100;
+      const cluster = 2 + ((hash >>> 20) & 1);
+      for (let k = 0; k < cluster && props.get(flowers)!.poses.length < flowerLimit; k++) {
+        const ca = angle + k * 2.15, dist = k === 0 ? 0 : .38 + .24 * k;
+        const fx = cx + Math.cos(ca) * dist, fz = cz + Math.sin(ca) * dist;
+        if (inside(Math.floor(fx), Math.floor(fz), 2) && grass(map.terrain[Math.floor(fz)*width+Math.floor(fx)])) {
+          place(flowers, fx, fz, ca, .74 + ((hash >>> (22 + k)) % 36) / 100);
+        }
+      }
+    } else if (props.has(rocks) && (kind === 'rock' || kind === 'snow') && hash%23 === 0 && props.get(rocks)!.poses.length < rockLimit) {
+      const s0 = .72+((hash>>>24)%36)/100;
+      place(rocks, x+.5, z+.5, angle, s0, .08);
+      // Companion smaller half-buried boulder forms an authentic geological cluster.
+      const rx = x + .5 + Math.cos(angle) * .68, rz = z + .5 + Math.sin(angle) * .68;
+      if (inside(Math.floor(rx), Math.floor(rz), 2) && !wet(map.terrain[Math.floor(rz)*width+Math.floor(rx)])) {
+        place(rocks, rx, rz, angle + 1.7, s0 * .56, .14);
+      }
     }
   }
   return occupied;

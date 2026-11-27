@@ -76,10 +76,10 @@ export class FactionUnitRings {
             float core = 1. - smoothstep(max(.018, px*.42), .055 + px*.85, stroke);
             float hem = 1. - smoothstep(.06 + px*.63, .09 + px*1.08, stroke);
             if (hem < .02) discard;
-            // Two broken arcs keep the terrain visible through formations.
-            float arc = smoothstep(.10, .24 + px, abs(delta.x + .25 * delta.y));
-            vec3 pigment = mix(vec3(.023, .022, .016), dye * 1.34 + .016, core);
-            gl_FragColor = vec4(pigment, arc * (.30 * hem + .51 * core));
+            // Two broken arcs keep the terrain visible through formations without glowing like toy bases.
+            float arc = smoothstep(.12, .26 + px, abs(delta.x + .25 * delta.y));
+            vec3 pigment = mix(vec3(.025, .022, .016), dye * 1.08 + .012, core);
+            gl_FragColor = vec4(pigment, arc * (.19 * hem + .38 * core));
           }
           #include <colorspace_fragment>
         }`,

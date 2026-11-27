@@ -37,9 +37,12 @@ export class SelectionRings {
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       vertexShader: PROJECT_TO_TERRAIN,
       fragmentShader: `varying vec2 vMark; void main() {
-        float a = 1.0 - smoothstep(0.04, 1.0, dot(vMark, vMark));
-        if (a < 0.01) discard;
-        gl_FragColor = vec4(0.028, 0.024, 0.015, a * a * 0.23);
+        float r2 = dot(vMark, vMark);
+        float core = 1.0 - smoothstep(0.02, 0.42, r2);
+        float halo = 1.0 - smoothstep(0.08, 1.0, r2);
+        float alpha = core * 0.32 + halo * halo * 0.18;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(0.022, 0.020, 0.014, alpha);
         #include <colorspace_fragment>
       }`,
     });
@@ -68,7 +71,7 @@ export class SelectionRings {
   createContactShadow(radius: number): THREE.Mesh {
     const shadow = new THREE.Mesh(this.terrainPatch(radius), this.contact);
     shadow.renderOrder = 2;
-    shadow.scale.set(radius * 0.87, 1, radius * 0.72);
+    shadow.scale.set(radius * 0.96, 1, radius * 0.82);
     return shadow;
   }
 

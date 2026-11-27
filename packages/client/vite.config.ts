@@ -20,6 +20,9 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
+    watch: {
+      ignored: ['**/public/assets/.build-*', '**/public/assets/.build-*/**'],
+    },
   },
   worker: {
     format: 'es',

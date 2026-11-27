@@ -206,6 +206,12 @@ export class AssetManager {
         if (isModelMesh(obj)) {
           obj.castShadow = castShadow;
           obj.receiveShadow = true;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (!(m instanceof THREE.MeshStandardMaterial) || m.name === TEAM_COLOR_MATERIAL_NAME) continue;
+            if (m.normalMap) m.normalScale.set(1.35, 1.35);
+            if (m.aoMap) m.aoMapIntensity = Math.max(m.aoMapIntensity, 1.30);
+          }
         }
       });
       this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned });
@@ -284,18 +290,18 @@ export class AssetManager {
     if (!mat) {
       const pigment = new THREE.Color(TEAM_COLORS[idx] ?? '#cfae74');
       if (idx >= 0) {
-        // Tune the authored swatches in display space so iron grey stays subdued.
+        // Keep team dyes natural and woven into daylight rather than neon-plastic.
         const { h, s, l } = pigment.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
-        pigment.setHSL(h, Math.min(1, s * 1.10), l + .025, THREE.SRGBColorSpace);
+        pigment.setHSL(h, Math.min(0.88, s * 0.94), Math.min(0.62, l + .01), THREE.SRGBColorSpace);
       }
       mat = new THREE.MeshStandardMaterial({
         name: TEAM_COLOR_MATERIAL_NAME,
         side,
         color: pigment,
         emissive: idx >= 0 ? pigment : 0,
-        emissiveIntensity: idx >= 0 ? .14 : 0,
-        roughness: 0.64,
-        metalness: 0.05,
+        emissiveIntensity: idx >= 0 ? .045 : 0,
+        roughness: 0.72,
+        metalness: 0.04,
         vertexColors,
         ...(hasUv ? { normalMap: this.getTeamClothNormal(), normalScale: new THREE.Vector2(0.45, 0.45) } : {}),
       });

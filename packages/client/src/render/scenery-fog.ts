@@ -143,15 +143,28 @@ export class SceneryFog {
       shader.uniforms.fullyVisible = this.fullyVisible;
       Object.assign(shader.uniforms, fogPaletteUniforms);
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vGround;\nvarying vec3 vWorldPos;')
         .replace('#include <project_vertex>', `#include <project_vertex>
           vec4 fogPosition = vec4(transformed, 1.);
           #ifdef USE_INSTANCING
             fogPosition = instanceMatrix * fogPosition;
           #endif
-          vGround = (modelMatrix * fogPosition).xz;`);
+          vec3 worldPt = (modelMatrix * fogPosition).xyz;
+          vGround = worldPt.xz;
+          vWorldPos = worldPt;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${FOG_GLSL}\nuniform float uVisibilityLimit; uniform bool fullyVisible;`)
+        .replace('#include <common>', `#include <common>\n${FOG_GLSL}\nvarying vec3 vWorldPos;\nuniform float uVisibilityLimit; uniform bool fullyVisible;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          // Subtle world-space patina & micro-grit breakup eliminates uniform "dry clay CG" flat surfaces.
+          float patBroad = fieldNoise(vWorldPos.xz * 1.35 + vWorldPos.y * .9);
+          float patFine = fieldNoise(vWorldPos.xz * 6.8 - vWorldPos.y * 4.7);
+          float patina = (patBroad - .5) * .09 + (patFine - .5) * .055;
+          diffuseColor.rgb *= 1. + patina;`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          // Realistic micro-roughness breakup + lifting over-chalky 0.88+ stone/wood into tactile specular range.
+          float gritR = fieldNoise(vWorldPos.xz * 5.4 + vWorldPos.y * 3.8);
+          float dielectricLift = smoothstep(.62, .94, roughnessFactor) * .11;
+          roughnessFactor = clamp(roughnessFactor - dielectricLift + (gritR - .5) * .13, .14, .92);`)
         .replace('#include <fog_fragment>', `#include <fog_fragment>
           vec4 tileFog = fullyVisible ? vec4(1.) : texture2D(uFogTex, (floor(vGround) + .5) * uTileSize);
           if (tileFog.g < .1) discard;

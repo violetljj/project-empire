@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-27T20:04:34.434Z",
+  "generatedAt": "2026-11-27T21:05:46.051Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -369,7 +369,7 @@
       "logicalKey": "castle",
       "archStyle": "west_europe",
       "age": "castle",
-      "category": "building_monument",
+      "category": "building_landmark",
       "footprintTiles": [
         5,
         5
@@ -2911,6 +2911,216 @@
         "build"
       ],
       "scale": 1
+    },
+    {
+      "id": "wonder_nordic_viking_imperial",
+      "url": "/assets/models/buildings/wonder_nordic_viking_imperial.glb",
+      "logicalKey": "wonder",
+      "archStyle": "nordic_viking",
+      "age": "imperial",
+      "category": "building_monument",
+      "footprintTiles": [
+        7,
+        7
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "wonder_byzantine_med_imperial",
+      "url": "/assets/models/buildings/wonder_byzantine_med_imperial.glb",
+      "logicalKey": "wonder",
+      "archStyle": "byzantine_med",
+      "age": "imperial",
+      "category": "building_monument",
+      "footprintTiles": [
+        7,
+        7
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "wonder_ironforge_guild_imperial",
+      "url": "/assets/models/buildings/wonder_ironforge_guild_imperial.glb",
+      "logicalKey": "wonder",
+      "archStyle": "ironforge_guild",
+      "age": "imperial",
+      "category": "building_monument",
+      "footprintTiles": [
+        7,
+        7
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "wonder_east_asia_imperial",
+      "url": "/assets/models/buildings/wonder_east_asia_imperial.glb",
+      "logicalKey": "wonder",
+      "archStyle": "east_asia",
+      "age": "imperial",
+      "category": "building_monument",
+      "footprintTiles": [
+        7,
+        7
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "wonder_steppe_nomad_imperial",
+      "url": "/assets/models/buildings/wonder_steppe_nomad_imperial.glb",
+      "logicalKey": "wonder",
+      "archStyle": "steppe_nomad",
+      "age": "imperial",
+      "category": "building_monument",
+      "footprintTiles": [
+        7,
+        7
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "wonder_desert_oasis_imperial",
+      "url": "/assets/models/buildings/wonder_desert_oasis_imperial.glb",
+      "logicalKey": "wonder",
+      "archStyle": "desert_oasis",
+      "age": "imperial",
+      "category": "building_monument",
+      "footprintTiles": [
+        7,
+        7
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "wonder_meso_sun_imperial",
+      "url": "/assets/models/buildings/wonder_meso_sun_imperial.glb",
+      "logicalKey": "wonder",
+      "archStyle": "meso_sun",
+      "age": "imperial",
+      "category": "building_monument",
+      "footprintTiles": [
+        7,
+        7
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "castle_steppe_nomad_castle",
+      "url": "/assets/models/buildings/castle_steppe_nomad_castle.glb",
+      "logicalKey": "castle",
+      "archStyle": "steppe_nomad",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        5,
+        5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "castle_east_asia_castle",
+      "url": "/assets/models/buildings/castle_east_asia_castle.glb",
+      "logicalKey": "castle",
+      "archStyle": "east_asia",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        5,
+        5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "castle_desert_oasis_castle",
+      "url": "/assets/models/buildings/castle_desert_oasis_castle.glb",
+      "logicalKey": "castle",
+      "archStyle": "desert_oasis",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        5,
+        5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "castle_nordic_viking_castle",
+      "url": "/assets/models/buildings/castle_nordic_viking_castle.glb",
+      "logicalKey": "castle",
+      "archStyle": "nordic_viking",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        5,
+        5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "castle_byzantine_med_castle",
+      "url": "/assets/models/buildings/castle_byzantine_med_castle.glb",
+      "logicalKey": "castle",
+      "archStyle": "byzantine_med",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        5,
+        5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "castle_meso_sun_castle",
+      "url": "/assets/models/buildings/castle_meso_sun_castle.glb",
+      "logicalKey": "castle",
+      "archStyle": "meso_sun",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        5,
+        5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "castle_ironforge_guild_castle",
+      "url": "/assets/models/buildings/castle_ironforge_guild_castle.glb",
+      "logicalKey": "castle",
+      "archStyle": "ironforge_guild",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        5,
+        5
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -3102,6 +3312,20 @@
     "theodosian_bastion": "/assets/icons/theodosian_bastion.png",
     "obsidian_forge": "/assets/icons/obsidian_forge.png",
     "iron_rail_depot": "/assets/icons/iron_rail_depot.png",
-    "villager_female": "/assets/icons/villager.png"
+    "villager_female": "/assets/icons/villager.png",
+    "wonder_nordic_viking_imperial": "/assets/icons/wonder_nordic_viking_imperial.png",
+    "wonder_byzantine_med_imperial": "/assets/icons/wonder_byzantine_med_imperial.png",
+    "wonder_ironforge_guild_imperial": "/assets/icons/wonder_ironforge_guild_imperial.png",
+    "wonder_east_asia_imperial": "/assets/icons/wonder_east_asia_imperial.png",
+    "wonder_steppe_nomad_imperial": "/assets/icons/wonder_steppe_nomad_imperial.png",
+    "wonder_desert_oasis_imperial": "/assets/icons/wonder_desert_oasis_imperial.png",
+    "wonder_meso_sun_imperial": "/assets/icons/wonder_meso_sun_imperial.png",
+    "castle_steppe_nomad_castle": "/assets/icons/castle_steppe_nomad_castle.png",
+    "castle_east_asia_castle": "/assets/icons/castle_east_asia_castle.png",
+    "castle_desert_oasis_castle": "/assets/icons/castle_desert_oasis_castle.png",
+    "castle_nordic_viking_castle": "/assets/icons/castle_nordic_viking_castle.png",
+    "castle_byzantine_med_castle": "/assets/icons/castle_byzantine_med_castle.png",
+    "castle_meso_sun_castle": "/assets/icons/castle_meso_sun_castle.png",
+    "castle_ironforge_guild_castle": "/assets/icons/castle_ironforge_guild_castle.png"
   }
 }

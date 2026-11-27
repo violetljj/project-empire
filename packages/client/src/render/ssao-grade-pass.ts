@@ -129,14 +129,14 @@ const gradeShader = /* glsl */ `${surface}
     vec2 field = contactAt(p.z, logLight);
     float tone = luma / (.52 + luma);
     float clarity = clamp(logLight - field.y, -.55, .55);
-    vec3 lit = base.rgb * exp2(.18 * clarity) * (1. - .30 * field.x);
+    vec3 lit = base.rgb * exp2(.15 * clarity) * (1. - .38 * field.x);
 
-    // Only muted midtones pick up vibrance. Enamel, team colours and specular whites keep their hue.
+    // Only muted midtones pick up gentle vibrance. Unify shadow/highlight warmth across terrain & assets.
     float peak = max(lit.r, max(lit.g, lit.b));
     float chroma = (peak - min(lit.r, min(lit.g, lit.b))) / max(.02, peak);
     float mids = smoothstep(.08, .38, tone) * (1. - smoothstep(.72, .96, tone));
-    vec3 graded = mix(vec3(dot(lit, lumaWeight)), lit, 1. + .13 * mids * (1. - chroma));
-    graded *= mix(vec3(.91, .97, 1.105), vec3(1.024, 1.015, .993), smoothstep(.12, .65, tone));
+    vec3 graded = mix(vec3(dot(lit, lumaWeight)), lit, 1. + .075 * mids * (1. - chroma));
+    graded *= mix(vec3(.93, .97, 1.055), vec3(1.03, 1.01, .975), smoothstep(.12, .65, tone));
     // Shape light in linear space before the single ACES highlight shoulder.
     graded *= .97 + .32 * smoothstep(.12, .60, tone) - .24 * smoothstep(.68, .98, tone);
 

@@ -183,9 +183,9 @@ def swatch(kind, size):
     shade = np.clip(.905+.23*h+.044*cloud,.60,1)
     albedo = np.stack((shade*(1+.014*cloud)-.10*moss,shade-.038*moss,
                        shade*(1-.022*cloud)-.15*moss),axis=2)
-    cavity = np.clip(.97+.15*h,.80,1)
+    cavity = np.clip(.86+.32*h,.52,1)
     # Quantized glTF G/B samples give a true .94/.18 gold interior across the facets.
-    gloss = np.full_like(h,rough) if kind=='gold' else np.clip(rough+.037*cloud-.025*h,.18,.94)
+    gloss = np.full_like(h,rough) if kind=='gold' else np.clip(rough+.072*cloud-.064*h,.14,.90)
     orm = np.stack((cavity,gloss,np.full_like(h,metallic)),axis=2)
     return albedo, normal*.5+.5, orm
 

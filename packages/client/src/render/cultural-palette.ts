@@ -17,14 +17,14 @@ function inks(swatches: Record<TerrainType, number>) {
   return { ground, chart };
 }
 
-const plain = inks({ grass: 0x7d8c47, meadow: 0x8f984e, dirt: 0x9c7b50, rock: 0x7d7669,
-  sand: 0xc7ad7c, shallow_water: 0xb9ae85, deep_water: 0x7a978d, snow: 0xdbe4ea }).ground;
-const island = { ...plain, sand: new Color(0xf1ddb2), grass: new Color(0x859546),
-  shallow_water: new Color(0xbdd6bc), deep_water: new Color(0x447b92) };
-const crater = { ...plain, dirt: new Color(0xb07c39), rock: new Color(0x514339),
-  grass: new Color(0x837c43), sand: new Color(0xb78c58), shallow_water: new Color(0x938063) };
-const blackForest = { ...plain, grass: new Color(0x596e49), meadow: new Color(0x87965e),
-  dirt: new Color(0x978361), rock: new Color(0x6d7469) };
+const plain = inks({ grass: 0x6b7b44, meadow: 0x7c864b, dirt: 0x8f7553, rock: 0x777166,
+  sand: 0xc2aa7c, shallow_water: 0xb3a984, deep_water: 0x739087, snow: 0xd8e1e8 }).ground;
+const island = { ...plain, sand: new Color(0xe8d5ac), grass: new Color(0x738443),
+  shallow_water: new Color(0xb4ceb5), deep_water: new Color(0x41748a) };
+const crater = { ...plain, dirt: new Color(0xa3753b), rock: new Color(0x52453b),
+  grass: new Color(0x777242), sand: new Color(0xad8658), shallow_water: new Color(0x8e7d62) };
+const blackForest = { ...plain, grass: new Color(0x536645), meadow: new Color(0x798856),
+  dirt: new Color(0x8b795b), rock: new Color(0x697066) };
 
 const cultures: Partial<Record<Biome, ReturnType<typeof inks>>> = {
   east_asia_jiangnan: inks({
