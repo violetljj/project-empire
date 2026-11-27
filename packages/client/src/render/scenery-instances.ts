@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FogState } from '@empire/contracts';
 import type { SceneryFog } from './scenery-fog.js';
+import { isModelMesh } from '../assets/model-nodes.js';
 
 const fogStates = new Uint8Array([FogState.VISIBLE, FogState.EXPLORED]);
 
@@ -25,7 +26,7 @@ export class SceneryInstances {
     this.tiles = Uint32Array.from(positions, ({ elements: e }) => Math.floor(e[12]!) + mapWidth * Math.floor(e[14]!));
     this.states = new Uint8Array(positions.length);
     template.traverse(source => {
-      if (!(source instanceof THREE.Mesh)) return;
+      if (!isModelMesh(source)) return;
       const world = new Float32Array(positions.length * 16);
       for (let i = 0; i < positions.length; i++) {
         this.matrix.multiplyMatrices(positions[i]!, source.matrixWorld).toArray(world, i * 16);

@@ -84,6 +84,7 @@ export const EntityRenderStateSchema = z.object({
   footprintTilesY: z.number().int().optional(),
   radiusMilli: z.number().int().optional(),
   waypoints: z.array(Vec2iSchema).optional(),
+  queuedWaypoints: z.array(Vec2iSchema).optional(),
 });
 export type EntityRenderState = z.infer<typeof EntityRenderStateSchema>;
 
@@ -99,6 +100,7 @@ export const PlayerHudStateSchema = z.object({
   population: z.number().int(),
   populationCap: z.number().int(),
   idleVillagerIds: z.array(z.number().int()),
+  gatherersByResource: ResourceBundleSchema.optional(),
   researchedTechIds: z.array(z.string()),
   score: z.number().int(),
   defeated: z.boolean(),
@@ -271,6 +273,14 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     label: z.string(),
     x: z.number().int().optional(),
     y: z.number().int().optional(),
+  }),
+  z.object({
+    type: z.literal('under_attack'),
+    tick: z.number().int(),
+    playerId: z.number().int(),
+    entityId: z.number().int(),
+    x: z.number().int(),
+    y: z.number().int(),
   }),
 ]);
 export type SimEvent = z.infer<typeof SimEventSchema>;

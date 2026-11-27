@@ -264,6 +264,30 @@ export class EconomyManager {
     if (!crew.length || crew.some(w => w.action !== 'idle')) return;
     const patches = this.sources(frame).filter(s => s.type === 'food' || s.type === 'wood');
     const remaining = new Set(crew);
+    // With the next villager already funded, one short timber run can repay
+    // housing and workshops while the other founders keep the TC supplied.
+    const recruit = frame.defs.get(crew[0]!.defId)?.cost?.food;
+    const camp = frame.buildings.find(d => d.tags.includes('drop_off') && d.dropOffResources?.includes('wood'));
+    const house = frame.buildings.find(d => d.tags.includes('house'));
+    const workshop = frame.buildings.find(d => d.tags.includes('military') && d.production?.trainableIds.length);
+    if (frame.rules.microDepth && crew.length === 3 && recruit && frame.budget.funds.food >= 2 * recruit &&
+        frame.budget.funds.wood < (camp?.cost?.wood ?? 0) + (house?.cost?.wood ?? 0) + (workshop?.cost?.wood ?? 0)) {
+      let best: { worker: VisibleEntityView; source: Source; trip: number } | undefined;
+      for (const source of patches) {
+        if (source.type !== 'wood' || source.haul > 2000) continue;
+        for (const worker of crew) {
+          if (distance2(worker, source.node) > 2300 ** 2 || !safeGatherLeg(frame, worker, source.node)) continue;
+          const trip = harvestTrip(frame, worker, source, 0);
+          if (!best || trip < best.trip) best = { worker, source, trip };
+        }
+      }
+      if (best && frame.budget.issue({ type: 'gather', playerId: frame.view.playerId,
+          entityIds: [best.worker.id], resourceEntityId: best.source.node.id })) {
+        this.remember(best.worker, best.source, frame.view.tick);
+        remaining.delete(best.worker);
+        patches.splice(patches.indexOf(best.source), 1);
+      }
+    }
     while (remaining.size) {
       let best: Source | undefined, group: VisibleEntityView[] = [], bestTravel = Infinity;
       for (const patch of patches) {

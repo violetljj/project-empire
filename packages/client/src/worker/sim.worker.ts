@@ -3,6 +3,7 @@ import {
   MILLI_TILE,
   SIM_TICK_MS,
   type AIDifficulty,
+  type EntityRenderState,
   type MapDocument,
   type RenderSnapshot,
   type ReplayDocument,
@@ -138,7 +139,24 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
     shot.vy = Math.round((p.targetY-p.startY)/ticks);
     shot.vz = Math.round((p.targetZ-p.startZ)/ticks + 4*p.arcHeightMilli*(ticks-2*p.elapsedTicks-1)/(ticks*ticks));
   }
+  let routeTargets: Map<number, EntityRenderState> | undefined;
   for (const entity of snapshot.entities) {
+    if (entity.ownerId === snapshot.viewerPlayerId && entity.queuedWaypoints?.length && !entity.waypoints) {
+      const actor = sim.entities.get(entity.id)!;
+      const targetId = entity.interactTargetId ?? actor.targetEntityId ?? actor.gatherTargetId;
+      let head = actor.attackMoveTarget;
+      if (!head && targetId !== undefined) {
+        routeTargets ??= new Map(snapshot.entities.map(e => [e.id, e]));
+        const target = routeTargets.get(targetId);
+        if (target && (target.ownerId === snapshot.viewerPlayerId || visible(target.x, target.y))) head = target;
+      } else if (!head) head = actor.waypoints.at(-1);
+      if (head) entity.waypoints = [{ x: head.x, y: head.y }];
+    }
+    // A worker walking to its assigned node still counts in the resource ledger.
+    if (entity.ownerId === snapshot.viewerPlayerId && entity.action === 'moving') {
+      const target = sim.entities.get(entity.id)?.gatherTargetId;
+      if (target !== undefined) entity.interactTargetId = target;
+    }
     if (entity.ownerId === snapshot.viewerPlayerId && sim.registry.entities.get(entity.defId)?.tags.includes('transport')) {
       const carrier = sim.entities.get(entity.id)!;
       const capacity = sim.getDefForEntity(carrier).garrison?.capacity;

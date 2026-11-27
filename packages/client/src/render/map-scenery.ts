@@ -6,6 +6,7 @@ import type { FogSubject, SceneryFog } from './scenery-fog.js';
 import type { RiverReflections } from './river-reflections.js';
 import { buildRiverbankProps } from './riverbank-props.js';
 import { SceneryInstances } from './scenery-instances.js';
+import { isTreeResource, landmarksFor, scatterLandmarks, type Biome } from './cultural-scenery.js';
 
 const flowers = 'prop_flowers_grass', rocks = 'prop_rock_cluster';
 const wood = 'prop_bridge_wood', stone = 'prop_stone_arch_bridge', marker = 'prop_waystone_milestone';
@@ -42,18 +43,23 @@ export class MapScenery {
   private fogVersion = -1;
 
   constructor(scene: THREE.Scene, map: MapDocument, assets: AssetManager, private readonly terrain: TerrainRig,
-    private readonly fog: SceneryFog, private readonly reflections: RiverReflections) {
+    private readonly fog: SceneryFog, private readonly reflections: RiverReflections, biome?: Biome) {
     this.group.name = 'Map scenery';
     scene.add(this.group);
     const props = new Map<string, Prop>();
-    for (const id of [wood, stone, marker, ruins, outcrop, hedge, flowers, rocks]) {
-      if (!assets.hasModel(id)) continue;
+    const culture = landmarksFor(biome);
+    const ids = new Set([wood, stone, marker, ruins, outcrop, hedge, flowers, rocks]);
+    if (culture) {
+      ids.add(culture.main); ids.add(culture.beside);
+      if (culture.bridge) ids.add(culture.bridge);
+    }
+    for (const id of ids) {
       const template = assets.createPropVisual(id);
       if (!template) continue;
       const size = new THREE.Box3().setFromObject(template).getSize(new THREE.Vector3());
       props.set(id, { template, size, poses: [] });
     }
-    const occupied = scatter(map, terrain, props);
+    const occupied = scatter(map, terrain, props, biome);
     this.bank = buildRiverbankProps(map, terrain, occupied);
     this.group.add(this.bank.group);
     for (const [id, { template, poses }] of props) {
@@ -101,7 +107,7 @@ function nearWater(map: MapDocument, x: number, z: number): boolean {
   return false;
 }
 
-function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>): Set<number> {
+function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>, biome?: Biome): Set<number> {
   const { width, height, placements, elevation, seed } = map;
   const area = width * height;
   const occupied = new Set<number>();
@@ -116,7 +122,7 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
   for (const p of placements) {
     const index = p.tileY * width + p.tileX;
     occupied.add(index);
-    if (p.defId.endsWith('_tree')) trees.add(index);
+    if (isTreeResource(p.defId)) trees.add(index);
     if (p.defId === 'sacred_site' || p.defId === 'relic') {
       shrines.push(index);
       reserve(p.tileX, p.tileY, p.defId === 'sacred_site' ? 2 : 1);
@@ -139,13 +145,15 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
     occupied.add(Math.floor(z) * width + Math.floor(x));
   };
 
-  if (props.has(stone) || props.has(wood)) {
-    const fords = findFords(map, terrain);
+  const culture = landmarksFor(biome);
+  const bridge = culture?.bridge ? props.get(culture.bridge) : undefined;
+  if (bridge || props.has(stone) || props.has(wood)) {
+    const fords = findFords(map, terrain, biome);
     const limit = THREE.MathUtils.clamp(Math.round(Math.sqrt(area) / 17), 4, 12);
     const used: Ford[] = [];
     for (const ford of fords) {
       if (occupied.has(ford.tile) || used.some(p => Math.hypot(p.x-ford.x, p.z-ford.z) < 12)) continue;
-      const prop = props.get(ford.road ? stone : wood) ?? props.get(wood) ?? props.get(stone)!;
+      const prop = bridge ?? props.get(ford.road ? stone : wood) ?? props.get(wood) ?? props.get(stone)!;
       const longX = prop.size.x > prop.size.z;
       const span = Math.max(.2, longX ? prop.size.x : prop.size.z);
       // Wide RMS channels need several arches or timber spans on piers. Fit
@@ -177,7 +185,8 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
   const ranks = Uint32Array.from({ length: area }, (_, i) => hashAt(i % width, Math.floor(i/width), seed));
   const order = Uint32Array.from({ length: area }, (_, i) => i);
   order.sort((a, b) => ranks[a]! - ranks[b]!);
-  if (props.has(ruins)) {
+  if (culture && biome) scatterLandmarks(biome,map,terrain,order,occupied,trees,props,place);
+  if (!culture && props.has(ruins)) {
     let high = 1, plateau = -1;
     for (const i of order) {
       const x = i%width, z = Math.floor(i/width);
@@ -260,9 +269,11 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
   return occupied;
 }
 
-function findFords(map: MapDocument, terrain: TerrainRig): Ford[] {
+function findFords(map: MapDocument, terrain: TerrainRig, biome?: Biome): Ford[] {
   const { width, height, seed } = map, sites: Ford[] = [];
-  const widest = Math.max(6, Math.ceil(Math.min(width, height) / 12) + 2);
+  // Rhine fords traverse a channel almost one fifth of the map's width.
+  const widest = biome === 'european_valley' ? Math.ceil(width * .22) + 2
+    : Math.max(6, Math.ceil(Math.min(width, height) / 12) + 2);
   for (let z = 2; z < height-2; z++) for (let x = 2; x < width-2; x++) {
     const tile = z*width+x;
     if (map.terrain[tile] !== 'shallow_water') continue;

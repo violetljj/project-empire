@@ -379,6 +379,12 @@ export class BasePlanner {
     const anchorAura = anchor && frame.profile && frame.defs.get(anchor.defId)?.buildingAura;
     const cluster = anchorAura && ((farm && anchorAura.farmGoldPerDeposit) || anchorAura.goldPerNearbyDistinctBuilding);
     const threats = view.visibleEnemies.filter(e => frame.enemyDefs.get(e.defId)?.combat);
+    // Let the sole opening lumberjack finish their nearby basket when another
+    // builder can reach the same site for a comparable walk.
+    const foundingCutters = frame.rules.microDepth && purpose === 'ordinary' && !defense && !threats.length &&
+      view.age === 'dark' && frame.workers.length <= 3 ? workers.filter(w =>
+        w.action === 'gathering' && frame.harvestJob?.(w.id) === 'wood' && distance2(w, home) <= 4500 ** 2) : [];
+    const soleCutter = foundingCutters.length === 1 ? foundingCutters[0] : undefined;
     const unsafeBuildZones = threats.flatMap(enemy => {
       const enemyDef = frame.enemyDefs.get(enemy.defId)!;
       if (field && enemyDef.gatherer) return [];
@@ -477,7 +483,8 @@ export class BasePlanner {
             const radius = frame.defs.get(worker.defId)!.footprint.radiusMilli ?? 300;
             if (def.footprint.blocksMovement && dx * dx + dy * dy < radius * radius) continue;
             crew?.push(worker);
-            const workScore = score + d * 2 + (worker.action === 'idle' ? 0 : 4_000_000);
+            const workScore = score + d * 2 + (worker.action === 'idle' ? 0 : 4_000_000) +
+              (worker === soleCutter ? 32_000_000 : 0);
             if (workScore < siteScore) { siteScore = workScore; builder = worker; }
           }
           if (builder && (!landmark || crew!.length >= 2) && ((influenced && !bestInfluence) || siteScore < bestScore)) {

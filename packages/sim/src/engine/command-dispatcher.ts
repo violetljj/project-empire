@@ -15,6 +15,7 @@ import type { SimEntity, SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
 import { buildingCompleted, rebuildResolvedDefs } from './entity-lifecycle.js';
+import { deferOrder, issueQueuedSelection } from './order-queue.js';
 import { cancelMarch, marchingUnits, orderUngarrison } from './unit-orders.js';
 
 function hasResources(player: SimPlayerState, cost: ResourceBundle): boolean {
@@ -65,6 +66,23 @@ function assignBuilders(engine: SimEngine, state: EngineState, builders: SimEnti
 }
 
 export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCommand): void {
+  if (cmd.queued && (cmd.type === 'move' || cmd.type === 'attack_move' || cmd.type === 'attack_target' ||
+      cmd.type === 'gather' || cmd.type === 'repair')) {
+    const player = engine.players.get(cmd.playerId);
+    if (!player || player.defeated) return;
+    issueQueuedSelection(engine, state, cmd, executeImmediateCommand);
+    return;
+  }
+  if ('entityIds' in cmd && !cmd.type.startsWith('debug_') && !cmd.queued) {
+    for (const id of cmd.entityIds) {
+      const unit = engine.entities.get(id);
+      if (unit?.ownerId === cmd.playerId) unit.commandQueue.length = 0;
+    }
+  }
+  executeImmediateCommand(engine, state, cmd);
+}
+
+function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: SimCommand): void {
   const player = engine.players.get(cmd.playerId);
   if (!player || (player.defeated && !cmd.type.startsWith('debug_'))) return;
 
@@ -132,6 +150,8 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
           state.garrisonOrders.delete(unit.id);
           unit.transportLanding = undefined;
           unit.attackGroundTarget = undefined;
+          unit.explicitAttackTargetId = undefined;
+          unit.dropOffTargetId = undefined;
         }
         state.march.issue(units, cmd.target, formation, cmd.type === 'attack_move',
           player.team, e => engine.getDefForEntity(e));
@@ -205,7 +225,6 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
         unit.attackGroundTarget = { ...cmd.target };
         unit.targetEntityId = undefined;
         unit.gatherTargetId = undefined;
-        unit.commandQueue = [];
         unit.waypoints = [];
       }
       break;
@@ -228,7 +247,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
         if (!def.combat || stance === 'ally') continue;
         cancelMarch(state, e);
         e.attackGroundTarget = undefined;
-        e.commandQueue = stance === 'neutral' || prey ? [{ kind: 'attack', targetId: target.id }] : [];
+        e.explicitAttackTargetId = stance === 'neutral' || prey ? target.id : undefined;
         e.targetEntityId = target.id;
         e.gatherTargetId = undefined;
         e.action = 'attacking';
@@ -275,14 +294,18 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       spendResources(player, bDef.cost);
       const site = engine.spawnEntityAtTile(cmd.buildingDefId, cmd.playerId, cmd.tileX, cmd.tileY, state.flags.instantBuild);
       rememberBuildPayment(site, bDef.cost);
+      if (!cmd.queued) for (const builder of builders) builder.commandQueue.length = 0;
       if (site.isComplete) {
         buildingCompleted(engine, state, site, applyAgeBranch);
         if (bDef.resourceNode?.isFarm) {
-          executeCommand(engine, state, { type: 'gather', playerId: player.playerId, entityIds: cmd.builderIds, resourceEntityId: site.id });
+          executeCommand(engine, state, { type: 'gather', playerId: player.playerId, entityIds: builders.map(b => b.id),
+            resourceEntityId: site.id, queued: cmd.queued });
         }
         break;
       }
-      assignBuilders(engine, state, builders, site, player.team);
+      const assigned = cmd.queued ? builders.filter(b =>
+        !deferOrder(engine, state, b, { kind: 'build', targetId: site.id }, executeImmediateCommand)) : builders;
+      assignBuilders(engine, state, assigned, site, player.team);
       break;
     }
 
@@ -303,6 +326,7 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
       const earlyTraining = listed && bDef.tags.includes('unique_building') && age >= AGE_ORDER.indexOf('castle');
       if (!earlyTraining && age < AGE_ORDER.indexOf(uDef.age)) return;
 
+      const previousLength = building.productionQueue.length;
       for (let i = 0; i < cmd.count; i++) {
         if (building.productionQueue.length >= 15) break;
         if (!hasResources(player, uDef.cost)) break;
@@ -313,6 +337,10 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
           progressTicks: 0,
           totalTicks: Math.max(1, uDef.trainTicks),
         });
+      }
+      if (building.productionQueue.length === previousLength) {
+        state.pendingEvents.push({ type: 'command_rejected', tick: engine.tick, playerId: cmd.playerId,
+          reason: previousLength >= 15 ? 'queue_full' : 'insufficient_resources' });
       }
       break;
     }

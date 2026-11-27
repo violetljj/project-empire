@@ -9,7 +9,8 @@ function opposingBanks(config: MapGeneratorConfig, rng: SeededRng, forest = fals
   const { width, height, playerCount } = config;
   // Forest villages use the west and east margins: even the southernmost
   // villager exits remain on the map while the central north–south strip is wild.
-  const vertical = forest || height >= width;
+  const rhine = config.templateId === 'rhine_castles';
+  const vertical = forest || rhine || height >= width;
   const across = vertical ? width : height;
   const along = vertical ? height : width;
   const bank = forest ? 3 : Math.floor(across / 5) + rng.nextInt(-1, 1);
@@ -24,7 +25,10 @@ function opposingBanks(config: MapGeneratorConfig, rng: SeededRng, forest = fals
     let v = forest ? 4 + Math.round(Math.floor(i / 2) * (along - 9) / (count-1)) :
       Math.max(6, Math.min(along - 7, middle));
     if (half) v = along - 1 - v;
-    const u = side ? across - 1 - bank : bank;
+    const baseline = side ? across - 1 - bank : bank;
+    // Follow the slant of the Rhine, keeping room on the outer bank for the village.
+    const u = rhine ? Math.max(7, Math.min(across - 8, baseline +
+      Math.trunc(31 * (2 * v + 1 - along) * across / (100 * along)))) : baseline;
     slots.push({ playerIndex: i, tileX: vertical ? u : v, tileY: vertical ? v : u });
   }
   return slots;
@@ -51,7 +55,7 @@ function valleyRing(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot
 
 /** Equal arc lengths on a seeded rectangular ring, with antipodal pairs for even seat counts. */
 export function startingSlots(config: MapGeneratorConfig, rng: SeededRng): PlayerStartSlot[] {
-  if (config.templateId === 'twin_rivers') return opposingBanks(config, rng);
+  if (config.templateId === 'twin_rivers' || config.templateId === 'rhine_castles') return opposingBanks(config, rng);
   if (config.templateId === 'black_forest_maze' && needsForestBanks(config.width, config.height, config.playerCount)) {
     return opposingBanks(config, rng, true);
   }
@@ -61,8 +65,10 @@ export function startingSlots(config: MapGeneratorConfig, rng: SeededRng): Playe
   const { width, height, playerCount } = config;
   // Rim villages leave the interior beyond wolf range even with eight TCs at 80².
   const inset = config.templateId === 'black_forest_maze' && width * height <= 96 ** 2 ? 10 : 6;
-  const mx = Math.max(6, Math.min(24, Math.floor(width / inset)));
-  const my = Math.max(6, Math.min(24, Math.floor(height / inset)));
+  // Leave a navigable sea lane beyond each fjord harbour, even on a 64-tile map.
+  const margin = config.templateId === 'valhalla_fjord' ? 12 : 6;
+  const mx = Math.max(margin, Math.min(24, Math.floor(width / inset)));
+  const my = Math.max(margin, Math.min(24, Math.floor(height / inset)));
   const w = width - 1 - 2 * mx;
   const h = height - 1 - 2 * my;
   const perimeter = 2 * (w + h);

@@ -13,6 +13,8 @@ import { startingSlots } from './starts.js';
 
 function flattenHomeGround(board: RmsBoard): void {
   const { width, height, elevation, terrain, playerStarts } = board.map;
+  const homeGround = board.template.biome === 'nordic_fjord' ? 'snow' :
+    board.template.biome === 'desert_oasis' || board.template.biome === 'east_asia_jiangnan' ? 'meadow' : 'grass';
   for (const s of playerStarts) {
     for (let dy = -6; dy <= 6; dy++) {
       for (let dx = -6; dx <= 6; dx++) {
@@ -22,7 +24,7 @@ function flattenHomeGround(board: RmsBoard): void {
         if (x < 0 || y < 0 || x >= width || y >= height) continue;
         const i = y * width + x;
         elevation[i] = 1;
-        if (terrain[i] !== 'grass' && terrain[i] !== 'meadow') terrain[i] = 'grass';
+        if (terrain[i] !== 'grass' && terrain[i] !== 'meadow') terrain[i] = homeGround;
         board.woodland[i] = 0;
       }
     }

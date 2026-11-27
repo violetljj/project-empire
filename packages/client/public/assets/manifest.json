@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-27T12:07:27.753Z",
+  "generatedAt": "2026-11-27T12:28:33.279Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -2433,6 +2433,118 @@
         "death"
       ],
       "scale": 1
+    },
+    {
+      "id": "bamboo_grove",
+      "url": "/assets/models/nature/bamboo_grove.glb",
+      "logicalKey": "bamboo_grove",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        1.8,
+        1.8
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "sakura_tree",
+      "url": "/assets/models/nature/sakura_tree.glb",
+      "logicalKey": "sakura_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        2.1,
+        2.1
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_chinese_archway",
+      "url": "/assets/models/props/prop_chinese_archway.glb",
+      "logicalKey": "prop_chinese_archway",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        2.4,
+        0.85
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_torii_gate",
+      "url": "/assets/models/props/prop_torii_gate.glb",
+      "logicalKey": "prop_torii_gate",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        2.1,
+        0.65
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_stone_lantern",
+      "url": "/assets/models/props/prop_stone_lantern.glb",
+      "logicalKey": "prop_stone_lantern",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.65,
+        0.65
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_desert_obelisk",
+      "url": "/assets/models/props/prop_desert_obelisk.glb",
+      "logicalKey": "prop_desert_obelisk",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.95,
+        0.95
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_nordic_runestone",
+      "url": "/assets/models/props/prop_nordic_runestone.glb",
+      "logicalKey": "prop_nordic_runestone",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        0.95,
+        0.55
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_bamboo_bridge",
+      "url": "/assets/models/props/prop_bamboo_bridge.glb",
+      "logicalKey": "prop_bamboo_bridge",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        2.8,
+        1.35
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -2595,6 +2707,14 @@
     "war_galley": "/assets/icons/war_galley.png",
     "fire_ship": "/assets/icons/fire_ship.png",
     "demolition_raft": "/assets/icons/demolition_raft.png",
-    "cannon_galleon": "/assets/icons/cannon_galleon.png"
+    "cannon_galleon": "/assets/icons/cannon_galleon.png",
+    "bamboo_grove": "/assets/icons/bamboo_grove.png",
+    "sakura_tree": "/assets/icons/sakura_tree.png",
+    "prop_chinese_archway": "/assets/icons/prop_chinese_archway.png",
+    "prop_torii_gate": "/assets/icons/prop_torii_gate.png",
+    "prop_stone_lantern": "/assets/icons/prop_stone_lantern.png",
+    "prop_desert_obelisk": "/assets/icons/prop_desert_obelisk.png",
+    "prop_nordic_runestone": "/assets/icons/prop_nordic_runestone.png",
+    "prop_bamboo_bridge": "/assets/icons/prop_bamboo_bridge.png"
   }
 }

@@ -5,7 +5,8 @@ import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
 import { assets, centerOnTownCenter, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
 import { ACTION_ZH, AGE_ROMAN, FORMATION_ZH, RESOURCE_ZH, roleName, stationOwner, strategicStatus } from './entity-presentation.js';
-import { bindBuildTabs, clearCommandSelection, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
+import { bindBuildTabs, clearCommandSelection, invalidateCommands, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
+import { mountGathererCounts, updateGathererCounts } from './gatherer-counts.js';
 
 export { activeCommandHotkeys, invalidateCommands } from './command-panel.js';
 
@@ -219,6 +220,7 @@ function setTickingValue(el: HTMLElement, value: number, text = String(value)): 
 }
 
 function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
+  updateGathererCounts(p0);
   imperialPolicy.update(p0);
   renderAutopilot(p0);
   renderEdicts(p0);
@@ -436,6 +438,7 @@ export function updateHud(): void {
 }
 
 export function resetHudForSession(): void {
+  updateGathererCounts();
   imperialPolicy.reset();
   eventTicker.reset();
   if (edictPanel.matches(':popover-open')) edictPanel.hidePopover();
@@ -453,6 +456,7 @@ export function resetHudForSession(): void {
 }
 
 export function mountHudChrome(): void {
+  mountGathererCounts(() => { invalidateCommands(); updateHud(); });
   imperialPolicy = new ImperialPolicyPanel();
   const mountSvg = (id: string, key: Parameters<typeof hudIcon>[0]) => {
     const el = document.getElementById(id);

@@ -17,6 +17,8 @@ import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, 
 import { AGE_ROMAN } from './entity-presentation.js';
 import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
 import { advanceWallConstruction, resetBattlefieldInput } from './input-controller.js';
+import { issueMinimapOrder } from './minimap-orders.js';
+import { UnderAttackTracker } from './under-attack-tracker.js';
 
 // Cached models share CPU geometry and images across matches. Release their renderer-specific
 // WebGL buffers/listeners while the old renderer still owns them, including off-screen models.
@@ -135,6 +137,7 @@ function downloadReplay(replay: ReplayDocument): void {
 }
 
 export class SessionController {
+  readonly underAttack = new UnderAttackTracker();
   private currentMatchConfig = restoreSkirmishConfig(registry, {
     playerCivId: 'aegis_kingdom',
     enemyCivId: 'steppe_khanate',
@@ -369,6 +372,7 @@ export class SessionController {
   }
 
   private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
+    this.underAttack.reset();
     resetBattlefieldInput();
     closeAgeBranchModal();
     this.diplomacyModal.hide();
@@ -432,8 +436,10 @@ export class SessionController {
   private handleMatchEvents(snapshot: RenderSnapshot): void {
     this.diplomacyModal.update(snapshot);
     const result = snapshot.events.find(e => e.type === 'game_over');
+    if (!result && !game.matchEnded && !this.atHome) this.underAttack.receive(snapshot);
     if (!result || game.matchEnded) return;
     game.matchEnded = true;
+    this.underAttack.reset();
     document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = true;
     this.audio.resetCombat();
     setAttackMoveMode(false);
@@ -478,7 +484,7 @@ export class SessionController {
     game.minimap = new MinimapRenderer(minimapCanvas, map, (tx, ty) => {
       if (game.flareMode) placeMapFlare(tx, ty);
       else game.world?.cameraRig.focusOnTile(tx, ty);
-    });
+    }, issueMinimapOrder, registry.mapTemplates.get(map.templateId)?.biome);
     const tc = snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'town_center');
     const transport = msg.scenarioId && snapshot.entities.find((e) => e.ownerId === 0 && e.defId === 'transport_ship');
     const centralBattle = msg.scenarioId === 'slope_march' || msg.scenarioId === 'siege_battle';

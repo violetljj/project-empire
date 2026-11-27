@@ -9,7 +9,7 @@ import { matchesModifier, modifierBenefit, researchOptions } from './research-pl
 import type { Posture } from './strategic-posture.js';
 import { TradeGovernance } from './trade-governance.js';
 
-type PolicyUse = 'settlement' | 'commerce' | 'mobilization';
+type PolicyUse = 'settlement' | 'timber' | 'commerce' | 'mobilization';
 
 function activeModifier(frame: AIFrame, mod: StatModifier): boolean {
   const cond = mod.condition;
@@ -32,6 +32,16 @@ function policyUse(frame: AIFrame, posture: Posture): PolicyUse {
     return def?.kind === 'unit' && def.combat && !def.gatherer;
   }).length;
   if (enemies >= 3 && enemies * 2 > frame.army.length * 3) return 'mobilization';
+  // A funded TC with a founder already on local timber can afford to shift
+  // income toward building materials before farms or a standing army exist.
+  const home = frame.home;
+  if (frame.view.age === 'dark' && frame.workers.length >= 3 && frame.workers.length <= 4 && home) {
+    const recruit = frame.defs.get(frame.workers[0]!.defId)?.cost?.food;
+    if (recruit && frame.budget.funds.food >= 2 * recruit && frame.workers.some(w =>
+      frame.harvestJob?.(w.id) === 'wood' && (w.x - home.x) ** 2 + (w.y - home.y) ** 2 <= 4500 ** 2 &&
+      frame.view.visibleResources.some(node => frame.defs.get(node.defId)?.resourceNode?.resourceType === 'wood' &&
+        (w.x - node.x) ** 2 + (w.y - node.y) ** 2 <= 2300 ** 2))) return 'timber';
+  }
   const profile = frame.profile;
   if (profile && profile.tradeBias >= 65 && (frame.view.prosperityTier ?? 0) > 0 &&
       frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('market') &&
@@ -56,7 +66,7 @@ function policyScore(frame: AIFrame, policy: EconomicPolicyDef, use: PolicyUse, 
     const gathering = mod.stat === 'gatherer.gatherPerTickMilli.food' || mod.stat === 'gatherer.gatherPerTickMilli.wood';
     const crop = mod.stat === 'resourceNode.initialAmount';
     const recruitment = mod.stat === 'trainTicks' || mod.stat.startsWith('cost.');
-    if (use === 'settlement' ? !gathering && !crop : !recruitment) continue;
+    if (use === 'timber' ? !gathering : use === 'settlement' ? !gathering && !crop : !recruitment) continue;
     let total = 0, count = 0;
     for (const def of registry.entities.values()) {
       if (frame.disabled.has(def.id) || !matchesModifier(def, mod)) continue;
@@ -65,7 +75,9 @@ function policyScore(frame: AIFrame, policy: EconomicPolicyDef, use: PolicyUse, 
       total += modifierBenefit(def, mod);
       count++;
     }
-    if (count) score += Math.trunc(total * (mod.stat === 'gatherer.gatherPerTickMilli.food' ? 2 : 1) / count);
+    const food = mod.stat === 'gatherer.gatherPerTickMilli.food';
+    const weight = use === 'timber' ? (food ? 1 : 2) : (food ? 2 : 1);
+    if (count) score += Math.trunc(total * weight / count);
   }
   return score;
 }
@@ -127,7 +139,7 @@ export class ImperialGovernance {
     }
     const use = policyUse(frame, posture);
     if (!this.policies.has(use)) {
-      let winner: string | undefined, highest = 0;
+      let winner: string | undefined, highest = use === 'timber' ? -Infinity : 0;
       for (const policy of registry.economicPolicies.values()) {
         const score = policyScore(frame, policy, use, registry);
         if (score > highest || (score === highest && winner !== undefined && policy.id < winner)) {

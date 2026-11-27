@@ -28,7 +28,7 @@ export function bindKeyboardInput(session: SessionController): void {
       ev.preventDefault();
       if (ev.repeat) return;
       const attackGround = activeCommandHotkeys.get('KeyT');
-      if (attackGround) attackGround();
+      if (attackGround) attackGround(ev.shiftKey);
       else session.openTechTree();
       return;
     }
@@ -55,6 +55,12 @@ export function bindKeyboardInput(session: SessionController): void {
     }
 
     if (session.isModalOpen()) return;
+
+    if (ev.code === 'Tab' && !devDrawer.isOpen() && !ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && session.underAttack.active) {
+      ev.preventDefault();
+      if (!ev.repeat) session.underAttack.jump();
+      return;
+    }
 
     if (!activeCommandHotkeys.has(ev.code)) game.world?.cameraRig.setKey(ev.code, true);
 
@@ -91,7 +97,7 @@ export function bindKeyboardInput(session: SessionController): void {
       }
     } else if (!ev.ctrlKey && !ev.altKey) {
       const hotkeyFn = activeCommandHotkeys.get(ev.code);
-      if (hotkeyFn) hotkeyFn();
+      if (hotkeyFn) hotkeyFn(ev.shiftKey);
     }
   });
 

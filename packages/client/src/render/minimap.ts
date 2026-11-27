@@ -1,9 +1,10 @@
 import {
   FogState, GAIA_PLAYER_ID, MILLI_TILE, TEAM_COLORS,
-  type EntityRenderState, type MapDocument, type RenderSnapshot, type TerrainType,
+  type EntityRenderState, type MapDocument, type MapTemplateDef, type RenderSnapshot, type TerrainType,
 } from '@empire/contracts';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
+import { culturalPalette } from './cultural-palette.js';
 
 const PIGMENTS: Record<TerrainType, [number, number, number]> = {
   grass: [142, 151, 99], meadow: [168, 173, 112], dirt: [171, 137, 96],
@@ -21,7 +22,8 @@ const MARKET_DIAMOND = [[1, 0], [0, 1], [-1, 0]] as const;
 const SACRED_STAR = [[0.32, -0.32], [1, 0], [0.32, 0.32], [0, 1],
   [-0.32, 0.32], [-1, 0], [-0.32, -0.32]] as const;
 
-const FLARE_MS = 4000;
+const pulseDuration = { flare: 4000, order: 950, attack: 4500 } as const;
+type PulseKind = keyof typeof pulseDuration;
 const EDICT_MS = 2200;
 const minimaps = new WeakMap<MapDocument, MinimapRenderer>();
 
@@ -52,7 +54,7 @@ export class MinimapRenderer {
   private readonly unsubscribePalette: () => void;
   private readonly lastFog: Uint8Array;
   private readonly seenSites = new Map<number, EntityRenderState>();
-  private readonly flares: { x: number; z: number; color: string; started: number }[] = [];
+  private readonly flares: { x: number; z: number; color: string; started: number; kind: PulseKind }[] = [];
   private readonly edicts: { x: number; z: number; started: number }[] = [];
   private readonly listeners = new AbortController();
   private readonly observer: ResizeObserver;
@@ -69,6 +71,8 @@ export class MinimapRenderer {
     private readonly canvas: HTMLCanvasElement,
     private readonly map: MapDocument,
     private readonly onJumpTile: (tx: number, ty: number) => void,
+    private readonly onOrder?: (tx: number, ty: number, queued: boolean) => void,
+    private readonly biome?: MapTemplateDef['biome'],
   ) {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Failed to get minimap 2D context');
@@ -99,14 +103,23 @@ export class MinimapRenderer {
     this.observer.observe(canvas);
     resize();
 
-    const navigate = (event: PointerEvent) => {
+    const navigate = (event: PointerEvent, order = false) => {
       const bounds = canvas.getBoundingClientRect();
       const x = ((event.clientX - bounds.left) * this.width / bounds.width - this.offsetX) / this.tileScale;
       const y = ((event.clientY - bounds.top) * this.height / bounds.height - this.offsetY) / this.tileScale;
-      this.onJumpTile(Math.max(0, Math.min(map.width, x)), Math.max(0, Math.min(map.height, y)));
+      if (order) {
+        // Letterbox margins are outside the chart on rectangular maps.
+        if (x >= 0 && y >= 0 && x < map.width && y < map.height) this.onOrder?.(x, y, event.shiftKey);
+      } else this.onJumpTile(Math.max(0, Math.min(map.width, x)), Math.max(0, Math.min(map.height, y)));
     };
     const options = { signal: this.listeners.signal };
+    canvas.addEventListener('contextmenu', event => event.preventDefault(), options);
     canvas.addEventListener('pointerdown', (event) => {
+      if (event.button === 2) {
+        event.preventDefault();
+        navigate(event, true);
+        return;
+      }
       if (event.button !== 0 || this.activePointer !== null) return;
       this.activePointer = event.pointerId;
       canvas.setPointerCapture(event.pointerId);
@@ -127,6 +140,7 @@ export class MinimapRenderer {
    */
   private bakeInks(palette: ScenePalette): Uint32Array[] {
     const { map } = this;
+    const pigments = culturalPalette(this.biome)?.chart ?? PIGMENTS;
     const [ur, ug, ub] = palette.minimap.unknown;
     const [mr, mg, mb] = palette.minimap.memoryLift;
     return [FogState.UNEXPLORED, FogState.EXPLORED, FogState.VISIBLE].map((state) => {
@@ -142,7 +156,7 @@ export class MinimapRenderer {
           sheet.data[p + 1] = ug + ink;
           sheet.data[p + 2] = ub + ink;
         } else {
-          const [r, g, b] = PIGMENTS[map.terrain[i] ?? 'grass'];
+          const [r, g, b] = pigments[map.terrain[i] ?? 'grass'];
           const relief = grain + ((map.elevation[i] ?? 0) - 1) * 4;
           const remembered = state === FogState.EXPLORED;
           sheet.data[p] = remembered ? (r + relief) * 0.42 + mr : r + relief;
@@ -312,7 +326,18 @@ export class MinimapRenderer {
     const started = performance.now();
     // Multiple feedback callbacks for one point in the same frame share its ink.
     if (this.flares.some(f => started - f.started < 40 && f.x === worldX && f.z === worldZ && f.color === color)) return;
-    this.flares.push({ x: worldX, z: worldZ, color, started });
+    this.flares.push({ x: worldX, z: worldZ, color, started, kind: 'flare' });
+  }
+
+  addOrder(x: number, z: number, attack: boolean): void {
+    this.flares.push({ x, z, color: attack ? '#ff705f' : '#8dedb7', started: performance.now(), kind: 'order' });
+  }
+
+  addAttack(x: number, z: number): void {
+    const started = performance.now();
+    const nearby = this.flares.find(f => f.kind === 'attack' && Math.hypot(f.x - x, f.z - z) <= 4);
+    if (nearby) Object.assign(nearby, { x, z, started });
+    else this.flares.push({ x, z, color: '#ff585a', started, kind: 'attack' });
   }
 
   addEdict(x: number, z: number): void {
@@ -352,17 +377,18 @@ export class MinimapRenderer {
 
   private drawFlares(now: number): void {
     const ctx = this.ctx;
-    while (this.flares[0] && now - this.flares[0].started >= FLARE_MS) this.flares.shift();
-    for (const f of this.flares) {
-      const age = (now - f.started) / FLARE_MS;
-      const pulse = (age * 3) % 1;
+    for (let i = this.flares.length - 1; i >= 0; i--) {
+      const f = this.flares[i]!;
+      const age = (now - f.started) / pulseDuration[f.kind];
+      if (age >= 1) { this.flares.splice(i, 1); continue; }
+      const pulse = (age * (f.kind === 'attack' ? 4 : f.kind === 'order' ? 1 : 3)) % 1;
       const x = f.x * this.tileScale;
       const y = f.z * this.tileScale;
       ctx.globalAlpha = (1 - pulse) * (1 - age * age);
       ctx.beginPath();
       ctx.arc(x, y, 3 + 15 * pulse, 0, 2 * Math.PI);
       ctx.lineWidth = 3;
-      ctx.strokeStyle = '#fff0be';
+      ctx.strokeStyle = f.kind === 'attack' ? '#7f1f2c' : '#fff0be';
       ctx.stroke();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = f.color;

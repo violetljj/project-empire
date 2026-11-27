@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FogState, type EntityRenderState, type MapDocument } from '@empire/contracts';
 import type { TerrainRig } from './terrain-builder.js';
 import { VfxSystem } from './vfx-system.js';
+import { isTreeResource, type Biome } from './cultural-scenery.js';
 
 // The lifecycle still drives its fire and damage effects. Everyday hearths share the plume draw below.
 export class TownVfx extends VfxSystem {
@@ -97,7 +98,81 @@ function plumeGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+/** Eight petals per standing tree, animated by the shared game clock in a single draw. */
+class SakuraPetals {
+  private readonly trees = new Map<THREE.Group,TownNode>();
+  private readonly slots: TownNode[] = [];
+  private readonly matrix = new THREE.Matrix4();
+  private readonly petals: THREE.InstancedMesh<THREE.BufferGeometry,THREE.ShaderMaterial>;
+
+  constructor(scene: THREE.Scene, clock: THREE.IUniform<number>, vision: THREE.DataTexture) {
+    const pos: number[] = [], phases: number[] = [], indices: number[] = [];
+    for (let i=0; i<8; i++) {
+      const k=i*5;
+      pos.push(0,-1,0, .66,.14,0, .42,.87,0, -.28,.71,0, -.64,.04,0);
+      phases.push(i,i,i,i,i); indices.push(k,k+1,k+2, k,k+2,k+3, k,k+3,k+4);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geo.setAttribute('petal',new THREE.Float32BufferAttribute(phases,1));
+    geo.setIndex(indices);
+    const ink = new THREE.ShaderMaterial({ transparent:true, depthWrite:false, side:THREE.DoubleSide,
+      uniforms:{ time:clock, vision:{value:vision} },
+      vertexShader:`uniform float time; attribute float petal; varying vec2 ground, below, tree;
+        varying float alpha, dye;
+        void main(){
+          vec3 base=instanceMatrix[3].xyz;
+          float seed=fract(instanceMatrix[0][0]+petal*.618034);
+          float life=fract(time*(.16+.045*seed)+seed);
+          float a=6.283*seed, spin=time*(1.45+seed)+a;
+          float h=instanceMatrix[1][1]*(.82+.13*sin(a));
+          vec3 p=base+vec3(.71*cos(a)+life*.85+.22*sin(spin+life*2.),h*(1.-life)+.05,
+                          .66*sin(a)+.26*sin(life*4.+a));
+          vec2 blade=position.xy*vec2(.058*(.3+.7*abs(cos(spin))),.072);
+          float tilt=.85*sin(spin*.72); blade=mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt))*blade;
+          vec4 eye=viewMatrix*vec4(p,1.); eye.xy+=blade;
+          vec3 look=vec3(viewMatrix[0][2],viewMatrix[1][2],viewMatrix[2][2]);
+          tree=base.xz; ground=p.xz; below=ground-look.xz*((p.y-base.y)/max(.16,look.y));
+          alpha=smoothstep(0.,.10,life)*(1.-smoothstep(.85,1.,life)); dye=seed;
+          gl_Position=projectionMatrix*eye;
+        }`,
+      fragmentShader:`${fogTest} varying vec2 ground,below,tree; varying float alpha,dye;
+        void main(){if(!known(tree,2)||!known(ground,2)||!known(below,2)) discard;
+          gl_FragColor=vec4(mix(vec3(.98,.56,.64),vec3(1.,.92,.85),dye),alpha*.91);${output}}` });
+    ink.forceSinglePass = true;
+    this.petals = new THREE.InstancedMesh(geo,ink,96);
+    this.petals.name='Drifting sakura petals';
+    this.petals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.petals.frustumCulled=this.petals.visible=false;
+    scene.add(this.petals);
+  }
+  track(node: TownNode): void { this.trees.set(node.root,node); }
+  remove(root: THREE.Group): void { this.trees.delete(root); }
+  frame(fog: Uint8Array, width: number): void {
+    let count=0, changed=false;
+    for (const node of this.trees.values()) {
+      if (!node.root.visible || node.entity.resourceFelled) continue;
+      const {x,y,z} = node.root.position;
+      if (fog[Math.floor(z)*width+Math.floor(x)] !== FogState.VISIBLE) continue;
+      if (this.slots[count] !== node) {
+        this.matrix.makeScale(phase(node.entity.id),node.modelHeight,1).setPosition(x,y,z);
+        this.petals.setMatrixAt(count,this.matrix);
+        this.slots[count]=node; changed=true;
+      }
+      if (++count === this.petals.instanceMatrix.count) break;
+    }
+    this.slots.length=this.petals.count=count;
+    this.petals.visible=count>0;
+    if (changed) this.petals.instanceMatrix.needsUpdate=true;
+  }
+  dispose(): void {
+    this.trees.clear(); this.slots.length=0;
+    this.petals.removeFromParent(); this.petals.dispose(); this.petals.geometry.dispose(); this.petals.material.dispose();
+  }
+}
+
 export class LivingAmbience {
+  private readonly petals?: SakuraPetals;
   private readonly towns = new Map<THREE.Group,Hearth>();
   private readonly birds: THREE.InstancedMesh;
   private smoke: THREE.InstancedMesh;
@@ -107,7 +182,8 @@ export class LivingAmbience {
   private readonly sample = new THREE.Vector3();
   private readonly bounds = new THREE.Sphere(new THREE.Vector3(), 1.8);
 
-  constructor(private readonly scene: THREE.Scene, private readonly map: MapDocument, private readonly terrain: TerrainRig) {
+  constructor(private readonly scene: THREE.Scene, private readonly map: MapDocument, private readonly terrain: TerrainRig, biome?: Biome) {
+    if (biome === 'japanese_sakura') this.petals = new SakuraPetals(scene,this.clock,terrain.fogTexture);
     const uniforms = { time: this.clock, vision: { value: terrain.fogTexture } };
     const birdInk = new THREE.ShaderMaterial({ uniforms, side: THREE.DoubleSide,
       vertexShader: `attribute vec2 groundShift; uniform float time; varying vec2 ground, below; varying float wing;
@@ -164,7 +240,7 @@ export class LivingAmbience {
       if (this.map.terrain[i] === 'shallow_water') visit(i % this.map.width + .5, Math.floor(i / this.map.width) + .5);
     }
     if (!Number.isFinite(best)) for (const p of this.map.placements) {
-      if (/(?:tree|oak|pine|palm)/.test(p.defId)) visit(p.tileX + .5, p.tileY + .5);
+      if (isTreeResource(p.defId)) visit(p.tileX + .5, p.tileY + .5);
     }
     if (!Number.isFinite(best)) return;
     // A level flight clears the highest terrain vertex under its entire ellipse.
@@ -188,6 +264,7 @@ export class LivingAmbience {
 
   track(node: TownNode): void {
     const id = node.entity.defId;
+    if (id === 'sakura_tree') this.petals?.track(node);
     if (!hearths.has(id)) return;
     this.towns.set(node.root, { node, ...outletOf(node), seed: phase(node.entity.id), forge: id === 'blacksmith' || id === 'arsenal' || id === 'steam_foundry' });
     if (this.towns.size <= this.smoke.instanceMatrix.count) return;
@@ -196,10 +273,11 @@ export class LivingAmbience {
     this.scene.add(this.smoke);
     old.removeFromParent(); old.dispose(); old.geometry.dispose();
   }
-  untrack(root: THREE.Group): void { this.towns.delete(root); }
+  untrack(root: THREE.Group): void { this.towns.delete(root); this.petals?.remove(root); }
 
   frame(time: number, fog: Uint8Array, frustum: THREE.Frustum): void {
     this.clock.value = time;
+    this.petals?.frame(fog,this.map.width);
     const shift = this.birds.geometry.getAttribute('groundShift'), ray = frustum.planes[5]!.normal;
     let birds = 0;
     for (let i = 0; i < 8 && this.roosts.length; i++) {
@@ -242,6 +320,7 @@ export class LivingAmbience {
     if (smoke) { info.needsUpdate = true; this.smoke.instanceMatrix.needsUpdate = true; }
   }
   dispose(): void {
+    this.petals?.dispose();
     this.towns.clear();
     for (const mesh of [this.birds, this.smoke]) {
       mesh.removeFromParent(); mesh.dispose(); mesh.geometry.dispose();

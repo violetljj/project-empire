@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isModelMesh } from '../assets/model-nodes.js';
 import { FogState } from '@empire/contracts';
 import { FOG_GLSL } from './terrain-builder.js';
 import { fogPaletteUniforms } from './scene-palette.js';
@@ -71,7 +72,7 @@ export class SceneryFog {
   track(root: THREE.Object3D, tileIndex: number): FogSubject {
     const parts: FogPart[] = [];
     root.traverse(mesh => {
-      if (mesh instanceof THREE.Mesh) parts.push(new FogPart(mesh, this.forSlot(mesh.material)));
+      if (isModelMesh(mesh)) parts.push(new FogPart(mesh, this.forSlot(mesh.material)));
     });
     root.visible = false;
     return { root, tileIndex, state: FogState.UNEXPLORED, parts };

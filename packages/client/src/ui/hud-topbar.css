@@ -83,6 +83,20 @@
   content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 1px; background: var(--line);
 }
 .resource > span:last-child { display: grid; gap: 1px; }
+.resource > span:has(.gatherer-count) { grid-template-columns: auto auto; align-items: center; justify-content: start; column-gap: 3px; }
+.resource:has(.gatherer-count) strong { grid-column: 1 / -1; }
+#top-bar .gatherer-count {
+  position: relative; min-width: 19px; padding: 0 3px 0 10px; height: 14px;
+  color: var(--gold-hi); background: rgb(var(--gold-rgb) / .12); border-radius: 4px;
+  font: 600 10px/14px var(--figures); font-variant-numeric: tabular-nums;
+}
+.gatherer-count::before {
+  position: absolute; content: ''; left: 3px; top: 2px; width: 6px; height: 9px;
+  background: radial-gradient(circle at 50% 23%, currentColor 1.7px, transparent 2px),
+              radial-gradient(ellipse 3.2px 4.5px at 50% 96%, currentColor 91%, transparent 100%);
+}
+#top-bar .gatherer-count:enabled:hover, #top-bar .gatherer-count:focus-visible { background: rgb(var(--gold-rgb) / .32); }
+#top-bar .gatherer-count:disabled { color: var(--slate); background: rgb(var(--cool-rgb) / .11); }
 .resource small { color: var(--slate); font: 10px/1.1 var(--font-sans); letter-spacing: .14em; }
 .resource strong { display: block; color: var(--ivory); font: 600 17px/1.05 var(--figures); text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
 .resource strong.tick-up { animation: tick-up .8s ease-out; }
@@ -236,9 +250,13 @@ button.battle-report:hover { color: var(--gold-hi); border-color: var(--line-str
 @media (max-width: 1180px) {
   #autopilot-status { gap: 4px; padding-inline-start: 9px; }
   #autopilot-status :is(select, button) { padding-inline: 5px; }
-  .resource { padding: 0 9px; gap: 6px; }
-  .resource-art, .resource-art .hud-svg { width: 21px; height: 21px; }
+  .resources-group { left: 46.5%; padding: 0 6px; }
+  .resource { padding: 0 7px; gap: 4px; }
+  .resource-art, .resource-art .hud-svg { width: 19px; height: 19px; }
   .resource strong { font-size: 15px; }
+  .session-controls { gap: 5px; }
+  #top-bar .icon-btn { width: 36px; height: 36px; }
+  #top-bar #btn-lobby { height: 36px; padding: 0 14px 0 11px; font-size: 13px; }
   #civ-crest-btn { padding-right: 14px; gap: 8px; }
   .realm-name strong { font-size: 15px; }
 }

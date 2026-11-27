@@ -1,5 +1,13 @@
 /* Feedback layer: toast tones, age-up proclamation, command flashes and empty-deck hint. */
 
+#top-bar #btn-under-attack {
+  position: absolute; top: calc(100% + 5px); left: 0;
+  color: #ffe1d4; background: #652d34; border: 1px solid #cb7669;
+  border-radius: 6px; white-space: nowrap;
+}
+#top-bar #btn-under-attack kbd { color: #ffd1ac; }
+#top-bar #btn-under-attack[hidden] { display: none; }
+
 /* The steady frames stay visible; only their outer halos change opacity. */
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) :is(.population.capped, #btn-idle-vil.has-idle, #victory-countdown:not([hidden]))::after {

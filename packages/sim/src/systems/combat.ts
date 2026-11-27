@@ -1,4 +1,4 @@
-import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type SimEvent, type Vec2i, type WeaponDef } from '@empire/contracts';
+import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type Vec2i, type WeaponDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type SpatialHashGrid, type StateHasher } from '@empire/math';
 import { inBuildingStrikeRange } from '../nav/building-approach.js';
@@ -22,7 +22,7 @@ export interface CombatContext {
   nav: NavGrid;
   elevation: readonly number[];
   mapWidth: number;
-  events: SimEvent[];
+  events: { reportAttack(tick: number, target: SimEntity): void };
   getDef: (entity: SimEntity) => EntityDef;
   isTileVisible: (playerId: PlayerId, tx: number, ty: number) => boolean;
   influenceBonusPct: (entity: SimEntity) => number;
@@ -103,9 +103,9 @@ export function stepCombatSystem(ctx: CombatContext): void {
 
   // 2. Unit / defensive building combat
   for (const attacker of frame.actors) {
-    const order = attacker.commandQueue[0];
-    if (order?.kind === 'attack' && (attacker.action !== 'attacking' || order.targetId !== attacker.targetEntityId)) {
-      attacker.commandQueue.shift();
+    if (attacker.explicitAttackTargetId !== undefined && (attacker.action !== 'attacking' ||
+        attacker.targetEntityId !== attacker.explicitAttackTargetId)) {
+      attacker.explicitAttackTargetId = undefined;
     }
     if (
       attacker.action === 'dead' ||
@@ -147,10 +147,10 @@ export function stepCombatSystem(ctx: CombatContext): void {
     let target =
       attacker.targetEntityId !== undefined ? ctx.entities.get(attacker.targetEntityId) : undefined;
 
-    const forceNeutral = attacker.commandQueue[0]?.kind === 'attack';
+    const forceNeutral = target !== undefined && attacker.explicitAttackTargetId === target.id;
     if (attacker.targetEntityId !== undefined &&
         (!target || !canTarget(ctx, attacker, target, aDef, owner, weapon, canChase, forceNeutral))) {
-      if (forceNeutral) attacker.commandQueue.shift();
+      attacker.explicitAttackTargetId = undefined;
       attacker.targetEntityId = undefined;
       target = undefined;
       if (attacker.action === 'idle' || attacker.action === 'attacking') {
@@ -160,7 +160,8 @@ export function stepCombatSystem(ctx: CombatContext): void {
     }
 
     // Auto-acquire enemy within aggro range if idle or attack-moving
-    if (!ground && !target && attacker.stance !== 'no_attack' && (attacker.action === 'idle' || attacker.attackMoveTarget)) {
+    if (!ground && !target && attacker.stance !== 'no_attack' &&
+        ((attacker.action === 'idle' && !attacker.commandQueue.length) || attacker.attackMoveTarget)) {
       target = findNearestEnemy(ctx, frame, wildlife, attacker, aDef, owner, weapon, canChase);
       if (target) attacker.targetEntityId = target.id;
     }
@@ -316,9 +317,10 @@ export function veteranHitPoints(hp: number, ranks: number): number {
 }
 
 function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, dmg: number, source: SimEntity | undefined, ownerId: PlayerId): void {
-  if (target.hp <= 0) return;
+  if (target.hp <= 0 || dmg <= 0) return;
   recentCombat.set(target, ctx.tick);
   target.hp -= dmg;
+  if (target.ownerId >= 0) ctx.events.reportAttack(ctx.tick, target);
   const def = ctx.getDef(target);
   const behavior = def.wildlifeBehavior;
   if (target.hp > 0 && target.ownerId === GAIA_PLAYER_ID && behavior && !target.wildlifeReturning && !target.wildlifeEnraged &&

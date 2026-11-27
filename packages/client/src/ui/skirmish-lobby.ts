@@ -1,4 +1,4 @@
-import { AGE_ORDER, SIM_TPS, type AIDifficulty, type CivilizationDef, type EffectHook, type VictoryMode } from '@empire/contracts';
+import { AGE_ORDER, SIM_TPS, type AIDifficulty, type CivilizationDef, type EffectHook, type MapTemplateDef, type VictoryMode } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { MatchFormat } from '../worker/sim.worker.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
@@ -32,6 +32,21 @@ const RECOMMENDED_SIZE: Record<MatchFormat, number> = {
   '1v1': 64, '2v2': 80, '3v3': 128, '4v4': 160, ffa4: 80, ffa6: 128, ffa8: 160,
 };
 const STORAGE_KEY = 'empire.skirmish.last';
+
+const mapTags: Record<MapTemplateDef['biome'], string> = {
+  temperate: '草原驿道', forest: '林间隘口', golden_highland: '高地争金', riverlands: '浅滩渡河',
+  alpine: '山口控矿', desert: '沙海商路', archipelago: '海战登陆', mineral_crater: '富矿争夺',
+  east_asia_jiangnan: '水乡运河', japanese_sakura: '樱林参道', european_valley: '河谷城堡',
+  desert_oasis: '绿洲驼道', nordic_fjord: '冰海两栖',
+};
+const cultureBiomes = new Set<MapTemplateDef['biome']>([
+  'east_asia_jiangnan', 'japanese_sakura', 'european_valley', 'desert_oasis', 'nordic_fjord',
+]);
+function mapGroup(map: MapTemplateDef): string {
+  if (cultureBiomes.has(map.biome)) return '文明风貌';
+  if (map.biome === 'archipelago' || map.biome === 'mineral_crater' || map.id === 'black_forest_maze') return '极端地形';
+  return '经典战场';
+}
 
 export function restoreSkirmishConfig(registry: ContentRegistry, defaults: SkirmishLaunchConfig): SkirmishLaunchConfig {
   try {
@@ -191,6 +206,8 @@ export class SkirmishLobbyModal {
     const civs = Array.from(this.registry.civilizations.values());
     const maps = Array.from(this.registry.mapTemplates.values());
     const map = this.registry.mapTemplates.get(this.config.templateId);
+    const groups = ['经典战场', '极端地形', '文明风貌'].filter(group => maps.some(m => mapGroup(m) === group));
+    const currentGroup = map ? mapGroup(map) : groups[0];
     const cards = civs.map((c) => `
       <button type="button" class="lobby-civ-card" data-civ="${c.id}" aria-pressed="${this.config.playerCivId === c.id}">
         <span class="lobby-plate">${campaignPortrait(c.id)}</span>
@@ -235,7 +252,12 @@ export class SkirmishLobbyModal {
               <p class="lobby-help" id="lobby-diff-note">${difficulty?.desc ?? ''}</p>
             </fieldset>
             <fieldset class="lobby-field" aria-describedby="lobby-map-note"><legend>战场地图</legend>
-              <div class="lobby-map-list">${maps.map((m) => `<button class="lobby-map-btn" data-map="${m.id}" aria-pressed="${this.config.templateId === m.id}" title="${m.description}">${m.displayName}</button>`).join('')}</div>
+              <div class="lobby-map-filters" role="group" aria-label="地图分类">
+                ${groups.map(group => `<button type="button" data-map-group="${group}" aria-pressed="${group === currentGroup}">${group}</button>`).join('')}
+              </div>
+              ${groups.map(group => `<div class="lobby-map-list" data-map-list="${group}" ${group === currentGroup ? '' : 'hidden'}>
+                ${maps.filter(m => mapGroup(m) === group).map(m => `<button class="lobby-map-btn" data-map="${m.id}" aria-pressed="${this.config.templateId === m.id}" title="${m.description}"><span>${m.displayName}</span><small>${mapTags[m.biome]}</small></button>`).join('')}
+              </div>`).join('')}
               <p class="lobby-help" id="lobby-map-note">${map?.description ?? ''}</p>
             </fieldset>
             <div class="lobby-row-inline">
@@ -322,12 +344,25 @@ export class SkirmishLobbyModal {
         this.root.querySelector('#lobby-diff-note')!.textContent = level.desc;
       });
     });
+    const lastInGroup = new Map<string, HTMLButtonElement>();
     this.root.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((button) => {
+      if (button.getAttribute('aria-pressed') === 'true' && currentGroup) lastInGroup.set(currentGroup, button);
       button.addEventListener('click', () => {
         const template = this.registry.mapTemplates.get(button.dataset.map!)!;
         this.config.templateId = template.id;
+        lastInGroup.set(mapGroup(template), button);
         this.markSelection('[data-map]', button);
         this.root.querySelector('#lobby-map-note')!.textContent = template.description;
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-map-group]').forEach(button => {
+      button.addEventListener('click', () => {
+        const group = button.dataset.mapGroup!;
+        this.markSelection('[data-map-group]', button);
+        for (const list of this.root.querySelectorAll<HTMLElement>('[data-map-list]')) {
+          list.hidden = list.dataset.mapList !== group;
+          if (!list.hidden) (lastInGroup.get(group) ?? list.querySelector<HTMLButtonElement>('[data-map]')!).click();
+        }
       });
     });
     const format = this.root.querySelector<HTMLSelectElement>('#lobby-format-select')!;

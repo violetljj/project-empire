@@ -4,6 +4,7 @@ import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
 import { exclusiveChoices, exclusiveLock } from '../ui/exclusive-research.js';
 import { appendTradeCargo } from './trade-cargo.js';
+import { resetTrainingOrders, trainUnits } from './training-orders.js';
 import { cancelWallConstruction } from './battlefield-orders.js';
 import { assets, BUILD_TABS, type BuildTab, canAttackGround, canBuildWith, game, getMarketFeePercent, registry, sendCommand, setAttackMoveMode, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
 
@@ -18,7 +19,7 @@ interface CommandButton {
   shortTitle?: string;
   costHtml: string;
   costLabel?: string;
-  onClick: () => void;
+  onClick: (shiftKey?: boolean) => void;
   tooltipHtml?: string;
   active?: boolean;
   affordable?: boolean;
@@ -30,14 +31,14 @@ interface CommandButton {
   explicitKey?: string;
   iconDefId?: string;
   fallbackIconKey?: HudIconKey;
-  /** Count of this item already queued at the selected building. */
+  /** Count of this item across the selected producers. */
   badge?: number;
   /** Production-queue id, so the tile can show live training progress. */
   queueId?: string;
 }
 type AddButton = (button: CommandButton) => void;
 
-export const activeCommandHotkeys = new Map<string, () => void>();
+export const activeCommandHotkeys = new Map<string, (shiftKey?: boolean) => void>();
 const uniqueTechIds = new Set([...registry.civilizations.values()].flatMap(civ => civ.uniqueTechIds));
 const uniqueUnitIds = new Set([...registry.civilizations.values()].flatMap(civ => [civ.uniqueUnitId, ...(civ.extraUniqueUnitIds ?? [])]));
 const buildMenu: Record<BuildTab, string[]> = {
@@ -56,6 +57,7 @@ export function invalidateCommands(): void {
 }
 
 export function resetCommandPanel(): void {
+  resetTrainingOrders();
   commandPanelEl.hidden = true;
   hideCmdTooltip();
   invalidateCommands();
@@ -163,7 +165,7 @@ function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddBut
       ${opts.status || (opts.affordable !== undefined && opts.costHtml) ? `<span class="cmd-btn-cost">${opts.status || opts.costHtml}</span>` : ''}
     `;
     if (opts.queueId) btn.dataset.queueId = opts.queueId;
-    btn.addEventListener('click', opts.onClick);
+    btn.addEventListener('click', ev => opts.onClick(ev.shiftKey));
     const costNote = opts.affordable !== undefined
       ? `<div class="tip-cost"><span>${opts.costLabel ?? '花费'}</span>${opts.costHtml}</div>`
       : `<br/>${opts.costHtml}`;
@@ -182,33 +184,39 @@ function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddBut
     cmdGridEl.appendChild(btn);
     if (key && !btn.disabled) {
       // Hotkeys flash their tile so keyboard play gets the same feedback as a click.
-      activeCommandHotkeys.set(`Key${key}`, () => {
+      activeCommandHotkeys.set(`Key${key}`, shiftKey => {
         btn.classList.remove('flash');
         void btn.offsetWidth;
         btn.classList.add('flash');
-        opts.onClick();
+        opts.onClick(shiftKey);
       });
     }
   };
 }
 
-function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, choices: ReadonlyMap<string, TechDef>, ageIssue?: string): void {
-  const bDef = registry.entities.get(first.defId);
-  const dock = bDef?.tags.includes('dock');
-  const listed = bDef?.production?.trainableIds ?? [];
-  const trainableIds = bDef?.tags.includes('castle') && !listed.includes(civ.uniqueUnitId) ? [civ.uniqueUnitId, ...listed] : listed;
-  const advancedTraining = bDef?.tags.includes('unique_building') && AGE_ORDER.indexOf(p0.age) >= AGE_ORDER.indexOf('castle');
+function addTrainingCommands(producers: EntityRenderState[], p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton): void {
+  const facilities = [...new Set(producers.map(p => p.defId))].map(id => registry.getEntity(id));
+  const [first] = facilities;
+  if (!first) return;
+  const listed = first.production?.trainableIds ?? [];
+  const trainableIds = first.tags.includes('castle') && !listed.includes(civ.uniqueUnitId) ? [civ.uniqueUnitId, ...listed] : listed;
+  const dock = facilities.every(b => b.tags.includes('dock'));
+  const age = AGE_ORDER.indexOf(p0.age);
   const researched = new Set(p0.researchedTechIds), branches = new Set(Object.values(p0.chosenAgeBranches ?? {}));
-
-  const queue = first.productionQueue ?? [];
-  const queuedCount = (id: string) => queue.filter((q) => q.id === id).length;
-
+  const queued = new Map<string, number>();
+  for (const producer of producers) {
+    for (const item of producer.productionQueue ?? []) {
+      if (item.kind === 'unit') queued.set(item.id, (queued.get(item.id) ?? 0) + 1);
+    }
+  }
   for (const uId of trainableIds) {
     if (civ.disabledEntityIds.includes(uId)) continue;
     const ownUnique = uId === civ.uniqueUnitId || !!civ.extraUniqueUnitIds?.includes(uId);
     if (!ownUnique && uniqueUnitIds.has(uId)) continue;
-    const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, researched, branches);
-    const locked = AGE_ORDER.indexOf(uDef.age) > AGE_ORDER.indexOf(p0.age) && !(advancedTraining && listed.includes(uId));
+    if (!facilities.every(b => b.production?.trainableIds.includes(uId) || (b.tags.includes('castle') && uId === civ.uniqueUnitId))) continue;
+    const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, researched, branches, p0.economicPolicyId, p0.doctrineId);
+    const early = age >= AGE_ORDER.indexOf('castle') && facilities.every(b => b.tags.includes('unique_building') && b.production?.trainableIds.includes(uId));
+    const locked = AGE_ORDER.indexOf(uDef.age) > age && !early;
     if (locked && !dock) continue;
     const w = uDef.combat?.weapons[0];
     const attack = w
@@ -225,20 +233,23 @@ function addProductionCommands(first: EntityRenderState, p0: PlayerHudState, civ
       affordable: canAfford(p0.resources, uDef.cost),
       iconDefId: uId,
       fallbackIconKey: 'sword',
-      badge: queuedCount(uId),
+      badge: queued.get(uId),
       queueId: uId,
       unique: ownUnique,
       disabled: locked,
       status: locked ? `${registry.ages.get(uDef.age)?.displayName}解锁` : undefined,
       tooltipHtml: `<strong>${uDef.displayName}</strong>${ownUnique ? ' <span class="hl-purple">文明专属</span>' : ''}
-        <div class="tip-stats">${stats.map(([k, v]) => `<span><small>${k}</small>${v}</span>`).join('')}</div>`,
-      onClick: () => {
-        sound.playSelectBuilding(first.defId, bDef?.tags);
-        sendCommand({ type: 'train', playerId: 0, buildingId: first.id, unitDefId: uId, count: 1 });
-      },
+        <div class="tip-stats">${stats.map(([k, v]) => `<span><small>${k}</small>${v}</span>`).join('')}</div>
+        <div class="tip-desc">Shift+点击 批量 ×5 · 快捷键同样支持 Shift</div>`,
+      onClick: shift => trainUnits(producers, p0, uDef, shift ? 5 : 1),
     });
   }
+}
 
+function addResearchCommands(first: EntityRenderState, p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, choices: ReadonlyMap<string, TechDef>, ageIssue?: string): void {
+  const bDef = registry.getEntity(first.defId), dock = bDef.tags.includes('dock');
+  const researched = new Set(p0.researchedTechIds);
+  const queuedCount = (id: string) => first.productionQueue?.filter(q => q.id === id).length ?? 0;
   // Research discounts depend on the player's current age, including for earlier techs.
   let researchCostMilli = 1000;
   for (const hook of civ.hooks) {
@@ -540,8 +551,9 @@ export function renderCommandButtons(
 
   const civ = registry.getCivilization(p0.civId);
   const hasVillager = sel.some(e => e.ownerId === p0.playerId && e.kind === 'unit' && registry.getEntity(e.defId).tags.includes('villager'));
-  const isSingleBuilding =
-    sel.length === 1 && first.kind === 'building' && (first.constructionProgress ?? 1) >= 1;
+  const buildings = sel.every(e => e.kind === 'building' && e.ownerId === p0.playerId && e.action !== 'dead' &&
+    (e.constructionProgress ?? 1) >= 1);
+  const isSingleBuilding = buildings && sel.length === 1;
 
   vilBuildTabsEl.classList.toggle('hidden', isSingleBuilding || !hasVillager);
   if (!isSingleBuilding && hasVillager) {
@@ -553,7 +565,7 @@ export function renderCommandButtons(
   }
 
   const resKey = [p0.resources.food, p0.resources.wood, p0.resources.gold, p0.resources.stone].join('/');
-  const queueKey = (first.productionQueue ?? []).map((q) => q.id).join(',');
+  const queueKey = buildings ? sel.map(e => e.productionQueue?.map(q => q.id).join(',') ?? '').join('|') : '';
   const prices = game.latestSnapshot?.marketPrices;
   const choices = isSingleBuilding ? exclusiveChoices(registry, p0, game.latestSnapshot?.entities ?? []) : undefined;
   const civicKey = [first.townBellActive, first.gateLocked, p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone,
@@ -563,9 +575,9 @@ export function renderCommandButtons(
     ? ageAdvanceIssue(first.id, nextAge) : undefined;
   const selectionKey = sel.map(e => [e.id, e.defId, e.ownerId, e.action === 'dead', e.activeAbility?.id, seconds(e.activeAbility?.remainingTicks),
     seconds(e.abilityCooldownTicks), e.garrisonCount, e.tradeCargoResource].join('/')).join(',');
-  const cmdKey = `${selectionKey}:${isSingleBuilding}:${game.villagerBuildTab}:${p0.civId}:${p0.age}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
+  const cmdKey = `${selectionKey}:${buildings}:${game.villagerBuildTab}:${p0.civId}:${p0.age}:${p0.economicPolicyId}:${p0.doctrineId}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
   if (cmdKey === lastCommandKey) {
-    syncProductionProgress(first);
+    if (buildings) syncProductionProgress(sel);
     return;
   }
   lastCommandKey = cmdKey;
@@ -574,15 +586,21 @@ export function renderCommandButtons(
   hideCmdTooltip();
   cmdGridEl.innerHTML = '';
   activeCommandHotkeys.clear();
-  commandTitleEl.textContent = isSingleBuilding ? '生产与发展' : hasVillager ? '建造' : '战术指令';
+  if (buildings && !isSingleBuilding) {
+    const total = sel.reduce((n, e) => n + (e.productionQueue?.length ?? 0), 0);
+    commandTitleEl.textContent = `联合训练 · ${sel.length} 座 · 排队 ${total}`;
+  } else commandTitleEl.textContent = isSingleBuilding ? '生产与发展' : hasVillager ? '建造' : '战术指令';
 
   const abilities = abilityButtons(sel, p0.playerId);
   const reserved = new Set(abilities.map(a => a.explicitKey));
-  if (!isSingleBuilding && !hasVillager) for (const key of ['Q', 'W', 'E']) reserved.add(key);
+  if (!buildings && !hasVillager) for (const key of ['Q', 'W', 'E']) reserved.add(key);
   const addBtn = createButtonAppender(p0, reserved);
-  if (choices) {
-    addProductionCommands(first, p0, civ, addBtn, choices, ageIssue);
-    addCivicCommands(first, p0, addBtn);
+  if (buildings) {
+    addTrainingCommands(sel, p0, civ, addBtn);
+    if (choices) {
+      addResearchCommands(first, p0, civ, addBtn, choices, ageIssue);
+      addCivicCommands(first, p0, addBtn);
+    }
   } else if (hasVillager) {
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
   } else if (sel.some(e => e.kind === 'unit')) {
@@ -618,18 +636,22 @@ export function renderCommandButtons(
   commandPanelEl.hidden = cmdGridEl.childElementCount === 0;
   cmdGridEl.style.setProperty('--cols', String(Math.min(6, cmdGridEl.childElementCount)));
   appendTradeCargo(cmdGridEl, sel, p0.playerId);
-  syncProductionProgress(first);
+  if (buildings) syncProductionProgress(sel);
   // Rebuilds happen on every resource tick; keep the tooltip on the tile under the cursor.
   const stillHovered = cmdGridEl.children[hoveredIndex];
   if (stillHovered?.matches(':hover')) stillHovered.dispatchEvent(new Event('mouseenter'));
 }
 
-/** Live training/research progress on the tile of the item at the head of the queue. */
-function syncProductionProgress(first: EntityRenderState): void {
-  const head = first.productionQueue?.[0];
-  const progress = head ? Math.min(1, head.progressTicks / Math.max(1, head.totalTicks)) : 0;
+/** For simultaneous training show the next unit of each type to finish. */
+function syncProductionProgress(buildings: EntityRenderState[]): void {
+  const progress = new Map<string, number>();
+  for (const building of buildings) {
+    const head = building.productionQueue?.[0];
+    if (head) progress.set(head.id, Math.max(progress.get(head.id) ?? 0, Math.min(1, head.progressTicks / Math.max(1, head.totalTicks))));
+  }
   for (const tile of cmdGridEl.querySelectorAll<HTMLElement>('[data-queue-id]')) {
-    if (head && tile.dataset.queueId === head.id) tile.style.setProperty('--progress', progress.toFixed(3));
+    const value = progress.get(tile.dataset.queueId!);
+    if (value !== undefined) tile.style.setProperty('--progress', value.toFixed(3));
     else tile.style.removeProperty('--progress');
   }
 }

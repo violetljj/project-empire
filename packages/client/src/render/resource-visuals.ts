@@ -3,8 +3,11 @@ import type { EntityRenderState } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 import type { EntitySurface } from './entity-death-fx.js';
 import type { VfxSystem } from './vfx-system.js';
+import { isModelMesh } from '../assets/model-nodes.js';
+import { isTreeResource } from './cultural-scenery.js';
 
-const treeLeaves: Record<string, number> = { oak_tree: 0x83994e, pine_tree: 0x2f855a, palm_tree: 0x768357 };
+const treeLeaves: Record<string, number> = { oak_tree: 0x83994e, pine_tree: 0x2f855a, palm_tree: 0x768357,
+  bamboo_grove: 0x819d51, sakura_tree: 0xffc7cf };
 const mines = new Set(['gold_mine', 'stone_mine']);
 const up = new THREE.Vector3(0, 1, 0);
 const fallDuration = .65;
@@ -60,7 +63,7 @@ class ResourceArt {
 const artByScene = new WeakMap<VfxSystem, ResourceArt>();
 export class ResourceVisual {
   static supports(id: string): boolean {
-    return Object.hasOwn(treeLeaves,id) || mines.has(id) || ['berry_bush','farm','sheep','deer'].includes(id);
+    return isTreeResource(id) || mines.has(id) || ['berry_bush','farm','sheep','deer'].includes(id);
   }
   static disposeShared(vfx: VfxSystem): void { artByScene.get(vfx)?.dispose(); artByScene.delete(vfx); }
   readonly isAnimal: boolean;
@@ -96,7 +99,7 @@ export class ResourceVisual {
     private readonly assets: AssetManager, private readonly vfx: VfxSystem, private readonly surface: EntitySurface,
     private readonly heightAt: (x: number,z: number) => number, private readonly cameraFrustum: THREE.Frustum) {
     this.id = entity.defId;
-    this.tree = Object.hasOwn(treeLeaves,this.id);
+    this.tree = isTreeResource(this.id);
     this.isAnimal = this.id === 'sheep' || this.id === 'deer';
     this.initial = entity.resourceInitial ?? entity.resourceRemaining ?? 1;
     this.phase = entity.id * 2.39996;
@@ -116,8 +119,8 @@ export class ResourceVisual {
     }
     if (this.isAnimal) model.rotation.y = yaw;
     model.traverse(part => {
-      if (part instanceof THREE.Mesh) this.meshes.push({ mesh: part, full: part.geometry });
-      if (/^(?:Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_)\d+/i.test(part.name) || (this.tree && /canopy|crown|frond/i.test(part.name))) {
+      if (isModelMesh(part)) this.meshes.push({ mesh: part, full: part.geometry });
+      if (/^(?:Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_)\d+/i.test(part.name) || (this.tree && /canopy|crown|frond|blossom|leaf.cluster/i.test(part.name))) {
         // A GLB tier may itself contain named primitives for bark and leaves.
         for (let parent = part.parent; parent && parent !== model; parent = parent.parent) {
           if (this.tiers.includes(parent)) return;
@@ -198,7 +201,7 @@ export class ResourceVisual {
     if (this.tree) {
       if (this.isFelled) p.addScaledVector(this.direction, this.size.y*Math.max(.12,this.ratio*.68));
       p.y = this.heightAt(p.x,p.z)+.15;
-      const leaf = treeLeaves[this.id]!;
+      const leaf = treeLeaves[this.id] ?? 0x83994e;
       if (this.id === 'palm_tree' && this.step < 4) this.vfx.spawnWorkBurst(p.x,p.y,p.z,'wood');
       else this.vfx.spawnBurst(p.x,p.y,p.z,0xa77842,3,.69,.39);
       if (this.step < 4) {
@@ -233,7 +236,7 @@ export class ResourceVisual {
         const {x,z} = this.root.position, reach = this.size.y*.70;
         const px = x+this.direction.x*reach, pz = z+this.direction.z*reach;
         this.vfx.spawnSmokePuff(px,this.heightAt(px,pz)+.07,pz,this.tree ? 'dust' : 'hoof');
-        if (this.tree) this.vfx.spawnBurst(px,this.heightAt(px,pz)+.10,pz,0x83994e,6,.82,.65);
+        if (this.tree) this.vfx.spawnBurst(px,this.heightAt(px,pz)+.10,pz,treeLeaves[this.id] ?? 0x83994e,6,.82,.65);
       }
     } else if (this.windBounds && this.cameraFrustum.intersectsSphere(this.windBounds)) {
       const gust = Math.sin(elapsed*1.3 + this.phase);
@@ -263,7 +266,16 @@ export class ResourceVisual {
     }
   }
   private createStump(): void {
-    this.stump = this.assets.createPropVisual('prop_tree_stump');
+    if (this.id === 'bamboo_grove') {
+      this.stump = new THREE.Group();
+      for (let i = 0; i < 6; i++) {
+        const h = .10 + (i%3)*.045, a = i*2.4;
+        const cane = this.art.part(this.art.timber,[0x718449,0xdbc891,0x6e7042]);
+        cane.scale.set(.036,h,.036); cane.position.set(.17*Math.sin(a),h/2,.17*Math.cos(a));
+        cane.castShadow = false;
+        this.stump.add(cane);
+      }
+    } else this.stump = this.assets.createPropVisual('prop_tree_stump');
     if (!this.stump) {
       this.stump = this.art.part(this.art.timber,[0x765338,0xc8915d,0x674730]);
       this.stump.scale.set(.16,.21,.16); this.stump.position.y = .1;
@@ -288,8 +300,9 @@ export class ResourceVisual {
     for (const {mesh} of this.meshes) mesh.visible = false;
     const length = this.size.y*.86/8, {x,z} = this.direction;
     for (let i=0; i<Math.max(1,12-this.step); i++) {
-      const a = .13+i*length, b = a+length, r = this.size.y*(.068-.003*i);
-      const log = this.art.part(this.art.timber,[0x725337,0xc5945e,0xb57e4c]);
+      const bamboo = this.id === 'bamboo_grove';
+      const a = .13+i*length, b = a+length, r = this.size.y*(bamboo ? .016 : .068-.003*i);
+      const log = this.art.part(this.art.timber,bamboo ? [0x7b8d4f,0xdac487,0xa5ae72] : [0x725337,0xc5945e,0xb57e4c]);
       const dy = this.ground(x*b,z*b)-this.ground(x*a,z*a);
       log.scale.set(r,Math.hypot(length,dy),r);
       log.position.set(x*(a+b)/2,this.ground(x*(a+b)/2,z*(a+b)/2)+r,z*(a+b)/2);

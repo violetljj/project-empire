@@ -67,11 +67,11 @@ function unit(
 }
 
 function resource(
-  id: string, size: number, expectedAnimations: string[] = [], folder = 'nature', logicalKey = id,
+  id: string, size: number | [number, number], expectedAnimations: string[] = [], folder = 'nature', logicalKey = id,
 ): ModelAssetEntry {
   return {
     id, logicalKey, url: `/assets/models/${folder}/${id}.glb`, archStyle: 'generic',
-    category: 'resource', footprintTiles: [size, size], expectsTeamColor: false,
+    category: 'resource', footprintTiles: typeof size === 'number' ? [size, size] : size, expectsTeamColor: false,
     expectedAnimations, scale: 1,
   };
 }
@@ -85,6 +85,7 @@ function ship(id: string, width: number, length: number): ModelAssetEntry {
 }
 
 export const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand', 'meadow_flowers', 'snow'];
+export const culturalGenerator = 'gen_m11_cultural.py';
 
 // Keep model metadata, recipe ownership and full-build ordering in one catalogue.
 function from(generator: string, ...models: ModelAssetEntry[]) {
@@ -246,6 +247,14 @@ export const catalogue = [
     ship('fishing_boat', 1.1, 1.5), ship('transport_ship', 1.4, 2),
     ship('war_galley', 1.2, 2.2), ship('fire_ship', 1.2, 2.1),
     ship('demolition_raft', 1.15, 1.75), ship('cannon_galleon', 1.65, 2.65)),
+  ...from(culturalGenerator,
+    resource('bamboo_grove', 1.8), resource('sakura_tree', 2.1),
+    resource('prop_chinese_archway', [2.4, .85], [], 'props'),
+    resource('prop_torii_gate', [2.1, .65], [], 'props'),
+    resource('prop_stone_lantern', .65, [], 'props'),
+    resource('prop_desert_obelisk', .95, [], 'props'),
+    resource('prop_nordic_runestone', [.95, .55], [], 'props'),
+    resource('prop_bamboo_bridge', [2.8, 1.35], [], 'props')),
 ];
 
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);
