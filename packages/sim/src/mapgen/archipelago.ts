@@ -1,6 +1,7 @@
 import type { MapGeneratorConfig, PlayerStartSlot } from '@empire/contracts';
 import { cosDegMilli, sinDegMilli, type SeededRng } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
+import { canSettle, habitatScore } from './habitat.js';
 import { noiseField } from './noise.js';
 
 // Eight outer islands surround the shrine. In smaller matches the unclaimed
@@ -39,7 +40,9 @@ type Island = ReturnType<typeof island>;
 function coast(board: RmsBoard, site: Island, central: boolean, grain: Uint8Array): void {
   const { width, height, terrain, elevation } = board.map;
   const w = site.x1 - site.x0, h = site.y1 - site.y0;
-  const radius = (s: number) => Math.min((s - 2) / 2, central ? s * .32 : Math.max(7, s * .371));
+  // Radii are in thousandths of a tile; coastline tests compare squared
+  // integer distances so the border of a narrow cape is reproducible.
+  const radius = (s: number) => Math.min((s - 2) * 500, central ? s * 320 : Math.max(7000, s * 371));
   const rx = radius(w), ry = radius(h);
   const col = site.x0 === 0 ? -1 : site.x1 === width ? 1 : 0;
   const row = site.y0 === 0 ? -1 : site.y1 === height ? 1 : 0;
@@ -47,17 +50,17 @@ function coast(board: RmsBoard, site: Island, central: boolean, grain: Uint8Arra
   const slant = (col || row) * (row || -col);
   for (let y = site.y0 + 1; y < site.y1 - 1; y++) for (let x = site.x0 + 1; x < site.x1 - 1; x++) {
     const i = y * width + x;
-    const u = (x - site.x) / rx, v = (y - site.y) / ry;
+    const u = Math.trunc((x - site.x) * 1_000_000 / rx), v = Math.trunc((y - site.y) * 1_000_000 / ry);
     const dx = Math.abs(u), dy = Math.abs(v);
     const noise = grain[i]!;
-    const shore = 1 + (noise - 128) / 1350;
+    const shore = 1000 + Math.trunc((noise - 128) * 1000 / 1350);
     // Long diagonal capes leave a private 11–18 tile hunt even on a 48×48
     // eight-player sea, while the two side coves retain open water and tidal flats.
-    const distance = compact ? Math.sqrt((u + slant * v) ** 2 + 6 * (u - slant * v) ** 2) / 2
-      : Math.max(dx, dy) + .33 * Math.min(dx, dy);
-    if (distance > shore) continue;
-    terrain[i] = distance > shore - .18 ? 'sand' : noise < 100 ? 'meadow' : 'grass';
-    elevation[i] = central && distance < .49 ? 2 : 1;
+    const distance2 = compact ? (u + slant * v) ** 2 + 6 * (u - slant * v) ** 2
+      : (2 * (Math.max(dx, dy) + Math.trunc(33 * Math.min(dx, dy) / 100))) ** 2;
+    if (distance2 > (2 * shore) ** 2) continue;
+    terrain[i] = distance2 > (2 * (shore - 180)) ** 2 ? 'sand' : noise < 100 ? 'meadow' : 'grass';
+    elevation[i] = central && distance2 < 980 ** 2 ? 2 : 1;
   }
 }
 
@@ -77,8 +80,8 @@ function shallows(board: RmsBoard, grain: Uint8Array): void {
 }
 
 const KIT = [
-  ['sheep', 4], ['berry_bush', 5], ['gold_mine', 7], ['palm_tree', 8], ['stone_mine', 5],
-  ['deer', 2], ['oak_tree', 8], ['gold_mine', 4],
+  ['sheep', 4, 5], ['berry_bush', 5, 8], ['gold_mine', 7, 10], ['palm_tree', 8, 9], ['stone_mine', 5, 13],
+  ['deer', 2, 12], ['oak_tree', 8, 10], ['gold_mine', 4, 18],
 ] as const;
 
 function equipHome(board: RmsBoard, site: Island, s: PlayerStartSlot, phase: number, clearings: Uint8Array): void {
@@ -108,26 +111,29 @@ function equipHome(board: RmsBoard, site: Island, s: PlayerStartSlot, phase: num
   }
   if (!farm) throw new RmsLayoutError('No level farm on island ' + s.playerIndex);
   for (const i of hunt) clearings[i] = 1;
-  const radius = Math.min(13, Math.floor(Math.min(site.x1 - site.x0, site.y1 - site.y0) / 4));
-  for (const [k, [id, count]] of KIT.entries()) {
+  const span = Math.min(site.x1 - site.x0, site.y1 - site.y0);
+  for (const [k, [id, count, idealRadius]] of KIT.entries()) {
+    const radius = Math.min(idealRadius, Math.floor(span / 3));
     const bearing = (phase + k * 137) % 360;
     const x = s.tileX + Math.trunc(radius * cosDegMilli(bearing) / 1000);
     const y = s.tileY + Math.trunc(radius * sinDegMilli(bearing) / 1000);
     let added = 0;
-    const claim = (px: number, py: number) => {
-      if (px <= site.x0 || py <= site.y0 || px >= site.x1 - 1 || py >= site.y1 - 1 || added === count) return;
-      const t = py * width + px;
-      if (hunt.has(t) || !board.place(id, px, py, true)) return;
-      added++;
-      // Keep grove trees away from the outside face of the starting wood and ore.
-      for (const face of [t - 1, t + 1, t - width, t + width]) clearings[face] = 1;
-    };
-    for (let ring = 0; added < count && ring < site.x1 - site.x0 + site.y1 - site.y0; ring++) {
-      for (let dx = -ring; dx <= ring && added < count; dx++) {
-        const dy = ring - Math.abs(dx);
-        claim(x + dx, y - dy);
-        if (dy) claim(x + dx, y + dy);
-      }
+    const candidates: { tile: number; score: number }[] = [];
+    for (let py = site.y0 + 1; py < site.y1 - 1; py++) for (let px = site.x0 + 1; px < site.x1 - 1; px++) {
+      const tile = py * width + px;
+      if (hunt.has(tile) || board.occupied[tile] || board.reserved[tile] || !canSettle(board, id, tile)) continue;
+      const distance = (px - x) ** 2 + (py - y) ** 2;
+      const fromTown = (px - s.tileX) ** 2 + (py - s.tileY) ** 2;
+      // Bend the patch along a cove at an equal walk from each TC instead of
+      // pushing a whole herd closer to one player when its bearing hits water.
+      const outside = Math.max(0, (radius - 1) ** 2 - fromTown, fromTown - (radius + 1) ** 2);
+      candidates.push({ tile, score: outside * 64 + distance * 4 - habitatScore(board, id, tile) });
+    }
+    candidates.sort((a, b) => a.score - b.score || a.tile - b.tile);
+    for (const { tile } of candidates) {
+      if (!board.place(id, tile % width, Math.floor(tile / width), true)) continue;
+      for (const face of [tile - 1, tile + 1, tile - width, tile + width]) clearings[face] = 1;
+      if (++added === count) break;
     }
     if (added !== count) throw new RmsLayoutError('No room for island starting ' + id);
   }

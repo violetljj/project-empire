@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PlacementRule } from './build-placement.js';
 import { dockDeckLevel, fitBuildingFootprint } from './building-footprint.js';
+import { FoundationSediment } from './foundation-sediment.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import type { EntityRenderState } from '@empire/contracts';
 import type { FogSubject } from './scenery-fog.js';
@@ -146,93 +147,14 @@ function measureFoot(model: THREE.Group, base: BuildingBase, floor: number): voi
   base.halfZ = (foot.max.z - foot.min.z) / 2;
 }
 
-// RGB is deposited earth or snow in linear light; A is the exact mesh corner height.
-function contactField(terrain: TerrainRig): THREE.DataTexture {
-  const { width, height } = terrain.fogTexture.image, geo = terrain.terrainMesh.geometry;
-  const xyz = geo.getAttribute('position'), biome = geo.getAttribute('aCover'), splat = geo.getAttribute('aSplat');
-  const pigments = geo.getAttribute('color'), local = new THREE.Color();
-  const soil = new THREE.Color(0x987e59), rock = new THREE.Color(0x968977);
-  const sand = new THREE.Color(0xd2b986), snow = new THREE.Color(0xd6e2e8), tint = new THREE.Color();
-  const values = new Float32Array(4 * xyz.count);
-  for (let i = 0; i < xyz.count; i++) {
-    local.fromBufferAttribute(pigments, i);
-    tint.copy(soil).lerp(local, .46*splat.getX(i)).lerp(rock, splat.getZ(i)).lerp(sand, biome.getZ(i)).lerp(snow, biome.getX(i));
-    tint.toArray(values, 4 * i);
-    values[4 * i + 3] = xyz.getY(i);
-  }
-  const field = new THREE.DataTexture(values, width + 1, height + 1, THREE.RGBAFormat, THREE.FloatType);
-  field.needsUpdate = true;
-  return field;
-}
-
-const contactPaint = `
-  vec2 inset = uBase.zw - abs(vGround - uBase.xy);
-  float edge = min(inset.x, inset.y), lift = vFoot.x - uBaseY;
-  float feather = max(.035, fwidth(edge));
-  if (edge < .67 && lift < .17) {
-    vec2 p = clamp(vGround, vec2(0.), vec2(textureSize(uBed,0)-1)-.0001);
-    ivec2 cell = ivec2(floor(p)); vec2 f = fract(p);
-    vec4 b = texelFetch(uBed, cell+ivec2(1,0), 0), c = texelFetch(uBed, cell+ivec2(0,1), 0);
-    bool upper = f.x+f.y > 1.;
-    vec4 a = texelFetch(uBed, cell+(upper ? ivec2(1) : ivec2(0)), 0);
-    vec2 bc = upper ? 1.-f.yx : f;
-    vec4 bed = a + bc.x*(b-a) + bc.y*(c-a);
-    float grain = .5*sin(dot(p,vec2(4.7,2.3))+1.4*sin(p.y*3.1)) + .25*sin(dot(p,vec2(-8.4,5.9)));
-    float height = vFoot.x - bed.a;
-    float buried = 1.-smoothstep(.035,.125+.024*grain,height);
-    float ledge = (.62 + .30*smoothstep(.35,.8,vFoot.y)) * (1.-smoothstep(.065,.15,abs(lift-.018)));
-    float border = 1.-smoothstep(.06,.56,edge + .13*grain);
-    float soilLip = 1.-smoothstep(.055,.13,abs(lift-.016));
-    // Blend across at least one pixel as the irregular lip approaches the graded shoulder.
-    float rim = edge - (.036 + .135*grain);
-    float lipBlend = soilLip * (1.-smoothstep(-feather,feather,rim));
-    float sediment = max(lipBlend, .94*border*max(buried, max(ledge, soilLip)));
-    vec3 deposit = bed.rgb * (.89 + .095*grain + .13*dot(diffuseColor.rgb,vec3(.3,.6,.1)));
-    diffuseColor.rgb = mix(diffuseColor.rgb, deposit, sediment) * (1.-.07*buried*border);
-  }`;
-
 export class BuildingFoundations {
-  private field?: THREE.DataTexture;
-  private readonly contactMaterials = new WeakMap<FogSubject, THREE.Material[]>();
+  private readonly sediment = new FoundationSediment();
 
   blend(fog: FogSubject, base: BuildingBase, floor: number, terrain: TerrainRig): void {
-    if (!base.blend) return;
-    const field = this.field ??= contactField(terrain);
-    const rect = new THREE.Vector4(base.x, base.z, base.halfX, base.halfZ);
-    const cache = new Map<THREE.Material, THREE.Material>(), bounds = new THREE.Box3();
-    const paint = (source: THREE.Material) => {
-      if (!(source instanceof THREE.MeshStandardMaterial)) return source;
-      const prior = cache.get(source);
-      if (prior) return prior;
-      const mat = source.clone();
-      mat.customProgramCacheKey = () => source.customProgramCacheKey() + '-sediment';
-      mat.onBeforeCompile = (shader, renderer) => {
-        source.onBeforeCompile(shader, renderer);
-        Object.assign(shader.uniforms, { uBed: {value:field}, uBase: {value:rect}, uBaseY: {value:floor} });
-        shader.vertexShader = 'varying vec2 vFoot;\n' + shader.vertexShader.replace('#include <project_vertex>',
-          `#include <project_vertex>
-           vFoot = vec2((modelMatrix*vec4(transformed,1.)).y, normalize(mat3(modelMatrix)*objectNormal).y);`);
-        shader.fragmentShader = 'uniform sampler2D uBed; uniform vec4 uBase; uniform float uBaseY; varying vec2 vFoot;\n'
-          + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + contactPaint);
-      };
-      cache.set(source, mat);
-      return mat;
-    };
-    fog.root.updateWorldMatrix(true, true);
-    for (const p of fog.parts) {
-      if (!p.mesh.geometry.boundingBox) p.mesh.geometry.computeBoundingBox();
-      if (bounds.copy(p.mesh.geometry.boundingBox!).applyMatrix4(p.mesh.matrixWorld).min.y > floor + .17) continue;
-      p.lit = Array.isArray(p.lit) ? p.lit.map(paint) : paint(p.lit);
-      p.remembered = Array.isArray(p.remembered) ? p.remembered.map(paint) : paint(p.remembered);
-      p.mesh.material = p.lit;
-    }
-    this.contactMaterials.set(fog, [...cache.values()]);
+    if (base.blend) this.sediment.apply(fog, floor, terrain);
   }
 
-  release(fog: FogSubject): void {
-    this.contactMaterials.get(fog)?.forEach(mat => mat.dispose());
-    this.contactMaterials.delete(fog);
-  }
+  release(fog: FogSubject): void { this.sediment.release(fog); }
   private readonly texture = masonryTexture();
   private readonly stone = new THREE.MeshStandardMaterial({
     map: this.texture, bumpMap: this.texture, bumpScale: 0.014, roughness: 0.96,
@@ -259,7 +181,7 @@ export class BuildingFoundations {
     const { x, z } = root.position;
     const coastal = rule === 'coastal';
     const followsSlope = e.defId === 'farm' || e.defId === 'field_stakes';
-    const base: BuildingBase = { x, z, halfX: width / 2, halfZ: depth / 2, blend: !coastal && !followsSlope && !/_(wall|gate)$/.test(e.defId) };
+    const base: BuildingBase = { x, z, halfX: width / 2, halfZ: depth / 2, blend: !coastal && !followsSlope };
     const height = fitBuildingFootprint(root, width, depth, followsSlope, terrain, coastal ? dockDeckLevel(model) : undefined);
     marks.quaternion.identity();
     marks.position.set(0, 0.034, 0);
@@ -290,7 +212,7 @@ export class BuildingFoundations {
   }
 
   dispose(): void {
-    this.field?.dispose();
+    this.sediment.dispose();
     for (const resource of [this.stone, this.coping, this.texture, ...this.walls.values()]) resource.dispose();
     this.walls.clear();
   }

@@ -145,6 +145,10 @@ export class AtmosphereFx {
     scene.add(this.grass, this.dust);
     this.decal = new THREE.ShaderMaterial({
       name: 'Compacted earth', uniforms, transparent: true, depthWrite: false,
+      // Blend this soil filter into the lit terrain. Its paint, cast shadows and
+      // cloudlight remain visible through the yard and along a wall's toes.
+      blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       vertexShader: `attribute vec3 substrate, footprint;
         varying vec2 vMark, vGround; varying vec3 vBiome, vFoot;
@@ -172,21 +176,20 @@ export class AtmosphereFx {
           float broad = noise(vGround*1.43);
           float fine = noise(mat2(.81,.59,-.59,.81)*vGround*5.57);
           float soil = .72*broad + .28*fine;
-          float reach = mix(.43,1.35,smoothstep(.12,.86,soil))*vFoot.z;
-          float worn = (1.-smoothstep(-.12,reach,d)) * (.20+.32*soil)*vFoot.z;
-          float ao = (1.-smoothstep(0.,mix(.12,.26,broad),max(d,0.))) * smoothstep(-.36,-.02,d);
-          ao *= mix(.34,.12,smoothstep(.24,.76,soil)) * vFoot.z;
-          // The ground texture shows through the thin compacted layer. Snow keeps a cool basin,
-          // sand paler drift ridges, and the turf exposes earth interspersed with pale gravel.
-          vec3 earth = mix(vec3(.25,.205,.11),vec3(.40,.335,.21),smoothstep(.30,.80,fine));
-          earth = mix(earth,vec3(.33,.29,.23),vBiome.z);
-          earth = mix(earth,mix(vec3(.45,.28,.14),vec3(.69,.53,.31),fine),vBiome.y);
-          earth = mix(earth,mix(vec3(.32,.40,.47),vec3(.59,.66,.70),fine),vBiome.x);
-          vec3 shade = mix(vec3(.083,.070,.048),vec3(.18,.23,.28),vBiome.x);
+          float reach = mix(.48,1.28,smoothstep(.18,.85,soil))*vFoot.z;
+          float toe = d + (soil-.5)*.23*vFoot.z;
+          float worn = (1.-smoothstep(-.14,reach,toe))*(.34+.52*soil)*vFoot.z;
+          float ao = (1.-smoothstep(-.04,.29*vFoot.z,toe))*smoothstep(-.4,-.055,d)*(.42+.19*broad);
+          // Warm compacted turf, damp sand, and cool compressed snow all inherit
+          // the exact texture already on screen. Pebbles interrupt the soft margin.
+          vec3 earth = mix(vec3(.80,.62,.54),vec3(1.22,.93,.65),smoothstep(.25,.78,fine));
+          earth = mix(earth,vec3(.86,.81,.75),vBiome.z);
+          earth = mix(earth,mix(vec3(.77,.68,.61),vec3(1.06,.96,.84),fine),vBiome.y);
+          earth = mix(earth,mix(vec3(.62,.77,.95),vec3(.86,.92,1.),fine),vBiome.x);
+          vec3 shade = mix(vec3(.29,.25,.22),vec3(.40,.51,.64),vBiome.x);
           float alpha = ao + worn*(1.-ao);
           if (alpha*light < .009) discard;
-          gl_FragColor = vec4(mix(earth,shade,ao/alpha), alpha*light);
-          ${output}
+          gl_FragColor = vec4((shade*ao + earth*worn*(1.-ao))*light,alpha*light);
         }`,
     });
   }

@@ -10,6 +10,7 @@ import { isModelSkin } from '../assets/model-nodes.js';
 import type { GunpowderSound } from '../audio/sound-engine.js';
 import { IsometricCameraRig } from './camera-rig.js';
 import { buildTerrainRig, type TerrainRig } from './terrain-builder.js';
+import { NaturalGround } from './natural-ground.js';
 import type { VfxSystem, HoverBadgeInfo } from './vfx-system.js';
 import { EntityVariety } from './entity-variety.js';
 import { LivingAmbience, TownVfx } from './living-ambience.js';
@@ -69,6 +70,7 @@ export class WorldRenderer {
   private readonly entityNodes = new Map<EntityId, EntityVisualNode>();
   private readonly index = new SnapshotVisualIndex();
   private readonly contacts: ContactShadows;
+  private readonly naturalGround: NaturalGround;
   private readonly combatJuice: CombatJuice;
   private readonly formationPreview: FormationPreview;
   private readonly wallArchers: WallTopArchers;
@@ -151,6 +153,7 @@ export class WorldRenderer {
     this.post = new PostFx(this.renderer, this.scene, this.cameraRig.camera, this.cameraRig.target, this.terrain.fogTexture, this.terrain.fullyVisible);
     this.reflections = new RiverReflections(map, this.terrain);
     this.rings = new SelectionRings(this.terrain.terrainMesh, map.width, map.height);
+    this.naturalGround = new NaturalGround(this.scene, this.terrain, this.rings);
     this.wallArchers = new WallTopArchers(this.terrain, this.rings);
     this.formationPreview = new FormationPreview(this.scene, this.terrain);
     this.unitRings = new FactionUnitRings(this.scene, this.rings, this.terrain.fogTexture);
@@ -159,7 +162,7 @@ export class WorldRenderer {
     this.cameraRig.bindTerrain(this.terrain.terrainMesh, this.terrain.getWaterHeightAtWorld, this.terrain.waterMesh);
     this.sceneryFog = new SceneryFog(this.terrain.fogTexture, map.width, map.height, this.terrain.fullyVisible);
     this.scene.add(this.terrain.group);
-    this.scenery = new MapScenery(this.scene, map, assets, this.terrain, this.sceneryFog, this.reflections, biome);
+    this.scenery = new MapScenery(this.scene, map, assets, this.terrain, this.sceneryFog, this.reflections, biome, this.naturalGround);
     this.vfx = new TownVfx(this.scene, this.terrain.fogTexture);
     this.combatJuice = new CombatJuice(this.scene, this.terrain, this.cameraRig, this.vfx, map);
     this.turrets = new TurretVisuals(assets, this.sceneryFog, this.vfx);
@@ -304,6 +307,7 @@ export class WorldRenderer {
       if (node.fog.state === FogState.UNEXPLORED) node.root.visible = false;
 
       const visible = node.fog.state === FogState.VISIBLE;
+      if (visible && e.kind === 'resource') this.naturalGround.harvest(e);
       if (visible && !wasVisible && isTreeResource(e.defId) && !e.resourceFelled)
         this.atmosphere.shadeWoodland(wx, wz, Math.min(2.2, node.cullRadius));
       const previous = node.entity;
@@ -496,6 +500,7 @@ export class WorldRenderer {
     this.ambience.untrack(node.root);
     this.walls.untrack(node.root);
     this.contacts.remove(node.root);
+    this.naturalGround.remove(node.entity.id);
     node.motion.dispose();
     node.evolution?.dispose();
     node.villager?.dispose();
@@ -549,7 +554,9 @@ export class WorldRenderer {
     const selectionRing = this.rings.create(ringRadius, entity.kind === 'unit' ? new THREE.Color('#f4d48a') : ringColor, false, waterborne);
     const hoverRing = this.rings.create(ringRadius, new THREE.Color(0xc4d0b0), true, waterborne);
     const groundMarks = new THREE.Group();
-    const contactShadow = !waterborne && entity.kind !== 'building' ? this.rings.createContactShadow(ringRadius) : undefined;
+    const bed = entity.kind === 'resource' && this.naturalGround.add(entity.id, entity.defId, wx, wz,
+      modelBounds.max.x-modelBounds.min.x, modelBounds.max.z-modelBounds.min.z);
+    const contactShadow = !bed && !waterborne && entity.kind !== 'building' ? this.rings.createContactShadow(ringRadius) : undefined;
     if (contactShadow) this.contacts.add(root, groundMarks, contactShadow);
     groundMarks.add(selectionRing, hoverRing);
     root.add(groundMarks);
@@ -686,6 +693,7 @@ export class WorldRenderer {
     const viewChanged = this.budget.update(this.cameraRig.camera, this.terrain.fogTexture.version);
     if (viewChanged) this.terrain.updateView(this.cameraRig.camera);
     if (viewChanged && this.fogGrid) this.scenery.update(this.fogGrid, this.budget.frustum);
+    if (this.fogGrid) this.naturalGround.update(this.fogGrid, this.budget.frustum, viewChanged);
     if (this.buildGhost.group.visible) this.buildGhost.frame(performance.now() * .001);
     const cull = viewChanged || this.culledGeneration !== this.index.generation;
     this.culledGeneration = this.index.generation;
@@ -738,6 +746,7 @@ export class WorldRenderer {
     this.reflections.dispose();
     this.walls.dispose();
     this.contacts.dispose();
+    this.naturalGround.dispose();
     this.unitRings.dispose();
     this.pennants.dispose();
     this.turrets.dispose();

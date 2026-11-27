@@ -1,7 +1,8 @@
 import { AGE_ORDER, SIM_TPS, type CivilizationDef, type EntityRenderState, type PlayerHudState, type ResourceBundle, type TechDef } from '@empire/contracts';
 import { ageAdvanceIssue, openAgeBranchModal } from '../ui/age-branch-modal.js';
 import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
-import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
+import { hudIcon, techIconKey, type HudIconKey } from '../ui/svg-icons.js';
+import '../ui/hud-bottom.css';
 import { exclusiveChoices, exclusiveLock } from '../ui/exclusive-research.js';
 import { appendTradeCargo } from './trade-cargo.js';
 import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
@@ -29,6 +30,7 @@ interface CommandButton {
   specialization?: boolean;
   reason?: string;
   status?: string;
+  requiredAge?: string;
   explicitKey?: string;
   iconDefId?: string;
   fallbackIconKey?: HudIconKey;
@@ -110,7 +112,7 @@ function formatCostHtml(cost: ResourceBundle | undefined, res: ResourceBundle): 
     const amount = resources.length >= 3 && value % 1000 === 0
       ? `<span class="cost-full">${value}</span><span class="cost-short">${value / 1000}k</span>`
       : String(value);
-    return `<span class="cost-item${res[kind] >= value ? '' : ' lack'}">${amount}<i class="r-${kind}">${glyph}</i></span>`;
+    return `<span class="cost-item${res[kind] >= value ? '' : ' lack'}" data-resource="${kind}">${amount}<i class="r-${kind}">${glyph}</i></span>`;
   });
   return parts.length ? `<span class="cmd-cost">${parts.join('')}</span>` : '';
 }
@@ -148,31 +150,34 @@ function createButtonAppender(p0: PlayerHudState, reserved: Set<string>): AddBut
     const key = opts.explicitKey ?? hotkeyPool[hkIdx++];
     const iconUrl = opts.iconDefId ? assets.getIconUrl(opts.iconDefId, p0.archStyle, p0.age) : undefined;
     const glyphHtml = iconUrl
-      ? `<img class="cmd-icon" src="${iconUrl}" alt="" />`
+      ? `<span class="cmd-portrait"><img class="cmd-icon" src="${iconUrl}" alt="" /></span>`
       : hudIcon(opts.fallbackIconKey ?? 'research');
     const btn = document.createElement('button');
     btn.className = `cmd-btn${opts.active ? ' active' : ''}${opts.disabled || opts.affordable === false ? ' cant-afford' : ''}`;
     if (opts.unique) btn.classList.add('cmd-unique');
     btn.disabled = !!opts.disabled;
-    const explanation = opts.reason ?? opts.status;
+    const ageHint = opts.requiredAge ? `${opts.requiredAge}解锁` : undefined;
+    const explanation = opts.reason ?? opts.status ?? ageHint;
     if (explanation) btn.title = explanation;
-    btn.setAttribute('aria-label', [opts.title + (key ? `（${key}）` : ''), opts.unique && '文明专属', opts.specialization && '二选一专精', opts.reason ?? opts.status].filter(Boolean).join(' · '));
+    btn.setAttribute('aria-label', [opts.title + (key ? `（${key}）` : ''), opts.unique && '文明专属', opts.specialization && '二选一专精', explanation].filter(Boolean).join(' · '));
     if (opts.active !== undefined) btn.setAttribute('aria-pressed', String(opts.active));
     const shortTitle = opts.shortTitle ?? opts.title.replace(/^(训练 |研发 |升至)/, '');
+    const footer = opts.requiredAge ? `<span class="cmd-age-label">${opts.requiredAge}</span>` : opts.status || (opts.affordable !== undefined && opts.costHtml);
     btn.innerHTML = `
       ${key ? `<span class="cmd-btn-key">${key}</span>` : ''}
       ${opts.specialization ? '<span class="cmd-specialization">二选一专精</span>' : ''}
       ${opts.badge ? `<span class="cmd-btn-badge">${opts.badge}</span>` : ''}
+      ${opts.requiredAge ? '<span class="cmd-lock-seal" aria-hidden="true"></span>' : ''}
       <span class="cmd-icon-frame">${glyphHtml}</span>
       <span class="cmd-btn-title">${shortTitle}</span>
-      ${opts.status || (opts.affordable !== undefined && opts.costHtml) ? `<span class="cmd-btn-cost">${opts.status || opts.costHtml}</span>` : ''}
+      ${footer ? `<span class="cmd-btn-cost">${footer}</span>` : ''}
     `;
     if (opts.queueId) btn.dataset.queueId = opts.queueId;
     btn.addEventListener('click', ev => opts.onClick(ev.shiftKey));
     const costNote = opts.affordable !== undefined
       ? `<div class="tip-cost"><span>${opts.costLabel ?? '花费'}</span>${opts.costHtml}</div>`
       : `<br/>${opts.costHtml}`;
-    const tip = (opts.tooltipHtml ?? `<strong>${opts.title}</strong>`) + (opts.costHtml ? costNote : '');
+    const tip = (opts.tooltipHtml ?? `<strong>${opts.title}</strong>`) + (ageHint ? `<div class="tip-desc">${ageHint}</div>` : '') + (opts.costHtml ? costNote : '');
     const showTip = () => {
       hoveredCmdIndex = Array.prototype.indexOf.call(cmdGridEl.children, btn);
       showCmdTooltip(tip, btn);
@@ -241,7 +246,7 @@ function addTrainingCommands(producers: EntityRenderState[], p0: PlayerHudState,
       queueId: uId,
       unique: ownUnique,
       disabled: locked,
-      status: locked ? `${registry.ages.get(uDef.age)?.displayName}解锁` : undefined,
+      requiredAge: locked ? registry.getAge(uDef.age).displayName : undefined,
       tooltipHtml: `<strong>${uDef.displayName}</strong>${ownUnique ? ' <span class="hl-purple">文明专属</span>' : ''}
         <div class="tip-stats">${stats.map(([k, v]) => `<span><small>${k}</small>${v}</span>`).join('')}</div>
         <div class="tip-desc">Shift+点击 批量 ×5 · 快捷键同样支持 Shift</div>`,
@@ -277,16 +282,17 @@ function addResearchCommands(first: EntityRenderState, p0: PlayerHudState, civ: 
     for (const [resource] of COST_GLYPHS) cost[resource] = Math.floor(cost[resource] * researchCostMilli / 1000);
     const lock = exclusiveLock(tDef, choices, p0.researchedTechIds);
     const reserved = tDef.exclusiveGroup && choices.get(tDef.exclusiveGroup)?.id === techId;
-    const status = lock ? '已互斥锁定' : researched.has(techId) ? '已研发' : reserved || (dock && queuedCount(techId)) ? '研发中' :
-      ageLocked ? `${registry.ages.get(tDef.age)?.displayName}解锁` : prerequisite ? `需${registry.getTech(prerequisite).displayName}` : undefined;
+    const researchState = lock ? '已互斥锁定' : researched.has(techId) ? '已研发' : reserved || (dock && queuedCount(techId)) ? '研发中' : undefined;
+    const requiredAge = !researchState && ageLocked ? registry.getAge(tDef.age).displayName : undefined;
+    const status = researchState ?? (!requiredAge && prerequisite ? `需${registry.getTech(prerequisite).displayName}` : undefined);
     addBtn({
       title: `研发 ${tDef.displayName}`,
       shortTitle: tDef.exclusiveGroup ? tDef.displayName.replace(/^专精\s*·\s*/, '') : undefined,
       costHtml: formatCostHtml(cost, p0.resources),
       affordable: canAfford(p0.resources, cost),
-      fallbackIconKey: 'research',
+      fallbackIconKey: techIconKey(tDef, registry.entities, ownUnique),
       badge: tDef.exclusiveGroup ? undefined : queuedCount(techId),
-      specialization: !!tDef.exclusiveGroup, disabled: !!status, status, reason: lock || undefined,
+      specialization: !!tDef.exclusiveGroup, disabled: !!(requiredAge || status), requiredAge, status, reason: lock || undefined,
       queueId: techId,
       tooltipHtml: `<strong>${tDef.displayName}</strong><div class="tip-desc">${lock || tDef.description}</div>`,
       onClick: () => {
@@ -344,7 +350,7 @@ function addBuildCommands(
       affordable: canAfford(p0.resources, bDef.cost),
       active: game.pendingBuildDefId === bId,
       unique, disabled: locked,
-      status: locked ? `${registry.ages.get(bDef.age)?.displayName}解锁` : undefined,
+      requiredAge: locked ? registry.getAge(bDef.age).displayName : undefined,
       iconDefId: bId,
       fallbackIconKey: 'home',
       tooltipHtml: `<strong>建造 ${bDef.displayName}</strong>${unique ? ' <span class="hl-purple">文明专属建筑</span>' : ''}
@@ -432,7 +438,7 @@ function addCivicCommands(building: EntityRenderState, p0: PlayerHudState, add: 
       const affordable = buying ? p0.resources.gold >= gold : p0.resources[resource] >= 100;
       const label = `${buying ? '买' : '卖'}100${glyph}`;
       add({ title: `${label}（${gold}金）`, shortTitle: label, affordable, fallbackIconKey: resource,
-        costHtml: `<span class="cost-item">${gold}<i class="r-gold">金</i></span>`,
+        costHtml: `<span class="cost-item" data-resource="gold">${gold}<i class="r-gold">金</i></span>`,
         costLabel: buying ? '支付' : `实收 · 费率 ${fee}%`,
         onClick: () => {
           if (!affordable) { sound.playError(); showToast('库存不足，无法完成这笔交易', 'warn'); return; }
@@ -468,7 +474,8 @@ function addTurretCommands(building: EntityRenderState, player: PlayerHudState, 
       affordable: chosen ? undefined : affordable,
       active: chosen ? true : undefined,
       disabled: !!chosen || !unlocked || !affordable,
-      status: pending ? '安装中' : installed ? '已安装' : !unlocked ? `${ageName}解锁` : undefined,
+      status: pending ? '安装中' : installed ? '已安装' : undefined,
+      requiredAge: !chosen && !unlocked ? ageName : undefined,
       reason: chosen ? undefined : reason,
       queueId: pending ? turretQueueId(pending) : undefined,
       tooltipHtml: `<strong>${turret.displayName}</strong><div class="tip-desc">${turret.description}</div>

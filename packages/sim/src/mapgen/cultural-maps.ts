@@ -1,6 +1,7 @@
 import type { PlayerStartSlot, TerrainType } from '@empire/contracts';
 import { sinDegMilli, type SeededRng } from '@empire/math';
 import type { RmsBoard } from './board.js';
+import { habitatScore } from './habitat.js';
 import { noiseField } from './noise.js';
 
 type Surface = [TerrainType, number, number];
@@ -79,7 +80,7 @@ function oasis(phase: number): Relief {
     const dune = wave(u * 3 + v * 5, phase) + 3 * (grain - 128);
     const basin = octagon(u, v) < 196;
     return [!basin && dune > 703 ? 'rock' : 'sand', basin ? 0 : dune > 180 ? 2 : 1,
-      margin < 114 ? tree(grain, 125, 3) : tree(grain, 185, 3)];
+      margin < 114 ? tree(grain, 125, 3) : 0];
   };
 }
 
@@ -167,10 +168,11 @@ export function culturalOpening<T extends { id: string; inner: number; outer: nu
   return patches.map((p, i) => i === firstWood ? { ...p, inner: 5, outer: 8, count: 6 } : p);
 }
 
-/** The TC releases its starting villagers on its southern face. Two isolated
- * culms or cherry trees flank that exit; the main woodlot stays further out. */
+/** Two native trees flank the southern village exit. In the fjord they supply
+ * the first dock and fishing boat while the main timber stand stays inland. */
 export function plantHomeFringe(board: RmsBoard): void {
-  if (board.template.biome !== 'east_asia_jiangnan' && board.template.biome !== 'japanese_sakura') return;
+  const biome = board.template.biome;
+  if (biome !== 'east_asia_jiangnan' && biome !== 'japanese_sakura' && biome !== 'nordic_fjord') return;
   const native = culturalTree(board)!;
   for (const s of board.map.playerStarts) for (const side of [-1, 1]) {
     for (const [across, south] of [[2, 4], [3, 3], [4, 2], [4, 1], [3, 4]] as const) {
@@ -186,10 +188,18 @@ export function plantOasisBanks(board: RmsBoard): void {
   const { width, height, terrain, playerStarts } = board.map;
   const groves: { x: number; y: number }[] = [];
   const spacing = Math.max(7, Math.floor(Math.min(width, height) / 12));
-  for (let y = 2; y < height - 2; y++) for (let x = 2; x < width - 2; x++) {
+  // The first dry tile is a sloping beach. Look just inland for a level,
+  // fertile shelf fed by the lake without planting bushes on the tidal strip.
+  for (let y = 3; y < height - 3; y++) for (let x = 3; x < width - 3; x++) {
     const i = y * width + x;
-    if (board.reserved[i] || board.occupied[i] || terrain[i] === 'shallow_water' || terrain[i] === 'deep_water') continue;
-    if (![i - width, i + width, i - 1, i + 1].some(t => terrain[t] === 'shallow_water')) continue;
+    if (board.reserved[i] || board.occupied[i] || habitatScore(board, 'berry_bush', i) < 0) continue;
+    let nearWater = false;
+    for (let dy = -3; dy <= 3 && !nearWater; dy++) for (let dx = -3; dx <= 3; dx++) {
+      if (dx * dx + dy * dy > 9) continue;
+      const ground = terrain[i + dy * width + dx];
+      if (ground === 'shallow_water' || ground === 'deep_water') { nearWater = true; break; }
+    }
+    if (!nearWater) continue;
     if (playerStarts.some(s => (x - s.tileX) ** 2 + (y - s.tileY) ** 2 < 9 ** 2) ||
         groves.some(g => (x - g.x) ** 2 + (y - g.y) ** 2 < spacing ** 2)) continue;
     if (!board.place('berry_bush', x, y, true)) continue;

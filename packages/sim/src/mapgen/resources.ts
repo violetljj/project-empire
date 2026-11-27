@@ -6,6 +6,7 @@ import { RmsLayoutError, type RmsBoard } from './board.js';
 import { equipForestBanks, isCompactBlackForest, placeCompactGlades } from './extreme-land.js';
 import { needsForestBanks } from './starts.js';
 import { culturalOpening, culturalTree, plantHomeFringe, plantOasisBanks } from './cultural-maps.js';
+import { canSettle, habitatScore } from './habitat.js';
 
 export { placeMapEcology } from './ecology.js';
 
@@ -54,7 +55,7 @@ const WOODLINES: Record<string, { oak: number; palm: number }> = {
   temperate: { oak: 4, palm: 0 },
   forest: { oak: 1, palm: 0 },
   golden_highland: { oak: 3, palm: 0 },
-  riverlands: { oak: 5, palm: 2 },
+  riverlands: { oak: 7, palm: 0 },
   alpine: { oak: 8, palm: 0 },
   desert: { oak: 0, palm: 8 },
   archipelago: { oak: 4, palm: 4 },
@@ -77,12 +78,17 @@ class ResourceLayout {
   private readonly w: number;
   private readonly h: number;
   private readonly compactForest: boolean;
+  private readonly trees: string[];
 
   constructor(private readonly board: RmsBoard) {
     const { map } = board;
     this.w = map.width;
     this.h = map.height;
     this.compactForest = isCompactBlackForest(board);
+    const recipe = WOODLINES[board.template.biome] ?? WOODLINES.temperate!;
+    const native = culturalTree(board);
+    this.trees = Array.from({ length: 8 }, (_, i) =>
+      native ?? (i < recipe.oak ? 'oak_tree' : i < recipe.oak + recipe.palm ? 'palm_tree' : 'pine_tree'));
     const size = map.width * map.height;
     this.used = board.occupied.slice();
     this.solid = board.blocked.slice();
@@ -107,7 +113,8 @@ class ResourceLayout {
     const t = y * this.w + x;
     const ground = this.board.map.terrain[t];
     return !this.used[t] && !this.reserved[t] && !this.board.blocked[t] && !(this.halo[t]! & p.kind)
-      && ground !== 'shallow_water' && ground !== 'deep_water';
+      && ground !== 'shallow_water' && ground !== 'deep_water'
+      && (p.id === 'wood' || canSettle(this.board, p.id, t));
   }
 
   private pattern(s: PlayerStartSlot, p: Patch, anchor: number, orientation: number): number[] {
@@ -197,6 +204,7 @@ class ResourceLayout {
   }
 
   private claim(s: PlayerStartSlot, p: Patch, nodes: number[], dir: number, preview = false): boolean {
+    if (p.id === 'wood' && nodes.some((t, j) => !canSettle(this.board, this.trees[(5 * j + dir) % 8]!, t))) return false;
     const blocking = p.id === 'wood' || SOLID.has(p.id);
     if (blocking) for (const t of nodes) this.solid[t] = 1;
     const reachable = this.connect(s, nodes, false, !preview);
@@ -205,14 +213,9 @@ class ResourceLayout {
       return reachable;
     }
     this.groups.push({ start: s, nodes });
-    const recipe = WOODLINES[this.board.template.biome] ?? WOODLINES.temperate!;
-    const nativeTree = culturalTree(this.board);
     for (const [j, t] of nodes.entries()) {
       this.used[t] = 1;
-      const species = (5 * j + dir) % 8;
-      const id = p.id === 'wood'
-        ? (nativeTree ?? (species < recipe.oak ? 'oak_tree' : species < recipe.oak + recipe.palm ? 'palm_tree' : 'pine_tree'))
-        : p.id;
+      const id = p.id === 'wood' ? this.trees[(5 * j + dir) % 8]! : p.id;
       this.nodes.push({ id, tile: t });
       for (let d = 0; d < 4; d++) {
         const n = this.neighbor(t, d);
@@ -244,8 +247,9 @@ class ResourceLayout {
       const claims: number[][] = [];
       const fringe = new Set<number>();
       for (const s of starts) {
-        let found = false;
-        for (let trial = 0; trial < 8 && !found; trial++) {
+        const options: { nodes: number[]; score: number }[] = [];
+        let chosen: number[] | undefined;
+        for (let trial = 0; trial < 8 && !chosen; trial++) {
           const turn = (turns[s.playerIndex]! + trial) % 8;
           const nodes: number[] = [];
           for (let j = 0; j < p.count; j++) {
@@ -256,15 +260,29 @@ class ResourceLayout {
             if (!this.free(s, p, x, y) || fringe.has(t)) break;
             nodes.push(t);
           }
-          if (nodes.length !== p.count || !this.claim(s, p, nodes, 0, true)) continue;
-          claims.push(nodes);
-          for (const t of nodes) {
-            fringe.add(t);
-            for (let d = 0; d < 4; d++) fringe.add(this.neighbor(t, d));
+          if (nodes.length === p.count) {
+            let score = 0, preferred = true;
+            for (let j = 0; j < nodes.length; j++) {
+              const value = habitatScore(this.board, p.id === 'wood' ? this.trees[(5 * j) % 8]! : p.id, nodes[j]!);
+              score += value;
+              // Once all nodes have a natural habitat there is no reason to
+              // survey further rotations. Ore favors an outcrop or foothill.
+              if (value < (p.kind === 8 || p.kind === 16 ? 3 : 1)) preferred = false;
+            }
+            if (!preferred) options.push({ nodes, score });
+            else if (this.claim(s, p, nodes, 0, true)) chosen = nodes;
           }
-          found = true;
         }
-        if (!found) break;
+        // All rotations have exactly the same distances; favor an existing
+        // meadow or geological seam before making any changes to the ground.
+        options.sort((a, b) => b.score - a.score);
+        chosen ??= options.find(o => this.claim(s, p, o.nodes, 0, true))?.nodes;
+        if (!chosen) break;
+        claims.push(chosen);
+        for (const t of chosen) {
+          fringe.add(t);
+          for (let d = 0; d < 4; d++) fringe.add(this.neighbor(t, d));
+        }
       }
       if (claims.length === starts.length) return starts.every((s, i) => this.claim(s, p, claims[i]!, 0));
     }
@@ -295,7 +313,8 @@ class ResourceLayout {
         }
         // Prefer our side of an overlapping annulus, without excluding legal small-map placements.
         const homeSq = (x - s.tileX) ** 2 + (y - s.tileY) ** 2;
-        const score = (x - idealX) ** 2 + (y - idealY) ** 2 + 3 * Math.max(0, homeSq - enemySq);
+        const suitability = habitatScore(this.board, p.id === 'wood' ? this.trees[0]! : p.id, y * this.w + x);
+        const score = (x - idealX) ** 2 + (y - idealY) ** 2 + 3 * Math.max(0, homeSq - enemySq) - suitability;
         candidates.push({ tile: y * this.w + x, score });
       }
     }
@@ -354,8 +373,9 @@ export function placeOasisResources(board: RmsBoard): void {
     pairs.sort((a, b) => distance(a) - distance(b) || a.i - b.i);
     let count = 0;
     for (const { i } of pairs) {
-      if (board.occupied[i]) continue;
-      for (const t of [i, terrain.length - 1 - i]) board.place(grove.id, t % width, Math.floor(t / width), true);
+      const pair = [i, terrain.length - 1 - i];
+      if (!pair.every(t => !board.occupied[t] && canSettle(board, grove.id, t))) continue;
+      for (const t of pair) board.place(grove.id, t % width, Math.floor(t / width), true);
       if (++count === grove.count) break;
     }
   }

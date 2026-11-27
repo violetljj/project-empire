@@ -69,8 +69,8 @@ class RoadSurvey {
     this.distance = new Int32Array(n);
     this.previous = new Int32Array(n);
     for (let i = n - 1; i >= 0; i--) {
-      if (terrain[i] === 'deep_water' || board.blocked[i]) continue;
-      this.cost[i] = 4 + (board.woodland[i] ? 3 : 0) + (board.occupied[i] ? 18 : 0)
+      if (terrain[i] === 'deep_water' || board.blocked[i] || board.occupied[i]) continue;
+      this.cost[i] = 4 + (board.woodland[i] ? 3 : 0)
         + (terrain[i] === 'shallow_water' ? (board.template.biome === 'desert' ? 24 : 5) : 0);
       if (i + width + 1 >= n || i % width === width - 1) continue;
       const right = i + 1, down = i + width, corner = down + 1;

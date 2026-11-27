@@ -1,3 +1,5 @@
+import type { AgeId } from '@empire/contracts';
+
 interface OstScene {
   homeMode: boolean;
   civId?: string;
@@ -5,13 +7,27 @@ interface OstScene {
   countdownTension: number;
 }
 
-export function resolveOstTrack(scene: OstScene, installed: ReadonlySet<string>): string | undefined {
+function civPlaylist(civId: string | undefined, installed: ReadonlySet<string>): string[] {
+  if (!civId) return [];
+  const base = 'civ_' + civId;
+  const tracks: { id: string; order: number }[] = [];
+  for (const id of installed) {
+    if (id === base) tracks.push({ id, order: 1 });
+    else if (id.startsWith(base + '_')) {
+      const suffix = id.slice(base.length + 1);
+      if (/^[1-9]\d*$/.test(suffix) && Number(suffix) >= 2) tracks.push({ id, order: Number(suffix) });
+    }
+  }
+  return tracks.sort((a, b) => a.order - b.order).map(track => track.id);
+}
+
+export function resolveOstTrack(scene: OstScene, installed: ReadonlySet<string>,
+  playlist = civPlaylist(scene.civId, installed)): string | undefined {
   if (scene.homeMode) return installed.has('home_overture') ? 'home_overture' : undefined;
   const climax = scene.countdownTension >= .42;
   if (climax && installed.has('battle_climax')) return 'battle_climax';
   if ((climax || scene.combat) && installed.has('battle_skirmish')) return 'battle_skirmish';
-  const civ = 'civ_' + scene.civId;
-  return scene.civId && installed.has(civ) ? civ : undefined;
+  return playlist[0];
 }
 
 interface Slot {
@@ -20,6 +36,7 @@ interface Slot {
   phase: 'idle' | 'loading' | 'playing' | 'retiring';
   id?: string;
   generation: number;
+  events?: AbortController;
   cleanup?: ReturnType<typeof setTimeout>;
 }
 
@@ -34,6 +51,11 @@ export class StreamedOst {
   private readonly installed = new Set<string>();
   private readonly failed = new Set<string>();
   private readonly slots: Slot[] = [];
+  private playlist: string[] = [];
+  private peaceTrack?: string;
+  private lastPeace?: string;
+  private age: AgeId = 'dark';
+  private preferAge = false;
   private enterTimer?: ReturnType<typeof setTimeout>;
   private calmTimer?: ReturnType<typeof setTimeout>;
   private manifestState: 'pending' | 'ready' = 'pending';
@@ -59,6 +81,7 @@ export class StreamedOst {
     } catch {
       // Missing manifest falls back cleanly to the procedural score once marked ready.
     } finally {
+      this.playlist = civPlaylist(this.scene.civId, this.installed);
       this.manifestState = 'ready';
     }
     this.route();
@@ -99,6 +122,8 @@ export class StreamedOst {
     clearTimeout(this.calmTimer);
     this.enterTimer = this.calmTimer = undefined;
     this.scene.combat = false;
+    this.lastPeace = this.peaceTrack = undefined;
+    this.preferAge = true;
     if (home) this.scene.countdownTension = 0;
     this.route();
   }
@@ -106,7 +131,16 @@ export class StreamedOst {
   setCiv(civId: string | undefined): void {
     if (this.scene.civId === civId) return;
     this.scene.civId = civId;
+    this.playlist = civPlaylist(civId, this.installed);
+    this.lastPeace = this.peaceTrack = undefined;
+    this.preferAge = true;
     this.route();
+  }
+
+  setAge(age: AgeId): void {
+    if (age === this.age) return;
+    this.age = age;
+    this.preferAge = true;
   }
 
   setCountdownTension(level: number): void {
@@ -140,10 +174,36 @@ export class StreamedOst {
     }
   }
 
+  private nextPeace(after: string | undefined, useAge: boolean): string | undefined {
+    if (useAge && this.preferAge) {
+      this.preferAge = false;
+      const suffix = this.age === 'imperial' ? '_3' : this.age === 'dark' ? '' : '_2';
+      const preferred = 'civ_' + this.scene.civId + suffix;
+      if (suffix && preferred !== after && this.playlist.includes(preferred) && !this.failed.has(preferred)) return preferred;
+    }
+    const index = after ? this.playlist.indexOf(after) : -1;
+    for (let step = 1; step <= this.playlist.length; step++) {
+      const id = this.playlist[(index + step) % this.playlist.length]!;
+      if (!this.failed.has(id)) return id;
+    }
+    return undefined;
+  }
+
+  private sceneTrack(): string | undefined {
+    return resolveOstTrack(this.scene, this.installed, this.playlist);
+  }
+
   private route(): void {
     if (!this.running || this.manifestState === 'pending') return;
-    const target = resolveOstTrack(this.scene, this.installed);
-    const wanted = target && !this.failed.has(target) ? target : undefined;
+    const target = this.sceneTrack();
+    let wanted = target && !this.failed.has(target) ? target : undefined;
+    if (target && target === this.playlist[0]) {
+      if (!this.peaceTrack || this.failed.has(this.peaceTrack)) {
+        const fromBattle = this.slots.some(s => s.phase === 'playing' && s.id?.startsWith('battle_'));
+        this.peaceTrack = this.nextPeace(this.lastPeace, fromBattle);
+      }
+      wanted = this.peaceTrack;
+    }
     for (const slot of this.slots) {
       if (slot.phase === 'loading' && slot.id !== wanted) this.park(slot, true);
     }
@@ -155,7 +215,9 @@ export class StreamedOst {
     }
     const existing = this.slots.find(slot => slot.id === wanted);
     if (existing && existing.phase !== 'idle') {
-      if (existing.phase === 'retiring') this.activate(existing);
+      existing.media.loop = this.shouldLoop(wanted);
+      if (existing.phase !== 'loading' && existing.media.ended) this.load(existing, wanted);
+      else if (existing.phase === 'retiring') this.activate(existing);
       return;
     }
     // A third selection during a crossfade waits for a free slot. Its completion
@@ -173,7 +235,6 @@ export class StreamedOst {
   private createSlot(): Slot {
     const media = new Audio();
     media.crossOrigin = 'anonymous';
-    media.loop = true;
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
     this.ctx.createMediaElementSource(media).connect(gain).connect(this.duck);
@@ -182,11 +243,33 @@ export class StreamedOst {
     return slot;
   }
 
+  private shouldLoop(id: string): boolean {
+    return !this.playlist.includes(id) || !this.playlist.some(other => other !== id && !this.failed.has(other));
+  }
+
   private load(slot: Slot, id: string): void {
+    clearTimeout(slot.cleanup);
     const generation = ++slot.generation;
     const changed = slot.id !== id;
     slot.id = id;
     slot.phase = 'loading';
+    slot.events?.abort();
+    slot.media.loop = this.shouldLoop(id);
+    if (this.playlist.length > 1 && this.playlist.includes(id)) {
+      slot.events = new AbortController();
+      const advance = () => {
+        if (!this.running || slot.phase !== 'playing' || slot.media.loop || this.peaceTrack !== id ||
+            this.sceneTrack() !== this.playlist[0]) return;
+        this.peaceTrack = this.nextPeace(id, true);
+        this.route();
+      };
+      const options = { signal: slot.events.signal };
+      slot.media.addEventListener('ended', advance, options);
+      slot.media.addEventListener('timeupdate', () => {
+        const { currentTime, duration } = slot.media;
+        if (duration > 0 && currentTime >= duration - OST_CROSSFADE_SECONDS) advance();
+      }, options);
+    }
     const fail = () => {
       if (generation !== slot.generation) return;
       this.failed.add(id);
@@ -198,9 +281,10 @@ export class StreamedOst {
     slot.media.onerror = fail;
     try {
       if (changed) slot.media.src = '/assets/music/' + id + '.mp3';
+      else if (slot.media.ended) slot.media.currentTime = 0;
       void slot.media.play().then(() => {
         if (generation === slot.generation && this.running) this.activate(slot);
-        else slot.media.pause();
+        else if (!this.running || slot.phase === 'idle') slot.media.pause();
       }, fail);
     } catch {
       fail();
@@ -210,6 +294,11 @@ export class StreamedOst {
   private activate(slot: Slot): void {
     clearTimeout(slot.cleanup);
     slot.phase = 'playing';
+    if (slot.id && this.playlist.includes(slot.id)) this.lastPeace = slot.id;
+    else {
+      this.peaceTrack = undefined;
+      this.preferAge = true;
+    }
     this.ramp(slot, 1, OST_CROSSFADE_SECONDS);
     this.notify(true);
     for (const other of this.slots) {
@@ -247,6 +336,8 @@ export class StreamedOst {
   private park(slot: Slot, rewind: boolean): void {
     clearTimeout(slot.cleanup);
     slot.generation++;
+    slot.events?.abort();
+    slot.events = undefined;
     slot.phase = 'idle';
     slot.media.onerror = null;
     slot.media.pause();

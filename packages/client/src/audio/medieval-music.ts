@@ -88,6 +88,7 @@ export class MedievalMusic {
       this.motif = this.nextMotif;
       this.age = age;
     }
+    this.ost.setAge(age);
     this.ost.setCiv(civId);
   }
 

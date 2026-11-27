@@ -1,6 +1,7 @@
 import { GAIA_PLAYER_ID, PassabilityDomain, type MapDocument, type MapTemplateDef } from '@empire/contracts';
 import { BASE_CONTENT_PACK } from '@empire/data';
 import type { SeededRng } from '@empire/math';
+import { bedResource, blendResourceBeds, canSettle, habitatScore, hasHabitat } from './habitat.js';
 
 const footprints = new Map(BASE_CONTENT_PACK.entities.map(def => [def.id, def.footprint]));
 
@@ -70,6 +71,11 @@ export class RmsBoard {
         if (this.reserved[i] && !(allowReserved && !footprint.blocksMovement)) return false;
       }
     }
+    const tile = y * width + x;
+    if (hasHabitat(id)) {
+      if (protect ? !canSettle(this, id, tile) : habitatScore(this, id, tile) < 0) return false;
+      bedResource(this, id, tile);
+    }
     placements.push({ defId: id, ownerId: GAIA_PLAYER_ID, tileX: x, tileY: y, facingMilliDeg: this.facing.nextInt(0, 359) * 1000 });
     for (let dy = 0; dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
@@ -101,6 +107,7 @@ export class RmsBoard {
 
   finish(): MapDocument {
     this.map.placements = this.map.placements.filter((p, i) => this.placementAt[p.tileY * this.map.width + p.tileX] === i + 1);
+    blendResourceBeds(this);
     return this.map;
   }
 }

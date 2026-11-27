@@ -2,6 +2,8 @@ import type { SeededRng } from '@empire/math';
 import { BASE_CONTENT_PACK } from '@empire/data';
 import { RmsLayoutError, type RmsBoard } from './board.js';
 import { culturalTree, paintCulturalLandscape } from './cultural-maps.js';
+import { habitatScore } from './habitat.js';
+import { placeBoars } from './ecology.js';
 import { placeOasisResources } from './resources.js';
 import { paintLandscape as paintClassicLandscape } from './epic-templates.js';
 import { paintExtremeLand, placeCraterVeins, plantBlackForest } from './extreme-land.js';
@@ -77,10 +79,12 @@ function mineBasin(board: RmsBoard, rng: SeededRng, buffer: Uint8Array): void {
         const i = y * width + x;
         if (buffer[i] || board.reserved[i] || board.occupied[i]) continue;
         if (board.local[i] && playerStarts.some(s => (x - s.tileX) ** 2 + (y - s.tileY) ** 2 <= 36)) continue;
+        const geology = habitatScore(board, vein.id, i);
+        if (geology < 0) continue;
         const dx = x - vein.x;
         const dy = y - vein.y;
         const margin = r2 > radius * radius ? 8192 : 0;
-        candidates.push({ x, y, score: margin + (dx * dx + 2 * dy * dy) * 4 + rng.nextInt(0, 7) });
+        candidates.push({ x, y, score: margin + (dx * dx + 2 * dy * dy) * 4 - geology * 4 + rng.nextInt(0, 7) });
       }
     }
     candidates.sort((a, b) => a.score - b.score || a.y - b.y || a.x - b.x);
@@ -128,6 +132,8 @@ export function placeNeutralLandscape(board: RmsBoard, rng: SeededRng): void {
     }
   }
   if (board.template.id === 'black_forest_maze') {
+    // Reserve two foraging clearings per village before the dense canopy closes.
+    placeBoars(board, rng.fork(1));
     plantBlackForest(board, rng, buffer);
     return;
   }
@@ -218,8 +224,8 @@ export function fillCompactForestEdges(board: RmsBoard, rng: SeededRng): void {
   parent[road] = road;
   let current = [road], next: number[] = [], visited = 0;
   function canPlant(i: number): boolean {
-    return !keep[i] && !board.occupied[i] && (terrain[i] === 'grass' || terrain[i] === 'meadow' ||
-      (terrain[i] === 'dirt' && !board.reserved[i]));
+    return !keep[i] && !board.occupied[i] &&
+      habitatScore(board, terrain[i] === 'meadow' ? 'pine_tree' : 'oak_tree', i) >= 0;
   }
   // Crossing a potential forest tile costs one, following any existing
   // clearing costs zero. One trail can thus serve a whole shoreline or village.
@@ -243,8 +249,8 @@ export function fillCompactForestEdges(board: RmsBoard, rng: SeededRng): void {
       keep[parent[i]!] = 1;
     } else {
       board.reserved[i] = 0;
-      board.place(terrain[i] === 'meadow' ? 'pine_tree' : 'oak_tree', i % width, Math.floor(i / width));
-      trees++;
+      if (board.place(terrain[i] === 'meadow' ? 'pine_tree' : 'oak_tree', i % width, Math.floor(i / width))) trees++;
+      else keep[parent[i]!] = 1;
     }
   }
 }

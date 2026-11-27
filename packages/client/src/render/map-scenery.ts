@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { MapDocument, TerrainType } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 import type { TerrainRig } from './terrain-builder.js';
+import type { NaturalGround } from './natural-ground.js';
 import type { FogSubject, SceneryFog } from './scenery-fog.js';
 import type { RiverReflections } from './river-reflections.js';
 import { buildRiverbankProps } from './riverbank-props.js';
@@ -43,7 +44,7 @@ export class MapScenery {
   private fogVersion = -1;
 
   constructor(scene: THREE.Scene, map: MapDocument, assets: AssetManager, private readonly terrain: TerrainRig,
-    private readonly fog: SceneryFog, private readonly reflections: RiverReflections, biome?: Biome) {
+    private readonly fog: SceneryFog, private readonly reflections: RiverReflections, biome?: Biome, ground?: NaturalGround) {
     this.group.name = 'Map scenery';
     scene.add(this.group);
     const props = new Map<string, Prop>();
@@ -62,13 +63,14 @@ export class MapScenery {
     const occupied = scatter(map, terrain, props, biome);
     this.bank = buildRiverbankProps(map, terrain, occupied);
     this.group.add(this.bank.group);
-    for (const [id, { template, poses }] of props) {
+    for (const [id, { template, poses, size }] of props) {
       if (!poses.length) continue;
       this.batches.push(new SceneryInstances(this.group, id, template, poses, map.width, fog, id !== flowers));
       if (id === flowers) continue;
       // The water pass projects individual bank silhouettes. Only potential riverbank
       // sources need a lightweight proxy; none of these clones enter the beauty scene.
       for (const matrix of poses) {
+        ground?.prop(id,matrix,size);
         const x = Math.floor(matrix.elements[12]!), z = Math.floor(matrix.elements[14]!);
         if (!nearWater(map, x, z)) continue;
         const proxy = new THREE.Group();

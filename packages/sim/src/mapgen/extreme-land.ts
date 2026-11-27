@@ -1,6 +1,7 @@
 import { BASE_CONTENT_PACK } from '@empire/data';
 import { cosDegMilli, sinDegMilli, type SeededRng } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
+import { canSettle, habitatScore } from './habitat.js';
 import { noiseField } from './noise.js';
 import { needsForestBanks } from './starts.js';
 
@@ -49,7 +50,7 @@ export function placeCompactGlades(board: RmsBoard, rng: SeededRng): void {
         const x = s.tileX + inward*dx, y = s.tileY + dy, d = dx*dx + dy*dy;
         if (y < 0 || y >= height || d < 121 || d > 324) continue;
         const t = y*width+x;
-        if (board.occupied[t] || board.reserved[t] || terrain[t] === 'deep_water' || terrain[t] === 'shallow_water' ||
+        if (board.occupied[t] || board.reserved[t] || !canSettle(board, 'wild_boar', t) ||
             playerStarts.some(other => other !== s && (other.tileX-x)**2 + (other.tileY-y)**2 <= d)) continue;
         candidates.push({ t, score: (dx-13)**2 + dy*dy });
       }
@@ -66,6 +67,8 @@ export function placeCompactGlades(board: RmsBoard, rng: SeededRng): void {
         if (board.occupied[t] || board.reserved[t] || terrain[t] === 'deep_water' || terrain[t] === 'shallow_water') dry = false;
       }
       if (!dry) continue;
+      if (!canSettle(board, 'rich_gold_mine', y * width + x - 1) &&
+          !canSettle(board, 'rich_gold_mine', y * width + x + 1)) continue;
       const clearance = Math.min(...playerStarts.map(s => (s.tileX-x)**2 + (s.tileY-y)**2));
       candidates.push({ x, y, clearance, spread: width*width + height*height, tie: rng.nextUint32() });
     }
@@ -82,7 +85,8 @@ export function placeCompactGlades(board: RmsBoard, rng: SeededRng): void {
       if (priority > score || priority === score && cell.tie < best!.tie) { best = cell; score = priority; }
     }
     if (!best) throw new RmsLayoutError('No space for a hidden forest clearing on ' + board.map.id);
-    const side = rng.nextInt(0, 1) ? 1 : -1;
+    let side = rng.nextInt(0, 1) ? 1 : -1;
+    if (!canSettle(board, 'rich_gold_mine', best.y * width + best.x + side)) side = -side;
     board.place('relic', best.x-side, best.y, true);
     board.place('rich_gold_mine', best.x+side, best.y, true);
     for (const cell of candidates) cell.spread = Math.min(cell.spread, (cell.x-best.x)**2 + (cell.y-best.y)**2);
@@ -113,7 +117,10 @@ export function paintExtremeLand(board: RmsBoard, rng: SeededRng): void {
       const home = board.local[i];
       if (home) {
         const s = playerStarts[home-1]!;
-        z = Math.min(z, Math.max(1, Math.max(Math.abs(s.tileX-x), Math.abs(s.tileY-y))-5));
+        // The crater's high rim needs a level shelf for the whole berry patch,
+        // including its four immediate neighbours, before the first uphill step.
+        const apron = crater ? 8 : 5;
+        z = Math.min(z, Math.max(1, Math.max(Math.abs(s.tileX-x), Math.abs(s.tileY-y)) - apron));
       }
       elevation[i] = z;
       terrain[i] = crater && (z === 0 || z >= 3 && grain > 95) ? 'rock' : grain > 148 ? 'grass' : 'meadow';
@@ -189,7 +196,8 @@ export function plantBlackForest(board: RmsBoard, rng: SeededRng, buffer: Uint8A
     // The TC's existing gate reservation remains open. The rest of its level
     // six-tile apron can meet the forest edge without changing the terrain.
     if (compact && board.local[i] && terrain[i] === 'grass') board.woodland[i] ||= 1;
-    if (buffer[i] || board.reserved[i] || board.occupied[i]) board.woodland[i] = 0;
+    if (buffer[i] || board.reserved[i] || board.occupied[i] || (board.woodland[i] &&
+        habitatScore(board, board.woodland[i] === 1 ? 'pine_tree' : 'oak_tree', i) < 0)) board.woodland[i] = 0;
     if (board.woodland[i]) trees++;
   }
   // Open settlement valleys outwards from already accessible gates. Stopping
@@ -200,7 +208,8 @@ export function plantBlackForest(board: RmsBoard, rng: SeededRng, buffer: Uint8A
   // the final land flood certifies (and cuts through) these secondary stands.
   for (let i = 0; !compact && trees < target && i < area; i++) {
     if (!board.reserved[i] || board.occupied[i] || buffer[i] ||
-        (terrain[i] !== 'grass' && terrain[i] !== 'meadow')) continue;
+        (terrain[i] !== 'grass' && terrain[i] !== 'meadow') ||
+        habitatScore(board, terrain[i] === 'grass' ? 'oak_tree' : 'pine_tree', i) < 0) continue;
     const x = i % width, y = Math.floor(i/width), s = playerStarts[board.local[i]! - 1];
     if (s && (x - s.tileX)**2 + (y - s.tileY)**2 <= 36) continue;
     board.reserved[i] = 0;

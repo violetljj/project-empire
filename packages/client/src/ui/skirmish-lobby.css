@@ -1,0 +1,68 @@
+.lobby-dialog .lobby-caption {
+  gap: 3px;
+  padding: 35px 11px 9px;
+  background: linear-gradient(180deg, transparent, rgb(32 28 24 / .20) 20%,
+    rgb(32 27 23 / .76) 52%, rgb(26 23 20 / .96) 100%);
+}
+.lobby-dialog .lobby-caption strong { color: #fff3db; }
+.lobby-dialog .lobby-caption small {
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: #f1dbb4;
+  text-shadow: 0 1px 2px #281e14;
+}
+
+.lobby-dialog .lobby-dossier { row-gap: 10px; }
+.lobby-traits { grid-column: 1 / -1; display: grid; gap: 7px; min-width: 0; }
+.lobby-traits ul:empty { display: none; }
+.lobby-traits .civ-signature-rule {
+  border-color: #aa8141;
+  color: #ffe6aa;
+  background: linear-gradient(110deg, #4c3922, #302921);
+  box-shadow: inset 0 1px rgb(255 229 166 / .11);
+  font-weight: 650;
+}
+.lobby-traits .civ-signature-rule::before {
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin: 0 6px 2px 0;
+  background: #e8be72;
+  transform: rotate(45deg);
+}
+.lobby-traits .civ-passive {
+  padding-inline: 7px;
+  color: #dad8d2;
+  border-color: rgb(179 188 202 / .20);
+  background: rgb(160 173 190 / .07);
+}
+.lobby-traits .civ-economic {
+  color: #dbdec8;
+  border-color: rgb(176 186 132 / .25);
+  background: rgb(170 182 127 / .08);
+}
+
+@media (min-width: 761px) {
+  .lobby-dialog .lobby-order-fields {
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 9px;
+    padding: 15px clamp(14px, 1.55vw, 22px) 22px;
+    scroll-padding-block: 8px 22px;
+  }
+  .lobby-dialog .lobby-field { gap: 4px; letter-spacing: .06em; color: var(--ivory-dim); }
+  .lobby-dialog .lobby-field legend { margin-bottom: 4px; color: var(--gold); }
+  .lobby-dialog .lobby-row-inline { gap: 6px 10px; }
+  .lobby-dialog .lobby-field > select, .lobby-dialog .lobby-seed input { height: 32px; padding-block: 3px; }
+  .lobby-dialog .lobby-launch { position: relative; padding-block: 9px 12px; }
+  .lobby-dialog .lobby-launch::before {
+    content: '';
+    position: absolute;
+    inset: -12px 0 100%;
+    pointer-events: none;
+    background: linear-gradient(transparent, var(--base-1));
+  }
+}

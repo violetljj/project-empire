@@ -3,6 +3,7 @@ import { cosDegMilli, sinDegMilli } from '@empire/math';
 import { RmsLayoutError, type RmsBoard } from './board.js';
 import { isCompactBlackForest } from './extreme-land.js';
 import { placeCulturalSites } from './cultural-maps.js';
+import { canSettle, hasHabitat } from './habitat.js';
 
 const objectives = BASE_CONTENT_PACK.entities.filter(def =>
   def.isTradeWaystation || (def.gatherRateMultiplierPct ?? 100) > 100);
@@ -32,14 +33,16 @@ function landmark(board: RmsBoard, id: string, w: number, h: number, anchorX: nu
       board.reserved.fill(1, row * width + x - 1, row * width + x + w + 1);
     }
   }
+  const fits = (x: number, y: number) => clear(board, x, y, w, h) && awayFromHome(x, y) &&
+    (!hasHabitat(id) || canSettle(board, id, y * width + x)) && (!qualifies || qualifies(x, y));
   for (let ring = 0; ring < width + height; ring++) {
     for (let dx = -ring; dx <= ring; dx++) {
       const x = anchorX + dx, dy = ring - Math.abs(dx);
       for (const y of dy === 0 ? [anchorY] : [anchorY - dy, anchorY + dy]) {
-        if (!clear(board, x, y, w, h) || !awayFromHome(x, y) || (qualifies && !qualifies(x, y))) continue;
+        if (!fits(x, y)) continue;
         const mx = width - w - x, my = height - h - y;
         if (pair && (Math.abs(x - mx) < w + 2 && Math.abs(y - my) < h + 2 ||
-            !clear(board, mx, my, w, h) || !awayFromHome(mx, my) || (qualifies && !qualifies(mx, my)))) continue;
+            !fits(mx, my))) continue;
         stamp(x, y);
         if (pair) stamp(mx, my);
         return;

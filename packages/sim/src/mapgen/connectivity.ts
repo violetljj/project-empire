@@ -288,6 +288,15 @@ function grade(board: RmsBoard, roads: Uint8Array, original: Uint8Array): void {
   const { width, elevation, terrain, playerStarts } = board.map;
   const count = original.length;
   const lower = new Uint8Array(count);
+  // A blocked trunk is still part of the hillside. Include its original
+  // one-step edges and the zero-step edges of berry beds when cutting passes.
+  const roots = new Uint8Array(count);
+  for (const p of board.map.placements) {
+    const i = p.tileY * width + p.tileX;
+    if (!board.occupied[i]) continue;
+    if (p.defId === 'berry_bush') roots[i] = 2;
+    else if (p.defId.endsWith('_tree') || p.defId === 'bamboo_grove') roots[i] = 1;
+  }
   const high: number[][] = Array.from({ length: 6 }, () => []);
   const low: number[][] = Array.from({ length: 6 }, () => []);
   function pin(i: number): void {
@@ -306,31 +315,36 @@ function grade(board: RmsBoard, roads: Uint8Array, original: Uint8Array): void {
     const i = p.tileY * width + p.tileX;
     if (board.protected[i] && board.occupied[i]) pin(i);
   }
-  const edge = (a: number, b: number) => walkable(board, b) &&
-    (Math.abs(original[a]! - original[b]!) <= 1 || !!(roads[a] && roads[b]));
-  for (let z = 5; z > 1; z--) {
+  function edgeCost(a: number, b: number): number {
+    const delta = Math.abs(original[a]! - original[b]!);
+    if ((roots[a] === 2 || roots[b] === 2) && delta === 0) return 0;
+    if ((roots[a] || roots[b]) && delta <= 1) return 1;
+    return walkable(board, a) && walkable(board, b) && (delta <= 1 || roads[a] && roads[b]) ? 1 : 6;
+  }
+  for (let z = 5; z > 0; z--) {
     for (const i of high[z]!) {
       if (lower[i] !== z) continue;
       adjacent(i, width, count, n => {
-        if (lower[n]! >= z - 1 || !edge(i, n)) return;
-        lower[n] = z - 1;
-        high[z - 1]!.push(n);
+        const floor = z - edgeCost(i, n);
+        if (lower[n]! >= floor) return;
+        lower[n] = floor;
+        high[floor]!.push(n);
       });
     }
   }
   for (let i = 0; i < count; i++) {
-    if (!walkable(board, i)) continue;
     const z = Math.max(original[i]!, lower[i]!);
     elevation[i] = z;
     low[z]!.push(i);
   }
-  for (let z = 0; z < 5; z++) {
+  for (let z = 0; z <= 5; z++) {
     for (const i of low[z]!) {
       if (elevation[i] !== z) continue;
       adjacent(i, width, count, n => {
-        if (elevation[n]! <= z + 1 || !edge(i, n)) return;
-        elevation[n] = z + 1;
-        low[z + 1]!.push(n);
+        const ceiling = z + edgeCost(i, n);
+        if (elevation[n]! <= ceiling) return;
+        elevation[n] = ceiling;
+        low[ceiling]!.push(n);
       });
     }
   }
