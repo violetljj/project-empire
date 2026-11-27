@@ -94,6 +94,7 @@ export const EntityRenderStateSchema = z.object({
   stealthed: z.boolean().optional(),
   stakeSlowed: z.boolean().optional(),
   frozenLocked: z.boolean().optional(),
+  mountedOnWallId: z.number().int().optional(),
 });
 export type EntityRenderState = z.infer<typeof EntityRenderStateSchema>;
 
@@ -239,6 +240,8 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     playerId: z.number().int(),
     x: z.number().int(),
     y: z.number().int(),
+    intent: z.enum(['ping', 'attack', 'defend', 'resources']).optional(),
+    note: z.string().optional(),
   }),
   z.object({
     type: z.literal('victory_countdown_started'),
@@ -317,6 +320,14 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     entityId: z.number().int(),
     ownerId: z.number().int(),
     turretId: TurretUpgradeIdSchema,
+  }),
+  z.object({
+    type: z.literal('tactical_callout'),
+    tick: z.number().int(),
+    kind: z.enum(['ambush', 'charge', 'brace', 'stakes', 'wall_breach']),
+    x: z.number().int(),
+    y: z.number().int(),
+    value: z.number().int().optional(),
   }),
 ]);
 export type SimEvent = z.infer<typeof SimEventSchema>;

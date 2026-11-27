@@ -33,12 +33,16 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     entityIds: z.array(z.number().int().min(1)).min(1),
     target: Vec2iSchema,
     formation: FormationTypeSchema.optional(),
+    lineEnd: Vec2iSchema.optional(),
+    facingMilliDeg: z.number().int().optional(),
   }),
   BaseCommandSchema.extend({
     type: z.literal('attack_move'),
     entityIds: z.array(z.number().int().min(1)).min(1),
     target: Vec2iSchema,
     formation: FormationTypeSchema.optional(),
+    lineEnd: Vec2iSchema.optional(),
+    facingMilliDeg: z.number().int().optional(),
   }),
   BaseCommandSchema.extend({
     type: z.literal('attack_target'),
@@ -159,6 +163,8 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
   BaseCommandSchema.extend({
     type: z.literal('map_flare'),
     target: Vec2iSchema,
+    intent: z.enum(['ping', 'attack', 'defend', 'resources']).optional(),
+    note: z.string().max(120).optional(),
   }),
   BaseCommandSchema.extend({
     type: z.literal('set_player_autopilot'),

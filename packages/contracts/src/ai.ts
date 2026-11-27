@@ -37,6 +37,15 @@ export interface VisibleEntityView {
   stealthed?: boolean;
 }
 
+export interface AlliedFlareView {
+  tick: number;
+  playerId: PlayerId;
+  intent: 'ping' | 'attack' | 'defend' | 'resources';
+  x: number;
+  y: number;
+  note?: string;
+}
+
 /**
  * Fog-of-war-respecting read-only view exposed to IAIController.
  * Guarantees AI cannot cheat by inspecting unexplored enemy state.
@@ -73,6 +82,7 @@ export interface PlayerView {
   treatyRemainingTicks?: number;
   startingAge?: AgeId;
   startingResourcesMode?: StartingResourcesMode;
+  alliedFlares?: readonly AlliedFlareView[];
 }
 
 export interface IAIController {

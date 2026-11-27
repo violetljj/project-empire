@@ -705,6 +705,10 @@ export class WorldRenderer {
     this.post.render();
   }
 
+  updateFormationPreview(_start?: { x: number; z: number }, _end?: { x: number; z: number }, _count?: number): void {
+    // Implemented in M14 render polish (TASK-133)
+  }
+
   dispose(): void {
     this.seasons?.dispose();
     this.queuePaths.dispose();
