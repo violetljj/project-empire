@@ -30,7 +30,12 @@ function clearsTile(a: Vec2i, b: Vec2i, left: number, top: number, radius: numbe
       const along = px * dx + py * dy;
       if (along <= 0 || along >= lengthSq) continue;
       const cross = px * dy - py * dx;
-      if (cross * cross < r2 * lengthSq) return false;
+      const lhs = cross * cross, rhs = r2 * lengthSq;
+      if (lhs < rhs) return false;
+      // Only long, almost exactly tangent rays can exhaust 53-bit integer
+      // precision. An equality after rounding then needs the exact tie break.
+      if (lhs === rhs && !Number.isSafeInteger(rhs) &&
+          BigInt(cross) ** 2n < BigInt(r2) * BigInt(lengthSq)) return false;
     }
   }
   return true;
@@ -38,22 +43,37 @@ function clearsTile(a: Vec2i, b: Vec2i, left: number, top: number, radius: numbe
 
 export function clearSweep(nav: NavGrid, a: Vec2i, b: Vec2i, profile: TravelProfile): boolean {
   const { mask, team, radius, excludedTiles } = profile;
+  if (!excludedTiles) {
+    const x0 = milliToTile(Math.min(a.x, b.x) - radius), x1 = milliToTile(Math.max(a.x, b.x) + radius);
+    const y0 = milliToTile(Math.min(a.y, b.y) - radius), y1 = milliToTile(Math.max(a.y, b.y) + radius);
+    if (nav.inBounds(x0, y0) && nav.inBounds(x1, y1)) {
+      let clear = true;
+      for (let cy = y0 >> 4; clear && cy <= (y1 >> 4); cy++) {
+        for (let cx = x0 >> 4; cx <= (x1 >> 4); cx++) {
+          if (!nav.openChunk(cx, cy, mask)) { clear = false; break; }
+        }
+      }
+      if (clear) return true;
+    }
+  }
   if (!nav.canTravel(a, b, mask, team, excludedTiles)) return false;
-  // Small slabs keep both the obstacle scan and the squared products bounded.
+  // Slabs bound the broad phase. Against each obstacle test the original ray:
+  // rounding a slab endpoint into milli-tiles must never change its clearance.
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / (2 * MILLI_TILE)));
+  const pad = n === 1 ? radius : radius + 1;
   let prev = a;
   for (let k = 1; k <= n; k++) {
     const end = k === n ? b : { x: a.x + Math.trunc(dx * k / n), y: a.y + Math.trunc(dy * k / n) };
-    const x0 = milliToTile(Math.min(prev.x, end.x) - radius);
-    const x1 = milliToTile(Math.max(prev.x, end.x) + radius);
-    const y0 = milliToTile(Math.min(prev.y, end.y) - radius);
-    const y1 = milliToTile(Math.max(prev.y, end.y) + radius);
+    const x0 = milliToTile(Math.min(prev.x, end.x) - pad);
+    const x1 = milliToTile(Math.max(prev.x, end.x) + pad);
+    const y0 = milliToTile(Math.min(prev.y, end.y) - pad);
+    const y1 = milliToTile(Math.max(prev.y, end.y) + pad);
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
         if (!nav.isWalkable(tx, ty, mask, team, excludedTiles) &&
-            !clearsTile(prev, end, tx * MILLI_TILE, ty * MILLI_TILE, radius)) return false;
+            !clearsTile(a, b, tx * MILLI_TILE, ty * MILLI_TILE, radius)) return false;
       }
     }
     prev = end;

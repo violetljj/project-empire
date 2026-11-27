@@ -15,6 +15,7 @@ export class PostmatchModal {
     private readonly registry: ContentRegistry,
     private readonly sound: Pick<SoundEngine, 'playVictoryFanfare'>,
     onRematch: () => void,
+    onHome: () => void,
   ) {
     this.root.innerHTML = `
       <section class="campaign-book postmatch-book">
@@ -22,17 +23,19 @@ export class PostmatchModal {
           <span class="postmatch-seal"></span><h2 id="postmatch-title"></h2>
           <p class="postmatch-outcome"></p>
         </header>
-        <div class="postmatch-scores">
+        <div class="postmatch-scores" tabindex="0" role="region" aria-label="最终积分">
           <table aria-label="各势力最终积分排名">
             <thead><tr><th scope="col">名次</th><th scope="col">势力</th><th scope="col">时代</th>
               <th scope="col">积分</th><th scope="col">状态</th></tr></thead><tbody></tbody>
           </table>
         </div>
         <footer class="postmatch-actions">
-          <button type="button" data-watch>留场观战</button><button type="button" data-rematch>再来一局</button>
+          <button type="button" data-home>返回主页</button><button type="button" data-watch>留场观战</button>
+          <button type="button" data-rematch>再来一局</button>
         </footer>
       </section>`;
     this.root.querySelector('[data-watch]')!.addEventListener('click', () => this.hide());
+    this.root.querySelector('[data-home]')!.addEventListener('click', () => { this.hide(); onHome(); });
     this.root.querySelector('[data-rematch]')!.addEventListener('click', () => { this.hide(); onRematch(); });
   }
 
@@ -65,13 +68,14 @@ export class PostmatchModal {
       dot.style.setProperty('--seat-color', TEAM_COLORS[player.colorIndex] ?? 'var(--gold)');
       faction.append(dot, this.registry.civilizations.get(player.civId)?.displayName ?? player.civId);
       const seat = document.createElement('small');
-      seat.textContent = `${player.playerId + 1} 号${player.playerId === viewer.playerId ? ' · 我方' : ''}`;
+      seat.textContent = `${player.playerId + 1} 号 · 第 ${player.team + 1} 队${player.playerId === viewer.playerId ? ' · 我方' : ''}`;
       faction.appendChild(seat);
       row.insertCell().textContent = this.registry.ages.get(player.age)?.displayName ?? player.age;
       row.insertCell().textContent = String(player.score);
       row.insertCell().textContent = player.defeated ? '已淘汰' : '存活';
     }
     this.root.showModal();
+    this.root.querySelector('.postmatch-scores')!.scrollTop = 0;
     this.sound.playVictoryFanfare(won);
   }
 }

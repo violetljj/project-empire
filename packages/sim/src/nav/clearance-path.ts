@@ -14,15 +14,17 @@ const MOVES = [
  * tunnel, while the line between those rows leaves 1000 milli-tiles per side.
  * Every graph edge and every returned shortcut passes the movement sweep.
  */
-export function findClearancePath(nav: NavGrid, start: Vec2i, goal: Vec2i, profile: TravelProfile): Vec2i[] {
-  const resolved = nav.resolveGoal(goal, profile.mask, profile.team);
-  if (!resolved || !clearSweep(nav, start, start, profile)) return [];
-  const end = standingPoint(nav, resolved, profile);
-  if (!end) return [];
-  if (clearSweep(nav, start, end, profile)) return [end];
-
-  const width = 2 * nav.width + 1;
-  const height = 2 * nav.height + 1;
+function latticePath(nav: NavGrid, start: Vec2i, end: Vec2i, profile: TravelProfile, local = false): Vec2i[] {
+  // A tile-centre path can clip the inside of a single corner. Repair that
+  // edge in its own small window before falling back to a whole-map search.
+  const ax = Math.floor(start.x / HALF_TILE), ay = Math.floor(start.y / HALF_TILE);
+  const bx = Math.floor(end.x / HALF_TILE), by = Math.floor(end.y / HALF_TILE);
+  const left = local ? Math.max(0, Math.min(ax, bx) - 4) : 0;
+  const top = local ? Math.max(0, Math.min(ay, by) - 4) : 0;
+  const right = local ? Math.min(2 * nav.width, Math.max(ax, bx) + 5) : 2 * nav.width;
+  const bottom = local ? Math.min(2 * nav.height, Math.max(ay, by) + 5) : 2 * nav.height;
+  const width = right - left + 1;
+  const height = bottom - top + 1;
   const distances = new Int32Array(width * height).fill(0x3fffffff);
   const previous = new Int32Array(width * height);
   const closed = new Uint8Array(width * height);
@@ -33,7 +35,7 @@ export function findClearancePath(nav: NavGrid, start: Vec2i, goal: Vec2i, profi
   let entries = 0;
 
   function enqueue(x: number, y: number, cost: number, parent: number): void {
-    const id = y * width + x;
+    const id = (y - top) * width + x - left;
     const dx = Math.abs(x - goalX);
     const dy = Math.abs(y - goalY);
     const score = cost + 10 * Math.max(dx, dy) + 4 * Math.min(dx, dy);
@@ -46,7 +48,7 @@ export function findClearancePath(nav: NavGrid, start: Vec2i, goal: Vec2i, profi
   }
 
   function position(id: number): Vec2i {
-    return { x: (id % width) * HALF_TILE, y: Math.floor(id / width) * HALF_TILE };
+    return { x: (left + id % width) * HALF_TILE, y: (top + Math.floor(id / width)) * HALF_TILE };
   }
 
   // Connect the exact sub-tile origin to the surrounding lattice vertices.
@@ -68,24 +70,16 @@ export function findClearancePath(nav: NavGrid, start: Vec2i, goal: Vec2i, profi
       const path = [end];
       for (let node = id; node >= 0; node = previous[node]!) path.push(position(node));
       path.reverse();
-      const result: Vec2i[] = [];
-      let anchor = start;
-      for (let i = 1; i < path.length; i++) {
-        if (clearSweep(nav, anchor, path[i]!, profile)) continue;
-        anchor = path[i - 1]!;
-        result.push(anchor);
-      }
-      result.push(end);
-      return result;
+      return pull(nav, start, path, profile);
     }
 
-    const x = id % width;
-    const y = Math.floor(id / width);
+    const x = left + id % width;
+    const y = top + Math.floor(id / width);
     for (const [dx, dy, weight] of MOVES) {
       const nx = x + dx;
       const ny = y + dy;
-      if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
-      const next = ny * width + nx;
+      if (nx < left || nx > right || ny < top || ny > bottom) continue;
+      const next = (ny - top) * width + nx - left;
       const cost = distances[id]! + weight;
       if (closed[next] || cost >= distances[next]!) continue;
       const q = { x: nx * HALF_TILE, y: ny * HALF_TILE };
@@ -93,4 +87,61 @@ export function findClearancePath(nav: NavGrid, start: Vec2i, goal: Vec2i, profi
     }
   }
   return [];
+}
+
+// Check every returned shortcut, but avoid sweeping a 200-tile ray once per
+// tile in a long straight run. A nonmonotone bend may give a shorter shortcut
+// than optimal; the visibility check on the chosen endpoint is authoritative.
+function pull(nav: NavGrid, from: Vec2i, points: Vec2i[], profile: TravelProfile): Vec2i[] {
+  const result: Vec2i[] = [];
+  let anchor = from;
+  for (let first = 0; first < points.length;) {
+    if (!clearSweep(nav, anchor, points[first]!, profile)) return [];
+    let last = first;
+    if (points.length - first < 48) {
+      while (last + 1 < points.length && clearSweep(nav, anchor, points[last + 1]!, profile)) last++;
+    } else {
+      let blocked = points.length;
+      for (let stride = 1; last + 1 < points.length; stride *= 2) {
+        const candidate = Math.min(points.length - 1, first + stride);
+        if (!clearSweep(nav, anchor, points[candidate]!, profile)) { blocked = candidate; break; }
+        last = candidate;
+      }
+      while (last + 1 < blocked) {
+        const middle = (last + blocked) >> 1;
+        if (clearSweep(nav, anchor, points[middle]!, profile)) last = middle;
+        else blocked = middle;
+      }
+    }
+    anchor = points[last]!;
+    result.push(anchor);
+    first = last + 1;
+  }
+  return result;
+}
+
+export function findClearancePath(nav: NavGrid, start: Vec2i, goal: Vec2i, profile: TravelProfile,
+                                  guide?: Vec2i[]): Vec2i[] {
+  const resolved = nav.resolveGoal(goal, profile.mask, profile.team);
+  if (!resolved || !clearSweep(nav, start, start, profile)) return [];
+  const end = standingPoint(nav, resolved, profile);
+  if (!end) return [];
+  if (!guide && clearSweep(nav, start, end, profile)) return [end];
+  const tiles = guide ?? nav.findPath(start, end, profile.mask, undefined, profile.team, false);
+  if (!tiles.length) return [];
+  const points: Vec2i[] = [];
+  let previous = start;
+  for (const tile of tiles) {
+    const point = standingPoint(nav, tile, profile);
+    if (!point) break;
+    if (!clearSweep(nav, previous, point, profile)) {
+      if (Math.abs(previous.x - point.x) > 2 * MILLI_TILE || Math.abs(previous.y - point.y) > 2 * MILLI_TILE) break;
+      const repair = latticePath(nav, previous, point, profile, true);
+      if (!repair.length) break;
+      points.push(...repair);
+    } else points.push(point);
+    previous = point;
+  }
+  if (previous.x === end.x && previous.y === end.y) return pull(nav, start, points, profile);
+  return latticePath(nav, start, end, profile);
 }

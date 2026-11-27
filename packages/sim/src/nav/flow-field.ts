@@ -1,6 +1,7 @@
 import type { Vec2i } from '@empire/contracts';
 import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { NavGrid } from './nav-grid.js';
+import { CHUNK_SIZE } from './hpa-pathfinder.js';
 
 // Octile costs and a fixed tie order. Diagonal travel requires both side tiles.
 const STEPS = [
@@ -13,7 +14,7 @@ export class FlowField {
   readonly revision: number;
   private readonly costs: Int32Array;
   private readonly settled: Uint8Array;
-  private readonly walkability: Uint8Array;
+  private readonly stride: number;
   // Dial's queue: the largest edge costs 14, so 15 buckets cannot alias live costs.
   private readonly buckets = Array.from({ length: 15 }, (): number[] => []);
   private cursor = 0;
@@ -26,66 +27,76 @@ export class FlowField {
     readonly team?: number,
   ) {
     this.revision = nav.revision;
-    const cells = nav.width * nav.height;
+    // The costs array doubles as a padded walkability mask. A blocked neighbour
+    // has cost -1, so it never accepts a relaxation, including at map edges.
+    this.stride = nav.width + 2;
+    const cells = this.stride * (nav.height + 2);
     this.costs = new Int32Array(cells).fill(-1);
     this.settled = new Uint8Array(cells);
-    this.walkability = new Uint8Array(cells);
-    this.costs[goalTile] = 0;
-    this.buckets[0]!.push(goalTile);
-  }
-
-  private open(x: number, y: number): boolean {
-    if (!this.nav.inBounds(x, y)) return false;
-    const id = this.nav.index(x, y);
-    let value = this.walkability[id]!;
-    if (value === 0) {
-      value = this.nav.isWalkable(x, y, this.mask, this.team) ? 1 : 2;
-      this.walkability[id] = value;
+    for (let top = 0; top < nav.height; top += CHUNK_SIZE) {
+      for (let left = 0; left < nav.width; left += CHUNK_SIZE) {
+        const free = nav.openChunk(left >> 4, top >> 4, mask);
+        const right = Math.min(left + CHUNK_SIZE, nav.width);
+        const bottom = Math.min(top + CHUNK_SIZE, nav.height);
+        for (let y = top; y < bottom; y++) {
+          const row = (y + 1) * this.stride + 1;
+          if (free) this.costs.fill(0x7fffffff, row + left, row + right);
+          else for (let x = left; x < right; x++) {
+            if (nav.isWalkable(x, y, mask, team)) this.costs[row + x] = 0x7fffffff;
+          }
+        }
+      }
     }
-    return value === 1;
+    const goal = this.paddedIndex(goalTile % nav.width, Math.floor(goalTile / nav.width));
+    this.costs[goal] = 0;
+    this.buckets[0]!.push(goal);
   }
 
-  private canStep(x: number, y: number, dx: number, dy: number): boolean {
-    return this.open(x + dx, y + dy)
-      && (dx === 0 || dy === 0 || (this.open(x + dx, y) && this.open(x, y + dy)));
-  }
-
-  private tileAt(point: Vec2i): number {
-    const x = milliToTile(point.x);
-    const y = milliToTile(point.y);
-    return this.nav.inBounds(x, y) ? this.nav.index(x, y) : -1;
+  private paddedIndex(x: number, y: number): number {
+    return (y + 1) * this.stride + x + 1;
   }
 
   /** 10 per straight tile, 14 per diagonal. Returns -1 for unreachable or stale fields. */
   distance(from: Vec2i): number {
     if (this.revision !== this.nav.revision) return -1;
-    const tile = this.tileAt(from);
-    if (tile < 0 || !this.open(milliToTile(from.x), milliToTile(from.y))) return -1;
-    // Stop once the caller has a final integration cost. Later callers resume this queue.
+    const x = milliToTile(from.x), y = milliToTile(from.y);
+    if (!this.nav.inBounds(x, y)) return -1;
+    const tile = this.paddedIndex(x, y);
+    const costs = this.costs;
+    if (costs[tile]! < 0) return -1;
+    const stride = this.stride;
+    const relax = (id: number, cost: number, bucket: number[]) => {
+      if (cost >= costs[id]!) return;
+      costs[id] = cost;
+      bucket.push(id);
+      this.pending++;
+    };
+    // Settle a whole cost bucket at a time; all its nodes share the same two
+    // destination buckets. Later queries resume exactly where this one stopped.
     while (this.pending > 0 && this.settled[tile] === 0) {
-      const bucket = this.buckets[this.cursor % this.buckets.length]!;
-      if (bucket.length === 0) {
-        this.cursor++;
-        continue;
+      const score = this.cursor, bucket = this.buckets[score % 15]!;
+      const straight = this.buckets[(score + 10) % 15]!;
+      const diagonal = this.buckets[(score + 14) % 15]!;
+      while (bucket.length) {
+        const id = bucket.pop()!;
+        this.pending--;
+        if (costs[id] !== score) continue;
+        this.settled[id] = 1;
+        const n = id - stride, e = id + 1, s = id + stride, w = id - 1;
+        relax(n, score + 10, straight);
+        relax(e, score + 10, straight);
+        relax(s, score + 10, straight);
+        relax(w, score + 10, straight);
+        // A diagonal may never cross the common corner of two solid cells.
+        if (costs[e]! >= 0 && costs[n]! >= 0) relax(n + 1, score + 14, diagonal);
+        if (costs[e]! >= 0 && costs[s]! >= 0) relax(s + 1, score + 14, diagonal);
+        if (costs[w]! >= 0 && costs[s]! >= 0) relax(s - 1, score + 14, diagonal);
+        if (costs[w]! >= 0 && costs[n]! >= 0) relax(n - 1, score + 14, diagonal);
+        if (id === tile) return score;
       }
-      const id = bucket.pop()!;
-      this.pending--;
-      if (this.costs[id] !== this.cursor || this.settled[id] === 1) continue;
-      this.settled[id] = 1;
-      const x = id % this.nav.width;
-      const y = Math.floor(id / this.nav.width);
-      for (const [dx, dy, edgeCost] of STEPS) {
-        if (!this.canStep(x, y, dx, dy)) continue;
-        const neighbor = this.nav.index(x + dx, y + dy);
-        const candidate = this.cursor + edgeCost;
-        const old = this.costs[neighbor]!;
-        if (old >= 0 && old <= candidate) continue;
-        this.costs[neighbor] = candidate;
-        this.buckets[candidate % this.buckets.length]!.push(neighbor);
-        this.pending++;
-      }
+      this.cursor++;
     }
-    return this.costs[tile]!;
+    return this.settled[tile] ? costs[tile]! : -1;
   }
 
   private downhill(tile: number): number {
@@ -93,18 +104,19 @@ export class FlowField {
     const y = Math.floor(tile / this.nav.width);
     const gx = this.goalTile % this.nav.width;
     const gy = Math.floor(this.goalTile / this.nav.width);
+    const origin = this.paddedIndex(x, y);
     let best = tile;
     let nearest = Number.MAX_SAFE_INTEGER;
     for (const [dx, dy, edgeCost] of STEPS) {
-      if (!this.canStep(x, y, dx, dy)) continue;
-      const next = this.nav.index(x + dx, y + dy);
-      if (this.settled[next] !== 1 || this.costs[next]! + edgeCost !== this.costs[tile]!) continue;
+      const neighbor = origin + dx + dy * this.stride;
+      if (this.settled[neighbor] !== 1 || this.costs[neighbor]! + edgeCost !== this.costs[origin]!) continue;
+      if (dx && dy && (this.costs[origin + dx]! < 0 || this.costs[origin + dy * this.stride]! < 0)) continue;
       const ex = gx - x - dx;
       const ey = gy - y - dy;
       const score = ex * ex + ey * ey;
       if (score < nearest) {
         nearest = score;
-        best = next;
+        best = this.nav.index(x + dx, y + dy);
       }
     }
     return best;

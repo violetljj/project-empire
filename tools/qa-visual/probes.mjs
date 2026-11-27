@@ -1,6 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { installBattlefieldSnapshot, readParadeEvidence } from './battlefield-snapshot.mjs';
+import { exerciseVillager, installVillagerProbe } from './villager.mjs';
 
 export async function installProbes(page) {
+  await page.addInitScript(installBattlefieldSnapshot);
+  await installVillagerProbe(page);
   await page.addInitScript(() => {
     // Observe the context the game requested. Acquiring our own context could
     // select a different renderer or make an uninitialized canvas look ready.
@@ -26,23 +30,51 @@ async function waitForState(page, readState, description, timeoutMs, arg) {
   throw new Error(`${description} timed out after ${timeoutMs} ms: ${JSON.stringify(state)}`);
 }
 
-export async function waitForGame(page) {
-  await waitForState(page, () => {
+export async function waitForGame(page, state = 'main') {
+  await waitForState(page, state => {
     const canvas = document.querySelector('#game-canvas');
     const context = window.__empireQaGameContext;
+    const webgl = Boolean(context && context.canvas === canvas && !context.isContextLost());
+    if (state === 'home') {
+      const home = document.querySelector('#home-screen')?.checkVisibility({ visibilityProperty: true });
+      return { ready: webgl && home, home, webgl };
+    }
     const population = document.querySelector('#res-pop')?.textContent ?? '';
     const map = document.querySelector('#map-scale')?.textContent ?? '';
-    const webgl = Boolean(context && context.canvas === canvas && !context.isContextLost());
     return { ready: webgl && /\d/.test(population) && /\d/.test(map), map, population, webgl };
-  }, 'Game canvas and first simulation snapshot', 20_000);
+  }, `${state} canvas and first simulation snapshot`, 20_000, state);
+  // Allow the normal dismissal transition to finish. A stuck splash is a scene failure with a screenshot.
+  await page.evaluate(async () => {
+    const fades = document.querySelector('#boot-splash.done')?.getAnimations() ?? [];
+    if (fades.length) await Promise.race([
+      Promise.allSettled(fades.map(animation => animation.finished)),
+      new Promise(resolve => setTimeout(resolve, 700)),
+    ]);
+  });
 }
 
-export async function showScenario(page, name) {
-  const openModal = await page.evaluate(() => document.querySelector('dialog[open]')?.id ?? '');
-  if (openModal) await page.press('Escape');
+// Runs in Chromium. The open attribute matters even when CSS makes a modal look transparent.
+function readScreenCover({ state, requireDialog = true }) {
+  const expected = { lobby: 'skirmish-lobby-modal', techtree: 'tech-tree-modal' }[state];
+  const openDialogs = [...document.querySelectorAll('dialog[open]')].map(dialog => dialog.id || '(unnamed)');
+  const splash = document.querySelector('#boot-splash');
+  const bootSplashVisible = Boolean(splash?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+    (splash && splash.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))));
+  const failures = [];
+  if (bootSplashVisible) failures.push('#boot-splash still covers the scene');
+  for (const id of openDialogs) {
+    if (id !== expected) failures.push('Unexpected open dialog: ' + (id === '(unnamed)' ? 'dialog[open]' : '#' + id + '[open]'));
+  }
+  if (expected && requireDialog && !openDialogs.includes(expected)) failures.push('Missing #' + expected + '[open]');
+  return { width: innerWidth, height: innerHeight, bootSplashVisible, openDialogs, failures };
+}
 
-  if (name === 'villager') await page.click('#btn-idle-vil');
-  else if (name === 'lobby') await page.click('#btn-lobby');
+export async function showScenario(page, name, previousState = 'main') {
+  const before = await page.evaluate(readScreenCover, { state: previousState, requireDialog: false });
+  if (before.failures.length) throw new Error(before.failures.join(', '));
+  if (before.openDialogs.length) await page.press('Escape');
+  if (name === 'villager') return exerciseVillager(page);
+  if (name === 'lobby') await page.click('#btn-lobby');
   else if (name === 'techtree') await page.press('t');
   else throw new Error(`Unknown HUD scenario: ${name}`);
 
@@ -51,41 +83,58 @@ export async function showScenario(page, name) {
       const el = document.querySelector(selector);
       return Boolean(el && el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
     };
-    if (scenario === 'villager') {
-      const title = document.querySelector('#sel-title')?.textContent ?? '';
-      const buildTabs = visible('#vil-build-tabs');
-      const commands = visible('#command-grid button');
-      return { ready: Boolean(title && visible('#selection-panel') && buildTabs && commands), title, buildTabs, commands };
-    }
     const lobby = scenario === 'lobby';
     const dialog = lobby ? '#skirmish-lobby-modal[open]' : '#tech-tree-modal[open]';
-    const civs = new Set(Array.from(document.querySelectorAll(`${dialog} button[data-civ]`), el => el.dataset.civ)).size;
+    const civs = new Set(Array.from(document.querySelectorAll(`${dialog} button[data-civ]`))
+      .filter(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map(el => el.dataset.civ)).size;
     const contents = visible(`${dialog} ${lobby ? '#lobby-launch-btn' : '.tt-card[data-kind="tech"]'}`);
     return { ready: visible(dialog) && contents && civs >= 8, dialog, civs, contents };
   }, `HUD state "${name}"`, 4_000, name);
 }
 
-export async function measure(page) {
-  return page.evaluate(async () => {
+export async function measure(page, state = 'main') {
+  const initial = await page.evaluate(readScreenCover, { state });
+  if (initial.failures.length) return initial;
+  const metrics = await page.evaluate(async state => {
     const failures = [];
+    const home = state === 'home';
+    const visible = el => Boolean(el?.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
     const topBar = document.querySelector('#top-bar');
-    const buttons = [...document.querySelectorAll('#top-bar button')].filter(el => el.getClientRects().length);
-    if (!topBar?.getClientRects().length || !buttons.length) failures.push('Missing visible #top-bar or controls');
-    let topBarOverflowPx = 0;
-    for (const el of topBar ? [topBar, ...buttons] : []) {
-      const bounds = el.getBoundingClientRect();
-      const overflow = Math.max(0, bounds.right - innerWidth, -bounds.left);
-      topBarOverflowPx = Math.max(topBarOverflowPx, overflow);
-      if (overflow > 1) {
-        const name = el.id ? `#${el.id}` : `button[${el.title || el.textContent.trim()}]`;
-        failures.push(`${name} crosses viewport by ${overflow.toFixed(1)} px (left=${bounds.left.toFixed(1)}, right=${bounds.right.toFixed(1)}, width=${innerWidth})`);
+    const controls = home ? document.querySelector('#home-screen') : topBar;
+    const buttons = [...controls?.querySelectorAll('button') ?? []].filter(visible);
+    if (!visible(controls) || !buttons.length) failures.push(`Missing visible ${home ? '#home-screen' : '#top-bar'} or controls`);
+    if (home) {
+      for (const selector of ['#top-bar', '#minimap-canvas', '#command-grid']) {
+        if (visible(document.querySelector(selector))) failures.push(`Battle HUD visible on home screen: ${selector}`);
+      }
+      for (const label of ['遭遇战部署', '快速开局', '文明百科与科技树', '沙盒阅兵场', '音画与主题设置']) {
+        const button = buttons.find(el => el.textContent.includes(label));
+        if (!button) { failures.push(`Missing home entry: ${label}`); continue; }
+        const bounds = button.getBoundingClientRect();
+        const target = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+        if (button.disabled || !button.contains(target)) failures.push(`Home entry cannot receive input: ${label}`);
       }
     }
-    const documentOverflowPx = Math.max(0, ...[document.documentElement, document.body].map(el => el.scrollWidth - el.clientWidth));
-    if (documentOverflowPx > 0) failures.push(`Document horizontal overflow: ${documentOverflowPx} px`);
+    let controlsOverflowPx = 0;
+    const dialog = document.querySelector('dialog[open]');
+    const elements = controls ? [controls, ...buttons] : [];
+    if (dialog) elements.push(dialog);
+    for (const el of elements) {
+      const bounds = el.getBoundingClientRect();
+      const vertical = home || el === dialog;
+      const overflow = Math.max(0, bounds.right - innerWidth, -bounds.left, vertical ? bounds.bottom - innerHeight : 0, vertical ? -bounds.top : 0);
+      controlsOverflowPx = Math.max(controlsOverflowPx, overflow);
+      if (overflow > 0) {
+        const name = el.id ? `#${el.id}` : `button[${el.title || el.textContent.trim()}]`;
+        failures.push(`${name} crosses viewport by ${overflow.toFixed(1)} px`);
+      }
+    }
+    const documentOverflowPx = Math.max(0, ...[document.documentElement, document.body].map(el =>
+      Math.max(el.scrollWidth - el.clientWidth, home ? el.scrollHeight - innerHeight : 0)));
+    if (documentOverflowPx > 0) failures.push(`Document overflow: ${documentOverflowPx} px`);
     const metrics = {
       width: innerWidth, height: innerHeight, buttons: buttons.length,
-      overflowPx: Math.ceil(Math.max(topBarOverflowPx, documentOverflowPx)), topBarOverflowPx, documentOverflowPx,
+      overflowPx: Math.ceil(Math.max(controlsOverflowPx, documentOverflowPx)), topBarOverflowPx: home ? 0 : controlsOverflowPx, documentOverflowPx,
       frames: 0, fps: 0, drawCallsPerFrame: null, peakDrawCalls: null, pixelSamples: 0, litPixelFraction: 0, failures,
     };
     const gl = window.__empireQaGameContext;
@@ -128,6 +177,8 @@ export async function measure(page) {
     let calls = 0;
     let active = true;
     let lastSample = -Infinity;
+    const azimuths = new Set();
+    const compass = home && document.querySelector('.map-compass');
     let done;
     const observation = new Promise(resolve => { done = resolve; });
     const onDraw = () => {
@@ -146,6 +197,7 @@ export async function measure(page) {
         }
         stamps.push(stamp);
         draws.push(count);
+        if (compass) azimuths.add(compass.style.transform);
         try {
           if (stamp - lastSample >= 210) {
             samples.push(sample());
@@ -189,10 +241,24 @@ export async function measure(page) {
     }
     metrics.pixelSamples = samples.length;
     metrics.litPixelFraction = samples.at(-1)?.lit ?? 0;
+    if (home) {
+      metrics.orbitObserved = azimuths.size > 1;
+      if (!metrics.orbitObserved) failures.push('Showcase camera azimuth did not change across rendered frames');
+    }
     if (metrics.frames < 3 || elapsed < 500) failures.push(`#game-canvas stopped rendering: ${metrics.frames} WebGL frames over ${Math.round(elapsed)} ms`);
     if (samples.length < 2 || samples.slice(-2).some(s => s.lit < 0.01 || s.range < 6)) {
       failures.push(`#game-canvas black or flat: last samples ${JSON.stringify(samples.slice(-2))}`);
     }
     return metrics;
-  });
+  }, state);
+  if (state === 'civ_parade') {
+    const { failures, ...evidence } = await page.evaluate(readParadeEvidence);
+    metrics.parade = evidence;
+    metrics.failures.push(...failures);
+  }
+  const cover = await page.evaluate(readScreenCover, { state });
+  metrics.bootSplashVisible = cover.bootSplashVisible;
+  metrics.openDialogs = cover.openDialogs;
+  metrics.failures.push(...cover.failures);
+  return metrics;
 }

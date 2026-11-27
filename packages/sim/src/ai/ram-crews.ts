@@ -30,13 +30,17 @@ export class RamCrews {
   private readonly approaching = new Set<number>();
 
   boarding(id: number): boolean { return this.approaching.has(id); }
+  crewSize(ramId: number): number {
+    const mission = this.missions.get(ramId);
+    return mission ? mission.aboard.size + mission.boarding.size : 0;
+  }
 
   update(frame: AIFrame, memory: ScoutMemory, scoutId?: number): void {
     if (frame.rules.microDepth < 1) return;
     const { tick, visibleEnemies } = frame.view;
     const own = new Map(frame.own.map(e => [e.id, e]));
     const rams = frame.army.filter(r => crewedRam(frame.defs.get(r.defId)));
-    const structures = memory.contacts.filter(e => !e.vacated && frame.enemyDefs.get(e.defId)?.kind === 'building');
+    const structures = memory.campaignContacts.filter(e => !e.vacated && frame.enemyDefs.get(e.defId)?.kind === 'building');
     this.approaching.clear();
     for (const id of this.missions.keys()) if (!own.has(id)) this.missions.delete(id);
     for (const crew of this.missions.values()) {
@@ -65,7 +69,7 @@ export class RamCrews {
         }).sort((a, b) => squared(a, ram) - squared(b, ram) || a.id - b.id);
         // Keep two exterior escorts per nearby engine. The siege column still
         // needs them to screen approaching melee and to clear its forward path.
-        const seats = Math.min(garrison.capacity, nearby.length - 2 * rams.filter(r => squared(r, ram) <= 5200 ** 2).length);
+        const seats = Math.min(3, garrison.capacity, nearby.length - 2 * rams.filter(r => squared(r, ram) <= 5200 ** 2).length);
         const ids = eligible.slice(0, Math.max(0, seats)).map(u => u.id);
         if (!ids.length || !frame.budget.issue({ type: 'garrison', playerId: frame.view.playerId,
           buildingId: ram.id, entityIds: ids })) continue;

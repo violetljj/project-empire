@@ -1,0 +1,33 @@
+import type { AIDifficulty } from '@empire/contracts';
+
+export interface BatchConfig {
+  mode: 'skirmish' | 'engine' | 'rts';
+  matches: number;
+  seed: number;
+  workers: number;
+  ticks: number;
+  units: [string, string];
+  budget: number;
+  hp: Record<string, number>;
+  civs: [string, string];
+  difficulty: AIDifficulty;
+}
+
+export const outcomes = ['a', 'b', 'draw', 'limitA', 'limitB', 'limitDraw'] as const;
+export type Outcome = typeof outcomes[number];
+
+export interface BatchResult {
+  outcome: Outcome;
+  ticks: number;
+  aRemaining: number;
+  bRemaining: number;
+}
+
+export interface BatchSummary {
+  counts: Record<Outcome, number>;
+  firstIndex: Partial<Record<Outcome, number>>;
+  ticks: number;
+  aRemaining: number;
+  bRemaining: number;
+  checksum: number;
+}

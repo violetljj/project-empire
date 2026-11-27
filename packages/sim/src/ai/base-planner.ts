@@ -181,10 +181,11 @@ function observedMap(frame: AIFrame): SiteMap {
   // Settlement and age decisions share one snapshot. Ordinary foundations placed earlier
   // in this command bundle must already reserve their footprint for landmark siting.
   for (const cmd of frame.budget.commands) {
-    if (cmd.type !== 'build') continue;
-    const def = defs.get(cmd.buildingDefId)!;
-    sites.footprint({ x: cmd.tileX * MILLI_TILE + (def.footprint.tilesX ?? 2) * 500,
-      y: cmd.tileY * MILLI_TILE + (def.footprint.tilesY ?? 2) * 500 }, def);
+    if (cmd.type === 'build') {
+      const def = defs.get(cmd.buildingDefId)!;
+      sites.footprint({ x: cmd.tileX * MILLI_TILE + (def.footprint.tilesX ?? 2) * 500,
+        y: cmd.tileY * MILLI_TILE + (def.footprint.tilesY ?? 2) * 500 }, def);
+    }
   }
   for (const node of view.visibleResources) {
     const def = defs.get(node.defId);
@@ -217,6 +218,8 @@ export class BasePlanner {
   private readonly submitted = new Map<string, { center: Vec2i; tick: number; delay: number }>();
   private proposedLandmark?: { commands: AIFrame['budget']['commands']; tile: Vec2i; key: string; tick: number };
   private readonly siteProgress = new Map<number, { progress: number; since: number }>();
+  private readonly reinforced = new Map<number, number>();
+  private cachedMap?: { frame: AIFrame; placements: number; sites: SiteMap };
 
   /** Resume abandoned or stalled foundations (e.g. builder killed, evacuated, or wedged). */
   resume(frame: AIFrame): void {
@@ -227,6 +230,22 @@ export class BasePlanner {
       const progress = site.constructionProgress ?? 1;
       if (progress >= 1 || frame.defs.get(site.defId)?.kind !== 'building') continue;
       activeSites.add(site.id);
+      const landmark = frame.defs.get(site.defId)?.tags.includes('age_landmark');
+      if (landmark && view.tick >= (this.reinforced.get(site.id) ?? 0) &&
+          !threats.some(e => distance2(e, site) < 4500 ** 2)) {
+        const near = (w: VisibleEntityView) => distance2(w, site) <= 4000 ** 2;
+        const working = frame.workers.filter(w => w.action === 'building' && near(w)).length;
+        const needed = Math.min(6, Math.floor(frame.workers.length / 3)) - working;
+        if (needed > 0) {
+          const helpers = this.availableBuilders(frame).filter(w => distance2(w, site) <= 8500 ** 2 &&
+            frame.safeLeg(w, site)).sort((a, b) => distance2(a, site) - distance2(b, site) || a.id - b.id)
+            .slice(0, Math.min(3, needed));
+          if (helpers.length && budget.issue({ type: 'gather', playerId: view.playerId,
+            entityIds: helpers.map(w => w.id), resourceEntityId: site.id })) {
+            this.reinforced.set(site.id, view.tick + 120);
+          }
+        }
+      }
       const prev = this.siteProgress.get(site.id);
       if (!prev || progress > prev.progress) {
         this.siteProgress.set(site.id, { progress, since: view.tick });
@@ -242,7 +261,7 @@ export class BasePlanner {
       }
     }
     for (const id of this.siteProgress.keys()) {
-      if (!activeSites.has(id)) this.siteProgress.delete(id);
+      if (!activeSites.has(id)) { this.siteProgress.delete(id); this.reinforced.delete(id); }
     }
   }
 
@@ -296,7 +315,10 @@ export class BasePlanner {
     const healthy = workers.filter(w => w.hp * 2 >= w.maxHp);
     const crew = healthy.length >= 2 ? healthy : workers;
     if (crew.length < 2) return;
-    const site = this.selectSite(frame, def, crew, undefined, 'landmark');
+    // In a mature town the inner ring may already be paved over. Try the
+    // visible, screened town edge before tying up the TC for an entire age.
+    const site = this.selectSite(frame, def, crew, undefined, 'landmark') ??
+      (frame.view.age !== 'dark' ? this.selectSite(frame, def, crew, undefined, 'landmark', 11_000) : undefined);
     if (!site?.crew) return;
     const landmarkTile = { x: site.x, y: site.y };
     const center = { x: site.x * MILLI_TILE + (def.footprint.tilesX ?? 1) * 500,
@@ -313,10 +335,15 @@ export class BasePlanner {
   }
 
   private selectSite(frame: AIFrame, def: EntityDef, workers: VisibleEntityView[], anchor: VisibleEntityView | undefined,
-    purpose: 'ordinary' | 'civic' | 'landmark' | 'field') {
+    purpose: 'ordinary' | 'civic' | 'landmark' | 'field', landmarkRadius = 8000) {
     const { home, view } = frame;
     if (!home || !workers.length) return;
-    const sites = observedMap(frame);
+    // Different placement requests in this decision share the same sight and work lanes.
+    const placements = frame.budget.commands.filter(c => c.type === 'build').length;
+    if (this.cachedMap?.frame !== frame || this.cachedMap.placements !== placements) {
+      this.cachedMap = { frame, placements, sites: observedMap(frame) };
+    }
+    const sites = this.cachedMap.sites;
     const defense = def.tags.includes('defense');
     const farm = !!def.resourceNode?.isFarm;
     const foodDrops = farm ? frame.own.filter(e => (e.constructionProgress ?? 1) >= 1 &&
@@ -332,6 +359,10 @@ export class BasePlanner {
     const w = def.footprint.tilesX ?? 2, h = def.footprint.tilesY ?? 2;
     const producer = !!def.production?.trainableIds.length;
     const accepts = def.dropOffResources;
+    const logging = anchor && accepts?.includes('wood') && def.tags.includes('drop_off') &&
+      frame.defs.get(anchor.defId)?.resourceNode?.resourceType === 'wood';
+    const cutters = logging ? frame.workers.filter(worker => frame.harvestJob?.(worker.id) === 'wood' &&
+      distance2(worker, anchor) <= 8000 ** 2) : [];
     const ring = field ? 3 : def.production?.canAdvanceAge ? 9 : anchor && !defense ? 3 : defense || producer ? 7 : 5;
     const anchorAura = anchor && frame.profile && frame.defs.get(anchor.defId)?.buildingAura;
     const cluster = anchorAura && ((farm && anchorAura.farmGoldPerDeposit) || anchorAura.goldPerNearbyDistinctBuilding);
@@ -366,10 +397,11 @@ export class BasePlanner {
           let score = sites.footprintPenalty(x, y, w, h, producer, farm);
           if (!Number.isFinite(score)) continue;
           const center = { x: x * MILLI_TILE + w * 500, y: y * MILLI_TILE + h * 500 };
+          if (logging && distance2(center, anchor) > 4000 ** 2) continue;
           const radius2 = distance2(center, home);
           if (field && (radius2 < 7000 ** 2 || distance2(center, field) > 4000 ** 2)) continue;
           if (anchor && cluster && distance2(center, anchor) > (anchorAura.radiusTiles * MILLI_TILE) ** 2) continue;
-          if (landmark && (radius2 < 4000 ** 2 || radius2 > 8000 ** 2)) continue;
+          if (landmark && (radius2 < 4000 ** 2 || radius2 > landmarkRadius ** 2)) continue;
           if (siegeRanges.some(t => distance2(t.enemy, center) <= t.radius2)) continue;
           const insideCity = city && city.contains(center);
           if (purpose === 'civic' && !insideCity) continue;
@@ -388,6 +420,13 @@ export class BasePlanner {
             score += forward * (nearestThreat ? 24_000 : 4000);
           }
           if (accepts?.length) score -= 100_000_000 * sites.campFaces(x, y, w, h, accepts);
+          if (logging) {
+            score += 5 * distance2(center, anchor);
+            // Two faces on the crew's current forest are worth more than an
+            // unworked stand behind the depot, even at the same walking radius.
+            if (cutters.length) score += 4 * Math.trunc(cutters.reduce((sum, worker) =>
+              sum + distance2(worker, center), 0) / cutters.length);
+          }
           if (farm) {
             // Influence alone does not bound the round trip. Favor a field flush with a drop's
             // straight face over a field near a corner on the same influence circle.

@@ -1,5 +1,6 @@
 import type { AgeId, ArchStyleId } from '@empire/contracts';
-import { MOTIFS, pitch, scoreBar, type Motif } from './civ-motifs.js';
+import { MOTIFS, pitch, resolveMotif, scoreBar, type Motif } from './civ-motifs.js';
+import { playSignature } from './civ-performance.js';
 import { hold, ScoreVoices } from './score-voices.js';
 
 type Stinger = 'age' | 'victory' | 'defeat';
@@ -16,6 +17,7 @@ export class MedievalMusic {
   private readonly peace: GainNode;
   private readonly skirmish: GainNode;
   private readonly siege: GainNode;
+  private readonly climax: GainNode;
   private readonly fade: GainNode;
   private readonly duck: GainNode;
   private readonly voices: ScoreVoices;
@@ -29,26 +31,35 @@ export class MedievalMusic {
   private level = 0;
   private skirmishMix = 0;
   private siegeMix = 0;
+  private countdown = 0;
+  private climaxMix = 0;
   private readonly nextStinger = new Map<Stinger, number>();
 
   constructor(private readonly ctx: AudioContext, musicOut: AudioNode, private readonly stingerOut: AudioNode) {
     this.peace = ctx.createGain();
     this.skirmish = ctx.createGain();
     this.siege = ctx.createGain();
+    this.climax = ctx.createGain();
     this.duck = ctx.createGain();
     this.fade = ctx.createGain();
-    this.skirmish.gain.value = this.siege.gain.value = this.fade.gain.value = 0;
+    this.skirmish.gain.value = this.siege.gain.value = this.climax.gain.value = this.fade.gain.value = 0;
     this.peace.connect(this.duck);
     this.skirmish.connect(this.duck);
     this.siege.connect(this.duck);
+    const warmth = ctx.createBiquadFilter();
+    warmth.type = 'lowpass';
+    warmth.frequency.value = 2300;
+    warmth.Q.value = .65;
+    this.climax.connect(warmth).connect(this.duck);
     this.duck.connect(this.fade).connect(musicOut);
     this.voices = new ScoreVoices(ctx, stingerOut);
   }
 
-  setMusicalContext(archStyle: ArchStyleId, age: AgeId): void {
-    this.nextMotif = MOTIFS[archStyle];
+  setMusicalContext(archStyle: ArchStyleId, age: AgeId, civId?: string): void {
+    this.nextMotif = resolveMotif(civId, archStyle);
     this.nextAge = age;
     if (this.timer === undefined) {
+      if (this.motif !== this.nextMotif) this.eighth = 0;
       this.motif = this.nextMotif;
       this.age = age;
     }
@@ -56,6 +67,10 @@ export class MedievalMusic {
 
   setCombatIntensity(level: number): void {
     this.level = Math.max(0, Math.min(1, level));
+  }
+
+  setCountdownTension(level: number): void {
+    this.countdown = Math.max(0, Math.min(1, level));
   }
 
   start(): void {
@@ -72,6 +87,9 @@ export class MedievalMusic {
     this.timer = undefined;
     const now = this.ctx.currentTime;
     this.fade.gain.setTargetAtTime(0, now, .016);
+    this.climaxMix = 0;
+    this.climax.gain.cancelScheduledValues(now);
+    this.climax.gain.setTargetAtTime(0, now, .035);
     this.voices.release(now, .075);
     this.eighth = Math.ceil(this.eighth / notesPerBar) * notesPerBar;
   }
@@ -97,22 +115,23 @@ export class MedievalMusic {
   private schedule(): void {
     const now = this.ctx.currentTime;
     if (this.ctx.state !== 'running') return;
-    let step = 30 / this.motif.bpm;
+    let step = this.stepDuration();
     if (this.next < now) {
       const skipped = Math.ceil((now - this.next) / step);
       this.eighth += skipped;
       this.next += skipped * step;
     }
     while (this.next < now + .22) {
-      const slot = this.eighth % notesPerBar;
-      if (slot === 0 && (this.nextAge !== this.age || this.nextMotif !== this.motif)) {
-        // Let the outgoing harmony and room decay across the incoming downbeat.
-        if (this.nextMotif !== this.motif) this.voices.release(this.next, .38);
+      if (this.eighth % 2 === 0 && this.nextMotif !== this.motif) {
+        // Release the previous ensemble on the beat. A new civ enters with its opening call.
+        this.voices.release(this.next, .30);
         this.motif = this.nextMotif;
-        this.age = this.nextAge;
-        step = 30 / this.motif.bpm;
+        this.eighth = 0;
       }
-      this.mixCombat(this.next, step);
+      const slot = this.eighth % notesPerBar;
+      if (slot === 0) this.age = this.nextAge;
+      this.mixLayers(this.next, step);
+      step = this.stepDuration();
       const bar = Math.floor(this.eighth / notesPerBar);
       this.playStep(bar, slot, this.next, step);
       this.next += step;
@@ -120,63 +139,49 @@ export class MedievalMusic {
     }
   }
 
-  private mixCombat(t: number, step: number): void {
+  private stepDuration(): number {
+    return 30 / (this.motif.bpm * (1 + this.climaxMix * (.08 + .04 * this.skirmishMix)));
+  }
+
+  private mixLayers(t: number, step: number): void {
     const skirmish = this.level >= .15 ? .43 + .45 * this.level : 0;
     const siege = this.level > .55 ? .42 + .58 * ((this.level - .55) / .45) : 0;
     const ease = (current: number, target: number) => current +
       (target - current) * (1 - Math.exp(-step / (target > current ? .78 : 2.25)));
     this.skirmishMix = ease(this.skirmishMix, skirmish);
     this.siegeMix = ease(this.siegeMix, siege);
+    this.climaxMix = ease(this.climaxMix, this.countdown);
     this.skirmish.gain.setTargetAtTime(this.skirmishMix, t, .17);
     this.siege.gain.setTargetAtTime(this.siegeMix, t, .22);
-    this.peace.gain.setTargetAtTime(1 - .34 * this.skirmishMix - .21 * this.siegeMix, t, .28);
+    this.climax.gain.setTargetAtTime(this.climaxMix * (.74 + .26 * this.skirmishMix), t, .18);
+    this.peace.gain.setTargetAtTime(1 - .34 * this.skirmishMix - .21 * this.siegeMix - .11 * this.climaxMix, t, .28);
   }
 
   private playStep(bar: number, slot: number, t: number, step: number): void {
-    const part = scoreBar(bar);
     const m = this.motif;
+    const part = scoreBar(bar, m);
     const layer = ageLayer[this.age];
     const bass = pitch(m, part.root - 7);
     if (this.skirmishMix > .012) this.battleStep(bar, slot, t, step, bass);
-    // The fourth and eighth bars rest for two beats; the end of C rests for four.
-    const cadence = part.measure % 4 === 3;
-    if ((part.interlude && part.measure === 3) || (cadence && slot >= 4)) return;
+    if (this.climaxMix > .015) this.countdownStep(bar, slot, t, step, part.root);
+    playSignature(this.voices, this.peace, m, part, slot, t, step);
+    // Leave space in the accompaniment for the end of each phrase.
+    const phrase = part.interlude ? m.interlude : part.development ? m.development : m.theme;
+    const cadence = part.measure === phrase.length - 1;
+    if (layer === 0 || (part.interlude && !part.notes.length) || (cadence && slot >= 4)) return;
     const answer = part.cycle % 2 === 1;
-    const note = part.notes.find(n => n[0] === slot);
-    if (note) {
-      const [, degree, length] = note;
-      // Across returns, the last answer resolves to a different chord tone;
-      // keep the initial call and the final tonic recognisable.
-      const turn = part.cycle % 3;
-      const cadenceDegree = cadence && slot === 0 && part.measure === 3
-        ? [degree, part.root + 2, part.root + 4][turn]! : degree;
-      const harmonic = part.interlude && turn === 2 && part.measure === 2;
-      const midi = pitch(m, cadenceDegree) + (harmonic ? 12 : 0);
-      this.voices.pluck(this.peace, t, midi, length * step + .19, part.interlude ? .20 : .32, -.17, m.plucked);
-      // A paired string, a short approach note and a bell answer give three
-      // picking traditions different articulations, even during a dark-age solo.
-      if (m.plucked === 'zither' && slot === 0 && part.measure % 2 === 0) {
-        this.voices.pluck(this.peace, t + .043, midi + 12, step * 1.8, .085, .12, 'zither');
-      } else if (m.plucked === 'oud' && part.development && slot === 3) {
-        this.voices.pluck(this.peace, t + step * .55, pitch(m, degree - 1), step * .40, .14, -.23, 'oud');
-      } else if (m.pulse === 'bronze' && part.interlude && slot === 0) {
-        this.voices.bell(this.peace, t + .03, midi + 12, .074);
-      }
-    }
     if (!part.interlude && (slot === 0 || (slot === (answer ? 5 : 4) && !cadence))) {
       const degree = part.root - 7 + (slot === 0 ? 0 : 4);
-      this.voices.pluck(this.peace, t + .022, pitch(m, degree), step * 3.05, .205, -.37, m.plucked);
+      this.voices.pluck(this.peace, t + .022, pitch(m, degree), step * 3.05, .13, -.37, m.plucked);
     }
-    if (layer === 0) return;
     if (slot === 0) this.sustain(m, bass, part.root, t, step * (cadence ? 3.45 : 7.55), layer, part.interlude);
     // Leave the first phrase un-doubled. A later woodwind enters in the gaps.
     const counter = part.measure % 2 === 0 ? 6 : 2;
-    if (!part.interlude && slot === counter && (!note || part.development)) {
+    if (!part.interlude && slot === counter && !part.notes.some(n => Math.floor(n[0]) === slot)) {
       const degree = part.root + (answer ? 4 : 2);
       this.voices.flute(this.peace, t + .037, pitch(m, degree) + 12, step * (cadence ? 1.25 : 2.25),
         m.pulse === 'clay' ? .105 : .078, .34, m.plucked === 'zither');
     }
-    if (!part.interlude && !cadence) this.danceAccent(slot, bar, t);
     if (layer >= 2 && slot === 0 && part.measure % (layer === 3 ? 2 : 4) === 0 && !part.interlude) {
       this.voices.horn(this.peace, t + .09, pitch(m, part.root + 2) - 12, step * 4.25, .060, .46, m.pulse === 'hide');
       if (layer === 3) this.voices.horn(this.peace, t + step, pitch(m, part.root + 4) - 12, step * 3, .049, -.48);
@@ -186,8 +191,7 @@ export class MedievalMusic {
   private sustain(m: Motif, bass: number, root: number, t: number, length: number, layer: number, interlude: boolean): void {
     const level = interlude ? .046 : .078;
     const third = pitch(m, root + 2);
-    if (m.pulse === 'bronze') {
-      this.voices.chant(this.peace, t + .035, bass, length, level, -.27);
+    if (m.lead === 'choir') {
       this.voices.chant(this.peace, t + .08, third, length, level * .78, .25);
     } else {
       this.voices.bow(this.peace, t + .03, bass + 7, length, level, -.31, m.pulse === 'hooves');
@@ -199,12 +203,26 @@ export class MedievalMusic {
     if (layer === 3) this.voices.bow(this.peace, t + .15, third, length * .88, level * .76, .58);
   }
 
-  private danceAccent(slot: number, bar: number, t: number): void {
-    const kind = this.motif.pulse;
-    const hoof = kind === 'hooves' && (slot === 3 || slot === 6);
-    const frame = kind === 'frame' && bar % 2 === 1 && (slot === 3 || slot === 7);
-    const clay = kind === 'clay' && (slot === 0 || slot === 5);
-    if (hoof || frame || clay) this.voices.drum(this.peace, t + .018, kind, slot === 0, .086, .21);
+  private countdownStep(bar: number, slot: number, t: number, step: number, root: number): void {
+    const m = this.motif;
+    const urgent = this.climaxMix > .62;
+    const bass = pitch(m, root - 7);
+    if (slot % 2 === 0 || urgent) {
+      this.voices.bow(this.climax, t + .012, slot === 6 ? bass + 7 : bass,
+        step * (urgent ? .51 : .70), slot % 2 === 0 ? .12 : .073, -.22);
+    }
+    if (slot === 0 || slot === 4 || (urgent && (slot === 3 || slot === 7))) {
+      this.voices.drum(this.climax, t, 'hide', slot % 4 === 0, slot % 4 === 0 ? .16 : .095, .16);
+    }
+    if (urgent && this.skirmishMix > .45 && slot === 7) {
+      this.voices.drum(this.climax, t + step * .55, m.pulse, false, .085, -.24);
+    }
+    // A rising call from the left, answered across the field at the next half-bar.
+    if (this.climaxMix > .32 && (bar % 2 === 0 || urgent && this.skirmishMix > .45)) {
+      if (slot === 0) this.voices.horn(this.climax, t + .025, bass, step * 2.5, .10, -.45);
+      if (slot === 4) this.voices.horn(this.climax, t + .045, pitch(m, root + 4),
+        step * 2.4, .085, .43, urgent);
+    }
   }
 
   private battleStep(bar: number, slot: number, t: number, step: number, bass: number): void {

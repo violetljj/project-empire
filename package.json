@@ -16,6 +16,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "sim:arena": "tsx tools/sim-arena/src/cli.ts",
+    "sim:quick": "tsx --tsconfig tools/balance-lab/tsconfig.quick.json tools/balance-lab/src/quick/cli.ts",
+    "sim:batch": "tsx --tsconfig tools/balance-lab/tsconfig.quick.json tools/balance-lab/src/batch/cli.ts",
     "assets:build": "tsx packages/assets-gen/src/build-assets.ts",
     "assets:sync": "tsx packages/assets-gen/src/sync-assets.ts",
     "assets:validate": "tsx tools/asset-validator/src/cli.ts",

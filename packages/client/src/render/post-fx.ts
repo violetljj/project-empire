@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import type { EntityRenderState } from '@empire/contracts';
-import { FogState } from '@empire/contracts';
+import { FogState, TEAM_COLOR_MATERIAL_NAME, type EntityRenderState } from '@empire/contracts';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -141,7 +140,7 @@ class SelectiveBloom extends Pass {
     model.traverse(mesh => {
       if (!(mesh instanceof THREE.Mesh)) return;
       const slot = (mat: THREE.Material): THREE.Material => {
-        if (!(mat instanceof THREE.MeshStandardMaterial)) return this.unused;
+        if (!(mat instanceof THREE.MeshStandardMaterial) || mat.name.startsWith(TEAM_COLOR_MATERIAL_NAME)) return this.unused;
         if ((entity.defId === 'gold_mine' || entity.defId === 'rich_gold_mine') && /hardware|ore|gold|electrum|metal/i.test(mat.name)) {
           return this.mask('ore', mat);
         }

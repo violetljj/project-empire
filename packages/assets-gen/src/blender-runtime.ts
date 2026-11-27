@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mapPropGenerator, mapPropSpecs } from './map-landmark-props.js';
 
 export const packageDir = fileURLToPath(new URL('../', import.meta.url));
 export const assetsDir = path.resolve(process.env.EMPIRE_ASSET_ROOT || path.join(packageDir, '../client/public/assets'));
@@ -35,5 +36,25 @@ export function runBlenderScript(bin: string, script: string, args: string[]): v
   if (result.status !== 0) throw new Error(`${script} exited with ${result.status ?? result.signal}\n${result.stdout}\n${result.stderr}`);
   for (const line of result.stdout.split(/\r?\n/)) {
     if (line.includes('[blender-gen]')) console.log('  ' + line);
+  }
+}
+
+export function renderHudIcons(
+  bin: string, root: string, previews: string, ids: string[],
+  options: { skipPreviews: boolean; fullBuild?: boolean; sourceRoot?: string },
+) {
+  const legacy = ids.filter(id => !mapPropSpecs.has(id));
+  if (legacy.length) {
+    const args = [root, previews];
+    if (options.skipPreviews) args.push('--skip-previews');
+    if (!options.fullBuild) args.push('--only', legacy.join(','));
+    if (options.sourceRoot) args.push('--source-root', options.sourceRoot);
+    runBlenderScript(bin, 'gen_portraits.py', args);
+  }
+  const props = ids.filter(id => mapPropSpecs.has(id));
+  if (props.length) {
+    runBlenderScript(bin, mapPropGenerator, [
+      path.join(root, 'models', 'props'), '--only', props.join(','), '--icons-only', path.join(root, 'icons', 'props'),
+    ]);
   }
 }

@@ -28,7 +28,7 @@ export class DiplomacyModal {
           <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('lobby')}</span><h2 id="diplomacy-title">外交</h2></div>
           <button type="button" class="campaign-close" aria-label="关闭外交面板">${hudIcon('close')}</button>
         </header>
-        <div class="dip-body">
+        <div class="dip-body" tabindex="0" role="region" aria-label="参战势力列表">
           <ul class="dip-roster" aria-label="参战势力"></ul>
         </div>
         <p class="dip-fee"></p>
@@ -59,6 +59,7 @@ export class DiplomacyModal {
     const roster = this.root.querySelector('.dip-roster')!;
     roster.replaceChildren(...snapshot.players.map(p => this.makeRow(p, p.playerId === snapshot.viewerPlayerId)));
     this.root.showModal();
+    this.root.querySelector('.dip-body')!.scrollTop = 0;
     this.update(snapshot);
   }
 
@@ -77,7 +78,7 @@ export class DiplomacyModal {
       <p class="dip-seat"></p><p class="dip-score"></p>
     </div>`;
     row.querySelector('h3 span')!.textContent = this.registry.civilizations.get(player.civId)?.displayName ?? player.civId;
-    row.querySelector('.dip-seat')!.textContent = `${player.playerId + 1} 号 · ${self ? '我方' : player.name}`;
+    row.querySelector('.dip-seat')!.textContent = `${player.playerId + 1} 号 · 第 ${player.team + 1} 队 · ${self ? '我方' : player.name}`;
     if (!self) {
       row.insertAdjacentHTML('beforeend', `
         <fieldset class="dip-actions"><legend>我方立场</legend><div class="dip-choices">

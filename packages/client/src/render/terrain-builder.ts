@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { buildMapSection, sectionPigment, sectionNormal } from './map-section.js';
+import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
+import { createTerrainFog } from './terrain-fog.js';
 import { createRiverMaterial } from './river-water.js';
 import { fogPaletteUniforms } from './scene-palette.js';
 import type { MapDocument, TerrainType } from '@empire/contracts';
@@ -187,27 +189,46 @@ const PALETTE = {
 } satisfies Record<TerrainType, THREE.Color>;
 
 // Bake valley shelter and convex ridges from the original terrain elevations.
-function bakeLandform(w: number, h: number, groundAt: (x: number, z: number) => number): THREE.DataTexture {
-  const values = new Uint8Array((w + 1) * (h + 1) * 2);
+function bakeLandform(map: MapDocument, groundAt: (x: number, z: number) => number): THREE.DataTexture {
+  const { width: w, height: h } = map;
+  const values = new Uint8Array((w + 1) * (h + 1) * 4);
+  const sun = BATTLE_SUN_OFFSET.clone().setY(0).normalize();
   const rays = [[1,0], [0,1], [-1,0], [0,-1], [1,1], [-1,1], [-1,-1], [1,-1]] as const;
   const height = (x: number, z: number) => groundAt(Math.min(w, Math.max(0, x)), Math.min(h, Math.max(0, z)));
   for (let z = 0; z <= h; z++) {
     for (let x = 0; x <= w; x++) {
       const ground = groundAt(x, z);
-      let shelter = 0, convexity = 0;
+      let shelter = 0, convexity = 0, sunSlope = 0;
       for (const [dx, dz] of rays) {
         const near = (height(x + 2*dx, z + 2*dz) - ground) * .5;
         const far = (height(x + 6*dx, z + 6*dz) - ground) / 6;
         const inverseLength = dx && dz ? Math.SQRT1_2 : 1;
         shelter += Math.max(0, near, far) * inverseLength;
-        convexity -= (.45*near + .55*far) * inverseLength;
+        const rise = (.45*near + .55*far) * inverseLength;
+        convexity -= rise;
+        sunSlope -= rise * (sun.x*dx + sun.z*dz) * inverseLength;
       }
-      const i = 2 * (z * (w + 1) + x);
+      const i = 4 * (z * (w + 1) + x);
       values[i] = Math.round(255 * THREE.MathUtils.smoothstep(shelter / 8, 0, .48));
       values[i+1] = Math.round(255 * THREE.MathUtils.smoothstep(convexity / 8, .015, .36));
+      // Low-frequency warmth across open plains; the facing slope dominates on ridgelines.
+      const plain = .075*Math.sin(x*.092 + z*.047) + .045*Math.sin(z*.123 - x*.041);
+      values[i+2] = Math.round(255 * THREE.MathUtils.smoothstep(sunSlope / 4 + plain, -.21, .21));
     }
   }
-  const texture = new THREE.DataTexture(values, w + 1, h + 1, THREE.RGFormat);
+  // Woodland pigment stays in the soil after harvesting. Overlapping crowns darken the forest interior.
+  for (const { defId, tileX, tileY } of map.placements) {
+    if (!defId.endsWith('_tree')) continue;
+    for (let z = Math.max(0, tileY-3); z <= Math.min(h, tileY+4); z++) {
+      for (let x = Math.max(0, tileX-3); x <= Math.min(w, tileX+4); x++) {
+        const dx = x-tileX-.5, dz = z-tileY-.5;
+        const canopy = Math.max(0, 1-(dx*dx + dz*dz)/12.25);
+        const a = 4*(z*(w+1)+x)+3;
+        values[a] = Math.min(255, values[a]! + Math.round(125*canopy*canopy));
+      }
+    }
+  }
+  const texture = new THREE.DataTexture(values, w + 1, h + 1, THREE.RGBAFormat);
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
   return texture;
@@ -334,13 +355,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  const fogData = new Uint8Array(w * h * 4);
-  const clearRows = new Uint8Array(w * h);
-  let visibleTiles = 0;
-  const fullyVisible = { value: false };
-  const fogTexture = new THREE.DataTexture(fogData, w, h, THREE.RGBAFormat);
-  fogTexture.magFilter = fogTexture.minFilter = THREE.LinearFilter;
-  fogTexture.needsUpdate = true;
+  const { fogTexture, fullyVisible, updateFog } = createTerrainFog(w, h);
   const fogUniforms = {
     uFogTex: { value: fogTexture },
     uTileSize: { value: new THREE.Vector2(1 / w, 1 / h) },
@@ -348,7 +363,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   };
   const fieldTime = { value: 0 };
   const groundAt = (x: number, z: number) => positions[3 * (z * stride + x) + 1]!;
-  const landform = bakeLandform(w, h, groundAt);
+  const landform = bakeLandform(map, groundAt);
   const waterAt = (x: number, z: number) => waterLevels[z * stride + x]!;
   function sampleSurface(wx: number, wz: number, normal?: THREE.Vector3): number {
     const x = THREE.MathUtils.clamp(wx, 0, w);
@@ -458,6 +473,17 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     diffuseColor.rgb += vec3(.080,.075,.028) * grain * cover * smoothstep(.49,.84,seed);
   `;
 
+  const biomePigment = /* glsl */ `
+    float turfCover = soils.x*(1.-vCover.x);
+    vec3 warmTurf = mix(vec3(.90,1.01,.98), vec3(1.13,1.075,.87), vBiome.x);
+    vec3 groveInk = mix(warmTurf, vec3(.72,.88,.76), vBiome.y*.82);
+    diffuseColor.rgb *= mix(vec3(1.), groveInk, turfCover);
+    diffuseColor.rgb *= mix(vec3(1.), vec3(.95,.89,.83), roadLip*turfCover);
+    float patina = vBiome.z * (.24+.46*soils.z) * (1.-vCover.x) * (1.-soils.w);
+    vec3 warmGrey = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722)) * vec3(1.13,1.02,.88);
+    diffuseColor.rgb = mix(diffuseColor.rgb, warmGrey, patina);
+  `;
+
   for (const mat of [groundMat, skirtMat]) {
     const isGround = mat === groundMat;
     mat.customProgramCacheKey = () =>
@@ -469,14 +495,16 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           '#include <common>',
           `#include <common>
         varying vec2 vGround;
-        ${isGround ? 'attribute vec4 aSplat, aCover; varying vec4 vSplat, vCover; uniform sampler2D uLandform; varying vec2 vLandform;' : 'attribute float aSoilDepth; varying vec2 vSection;'}`,
+        ${isGround ? 'attribute vec4 aSplat, aCover; varying vec4 vSplat, vCover; uniform sampler2D uLandform; varying vec2 vLandform; varying vec3 vBiome;' : 'attribute float aSoilDepth; varying vec2 vSection;'}`,
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
           vGround = (modelMatrix * vec4(transformed, 1.)).xz;
           ${isGround ? `vSplat = aSplat; vCover = aCover;
-          vLandform = texture2D(uLandform, (vGround+.5)/vec2(textureSize(uLandform,0))).rg;` : 'vSection = vec2(position.y, aSoilDepth);'}`,
+          vec4 land = texture2D(uLandform, (vGround+.5)/vec2(textureSize(uLandform,0)));
+          vLandform = land.rg;
+          vBiome = vec3(land.b, max(land.r, land.a), smoothstep(1.3, 3.25, position.y));` : 'vSection = vec2(position.y, aSoilDepth);'}`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${FOG_GLSL}\nuniform bool fullyVisible;`)
@@ -493,9 +521,9 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>
             uniform float uTime;
-            varying vec4 vSplat, vCover; varying vec2 vLandform;`)
+            varying vec4 vSplat, vCover; varying vec2 vLandform; varying vec3 vBiome;`)
           .replace('#include <color_fragment>', groundBlend + (textured ? groundTexture : `#include <color_fragment>
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.205,.183,.147), .37*soils.z);`))
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.205,.183,.147), .37*soils.z);`) + biomePigment)
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             vec3 surfaceX = dFdx(-vViewPosition), surfaceY = dFdy(-vViewPosition);
             vec3 facet = normalize(cross(surfaceX, surfaceY));
@@ -676,66 +704,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     waterMesh,
     fogTexture,
     fullyVisible,
-    updateFog(grid) {
-      let minX = w, maxX = -1, minZ = h, maxZ = -1;
-      let changedExploration = false;
-      for (let i = 0; i < w * h; i++) {
-        const state = grid[i] ?? 0;
-        const p = i * 4;
-        const known = state > 0 ? 255 : 0, lit = state === 2 ? 255 : 0;
-        if (fogData[p + 1] === known && fogData[p + 2] === lit) continue;
-        changedExploration ||= fogData[p + 1] !== known;
-        visibleTiles += (lit - fogData[p + 2]!) / 255;
-        fogData[p + 1] = known;
-        fogData[p + 2] = lit;
-        const x = i % w, z = (i - x) / w;
-        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-        minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
-      }
-      if (maxX < 0) return;
-      fogTexture.needsUpdate = true;
-      fullyVisible.value = visibleTiles === w * h;
-      if (fullyVisible.value) { fogData.fill(255); clearRows.fill(1); return; }
-      // Fully visible 5×5 neighbourhoods cover all feather taps, even at a tile corner.
-      // Mark their centre in R so lit surfaces can omit fog noise and texture reads.
-      const left = Math.max(0, minX-2), right = Math.min(w-1, maxX+2);
-      for (let z = minZ; z <= maxZ; z++) for (let x = left; x <= right; x++) {
-        let clear = 1;
-        for (let u = Math.max(0,x-2); u <= Math.min(w-1,x+2); u++) {
-          if (!fogData[4*(z*w+u)+2]) { clear = 0; break; }
-        }
-        clearRows[z*w+x] = clear;
-      }
-      for (let z = Math.max(0,minZ-2); z <= Math.min(h-1,maxZ+2); z++) for (let x = left; x <= right; x++) {
-        const p = 4*(z*w+x);
-        fogData[p] = fogData[p+2] ? 255 : fogData[p+1] ? 128 : 0;
-        if (fogData[p] !== 255) continue;
-        for (let v = Math.max(0,z-2); v <= Math.min(h-1,z+2); v++) {
-          if (!clearRows[v*w+x]) { fogData[p] = 192; break; }
-        }
-      }
-      if (changedExploration) {
-        // Alpha is the number of eight-neighbour steps to unknown turf, capped at three.
-        // The two inner bands only need updating when exploration actually changes.
-        for (let i = 0; i < w * h; i++) fogData[i * 4 + 3] = fogData[i * 4 + 1]!;
-        for (let band = 0; band < 170; band += 85) {
-          for (let z = 0; z < h; z++)
-            for (let x = 0; x < w; x++) {
-              const p = (z * w + x) * 4 + 3;
-              if (fogData[p] !== 255) continue;
-              let touchesBand = false;
-              for (let dz = -1; dz <= 1 && !touchesBand; dz++)
-                for (let dx = -1; dx <= 1; dx++) {
-                  if (fogData[tileAt(x + dx, z + dz) * 4 + 3] === band) {
-                    touchesBand = true;
-                    break;
-                  }
-                }
-              if (touchesBand) fogData[p] = band + 85;
-            }
-        }
-      }
-    },
+    updateFog,
     updateWater(elapsedSec) {
       fieldTime.value = elapsedSec;
       waterMat.uniforms.uTime!.value = elapsedSec;

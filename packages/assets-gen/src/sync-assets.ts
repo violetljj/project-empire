@@ -8,7 +8,8 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { AssetManifestSchema } from '@empire/contracts';
 import { catalogue, terrainIds } from './asset-catalogue.js';
-import { assetsDir, detectBlenderBinary, previewsDir, runBlenderScript } from './blender-runtime.js';
+import { assetsDir, detectBlenderBinary, previewsDir, renderHudIcons } from './blender-runtime.js';
+import { iconPath } from './map-landmark-props.js';
 import { checkModelOutput, checkPng } from './check-output.js';
 
 const { values } = parseArgs({
@@ -27,7 +28,7 @@ const requested = new Set(
   (values.portraits ?? []).flatMap((v) => v.split(',').map((s) => s.trim()).filter(Boolean)),
 );
 const missingIcons = primaryIconIds.filter(
-  (id) => !fs.existsSync(path.join(assetsDir, 'icons', `${id}.png`)),
+  (id) => !fs.existsSync(path.join(assetsDir, iconPath(id))),
 );
 const toRender = values['all-portraits']
   ? primaryIconIds
@@ -36,9 +37,7 @@ const toRender = values['all-portraits']
 if (toRender.length > 0) {
   const bin = detectBlenderBinary();
   console.log(`[assets:sync] Rendering ${toRender.length} portrait(s) via Blender 5.3.0...`);
-  runBlenderScript(bin, 'gen_portraits.py', [
-    assetsDir, previewsDir, '--only', toRender.join(','), '--skip-previews',
-  ]);
+  renderHudIcons(bin, assetsDir, previewsDir, toRender, { skipPreviews: true });
 }
 
 const manifestPath = path.join(assetsDir, 'manifest.json');
@@ -50,14 +49,14 @@ const manifest = AssetManifestSchema.parse({
   blenderVersion: 'Blender 5.3.0',
   models,
   textures: Object.fromEntries(terrainIds.map((id) => [id, `/assets/textures/${id}.png`])),
-  icons: Object.fromEntries(models.map((m) => [m.id, `/assets/icons/${iconKeyFor(m.id)}.png`])),
+  icons: Object.fromEntries(models.map((m) => [m.id, '/assets/' + iconPath(iconKeyFor(m.id))])),
 });
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 
 if (!values['skip-validate']) {
   for (const model of models) {
     checkModelOutput(path.join(assetsDir, model.url.slice('/assets/'.length)), model);
-    checkPng(path.join(assetsDir, 'icons', `${iconKeyFor(model.id)}.png`), 128);
+    checkPng(path.join(assetsDir, iconPath(iconKeyFor(model.id))), 128);
   }
   for (const id of terrainIds) {
     checkPng(path.join(assetsDir, 'textures', `${id}.png`), 512);

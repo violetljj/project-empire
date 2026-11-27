@@ -23,18 +23,20 @@
 | **M8A** | **画质与体验质变：电影级光影(SSAO/黄金时刻) · 零闪烁 · 4 时代建筑/4 阶兵种蜕变 · 资源受损重构 · 防穿模 · 活体动态 · 核心 10 模型重制 · 智能 AI**（33° 黄金时刻 + 4096 阴影 + WebGL2 深度图 SSAO/色彩分级；消除建筑地面鼓包与全层 Z-fighting 闪烁；全 8 文明建筑 4 时代演化 + 兵种 4 阶可视换装；分层矿脉/摘果/锯木资源受损重构；单位/动物骨骼活体微动；静止单位软分离 + 近战/冲车贴边攻城 + 动物防穿建筑；AI 经济重平衡/多 TC/修城/齐推/主动战技；10 大高频核心资产旗舰重制） | ✅ 已完成 (本轮归档) | **136/136 单测全绿**、**83/83 GLB PASS**、`data:lint --strict` **49/49 (100.0%)**、`qa:visual` **8/8 PASS (124–236 FPS · 0 报错 · 0px 溢出)**、**大文件告警 0** |
 | **M8B** | **8 大文明规则级大分化 · 经济/科技/军事/防御 4 新通用建筑 · 6 新兵种 · 8 座文明专属特色建筑 · 7 新科技**（全套声明式 `buildingAura` 光环/联网缩放/生羊/威望/国内商贸、爆破自爆、霜狼步兵筑城、4 分类建造栏、大厅/科技树 8 文明全展示、AI 全面适配、18 件新 PBR `.glb` 与极速同步工具 `assets:sync`） | ✅ 已完成 (`56483f7`) | **147 单测(`verify:fast`+M8B 11/11 全绿)**、**101/101 GLB PASS**、**75 实体 · 60 科技 · 8 文明**、`data:lint --strict` **67/67 (100.0%)**、`qa:visual` **5/5 PASS (均 202.8 FPS)**、**大文件告警 0** |
 | **M9** | **全库 101 模型 + 全部地图资产「2D 概念三视图先行 → Blender 5.3.0 精雕重制」+ 电影级通透光影 + WebGL2 性能翻倍 + 活体多样性 + AI 诊断大进化**（M9A→M9D 全覆盖 + 11 件轻量多形态变体 + 流体动作运行时/底层骨骼动作库 + 200+ FPS 渲染合批） | ✅ 已完成 (本轮归档) | **101/101 全库概念重制 + 11 变体**、`qa:visual` **206–212 FPS**（`siege_battle` +105%）、AI 实战 42/42 PASS、大文件告警 0 |
-| **M10A** | **帝国深度内政/经济/数值工程/音频/视觉进化/个性 AI/多核工具链全景升级**（城镇繁荣度/经济政策/实体地标晋升/国策学说/互斥科技/富矿驿站/三星统帅；全量数值重算清零 777 护甲泄露；20 项功能型建筑科技；8 文明「扬长避短」个性 AI；7 档分级多边形预算 + `5×5` 奇观 + 4 英雄 + 8 城堡期新建筑；录音室级 SFX & 自适应 BGM；建筑/兵种跨时代真视觉进化；按住滚轮 360° 自由转视角；18 核 `sim:arena` & 8 核 `balance:lab` & `F9` AI 检视器） | ✅ 已完成 (本轮合并) | **133/133 GLB PASS**、**84 实体 · 88 科技 · 8 文明**、`data:lint --strict` **74/74 (100%) 0 警告**、`balance:lab --mode audit` **0 护甲泄露 · 24/24 时代达标**、`sim:arena` **18,512 ticks/s**、大文件告警 0 |
-| **M10B** | **军事与城防战术深度（下一里程碑）**（高地射程+1 / 浅滩渡河惩罚 / 树林伏击隐蔽；城堡/箭塔三选一炮塔升级【沸油/扭力弩/加农炮塔】；野战拒马桩；士气与溃退链；阵列战术取舍；AI 精通 M10B 战术） | ⏳ 待启动 | 复用 M10A 已预置的 `turret_{boiling_oil,springald,cannon}.glb` 与 `field_stakes.glb` |
+| **M10A** | **帝国深度内政/经济/数值工程/音频/视觉进化/个性 AI/多核工具链全景升级**（城镇繁荣度/经济政策/实体地标晋升/国策学说/互斥科技/富矿驿站/三星统帅；全量数值重算清零 777 护甲泄露；20 项功能型建筑科技；8 文明「扬长避短」个性 AI；7 档分级多边形预算 + `5×5` 奇观 + 4 英雄 + 8 城堡期新建筑；录音室级 SFX & 自适应 BGM；建筑/兵种跨时代真视觉进化；按住滚轮 360° 自由转视角；18 核 `sim:arena` & 8 核 `balance:lab` & `F9` AI 检视器） | ✅ 已完成 (`0152679`) | **133/133 GLB PASS**、**84 实体 · 88 科技 · 8 文明**、`data:lint --strict` **74/74 (100%) 0 警告**、`balance:lab --mode audit` **0 护甲泄露 · 24/24 时代达标**、`sim:arena` **18,512 ticks/s**、大文件告警 0 |
+| **M10.5** | **丝滑寻路 · 3D 虚化建造 · 8 国 224² 史诗山河 · AAA 3D 主页 · AI 大脑与决胜倒计时 · 战场 0.5s 可读性 · 8 国旋律 · 语义质检升级**（主动礼让/切线滑行/10-tick 脱困/224² `<3ms`；双通道 3D 全息虚化建筑预览 + 拖拽拉墙预览；8 文明同场 + 224×224 古驿道网 + 《山河王座》《群岛峡湾》2 新图 + 5 件地图叙事地标道具；实时 3D 巡航主页 + 1v1~4v4/FFA8 大厅；根治 AI 6 大宏操病并接入决胜 60 秒孤注一掷反扑/回防；8 文明独立主题旋律与决胜配乐；科技树提亮与 HUD 紧急警示；0.5s 战场阵营战旗/轻底圈/盾标；`qa:visual` 语义防假绿 + `sim:arena` 正式胜局/超时领先分离 + `assets:inspect` 实机镜头蓝红对照） | ✅ 已完成 (本轮合并) | **297/297 单测 + 16/16 QA 单测全绿**、**138/138 GLB PASS**、`data:lint --strict` **74/74 (100%) 0 警告**、`qa:visual` **8/8 语义全绿 (均 ~200 FPS · 0 报错 · 0px 溢出)**、15 分钟宗师 AI 9:40 上城堡 43 兵零屯金、大文件/临时目录告警 0 |
+| **M10B** | **军事与城防战术深度（可选轨道）**（高地射程+1 / 浅滩渡河惩罚 / 树林伏击隐蔽；城堡/箭塔三选一炮塔升级【沸油/扭力弩/加农炮塔】；野战拒马桩；士气与溃退链；阵列战术取舍；AI 精通 M10B 战术） | ⏳ 待排期 | 复用 M10A 已预置的 `turret_{boiling_oil,springald,cannon}.glb` 与 `field_stakes.glb` |
+| **M11** | **大拓展蓝图（规划中）：宏大建筑体量分化 · 凶猛生态野兽 · 全套海战/海上经济 · 通用与文明特色兵建扩容 · 极度差异化文明风貌地图**（待玩家确认范围后派发 Codex 5 线并行） | 📝 规划提案中 | 见本轮方案提案 |
 
 ---
 
 ## 2. 当前活跃工单（`docs/tasks/`）
 
-> 当前 `docs/tasks/` 已随 M9 + M10A 里程碑闭环全部归档清零；下一波次待派发 **M10B 军事与城防战术深度** 工单。
+> 当前无进行中工单（M10.5 全部 12 项工单 `TASK-093`–`TASK-104` 已验收通过并归档至 `docs/tasks/archive/`，等待下一里程碑派单）。
 
-### 资产库总览（✅ 全库 **133/133 GLB** + **6 张 1024px 地表** + **133 图标** 100% 校验通过）
+### 资产库总览（✅ 全库 **138/138 GLB** + **6 张 1024px 地表** + **138 图标** 100% 校验通过）
 - **7 档分级多边形预算金字塔（`ASSET_TRI_BUDGETS`）**：`resource (2,400)` · `infantry (3,600)` · `cavalry_siege (6,800)` · `hero_elite (10,000)` · `building_standard (9,500)` · `building_landmark (18,000)` · `building_monument (26,000)`；
-- **全库覆盖**：基础核心与 8 文明建筑/单位（101）+ 轻量自然/民居多形态变体（11）+ M10 地标/富矿/驿站/拒马/3 炮塔（13）+ 8 栋跨时代城堡期建筑高模（6 异域城堡主城 + 城堡民居/兵营）= **133/133**。
+- **全库覆盖**：基础核心与 8 文明建筑/单位（101）+ 轻量自然/民居多形态变体（11）+ M10 地标/富矿/驿站/拒马/3 炮塔（13）+ 8 栋跨时代城堡期建筑高模（8）+ 5 件地图叙事地标道具（石碑/残垣/崖岩/林缘灌木/石拱桥）= **138/138**。
 
 ---
 
@@ -148,3 +150,15 @@
 | [TASK-090](./tasks/archive/TASK-090-age-and-upgrade-visual-evolution.md) | 建筑跨时代真进化（GLB 热切换）与 6 大兵种线随科技升级视觉换装 | Codex 4 | ✅ |
 | [TASK-091](./tasks/archive/TASK-091-multi-age-exotic-tcs-and-castle-buildings.md) | 8 栋跨时代城堡期建筑高模（6 异域城堡主城 + 城堡民居/兵营） | Codex 1 | ✅ |
 | [TASK-092](./tasks/archive/TASK-092-f9-ai-inspector-and-evolution-sandbox.md) | `F9` 实时 AI 战略检视器 + `8×` 观战倍速 + 时代进化/M10A 对决沙盒 | Codex 2 | ✅ |
+| [TASK-093](./tasks/archive/TASK-093-nav-anti-stuck-overhaul.md) | 寻路与避障终极升级（主动礼让/多角度切线滑行/10-tick脱困/群体松弛/围城分槽） | Codex 1 | ✅ |
+| [TASK-094](./tasks/archive/TASK-094-epic-8p-giant-maps-and-artful-rms.md) | 8 文明同场 + 224×224 超大地图 + 高设计感山河与古驿道网 + 《山河王座》《群岛峡湾》 | Codex 2 | ✅ |
+| [TASK-095](./tasks/archive/TASK-095-blender-map-landmark-props.md) | Blender 5.3.0 地图叙事地标道具 5 件（石碑/断柱残垣/崖岩/林缘灌木/石拱桥） | Codex 3 | ✅ |
+| [TASK-096](./tasks/archive/TASK-096-holographic-build-ghost-scenery-and-giant-map-perf.md) | 3D 虚化全息建造预览 + 叙事道具合批 + 地表色温 + 迷雾 20× 提速 + 主页巡航镜头 | Codex 4 | ✅ |
+| [TASK-097](./tasks/archive/TASK-097-ai-brain-macro-and-multiplayer-overhaul.md) | AI 大脑脱胎换骨（根治 6 大蠢病 + 市场调剂 + 多营暴兵 + 攻城终结 + 8 国择敌） | Codex 5 | ✅ |
+| [TASK-098](./tasks/archive/TASK-098-aaa-home-screen-and-8civ-epic-lobby.md) | AAA 级 3D 实景巡航主页 + 8 文明史诗大厅（1v1~4v4/FFA8/64~224）+ Worker/UI 适配 | Codex 3 | ✅ |
+| [TASK-099](./tasks/archive/TASK-099-8civ-signature-music-and-climax-tension.md) | 8 大文明专属旋律主题（彻底区隔圣盾与赤铁等 8 国）+ 决胜 60 秒史诗紧迫配乐 | Codex 2 | ✅ |
+| [TASK-100](./tasks/archive/TASK-100-techtree-clarity-and-hud-urgency.md) | 科技树明亮度与可读性重塑 + 战斗 HUD 紧急警示层级（卡人口/闲民/决胜倒计时） | Codex 1 | ✅ |
+| [TASK-101](./tasks/archive/TASK-101-battlefield-faction-readability.md) | 战场 0.5 秒阵营可读性（阵营鲜度增强 + 单位轻底圈 + 城池飘扬战旗 + 混战盾标） | Codex 4 | ✅ |
+| [TASK-102](./tasks/archive/TASK-102-ai-final-minute-countdown-crisis.md) | AI 决胜时刻：读懂胜利倒计时、敌方倒计时孤注一掷反扑、己方倒计时回防死守 | Codex 5 | ✅ |
+| [TASK-103](./tasks/archive/TASK-103-qa-visual-semantic-assertions.md) | `qa:visual` 语义防假绿升级（拦截结算弹窗遮挡/8 文明实景校验/启动超时隔离） | Codex 4 | ✅ |
+| [TASK-104](./tasks/archive/TASK-104-arena-decisive-report-and-inspect-scale.md) | `sim:arena` 正式胜局/超时积分分离首页战报 + `assets:inspect` 实机镜头红蓝对照 | Codex 2 | ✅ |

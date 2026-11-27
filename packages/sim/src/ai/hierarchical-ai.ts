@@ -6,6 +6,8 @@ import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { DIFFICULTIES, OrderBudget, type AIFrame } from './ai-context.js';
 import { BasePlanner } from './base-planner.js';
 import { CivicMicro } from './civic-micro.js';
+import { CountdownBattle } from './countdown-battle.js';
+import { CountdownStrategy, nextCountdownDecision } from './countdown-crisis.js';
 import { resolveCivDoctrine } from './civ-doctrine.js';
 import { developSettlement, marketInvestment } from './construction-priorities.js';
 import { EconomyManager } from './economy-manager.js';
@@ -28,7 +30,12 @@ class Seat {
   readonly civic = new CivicMicro();
   readonly base = new BasePlanner();
   readonly tactics = new TacticalMicro();
+  readonly countdown = new CountdownStrategy();
+  readonly countdownBattle = new CountdownBattle();
+  countdownPhase?: string;
+  countdownWake?: number;
   readonly history: number[] = [];
+  readonly tacticalHistory: number[] = [];
   readonly defs = new Map<string, EntityDef>();
   buildings: EntityDef[] = [];
   disabled = new Set<string>();
@@ -48,24 +55,38 @@ class Seat {
 export class HierarchicalAIController implements IAIController {
   readonly id: string = 'hierarchical_ai';
   private readonly seats = new Map<number, Seat>();
+  private readonly phases = new Set<number>();
 
   // Only static game rules enter here. Hosts using expansion packs can supply the same
   // public ruleset that was loaded at match creation, via the existing setAIController API.
   constructor(readonly difficulty: AIDifficulty = 'standard',
     private readonly registry = defaultRuleset ??= new ContentRegistry([BASE_CONTENT_PACK])) {}
 
-  shouldDecide(tick: number): boolean {
-    return tick % DIFFICULTIES[this.difficulty].cadence === 0;
+  private phase(playerId: number): number {
+    return Math.floor(playerId % 8 * DIFFICULTIES[this.difficulty].cadence / 8);
+  }
+
+  shouldDecide(tick: number, playerId?: number): boolean {
+    if (tick === 0) return true;
+    const offset = tick % DIFFICULTIES[this.difficulty].cadence;
+    if (playerId !== undefined) {
+      const seat = this.seats.get(playerId);
+      return offset === this.phase(playerId) || seat?.countdownWake === tick || !!seat?.tactics.urgentDecision(tick);
+    }
+    if (this.phases.size ? this.phases.has(offset) : offset === 0) return true;
+    for (const seat of this.seats.values()) if (seat.countdownWake === tick || seat.tactics.urgentDecision(tick)) return true;
+    return false;
   }
 
   decide(input: PlayerView): SimCommand[] {
-    if (!this.shouldDecide(input.tick)) return [];
+    this.phases.add(this.phase(input.playerId));
+    if (!this.shouldDecide(input.tick, input.playerId)) return [];
     const rules = DIFFICULTIES[this.difficulty];
     const civ = this.registry.civilizations.get(input.civId);
     let seat = this.seats.get(input.playerId);
     if (!seat || input.tick < seat.lastTick || seat.civ !== input.civId) {
       seat = new Seat();
-      if (rules.microDepth >= 2 && civ) seat.profile = resolveCivDoctrine(civ, this.registry);
+      if (rules.microDepth >= 1 && civ) seat.profile = resolveCivDoctrine(civ, this.registry);
       this.seats.set(input.playerId, seat);
     }
     if (seat.lastTick === input.tick) return [];
@@ -130,21 +151,44 @@ export class HierarchicalAIController implements IAIController {
       }),
       home: own.find(e => defs.get(e.defId)?.production?.canAdvanceAge) ??
         own.find(e => defs.get(e.defId)?.dropOffResources?.length) ?? own.find(e => defs.get(e.defId)?.gatherer),
-      budget: new OrderBudget(view, rules, seat.history),
+      budget: new OrderBudget(view, rules, seat.history, seat.tacticalHistory),
     };
+    const crisis = seat.countdown.plan(frame, memory);
+    frame.crisis = crisis;
+    seat.countdownWake = nextCountdownDecision(view);
     const nextAge = AGE_ORDER[AGE_ORDER.indexOf(view.age) + 1];
-    const plan = seat.director.plan(frame, seat.profile && civ ? civ.aiPreferredStrategy : 'balanced', seat.memory,
+    const plan = seat.director.plan(frame, rules.microDepth >= 2 && civ ? civ.aiPreferredStrategy : 'balanced', seat.memory,
       nextAge ? this.registry.ages.get(nextAge) : undefined);
-    if (view.tick === 0 && view.age === 'dark' && frame.workers.length < plan.ageWorkers &&
+    if (!crisis && view.tick === 0 && view.age === 'dark' && frame.workers.length < plan.ageWorkers &&
         !plan.threat && view.population < view.populationCap) seat.economy.startCrew(frame);
-    if (!seat.governance.govern(frame, plan.posture, this.registry)) {
+    if (crisis) {
+      const phase = [view.victoryCountdown!.ownerPlayerId, crisis.kind, crisis.mode,
+        crisis.anchor?.id ?? crisis.visibleTarget?.id].join('/');
+      frame.budget.spendCountdownReserve(phase !== seat.countdownPhase);
+      seat.countdownPhase = phase;
+      seat.countdownBattle.run(frame, crisis, this.registry.abilities.values());
+      seat.director.enactEdict(frame, plan, this.registry.edicts.values());
+      if (crisis.mode === 'hold') seat.economy.repair(frame);
+      frame.budget.spendCountdownReserve(false);
+    } else {
+      if (seat.countdownPhase) seat.countdownBattle.reset(frame);
+      seat.countdownPhase = undefined;
+    }
+    if (!crisis && !seat.governance.govern(frame, plan.posture, this.registry)) {
       seat.director.enactEdict(frame, plan, this.registry.edicts.values());
     }
-    seat.tactics.defend(frame, seat.memory, this.registry.abilities.values());
-    seat.tactics.fieldworks(frame, seat.memory, plan.posture, seat.base);
+    seat.civic.exchange(frame, plan.demand, plan.advance);
+    seat.tactics.protectWorkers(frame);
+    const reserve = frame.workers.length && rules.microDepth ? 2 : 0;
+    frame.budget.useTacticalLane(reserve);
+    if (!crisis) {
+      seat.tactics.defend(frame, seat.memory, this.registry.abilities.values());
+      seat.tactics.fieldworks(frame, seat.memory, plan.posture, seat.base);
+    }
     seat.civic.manage(frame, plan.demand);
     seat.governance.trade.manage(frame, plan.demand);
-    seat.economy.repair(frame);
+    if (crisis?.mode !== 'hold') seat.economy.repair(frame);
+    frame.budget.useEconomicLane();
     seat.base.resume(frame);
     const market = marketInvestment(frame, plan);
     if (market?.cost && frame.budget.funds.wood < market.cost.wood) {
@@ -153,7 +197,8 @@ export class HierarchicalAIController implements IAIController {
     developSettlement(frame, plan, seat.economy, seat.base, market);
     seat.director.produce(frame, plan);
     seat.economy.gather(frame, plan.demand);
-    seat.tactics.maneuver(frame, seat.memory, plan.posture);
+    frame.budget.useTacticalLane(0);
+    if (!crisis) seat.tactics.maneuver(frame, seat.memory, plan.posture);
     return frame.budget.commands;
   }
 }

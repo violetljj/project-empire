@@ -1,0 +1,299 @@
+import * as THREE from 'three';
+import type { MapDocument, TerrainType } from '@empire/contracts';
+import type { AssetManager } from '../assets/asset-manager.js';
+import type { TerrainRig } from './terrain-builder.js';
+import type { FogSubject, SceneryFog } from './scenery-fog.js';
+import type { RiverReflections } from './river-reflections.js';
+import { buildRiverbankProps } from './riverbank-props.js';
+import { SceneryInstances } from './scenery-instances.js';
+
+const flowers = 'prop_flowers_grass', rocks = 'prop_rock_cluster';
+const wood = 'prop_bridge_wood', stone = 'prop_stone_arch_bridge', marker = 'prop_waystone_milestone';
+const ruins = 'prop_ancient_ruins', outcrop = 'prop_cliff_outcrop', hedge = 'prop_hedgerow_bush';
+const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+const wet = (kind: TerrainType | undefined) => kind === 'shallow_water' || kind === 'deep_water';
+const grass = (kind: TerrainType | undefined) => kind === 'meadow' || kind === 'grass';
+const hashAt = (x: number, z: number, seed: number) => Math.imul(x * 73856093 ^ z * 19349663 ^ seed, 0x27d4eb2d) >>> 0;
+const up = new THREE.Vector3(0, 1, 0);
+const level = new THREE.Quaternion();
+
+interface Prop {
+  template: THREE.Group;
+  size: THREE.Vector3;
+  poses: THREE.Matrix4[];
+}
+interface Ford {
+  tile: number;
+  x: number;
+  z: number;
+  acrossX: boolean;
+  span: number;
+  landing: number;
+  slope: number;
+  road: number;
+  hash: number;
+}
+
+export class MapScenery {
+  private readonly group = new THREE.Group();
+  private readonly batches: SceneryInstances[] = [];
+  private readonly bank: ReturnType<typeof buildRiverbankProps>;
+  private readonly reflectors: FogSubject[] = [];
+  private fogVersion = -1;
+
+  constructor(scene: THREE.Scene, map: MapDocument, assets: AssetManager, private readonly terrain: TerrainRig,
+    private readonly fog: SceneryFog, private readonly reflections: RiverReflections) {
+    this.group.name = 'Map scenery';
+    scene.add(this.group);
+    const props = new Map<string, Prop>();
+    for (const id of [wood, stone, marker, ruins, outcrop, hedge, flowers, rocks]) {
+      if (!assets.hasModel(id)) continue;
+      const template = assets.createPropVisual(id);
+      if (!template) continue;
+      const size = new THREE.Box3().setFromObject(template).getSize(new THREE.Vector3());
+      props.set(id, { template, size, poses: [] });
+    }
+    const occupied = scatter(map, terrain, props);
+    this.bank = buildRiverbankProps(map, terrain, occupied);
+    this.group.add(this.bank.group);
+    for (const [id, { template, poses }] of props) {
+      if (!poses.length) continue;
+      this.batches.push(new SceneryInstances(this.group, id, template, poses, map.width, fog, id !== flowers));
+      if (id === flowers) continue;
+      // The water pass projects individual bank silhouettes. Only potential riverbank
+      // sources need a lightweight proxy; none of these clones enter the beauty scene.
+      for (const matrix of poses) {
+        const x = Math.floor(matrix.elements[12]!), z = Math.floor(matrix.elements[14]!);
+        if (!nearWater(map, x, z)) continue;
+        const proxy = new THREE.Group();
+        proxy.matrix.copy(matrix);
+        proxy.matrixAutoUpdate = false;
+        proxy.add(template.clone());
+        const subject = fog.track(proxy, z * map.width + x);
+        this.reflectors.push(subject);
+        reflections.track(subject);
+      }
+    }
+  }
+
+  update(grid: Uint8Array, frustum: THREE.Frustum): void {
+    for (const batch of this.batches) batch.update(grid, frustum);
+    if (this.fogVersion === this.terrain.fogTexture.version) return;
+    this.fogVersion = this.terrain.fogTexture.version;
+    for (const subject of this.reflectors) this.fog.update(subject, grid);
+    this.bank.updateFog(grid);
+  }
+
+  dispose(): void {
+    for (const subject of this.reflectors) this.reflections.untrack(subject);
+    for (const batch of this.batches) batch.dispose();
+    this.bank.dispose();
+    this.group.removeFromParent();
+  }
+}
+
+function nearWater(map: MapDocument, x: number, z: number): boolean {
+  for (let row = Math.max(0, z - 7); row <= Math.min(map.height - 1, z + 7); row++) {
+    for (let col = Math.max(0, x - 7); col <= Math.min(map.width - 1, x + 7); col++) {
+      if (wet(map.terrain[row * map.width + col])) return true;
+    }
+  }
+  return false;
+}
+
+function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>): Set<number> {
+  const { width, height, placements, elevation, seed } = map;
+  const area = width * height;
+  const occupied = new Set<number>();
+  const plots = new THREE.Object3D(), normal = new THREE.Vector3();
+  const trees = new Set<number>(), shrines: number[] = [];
+  const inside = (x: number, z: number, pad = 0) => x >= pad && z >= pad && x < width - pad && z < height - pad;
+  const reserve = (x: number, z: number, r: number, cells = occupied) => {
+    for (let row = Math.max(0, z-r); row <= Math.min(height-1, z+r); row++) {
+      for (let col = Math.max(0, x-r); col <= Math.min(width-1, x+r); col++) cells.add(row*width+col);
+    }
+  };
+  for (const p of placements) {
+    const index = p.tileY * width + p.tileX;
+    occupied.add(index);
+    if (p.defId.endsWith('_tree')) trees.add(index);
+    if (p.defId === 'sacred_site' || p.defId === 'relic') {
+      shrines.push(index);
+      reserve(p.tileX, p.tileY, p.defId === 'sacred_site' ? 2 : 1);
+    }
+  }
+  for (const start of map.playerStarts) reserve(start.tileX, start.tileY, 4);
+
+  const place = (id: string, x: number, z: number, angle: number, scale = 1, sink = 0, onSlope = false) => {
+    const prop = props.get(id)!;
+    plots.position.set(x, terrain.getHeightAtWorld(x, z) - sink, z);
+    plots.rotation.set(0, angle, 0);
+    if (onSlope) {
+      terrain.getNormalAtWorld(x, z, normal);
+      plots.quaternion.setFromUnitVectors(up, normal).slerp(level, .5);
+      plots.rotateY(angle);
+    }
+    plots.scale.setScalar(scale);
+    plots.updateMatrix();
+    prop.poses.push(plots.matrix.clone());
+    occupied.add(Math.floor(z) * width + Math.floor(x));
+  };
+
+  if (props.has(stone) || props.has(wood)) {
+    const fords = findFords(map, terrain);
+    const limit = THREE.MathUtils.clamp(Math.round(Math.sqrt(area) / 17), 4, 12);
+    const used: Ford[] = [];
+    for (const ford of fords) {
+      if (occupied.has(ford.tile) || used.some(p => Math.hypot(p.x-ford.x, p.z-ford.z) < 12)) continue;
+      const prop = props.get(ford.road ? stone : wood) ?? props.get(wood) ?? props.get(stone)!;
+      const longX = prop.size.x > prop.size.z;
+      const span = Math.max(.2, longX ? prop.size.x : prop.size.z);
+      // Wide RMS channels need several arches or timber spans on piers. Fit
+      // the last abutments to the actual landings without stretching one arch across 18 tiles.
+      const spans = Math.max(1, Math.round(ford.span / span));
+      const length = ford.span / spans, stretch = length / span;
+      plots.scale.set(longX ? stretch : 1, 1, longX ? 1 : stretch);
+      const pitch = Math.atan(ford.slope), heading = longX === ford.acrossX ? 0 : Math.PI / 2;
+      plots.rotation.set(ford.acrossX ? 0 : -pitch, heading, ford.acrossX ? pitch : 0, ford.acrossX ? 'ZYX' : 'XYZ');
+      const water = terrain.getWaterHeightAtWorld(ford.x, ford.z);
+      const deck = Math.max(water - .05 + Math.abs(ford.slope) * ford.span / 2, ford.landing - .24 * prop.size.y);
+      for (let n = 0; n < spans; n++) {
+        const d = (n + .5) * length - ford.span / 2;
+        plots.position.set(ford.x + (ford.acrossX ? d : 0), deck + d * ford.slope, ford.z + (ford.acrossX ? 0 : d));
+        plots.updateMatrix();
+        prop.poses.push(plots.matrix.clone());
+      }
+      used.push(ford);
+      const reach = Math.ceil(ford.span / 2);
+      for (let d = -reach; d <= reach; d++) {
+        reserve(Math.floor(ford.x) + (ford.acrossX ? d : 0), Math.floor(ford.z) + (ford.acrossX ? 0 : d), 1);
+      }
+      if (used.length >= limit) break;
+    }
+  }
+
+  // The same seed picks the same spots everywhere. Visit in shuffled order so
+  // a density limit never leaves the southern half of a large map bare.
+  const ranks = Uint32Array.from({ length: area }, (_, i) => hashAt(i % width, Math.floor(i/width), seed));
+  const order = Uint32Array.from({ length: area }, (_, i) => i);
+  order.sort((a, b) => ranks[a]! - ranks[b]!);
+  if (props.has(ruins)) {
+    let high = 1, plateau = -1;
+    for (const i of order) {
+      const x = i%width, z = Math.floor(i/width);
+      if (!inside(x, z, 4) || Math.hypot((x-width/2)/width, (z-height/2)/height) > .21) continue;
+      if (elevation[i]! <= high || occupied.has(i) || wet(map.terrain[i])) continue;
+      high = elevation[i]!; plateau = i;
+    }
+    if (plateau >= 0 && shrines.every(i => Math.hypot(i%width-plateau%width, Math.floor(i/width)-Math.floor(plateau/width)) > 8)) shrines.push(plateau);
+    for (const i of shrines) {
+      const angle = ranks[i]! / 0x100000000 * Math.PI * 2;
+      let placed = 0;
+      for (let j = 0; j < 9 && placed < 2; j++) {
+        const a = angle + j * 2.40, radius = 3.5 + .5 * (j%3);
+        const x = Math.round(i%width + radius * Math.cos(a)), z = Math.round(Math.floor(i/width) + radius * Math.sin(a));
+        const cell = z*width+x;
+        if (!inside(x,z,2) || occupied.has(cell) || wet(map.terrain[cell]) || map.terrain[cell] === 'dirt') continue;
+        if (terrain.getNormalAtWorld(x+.5,z+.5,normal).y < .91) continue;
+        place(ruins, x+.5, z+.5, a + .7, .82 + .17 * placed, .045);
+        reserve(x,z,1); placed++;
+      }
+    }
+  }
+
+  const roadside = new Set<number>(), ridge = new Set<number>(), edge = new Set<number>();
+  // Junctions precede straight road shoulders when competing for the same milestone.
+  if (props.has(marker)) for (const junctions of [true, false]) for (const i of order) {
+    if (map.terrain[i] !== 'dirt') continue;
+    const x = i%width, z = Math.floor(i/width);
+    if (!inside(x,z,2) || roadside.has(i)) continue;
+    let branches = 0;
+    for (const [dx,dz] of sides) if (map.terrain[i+dx*2+dz*2*width] === 'dirt') branches++;
+    if ((branches >= 3) !== junctions) continue;
+    for (const [dx,dz] of sides) {
+      const cell = i+dx+dz*width, kind = map.terrain[cell];
+      if (occupied.has(cell) || roadside.has(cell) || kind === 'dirt' || wet(kind)) continue;
+      if (terrain.getNormalAtWorld(x+dx+.5,z+dz+.5,normal).y < .88) continue;
+      place(marker, x+.5+dx*.84, z+.5+dz*.84, Math.atan2(-dx,-dz), .94, .018);
+      reserve(x+dx,z+dz,7,roadside);
+      break;
+    }
+  }
+
+  const flowerLimit = Math.round(area / 29), rockLimit = Math.ceil(area / 90);
+  for (const i of order) {
+    const x = i%width, z = Math.floor(i/width), kind = map.terrain[i];
+    if (!inside(x,z,2) || occupied.has(i) || wet(kind) || kind === 'dirt') continue;
+    const hash = ranks[i]!, angle = ((hash >>> 4)%360) * Math.PI / 180;
+    if (props.has(outcrop) && !ridge.has(i)) {
+      let drop = 0, dx = 0, dz = 0;
+      for (const [sx,sz] of sides) {
+        const step = elevation[i]! - elevation[i+sx+sz*width]!;
+        if (step <= drop || wet(map.terrain[i+sx+sz*width])) continue;
+        drop = step; dx = sx; dz = sz;
+      }
+      if (drop >= 1 && hash%3 === 0) {
+        place(outcrop, x+.5+dx*.27, z+.5+dz*.27, Math.atan2(-dz,dx), .78+((hash>>>13)%34)/100, .13, true);
+        reserve(x,z,2,ridge);
+        continue;
+      }
+    }
+    if (props.has(hedge) && grass(kind) && !edge.has(i)) {
+      let count = 0, towardX = 0, towardZ = 0;
+      for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+        if (!trees.has(i+dx+dz*width)) continue;
+        count++; towardX += dx; towardZ += dz;
+      }
+      if (count >= 2 && count < 12 && towardX*towardX+towardZ*towardZ > 3 && hash%3 === 0) {
+        const along = Math.atan2(-towardX, -towardZ);
+        place(hedge, x+.5, z+.5, along, .73+((hash>>>9)%28)/100, .045);
+        reserve(x,z,2,edge);
+        continue;
+      }
+    }
+    if (props.has(flowers) && grass(kind) && hash%29 === 0 && props.get(flowers)!.poses.length < flowerLimit) {
+      place(flowers, x+.25+((hash>>>8)%50)/100, z+.25+((hash>>>16)%50)/100, angle, .8+((hash>>>24)%45)/100);
+    } else if (props.has(rocks) && (kind === 'rock' || kind === 'snow') && hash%19 === 0 && props.get(rocks)!.poses.length < rockLimit) {
+      place(rocks, x+.5, z+.5, angle, .75+((hash>>>24)%40)/100);
+    }
+  }
+  return occupied;
+}
+
+function findFords(map: MapDocument, terrain: TerrainRig): Ford[] {
+  const { width, height, seed } = map, sites: Ford[] = [];
+  const widest = Math.max(6, Math.ceil(Math.min(width, height) / 12) + 2);
+  for (let z = 2; z < height-2; z++) for (let x = 2; x < width-2; x++) {
+    const tile = z*width+x;
+    if (map.terrain[tile] !== 'shallow_water') continue;
+    for (const acrossX of [true, false]) {
+      const dx = acrossX ? 1 : 0, dz = 1-dx, axis = dx+dz*width, cross = dz+dx*width;
+      if (!wet(map.terrain[tile-cross]) || !wet(map.terrain[tile+cross])) continue;
+      const bank = (sign: number) => {
+        for (let d = 1; d <= Math.ceil(widest / 2) + 1; d++) {
+          const col = x + dx*d*sign, row = z + dz*d*sign;
+          if (col < 1 || col >= width-1 || row < 1 || row >= height-1) break;
+          const land = map.terrain[row*width+col];
+          if (!wet(land)) return d;
+          if (land === 'deep_water') break;
+        }
+        return 0;
+      };
+      const left = bank(-1), right = bank(1);
+      if (!left || !right || Math.abs(left-right) > 1 || left+right > widest) continue;
+      const h1 = terrain.getHeightAtWorld(x+.5-dx*left,z+.5-dz*left);
+      const h2 = terrain.getHeightAtWorld(x+.5+dx*right,z+.5+dz*right);
+      if (Math.abs(h1-h2) > .65) continue;
+      let road = 0;
+      for (const d of [-left,right]) {
+        const i = tile + d*axis;
+        if (map.terrain[i] === 'dirt') road += 2;
+        else if (map.terrain[i-cross] === 'dirt' || map.terrain[i+cross] === 'dirt') road++;
+      }
+      const middle = .5*(right-left);
+      sites.push({ tile, x:x+.5+dx*middle, z:z+.5+dz*middle, acrossX, span:left+right-.24,
+        landing: (h1+h2)/2, slope:(h2-h1)/(left+right), road, hash:hashAt(x,z,seed) });
+    }
+  }
+  return sites.sort((a,b) => b.road - a.road || a.span - b.span || a.hash - b.hash);
+}

@@ -49,7 +49,7 @@
 .tt-passives { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
 .tt-passives span { padding: 1px 8px; border-radius: 999px; background: rgba(127, 214, 160, .1); color: #bfe9cf; }
 
-.tt-matrix-scroll { flex: 1; min-height: 0; overflow: auto; }
+.tt-matrix-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 .tt-matrix-row, .tt-matrix-head { display: grid; grid-template-columns: 78px repeat(4, minmax(0, 1fr)); }
 .tt-matrix-head {
   position: sticky; z-index: 1; top: 0; min-height: 44px;
@@ -60,43 +60,61 @@
 .tt-matrix-body .tt-row-label { flex-direction: column; color: var(--slate); border-right: 1px solid rgba(255, 255, 255, .06); background: rgba(255, 255, 255, .02); }
 .tt-matrix-head .tt-row-label { align-items: center; font-size: 11px; color: var(--slate); }
 .tt-age-head {
-  display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--slate);
+  min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--ivory);
   border-left: 1px solid rgba(255, 255, 255, .06); font: 600 14px/1.3 var(--display); letter-spacing: .08em;
 }
-.tt-age-head i { font: italic 18px/1 var(--figures); color: var(--slate-lo); }
+.tt-age-head i { font: italic 18px/1 var(--figures); color: #c1cde0; }
 .tt-age-head.unlocked { color: var(--ivory); background: linear-gradient(180deg, rgb(var(--gold-rgb) / .14), transparent); box-shadow: inset 0 -2px var(--gold); }
 .tt-age-head.unlocked i { color: var(--gold-hi); text-shadow: 0 0 10px rgb(var(--gold-rgb) / .6); }
+.tt-age-head.tt-future { background: linear-gradient(180deg, #a0b2cd18, transparent); box-shadow: inset 0 -2px #899fbb; }
+.tt-age-mark { flex: none; margin-inline-start: auto; color: var(--gold-hi); font: 16px/1 var(--figures); }
+.tt-future .tt-age-mark { color: #c9d5e6; }
+.tt-future .tt-age-mark::before, .tt-locked::before {
+  content: ''; display: inline-block; width: 12px; height: 12px; vertical-align: -1px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='none' stroke='black' stroke-width='1.7'%3E%3Crect x='3' y='7' width='10' height='7' rx='1.5'/%3E%3Cpath d='M5 7V5a3 3 0 0 1 6 0v2m-3 3v2'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+}
+.tt-locked::before { margin-inline-end: 4px; }
 .tt-matrix-row { border-bottom: 1px solid rgba(255, 255, 255, .06); }
 .tt-matrix-row:hover { background: rgba(255, 255, 255, .015); }
 .tt-cell { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 6px 7px; border-right: 1px solid rgba(255, 255, 255, .05); }
-.tt-cell:not(.unlocked) { opacity: .62; }
+.tt-cell.tt-future { background: #a0b2cd0a; }
+.tt-cell.unlocked { background: rgb(var(--gold-rgb) / .045); }
 .tt-cell:last-child { border-right: 0; }
 .campaign-screen .tt-card {
-  width: 100%; min-height: 40px; display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 5px; border-radius: 9px;
-  color: var(--ivory); text-align: left; border: 1px solid transparent; background: rgba(255, 255, 255, .03);
+  position: relative; width: 100%; min-width: 0; min-height: 42px; display: flex; align-items: center; gap: 8px;
+  padding: 5px 8px 5px 6px; border-radius: 7px; color: var(--ivory); text-align: left;
+  border: 1px solid rgb(182 197 218 / .13); background: rgba(255, 255, 255, .05);
   transition: background .15s, border-color .15s, transform .15s var(--ease-out);
 }
 .tt-card .hud-svg, .tt-card .tt-mini-icon { flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--gold); }
 .tt-card .hud-svg { padding: 5px; background: rgb(var(--gold-rgb) / .1); }
 .tt-card .tt-mini-icon { box-shadow: 0 0 0 1px rgb(var(--gold-rgb) / .25); }
-.tt-card-body { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.tt-card-name { font: 600 12px/1.3 var(--display); letter-spacing: .03em; }
-.tt-card-sub { color: var(--slate); font: 10px/1.25 var(--figures); }
+.tt-card-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.tt-card-name { color: #fff2d9; font: 600 13px/1.3 var(--display); letter-spacing: .02em; }
+.tt-card-sub { display: flex; flex-wrap: wrap; gap: 1px 7px; color: var(--ivory-dim); font: 600 12px/1.4 var(--font-sans); }
+.tt-price { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tt-price[data-resource="food"] { color: #ffc29e; }
+.tt-price[data-resource="wood"] { color: #b3dfb4; }
+.tt-price[data-resource="gold"] { color: #ffdb88; }
+.tt-price[data-resource="stone"] { color: #d2dce9; }
+.tt-prereq, .tt-card-state { color: #cbd9ed; font: 12px/1.35 var(--font-sans); }
 .tt-specialization {
   align-self: flex-start; padding: 1px 5px; border-radius: 1px 5px 1px 5px;
   color: var(--gold-hi); background: rgb(var(--gold-rgb) / .13);
   border-left: 1px solid var(--gold); font: 600 10px/1.2 var(--display); white-space: nowrap;
 }
-.campaign-screen .tt-card:disabled { filter: saturate(.25); opacity: .7; cursor: help; }
-.tt-card.node-banned { opacity: .55; }
-.tt-card.node-banned .tt-card-name { color: #f0a59a; text-decoration: line-through; }
-.tt-card.node-banned .tt-card-sub { color: var(--crimson); }
-.tt-card.node-banned img { filter: grayscale(.9); }
+.campaign-screen .tt-card.node-banned { border-color: #b0655b80; }
+.tt-card.node-banned::before {
+  content: ''; position: absolute; left: 6px; top: 50%; width: 29px; height: 2px; pointer-events: none;
+  transform: rotate(-43deg); background: #ff998d; box-shadow: 0 0 0 1px #4a1d1d;
+}
+.tt-card.node-banned .tt-card-state { color: #ffb6a9; }
 .campaign-screen .tt-card.node-unique { border-color: rgb(var(--gold-rgb) / .35); background: linear-gradient(90deg, rgb(var(--gold-rgb) / .14), rgb(var(--gold-rgb) / .03)); }
 .tt-card.node-unique .tt-card-name { color: var(--gold-hi); }
-.tt-card.node-done .tt-card-sub { color: var(--emerald); }
+.tt-card.node-done .tt-card-state { color: var(--emerald); }
 .tt-card.node-done .hud-svg { color: var(--emerald); background: rgba(127, 214, 160, .12); }
-.campaign-screen .tt-card:enabled:is(:hover, :focus-visible) { background: rgb(var(--gold-rgb) / .1); border-color: var(--line-strong); transform: translateX(2px); }
+.campaign-screen .tt-card:is(:hover, :focus-visible) { background: rgb(var(--gold-rgb) / .14); border-color: var(--line-strong); }
 .tt-dash { color: var(--slate-lo); font-size: 13px; padding: 4px; }
 .tt-inspector {
   flex: none; display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 10px 24px;

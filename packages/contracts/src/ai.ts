@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { SimCommand } from './commands.js';
-import type { AgeId, EntityActionState, EntityId, PlayerId, ResourceBundle, ResourceType } from './primitives.js';
+import type { AgeId, EntityActionState, EntityId, PlayerId, ResourceBundle, ResourceType, VictoryCountdown } from './primitives.js';
 
 export const AIDifficultySchema = z.enum(['casual', 'standard', 'hard', 'grandmaster']);
 export type AIDifficulty = z.infer<typeof AIDifficultySchema>;
@@ -16,6 +16,8 @@ export interface VisibleEntityView {
   action: EntityActionState;
   resourceRemaining?: number;
   constructionProgress?: number;
+  sacredOwnerId?: PlayerId;
+  sacredCaptureProgress?: number;
   waystationOwnerId?: PlayerId;
   waystationCaptureProgress?: number;
   tradeCargoResource?: ResourceType;
@@ -28,6 +30,7 @@ export interface VisibleEntityView {
 export interface PlayerView {
   tick: number;
   playerId: PlayerId;
+  playerTeam?: number;
   civId: string;
   age: AgeId;
   resources: ResourceBundle;
@@ -39,6 +42,7 @@ export interface PlayerView {
   visibleEnemies: readonly VisibleEntityView[];
   visibleResources: readonly VisibleEntityView[];
   visibleObjectives?: readonly VisibleEntityView[];
+  victoryCountdown?: VictoryCountdown;
   exploredRatio: number;
   prestige?: number;
   activeEdictId?: string;

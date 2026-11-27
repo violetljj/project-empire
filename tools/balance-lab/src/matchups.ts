@@ -1,7 +1,8 @@
-import { MILLI_TILE, PassabilityDomain, SIM_TPS, type EntityDef, type MapDocument, type SimCommand } from '../../../packages/contracts/src/index.js';
+import { MILLI_TILE, SIM_TPS, type MapDocument, type SimCommand } from '../../../packages/contracts/src/index.js';
 import { ContentRegistry } from '../../../packages/data/src/index.js';
 import { SimEngine } from '../../../packages/sim/src/engine.js';
 import type { SimEntity } from '../../../packages/sim/src/types.js';
+import { chooseForce, type Force } from './force.js';
 
 const MAP_SIZE = 32;
 export const MATCHUP_TICK_LIMIT = 800;
@@ -9,35 +10,19 @@ const SEED = 1313;
 const BASELINE_CIV = 'balance_lab_neutral';
 type Catalogue = Pick<ContentRegistry, 'entities' | 'civilizations'>;
 
-interface Force {
-  def: EntityDef;
-  count: number;
-  unitCost: number;
-}
-
 interface Round {
   west: Force;
   east: Force;
   westHpPct: number;
   eastHpPct: number;
+  westRemaining: number;
+  eastRemaining: number;
   winner?: Force;
   timedOut: boolean;
   ticks: number;
 }
 
-function chooseForce(registry: Catalogue, id: string, budget: number): Force {
-  const def = registry.entities.get(id);
-  if (!def) throw new Error(`未知兵种 ${id}`);
-  if (def.kind !== 'unit' || !def.combat?.weapons.length || !def.health || !def.locomotion?.speedMilliPerTick ||
-      !(def.footprint.passabilityMask & (PassabilityDomain.LAND | PassabilityDomain.AIR))) {
-    throw new Error(`${id} 无法参加陆地攻移对局，请选有武器且能在草地移动的单位`);
-  }
-  const unitCost = def.cost ? def.cost.food + def.cost.wood + def.cost.gold + def.cost.stone : 0;
-  if (!Number.isSafeInteger(unitCost) || unitCost <= 0) throw new Error(`${id} 缺少有效的正数单价`);
-  return { def, unitCost, count: Math.max(1, Math.min(20, Math.floor(budget / unitCost))) };
-}
-
-function baselineRegistry(registry: Catalogue, forces: Force[]): ContentRegistry {
+export function baselineRegistry(registry: Catalogue, forces: Force[]): ContentRegistry {
   const civ = registry.civilizations.values().next().value;
   if (!civ) throw new Error('兵种实验需要一个已注册的文明定义');
   // Only the selected base units and an unmodified civilization enter this fixture.
@@ -53,7 +38,7 @@ function baselineRegistry(registry: Catalogue, forces: Force[]): ContentRegistry
   }]);
 }
 
-function lineUp(map: MapDocument, force: Force, side: number): void {
+function lineUp(map: MapDocument, force: Force, side: number, tiles?: readonly { x: number; y: number }[]): void {
   const frontage = 5;
   for (let i = 0; i < force.count; i++) {
     const rank = Math.floor(i / frontage);
@@ -61,24 +46,29 @@ function lineUp(map: MapDocument, force: Force, side: number): void {
     const westX = 9 - 2 * rank;
     map.placements.push({
       defId: force.def.id, ownerId: side,
-      tileX: side === 0 ? westX : MAP_SIZE - 1 - westX,
-      tileY: 15 - (inRank - 1) + 2 * (i % frontage), facingMilliDeg: side === 0 ? 0 : 180000,
+      tileX: tiles?.[i]?.x ?? (side === 0 ? westX : MAP_SIZE - 1 - westX),
+      tileY: tiles?.[i]?.y ?? 15 - (inRank - 1) + 2 * (i % frontage), facingMilliDeg: side === 0 ? 0 : 180000,
     });
   }
 }
 
 const health = (units: SimEntity[]) => units.reduce((sum, e) => sum + e.hp, 0);
 
-function fight(registry: ContentRegistry, west: Force, east: Force): Round {
+type Tiles = readonly { x: number; y: number }[];
+
+export function fight(registry: ContentRegistry, west: Force, east: Force,
+  setup?: { seed: number; ticks: number; west: Tiles; east: Tiles }): Round {
+  const seed = setup?.seed ?? SEED;
+  const ticks = setup?.ticks ?? MATCHUP_TICK_LIMIT;
   const map: MapDocument = {
-    formatVersion: 1, id: 'matchup_flat', name: '平地交战', templateId: 'matchup_flat', seed: SEED,
+    formatVersion: 1, id: 'matchup_flat', name: '平地交战', templateId: 'matchup_flat', seed,
     width: MAP_SIZE, height: MAP_SIZE, elevation: Array(MAP_SIZE ** 2).fill(1),
     terrain: Array(MAP_SIZE ** 2).fill('grass'), playerStarts: [], placements: [], triggers: [],
   };
-  lineUp(map, west, 0);
-  lineUp(map, east, 1);
+  lineUp(map, west, 0, setup?.west);
+  lineUp(map, east, 1, setup?.east);
   const engine = new SimEngine(registry, {
-    map, seed: SEED,
+    map, seed,
     players: [0, 1].map(playerId => ({
       playerId, team: playerId, colorIndex: playerId, civId: BASELINE_CIV, name: String(playerId), isAI: false,
     })),
@@ -91,7 +81,7 @@ function fight(registry: ContentRegistry, west: Force, east: Force): Round {
     target: { x: ((id === 0 ? 25 : 6) * MILLI_TILE) + MILLI_TILE / 2, y: 15 * MILLI_TILE + MILLI_TILE / 2 },
   }));
   let westHp = westMax, eastHp = eastMax;
-  while (engine.tick < MATCHUP_TICK_LIMIT) {
+  while (engine.tick < ticks) {
     engine.step(engine.tick === 0 ? orders : []);
     westHp = health(sides[0]!);
     eastHp = health(sides[1]!);
@@ -99,10 +89,14 @@ function fight(registry: ContentRegistry, west: Force, east: Force): Round {
     if ((westHp === 0 || eastHp === 0) && !engine.projectiles.length) break;
   }
   const margin = westHp * eastMax - eastHp * westMax;
+  // Batch runs may stop mid-volley at a caller-selected tick. An eliminated
+  // archer's last projectile can still change the outcome beyond that cutoff.
+  const unfinishedVolley = setup !== undefined && engine.projectiles.length > 0 && (westHp > 0 || eastHp > 0);
   return {
     west, east, winner: margin > 0 ? west : margin < 0 ? east : undefined,
     westHpPct: 100 * westHp / westMax, eastHpPct: 100 * eastHp / eastMax,
-    ticks: engine.tick, timedOut: westHp > 0 && eastHp > 0,
+    westRemaining: sides[0]!.filter(e => e.hp > 0).length, eastRemaining: sides[1]!.filter(e => e.hp > 0).length,
+    ticks: engine.tick, timedOut: (westHp > 0 && eastHp > 0) || unfinishedVolley,
   };
 }
 

@@ -4,6 +4,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   AssetManifestSchema,
+  GAIA_PLAYER_ID,
   TEAM_COLORS,
   TEAM_COLOR_MATERIAL_NAME,
   type AgeId,
@@ -223,9 +224,17 @@ export class AssetManager {
     const idx = colorIndex === undefined ? -1 : ((colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
     let mat = this.teamMaterials.get(idx);
     if (!mat) {
+      const pigment = new THREE.Color(TEAM_COLORS[idx] ?? '#cfae74');
+      if (idx >= 0) {
+        // Tune the authored swatches in display space so iron grey stays subdued.
+        const { h, s, l } = pigment.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+        pigment.setHSL(h, Math.min(1, s * 1.10), l + .025, THREE.SRGBColorSpace);
+      }
       mat = new THREE.MeshStandardMaterial({
         name: TEAM_COLOR_MATERIAL_NAME,
-        color: new THREE.Color(TEAM_COLORS[idx] ?? '#cfae74'),
+        color: pigment,
+        emissive: idx >= 0 ? pigment : 0,
+        emissiveIntensity: idx >= 0 ? .19 : 0,
         roughness: 0.58,
         metalness: 0.08,
         flatShading: true,
@@ -267,7 +276,8 @@ export class AssetManager {
       entry = resolve(entity.defId.slice('rich_'.length));
     }
     const proto = entry ? this.prototypeCache.get(entry.id) : undefined;
-    const teamMat = this.getTeamMaterial(entity.defId === 'trade_waystation' && entity.waystationOwnerId === undefined ? undefined : colorIndex);
+    const controller = entity.waystationOwnerId ?? entity.sacredOwnerId ?? entity.ownerId;
+    const teamMat = this.getTeamMaterial(controller === GAIA_PLAYER_ID ? undefined : colorIndex);
 
     if (proto) {
       const clonedRoot = cloneModel(proto);

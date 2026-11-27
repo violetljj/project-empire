@@ -143,6 +143,13 @@ export async function createPage(cdp, width, height) {
     if (result.exceptionDetails) throw new Error(exceptionText(result.exceptionDetails));
     return result.result.value;
   }
+  const move = (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  async function clickAt(x, y, button = 'left') {
+    await move(x, y);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 });
+    }
+  }
   return {
     onIssue(listener) { issueListeners.add(listener); return () => issueListeners.delete(listener); },
     addInitScript(fn) { return send('Page.addScriptToEvaluateOnNewDocument', { source: `(${fn.toString()})();` }); },
@@ -173,6 +180,8 @@ export async function createPage(cdp, width, height) {
       }
     },
     evaluate,
+    move,
+    clickAt,
     async click(selector) {
       const point = await evaluate(selector => {
         const el = document.querySelector(selector);
@@ -184,9 +193,7 @@ export async function createPage(cdp, width, height) {
         if (!el.contains(document.elementFromPoint(x, y))) throw new Error(`Click target is hidden or covered: ${selector}`);
         return { x, y };
       }, selector);
-      for (const type of ['mousePressed', 'mouseReleased']) {
-        await send('Input.dispatchMouseEvent', { ...point, type, button: 'left', clickCount: 1 });
-      }
+      await clickAt(point.x, point.y);
     },
     async press(key) {
       const letter = /^[a-z]$/i.test(key);

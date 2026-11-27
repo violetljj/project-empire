@@ -14,9 +14,11 @@ export class SoundEngine {
   private ambience?: AmbienceBed;
   private archStyle: ArchStyleId = 'generic';
   private age: AgeId = 'dark';
+  private civId?: string;
   private resuming = false;
   private parked = false;
   private combatIntensity = 0;
+  private countdownTension = 0;
 
   constructor() {
     if (typeof window === 'undefined') return;
@@ -76,8 +78,9 @@ export class SoundEngine {
         this.foley = new FoleySynth(this.ctx, this.bus.sfxInput);
         this.music = new MedievalMusic(this.ctx, this.bus.musicInput, this.bus.sfxInput);
         this.ambience = new AmbienceBed(this.ctx, this.bus.sfxInput);
-        this.music.setMusicalContext(this.archStyle, this.age);
+        this.music.setMusicalContext(this.archStyle, this.age, this.civId);
         this.music.setCombatIntensity(this.combatIntensity);
+        this.music.setCountdownTension(this.countdownTension);
         this.ambience.setCombatIntensity(this.combatIntensity);
         this.ctx.onstatechange = () => this.syncPlayback();
       } catch {
@@ -121,11 +124,18 @@ export class SoundEngine {
     this.syncPlayback();
   }
 
-  setMusicalContext(archStyle: ArchStyleId, age: AgeId): void {
-    if (this.archStyle === archStyle && this.age === age) return;
+  setMusicalContext(archStyle: ArchStyleId, age: AgeId, civId?: string): void {
+    if (this.archStyle === archStyle && this.age === age && this.civId === civId) return;
     this.archStyle = archStyle;
     this.age = age;
-    this.music?.setMusicalContext(archStyle, age);
+    this.civId = civId;
+    this.music?.setMusicalContext(archStyle, age, civId);
+  }
+
+  setCountdownTension(level: number): void {
+    if (this.countdownTension === level) return;
+    this.countdownTension = level;
+    this.music?.setCountdownTension(level);
   }
 
   setCombatIntensity(level: number): void {

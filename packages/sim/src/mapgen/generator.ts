@@ -6,6 +6,7 @@ import { ensureConnectivity } from './connectivity.js';
 import { paintLandscape, placeNeutralLandscape } from './landscape.js';
 import { placeRelics } from './relics.js';
 import { placeStartingResources } from './resources.js';
+import { layImperialRoads } from './roads.js';
 import { startingSlots } from './starts.js';
 
 function flattenHomeGround(board: RmsBoard): void {
@@ -49,6 +50,7 @@ function build(config: MapGeneratorConfig, rng: SeededRng): MapDocument {
   flattenHomeGround(board);
   placeRelics(board, relics);
   placeStartingResources(board, economy);
+  layImperialRoads(board);
   placeNeutralLandscape(board, scenery);
   ensureConnectivity(board);
   return board.finish();

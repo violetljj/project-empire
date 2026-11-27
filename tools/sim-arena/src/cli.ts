@@ -3,7 +3,7 @@ import { compareBaseline } from './compare.js';
 import type { MatchOutput } from './match.js';
 import { help, options } from './options.js';
 import { runFixtures } from './pool.js';
-import { buildReport, buildTimings, standingsTable, timingPath, writeReport } from './report.js';
+import { buildReport, buildTimings, formatAgeArrival, standingsTable, timingPath, writeReport, type ArenaReport } from './report.js';
 
 type Config = NonNullable<ReturnType<typeof options>>;
 
@@ -39,6 +39,20 @@ function showProfile(match: MatchOutput): void {
     `step total=${profile.stepTotalMs.toFixed(2)}ms, p95=${profile.p95TickMs.toFixed(3)}ms, max=${profile.maxTickMs.toFixed(3)}ms | step ticks/s [${windows}]`);
 }
 
+function showSummary(report: ArenaReport): void {
+  const { matches, decisive, timed, decisiveWinsByReason, ageArrivals } = report.global;
+  const reasons = { conquest: 0, sacred_sites: 0, wonder: 0, relics: 0, ...decisiveWinsByReason };
+  const breakdown = Object.entries(reasons).map(([reason, wins]) => `${reason}=${wins}`).join(', ');
+  console.log(`[sim-arena] Decisive outcomes ${decisive.a + decisive.b + decisive.draws}/${matches}: ` +
+    `A wins=${decisive.a}, B wins=${decisive.b}, draws=${decisive.draws}. Wins by reason: ${breakdown}.`);
+  console.log(`[sim-arena] Unfinished at time limit ${timed.a + timed.b + timed.draws}/${matches}: ` +
+    `A led=${timed.a}, B led=${timed.b}, tied=${timed.draws} (engine score).`);
+  for (const [side, ages] of Object.entries(ageArrivals)) {
+    console.log(`[sim-arena] ${side.toUpperCase()} mean age arrival: feudal ${formatAgeArrival(ages.feudal, matches)}, ` +
+      `castle ${formatAgeArrival(ages.castle, matches)}, imperial ${formatAgeArrival(ages.imperial, matches)}.`);
+  }
+}
+
 async function main(): Promise<void> {
   const config = options(process.argv.slice(2));
   if (!config) { console.log(help); return; }
@@ -55,24 +69,22 @@ async function main(): Promise<void> {
   });
   const timings = buildTimings(matches, workers, performance.now() - started);
   const report = buildReport(matches, config);
-  const { verified, verifiedCheckpoints, decisive, timed } = report.global;
+  const { verified, verifiedCheckpoints } = report.global;
+  showSummary(report);
+  if (config.compare) console.log(compareBaseline(config.compare, report, timings));
+  console.log('[sim-arena] Decisive = wins-losses-draws; timed = leads-trails-ties. Both rates use all games. ' +
+    'Ages = mean m:ss among arrivals (reached/played, %).');
+  console.table(standingsTable(report, config.civIds));
   if (tournament) {
-    console.log('[sim-arena] Conquest and time-score columns are W-L-D. Win % counts all fixtures. res/min = delivered resources per simulated minute; worker-min includes idle and building time.');
-    console.log('[sim-arena] Age columns show the mean arrival m:ss among games reaching the age (reached/played).');
-    console.table(standingsTable(report, config.civIds));
     console.log(`[sim-arena] AI reruns ${verified}/${count}; AI-off replays ${verified}/${count}; verified checkpoints per pass ${verifiedCheckpoints}.`);
   } else {
     for (const match of matches) showDuel(match, config);
-  }
-  for (const [label, record] of [['Conquest/game-over', decisive], ['Time limit (engine score)', timed]] as const) {
-    console.log(`[sim-arena] ${label}: A wins=${record.a}, B wins=${record.b}, draws=${record.draws}.`);
   }
   if (config.profile) for (const match of matches) showProfile(match);
   for (const match of matches) if (match.replayPath) console.log(`[sim-arena] Replay #${match.index + 1}: ${match.replayPath}`);
   console.log(`[sim-arena] ${workers} worker(s), ${report.global.ticksPlayed} live ticks in ${(timings.wallMs / 1000).toFixed(3)}s wall | ` +
     `${timings.liveTicksPerSecond.toFixed(1)} aggregate live ticks/s, ${timings.wallTicksPerSecond.toFixed(1)} wall ticks/s, ` +
     `${timings.msPerTick.toFixed(3)} worker ms/live tick.`);
-  if (config.compare) console.log(compareBaseline(config.compare, report, timings));
   if (config.json) {
     writeReport(config.json, report, timings);
     console.log(`[sim-arena] Results: ${config.json} | Timings: ${timingPath(config.json)}`);

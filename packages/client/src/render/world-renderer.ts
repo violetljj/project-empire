@@ -23,13 +23,14 @@ import { AbilityFx } from './ability-fx.js';
 import { BattleLighting } from './battle-lighting.js';
 import { SceneryFog, type FogSubject } from './scenery-fog.js';
 import { SelectionRings } from './selection-rings.js';
-import { buildRiverbankProps } from './riverbank-props.js';
+import { MapScenery } from './map-scenery.js';
 import { RiverReflections } from './river-reflections.js';
 import { ResourceVisual } from './resource-visuals.js';
 import { EvolutionVisuals, type EvolutionRig } from './evolution-visuals.js';
 import { createEvolutionModel, needsModelSwap } from './evolution-model.js';
 import { LivingMotion } from './living-motion.js';
-import { BuildingFoundations, BuildingGhost, BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
+import { BuildingFoundations, BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
+import { BuildingGhost } from './build-ghost.js';
 import { addMinimapEdict, addMinimapFlare } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx } from './entity-death-fx.js';
@@ -37,7 +38,9 @@ import { ScenerySurface } from './scenery-surface.js';
 import { AtmosphereFx, FieldRings } from './atmosphere-fx.js';
 import { PostFx } from './post-fx.js';
 import { EntityGroup, RenderBudget } from './render-budget.js';
-import { ContactShadows, Wildflowers } from './ground-instances.js';
+import { ContactShadows } from './ground-instances.js';
+import { FactionUnitRings } from './faction-readability.js';
+import { FactionPennants } from './faction-pennants.js';
 import { WallBatches } from './wall-batches.js';
 import { SnapshotVisualIndex } from './snapshot-visual-index.js';
 
@@ -45,6 +48,7 @@ export type { HoverBadgeInfo } from './vfx-system.js';
 
 interface EntityVisualNode {
   seen: number;
+  factionColorIndex: number | undefined;
   entity: EntityRenderState;
   surface: ScenerySurface;
   normal: THREE.Vector3;
@@ -86,7 +90,6 @@ export class WorldRenderer {
 
   private readonly entityNodes = new Map<EntityId, EntityVisualNode>();
   private readonly index = new SnapshotVisualIndex();
-  private readonly flowers = new Wildflowers();
   private readonly contacts: ContactShadows;
   private readonly walls: WallBatches;
   private readonly soundPoint = new THREE.Vector3();
@@ -97,17 +100,19 @@ export class WorldRenderer {
   private readonly ambience: LivingAmbience;
   private readonly post: PostFx;
   private readonly sceneryFog: SceneryFog;
-  private readonly staticProps: FogSubject[] = [];
+  private readonly scenery: MapScenery;
   private readonly rings: SelectionRings;
+  private readonly unitRings: FactionUnitRings;
+  private readonly pennants: FactionPennants;
   private readonly fieldRings: FieldRings;
-  private readonly riverbank: ReturnType<typeof buildRiverbankProps>;
   private readonly reflections: RiverReflections;
   private readonly deaths = new EntityDeathFx();
   private fogGrid: Uint8Array | null = null;
   private readonly rallyMarker: THREE.Group;
   private readonly foundations = new BuildingFoundations();
   private readonly buildGhost: BuildingGhost;
-  private previewDefId: string | null = null;
+  private wallDefId: string | null = null;
+  private previewOrder: string | null = null;
   private culledGeneration = -1;
   private hoveredEntityId: EntityId | null = null;
   private lastSnapshotTime = performance.now();
@@ -153,11 +158,13 @@ export class WorldRenderer {
     this.post = new PostFx(this.renderer, this.scene, this.cameraRig.camera, this.cameraRig.target, this.terrain.fogTexture, this.terrain.fullyVisible);
     this.reflections = new RiverReflections(map, this.terrain);
     this.rings = new SelectionRings(this.terrain.terrainMesh, map.width, map.height);
+    this.unitRings = new FactionUnitRings(this.scene, this.rings, this.terrain.fogTexture);
+    this.pennants = new FactionPennants(this.scene);
     this.fieldRings = new FieldRings(this.scene, this.terrain, registry);
     this.cameraRig.bindTerrain(this.terrain.terrainMesh, this.terrain.getHeightAtWorld);
     this.sceneryFog = new SceneryFog(this.terrain.fogTexture, map.width, map.height, this.terrain.fullyVisible);
     this.scene.add(this.terrain.group);
-    this.riverbank = this.scatterSceneProps(map);
+    this.scenery = new MapScenery(this.scene, map, assets, this.terrain, this.sceneryFog, this.reflections);
     this.vfx = new TownVfx(this.scene, this.terrain.fogTexture);
     this.abilityFx = new AbilityFx(this.scene, this.terrain, this.vfx, (x, z) => addMinimapEdict(this.map, x, z));
     this.evolution = new EvolutionVisuals(registry, assets, this.sceneryFog, this.post, this.vfx);
@@ -178,7 +185,7 @@ export class WorldRenderer {
     this.rallyMarker.visible = false;
     this.scene.add(this.rallyMarker);
 
-    this.buildGhost = new BuildingGhost(this.terrain);
+    this.buildGhost = new BuildingGhost(this.terrain, map, assets);
     this.scene.add(this.buildGhost.group);
   }
 
@@ -225,94 +232,6 @@ export class WorldRenderer {
     }
   }
 
-  private scatterSceneProps(map: MapDocument): ReturnType<typeof buildRiverbankProps> {
-    const hasGrass = this.assets.hasModel('prop_flowers_grass');
-    const hasRocks = this.assets.hasModel('prop_rock_cluster');
-    const hasBridge = this.assets.hasModel('prop_bridge_wood');
-
-    const propsGroup = new THREE.Group();
-    const occupied = new Set(map.placements.map(p => p.tileY * map.width + p.tileX));
-    const reserve = (x: number, y: number, radius: number) => {
-      for (let dz = -radius; dz <= radius; dz++) {
-        for (let dx = -radius; dx <= radius; dx++) occupied.add((y + dz) * map.width + x + dx);
-      }
-    };
-    for (const start of map.playerStarts) reserve(start.tileX, start.tileY, 4);
-
-    // Place shallow_water ford bridges cleanly across river crossings
-    if (hasBridge) {
-      const bridgeSpots: Array<{ x: number; y: number; rotY: number }> = [];
-      const waterAt = (x: number, y: number) => {
-        const t = map.terrain[y * map.width + x];
-        return t === 'shallow_water' || t === 'deep_water';
-      };
-      for (let y = 6; y < map.height - 6 && bridgeSpots.length < 4; y += 3) {
-        for (let x = 6; x < map.width - 6; x += 3) {
-          const idx = y * map.width + x;
-          if (occupied.has(idx) || map.terrain[idx] !== 'shallow_water') continue;
-          const north = waterAt(x, y - 2), south = waterAt(x, y + 2);
-          const west = waterAt(x - 2, y), east = waterAt(x + 2, y);
-          const acrossX = north && south && !west && !east;
-          if (!acrossX && !(west && east && !north && !south)) continue;
-          if (bridgeSpots.some((b) => Math.hypot(b.x - x, b.y - y) < 12)) continue;
-          bridgeSpots.push({ x, y, rotY: acrossX ? Math.PI * 0.5 : 0 });
-          if (bridgeSpots.length >= 4) break;
-        }
-      }
-      for (const b of bridgeSpots) {
-        const bridge = this.assets.createPropVisual('prop_bridge_wood');
-        if (bridge) {
-          const wx = b.x + 0.5;
-          const wz = b.y + 0.5;
-          // The model's stone abutments sit just below its curved plank deck.
-          const ground = this.terrain.getHeightAtWorld(wx, wz);
-          const water = this.terrain.getWaterHeightAtWorld(wx, wz);
-          bridge.position.set(wx, Math.max(ground, water - 0.046), wz);
-          bridge.rotation.y = b.rotY;
-          propsGroup.add(bridge);
-          reserve(b.x, b.y, 2);
-        }
-      }
-    }
-
-    const wildflowers: THREE.Group[] = [];
-    let rockCount = 0;
-    for (let y = 2; y < map.height - 2; y++) {
-      for (let x = 2; x < map.width - 2; x++) {
-        const idx = y * map.width + x;
-        if (occupied.has(idx)) continue;
-        const hash = Math.imul((x * 73856093) ^ (y * 19349663) ^ map.seed, 0x27d4eb2d) >>> 0;
-        const t = map.terrain[idx];
-
-        const flowers = hasGrass && (t === 'meadow' || t === 'grass') && hash % 29 === 0 && wildflowers.length < 140;
-        const rocks = hasRocks && (t === 'rock' || t === 'snow') && hash % 19 === 0 && rockCount < 45;
-        if (!flowers && !rocks) continue;
-        const prop = this.assets.createPropVisual(flowers ? 'prop_flowers_grass' : 'prop_rock_cluster');
-        if (!prop) continue;
-        const wx = x + (flowers ? 0.25 + ((hash >>> 8) % 50) / 100 : 0.5);
-        const wz = y + (flowers ? 0.25 + ((hash >>> 16) % 50) / 100 : 0.5);
-        prop.position.set(wx, this.terrain.getHeightAtWorld(wx, wz), wz);
-        prop.rotation.y = THREE.MathUtils.degToRad((hash >>> 4) % 360);
-        prop.scale.setScalar(flowers ? 0.8 + ((hash >>> 24) % 45) / 100 : 0.75 + ((hash >>> 24) % 40) / 100);
-        if (flowers) {
-          wildflowers.push(prop);
-        } else { rockCount++; propsGroup.add(prop); }
-      }
-    }
-    this.flowers.plant(wildflowers, this.scene, this.sceneryFog, map.width);
-    const bank = buildRiverbankProps(map, this.terrain, occupied);
-    this.scene.add(bank.group);
-    for (const prop of propsGroup.children) {
-      const index = Math.floor(prop.position.z) * map.width + Math.floor(prop.position.x);
-      const fog = this.sceneryFog.track(prop, index);
-      this.staticProps.push(fog);
-      this.budget.trackProp(fog);
-      this.reflections.track(fog);
-    }
-    this.scene.add(propsGroup);
-    return bank;
-  }
-
   spawnOrderPulse(wx: number, wz: number, colorHex = 0x48bb78): void {
     this.vfx.spawnOrderPulse(wx, this.terrain.getHeightAtWorld(wx, wz) + 0.08, wz, colorHex);
   }
@@ -324,14 +243,27 @@ export class WorldRenderer {
     tilesY: number,
     visible: boolean,
     isValid = true,
+    defId?: string | null,
   ): void {
-    this.buildGhost.update(tileX, tileY, tilesX, tilesY, visible, isValid);
-    // Input supplies the footprint. Equal-sized buildings use the active build order to choose their radius.
-    this.previewDefId = visible ? game.pendingBuildDefId : null;
-    if (this.previewDefId) {
-      const { x, z } = this.buildGhost.group.position;
-      this.fieldRings.influence('preview', this.previewDefId, x, z);
+    const id = defId === undefined ? game.pendingBuildDefId : defId;
+    if (this.wallDefId && visible && id === this.wallDefId) return;
+    if (this.wallDefId) this.updateWallGhost([]);
+    this.previewOrder = visible && id === game.pendingBuildDefId ? id : null;
+    this.buildGhost.update(tileX, tileY, tilesX, tilesY, visible, isValid, id);
+    if (visible && id) {
+      this.fieldRings.influence('preview', id, tileX + tilesX / 2, tileY + tilesY / 2);
     } else this.fieldRings.remove('preview');
+  }
+
+  updateWallGhost(cells: ReadonlyArray<{ tileX: number; tileY: number; valid: boolean }>, defId?: string | null): void {
+    const id = defId ?? game.pendingBuildDefId ?? 'palisade_wall';
+    if (cells.length) {
+      this.buildGhost.update(0, 0, 1, 1, false, true, null);
+      this.fieldRings.remove('preview');
+      this.previewOrder = id === game.pendingBuildDefId ? id : null;
+    } else if (this.wallDefId) this.previewOrder = null;
+    this.wallDefId = cells.length ? id : null;
+    this.buildGhost.updateWalls(cells, id);
   }
 
   private updateInfluence(node: EntityVisualNode, selected: boolean): void {
@@ -355,12 +287,8 @@ export class WorldRenderer {
     this.lastSnapshotTime = now;
     this.fogGrid = snapshot.fogGrid;
     this.evolution.tiers.research(snapshot.players);
-    const oldFog = this.terrain.fogTexture.version;
     this.terrain.updateFog(snapshot.fogGrid);
-    if (oldFog !== this.terrain.fogTexture.version) {
-      for (const prop of this.staticProps) this.sceneryFog.update(prop, snapshot.fogGrid);
-      this.riverbank.updateFog(snapshot.fogGrid);
-    }
+    this.buildGhost.syncSnapshot(snapshot);
     this.index.update(snapshot, this.registry);
     this.vfx.syncProjectiles(snapshot, this.projectileImpact, this.terrain.getHeightAtWorld, snapshot.matchlockProjectileIds);
 
@@ -370,10 +298,13 @@ export class WorldRenderer {
       const tile = Math.floor(wz) * snapshot.mapWidth + Math.floor(wx);
       const inSight = snapshot.fogGrid[tile] === FogState.VISIBLE;
       let node = this.entityNodes.get(incoming.id);
-      // A remembered building keeps its last observed age until it comes back into view.
-      const e = !inSight && node && incoming.kind === 'building' && incoming.ownerId !== snapshot.viewerPlayerId
+      // Keep the last observed age and allegiance when a building or sacred site enters memory.
+      const e = !inSight && node && (incoming.kind === 'building' || incoming.defId === 'sacred_site') && incoming.ownerId !== snapshot.viewerPlayerId
         ? node.entity : incoming;
-      const replaced = !node || needsModelSwap(this.assets, node, e);
+      const owner = e.sacredOwnerId ?? e.waystationOwnerId ?? e.ownerId;
+      const index = this.index.players.get(owner)?.colorIndex;
+      const color = index === undefined ? undefined : THREE.MathUtils.euclideanModulo(index, TEAM_COLORS.length);
+      const replaced = !node || node.factionColorIndex !== color || needsModelSwap(this.assets, node, e);
       let priorTier: number | undefined;
       if (!node || replaced) {
         if (node) {
@@ -383,7 +314,7 @@ export class WorldRenderer {
           this.reflections.untrack(node.fog);
           this.releaseNode(node);
         }
-        node = this.createNode(e, this.index.players.get(e.waystationOwnerId ?? e.ownerId)?.colorIndex ?? 0, wx, wz);
+        node = this.createNode(e, color, wx, wz);
         this.entityNodes.set(e.id, node);
         this.scene.add(node.root);
         this.ambience.track(node);
@@ -475,6 +406,8 @@ export class WorldRenderer {
       if (node.seen === this.index.generation) continue;
       const id = node.entity.id;
       this.entityNodes.delete(id);
+      this.unitRings.remove(node.root);
+      this.pennants.remove(node.root);
       this.fieldRings.remove(id);
       this.atmosphere.removeBuilding(id);
       this.reflections.untrack(node.fog);
@@ -552,6 +485,8 @@ export class WorldRenderer {
   }
 
   private releaseNode(node: EntityVisualNode): void {
+    this.unitRings.remove(node.root);
+    this.pennants.remove(node.root);
     this.ambience.untrack(node.root);
     this.walls.untrack(node.root);
     this.contacts.remove(node.root);
@@ -569,17 +504,22 @@ export class WorldRenderer {
 
   private createNode(
     entity: EntityRenderState,
-    colorIndex: number,
+    factionColorIndex: number | undefined,
     wx: number,
     wz: number,
   ): EntityVisualNode {
     const root = new EntityGroup();
     root.position.set(wx, this.terrain.getHeightAtWorld(wx, wz), wz);
 
+    const colorIndex = factionColorIndex ?? 0;
     const { group: model, animations } = createEvolutionModel(this.assets, entity, colorIndex);
     const def = this.registry.entities.get(entity.defId);
     this.variety.apply(entity, model, def);
     prepareGateModel(entity.defId, model);
+    if (def?.footprint.isGate) {
+      const w = entity.footprintTilesX ?? 1, h = entity.footprintTilesY ?? 1;
+      model.rotation.y = this.buildGhost.gateYaw(Math.floor(wx - w / 2), Math.floor(wz - h / 2), w, h, entity.ownerId);
+    }
     const modelBounds = new THREE.Box3().setFromObject(model);
     // Cull the entire moving actor and its shadow together. The bind-pose sphere
     // still supplies the depth-sort centre and the broad phase for picking.
@@ -597,7 +537,7 @@ export class WorldRenderer {
       entity.ownerId >= 0
         ? new THREE.Color(TEAM_COLORS[colorIndex] ?? '#e4c281').lerp(new THREE.Color('#f9edc8'), 0.55)
         : new THREE.Color('#e4c281');
-    const selectionRing = this.rings.create(ringRadius, ringColor, false);
+    const selectionRing = this.rings.create(ringRadius, entity.kind === 'unit' ? new THREE.Color('#f4d48a') : ringColor, false);
     const hoverColor = entity.ownerId < 0 ? '#c4d0b0' : entity.ownerId === 0 ? '#e8cc83' : '#e8a58d';
     const hoverRing = this.rings.create(ringRadius, new THREE.Color(hoverColor), true);
     const groundMarks = new THREE.Group();
@@ -627,8 +567,8 @@ export class WorldRenderer {
     const villager = entity.defId === 'villager' ? new VillagerRoleVisuals(model, this.assets) : undefined;
     const evolution = this.evolution.attach(entity, model, modelBounds, colorIndex, fog);
     const motion = new LivingMotion(entity, model, animations, def);
-    return {
-      seen: this.index.generation, entity, root, model, modelHeight, cullRadius, fog, surface, resource, building, villager, evolution, motion,
+    const node: EntityVisualNode = {
+      seen: this.index.generation, entity, factionColorIndex, root, model, modelHeight, cullRadius, fog, surface, resource, building, villager, evolution, motion,
       groundMarks, selectionRing, hoverRing,
       prevPos: root.position.clone(),
       targetPos: root.position.clone(), normal: this.groundNormal.clone(),
@@ -636,6 +576,12 @@ export class WorldRenderer {
       get currentYaw() { return motion.currentYaw; },
       workFxTimer: 0.2 + ((entity.id * 0.23) % 0.6),
     };
+    if (entity.kind === 'unit' && factionColorIndex !== undefined) {
+      const large = def?.tags.includes('siege') || def?.tags.includes('cavalry') || def?.tags.includes('trade');
+      this.unitRings.track(node, THREE.MathUtils.clamp(Math.max(ringRadius, cullRadius * .76), .44, large ? 1.18 : .61));
+    }
+    this.pennants.track(node, def);
+    return node;
   }
 
   getEntityWorldPosition(id: EntityId): THREE.Vector3 | null {
@@ -697,7 +643,7 @@ export class WorldRenderer {
   }
 
   renderFrame(dtSec: number): void {
-    if (this.previewDefId && this.previewDefId !== game.pendingBuildDefId) this.updateBuildGhost(0, 0, 1, 1, false);
+    if (this.previewOrder && this.previewOrder !== game.pendingBuildDefId) this.updateBuildGhost(0, 0, 1, 1, false);
     this.cameraRig.update(dtSec);
     this.pendingGameTime += dtSec * this.playbackSpeed;
     this.pendingFrameTime += dtSec;
@@ -707,7 +653,8 @@ export class WorldRenderer {
     this.pendingGameTime = this.pendingFrameTime = 0;
     this.elapsedSec += gameDt;
     const viewChanged = this.budget.update(this.cameraRig.camera, this.terrain.fogTexture.version);
-    if (viewChanged && this.fogGrid) this.flowers.update(this.fogGrid, this.budget.frustum);
+    if (viewChanged && this.fogGrid) this.scenery.update(this.fogGrid, this.budget.frustum);
+    if (this.buildGhost.group.visible) this.buildGhost.frame(performance.now() * .001);
     const cull = viewChanged || this.culledGeneration !== this.index.generation;
     this.culledGeneration = this.index.generation;
     this.lighting.frame(this.cameraRig.camera, this.cameraRig.target);
@@ -755,6 +702,8 @@ export class WorldRenderer {
     this.scene.updateMatrixWorld();
     if (this.fogGrid) this.ambience.frame(this.elapsedSec, this.fogGrid, this.budget.frustum);
     this.contacts.frame();
+    this.unitRings.frame();
+    this.pennants.frame(this.elapsedSec);
     this.walls.frame();
     this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001);
     this.post.render();
@@ -767,10 +716,12 @@ export class WorldRenderer {
     this.entityNodes.clear();
     this.evolution.dispose();
     ResourceVisual.disposeShared(this.vfx);
+    this.scenery.dispose();
     this.reflections.dispose();
     this.walls.dispose();
     this.contacts.dispose();
-    this.flowers.dispose();
+    this.unitRings.dispose();
+    this.pennants.dispose();
     this.atmosphere.dispose();
     this.post.dispose();
     this.sceneryFog.dispose();
@@ -780,7 +731,6 @@ export class WorldRenderer {
     this.fieldRings.dispose();
     this.foundations.dispose();
     this.rings.dispose();
-    this.riverbank.dispose();
     this.vfx.dispose();
     this.lighting.dispose();
     this.terrain.dispose();

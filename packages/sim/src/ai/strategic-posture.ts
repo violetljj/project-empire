@@ -41,7 +41,7 @@ export class PostureDirector {
       const d = frame.enemyDefs.get(id);
       return d?.kind === 'unit' && !!d.combat && !d.gatherer;
     };
-    const contacts = memory.contacts.filter(e => !e.vacated && (view.tick - e.lastSeenTick < 600 ||
+    const contacts = memory.campaignContacts.filter(e => !e.vacated && (view.tick - e.lastSeenTick < 600 ||
       frame.enemyDefs.get(e.defId)?.kind === 'building'));
     const hostileArmy = contacts.filter(e => military(e.defId));
     const enemyAge = contacts.reduce((rank, e) => {
@@ -98,10 +98,14 @@ export function chooseBranch(frame: AIFrame, posture: Posture, next: AgeDef | un
   const secureLead = frame.rules.microDepth > 0 && posture === 'pressure' && enemyForce.length >= 2 &&
     frame.army.length >= 2 * enemyForce.length + frame.rules.attackSize &&
     !frame.army.some(u => u.action === 'attacking') && !enemyForce.some(u => u.action === 'attacking');
-  const preference = next.id !== 'dark' && frame.profile?.ageUpFocus[next.id];
+  const preference = frame.rules.microDepth >= 2 && next.id !== 'dark' && frame.profile?.ageUpFocus[next.id];
   const fighting = posture === 'defend' || posture === 'siege' || posture === 'raid' ||
     (posture === 'pressure' && frame.army.some(u => u.action === 'attacking'));
-  const economic = !fighting && (secureLead || (preference ? preference === 'economy' : posture === 'boom' || posture === 'sacred'));
+  const growing = posture === 'boom' || posture === 'sacred';
+  const baselineEconomic = frame.rules.microDepth === 1
+    ? frame.workers.length < 18 && (growing || frame.workers.length < 12)
+    : growing;
+  const economic = !fighting && (secureLead || (preference ? preference === 'economy' : baselineEconomic));
   let choice: string | undefined, best = -Infinity;
   for (const branch of next.branches) {
     let score = branch.focus === (economic ? 'economy' : 'military') ? 200 : 0;
@@ -135,6 +139,19 @@ export function chooseEdict(frame: AIFrame, posture: Posture, edicts: Iterable<R
   for (const edict of edicts) {
     if (edict.prestigeCost > (view.prestige ?? 0)) continue;
     const effect = edict.effects;
+    if (frame.crisis) {
+      const levy = edict.spawnUnitsAtTc.reduce((n, batch) =>
+        n + (frame.defs.get(batch.defId)?.combat ? batch.count : 0), 0);
+      const fightingWeight = Math.max(1, army.length);
+      const marching = frame.crisis.mode === 'assault' ? fightingWeight : Math.floor(fightingWeight / 2);
+      const utility = fightingWeight * (effect.attackCooldownPct + 10 * effect.armorAdd) +
+        marching * effect.unitSpeedPct + yards * effect.trainSpeedPct + 90 * levy;
+      const score = Math.trunc(100 * utility / Math.max(1, edict.prestigeCost));
+      if (score > 0 && (score > best || (score === best && result && edict.id < result.id))) {
+        result = edict; best = score;
+      }
+      continue;
+    }
     const combat = emergency ? Math.max(4, fighting) : fighting;
     let utility = combat * (effect.attackCooldownPct + 10 * effect.armorAdd) +
       (emergency ? 75 : 0) * edict.spawnUnitsAtTc.reduce((n, stack) => n + stack.count, 0);

@@ -1,12 +1,13 @@
 import { MILLI_TILE, type Vec2i } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
+import { clearSweep } from './clearance.js';
 import type { MarchOrder } from './march.js';
 import type { NavGrid } from './nav-grid.js';
 
 interface Entry {
   id: number;
   position: Vec2i;
-  route: readonly Vec2i[];
+  route: Vec2i[];
   order: MarchOrder;
 }
 
@@ -32,8 +33,52 @@ const PRESSURE_PER_TILE = 20;
 export class ChokeTraffic {
   private readonly routes = new WeakMap<MarchOrder, { revision: number; gate?: Throat }>();
   private readonly peaks = new WeakMap<MarchOrder['group'], Map<string, number>>();
+  private readonly guides = new Map<number, Vec2i>();
 
   constructor(private readonly nav: NavGrid) {}
+
+  guide(id: number): Vec2i | undefined {
+    return this.guides.get(id);
+  }
+
+  /** Opposite directions retain disjoint lanes across a long enclosed aisle.
+   * Look through the exit where possible so a whole column never queues at
+   * the exact same entrance waypoint. Short gates retain deployment's width. */
+  private guideLane(entry: Entry, gate: Throat): void {
+    const p = entry.order.profile;
+    const length = Math.abs(gate.exit - gate.entrance);
+    if (length < 3 * MILLI_TILE || gate.width < 2 || 4 * p.radius + 80 > gate.width * MILLI_TILE) return;
+    const across = gate.axis === 'x' ? 'y' : 'x';
+    const sign = gate.sign;
+    const depth = sign * (gate.entrance - entry.position[gate.axis]);
+    if (depth < -length) {
+      // The lane and the original tile path can use opposite halves of the
+      // opening. Retire bypassed portal centres once their onward leg is clear.
+      const head = entry.route[0]!;
+      if (sign * (head[gate.axis] - gate.exit) <= 0) {
+        const next = entry.route.findIndex((pt, i) => i > 0 && sign * (pt[gate.axis] - gate.exit) >= 0 &&
+          clearSweep(this.nav, entry.position, pt, p));
+        if (next > 0) entry.route.splice(0, next);
+      }
+      this.routes.delete(entry.order);
+      return;
+    }
+    if (depth > 3 * MILLI_TILE) return;
+    const side = gate.axis === 'x' ? sign : -sign;
+    const middle = gate.middle + side * Math.trunc(gate.width * MILLI_TILE / 4);
+    const point = (along: number) => gate.axis === 'x' ? { x: along, y: middle } : { x: middle, y: along };
+    // Join the lane before the wall. Already in the passage, realign over a
+    // short distance, not by cutting from one wall to the other over its length.
+    const ahead = entry.position[gate.axis] + sign * MILLI_TILE;
+    const merge = Math.abs(entry.position[across] - middle) > 80;
+    const end = gate.exit + sign * (p.radius + 300);
+    const aim = point(merge && (end - ahead) * sign > 0 ? ahead : end);
+    if (clearSweep(this.nav, entry.position, aim, p)) this.guides.set(entry.id, aim);
+    else if (depth > 0) {
+      const entrance = point(gate.entrance - sign * (p.radius + 100));
+      if (clearSweep(this.nav, entry.position, entrance, p)) this.guides.set(entry.id, entrance);
+    }
+  }
 
   private section(entry: Entry, x: number, y: number, axis: 'x' | 'y', sign: number): Throat | undefined {
     const { mask, team } = entry.order.profile;
@@ -91,10 +136,10 @@ export class ChokeTraffic {
 
   schedule(entries: readonly Entry[]): Set<number> {
     const held = new Set<number>();
-    if (entries.length <= PRESSURE_PER_TILE) return held;
+    this.guides.clear();
     const batches = new Map<MarchOrder['group'], Map<string, Lane>>();
     for (const e of entries) {
-      if (!e.order.shared || !e.route.length) continue;
+      if (!e.route.length) continue;
       let memo = this.routes.get(e.order);
       if (!memo || memo.revision !== this.nav.revision) {
         memo = { revision: this.nav.revision, gate: this.locate(e) };
@@ -102,6 +147,8 @@ export class ChokeTraffic {
       }
       const gate = memo.gate;
       if (!gate) continue;
+      this.guideLane(e, gate);
+      if (!e.order.shared || entries.length <= PRESSURE_PER_TILE) continue;
       const lanes = batches.get(e.order.group) ?? new Map<string, Lane>();
       const lane = lanes.get(gate.key) ?? { gate, members: [] };
       lane.members.push(e);

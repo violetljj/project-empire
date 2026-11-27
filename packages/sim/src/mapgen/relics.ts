@@ -19,23 +19,25 @@ function approachTree(board: RmsBoard): Int32Array {
     buckets[0]!.push(root);
   }
   let pending = playerStarts.length;
-  for (let cost = 0; pending; cost++) {
+  let tile = 0;
+  let cost = 0;
+  const offer = (i: number) => {
+    if (board.blocked[i] || terrain[i] === 'deep_water' ||
+        Math.abs(elevation[i]! - elevation[tile]!) > 1) return;
+    const next = cost + (board.woodland[i] ? 5 : 1);
+    if (next >= costs[i]!) return;
+    costs[i] = next;
+    parent[i] = tile;
+    buckets[next % 6]!.push(i);
+    pending++;
+  };
+  for (; pending; cost++) {
     const bucket = buckets[cost % 6]!;
     while (bucket.length) {
-      const tile = bucket.pop()!;
+      tile = bucket.pop()!;
       pending--;
       if (costs[tile] !== cost) continue;
       const x = tile % width;
-      const offer = (i: number) => {
-        if (board.blocked[i] || terrain[i] === 'deep_water' ||
-            Math.abs(elevation[i]! - elevation[tile]!) > 1) return;
-        const next = cost + (board.woodland[i] ? 5 : 1);
-        if (next >= costs[i]!) return;
-        costs[i] = next;
-        parent[i] = tile;
-        buckets[next % 6]!.push(i);
-        pending++;
-      };
       if (x > 0) offer(tile - 1);
       if (x + 1 < width) offer(tile + 1);
       if (tile >= width) offer(tile - width);
@@ -54,7 +56,9 @@ export function placeRelics(board: RmsBoard, rng: SeededRng): void {
   const shortSide = Math.min(width, height);
   const homeClearance = Math.max(9, Math.min(20, Math.floor(shortSide / 6)));
   const margin = Math.max(3, Math.floor(shortSide / 16));
-  const step = shortSide >= 96 ? 3 : 1;
+  // Sample a comparable number of clearings at every epic scale; the approach tree still
+  // certifies the exact route to every candidate, including mountain passes and fords.
+  const step = shortSide >= 96 ? Math.max(3, Math.floor(shortSide / 32)) : 1;
   const sites: Site[] = [];
   for (let y = margin + rng.nextInt(0, step - 1); y < height - margin; y += step) {
     for (let x = margin + rng.nextInt(0, step - 1); x < width - margin; x += step) {

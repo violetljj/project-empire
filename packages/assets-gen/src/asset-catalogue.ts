@@ -1,4 +1,5 @@
 import type { ModelAssetEntry } from '@empire/contracts';
+import { mapPropGenerator, mapPropSpecs } from './map-landmark-props.js';
 
 const unitClips = ['idle', 'walk', 'attack', 'death'];
 const archStyles = [
@@ -174,6 +175,9 @@ export const catalogue = [
   ...from('gen_living_props.py', resource('prop_tree_stump', 1, [], 'props'),
     resource('prop_scaffold_frame', 2, [], 'props'),
     ...['wood', 'gold', 'stone', 'food'].map(kind => resource('prop_carry_' + kind, .6, [], 'props'))),
+  ...from(mapPropGenerator, ...Array.from(mapPropSpecs, ([id, { footprint }]) => ({
+    ...resource(id, footprint[0], [], 'props'), footprintTiles: footprint,
+  }))),
   ...from('gen_m8b_generic_pack.py',
     building('granary', 'granary', 2, 'feudal'),
     building('guild_hall', 'guild_hall', 3, 'feudal'),

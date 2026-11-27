@@ -1,7 +1,8 @@
-import { GAIA_PLAYER_ID, type ResourceBundle, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { GAIA_PLAYER_ID, type AgeDef, type ResourceBundle, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { milliToTile, normalizeMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
-import { resourceKeys } from './ai-context.js';
+import { MarketExchange } from './market-exchange.js';
+import { hostileVictoryCountdown, sacredInterception } from './multiplayer-targeting.js';
 
 type Unit = VisibleEntityView;
 const sq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -55,14 +56,14 @@ export class CivicMicro {
   private readonly capturing = new Map<number, Assignment>();
   private readonly guardedSites = new Map<number, number>();
   private readonly escortAfter = new Map<number, number>();
-  private exchangeAfter = 0;
-  private barter?: { donor: 'food' | 'wood' | 'stone'; shortage: keyof ResourceBundle };
+  private readonly market = new MarketExchange();
+  private exchangeTick = -1;
 
   manage(f: AIFrame, demand: ResourceBundle): void {
     if (!f.rules.microDepth) return;
     this.herd(f);
     this.monks(f);
-    this.exchange(f, demand);
+    if (this.exchangeTick !== f.view.tick) this.exchange(f, demand);
   }
 
   private herd(f: AIFrame): void {
@@ -118,13 +119,20 @@ export class CivicMicro {
       if (order && (order.until > tick || monk.action === 'gathering' || monk.action === 'attacking')) reserved.set(order.target, monk.id);
     }
     const monasteries = f.own.filter(e => complete(e) && tags(f, e).includes('religious'));
+    const friendlySacredClock = f.view.victoryCountdown?.kind === 'sacred_sites' && !hostileVictoryCountdown(f.view);
     const sites = [...(f.view.visibleObjectives ?? []), ...f.view.visibleResources, ...f.view.visibleEnemies].filter(e =>
-      e.ownerId !== playerId && tags(f, e).includes('sacred_site') && !f.view.visibleEnemies.some(guard =>
+      !friendlySacredClock && e.ownerId !== playerId && e.sacredOwnerId !== playerId && tags(f, e).includes('sacred_site') && !f.view.visibleEnemies.some(guard =>
         tags(f, guard).includes('monk') && sq(guard, e) <= 3000 ** 2));
+    const canRespond = (m: Unit) => f.budget.available(m.id) && tags(f, m).includes('monk') &&
+      (m.action === 'idle' || m.action === 'moving');
+    const interrupt = hostileVictoryCountdown(f.view)?.kind === 'sacred_sites' ? sacredInterception({
+      ...f.view, visibleObjectives: sites.filter(s => !threatened(f, s) && monks.some(m => canRespond(m) && f.safeLeg(m, s))),
+    }, f.defs) : undefined;
+    const responder = interrupt && nearest(interrupt, monks.filter(m => canRespond(m) && f.safeLeg(m, interrupt)));
     for (const monk of monks) {
       if (!f.budget.available(monk.id) || (monk.action !== 'idle' && monk.action !== 'moving')) continue;
       const capture = this.capturing.get(monk.id);
-      if (capture) {
+      if (capture && (monk.id !== responder?.id || capture.target === interrupt?.id)) {
         const site = sites.find(e => e.id === capture.target);
         if (site && sq(site, monk) <= 3000 ** 2 && !threatened(f, site)) {
           if (tick < capture.until) {
@@ -132,8 +140,7 @@ export class CivicMicro {
             f.budget.hold([monk.id]);
             continue;
           }
-          // Ownership isn't in PlayerView. After a full uncontested capture window,
-          // serve other objectives before revisiting this observed site.
+          // Recheck a stalled capture later while other unclaimed sites remain.
           this.guardedSites.set(site.id, tick + 1000);
         }
         this.capturing.delete(monk.id);
@@ -149,8 +156,9 @@ export class CivicMicro {
           e.hp * 100 < e.maxHp * 85 && sq(monk, e) <= 12_000 ** 2 && free(e) && f.safeLeg(monk, e) &&
           (sq(monk, e) <= 4000 ** 2 || !threatened(f, e));
       }).sort((a, b) => priority(b) - priority(a) || a.hp * b.maxHp - b.hp * a.maxHp || sq(monk, a) - sq(monk, b) || a.id - b.id);
-      let target = wounded[0];
-      let interaction: 'gather' | 'attack_target' | 'move' = target ? 'attack_target' : 'gather';
+      const intercepting = monk.id === responder?.id;
+      let target = intercepting ? interrupt : wounded[0];
+      let interaction: 'gather' | 'attack_target' | 'move' = intercepting ? 'move' : target ? 'attack_target' : 'gather';
       if (!target && tags(f, monk).includes('monk')) {
         const nearby = f.view.visibleEnemies.filter(e => sq(monk, e) <= 7000 ** 2 && f.enemyDefs.get(e.defId)?.combat);
         if (nearby.length === 1 && tick >= (this.convertAfter.get(monk.id) ?? 0)) {
@@ -209,26 +217,8 @@ export class CivicMicro {
     }
   }
 
-  private exchange(f: AIFrame, demand: ResourceBundle): void {
-    if (f.view.tick < this.exchangeAfter || !f.own.some(e => complete(e) && tags(f, e).includes('market'))) return;
-    const stock = f.budget.funds;
-    const short = resourceKeys.filter(k => stock[k] < 120 && demand[k] > 0)
-      .sort((a, b) => demand[b] - demand[a] || stock[a] - stock[b])[0];
-    if (!short || short !== this.barter?.shortage) this.barter = undefined;
-    if (!short || (!this.barter && !resourceKeys.some(k => stock[k] > 750))) return;
-    // A first sale can take the surplus below 750 before it finances the purchase.
-    const donor = (['food', 'wood', 'stone'] as const).filter(k =>
-      stock[k] > 750 || (k === this.barter?.donor && stock[k] >= 300))
-      .sort((a, b) => stock[b] - stock[a] || demand[a] - demand[b])[0];
-    const action = short !== 'gold' && (stock.gold >= 300 || (!donor && stock.gold >= 100)) ? 'buy' : 'sell';
-    const resource = action === 'buy' ? short : donor;
-    if (!resource) return;
-    // The public view omits the global quote. Reserve the maximum buy price for this decision.
-    const cost: ResourceBundle = { food: 0, wood: 0, gold: 0, stone: 0 };
-    cost[action === 'buy' ? 'gold' : resource] = action === 'buy' ? Math.min(stock.gold, 300) : 100;
-    if (f.budget.issue({ type: 'market_trade', playerId: f.view.playerId, resource, action, amount: 100 }, cost)) {
-      this.exchangeAfter = f.view.tick + 80;
-      this.barter = action === 'sell' && donor ? { donor, shortage: short } : undefined;
-    }
+  exchange(f: AIFrame, demand: ResourceBundle, age?: AgeDef): void {
+    this.exchangeTick = f.view.tick;
+    this.market.run(f, demand, age);
   }
 }

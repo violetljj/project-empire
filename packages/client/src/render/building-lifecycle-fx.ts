@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { fitBuildingFootprint } from './building-footprint.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import type { EntityRenderState } from '@empire/contracts';
 import type { FogSubject } from './scenery-fog.js';
@@ -48,7 +49,7 @@ const fieldTessellation = new TessellateModifier(0.42, 9);
 const fieldTemplates = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 
 // Subdivide each authored primitive once. The cached template stays on the CPU.
-function fieldTemplate(original: THREE.BufferGeometry): THREE.BufferGeometry {
+export function fieldTemplate(original: THREE.BufferGeometry): THREE.BufferGeometry {
   const cached = fieldTemplates.get(original);
   if (cached) return cached;
   const source = original.clone(), color = source.getAttribute('color');
@@ -256,38 +257,18 @@ export class BuildingFoundations {
     const width = e.footprintTilesX ?? 2, depth = e.footprintTilesY ?? 2;
     const { x, z } = root.position;
     const base: BuildingBase = { x, z, halfX: width / 2, halfZ: depth / 2, blend: e.defId !== 'farm' && !/_(wall|gate)$/.test(e.defId) };
-    let low = Infinity, high = -Infinity, sum = 0, slopeX = 0, slopeZ = 0;
-    for (let iz = -1; iz <= 1; iz++) {
-      for (let ix = -1; ix <= 1; ix++) {
-        const h = terrain.getHeightAtWorld(x + ix * width / 2, z + iz * depth / 2);
-        low = Math.min(low, h);
-        high = Math.max(high, h);
-        sum += h;
-        slopeX += ix * h;
-        slopeZ += iz * h;
-      }
-    }
+    const height = fitBuildingFootprint(root, width, depth, e.defId === 'farm', terrain);
     marks.quaternion.identity();
     marks.position.set(0, 0.034, 0);
     if (e.defId === 'farm') {
-      // Least-squares normal of the nine heights. The footprint controls the slope,
-      // even when the centre lies exactly on a ridge between two terrain triangles.
-      const up = new THREE.Vector3(0, 1, 0);
-      const normal = new THREE.Vector3(-slopeX / (3 * width), 1, -slopeZ / (3 * depth)).normalize();
-      root.quaternion.setFromUnitVectors(up, normal);
-      const angle = Math.acos(THREE.MathUtils.clamp(normal.y, -1, 1));
-      if (angle > 0.28) root.quaternion.slerp(new THREE.Quaternion(), 1 - 0.28 / angle);
-      root.position.y = sum / 9 + 0.03;
       fitField(root, model, width, depth, terrain);
       return { group: model, base };
     }
 
-    root.position.y = high - 0.03;
-    if (high - low <= 0.06) {
+    if (!height) {
       if (base.blend) measureFoot(model, base, root.position.y);
       return { group: model, base };
     }
-    const height = root.position.y - (low - 0.40);
     const capHeight = 0.065, wallHeight = height - capHeight;
     const box = this.wallBox(width, depth, Math.max(1, Math.round(wallHeight / 0.18)));
     const wall = new THREE.Mesh(box, this.stone);
@@ -309,39 +290,6 @@ export class BuildingFoundations {
     this.field?.dispose();
     for (const resource of [this.stone, this.coping, this.texture, ...this.walls.values()]) resource.dispose();
     this.walls.clear();
-  }
-}
-
-export class BuildingGhost {
-  readonly group = new THREE.Group();
-  private readonly box = new THREE.BoxGeometry();
-  private readonly edges = new THREE.EdgesGeometry(this.box);
-  private readonly fill = new THREE.MeshStandardMaterial({ color: 0x38a169, transparent: true, opacity: 0.42 });
-  private readonly border = new THREE.LineBasicMaterial({ color: 0x68d391 });
-
-  constructor(private readonly terrain: TerrainRig) {
-    const ghost = new THREE.Mesh(this.box, this.fill);
-    const outline = new THREE.LineSegments(this.edges, this.border);
-    ghost.position.y = outline.position.y = 0.5;
-    this.group.add(ghost, outline);
-    this.group.visible = false;
-  }
-
-  update(tileX: number, tileY: number, tilesX: number, tilesY: number, visible: boolean, isValid = true): void {
-    this.group.visible = visible;
-    if (!visible) return;
-    const right = tileX + tilesX, far = tileY + tilesY;
-    const heightAt = this.terrain.getHeightAtWorld;
-    const top = Math.max(heightAt(tileX, tileY), heightAt(right, tileY), heightAt(tileX, far), heightAt(right, far));
-    this.group.position.set(tileX + tilesX / 2, top + 0.04, tileY + tilesY / 2);
-    this.group.scale.set(tilesX * 0.96, 1.15, tilesY * 0.96);
-    this.fill.color.setHex(isValid ? 0x2f855a : 0xc53030);
-    this.border.color.setHex(isValid ? 0x68d391 : 0xfc8181);
-  }
-
-  dispose(): void {
-    this.group.removeFromParent();
-    for (const resource of [this.box, this.edges, this.fill, this.border]) resource.dispose();
   }
 }
 

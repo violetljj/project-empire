@@ -427,7 +427,7 @@ export class SimEngine {
   }
 
   getPlayerView(playerId: PlayerId): PlayerView {
-    return getPlayerView(this, playerId);
+    return getPlayerView(this, this.state, playerId);
   }
 
   getRenderSnapshot(viewerPlayerId: PlayerId, includeDebugOverlays = false): RenderSnapshot {

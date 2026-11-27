@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { groups, selectAssets } from './asset-catalogue.js';
-import { assetsDir, detectBlenderBinary, packageDir, previewsDir, runBlenderScript } from './blender-runtime.js';
+import { assetsDir, detectBlenderBinary, packageDir, previewsDir, renderHudIcons, runBlenderScript } from './blender-runtime.js';
+import { iconPath } from './map-landmark-props.js';
 
 type Selection = ReturnType<typeof selectAssets>;
 
@@ -58,9 +59,9 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
         runBlenderScript(bin, 'gen_terrain.py', args);
       }
       if (models.length) {
-        const args = [stage, stagedPlates, ...flags];
-        if (incremental) args.push('--only', models.map(m => m.id).join(','), '--source-root', assetsDir);
-        runBlenderScript(bin, 'gen_portraits.py', args);
+        renderHudIcons(bin, stage, stagedPlates, models.map(m => m.id), {
+          skipPreviews, fullBuild: !incremental, sourceRoot: incremental ? assetsDir : undefined,
+        });
       }
 
       const files: Array<{staged: string; target: string}> = [];
@@ -71,7 +72,7 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
       }
       for (const model of models) {
         checkModelOutput(add(model.url.slice('/assets/'.length)), model);
-        checkPng(add('icons/' + model.id + '.png'), 128);
+        checkPng(add(iconPath(model.id)), 128);
       }
       for (const id of textures) checkPng(add('textures/' + id + '.png'), 512);
       if (previewStage) {
@@ -84,7 +85,7 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
       const updates = AssetManifestSchema.parse({
         formatVersion: 1, generatedAt: new Date().toISOString(), blenderVersion: 'Blender 5.3.0', models,
         textures: Object.fromEntries(textures.map(id => [id, '/assets/textures/' + id + '.png'])),
-        icons: Object.fromEntries(models.map(m => [m.id, '/assets/icons/' + m.id + '.png'])),
+        icons: Object.fromEntries(models.map(m => [m.id, '/assets/' + iconPath(m.id)])),
       });
       // A content editor may have added unrelated entries during a long render.
       // Merge the current document, never an earlier snapshot of it.

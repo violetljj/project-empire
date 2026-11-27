@@ -50,6 +50,12 @@ function localDistance(a: number, b: number, distances?: Int16Array): number {
   return Math.abs(a % STRIDE - b % STRIDE) + Math.abs(Math.floor(a / STRIDE) - Math.floor(b / STRIDE));
 }
 
+function distancesFrom(chunk: Chunk, source: number, portal?: Portal): Int16Array | undefined {
+  if (chunk.clear) return;
+  if (!portal) return flood(chunk, source);
+  return portal.distances ??= flood(chunk, source);
+}
+
 /** Trace a previously checked segment between tile centers into adjacent grid steps. */
 function appendCenters(points: Vec2i[], from: Vec2i, to: Vec2i): void {
   let x = milliToTile(from.x);
@@ -148,8 +154,9 @@ export class HpaPathfinder {
     const y = Math.floor(id / this.chunkColumns) * CHUNK_SIZE;
     const w = Math.min(CHUNK_SIZE, this.grid.width - x);
     const h = Math.min(CHUNK_SIZE, this.grid.height - y);
-    const chunk: Chunk = { id, version, x, y, clear: true, open: new Uint8Array(CELLS), portals: [], byTile: new Map() };
-    for (let dy = 0; dy < h; dy++) {
+    const knownOpen = this.grid.openChunk(x >> 4, y >> 4, mask);
+    const chunk: Chunk = { id, version, x, y, clear: true, open: new Uint8Array(knownOpen ? 0 : CELLS), portals: [], byTile: new Map() };
+    for (let dy = 0; !knownOpen && dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
         if (this.grid.isWalkable(x + dx, y + dy, mask, team)) chunk.open[(dy + 1) * STRIDE + dx + 1] = 1;
         else chunk.clear = false;
@@ -158,16 +165,8 @@ export class HpaPathfinder {
 
     // Each maximal open run on a shared edge has the same representative on both sides.
     const scan = (sx: number, sy: number, ax: number, ay: number, nx: number, ny: number, count: number) => {
-      let start = -1;
-      for (let i = 0; i <= count; i++) {
-        const tx = sx + ax * i;
-        const ty = sy + ay * i;
-        if (i < count && this.grid.isWalkable(tx, ty, mask, team) && this.grid.isWalkable(tx + nx, ty + ny, mask, team)) {
-          if (start < 0) start = i;
-          continue;
-        }
-        if (start < 0) continue;
-        const middle = (start + i - 1) >> 1;
+      const addRun = (start: number, end: number) => {
+        const middle = (start + end - 1) >> 1;
         const tile = this.grid.index(sx + ax * middle, sy + ay * middle);
         let portal = chunk.byTile.get(tile);
         if (!portal) {
@@ -176,16 +175,27 @@ export class HpaPathfinder {
           chunk.portals.push(portal);
         }
         portal.crossings.push(tile + ny * this.grid.width + nx);
-        start = -1;
+      };
+      if (chunk.clear && this.grid.openChunk((sx + nx) >> 4, (sy + ny) >> 4, mask)) {
+        addRun(0, count);
+        return;
+      }
+      let start = -1;
+      for (let i = 0; i <= count; i++) {
+        const tx = sx + ax * i;
+        const ty = sy + ay * i;
+        if (i < count && this.grid.isWalkable(tx, ty, mask, team) && this.grid.isWalkable(tx + nx, ty + ny, mask, team)) {
+          if (start < 0) start = i;
+        } else if (start >= 0) {
+          addRun(start, i);
+          start = -1;
+        }
       }
     };
     if (x > 0) scan(x, y, 0, 1, -1, 0, h);
     if (x + w < this.grid.width) scan(x + w - 1, y, 0, 1, 1, 0, h);
     if (y > 0) scan(x, y, 1, 0, 0, -1, w);
     if (y + h < this.grid.height) scan(x, y + h - 1, 1, 0, 0, 1, w);
-    if (!chunk.clear) {
-      for (const portal of chunk.portals) portal.distances = flood(chunk, portal.local);
-    }
     return chunk;
   }
 
@@ -215,7 +225,7 @@ export class HpaPathfinder {
     const first = lookup(startTile);
     const last = lookup(goalTile);
     const goalLocal = this.localTile(last, goalTile);
-    const goalDistances = last.clear ? undefined : last.byTile.get(goalTile)?.distances ?? flood(last, goalLocal);
+    const goalDistances = distancesFrom(last, goalLocal, last.byTile.get(goalTile));
 
     const serial = this.searchId = (this.searchId + 1) >>> 0 || 1;
     if (serial === 1) this.seen.fill(0);
@@ -238,13 +248,14 @@ export class HpaPathfinder {
       const chunk = tile === startTile ? first : lookup(tile);
       const local = this.localTile(chunk, tile);
       const from = chunk.byTile.get(tile);
+      const distances = distancesFrom(chunk, local, from);
       if (chunk.id === last.id) {
         const distance = localDistance(goalLocal, local, goalDistances);
         if (distance >= 0) visit(goalTile, cost + distance, tile);
       }
       for (const portal of chunk.portals) {
         if (tile === portal.tile) continue;
-        const distance = localDistance(portal.local, local, portal.distances);
+        const distance = localDistance(local, portal.local, distances);
         if (distance >= 0) visit(portal.tile, cost + distance, tile);
       }
       if (from) for (const other of from.crossings) visit(other, cost + 1, tile);
@@ -261,7 +272,7 @@ export class HpaPathfinder {
       const nextChunk = lookup(tile);
       const end = this.center(tile);
       if (chunk.id === nextChunk.id && !grid.canTravel(points[points.length - 1]!, end, mask, team)) {
-        const distances = tile === goalTile ? goalDistances : chunk.byTile.get(tile)?.distances;
+        const distances = tile === goalTile ? goalDistances : distancesFrom(chunk, this.localTile(chunk, tile), chunk.byTile.get(tile));
         if (!distances) throw new Error('Missing intra-chunk portal distances');
         let local = this.localTile(chunk, prev);
         while (distances[local]! > 0) {

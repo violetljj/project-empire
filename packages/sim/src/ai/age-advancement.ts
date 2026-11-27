@@ -32,13 +32,17 @@ export class AgeAdvancement {
     const cmd = { type: 'advance_age' as const, playerId: view.playerId, buildingId: center.id,
       targetAge: age.id, branchId };
     const id = age.branches.find(b => b.id === branchId)?.landmarkBuildingId;
-    if (frame.rules.microDepth >= 2 && id && !frame.disabled.has(id) && frame.placeLandmark && this.useQueueFor !== age.id) {
+    const nearCenter = frame.workers.filter(w => (w.x - center.x) ** 2 + (w.y - center.y) ** 2 <= 6500 ** 2 &&
+      frame.budget.available(w.id) && frame.safeLeg(w, center));
+    if ((frame.rules.microDepth >= 2 || (frame.rules.microDepth && nearCenter.length >= 2)) &&
+        id && !frame.disabled.has(id) && frame.placeLandmark && this.useQueueFor !== age.id) {
       const def = frame.defs.get(id);
       const count = frame.own.filter(e => (e.constructionProgress ?? 1) >= 1 &&
         frame.defs.get(e.defId)?.kind === 'building' && frame.defs.get(e.defId)?.age === view.age).length;
       if (def && count >= age.requiredPreviousAgeBuildings) {
         const site = frame.placeLandmark(def);
-        if (site?.builderIds.length) {
+        if (site?.builderIds.length && (frame.rules.microDepth >= 2 ||
+            site.builderIds.filter(id => nearCenter.some(w => w.id === id)).length >= 2)) {
           if (!budget.issue({ ...cmd, ...site }, age.advanceCost)) return;
           this.placement = { age: age.id, defId: id, orderedAt: view.tick };
           return 'landmark';

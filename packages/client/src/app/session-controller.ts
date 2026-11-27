@@ -1,4 +1,5 @@
 import { FogState, MILLI_TILE, type RenderSnapshot, type ReplayDocument } from '@empire/contracts';
+import { Material, Mesh, Texture, type BufferGeometry, type Object3D } from 'three';
 import { SnapshotAudio } from '../audio/snapshot-audio.js';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { MinimapRenderer } from '../render/minimap.js';
@@ -7,13 +8,67 @@ import { DevDrawer } from '../ui/dev-drawer.js';
 import { closeAgeBranchModal } from '../ui/age-branch-modal.js';
 import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
-import { SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
+import { MATCH_FORMAT_LABELS, restoreSkirmishConfig, SkirmishLobbyModal, type SkirmishLaunchConfig } from '../ui/skirmish-lobby.js';
+import { HomeScreen } from '../ui/home-screen.js';
+import { mountSettingsMenu } from '../ui/settings-menu.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
 import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, registry, sendCommand, setAttackMoveMode, setFlareMode, showAgeBanner, showToast, sound } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
 import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
-import { advanceWallConstruction } from './input-controller.js';
+import { advanceWallConstruction, resetBattlefieldInput } from './input-controller.js';
+
+// Cached models share CPU geometry and images across matches. Release their renderer-specific
+// WebGL buffers/listeners while the old renderer still owns them, including off-screen models.
+function sessionAssets() {
+  type Resource = BufferGeometry | Material | Texture;
+  const seen = new WeakSet<Resource>();
+  const resources = new Set<WeakRef<Resource>>();
+  function remember(resource: Resource) {
+    if (seen.has(resource)) return;
+    seen.add(resource);
+    resources.add(new WeakRef(resource));
+    if (resource instanceof Material) {
+      for (const value of Object.values(resource)) if (value instanceof Texture) remember(value);
+    }
+  }
+  function rememberModel(model: Object3D) {
+    model.traverse(node => {
+      if (!(node instanceof Mesh)) return;
+      remember(node.geometry);
+      if (Array.isArray(node.material)) node.material.forEach(remember);
+      else remember(node.material);
+    });
+  }
+  const shared: typeof assets = Object.create(assets);
+  shared.createEntityVisual = (...args) => {
+    const visual = assets.createEntityVisual(...args);
+    rememberModel(visual.group);
+    return visual;
+  };
+  shared.createPropVisual = key => {
+    const model = assets.createPropVisual(key);
+    if (model) rememberModel(model);
+    return model;
+  };
+  shared.getTexture = key => {
+    const texture = assets.getTexture(key);
+    if (texture) remember(texture);
+    return texture;
+  };
+  shared.getTeamMaterial = index => {
+    const material = assets.getTeamMaterial(index);
+    remember(material);
+    return material;
+  };
+  return {
+    shared,
+    release() {
+      for (const ref of resources) ref.deref()?.dispose();
+      resources.clear();
+    },
+  };
+}
 
 function playSnapshotEvents(snapshot: RenderSnapshot): void {
   const { world } = game;
@@ -80,7 +135,7 @@ function downloadReplay(replay: ReplayDocument): void {
 }
 
 export class SessionController {
-  private currentMatchConfig: SkirmishLaunchConfig = {
+  private currentMatchConfig = restoreSkirmishConfig(registry, {
     playerCivId: 'aegis_kingdom',
     enemyCivId: 'steppe_khanate',
     aiDifficulty: 'standard',
@@ -89,23 +144,25 @@ export class SessionController {
     seed: 202611,
     matchFormat: '1v1',
     victoryMode: 'standard',
-  };
+  });
+  private readonly home: HomeScreen;
+  private readonly settings: ReturnType<typeof mountSettingsMenu>;
   private currentSpeed = 1;
   private scenarioId?: SandboxScenarioId;
   private readonly audio = new SnapshotAudio(sound);
+  private worldAssets?: ReturnType<typeof sessionAssets>;
   readonly techTreeModal = new TechTreeModal(registry, assets);
   readonly diplomacyModal = new DiplomacyModal(registry, sendCommand, sound);
   readonly postmatchModal = new PostmatchModal(registry, sound, () => {
     if (this.scenarioId) this.startScenario(this.scenarioId);
     else this.startMatch(this.currentMatchConfig);
-  });
+  }, () => this.openHome());
 
   readonly lobbyModal = new SkirmishLobbyModal(
     registry,
     this.currentMatchConfig,
     (cfg) => {
       this.currentMatchConfig = cfg;
-      this.devDrawer.setScenario(null);
       this.startMatch(cfg);
     },
     (civId) => this.techTreeModal.inspect(civId),
@@ -169,6 +226,18 @@ export class SessionController {
   });
 
   constructor() {
+    this.settings = mountSettingsMenu(() => this.openHome());
+    this.home = new HomeScreen(document.getElementById('home-screen')!, {
+      lobby: () => this.openLobby(),
+      quickPlay: () => this.startMatch(this.currentMatchConfig),
+      encyclopedia: () => {
+        const civ = registry.civilizations.has(this.currentMatchConfig.playerCivId)
+          ? this.currentMatchConfig.playerCivId : registry.civilizations.keys().next().value;
+        if (civ) this.techTreeModal.inspect(civ);
+      },
+      settings: () => this.settings.show(),
+      scenario: id => this.startScenario(id),
+    });
     document.getElementById('btn-diplomacy')!.addEventListener('click', () => {
       if (game.latestSnapshot && !this.postmatchModal.isOpen()) {
         setFlareMode(false);
@@ -192,6 +261,10 @@ export class SessionController {
 
   isModalOpen(): boolean {
     return document.querySelector('dialog[open]') !== null;
+  }
+
+  get atHome(): boolean {
+    return !this.home.root.hidden;
   }
 
   openTechTree(): void {
@@ -220,16 +293,49 @@ export class SessionController {
 
   startFromUrl(params: URLSearchParams): void {
     const devParam = params.get('dev');
-    if (devParam === '1' || devParam === 'true') this.devDrawer.show();
+    const developer = devParam === '1' || devParam === 'true';
+    if (developer) this.devDrawer.show();
     const scenarioId = SANDBOX_SCENARIOS.find((s) => s.id === params.get('scenario'))?.id;
     if (scenarioId) this.startScenario(scenarioId);
-    else this.startMatch(this.currentMatchConfig);
+    else if (developer || params.has('scenario') || params.get('play') === '1') this.startMatch(this.currentMatchConfig);
+    else this.openHome();
+  }
+
+  private changeView(view: 'home' | 'play' | SandboxScenarioId): void {
+    const home = view === 'home';
+    game.world?.cameraRig.setShowcaseOrbit(false);
+    this.settings.hide();
+    this.techTreeModal.hide();
+    this.lobbyModal.hide();
+    this.devDrawer.cancelBrush();
+    document.body.classList.toggle('at-home', home);
+    document.getElementById('hud')!.hidden = home;
+    if (home) this.home.show();
+    else this.home.hide();
+    const url = new URL(location.href);
+    url.searchParams.delete('scenario');
+    url.searchParams.delete('play');
+    if (home) url.searchParams.delete('dev');
+    else if (view === 'play') url.searchParams.set('play', '1');
+    else url.searchParams.set('scenario', view);
+    if (url.href !== location.href) history.replaceState(null, '', url);
+  }
+
+  openHome(): void {
+    if (this.atHome) return;
+    this.changeView('home');
+    this.scenarioId = undefined;
+    this.devDrawer.hide();
+    this.devDrawer.setScenario(null);
+    this.launchWorkerSession({ type: 'init_scenario', scenarioId: 'age_evolution', seed: 202611, showcase: true }, '');
   }
 
   startMatch(cfg: SkirmishLaunchConfig): void {
+    this.changeView('play');
     this.scenarioId = undefined;
-    const civName = registry.civilizations.get(cfg.playerCivId)?.displayName ?? cfg.playerCivId;
-    const enemyName = registry.civilizations.get(cfg.enemyCivId)?.displayName ?? cfg.enemyCivId;
+    this.devDrawer.setScenario(null);
+    const civName = registry.civilizations.get(cfg.playerCivId)?.displayName ?? '随机文明';
+    const enemyName = registry.civilizations.get(cfg.enemyCivId)?.displayName ?? '随机文明';
     const difficulty = { casual: '休闲', standard: '标准', hard: '困难', grandmaster: '宗师' }[cfg.aiDifficulty];
     this.launchWorkerSession(
       {
@@ -243,11 +349,12 @@ export class SessionController {
         matchFormat: cfg.matchFormat,
         victoryMode: cfg.victoryMode,
       },
-      `${{ '1v1': '单挑', '2v2': '双人同盟战', ffa4: '四人混战' }[cfg.matchFormat]} · ${civName} 对阵 ${enemyName} · ${difficulty}`,
+      `${MATCH_FORMAT_LABELS[cfg.matchFormat]} · ${civName} 对阵 ${enemyName} · ${difficulty}`,
     );
   }
 
   startScenario(scenarioId: SandboxScenarioId): void {
+    this.changeView(scenarioId);
     this.scenarioId = scenarioId;
     const meta = SANDBOX_SCENARIOS.find((s) => s.id === scenarioId);
     this.devDrawer.setScenario(scenarioId);
@@ -262,6 +369,7 @@ export class SessionController {
   }
 
   private launchWorkerSession(initMsg: ClientToWorkerMsg, label: string): void {
+    resetBattlefieldInput();
     closeAgeBranchModal();
     this.diplomacyModal.hide();
     this.postmatchModal.hide();
@@ -271,17 +379,27 @@ export class SessionController {
     game.worker?.terminate();
     game.minimap?.dispose();
     game.minimap = null;
-    game.world?.dispose();
+    if (game.world) {
+      const gl = game.world.renderer.getContext();
+      this.worldAssets?.release();
+      this.worldAssets = undefined;
+      game.world.dispose();
+      // Three reuses this canvas context and allocates array/3D textures during construction.
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    }
     game.world = null;
     game.selectedIds.clear();
     game.controlGroups.clear();
     game.currentHoverBadge = null;
     game.currentMap = null;
     game.latestSnapshot = null;
+    game.lastCursorWorld = null;
     game.pendingBuildDefId = null;
     setAttackMoveMode(false);
     setFlareMode(false);
     resetHudForSession();
+    document.getElementById('age-banner')?.remove();
 
     const worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module' });
     game.worker = worker;
@@ -334,9 +452,25 @@ export class SessionController {
     const { map, snapshot } = msg;
     game.currentMap = map;
     game.latestSnapshot = snapshot;
-    this.audio.update(snapshot, null);
-    const world = new WorldRenderer(canvas, map, assets, registry);
+    this.worldAssets = sessionAssets();
+    const world = new WorldRenderer(canvas, map, this.worldAssets.shared, registry);
     game.world = world;
+    if (this.atHome) {
+      // The diorama keeps its first revealed snapshot. Only the camera and scenery keep moving.
+      game.worker?.terminate();
+      game.worker = null;
+      const wonder = snapshot.entities.find(e => e.defId === 'wonder');
+      const anchor = wonder && snapshot.entities.find(e => e.ownerId === wonder.ownerId && e.defId === 'town_center');
+      const x = wonder && anchor ? (wonder.x + anchor.x) / (2 * MILLI_TILE) : map.width / 2;
+      const z = wonder && anchor ? (wonder.y + anchor.y) / (2 * MILLI_TILE) : map.height / 2;
+      world.cameraRig.focusOnTile(x - 2, z + 2);
+      world.cameraRig.zoomBy(-1);
+      world.cameraRig.setShowcaseOrbit(true);
+      world.syncSnapshot(snapshot, game.selectedIds);
+      dismissBootSplash();
+      return;
+    }
+    this.audio.update(snapshot, null);
     world.onCombatHitFeedback = kind => this.audio.combatHit(kind);
     world.onDepositFeedback = () => sound.playDepositResource();
     world.onWorkTickFeedback = (kind) => sound.playWorkTick(kind);

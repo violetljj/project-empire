@@ -225,6 +225,13 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
       if (scenarioId === 'age_evolution') return startEvolution(engine, initialDebugFlags);
       const orders: SimCommand[] = [{ type: 'debug_set_flags', playerId: 0, ...initialDebugFlags }];
       if (paradeMode) {
+        // Keep parade seats peaceful without triggering instant allied-conquest game_over at 00:00.
+        if (players.length > 1) {
+          orders.push(
+            { type: 'set_diplomacy', playerId: 0, targetPlayerId: 1, stance: 'neutral' },
+            { type: 'set_diplomacy', playerId: 1, targetPlayerId: 0, stance: 'neutral' },
+          );
+        }
         for (const { playerId } of players) orders.push({ type: 'debug_set_age', playerId, age: 'imperial' });
       } else if (scenarioId === 'slope_march') startPatrol(engine);
       else if (scenarioId === 'siege_battle') orders.push(...siegeOrders(engine));

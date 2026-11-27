@@ -3,12 +3,12 @@ import { PassabilityDomain, type ContentPack } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '../src/index.js';
 
 describe('@empire/data ContentRegistry extensibility', () => {
-  it('loads base pack with 4 ages, 8 civilizations, 32+ techs, and 6 map templates', () => {
+  it('loads base pack with 4 ages, 8 civilizations, 32+ techs, and 8 map templates', () => {
     const reg = new ContentRegistry([BASE_CONTENT_PACK]);
     expect(reg.ages.size).toBe(4);
     expect(reg.civilizations.size).toBe(8);
     expect(reg.techs.size).toBeGreaterThanOrEqual(32);
-    expect(reg.mapTemplates.size).toBe(6);
+    expect(reg.mapTemplates.size).toBeGreaterThanOrEqual(8);
     expect(reg.entities.has('town_center')).toBe(true);
     expect(reg.entities.has('villager')).toBe(true);
     expect(reg.getCivilization('solaris_dominion').disabledEntityIds).toContain('stable');

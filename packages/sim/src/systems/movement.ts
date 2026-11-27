@@ -1,14 +1,16 @@
 import { PassabilityDomain, type EntityDef, type EntityId, type PlayerId, type Vec2i } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
-import { SpatialHashGrid, StateHasher, atan2MilliDeg, distMilli, isqrt, milliToTile, tileToMilliCenter } from '@empire/math';
+import { SpatialHashGrid, StateHasher, atan2MilliDeg, distMilli, milliToTile, tileToMilliCenter } from '@empire/math';
 import { clearSweep, exitPoint, standingPoint, type TravelProfile } from '../nav/clearance.js';
-import { buildingAttackPath, inBuildingStrikeRange } from '../nav/building-approach.js';
+import { siegeApproach, inBuildingStrikeRange } from '../nav/building-approach.js';
 import { MarchPlanner, planRoute, type MarchOrder } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import { DeploymentPlanner } from '../nav/deployment.js';
 import { ChokeTraffic } from '../nav/choke.js';
 import { resolveContacts, restingPush } from '../nav/contact.js';
-import { aroundParked } from '../nav/parked-path.js';
+import { recoverMotion, reachedMarchSlot, toward, type Motion } from '../nav/motion-recovery.js';
+import { workApproach, workTargetId, type WorkCrews } from '../nav/work-approach.js';
+import { terrainVelocity, yieldToTraffic } from '../nav/yield-motion.js';
 import { OrcaSolver, type OrcaAgent } from '../nav/orca.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { abilityEffects, edictEffects } from './abilities-edicts.js';
@@ -27,39 +29,6 @@ export interface MovementContext {
   mapWidth: number;
   mapHeight: number;
   getDef: (entity: SimEntity) => EntityDef;
-}
-
-interface Motion {
-  vx: number;
-  vy: number;
-  route?: Vec2i[];
-  checkpoint?: Vec2i;
-  remaining: number;
-  since: number;
-  attempts: number;
-  revision: number;
-  engaged: boolean;
-  lastTravel: number;
-  docking?: boolean;
-  job?: Vec2i;
-  escape?: Vec2i;
-  exit?: Vec2i;
-}
-
-function toward(a: Vec2i, b: Vec2i, speed: number): Vec2i {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const sq = dx * dx + dy * dy;
-  if (sq <= speed * speed) return { x: dx, y: dy };
-  const length = isqrt(sq);
-  const ceiling = length * length === sq ? length : length + 1;
-  return { x: Math.trunc(dx * speed / ceiling), y: Math.trunc(dy * speed / ceiling) };
-}
-
-function workTargetId(e: SimEntity): EntityId | undefined {
-  if (e.action === 'gathering') return e.gatherTargetId;
-  if (e.action === 'returning') return e.dropOffTargetId;
-  if (e.action === 'building') return e.targetEntityId;
 }
 
 function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): SimEntity | undefined {
@@ -92,72 +61,6 @@ function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): SimEntit
   if (dx * dx + dy * dy > reach * reach) return t;
 }
 
-const workSlots = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]] as const;
-
-type WorkCrews = ReadonlyMap<EntityId, EntityId[]>;
-
-function workApproach(ctx: MovementContext, e: SimEntity, target: SimEntity, p: TravelProfile,
-                      crews: WorkCrews, rotate = 0): Vec2i[] {
-  const def = ctx.getDef(target);
-  const fp = def.footprint;
-  const halfX = (fp.tilesX ?? 1) * 500, halfY = (fp.tilesY ?? 1) * 500;
-  const gap = p.radius + 70;
-  const blockers: { position: Vec2i; radius: number }[] = [];
-  let hasCoworker = false;
-  const checkRadiusSq = (Math.max(halfX, halfY) + gap + 1200) ** 2;
-  const nearby = ctx.spatial.queryRadius(target.x, target.y, Math.max(halfX, halfY) + gap + 2000);
-  // A worker still crossing the map reserves its final waypoint at this job.
-  const crew = crews.get(target.id);
-  const ids = crew && crew.length > 1 ? [...new Set(nearby.concat(crew))].sort((a, b) => a - b) : nearby;
-  for (const id of ids) {
-    if (id === e.id) continue;
-    const other = ctx.entities.get(id)!;
-    const sameJob = workTargetId(other) === target.id;
-    if (sameJob) hasCoworker = true;
-    const position = sameJob ? (other.waypoints.at(-1) ?? other) : other;
-    if (!sameJob && (position.x - target.x) ** 2 + (position.y - target.y) ** 2 > checkRadiusSq) continue;
-    blockers.push({ position, radius: ctx.getDef(other).footprint.radiusMilli ?? 300 });
-  }
-  const candidates: { point: Vec2i; rank: number; travel: number; taken: boolean }[] = [];
-  for (let rank = 0; rank < workSlots.length; rank++) {
-    const [dx, dy] = workSlots[(e.id + rank + rotate) % workSlots.length]!;
-    const add = (x: number, y: number) => {
-      const point = { x: target.x + x, y: target.y + y };
-      if (!clearSweep(ctx.nav, point, point, p)) return false;
-      const taken = blockers.some(({ position, radius }) =>
-        (point.x - position.x) ** 2 + (point.y - position.y) ** 2 < (p.radius + radius) ** 2);
-      candidates.push({ point, rank, travel: (point.x - e.x) ** 2 + (point.y - e.y) ** 2, taken });
-      return true;
-    };
-    if (def.resourceNode?.isFarm) {
-      add(dx * 450, dy * 450);
-    } else if (fp.shape === 'circle') {
-      const distance = (fp.radiusMilli ?? 300) + gap;
-      const offset = dx && dy ? Math.trunc(distance * 707 / 1000) : distance;
-      add(dx * offset, dy * offset);
-    } else if (dx && dy) {
-      // 7-24-25 gives a close, slightly off-axis berth around the corner.
-      // Two solid neighbouring faces require the full disc clearance on both axes.
-      const near = Math.trunc(gap * 7 / 25), far = Math.trunc(gap * 24 / 25);
-      if (!add(dx * (halfX + far), dy * (halfY + near)) &&
-          !add(dx * (halfX + near), dy * (halfY + far))) add(dx * (halfX + gap), dy * (halfY + gap));
-    } else {
-      const half = dx ? halfY : halfX;
-      for (let along = 500 - half; along < half; along += 1000) {
-        add(dx ? dx * (halfX + gap) : along, dy ? dy * (halfY + gap) : along);
-      }
-    }
-  }
-  const share = def.resourceNode?.isFarm || hasCoworker;
-  candidates.sort((a, b) => Number(a.taken) - Number(b.taken)
-    || (share ? a.rank - b.rank : 0) || a.travel - b.travel || a.rank - b.rank);
-  for (const { point } of candidates) {
-    const path = planRoute(ctx.nav, e, point, p);
-    if (path.length) return path;
-  }
-  return [];
-}
-
 /** If the requested tile is inside a building, try approachable faces in distance order. */
 function approach(ctx: MovementContext, e: SimEntity, target: Vec2i, p: TravelProfile): Vec2i[] {
   const tx = milliToTile(target.x);
@@ -188,36 +91,6 @@ function approach(ctx: MovementContext, e: SimEntity, target: Vec2i, p: TravelPr
   return [];
 }
 
-const turns = [[0, 1000], [707, 707], [707, -707], [0, -1000], [-707, 707], [-707, -707]] as const;
-
-/** Short, deterministic give-way manoeuvre around a queue or a parked neighbour. */
-function bypass(ctx: MovementContext, e: SimEntity, target: Vec2i, p: TravelProfile, state: Motion,
-                agents: ReadonlyMap<number, OrcaAgent>): Vec2i | undefined {
-  const axis = toward(e, target, 1000);
-  if (!axis.x && !axis.y) return;
-  const reach = Math.max(1050, 3 * p.radius);
-  const neighbors = ctx.spatial.queryRadius(e.x, e.y, 2 * reach);
-  let best: Vec2i | undefined;
-  let bestScore = -Infinity;
-  for (const [f, s] of turns) {
-    const side = (state.attempts % 2 ? 1 : -1) * s;
-    const point = {
-      x: e.x + Math.trunc((axis.x * f - axis.y * side) * reach / 1_000_000),
-      y: e.y + Math.trunc((axis.y * f + axis.x * side) * reach / 1_000_000),
-    };
-    if (!clearSweep(ctx.nav, e, point, p)) continue;
-    let space = 2 * reach;
-    for (const id of neighbors) {
-      const agent = agents.get(id);
-      if (!agent || id === e.id || agent.layer !== agents.get(e.id)?.layer) continue;
-      space = Math.min(space, distMilli(point.x, point.y, agent.x, agent.y) - p.radius - agent.radius);
-    }
-    const score = space + Math.trunc(f / 3);
-    if (score > bestScore) { bestScore = score; best = point; }
-  }
-  return best;
-}
-
 export class MovementSystem {
   private readonly orca = new OrcaSolver();
   private readonly dockingOrca = new OrcaSolver();
@@ -234,6 +107,7 @@ export class MovementSystem {
     for (const point of e.waypoints) { h.writeInt(point.x); h.writeInt(point.y); }
     h.writeInt(order?.group.target.x ?? -1);
     h.writeInt(order?.group.target.y ?? -1);
+    h.writeInt(order?.group.size ?? 0);
     h.writeInt(order?.goal.x ?? -1);
     h.writeInt(order?.goal.y ?? -1);
     h.writeInt(order?.group.facing.x ?? 0);
@@ -246,6 +120,9 @@ export class MovementSystem {
     h.writeInt(state?.lastTravel ?? -1);
     h.writeInt(state?.docking ? 1 : 0);
     h.writeInt(state?.checkpoint === e.waypoints[0] ? 1 : 0);
+    h.writeInt(state?.jobId ?? -1);
+    h.writeInt(state?.side ?? 0);
+    h.writeInt(state?.checkpoint !== undefined && state.checkpoint === state.escape ? 1 : 0);
     h.writeInt(state?.job?.x ?? -1);
     h.writeInt(state?.job?.y ?? -1);
     h.writeInt(state?.exit?.x ?? -1);
@@ -275,7 +152,7 @@ export class MovementSystem {
     ctx.spatial.clear();
     for (const e of mobiles) {
       ctx.spatial.insertOrUpdate(e.id, e.x, e.y);
-      const targetId = workTargetId(e);
+      const targetId = workTargetId(e) ?? e.targetEntityId;
       if (targetId === undefined) continue;
       const crew = crews.get(targetId);
       if (crew) crew.push(e.id);
@@ -304,7 +181,7 @@ export class MovementSystem {
       else this.prepare(ctx, e, state, p, def, crews);
       agents.set(id, { id, x: e.x, y: e.y, vx: state.vx, vy: state.vy, speed, radius: p.radius, layer: p.mask & PassabilityDomain.AIR, moving: speed > 0 && (!!state.exit || e.waypoints.length > 0) });
       const march = ctx.march.orders.get(id);
-      if (march?.shared && !state.engaged && !state.exit && e.action === 'moving' && e.waypoints.length) {
+      if (march && !state.engaged && !state.exit && e.action === 'moving' && e.waypoints.length) {
         approachers.push({ id, position: e, route: e.waypoints, order: march });
       }
       profiles.set(id, p);
@@ -335,9 +212,9 @@ export class MovementSystem {
       if (!a.moving) {
         const push = a.speed > 0 && restingPush(a, agents, ctx.spatial, largestRadius);
         if (push) {
-          let v = this.terrainVelocity(ctx.nav, a, push, p);
+          let v = terrainVelocity(ctx.nav, a, push, p);
           // If the outward normal points straight into a wall, use its tangent.
-          if (!v.x && !v.y) v = this.terrainVelocity(ctx.nav, a, { x: -push.y, y: push.x }, p);
+          if (!v.x && !v.y) v = terrainVelocity(ctx.nav, a, { x: -push.y, y: push.x }, p);
           velocities.set(id, v);
         }
         continue;
@@ -348,50 +225,23 @@ export class MovementSystem {
         velocities.set(id, toward(e, state.exit, a.speed));
         continue;
       }
-      const wp = e.waypoints[0]!;
-      const distance = distMilli(e.x, e.y, wp.x, wp.y);
-      if (wp !== state.checkpoint || distance + a.speed < state.remaining) {
-        state.checkpoint = wp;
+      const lane = this.traffic.guide(id);
+      if (lane && !state.escape && ctx.tick - state.lastTravel < 12) {
+        state.since = ctx.tick;
+        state.escape = undefined;
+        const preferred = toward(e, lane, a.speed);
+        const v = this.orca.solve(a, preferred, ctx.spatial, agents);
+        velocities.set(id, terrainVelocity(ctx.nav, a, v, p, preferred));
+        continue;
+      }
+      const aimPoint = state.escape ?? e.waypoints[0]!;
+      const distance = distMilli(e.x, e.y, aimPoint.x, aimPoint.y);
+      if (aimPoint !== state.checkpoint || distance + Math.max(12, a.speed >> 1) < state.remaining) {
+        state.checkpoint = aimPoint;
         state.remaining = distance;
         state.since = ctx.tick;
-      } else if (ctx.tick - state.since >= 26) {
-        state.attempts++;
-        if (state.escape) {
-          state.escape = undefined;
-        } else {
-          const order = ctx.march.orders.get(id);
-          if (order && e.action === 'moving' && !state.engaged) ctx.march.refresh(e, order);
-          const next = e.waypoints[0];
-          if (next) {
-            const look = toward(e, next, 18_000);
-            const local = { x: e.x + look.x, y: e.y + look.y };
-            const detour = aroundParked(
-              ctx.nav, a, local, p, ctx.spatial,
-              e.waypoints.length === 1 || state.attempts >= 2 ? occupied : agents,
-            );
-            if (detour.length) {
-              const reached = local.x === next.x && local.y === next.y;
-              e.waypoints.splice(0, reached ? 1 : 0, ...detour);
-              state.docking = true;
-            } else {
-              const nearBerth = e.waypoints.length === 1 && distMilli(e.x, e.y, next.x, next.y) <= 3000;
-              const workId = nearBerth && state.attempts % 2 === 0 && ctx.getDef(e).gatherer ? workTargetId(e) : undefined;
-              const workTarget = workId !== undefined ? ctx.entities.get(workId) : undefined;
-              const alt = workTarget && workTarget.action !== 'dead'
-                ? workApproach(ctx, e, workTarget, p, crews, state.attempts) : [];
-              if (alt.length) {
-                e.waypoints = alt;
-                state.docking = false;
-              } else {
-                state.escape = bypass(ctx, e, next, p, state, agents);
-              }
-            }
-            state.route = e.waypoints;
-            state.checkpoint = e.waypoints[0];
-            state.remaining = e.waypoints[0] ? distMilli(e.x, e.y, e.waypoints[0].x, e.waypoints[0].y) : 0;
-          }
-        }
-        state.since = ctx.tick;
+      } else if (ctx.tick - state.since >= 12) {
+        recoverMotion(ctx, e, state, p, a, agents, occupied, crews);
       }
       if (!e.waypoints.length) continue;
       const aim = state.escape ?? e.waypoints[0]!;
@@ -401,9 +251,10 @@ export class MovementSystem {
       const v = state.docking && !state.escape
         ? this.dockingOrca.solve(a, desired, ctx.spatial, moving)
         : this.orca.solve(a, desired, ctx.spatial, agents);
-      velocities.set(id, this.terrainVelocity(ctx.nav, a, v, p));
+      velocities.set(id, terrainVelocity(ctx.nav, a, v, p, desired));
     }
 
+    yieldToTraffic(ctx.nav, agents, profiles, ctx.spatial, velocities, ctx.entities, ctx.march.orders);
     resolveContacts(agents, velocities, ctx.spatial);
     for (const [id, a] of agents) {
       const e = ctx.entities.get(id)!;
@@ -428,7 +279,7 @@ export class MovementSystem {
       const dist = distMilli(e.x, e.y, head.x, head.y);
       const next = e.waypoints[1];
       if (next ? dist <= (state.docking ? 18 : Math.max(2 * a.speed, p.radius)) && clearSweep(ctx.nav, e, next, p)
-               : dist <= Math.min(24, a.speed)) {
+               : dist <= Math.min(24, a.speed) || reachedMarchSlot(ctx, e, p, state, dist)) {
         e.waypoints.shift();
         state.escape = undefined;
         if (!e.waypoints.length && e.action === 'moving' && !state.engaged) {
@@ -450,17 +301,38 @@ export class MovementSystem {
       e.action = 'moving';
       state.engaged = false;
       state.job = undefined;
+      state.jobId = undefined;
     } else {
       const job = jobTarget(ctx, e, def);
-      const changedJob = job && (!state.job || job.x !== state.job.x || job.y !== state.job.y);
-      if (job && (state.route !== e.waypoints || changedJob || state.revision !== ctx.nav.revision)) {
+      const sameJob = job && state.jobId === job.id;
+      const newRoute = state.route !== e.waypoints;
+      const head = e.waypoints[0];
+      // Compare to the position used to plan the route, not the preceding tick.
+      const slop = Math.max(160, p.radius);
+      const drifted = job && state.job &&
+        (job.x - state.job.x) ** 2 + (job.y - state.job.y) ** 2 > slop ** 2;
+      const invalidHead = head && state.revision !== ctx.nav.revision && !clearSweep(ctx.nav, e, head, p);
+      const retry = !head && (ctx.tick + e.id) % 12 === 0;
+      const moved = drifted && !state.escape;
+      const reopened = !head && state.revision !== ctx.nav.revision;
+      if (job && (!sameJob || newRoute || invalidHead || retry || moved || reopened)) {
         const target = ctx.getDef(job);
-        if (def.gatherer && workTargetId(e) === job.id) e.waypoints = workApproach(ctx, e, job, p, crews);
-        else if (def.combat && target.kind === 'building' && target.footprint.shape === 'grid') {
-          e.waypoints = buildingAttackPath(ctx.nav, e, job, target.footprint, p);
-        } else e.waypoints = approach(ctx, e, job, p);
-      } else if (chasing && !job) e.waypoints = [];
-      state.job = job && { x: job.x, y: job.y };
+        const path = def.gatherer && workTargetId(e) === job.id ? workApproach(ctx, e, job, p, crews)
+          : def.combat && target.kind === 'building' && target.footprint.shape === 'grid'
+            ? siegeApproach(ctx, e, job, p, crews.get(job.id) ?? []) : approach(ctx, e, job, p);
+        e.waypoints = path;
+        state.job = { x: job.x, y: job.y };
+        const validEscape = state.escape && clearSweep(ctx.nav, e, state.escape, p);
+        if (sameJob && path.length && (validEscape || !invalidHead && !newRoute)) {
+          // A moving target can update its endpoint without cancelling a stall timer.
+          state.route = path;
+          state.docking = false;
+          state.checkpoint = state.escape ?? path[0];
+          if (state.checkpoint) state.remaining = distMilli(e.x, e.y, state.checkpoint.x, state.checkpoint.y);
+        }
+      } else if (chasing && !job && e.waypoints.length) e.waypoints = [];
+      if (!job) state.job = undefined;
+      state.jobId = job?.id;
       state.engaged = chasing;
     }
     if (state.route !== e.waypoints) {
@@ -469,25 +341,10 @@ export class MovementSystem {
       state.checkpoint = undefined;
       state.docking = false;
       state.since = ctx.tick;
+      state.attempts = 0;
+      state.side = undefined;
     }
     state.revision = ctx.nav.revision;
-  }
-
-  private terrainVelocity(nav: NavGrid, a: OrcaAgent, v: Vec2i, p: TravelProfile): Vec2i {
-    // If ORCA steers into a static obstacle, slide along a legal axis or brake.
-    // Each candidate sweeps the full physical disc. A waypoint is never snapped across a wall.
-    const candidates = [v];
-    if (v.x && v.y) {
-      const x = { x: v.x, y: 0 };
-      const y = { x: 0, y: v.y };
-      candidates.push(...(Math.abs(v.x) >= Math.abs(v.y) ? [x, y] : [y, x]));
-    }
-    for (const c of candidates) {
-      if (!c.x && !c.y) continue;
-      const end = { x: a.x + c.x, y: a.y + c.y };
-      if (clearSweep(nav, a, end, p)) return c;
-    }
-    return { x: 0, y: 0 };
   }
 
   private apply(ctx: MovementContext, e: SimEntity, v: Vec2i, state?: Motion): void {

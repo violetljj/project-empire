@@ -1,7 +1,7 @@
 import { BASE_CONTENT_PACK } from '@empire/data';
 import { RmsLayoutError, type RmsBoard } from './board.js';
 
-const resourceKinds = new Map(BASE_CONTENT_PACK.entities.map(d => [d.id, d.resourceNode?.resourceType ?? d.id]));
+const entities = new Map(BASE_CONTENT_PACK.entities.map(d => [d.id, d]));
 
 interface Destination {
   name: string;
@@ -32,13 +32,16 @@ function reachable(board: RmsBoard, start: number): Uint8Array {
   let tail = 1;
   queue[0] = start;
   seen[start] = 1;
+  let level: number;
+  const visit = (n: number) => {
+    if (seen[n] || !walkable(board, n) || Math.abs(elevation[n]! - level) > 1) return;
+    seen[n] = 1;
+    queue[tail++] = n;
+  };
   for (let head = 0; head < tail; head++) {
     const i = queue[head]!;
-    adjacent(i, width, count, n => {
-      if (seen[n] || !walkable(board, n) || Math.abs(elevation[n]! - elevation[i]!) > 1) return;
-      seen[n] = 1;
-      queue[tail++] = n;
-    });
+    level = elevation[i]!;
+    adjacent(i, width, count, visit);
   }
   return seen;
 }
@@ -66,6 +69,31 @@ function pockets(board: RmsBoard, reached: Uint8Array): Destination[] {
   return out;
 }
 
+/** A forest can close the last tile between a small glade and the main battlefield.
+ * Prove each opening touches both components before removing any trees. */
+function openGlades(board: RmsBoard, missing: Destination[], reached: Uint8Array): boolean {
+  const { width, elevation } = board.map;
+  const openings: number[] = [];
+  for (const pocket of missing) {
+    if (!pocket.pocket) return false;
+    let opening = -1;
+    for (const tile of pocket.access) {
+      adjacent(tile, width, reached.length, tree => {
+        if (opening >= 0 || !board.woodland[tree] || !board.blocked[tree] || board.protected[tree] ||
+            Math.abs(elevation[tree]! - elevation[tile]!) > 1) return;
+        adjacent(tree, width, reached.length, outside => {
+          if (reached[outside] && Math.abs(elevation[outside]! - elevation[tree]!) <= 1) opening = tree;
+        });
+      });
+      if (opening >= 0) break;
+    }
+    if (opening < 0) return false;
+    openings.push(opening);
+  }
+  for (const i of openings) board.clear(i % width, Math.floor(i / width));
+  return true;
+}
+
 function destinations(board: RmsBoard): Destination[] {
   const { map } = board;
   const { width, playerStarts } = map;
@@ -87,8 +115,28 @@ function destinations(board: RmsBoard): Destination[] {
   for (const p of map.placements) {
     const i = p.tileY * width + p.tileX;
     if (!board.protected[i] || !board.occupied[i]) continue;
-    if (board.blocked[i]) resource[i] = resourceKinds.get(p.defId) ?? p.defId;
-    else out.push({ name: p.defId, access: [i] }); // Individual relic or herd animal.
+    if (!board.blocked[i]) {
+      out.push({ name: p.defId, access: [i] });
+      continue;
+    }
+    const def = entities.get(p.defId)!;
+    if (def.resourceNode && (def.gatherRateMultiplierPct ?? 100) === 100) {
+      resource[i] = def.resourceNode.resourceType;
+      continue;
+    }
+    // A trade endpoint or rich deposit needs its own reachable interaction face.
+    // A 2×2 market may be accessible only from its east or south side.
+    const access: number[] = [];
+    const w = def.footprint.tilesX ?? 1, h = def.footprint.tilesY ?? 1;
+    for (let dx = 0; dx < w; dx++) {
+      if (p.tileY > 0) access.push(i + dx - width);
+      if (p.tileY + h < map.height) access.push(i + dx + h * width);
+    }
+    for (let dy = 0; dy < h; dy++) {
+      if (p.tileX > 0) access.push(i + dy * width - 1);
+      if (p.tileX + w < width) access.push(i + dy * width + w);
+    }
+    out.push({ name: p.defId, access: access.filter(n => !(board.protected[n] && board.blocked[n])) });
   }
   // A mine/woodline is harvestable from any exterior face. Requiring immediate
   // access to its interior would destroy the cluster to prove a false requirement.
@@ -228,7 +276,7 @@ export function ensureConnectivity(board: RmsBoard): void {
   if (!seen[root]) throw new RmsLayoutError('RMS blocked starting spawn at tile ' + root);
   const missing = targets.filter(t => !t.access.some(i => seen[i]));
   missing.push(...pockets(board, seen));
-  if (!missing.length) return;
+  if (!missing.length || openGlades(board, missing, seen)) return;
 
   const original = Uint8Array.from(elevation);
   const dig = new Int32Array(count).fill(-1);
@@ -363,6 +411,7 @@ export function ensureConnectivity(board: RmsBoard): void {
       if (Math.abs(original[i]! - original[from]!) > 1) { paint(i); paint(from); }
     }
   }
+  let needsGrading = false;
   for (let i = 0; i < count; i++) {
     if (!roads[i] || board.protected[i]) continue;
     if (board.blocked[i]) {
@@ -372,7 +421,16 @@ export function ensureConnectivity(board: RmsBoard): void {
     board.woodland[i] = 0;
     if (terrain[i] === 'deep_water') terrain[i] = 'shallow_water';
   }
-  grade(board, roads, original);
+  // Removing trees on level ground opens a route without changing any elevation.
+  // Only roads that introduced a steep edge need the full terrain grading pass.
+  for (let i = 0; i < count && !needsGrading; i++) {
+    if (!roads[i] || !walkable(board, i)) continue;
+    if (i % width && roads[i - 1] && walkable(board, i - 1) && Math.abs(original[i]! - original[i - 1]!) > 1 ||
+        i >= width && roads[i - width] && walkable(board, i - width) && Math.abs(original[i]! - original[i - width]!) > 1) {
+      needsGrading = true;
+    }
+  }
+  if (needsGrading) grade(board, roads, original);
   const checked = reachable(board, root);
   const failed = targets.find(t => !t.access.some(i => checked[i]));
   // A computed, committed path must pass verification. An invariant failure
