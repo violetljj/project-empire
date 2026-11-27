@@ -1,5 +1,6 @@
 import type { CivAIProfile, CivilizationDef, EntityDef, StatModifier } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { uniqueBuildingIds } from './ai-context.js';
 
 const bounded = (n: number, low = 0) => Math.max(low, Math.min(100, n));
 const byScore = (scores: Map<string, number>) => [...scores]
@@ -39,9 +40,9 @@ export function resolveCivDoctrine(civ: CivilizationDef, registry: ContentRegist
   const units = [...registry.entities.values()].filter(d => d.kind === 'unit' && !d.gatherer &&
     !blocked.has(d.id) && (!d.tags.includes('unique') || ownUnitIds.has(d.id)));
   const signatures = units.filter(u => ownUnitIds.has(u.id));
-  const building = civ.uniqueBuildingId && !blocked.has(civ.uniqueBuildingId) ? registry.entities.get(civ.uniqueBuildingId) : undefined;
-  const aura = building?.buildingAura;
-  const trains = (tag: string) => building?.production?.trainableIds.some(id =>
+  const buildings = uniqueBuildingIds(civ).map(id => registry.entities.get(id))
+    .filter((d): d is EntityDef => !!d && !blocked.has(d.id));
+  const trains = (building: EntityDef, tag: string) => building.production?.trainableIds.some(id =>
     !blocked.has(id) && registry.entities.get(id)?.tags.includes(tag));
   const military = new Map<string, number>(), counters = new Map<string, number>();
   const add = (scores: Map<string, number>, tag: string, gain: number) => {
@@ -53,7 +54,7 @@ export function resolveCivDoctrine(civ: CivilizationDef, registry: ContentRegist
     }
   }
   const p: CivAIProfile = {
-    playstyleName: building?.displayName ?? '均衡发展',
+    playstyleName: buildings[0]?.displayName ?? '均衡发展',
     powerSpikeAge: signatures.find(u => u.id === civ.uniqueUnitId)?.age ?? 'castle',
     aggression: 45, boomBias: 45, tradeBias: 25, fortifyBias: 40, forwardBuildBias: 20,
     raidHarassWeight: 30, uniqueBuildingTargetCount: 1,
@@ -80,36 +81,40 @@ export function resolveCivDoctrine(civ: CivilizationDef, registry: ContentRegist
     }
   }
   const siege = military.has('siege');
-  const spawn = aura?.spawnEntityDefId && registry.entities.get(aura.spawnEntityDefId);
-  if (aura?.farmGoldPerDeposit) {
+  if (buildings.some(d => d.buildingAura?.farmGoldPerDeposit)) {
     p.boomBias += 23;
     p.fortifyBias += 10;
     eco.food += 20;
     eco.wood += 7;
-    if (trains('heavy_cavalry')) add(military, 'heavy_cavalry', 12);
+    if (buildings.some(d => trains(d, 'heavy_cavalry'))) add(military, 'heavy_cavalry', 12);
   }
-  if (spawn && (spawn.resourceNode || spawn.tags.includes('herdable'))) {
+  const pasture = buildings.find(d => {
+    const id = d.buildingAura?.spawnEntityDefId;
+    const spawn = id && registry.entities.get(id);
+    return spawn && (spawn.resourceNode || spawn.tags.includes('herdable'));
+  });
+  if (pasture) {
     p.uniqueBuildingTargetCount = 2;
     p.aggression += 26;
     p.raidHarassWeight += 34;
-    p.powerSpikeAge = 'feudal';
+    p.powerSpikeAge = pasture.age;
     eco.food += 8;
     eco.wood += 6;
   }
-  if (aura?.goldPerNearbyDistinctBuilding) {
+  if (buildings.some(d => d.buildingAura?.goldPerNearbyDistinctBuilding)) {
     p.boomBias += 34;
     eco.wood += 17;
     eco.gold += 8;
     p.ageUpFocus.castle = 'economy';
   }
-  if (aura?.isDomesticTradeHub) {
+  if (buildings.some(d => d.buildingAura?.isDomesticTradeHub)) {
     p.boomBias += 25;
     p.tradeBias += 55;
     eco.wood += 15;
     p.ageUpFocus.castle = 'economy';
-    if (trains('camel')) add(military, 'camel', 15);
+    if (buildings.some(d => trains(d, 'camel'))) add(military, 'camel', 15);
   }
-  if (aura?.networkScalePerCopyPct) {
+  if (buildings.some(d => d.buildingAura?.networkScalePerCopyPct)) {
     p.uniqueBuildingTargetCount = 4;
     p.boomBias += 26;
     p.fortifyBias += 40;
@@ -117,15 +122,16 @@ export function resolveCivDoctrine(civ: CivilizationDef, registry: ContentRegist
     eco.stone += 14;
     p.ageUpFocus.castle = 'economy';
   }
-  if (aura?.prestigePer60Ticks && building?.production?.trainableIds.some(id => registry.entities.get(id)?.tags.includes('monk'))) {
+  const shrine = buildings.find(d => d.buildingAura?.prestigePer60Ticks && trains(d, 'monk'));
+  if (shrine) {
     p.aggression += 14;
     p.raidHarassWeight += 24;
     eco.gold += 14;
-    p.powerSpikeAge = building.age;
+    p.powerSpikeAge = shrine.age;
     add(military, 'monk', 12);
     add(counters, 'monk', 15);
   }
-  if (aura?.miningGatherPct && siege) {
+  if (buildings.some(d => d.buildingAura?.miningGatherPct) && siege) {
     p.fortifyBias += 40;
     p.boomBias += 18;
     eco.stone += 29;

@@ -3,6 +3,7 @@ import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
+import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
 import { assets, centerOnTownCenter, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
 import { ACTION_ZH, AGE_ROMAN, FORMATION_ZH, RESOURCE_ZH, roleName, stationOwner, strategicStatus } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, invalidateCommands, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
@@ -285,10 +286,11 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState, sn
     const stance = other ? p0.diplomacy?.[ownerId] : undefined;
     const faction = other ? { ally: '盟方', neutral: '中立', enemy: '敌方' }[stance ?? 'enemy'] : '';
     const role = roleName(resolvedDef, first);
+    const aura = resolvedDef?.buildingAura && summarizeBuildingAura(resolvedDef.buildingAura, registry);
     const rank = ['', '★ 老兵', '★★ 百战统领', '★★★ 王牌老兵'][first.veteranRank ?? 0];
     selSubEl.textContent = resolvedDef?.isTradeWaystation ? stationOwner(first, snapshot)
       : (faction ? `${faction} · ` : '') + (rank || role);
-    selSubEl.title = role;
+    selSubEl.title = aura ? `${role}\n${aura}` : role;
     selSubEl.className = `faction-badge ${faction === '敌方' ? 'enemy' : 'ally'}${first.veteranRank === 3 ? ' ace' : ''}`;
 
     const pct = Math.max(0, Math.min(100, Math.round((first.hp / Math.max(1, first.maxHp)) * 100)));
@@ -343,6 +345,9 @@ function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState, sn
     } else if (first.kind === 'resource') {
       statusText = resolvedDef?.tags.includes('deep_fish') ? '派渔船右键捕鱼，满载后返回己方码头' :
         resolvedDef?.tags.includes('shore_fish') ? '渔船或村民可采集浅滩鱼群' : '右键派遣村民即可开始采集';
+    } else if (aura && !statusText) {
+      // The dossier fits the range and one effect; its role badge carries the full list.
+      statusText = aura.split(' · ', 2).join(' · ');
     } else if (!statusText) {
       const formLabel = first.formation && first.kind === 'unit' && !resolvedDef?.gatherer ? ` · ${FORMATION_ZH[first.formation] ?? first.formation}` : '';
       statusText = `<strong>${actionLabel}</strong>${formLabel}`;

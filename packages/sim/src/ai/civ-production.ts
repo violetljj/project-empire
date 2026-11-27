@@ -33,6 +33,44 @@ function efficiencyBonus(unit: EntityDef, base: EntityDef): number {
     change(unit.trainTicks, base.trainTicks) - change(price, basePrice)) / 2);
 }
 
+/** Support the main line with troops suited to the observed engagement and current war chest. */
+function fieldRoles(frame: AIFrame, opponents: readonly EntityDef[], fortified: boolean, siegeGoal: number) {
+  const archers = opponents.filter(e => e.tags.includes('archer')).length;
+  const bowLine = archers >= 3 && archers * 2 >= opponents.length;
+  const infantry = opponents.filter(e => e.tags.includes('infantry')).length;
+  const infantryLine = infantry >= 3 && infantry * 2 >= opponents.length;
+  const heavyHorse = opponents.some(e => e.tags.includes('heavy_cavalry'));
+  const backLine = opponents.some(e => e.tags.includes('monk') || e.tags.includes('siege'));
+  const battery = fortified || opponents.some(e => e.tags.includes('siege'));
+  const breachingGun = (d: EntityDef) => d.tags.includes('siege') && d.combat?.weapons.some(w =>
+    w.maxRangeMilli >= 8000 && (w.damageByClass.building ?? 0) >= 100);
+  const needBreach = siegeGoal > 0 && !frame.army.some(e => breachingGun(frame.defs.get(e.defId)!));
+  const funds = frame.budget.funds;
+  return (unit: EntityDef, fielded: number) => {
+    const tags = unit.tags, weapons = unit.combat!.weapons, price = unit.cost;
+    const pike = tags.includes('anti_cavalry'), rider = tags.includes('light_cavalry');
+    const levy = price?.gold === 0 && (pike || rider);
+    const shield = tags.includes('infantry') && (unit.health?.armorByClass.pierce ?? 0) >= 4;
+    const bow = !tags.includes('siege') && weapons.some(w => w.maxRangeMilli >= 8000);
+    const volley = tags.includes('siege') && tags.includes('gunpowder') &&
+      weapons.some(w => w.burstCount > 1 && w.maxRangeMilli > 2000);
+    const counter = (levy && ((pike && heavyHorse) || (rider && backLine))) || (shield && bowLine);
+    const fireSupport = (bow && battery) || (volley && (bowLine || infantryLine || (battery && opponents.length > 0)));
+    // If another gold-funded unit would consume most of the treasury, sustain the
+    // front from the food and wood already in stock. Keep the opening age-up budget intact.
+    const goldTight = levy && (frame.view.age === 'castle' || frame.view.age === 'imperial') &&
+      frame.budget.canAfford(price) && funds.gold < price.food + price.wood &&
+      3 * funds.gold < funds.food + funds.wood;
+    const raw = (needBreach && breachingGun(unit) ? 35 : 0) +
+      (counter ? 28 + 5 * frame.rules.counterWeight : 0) + (goldTight ? 42 : 0) +
+      (fireSupport ? 28 + 3 * frame.rules.counterWeight : 0);
+    // Light cavalry, shield screens and batteries support a mixed field army. Their
+    // marginal value falls as this line fills up, even if the opponent stays put.
+    const slots = Math.max(2, Math.ceil((frame.army.length + 1) / (fireSupport ? 4 : 2)));
+    return { counter, bonus: Math.trunc(raw * Math.max(0, slots - fielded) / slots) };
+  };
+}
+
 export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: readonly string[],
   posture: Posture, siegeGoal: number, fort: VisibleEntityView | undefined, enemySiege: boolean) {
   const { rules, view, army } = frame;
@@ -41,9 +79,11 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
   for (const unit of army) counts.set(unit.defId, (counts.get(unit.defId) ?? 0) + 1);
   // Key presence is meaningful: zero cavalry armor still identifies a cavalry target.
   const enemies = memory.contacts.map(e => frame.enemyDefs.get(e.defId)).filter(
-    (d): d is EntityDef => !!d && !!d.health && (d.tags.includes('military') || d.tags.includes('wall') || d.tags.includes('landmark')),
+    (d): d is EntityDef => !!d?.health && !d.tags.includes('ship') &&
+      (d.tags.includes('military') || d.tags.includes('monk') || d.tags.includes('wall') || d.tags.includes('landmark')),
   );
   const enemyArmy = enemies.filter(d => d.kind === 'unit');
+  const fieldRole = fieldRoles(frame, enemyArmy, !!fort, siegeGoal);
   const profile = frame.profile;
   const mainTags = profile?.preferredUnitTags ?? fallbackTags;
   const spike = profile && rank >= AGE_ORDER.indexOf(profile.powerSpikeAge);
@@ -78,7 +118,8 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
       // outside its reach. A mounted archer still counts as cavalry against a spear.
       const outrangesScreen = badMatchup && !vulnerable && enemyArmy.filter(e => hardCounter(e, mainTags) &&
         weapon.maxRangeMilli >= (e.combat?.weapons[0]?.maxRangeMilli ?? 0) + 2000).length * 2 >= enemyArmy.length;
-      if (majority || outrangesScreen) counterUnits.add(unit.id);
+      const role = fieldRole(unit, counts.get(unit.id) ?? 0);
+      if (majority || outrangesScreen || (role.counter && !vulnerable)) counterUnits.add(unit.id);
       for (const enemy of enemies) {
         const armor = enemy.health!.armorByClass;
         for (const key of Object.keys(armor) as Array<keyof typeof armor>) {
@@ -98,7 +139,7 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
       const bias = (vulnerable || (profile && posture === 'defend')) ? Math.trunc(preference / 4) : preference;
       const counterPriority = majority && profile?.counterPriorityTags.some(tag => unit.tags.includes(tag)) ? 25 : 0;
       const avoid = profile?.avoidUnitTags.some(tag => unit.tags.includes(tag)) && !majority ? 32 : 0;
-      const value = 30 + bias + (vulnerable ? -65 : elite) + siege + specialist + campaignBonus + counterPriority - avoid +
+      const value = 30 + bias + (vulnerable ? -65 : elite) + siege + specialist + campaignBonus + counterPriority + role.bonus - avoid +
         (outrangesScreen ? 65 : 0) + (spike && preference && !vulnerable ? 8 : 0) +
         efficiencyBonus(unit, frame.enemyDefs.get(unit.id) ?? unit) +
         8 * AGE_ORDER.indexOf(unit.age) +

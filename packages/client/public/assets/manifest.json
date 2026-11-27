@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-27T12:28:33.279Z",
+  "generatedAt": "2026-11-27T12:57:42.991Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -2545,6 +2545,351 @@
       "expectsTeamColor": false,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "war_camp",
+      "url": "/assets/models/buildings/war_camp.glb",
+      "logicalKey": "war_camp",
+      "archStyle": "generic",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "treasury_vault",
+      "url": "/assets/models/buildings/treasury_vault.glb",
+      "logicalKey": "treasury_vault",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stone_bastion",
+      "url": "/assets/models/buildings/stone_bastion.glb",
+      "logicalKey": "stone_bastion",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "organ_gun",
+      "url": "/assets/models/units/organ_gun.glb",
+      "logicalKey": "organ_gun",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.38,
+        1.62
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "shield_swordsman",
+      "url": "/assets/models/units/shield_swordsman.glb",
+      "logicalKey": "shield_swordsman",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "halberdier",
+      "url": "/assets/models/units/halberdier.glb",
+      "logicalKey": "halberdier",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "hussar_raider",
+      "url": "/assets/models/units/hussar_raider.glb",
+      "logicalKey": "hussar_raider",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "royal_longbowman",
+      "url": "/assets/models/units/royal_longbowman.glb",
+      "logicalKey": "royal_longbowman",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "viking_longboat",
+      "url": "/assets/models/units/viking_longboat.glb",
+      "logicalKey": "viking_longboat",
+      "archStyle": "nordic_viking",
+      "age": "feudal",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.25,
+        3.1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "treasure_junk",
+      "url": "/assets/models/units/treasure_junk.glb",
+      "logicalKey": "treasure_junk",
+      "archStyle": "east_asia",
+      "age": "imperial",
+      "category": "hero_elite",
+      "footprintTiles": [
+        1.85,
+        3.85
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "mamluk_dhow",
+      "url": "/assets/models/units/mamluk_dhow.glb",
+      "logicalKey": "mamluk_dhow",
+      "archStyle": "desert_oasis",
+      "age": "castle",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.2,
+        2.95
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "dromon_fire_ship",
+      "url": "/assets/models/units/dromon_fire_ship.glb",
+      "logicalKey": "dromon_fire_ship",
+      "archStyle": "byzantine_med",
+      "age": "castle",
+      "category": "hero_elite",
+      "footprintTiles": [
+        1.35,
+        3.25
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "jousting_arena",
+      "url": "/assets/models/buildings/jousting_arena.glb",
+      "logicalKey": "jousting_arena",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "khan_ger_fort",
+      "url": "/assets/models/buildings/khan_ger_fort.glb",
+      "logicalKey": "khan_ger_fort",
+      "archStyle": "steppe_nomad",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "pagoda_beacon",
+      "url": "/assets/models/buildings/pagoda_beacon.glb",
+      "logicalKey": "pagoda_beacon",
+      "archStyle": "east_asia",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "madrasa_dome",
+      "url": "/assets/models/buildings/madrasa_dome.glb",
+      "logicalKey": "madrasa_dome",
+      "archStyle": "desert_oasis",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "runestone_circle",
+      "url": "/assets/models/buildings/runestone_circle.glb",
+      "logicalKey": "runestone_circle",
+      "archStyle": "nordic_viking",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "theodosian_bastion",
+      "url": "/assets/models/buildings/theodosian_bastion.glb",
+      "logicalKey": "theodosian_bastion",
+      "archStyle": "byzantine_med",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "obsidian_forge",
+      "url": "/assets/models/buildings/obsidian_forge.glb",
+      "logicalKey": "obsidian_forge",
+      "archStyle": "meso_sun",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "iron_rail_depot",
+      "url": "/assets/models/buildings/iron_rail_depot.glb",
+      "logicalKey": "iron_rail_depot",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -2715,6 +3060,26 @@
     "prop_stone_lantern": "/assets/icons/prop_stone_lantern.png",
     "prop_desert_obelisk": "/assets/icons/prop_desert_obelisk.png",
     "prop_nordic_runestone": "/assets/icons/prop_nordic_runestone.png",
-    "prop_bamboo_bridge": "/assets/icons/prop_bamboo_bridge.png"
+    "prop_bamboo_bridge": "/assets/icons/prop_bamboo_bridge.png",
+    "war_camp": "/assets/icons/war_camp.png",
+    "treasury_vault": "/assets/icons/treasury_vault.png",
+    "stone_bastion": "/assets/icons/stone_bastion.png",
+    "organ_gun": "/assets/icons/organ_gun.png",
+    "shield_swordsman": "/assets/icons/shield_swordsman.png",
+    "halberdier": "/assets/icons/halberdier.png",
+    "hussar_raider": "/assets/icons/hussar_raider.png",
+    "royal_longbowman": "/assets/icons/royal_longbowman.png",
+    "viking_longboat": "/assets/icons/viking_longboat.png",
+    "treasure_junk": "/assets/icons/treasure_junk.png",
+    "mamluk_dhow": "/assets/icons/mamluk_dhow.png",
+    "dromon_fire_ship": "/assets/icons/dromon_fire_ship.png",
+    "jousting_arena": "/assets/icons/jousting_arena.png",
+    "khan_ger_fort": "/assets/icons/khan_ger_fort.png",
+    "pagoda_beacon": "/assets/icons/pagoda_beacon.png",
+    "madrasa_dome": "/assets/icons/madrasa_dome.png",
+    "runestone_circle": "/assets/icons/runestone_circle.png",
+    "theodosian_bastion": "/assets/icons/theodosian_bastion.png",
+    "obsidian_forge": "/assets/icons/obsidian_forge.png",
+    "iron_rail_depot": "/assets/icons/iron_rail_depot.png"
   }
 }

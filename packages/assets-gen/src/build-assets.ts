@@ -3,11 +3,12 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { culturalGenerator, groups, selectAssets } from './asset-catalogue.js';
+import { culturalGenerator, groups, rosterGenerator, selectAssets } from './asset-catalogue.js';
 import { assetsDir, detectBlenderBinary, packageDir, previewsDir, renderHudIcons, runBlenderScript } from './blender-runtime.js';
 import { iconPath } from './map-landmark-props.js';
 
 type Selection = ReturnType<typeof selectAssets>;
+const generatorsWithIcons = [culturalGenerator, rosterGenerator];
 
 function buildModels(bin: string, stage: string, recipes: Selection['recipes']) {
   const jobs = new Map<string, Selection['recipes']>();
@@ -20,7 +21,7 @@ function buildModels(bin: string, stage: string, recipes: Selection['recipes']) 
   for (const [generator, entries] of jobs) {
     // These generators take the models root even when an incremental run selects a single asset.
     const folder = ['gen_landscape.py', 'gen_wave6_world_props.py', 'gen_wave7_core_remaster.py',
-      'gen_m8b_generic_pack.py', 'gen_m11_naval.py', culturalGenerator].includes(generator) ? modelsDir :
+      'gen_m8b_generic_pack.py', 'gen_m11_naval.py', ...generatorsWithIcons].includes(generator) ? modelsDir :
       path.join(stage, path.dirname(entries[0]!.model.url.slice('/assets/'.length)));
     const args = ['gen_new_civs.py', 'gen_age_landmarks.py', 'gen_siege_art.py',
       'gen_elite_infantry.py', 'gen_mounted_elites.py'].includes(generator) ? ['--outdir', folder] : [folder];
@@ -59,8 +60,8 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
         if (incremental) args.push('--only', textures.join(','), '--source-root', path.join(assetsDir, 'textures'));
         runBlenderScript(bin, 'gen_terrain.py', args);
       }
-      // The cultural generator renders its transparent icons alongside its GLBs.
-      const portraitIds = recipes.filter(r => r.generator !== culturalGenerator).map(r => r.model.id);
+      // These generators render transparent icons from their own staged GLBs.
+      const portraitIds = recipes.filter(r => !generatorsWithIcons.includes(r.generator)).map(r => r.model.id);
       if (portraitIds.length) {
         renderHudIcons(bin, stage, stagedPlates, portraitIds, {
           skipPreviews, fullBuild: !incremental, sourceRoot: incremental ? assetsDir : undefined,

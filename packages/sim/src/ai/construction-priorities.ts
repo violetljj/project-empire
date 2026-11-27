@@ -50,6 +50,7 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
   const localTimber = market && frame.view.visibleResources.some(e => frame.defs.get(e.defId)?.resourceNode?.resourceType === 'wood');
   const marketReserve = localTimber ? market.cost?.wood ?? 0 : 0;
   const yard = plan.militaryBuilding;
+  const civic = plan.civicProject;
   const urgentYard = frame.profile && yard &&
     ((plan.siegeGoal && yard.tags.includes('siege_production')) ||
      ((plan.threat || plan.vulnerableUnits.size) && yard.production?.trainableIds.some(id => plan.counterUnits.has(id)))) ?
@@ -57,17 +58,22 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
   const investment = (def?: EntityDef, anchor?: VisibleEntityView, innerCity = false) => {
     const cost = def?.cost;
     if (!def || !cost) return false;
+    // A mining or training signature can also appear in the generic camp, yard
+    // and prosperity lists. Its first foundation uses the district's siting and budget.
+    const additional = def.id !== frame.uniqueBuilding && frame.uniqueBuildings.has(def.id);
+    if (additional && def !== civic?.def) return false;
+    const timberCamp = !additional && def.dropOffResources?.includes('wood');
     if (reserve && houseCost && def !== market && def !== urgentYard && def.populationProvided < reserve.populationProvided && !plan.threat &&
         resourceKeys.some(k => frame.budget.funds[k] < cost[k] + houseCost[k])) return false;
-    if (marketReserve && def !== market && !def.dropOffResources?.includes('wood') &&
+    if (marketReserve && def !== market && !timberCamp &&
         cost.wood > 0 && frame.budget.funds.wood < cost.wood + marketReserve) return false;
-    if (plan.siegeReserve && def !== urgentYard && !def.dropOffResources?.includes('wood') &&
+    if (plan.siegeReserve && def !== urgentYard && !timberCamp &&
         resourceKeys.some(k => cost[k] && frame.budget.funds[k] < cost[k] + plan.siegeReserve![k])) return false;
-    if (plan.signatureReserve && def !== market && def !== urgentYard && !def.dropOffResources?.includes('wood') &&
+    if (plan.signatureReserve && def !== market && def !== urgentYard && !timberCamp &&
         !def.tags.includes('house') && !def.tags.includes('castle') &&
         resourceKeys.some(k => cost[k] > 0 && plan.signatureReserve![k] > 0 &&
           frame.budget.funds[k] < cost[k] + plan.signatureReserve![k])) return false;
-    return base.build(frame, def, anchor, innerCity);
+    return base.build(frame, def, additional ? civic?.anchor : anchor, innerCity);
   };
 
   if (investment(market)) return;
@@ -103,10 +109,12 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
   // Put the first field or domestic trade endpoint to work before buying another TC.
   // Further fields compete with expansion and defense normally.
   if (district?.activatesHub && investment(district.def, district.anchor)) return;
+  if (civic && civic.def.id !== frame.uniqueBuilding && frame.uniqueBuildings.has(civic.def.id) &&
+      investment(civic.def, civic.anchor)) return;
   if (plan.posture !== 'defend' && investment(economy.expansion(frame, plan.advance?.advanceCost))) return;
   const castle = plan.frontierDefense?.tags.includes('castle') ? plan.frontierDefense : undefined;
   if (investment(castle, plan.threat ?? plan.fort)) return;
-  const civic = plan.civicProject;
+  if (civic?.capitalWork && investment(civic.def, civic.anchor)) return;
   if (district && !district.activatesHub && investment(district.def, district.anchor)) return;
   if (civic && (civic.def.id === frame.uniqueBuilding || plan.posture === 'sacred') && investment(civic.def, civic.anchor)) return;
 
@@ -126,7 +134,7 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
   if (duplicateYard && !plan.ageReady && urban?.def.age === frame.view.age && investment(urban.def, undefined, true)) return;
   if (investment(yard)) return;
   if (!castle && investment(plan.frontierDefense, plan.threat ?? plan.fort)) return;
-  if (civic && civic.def.id !== frame.uniqueBuilding && investment(civic.def, civic.anchor)) return;
+  if (civic && !civic.capitalWork && !frame.uniqueBuildings.has(civic.def.id) && investment(civic.def, civic.anchor)) return;
   const projectCost = project?.cost;
   const industry = (yard ?? plan.firstProducer)?.cost;
   // A gold shortage at the yard must not freeze a wood-only mill in a timber-rich town.

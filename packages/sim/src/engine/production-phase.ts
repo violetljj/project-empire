@@ -43,14 +43,20 @@ export function stepProduction(engine: SimEngine, state: EngineState, bonuses: R
   for (const building of engine.entities.roster.productionHosts) {
     const head = building.productionQueue[0];
     if (!head || building.action === 'dead' || !building.isComplete) continue;
+    const owner = engine.players.get(building.ownerId);
+    if (!owner) continue;
+    // The building can change hands after its original owner paid for a unit.
+    if (head.kind === 'unit' && !state.allowsUnit(engine.registry.getCivilization(owner.civId), head.id)) {
+      building.productionQueue.shift();
+      continue;
+    }
     if (state.flags.instantBuild) {
       head.progressTicks = head.totalTicks - 1;
     } else if (head.kind === 'unit') {
       const host = engine.getDefForEntity(building);
-      const owner = engine.players.get(building.ownerId);
       let pct = host.tags.includes('military') ? (bonuses.get(building.id) ?? 0) +
         (edictEffects(engine.registry, owner)?.trainSpeedPct ?? 0) : 0;
-      if (host.tags.includes('town_center') && owner?.resolvedDefs.get(head.id)?.tags.includes('villager')) {
+      if (host.tags.includes('town_center') && owner.resolvedDefs.get(head.id)?.tags.includes('villager')) {
         pct += prosperityTierDef(engine, owner)?.villagerTrainPct ?? 0;
       }
       // A 45% edict adds 45 training ticks per 100 frames without fractional queue progress.

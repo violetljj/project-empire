@@ -25,7 +25,7 @@ const LANDMARK_KEYS = new Set([
 ]);
 
 const HERO_ELITE_IDS = new Set([
-  'king', 'trebuchet', 'bombard_cannon', 'cannon_galleon',
+  'king', 'trebuchet', 'bombard_cannon', 'cannon_galleon', 'treasure_junk', 'dromon_fire_ship',
   'templar_paladin', 'steppe_mangudai', 'repeater_crossbowman', 'imperial_camel',
   'frost_berserker', 'cataphract', 'jaguar_warrior', 'hand_cannoneer_guard',
 ]);
@@ -80,12 +80,18 @@ function beast(id: string, width: number, length: number): ModelAssetEntry {
   return { ...resource(id, width, unitClips), category: 'infantry', footprintTiles: [width, length] };
 }
 
-function ship(id: string, width: number, length: number): ModelAssetEntry {
-  return { ...unit(id, true), footprintTiles: [width, length] };
+function ship(id: string, width: number, length: number, archStyle?: ModelAssetEntry['archStyle'],
+  age?: ModelAssetEntry['age']): ModelAssetEntry {
+  return { ...unit(id, true, archStyle, age), footprintTiles: [width, length] };
+}
+
+function civCastleBuilding(id: string, tiles: number, archStyle: ModelAssetEntry['archStyle']): ModelAssetEntry {
+  return { ...building(id, id, tiles, 'castle'), archStyle };
 }
 
 export const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand', 'meadow_flowers', 'snow'];
 export const culturalGenerator = 'gen_m11_cultural.py';
+export const rosterGenerator = 'gen_m11w3_roster.py';
 
 // Keep model metadata, recipe ownership and full-build ordering in one catalogue.
 function from(generator: string, ...models: ModelAssetEntry[]) {
@@ -255,13 +261,34 @@ export const catalogue = [
     resource('prop_desert_obelisk', .95, [], 'props'),
     resource('prop_nordic_runestone', [.95, .55], [], 'props'),
     resource('prop_bamboo_bridge', [2.8, 1.35], [], 'props')),
+  ...from(rosterGenerator,
+    building('war_camp', 'war_camp', 2, 'feudal'),
+    building('treasury_vault', 'treasury_vault', 3, 'castle'),
+    building('stone_bastion', 'stone_bastion', 3, 'imperial'),
+    unit('shield_swordsman', false, 'generic', 'castle'),
+    unit('halberdier', false, 'generic', 'imperial'),
+    unit('hussar_raider', true, 'generic', 'imperial'),
+    unit('royal_longbowman', false, 'west_europe', 'castle'),
+    { ...unit('organ_gun', true, 'west_europe', 'castle'), footprintTiles: [1.38, 1.62] },
+    ship('viking_longboat', 1.25, 3.10, 'nordic_viking', 'feudal'),
+    ship('treasure_junk', 1.85, 3.85, 'east_asia', 'imperial'),
+    ship('mamluk_dhow', 1.20, 2.95, 'desert_oasis', 'castle'),
+    ship('dromon_fire_ship', 1.35, 3.25, 'byzantine_med', 'castle'),
+    civCastleBuilding('jousting_arena', 3, 'west_europe'),
+    civCastleBuilding('khan_ger_fort', 3, 'steppe_nomad'),
+    civCastleBuilding('pagoda_beacon', 2, 'east_asia'),
+    civCastleBuilding('madrasa_dome', 3, 'desert_oasis'),
+    civCastleBuilding('runestone_circle', 2, 'nordic_viking'),
+    civCastleBuilding('theodosian_bastion', 3, 'byzantine_med'),
+    civCastleBuilding('obsidian_forge', 2, 'meso_sun'),
+    civCastleBuilding('iron_rail_depot', 3, 'west_europe')),
 ];
 
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);
 export const groups = new Map<string, string[]>([
   ...['nature', 'buildings', 'units', 'props'].map((folder): [string, string[]] =>
     ['group:'+folder, groupIds(m => m.url.startsWith('/assets/models/'+folder+'/'))]),
-  ['group:siege', groupIds(m => ['battering_ram', 'mangonel', 'trebuchet', 'springald', 'bombard_cannon'].includes(m.id))],
+  ['group:siege', groupIds(m => ['battering_ram', 'mangonel', 'trebuchet', 'springald', 'bombard_cannon', 'organ_gun'].includes(m.id))],
   ['group:civs', groupIds(m => ['town_center', 'house'].includes(m.logicalKey))],
   ['group:textures', terrainIds],
 ]);

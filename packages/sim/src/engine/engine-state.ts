@@ -1,4 +1,5 @@
 import type {
+  CivilizationDef,
   DebugFlags,
   EntityId,
   MapDocument,
@@ -62,8 +63,14 @@ export class EngineState {
       this.uniqueUnits.add(civ.uniqueUnitId);
       for (const id of civ.extraUniqueUnitIds ?? []) this.uniqueUnits.add(id);
       if (civ.uniqueBuildingId) this.uniqueBuildings.add(civ.uniqueBuildingId);
+      for (const id of civ.extraUniqueBuildingIds ?? []) this.uniqueBuildings.add(id);
       for (const tech of civ.uniqueTechIds) this.uniqueTechs.add(tech);
     }
+  }
+
+  allowsUnit(civ: CivilizationDef, id: string): boolean {
+    return !civ.disabledEntityIds.includes(id) &&
+      (!this.uniqueUnits.has(id) || civ.uniqueUnitId === id || civ.extraUniqueUnitIds?.includes(id) === true);
   }
 
   hashFarmCargo(worldHash: number): number {

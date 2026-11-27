@@ -1,5 +1,6 @@
 import { AGE_ORDER, type AgeId, type ArchStyleId, type ArmorClass, type CivilizationDef, type EntityDef, type EntityRenderState, type PlayerHudState, type RenderSnapshot, type TechDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
@@ -9,10 +10,11 @@ import './tech-tree.css';
 
 interface MatrixRow {
   label: string;
-  items: Array<{ kind: 'entity' | 'tech'; id: string }>;
+  items: Array<{ kind: 'entity' | 'tech'; id: string; age?: AgeId }>;
 }
 
 interface TrainingSite {
+  id: string;
   name: string;
   age: AgeId;
 }
@@ -41,6 +43,11 @@ function costMarkup(cost: EntityDef['cost']): string {
   const parts = resourceLabels.flatMap(([key, label]) => cost && cost[key] > 0
     ? [`<span class="tt-price" data-resource="${key}">${cost[key]} ${label}</span>`] : []);
   return parts.join(' ') || '免费';
+}
+
+function researchesAt(tech: TechDef, building: EntityDef, civ: CivilizationDef): boolean {
+  return tech.researchedAtIds.includes(building.id) || !!building.production?.researchableIds.includes(tech.id) ||
+    (building.tags.includes('castle') && civ.uniqueTechIds.includes(tech.id));
 }
 
 export class TechTreeModal {
@@ -117,66 +124,58 @@ export class TechTreeModal {
     if (!this.root.open) this.root.showModal();
   }
 
-  private buildRowsForCiv(civ: CivilizationDef): MatrixRow[] {
-    const allCivs = [...this.registry.civilizations.values()];
-    const uniqueUnits = new Set(allCivs.flatMap(c => [...(c.extraUniqueUnitIds ?? []), c.uniqueUnitId]));
-    const uniqueTechs = new Set(allCivs.flatMap(c => c.uniqueTechIds));
+  private buildRowsForCiv(civ: CivilizationDef, ownEntities: ReadonlySet<string>, foreign: ReadonlySet<string>,
+    sites: ReadonlyMap<string, TrainingSite[]>): MatrixRow[] {
     const branches: Array<[string, string[]]> = [
-      ['城镇 · 商贸', ['town_center', 'house', 'market', 'guild_hall']],
+      ['城镇 · 商贸', ['town_center', 'house', 'market', 'guild_hall', 'treasury_vault']],
       ['农业 · 林业', ['mill', 'farm', 'granary', 'lumber_camp']],
       ['矿业', ['mining_camp']],
-      ['步兵 · 兵营', ['barracks']],
+      ['步兵 · 兵营', ['barracks', 'war_camp']],
       ['远程 · 靶场', ['archery_range']],
       ['骑兵 · 马厩', ['stable']],
       ['铁匠铺', ['blacksmith']],
       ['学术 · 信仰', ['university', 'monastery']],
       ['火药 · 攻城', ['arsenal', 'siege_workshop']],
-      ['城防 · 工事', ['outpost', 'palisade_wall', 'palisade_gate', 'watch_tower', 'stone_wall', 'stone_gate', 'keep_tower', 'castle', 'wonder']],
+      ['水师 · 船坞', ['dock', 'harbor_fort']],
+      ['城防 · 工事', ['outpost', 'palisade_wall', 'palisade_gate', 'watch_tower', 'stone_wall', 'stone_gate', 'keep_tower', 'stone_bastion', 'castle', 'wonder']],
     ];
+    for (const id of uniqueBuildingsOf(civ)) branches.push([this.registry.getEntity(id).displayName, [id]]);
     const rows: MatrixRow[] = [{
       label: '文明 · 专属',
       items: [
-        ...(civ.uniqueBuildingId ? [{ kind: 'entity' as const, id: civ.uniqueBuildingId }] : []),
-        ...[...(civ.extraUniqueUnitIds ?? []), civ.uniqueUnitId].map(id => ({ kind: 'entity' as const, id })),
+        ...[...ownEntities].map(id => ({ kind: 'entity' as const, id })),
         ...civ.uniqueTechIds.map(id => ({ kind: 'tech' as const, id })),
       ],
     }];
-    const listedUnits = new Set(uniqueUnits);
-    const listedTechs = new Set(uniqueTechs);
-    for (const [label, buildings] of branches) {
-      const items: MatrixRow['items'] = [];
-      for (const building of buildings) {
-        items.push({ kind: 'entity', id: building });
-        for (const id of this.registry.entities.get(building)?.production?.trainableIds ?? []) {
-          if (listedUnits.has(id)) continue;
-          listedUnits.add(id);
-          items.push({ kind: 'entity', id });
-        }
-        for (const tech of this.registry.techs.values()) {
-          if (!tech.researchedAtIds.includes(building) || listedTechs.has(tech.id)) continue;
-          listedTechs.add(tech.id);
-          items.push({ kind: 'tech', id: tech.id });
-        }
+    for (const [label, ids] of branches) {
+      const buildings = ids.map(id => this.registry.entities.get(id)).filter((b): b is EntityDef => !!b && !foreign.has(b.id));
+      const items: MatrixRow['items'] = buildings.map(b => ({ kind: 'entity', id: b.id }));
+      for (const [id, origins] of sites) {
+        const origin = origins.find(site => ids.includes(site.id));
+        if (origin) items.push({ kind: 'entity', id, age: origin.age });
+      }
+      for (const tech of this.registry.techs.values()) {
+        if (!foreign.has(tech.id) && buildings.some(b => researchesAt(tech, b, civ))) items.push({ kind: 'tech', id: tech.id });
       }
       rows.push({ label, items });
     }
     return rows;
   }
 
-  private trainingSites(civ: CivilizationDef): Map<string, TrainingSite[]> {
+  private trainingSites(civ: CivilizationDef, foreign: ReadonlySet<string>): Map<string, TrainingSite[]> {
     const sites = new Map<string, TrainingSite[]>();
     for (const building of this.registry.entities.values()) {
-      if (!building.production || civ.disabledEntityIds.includes(building.id)) continue;
+      if (!building.production || foreign.has(building.id) || civ.disabledEntityIds.includes(building.id)) continue;
       const exclusive = building.tags.includes('unique_building');
-      if (exclusive && building.id !== civ.uniqueBuildingId) continue;
       const units = new Set(building.production.trainableIds);
       if (building.tags.includes('castle')) units.add(civ.uniqueUnitId);
       for (const id of units) {
+        if (foreign.has(id)) continue;
         const baseAge = AGE_ORDER.indexOf(this.registry.getEntity(id).age);
         const unitAge = exclusive ? Math.min(baseAge, AGE_ORDER.indexOf('castle')) : baseAge;
         const age = AGE_ORDER[Math.max(AGE_ORDER.indexOf(building.age), unitAge)]!;
         const entries = sites.get(id) ?? [];
-        entries.push({ name: building.displayName, age });
+        entries.push({ id: building.id, name: building.displayName, age });
         sites.set(id, entries);
       }
     }
@@ -206,13 +205,14 @@ export class TechTreeModal {
     return [`${status}<strong>${def.displayName}</strong>`, origin, `成本 ${cost}`, hp, armor, atk, range, regen, aura].filter(Boolean).join(' · ');
   }
 
-  private describeTech(tech: TechDef, disabled: boolean): string {
+  private describeTech(tech: TechDef, disabled: boolean, civ: CivilizationDef, foreign: ReadonlySet<string>): string {
     const req =
       tech.requiresTechIds.length > 0
         ? `前置：${tech.requiresTechIds.map((id) => this.registry.techs.get(id)?.displayName ?? id).join(' + ')} · `
         : '';
     const status = disabled ? '【该文明禁用此科技】 ' : '';
-    const workshops = tech.researchedAtIds.map((id) => this.registry.entities.get(id)?.displayName ?? id).join('、');
+    const workshops = [...this.registry.entities.values()].filter(b => b.kind === 'building' && !foreign.has(b.id) &&
+      !civ.disabledEntityIds.includes(b.id) && researchesAt(tech, b, civ)).map(b => b.displayName).join('、');
     return `${status}<strong>${tech.displayName}</strong>（${costMarkup(tech.cost)}）· ${workshops} · ${req}${tech.description}`;
   }
 
@@ -262,18 +262,24 @@ export class TechTreeModal {
       })
       .join('');
 
-    const uniqueEntities = new Set([civ.uniqueBuildingId, ...(civ.extraUniqueUnitIds ?? []), civ.uniqueUnitId]);
-    const sites = this.trainingSites(civ);
+    const uniqueEntities = new Set([...uniqueBuildingsOf(civ), ...uniqueUnitsOf(civ)]);
+    const foreign = new Set<string>();
+    for (const other of this.registry.civilizations.values()) {
+      for (const id of [...uniqueBuildingsOf(other), ...uniqueUnitsOf(other), ...other.uniqueTechIds]) {
+        if (!uniqueEntities.has(id) && !civ.uniqueTechIds.includes(id)) foreign.add(id);
+      }
+    }
+    const sites = this.trainingSites(civ, foreign);
     const uniqueTechs = civ.uniqueTechIds
       .map((id) => this.registry.techs.get(id))
       .filter((t): t is TechDef => Boolean(t));
 
     const disabledLabels = [
-      ...civ.disabledEntityIds.map((id) => this.registry.entities.get(id)?.displayName ?? id),
-      ...civ.disabledTechIds.map((id) => this.registry.techs.get(id)?.displayName ?? id),
+      ...civ.disabledEntityIds.filter(id => !foreign.has(id)).map((id) => this.registry.entities.get(id)?.displayName ?? id),
+      ...civ.disabledTechIds.filter(id => !foreign.has(id)).map((id) => this.registry.techs.get(id)?.displayName ?? id),
     ];
 
-    const rows = this.buildRowsForCiv(civ);
+    const rows = this.buildRowsForCiv(civ, uniqueEntities, foreign, sites);
     const matrixHtml = rows
       .map((row) => {
         const ageCells = AGE_ORDER.map((ageId, ageIdx) => {
@@ -283,10 +289,11 @@ export class TechTreeModal {
                 const def = this.registry.entities.get(ref.id);
                 if (!def) return '';
                 const disabled = civ.disabledEntityIds.includes(def.id);
-                const age = disabled ? def.age : sites.get(def.id)?.[0]?.age ?? def.age;
+                const age = disabled ? def.age : ref.age ?? sites.get(def.id)?.[0]?.age ?? def.age;
                 if (age !== ageId) return '';
                 const isUnique = uniqueEntities.has(def.id);
-                const role = def.kind === 'building' ? '专属建筑' : def.id === civ.uniqueUnitId ? '城堡精锐' : '专属兵种';
+                const role = def.kind === 'building' ? '专属建筑' : def.tags.includes('ship') ? '海上旗舰'
+                  : def.id === civ.uniqueUnitId ? '城堡精锐' : '专属兵种';
                 const icon = this.assets.getIconUrl(def.id, civ.archStyle, ageId);
                 const cls = disabled
                   ? 'node-banned'
@@ -359,7 +366,7 @@ export class TechTreeModal {
                 <div class="tt-name"><h3>${civ.displayName}</h3><i lang="en">${civ.englishName}</i></div>
                 <p>${civ.tagline}</p>
                 <div class="tt-distinction"><strong>${specialty(civ.id)}</strong>
-                  ${[...uniqueEntities].map(id => id ? `<span>${this.registry.getEntity(id).displayName}</span>` : '').join('')}
+                  ${[...uniqueEntities].map(id => `<span>${this.registry.getEntity(id).displayName}</span>`).join('')}
                   ${uniqueTechs.map((t) => `<span>${t.displayName}</span>`).join('')}
                 </div>
               </div>
@@ -408,7 +415,7 @@ export class TechTreeModal {
           if (def) inspector.innerHTML = this.describeEntity(def, disabled, sites.get(id) ?? []);
         } else if (kind === 'tech') {
           const tech = this.registry.techs.get(id);
-          if (tech) inspector.innerHTML = [this.describeTech(tech, disabled), card.title].filter(Boolean).join(' · ');
+          if (tech) inspector.innerHTML = [this.describeTech(tech, disabled, civ, foreign), card.title].filter(Boolean).join(' · ');
         }
       };
       card.addEventListener('mouseenter', inspect);

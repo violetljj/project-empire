@@ -46,7 +46,7 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
     },
     health: { maxHp: 1200, armorByClass: { melee: 1, pierce: 8, building: 0 }, regenPerMinute: 0 },
     production: {
-      trainableIds: ['militia', 'spearman', 'eagle_scout'],
+      trainableIds: ['militia', 'spearman', 'eagle_scout', 'shield_swordsman', 'halberdier'],
       researchableIds: [],
       canAdvanceAge: false,
     },
@@ -76,7 +76,7 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
     },
     health: { maxHp: 1500, armorByClass: { melee: 1, pierce: 8, building: 0 }, regenPerMinute: 0 },
     production: {
-      trainableIds: ['archer', 'skirmisher', 'heavy_crossbowman', 'cavalry_archer', 'nomad_horse_archer'],
+      trainableIds: ['archer', 'skirmisher', 'heavy_crossbowman', 'cavalry_archer', 'nomad_horse_archer', 'royal_longbowman'],
       researchableIds: ['heavy_crossbow_bolts'],
       canAdvanceAge: false,
     },
@@ -106,7 +106,7 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
     },
     health: { maxHp: 1500, armorByClass: { melee: 1, pierce: 8, building: 0 }, regenPerMinute: 0 },
     production: {
-      trainableIds: ['scout_cavalry', 'camel_rider', 'knight'],
+      trainableIds: ['scout_cavalry', 'camel_rider', 'knight', 'hussar_raider'],
       researchableIds: [],
       canAdvanceAge: false,
     },
@@ -257,7 +257,7 @@ export const MILITARY_BUILDINGS: EntityDef[] = [
       ],
     },
     production: {
-      trainableIds: ['petard', 'trebuchet'],
+      trainableIds: ['petard', 'trebuchet', 'royal_longbowman', 'organ_gun'],
       researchableIds: [],
       canAdvanceAge: false,
     },
@@ -393,7 +393,7 @@ export const SIEGE_WORKSHOP: EntityDef = {
     isGate: false,
   },
   health: { maxHp: 1800, armorByClass: { melee: 2, pierce: 9, building: 0 }, regenPerMinute: 0 },
-  production: { trainableIds: ['battering_ram', 'mangonel', 'springald', 'bombard_cannon'], researchableIds: [], canAdvanceAge: false },
+  production: { trainableIds: ['battering_ram', 'mangonel', 'springald', 'bombard_cannon', 'organ_gun'], researchableIds: [], canAdvanceAge: false },
   visionRadiusTiles: 6,
   visualAssetKey: 'siege_workshop',
 };

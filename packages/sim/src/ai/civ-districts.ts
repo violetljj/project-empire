@@ -6,6 +6,67 @@ interface Project { def: EntityDef; anchor?: VisibleEntityView; activatesHub?: b
 const distance2 = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const finished = (e: VisibleEntityView) => (e.constructionProgress ?? 1) >= 1;
 
+function nearest(home: VisibleEntityView, candidates: VisibleEntityView[]): VisibleEntityView | undefined {
+  return candidates.sort((a, b) => distance2(home, a) - distance2(home, b) || a.id - b.id)[0];
+}
+
+function mineralAnchor(frame: AIFrame, home: VisibleEntityView, reach: number): VisibleEntityView | undefined {
+  return nearest(home, frame.view.visibleResources.filter(e => {
+    const kind = frame.defs.get(e.defId)?.resourceNode?.resourceType;
+    return (kind === 'gold' || kind === 'stone') && (e.resourceRemaining ?? 0) > 0 &&
+      distance2(e, home) <= reach ** 2 && frame.safeLeg(home, e);
+  }));
+}
+
+export function signatureAnchor(frame: AIFrame, def: EntityDef): VisibleEntityView | undefined {
+  const home = frame.home;
+  if (!home) return;
+  const aura = def.buildingAura;
+  if (aura?.miningGatherPct) {
+    const mine = mineralAnchor(frame, home, 16_000);
+    if (mine) return mine;
+  }
+  if (def.tags.includes('defense')) {
+    // The base planner uses this bearing from home and separately rejects enemy weapon zones.
+    const enemy = nearest(home, frame.view.visibleEnemies.filter(e => frame.enemyDefs.get(e.defId)?.combat));
+    if (enemy) return enemy;
+    const objective = nearest(home, (frame.view.visibleObjectives ?? []).filter(e => {
+      const d = frame.defs.get(e.defId);
+      return d?.isTradeWaystation || d?.tags.includes('sacred_site');
+    }));
+    if (objective) return objective;
+  }
+  if (def.tags.includes('defense') || aura?.militaryTrainPct || aura?.infantryHealPerInterval || aura?.unitAttackPct) {
+    const yard = nearest(home, frame.own.filter(e => {
+      const building = frame.defs.get(e.defId);
+      return building?.tags.includes('military') && building.production?.trainableIds.some(id => {
+        const u = frame.defs.get(id);
+        return u?.combat && !u.tags.includes('ship') && (!aura?.infantryHealPerInterval || u.tags.includes('infantry'));
+      }) && finished(e) && distance2(e, home) <= 16_000 ** 2 && frame.safeLeg(home, e);
+    }));
+    if (yard) return yard;
+  }
+  return home;
+}
+
+/** The first signature remains part of the Feudal opening. Once the town can fund
+ * a new foundation and its next villager, add one missing Castle-age institution. */
+export function additionalSignatureProject(frame: AIFrame, posture: StrategyPlan['posture']): Project | undefined {
+  const { home, workers, budget, view } = frame;
+  if (!home || workers.length < 3 || frame.crisis || posture === 'defend' ||
+      (view.age !== 'castle' && view.age !== 'imperial')) return;
+  const workerCost = frame.defs.get(workers[0]!.defId)?.cost;
+  for (const id of frame.uniqueBuildings) {
+    if (id === frame.uniqueBuilding || frame.own.some(e => e.defId === id)) continue;
+    // frame.buildings already applies the owner's restrictions and the current age.
+    const def = frame.buildings.find(d => d.id === id);
+    const cost = def?.cost;
+    if (def && cost && resourceKeys.every(k => budget.funds[k] >= cost[k] + (workerCost?.[k] ?? 0))) {
+      return { def, anchor: signatureAnchor(frame, def) };
+    }
+  }
+}
+
 /** Buy a different useful building inside a gold-generating district. Count paid
  * foundations so the builders do not duplicate the same investment on the next turn. */
 function diversify(frame: AIFrame, hub: VisibleEntityView, radius2: number): EntityDef | undefined {
@@ -15,7 +76,7 @@ function diversify(frame: AIFrame, hub: VisibleEntityView, radius2: number): Ent
   if (kinds.size >= target) return;
   let best: EntityDef | undefined, bestScore = 0;
   for (const def of frame.buildings) {
-    if (!def.cost || def.id === hub.defId || kinds.has(def.id) || !frame.budget.canAfford(def.cost)) continue;
+    if (!def.cost || frame.uniqueBuildings.has(def.id) || kinds.has(def.id) || !frame.budget.canAfford(def.cost)) continue;
     // We already have a real beneficiary for the new research, training or drop-off facilities.
     const utility = (def.prosperityPoints ?? 0) + (def.production?.researchableIds.length ? 6 : 0) +
       (def.production?.trainableIds.length ? 4 : 0) + (def.dropOffResources?.length ? 3 : 0);
@@ -43,11 +104,7 @@ export function civDistrict(frame: AIFrame, plan: StrategyPlan): Project | undef
   if (!hub) {
     if (!frame.budget.canAfford(def.cost)) return;
     if (aura.miningGatherPct && def.dropOffResources) {
-      const mine = frame.view.visibleResources.filter(e => {
-        const kind = frame.defs.get(e.defId)?.resourceNode?.resourceType;
-        return kind && def.dropOffResources!.includes(kind) && (e.resourceRemaining ?? 0) > 0 &&
-          distance2(e, home) <= 12_000 ** 2 && frame.safeLeg(home, e);
-      }).sort((a, b) => distance2(a, home) - distance2(b, home) || a.id - b.id)[0];
+      const mine = mineralAnchor(frame, home, 12_000);
       if (mine) return { def, anchor: mine };
     }
     return { def };

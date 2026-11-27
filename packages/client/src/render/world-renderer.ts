@@ -302,7 +302,7 @@ export class WorldRenderer {
     this.buildGhost.syncSnapshot(snapshot);
     this.queuePaths.sync(snapshot, selectedIds);
     this.index.update(snapshot, this.registry);
-    this.vfx.syncProjectiles(snapshot, this.projectileImpact, this.terrain.getWaterHeightAtWorld, snapshot.matchlockProjectileIds);
+    this.vfx.syncProjectiles(snapshot, this.projectileImpact, this.terrain.getWaterHeightAtWorld);
 
     for (const incoming of snapshot.entities) {
       const wx = incoming.x / MILLI_TILE;
@@ -447,11 +447,17 @@ export class WorldRenderer {
       for (const flash of snapshot.muzzleFlashes) {
         const x = flash.x / MILLI_TILE, z = flash.y / MILLI_TILE;
         const source = this.entityNodes.get(flash.sourceId);
-        const y = this.terrain.getHeightAtWorld(x,z) + .67 * (source?.modelHeight ?? 1);
-        const yaw = Math.PI / 2 - THREE.MathUtils.degToRad(flash.facingMilliDeg / 1000);
-        this.vfx.spawnMatchlock(x,y,z,yaw);
+        const ship = flash.kind === 'ship', height = source?.modelHeight ?? 1;
+        const surface = ship ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z);
+        const y = surface + height * (ship ? .28 : flash.kind === 'cannon' ? .52 : .67);
+        if (flash.kind === 'matchlock') {
+          this.vfx.spawnMatchlock(x, y, z, flash.yaw);
+          this.gunpowderSound('matchlock', x, y, z);
+        } else {
+          this.vfx.spawnCannonVolley(x, y, z, flash.yaw, flash.rounds, source?.cullRadius ?? .8,
+            ship ? source?.currentYaw : undefined, source?.model);
+        }
         source?.motion.strike();
-        this.gunpowderSound('matchlock', x,y,z);
       }
     }
     this.vfx.syncTactics(snapshot, this.entityNodes, this.terrain.getWaterHeightAtWorld);
@@ -465,6 +471,7 @@ export class WorldRenderer {
     const y = this.terrain.getWaterHeightAtWorld(x, z);
     if ((kind === 'fire_stream' || kind === 'cannonball') && (tile === 'deep_water' || tile === 'shallow_water')) {
       this.vfx.naval.impact(x, y, z, kind);
+      if (kind === 'cannonball') this.vfx.spawnSmokePuff(x, y + .22, z, 'powder');
       this.gunpowderSound(kind === 'fire_stream' ? 'greek_fire' : 'water_hit', x, y, z);
       return;
     }

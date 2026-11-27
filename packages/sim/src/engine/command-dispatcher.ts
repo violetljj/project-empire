@@ -265,7 +265,8 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
     case 'build': {
       const civ = engine.registry.getCivilization(player.civId);
       if (civ.disabledEntityIds.includes(cmd.buildingDefId) ||
-          (state.uniqueBuildings.has(cmd.buildingDefId) && civ.uniqueBuildingId !== cmd.buildingDefId)) return;
+          (state.uniqueBuildings.has(cmd.buildingDefId) && civ.uniqueBuildingId !== cmd.buildingDefId &&
+            !civ.extraUniqueBuildingIds?.includes(cmd.buildingDefId))) return;
       const bDef = player.resolvedDefs.get(cmd.buildingDefId);
       if (!bDef || bDef.kind !== 'building' || !bDef.cost || bDef.isTradeWaystation || bDef.tags.includes('age_landmark')) return;
       if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(bDef.age)) return;
@@ -313,11 +314,9 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       const building = engine.entities.get(cmd.buildingId);
       if (!building || building.ownerId !== cmd.playerId || !building.isComplete || building.action === 'dead') return;
       const civ = engine.registry.getCivilization(player.civId);
-      if (civ.disabledEntityIds.includes(cmd.unitDefId)) return;
+      if (!state.allowsUnit(civ, cmd.unitDefId)) return;
       const bDef = engine.getDefForEntity(building);
       const primary = civ.uniqueUnitId === cmd.unitDefId;
-      const ownUnique = primary || civ.extraUniqueUnitIds?.includes(cmd.unitDefId);
-      if (!ownUnique && state.uniqueUnits.has(cmd.unitDefId)) return;
       const listed = bDef.production?.trainableIds.includes(cmd.unitDefId);
       if (!listed && !(primary && bDef.tags.includes('castle'))) return;
       const uDef = player.resolvedDefs.get(cmd.unitDefId);
@@ -356,7 +355,9 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       if (hasExclusiveResearchConflict(engine, player, tech)) return;
       const ownUnique = civ.uniqueTechIds.includes(tech.id);
       if (!ownUnique && state.uniqueTechs.has(tech.id)) return;
-      if (!tech.researchedAtIds.includes(building.defId) && !(ownUnique && engine.getDefForEntity(building).tags.includes('castle'))) return;
+      const host = engine.getDefForEntity(building);
+      if (!tech.researchedAtIds.includes(building.defId) && !host.production?.researchableIds.includes(tech.id) &&
+          !(ownUnique && host.tags.includes('castle'))) return;
       if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(tech.age)) return;
       for (const other of engine.entities.values()) {
         if (other.ownerId === player.playerId && other.action !== 'dead' &&

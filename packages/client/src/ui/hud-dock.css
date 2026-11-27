@@ -141,6 +141,10 @@
 }
 .cmd-btn:active { transform: translateY(0) scale(.96); }
 .cmd-btn.cmd-unique { border-color: #a28aab; background: linear-gradient(155deg, #473649, rgb(var(--glass-bot-rgb) / .95) 76%); }
+.cmd-btn.cmd-unique:not(:has(.cmd-btn-badge, .cmd-specialization))::before {
+  content: ''; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px;
+  transform: rotate(45deg); border: 1px solid var(--gold-hi); background: #95669a;
+}
 .cmd-unique .cmd-btn-title { color: #f0d8fc; }
 .cmd-btn.active {
   border-color: var(--gold-hi);

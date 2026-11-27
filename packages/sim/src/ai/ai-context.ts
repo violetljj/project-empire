@@ -24,6 +24,10 @@ export const DIFFICULTIES: Record<AIDifficulty, DifficultyRules> = {
 
 export const resourceKeys = ['food', 'wood', 'gold', 'stone'] as const;
 
+export function uniqueBuildingIds(civ: CivilizationDef): string[] {
+  return [...(civ.uniqueBuildingId ? [civ.uniqueBuildingId] : []), ...(civ.extraUniqueBuildingIds ?? [])];
+}
+
 export function isNavalBuilding(def: EntityDef): boolean {
   return def.kind === 'building' && (def.tags.includes('naval') || def.tags.includes('dock') ||
     def.footprint.placementRule === 'coastal' || def.footprint.placementRule === 'shore_land');
@@ -116,6 +120,7 @@ export interface AIFrame {
   uniqueUnit?: string;
   uniqueUnits: ReadonlySet<string>;
   uniqueBuilding?: string;
+  uniqueBuildings: ReadonlySet<string>;
   uniqueTechs: ReadonlySet<string>;
   techs: readonly TechDef[];
   researched: ReadonlySet<string>;

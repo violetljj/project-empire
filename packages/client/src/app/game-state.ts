@@ -9,7 +9,7 @@ import type { WorldRenderer, HoverBadgeInfo } from '../render/world-renderer.js'
 import type { ClientBattleSnapshot, ClientToWorkerMsg } from '../worker/sim.worker.js';
 
 export const registry = new ContentRegistry([BASE_CONTENT_PACK]);
-export const assets = new AssetManager();
+export const assets = new AssetManager(registry);
 export const sound = new SoundEngine();
 
 export const BUILD_TABS = ['eco', 'tech', 'mil', 'def'] as const;

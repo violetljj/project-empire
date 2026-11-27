@@ -137,11 +137,11 @@
   gap: 5px 12px; margin: 0; padding-block: 8px; border-block: 1px solid var(--line);
   font: 12px/1.55 var(--font-sans); color: var(--ivory-dim);
 }
-.lobby-signatures dt { color: var(--gold); }
-.lobby-signatures dd { margin: 0; }
-.lobby-signatures b { font-weight: 600; color: var(--gold-hi); }
-.lobby-signatures small { display: block; font-size: 11px; }
-.lobby-signatures dd > span { display: inline-block; }
+.lobby-signatures dt { align-self: center; color: var(--gold); }
+.lobby-signatures dd { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; margin: 0; }
+.lobby-signature { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; padding-left: 8px; border-left: 2px solid var(--line-strong); }
+.lobby-signature b { font-weight: 600; color: var(--gold-hi); }
+.lobby-signature small { font-size: 10px; color: var(--ivory-dim); }
 .civ-rule-list {
   display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0;
   padding: 0; margin: 0; list-style: none;

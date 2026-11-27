@@ -71,9 +71,36 @@ const VILLAGER_ROLES: Record<VillagerRole, string> = {
   builder: '建筑工匠',
 };
 
+function buildingRole(def: EntityDef): string | undefined {
+  const aura = def.buildingAura, production = def.production;
+  if (def.combat?.weapons.some(w => (w.burstCount ?? 1) > 1)) {
+    return def.garrison ? '驻军连射要塞' : '连射警戒塔';
+  }
+  if (!aura) return;
+  if (aura.isDomesticTradeHub) return '商路枢纽';
+  if (aura.miningGatherPct && def.dropOffResources?.length) {
+    if (production?.trainableIds.length) return '矿冶军械工坊';
+    if (aura.unitAttackPct) return '采矿与战阵支援';
+    return def.dropOffResources.includes('wood') ? '木石矿材转运站' : '金石储藏库';
+  }
+  if (production?.trainableIds.length) {
+    if (production.researchableIds.length) return def.tags.includes('religious') ? '修院与学宫' : '训练与研究';
+    if (aura.infantryHealPerInterval) return '前线征募营';
+    if (aura.militaryTrainPct) return def.tags.includes('stable') ? '骑兵训练场' : '驻军训练营';
+  }
+  if (aura.infantryHealPerInterval) return '步兵疗养地';
+  if (aura.buildingHealPerInterval) return '工事修护站';
+}
+
 export function roleName(def: EntityDef | undefined, entity: EntityRenderState): string {
   if (entity.defId === 'villager') return VILLAGER_ROLES[entity.villagerRole ?? 'idle'];
   const tags = def?.tags ?? [];
+  if (def?.kind === 'building') {
+    const role = buildingRole(def);
+    if (role) return role;
+  }
+  if (tags.includes('unique') && tags.includes('ship')) return '文明旗舰';
+  if (tags.includes('siege') && tags.includes('gunpowder')) return '火药攻城器';
   const roles = [
     ['dock', '海军生产与渔获交付'], ['transport', '两栖运输'], ['fishing_boat', '渔业船只'], ['ship', '海军舰船'],
     ['trade', '贸易马车'], ['relic', '圣物'], ['villager', '平民工匠'], ['defense', '城防建筑'],

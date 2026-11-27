@@ -3,7 +3,7 @@ import {
   type PlayerView, type SimCommand, type TechDef, type VisibleEntityView,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
-import { DIFFICULTIES, isNavalBuilding, OrderBudget, type AIFrame } from './ai-context.js';
+import { DIFFICULTIES, isNavalBuilding, OrderBudget, uniqueBuildingIds, type AIFrame } from './ai-context.js';
 import { BasePlanner } from './base-planner.js';
 import { CivicMicro } from './civic-micro.js';
 import { CoastSurvey } from './coast-survey.js';
@@ -48,6 +48,7 @@ class Seat {
   port?: EntityDef;
   disabled = new Set<string>();
   uniqueUnits = new Set<string>();
+  uniqueBuildings = new Set<string>();
   uniqueTechs = new Set<string>();
   techs: TechDef[] = [];
   appliedTechs?: ReadonlySet<string>;
@@ -113,13 +114,14 @@ export class HierarchicalAIController implements IAIController {
       seat.defs.clear();
       seat.disabled = new Set(civ?.disabledEntityIds);
       seat.uniqueUnits = new Set(civ ? [civ.uniqueUnitId, ...(civ.extraUniqueUnitIds ?? [])] : []);
+      seat.uniqueBuildings = new Set(civ ? uniqueBuildingIds(civ) : []);
       seat.uniqueTechs = new Set(civ?.uniqueTechIds);
       const disabledTechs = new Set(civ?.disabledTechIds);
       for (const other of this.registry.civilizations.values()) {
         for (const id of [other.uniqueUnitId, ...(other.extraUniqueUnitIds ?? [])]) {
           if (!seat.uniqueUnits.has(id)) seat.disabled.add(id);
         }
-        if (other.uniqueBuildingId && other.uniqueBuildingId !== civ?.uniqueBuildingId) seat.disabled.add(other.uniqueBuildingId);
+        for (const id of uniqueBuildingIds(other)) if (!seat.uniqueBuildings.has(id)) seat.disabled.add(id);
         for (const id of other.uniqueTechIds) if (!seat.uniqueTechs.has(id)) disabledTechs.add(id);
       }
       const availableTechs = [...this.registry.techs.values()].filter(tech => !disabledTechs.has(tech.id) &&
@@ -149,7 +151,7 @@ export class HierarchicalAIController implements IAIController {
       view, rules, defs, enemyDefs: this.registry.entities, buildings: seat.landBuildings, disabled: seat.disabled,
       profile: seat.profile, civHooks: civ?.hooks,
       uniqueUnit: civ?.uniqueUnitId, uniqueUnits: seat.uniqueUnits, uniqueBuilding: civ?.uniqueBuildingId,
-      techs: seat.techs, uniqueTechs: seat.uniqueTechs, researched,
+      uniqueBuildings: seat.uniqueBuildings, techs: seat.techs, uniqueTechs: seat.uniqueTechs, researched,
       prosperityTiers: this.registry.prosperityTiers,
       safeLeg: (from, to) => memory.safeLeg(from, to),
       harvestJob: id => seat.economy.harvestJob(id),

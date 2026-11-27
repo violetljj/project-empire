@@ -13,6 +13,8 @@ import type { ImperialGovernance } from './imperial-governance.js';
 import { rankMilitary, trainedUnits } from './civ-production.js';
 import { extraMilitaryProducer, fieldingFirstWave } from './macro-expansion.js';
 import { countdownStrategy, trainCountdownRelief } from './countdown-macro.js';
+import { additionalSignatureProject, signatureAnchor } from './civ-districts.js';
+import { capitalWorks } from './capital-works.js';
 
 type Strategy = CivilizationDef['aiPreferredStrategy'] | 'balanced';
 interface Opening {
@@ -43,7 +45,7 @@ export interface StrategyPlan {
   firstProducer?: EntityDef;
   militaryBuilding?: EntityDef;
   frontierDefense?: EntityDef;
-  civicProject?: { def: EntityDef; anchor?: VisibleEntityView };
+  civicProject?: { def: EntityDef; anchor?: VisibleEntityView; capitalWork?: boolean };
   threat?: VisibleEntityView;
   demand: ResourceBundle;
   unitScores: Map<string, number>;
@@ -57,7 +59,8 @@ export interface StrategyPlan {
 
 function civicProject(frame: AIFrame, buildings: VisibleEntityView[], existing: Set<string>, posture: Posture): StrategyPlan['civicProject'] {
   if (!frame.workers.length) return;
-  const missing = frame.buildings.filter(d => !existing.has(d.id) && d.cost && frame.budget.canAfford(d.cost));
+  const missing = frame.buildings.filter(d => !existing.has(d.id) && d.cost && frame.budget.canAfford(d.cost) &&
+    (d.id === frame.uniqueBuilding || !frame.uniqueBuildings.has(d.id)));
   const signature = missing.find(d => d.id === frame.uniqueBuilding);
   if (signature && posture !== 'sacred') return { def: signature };
   if (frame.rules.microDepth && needsMonk(frame)) {
@@ -65,6 +68,10 @@ function civicProject(frame: AIFrame, buildings: VisibleEntityView[], existing: 
     if (monastery) return { def: monastery };
   }
   if (signature) return { def: signature };
+  const extra = additionalSignatureProject(frame, posture);
+  if (extra) return extra;
+  const investment = posture !== 'defend' && capitalWorks(frame, existing);
+  if (investment) return { def: investment, anchor: signatureAnchor(frame, investment), capitalWork: true };
   if (frame.rules.microDepth > 0) {
     const markets = buildings.filter(e => frame.defs.get(e.defId)?.tags.includes('market'));
     const hub = markets.some(e => frame.defs.get(e.defId)?.buildingAura?.isDomesticTradeHub);
@@ -344,7 +351,14 @@ export class StrategicDirector {
     }
     const pendingTechs = this.pendingTechs();
     const exposed = frame.army.filter(u => plan.vulnerableUnits.has(u.defId)).length;
-    const counterGoal = frame.profile && (plan.threat || (exposed > 0 && 3 * exposed >= frame.army.length))
+    // A scout can see a formed enemy line before it reaches the home alarm radius.
+    // Give an outnumbered army a counter screen before its yard starts optional research.
+    const outnumbered = (view.age === 'castle' || view.age === 'imperial') && plan.counterUnits.size > 0 &&
+      view.visibleEnemies.filter(e => {
+        const d = frame.enemyDefs.get(e.defId);
+        return d?.kind === 'unit' && !d.tags.includes('ship') && (d.tags.includes('military') || d.tags.includes('monk'));
+      }).length >= Math.max(3, frame.army.length + 2);
+    const counterGoal = frame.profile && (plan.threat || outnumbered || (exposed > 0 && 3 * exposed >= frame.army.length))
       ? Math.max(2, Math.ceil(frame.army.length / 2)) : 0;
     const fieldedCounters = counterGoal ? frame.army.filter(u => plan.counterUnits.has(u.defId)).length : 0;
     const responding = plan.counterUnits.size > 0 && fieldedCounters < counterGoal;

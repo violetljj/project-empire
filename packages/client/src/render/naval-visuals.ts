@@ -23,6 +23,7 @@ interface FloatRig {
   width: number;
   length: number;
   draft: number;
+  rollResponse: number;
   origin: THREE.Vector3;
   phase: number;
   lastX: number;
@@ -126,10 +127,14 @@ export class NavalVisuals {
               private readonly map: MapDocument) {}
 
   track(node: NavalNode, kind: NavalKind, bounds: THREE.Box3): void {
-    const width = Math.max(.35,(bounds.max.x-bounds.min.x)*.5);
-    const length = Math.max(.39,(bounds.max.z-bounds.min.z)*.5);
+    const waterline = node.model.userData.waterline as { halfBeam: number; halfLength: number } | undefined;
+    const width = waterline?.halfBeam ?? Math.max(.35,(bounds.max.x-bounds.min.x)*.5);
+    const length = waterline?.halfLength ?? Math.max(.39,(bounds.max.z-bounds.min.z)*.5);
     const {x,z} = node.root.position;
-    this.rigs.set(node.root, { node, kind, width, length, lastX:x, lastZ:z, speed:0, inView:false,
+    // A broad flagship displaces more water but rides the swell more steadily than a light galley.
+    const displacement = kind === 'ship' ? THREE.MathUtils.smoothstep(width * length, .78, 1.72) : 0;
+    this.rigs.set(node.root, { node, kind, width:width*(1+.10*displacement), length,
+      rollResponse:1-.32*displacement, lastX:x, lastZ:z, speed:0, inView:false,
       origin:node.model.position.clone(), draft: kind === 'ship' ? Math.min(.13, width*.20) : .045,
       phase:(Math.imul(node.entity.id, 0x9e3779b1) >>> 0) * (6.2831853 / 0x100000000) });
     if (!this.batch || this.centres.count < this.rigs.size) this.resize();
@@ -185,7 +190,8 @@ export class NavalVisuals {
       if (rig.kind === 'ship') {
         const swell = Math.sin(t*1.36+Math.cos(t*.43)*.35);
         model.position.set(rig.origin.x,rig.origin.y-rig.draft+swell*(.017+s*.011),rig.origin.z);
-        model.rotation.set(swell*(.017+s*.016)-s*.019,yaw,Math.sin(t*.93)*(.026+s*.016),'YXZ');
+        model.rotation.set((swell*(.017+s*.016)-s*.019)*rig.rollResponse,yaw,
+          Math.sin(t*.93)*(.026+s*.016)*rig.rollResponse,'YXZ');
       } else {
         if (node.entity.resourceRemaining === 0) continue;
         yaw = rig.phase+time*.23+.16*Math.sin(t*.74);
