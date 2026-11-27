@@ -301,7 +301,7 @@ function civicOrder(sel: EntityRenderState[], target: EntityRenderState, preferR
   if ((target.constructionProgress ?? 1) < 1 || target.action === 'dead') return;
   const def = registry.getEntity(target.defId);
   const allied = relationTo(target.ownerId).mutual;
-  const post = target.ownerId === GAIA_PLAYER_ID && def.tags.includes('neutral_market');
+  const post = target.ownerId === GAIA_PLAYER_ID && (def.isTradeWaystation || def.tags.includes('neutral_market'));
   const domestic = target.ownerId === game.latestSnapshot?.viewerPlayerId && def.buildingAura?.isDomesticTradeHub;
   if ((post || domestic || (allied && target.ownerId !== game.localPlayerId && def.tags.includes('market'))) &&
       sel.some(e => registry.getEntity(e.defId).tags.includes('trade'))) return 'trade';

@@ -19,6 +19,7 @@ interface Standard {
   anchor?: THREE.Vector3;
   scale: number;
   colorIndex?: number;
+  working?: boolean;
   lastPose: THREE.Matrix4;
 }
 
@@ -80,13 +81,17 @@ function clothMaterial(time: { value: number }): THREE.MeshStandardMaterial {
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         vPennant = vec3(uv, fabric);
         float x = max(0.0, position.x - .022);
-        float phase = dot(instanceMatrix[3].xz, vec2(.21,.17)) - uWindTime * 2.65;
+        // An active workshop flies a wider standard; its existing instance
+        // axes also distinguish the stronger wind without another GPU stream.
+        float working = step(length(instanceMatrix[1].xyz)*1.08, length(instanceMatrix[0].xyz));
+        float phase = dot(instanceMatrix[3].xz, vec2(.21,.17)) - uWindTime * (2.65 + .8*working);
         float wave = 6.5*x + phase + position.y*.8;
         float ripple = 10.0*x + phase*1.6 - position.y;
-        float billow = .10*sin(wave) + .027*sin(ripple);
+        float gust = 1.0 + .36*working;
+        float billow = gust*(.10*sin(wave) + .027*sin(ripple));
         if (fabric > .5) {
-          objectNormal = normalize(vec3(-(billow + x*(.65*cos(wave) + .27*cos(ripple))),
-            -x*(.08*cos(wave)-.027*cos(ripple)), 1.0));
+          objectNormal = normalize(vec3(-(billow + gust*x*(.65*cos(wave) + .27*cos(ripple))),
+            -gust*x*(.08*cos(wave)-.027*cos(ripple)), 1.0));
         }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         transformed.z += fabric*x*billow;
@@ -186,7 +191,7 @@ export class FactionPennants {
     if (!def) return;
     const important = !!def.buildingAura || def.tags.some(tag => tag === 'unique_building' || tag === 'landmark' || tag === 'tower' || tag === 'outpost'
       || tag === 'sacred_site' || tag === 'trade_waystation') ||
-      (def.tags.includes('military') && !!def.production?.trainableIds.length);
+      !!def.production?.trainableIds.length || !!def.production?.researchableIds.length;
     if (!important || node.entity.kind === 'unit') return;
     const span = Math.max(node.entity.footprintTilesX ?? 1,node.entity.footprintTilesY ?? 1);
     const ownership = def.tags.includes('sacred_site') ? 'sacredOwnerId'
@@ -213,14 +218,19 @@ export class FactionPennants {
       if (owner === undefined || owner < 0) continue;
       const colorIndex = node.factionColorIndex;
       if (colorIndex === undefined) continue;
-      if (this.order[count] !== entry || colorIndex !== entry.colorIndex || !entry.lastPose.equals(model.matrixWorld)) {
+      const working = entity.kind === 'building' && !!entity.productionQueue?.length;
+      if (this.order[count] !== entry || colorIndex !== entry.colorIndex || working !== entry.working ||
+          !entry.lastPose.equals(model.matrixWorld)) {
         entry.anchor ??= roofAnchor(node);
         this.point.copy(entry.anchor).applyMatrix4(model.matrixWorld);
-        this.pose.compose(this.point,this.wind,this.size.setScalar(entry.scale));
+        this.size.setScalar(entry.scale);
+        if (working) this.size.x *= 1.16;
+        this.pose.compose(this.point,this.wind,this.size);
         this.mesh.setMatrixAt(count,this.pose);
         this.mesh.setColorAt(count,dyes[colorIndex]!);
         this.order[count] = entry;
         entry.colorIndex = colorIndex;
+        entry.working = working;
         entry.lastPose.copy(model.matrixWorld);
         changed = true;
       }

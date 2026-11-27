@@ -40,6 +40,8 @@ const fieldFragment = (inputs: string, shade: string) => `${visionShader}
   }`;
 
 const PUFF = {
+  parry:  { color: 0xbda280, alpha: 0.39, rise: 0.17, life: 0.25, from: 0.34, to: 1.10, aspect: 0.48 },
+  spray:  { color: 0xd2ede6, alpha: 0.49, rise: 0.53, life: 0.30, from: 0.40, to: 0.95, aspect: 1.24 },
   powder: { color: 0x48403b, alpha: 0.63, rise: 0.37, life: 0.66, from: 0.48, to: 1.45, aspect: 0.9 },
   flash:  { color: 0xff7737, alpha: 0.96, rise: 0.25, life: 0.22, from: 3.7, to: 0.7, aspect: 1.25 },
   muzzle: { color: 0xffdb99, alpha: 0.99, rise: 0.04, life: 0.10, from: 0.93, to: 0.18, aspect: 0.78 },
@@ -53,6 +55,7 @@ const PUFF = {
   hoof:   { color: 0xcbb48e, alpha: 0.32, rise: 0.36, life: 0.52, from: 0.60, to: 1.60, aspect: 0.58 },
 };
 type PuffKind = keyof typeof PUFF;
+const MAX_PARTICLES = 199;
 type WorkKind = 'wood' | 'mine' | 'food' | 'build' | 'repair';
 type ImpactKind = 'arrow' | 'siege' | 'cannonball';
 type Fragment = 'wood' | 'leaf' | 'stone' | 'grain' | 'berry' | 'dust' | 'spark' | 'foil';
@@ -136,7 +139,7 @@ export class VfxSystem {
   private readonly ringGeo = new THREE.RingGeometry(0.45, 0.72, 28).rotateX(-Math.PI / 2);
   private readonly stepGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   private readonly spareSteps: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
-  private readonly footsteps: Array<{ mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>; age: number; water: boolean }> = [];
+  private readonly footsteps: Array<{ mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>; age: number; water: boolean; size: number }> = [];
   private readonly stepInk = new THREE.ShaderMaterial({
     uniforms: { time: { value: 0 }, water: { value: 0 } },
     transparent: true, depthWrite: false, toneMapped: false,
@@ -229,18 +232,23 @@ export class VfxSystem {
     this.beamGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   }
 
-  spawnFootstep(x: number, surface: number, z: number, water: boolean, yaw: number, charging = false): void {
-    if (charging && !water) this.spawnSmokePuff(x, surface + 0.09, z, 'hoof');
-    if (this.footsteps.length >= 48) return;
+  spawnFootstep(x: number, surface: number, z: number, water: boolean, yaw: number, heavy = false): void {
+    if (this.footsteps.length >= 48 || !this.isVisible(x, z)) return;
+    if (heavy) {
+      this.spawnSmokePuff(x, surface + .06, z, water ? 'spray' : 'hoof', -.36 * Math.sin(yaw), -.36 * Math.cos(yaw));
+      this.scatter(x, surface + .07, z, water ? 'grain' : 'stone', water ? 0xc8ecea : 0x99744d, 2,
+        water ? .78 : .52, water ? .23 : .29);
+    }
     const mesh = this.spareSteps.pop() ?? new THREE.Mesh(this.stepGeo, this.stepInk.clone());
     mesh.material.uniforms.water!.value = water ? 1 : 0;
     mesh.material.uniforms.time!.value = 0;
     mesh.renderOrder = water ? 2 : 0;
     mesh.rotation.y = yaw;
-    mesh.scale.setScalar(0.13);
+    const size = heavy ? 1.4 : 1;
+    mesh.scale.setScalar(0.13 * size);
     mesh.position.set(x, surface + (water ? 0.025 : 0.047), z);
     this.scene.add(mesh);
-    this.footsteps.push({ mesh, age: 0, water });
+    this.footsteps.push({ mesh, age: 0, water, size });
   }
 
   spawnWorkBurst(x: number, y: number, z: number, kind: WorkKind, berry = false): void {
@@ -311,8 +319,11 @@ export class VfxSystem {
       this.scatter(x, y, z, 'dust', 0xc6ac84, 4, 0.88, 0.69);
     } else if (kind === 'arrow') {
       this.scatter(x, y, z, 'wood', 0xb78351, 2, 0.65, 0.32);
+      this.scatter(x, y, z, 'spark', 0xfff3cf, 1, .44, .085);
     } else {
-      this.scatter(x, y, z, 'spark', 0xffe7ae, 3, 0.97, 0.31);
+      this.scatter(x, y, z, 'spark', 0xffc75a, 2, 1.16, .28);
+      this.scatter(x, y, z, 'spark', 0xfffaf0, 2, .82, .16);
+      this.spawnSmokePuff(x, Math.max(.05, y - .20), z, 'parry');
     }
   }
 
@@ -333,7 +344,7 @@ export class VfxSystem {
       this.fragmentMaterials.set(key, this.maskByVision(material));
     }
     const drifting = shape === 'foil' || shape === 'dust' || shape === 'leaf';
-    for (let i = 0; i < count && this.particles.length < 200; i++) {
+    for (let i = 0; i < count && this.particles.length < MAX_PARTICLES; i++) {
       const mesh = new THREE.Mesh(this.fragments[shape], material);
       const angle = ((i + Math.random() * 0.6) / count) * Math.PI * 2;
       const spread = speed * (0.48 + Math.random() * 0.58);
@@ -350,7 +361,7 @@ export class VfxSystem {
   }
 
   spawnSmokePuff(x: number, y: number, z: number, kind: PuffKind, dx = 0, dz = 0, dy = 0): void {
-    if (this.particles.length >= 200 || !this.isVisible(x, z)) return;
+    if (this.particles.length >= MAX_PARTICLES || !this.isVisible(x, z)) return;
     const style = PUFF[kind];
     const mesh = this.sparePuffs.pop() ?? new THREE.Mesh(this.puffGeo,
       this.maskByVision(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
@@ -541,7 +552,7 @@ export class VfxSystem {
         this.spareSteps.push(step.mesh);
         this.footsteps.splice(i, 1);
       } else {
-        step.mesh.scale.setScalar(0.13 + t * (step.water ? 0.56 : 0.41));
+        step.mesh.scale.setScalar(step.size * (0.13 + t * (step.water ? 0.56 : 0.41)));
         step.mesh.material.uniforms.time!.value = t;
         if (!step.water) step.mesh.position.y += dtSec * 0.12;
       }

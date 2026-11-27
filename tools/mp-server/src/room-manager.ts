@@ -6,7 +6,7 @@ import {
 import { BASE_CONTENT_PACK } from '../../../packages/data/dist/index.js';
 
 type Send = (message: ServerNetMessage) => void;
-type Session = { id: string; send: Send; membership?: { room: Room; seat: NetSeatState } };
+type Session = { id: string; send: Send; chatTimes: number[]; membership?: { room: Room; seat: NetSeatState } };
 type Room = {
   state: NetRoomState;
   members: Map<number, Session>;
@@ -17,6 +17,8 @@ type Room = {
 };
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CHAT_WINDOW_MS = 2_000;
+const CHAT_LIMIT = 5;
 const civIds = BASE_CONTENT_PACK.civilizations.map((civ) => civ.id);
 const maps = new Set(BASE_CONTENT_PACK.mapTemplates.map((template) => template.id));
 
@@ -89,7 +91,7 @@ export class RoomManager {
   constructor(private readonly turnTimeoutMs = 15_000) {}
 
   connect(send: Send) {
-    const session: Session = { id: randomUUID(), send };
+    const session: Session = { id: randomUUID(), send, chatTimes: [] };
     let connected = true;
     send({ type: 'welcome', clientId: session.id, serverVersion: '1' });
     return {
@@ -222,7 +224,14 @@ export class RoomManager {
     if (!member.membership) return error(member, 'not_in_room', '请先加入房间。');
     const { room, seat } = member.membership;
     if (message.type === 'chat') {
-      return broadcast(room, { type: 'chat', seatIndex: seat.seatIndex, senderName: seat.name, text: message.text });
+      const text = message.text.trim();
+      if (!text) return error(member, 'invalid_message', '聊天内容不能为空。');
+      const now = performance.now();
+      const times = member.chatTimes;
+      while (times.length && now - times[0]! >= CHAT_WINDOW_MS) times.shift();
+      if (times.length >= CHAT_LIMIT) return error(member, 'CHAT_RATE_LIMIT', '消息发送过快，请稍后再发。');
+      times.push(now);
+      return broadcast(room, { type: 'chat', seatIndex: seat.seatIndex, senderName: seat.name, text });
     }
     if (message.type === 'turn_commands' || message.type === 'hash_report') {
       if (room.state.phase !== 'playing') return error(member, 'wrong_phase', '对局尚未开始。');

@@ -1,5 +1,5 @@
 import type { EntityId, EntityRenderState, Vec2i } from '@empire/contracts';
-import { buildingPlacementAt, issueContextOrder, issuePrimaryOrder, placeWallLine, updateCivicHover } from './battlefield-orders.js';
+import { buildingPlacementAt, issueContextOrder, issuePrimaryOrder, placeWallLine } from './battlefield-orders.js';
 import { pickEntityAtScreen, selectAllVisibleOfType, updateHoverFeedback } from './battlefield-picking.js';
 import {
   canPlaceBuildingPreview, canvas, centerOnSelection, game, playSelectionSound, registry, setFlareMode, showToast, syncOverlaySize,
@@ -269,7 +269,6 @@ export function bindInputEvents(session: SessionController): void {
       game.currentHoverBadge = null;
     } else {
       updateHoverFeedback(ev.clientX, ev.clientY, session.isModalOpen());
-      updateCivicHover();
     }
   });
 

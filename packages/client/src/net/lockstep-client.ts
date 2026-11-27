@@ -83,6 +83,12 @@ export class LockstepClient {
     return true;
   }
 
+  sendChat(text: string): boolean {
+    const body = text.trim();
+    return this.localPlayerId >= 0 && body.length > 0 && body.length <= 160 &&
+      this.send({ type: 'chat', text: body });
+  }
+
   queueCommand(command: SimCommand): boolean {
     if (!this.turnMs || command.playerId !== this.localPlayerId || command.type.startsWith('debug_')) return false;
     this.pending.push(command);

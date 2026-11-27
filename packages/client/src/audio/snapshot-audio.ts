@@ -1,12 +1,15 @@
 import { FogState, MILLI_TILE, SIM_TPS, type PlayerHudState, type RenderSnapshot,
   type TurretUpgradeId, type VictoryCountdown } from '@empire/contracts';
 import { Vector3, type Camera } from 'three';
+import { BASE_CONTENT_PACK } from '@empire/data';
+import type { BeastVoice } from './foley-synth.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import type { SoundEngine } from './sound-engine.js';
 
 function visible(snapshot: RenderSnapshot, point: { x: number; y: number }): boolean {
-  const tile = Math.floor(point.y / MILLI_TILE) * snapshot.mapWidth + Math.floor(point.x / MILLI_TILE);
-  return snapshot.fogGrid[tile] === FogState.VISIBLE;
+  const x = Math.floor(point.x / MILLI_TILE), y = Math.floor(point.y / MILLI_TILE);
+  return x >= 0 && x < snapshot.mapWidth && y >= 0 && y < snapshot.mapHeight &&
+    snapshot.fogGrid[y * snapshot.mapWidth + x] === FogState.VISIBLE;
 }
 
 function countdownTension(countdown: VictoryCountdown | undefined, viewer?: PlayerHudState): number {
@@ -22,6 +25,14 @@ function countdownTension(countdown: VictoryCountdown | undefined, viewer?: Play
 }
 
 const turretVoice: Record<TurretUpgradeId, number> = { boiling_oil: 1, springald: 2, cannon: 4 };
+const definitions = new Map(BASE_CONTENT_PACK.entities.map(def => [def.id, def]));
+const beastVoices = new Map<string, BeastVoice>();
+for (const def of definitions.values()) {
+  if (!def.tags.includes('wildlife')) continue;
+  const voice = (['wolf', 'bear', 'lion', 'boar'] as const).find(tag => def.tags.includes(tag));
+  if (voice) beastVoices.set(def.id, voice);
+}
+const releaseBits = { arrow: 1, bolt: 2, spear: 4 };
 
 function viewerOf(snapshot: RenderSnapshot): PlayerHudState | undefined {
   for (const player of snapshot.players) if (player.playerId === snapshot.viewerPlayerId) return player;
@@ -46,6 +57,7 @@ export class SnapshotAudio {
   private blastPan = 0;
   private lastTick = -1;
   private lastEventTick = -1;
+  private lastFallTick = -1;
   private lastTickSoundTime = -Infinity;
 
   constructor(private readonly sound: SoundEngine) {}
@@ -53,7 +65,7 @@ export class SnapshotAudio {
   resetCombat(): void {
     this.burstCount = 0;
     this.lastBlast = -Infinity;
-    this.lastTick = this.lastEventTick = -1;
+    this.lastTick = this.lastEventTick = this.lastFallTick = -1;
     this.lastTickSoundTime = -Infinity;
     if (this.intensity) this.sound.setCombatIntensity(0);
     this.intensity = 0;
@@ -95,6 +107,15 @@ export class SnapshotAudio {
     for (const entity of snapshot.entities) {
       const slot = this.entitySlots[entity.id];
       const old = slot === undefined ? undefined : previous.entities[slot];
+      if (playing && (entity.wildlifeEnraged || entity.action === 'attacking')) {
+        const voice = beastVoices.get(entity.defId);
+        const priorState = old?.id === entity.id ? old : undefined;
+        if (voice && visible(snapshot, entity) &&
+            ((entity.wildlifeEnraged && !priorState?.wildlifeEnraged) ||
+             (entity.action === 'attacking' && priorState?.action !== 'attacking'))) {
+          this.sound.playBeastSnarl(voice);
+        }
+      }
       if (old?.id !== entity.id) continue;
       if (player && entity.ownerId === viewerPlayerId && old.ownerId === viewerPlayerId &&
           (entity.veteranRank ?? 0) > (old.veteranRank ?? 0)) {
@@ -123,7 +144,7 @@ export class SnapshotAudio {
     }
     // Projectile IDs increase with each launch and survivors retain launch order.
     // Merge both ordered rosters once without rebuilding a map each snapshot.
-    let priorShot = 0;
+    let priorShot = 0, releases = 0;
     for (const shot of snapshot.projectiles) {
       while (priorShot < previous.projectiles.length && previous.projectiles[priorShot]!.id < shot.id) {
         this.lostShot(snapshot, previous, camera, priorShot++);
@@ -131,6 +152,11 @@ export class SnapshotAudio {
       if (previous.projectiles[priorShot]?.id === shot.id) { priorShot++; continue; }
       if (!visible(snapshot, shot)) continue;
       weight++;
+      if ((shot.kind === 'arrow' || shot.kind === 'bolt' || shot.kind === 'spear') &&
+          !(releases & releaseBits[shot.kind]) && !snapshot.matchlockProjectileIds?.has(shot.id)) {
+        this.sound.playProjectileRelease(shot.kind);
+        releases |= releaseBits[shot.kind];
+      }
       if (!snapshot.muzzleFlashes && shot.kind === 'cannonball' && !snapshot.matchlockProjectileIds?.has(shot.id)) this.hearCannon(snapshot, camera, shot);
     }
     while (priorShot < previous.projectiles.length) this.lostShot(snapshot, previous, camera, priorShot++);
@@ -143,7 +169,24 @@ export class SnapshotAudio {
       this.sound.playCannonBlast(this.blastPan, this.blastGain);
       this.lastBlast = now;
     }
-    for (const event of snapshot.events) if (event.type === 'entity_died' && visible(snapshot, event)) weight += 2;
+    let fall: boolean | undefined;
+    let latestFallTick = this.lastFallTick;
+    for (const event of snapshot.events) {
+      if (event.type !== 'entity_died' || !visible(snapshot, event)) continue;
+      weight += 2;
+      if (event.tick < previous.tick || event.tick <= this.lastFallTick) continue;
+      const slot = this.entitySlots[event.entityId];
+      const candidate = slot === undefined ? undefined : previous.entities[slot];
+      const unit = candidate?.id === event.entityId ? candidate : undefined;
+      const def = definitions.get(event.defId);
+      if ((unit?.kind ?? def?.kind) !== 'unit') continue;
+      // When several units fall together, keep the heaviest audible impact.
+      fall = Boolean(fall || (unit?.maxHp ?? def?.health?.maxHp ?? 0) >= 100 ||
+        def?.tags.includes('cavalry') || def?.tags.includes('siege'));
+      latestFallTick = Math.max(latestFallTick, event.tick);
+    }
+    this.lastFallTick = latestFallTick;
+    if (fall !== undefined) this.sound.playUnitFall(fall);
     if (weight) {
       this.burstTimes[this.burstCount] = now;
       this.burstWeights[this.burstCount++] = weight;
