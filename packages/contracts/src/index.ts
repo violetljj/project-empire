@@ -6,3 +6,4 @@ export * from './map.js';
 export * from './ai.js';
 export * from './assets.js';
 export * from './storage.js';
+export * from './multiplayer.js';

@@ -37,7 +37,11 @@
 
 ## 2. 当前活跃工单（`docs/tasks/`）
 
-> 🎉 **M13.5（`TASK-129`–`TASK-131`，含实时全文明加权综合强度榜、M13 边界修复、四季/停战/炮塔/伏击音效与 3D 集结线、战术 Buff 芯片、全局队列、快捷键速查与滚动自动存档）已全部验收归档！** 当前无遗留进行中工单。
+> 🚀 **M14（史诗战场打击感与石墙登兵 · 右键拖拽展阵 · 盟友 AI 信号协同 · 确定性帧同步多人联机 · 前端拆包与降 Draw Call）四线并行施工中**：
+> - [TASK-132](./tasks/TASK-132_m14-sim-wall-flank-callouts-flares.md)（Codex 1 · 模拟核：拖拽展阵、石墙登兵与破墙、高光事件与盟友信号）
+> - [TASK-133](./tasks/TASK-133_m14-combat-juice-wall-render-bundle-perf.md)（Codex 2 · 打击感弹坑震屏、3D 展阵预览与墙头弓手、Vite 拆包与降 Draw Call）
+> - [TASK-134](./tasks/TASK-134_m14-ally-ai-and-lockstep-server.md)（Codex 5 · 盟友 AI 听指挥/发战报 + 零依赖确定性帧同步房间服 `tools/mp-server`）
+> - [TASK-135](./tasks/TASK-135_m14-client-flank-flares-multiplayer.md)（Codex 4 · 拖拽展阵交互、四向盟友信号、多人联机大厅与帧同步客户端宿主）
 
 ### 资产库总览（✅ 全库 **180/180 GLB** + **6 张 1024px 地表** + **180 图标** 100% 校验通过）
 - **7 档分级多边形预算金字塔（`ASSET_TRI_BUDGETS`）**：`resource (2,400)` · `infantry (3,600)` · `cavalry_siege (6,800)` · `hero_elite (10,000)` · `building_standard (9,500)` · `building_landmark (18,000)` · `building_monument (20,000 / hard 34,000)`；
