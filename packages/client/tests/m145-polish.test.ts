@@ -7,6 +7,7 @@ import { contextualHover } from '../src/app/battlefield-picking.js';
 import { AssetManager } from '../src/assets/asset-manager.js';
 import { BuildingLifecycleFx } from '../src/render/building-lifecycle-fx.js';
 import { EntityDeathFx, EntitySurface } from '../src/render/entity-death-fx.js';
+import { SurfaceMaterialPool } from '../src/render/surface-material-pool.js';
 import { FactionPennants } from '../src/render/faction-pennants.js';
 import { NavalCombatFx } from '../src/render/naval-combat-fx.js';
 import { NavalVisuals } from '../src/render/naval-visuals.js';
@@ -84,6 +85,39 @@ it('draws different fog-masked arrows and spears, reuses their resources and rel
   expect(gone).toHaveBeenCalledTimes(1);
   naval.dispose();
   fog.dispose();
+});
+
+it('retains the linked corpse material between deaths without sharing live opacity', () => {
+  const pool = new SurfaceMaterialPool(), source = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide });
+  const first = new THREE.Mesh(undefined, source), second = new THREE.Mesh(first.geometry, source);
+  const a = new EntitySurface(first, pool), b = new EntitySurface(second, pool);
+  a.prepareFade(() => {
+    expect(first.material.transparent).toBe(true);
+    expect(first.material.depthWrite).toBe(false);
+    expect(source.transparent).toBe(false);
+  });
+  const linked = first.material, released = vi.fn();
+  linked.addEventListener('dispose', released);
+  expect(linked.transparent).toBe(false);
+  expect(linked.depthWrite).toBe(true);
+  a.fade(.3);
+  b.fade(.8);
+  expect(second.material).not.toBe(linked);
+  expect(linked.opacity).toBe(.3);
+  expect(second.material.opacity).toBe(.8);
+  a.dispose();
+  b.dispose();
+  expect(first.material).toBe(source);
+  expect(released).not.toHaveBeenCalled();
+  const next = new EntitySurface(second, pool);
+  next.prepareFade();
+  expect(second.material).toBe(linked);
+  expect(second.material.opacity).toBe(1);
+  next.dispose();
+  source.dispose();
+  pool.dispose();
+  expect(released).toHaveBeenCalledTimes(1);
+  first.geometry.dispose();
 });
 
 it.each([1.42, 1.79, 2.04])('plays a %s-second death at native speed, holds the final pose and then sinks it', duration => {

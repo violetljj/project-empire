@@ -33,6 +33,7 @@ import { BuildingGhost } from './build-ghost.js';
 import { addMinimapEdict, addMinimapFlare } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx } from './entity-death-fx.js';
+import { SurfaceMaterialPool } from './surface-material-pool.js';
 import { ScenerySurface } from './scenery-surface.js';
 import { AtmosphereFx, FieldRings } from './atmosphere-fx.js';
 import { PostFx } from './post-fx.js';
@@ -96,7 +97,8 @@ export class WorldRenderer {
   private readonly pennants: FactionPennants;
   private readonly fieldRings: FieldRings;
   private readonly reflections: RiverReflections;
-  private readonly deaths = new EntityDeathFx();
+  private readonly surfaceMaterials = new SurfaceMaterialPool();
+  private readonly deaths = new EntityDeathFx(root => this.post.compileBeauty(root), this.surfaceMaterials);
   private fogGrid: Uint8Array | null = null;
   private readonly rally: RallyVisuals;
   private viewerPlayerId = -1;
@@ -138,7 +140,7 @@ export class WorldRenderer {
     this.scene.matrixWorldAutoUpdate = false;
     this.scene.matrixAutoUpdate = false;
     this.contacts = new ContactShadows(this.scene);
-    this.walls = new WallBatches(this.scene);
+    this.walls = new WallBatches(this.scene, root => this.post.compileBeauty(root));
     this.lighting = new BattleLighting(this.scene, this.renderer);
 
     this.cameraRig = new IsometricCameraRig(map.width, map.height, window.innerWidth, window.innerHeight);
@@ -174,6 +176,7 @@ export class WorldRenderer {
     this.buildGhost = new BuildingGhost(this.terrain, map, assets, registry);
     this.scene.add(this.buildGhost.group);
     this.post.applyGraphicsQuality(getGamePreferences().graphicsQuality);
+    this.vfx.prepareBattlePrograms(templates => this.post.compileBeauty(templates));
     this.unsubscribePreferences = subscribeGamePreferences(prefs => this.post.applyGraphicsQuality(prefs.graphicsQuality));
   }
 
@@ -577,7 +580,7 @@ export class WorldRenderer {
       this.atmosphere.addBuilding(entity.id, groundMarks, foundation.base, lightWear);
     }
     this.post.tagModel(model, entity, fog);
-    const surface = new ScenerySurface(fog);
+    const surface = new ScenerySurface(fog, this.surfaceMaterials);
     const resource = ResourceVisual.supports(entity.defId)
       ? new ResourceVisual(entity, root, model, this.assets, this.vfx, surface, this.terrain.getHeightAtWorld, this.budget.frustum) : undefined;
     const building = entity.kind === 'building'
@@ -737,6 +740,7 @@ export class WorldRenderer {
     this.abilityFx.dispose();
     this.deaths.dispose();
     for (const node of this.entityNodes.values()) this.releaseNode(node);
+    this.surfaceMaterials.dispose();
     this.entityNodes.clear();
     this.entityFrame.clear();
     this.naval.dispose();

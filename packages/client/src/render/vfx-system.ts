@@ -10,6 +10,7 @@ import { drawCombatHealthBar } from './combat-health-overlay.js';
 import { ProjectileVisuals, type ProjectileImpact } from './projectile-visuals.js';
 import { fireModelPorts } from './artillery-muzzles.js';
 import { NavalCombatFx } from './naval-combat-fx.js';
+import { SolidDebrisBatch } from './solid-debris-batch.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 
 export interface HoverBadgeInfo {
@@ -85,6 +86,7 @@ interface Particle {
   age: number; life: number;
   startScale: number; endScale: number;
   puff?: PuffKind;
+  batch?: SolidDebrisBatch;
 }
 
 interface RingWave {
@@ -116,6 +118,10 @@ export class VfxSystem {
     foil: new THREE.CylinderGeometry(0.065, 0.061, 0.009, 6),
   };
   private readonly fragmentMaterials = new Map<string, ParticleMaterial>();
+  private readonly matteDebris = this.maskByVision(new THREE.MeshStandardMaterial({ roughness: .82, flatShading: true }));
+  private readonly foilDebris = this.maskByVision(new THREE.MeshStandardMaterial({ roughness: .24, metalness: .77, flatShading: true }));
+  private readonly debrisBatches = new Map<Fragment, SolidDebrisBatch>();
+  private readonly spareSolidDebris: Particle['mesh'][] = [];
   private readonly flareRing = new THREE.RingGeometry(0.46, 0.49, 48).rotateX(-Math.PI / 2);
   private readonly beamGeo = new THREE.CylinderGeometry(0.07, 0.21, 3.4, 20, 6, true).translate(0, 1.7, 0);
   private readonly sparePuffs: Particle['mesh'][] = [];
@@ -160,6 +166,22 @@ export class VfxSystem {
         #include <colorspace_fragment>
       }`,
   });
+
+  /** Compile the four programs first hit by moving/bracing troops without submitting any fake particles. */
+  prepareBattlePrograms(compile: (templates: THREE.Object3D) => void): void {
+    const templates = new THREE.Group();
+    const debris = new THREE.InstancedMesh(this.fragments.stone, this.matteDebris, 1);
+    debris.setColorAt(0, this.matteDebris.color); // USE_INSTANCING_COLOR must match the live batch.
+    const puff = this.sparePuffs.pop() ?? this.createPuff();
+    templates.add(debris, puff, new THREE.Mesh(this.stepGeo, this.stepInk), new THREE.Mesh(this.stepGeo, this.guardInk));
+    try {
+      compile(templates);
+    } finally {
+      templates.clear();
+      debris.dispose();
+      this.sparePuffs.push(puff);
+    }
+  }
 
   constructor(private readonly scene: THREE.Scene, private readonly fogTexture: THREE.DataTexture) {
     this.naval = new NavalCombatFx(scene, fogTexture);
@@ -242,6 +264,7 @@ export class VfxSystem {
         water ? .78 : .52, water ? .23 : .29);
     }
     const mesh = this.spareSteps.pop() ?? new THREE.Mesh(this.stepGeo, this.stepInk.clone());
+    mesh.name = 'VFX footstep';
     mesh.material.uniforms.water!.value = water ? 1 : 0;
     mesh.material.uniforms.time!.value = 0;
     mesh.renderOrder = water ? 2 : 0;
@@ -337,37 +360,54 @@ export class VfxSystem {
   private scatter(x: number, y: number, z: number, shape: Fragment, color: number, count: number,
     speed: number, life: number): void {
     const key = shape + color;
+    const solidInk = shape === 'foil' ? this.foilDebris : this.matteDebris;
     let material = this.fragmentMaterials.get(key);
     if (!material) {
       material = shape === 'spark' || shape === 'dust'
         ? new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, opacity: shape === 'dust' ? 0.32 : 0.91 })
-        : new THREE.MeshStandardMaterial({ color, roughness: shape === 'foil' ? 0.24 : 0.82,
-          metalness: shape === 'foil' ? 0.77 : 0, flatShading: true });
+        : solidInk.clone();
+      material.color.setHex(color);
       this.fragmentMaterials.set(key, this.maskByVision(material));
+    }
+    let batch = this.debrisBatches.get(shape);
+    if (!batch && material instanceof THREE.MeshStandardMaterial) {
+      batch = new SolidDebrisBatch(this.scene, shape, this.fragments[shape], solidInk, MAX_PARTICLES);
+      this.debrisBatches.set(shape, batch);
     }
     const drifting = shape === 'foil' || shape === 'dust' || shape === 'leaf';
     for (let i = 0; i < count && this.particles.length < MAX_PARTICLES; i++) {
-      const mesh = new THREE.Mesh(this.fragments[shape], material);
       const angle = ((i + Math.random() * 0.6) / count) * Math.PI * 2;
       const spread = speed * (0.48 + Math.random() * 0.58);
-      mesh.position.set(x + (Math.random() - 0.5) * 0.15, y, z + (Math.random() - 0.5) * 0.15);
-      if (!this.isVisible(mesh.position.x, mesh.position.z)) continue;
+      const px = x + (Math.random() - 0.5) * 0.15, pz = z + (Math.random() - 0.5) * 0.15;
+      if (!this.isVisible(px, pz)) continue;
+      const mesh = (batch && this.spareSolidDebris.pop()) ?? new THREE.Mesh(this.fragments[shape], material);
+      mesh.material = material;
+      mesh.position.set(px, y, pz);
       mesh.rotation.set(Math.random() * 2.2, angle, Math.random() * 2.4);
       const startScale = 0.82 + Math.random() * 0.50;
       mesh.scale.setScalar(startScale);
-      this.scene.add(mesh);
-      this.particles.push({ mesh, vx: Math.cos(angle) * spread, vz: Math.sin(angle) * spread,
+      if (batch) batch.add(mesh);
+      else {
+        mesh.name = 'VFX ' + shape;
+        this.scene.add(mesh);
+      }
+      this.particles.push({ mesh, batch, vx: Math.cos(angle) * spread, vz: Math.sin(angle) * spread,
         vy: (drifting ? 0.65 : 1.1) + Math.random() * 0.75, gravity: drifting ? 1.0 : 4.4,
         age: 0, life: life * (0.86 + Math.random() * 0.25), startScale, endScale: 0.04 });
     }
+    batch?.flush();
+  }
+
+  private createPuff(): Particle['mesh'] {
+    return new THREE.Mesh(this.puffGeo, this.maskByVision(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
   }
 
   spawnSmokePuff(x: number, y: number, z: number, kind: PuffKind, dx = 0, dz = 0, dy = 0): void {
     if (this.particles.length >= MAX_PARTICLES || !this.isVisible(x, z)) return;
     const style = PUFF[kind];
-    const mesh = this.sparePuffs.pop() ?? new THREE.Mesh(this.puffGeo,
-      this.maskByVision(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
+    const mesh = this.sparePuffs.pop() ?? this.createPuff();
     mesh.geometry = kind === 'salvo' ? this.jetGeo : this.puffGeo;
+    mesh.name = 'VFX ' + kind;
     mesh.material.color.setHex(kind === 'flame' && Math.random() > 0.5 ? 0xf6641c : style.color);
     mesh.material.opacity = kind === 'flash' || kind === 'muzzle' || kind === 'salvo' ? style.alpha : 0;
     mesh.visible = true;
@@ -416,9 +456,10 @@ export class VfxSystem {
 
   private spawnWave(x: number, y: number, z: number, color: number, geo: THREE.BufferGeometry,
     life: number, maxScale: number, normal?: THREE.Vector3, startedAt?: number): THREE.Mesh {
-    const ink = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .9, side: THREE.DoubleSide, depthWrite: false });
+    const ink = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .9, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
     if (startedAt === undefined) this.maskByVision(ink);
     const mesh = new THREE.Mesh(geo, ink);
+    mesh.name = 'VFX ring';
     mesh.position.set(x, y, z);
     if (normal) mesh.quaternion.setFromUnitVectors(this.up, normal);
     this.scene.add(mesh);
@@ -430,7 +471,12 @@ export class VfxSystem {
     material.onBeforeCompile = shader => {
       shader.uniforms.vision = { value: this.fogTexture };
       shader.vertexShader = 'varying vec3 fieldPosition;\n' + shader.vertexShader.replace('#include <project_vertex>',
-        '#include <project_vertex>\n fieldPosition = (modelMatrix * vec4(transformed, 1.)).xyz;');
+        `#include <project_vertex>
+         vec4 fieldVertex = vec4(transformed, 1.);
+         #ifdef USE_INSTANCING
+           fieldVertex = instanceMatrix * fieldVertex;
+         #endif
+         fieldPosition = (modelMatrix * fieldVertex).xyz;`);
       shader.fragmentShader = visionShader + '\n' + shader.fragmentShader.replace('#include <clipping_planes_fragment>',
         '#include <clipping_planes_fragment>\n if (!inSight()) discard;');
     };
@@ -439,7 +485,7 @@ export class VfxSystem {
 
   spawnMapFlare(wx: number, wy: number, wz: number, colorHex = 0xf6e05e, capture = false): void {
     const material = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true,
-      depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0.85 });
+      depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, opacity: 0.85 });
     const ring = new THREE.Mesh(this.flareRing, material);
     const beamMaterial = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true,
       vertexColors: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.46 });
@@ -560,12 +606,14 @@ export class VfxSystem {
         if (!step.water) step.mesh.position.y += dtSec * 0.12;
       }
     }
+    for (const batch of this.debrisBatches.values()) batch.reset();
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i]!;
       p.age += dtSec;
       const t = p.age / p.life;
       if (t >= 1) {
-        this.scene.remove(p.mesh);
+        if (p.batch) this.spareSolidDebris.push(p.mesh);
+        else this.scene.remove(p.mesh);
         if (p.puff) this.sparePuffs.push(p.mesh);
         this.particles.splice(i, 1);
       } else {
@@ -584,9 +632,11 @@ export class VfxSystem {
           p.mesh.rotation.x += dtSec * 3.5;
           p.mesh.rotation.y += dtSec * 2.7;
           p.mesh.scale.setScalar(sc);
+          if (p.mesh.visible) p.batch?.add(p.mesh);
         }
       }
     }
+    for (const batch of this.debrisBatches.values()) batch.flush();
 
     for (let i = this.waves.length - 1; i >= 0; i--) {
       const w = this.waves[i]!;
@@ -729,7 +779,10 @@ export class VfxSystem {
     this.spareSteps.length = this.sparePuffs.length = 0;
     for (const resource of [this.moteInk, this.moteGeo, this.chantInk, this.chantGeo, this.guardInk,
       this.stepGeo, this.stepInk, this.flareRing, this.beamGeo, this.ringGeo, this.puffGeo, this.jetGeo, this.pulseGeo,
-      ...Object.values(this.fragments), ...this.fragmentMaterials.values()]) resource.dispose();
+      this.matteDebris, this.foilDebris, ...Object.values(this.fragments), ...this.fragmentMaterials.values()]) resource.dispose();
     this.fragmentMaterials.clear();
+    for (const batch of this.debrisBatches.values()) batch.dispose();
+    this.debrisBatches.clear();
+    this.spareSolidDebris.length = 0;
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DataTexture, Scene } from 'three';
+import { Color, DataTexture, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Scene, Vector3 } from 'three';
 import { SnapshotAudio } from '../src/audio/snapshot-audio.js';
 import { SoundEngine } from '../src/audio/sound-engine.js';
 import { FoleySynth } from '../src/audio/foley-synth.js';
@@ -151,8 +151,9 @@ it('layers sword sparks, arrow chips and heavy steps, bounds a melee, and recycl
   const scene = new Scene();
   const texture = new DataTexture();
   const vfx = new VfxSystem(scene, texture);
-  const baseline = scene.children.length;
-  const count = () => scene.children.length - baseline;
+  const baseline = new Set(scene.children);
+  const count = () => scene.children.reduce((n, node) =>
+    n + (!node.visible || baseline.has(node) ? 0 : node instanceof InstancedMesh ? node.count : 1), 0);
   try {
     vfx.spawnCombatHit(1, 1, 1, 'sword');
     expect(count()).toBe(5);
@@ -180,4 +181,67 @@ it('layers sword sparks, arrow chips and heavy steps, bounds a melee, and recycl
     texture.dispose();
   }
   expect(scene.children).toHaveLength(0);
+});
+
+it('submits one opaque debris draw per shape while preserving pigments, fog and independent transparent draws', () => {
+  const scene = new Scene(), texture = new DataTexture(new Uint8Array(8), 2, 1);
+  const vfx = new VfxSystem(scene, texture);
+  try {
+    vfx.spawnPetardBlast(.5, 0, .5);
+    const batches = scene.children.filter((object): object is InstancedMesh => object instanceof InstancedMesh);
+    expect(batches.map(b => b.count)).toEqual([10, 10]);
+    expect(scene.children.filter(o => o.name === 'VFX spark')).toHaveLength(12);
+    const stones = batches.find(b => b.name === 'VFX debris: stone')!;
+    vfx.spawnBurst(1.5, 0, .5, 0x9b8e75, 3, 0);
+    expect(stones.count).toBe(13);
+    const color = new Color();
+    stones.getColorAt(0, color);
+    expect(color.getHex()).toBe(0x58473d);
+    stones.getColorAt(12, color);
+    expect(color.getHex()).toBe(0x9b8e75);
+    vfx.syncProjectiles(snapshot(1, { fogGrid: Uint8Array.of(1, 2) }));
+    vfx.update(.016);
+    expect(stones.count).toBe(3);
+    expect(batches.find(b => b !== stones)!.visible).toBe(false);
+    const transform = new Matrix4(), position = new Vector3();
+    for (let i = 0; i < stones.count; i++) {
+      stones.getMatrixAt(i, transform);
+      position.setFromMatrixPosition(transform);
+      expect(position.x).toBeGreaterThan(1);
+      expect(stones.boundingSphere!.containsPoint(position)).toBe(true);
+    }
+    vfx.update(2);
+    expect(batches.every(b => !b.visible && b.count === 0)).toBe(true);
+  } finally {
+    vfx.dispose();
+    texture.dispose();
+  }
+  expect(scene.children).toHaveLength(0);
+});
+
+it('prepares the actual colored, lit debris variant and three first-contact effects without adding a draw', () => {
+  const scene = new Scene(), texture = new DataTexture(), vfx = new VfxSystem(scene, texture);
+  const start = [...scene.children];
+  let lit: MeshStandardMaterial | undefined, puff: Mesh | undefined;
+  try {
+    vfx.prepareBattlePrograms(templates => {
+      expect(templates.children).toHaveLength(4);
+      const [debris, smoke, step, guard] = templates.children;
+      expect(debris).toBeInstanceOf(InstancedMesh);
+      expect((debris as InstancedMesh).instanceColor).not.toBeNull();
+      lit = (debris as InstancedMesh).material as MeshStandardMaterial;
+      expect(lit).toBeInstanceOf(MeshStandardMaterial);
+      expect(lit.flatShading).toBe(true);
+      puff = smoke as Mesh;
+      expect((step as Mesh).material).not.toBe((guard as Mesh).material);
+      expect(templates.parent).toBeNull();
+    });
+    expect(scene.children).toEqual(start);
+    vfx.spawnPetardBlast(1, 0, 1);
+    expect(scene.children).toContain(puff);
+    expect((scene.children.find(o => o.name === 'VFX debris: stone') as InstancedMesh).material).toBe(lit);
+  } finally {
+    vfx.dispose();
+    texture.dispose();
+  }
 });

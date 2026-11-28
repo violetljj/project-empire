@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FogState } from '@empire/contracts';
 import type { BuildingLifecycleFx } from './building-lifecycle-fx.js';
 import type { FogSubject } from './scenery-fog.js';
+import type { SurfaceMaterialPool } from './surface-material-pool.js';
 
 type SurfaceMaterial = THREE.Material & {
   color?: THREE.Color;
@@ -24,18 +25,20 @@ export class EntitySurface {
   private opacity = 1;
   private plane: THREE.Plane | null = null;
   private fading = false;
+  private fadePrepared = false;
 
-  constructor(private readonly subject: FogSubject | THREE.Object3D) {}
+  constructor(private readonly subject: FogSubject | THREE.Object3D, protected readonly materials?: SurfaceMaterialPool) {}
 
   private cloneSlot(slot: Slot): Slot {
     const copies = this.copies!;
     const own = (source: SurfaceMaterial): SurfaceMaterial => {
       let mat = copies.get(source);
       if (!mat) {
-        mat = source.clone();
+        mat = this.materials?.take(source, this.fadePrepared) ?? source.clone();
         surfaceOrigins.set(mat, source);
         mat.onBeforeCompile = source.onBeforeCompile;
         mat.customProgramCacheKey = source.customProgramCacheKey;
+        mat.onBeforeRender = source.onBeforeRender;
         copies.set(source, mat);
       }
       return mat;
@@ -92,27 +95,46 @@ export class EntitySurface {
     this.paint();
   }
 
+  /** The fall and linger give the driver time to link the real front/back fade
+   * programs before the corpse first needs them. Keep normal depth/opacity until then. */
+  prepareFade(compile?: (root: THREE.Object3D) => void): void {
+    if (this.fadePrepared) return;
+    this.fadePrepared = true;
+    this.ownMaterials();
+    // Include carried props and role accessories attached after the model entered fog tracking.
+    const fog = this.subject instanceof THREE.Object3D ? null : this.subject;
+    const tracked = new Set(fog?.parts.map(p => p.mesh));
+    const root = this.subject instanceof THREE.Object3D ? this.subject : this.subject.root;
+    root.traverse(part => {
+      if (!(part instanceof THREE.Mesh) || tracked.has(part)) return;
+      const original: Slot = part.material;
+      part.material = this.cloneSlot(original);
+      this.restore.push(() => { part.material = original; });
+    });
+    if (compile) {
+      this.setFadeMode(true);
+      try { compile(root); }
+      finally { this.setFadeMode(false); }
+    }
+  }
+
+  private setFadeMode(on: boolean): void {
+    for (const [source, mat] of this.copies!) {
+      mat.depthWrite = on ? false : source.depthWrite;
+      if (mat.transparent !== (on || source.transparent)) {
+        mat.transparent = on || source.transparent;
+        mat.needsUpdate = true;
+      }
+    }
+  }
+
   fade(opacity: number): void {
     if (opacity === this.opacity) return;
     this.opacity = opacity;
-    this.ownMaterials();
     if (!this.fading) {
+      this.prepareFade();
       this.fading = true;
-      // Include carried props and role accessories attached after the main model entered fog tracking.
-      const fog = this.subject instanceof THREE.Object3D ? null : this.subject;
-      const tracked = new Set(fog?.parts.map(p => p.mesh));
-      const root = this.subject instanceof THREE.Object3D ? this.subject : this.subject.root;
-      root.traverse(part => {
-        if (!(part instanceof THREE.Mesh) || tracked.has(part)) return;
-        const original: Slot = part.material;
-        part.material = this.cloneSlot(original);
-        this.restore.push(() => { part.material = original; });
-      });
-      for (const mat of this.copies!.values()) {
-        mat.transparent = true;
-        mat.depthWrite = false;
-        mat.needsUpdate = true;
-      }
+      this.setFadeMode(true);
     }
     this.paint();
   }
@@ -135,7 +157,10 @@ export class EntitySurface {
 
   dispose(): void {
     for (const restore of this.restore) restore();
-    for (const mat of this.copies?.values() ?? []) mat.dispose();
+    if (this.copies) for (const [source, mat] of this.copies) {
+      if (this.materials) this.materials.release(source, mat, this.fadePrepared);
+      else mat.dispose();
+    }
     this.restore.length = 0;
     this.copies?.clear();
   }
@@ -152,6 +177,9 @@ interface RetiringVisual {
 export class EntityDeathFx {
   private readonly retiring: RetiringVisual[] = [];
 
+  constructor(private readonly compileFade?: (root: THREE.Object3D) => void,
+    private readonly materials?: SurfaceMaterialPool) {}
+
   startUnit(root: THREE.Group, model: THREE.Group, mixer: THREE.AnimationMixer | null,
     death: THREE.AnimationAction | undefined, surface: EntitySurface, cleanup: () => void): void {
     const ground = root.position.y;
@@ -160,6 +188,7 @@ export class EntityDeathFx {
     const lingerTime = 1.6;
     const fadeTime = 0.8;
     const fadeStart = fallTime + lingerTime;
+    if (this.compileFade) surface.prepareFade(this.compileFade);
     mixer?.stopAllAction();
     if (death) {
       death.reset().setLoop(THREE.LoopOnce, 1).setEffectiveTimeScale(1);
@@ -189,7 +218,8 @@ export class EntityDeathFx {
   }
 
   addStump(stump: THREE.Object3D, cleanup?: () => void): void {
-    const surface = new EntitySurface(stump);
+    const surface = new EntitySurface(stump, this.materials);
+    if (this.compileFade) surface.prepareFade(this.compileFade);
     this.retiring.push({
       root: stump, age: 0, duration: 4,
       animate: age => surface.fade(1 - THREE.MathUtils.smoothstep(age, 3, 4)),

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EntitySurface } from './entity-death-fx.js';
 import type { FogSubject } from './scenery-fog.js';
+import type { SurfaceMaterialPool } from './surface-material-pool.js';
 
 const white = new THREE.Color(1, 1, 1);
 
@@ -13,8 +14,9 @@ export class ScenerySurface extends EntitySurface {
   private tintColor: THREE.Color = white;
   private clipPlane: THREE.Plane | null = null;
   private alpha = 1;
+  private retiring = false;
 
-  constructor(private readonly fog: FogSubject) { super(fog); }
+  constructor(private readonly fog: FogSubject, pool?: SurfaceMaterialPool) { super(fog, pool); }
 
   private edit(): EntitySurface {
     const parts = this.fog.parts, last = parts[parts.length - 1];
@@ -23,7 +25,7 @@ export class ScenerySurface extends EntitySurface {
     this.effect?.dispose();
     this.partCount = parts.length;
     this.lastPart = last;
-    const next = this.effect = new EntitySurface(this.fog);
+    const next = this.effect = new EntitySurface(this.fog, this.materials);
     if (changed) {
       // Evolution can replace or attach gear while its wearer is charred or flashing.
       next.setTint(this.tintColor);
@@ -35,7 +37,7 @@ export class ScenerySurface extends EntitySurface {
   }
 
   private releaseIfIntact(): void {
-    if (this.hitHold > 0 || this.tintColor !== white || this.clipPlane || this.alpha < 1) return;
+    if (this.retiring || this.hitHold > 0 || this.tintColor !== white || this.clipPlane || this.alpha < 1) return;
     this.effect?.dispose();
     this.effect = undefined;
   }
@@ -72,6 +74,11 @@ export class ScenerySurface extends EntitySurface {
     this.alpha = opacity;
     this.edit().fade(opacity);
     this.releaseIfIntact();
+  }
+
+  override prepareFade(compile?: (root: THREE.Object3D) => void): void {
+    this.retiring = true;
+    this.edit().prepareFade(compile);
   }
 
   override dispose(): void {

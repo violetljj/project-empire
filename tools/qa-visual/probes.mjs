@@ -43,14 +43,20 @@ export async function waitForGame(page, state = 'main') {
     const map = document.querySelector('#map-scale')?.textContent ?? '';
     return { ready: webgl && /\d/.test(population) && /\d/.test(map), map, population, webgl };
   }, `${state} canvas and first simulation snapshot`, 20_000, state);
-  // Allow the normal dismissal transition to finish. A stuck splash is a scene failure with a screenshot.
-  await page.evaluate(async () => {
-    const fades = document.querySelector('#boot-splash.done')?.getAnimations() ?? [];
-    if (fades.length) await Promise.race([
-      Promise.allSettled(fades.map(animation => animation.finished)),
-      new Promise(resolve => setTimeout(resolve, 700)),
-    ]);
-  });
+  // The worker-backed labels can already be populated on the first, fully transparent
+  // frame of bar-in. Wait for the presentation, not just the departing boot splash.
+  // Keep a stuck cover or missing controls as failures for measure() and its screenshot.
+  await page.evaluate(async state => {
+    const visible = el => Boolean(el?.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    const deadline = performance.now() + 3000;
+    do {
+      const bar = document.querySelector(state === 'home' ? '#home-screen' : '#top-bar');
+      const covered = [...document.querySelectorAll('#boot-splash, .loading-curtain')].some(el =>
+        visible(el) || el.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2)));
+      if (!covered && visible(bar) && [...bar.querySelectorAll('button')].some(visible)) return;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    } while (performance.now() < deadline);
+  }, state);
 }
 
 // Runs in Chromium. The open attribute matters even when CSS makes a modal look transparent.
@@ -60,13 +66,17 @@ function readScreenCover({ state, requireDialog = true }) {
   const splash = document.querySelector('#boot-splash');
   const bootSplashVisible = Boolean(splash?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
     (splash && splash.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))));
+  const curtain = document.querySelector('.loading-curtain');
+  const loadingCurtainVisible = Boolean(curtain?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+    (curtain && curtain.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))));
   const failures = [];
   if (bootSplashVisible) failures.push('#boot-splash still covers the scene');
+  if (loadingCurtainVisible) failures.push('.loading-curtain still covers the scene');
   for (const id of openDialogs) {
     if (id !== expected) failures.push('Unexpected open dialog: ' + (id === '(unnamed)' ? 'dialog[open]' : '#' + id + '[open]'));
   }
   if (expected && requireDialog && !openDialogs.includes(expected)) failures.push('Missing #' + expected + '[open]');
-  return { width: innerWidth, height: innerHeight, bootSplashVisible, openDialogs, failures };
+  return { width: innerWidth, height: innerHeight, bootSplashVisible, loadingCurtainVisible, openDialogs, failures };
 }
 
 export async function showScenario(page, name, previousState = 'main') {
@@ -258,6 +268,7 @@ export async function measure(page, state = 'main') {
   }
   const cover = await page.evaluate(readScreenCover, { state });
   metrics.bootSplashVisible = cover.bootSplashVisible;
+  metrics.loadingCurtainVisible = cover.loadingCurtainVisible;
   metrics.openDialogs = cover.openDialogs;
   metrics.failures.push(...cover.failures);
   return metrics;
