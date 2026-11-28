@@ -164,11 +164,12 @@ it('charges one physical foundation, frees its lock on destruction and grants th
   expect(living(sim, id)).toHaveLength(1);
   expect(worker.targetEntityId).toBe(site.id);
   expect(tc.productionQueue).toHaveLength(0);
-  expect([p.resources.food, p.age]).toEqual([food - 500, 'dark']);
+  const fee = registry.getAge('feudal').advanceCost.food;
+  expect([p.resources.food, p.age]).toEqual([food - fee, 'dark']);
   sim.step([kill(site), siteOrder]);
   const retry = living(sim, id)[0]!;
   expect(retry.id).not.toBe(site.id);
-  expect(p.resources.food).toBe(food - 1000);
+  expect(p.resources.food).toBe(food - 2 * fee);
   for (let i = 0; i < 70 && !retry.isComplete; i++) sim.step();
   expect(retry.isComplete).toBe(true);
   expect(p).toMatchObject({ age: 'feudal', chosenAgeBranches: { feudal: legacy.branchId } });

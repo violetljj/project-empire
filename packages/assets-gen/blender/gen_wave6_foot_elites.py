@@ -319,44 +319,155 @@ def northman(mesh,b,h):
         mesh.faces[i]=mesh.faces[i][::-1]
 
 
-def sun_guard(mesh,b,h):
-    shoulder_fur(b,CAT)
-    beast(h,(0,.011,.740),1,True)
-    # Dark horseshoe spots turn with the ochre hide over the crown and cheeks.
-    for rings,radius,z in ((9,.081,.798),(12,.100,.775)):
-        for j in range(rings):
-            a=tau*j/rings+.23
-            n=Vector((cos(a),sin(a),.62)).normalized()
-            tangent=Vector((-sin(a),cos(a),0))
-            up=n.cross(tangent)
-            center=Vector((radius*cos(a),.020+.87*radius*sin(a),z))
-            outer=[center+tangent*(.012*cos(t))+up*(.010*sin(t)) for t in (0,1.2,2.5,3.7,4.7)]
-            inner=[center+(p-center)*.43+n*.001 for p in outer]
-            drape(h,[outer,inner],'ebony')
-    for i in range(11):
-        s=(i-5)/5
-        root=(s*.051,.067,.766)
-        tip=(s*.163,.134+.044*(1-abs(s)),.834+.080*(1-abs(s)))
-        feather(h,root,tip,.021,'teal' if i%3 else 'plume')
-        feather(h,Vector(root).lerp(Vector(tip),.61),tip,.011,'quill' if i%2 else 'gilt')
-    for j in range(3):
-        for i in range(12):
-            a=tau*(i+.33*j)/12
-            r=.138-.006*j
-            center=Vector(((r+.004)*cos(a),.008+(.124-.005*j)*sin(a),.275+j*.029))
-            v=Vector((-sin(a)*.012,cos(a)*.012,0))
-            z=Vector((0,0,.009))
-            b.solid([center-v,center+z,center+v,center-z*.55,center+v*.28-z*.06],
-                    [(0,1,4),(1,2,4),(2,3,4)],'welt')
-    x,y,z=Vector(GRIPS[CAT][1])+Vector((.031,-.034,-.002))
-    for i in range(10):
-        a=i*tau/10
-        pts=[(x+r*cos(a+t),y-.026+.28*r*cos(a+t),z+r*sin(a+t))
-             for r,t in ((.050,0),(.080,-.115),(.108,0),(.080,.115))]
-        mesh.brush('Fore.L').solid(pts,[(0,1,3),(1,2,3)],'jade' if i%2 else 'gilt')
+def high_jaguar():
+    import numpy as np
+    import pbr_craft as pbr
+    from gen_wave2_figures import adult_figure, finish_adult
+    from m15_humanoid_craft import bead, piping
+    grips={'R':Vector((-.155,-.096,.447)),'L':Vector((.158,-.101,.494))}
+    dyes={'hidecoat':('fur',(.78,.46,.16)), 'quetzal':('silk',(.034,.35,.29)),
+          'vermilion':('silk',(.57,.099,.065)), 'stoneblade':('obsidian',(.068,.071,.085)),
+          'jadeite':('glazed_tile',(.045,.375,.298)), 'sandcloth':('cloth',(.77,.64,.41))}
+    m,profiles=adult_figure(CAT,grips,dyes,'hidecoat','hidecoat','sandcloth')
+    chest=m.brush('Chest'); h=m.brush('Head')
+    # Wrap the fur suit through the thighs and upper arms; the lower shins are bound linen.
+    armfaces={i for side in ('R','L') for i in m.groups['Fore.'+side]}
+    for i,(f,tag) in enumerate(zip(m.faces,m.face_materials)):
+        if f[0] in armfaces and tag=='leather':
+            m.face_materials[i]='hidecoat'
+    m.palette['leopard']=m.palette['hidecoat']; profiles['leopard']='fur'
+    m.palette['oat']=m.palette['sandcloth']
+    beast(h,(0,.008,.959),.64,True)
+    # The lower cat jaw flanks the cheeks; painted tooth sockets and two ivory canines.
+    for s in (-1,1):
+        h.loft([(s*.047,-.021,.841,.008,.017),(s*.055,-.023,.851,.012,.023),
+                (s*.060,-.014,.867,.013,.027),(s*.060,0,.895,.013,.028),
+                (s*.056,.010,.938,.016,.039)],'hidecoat',12)
+        h.rod((s*.049,-.066,.933),(s*.051,-.065,.905),.006,.0008,'linen',10)
+        bead(h,(s*.049,-.060,.974),(.010,.005,.007),'black',10)
+        bead(h,(s*.049,-.065,.974),(.005,.0025,.004),'gold',8)
+        bead(h,(s*.049,-.067,.974),(.0015,.001,.003),'black',7)
+        # Inset soft inner ear on an actual rounded silhouette.
+        bead(h,(s*.049,.019,1.005),(.015,.011,.019),'hidecoat')
+        bead(h,(s*.050,.010,1.008),(.009,.003,.010),'black',9)
+    # Layered, bent quetzal feathers follow the back of the helmet like a waterfall.
+    # The raised rib and curved vane are separately lit, even in the silhouette camera.
+    def quill(b,base,mid,tip,width,tag,rib):
+        def path(t):
+            return (1-t)**2*base+2*(1-t)*t*mid+t*t*tip
+        rows=[]
+        for j in range(13):
+            t=j/12; p=path(t)
+            tangent=((mid-base)*(1-t)+(tip-mid)*t).normalized()
+            lateral=Vector((1,0,0))-tangent*tangent.x
+            lateral.normalize()
+            ridge=tangent.cross(lateral).normalized()
+            w=width*(.07+.93*sin(pi*t)**.74)*(1-.12*(j%3==1))
+            rows.append([p-lateral*w,p+ridge*w*.21,p+lateral*w])
+        drape(b,rows,tag)
+        piping(b,[r[1] for r in rows],rib,'brass' if tag=='vermilion' else 'jadeite',5)
+    for layer,(count,drop) in enumerate(((15,.38),(13,.28),(10,.19))):
+        for i in range(count):
+            t=(i-(count-1)/2)/((count-1)/2)
+            base=Vector((.034*t,.027+.012*layer,.982+.006*layer))
+            mid=Vector((.140*t,.191-.041*t*t,.990+.103*(1-abs(t))+.012*layer))
+            tip=Vector((.089*t,.116+.034*(1-t*t)+.015*layer,1.01-drop+.091*t*t))
+            quill(h,base,mid,tip,.011+.003*(1-t*t),'vermilion' if (i+2*layer)%4==1 else 'quetzal',.001)
+    # A solar collar of overlapping beaten-gold trapezoids, each finished with wire.
+    for i in range(22):
+        a=tau*i/22; delta=tau/50
+        def pc(t,angle):
+            return Vector(((.058+.067*t)*sin(angle),.003-(.051+.038*t)*cos(angle),
+                          .814-.054*t-.006*max(0,cos(angle))*t))
+        pts=[pc(0,a-delta*.9),pc(0,a+delta*.9),pc(.89,a+delta),pc(1,a),pc(.89,a-delta)]
+        chest.plate(pts,(0,0,-.002),'gold' if i%3 else 'brass')
+        piping(chest,[pc(.13,a),pc(.85,a)],.0016,'brass',5)
+    # Alternating raised knots on a dyed sash, with an independently woven front flap.
+    chest.loft([(0,.003,.494,.097,.064),(0,.002,.509,.099,.066),
+                (0,.002,.536,.091,.060),(0,.001,.548,.088,.059)],'team',40,OPEN)
+    for j in range(17):
+        a=tau*j/17
+        bead(chest,(.097*sin(a),.002-.066*cos(a),.517+.002*sin(3*a)),(.003,.003,.004),'sandcloth',7)
+    def apron(t,x): return (x*(.039+.003*t),-.061-.018*t+.007*x*x,.519-.205*t)
+    drape(chest,[[apron(j/10,x/3) for x in range(-3,4)] for j in range(11)],'team')
+    for j in (-1,1): piping(chest,[apron(i/10,j) for i in range(11)],.002,'sandcloth',6)
+    for i in range(13):
+        p=Vector(apron(1,(i-6)/6))
+        chest.rod(p,p+Vector((0,0,-.019+.005*(i%3))),.0017,.0009,'vermilion' if i%3==0 else 'sandcloth',6)
+    # Opposed winding straps tie the greaves in place, with exposed leather sandals below.
+    for s,side in ((-1,'R'),(1,'L')):
+        b=m.brush('Shin.'+side); knee=m.bones['Shin.'+side][0]
+        ankle=Vector((s*.078,.006+s*.022,.055))
+        for winding in (-1,1):
+            path=[]
+            for j in range(46):
+                t=j/45; center=ankle.lerp(knee,.05+.91*t);a=winding*t*tau*1.45
+                radius=.028+.015*sin(t*pi*.88)
+                path.append(center+Vector((radius*cos(a),radius*sin(a),0)))
+            piping(b,path,.003,'vermilion',6)
+        wrist=m.brush('Fore.'+side); pivot=m.bones['Fore.'+side][0]; palm=grips[side]
+        for j in range(4):
+            t=.57+j*.061; wrist.rod(pivot.lerp(palm,t),pivot.lerp(palm,t+.067),
+                                    .031-.002*j,.030-.002*j,'gold' if j%2 else 'brass',24,OPEN)
+    # Chimalli: convex woven disk with an applied turquoise firewheel, beaded rim and fringe.
+    shield=m.brush('Hand.L'); center=grips['L']+Vector((.014,-.032,.009))
+    def disk(r,a,d=0):
+        return center+Vector((r*cos(a),.17*r*cos(a)-.031*(1-(r/.135)**2)+d,r*sin(a)))
+    angles=[tau*j/48 for j in range(48)]
+    for i,(r0,r1,tag) in enumerate(((.001,.040,'gold'),(.040,.047,'brass'),(.047,.086,'quetzal'),
+                                      (.086,.093,'gold'),(.093,.117,'quetzal'),(.117,.129,'vermilion'),
+                                      (.129,.134,'brass'))):
+        shield.sections([[disk(r,a) for a in angles] for r in (r0,r1)],tag,OPEN)
+    shield.sections([[disk(.134,a) for a in angles],[disk(.130,a,.008) for a in angles]],'leather',(False,True))
+    for j in range(16):
+        a=tau*j/16
+        pts=[disk(.047,a,-.001),disk(.083,a+.024,-.001),disk(.084,a+.20,-.001),disk(.060,a+.12,-.001)]
+        shield.plate(pts,(0,.0018,0),'vermilion' if j%2 else 'gold')
+        bead(shield,disk(.126,a,-.002),(.003,.002,.003),'gold',8)
+    for row in range(2):
+        for j in range(20):
+            a=pi*(1.08+.84*j/19)
+            base=disk(.125,a,.004+row*.006)
+            tip=base+Vector((.029*cos(a),.002,-.055-.024*sin(pi*j/19)-row*.018))
+            quill(shield,base,base.lerp(tip,.47)+Vector((0,-.006,0)),tip,.008,'quetzal' if (j+row)%3 else 'vermilion',.0008)
+    bead(shield,disk(0,0,-.003),(.021,.010,.021),'jadeite',14)
+    # The hand-carried macuahuitl has a rounded carved spine and inset, individually knapped blades.
+    sword=m.brush('Hand.R'); hand=grips['R']; axis=Vector((-.17,-.08,-1)).normalized()
+    cross=Vector((1,0,-.17)).normalized(); norm=axis.cross(cross).normalized()
+    def at(t,x=0,y=0): return hand+axis*t+cross*x+norm*y
+    sword.rod(at(-.034),at(.080),.008,.009,'leather',12)
+    for j in range(8): sword.rod(at(-.025+.011*j),at(-.021+.011*j),.009,.009,'cord' if 'cord' in m.palette else 'sandcloth',8)
+    sword.sections([[at(t,w*cos(a),d*sin(a)) for a in [tau*j/12 for j in range(12)]]
+                    for t,w,d in ((.066,.010,.006),(.083,.022,.007),(.11,.024,.008),
+                                  (.307,.028,.008),(.340,.026,.007),(.347,.019,.006))],'wood')
+    for s in (-1,1):
+        for j in range(9):
+            t=.09+.027*j; w=.020+.005*j/8
+            poly=[at(t,s*w),at(t+.003,s*(w+.010)),at(t+.019,s*(w+.011)),at(t+.025,s*w)]
+            ridge=at(t+.013,s*(w+.005),.003)
+            sword.solid(poly+[ridge,at(t+.013,s*(w+.005),-.003)],
+                        [(q,(q+1)%4,4) for q in range(4)]+[(q,(q+1)%4,5) for q in range(4)],'stoneblade')
+    original=pbr.swatch
+    def spotted(profile,size):
+        albedo,normal,orm=original(profile,size)
+        if profile!='fur': return albedo,normal,orm
+        # Offset the rosette centres on staggered rows. Each interrupted ring has three or four lobes.
+        v,u=(np.indices((size,size))+.5)/size
+        row=np.floor(v*4); col=np.floor(u*5+.5*(row%2)); h=np.sin(12.7*col+29.3*row)
+        x=(u*5+.5*(row%2))%1-.50-.08*h; y=(v*4)%1-.5-.07*np.cos(3*h)
+        angle=np.arctan2(y,x)
+        radius=np.hypot(x,y)*(1+.13*np.cos(3*angle+h))
+        ring=np.clip((.102-np.abs(radius-.245))*18,0,1)*np.clip((np.cos(3*angle+h)+.75)*2.0,0,1)
+        core=np.clip((.105-radius)*10,0,1)
+        return albedo*(1-.88*ring-.38*core)[:,:,None],normal,orm
+    rig=finish_adult(m,profiles,grips,spotted)
+    perform(rig,CAT)
+    return rig
 
 
 def build(kind):
+    if kind==CAT:
+        return high_jaguar()
     reset_scene()
     mesh=UnitMesh(kind)
     pigments(mesh)
@@ -375,7 +486,7 @@ def build(kind):
     if kind in (BOW,GUARD):
         regimental(mesh,b,h,kind)
     else:
-        {SKIRM:skirmisher,WOLF:northman,CAT:sun_guard}[kind](mesh,b,h)
+        {SKIRM:skirmisher,WOLF:northman}[kind](mesh,b,h)
     rig=mesh.assemble()
     obj=next(c for c in rig.children if c.type=='MESH')
     finish_pbr(obj,[SURFACES[tag] for tag in mesh.face_materials])
@@ -399,5 +510,9 @@ if __name__=='__main__':
     output,only=generator_args()
     for kind in selected_assets(GRIPS,only,key=str):
         build(kind)
+        if kind==CAT:
+            from gen_wave2_figures import export_adult
+            export_adult(output,kind)
+            continue
         export_glb(str(output/(kind+'.glb')),rigid_parts=True,export_animation_mode='ACTIONS',
                    export_skins=True,export_force_sampling=False,export_vertex_color='ACTIVE',export_tangents=True)

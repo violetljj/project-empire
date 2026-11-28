@@ -7,14 +7,14 @@ import sys
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from building_craft import Joinery, plot, window
-from common_utils import export_glb, make_pbr_material, reset_scene
-from gen_guilds import blacksmith, circular_section, guild_palette, wheel, workshop
+from building_craft import Joinery, barrel, doorway, palette, plot, shield, window
+from common_utils import add_socket, export_glb, make_pbr_material, reset_scene
+from gen_guilds import circular_section, guild_palette, plinth, swept_metal, voussoirs, wheel
 from gen_wave2_timber import hewn_log
 from generator_cli import generator_args, selected_assets
 from hero_royal import PROFILE, lamp
 from pbr_craft import finish_pbr
-from royal_masonry import masonry_face, place, remove_buried_faces, royal_palette, spun
+from royal_masonry import place, royal_palette, spun
 
 
 def garniture(g,x,y):
@@ -102,55 +102,6 @@ def shoe_sign(g,x,y,z):
         g.stick((xx,y-.008,zz),(xx,y+.004,zz),.014,'brass',n=5)
 
 
-def furnace(g):
-    blacksmith(g)
-    g.materials=[{'tile':'slateblue','red':'shale','ember':'lead'}.get(m,m) for m in g.materials]
-    # Build a deep, smoke-dark top with a projecting cut-stone coping.
-    x,y=.62,.02
-    for k in range(4):
-        dx,dy=(cos(k*pi/2),sin(k*pi/2))
-        for j in range(2):
-            u=(j-.5)*.164
-            xx=x+.185*dx-u*dy; yy=y+.185*dy+u*dx
-            w,d=(.090,.164) if k%2==0 else (.164,.090)
-            g.bevel_box(xx,yy,2.355,w,d,.086,'ashlar' if j else 'smoke',.010)
-    for theta in (0,pi/2,pi,3*pi/2):
-        part=Joinery()
-        masonry_face(part,.411,.68,5)
-        place(g,part,x+.211*sin(theta),y-.211*cos(theta),1.535,theta)
-    # Soot streaks dissect the sloping hood; ash-coloured lips pick up light at both edges.
-    for side in (-1,1):
-        g.stick((.48+side*.417,-.492,1.077),(.61+side*.165,-.172,1.49),.051,'slate',.036,n=5)
-        g.stick((.48+side*.417,.228,1.073),(.60+side*.162,.205,1.49),.039,'slate',.030,n=5)
-    g.stick((.043,-.485,1.055),(.922,-.485,1.055),.053,'iron',n=6)
-    # Glowing fissures between cooler chunks make a bank of live coal at the arch mouth.
-    for i in range(17):
-        xx=.48+(i%6-2.5)*.069+.018*sin(2.11*i)
-        yy=-.487+(i//6)*.073+.009*cos(i)
-        z=.36+.004*(i%2)
-        r=.039+.010*cos(i*1.90)
-        rings=[[(xx+r*s*cos(i+j*tau/5),yy+.77*r*s*sin(i+j*tau/5),z+h)
-                for j in range(5)] for h,s in ((0,.84),(.031,1),(.051,.70))]
-        g.rings(rings,['charcoal_glow']+['charcoal_glow' if j%3 else 'coal' for j in range(10)]+
-                ['coal' if i%3 else 'charcoal_glow'])
-    for theta in (pi,1.5*pi):
-        part=Joinery()
-        window(part,0,0,.462,.31,.321)
-        part.box(0,-.044,.584,.258,.020,.022,'wood')
-        place(g,part,-.61+.495*sin(theta),.51-.634*cos(theta),yaw=theta)
-    garniture(g,-.65,-.63)
-    slack_tub(g,.590,-.920)
-    coal_hod(g,.925,.986)
-    shoe_sign(g,-.883,-.148,.759)
-    shoe_sign(g,-.350,-.148,.784)
-    # Worn working surface, a cross-peen hammer and loose curved tongs by the anvil.
-    g.stick((-.220,-1.10,.629),(.041,-.88,.726),.037,'sap',end_width=.027,n=7)
-    g.stick((-.023,-.825,.728),(.100,-.958,.717),.076,'plate',.054,n=6)
-    g.stick((.832,-.975,.088),(1.09,-.863,.22),.017,'iron',n=5)
-    g.stick((.867,-1.02,.086),(1.088,-.867,.22),.020,'iron',n=5)
-    lamp(g,-1.045,-.147,.818)
-
-
 def stone_ball(g,x,y,z,r,seed):
     rings=[]
     for i,(h,s) in enumerate(((-.86,.53),(-.45,.93),(.17,1),(.68,.72),(.92,.36))):
@@ -159,69 +110,348 @@ def stone_ball(g,x,y,z,r,seed):
     g.rings(rings,['slate']+['stone' if (i+seed)%7<3 else 'ashlar' for i in range(28)]+['creamstone'])
 
 
-def yard(g):
-    workshop(g)
-    # The cantilever and its arcing knee project out of the roof silhouette on the yard side.
-    hewn_log(g,(-.98,.47,.14),(-.91,.40,2.078),.219,.154,10)
-    hewn_log(g,(-.913,.57,1.983),(-.785,-.939,2.219),.183,.135,9)
-    knee=[(-.947,.425,1.207),(-.913,.243,1.578),(-.842,-.246,1.910),(-.812,-.640,2.114)]
-    for a,b in zip(knee,knee[1:]):
-        hewn_log(g,a,b,.129,.109,7)
-    for xx,yy,zz in ((-.933,.403,1.440),(-.915,.395,1.845)):
-        g.pillar(xx,yy,zz,.098,.096,.057,'iron',9)
-    for yy,zz in ((-.864,2.205),(-.755,2.187)):
-        g.stick((-.803,yy+.017,zz-.002),(-.800,yy-.019,zz+.002),.151,'iron',n=9)
-    g.stick((-.780,-.862,2.144),(-.785,-.862,1.139),.021,'rope',n=6)
+
+# The warm low smithy and the tall, cool wheelwright hall follow their separate M18 elevations.
+PAINT = {
+    'fired': ('a35941', 'shingle'), 'oxide': ('8e4936', 'shingle'),
+    'clay': ('bc7451', 'shingle'), 'smoked': ('93846f', 'masonry'),
+    'lime': ('bfb196', 'stone'), 'shell': ('d2bfa1', 'stone'),
+    'coursed': ('8b8377', 'masonry'), 'soot': ('393735', 'granite'),
+    'truss': ('725039', 'wood'), 'honey': ('9b7453', 'wood'),
+    'chalk': ('d8c6a5', 'plaster'), 'ironwork': ('606364', 'cast_iron'),
+    'slate1': ('57616b', 'shingle'), 'slate2': ('748089', 'shingle'),
+    'slate3': ('4b5760', 'shingle'), 'paving': ('968b77', 'granite'),
+    'adze': ('917052', 'wood'), 'pale': ('bb976c', 'endgrain'), 'bark': ('5a4837','bark'),
+    'plate': ('8a9394','armour'), 'steeltrim': ('bcc1b8','steel'), 'coal': ('302f30','granite'),
+    'water': ('576c6a','steel'), 'rope': ('a28762','rope'),
+}
+
+
+def stone_course(g, length, height, row, cols, materials, seed=0, depth=.075):
+    """A strip of exposed hammer-dressed faces. The hidden back beds meet the mortar."""
+    edges = [0] + [(i + .5*(row % 2))/cols for i in range(cols+1)
+                   if 0 < i + .5*(row % 2) < cols] + [1]
+    for j, (a, b) in enumerate(zip(edges, edges[1:])):
+        n = (13*j + 5*row + seed) % 17
+        left, right = (a-.5)*length+.0025, (b-.5)*length-.0025
+        top = height-.004
+        cut = min(.017, (right-left)*.12)
+        contour = [(left+cut,.002),(right-.011,.002),(right,.012),
+                   (right,top-cut),(right-cut,top),(left+.009,top),(left,top-.013),(left,.014)]
+        # Recessed arrises on the four corners allow the key light to describe the masonry.
+        mid = .5*(left+right)
+        verts = [(x,depth,z) for x,z in contour]
+        verts += [(x,-.001*n,z) for x,z in contour]
+        verts += [(mid+(x-mid)*.946,-.010-.001*n,height/2+(z-height/2)*.90) for x,z in contour]
+        faces = [(16,17,18,19,20,21,22,23)]
+        for r in (0,8):
+            for k in range(8):
+                nxt = (k+1)%8
+                faces.append((r+k,r+nxt,r+nxt+8,r+k+8))
+        g.solid(verts,faces,materials[n % len(materials)])
+
+
+def wall_course(g,x,y,z,length,height,row,cols,mats,yaw=0,seed=0):
+    front = Joinery()
+    stone_course(front,length,height,row,cols,mats,seed)
+    place(g,front,x,y,z,yaw)
+
+
+def apron(g):
+    """Broken cobble strips around both shop thresholds and the stone curb at the verge."""
+    for row in range(10):
+        y=-1.25+row*.27
+        for col in range(11):
+            n=(23*col+17*row)%43
+            x=-1.26+col*.242 + .056*(row%2)
+            if y>-.64 and abs(x)<.96:
+                continue
+            w=.102+.006*(n%3); d=.103+.008*(n%3)
+            outline=[(x-w+.021,y-d),(x+w-.025,y-d+.004),(x+w,y-d+.024),
+                     (x+w-.01,y+d-.015),(x+w-.033,y+d),(x-w,y+d-.01),(x-w,y-d+.022)]
+            g.horizontal(outline,.08,.027+.002*(n%5),'paving' if n%4 else 'coursed')
+    for side in (-1,1):
+        for i in range(13):
+            p=(i-6)*.207
+            g.bevel_box(p,side*1.373,.018,.20,.063,.090,'mossstone' if i%5 else 'ashlar',.009)
+            g.bevel_box(side*1.372,p,.018,.067,.20,.094,'mossstone' if i%3 else 'ashlar',.009)
+
+
+def pitched_roof(g,x,y,eave,span,length,rise,rows,cols,clay=False,yaw=0,sides=(-1,1)):
+    """Laid roof courses. Clay tiles have an arched transverse section, slates a chipped nose."""
+    roof=Joinery()
+    slate=('slate1','slate1','slate2','slate1','slate3')
+    ceramic=('fired','fired','oxide','fired','clay','oxide','clay')
+    colors=ceramic if clay else slate
+    for sign in sides:
+        def point(t,v,h):
+            return (sign*t*span*.5,v,eave+(1-t)*rise+h)
+        shell=[point(0,-length/2,-.027),point(0,length/2,-.027),
+               point(1,length/2,-.027),point(1,-length/2,-.027)]
+        roof.rings([shell,[(a,b,c-.036) for a,b,c in shell]],'truss')
+        roof.stick(point(1,-length/2,-.058),point(1,length/2,-.058),.088,'truss')
+        for j in range(cols//2+1):
+            v=-length/2+j*length/(cols//2)
+            roof.stick(point(0,v,-.072),point(1.025,v,-.072),.048,'honey',.064)
+        for row in range(rows):
+            edges=[0]+[(j+.5*(row%2))/cols for j in range(cols+1) if 0<j+.5*(row%2)<cols]+[1]
+            for j,(a,b) in enumerate(zip(edges,edges[1:])):
+                code=(19*row+37*j+5*sign)%41
+                y0,y1=(a-.5)*length+.0013,(b-.5)*length-.0013
+                top=row/rows
+                nose=(row+1)/rows+.006+.0012*(code%4)
+                yy=[y0,y0+(y1-y0)*.22,(y0+y1)/2,y1-.22*(y1-y0),y1]
+                crown=(.019 if clay else .004)*(1+.05*(code%3))
+                hump=(0,crown*.72,crown,crown*.72,0)
+                # Successive rows overlap the thin ends. Only exposed top, sides and nose are meshed.
+                verts=[point(top,v,-.006+h) for v,h in zip(yy,hump)]
+                verts += [point(nose-(.012 if k in (0,4) else 0),v,.023+h) for k,(v,h) in enumerate(zip(yy,hump))]
+                verts += [point(nose-(.012 if k in (0,4) else 0),v,.011+h*.83) for k,(v,h) in enumerate(zip(yy,hump))]
+                faces=[(k,k+1,k+6,k+5) for k in range(4)]
+                faces += [(k+5,k+6,k+11,k+10) for k in range(4)]+[(0,5,10),(4,14,9)]
+                roof.solid(verts,faces,colors[code%len(colors)])
+    for j in range(max(3,cols//2)):
+        count=max(3,cols//2); lo=(j/count-.5)*length; hi=((j+1)/count-.5)*length
+        shape=[(-.077,-.036),(-.072,.031),(-.045,.077),(0,.086),(.052,.067),(.075,.023),(.078,-.035)]
+        roof.rings([[(u,v,eave+rise+c) for u,c in shape] for v in (lo,hi-.001)],colors[j%len(colors)])
+    place(g,roof,x,y,yaw=yaw)
+
+
+def mullioned(g,x,y,z,yaw=0):
+    panel=Joinery()
+    window(panel,0,0,z,.29,.39)
+    for k in (-1,1):
+        for j in (-1,0,1):
+            x0=max(-.113,j*.106-.120); x1=min(.113,j*.106+.120)
+            panel.stick((x0,-.071,z+.20+k*(x0-j*.106)),
+                        (x1,-.071,z+.20+k*(x1-j*.106)),.011,'ironwork',n=5)
+    place(g,panel,x,y,yaw=yaw)
+
+
+def forge_stack(g,x,y):
+    """A corbelled open hearth, tapered limestone throat and five brick chimney courses."""
+    front=y-.43
+    plinth(g,x,y,.097,.87,.90,.20,'coursed')
+    g.box(x,y+.29,.296,.84,.20,.67,'soot')
+    for side in (-1,1):
+        xx=x+side*.340
+        g.box(xx,y,.295,.172,.84,.587,'coursed')
+        for row in range(4):
+            wall_course(g,xx,front,.293+row*.106,.184,.106,row,1,('lime','ashlar'),seed=row)
+        for row in range(6):
+            wall_course(g,x+side*.426,y,.296+row*.12,.838,.12,row,3,
+                        ('ashlar','smoked','lime','stone','mossstone'),side*pi/2,side+2)
+        for j in range(5):
+            g.box(x+(j-2)*.102,y-.06,.289,.098,.59,.025,'smoked')
+    for row in range(6):
+        wall_course(g,x,y+.431,.296+row*.12,.842,.12,row,3,('smoked','stone','ashlar'),pi,row)
+    voussoirs(g,x,front-.017,.665,.252,.173,.41,13)
+    for k in range(13):
+        xx=x+(.197*cos(2.13*k)); yy=y-.222+.081*sin(k*1.57)
+        g.pillar(xx,yy,.31,.037+.01*(k%3),.027,.035,'charcoal_glow',7)
+    for k in range(6):
+        xx=x+(k-2.5)*.065
+        loop=[(xx+.047*cos(a*tau/7),y-.191+.035*sin(a*tau/7),.344) for a in range(7)]
+        g.rings([loop,[(xx+(u-xx)*.67+.012,v+.01,.42) for u,v,z in loop],
+                      [(xx+(u-xx)*.08-.018,v+.027,.48+.052*sin(k)) for u,v,z in loop]],
+                'flame_gold' if k%3==0 else 'charcoal_glow')
+    for row in range(11):
+        z=1.015+row*.095
+        r=max(.208,.446-.026*row)
+        for k in range(4):
+            ang=k*pi/2
+            p=Joinery()
+            stone_course(p,2*r,.099,row,3 if row<7 else 2,
+                         ('ashlar','stone','smoked','lime','ashlar','mossstone','smoked'),k)
+            for v in p.verts:
+                v.x*=1-.023*v.z/(r*.099)
+                v.y+=.023*v.z/.099
+            place(g,p,x+r*sin(ang),y-r*cos(ang),z,ang)
+    g.box(x,y,1.03,.40,.40,1.036,'soot')
+    for row in range(7):
+        r=.217+(.022 if row in (2,5,6) else 0)
+        for k in range(4):
+            ang=k*pi/2
+            wall_course(g,x+r*sin(ang),y-r*cos(ang),2.051+row*.073,r*2,.074,row,3,
+                        ('fired','oxide','clay'),ang,k)
+    g.box(x,y,2.46,.405,.405,.006,'soot')
+    add_socket('SOCKET_FIRE_01',(x,y-.22,.43))
+
+
+def furnace(g):
+    # Public side is fully open. The rear and west walls hold the timber bays and forge tools.
+    x,y=-.285,.12
+    g.box(x,.858,.12,1.93,.12,1.13,'chalk')
+    g.box(-1.24,y,.115,.108,1.48,1.19,'chalk')
+    for sx in (-1.242,.668):
+        g.front([(sx-.045,1.21),(sx+.045,1.21),(sx+.045,1.30),(sx-.045,1.30)],-.605,1.46,'truss')
+        part=Joinery()
+        part.front([(-.74,1.21),(.74,1.21),(0,1.90)],-.037,.074,'chalk')
+        for side in (-1,1):
+            part.stick((side*.735,-.061,1.23),(0,-.061,1.91),.079,'truss')
+            part.stick((side*.31,-.062,1.24),(side*.34,-.062,1.57),.058,'truss')
+        place(g,part,sx,y,yaw=pi/2)
+    for xx in (-1.24,-.69,.145,.68):
+        for yy in (-.61,.855):
+            g.bevel_box(xx,yy,.093,.156,.164,.15,'ashlar',.017)
+            hewn_log(g,(xx,yy,.23),(xx,yy,1.24),.121,.113,8)
+            for side in (-1,1):
+                if -1.25 < xx+side*.22 < .84:
+                    g.stick((xx,yy,.935),(xx+side*.224,yy,1.218),.078,'honey',.091,5)
+    for yy in (-.61,.855):
+        g.box(x,yy,1.194,2.03,.15,.106,'truss')
+        for xx in (-1.17,-.66,-.14,.38,.62):
+            g.stick((xx,yy-.087,1.25),(xx,yy-.093,1.25),.024,'ironwork',n=7)
+    for xx in (-.96,-.33,.34):
+        g.stick((xx-.24,.783,.303),(xx+.24,.783,1.184),.084,'truss')
+    for row in range(2):
+        wall_course(g,x,.787,.099+row*.106,1.94,.106,row,7,('lime','coursed','ashlar'))
+        wall_course(g,-1.306,.125,.099+row*.115,1.50,.115,row,5,('ashlar','coursed'),-pi/2)
+    g.box(-.984,-.61,.23,.45,.07,.97,'chalk')
+    mullioned(g,-.995,-.651,.574)
+    mullioned(g,-1.31,.383,.595,-pi/2)
+    doorway(g,-.337,.788,.11,.35,.74)
+    slate_z=1.303
+    pitched_roof(g,-.285,.125,slate_z,1.77,2.06,.68,8,21,True,pi/2)
+    # Low hooded dormer over the rear of the covered anvil bench.
+    g.box(-.304,.035,1.832,.278,.293,.226,'truss')
+    for j in range(4):
+        g.box(-.303,-.126,1.882+j*.038,.251,.049,.018,'honey')
+    pitched_roof(g,-.304,.030,2.046,.38,.40,.17,3,4,True)
+    forge_stack(g,.916,-.156)
+    shield(g,-.62,-.697,.718,.263,.386)
+    work=Joinery()
+    garniture(work,0,0)
+    for v in work.verts:
+        v*=.76
+    place(g,work,-.33,.31,.048)
+    g.pillar(-.23,-.765,.095,.181,.165,.27,'bark',12)
+    g.pillar(-.23,-.765,.20,.182,.18,.036,'ironwork',12)
+    swept_metal(g,-.23,-.765,.363,1.00)
+    slack_tub(g,.203,-.851)
+    barrel(g,-.915,-.793,.115,.134,.324)
+    coal_hod(g,.85,.71)
+    shoe_sign(g,-1.005,-.665,.403)
+    lamp(g,.328,.648,.789)
+
+
+def workshop_truss(g,y):
     for s in (-1,1):
-        g.stick((-.785,-.862,1.139),(-.785+s*.268,-.818,.85),.021,'rope',n=6)
-    # An unfinished wheel hangs slightly inclined above the timber stacking trestle.
-    leaning=Joinery()
-    wheel(leaning,0,0,0,.394,axis='front',n=18)
-    circular_section(leaning,(0,0,0),.405,.377,.081,18,'iron')
-    for i in range(9):
-        a=i*tau/9
-        x,z=.356*cos(a),.356*sin(a)
-        leaning.stick((x,-.034,z),(x,-.048,z),.024,'steeltrim',n=6)
-    for v in leaning.verts:
-        v.y,v.z = v.y*.986-v.z*.167,v.y*.167+v.z*.986
-    place(g,leaning,-.785,-.82,.594,yaw=.08)
-    # Loose stones on a skid distinguish this workshop from a general sawmill.
-    for xx in (.65,1.11):
-        hewn_log(g,(xx,-1.123,.11),(xx,-.73,.11),.071,.060,7)
+        xx=s*.91
+        g.bevel_box(xx,y,.095,.182,.183,.29,'lime',.018)
+        g.bevel_box(xx,y,.358,.211,.214,.058,'shell',.012)
+        hewn_log(g,(xx,y,.407),(xx,y,1.334),.156,.124,8)
+        g.stick((xx,y,1.291),(0,y,2.20),.134,'truss',.099)
+        # Curved hammerbeam knees tie the posts to the weathered collar.
+        knee=[(xx,y,.895),(s*.870,y,1.108),(s*.753,y,1.295),(s*.51,y,1.444)]
+        for a,b in zip(knee,knee[1:]):
+            g.stick(a,b,.105,'honey',.091,6)
+        g.stick((s*.764,y,1.414),(s*.47,y,1.44),.085,'truss')
+        g.stick((s*.38,y,1.462),(s*.12,y,1.869),.077,'honey')
+        for z in (.631,1.215):
+            g.stick((xx,y-.08,z),(xx,y+.08,z),.031,'ironwork',n=8)
+    g.stick((-.59,y,1.621),(.59,y,1.621),.084,'truss')
+    g.stick((0,y,1.571),(0,y,2.216),.116,'truss')
+
+
+def stepped_gable(g,y):
+    """Stepped limestone coping follows the rake while the central hall remains open."""
+    for s in (-1,1):
+        for i in range(8):
+            x=s*(.995-i*.132)
+            z=1.309+i*.128
+            g.bevel_box(x,y,z-.12,.179,.17,.235,'lime' if i%3 else 'ashlar',.011)
+            g.bevel_box(x,y,z+.097,.192,.196,.045,'shell',.009)
+        for i in range(8):
+            wall_course(g,s*.963,y-.09,.133+i*.144,.226,.145,i,1,('lime','ashlar','shell'))
+        for i in range(6):
+            x=s*(.801-i*.133); z=1.382+i*.135
+            g.stick((x,y-.064,z),(x-s*.131,y-.064,z+.133),.172,'shell',.169,5)
+    g.bevel_box(0,y,2.233,.23,.177,.147,'lime',.010)
+    g.bevel_box(0,y,2.358,.258,.208,.044,'shell',.010)
+
+
+def joiners_aisle(g):
+    """A narrow lean-to closes the right-hand gable pier and shelters the long stock."""
+    x,front=1.128,-.557
+    g.front([(.919,.115),(1.346,.115),(1.346,.952),(.919,1.178)],front,.115,'coursed')
+    for row in range(7):
+        # The wall leaves a recessed opening for the joiner's narrow leaded light.
+        if 2 <= row <= 5:
+            for side in (-1,1):
+                wall_course(g,x+side*.155,front-.008,.132+row*.107,.115,.107,row,1,('ashlar','lime'))
+        else:
+            wall_course(g,x,front-.008,.132+row*.107,.419,.107,row,2,('ashlar','lime','stone'))
+    mullioned(g,x,front-.008,.355)
+    for yy in (-.496,.187,.876):
+        g.bevel_box(1.324,yy,.112,.14,.149,.158,'lime',.012)
+        hewn_log(g,(1.322,yy,.269),(1.322,yy,.928),.088,.076,7)
+        for sign in (-1,1):
+            if -.52 < yy+sign*.19 < .91:
+                g.stick((1.322,yy,.728),(1.322,yy+sign*.19,.918),.061,'honey')
+    g.box(1.326,.188,.906,.071,1.48,.07,'truss')
+    pitched_roof(g,.88,.181,.954,.973,1.53,.265,4,13,sides=(1,))
+
+
+def yard(g):
+    for yy in (-.522,.184,.912):
+        workshop_truss(g,yy)
+    for s in (-1,1):
+        xx=s*.92
+        g.box(xx,.218,.115,.104,1.53,.39,'coursed')
+        for row in range(3):
+            wall_course(g,xx+s*.057,.218,.118+row*.125,1.52,.125,row,6,
+                        ('lime','ashlar','mossstone'),s*pi/2)
+        g.box(xx,.206,1.27,.134,1.63,.13,'truss')
+        for yy in (-.52,.175,.91):
+            for sign in (-1,1):
+                if -.54<yy+sign*.257<1.00:
+                    g.stick((xx,yy,1.00),(xx,yy+sign*.258,1.294),.093,'honey',.096,6)
+    # The vent lantern has dark-slit louvres on both sides and a small protective slate roof.
+    pitched_roof(g,0,.213,1.343,2.168,1.70,.94,9,20)
+    g.box(0,.214,2.161,.319,1.52,.337,'truss')
+    for side in (-1,1):
+        for i in range(8):
+            yy=-.443+i*.191
+            g.box(side*.172,yy,2.289,.038,.039,.211,'honey')
+        for j in range(3):
+            g.box(side*.161,.215,2.306+j*.062,.046,1.47,.024,'honey')
+    pitched_roof(g,0,.214,2.504,.488,1.66,.161,3,16)
+    for yy in (-.606,1.039):
+        stepped_gable(g,yy)
+    joiners_aisle(g)
+    for i in range(11):
+        yy=-.938+i*.181
+        for side in (-1,1):
+            g.box(side*.224,yy,.105,.396,.173,.045,'truss' if i%4 else 'honey')
+    for xx in (-.442,.442):
+        g.box(xx,.018,.123,.044,2.147,.049,'ironwork')
+    # Open service hoist: the rope, hanging wheel and loose blanks identify the wheelwright.
+    hewn_log(g,(-1.153,-.854,.30),(-1.153,-.854,1.543),.145,.109,9)
+    g.bevel_box(-1.153,-.854,.101,.262,.254,.228,'lime',.022)
+    hewn_log(g,(-1.27,-.856,1.509),(-.524,-.853,1.553),.139,.11,8)
+    g.stick((-1.145,-.85,1.112),(-.79,-.85,1.55),.087,'honey',.073,6)
+    wheel(g,-.585,-.849,1.51,.071,'front',16)
+    for dx in (-.055,.055):
+        g.stick((-.585+dx,-.86,1.49),(-.585+dx,-.86,.879),.016,'rope',n=6)
+        g.stick((-.585+dx,-.86,.879),(-.585+dx*2.7,-.86,.756),.016,'rope',n=6)
+    wheel(g,-.585,-.856,.586,.254,'front',24)
     for i in range(4):
-        g.box(.894,-1.048+i*.085,.124,.682,.077,.037,'wood' if i%2 else 'oak')
-    for i,(x,y,z,r) in enumerate(((.671,-1.016,.274,.127),(.913,-1.006,.291,.148),
-                  (1.134,-.986,.267,.122),(.754,-.805,.272,.131),(1.004,-.790,.282,.139),
-                  (.832,-.918,.436,.137),(1.040,-.910,.422,.126))):
-        stone_ball(g,x,y,z,r,i)
-    # Iron-soled rafters, headstock keys and glowing lantern at the open work floor.
-    for x in (-.962,.748):
-        for y in (-.277,.63):
-            g.stick((x,y-.102,1.623),(x,y+.096,1.623),.071,'iron',n=8)
-            g.stick((x,y-.098,.602),(x,y+.099,.602),.057,'iron',n=7)
-    for i in range(9):
-        a=i*tau/9
-        xx,zz=.52+.571*cos(a),.84+.571*sin(a)
-        g.stick((xx,-.601,zz),(xx,-.614,zz),.029,'steeltrim',n=6)
-    circular_section(g,(.52,-.543,.84),.614,.589,.073,20,'iron')
-    lamp(g,.754,-.401,1.375)
-    # A sheathed beam waiting on the outer storage trestle. The forge bands are spaced
-    # irregularly where they grip the taper; both exposed ends keep real end grain.
-    for yy in (.112,.802):
-        for s in (-1,1):
-            hewn_log(g,(1.09+s*.174,yy,.087),(1.09+s*.088,yy,.325),.082,.064,6)
-        g.stick((.90,yy,.302),(1.28,yy,.301),.082,'wood')
-    hewn_log(g,(1.09,-.055,.395),(1.09,1.083,.388),.182,.161,10)
-    for yy in (.021,.894,.976):
-        g.stick((1.09,yy,.392),(1.09,yy+.048,.391),.183 if yy<.10 else .167,'iron',n=10)
-    for i in range(4):
-        g.stick((.984,-.513+i*.083,.110),(1.224,-.483+i*.083,.135),.046,'oak',n=5)
-    rack=Joinery()
-    for i in range(5):
-        rail=-.55+i*.192
-        rack.box(rail,0,0,.169,.112,.080,'sap' if i%2 else 'oak')
-        rack.stick((rail,-.029,.055),(rail+.022,-.04,.190),.035,'wood')
-    place(g,rack,-.17,1.20,.790)
+        x=.633+i*.165; y=-.769
+        wheel(g,x,y,.385,.273,'side',20)
+        circular_section(g,(x,y,.385),.28,.266,.038,20,'ironwork','side')
+    for z in (.195,.292,.393):
+        for i in range(3):
+            hewn_log(g,(.802+i*.101,-.24,z),(.802+i*.101,.56,z),.103,.093,8)
+    for i in range(3):
+        hewn_log(g,(-1.147,.074+i*.196,.19),(-1.147,.064+i*.196,.825),.139,.115,8)
+    g.box(.075,.272,.485,.84,.35,.065,'honey')
+    g.stick((-.207,.250,.569),(.375,.250,.569),.046,'truss',.038,8)
+    for xx in (-.283,.426):
+        for yy in (.144,.402):
+            g.box(xx,yy,.12,.055,.056,.366,'truss')
+    shield(g,.959,-.743,.798,.25,.371)
+    lamp(g,-.903,-.689,.855)
 
 
 RECIPES=(('blacksmith_west_europe_feudal',furnace),('siege_workshop_west_europe_castle',yard))
@@ -231,23 +461,18 @@ def build_mesh(name,recipe):
     reset_scene()
     g=Joinery()
     plot(g,3)
+    apron(g)
     recipe(g)
-    remove_buried_faces(g)
-    pigments=guild_palette() | royal_palette()
-    for tag,source in {'water':'lead','pale':'sap','adze':'oak','bark':'wood','cord':'linen',
-                       'steeltrim':'metal','plate':'iron','coal':'dusk'}.items():
-        pigments[tag]=pigments[source]
-    pigments['plate']=(pigments['metal'][0],(.32,.40,.43,1))
-    profiles=PROFILE | {'smoke':'masonry','limestone':'stone','water':'armour','pale':'endgrain',
-                        'bark':'bark','adze':'wood','rope':'rope','plate':'armour','coal':'granite',
-                        'steeltrim':'armour','charcoal_glow':'red_coal','flame_gold':'flame_core'}
+    pigments=guild_palette() | royal_palette() | palette({key:color for key,(color,_) in PAINT.items()})
+    profiles=PROFILE | {key:profile for key,(_,profile) in PAINT.items()} | {
+        'smoke':'masonry','limestone':'stone','charcoal_glow':'red_coal','flame_gold':'flame_core'}
     obj=g.object(name,pigments,ao=True)
     glows={}
-    if 'charcoal_glow' in g.materials:
-        for key,rgb,power in (('red_coal',(1,.053,.004),2.4),('flame_core',(1,.42,.033),2.8)):
+    if recipe is furnace:
+        for key,rgb,power in (('red_coal',(1,.088,.009),1.85),('flame_core',(1,.40,.034),2.15)):
             glows[key]=make_pbr_material('MAT_'+key.upper(),(*rgb,1),roughness=.82,
                                           emission_color=(*rgb,1),emission_strength=power)
-    finish_pbr(obj,[profiles[key] for key in g.materials],emissive_materials=glows)
+    finish_pbr(obj,[profiles[key] for key in g.materials],emissive_materials=glows,texture_size=1024)
     return obj
 
 
@@ -255,4 +480,5 @@ if __name__=='__main__':
     directory,only=generator_args()
     for name,recipe in selected_assets(RECIPES,only):
         build_mesh(name,recipe)
-        export_glb(str(directory/(name+'.glb')),export_vertex_color='ACTIVE',export_tangents=True)
+        export_glb(str(directory/(name+'.glb')),export_yup=True,export_vertex_color='ACTIVE',
+                   export_tangents=True,export_image_format='WEBP',export_image_quality=88)

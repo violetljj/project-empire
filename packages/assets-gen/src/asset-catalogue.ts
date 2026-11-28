@@ -314,6 +314,17 @@ export const catalogue = [
     civCastleBuilding('theodosian_bastion', 3, 'byzantine_med'),
     civCastleBuilding('obsidian_forge', 2, 'meso_sun'),
     civCastleBuilding('iron_rail_depot', 3, 'west_europe')),
+  ...from('gen_m18_age_evolution.py',
+    building('house_west_europe_imperial', 'house', 2, 'imperial'),
+    building('barracks_west_europe_imperial', 'barracks', 3, 'imperial'),
+    ...(['castle', 'imperial'] as const).flatMap(age => [
+      building('archery_range_west_europe_' + age, 'archery_range', 3, age),
+      building('stable_west_europe_' + age, 'stable', 3, age),
+    ]),
+    building('blacksmith_west_europe_imperial', 'blacksmith', 3, 'imperial'),
+    building('market_west_europe_imperial', 'market', 3, 'imperial'),
+    building('mill_castle', 'mill', 2, 'castle'),
+    building('watch_tower_imperial', 'watch_tower', 1, 'imperial')),
 ];
 
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);

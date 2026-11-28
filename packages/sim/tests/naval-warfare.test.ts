@@ -133,15 +133,16 @@ describe('coastal buildings and maritime economy', () => {
     sim.step([order(boat, tree), order(villager, fish)]);
     expect(boat.gatherTargetId).not.toBe(tree.id);
     expect(villager.gatherTargetId).not.toBe(fish.id);
+    const shoreStock = shoreFish.resourceRemaining!, deepStock = fish.resourceRemaining!;
     sim.step([order(villager, shoreFish), order(boat, fish)]);
-    until(sim, () => (shoreFish.resourceRemaining ?? 220) < 220, 220);
+    until(sim, () => shoreFish.resourceRemaining! < shoreStock, 220);
     sim.step([{ type: 'stop', playerId: 0, entityIds: [villager.id] }]);
     const food = owner.resources.food;
     until(sim, () => boat.action === 'returning', 900);
     expect(boat.carryAmount).toBe(15);
     expect(boat.dropOffTargetId).toBe(dock.id);
     until(sim, () => owner.resources.food >= food + 30, 1600);
-    expect(fish.resourceRemaining).toBeLessThanOrEqual(320 - 30);
+    expect(fish.resourceRemaining).toBeLessThanOrEqual(deepStock - 30);
     expect(onDomain(sim, boat, water)).toBe(true);
   });
 
@@ -214,12 +215,13 @@ describe('naval warfare and troop transport', () => {
     expect(milliToTile(entity(sim, 'dock', 1).x)).toBeGreaterThan(sim.map.width / 2);
     const fisheries = [0, 1].map(id => sim.entities.get(entity(sim, 'fishing_boat', id).gatherTargetId!)!);
     for (const fish of fisheries) expect(fish.defId).toBe('deep_fish');
+    const startingStocks = fisheries.map(fish => fish.resourceRemaining!);
     const fleetsThatFired = new Set<number>();
     until(sim, () => {
       for (const shot of sim.projectiles) {
         if (sim.getDefForEntity(sim.entities.get(shot.sourceEntityId)!).tags.includes('ship')) fleetsThatFired.add(shot.ownerId);
       }
-      return fleetsThatFired.size === 2 && fisheries.every(fish => fish.resourceRemaining! < 320);
+      return fleetsThatFired.size === 2 && fisheries.every((fish, i) => fish.resourceRemaining! < startingStocks[i]!);
     }, 200);
     expectReplay(sim, start());
   });

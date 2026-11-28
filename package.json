@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "pnpm --filter @empire/client dev",
     "mp:server": "tsx tools/mp-server/src/cli.ts",
+    "mp:host": "tsx tools/mp-server/src/cli.ts --static packages/client/dist",
     "build": "pnpm -r build",
     "typecheck": "tsc -b tsconfig.json",
     "test": "vitest run",

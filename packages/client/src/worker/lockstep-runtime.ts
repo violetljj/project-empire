@@ -12,13 +12,18 @@ const stepSim: Step = (engine, commands) => engine.step(commands);
 export class LockstepRuntime {
   readonly engine: SimEngine;
   private readonly seats: NetSeatState[];
-  private readonly pendingAI = new Set<number>();
+  private readonly legacyHandoffs = new Map<number, number>();
+  private readonly serverHandoffs: boolean;
+  private readonly queue: LockstepTurnBundle[] = [];
   private readonly turnTicks: number;
-  private nextTurn = 0;
+  private nextEnqueueTurn = 0;
+  private tickOffset = 0;
+  private remainingTicks = 0;
 
-  constructor(room: NetRoomState, readonly localPlayerId: number) {
+  constructor(room: NetRoomState, readonly localPlayerId: number, initialSeats?: NetSeatState[]) {
     const { config } = room;
-    this.seats = [...room.seats].sort((a, b) => a.seatIndex - b.seatIndex);
+    this.serverHandoffs = initialSeats !== undefined;
+    this.seats = [...(initialSeats ?? room.seats)].sort((a, b) => a.seatIndex - b.seatIndex);
     if (!this.seats.some(s => s.seatIndex === localPlayerId && s.occupant === 'human')) {
       throw new Error('联机对局缺少你的真人席位，请重新加入房间。');
     }
@@ -37,28 +42,72 @@ export class LockstepRuntime {
   }
 
   replaceDisconnectedSeat(seatIndex: number): void {
-    if (this.seats.some(s => s.seatIndex === seatIndex && s.occupant === 'human')) this.pendingAI.add(seatIndex);
+    if (this.serverHandoffs || this.legacyHandoffs.has(seatIndex)) return;
+    if (this.seats.some(s => s.seatIndex === seatIndex && s.occupant === 'human')) {
+      // A legacy notification belongs to the next wire turn, even if playback is several turns behind.
+      this.legacyHandoffs.set(seatIndex, this.nextEnqueueTurn);
+    }
+  }
+
+  get queuedTicks(): number { return this.remainingTicks; }
+  get currentTurnTicks(): number { return this.queue[0]?.ticks ?? this.turnTicks; }
+
+  enqueue(bundle: LockstepTurnBundle): boolean {
+    if (this.engine.officialResult || bundle.turn < this.nextEnqueueTurn) return false;
+    const startTick = this.engine.tick + this.remainingTicks;
+    if (bundle.turn !== this.nextEnqueueTurn || bundle.startTick !== startTick) {
+      throw new Error(`联机回合不连续：等待回合 ${this.nextEnqueueTurn}（tick ${startTick}），收到回合 ${bundle.turn}（tick ${bundle.startTick}）。`);
+    }
+    this.queue.push(bundle);
+    this.nextEnqueueTurn++;
+    this.remainingTicks += bundle.ticks ?? this.turnTicks;
+    return true;
+  }
+
+  private openingCommands(bundle: LockstepTurnBundle): SimCommand[] {
+    const commands = bundle.commands.filter(cmd => !cmd.type.startsWith('debug_'));
+    if (this.legacyHandoffs.size) {
+      for (const seat of this.seats) {
+        const id = seat.seatIndex;
+        if (this.legacyHandoffs.get(id) !== bundle.turn) continue;
+        this.legacyHandoffs.delete(id);
+        if (!this.engine.players.get(id)?.autopilotEnabled &&
+            !commands.some(cmd => cmd.type === 'set_player_autopilot' && cmd.playerId === id)) {
+          commands.push({ type: 'set_player_autopilot', playerId: id, enabled: true, mode: 'full', difficulty: seat.aiDifficulty });
+        }
+      }
+    }
+    return commands;
+  }
+
+  stepOneTick(advance: Step = stepSim, onHash?: HashReport): boolean {
+    const bundle = this.queue[0];
+    if (!bundle || this.engine.officialResult) return false;
+    advance(this.engine, this.tickOffset === 0 ? this.openingCommands(bundle) : []);
+    this.remainingTicks--;
+    if (++this.tickOffset === this.currentTurnTicks) {
+      this.queue.shift();
+      this.tickOffset = 0;
+    }
+    if (this.engine.officialResult) {
+      this.queue.length = this.remainingTicks = 0;
+    }
+    if (onHash && this.engine.tick % 30 === 0) onHash(this.engine.tick, this.engine.computeStateHash());
+    return true;
   }
 
   apply(bundle: LockstepTurnBundle, advance: Step = stepSim, onHash?: HashReport): boolean {
-    if (this.engine.officialResult || bundle.turn < this.nextTurn) return false;
-    if (bundle.turn !== this.nextTurn || bundle.startTick !== this.engine.tick) {
-      throw new Error(`联机回合不连续：等待回合 ${this.nextTurn}（tick ${this.engine.tick}），收到回合 ${bundle.turn}（tick ${bundle.startTick}）。`);
+    this.enqueue(bundle);
+    let advanced = false;
+    while (this.queue.length && this.queue[0]!.turn <= bundle.turn && this.stepOneTick(advance, onHash)) advanced = true;
+    return advanced;
+  }
+
+  fastForward(bundles: readonly LockstepTurnBundle[], onProgress?: (done: number, total: number) => void): void {
+    for (const [index, bundle] of bundles.entries()) {
+      this.apply(bundle);
+      const done = index + 1;
+      if (done % 40 === 0 || done === bundles.length) onProgress?.(done, bundles.length);
     }
-    // The engine records this standard handoff in the replay and installs StarterAIController
-    // at the same pre-command boundary for every participant, before the first AI decision.
-    const commands = bundle.commands.filter(cmd => !cmd.type.startsWith('debug_'));
-    for (const seat of this.seats) {
-      if (this.pendingAI.has(seat.seatIndex)) commands.push({ type: 'set_player_autopilot',
-        playerId: seat.seatIndex, enabled: true, mode: 'full', difficulty: seat.aiDifficulty });
-    }
-    this.pendingAI.clear();
-    for (let i = 0; i < this.turnTicks; i++) {
-      advance(this.engine, i === 0 ? commands : []);
-      if (onHash && this.engine.tick % 30 === 0) onHash(this.engine.tick, this.engine.computeStateHash());
-      if (this.engine.officialResult) break;
-    }
-    this.nextTurn++;
-    return true;
   }
 }

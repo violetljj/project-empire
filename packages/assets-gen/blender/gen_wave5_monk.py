@@ -1,163 +1,145 @@
-"""A travelling illuminator with a pleated habit, an open missal and a sun reliquary."""
-
+"""Seven-head abbey illuminator, with a layered cowl, travelling missal and gilt crozier."""
+import sys
 from math import cos, pi, sin, tau
 from pathlib import Path
-import sys
 
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common_utils import export_glb, make_pbr_material, reset_scene
-from generator_cli import generator_args, selected_assets
 from gen_elite_infantry import perform
-from hero_figures import BASE_PROFILE, COLORS, OPEN, braid, drape, face, limbs, pigments
-from pbr_craft import finish_pbr
-from unit_mesh import UnitMesh
+from gen_wave2_figures import adult_figure, export_adult, finish_adult
+from generator_cli import generator_args, selected_assets
+from hero_figures import OPEN, drape
+from m15_humanoid_craft import bead, piping
 
 
-def vestments(b):
-    # Pleats fan out below the cincture. The parted front clears the walking boots.
-    rings = []
-    for z, rx, ry, depth in [
-        (.079,.152,.122,.017), (.095,.153,.121,.017), (.223,.134,.106,.012),
-        (.344,.103,.080,.004), (.389,.111,.088,.004),
-        (.453,.138,.101,.008), (.479,.142,.089,.005), (.504,.083,.060,.002)
-    ]:
-        ring = []
-        for i in range(24):
-            a = i*tau/24
-            fold = depth*(cos(6*a+.52*z)+.18*cos(3*a-.7))
-            rise = max(0, (.30-z)/.221)*(.039*max(0,-sin(a))**5+.010*sin(3*a))
-            ring.append(((rx+fold)*cos(a),.004+(ry+fold)*sin(a),z+rise))
-        rings.append(ring)
-    b.sections(rings[:2], 'ochre', OPEN)
-    b.sections(rings[1:], 'oat', (False, True))
-    b.loft([(0,.002,.339,.109,.086),(0,.002,.35,.110,.087)], 'welt', 14, OPEN)
-
-    # Two embroidered stole ends are separate ribbons over the skirt pleats.
+def coat(m):
+    chest=m.brush('Chest')
+    rows=[(.071,.144,.100,.011),(.091,.142,.098,.011),(.17,.136,.090,.010),
+          (.26,.123,.081,.009),(.36,.109,.073,.008),(.466,.095,.066,.006),
+          (.533,.082,.056,.002),(.585,.084,.058,.003),(.663,.099,.065,.006),
+          (.746,.112,.069,.005),(.779,.109,.060,.003),(.810,.064,.046,.002)]
+    def point(row,a):
+        z,w,d,fold=row
+        pleat=fold*(cos(11*a+3*z)+.35*cos(6*a-z))
+        return Vector(((w+pleat)*sin(a),.006-(d+pleat)*cos(a),z+.005*cos(4*a)*max(0,1-z/.40)))
+    angles=[j*tau/40 for j in range(40)]
+    chest.sections([[point(row,a) for a in angles] for row in rows],'habit',OPEN)
     for s in (-1,1):
-        panels = []
-        for z,x,y,w in ((.495,.061,-.075,.012),(.453,.073,-.099,.016),
-                        (.348,.061,-.083,.016),(.245,.064,-.103,.019),(.164,.064,-.122,.020)):
-            panels.append([(s*x+t*w,y+.004*t*t,z-.004*(1-t*t)) for t in (-1,0,1)])
-        drape(b, panels, 'team')
-        braid(b, [row[0] for row in panels], .003, 'gilt')
-        for j in range(3):
-            x,y,z = panels[-1][j]
-            b.rod((x,y,z),(x+.002*s,y-.002,z-.022+.004*j),.003,.0015,'gilt',4)
-
-    cape = []
-    for radius, ry, z in ((.064,.061,.535),(.123,.086,.498),(.164,.110,.455),(.168,.114,.439)):
-        row = []
-        for i in range(17):
-            a = -1.13+(pi+2.26)*i/16
-            fold = (1-z/.54)*.036*cos(7*a)
-            row.append(((radius+fold)*cos(a),.007+(ry+fold)*sin(a),
-                        z-max(0,sin(a))*(.54-z)*.67))
-        cape.append(row)
-    drape(b, cape[:-1], 'madder')
-    drape(b, cape[-2:], 'ochre')
-    b.jewel((0,-.106,.467),(.012,.007,.015),'gilt')
-
-
-def cowl(head):
-    # The raised lip is open at the face; the seam sweeps back into a bent liripipe.
-    outline = [(-.044,.539),(-.085,.565),(-.095,.604),(-.090,.645),
-               (-.067,.681),(-.032,.702),(0,.709),(.032,.702),(.067,.681),
-               (.090,.645),(.095,.604),(.085,.565),(.044,.539),(0,.533)]
-    inner = [(x*.94,-.092-.043*(z-.54)/.17,.620+(z-.62)*.94) for x,z in outline]
-    lip = [(x*1.06,y+.004,.621+(z-.62)*1.08) for x,y,z in inner]
-    head.sections([inner,lip],'ochre',OPEN)
-    head.sections([lip,[(x*1.12,-.024,.620+(z-.62)*1.13) for x,z in outline],
-                   [(x*.99,.056,.629+(z-.62)*.93) for x,z in outline],
-                   [(x*.42,.118,.638+(z-.62)*.48) for x,z in outline],
-                   [(x*.10,.132,.589+(z-.62)*.15) for x,z in outline]],'madder',(False,True))
+        def panel(z,w,d):
+            return [(s*x,-d+.004*(x/.065)**2,z) for x in (w-.017,w,w+.017)]
+        stripe=[panel(z,w,d) for z,w,d in
+                ((.776,.049,.066),(.726,.070,.059),(.640,.052,.063),(.541,.043,.058),
+                 (.44,.048,.070),(.315,.050,.086),(.191,.054,.099),(.142,.055,.107))]
+        drape(chest,stripe,'team')
+        for j in (0,-1):
+            piping(chest,[r[j] for r in stripe],.0018,'gold',5)
+        for z,x,y in ((.689,.062,-.062),(.438,.047,-.071),(.272,.051,-.092),(.186,.054,-.102)):
+            x*=s
+            piping(chest,[(x,y-.001,z-.014),(x,y-.002,z+.014)],.0023,'gold',6)
+            piping(chest,[(x-.010,y-.001,z+.003),(x+.010,y-.001,z+.003)],.0021,'gold',6)
+        for j in range(7):
+            x=s*(.039+.005*j)
+            chest.rod((x,-.106,.14),(x,-.108,.121+.002*(j%3)),.0018,.0013,'gold',5)
+    # Double twisted cincture, with a loose rope end and knotted tassel.
+    for strand in (0,pi):
+        line=[]
+        for j in range(93):
+            a=tau*j/92
+            ripple=.0025*cos(14*a+strand)
+            line.append(((.088+ripple)*sin(a),.006-(.065+ripple)*cos(a),.541+.0025*sin(14*a+strand)-.006*cos(a)))
+        piping(chest,line,.003,'cord',6)
     for s in (-1,1):
-        head.loft([(s*.020,-.072,.503,.013,.017),(s*.028,-.077,.519,.028,.028),
-                   (s*.045,-.069,.539,.031,.034),(s*.063,-.050,.571,.020,.032)],
-                  'salt',7)
+        path=[(s*.006,-.067,.537),(s*.012,-.074,.514),(s*.009,-.078,.491),
+              (s*.011,-.083,.451),(s*.009,-.085,.395+.013*s)]
+        piping(chest,path,.0034,'cord',6)
+        bead(chest,path[-1],(.005,.005,.008),'cord',8)
+    # A closed book, recessed page block, metal bosses and a flexible belt strap.
+    center=Vector((.100,-.028,.448))
+    def rect(x,y,z,w,h,tag,th):
+        chest.plate([center+Vector((x,y+u,z+v)) for u,v in ((-w,-h),(w,-h),(w,h),(-w,h))],(th,0,0),tag)
+    rect(.010,0,0,.037,.045,'linen',.013)
+    for x in (0,.020): rect(x,0,0,.040,.048,'darkleather',.005)
+    for v in (-1,1):
+        for u in (-1,1):
+            bead(chest,center+Vector((.024,u*.031,v*.037)),(.002,.003,.003),'brass',8)
+    piping(chest,[(.083,-.023,.548),(.101,-.024,.523),(.111,-.027,.493)],.005,'leather',6)
 
 
-def missal(b):
-    # Split page blocks and two slightly cambered parchment leaves catch the top light.
-    def page(s,u,v):
-        return Vector((.164+s*.078*u,-.163+.120*v+.006*u,
-                       .435+.055*v+.017*u+.009*sin(pi*u)))
+def cowl(m):
+    chest=m.brush('Chest'); head=m.brush('Head')
+    angles=[i*tau/48 for i in range(48)]
+    chest.sections([[((w+.004*cos(9*a))*sin(a),.010-(d+.004*cos(9*a))*cos(a),
+                      z+.010*cos(4*a)-.016*max(0,-cos(a))) for a in angles]
+                    for z,w,d in ((.727,.153,.105),(.739,.154,.105),(.759,.138,.101),
+                                  (.781,.122,.090),(.798,.094,.074),(.821,.078,.064),(.842,.063,.052))],'russet',OPEN)
     for s in (-1,1):
-        corners = [page(s,0,0),page(s,1,0),page(s,1,1),page(s,0,1)]
-        b.plate([p-Vector((0,0,.009)) for p in corners],(0,0,-.005),'madder')
-        b.plate(corners,(0,0,-.008),'gilt')
-        rows = [[page(s,u,v)+Vector((0,0,.001)) for u in (0,.48,1)] for v in (0,1)]
-        drape(b,rows,'quill')
-        for j in range(4):
-            v=.23+.16*j
-            start=.17 if s>0 or j<2 else .40
-            end=.84 if j!=1 else .68
-            line = [[page(s,u,t)+Vector((0,0,.0025)) for u in (start,.49,end)]
-                    for t in (v,v+.023)]
-            drape(b,line,'madder' if j==3 else 'welt')
-        if s<0:
-            b.jewel(page(s,.23,.67)+Vector((0,0,.003)),(.008,.007,.004),'gilt')
-    b.plate([(.174,-.165,.438),(.185,-.165,.440),(.185,-.183,.415),(.174,-.181,.418)],
-            (0,.001,0),'madder')
+        # Wide bell sleeves conceal the gauntlet cut of the base mesh.
+        b=m.brush('Fore.'+sides[s])
+        elbow=m.bones['Fore.'+sides[s]][0]
+        palm=GRIPS[sides[s]]
+        axis=(palm-elbow).normalized()
+        u=axis.cross(Vector((0,1,0))).normalized();v=axis.cross(u)
+        circle=[j*tau/20 for j in range(20)]
+        b.sections([[elbow.lerp(palm,t)+(w+.002*cos(6*a))*(u*cos(a)+v*sin(a)) for a in circle]
+                    for t,w in ((-.05,.034),(.09,.038),(.32,.044),(.54,.046),(.79,.049),(.88,.049))],'habit',OPEN)
+    # Elliptical rim is open to the face. Its shadow deepens at the temples.
+    contour=[(-.030,.840),(-.047,.848),(-.059,.879),(-.062,.911),(-.057,.937),
+             (-.042,.960),(-.018,.976),(0,.980),(.018,.976),(.042,.960),(.057,.937),
+             (.062,.911),(.059,.879),(.047,.848),(.03,.840),(0,.833)]
+    rim=[(x,-.066-.017*(z-.84)/.14,z) for x,z in contour]
+    head.sections([[(x*.94,y+.004,.909+(z-.909)*.955) for x,y,z in rim],rim],'darkleather',OPEN)
+    loops=[rim]
+    for y,scale_x,scale_z,mid in ((-.051,1.16,1.10,.910),(-.024,1.19,1.12,.909),(.015,1.16,1.10,.905),
+                                  (.056,1.02,.94,.902),(.081,.78,.74,.899),(.103,.38,.45,.890),
+                                  (.115,.08,.12,.860)):
+        loops.append([(x*scale_x,y+.002*cos(z*60),mid+(z-.91)*scale_z) for x,z in contour])
+    head.sections(loops,'russet',(False,True))
+    piping(head,[*rim,rim[0]],.0024,'habit',6)
+    for j in range(9):
+        x=(j-4)/4; y=-.063+.023*x*x
+        head.loft([(x*.023,y+.007,.824+.020*abs(x),.002,.002),
+                   (x*.029,y-.004,.844+.014*abs(x),.008,.009),(x*.040,y,.867+.012*x*x,.010,.009)],
+                  'salt' if j%3 else 'beard',7)
 
 
-def reliquary(b):
-    grip = Vector((-.169,-.105,.419))
-    axis = Vector((-.065,-.075,1)).normalized()
-    socket = grip+axis*.281
-    b.rod(grip-axis*.306,socket,.010,.012,'bark',8)
-    b.rod(grip-axis*.306,grip-axis*.278,.012,.011,'gilt',7)
-    b.rod(socket-axis*.045,socket,.017,.013,'gilt',8)
-    center = socket+axis*.062
-    def point(a, r):
-        return center+Vector((r*cos(a),r*.20*cos(a),r*sin(a)))
-    hoop = [point(tau*i/16,.060) for i in range(17)]
-    braid(b,hoop,.005,'gilt')
-    # Four pierced petals surround one amber cut stone. Open sky separates the tips.
-    for i in range(4):
-        a = pi/2*i
-        petal = [point(a,.015),point(a-.32,.035),point(a,.056),
-                 point(a+.32,.035),point(a,.015)]
-        middle = [p.lerp(center,.10)+Vector((0,-.002,0)) for p in petal]
-        drape(b,[petal,middle],'gilt')
-        b.jewel(point(a,.062),(.006,.006,.008),'glory')
-    b.jewel(center,(.021,.012,.025),'glory')
+def crozier(m):
+    b=m.brush('Hand.R')
+    grip=GRIPS['R']; x,y,_=grip
+    def at(z): return Vector((x,y,z))
+    b.rod(at(.036),at(.927),.008,.009,'brass',12)
+    for z in (.045,.496,.559,.887,.913,.933):
+        bead(b,at(z),(.012,.012,.008),'gold',9)
+    # A tapered volute folds back on itself around the suspended blue reliquary.
+    center=at(.979)+Vector((.035,0,0))
+    path=[]
+    for j in range(48):
+        t=j/47
+        a=pi+tau*t*1.04
+        radius=.043*(1-.63*t)
+        path.append(center+Vector((radius*cos(a),0,radius*sin(a))))
+    piping(b,[at(.924),at(.947),path[0],*path[1:]],.0054,'gold',9)
+    bead(b,center+Vector((.001,0,0)),(.009,.007,.012),'enamel',10)
+    for sign in (-1,1):
+        piping(b,[center+Vector((xoff*sign,0,z)) for xoff,z in ((0,-.025),(.014,-.010),(.010,.001),(0,.009))],.002,'gold',6)
+
+
+sides={-1:'R',1:'L'}
+GRIPS={'R':Vector((-.153,-.101,.534)), 'L':Vector((.157,-.040,.435))}
 
 
 def build():
-    reset_scene()
-    mesh = UnitMesh('monk')
-    pigments(mesh)
-    light = make_pbr_material('MAT_VOTIVE_GOLD',(.96,.49,.08,1),roughness=.34,
-                              emission_color=(1,.49,.09,1),emission_strength=1.8)
-    mesh.palette['glory'] = light
-    mesh.bone('Root',(0,0,0))
-    mesh.bone('Chest',(0,0,.295),'Root')
-    mesh.bone('Head',(0,0,.530),'Chest')
-    vestments(mesh.brush('Chest'))
-    head = mesh.brush('Head')
-    face(head,True)
-    cowl(head)
-    for index in mesh.groups['Head']:
-        v=mesh.vertices[index]
-        y, z = v.y, v.z-.535
-        v.y = y*.985+z*.174-.013
-        v.z = .541-y*.174+z*.985
-    limbs(mesh,'monk',0)
-    missal(mesh.brush('Fore.L'))
-    reliquary(mesh.brush('Fore.R'))
-    rig = mesh.assemble()
-    surfaces = BASE_PROFILE | {k:v[1] for k,v in COLORS.items()} | {'gilt':'gold','glory':'glory'}
-    finish_pbr(rig.children[0],[surfaces[m] for m in mesh.face_materials],
-               emissive_materials={'glory':light})
+    dyes={'habit':('cloth',(.23,.126,.066)),'russet':('cloth',(.30,.090,.042)),
+          'cord':('rope',(.67,.50,.28)),'enamel':('glazed_tile',(.021,.109,.206))}
+    mesh,profiles=adult_figure('monk',GRIPS,dyes,'habit','habit','leather')
+    coat(mesh); cowl(mesh); crozier(mesh)
+    rig=finish_adult(mesh,profiles,GRIPS)
     perform(rig,'monk')
     return rig
 
 
 if __name__=='__main__':
-    output, only = generator_args()
-    for name in selected_assets(('monk',), only, key=str):
+    destination,only=generator_args()
+    for name in selected_assets(('monk',),only,key=str):
         build()
-        export_glb(str(output/(name+'.glb')),rigid_parts=True,export_animation_mode='ACTIONS',
-                   export_skins=True,export_force_sampling=False,export_tangents=True,export_vertex_color='ACTIVE')
+        export_adult(destination,name)

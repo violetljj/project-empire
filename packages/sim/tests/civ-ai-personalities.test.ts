@@ -168,7 +168,7 @@ it('assigns every starting villager a legal job on the first casual and standard
     const sim = new SimEngine(registry, { seed, map, players: ['aegis_kingdom', 'steppe_khanate'].map((civId, playerId) =>
       ({ playerId, civId, team: playerId, name: civId, colorIndex: playerId, isAI: false })) });
     const start = sim.getPlayerView(0), crew = start.ownEntities.filter(e => registry.getEntity(e.defId).gatherer);
-    expect(crew).toHaveLength(3);
+    expect(crew).toHaveLength(4);
     expect(crew.every(w => w.action === 'idle')).toBe(true);
     sim.setAIController(0, new HierarchicalAIController(level, registry));
     sim.step();

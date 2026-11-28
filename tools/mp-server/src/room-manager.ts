@@ -1,19 +1,20 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import {
-  ClientNetMessageSchema, NetRoomConfigSchema,
-  type ClientNetMessage, type NetRoomState, type NetSeatState, type ServerNetMessage, type SimCommand,
+  ClientNetMessageSchema, LOCKSTEP_PROTOCOL_VERSION, NetRoomConfigSchema,
+  type ClientNetMessage, type NetRoomState, type NetSeatState, type ServerNetMessage,
 } from '../../../packages/contracts/dist/index.js';
 import { BASE_CONTENT_PACK } from '../../../packages/data/dist/index.js';
+import { RoomLockstep } from './room-lockstep.js';
 
 type Send = (message: ServerNetMessage) => void;
 type Session = { id: string; send: Send; chatTimes: number[]; membership?: { room: Room; seat: NetSeatState } };
 type Room = {
   state: NetRoomState;
   members: Map<number, Session>;
-  nextTurn: number;
-  submissions: Map<number, SimCommand[]>;
+  tokens: Map<number, string>;
+  match?: RoomLockstep;
   hashes: Map<number, { values: Map<number, number>; warned: boolean }>;
-  timeout?: NodeJS.Timeout;
+  emptyDeadline?: NodeJS.Timeout;
 };
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -31,15 +32,29 @@ function broadcast(room: Room, message: ServerNetMessage): void {
 }
 
 function publishSeats(room: Room, type: 'room_state' | 'match_started' = 'room_state'): void {
+  const state = structuredClone(room.state);
   for (const [yourSeatIndex, member] of room.members) {
-    member.send({ type, room: room.state, yourSeatIndex });
+    member.send({ type, room: state, yourSeatIndex, reconnectToken: room.tokens.get(yourSeatIndex),
+      ...(type === 'match_started' && { initialSeats: room.match!.initialSeats }) });
   }
+}
+
+function openSeat(seatIndex: number): NetSeatState {
+  return { seatIndex, occupant: 'open', name: '空位', civId: civIds[seatIndex % civIds.length]!,
+    team: seatIndex, aiDifficulty: 'standard', ready: false, connected: false };
 }
 
 function assignSeat(room: Room, seat: NetSeatState, member: Session, name: string): void {
   Object.assign(seat, { occupant: 'human', clientId: member.id, name, ready: false, connected: true });
   member.membership = { room, seat };
   room.members.set(seat.seatIndex, member);
+  room.tokens.set(seat.seatIndex, randomUUID());
+}
+
+function resetGuestReadiness(room: Room): void {
+  for (const seat of room.state.seats) {
+    if (seat.occupant === 'human' && seat.clientId !== room.state.hostClientId) seat.ready = false;
+  }
 }
 
 function changeSeat(
@@ -47,16 +62,26 @@ function changeSeat(
 ): void {
   const target = room.state.seats[message.seatIndex];
   if (!target) return error(member, 'invalid_seat', '席位不存在。');
-  const hostConfiguresBot = member.id === room.state.hostClientId && target.occupant !== 'human';
-  if (target !== mine && !hostConfiguresBot) return error(member, 'forbidden', '无权调整这个席位。');
-  if (!hostConfiguresBot && (message.occupant !== undefined || message.aiDifficulty !== undefined)) {
+  const host = member.id === room.state.hostClientId;
+  if (!host && message.team !== undefined && room.state.config.lockTeams) {
+    return error(member, 'forbidden', '当前由房主统一分配队伍。');
+  }
+  if (!host && target !== mine) return error(member, 'forbidden', '无权调整这个席位。');
+  if ((!host || target.occupant === 'human') && (message.occupant !== undefined || message.aiDifficulty !== undefined)) {
     return error(member, 'forbidden', '仅房主可设置空位或电脑席位。');
+  }
+  if ((message.ready !== undefined && target !== mine) ||
+      (message.civId !== undefined && target !== mine && target.occupant === 'human')) {
+    return error(member, 'forbidden', '真人只能自行选择文明与确认准备。');
   }
   if (message.civId !== undefined && !civIds.includes(message.civId)) {
     return error(member, 'invalid_civ', '文明不存在。');
   }
   if (message.civId !== undefined) target.civId = message.civId;
-  if (message.team !== undefined) target.team = message.team;
+  if (message.team !== undefined && target.team !== message.team) {
+    target.team = message.team;
+    if (host && target !== mine && target.occupant === 'human') resetGuestReadiness(room);
+  }
   if (message.aiDifficulty !== undefined) target.aiDifficulty = message.aiDifficulty;
   if (message.occupant !== undefined) {
     target.occupant = message.occupant;
@@ -93,7 +118,7 @@ export class RoomManager {
   connect(send: Send) {
     const session: Session = { id: randomUUID(), send, chatTimes: [] };
     let connected = true;
-    send({ type: 'welcome', clientId: session.id, serverVersion: '1' });
+    send({ type: 'welcome', clientId: session.id, serverVersion: '2', protocolVersion: LOCKSTEP_PROTOCOL_VERSION });
     return {
       receive: (text: string): void => {
         if (!connected) return;
@@ -114,7 +139,8 @@ export class RoomManager {
 
   close(): void {
     for (const room of this.rooms.values()) {
-      clearTimeout(room.timeout);
+      room.match?.close();
+      clearTimeout(room.emptyDeadline);
       for (const member of room.members.values()) member.membership = undefined;
       room.members.clear();
     }
@@ -129,13 +155,10 @@ export class RoomManager {
     do {
       roomCode = Array.from({ length: 6 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
     } while (this.rooms.has(roomCode));
-    const seats = Array.from({ length: message.seatCount }, (_, seatIndex): NetSeatState => ({
-      seatIndex, occupant: 'open', name: '空位', civId: civIds[seatIndex % civIds.length]!,
-      team: seatIndex, aiDifficulty: 'standard', ready: false, connected: false,
-    }));
+    const seats = Array.from({ length: message.seatCount }, (_, index) => openSeat(index));
     const room: Room = {
       state: { roomCode, hostClientId: member.id, phase: 'lobby', seats, config },
-      members: new Map(), submissions: new Map(), nextTurn: 1, hashes: new Map(),
+      members: new Map(), tokens: new Map(), hashes: new Map(),
     };
     this.rooms.set(roomCode, room);
     assignSeat(room, seats[0]!, member, message.playerName);
@@ -153,74 +176,112 @@ export class RoomManager {
     publishSeats(room);
   }
 
-  private leave(member: Session): void {
+  private reconnect(member: Session, message: Extract<ClientNetMessage, { type: 'reconnect_room' }>): void {
+    if (member.membership) return error(member, 'already_in_room', '请先离开当前房间。');
+    const room = this.rooms.get(message.roomCode.toUpperCase());
+    if (!room) return error(member, 'room_not_found', '房间不存在。');
+    const seat = room.state.seats.find(s => room.tokens.get(s.seatIndex) === message.reconnectToken);
+    if (!seat) return error(member, 'invalid_token', '重连凭证无效或席位已释放。');
+
+    const previous = room.members.get(seat.seatIndex);
+    if (previous) {
+      previous.membership = undefined;
+      previous.send({ type: 'kicked', reason: '此席位已在新连接恢复。' });
+    }
+    if (!room.members.size || previous?.id === room.state.hostClientId) room.state.hostClientId = member.id;
+    clearTimeout(room.emptyDeadline);
+    room.members.set(seat.seatIndex, member);
+    member.membership = { room, seat };
+    seat.clientId = member.id;
+    delete seat.rttMs;
+    const match = room.match;
+    if (match) {
+      match.reclaim(seat);
+      member.send({ type: 'reconnect_snapshot', room: structuredClone(room.state),
+        initialSeats: match.initialSeats, yourSeatIndex: seat.seatIndex, reconnectToken: message.reconnectToken,
+        bundles: [...match.bundles], currentTurn: match.nextTurn });
+    }
+    broadcast(room, { type: 'player_reconnected', seatIndex: seat.seatIndex, name: seat.name });
+    publishSeats(room);
+    match?.syncAfterReconnect();
+  }
+
+  private removeRoom(room: Room): void {
+    clearTimeout(room.emptyDeadline);
+    room.match?.close();
+    this.rooms.delete(room.state.roomCode);
+  }
+
+  private leave(member: Session, explicit = false): void {
     if (!member.membership) return;
     const { room, seat } = member.membership;
     member.membership = undefined;
     room.members.delete(seat.seatIndex);
-    room.submissions.delete(seat.seatIndex);
     delete seat.clientId;
+    delete seat.rttMs;
     seat.connected = false;
     seat.ready = false;
-    if (room.members.size === 0) {
-      clearTimeout(room.timeout);
-      this.rooms.delete(room.state.roomCode);
-      return;
-    }
-    if (room.state.hostClientId === member.id) {
+    if (!room.members.size) {
+      const graceMs = room.state.config.reconnectGraceSec * 1000;
+      if (!room.match || !graceMs || explicit) return this.removeRoom(room);
+      // Keep a briefly empty match reclaimable without running an AI-only simulation forever.
+      room.emptyDeadline = setTimeout(() => this.removeRoom(room), graceMs).unref();
+    } else if (room.state.hostClientId === member.id) {
       room.state.hostClientId = room.members.get(Math.min(...room.members.keys()))!.id;
     }
-    if (room.state.phase === 'lobby') {
+    if (room.match) {
+      room.match.disconnect(seat, !explicit);
+    } else {
+      room.tokens.delete(seat.seatIndex);
       seat.occupant = 'open';
       seat.name = '空位';
       publishSeats(room);
-      return;
     }
-    seat.occupant = 'ai';
-    broadcast(room, { type: 'player_disconnected', seatIndex: seat.seatIndex, replacedByAI: true });
-    publishSeats(room);
-    this.advanceIfReady(room);
   }
 
-  private start(room: Room): void {
+  private start(room: Room, member: Session): void {
+    if (room.state.seats.some(s => s.occupant === 'human' && s.clientId !== member.id && !s.ready)) {
+      return error(member, 'not_ready', '请等待所有队员重新确认准备。');
+    }
     for (const seat of room.state.seats) {
       if (seat.occupant === 'open') {
         seat.occupant = 'ai';
         seat.name = '电脑';
       }
     }
-    room.state.phase = 'playing';
-    publishSeats(room, 'match_started');
-    broadcast(room, { type: 'turn_bundle', bundle: { turn: 0, startTick: 0, commands: [] } });
-    this.armDeadline(room);
-  }
-
-  private armDeadline(room: Room): void {
-    clearTimeout(room.timeout);
-    room.timeout = setTimeout(() => {
-      // Snapshot the missing submissions before a departure can release the barrier.
-      const missing = [...room.members].filter(([index]) => !room.submissions.has(index));
-      for (const [, member] of missing) {
-        error(member, 'turn_timeout', '回合超时，席位已交给电脑。');
-        this.leave(member);
+    const match = new RoomLockstep(room.state, msg => broadcast(room, msg), index => {
+      const silent = room.members.get(index);
+      if (silent) {
+        error(silent, 'turn_timeout', '回合超时，请重新连接房间。');
+        this.leave(silent);
       }
-    }, this.turnTimeoutMs).unref();
-  }
-
-  private advanceIfReady(room: Room): void {
-    if (room.members.size === 0 || room.submissions.size !== room.members.size) return;
-    const commands = room.state.seats.flatMap((seat) => room.submissions.get(seat.seatIndex) ?? []);
-    const turn = room.nextTurn++;
-    room.submissions.clear();
-    broadcast(room, { type: 'turn_bundle', bundle: { turn, startTick: turn * room.state.config.turnTicks, commands } });
-    this.armDeadline(room);
+    }, () => publishSeats(room), this.turnTimeoutMs);
+    room.match = match;
+    match.prepareStart();
+    publishSeats(room, 'match_started');
+    match.start();
   }
 
   private handle(member: Session, message: ClientNetMessage): void {
-    if (message.type === 'ping') return member.send({ type: 'pong', sentAt: message.sentAt });
+    if (message.type === 'ping') {
+      member.send({ type: 'pong', sentAt: message.sentAt });
+      if (member.membership && message.rttMs !== undefined) {
+        const { room, seat } = member.membership;
+        if (seat.rttMs !== message.rttMs) {
+          seat.rttMs = message.rttMs;
+          if (room.state.phase === 'lobby') publishSeats(room);
+        }
+      }
+      return;
+    }
+    if ('protocolVersion' in message && message.protocolVersion !== undefined &&
+        message.protocolVersion !== LOCKSTEP_PROTOCOL_VERSION) {
+      return error(member, 'version_mismatch', '客户端与房间服协议版本不一致，请刷新或同步版本。');
+    }
     if (message.type === 'create_room') return this.create(member, message);
     if (message.type === 'join_room') return this.join(member, message);
-    if (message.type === 'leave_room') return this.leave(member);
+    if (message.type === 'reconnect_room') return this.reconnect(member, message);
+    if (message.type === 'leave_room') return this.leave(member, true);
     if (!member.membership) return error(member, 'not_in_room', '请先加入房间。');
     const { room, seat } = member.membership;
     if (message.type === 'chat') {
@@ -234,28 +295,48 @@ export class RoomManager {
       return broadcast(room, { type: 'chat', seatIndex: seat.seatIndex, senderName: seat.name, text });
     }
     if (message.type === 'turn_commands' || message.type === 'hash_report') {
-      if (room.state.phase !== 'playing') return error(member, 'wrong_phase', '对局尚未开始。');
+      if (!room.match) return error(member, 'wrong_phase', '对局尚未开始。');
       if (message.type === 'hash_report') return reportHash(room, seat.seatIndex, message.tick, message.stateHash);
-      if (message.turn !== room.nextTurn) return error(member, 'wrong_turn', '指令回合过期或超前。');
-      if (room.submissions.has(seat.seatIndex)) return error(member, 'duplicate_turn', '此回合已提交。');
-      if (message.commands.some((cmd) => cmd.playerId !== seat.seatIndex)) {
-        return error(member, 'invalid_player_id', '指令玩家与发送席位不符。');
-      }
-      if (message.commands.some((cmd) => cmd.type.startsWith('debug_'))) {
-        return error(member, 'forbidden', '联机对局禁用调试指令。');
-      }
-      room.submissions.set(seat.seatIndex, message.commands);
-      return this.advanceIfReady(room);
+      const issue = room.match.submit(seat.seatIndex, message.turn, message.commands);
+      if (issue) error(member, issue.code, issue.message);
+      return;
+    }
+    if (message.type !== 'update_seat' && room.state.hostClientId !== member.id) {
+      return error(member, 'forbidden', '仅房主可操作。');
+    }
+    if (message.type === 'set_match_pause' || message.type === 'set_match_speed' || message.type === 'force_ai_takeover') {
+      if (!room.match) return error(member, 'wrong_phase', '对局尚未开始。');
+      if (message.type === 'set_match_pause') return room.match.setHostPaused(message.paused);
+      if (message.type === 'set_match_speed') return room.match.setSpeed(message.speed);
+      const target = room.state.seats[message.seatIndex];
+      if (!target || !room.match.forceTakeover(target)) return error(member, 'invalid_seat', '该席位未在等待重连。');
+      return;
     }
     if (room.state.phase !== 'lobby') return error(member, 'wrong_phase', '对局开始后不可更改大厅。');
     if (message.type === 'update_seat') return changeSeat(room, member, seat, message);
-    if (room.state.hostClientId !== member.id) return error(member, 'forbidden', '仅房主可操作。');
-    if (message.type === 'start_match') return this.start(room);
-    if (message.config.templateId !== undefined && !maps.has(message.config.templateId)) {
-      return error(member, 'invalid_map', '地图模板不存在。');
+    if (message.type === 'start_match') return this.start(room, member);
+    if (message.type === 'kick_seat' || message.type === 'transfer_host') {
+      const target = room.members.get(message.seatIndex);
+      if (!target || target === member) return error(member, 'invalid_seat', '请选择另一位已连接的真人队员。');
+      if (message.type === 'kick_seat') {
+        target.send({ type: 'kicked', reason: '你已被房主请出房间。' });
+        return this.leave(target, true);
+      }
+      room.state.hostClientId = target.id;
+    } else if (message.type === 'resize_room') {
+      const { seats } = room.state;
+      if (seats.slice(message.seatCount).some(s => s.occupant === 'human')) {
+        return error(member, 'seat_occupied', '缩减席位将移除真人队员，请先移出该队员。');
+      }
+      seats.splice(message.seatCount);
+      while (seats.length < message.seatCount) seats.push(openSeat(seats.length));
+    } else {
+      if (message.config.templateId !== undefined && !maps.has(message.config.templateId)) {
+        return error(member, 'invalid_map', '地图模板不存在。');
+      }
+      Object.assign(room.state.config, message.config);
+      resetGuestReadiness(room);
     }
-    Object.assign(room.state.config, message.config);
-    for (const other of room.state.seats) if (other !== seat) other.ready = false;
     publishSeats(room);
   }
 }

@@ -62,7 +62,9 @@ describe('M7 age branches, edicts and siege tactics', () => {
     const before = own(sim, 'villager').length;
     const wood = p.resources.wood;
     const woodRate = () => sim.getDefForEntity(worker).gatherer!.gatherPerTickMilli.wood!;
-    const baseRate = woodRate();
+    // The charter is applied and rounded before the agrarian policy's timber penalty.
+    const baseRate = registry.getEntity('villager').gatherer!.gatherPerTickMilli.wood!;
+    const charterRate = Math.round(Math.round(baseRate * 1.1) * .85);
     const promote = (targetAge: 'feudal' | 'castle', branchId?: string): Extract<SimCommand, { type: 'advance_age' }> => ({
       type: 'advance_age', playerId: 0, buildingId: tc.id, targetAge, branchId,
     });
@@ -71,7 +73,7 @@ describe('M7 age branches, edicts and siege tactics', () => {
     step(sim, 2);
     expect(p.chosenAgeBranches?.feudal).toBe('feudal_eco_charter');
     expect([p.resources.wood - wood, own(sim, 'villager').length - before, p.prestige]).toEqual([150, 2, 15]);
-    expect(woodRate()).toBe(Math.round(baseRate * 1.1));
+    expect(woodRate()).toBe(charterRate);
 
     const scout = own(sim, 'scout_cavalry')[0]!;
     const hp = scout.maxHp;
@@ -82,7 +84,7 @@ describe('M7 age branches, edicts and siege tactics', () => {
     expect(scout.hp).toBe(scout.maxHp - 5);
     expect(own(sim, 'militia')).toHaveLength(2);
     expect(own(sim, 'knight')).toHaveLength(0);
-    expect(woodRate()).toBe(Math.round(baseRate * 1.1));
+    expect(woodRate()).toBe(charterRate);
     expect(sim.getRenderSnapshot(0).players[0]?.chosenAgeBranches).toEqual({
       feudal: 'feudal_eco_charter', castle: 'castle_citadel_order',
     });

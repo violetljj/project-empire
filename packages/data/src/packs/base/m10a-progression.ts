@@ -188,7 +188,7 @@ export const M10A_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'gold',
-      initialAmount: 1800,
+      initialAmount: 5400,
       maxGatherers: 5,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -219,7 +219,7 @@ export const M10A_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'stone',
-      initialAmount: 1400,
+      initialAmount: 3500,
       maxGatherers: 5,
       clearsObstacleOnDeplete: true,
       isFarm: false,

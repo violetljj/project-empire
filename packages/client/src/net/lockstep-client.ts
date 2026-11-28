@@ -1,12 +1,12 @@
 import {
-  SIM_TICK_MS, ServerNetMessageSchema,
-  type ClientNetMessage, type ServerNetMessage, type SimCommand,
+  LOCKSTEP_PIPELINE_DEPTH, LOCKSTEP_PROTOCOL_VERSION, SIM_TICK_MS, ServerNetMessageSchema,
+  type ClientNetMessage, type NetRoomState, type ServerNetMessage, type SimCommand,
 } from '@empire/contracts';
 
 interface LockstepEvents {
   onMessage(message: ServerNetMessage): void;
   onLatency(milliseconds: number): void;
-  onDisconnect(reason: string): void;
+  onDisconnect(reason: string, retryable?: boolean): void;
 }
 
 const connectionHelp = '无法连接房间服。请检查地址，或在项目目录运行 pnpm mp:server 后重试。';
@@ -16,14 +16,23 @@ export class LockstepClient {
   private cancelOpening?: () => void;
   private heartbeat?: ReturnType<typeof setInterval>;
   private flushTimer?: ReturnType<typeof setTimeout>;
-  private turnMs = 0;
-  private nextTurn = 0;
-  private nextDeadline = 0;
-  private lastSentTurn = -1;
+  private defaultTicks = 0;
+  private effectiveTicks = 0;
+  private depth = LOCKSTEP_PIPELINE_DEPTH;
+  private speed = 1;
+  private paused = false;
+  private nextBundle = 0;
+  private nextSendTurn = 0;
+  // Each authoritative bundle opens exactly one future input slot, with its own tick budget.
+  private readonly sendSlots: number[] = [];
+  private paceAnchor = 0;
+  private lastRttMs?: number;
   private pending: SimCommand[] = [];
   localPlayerId = -1;
 
   constructor(private readonly events: LockstepEvents) {}
+
+  get turnTicks(): number { return this.effectiveTicks; }
 
   async connect(address: string): Promise<void> {
     this.close();
@@ -43,12 +52,12 @@ export class LockstepClient {
         clearTimeout(timeout);
         reject(new Error('连接已取消'));
       };
-      const fail = (reason: string) => {
+      const fail = (reason: string, retryable = true) => {
         if (socket !== this.socket) return;
         clearTimeout(timeout);
         this.cancelOpening = undefined;
         this.close();
-        if (opened) this.events.onDisconnect(reason);
+        if (opened) this.events.onDisconnect(reason, retryable);
         else reject(new Error(reason));
       };
       socket.onopen = () => {
@@ -56,7 +65,7 @@ export class LockstepClient {
         clearTimeout(timeout);
         this.cancelOpening = undefined;
         opened = true;
-        const ping = () => this.send({ type: 'ping', sentAt: performance.now() });
+        const ping = () => this.send({ type: 'ping', sentAt: performance.now(), rttMs: this.lastRttMs });
         ping();
         this.heartbeat = setInterval(ping, 3000);
         resolve();
@@ -69,7 +78,7 @@ export class LockstepClient {
         try {
           message = ServerNetMessageSchema.parse(JSON.parse(data));
         } catch {
-          fail('房间服消息格式不兼容，请确认双方游戏版本一致。');
+          fail('房间服消息格式不兼容，请确认双方游戏版本一致。', false);
           return;
         }
         this.receive(message);
@@ -79,9 +88,16 @@ export class LockstepClient {
 
   send(message: ClientNetMessage): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    if (message.type === 'create_room' || message.type === 'join_room' || message.type === 'reconnect_room') {
+      message = { ...message, protocolVersion: message.protocolVersion ?? LOCKSTEP_PROTOCOL_VERSION };
+    }
     this.socket.send(JSON.stringify(message));
     return true;
   }
+
+  setMatchPause(paused: boolean): boolean { return this.send({ type: 'set_match_pause', paused }); }
+  setMatchSpeed(speed: 1 | 1.5 | 2): boolean { return this.send({ type: 'set_match_speed', speed }); }
+  forceAiTakeover(seatIndex: number): boolean { return this.send({ type: 'force_ai_takeover', seatIndex }); }
 
   sendChat(text: string): boolean {
     const body = text.trim();
@@ -90,56 +106,116 @@ export class LockstepClient {
   }
 
   queueCommand(command: SimCommand): boolean {
-    if (!this.turnMs || command.playerId !== this.localPlayerId || command.type.startsWith('debug_')) return false;
+    if (!this.defaultTicks || command.playerId !== this.localPlayerId || command.type.startsWith('debug_')) return false;
     this.pending.push(command);
     return true;
   }
 
   sendTurnCommands(turn: number, commands: SimCommand[]): boolean {
-    if (!this.turnMs || turn !== this.nextTurn || turn <= this.lastSentTurn ||
+    if (this.paused || !this.sendSlots.length || turn !== this.nextSendTurn ||
         commands.some(command => command.playerId !== this.localPlayerId || command.type.startsWith('debug_'))) return false;
     if (!this.send({ type: 'turn_commands', turn, commands })) return false;
-    this.lastSentTurn = turn;
+    this.nextSendTurn++;
+    this.sendSlots.shift();
+    this.paceAnchor = performance.now();
+    clearTimeout(this.flushTimer);
+    this.flushTimer = undefined;
+    this.scheduleFlush();
     return true;
   }
 
   private receive(message: ServerNetMessage): void {
-    if (message.type === 'error' && message.code === 'turn_timeout') {
-      // The relay released this seat to its AI without closing the socket.
+    if (message.type === 'kicked' || (message.type === 'error' &&
+        (message.code === 'turn_timeout' || message.code === 'version_mismatch'))) {
       this.close();
-      this.events.onDisconnect(message.message);
+      this.events.onMessage(message);
+      this.events.onDisconnect(message.type === 'kicked' ? message.reason : message.message, false);
       return;
     }
-    if (message.type === 'match_started') {
-      this.resetTurns();
+    if (message.type === 'match_started' || message.type === 'reconnect_snapshot') {
+      this.beginMatch(message.room);
       this.localPlayerId = message.yourSeatIndex;
-      this.turnMs = message.room.config.turnTicks * SIM_TICK_MS;
+      if (message.type === 'reconnect_snapshot') {
+        const history = message.bundles;
+        const last = history.at(-1);
+        this.nextBundle = Math.max(message.currentTurn, last ? last.turn + 1 : 0);
+        this.nextSendTurn = Math.max(this.depth, this.nextBundle);
+        this.effectiveTicks = last?.ticks ?? this.defaultTicks;
+        // Historical bundles will be replayed by the worker. Only submit vacant future turns.
+        for (let t = this.nextSendTurn; t < this.nextBundle + this.depth; t++) {
+          this.sendSlots.push(history[t - this.depth]?.ticks ?? this.effectiveTicks);
+        }
+        this.scheduleFlush();
+      }
     } else if (message.type === 'room_state') {
       this.localPlayerId = message.yourSeatIndex;
       if (message.room.phase !== 'playing') this.resetTurns();
+      else if (this.defaultTicks) this.applyControl(message.room.paused ?? this.paused, message.room.speed ?? this.speed);
+    } else if (message.type === 'match_control') {
+      this.applyControl(message.paused, message.speed);
     } else if (message.type === 'turn_bundle') {
       const { turn } = message.bundle;
-      if (!this.turnMs || turn < this.nextTurn) return;
-      this.nextTurn = turn + 1;
-      clearTimeout(this.flushTimer);
-      const now = performance.now();
-      // Pace the relay using simulation time. One empty submission per seat also advances quiet turns.
-      this.nextDeadline = this.nextDeadline ? Math.max(now, this.nextDeadline + this.turnMs) : now + this.turnMs;
-      this.flushTimer = setTimeout(() => {
-        if (this.sendTurnCommands(turn + 1, this.pending)) this.pending = [];
-      }, this.nextDeadline - now);
+      if (!this.defaultTicks || turn < this.nextBundle) return;
+      if (turn !== this.nextBundle) {
+        this.close();
+        this.events.onDisconnect('回合记录不连续，需要重新同步战局。', true);
+        return;
+      }
+      this.nextBundle++;
+      this.effectiveTicks = message.bundle.ticks ?? this.defaultTicks;
+      // A submission sent just before disconnect may already have advanced the relay.
+      if (turn >= this.nextSendTurn) {
+        clearTimeout(this.flushTimer);
+        this.flushTimer = undefined;
+        this.sendSlots.splice(0, turn + 1 - this.nextSendTurn);
+        this.nextSendTurn = turn + 1;
+      }
+      this.sendSlots.push(this.effectiveTicks);
+      this.scheduleFlush();
     } else if (message.type === 'pong') {
-      this.events.onLatency(Math.max(0, Math.round(performance.now() - message.sentAt)));
+      this.lastRttMs = Math.min(60_000, Math.max(0, Math.round(performance.now() - message.sentAt)));
+      this.events.onLatency(this.lastRttMs);
     }
     this.events.onMessage(message);
   }
 
+  private beginMatch(room: NetRoomState): void {
+    this.resetTurns();
+    this.defaultTicks = this.effectiveTicks = room.config.turnTicks;
+    this.depth = room.pipelineDepth ?? LOCKSTEP_PIPELINE_DEPTH;
+    this.nextSendTurn = this.depth;
+    this.speed = room.speed ?? 1;
+    this.paused = !!room.paused;
+    this.paceAnchor = performance.now();
+  }
+
+  private applyControl(paused: boolean, speed: number): void {
+    if (paused === this.paused && speed === this.speed) return;
+    clearTimeout(this.flushTimer);
+    this.flushTimer = undefined;
+    const now = performance.now();
+    this.paceAnchor = this.paused ? now : now - (now - this.paceAnchor) * this.speed / speed;
+    this.paused = paused;
+    this.speed = speed;
+    this.scheduleFlush();
+  }
+
+  private scheduleFlush(): void {
+    const ticks = this.sendSlots[0];
+    if (ticks === undefined || this.paused || this.flushTimer !== undefined) return;
+    const delay = this.paceAnchor + ticks * SIM_TICK_MS / this.speed - performance.now();
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = undefined;
+      if (this.sendTurnCommands(this.nextSendTurn, this.pending)) this.pending = [];
+    }, Math.max(0, delay));
+  }
+
   private resetTurns(): void {
     clearTimeout(this.flushTimer);
-    this.turnMs = 0;
-    this.nextTurn = 0;
-    this.nextDeadline = 0;
-    this.lastSentTurn = -1;
+    this.flushTimer = undefined;
+    this.defaultTicks = this.effectiveTicks = 0;
+    this.nextBundle = this.nextSendTurn = 0;
+    this.sendSlots.length = 0;
     this.pending = [];
   }
 
@@ -149,6 +225,7 @@ export class LockstepClient {
     this.cancelOpening?.();
     this.cancelOpening = undefined;
     this.localPlayerId = -1;
+    this.lastRttMs = undefined;
     this.resetTurns();
     clearInterval(this.heartbeat);
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close();

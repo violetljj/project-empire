@@ -8,6 +8,16 @@ import { computeInfluenceBonuses } from '../src/systems/influence.js';
 
 const registry = new ContentRegistry([{
   ...BASE_CONTENT_PACK,
+  // These are inputs to the recorded M13 hash checkpoints.
+  entities: BASE_CONTENT_PACK.entities.map(def => {
+    if (def.id === 'farm' || def.id === 'oak_tree') {
+      return { ...def, resourceNode: { ...def.resourceNode!, initialAmount: def.id === 'farm' ? 175 : 120 } };
+    }
+    if (def.id === 'villager') {
+      return { ...def, gatherer: { ...def.gatherer!, gatherPerTickMilli: { ...def.gatherer!.gatherPerTickMilli, wood: 20 } } };
+    }
+    return def;
+  }),
   civilizations: BASE_CONTENT_PACK.civilizations.map(civ => civ.id === 'aegis_kingdom' ? {
     ...civ,
     // Pin the economy used by the replay fixture independently of live balance patches.

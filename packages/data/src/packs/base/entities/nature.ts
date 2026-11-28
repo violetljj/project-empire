@@ -70,7 +70,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'wood',
-      initialAmount: 100,
+      initialAmount: 220,
       maxGatherers: 4,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -100,7 +100,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'gold',
-      initialAmount: 250,
+      initialAmount: 750,
       maxGatherers: 6,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -130,7 +130,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'stone',
-      initialAmount: 220,
+      initialAmount: 550,
       maxGatherers: 6,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -160,7 +160,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'food',
-      initialAmount: 125,
+      initialAmount: 250,
       maxGatherers: 4,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -190,7 +190,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'wood',
-      initialAmount: 120,
+      initialAmount: 260,
       maxGatherers: 4,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -220,7 +220,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'wood',
-      initialAmount: 100,
+      initialAmount: 220,
       maxGatherers: 4,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -250,7 +250,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'wood',
-      initialAmount: 115,
+      initialAmount: 250,
       maxGatherers: 4,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -280,7 +280,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'wood',
-      initialAmount: 110,
+      initialAmount: 240,
       maxGatherers: 4,
       clearsObstacleOnDeplete: true,
       isFarm: false,
@@ -312,7 +312,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'food',
-      initialAmount: 100,
+      initialAmount: 135,
       maxGatherers: 4,
       clearsObstacleOnDeplete: false,
       isFarm: false,
@@ -344,7 +344,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     },
     resourceNode: {
       resourceType: 'food',
-      initialAmount: 140,
+      initialAmount: 189,
       maxGatherers: 4,
       clearsObstacleOnDeplete: false,
       isFarm: false,
@@ -396,11 +396,11 @@ export const GAIA_ENTITIES: EntityDef[] = [
     visionRadiusTiles: 0,
     visualAssetKey: 'sacred_site',
   },
-  fish('shore_fish', 'Shore Fish', '浅滩鱼群', PassabilityDomain.SHALLOW, 220),
-  fish('deep_fish', 'Deep Fish', '深海鱼群', PassabilityDomain.WATER, 320),
+  fish('shore_fish', 'Shore Fish', '浅滩鱼群', PassabilityDomain.SHALLOW, 297),
+  fish('deep_fish', 'Deep Fish', '深海鱼群', PassabilityDomain.WATER, 432),
   beast({
     id: 'wild_boar', name: 'Wild Boar', displayName: '狂暴野猪', tags: ['resource', 'huntable', 'boar', 'wildlife', 'food'],
-    food: 360, hp: 75, radius: 400, damage: 7, reach: 500, reload: 36,
+    food: 486, hp: 75, radius: 400, damage: 7, reach: 500, reload: 36,
     behavior: { temperament: 'retaliatory', aggroRadiusMilli: 0, leashRadiusMilli: 18000, chaseSpeedMilliPerTick: 96, bountyGold: 0 },
   }),
   beast({

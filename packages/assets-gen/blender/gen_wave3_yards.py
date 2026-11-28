@@ -1,19 +1,17 @@
-"""The Shield Kingdom's timber muster hall and its cloth-roofed archery court."""
+"""Reed-thatched muster yard and the slaters' open shooting gallery."""
 
 from math import cos, pi, sin, tau
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from building_craft import Joinery, barrel, doorway, fence, plot, shield, window
+from building_craft import Joinery, barrel, fence, plot
 from common_utils import add_socket, export_glb, reset_scene
-from gen_buildings import weapon_rack
-from gen_royal import square_flag
 from gen_wave2_forts import leaf_clumps
 from generator_cli import generator_args, selected_assets
 from hero_royal import PROFILE, lamp
 from pbr_craft import finish_pbr
-from royal_masonry import clipped, crest_banner, masonry_face, place, remove_buried_faces, royal_palette, spun
+from royal_masonry import clipped, crest_banner, masonry_face, place, royal_palette, spun
 
 
 def planks(g, x, y, z, width, depth, count):
@@ -22,92 +20,145 @@ def planks(g, x, y, z, width, depth, count):
               ('oak','oak','sap','wood')[(i*7)%4])
 
 
-def hall_roof(g, x, y, z, w, d, rise):
-    # Swept gables at the two ends frame irregular ash shakes. Each board has its
-    # own split toe and underside; the roof thickness remains visible from below.
-    def pt(sign,u,v,dz):
-        return (x+w*v, y+sign*(d*.5)*u, z+rise*(1-u)+.062*(2*v)**4+dz)
-    for s in (-1,1):
-        a,b,c,e = pt(s,0,-.5,0),pt(s,0,.5,0),pt(s,1,.5,0),pt(s,1,-.5,0)
-        g.rings([[a,b,c,e],[(xx,yy,zz-.036) for xx,yy,zz in (a,b,c,e)]],'wood')
-        for row in range(5):
-            cuts=[-.5]+[(i+.49*(row%2))/10-.5 for i in range(11)
-                         if 0<i+.49*(row%2)<10]+[.5]
-            for col,(a,b) in enumerate(zip(cuts,cuts[1:])):
-                u=(row+1)/5
-                top=row/5
-                lip=.026+.009*sin(row*2.6+col*3.1)
-                k=pt(s,u,b-.0008,lip)
-                m=pt(s,u+.022,(a+b)*.5,lip+.004)
-                n=pt(s,u,a+.0008,lip)
-                points=[pt(s,top,a+.0008,.009),pt(s,top,b-.0008,.009),k,m,n]
-                points += [(xx,yy,zz-.025) for xx,yy,zz in (k,m,n)]
-                g.solid(points,[(0,1,2,3,4),(2,5,6,3),(3,6,7,4)],
-                        ('oak','oak','sap','rush','oak','wood','rush')[(col*3+row)%7])
-        for end in (-.501,.501):
-            g.stick(pt(s,1,end,.025),pt(s,-.08,end,.045),.064,'wood',end_width=.040)
-    for j in range(9):
-        a,b=j/9-.5,(j+1)/9-.5
-        g.stick(pt(1,0,a,.05),pt(1,0,b,.05),.125,'wood' if j%4 else 'oak',n=7)
+def roof_deck(g, x, y, z, w, d, rise, finish):
+    """Boarded soffits, diagonal bargeboards and visibly projecting rafter tails."""
+    for side in (-1, 1):
+        points = [(x+u*w, y+side*v*d/2, z+(1-v)*rise)
+                  for u,v in ((-.5,0),(.5,0),(.5,1),(-.5,1))]
+        g.rings([points, [(a,b,c-.035) for a,b,c in points]], finish)
+        for end in (-.5, .5):
+            g.stick((x+w*end,y+side*d*.5,z), (x+w*end,y,z+rise),
+                    .075,'oak',end_width=.060)
+        for i in range(16):
+            xx = x+(i/15-.5)*(w-.11)
+            g.stick((xx,y+side*d*.385,z+.12),(xx,y+side*d*.505,z-.045),.048,'wood')
+
+
+def slate_roof(g, x, y, z, w, d, rise):
+    """Staggered natural slate. Each exposed tail has a cleft surface and chipped arris."""
+    roof_deck(g,x,y,z,w,d,rise,'wood')
+    rows, columns = 10, 17
+    for side in (-1,1):
+        for row in range(rows):
+            shift = .5*(row%2)
+            for col in range(-1, columns):
+                left = max(0,(col+shift)/columns)
+                right = min(1,(col+1+shift)/columns)
+                if right-left < .01:
+                    continue
+                seed = col*11.73+row*3.39+side
+                along = (right-left)*w-.002
+                origin = x+(left-.5)*w+.001
+                top = row/rows
+                bottom = (row+1)/rows + .026 + .009*sin(seed)
+                contour = [(0,0), (.98,0), (1,.87), (.94,1), (.46,1.02), (.07,.97), (0,.86)]
+                def edge(u,v,dz):
+                    t = top+(bottom-top)*v
+                    return (origin+along*u, y+side*d*t/2, z+rise*(1-t)+.031+.020*v+dz)
+                rim = [edge(u,v,0) for u,v in contour]
+                cleft = [edge(.02+.96*u,.02+.96*v,.008+.002*sin(seed+u*4)) for u,v in contour]
+                # A slater mixes blocks from several seams across courses.
+                # Hash both coordinates independently of the staggered half-tile offset.
+                mix = int((.5+.5*sin(col*73.21+row*41.39+side*5.12))*3623)
+                shade = ('lead','slateblue','shale','lead','slateblue','slateblue','lead')[mix%7]
+                g.rings([[edge(u,v,-.014) for u,v in contour],rim,cleft],shade)
+    for i in range(16):
+        a,b = x-w/2+w*i/16, x-w/2+w*(i+1)/16+.004
+        g.stick((a,y,z+rise+.049),(b,y,z+rise+.048),.105,'lead' if i%4 else 'shale',
+                n=8,squash=.76)
+
+
+def reed_roof(g, x, y, z, w, d, rise):
+    """Bound reed butts overlap like steps. Raised crown and thin split stalks catch light."""
+    roof_deck(g,x,y,z,w,d,rise,'rush')
+    for side in (-1,1):
+        for row in range(6):
+            for col in range(24):
+                seed = col*3.37+row*5.17+side*1.36
+                xx = x+w*((col+.5)/24-.5)
+                low = row/6-.013
+                high = (row+1)/6+.040+.012*sin(seed)
+                tint = ('rush','straw','strawshade','wheat','straw','strawshade','straw')[(col*5+row)%7]
+                def stalk(u,t,lift):
+                    return (xx+u*w/24+.007*sin(seed)*t, y+side*d*t*.5,
+                            z+(1-t)*rise+.075+.022*(2*(xx-x)/w)**4+lift)
+                outline = [(-.53,-.012),(-.52,.023),(-.29,.044),(.03,.049),
+                           (.38,.041),(.54,.019),(.51,-.016),(.17,-.03),(-.30,-.025)]
+                loops = [[stalk(u*width,at,lift+v*height) for u,v in outline]
+                         for at,width,lift,height in ((low,.77,0,.52),((low+high)/2,1,.012,1),
+                                                     (high,.99,.004,1))]
+                g.rings(loops,tint)
+                # Small groups of stalks break the dense silhouette at every cut edge.
+                for j in range(1+int((col+row)%3==0)):
+                    u = (j-.55)*.43
+                    g.stick(stalk(u,high-.038,.034),stalk(u+.03,high+.023+.008*cos(seed+j),-.010),
+                            .014,'wheat' if (col+j)%5==0 else tint,end_width=.005,n=5)
+    for i in range(18):
+        xx=x+w*((i+.5)/18-.5)
+        g.stick((xx-.046,y-.095,z+rise+.032),(xx+.046,y+.095,z+rise+.194),.023,'oak',n=6)
+        g.stick((xx-.046,y+.095,z+rise+.035),(xx+.046,y-.095,z+rise+.194),.023,'sap',n=6)
+    g.stick((x-w*.52,y,z+rise+.116),(x+w*.52,y,z+rise+.116),.10,'wood',n=8)
+
+
+def beast_finial(g,x,y,z,side):
+    # Carved pony-head terminals: neck hollow, notched ears and a pierced cheek.
+    silhouette=[(-.055,0),(-.067,.167),(-.027,.266),(.042,.304),(.05,.365),(.087,.333),
+                (.123,.354),(.115,.304),(.174,.254),(.180,.215),(.151,.196),(.076,.222),
+                (.061,.176),(.084,.101),(.069,.018)]
+    g.front([(x+side*u,z+h) for u,h in silhouette],y-.035,.070,'oak')
+    for face in (-1,1):
+        g.stick((x+side*.092,y+face*.035,z+.282),(x+side*.092,y+face*.045,z+.282),
+                .023,'dark',n=8)
+        for i in range(4):
+            g.stick((x+side*(-.042+i*.012),y+face*.038,z+.117+i*.032),
+                    (x+side*(-.008+i*.015),y+face*.042,z+.140+i*.032),.009,'sap',n=5)
 
 
 def muster_hall(g):
-    x,y=-.10,.52
-    width,depth=2.07,1.19
-    front=y-depth/2
-    clipped(g,x,y,.085,width+.10,depth+.09,.091,'mossstone')
-    g.box(x,y,.173,width,depth,.92,'mortar')
-    for xx,yy,length,angle in ((x,front,width,0),(x,y+depth/2,width,pi),
-                               (x+width/2,y,depth,pi/2),(x-width/2,y,depth,-pi/2)):
+    x, y, w, d = 0, .62, 2.30, 1.06
+    front, rear = y-d/2, y+d/2
+    clipped(g,x,y,.083,w+.11,d+.08,.104,'mossstone')
+    # Build the front as two wings around an actual entry passage.
+    faces=[(0,rear,w,pi),(-w/2,y,d,-pi/2),(w/2,y,d,pi/2),
+           (-.774,front,.752,0),(.774,front,.752,0)]
+    for cx,cy,length,yaw in faces:
         panel=Joinery()
-        masonry_face(panel,length,.51,4)
-        place(g,panel,xx,yy,.17,angle)
-    # A herringbone log wall sits above the bonded stone plinth.
-    for s in (-1,1):
-        yy=y+s*(depth*.5+.008)
-        for i in range(5):
-            g.stick((x-width*.49,yy,.718+i*.083),(x+width*.49,yy,.718+i*.083),.102,
-                    ('oak','wood','oak')[i%3],n=6)
-        for xx in (-1.08,-.60,-.10,.40,.87):
-            g.box(xx,yy,.67,.081,.11,.471,'wood')
-        xx=x+s*width*.5
-        g.rings([[(xx+t,y-depth*.5,1.09),(xx+t,y+depth*.5,1.09),(xx+t,y,1.70)]
-                 for t in (-.014,.014)],'oak')
-        g.stick((xx,front,1.08),(xx,y,1.71),.069,'wood')
-        g.stick((xx,y+depth*.5,1.08),(xx,y,1.71),.069,'wood')
-        g.stick((xx,y,1.09),(xx,y,1.70),.062,'sap')
-        panel=Joinery()
-        panel.box(0,0,.658,depth,.071,.439,'oak')
-        for a in (-.48,0,.48):
-            panel.box(a,0,.648,.060,.097,.458,'wood')
-        for a in (-.24,.24):
-            window(panel,a,-.051,.740,.237,.238)
-        panel.box(0,-.038,1.082,depth+.027,.072,.057,'wood')
-        place(g,panel,xx,y,0,s*pi/2)
-    hall_roof(g,x,y,1.09,2.36,1.51,.64)
-    # The advanced porch and stairs turn the long facade towards the courtyard.
-    door_x=-.17
-    doorway(g,door_x,front-.016,.18,.495,.73)
+        panel.box(0,.05,.148,length,.10,.951,'plaster')
+        masonry_face(panel,length,.291,3)
+        for u in (-.47,0,.47):
+            panel.stick((u*length,-.009,.168),(u*length+.009,-.016,1.095),.076,'wood',n=7)
+        panel.box(0,-.006,1.066,length+.02,.119,.084,'oak')
+        if abs(yaw)<.01:
+            for slit in (-.15,.15):
+                panel.box(slit,-.009,.648,.043,.03,.186,'dark')
+                panel.box(slit,-.021,.634,.069,.031,.020,'oak')
+        place(g,panel,cx,cy,.012,yaw)
+    for end in (-1,1):
+        xx=end*w/2
+        g.rings([[(xx+t,front,1.11),(xx+t,rear,1.11),(xx+t,y,1.75)]
+                 for t in (-.025,.025)],'plaster')
+        for yy in (front,rear):
+            g.stick((xx+end*.027,yy,1.105),(xx+end*.027,y,1.764),.063,'wood')
+        g.stick((xx+end*.034,y,1.081),(xx+end*.034,y,1.737),.066,'oak')
+    for side in (-1,1):
+        xx=side*.375
+        g.stick((xx,front,.159),(xx,front,1.148),.110,'wood',n=7)
+        # Split fabric panels frame the opening; each pinched fold narrows at the foot.
+        rows=[[(side*(.386-u*span),front-.035-.018*cos(u*4*pi),h+.015*cos(u*pi))
+               for u in (0,.17,.33,.5,.67,.83,1)]
+              for h,span in ((1.065,.221),(.741,.163),(.531,.083),(.296,.102))]
+        for a,b in zip(rows,rows[1:]):
+            for j in range(6):
+                g.rings([[a[j],a[j+1],b[j+1],b[j]],
+                         [(cx,cy+.009,cz) for cx,cy,cz in (a[j],a[j+1],b[j+1],b[j])]],'team')
+    g.box(0,front-.016,1.033,.83,.142,.106,'wood')
+    planks(g,0,.292,.136,.786,.624,10)
     for i in range(2):
-        clipped(g,door_x,-.76+.17*i,.082+i*.043,.85-.03*i,.22,.048,'ashlar',.019)
-    planks(g,door_x,-.34,.175,.89,.43,6)
-    for s in (-1,1):
-        xx=door_x+s*.41
-        clipped(g,xx,-.54,.085,.142,.14,.15,'creamstone',.015)
-        g.box(xx,-.54,.224,.091,.092,.734,'wood')
-        g.stick((xx,-.54,.722),(xx-s*.15,-.54,.919),.056,'oak')
-        g.stick((xx,-.575,.903),(door_x,-.575,1.222),.073,'sap')
-    ridge=Joinery()
-    hall_roof(ridge,0,0,.922,.62,.985,.292)
-    place(g,ridge,door_x,-.31,0,pi/2)
-    crest_banner(g,door_x,-.646,1.094,.250,.334)
-    lamp(g,door_x+.41,-.639,.708)
-    for xx in (-.84,.57):
-        window(g,xx,front-.053,.736,.285,.272)
-    # Each coat of arms repeats the hall colours below the side eaves.
-    panel=Joinery()
-    shield(panel,0,0,.53,.254,.343)
-    place(g,panel,x+width*.5+.015,y,0,pi/2)
+        clipped(g,0,front-.16+i*.081,.084+i*.024,.80-.024*i,.106,.031,'ashlar',.013)
+    reed_roof(g,0,y,1.106,2.54,1.363,.663)
+    for side in (-1,1):
+        beast_finial(g,side*1.218,y,1.814,side)
+    lamp(g,-.436,front-.082,.856)
 
 
 def effigy(g,x,y):
@@ -123,73 +174,78 @@ def effigy(g,x,y):
         g.stick((x+s*.17,y,.685),(x+s*.232,y,.685),.095,'cord',n=7)
 
 
+def hurdle(g,x0,y0,x1,y1,count):
+    # Paired saplings form an irregular pale through two weaving willow rails.
+    for i in range(count):
+        t=i/(count-1)
+        x,y=x0+(x1-x0)*t,y0+(y1-y0)*t
+        z=.514+.037*sin(i*2.16)
+        g.stick((x,y,.082),(x+.007*sin(i),y+.008*cos(i),z),.067,'oak',.056,n=7)
+        g.stick((x+.007*sin(i),y+.008*cos(i),z),
+                (x+.011*sin(i),y+.009*cos(i),z+.084),.055,'sap',.009,n=7)
+    for level in (.234,.397):
+        points=[(x0+(x1-x0)*i/(count-1)+.035*cos(pi*i)*(y1-y0)/max(abs(y1-y0),1),
+                 y0+(y1-y0)*i/(count-1)-.035*cos(pi*i)*(x1-x0)/max(abs(x1-x0),1),
+                 level+.007*sin(i)) for i in range(count)]
+        for a,b in zip(points,points[1:]):
+            g.stick(a,b,.032,'rush',n=5)
+
+
 def barracks(g):
     plot(g,3)
     muster_hall(g)
-    fence(g,(-1.28,-1.05),(-1.28,.93),5,.43)
-    square_flag(g,-1.16,-.80,.085,1.54,.56)
-    effigy(g,.977,-.39)
-    weapon_rack(g,.57,-.988)
-    shield(g,.48,-1.10,.165,.245,.34)
-    shield(g,.733,-1.076,.164,.21,.31)
-    for j,(xx,yy) in enumerate(((-.932,-.368),(-1.112,-.329))):
-        barrel(g,xx,yy,.085,.112,.23+j*.054)
-    for j,(xx,yy,w,d) in enumerate(((-.19,-1.30,.29,.109),(-.43,-1.19,.21,.12),
-            (-.06,-1.16,.31,.14),(-.25,-1.02,.34,.14),(.031,-.913,.17,.095))):
-        clipped(g,xx,yy,.084,w,d,.018,'mossstone' if j%2 else 'ashlar',.033)
-    for x,y in ((-.98,-.90),(1.10,.88)):
-        leaf_clumps(g,x,y,1.2)
-    add_socket('SOCKET_RALLY',(-.15,-1.21,.085))
-
-
-def awning(g):
-    # The front valance has a coloured selvedge and scallops over each stripe.
-    # Sag is continuous through the ridge and gives the cloth a different
-    # silhouette and highlights from the other buildings' hard roofs.
-    x0,x1=-1.20,1.12
-    sections=[(1.19,1.102),(.97,1.238),(.72,1.495),(.39,1.257),(.05,1.143)]
-    for i in range(11):
-        left=x0+(x1-x0)*i/11
-        right=x0+(x1-x0)*(i+1)/11
-        tint=('oxblood','linen','oxblood','linen','team','linen')[i%6]
-        def point(k,xx):
-            y,z=sections[k]
-            return (xx,y,z+.032*cos((xx+.005)*pi*1.65)-.022*(xx-left)*(right-xx)/(.106**2))
-        for k in range(len(sections)-1):
-            for a,b in ((left,(left+right)*.5),((left+right)*.5,right)):
-                pts=[point(k,a),point(k,b),point(k+1,b),point(k+1,a)]
-                g.rings([pts,[(x,y,z-.013) for x,y,z in pts]],tint)
-        a,b=point(4,left),point(4,right)
-        xx=(left+right)*.5
-        zz=point(4,xx)[2]
-        lip=[a,b,(right,.047,b[2]-.061),(xx,.041,zz-.119),(left,.047,a[2]-.061)]
-        g.rings([lip,[(x,y+.009,z) for x,y,z in lip]],tint)
-        g.stick((xx-.008,.046,zz-.110),(xx,.037,zz-.147),.015,'cord',end_width=.010,n=5)
+    for side in (-1,1):
+        hurdle(g,side*1.313,-1.24,side*1.313,.593,15)
+        hurdle(g,side*1.313,-1.26,side*.387,-1.26,9)
+        effigy(g,side*.68,-.64+side*.095)
+    for j in range(2):
+        barrel(g,-1.01+.22*j,-.092,.086,.12,.27+.049*j)
+    for xx in (.643,.996):
+        g.box(xx,-.159,.084,.071,.186,.186,'wood')
+    clipped(g,.818,-.156,.266,.60,.209,.046,'oak',.015)
+    for j,(xx,yy) in enumerate(((-.12,-1.15),(.075,-.877),(-.053,-.604),(.044,-.331))):
+        clipped(g,xx,yy,.082,.210+.021*j,.084,.015,'mossstone',.022)
+    for x,y in ((-1.18,-1.01),(1.19,.081)):
+        leaf_clumps(g,x,y,.83)
+    add_socket('SOCKET_RALLY',(0,-1.23,.085))
 
 
 def gallery(g):
-    planks(g,-.045,.62,.099,2.25,.96,14)
-    for xx in (-1.101,-.027,1.022):
-        for yy in (.153,1.095):
-            clipped(g,xx,yy,.081,.128,.128,.152,'mossstone',.019)
-            g.box(xx,yy,.209,.071,.071,.933,'wood')
-            for s in (-1,1):
-                if abs(xx+s*.16)<1.18:
-                    g.stick((xx,yy,.925),(xx+s*.19,yy,1.119),.055,'oak')
-        for yy in (.15,1.09):
-            g.stick((xx,yy,1.112),(xx,.71,1.47),.058,'oak')
-        g.stick((xx,.163,1.09),(xx,1.095,1.09),.051,'wood')
-    for yy,zz in ((.153,1.104),(.711,1.458),(1.095,1.101)):
-        g.stick((-1.18,yy,zz),(1.103,yy,zz),.076,'wood',n=6)
-    g.box(-.037,.897,.405,1.86,.157,.046,'oak')
-    for x in (-.797,.728):
-        g.box(x,.897,.135,.095,.102,.28,'wood')
-    for xx in (-.575,.506):
-        for j in range(4):
-            g.box(xx,1.097,.201+j*.144,1.01,.044,.117,'wood' if j==1 else 'oak')
-        g.stick((xx-.48,1.06,.19),(xx+.49,1.06,.747),.048,'sap')
-    awning(g)
-    lamp(g,-1.09,.039,.835)
+    gx, gy = 0, .683
+    planks(g,gx,gy,.101,2.39,.901,22)
+    for xx in (-1.132,-.565,0,.565,1.132):
+        for yy in (.232,1.089):
+            # Piers taper through five bonded courses up to an oak sill.
+            for k in range(5):
+                level=.09+.072*k
+                size=.158+.008*(4-k)
+                clipped(g,xx,yy,level,size,size*.94,.070,
+                        ('ashlar','mossstone','creamstone','ashlar')[k%4],.013)
+            g.box(xx,yy,.442,.086,.094,.623,'wood')
+            for side in (-1,1):
+                if abs(xx+side*.16) < 1.2:
+                    g.stick((xx,yy,.806),(xx+side*.177,yy,1.017),.064,'oak',.077)
+                    g.stick((xx+side*.039,yy-.050,.865),(xx+side*.039,yy-.061,.865),
+                            .020,'iron',n=7)
+        for yy in (.234,1.09):
+            g.stick((xx,yy,1.05),(xx,gy,1.523),.064,'oak')
+        g.stick((xx,.202,1.032),(xx,1.107,1.032),.076,'wood')
+    for yy in (.238,1.100):
+        g.box(0,yy,.996,2.43,.111,.110,'wood')
+    for xx in (-.855,-.285,.285,.855):
+        g.box(xx,1.088,.107,.566,.074,.911,'plaster')
+        g.stick((xx-.232,1.039,.404),(xx+.216,1.039,.945),.065,'wood')
+        g.stick((xx,1.03,.113),(xx,1.03,.984),.061,'oak')
+    for end in (-1,1):
+        xx=end*1.138
+        g.rings([[(xx+offset,.232,1.028),(xx+offset,1.099,1.028),(xx+offset,gy,1.526)]
+                 for offset in (-.022,.022)],'plaster')
+        g.stick((xx+end*.035,gy,1.022),(xx+end*.035,gy,1.510),.052,'wood')
+    g.box(0,.938,.404,2.173,.157,.048,'oak')
+    for x in (-.866,0,.866):
+        g.box(x,.941,.139,.077,.118,.274,'wood')
+    slate_roof(g,0,gy,1.098,2.529,1.152,.491)
+    lamp(g,-1.132,.157,.790)
 
 
 def straw_roundel(g,x,y,scale,yaw):
@@ -209,6 +265,22 @@ def straw_roundel(g,x,y,scale,yaw):
         a=i*tau/8
         p.stick((.322*cos(a),-.147,z+.322*sin(a)),(.358*cos(a),.036,z+.358*sin(a)),
                 .014,'cord',n=4)
+    for band,(radius,depth) in enumerate(((.328,.157),(.344,.145),(.277,.181))):
+        # Continuous braided straw ridge. Twist is visible around the white and red face.
+        meridians, strands = 40, 6
+        loops=[]
+        for k in range(meridians):
+            angle=tau*k/meridians
+            ring=[]
+            for n in range(strands):
+                twist=tau*n/strands
+                r=radius+.009*cos(twist)+.003*sin(angle*15+band)
+                ring.append((r*cos(angle),-depth+.009*sin(twist),z+r*sin(angle)))
+            loops.append(ring)
+        faces=[(k*strands+i,k*strands+(i+1)%strands,
+                ((k+1)%meridians)*strands+(i+1)%strands,((k+1)%meridians)*strands+i)
+               for k in range(meridians) for i in range(strands)]
+        p.solid([v for loop in loops for v in loop],faces,'wheat' if band%2 else 'rush')
     for side in (-1,1):
         b=side*.065
         p.stick((b,-.21,z+.075*b),(b+side*.062,-.39,z+.035),.012,'oak',n=4)
@@ -232,25 +304,26 @@ def quiver(g,x,y):
 def archery(g):
     plot(g,3)
     gallery(g)
-    straw_roundel(g,-.60,-.625,1.00,.13)
-    straw_roundel(g,.445,-.755,1.13,.29)
-    fence(g,(1.255,-.72),(1.255,1.21),5,.335)
-    fence(g,(-1.26,-.81),(-1.26,.09),3,.335)
-    square_flag(g,.855,.93,.086,1.648,.396)
-    quiver(g,.944,-.185)
-    quiver(g,-.944,-.218)
-    # Scattered chaff immediately beneath the straw rounds and a narrow
-    # plank walkway tie the bright course furniture into the packed ground.
-    for x,y in ((-.60,-.625),(.445,-.755)):
-        for i in range(20):
-            a=i*2.40
-            xx=x+.47*cos(a)*(.42+.58*((i%7)/6))
-            yy=y+.215*sin(a)*(.4+.60*((i%5)/4))
-            g.horizontal([(xx,yy),(xx+.062*cos(a),yy+.062*sin(a)),
-                          (xx+.025*cos(a)-.010*sin(a),yy+.025*sin(a)+.010*cos(a))],
-                         .085,.002,'wheat' if i%3 else 'rush')
-    for j in range(5):
-        g.box(-.050+.104*j,-.097,.084,.097,.235,.030,'oak' if j%3 else 'wood')
+    # The second and third targets share the lane, each with a slight inward yaw.
+    for j in range(3):
+        xx=(j-1)*.80
+        straw_roundel(g,xx,-.324-.026*cos(j),.84+.025*(j%2),.11*(j-1))
+        for i in range(12):
+            a=i*2.4
+            x=xx+.32*cos(a)
+            y=-.388+.13*sin(a)
+            g.horizontal([(x,y),(x+.054*cos(a),y+.054*sin(a)),
+                          (x+.023*cos(a)-.009*sin(a),y+.023*sin(a)+.009*cos(a))],
+                         .086,.004,'rush')
+    for end in (-1,1):
+        fence(g,(end*1.28,-1.266),(end*1.28,1.12),7,.292)
+        fence(g,(end*1.27,-1.266),(end*.365,-1.266),3,.292)
+    for i in range(24):
+        g.box((i-11.5)*.093,-.92,.084,.090,.230,.026,'oak' if i%5 else 'wood')
+    g.stick((-.471,-1.26,.084),(-.471,-1.26,1.013),.049,'wood',n=7)
+    crest_banner(g,-.471,-1.271,1.010,.258,.492)
+    quiver(g,1.052,.014)
+    add_socket('SOCKET_RALLY',(0,-1.19,.086))
 
 
 RECIPES=[('barracks_west_europe_dark',barracks),('archery_range_west_europe_feudal',archery)]
@@ -260,11 +333,10 @@ def create(name,recipe):
     reset_scene()
     g=Joinery()
     recipe(g)
-    remove_buried_faces(g)
     colors=royal_palette()
     colors['cord']=colors['linen']
     obj=g.object(name,colors,ao=True)
-    finish_pbr(obj,[PROFILE[tag] for tag in g.materials])
+    finish_pbr(obj,[PROFILE[tag] for tag in g.materials],texture_size=1024)
     return obj
 
 

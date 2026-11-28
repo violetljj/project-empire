@@ -6,14 +6,15 @@ import sys
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from building_craft import palette
+from building_craft import Joinery, palette
 from common_utils import export_glb, reset_scene
 from gen_age_landmarks import university
 from gen_guilds import GuildGeometry, panel
+from gen_wave4_civic import coursed_roof
 from generator_cli import generator_args, selected_assets
-from landmark6_carving import hoop
+from landmark6_carving import arch_rib, hoop
 from pbr_craft import finish_pbr
-from royal_masonry import spun
+from royal_masonry import place, spun
 
 
 COLORS = {
@@ -168,6 +169,113 @@ def dial(g):
                 g.pillar(xx+dx,yy+dy,z+.016,.013,.018,.014,'cordovan',5)
 
 
+def capital(g,x,y,z):
+    # Bell capital with paired curled leaves above an engaged round shaft.
+    spun(g,x,y,[(z,.047),(z+.027,.052),(z+.050,.033),(z+.073,.037),
+                 (z+.096,.052),(z+.117,.059),(z+.129,.061)],10,
+         ['lightstone','limestone','ashlar','limestone','lightstone','limestone'])
+    for j in range(6):
+        a=tau*j/6
+        def leaf(t,r,h):
+            return x+r*cos(a+t),y+r*sin(a+t),z+h
+        points=[leaf(0,.033,.045),leaf(-.31,.044,.073),leaf(-.20,.057,.101),
+                leaf(0,.060,.114),leaf(.20,.057,.101),leaf(.31,.044,.073),
+                leaf(0,.052,.083)]
+        g.solid(points,[(k,(k+1)%6,6) for k in range(6)],'limestone')
+
+
+def cloister(g,x,y,yaw,bays,span):
+    court=Joinery()
+    length=bays*span
+    def column(xx):
+        spun(court,xx,0,[(.115,.065),(.140,.066),(.159,.048),(.175,.053),
+                          (.193,.039),(.429,.031),(.466,.036)],12,
+             ['ashlar','limestone','lightstone','limestone','lightstone','limestone'])
+        capital(court,xx,0,.448)
+    for j in range(bays+1):
+        column((j-bays*.5)*span)
+    for j in range(bays):
+        centre=(j+.5-bays*.5)*span
+        spring=.554
+        for k in range(9):
+            a,b=k*pi/9+.005,(k+1)*pi/9-.005
+            depth=.076
+            def xyz(t,rad,py):
+                return centre+rad*cos(t),py,spring+rad*.89*sin(t)
+            inner=span*.5-.027
+            outer=inner+.040
+            pts=[xyz(t,r,v) for v in (-depth*.5,depth*.5) for t,r in
+                 ((a,inner),(a,outer),(b,outer),(b,inner))]
+            court.solid(pts,[(0,1,2,3),(4,5,6,7),(0,3,7,4),(1,5,6,2),
+                             (0,4,5,1),(2,6,7,3)],'limestone' if k%4 else 'lightstone')
+        # A quatrefoil pierces the spandrel between bays.
+        if j+1<bays:
+            px=centre+span/2
+            for k in range(4):
+                angle=tau*k/4
+                hoop(court,(px+.017*cos(angle),-.037,.692+.017*sin(angle)),
+                     (1,0,0),(0,0,1),.018,.006,'limestone',9)
+    court.box(0,.015,.727,length+.12,.151,.051,'lightstone')
+    # Continuous shallow lead canopy bridges the arcade to the lecture-hall wall.
+    for j in range(bays*3):
+        a=-length*.5-.057+j*(length+.114)/(bays*3)
+        b=a+(length+.114)/(bays*3)-.003
+        panel(court,[(a,-.079,.786),(b,-.079,.786),(b,.193,.868),(a,.193,.868)],
+              (0,-.23,1),'roof_blue')
+    place(g,court,x,y,0,yaw)
+
+
+def ashlar_gables(g):
+    for x,y,w,d,eave,rise in ((-.90,-.01,.897,2.26,1.12,.49),(.98,-.07,.717,2.02,.88,.35)):
+        coursed_roof(g,x,y,eave+.027,w+.046,d+.04,rise,7,24,
+                     ('roof_blue','paint_tile','roof_blue','lead'),'lead')
+        for end in (-1,1):
+            fy=y+end*(d*.5+.015)
+            for side in (-1,1):
+                for j in range(6):
+                    t=(j+.5)/6
+                    px=x+side*w*.5*t
+                    zz=eave+rise*(1-t)
+                    g.stick((px-side*.037,fy,zz+.066),(px+side*.037,fy,zz-.014),
+                            .055,'limestone',n=6)
+                px=x+side*w*.44
+                for row in range(8):
+                    g.box(px,fy+.037,eave*(row+.6)/9,.103+.024*(row%2),.086,
+                          eave/9-.012,'lightstone' if row%3 else 'limestone')
+        # At each tall gable, courses and carved trim lead the eye to the little roof cross.
+        for fy in (y-d*.5,y+d*.5):
+            spun(g,x,fy,[(eave+rise+.029,.036),(eave+rise+.052,.040),
+                         (eave+rise+.065,.022),(eave+rise+.113,.014)],8,
+                 ['lightstone','limestone','limestone'])
+    coursed_roof(g,0,.83,1.189,.757,1.84,.35,6,18,
+                 ('roof_blue','paint_tile','roof_blue','lead'),'lead',pi/2)
+
+
+def rotunda(g):
+    tx,ty=.845,.70
+    for k in range(12):
+        a=tau*k/12+pi/12
+        sx,sy=tx+.343*cos(a),ty+.343*sin(a)
+        spun(g,sx,sy,[(1.404,.035),(1.439,.040),(1.462,.026),(1.892,.019),
+                      (1.913,.034),(1.944,.045),(1.968,.042)],8,
+             ['lightstone','limestone','ashlar','lightstone','limestone','lightstone'])
+        # Copper fishscale overlaps follow the curvature of the observatory dome.
+        for j,(lo,hi,r0,r1) in enumerate(((2.309,2.367,.426,.419),(2.370,2.438,.420,.383),
+                                           (2.441,2.510,.382,.325),(2.514,2.571,.325,.250),
+                                           (2.574,2.613,.249,.164))):
+            for q in range(2):
+                arc=a+q*pi/12
+                def skin(t,rad,z):
+                    return (tx+rad*cos(arc+t*pi/12),ty+rad*sin(arc+t*pi/12),z)
+                p=[skin(.02,r0+.005,lo),skin(.50,r0+.014,lo-.011),
+                   skin(.98,r0+.005,lo),skin(.98,r1+.003,hi),skin(.50,r1+.006,hi),
+                   skin(.02,r1+.003,hi),skin(.50,r0+.006,lo-.012)]
+                g.solid(p,[(0,1,4,5),(1,2,3,4),(0,6,1),(1,6,2)],
+                        'patina' if (j+k+q)%5 else 'seam')
+    for z,r in ((1.964,.381),(2.001,.389),(2.172,.389),(2.206,.401)):
+        hoop(g,(tx,ty,z),(1,0,0),(0,1,0),r,.012,'copper' if z<2.18 else 'brass',48)
+
+
 def build_mesh(name):
     reset_scene()
     g=GuildGeometry()
@@ -177,8 +285,12 @@ def build_mesh(name):
     library_details(g)
     dial(g)
     g.cull_interior()
+    ashlar_gables(g)
+    cloister(g,-.355,-.388,pi/2,4,.352)
+    cloister(g,.509,-.386,-pi/2,4,.350)
+    rotunda(g)
     obj=g.object(name,palette(COLORS),ao=True)
-    finish_pbr(obj,[SURFACE[tag] for tag in g.materials])
+    finish_pbr(obj,[SURFACE[tag] for tag in g.materials],texture_size=1024)
     return obj
 
 

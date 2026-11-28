@@ -10,9 +10,10 @@ const game = { localPlayerId: 0, villagerBuildTab: 'eco', pendingBuildDefId: nul
   selectedIds: new Set<number>(), readOnly: false, matchEnded: false };
 const sendCommand = vi.fn();
 const updateHud = vi.fn();
+const canBuildWith = vi.fn(() => false);
 vi.mock('../src/app/game-state.js', () => ({
   registry, game, sendCommand, BUILD_TABS: ['eco','tech','mil','def'],
-  canAttackGround: (e: EntityRenderState) => e.defId === 'mangonel', canBuildWith: () => false,
+  canAttackGround: (e: EntityRenderState) => e.defId === 'mangonel', canBuildWith,
   assets: { getIconUrl: (id: string) => '/assets/icons/' + id + '.png' },
   getSelectedEntities: () => game.latestSnapshot?.entities.filter(e => game.selectedIds.has(e.id)) ?? [],
   sound: { playDepositResource: vi.fn() }, setFlareMode: vi.fn(), setAttackMoveMode: vi.fn(), showToast: vi.fn(),
@@ -283,6 +284,19 @@ describe('command deck', () => {
       expect(new Set(faces).size).toBeGreaterThan(1);
       expect(buttons()[i]?.innerHTML).toContain(glyph);
     });
+  });
+
+  it('keeps villager build tabs hidden for infantry with field fortifications and groups them under 野战筑城', () => {
+    canBuildWith.mockImplementation((_e: unknown, def: { id: string }) => def.id === 'field_stakes');
+    try {
+      panel.renderCommandButtons([{ ...unit, defId: 'militia' }], { ...player, age: 'feudal' }, vi.fn());
+      expect(element('vil-build-tabs').classList.contains('hidden')).toBe(true);
+      const headings = element('command-grid').querySelectorAll('.cmd-group-heading').map(node => node.textContent);
+      expect(headings).toEqual(['行动指令', '部队阵形', '野战筑城']);
+      expect(byTitle(registry.getEntity('field_stakes').displayName)).toBeTruthy();
+    } finally {
+      canBuildWith.mockImplementation(() => false);
+    }
   });
 
   it('cancels either rendered queue entry by index and guards stale or read-only clicks', () => {

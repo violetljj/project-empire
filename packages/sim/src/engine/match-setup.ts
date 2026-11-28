@@ -59,9 +59,9 @@ function freeAnchor(engine: SimEngine, occupied: Uint8Array, center: Vec2i, def:
 }
 
 const STARTING_KITS = {
-  feudal: { villagers: 5, buildings: ['house', 'house'] },
-  castle: { villagers: 8, buildings: ['house', 'house', 'barracks', 'blacksmith'] },
-  imperial: { villagers: 11, buildings: ['house', 'house', 'house', 'barracks', 'archery_range', 'stable', 'blacksmith', 'siege_workshop'] },
+  feudal: { villagers: 6, buildings: ['house', 'house'] },
+  castle: { villagers: 9, buildings: ['house', 'house', 'barracks', 'blacksmith'] },
+  imperial: { villagers: 12, buildings: ['house', 'house', 'house', 'barracks', 'archery_range', 'stable', 'blacksmith', 'siege_workshop'] },
 };
 
 // Core economy and line promotions, in prerequisite order. Specialist research stays a player choice.
@@ -71,8 +71,12 @@ const CORE_TECHS = [
   'long_swordsman', 'pikeman', 'crossbowman', 'light_cavalry',
 ];
 
-/** Late starts are applied once, after civilization/map units spawn and before the initial population and fog pass. */
+/** Apply opening economy settings and higher-age kits before the first population and fog pass. */
 export function placeStartingBuildings(engine: SimEngine, age?: AgeId): void {
+  // AI farmers keep their fields between harvests, paying the same reseed cost as human farmers.
+  for (const player of engine.players.values()) {
+    if (player.isAI) player.autoReseedFarms = true;
+  }
   if (!age || age === 'dark') return;
   const kit = STARTING_KITS[age];
   const occupied = new Uint8Array(engine.nav.width * engine.nav.height);

@@ -8,6 +8,7 @@ import {
   type MapDocument,
   type MatchAnalytics,
   type NetRoomState,
+  type NetSeatState,
   type RenderSnapshot,
   type ReplayDocument,
   type SimCommand,
@@ -53,8 +54,10 @@ export type ClientToWorkerMsg =
       showcase?: boolean;
     }
   | { type: 'command'; command: SimCommand }
-  | { type: 'init_lockstep'; room: NetRoomState; localPlayerId: number }
+  | { type: 'init_lockstep'; room: NetRoomState; localPlayerId: number; initialSeats?: NetSeatState[];
+      catchUpBundles?: LockstepTurnBundle[]; paused?: boolean; speed?: number }
   | { type: 'turn_bundle'; bundle: LockstepTurnBundle }
+  | { type: 'match_control'; paused: boolean; speed: number }
   | { type: 'player_disconnected'; seatIndex: number; replacedByAI: boolean }
   | { type: 'set_speed'; speed: number }
   | { type: 'step_ticks'; ticks: number }
@@ -83,6 +86,7 @@ export interface ClientBattleSnapshot extends RenderSnapshot {
 
 export type WorkerToClientMsg =
   | { type: 'hash_report'; tick: number; stateHash: number }
+  | { type: 'lockstep_catchup'; done: number; total: number }
   | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId; analytics?: MatchAnalytics }
   | { type: 'snapshot'; snapshot: ClientBattleSnapshot; analytics?: MatchAnalytics; discontinuity?: boolean }
   | { type: 'replay'; replay: ReplayDocument; requestId?: number }
@@ -97,6 +101,11 @@ let includeDebugOverlays = false;
 let timerId: number | null = null;
 let playback: ReplayRuntime | undefined;
 let lockstep: LockstepRuntime | undefined;
+let lockstepSpeed = 1;
+let lockstepPaused = false;
+let lockstepTimer: number | undefined;
+let lastBeatAt: number | undefined;
+let nextBeatAt: number | undefined;
 let replaySource: ReplayDocument | undefined;
 let openingRules: ReplayRules = {};
 let scenarioId: SandboxScenarioId | undefined;
@@ -248,6 +257,7 @@ function clearPresentation(): void {
 }
 
 function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
+  stopLockstepPlayback();
   if (timerId !== null) clearInterval(timerId);
   timerId = null;
   engine = sim;
@@ -262,6 +272,40 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   replaySource = undefined;
   openingRules = {};
   clearPresentation();
+}
+
+function stopLockstepPlayback(): void {
+  if (lockstepTimer !== undefined) self.clearTimeout(lockstepTimer);
+  lockstepTimer = lastBeatAt = nextBeatAt = undefined;
+}
+
+function reportLockstepHash(tick: number, stateHash: number): void {
+  self.postMessage({ type: 'hash_report', tick, stateHash } satisfies WorkerToClientMsg);
+}
+
+function scheduleLockstepPlayback(): void {
+  const runtime = lockstep;
+  if (!runtime?.queuedTicks || lockstepPaused) return;
+  const depth = runtime.queuedTicks;
+  const factor = depth > 12 ? 0.4 : depth > runtime.currentTurnTicks + 2 ? 0.75 : 1;
+  const now = performance.now();
+  lastBeatAt ??= now;
+  const due = lastBeatAt + SIM_TICK_MS / lockstepSpeed * factor;
+  // More packets can shorten an existing beat. They must never restart its wait.
+  if (due === nextBeatAt) return;
+  if (lockstepTimer !== undefined) self.clearTimeout(lockstepTimer);
+  nextBeatAt = due;
+  lockstepTimer = self.setTimeout(() => {
+    lockstepTimer = nextBeatAt = undefined;
+    lastBeatAt = performance.now();
+    try {
+      if (runtime.stepOneTick(stepBattle, reportLockstepHash)) emitSnapshot();
+      scheduleLockstepPlayback();
+    } catch (error) {
+      stopLockstepPlayback();
+      reportError(error);
+    }
+  }, Math.max(0, due - now));
 }
 
 function postReady(sim: SimEngine, restored = false): void {
@@ -312,17 +356,30 @@ function startLoop() {
 
 function receive(msg: ClientToWorkerMsg): void {
   if (msg.type === 'init_lockstep') {
-    const runtime = new LockstepRuntime(msg.room, msg.localPlayerId);
+    const runtime = new LockstepRuntime(msg.room, msg.localPlayerId, msg.initialSeats);
+    const history = msg.catchUpBundles;
+    if (history?.length) {
+      runtime.fastForward(history, (done, total) => {
+        self.postMessage({ type: 'lockstep_catchup', done, total } satisfies WorkerToClientMsg);
+      });
+    }
     resetSession(runtime.engine);
     lockstep = runtime;
+    lockstepSpeed = msg.speed ?? msg.room.speed ?? 1;
+    lockstepPaused = msg.paused ?? msg.room.paused ?? false;
     viewerId = runtime.localPlayerId;
     includeDebugOverlays = false;
     openingRules = replayRules(msg.room.config);
-    postReady(runtime.engine);
+    postReady(runtime.engine, !!history?.length);
+    if (history?.length) emitSnapshot(true);
   } else if (msg.type === 'turn_bundle') {
-    if (lockstep?.apply(msg.bundle, stepBattle, (tick, stateHash) => {
-      self.postMessage({ type: 'hash_report', tick, stateHash } satisfies WorkerToClientMsg);
-    })) emitSnapshot();
+    if (lockstep?.enqueue(msg.bundle)) scheduleLockstepPlayback();
+  } else if (msg.type === 'match_control') {
+    if (!lockstep) return;
+    lockstepSpeed = msg.speed;
+    lockstepPaused = msg.paused;
+    if (lockstepPaused) stopLockstepPlayback();
+    else scheduleLockstepPlayback();
   } else if (msg.type === 'player_disconnected') {
     if (msg.replacedByAI) lockstep?.replaceDisconnectedSeat(msg.seatIndex);
   } else if (msg.type === 'init') {
@@ -419,12 +476,15 @@ function receive(msg: ClientToWorkerMsg): void {
   }
 }
 
+function reportError(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  self.postMessage({ type: 'error', message } satisfies WorkerToClientMsg);
+}
+
 self.onmessage = ({ data }: MessageEvent<ClientToWorkerMsg>) => {
   try {
     receive(data);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const out: WorkerToClientMsg = { type: 'error', message };
-    self.postMessage(out);
+    reportError(error);
   }
 };

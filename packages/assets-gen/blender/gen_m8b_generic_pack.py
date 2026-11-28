@@ -374,23 +374,13 @@ def keep_tower(g):
 from math import cos, sin, tau
 from mathutils import Vector
 from hero_figures import OPEN, braid, drape, pigments
-from infantry_costumes import BOW, CAT, GUARD, WOLF, feather
+from infantry_costumes import BOW, GUARD
 from gen_wave6_foot_elites import DYES, GRIPS, SURFACES, champion_face, habit, limbs
 
 
 def foot_helmet(head, style):
     # The visor line stays above the sculpted eyes. The kettle hat curls up
     # fore and aft, whereas the sallet extends over the nape.
-    if style == 'petard':
-        head.loft([(0,.002,.684,.102,.099),(0,.005,.716,.097,.095),
-                   (0,.011,.752,.072,.075),(0,.013,.770,.034,.043)],'hide',12)
-        head.loft([(0,.003,.685,.104,.101),(0,.003,.703,.105,.102)],'welt',12,OPEN)
-        for side in (-1,1):
-            head.loft([(side*.081,.022,.594,.021,.036),(side*.089,.014,.627,.027,.044),
-                       (side*.085,.008,.689,.027,.049)],'hide',7)
-            braid(head,[(side*.015,-.068,.746),(side*.051,-.057,.745),
-                        (side*.071,.001,.747),(side*.054,.065,.733)],.004,'ochre')
-        return
     kettle = style == 'hand_cannoneer'
     levels = ((.094,.095,.684),(.153,.137,.678),(.156,.141,.687),(.101,.104,.706),
               (.083,.088,.737),(.045,.061,.761),(.012,.031,.774)) if kettle else (
@@ -473,60 +463,12 @@ def foot_ranged(mesh, style, anatomy):
         body.jewel((x,y-.010,z),(.012,.009,.007),'bronze')
 
 
-def sapper_cask(body):
-    # The barrel lies across both palms. Staves taper toward the recessed end grain.
-    def ring(x,r):
-        return [(x,-.164+r*cos(i*tau/12),.454+r*sin(i*tau/12)) for i in range(12)]
-    rings=[ring(x,r) for x,r in ((-.167,.092),(-.145,.112),(-.067,.126),(.060,.126),(.142,.112),(.164,.091))]
-    for idx in range(12):
-        j=(idx+1)%12
-        drape(body,[[row[idx],row[j]] for row in rings],('wood','bark','hide')[idx%3])
-    for end in (rings[0],rings[-1]):
-        body.solid(end,[tuple(range(12))],'wood')
-    for x,r in ((-.146,.114),(-.078,.126),(.076,.126),(.143,.113)):
-        body.sections([ring(x-.008,r),ring(x-.006,r+.004),
-                       ring(x+.006,r+.004),ring(x+.008,r)],'steelblue',OPEN)
-        body.jewel((x,-.168-r,.461),(.005,.004,.008),'gilt')
-    braid(body,[(-.014,-.178,.576),(.008,-.180,.602),(.034,-.165,.620),
-                (.059,-.170,.614)],.007,'reed')
-    for x,y,z,r in ((.060,-.170,.616,.012),(.067,-.174,.633,.005),(.050,-.173,.641,.004)):
-        body.jewel((x,y,z),(r,r*.75,r*1.4),'ember')
-
-
-def eagle_plumage(mesh):
-    from infantry_regalia import jacquard_shield, painted_club
-    h,body = mesh.brush('Head'),mesh.brush('Chest')
-    h.loft([(0,.009,.681,.098,.096),(0,.012,.703,.103,.103),
-            (0,.021,.734,.089,.087),(0,.031,.747,.061,.058)],'teal',12)
-    h.loft([(0,.008,.682,.102,.099),(0,.008,.696,.105,.100)],'gold',12,OPEN)
-    beak = [(-.053,-.084,.721),(.053,-.084,.721),(.036,-.117,.705),
-            (0,-.139,.671),(-.036,-.117,.705),(0,-.116,.733)]
-    h.solid(beak,[(0,1,5),(1,2,5),(2,3,5),(3,4,5),(4,0,5),(0,4,3,2,1)],'gilt')
-    for i in range(13):
-        t=(i-6)/6
-        root=Vector((.070*t,.035,.710))
-        tip=Vector((.156*t,.104+.031*abs(t),.803+.089*(1-t*t)))
-        feather(h,root,tip,.020,'teal' if i%3 else 'plume')
-        feather(h,root.lerp(tip,.72),tip,.010,'gilt' if i%3==0 else 'jade')
-    for sign in (-1,1):
-        for i in range(8):
-            t=i/7
-            origin=Vector((sign*(.034+.088*t),.077,.536-.018*t))
-            tip=Vector((sign*(.112+.154*t),.135+.018*sin(t*3),.322+.241*t+.085*t*t))
-            feather(body,origin,tip,.027,'teal' if i%2 else 'jade')
-            feather(body,origin.lerp(tip,.71),tip,.016,'plume' if i%3 else 'gilt')
-        braid(body,[(sign*.035,.106,.405),(sign*.085,.117,.459),(sign*.142,.113,.520),
-                    (sign*.194,.124,.548)],.008,'ochre')
-    painted_club(mesh.brush('Fore.R'),GRIPS[CAT][0])
-    jacquard_shield(mesh.brush('Fore.L'),GRIPS[CAT][1],True)
-
-
 def build_foot(kind):
     from common_utils import make_pbr_material
     from gen_elite_infantry import perform
     from pbr_craft import finish_pbr
     from unit_mesh import UnitMesh
-    anatomy={'heavy_crossbowman':BOW,'hand_cannoneer':GUARD,'petard':WOLF,'eagle_scout':CAT}[kind]
+    anatomy={'heavy_crossbowman':BOW,'hand_cannoneer':GUARD}[kind]
     mesh = UnitMesh(kind)
     pigments(mesh)
     limbs(mesh,anatomy)
@@ -535,21 +477,11 @@ def build_foot(kind):
     head=champion_face(mesh,anatomy)
     # Dye the underlying garment before adding its insignia and props.
     dyes={'heavy_crossbowman':{'madder':'pewter','steelblue':'team'},
-          'hand_cannoneer':{'silver':'hide','pewter':'welt'},
-          'petard':{'steelblue':'ochre','indigo':'fern'},
-          'eagle_scout':{'leopard':'teal'}}[kind]
+          'hand_cannoneer':{'silver':'hide','pewter':'welt'}}[kind]
     mesh.face_materials=[dyes.get(tag,tag) for tag in mesh.face_materials]
-    if kind=='eagle_scout':
-        eagle_plumage(mesh)
-    else:
-        foot_helmet(head,kind)
-        if kind=='petard':
-            sapper_cask(body)
-        else:
-            foot_ranged(mesh,kind,anatomy)
+    foot_helmet(head,kind)
+    foot_ranged(mesh,kind,anatomy)
     extra=DYES.copy()
-    if kind=='eagle_scout':
-        extra.update(tan=('a87350','skin'),cheek=('c79068','skin'))
     for tag in set(mesh.face_materials).intersection(extra):
         code,_ = extra[tag]
         rgb=[int(code[i:i+2],16)/255 for i in (0,2,4)]
@@ -560,39 +492,11 @@ def build_foot(kind):
         emission['ember']=make_pbr_material('MAT_WICK_EMBER',(1,.21,.032,1),
             emission_color=(1,.15,.012,1),emission_strength=.72)
         mesh.palette['ember']=emission['ember']
-    if kind in ('petard','eagle_scout'):
-        for p in [*mesh.vertices,*(origin for origin,_ in mesh.bones.values())]:
-            p.y-=.17*max(0,p.z-.32)
-            p.x*=1.08 if kind=='petard' else .97
     rig=mesh.assemble()
     obj=next(child for child in rig.children if child.type=='MESH')
     profiles=SURFACES | {'ember':'ember'}
     finish_pbr(obj,[profiles[tag] for tag in mesh.face_materials],emissive_materials=emission)
-    perform(rig,GUARD if kind=='petard' else anatomy)
-    if kind=='petard':
-        sapper_motion(rig)
-
-
-def sapper_motion(rig):
-    import bpy
-    from math import radians
-    from mathutils import Matrix
-    # Weight shifts through the knees and chest together: both hands stay on the cask.
-    rig.animation_data.action=bpy.data.actions['attack']
-    for frame,load,push in ((1,0,0),(8,.5,0),(15,1,0),(18,.22,1),(22,0,.90),(27,0,.35),(35,0,0)):
-        for joint,angle in (('Chest',26*load-18*push),('Head',-12*load+10*push),
-                            ('Thigh.R',-19*load+8*push),('Shin.R',28*load),
-                            ('Thigh.L',-11*load-6*push),('Shin.L',16*load)):
-            bone=rig.pose.bones[joint]
-            bone.rotation_euler=(radians(angle),0,0)
-            bone.keyframe_insert(data_path='rotation_euler',frame=frame,group=joint)
-        root=rig.pose.bones['Root']
-        root.location=(0,-.055*push,-.008*load)
-        root.keyframe_insert(data_path='location',frame=frame,group='Root')
-    rig.animation_data.action=None
-    for bone in rig.pose.bones:
-        bone.matrix_basis=Matrix.Identity(4)
-    bpy.context.scene.frame_set(1)
+    perform(rig,anatomy)
 
 
 # Mounted units
@@ -766,6 +670,10 @@ def build_structure(kind):
 def export_asset(directory, kind):
     reset_scene()
     flags = {'export_tangents': True, 'export_vertex_color': 'ACTIVE'}
+    if kind in ('petard', 'eagle_scout'):
+        from m18_sapper_and_scout import export_specialist
+        export_specialist(directory / 'units', kind)
+        return
     if kind in BUILDINGS:
         build_structure(kind)
         folder = 'buildings'

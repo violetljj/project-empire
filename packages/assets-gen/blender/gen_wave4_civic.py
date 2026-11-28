@@ -8,9 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from building_craft import Joinery, barrel, doorway, plot, shield
 from common_utils import export_glb, make_pbr_material, reset_scene
 from generator_cli import generator_args, selected_assets
-from gen_guilds import circular_section, panel, slate_nave_roof
+from gen_guilds import circular_section, panel
 from gen_wave3_houses import casement
 from hero_royal import PROFILE, lamp
+from landmark6_carving import hoop
 from pbr_craft import finish_pbr
 from royal_masonry import (clipped, crest_banner, lancet, masonry_face, opening,
                            place, remove_buried_faces, roof_panels, royal_palette, spun)
@@ -38,37 +39,6 @@ def plaza(g, x,y,w,d,cols,rows):
                      (l+.015,high-.002),(l,high-.021)]
             tint=('stone','ashlar','lightstone','ashlar','mossstone')[(row*3+i*2)%5]
             panel(g,[(u,v,.088+.002*sin(i+row)) for u,v in corners],(0,0,1),tint)
-
-
-def canopy(g,x,y,z,w,d,rise,colors):
-    # Each cloth drop bellies between sewn seams and dips between ridge supports.
-    n=len(colors)
-    def point(u,t,side):
-        hem=.026*sin(pi*n*u)**2
-        return (x+w*(u-.5),y+side*d*t/2,
-                z+rise*(1-t)-.071*sin(pi*t)-.045*sin(pi*u)-hem*(.24+.76*t))
-    for i,mat in enumerate(colors):
-        for side in (-1,1):
-            for j in range(2):
-                a,b=(i+.5*j)/n,(i+.5*(j+1))/n
-                for t,s in ((0,.47),(.47,1)):
-                    panel(g,[point(a,t,side),point(b,t,side),point(b,s,side),point(a,s,side)],
-                          (0,side*.2,1),mat)
-            # Pendant scallop and a narrow woven selvedge on the outward edge.
-            pts=[point((i+f)/n,1,side) for f in (0,.28,.68,1)]
-            lower=[(px,py+side*.008,pz-h) for (px,py,pz),h in zip(pts,(.058,.113,.112,.057))]
-            for j in range(3):
-                a,b=lower[j],lower[j+1]
-                panel(g,[pts[j],pts[j+1],b,a],(0,side,0),mat)
-                panel(g,[a,b,(b[0],b[1],b[2]-.010),(a[0],a[1],a[2]-.010)],(0,side,0),'flax')
-    for s in (-1,1):
-        xx=x+s*(w*.5-.038)
-        for sign in (-1,1):
-            yy=y+sign*(d*.5-.026)
-            g.stick((xx,yy,.089),(xx,yy,z+.040),.042,'oak',.033,n=5)
-            g.stick((xx,yy,z-.168),(xx-s*.13,yy,z-.017),.031,'wood')
-        g.stick((xx,y,z-.044),(xx,y,z+rise+.06),.044,'oak',.027,n=5)
-    g.stick((x-w*.5-.033,y,z+rise+.011),(x+w*.5+.033,y,z+rise+.011),.039,'sap',n=6)
 
 
 def crate(g,x,y,z,w,d,h,tint='oak'):
@@ -112,63 +82,174 @@ def balance(g,x,y):
                      (z-.146,.094),(z-.154,.079)],9,['copper','copper','brass','copper'])
 
 
+def coursed_roof(g,x,y,z,width,length,rise,rows,columns,tones,ridge,yaw=0,pantile=False):
+    """Interlocking overlapping clay or slate. Every tile has an exposed toe and sides."""
+    roof=Joinery()
+    for side in (-1,1):
+        def point(u,v,h):
+            return (side*width*.5*u,(v-.5)*length,z+rise*(1-u)+h)
+        for row in range(rows):
+            seams=[0]+[(i+(row%2)*.5)/columns for i in range(columns)
+                       if i+(row%2)*.5>0]+[1]
+            for col,(a,b) in enumerate(zip(seams,seams[1:])):
+                if (b-a)<.001:
+                    continue
+                a+=.0006
+                b-=.0006
+                hi=(row+1)/rows
+                lo=row/rows
+                mat=tones[(row*11+col*17+(col%4)*row)%len(tones)]
+                verts=[]
+                for t in (0,.25,.60,1):
+                    v=a+(b-a)*t
+                    crown=(.017 if pantile else .004)*sin(t*pi)
+                    toe=.006*sin(t*pi)
+                    verts.extend([point(lo,v,.004+crown),point(hi+toe,v,.018+crown),
+                                  point(hi+toe,v,.004+crown)])
+                faces=[(i,i+3,i+4,i+1) for i in (0,3,6)]
+                faces += [(i+1,i+4,i+5,i+2) for i in (0,3,6)]
+                faces += [(0,1,2),(9,11,10)]
+                roof.solid(verts,faces,mat)
+        for yend in (0,1):
+            roof.stick(point(0,yend,.006),point(1,yend,.008),.031,ridge,n=6)
+    for j in range(max(1,columns//2)):
+        start=length*(j/(columns//2)-.5)
+        end=length*((j+1)/(columns//2)-.5)
+        roof.stick((0,start,z+rise+.024),(0,end+.003,z+rise+.024),.058,ridge,.052,n=10)
+    place(g,roof,x,y,0,yaw)
+
+
+def basket(g,x,y,z,r,h):
+    # Alternating overs and unders around the vertical willow withies.
+    spun(g,x,y,[(z,.68*r),(z+h*.31,.90*r),(z+h*.78,r),(z+h,.96*r)],
+         16,['wood','oak','wood'])
+    for i in range(16):
+        a=tau*i/16
+        g.stick((x+.70*r*cos(a),y+.70*r*sin(a),z),
+                (x+r*cos(a),y+r*sin(a),z+h),.010,'sap',n=4)
+    for row in range(6):
+        t=(row+1)/7
+        radius=r*(.73+.29*sin(t*pi*.62))
+        loops=[]
+        for k in range(32):
+            a=tau*k/32
+            rr=radius+.006*cos(a*8+pi*row)
+            loops.append([(x+(rr+.005*cos(v))*cos(a),y+(rr+.005*cos(v))*sin(a),
+                           z+h*t+.005*sin(v)) for v in (0,tau/3,2*tau/3)])
+        verts=[p for section in loops for p in section]
+        faces=[(3*i+j,3*i+(j+1)%3,3*((i+1)%32)+(j+1)%3,3*((i+1)%32)+j)
+               for i in range(32) for j in range(3)]
+        g.solid(verts,faces,'cord')
+    hoop(g,(x,y,z+h),(1,0,0),(0,1,0),r,.012,'sap',20)
+
+
+def market_awning(g,x,width,color):
+    back,front=-.14,-.949
+    for i in range(5):
+        tone=color if i%2==0 else 'flax'
+        def point(u,t,drop=0):
+            return (x+width*(u-.5),back+(front-back)*t,
+                    1.012-.223*t-.082*sin(pi*t)-.021*sin(pi*u*5)**2-drop)
+        for j in range(4):
+            a=(i+j/4)/5
+            b=(i+(j+1)/4)/5
+            for q in range(6):
+                t=q/6
+                v=(q+1)/6
+                panel(g,[point(a,t),point(b,t),point(b,v),point(a,v)],(0,-.27,1),tone)
+            drop=lambda u:.052+.068*sin(pi*(u*5-i))
+            panel(g,[point(a,1),point(b,1),point(b,1,drop(b)),point(a,1,drop(a))],(0,-1,0),tone)
+    for num in (-1,1):
+        px=x+num*width*.5
+        spun(g,px,front,[(.086,.033),(.125,.039),(.149,.026),(.72,.022),
+                        (.77,.040),(.81,.026),(.838,.039),(.887,.009)],8,
+             ['oak','sap','wood','brass','oak','brass','brass'])
+        g.stick((px,front+.015,.71),(px,back,.99),.034,'oak',n=6)
+
+
 def market(g):
     plot(g,3)
-    plaza(g,0,-.05,2.57,2.53,9,12)
-    g.box(-.20,.806,.094,1.81,.766,.992,'plaster')
-    for side in (-1,1):
-        y=.806+side*.391
-        g.box(-.20,y,.081,1.89,.086,.211,'mossstone')
-        for k in range(5):
-            x=-1.095+k*.448
-            g.box(x,y,.235,.060,.082,.854,'wood')
-            if k<4:
-                g.stick((x+.015,y,.584),(x+.427,y,1.05),.047,'oak')
-        g.box(-.20,y,.55,1.87,.083,.061,'wood')
-        g.box(-.20,y,1.019,1.94,.092,.074,'oak')
+    plaza(g,0,-.03,2.70,2.65,13,15)
+    x,y=0,.49
+    front,back=-.095,1.075
+    clipped(g,x,y,.084,2.30,1.21,.108,'mossstone',.034)
+    g.box(x,y,.168,2.20,1.17,.78,'mortar')
+    for xx,yy,w,angle in ((0,front,2.2,0),(0,back,2.2,pi),(-1.10,y,1.17,-pi/2),(1.10,y,1.17,pi/2)):
+        stones=Joinery()
+        masonry_face(stones,w,.79,9)
+        place(g,stones,xx,yy,.16,angle)
+    g.box(0,y,.929,2.33,1.25,.707,'plaster')
     for sign in (-1,1):
-        x=-.2+sign*.919
-        g.box(x,.806,.092,.076,.79,.17,'ashlar')
-        side=Joinery()
-        casement(side,0,0,.51,.326,.39,True)
-        place(g,side,x,.806,0,sign*pi/2)
-    roof_panels(g,-.20,.806,1.112,2.09,1.04,.513,'tile')
-    # A gabled counting-house dormer silhouettes the baked-clay ridge.
-    x=-.24
-    g.box(x,.555,1.18,.455,.31,.328,'plaster')
-    g.front([(x-.237,1.50),(x+.237,1.50),(x,1.738)],.386,.34,'plaster')
-    casement(g,x,.376,1.267,.201,.211)
-    for s in (-1,1):
-        panel(g,[(x,.362,1.764),(x+s*.29,.362,1.499),(x+s*.29,.752,1.499),(x,.752,1.764)],
-              (s,0,1),'slateblue')
-        g.stick((x,.354,1.760),(x+s*.287,.354,1.495),.041,'oak')
-    canopy(g,-.24,.21,.741,2.02,.79,.22,('team','flax','team','flax','team','flax','team'))
-    canopy(g,-.92,-.665,.664,.714,.843,.172,('wine','flax','wine','flax','wine'))
-    canopy(g,.833,.30,.707,.654,.813,.188,('fern','flax','fern','flax','fern'))
-    for i in range(3):
-        x=-.797+i*.547
-        crate(g,x,-.168,.093,.506,.443,.29)
-        for k in range(7):
-            apple(g,x+(k%3-1)*.131+.015*(k//3),-.173+(k//3-.7)*.127,
-                  .324,.059+.008*(k%2),2*k+i)
-    # Wine casks stand in two low skids at the western booth.
-    for x,y,r in ((-1.063,-.782,.134),(-.782,-.698,.144),(-.998,-.498,.114)):
-        barrel(g,x,y,.089,r,r*2.21)
-    for j,(x,y,r) in enumerate(((.697,.08,.103),(.939,.133,.118),(.861,.327,.102),
-                                (.982,.499,.095),(.663,.515,.094))):
-        bag(g,x,y,.091,r,r*2.8,'flax' if j%2 else 'wine')
-    balance(g,.405,-.846)
-    lamp(g,.856,-.495,.611)
-    g.stick((.856,-.404,.09),(.856,-.404,.907),.044,'oak',n=5)
-    lamp(g,-1.124,.374,.658)
-    crate(g,.97,-.553,.09,.338,.282,.266)
-    crate(g,1.103,-.311,.09,.29,.211,.228)
-    for xx,yy,z in ((.895,-.544,.307),(1.042,-.547,.311),(1.109,-.31,.284)):
-        loops=[[(xx+u*cos(i*tau/7),yy+v*sin(i*tau/7),z+h) for i in range(7)]
-               for u,v,h in ((.045,.087,0),(.062,.099,.041),(.038,.067,.075))]
-        g.rings(loops,'loaf')
-    crest_banner(g,.504,.41,1.05,.212,.293)
-
+        local=Joinery()
+        fy=-.632
+        for zz,h in ((.907,.08),(1.013,.053),(1.565,.082)):
+            local.box(0,fy,zz,2.37,.087,h,'wood')
+        for j in range(9):
+            xx=-1.142+j*.2855
+            local.box(xx,fy,.952,.052,.084,.683,'oak')
+            local.stick((xx,fy+.062,.77),(xx,fy-.052,.953),.075,'wood',.096,n=5)
+        for xx in (-.84,0,.84):
+            casement(local,xx,fy-.027,1.112,.37,.35,True)
+        place(g,local,0,y,0,0 if sign==-1 else pi)
+        end=Joinery()
+        end.front([(-.626,1.609),(.626,1.609),(0,2.303)],-.005,.03,'plaster')
+        end.box(0,0,1.568,1.31,.065,.079,'wood')
+        end.box(0,0,.931,1.31,.065,.072,'wood')
+        for j in range(-2,3):
+            xx=j*.239
+            end.box(xx,-.025,.993,.051,.072,1.26-abs(xx)*1.05,'oak')
+        for k in (-1,1):
+            end.stick((k*.599,-.033,1.62),(0,-.033,2.302),.061,'wood')
+            end.stick((k*.493,-.033,1.654),(k*.242,-.033,1.936),.047,'oak')
+        wall=Joinery()
+        casement(wall,0,0,.369,.265,.345)
+        place(g,wall,sign*1.126,y,0,sign*pi/2)
+        place(g,end,sign*1.16,y,0,sign*pi/2)
+    coursed_roof(g,0,y,1.615,1.43,2.52,.717,10,31,
+                 ('tile','red','tile','ember','tile'),'tile',pi/2,True)
+    # Projecting counting-house dormer framed on three sides, with real slate cheeks.
+    dx=-.045
+    g.box(dx,.060,1.730,.42,.44,.259,'plaster')
+    g.front([(dx-.218,1.97),(dx+.218,1.97),(dx,2.20)],-.16,.47,'plaster')
+    casement(g,dx,-.164,1.772,.263,.216)
+    for a in (-1,1):
+        g.stick((dx,-.185,2.219),(dx+a*.253,-.185,1.964),.039,'wood')
+    coursed_roof(g,dx,.082,1.963,.523,.566,.263,4,7,('shale','slateblue','lead'),'lead')
+    for xx in (-.95,.94):
+        clipped(g,xx,.60,2.181,.14,.16,.272,'mortar',.014)
+        for j in range(4):
+            clipped(g,xx,.60,2.198+j*.059,.156,.176,.050,'ashlar',.009)
+        clipped(g,xx,.60,2.435,.199,.212,.061,'creamstone',.011)
+        g.box(xx,.60,2.494,.108,.115,.005,'dusk')
+    doorway(g,0,front-.022,.111,.338,.601)
+    for xx,clr in ((-.772,'wine'),(0,'team'),(.772,'fern')):
+        market_awning(g,xx,.748,clr)
+    for j,xx in enumerate((-.969,-.578,.845)):
+        crate(g,xx,-.704,.096,.338,.355,.243)
+        for k in range(9):
+            apple(g,xx+(k%3-1)*.090,-.708+(k//3-1)*.099,.305,.047,2*k+j)
+    for xx,yy,rr in ((-1.10,-.985,.131),(-1.218,-.68,.107),(.995,-.42,.137)):
+        barrel(g,xx,yy,.09,rr,.33)
+    basket(g,-.534,-1.071,.09,.114,.192)
+    basket(g,.618,-.986,.09,.124,.224)
+    for k in range(5):
+        xx=.61+.065*cos(k*tau/5); yy=-.985+.065*sin(k*tau/5)
+        apple(g,xx,yy,.296,.038,k)
+    balance(g,.04,-.896)
+    for j,(xx,yy) in enumerate(((.555,-.533),(.763,-.441),(1.095,-.817))):
+        bag(g,xx,yy,.09,.098,.251,'flax')
+    # Projecting hoist, open pulley and suspended slatted goods crate.
+    xx,yy=1.16,-.17
+    g.stick((xx,yy,1.27),(xx,yy,1.962),.066,'wood',n=6)
+    g.stick((xx-.03,yy,1.922),(xx+.169,yy-.215,1.922),.064,'oak',n=6)
+    g.stick((xx,yy,1.665),(xx+.15,yy-.19,1.909),.042,'wood',n=5)
+    hoop(g,(xx+.15,yy-.202,1.883),(1,0,0),(0,0,1),.043,.011,'iron',16)
+    g.stick((xx+.16,yy-.206,1.88),(xx+.16,yy-.206,1.599),.009,'cord',n=5)
+    for k in (-1,1):
+        g.stick((xx+.16,yy-.206,1.599),(xx+.16+k*.074,yy-.206,1.517),.009,'cord',n=4)
+    crate(g,xx+.16,yy-.206,1.437,.166,.147,.089)
+    crest_banner(g,1.087,front-.120,1.406,.201,.257)
+    lamp(g,-1.07,-.19,.714)
 
 def rose(g,x,y,z,r):
     # Two tessellated glass rings surround a glowing central star. Narrow lead
@@ -211,6 +292,77 @@ def flyer(g,x,y,side):
     g.pillar(u,y,.92,.105,.015,.215,'creamstone',4,pi/4)
 
 
+def pinnacle(g,x,y,z,scale):
+    # A crocketed stone spire borne on the buttress. The buds alternate by course.
+    def tower(profile,colors,sides=8):
+        spun(g,x,y,[(z+h*scale,r*scale) for h,r in profile],sides,colors,pi/sides)
+    tower([(0,.097),(.038,.108),(.062,.076),(.125,.074),(.153,.100),
+           (.182,.076),(.211,.086),(.438,.022),(.472,.011)],
+          ['creamstone','ashlar','ashlar','creamstone','ashlar','creamstone','ashlar','creamstone'])
+    for j in range(3):
+        h=.246+j*.066
+        r=.071-j*.017
+        for k in range(4):
+            a=k*pi/2+pi/4
+            px=x+cos(a)*r*scale
+            py=y+sin(a)*r*scale
+            g.stick((px,py,z+h*scale),
+                    (px+cos(a)*.032*scale,py+sin(a)*.032*scale,z+(h+.035)*scale),
+                    .032*scale,'creamstone',.014*scale,n=5)
+    tower([(.45,.018),(.473,.030),(.501,.016),(.520,.006)],
+          ['creamstone','creamstone','ashlar'])
+
+
+def stained_lancet(g,cx,cy,yaw):
+    w=Joinery()
+    # Coloured lights sit in the side-wall reveal, split by a branching stone mullion.
+    for j in range(3):
+        xx=(j-1)*.042
+        for k in range(5):
+            zz=.555+k*.061
+            pts=[(xx,-.023,zz),(xx+.019,-.023,zz+.035),(xx,-.023,zz+.070),
+                 (xx-.019,-.023,zz+.035)]
+            panel(w,pts,(0,-1,0),('rose_ruby','rose_lapis','glass')[(k+j)%3])
+    hoop(w,(0,-.025,.924),(1,0,0),(0,0,1),.030,.007,'creamstone',12)
+    for sign in (-1,1):
+        w.stick((sign*.081,-.029,.838),(sign*.034,-.029,.949),.013,'creamstone',n=6)
+    place(g,w,cx,cy,0,yaw)
+
+
+def abbey_carving(g,x,front,tx,ty):
+    # Three concentric orders surround the recessed portal. The multiple columns
+    # separate visually at a grazing angle, continuing into its pointed mouldings.
+    for side in (-1,1):
+        for j in range(3):
+            xx=x+side*(.245+.028*j)
+            zz=.212
+            spun(g,xx,front-.113+j*.009,[(zz,.030),(zz+.034,.035),(zz+.061,.022),
+                 (zz+.270,.017),(zz+.281,.029),(zz+.312,.032)],10,
+                 ['creamstone','ashlar','creamstone','ashlar','creamstone'])
+        hoop(g,(x+side*.130,front-.106,1.220),(1,0,0),(0,0,1),.078,.010,'creamstone',18)
+        for yy in (-.57,.047,.64):
+            pinnacle(g,x+side*1.032,yy,.924,.66)
+        for yy in (-.281,.347):
+            stained_lancet(g,x+side*.608,yy,side*pi/2)
+        pinnacle(g,x+side*.472,front+.006,1.350,.67)
+        for yy in (ty-.274,ty+.274):
+            pinnacle(g,tx+side*.272,yy,2.072,.57)
+    for i in range(10):
+        a=tau*i/10+pi/2
+        px=x+.197*cos(a); pz=1.243+.197*sin(a)
+        hoop(g,(px,front-.108,pz),(1,0,0),(0,0,1),.045,.0055,'creamstone',14)
+    for yaw in (0,pi/2,pi,3*pi/2):
+        piece=Joinery()
+        for sign in (-1,1):
+            xx=sign*.103
+            opening(piece,xx,-.322,1.665,.074,.143,.124,.019,.029,True)
+        # A stringcourse of individually relieved corbels supports the bell chamber.
+        for j in range(5):
+            xx=(j-2)*.124
+            piece.stick((xx,-.314,1.337),(xx,-.374,1.467),.066,'ashlar',.075,n=5)
+        place(g,piece,tx,ty,0,yaw)
+
+
 def monastery(g):
     plot(g,3)
     plaza(g,-.25,-.87,1.01,.79,5,5)
@@ -225,7 +377,8 @@ def monastery(g):
         masonry_face(tiles,length,1.01,8)
         place(g,tiles,xx,yy,.19,a)
     # Nave runs north/south; the steep lapped roof rises above the cloister.
-    slate_nave_roof(g,x,y,1.205,1.276,1.90,.757)
+    coursed_roof(g,x,y,1.205,1.276,1.90,.757,10,26,
+                 ('roof_blue','blue_lip','roof_blue','slateblue'),'lead')
     for side in (-1,1):
         wall=x+side*.576
         for by in (-.57,.047,.64):
@@ -300,6 +453,7 @@ def monastery(g):
     spun(g,tx,ty,[(2.953,.022),(2.985,.045),(3.024,.021)],8,['brass','bronze'])
     g.stick((tx,ty,3.014),(tx,ty,3.215),.028,'brass')
     g.stick((tx-.077,ty,3.143),(tx+.077,ty,3.143),.027,'brass')
+    abbey_carving(g,x,front,tx,ty)
 
 
 RECIPES = {'market_west_europe_feudal':market,'monastery_west_europe_castle':monastery}
@@ -317,13 +471,16 @@ def build_mesh(name,recipe):
         pigment=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in srgb]
         paints[key]=(paints['stone'][0],(*pigment,1))
         profiles[key]=profile
+    profiles.update({'tile':'glazed_tile','ember':'glazed_tile','red':'glazed_tile',
+                     'brass':'gilt_bronze','iron':'cast_iron','roof_blue':'shingle',
+                     'blue_lip':'shingle','lead':'steel','leaf':'cloth','apple':'leather','pear':'leather'})
     obj=g.object(name,paints,ao=True)
     emissive={}
     if recipe is monastery:
         for key,color in [('rose_ruby',(.89,.106,.038)),('rose_lapis',(.105,.41,.51))]:
             emissive[key]=make_pbr_material('MAT_STAINED_'+key.upper(),(*color,1),.42,
                                             emission_color=(*color,1),emission_strength=.73)
-    finish_pbr(obj,[profiles[key] for key in g.materials],emissive_materials=emissive)
+    finish_pbr(obj,[profiles[key] for key in g.materials],emissive_materials=emissive,texture_size=1024)
     return obj
 
 

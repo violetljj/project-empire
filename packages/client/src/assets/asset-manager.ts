@@ -396,16 +396,18 @@ export class AssetManager {
     const families = this.families.get(defId);
     if (!families) return undefined;
     let sameStyle: ModelFamily | undefined;
+    let genericAge: ModelFamily | undefined;
     let westernAge: ModelFamily | undefined;
     let first: ModelFamily | undefined;
     for (const family of families) {
       if (loadedOnly && !family.firstLoaded) continue;
       if (family.archStyle === archStyle && family.age === age) return family;
+      if (family.archStyle === 'generic' && family.age === age) genericAge = family;
       if (family.archStyle === archStyle) sameStyle ??= family;
       if (family.archStyle === 'west_europe' && family.age === age) westernAge ??= family;
       first ??= family;
     }
-    return sameStyle ?? westernAge ?? first;
+    return genericAge ?? sameStyle ?? westernAge ?? first;
   }
 
   resolveModelVariant(defId: string, archStyle: ArchStyleId, age: AgeId, variantSeed: number): ModelAssetEntry | undefined {

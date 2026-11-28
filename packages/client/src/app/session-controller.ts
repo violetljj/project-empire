@@ -10,6 +10,7 @@ import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
 import { ArchiveModal } from '../ui/archive-modal.js';
 import { MultiplayerSession } from './multiplayer-session.js';
+import { defaultRelayAddress } from '../ui/multiplayer-lobby.js';
 import { mountFlareWheel } from '../ui/flare-wheel.js';
 import { ObserverBar } from '../ui/observer-bar.js';
 import { PowerScoreboard } from '../ui/power-scoreboard.js';
@@ -146,13 +147,22 @@ export class SessionController {
   private scenarioId?: SandboxScenarioId;
   private playback?: { endTick: number; speed: number };
   private diplomacyLocked = false;
-  private readonly online = new MultiplayerSession((room, localPlayerId) => {
+  private readonly online = new MultiplayerSession(msg => {
     this.changeView('multiplayer');
     this.scenarioId = undefined;
     this.devDrawer.hide();
     this.devDrawer.setScenario(null);
-    this.launchWorkerSession({ type: 'init_lockstep', room, localPlayerId }, `联机开局 · 你是 ${localPlayerId + 1} 号席位`);
-  });
+    const init: Extract<SessionInit, { type: 'init_lockstep' }> = {
+      type: 'init_lockstep', room: msg.room, localPlayerId: msg.yourSeatIndex,
+      initialSeats: msg.initialSeats, paused: !!msg.room.paused, speed: msg.room.speed ?? 1,
+      catchUpBundles: msg.type === 'reconnect_snapshot' ? msg.bundles : undefined,
+    };
+    this.launchWorkerSession(init, `${msg.type === 'reconnect_snapshot' ? '重返战局' : '联机开局'} · 你是 ${msg.yourSeatIndex + 1} 号席位`);
+  }, (paused, speed) => {
+    postToWorker({ type: 'match_control', paused, speed });
+    this.resumeSpeed = speed;
+    this.displaySpeed(paused ? 0 : speed);
+  }, tick => postToWorker({ type: 'export_replay', requestId: -(tick + 1) }));
   private readonly recordings = new MatchRecordings();
   private readonly scoreboard = new PowerScoreboard(registry);
   private readonly production = new ProductionStrip(id => {
@@ -275,6 +285,14 @@ export class SessionController {
       settings: () => this.settings.show(),
       scenario: id => this.startScenario(id),
     });
+    window.addEventListener('keydown', event => {
+      if (!game.multiplayer || (event.code !== 'KeyP' && event.code !== 'Pause') || event.repeat ||
+        event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || this.isModalOpen()) return;
+      if (event.target instanceof HTMLElement &&
+        (event.target.matches('input,select,textarea') || event.target.isContentEditable)) return;
+      event.preventDefault();
+      this.togglePause();
+    });
     document.getElementById('btn-diplomacy')!.addEventListener('click', () => {
       if (!game.latestSnapshot || game.readOnly || this.postmatchModal.isOpen()) return;
       setFlareMode(false);
@@ -322,7 +340,8 @@ export class SessionController {
   }
 
   togglePause(): void {
-    if (!game.worker || game.multiplayer || this.atHome || (game.matchEnded && !this.playback)) return;
+    if (!game.worker || this.atHome || (game.matchEnded && !this.playback)) return;
+    if (game.multiplayer) { this.online.requestSpeed(0); return; }
     if (this.playback && this.currentSpeed === 0 && (game.latestSnapshot?.tick ?? 0) >= this.playback.endTick) {
       postToWorker({ type: 'seek_replay', tick: 0 });
     }
@@ -330,12 +349,20 @@ export class SessionController {
   }
 
   setSpeed(speed: number): void {
-    if (!game.worker || game.multiplayer) return;
+    if (!game.worker) return;
+    if (game.multiplayer) {
+      if (!game.matchEnded) this.online.requestSpeed(speed);
+      return;
+    }
+    postToWorker({ type: 'set_speed', speed });
+    this.displaySpeed(speed);
+  }
+
+  private displaySpeed(speed: number): void {
     if (this.playback && speed > 0) this.playback.speed = speed;
     if (speed > 0) this.resumeSpeed = speed;
     this.currentSpeed = speed;
     if (speed === 0) this.audio.resetCombat();
-    postToWorker({ type: 'set_speed', speed });
     game.world?.setPlaybackSpeed(speed);
     this.devDrawer.syncState(game.latestSnapshot, speed);
     document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((b) => {
@@ -347,6 +374,21 @@ export class SessionController {
   }
 
   startFromUrl(params: URLSearchParams): void {
+    const code = params.get('room')?.trim().toUpperCase();
+    if (code && /^[A-Z0-9]{6}$/.test(code)) {
+      this.openHome();
+      this.online.lobby.show();
+      const relay = params.get('mp') ?? '';
+      const address = URL.canParse(relay) && ['ws:', 'wss:'].includes(new URL(relay).protocol) ? relay : defaultRelayAddress();
+      for (const [id, value] of [['mp-code-input', code], ['mp-address', address]] as const) {
+        const input = document.getElementById(id);
+        if (input instanceof HTMLInputElement) {
+          input.value = value;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
+      return;
+    }
     const devParam = params.get('dev');
     const developer = devParam === '1' || devParam === 'true';
     if (developer) this.devDrawer.show();
@@ -392,6 +434,7 @@ export class SessionController {
     game.network = null;
     game.localPlayerId = 0;
     document.body.classList.remove('multiplayer');
+    document.querySelector('.speed-btn[data-speed="1.5"]')?.remove();
     this.resetSession();
     this.disposeWorld();
     this.presentView();
@@ -471,11 +514,24 @@ export class SessionController {
   }
 
   private launchWorkerSession(initMsg: SessionInit, label: string): void {
+    const reconnect = initMsg.type === 'init_lockstep' && initMsg.catchUpBundles !== undefined;
+    const target = reconnect && game.multiplayer ? game.world?.cameraRig.target : undefined;
+    const previousView = target && { x: target.x, z: target.z, selected: new Set(game.selectedIds) };
     const curtain = this.curtain.startSession(initMsg, label, registry);
     if (game.multiplayer && initMsg.type !== 'init_lockstep') this.online.leave();
     game.network = initMsg.type === 'init_lockstep' ? this.online.client : null;
     game.localPlayerId = initMsg.type === 'init_lockstep' ? initMsg.localPlayerId : 0;
     document.body.classList.toggle('multiplayer', game.multiplayer);
+    const fractional = document.querySelector('.speed-btn[data-speed="1.5"]');
+    if (!game.multiplayer) fractional?.remove();
+    else if (!fractional) {
+      const button = document.createElement('button');
+      button.className = 'speed-btn';
+      button.dataset.speed = '1.5';
+      button.textContent = '1.5×';
+      button.onclick = () => this.setSpeed(1.5);
+      document.querySelector('.speed-btn[data-speed="2"]')?.before(button);
+    }
     this.resetSession();
     const isPlayback = initMsg.type === 'init_replay' && !initMsg.resume;
     game.readOnly = isPlayback || this.scenarioId === 'ai_watch';
@@ -509,7 +565,9 @@ export class SessionController {
     let worldReady = false;
     let deferredSnapshot: Extract<WorkerToClientMsg, { type: 'snapshot' }> | null = null;
     const applySnapshot = (msg: Extract<WorkerToClientMsg, { type: 'snapshot' }>) => {
-      if (msg.discontinuity || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
+      // A catch-up Worker posts its ready state and a discontinuity at the same tick.
+      const sameRestoredTick = reconnect && msg.snapshot.tick === game.latestSnapshot?.tick;
+      if ((msg.discontinuity && !sameRestoredTick) || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
         this.rebuildObserverView(msg.snapshot);
       }
       if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera,
@@ -551,7 +609,7 @@ export class SessionController {
               this.disposeWorld();
               this.presentView();
               resetHudForSession();
-              this.onReady(msg, label);
+              this.onReady(msg, label, previousView);
               worldReady = true;
               if (deferredSnapshot) {
                 const pending = deferredSnapshot;
@@ -573,7 +631,18 @@ export class SessionController {
           applySnapshot(msg);
           break;
         case 'replay':
-          void this.recordings.receive(msg.replay, msg.requestId);
+          // MatchRecordings owns positive IDs. A diagnostic ID encodes the divergence tick.
+          if (msg.requestId !== undefined && msg.requestId < 0) {
+            const url = URL.createObjectURL(new Blob([JSON.stringify(msg.replay)], { type: 'application/json' }));
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `desync-tick-${-msg.requestId - 1}.json`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          } else void this.recordings.receive(msg.replay, msg.requestId);
+          break;
+        case 'lockstep_catchup':
+          this.online.catchUp(msg.done, msg.total);
           break;
         case 'hash_report':
           game.network?.send(msg);
@@ -603,7 +672,8 @@ export class SessionController {
     game.pendingBuildDefId = null;
     game.world?.updateBuildGhost(0, 0, 1, 1, false);
     this.closeMatchDialogs();
-    this.setSpeed(0);
+    if (game.multiplayer) { this.online.matchEnded(); this.displaySpeed(0); }
+    else this.setSpeed(0);
     this.postmatchModal.show(snapshot, result, analytics);
     if (!analytics) postToWorker({ type: 'get_analytics' });
     invalidateCommands();
@@ -659,7 +729,8 @@ export class SessionController {
     world.setPlaybackSpeed(this.currentSpeed);
   }
 
-  private onReady(msg: Extract<WorkerToClientMsg, { type: 'ready' }>, label: string): void {
+  private onReady(msg: Extract<WorkerToClientMsg, { type: 'ready' }>, label: string,
+    previousView?: { x: number; z: number; selected: ReadonlySet<number> }): void {
     const { map, snapshot } = msg;
     game.currentMap = map;
     game.latestSnapshot = snapshot;
@@ -673,8 +744,13 @@ export class SessionController {
     const openingSelection = msg.scenarioId
       ? transport ?? snapshot.entities.find(e => e.ownerId === game.localPlayerId && e.kind === 'unit')
       : tc;
-    if (openingSelection) game.selectedIds.add(openingSelection.id);
-    world.cameraRig.focusOnTile(focus ? focus.x / MILLI_TILE : map.width / 2, focus ? focus.y / MILLI_TILE : map.height / 2);
+    if (previousView) {
+      for (const entity of snapshot.entities) if (previousView.selected.has(entity.id)) game.selectedIds.add(entity.id);
+      world.cameraRig.focusOnTile(previousView.x, previousView.z);
+    } else {
+      if (openingSelection) game.selectedIds.add(openingSelection.id);
+      world.cameraRig.focusOnTile(focus ? focus.x / MILLI_TILE : map.width / 2, focus ? focus.y / MILLI_TILE : map.height / 2);
+    }
     world.syncSnapshot(snapshot, game.selectedIds);
     this.handleMatchEvents(snapshot, msg.analytics);
     this.scoreboard.sync(snapshot);
@@ -687,7 +763,8 @@ export class SessionController {
     document.getElementById('map-scale')!.textContent = `${map.width} × ${map.height}`;
     showToast(label);
     dismissBootSplash();
-    this.setSpeed(this.playback || game.matchEnded ? 0 : 1);
+    if (game.multiplayer) this.displaySpeed(this.currentSpeed);
+    else this.setSpeed(this.playback || game.matchEnded ? 0 : 1);
     if (debugOverlaysEnabled(this.devDrawer.getOverlayOptions())) postToWorker({ type: 'set_debug_overlays', enabled: true });
   }
 }

@@ -4,16 +4,16 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mathutils import Vector
 from building_craft import Joinery, fence, pennant
 from common_utils import export_glb, reset_scene
 from gen_courts import tile_base
+from gen_wave3_yards import slate_roof
 from generator_cli import generator_args, selected_assets
 from hero_figures import COLORS
 from hero_figures_mount import horse_head
 from hero_royal import PROFILE, lamp
 from pbr_craft import finish_pbr
-from royal_masonry import clipped, crest_banner, masonry_face, opening, place, roof_panels, royal_palette
+from royal_masonry import clipped, crest_banner, masonry_face, place, royal_palette
 from unit_mesh import UnitMesh
 
 
@@ -40,6 +40,8 @@ def half_door(g,x):
     g.stick((x-.27,-.074,.228),(x+.27,-.074,.503),.043,'sap')
     for z in (.218,.479):
         g.box(x-.225,-.079,z,.174,.014,.022,'iron')
+        for dx in (-.29,-.236,-.166):
+            g.stick((x+dx,-.084,z+.011),(x+dx,-.095,z+.011),.017,'brass',n=7)
     g.stick((x+.232,-.083,.433),(x+.290,-.083,.435),.016,'brass')
 
 
@@ -73,46 +75,63 @@ def tack_saddle(g,x,y,z):
 
 
 def stall_block(g):
-    for x in (-.77,.04):
-        opening(g,x,-.041,.100,.322,.656,.290,.072,.162)
+    # A continuous blacksmith-fitted half door in each of three clear stall openings.
+    centers=(-.787,0,.787)
+    for bay,x in enumerate(centers):
         half_door(g,x)
-        g.box(x,.486,.096,.650,.903,.039,'strawshade')
-    # The far wall anchors the building; front piers expose the depth of each stall.
-    g.box(-.01,1.075,.094,2.341,.129,1.060,'mortar')
-    back=Joinery()
-    masonry_face(back,2.344,.496,3)
-    place(g,back,-.01,1.141,.095,pi)
-    for x in (-1.183,1.154):
-        g.box(x,.529,.094,.088,1.13,.494,'mortar')
+        g.box(x,.494,.096,.692,.911,.039,'strawshade')
+        for side in (-1,1):
+            post=x+side*.358
+            for row in range(4):
+                clipped(g,post,.006,.105+row*.075,.108,.168,.074,
+                        ('mossstone','ashlar','creamstone','ashlar')[row],.012)
+            g.stick((post,.006,.404),(post,.006,1.093),.087,'oak')
+            # Curved knee braces are cut in one solid, flat-faced with a concave soffit.
+            knee=[(post,1.074),(post-side*.243,1.074),(post-side*.210,1.021),
+                  (post-side*.123,.967),(post-side*.069,.904),(post,.819)]
+            g.front(knee,-.057,.105,'wood')
+            for z in (.819,1.023):
+                g.stick((post,-.056,z),(post,-.071,z),.021,'iron',n=8)
+        if bay!=1:
+            resident(g,x+.017,.275,.118, -.32 if bay==2 else .34,1.055)
+        else:
+            hay(g,x,.274,.359,.441,.31,.230,.045)
+    g.box(0,1.078,.094,2.36,.117,1.387,'plaster')
+    for xx in (-1.175,1.175):
+        side=1 if xx>0 else -1
+        g.box(xx,.537,.095,.105,1.166,1.345,'plaster')
+        g.rings([[(xx+offset,-.037,1.421),(xx+offset,1.118,1.421),(xx+offset,.541,1.984)]
+                 for offset in (-.052,.052)],'plaster')
         facing=Joinery()
-        masonry_face(facing,1.124,.494,3)
-        place(g,facing,x+(.047 if x>0 else -.047),.525,.094,pi/2 if x>0 else -pi/2)
-        g.box(x,.546,.588,.092,1.086,.563,'plaster')
-        for yy in (.015,.541,1.076):
-            g.box(x,yy,.574,.129,.066,.590,'wood')
-        for a in (.03,.55):
-            g.stick((x,a,.613),(x,a+.469,1.092),.084,'oak')
-    for x in (-1.167,-.361,.450,1.139):
-        g.box(x,.50,.115,.059,.949,.395,'oak')
-        g.box(x,.51,.489,.079,.960,.056,'sap')
-        g.box(x,-.010,1.050,.118,.158,.154,'wood')
-    # Tack-room board wall recedes behind the saddler's trestle.
-    for i in range(8):
-        g.box(.475+(i+.5)*.082,.255,.096,.080,.051,1.012,'wood' if i%3==0 else 'oak')
-    g.box(.805,.222,.413,.702,.045,.040,'dark')
-    tack_saddle(g,.826,-.065,.530)
-    # Hip rafters disappear beneath the slate at the inset ends of the ridge.
-    for xx,peak in ((-1.18,-.75),(1.15,.72)):
-        for y in (-.025,1.102):
-            g.stick((xx,y,1.113),(peak,.542,1.604),.067,'wood')
-    g.box(0,-.026,1.109,2.455,.105,.102,'wood')
-    g.box(0,1.099,1.109,2.455,.107,.102,'wood')
-    for yy in (.03,.43,.83):
-        g.stick((1.174,yy,.860),(1.278,yy,1.152),.051,'wood')
-    roof_panels(g,-.012,.529,1.185,2.594,1.352,.512,'slate')
-    resident(g,-.805,.237,.073,.34,1.04)
-    lamp(g,-.37,-.166,.792)
-    crest_banner(g,.733,-.103,1.129,.300,.360)
+        masonry_face(facing,1.175,.382,4)
+        place(g,facing,xx+side*.055,.541,.096,side*pi/2)
+        for yy in (-.02,.532,1.093):
+            g.box(xx+side*.043,yy,.449,.071,.073,.985,'wood')
+        for yy in (.018,.559):
+            g.stick((xx+side*.056,yy,.485),(xx+side*.056,yy+.488,1.015),.059,'oak')
+            g.stick((xx+side*.060,yy+.488,.487),(xx+side*.060,yy,1.013),.058,'wood')
+        for level in (.442,1.018,1.390):
+            g.box(xx+side*.042,.534,level,.079,1.173,.072,'wood')
+        g.stick((xx+side*.063,.541,1.419),(xx+side*.063,.541,1.979),.069,'wood')
+    rear=Joinery()
+    masonry_face(rear,2.40,.378,4)
+    place(g,rear,0,1.146,.096,pi)
+    for yy in (-.005,1.087):
+        g.box(0,yy,1.078,2.416,.102,.355,'plaster')
+        for level in (1.046,1.385):
+            g.box(0,yy,level,2.456,.148,.086,'wood')
+        for x in centers:
+            for side in (-1,1):
+                g.stick((x,yy-.065,1.097),(x+side*.355,yy-.065,1.405),.056,'oak')
+                g.stick((x+side*.355,yy+.066,1.102),(x,yy+.066,1.401),.052,'oak')
+            g.box(x+.357,yy,1.083,.070,.15,.332,'wood')
+    for x in (-1.125,-.394,.394,1.125):
+        g.box(x,.563,.103,.061,1.025,.444,'oak')
+        g.box(x,.563,.528,.075,1.043,.047,'sap')
+    slate_roof(g,0,.54,1.441,2.541,1.349,.564)
+    lamp(g,-.396,-.117,.854)
+    crest_banner(g,1.020,-.128,1.390,.210,.335)
+    tack_saddle(g,.924,-.389,.501)
 
 
 def lantern_roof(g):
@@ -182,6 +201,12 @@ def build():
     reset_scene()
     g=Joinery()
     tile_base(g,3,'path','soil')
+    # Dressed perimeter kerb and a fan of pavers at the stable door.
+    for side in (-1,1):
+        for i in range(16):
+            u=(i-7.5)*.163
+            clipped(g,u,side*1.313,.057,.159,.116,.064,'mossstone' if i%4 else 'ashlar',.012)
+            clipped(g,side*1.314,u,.057,.114,.158,.064,'ashlar' if i%3 else 'mossstone',.012)
     # The path bends into the stalls; a grassy strip is reserved for pasturing.
     g.horizontal([(.543,-.331),(1.352,-.451),(1.331,1.307),(.655,1.323)],.090,.007,'grass')
     for row in range(4):
@@ -192,7 +217,9 @@ def build():
             g.horizontal([(x-w/2,y-.053),(x+.04,y-.074),(x+w/2,y-.022),
                           (x+.073,y+.055),(x-.060,y+.067)],.092,.012,'mossstone' if col==0 else 'ashlar')
     stall_block(g)
-    lantern_roof(g)
+    monitor=Joinery()
+    lantern_roof(monitor)
+    place(g,monitor,-.474,.009,.423)
     for x,y,z,w,angle in ((-1.01,-.777,.087,.55,-.05),(-1.02,-1.048,.087,.56,.035),
                           (-.99,-.910,.351,.50,.08)):
         hay(g,x,y,z,w,.279,.273,angle)
@@ -214,7 +241,7 @@ def build():
         materials[name]=(materials['stone'][0],(*linear,1))
         profiles[name]=surface
     model=g.object(ID,materials,ao=True)
-    finish_pbr(model,[profiles[k] for k in g.materials])
+    finish_pbr(model,[profiles[k] for k in g.materials],texture_size=1024)
     return model
 
 
