@@ -61,10 +61,50 @@ export class StreamedOst {
   private manifestState: 'pending' | 'ready' = 'pending';
   private running = false;
   private playing = false;
+  private preparing = false;
+  private opening?: { id: string; media: HTMLAudioElement };
 
-  constructor(private readonly ctx: AudioContext, private readonly duck: AudioNode,
-    private readonly onPlayingChange: (playing: boolean) => void) {
+  constructor(private readonly ctx: AudioContext, private duck?: AudioNode,
+    private onPlayingChange: (playing: boolean) => void = () => {}) {
     void this.readManifest();
+  }
+
+  /** Warm only the selected compressed stream. No play(), output node or mixer before a gesture. */
+  prepareOpening(home: boolean, civId: string | undefined, countdownTension: number): void {
+    this.preparing = true;
+    this.scene.homeMode = home;
+    this.scene.civId = civId;
+    this.scene.countdownTension = countdownTension;
+    this.playlist = civPlaylist(civId, this.installed);
+    this.route();
+  }
+
+  connect(duck: AudioNode, onPlayingChange: (playing: boolean) => void): void {
+    this.preparing = false;
+    this.duck = duck;
+    this.onPlayingChange = onPlayingChange;
+  }
+
+  private prepareTrack(id: string | undefined): void {
+    if (this.opening?.id === id) return;
+    const media = this.opening?.media;
+    if (!id) {
+      this.opening = undefined;
+      if (media) {
+        media.removeAttribute('src');
+        media.load();
+      }
+      return;
+    }
+    try {
+      const next = media ?? new Audio();
+      next.crossOrigin = 'anonymous';
+      next.preload = 'auto'; // metadata alone does not initialize Chromium's streaming decoder.
+      next.src = '/assets/music/' + id + '.mp3';
+      this.opening = { media: next, id };
+    } catch {
+      this.preparing = false; // No preload support: start() still tries the normal streaming path.
+    }
   }
 
   private async readManifest(): Promise<void> {
@@ -88,7 +128,7 @@ export class StreamedOst {
   }
 
   start(): void {
-    if (this.running) return;
+    if (this.running || !this.duck) return;
     this.running = true;
     this.failed.clear();
     this.route();
@@ -108,6 +148,8 @@ export class StreamedOst {
   }
 
   dispose(): void {
+    this.preparing = false;
+    this.prepareTrack(undefined);
     this.running = false;
     clearTimeout(this.enterTimer);
     clearTimeout(this.calmTimer);
@@ -194,7 +236,11 @@ export class StreamedOst {
   }
 
   private route(): void {
-    if (!this.running || this.manifestState === 'pending') return;
+    if (this.manifestState === 'pending') return;
+    if (!this.running) {
+      if (this.preparing) this.prepareTrack(this.sceneTrack());
+      return;
+    }
     const target = this.sceneTrack();
     let wanted = target && !this.failed.has(target) ? target : undefined;
     if (target && target === this.playlist[0]) {
@@ -233,12 +279,14 @@ export class StreamedOst {
   }
 
   private createSlot(): Slot {
-    const media = new Audio();
+    const opening = this.opening;
+    this.opening = undefined;
+    const media = opening?.media ?? new Audio();
     media.crossOrigin = 'anonymous';
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
-    this.ctx.createMediaElementSource(media).connect(gain).connect(this.duck);
-    const slot: Slot = { media, gain, phase: 'idle', generation: 0 };
+    this.ctx.createMediaElementSource(media).connect(gain).connect(this.duck!);
+    const slot: Slot = { media, gain, id: opening?.id, phase: 'idle', generation: 0 };
     this.slots.push(slot);
     return slot;
   }

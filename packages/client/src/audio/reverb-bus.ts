@@ -1,3 +1,5 @@
+import { hallImpulse, toAudioBuffer, type StereoPcm } from './soundscape-pcm.js';
+
 export type VoiceLanguage = 'zh' | 'en' | 'ja' | 'off';
 
 export interface AudioPreferences {
@@ -43,33 +45,6 @@ export function writeAudioPreferences(settings: AudioPreferences): void {
   catch { /* When storage is unavailable the live mix still follows the controls. */ }
 }
 
-function hallImpulse(ctx: BaseAudioContext): AudioBuffer {
-  const rate = ctx.sampleRate;
-  const length = Math.round(rate * 1.6);
-  const impulse = ctx.createBuffer(2, length, rate);
-  const predelay = Math.round(rate * 0.022);
-  const decay = Math.exp(-Math.log(1000) / (length - predelay)); // -60 dB at the end of the hall
-  for (let side = 0; side < 2; side++) {
-    const out = impulse.getChannelData(side);
-    let low = 0;
-    let envelope = 1;
-    for (let i = predelay; i < length; i++) {
-      // Progressive high-frequency absorption in the late reflections.
-      const time = (i - predelay) / (length - predelay);
-      const cutoff = 5300 - 4150 * time;
-      const pole = 1 - Math.exp(-2 * Math.PI * cutoff / rate);
-      low += pole * (Math.random() * 2 - 1 - low);
-      out[i] = low * envelope * Math.min(1, (i - predelay) / (0.015 * rate));
-      envelope *= decay;
-    }
-    // The two walls reflect at slightly different distances.
-    for (const [delay, gain] of [[0.012, 0.8], [0.029, -0.56], [0.047, 0.39]] as const) {
-      out[Math.round((delay + side * 0.003) * rate)]! += gain;
-    }
-  }
-  return impulse;
-}
-
 export class ReverbBus {
   readonly sfxInput: GainNode;
   readonly musicInput: GainNode;
@@ -79,7 +54,7 @@ export class ReverbBus {
   private readonly master: GainNode;
   private readonly nodes: AudioNode[] = [];
 
-  constructor(private readonly ctx: BaseAudioContext, settings: AudioPreferences) {
+  constructor(private readonly ctx: BaseAudioContext, settings: AudioPreferences, hall?: StereoPcm) {
     this.master = ctx.createGain();
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -8;
@@ -100,7 +75,7 @@ export class ReverbBus {
     this.master.connect(limiter).connect(ceiling).connect(ctx.destination);
     this.nodes.push(this.master, limiter, ceiling);
 
-    const impulse = hallImpulse(ctx);
+    const impulse = toAudioBuffer(ctx, hall ?? hallImpulse(ctx.sampleRate));
     this.sfxGain = ctx.createGain();
     this.musicGain = ctx.createGain();
     this.sfxInput = this.channel(this.sfxGain, impulse, 0.19);

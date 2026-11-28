@@ -39,7 +39,8 @@ export class MedievalMusic {
   private climaxMix = 0;
   private readonly nextStinger = new Map<Stinger, number>();
 
-  constructor(private readonly ctx: AudioContext, musicOut: AudioNode, private readonly stingerOut: AudioNode) {
+  constructor(private readonly ctx: AudioContext, musicOut: AudioNode, private readonly stingerOut: AudioNode,
+    opening?: StreamedOst) {
     this.peace = ctx.createGain();
     this.skirmish = ctx.createGain();
     this.siege = ctx.createGain();
@@ -59,7 +60,8 @@ export class MedievalMusic {
     this.score.connect(this.duck);
     this.duck.connect(this.fade).connect(musicOut);
     this.voices = new ScoreVoices(ctx, stingerOut);
-    this.ost = new StreamedOst(ctx, this.duck, playing => {
+    this.ost = opening ?? new StreamedOst(ctx);
+    this.ost.connect(this.duck, playing => {
       if (!this.running) return;
       if (!playing) { this.startScore(); return; }
       if (this.timer === undefined) {

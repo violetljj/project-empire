@@ -3,6 +3,7 @@ import { FogState, TEAM_COLOR_MATERIAL_NAME, type EntityRenderState } from '@emp
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import type { FogSubject } from './scenery-fog.js';
 import { SsaoGradePass } from './ssao-grade-pass.js';
@@ -294,6 +295,7 @@ export class PostFx {
     fragmentShader: 'uniform sampler2D frame; void main() { gl_FragColor = texelFetch(frame, ivec2(gl_FragCoord.xy), 0); }',
   });
   private readonly presentQuad = new FullScreenQuad(this.presentMaterial);
+  private displayAA?: THREE.ShaderMaterial;
   private backdrop?: THREE.FramebufferTexture;
   private fogVersion = -1;
   private modalOpen = false;
@@ -309,7 +311,7 @@ export class PostFx {
     const gl = renderer.getContext() as WebGL2RenderingContext;
     const counts: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
     // WebGL can round this request up if the driver only offers 4 samples for RGBA16F.
-    const samples = Math.min(2, counts[0] ?? 0);
+    const samples = (counts[0] ?? 0) >= 2 ? 2 : 0;
     this.maxMsaaSamples = samples;
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType,
       samples,
@@ -354,6 +356,20 @@ export class PostFx {
           rt.dispose();
         }
       }
+    }
+    // No float target (or no multisampled RGBA16F): keep the normal display pass,
+    // including its original ACES/sRGB encoding, and smooth its final edges on demand.
+    if (profile.msaa && this.maxMsaaSamples === 0) {
+      this.displayAA ??= new THREE.ShaderMaterial({
+        name: 'Display edge AA', toneMapped: false, depthTest: false, depthWrite: false,
+        vertexShader: FXAAShader.vertexShader, fragmentShader: FXAAShader.fragmentShader,
+        uniforms: { tDiffuse: this.presentMaterial.uniforms.frame!, resolution: { value: new THREE.Vector2() } },
+      });
+      this.presentQuad.material = this.displayAA;
+    } else if (this.displayAA) {
+      this.presentQuad.material = this.presentMaterial;
+      this.displayAA.dispose();
+      this.displayAA = undefined;
     }
     this.grade?.setAoEnabled(profile.ssao);
     if (this.selective) {
@@ -403,23 +419,33 @@ export class PostFx {
     if (!modalOpen || !this.backdrop || performance.now() >= this.nextCapture ||
         this.fogVersion !== this.fogTexture.version || !this.view.equals(this.camera.matrixWorld) ||
         !this.projection.equals(this.camera.projectionMatrix)) return false;
+    this.presentDisplayFrame();
+    return true;
+  }
+
+  private presentDisplayFrame(): void {
     const autoClear = this.renderer.autoClear;
     this.renderer.autoClear = false;
     this.presentQuad.render(this.renderer);
     this.renderer.autoClear = autoClear;
-    return true;
   }
 
   render(): void {
     if (this.composer && this.composerEnabled) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
-    if (!this.modalOpen) return;
+    if (!this.modalOpen && !this.displayAA) return;
     if (!this.backdrop) {
       this.renderer.getDrawingBufferSize(this.drawingSize);
       this.backdrop = new THREE.FramebufferTexture(this.drawingSize.x, this.drawingSize.y);
+      if (this.displayAA) {
+        this.backdrop.minFilter = this.backdrop.magFilter = THREE.LinearFilter;
+        this.displayAA.uniforms.resolution!.value.set(1 / this.drawingSize.x, 1 / this.drawingSize.y);
+      }
       this.presentMaterial.uniforms.frame!.value = this.backdrop;
     }
     this.renderer.copyFramebufferToTexture(this.backdrop);
+    if (this.displayAA) this.presentDisplayFrame();
+    if (!this.modalOpen) return;
     this.nextCapture = performance.now() + 1000 / 15;
     this.fogVersion = this.fogTexture.version;
     this.view.copy(this.camera.matrixWorld);
@@ -439,6 +465,7 @@ export class PostFx {
     this.linkedPrograms?.dispose();
     this.backdrop?.dispose();
     this.presentMaterial.dispose();
+    this.displayAA?.dispose();
     this.presentQuad.dispose();
     this.selective?.dispose();
     this.grade?.dispose();

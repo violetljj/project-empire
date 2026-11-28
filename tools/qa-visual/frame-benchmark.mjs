@@ -11,6 +11,7 @@ const help = [
   '  --adapter-luid HIGH,LOW (D3D11 on Windows; decimal DXGI LUID for this boot)',
   '  --expect-gpu Intel (optional case-insensitive substring of the actual WebGL renderer)',
   '  --window-seconds 4 (default)          measure three consecutive windows at 1× after a fixed 40-tick warmup',
+  '  --pan                                use real arrow keys in each window, including the first audio gesture',
   'JSON to stdout; failures exit nonzero.',
 ].join('\n');
 
@@ -112,6 +113,7 @@ async function sample({ seed, scene, quality, width, height, expectGpu, adapterL
   p.running = true;
   p.worker.postMessage({ type: 'set_speed', speed: 1 });
   for (let i = 0; i < 3; i++) {
+    p.windowIndex = i;
     const windowTick = p.tick, started = previous, times = [], didDraw = expectDraw();
     let worstMs = 0, worstTick = windowTick;
     do {
@@ -129,6 +131,17 @@ async function sample({ seed, scene, quality, width, height, expectGpu, adapterL
   }
   return { seed, scene, renderer, qualityPreset: actualQuality, viewport: [innerWidth, innerHeight], devicePixelRatio,
     startTick, startHash, endTick: p.tick, ...stats(frames), windows };
+}
+
+async function panCamera(page, windowSeconds) {
+  for (let windowIndex = 0; windowIndex < 3; windowIndex++) {
+    await page.evaluate(async index => {
+      while (!(window.__frameProbe.windowIndex >= index)) await new Promise(requestAnimationFrame);
+    }, windowIndex, windowSeconds * 1000 + 30000);
+    await page.press('ArrowRight', 300);
+    await delay(600);
+    await page.press('ArrowLeft', 300);
+  }
 }
 
 async function run(address, config) {
@@ -164,9 +177,12 @@ async function run(address, config) {
     }, 'the fixed opening tick applied to the HUD');
     await delay(2700); // Let assets and the fixed opening view settle before live play.
     if (!await page.evaluate(() => window.__frameProbe.inBattle())) throw new Error('Game covered before measurement');
-    const result = await page.evaluate(sample, config, config.windowSeconds * 3000 + 30000);
+    const [result] = await Promise.all([
+      page.evaluate(sample, config, config.windowSeconds * 3000 + 30000),
+      config.pan && panCamera(page, config.windowSeconds),
+    ]);
     if (renderError) throw new Error(renderError);
-    return { url: address, browser: browser.description, navigationToBattleHudMs, ...result };
+    return { url: address, browser: browser.description, navigationToBattleHudMs, pan: config.pan, ...result };
   } finally {
     await browser.close();
   }
@@ -177,16 +193,16 @@ async function main() {
   const { values: v } = parseArgs({ options: { url: string, 'compare-url': string, scene: { ...string, default: 'siege_battle' },
     quality: { ...string, default: 'high' }, seed: { ...string, default: '1000' }, viewport: { ...string, default: '1920x1080' },
     'adapter-luid': string, 'expect-gpu': string, 'window-seconds': { ...string, default: '4' },
-    help: { type: 'boolean', short: 'h' } } });
+    pan: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' } } });
   if (v.help) { console.log(help); return; }
   const viewport = /^([1-9]\d*)x([1-9]\d*)$/.exec(v.viewport);
   const seed = Number(v.seed);
   const windowSeconds = Number(v['window-seconds']);
   if (!v.url || !viewport || !['low', 'medium', 'high', 'ultra'].includes(v.quality) ||
-      !Number.isInteger(windowSeconds) || windowSeconds < 1 || windowSeconds > 600 ||
+      !Number.isInteger(windowSeconds) || windowSeconds < (v.pan ? 2 : 1) || windowSeconds > 600 ||
       !/^\d+$/.test(v.seed) || !Number.isSafeInteger(seed) || seed > 0xffffffff) throw new Error(help);
   const config = { seed, scene: v.scene, quality: v.quality, width: Number(viewport[1]), height: Number(viewport[2]),
-    adapterLuid: v['adapter-luid'], expectGpu: v['expect-gpu'], windowSeconds };
+    adapterLuid: v['adapter-luid'], expectGpu: v['expect-gpu'], windowSeconds, pan: v.pan };
   const before = await run(v.url, config);
   if (!v['compare-url']) { console.log(JSON.stringify(before, null, 2)); return; }
   const after = await run(v['compare-url'], config);
