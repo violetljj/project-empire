@@ -1,4 +1,5 @@
-// Installed before the client creates its worker. Keep the same messages and transferables that the game receives.
+// Observe the production worker without copying its snapshots. Only the epic
+// benchmark holds the battle clock while its opening camera and assets settle.
 export function installBattlefieldSnapshot() {
   let battlefield = null;
   let activeWorker;
@@ -12,7 +13,15 @@ export function installBattlefieldSnapshot() {
       activeWorker = worker;
       battlefield = null;
       const post = worker.postMessage;
+      let holdOpening = false;
       worker.postMessage = function (message) {
+        if (message?.type === 'init' || message?.type?.startsWith('init_')) {
+          holdOpening = message.type === 'init_scenario' && message.scenarioId === 'epic_late_war' && !message.showcase;
+          const result = Reflect.apply(post, this, arguments);
+          if (holdOpening) post.call(this, { type: 'set_speed', speed: 0 });
+          return result;
+        }
+        if (holdOpening && message?.type === 'set_speed' && message.speed > 0) return;
         const result = Reflect.apply(post, this, arguments);
         if (this === activeWorker && battlefield && message?.type === 'command' && message.command.type === 'gather') {
           const { entityIds, resourceEntityId, playerId } = message.command;
@@ -25,6 +34,14 @@ export function installBattlefieldSnapshot() {
         if (worker !== activeWorker) return;
         if (data.type === 'ready') {
           battlefield = { map: data.map, scenarioId: data.scenarioId ?? null, snapshot: data.snapshot, lastGather: null };
+          if (holdOpening && data.scenarioId === 'epic_late_war') {
+            battlefield.resumeOpening = () => {
+              if (!holdOpening || worker !== activeWorker) return false;
+              holdOpening = false;
+              post.call(worker, { type: 'set_speed', speed: 1 });
+              return true;
+            };
+          }
         } else if (battlefield && data.type === 'snapshot') {
           battlefield.snapshot = data.snapshot;
         }

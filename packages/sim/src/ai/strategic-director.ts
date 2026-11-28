@@ -210,7 +210,17 @@ export class StrategicDirector {
     }
     if (treaty) workerGoal += rules.microDepth ? 10 : 4;
     workerGoal = boomingWorkerGoal(frame, workerGoal);
-    const ageWorkers = Math.min(workerGoal, rapid && rank >= 2 ? 4 : opening.ageWorkers + 4 * rank);
+    // An economic charter brings its own new workers. In a peaceful opening
+    // we can bank the age bill sooner while leaving a viable construction crew.
+    const openingBranch = rank === 0 && rules.microDepth && !threat ?
+      chooseBranch(frame, posture, nextAge, opening.weights) : undefined;
+    const charter = nextAge?.branches.find(branch => branch.id === openingBranch);
+    const charterWorkers = charter?.grantUnits.reduce((n, grant) => {
+      const unit = defs.get(frame.disabled.has(grant.defId) ? charter.fallbackUnitDefId ?? '' : grant.defId);
+      return n + (unit?.gatherer ? grant.count : 0);
+    }, 0) ?? 0;
+    const ageWorkers = Math.min(workerGoal, rapid && rank >= 2 ? 4 :
+      Math.max(6, opening.ageWorkers - charterWorkers) + 4 * rank);
     let armyGoal = nextAge ? Math.max(opening.firstArmy, rules.attackSize) + 1 + rank * 4 +
       (posture === 'defend' ? 4 : posture === 'raid' ? 3 : 0) : rules.targetWorkers * 2;
     if (rules.microDepth && rank > 0) armyGoal = Math.max(armyGoal,
@@ -344,7 +354,7 @@ export class StrategicDirector {
     let signatureCost: ResourceBundle | undefined;
     let signatureLab: VisibleEntityView | undefined;
     if (rules.microDepth >= 2 && !threat && view.tick - this.ageStart < 120 * SIM_TPS &&
-        ![...frame.uniqueTechs].some(id => pendingTechs.has(id) || frame.researched.has(id))) {
+        [...frame.uniqueTechs].some(id => !pendingTechs.has(id) && !frame.researched.has(id))) {
       for (const host of buildings) {
         const def = defs.get(host.defId)!;
         if (!def.production || this.production.has(host.id) ||
@@ -369,7 +379,8 @@ export class StrategicDirector {
       { cost: nextCenter?.cost, priority: 84 },
       { cost: siegeReserve, priority: fort ? 102 : 72 },
     ]);
-    return { posture, armyGoal, workerGoal, ageWorkers, ageReady, advancing, advance: nextAge, branchId: chooseBranch(frame, posture, nextAge, demand),
+    return { posture, armyGoal, workerGoal, ageWorkers, ageReady, advancing, advance: nextAge,
+      branchId: openingBranch ?? chooseBranch(frame, posture, nextAge, demand),
       firstProducer: bestExisting || deferYard ? undefined : missing?.def,
       militaryBuilding, openingIndustry, frontierDefense, civicProject: civic,
       threat, demand, unitScores, counterUnits, vulnerableUnits, siegeGoal, siegeReserve, fort,
@@ -445,7 +456,7 @@ export class StrategicDirector {
     const payingAdvance = plan.advance && !plan.advancing && !plan.threat && plan.ageReady && view.tick < this.agePurchaseUntil &&
       view.resources.gold >= plan.advance.advanceCost.gold;
     const wantsSignature = frame.rules.microDepth >= 2 && !payingAdvance && !plan.threat && !responding &&
-      ![...frame.uniqueTechs].some(id => pendingTechs.has(id) || frame.researched.has(id));
+      [...frame.uniqueTechs].some(id => !pendingTechs.has(id) && !frame.researched.has(id));
     if (wantsSignature) {
       for (const host of frame.own) {
         const def = frame.defs.get(host.defId);
@@ -477,7 +488,11 @@ export class StrategicDirector {
     const fieldAndQueue = [...frame.army.map(e => e.defId), ...jobs.flatMap(j => j.kind === 'unit' ? [j.unitId] : [])];
     const fielded = [...frame.own.map(e => e.defId), ...jobs.flatMap(j => j.kind === 'unit' ? [j.unitId] : [])];
     const supportCount = (tag: string) => fielded.filter(id => frame.defs.get(id)?.tags.includes(tag)).length;
-    let monks = supportCount('monk'), carts = supportCount('trade');
+    let monks = supportCount('monk'), carts = supportCount('trade'), medics = supportCount('healer');
+    const wounded = frame.army.filter(u => u.hp * 4 < u.maxHp * 3).length;
+    // Keep a dressing station with each company; small groups only need one after taking casualties.
+    const medicGoal = frame.rules.microDepth && frame.army.length >= 3
+      ? Math.min(3, Math.max(Number(wounded >= 2), Math.floor((frame.army.length + 4) / 10))) : 0;
     const monkGoal = frame.profile?.preferredUnitTags.includes('monk') ? 2 : 1;
     const cartGoal = !plan.threat && (frame.profile?.tradeBias ?? 0) >= 70 ? 3 : 1;
     // Training progresses while a house is being built. Reserve that supply once
@@ -546,12 +561,14 @@ export class StrategicDirector {
       const building = frame.defs.get(producer.defId)!;
       if (frame.disabled.has(building.id)) continue;
       const roster = trainedUnits(building, frame);
+      const needsMedic = (u: EntityDef) => u.tags.includes('healer') && medics < medicGoal;
       const supportDuty = (u: EntityDef) =>
         (u.tags.includes('monk') && frame.rules.microDepth > 0 && monks < monkGoal && needsMonk(frame)) ||
+        needsMedic(u) ||
         (u.tags.includes('trade') && frame.rules.microDepth > 0 && carts < cartGoal && !!tradeDestination(frame, producer));
       const needSpecialist = (u: EntityDef) =>
         (frame.uniqueUnits.has(u.id) && !represented.has(u.id) && !plan.vulnerableUnits.has(u.id)) ||
-        (breaksBuildings(u) && siegeCount < plan.siegeGoal) || needsCounter(u);
+        (breaksBuildings(u) && siegeCount < plan.siegeGoal) || needsCounter(u) || needsMedic(u);
       const priorityUnit = roster.some(u => u.cost && needSpecialist(u) && budget.canAfford(u.cost) && hasSupply(u));
       // Once workers are banking for the first age, an idle TC can spend spare
       // gold on their survival. Compare the actual research duration with the
@@ -620,6 +637,7 @@ export class StrategicDirector {
         reservedPop += unit.populationCost;
         if (unit.gatherer) workerCount++;
         else if (unit.tags.includes('monk')) monks++;
+        else if (unit.tags.includes('healer')) medics++;
         else if (unit.tags.includes('trade')) carts++;
         else {
           armyCount++;

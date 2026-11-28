@@ -129,8 +129,8 @@ export function resolveQualityProfile(quality: GraphicsQuality, reliefTier: 0 | 
   const strong = reliefTier === 2;
   return {
     ...base,
-    // DPR, MSAA, shadow size and composer topology belong to the manual preset.
-    renderScale: base.composer && strong ? 0.74 : 1,
+    // Keep native renderScale=1 across relief tiers so transient spikes never visibly blur the viewport.
+    renderScale: 1,
     shadowIntervalMs: base.shadowSize && strong ? Math.max(350, base.shadowIntervalMs * 2.8) : Math.round(base.shadowIntervalMs * 1.8),
     ssao: false,
     bloom: false,
@@ -149,6 +149,9 @@ export class PerfGovernor {
   private settleSec = 0;
   private slowSec = 0;
   private fastSec = 0;
+  private windowFrames = 0;
+  private worstFrameMs = 0;
+  private slowTailWindows = 0;
 
   get tier(): 0 | 1 | 2 {
     return this._tier;
@@ -161,24 +164,34 @@ export class PerfGovernor {
     this.settleSec = 0;
     this.slowSec = 0;
     this.fastSec = 0;
+    this.windowFrames = this.worstFrameMs = this.slowTailWindows = 0;
   }
 
   /** Feed real frame delta; returns true only when relief tier actually changes. */
-  sample(dtSec: number, active: boolean): boolean {
+  sample(dtSec: number, active: boolean, visibleUnits = 0): boolean {
     if (!active || !(dtSec > 0) || !Number.isFinite(dtSec)) return false;
     const dt = dtSec;
     const ms = dt * 1000;
     const spike = ms > 40;
+    // For exactly 100 presented frames the slowest one is the 1% low. Require two
+    // consecutive weak windows so an isolated upload cannot trigger relief later.
+    this.worstFrameMs = Math.max(this.worstFrameMs, ms);
+    if (++this.windowFrames === 100) {
+      this.slowTailWindows = this.worstFrameMs >= 50 ? this.slowTailWindows + 1 : 0;
+      this.windowFrames = this.worstFrameMs = 0;
+    }
     if (this.emaMs === 0) this.emaMs = ms;
     this.emaMs += (ms - this.emaMs) * 0.1;
     // A frame-counted EMA estimates the proportion of spikes even if long and short frames alternate.
     this.spikeRate += (Number(spike) - this.spikeRate) / 24;
-    const underPressure = ms > 25 || (this.emaMs > 25 && this.spikeRate > 0.1) || this.spikeRate > 0.18;
-    this.slowSec = underPressure ? this.slowSec + dt : 0;
-    this.fastSec = !spike && this.emaMs < 1000 / 58 ? this.fastSec + dt : 0;
+    const underPressure = ms > 25 || (this.emaMs > 25 && this.spikeRate > 0.1) || this.spikeRate > 0.18 ||
+      this.slowTailWindows >= 2 || (this._tier === 0 && visibleUnits > 240);
+    this.slowSec = underPressure ? this.slowSec + Math.min(dt, .1) : 0;
+    const canRecover = this._tier === 2 || visibleUnits < 216;
+    this.fastSec = canRecover && !spike && this.slowTailWindows < 2 && this.emaMs < 1000 / 58 ? this.fastSec + dt : 0;
     this.settleSec = Math.max(0, this.settleSec - dt);
 
-    if (this._tier < 2 && this.settleSec === 0 && (ms > 50 || this.slowSec >= 0.4)) {
+    if (this._tier < 2 && this.settleSec === 0 && (ms >= 200 || this.slowSec >= 0.4)) {
       this._tier = this._tier === 0 ? 1 : 2;
       this.settleSec = 0.75;
     } else if (this._tier > 0 && this.fastSec >= 8) {
@@ -186,6 +199,8 @@ export class PerfGovernor {
     } else {
       return false;
     }
+    // Judge the new tier on its own frames. A single burst must not pay for two relief steps.
+    this.windowFrames = this.worstFrameMs = this.slowTailWindows = 0;
     this.slowSec = 0;
     this.fastSec = 0;
     return true;

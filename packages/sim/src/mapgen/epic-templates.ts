@@ -41,6 +41,9 @@ function twinRivers(board: RmsBoard, rng: SeededRng): void {
     const bulge = length - Math.abs(2 * y - length);
     const island = narrow + Math.trunc((broad - narrow) * bulge * bulge / (length * length));
     const start = Math.max(left, Math.min(right + 1 - 2 * channel - island, centre - channel - (island >> 1)));
+    // Dry gravel shoulders pinch each shipping channel only at the two roads.
+    const nearRoad = Math.min(Math.abs(y - Math.floor(length * 35 / 100)), Math.abs(y - Math.floor(length * 65 / 100)));
+    const shoulder = Math.max(0, (channel - 10 - nearRoad) >> 1);
     for (let p = -1; p <= 2 * channel + island; p++) {
       const x = start + p;
       const i = vertical ? y * width + x : x * width + y;
@@ -48,8 +51,9 @@ function twinRivers(board: RmsBoard, rng: SeededRng): void {
       const inRight = p >= channel + island && p < 2 * channel + island;
       if (inLeft || inRight) {
         const bank = inRight ? p - channel - island : p;
-        terrain[i] = fordRows[y] || channel >= 5 && (bank === 0 || bank === channel - 1) ? 'shallow_water' : 'deep_water';
-        elevation[i] = 0;
+        const depth = Math.min(bank, channel - 1 - bank) - shoulder;
+        terrain[i] = depth < 0 ? 'sand' : fordRows[y] || channel >= 5 && depth === 0 ? 'shallow_water' : 'deep_water';
+        elevation[i] = depth < 0 ? 1 : 0;
         board.woodland[i] = 0;
       } else if (p < 0 || p === channel || p === channel + island - 1 || p === 2 * channel + island) {
         terrain[i] = 'sand';
@@ -92,18 +96,21 @@ export function paintLandscape(board: RmsBoard, rng: SeededRng): void {
         // Clipped corners give each nested terrace a long readable retaining face.
         const terrace = Math.max(longest, Math.trunc((ax + ay) * 7 / 10));
         const gate = shortest < 7 || eightGates && Math.abs(ax - ay) < 9;
+        const outerBank = shortest < 28 ? Math.max(59, 51 + Math.ceil(3 * 256 / span)) : 59;
         z = terrace < 25 ? 4 : terrace < 35 ? 3 : terrace < 45 ? 2 : 1;
         if (terrace < 45) ground = terrace < 19 || grove > 118 ? 'rock' : 'meadow';
-        if (terrace >= 51 && terrace <= 59) {
+        if (terrace >= 51 && terrace <= outerBank) {
           ground = gate || terrace < 53 || terrace > 57 ? 'shallow_water' : 'deep_water';
           z = 0;
-        } else if (terrace >= 49 && terrace <= 62) ground = 'sand';
+        } else if (terrace >= 49 && terrace <= outerBank + 3) ground = 'sand';
         else if (terrace > 76 && grove + ((detail - 128) >> 2) > 146) tree = grove > 178 ? 1 : 2;
       } else if (id === 'highland_fjords') {
         // Four tidal inlets narrow toward the middle. At two old sills per inlet the
         // bottom rises across its entire width, even on the largest maps.
         const bend = nx * ny < 0 ? cuts[y]! : -cuts[y]!;
-        const shore = Math.abs(ax - ay + bend) - (5 + (longest >> 3) + ripple);
+        const landfall = Math.max(0, Math.abs(ay - 56) - 5);
+        const halfWidth = Math.min(5 + (longest >> 3) + ripple, Math.ceil(1000 / width) + landfall);
+        const shore = Math.abs(ax - ay + bend) - halfWidth;
         const sill = Math.abs(longest - 49) < 6 || Math.abs(longest - 95) < 8;
         if (longest > 29 && shore < 0) {
           ground = sill || shore > -4 || longest < 35 ? 'shallow_water' : 'deep_water';

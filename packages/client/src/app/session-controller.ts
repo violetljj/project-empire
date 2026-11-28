@@ -1,5 +1,4 @@
-import { FogState, MILLI_TILE, type ArchStyleId, type MapDocument, type MatchAnalytics, type RenderSnapshot, type SeasonId } from '@empire/contracts';
-import { Material, Mesh, Texture, type BufferGeometry, type Object3D } from 'three';
+import { MILLI_TILE, type ArchStyleId, type MapDocument, type MatchAnalytics, type RenderSnapshot } from '@empire/contracts';
 import { SnapshotAudio } from '../audio/snapshot-audio.js';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { MinimapRenderer } from '../render/minimap.js';
@@ -24,111 +23,15 @@ import { LoadingCurtain, type SessionInit } from '../ui/loading-curtain.js';
 import { mountSettingsMenu } from '../ui/settings-menu.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, SnapshotEffects, SnapshotPacket, WorkerToClientMsg } from '../worker/sim.worker.js';
-import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, playSelectionSound, registry, sendCommand, setAttackMoveMode, setFlareMode, setSessionContent, showAgeBanner, showToast, sound, updateBootProgress } from './game-state.js';
-import { AGE_ROMAN } from './entity-presentation.js';
+import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, playSelectionSound, registry, sendCommand, setAttackMoveMode, setFlareMode, setSessionContent, showToast, sound, updateBootProgress } from './game-state.js';
+import { sessionAssets } from './session-assets.js';
+import { playSnapshotEvents } from './snapshot-events.js';
 import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
 import { advanceWallConstruction, resetBattlefieldInput } from './input-controller.js';
 import { issueMinimapOrder } from './minimap-orders.js';
 import { MatchRecordings } from './match-recordings.js';
 import { captureArchiveMeta, restoreArchiveView, SaveLoadController, showRestoreProgress } from './save-load-controller.js';
 import { UnderAttackTracker } from './under-attack-tracker.js';
-
-// Cached models share CPU geometry and images across matches. Release their renderer-specific
-// WebGL buffers/listeners while the old renderer still owns them, including off-screen models.
-function sessionAssets() {
-  type Resource = BufferGeometry | Material | Texture;
-  const seen = new WeakSet<Resource>();
-  const resources = new Set<WeakRef<Resource>>();
-  function remember<T extends Resource | undefined>(resource: T): T {
-    if (!resource || seen.has(resource)) return resource;
-    seen.add(resource);
-    resources.add(new WeakRef(resource));
-    if (resource instanceof Material) {
-      for (const value of Object.values(resource)) if (value instanceof Texture) remember(value);
-    }
-    return resource;
-  }
-  function rememberModel<T extends Object3D | null>(model: T): T {
-    model?.traverse(node => {
-      if (!(node instanceof Mesh)) return;
-      remember(node.geometry);
-      if (Array.isArray(node.material)) node.material.forEach(remember);
-      else remember(node.material);
-    });
-    return model;
-  }
-  const shared: typeof assets = Object.create(assets);
-  shared.createEntityVisual = (...args) => {
-    const visual = assets.createEntityVisual(...args);
-    rememberModel(visual.group);
-    return visual;
-  };
-  shared.createPropVisual = key => rememberModel(assets.createPropVisual(key));
-  shared.getTexture = key => remember(assets.getTexture(key));
-  shared.getTeamMaterial = index => remember(assets.getTeamMaterial(index));
-  return {
-    shared,
-    release() {
-      for (const ref of resources) ref.deref()?.dispose();
-      resources.clear();
-    },
-  };
-}
-
-const seasonNames: Record<SeasonId, string> = { spring: '春霖', summer: '盛夏', autumn: '金秋', winter: '霜冬' };
-
-function playSnapshotEvents(snapshot: RenderSnapshot, previous: RenderSnapshot | null): void {
-  const { world } = game;
-  const reports: string[] = [];
-  for (const e of snapshot.events) {
-    if (e.type === 'treaty_ended') {
-      reports.push('停战结束！全军开战');
-    } else if (e.type === 'season_changed') {
-      reports.push(`进入${seasonNames[e.season]}`);
-    } else if (e.type === 'turret_upgraded' && e.ownerId === game.localPlayerId) {
-      const turret = registry.turretUpgrades.get(e.turretId);
-      reports.push(`${turret?.displayName ?? '炮塔'}安装完工`);
-    } else if (e.type === 'age_advanced' && e.playerId === game.localPlayerId) {
-      sound.playAgeUpHorn();
-      const tc = snapshot.entities.find((x) => x.ownerId === game.localPlayerId && x.defId === 'town_center');
-      if (tc && world) {
-        const wx = tc.x / MILLI_TILE;
-        const wz = tc.y / MILLI_TILE;
-        world.vfx.spawnAgeUpCelebration(wx, world.terrain.getHeightAtWorld(wx, wz), wz);
-      }
-      const ageName = registry.ages.get(e.newAge)?.displayName ?? e.newAge;
-      showAgeBanner(AGE_ROMAN[e.newAge] ?? '', ageName);
-      showToast(`号角吹响！帝国晋升至【${ageName}】`, 'success');
-    } else if (e.type === 'building_completed' && e.ownerId === game.localPlayerId) {
-      sound.playBuildComplete();
-      const bEnt = snapshot.entities.find((x) => x.id === e.entityId);
-      if (bEnt && world) {
-        const wx = bEnt.x / MILLI_TILE;
-        const wz = bEnt.y / MILLI_TILE;
-        world.vfx.spawnBuildingComplete(wx, world.terrain.getHeightAtWorld(wx, wz), wz);
-      }
-    } else if (e.type === 'entity_spawned' && e.ownerId === game.localPlayerId && snapshot.tick > 5) {
-      const d = registry.entities.get(e.defId);
-      if (d?.kind === 'unit') sound.playTrainComplete();
-    } else if (e.type === 'resource_depleted' && world) {
-      if (snapshot.fogGrid[e.tileY * snapshot.mapWidth + e.tileX] !== FogState.VISIBLE) continue;
-      const wx = e.tileX + 0.5;
-      const wz = e.tileY + 0.5;
-      world.vfx.spawnBurst(wx, world.terrain.getHeightAtWorld(wx, wz), wz, 0x2f855a, 10, 1.5, 0.7);
-    } else if (e.type === 'entity_died' && e.defId !== 'petard' && world) {
-      const wx = e.x / MILLI_TILE;
-      const wz = e.y / MILLI_TILE;
-      if (snapshot.fogGrid[Math.floor(wz) * snapshot.mapWidth + Math.floor(wx)] !== FogState.VISIBLE) continue;
-      world.vfx.spawnBurst(wx, world.terrain.getHeightAtWorld(wx, wz), wz, 0xdc2626, 12, 1.8, 0.8);
-    } else if (e.type === 'command_rejected' && e.playerId === game.localPlayerId && snapshot.viewerPlayerId === game.localPlayerId) {
-      sound.playError();
-      showToast(e.reason === 'treaty_zone' ? '停战期间禁止在敌方 16 格内建造'
-        : e.reason === 'insufficient_resources' ? '资源不足' : '目标位置无法建造', 'error');
-    }
-  }
-  if (snapshot.waterFrozen && !previous?.waterFrozen) reports.push('霜冬河面结冰，浅滩可供步行，受困舰船须等候解冻');
-  if (reports.length) showToast(reports.join('　·　'));
-}
 
 function postToWorker(msg: ClientToWorkerMsg): void { game.worker?.postMessage(msg); }
 
@@ -725,7 +628,7 @@ export class SessionController {
   }
 
   private createWorld(map: MapDocument): WorldRenderer {
-    this.worldAssets = sessionAssets();
+    this.worldAssets = sessionAssets(assets);
     return game.world = new WorldRenderer(canvas, map, this.worldAssets.shared, registry);
   }
 

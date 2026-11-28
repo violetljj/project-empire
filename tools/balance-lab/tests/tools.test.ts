@@ -34,22 +34,36 @@ describe('balance lab', () => {
       { playerId: 0, team: 0, colorIndex: 0, name: civ.displayName, civId: civ.id, isAI: true, aiDifficulty: 'standard' },
     ] });
     engine.setAIController(0, new StarterAIController('standard', r));
-    const startingGold = engine.players.get(0)!.resources.gold;
+    const player = engine.players.get(0)!;
     let depositedNonGold = 0;
+    let depositedGold = 0;
+    let nonDepositGoldIncome = 0;
+    let prevGold = player.resources.gold;
     for (let tick = 0; tick < ticks; tick++) {
-      // In this opening purchases use food/wood. Gold can arrive from a held waystation as well as mining.
+      // Gold can arrive from a held waystation as well as mining, and AI may also spend gold in the opening.
       const loads = [...engine.entities.values()].filter(e => e.ownerId === 0 && e.carryAmount > 0)
         .map(e => ({ worker: e, amount: e.carryAmount, resource: e.carryType }));
       engine.step();
+      let tickDepositedGold = 0;
       for (const { worker, amount, resource } of loads) {
-        if (resource !== 'gold' && worker.carryAmount === 0 && worker.carryType === resource) depositedNonGold += amount;
+        if (worker.carryAmount === 0 && worker.carryType === resource) {
+          if (resource === 'gold') tickDepositedGold += amount;
+          else depositedNonGold += amount;
+        }
       }
+      depositedGold += tickDepositedGold;
+      const curGold = player.resources.gold;
+      if (curGold > prevGold + tickDepositedGold) {
+        nonDepositGoldIncome += curGold - prevGold - tickDepositedGold;
+      }
+      prevGold = curGold;
     }
     const hash = engine.computeStateHash().toString(16).padStart(8, '0');
     const report = runEconomy(r, ticks);
     const row = report.split('\n').find(line => line.startsWith(`| ${civ.displayName} |`))!.split('|');
-    const goldIncome = engine.players.get(0)!.resources.gold - startingGold;
+    const goldIncome = depositedGold + nonDepositGoldIncome;
     expect(depositedNonGold).toBeGreaterThan(0);
+    expect(goldIncome).toBeGreaterThan(0);
     expect(Number(row[5]!.split('/')[2])).toBe(goldIncome);
     expect(Number(row[4])).toBe(depositedNonGold + goldIncome);
     expect(Number(row[6])).toBeLessThan(Number(row[3]) + depositedNonGold + goldIncome);

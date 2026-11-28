@@ -1,6 +1,6 @@
 import type { Vec2i } from '@empire/contracts';
-import { cosDegMilli, isqrt, sinDegMilli, type SpatialHashGrid } from '@empire/math';
-import type { OrcaAgent } from './orca.js';
+import { cosDegMilli, isqrt, sinDegMilli } from '@empire/math';
+import { queryNeighbors, type ContactNeighbors, type NeighborIndex, type OrcaAgent } from './orca.js';
 
 interface Motion {
   id: number;
@@ -28,10 +28,10 @@ interface Contact {
 /** Resting bodies yield only to actual penetration. Equal centres get independent,
  * stable directions so a newly spawned group can spread in two dimensions. */
 export function restingPush(
-  a: OrcaAgent, agents: ReadonlyMap<number, OrcaAgent>, spatial: Pick<SpatialHashGrid, 'queryRadius'>, maxRadius: number,
+  a: OrcaAgent, agents: ReadonlyMap<number, OrcaAgent>, spatial: NeighborIndex, maxRadius: number, scratch: number[] = [],
 ): Vec2i | undefined {
   let x = 0, y = 0;
-  for (const id of spatial.queryRadius(a.x, a.y, a.radius + maxRadius)) {
+  for (const id of queryNeighbors(spatial, a.x, a.y, a.radius + maxRadius, scratch)) {
     const b = agents.get(id);
     if (!b || a.id === id || a.layer !== b.layer) continue;
     let dx = a.x - b.x, dy = a.y - b.y;
@@ -111,6 +111,7 @@ class ContactWorkspace {
   readonly active: Motion[] = [];
   readonly pairs: Contact[] = [];
   readonly queue: Contact[] = [];
+  readonly neighbors: number[] = [];
 }
 
 const workspaces = new WeakMap<ReadonlyMap<number, OrcaAgent>, ContactWorkspace>();
@@ -133,8 +134,8 @@ function shorten(m: Motion, count: number, repaired: Contact, queue: Contact[]):
  * one integer step, and zero motion is feasible for every pair.
  */
 export function resolveContacts(
-  agents: ReadonlyMap<number, OrcaAgent>, velocities: Map<number, Vec2i>, spatial: Pick<SpatialHashGrid, 'queryRadius'>,
-  knownRadius?: number,
+  agents: ReadonlyMap<number, OrcaAgent>, velocities: Map<number, Vec2i>, spatial: NeighborIndex,
+  knownRadius?: number, earlierNeighbors?: (id: number) => ContactNeighbors | undefined,
 ): void {
   let work = workspaces.get(agents);
   if (!work) workspaces.set(agents, work = new ContactWorkspace());
@@ -142,7 +143,8 @@ export function resolveContacts(
   active.length = queue.length = 0;
   let maxTravel = 0, maxRadius = knownRadius ?? 0, count = 0;
   let ordered = true, changed = frame.length !== agents.size;
-  for (const [id, agent] of agents) {
+  for (const agent of agents.values()) {
+    const id = agent.id;
     let m = frame[count++];
     if (!m) {
       m = { id, agent, dx: 0, dy: 0, steps: 0, initialSteps: 0, stride: 0, edgeCount: 0, edges: [] };
@@ -183,7 +185,11 @@ export function resolveContacts(
   for (const a of active) {
     const p = a.agent;
     const ownTravel = a.stride * a.steps;
-    for (const id of spatial.queryRadius(p.x, p.y, p.radius + maxRadius + ownTravel + maxTravel)) {
+    const radius = p.radius + maxRadius + ownTravel + maxTravel;
+    const earlier = earlierNeighbors?.(p.id);
+    const neighbors = earlier && earlier.radius >= radius
+      ? earlier.ids : queryNeighbors(spatial, p.x, p.y, radius, work.neighbors);
+    for (const id of neighbors) {
       const b = local[id] ?? distant.get(id);
       if (!b || id === p.id || (b.steps > 0 && id < p.id) || b.agent.layer !== p.layer) continue;
       const other = b.agent;

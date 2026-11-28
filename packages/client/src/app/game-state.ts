@@ -285,13 +285,14 @@ export function centerOnSelection(): void {
   game.world.cameraRig.focusOnTile(sx / sel.length, sy / sel.length);
 }
 
-export function canPlaceBuildingPreview(x: number, y: number, w: number, h: number, rule?: PlacementRule): boolean {
-  return buildingPlacementIssue(x, y, w, h, rule) === undefined;
+export function canPlaceBuildingPreview(x: number, y: number, w: number, h: number, rule?: PlacementRule, defId?: string): boolean {
+  return buildingPlacementIssue(x, y, w, h, rule, defId) === undefined;
 }
 
-export function buildingPlacementIssue(x: number, y: number, w: number, h: number, rule?: PlacementRule) {
-  const { currentMap, latestSnapshot, pendingBuildDefId } = game;
+export function buildingPlacementIssue(x: number, y: number, w: number, h: number, rule?: PlacementRule, defId?: string) {
+  const { currentMap, latestSnapshot, pendingBuildDefId, localPlayerId } = game;
   if (!currentMap || !latestSnapshot) return 'blocked' as const;
-  const placementRule = rule ?? (pendingBuildDefId ? registry.entities.get(pendingBuildDefId)?.footprint.placementRule : undefined);
-  return placementFor(currentMap, registry, latestSnapshot).issue(x, y, w, h, placementRule);
+  const resolvedDefId = defId ?? pendingBuildDefId ?? undefined;
+  const placementRule = rule ?? (resolvedDefId ? registry.entities.get(resolvedDefId)?.footprint.placementRule : undefined);
+  return placementFor(currentMap, registry, latestSnapshot).issue(x, y, w, h, placementRule, undefined, resolvedDefId, localPlayerId);
 }

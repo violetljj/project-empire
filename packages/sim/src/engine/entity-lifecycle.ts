@@ -9,6 +9,7 @@ import { recomputeProsperity } from '../systems/m10a-depth.js';
 import { dropHeldRelics } from '../systems/relic-monk.js';
 import { hasBattlements } from '../systems/wall-battlements.js';
 import { completeTacticsEntity, registerTacticsEntity, removeTacticsEntity } from '../systems/tactics-m10b.js';
+import { isGateDef, isWallDef, syncWallAndGateOrientations } from '../systems/wall-topology.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { getElevationAtTile, type EngineState } from './engine-state.js';
 import { cancelMarch, releaseGarrison } from './unit-orders.js';
@@ -77,6 +78,9 @@ export function spawnEntityAtTile(
   engine.entities.set(id, entity);
   if (isBridgeProp(defId)) engine.nav.stampBridge(tileX, tileY, def.footprint.tilesX, def.footprint.tilesY);
   registerTacticsEntity(engine, entity);
+  if (isWallDef(def) || isGateDef(def)) {
+    syncWallAndGateOrientations(engine, tileX, tileY, def.footprint.tilesX ?? 1, def.footprint.tilesY ?? 1, ownerId);
+  }
   if (owner && isComplete && (def.prosperityPoints || def.tags.includes('town_center'))) {
     recomputeProsperity(engine, owner);
   }
@@ -109,8 +113,18 @@ export function killEntity(engine: SimEngine, state: EngineState, entity: SimEnt
     recomputeProsperity(engine, owner);
   }
   if (def.footprint.blocksMovement && entity.tileX !== undefined && entity.tileY !== undefined) {
-    engine.nav.stampObstacle(entity.tileX, entity.tileY, def.footprint.tilesX ?? 1,
-      def.footprint.tilesY ?? 1, -1, def.footprint.isGate ? engine.players.get(entity.ownerId)?.team : undefined);
+    const w = def.footprint.tilesX ?? 1;
+    const h = def.footprint.tilesY ?? 1;
+    engine.nav.stampObstacle(entity.tileX, entity.tileY, w, h, -1,
+      def.footprint.isGate ? engine.players.get(entity.ownerId)?.team : undefined);
+    if (def.footprint.isGate) {
+      for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+        engine.nav.clearGateAccess(engine.nav.index(entity.tileX + dx, entity.tileY + dy));
+      }
+    }
+    if (isWallDef(def) || isGateDef(def)) {
+      syncWallAndGateOrientations(engine, entity.tileX, entity.tileY, w, h, entity.ownerId);
+    }
   }
   // Debug selection can include an occupant or stored relic independently of its host.
   if (entity.garrisonedInId !== undefined) {

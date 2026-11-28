@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import type { BuildingAuraDef, EntityId, MapDocument } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { BuildingBase } from './building-lifecycle-fx.js';
+import { createTownWearAtlas, groundWearGLSL } from './ground-wear.js';
 import { createMeadowGrass } from './meadow-grass.js';
 import { MeadowDrawList } from './meadow-draw-list.js';
 import { SunlightMotes, visibleGroundGLSL as field } from './sunlight-atmosphere.js';
 import type { TerrainRig } from './terrain-builder.js';
+import { updateWallBastionView } from './wall-bastions.js';
 
 // Flat, terrain-hugging compacted-earth apron around every building (zero raised bulges / zero Z-fighting).
 export class AtmosphereFx {
@@ -15,7 +17,9 @@ export class AtmosphereFx {
   private readonly grass: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly dust: SunlightMotes;
   private readonly decal: THREE.ShaderMaterial;
-  private readonly foundations = new Map<EntityId, { mesh: THREE.Mesh; tufts: number[] }>();
+  private readonly townAtlas = createTownWearAtlas();
+  private readonly townDetail = { value: 1 };
+  private readonly foundations = new Map<EntityId, { mesh: THREE.Mesh; tufts: number[]; base: BuildingBase }>();
   private readonly tuftsByTile = new Map<number, number[]>();
   private readonly pressures = new Map<number, Map<EntityId, number>>();
   private readonly bladeHeight: THREE.InstancedBufferAttribute;
@@ -23,7 +27,7 @@ export class AtmosphereFx {
   private readonly meadow: MeadowDrawList;
   private motesEnabled = true;
 
-  constructor(scene: THREE.Scene, private readonly map: MapDocument, private readonly terrain: TerrainRig) {
+  constructor(private readonly scene: THREE.Scene, private readonly map: MapDocument, private readonly terrain: TerrainRig) {
     const { width, height } = map;
     const heights = new Uint8Array(width * height);
     for (let i = 0; i < heights.length; i++) {
@@ -49,20 +53,22 @@ export class AtmosphereFx {
     this.meadow = new MeadowDrawList(this.grass, width, this.bladeHeight, this.woodland);
     scene.add(this.grass, this.dust);
     this.decal = new THREE.ShaderMaterial({
-      name: 'Compacted earth', uniforms, transparent: true, depthWrite: false,
+      name: 'Compacted earth', uniforms: { ...uniforms, uTownAtlas: { value: this.townAtlas }, uTownDetail: this.townDetail },
+      transparent: true, depthWrite: false,
       // Blend this soil filter into the lit terrain. Its paint, cast shadows and
       // cloudlight remain visible through the yard and along a wall's toes.
       blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-      vertexShader: `attribute vec3 substrate, footprint;
-        varying vec2 vMark, vGround; varying vec3 vBiome, vFoot;
+      vertexShader: `attribute vec3 substrate; attribute vec4 footprint; attribute float groundScorch;
+        varying vec2 vMark, vGround; varying vec4 vBiome, vFoot;
         void main() { vec4 p = modelMatrix * vec4(position,1.); vMark = uv; vGround = p.xz;
-          vBiome = substrate; vFoot = footprint;
+          vBiome = vec4(substrate,groundScorch); vFoot = footprint;
           p.y += .015;
           gl_Position = projectionMatrix * viewMatrix * p; }`,
       fragmentShader: `${field}
-        varying vec2 vMark, vGround; varying vec3 vBiome, vFoot;
+        ${groundWearGLSL}
+        varying vec2 vMark, vGround; varying vec4 vBiome, vFoot;
         float hash(vec2 p) {
           vec3 q = fract(p.xyx*vec3(.1031,.1030,.0973));
           q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z);
@@ -93,8 +99,22 @@ export class AtmosphereFx {
           earth = mix(earth,mix(vec3(.62,.77,.95),vec3(.86,.92,1.),fine),vBiome.x);
           vec3 shade = mix(vec3(.29,.25,.22),vec3(.40,.51,.64),vBiome.x);
           float alpha = ao + worn*(1.-ao);
-          if (alpha*light < .009) discard;
-          gl_FragColor = vec4((shade*ao + earth*worn*(1.-ao))*light,alpha*light);
+          vec4 apron = vec4(shade*ao + earth*worn*(1.-ao), alpha);
+          if (vFoot.w > .5 && uTownDetail > .0) {
+            vec4 stamp = townWear(vMark, vFoot.xy, vFoot.w);
+            float scale = uTownDetail*(1.-.46*vBiome.x);
+            apron = apron*(1.-stamp.a*scale) + vec4(stamp.rgb*2.,stamp.a)*scale;
+          }
+          if (vBiome.w > .01) {
+            // Wind-drifted soot collects against the wall. Burnt ochre gives way to charcoal at the core.
+            float plume = smoothstep(.28,.68,soil);
+            float radius = (.28+.97*plume)*vBiome.w;
+            float charred = (1.-smoothstep(-.12,radius,d))*(.32+.64*plume)*vBiome.w;
+            vec3 ash = mix(vec3(.64,.48,.38), vec3(.20,.20,.19), smoothstep(.18,.74,charred));
+            apron = mix(apron,vec4(ash,1.),charred);
+          }
+          if (apron.a*light < .009) discard;
+          gl_FragColor = apron*light;
         }`,
     });
   }
@@ -140,7 +160,7 @@ export class AtmosphereFx {
         p.set(x, this.terrain.getHeightAtWorld(x,z), z).applyMatrix4(inv);
         coords.push(p.x,p.y,p.z);
         uvs.push(x-cx,z-cz);
-        footprint.push(halfX, halfZ, lightWear ? .56 : 1);
+        footprint.push(halfX, halfZ, lightWear ? .56 : 1, base.yardStyle ?? 0);
         const ix = Math.min(width-1,Math.floor(x)), iz = Math.min(height-1,Math.floor(z));
         const fx = x-ix, fz = z-iz, corner = iz*(width+1)+ix;
         const upper = fx+fz > 1, a = upper ? corner+width+2 : corner, b = corner+1, c = corner+width+1;
@@ -176,13 +196,21 @@ export class AtmosphereFx {
     const patch = new THREE.BufferGeometry();
     patch.setAttribute('position', new THREE.Float32BufferAttribute(coords,3));
     patch.setAttribute('uv', new THREE.Float32BufferAttribute(uvs,2));
-    patch.setAttribute('footprint', new THREE.Float32BufferAttribute(footprint,3));
+    patch.setAttribute('footprint', new THREE.Float32BufferAttribute(footprint,4));
     patch.setAttribute('substrate', new THREE.Float32BufferAttribute(substrate,3));
+    const burn = new THREE.BufferAttribute(new Float32Array(coords.length / 3).fill(base.groundScorch ?? 0), 1);
+    burn.setUsage(THREE.DynamicDrawUsage);
+    patch.setAttribute('groundScorch', burn);
+    base.onGroundScorch = intensity => {
+      if (burn.getX(0) === Math.fround(intensity)) return;
+      burn.array.fill(intensity);
+      burn.needsUpdate = true;
+    };
     patch.setIndex(indices);
     const mesh = new THREE.Mesh(patch,this.decal);
     mesh.renderOrder = 1;
     groundMarks.add(mesh);
-    this.foundations.set(id, { mesh, tufts });
+    this.foundations.set(id, { mesh, tufts, base });
     if (!lightWear) this.dust.addYard(id, base);
     if (tufts.length) this.bladeHeight.needsUpdate = true;
   }
@@ -191,6 +219,7 @@ export class AtmosphereFx {
     const patch = this.foundations.get(id);
     if (!patch) return;
     this.dust.removeYard(id);
+    delete patch.base.onGroundScorch;
     patch.mesh.removeFromParent();
     patch.mesh.geometry.dispose();
     // Where yards overlap, each surviving building still presses the same blades.
@@ -224,6 +253,7 @@ export class AtmosphereFx {
 
   applyQuality(grassScale: number, motesEnabled: boolean): void {
     this.meadow.setDensity(grassScale);
+    this.townDetail.value = Math.min(1, Math.max(0, grassScale * 1.5));
     this.motesEnabled = motesEnabled;
     if (!motesEnabled) this.dust.visible = false;
     else this.dust.update(true);
@@ -231,6 +261,7 @@ export class AtmosphereFx {
 
   frame(elapsed: number, cameraTarget: THREE.Vector3, frustum: THREE.Frustum,
     viewChanged: boolean, fog: Uint8Array | null, fogRevision: number): void {
+    updateWallBastionView(this.scene, frustum, viewChanged);
     this.meadow.update(frustum, viewChanged, fog, fogRevision);
     this.time.value = elapsed;
     this.focus.value.copy(cameraTarget);
@@ -246,6 +277,7 @@ export class AtmosphereFx {
     }
     this.grass.dispose();
     this.land.dispose();
+    this.townAtlas.dispose();
     this.decal.dispose();
   }
 }

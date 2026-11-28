@@ -277,6 +277,12 @@ export class RiverReflections {
     this.projection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
   }
 
+  /** Shore details share the same quality and adaptive load budget as the river pass. */
+  get bridgeDetail(): 0 | 1 | 2 {
+    if (!this.enabled || this.suspended) return 0;
+    return this.captureInterval >= .22 ? 1 : 2;
+  }
+
   setCaptureConfig(intervalSec: number, suspended = false): void {
     const enabled = intervalSec > 0 || suspended;
     if (suspended !== this.suspended) this.invalidate();

@@ -9,29 +9,29 @@
   }
 }
 #orders-dock #sel-inspector[data-kind="unit"] {
-  display: grid; flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin;
-  grid-template: "portrait stats" minmax(min-content, 1fr) "tactics tactics" auto "order order" auto / 68px minmax(0, 1fr);
-  align-items: center; gap: 3px 8px;
-  & .sel-portrait-frame { grid-area: portrait; width: 100%; height: 76px; }
+  display: grid; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  grid-template: "portrait stats" auto "tactics tactics" auto "order order" auto / 64px minmax(0, 1fr);
+  align-items: start; align-content: start; gap: 2px 8px;
+  & .sel-portrait-frame { grid-area: portrait; width: 100%; height: 68px; align-self: center; }
   & .sel-portrait-img { inset: 0; width: 100%; height: 100%; }
-  & .sel-detail-col { grid-area: stats; gap: 1px; }
+  & .sel-detail-col { grid-area: stats; gap: 1px; align-self: center; }
   & .sel-durability, & .sel-stat-grid .stat-chip:has(.stat-label) {
     display: grid; grid-template-columns: 2.15em minmax(0, 1fr); align-items: baseline; align-content: center;
-    min-height: 18px; gap: 7px; font-size: 12px;
+    min-height: 15.5px; gap: 6px; font-size: 11.5px;
   }
   & .sel-durability > span, & .sel-stat-grid .stat-label {
-    margin: 0; font: 500 11.5px/1.25 var(--font-sans); color: var(--ivory-dim);
+    margin: 0; font: 500 11px/1.2 var(--font-sans); color: var(--ivory-dim);
   }
   & .sel-stat-grid .stat-chip:has(.stat-label) > .hud-svg { display: none; }
-  & .sel-stat-grid { gap: 1px; }
-  & .stat-chip { height: 19px; }
+  & .sel-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 1px 10px; }
+  & .stat-chip { height: 16px; }
   & .sel-tactics { grid-area: tactics; }
   & .sel-unit-order {
-    grid-area: order; align-self: end; display: grid; grid-template-columns: 68px minmax(0, 1fr);
+    grid-area: order; align-self: end; display: grid; grid-template-columns: 64px minmax(0, 1fr);
     align-items: baseline; gap: 2px 8px;
-    padding-top: 6px; border-top: 1px solid var(--field-rim);
+    padding-top: 4px; border-top: 1px solid var(--field-rim);
   }
-  & .sel-order-label, & .sel-order-hint { color: var(--ivory-dim); font: 500 11.5px/1.4 var(--font-sans); }
+  & .sel-order-label, & .sel-order-hint { color: var(--ivory-dim); font: 500 11.5px/1.35 var(--font-sans); }
   & .sel-order-hint, & .sel-unit-order > .stat-chip { grid-column: 2; }
   & .sel-status-line { align-self: center; }
 

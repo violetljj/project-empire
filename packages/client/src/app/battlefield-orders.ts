@@ -1,6 +1,7 @@
 import { GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type EntityRenderState, type PlayerHudState, type RenderSnapshot, type Vec2i } from '@empire/contracts';
 import type { GatherVoiceTask } from '../audio/sound-engine.js';
 import type { WorldRenderer } from '../render/world-renderer.js';
+import { placementFor } from '../render/build-placement.js';
 import { isFemaleVillager } from '../render/villager-gender.js';
 import { ageAdvanceIssue } from '../ui/age-branch-modal.js';
 import { canBoardCarrier, canRallyFrom, isThreateningWildlife, monkInteraction } from '../ui/battlefield-cursors.js';
@@ -42,7 +43,18 @@ export function placeWallLine(defId: string, path: Vec2i[], keepBuilding: boolea
   const cost = def.cost!;
   const budget = Math.min(...(['food', 'wood', 'gold', 'stone'] as const).filter(r => cost[r] > 0)
     .map(r => Math.floor(owner.resources[r] / cost[r])));
-  const tiles = path.filter(p => canPlaceBuildingPreview(p.x, p.y, 1, 1)).slice(0, budget);
+  const placement = game.currentMap && game.latestSnapshot ? placementFor(game.currentMap, registry, game.latestSnapshot) : undefined;
+  const isMultiDrag = path.length > 1;
+  const tiles = path.filter(p => {
+    if (isMultiDrag && placement) {
+      const existing = placement.friendlyBuildingAt(p.x, p.y, game.localPlayerId);
+      // Dragging a wall across your own gate or matching wall connects flush without demolishing the gate.
+      if (existing && (existing.endsWith('_gate') || existing === defId || (defId === 'palisade_wall' && existing === 'stone_wall'))) {
+        return false;
+      }
+    }
+    return canPlaceBuildingPreview(p.x, p.y, 1, 1, def.footprint.placementRule, defId);
+  }).slice(0, budget);
   if (!tiles.length) {
     sound.playError();
     showToast(budget < 1 ? `资源不足，无法铺设${def.displayName}` : '这段路径没有可建造的空格', 'warn');

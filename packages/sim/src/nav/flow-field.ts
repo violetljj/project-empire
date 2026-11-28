@@ -92,15 +92,19 @@ export class FlowField {
         const wet = this.wading?.[id];
         const straight = score + (wet ? 20 : 10), diagonal = score + (wet ? 28 : 14);
         const card = wet ? wetCard : dryCard, diag = wet ? wetDiag : dryDiag;
-        relax(n, straight, card);
-        relax(e, straight, card);
-        relax(s, straight, card);
-        relax(w, straight, card);
-        // A diagonal may never cross the common corner of two solid cells.
-        if (costs[e]! >= 0 && costs[n]! >= 0) relax(n + 1, diagonal, diag);
-        if (costs[e]! >= 0 && costs[s]! >= 0) relax(s + 1, diagonal, diag);
-        if (costs[w]! >= 0 && costs[s]! >= 0) relax(s - 1, diagonal, diag);
-        if (costs[w]! >= 0 && costs[n]! >= 0) relax(n - 1, diagonal, diag);
+        const rail = this.nav.hasBridgeRailings;
+        const rx = rail ? (id % stride) - 1 : 0;
+        const ry = rail ? Math.floor(id / stride) - 1 : 0;
+        const em = rail ? this.nav.edgeBlockMask(rx, ry) : 0;
+        if (!(em & 1)) relax(n, straight, card);
+        if (!(em & 4)) relax(e, straight, card);
+        if (!(em & 8)) relax(s, straight, card);
+        if (!(em & 2)) relax(w, straight, card);
+        // A diagonal may never cross the common corner of two solid cells or a bridge railing.
+        if (costs[e]! >= 0 && costs[n]! >= 0 && (!rail || !this.nav.isStepBlockedByRailing(rx, ry, rx + 1, ry - 1))) relax(n + 1, diagonal, diag);
+        if (costs[e]! >= 0 && costs[s]! >= 0 && (!rail || !this.nav.isStepBlockedByRailing(rx, ry, rx + 1, ry + 1))) relax(s + 1, diagonal, diag);
+        if (costs[w]! >= 0 && costs[s]! >= 0 && (!rail || !this.nav.isStepBlockedByRailing(rx, ry, rx - 1, ry + 1))) relax(s - 1, diagonal, diag);
+        if (costs[w]! >= 0 && costs[n]! >= 0 && (!rail || !this.nav.isStepBlockedByRailing(rx, ry, rx - 1, ry - 1))) relax(n - 1, diagonal, diag);
         if (id === tile) return score;
       }
       this.cursor++;
@@ -117,6 +121,7 @@ export class FlowField {
     let best = tile;
     let nearest = Number.MAX_SAFE_INTEGER;
     for (const [dx, dy, edgeCost] of STEPS) {
+      if (this.nav.hasBridgeRailings && this.nav.isStepBlockedByRailing(x, y, x + dx, y + dy)) continue;
       const neighbor = origin + dx + dy * this.stride;
       const cost = this.wading?.[neighbor] ? 2 * edgeCost : edgeCost;
       if (this.settled[neighbor] !== 1 || this.costs[neighbor]! + cost !== this.costs[origin]!) continue;

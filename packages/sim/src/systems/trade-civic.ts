@@ -218,25 +218,15 @@ function townBell(engine: SimEngine, state: EngineState, player: SimPlayerState,
   }
 }
 
-// NavGrid stamps accept a single team. For a diplomatic ally's path query, use the
-// owner's existing stamp on this gate tile only. Terrain and overlapping walls still apply.
-interface GateAccess { gate: SimEntity; ownerTeam: number; allies: Set<number> }
+interface GateAccess { gate: SimEntity; ownerTeam: number; locked: boolean; allies: Set<number> }
 const gatesByMatch = new WeakMap<EngineState, Map<number, GateAccess>>();
 
 function syncGateAccess(engine: SimEngine, state: EngineState, gate: SimEntity, owner: SimPlayerState): void {
   const nav = engine.nav;
   let tiles = gatesByMatch.get(state);
   if (!tiles) {
-    const gates = new Map<number, GateAccess>();
-    gatesByMatch.set(state, gates);
-    const walkable = nav.isWalkable.bind(nav);
-    nav.isWalkable = (x, y, mask, team) => {
-      if (team === undefined || (mask & PassabilityDomain.AIR) !== 0) return walkable(x, y, mask, team);
-      const entry = gates.get(nav.index(x, y));
-      if (!entry || entry.gate.action === 'dead') return walkable(x, y, mask, team);
-      return !entry.gate.gateLocked && entry.allies.has(team) && walkable(x, y, mask, entry.ownerTeam);
-    };
-    tiles = gates;
+    tiles = new Map<number, GateAccess>();
+    gatesByMatch.set(state, tiles);
   }
   const tile = nav.index(gate.tileX!, gate.tileY!);
   const previous = tiles.get(tile);
@@ -248,11 +238,15 @@ function syncGateAccess(engine: SimEngine, state: EngineState, gate: SimEntity, 
   for (const player of engine.players.values()) {
     if (player.team !== owner.team && !isMutualAlly(owner, player)) allies.delete(player.team);
   }
-  if (previous?.gate === gate && previous.allies.size === allies.size && [...allies].every(t => previous.allies.has(t))) return;
-  const entry = { gate, ownerTeam: owner.team, allies };
+  const locked = !!gate.gateLocked;
+  if (previous?.gate === gate && previous.locked === locked && previous.allies.size === allies.size &&
+      [...allies].every(t => previous.allies.has(t))) return;
+  const entry: GateAccess = { gate, ownerTeam: owner.team, locked, allies };
   const fp = engine.getDefForEntity(gate).footprint;
   for (let y = 0; y < (fp.tilesY ?? 1); y++) for (let x = 0; x < (fp.tilesX ?? 1); x++) {
-    tiles.set(nav.index(gate.tileX! + x, gate.tileY! + y), entry);
+    const idx = nav.index(gate.tileX! + x, gate.tileY! + y);
+    tiles.set(idx, entry);
+    nav.setGateAccess(idx, locked, owner.team, allies);
   }
   refreshGate(engine, gate, owner.team);
 }
@@ -275,10 +269,11 @@ export function executeTradeCivicCommand(engine: SimEngine, state: EngineState, 
     case 'toggle_gate_lock': {
       const gate = engine.entities.get(cmd.buildingId);
       if (gate && gate.ownerId === player.playerId && complete(gate) && engine.getDefForEntity(gate).footprint.isGate) {
-        syncGateAccess(engine, state, gate, player);
-        if (!!gate.gateLocked !== cmd.locked) refreshGate(engine, gate, player.team);
+        const changed = !!gate.gateLocked !== cmd.locked;
         gate.gateLocked = cmd.locked;
         if (cmd.locked) gate.gateOpen = false;
+        syncGateAccess(engine, state, gate, player);
+        if (changed) refreshGate(engine, gate, player.team);
       }
       break;
     }

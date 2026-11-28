@@ -223,9 +223,10 @@ export function syncCommandStates(grid: HTMLElement, cards: CommandButton[], pla
     const key = card.requiredAge ? undefined : card.explicitKey ?? (repeatable ? free[index++] : undefined);
     const tile = tiles[i]!;
     const old = tile.shortcut;
-    if (old && (old !== key || card.disabled) && hotkeys.get('Key' + old) === tile.run) hotkeys.delete('Key' + old);
+    const code = (k: string) => k === 'Del' ? 'Delete' : 'Key' + k;
+    if (old && (old !== key || card.disabled) && hotkeys.get(code(old)) === tile.run) hotkeys.delete(code(old));
     patchCommandTile(tile, card, key);
-    if (key && !card.disabled && hotkeys.get('Key' + key) !== tile.run) hotkeys.set('Key' + key, tile.run);
+    if (key && !card.disabled && hotkeys.get(code(key)) !== tile.run) hotkeys.set(code(key), tile.run);
   });
   return rebuild;
 }

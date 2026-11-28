@@ -7,6 +7,7 @@ import type { NaturalGround } from './natural-ground.js';
 import type { FogSubject, SceneryFog } from './scenery-fog.js';
 import type { RiverReflections } from './river-reflections.js';
 import { buildRiverbankProps } from './riverbank-props.js';
+import { BridgeAtmosphere, collectBridgePiers, type BridgeFootprint, type BridgePier } from './bridge-atmosphere.js';
 import { SceneryInstances } from './scenery-instances.js';
 import { groundPropPose, SceneryGrounding, type GroundPoseOptions } from './scenery-grounding.js';
 import { isTreeResource, landmarksFor, scatterLandmarks, type Biome } from './cultural-scenery.js';
@@ -32,8 +33,6 @@ interface Ford {
   z: number;
   acrossX: boolean;
   span: number;
-  landing: number;
-  slope: number;
   road: number;
   hash: number;
 }
@@ -43,6 +42,7 @@ export class MapScenery {
   private readonly batches: SceneryInstances[] = [];
   private readonly bank: ReturnType<typeof buildRiverbankProps>;
   private readonly grounding: SceneryGrounding;
+  private readonly bridges?: BridgeAtmosphere;
   private readonly reflectors: FogSubject[] = [];
   private readonly bridgeResources: Array<THREE.BufferGeometry | THREE.Material> = [];
   private fogVersion = -1;
@@ -66,10 +66,15 @@ export class MapScenery {
       const size = new THREE.Box3().setFromObject(template).getSize(new THREE.Vector3());
       props.set(id, { template, size, poses: [] });
     }
-    const occupied = scatter(map, terrain, props, biome);
+    const piers: BridgePier[] = [], footprints: BridgeFootprint[] = [];
+    const occupied = scatter(map, terrain, props, footprints, piers, this.bridgeResources, biome);
     for (const bridge of map.bridges ?? []) {
       const model = props.get(bridgeModels[bridge.style])?.template;
-      assembleBridge(bridge, model, terrain, props, this.bridgeResources);
+      assembleBridge(map, bridge, model, terrain, props, this.bridgeResources, footprints, piers);
+    }
+    if (footprints.length) {
+      this.bridges = new BridgeAtmosphere(this.group, map, terrain, footprints, piers,
+        assets.getTexture('cliff_rock'), assets.getTexture('dirt_path'));
     }
     this.bank = buildRiverbankProps(map, terrain, occupied);
     this.group.add(this.bank.group);
@@ -96,6 +101,7 @@ export class MapScenery {
 
   update(grid: Uint8Array, frustum: THREE.Frustum, fogRevision: number): void {
     for (const batch of this.batches) batch.update(grid, frustum);
+    this.bridges?.update(grid, fogRevision, this.reflections.bridgeDetail);
     if (this.fogVersion === fogRevision) return;
     this.fogVersion = fogRevision;
     for (const subject of this.reflectors) this.fog.update(subject, grid);
@@ -106,6 +112,7 @@ export class MapScenery {
     for (const subject of this.reflectors) this.reflections.untrack(subject);
     for (const batch of this.batches) batch.dispose();
     for (const resource of this.bridgeResources) resource.dispose();
+    this.bridges?.dispose();
     this.grounding.dispose();
     this.bank.dispose();
     this.group.removeFromParent();
@@ -189,18 +196,21 @@ function fallbackBridge(style: MapBridge['style'], owned: Array<THREE.BufferGeom
   return group;
 }
 
-function assembleBridge(bridge: MapBridge, source: THREE.Group | undefined, terrain: TerrainRig,
-  props: Map<string, Prop>, owned: Array<THREE.BufferGeometry | THREE.Material>): void {
+function assembleBridge(map: MapDocument, bridge: MapBridge, source: THREE.Group | undefined, terrain: TerrainRig,
+  props: Map<string, Prop>, owned: Array<THREE.BufferGeometry | THREE.Material>, footprints: BridgeFootprint[], piers: BridgePier[]): void {
   // Production GLBs carry the walkable width and centerline equation in glTF extras.
   // Old cultural placeholders have arbitrary dimensions; use a calibrated low-detail bay until the GLB is available.
   let profile: BridgeProfile | undefined;
   source?.traverse(node => { if (typeof node.userData.bridgeDeckWidth === 'number') profile = node.userData as BridgeProfile; });
+  const fallback = !source || !profile;
   if (!source || !profile) { source = fallbackBridge(bridge.style, owned); profile = source.userData as BridgeProfile; }
   const { bridgeDeckWidth: width, bridgeDeckLength: length, bridgeDeckBase: base, bridgeDeckRise: rise } = profile;
   const acrossX = bridge.startTileY === bridge.endTileY;
   const { minX, minY, maxX, maxY } = bridgeTileBounds(bridge);
   const first = acrossX ? minX : minY, last = (acrossX ? maxX : maxY) + 1;
   const transverse = acrossX ? (minY+maxY+1)/2 : (minX+maxX+1)/2;
+  const footprint = { style: bridge.style, acrossX, first, last, cross:transverse, width:bridge.widthTiles };
+  footprints.push(footprint);
   const scale = bridge.widthTiles / width, bayLength = length * scale;
   const count = Math.ceil((last-first)/bayLength);
   source.updateMatrixWorld(true);
@@ -219,6 +229,7 @@ function assembleBridge(bridge: MapBridge, source: THREE.Group | undefined, terr
     {center:last-bayLength/2,from:last-cap,to:last});
   for (const [i,{center,from,to}] of sections.entries()) {
     if (to <= from) continue;
+    collectBridgePiers(piers, footprint, center, from, to, bayLength, fallback);
     const section = new THREE.Group(), offset = (from+to)/2;
     const cx = acrossX ? offset : transverse, cz = acrossX ? transverse : offset;
     const landings = [first+.5,last-.5].filter(q => q>from && q<to).map(q => q-center);
@@ -237,7 +248,15 @@ function assembleBridge(bridge: MapBridge, source: THREE.Group | undefined, terr
         // edge of the road beneath them, never the riverbed on the neighboring tile.
         const wx = THREE.MathUtils.clamp(x,minX,maxX+.99999), wz = THREE.MathUtils.clamp(z,minY,maxY+.99999);
         const road = terrain.getHeightAtWorld(wx,wz);
-        p.setXYZ(j,x-cx,road + p.getY(j) - scale*(base+4*t*(1-t)*rise),z-cz);
+        const datum = scale*(base+4*t*(1-t)*rise), h = p.getY(j);
+        let y = road+h-datum;
+        // A high bank may lift the source bay's foot clear of the river. Lengthen only
+        // the submerged pile toe / lowest masonry course, leaving the deck and arch crown intact.
+        if (h < datum*.22 && wet(map.terrain[Math.floor(z)*map.width+Math.floor(x)])) {
+          const gap = road-datum-terrain.getWaterHeightAtWorld(x,z)+.055;
+          if (gap > 0) y -= gap*(1-THREE.MathUtils.smoothstep(h,0,datum*.22));
+        }
+        p.setXYZ(j,x-cx,y,z-cz);
         if (normals) {
           // Transform the original sculpted normal by the inverse transpose of
           // the vertical bend; averaging split Draco vertices would facet the bevels.
@@ -255,17 +274,27 @@ function assembleBridge(bridge: MapBridge, source: THREE.Group | undefined, terr
       const mesh = new THREE.Mesh(geo, part.material); mesh.castShadow = mesh.receiveShadow = true; section.add(mesh);
     });
     if (underlay) {
-      // A dark subfloor closes the millimetre gaps between the authored oak
-      // planks, without covering their bevels, wood grain or forged fasteners.
-      const floor = new THREE.PlaneGeometry(to-from,bridge.widthTiles,Math.ceil((to-from)*8),bridge.widthTiles*2);
-      floor.rotateX(-Math.PI/2);
-      if (!acrossX) floor.rotateY(-Math.PI/2);
+      // Follow the linear chord between the two outer plank edges so a laterally convex
+      // bank can never push the dark subfloor above the unsubdivided oak planks.
+      const subLen = Math.max(0.05, to - from - 0.06);
+      const subWidth = Math.max(0.2, bridge.widthTiles * 0.94);
+      const floor = new THREE.PlaneGeometry(subLen, subWidth, Math.max(2, Math.ceil(subLen * 6)), 1);
+      floor.rotateX(-Math.PI / 2);
+      if (!acrossX) floor.rotateY(-Math.PI / 2);
       const p = floor.getAttribute('position');
-      for (let j=0;j<p.count;j++) {
-        const x = THREE.MathUtils.clamp(cx+p.getX(j),minX,maxX+.99999), z = THREE.MathUtils.clamp(cz+p.getZ(j),minY,maxY+.99999);
-        p.setY(j,terrain.getHeightAtWorld(x,z)-.018);
+      const sideMin = acrossX ? minY : minX;
+      const sideMax = (acrossX ? maxY : maxX) + 0.99999;
+      for (let j = 0; j < p.count; j++) {
+        const wx = THREE.MathUtils.clamp(cx + p.getX(j), minX, maxX + .99999);
+        const wz = THREE.MathUtils.clamp(cz + p.getZ(j), minY, maxY + .99999);
+        const s = THREE.MathUtils.clamp(((acrossX ? wz : wx) - sideMin) / Math.max(0.001, sideMax - sideMin), 0, 1);
+        const hA = acrossX ? terrain.getHeightAtWorld(wx, sideMin) : terrain.getHeightAtWorld(sideMin, wz);
+        const hB = acrossX ? terrain.getHeightAtWorld(wx, sideMax) : terrain.getHeightAtWorld(sideMax, wz);
+        const chordY = THREE.MathUtils.lerp(hA, hB, s);
+        const localY = terrain.getHeightAtWorld(wx, wz);
+        p.setY(j, Math.min(chordY, localY) - .026);
       }
-      floor.computeVertexNormals(); owned.push(floor); section.add(new THREE.Mesh(floor,underlay));
+      floor.computeVertexNormals(); owned.push(floor); section.add(new THREE.Mesh(floor, underlay));
     }
     const box = new THREE.Box3().setFromObject(section);
     props.set(`bridge/${bridge.id}/${i}`, { template: section, size: box.getSize(new THREE.Vector3()),
@@ -273,11 +302,103 @@ function assembleBridge(bridge: MapBridge, source: THREE.Group | undefined, terr
   }
 }
 
-function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>, biome?: Biome): Set<number> {
+// Older maps describe shallows rather than logical bridge tiles. Keep their selected ford and the
+// authored clear width. Fit the two bank bays to dry sand while all wet planks clear the water.
+function fitFord(ford: Ford, id: string, props: Map<string, Prop>, terrain: TerrainRig, footprints: BridgeFootprint[],
+  piers: BridgePier[], owned: Array<THREE.BufferGeometry | THREE.Material>): void {
+  const prop = props.get(id)!, acrossX = ford.acrossX, longX = prop.size.x > prop.size.z;
+  let profile: BridgeProfile | undefined;
+  prop.template.traverse(n => { if (typeof n.userData.bridgeDeckWidth === 'number') profile = n.userData as BridgeProfile; });
+  const span = profile?.bridgeDeckLength ?? Math.max(.2,prop.size.x,prop.size.z);
+  const width = profile?.bridgeDeckWidth ?? Math.min(prop.size.x,prop.size.z)*.85;
+  const base = profile?.bridgeDeckBase ?? prop.size.y*.36;
+  const style = id === wood ? 'wood' : id === stone ? 'stone' : 'east_asia';
+  const center = acrossX ? ford.x : ford.z, cross = acrossX ? ford.z : ford.x;
+  const water = terrain.getWaterHeightAtWorld(ford.x, ford.z)+.055;
+  const floor = (q: number) => terrain.getHeightAtWorld(acrossX ? q : cross,acrossX ? cross : q)+.025;
+  const near = center-ford.span/2, far = center+ford.span/2;
+  // Both source endpoints already overlap sand by .38. Use up to another .55 tile for a
+  // low shelf: otherwise a 29 cm artificial waterline would force a nearly vertical step.
+  const first = near-THREE.MathUtils.clamp((water-floor(near))*1.7,0,.55);
+  const last = far+THREE.MathUtils.clamp((water-floor(far))*1.7,0,.55);
+  const footprint = { style, acrossX, cross, width, first, last } satisfies BridgeFootprint;
+  footprints.push(footprint);
+  const dryA = floor(first), dryB = floor(last);
+  const highA = Math.max(dryA,water), highB = Math.max(dryB,water), slope = (highB-highA)/(last-first);
+  const spans = Math.max(1,Math.round(ford.span/span)), bay = ford.span/spans;
+  for (let i=0; i<spans; i++) {
+    const a = i === 0 ? first : near+i*bay, b = i+1 === spans ? last : near+(i+1)*bay;
+    const mid = (a+b)/2, length = b-a, stretch = length/span;
+    const dropA = i === 0 ? highA-dryA : 0, dropB = i+1 === spans ? highB-dryB : 0;
+    const reverse = dropB > dropA, shore = Math.max(dropA,dropB), opposite = Math.min(dropA,dropB);
+    // Orient the lowered toe consistently in model space so both banks reuse one instance batch.
+    const reachA = (near-first+.38)/stretch, reachB = (last-far+.38)/stretch;
+    let visual = prop, canonical = false, scaleY = 1;
+    if (shore > .005) {
+      // The terrain's fine undulation can move equal-looking banks a few centimetres.
+      // Share their shaped timber, scaling its depth per instance to keep each toe exact.
+      const step = shore >= .2 ? .08 : .015;
+      const nearDepth = Math.max(step,Math.round(shore/step)*step);
+      scaleY = shore/nearDepth;
+      const farDepth = Math.round(opposite/scaleY*100)/100;
+      const r1 = Math.round((reverse ? reachB : reachA)*20)/20, r2 = Math.round((reverse ? reachA : reachB)*20)/20;
+      const key = id+'/ford-'+[nearDepth,farDepth,r1,farDepth ? r2 : 0].map(v=>v.toFixed(3)).join('-');
+      let bent = props.get(key);
+      if (!bent) {
+        bent = dryBankBay(prop,longX,span,nearDepth,r1,farDepth,r2,owned);
+        props.set(key,bent);
+      }
+      visual = bent; canonical = true;
+    }
+    const modelX = canonical || longX;
+    const yaw = (acrossX ? 0 : -Math.PI/2) + (modelX ? 0 : Math.PI/2) + (reverse ? Math.PI : 0);
+    const pose = new THREE.Matrix4().makeRotationY(yaw);
+    pose.scale(new THREE.Vector3(modelX ? stretch : 1,scaleY,modelX ? 1 : stretch));
+    const e = pose.elements;
+    // An affine grade leaves the footprint on the chosen ford and the driven piles plumb.
+    e[1] = slope*e[acrossX ? 0 : 2]!; e[9] = slope*e[acrossX ? 8 : 10]!;
+    pose.setPosition(acrossX ? mid : cross,highA+(mid-first)*slope-base*scaleY,acrossX ? cross : mid);
+    visual.poses.push(pose);
+    collectBridgePiers(piers,footprint,mid,a,b,length,!profile);
+  }
+}
+
+function dryBankBay(prop: Prop, longX: boolean, length: number, near: number, nearRun: number,
+  far: number, farRun: number, owned: Array<THREE.BufferGeometry | THREE.Material>): Prop {
+  const template = new THREE.Group(), half = length/2, normal = new THREE.Vector3();
+  const cuts = [-half+nearRun, ...(far ? [half-farRun] : [])].filter(q=>q>-half && q<half).sort((a,b)=>a-b);
+  prop.template.updateMatrixWorld(true);
+  prop.template.traverse(part => {
+    if (!isModelMesh(part)) return;
+    let geo = part.geometry.clone().applyMatrix4(part.matrixWorld);
+    if (!longX) geo.rotateY(Math.PI/2);
+    if (cuts.length) geo = cutAtBank(geo,-half,half,cuts);
+    const pos = geo.getAttribute('position'), normals = geo.getAttribute('normal');
+    for (let i=0; i<pos.count; i++) {
+      const x = pos.getX(i);
+      const left = THREE.MathUtils.clamp((x+half)/nearRun,0,1), right = THREE.MathUtils.clamp((half-x)/farRun,0,1);
+      const down = near*(1-left*left*(3-2*left))+far*(1-right*right*(3-2*right));
+      pos.setY(i,pos.getY(i)-down);
+      if (normals) {
+        const slope = near*6*left*(1-left)/nearRun - far*6*right*(1-right)/farRun;
+        normal.fromBufferAttribute(normals,i); normal.x -= normal.y*slope; normal.normalize();
+        normals.setXYZ(i,normal.x,normal.y,normal.z);
+      }
+    }
+    geo.deleteAttribute('tangent'); geo.computeBoundingBox(); geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo,part.material);
+    mesh.castShadow=part.castShadow; mesh.receiveShadow=part.receiveShadow;
+    template.add(mesh); owned.push(geo);
+  });
+  return { template, size:new THREE.Box3().setFromObject(template).getSize(new THREE.Vector3()), poses:[] };
+}
+
+function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>, footprints: BridgeFootprint[],
+  piers: BridgePier[], owned: Array<THREE.BufferGeometry | THREE.Material>, biome?: Biome): Set<number> {
   const { width, height, placements, elevation, seed } = map;
   const area = width * height;
   const occupied = new Set<number>();
-  const plots = new THREE.Object3D(), normal = new THREE.Vector3();
+  const normal = new THREE.Vector3();
   const trees = new Set<number>(), shrines: number[] = [];
   const inside = (x: number, z: number, pad = 0) => x >= pad && z >= pad && x < width - pad && z < height - pad;
   const reserve = (x: number, z: number, r: number, cells = occupied) => {
@@ -318,36 +439,21 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
   };
 
   const culture = landmarksFor(biome);
-  const bridge = culture?.bridge ? props.get(culture.bridge) : undefined;
+  const culturalBridge = culture?.bridge && props.has(culture.bridge) ? culture.bridge : undefined;
   if (map.bridges) {
     for (const crossing of map.bridges) {
       const { minX, minY, maxX, maxY } = bridgeTileBounds(crossing);
       for (let row = minY; row <= maxY; row++) for (let col = minX; col <= maxX; col++) occupied.add(row*width+col);
     }
-  } else if (bridge || props.has(stone) || props.has(wood)) {
+  } else if (culturalBridge || props.has(stone) || props.has(wood)) {
     const fords = findFords(map, terrain, biome);
     const limit = THREE.MathUtils.clamp(Math.round(Math.sqrt(area) / 17), 4, 12);
     const used: Ford[] = [];
     for (const ford of fords) {
       if (occupied.has(ford.tile) || used.some(p => Math.hypot(p.x-ford.x, p.z-ford.z) < 12)) continue;
-      const prop = bridge ?? props.get(ford.road ? stone : wood) ?? props.get(wood) ?? props.get(stone)!;
-      const longX = prop.size.x > prop.size.z;
-      const span = Math.max(.2, longX ? prop.size.x : prop.size.z);
-      // Wide RMS channels need several arches or timber spans on piers. Fit
-      // the last abutments to the actual landings without stretching one arch across 18 tiles.
-      const spans = Math.max(1, Math.round(ford.span / span));
-      const length = ford.span / spans, stretch = length / span;
-      plots.scale.set(longX ? stretch : 1, 1, longX ? 1 : stretch);
-      const pitch = Math.atan(ford.slope), heading = longX === ford.acrossX ? 0 : Math.PI / 2;
-      plots.rotation.set(ford.acrossX ? 0 : -pitch, heading, ford.acrossX ? pitch : 0, ford.acrossX ? 'ZYX' : 'XYZ');
-      const water = terrain.getWaterHeightAtWorld(ford.x, ford.z);
-      const deck = Math.max(water - .05 + Math.abs(ford.slope) * ford.span / 2, ford.landing - .24 * prop.size.y);
-      for (let n = 0; n < spans; n++) {
-        const d = (n + .5) * length - ford.span / 2;
-        plots.position.set(ford.x + (ford.acrossX ? d : 0), deck + d * ford.slope, ford.z + (ford.acrossX ? 0 : d));
-        plots.updateMatrix();
-        prop.poses.push(plots.matrix.clone());
-      }
+      const preferred = ford.road ? stone : wood;
+      const id = culturalBridge ?? (props.has(preferred) ? preferred : props.has(wood) ? wood : stone);
+      fitFord(ford, id, props, terrain, footprints, piers, owned);
       used.push(ford);
       const reach = Math.ceil(ford.span / 2);
       for (let d = -reach; d <= reach; d++) {
@@ -563,7 +669,7 @@ function findFords(map: MapDocument, terrain: TerrainRig, biome?: Biome): Ford[]
       }
       const middle = .5*(right-left);
       sites.push({ tile, x:x+.5+dx*middle, z:z+.5+dz*middle, acrossX, span:left+right-.24,
-        landing: (h1+h2)/2, slope:(h2-h1)/(left+right), road, hash:hashAt(x,z,seed) });
+        road, hash:hashAt(x,z,seed) });
     }
   }
   return sites.sort((a,b) => b.road - a.road || a.span - b.span || a.hash - b.hash);

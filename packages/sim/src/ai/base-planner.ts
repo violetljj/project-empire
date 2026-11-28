@@ -160,15 +160,26 @@ class SiteMap {
     }
   }
 
-  seesApproach(from: Vec2i, to: Vec2i): boolean {
+  observedLine(from: Vec2i, tileX: number, tileY: number, solidBlocks: boolean): boolean {
     const x = milliToTile(from.x), y = milliToTile(from.y);
-    const dx = milliToTile(to.x) - x, dy = milliToTile(to.y) - y;
+    const dx = tileX - x, dy = tileY - y;
+    const mask = solidBlocks ? VISION | BLOCKED : VISION;
     const steps = Math.max(Math.abs(dx), Math.abs(dy), 1);
     for (let i = 0; i <= steps; i++) {
       const tx = x + Math.round(dx * i / steps), ty = y + Math.round(dy * i / steps);
-      if (!(this.cells[ty * this.width + tx]! & VISION)) return false;
+      if ((this.cells[ty * this.width + tx]! & mask) !== VISION) return false;
     }
     return true;
+  }
+
+  /** A landmark cannot be moved once paid for. Trace the builder's route to
+   * the nearest perimeter tile through observed ground and solid footprints. */
+  clearWorkApproach(worker: Vec2i, x: number, y: number, w: number, h: number): boolean {
+    const sx = milliToTile(worker.x), sy = milliToTile(worker.y);
+    const dockX = Math.max(x - 1, Math.min(x + w, sx));
+    const dockY = Math.max(y - 1, Math.min(y + h, sy));
+    if (dockX >= x && dockX < x + w && dockY >= y && dockY < y + h) return false;
+    return this.observedLine(worker, dockX, dockY, true);
   }
 
   footprintPenalty(x: number, y: number, w: number, h: number, producer: boolean, farm: boolean, market: boolean): number {
@@ -254,7 +265,7 @@ export class BasePlanner {
   private readonly attempted = new Map<string, number>();
   private readonly submitted = new Map<string, { center: Vec2i; tick: number; delay: number; probe: number }>();
   private proposedLandmark?: { commands: AIFrame['budget']['commands']; tile: Vec2i; key: string; tick: number };
-  private readonly siteProgress = new Map<number, { progress: number; since: number }>();
+  private readonly siteProgress = new Map<number, { progress: number; since: number; lastHelper?: number }>();
   private readonly reinforced = new Map<number, number>();
   private cachedMap?: { frame: AIFrame; placements: number; freshSight: boolean; sites: SiteMap };
 
@@ -267,7 +278,12 @@ export class BasePlanner {
       const progress = site.constructionProgress ?? 1;
       if (progress >= 1 || frame.defs.get(site.defId)?.kind !== 'building') continue;
       activeSites.add(site.id);
-      const landmark = frame.defs.get(site.defId)?.tags.includes('age_landmark');
+      const def = frame.defs.get(site.defId)!;
+      const landmark = def.tags.includes('age_landmark');
+      const width = def.footprint.tilesX ?? 1, height = def.footprint.tilesY ?? 1;
+      const x = milliToTile(site.x - width * 500), y = milliToTile(site.y - height * 500);
+      const canApproach = (w: VisibleEntityView) => frame.safeLeg(w, site) &&
+        this.siteMap(frame, false).clearWorkApproach(w, x, y, width, height);
       if (landmark && view.tick >= (this.reinforced.get(site.id) ?? 0) &&
           !threats.some(e => distance2(e, site) < 4500 ** 2)) {
         const near = (w: VisibleEntityView) => distance2(w, site) <= 4000 ** 2;
@@ -275,7 +291,7 @@ export class BasePlanner {
         const needed = Math.min(6, Math.floor(frame.workers.length / 3)) - working;
         if (needed > 0) {
           const helpers = this.availableBuilders(frame).filter(w => distance2(w, site) <= 8500 ** 2 &&
-            frame.safeLeg(w, site)).sort((a, b) => distance2(a, site) - distance2(b, site) || a.id - b.id)
+            canApproach(w)).sort((a, b) => distance2(a, site) - distance2(b, site) || a.id - b.id)
             .slice(0, Math.min(3, needed));
           if (helpers.length && budget.issue({ type: 'gather', playerId: view.playerId,
             entityIds: helpers.map(w => w.id), resourceEntityId: site.id })) {
@@ -289,12 +305,19 @@ export class BasePlanner {
         continue;
       }
       if (view.tick - prev.since < 160 || threats.some(t => distance2(t, site) < 4500 ** 2)) continue;
-      const worker = frame.workers
-        .filter(w => w.action !== 'building' && w.action !== 'returning' && budget.available(w.id))
-        .sort((a, b) => distance2(a, site) - distance2(b, site) || a.id - b.id)[0];
+      const candidates = this.availableBuilders(frame).filter(w => !landmark || frame.safeLeg(w, site))
+        .sort((a, b) => distance2(a, site) - distance2(b, site) || a.id - b.id);
+      // A paid site still needs a crew when every straight approach is blocked.
+      // Let the movement system route around the obstacle and rotate the next
+      // relief order if this worker made no progress for a full stall interval.
+      const direct = landmark ? candidates.filter(canApproach) : [];
+      const pool = direct.length ? direct : candidates;
+      const previous = landmark ? pool.findIndex(w => w.id === prev.lastHelper) : -1;
+      const worker = pool[previous + 1] ?? pool[0];
       if (!worker) continue;
       if (budget.issue({ type: 'gather', playerId: view.playerId, entityIds: [worker.id], resourceEntityId: site.id })) {
         prev.since = view.tick;
+        prev.lastHelper = worker.id;
       }
     }
     for (const id of this.siteProgress.keys()) {
@@ -469,11 +492,10 @@ export class BasePlanner {
     const anchorAura = anchor && frame.profile && frame.defs.get(anchor.defId)?.buildingAura;
     const cluster = anchorAura && ((farm && anchorAura.farmGoldPerDeposit) || anchorAura.goldPerNearbyDistinctBuilding);
     const threats = view.visibleEnemies.filter(e => frame.enemyDefs.get(e.defId)?.combat);
-    // Let the sole opening lumberjack finish their nearby basket when another
-    // builder can reach the same site for a comparable walk.
+    // Preserve the founding timber line when another worker can staff the site.
+    // An assigned cutter may still be walking to the first tree.
     const foundingCutters = frame.rules.microDepth && purpose === 'ordinary' && !defense && !threats.length &&
-      view.age === 'dark' && frame.workers.length <= 3 ? workers.filter(w =>
-        w.action === 'gathering' && frame.harvestJob?.(w.id) === 'wood' && distance2(w, home) <= 4500 ** 2) : [];
+      view.age === 'dark' && workers.length >= 2 ? workers.filter(w => frame.harvestJob?.(w.id) === 'wood') : [];
     const soleCutter = foundingCutters.length === 1 ? foundingCutters[0] : undefined;
     const unsafeBuildZones = threats.flatMap(enemy => {
       const enemyDef = frame.enemyDefs.get(enemy.defId)!;
@@ -570,17 +592,17 @@ export class BasePlanner {
           for (const worker of workers) {
             const d = distance2(worker, center);
             if (needsApproach && !(approaches & approachSide(worker, center))) continue;
-            if (marketEdge && !sites.seesApproach(worker, center)) continue;
-            if (landmark && d > 10_000 ** 2) continue;
+            if (marketEdge && !sites.observedLine(worker, milliToTile(center.x), milliToTile(center.y), false)) continue;
+            if (landmark && (d > 10_000 ** 2 || !sites.clearWorkApproach(worker, x, y, w, h))) continue;
             if (!frame.safeLeg(worker, center)) continue;
             // A solid foundation must leave the builder's whole collision disc outside it.
             const dx = Math.max(0, Math.abs(center.x - worker.x) - w * 500);
             const dy = Math.max(0, Math.abs(center.y - worker.y) - h * 500);
             const radius = frame.defs.get(worker.defId)!.footprint.radiusMilli ?? 300;
             if (def.footprint.blocksMovement && dx * dx + dy * dy < radius * radius) continue;
-            crew?.push(worker);
+            if (worker !== soleCutter) crew?.push(worker);
             const workScore = score + d * 2 + (worker.action === 'idle' ? 0 : 4_000_000) +
-              (worker === soleCutter ? 32_000_000 : 0);
+              (worker === soleCutter ? 2 * 8000 ** 2 : 0);
             if (workScore < siteScore) { siteScore = workScore; builder = worker; }
           }
           if (builder && (!landmark || crew!.length >= 2) && ((influenced && !bestInfluence) || siteScore < bestScore)) {

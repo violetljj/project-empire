@@ -17,6 +17,12 @@ export class NavGrid {
   private readonly terrain: readonly TerrainType[];
   private readonly bridgeRoutes: boolean;
   private bridges?: Uint16Array;
+  /** 4-bit railing edge block per tile: bit0=N(-y), bit1=W(-x), bit2=E(+x), bit3=S(+y). */
+  private bridgeEdgeBlock?: Uint8Array;
+  /** Axis-aligned lateral bridge railing segments in milli-tiles for exact swept-disc clearance. */
+  private bridgeRailingSegments?: Array<{ left: number; top: number; right: number; bottom: number }>;
+  private readonly chunkHasRailing: Uint8Array;
+  private gateAccess?: Map<number, { locked: boolean; ownerTeam: number; allowedTeams: ReadonlySet<number> }>;
   private ice?: ReturnType<typeof winterCrossings>;
   /** Four terrain-domain nibbles per anchor: NW, NE, SW, SE. Blocked cells are zero. */
   private readonly openQuads: Uint16Array;
@@ -50,6 +56,7 @@ export class NavGrid {
     this.versions = new Array<number>(this.chunkColumns * Math.ceil(this.height / CHUNK_SIZE)).fill(0);
     this.chunkTerrain = new Uint8Array(this.versions.length);
     this.chunkBlocked = new Uint16Array(this.versions.length);
+    this.chunkHasRailing = new Uint8Array(this.versions.length);
     let domains = 0;
     for (let i = 0; i < total; i++) {
       this.terrainMask[i] = terrainPassability(this.terrain[i]);
@@ -74,8 +81,106 @@ export class NavGrid {
     for (const bridge of map.bridges ?? []) {
       const { minX, maxX, minY, maxY } = bridgeTileBounds(bridge);
       this.stampBridge(minX, minY, maxX - minX + 1, maxY - minY + 1);
+      this.stampBridgeRailings(minX, maxX, minY, maxY, bridge.startTileY === bridge.endTileY);
     }
     this.pathfinder = new HpaPathfinder(this);
+  }
+
+  get hasBridgeRailings(): boolean {
+    return !!this.bridgeEdgeBlock;
+  }
+
+  get railingSegments(): ReadonlyArray<{ left: number; top: number; right: number; bottom: number }> {
+    return this.bridgeRailingSegments ?? [];
+  }
+
+  hasBridgeRailingsInChunk(cx: number, cy: number): boolean {
+    return !!this.chunkHasRailing[cy * this.chunkColumns + cx];
+  }
+
+  edgeBlockMask(tx: number, ty: number): number {
+    if (!this.bridgeEdgeBlock || !this.inBounds(tx, ty)) return 0;
+    return this.bridgeEdgeBlock[this.index(tx, ty)]!;
+  }
+
+  private blockEdgePair(x1: number, y1: number, bit1: number, x2: number, y2: number, bit2: number): void {
+    const mask = this.bridgeEdgeBlock ??= new Uint8Array(this.terrainMask.length);
+    if (this.inBounds(x1, y1)) {
+      mask[this.index(x1, y1)] = mask[this.index(x1, y1)]! | bit1;
+      this.chunkHasRailing[(y1 >> 4) * this.chunkColumns + (x1 >> 4)] = 1;
+    }
+    if (this.inBounds(x2, y2)) {
+      mask[this.index(x2, y2)] = mask[this.index(x2, y2)]! | bit2;
+      this.chunkHasRailing[(y2 >> 4) * this.chunkColumns + (x2 >> 4)] = 1;
+    }
+  }
+
+  /** Seal bridge side railings so land units enter/exit strictly through the two open bridgeheads. */
+  private stampBridgeRailings(minX: number, maxX: number, minY: number, maxY: number, alongX: boolean): void {
+    const segs = this.bridgeRailingSegments ??= [];
+    if (alongX) {
+      for (let x = minX; x <= maxX; x++) {
+        this.blockEdgePair(x, minY, 1, x, minY - 1, 8);
+        this.blockEdgePair(x, maxY, 8, x, maxY + 1, 1);
+      }
+      const left = minX * MILLI_TILE, right = (maxX + 1) * MILLI_TILE;
+      const northY = minY * MILLI_TILE, southY = (maxY + 1) * MILLI_TILE;
+      segs.push({ left, top: northY, right, bottom: northY });
+      segs.push({ left, top: southY, right, bottom: southY });
+    } else {
+      for (let y = minY; y <= maxY; y++) {
+        this.blockEdgePair(minX, y, 2, minX - 1, y, 4);
+        this.blockEdgePair(maxX, y, 4, maxX + 1, y, 2);
+      }
+      const top = minY * MILLI_TILE, bottom = (maxY + 1) * MILLI_TILE;
+      const westX = minX * MILLI_TILE, eastX = (maxX + 1) * MILLI_TILE;
+      segs.push({ left: westX, top, right: westX, bottom });
+      segs.push({ left: eastX, top, right: eastX, bottom });
+    }
+  }
+
+  isStepBlockedByRailing(ax: number, ay: number, bx: number, by: number): boolean {
+    if (!this.bridgeEdgeBlock) return false;
+    const dx = bx - ax;
+    const dy = by - ay;
+    if (dx === 0 && dy === 0) return false;
+    if (dx === 0) {
+      return (this.edgeBlockMask(ax, ay) & (dy < 0 ? 1 : 8)) !== 0;
+    }
+    if (dy === 0) {
+      return (this.edgeBlockMask(ax, ay) & (dx < 0 ? 2 : 4)) !== 0;
+    }
+    // Diagonal step crosses two tile borders: disallow cutting diagonally across a railing corner.
+    const bitX = dx < 0 ? 2 : 4;
+    const bitY = dy < 0 ? 1 : 8;
+    const mA = this.edgeBlockMask(ax, ay);
+    if ((mA & bitX) !== 0 || (mA & bitY) !== 0) return true;
+    if ((this.edgeBlockMask(ax + dx, ay) & bitY) !== 0) return true;
+    if ((this.edgeBlockMask(ax, ay + dy) & bitX) !== 0) return true;
+    return false;
+  }
+
+  segmentTouchesBridgeRailing(a: Vec2i, b: Vec2i): boolean {
+    if (!this.bridgeEdgeBlock) return false;
+    const pad = 500;
+    const cx0 = Math.max(0, milliToTile(Math.min(a.x, b.x) - pad) >> 4);
+    const cx1 = Math.min(this.chunkColumns - 1, milliToTile(Math.max(a.x, b.x) + pad) >> 4);
+    const cy0 = Math.max(0, milliToTile(Math.min(a.y, b.y) - pad) >> 4);
+    const cy1 = Math.min(Math.ceil(this.height / CHUNK_SIZE) - 1, milliToTile(Math.max(a.y, b.y) + pad) >> 4);
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        if (this.chunkHasRailing[cy * this.chunkColumns + cx]) return true;
+      }
+    }
+    return false;
+  }
+
+  setGateAccess(tile: number, locked: boolean, ownerTeam: number, allowedTeams: ReadonlySet<number>): void {
+    (this.gateAccess ??= new Map()).set(tile, { locked, ownerTeam, allowedTeams });
+  }
+
+  clearGateAccess(tile: number): void {
+    this.gateAccess?.delete(tile);
   }
 
   inBounds(tx: number, ty: number): boolean {
@@ -136,7 +241,7 @@ export class NavGrid {
     for (const tile of tiles) {
       const native = terrainPassability(this.terrain[tile]);
       const next = this.isWinterIce(tile) ? PassabilityDomain.LAND
-        : this.bridges?.[tile] ? native | PassabilityDomain.LAND : native;
+        : this.bridges?.[tile] ? PassabilityDomain.LAND : native;
       const previous = this.terrainMask[tile]!;
       if (next === previous) continue;
       this.terrainMask[tile] = next;
@@ -167,11 +272,11 @@ export class NavGrid {
     return this.versions[cy * this.chunkColumns + cx] ?? 0;
   }
 
-  /** Sufficient test for an open chunk. Gates still use the team-aware tile checks. */
+  /** Sufficient test for an open chunk. Gates and bridge railings still use tile/edge checks. */
   openChunk(cx: number, cy: number, mask: number): boolean {
     const id = cy * this.chunkColumns + cx;
     return (mask & PassabilityDomain.AIR) !== 0
-      || (this.chunkBlocked[id] === 0 && (this.chunkTerrain[id]! & ~mask) === 0);
+      || (this.chunkBlocked[id] === 0 && this.chunkHasRailing[id] === 0 && (this.chunkTerrain[id]! & ~mask) === 0);
   }
 
   /** One high bit per blocked tile in a rectangle of at most 2x2 tiles. */
@@ -299,8 +404,13 @@ export class NavGrid {
   private walkableIndex(tile: number, mask: number, team?: number, excludedTiles?: ReadonlySet<number>): boolean {
     if (excludedTiles?.has(tile)) return false;
     if (this.openQuads[tile]! & mask) return true;
-    return team !== undefined && this.gateTotal[tile]! !== 0 && (this.terrainMask[tile]! & mask) !== 0 &&
-      this.gateCount.get(tile)?.get(team) === this.obstacleCount[tile];
+    if (team === undefined || this.gateTotal[tile]! === 0 || (this.terrainMask[tile]! & mask) === 0) return false;
+    const access = this.gateAccess?.get(tile);
+    if (access) {
+      if (access.locked || !access.allowedTeams.has(team)) return false;
+      return this.gateCount.get(tile)?.get(access.ownerTeam) === this.obstacleCount[tile];
+    }
+    return this.gateCount.get(tile)?.get(team) === this.obstacleCount[tile];
   }
 
   canPlaceBuilding(tileX: number, tileY: number, tilesX: number, tilesY: number,
@@ -399,6 +509,9 @@ export class NavGrid {
     while (tile !== last) {
       const advanceX = x !== endX && (y === endY || crossX <= crossY);
       const advanceY = y !== endY && (x === endX || crossY <= crossX);
+      const nextX = advanceX ? x + stepX : x;
+      const nextY = advanceY ? y + stepY : y;
+      if (this.bridgeEdgeBlock && this.isStepBlockedByRailing(x, y, nextX, nextY)) return false;
       if (advanceX && advanceY &&
         (!this.walkableIndex(tile + stepX, mask, team, excludedTiles) || !this.walkableIndex(tile + rowStep, mask, team, excludedTiles))) return false;
       if (advanceX) { x += stepX; tile += stepX; crossX += MILLI_TILE * dy; }

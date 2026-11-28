@@ -101,7 +101,7 @@ export function bindInputEvents(session: SessionController): void {
     const cells = wallPath(start, end, drag.horizontal ?? true);
     const world = game.world;
     world.updateWallGhost(cells.map(({ x, y }) => {
-      const valid = canPlaceBuildingPreview(x, y, 1, 1);
+      const valid = canPlaceBuildingPreview(x, y, 1, 1, undefined, drag.defId);
       if (!drag.cells.some(p => p.x === x && p.y === y)) world.spawnOrderPulse(x + 0.5, y + 0.5, valid ? 0xd5ac57 : 0xd96960);
       return { tileX: x, tileY: y, valid };
     }), drag.defId);

@@ -46,6 +46,7 @@ function fieldRoles(frame: AIFrame, opponents: readonly EntityDef[], fortified: 
   const infantry = opponents.filter(e => e.tags.includes('infantry')).length;
   const infantryLine = infantry >= 3 && infantry * 2 >= opponents.length;
   const heavyHorse = opponents.some(e => e.tags.includes('heavy_cavalry'));
+  const mobileTargets = opponents.filter(e => e.tags.includes('cavalry') || e.tags.includes('siege'));
   const backLine = opponents.some(e => e.tags.includes('monk') || e.tags.includes('siege'));
   const battery = fortified || opponents.some(e => e.tags.includes('siege'));
   const breachingGun = (d: EntityDef) => d.tags.includes('siege') && d.combat?.weapons.some(w =>
@@ -75,7 +76,16 @@ function fieldRoles(frame: AIFrame, opponents: readonly EntityDef[], fortified: 
     const bow = !tags.includes('siege') && weapons.some(w => w.maxRangeMilli >= 8000);
     const volley = tags.includes('siege') && tags.includes('gunpowder') &&
       weapons.some(w => w.burstCount > 1 && w.maxRangeMilli > 2000);
-    const counter = (levy && ((pike && heavyHorse) || (rider && backLine))) || (shield && bowLine);
+    // A mounted ranged counter can follow retreating horsemen or reach an artillery train.
+    // Require a working bonus against the sighted targets before assigning it an escort slot.
+    const mobileHunter = weapons[0]!.maxRangeMilli >= 3000 && tags.includes('cavalry') &&
+      mobileTargets.length * 2 >= opponents.length && mobileTargets.some(target => {
+        const cls = target.tags.includes('siege') ? 'siege' : 'cavalry';
+        const armor = target.health?.armorByClass[cls];
+        return armor !== undefined && (weapons[0]!.damageByClass[cls] ?? 0) > armor &&
+          (unit.locomotion?.speedMilliPerTick ?? 0) >= (target.locomotion?.speedMilliPerTick ?? 0);
+      });
+    const counter = (levy && ((pike && heavyHorse) || (rider && backLine))) || (shield && bowLine) || mobileHunter;
     const fireSupport = (bow && battery) || (volley && (bowLine || infantryLine || (battery && opponents.length > 0)));
     // If another gold-funded unit would consume most of the treasury, sustain the
     // front from the food and wood already in stock. Keep the opening age-up budget intact.

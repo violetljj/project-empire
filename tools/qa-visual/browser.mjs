@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connectCdp, createPage } from './cdp.mjs';
+import { startPerformanceTrace } from './performance-trace.mjs';
 
 const require = createRequire(import.meta.url);
 const windows = process.platform === 'win32';
@@ -101,6 +102,7 @@ async function start(executable, adapterLuid) {
     return {
       description: `${product} (${executable})`,
       newPage: (width, height) => createPage(cdp, width, height),
+      startTrace: () => startPerformanceTrace(cdp),
       close,
     };
   } catch (error) {

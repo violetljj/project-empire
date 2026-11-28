@@ -9,6 +9,17 @@ export async function installVillagerProbe(page) {
     devtools.addEventListener('observe', event => {
       if (event.detail?.isScene) scenes.add(new WeakRef(event.detail));
     });
+    // Scene observations are in construction order. Screen-space effect scenes
+    // have no unit counter; the newest world supersedes a previous sandbox.
+    window.__empireQaWorldScene = () => {
+      let world;
+      for (const reference of scenes) {
+        const scene = reference.deref();
+        if (!scene) scenes.delete(reference);
+        else if (Number.isInteger(scene.userData.visibleUnitCount)) world = scene;
+      }
+      return world;
+    };
     window.__empireQaBuildPreview = () => {
       for (const reference of scenes) {
         const scene = reference.deref();
@@ -121,7 +132,7 @@ export function readGatherResult(plan, battlefield = window.__empireQaBattlefiel
   return { reason: 'Awaiting a resource load and gathering feedback in the selected villager HUD', ...actual };
 }
 
-export async function exerciseVillager(page) {
+export async function exerciseVillager(page, beforeGather) {
   await page.click('#btn-idle-vil');
   const selected = await page.evaluate(readSelection, house);
   if (selected.title !== '村民' || !selected.panel || !selected.tabs || !selected.house || !selected.worldPoint) {
@@ -149,6 +160,7 @@ export async function exerciseVillager(page) {
     if (document.elementFromPoint(x, y) !== canvas) throw new Error('Battlefield is covered at the resource');
     return { x, y };
   });
+  if (beforeGather) await beforeGather(page);
   await page.clickAt(point.x, point.y, 'right');
   const deadline = performance.now() + 15_000;
   let last;
