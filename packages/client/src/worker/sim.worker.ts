@@ -5,6 +5,7 @@ import {
   SIM_TICK_MS,
   type AIDifficulty,
   type ContentPack,
+  type EntityId,
   type FormationType,
   type LockstepTurnBundle,
   type MapDocument,
@@ -14,6 +15,7 @@ import {
   type RenderSnapshot,
   type ReplayDocument,
   type SimCommand,
+  type SimEvent,
 } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import {
@@ -100,6 +102,8 @@ export interface SnapshotPacket {
   seekRequestId?: number;
   /** A seek/view change was followed by more live ticks before the next delivery. */
   resetView?: boolean;
+  /** Present on native deltas; snapshot.entities contains only upserts. */
+  nativeRemoved?: readonly EntityId[];
   /** Zero for a changed entity, otherwise one plus its index in the preceding delivered snapshot. */
   entitySlots?: Int32Array;
   /** Triples of changed-entity index, preceding full index and reused route/queue flags. */
@@ -150,9 +154,11 @@ let observerTick: number | undefined;
 let lastObserverDrain = 0;
 let lastSnapshotTick = 0;
 const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
-const muzzleFlashes: MuzzleFlash[] = [];
+let muzzleFlashes: MuzzleFlash[] = [];
 const volleyBySource = new Map<number, MuzzleFlash>();
-const artilleryImpacts: ArtilleryImpact[] = [];
+let artilleryImpacts: ArtilleryImpact[] = [];
+let battleEvents: SimEvent[] = [];
+let detonatedIds: Set<EntityId> | undefined;
 let autosaveRequestId = 0;
 let supplyAutosaveContext: ((meta: ArchiveMeta | null) => void) | undefined;
 const autosave = new RollingAutosave(async replay => {
@@ -181,6 +187,15 @@ function seesTile(sim: SimEngine, tile: number): boolean {
   return viewerId === -1 || sim.debugFlags.revealMode === 'visible' || sim.fog.getPlayerGrid(viewerId)[tile] === FogState.VISIBLE;
 }
 
+function captureDetonation(sim: SimEngine, event: SimEvent): void {
+  if (event.type !== 'entity_died' || (event.defId !== 'demolition_raft' && event.defId !== 'petard')) return;
+  // A self-destruct weapon starts its reload immediately before killing its owner.
+  const tile = Math.floor(event.y / MILLI_TILE) * sim.map.width + Math.floor(event.x / MILLI_TILE);
+  if (seesTile(sim, tile) && (sim.entities.get(event.entityId)?.attackCooldownTicks ?? 0) > 0) {
+    (detonatedIds ??= new Set()).add(event.entityId);
+  }
+}
+
 function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   const tick = sim.tick;
   const initial = artilleryImpacts.length;
@@ -192,6 +207,12 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   }
   sim.step(commands);
   if (sim.tick === tick) { artilleryImpacts.length = initial; return; }
+  if (typeof sim.drainRenderEvents === 'function') {
+    for (const event of sim.drainRenderEvents(viewerId)) {
+      captureDetonation(sim, event);
+      battleEvents.push(event);
+    }
+  }
   volleyBySource.clear();
   for (const shot of sim.projectiles) {
     if (shot.elapsedTicks !== 0 || shot.kind !== 'cannonball') continue;
@@ -214,9 +235,8 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   }
 }
 
-// Trade loads are stored separately from villagers' bundles. Project only carts
-// already present in the viewer's fog-filtered snapshot.
-function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
+/** Historical replay bundles predate the native snapshot projection. */
+function legacyBattleSnapshot(sim: SimEngine): ClientBattleSnapshot {
   const snapshot: ClientBattleSnapshot = sim.getRenderSnapshot(viewerId, includeDebugOverlays);
   if (viewerId === -1) {
     const backlog = snapshot.events.length;
@@ -232,25 +252,6 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
   }
   const visible = (x: number, y: number) =>
     snapshot.fogGrid[Math.floor(y / MILLI_TILE)*snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
-  if (artilleryImpacts.length) snapshot.artilleryImpacts = artilleryImpacts.filter(p => visible(p.x, p.y));
-  artilleryImpacts.length = 0;
-  if (muzzleFlashes.length) snapshot.muzzleFlashes = muzzleFlashes.filter(f => visible(f.x, f.y));
-  muzzleFlashes.length = 0;
-  for (const event of snapshot.events) {
-    if (event.type !== 'entity_died' || (event.defId !== 'demolition_raft' && event.defId !== 'petard') || !visible(event.x,event.y)) continue;
-    // A self-destruct weapon starts its reload immediately before killing its owner.
-    if ((sim.entities.get(event.entityId)?.attackCooldownTicks ?? 0) > 0) (snapshot.detonatedIds ??= new Set()).add(event.entityId);
-  }
-  // Both arrays use sim projectile order. Give the first visible frame a heading even for one-tick shots.
-  for (let i = 0; i < sim.projectiles.length; i++) {
-    const p = sim.projectiles[i]!;
-    if ((p.kind !== 'fire_stream' && p.kind !== 'cannonball') || !visible(p.x, p.y)) continue;
-    if (matchlockRounds.has(p)) (snapshot.matchlockProjectileIds ??= new Set()).add(p.id);
-    const ticks = p.totalTicks, shot = snapshot.projectiles[i]!;
-    shot.vx = Math.round((p.targetX-p.startX)/ticks);
-    shot.vy = Math.round((p.targetY-p.startY)/ticks);
-    shot.vz = Math.round((p.targetZ-p.startZ)/ticks + 4*p.arcHeightMilli*(ticks-2*p.elapsedTicks-1)/(ticks*ticks));
-  }
   for (const entity of snapshot.entities) {
     if (entity.kind === 'resource' && entity.action === 'idle' && !entity.tradeCargoResource && !entity.queuedWaypoints?.length) continue;
     const formation = entity.kind === 'unit' && sim.entities.get(entity.id)?.tacticalFormation;
@@ -283,39 +284,76 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
   return snapshot;
 }
 
+function addBattleEffects(sim: SimEngine, snapshot: ClientBattleSnapshot): void {
+  const visible = (x: number, y: number) =>
+    snapshot.fogGrid[Math.floor(y / MILLI_TILE) * snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
+  for (const event of snapshot.events) captureDetonation(sim, event);
+  if (battleEvents.length) {
+    for (const event of snapshot.events) battleEvents.push(event);
+    snapshot.events = battleEvents;
+    battleEvents = [];
+  }
+  if (detonatedIds) { snapshot.detonatedIds = detonatedIds; detonatedIds = undefined; }
+  // These shots and impacts already passed visibility at the tick that produced
+  // them; a later fog change must not erase effects from a coalesced frame.
+  if (artilleryImpacts.length) { snapshot.artilleryImpacts = artilleryImpacts; artilleryImpacts = []; }
+  if (muzzleFlashes.length) { snapshot.muzzleFlashes = muzzleFlashes; muzzleFlashes = []; }
+  // Both arrays use sim projectile order. Give the first visible frame a heading even for one-tick shots.
+  for (let i = 0; i < sim.projectiles.length; i++) {
+    const p = sim.projectiles[i]!;
+    if ((p.kind !== 'fire_stream' && p.kind !== 'cannonball') || !visible(p.x, p.y)) continue;
+    if (matchlockRounds.has(p)) (snapshot.matchlockProjectileIds ??= new Set()).add(p.id);
+    const ticks = p.totalTicks, shot = snapshot.projectiles[i]!;
+    shot.vx = Math.round((p.targetX-p.startX)/ticks);
+    shot.vy = Math.round((p.targetY-p.startY)/ticks);
+    shot.vz = Math.round((p.targetZ-p.startZ)/ticks + 4*p.arcHeightMilli*(ticks-2*p.elapsedTicks-1)/(ticks*ticks));
+  }
+}
+
+function buildFrame(sim: SimEngine, full: boolean): SnapshotPacket {
+  if (typeof sim.getIncrementalRenderSnapshot !== 'function') {
+    const snapshot = legacyBattleSnapshot(sim);
+    addBattleEffects(sim, snapshot);
+    return { type: 'snapshot', snapshot };
+  }
+  const frame = sim.getIncrementalRenderSnapshot(viewerId, includeDebugOverlays, full, true);
+  const snapshot: ClientBattleSnapshot = frame.snapshot;
+  if (frame.activeFormations?.size) snapshot.activeFormations = frame.activeFormations;
+  if (frame.garrisonCapacities?.size) snapshot.garrisonCapacities = frame.garrisonCapacities;
+  if (frame.loadedTradeCartIds?.size) snapshot.loadedTradeCartIds = frame.loadedTradeCartIds;
+  addBattleEffects(sim, snapshot);
+  return frame.full ? { type: 'snapshot', snapshot } : { type: 'snapshot', snapshot, nativeRemoved: frame.removed };
+}
+
 let frameSync = false, sequence = 0, consumed = 0;
-let pendingFrame: SnapshotPacket | undefined;
-let earlierEffects: SnapshotEffects[] = [];
+interface FrameRequest { tick: number; discontinuity: boolean; resetView: boolean; seekRequestId?: number }
+let pendingFrame: FrameRequest | undefined;
 const frameDelta = new SnapshotDeltaEncoder();
 
 function resetDelivery(): void {
   pendingFrame = undefined;
-  earlierEffects = [];
   frameDelta.reset();
 }
 
-function publishFrame(msg: SnapshotPacket): void {
+function publishFrame(request: FrameRequest): void {
+  if (!engine) return;
+  const sim = engine;
+  const discontinuity = request.discontinuity && request.tick === sim.tick;
+  const resetView = request.resetView || request.discontinuity && !discontinuity;
+  const msg = buildFrame(sim, !frameSync || discontinuity || resetView);
+  msg.discontinuity = discontinuity;
+  msg.resetView = resetView || undefined;
+  msg.seekRequestId = request.seekRequestId;
   const snapshot = msg.snapshot;
+  lastSnapshotTick = sim.tick;
+  if (discontinuity) snapshot.events = sim.officialResult ? [sim.officialResult] : [];
+  if (snapshot.events.some(event => event.type === 'game_over')) msg.analytics = sim.getMatchAnalytics();
   const buffers: Transferable[] = [snapshot.fogGrid.buffer];
   if (frameSync) {
     msg.sequence = ++sequence;
-    if (earlierEffects.length) { msg.priorEffects = earlierEffects; earlierEffects = []; }
-    frameDelta.encode(msg, buffers);
+    if (typeof sim.getIncrementalRenderSnapshot !== 'function') frameDelta.encode(msg, buffers);
   }
   self.postMessage(msg, buffers);
-}
-
-function deliverFrame(msg: SnapshotPacket): void {
-  if (msg.discontinuity) resetDelivery();
-  if (!frameSync || sequence - consumed < 2) { publishFrame(msg); return; }
-  if (pendingFrame) {
-    const { events, artilleryImpacts, muzzleFlashes, detonatedIds } = pendingFrame.snapshot;
-    if (events.length || artilleryImpacts?.length || muzzleFlashes?.length || detonatedIds?.size)
-      earlierEffects.push({ events, artilleryImpacts, muzzleFlashes, detonatedIds });
-    msg.analytics ??= pendingFrame.analytics;
-    msg.resetView = pendingFrame.discontinuity || pendingFrame.resetView;
-  }
-  pendingFrame = msg;
 }
 
 function emitSnapshot(discontinuity = false): void {
@@ -326,11 +364,20 @@ function emitSnapshot(discontinuity = false): void {
     clearPresentation();
     discontinuity = true;
   }
-  const snap = battleSnapshot(sim);
-  lastSnapshotTick = sim.tick;
-  if (discontinuity) snap.events = sim.officialResult ? [sim.officialResult] : [];
-  const analytics = snap.events.some(event => event.type === 'game_over') ? engine.getMatchAnalytics() : undefined;
-  deliverFrame({ type: 'snapshot', snapshot: snap, analytics, discontinuity, seekRequestId });
+  if (discontinuity) {
+    resetDelivery();
+    if (typeof sim.drainRenderEvents === 'function') sim.drainRenderEvents(viewerId);
+    else legacyBattleSnapshot(sim);
+  }
+  const resetView = !!(pendingFrame?.discontinuity || pendingFrame?.resetView);
+  // Under backpressure keep only the intent to publish. State and effects stay
+  // with the simulation until a packet can actually become the wire baseline.
+  if (!frameSync || sequence - consumed < 2) {
+    pendingFrame = undefined;
+    publishFrame({ tick: sim.tick, discontinuity, resetView, seekRequestId });
+  } else if (!pendingFrame || resetView && pendingFrame.discontinuity) {
+    pendingFrame = { tick: sim.tick, discontinuity, resetView, seekRequestId };
+  }
   if (!scenarioId && !playback && !lockstep && !sim.officialResult) autosave.update(sim.tick, () => currentReplay(sim));
 }
 
@@ -348,6 +395,8 @@ function currentReplay(sim: SimEngine): ReplayDocument & { viewerPlayerId?: numb
 function clearPresentation(): void {
   artilleryImpacts.length = 0;
   muzzleFlashes.length = 0;
+  battleEvents.length = 0;
+  detonatedIds = undefined;
   volleyBySource.clear();
   observerTick = undefined;
   lastObserverDrain = 0;
@@ -413,9 +462,9 @@ function scheduleLockstepPlayback(): void {
 }
 
 function postReady(sim: SimEngine, restored = false, legacyContentPack?: ContentPack, includeGarrison = false, compatibilityNote?: string): void {
-  const snapshot = battleSnapshot(sim);
+  const snapshot = buildFrame(sim, true).snapshot;
   lastSnapshotTick = sim.tick;
-  if (frameSync) frameDelta.reset(snapshot.entities);
+  if (frameSync && typeof sim.getIncrementalRenderSnapshot !== 'function') frameDelta.reset(snapshot.entities);
   const result = sim.officialResult;
   if (restored) snapshot.events = result ? [result] : [];
   const analytics = result ? sim.getMatchAnalytics() : undefined;
@@ -429,6 +478,15 @@ function postReady(sim: SimEngine, restored = false, legacyContentPack?: Content
   self.postMessage(out, [snapshot.fogGrid.buffer]);
 }
 
+function emitAtCadence(sim: SimEngine, steps: number, final = false): void {
+  if (frameSync && steps >= 4 && !final && !sim.officialResult) {
+    // Keep the simulation clock at the requested speed. Publish after two
+    // beats; a slow renderer receives the latest state when it acknowledges.
+    if (sim.tick - lastSnapshotTick < steps * 2) return;
+  }
+  emitSnapshot();
+}
+
 function startLoop() {
   if (timerId !== null) clearInterval(timerId);
   timerId = self.setInterval(() => {
@@ -440,7 +498,7 @@ function startLoop() {
       playbackSteps -= count;
       if (!count) return;
       for (let i = 0; i < count; i++) playback.step(stepBattle);
-      emitSnapshot();
+      emitAtCadence(engine, count, engine.tick >= playback.finalTick);
       return;
     }
     if (speedMultiplier <= 0) {
@@ -462,14 +520,7 @@ function startLoop() {
       const batch = s === 0 ? takePendingCommands() : [];
       stepBattle(engine, batch);
     }
-    if (frameSync && steps >= 4 && !engine.officialResult) {
-      // Fast forward still runs every tick. Delay building the expensive full
-      // snapshot until two beats have accumulated, or four if paint is backed up.
-      // The bounded wait also drains events while the tab is in the background.
-      const beats = sequence - consumed >= 2 ? 4 : 2;
-      if (engine.tick - lastSnapshotTick < steps * beats) return;
-    }
-    emitSnapshot();
+    emitAtCadence(engine, steps);
   }, SIM_TICK_MS);
 }
 

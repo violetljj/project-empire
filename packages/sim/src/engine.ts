@@ -18,7 +18,8 @@ import { EngineState } from './engine/engine-state.js';
 import { EntityStore } from './engine/entity-store.js';
 import { rebuildResolvedDefs, recomputePopulations, spawnEntityAtTile } from './engine/entity-lifecycle.js';
 import { TickPipeline } from './engine/tick-pipeline.js';
-import { computeStateHash, exportReplay, getPlayerView, getRenderSnapshot } from './engine/snapshot-builder.js';
+import { computeStateHash, drainRenderEvents, exportReplay, getPlayerView, getRenderSnapshot } from './engine/snapshot-builder.js';
+import { IncrementalSnapshot, type IncrementalRenderSnapshot } from './engine/incremental-snapshot.js';
 import { isBridgeProp, NavGrid } from './nav/nav-grid.js';
 import { emptyMatchAnalytics, MatchAnalyticsTracker } from './engine/match-analytics.js';
 import { placeStartingBuildings, startingResources } from './engine/match-setup.js';
@@ -387,6 +388,16 @@ export class SimEngine {
 
   getRenderSnapshot(viewerPlayerId: PlayerId, includeDebugOverlays = false): RenderSnapshot {
     return getRenderSnapshot(this, this.state, viewerPlayerId, includeDebugOverlays);
+  }
+
+  getIncrementalRenderSnapshot(viewerPlayerId: PlayerId, includeDebugOverlays = false, reset = false,
+    client = false): IncrementalRenderSnapshot {
+    const snapshots = this.state.renderSnapshots ??= new IncrementalSnapshot();
+    return snapshots.read(this, this.state, viewerPlayerId, includeDebugOverlays, reset, client);
+  }
+
+  drainRenderEvents(viewerPlayerId: PlayerId): RenderSnapshot['events'] {
+    return drainRenderEvents(this, this.state, viewerPlayerId);
   }
 
   exportReplay(): ReplayDocument {
