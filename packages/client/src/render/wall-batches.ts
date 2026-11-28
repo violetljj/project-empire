@@ -544,8 +544,8 @@ export class WallBatches {
       // Dense forests stay compact during governor relief and recovery, using
       // the screen's own geometry load even when the rest of the field is quiet.
       this.compactForest = quality === 'medium' || quality === 'low' ||
-        height >= (quality === 'ultra' ? 20 : 16) - (this.compactForest ? 1 : 0) ||
-        this.forestTriangles >= (this.compactForest ? 300_000 : 350_000);
+        height >= (quality === 'ultra' ? 20 : 15) - (this.compactForest ? 2 : 0) ||
+        this.forestTriangles >= (this.compactForest ? 240_000 : 350_000);
     } else this.compactForest = false;
     this.skins.frame();
     this.active.forEach(this.updateBatch, this);

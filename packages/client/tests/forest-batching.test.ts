@@ -103,7 +103,7 @@ it('submits 250 eleven-primitive trees as four draws across two fog states and t
 });
 
 it.each(['oak_tree', 'gold_mine', 'rich_stone_mine', 'berry_bush'])(
-  'hands %s back to its original meshes during hits and after the first harvest layer changes', (id) => {
+  'keeps %s batched during hits and hands back to original meshes after the first harvest layer changes', (id) => {
     const board = field();
     try {
       const node = board.plant(id, 4);
@@ -113,8 +113,8 @@ it.each(['oak_tree', 'gold_mine', 'rich_stone_mine', 'berry_bush'])(
       expect(node.resource.frame(.04, 0, true)).toBe(true);
       node.root.invalidateMatrix();
       board.frames();
-      expect(board.instances('Resource instances')).toHaveLength(0);
-      expect(node.sources.every(source => source.layers.mask === 1)).toBe(true);
+      expect(board.instances('Resource instances').map(batch => batch.count)).toEqual([1, 1]);
+      expect(node.sources.every(source => source.layers.mask === 0)).toBe(true);
       expect(node.resource.frame(.2, 0, true)).toBe(true);
       node.root.invalidateMatrix();
       board.frames();

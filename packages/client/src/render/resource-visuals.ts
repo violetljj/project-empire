@@ -219,7 +219,9 @@ export class ResourceVisual {
     (this.id === 'berry_bush' ? model : root).add(this.debris);
   }
 
-  get batchReady(): boolean { return !this.isFelled && this.step <= 0 && this.shake === 0; }
+  get batchReady(): boolean { return !this.isFelled && this.step <= 0; }
+
+  get active(): boolean { return this.shake > 0 || (this.isFelled && this.fallTime < fallDuration); }
 
   useStaticPose(): void { this.staticPose = true; }
 
@@ -340,8 +342,15 @@ export class ResourceVisual {
       }
       return true;
     }
-    if (this.staticPose && wasShaking && this.shake === 0) {
-      this.settleRecoil();
+    if (this.staticPose && wasShaking) {
+      if (this.shake === 0) {
+        this.settleRecoil();
+      } else if (mines.has(this.id)) {
+        this.model.rotation.x = this.blow.z * recoil * .026;
+        this.model.rotation.z = -this.blow.x * recoil * .026;
+      } else {
+        this.model.rotation.set(this.blow.z * recoil * .056, this.model.rotation.y, -this.blow.x * recoil * .056);
+      }
       return true;
     }
     if (wasShaking && mines.has(this.id)) {
