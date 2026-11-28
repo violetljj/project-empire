@@ -214,13 +214,13 @@ export class BuildingGhost {
     this.surface.userData.modelId = visual.modelId;
     this.depth.visible = !!visual.modelId;
     this.surface.material = visual.modelId ? this.glass : this.wire;
-    const clear = this.blueprint.draw(tx,tz,width,depthTiles,rule);
+    const clear = this.blueprint.draw(tx,tz,width,depthTiles,rule,singleId ?? undefined,this.player?.playerId);
     this.uniforms.valid.value = Number(clear && !this.externalBlock);
     this.pose.position.set(tx + width/2,0,tz + depthTiles/2);
     const height = fitBuildingFootprint(this.pose,width,depthTiles,singleId === 'farm',this.terrain,visual.deckY);
     this.surface.geometry = this.depth.geometry = singleId === 'farm' && visual.modelId
       ? this.fitFarm(visual.geometry) : visual.geometry;
-    this.architecture.rotation.y = singleId?.endsWith('_gate') ? this.gateYaw(tx,tz,width,depthTiles) : 0;
+    this.architecture.rotation.y = (singleId?.endsWith('_gate') || singleId?.endsWith('_wall')) ? this.gateYaw(tx,tz,width,depthTiles) : 0;
     this.footing.visible = height > 0;
     if (height) {
       this.footing.scale.set(width + .065,height,depthTiles + .065);
@@ -295,7 +295,7 @@ export class BuildingGhost {
       if (next && Math.abs(next.tileY-z) > Math.abs(next.tileX-x)) pose.rotation.y = Math.PI/2;
       pose.updateMatrix();
       body.depth.setMatrixAt(i,pose.matrix); body.surface.setMatrixAt(i,pose.matrix);
-      this.flag.setRGB(Number(valid && !this.blueprint.blocked(x,z)),0,0);
+      this.flag.setRGB(Number(valid && !this.blueprint.blocked(x,z,this.wallId ?? undefined,this.player?.playerId)),0,0);
       body.surface.setColorAt(i,this.flag);
       if (!height) continue;
       pose.position.y -= height/2+.01; pose.scale.set(1.065,height,1.065); pose.updateMatrix();

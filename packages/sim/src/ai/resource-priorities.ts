@@ -14,6 +14,12 @@ export function resourcePriorities(frame: AIFrame, opening: ResourceBundle, goal
   // the profile allocates spare gathering capacity after the bills below.
   const share = frame.view.age === 'dark' || frame.workers.length < 6 ? 1 : 3;
   for (const key of resourceKeys) {
+    // Before Feudal, mines serve actual outstanding bills. Food sustains the
+    // TC and pays the advance; timber houses the crew and supplies its camps.
+    if (frame.view.age === 'dark' && (key === 'gold' || key === 'stone')) {
+      demand[key] = 0;
+      continue;
+    }
     const target = weights && total ? Math.round((opening[key] * (4 - share) +
       Math.round(100 * weights[key] / total) * share) / 4) : opening[key];
     demand[key] = Math.ceil(target / (stock[key] >= 240 ? 5 : 2));

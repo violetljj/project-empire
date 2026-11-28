@@ -1,6 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { installBattlefieldSnapshot, readParadeEvidence } from './battlefield-snapshot.mjs';
 import { exerciseVillager, installVillagerProbe } from './villager.mjs';
+import { summarizeFrameTimes } from './frame-timing.mjs';
+import { frameEpicBattle } from './epic-battle.mjs';
 
 export async function installProbes(page) {
   await page.addInitScript(installBattlefieldSnapshot);
@@ -31,7 +33,7 @@ async function waitForState(page, readState, description, timeoutMs, arg) {
   throw new Error(`${description} timed out after ${timeoutMs} ms: ${JSON.stringify(state)}`);
 }
 
-export async function waitForGame(page, state = 'main') {
+export async function waitForGame(page, state = 'main', bootBudgetMs = 20_000) {
   await waitForState(page, state => {
     const canvas = document.querySelector('#game-canvas');
     const context = window.__empireQaGameContext;
@@ -45,7 +47,7 @@ export async function waitForGame(page, state = 'main') {
     const population = document.querySelector('#res-pop')?.textContent ?? '';
     const map = document.querySelector('#map-scale')?.textContent ?? '';
     return { ready: webgl && /\d/.test(population) && /\d/.test(map), map, population, webgl };
-  }, state === 'home' ? 'home menu and decoded cover art' : `${state} canvas and first simulation snapshot`, 20_000, state);
+  }, state === 'home' ? 'home menu and decoded cover art' : `${state} canvas and first simulation snapshot`, bootBudgetMs, state);
   // The worker-backed labels can already be populated on the first, fully transparent
   // frame of bar-in. Wait for the presentation, not just the departing boot splash.
   // Keep a stuck cover or missing controls as failures for measure() and its screenshot.
@@ -82,11 +84,11 @@ function readScreenCover({ state, requireDialog = true }) {
   return { width: innerWidth, height: innerHeight, bootSplashVisible, loadingCurtainVisible, openDialogs, failures };
 }
 
-export async function showScenario(page, name, previousState = 'main') {
+export async function showScenario(page, name, previousState = 'main', beforeGather) {
   const before = await page.evaluate(readScreenCover, { state: previousState, requireDialog: false });
   if (before.failures.length) throw new Error(before.failures.join(', '));
   if (before.openDialogs.length) await page.press('Escape');
-  if (name === 'villager') return exerciseVillager(page);
+  if (name === 'villager') return exerciseVillager(page, beforeGather);
   if (name === 'lobby') await page.click('#btn-lobby');
   else if (name === 'techtree') await page.press('t');
   else throw new Error(`Unknown HUD scenario: ${name}`);
@@ -105,10 +107,21 @@ export async function showScenario(page, name, previousState = 'main') {
   }, `HUD state "${name}"`, 4_000, name);
 }
 
-export async function measure(page, state = 'main') {
+export async function measure(page, state = 'main', diagnostic) {
+  if (state !== 'epic_late_war') return measureScene(page, state, diagnostic);
+  try {
+    return await measureScene(page, state, diagnostic);
+  } finally {
+    // A failed camera or HUD assertion must not leave the following check paused.
+    await page.evaluate(() => window.__empireQaBattlefield?.resumeOpening?.());
+  }
+}
+
+async function measureScene(page, state, diagnostic) {
   const initial = await page.evaluate(readScreenCover, { state });
   if (initial.failures.length) return initial;
-  const metrics = await page.evaluate(async state => {
+  const focus = state === 'epic_late_war' ? await frameEpicBattle(page) : null;
+  const metrics = await page.evaluate(async ({ state, diagnostic }) => {
     const failures = [];
     const home = state === 'home';
     const visible = el => Boolean(el?.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
@@ -148,7 +161,7 @@ export async function measure(page, state = 'main') {
     const metrics = {
       width: innerWidth, height: innerHeight, buttons: buttons.length,
       overflowPx: Math.ceil(Math.max(controlsOverflowPx, documentOverflowPx)), topBarOverflowPx: home ? 0 : controlsOverflowPx, documentOverflowPx,
-      frames: 0, fps: 0, drawCallsPerFrame: null, peakDrawCalls: null, pixelSamples: 0, litPixelFraction: 0, failures,
+      frames: 0, frameTimesMs: [], drawCallsPerFrame: null, peakDrawCalls: null, pixelSamples: 0, litPixelFraction: 0, failures,
     };
     if (home) {
       const art = document.querySelector('.home-key-art');
@@ -160,7 +173,6 @@ export async function measure(page, state = 'main') {
         if (!feature.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)))
           failures.push('Featured civilization link cannot receive input');
       }
-      metrics.fps = null;
       metrics.coverArtwork = art?.currentSrc;
       const gameAssets = performance.getEntriesByType('resource').filter(entry => {
         const path = new URL(entry.name, location.href).pathname;
@@ -180,6 +192,17 @@ export async function measure(page, state = 'main') {
     if (!rect.width || !rect.height || !canvas.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
       failures.push('#game-canvas is not visible');
     }
+    const epic = state === 'epic_late_war';
+    const world = epic && window.__empireQaWorldScene?.();
+    if (epic && !world) {
+      failures.push('No active world scene exposes the visible epic battle unit count');
+      return metrics;
+    }
+    const army = () => {
+      const { scenarioId, snapshot } = window.__empireQaBattlefield;
+      return { scenarioId, tick: snapshot.tick, visibleUnits: world.userData.visibleUnitCount,
+        liveUnits: snapshot.entities.filter(e => e.kind === 'unit' && e.hp > 0).length };
+    };
 
     // Sample before Chromium discards the default WebGL drawing buffer at
     // compositing time. Only actual draws on the game's GL context count.
@@ -188,7 +211,8 @@ export async function measure(page, state = 'main') {
     thumbnail.width = 48;
     thumbnail.height = 32;
     const ctx = thumbnail.getContext('2d', { willReadFrequently: true });
-    const stamps = [];
+    let firstStamp;
+    let lastStamp;
     const draws = [];
     const samples = [];
     function sample() {
@@ -209,7 +233,12 @@ export async function measure(page, state = 'main') {
     let queued = false;
     let calls = 0;
     let active = true;
-    let lastSample = -Infinity;
+    let measuring = true;
+    // At 15–25 FPS a large battle needs longer to supply two whole tail frames.
+    const minimumSpanMs = diagnostic?.windowMs ?? 1000;
+    const windowLimit = diagnostic ? minimumSpanMs + 4500 : epic ? 16_000 : 4500;
+    const timingDeadline = performance.now() + windowLimit;
+    let lastPixelStamp = -Infinity;
     let done;
     const observation = new Promise(resolve => { done = resolve; });
     const onDraw = () => {
@@ -222,47 +251,89 @@ export async function measure(page, state = 'main') {
         calls = 0;
         const stamp = document.timeline.currentTime;
         if (!active || stamp === null) return;
-        if (stamp === stamps.at(-1)) {
-          draws[draws.length - 1] += count;
-          return;
-        }
-        stamps.push(stamp);
-        draws.push(count);
-        try {
-          if (stamp - lastSample >= 210) {
-            samples.push(sample());
-            lastSample = stamp;
+        if (measuring) {
+          if (stamp === lastStamp) {
+            draws[draws.length - 1] += count;
+            return;
           }
-          if (stamps.length >= 3 && stamp - stamps[0] >= 500) done();
-        } catch (error) {
-          failures.push(`#game-canvas pixel read failed: ${error.message}`);
-          done();
+          if (firstStamp === undefined) firstStamp = stamp;
+          else metrics.frameTimesMs.push(stamp - lastStamp);
+          lastStamp = stamp;
+          draws.push(count);
+          // Aim for at least two tail frames and one second, with a bounded
+          // capture time on slow hardware. Keep every observed interval.
+          if ((metrics.frameTimesMs.length < 200 || stamp - firstStamp < minimumSpanMs) && stamp < timingDeadline) return;
+          measuring = false;
+          if (epic) metrics.epicBattle.end = army();
+        }
+        // End with two real colour samples. Synchronous GPU readbacks never
+        // enter the distribution, and a late black frame still fails the check.
+        if (stamp - lastPixelStamp >= 210) {
+          try {
+            samples.push(sample());
+            lastPixelStamp = stamp;
+            if (samples.length === 2) done();
+          } catch (error) {
+            failures.push(`#game-canvas pixel read failed: ${error.message}`);
+            done();
+          }
         }
       });
     };
     const restore = [];
-    const timer = setTimeout(done, 5_000);
+    const timer = setTimeout(done, windowLimit + 1500);
+    let stateTimer;
+    if (diagnostic) {
+      metrics.gatherTimeline = [];
+      const sampleWorker = () => {
+        const snapshot = window.__empireQaBattlefield.snapshot;
+        const unit = snapshot.entities.find(e => e.id === diagnostic.workerId);
+        metrics.gatherTimeline.push({
+          timestampMs: performance.now(), tick: snapshot.tick, action: unit?.action,
+          target: unit?.interactTargetId, carried: unit?.carryAmount ?? 0, type: unit?.carryType,
+          x: unit?.x, y: unit?.y, submittedFrames: draws.length, lastFrameMs: metrics.frameTimesMs.at(-1),
+          lastFrameDrawCalls: draws.at(-1), heapBytes: performance.memory?.usedJSHeapSize,
+        });
+      };
+      sampleWorker();
+      stateTimer = setInterval(sampleWorker, 200);
+    }
     try {
       for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) {
         const method = gl[name];
         if (typeof method !== 'function') continue;
         const own = Object.getOwnPropertyDescriptor(gl, name);
-        gl[name] = function (...args) {
-          const result = method.apply(this, args);
+        gl[name] = function () {
+          const result = method.apply(this, arguments);
           onDraw();
           return result;
         };
         restore.push(() => { if (own) Object.defineProperty(gl, name, own); else delete gl[name]; });
       }
+      if (epic) {
+        metrics.epicBattle = { start: army() };
+        if (!window.__empireQaBattlefield.resumeOpening?.()) throw new Error('Epic battle opening did not resume at 1×');
+      }
       await observation;
     } finally {
       active = false;
       clearTimeout(timer);
+      if (stateTimer !== undefined) clearInterval(stateTimer);
       for (const undo of restore) undo();
     }
-    metrics.frames = stamps.length;
-    const elapsed = stamps.length ? stamps.at(-1) - stamps[0] : 0;
-    metrics.fps = elapsed > 0 ? Math.round((stamps.length - 1) * 10000 / elapsed) / 10 : 0;
+    metrics.frames = draws.length;
+    // Together with the unrounded intervals this anchors every submitted frame
+    // on the document timeline without instrumenting the per-draw hot path.
+    metrics.firstFrameTimestampMs = firstStamp;
+    if (epic) {
+      const { start } = metrics.epicBattle;
+      const end = metrics.epicBattle.end;
+      if (metrics.frameTimesMs.length < 100) failures.push('Epic battle supplied fewer than 100 frame intervals for the 1% low');
+      if (!end || start.scenarioId !== state || end.scenarioId !== state) failures.push('Epic battle worker changed during capture');
+      else if (end.tick <= start.tick) failures.push(`Epic battle simulation did not advance from tick ${start.tick} during capture`);
+    }
+    const elapsed = firstStamp === undefined ? 0 : lastStamp - firstStamp;
+    if (diagnostic && elapsed < minimumSpanMs) failures.push(`Gather window ended early at ${elapsed.toFixed(1)} ms`);
     // The hooks may attach or detach partway through the first and last display frames.
     const complete = draws.slice(1, -1);
     if (complete.length) {
@@ -276,7 +347,9 @@ export async function measure(page, state = 'main') {
       failures.push(`#game-canvas black or flat: last samples ${JSON.stringify(samples.slice(-2))}`);
     }
     return metrics;
-  }, state);
+  }, { state, diagnostic }, diagnostic ? diagnostic.windowMs + 12_000 : undefined);
+  if (metrics.epicBattle) metrics.epicBattle.focusTile = focus;
+  Object.assign(metrics, summarizeFrameTimes(metrics.frameTimesMs));
   if (state === 'civ_parade') {
     const { failures, ...evidence } = await page.evaluate(readParadeEvidence);
     metrics.parade = evidence;

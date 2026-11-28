@@ -166,22 +166,15 @@ function fieldMarker(put: Stamp, tier: number): void {
 }
 
 function pierCaps(put: Stamp, tier: number, gate: boolean): void {
-  // In both authored gate GLBs the moving leaves hang between x = ±.32.
-  // Fixed dressings sit on the outer piers, wholly outside that opening.
-  const side = gate ? .415 : .365;
-  const bottom = gate ? .58 : .50;
-  const z = .32;
+  // Author-sculpted stone/wood walls already have full 1024px PBR masonry; never
+  // stamp untextured beige/brown primitive blocks onto wall faces. Keep only subtle
+  // gilded imperial standards on high-tier gates.
+  if (!gate || tier < 3) return;
+  const side = .415;
+  const bottom = .58;
   for (const x of [-side, side]) {
-    put('box', 'stone', x, .5 * bottom, z, .130, bottom, .356);
-    put('box', 'bronze', x, bottom, z, .142, .040, .389);
-    if (tier >= 2) {
-      put('box', 'marble', x, bottom + .052, z, .157, .062, .433);
-      put('box', 'bronze', x, bottom + .093, z, .128, .026, .371);
-    }
-    if (tier === 3) {
-      put('spire', 'gold', x, bottom + .152, z, .096, .103, .304);
-      if (gate) put('banner', 'team', x, bottom - .024, .508, .104, .200, .012);
-    }
+    put('spire', 'gold', x, bottom + .12, .32, .07, .09, .07);
+    put('banner', 'team', x, bottom - .02, .48, .095, .18, .012);
   }
 }
 

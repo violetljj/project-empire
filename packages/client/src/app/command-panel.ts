@@ -22,6 +22,8 @@ const futureButton = document.getElementById('cmd-future') as HTMLButtonElement;
 let activeStopHandler: (() => void) | null = null;
 let disclosureContext = '';
 let patrolUnits: number[] | null = null;
+let armedDemolishKey = '';
+let armedDemolishUntil = 0;
 
 bindProductionIconFallback(cmdGridEl);
 function showTacticalPage(): void {
@@ -549,8 +551,9 @@ export function renderCommandButtons(
     if (game.attackMoveMode) setAttackMoveMode(false);
     patrolUnits = null;
   }
-  const completedBuildings = sel.every(e => e.kind === 'building' && e.ownerId === game.localPlayerId)
-    ? sel.filter(e => e.hp > 0 && e.action !== 'dead' && (e.constructionProgress ?? 1) >= 1) : [];
+  const allOwnBuildings = sel.every(e => e.kind === 'building' && e.ownerId === game.localPlayerId && e.hp > 0 && e.action !== 'dead');
+  const completedBuildings = allOwnBuildings
+    ? sel.filter(e => (e.constructionProgress ?? 1) >= 1) : [];
   const rallyBuildings = completedBuildings.filter(e => {
     const def = registry.getEntity(e.defId);
     return !!def.production?.trainableIds.length || def.tags.includes('castle');
@@ -610,17 +613,19 @@ export function renderCommandButtons(
     ? ageAdvanceIssue(first.id, nextAge) : undefined;
   const selectionKey = sel.map(e => [e.id, e.defId, e.ownerId, e.stance, e.action === 'dead', e.activeAbility?.id, seconds(e.activeAbility?.remainingTicks),
     seconds(e.abilityCooldownTicks), e.garrisonCount, e.tradeCargoResource].join('/')).join(',');
-  const stateKey = `${selectionKey}:${buildings}:${game.villagerBuildTab}:${p0.civId}:${p0.age}:${p0.economicPolicyId}:${p0.doctrineId}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${game.attackMoveMode}:${Object.values(p0.chosenAgeBranches ?? {}).join(',')}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
+  const demolishIdKey = allOwnBuildings ? sel.map(e => e.id).sort((a, b) => a - b).join(',') : '';
+  const demolishArmed = !!demolishIdKey && armedDemolishKey === demolishIdKey && Date.now() < armedDemolishUntil;
+  const stateKey = `${selectionKey}:${buildings}:${allOwnBuildings}:${demolishArmed}:${game.villagerBuildTab}:${p0.civId}:${p0.age}:${p0.economicPolicyId}:${p0.doctrineId}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${game.attackMoveMode}:${Object.values(p0.chosenAgeBranches ?? {}).join(',')}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
   if (stateKey === lastStateKey) return;
   lastStateKey = stateKey;
 
   if (buildings && !isSingleBuilding) {
     const total = sel.reduce((n, e) => n + (e.productionQueue?.length ?? 0), 0);
     commandTitleEl.textContent = `联合训练 · ${sel.length} 座 · 排队 ${total}`;
-  } else commandTitleEl.textContent = isSingleBuilding || rallyStatus ? '' : hasVillager ? '建造' : '战术指令';
+  } else commandTitleEl.textContent = isSingleBuilding || rallyStatus ? '' : allOwnBuildings ? '施工中建筑' : hasVillager ? '建造' : '战术指令';
 
   const abilities = abilityButtons(sel, p0.playerId);
-  const tactical = !buildings && !hasVillager && sel.some(e => e.kind === 'unit');
+  const tactical = !buildings && !allOwnBuildings && !hasVillager && sel.some(e => e.kind === 'unit');
   const cards: CommandButton[] = [];
   const addBtn: AddButton = data => { cards.push(data); };
   if (buildings) {
@@ -636,6 +641,35 @@ export function renderCommandButtons(
     addTacticalCommands(sel, addBtn, updateHud);
     addBuildCommands(infantrySites, p0, civ, card => addBtn({ ...card, group: '野战筑城',
       shortTitle: card.subject?.id === 'field_stakes' ? '拒马桩' : card.shortTitle }), updateHud);
+  }
+  if (allOwnBuildings && !game.readOnly && !game.matchEnded) {
+    const anyIncomplete = sel.some(e => (e.constructionProgress ?? 1) < 1);
+    const demolishTitle = demolishArmed ? '确认拆毁' : anyIncomplete ? '取消 / 拆毁' : '拆毁建筑';
+    addBtn({
+      id: 'demolish-building',
+      title: demolishTitle,
+      shortTitle: demolishTitle,
+      explicitKey: 'Del',
+      active: demolishArmed,
+      status: demolishArmed ? '再点拆毁' : anyIncomplete ? '退未建资源' : '立刻拆除',
+      costHtml: demolishArmed ? '再次点击立即拆毁所选己方建筑（驻军会安全撤出）' : '双击或按 Del 拆毁所选己方建筑（未建成按剩余进度退还资源）',
+      fallbackIconKey: 'stop',
+      onClick: () => {
+        if (armedDemolishKey === demolishIdKey && Date.now() < armedDemolishUntil) {
+          armedDemolishKey = '';
+          armedDemolishUntil = 0;
+          sendCommand({ type: 'delete_entity', playerId: game.localPlayerId, entityIds: sel.map(e => e.id) });
+          game.selectedIds.clear();
+          showToast(sel.length > 1 ? `已拆毁 ${sel.length} 座建筑` : '已拆毁建筑');
+          updateHud();
+        } else {
+          armedDemolishKey = demolishIdKey;
+          armedDemolishUntil = Date.now() + 3500;
+          showToast('再次点击「确认拆毁」或按 Del 立刻拆毁', 'warn');
+          updateHud();
+        }
+      },
+    });
   }
   if (rallyStatus) {
     // Keep the rally action beside the first order even on a dock with a long roster.

@@ -34,13 +34,18 @@ function canals(phase: number): Relief {
   };
 }
 
-function shrine(phase: number): Relief {
+function shrine(phase: number, width: number, height: number): Relief {
   return (u, v, grain) => {
     const r = octagon(u, v);
     const moat = Math.abs(r - 520 - Math.trunc(wave(u * 3 + v, phase) / 25));
     const diagonal = Math.abs(Math.abs(u) - Math.abs(v)) < 19;
     const path = Math.min(Math.abs(u), Math.abs(v)) < 19 || diagonal;
-    if (moat < 95 && !diagonal) return [moat < 53 ? 'deep_water' : 'shallow_water', 0, 0];
+    // Constrict the moat around its four ceremonial gates, tapering back to
+    // the winding lake margin. Channel widths stay in tile scale on giant maps.
+    const along = Math.min(Math.abs(u), Math.abs(v));
+    const crossSize = Math.abs(u) > Math.abs(v) ? width : height;
+    const halfWidth = Math.min(95, Math.floor(9000 / crossSize) + Math.max(0, along - 55));
+    if (moat < halfWidth && !diagonal) return [moat * 2 < halfWidth ? 'deep_water' : 'shallow_water', 0, 0];
     const z = r < 135 ? 3 : r < 298 ? 2 : r < 463 ? 1 : r < 622 ? 0 : r > 870 && grain > 105 ? 2 : 1;
     return [path ? 'dirt' : r < 146 ? 'rock' : grain < 118 ? 'meadow' : 'grass', z,
       path || r < 138 ? 0 : tree(grain, 122)];
@@ -51,12 +56,15 @@ function rhineAxis(v: number, phase: number): number {
   return Math.trunc(v * 59 / 100) + Math.trunc(wave(v * 2, phase) / 25);
 }
 
-function rhine(phase: number, band: number): Relief {
+function rhine(phase: number, width: number, height: number): Relief {
+  const fordBand = Math.max(22, Math.ceil(3900 / height));
   return (u, v, grain) => {
     const bank = Math.abs(u - rhineAxis(v, phase));
-    if (bank < 198) {
-      const ford = Math.min(Math.abs(v + 632), Math.abs(v), Math.abs(v - 618)) < band;
-      return [ford || bank > 156 ? 'shallow_water' : 'deep_water', 0, 0];
+    const reach = Math.min(Math.abs(v + 660), Math.abs(v + 20), Math.abs(v - 640));
+    const halfWidth = Math.min(198, Math.floor(10000 / width) + Math.max(0, reach - 42));
+    if (bank < halfWidth) {
+      const ford = Math.min(Math.abs(v + 632), Math.abs(v), Math.abs(v - 618)) < fordBand;
+      return [ford || 5 * bank > 4 * halfWidth ? 'shallow_water' : 'deep_water', 0, 0];
     }
     const z = bank < 254 ? 1 : bank < 331 ? 2 : bank < 490 ? 3 : 4;
     return [z === 2 || (z >= 3 && grain < 108) ? 'rock' : grain > 135 ? 'grass' : 'meadow',
@@ -85,7 +93,7 @@ function oasis(phase: number): Relief {
   };
 }
 
-function fjords(phase: number): Relief {
+function fjords(phase: number, width: number): Relief {
   return (u, v, grain) => {
     const rim = Math.max(Math.abs(u), Math.abs(v));
     const bend = Math.trunc(wave(u * 3, phase) / 14);
@@ -97,7 +105,8 @@ function fjords(phase: number): Relief {
     const outside = rim > 838 + Math.trunc(wave(u - v, phase) / 35);
     if (outside || bay || islandRing) return [(!outside && bay && arm > 32) || (islandRing && (r < 140 || Math.abs(v) < 38)) ?
       'shallow_water' : 'deep_water', 0, 0];
-    const z = rim > 765 || r < 248 ? 1 : grain > 148 ? 3 : 2;
+    const landing = r < 224 + Math.ceil(6000 / width);
+    const z = rim > 765 || r < 248 ? 1 : !landing && grain > 148 ? 3 : 2;
     return [z === 3 && grain > 170 ? 'rock' : 'snow', z, tree(grain, 125, 1)];
   };
 }
@@ -109,9 +118,9 @@ export function paintCulturalLandscape(board: RmsBoard, rng: SeededRng): boolean
   const biome = board.template.biome;
   if (!['east_asia_jiangnan', 'japanese_sakura', 'european_valley', 'desert_oasis', 'nordic_fjord'].includes(biome)) return false;
   const phase = rng.nextInt(0, 359);
-  const relief = biome === 'east_asia_jiangnan' ? canals(phase) : biome === 'japanese_sakura' ? shrine(phase) :
-    biome === 'european_valley' ? rhine(phase, Math.max(22, Math.ceil(3900 / height))) :
-    biome === 'desert_oasis' ? oasis(phase) : fjords(phase);
+  const relief = biome === 'east_asia_jiangnan' ? canals(phase) : biome === 'japanese_sakura' ? shrine(phase, width, height) :
+    biome === 'european_valley' ? rhine(phase, width, height) :
+    biome === 'desert_oasis' ? oasis(phase) : fjords(phase, width);
   const noise = noiseField(width, height, Math.max(4, Math.floor(Math.min(width, height) / 14)), rng);
   for (let y = 0; y < height; y++) {
     const v = Math.trunc(((2 * y + 1) - height) * 1000 / height);

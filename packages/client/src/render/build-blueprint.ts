@@ -31,9 +31,9 @@ export class BuildBlueprint {
 
   snapshot(state: RenderSnapshot): void { this.state = state; }
 
-  blocked(x: number, z: number): boolean {
+  blocked(x: number, z: number, defId?: string, ownerId?: number): boolean {
     if (this.state) this.placement.sync(this.state);
-    return !!this.placement.issue(x, z, 1, 1);
+    return !!this.placement.issue(x, z, 1, 1, 'land', undefined, defId, ownerId);
   }
 
   gateYaw(x: number, z: number, w: number, d: number, owner: number): number {
@@ -59,7 +59,7 @@ export class BuildBlueprint {
     }
   }
 
-  draw(x: number, z: number, w: number, d: number, rule?: PlacementRule): boolean {
+  draw(x: number, z: number, w: number, d: number, rule?: PlacementRule, defId?: string, ownerId?: number): boolean {
     const n = w * d, vertices = n * 40 + 16;
     if (this.capacity < vertices) {
       this.capacity = THREE.MathUtils.ceilPowerOfTwo(vertices);
@@ -74,7 +74,7 @@ export class BuildBlueprint {
     }
     this.lines.userData.blockedCells = this.mask;
     if (this.state) this.placement.sync(this.state);
-    const clear = !this.placement.issue(x, z, w, d, rule, this.nextMask);
+    const clear = !this.placement.issue(x, z, w, d, rule, this.nextMask, defId, ownerId);
     let changed = this.lastX !== x || this.lastZ !== z || this.lastWidth !== w || this.lastDepth !== d;
     for (let i = 0; i < n; i++) {
       if (this.mask[i] !== this.nextMask[i]) changed = true;

@@ -1,6 +1,7 @@
 import { GAIA_PLAYER_ID, MILLI_TILE, type ResourceBundle, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { normalizeMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
+import { wildlifeLaneOpen } from './wildlife-ai.js';
 
 type Unit = VisibleEntityView;
 const squared = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -80,7 +81,28 @@ interface Patrol {
   lastProgress: number;
   distance: number;
   arrived?: number;
+  target?: Vec2i;
 }
+
+/** Ownership needs a guard inside the circle, not on the station tile. A safe
+ * approach on the far side avoids sending the scout back into the same predator. */
+function stationApproach(f: AIFrame, guard: Unit, station: Unit): Vec2i | undefined {
+  const toward = normalizeMilli(guard.x - station.x, guard.y - station.y);
+  const near = { x: station.x + 3 * toward.x, y: station.y + 3 * toward.y };
+  const safe = (p: Vec2i) => wildlifeLaneOpen(f, guard, p, 1600) && clearRoad(f, guard, p);
+  if (safe(near)) return near;
+  let best: Vec2i | undefined, distance = Infinity;
+  for (const [dx, dy] of stationOffsets) {
+    const p = { x: station.x + dx, y: station.y + dy };
+    const d = squared(guard, p);
+    if (d < distance && p.x >= 0 && p.y >= 0 && p.x < f.view.mapWidth * MILLI_TILE &&
+        p.y < f.view.mapHeight * MILLI_TILE && safe(p)) { best = p; distance = d; }
+  }
+  return best;
+}
+
+const stationOffsets = [[4000, 0], [2800, 2800], [0, 4000], [-2800, 2800],
+  [-4000, 0], [-2800, -2800], [0, -4000], [2800, -2800]] as const;
 
 export class TradeGovernance {
   private patrol?: Patrol;
@@ -152,17 +174,23 @@ export class TradeGovernance {
       this.patrol = undefined;
       return;
     }
-    if (distance <= 4400 ** 2) {
+    if (distance <= 4400 ** 2 && wildlifeLaneOpen(f, guard, guard, 1600)) {
       if (guard.action === 'moving' && !f.budget.issue({ type: 'stop', playerId, entityIds: [guard.id] })) return;
       patrol.arrived ??= tick;
       f.budget.hold([guard.id]);
-    } else if (last && (guard.action === 'moving' || tick - last.lastOrder < 60)) {
+    } else if (last?.target && wildlifeLaneOpen(f, guard, last.target, 1600) &&
+        (guard.action === 'moving' || tick - last.lastOrder < 60)) {
       f.budget.hold([guard.id]);
     } else {
-      const toward = normalizeMilli(guard.x - station.x, guard.y - station.y);
-      const target = { x: station.x + 3 * toward.x, y: station.y + 3 * toward.y };
+      const target = stationApproach(f, guard, station);
+      if (!target) {
+        this.retryAt.set(station.id, tick + 400);
+        this.patrol = undefined;
+        return;
+      }
       if (!f.budget.issue({ type: 'move', playerId, entityIds: [guard.id], target })) return;
       patrol.lastOrder = tick;
+      patrol.target = target;
     }
     this.patrol = patrol;
   }

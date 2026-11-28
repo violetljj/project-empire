@@ -48,12 +48,12 @@ export function hasPredators(frame: AIFrame): boolean {
 
 /** The full approach and loaded trip must clear visible aggro disks. A
  * villager already inside may take a leg leading straight out of danger. */
-export function wildlifeLaneOpen(frame: AIFrame, from: Vec2i, to: Vec2i): boolean {
+export function wildlifeLaneOpen(frame: AIFrame, from: Vec2i, to: Vec2i, clearance = 600): boolean {
   const predators = survey(frame).predators;
   if (!predators.length) return true;
   const dx = to.x - from.x, dy = to.y - from.y, len = Math.max(1, dx * dx + dy * dy);
   return predators.every(({ animal, def }) => {
-    const range = def.wildlifeBehavior!.aggroRadiusMilli + 600;
+    const range = def.wildlifeBehavior!.aggroRadiusMilli + clearance;
     const dot = (animal.x - from.x) * dx + (animal.y - from.y) * dy;
     if (sq(from, animal) < range ** 2 && dot <= 0 && sq(to, animal) >= range ** 2) return true;
     const t = Math.max(0, Math.min(1000, Math.trunc(dot * 1000 / len)));

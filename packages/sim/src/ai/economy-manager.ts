@@ -330,21 +330,39 @@ export class EconomyManager {
         patches.splice(patches.indexOf(best.source), 1);
       }
     }
+    // A tree often has more free faces than a sheep. Splitting the founding
+    // crew by the first food and timber bills keeps that geometry from sending
+    // the entire village logging until its first basket comes home.
+    let foodSeats = crew.length, woodSeats = crew.length;
+    const splitCrew = frame.rules.microDepth > 0 && crew.length >= 4 && patches.some(s => s.type === 'food') &&
+      patches.some(s => s.type === 'wood');
+    if (splitCrew) {
+      woodSeats = Math.max(1, lumberCrew(frame, crew.length));
+      foodSeats = crew.length - woodSeats;
+    }
     while (remaining.size) {
       let best: Source | undefined, group: VisibleEntityView[] = [], bestTravel = Infinity;
       for (const patch of patches) {
+        const seats = patch.type === 'food' ? foodSeats : woodSeats;
+        if (!seats) continue;
         const reachable = [...remaining].filter(w => safeGatherLeg(frame, w, patch.node))
           .sort((a, b) => distance2(a, patch.node) - distance2(b, patch.node) || a.id - b.id)
-          .slice(0, patch.capacity);
+          .slice(0, Math.min(patch.capacity, seats));
         if (!reachable.length) continue;
         const travel = harvestTrip(frame, reachable[0]!, patch, 0);
-        if (!best || reachable.length > group.length || (reachable.length === group.length &&
-            (patch.type !== best.type ? patch.type === 'food' : travel < bestTravel))) {
+        let preferred = travel < bestTravel;
+        // Pick the logger with the shortest commute before the larger food group
+        // takes that worker; the remaining foragers can share several nearby animals.
+        if (best && patch.type !== best.type) preferred = patch.type === (splitCrew ? 'wood' : 'food');
+        if (!splitCrew && reachable.length !== group.length) preferred = reachable.length > group.length;
+        if (!best || preferred) {
           best = patch; group = reachable; bestTravel = travel;
         }
       }
       if (!best || !frame.budget.issue({ type: 'gather', playerId: frame.view.playerId,
         entityIds: group.map(w => w.id), resourceEntityId: best.node.id })) break;
+      if (best.type === 'food') foodSeats -= group.length;
+      else woodSeats -= group.length;
       patches.splice(patches.indexOf(best), 1);
       for (const worker of group) {
         this.remember(worker, best, frame.view.tick);

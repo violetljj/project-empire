@@ -47,7 +47,7 @@ test('eight owners sharing seven civilizations fail, as does an eight-civilizati
   assert.ok(readParadeEvidence(null).failures.length);
 });
 
-test('worker observer follows the live game session without copying snapshots or generating commands', () => {
+function observeWorkers() {
   class Worker extends EventTarget {
     sent = [];
     postMessage(...args) { this.sent.push(args); }
@@ -57,6 +57,11 @@ test('worker observer follows the live game session without copying snapshots or
   runInNewContext('(' + installBattlefieldSnapshot.toString() + ')()', {
     window, document: { baseURI: 'http://localhost:5173/' }, URL,
   });
+  return window;
+}
+
+test('worker observer follows the live game session without copying snapshots or generating commands', () => {
+  const window = observeWorkers();
   const dev = new window.Worker('src/worker/sim.worker.ts?worker_file');
   const ready = { type: 'ready', ...parade(), map: { id: 'parade' } };
   dev.receive(ready);
@@ -87,4 +92,24 @@ test('worker observer follows the live game session without copying snapshots or
   assert.equal(window.__empireQaBattlefield.scenarioId, 'age_evolution');
   assert.equal(window.__empireQaBattlefield.snapshot, ready.snapshot);
   assert.equal(window.__empireQaBattlefield.lastGather, null);
+});
+
+test('only an epic battle opening is held, with one real 1× restart and no hold leaking to the next sandbox', () => {
+  const window = observeWorkers();
+  const worker = new window.Worker('assets/sim.worker-abc.js');
+  const epic = { type: 'init_scenario', scenarioId: 'epic_late_war' };
+  const speeds = () => worker.sent.flatMap(([m]) => m.type === 'set_speed' ? [m.speed] : []);
+  worker.postMessage(epic);
+  worker.postMessage({ type: 'set_speed', speed: 2 });
+  worker.receive({ type: 'ready', scenarioId: epic.scenarioId, snapshot: { tick: 1 } });
+  const resume = window.__empireQaBattlefield.resumeOpening;
+  assert.deepEqual(speeds(), [0]);
+  assert.equal(resume(), true);
+  assert.equal(resume(), false);
+  assert.deepEqual(speeds(), [0, 1]);
+  worker.postMessage(epic);
+  worker.postMessage({ type: 'init_scenario', scenarioId: 'civ_parade' });
+  worker.postMessage({ type: 'set_speed', speed: 4 });
+  worker.postMessage({ ...epic, showcase: true });
+  assert.deepEqual(speeds(), [0, 1, 0, 4]);
 });

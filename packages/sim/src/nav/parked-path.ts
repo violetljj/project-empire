@@ -1,25 +1,22 @@
 import { MILLI_TILE, type Vec2i } from '@empire/contracts';
-import { isqrt, milliToTile, type SpatialHashGrid } from '@empire/math';
+import { isqrt, milliToTile } from '@empire/math';
 import { clearSweep, type TravelProfile } from './clearance.js';
 import type { NavGrid } from './nav-grid.js';
-import type { OrcaAgent } from './orca.js';
+import { queryNeighbors, type NeighborIndex, type OrcaAgent } from './orca.js';
 import { StartEnclosure } from './parked-enclosure.js';
 import { PARKED_COARSE_BUDGET, PARKED_FINE_BUDGET, ParkedWorkspace, type Disc, type Portal } from './parked-workspace.js';
 
-function passesDisc(a: Vec2i, b: Vec2i, disc: Disc): boolean {
-  const px = disc.x - a.x;
-  const py = disc.y - a.y;
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
+function passesDisc(ax: number, ay: number, dx: number, dy: number, lengthSq: number, disc: Disc): boolean {
+  const px = disc.x - ax;
+  const py = disc.y - ay;
   const along = px * dx + py * dy;
   // An already overlapping unit may move monotonically away from its neighbour.
   if (along <= 0) return dx !== 0 || dy !== 0 || px * px + py * py >= disc.radiusSq;
-  const lengthSq = dx * dx + dy * dy;
-  if (along >= lengthSq) return (disc.x - b.x) ** 2 + (disc.y - b.y) ** 2 >= disc.radiusSq;
+  if (along >= lengthSq) return (px - dx) ** 2 + (py - dy) ** 2 >= disc.radiusSq;
   const cross = px * dy - py * dx;
-  const threshold = disc.radiusSq * lengthSq;
-  if (Number.isSafeInteger(threshold)) return cross * cross >= threshold;
-  return BigInt(cross) ** 2n >= BigInt(disc.radiusSq) * BigInt(lengthSq);
+  const squared = cross * cross, threshold = disc.radiusSq * lengthSq;
+  return squared > threshold || squared === threshold && (Number.isSafeInteger(threshold) ||
+    BigInt(cross) ** 2n >= BigInt(disc.radiusSq) * BigInt(lengthSq));
 }
 
 const stepX = [1, -1, 0, 0, 1, 1, -1, -1];
@@ -45,7 +42,6 @@ function wallEdge(walls: number, x: number, y: number, bx: number, by: number, r
   return uncertain;
 }
 const workspaces = new WeakMap<NavGrid, ParkedSearch>();
-type NearbyAgents = Pick<SpatialHashGrid, 'queryRadius'>;
 export interface ParkedAgent extends OrcaAgent { stalled?: boolean }
 export interface ParkedQuery {
   includeStalled: boolean;
@@ -70,7 +66,7 @@ function siftPortal(heap: Portal[], i: number, count: number): void {
 /** Local detour around parked bodies; routes returned to a caller own their points. */
 export function aroundParked(
   nav: NavGrid, start: OrcaAgent, goal: Vec2i, profile: TravelProfile,
-  spatial: NearbyAgents, agents: ReadonlyMap<number, ParkedAgent>,
+  spatial: NeighborIndex, agents: ReadonlyMap<number, ParkedAgent>,
   largestRadius?: number, skipFineOnExhaustion = false, query?: ParkedQuery,
 ): Vec2i[] {
   if (query) query.blocked = false;
@@ -98,12 +94,18 @@ class ParkedSearch extends ParkedWorkspace {
   private visit = 0;
   private exhausted = false;
   private readonly enclosure = new StartEnclosure();
+  private readonly neighbors: number[] = [];
+  private readonly pocketQueue = new Uint32Array(96);
+  private readonly pocketSeen: Uint32Array;
+  private pocketStamp = 0;
+  private sealedPocket = false;
 
   constructor(private readonly nav: NavGrid) {
     super(nav.width * nav.height);
+    this.pocketSeen = new Uint32Array(nav.width * nav.height);
   }
 
-  route(start: OrcaAgent, goal: Vec2i, profile: TravelProfile, spatial: NearbyAgents,
+  route(start: OrcaAgent, goal: Vec2i, profile: TravelProfile, spatial: NeighborIndex,
         agents: ReadonlyMap<number, ParkedAgent>, largest: number, skipFineOnExhaustion: boolean,
         out?: ParkedQuery): Vec2i[] | undefined {
     const nav = this.nav;
@@ -117,7 +119,8 @@ class ParkedSearch extends ParkedWorkspace {
     this.beginDiscs();
     this.visit = 0;
     let directBlocked = false;
-    const ids = spatial.queryRadius(Math.floor((left + right) / 2), Math.floor((top + bottom) / 2), query);
+    const dx = goal.x - start.x, dy = goal.y - start.y, directSq = dx * dx + dy * dy;
+    const ids = queryNeighbors(spatial, Math.floor((left + right) / 2), Math.floor((top + bottom) / 2), query, this.neighbors);
     for (const id of ids) {
       const a = agents.get(id);
       if (!a || a.id === start.id || a.layer !== start.layer || (a.moving && !(out?.includeStalled && a.stalled))) continue;
@@ -133,7 +136,7 @@ class ParkedSearch extends ParkedWorkspace {
       const nearest = Math.min(startSq, endSq);
       const radius = nearest >= capSq ? cap : Math.max(minimum, isqrt(nearest));
       const disc = this.addDisc(id, a.x, a.y, radius, startSq);
-      if (!directBlocked && !passesDisc(start, goal, disc)) directBlocked = true;
+      if (!directBlocked && !passesDisc(start.x, start.y, dx, dy, directSq, disc)) directBlocked = true;
     }
     if (!directBlocked) return;
     if (this.previousMiss(start.id, start, goal, profile, nav.revision)) {
@@ -166,9 +169,10 @@ class ParkedSearch extends ParkedWorkspace {
     }
     // An exhausted budget is distinct from a coarse grid that missed a narrow opening.
     if (out) out.blocked = true;
+    this.sealedPocket = false;
     const coarse = this.search(160, start, goal, profile);
     if (coarse || (this.exhausted && skipFineOnExhaustion)) return coarse;
-    const fine = this.search(40, start, goal, profile);
+    const fine = this.sealedPocket ? undefined : this.search(40, start, goal, profile);
     if (fine) return fine;
     this.rememberMiss(start.id, start, goal, profile, nav.revision);
   }
@@ -177,6 +181,7 @@ class ParkedSearch extends ParkedWorkspace {
     const visit = ++this.visit;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
+    const lengthSq = dx * dx + dy * dy;
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / MILLI_TILE));
     let tx = milliToTile(a.x);
     let ty = milliToTile(a.y);
@@ -190,7 +195,7 @@ class ParkedSearch extends ParkedWorkspace {
           for (const disc of bucket) {
             if (disc.visit === visit) continue;
             disc.visit = visit;
-            if (!passesDisc(a, b, disc)) return false;
+            if (!passesDisc(a.x, a.y, dx, dy, lengthSq, disc)) return false;
           }
         }
       }
@@ -202,6 +207,71 @@ class ParkedSearch extends ParkedWorkspace {
 
   private canPass(a: Vec2i, b: Vec2i, profile: TravelProfile): boolean {
     return this.clearPeople(a, b) && clearSweep(this.nav, a, b, profile);
+  }
+
+  /** A disc centre crossing a tile face must fit somewhere along its full length.
+   * Keep tangent points open. Rounding each obstacle interval inward can only
+   * admit extra crossings, so a sealed face rules out both search resolutions. */
+  private sealedFace(x: number, y: number, nx: number, ny: number, discs: Disc[], profile: TravelProfile): boolean {
+    const vertical = x !== nx;
+    const fixed = (vertical ? Math.max(x, nx) : Math.max(y, ny)) * MILLI_TILE;
+    const start = (vertical ? y : x) * MILLI_TILE;
+    const sx = vertical ? 0 : 1, sy = vertical ? 1 : 0;
+    const { nav } = this;
+    const { mask, team, excludedTiles, radius } = profile;
+    let open = start, end = start + MILLI_TILE;
+    if (!nav.isWalkable(x - sx, y - sy, mask, team, excludedTiles) ||
+        !nav.isWalkable(nx - sx, ny - sy, mask, team, excludedTiles)) open += radius;
+    if (!nav.isWalkable(x + sx, y + sy, mask, team, excludedTiles) ||
+        !nav.isWalkable(nx + sx, ny + sy, mask, team, excludedTiles)) end -= radius;
+    while (open <= end) {
+      let covered = open;
+      for (const d of discs) {
+        const normal = fixed - (vertical ? d.x : d.y), along = vertical ? d.y : d.x;
+        const spanSq = d.reachableRadiusSq - normal * normal;
+        if ((open - along) ** 2 >= spanSq) continue;
+        covered = Math.max(covered, along + isqrt(spanSq));
+      }
+      if (covered === open) return false;
+      open = covered;
+    }
+    return true;
+  }
+
+  /** Flood a superset of continuous paths from the start before exhausting the
+   * lattice on the far side of a sealed gate. A legal corner crossing with a
+   * positive body radius also admits a face crossing through its adjacent tile. */
+  private inSealedPocket(start: Vec2i, goal: Vec2i, profile: TravelProfile): boolean {
+    if (!profile.radius) return false;
+    const { nav, pocketSeen: seen, pocketQueue: queue } = this;
+    if (++this.pocketStamp > 0xffffffff) { seen.fill(0); this.pocketStamp = 1; }
+    const stamp = this.pocketStamp, width = nav.width;
+    const tx = milliToTile(start.x), ty = milliToTile(start.y);
+    const home = ty * width + tx, target = milliToTile(goal.y) * width + milliToTile(goal.x);
+    const left = milliToTile(this.left), right = milliToTile(this.right);
+    const top = milliToTile(this.top), bottom = milliToTile(this.bottom);
+    queue[0] = home;
+    seen[home] = stamp;
+    for (let head = 0, tail = 1; head < tail; head++) {
+      const id = queue[head]!;
+      if (id === target) return false;
+      const x = id % width, y = Math.floor(id / width);
+      const discs = this.bucket(id);
+      for (let i = 0; i < 4; i++) {
+        const nx = x + stepX[i]!, ny = y + stepY[i]!;
+        const next = ny * width + nx;
+        if (nx < left || nx > right || ny < top || ny > bottom || seen[next] === stamp) continue;
+        if (!nav.isWalkable(nx, ny, profile.mask, profile.team, profile.excludedTiles)) {
+          seen[next] = stamp;
+          continue;
+        }
+        if (discs && this.sealedFace(x, y, nx, ny, discs, profile)) continue;
+        if (tail === queue.length) return false; // A large open area is inconclusive.
+        seen[next] = stamp;
+        queue[tail++] = next;
+      }
+    }
+    return true;
   }
 
   // A rotated formation's narrow passages follow the adjoining discs' bisectors.
@@ -321,9 +391,17 @@ class ParkedSearch extends ParkedWorkspace {
     let entries = 1;
     let priority = 0;
     const budget = step === 160 ? PARKED_COARSE_BUDGET : PARKED_FINE_BUDGET;
+    const stepSq = step * step;
     const margin = step + profile.radius, radiusSq = profile.radius * profile.radius;
     this.beginTerrain(nav, profile, Math.ceil(margin / MILLI_TILE));
+    // A few isolated bodies usually yield a cheap coarse detour. Defer the
+    // face flood to the fine pass there; crowded formations justify it sooner.
+    const checkPocket = step === 40 || this.discCount >= 8;
     for (let expanded = 0; entries > 0 && expanded < budget; expanded++) {
+      if (expanded === 256 && checkPocket && this.inSealedPocket(start, goal, profile)) {
+        this.sealedPocket = true;
+        return;
+      }
       if (expanded === 512 && step === 40 &&
           this.enclosure.sealed(nav, this, profile, x0, y0, targetX, targetY, width, height, step, goal)) return;
       while (!heads[priority]) priority++;
@@ -406,10 +484,11 @@ class ParkedSearch extends ParkedWorkspace {
         const child = id + offsets[n]!;
         if (!dense && sparse.has(child)) continue;
         if (riskCount || testTerrain) {
-          candidate.x = p.x + dx * step;
-          candidate.y = p.y + dy * step;
+          const ex = dx * step, ey = dy * step, edgeSq = n < 4 ? stepSq : 2 * stepSq;
+          candidate.x = p.x + ex;
+          candidate.y = p.y + ey;
           for (let i = 0; i < riskCount; i++) {
-            if (!passesDisc(candidate, p, risks[i]!)) continue neighbor;
+            if (!passesDisc(candidate.x, candidate.y, -ex, -ey, edgeSq, risks[i]!)) continue neighbor;
           }
           if (testTerrain) {
             const state = walls ? wallEdge(walls, localX, localY, localX + dx * step, localY + dy * step, radiusSq) : 2;

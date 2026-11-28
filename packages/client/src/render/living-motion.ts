@@ -282,7 +282,20 @@ export class LivingMotion {
       if (e.action === 'attacking') this.targetYaw = yawFromFacing(e);
       else if (!this.felled && this.travelSpeed > .01) this.targetYaw = Math.atan2(dx, dz);
     } else if (e.kind === 'unit') this.targetYaw = yawFromFacing(e);
-    else if (e.kind === 'resource' && !felled) this.model.rotation.y = THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
+    else if ((e.kind === 'resource' && !felled) || (e.kind === 'building' && (e.defId.endsWith('_wall') || e.defId.endsWith('_gate')))) {
+      const yaw = THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
+      if (Math.abs(this.model.rotation.y - yaw) > 1e-4) {
+        this.model.rotation.y = yaw;
+        this.model.updateMatrixWorld(true);
+        for (let p: THREE.Object3D | null = this.model.parent; p; p = p.parent) {
+          const group = p as unknown as { matrixVersion?: number };
+          if (typeof group.matrixVersion === 'number') {
+            group.matrixVersion++;
+            break;
+          }
+        }
+      }
+    }
   }
 
   private play(action: EntityActionState): void {

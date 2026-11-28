@@ -12,6 +12,7 @@ const byId = (a: SimEntity, b: SimEntity): number => a.id - b.id;
 interface TargetGroup {
   player: SimPlayerState;
   targets: SimEntity[];
+  count: number;
   minX: number;
   minY: number;
   maxX: number;
@@ -20,17 +21,48 @@ interface TargetGroup {
 
 /** Positions between production and movement, including units trained this tick. */
 export class CombatFrame {
+  private static readonly byContext = new WeakMap<CombatContext, CombatFrame>();
   private impactGrid?: SpatialHashGrid;
   private readonly exposed: SimEntity[] = [];
+  private exposedCount = 0;
+  private readonly groupPool = new Map<PlayerId, TargetGroup>();
   readonly targetGroups = new Map<PlayerId, TargetGroup>();
   private readonly hostileGroups = new Map<PlayerId, TargetGroup[]>();
+  private readonly hiddenSight = new Map<PlayerId, Map<EntityId, boolean>>();
+  private readonly localIds: EntityId[] = [];
+  readonly impactIds: EntityId[] = [];
+  private readonly localEnemies: SimEntity[] = [];
+  readonly blastVictims: SimEntity[] = [];
   readonly actors: SimEntity[] = [];
+  readonly actorDefs: EntityDef[] = [];
   readonly wildlife: SimEntity[] = [];
+  readonly wildlifeThreats: SimEntity[] = [];
   readonly commanders: SimEntity[] = [];
   private readonly occupants = new Map<EntityId, SimEntity[]>();
-  readonly forest: Uint8Array | undefined;
+  forest: Uint8Array | undefined;
 
   constructor(private readonly ctx: CombatContext, trackMomentum: (e: SimEntity, def: EntityDef) => void) {
+    this.begin(trackMomentum);
+  }
+
+  static forTick(ctx: CombatContext, trackMomentum: (e: SimEntity, def: EntityDef) => void): CombatFrame {
+    let frame = this.byContext.get(ctx);
+    if (frame) frame.begin(trackMomentum);
+    else this.byContext.set(ctx, frame = new CombatFrame(ctx, trackMomentum));
+    return frame;
+  }
+
+  private begin(trackMomentum: (e: SimEntity, def: EntityDef) => void): void {
+    const ctx = this.ctx;
+    this.impactGrid = undefined;
+    let actorCount = 0;
+    this.exposedCount = 0;
+    this.commanders.length = this.wildlife.length = this.wildlifeThreats.length = 0;
+    for (const group of this.targetGroups.values()) group.count = 0;
+    this.targetGroups.clear();
+    this.hostileGroups.clear();
+    this.occupants.clear();
+    for (const seen of this.hiddenSight.values()) seen.clear();
     this.forest = forestGrid(ctx.nav);
     for (const e of ctx.candidates ?? [...ctx.entities.values()].sort(byId)) {
       if (e.action === 'dead') continue;
@@ -45,20 +77,30 @@ export class CombatFrame {
         }
       }
       if (e.ownerId === GAIA_PLAYER_ID && !def.combat && !e.commandQueue.length) continue;
-      this.actors.push(e);
+      // Research and ownership changes precede combat. Both momentum and the
+      // firing pass therefore consume the same resolved definition for this tick.
+      const resolved = ctx.getDef(e);
+      this.actors[actorCount] = e;
+      this.actorDefs[actorCount++] = resolved;
       if (e.veteranRank === 3 && e.isComplete && e.garrisonedInId === undefined) this.commanders.push(e);
       if (e.ownerId === GAIA_PLAYER_ID) {
-        if (e.hp > 0 && def.wildlifeBehavior) this.wildlife.push(e);
+        if (e.hp > 0 && def.wildlifeBehavior) {
+          this.wildlife.push(e);
+          if (e.wildlifeEnraged || def.wildlifeBehavior.temperament === 'aggressive') this.wildlifeThreats.push(e);
+        }
       } else if (def.kind === 'unit' && def.combat && ctx.players.has(e.ownerId)) {
-        trackMomentum(e, ctx.getDef(e));
+        trackMomentum(e, resolved);
       }
     }
+    this.actors.length = this.actorDefs.length = actorCount;
+    this.exposed.length = this.exposedCount;
+    for (const group of this.groupPool.values()) group.targets.length = group.count;
     if (this.forest) {
       if (ctx.concealableUnits) {
         for (const unit of ctx.concealableUnits) updateConcealment(ctx.nav, this.forest, unit, ctx.tick);
       } else {
-        for (const unit of this.actors) {
-          if (canHideInForest(ctx.getDef(unit))) updateConcealment(ctx.nav, this.forest, unit, ctx.tick);
+        for (let i = 0; i < this.actors.length; i++) {
+          if (canHideInForest(this.actorDefs[i]!)) updateConcealment(ctx.nav, this.forest, this.actors[i]!, ctx.tick);
         }
       }
     }
@@ -66,17 +108,27 @@ export class CombatFrame {
 
   private expose(entity: SimEntity, reposition = false): void {
     const { ownerId, x, y } = entity;
-    if (!reposition) this.exposed.push(entity);
+    if (!reposition) this.exposed[this.exposedCount++] = entity;
     this.impactGrid?.insertOrUpdate(entity.id, x, y);
     const player = this.ctx.players.get(ownerId);
     if (!player) return;
-    const group = this.targetGroups.get(ownerId);
+    let group = this.targetGroups.get(ownerId);
     if (!group) {
-      this.targetGroups.set(ownerId, { player, targets: [entity], minX: x, maxX: x, minY: y, maxY: y });
+      group = this.groupPool.get(ownerId);
+      if (!group) {
+        group = { player, targets: [], count: 0, minX: x, maxX: x, minY: y, maxY: y };
+        this.groupPool.set(ownerId, group);
+      }
+      group.player = player;
+      group.minX = group.maxX = x;
+      group.minY = group.maxY = y;
+      group.count = 1;
+      group.targets[0] = entity;
+      this.targetGroups.set(ownerId, group);
       if (this.hostileGroups.size) this.hostileGroups.clear();
       return;
     }
-    if (!reposition) group.targets.push(entity);
+    if (!reposition) group.targets[group.count++] = entity;
     group.minX = Math.min(group.minX, x);
     group.maxX = Math.max(group.maxX, x);
     group.minY = Math.min(group.minY, y);
@@ -93,6 +145,47 @@ export class CombatFrame {
     return groups;
   }
 
+  /** Whole factions are cheaper to reject by bounds. For several large intersecting
+   * armies, visit the local grid only once across all hostile players. */
+  nearbyEnemies(owner: SimPlayerState, x: number, y: number, radius: number): readonly SimEntity[] {
+    const local = this.localEnemies;
+    local.length = 0;
+    if (this.ctx.treatyRemainingTicks) return local;
+    const groups = this.enemiesOf(owner);
+    let first: TargetGroup | undefined;
+    let count = 0;
+    for (const group of groups) {
+      const dx = Math.max(0, group.minX - x, x - group.maxX);
+      const dy = Math.max(0, group.minY - y, y - group.maxY);
+      if (dx * dx + dy * dy > radius * radius) continue;
+      count += group.targets.length;
+      if (count > 96) {
+        local.length = 0;
+        for (const id of this.queryIds(x, y, radius)) {
+          const entity = this.ctx.entities.get(id)!;
+          const other = this.ctx.players.get(entity.ownerId);
+          if (other && isHostile(owner, other)) local.push(entity);
+        }
+        return local;
+      }
+      if (!first) { first = group; continue; }
+      if (!local.length) for (const entity of first.targets) local.push(entity);
+      for (const entity of group.targets) local.push(entity);
+    }
+    return !local.length && first ? first.targets : local;
+  }
+
+  canSeeStealth(owner: PlayerId, target: SimEntity): boolean {
+    let seen = this.hiddenSight.get(owner);
+    if (!seen) this.hiddenSight.set(owner, seen = new Map());
+    let visible = seen.get(target.id);
+    if (visible === undefined) {
+      visible = this.ctx.isStealthVisible?.(owner, target) ?? false;
+      seen.set(target.id, visible);
+    }
+    return visible;
+  }
+
   get spatial(): SpatialHashGrid {
     if (!this.impactGrid) {
       this.impactGrid = this.ctx.spatial ?? new SpatialHashGrid(4000);
@@ -102,8 +195,12 @@ export class CombatFrame {
     return this.impactGrid;
   }
 
-  impactCandidates(x: number, y: number, radius: number): EntityId[] {
-    const ids = this.spatial.queryRadius(x, y, radius);
+  queryIds(x: number, y: number, radius: number): EntityId[] {
+    return this.spatial.queryRadiusInto(x, y, radius, this.localIds);
+  }
+
+  impactCandidates(x: number, y: number, radius: number, ids: EntityId[] = []): EntityId[] {
+    this.spatial.queryRadiusInto(x, y, radius, ids);
     if (!this.occupants.size) return ids;
     // A lethal impact can eject higher-ID occupants before this same blast reaches them.
     const originalSize = ids.length;
@@ -115,6 +212,8 @@ export class CombatFrame {
   }
 
   died(entity: SimEntity): void {
+    // The casualty or its ejected garrison may be the only spotter for a hidden target.
+    for (const seen of this.hiddenSight.values()) seen.clear();
     const units = this.occupants.get(entity.id);
     const onWall = units?.some(u => u.mountedOnWallId === entity.id) ?? false;
     this.ctx.onEntityDied(entity);

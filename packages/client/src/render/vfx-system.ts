@@ -1,33 +1,17 @@
 import * as THREE from 'three';
-import { FogState, MILLI_TILE, type EntityId, type EntityRenderState, type RenderSnapshot } from '@empire/contracts';
-import { roleName } from '../app/entity-presentation.js';
+import { FogState, MILLI_TILE, type EntityId, type RenderSnapshot } from '@empire/contracts';
 import { getGamePreferences } from '../app/game-preferences.js';
 import type { IsometricCameraRig } from './camera-rig.js';
-import { drawCaptureProgress, drawGoldBadge } from './building-lifecycle-fx.js';
-import { drawVeteranBadge } from './ability-fx.js';
-import type { FogSubject } from './scenery-fog.js';
-import { drawCombatHealthBar, shouldShowCombatHealthBar } from './combat-health-overlay.js';
 import { ProjectileVisuals, type ProjectileImpact } from './projectile-visuals.js';
+import { BattlefieldOverlay, type OverlayNode, type HoverBadgeInfo, type LabelKind } from './battle-overlay.js';
+import { gildProjectileTrail, muzzleFlame, powderCloud, trailStrength } from './battle-smoke-fx.js';
+import { BattleEmbers } from './battle-embers.js';
 import { fireModelPorts } from './artillery-muzzles.js';
 import { NavalCombatFx } from './naval-combat-fx.js';
 import { SolidDebrisBatch } from './solid-debris-batch.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 
-export interface HoverBadgeInfo {
-  entityId: EntityId;
-  title: string;
-  subtitle: string;
-  accentColor: string;
-}
-
-interface OverlayNode {
-  root: THREE.Group;
-  entity: EntityRenderState;
-  modelHeight: number;
-  cullRadius: number;
-  fog: FogSubject;
-  factionColorIndex: number | undefined;
-}
+export type { HoverBadgeInfo } from './battle-overlay.js';
 
 interface TacticalNode extends OverlayNode { groundMarks: THREE.Group }
 
@@ -45,10 +29,10 @@ const fieldFragment = (inputs: string, shade: string) => `${visionShader}
 const PUFF = {
   parry:  { color: 0xbda280, alpha: 0.39, rise: 0.17, life: 0.25, from: 0.34, to: 1.10, aspect: 0.48 },
   spray:  { color: 0xd2ede6, alpha: 0.49, rise: 0.53, life: 0.30, from: 0.40, to: 0.95, aspect: 1.24 },
-  powder: { color: 0x48403b, alpha: 0.63, rise: 0.37, life: 0.66, from: 0.48, to: 1.45, aspect: 0.9 },
+  powder: { color: 0x9f9686, alpha: 0.67, rise: 0.42, life: 0.76, from: 0.64, to: 1.9, aspect: 0.91 },
   flash:  { color: 0xff7737, alpha: 0.96, rise: 0.25, life: 0.22, from: 3.7, to: 0.7, aspect: 1.25 },
-  muzzle: { color: 0xffdb99, alpha: 0.99, rise: 0.04, life: 0.10, from: 0.93, to: 0.18, aspect: 0.78 },
-  salvo:  { color: 0xffab45, alpha: 0.98, rise: 0.03, life: 0.13, from: 1.35, to: 0.38, aspect: 1.12 },
+  muzzle: { color: 0xfff9dc, alpha: 0.99, rise: 0.04, life: 0.11, from: 1.05, to: 0.18, aspect: 0.88 },
+  salvo:  { color: 0xfff3c7, alpha: 0.98, rise: 0.03, life: 0.15, from: 1.50, to: 0.34, aspect: 1.12 },
   smoke:  { color: 0xe2dbc9, alpha: 0.62, rise: 0.36, life: 0.82, from: 0.52, to: 1.56, aspect: 0.92 },
   hearth: { color: 0xd8cfc0, alpha: 0.27, rise: 0.50, life: 1.85, from: 0.48, to: 1.45, aspect: 1.15 },
   ash:    { color: 0xaaa59d, alpha: 0.42, rise: 0.64, life: 1.55, from: 0.72, to: 1.95, aspect: 1.16 },
@@ -58,7 +42,6 @@ const PUFF = {
   hoof:   { color: 0xcbb48e, alpha: 0.32, rise: 0.36, life: 0.52, from: 0.60, to: 1.60, aspect: 0.58 },
 };
 type PuffKind = keyof typeof PUFF;
-type LabelKind = 'tactical' | 'deposit' | 'civBonus';
 const MAX_PARTICLES = 199;
 type WorkKind = 'wood' | 'mine' | 'food' | 'build' | 'repair';
 type ImpactKind = 'arrow' | 'siege' | 'cannonball';
@@ -127,7 +110,10 @@ export class VfxSystem {
   private readonly beamGeo = new THREE.CylinderGeometry(0.07, 0.21, 3.4, 20, 6, true).translate(0, 1.7, 0);
   private readonly sparePuffs: Particle['mesh'][] = [];
   private readonly puffGeo = new THREE.IcosahedronGeometry(0.15, 0);
-  private readonly jetGeo = new THREE.ConeGeometry(.064, .34, 7).translate(0, .17, 0);
+  private readonly cloudGeo = powderCloud();
+  private readonly jetGeo = muzzleFlame();
+  private readonly gilt = { value: trailStrength[getGamePreferences().graphicsQuality] };
+  private embers?: BattleEmbers;
   private readonly jetAxis = new THREE.Vector3();
   private readonly pulseGeo = new THREE.RingGeometry(0.18, 0.34, 20).rotateX(-Math.PI / 2);
   private readonly chantGeo = new THREE.PlaneGeometry(1, 1, 1, 16);
@@ -141,9 +127,7 @@ export class VfxSystem {
   private readonly chantDirection = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly shots: ProjectileVisuals;
-  private readonly labels: Array<{ x: number; y: number; z: number; text: string; color: string; age: number; kind: LabelKind }> = [];
-  private readonly overlayPoint = new THREE.Vector3();
-  private readonly overlayScreen = { x: 0, y: 0 };
+  private readonly overlay = new BattlefieldOverlay((x, z) => this.isVisible(x, z));
   private fogGrid?: Uint8Array;
   private readonly ringGeo = new THREE.RingGeometry(0.45, 0.72, 28).rotateX(-Math.PI / 2);
   private readonly stepGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -186,7 +170,9 @@ export class VfxSystem {
 
   constructor(private readonly scene: THREE.Scene, private readonly fogTexture: THREE.DataTexture) {
     this.naval = new NavalCombatFx(scene, fogTexture);
-    this.shots = new ProjectileVisuals(scene, this.naval, m => this.maskByVision(m), (x, z) => this.isVisible(x, z),
+    this.puffGeo.setAttribute('color', new THREE.Float32BufferAttribute(
+      new Float32Array(this.puffGeo.getAttribute('position').count * 3).fill(1), 3));
+    this.shots = new ProjectileVisuals(scene, this.naval, m => gildProjectileTrail(this.maskByVision(m), this.gilt), (x, z) => this.isVisible(x, z),
       (x, y, z) => {
         this.spawnSmokePuff(x, y, z, 'powder');
         this.scatter(x, y, z, 'spark', 0xff962e, 2, .27, .34);
@@ -294,8 +280,11 @@ export class VfxSystem {
   spawnMatchlock(x: number, y: number, z: number, yaw: number): void {
     const dx = Math.sin(yaw), dz = Math.cos(yaw);
     if (!this.isVisible(x, z) || !this.isVisible(x + .46 * dx, z + .46 * dz)) return;
-    this.spawnSmokePuff(x + .46 * dx, y, z + .46 * dz, 'muzzle');
-    for (const reach of [.48, .62]) this.spawnSmokePuff(x + reach * dx, y, z + reach * dz, 'smoke', dx, dz);
+    this.spawnSmokePuff(x + .46 * dx, y, z + .46 * dz, 'muzzle', dx, dz);
+    this.spawnSmokePuff(x + .55 * dx, y, z + .55 * dz, 'smoke', dx * .78, dz * .78);
+    if (getGamePreferences().graphicsQuality !== 'low') {
+      this.spawnSmokePuff(x + .47 * dx, y, z + .47 * dz, 'powder', dx * .34, dz * .34);
+    }
   }
 
   private readonly flashBarrel = (x: number, y: number, z: number, dx: number, dy: number, dz: number): void => {
@@ -376,7 +365,8 @@ export class VfxSystem {
       this.debrisBatches.set(shape, batch);
     }
     const drifting = shape === 'foil' || shape === 'dust' || shape === 'leaf';
-    for (let i = 0; i < count && this.particles.length < MAX_PARTICLES; i++) {
+    const available = MAX_PARTICLES - (this.embers?.count ?? 0);
+    for (let i = 0; i < count && this.particles.length < available; i++) {
       const angle = ((i + Math.random() * 0.6) / count) * Math.PI * 2;
       const spread = speed * (0.48 + Math.random() * 0.58);
       const px = x + (Math.random() - 0.5) * 0.15, pz = z + (Math.random() - 0.5) * 0.15;
@@ -400,21 +390,31 @@ export class VfxSystem {
   }
 
   private createPuff(): Particle['mesh'] {
-    return new THREE.Mesh(this.puffGeo, this.maskByVision(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
+    return new THREE.Mesh(this.puffGeo, this.maskByVision(new THREE.MeshBasicMaterial({
+      transparent: true, vertexColors: true, depthWrite: false,
+    })));
   }
 
-  spawnSmokePuff(x: number, y: number, z: number, kind: PuffKind, dx = 0, dz = 0, dy = 0): void {
-    if (this.particles.length >= MAX_PARTICLES || !this.isVisible(x, z)) return;
+  spawnSmokePuff(x: number, y: number, z: number, kind: PuffKind | 'ember', dx = 0, dz = 0, dy = 0): void {
+    if (this.particles.length + (this.embers?.count ?? 0) >= MAX_PARTICLES || !this.isVisible(x, z)) return;
+    const quality = getGamePreferences().graphicsQuality;
+    if (kind === 'ember') {
+      this.embers ??= new BattleEmbers(this.scene, this.fogTexture);
+      this.embers.spawn(x, y, z, dx, dz, quality);
+      return;
+    }
     const style = PUFF[kind];
     const mesh = this.sparePuffs.pop() ?? this.createPuff();
-    mesh.geometry = kind === 'salvo' ? this.jetGeo : this.puffGeo;
+    const jet = kind === 'salvo' || kind === 'muzzle';
+    const billow = kind === 'powder' || kind === 'smoke' || kind === 'soot' || kind === 'ash';
+    mesh.geometry = jet ? this.jetGeo : billow && quality !== 'low' ? this.cloudGeo : this.puffGeo;
     mesh.name = 'VFX ' + kind;
     mesh.material.color.setHex(kind === 'flame' && Math.random() > 0.5 ? 0xf6641c : style.color);
     mesh.material.opacity = kind === 'flash' || kind === 'muzzle' || kind === 'salvo' ? style.alpha : 0;
     mesh.visible = true;
     mesh.scale.set(style.from, style.from * style.aspect, style.from);
     mesh.position.set(x, y, z);
-    if (kind === 'salvo') mesh.quaternion.setFromUnitVectors(this.up, this.jetAxis.set(dx, dy, dz).normalize());
+    if (jet) mesh.quaternion.setFromUnitVectors(this.up, this.jetAxis.set(dx, dy, dz).normalize());
     else mesh.rotation.set(0, Math.random() * 6.28, 0);
     this.scene.add(mesh);
     const drift = kind === 'dust' ? 1.1 : 0.18;
@@ -433,6 +433,7 @@ export class VfxSystem {
 
   syncProjectiles(snapshot: ClientBattleSnapshot, onImpact?: ProjectileImpact, heightAt?: (x: number, z: number) => number): void {
     this.fogGrid = snapshot.fogGrid;
+    this.gilt.value = trailStrength[getGamePreferences().graphicsQuality];
     this.shots.sync(snapshot, onImpact, heightAt);
   }
 
@@ -441,8 +442,7 @@ export class VfxSystem {
   }
 
   spawnFloatingLabel(x: number, y: number, z: number, text: string, color: string, kind: LabelKind = 'tactical'): void {
-    if (kind === 'tactical' && !getGamePreferences().tacticalCallouts) return;
-    this.labels.push({ x, y, z, text, color, age: 0, kind });
+    this.overlay.spawnFloatingLabel(x, y, z, text, color, kind);
   }
 
   spawnAgeUpCelebration(wx: number, wy: number, wz: number): void {
@@ -574,6 +574,7 @@ export class VfxSystem {
   }
 
   update(dtSec: number, realDt = dtSec): void {
+    this.embers?.update(dtSec);
     this.naval.update(dtSec);
     this.shots.advance(dtSec);
     this.chantInk.uniforms.time!.value += dtSec;
@@ -588,11 +589,7 @@ export class VfxSystem {
       ribbon.quaternion.setFromUnitVectors(this.up, direction.multiplyScalar(1 / length));
       ribbon.scale.y = length;
     }
-    for (let i = this.labels.length - 1; i >= 0; i--) {
-      const label = this.labels[i]!;
-      label.age += label.kind === 'civBonus' ? dtSec : realDt;
-      if (label.age >= 1.35) this.labels.splice(i, 1);
-    }
+    this.overlay.update(dtSec, realDt);
     for (let i = this.footsteps.length - 1; i >= 0; i--) {
       const step = this.footsteps[i]!;
       step.age += dtSec;
@@ -665,104 +662,11 @@ export class VfxSystem {
   drawOverlay(ctx: CanvasRenderingContext2D, viewportRect: DOMRect, cameraRig: IsometricCameraRig,
     nodes: Iterable<OverlayNode>, selectedIds: ReadonlySet<EntityId>,
     hoverBadge?: HoverBadgeInfo | null, hoveredId?: EntityId | null, hovered?: OverlayNode | null): void {
-    const { width, height, left, top } = viewportRect;
-    const dpr = ctx.canvas.width / Math.max(1, width);
-    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    const tmp = this.overlayPoint;
-    const { healthBars, tacticalCallouts } = getGamePreferences();
-    const groundDepthPixels = Math.sin(cameraRig.pitch) * height / cameraRig.frustumHeight;
-
-    for (const node of nodes) {
-      const { entity } = node;
-      if (!node.root.visible || node.fog.state !== FogState.VISIBLE || entity.kind === 'resource') continue;
-      const id = entity.id, isSelected = selectedIds.has(id);
-
-      const progress = entity.constructionProgress ?? 1;
-      const underBuild = entity.kind === 'building' && progress < 1;
-      const showBar = shouldShowCombatHealthBar(entity, healthBars, isSelected);
-      const rank = entity.kind === 'unit' ? entity.veteranRank ?? 0 : 0;
-      const bonus = entity.kind === 'building' && (isSelected || hoveredId === id) ? entity.influenceBonusPct ?? 0 : 0;
-      const capture = entity.defId === 'sacred_site' ? entity.sacredCaptureProgress ?? 0 : 0;
-      const capturing = capture > 0 && capture < 1;
-      const crew = entity.kind === 'unit' ? entity.garrisonCount ?? 0 : 0;
-      if (!showBar && !rank && !bonus && !capturing && !crew) continue;
-
-      tmp.copy(node.root.position);
-      // Keep the building gauge just outside its ground silhouette at any zoom or camera yaw.
-      // Its roof remains clear for hover text, flags and the sacred-site capture message.
-      const atFoundation = entity.kind === 'building' && showBar && !capturing;
-      if (!atFoundation) tmp.y += node.modelHeight * Math.max(0.18, progress) + 0.16;
-      const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
-      const w = entity.kind === 'building' ? 51 : 27;
-      const h = entity.kind === 'building' ? 4 : 3;
-      const x = Math.round(sp.x - left - w * 0.5);
-      const y = Math.round(sp.y - top + (atFoundation ? node.cullRadius * groundDepthPixels + 6 : 0));
-      if (x < -w || x > width || y < 0 || y > height) continue;
-
-      if (capturing) {
-        drawCaptureProgress(ctx, Math.round(sp.x - left), y, capture);
-        continue;
-      }
-      if (bonus || crew) drawGoldBadge(ctx, x, y, w, showBar, crew ? `载员 ${crew}` : `+${bonus}%`);
-      if (rank) drawVeteranBadge(ctx, x + w / 2, y - (showBar ? 5 : 0), rank);
-      if (!showBar) continue;
-      drawCombatHealthBar(ctx, x, y, w, h, entity, underBuild ? progress : undefined, node.factionColorIndex);
-    }
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = 'bold 13px Georgia, "Microsoft YaHei", sans-serif';
-    for (const lbl of this.labels) {
-      if (lbl.kind === 'tactical' && !tacticalCallouts || !this.isVisible(lbl.x, lbl.z)) continue;
-      const t = lbl.age / 1.35;
-      tmp.set(lbl.x, lbl.y + t * 1.15, lbl.z);
-      const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
-      ctx.globalAlpha = Math.max(0, 1 - t * t);
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = '#273027';
-      ctx.strokeText(lbl.text, sp.x - left, sp.y - top);
-      ctx.fillStyle = lbl.color;
-      ctx.fillText(lbl.text, sp.x - left, sp.y - top);
-    }
-    ctx.globalAlpha = 1;
-
-    if (hoverBadge && hovered?.root.visible) {
-      tmp.copy(hovered.root.position);
-      tmp.y += hovered.modelHeight * Math.max(0.18, hovered.entity.constructionProgress ?? 1) + 0.18;
-      const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
-      ctx.font = 'bold 13px "Songti SC", SimSun, serif';
-      const titleWidth = ctx.measureText(hoverBadge.title).width;
-      const subtitle = hovered.entity.defId === 'villager' && hovered.entity.ownerId > 0
-        ? `${roleName(undefined, hovered.entity)} · ${hoverBadge.subtitle}`
-        : hoverBadge.subtitle;
-      ctx.font = '11px "Microsoft YaHei", sans-serif';
-      const detailWidth = subtitle ? ctx.measureText(subtitle).width + 9 : 0;
-      const w = Math.ceil(titleWidth + detailWidth + 25);
-      const x = Math.round(Math.max(6, Math.min(width - w - 6, sp.x - left - w / 2)));
-      const y = Math.round(Math.max(42, Math.min(height - 32, sp.y - top - 32)));
-      ctx.fillStyle = 'rgba(19, 34, 30, 0.96)';
-      ctx.fillRect(x, y, w, 23);
-      ctx.strokeStyle = '#8f805e';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 22);
-      ctx.fillStyle = hoverBadge.accentColor;
-      ctx.fillRect(x + 3, y + 4, 2, 15);
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#f7eac5';
-      ctx.font = 'bold 13px "Songti SC", SimSun, serif';
-      ctx.fillText(hoverBadge.title, x + 11, y + 12);
-      if (subtitle) {
-        ctx.font = '11px "Microsoft YaHei", sans-serif';
-        ctx.fillStyle = '#c8cbb6';
-        ctx.fillText(subtitle, x + 20 + titleWidth, y + 12);
-      }
-    }
-    ctx.restore();
+    this.overlay.drawOverlay(ctx, viewportRect, cameraRig, nodes, selectedIds, hoverBadge, hoveredId, hovered);
   }
 
   dispose(): void {
+    this.embers?.dispose();
     this.naval.dispose();
     for (const motes of this.siteMotes.values()) motes.removeFromParent();
     this.siteMotes.clear();
@@ -771,7 +675,7 @@ export class VfxSystem {
     this.chants.clear();
     this.guards.clear();
     this.shots.dispose();
-    this.labels.length = 0;
+    this.overlay.clear();
     for (const { beam } of this.waves) releaseSprite(beam);
     for (const { mesh } of [...this.footsteps, ...this.waves]) releaseSprite(mesh);
     for (const p of this.particles) {
@@ -782,7 +686,7 @@ export class VfxSystem {
     for (const mesh of [...this.spareSteps, ...this.sparePuffs]) mesh.material.dispose();
     this.spareSteps.length = this.sparePuffs.length = 0;
     for (const resource of [this.moteInk, this.moteGeo, this.chantInk, this.chantGeo, this.guardInk,
-      this.stepGeo, this.stepInk, this.flareRing, this.beamGeo, this.ringGeo, this.puffGeo, this.jetGeo, this.pulseGeo,
+      this.stepGeo, this.stepInk, this.flareRing, this.beamGeo, this.ringGeo, this.puffGeo, this.cloudGeo, this.jetGeo, this.pulseGeo,
       this.matteDebris, this.foilDebris, ...Object.values(this.fragments), ...this.fragmentMaterials.values()]) resource.dispose();
     this.fragmentMaterials.clear();
     for (const batch of this.debrisBatches.values()) batch.dispose();

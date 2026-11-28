@@ -3,6 +3,7 @@ import type { ContentRegistry } from '@empire/data';
 import { tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { generateFairMap } from '../mapgen/generator.js';
+import { EPIC_WAR_SIZE, epicWarOrders, layOutEpicWar } from '../sandbox.js';
 import type { MatchPlayerConfig, SimEntity } from '../types.js';
 import { evolutionPlayers, layOutEvolution, layOutDuel, startEvolution } from './evolution-and-duel.js';
 
@@ -10,6 +11,7 @@ export const SANDBOX_SCENARIOS = [
   { id: 'civ_parade', name: '八文明大阅兵', description: '在同一片草坪上检阅八种阵营色、建筑和文明专属精锐。' },
   { id: 'slope_march', name: '高低坡与浅滩行军', description: '六种部队沿两处浅滩来回穿越河谷与四级台地。' },
   { id: 'siege_battle', name: '城堡攻防战', description: '冲车、投石车与骑兵进攻山堡，僧侣在两翼争夺圣物。' },
+  { id: 'epic_late_war', name: '帝王双桥决战', description: '两岸城镇集结 384 名帝王军，龙骑与塔盾前锋在双石桥交战，后方炮阵同时推进。' },
   { id: 'naval_clash', name: '两岸海战', description: '两支舰队交锋于海峡，渔船沿岸作业，十二名骑士在运输船上待命登陆。' },
   { id: 'eco_stress', name: '采集微操压测', description: '八名村民在城镇中心旁伐木、采矿、采果、猎鹿、牧羊、种田和建房，另有一羊一鹿在草地漫步。' },
   { id: 'ai_watch', name: '上帝视角 AI 观战', description: '全图观看最高难度与困难 AI 在公平随机平原上的对局。' },
@@ -246,14 +248,15 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
   const paradeMode = scenarioId === 'civ_parade';
   const watching = scenarioId === 'ai_watch';
   const duel = scenarioId === 'm10a_duel';
-  const playerCount = paradeMode ? Math.min(8, civIds.length) : watching || duel || scenarioId === 'siege_battle' || scenarioId === 'naval_clash' ? 2 : 1;
-  const seats = duel ? ['steppe_khanate', 'aurelian_empire'] : civIds.slice(0, playerCount);
+  const epicWar = scenarioId === 'epic_late_war';
+  const playerCount = paradeMode ? Math.min(8, civIds.length) : watching || duel || epicWar || scenarioId === 'siege_battle' || scenarioId === 'naval_clash' ? 2 : 1;
+  const seats = duel ? ['steppe_khanate', 'aurelian_empire'] : epicWar ? ['aurelian_empire', 'ironforge_guild'] : civIds.slice(0, playerCount);
   const players: MatchPlayerConfig[] = scenarioId === 'age_evolution' ? evolutionPlayers(registry) : Array.from({ length: playerCount }, (_, playerId) => {
     const civ = registry.getCivilization(seats[playerId % seats.length]!);
     return { playerId, civId: civ.id, name: civ.displayName, team: paradeMode ? 0 : playerId, colorIndex: playerId,
       isAI: watching || duel, aiDifficulty: duel ? 'grandmaster' : watching ? (playerId === 0 ? 'grandmaster' : 'hard') : undefined };
   });
-  const size = scenarioId === 'slope_march' || scenarioId === 'eco_stress' ? 48 : 64;
+  const size = epicWar ? EPIC_WAR_SIZE : scenarioId === 'slope_march' || scenarioId === 'eco_stress' ? 48 : 64;
   // The staged maps place their exact cast themselves. Player starts would
   // also generate normal TCs, villagers and scouts in the engine constructor.
   const map: MapDocument = watching ? generateFairMap({ templateId: 'open_plains', seed, width: size, height: size, playerCount }) : {
@@ -265,6 +268,7 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
     case 'civ_parade': parade(map, players, registry); break;
     case 'slope_march': slopeMarch(map); break;
     case 'siege_battle': siegeBattle(map); break;
+    case 'epic_late_war': layOutEpicWar(map, registry); break;
     case 'naval_clash': navalClash(map); break;
     case 'eco_stress': ecoStress(map); break;
     case 'age_evolution': layOutEvolution(map, registry, players); break;
@@ -287,6 +291,7 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
         for (const { playerId } of players) orders.push({ type: 'debug_set_age', playerId, age: 'imperial' });
       } else if (scenarioId === 'slope_march') startPatrol(engine);
       else if (scenarioId === 'siege_battle') orders.push(...siegeOrders(engine));
+      else if (epicWar) orders.push(...epicWarOrders(engine));
       else if (scenarioId === 'naval_clash') orders.push(...navalOrders(engine));
       else if (scenarioId === 'eco_stress') orders.push(...ecoOrders(engine));
       engine.step(orders);

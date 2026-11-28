@@ -9,7 +9,7 @@ import { connectServer } from './server.mjs';
 
 const supported = ['default', 'lobby', 'techtree', 'home'];
 const screenChecks = ['home', 'main', 'villager', 'narrow', 'lobby', 'techtree'];
-const sandboxChecks = ['civ_parade', 'slope_march', 'siege_battle', 'naval_clash', 'eco_stress', 'ai_watch', 'age_evolution', 'm10a_duel'];
+const sandboxChecks = ['civ_parade', 'slope_march', 'siege_battle', 'epic_late_war', 'naval_clash', 'eco_stress', 'ai_watch', 'age_evolution', 'm10a_duel'];
 const help = `pnpm qa:visual [--url http://127.0.0.1:5173] [--out tools/qa-visual/out]
                [--scenarios home,default,lobby,techtree] [--extra-scenarios civ_parade,slope_march]
                [--only home,main,siege_battle] [--fast | --no-overview] [--serial]
@@ -115,7 +115,10 @@ function showReport(report, reportPath) {
   console.table(report.checks.map(row => ({
     scene: row.name, viewport: row.width + '×' + row.height, result: row.status,
     ms: row.elapsedMs, 'overflow px': row.metrics?.overflowPx ?? '—', FPS: row.metrics?.fps ?? '—',
-    'draws/frame': row.metrics?.drawCallsPerFrame ?? '—',
+    '1% Low FPS': row.metrics?.onePercentLowFps ?? '—', 'P99 ms': row.metrics?.p99FrameMs ?? '—',
+    maxFrameMs: row.metrics?.maxFrameMs ?? '—', 'draws/frame': row.metrics?.drawCallsPerFrame ?? '—',
+    ...(row.metrics?.epicBattle?.end && { 'units (in view/live)': [row.metrics.epicBattle.start, row.metrics.epicBattle.end]
+      .map(s => s.visibleUnits + '/' + s.liveUnits).join(' → ') }),
     ...row.counts, PNG: row.screenshot ? basename(row.screenshot) : '—', ...(row.skipReason && { reason: row.skipReason }),
   })));
   for (const row of report.checks.filter(row => row.status === 'FAIL')) {

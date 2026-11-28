@@ -25,13 +25,18 @@ function river(): MapDocument {
 }
 
 describe('bridge navigation', () => {
-  it('stamps both abutments, leaves a navigable channel underneath and survives the winter cycle', () => {
+  it('stamps both abutments, blocks ship clipping & lateral railing crossing, and survives winter', () => {
     const map = river(), nav = new NavGrid(map);
     expect(nav.isBridgeTile(nav.index(13, 13))).toBe(true);
     expect(nav.isBridgeTile(nav.index(21, 15))).toBe(true);
     expect(nav.isBridgeTile(nav.index(15, 16))).toBe(false);
     expect(nav.isWalkable(17, 14, LAND)).toBe(true);
-    expect(nav.isWalkable(17, 14, WATER)).toBe(true);
+    // Low timber/stone bridges block naval hulls from clipping straight through decks and pilings.
+    expect(nav.isWalkable(17, 14, WATER)).toBe(false);
+    // Lateral bridge railings prevent land units from stepping sideways off/onto the bridge.
+    expect(nav.isStepBlockedByRailing(13, 15, 13, 16)).toBe(true);
+    expect(nav.isStepBlockedByRailing(13, 16, 13, 15)).toBe(true);
+    expect(nav.isStepBlockedByRailing(13, 14, 12, 14)).toBe(false);
     expect(nav.canPlaceBuilding(16, 14, 2, 2)).toBe(false);
     nav.setWinterFreeze(true);
     expect(nav.isWalkable(17, 14, LAND)).toBe(true);

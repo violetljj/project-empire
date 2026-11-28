@@ -18,6 +18,43 @@ describe('spatial neighborhood queries', () => {
     expect(first).toEqual(all.reverse());
   });
 
+  it('overwrites the supplied buffer across dense, single-cell, and empty neighborhoods', () => {
+    const grid = new SpatialHashGrid(100);
+    const out = [999];
+    const ids = Array.from({ length: 80 }, (_, i) => i * 65_537);
+    for (let i = ids.length - 1; i >= 0; i--) grid.insertOrUpdate(ids[i]!, (i % 13 - 4) * 100, 50);
+    expect(grid.queryRadiusInto(200, 50, 650, out)).toBe(out);
+    expect(out).toEqual(ids);
+    const owned = grid.queryRadius(200, 50, 650);
+    grid.remove(ids[0]!);
+    grid.insertOrUpdate(ids[2]!, -400, 50);
+    expect(grid.queryRadiusInto(-400, 50, 0, out)).toEqual(
+      ids.filter((_, i) => i === 2 || i > 0 && i % 13 === 0),
+    );
+    expect(grid.queryRadiusInto(5000, 50, 0, out)).toHaveLength(0);
+    expect(owned).toEqual(ids);
+  });
+
+  it('keeps repeated formation queries isolated from caller edits, moves, removals and rebuilds', () => {
+    const grid = new SpatialHashGrid(100);
+    const all = Array.from({ length: 48 }, (_, i) => i + 1);
+    for (const id of all) grid.insertOrUpdate(id, id % 2 === 0 ? 250 : 350, 250);
+    const out: number[] = [];
+    const checkRange = (expected: number[]) => {
+      for (let i = 0; i < 8; i++) {
+        expect(grid.queryRadiusInto(300, 250, 1, out)).toEqual(expected);
+        out.reverse();
+      }
+    };
+    checkRange(all);
+    grid.insertOrUpdate(48, -10, 250);
+    checkRange(all.slice(0, -1));
+    grid.remove(7);
+    checkRange(all.filter(id => id !== 48 && id !== 7));
+    grid.clear();
+    checkRange([]);
+  });
+
   it('keeps updates and removals consistent across negative, local and far cells', () => {
     const grid = new SpatialHashGrid(100);
     for (const id of [0, 4095, 4096, 1_000_000]) {

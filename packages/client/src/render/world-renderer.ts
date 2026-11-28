@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { FogState, MILLI_TILE, SIM_TICK_MS, TEAM_COLORS, type EntityId, type EntityRenderState,
-  type MapDocument, type RenderSnapshot, type ResourceType } from '@empire/contracts';
+  type MapDocument } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { game } from '../app/game-state.js';
 import { applyAutoGraphicsQuality, getGamePreferences, hasSavedGraphicsPreference, subscribeGamePreferences } from '../app/game-preferences.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { isModelSkin } from '../assets/model-nodes.js';
-import type { GunpowderSound } from '../audio/sound-engine.js';
+import { BattlefieldFeedback, type BattlefieldFeedbackHooks } from './battlefield-feedback.js';
 import { IsometricCameraRig } from './camera-rig.js';
 import { buildTerrainRig, type TerrainRig } from './terrain-builder.js';
 import { NaturalGround } from './natural-ground.js';
@@ -21,6 +21,7 @@ import { fogPaletteUniforms } from './scene-palette.js';
 import { SelectionRings } from './selection-rings.js';
 import { MapScenery } from './map-scenery.js';
 import { isTreeResource } from './cultural-scenery.js';
+import { warmGatherPrograms } from './gather-program-warmup.js';
 import { RallyVisuals } from './rally-visuals.js';
 import { QueuePathVisuals } from './queue-path-visuals.js';
 import { RiverReflections } from './river-reflections.js';
@@ -31,7 +32,7 @@ import { LivingMotion } from './living-motion.js';
 import { NavalVisuals, navalKind } from './naval-visuals.js';
 import { BuildingFoundations, BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
 import { BuildingGhost } from './build-ghost.js';
-import { addMinimapEdict, addMinimapFlare } from './minimap.js';
+import { addMinimapEdict } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx } from './entity-death-fx.js';
 import { ScenerySurface } from './scenery-surface.js';
@@ -56,11 +57,6 @@ import { WallTopArchers } from './wall-top-archers.js';
 
 export type { HoverBadgeInfo } from './vfx-system.js';
 
-const RESOURCE_LABEL_META: Record<ResourceType, { zh: string; color: string }> = {
-  food: { zh: '食物', color: '#e2b87a' }, wood: { zh: '木材', color: '#d99b66' },
-  gold: { zh: '黄金', color: '#fde047' }, stone: { zh: '石材', color: '#e2e8f0' },
-};
-
 const parchment = new THREE.Color('#f9edc8');
 const neutralRing = new THREE.Color('#e4c281'), unitRing = new THREE.Color('#f4d48a'), hoverRingColor = new THREE.Color(0xc4d0b0);
 const teamRings = TEAM_COLORS.map(color => new THREE.Color(color).lerp(parchment, .55));
@@ -83,8 +79,7 @@ export class WorldRenderer {
   private readonly wallArchers: WallTopArchers;
   private readonly naval: NavalVisuals & { recoil?(root: THREE.Group, intensity: number): void };
   private readonly walls: WallBatches;
-  private readonly soundPoint = new THREE.Vector3();
-  private readonly flareColor = new THREE.Color();
+  private readonly feedback: BattlefieldFeedback;
   private readonly budget = new RenderBudget();
   private readonly deferred = new DeferredVisuals();
   private readonly prepareStream = (old: EntityVisualNode) => {
@@ -140,10 +135,10 @@ export class WorldRenderer {
   private pendingGameTime = 0;
   private pendingFrameTime = 0;
 
-  onDepositFeedback?: (resource: ResourceType, amount: number) => void;
-  onWorkTickFeedback?: (kind: 'wood' | 'mine' | 'food' | 'build') => void;
-  onCombatHitFeedback?: (kind: 'sword' | 'arrow' | 'siege') => void;
-  onGunpowder?: (kind: GunpowderSound) => void;
+  onDepositFeedback?: BattlefieldFeedbackHooks['onDepositFeedback'];
+  onWorkTickFeedback?: BattlefieldFeedbackHooks['onWorkTickFeedback'];
+  onCombatHitFeedback?: BattlefieldFeedbackHooks['onCombatHitFeedback'];
+  onGunpowder?: BattlefieldFeedbackHooks['onGunpowder'];
 
   constructor(canvas: HTMLCanvasElement, private readonly map: MapDocument,
     private readonly assets: AssetManager, private readonly registry: ContentRegistry) {
@@ -190,6 +185,10 @@ export class WorldRenderer {
     this.vfx = new TownVfx(this.scene, this.terrain.fogTexture);
     this.combatJuice = new CombatJuice(this.scene, this.terrain, this.cameraRig, this.vfx, map);
     this.turrets = new TurretVisuals(assets, this.sceneryFog, this.vfx);
+    this.feedback = new BattlefieldFeedback({
+      map, registry, nodes: this.entityNodes, index: this.index, terrain: this.terrain, camera: this.cameraRig.camera,
+      vfx: this.vfx, turrets: this.turrets, combatJuice: this.combatJuice, readability: this.perf.readability, hooks: this,
+    });
     this.abilityFx = new AbilityFx(this.scene, this.terrain, this.vfx, (x, z) => addMinimapEdict(this.map, x, z));
     this.evolution = new EvolutionVisuals(registry, assets, this.sceneryFog, this.post, this.vfx);
 
@@ -299,27 +298,18 @@ export class WorldRenderer {
     this.buildGhost.syncSnapshot(snapshot);
     this.queuePaths.sync(snapshot, selectedIds);
     this.index.update(snapshot, this.registry);
-    this.vfx.syncProjectiles(snapshot, this.projectileImpact, this.terrain.getWaterHeightAtWorld);
+    this.vfx.syncProjectiles(snapshot, this.feedback.projectileImpact, this.terrain.getWaterHeightAtWorld);
     this.combatJuice.sync(snapshot);
 
     this.deferred.begin(snapshot, selectedIds);
     for (const e of snapshot.entities) this.syncEntity(e, snapshot, selectedIds, ticks, fresh, false);
-
-    for (const event of snapshot.events) {
-      if (fresh && event.type === 'entity_died' && snapshot.detonatedIds?.has(event.entityId))
-        this.selfDestructBlast(event);
-      if (event.type === 'map_flare') {
-        const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE;
-        const color = TEAM_COLORS[this.index.players.get(event.playerId)?.colorIndex ?? 0] ?? '#e4c281';
-        const y = this.terrain.getWaterHeightAtWorld(x, z);
-        this.vfx.spawnMapFlare(x, y, z, this.flareColor.set(color).getHex());
-        addMinimapFlare(this.map, x, z, color);
-      } else if (event.type === 'tribute_sent' && (event.fromPlayerId === snapshot.viewerPlayerId || event.toPlayerId === snapshot.viewerPlayerId)) {
-        const center = snapshot.entities.find(e => e.ownerId === snapshot.viewerPlayerId && e.defId === 'town_center');
-        const node = center && this.entityNodes.get(center.id);
-        if (node?.fog.state === FogState.VISIBLE) this.vfx.spawnTradeCoins(node.targetPos.x, node.targetPos.y + node.modelHeight * 0.7, node.targetPos.z);
-      }
+    if (this.index.generation === 1) {
+      const worker = snapshot.entities.find(e => this.entityNodes.get(e.id)?.villager);
+      if (worker) warmGatherPrograms(this.map, worker, this.buildGhost.group, this.assets, this.sceneryFog,
+        object => this.post.compileBeauty(object));
     }
+
+    this.feedback.events(snapshot, fresh);
     for (const node of this.entityNodes.values()) {
       if (node.seen === this.index.generation) continue;
       const id = node.entity.id;
@@ -338,6 +328,7 @@ export class WorldRenderer {
       this.walls.untrack(node.root);
       const death = reason === 'entity_died' && (node.entity.kind === 'unit' || node.motion.isAnimal) ? node.motion.deathClip : undefined;
       if (reason === 'entity_died' && (node.entity.kind === 'unit' || death)) {
+        node.root.trackUnitFall(node.model, death);
         this.deaths.startUnit(node.root, node.model, node.motion.mixer, death, node.surface, () => this.releaseNode(node));
       } else if (reason === 'entity_died' && node.building) {
         this.deaths.startBuilding(node.root, node.building, () => this.releaseNode(node));
@@ -351,24 +342,7 @@ export class WorldRenderer {
         this.releaseNode(node);
       }
     }
-    if (fresh && snapshot.muzzleFlashes) {
-      for (const flash of snapshot.muzzleFlashes) {
-        const x = flash.x / MILLI_TILE, z = flash.y / MILLI_TILE;
-        const source = this.entityNodes.get(flash.sourceId);
-        const ship = flash.kind === 'ship', height = source?.modelHeight ?? 1;
-        const surface = ship ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z);
-        const y = surface + height * (ship ? .28 : flash.kind === 'cannon' ? .52 : .67);
-        if (flash.kind === 'matchlock') {
-          this.vfx.spawnMatchlock(x, y, z, flash.yaw);
-          this.gunpowderSound('matchlock', x, y, z);
-        } else {
-          this.vfx.spawnCannonVolley(x, y, z, flash.yaw, flash.rounds, source?.cullRadius ?? .8,
-            ship ? source?.currentYaw : undefined, source?.model);
-        }
-        if (ship && source) this.naval.recoil?.(source.root, Math.min(1.4, .7 + flash.rounds * .2));
-        if (source?.inView) source.motion.strike();
-      }
-    }
+    if (fresh) this.feedback.muzzleFlashes(snapshot, this.naval);
     this.wallArchers.place(this.entityNodes);
     this.vfx.syncTactics(snapshot, this.entityNodes, this.terrain.getWaterHeightAtWorld);
     this.abilityFx.sync(snapshot, this.entityNodes);
@@ -430,28 +404,7 @@ export class WorldRenderer {
     if (visible && !wasVisible && isTreeResource(e.defId) && !e.resourceFelled)
       this.atmosphere.shadeWoodland(wx, wz, Math.min(2.2, node.cullRadius));
     const previous = node.entity;
-    const amount = previous.carryAmount ?? 0;
-    if (visible && e.ownerId === this.viewerPlayerId && previous.action === 'returning' && amount > 0 && !e.carryAmount && previous.carryType) {
-      const meta = RESOURCE_LABEL_META[previous.carryType];
-      this.vfx.spawnFloatingLabel(wx, wy + 1.1, wz, `+${amount} ${meta.zh}`, meta.color, 'deposit');
-      this.onDepositFeedback?.(previous.carryType, amount);
-    }
-    if (wasVisible && visible && (e.kind !== 'resource' || node.motion.isAnimal && !e.resourceFelled) && e.hp < previous.hp && e.hp > 0) {
-      node.surface.hit();
-      node.motion.flinch(THREE.MathUtils.clamp(.45 + 2 * (previous.hp - e.hp) / e.maxHp, .45, 1.15));
-      const radius = Math.max(0.85, (e.footprintTilesX ?? 1) / 2, (e.footprintTilesY ?? 1) / 2);
-      if (!this.index.hasImpact(wx, wz, radius) && this.perf.readability.emit()) {
-        this.vfx.spawnCombatHit(wx, wy + Math.min(0.65, node.modelHeight / 2), wz, 'sword');
-        this.onCombatHitFeedback?.('sword');
-      }
-    }
-    if (e.action === 'trading' && visible) {
-      if (this.index.tradeStop(node, e, this.registry)) this.vfx.spawnTradeCoins(wx, wy + .35, wz);
-    }
-    else if (previous.action === 'trading' && e.action !== 'trading') {
-      node.tradeHome = undefined;
-      node.tradeOnReturn = false;
-    }
+    this.feedback.entityDelta(node, e, wx, wy, wz, wasVisible, visible, this.viewerPlayerId);
     node.entity = e;
     if (node.resource) {
       const firstCut = visible && wasVisible && e.resourceFelled && !node.resource.isFelled;
@@ -494,44 +447,6 @@ export class WorldRenderer {
     node.selectionRing.visible = isSelected;
     if (this.hoveredEntityId === e.id) this.entityFrame.showHover(node, this.rings, this.viewerPlayerId, this.index.players);
   };
-
-  private readonly projectileImpact = (x: number, z: number, kind: 'arrow' | 'siege' | 'cannonball' | 'fire_stream'): void => {
-    this.index.impacts.push(x, z);
-    const tile = this.map.terrain[Math.floor(z) * this.map.width + Math.floor(x)];
-    const y = this.terrain.getWaterHeightAtWorld(x, z);
-    if ((kind === 'fire_stream' || kind === 'cannonball') && (tile === 'deep_water' || tile === 'shallow_water')) {
-      this.vfx.naval.impact(x, y, z, kind);
-      if (kind === 'cannonball') this.vfx.spawnSmokePuff(x, y + .22, z, 'powder');
-      this.gunpowderSound(kind === 'fire_stream' ? 'greek_fire' : 'water_hit', x, y, z);
-      return;
-    }
-    if (kind === 'fire_stream') {
-      this.turrets.impact(x, y, z);
-      this.vfx.naval.landFire(x, y, z);
-      this.gunpowderSound('greek_fire', x, y, z);
-      return;
-    }
-    if (kind === 'cannonball' || kind === 'siege') this.combatJuice.impact(x, z, kind);
-    const normal = kind === 'cannonball' ? this.terrain.getNormalAtWorld(x, z, this.groundNormal) : undefined;
-    this.vfx.spawnCombatHit(x, y + .21, z, kind, normal);
-    this.onCombatHitFeedback?.(kind === 'cannonball' ? 'siege' : kind);
-  };
-
-  private gunpowderSound(kind: GunpowderSound, x: number, y: number, z: number): void {
-    const point = this.soundPoint.set(x,y,z).project(this.cameraRig.camera);
-    if (Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1 && Math.abs(point.z) <= 1) this.onGunpowder?.(kind);
-  }
-
-  private selfDestructBlast(event: Extract<RenderSnapshot['events'][number], {type:'entity_died'}>): void {
-    const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE, y = this.terrain.getWaterHeightAtWorld(x,z);
-    if (event.defId === 'demolition_raft') {
-      this.vfx.naval.raftBlast(x, y, z);
-      this.gunpowderSound('raft_blast', x, y, z);
-      return;
-    }
-    this.vfx.spawnPetardBlast(x,y,z,this.terrain.getNormalAtWorld(x,z,this.groundNormal));
-    this.gunpowderSound('petard', x,y,z);
-  }
 
   private releaseNode(node: EntityVisualNode): void {
     if (node.root.visible && node.fog.state === FogState.VISIBLE) this.lighting.invalidateShadows();
@@ -681,39 +596,6 @@ export class WorldRenderer {
       this.hoveredEntityId, hoverBadge && this.entityNodes.get(hoverBadge.entityId));
   }
 
-  private spawnFootstep(node: EntityVisualNode): void {
-    const x = node.root.position.x - Math.sin(node.currentYaw) * 0.14;
-    const z = node.root.position.z - Math.cos(node.currentYaw) * 0.14;
-    const tile = Math.floor(z) * this.map.width + Math.floor(x);
-    const shallow = this.map.terrain[tile] === 'shallow_water' || !!node.onIce;
-    const water = shallow && (this.seasons?.iceCover ?? 0) < .6;
-    const ground = shallow ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z);
-    const heavy = node.entity.chargeReady || (node.entity.garrisonCount ?? 0) > 0;
-    this.vfx.spawnFootstep(x, ground, z, water, node.currentYaw, heavy);
-  }
-
-  private updateWorkFx(node: EntityVisualNode, dt: number): void {
-    const { action, interactTargetId, carryType, ownerId } = node.entity;
-    if (action !== 'building' && action !== 'repairing' && action !== 'gathering') return;
-    node.workFxTimer -= dt;
-    if (node.workFxTimer > 0) return;
-    node.workFxTimer = 0.82;
-    const target = interactTargetId !== undefined ? this.entityNodes.get(interactTargetId) : undefined;
-    const resource = (target && this.registry.entities.get(target.entity.defId)?.resourceNode?.resourceType) ?? carryType;
-    if (action === 'gathering' && !resource && !target?.resource) return;
-    node.motion.strike();
-    const { x, y, z } = node.root.position;
-    const reachX = Math.sin(node.currentYaw) * 0.42, reachZ = Math.cos(node.currentYaw) * 0.42;
-    const kind = action === 'building' ? 'build' : action === 'repairing' ? 'repair'
-      : resource === 'wood' || resource === 'food' ? resource : 'mine';
-    if (action === 'gathering' && target?.resource && target.fog.state === FogState.VISIBLE) {
-      target.resource.hit(node.root.position);
-    } else if (this.perf.readability.emit()) {
-      this.vfx.spawnWorkBurst(x + reachX, y + 0.35, z + reachZ, kind);
-    }
-    if (ownerId === this.viewerPlayerId) this.onWorkTickFeedback?.(kind === 'repair' ? 'build' : kind);
-  }
-
   renderFrame(dtSec: number): void {
     const frameStart = performance.now();
     const realDt = this.lastFrameStart === undefined ? 0 : (frameStart - this.lastFrameStart) / 1000;
@@ -727,7 +609,7 @@ export class WorldRenderer {
     if (this.post.presentCached(this.budget.modalOpen)) return;
     const info = this.renderer.info;
     info.reset?.();
-    if (this.perf.sample(realDt, !document.hidden && !this.budget.modalOpen)) this.applyEffectiveQuality(false);
+    if (this.perf.sample(realDt, !document.hidden && !this.budget.modalOpen, this.entityFrame.visibleUnitCount)) this.applyEffectiveQuality(false);
     const gameDt = this.pendingGameTime, frameDt = this.pendingFrameTime;
     this.pendingGameTime = this.pendingFrameTime = 0;
     this.elapsedSec += gameDt;
@@ -749,13 +631,14 @@ export class WorldRenderer {
     const alpha = THREE.MathUtils.clamp((performance.now() - this.lastSnapshotTime) / this.snapshotIntervalMs, 0, 1);
     this.entityFrame.begin(alpha, this.elapsedSec, frameDt, gameDt, cull, this.seasons, this.perf.tier);
     const nodes = this.entityFrame.nodes(this.entityNodes);
+    if (cull) this.scene.userData.visibleUnitCount = this.entityFrame.visibleUnitCount;
     this.perf.readability.begin(this.entityFrame.visibleUnitCount);
     for (const node of nodes) {
       const entered = !node.inView;
-      if (this.entityFrame.update(node) && this.perf.readability.emit()) this.spawnFootstep(node);
+      if (this.entityFrame.update(node) && this.perf.readability.emit()) this.feedback.footstep(node, this.seasons?.iceCover ?? 0);
       if (entered && node.inView) this.deferred.entered(node, this.assets);
       if (gameDt > 0 && node.inView && node.fog.state === FogState.VISIBLE &&
-          !node.waterborne && node.entity.kind === 'unit' && !node.isTranslating) this.updateWorkFx(node, gameDt);
+          !node.waterborne && node.entity.kind === 'unit' && !node.isTranslating) this.feedback.work(node, gameDt, this.viewerPlayerId);
     }
     this.naval.frame(this.elapsedSec, gameDt);
     this.abilityFx.update(gameDt);

@@ -7,6 +7,17 @@ import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 import type { FogSubject } from './scenery-fog.js';
 
 export const enum EntityVisibility { Hidden, ShadowOnly, InView }
+type PoseStride = 1 | 2 | 3 | 4 | 6 | 8;
+interface PoseBudget { near: number; middle: number; middleStride: PoseStride; farStride: PoseStride }
+// Cutoffs are ranks from the centre of the orthographic view.
+const normalCrowds: readonly [PoseBudget, PoseBudget, PoseBudget] = [
+  { near: 24, middle: 70, middleStride: 2, farStride: 3 },
+  { near: 18, middle: 56, middleStride: 3, farStride: 4 },
+  { near: 12, middle: 44, middleStride: 3, farStride: 6 },
+];
+const largeCrowdRelief: PoseBudget = { near: 12, middle: 44, middleStride: 4, farStride: 8 };
+const strongRelief: PoseBudget = { near: 8, middle: 32, middleStride: 3, farStride: 6 };
+const strongCrowdRelief: PoseBudget = { near: 8, middle: 32, middleStride: 4, farStride: 8 };
 
 // The world scene has a fixed identity transform. Only a changed actor needs
 // to propagate its matrices to its meshes, sockets and bones.
@@ -15,14 +26,29 @@ export class EntityGroup extends THREE.Group {
   matrixVersion = 0;
   retiring = false;
   frameVisibility = EntityVisibility.Hidden;
-  crowdStride: 0 | 1 | 2 | 3 = 0;
+  crowdStride: 0 | PoseStride = 0;
   centerDistanceSq = 0;
   contactShadowOnly = false;
+  private fall?: { model: THREE.Group; clip?: THREE.AnimationAction; pose: number; height: number };
 
   invalidateMatrix(): void { this.matrixDirty = true; }
 
+  trackUnitFall(model: THREE.Group, clip?: THREE.AnimationAction): void {
+    this.fall = { model, clip, pose: NaN, height: NaN };
+    this.invalidateMatrix();
+  }
+
   override updateMatrixWorld(force?: boolean): void {
-    if (!this.visible || (!force && !this.matrixDirty && !this.retiring)) return;
+    if (!this.visible) return;
+    // Unit deaths linger at the final pose, then sink. Buildings still animate their collapsing parts.
+    const fall = this.fall;
+    if (fall) {
+      const pose = fall.clip?.time ?? fall.model.rotation.z;
+      if (fall.pose !== pose || fall.height !== this.position.y) this.matrixDirty = true;
+      fall.pose = pose;
+      fall.height = this.position.y;
+    }
+    if (!force && !this.matrixDirty && (!this.retiring || fall)) return;
     super.updateMatrixWorld(true);
     this.matrixVersion++;
     this.matrixDirty = false;
@@ -59,10 +85,21 @@ export class RenderBudget {
   private previousTargetZ = NaN;
   distant = false;
   contactOnly = false;
+  private density: 0 | 1 | 2 = 0;
   private readonly lobby = document.getElementById('skirmish-lobby-modal') as HTMLDialogElement | null;
   private readonly tree = document.getElementById('tech-tree-modal') as HTMLDialogElement | null;
 
   get modalOpen(): boolean { return !!(this.lobby?.open || this.tree?.open); }
+
+  /** Protect the screen centre; hysteresis keeps actors at the edge from flipping the whole crowd's cadence. */
+  poseBudget(visibleUnits: number, tier: number): Readonly<PoseBudget> {
+    if (visibleUnits > 240 || (this.density === 2 && visibleUnits >= 216)) this.density = 2;
+    else if (visibleUnits > 120 || (this.density > 0 && visibleUnits >= 108)) this.density = 1;
+    else this.density = 0;
+    if (tier === 2) return this.density === 2 ? strongCrowdRelief : strongRelief;
+    if (tier === 1 && this.density === 2) return largeCrowdRelief;
+    return normalCrowds[this.density];
+  }
 
   uploadDeadline(target: THREE.Vector3, frameStart: number, dt: number): number {
     const still = target.x === this.previousTargetX && target.z === this.previousTargetZ;
@@ -123,13 +160,16 @@ export class RenderBudget {
     return span < this.frustumHeight * .065 ? 2 : 1;
   }
 
-  visibility(foot: THREE.Vector3, radius: number, height: number): EntityVisibility {
+  visibility(foot: THREE.Vector3, radius: number, height: number, from?: THREE.Vector3, castsShadow = true): EntityVisibility {
     let visible = EntityVisibility.InView;
     for (let i = 0; i < 6; i++) {
       const reach = this.reach[i]!;
-      const extent = this.frustum.planes[i]!.distanceToPoint(foot) + radius * reach.across;
+      const plane = this.frustum.planes[i]!;
+      // Bound the interpolated path until the next snapshot, including a unit crossing a screen edge.
+      const distance = plane.distanceToPoint(foot);
+      const extent = (from ? Math.max(distance, plane.distanceToPoint(from)) : distance) + radius * reach.across;
       if (extent + height * reach.up < 0) {
-        if (extent + height * reach.shadow < -4) return EntityVisibility.Hidden;
+        if (!castsShadow || extent + height * reach.shadow < -4) return EntityVisibility.Hidden;
         visible = EntityVisibility.ShadowOnly;
       }
     }

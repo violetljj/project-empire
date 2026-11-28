@@ -151,7 +151,9 @@ export function civDistrict(frame: AIFrame, plan: StrategyPlan): Project | undef
   } else if (aura.goldPerNearbyDistinctBuilding) {
     const add = diversify(frame, hub, radius2);
     if (add) project = { def: add, anchor: hub };
-  } else if (copies.length < profile.uniqueBuildingTargetCount) {
+  } else if (frame.view.age !== 'dark' && copies.length < profile.uniqueBuildingTargetCount) {
+    // A single hub serves the opening workforce. Reinvest in another district
+    // once the first age transition has funded the town's growth.
     if (aura.networkScalePerCopyPct && workers.length >= 3 * (copies.length + 1)) {
       const districts = [...frame.own, ...frame.view.visibleResources].filter(e => {
         const d = frame.defs.get(e.defId);

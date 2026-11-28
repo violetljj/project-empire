@@ -24,12 +24,12 @@ export function hullSeparationRadius(def: EntityDef): number {
   return waterOnly ? Math.trunc(base * 165 / 100) : base;
 }
 
-// A tile and a finite segment are convex. If their bounding boxes overlap, the
-// segment normal is the only remaining separating axis. Outside the tile, a
-// closest pair is an endpoint and a face, or the supporting corner and segment.
-function clearsTile(ax: number, ay: number, dx: number, dy: number, lengthSq: number,
-                    left: number, top: number, r2: number): boolean {
-  const lx = left - ax, ly = top - ay, hx = lx + MILLI_TILE, hy = ly + MILLI_TILE;
+// A tile (or degenerate railing segment) and a finite segment are convex. If their bounding
+// boxes overlap, the segment normal is the only remaining separating axis. Outside the box,
+// a closest pair is an endpoint and a face, or the supporting corner and segment.
+function clearsBox(ax: number, ay: number, dx: number, dy: number, lengthSq: number,
+                   left: number, top: number, right: number, bottom: number, r2: number): boolean {
+  const lx = left - ax, ly = top - ay, hx = right - ax, hy = bottom - ay;
   const gapX = Math.max(lx - Math.max(dx, 0), Math.min(dx, 0) - hx, 0);
   const gapY = Math.max(ly - Math.max(dy, 0), Math.min(dy, 0) - hy, 0);
   if (gapX * gapX + gapY * gapY >= r2) return true;
@@ -56,9 +56,33 @@ function clearsTile(ax: number, ay: number, dx: number, dy: number, lengthSq: nu
     BigInt(cross) ** 2n >= BigInt(r2) * BigInt(lengthSq));
 }
 
+function clearsTile(ax: number, ay: number, dx: number, dy: number, lengthSq: number,
+                    left: number, top: number, r2: number): boolean {
+  return clearsBox(ax, ay, dx, dy, lengthSq, left, top, left + MILLI_TILE, top + MILLI_TILE, r2);
+}
+
+function clearsBridgeRailings(nav: NavGrid, a: Vec2i, b: Vec2i, radius: number, mask: number, team?: number, excludedTiles?: ReadonlySet<number>): boolean {
+  if (!nav.canTravel(a, b, mask, team, excludedTiles)) return false;
+  // Sweep against exact axis-aligned railing segments so units never clip bridge railing corners
+  // on approach or slide over lateral railings into adjacent water/shore.
+  const railRadius = Math.min(radius, 480);
+  const r2 = railRadius * railRadius;
+  const dx = b.x - a.x, dy = b.y - a.y, lengthSq = dx * dx + dy * dy;
+  for (const seg of nav.railingSegments) {
+    if (!clearsBox(a.x, a.y, dx, dy, lengthSq, seg.left, seg.top, seg.right, seg.bottom, r2)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function clearSweep(nav: NavGrid, a: Vec2i, b: Vec2i, profile: TravelProfile): boolean {
   const { mask, team, radius, excludedTiles } = profile;
   if (radius === 0) return nav.canTravel(a, b, mask, team, excludedTiles);
+  if (nav.hasBridgeRailings && (mask & PassabilityDomain.AIR) === 0 &&
+      nav.segmentTouchesBridgeRailing(a, b) && !clearsBridgeRailings(nav, a, b, radius, mask, team, excludedTiles)) {
+    return false;
+  }
   const x0 = milliToTile(Math.min(a.x, b.x) - radius), x1 = milliToTile(Math.max(a.x, b.x) + radius);
   const y0 = milliToTile(Math.min(a.y, b.y) - radius), y1 = milliToTile(Math.max(a.y, b.y) + radius);
   if (x1 - x0 <= 1 && y1 - y0 <= 1) {

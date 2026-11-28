@@ -86,15 +86,18 @@ export class EntityFrame {
     if (node.fog.state === FogState.UNEXPLORED) return EntityVisibility.Hidden;
     const armed = node.entity.turretUpgrade || node.entity.pendingTurretUpgrade;
     const height = node.modelHeight + (armed ? 1.6 : node.building ? .9 : 0);
-    return this.budget.visibility(node.targetPos, node.cullRadius, height);
+    const from = this.alpha < 1 && node.prevPos && !node.targetPos.equals(node.prevPos) ? node.prevPos : undefined;
+    const casts = !node.root.contactShadowOnly || !(this.budget.contactOnly || this.crowded);
+    return this.budget.visibility(node.targetPos, node.cullRadius, height, from, casts);
   }
 
   private readonly collect = (node: EntityVisualNode) => {
     const { root, entity } = node;
     root.frameVisibility = this.visibility(node);
-    root.crowdStride = 0;
     // Include departures so update() releases their pose and hides the old shadow.
-    if (root.frameVisibility !== EntityVisibility.Hidden || root.visible || node.inView) this.visit[this.visitCount++] = node;
+    if (root.frameVisibility === EntityVisibility.Hidden && !root.visible && !node.inView) return;
+    root.crowdStride = 0;
+    this.visit[this.visitCount++] = node;
     if (root.frameVisibility !== EntityVisibility.Hidden && !this.trackedModels.has(node)) this.cacheBoneUploads(node);
     if (root.frameVisibility !== EntityVisibility.InView || node.fog.state !== FogState.VISIBLE || entity.kind !== 'unit') return;
     this.visibleUnits++;
@@ -129,7 +132,7 @@ export class EntityFrame {
     this.tier = tier;
     this.prepared = false;
     if (this.cull) this.renderedCount = this.candidateCount = this.visitCount = this.visibleUnits = 0;
-    this.phase = (this.phase + 1) % 6; // Both two-frame and three-frame cohorts repeat here.
+    this.phase = (this.phase + 1) % 24; // All 2/3/4/6/8-frame cohorts divide this cycle.
     this.seasons = seasons;
     const ice = seasons?.iceCover ?? 0;
     this.iceChanged = this.ice !== ice;
@@ -143,15 +146,14 @@ export class EntityFrame {
     const crowd = this.candidates;
     crowd.length = this.candidateCount;
     this.visit.length = this.visitCount;
-    const near = this.tier === 2 ? 8 : 24;
-    const middle = this.tier === 2 ? 32 : 70;
+    const { near, middle, middleStride, farStride } = this.budget.poseBudget(this.visibleUnits, this.tier);
     if (crowd.length > near) {
       for (const node of crowd) node.root.centerDistanceSq = this.budget.screenDistanceSq(node.targetPos, node.modelHeight);
       partitionAt(crowd, 0, crowd.length - 1, near);
       if (crowd.length > middle) partitionAt(crowd, near, crowd.length - 1, middle);
       for (let i = 0; i < crowd.length; ++i) {
         const node = crowd[i]!;
-        node.root.crowdStride = i < near ? 1 : i < middle ? 2 : 3;
+        node.root.crowdStride = i < near ? 1 : i < middle ? middleStride : farStride;
       }
     }
     this.prepared = true;
@@ -195,9 +197,11 @@ export class EntityFrame {
     }
     if (!node.inView && wasInView) motion.hidePose();
     if (!root.visible) return false;
-    if ((node.contactShadow || node.waterborne) && entity.kind === 'unit') {
+    if (this.cull && (node.contactShadow || node.waterborne) && entity.kind === 'unit') {
       // On water the existing waterline batch anchors the hull instead of a terrain stamp.
-      const suppress = this.tier === 2 || !!node.contactShadow && entity.mountedOnWallId === undefined &&
+      const farCrowd = root.crowdStride >= 4 && !node.selectionRing?.visible && !node.hoverRing?.visible &&
+        entity.mountedOnWallId === undefined;
+      const suppress = this.tier === 2 || farCrowd || !!node.contactShadow && entity.mountedOnWallId === undefined &&
         (this.budget.contactOnly || this.budget.distant || this.crowded) && node.cullRadius <= 1.65 && node.modelHeight <= 2.8;
       const parts = node.fog.parts;
       if (suppress) {
@@ -258,10 +262,9 @@ export class EntityFrame {
     }
     if (!node.inView) return false;
     let stride: number = root.crowdStride || (this.budget.distant ? this.budget.poseStride(node.cullRadius, node.modelHeight) : 1);
-    if (this.tier === 2 && entity.kind === 'unit') {
-      // Keep hero/selection feedback responsive, and spend pose samples on the screen centre first.
-      if (node.selectionRing?.visible || entity.action === 'dead') stride = 1;
-      else if (stride > 1) stride = stride === 2 ? 3 : 6;
+    if (entity.kind === 'unit') {
+      if (node.selectionRing?.visible || node.hoverRing?.visible || entity.action === 'dead') stride = 1;
+      else if (!root.crowdStride && this.tier === 2 && stride > 1) stride = stride === 2 ? 3 : 6;
     }
     const due = stride === 1 || (entity.id + this.phase) % stride === 0;
     const footstep = motion.animated ? motion.frame(entity, distance, this.frameDt, this.gameDt, normal, due) : undefined;

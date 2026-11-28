@@ -1,6 +1,9 @@
 import { join } from 'node:path';
 import * as probes from './probes.mjs';
 
+// The two full armies can take longer to instantiate on a cold GPU. Boot is outside the timing window.
+const bootBudget = id => id === 'epic_late_war' ? 45_000 : 20_000;
+
 async function verifySandboxUrl(page, id) {
   const active = await page.evaluate(() => {
     const drawer = document.querySelector('#dev-drawer');
@@ -11,7 +14,8 @@ async function verifySandboxUrl(page, id) {
 }
 
 async function switchSandbox(page, id, url, checks) {
-  const switched = await page.evaluate(async id => {
+  const budget = bootBudget(id);
+  const switched = await page.evaluate(async ({ id, budget }) => {
     const button = document.querySelector(`#dev-drawer button[data-scenario="${id}"]`);
     const map = document.querySelector('#map-name');
     if (!button || !map) return false;
@@ -20,7 +24,7 @@ async function switchSandbox(page, id, url, checks) {
     button.click();
     // The button switches immediately. The map name is written only when the new
     // simulation worker sends its ready snapshot and the renderer has bound that map.
-    const deadline = performance.now() + 20_000;
+    const deadline = performance.now() + budget;
     do {
       const currentMap = map.textContent.trim();
       // Some drawer labels are abbreviated. The recorded worker snapshot identifies
@@ -31,9 +35,9 @@ async function switchSandbox(page, id, url, checks) {
       await new Promise(resolve => setTimeout(resolve, 50));
     } while (performance.now() < deadline);
     throw new Error('Sandbox did not load: ' + id);
-  }, id);
+  }, { id, budget }, budget + 10_000);
   if (!switched) await page.goto(url);
-  await checks.waitForGame(page);
+  await checks.waitForGame(page, 'main', budget);
   if (!switched) await verifySandboxUrl(page, id);
   return switched ? 'scenario-control' : 'url';
 }
@@ -107,7 +111,7 @@ export async function captureGroup(browser, group, report, out, checks = probes)
             unsubscribe = page.onIssue(issue => current.issues.push(issue));
             await checks.installProbes(page);
             await page.goto(row.url);
-            await checks.waitForGame(page, state);
+            await checks.waitForGame(page, state, bootBudget(extra));
           } catch (error) {
             skipReason = isTimeout(error) ? 'startup timeout; skipped' : 'startup failed; skipped';
             throw error;

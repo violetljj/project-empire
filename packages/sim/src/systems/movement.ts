@@ -1,4 +1,4 @@
-import { PassabilityDomain, type EntityDef, type EntityId, type PlayerId, type Vec2i } from '@empire/contracts';
+import { MILLI_TILE, PassabilityDomain, type EntityDef, type EntityId, type PlayerId, type Vec2i } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { SpatialHashGrid, StateHasher, atan2MilliDeg, distMilli, milliToTile, tileToMilliCenter } from '@empire/math';
 import { clearSweep, exitPoint, hullSeparationRadius, standingPoint, type TravelProfile } from '../nav/clearance.js';
@@ -11,7 +11,7 @@ import { resolveContacts, restingPush } from '../nav/contact.js';
 import { recoverMotion, reachedMarchSlot, RecoveryFrame, toward, type Motion } from '../nav/motion-recovery.js';
 import { workApproach, workTargetId, type WorkCrews } from '../nav/work-approach.js';
 import { terrainVelocity, yieldToTraffic } from '../nav/yield-motion.js';
-import { OrcaSolver, type OrcaAgent } from '../nav/orca.js';
+import { OrcaSolver, type ContactNeighbors, type OrcaAgent } from '../nav/orca.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { abilityEffects, edictEffects } from './abilities-edicts.js';
 import { computeInteractReach, isWithinInteractReach } from './economy.js';
@@ -43,17 +43,17 @@ interface FrameAgent extends OrcaAgent {
   noRestingPush: boolean;
   stalled: boolean;
   approacher?: Approacher;
+  contacts?: ContactNeighbors;
 }
 
 // A resting body outside every changed disc's old and new bounds has exactly the same
 // penetration sum as last frame. Mark its swept bounding rectangle conservatively.
-const CONTACT_CELL = 4000;
 function markContactCells(cells: Uint8Array, ax: number, ay: number, bx: number, by: number,
                           reach: number, stride: number, rows: number): void {
-  const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach) / CONTACT_CELL));
-  const x1 = Math.min(stride - 1, Math.floor((Math.max(ax, bx) + reach) / CONTACT_CELL));
-  const y0 = Math.max(0, Math.floor((Math.min(ay, by) - reach) / CONTACT_CELL));
-  const y1 = Math.min(rows - 1, Math.floor((Math.max(ay, by) + reach) / CONTACT_CELL));
+  const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach) / MILLI_TILE));
+  const x1 = Math.min(stride - 1, Math.floor((Math.max(ax, bx) + reach) / MILLI_TILE));
+  const y0 = Math.max(0, Math.floor((Math.min(ay, by) - reach) / MILLI_TILE));
+  const y1 = Math.min(rows - 1, Math.floor((Math.max(ay, by) + reach) / MILLI_TILE));
   for (let cy = y0; cy <= y1; cy++) {
     for (let cx = x0; cx <= x1; cx++) cells[cy * stride + cx] = 1;
   }
@@ -120,13 +120,24 @@ function approach(ctx: MovementContext, e: SimEntity, target: Vec2i, p: TravelPr
   return [];
 }
 
+// A failed route on an empty map of mobile bodies also fails with any crew reservations.
+// Keep the proof only while the worker, deposit, travel profile and terrain match.
+interface FailedWorkRoute {
+  x: number; y: number; target: SimEntity; tx: number; ty: number; def: EntityDef;
+  revision: number; mask: number; radius: number; team?: number; blocked?: boolean;
+}
+const noWorkers = new SpatialHashGrid();
+const noReservations: WorkCrews = new Map();
+
 export class MovementSystem {
+  private readonly failedWork = new WeakMap<SimEntity, FailedWorkRoute>();
   private readonly orca = new OrcaSolver();
   private readonly dockingOrca = new OrcaSolver();
   private readonly deployment = new DeploymentPlanner();
   private traffic?: ChokeTraffic;
   private readonly memory = new Map<number, FrameAgent>();
   private readonly agents = new Map<number, FrameAgent>();
+  private readonly indexed: (FrameAgent | undefined)[] = [];
   private readonly profiles = new Map<number, TravelProfile>();
   private readonly frame: FrameAgent[] = [];
   private readonly mobiles: SimEntity[] = [];
@@ -138,6 +149,9 @@ export class MovementSystem {
   private readonly crewLists: EntityId[][] = [];
   private contactCells = new Uint8Array(0);
   private lastRadius = 0;
+  private readonly restingIds: number[] = [];
+  private readonly contactNeighbors = (id: number) => this.agents.get(id)?.contacts;
+  private trafficQuery?: { grid: SpatialHashGrid; queryRadius(x: number, y: number, radius: number): number[] };
 
   hashEntity(h: StateHasher, e: SimEntity, order?: MarchOrder): void {
     const state = this.memory.get(e.id)?.motion;
@@ -191,9 +205,8 @@ export class MovementSystem {
     mobiles.length = 0;
     const { agents, frame, velocities } = this;
     let count = 0, membershipChanged = false;
-    const stride = Math.max(1, Math.ceil(ctx.mapWidth / 4));
-    const rows = Math.max(1, Math.ceil(ctx.mapHeight / 4));
-    let checkAllContacts = this.lastRadius > CONTACT_CELL;
+    const stride = ctx.mapWidth, rows = ctx.mapHeight;
+    let checkAllContacts = false;
     if (this.contactCells.length !== stride * rows) this.contactCells = new Uint8Array(stride * rows);
     else this.contactCells.fill(0);
     let largestRadius = 0;
@@ -257,6 +270,7 @@ export class MovementSystem {
       if (frame[count] !== a) { frame[count] = a; membershipChanged = true; }
       count++;
       a.entity = e;
+      if (a.contacts) a.contacts.radius = -1;
       const mask = def.footprint.passabilityMask;
       const travelRadius = def.footprint.radiusMilli ?? 300;
       const radius = hullSeparationRadius(def), layer = mask & PassabilityDomain.AIR;
@@ -310,9 +324,12 @@ export class MovementSystem {
       checkAllContacts = true;
       frame.length = count;
       agents.clear();
+      this.indexed.length = 0;
+      velocities.clear();
       this.profiles.clear();
       for (const a of frame) {
         agents.set(a.id, a);
+        if (a.id >= 0 && a.id < 65536) this.indexed[a.id] = a;
         this.profiles.set(a.id, a.travel);
       }
     }
@@ -329,18 +346,19 @@ export class MovementSystem {
     // A wedged unit can still have a live order. It occupies real space, just
     // like a parked body, when planning a short recovery path through the ranks.
     let dockingReady = false, hasMoving = false;
-    velocities.clear();
+    // Moving agents overwrite last tick's entries. Drop IDs that skip this solve.
     for (const a of frame) {
       const { id, entity: e, motion: state, travel: p } = a;
       state.vx = 0;
       state.vy = 0;
       if (!a.moving) {
+        velocities.delete(id);
         if (a.speed <= 0) { a.noRestingPush = false; continue; }
         if (a.noRestingPush && !checkAllContacts) {
-          const col = Math.floor(a.x / CONTACT_CELL), row = Math.floor(a.y / CONTACT_CELL);
+          const col = milliToTile(a.x), row = milliToTile(a.y);
           if (col >= 0 && col < stride && row >= 0 && row < rows && !this.contactCells[row * stride + col]) continue;
         }
-        const push = restingPush(a, agents, ctx.spatial, largestRadius);
+        const push = restingPush(a, agents, ctx.spatial, largestRadius, this.restingIds);
         a.noRestingPush = !push;
         if (push) {
           let v = terrainVelocity(ctx.nav, a, push, p);
@@ -351,7 +369,7 @@ export class MovementSystem {
         continue;
       }
       a.noRestingPush = false;
-      if (!hasMoving) { this.orca.beginFrame(agents, fastest, largestRadius); hasMoving = true; }
+      if (!hasMoving) { this.orca.beginFrame(agents, fastest, largestRadius, this.indexed); hasMoving = true; }
       if (state.exit) {
         // Only actors embedded by a topology edit may leave solid ground. Progress
         // is bounded by speed and stops at the first legal position.
@@ -363,7 +381,7 @@ export class MovementSystem {
         state.since = ctx.tick;
         state.escape = undefined;
         const preferred = toward(e, lane, a.speed);
-        const v = this.orca.solve(a, preferred, ctx.spatial, agents);
+        const v = this.orca.solve(a, preferred, ctx.spatial, agents, a.contacts ??= { ids: [], radius: -1 });
         velocities.set(id, terrainVelocity(ctx.nav, a, v, p, preferred));
         continue;
       }
@@ -377,7 +395,7 @@ export class MovementSystem {
       } else if (ctx.tick - state.since >= 12 * (1 + Math.max(0, Math.min(3, state.parkedFailures - 2)))) {
         recoverMotion(ctx, e, state, p, a, agents, crews, this.recovery);
       }
-      if (!e.waypoints.length) continue;
+      if (!e.waypoints.length) { velocities.delete(id); continue; }
       const aim = state.escape ?? e.waypoints[0]!;
       const desired = toward(e, aim, a.speed);
       // A docking path already skirts stationary discs and has explicit turning
@@ -391,13 +409,19 @@ export class MovementSystem {
       }
       const v = dock
         ? this.dockingOrca.solve(a, desired, ctx.spatial, this.moving)
-        : this.orca.solve(a, desired, ctx.spatial, agents);
+        : this.orca.solve(a, desired, ctx.spatial, agents, a.contacts ??= { ids: [], radius: -1 });
       velocities.set(id, terrainVelocity(ctx.nav, a, v, p, desired));
     }
 
-    if (hasMoving) yieldToTraffic(ctx.nav, agents, this.profiles, ctx.spatial, velocities, ctx.entities, ctx.march.orders,
-      Math.max(restingRadius[0], restingRadius[1]));
-    if (velocities.size) resolveContacts(agents, velocities, ctx.spatial, largestRadius);
+    if (hasMoving) {
+      const grid = ctx.spatial;
+      if (this.trafficQuery?.grid !== grid) {
+        this.trafficQuery = { grid, queryRadius: (x, y, r) => grid.queryRadiusInto(x, y, r, this.restingIds) };
+      }
+      yieldToTraffic(ctx.nav, agents, this.profiles, this.trafficQuery, velocities, ctx.entities, ctx.march.orders,
+        Math.max(restingRadius[0], restingRadius[1]));
+    }
+    if (velocities.size) resolveContacts(agents, velocities, ctx.spatial, largestRadius, this.contactNeighbors);
     else if (!hasMoving) return;
     for (const a of frame) {
       const { id, entity: e, motion: state, travel: p } = a;
@@ -460,7 +484,7 @@ export class MovementSystem {
       const reopened = !head && state.revision !== ctx.nav.revision;
       if (job && (!sameJob || newRoute || invalidHead || retry || moved || reopened)) {
         const target = ctx.getDef(job);
-        const path = def.gatherer && workTargetId(e) === job.id ? workApproach(ctx, e, job, p, crews)
+        const path = def.gatherer && workTargetId(e) === job.id ? this.workerRoute(ctx, e, job, target, p, crews)
           : def.combat && target.kind === 'building' && target.footprint.shape === 'grid'
             ? siegeApproach(ctx, e, job, p, crews.get(job.id) ?? []) : approach(ctx, e, job, p);
         e.waypoints = path;
@@ -489,6 +513,25 @@ export class MovementSystem {
       state.side = undefined;
     }
     state.revision = ctx.nav.revision;
+  }
+
+  private workerRoute(ctx: MovementContext, e: SimEntity, job: SimEntity, def: EntityDef,
+                      p: TravelProfile, crews: WorkCrews): Vec2i[] {
+    if (p.excludedTiles) return workApproach(ctx, e, job, p, crews);
+    const prior = this.failedWork.get(e);
+    const unchanged = prior && prior.x === e.x && prior.y === e.y && prior.target === job && prior.def === def &&
+      prior.tx === job.x && prior.ty === job.y && prior.revision === ctx.nav.revision &&
+      prior.mask === p.mask && prior.radius === p.radius && prior.team === p.team;
+    if (unchanged) {
+      prior.blocked ??= !workApproach({ ...ctx, spatial: noWorkers }, e, job, p, noReservations).length;
+      if (prior.blocked) return [];
+    }
+    const path = workApproach(ctx, e, job, p, crews);
+    if (!path.length && !unchanged) {
+      this.failedWork.set(e, { x: e.x, y: e.y, target: job, tx: job.x, ty: job.y, def, revision: ctx.nav.revision,
+        mask: p.mask, radius: p.radius, team: p.team });
+    }
+    return path;
   }
 
   private apply(ctx: MovementContext, e: SimEntity, v: Vec2i, state?: Motion, forest?: Uint8Array): void {

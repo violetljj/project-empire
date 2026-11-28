@@ -112,6 +112,7 @@ class TickRoster {
   private readonly sightFrame: SimEntity[] = [];
   private readonly definitions = new Map<string, DefinitionRoles>();
   private readonly playerDefinitions = new Map<PlayerId, ReadonlyMap<string, EntityDef>>();
+  private readonly conditionalSight = new Set<string>();
   buildingTopologyVersion = 0;
   staticResourceVersion = 0;
 
@@ -125,7 +126,11 @@ class TickRoster {
         }
       }
     }
-    for (const def of registry.entities.values()) this.definitions.set(def.id, classify(def, researchHosts, fieldBuilderTags));
+    for (const def of registry.entities.values()) {
+      const roles = classify(def, researchHosts, fieldBuilderTags);
+      this.definitions.set(def.id, roles);
+      if ((roles.mask & bit(Role.SightCandidate)) && roles.vision <= 0) this.conditionalSight.add(def.id);
+    }
   }
 
   liveResourcesByType(type: ResourceType): readonly SimEntity[] { return this.byResource[type]; }
@@ -162,13 +167,20 @@ class TickRoster {
   }
 
   get sightSources(): readonly SimEntity[] {
-    this.sightFrame.length = 0;
+    // Membership can change between two reads (garrisons, conversion and waystations).
+    // Reuse the ordered view while reading those live fields, even within the same tick.
+    let count = 0;
     for (const e of this.lists[Role.SightCandidate]!) {
       const owner = e.waystationOwnerId ?? e.ownerId;
       if (owner === GAIA_PLAYER_ID || e.action === 'dead' || isInsideGarrison(e)) continue;
-      const vision = this.playerDefinitions.get(owner)?.get(e.defId)?.visionRadiusTiles ?? this.definitions.get(e.defId)!.vision;
-      if (vision > 0 || e.waystationOwnerId !== undefined) this.sightFrame.push(e);
+      if (this.conditionalSight.size && this.conditionalSight.has(e.defId) && e.waystationOwnerId === undefined) {
+        const vision = this.playerDefinitions.get(owner)?.get(e.defId)?.visionRadiusTiles ?? this.definitions.get(e.defId)!.vision;
+        if (vision <= 0) continue;
+      }
+      if (this.sightFrame[count] !== e) this.sightFrame[count] = e;
+      count++;
     }
+    if (this.sightFrame.length !== count) this.sightFrame.length = count;
     return this.sightFrame;
   }
   get liveSightSources(): readonly SimEntity[] { return this.sightSources; }
@@ -180,6 +192,8 @@ class TickRoster {
     let gained: Map<string, number> | undefined;
     for (const def of player.resolvedDefs.values()) {
       const roles = this.definitions.get(def.id)!;
+      if (((roles.mask & bit(Role.SightCandidate)) || def.visionRadiusTiles > 0) &&
+          (roles.vision <= 0 || def.visionRadiusTiles <= 0)) this.conditionalSight.add(def.id);
       const added = ((def.visionRadiusTiles > 0 ? bit(Role.SightCandidate) : 0) |
         (def.populationCost || def.populationProvided ? bit(Role.Population) : 0)) & ~roles.mask;
       if (added) {
@@ -229,6 +243,9 @@ class TickRoster {
 /** Dead entities remain addressable by ID. Tick phases index only living participants. */
 export class EntityStore extends Map<EntityId, SimEntity> {
   readonly roster: TickRoster;
+  // Normal simulation IDs start at one and increase by one. Keep the Map for sparse
+  // imported IDs, iteration and public Map semantics, including retained corpses.
+  private readonly byId: (SimEntity | undefined)[] = [undefined];
   private dead = new WeakSet<SimEntity>();
   private readonly observedStocks = new WeakSet<SimEntity>();
   private readonly dirtyStaticIds = new Set<EntityId>();
@@ -242,6 +259,7 @@ export class EntityStore extends Map<EntityId, SimEntity> {
   }
 
   get buildingTopologyVersion(): number { return this.roster.buildingTopologyVersion; }
+  override get(id: EntityId): SimEntity | undefined { return this.byId[id] ?? super.get(id); }
   get staticResourceVersion(): number { return this.roster.staticResourceVersion; }
 
   get staticResourceMutationVersion(): number {
@@ -301,6 +319,7 @@ export class EntityStore extends Map<EntityId, SimEntity> {
     const previous = this.get(id);
     if (previous) this.unindex(previous);
     super.set(id, entity);
+    if (Number.isInteger(id) && id >= 0 && id <= this.byId.length) this.byId[id] = entity;
     this.roster.updateHistory(entity, true);
     if (entity.action === 'dead') this.dead.add(entity);
     else {
@@ -322,11 +341,14 @@ export class EntityStore extends Map<EntityId, SimEntity> {
     const previous = this.get(id);
     if (!previous) return false;
     this.unindex(previous);
+    if (this.byId[id] !== undefined) this.byId[id] = undefined;
     return super.delete(id);
   }
 
   override clear(): void {
     super.clear();
+    this.byId.length = 1;
+    this.byId[0] = undefined;
     this.roster.clear();
     this.dead = new WeakSet();
     this.dirtyStaticIds.clear();

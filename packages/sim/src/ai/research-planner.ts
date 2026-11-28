@@ -28,6 +28,7 @@ interface ResearchEvidence {
   crews: Map<EntityDef, ResourceBundle>;
   income: ResourceBundle;
   opponents: Map<EntityDef, number>;
+  townUnderFire: boolean;
 }
 
 // Each decision has a fresh frame. Every producer sees the same workers and visible opponents.
@@ -82,11 +83,15 @@ function observe(frame: AIFrame): ResearchEvidence {
   // Leave one quarter of the work cycle for trips to a drop-off.
   for (const k of resourceKeys) income[k] = Math.trunc(income[k] * 3 / 4);
   const opponents = new Map<EntityDef, number>();
+  let townUnderFire = false;
   for (const e of frame.view.visibleEnemies) {
     const def = frame.enemyDefs.get(e.defId);
-    if (def?.combat?.weapons.length && !def.gatherer) opponents.set(def, (opponents.get(def) ?? 0) + 1);
+    if (!def?.combat?.weapons.length || def.gatherer) continue;
+    opponents.set(def, (opponents.get(def) ?? 0) + 1);
+    if (frame.home && (e.x - frame.home.x) ** 2 + (e.y - frame.home.y) ** 2 <=
+      (def.combat.weapons[0]!.maxRangeMilli + 9000) ** 2) townUnderFire = true;
   }
-  const evidence = { crews, income, opponents };
+  const evidence = { crews, income, opponents, townUnderFire };
   observations.set(frame, evidence);
   return evidence;
 }
@@ -133,12 +138,12 @@ export function matchesModifier(def: EntityDef, mod: StatModifier): boolean {
 }
 
 /** Get a comparable percentage improvement from the exact statistic the pack changes. */
-function changedStat(before: number, mod: StatModifier): number {
+function changedStat(before: number, mod: StatModifier, precision = 1): number {
   // Content packs express multipliers as decimal numbers, convert once at this boundary.
   const scale = 10_000;
   const amount = Math.round(mod.value * scale);
   const fixed = mod.op === 'mul' ? before * amount : mod.op === 'add' ? before * scale + amount : amount;
-  return Math.floor((fixed + scale / 2) / scale);
+  return Math.round(fixed * precision / scale) / precision;
 }
 
 export function modifierBenefit(def: EntityDef, mod: StatModifier, opponents?: ReadonlyMap<EntityDef, number>): number {
@@ -162,7 +167,12 @@ export function modifierBenefit(def: EntityDef, mod: StatModifier, opponents?: R
     // productive duty cycle as the income forecast to the new load size.
     const capacity = def.gatherer.carryCapacity, larger = changedStat(capacity, mod);
     return larger > 0 ? Math.trunc(100 * (larger - capacity) / (3 * larger + capacity)) : 0;
+  } else if (group === 'gatherer' && field === 'buildPowerPerTick' && def.gatherer) {
+    // The registry preserves fractional build power; 10 -> 12.5 saves 20% of crew time.
+    const power = def.gatherer.buildPowerPerTick, improved = changedStat(power, mod, 1000);
+    return Math.trunc(100 * (improved - power) / Math.max(1, improved));
   } else if (group === 'resourceNode' && field === 'initialAmount') before = def.resourceNode?.initialAmount;
+  else if (group === 'garrison' && field === 'capacity') before = def.garrison?.capacity;
   else if (group === 'trainTicks') before = def.trainTicks;
   else if (group === 'cost' && field && def.cost) before = def.cost[field as keyof typeof def.cost];
   else if (group === 'populationProvided') before = def.populationProvided;
@@ -216,7 +226,7 @@ function ranked(frame: AIFrame, building: EntityDef, weights: ReadonlyMap<Entity
   age?: AgeDef, pending?: ReadonlySet<string>) {
   const options: Array<{ tech: TechDef; score: number }> = [];
   const rank = AGE_ORDER.indexOf(frame.view.age);
-  const { crews, income, opponents } = observe(frame);
+  const { crews, income, opponents, townUnderFire } = observe(frame);
   const reservedGroups = new Set<string>();
   for (const tech of frame.techs) {
     if (tech.exclusiveGroup && (frame.researched.has(tech.id) || pending?.has(tech.id))) reservedGroups.add(tech.exclusiveGroup);
@@ -247,6 +257,24 @@ function ranked(frame: AIFrame, building: EntityDef, weights: ReadonlyMap<Entity
           const rate = def.gatherer.gatherPerTickMilli[gathering] ?? 0;
           extraIncome[gathering] += Math.trunc(crew * Math.max(0, changedStat(rate, mod) - rate) * 3 / 4);
           value += modifierBenefit(def, mod, opponents) * crew * 100;
+        } else if (mod.stat === 'gatherer.carryCapacity' && def.gatherer) {
+          const gain = modifierBenefit(def, mod);
+          const crew = crews.get(def);
+          if (crew) {
+            for (const k of resourceKeys) extraIncome[k] += Math.trunc(
+              crew[k] * (def.gatherer.gatherPerTickMilli[k] ?? 0) * 3 * gain / 400);
+          }
+          value += gain * weight;
+        } else if (mod.stat === 'gatherer.buildPowerPerTick') {
+          // Count working builders plus a small reserve for future foundations.
+          // A boom town can upskill its next crew before the next TC goes down.
+          const builders = frame.workers.filter(w => w.defId === def.id && w.action === 'building').length;
+          value += modifierBenefit(def, mod) * Math.max(builders * 100, Math.trunc(weight / 4));
+        } else if (def.kind === 'building' && mod.stat.startsWith('health.') && !townUnderFire) {
+          // In peacetime only a fraction of the town is likely to use its extra armor.
+          // Counting every inland house at full value crowds out training the construction crew.
+          const exposedWeight = Math.trunc(weight / (def.combat ? 4 : 10));
+          value += modifierBenefit(def, mod, opponents) * exposedWeight;
         } else value += modifierBenefit(def, mod, opponents) * weight;
       }
     }

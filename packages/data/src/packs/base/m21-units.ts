@@ -19,10 +19,10 @@ export const M21_UNITS: EntityDef[] = [
     tags: ['unit', 'military', 'infantry', 'melee', 'anti_archer', 'pavise'],
     cost: { food: 75, wood: 30, gold: 30, stone: 0 }, trainTicks: 450,
     formationRank: 0, footprint: footprint(330), visionRadiusTiles: 6,
-    health: { maxHp: 110, armorByClass: { melee: 1, pierce: 8, fire: 0, infantry: 2 }, regenPerMinute: 0 },
+    health: { maxHp: 100, armorByClass: { melee: 0, pierce: 8, fire: 0, infantry: 2 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 79, turnRateDegPerTick: 18 },
     combat: { aggroRangeMilli: 5500, weapons: [{
-      ...singleStrike, id: 'warden_sidearm', damageByClass: { melee: 8, archer: 5 },
+      ...singleStrike, id: 'warden_sidearm', damageByClass: { melee: 5, archer: 5 },
       maxRangeMilli: 510, reloadTicks: 48,
     }] },
     visualAssetKey: 'pavise_warden',
@@ -35,7 +35,7 @@ export const M21_UNITS: EntityDef[] = [
     health: { maxHp: 68, armorByClass: { melee: 0, pierce: 1, fire: 0, cavalry: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 145, turnRateDegPerTick: 25 },
     combat: { aggroRangeMilli: 7500, weapons: [{
-      ...singleStrike, id: 'dragoon_carbine', damageByClass: { pierce: 12, cavalry: 10, siege: 18 },
+      ...singleStrike, id: 'dragoon_carbine', damageByClass: { pierce: 12, cavalry: 18, siege: 18 },
       minRangeMilli: 1200, maxRangeMilli: 5700, reloadTicks: 56, projectileSpeedMilliPerTick: 650,
       projectileArcHeightMilli: 140, usesBallistics: true,
     }] },
