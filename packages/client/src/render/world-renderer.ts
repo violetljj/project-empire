@@ -50,6 +50,7 @@ import { FactionUnitRings } from './faction-readability.js';
 import { FactionPennants } from './faction-pennants.js';
 import { WallBatches } from './wall-batches.js';
 import { SnapshotVisualIndex } from './snapshot-visual-index.js';
+import type { SnapshotEntityChanges } from '../worker/snapshot-delta.js';
 import type { EntityVisualNode } from './entity-visual-node.js';
 import { EntityFrame } from './entity-frame.js';
 import { syncWoodland } from './woodland-visuals.js';
@@ -127,7 +128,9 @@ export class WorldRenderer {
   private readonly buildGhost: BuildingGhost;
   private wallDefId: string | null = null;
   private previewOrder: string | null = null;
-  private culledGeneration = -1;
+  private visibilityDirty = true;
+  private readonly deferredIds = new Set<EntityId>();
+  private readonly syncIds = new Set<EntityId>();
   private hoveredEntityId: EntityId | null = null;
   private lastFrameStart?: number;
   private warming = false;
@@ -258,6 +261,7 @@ export class WorldRenderer {
     this.hoveredEntityId = id;
     const next = id === null ? undefined : this.entityNodes.get(id);
     if (next) this.entityFrame.showHover(next, this.rings, this.viewerPlayerId, this.index.players);
+    this.visibilityDirty = true;
   }
 
   spawnOrderPulse(wx: number, wz: number, colorHex = 0x48bb78): void {
@@ -294,7 +298,7 @@ export class WorldRenderer {
     } else this.fieldRings.remove(entity.id);
   }
 
-  syncSnapshot(snapshot: ClientBattleSnapshot, selectedIds: ReadonlySet<EntityId>): void {
+  syncSnapshot(snapshot: ClientBattleSnapshot, selectedIds: ReadonlySet<EntityId>, changes?: SnapshotEntityChanges): void {
     if (snapshot.season !== undefined) (this.seasons ??= new SeasonVisuals(this.scene, this.lighting, this.terrain, this.map)).sync(snapshot);
     else if (this.seasons) { this.seasons.dispose(); this.seasons = undefined; }
     const now = performance.now();
@@ -306,19 +310,41 @@ export class WorldRenderer {
     const fresh = snapshot.tick !== this.lastTick;
     this.lastTick = snapshot.tick;
     this.lastSnapshotTime = now;
+    const previousFog = this.fogGrid;
     this.fogGrid = snapshot.fogGrid;
     this.viewerChanged = this.viewerPlayerId !== snapshot.viewerPlayerId;
+    if (this.viewerChanged || !previousFog) changes = undefined;
     this.viewerPlayerId = snapshot.viewerPlayerId;
     this.evolution.tiers.research(snapshot.players);
-    if (this.terrain.updateFog(snapshot.fogGrid)) this.fogRevision++;
+    const fogChanged = this.terrain.updateFog(snapshot.fogGrid);
+    if (fogChanged) this.fogRevision++;
     this.buildGhost.syncSnapshot(snapshot);
     this.queuePaths.sync(snapshot, selectedIds);
-    this.index.update(snapshot, this.registry);
+    const paletteChanged = this.index.update(snapshot, this.registry, changes);
     this.vfx.syncProjectiles(snapshot, this.feedback.projectileImpact, this.terrain.getWaterHeightAtWorld);
     this.combatJuice.sync(snapshot);
 
     this.deferred.begin(snapshot, selectedIds);
-    for (const e of snapshot.entities) this.syncEntity(e, snapshot, selectedIds, ticks, fresh, false);
+    if (!changes || paletteChanged) {
+      this.deferredIds.clear();
+      for (const e of snapshot.entities) this.syncEntity(e, snapshot, selectedIds, ticks, fresh, false);
+      this.visibilityDirty = true;
+    } else {
+      const ids = this.syncIds;
+      ids.clear();
+      // Actors still need a zero-velocity sample when they stop between packets.
+      for (const id of this.index.actors) ids.add(id);
+      for (const e of changes.upserts) ids.add(e.id);
+      for (const id of this.deferredIds) ids.add(id);
+      for (const id of this.entityFrame.markedSelection) if (!selectedIds.has(id)) ids.add(id);
+      for (const id of selectedIds) if (!this.entityNodes.get(id)?.selectionRing.visible) ids.add(id);
+      if (this.hoveredEntityId !== null) ids.add(this.hoveredEntityId);
+      if (fogChanged && previousFog) this.index.addFogChanges(ids, previousFog, snapshot.fogGrid);
+      for (const id of ids) {
+        const e = this.index.entities.get(id);
+        if (e) this.syncEntity(e, snapshot, selectedIds, ticks, fresh, false);
+      }
+    }
     if (this.index.generation === 1) {
       const worker = snapshot.entities.find(e => this.entityNodes.get(e.id)?.villager);
       if (worker) warmGatherPrograms(this.map, worker, this.buildGhost.group, this.assets, this.sceneryFog,
@@ -326,38 +352,10 @@ export class WorldRenderer {
     }
 
     this.feedback.events(snapshot, fresh);
-    for (const node of this.entityNodes.values()) {
-      if (node.seen === this.index.generation) continue;
-      const id = node.entity.id;
-      this.entityNodes.delete(id);
-      this.deferred.forget(node);
-      this.naval.remove(node.root);
-      this.unitRings.remove(node.root);
-      this.pennants.remove(node.root);
-      this.fieldRings.remove(id);
-      this.atmosphere.removeBuilding(id);
-      this.reflections.untrack(node.fog);
-      const visible = snapshot.fogGrid[node.fog.tileIndex] === FogState.VISIBLE;
-      const reason = visible ? this.index.exits.get(id) : undefined;
-      node.groundMarks.visible = false;
-      node.root.retiring = true;
-      this.ambience.untrack(node.root);
-      this.walls.untrack(node.root);
-      const death = reason === 'entity_died' && (node.entity.kind === 'unit' || node.motion.isAnimal) ? node.motion.deathClip : undefined;
-      if (reason === 'entity_died' && (node.entity.kind === 'unit' || death)) {
-        node.root.trackUnitFall(node.model, death);
-        this.deaths.startUnit(node.root, node.model, node.motion.mixer, death, node.surface, () => this.releaseNode(node));
-      } else if (reason === 'entity_died' && node.building) {
-        this.deaths.startBuilding(node.root, node.building, () => this.releaseNode(node));
-      } else {
-        const stump = reason === 'resource_depleted' ? node.resource?.detachStump(true) : null;
-        if (stump) {
-          stump.traverse(part => { part.castShadow = false; });
-          this.scene.add(stump);
-          this.deaths.addStump(stump);
-        }
-        this.releaseNode(node);
-      }
+    if (changes) {
+      for (const id of changes.removed) this.retireEntity(id, snapshot.fogGrid);
+    } else {
+      for (const id of this.entityNodes.keys()) if (!this.index.entities.has(id)) this.retireEntity(id, snapshot.fogGrid);
     }
     if (fresh) this.feedback.muzzleFlashes(snapshot, this.naval);
     this.wallArchers.place(this.entityNodes);
@@ -367,6 +365,42 @@ export class WorldRenderer {
     this.entityFrame.rememberSelection(selectedIds);
   }
 
+  private retireEntity(id: EntityId, fogGrid: Uint8Array): void {
+    this.deferredIds.delete(id);
+    const node = this.entityNodes.get(id);
+    if (!node) return;
+    this.entityNodes.delete(id);
+    this.visibilityDirty = true;
+    this.deferred.forget(node);
+    this.naval.remove(node.root);
+    this.unitRings.remove(node.root);
+    this.pennants.remove(node.root);
+    this.fieldRings.remove(id);
+    this.atmosphere.removeBuilding(id);
+    this.reflections.untrack(node.fog);
+    const visible = fogGrid[node.fog.tileIndex] === FogState.VISIBLE;
+    const reason = visible ? this.index.exits.get(id) : undefined;
+    node.groundMarks.visible = false;
+    node.root.retiring = true;
+    this.ambience.untrack(node.root);
+    this.walls.untrack(node.root);
+    const death = reason === 'entity_died' && (node.entity.kind === 'unit' || node.motion.isAnimal) ? node.motion.deathClip : undefined;
+    if (reason === 'entity_died' && (node.entity.kind === 'unit' || death)) {
+      node.root.trackUnitFall(node.model, death);
+      this.deaths.startUnit(node.root, node.model, node.motion.mixer, death, node.surface, () => this.releaseNode(node));
+    } else if (reason === 'entity_died' && node.building) {
+      this.deaths.startBuilding(node.root, node.building, () => this.releaseNode(node));
+    } else {
+      const stump = reason === 'resource_depleted' ? node.resource?.detachStump(true) : null;
+      if (stump) {
+        stump.traverse(part => { part.castShadow = false; });
+        this.scene.add(stump);
+        this.deaths.addStump(stump);
+      }
+      this.releaseNode(node);
+    }
+  }
+
   private readonly syncEntity = (incoming: EntityRenderState, snapshot: ClientBattleSnapshot,
     selectedIds: ReadonlySet<EntityId>, ticks: number, fresh: boolean, queued: boolean): void => {
     const wx = incoming.x / MILLI_TILE;
@@ -374,8 +408,14 @@ export class WorldRenderer {
     const tile = Math.floor(wz) * snapshot.mapWidth + Math.floor(wx);
     const inSight = snapshot.fogGrid[tile] === FogState.VISIBLE;
     let node = this.entityNodes.get(incoming.id);
-    if (!node && !queued && !inSight && !selectedIds.has(incoming.id) && (snapshot.fogGrid[tile] === FogState.UNEXPLORED ||
-        this.deferred.defer(incoming, wx, this.terrain.getHeightAtWorld(wx, wz), wz, this.budget))) return;
+    this.deferredIds.delete(incoming.id);
+    if (!node && !queued && !inSight && !selectedIds.has(incoming.id)) {
+      if (snapshot.fogGrid[tile] === FogState.UNEXPLORED) return;
+      if (this.deferred.defer(incoming, wx, this.terrain.getHeightAtWorld(wx, wz), wz, this.budget)) {
+        this.deferredIds.add(incoming.id);
+        return;
+      }
+    }
     // Keep the last observed age and allegiance when a building or sacred site enters memory.
     const e = !inSight && node && (incoming.kind === 'building' || incoming.defId === 'sacred_site') && incoming.ownerId !== snapshot.viewerPlayerId
       ? node.entity : incoming;
@@ -387,10 +427,7 @@ export class WorldRenderer {
     if (!replaced && node && node.entity === incoming && !this.viewerChanged &&
         (e.kind === 'building' || e.kind === 'resource' && !node.motion.isAnimal) &&
         node.fog.state === snapshot.fogGrid[tile] && node.selectionRing.visible === selectedIds.has(e.id) &&
-        this.hoveredEntityId !== e.id) {
-      node.seen = this.index.generation;
-      return;
-    }
+        this.hoveredEntityId !== e.id) return;
     let priorTier: number | undefined;
     if (!node || replaced) {
       if (node) {
@@ -406,11 +443,10 @@ export class WorldRenderer {
       this.scene.add(node.root);
       this.ambience.track(node);
     }
-    node.seen = this.index.generation;
-
     const wy = node.building ? node.root.position.y
       : node.waterborne ? this.terrain.getWaterHeightAtWorld(wx, wz) : this.terrain.getHeightAtWorld(wx, wz);
-    const wasVisible = node.fog.state === FogState.VISIBLE;
+    const previousFogState = node.fog.state;
+    const wasVisible = previousFogState === FogState.VISIBLE;
     if (node.inView && wasVisible !== inSight) this.lighting.invalidateShadows();
     this.reflections.updateTile(node.fog, tile);
     this.sceneryFog.update(node.fog, snapshot.fogGrid);
@@ -445,6 +481,7 @@ export class WorldRenderer {
 
     const dx = e.mountedOnWallId === undefined ? wx - node.targetPos.x : 0;
     const dz = e.mountedOnWallId === undefined ? wz - node.targetPos.z : 0;
+    const heightChanged = wy !== node.targetPos.y;
     node.motion.sync(e, dx, dz, ticks, node.resource?.isFelled, visible && (replaced || node.inView));
     node.prevPos.copy(node.root.visible ? node.root.position : node.targetPos);
     node.targetPos.set(wx, wy, wz);
@@ -454,6 +491,10 @@ export class WorldRenderer {
     }
 
     const isSelected = selectedIds.has(e.id);
+    this.visibilityDirty ||= replaced || refitted === true || turretMoved || previousFogState !== node.fog.state ||
+      node.selectionRing.visible !== isSelected || previous.mountedOnWallId !== e.mountedOnWallId ||
+      previous.x !== e.x || previous.y !== e.y || heightChanged ||
+      (e.mountedOnWallId === undefined && (node.prevPos.x !== wx || node.prevPos.z !== wz));
     this.wallArchers.observe(node);
     if (e.defId === 'sacred_site') {
       const index = e.sacredOwnerId === undefined ? undefined : this.index.players.get(e.sacredOwnerId)?.colorIndex;
@@ -597,6 +638,7 @@ export class WorldRenderer {
       this.updateInfluence(node, false);
     }
     if (selectionChanged) {
+      this.visibilityDirty = true;
       for (const id of selectedIds) {
         const node = this.entityNodes.get(id);
         if (!node || node.selectionRing.visible) continue;
@@ -608,7 +650,7 @@ export class WorldRenderer {
       this.rally.sync(selectedIds, this.entityNodes, this.viewerPlayerId, this.index.players);
       this.queuePaths.select(selectedIds);
     }
-    const drawn = this.culledGeneration === this.index.generation ? this.entityFrame.visibleNodes : this.entityNodes.values();
+    const drawn = this.visibilityDirty ? this.entityNodes.values() : this.entityFrame.visibleNodes;
     const bars = this.perf.readability.overlays(drawn, selectedIds, this.hoveredEntityId, getGamePreferences().healthBars, this.cameraRig, viewportRect);
     this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, bars, selectedIds, hoverBadge,
       this.hoveredEntityId, hoverBadge && this.entityNodes.get(hoverBadge.entityId));
@@ -642,7 +684,8 @@ export class WorldRenderer {
     if (this.post.presentCached(this.budget.modalOpen)) return;
     const info = this.renderer.info;
     info.reset?.();
-    if (this.perf.sample(realDt, !document.hidden && !this.budget.modalOpen, this.entityFrame.visibleUnitCount)) this.applyEffectiveQuality(false);
+    const qualityChanged = this.perf.sample(realDt, !document.hidden && !this.budget.modalOpen, this.entityFrame.visibleUnitCount);
+    if (qualityChanged) this.applyEffectiveQuality(false);
     const gameDt = this.pendingGameTime, frameDt = this.pendingFrameTime;
     this.pendingGameTime = this.pendingFrameTime = 0;
     this.elapsedSec += gameDt;
@@ -655,8 +698,8 @@ export class WorldRenderer {
     if (this.fogGrid) this.naturalGround.update(this.fogGrid, this.budget.frustum, viewChanged);
     if (this.buildGhost.group.visible) this.buildGhost.frame(performance.now() * .001);
     const added = this.deferred.drain(this.assets, this.syncEntity, this.prepareStream);
-    const cull = added || viewChanged || this.culledGeneration !== this.index.generation;
-    this.culledGeneration = this.index.generation;
+    const cull = added || viewChanged || qualityChanged || this.visibilityDirty;
+    this.visibilityDirty = false;
     this.seasons?.frame(frameDt, this.cameraRig);
     this.terrain.updateWater(this.elapsedSec);
     this.atmosphere.frame(this.elapsedSec, this.cameraRig.target, this.budget.frustum, viewChanged, this.fogGrid, this.fogRevision);
@@ -683,7 +726,8 @@ export class WorldRenderer {
     this.contacts.frame();
     this.unitRings.frame(gameDt);
     this.pennants.frame(this.elapsedSec);
-    this.walls.frame(this.budget.frustum, viewChanged);
+    this.walls.frame(this.budget.frustum, viewChanged,
+      viewChanged || this.walls.needsViewRefresh ? this.entityFrame.visibleNodes : undefined);
     this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001, this.fogRevision);
     this.post.render();
     const deadline = this.budget.uploadDeadline(this.cameraRig.target, frameStart, Math.max(realDt, dtSec));

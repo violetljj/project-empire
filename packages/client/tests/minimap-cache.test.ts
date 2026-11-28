@@ -13,13 +13,19 @@ class ChartCanvas extends EventTarget {
   clientWidth = 64;
   clientHeight = 64;
   readonly ink: Ink[] = [];
+  readonly copies: number[][] = [];
+  readonly uploads: number[][] = [];
   constructor(readonly draws: Ink[]) { super(); }
   readonly ctx = {
     canvas: this, fillStyle: '', globalAlpha: 1,
     fillRect: () => this.paint(), fill: () => this.paint(),
-    drawImage: (source: ChartCanvas) => { this.ink.splice(0, this.ink.length, ...source.ink); },
+    drawImage: (source: ChartCanvas, ...rect: number[]) => {
+      this.copies.push(rect);
+      this.ink.splice(0, this.ink.length, ...source.ink);
+    },
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData() {}, setTransform() {}, translate() {}, beginPath() {}, moveTo() {}, lineTo() {},
+    putImageData: (_image: ImageData, ...rect: number[]) => { this.uploads.push(rect); },
+    setTransform() {}, translate() {}, beginPath() {}, moveTo() {}, lineTo() {},
     closePath() {}, stroke() {}, rect() {}, clip() {}, restore() {}, save() {},
   };
   getContext() { return this.ctx; }
@@ -30,7 +36,7 @@ class ChartCanvas extends EventTarget {
   }
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('retains the ordered static prefix without repainting it for moving units; fog and team colors still invalidate it', () => {
   const draws: Ink[] = [], front = new ChartCanvas(draws), size = 8;
@@ -75,4 +81,52 @@ it('retains the ordered static prefix without repainting it for moving units; fo
     atlas.dispose();
     setScenePalette('indigo');
   }
+});
+
+it('paints no full chart on 57 moving snapshots and only patches changed fog tiles', () => {
+  const draws: Ink[] = [], front = new ChartCanvas(draws), layers: ChartCanvas[] = [];
+  const size = front.width;
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.stubGlobal('document', { createElement: () => {
+    const layer = new ChartCanvas(draws);
+    layers.push(layer);
+    return layer;
+  } });
+  vi.stubGlobal('window', { devicePixelRatio: 1 });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const map = { width: size, height: size, terrain: [], elevation: [] } as unknown as MapDocument;
+  const atlas = new MinimapRenderer(front as unknown as HTMLCanvasElement, map, () => {});
+  const camera = { getVisibleWorldBounds: () => null } as unknown as IsometricCameraRig;
+  const fog = new Uint8Array(size * size).fill(FogState.VISIBLE);
+  const actor = (id: number, defId: string, kind: EntityRenderState['kind'], x: number, y: number, ownerId = GAIA_PLAYER_ID) =>
+    ({ id, defId, kind, ownerId, x: x * 1000, y: y * 1000 }) as EntityRenderState;
+  const sheep = { ...actor(1, 'sheep', 'resource', 34, 32), wildlifeEnraged: false };
+  const wolf = { ...actor(2, 'gray_wolf', 'gaia', 34, 20), wildlifeEnraged: true };
+  const archer = actor(3, 'archer', 'unit', 34, 44, 0);
+  const house = actor(4, 'house', 'building', 56, 56, 0);
+  const site = actor(5, 'sacred_site', 'gaia', 58, 24);
+  const render = (entities: EntityRenderState[]) =>
+    atlas.render({ entities, fogGrid: fog.slice(), players: [{ playerId: 0, colorIndex: 0 }] } as RenderSnapshot, camera, {} as DOMRect);
+  try {
+    render([sheep, wolf, archer, house, site]);
+    const [paper, backdrop, , terrain] = layers;
+    front.copies.length = paper!.copies.length = backdrop!.copies.length = terrain!.uploads.length = 0;
+    for (let step = 1; step <= 57; step++) {
+      now += 50;
+      const moving = { ...sheep, x: sheep.x + step * 100 };
+      if (step > 28) fog[5 * size + 5] = step % 2 ? FogState.EXPLORED : FogState.VISIBLE;
+      const unit = step > 28 ? { ...archer, x: archer.x + (step - 28) * 100 } : archer;
+      render([moving, { ...wolf, x: wolf.x + step * 100 }, unit, house, site]);
+      if (step === 28) {
+        expect(paper!.copies).toHaveLength(0);
+        expect(backdrop!.copies).toHaveLength(0);
+        expect(terrain!.uploads).toHaveLength(0);
+        expect(front.copies.length).toBeGreaterThan(0);
+      }
+    }
+    expect(terrain!.uploads).toHaveLength(29);
+    expect(terrain!.uploads.every(rect => rect.join() === '0,0,5,5,1,1')).toBe(true);
+    expect(front.copies.every(rect => rect.length === 8 && rect[2]! * rect[3]! < size * size)).toBe(true);
+  } finally { atlas.dispose(); }
 });

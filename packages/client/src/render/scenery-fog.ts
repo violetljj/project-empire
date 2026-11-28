@@ -37,11 +37,13 @@ function sameMaterial(a: THREE.MeshStandardMaterial, b: THREE.MeshStandardMateri
 // can still replace either slot on one part without changing any other subject.
 class FogPart implements FogMaterials {
   readonly castsShadow: boolean;
+  readonly authoredRenderHook: THREE.Mesh['onBeforeRender'];
   lit: Slot;
   private memoryOverride?: Slot;
 
   constructor(readonly mesh: THREE.Mesh, private readonly shared: FogMaterials) {
     this.castsShadow = mesh.castShadow;
+    this.authoredRenderHook = mesh.onBeforeRender;
     this.lit = mesh.material = shared.lit;
   }
 
@@ -131,7 +133,7 @@ export class SceneryFog {
     if (prior) return prior;
     const material = source.clone();
     const swatch = swatchBases.get(mat);
-    if (!remembered && swatch) swatchBases.set(material, swatch);
+    if (swatch) swatchBases.set(material, swatch);
     material.onBeforeRender = source.onBeforeRender;
     const key = source.customProgramCacheKey() + '/empire-scenery-fog';
     material.customProgramCacheKey = () => key;
@@ -169,7 +171,12 @@ export class SceneryFog {
           vec4 tileFog = fullyVisible ? vec4(1.) : texture2D(uFogTex, (floor(vGround) + .5) * uTileSize);
           if (tileFog.g < .1) discard;
           if (tileFog.r < .99 || uVisibilityLimit < .5) {
-            vec4 vis = fieldVisibility(vGround, tileFog.r);
+            // The 13 taps can lower the Euclidean distance by at most
+            // 1.36 tiles (RMS offset with bilinear interpolation).
+            // At .95 * 5 tiles the feather stays above 3.26 tiles after
+            // quantization, so only the fully explored memory colour remains.
+            vec4 vis = uVisibilityLimit < .5 && tileFog.a >= .95
+              ? vec4(1., 0., 0., 1.) : fieldVisibility(vGround, tileFog.r);
             if (vis.x < .04) discard;
             gl_FragColor.rgb = fieldFog(gl_FragColor.rgb, vis, uVisibilityLimit);
           }`);

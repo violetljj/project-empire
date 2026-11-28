@@ -2,15 +2,67 @@ import * as THREE from 'three';
 
 const originals = new WeakSet<THREE.BufferGeometry>();
 const proxies = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+const resourceProxies = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 
 export function markShadowGeometry(mesh: THREE.Mesh): void {
   mesh.userData.staticSunCaster = true;
   originals.add(mesh.geometry);
 }
 
+export function markResourceShadowGeometry(mesh: THREE.Mesh): void {
+  mesh.userData.resourceSunCaster = true;
+}
+
+export function isResourceSunCaster(mesh: THREE.Mesh): boolean {
+  return mesh.userData.resourceSunCaster === true ||
+    mesh instanceof THREE.InstancedMesh && mesh.name === 'Resource instances';
+}
+
 export function isStaticSunCaster(mesh: THREE.Mesh): boolean {
-  return mesh.userData.staticSunCaster === true || originals.has(mesh.geometry) ||
+  return isResourceSunCaster(mesh) || mesh.userData.staticSunCaster === true || originals.has(mesh.geometry) ||
     'isInstancedMesh' in mesh && (mesh.userData.fogState !== undefined || mesh.name === 'Masonry');
+}
+
+/** Six sides and 12 triangles capture each material batch's crown or deposit silhouette. */
+function resourceEnvelope(source: THREE.BufferGeometry): THREE.BufferGeometry {
+  const position = source.getAttribute('position');
+  if (!position || source.drawRange.start !== 0 || source.drawRange.count !== Infinity ||
+      (source.index?.count ?? position.count) <= 36) return source;
+  if (!source.boundingBox) source.computeBoundingBox();
+  const bounds = source.boundingBox!;
+  if (bounds.isEmpty()) return source;
+  const { min, max } = bounds;
+  const x = (min.x + max.x) * .5, y = (min.y + max.y) * .5, z = (min.z + max.z) * .5;
+  const rx = Math.max((max.x - min.x) * .5, .005);
+  const rz = Math.max((max.z - min.z) * .5, .005);
+  const ry = Math.max((max.y - min.y) * .5, .005);
+  const result = new THREE.BufferGeometry();
+  const vertices: number[] = [], indices: number[] = [];
+  if (Math.max(rx, rz) * 2 < ry) {
+    // A narrow trunk needs continuous shade at ground contact. Use a capped four-sided cylinder.
+    for (const height of [y - ry, y + ry]) {
+      vertices.push(x + rx, height, z, x, height, z + rz, x - rx, height, z, x, height, z - rz);
+    }
+    indices.push(0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6);
+    for (let i = 0; i < 4; i++) {
+      const next = (i + 1) % 4;
+      indices.push(i, i + 4, next, next, i + 4, next + 4);
+    }
+  } else {
+    // A closed bicone removes empty corners around alpha-cut foliage and squat rocks.
+    vertices.push(x, y + ry, z, x, y - ry, z);
+    for (let i = 0; i < 6; i++) {
+      const angle = i * Math.PI / 3;
+      vertices.push(x + Math.cos(angle) * rx, y, z + Math.sin(angle) * rz);
+      const next = (i + 1) % 6 + 2;
+      indices.push(0, next, i + 2, 1, i + 2, next);
+    }
+  }
+  result.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  result.setIndex(indices);
+  result.computeBoundingBox();
+  result.computeBoundingSphere();
+  return result;
 }
 
 /** Collapse nearby vertices inside each primitive. Unlike a single convex hull,
@@ -65,17 +117,20 @@ function cluster(source: THREE.BufferGeometry): THREE.BufferGeometry {
  * and instance batches reuse the result without modifying the beauty geometry. */
 export function shadowCasterGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
   const source = mesh.geometry;
-  if (!isStaticSunCaster(mesh) || mesh.customDepthMaterial || 'isSkinnedMesh' in mesh) return source;
-  if (Array.isArray(mesh.material) || mesh.material.alphaTest || mesh.material.alphaHash ||
+  if (!isStaticSunCaster(mesh) || mesh.customDepthMaterial || 'isSkinnedMesh' in mesh || mesh.morphTargetInfluences?.length) return source;
+  const resource = isResourceSunCaster(mesh);
+  if (Array.isArray(mesh.material) || !resource && (mesh.material.alphaTest || mesh.material.alphaHash) ||
       'displacementMap' in mesh.material && mesh.material.displacementMap) return source;
-  let proxy = proxies.get(source);
+  const cache = resource ? resourceProxies : proxies;
+  let proxy = cache.get(source);
   if (!proxy) {
-    proxy = cluster(source);
-    proxies.set(source, proxy);
+    proxy = resource ? resourceEnvelope(source) : cluster(source);
+    cache.set(source, proxy);
     if (proxy !== source) {
+      const geometry = proxy;
       const release = () => {
-        proxy!.dispose();
-        proxies.delete(source);
+        geometry.dispose();
+        cache.delete(source);
         source.removeEventListener('dispose', release);
       };
       source.addEventListener('dispose', release);

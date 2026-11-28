@@ -5,6 +5,7 @@ import type { AssetManager } from '../assets/asset-manager.js';
 import type { EntityVisualNode } from './entity-visual-node.js';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 import type { FogSubject } from './scenery-fog.js';
+import { getGamePreferences, type GamePreferences } from '../app/game-preferences.js';
 
 export const enum EntityVisibility { Hidden, ShadowOnly, InView }
 type PoseStride = 1 | 2 | 3 | 4 | 6 | 8;
@@ -18,6 +19,12 @@ const normalCrowds: readonly [PoseBudget, PoseBudget, PoseBudget] = [
 const largeCrowdRelief: PoseBudget = { near: 12, middle: 44, middleStride: 4, farStride: 8 };
 const strongRelief: PoseBudget = { near: 8, middle: 32, middleStride: 3, farStride: 6 };
 const strongCrowdRelief: PoseBudget = { near: 8, middle: 32, middleStride: 4, farStride: 8 };
+const buildingDetail: Record<GamePreferences['graphicsQuality'], readonly [frustumHeight: number, fraction: number]> = {
+  ultra: [32, .20], high: [23, .27], medium: [16, .38], low: [14, .48],
+};
+const tacticalZoom = 21;
+const closeUpZoom = 14;
+const smallUnitFraction = [.075, .09, .105] as const;
 
 // The world scene has a fixed identity transform. Only a changed actor needs
 // to propagate its matrices to its meshes, sockets and bones.
@@ -31,6 +38,7 @@ export class EntityGroup extends THREE.Group {
   crowdStride: 0 | PoseStride = 0;
   projectedStride: PoseStride = 1;
   farGeometryAllowed = false;
+  fullUnitDetail = true;
   centerDistanceSq = 0;
   contactShadowOnly = false;
   normalPending = false;
@@ -103,6 +111,7 @@ export class RenderBudget {
   private previousTargetZ = NaN;
   distant = false;
   contactOnly = false;
+  private quality = getGamePreferences().graphicsQuality;
   private density: 0 | 1 | 2 = 0;
   private readonly lobby = document.getElementById('skirmish-lobby-modal') as HTMLDialogElement | null;
   private readonly tree = document.getElementById('tech-tree-modal') as HTMLDialogElement | null;
@@ -129,11 +138,13 @@ export class RenderBudget {
   }
 
   update(camera: THREE.OrthographicCamera, fogVersion: number, underPressure = false): boolean {
+    const quality = getGamePreferences().graphicsQuality, qualityChanged = this.quality !== quality;
+    this.quality = quality;
     this.frustumHeight = (camera.top - camera.bottom) / camera.zoom;
-    this.distant = this.frustumHeight >= 28;
-    this.contactOnly = this.frustumHeight > 30 || underPressure;
+    this.distant = this.frustumHeight >= tacticalZoom;
+    this.contactOnly = this.distant || underPressure;
     this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    if (this.clip.equals(this.lastClip) && this.lastFogVersion === fogVersion) return false;
+    if (this.clip.equals(this.lastClip) && this.lastFogVersion === fogVersion) return qualityChanged;
     this.lastClip.copy(this.clip);
     this.lastFogVersion = fogVersion;
     this.frustum.setFromProjectionMatrix(this.clip);
@@ -175,14 +186,31 @@ export class RenderBudget {
     return (height * Math.abs(vertical.y) + 2 * radius * this.reach[2]!.across) / this.frustumHeight;
   }
 
+  useBuildingLod(radius: number, height: number, tier: number, reduced: boolean): boolean {
+    const setting = buildingDetail[this.quality];
+    const zoom = tier === 2 ? Math.min(setting[0], 14) : tier === 1 ? Math.min(setting[0], 16) : setting[0];
+    const size = tier === 2 ? Math.max(setting[1], .48) : tier === 1 ? Math.max(setting[1], .40) : setting[1];
+    // Reserve the close-up zoom range in every preset. Hysteresis keeps slow
+    // wheel movement around a threshold from re-enrolling masonry every frame.
+    return this.frustumHeight >= zoom - (reduced ? 1.5 : 0) &&
+      this.screenHeightFraction(radius, height) <= size + (reduced ? .035 : 0);
+  }
+
+  keepFullUnitDetail(fraction: number): boolean {
+    return this.frustumHeight < closeUpZoom || fraction >= .14;
+  }
+
+  useFarUnitGeometry(fraction: number, tier: number, reduced: boolean): boolean {
+    const zoom = tier === 2 ? closeUpZoom : tier === 1 ? 16 : tacticalZoom;
+    const size = tier === 2 ? smallUnitFraction[2] : tier === 1 ? smallUnitFraction[1] : smallUnitFraction[0];
+    return this.frustumHeight >= zoom && fraction <= size + (reduced ? .01 : 0);
+  }
+
   poseStride(radius: number, height: number, fraction = this.screenHeightFraction(radius, height)): PoseStride {
     if (!this.distant) return 1;
-    if (this.frustumHeight >= 42) {
-      // At the 800px reference viewport these exceptional tiers span <8 / <12 pixels.
-      if (fraction < .010) return 6;
-      if (fraction < .015) return 4;
-      if (fraction < .035) return 3;
-    }
+    if (fraction < .010) return 6;
+    if (fraction < .015) return 4;
+    if (fraction < .024) return 3;
     return fraction < .065 ? 2 : 1;
   }
 

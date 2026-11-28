@@ -166,7 +166,7 @@ it('reuses one bone upload across passes for a lone actor, matching native skin 
   } finally { skin.dispose(); native.dispose(); }
 });
 
-it('keeps selected and centre poses at full cadence under pressure while sampling distant poses and ambient wind', () => {
+it('keeps selected and centre poses at full cadence under pressure while sampling distant poses and pausing ambient wind', () => {
   vi.stubGlobal('document', { getElementById: () => null });
   const budget = new RenderBudget();
   budget.update(new THREE.OrthographicCamera(-10, 10, 10, -10, .1, 30), 0);
@@ -196,5 +196,5 @@ it('keeps selected and centre poses at full cadence under pressure while samplin
   expect(Array.from(poses.slice(33, 47))).toEqual(Array(14).fill(1));
   expect(Array.from(poses.slice(47))).toEqual([6, 6]);
   expect(resourceFrame).toHaveBeenCalledTimes(6); // recoil, felling and collapse still get every step
-  expect(resourceFrame.mock.calls.filter(args => args[3])).toHaveLength(1);
+  expect(resourceFrame.mock.calls.filter(args => args[3])).toHaveLength(0);
 });

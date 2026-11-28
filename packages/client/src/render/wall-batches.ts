@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FogState, type EntityRenderState } from '@empire/contracts';
 import { isModelMesh, isModelSkin } from '../assets/model-nodes.js';
 import type { FogSubject } from './scenery-fog.js';
@@ -7,6 +8,7 @@ import { surfaceOrigins } from './entity-death-fx.js';
 import { EntityGroup } from './render-budget.js';
 import { batchShaderKey, isStandardInk, poseMaterial, sameSurface, visibleInModel } from './actor-batch-materials.js';
 import { InstancedSkinBatches } from './instanced-skin-batches.js';
+import { isBatchableResource, type ResourceVisual } from './resource-visuals.js';
 
 interface ActorNode {
   root: EntityGroup;
@@ -14,6 +16,18 @@ interface ActorNode {
   fog: FogSubject;
   entity: EntityRenderState;
   motion: { mixer: THREE.AnimationMixer | null };
+  resource?: ResourceVisual;
+}
+type FogPart = FogSubject['parts'][number];
+interface ResourcePrimitive {
+  fogPart: FogPart;
+  lit: THREE.MeshStandardMaterial;
+  memory: THREE.MeshStandardMaterial;
+}
+interface ResourceShape {
+  anchor: THREE.Object3D;
+  parts: readonly ResourcePrimitive[];
+  geometry: THREE.BufferGeometry;
 }
 interface ActorPart {
   node: ActorNode;
@@ -22,12 +36,17 @@ interface ActorPart {
   layers: number;
   eligible: boolean;
   inFrame: boolean;
+  masked: boolean;
+  otherFogPart?: ActorPart;
   worldBounds?: THREE.Box3;
   boundsVersion: number;
   viewVersion: number;
   matrixVersion: number;
+  slot: number;
   signVersion: number;
+  viewMembership: number;
   positiveScale: boolean;
+  shape?: ResourceShape;
   batch: Batch;
 }
 interface Batch {
@@ -36,23 +55,36 @@ interface Batch {
   material: THREE.MeshStandardMaterial;
   dynamic: boolean;
   castsShadow: boolean;
+  remembered: boolean;
+  resource: boolean;
+  forwardsOreBloom: boolean;
   coloured: boolean;
   parts: ActorPart[];
+  viewParts: ActorPart[];
+  nextViewParts: ActorPart[];
+  slots: ActorPart[];
   mesh?: THREE.InstancedMesh;
   dirty: boolean;
 }
 
 /** Instance repeated masonry and rigid equipment while the source objects keep their poses and reflections. */
 export class WallBatches {
-  private readonly byRoot = new Map<THREE.Group, ActorPart[]>();
+  private readonly byRoot = new Map<THREE.Group, { live: ActorPart[]; remembered: ActorPart[] }>();
   private readonly batches = new Map<string, Batch>();
-  private readonly repeated = new Set<Batch>();
+  private readonly active = new Set<Batch>();
   private readonly poseMaterials = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly resourceGeometries = new Map<string, THREE.BufferGeometry>();
+  private readonly geometryLayouts = new WeakMap<THREE.BufferGeometry, string>();
   private readonly skins: InstancedSkinBatches;
   private readonly warmed = new Set<string>();
   private readonly unbatched = new THREE.Group();
   private beautyFrustum: THREE.Frustum | null = null;
+  private readonly previousFrustum = new THREE.Frustum();
   private viewVersion = 0;
+  private viewMembership = 0;
+  private staticViewDirty = true;
+
+  get needsViewRefresh(): boolean { return this.staticViewDirty; }
 
   constructor(private readonly scene: THREE.Scene, private readonly compileBeauty?: (root: THREE.Object3D) => void) {
     this.skins = new InstancedSkinBatches(scene);
@@ -128,7 +160,8 @@ export class WallBatches {
 
   track(node: ActorNode): void {
     this.untrack(node.root);
-    // Trees and deposits also have moving rigid parts (wind, felling, depletion).
+    const staticResource = node.entity.kind === 'resource' && isBatchableResource(node.entity.defId);
+    if (staticResource && node.resource && !node.resource.batchReady) return;
     const dynamic = node.entity.kind === 'resource' || node.entity.kind === 'unit' && !!node.motion.mixer;
     // Doors swing and crops change shape. Keep their bodies independent from their fixed trim.
     const masonry = node.entity.kind === 'building' && !node.motion.mixer &&
@@ -136,8 +169,10 @@ export class WallBatches {
     const batchBase = dynamic || masonry;
     if (!batchBase && node.entity.ownerId < 0) return;
     if (node.entity.kind === 'building') node.fog.root.updateWorldMatrix(true, true);
-    const members: ActorPart[] = [];
-    for (const { mesh: source, lit: slot, castsShadow } of node.fog.parts) {
+    const live: ActorPart[] = [], remembered: ActorPart[] = [];
+    const primitives: ResourcePrimitive[] = [];
+    for (const fogPart of node.fog.parts) {
+      const { mesh: source, lit: slot, castsShadow } = fogPart;
       if (Array.isArray(slot)) continue;
       const lit = surfaceOrigins.get(slot) ?? slot;
       const gear = source.parent?.name.startsWith('Evolution_') === true;
@@ -147,98 +182,275 @@ export class WallBatches {
           'transmission' in lit && typeof lit.transmission === 'number' && lit.transmission > 0 ||
           source instanceof THREE.InstancedMesh || source.morphTargetInfluences?.length ||
           source.customDepthMaterial || source.customDistanceMaterial ||
-          source.onBeforeRender !== Object.getPrototypeOf(source).onBeforeRender ||
+          (staticResource ? fogPart.authoredRenderHook : source.onBeforeRender) !== Object.getPrototypeOf(source).onBeforeRender ||
           source.onBeforeShadow !== Object.getPrototypeOf(source).onBeforeShadow ||
           lit.onBeforeRender !== Object.getPrototypeOf(lit).onBeforeRender) continue;
-      let parent = source.parent;
-      while (parent && parent !== node.fog.root) parent = parent.parent;
+      let parent: THREE.Object3D | null = source;
+      let visible = true;
+      while (parent && parent !== node.fog.root) {
+        visible &&= parent.visible;
+        parent = parent.parent;
+      }
       if (parent !== node.fog.root) continue;
       if (isModelSkin(source)) {
         this.skins.track(node, source, lit);
         continue;
       }
+      if (staticResource) {
+        const memorySlot = fogPart.remembered;
+        const memory = Array.isArray(memorySlot) ? memorySlot : surfaceOrigins.get(memorySlot) ?? memorySlot;
+        if (visible && isStandardInk(memory)) primitives.push({ fogPart, lit, memory });
+        continue;
+      }
       const moving = dynamic || gear && node.entity.kind === 'unit';
       const base = swatchBases.get(lit);
       const key = [source.geometry.id, base?.id ?? lit.id, !!base, moving, castsShadow, source.receiveShadow, source.layers.mask, source.renderOrder].join('/');
-      let batch = this.batches.get(key);
-      if (!batch) {
-        batch = { key, geometry: source.geometry, material: lit, dynamic: moving, coloured: !!base, castsShadow, parts: [], dirty: true };
-        this.batches.set(key, batch);
-      }
-      const part = { node, source, ink: lit, layers: source.layers.mask, eligible: false, inFrame: false,
-        matrixVersion: -1, boundsVersion: -1, viewVersion: -1, signVersion: -1, positiveScale: true, batch };
-      members.push(part);
-      batch.parts.push(part);
-      if (batch.parts.length === 2) this.repeated.add(batch);
-      batch.dirty = true;
+      const part = this.registerPart(node, source, lit, key, moving, !!base, castsShadow, false);
+      live.push(part);
     }
-    if (members.length) this.byRoot.set(node.root, members);
+    if (primitives.length) {
+      node.resource?.useStaticPose();
+      this.trackResources(node, primitives, live, remembered);
+    }
+    if (live.length) this.byRoot.set(node.root, { live, remembered });
+  }
+
+  private trackResources(node: ActorNode, primitives: readonly ResourcePrimitive[], live: ActorPart[], remembered: ActorPart[]): void {
+    const groups = new Map<string, ResourcePrimitive[]>();
+    const silhouette = node.model.children.find(child => child.name === 'Resource silhouette') ?? node.model;
+    for (const primitive of primitives) {
+      const { fogPart: { mesh, castsShadow }, lit, memory } = primitive;
+      const key = [lit.id, memory.id, castsShadow, mesh.receiveShadow, mesh.layers.mask, mesh.renderOrder,
+        this.geometryLayout(mesh.geometry)].join('/');
+      const group = groups.get(key);
+      if (group) group.push(primitive);
+      else groups.set(key, [primitive]);
+    }
+    for (const group of groups.values()) {
+      const shape = group.length > 1 ? this.mergeResourceShape(silhouette, group) : undefined;
+      if (shape) this.registerResource(node, shape, live, remembered);
+      else for (const primitive of group) {
+        const mesh = primitive.fogPart.mesh;
+        this.registerResource(node, { anchor: mesh, parts: [primitive], geometry: mesh.geometry }, live, remembered);
+      }
+    }
+  }
+
+  private geometryLayout(geometry: THREE.BufferGeometry): string {
+    let layout = this.geometryLayouts.get(geometry);
+    if (!layout) {
+      layout = [!!geometry.index, ...Object.keys(geometry.attributes).sort().map(name => {
+        const attr = geometry.getAttribute(name);
+        return `${name}:${attr.itemSize}:${attr.normalized}:${attr.array.constructor.name}`;
+      })].join('/');
+      this.geometryLayouts.set(geometry, layout);
+    }
+    return layout;
+  }
+
+  /** Bake authored branch/tier transforms once. The silhouette still varies per instance. */
+  private mergeResourceShape(anchor: THREE.Object3D, parts: readonly ResourcePrimitive[]): ResourceShape | undefined {
+    const transforms: THREE.Matrix4[] = [];
+    for (const { fogPart: { mesh } } of parts) {
+      if (mesh.geometry.drawRange.start !== 0 || mesh.geometry.drawRange.count !== Infinity) return;
+      const relative = new THREE.Matrix4();
+      let part: THREE.Object3D | null = mesh;
+      for (; part && part !== anchor; part = part.parent) {
+        if (part.matrixAutoUpdate) part.updateMatrix();
+        relative.premultiply(part.matrix);
+      }
+      if (part !== anchor || relative.determinant() <= 0) return;
+      transforms.push(relative);
+    }
+    const key = parts.map(({ fogPart }, i) => fogPart.mesh.geometry.id + ':' + transforms[i]!.elements.join(',')).join('/');
+    let geometry = this.resourceGeometries.get(key);
+    if (!geometry) {
+      const copies = parts.map(({ fogPart }, i) => fogPart.mesh.geometry.clone().applyMatrix4(transforms[i]!));
+      try { geometry = mergeGeometries(copies) ?? undefined; }
+      finally { for (const copy of copies) copy.dispose(); }
+      if (!geometry) return;
+      this.resourceGeometries.set(key, geometry);
+    }
+    return { anchor, parts, geometry };
+  }
+
+  private registerResource(node: ActorNode, shape: ResourceShape, live: ActorPart[], remembered: ActorPart[]): void {
+    const { fogPart: { mesh, castsShadow }, lit, memory } = shape.parts[0]!;
+    const base = swatchBases.get(lit);
+    const key = ['resource', shape.geometry.id, base?.id ?? lit.id, !!base,
+      castsShadow, mesh.receiveShadow, mesh.layers.mask, mesh.renderOrder, node.entity.defId.endsWith('gold_mine')].join('/');
+    const visiblePart = this.registerPart(node, mesh, lit, key, true, !!base, castsShadow, false, shape);
+    const memoryPart = this.registerPart(node, mesh, memory, key + '/memory', true, !!base, false, true, shape);
+    visiblePart.otherFogPart = memoryPart;
+    memoryPart.otherFogPart = visiblePart;
+    live.push(visiblePart);
+    remembered.push(memoryPart);
+  }
+
+  private registerPart(node: ActorNode, source: THREE.Mesh, ink: THREE.MeshStandardMaterial, key: string,
+    dynamic: boolean, coloured: boolean, castsShadow: boolean, remembered: boolean, shape?: ResourceShape): ActorPart {
+    let batch = this.batches.get(key);
+    if (!batch) {
+      batch = { key, geometry: shape?.geometry ?? source.geometry, material: ink, dynamic, coloured, castsShadow, remembered, resource: !!shape,
+        forwardsOreBloom: !!shape && !remembered && node.entity.defId.endsWith('gold_mine'),
+        parts: [], viewParts: [], nextViewParts: [], slots: [], dirty: true };
+      this.batches.set(key, batch);
+    }
+    const part: ActorPart = { node, source, ink, layers: source.layers.mask, eligible: false, inFrame: false, masked: false,
+      matrixVersion: -1, slot: -1, boundsVersion: -1, viewVersion: -1, signVersion: -1, viewMembership: -1,
+      positiveScale: true, shape, batch };
+    batch.parts.push(part);
+    if (shape || batch.parts.length === 2) this.active.add(batch);
+    batch.dirty = true;
+    if (batch.resource || !batch.dynamic) this.staticViewDirty = true;
+    return part;
+  }
+
+  private maskPart(part: ActorPart, masked: boolean): void {
+    if (part.masked === masked) return;
+    part.masked = masked;
+    const layers = masked || part.otherFogPart?.masked ? 0 : part.layers;
+    if (part.shape) {
+      for (const { fogPart } of part.shape.parts) fogPart.mesh.layers.mask = layers;
+    } else {
+      part.source.layers.mask = layers;
+    }
   }
 
   untrack(root: THREE.Group): void {
     if (root instanceof EntityGroup) this.skins.untrack(root);
-    const parts = this.byRoot.get(root);
-    if (!parts) return;
+    const tracked = this.byRoot.get(root);
+    if (!tracked) return;
+    this.removeParts(tracked.live);
+    this.removeParts(tracked.remembered);
+    this.byRoot.delete(root);
+  }
+
+  private removeParts(parts: readonly ActorPart[]): void {
     for (const part of parts) {
       const batch = part.batch;
-      part.source.layers.mask = part.layers;
+      this.maskPart(part, false);
+      this.releaseSlot(part);
       batch.parts.splice(batch.parts.indexOf(part), 1);
+      const viewIndex = batch.viewParts.indexOf(part);
+      if (viewIndex >= 0) batch.viewParts.splice(viewIndex, 1);
       batch.dirty = true;
-      if (batch.parts.length === 1) {
-        this.repeated.delete(batch);
+      if (batch.parts.length === 1 && !batch.resource) {
+        this.active.delete(batch);
         const last = batch.parts[0]!;
-        last.source.layers.mask = last.layers;
+        this.maskPart(last, false);
         last.eligible = false;
+        this.releaseSlot(last);
         if (batch.mesh) batch.mesh.visible = false;
       }
       if (!batch.parts.length) {
+        this.active.delete(batch);
         batch.mesh?.removeFromParent().dispose();
         this.batches.delete(batch.key);
       }
     }
-    this.byRoot.delete(root);
+  }
+
+  private releaseSlot(part: ActorPart): void {
+    if (part.slot < 0) return;
+    const slots = part.batch.slots;
+    const tail = slots.pop()!;
+    if (tail !== part) {
+      slots[part.slot] = tail;
+      tail.slot = part.slot;
+      tail.matrixVersion = -1;
+    }
+    part.slot = -1;
   }
 
   /** The scene's world matrices have already been updated for this frame. */
-  frame(beautyFrustum: THREE.Frustum | null, viewChanged: boolean): void {
-    if (viewChanged || this.beautyFrustum !== beautyFrustum) this.viewVersion++;
+  frame(beautyFrustum: THREE.Frustum | null, viewChanged: boolean, actorsInView?: readonly ActorNode[]): void {
+    if (this.beautyFrustum !== beautyFrustum || (viewChanged && beautyFrustum &&
+        beautyFrustum.planes.some((plane, i) => !plane.equals(this.previousFrustum.planes[i]!)))) {
+      this.viewVersion++;
+      if (beautyFrustum) this.previousFrustum.copy(beautyFrustum);
+    }
     this.beautyFrustum = beautyFrustum;
+    if (actorsInView) this.refreshViewParts(actorsInView);
     this.skins.frame();
-    this.repeated.forEach(this.updateBatch, this);
+    this.active.forEach(this.updateBatch, this);
     if (this.unbatched.children.length) {
       try { this.compileBeauty!(this.unbatched); }
       finally { this.unbatched.clear(); }
     }
   }
 
+  /** Reuse broad-phase actor culling, including actors that only cast a shadow into view. */
+  private refreshViewParts(actors: readonly ActorNode[]): void {
+    this.staticViewDirty = false;
+    const firstCull = this.viewMembership === 0;
+    const membership = ++this.viewMembership;
+    for (const actor of actors) {
+      const tracked = this.byRoot.get(actor.root);
+      if (!tracked) continue;
+      if (actor.fog.state === FogState.VISIBLE) this.appendViewParts(tracked.live, membership);
+      else if (actor.fog.state === FogState.EXPLORED) this.appendViewParts(tracked.remembered, membership);
+    }
+    for (const batch of this.active) {
+      if (batch.dynamic && !batch.resource) continue;
+      const previous = batch.viewParts, current = batch.nextViewParts;
+      for (const part of firstCull ? batch.parts : previous) {
+        if (part.viewMembership === membership) continue;
+        this.maskPart(part, false);
+        part.eligible = part.inFrame = false;
+        if (part.slot >= 0) batch.dirty = true;
+      }
+      batch.viewParts = current;
+      batch.nextViewParts = previous;
+      previous.length = 0;
+    }
+  }
+
+  private appendViewParts(parts: readonly ActorPart[], membership: number): void {
+    for (const part of parts) {
+      if (part.batch.dynamic && !part.batch.resource) continue;
+      if (!part.batch.resource && part.batch.parts.length < 2) continue;
+      part.viewMembership = membership;
+      part.batch.nextViewParts.push(part);
+    }
+  }
+
   private updateBatch(batch: Batch): void {
+    // Rigid gear follows its actor's visibility each frame. The cached view list
+    // is for stationary masonry and resource shapes.
+    const stationary = batch.resource || !batch.dynamic;
+    const parts = stationary && this.viewMembership ? batch.viewParts : batch.parts;
+    const fogState = batch.remembered ? FogState.EXPLORED : FogState.VISIBLE;
+    const minCount = batch.resource ? 1 : 2;
     let count = 0, moved = false;
-    for (const part of batch.parts) {
+    for (const part of parts) {
       const { node, source } = part;
+      const matrix = (part.shape?.anchor ?? source).matrixWorld;
       // Walking/translating a unit cannot reverse a bone's handedness between poses.
       const signVersion = node.entity.kind === 'unit' ? node.root.poseVersion : node.root.matrixVersion;
       if (batch.dynamic && node.root.visible && part.signVersion !== signVersion) {
         // Affine object transforms only need the 3x3 basis determinant. Translation
         // and the last homogeneous row do not contribute to handedness.
-        const m = source.matrixWorld.elements;
+        const m = matrix.elements;
         const yz = m[5] * m[10] - m[6] * m[9], xz = m[1] * m[10] - m[2] * m[9];
         part.positiveScale = m[0] * yz - m[4] * xz + m[8] * (m[1] * m[6] - m[2] * m[5]) > 0;
         part.signVersion = signVersion;
       }
-      const eligible = node.root.visible && node.fog.root.visible && node.fog.state === FogState.VISIBLE &&
+      const eligible = node.root.visible && node.fog.root.visible && node.fog.state === fogState &&
+        (!batch.resource || (node.resource?.batchReady ?? !node.entity.resourceFelled)) &&
         (batch.dynamic ? node.entity.action !== 'dead' && part.positiveScale :
           (node.entity.constructionProgress ?? 1) >= 1 && node.entity.action !== 'dead') &&
-        source.geometry === batch.geometry && source.castShadow === batch.castsShadow &&
+        (part.shape || source.geometry === batch.geometry) && source.castShadow === batch.castsShadow &&
         sameSurface(source.material, part.ink) && visibleInModel(source, node.fog.root);
       let inFrame = eligible;
-      if (eligible && this.beautyFrustum && !batch.dynamic && source.frustumCulled) {
+      if (eligible && this.beautyFrustum && (batch.remembered || !batch.dynamic || batch.resource && !batch.castsShadow) && source.frustumCulled) {
         // The actor bounds include its projected shadow and all its attached details.
         // A shadowless beauty pass only needs geometry that actually reaches the camera.
         if (!part.eligible || part.viewVersion !== this.viewVersion || part.boundsVersion !== node.root.matrixVersion) {
           const bounds = part.worldBounds ??= new THREE.Box3();
           if (part.boundsVersion !== node.root.matrixVersion) {
-            if (!source.geometry.boundingBox) source.geometry.computeBoundingBox();
-            bounds.copy(source.geometry.boundingBox!).applyMatrix4(source.matrixWorld);
+            if (!batch.geometry.boundingBox) batch.geometry.computeBoundingBox();
+            bounds.copy(batch.geometry.boundingBox!).applyMatrix4(matrix);
             part.boundsVersion = node.root.matrixVersion;
           }
           inFrame = this.beautyFrustum.intersectsBox(bounds);
@@ -257,10 +469,15 @@ export class WallBatches {
         moved ||= inFrame && node.root.matrixVersion !== part.matrixVersion;
       }
     }
-    if (!batch.dirty && (!moved || count < 2)) return;
-    const membershipChanged = batch.dirty;
+    if (!batch.dirty && (!moved || count < minCount)) return;
+    const { slots } = batch;
+    if (batch.dirty) for (let i = 0; i < slots.length;) {
+      const part = slots[i]!;
+      if (count >= minCount && part.inFrame) i++;
+      else this.releaseSlot(part);
+    }
     batch.dirty = false;
-    if (count > 1 && (!batch.mesh || count > batch.mesh.instanceMatrix.count)) {
+    if (count >= minCount && (!batch.mesh || count > batch.mesh.instanceMatrix.count)) {
       // A first hit makes an actor leave this batch. Keep the standalone shader
       // on its actual shared source before the first damage flash needs a clone of it.
       if (!batch.mesh && this.compileBeauty && batch.parts[0]!.node.entity.kind !== 'resource') {
@@ -271,49 +488,85 @@ export class WallBatches {
       const capacity = THREE.MathUtils.ceilPowerOfTwo(count);
       const material = this.batchMaterial(batch.material, batch.dynamic, batch.coloured);
       const mesh = new THREE.InstancedMesh(batch.geometry, material, capacity);
-      mesh.name = batch.dynamic ? 'Rigid model parts' : 'Masonry';
-      if (batch.dynamic) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.name = batch.remembered ? 'Remembered resources' : batch.resource ? 'Resource instances' : batch.dynamic ? 'Rigid model parts' : 'Masonry';
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage).onUpload(() => mesh.instanceMatrix.clearUpdateRanges());
       mesh.frustumCulled = false; // WorldRenderer already culls each segment and its projected shadow.
       mesh.castShadow = batch.castsShadow;
       mesh.receiveShadow = source.receiveShadow;
       mesh.layers.mask = batch.parts[0]!.layers;
       mesh.renderOrder = source.renderOrder;
+      if (batch.forwardsOreBloom) this.captureOreBloom(mesh, batch);
       batch.mesh = mesh;
+      for (const part of slots) part.matrixVersion = -1;
       this.scene.add(mesh);
     }
-    let instance = 0;
-    for (const part of batch.parts) {
-      const batched = count > 1 && part.eligible;
+    let matrixChanged = false, colourChanged = false;
+    for (const part of parts) {
+      const batched = count >= minCount && part.eligible;
       // Layers exclude only this draw, so child effects and the reflection system can still follow the source.
-      part.source.layers.mask = batched ? 0 : part.layers;
-      if (batched && part.inFrame) {
-        if (batch.coloured && membershipChanged) batch.mesh!.setColorAt(instance, part.ink.color);
-        if (membershipChanged || part.matrixVersion !== part.node.root.matrixVersion) {
-          batch.mesh!.setMatrixAt(instance, part.source.matrixWorld);
-          part.matrixVersion = part.node.root.matrixVersion;
-        }
-        instance++;
+      this.maskPart(part, batched);
+      if (!batched || !part.inFrame) continue;
+      if (part.slot < 0) {
+        part.slot = slots.push(part) - 1;
+        part.matrixVersion = -1;
       }
+      const mesh = batch.mesh!;
+      if (batch.coloured && part.matrixVersion < 0) {
+        mesh.setColorAt(part.slot, part.ink.color);
+        const colour = mesh.instanceColor!;
+        if (!colourChanged && colour.version === 0) colour.onUpload(() => colour.clearUpdateRanges());
+        colour.addUpdateRange(part.slot * 3, 3);
+        colourChanged = true;
+      }
+      if (part.matrixVersion === part.node.root.matrixVersion) continue;
+      part.matrixVersion = part.node.root.matrixVersion;
+      const matrix = (part.shape?.anchor ?? part.source).matrixWorld;
+      const offset = part.slot * 16, attribute = mesh.instanceMatrix;
+      if (stationary && sameMatrixSlot(attribute.array, offset, matrix)) continue;
+      mesh.setMatrixAt(part.slot, matrix);
+      attribute.addUpdateRange(offset, 16);
+      matrixChanged = true;
     }
     if (batch.mesh) {
-      batch.mesh.count = instance;
-      batch.mesh.visible = instance > 0;
-      if (instance) batch.mesh.instanceMatrix.needsUpdate = true;
-      if (membershipChanged && batch.mesh.instanceColor) batch.mesh.instanceColor.needsUpdate = true;
+      batch.mesh.count = slots.length;
+      batch.mesh.visible = slots.length > 0;
+      if (matrixChanged) batch.mesh.instanceMatrix.needsUpdate = true;
+      if (colourChanged) batch.mesh.instanceColor!.needsUpdate = true;
     }
+  }
+
+  /** The selective bloom pass follows the original ore meshes to collect its seeds. */
+  private captureOreBloom(mesh: THREE.InstancedMesh, batch: Batch): void {
+    mesh.onBeforeRender = (renderer, scene, camera, _geometry, _material, group) => {
+      for (const part of batch.slots) {
+        for (const { fogPart } of part.shape!.parts) {
+          const source = fogPart.mesh;
+          if (source.onBeforeRender !== fogPart.authoredRenderHook && !Array.isArray(source.material)) {
+            source.onBeforeRender(renderer, scene, camera, source.geometry, source.material, group);
+          }
+        }
+      }
+    };
   }
 
   dispose(): void {
     this.skins.dispose();
     for (const batch of this.batches.values()) {
-      for (const part of batch.parts) part.source.layers.mask = part.layers;
+      for (const part of batch.parts) this.maskPart(part, false);
       batch.mesh?.removeFromParent().dispose();
     }
     this.byRoot.clear();
     this.batches.clear();
-    this.repeated.clear();
+    this.active.clear();
+    for (const geometry of this.resourceGeometries.values()) geometry.dispose();
+    this.resourceGeometries.clear();
     for (const material of this.poseMaterials.values()) material.dispose();
     this.poseMaterials.clear();
     this.warmed.clear();
   }
+}
+
+function sameMatrixSlot(array: ArrayLike<number>, offset: number, matrix: THREE.Matrix4): boolean {
+  for (let i = 0; i < 16; i++) if (array[offset + i] !== Math.fround(matrix.elements[i]!)) return false;
+  return true;
 }

@@ -42,6 +42,11 @@ function canvasLayer(width: number, height: number): CanvasRenderingContext2D {
   return layer.getContext('2d', { alpha: false })!;
 }
 
+function isMobileMark(e: EntityRenderState): boolean {
+  // The snapshot includes the rage flag (false for docile animals) for every wildlife entity.
+  return e.kind === 'unit' || (e.wildlifeEnraged !== undefined && !e.resourceFelled);
+}
+
 /** North-up chart. The same tile transform drives painting and pointer navigation. */
 export class MinimapRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -61,7 +66,8 @@ export class MinimapRenderer {
   private readonly units = new Map<number, { entity: EntityRenderState; rank: number }>();
   private readonly unitIds = new Set<number>();
   private readonly ink = new MinimapInk();
-  private readonly unitDamage = new MinimapDamage();
+  private readonly staticDamage = new MinimapDamage();
+  private readonly chartDamage = new MinimapDamage();
   private readonly overlayDamage = new MinimapDamage();
   private pendingUnits = false;
   private nextUnitPaint = 0;
@@ -105,7 +111,8 @@ export class MinimapRenderer {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = this.chart.canvas.width = this.backdrop.canvas.width = this.paper.canvas.width = Math.round(this.width * dpr);
       canvas.height = this.chart.canvas.height = this.backdrop.canvas.height = this.paper.canvas.height = Math.round(this.height * dpr);
-      this.unitDamage.resize(this.width, this.height);
+      this.staticDamage.resize(this.width, this.height);
+      this.chartDamage.resize(this.width, this.height);
       this.overlayDamage.resize(this.width, this.height);
       this.tileScale = Math.min(this.width / map.width, this.height / map.height);
       this.offsetX = (this.width - map.width * this.tileScale) / 2;
@@ -189,17 +196,24 @@ export class MinimapRenderer {
     return fog[y * this.map.width + x] ?? FogState.UNEXPLORED;
   }
 
-  private updateTerrain(fogGrid: Uint8Array): boolean {
-    let terrainChanged = false;
+  private updateTerrain(fogGrid: Uint8Array, full: boolean): boolean {
+    let left = this.map.width, right = -1, top = this.map.height, bottom = -1;
+    const scale = this.tileScale;
     for (let i = 0; i < this.lastFog.length; i++) {
       const state = fogGrid[i] ?? FogState.UNEXPLORED;
       if (state === this.lastFog[i]) continue;
       this.lastFog[i] = state;
       this.tilePixels[i] = this.inks[state]![i]!;
-      terrainChanged = true;
+      const x = i % this.map.width, y = Math.floor(i / this.map.width);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      if (!full) this.staticDamage.around(this.offsetX + (x + .5) * scale, this.offsetY + (y + .5) * scale, scale / 2 + 1);
     }
-    if (terrainChanged) this.terrain.putImageData(this.tileImage, 0, 0);
-    return terrainChanged;
+    if (right < left) return false;
+    this.terrain.putImageData(this.tileImage, 0, 0, left, top, right - left + 1, bottom - top + 1);
+    return true;
   }
 
   private paintBackdrop(): void {
@@ -238,16 +252,17 @@ export class MinimapRenderer {
       chartRadius(e, this.tileScale), write);
   }
 
-  private drawMarkers(ctx: CanvasRenderingContext2D, mode: 'static' | 'full' | 'dirty', includeSites = true): void {
+  private drawMarkers(ctx: CanvasRenderingContext2D, mode: 'static' | 'full' | 'dirty',
+    damage?: MinimapDamage, includeSites = true): void {
     const dpr = this.canvas.width / this.width;
     ctx.setTransform(dpr, 0, 0, this.canvas.height / this.height, 0, 0);
     ctx.translate(this.offsetX, this.offsetY);
     // Remembered sites precede all live markers. Sacred sites and markets always overpaint the army.
     for (const landmarks of [false, true]) {
       for (let i = 0; i < this.markers.length; i++) {
-        const e = this.markers[i]!, unit = e.kind === 'unit';
+        const e = this.markers[i]!, unit = isMobileMark(e);
         if ((mode === 'static' && unit) || (!includeSites && !unit) || isChartLandmark(e) !== landmarks) continue;
-        if (mode === 'dirty' && !this.touches(this.unitDamage, e)) continue;
+        if (damage && !this.touches(damage, e)) continue;
         ctx.globalAlpha = i < this.memoryCount ? .48 : 1;
         const x = e.x / MILLI_TILE * this.tileScale, y = e.y / MILLI_TILE * this.tileScale;
         if (!unit && mode !== 'full') this.ink.stamp(ctx, e, x, y, this.tileScale, dpr);
@@ -259,9 +274,8 @@ export class MinimapRenderer {
 
   private updateChart(snapshot: RenderSnapshot, now: number): 'full' | 'dirty' | undefined {
     const { entities, fogGrid } = snapshot;
-    let rebuild = false;
+    let full = false, terrainChanged = false;
     if (snapshot !== this.snapshot) {
-      const terrainChanged = this.updateTerrain(fogGrid);
       const previous = this.snapshot;
       const colorsChanged = !previous || previous.players.length !== snapshot.players.length ||
         snapshot.players.some((p, i) => p.playerId !== previous.players[i]!.playerId || p.colorIndex !== previous.players[i]!.colorIndex);
@@ -273,56 +287,63 @@ export class MinimapRenderer {
           this.ink.teams.set(p.playerId, TEAM_COLORS[i]!);
         }
       }
-      rebuild = terrainChanged || colorsChanged;
+      full = colorsChanged;
+      this.staticDamage.clear();
+      terrainChanged = this.updateTerrain(fogGrid, full);
       this.markers.length = 0;
       let count = 0;
-      const collect = (e: EntityRenderState) => {
+      const collect = (e: EntityRenderState, remembered: boolean) => {
         this.markers.push(e);
-        if (e.kind === 'unit') return;
-        if (!sameChartMark(this.sites[count], e)) rebuild = true;
+        if (isMobileMark(e)) return;
+        const old = this.sites[count];
+        if (!full && (!sameChartMark(old, e) || remembered !== (count < this.memoryCount))) {
+          if (old) this.touches(this.staticDamage, old, true);
+          this.touches(this.staticDamage, e, true);
+        }
         this.sites[count++] = e;
       };
       for (const [id, e] of this.seenSites) {
-        if (this.fogAt(e, fogGrid) === FogState.EXPLORED) collect(e);
+        if (this.fogAt(e, fogGrid) === FogState.EXPLORED) collect(e, true);
         else this.seenSites.delete(id);
       }
-      if (this.memoryCount !== count) rebuild = true;
-      this.memoryCount = count;
+      const remembered = count;
       for (const e of entities) {
         if (this.fogAt(e, fogGrid) !== FogState.VISIBLE) continue;
-        if (e.kind !== 'unit') this.seenSites.set(e.id, e);
-        collect(e);
+        if (!isMobileMark(e)) this.seenSites.set(e.id, e);
+        collect(e, false);
       }
-      if (this.sites.length !== count) rebuild = true;
+      if (!full) for (let i = count; i < this.sites.length; i++) this.touches(this.staticDamage, this.sites[i]!, true);
+      this.memoryCount = remembered;
       this.sites.length = count;
       this.pendingUnits = true;
       this.snapshot = snapshot;
     }
 
-    if (!rebuild && (!this.pendingUnits || now < this.nextUnitPaint)) return;
+    if (!full && !this.staticDamage.any && (!this.pendingUnits || now < this.nextUnitPaint)) return;
     this.pendingUnits = false;
-    this.unitDamage.clear();
+    this.chartDamage.clear();
+    this.chartDamage.include(this.staticDamage);
     this.unitIds.clear();
     for (let i = this.memoryCount; i < this.markers.length; i++) {
       const e = this.markers[i]!;
-      if (e.kind !== 'unit') continue;
+      if (!isMobileMark(e)) continue;
       this.unitIds.add(e.id);
       const old = this.units.get(e.id);
       if (old && old.rank === i && sameChartMark(old.entity, e)) continue;
-      if (old) this.touches(this.unitDamage, old.entity, true);
-      this.touches(this.unitDamage, e, true);
+      if (old) this.touches(this.chartDamage, old.entity, true);
+      this.touches(this.chartDamage, e, true);
       if (old) { old.entity = e; old.rank = i; }
       else this.units.set(e.id, { entity: e, rank: i });
     }
     for (const [id, old] of this.units) {
       if (this.unitIds.has(id)) continue;
-      this.touches(this.unitDamage, old.entity, true);
+      this.touches(this.chartDamage, old.entity, true);
       this.units.delete(id);
     }
-    if (!rebuild && !this.unitDamage.any) return;
+    if (!full && !this.chartDamage.any) return;
     this.nextUnitPaint = now + UNIT_INTERVAL_MS;
     const ctx = this.chart;
-    if (rebuild) {
+    if (full) {
       this.paintBackdrop();
       for (const layer of [this.backdrop, ctx]) {
         layer.setTransform(1, 0, 0, 1, 0, 0);
@@ -333,13 +354,28 @@ export class MinimapRenderer {
       return 'full';
     }
 
+    if (this.staticDamage.any) {
+      if (terrainChanged) {
+        this.paper.save();
+        this.staticDamage.clip(this.paper);
+        this.paintBackdrop();
+        this.paper.restore();
+      }
+      this.staticDamage.copy(this.backdrop, this.paper.canvas);
+      this.backdrop.save();
+      this.staticDamage.clip(this.backdrop);
+      this.drawMarkers(this.backdrop, 'static', this.staticDamage);
+      this.backdrop.restore();
+      this.staticDamage.clear();
+    }
+
     // Empty ground comes straight from the static plate. Where sites share dirty cells
     // with units, compose the cached glyphs in snapshot order, including foreground buildings.
-    const sitesInDamage = this.sites.some(e => this.touches(this.unitDamage, e));
-    this.unitDamage.copy(ctx, sitesInDamage ? this.paper.canvas : this.backdrop.canvas);
+    const sitesInDamage = this.sites.some(e => this.touches(this.chartDamage, e));
+    this.chartDamage.copy(ctx, sitesInDamage ? this.paper.canvas : this.backdrop.canvas);
     ctx.save();
-    this.unitDamage.clip(ctx);
-    this.drawMarkers(ctx, 'dirty', sitesInDamage);
+    this.chartDamage.clip(ctx);
+    this.drawMarkers(ctx, 'dirty', this.chartDamage, sitesInDamage);
     ctx.restore();
     return 'dirty';
   }
@@ -356,7 +392,7 @@ export class MinimapRenderer {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(this.chart.canvas, 0, 0);
     } else {
-      if (change === 'dirty') this.unitDamage.copy(ctx, this.chart.canvas);
+      if (change === 'dirty') this.chartDamage.copy(ctx, this.chart.canvas);
       this.overlayDamage.copy(ctx, this.chart.canvas);
     }
     this.overlayDamage.clear();

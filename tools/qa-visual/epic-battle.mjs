@@ -23,7 +23,7 @@ export async function frameEpicBattle(page) {
     const world = window.__empireQaWorldScene?.();
     if (!world) throw new Error('Missing the epic battle world after centring its bridges');
     const started = performance.now();
-    while (performance.now() - started < 500 || world.userData.visibleUnitCount < 350) {
+    while (performance.now() - started < 500 || world.userData.visibleUnitCount < 250) {
       if (performance.now() - started >= 4_000) throw new Error(`Bridge view contains only ${world.userData.visibleUnitCount} opening units`);
       await new Promise(requestAnimationFrame);
     }

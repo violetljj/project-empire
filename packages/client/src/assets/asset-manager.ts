@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { batchStaticModel, cloneModel, prototypeBounds, yieldStreamSlice, type CachedModel } from './model-prototype.js';
+import { batchStaticModel, cloneModel, prepareBuildingLod, prototypeBounds, yieldStreamSlice, type CachedModel } from './model-prototype.js';
 import { createNavalFallback } from '../render/naval-fallback.js';
 import { CulturalFallbacks } from './cultural-fallbacks.js';
 import { createVolleyGunFallback } from './volley-gun-fallback.js';
@@ -240,9 +240,13 @@ export class AssetManager {
           }
         }
         const skinned = !!root.getObjectByProperty('isSkinnedMesh', true);
-        const staticAsset = entry.category.startsWith('building_') || entry.logicalKey.startsWith('prop_');
-        if (staticAsset && !skinned && !gltf.animations.length && entry.logicalKey !== 'farm' && !entry.logicalKey.endsWith('_gate')) {
-          await batchStaticModel(root, streamed);
+        const building = entry.category.startsWith('building_');
+        // Farms and gates derive their runtime rig from authored parts. Natural resources
+        // retain the original nodes for depletion and wind, even if a material is shared.
+        const keepsSeparateParts = entry.logicalKey === 'farm' || entry.logicalKey.endsWith('_gate') ||
+          entry.category === 'resource' && !entry.logicalKey.startsWith('prop_');
+        if (!keepsSeparateParts) {
+          await batchStaticModel(root, streamed, gltf.animations);
           if (streamed) await yieldStreamSlice();
         }
         const textures = await this.modelTextures.prepare(gltf, getGamePreferences().graphicsQuality === 'ultra' ? Infinity : 4);
@@ -263,8 +267,9 @@ export class AssetManager {
         if (streamed) await yieldStreamSlice();
         const bounds = await prototypeBounds(root, streamed);
         if (streamed) await yieldStreamSlice();
+        const buildingLod = building && !keepsSeparateParts ? await prepareBuildingLod(root, bounds, gltf.animations, streamed) : undefined;
         installShadowProxy(root, entry, gltf.animations);
-        this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned, bounds, textures });
+        this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned, bounds, textures, buildingLod });
         const family = this.families.get(entry.logicalKey)?.find(f => f.archStyle === entry.archStyle && f.age === entry.age);
         if (family) family.firstLoaded = family.variants.find(v => this.prototypeCache.has(v.id));
         this.stream.revision++;
@@ -588,7 +593,7 @@ export class AssetManager {
     const teamIndex = controller === GAIA_PLAYER_ID ? undefined : colorIndex;
 
     if (entry && proto) {
-      const clonedRoot = cloneModel(proto, entry.scale);
+      const clonedRoot = cloneModel(proto, entry.scale, entity.kind === 'building');
       clonedRoot.userData.assetModelId = entry.id;
       this.requestEntityModel(entity, clonedRoot);
       this.paintTeam(clonedRoot, teamIndex);

@@ -1,8 +1,12 @@
-import type { RenderSnapshot } from '@empire/contracts';
+import type { EntityId, RenderSnapshot } from '@empire/contracts';
 import type { SnapshotPacket } from './sim.worker.js';
 
 type Entity = RenderSnapshot['entities'][number];
 type Player = RenderSnapshot['players'][number];
+export interface SnapshotEntityChanges {
+  readonly upserts: readonly Entity[];
+  readonly removed: readonly EntityId[];
+}
 const TECHS = 1, IDLE_VILLAGERS = 2;
 const WAYPOINTS = 1, QUEUED_WAYPOINTS = 2, PRODUCTION = 4;
 const omitted: never[] = [];
@@ -142,7 +146,7 @@ export class SnapshotDeltaEncoder {
 }
 
 /** Restore the same snapshot object that other Worker message listeners observe. */
-export function restoreSnapshotDelta(packet: SnapshotPacket, entities: Entity[], players: Player[]): void {
+export function restoreSnapshotDelta(packet: SnapshotPacket, entities: Entity[], players: Player[]): SnapshotEntityChanges | undefined {
   const snapshot = packet.snapshot, refs = packet.entityListRefs;
   if (refs) for (let i = 0; i < refs.length; i += 3) {
     const entity = snapshot.entities[refs[i]!]!, old = entities[refs[i + 1]!]!, mask = refs[i + 2]!;
@@ -150,13 +154,23 @@ export function restoreSnapshotDelta(packet: SnapshotPacket, entities: Entity[],
     if (mask & QUEUED_WAYPOINTS) entity.queuedWaypoints = old.queuedWaypoints;
     if (mask & PRODUCTION) entity.productionQueue = old.productionQueue;
   }
+  let changes: SnapshotEntityChanges | undefined;
   if (packet.entitySlots) {
     const slots = packet.entitySlots, expanded = new Array<Entity>(slots.length);
+    const upserts = snapshot.entities;
     let changed = 0;
+    let sameRoster = slots.length === entities.length;
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i]!;
-      expanded[i] = slot ? entities[slot - 1]! : snapshot.entities[changed++]!;
+      const entity = expanded[i] = slot ? entities[slot - 1]! : upserts[changed++]!;
+      if (sameRoster && (slot ? slot !== i + 1 : entity.id !== entities[i]!.id)) sameRoster = false;
     }
+    const removed: EntityId[] = [];
+    if (!sameRoster) {
+      const currentIds = new Set(expanded.map(entity => entity.id));
+      for (const entity of entities) if (!currentIds.has(entity.id)) removed.push(entity.id);
+    }
+    changes = { upserts, removed };
     snapshot.entities = expanded;
   }
   const masks = packet.playerListMask;
@@ -167,4 +181,5 @@ export function restoreSnapshotDelta(packet: SnapshotPacket, entities: Entity[],
     if (mask & TECHS) player.researchedTechIds = old.researchedTechIds;
     if (mask & IDLE_VILLAGERS) player.idleVillagerIds = old.idleVillagerIds;
   }
+  return changes;
 }
