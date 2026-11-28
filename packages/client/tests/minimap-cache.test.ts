@@ -21,7 +21,9 @@ class ChartCanvas extends EventTarget {
     fillRect: () => this.paint(), fill: () => this.paint(),
     drawImage: (source: ChartCanvas, ...rect: number[]) => {
       this.copies.push(rect);
-      this.ink.splice(0, this.ink.length, ...source.ink);
+      if (source.width < this.width || source.height < this.height) {
+        for (const mark of source.ink) this.ink.push({ color: mark.color, alpha: mark.alpha * this.ctx.globalAlpha });
+      } else this.ink.splice(0, this.ink.length, ...source.ink);
     },
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
     putImageData: (_image: ImageData, ...rect: number[]) => { this.uploads.push(rect); },
@@ -59,9 +61,11 @@ it('retains the ordered static prefix without repainting it for moving units; fo
   try {
     render([site, gold, unit, stone]);
     const before = colors();
+    expect(before.indexOf('#f4cb66')).toBeGreaterThanOrEqual(0);
+    expect(before.indexOf('#d7d5c2')).toBeGreaterThanOrEqual(0);
     expect(before.indexOf('#f4cb66')).toBeLessThan(before.indexOf(TEAM_COLORS[0]!));
-    expect(before.indexOf(TEAM_COLORS[0]!)).toBeLessThan(before.indexOf('#d7d5c2'));
-    expect(before.at(-1)).toBe('#e8ae5c'); // The site still overpaints the later stone.
+    expect(before.indexOf('#d7d5c2')).toBeLessThan(before.indexOf(TEAM_COLORS[0]!));
+    expect(before.at(-1)).toBe('#e8ae5c'); // The landmark still overpaints mobile units.
     render([site, gold, { ...unit, hp: 1 }, stone]);
     expect(draws).toHaveLength(0); // HP alone has no ink on the atlas.
     render([site, gold, { ...unit, x: unit.x + 100 }, stone]);
