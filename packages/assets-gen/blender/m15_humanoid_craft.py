@@ -408,12 +408,21 @@ def garment_uv(face,points,kind):
 
 
 @contextmanager
-def highcraft(kind,foot_armour):
+def highcraft(kind,foot_armour,dress_faces,cap_helmet):
+    from m15_humanoid_motion import fit_adult_bind
     original_assemble=UnitMesh.assemble
     original_loft=Brush.loft
     def assemble(mesh):
         add_costume(mesh,kind,foot_armour)
-        return original_assemble(mesh)
+        dress_faces(mesh,kind)
+        rise,chin,crown=fit_adult_bind(mesh,kind)
+        cap_helmet(mesh,kind,chin,crown)
+        rig=original_assemble(mesh)
+        shift=rig.data.bones['Root'].head_local-mesh.bones['Root'][0]
+        rig['m15_upper_offset']=(0,0,rise)
+        rig['m15_chin']=tuple(chin+shift)
+        rig['m15_crown']=tuple(crown+shift)
+        return rig
     def precise_loft(brush,levels,material,sides=6,caps=(True,True)):
         # Shoulders, trouser folds and helmet domes get true elliptical sections.
         radius=max(max(row[3:5]) for row in levels)

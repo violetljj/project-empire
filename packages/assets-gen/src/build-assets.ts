@@ -1,16 +1,17 @@
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { culturalGenerator, groups, rosterGenerator, selectAssets } from './asset-catalogue.js';
-import { assetsDir, detectBlenderBinary, packageDir, previewsDir, renderHudIcons, runBlenderScript } from './blender-runtime.js';
+import { assetsDir, detectBlenderBinary, packageDir, previewsDir, renderHudIcons, runBlenderScript, runBlenderScriptAsync } from './blender-runtime.js';
 import { iconPath, portraitId } from './map-landmark-props.js';
 
 type Selection = ReturnType<typeof selectAssets>;
 const generatorsWithIcons = [culturalGenerator, rosterGenerator];
 
-function buildModels(bin: string, stage: string, recipes: Selection['recipes']) {
+async function buildModels(bin: string, stage: string, recipes: Selection['recipes'], concurrency: number) {
   const jobs = new Map<string, Selection['recipes']>();
   for (const recipe of recipes) {
     const job = jobs.get(recipe.generator);
@@ -18,40 +19,61 @@ function buildModels(bin: string, stage: string, recipes: Selection['recipes']) 
     else jobs.set(recipe.generator, [recipe]);
   }
   const modelsDir = path.join(stage, 'models');
-  for (const [generator, entries] of jobs) {
+  async function generate(generator: string, entries: Selection['recipes']) {
     // These generators take the models root even when an incremental run selects a single asset.
     const folder = ['gen_landscape.py', 'gen_wave6_world_props.py', 'gen_wave7_core_remaster.py',
-      'gen_m8b_generic_pack.py', 'gen_m11_naval.py', 'gen_m15_highcraft_infantry.py', ...generatorsWithIcons].includes(generator) ? modelsDir :
+      'gen_m8b_generic_pack.py', 'gen_m11_naval.py', 'gen_m15_highcraft_infantry.py', 'gen_m9_silhouette_variants.py',
+      'gen_m10_strategic_and_forts.py', ...generatorsWithIcons].includes(generator) ? modelsDir :
       path.join(stage, path.dirname(entries[0]!.model.url.slice('/assets/'.length)));
     const args = ['gen_new_civs.py', 'gen_age_landmarks.py', 'gen_siege_art.py',
       'gen_elite_infantry.py', 'gen_mounted_elites.py'].includes(generator) ? ['--outdir', folder] : [folder];
     fs.mkdirSync(folder, { recursive: true });
     args.push('--only', entries.map(e => e.model.id).join(','));
-    runBlenderScript(bin, generator, args);
+    await runBlenderScriptAsync(bin, generator, args);
   }
+
+  // A generator owns every ID passed to it. Stop scheduling on failure and let
+  // all running children close their output files before removing the stage.
+  const pending = jobs.entries();
+  let failure: unknown;
+  async function worker() {
+    while (!failure) {
+      const next = pending.next();
+      if (next.done) return;
+      try {
+        await generate(...next.value);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, jobs.size) }, worker));
+  if (failure) throw failure;
 }
 
-async function build(selection: Selection, incremental: boolean, skipPreviews: boolean) {
+async function build(selection: Selection, incremental: boolean, skipPreviews: boolean, concurrency: number) {
   const { AssetManifestSchema } = await import('@empire/contracts');
   const { mergeManifest, publish, readExisting, RollbackError, withAssetLock } = await import('./publish-assets.js');
   const { checkModelOutput, checkPng } = await import('./check-output.js');
   const file = path.join(assetsDir, 'manifest.json');
   fs.mkdirSync(assetsDir, { recursive: true });
-  await withAssetLock(assetsDir, () => {
-    if (incremental) readExisting(file);
-    const bin = detectBlenderBinary();
-    console.log('[assets:build] Using Blender 5.3.0 (' + bin + ')');
-    const stage = fs.mkdtempSync(path.join(assetsDir, '.build-'));
-    let previewStage: string | undefined;
-    let keepBackups = false;
-    try {
+  if (incremental) readExisting(file);
+  const bin = detectBlenderBinary();
+  console.log(`[assets:build] Using Blender 5.3.0 (${bin}), up to ${concurrency} model generator(s).`);
+  const stage = fs.mkdtempSync(path.join(assetsDir, '.build-'));
+  let previewStage: string | undefined;
+  let keepBackups = false;
+  try {
+    const { recipes, textures } = selection;
+    await buildModels(bin, stage, recipes, concurrency);
+    // Only private model outputs exist so far. Hold the publish lock while
+    // reading shared assets for preview plates, merging and replacing files.
+    await withAssetLock(assetsDir, () => {
       if (!skipPreviews) {
         fs.mkdirSync(previewsDir, { recursive: true });
         previewStage = fs.mkdtempSync(path.join(previewsDir, '.build-'));
       }
-      const { recipes, textures } = selection;
       const models = recipes.map(r => r.model);
-      buildModels(bin, stage, recipes);
       const flags = skipPreviews ? ['--skip-previews'] : [];
       // A skip build never writes to the previews directory.
       const stagedPlates = previewStage ?? stage;
@@ -102,19 +124,19 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
       publish(files);
       const icons = models.filter(m => portraitId(m.id) === m.id).length;
       console.log(`[assets:build] Published ${models.length} models, ${icons} icons, ${textures.length} textures; manifest contains ${manifest.models.length} models.`);
-    } catch (error) {
-      if (error instanceof RollbackError) {
-        keepBackups = true;
-        console.error('Retained backups:', [stage, previewStage].filter(Boolean).join(', '));
-      }
-      throw error;
-    } finally {
-      if (!keepBackups) {
-        fs.rmSync(stage, { recursive: true });
-        if (previewStage) fs.rmSync(previewStage, { recursive: true });
-      }
+    });
+  } catch (error) {
+    if (error instanceof RollbackError) {
+      keepBackups = true;
+      console.error('Retained backups:', [stage, previewStage].filter(Boolean).join(', '));
     }
-  });
+    throw error;
+  } finally {
+    if (!keepBackups) {
+      fs.rmSync(stage, { recursive: true });
+      if (previewStage) fs.rmSync(previewStage, { recursive: true });
+    }
+  }
 }
 
 async function main(args: string[]) {
@@ -131,11 +153,16 @@ async function main(args: string[]) {
     return;
   }
   const { values } = parseArgs({ args, options: {
-    only: { type: 'string', multiple: true }, 'skip-previews': { type: 'boolean' }, list: { type: 'boolean' },
+    only: { type: 'string', multiple: true }, 'skip-previews': { type: 'boolean' }, list: { type: 'boolean' }, jobs: { type: 'string' },
   } });
+  const concurrency = values.jobs === undefined ? Math.min(3, Math.max(1, Math.floor(os.cpus().length / 4))) : Number(values.jobs);
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('--jobs expects a positive integer.');
   const terms = (values.only ?? []).flatMap(value => value.split(',').map(term => term.trim()));
   if (terms.includes('')) throw new Error('--only expects a nonempty comma-separated list of IDs or group names.');
   const selection = selectAssets(terms);
+  // The environment-variant recipe is implemented by the silhouette generator.
+  selection.recipes = selection.recipes.map(recipe => recipe.generator === 'gen_m9_env_variants.py'
+    ? { ...recipe, generator: 'gen_m9_silhouette_variants.py' } : recipe);
   if (values.list) {
     console.log(['ASSET ID\tGENERATOR\tLOGICAL KEY',
       ...selection.recipes.map(({model,generator}) => [model.id,generator,model.logicalKey].join('\t')),
@@ -144,10 +171,10 @@ async function main(args: string[]) {
     ].join('\n'));
     return;
   }
-  await build(selection, terms.length > 0, !!values['skip-previews']);
+  await build(selection, terms.length > 0, !!values['skip-previews'], concurrency);
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {
-  console.error('[assets:build]', error instanceof Error ? error.message : String(error));
+  console.error('[assets:build]', error);
   process.exitCode = 1;
 });

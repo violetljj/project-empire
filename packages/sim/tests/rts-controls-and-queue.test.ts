@@ -5,12 +5,12 @@ import { tileToMilliCenter } from '@empire/math';
 import { SimEngine, type SimEntity } from '../src/index.js';
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
-function field() {
+function field(civId = 'aegis_kingdom') {
   const size = 40;
   return new SimEngine(registry, {
     seed: 110,
     players: [0, 1].map(id => ({
-      playerId: id, team: id, colorIndex: id, name: String(id), civId: 'aegis_kingdom', isAI: false,
+      playerId: id, team: id, colorIndex: id, name: String(id), civId, isAI: false,
     })),
     map: {
       id: 'queue_trial', name: 'Queue trial', seed: 110, formatVersion: 1, templateId: 'open_plains',
@@ -250,5 +250,88 @@ describe('RTS order queue and telemetry', () => {
     expect(rejects()).toHaveLength(1);
     expect(owner.resources.food).toBe(3 * price);
     replay(sim, field());
+  });
+
+  it('refunds one selected training slot, preserves the other slots and rejects invalid cancellation', () => {
+    const sim = field(), owner = sim.players.get(0)!;
+    const tc = sim.entities.roster.buildings.find(b => b.ownerId === 0)!;
+    const price = owner.resolvedDefs.get('villager')!.cost!.food;
+    const cancel = (queueIndex: number, playerId = 0, buildingId = tc.id): SimCommand =>
+      ({ type: 'cancel_train', playerId, buildingId, queueIndex });
+    const population = owner.population;
+    sim.step([{ type: 'debug_grant_resources', playerId: 0, resources: { food: 500, wood: 0, gold: 0, stone: 0 } },
+      { type: 'train', playerId: 0, buildingId: tc.id, unitDefId: 'villager', count: 3 }]);
+    const [head, middle, tail] = tc.productionQueue, balance = owner.resources.food;
+    sim.step([cancel(0, 1), cancel(-1), cancel(0.5), cancel(3), cancel(0, 0, 999999)]);
+    expect(tc.productionQueue).toEqual([head, middle, tail]);
+    expect(owner.resources.food).toBe(balance);
+    sim.step([cancel(1)]);
+    expect(tc.productionQueue[0]).toBe(head);
+    expect(tc.productionQueue[1]).toBe(tail);
+    expect(owner.resources.food).toBe(balance + price);
+    sim.step([cancel(0)]);
+    expect(tc.productionQueue).toEqual([tail]);
+    expect(tail!.progressTicks).toBe(1);
+    sim.step([cancel(0), cancel(0)]);
+    expect(tc.productionQueue).toHaveLength(0);
+    expect(owner.resources.food).toBe(balance + 3 * price);
+    expect(owner.population).toBe(population);
+    replay(sim, field());
+  });
+
+  it('refunds the research price at purchase, releases the shared reservation, and cancels a queued age', () => {
+    function setup() {
+      const sim = field('xuanyao_dynasty');
+      const a = sim.entities.roster.buildings.find(b => b.ownerId === 0)!;
+      const b = sim.spawnEntityAtTile('town_center', 0, 12, 16, true);
+      return { sim, a, b };
+    }
+    const { sim, a, b } = setup(), owner = sim.players.get(0)!;
+    const research = (host: SimEntity): SimCommand => ({ type: 'research', playerId: 0, buildingId: host.id, techId: 'loom' });
+    const cancel = (host: SimEntity, queueIndex: number): SimCommand =>
+      ({ type: 'cancel_train', playerId: 0, buildingId: host.id, queueIndex });
+    sim.step([{ type: 'debug_set_age', playerId: 0, age: 'feudal' },
+      { type: 'debug_grant_resources', playerId: 0, resources: { food: 3000, wood: 1000, gold: 3000, stone: 1000 } }]);
+    const gold = owner.resources.gold;
+    sim.step([{ type: 'train', playerId: 0, buildingId: a.id, unitDefId: 'villager', count: 1 }, research(a), research(b)]);
+    expect(owner.resources.gold).toBe(gold - 45);
+    expect(a.productionQueue[1]?.progressTicks).toBe(0);
+    expect(b.productionQueue).toHaveLength(0);
+    sim.step([cancel(a, 1), research(b)]);
+    expect(b.productionQueue[0]?.progressTicks).toBe(1);
+    expect(owner.resources.gold).toBe(gold - 45);
+    sim.step([{ type: 'debug_set_age', playerId: 0, age: 'castle' }]);
+    const goldAfterAge = owner.resources.gold;
+    sim.step([cancel(b, 0)]);
+    expect(owner.resources.gold).toBe(goldAfterAge + 45);
+    expect(owner.researchedTechIds.has('loom')).toBe(false);
+    const beforeAge = { ...owner.resources };
+    const advance: SimCommand = { type: 'advance_age', playerId: 0, buildingId: b.id, targetAge: 'imperial' };
+    sim.step([advance, { ...advance, buildingId: a.id }]);
+    expect(b.productionQueue[0]?.kind).toBe('age');
+    expect(a.productionQueue).toHaveLength(1);
+    sim.step([cancel(b, 0)]);
+    expect(owner.resources).toEqual(beforeAge);
+    expect(owner.age).toBe('castle');
+    replay(sim, setup().sim);
+  });
+
+  it('returns a population-blocked order to its original payer after the building changes hands', () => {
+    const sim = field(), payer = sim.players.get(0)!, receiver = sim.players.get(1)!;
+    const host = sim.spawnEntityAtTile('town_center', 0, 12, 16, true);
+    const payment = payer.resolvedDefs.get('villager')!.cost!.food;
+    sim.step([{ type: 'train', playerId: 0, buildingId: host.id, unitDefId: 'villager', count: 1 }]);
+    const item = host.productionQueue[0]!;
+    item.progressTicks = item.totalTicks;
+    payer.populationCap = payer.population;
+    sim.step();
+    expect(host.productionQueue[0]).toBe(item);
+    const food = payer.resources.food, receiverFood = receiver.resources.food, population = payer.population;
+    host.ownerId = receiver.playerId;
+    sim.step([{ type: 'cancel_train', playerId: 1, buildingId: host.id, queueIndex: 0 }]);
+    expect(host.productionQueue).toHaveLength(0);
+    expect(payer.resources.food).toBe(food + payment);
+    expect(receiver.resources.food).toBe(receiverFood);
+    expect(payer.population).toBe(population);
   });
 });

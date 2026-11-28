@@ -1,7 +1,19 @@
-import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { AssetManifestSchema, type AssetManifest } from '../../../packages/contracts/src/assets.js';
+import { AssetManifestSchema } from '../../../packages/contracts/src/assets.js';
 import { errorMessages, lintContent } from './lint.js';
+
+async function readManifest() {
+  const file = new URL('../../../packages/client/public/assets/manifest.json', import.meta.url);
+  try {
+    const manifest = AssetManifestSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+    return { manifest, errors: [], missing: false };
+  } catch (error) {
+    const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
+    const errors = missing ? [] : errorMessages(error).map(message => `assets/manifest.json — ${message}`);
+    return { manifest: undefined, errors, missing };
+  }
+}
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
@@ -11,17 +23,10 @@ async function main(): Promise<void> {
   }
   // Read @empire/data directly from its workspace entry so unbuilt edits are linted.
   // Dynamic loading also routes base-pack initialization errors through the reporter.
-  const { BASE_CONTENT_PACK } = await import('../../../packages/data/src/index.js');
-  const file = new URL('../../../packages/client/public/assets/manifest.json', import.meta.url);
-  let manifest: AssetManifest | undefined;
-  let missingManifest = false;
-  let manifestErrors: string[] = [];
-  try {
-    manifest = AssetManifestSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') missingManifest = true;
-    else manifestErrors = errorMessages(error).map(message => `assets/manifest.json — ${message}`);
-  }
+  const [{ BASE_CONTENT_PACK }, { manifest, errors: manifestErrors, missing: missingManifest }] = await Promise.all([
+    import('../../../packages/data/src/index.js'),
+    readManifest(),
+  ]);
   const report = lintContent(BASE_CONTENT_PACK, manifest);
   report.errors.push(...manifestErrors);
   if (missingManifest) report.warnings.push('缺少 assets/manifest.json，模型与图标覆盖率待核验');
@@ -34,6 +39,7 @@ async function main(): Promise<void> {
   } else console.log('非资源实体 manifest 覆盖率 | N/A');
   for (const error of report.errors) console.log(`  Error   ${error}`);
   for (const warning of report.warnings) console.log(`  Warning ${warning}`);
+  console.log(`[data-lint] Node 进程耗时 ${Math.round(performance.now())} ms`);
   console.log(`[data-lint] ${report.errors.length} Error · ${report.warnings.length} Warning${values.strict ? ' (--strict)' : ''}`);
   if (report.errors.length || (values.strict && report.warnings.length)) process.exitCode = 1;
 }

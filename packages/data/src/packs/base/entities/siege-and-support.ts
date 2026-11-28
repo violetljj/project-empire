@@ -61,7 +61,7 @@ export const SUPPORT_UNITS: EntityDef[] = [
     populationProvided: 0,
     formationRank: 8,
     footprint: {
-      shape: 'circle', radiusMilli: 360,
+      shape: 'circle', radiusMilli: 440,
       passabilityMask: LAND_PASSABILITY, blocksMovement: false, isGate: false,
     },
     health: { maxHp: 70, armorByClass: { melee: 0, pierce: 0 }, regenPerMinute: 0 },
@@ -145,7 +145,7 @@ export const SUPPORT_UNITS: EntityDef[] = [
           id: 'ram_bash',
           damageByClass: { melee: 2, building: 160, wall: 15, siege: 40 },
           minRangeMilli: 0,
-          maxRangeMilli: 800,
+          maxRangeMilli: 600,
           reloadTicks: 85,
           splashRadiusMilli: 0,
           friendlyFire: false,

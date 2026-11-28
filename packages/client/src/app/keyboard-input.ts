@@ -23,7 +23,10 @@ export function bindKeyboardInput(session: SessionController): void {
       if (!ev.repeat) toggleAutopilot();
       return;
     }
-    if (ev.target instanceof HTMLElement && (ev.target.matches('input,select,textarea') || ev.target.isContentEditable)) return;
+    if (ev.target instanceof HTMLElement) {
+      if (ev.target.matches('input,select,textarea') || ev.target.isContentEditable) return;
+      if (ev.code === 'Space' && ev.target.closest('button,summary,a[href],[role="button"]')) return;
+    }
 
     if (ev.code === 'KeyT') {
       if (ev.ctrlKey || ev.altKey || ev.metaKey || session.isModalOpen()) return;
@@ -47,6 +50,13 @@ export function bindKeyboardInput(session: SessionController): void {
       if (lobbyModal.isOpen()) {
         lobbyModal.hide();
         return;
+      }
+      // Esc peels back one layer at a time: pending order → selection → game menu.
+      const pending = !!game.pendingPlacement || !!game.attackOrder;
+      if (!pending && !document.querySelector('dialog[open]')) {
+        if (game.selectedIds.size) game.selectedIds.clear();
+        // Defer so this same Escape keydown is not taken as the new dialog's close request.
+        else if (!document.getElementById('hud')?.hidden) setTimeout(() => document.getElementById('btn-settings')?.click());
       }
       game.pendingBuildDefId = null;
       setAttackMoveMode(false);

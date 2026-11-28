@@ -38,11 +38,11 @@ export class SelectionRings {
       vertexShader: PROJECT_TO_TERRAIN,
       fragmentShader: `varying vec2 vMark; void main() {
         float r2 = dot(vMark, vMark);
-        float core = 1.0 - smoothstep(0.02, 0.42, r2);
+        float core = 1.0 - smoothstep(0.02, 0.44, r2);
         float halo = 1.0 - smoothstep(0.08, 1.0, r2);
-        float alpha = core * 0.32 + halo * halo * 0.18;
+        float alpha = core * 0.28 + halo * halo * 0.14;
         if (alpha < 0.01) discard;
-        gl_FragColor = vec4(0.022, 0.020, 0.014, alpha);
+        gl_FragColor = vec4(0.022, 0.024, 0.028, alpha);
         #include <colorspace_fragment>
       }`,
     });

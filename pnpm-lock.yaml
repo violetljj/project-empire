@@ -91,6 +91,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
+  tools/mp-server: {}
+
   tools/sim-arena:
     dependencies:
       '@empire/contracts':

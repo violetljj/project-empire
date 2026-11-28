@@ -3,7 +3,7 @@ import { FogState, MILLI_TILE, SIM_TICK_MS, TEAM_COLORS, type EntityId, type Ent
   type MapDocument, type RenderSnapshot, type ResourceType } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { game } from '../app/game-state.js';
-import { getGamePreferences, subscribeGamePreferences } from '../app/game-preferences.js';
+import { applyAutoGraphicsQuality, getGamePreferences, hasSavedGraphicsPreference, subscribeGamePreferences } from '../app/game-preferences.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { isModelSkin } from '../assets/model-nodes.js';
@@ -17,6 +17,7 @@ import { LivingAmbience, TownVfx } from './living-ambience.js';
 import { AbilityFx } from './ability-fx.js';
 import { BattleLighting } from './battle-lighting.js';
 import { SceneryFog } from './scenery-fog.js';
+import { fogPaletteUniforms } from './scene-palette.js';
 import { SelectionRings } from './selection-rings.js';
 import { MapScenery } from './map-scenery.js';
 import { isTreeResource } from './cultural-scenery.js';
@@ -33,10 +34,11 @@ import { BuildingGhost } from './build-ghost.js';
 import { addMinimapEdict, addMinimapFlare } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { EntityDeathFx } from './entity-death-fx.js';
-import { SurfaceMaterialPool } from './surface-material-pool.js';
 import { ScenerySurface } from './scenery-surface.js';
+import { SurfaceMaterialPool } from './surface-material-pool.js';
 import { AtmosphereFx, FieldRings } from './atmosphere-fx.js';
 import { PostFx } from './post-fx.js';
+import { detectHardwareQuality, PerfGovernor, resolveQualityProfile, type GraphicsQuality } from './perf-governor.js';
 import { EntityGroup, RenderBudget } from './render-budget.js';
 import { ContactShadows } from './ground-instances.js';
 import { FactionUnitRings } from './faction-readability.js';
@@ -88,6 +90,8 @@ export class WorldRenderer {
   private readonly variety = new EntityVariety();
   private readonly ambience: LivingAmbience;
   private readonly post: PostFx;
+  private readonly perf = new PerfGovernor();
+  private activeQuality: GraphicsQuality;
   private readonly unsubscribePreferences: () => void;
   private readonly sceneryFog: SceneryFog;
   private readonly scenery: MapScenery;
@@ -100,6 +104,7 @@ export class WorldRenderer {
   private readonly surfaceMaterials = new SurfaceMaterialPool();
   private readonly deaths = new EntityDeathFx(root => this.post.compileBeauty(root), this.surfaceMaterials);
   private fogGrid: Uint8Array | null = null;
+  private fogRevision = 0;
   private readonly rally: RallyVisuals;
   private viewerPlayerId = -1;
   private readonly foundations = new BuildingFoundations();
@@ -149,7 +154,7 @@ export class WorldRenderer {
     this.entityFrame = new EntityFrame(this.terrain, this.budget, map);
     this.queuePaths = new QueuePathVisuals(this.scene, this.terrain);
     this.naval = new NavalVisuals(this.scene, this.terrain, map);
-    this.budget.update(this.cameraRig.camera, this.terrain.fogTexture.version);
+    this.budget.update(this.cameraRig.camera, this.fogRevision);
     this.atmosphere = new AtmosphereFx(this.scene, map, this.terrain);
     this.ambience = new LivingAmbience(this.scene, map, this.terrain, biome);
     this.post = new PostFx(this.renderer, this.scene, this.cameraRig.camera, this.cameraRig.target, this.terrain.fogTexture, this.terrain.fullyVisible);
@@ -175,9 +180,30 @@ export class WorldRenderer {
 
     this.buildGhost = new BuildingGhost(this.terrain, map, assets, registry);
     this.scene.add(this.buildGhost.group);
-    this.post.applyGraphicsQuality(getGamePreferences().graphicsQuality);
-    this.vfx.prepareBattlePrograms(templates => this.post.compileBeauty(templates));
-    this.unsubscribePreferences = subscribeGamePreferences(prefs => this.post.applyGraphicsQuality(prefs.graphicsQuality));
+    if (!hasSavedGraphicsPreference()) {
+      applyAutoGraphicsQuality(detectHardwareQuality(this.renderer.getContext()));
+    }
+    this.activeQuality = getGamePreferences().graphicsQuality;
+    this.applyEffectiveQuality();
+    this.vfx.prepareBattlePrograms(templates => {
+      templates.add(this.combatJuice.craterTemplate);
+      this.post.compileBeauty(templates);
+    });
+    this.unsubscribePreferences = subscribeGamePreferences(prefs => {
+      if (prefs.graphicsQuality === this.activeQuality) return;
+      this.activeQuality = prefs.graphicsQuality;
+      this.perf.reset();
+      this.applyEffectiveQuality();
+    });
+  }
+
+  private applyEffectiveQuality(): void {
+    const profile = resolveQualityProfile(this.activeQuality, this.perf.tier);
+    this.post.applyProfile(profile);
+    this.terrain.setLowDetail(this.activeQuality === 'low');
+    this.lighting.setShadowConfig(profile.shadowIntervalMs, profile.shadowRadius);
+    this.atmosphere.applyQuality(profile.grassScale, profile.motes);
+    this.reflections.setCaptureConfig(profile.reflectionsIntervalSec);
   }
 
   resize(widthPx: number, heightPx: number): void {
@@ -266,7 +292,7 @@ export class WorldRenderer {
     this.fogGrid = snapshot.fogGrid;
     this.viewerPlayerId = snapshot.viewerPlayerId;
     this.evolution.tiers.research(snapshot.players);
-    this.terrain.updateFog(snapshot.fogGrid);
+    if (this.terrain.updateFog(snapshot.fogGrid)) this.fogRevision++;
     this.buildGhost.syncSnapshot(snapshot);
     this.queuePaths.sync(snapshot, selectedIds);
     this.index.update(snapshot, this.registry);
@@ -690,12 +716,16 @@ export class WorldRenderer {
     this.pendingFrameTime += dtSec;
     // The dialog presents a cached field. Advance its poses and effects when that field is drawn again.
     if (this.post.presentCached(this.budget.modalOpen)) return;
+    if (this.perf.sample(dtSec, true)) this.applyEffectiveQuality();
     const gameDt = this.pendingGameTime, frameDt = this.pendingFrameTime;
     this.pendingGameTime = this.pendingFrameTime = 0;
     this.elapsedSec += gameDt;
-    const viewChanged = this.budget.update(this.cameraRig.camera, this.terrain.fogTexture.version);
+    fogPaletteUniforms.uFogTime.value = (fogPaletteUniforms.uFogTime.value + frameDt) % 3600;
+    this.terrain.stepFog(frameDt);
+    // An animated fog texture needs uploading, but only a new sight grid changes culling.
+    const viewChanged = this.budget.update(this.cameraRig.camera, this.fogRevision);
     if (viewChanged) this.terrain.updateView(this.cameraRig.camera);
-    if (viewChanged && this.fogGrid) this.scenery.update(this.fogGrid, this.budget.frustum);
+    if (viewChanged && this.fogGrid) this.scenery.update(this.fogGrid, this.budget.frustum, this.fogRevision);
     if (this.fogGrid) this.naturalGround.update(this.fogGrid, this.budget.frustum, viewChanged);
     if (this.buildGhost.group.visible) this.buildGhost.frame(performance.now() * .001);
     const cull = viewChanged || this.culledGeneration !== this.index.generation;
@@ -703,7 +733,7 @@ export class WorldRenderer {
     this.lighting.frame(this.cameraRig.camera, this.cameraRig.target);
     this.seasons?.frame(frameDt, this.cameraRig);
     this.terrain.updateWater(this.elapsedSec);
-    this.atmosphere.frame(this.elapsedSec, this.cameraRig.target);
+    this.atmosphere.frame(this.elapsedSec, this.cameraRig.target, this.budget.frustum, viewChanged, this.fogGrid, this.fogRevision);
     if (this.fogGrid) this.deaths.update(gameDt, this.fogGrid, this.map.width);
     const alpha = THREE.MathUtils.clamp((performance.now() - this.lastSnapshotTime) / this.snapshotIntervalMs, 0, 1);
     this.entityFrame.begin(alpha, this.elapsedSec, frameDt, gameDt, cull, this.seasons);
@@ -732,40 +762,17 @@ export class WorldRenderer {
 
   dispose(): void {
     this.unsubscribePreferences();
-    this.formationPreview.dispose();
-    this.combatJuice.dispose();
-    this.seasons?.dispose();
-    this.queuePaths.dispose();
-    this.rally.dispose();
-    this.abilityFx.dispose();
-    this.deaths.dispose();
     for (const node of this.entityNodes.values()) this.releaseNode(node);
-    this.surfaceMaterials.dispose();
     this.entityNodes.clear();
     this.entityFrame.clear();
-    this.naval.dispose();
-    this.evolution.dispose();
     ResourceVisual.disposeShared(this.vfx);
-    this.scenery.dispose();
-    this.reflections.dispose();
-    this.walls.dispose();
-    this.contacts.dispose();
-    this.naturalGround.dispose();
-    this.unitRings.dispose();
-    this.pennants.dispose();
-    this.turrets.dispose();
-    this.atmosphere.dispose();
-    this.post.dispose();
-    this.sceneryFog.dispose();
-    this.ambience.dispose();
-    this.variety.dispose();
-    this.buildGhost.dispose();
-    this.fieldRings.dispose();
-    this.foundations.dispose();
-    this.rings.dispose();
-    this.vfx.dispose();
-    this.lighting.dispose();
-    this.terrain.dispose();
-    this.renderer.dispose();
+    const disposables = [
+      this.formationPreview, this.combatJuice, this.seasons, this.queuePaths, this.rally, this.abilityFx,
+      this.deaths, this.surfaceMaterials, this.naval, this.evolution, this.scenery, this.reflections,
+      this.walls, this.contacts, this.naturalGround, this.unitRings, this.pennants, this.turrets,
+      this.atmosphere, this.post, this.sceneryFog, this.ambience, this.variety, this.buildGhost,
+      this.fieldRings, this.foundations, this.rings, this.vfx, this.lighting, this.terrain, this.renderer,
+    ];
+    for (const item of disposables) item?.dispose();
   }
 }

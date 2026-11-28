@@ -174,6 +174,7 @@ describe('deterministic navigation', () => {
     expect(sim.nav.findPath(start, goal, LAND)).toEqual([]);
     expect(fields.get(goal, LAND)!.distance(start)).toBe(-1);
     const attacker = sim.spawnEntityAtTile('spearman', 0, 34, 30, true);
+    attacker.x = house.x + 1400;
     house.hp = 1;
     sim.step([{ type: 'attack_target', playerId: 0, entityIds: [attacker.id], targetEntityId: house.id }]);
     expect(house.action).toBe('dead');

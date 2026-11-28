@@ -10,6 +10,7 @@ import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
 import { assignGatherTarget, canDeliverResource, canGatherResource, isWithinInteractReach } from '../systems/economy.js';
 import { executeDepthCommand, hasExclusiveResearchConflict, hasPendingAge, landmarkForSite } from '../systems/m10a-depth.js';
 import { assignMonkOrder } from '../systems/relic-monk.js';
+import { cancelProduction, enqueueProduction } from '../systems/production.js';
 import { assignTurretUpgrade, isEntityVisible } from '../systems/tactics-m10b.js';
 import { executeTradeCivicCommand } from '../systems/trade-civic.js';
 import { moveHerdables } from '../systems/wildlife.js';
@@ -353,18 +354,24 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       for (let i = 0; i < cmd.count; i++) {
         if (building.productionQueue.length >= 15) break;
         if (!hasResources(player, uDef.cost)) break;
-        spendResources(player, uDef.cost);
-        building.productionQueue.push({
+        enqueueProduction(building, player, {
           kind: 'unit',
           id: uDef.id,
           progressTicks: 0,
           totalTicks: Math.max(1, uDef.trainTicks),
-        });
+        }, uDef.cost);
       }
       if (building.productionQueue.length === previousLength) {
         state.pendingEvents.push({ type: 'command_rejected', tick: engine.tick, playerId: cmd.playerId,
           reason: previousLength >= 15 ? 'queue_full' : 'insufficient_resources' });
       }
+      break;
+    }
+
+    case 'cancel_train': {
+      const building = engine.entities.get(cmd.buildingId);
+      if (!building || building.ownerId !== player.playerId || !building.isComplete || building.action === 'dead') return;
+      cancelProduction(engine, building, cmd.queueIndex);
       break;
     }
 
@@ -389,13 +396,12 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       }
       const cost = researchCost(engine, player, tech.cost);
       if (!hasResources(player, cost)) return;
-      spendResources(player, cost);
-      building.productionQueue.push({
+      enqueueProduction(building, player, {
         kind: 'tech',
         id: tech.id,
         progressTicks: 0,
         totalTicks: Math.max(1, tech.researchTicks),
-      });
+      }, cost);
       break;
     }
 
@@ -425,14 +431,13 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
         break;
       }
 
-      spendResources(player, ageDef.advanceCost);
-      building.productionQueue.push({
+      enqueueProduction(building, player, {
         kind: 'age',
         id: cmd.targetAge,
         branchId: cmd.branchId,
         progressTicks: 0,
         totalTicks: Math.max(1, ageDef.advanceTicks),
-      });
+      }, ageDef.advanceCost);
       break;
     }
 

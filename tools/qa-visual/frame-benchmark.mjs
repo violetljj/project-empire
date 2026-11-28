@@ -10,7 +10,8 @@ const help = [
   '  --viewport 1920x1080 (default)        --seed 1000 (default)',
   '  --adapter-luid HIGH,LOW (D3D11 on Windows; decimal DXGI LUID for this boot)',
   '  --expect-gpu Intel (optional case-insensitive substring of the actual WebGL renderer)',
-  'Three 4-second windows at 1× after a fixed 40-tick warmup. JSON to stdout; failures exit nonzero.',
+  '  --window-seconds 4 (default)          measure three consecutive windows at 1× after a fixed 40-tick warmup',
+  'JSON to stdout; failures exit nonzero.',
 ].join('\n');
 
 // Injected into the isolated test page, before the production client starts.
@@ -71,7 +72,7 @@ async function waitFor(page, probe, label) {
 
 // Runs in the page. The probe only observes public Worker messages, GL and DOM;
 // it never imports the game, reads private renderer state or times isolated draw calls.
-async function sample({ seed, scene, quality, width, height, expectGpu, adapterLuid }) {
+async function sample({ seed, scene, quality, width, height, expectGpu, adapterLuid, windowSeconds }) {
   const p = window.__frameProbe, gl = p.gl;
   const ext = gl.getExtension('WEBGL_debug_renderer_info');
   const renderer = ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
@@ -86,7 +87,8 @@ async function sample({ seed, scene, quality, width, height, expectGpu, adapterL
     const elapsedMs = values.reduce((a, b) => a + b, 0);
     return { frames: values.length, elapsedMs, fps: values.length * 1000 / elapsedMs,
       p95Ms: sorted[Math.ceil(values.length * 0.95) - 1], p99Ms: sorted[Math.ceil(values.length * 0.99) - 1],
-      maxMs: sorted.at(-1) };
+      maxMs: sorted.at(-1), over50Ms: values.filter(ms => ms > 50).length,
+      over100Ms: values.filter(ms => ms > 100).length };
   };
   const nextFrame = () => new Promise(requestAnimationFrame);
   // A healthy rAF clock alone can tick at 60 Hz on a motionless canvas. Observe
@@ -111,16 +113,19 @@ async function sample({ seed, scene, quality, width, height, expectGpu, adapterL
   p.worker.postMessage({ type: 'set_speed', speed: 1 });
   for (let i = 0; i < 3; i++) {
     const windowTick = p.tick, started = previous, times = [], didDraw = expectDraw();
+    let worstMs = 0, worstTick = windowTick;
     do {
       const now = await nextFrame();
-      times.push(now - previous);
+      const duration = now - previous;
+      if (duration > worstMs) { worstMs = duration; worstTick = p.tick; }
+      times.push(duration);
       previous = now;
-    } while (previous - started < 4000);
+    } while (previous - started < windowSeconds * 1000);
     if (p.error || p.ended || p.speed !== 1 || p.tick <= windowTick || !p.inBattle() || !didDraw() || gl.isContextLost()) {
       throw new Error(p.error || 'Invalid frame window: match did not actively render and advance on the visible battlefield');
     }
-    frames.push(...times);
-    windows.push({ startTick: windowTick, endTick: p.tick, drawingBuffer: [gl.drawingBufferWidth, gl.drawingBufferHeight], ...stats(times) });
+    for (const duration of times) frames.push(duration);
+    windows.push({ startTick: windowTick, endTick: p.tick, worstTick, drawingBuffer: [gl.drawingBufferWidth, gl.drawingBufferHeight], ...stats(times) });
   }
   return { seed, scene, renderer, qualityPreset: actualQuality, viewport: [innerWidth, innerHeight], devicePixelRatio,
     startTick, startHash, endTick: p.tick, ...stats(frames), windows };
@@ -159,7 +164,7 @@ async function run(address, config) {
     }, 'the fixed opening tick applied to the HUD');
     await delay(2700); // Let assets and the fixed opening view settle before live play.
     if (!await page.evaluate(() => window.__frameProbe.inBattle())) throw new Error('Game covered before measurement');
-    const result = await page.evaluate(sample, config);
+    const result = await page.evaluate(sample, config, config.windowSeconds * 3000 + 30000);
     if (renderError) throw new Error(renderError);
     return { url: address, browser: browser.description, navigationToBattleHudMs, ...result };
   } finally {
@@ -171,14 +176,17 @@ async function main() {
   const string = { type: 'string' };
   const { values: v } = parseArgs({ options: { url: string, 'compare-url': string, scene: { ...string, default: 'siege_battle' },
     quality: { ...string, default: 'high' }, seed: { ...string, default: '1000' }, viewport: { ...string, default: '1920x1080' },
-    'adapter-luid': string, 'expect-gpu': string, help: { type: 'boolean', short: 'h' } } });
+    'adapter-luid': string, 'expect-gpu': string, 'window-seconds': { ...string, default: '4' },
+    help: { type: 'boolean', short: 'h' } } });
   if (v.help) { console.log(help); return; }
   const viewport = /^([1-9]\d*)x([1-9]\d*)$/.exec(v.viewport);
   const seed = Number(v.seed);
+  const windowSeconds = Number(v['window-seconds']);
   if (!v.url || !viewport || !['low', 'medium', 'high', 'ultra'].includes(v.quality) ||
+      !Number.isInteger(windowSeconds) || windowSeconds < 1 || windowSeconds > 600 ||
       !/^\d+$/.test(v.seed) || !Number.isSafeInteger(seed) || seed > 0xffffffff) throw new Error(help);
   const config = { seed, scene: v.scene, quality: v.quality, width: Number(viewport[1]), height: Number(viewport[2]),
-    adapterLuid: v['adapter-luid'], expectGpu: v['expect-gpu'] };
+    adapterLuid: v['adapter-luid'], expectGpu: v['expect-gpu'], windowSeconds };
   const before = await run(v.url, config);
   if (!v['compare-url']) { console.log(JSON.stringify(before, null, 2)); return; }
   const after = await run(v['compare-url'], config);

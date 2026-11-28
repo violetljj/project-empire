@@ -1,21 +1,61 @@
+.campaign-screen .age-branch-book .age-branch-card {
+  background: var(--folio-tile); box-shadow: var(--folio-bevel);
+}
+.campaign-screen .age-branch-book .age-branch-card:is(:hover, :focus-within) {
+  box-shadow: inset 0 0 0 1px var(--line-strong), var(--folio-bevel);
+}
+.branch-head {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+}
+.branch-titles { display: grid; gap: 2px; min-width: 0; }
+.branch-benefits {
+  align-self: stretch; list-style: none; margin: 12px 0 0; padding: 12px 0 0;
+  border-top: 1px solid var(--line); display: grid; gap: 6px;
+  color: var(--ivory-dim); font: 13px/1.55 var(--font-sans);
+}
+.branch-benefits li { position: relative; padding-left: 13px; }
+.branch-benefits li::before {
+  content: ""; position: absolute; left: 1px; top: .62em; width: 5px; height: 5px;
+  background: var(--gold); transform: rotate(45deg);
+}
+.branch-price { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.branch-price .cost-item {
+  display: inline-flex; align-items: baseline; gap: 2px; padding: 2px 7px; border-radius: var(--radius-s);
+  color: var(--cost-ink); background: var(--cost-wash); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08);
+  font: 600 12px/1.4 var(--figures);
+}
+.branch-price .cost-item i { font: normal 500 11px var(--font-sans); opacity: .88; }
 .branch-actions {
   display: grid;
   align-self: stretch;
-  gap: 7px;
+  gap: 8px;
   margin-top: auto;
   padding-top: 16px;
 }
-.branch-actions strong { color: var(--gold-hi); font: 600 16px/1.35 var(--display); }
-.branch-aura { min-height: 2.8em; color: var(--ivory-dim); font: 13px/1.4 var(--font-sans); }
+.branch-landmark-box {
+  display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--radius-m);
+  background: rgb(var(--deep-rgb) / .28); box-shadow: var(--folio-inset);
+}
+.branch-landmark-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.branch-landmark-tag {
+  padding: 1px 6px; border-radius: var(--radius-s); background: rgb(var(--gold-rgb) / .14);
+  color: var(--gold); font: 600 10px/1.5 var(--font-sans); letter-spacing: .08em;
+}
+.branch-actions strong { color: var(--gold-hi); font: 600 15px/1.35 var(--font-display); letter-spacing: .04em; }
+.branch-aura { min-height: 2.8em; color: var(--ivory-dim); font: 12px/1.5 var(--font-sans); }
 .age-branch-card [data-action="landmark"] {
-  margin-top: 5px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 6px;
-  background: linear-gradient(120deg, var(--medal-hi), var(--medal-lo)); color: var(--gold-hi);
-  font: 600 15px/1.5 var(--display); letter-spacing: .06em;
+  height: 38px; padding: 0 14px; border: 0; border-radius: var(--radius-m);
+  background: var(--gold-face); color: #231b0c;
+  box-shadow: 0 0 0 1px #000a, inset 0 0 0 1px #fff0c8, inset 0 -2px 4px rgb(120 80 20 / .28);
+  font: 700 14px/1 var(--font-sans); letter-spacing: .08em;
+  transition: filter .15s, transform .15s var(--ease-out);
 }
-.age-branch-card [data-action="landmark"]:enabled:hover { border-color: var(--gold); }
-.age-branch-card [data-action="landmark"]:disabled { opacity: .5; cursor: default; }
+.age-branch-card [data-action="landmark"]:enabled:hover { filter: brightness(1.07); transform: translateY(-1px); }
+.age-branch-card [data-action="landmark"]:disabled { opacity: .45; cursor: default; }
 .age-branch-card [data-action="quick"] {
-  justify-self: center; padding: 5px 10px; color: var(--ivory-dim); font: 13px/1.5 var(--font-sans);
-  text-decoration: underline; text-underline-offset: 3px;
+  height: 32px; padding: 0 12px; border-radius: var(--radius-m);
+  color: var(--ivory-dim); background: rgb(var(--deep-rgb) / .38); box-shadow: inset 0 0 0 1px var(--line);
+  font: 500 12px/1 var(--font-sans); letter-spacing: .04em;
+  transition: color .15s, box-shadow .15s, background .15s;
 }
-.age-branch-card [data-action="quick"]:hover { color: var(--ivory); }
+.age-branch-card [data-action="quick"]:hover { color: var(--gold-hi); box-shadow: inset 0 0 0 1px var(--line-strong); background: rgb(var(--gold-rgb) / .08); }

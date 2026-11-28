@@ -1,8 +1,12 @@
-import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityDef, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
 import { hudIcon } from '../ui/svg-icons.js';
+import { buildingProjects } from '../ui/production-strip.js';
+import { bindProductionIconFallback, productionIconMarkup, productionName, resolveProductionIcon, type ProductionSubject } from '../ui/production-icon.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
-import { assets, game, registry } from './game-state.js';
+import { assets, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
+import { invalidateCommands } from './command-panel.js';
+import { updateHud } from './hud-controller.js';
 import { ACTION_ZH, RESOURCE_ZH, roleName, stationOwner, strategicStatus } from './entity-presentation.js';
 import { weaponStats, tacticalChips } from './selection-tactics.js';
 import '../ui/tactical-chips.css';
@@ -12,6 +16,63 @@ const selSubEl = document.getElementById('sel-sub')!;
 const selInspectorEl = document.getElementById('sel-inspector')!;
 const selQueueEl = document.getElementById('sel-queue')!;
 const selGridEl = document.getElementById('sel-grid')!;
+bindProductionIconFallback(selQueueEl);
+bindProductionIconFallback(selInspectorEl);
+
+const researchSites = new Set([...registry.techs.values()].flatMap(tech => tech.researchedAtIds));
+
+function hasProduction(def: EntityDef | undefined): boolean {
+  const production = def?.production;
+  return Boolean(production?.trainableIds.length || production?.researchableIds.length || production?.canAdvanceAge ||
+    (def && researchSites.has(def.id)));
+}
+
+const actionTone: Partial<Record<EntityRenderState['action'], string>> = {
+  gathering: 'work', returning: 'work', trading: 'work', moving: 'march', building: 'march',
+  repairing: 'march', attacking: 'combat', idle: 'idle',
+};
+
+function canCancelQueue(building: EntityRenderState, viewer: number): boolean {
+  return !game.readOnly && !game.matchEnded && viewer === game.localPlayerId &&
+    building.ownerId === viewer && building.kind === 'building';
+}
+
+function healthDetail(entity: EntityRenderState): string {
+  const { hp, maxHp } = entity;
+  const pct = Math.max(0, Math.min(100, Math.round(hp * 100 / Math.max(1, maxHp))));
+  const tone = pct > 55 ? '' : pct > 28 ? 'warn' : 'crit';
+  if (entity.kind === 'building') {
+    if (hp >= maxHp) return '';
+    return `<div class="sel-durability ${tone}" data-tip-title="建筑耐久" data-tip-meta="剩余 ${pct}%">
+      <span>耐久</span><strong>${hp} / ${maxHp}</strong></div>`;
+  }
+  return `<div class="sel-durability ${tone}" data-tip-title="生命值" data-tip-meta="${hp} / ${maxHp}（${pct}%）">
+    <span>生命</span><strong>${hp < maxHp ? hp + ' / ' + maxHp : hp}</strong></div>`;
+}
+
+selQueueEl.addEventListener('click', event => {
+  const button = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-cancel-queue-index]') : null;
+  const snapshot = game.latestSnapshot;
+  if (!button || !snapshot || game.selectedIds.size !== 1) return;
+  const building = getSelectedEntities()[0];
+  const queueIndex = Number(button.dataset.cancelQueueIndex);
+  const item = building?.productionQueue?.[queueIndex];
+  if (!building || !canCancelQueue(building, snapshot.viewerPlayerId) || !item ||
+      building.id !== Number(button.dataset.buildingId) || item.id !== button.dataset.queueItem || item.kind !== button.dataset.queueKind) return;
+  sendCommand({ type: 'cancel_train', playerId: building.ownerId, buildingId: building.id, queueIndex });
+  sound.playDepositResource();
+});
+
+selGridEl.addEventListener('click', event => {
+  const chip = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-filter-def]') : null;
+  if (!chip) return;
+  for (const entity of getSelectedEntities()) {
+    const matches = entity.defId === chip.dataset.filterDef;
+    if (event.shiftKey === matches) game.selectedIds.delete(entity.id);
+  }
+  invalidateCommands();
+  updateHud();
+});
 
 export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState, snapshot: ClientBattleSnapshot,
   setMarkup: (el: HTMLElement, html: string) => void): void {
@@ -19,6 +80,9 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
   const def = registry.entities.get(first.defId);
 
   if (sel.length === 1) {
+    selInspectorEl.dataset.kind = first.kind;
+    delete selGridEl.dataset.kind;
+    const isUnit = first.kind === 'unit';
     const owner = snapshot.players.find(p => p.playerId === first.ownerId);
     const resolvedDef = owner
       ? registry.resolveEntityDef(first.defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
@@ -35,53 +99,60 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const rank = ['', '★ 老兵', '★★ 百战统领', '★★★ 王牌老兵'][first.veteranRank ?? 0];
     selSubEl.textContent = resolvedDef?.isTradeWaystation ? stationOwner(first, snapshot)
       : (faction ? `${faction} · ` : '') + (rank || role);
-    selSubEl.title = aura ? `${role}\n${aura}` : role;
+    selSubEl.removeAttribute('title');
+    selSubEl.dataset.tipTitle = role;
+    selSubEl.dataset.tip = aura ?? '';
     selSubEl.className = `faction-badge ${faction === '敌方' ? 'enemy' : 'ally'}${first.veteranRank === 3 ? ' ace' : ''}`;
 
-    const pct = Math.max(0, Math.min(100, Math.round((first.hp / Math.max(1, first.maxHp)) * 100)));
-    const hpCls = pct > 55 ? '' : pct > 28 ? 'warn' : 'crit';
     const actionLabel = ACTION_ZH[first.action] ?? first.action;
 
     const chips: string[] = [];
+    const statLabel = (label: string) => first.kind === 'building' || isUnit ? `<small class="stat-label">${label}</small>` : '';
     const primaryWeapon = resolvedDef?.combat?.weapons[0];
     if (primaryWeapon) {
       const { base, bonusLabels, description, range } = weaponStats(primaryWeapon);
-      chips.push(`<span class="stat-chip" title="${description}">${hudIcon('sword')}<span>${base}</span>${bonusLabels[0] ? `<small>${bonusLabels[0]}</small>` : ''}</span>`);
-      if (range) chips.push(`<span class="stat-chip" title="基础射程 ${range} 格">射程 ${range} 格</span>`);
+      chips.push(`<span class="stat-chip" data-tip-title="攻击力" data-tip="${description}">${hudIcon('statAtk')}${statLabel('攻击')}<span>${base}${bonusLabels.length ? '<sup class="atk-bonus" aria-hidden="true">+</sup>' : ''}</span></span>`);
+      if (range) chips.push(`<span class="stat-chip" data-tip-title="射程" data-tip="基础攻击射程 ${range} 格">${hudIcon('statRange')}${statLabel('射程')}<span>${range}</span></span>`);
     }
     if (resolvedDef?.health && first.kind !== 'resource') {
       const mArm = resolvedDef.health.armorByClass.melee ?? 0;
       const pArm = resolvedDef.health.armorByClass.pierce ?? 0;
-      chips.push(`<span class="stat-chip" title="近战护甲 / 远程护甲">${hudIcon('shield')}<span>${mArm}/${pArm}</span></span>`);
+      chips.push(`<span class="stat-chip" data-tip-title="护甲" data-tip="近战护甲 ${mArm} · 远程护甲 ${pArm}">${hudIcon('shield')}${statLabel('护甲')}<span>${mArm}/${pArm}</span></span>`);
     }
     if (resolvedDef?.locomotion) {
       const tilesPerSec = ((resolvedDef.locomotion.speedMilliPerTick * SIM_TPS) / MILLI_TILE).toFixed(1);
-      chips.push(`<span class="stat-chip" title="移动速度">${hudIcon('speed')}<span>${tilesPerSec}</span></span>`);
+      chips.push(`<span class="stat-chip" data-tip-title="移动速度" data-tip="${tilesPerSec} 格 / 秒">${hudIcon('speed')}${statLabel('移速')}<span>${tilesPerSec}</span></span>`);
     }
     if (first.resourceRemaining !== undefined) {
       const resType = resolvedDef?.resourceNode?.resourceType;
       const resName = resType ? RESOURCE_ZH[resType] ?? resType : '资源';
-      chips.push(`<span class="stat-chip" title="剩余资源储量">${hudIcon(resType ?? 'gold')}<span>${first.resourceRemaining} ${resName}</span></span>`);
+      const resIcon = resType && (resType === 'food' || resType === 'wood' || resType === 'gold' || resType === 'stone') ? resType : 'carry';
+      chips.push(`<span class="stat-chip" data-tip-title="剩余储量" data-tip="当前资源点剩余 ${first.resourceRemaining} ${resName}">${hudIcon(resIcon)}<span>${first.resourceRemaining}</span></span>`);
     }
     if (resolvedDef?.tags.includes('rich_resource')) {
-      chips.push(`<span class="stat-chip rich-vein">⚡ ${resolvedDef.gatherRateMultiplierPct ?? 100}% 极速采集 · 富矿脉</span>`);
+      chips.push(`<span class="stat-chip rich-vein" data-tip-title="富矿脉" data-tip="采集速率提升至 ${resolvedDef.gatherRateMultiplierPct ?? 100}%">${hudIcon('techMining', 'hud-svg', 'selection-vein')}${resolvedDef.gatherRateMultiplierPct ?? 100}%</span>`);
     }
     if (first.influenceBonusPct) {
-      chips.push(`<span class="stat-chip">协同加成 +${first.influenceBonusPct}%</span>`);
+      chips.push(`<span class="stat-chip" data-tip-title="协同加成" data-tip="受周边文明建筑影响，效率提升 +${first.influenceBonusPct}%">${hudIcon('boltSmall', 'hud-svg', 'selection-influence')}+${first.influenceBonusPct}%</span>`);
     }
+    let carry = '';
     if (first.carryAmount && first.carryAmount > 0 && first.carryType) {
       const resName = RESOURCE_ZH[first.carryType] ?? first.carryType;
-      chips.push(`<span class="stat-chip" title="当前携带资源">${hudIcon('carry')}<span>${first.carryAmount} ${resName}</span></span>`);
+      carry = `<span class="stat-chip" data-stat="carry" data-tip-title="当前携带" data-tip="携带 ${first.carryAmount} ${resName}，返回经济建筑交纳">${hudIcon('carry')}<span>${first.carryAmount} ${resName}</span></span>`;
+      if (!isUnit) chips.push(carry);
     }
 
     let statusText = strategicStatus(resolvedDef, first, snapshot);
+    let tone = first.kind === 'unit' ? actionTone[first.action] : undefined;
     if (first.constructionProgress !== undefined && first.constructionProgress < 1) {
       const target = first.landmarkAgeTarget && registry.ages.get(first.landmarkAgeTarget);
       const action = target ? `升至${target.displayName}` : '建造进度';
       statusText = `${action}：<strong>${Math.round(first.constructionProgress * 100)}%</strong>`;
+      tone = 'march';
     } else if (resolvedDef?.resourceNode?.isFarm && first.maxGatherers !== undefined) {
       const count = first.activeGatherers ?? 0;
       statusText = `<strong>${count ? '耕作中' : '空闲农田'} (${count}/${first.maxGatherers})</strong>`;
+      tone = count ? 'work' : 'idle';
     } else if (resolvedDef?.garrison && resolvedDef.tags.includes('transport')) {
       const capacity = snapshot.garrisonCapacities?.get(first.id) ?? resolvedDef.garrison.capacity;
       statusText = `<strong>载员 ${first.garrisonCount ?? 0} / ${capacity}</strong> · ${first.garrisonCount ? '右键海岸登陆' : '可接载陆军'}`;
@@ -94,75 +165,127 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     } else if (aura && !statusText) {
       // The dossier fits the range and one effect; its role badge carries the full list.
       statusText = aura.split(' · ', 2).join(' · ');
-    } else if (!statusText) {
+    } else if (!isUnit && !statusText && first.action !== 'idle') {
       statusText = `<strong>${actionLabel}</strong>`;
     }
-
+    // Trade status already includes its current action and cargo.
+    if (isUnit && !resolvedDef?.tags.includes('trade')) {
+      statusText = `<strong>${actionLabel}</strong>` + (statusText ? ` · ${statusText}` : '');
+    }
+    const idleVillager = isUnit && first.action === 'idle' && resolvedDef?.tags.includes('villager') &&
+      first.ownerId === game.localPlayerId && first.ownerId === snapshot.viewerPlayerId && !game.readOnly && !game.matchEnded;
+    const hint = idleVillager ? '<span class="sel-order-hint">右键资源开始采集</span>' : '';
+    const statusLine = statusText ? `<div class="sel-status-line"${tone ? ` data-tone="${tone}"` : ''}>${statusText}</div>` : '';
     const turretId = first.turretUpgrade ?? first.pendingTurretUpgrade;
     const tactics = resolvedDef ? tacticalChips(first, resolvedDef, snapshot, game.currentMap,
       turretId && registry.turretUpgrades.get(turretId)) : [];
-    const portraitHtml = iconUrl
-      ? `<img class="sel-portrait-img" src="${iconUrl}" alt="" />`
-      : hudIcon(first.kind === 'building' ? 'home' : 'sword');
+    const portraitHtml = productionIconMarkup({ url: iconUrl, glyph: first.kind === 'building' ? 'home' : 'sword' }, 'sel-portrait-img', 'selection-portrait');
 
     setMarkup(selInspectorEl, `
       <div class="sel-portrait-frame">${portraitHtml}</div>
       <div class="sel-detail-col">
-        <div class="sel-hp-row">
-          <span>生命值</span>
-          <strong>${first.hp} / ${first.maxHp}</strong>
-        </div>
-        <div class="hp-track"><div class="hp-fill ${hpCls}" style="width:${pct}%"></div></div>
+        ${healthDetail(first)}
         <div class="sel-stat-grid">${chips.join('')}</div>
-        <div class="sel-status-line">${statusText}</div>
+        ${isUnit ? '' : statusLine}
       </div>
       ${tactics.length ? `<div class="sel-tactics">${tactics.map(chip =>
-        `<span class="stat-chip tactic-${chip.tone}" title="${chip.hint}">${chip.label}</span>`).join('')}</div>` : ''}
+        `<span class="stat-chip tactic-${chip.tone}" data-tip-title="${chip.label}" data-tip="${chip.hint}">${chip.icon ? hudIcon(chip.icon, 'hud-svg', 'status-' + chip.icon) : ''}${chip.label}</span>`).join('')}</div>` : ''}
+      ${isUnit ? `<div class="sel-unit-order"><span class="sel-order-label">当前任务</span>${statusLine}${carry}${hint}</div>` : ''}
     `);
 
     const queue = first.productionQueue ?? [];
-    const queueLabel = (q: (typeof queue)[number]) =>
-      q.kind === 'unit'
-        ? registry.entities.get(q.id)?.displayName ?? q.id
-        : q.kind === 'tech'
-          ? registry.techs.get(q.id)?.displayName ?? q.id
-          : registry.ages.get(q.id as 'feudal')?.displayName ?? q.id;
-    const queueIcon = (q: (typeof queue)[number]) => {
-      if (q.kind !== 'unit') return hudIcon(q.kind === 'tech' ? 'research' : 'ageUp');
-      const url = assets.getIconUrl(q.id, first.archStyle, first.age);
-      return url ? `<img src="${url}" alt="" />` : hudIcon('sword');
-    };
+    const queueIcon = (job: ProductionSubject, slot: string) =>
+      productionIconMarkup(resolveProductionIcon(job, first.archStyle, first.age), '', 'selection-queue-' + slot);
     const head = queue[0];
-    const headPct = head ? Math.round((head.progressTicks / Math.max(1, head.totalTicks)) * 100) : 0;
-    setMarkup(selQueueEl, head ? `
-      <div class="queue-head">
-        <span class="queue-icon">${queueIcon(head)}</span>
-        <div class="queue-body">
-          <div class="queue-row"><b>${queueLabel(head)}</b><span>${headPct}%</span></div>
-          <div class="queue-track"><i style="width:${headPct}%"></i></div>
-        </div>
-      </div>
-      ${queue.length > 1 ? `<div class="queue-rest"><small>等候</small>${queue.slice(1).map((q) => `<span class="queue-chip" title="${queueLabel(q)}">${queueIcon(q)}</span>`).join('')}</div>` : ''}` : '');
+    const cancel = canCancelQueue(first, snapshot.viewerPlayerId);
+    const headTag = cancel ? 'button' : 'div';
+    const chipTag = cancel ? 'button' : 'span';
+    const queueAttributes = (item: (typeof queue)[number], index: number) => cancel
+      ? `type="button" data-cancel-queue-index="${index}" data-building-id="${first.id}" data-queue-item="${item.id}" data-queue-kind="${item.kind}" aria-label="取消${productionName(item)}" data-tip-title="${productionName(item)}" data-tip="点击取消"`
+      : `data-tip-title="${productionName(item)}"`;
+    const row = (job: ProductionSubject, slot: string, tag: string, attrs: string) => `
+      <${tag} class="queue-head" ${attrs}>
+        <span class="queue-icon">${queueIcon(job, slot)}</span>
+        <span class="queue-body">
+          <span class="queue-row"><b>${productionName(job)}</b><span></span></span>
+          <span class="queue-track"><i></i></span>
+        </span>
+      </${tag}>`;
+    const projects = buildingProjects(first);
+    const current = head ? row(head, '0', headTag, queueAttributes(head, 0)) : '';
+    const waiting = queue.length > 1 ? `<div class="queue-rest"><small>等候</small>${queue.slice(1).map((job, i) =>
+      `<${chipTag} class="queue-chip" ${queueAttributes(job, i + 1)}>${queueIcon(job, String(i + 1))}</${chipTag}>`).join('')}</div>` : '';
+    const idle = !head && !projects.length && cancel && first.action !== 'dead' && (first.constructionProgress ?? 1) >= 1 &&
+      hasProduction(resolvedDef);
+    setMarkup(selQueueEl, idle ? '<span class="queue-idle">队列空闲</span>' :
+      current + waiting + projects.map(job => row(job, job.kind, 'div', '')).join(''));
+    const updateProgress = (container: HTMLElement, fraction: number) => {
+      const progress = Math.round(fraction * 100) + '%';
+      const value = container.querySelector('.queue-row > span')!;
+      if (value.textContent !== progress) {
+        value.textContent = progress;
+        container.querySelector<HTMLElement>('.queue-track > i')!.style.width = progress;
+      }
+    };
+    if (head) updateProgress(selQueueEl, head.progressTicks / Math.max(1, head.totalTicks));
+    if (projects.length) {
+      const rows = selQueueEl.querySelectorAll<HTMLElement>('.queue-head');
+      projects.forEach((project, i) => updateProgress(rows[i + (head ? 1 : 0)]!, project.progress));
+    }
     setMarkup(selGridEl, '');
   } else {
-    selTitleEl.textContent = '已选队伍';
-    selSubEl.textContent = `${sel.length} 个目标`;
-    selSubEl.title = '';
+    delete selInspectorEl.dataset.kind;
+    const buildings = sel.every(entity => entity.kind === 'building');
+    selGridEl.dataset.kind = buildings ? 'buildings' : 'group';
+    selTitleEl.textContent = buildings ? '已选建筑' : '已选队伍';
+    selSubEl.textContent = buildings ? `${sel.length} 座` : `${sel.length} 个目标`;
+    selSubEl.removeAttribute('title');
+    delete selSubEl.dataset.tipTitle;
+    delete selSubEl.dataset.tip;
     selSubEl.className = 'faction-badge ally';
     setMarkup(selInspectorEl, '');
     setMarkup(selQueueEl, '');
-    setMarkup(selGridEl, sel
-      .map((u) => {
+    const counts = new Map<string, number>();
+    for (const entity of sel) counts.set(entity.defId, (counts.get(entity.defId) ?? 0) + 1);
+    const filters = counts.size > 1 ? `<div class="sel-type-filters" role="group" aria-label="按兵种筛选">${Array.from(counts, ([id, count]) =>
+      `<button type="button" class="sel-type-chip" data-filter-def="${id}" data-tip="点击仅选该类，Shift 点击移出该类">${registry.entities.get(id)?.displayName ?? id} ×${count}</button>`).join('')}</div>` : '';
+    setMarkup(selGridEl, filters + sel
+      .map((u, i) => {
         const d = registry.entities.get(u.defId);
+        const name = d?.displayName ?? u.defId;
         const uIcon = assets.getIconUrl(u.defId, u.archStyle, u.age);
-        const hpPct = Math.max(0, Math.min(100, Math.round((u.hp / Math.max(1, u.maxHp)) * 100)));
+        const label = buildings && counts.get(u.defId)! > 1 ? `${name} ${i + 1}` : name;
+        const showLoad = buildings && canCancelQueue(u, snapshot.viewerPlayerId) && (u.constructionProgress ?? 1) >= 1 &&
+          u.action !== 'dead' && hasProduction(d);
         return `
-          <button class="unit-tile" data-eid="${u.id}" title="${d?.displayName ?? u.defId} (${u.hp}/${u.maxHp})">
+          <button type="button" class="unit-tile" data-eid="${u.id}" data-tip-title="${label}" aria-label="${label}">
             ${uIcon ? `<img src="${uIcon}" alt="" />` : hudIcon('sword')}
-            <div class="unit-tile-hp"><div style="width:${hpPct}%"></div></div>
+            ${buildings ? `<span class="sel-building-name">${label}</span>` : ''}
+            ${showLoad ? '<small class="sel-building-load"></small>' : ''}
+            ${u.kind === 'building' ? '' : '<div class="unit-tile-hp"><div></div></div>'}
           </button>
         `;
       })
       .join(''));
+    selGridEl.querySelectorAll<HTMLElement>('.unit-tile').forEach((tile, i) => {
+      const u = sel[i]!;
+      const load = buildings && tile.querySelector('.sel-building-load');
+      if (load) {
+        const count = u.productionQueue?.length ?? 0;
+        const queue = count ? `排队 ${count}` : u.pendingTurretUpgrade ? '炮塔改装中' : '队列空闲';
+        if (load.textContent !== queue) {
+          load.textContent = queue;
+          tile.setAttribute('aria-label', `${tile.dataset.tipTitle}，${queue}`);
+        }
+      }
+      const label = `${u.kind === 'building' ? '耐久' : '生命'} ${u.hp} / ${u.maxHp}`;
+      if (tile.dataset.tipMeta === label) return;
+      tile.dataset.tipMeta = label;
+      if (u.kind === 'building') return;
+      const pct = Math.max(0, Math.min(100, 100*u.hp/Math.max(1,u.maxHp)));
+      const fill = tile.querySelector<HTMLElement>('.unit-tile-hp > div')!;
+      fill.style.width = `${pct}%`;
+      fill.className = pct <= 28 ? 'crit' : pct <= 55 ? 'warn' : '';
+    });
   }
 }

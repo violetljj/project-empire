@@ -1,5 +1,8 @@
 # 《代号：帝国 (Project Empire)》玩法创新与鬼脑设计蓝图
 
+> [!NOTE]
+> **落地状态说明（2026-11 更新）**：本蓝图制定于 M3→M4 规划期，其中**绝大部分核心机制（时代双地标抉择、骑兵冲锋/长矛拒马/侧背增伤、密林伏击/浅滩迟滞/高地射程、动态四季与冰河封冻、帝国敕令与威望、一键吸附农田圈、右键拖拽展阵、智能集结线、全局生产队列、神圣遗址、疆域影响圈、石墙登兵、8 文明规则异化等）已在 M4–M14 全量落地实装**。本文件保留作核心设计灵感档案；实时里程碑进度与当前活跃任务请以 [docs/PROJECT_BOARD.md](./PROJECT_BOARD.md) 和 [docs/MILESTONES.md](./MILESTONES.md) 为唯一真相源。
+
 > 本文档汇总从经典 RTS（*Age of Empires II/IV*、*Company of Heroes*、*Total War*、*Supreme Commander*、*StarCraft II*）及跨品类精品策略游戏（*Manor Lords*、*Frostpunk*、*Northgard*、*Civilization VI*、*Bad North*、*Slay the Spire*）提炼的核心乐趣，并结合本项目 **100% 确定性定点仿真 + 声明式 `ContentPack` / `StatModifier` / `EffectHook`** 架构，提出可直接分期落地的原创玩法设计。
 
 ---

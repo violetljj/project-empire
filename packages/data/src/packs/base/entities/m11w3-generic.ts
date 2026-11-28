@@ -64,7 +64,7 @@ export const M11W3_GENERIC_ENTITIES: EntityDef[] = [
     cost: { food: 65, wood: 0, gold: 30, stone: 0 }, trainTicks: 500, formationRank: 1, footprint: body(310),
     health: { maxHp: 86, armorByClass: { melee: 2, pierce: 5, infantry: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 92, turnRateDegPerTick: 24 },
-    combat: { aggroRangeMilli: 6000, weapons: [meleeWeapon('shield_sword', { melee: 10, archer: 4, building: 3 }, 750, 42)] },
+    combat: { aggroRangeMilli: 6000, weapons: [meleeWeapon('shield_sword', { melee: 10, archer: 4, building: 3 }, 450, 42)] },
     visionRadiusTiles: 6, visualAssetKey: 'shield_swordsman',
   },
   {
@@ -74,7 +74,7 @@ export const M11W3_GENERIC_ENTITIES: EntityDef[] = [
     cost: { food: 40, wood: 30, gold: 0, stone: 0 }, trainTicks: 460, formationRank: 1, footprint: body(300),
     health: { maxHp: 68, armorByClass: { melee: 1, pierce: 1, infantry: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 100, turnRateDegPerTick: 24 },
-    combat: { aggroRangeMilli: 6000, weapons: [meleeWeapon('guard_halberd', { melee: 7, cavalry: 28, camel: 20 }, 1050, 46)] },
+    combat: { aggroRangeMilli: 6000, weapons: [meleeWeapon('guard_halberd', { melee: 7, cavalry: 28, camel: 20 }, 560, 46)] },
     visionRadiusTiles: 6, visualAssetKey: 'halberdier',
   },
   {
@@ -84,7 +84,7 @@ export const M11W3_GENERIC_ENTITIES: EntityDef[] = [
     cost: { food: 80, wood: 0, gold: 0, stone: 0 }, trainTicks: 540, formationRank: 2, footprint: body(365),
     health: { maxHp: 94, armorByClass: { melee: 1, pierce: 3, cavalry: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 162, turnRateDegPerTick: 26 },
-    combat: { aggroRangeMilli: 7500, weapons: [meleeWeapon('hussar_saber', { melee: 9, monk: 12, siege: 8 }, 850, 46)] },
+    combat: { aggroRangeMilli: 7500, weapons: [meleeWeapon('hussar_saber', { melee: 9, monk: 12, siege: 8 }, 510, 46)] },
     visionRadiusTiles: 9, visualAssetKey: 'hussar_raider',
   },
 ];

@@ -1,4 +1,5 @@
 import { TEAM_COLORS, type EntityRenderState } from '@empire/contracts';
+import type { GamePreferences } from '../app/game-preferences.js';
 
 const shieldWidth = 10, shieldHeight = 11, density = 3;
 let shields: HTMLCanvasElement | undefined;
@@ -33,19 +34,57 @@ function shieldAtlas(): HTMLCanvasElement {
   return shields = canvas;
 }
 
+export function shouldShowCombatHealthBar(entity: EntityRenderState, mode: GamePreferences['healthBars'], selected: boolean): boolean {
+  if (mode === 'always') return true;
+  if (mode === 'selected') return selected;
+  if (entity.hp < entity.maxHp) return true;
+  if (entity.kind === 'building') return (entity.constructionProgress ?? 1) < 1;
+  return selected || entity.action === 'attacking';
+}
+
+// Each strip has a lit edge, a body and a shadow. Keep these in CSS pixels so the bezel
+// stays crisp as the camera zooms and we never allocate a gradient per building per frame.
+const steel = ['#e0e5d9', '#9daea7', '#647872'] as const;
+const amber = ['#f8d9a1', '#ce9662', '#986441'] as const;
+const red = ['#efaa96', '#ce7362', '#90443d'] as const;
+const work = ['#ffe4a1', '#d4b369', '#92763f'] as const;
+
+function drawBuildingGauge(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number,
+  ratio: number, constructing: boolean): void {
+  const [light, body, shade] = constructing ? work : ratio <= .28 ? red : ratio <= .55 ? amber : steel;
+  const filled = Math.round(w * ratio);
+  ctx.fillStyle = 'rgba(25, 24, 22, .72)';
+  ctx.fillRect(x - 2, y + 1, w + 4, h + 2);
+  ctx.fillStyle = '#242826';
+  ctx.fillRect(x - 2, y - 1, w + 4, h + 2);
+  ctx.fillStyle = '#665c48';
+  ctx.fillRect(x, y + h, w, 1);
+  ctx.fillStyle = body;
+  ctx.fillRect(x, y, filled, h);
+  ctx.fillStyle = light;
+  ctx.fillRect(x, y, filled, 1);
+  ctx.fillStyle = shade;
+  ctx.fillRect(x, y + h - 1, filled, 1);
+  ctx.fillStyle = 'rgba(239, 226, 194, .55)';
+  for (let i = 1; i < 4; i++) ctx.fillRect(x + Math.round(i * w / 4), y + h - 1, 1, 1);
+  ctx.fillStyle = '#b7a17b';
+  ctx.fillRect(x - 2, y, 1, h);
+  ctx.fillRect(x + w + 1, y, 1, h);
+}
+
 export function drawCombatHealthBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number,
   entity: EntityRenderState, construction: number | undefined, factionColorIndex: number | undefined): void {
   const ratio = construction ?? Math.max(0, Math.min(1, entity.hp / Math.max(1, entity.maxHp)));
+  if (entity.kind === 'building') {
+    drawBuildingGauge(ctx, x, y, w, h, ratio, construction !== undefined);
+    return;
+  }
   ctx.fillStyle = 'rgba(25, 33, 28, 0.94)';
   ctx.fillRect(x - 2, y - 1, w + 4, h + 2);
-  ctx.fillStyle = construction !== undefined ? '#e5bc6c' : ratio < .28 ? '#df8065' : ratio < .55 ? '#dfbc65' : '#b5d29c';
+  ctx.fillStyle = ratio < .28 ? '#df8065' : ratio < .55 ? '#dfbc65' : '#b5d29c';
   ctx.fillRect(x, y, Math.round(w * ratio), h);
   ctx.fillStyle = 'rgba(255, 244, 201, 0.42)';
   ctx.fillRect(x, y, Math.round(w * ratio), 1);
-  if (entity.kind === 'building') {
-    ctx.fillStyle = 'rgba(34, 42, 34, 0.58)';
-    for (let j = 1; j < 4; j++) ctx.fillRect(x + Math.round(w * j / 4), y + 1, 1, h - 1);
-  }
   ctx.fillStyle = '#beab7d';
   ctx.fillRect(x - 2, y, 1, h);
   ctx.fillRect(x + w + 1, y, 1, h);

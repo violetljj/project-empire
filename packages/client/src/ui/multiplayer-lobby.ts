@@ -109,8 +109,8 @@ export class MultiplayerLobby {
     this.dialog.innerHTML = `
       <section class="campaign-book mp-book">
         <header class="campaign-header">
-          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('formationFlank')}</span><h2 id="mp-title">多人联机房间</h2></div>
-          <button class="campaign-close" type="button" aria-label="关闭联机房间">${hudIcon('close')}</button>
+          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('multiplayer')}</span><h2 id="mp-title">多人联机房间</h2></div>
+          <button class="campaign-close" type="button" aria-label="关闭联机房间" data-tip-title="关闭" data-tip-key="Esc">${hudIcon('close')}</button>
         </header>
         <div class="mp-content">
           <div id="mp-feedback" role="status" hidden><span></span> <small hidden>在项目目录运行 <code>pnpm mp:server</code> 启动本地房间服。</small></div>
@@ -127,7 +127,7 @@ export class MultiplayerLobby {
             </div>
           </form>
           <div id="mp-room" hidden>
-            <div class="mp-room-head"><div><span>房间码</span><button id="mp-room-code" type="button" title="复制房间码"></button></div><small id="mp-occupancy"></small></div>
+            <div class="mp-room-head"><div><span>房间码</span><button id="mp-room-code" type="button" data-tip-title="复制房间码" data-tip="点击复制房间码发送给战友"></button></div><small id="mp-occupancy"></small></div>
             <div class="mp-room-columns">
               <section class="mp-roster"><h3>参战席位</h3><div id="mp-seats"></div></section>
               <section class="mp-chat"><h3>房间聊天</h3><div role="log" aria-label="聊天记录" id="mp-chat-log"></div>
@@ -265,7 +265,13 @@ export class MultiplayerLobby {
     feedback.querySelector('small')!.hidden = !guide;
   }
   private close() { this.actions.leave(); this.hide(); }
-  show() { if (!this.dialog.open) this.dialog.showModal(); }
+  show() {
+    if (!this.dialog.open) {
+      this.dialog.tabIndex = -1;
+      this.dialog.showModal();
+      this.dialog.focus({ preventScroll: true });
+    }
+  }
   hide() {
     if (this.dialog.open) this.dialog.close();
     this.resetRoom();
@@ -379,8 +385,10 @@ export class MultiplayerLobby {
       if (control instanceof HTMLInputElement && control.type === 'checkbox') control.checked = Boolean(room.config[key]);
       else control.value = String(room.config[key]);
     }
-    const map = this.get<HTMLSelectElement>('select[data-rule="templateId"]').selectedOptions[0]?.text;
-    this.get('#mp-map-summary').textContent = `${map ?? room.config.templateId} · ${room.config.mapSize}×${room.config.mapSize}`;
+    const mapName = this.registry.mapTemplates.get(room.config.templateId)?.displayName
+      ?? this.get<HTMLSelectElement>('select[data-rule="templateId"]').selectedOptions[0]?.text
+      ?? room.config.templateId;
+    this.get('#mp-map-summary').textContent = `${mapName} · ${room.config.mapSize}×${room.config.mapSize}`;
     const ready = this.get<HTMLButtonElement>('#mp-ready'), start = this.get<HTMLButtonElement>('#mp-start');
     ready.hidden = host || !local;
     ready.textContent = local?.ready ? '取消准备' : '准备就绪';

@@ -43,14 +43,15 @@ export class ArchiveModal {
     this.root.innerHTML = `
       <section class="campaign-book archive-book">
         <header class="campaign-header">
-          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('techTree')}</span><h2 id="archive-title">存档与录像</h2></div>
-          <button type="button" class="campaign-close" aria-label="关闭存档与录像">${hudIcon('close')}</button>
+          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('archives')}</span><h2 id="archive-title">存档与录像</h2></div>
+          <button type="button" class="campaign-close" aria-label="关闭存档与录像" data-tip-title="关闭" data-tip-key="Esc">${hudIcon('close')}</button>
         </header>
         <div class="archive-body" tabindex="0" role="region" aria-label="对局存档列表">
           <p class="archive-status" role="status"></p>
           <ul class="archive-list" aria-label="对局存档与录像"></ul>
         </div>
         <footer class="archive-actions">
+          <span class="archive-count"></span>
           <button type="button" data-import-replay>导入 JSON 录像</button>
           <input type="file" accept="application/json,.json" hidden>
         </footer>
@@ -98,21 +99,33 @@ export class ArchiveModal {
     if (!this.root.open || visit !== this.visit) return;
     this.list.replaceChildren(...records.map(record => this.row(record)));
     this.status.textContent = records.length ? '' : '暂无存档或录像。可导入 JSON 录像，或在局内保存进度。';
+    const countEl = this.root.querySelector<HTMLElement>('.archive-count');
+    if (countEl) countEl.textContent = records.length ? `共 ${records.length} 条记录` : '本地无存档记录';
   }
 
   private row(record: ArchiveSummary): HTMLLIElement {
     const row = document.createElement('li');
     const detail = document.createElement('div');
+    const titleRow = document.createElement('div');
+    titleRow.className = 'archive-title-row';
+    const badge = document.createElement('span');
+    badge.className = `archive-badge ${record.kind === 'save' ? 'is-save' : 'is-replay'}`;
+    badge.textContent = record.kind === 'save' ? '进度' : '录像';
     const name = document.createElement('h3');
     name.textContent = record.name;
+    titleRow.append(badge, name);
     const meta = document.createElement('p');
     const civ = names.get(record.playerCivId) ?? record.playerCivId;
-    meta.textContent = [
-      record.kind === 'save' ? '进度' : '录像',
-      maps.get(record.mapTemplateId) ?? record.mapTemplateId,
-      civ, duration(record.finalTick), timeLabel.format(record.savedAt), record.volatile ? '仅当前页面' : '',
-    ].filter(Boolean).join(' · ');
-    detail.append(name, meta);
+    const mapName = maps.get(record.mapTemplateId) ?? record.mapTemplateId;
+    const dur = document.createElement('span');
+    dur.className = 'archive-dur';
+    dur.textContent = duration(record.finalTick);
+    meta.append(
+      `${mapName} · ${civ} · `,
+      dur,
+      ` · ${timeLabel.format(record.savedAt)}${record.volatile ? ' · 仅当前页面' : ''}`,
+    );
+    detail.append(titleRow, meta);
 
     const commands = document.createElement('div');
     commands.className = 'archive-row-actions';
@@ -126,13 +139,15 @@ export class ArchiveModal {
       });
     });
     open.className = 'archive-primary';
+    const del = makeButton('删除', () => {
+      if (!window.confirm(`删除「${record.name}」？`)) return;
+      void this.run(async () => { await matchArchive.remove(record.id); await this.refresh(); });
+    });
+    del.className = 'archive-danger';
     commands.append(
       open,
       makeButton('导出 JSON', () => void this.run(async () => download(await this.openEntry(record.id)))),
-      makeButton('删除', () => {
-        if (!window.confirm(`删除「${record.name}」？`)) return;
-        void this.run(async () => { await matchArchive.remove(record.id); await this.refresh(); });
-      }),
+      del,
     );
     row.append(detail, commands);
     return row;

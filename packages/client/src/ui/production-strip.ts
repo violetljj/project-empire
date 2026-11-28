@@ -1,6 +1,6 @@
-import type { AgeId, EntityRenderState, ProductionQueueItemView, RenderSnapshot, TurretUpgradeId } from '@empire/contracts';
-import { assets, registry } from '../app/game-state.js';
-import { hudIcon, type HudIconKey } from './svg-icons.js';
+import type { EntityRenderState, ProductionQueueItemView, RenderSnapshot } from '@empire/contracts';
+import { registry } from '../app/game-state.js';
+import { bindProductionIconFallback, productionIconMarkup, productionName, resolveProductionIcon } from './production-icon.js';
 import './production-strip.css';
 
 type WorkKind = ProductionQueueItemView['kind'] | 'turret';
@@ -14,7 +14,19 @@ type Work = {
 };
 
 const labels: Record<WorkKind, string> = { unit: '训练', tech: '研发', age: '晋升', turret: '安装' };
-const icons: Record<WorkKind, HudIconKey> = { unit: 'pop', tech: 'research', age: 'ageUp', turret: 'home' };
+
+/** Landmark construction and turret installation run beside the cancellable training queue. */
+type BuildingProject = { kind: 'age' | 'turret'; id: string; progress: number };
+export function buildingProjects(building: EntityRenderState): BuildingProject[] {
+  const projects: BuildingProject[] = [];
+  if (building.landmarkAgeTarget && building.constructionProgress !== undefined && building.constructionProgress < 1) {
+    projects.push({ kind: 'age', id: building.landmarkAgeTarget, progress: building.constructionProgress });
+  }
+  if (building.pendingTurretUpgrade) {
+    projects.push({ kind: 'turret', id: building.pendingTurretUpgrade, progress: building.turretUpgradeProgress ?? 0 });
+  }
+  return projects;
+}
 
 export function collectProduction(entities: readonly EntityRenderState[], owner: number): Map<string, Work> {
   const work = new Map<string, Work>();
@@ -40,23 +52,11 @@ export function collectProduction(entities: readonly EntityRenderState[], owner:
         add(building, order.kind, order.id, i === 0 ? order.progressTicks / order.totalTicks : -1);
       }
     }
-    if (building.landmarkAgeTarget && building.constructionProgress !== undefined && building.constructionProgress < 1) {
-      add(building, 'age', building.landmarkAgeTarget, building.constructionProgress);
-    }
-    if (building.pendingTurretUpgrade) {
-      add(building, 'turret', building.pendingTurretUpgrade, building.turretUpgradeProgress ?? 0);
+    if (building.landmarkAgeTarget || building.pendingTurretUpgrade) {
+      for (const job of buildingProjects(building)) add(building, job.kind, job.id, job.progress);
     }
   }
   return work;
-}
-
-function workName({ kind, id }: Work): string {
-  switch (kind) {
-    case 'unit': return registry.entities.get(id)?.displayName ?? id;
-    case 'tech': return registry.techs.get(id)?.displayName ?? id;
-    case 'age': return registry.ages.get(id as AgeId)?.displayName ?? id;
-    case 'turret': return registry.turretUpgrades.get(id as TurretUpgradeId)?.displayName ?? id;
-  }
 }
 
 type StripButton = {
@@ -77,6 +77,7 @@ export class ProductionStrip {
     slot.className = 'production-strip-slot';
     this.root.id = 'production-strip';
     this.root.setAttribute('aria-label', '全局生产与研发队列');
+    bindProductionIconFallback(this.root);
     this.root.hidden = true;
     slot.append(this.root);
     document.getElementById('hud')!.append(slot);
@@ -115,7 +116,6 @@ export class ProductionStrip {
         button.dataset.kind = item.kind;
         const emblem = document.createElement('span');
         emblem.className = 'work-emblem';
-        emblem.innerHTML = hudIcon(icons[item.kind]);
         const count = document.createElement('small');
         button.append(emblem, count);
         this.root.append(button);
@@ -129,31 +129,25 @@ export class ProductionStrip {
 
   private updateButton(row: StripButton, item: Work): void {
     const { button, emblem, count } = row;
-    const { kind, id, building, progress } = item;
-    if (kind === 'unit') {
-      const portraitKey = `${building.archStyle}/${building.age}`;
-      if (row.portraitKey !== portraitKey) {
-        row.portraitKey = portraitKey;
-        const url = assets.getIconUrl(id, building.archStyle, building.age);
-        if (url) {
-          const portrait = document.createElement('img');
-          portrait.alt = '';
-          portrait.src = url;
-          portrait.onerror = () => { emblem.innerHTML = hudIcon(icons.unit); };
-          emblem.replaceChildren(portrait);
-        } else {
-          emblem.innerHTML = hudIcon(icons.unit);
-        }
-      }
+    const { kind, building, progress } = item;
+    const icon = resolveProductionIcon(item, building.archStyle, building.age);
+    const portraitKey = `${icon.glyph}/${icon.url ?? ''}`;
+    if (row.portraitKey !== portraitKey) {
+      row.portraitKey = portraitKey;
+      emblem.innerHTML = productionIconMarkup(icon);
     }
     const pct = Math.min(100, Math.round(progress * 100));
     const state = progress < 0 ? '排队中' : `${pct}%`;
     const quantity = item.count > 1 ? `×${item.count}` : '';
     const host = registry.entities.get(building.defId)?.displayName ?? building.defId;
-    const label = `${labels[kind]}·${workName(item)} ${quantity}（${state}）\n定位${host}`;
+    const name = productionName(item);
+    const label = `${labels[kind]}·${name} ${quantity}（${state}）\n定位${host}`;
     if (count.textContent !== quantity) count.textContent = quantity;
-    if (button.title !== label) {
-      button.title = label;
+    const tipTitle = `${labels[kind]} · ${name}${quantity ? ' ' + quantity : ''}`;
+    if (button.dataset.tipMeta !== state || button.dataset.tipTitle !== tipTitle || button.dataset.buildingId !== String(building.id)) {
+      button.dataset.tipTitle = tipTitle;
+      button.dataset.tipMeta = state;
+      button.dataset.tip = `点击定位${host}`;
       button.setAttribute('aria-label', label);
     }
     const mark = `${Math.max(0, pct)}%`;

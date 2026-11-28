@@ -6,6 +6,7 @@ export async function installProbes(page) {
   await page.addInitScript(installBattlefieldSnapshot);
   await installVillagerProbe(page);
   await page.addInitScript(() => {
+    performance.setResourceTimingBufferSize(4096);
     // Observe the context the game requested. Acquiring our own context could
     // select a different renderer or make an uninitialized canvas look ready.
     const getContext = HTMLCanvasElement.prototype.getContext;
@@ -37,12 +38,14 @@ export async function waitForGame(page, state = 'main') {
     const webgl = Boolean(context && context.canvas === canvas && !context.isContextLost());
     if (state === 'home') {
       const home = document.querySelector('#home-screen')?.checkVisibility({ visibilityProperty: true });
-      return { ready: webgl && home, home, webgl };
+      const art = document.querySelector('.home-key-art');
+      const cover = Boolean(art?.complete && art.naturalWidth && art.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+      return { ready: home && cover, home, cover };
     }
     const population = document.querySelector('#res-pop')?.textContent ?? '';
     const map = document.querySelector('#map-scale')?.textContent ?? '';
     return { ready: webgl && /\d/.test(population) && /\d/.test(map), map, population, webgl };
-  }, `${state} canvas and first simulation snapshot`, 20_000, state);
+  }, state === 'home' ? 'home menu and decoded cover art' : `${state} canvas and first simulation snapshot`, 20_000, state);
   // The worker-backed labels can already be populated on the first, fully transparent
   // frame of bar-in. Wait for the presentation, not just the departing boot splash.
   // Keep a stuck cover or missing controls as failures for measure() and its screenshot.
@@ -117,7 +120,7 @@ export async function measure(page, state = 'main') {
       for (const selector of ['#top-bar', '#minimap-canvas', '#command-grid']) {
         if (visible(document.querySelector(selector))) failures.push(`Battle HUD visible on home screen: ${selector}`);
       }
-      for (const label of ['遭遇战部署', '快速开局', '文明百科与科技树', '沙盒阅兵场', '音画与主题设置']) {
+      for (const label of ['遭遇战', '快速开始', '文明百科', '沙盒阅兵场', '游戏设置']) {
         const button = buttons.find(el => el.textContent.includes(label));
         if (!button) { failures.push(`Missing home entry: ${label}`); continue; }
         const bounds = button.getBoundingClientRect();
@@ -147,6 +150,26 @@ export async function measure(page, state = 'main') {
       overflowPx: Math.ceil(Math.max(controlsOverflowPx, documentOverflowPx)), topBarOverflowPx: home ? 0 : controlsOverflowPx, documentOverflowPx,
       frames: 0, fps: 0, drawCallsPerFrame: null, peakDrawCalls: null, pixelSamples: 0, litPixelFraction: 0, failures,
     };
+    if (home) {
+      const art = document.querySelector('.home-key-art');
+      const feature = document.querySelector('[data-home-feature]');
+      if (!visible(art) || !art.complete || !art.naturalWidth || !art.naturalHeight) failures.push('Home illustration is missing or undecoded');
+      if (!visible(feature)) failures.push('Featured civilization link is missing');
+      else {
+        const bounds = feature.getBoundingClientRect();
+        if (!feature.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)))
+          failures.push('Featured civilization link cannot receive input');
+      }
+      metrics.fps = null;
+      metrics.coverArtwork = art?.currentSrc;
+      const gameAssets = performance.getEntriesByType('resource').filter(entry => {
+        const path = new URL(entry.name, location.href).pathname;
+        return path.startsWith('/assets/textures/') || path.endsWith('.glb');
+      });
+      metrics.battlefieldAssetRequests = gameAssets.length;
+      if (gameAssets.length || window.__empireQaGameContext) failures.push('Fresh home screen loaded battlefield resources or created a WebGL renderer');
+      return metrics;
+    }
     const gl = window.__empireQaGameContext;
     const canvas = document.querySelector('#game-canvas');
     if (!gl || gl.isContextLost() || !canvas || gl.canvas !== canvas || !gl.drawingBufferWidth || !gl.drawingBufferHeight) {
@@ -187,8 +210,6 @@ export async function measure(page, state = 'main') {
     let calls = 0;
     let active = true;
     let lastSample = -Infinity;
-    const azimuths = new Set();
-    const compass = home && document.querySelector('.map-compass');
     let done;
     const observation = new Promise(resolve => { done = resolve; });
     const onDraw = () => {
@@ -207,7 +228,6 @@ export async function measure(page, state = 'main') {
         }
         stamps.push(stamp);
         draws.push(count);
-        if (compass) azimuths.add(compass.style.transform);
         try {
           if (stamp - lastSample >= 210) {
             samples.push(sample());
@@ -251,10 +271,6 @@ export async function measure(page, state = 'main') {
     }
     metrics.pixelSamples = samples.length;
     metrics.litPixelFraction = samples.at(-1)?.lit ?? 0;
-    if (home) {
-      metrics.orbitObserved = azimuths.size > 1;
-      if (!metrics.orbitObserved) failures.push('Showcase camera azimuth did not change across rendered frames');
-    }
     if (metrics.frames < 3 || elapsed < 500) failures.push(`#game-canvas stopped rendering: ${metrics.frames} WebGL frames over ${Math.round(elapsed)} ms`);
     if (samples.length < 2 || samples.slice(-2).some(s => s.lit < 0.01 || s.range < 6)) {
       failures.push(`#game-canvas black or flat: last samples ${JSON.stringify(samples.slice(-2))}`);

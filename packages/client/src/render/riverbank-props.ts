@@ -7,36 +7,36 @@ const neighbours = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 
 function reedClump(): THREE.BufferGeometry {
   const vertices: number[] = [], colors: number[] = [], indices: number[] = [];
-  const root = new THREE.Color('#51633f'), leaf = new THREE.Color('#889957'), tip = new THREE.Color('#bfbb72');
-  const stalk = new THREE.Color('#ad9f60'), husk = new THREE.Color('#725538');
+  const root = new THREE.Color('#667b4d'), leaf = new THREE.Color('#95a85f'), tip = new THREE.Color('#cad082');
+  const stalk = new THREE.Color('#b4aa68'), husk = new THREE.Color('#8e6e4a');
   function vertex(x: number, y: number, z: number, c: THREE.Color) {
     vertices.push(x, y, z); colors.push(c.r, c.g, c.b);
   }
-  // A folded midrib catches a thin sunlit edge as the leaves turn in the wind.
+  // Gracefully arching sedge blades with warm sunlit tips and upward-blended normals.
   for (let i = 0; i < 12; i++) {
     const angle = i * 2.4, dx = Math.cos(angle), dz = Math.sin(angle);
-    const reach = .11 + (i % 5) * .03, height = .28 + ((i * 3) % 7) * .045;
-    const width = .023 + (i % 3) * .005, x = dx * .058, z = dz * .058;
-    const k = vertices.length / 3, midX = x + dx * reach * .36, midZ = z + dz * reach * .36;
-    vertex(x - dz * width, -.012, z + dx * width, root);
-    vertex(x + dz * width, -.012, z - dx * width, root);
-    vertex(midX - dz * width, height * .68, midZ + dx * width, leaf);
-    vertex(midX + dx * .016, height * .70, midZ + dz * .016, tip);
-    vertex(midX + dz * width, height * .68, midZ - dx * width, leaf);
-    vertex(x + dx * reach, height, z + dz * reach, tip);
+    const reach = .14 + (i % 5) * .036, height = .24 + ((i * 3) % 7) * .040;
+    const width = .021 + (i % 3) * .005, x = dx * .058, z = dz * .058;
+    const k = vertices.length / 3, midX = x + dx * reach * .42, midZ = z + dz * reach * .42;
+    vertex(x - dz * width, -.018, z + dx * width, root);
+    vertex(x + dz * width, -.018, z - dx * width, root);
+    vertex(midX - dz * width * .85, height * .64, midZ + dx * width * .85, leaf);
+    vertex(midX + dx * .016, height * .67, midZ + dz * .016, tip);
+    vertex(midX + dz * width * .85, height * .64, midZ - dx * width * .85, leaf);
+    vertex(x + dx * reach, height * .94, z + dz * reach, tip);
     indices.push(k,k+1,k+3, k,k+3,k+2, k+3,k+1,k+4, k+2,k+3,k+5, k+3,k+4,k+5);
   }
-  for (let i = 0; i < 3; i++) {
-    const a = i * 2.4 + .57, scale = .82 + .12 * i;
-    const rings = [[0,.011,root], [.44,.009,stalk], [.45,.024,husk], [.56,.021,husk],
-      [.575,.007,stalk], [.61,.001,tip]] as const;
+  for (let i = 0; i < 2; i++) {
+    const a = i * 2.9 + .57, scale = .78 + .14 * i;
+    const rings = [[0,.010,root], [.42,.008,stalk], [.43,.021,husk], [.53,.018,husk],
+      [.545,.006,stalk], [.58,.001,tip]] as const;
     for (let j = 0; j < rings.length; j++) {
       const [y, radius, c] = rings[j]!;
       const k = vertices.length / 3;
       for (let s = 0; s < 5; s++) {
         const az = s * Math.PI * .4;
-        vertex(Math.cos(a) * (.072 + y * .09) + radius * Math.cos(az), y * scale,
-          Math.sin(a) * (.072 + y * .09) + radius * Math.sin(az), c);
+        vertex(Math.cos(a) * (.072 + y * .11) + radius * Math.cos(az), y * scale,
+          Math.sin(a) * (.072 + y * .11) + radius * Math.sin(az), c);
         if (j) {
           const next = (s + 1) % 5;
           indices.push(k-5+s, k+s, k+next, k-5+s, k+next, k-5+next);
@@ -49,6 +49,13 @@ function reedClump(): THREE.BufferGeometry {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  // Bias blade normals strongly skyward so thin double-sided sedge never turns dark on backfaces.
+  const norm = geometry.getAttribute('normal');
+  const tmp = new THREE.Vector3(), skyUp = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < norm.count; i++) {
+    tmp.fromBufferAttribute(norm, i).lerp(skyUp, 0.74).normalize();
+    norm.setXYZ(i, tmp.x, tmp.y, tmp.z);
+  }
   return geometry;
 }
 
@@ -77,7 +84,9 @@ function bankMaterial(terrain: TerrainRig, reeds: boolean) {
     Object.assign(shader.uniforms, { uTime, uFogTex, uTileSize }, fogPaletteUniforms);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
       uniform sampler2D uFogTex; uniform vec2 uTileSize; uniform float uTime;
-      varying vec2 vGround; varying float vBankLit, vPigment;`)
+      varying vec2 vGround; varying float vBankLit, vPigment;${reeds ? ' varying vec3 vReedNormal;' : ''}`)
+      .replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>
+        ${reeds ? 'vReedNormal = normalize(transformedNormal);' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vec2 foot = instanceMatrix[3].xz;
         vBankLit = texture2D(uFogTex, (floor(foot)+.5)*uTileSize).b;
@@ -89,7 +98,9 @@ function bankMaterial(terrain: TerrainRig, reeds: boolean) {
         vGround = (instanceMatrix * vec4(transformed,1.)).xz;`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
       ${FOG_GLSL}
-      varying float vBankLit, vPigment;`)
+      varying float vBankLit, vPigment;${reeds ? ' varying vec3 vReedNormal;' : ''}`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        ${reeds ? 'normal = normalize(vReedNormal);' : ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec4 tile = texture2D(uFogTex,(floor(vGround)+.5)*uTileSize);
         if (tile.g < .5) discard;

@@ -354,12 +354,12 @@ def main():
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
     recipes = selected_assets(RECIPES,set(args.only.split(',')) if args.only else None)
     if args.icons_only:
-        from gen_portraits import photograph, hud_icon
+        from gen_portraits import photograph, transparent_hud_icon
         args.icons_only.mkdir(parents=True,exist_ok=True)
         with TemporaryDirectory(dir=args.icons_only) as work:
             for ident,_,_ in recipes:
                 pixels,_ = photograph(args.directory/(ident+'.glb'),'props',Path(work)/'exposure.png')
-                hud_icon(pixels,args.icons_only/(ident+'.png'))
+                transparent_hud_icon(pixels,args.icons_only/(ident+'.png'))
     else:
         for ident,sculpt,size in recipes:
             build_model(args.directory/(ident+'.glb'),sculpt,size)

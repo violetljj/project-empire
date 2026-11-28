@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createNavalFallback } from '../render/naval-fallback.js';
@@ -7,8 +8,10 @@ import { CulturalFallbacks } from './cultural-fallbacks.js';
 import { createVolleyGunFallback } from './volley-gun-fallback.js';
 import { createTacticalFallback } from './tactical-fallbacks.js';
 import { isModelMesh, isModelSkin } from './model-nodes.js';
+import { prepareSkinIndexLayout } from './skin-index-layout.js';
 import type { ContentRegistry } from '@empire/data';
 import {
+  AGE_ORDER,
   AssetManifestSchema,
   GAIA_PLAYER_ID,
   TEAM_COLORS,
@@ -117,14 +120,20 @@ function cloneModel(proto: CachedModel): THREE.Group {
  * dynamically swaps MAT_TEAM_COLOR slots, and resolves 2D icons & seamless terrain textures.
  */
 export class AssetManager {
-  constructor(private readonly registry?: Pick<ContentRegistry,'entities'>) {}
+  constructor(private readonly registry?: Pick<ContentRegistry,'entities'>) {
+    const draco = new DRACOLoader();
+    draco.setDecoderPath('/assets/draco/');
+    this.loader.setDRACOLoader(draco);
+  }
   private readonly culturalFallbacks = new CulturalFallbacks();
   private manifest: AssetManifest | null = null;
   private readonly loader = new GLTFLoader();
   private readonly texLoader = new THREE.TextureLoader();
   private readonly prototypeCache = new Map<string, CachedModel>();
+  private readonly inFlightLoads = new Map<string, Promise<void>>();
   private readonly families = new Map<string, ModelFamily[]>();
   private readonly textureCache = new Map<string, THREE.Texture>();
+  private terrainLoad?: Promise<void[]>;
   private readonly teamMaterials = new Map<number, THREE.MeshStandardMaterial>();
   private teamClothNormal?: THREE.DataTexture;
   private readonly fallbackGeometry = new WeakMap<THREE.Group, THREE.BufferGeometry[]>();
@@ -134,35 +143,86 @@ export class AssetManager {
   private readonly fallbackRoof = new THREE.MeshStandardMaterial({ name: 'Roof tile', color: 0xa44a2a, roughness: 0.75, flatShading: true });
   private readonly fallbackSkin = new THREE.MeshStandardMaterial({ name: 'Skin', color: 0xe6bfa0, roughness: 0.7, flatShading: true });
 
-  async init(): Promise<void> {
+  async init(options?: { preload?: 'all' | 'textures-only' | 'manifest-only' }): Promise<void> {
     try {
       const res = await fetch('/assets/manifest.json');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       this.manifest = AssetManifestSchema.parse(json);
-
-      // Keep large binary buffers and embedded image decodes from piling up at startup.
-      const models = this.manifest.models.values();
-      await Promise.all([
-        ...Array.from({ length: Math.min(6, this.manifest.models.length) }, async () => {
-          for (const entry of models) await this.loadModel(entry);
-        }),
-        ...Object.entries(this.manifest.textures).map(async ([key, url]) => {
-          try {
-            const tex = await this.texLoader.loadAsync(url);
-            tex.wrapS = THREE.RepeatWrapping;
-            tex.wrapT = THREE.RepeatWrapping;
-            tex.colorSpace = THREE.SRGBColorSpace;
-            tex.anisotropy = 4;
-            this.textureCache.set(key, tex);
-          } catch (err) {
-            console.warn(`[AssetManager] Failed loading texture ${url}:`, err);
-          }
-        }),
-      ]);
+      this.terrainLoad = undefined;
       this.indexFamilies(this.manifest.models);
+
+      if (options?.preload === 'manifest-only') return;
+      await this.ensureTerrainTextures();
+      if (options?.preload !== 'textures-only') {
+        await this.preloadAll();
+      }
     } catch (err) {
       console.warn('[AssetManager] Manifest load failed, running in pure fallback mode:', err);
+    }
+  }
+
+  async ensureTerrainTextures(): Promise<void> {
+    if (!this.manifest) return;
+    this.terrainLoad ??= Promise.all(Object.entries(this.manifest.textures).map(async ([key, url]) => {
+      try {
+        const tex = await this.texLoader.loadAsync(url);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        this.textureCache.set(key, tex);
+      } catch (err) {
+        console.warn(`[AssetManager] Failed loading texture ${url}:`, err);
+      }
+    }));
+    await this.terrainLoad;
+  }
+
+  /**
+   * Load only the GLBs needed for the active session's architectural styles (+ generic/nature/props/west_europe fallback).
+   * Avoids downloading & decoding unused civilizations' Wonders/Castles/TCs on boot or 1v1 matches.
+   */
+  async ensureArchStylesLoaded(
+    archStyles: Iterable<ArchStyleId>,
+    includeAll = false,
+    onProgress?: (loaded: number, total: number) => void,
+  ): Promise<void> {
+    if (!this.manifest) return;
+    const allowed = new Set<ArchStyleId>(['generic', 'west_europe', ...archStyles]);
+    const queue = this.manifest.models.filter(
+      entry => !this.prototypeCache.has(entry.id) && (includeAll || allowed.has(entry.archStyle)),
+    );
+    if (!queue.length) {
+      onProgress?.(1, 1);
+      return;
+    }
+    let done = 0;
+    const total = queue.length;
+    onProgress?.(0, total);
+    const iter = queue.values();
+    await Promise.all(
+      Array.from({ length: Math.min(6, queue.length) }, async () => {
+        for (const entry of iter) {
+          await this.loadModel(entry);
+          done++;
+          onProgress?.(done, total);
+        }
+      }),
+    );
+    this.refreshFamilyAvailability();
+  }
+
+  /** Background preload remaining models (e.g. when F9 God-Mode brush is opened). */
+  preloadAll(): Promise<void> {
+    return this.ensureArchStylesLoaded([], true);
+  }
+
+  private refreshFamilyAvailability(): void {
+    for (const families of this.families.values()) {
+      for (const family of families) {
+        family.firstLoaded = family.variants.find(entry => this.prototypeCache.has(entry.id));
+      }
     }
   }
 
@@ -185,39 +245,49 @@ export class AssetManager {
     }
   }
 
-  private async loadModel(entry: ModelAssetEntry): Promise<void> {
-    try {
-      const gltf = await this.loader.loadAsync(entry.url);
-      const root = gltf.scene;
-      if (this.registry?.entities.get(entry.logicalKey)?.tags.includes('ship')) {
-        for (const clip of gltf.animations) {
-          const name = clip.name.toLowerCase();
-          if (name === 'move') clip.name = 'walk';
-          else if (name === 'walk' || name === 'idle' || name === 'attack' || name === 'death') clip.name = name;
-        }
-      }
-      const skinned = !!root.getObjectByProperty('isSkinnedMesh', true);
-      const staticAsset = entry.category.startsWith('building_') || entry.logicalKey.startsWith('prop_');
-      if (staticAsset && !skinned && !gltf.animations.length && entry.logicalKey !== 'farm' && !entry.logicalKey.endsWith('_gate')) {
-        batchStaticModel(root);
-      }
-      const castShadow = castsModelShadow(entry.logicalKey);
-      root.traverse(obj => {
-        if (isModelMesh(obj)) {
-          obj.castShadow = castShadow;
-          obj.receiveShadow = true;
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) {
-            if (!(m instanceof THREE.MeshStandardMaterial) || m.name === TEAM_COLOR_MATERIAL_NAME) continue;
-            if (m.normalMap) m.normalScale.set(1.35, 1.35);
-            if (m.aoMap) m.aoMapIntensity = Math.max(m.aoMapIntensity, 1.30);
+  private loadModel(entry: ModelAssetEntry): Promise<void> {
+    if (this.prototypeCache.has(entry.id)) return Promise.resolve();
+    const pending = this.inFlightLoads.get(entry.id);
+    if (pending) return pending;
+    const task = (async () => {
+      try {
+        const gltf = await this.loader.loadAsync(entry.url);
+        const root = gltf.scene;
+        if (this.registry?.entities.get(entry.logicalKey)?.tags.includes('ship')) {
+          for (const clip of gltf.animations) {
+            const name = clip.name.toLowerCase();
+            if (name === 'move') clip.name = 'walk';
+            else if (name === 'walk' || name === 'idle' || name === 'attack' || name === 'death') clip.name = name;
           }
         }
-      });
-      this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned });
-    } catch (err) {
-      console.warn(`[AssetManager] Failed loading ${entry.url}, using fallback:`, err);
-    }
+        const skinned = !!root.getObjectByProperty('isSkinnedMesh', true);
+        const staticAsset = entry.category.startsWith('building_') || entry.logicalKey.startsWith('prop_');
+        if (staticAsset && !skinned && !gltf.animations.length && entry.logicalKey !== 'farm' && !entry.logicalKey.endsWith('_gate')) {
+          batchStaticModel(root);
+        }
+        const castShadow = castsModelShadow(entry.logicalKey);
+        root.traverse(obj => {
+          if (isModelMesh(obj)) {
+            if (isModelSkin(obj)) prepareSkinIndexLayout(obj.geometry);
+            obj.castShadow = castShadow;
+            obj.receiveShadow = true;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              if (!(m instanceof THREE.MeshStandardMaterial) || m.name === TEAM_COLOR_MATERIAL_NAME) continue;
+              if (m.normalMap) m.normalScale.set(1.35, 1.35);
+              if (m.aoMap) m.aoMapIntensity = Math.max(m.aoMapIntensity, 1.30);
+            }
+          }
+        });
+        this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned });
+      } catch (err) {
+        console.warn(`[AssetManager] Failed loading ${entry.url}, using fallback:`, err);
+      } finally {
+        this.inFlightLoads.delete(entry.id);
+      }
+    })();
+    this.inFlightLoads.set(entry.id, task);
+    return task;
   }
 
   getTexture(key: string): THREE.Texture | undefined {
@@ -247,7 +317,19 @@ export class AssetManager {
   getIconUrl(defId: string, archStyle: ArchStyleId = 'west_europe', age: AgeId = 'dark'): string | undefined {
     if (!this.manifest) return undefined;
     const icons = this.manifest.icons;
-    const family = this.resolveFamily(defId, archStyle, age, false);
+    let family = this.resolveFamily(defId, archStyle, age, false);
+    if (family?.age && family.age !== age) {
+      // Keep the family's latest available artwork when the next age has no portrait.
+      const available = this.families.get(defId);
+      const style = family.archStyle;
+      for (let index = AGE_ORDER.indexOf(age) - 1; index >= 0; index--) {
+        const earlier = available?.find(option => option.archStyle === style && option.age === AGE_ORDER[index]);
+        if (earlier) {
+          family = earlier;
+          break;
+        }
+      }
+    }
     const entry = family?.variants.find(variant => icons[variant.id]);
     return entry ? icons[entry.id] : icons[defId];
   }

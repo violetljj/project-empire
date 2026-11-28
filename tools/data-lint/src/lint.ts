@@ -61,6 +61,18 @@ function blockedChain(start: TechDef, techs: ReadonlyMap<string, TechDef>, disab
 
 function checkAssets(registry: ContentRegistry, manifest: AssetManifest, report: LintReport): void {
   const coverage = { total: 0, models: 0, icons: 0 };
+  type Model = AssetManifest['models'][number];
+  const families = new Map<string, { first: Model; styles: Map<ArchStyleId, Model[]> }>();
+  for (const model of manifest.models) {
+    let family = families.get(model.logicalKey);
+    if (!family) {
+      family = { first: model, styles: new Map() };
+      families.set(model.logicalKey, family);
+    }
+    const variants = family.styles.get(model.archStyle);
+    if (variants) variants.push(model);
+    else family.styles.set(model.archStyle, [model]);
+  }
   // The renderer resolves by defId. A visualAssetKey alias alone cannot load a model.
   const civilizations = [...registry.civilizations.values()];
   const uniqueUnits = new Set(civilizations.flatMap(c => [c.uniqueUnitId, ...(c.extraUniqueUnitIds ?? [])]));
@@ -71,7 +83,9 @@ function checkAssets(registry: ContentRegistry, manifest: AssetManifest, report:
   for (const e of registry.entities.values()) {
     if (e.kind === 'resource') continue;
     coverage.total++;
-    const variants = manifest.models.filter(model => model.logicalKey === e.id);
+    const family = families.get(e.id);
+    const western = family?.styles.get('west_europe');
+    const ages = AGE_ORDER.slice(AGE_ORDER.indexOf(e.age));
     const missingModels = new Set<string>();
     const missingIcons = new Set<string>();
     const entityStyles = new Set<ArchStyleId>();
@@ -85,11 +99,10 @@ function checkAssets(registry: ContentRegistry, manifest: AssetManifest, report:
     }
     if (!entityStyles.size) entityStyles.add('generic');
     for (const style of entityStyles) {
-      for (const age of AGE_ORDER.slice(AGE_ORDER.indexOf(e.age))) {
-        const model = variants.find(m => m.archStyle === style && m.age === age)
-          ?? variants.find(m => m.archStyle === style)
-          ?? variants.find(m => m.archStyle === 'west_europe' && m.age === age)
-          ?? variants[0];
+      const preferred = family?.styles.get(style);
+      for (const age of ages) {
+        const model = preferred?.find(m => m.age === age) ?? preferred?.[0]
+          ?? western?.find(m => m.age === age) ?? family?.first;
         if (!model?.url.trim()) missingModels.add(model?.id ?? e.id);
         if (!(model && manifest.icons[model.id]?.trim()) && !manifest.icons[e.id]?.trim()) {
           missingIcons.add(model?.id ?? e.id);
@@ -171,7 +184,7 @@ export function lintContent(pack: ContentPack, manifest?: AssetManifest): LintRe
     const unavailable = new Set(civ.disabledTechIds);
     for (const id of uniqueTechs) if (!civ.uniqueTechIds.includes(id)) unavailable.add(id);
     for (const tech of registry.techs.values()) {
-      if (unavailable.has(tech.id)) continue;
+      if (unavailable.has(tech.id) || !tech.requiresTechIds.length) continue;
       const chain = blockedChain(tech, registry.techs, unavailable);
       if (chain) errors.push(`${civ.id} 的科技前置不可用 — ${chain.join(' -> ')}`);
     }

@@ -24,7 +24,7 @@ export class MultiplayerSession {
         this.closeChatBar();
         if (!game.multiplayer) { this.lobby.error(reason, true); return; }
         game.readOnly = true;
-        this.alert('房间连接已断开', '可从 F10 返回主页。');
+        this.alert('房间连接已断开', reason + ' 可从 F10 返回主页。');
       },
     });
     this.lobby = new MultiplayerLobby(registry, {

@@ -2,6 +2,7 @@ import { AGE_ORDER, SIM_TPS, type AIDifficulty, type AutopilotMode, type PlayerH
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
+import { mountRichTooltip } from '../ui/rich-tooltip.js';
 import { centerOnTownCenter, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, invalidateCommands, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
@@ -16,6 +17,11 @@ const resWoodEl = document.getElementById('res-wood')!;
 const resGoldEl = document.getElementById('res-gold')!;
 const resStoneEl = document.getElementById('res-stone')!;
 const resPopEl = document.getElementById('res-pop')!;
+const resourceCounters = [
+  ['food', resFoodEl], ['wood', resWoodEl], ['gold', resGoldEl], ['stone', resStoneEl],
+] as const;
+const resourceCells = resourceCounters.map(([kind, counter]) => ({ kind, counter, cell: counter.closest<HTMLElement>('[data-res-cell]')! }));
+const popCell = resPopEl.closest<HTMLElement>('.population')!;
 const idleCountEl = document.getElementById('idle-vil-count')!;
 const idleBtnEl = document.querySelector<HTMLButtonElement>('#btn-idle-vil');
 const civCrestSlotEl = document.getElementById('civ-crest-slot')!;
@@ -71,8 +77,11 @@ function mountAutopilot(): void {
   const controls = document.querySelector<HTMLElement>('.field-controls')!;
   controls.setAttribute('aria-label', '战场指挥');
   autopilotButton.id = 'btn-autopilot';
-  autopilotButton.innerHTML = 'AI 托管 <kbd>F6</kbd>';
-  autopilotButton.title = '切换 AI 托管（F6）';
+  autopilotButton.textContent = '托管';
+  autopilotButton.dataset.tipTitle = 'AI 智能托管';
+  autopilotButton.dataset.tipKey = 'F6';
+  autopilotButton.dataset.tip = '开启或关闭副官托管，支持全权、内政或军团分工';
+  autopilotButton.setAttribute('aria-label', '切换 AI 托管（F6）');
   autopilotButton.setAttribute('aria-pressed', 'false');
   autopilotButton.setAttribute('aria-controls', 'autopilot-status');
   autopilotButton.disabled = true;
@@ -90,7 +99,10 @@ function mountAutopilot(): void {
   for (const [value, label] of Object.entries(modeNames)) autopilotMode.add(new Option(label, value));
   for (const choice of [autopilotLevel, autopilotMode]) choice.addEventListener('change', () => requestAutopilot(true));
   const takeOver = document.createElement('button');
-  takeOver.innerHTML = '一键接管 <kbd>F6</kbd>';
+  takeOver.textContent = '接管';
+  takeOver.setAttribute('aria-keyshortcuts', 'F6');
+  takeOver.dataset.tipTitle = '接管部队';
+  takeOver.dataset.tipKey = 'F6';
   takeOver.addEventListener('click', toggleAutopilot);
   autopilotStatus.append(autopilotIntent, autopilotLevel, autopilotMode, takeOver);
   victoryEl.after(autopilotStatus);
@@ -106,19 +118,21 @@ function renderAutopilot(player: PlayerHudState): void {
   if (autopilotLevel.value !== difficulty) autopilotLevel.value = difficulty;
   const mode = player.autopilotMode ?? 'full';
   if (autopilotMode.value !== mode) autopilotMode.value = mode;
-  const intent = player.autopilotStatus ? `正在：${player.autopilotStatus}` : '等待决策';
-  const summary = `AI 托管中（${difficultyNames[difficulty]}）· ${intent}`;
+  const summary = `AI 托管中 · ${player.autopilotStatus || '等待决策'}`;
   if (autopilotIntent.textContent !== summary) autopilotIntent.textContent = summary;
 }
 
 function mountEdicts(): void {
   prestigeButton.id = 'btn-prestige';
   prestigeButton.className = 'glass';
-  prestigeButton.title = '帝国威望 · 查看或颁布敕令';
+  prestigeButton.setAttribute('aria-label', '帝国威望与敕令');
+  prestigeButton.dataset.tipTitle = '帝国威望';
+  prestigeButton.dataset.tip = '战斗与发育积累威望，点击可查看或颁布帝国敕令';
   prestigeButton.disabled = true;
   activeEdict.id = 'active-edict';
   activeEdict.hidden = true;
-  prestigeButton.append('⚡ 威望', prestigeValue, activeEdict);
+  prestigeButton.innerHTML = hudIcon('prestige');
+  prestigeButton.append(prestigeValue, activeEdict);
   edictPanel.id = 'edict-panel';
   edictPanel.popover = 'auto';
   edictPanel.setAttribute('aria-labelledby', 'edict-heading');
@@ -135,7 +149,7 @@ function mountEdicts(): void {
     const name = document.createElement('strong');
     name.textContent = edict.displayName;
     const cost = document.createElement('b');
-    cost.textContent = `⚡ ${edict.prestigeCost}`;
+    cost.innerHTML = `${hudIcon('prestige')}<span>${edict.prestigeCost} 威望</span>`;
     const detail = document.createElement('span');
     detail.textContent = edict.description;
     card.append(name, cost, detail);
@@ -160,6 +174,7 @@ function renderEdicts(player: PlayerHudState): void {
   if (prestigeValue.dataset.value !== String(prestige)) {
     prestigeValue.dataset.value = String(prestige);
     prestigeValue.textContent = `${prestige}/100`;
+    prestigeButton.dataset.tipMeta = `当前 ${prestige} / 100`;
     prestigeButton.style.setProperty('--prestige', `${prestige}%`);
   }
   prestigeButton.disabled = player.defeated || game.matchEnded || game.readOnly || game.latestSnapshot?.viewerPlayerId !== game.localPlayerId;
@@ -167,7 +182,7 @@ function renderEdicts(player: PlayerHudState): void {
   const decree = player.activeEdict;
   activeEdict.hidden = !decree || decree.remainingTicks <= 0;
   if (decree && !activeEdict.hidden) {
-    const label = `♛ ${decree.label} ${Math.ceil(decree.remainingTicks / SIM_TPS)}s`;
+    const label = `${decree.label} ${Math.ceil(decree.remainingTicks / SIM_TPS)}s`;
     if (activeEdict.textContent !== label) activeEdict.textContent = label;
   }
   const cooldown = player.edictCooldownTicks ?? 0;
@@ -190,7 +205,12 @@ function setMarkup(el: HTMLElement, html: string): void {
 export function renderControlGroupBar(): void {
   const { latestSnapshot, controlGroups } = game;
   if (!latestSnapshot) return;
-  const aliveSet = new Set(latestSnapshot.entities.map((e) => e.id));
+  if (!controlGroups.size) {
+    setMarkup(cgBarEl, '');
+    return;
+  }
+  const aliveSet = new Set<number>();
+  for (const entity of latestSnapshot.entities) aliveSet.add(entity.id);
   const items: string[] = [];
 
   const nums = Array.from(controlGroups.keys()).sort((a, b) => a - b);
@@ -206,15 +226,18 @@ export function renderControlGroupBar(): void {
   setMarkup(cgBarEl, items.join(''));
 }
 
-function setTickingValue(el: HTMLElement, value: number, text = String(value)): void {
+function putText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function setTickingValue(el: HTMLElement, value: number, flashes: { el: HTMLElement; direction: string }[], text = String(value)): void {
   const prev = el.dataset.value;
   if (prev !== undefined && Number(prev) !== value) {
     el.classList.remove('tick-up', 'tick-down');
-    void el.offsetWidth; // restart the CSS flash for consecutive deposits
-    el.classList.add(value > Number(prev) ? 'tick-up' : 'tick-down');
+    flashes.push({ el, direction: value > Number(prev) ? 'tick-up' : 'tick-down' });
   }
-  el.dataset.value = String(value);
-  el.textContent = text;
+  if (prev !== String(value)) el.dataset.value = String(value);
+  putText(el, text);
 }
 
 function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void {
@@ -230,40 +253,59 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
     const label = `${buff.label} ${Math.ceil(buff.remainingTicks / SIM_TPS)}s`;
     if (civBuff.textContent !== label) civBuff.textContent = label;
   }
-  setTickingValue(resFoodEl, p0.resources.food);
-  setTickingValue(resWoodEl, p0.resources.wood);
-  setTickingValue(resGoldEl, p0.resources.gold);
-  setTickingValue(resStoneEl, p0.resources.stone);
-  setTickingValue(resPopEl, p0.population, `${p0.population} / ${p0.populationCap}`);
-  resPopEl.closest('.population')?.classList.toggle('capped', p0.population >= p0.populationCap);
+  const flashes: { el: HTMLElement; direction: string }[] = [];
+  for (const { kind, counter, cell } of resourceCells) {
+    const amount = p0.resources[kind];
+    setTickingValue(counter, amount, flashes);
+    const workers = readOnly ? 0 : (p0.gatherersByResource?.[kind] ?? 0);
+    const meta = `储备 ${amount} · 采集 ${workers} 人`;
+    if (cell.dataset.tipMeta !== meta) cell.dataset.tipMeta = meta;
+  }
+  setTickingValue(resPopEl, p0.population, flashes, `${p0.population} / ${p0.populationCap}`);
+  if (flashes.length) {
+    // Restart all changed CSS animations in one layout, even for a multi-resource purchase.
+    void resPopEl.offsetWidth;
+    for (const { el, direction } of flashes) el.classList.add(direction);
+  }
+  const remaining = p0.populationCap - p0.population;
+  const nearCap = remaining > 0 && remaining <= 2;
+  popCell.classList.toggle('capped', remaining <= 0);
+  popCell.classList.toggle('near-cap', nearCap);
+  const popState = remaining <= 0 ? ' · 已达人口上限' : nearCap ? ` · 仅余 ${remaining} 人口` : '';
+  const popMeta = `${p0.population} / ${p0.populationCap}${popState}`;
+  if (popCell.dataset.tipMeta !== popMeta) popCell.dataset.tipMeta = popMeta;
 
   const idleCount = readOnly ? 0 : p0.idleVillagerIds.length;
-  idleCountEl.textContent = String(idleCount);
+  putText(idleCountEl, String(idleCount));
   idleCountEl.classList.toggle('zero', idleCount === 0);
   idleBtnEl?.classList.toggle('has-idle', idleCount > 0);
-  if (idleBtnEl) idleBtnEl.disabled = readOnly;
+  if (idleBtnEl) {
+    idleBtnEl.disabled = readOnly;
+    const idleMeta = idleCount > 0 ? `当前 ${idleCount} 人空闲` : '当前无闲置村民';
+    if (idleBtnEl.dataset.tipMeta !== idleMeta) idleBtnEl.dataset.tipMeta = idleMeta;
+  }
 
   const civ = registry.civilizations.get(p0.civId);
   if (lastCivCrestId !== p0.civId) {
     lastCivCrestId = p0.civId;
     civCrestSlotEl.innerHTML = getCivCrestSvg(p0.civId);
   }
-  civBadgeEl.textContent = civ?.displayName ?? p0.civId;
-  ageBadgeEl.textContent = `${AGE_ROMAN[p0.age] ?? 'I'} ${registry.ages.get(p0.age)?.displayName ?? p0.age}`;
+  putText(civBadgeEl, civ?.displayName ?? p0.civId);
+  putText(ageBadgeEl, `${AGE_ROMAN[p0.age] ?? 'I'} ${registry.ages.get(p0.age)?.displayName ?? p0.age}`);
   const ageIndex = AGE_ORDER.indexOf(p0.age);
   agePipEls.forEach((pip, index) => pip.classList.toggle('on', index <= ageIndex));
 
-  clockEl.textContent = formatClock(Math.floor(latestSnapshot.tick / SIM_TPS));
+  putText(clockEl, formatClock(Math.floor(latestSnapshot.tick / SIM_TPS)));
   renderMatchRules(latestSnapshot);
   const countdown = latestSnapshot.victoryCountdown;
   victoryEl.hidden = !countdown;
   if (countdown) {
     const owner = latestSnapshot.players.find(p => p.playerId === countdown.ownerPlayerId);
     const realm = owner && (registry.civilizations.get(owner.civId)?.displayName ?? owner.name);
-    objectiveEl.textContent = `${realm ?? '帝国'} · ${victoryObjective[countdown.kind]}胜利倒计时`;
-    victoryClockEl.textContent = formatClock(Math.ceil(countdown.remainingTicks / SIM_TPS));
+    putText(objectiveEl, `${realm ?? '帝国'} · ${victoryObjective[countdown.kind]}胜利倒计时`);
+    putText(victoryClockEl, formatClock(Math.ceil(countdown.remainingTicks / SIM_TPS)));
   }
-  hashEl.textContent = `SYNC 0x${latestSnapshot.stateHash.toString(16).padStart(8, '0')}`;
+  putText(hashEl, `SYNC 0x${latestSnapshot.stateHash.toString(16).padStart(8, '0')}`);
 }
 
 function renderMatchRules({ season, waterFrozen, treatyRemainingTicks = 0 }: RenderSnapshot): void {
@@ -296,13 +338,13 @@ export function updateHud(): void {
   renderTopBar(latestSnapshot, p0);
   eventTicker.update(latestSnapshot);
 
-  const aliveSet = new Set(latestSnapshot.entities.map((e) => e.id));
-  for (const id of Array.from(selectedIds)) {
-    if (!aliveSet.has(id)) selectedIds.delete(id);
+  const sel = selectedIds.size ? getSelectedEntities() : [];
+  if (sel.length < selectedIds.size) {
+    const present = new Set(sel.map(e => e.id));
+    for (const id of selectedIds) if (!present.has(id)) selectedIds.delete(id);
   }
   renderControlGroupBar();
 
-  const sel = getSelectedEntities();
   selectionPanelEl.hidden = sel.length === 0;
   if (sel.length === 0) {
     clearCommandSelection();
@@ -334,6 +376,7 @@ export function resetHudForSession(): void {
 }
 
 export function mountHudChrome(): void {
+  mountRichTooltip();
   mountGathererCounts(() => { invalidateCommands(); updateHud(); });
   imperialPolicy = new ImperialPolicyPanel();
   const mountSvg = (id: string, key: Parameters<typeof hudIcon>[0]) => {
@@ -347,26 +390,29 @@ export function mountHudChrome(): void {
   mountSvg('ico-pop', 'pop');
   mountSvg('ico-idle', 'idle');
   mountSvg('ico-tech-tree', 'techTree');
-  mountSvg('ico-lobby', 'lobby');
+  mountSvg('ico-map-compass', 'compass');
+  mountSvg('ico-lobby', 'lobbyBar');
   muteBtnEl.innerHTML = hudIcon('soundOn');
   const pauseBtn = document.querySelector<HTMLButtonElement>('.speed-btn[data-speed="0"]');
   if (pauseBtn) pauseBtn.innerHTML = hudIcon('pause');
   const centerTcBtn = document.getElementById('btn-center-tc');
-  if (centerTcBtn) centerTcBtn.innerHTML = `${hudIcon('home')}<span>回城</span><kbd>H</kbd>`;
+  if (centerTcBtn) centerTcBtn.innerHTML = hudIcon('home');
   mountAutopilot();
   mountEdicts();
   civBuff.id = 'civ-buff';
   civBuff.hidden = true;
   civBuff.setAttribute('role', 'timer');
   civBuff.setAttribute('aria-label', '文明增益剩余时间');
-  clockEl.before(civBuff);
   seasonPill.id = 'season-pill';
   seasonPill.hidden = true;
-  seasonPill.title = '当前季节';
+  seasonPill.dataset.tipTitle = '当前季节';
   treatyPill.id = 'treaty-pill';
   treatyPill.hidden = true;
-  treatyPill.title = '停战剩余时间';
-  clockEl.before(seasonPill, treatyPill);
+  treatyPill.dataset.tipTitle = '停战剩余时间';
+  const conditions = document.createElement('span');
+  conditions.className = 'match-conditions';
+  conditions.append(civBuff, seasonPill, treatyPill);
+  clockEl.before(conditions);
   mountBuildTabs();
 }
 

@@ -1,15 +1,24 @@
 #flare-wheel {
   display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 2;
   grid-template-columns: repeat(2, max-content); gap: 4px; padding: 5px;
-  border: 1px solid var(--line-strong); border-radius: 9px; background: var(--base-2); box-shadow: var(--shadow-float);
+  border: 1px solid var(--field-rim); border-radius: 5px; background: var(--field-surface); box-shadow: var(--field-shadow);
 }
 #btn-flare[aria-pressed="true"] + #flare-wheel { display: grid; }
+#top-bar .field-controls:has(> #btn-flare[aria-pressed="true"]) { clip-path: none; }
 #top-bar #flare-wheel button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 5px;
   padding: 6px 8px; border: 1px solid transparent; border-radius: 5px; color: var(--ivory);
-  background: var(--base-1); font: 12px var(--font-sans); text-align: left;
+  background: var(--folio-tile); box-shadow: var(--folio-bevel); font: 12px var(--font-sans); text-align: left;
 }
+#flare-wheel .hud-svg, .battle-report .hud-svg, #btn-under-attack .hud-svg {
+  width: 15px; height: 15px; flex: none;
+}
+button.map-north {
+  width: 24px; height: 24px; padding: 0; background: transparent; border-color: transparent;
+}
+.map-compass .hud-svg { display: block; width: 18px; height: 18px; }
 #top-bar #flare-wheel button[aria-pressed="true"], #top-bar #flare-wheel button:hover {
-  color: var(--gold-hi); border-color: var(--gold-lo);
+  color: var(--gold-hi); border-color: var(--gold-lo); background: var(--field-selected); box-shadow: var(--field-recess);
 }
 .battle-report[data-intent] { border-inline-start-color: var(--emerald); }
 .flare-badge { flex: none; border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; color: var(--gold-hi); font-size: 10px; }

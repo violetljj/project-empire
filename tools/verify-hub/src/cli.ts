@@ -1,0 +1,216 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs, promisify } from 'node:util';
+import { plan, type Mode, type Step } from './planner.js';
+
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const exec = promisify(execFile);
+const seconds = (ms: number) => (ms / 1000).toFixed(2) + 's';
+const active = new Set<ChildProcess>();
+let interrupted = false;
+
+async function changedPaths(): Promise<string[]> {
+  const git = async (...args: string[]) => (await exec('git', ['--no-optional-locks', ...args], {
+    cwd: root, windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+  })).stdout;
+  const tracked = async () => {
+    try { return await git('diff', '--name-only', '--no-renames', '-z', 'HEAD', '--'); }
+    catch (error) {
+      // A repository with no first commit still has staged and untracked files.
+      if (error instanceof Error && 'stderr' in error && /bad revision 'HEAD'|ambiguous argument 'HEAD'/.test(String(error.stderr))) return '';
+      throw error;
+    }
+  };
+  const [status, diff] = await Promise.all([git('status', '--porcelain=v1', '-z', '--untracked-files=all'), tracked()]);
+  const paths = new Set(diff.split('\0').filter(Boolean));
+  const entries = status.split('\0');
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    paths.add(entry.slice(3));
+    if (/[RC]/.test(entry.slice(0, 2))) {
+      const source = entries[++i];
+      if (source) paths.add(source);
+    }
+  }
+  return [...paths];
+}
+
+// Vitest imports workspace packages via dist; some tool tests also import dist by
+// relative path. Start tests alongside tsc only when their runtime inputs are current.
+async function guardTestInputs(steps: Step[]): Promise<void> {
+  const tests = steps.filter(s => s.command === 'vitest');
+  if (!tests.length) return;
+  const ts = await import('typescript');
+  const required = new Map<Step, string[]>();
+  for (const test of tests) {
+    const filters = test.args.filter(a => a.endsWith('/tests') || a.endsWith('.test.ts'));
+    const packages = new Set<string>();
+    for (const path of filters) {
+      const name = path.split('/').slice(0, 2).join('/');
+      if (['tools/verify-hub', 'tools/squad-status'].includes(name)) continue;
+      if (['tools/asset-validator', 'packages/assets-gen'].includes(name)) packages.add('contracts');
+      else if (name === 'tools/data-lint') packages.add('data');
+      else packages.add(/^packages\/(data|math|contracts)$/.exec(name)?.[1] ?? 'sim');
+    }
+    if (!filters.length) packages.add('sim');
+    const runtimeProjects = packages.has('sim') ? ['sim'] : [...packages];
+    const stale = runtimeProjects.map(p => `packages/${p}/tsconfig.json`).filter(config => {
+      const host = ts.createSolutionBuilderHost(ts.sys);
+      return !!ts.createSolutionBuilder(host, [resolve(root, config)], {}).getNextInvalidatedProject();
+    });
+    if (stale.length) required.set(test, stale);
+  }
+  if (!required.size) return;
+  let build = steps.find(s => s.id === 'typecheck');
+  if (!build) {
+    build = { id: 'typecheck', command: 'tsc', args: ['-b'] };
+    steps.unshift(build);
+  }
+  const shared = new Set([...required.values()].flat());
+  if (!['tsconfig.json', 'packages/client/tsconfig.json', 'packages/sim/tsconfig.json'].some(p => build.args.includes(p))) {
+    build.args.push(...[...shared].filter(p => !build.args.includes(p)));
+  }
+  for (const test of required.keys()) test.after = [...new Set([...(test.after ?? []), build.id])];
+  console.log('[verify] 共享包有待编译的改动，相关 Vitest 套件将在类型检查通过后启动。');
+}
+
+function invocation(step: Step) {
+  const cwd = resolve(root, step.cwd ?? '.');
+  const req = createRequire(join(cwd, 'package.json'));
+  let args = step.args;
+  const env = { ...process.env };
+  if (step.command === 'tsx') {
+    if (args[0] === '--tsconfig') {
+      env.TSX_TSCONFIG_PATH = resolve(cwd, args[1]!);
+      args = args.slice(2);
+    }
+    return { cwd, env, args: ['--import', 'tsx', ...args] };
+  }
+  if (step.command === 'node') return { cwd, env, args };
+  const pkg = step.command === 'tsc' ? 'typescript' : step.command;
+  const manifest = req.resolve(pkg + '/package.json');
+  const bin = JSON.parse(readFileSync(manifest, 'utf8')).bin as string | Record<string, string>;
+  const path = typeof bin === 'string' ? bin : bin[step.command];
+  if (!path) throw new Error('找不到命令入口 ' + step.command);
+  return { cwd, env, args: [resolve(dirname(manifest), path), ...args] };
+}
+
+type Result = { status: 'PASS' | 'FAIL' | 'SKIP'; ms: number; tail: string };
+const tailLimit = 16_384;
+function run(step: Step): Promise<Result> {
+  const started = performance.now();
+  console.log('▶ ' + step.id);
+  return new Promise(resolveResult => {
+    let tail = '';
+    const { cwd, args, env } = invocation(step);
+    const child = spawn(process.execPath, args, {
+      cwd, env, shell: false, windowsHide: true, detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    active.add(child);
+    for (const pipe of [child.stdout, child.stderr]) {
+      pipe.setEncoding('utf8');
+      pipe.on('data', (chunk: string) => { tail = (tail + chunk).slice(-tailLimit); });
+    }
+    child.once('error', error => { tail += '\n' + error.message; });
+    child.once('close', (code, signal) => {
+      active.delete(child);
+      const status = code === 0 && !signal ? 'PASS' : 'FAIL';
+      const ms = performance.now() - started;
+      console.log(`${status === 'PASS' ? '✓' : '✗'} ${step.id}  ${seconds(ms)}`);
+      if (status === 'FAIL') tail += '\n' + (signal ?? 'exit ' + code);
+      resolveResult({ status, ms, tail });
+    });
+  });
+}
+
+function stop(signal: NodeJS.Signals) {
+  if (interrupted) return;
+  interrupted = true;
+  process.exitCode = signal === 'SIGINT' ? 130 : 143;
+  for (const child of active) {
+    if (!child.pid) continue;
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' })
+        .on('error', () => child.kill());
+    } else {
+      try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); }
+    }
+  }
+}
+
+async function main() {
+  const started = performance.now();
+  const { values } = parseArgs({ options: {
+    mode: { type: 'string', default: 'smart' }, full: { type: 'boolean' },
+    visual: { type: 'boolean' }, 'extra-scenarios': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+  } });
+  if (values.help) {
+    console.log('verify-hub --mode fast|smart|gate|full|accept [--full] [--visual] [--extra-scenarios id,id]');
+    return;
+  }
+  const mode = values.full ? 'full' : values.mode;
+  if (!['fast', 'smart', 'gate', 'full', 'accept'].includes(mode)) throw new Error('未知模式 ' + mode);
+  const extraScenarios = values['extra-scenarios']?.split(',').map(s => s.trim());
+  if (extraScenarios?.some(s => !/^[a-z0-9][a-z0-9_-]*$/i.test(s))) throw new Error('--extra-scenarios 需要逗号分隔的场景 ID');
+  if ((values.visual || extraScenarios) && mode !== 'smart' && mode !== 'accept') {
+    throw new Error('--visual 与 --extra-scenarios 适用于 smart 和 accept 模式');
+  }
+  const scan = mode === 'smart' || mode === 'accept';
+  const paths = scan ? await changedPaths() : [];
+  const steps = plan(mode as Mode, paths, { visual: values.visual, extraScenarios });
+  console.log(`[verify] ${mode}` + (scan ? ` · ${paths.length} 个变更路径` : ''));
+  if (scan && !paths.length) console.log('[verify] 工作区干净，运行轻量快检。');
+  if (mode === 'smart' && paths.some(p => p.startsWith('packages/client/')) && !steps.some(s => s.id === 'qa:visual')) {
+    console.log('[verify] 加 --visual 可检查 home、main、villager 三个界面。');
+  }
+  await guardTestInputs(steps);
+
+  const jobs = new Map<string, Promise<Result>>();
+  const schedule = (step: Step): Promise<Result> => {
+    const existing = jobs.get(step.id);
+    if (existing) return existing;
+    const dependencies = step.after ?? [];
+    const job = Promise.all(dependencies.map(id => {
+      const dependency = steps.find(s => s.id === id);
+      if (!dependency) throw new Error('缺少前置步骤 ' + id);
+      return schedule(dependency);
+    })).then(async results => {
+      const blocked = dependencies.filter((_, i) => results[i]!.status !== 'PASS');
+      if (interrupted || blocked.length) {
+        return { status: 'SKIP', ms: 0, tail: interrupted ? '验收已中断' : '前置未通过 ' + blocked.join(', ') } as Result;
+      }
+      try { return await run(step); }
+      catch (error) { return { status: 'FAIL', ms: 0, tail: String(error) } as Result; }
+    });
+    jobs.set(step.id, job);
+    return job;
+  };
+  const results = await Promise.all(steps.map(schedule));
+  console.table(results.map((r, i) => ({ 检查: steps[i]!.id,
+    状态: { PASS: '✅ PASS', FAIL: '❌ FAIL', SKIP: '— SKIP' }[r.status], 耗时: seconds(r.ms) })));
+  for (const [i, result] of results.entries()) {
+    const lines = result.tail.trim().split(/\r?\n/);
+    if (result.status !== 'PASS') {
+      const failedTests = lines.filter(line => /^\s*FAIL\s+(packages|tools)\//.test(line));
+      console.error('[' + steps[i]!.id + '] ' + [...new Set([...failedTests, ...lines.slice(-12)])].join('\n'));
+    } else if (steps[i]!.command === 'vitest') {
+      console.log(lines.filter(line => /^\s*(Test Files|Tests)\s/.test(line)).join('\n').trim());
+    }
+    if (steps[i]!.id === 'qa:visual' && result.status !== 'SKIP') {
+      if (result.status === 'PASS') console.log(lines.find(line => line.startsWith('[qa:visual] PASS')) ?? '视觉巡检通过');
+      console.log('视觉截图 ' + join(root, 'tools/qa-visual/out'));
+    }
+  }
+  const failed = results.filter(r => r.status !== 'PASS').length;
+  console.log(`[verify] ${mode} ${failed ? 'FAIL' : 'PASS'} · ${results.length - failed}/${results.length} · ${seconds(performance.now() - started)}`);
+  if (failed && !interrupted) process.exitCode = 1;
+}
+
+process.once('SIGINT', () => stop('SIGINT'));
+process.once('SIGTERM', () => stop('SIGTERM'));
+main().catch(error => { console.error('[verify] ' + String(error)); process.exitCode = 1; });

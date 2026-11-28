@@ -35,14 +35,15 @@ export function mountGathererCounts(onSelect: () => void): void {
   for (const resource of ResourceTypeSchema.options) {
     const counter = document.createElement('button');
     counter.type = 'button';
-    counter.className = 'gatherer-count';
+    counter.className = 'gatherer-count is-zero';
     counter.dataset.resource = resource;
-    counter.title = `轮选${RESOURCE_ZH[resource]}采集者`;
+    counter.dataset.tipTitle = `${RESOURCE_ZH[resource]}采集者`;
+    counter.dataset.tip = `点击轮选正在采集${RESOURCE_ZH[resource]}的村民`;
     counter.textContent = '0';
     counter.disabled = true;
     counter.addEventListener('click', () => { if (selectGatherer(resource)) onSelect(); });
     counter.addEventListener('keydown', ev => { if (ev.code === 'Space') ev.stopPropagation(); });
-    document.getElementById('res-' + resource)!.before(counter);
+    document.getElementById('res-' + resource)!.after(counter);
     counters.set(resource, counter);
   }
 }
@@ -53,6 +54,8 @@ export function updateGathererCounts(player?: PlayerHudState): void {
     if (counter.textContent === String(count) && counter.hasAttribute('aria-label')) continue;
     counter.textContent = String(count);
     counter.disabled = count === 0;
+    counter.classList.toggle('is-zero', count === 0);
+    counter.dataset.tipMeta = `当前 ${count} 人`;
     counter.setAttribute('aria-label', `${RESOURCE_ZH[resource]}采集者 ${count} 人，点击轮选`);
   }
 }

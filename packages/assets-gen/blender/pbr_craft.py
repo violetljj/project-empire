@@ -1,6 +1,8 @@
 """Bake hand-coloured PBR swatches, tangent normals and glTF ORM into a miniature."""
 
 from math import ceil, pi, radians, sqrt, tau
+from functools import lru_cache
+from pathlib import Path
 
 import bmesh
 import bpy
@@ -36,6 +38,112 @@ SMOOTH = {'bark','leaf','needle','cloth','leather','skin','hair','fur','steel','
           'obsidian','glazed_tile','marble','gold'}
 UV_NAME = 'Craft swatches'
 GUTTER = 4
+MATERIAL_DIR = Path(__file__).resolve().parent.parent / 'textures' / 'materials'
+REAL_SWATCH_MAP = {k:k+'.png' for k in (
+    'masonry stone granite marble porphyry plaster wood shingle glazed_tile cast_iron steel '
+    'gilt_bronze mail lamellar cloth leather thatch bark fur obsidian gold silk').split()}
+REAL_SWATCH_MAP.update({alias:REAL_SWATCH_MAP[base] for alias,base in {
+    'armour':'steel', 'bronze':'gilt_bronze', 'quilt':'cloth', 'endgrain':'wood', 'rope':'wood',
+    'earth':'stone', 'fleece':'fur', 'hair':'fur'}.items()})
+LUMA = np.array((.2126,.7152,.0722), dtype=np.float32)
+# Ridge and recess roughness. The remaining profiles retain their surface-specific finish.
+ROUGHNESS = {kind:pair for names,pair in (
+    ('masonry stone granite earth plaster',(.69,.94)), ('glazed_tile',(.24,.78)),
+    ('steel armour gold gilt_bronze bronze',(.19,.68)), ('cast_iron mail lamellar',(.31,.74)),
+    ('cloth fur hair fleece quilt',(.79,.92))) for kind in names.split()}
+
+
+@lru_cache(maxsize=len(set(REAL_SWATCH_MAP.values())))
+def master_pixels(path):
+    # Cache pixels, never Blender IDs (factory reset invalidates those between assets).
+    image = bpy.data.images.load(str(path), check_existing=True)
+    width,height = image.size
+    if not width or not height:
+        raise ValueError(f'Empty material image: {path}')
+    pixels = np.empty((height,width,image.channels), dtype=np.float32)
+    image.pixels.foreach_get(pixels.ravel())
+    linear = pixels[:,:,:3]
+    # The photographic signal is graded in perceptual space. The resulting neutral
+    # albedo is a linear multiplier for Pigment when the finished sRGB atlas is sampled.
+    return np.where(linear <= .0031308, 12.92*linear, 1.055*np.maximum(linear,0)**(1/2.4)-.055)
+
+
+def resize_tile(pixels, size):
+    # Integrate full pixel footprints when shrinking; keep texel centres aligned when enlarging.
+    for axis in (0,1):
+        a = np.swapaxes(pixels,0,axis)
+        n = len(a)
+        if n == size:
+            continue
+        if n > size:
+            bounds = np.linspace(0,n,size+1)
+            idx = bounds.astype(np.intp)
+            frac = (bounds-idx).astype(np.float32).reshape((-1,)+(1,)*(a.ndim-1))
+            prefix = np.empty((n+1,*a.shape[1:]), dtype=np.float32)
+            prefix[0] = 0
+            np.cumsum(a,axis=0,out=prefix[1:])
+            edges = prefix[idx]+frac*a[np.minimum(idx,n-1)]
+            sampled = np.diff(edges,axis=0)*(size/n)
+        else:
+            centers = (np.arange(size)+.5)*n/size-.5
+            idx = np.floor(centers).astype(np.intp)
+            frac = (centers-idx).astype(np.float32).reshape((-1,)+(1,)*(a.ndim-1))
+            sampled = (1-frac)*a[idx%n]+frac*a[(idx+1)%n]
+        pixels = np.swapaxes(sampled,0,axis)
+    return pixels
+
+
+def smooth_field(a, radius):
+    for axis in (0,1):
+        a = .5*a+.25*(np.roll(a,radius,axis)+np.roll(a,-radius,axis))
+    return a
+
+
+def surface_maps(kind, height, size):
+    lo,mid,hi = np.percentile(height,(3,50,97))
+    h = np.clip(.5+(height-mid)/max(.10,hi-lo),-.25,1.25).astype(np.float32)
+    medium = smooth_field(smooth_field(h,1),2)
+    relief = .60*h+.40*medium
+    def scharr(axis):
+        d = np.roll(relief,-1,axis)-np.roll(relief,1,axis)
+        return (10*d+3*(np.roll(d,1,1-axis)+np.roll(d,-1,1-axis)))/32
+    # Filter signed slopes, then renormalize: tiny opposite-facing grooves must
+    # average to a flat tangent, not shorten the stored normal vector.
+    xy = resize_tile(np.stack((scharr(1),scharr(0)),axis=2),size)
+    xy *= -SURFACES[kind][4]*height.shape[0]/52
+    normal = np.dstack((xy,np.ones((size,size),dtype=np.float32)))
+    normal /= np.linalg.norm(normal,axis=2,keepdims=True)
+    recess = np.clip(1.9*(.49-h)+1.75*np.maximum(0,smooth_field(medium,4)-h),0,1)
+    pit = np.clip(resize_tile(recess,size),0,1)
+    _,_,rough,metal,_ = SURFACES[kind]
+    peak,trough = ROUGHNESS.get(kind,(max(.16,rough-.075),min(.96,rough+.17)))
+    # Metal oxidation and deep inter-link gaps expose a rougher, less conductive surface.
+    conductance = (.92-.54*pit) if metal>=.5 else np.full_like(pit,metal)
+    return normal*.5+.5, np.dstack((1-.62*pit,peak+(trough-peak)*pit,conductance))
+
+
+def swatch(kind, size):
+    name = REAL_SWATCH_MAP.get(kind)
+    if name and (path:=MATERIAL_DIR/name).is_file():
+        try:
+            rgb = master_pixels(path)
+        except (RuntimeError,ValueError,OSError) as exc:
+            print(f'[pbr] {path.name}: {exc}; using procedural {kind}',flush=True)
+        else:
+            luminance = rgb @ LUMA
+            normal,orm = surface_maps(kind,luminance,size)
+            rgb = resize_tile(rgb,size)
+            light = rgb @ LUMA
+            spread = max(.12,float(np.percentile(light,95)-np.percentile(light,5)))
+            delta = (light-light.mean())/spread
+            value = np.clip(.86+np.where(delta<0,.68*delta,.31*delta),.36,1.)
+            # Lift the midtones without lifting black mortar or dulling a white edge.
+            room = (value-.36)*(1-value)
+            value = np.clip(value+(.86-value.mean())*room/max(.001,float(room.mean())),.36,1.)
+            chroma = rgb-light[:,:,None]
+            chroma -= chroma.mean(axis=(0,1))
+            return np.clip(value[:,:,None]+.83*chroma,.32,1.),normal,orm
+    return procedural_swatch(kind,size)
 
 
 def noise(x, y, nx, ny, rng):
@@ -49,7 +157,7 @@ def noise(x, y, nx, ny, rng):
     return a*(1-v) + b*v
 
 
-def swatch(kind, size):
+def procedural_swatch(kind, size):
     rng = np.random.default_rng(804 + list(SURFACES).index(kind))
     y, x = (np.indices((size,size))+.5)/size
     cloud = noise(x,y,6,5,rng)
@@ -175,19 +283,11 @@ def swatch(kind, size):
         h += .16*grain + .08*noise(x,y,60,53,rng)
 
     h += .026*speck
-    _, _, rough, metallic, relief = SURFACES[kind]
-    dy, dx = np.gradient(h)
-    slope = relief*size/30
-    normal = np.stack((-dx*slope,-dy*slope,np.ones_like(h)),axis=2)
-    normal /= np.linalg.norm(normal,axis=2,keepdims=True)
-    shade = np.clip(.905+.23*h+.044*cloud,.60,1)
+    normal,orm = surface_maps(kind,h,size)
+    shade = np.clip(.86+.39*(h-h.mean())+.044*cloud,.36,1)
     albedo = np.stack((shade*(1+.014*cloud)-.10*moss,shade-.038*moss,
                        shade*(1-.022*cloud)-.15*moss),axis=2)
-    cavity = np.clip(.86+.32*h,.52,1)
-    # Quantized glTF G/B samples give a true .94/.18 gold interior across the facets.
-    gloss = np.full_like(h,rough) if kind=='gold' else np.clip(rough+.072*cloud-.064*h,.14,.90)
-    orm = np.stack((cavity,gloss,np.full_like(h,metallic)),axis=2)
-    return albedo, normal*.5+.5, orm
+    return np.clip(albedo,0,1),normal,orm
 
 
 def atlas_images(name, kinds, size):

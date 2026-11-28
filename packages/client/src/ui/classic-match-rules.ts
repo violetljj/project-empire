@@ -24,14 +24,14 @@ type RuleSelect = keyof typeof fields;
 const selectKeys = Object.keys(fields) as RuleSelect[];
 
 export function renderClassicMatchRules(): string {
-  return `<fieldset class="lobby-field"><legend>经典开局规则</legend>
+  return `<fieldset class="lobby-field"><legend class="lobby-visually-hidden">进阶规则</legend>
     <div class="lobby-row-inline">${selectKeys.map(key => {
       const { label, options } = fields[key];
       return `<label class="lobby-field">${label}<select data-classic-rule="${key}">${Object.entries(options).map(
         ([value, name]) => `<option value="${value}">${name}</option>`,
       ).join('')}</select></label>`;
     }).join('')}</div>
-    <label class="lobby-toggle"><input type="checkbox" id="lobby-dynamic-seasons"> 动态四季循环</label>
+    <label class="lobby-toggle" data-tip-title="动态四季循环" data-tip="战场按春霖/盛夏/金秋/霜冬轮转：金秋农田增产 +20%，霜冬浅滩封冻且野外部队受严寒减速"><input type="checkbox" id="lobby-dynamic-seasons"> 动态四季循环</label>
   </fieldset>`;
 }
 

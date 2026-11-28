@@ -102,14 +102,21 @@ export const groundTexture = /* glsl */ `
     #endif
     // Treat the source colours as painted height cues. A particle at the
     // interface wins locally; absent materials have exactly zero influence.
+    float turfEdge = fieldNoise(p * 6.8);
     vec4 paint = vec4(dot(turf,lightness),dot(earth,lightness),dot(stone,lightness),dot(sand,lightness));
     vec4 height = clamp(paint*vec4(2.8,1.9,2.0,1.35),0.,1.);
-    vec4 score = soils*(.82+.48*height + (chips-.5)*vec4(.43,-.34,.38,-.22));
+    vec4 score = soils*(.82+.48*height + (chips-.5)*vec4(.52,-.42,.44,-.24) + (turfEdge-.5)*vec4(.26,-.22,.16,0.));
     float summit = max(max(score.x,score.y),max(score.z,score.w));
-    vec4 mass = soils * max(vec4(0.), score - summit + .36);
+    vec4 mass = soils * max(vec4(0.), score - summit + .31);
     soils = mass / max(.00001,dot(mass,vec4(1.)));
     roadLip = 4.*soils.y*(1.-soils.y);
     vec3 pigment = turf*soils.x + earth*soils.y + stone*soils.z + sand*soils.w;
+    #ifdef EMPIRE_CLIFF
+      // Wisps of moss and dry turf cling over upper cliff rims where grass meets bedrock.
+      float rimMoss = smoothstep(.05, .52, cliff) * (1. - smoothstep(.42, .88, cliff))
+                    * smoothstep(.08, .55, vSplat.x) * (1. - snowCover) * smoothstep(.36, .78, chips * .6 + broad * .4);
+      pigment = mix(pigment, turf * vec3(.84, .92, .78), rimMoss * .58);
+    #endif
     #ifdef EMPIRE_SNOW
       vec3 snow = textureGrad(uSnow,uv*.91,ux*.91,uy*.91).rgb;
       float drift = (broad-.5)*.29 + (chips-.5)*.24 + (dot(snow,lightness)-.65)*.30;

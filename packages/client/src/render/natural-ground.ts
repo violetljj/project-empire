@@ -119,7 +119,8 @@ export class NaturalGround {
           vec4 paint = texture2D(litter,(cell+.5+.5*mark)*.25);
           ivec2 size = textureSize(fogField,0);
           vec4 fog = texelFetch(fogField,clamp(ivec2(floor(ground)),ivec2(0),size-1),0);
-          float a = paint.a*min(sight,.28+.72*fog.b)*fog.g;
+          float knownFade = smoothstep(.16, .52, texture2D(fogField, ground / vec2(size)).a);
+          float a = paint.a*min(sight,.28+.72*fog.b)*fog.g*knownFade;
           if (a < .004) discard;
           gl_FragColor = vec4(paint.rgb*(255./127.)*a,a);
         }`,

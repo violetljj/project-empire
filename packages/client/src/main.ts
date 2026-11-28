@@ -1,4 +1,4 @@
-import { assets, canvas, game, overlayCtx, registry, showLoadingToast, syncOverlaySize } from './app/game-state.js';
+import { assets, canvas, game, overlayCtx, registry, showBootFailure, showLoadingToast, syncOverlaySize, updateBootProgress } from './app/game-state.js';
 import { bindHudControls, mountHudChrome } from './app/hud-controller.js';
 import { bindInputEvents, scrollAtViewportEdge, selectNextIdleVillager } from './app/input-controller.js';
 import { SessionController } from './app/session-controller.js';
@@ -12,6 +12,10 @@ function startRenderLoop(session: SessionController): void {
   let prevTime = performance.now();
   let fpsFrames = 0;
   let fpsAccum = 0;
+  let cachedCanvasRect = canvas.getBoundingClientRect();
+  const refreshCanvasRect = () => { cachedCanvasRect = canvas.getBoundingClientRect(); };
+  window.addEventListener('resize', refreshCanvasRect);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(refreshCanvasRect).observe(canvas);
 
   const loop = (now: number) => {
     const elapsed = (now - prevTime) / 1000;
@@ -35,7 +39,8 @@ function startRenderLoop(session: SessionController): void {
         compassEl.style.transform = Math.abs(deg) < 0.25 ? '' : `rotate(${deg.toFixed(1)}deg)`;
       }
       if (!session.atHome) {
-        const rect = canvas.getBoundingClientRect();
+        if (cachedCanvasRect.width === 0 || cachedCanvasRect.height === 0) refreshCanvasRect();
+        const rect = cachedCanvasRect;
         world.renderWorldOverlay(overlayCtx, rect, selectedIds, game.currentHoverBadge);
         if (currentMap && latestSnapshot) {
           renderDebugOverlay(
@@ -54,11 +59,14 @@ function startRenderLoop(session: SessionController): void {
 async function bootstrap(): Promise<void> {
   initTheme();
   syncOverlaySize();
+  updateBootProgress(14, '正在载入文明资料');
   showLoadingToast();
   mountHudChrome();
   const session = new SessionController();
 
-  await assets.init();
+  updateBootProgress(28, '正在读取美术资源目录');
+  await assets.init({ preload: 'manifest-only' });
+  updateBootProgress(48, '正在准备界面');
   bindInputEvents(session);
   bindHudControls({
     selectNextIdleVillager,
@@ -70,4 +78,4 @@ async function bootstrap(): Promise<void> {
   startRenderLoop(session);
 }
 
-void bootstrap();
+void bootstrap().catch(showBootFailure);

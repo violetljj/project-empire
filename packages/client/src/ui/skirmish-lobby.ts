@@ -1,11 +1,13 @@
 import { AGE_ORDER, SIM_TPS, type CivilizationDef, type EffectHook, type MapTemplateDef, type VictoryMode } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { assets } from '../app/game-state.js';
 import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
 import type { MatchFormat } from '../worker/roster-builder.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
 import { bindClassicMatchRules, renderClassicMatchRules } from './classic-match-rules.js';
 import { LobbyRoster, MAP_SIZES, MATCH_FORMAT_LABELS, renderDeployment, SKIRMISH_STORAGE_KEY, type SkirmishLaunchConfig } from './lobby-roster.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
+import type { MapPreview } from './map-preview.js';
 import './skirmish-lobby.css';
 
 const RECOMMENDED_SIZE: Record<MatchFormat, number> = {
@@ -167,7 +169,22 @@ export class SkirmishLobbyModal {
   }
 
   hide(): void {
+    this.scrollObserver?.disconnect();
+    this.previewGen++;
+    this.preview?.dispose();
+    this.preview = undefined;
     this.root.close();
+  }
+
+  private preview?: MapPreview;
+  private previewGen = 0;
+  private scrollObserver?: IntersectionObserver;
+
+  private refreshPreview(): void {
+    const template = this.registry.mapTemplates.get(this.config.templateId);
+    if (!template || !this.preview) return;
+    this.preview.request({ templateId: template.id, biome: template.biome, seed: this.config.seed,
+      size: this.config.mapSize, playerCount: this.config.seats.length });
   }
 
   private render(): void {
@@ -186,40 +203,49 @@ export class SkirmishLobbyModal {
     this.root.innerHTML = `
       <section class="campaign-book lobby-dialog">
         <header class="campaign-header">
-          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('lobby')}</span><h2 id="lobby-title">遭遇战大厅</h2></div>
-          <button class="campaign-close" id="lobby-close" aria-label="关闭遭遇战大厅" title="关闭 · Esc">${hudIcon('close')}</button>
+          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('lobby')}</span><h2 id="lobby-title">遭遇战</h2>
+            <span class="campaign-subtitle">挑选文明、战场与对手，与 AI 一决高下</span></div>
+          <button class="campaign-close" id="lobby-close" aria-label="关闭遭遇战设置" data-tip-title="关闭" data-tip-key="Esc">${hudIcon('close')}</button>
         </header>
         <div class="lobby-body">
           <section class="lobby-atlas" aria-labelledby="lobby-civ-heading" tabindex="0">
-            <div class="campaign-section"><h3 id="lobby-civ-heading">选择文明</h3><label class="lobby-random-civs"><input type="checkbox" id="lobby-random-civs"> 全随机八国</label></div>
+            <div class="campaign-section"><h3 id="lobby-civ-heading">选择你的文明</h3><label class="lobby-random-civs"><input type="checkbox" id="lobby-random-civs"> 全员随机文明</label></div>
             <div class="lobby-civ-grid" aria-label="我方文明">${cards}</div>
             <div class="lobby-dossier" id="lobby-dossier"></div>
           </section>
           <section class="lobby-orders" aria-labelledby="lobby-orders-heading">
-            <div class="lobby-order-fields" tabindex="0" role="region" aria-labelledby="lobby-orders-heading">
-              <div class="campaign-section"><h3 id="lobby-orders-heading">出征部署</h3>${hudIcon('compass')}</div>
+            <div class="lobby-scroll-shell">
+            <div class="lobby-scroll lobby-order-fields" tabindex="0" role="region" aria-labelledby="lobby-orders-heading">
+              <h3 id="lobby-orders-heading" class="lobby-visually-hidden">对局设置</h3>
+              <h4 class="lobby-step"><i>1</i>对局形式</h4>
               <div class="lobby-row-inline">
                 <label class="lobby-field">对战规模
                   <select id="lobby-format-select">
                     ${Object.entries(MATCH_FORMAT_LABELS).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}
                   </select>
                 </label>
-                <label class="lobby-field">胜利规则
+                <label class="lobby-field">胜利条件
                   <select id="lobby-victory-select">
-                    <option value="standard">标准（奇观/圣物）</option><option value="conquest">纯征服</option><option value="regicide">弑君模式</option>
+                    <option value="standard">标准（奇观 / 圣物）</option><option value="conquest">征服</option><option value="regicide">弑君</option>
                   </select>
                 </label>
               </div>
-              ${renderClassicMatchRules()}
-              ${renderDeployment()}
-              <fieldset class="lobby-field" aria-describedby="lobby-map-note"><legend>战场地图</legend>
+              <h4 class="lobby-step"><i>2</i>战场地图</h4>
+              <fieldset class="lobby-field lobby-map-field" aria-describedby="lobby-map-note"><legend class="lobby-visually-hidden">战场地图</legend>
+                <div class="lobby-map-card" data-biome="${map?.biome ?? 'temperate'}">
+                  <div class="lobby-map-text">
+                    <small id="lobby-map-tag">${map ? mapTags[map.biome] : ''}</small>
+                    <strong id="lobby-map-name">${map?.displayName ?? ''}</strong>
+                    <p id="lobby-map-note">${map?.description ?? ''}</p>
+                  </div>
+                  <canvas id="lobby-map-preview" class="lobby-map-preview" width="128" height="128" aria-label="按当前种子生成的地图预览"></canvas>
+                </div>
                 <div class="lobby-map-filters" role="group" aria-label="地图分类">
                   ${groups.map(group => `<button type="button" data-map-group="${group}" aria-pressed="${group === currentGroup}">${group}</button>`).join('')}
                 </div>
                 ${groups.map(group => `<div class="lobby-map-list" data-map-list="${group}" ${group === currentGroup ? '' : 'hidden'}>
-                  ${maps.filter(m => mapGroup(m) === group).map(m => `<button class="lobby-map-btn" data-map="${m.id}" aria-pressed="${this.config.templateId === m.id}" title="${m.description}"><span>${m.displayName}</span><small>${mapTags[m.biome]}</small></button>`).join('')}
+                  ${maps.filter(m => mapGroup(m) === group).map(m => `<button class="lobby-map-btn" data-map="${m.id}" aria-pressed="${this.config.templateId === m.id}" data-tip-title="${m.displayName}" data-tip-meta="${mapTags[m.biome]} · 推荐 ${m.defaultSizeTiles}×${m.defaultSizeTiles}" data-tip="${m.description}">${m.displayName}</button>`).join('')}
                 </div>`).join('')}
-                <p class="lobby-help" id="lobby-map-note">${map?.description ?? ''}</p>
               </fieldset>
               <div class="lobby-row-inline">
                 <label class="lobby-field">地图尺寸
@@ -228,24 +254,44 @@ export class SkirmishLobbyModal {
                 </label>
                 <div class="lobby-field"><label for="lobby-seed-input">地图种子</label><div class="lobby-seed">
                   <input id="lobby-seed-input" type="number" step="1" min="${Number.MIN_SAFE_INTEGER}" max="${Number.MAX_SAFE_INTEGER}" required value="${this.config.seed}"/>
-                  <button id="lobby-rand-seed" aria-label="随机地图种子" title="随机地图种子">${hudIcon('dice')}</button>
+                  <button id="lobby-rand-seed" aria-label="随机地图种子" data-tip-title="随机地图种子" data-tip="生成新的地形与资源分布">${hudIcon('dice')}</button>
                 </div></div>
               </div>
               <p class="lobby-help" id="lobby-size-note" role="status" hidden></p>
+              <h4 class="lobby-step"><i>3</i>参战各方</h4>
+              ${renderDeployment()}
+              <details class="lobby-advanced">
+                <summary><span>进阶规则</span><small>起始时代 · 资源 · 迷雾 · 停战 · 四季</small></summary>
+                ${renderClassicMatchRules()}
+              </details>
+              <div class="lobby-scroll-end" aria-hidden="true"></div>
+            </div>
+            <div class="lobby-scroll-hint" aria-hidden="true">向下展开进阶规则与席位 <span>↓</span></div>
             </div>
             <footer class="lobby-launch">
-              <p class="lobby-help" id="lobby-roster-error" role="status" hidden>请至少安排两个不同队伍。</p>
-              <button type="button" id="lobby-launch-btn" class="lobby-launch-btn">${hudIcon('lobby')}<span>开始遭遇战</span></button>
+              <p class="lobby-help" id="lobby-roster-error" role="status" hidden>请至少安排两支不同的队伍。</p>
+              <button type="button" id="lobby-launch-btn" class="lobby-launch-btn">${hudIcon('lobbyBar')}<span>开始对局</span></button>
             </footer>
           </section>
         </div>
       </section>`;
 
+    // Keep match-wide difficulty above the variable-height roster, including 8-seat games.
+    const seatsField = this.root.querySelector('#lobby-seats')!.closest('fieldset')!;
+    seatsField.before(this.root.querySelector('[data-diff]')!.closest('fieldset')!);
+    const scroll = this.root.querySelector<HTMLElement>('.lobby-scroll')!;
+    const shell = scroll.parentElement!;
+    this.scrollObserver?.disconnect();
+    this.scrollObserver = new IntersectionObserver(([end]) => {
+      if (end) shell.dataset.canScroll = String(!end.isIntersecting);
+    }, { root: scroll });
+    this.scrollObserver.observe(scroll.querySelector('.lobby-scroll-end')!);
+
     const updateDossier = () => {
       if (this.config.playerCivId === 'random') {
         this.root.querySelector<HTMLElement>('#lobby-dossier')!.innerHTML = `
           <div class="lobby-dossier-text lobby-random-dossier"><h3>随机文明</h3>
-          <p>按地图种子抽取我方文明。点选上方肖像可指定文明。</p></div>`;
+          <p>开局时按地图种子抽取我方文明。点选上方肖像即可指定文明。</p></div>`;
         return;
       }
       const civ = this.registry.getCivilization(this.config.playerCivId);
@@ -254,12 +300,28 @@ export class SkirmishLobbyModal {
         const age = this.registry.getAge(def.age).displayName;
         const replaces = Object.entries(civ.replacesEntities).find(([, replacement]) => replacement === id)?.[0];
         const role = replaces ? `替换${this.registry.getEntity(replaces).displayName}`
-          : def.tags.includes('ship') ? '海上旗舰' : id === civ.uniqueUnitId ? '城堡精锐' : '专属兵种';
-        const detail = def.kind === 'building'
-          ? def.buildingAura && summarizeBuildingAura(def.buildingAura, this.registry)
-          : role;
-        return `<div class="lobby-signature" data-entity="${id}" title="${[def.displayName, age, detail].filter(Boolean).join(' · ')}">
-          <b>${def.displayName}</b><small>${age}${def.kind === 'unit' ? ' · ' + role : ''}</small></div>`;
+          : def.tags.includes('ship') ? '海上旗舰' : id === civ.uniqueUnitId ? '城堡精锐' : def.kind === 'building' ? '专属建筑' : '专属兵种';
+        const costParts = ([['food', '食'], ['wood', '木'], ['gold', '金'], ['stone', '石']] as const)
+          .filter(([k]) => (def.cost?.[k] ?? 0) > 0).map(([k, l]) => `${def.cost![k]}${l}`);
+        const meta = [age, role, costParts.join(' ') || ''].filter(Boolean).join(' · ');
+        const lines: string[] = [];
+        if (def.kind === 'building') {
+          const aura = def.buildingAura && summarizeBuildingAura(def.buildingAura, this.registry);
+          if (def.health) lines.push(`生命 ${def.health.maxHp} · 占地 ${def.footprint.tilesX ?? 2}×${def.footprint.tilesY ?? 2}`);
+          if (aura) lines.push(aura);
+        } else {
+          const w = def.combat?.weapons[0];
+          const range = w && w.maxRangeMilli > 1500 ? ` · 射程 ${(w.maxRangeMilli / 1000).toFixed(0)} 格` : '';
+          if (def.health) lines.push(`生命 ${def.health.maxHp} · 护甲 ${def.health.armorByClass.melee ?? 0}/${def.health.armorByClass.pierce ?? 0}${range}`);
+          if (w) {
+            const baseAtk = (w.damageByClass.melee ?? 0) + (w.damageByClass.pierce ?? 0) + (w.damageByClass.fire ?? 0) + (w.damageByClass.siege ?? 0);
+            lines.push(`基础攻击 ${baseAtk || Object.values(w.damageByClass)[0] || 0}`);
+          }
+        }
+        const tipBody = lines.join('\n') || role;
+        return `<div class="lobby-signature" tabindex="0" data-entity="${id}" data-tip-title="${def.displayName}" data-tip-meta="${meta}" data-tip="${tipBody}">
+          <span class="lobby-sig-icon" aria-hidden="true">${hudIcon(def.kind === 'building' ? 'techFortification' : 'shield')}</span>
+          <b class="lobby-sig-copy">${def.displayName}</b></div>`;
       }).join('');
       const buildings = uniqueBuildingsOf(civ);
       const bans = [...civ.disabledEntityIds.map((id) => this.registry.entities.get(id)?.displayName ?? id),
@@ -270,18 +332,34 @@ export class SkirmishLobbyModal {
           <div class="lobby-dossier-title"><h3>${civ.displayName}</h3><i lang="en">${civ.englishName}</i></div>
           <p>${civ.tagline}</p>
         </div>
-        <button class="campaign-leaf" id="lobby-inspect-tt" title="${bans.length ? '禁用路线 · ' + bans.join('、') : '完整科技路线'}">${hudIcon('techTree')}<span>科技树</span></button>
-        <dl class="lobby-signatures">
-          ${buildings.length ? `<dt>专属建筑</dt><dd>${signatures(buildings)}</dd>` : ''}
-          <dt>专属兵种</dt><dd>${signatures(uniqueUnitsOf(civ))}</dd>
-        </dl>
+        <button class="campaign-leaf" id="lobby-inspect-tt" data-tip-title="查看科技树" data-tip="${bans.length ? '禁用路线：' + bans.join('、') : '浏览该文明完整科技与兵种路线'}">${hudIcon('techTree')}<span>科技树</span></button>
         <section class="lobby-traits" aria-label="文明特性">
           <ul class="civ-rule-list lobby-core-rules" aria-label="专属特性"></ul>
-          <ul class="civ-rule-list lobby-passives" aria-label="常规加成"></ul>
+          <details class="lobby-passives-fold">
+            <summary>专属兵种、建筑与文明加成</summary>
+            <dl class="lobby-signatures">
+              ${buildings.length ? `<dt>专属建筑</dt><dd>${signatures(buildings)}</dd>` : ''}
+              <dt>专属兵种</dt><dd>${signatures(uniqueUnitsOf(civ))}</dd>
+            </dl>
+            <ul class="civ-rule-list lobby-passives" aria-label="其余文明特性与加成"></ul>
+          </details>
         </section>`;
       const coreRules = this.root.querySelector<HTMLUListElement>('.lobby-core-rules')!;
+      for (const chip of this.root.querySelectorAll<HTMLElement>('.lobby-signature[data-entity]')) {
+        const def = this.registry.getEntity(chip.dataset.entity!);
+        const url = assets.getIconUrl(def.id, civ.archStyle, def.age);
+        if (!url) continue;
+        const fallback = chip.querySelector<HTMLElement>('.lobby-sig-icon')!;
+        const icon = new Image();
+        icon.className = fallback.className;
+        icon.alt = '';
+        icon.addEventListener('error', () => icon.replaceWith(fallback), { once: true });
+        fallback.replaceWith(icon);
+        icon.src = url;
+      }
       const passiveRules = this.root.querySelector<HTMLUListElement>('.lobby-passives')!;
       renderCivRules(coreRules, civ, this.registry, passiveRules);
+      passiveRules.prepend(...Array.from(coreRules.children).slice(1));
       this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));
     };
     bindClassicMatchRules(this.root, this.config);
@@ -302,6 +380,10 @@ export class SkirmishLobbyModal {
         lastInGroup.set(mapGroup(template), button);
         this.markSelection('[data-map]', button);
         this.root.querySelector('#lobby-map-note')!.textContent = template.description;
+        this.root.querySelector('#lobby-map-name')!.textContent = template.displayName;
+        this.root.querySelector('#lobby-map-tag')!.textContent = mapTags[template.biome];
+        this.root.querySelector<HTMLElement>('.lobby-map-card')!.dataset.biome = template.biome;
+        this.refreshPreview();
       });
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-map-group]').forEach(button => {
@@ -331,18 +413,32 @@ export class SkirmishLobbyModal {
         size.value = String(recommendation);
         sizeNote.textContent = `已按对战规模调整至 ${recommendation} × ${recommendation}。`;
       }
+      this.refreshPreview();
     });
     size.addEventListener('change', () => {
       this.config.mapSize = Number(size.value);
       sizeNote.hidden = true;
+      this.refreshPreview();
     });
     const seed = this.root.querySelector<HTMLInputElement>('#lobby-seed-input')!;
     seed.addEventListener('input', () => {
-      if (Number.isSafeInteger(seed.valueAsNumber)) this.config.seed = seed.valueAsNumber;
+      if (!Number.isSafeInteger(seed.valueAsNumber)) return;
+      this.config.seed = seed.valueAsNumber;
+      this.refreshPreview();
     });
     this.root.querySelector('#lobby-rand-seed')!.addEventListener('click', () => {
       this.config.seed = Math.floor(100000 + Math.random() * 899999);
       seed.value = String(this.config.seed);
+      this.refreshPreview();
+    });
+    const gen = ++this.previewGen;
+    this.preview?.dispose();
+    this.preview = undefined;
+    const canvas = this.root.querySelector<HTMLCanvasElement>('#lobby-map-preview')!;
+    void import('./map-preview.js').then(({ MapPreview }) => {
+      if (gen !== this.previewGen || !this.root.open) return;
+      this.preview = new MapPreview(canvas);
+      this.refreshPreview();
     });
     this.root.querySelector('#lobby-launch-btn')!.addEventListener('click', () => {
       if (!seed.reportValidity()) return;

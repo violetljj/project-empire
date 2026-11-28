@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { launchBrowser } from './browser.mjs';
 import { writeOverview } from './overview.mjs';
@@ -9,14 +9,15 @@ import { connectServer } from './server.mjs';
 
 const supported = ['default', 'lobby', 'techtree', 'home'];
 const screenChecks = ['home', 'main', 'villager', 'narrow', 'lobby', 'techtree'];
-const sandboxChecks = ['civ_parade', 'slope_march', 'siege_battle', 'eco_stress', 'ai_watch', 'age_evolution'];
+const sandboxChecks = ['civ_parade', 'slope_march', 'siege_battle', 'naval_clash', 'eco_stress', 'ai_watch', 'age_evolution', 'm10a_duel'];
 const help = `pnpm qa:visual [--url http://127.0.0.1:5173] [--out tools/qa-visual/out]
                [--scenarios home,default,lobby,techtree] [--extra-scenarios civ_parade,slope_march]
-               [--only home,main,siege_battle] [--no-overview]
+               [--only home,main,siege_battle] [--fast | --no-overview] [--serial]
 --only selects individual checks from ${[...screenChecks, ...sandboxChecks].join(', ')}.
 --extra-scenarios adds named sandboxes to the selected checks.
+--fast skips overview.png. --serial runs one page group at a time (default: two).
 Use QA_BROWSER_PATH to select an installed Chrome/Chromium/Edge executable.
-Extra scenarios are requested via ?scenario=<id> on clients that implement sandbox scenarios.`;
+Built-in scenarios reuse the game tab. Custom scenarios use ?scenario=<id>.`;
 
 function options() {
   const { values } = parseArgs({ options: {
@@ -24,7 +25,7 @@ function options() {
     out: { type: 'string', default: fileURLToPath(new URL('./out/', import.meta.url)) },
     scenarios: { type: 'string', default: supported.join(',') },
     'extra-scenarios': { type: 'string' }, only: { type: 'string' }, 'no-overview': { type: 'boolean' },
-    help: { type: 'boolean', short: 'h' },
+    fast: { type: 'boolean' }, serial: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) return null;
   const url = new URL(values.url);
@@ -41,49 +42,67 @@ function options() {
     const valid = new Set([...screenChecks, ...sandboxChecks, ...extras]);
     for (const name of only) if (!valid.has(name)) throw new Error('Unknown --only check: ' + JSON.stringify(name) + '. See --help.');
   }
-  return { url: url.href, out: resolve(values.out), only, overview: !values['no-overview'],
+  return { url: url.href, out: resolve(values.out), only, overview: !values.fast && !values['no-overview'], serial: values.serial,
     scenarios: only ? only.filter(name => screenChecks.includes(name)) : scenarios,
     extras: [...new Set([...(only ?? []).filter(name => !screenChecks.includes(name)), ...extras])] };
 }
 
-function groups(config, baseUrl) {
-  const { scenarios, extras, only } = config;
+const wide = { width: 1280, height: 800 };
+const narrow = { width: 1024, height: 768 };
+
+export function groups({ scenarios, extras, only }, baseUrl) {
   const standard = scenarios.includes('default');
-  const wide = [];
-  if (standard || scenarios.includes('main')) wide.push(['01_main_1280x800', 'main']);
-  if (standard || scenarios.includes('villager')) wide.push(['02_villager_1280x800', 'villager']);
-  if (scenarios.includes('lobby')) wide.push(['04_lobby', 'lobby']);
-  if (scenarios.includes('techtree')) wide.push(['05_techtree', 'techtree']);
-  const narrow = standard || scenarios.includes('narrow') ? [['03_narrow_1024x768', 'main']] :
-    only ? [] : wide.map(([file, name]) => [file + '_1024x768', name]);
-  const rootUrl = new URL('/', baseUrl);
-  const playUrl = new URL(baseUrl);
-  playUrl.searchParams.delete('scenario');
-  playUrl.searchParams.set('play', '1');
-  const widePage = { url: playUrl.href, width: 1280, height: 800, steps: wide };
-  const narrowPage = { url: playUrl.href, width: 1024, height: 768, steps: narrow };
-  // Targeted checks can reuse a game tab and its loaded modules. Keep the original
-  // direct-URL path for custom sandboxes and full sweeps, and never carry an open modal across checks.
-  const pages = [widePage, narrowPage].filter(group => group.steps.length);
-  if (scenarios.includes('home')) {
-    pages.unshift({ url: rootUrl.href, width: 1280, height: 800, steps: [['00_home_1280x800', 'home']] });
+  const steps = [];
+  if (standard || scenarios.includes('main')) steps.push(['01_main_1280x800', 'main']);
+  // Capture the normal battlefield before a villager order moves the camera.
+  if (standard || scenarios.includes('narrow')) steps.push(['03_narrow_1024x768', 'main', undefined, narrow]);
+  if (standard || scenarios.includes('villager')) steps.push(['02_villager_1280x800', 'villager']);
+  if (scenarios.includes('lobby')) steps.push(['04_lobby', 'lobby']);
+  if (scenarios.includes('techtree')) steps.push(['05_techtree', 'techtree']);
+  if (!standard && !only) {
+    // Preserve the two viewport captures for --scenarios lobby,techtree.
+    steps.push(...steps.map(([file, state]) => [file + '_1024x768', state, undefined, narrow]));
   }
-  let gamePage = wide.length && !scenarios.some(name => name === 'techtree' || name === 'lobby') ? widePage : undefined;
+  const pages = [];
+  if (scenarios.includes('home')) {
+    pages.push({ url: new URL('/', baseUrl).href, ...wide, steps: [['00_home_1280x800', 'home']] });
+  }
+  let gamePage;
+  if (steps.length) {
+    const url = new URL(baseUrl);
+    url.searchParams.delete('scenario');
+    url.searchParams.set('play', '1');
+    // --only narrow starts at its target size without a resize. Mixed sweeps
+    // keep wide as their default, restoring it after the narrow check.
+    const viewport = steps.every(step => step[3] === narrow) ? narrow : wide;
+    gamePage = { url: url.href, ...viewport, steps };
+    pages.push(gamePage);
+  }
   for (const [index, id] of extras.entries()) {
     const file = String(index + 6).padStart(2, '0') + '_' + id;
-    const step = [file, 'main', id];
-    const reuse = only && sandboxChecks.includes(id);
-    if (reuse && gamePage) {
+    const step = [file, 'main', id, wide];
+    const builtIn = sandboxChecks.includes(id);
+    if (builtIn && gamePage) {
       gamePage.steps.push(step);
     } else {
       const url = new URL(baseUrl);
       url.searchParams.set('scenario', id);
-      const sandbox = { url: url.href, width: 1280, height: 800, steps: [step] };
-      pages.push(sandbox);
-      if (reuse) gamePage = sandbox;
+      const page = { url: url.href, ...wide, steps: [step] };
+      pages.push(page);
+      if (builtIn) gamePage = page;
     }
   }
   return pages;
+}
+
+export async function captureGroups(groups, concurrency, capture) {
+  const pending = groups.values();
+  async function worker() {
+    for (const group of pending) await capture(group);
+  }
+  const workers = Array.from({ length: Math.min(concurrency, groups.length) }, worker);
+  const results = await Promise.allSettled(workers);
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
 }
 
 function countIssues(issues) {
@@ -140,12 +159,11 @@ async function run(config) {
     console.log('[qa:visual] ' + (server.reused ? 'Reusing ' : 'Started temporary Vite at ') + server.url);
     report.browser = browser.description;
     console.log('[qa:visual] ' + browser.description);
-    if (config.extras.length) console.log('[qa:visual] Extra scene names come from ?scenario=. The client must implement the requested scenarios.');
-    for (const group of groups(config, server.url)) {
+    await captureGroups(groups(config, server.url), config.serial ? 1 : 2, async group => {
       if (interrupted) throw new Error('Interrupted');
       try { await captureGroup(browser, group, report, config.out); }
       catch (error) { report.errors.push(group.url + ' ' + group.width + '×' + group.height + ': ' + error.message); }
-    }
+    });
     report.checks.sort((a, b) => a.id.localeCompare(b.id));
     if (interrupted) throw new Error('Interrupted');
     if (config.overview) report.overview = await writeOverview(browser, report.checks, join(config.out, 'overview.png'));
@@ -174,11 +192,13 @@ async function run(config) {
   if (!report.ok) process.exitCode ||= 1;
 }
 
-try {
-  const config = options();
-  if (config) await run(config);
-  else console.log(help);
-} catch (error) {
-  console.error('[qa:visual] ' + error.message);
-  process.exitCode = 1;
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const config = options();
+    if (config) await run(config);
+    else console.log(help);
+  } catch (error) {
+    console.error('[qa:visual] ' + error.message);
+    process.exitCode = 1;
+  }
 }

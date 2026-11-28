@@ -5,12 +5,18 @@ import { inBuildingStrikeRange } from '../nav/building-approach.js';
 import { clearSweep, exitPoint, type TravelProfile } from '../nav/clearance.js';
 import { planRoute } from '../nav/march.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { WildlifeNeighbors } from './wildlife-neighbors.js';
 
 const STEP = 22;
 const MIN_GRAZING_RADIUS = 380;
 const HOME_RADIUS = 2200;
 const CLAIM_RADIUS = 3 * MILLI_TILE;
 const CLAIM_RADIUS_SQ = CLAIM_RADIUS ** 2;
+const WILDLIFE_GAP = 140;
+const CARCASS_GAP = 60;
+const UNIT_GAP = 60;
+const SEPARATION_PUSH = 18;
+const HERD_RING_SPACING = 940;
 
 const grazingTiles = new WeakMap<SimEngine, { version: number; tiles: ReadonlySet<number> }>();
 
@@ -35,6 +41,7 @@ function grazingExclusions(engine: SimEngine): ReadonlySet<number> {
 
 interface NearbyUnits {
   units: SimEntity[];
+  radii: number[];
   minX: number;
   maxX: number;
   minY: number;
@@ -57,19 +64,80 @@ function soleNearbyOwner(animal: SimEntity, nearby: NearbyUnits): PlayerId | und
   return owner;
 }
 
+/** Deterministic non-overlapping flock slot offset around a herd target. */
+function herdSlotOffset(index: number, count: number): Vec2i {
+  if (count <= 1) return { x: 0, y: 0 };
+  if (count <= 4) {
+    const radius = 680;
+    const angle = Math.trunc(360 * index / count) + 20;
+    return {
+      x: Math.round(radius * cosDegMilli(angle) / MILLI_TILE),
+      y: Math.round(radius * sinDegMilli(angle) / MILLI_TILE),
+    };
+  }
+  if (index === 0) return { x: 0, y: 0 };
+  let ring = 1;
+  let remaining = index - 1;
+  while (remaining >= ring * 6) {
+    remaining -= ring * 6;
+    ring++;
+  }
+  const slotsInRing = ring * 6;
+  const radius = ring * HERD_RING_SPACING;
+  const angle = Math.trunc(360 * remaining / slotsInRing) + (ring % 2 ? 15 : 0);
+  return {
+    x: Math.round(radius * cosDegMilli(angle) / MILLI_TILE),
+    y: Math.round(radius * sinDegMilli(angle) / MILLI_TILE),
+  };
+}
+
 /** Herdable resources use the same slow gait as grazing; unit definitions use the ordinary march system. */
 export function moveHerdables(engine: SimEngine, player: SimPlayerState, ids: readonly EntityId[], target: Vec2i): void {
   let excludedTiles: ReadonlySet<number> | undefined;
+  const herd: { animal: SimEntity; ground: TravelProfile }[] = [];
   for (const id of new Set(ids)) {
     const animal = engine.entities.get(id);
     if (!animal || animal.ownerId !== player.playerId || animal.action === 'dead' || animal.resourceFelled) continue;
     const def = engine.getDefForEntity(animal);
     if (def.locomotion || !def.tags.includes('herdable')) continue;
     excludedTiles ??= grazingExclusions(engine);
-    const ground = { mask: PassabilityDomain.LAND, radius: Math.max(MIN_GRAZING_RADIUS, def.footprint.radiusMilli ?? 0),
-      team: player.team, excludedTiles };
-    let goal = engine.nav.resolveGoal(target, ground.mask, ground.team);
-    if (goal && !clearSweep(engine.nav, goal, goal, ground)) goal = exitPoint(engine.nav, goal, ground) ?? null;
+    const ground: TravelProfile = {
+      mask: PassabilityDomain.LAND,
+      radius: Math.max(MIN_GRAZING_RADIUS, def.footprint.radiusMilli ?? 0),
+      team: player.team,
+      excludedTiles,
+    };
+    herd.push({ animal, ground });
+  }
+  if (!herd.length) return;
+  herd.sort((a, b) => a.animal.id - b.animal.id);
+  const count = herd.length;
+  for (let i = 0; i < count; i++) {
+    const { animal, ground } = herd[i]!;
+    let base = engine.nav.resolveGoal(target, ground.mask, ground.team);
+    if (base && !clearSweep(engine.nav, base, base, ground)) base = exitPoint(engine.nav, base, ground) ?? null;
+    let goal = base;
+    if (base && count > 1) {
+      const offset = herdSlotOffset(i, count);
+      const radius = isqrt(offset.x * offset.x + offset.y * offset.y);
+      const baseAngle = radius > 0 ? Math.trunc(atan2MilliDeg(offset.y, offset.x) / 1000) : 0;
+      let chosen: Vec2i | null = null;
+      const turns = radius > 0 ? [0, 30, -30, 60, -60, 120, -120, 180] : [0];
+      for (const turn of turns) {
+        const angle = baseAngle + turn;
+        const candidate = radius > 0
+          ? {
+            x: base.x + Math.round(radius * cosDegMilli(angle) / MILLI_TILE),
+            y: base.y + Math.round(radius * sinDegMilli(angle) / MILLI_TILE),
+          }
+          : base;
+        if (clearSweep(engine.nav, candidate, candidate, ground)) {
+          chosen = candidate;
+          break;
+        }
+      }
+      goal = chosen ?? base;
+    }
     animal.waypoints = goal ? planRoute(engine.nav, animal, goal, ground) : [];
     animal.action = animal.waypoints.length ? 'moving' : 'idle';
   }
@@ -177,14 +245,140 @@ function stepTerritory(engine: SimEngine, animal: SimEntity, def: EntityDef, nea
   }
 }
 
+interface LiveAnimal {
+  animal: SimEntity;
+  def: EntityDef;
+  herdable: boolean;
+  radius: number;
+  ground: TravelProfile;
+  startX: number;
+  startY: number;
+  movable: boolean;
+  pasture?: Vec2i;
+}
+
+function animalOverlap(
+  point: Vec2i,
+  selfId: EntityId,
+  selfRadius: number,
+  live: readonly LiveAnimal[],
+  extraGap: number,
+): boolean {
+  for (const other of live) {
+    if (other.animal.id === selfId) continue;
+    const gap = other.animal.resourceFelled ? CARCASS_GAP : extraGap;
+    const limitSq = (selfRadius + other.radius + gap) ** 2;
+    if (distanceSq(point, other.animal) < limitSq) return true;
+    const otherGoal = other.animal.waypoints[0];
+    if (otherGoal && distanceSq(point, otherGoal) < limitSq) return true;
+  }
+  return false;
+}
+
+function separateWildlife(engine: SimEngine, live: readonly LiveAnimal[], nearby: NearbyUnits, neighbors: WildlifeNeighbors): void {
+  neighbors.prepare(live);
+  for (let i = 0; i < live.length; i++) {
+    const entry = live[i]!;
+    if (!entry.movable) continue;
+    const a = entry.animal;
+    if (a.action === 'attacking') continue;
+    let rx = 0;
+    let ry = 0;
+    for (const j of neighbors.candidates(i)) {
+      const other = live[j]!;
+      const b = other.animal;
+      const gap = b.resourceFelled ? CARCASS_GAP : WILDLIFE_GAP;
+      const minDist = entry.radius + other.radius + gap;
+      let dx = a.x - b.x;
+      let dy = a.y - b.y;
+      const sq = dx * dx + dy * dy;
+      if (sq >= minDist * minDist) continue;
+      let dist = isqrt(sq);
+      const overlap = minDist - dist;
+      const share = other.movable ? Math.ceil((overlap + 2) / 2) : overlap + 2;
+      if (dist === 0) {
+        const angle = (Math.imul(a.id, 137) + Math.imul(b.id, 31)) % 360;
+        dx = cosDegMilli(angle);
+        dy = sinDegMilli(angle);
+        if (!dx && !dy) dx = a.id < b.id ? MILLI_TILE : -MILLI_TILE;
+        dist = isqrt(dx * dx + dy * dy) || 1;
+      }
+      rx += Math.sign(dx) * Math.round(Math.abs(dx) * share / dist);
+      ry += Math.sign(dy) * Math.round(Math.abs(dy) * share / dist);
+    }
+    if (withinUnitBounds(a, entry.radius + 600, nearby)) {
+      for (let j = 0; j < nearby.units.length; j++) {
+        const unit = nearby.units[j]!;
+        if (a.targetEntityId === unit.id) continue;
+        const unitRadius = nearby.radii[j]!;
+        const minDist = entry.radius + unitRadius + UNIT_GAP;
+        let dx = a.x - unit.x;
+        let dy = a.y - unit.y;
+        const sq = dx * dx + dy * dy;
+        if (sq >= minDist * minDist) continue;
+        let dist = isqrt(sq);
+        const push = minDist - dist + 2;
+        if (dist === 0) {
+          const angle = Math.imul(a.id, 137) % 360;
+          dx = cosDegMilli(angle);
+          dy = sinDegMilli(angle);
+          if (!dx && !dy) dx = MILLI_TILE;
+          dist = isqrt(dx * dx + dy * dy) || 1;
+        }
+        rx += Math.sign(dx) * Math.round(Math.abs(dx) * push / dist);
+        ry += Math.sign(dy) * Math.round(Math.abs(dy) * push / dist);
+      }
+    }
+    if (!rx && !ry) continue;
+    const rSq = rx * rx + ry * ry;
+    if (rSq > SEPARATION_PUSH * SEPARATION_PUSH) {
+      const len = isqrt(rSq - 1) + 1;
+      rx = Math.trunc(rx * SEPARATION_PUSH / len);
+      ry = Math.trunc(ry * SEPARATION_PUSH / len);
+    }
+    if (!rx && !ry) continue;
+    const shifts: readonly Vec2i[] = [
+      { x: rx, y: ry },
+      { x: -ry, y: rx },
+      { x: ry, y: -rx },
+    ];
+    for (const shift of shifts) {
+      let nextX = a.x + shift.x;
+      let nextY = a.y + shift.y;
+      if (entry.pasture) {
+        const sdx = nextX - entry.startX;
+        const sdy = nextY - entry.startY;
+        const stepSq = sdx * sdx + sdy * sdy;
+        if (stepSq > STEP * STEP) {
+          const stepLen = isqrt(stepSq - 1) + 1;
+          nextX = entry.startX + Math.trunc(sdx * STEP / stepLen);
+          nextY = entry.startY + Math.trunc(sdy * STEP / stepLen);
+        }
+        if (nextX === a.x && nextY === a.y) continue;
+        if (!withinPasture({ x: nextX, y: nextY }, entry.pasture)) continue;
+      }
+      const next = { x: nextX, y: nextY };
+      if (!clearSweep(engine.nav, a, next, entry.ground)) continue;
+      a.x = nextX;
+      a.y = nextY;
+      a.z = engine.map.elevation[milliToTile(nextY) * engine.map.width + milliToTile(nextX)]! * 750;
+      // Later bodies respond to this new position in the same tick.
+      if (neighbors.moved(i, a)) neighbors.rebuild(live);
+      break;
+    }
+  }
+}
+
 export class WildlifeSystem {
   private readonly grazing = new WeakMap<SimEntity, { home: Vec2i; nextWalk: number }>();
+  private readonly neighbors = new WildlifeNeighbors(Math.max(WILDLIFE_GAP, CARCASS_GAP));
+  private readonly liveAnimals: LiveAnimal[] = [];
 
   stepWildlifeSystem(engine: SimEngine, seed: number): void {
     const wildlife = engine.entities.roster.wildlife;
     if (!wildlife.length) return;
     const claimed = new Set<number>();
-    const nearby: NearbyUnits = { units: [], minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+    const nearby: NearbyUnits = { units: [], radii: [], minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
     let excludedTiles: ReadonlySet<number> | undefined;
     for (const e of engine.entities.roster.units) {
       if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
@@ -193,6 +387,7 @@ export class WildlifeSystem {
         const def = engine.getDefForEntity(e);
         if (def.kind === 'unit' && !def.tags.includes('herdable') && (def.footprint.passabilityMask & PassabilityDomain.LAND)) {
           nearby.units.push(e);
+          nearby.radii.push(def.footprint.radiusMilli ?? 300);
           nearby.minX = Math.min(nearby.minX, e.x);
           nearby.maxX = Math.max(nearby.maxX, e.x);
           nearby.minY = Math.min(nearby.minY, e.y);
@@ -200,17 +395,42 @@ export class WildlifeSystem {
         }
       }
     }
+    const liveAnimals = this.liveAnimals;
+    let count = 0;
     for (const animal of wildlife) {
       if (animal.action === 'dead' || animal.resourceRemaining === 0) continue;
       const def = engine.getDefForEntity(animal);
       const behavior = def.wildlifeBehavior;
       const herdable = def.tags.includes('herdable');
       if (!herdable && (animal.ownerId !== GAIA_PLAYER_ID || (!behavior && !def.tags.includes('huntable')))) continue;
+      excludedTiles ??= grazingExclusions(engine);
+      const radius = def.footprint.radiusMilli ?? 300;
+      const entry = liveAnimals[count++] ??= {
+        animal, def, herdable, radius, startX: 0, startY: 0, movable: false,
+        ground: { mask: PassabilityDomain.LAND, radius: 0 },
+      };
+      entry.animal = animal;
+      entry.def = def;
+      entry.herdable = herdable;
+      entry.radius = radius;
+      entry.startX = animal.x;
+      entry.startY = animal.y;
+      entry.movable = false;
+      entry.pasture = undefined;
+      entry.ground.radius = Math.max(MIN_GRAZING_RADIUS, radius);
+      entry.ground.team = engine.players.get(animal.ownerId)?.team;
+      entry.ground.excludedTiles = excludedTiles;
+    }
+    liveAnimals.length = count;
+    for (const entry of liveAnimals) {
+      const { animal, def, herdable } = entry;
+      const behavior = def.wildlifeBehavior;
       const owner = herdable && !animal.resourceFelled ? soleNearbyOwner(animal, nearby) : undefined;
       if (owner !== undefined && owner !== animal.ownerId) {
         animal.ownerId = owner;
         animal.waypoints.length = 0;
         animal.action = 'idle';
+        entry.ground.team = engine.players.get(owner)?.team;
       }
       const territorial = behavior?.temperament === 'aggressive' || behavior?.temperament === 'retaliatory';
       if (animal.resourceFelled || (!territorial && claimed.has(animal.id))) {
@@ -220,10 +440,9 @@ export class WildlifeSystem {
       }
 
       const wild = animal.ownerId === GAIA_PLAYER_ID;
+      entry.movable = !def.locomotion;
+      const ground = entry.ground;
       if (!wild && (def.locomotion || !animal.waypoints.length)) continue;
-      excludedTiles ??= grazingExclusions(engine);
-      const ground = { mask: PassabilityDomain.LAND, radius: Math.max(MIN_GRAZING_RADIUS, def.footprint.radiusMilli ?? 0),
-        team: engine.players.get(animal.ownerId)?.team, excludedTiles };
       if (territorial && wild) {
         stepTerritory(engine, animal, def, nearby, ground);
         continue;
@@ -250,6 +469,7 @@ export class WildlifeSystem {
         state = { home: { x: animal.x, y: animal.y }, nextWalk: engine.tick + grazeHash(seed, animal.id, 0) % 12 };
         this.grazing.set(animal, state);
       }
+      if (state) entry.pasture = state.home;
       if (state && engine.tick >= state.nextWalk) {
         const roll = grazeHash(seed, animal.id, engine.tick);
         state.nextWalk = engine.tick + 80 + (roll >>> 16) % 61;
@@ -262,6 +482,7 @@ export class WildlifeSystem {
           };
           if (!withinPasture(goal, state.home)) continue;
           if (!clearSweep(engine.nav, animal, goal, ground)) continue;
+          if (animalOverlap(goal, animal.id, entry.radius, liveAnimals, WILDLIFE_GAP + 20)) continue;
           animal.waypoints = [goal];
           break;
         }
@@ -269,6 +490,14 @@ export class WildlifeSystem {
 
       const goal = animal.waypoints[0];
       if (!goal) continue;
+      // Stop cleanly if another flockmate settled onto this grazing spot.
+      if (state && animal.waypoints.length === 1 &&
+          distanceSq(animal, goal) <= (entry.radius * 2 + 260) ** 2 &&
+          animalOverlap(goal, animal.id, entry.radius, liveAnimals, WILDLIFE_GAP - 20)) {
+        animal.waypoints.length = 0;
+        animal.action = 'idle';
+        continue;
+      }
       // A foundation can block grass that was clear when this leg began.
       if (!stepToward(engine, animal, goal, STEP, ground, state?.home)) {
         animal.waypoints.length = 0;
@@ -278,5 +507,6 @@ export class WildlifeSystem {
       if (animal.x === goal.x && animal.y === goal.y) animal.waypoints.shift();
       animal.action = animal.waypoints.length ? 'moving' : 'idle';
     }
+    separateWildlife(engine, liveAnimals, nearby, this.neighbors);
   }
 }

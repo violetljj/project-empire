@@ -1,5 +1,7 @@
 import type { SandboxScenarioId } from '@empire/sim';
+import { BASE_CONTENT_PACK } from '@empire/data';
 import { campaignPortrait } from './campaign-heraldry.js';
+import { MATCH_FORMAT_LABELS, SKIRMISH_STORAGE_KEY, type SkirmishLaunchConfig } from './lobby-roster.js';
 import { getCivCrestSvg, hudIcon, type HudIconKey } from './svg-icons.js';
 import './home-screen.css';
 
@@ -8,7 +10,7 @@ interface HomeActions {
   multiplayer(): void;
   quickPlay(): void;
   archive(): void;
-  encyclopedia(): void;
+  encyclopedia(civId?: string): void;
   settings(): void;
   scenario(id: SandboxScenarioId): void;
 }
@@ -16,57 +18,89 @@ interface HomeActions {
 const scenarios = [
   { id: 'age_evolution', title: '时代跃迁与奇观阅兵场', detail: '沿检阅道看城镇从黑暗时代走向帝王时代。', civ: 'aegis_kingdom' },
   { id: 'civ_parade', title: '八大文明大阅兵', detail: '检阅八国建筑、阵营军旗与文明专属精锐。', civ: 'solaris_dominion' },
-  { id: 'm10a_duel', title: 'M10A 帝国深度对决', detail: '看苍穹汗国与紫宸拜占庭争夺商驿与富矿。', civ: 'aurelian_empire' },
+  { id: 'm10a_duel', title: '帝国深度对决', detail: '看苍穹汗国与紫宸拜占庭争夺商驿与富矿。', civ: 'aurelian_empire' },
   { id: 'siege_battle', title: '铁蹄与城墙攻防战', detail: '跟随骑兵、冲车与投石车进攻山堡。', civ: 'ironforge_guild' },
   { id: 'ai_watch', title: 'AI 宗师自动观战', detail: '俯瞰平原上的宗师 AI 与困难 AI 交锋。', civ: 'steppe_khanate' },
   { id: 'slope_march', title: '高低坡行军', detail: '跟随六支部队穿过浅滩，攀上四级台地。', civ: 'crescent_sultanate' },
 ] as const satisfies ReadonlyArray<{ id: SandboxScenarioId; title: string; detail: string; civ: string }>;
 
-const navigation = [
-  ['lobby', '遭遇战部署', 'lobby'],
-  ['quickPlay', '快速开局', 'sword'],
-  ['multiplayer', '多人联机房间', 'multiplayer'],
+const primary = [
+  ['lobby', '遭遇战', '自选文明、战场与对手', 'lobby'],
+  ['quickPlay', '快速开始', '沿用上次设置，立即开战', 'sword'],
+] as const satisfies ReadonlyArray<[keyof Omit<HomeActions, 'scenario'>, string, string, HudIconKey]>;
+
+const secondary = [
+  ['multiplayer', '多人联机', 'multiplayer'],
   ['archive', '存档与录像', 'archives'],
-  ['encyclopedia', '文明百科与科技树', 'codex'],
+  ['encyclopedia', '文明百科', 'codex'],
   ['gallery', '沙盒阅兵场', 'parade'],
   ['settings', '游戏设置', 'gear'],
 ] as const satisfies ReadonlyArray<[keyof Omit<HomeActions, 'scenario'> | 'gallery', string, HudIconKey]>;
 
+const dialogFor: Partial<Record<string, string>> = {
+  lobby: 'skirmish-lobby-modal', gallery: 'home-gallery', archive: 'archive-modal',
+  encyclopedia: 'tech-tree-modal', settings: 'settings-dialog', multiplayer: 'multiplayer-lobby',
+};
+
+function quickPlaySummary(): string {
+  const fallback = primary[1][2];
+  try {
+    const saved: Partial<SkirmishLaunchConfig> | null = JSON.parse(localStorage.getItem(SKIRMISH_STORAGE_KEY) ?? 'null');
+    if (!saved) return fallback;
+    const civId = saved.seats?.[0]?.civId ?? saved.playerCivId;
+    const civ = civId === 'random' ? '随机文明' : BASE_CONTENT_PACK.civilizations.find(c => c.id === civId)?.displayName;
+    const map = BASE_CONTENT_PACK.mapTemplates.find(m => m.id === saved.templateId)?.displayName;
+    const format = saved.matchFormat;
+    if (!civ || !map || !format || !Object.hasOwn(MATCH_FORMAT_LABELS, format)) return fallback;
+    return [civ, map, format.startsWith('ffa') ? MATCH_FORMAT_LABELS[format] : format].join(' · ');
+  } catch {
+    return fallback;
+  }
+}
+
 export class HomeScreen {
   readonly root: HTMLElement;
   private readonly gallery: HTMLDialogElement;
+  private readonly menuButtons: HTMLButtonElement[];
+  private readonly quickSummary: HTMLElement;
 
   constructor(host: HTMLElement, actions: HomeActions) {
     this.root = host.id === 'home-screen' ? host : document.createElement('section');
     this.root.id = 'home-screen';
     this.root.hidden = true;
     this.root.setAttribute('aria-labelledby', 'home-title');
+    const popup = (action: string) => dialogFor[action] ? ` aria-controls="${dialogFor[action]}" aria-haspopup="dialog"` : '';
     this.root.innerHTML = `
+      <img class="home-key-art" src="/assets/ui/xuanyao-river-gate.webp" alt="玄曜军队沿江上浮桥向山城关门行进" fetchpriority="high">
       <div class="home-start">
         <header class="home-identity">
-          <div class="home-insignia" aria-hidden="true">
-            <span class="home-filigree"></span>${getCivCrestSvg('aegis_kingdom', 'home-crest')}<span class="home-filigree"></span>
-          </div>
-          <h1 id="home-title" aria-label="代号：帝国"><span>代号</span><span class="home-colon">：</span><span>帝国</span></h1>
-          <p class="home-english" lang="en">PROJECT EMPIRE</p>
-          <p class="home-tagline">确定性实时战略 · 八大文明史诗争霸</p>
+          <h1 id="home-title" class="loading-title" aria-label="代号：帝国"><span class="boot-imprint" aria-hidden="true">代号</span><span aria-hidden="true">帝国</span></h1>
+          <p class="boot-wordmark" lang="en">Project Empire</p>
         </header>
         <nav class="home-nav" aria-label="主菜单">
-          ${navigation.map(([action, label, icon]) => `
-            <button type="button" data-home-action="${action}"${action === 'gallery' ? ' aria-controls="home-gallery" aria-haspopup="dialog"' :
-              action === 'archive' ? ' aria-controls="archive-modal" aria-haspopup="dialog"' :
-              action === 'settings' ? ' aria-label="游戏设置" aria-describedby="home-settings-hint" aria-controls="settings-dialog" aria-haspopup="dialog"' :
-              action === 'multiplayer' ? ' aria-controls="multiplayer-lobby" aria-haspopup="dialog"' : ''}>
-              ${hudIcon(icon)}<span>${label}</span>${action === 'settings' ? '<small id="home-settings-hint">音画与主题设置</small>' : ''}<i class="home-arrow" aria-hidden="true"></i>
-            </button>`).join('')}
+          <div class="home-primary">
+            ${primary.map(([action, label, detail, icon]) => `
+              <button type="button" data-home-action="${action}"${popup(action)}>
+                <span class="home-cta-icon">${hudIcon(icon)}</span>
+                <span class="home-cta-text"><b>${label}</b><small>${detail}</small></span>
+                <i class="home-arrow" aria-hidden="true"></i>
+              </button>`).join('')}
+          </div>
+          <div class="home-secondary">
+            ${secondary.map(([action, label, icon]) => `
+              <button type="button" data-home-action="${action}"${popup(action)}>
+                ${hudIcon(icon)}<span>${label}</span><i class="home-arrow" aria-hidden="true"></i>
+              </button>`).join('')}
+          </div>
         </nav>
       </div>
-      <footer class="home-foot">
-        <div class="home-edition"><span class="home-orbit-mark" aria-hidden="true"></span>实景巡航<i></i><span lang="en">M15</span></div>
-        <div class="home-hints" aria-label="战场操作提示"><span>滚轮缩放 · 按住滚轮旋转</span><span><kbd>F6</kbd> AI 副官</span><span><kbd>F9</kbd> 调试台</span></div>
-      </footer>
+      <button class="home-scene-link" type="button" data-home-feature="xuanyao_dynasty"${popup('encyclopedia')} aria-label="查看玄曜皇朝文明百科">
+        ${getCivCrestSvg('xuanyao_dynasty', 'home-scene-crest')}
+        <span><strong>玄曜皇朝</strong><small>查看文明</small></span>
+        <i class="home-arrow" aria-hidden="true"></i>
+      </button>
       <dialog id="home-gallery" aria-labelledby="home-gallery-title">
-        <header><h2 id="home-gallery-title">沙盒阅兵场</h2>
+        <header><div><h2 id="home-gallery-title">沙盒阅兵场</h2><p>预设场景，直接观赏建筑、军团与 AI 对战</p></div>
           <button class="home-gallery-close" type="button" aria-label="关闭沙盒阅兵场">${hudIcon('close')}</button>
         </header>
         <div class="home-gallery-grid">${scenarios.map(({id, title, detail, civ}) => `
@@ -77,11 +111,15 @@ export class HomeScreen {
         </div>
       </dialog>`;
     if (this.root !== host) host.appendChild(this.root);
+    this.menuButtons = Array.from(this.root.querySelectorAll<HTMLButtonElement>('button[data-home-action], button[data-home-feature]'));
+    this.quickSummary = this.root.querySelector<HTMLElement>('[data-home-action="quickPlay"] small')!;
     this.gallery = this.root.querySelector<HTMLDialogElement>('#home-gallery')!;
-    for (const [action] of navigation) {
+    for (const action of [...primary.map(([a]) => a), ...secondary.map(([a]) => a)]) {
       const button = this.root.querySelector<HTMLButtonElement>(`[data-home-action="${action}"]`)!;
       button.addEventListener('click', action === 'gallery' ? () => this.gallery.showModal() : () => actions[action]());
     }
+    this.root.querySelector<HTMLButtonElement>('[data-home-feature="xuanyao_dynasty"]')!
+      .addEventListener('click', () => actions.encyclopedia('xuanyao_dynasty'));
     this.gallery.querySelector('button')!.addEventListener('click', () => this.gallery.close());
     for (const { id } of scenarios) {
       this.gallery.querySelector(`[data-scenario="${id}"]`)!.addEventListener('click', () => {
@@ -98,10 +136,36 @@ export class HomeScreen {
   }
 
   show(): void {
+    this.quickSummary.textContent = quickPlaySummary();
     this.root.hidden = false;
+    document.addEventListener('keydown', this.navigateMenu);
   }
 
+  private readonly navigateMenu = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        document.querySelector('dialog[open]')) return;
+    const current = this.menuButtons.findIndex(button => button === document.activeElement);
+    const initialEnter = event.key === 'Enter' && document.activeElement === document.body;
+    if (initialEnter || (current >= 0 && (event.key === 'Enter' || event.key === ' '))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) {
+        const button = this.menuButtons[Math.max(0, current)];
+        if (initialEnter) button?.focus({ preventScroll: true });
+        button?.click();
+      }
+      return;
+    }
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    const forward = event.key === 'ArrowDown';
+    const count = this.menuButtons.length;
+    const next = current < 0 ? (forward ? 0 : count - 1) : (current + (forward ? 1 : -1) + count) % count;
+    event.preventDefault();
+    this.menuButtons[next]?.focus();
+  };
+
   hide(): void {
+    document.removeEventListener('keydown', this.navigateMenu);
     if (this.gallery.open) this.gallery.close();
     this.root.hidden = true;
   }

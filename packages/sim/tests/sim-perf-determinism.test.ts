@@ -91,8 +91,10 @@ describe('optimized simulation preserves authoritative behavior', () => {
     const sim = worksite();
     const firstVictim = sim.spawnEntityAtTile('villager', 1, 20, 20, true);
     const first = sim.spawnEntityAtTile('spearman', 0, 19, 20, true);
+    first.x = firstVictim.x - 700;
     const next = sim.spawnEntityAtTile('spearman', 0, 29, 20, true);
     const nextVictim = sim.spawnEntityAtTile('villager', 1, 30, 20, true);
+    next.x = nextVictim.x - 700;
     firstVictim.hp = nextVictim.hp = 1;
     sim.step([
       { type: 'attack_target', playerId: 0, entityIds: [first.id], targetEntityId: firstVictim.id },

@@ -305,7 +305,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     formationRank: 10,
     footprint: {
       shape: 'circle',
-      radiusMilli: 280,
+      radiusMilli: 360,
       passabilityMask: LAND_PASSABILITY,
       blocksMovement: false,
       isGate: false,
@@ -337,7 +337,7 @@ export const GAIA_ENTITIES: EntityDef[] = [
     formationRank: 10,
     footprint: {
       shape: 'circle',
-      radiusMilli: 300,
+      radiusMilli: 380,
       passabilityMask: LAND_PASSABILITY,
       blocksMovement: false,
       isGate: false,
@@ -400,22 +400,22 @@ export const GAIA_ENTITIES: EntityDef[] = [
   fish('deep_fish', 'Deep Fish', '深海鱼群', PassabilityDomain.WATER, 320),
   beast({
     id: 'wild_boar', name: 'Wild Boar', displayName: '狂暴野猪', tags: ['resource', 'huntable', 'boar', 'wildlife', 'food'],
-    food: 360, hp: 75, radius: 360, damage: 7, reach: 750, reload: 36,
+    food: 360, hp: 75, radius: 400, damage: 7, reach: 500, reload: 36,
     behavior: { temperament: 'retaliatory', aggroRadiusMilli: 0, leashRadiusMilli: 18000, chaseSpeedMilliPerTick: 96, bountyGold: 0 },
   }),
   beast({
     id: 'gray_wolf', name: 'Gray Wolf', displayName: '灰狼', tags: ['gaia', 'predator', 'wolf', 'wildlife'],
-    hp: 30, radius: 280, damage: 4, reach: 700, reload: 34,
+    hp: 30, radius: 360, damage: 4, reach: 420, reload: 34,
     behavior: { temperament: 'aggressive', aggroRadiusMilli: 5000, leashRadiusMilli: 10000, chaseSpeedMilliPerTick: 108, bountyGold: 10 },
   }),
   beast({
     id: 'brown_bear', name: 'Brown Bear', displayName: '棕熊', tags: ['gaia', 'predator', 'bear', 'wildlife'],
-    hp: 90, armor: 1, radius: 390, damage: 9, reach: 800, reload: 42,
+    hp: 90, armor: 1, radius: 460, damage: 9, reach: 540, reload: 42,
     behavior: { temperament: 'aggressive', aggroRadiusMilli: 5200, leashRadiusMilli: 9500, chaseSpeedMilliPerTick: 92, bountyGold: 25 },
   }),
   beast({
     id: 'desert_lion', name: 'Desert Lion', displayName: '荒漠雄狮', tags: ['gaia', 'predator', 'lion', 'wildlife'],
-    hp: 65, radius: 340, damage: 8, reach: 780, reload: 36,
+    hp: 65, radius: 420, damage: 8, reach: 480, reload: 36,
     behavior: { temperament: 'aggressive', aggroRadiusMilli: 5800, leashRadiusMilli: 11000, chaseSpeedMilliPerTick: 114, bountyGold: 20 },
   }),
 ];

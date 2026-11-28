@@ -3,33 +3,59 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 14px 24px;
+  padding: 16px 24px;
 }
-.archive-status { margin: 0 0 10px; color: var(--ivory-dim); }
+.archive-status {
+  margin: 0 0 12px; padding: 14px 16px; border-radius: var(--radius-m);
+  background: rgb(var(--deep-rgb) / .23); box-shadow: var(--folio-inset);
+  color: var(--ivory-dim); font: 13px/1.6 var(--font-sans); text-align: center;
+}
 .archive-status:empty { display: none; }
-.archive-list { display: grid; gap: 8px; list-style: none; padding: 0; }
+.archive-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .archive-list > li {
   display: flex; align-items: center; justify-content: space-between; gap: 10px 16px;
-  min-width: 0; padding: 12px;
-  border: 1px solid var(--line); border-radius: 10px;
-  background: rgb(var(--deep-rgb) / .26);
+  min-width: 0; padding: 11px 14px;
+  border: 0; border-radius: var(--radius-m);
+  background: var(--folio-tile); box-shadow: var(--folio-bevel);
+  transition: box-shadow .15s, background .15s;
 }
+.archive-list > li:hover { box-shadow: inset 0 0 0 1px var(--line-strong), var(--folio-bevel); }
 .archive-list > li > div { min-width: 0; }
+.archive-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.archive-badge {
+  flex: none; padding: 1px 6px; border-radius: var(--radius-s);
+  font: 600 10px/1.6 var(--font-sans); letter-spacing: .06em;
+}
+.archive-badge.is-save { color: var(--gold-hi); background: rgb(var(--gold-rgb) / .16); box-shadow: inset 0 0 0 1px rgb(var(--gold-rgb) / .36); }
+.archive-badge.is-replay { color: #b7daf2; background: rgb(var(--cool-rgb) / .24); box-shadow: inset 0 0 0 1px rgb(var(--cool-rgb) / .5); }
 .archive-list :is(h3, p) { margin: 0; overflow-wrap: anywhere; }
-.archive-list h3 { font: 700 16px/1.4 var(--display); color: var(--ivory); }
-.archive-list p { margin-top: 4px; font-size: 12px; color: var(--ivory-dim); }
-.archive-row-actions { display: flex; flex: none; gap: 6px; flex-wrap: wrap; }
+.archive-list h3 { font: 600 15px/1.35 var(--font-display); color: var(--ivory); letter-spacing: .03em; }
+.archive-list p { margin-top: 4px; font: 12px/1.45 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--slate); }
+.archive-list p .archive-dur { color: var(--ivory-dim); font-family: var(--figures); font-weight: 600; }
+.archive-row-actions { display: flex; flex: none; align-items: center; gap: 6px; flex-wrap: wrap; }
 .campaign-screen .archive-book button:not(.campaign-close) {
-  padding: 6px 10px;
-  border: 1px solid var(--line); border-radius: 7px;
-  font-size: 12px; line-height: 1.35;
+  height: 30px; padding: 0 11px;
+  border: 0; border-radius: var(--radius-s);
+  background: rgb(var(--deep-rgb) / .5); box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ivory-dim); font: 500 12px/1 var(--font-sans);
+  transition: color .15s, background .15s, box-shadow .15s;
 }
-.campaign-screen .archive-book button:not(.campaign-close):hover { border-color: var(--line-strong); color: var(--gold-hi); }
+.campaign-screen .archive-book button:not(.campaign-close):hover { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--gold-hi); background: rgb(var(--gold-rgb) / .1); }
 .campaign-screen .archive-book button.archive-primary:not(.campaign-close) {
-  color: #211708; background: var(--gold-face); border-color: var(--gold-hi);
+  color: #211708; background: var(--gold-face); font-weight: 700;
+  box-shadow: 0 0 0 1px #0008, inset 0 0 0 1px #fff0c8;
 }
-.archive-actions { padding: 12px 24px; border-top: 1px solid var(--line); }
-.campaign-screen .archive-actions button { color: var(--gold-hi); }
+.campaign-screen .archive-book button.archive-primary:not(.campaign-close):hover { color: #211708; filter: brightness(1.07); }
+.campaign-screen .archive-book button.archive-danger:not(.campaign-close):hover {
+  color: #ffbcb2; box-shadow: inset 0 0 0 1px rgba(232, 105, 92, .5); background: rgba(232, 105, 92, .12);
+}
+.archive-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 24px; border-top: 1px solid var(--line);
+  background: linear-gradient(100deg, rgb(var(--deep-rgb) / .82), rgb(var(--deep-rgb) / .69)), var(--folio-metal);
+}
+.archive-count { color: var(--slate); font: 12px/1.4 var(--font-sans); font-variant-numeric: tabular-nums; }
+.campaign-screen .archive-actions button { height: 34px; padding: 0 14px; border-radius: var(--radius-m); color: var(--gold-hi); }
 #settings-dialog .sp-actions:has([data-save-match]:not([hidden])) {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
 }
