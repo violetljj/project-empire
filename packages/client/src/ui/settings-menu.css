@@ -106,15 +106,16 @@
 @property --game-ui-scale { syntax: '<number>'; initial-value: 1; inherits: true; }
 :root:not([data-motion="reduced"]) { transition: --game-ui-scale .16s ease-out; }
 #top-bar, #bottom-dock, #event-ticker, #control-group-bar, .home-start, #settings-popover { zoom: var(--game-ui-scale, 1); }
-#minimap-panel:has(#map-diagnostics:not([hidden])) .map-footer { height: 39px; }
+#minimap-panel:has(#map-diagnostics:not([hidden])) .map-footer { height: 51px; padding-bottom: 12px; }
 #minimap-panel #map-diagnostics:not([hidden]) {
   inset: auto 35px 5px 9px; display: block; width: auto; height: auto; margin: 0; padding: 0;
   border: 0; background: transparent; color: var(--ivory-dim); font: 10px/12px monospace;
 }
-#map-diagnostics:not([hidden]) #fps-badge { display: grid; margin: 0; font: inherit; }
-#fps-badge :is([data-perf-rate], [data-perf-work], [data-perf-gpu]) {
+#map-diagnostics:not([hidden]) #fps-badge { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; font: inherit; }
+#fps-badge :is([data-perf-rate], [data-perf-work], [data-perf-gpu], [data-perf-stages]) {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre;
 }
+#fps-badge [data-perf-stages] { width: calc(100% + 26px); font-size: 9px; }
 .map-perf-line { display: flex; justify-content: space-between; gap: 3px; min-width: 0; white-space: nowrap; }
 #map-diagnostics:not([hidden]):is(:hover, :focus-visible) #hash-readout {
   position: absolute; bottom: calc(100% + 3px); left: 0; max-width: 100%; padding: 2px 4px;

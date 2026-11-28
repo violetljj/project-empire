@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FogState, type EntityRenderState } from '@empire/contracts';
 import { isModelMesh, isModelSkin } from '../assets/model-nodes.js';
+import { forestPrimitiveLod } from '../assets/model-prototype.js';
+import { getGamePreferences } from '../app/game-preferences.js';
 import type { FogSubject } from './scenery-fog.js';
 import { swatchBases } from './entity-variety.js';
 import { surfaceOrigins } from './entity-death-fx.js';
@@ -9,6 +11,7 @@ import { EntityGroup } from './render-budget.js';
 import { batchShaderKey, isStandardInk, poseMaterial, sameSurface, visibleInModel } from './actor-batch-materials.js';
 import { InstancedSkinBatches } from './instanced-skin-batches.js';
 import { isBatchableResource, type ResourceVisual } from './resource-visuals.js';
+import { isTreeResource } from './cultural-scenery.js';
 
 interface ActorNode {
   root: EntityGroup;
@@ -28,6 +31,7 @@ interface ResourceShape {
   anchor: THREE.Object3D;
   parts: readonly ResourcePrimitive[];
   geometry: THREE.BufferGeometry;
+  forestLod?: THREE.BufferGeometry;
 }
 interface ActorPart {
   node: ActorNode;
@@ -52,6 +56,7 @@ interface ActorPart {
 interface Batch {
   key: string;
   geometry: THREE.BufferGeometry;
+  forestLod?: THREE.BufferGeometry;
   material: THREE.MeshStandardMaterial;
   dynamic: boolean;
   castsShadow: boolean;
@@ -73,7 +78,9 @@ export class WallBatches {
   private readonly batches = new Map<string, Batch>();
   private readonly active = new Set<Batch>();
   private readonly poseMaterials = new Map<string, THREE.MeshStandardMaterial>();
-  private readonly resourceGeometries = new Map<string, THREE.BufferGeometry>();
+  private readonly resourceGeometries = new Map<string, Pick<ResourceShape, 'geometry' | 'forestLod'>>();
+  private readonly forestPrimitives = new WeakMap<THREE.BufferGeometry, { solid?: THREE.BufferGeometry; cutout?: THREE.BufferGeometry }>();
+  private readonly forestGeometries = new Set<THREE.BufferGeometry>();
   private readonly geometryLayouts = new WeakMap<THREE.BufferGeometry, string>();
   private readonly skins: InstancedSkinBatches;
   private readonly warmed = new Set<string>();
@@ -83,6 +90,8 @@ export class WallBatches {
   private viewVersion = 0;
   private viewMembership = 0;
   private staticViewDirty = true;
+  private forestTriangles = 0;
+  private compactForest = false;
 
   get needsViewRefresh(): boolean { return this.staticViewDirty; }
 
@@ -218,6 +227,7 @@ export class WallBatches {
   private trackResources(node: ActorNode, primitives: readonly ResourcePrimitive[], live: ActorPart[], remembered: ActorPart[]): void {
     const groups = new Map<string, ResourcePrimitive[]>();
     const silhouette = node.model.children.find(child => child.name === 'Resource silhouette') ?? node.model;
+    const tree = isTreeResource(node.entity.defId);
     for (const primitive of primitives) {
       const { fogPart: { mesh, castsShadow }, lit, memory } = primitive;
       const key = [lit.id, memory.id, castsShadow, mesh.receiveShadow, mesh.layers.mask, mesh.renderOrder,
@@ -227,13 +237,27 @@ export class WallBatches {
       else groups.set(key, [primitive]);
     }
     for (const group of groups.values()) {
-      const shape = group.length > 1 ? this.mergeResourceShape(silhouette, group) : undefined;
+      const shape = group.length > 1 ? this.mergeResourceShape(silhouette, group, tree) : undefined;
       if (shape) this.registerResource(node, shape, live, remembered);
       else for (const primitive of group) {
         const mesh = primitive.fogPart.mesh;
-        this.registerResource(node, { anchor: mesh, parts: [primitive], geometry: mesh.geometry }, live, remembered);
+        const lod = tree ? this.forestPrimitive(primitive) : mesh.geometry;
+        this.registerResource(node, { anchor: mesh, parts: [primitive], geometry: mesh.geometry,
+          forestLod: lod === mesh.geometry ? undefined : lod }, live, remembered);
       }
     }
+  }
+
+  private forestPrimitive({ fogPart: { mesh }, lit }: ResourcePrimitive): THREE.BufferGeometry {
+    const source = mesh.geometry, kind = lit.alphaTest > 0 ? 'cutout' : 'solid';
+    let variants = this.forestPrimitives.get(source);
+    if (!variants) this.forestPrimitives.set(source, variants = {});
+    let result = variants[kind];
+    if (!result) {
+      variants[kind] = result = forestPrimitiveLod(source, kind === 'cutout');
+      if (result !== source) this.forestGeometries.add(result);
+    }
+    return result;
   }
 
   private geometryLayout(geometry: THREE.BufferGeometry): string {
@@ -249,7 +273,7 @@ export class WallBatches {
   }
 
   /** Bake authored branch/tier transforms once. The silhouette still varies per instance. */
-  private mergeResourceShape(anchor: THREE.Object3D, parts: readonly ResourcePrimitive[]): ResourceShape | undefined {
+  private mergeResourceShape(anchor: THREE.Object3D, parts: readonly ResourcePrimitive[], tree: boolean): ResourceShape | undefined {
     const transforms: THREE.Matrix4[] = [];
     for (const { fogPart: { mesh } } of parts) {
       if (mesh.geometry.drawRange.start !== 0 || mesh.geometry.drawRange.count !== Infinity) return;
@@ -262,23 +286,39 @@ export class WallBatches {
       if (part !== anchor || relative.determinant() <= 0) return;
       transforms.push(relative);
     }
-    const key = parts.map(({ fogPart }, i) => fogPart.mesh.geometry.id + ':' + transforms[i]!.elements.join(',')).join('/');
-    let geometry = this.resourceGeometries.get(key);
-    if (!geometry) {
-      const copies = parts.map(({ fogPart }, i) => fogPart.mesh.geometry.clone().applyMatrix4(transforms[i]!));
-      try { geometry = mergeGeometries(copies) ?? undefined; }
-      finally { for (const copy of copies) copy.dispose(); }
+    const key = (tree ? 'tree/' : '') + parts.map(({ fogPart }, i) =>
+      fogPart.mesh.geometry.id + ':' + transforms[i]!.elements.join(',')).join('/');
+    let shape = this.resourceGeometries.get(key);
+    if (!shape) {
+      const originals = parts.map(({ fogPart }) => fogPart.mesh.geometry);
+      const geometry = this.mergeResourceGeometries(originals, transforms);
       if (!geometry) return;
-      this.resourceGeometries.set(key, geometry);
+      const variants = tree ? parts.map(part => this.forestPrimitive(part)) : originals;
+      const forestLod = variants.some((part, i) => part !== originals[i]) ?
+        this.mergeResourceGeometries(variants, transforms) : undefined;
+      if (forestLod) {
+        geometry.computeBoundingBox();
+        forestLod.boundingBox = geometry.boundingBox!.clone();
+        forestLod.boundingSphere = forestLod.boundingBox.getBoundingSphere(new THREE.Sphere());
+        this.forestGeometries.add(forestLod);
+      }
+      shape = { geometry, forestLod };
+      this.resourceGeometries.set(key, shape);
     }
-    return { anchor, parts, geometry };
+    return { anchor, parts, ...shape };
+  }
+
+  private mergeResourceGeometries(sources: readonly THREE.BufferGeometry[], transforms: readonly THREE.Matrix4[]) {
+    const copies = sources.map((geometry, i) => geometry.clone().applyMatrix4(transforms[i]!));
+    try { return mergeGeometries(copies) ?? undefined; }
+    finally { for (const copy of copies) copy.dispose(); }
   }
 
   private registerResource(node: ActorNode, shape: ResourceShape, live: ActorPart[], remembered: ActorPart[]): void {
     const { fogPart: { mesh, castsShadow }, lit, memory } = shape.parts[0]!;
     const base = swatchBases.get(lit);
     const key = ['resource', shape.geometry.id, base?.id ?? lit.id, !!base,
-      castsShadow, mesh.receiveShadow, mesh.layers.mask, mesh.renderOrder, node.entity.defId.endsWith('gold_mine')].join('/');
+      castsShadow, mesh.receiveShadow, mesh.layers.mask, mesh.renderOrder, node.entity.defId.endsWith('gold_mine'), shape.forestLod?.id].join('/');
     const visiblePart = this.registerPart(node, mesh, lit, key, true, !!base, castsShadow, false, shape);
     const memoryPart = this.registerPart(node, mesh, memory, key + '/memory', true, !!base, false, true, shape);
     visiblePart.otherFogPart = memoryPart;
@@ -291,7 +331,8 @@ export class WallBatches {
     dynamic: boolean, coloured: boolean, castsShadow: boolean, remembered: boolean, shape?: ResourceShape): ActorPart {
     let batch = this.batches.get(key);
     if (!batch) {
-      batch = { key, geometry: shape?.geometry ?? source.geometry, material: ink, dynamic, coloured, castsShadow, remembered, resource: !!shape,
+      batch = { key, geometry: shape?.geometry ?? source.geometry, forestLod: shape?.forestLod,
+        material: ink, dynamic, coloured, castsShadow, remembered, resource: !!shape,
         forwardsOreBloom: !!shape && !remembered && node.entity.defId.endsWith('gold_mine'),
         parts: [], viewParts: [], nextViewParts: [], slots: [], dirty: true };
       this.batches.set(key, batch);
@@ -334,6 +375,7 @@ export class WallBatches {
       batch.parts.splice(batch.parts.indexOf(part), 1);
       const viewIndex = batch.viewParts.indexOf(part);
       if (viewIndex >= 0) batch.viewParts.splice(viewIndex, 1);
+      if (batch.forestLod) this.staticViewDirty = true;
       batch.dirty = true;
       if (batch.parts.length === 1 && !batch.resource) {
         this.active.delete(batch);
@@ -372,6 +414,15 @@ export class WallBatches {
     }
     this.beautyFrustum = beautyFrustum;
     if (actorsInView) this.refreshViewParts(actorsInView);
+    if (beautyFrustum) {
+      const quality = getGamePreferences().graphicsQuality;
+      const height = beautyFrustum.planes[2]!.constant + beautyFrustum.planes[3]!.constant;
+      // Dense forests stay compact during governor relief and recovery, using
+      // the screen's own geometry load even when the rest of the field is quiet.
+      this.compactForest = quality === 'medium' || quality === 'low' ||
+        height >= (quality === 'ultra' ? 20 : 16) - (this.compactForest ? 1 : 0) ||
+        this.forestTriangles >= (this.compactForest ? 300_000 : 350_000);
+    } else this.compactForest = false;
     this.skins.frame();
     this.active.forEach(this.updateBatch, this);
     if (this.unbatched.children.length) {
@@ -391,9 +442,11 @@ export class WallBatches {
       if (actor.fog.state === FogState.VISIBLE) this.appendViewParts(tracked.live, membership);
       else if (actor.fog.state === FogState.EXPLORED) this.appendViewParts(tracked.remembered, membership);
     }
+    this.forestTriangles = 0;
     for (const batch of this.active) {
       if (batch.dynamic && !batch.resource) continue;
       const previous = batch.viewParts, current = batch.nextViewParts;
+      if (batch.forestLod) this.forestTriangles += current.length * batch.geometry.index!.count / 3;
       for (const part of firstCull ? batch.parts : previous) {
         if (part.viewMembership === membership) continue;
         this.maskPart(part, false);
@@ -416,6 +469,8 @@ export class WallBatches {
   }
 
   private updateBatch(batch: Batch): void {
+    const geometry = this.compactForest ? batch.forestLod ?? batch.geometry : batch.geometry;
+    if (batch.mesh && batch.mesh.geometry !== geometry) batch.mesh.geometry = geometry;
     // Rigid gear follows its actor's visibility each frame. The cached view list
     // is for stationary masonry and resource shapes.
     const stationary = batch.resource || !batch.dynamic;
@@ -487,7 +542,7 @@ export class WallBatches {
       const source = batch.parts[0]!.source;
       const capacity = THREE.MathUtils.ceilPowerOfTwo(count);
       const material = this.batchMaterial(batch.material, batch.dynamic, batch.coloured);
-      const mesh = new THREE.InstancedMesh(batch.geometry, material, capacity);
+      const mesh = new THREE.InstancedMesh(geometry, material, capacity);
       mesh.name = batch.remembered ? 'Remembered resources' : batch.resource ? 'Resource instances' : batch.dynamic ? 'Rigid model parts' : 'Masonry';
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage).onUpload(() => mesh.instanceMatrix.clearUpdateRanges());
       mesh.frustumCulled = false; // WorldRenderer already culls each segment and its projected shadow.
@@ -558,8 +613,10 @@ export class WallBatches {
     this.byRoot.clear();
     this.batches.clear();
     this.active.clear();
-    for (const geometry of this.resourceGeometries.values()) geometry.dispose();
+    for (const { geometry } of this.resourceGeometries.values()) geometry.dispose();
     this.resourceGeometries.clear();
+    for (const geometry of this.forestGeometries) geometry.dispose();
+    this.forestGeometries.clear();
     for (const material of this.poseMaterials.values()) material.dispose();
     this.poseMaterials.clear();
     this.warmed.clear();
