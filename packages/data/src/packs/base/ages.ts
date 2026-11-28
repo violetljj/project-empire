@@ -14,8 +14,8 @@ export const BASE_AGES: AgeDef[] = [
     id: 'feudal',
     order: 2,
     displayName: '封建时代',
-    advanceCost: { food: 500, wood: 0, gold: 0, stone: 0 },
-    advanceTicks: 2500,
+    advanceCost: { food: 400, wood: 0, gold: 0, stone: 0 },
+    advanceTicks: 1400,
     requiredPreviousAgeBuildings: 2,
     branches: [
       {
@@ -54,8 +54,8 @@ export const BASE_AGES: AgeDef[] = [
     id: 'castle',
     order: 3,
     displayName: '城堡时代',
-    advanceCost: { food: 1250, wood: 0, gold: 550, stone: 0 },
-    advanceTicks: 4400,
+    advanceCost: { food: 850, wood: 0, gold: 400, stone: 0 },
+    advanceTicks: 2000,
     requiredPreviousAgeBuildings: 2,
     branches: [
       {
@@ -93,8 +93,8 @@ export const BASE_AGES: AgeDef[] = [
     id: 'imperial',
     order: 4,
     displayName: '帝王时代',
-    advanceCost: { food: 2450, wood: 0, gold: 1800, stone: 0 },
-    advanceTicks: 6600,
+    advanceCost: { food: 1400, wood: 0, gold: 900, stone: 0 },
+    advanceTicks: 2600,
     requiredPreviousAgeBuildings: 2,
     branches: [
       {

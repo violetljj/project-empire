@@ -43,6 +43,7 @@ describe('territorial wildlife and hunting', () => {
     const garrison = Array.from({ length: 8 }, (_, i) => sim.spawnEntityAtTile('archer', 0, 8, 12 + i % 4, true).id);
     const hunter = sim.spawnEntityAtTile('villager', 0, 13, 14, true);
     const boar = sim.spawnEntityAtTile('wild_boar', GAIA_PLAYER_ID, 14, 14, true);
+    const stock = sim.getDefForEntity(boar).resourceNode!.initialAmount;
     sim.step([{ type: 'garrison', playerId: 0, entityIds: garrison, buildingId: tc.id }]);
     expect(boar.wildlifeEnraged).toBeFalsy();
     expect(boar.hp).toBe(75);
@@ -50,19 +51,19 @@ describe('territorial wildlife and hunting', () => {
     sim.step([hunt]);
     until(sim, () => !!boar.wildlifeEnraged, 40);
     expect(boar.hp).toBeLessThan(75);
-    expect(boar.resourceRemaining).toBe(360);
+    expect(boar.resourceRemaining).toBe(stock);
     expect(boar.targetEntityId).toBe(hunter.id);
     const start = boar.x;
     sim.step([{ type: 'move', playerId: 0, entityIds: [hunter.id], target: { x: 9000, y: hunter.y } }]);
     until(sim, () => sim.projectiles.some(p => p.sourceEntityId === tc.id && p.targetEntityId === boar.id), 90);
     expect(boar.x).toBeLessThan(start - 2000);
     until(sim, () => !!boar.resourceFelled, 120);
-    expect(boar).toMatchObject({ hp: 0, resourceRemaining: 360, wildlifeEnraged: false });
+    expect(boar).toMatchObject({ hp: 0, resourceRemaining: stock, wildlifeEnraged: false });
     expect(hunter.hp).toBeGreaterThan(0);
     const { x, y } = boar;
     sim.step([hunt]);
     until(sim, () => hunter.carryAmount > 0, 120);
-    expect(boar).toMatchObject({ x, y, resourceRemaining: 360 - hunter.carryAmount });
+    expect(boar).toMatchObject({ x, y, resourceRemaining: stock - hunter.carryAmount });
   });
 
   it('returns home after the prey escapes the leash', () => {

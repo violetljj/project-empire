@@ -40,17 +40,19 @@
 | **M15-PBR / W1.5** | **真实写实 PBR 材质库 + WebP 轻量化 + 1:7 成年英雄比例 + 近战贴身修复 + AAA 启动页与软影/动态云雾升级**（22 张 1024×1024 真写实无缝 PBR 材质球与法线/粗糙度自动推导，GLB 内嵌贴图切 WebP 体积减半 `40%–55%`，M15-W1 全部 28 件旗舰模型重烘接通真 PBR 彻底去塑料感；全步兵修正至 `1:6.8–1:7.4` 成年英雄比例并采用闭面盔/兜帽/柔和脸面告别大头娃娃；近战攻击距离紧贴目标表面彻底根治“隔空打空气”；手绘油画级黄金时刻全景 `#boot-splash` 启动页与全局加载幕布；升级 `PCFSoftShadowMap` 3072px 暖阳冷影软阴影 + SSAO 强化 + 三层域扭曲缓慢流动体积云战争迷雾与 140ms 柔和开雾 + 修复 `meadow-grass` 绿丝拉扯缺陷） | ✅ 已完成 (本轮合并) | **195/195 GLB PASS**、**520+ 单测全绿**、`data:lint --strict` **106/106 (100%)**、`sim:arena` **2/2 100% 确定性** |
 | **M15-W2** | **全主力建筑/步骑/攻城 29 件真 PBR + WebP + 1:7 精雕大替换 + 羊群/舰船防穿模与低配机帧率治理**（西欧四时代主城 4 栋 + 民居/兵营/石墙/石门/哨塔 7 栋 + 步兵二梯队 7 员 + 骑兵/骆驼二梯队 5 员 + 全 6 种攻城器械 2D 三视图先行高精重制；拆薄 `gen_m15_highcraft_infantry_w2.py` 至 502 行清零大文件告警；羊群同心环槽与确定性防穿模分离 + 舰船靠岸/海面船距解耦；`PerfGovernor` 低配机自适应画质治理 + 修复 1.5× DPR 过采样使 `siege_battle` 由 15.8 FPS 升至 150–212 FPS） | ✅ 已完成 (本轮合并) | **195/195 GLB PASS**、**大文件告警 0**、羊群防穿模单测全绿、`sim:arena` **100% 确定性** |
 | **M16** | **UI 视觉质感与前端交互全面重塑**（手绘玄曜水门全景秒开首页；底栏左下联排一体化消除 134px 割裂 + 醒目语义状态条 + 根治指令卡右偏/锁卡占 `Q`/每 tick 重建 DOM 吞点击 + 战术「行动指令/部队阵形」分组与极简高轮廓 6 图标 + 队列点消 `cancel_train` 与多选分队筛选/分色血条；右上角遇袭警报与战报独立分轨零重叠 + 国力榜收敛 + 顶栏 0 采集降噪与 1024×768 清晰可读 + Tooltip 缩放修正与输入零回流；遭遇战大厅表单质感追平立绘且彻底消除右栏腰斩；文明科技树双列压缩消灭 4 行空洞 + 筛选胶囊/即时搜索/结构化检视栏；修复设置滑块 `--val` 冻结 50% Bug；清零 3 组重复补丁 CSS） | ✅ 已完成 (本轮合并) | `qa:visual` **7/7 PASS（150–236 FPS · 0 报错 · 0px 溢出）**、`command-panel` **13/13 单测全绿** |
-| **M16.5** | **验收与自动化工具链极速化（Turbo）**（`qa:visual` 热身页签复用 + CDP 动态窄屏缩放 + 双页并发提速；`assets:validate` 仅读 GLB 20B 头 + JSON Chunk 16 并发提速 **13.8× (297ms)** 与 `assets:build --jobs` 多核调度；`squad:status` 跳过重资产目录 32 并发提速 **13.4× (0.29s)** + `--json`；统一并发门禁中枢 `verify:smart` / `verify` / `verify:full` / `accept` + `fast-vitest` 多线程与 `client` 编译去重，`pnpm verify` 7 门禁由 ~120s 压至 **21.1s**） | ✅ 已完成 (本轮合并) | **`pnpm verify` 7/7 PASS (21.1s)**、`squad:status` **0.29s**、`assets:validate` **0.35s**、`data:lint` **0.39s**、**大文件告警 0 · 临时目录告警 0** |
+| **M16.5** | **验收与自动化工具链极速化（Turbo）**（`qa:visual` 热身页签复用 + CDP 动态窄屏缩放 + 双页并发提速；`assets:validate` 仅读 GLB 20B 头 + JSON Chunk 16 并发提速 **13.8× (297ms)** 与 `assets:build --jobs` 多核调度；`squad:status` 跳过重资产目录 32 并发提速 **13.4× (0.29s)** + `--json`；统一并发门禁中枢 `verify:smart` / `verify` / `verify:full` / `accept` + `fast-vitest` 多线程与 `client` 编译去重，`pnpm verify` 7 门禁由 ~120s 压至 **17.7s**） | ✅ 已完成 (`03cc868`) | **`pnpm verify` 7/7 PASS (17.7s)**、`squad:status` **0.12s**、`assets:validate` **0.35s**、`data:lint` **0.39s**、**大文件告警 0 · 临时目录告警 0** |
+| **M17** | **开箱即用联机系统全面重塑（启动内置 `/mp` 中继 · 房主权威主控 · 断线重连追帧 · 2 回合管线与 20Hz 平滑同步 · 单端口 `pnpm mp:host`）**（Vite 启动即自动拉起 `:8787` 中继并同源代理 `/mp`；房主独占规则/席位扩缩容/锁队/踢人/移交/局内暂停调速/强制 AI 接管；30s 断线宽限暂停 + 服务端确定性注入 AI 接管 + `sessionStorage` 刷新自动重连与快进追帧；2 回合输入流水线 + 自适应 RTT 步进 + Worker 20Hz 平滑分帧；`?room=` 一键邀请链接与失步录像导出） | ✅ 已完成 (本轮合并) | **联机单测 3 文件 `26/26` PASS**、`pnpm verify` **7/7 PASS (17.4s)**、`qa:visual` **8/8 零报错** |
+| **M18** | **繁荣帝国与 1–2h 长局经济重塑 · 10 座跨时代建筑演进 · 鱼群重塑与全库 205 模型 100% 真 PBR + WebP 大一统**（4 村民开局/10 人口屋/矿林 2.2×–3× 扩容/采集 +45%/快训提速 30%/顺滑升代；新增 10 座城堡/帝王时代主力建筑 `195→205`；高精翻新 13 栋核心高频建筑 + 16 件旧单位与全 10 艘战舰；彻底重做近海/深海鱼群告别惨白静态圆环并升级有机双层水波着色器；全库批量完成真 PBR 材质增强与 WebP 轻量化；顺手修复步兵指令栏 `#vil-build-tabs` 误显裁切） | ✅ 已完成 (本轮合并) | **`205/205` GLB 100% WebP（`0` 旧 PNG · 贴图 `-95.4 MB / -37.6%`）**、`balance:lab` **0 护甲泄露**、`qa:visual` **8/8 PASS (156–236 FPS)**、大文件/临时目录告警 **0** |
 
 ---
 
 ## 2. 当前活跃工单（`docs/tasks/`）
 
-> 当前无进行中工单（M15-W2 / M16 / M16.5 全部 13 份工单已验收归档至 `docs/tasks/archive/`）。
+> 当前 M17 + M18 已全量归档；下一波 **M18-W2（全库剩余 58 件旧建筑/地标/猛兽 100% 高模几何精雕翻新）** 正在拆单派发。
 
-### 资产库总览（✅ 全库 **195/195 GLB** + **22 套 1024px 写实 PBR 材质球** + **6 张 1024px 地表** + **195 图标** + **27 首 Lyria 3.5 原声 OST** + **330 条三语真语音** 100% 校验通过）
+### 资产库总览（✅ 全库 **205/205 GLB (100% WebP / 0 PNG)** + **22 套 1024px 写实 PBR 材质球** + **6 张 1024px 地表** + **205 图标** + **27 首 Lyria 3.5 原声 OST** + **330 条三语真语音** 100% 校验通过）
 - **7 档分级多边形预算金字塔（`ASSET_TRI_BUDGETS` · M15）**：`resource (2.8k/4.5k)` · `infantry (9k/15k)` · `cavalry_siege (16k/26k)` · `hero_elite (22k/36k)` · `building_standard (26k/45k)` · `building_landmark (48k/80k)` · `building_monument (80k/130k)`；
-- **全库覆盖**：基础核心与 8 文明建筑/单位（101）+ 轻量自然/民居多形态变体（11）+ M10 地标/富矿/驿站/拒马/3 炮塔（13）+ 8 栋跨时代城堡期建筑高模（8）+ 5 件地图叙事地标道具（5）+ M11-W1 猛兽/鱼群/码头/海防炮台/6 战舰（14）+ M11-W2 翠竹林/绯樱树与 6 件文化地标道具（8）+ M11-W3 扩编通用建筑兵种/8 国第 2 专属建筑/4 大海上旗舰/长弓与风琴炮（20）+ M14.6 女村民（1）+ M15-W1 七座异域文明专属 5×5 城堡与七座异域文明专属 7×7 奇观（14）= **195/195 GLB**。
+- **全库覆盖**：基础核心与 8 文明建筑/单位（101）+ 轻量自然/民居多形态变体（11）+ M10 地标/富矿/驿站/拒马/3 炮塔（13）+ 8 栋跨时代城堡期建筑高模（8）+ 5 件地图叙事地标道具（5）+ M11-W1 猛兽/鱼群/码头/海防炮台/6 战舰（14）+ M11-W2 翠竹林/绯樱树与 6 件文化地标道具（8）+ M11-W3 扩编通用建筑兵种/8 国第 2 专属建筑/4 大海上旗舰/长弓与风琴炮（20）+ M14.6 女村民（1）+ M15-W1 七座异域文明专属 5×5 城堡与七座异域文明专属 7×7 奇观（14）+ M18 十座全新城堡/帝王时代演化建筑（10）= **205/205 GLB**。
 
 ---
 
@@ -67,7 +69,7 @@
 | **P1** | `packages/client/src/render/world-renderer.ts` | ~~946 行~~ → 770 行（已入观察区） | ✅ M3.8 清零，保持监控 |
 | **P1** | `packages/assets-gen/blender/gen_m15_highcraft_infantry_w2.py` | ~~891 行~~ → 拆出 `m15_infantry_w2_gear.py` (395 行) 后主脚本 **502 行** | ✅ M16.5 清零（大文件告警 0） |
 | **P2** | 临界大文件观察区（`750–800` 行） | `techs.ts` (784)、`gen_m8b_generic_pack.py` (783)、`world-renderer.ts` (770)、`gen_m15_highcraft_cavalry_w2.py` (753)、`terrain-builder.ts` (752) | 👀 禁止继续堆积新功能，后续改动优先拆出独立子模块 |
-| **P2** | 未进入 M15-W1/W2 的残余旧建筑与地标 PBR 齐平 | 含 `sun_pyramid`、8 国特色建筑、经济/科技通用建筑、异域主城等 | ⏳ M15-W2 收尾后一键批量重烘接通 22 套真实 PBR + WebP |
+| **P2** | 未进入 M15-W1/W2 的残余旧建筑与地标 PBR 齐平 | 材质贴图已通过 `TASK-176` 全库 **205/205 (100%)** 真 PBR+WebP 齐平；剩余 54 栋异域主城/地标/特色建筑与 4 猛兽待 M18-W2 几何高模重塑 | 🔄 M18-W2 5 线并进重塑中 |
 
 ---
 
@@ -242,3 +244,13 @@
 | [TASK-165](./tasks/archive/TASK-165-turbo-asset-validator-and-parallel-build.md) | M16.5：`assets:validate` 20× 流式头校验 + `assets:build --jobs` 多核并发调度 | Codex 1 | ✅ |
 | [TASK-166](./tasks/archive/TASK-166-turbo-squad-status-and-data-lint.md) | M16.5：`squad:status` 10× 提速与 `--json` + `data:lint` 瘦身 | Codex 4 | ✅ |
 | [TASK-167](./tasks/archive/TASK-167-turbo-verify-hub-and-fast-checks.md) | M16.5：智能并发验收中枢（`verify:smart` / `verify` / `verify:full` / `accept`）+ `fast-vitest` & `client` 编译提速 | Codex 5 | ✅ |
+| [TASK-168](./tasks/archive/TASK-168-m17-mp-server-host-reconnect-pipeline.md) | M17：联机中继服重塑（房主权威主控 · 30s 宽限与确定性重连 · 2 回合管线与自适应步长 · 单端口 `mp:host`） | Codex 1 | ✅ |
+| [TASK-169](./tasks/archive/TASK-169-m17-lockstep-worker-smoothing-catchup.md) | M17：帧同步 Worker 升级（20Hz 平滑分帧播放 · 重连极速追帧 · 暂停/倍速与防分叉自检） | Codex 2 | ✅ |
+| [TASK-170](./tasks/archive/TASK-170-m17-client-net-pipeline-reconnect-control.md) | M17：客户端网络层与会话控制（2 回合管线 · 自动退避重连 · 局内房主控速暂停 · 邀请链接与 Desync 导出） | Codex 4 | ✅ |
+| [TASK-171](./tasks/archive/TASK-171-m17-mp-lobby-host-ui-and-chat-polish.md) | M17：联机大厅房主主控 UI · 一键邀请链接与重连入口 · 局内聊天融合精修 | Codex 5 | ✅ |
+| [TASK-172](./tasks/archive/TASK-172-m18-prosperous-economy-and-epic-army-pacing.md) | M18：繁荣帝国经济节奏与宏大军团数值重塑（丰饶矿林/高效采集/10 人口屋/快训爆兵/顺滑升代） | Codex 3 | ✅ |
+| [TASK-173](./tasks/archive/TASK-173-m18-age-evolution-new-buildings.md) | M18：跨时代建筑演进补完 — 10 座全新城堡/帝王时代主力建筑（三视图先行 · 真 PBR + WebP） | Codex 1 | ✅ |
+| [TASK-174](./tasks/archive/TASK-174-m18-core-eco-tech-buildings-pbr-remaster.md) | M18：核心高频旧建筑精雕翻新 — 13 栋经济/军事/科技常规建筑真 PBR + WebP 重制 | Codex 2 | ✅ |
+| [TASK-175](./tasks/archive/TASK-175-m18-legacy-units-and-naval-pbr-remaster.md) | M18：全军残余 16 件旧单位与战舰真 PBR + WebP 精雕翻新（1:7 成年英雄比例） | Codex 4 | ✅ |
+| [TASK-176](./tasks/archive/TASK-176-m18-batch-legacy-pbr-webp-upgrade.md) | M18：全库剩余旧资产一键真 PBR 材质增强 + WebP 轻量化大一统管线（205/205 100% WebP） | Codex 5 | ✅ |
+| [TASK-177](./tasks/archive/TASK-177-m18-fish-school-3d-remodel.md) | M18：鱼群 3D 模型重塑（移除惨白静态圆环 · 自然比例水下回游银鱼/深海鱼群） | Codex 3 | ✅ |

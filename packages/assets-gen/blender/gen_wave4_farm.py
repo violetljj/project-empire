@@ -21,16 +21,17 @@ from pbr_craft import GUTTER, UV_NAME, finish_pbr
 PAINT = {
     'sod': ('514033','earth'), 'loam': ('634434','earth'), 'crumb': ('846445','earth'),
     'shadow': ('513d30','earth'), 'verge': ('777348','earth'),
-    'green': ('8d9148','leaf'), 'leaf': ('a7a04c','leaf'), 'straw': ('cca34e','thatch'),
+    'green': ('8d9148','thatch'), 'leaf': ('a7a04c','thatch'), 'straw': ('cca34e','thatch'),
     'ochre': ('b78937','thatch'), 'rye': ('d3a54a','thatch'), 'honey': ('e3b552','thatch'),
     'sunlit': ('eed289','thatch'), 'silk': ('e9c67a','thatch'), 'rope': ('816042','rope'),
     'peeled': ('b99669','wood'), 'oak': ('806045','bark'), 'cut': ('cbac76','endgrain'),
+    'grit': ('998a71','stone'), 'water': ('567a73','stone'), 'team': ('ffffff','team'),
     'willow': ('a47d4f','wood'), 'wicker': ('c9a06a','rope'),
 }
 
 
 def row_x(row,y):
-    return -1.139 + row*.319 + .034*sin(1.9*y + row*.44) + .021*y
+    return -1.139 + row*.319 + .065*sin(2.0*y + row*.44) + .021*y
 
 
 def loam(g):
@@ -60,7 +61,7 @@ def breeze(x,y):
 
 
 def stand_height(x,y):
-    return .332+.054*breeze(x,y)+.017*cos(5.3*x-2.2*y)
+    return .344+.084*breeze(x,y)+.017*cos(5.3*x-2.2*y)
 
 
 def lower_foliage(g, row, start):
@@ -71,7 +72,7 @@ def lower_foliage(g, row, start):
         t=j/10
         y=start+(1.255-start)*t
         x=row_x(row,y)
-        breadth=(.40 if j in (0,10) else 1)*(.083+.018*sin(8.1*y+row))
+        breadth=(.40 if j in (0,10) else 1)*(.111+.016*sin(8.1*y+row))
         z=stand_height(x,y)-.177
         for dx,level in ((-1,.092),(-.69,z*.86),(-.15,z+.016),(.42,z+.005),(1,.091)):
             pts.append((x+dx*breadth+.035*(level-.09)/.16,y,level))
@@ -138,7 +139,7 @@ def wheat(g):
     for row in range(8):
         start=(-1.225,-1.255,-1.212,-1.240,-1.181,-.767,-.590,-.487)[row]
         lower_foliage(g,row,start)
-        count=round((1.24-start)/.20)
+        count=round((1.24-start)/.144)
         for j in range(count):
             center=start+(j+.52)*(1.24-start)/count
             for side in (-1,1):
@@ -196,19 +197,72 @@ def basket(g,x,y):
                 .023,'wicker',n=5)
 
 
+def hurdle(g, start, end, bays, phase):
+    """Split hazel weavers alternate around the same oak uprights on each course."""
+    x,y=start
+    dx,dy=end[0]-x,end[1]-y
+    length=(dx*dx+dy*dy)**.5
+    nx,ny=-dy/length,dx/length
+    for i in range(bays+1):
+        t=i/bays
+        px,py=x+t*dx,y+t*dy
+        h=.318+.034*cos(2.31*i+phase)
+        g.stick((px,py,.061),(px+.018*nx,py+.018*ny,h),.041,'oak',.034,n=6)
+        g.stick((px+.018*nx,py+.018*ny,h-.016),(px+.014*nx,py+.014*ny,h+.013),
+                .035,'cut',.018,n=6)
+    for k in range(7):
+        rings=[]
+        for j in range(bays*3+1):
+            t=j/(bays*3)
+            offset=(.019*cos(pi*j/3+k*pi)+.007*t)
+            z=.106+k*.028+.006*sin(t*pi*3+phase)+.002*cos(k+t*14)
+            px=x+t*dx+offset*nx
+            py=y+t*dy+offset*ny
+            rings.append([(px+.010*nx*cos(a*tau/5),py+.010*ny*cos(a*tau/5),
+                           z+.012*sin(a*tau/5)) for a in range(5)])
+        g.rings(rings,('willow','oak','peeled')[k%3])
+
+
+def irrigation(g):
+    """Thin raised stone cheeks follow a shallow clay-lined channel below the heads."""
+    path=[(-1.32,-1.09),(-1.305,-.82),(-1.32,-.57),(-1.285,-.29),(-1.30,-.04)]
+    for j,((x1,y1),(x2,y2)) in enumerate(zip(path,path[1:])):
+        w=.039
+        surface(g,[(x1-w,y1,.075),(x1+w,y1,.075),(x2+w,y2,.075),(x2-w,y2,.075)],
+                [(0,1,2,3)],['water'])
+        for k in range(3):
+            t=(k+.5)/3
+            x=x1+(x2-x1)*t
+            y=y1+(y2-y1)*t
+            for side in (-1,1):
+                g.bevel_box(x+side*.050,y,.060,.044+.008*cos(k+j),
+                            (y2-y1)/3-.003,.028+.013*(.5+.5*sin(3*j+k)), 'grit',.008)
+    for y in (-.37,-.29):
+        g.stick((-1.391,y,.116),(-1.218,y,.123),.027,'peeled',n=5)
+    for j in range(5):
+        g.bevel_box(-1.379+j*.035,-.328,.125,.035,.141,.017,'willow',.004)
+
+
 def farm(g):
     loam(g)
     wheat(g)
+    irrigation(g)
+    hurdle(g,(-1.26,1.315),(.52,1.322),7,.35)
+    hurdle(g,(.60,1.317),(1.30,1.308),3,1.23)
+    hurdle(g,(1.32,.19),(1.32,1.265),4,.89)
     sheaf(g,.664,-1.003,1.05,-.020)
     sheaf(g,.854,-.856,.92,-.079)
     basket(g,1.090,-1.154)
-    for i,(x,y) in enumerate(((-1.33,-1.33),(-1.33,1.33),(1.33,1.33),(1.33,-1.33))):
-        h=.278+.020*sin(1.6*i)
-        rows=[[(x+.014*t+r*cos(k*tau/7),y+r*sin(k*tau/7),.055+t*h+
-                .009*t*sin(2*k+i)) for k in range(7)] for t,r in ((0,.050),(.91,.046),(1,.041))]
-        g.rings(rows,['oak']+['oak']*7+['peeled']*7+['cut'])
-    g.stick((-1.324,1.329,.193),(-.646,1.328,.157),.038,'peeled')
-    g.stick((-.646,1.328,.157),(-.648,1.326,.061),.032,'oak')
+    # A double-tailed dyed strip marks the entry beside the harvested headland.
+    x,y=1.31,-.96
+    g.stick((x,y,.065),(x-.025,y,.373),.046,'oak',.027,n=7)
+    g.stick((x-.024,y,.354),(x-.025,y,.383),.031,'cut',.016,n=7)
+    for j in range(2):
+        pts=[(x-.022,y,.335-j*.009),(x-.065,y-.005,.334-j*.013),
+             (x-.120,y-.022-j*.033,.303-j*.016),(x-.161+j*.013,y-.013-j*.03,.321-j*.028),
+             (x-.153+j*.012,y-.015-j*.03,.293-j*.024),(x-.118,y-.024-j*.03,.275-j*.014),
+             (x-.064,y-.008,.308-j*.012),(x-.022,y,.309-j*.009)]
+        surface(g,pts,[(0,1,6,7),(1,2,5,6),(2,3,4,5)],['team']*3)
 
 
 def fill_fine_stems(body):
@@ -217,7 +271,7 @@ def fill_fine_stems(body):
     maps={n.image.name.rsplit(' ',1)[-1]:n for n in material.node_tree.nodes if n.type=='TEX_IMAGE'}
     base=maps['Albedo'].image
     size=base.size[0]
-    kinds=len({profile for _,profile in PAINT.values()})
+    kinds=len({profile for _,profile in PAINT.values()}-{'team'})
     cols=ceil(sqrt(kinds+2))
     cell=size//cols
     assert ceil(sqrt(kinds))==cols
@@ -234,7 +288,7 @@ def fill_fine_stems(body):
             x,y=k%cols*cell,k//cols*cell
             sample=texels[idx[:,None],256*variant+idx[None,:]].copy()
             if role=='Albedo':
-                sample[:,:,:3]=((sample[:,:,:3]+.055)/1.055)**2.4
+                # The generated 8-bit atlas stores sRGB bytes, as does the source painting.
                 uv_boxes.append(((x+GUTTER+.5)/size,(y+GUTTER+.5)/size,(span-1)/size))
             elif role=='Normal':
                 dy,dx=np.gradient(sample[:,:,3])
@@ -267,18 +321,18 @@ def fill_fine_stems(body):
     rng=Random(141)
     for row in range(8):
         start=(-1.225,-1.255,-1.212,-1.240,-1.181,-.767,-.590,-.487)[row]
-        count=ceil((1.24-start)/.285)
+        count=ceil((1.24-start)/.213)
         for j in range(count):
             y=start+(j+.5)*(1.24-start)/count
             x=row_x(row,y)+rng.uniform(-.019,.019)
-            for offset in (.21,2.10):
+            for offset in (.25,1.41,2.54):
                 a=offset+rng.uniform(-.27,.27)
-                sx,sy=.173*cos(a),.198*sin(a)
+                sx,sy=.188*cos(a),.192*sin(a)
                 x0,y0,s=uv_boxes[rng.randrange(2)]
                 i=len(verts)
                 for t,w in ((0,.54),(1,1)):
                     for sign in (-1,1):
-                        verts.append((x+t*(.030+.050*breeze(x,y))+sign*sx*w,y+.025*t+sign*sy*w,
+                        verts.append((x+t*(.050+.064*breeze(x,y))+sign*sx*w,y+.043*t+sign*sy*w,
                                       .079+t*(stand_height(x,y)-.074)))
                 faces.append((i,i+1,i+3,i+2))
                 uvs.extend([(x0,y0),(x0+s,y0),(x0+s,y0+s),(x0,y0+s)])

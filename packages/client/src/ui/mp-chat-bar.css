@@ -1,13 +1,16 @@
 .mp-chat-bar {
-  position: absolute; inset-inline-start: 54px; bottom: calc(100% + 9px); z-index: 2;
-  display: grid; gap: 4px; justify-items: start; width: min(345px, calc(100vw - 108px));
-  color: var(--ivory); font: 12px/1.45 var(--font-sans); pointer-events: none;
+  --chat-inset: 0px;
+  /* Use the actual dock box so a taller selection or wrapped commands lift the entire chat. */
+  position: absolute; inset-inline-start: var(--chat-inset); inset-block-end: calc(100% + 10px); z-index: 2;
+  display: grid; gap: 4px; justify-items: start; width: min(345px, calc(100% - var(--chat-inset)));
+  color: var(--ivory); font: 12.5px/1.45 var(--font-sans); pointer-events: none;
 }
+#hud:has(#production-strip:not([hidden])) .mp-chat-bar { --chat-inset: 54px; }
 .mp-chat-bar [hidden] { display: none; }
 .mp-chat-bar button { cursor: pointer; }
 .mp-field-toggle, #mp-field-editor {
-  pointer-events: auto; color: var(--ivory); background: var(--panel-solid);
-  border: 0; box-shadow: var(--frame);
+  pointer-events: auto; color: var(--ivory); background: var(--field-surface);
+  border: 1px solid var(--field-rim); box-shadow: var(--field-shadow);
 }
 .mp-field-toggle {
   display: inline-flex; gap: 7px; align-items: center;
@@ -34,6 +37,7 @@
   display: grid; justify-items: start; gap: 3px; min-width: 0; max-width: 100%;
   max-height: min(22vh, 170px); overflow: hidden;
 }
+.mp-field-feed:empty { display: none; }
 .mp-field-message {
   margin: 0; max-width: 100%; padding: 5px 9px; overflow-wrap: anywhere;
   border-radius: 0 var(--radius-s) var(--radius-s) 0; border-inline-start: 2px solid var(--speaker-color);
@@ -41,9 +45,16 @@
   animation: mp-message-fade .35s ease-out 8s forwards;
 }
 .mp-field-message strong { margin-inline-end: 7px; color: var(--gold-hi); }
+.mp-field-message[data-system-tone] {
+  --system-ink: var(--gold);
+  background: var(--field-surface); color: var(--ivory-dim);
+}
+.mp-field-message[data-system-tone] strong { color: var(--system-ink); font-size: 11.5px; }
+.mp-field-message[data-system-tone="warn"] { --system-ink: var(--amber); }
+.mp-field-message[data-system-tone="error"] { --system-ink: var(--crimson); }
+.mp-field-message[data-system-tone="success"] { --system-ink: var(--emerald); }
 @keyframes mp-message-fade { to { opacity: 0; } }
 
 @media (max-width: 540px) {
-  .mp-chat-bar { inset-inline-start: 0; width: min(345px, 100%); }
   .mp-field-calls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

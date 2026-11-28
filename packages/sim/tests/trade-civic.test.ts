@@ -6,7 +6,7 @@ import { SimEngine } from '../src/engine.js';
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 
-function settlement() {
+function settlement(aiSeat?: number) {
   const size = 32;
   const sim = new SimEngine(registry, {
     seed: 25,
@@ -16,7 +16,7 @@ function settlement() {
       playerStarts: [], placements: [], triggers: [],
     },
     players: ['aegis_kingdom', 'crescent_sultanate'].map((civId, id) => ({
-      civId, playerId: id, team: id, colorIndex: id, name: civId, isAI: false,
+      civId, playerId: id, team: id, colorIndex: id, name: civId, isAI: id === aiSeat,
     })),
   });
   sim.spawnEntityAtTile('town_center', 0, 1, 1, true);
@@ -157,6 +157,31 @@ it('shelters nearby workers and restores the original gathering and building job
   expect(picker).toMatchObject({ action: 'gathering', gatherTargetId: bush.id });
   expect(builder).toMatchObject({ action: 'building', targetEntityId: site.id });
   until(sim, () => site.constructionWorkDone > work && bush.resourceRemaining! < food, 220);
+});
+
+it('pays for two automatic AI reseeds with one market lot of wood on a treeless map', () => {
+  const sim = settlement(0);
+  sim.aiControllers.clear(); // Isolate settlement rules from the AI reassigning this farmer.
+  const owner = sim.players.get(0)!;
+  expect(owner.autoReseedFarms).toBe(true);
+  expect(sim.players.get(1)!.autoReseedFarms ?? false).toBe(false);
+  sim.spawnEntityAtTile('market', 0, 8, 2, true);
+  const farm = sim.spawnEntityAtTile('farm', 0, 6, 8, true);
+  const farmer = sim.spawnEntityAtTile('villager', 0, 7, 9, true);
+  const crop = sim.getDefForEntity(farm);
+  owner.resources.wood = 0;
+  owner.resources.gold = 100;
+  sim.step([
+    { type: 'market_trade', playerId: 0, action: 'buy', resource: 'wood', amount: 100 },
+    { type: 'gather', playerId: 0, entityIds: [farmer.id], resourceEntityId: farm.id },
+  ]);
+  expect([owner.resources.gold, owner.resources.wood]).toEqual([0, 100]);
+  for (let harvest = 1; harvest <= 2; harvest++) {
+    farm.resourceRemaining = 1;
+    until(sim, () => farm.resourceRemaining === crop.resourceNode!.initialAmount, 100);
+    expect(owner.resources.wood).toBe(100 - harvest * crop.cost!.wood);
+    expect(farmer.gatherTargetId).toBe(farm.id);
+  }
 });
 
 it('reseeds the working farm for its wood cost and toggles actual team passage through a gate', () => {

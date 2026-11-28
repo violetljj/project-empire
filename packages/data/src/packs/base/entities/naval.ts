@@ -54,7 +54,7 @@ const SHIPS: EntityDef[] = [
   }),
   ship({
     id: 'war_galley', name: 'War Galley', displayName: '战舰', age: 'feudal',
-    tags: ['military', 'ranged'], wood: 90, gold: 30, trainTicks: 600,
+    tags: ['military', 'ranged'], wood: 90, gold: 30, trainTicks: 400,
     maxHp: 125, armor: { pierce: 6 }, speed: 135, radius: 460, visionRadiusTiles: 9,
     combat: armament({
       id: 'galley_arrow', damageByClass: { pierce: 8, ship: 10 }, maxRangeMilli: 7000, reloadTicks: 42,
@@ -63,7 +63,7 @@ const SHIPS: EntityDef[] = [
   }),
   ship({
     id: 'fire_ship', name: 'Fire Ship', displayName: '喷火战船', age: 'castle',
-    tags: ['military', 'ranged'], wood: 75, gold: 45, trainTicks: 650,
+    tags: ['military', 'ranged'], wood: 75, gold: 45, trainTicks: 440,
     maxHp: 130, armor: { pierce: 7, ship: 6 }, speed: 130, radius: 440, visionRadiusTiles: 8,
     combat: armament({
       id: 'greek_fire_stream', damageByClass: { fire: 6, ship: 11 }, maxRangeMilli: 3200, reloadTicks: 12,
@@ -72,7 +72,7 @@ const SHIPS: EntityDef[] = [
   }),
   ship({
     id: 'demolition_raft', name: 'Demolition Raft', displayName: '爆破火船', age: 'castle',
-    tags: ['military', 'demolisher'], wood: 70, gold: 50, trainTicks: 560,
+    tags: ['military', 'demolisher'], wood: 70, gold: 50, trainTicks: 380,
     maxHp: 65, speed: 158, radius: 360, visionRadiusTiles: 7,
     combat: {
       ...armament({
@@ -84,7 +84,7 @@ const SHIPS: EntityDef[] = [
   }),
   ship({
     id: 'cannon_galleon', name: 'Cannon Galleon', displayName: '重炮盖伦', age: 'imperial',
-    tags: ['military', 'ranged', 'gunpowder'], wood: 200, gold: 150, trainTicks: 980,
+    tags: ['military', 'ranged', 'gunpowder'], wood: 200, gold: 150, trainTicks: 660,
     maxHp: 165, armor: { melee: 1, pierce: 7 }, speed: 108, radius: 480, visionRadiusTiles: 14,
     combat: armament({
       id: 'naval_cannonball', damageByClass: { melee: 35, building: 220, stone_defense: 150, ship: 28 },
@@ -99,7 +99,7 @@ export const NAVAL_ENTITIES: EntityDef[] = [
     id: 'dock', name: 'Dock', displayName: '码头', kind: 'building', age: 'dark',
     tags: ['building', 'economic', 'military', 'dock', 'naval', 'drop_off'],
     cost: { food: 0, wood: 150, gold: 0, stone: 0 },
-    trainTicks: 0, buildTicks: 1000, populationCost: 0, populationProvided: 0, formationRank: 10,
+    trainTicks: 0, buildTicks: 700, populationCost: 0, populationProvided: 0, formationRank: 10,
     footprint: {
       shape: 'grid', tilesX: 3, tilesY: 3, passabilityMask: LAND_PASSABILITY | WATER_PASSABILITY,
       blocksMovement: true, isGate: false, placementRule: 'coastal',
@@ -117,7 +117,7 @@ export const NAVAL_ENTITIES: EntityDef[] = [
     id: 'harbor_fort', name: 'Harbor Fort', displayName: '海防炮台', kind: 'building', age: 'castle',
     tags: ['building', 'defense', 'tower', 'naval', 'harbor_fort'],
     cost: { food: 0, wood: 100, gold: 0, stone: 200 },
-    trainTicks: 0, buildTicks: 1800, populationCost: 0, populationProvided: 0, formationRank: 10,
+    trainTicks: 0, buildTicks: 1260, populationCost: 0, populationProvided: 0, formationRank: 10,
     footprint: {
       shape: 'grid', tilesX: 2, tilesY: 2, passabilityMask: LAND_PASSABILITY,
       blocksMovement: true, isGate: false, placementRule: 'shore_land',

@@ -25,102 +25,208 @@ def doublet(b, royal):
             (0,.005,0),'gilt')
 
 
-def crown(b):
-    # The coronet surrounds a garnet velvet cap. Individual trefoils keep open sky between them.
-    b.loft([(0,0,.632,.090,.082),(0,.002,.664,.095,.086),(0,.003,.694,.078,.072),
-            (0,.004,.706,.042,.043)],'madder',14)
-    b.loft([(0,0,.639,.097,.091),(0,0,.644,.101,.094),(0,0,.651,.097,.091),
-            (0,0,.664,.098,.091),(0,0,.671,.102,.094)],'gilt',16,OPEN)
-    for i in range(8):
-        a = -pi/2+i*tau/8
-        out = Vector((cos(a),sin(a),0))
-        along = Vector((-sin(a),cos(a),0))
-        foot = Vector((.092*cos(a),.087*sin(a),.665))
-        height = 1.0 if i%2==0 else .72
-        curve = [(-.013,0),(-.010,.019),(-.024,.034),(-.020,.044),(-.008,.040),
-                 (0,.071),(.008,.040),(.020,.044),(.024,.034),(.010,.019),(.013,0)]
-        points = [foot+along*x+out*z*.10+Vector((0,0,z*height)) for x,z in curve]
-        b.plate(points,out*.006,'gilt')
-        b.jewel(foot+out*.007+Vector((0,0,-.011)),(.009,.009,.008),
-                'ruby' if i%2==0 else 'sapphire')
-    # Swept side locks and a parted, grey-gold beard frame the exposed royal face.
-    for side in (-1,1):
-        b.loft([(side*.072,.000,.531,.018,.025),(side*.084,.008,.559,.023,.032),
-                (side*.086,.014,.605,.021,.041),(side*.071,.013,.644,.025,.055)],'salt',7)
-        b.loft([(side*.022,-.066,.498,.013,.018),(side*.036,-.064,.522,.030,.028),
-                (side*.049,-.060,.548,.029,.034),(side*.068,-.046,.581,.016,.029)],'salt',6)
+def adult_figure(kind, grips, dyes, sleeve, trousers, boot):
+    """Shared seven-head M15 bind body. Equipment uses its measured hand contacts."""
+    from unittest.mock import patch
+    from gen_m15_highcraft_infantry_w2 import GRIPS, PIGMENTS, body
+    reset_scene()
+    m = UnitMesh(kind)
+    pigments(m)
+    palette = PIGMENTS | dyes
+    profiles = BASE_PROFILE | {tag:spec[1] for tag,spec in COLORS.items()}
+    for tag,(profile,rgb) in palette.items():
+        m.palette[tag] = make_pbr_material('M18 '+tag,(*rgb,1.))
+        profiles[tag] = profile
+    with patch.dict(GRIPS, {kind:grips}):
+        body(m,kind)
+    # Only recolour the rest body's panels; gear uses the original palette names below.
+    owner = {v:joint for joint,vertices in m.groups.items() for v in vertices}
+    for i,(f,tag) in enumerate(zip(m.faces,m.face_materials)):
+        joint = owner[f[0]]
+        if joint.startswith('Hand.'):
+            m.face_materials[i] = 'skin'
+        elif tag == 'mail':
+            m.face_materials[i] = sleeve
+        elif joint.startswith('Thigh.'):
+            m.face_materials[i] = trousers
+        elif joint.startswith('Shin.') and tag != 'black':
+            m.face_materials[i] = boot
+    # Recessed planar eyes and cast brow, with an actual cheek and nose silhouette.
+    start,first_face = len(m.vertices),len(m.faces)
+    face(m.brush('Head'),kind!='jaguar_warrior')
+    for v in m.vertices[start:]:
+        v.x *= .584
+        v.y = (v.y-.003)*.66-.004
+        v.z = .840+(v.z-.528)*.82
+    for i in range(first_face,len(m.faces)):
+        if m.face_materials[i]=='eye':
+            m.face_materials[i]='blush'
+    return m, profiles
 
 
-def king_mantle(mesh):
-    b = mesh.brush('Mantle')
-    rows = []
-    for radius,depth,drop,fold in ((.102,.077,.504,.002),(.163,.101,.455,.007),
-                                     (.157,.137,.350,.010),(.175,.163,.209,.013),
-                                     (.192,.203,.044,.017),(.194,.211,.027,.018)):
-        row = []
-        for i in range(21):
-            a = -.64+(pi+1.28)*i/20
-            trail = max(0,sin(a))
-            ripple = fold*(cos(9*a)+.22*sin(4*a))
-            # A parting at the front exposes the tunic; the central train kisses the ground.
-            z = drop + (1-drop/.51)*(.046*(1-trail)-.019*trail+.007*cos(7*a))
-            row.append(((radius+ripple)*cos(a),.016+(depth+ripple)*sin(a),z))
-        rows.append(row)
-    drape(b,rows[:-1],'regal_red')
-    drape(b,rows[-2:],'gilt')
-    for j in (0,-1):
-        edge = [row[j] for row in rows]
-        braid(b,edge,.0045,'gilt')
-    chest = mesh.brush('Chest')
-    # A flecked ermine capelet overlaps the moving fold at its shoulder joint.
-    fur = []
-    for rx,ry,z in ((.073,.063,.523),(.139,.089,.498),(.163,.105,.472)):
-        fur.append([(rx*cos(a),ry*sin(a),z+.012*cos(2*a)) for a in
-                    [-1.18+(pi+2.36)*i/18 for i in range(19)]])
-    drape(chest,fur,'quill')
-    for i in range(1,18,2):
-        x,y,z = fur[-1][i]
-        chest.jewel((x*.99,y*.99,z+.005),(.003,.004,.008),'ebony')
-    braid(chest,[(-.102,-.075,.492),(-.076,-.101,.468),(0,-.112,.450),
-                 (.076,-.101,.468),(.102,-.075,.492)],.005,'gilt')
-    chest.jewel((0,-.115,.445),(.018,.009,.023),'gilt')
-    chest.jewel((0,-.122,.447),(.010,.006,.014),'ruby')
+def finish_adult(m,profiles,grips,swatch=None):
+    from unittest.mock import patch
+    import pbr_craft as pbr
+    from m15_humanoid_craft import garment_uv, refine, team_surface
+    from m15_humanoid_motion import smooth_skin
+    rig=m.assemble()
+    model=rig.children[0]
+    surfaces=refine(model,[profiles[tag] for tag in m.face_materials])
+    with patch.object(pbr,'face_uv',garment_uv), patch.object(pbr,'swatch',swatch or pbr.swatch):
+        pbr.finish_pbr(model,surfaces,texture_size=1024)
+    team_surface(model,surfaces)
+    root=rig.data.bones['Root'].head_local
+    rig['m15_chin']=tuple(root+Vector((0,-.026,.840)))
+    rig['m15_crown']=tuple(root+Vector((0,.004,.980)))
+    smooth_skin(rig,m.name,{side:root+p for side,p in grips.items()},Vector((0,0,0)))
+    return rig
 
 
-def king_regalia(mesh):
-    b = mesh.brush('Chest')
-    # Two edges of a long front surcoat open above the boots.
-    rows = []
-    for z,w,d in ((.347,.102,.080),(.253,.120,.099),(.146,.119,.106),(.117,.119,.107)):
-        rows.append([(w*t,-d+.041*t*t-.006*cos(8*t),z+.012*t*t)
-                     for t in (-1,-.72,-.42,0,.42,.72,1)])
-    drape(b,rows[:-1],'team')
-    drape(b,rows[-2:],'gilt')
-    for i in (1,5):
-        braid(b,[row[i] for row in rows],.0035,'quill')
-    # A sheathed parade sword lies against the sovereign's hip.
-    hip = Vector((.100,-.039,.340))
-    toe = Vector((.151,-.025,.112))
-    axis = (hip-toe).normalized()
-    b.rod(toe,hip,.009,.017,'regal_red',6)
-    b.jewel(toe,(.012,.013,.019),'gilt')
-    b.rod(hip,hip+axis*.059,.009,.011,'welt',6)
-    b.rod(hip+Vector((-.029,0,.005)),hip+Vector((.026,0,.015)),.006,.007,'gilt',6)
-    b.jewel(hip+axis*.067,(.013,.014,.017),'gilt')
-    # An open gold cage holds the red globe at the head of the sceptre.
-    r = mesh.brush('Fore.R')
-    p = Vector((-.169,-.105,.419))
-    staff = Vector((-.13,-.14,.98)).normalized()
-    top = p+staff*.193
-    r.rod(p-staff*.125,top,.009,.011,'gilt',8)
-    r.rod(p-staff*.056,p+staff*.055,.012,.013,'welt',7)
-    r.jewel(p-staff*.127,(.014,.014,.016),'gilt')
-    r.jewel(top+staff*.028,(.024,.023,.032),'ruby')
+def export_adult(directory,kind):
+    from m15_humanoid_motion import ground_export
+    path=directory/(kind+'.glb')
+    export_glb(str(path),export_animation_mode='ACTIONS',export_skins=True,
+               export_force_sampling=True,export_vertex_color='ACTIVE',export_tangents=True)
+    ground_export(path,kind)
+
+
+def king():
+    from m15_humanoid_craft import bead, piping
+    grips={'R':Vector((-.151,-.094,.459)),'L':Vector((.151,-.058,.437))}
+    dyes={'velvet':('silk',(.032,.065,.19)), 'ermine':('fur',(.84,.77,.62)),
+          'seal':('fur',(.052,.037,.031)), 'ruby':('glazed_tile',(.43,.022,.045))}
+    m,profiles=adult_figure('king',grips,dyes,'mail','navy','darkleather')
+    m.bone('Mantle',(0,.008,.798),'Chest')
+    head,chest,cloak=(m.brush(k) for k in ('Head','Chest','Mantle'))
+    # Model the crown in register with the brow. Two rolled rims contain red cabochons.
+    head.loft([(0,.004,.946,.057,.067),(0,.005,.957,.058,.066),(0,.006,.970,.048,.056),
+               (0,.006,.979,.032,.039),(0,.008,.983,.014,.018)],'velvet',36)
+    for z,w,d in ((.939,.061,.069),(.958,.060,.068)):
+        loop=[(w*cos(i*tau/48),.004+d*sin(i*tau/48),z) for i in range(49)]
+        piping(head,loop,.0035,'gold',8)
+    head.loft([(0,.004,.938,.060,.068),(0,.004,.959,.059,.067)],'brass',40,OPEN)
+    for i in range(10):
+        a=-pi/2+i*tau/10
+        n=Vector((cos(a),sin(a),0)); u=Vector((-sin(a),cos(a),0))
+        p=Vector((.060*cos(a),.004+.068*sin(a),.954))
+        h=.032 if i%2==0 else .023
+        outline=[(-.012,0),(-.008,.33),(-.014,.54),(-.012,.72),(-.006,.59),
+                 (0,1.18),(.006,.59),(.012,.72),(.014,.54),(.008,.33),(.012,0)]
+        head.plate([p+u*x+Vector((0,0,t*h))+n*.003*t for x,t in outline],n*.003,'gold')
+        bead(head,p+n*.002+Vector((0,0,-.005)),(.0045,.0045,.006),'ruby',8)
+    # Hair lies over the occiput and sweeps down into a divided, salt-and-pepper beard.
+    for i in range(17):
+        a=-.24+(pi+.48)*i/16
+        x,y=.048*cos(a),.055*sin(a)
+        head.loft([(x*.88,y*.92,.840+.012*sin(3*a),.006,.007),
+                   (x*1.06,y,.858,.010,.012),(x*1.08,y,.886,.013,.014),
+                   (x*1.07,y,.910,.013,.013),(x,y,.939,.012,.013)],'seal',10)
+    for i in range(11):
+        x=(i-5)/5
+        y=-.073+.033*x*x
+        head.loft([(x*.031,y+.007,.815+.042*abs(x),.001,.002),
+                   (x*.038,y-.002,.837+.027*abs(x),.008,.009),
+                   (x*.041,y-.005,.854+.023*x*x,.011,.012),
+                   (x*.045,y,.871+.018*x*x,.009,.008)],'seal' if i%4 else 'salt',9)
+    # Blackened steel articulated cuirass, overlapping faulds and chased gold ridges.
+    levels=[(.503,.089,.060),(.550,.084,.054),(.602,.087,.057),(.680,.108,.066),
+            (.740,.122,.073),(.776,.117,.061),(.800,.088,.050)]
+    chest.loft([(0,.003,z,w,d) for z,w,d in levels],'iron',40)
+    for j in range(-3,4):
+        t=j/4
+        piping(chest,[(t*w,-d*(1-t*t)**.5-.0005,z) for z,w,d in levels[1:-1]],.0015,'brass',5)
     for i in range(4):
-        a = i*pi/2
-        bulge = Vector((cos(a)*.028,sin(a)*.028,0))
-        braid(r,[top,top+staff*.026+bulge,top+staff*.048+bulge*.65,top+staff*.065],.0045,'gilt')
-    r.jewel(top+staff*.071,(.009,.010,.014),'gilt')
+        z=.442+.026*i; w=.104-.003*i
+        chest.loft([(0,.002,z,w,.068),(0,.002,z+.010,w,.068),(0,.002,z+.029,w-.005,.062)],'steel',32,OPEN)
+        piping(chest,[(w*cos(a),.002+.068*sin(a),z+.002) for a in [j*tau/40 for j in range(41)]],.0018,'brass',6)
+    chest.loft([(0,.002,.290,.122,.078),(0,.003,.376,.113,.071),
+                (0,.002,.471,.100,.064),(0,.002,.512,.095,.061)],'navy',40,OPEN)
+    for j in range(4):
+        y=-.081+.008*cos(j)
+        for sign in (-1,1):
+            x=sign*(.015+j*.021)
+            piping(chest,[(x,y+.5*x*x,.294),(x*.93,y+.008,.380),(x*.8,-.063,.450)],.0017,'gold',6)
+    # The long mantle is open in front, with gravity folds that broaden towards the train.
+    def cloth(a,t):
+        w=.107+.123*t**.66
+        d=.063+.093*t
+        fold=(.002+.010*t)*(cos(13*a+2*t)+.28*cos(7*a-3*t))
+        sag=.016*sin(a)*t+.006*cos(9*a)*t
+        return Vector(((w+fold)*cos(a),.020+(d+fold)*sin(a),.796-.735*t-sag))
+    angles=[-.84+(pi+1.68)*i/72 for i in range(73)]
+    def layer(t): return [cloth(a,t) for a in angles]
+    drape(cloak,[layer(t/20) for t in range(20)]+[layer(.976)],'velvet')
+    drape(cloak,[layer(.976),layer(1)],'gold')
+    for a in (angles[0],angles[-1]):
+        for delta,tag,rad in ((0,'gold',.003),(.035,'brass',.0018)):
+            piping(cloak,[cloth(a+delta*(1 if a<0 else -1),j/32) for j in range(33)],rad,tag,7)
+    # The pale shoulder fur is shaped as deep scallops; its dark ermine tips are separate tufts.
+    def fur(a,t):
+        r=.057+.139*(1-(1-t)**2.7)
+        d=.055+.082*(1-(1-t)**1.7)
+        return Vector((r*cos(a),.006+d*sin(a),
+                       .840-.128*t+.036*sin(pi*t)*cos(a)**2
+                       +.007*cos(11*a)*t-.012*max(0,sin(a))*t))
+    fa=[-1.12+(pi+2.24)*i/60 for i in range(61)]
+    drape(chest,[[fur(a,t/8) for a in fa] for t in range(9)],'ermine')
+    for r in range(3):
+        for j in range(13+r*4):
+            a=-1.02+(pi+2.04)*(j+.3*(r%2))/(12+r*4)
+            p=fur(a,.32+.275*r)
+            n=Vector((cos(a),sin(a),.5))*.002
+            lat=Vector((-sin(a),cos(a),0))
+            down=Vector((.004*cos(a),.004*sin(a),-.009))
+            chest.plate([p+n-lat*.0025,p+n+lat*.0025,p+n+down*.7+lat*.0016,p+n+down],n*.18,'seal')
+    for s,side in ((-1,'R'),(1,'L')):
+        # Chased vambraces cover the riding gloves, with a turned brass lip at the wrist.
+        fore=m.brush('Fore.'+side)
+        elbow=m.bones['Fore.'+side][0]; palm=grips[side]
+        along=(palm-elbow).normalized()
+        u=along.cross(Vector((0,1,0))).normalized(); v=along.cross(u)
+        for tt,tag in ((((.29,.039),(.34,.041),(.52,.039),(.71,.032),(.84,.028)),'iron'),
+                       (((.32,.042),(.345,.042)),'brass'),(((.79,.030),(.835,.030)),'gold')):
+            fore.sections([[elbow.lerp(palm,t)+w*(u*cos(a)+v*sin(a))
+                            for a in (j*tau/24 for j in range(24))] for t,w in tt],tag,OPEN)
+    chain=[(.085*cos(t),-.075-.008*sin(t),.788-.034*sin(t)) for t in [j*pi/24 for j in range(25)]]
+    piping(chest,chain,.003,'gold',8)
+    for i,p in enumerate(chain[::3]):
+        bead(chest,p,(.005,.0035,.005),'gold',8)
+    # A pointed ceremonial sword is keyed to the hand actually gripping its leather hilt.
+    grip=grips['R']
+    m.bone('Weapon',grip,'Hand.R')
+    hand=m.brush('Weapon')
+    tip=grip+Vector((-.033,-.019,-.420))
+    guard=grip+Vector((-.002,-.001,-.043))
+    hand.sections([[q+Vector((w,0,0)),q+Vector((0,-d,0)),q-Vector((w,0,0)),q+Vector((0,d,0))]
+                   for q,w,d in ((guard,.014,.004),(guard.lerp(tip,.12),.014,.0037),
+                                (guard.lerp(tip,.87),.008,.0028),(tip,.0005,.0005))],'silver')
+    for s in (-1,1):
+        piping(hand,[guard,guard+Vector((s*.022,0,.004)),guard+Vector((s*.040,0,-.002))],.004,'gold',9)
+    hand.rod(guard,grip+Vector((0,0,.030)),.007,.006,'darkleather',12)
+    bead(hand,grip+Vector((0,0,.038)),(.010,.009,.013),'gold')
+    # Broad team-colour panel at the front, embroidered with a repeated stylised lily.
+    def panel(t,u):
+        return Vector((u*(.039+.016*t),-.070-.014*t+.008*u*u,.508-.210*t))
+    drape(chest,[[panel(j/12,u/4) for u in range(-4,5)] for j in range(13)],'team')
+    for sign in (-1,1):
+        piping(chest,[panel(j/10,sign) for j in range(11)],.002,'gold',6)
+    for t in (.26,.58,.85):
+        axis=panel(t,0)-Vector((0,.002,0))
+        for s in (-1,1):
+            piping(chest,[axis+Vector((s*x,0,z)) for x,z in ((0,-.012),(.002,0),(.010,.009),(.012,.005))],.002,'gold',6)
+        piping(chest,[axis+Vector((0,0,z)) for z in (-.012,.013)],.0024,'gold',6)
+    rig=finish_adult(m,profiles,grips)
+    animate_unit(rig,'king',False)
+    train=rig.pose.bones['Mantle']
+    for name,beats in (('idle',((1,0),(25,.9),(49,0))),('walk',((1,0),(7,3.3),(13,0),(19,-3.3),(25,0)))):
+        rig.animation_data.action=bpy.data.actions[name]
+        for frame,roll in beats:
+            train.rotation_euler=(radians(abs(roll)*.5),radians(roll),0)
+            train.keyframe_insert(data_path='rotation_euler',frame=frame,group='Mantle')
+    rig.animation_data.action=None
+    for joint in rig.pose.bones: joint.matrix_basis=Matrix.Identity(4)
+    bpy.context.scene.frame_set(1)
+    return rig
 
 
 def guard_helm(b):
@@ -203,6 +309,8 @@ def mail_and_shield(mesh):
 
 
 def build(kind):
+    if kind=='king':
+        return king()
     reset_scene()
     mesh = UnitMesh(kind)
     pigments(mesh)
@@ -216,14 +324,8 @@ def build(kind):
     chest,head = mesh.brush('Chest'),mesh.brush('Head')
     doublet(chest,royal)
     face(head,royal)
-    if royal:
-        mesh.bone('Mantle',(0,.012,.493),'Chest')
-        crown(head)
-        king_mantle(mesh)
-        king_regalia(mesh)
-    else:
-        guard_helm(head)
-        mail_and_shield(mesh)
+    guard_helm(head)
+    mail_and_shield(mesh)
     for index in mesh.groups['Head']:
         v = mesh.vertices[index]
         y,z = v.y,v.z-.535
@@ -241,26 +343,6 @@ def build(kind):
     model = next(child for child in rig.children if child.type=='MESH')
     finish_pbr(model,[profiles[k] for k in mesh.face_materials])
     animate_unit(rig,kind,False)
-    if royal:
-        train = rig.pose.bones['Mantle']
-        # The non-combat sovereign's command gesture lifts his sceptre with a short nod.
-        rig.animation_data.action = bpy.data.actions['attack']
-        for frame,gesture in ((1,0),(9,.72),(14,1),(18,.91),(29,0)):
-            for joint,angles in (('Chest',(-4,0,-6)),('Head',(-4,0,8)),('Arm.R',(-28,-8,-9)),
-                                 ('Fore.R',(-24,0,4)),('Arm.L',(-5,-5,4))):
-                bone = rig.pose.bones[joint]
-                bone.rotation_euler = [radians(v*gesture) for v in angles]
-                bone.keyframe_insert(data_path='rotation_euler',frame=frame,group=joint)
-        for clip,beats in (('idle',[(1,0),(13,.8),(25,0),(37,-.6),(49,0)]),
-                            ('walk',[(1,0),(7,4),(13,0),(19,-4),(25,0)])):
-            rig.animation_data.action = bpy.data.actions[clip]
-            for frame,roll in beats:
-                train.rotation_euler = (radians(abs(roll)*.45),radians(roll),0)
-                train.keyframe_insert(data_path='rotation_euler',frame=frame,group='Mantle')
-        rig.animation_data.action = None
-        for bone in rig.pose.bones:
-            bone.matrix_basis = Matrix.Identity(4)
-        bpy.context.scene.frame_set(1)
     return rig
 
 
@@ -268,5 +350,8 @@ if __name__=='__main__':
     directory,only = generator_args(default_directory='.')
     for name in selected_assets(('king','spearman'),only,key=str):
         build(name)
+        if name=='king':
+            export_adult(directory,name)
+            continue
         export_glb(str(directory/(name+'.glb')),rigid_parts=True,export_animation_mode='ACTIONS',
                    export_skins=True,export_force_sampling=False,export_tangents=True,export_vertex_color='ACTIVE')

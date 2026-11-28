@@ -489,16 +489,16 @@ export function renderCommandButtons(
     return !!def && sel.some(e => canBuildWith(e, def, civ));
   });
 
-  const showBuildTabs = hasVillager || infantrySites.length > 0;
+  const showBuildTabs = hasVillager;
   vilBuildTabsEl.classList.toggle('hidden', !showBuildTabs);
   cmdStopBtn?.classList.toggle('hidden', !hasVillager);
   if (!hasVillager) activeStopHandler = null;
   commandTitleEl.hidden = showBuildTabs;
   if (showBuildTabs) {
-    const tab = hasVillager ? game.villagerBuildTab : 'def';
+    const tab = game.villagerBuildTab;
     vilBuildTabsEl.querySelectorAll<HTMLButtonElement>('.cmd-seg-btn').forEach((btn) => {
       const active = btn.dataset.tab === tab;
-      btn.disabled = !hasVillager && !active;
+      btn.disabled = false;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
     });

@@ -6,19 +6,40 @@ import { MAP_SIZES } from './lobby-roster.js';
 import { hudIcon } from './svg-icons.js';
 import './multiplayer-lobby.css';
 
-type EntryRequest = Extract<ClientNetMessage, { type: 'create_room' | 'join_room' }>;
+type EntryRequest = Extract<ClientNetMessage, { type: 'create_room' | 'join_room' | 'reconnect_room' }>;
 interface RoomActions {
   connect(address: string, request: EntryRequest): void;
   send(message: ClientNetMessage): void;
   leave(): void;
 }
-const defaultAddress = 'ws://127.0.0.1:8787';
+export const defaultRelayAddress = () => `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/mp`;
+const sessionKey = 'empire.mp.session';
+interface SavedSession {
+  address: string; roomCode: string; seatIndex: number; reconnectToken: string; playerName: string; savedAt: number;
+}
+function relayUrl(address: string): URL | undefined {
+  try {
+    const url = new URL(address);
+    if (['ws:', 'wss:'].includes(url.protocol) && !url.hash && !url.username && !url.password) return url;
+  } catch { /* Invalid or partial form input. */ }
+}
+function recentSession(): SavedSession | undefined {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(sessionKey) ?? 'null') as SavedSession | null;
+    const age = Date.now() - (s?.savedAt ?? NaN);
+    if (s && typeof s.address === 'string' && relayUrl(s.address) && typeof s.roomCode === 'string' && /^[A-Z0-9]{6}$/.test(s.roomCode)
+      && typeof s.reconnectToken === 'string' && s.reconnectToken.length >= 8 && s.reconnectToken.length <= 128
+      && typeof s.playerName === 'string' && s.playerName.trim() && Number.isInteger(s.seatIndex) && s.seatIndex >= 0 && s.seatIndex < 8
+      && Number.isFinite(s.savedAt) && age >= 0 && age < 30 * 60_000) return s;
+  } catch { /* Unavailable storage or an incomplete session cannot be resumed. */ }
+}
 const difficulties = { casual: '休闲', standard: '标准', hard: '困难', grandmaster: '宗师' };
 const labels = {
   mapSize: '地图尺寸', templateId: '战场地图', victoryMode: '胜利条件', spawnLayout: '出生分布',
   startingAge: '起始时代', startingResourcesMode: '起始资源', revealMode: '地图探索',
   maxPopulationCap: '人口上限', treatyMinutes: '停战期', seed: '地图种子',
   seasonsEnabled: '动态四季', diplomacyLocked: '锁定外交',
+  lockTeams: '房主分配队伍', adaptiveSync: '自适应延迟同步', reconnectGraceSec: '断线等待宽限',
 } satisfies Partial<Record<keyof NetRoomConfig, string>>;
 type Rule = keyof typeof labels;
 
@@ -104,6 +125,12 @@ export class MultiplayerLobby {
   private room?: NetRoomState;
   private localSeat = -1;
   private rows: HTMLElement[] = [];
+  private address = '';
+  private attemptedEntry = false;
+  private get isHost(): boolean {
+    return !!this.room?.seats.some(s => s.seatIndex === this.localSeat && s.occupant === 'human'
+      && s.connected !== false && s.clientId === this.room?.hostClientId);
+  }
 
   constructor(private readonly registry: ContentRegistry, private readonly actions: RoomActions) {
     this.dialog.innerHTML = `
@@ -113,8 +140,11 @@ export class MultiplayerLobby {
           <button class="campaign-close" type="button" aria-label="关闭联机房间" data-tip-title="关闭" data-tip-key="Esc">${hudIcon('close')}</button>
         </header>
         <div class="mp-content">
-          <div id="mp-feedback" role="status" hidden><span></span> <small hidden>在项目目录运行 <code>pnpm mp:server</code> 启动本地房间服。</small></div>
+          <div id="mp-feedback" role="status" hidden><span></span> <small hidden>在项目目录运行 <code>pnpm mp:server</code> 启动本地房间服。</small>
+            <input id="mp-copy-text" aria-label="待复制内容" readonly hidden></div>
           <form id="mp-entry">
+            <section id="mp-recovery" hidden><div class="mp-recovery-copy"><strong>恢复中断联机对局</strong><small></small></div>
+              <div class="mp-recovery-actions"><button type="button" id="mp-reconnect">立即重连</button><button type="button" id="mp-ignore">忽略</button></div></section>
             <div class="mp-identity">
               <label>玩家昵称<input id="mp-name" required maxlength="24" autocomplete="nickname"></label>
               <label>房间服务器<input id="mp-address" required spellcheck="false" autocomplete="url" inputmode="url"></label>
@@ -127,9 +157,11 @@ export class MultiplayerLobby {
             </div>
           </form>
           <div id="mp-room" hidden>
-            <div class="mp-room-head"><div><span>房间码</span><button id="mp-room-code" type="button" data-tip-title="复制房间码" data-tip="点击复制房间码发送给战友"></button></div><small id="mp-occupancy"></small></div>
+            <div class="mp-room-head"><div class="mp-room-code-group"><span>房间码</span><button id="mp-room-code" type="button" data-tip-title="复制房间码" data-tip="点击复制房间码发送给战友"></button>
+              <button id="mp-invite" type="button">复制邀请链接</button></div><small id="mp-occupancy"></small><span class="mp-role-badge" id="mp-role"></span></div>
             <div class="mp-room-columns">
-              <section class="mp-roster"><h3>参战席位</h3><div id="mp-seats"></div></section>
+              <section class="mp-roster"><div class="mp-roster-head"><h3>参战席位</h3><label>房间容量<select id="mp-resize"></select></label></div>
+                <p id="mp-seat-permission" class="mp-permission" hidden></p><div id="mp-seats"></div></section>
               <section class="mp-chat"><h3>房间聊天</h3><div role="log" aria-label="聊天记录" id="mp-chat-log"></div>
                 <form id="mp-chat-form"><input id="mp-chat-input" aria-label="聊天消息" placeholder="输入消息…" maxlength="160" autocomplete="off">
                   <button type="submit" id="mp-chat-send">发送</button></form>
@@ -137,7 +169,7 @@ export class MultiplayerLobby {
             </div>
             <figure class="mp-map-card"><div class="mp-chart"></div><figcaption>
               <h3></h3><p></p><small></small></figcaption></figure>
-            <details id="mp-rules"><summary>开局规则 <span id="mp-map-summary"></span></summary><fieldset class="mp-rules-grid"></fieldset></details>
+            <details id="mp-rules" open><summary>开局规则 <span id="mp-map-summary"></span><span id="mp-rule-role" class="mp-role-badge"></span></summary><fieldset class="mp-rules-grid"></fieldset></details>
           </div>
         </div>
         <footer id="mp-footer" hidden><button id="mp-leave" type="button">离开房间</button><span id="mp-readiness"></span>
@@ -145,8 +177,13 @@ export class MultiplayerLobby {
       </section>`;
     this.get('.campaign-close').onclick = () => this.close();
     const seatCount = this.get<HTMLSelectElement>('#mp-seat-count');
-    for (let n = 2; n <= 8; n++) seatCount.add(new Option(`${n} 席`, String(n)));
+    const resize = this.get<HTMLSelectElement>('#mp-resize');
+    for (const select of [seatCount, resize]) for (let n = 2; n <= 8; n++) select.add(new Option(`${n} 席`, String(n)));
+    resize.onchange = () => {
+      if (this.isHost && !resize.selectedOptions[0]?.disabled) actions.send({ type: 'resize_room', seatCount: Number(resize.value) });
+    };
     const name = this.get<HTMLInputElement>('#mp-name'), address = this.get<HTMLInputElement>('#mp-address');
+    const defaultAddress = defaultRelayAddress();
     address.value = defaultAddress;
     name.value = '指挥官';
     try {
@@ -164,12 +201,25 @@ export class MultiplayerLobby {
       this.enter(join, name, address, code, Number(seatCount.value));
     };
     this.get('#mp-leave').onclick = () => this.close();
-    this.get('#mp-room-code').onclick = () => { void this.copyCode(); };
+    this.get('#mp-room-code').onclick = () => { void this.copy(false); };
+    this.get('#mp-invite').onclick = () => { void this.copy(true); };
+    this.get('#mp-reconnect').onclick = () => {
+      const saved = this.refreshRecovery();
+      if (!saved) { this.notice('恢复凭据已过期，请凭房间码重新加入。'); return; }
+      name.value = saved.playerName; address.value = saved.address;
+      this.connect(saved.address, { type: 'reconnect_room', roomCode: saved.roomCode, reconnectToken: saved.reconnectToken });
+    };
+    this.get('#mp-ignore').onclick = () => {
+      try { sessionStorage.removeItem(sessionKey); } catch { /* Storage may be unavailable. */ }
+      this.get('#mp-recovery').hidden = true;
+    };
     this.get('#mp-ready').onclick = () => {
       const seat = this.room?.seats.find(s => s.seatIndex === this.localSeat);
-      if (seat) actions.send({ type: 'update_seat', seatIndex: seat.seatIndex, ready: !seat.ready });
+      if (seat?.occupant === 'human' && !this.isHost) actions.send({ type: 'update_seat', seatIndex: seat.seatIndex, ready: !seat.ready });
     };
-    this.get('#mp-start').onclick = () => actions.send({ type: 'start_match' });
+    this.get('#mp-start').onclick = () => {
+      if (this.isHost && !this.get<HTMLButtonElement>('#mp-start').disabled) actions.send({ type: 'start_match' });
+    };
     this.get<HTMLFormElement>('#mp-chat-form').onsubmit = event => {
       event.preventDefault();
       const input = this.get<HTMLInputElement>('#mp-chat-input');
@@ -190,6 +240,7 @@ export class MultiplayerLobby {
       revealMode: Object.entries({ normal: '标准迷雾', explored: '已探索', visible: '全图可见' }),
       maxPopulationCap: [100, 150, 200, 250, 300].map(n => [n, String(n)]),
       treatyMinutes: [[0, '关闭'], [5, '5 分钟'], [10, '10 分钟']],
+      reconnectGraceSec: [[0, '关闭'], [15, '15 秒'], [30, '30 秒'], [60, '60 秒']],
     };
     const fieldset = this.get<HTMLFieldSetElement>('.mp-rules-grid');
     for (const key of Object.keys(labels) as Rule[]) {
@@ -201,7 +252,7 @@ export class MultiplayerLobby {
       else if (input instanceof HTMLInputElement) input.type = key === 'seed' ? 'number' : 'checkbox';
       input.dataset.rule = key;
       input.onchange = () => {
-        if (!this.room) return;
+        if (!this.room || !this.isHost) return;
         if (input instanceof HTMLInputElement && input.type === 'number' &&
           (!input.value || !Number.isSafeInteger(input.valueAsNumber))) { input.value = String(this.room.config[key]); return; }
         const value = input instanceof HTMLInputElement && input.type === 'checkbox' ? input.checked
@@ -237,11 +288,7 @@ export class MultiplayerLobby {
   private enter(join: boolean, name: HTMLInputElement, address: HTMLInputElement, code: HTMLInputElement, seatCount: number) {
     const playerName = name.value.trim();
     if (!playerName) { this.error('请输入玩家昵称。'); name.focus(); return; }
-    let url: URL;
-    try {
-      url = new URL(address.value.trim());
-      if (!['ws:', 'wss:'].includes(url.protocol) || url.hash) throw new Error();
-    } catch { this.error('请输入 ws:// 或 wss:// 开头的房间服务器地址。'); address.focus(); return; }
+    if (!relayUrl(address.value.trim())) { this.error('请输入有效的 ws:// 或 wss:// 房间服务器地址。'); address.focus(); return; }
     const roomCode = code.value.trim().toUpperCase();
     if (join && !/^[A-Z0-9]{6}$/.test(roomCode)) {
       this.error('请输入 6 位字母或数字房间码。');
@@ -250,11 +297,22 @@ export class MultiplayerLobby {
     }
     try { localStorage.setItem('empire.mp.address', address.value.trim()); localStorage.setItem('empire.mp.name', playerName); }
     catch { /* The connection is independent of storage. */ }
-    this.busy(true);
-    this.notice('正在联系房间服…');
-    this.actions.connect(address.value.trim(), join ? { type: 'join_room', roomCode, playerName } : { type: 'create_room', playerName, seatCount });
+    this.connect(address.value.trim(), join ? { type: 'join_room', roomCode, playerName } : { type: 'create_room', playerName, seatCount });
   }
 
+  private connect(address: string, request: EntryRequest) {
+    this.address = address;
+    this.attemptedEntry = true;
+    this.busy(true);
+    this.notice(request.type === 'reconnect_room' ? '正在恢复联机对局…' : '正在联系房间服…');
+    this.actions.connect(address, request);
+  }
+  private refreshRecovery() {
+    const saved = recentSession();
+    this.get('#mp-recovery').hidden = !saved;
+    this.get('#mp-recovery small').textContent = saved ? `房间 ${saved.roomCode} · ${saved.playerName}` : '';
+    return saved;
+  }
   private busy(busy: boolean) {
     for (const button of this.dialog.querySelectorAll<HTMLButtonElement>('#mp-entry button')) button.disabled = busy;
   }
@@ -263,9 +321,11 @@ export class MultiplayerLobby {
     feedback.hidden = !text;
     feedback.querySelector('span')!.textContent = text;
     feedback.querySelector('small')!.hidden = !guide;
+    this.get('#mp-copy-text').hidden = true;
   }
-  private close() { this.actions.leave(); this.hide(); }
+  private close() { if (this.room || this.attemptedEntry) this.actions.leave(); this.hide(); }
   show() {
+    if (!this.room) this.refreshRecovery();
     if (!this.dialog.open) {
       this.dialog.tabIndex = -1;
       this.dialog.showModal();
@@ -274,6 +334,7 @@ export class MultiplayerLobby {
   }
   hide() {
     if (this.dialog.open) this.dialog.close();
+    this.attemptedEntry = false;
     this.resetRoom();
     this.notice();
   }
@@ -285,25 +346,38 @@ export class MultiplayerLobby {
     this.get('#mp-chat-log').replaceChildren();
     this.get('#mp-entry').hidden = false;
     this.get('#mp-room').hidden = this.get('#mp-footer').hidden = true;
-    this.get<HTMLDetailsElement>('#mp-rules').open = false;
+    this.get<HTMLDetailsElement>('#mp-rules').open = true;
+    this.refreshRecovery();
     this.busy(false);
   }
   error(message: string, disconnected = false) {
     if (!this.dialog.open) return;
-    if (disconnected) this.resetRoom();
+    if (disconnected) { this.attemptedEntry = false; this.resetRoom(); }
     this.busy(false);
-    this.notice(message, disconnected && !message.includes('pnpm mp:server'));
+    const embedded = relayUrl(this.address)?.href === defaultRelayAddress();
+    const hasStartupHint = message.includes('pnpm mp:server');
+    this.notice(embedded && hasStartupHint ? '暂时无法连接内置房间服，请稍后重试。' : message,
+      disconnected && !embedded && !hasStartupHint);
   }
-  private async copyCode() {
+  private async copy(invite: boolean) {
     if (!this.room) return;
+    const code = this.room.roomCode;
+    const link = new URL(location.pathname, location.origin);
+    link.searchParams.set('room', code);
+    const address = this.address || this.get<HTMLInputElement>('#mp-address').value;
+    // A reverse proxy with a custom WebSocket path also needs its endpoint preserved.
+    if (relayUrl(address)?.href !== defaultRelayAddress()) link.searchParams.set('mp', address);
+    const text = invite ? link.href : code;
+    const success = invite ? '邀请链接已复制，朋友点开即可入房。' : '房间码已复制，可发给战友。';
     try {
-      await navigator.clipboard.writeText(this.room.roomCode);
-      this.notice('房间码已复制，可发给战友。');
+      await navigator.clipboard.writeText(text);
+      if (this.room?.roomCode === code) this.notice(success);
     } catch {
-      const selection = window.getSelection(), range = document.createRange();
-      range.selectNodeContents(this.get('#mp-room-code'));
-      selection?.removeAllRanges(); selection?.addRange(range);
-      this.notice('已选中房间码，按 Ctrl+C 复制。');
+      if (this.room?.roomCode !== code) return;
+      this.notice('内容已选中，可按 Ctrl+C 或长按复制。');
+      const field = this.get<HTMLInputElement>('#mp-copy-text');
+      field.value = text; field.hidden = false; field.focus(); field.select();
+      if (document.execCommand?.('copy')) this.notice(success);
     }
   }
   chat(senderName: string, text: string) {
@@ -320,21 +394,29 @@ export class MultiplayerLobby {
     const row = document.createElement('div');
     row.className = 'mp-seat';
     row.dataset.seat = String(index);
-    row.innerHTML = `<span class="mp-num">${index + 1}</span><div class="mp-player"><b></b><small></small></div>
+    row.innerHTML = `<span class="mp-num">${index + 1}</span><div class="mp-player"><b></b><small><span class="mp-seat-status"></span>
+      <span class="mp-rtt" hidden></span><span class="mp-disconnected" hidden>已掉线</span></small></div>
       <select data-seat-field="occupant" aria-label="${index + 1} 号席位类别"></select>
       <select data-seat-field="civId" aria-label="${index + 1} 号玩家文明"></select>
       <select data-seat-field="team" aria-label="${index + 1} 号玩家队伍"></select>
-      <select data-seat-field="aiDifficulty" aria-label="${index + 1} 号 AI 强度"></select>`;
+      <select data-seat-field="aiDifficulty" aria-label="${index + 1} 号 AI 强度"></select>
+      <div class="mp-seat-actions" hidden><button type="button" data-action="transfer">设为房主</button><button type="button" data-action="kick">请出</button></div>`;
     const [occupant, civ, team, difficulty] = [...row.querySelectorAll('select')] as [HTMLSelectElement, HTMLSelectElement, HTMLSelectElement, HTMLSelectElement];
     options(occupant, [['human', '真人'], ['open', '空位'], ['ai', 'AI']]);
     occupant.options[0]!.disabled = true;
     options(civ, this.civs);
-    options(team, [[0, '第 1 队'], [1, '第 2 队'], [2, '第 3 队'], [3, '第 4 队']]);
+    options(team, Array.from({ length: 8 }, (_, i) => [i, `第 ${i + 1} 队`] as const));
     options(difficulty, Object.entries(difficulties));
     row.onchange = event => {
-      if (!(event.target instanceof HTMLSelectElement)) return;
+      if (!(event.target instanceof HTMLSelectElement) || event.target.disabled || !row.isConnected) return;
       const key = event.target.dataset.seatField!;
       this.actions.send({ type: 'update_seat', seatIndex: index, [key]: key === 'team' ? Number(event.target.value) : event.target.value });
+    };
+    row.onclick = event => {
+      const action = (event.target as Element).closest<HTMLButtonElement>('button[data-action]');
+      const target = this.room?.seats.find(s => s.seatIndex === index);
+      if (!action || action.disabled || !this.isHost || index === this.localSeat || target?.occupant !== 'human') return;
+      this.actions.send({ type: action.dataset.action === 'transfer' ? 'transfer_host' : 'kick_seat', seatIndex: index });
     };
     this.get('#mp-seats').append(row);
     return row;
@@ -343,47 +425,78 @@ export class MultiplayerLobby {
   private syncSeat(seat: NetSeatState, host: boolean) {
     const row = this.rows[seat.seatIndex] ??= this.makeSeat(seat.seatIndex);
     const self = this.localSeat === seat.seatIndex;
-    const hostSeat = seat.clientId === this.room!.hostClientId;
+    const human = seat.occupant === 'human', hostSeat = human && seat.clientId === this.room!.hostClientId;
+    const locked = this.room!.config.lockTeams !== false;
     row.classList.toggle('mp-self', self);
     row.querySelector('b')!.textContent = seat.occupant === 'human' ? seat.name : seat.occupant === 'ai' ? 'AI 副官' : '等待加入';
-    row.querySelector('small')!.textContent = seat.occupant === 'human'
+    row.querySelector('.mp-seat-status')!.textContent = human
       ? [self && '你', hostSeat ? '房主' : seat.ready ? '已准备 ✓' : '未准备'].filter(Boolean).join(' · ')
-      : seat.occupant === 'ai' ? '电脑席位' : '开放席位';
+      : seat.aiReplaced ? 'AI 接管' : seat.occupant === 'ai' ? '电脑席位' : '开放席位';
+    row.querySelector<HTMLElement>('.mp-disconnected')!.hidden = !(seat.aiReplaced || (human && seat.connected === false));
+    const rtt = row.querySelector<HTMLElement>('.mp-rtt')!;
+    rtt.hidden = !human || seat.connected === false;
+    rtt.textContent = seat.rttMs === undefined ? '测速中' : `${seat.rttMs} ms`;
+    rtt.dataset.tone = seat.rttMs === undefined ? '' : seat.rttMs > 220 ? 'poor' : seat.rttMs > 120 ? 'fair' : 'good';
+    row.querySelector<HTMLElement>('.mp-seat-actions')!.hidden = !(host && human && !self);
+    for (const button of row.querySelectorAll<HTMLButtonElement>('[data-action]')) button.disabled = seat.connected === false;
     for (const field of row.querySelectorAll('select')) {
       const key = field.dataset.seatField as 'occupant' | 'civId' | 'team' | 'aiDifficulty';
-      if (key === 'team') {
-        const inherited = field.options[4];
-        if (inherited && inherited.value !== String(seat.team)) inherited.remove();
-        if (seat.team >= 4 && !field.options[4]) field.add(new Option(`第 ${seat.team + 1} 队`, String(seat.team)));
-      }
       field.value = String(seat[key]);
-      field.disabled = key === 'occupant' ? !host || seat.occupant === 'human'
+      field.disabled = key === 'team' ? !(host || (self && human && !locked))
+        : key === 'occupant' ? !host || human
         : key === 'aiDifficulty' ? !host || seat.occupant !== 'ai'
-        : !(self || (host && seat.occupant !== 'human'));
+        : !(self || (host && !human));
+      field.title = key === 'team' && field.disabled && locked ? '由房主统一分配队伍'
+        : field.disabled && !human ? 'AI 与空位仅房主可改' : '';
       field.hidden = key === 'aiDifficulty' && seat.occupant !== 'ai';
     }
   }
 
   sync(room: NetRoomState, yourSeatIndex: number) {
     if (!this.dialog.open || room.phase !== 'lobby') return;
-    if (this.room?.roomCode !== room.roomCode) this.resetRoom();
+    const entering = this.room?.roomCode !== room.roomCode;
+    const oldConfig = this.room?.config;
+    if (entering) { this.resetRoom(); this.notice(); }
     this.room = room;
     this.preview(room.config, room.seats);
     this.localSeat = yourSeatIndex;
     this.busy(false);
-    this.notice();
     this.get('#mp-entry').hidden = true;
     this.get('#mp-room').hidden = this.get('#mp-footer').hidden = false;
     const local = room.seats.find(s => s.seatIndex === yourSeatIndex);
-    const host = local?.clientId === room.hostClientId;
+    const host = this.isHost, locked = room.config.lockTeams !== false;
+    this.get('#mp-room').dataset.role = host ? 'host' : 'member';
+    this.get('#mp-role').textContent = host ? '♛ 房主主控' : locked ? '成员视图 · 规则与队伍由房主控制' : '成员视图 · 队伍自选';
+    this.get('#mp-rule-role').textContent = host ? '♛ 房主主控' : '成员只读 · 仅房主可改';
+    const permission = this.get('#mp-seat-permission');
+    permission.hidden = host;
+    permission.textContent = `容量与 AI 席位仅房主可改 · ${locked ? '由房主统一分配队伍' : '可自行选择队伍'}`;
+    const resize = this.get<HTMLSelectElement>('#mp-resize');
+    resize.value = String(room.seats.length); resize.disabled = !host;
+    resize.title = host ? '缩容时须保留已入座的真人' : '房间容量仅房主可改';
+    for (const option of resize.options) option.disabled = room.seats.some(s => s.occupant === 'human' && s.seatIndex >= Number(option.value));
     this.get('#mp-room-code').textContent = room.roomCode;
     this.get('#mp-occupancy').textContent = `${room.seats.filter(s => s.occupant === 'human').length} 位真人 · ${room.seats.length} 席`;
+    for (const row of this.rows.splice(room.seats.length)) row.remove();
     for (const seat of room.seats) this.syncSeat(seat, host);
     this.get<HTMLFieldSetElement>('.mp-rules-grid').disabled = !host;
     for (const control of this.dialog.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-rule]')) {
       const key = control.dataset.rule as Rule;
+      // Incoming ping updates must not replace a host's partially typed seed.
+      if (host && !entering && control === document.activeElement && oldConfig?.[key] === room.config[key]) continue;
       if (control instanceof HTMLInputElement && control.type === 'checkbox') control.checked = Boolean(room.config[key]);
-      else control.value = String(room.config[key]);
+      else {
+        const value = String(room.config[key]);
+        if (control instanceof HTMLSelectElement) {
+          const custom = control.querySelector<HTMLOptionElement>('option[data-current]');
+          if (custom && custom.value !== value) custom.remove();
+          if (!Array.from(control.options).some(o => o.value === value)) {
+            const option = new Option(key === 'reconnectGraceSec' ? value + ' 秒' : value, value);
+            option.dataset.current = ''; control.add(option);
+          }
+        }
+        control.value = value;
+      }
     }
     const mapName = this.registry.mapTemplates.get(room.config.templateId)?.displayName
       ?? this.get<HTMLSelectElement>('select[data-rule="templateId"]').selectedOptions[0]?.text

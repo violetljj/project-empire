@@ -2,6 +2,7 @@
 
 from math import cos, pi, sin
 from pathlib import Path
+from random import Random
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -87,6 +88,82 @@ def reed_roof(g,x,y,z):
             g.stick((x-side*.018,yy-.047,top),(x+side*.111,yy+.029,top-.111),.019,'oak',n=4)
 
 
+def cottage_thatch(g,x,y):
+    """Combed reed sheaves in four overlapping sweeps with a double hazel ridge."""
+    rng=Random(1739)
+    rise=.73
+    for side in (-1,1):
+        def surface(t,u,h):
+            return (x+side*.700*t,y+.705*u,.80+rise*(1-t)+.034*sin(t*pi)+h)
+        core=[surface(t,u,0) for t,u in ((0,-1),(0,1),(1,1),(1,-1))]
+        g.rings([[(a,b,c-.045) for a,b,c in core],core],'strawshade')
+        for row in range(4):
+            upper=row/4
+            edges=[-1]+[-1+2*(i+.5*(row%2))/31 for i in range(31) if i+.5*(row%2)>0]+[1]
+            for lo,hi in zip(edges,edges[1:]):
+                head=upper-.016 if row else 0
+                toe=upper+.253+rng.uniform(-.006,.009)
+                middle=(lo+hi)/2
+                shade=rng.choice(('straw','straw','straw','wheat','rush'))
+                pts=[surface(t,u,level) for t,h in ((head,.016),(head+.13,.035),(toe,.050))
+                     for u,level in ((lo,h),(middle,h+.009),(hi,h))]
+                pts.extend(surface(toe+.004,u,.003) for u in (lo,middle,hi))
+                g.solid(pts,[(0,1,4,3),(1,2,5,4),(3,4,7,6),(4,5,8,7),
+                             (6,7,10,9),(7,8,11,10)],[shade]*4+['strawshade']*2)
+                # Convex split reeds give the clap of each course its cut fringe.
+                for j in range(5):
+                    u=lo+(hi-lo)*(j+.5)/5
+                    shift=rng.uniform(-.003,.003)
+                    w=(hi-lo)*rng.uniform(.045,.078)
+                    end=toe+rng.uniform(.006,.034)
+                    tip=surface(end,u+shift,.015)
+                    fiber=[surface(t,axis+offset,h+height) for t,axis,h in
+                           ((head+.038,u,.022),(head+.135,u+shift/2,.042),(toe-.012,u+shift,.055))
+                           for offset,height in ((-w,0),(0,.003),(w,0))]
+                    g.solid(fiber+[tip],[(0,1,4,3),(1,2,5,4),(3,4,7,6),(4,5,8,7),
+                                         (6,7,9),(7,8,9)],rng.choice(('straw','rush','wheat')))
+        for along in (-1.005,1.005):
+            g.stick(surface(0,along,-.021),surface(1,along,-.026),.047,'wood',n=7)
+    for offset in (-.035,.035):
+        g.stick((x+offset,y-.72,1.564),(x+offset,y+.72,1.564),.062,'oak',n=10)
+    for j in range(10):
+        start=y-.704+j*.139
+        for direction in (-1,1):
+            chain=[(x+direction*.081*cos(pi*t),start+.145*t,1.55+.072*sin(pi*t))
+                   for t in (0,.18,.38,.60,.82,1)]
+            for a,b in zip(chain,chain[1:]):
+                g.stick(a,b,.016,'cord',n=6)
+    for v in (-.71,.71):
+        for s in (-1,1):
+            g.stick((x-s*.071,y+v,1.519),(x+s*.042,y+v,1.648),.036,'oak',n=7)
+
+
+def cottage_masonry(g,x,y):
+    """Split fieldstones around the footings and an open, battered rubble flue."""
+    rng=Random(9811)
+    tones=('mossstone','ashlar','stone','ashlar','creamstone')
+    def courses(cx,cy,z,w,d,h,rows,count):
+        for side,(span,reach) in enumerate(((w,d),(d,w))*2):
+            face=Joinery()
+            for row in range(rows):
+                offsets=[0]+[(n+.47*(row%2))/count for n in range(count) if n+.47*(row%2)>0]+[1]
+                for a,b in zip(offsets,offsets[1:]):
+                    width=span*(b-a)
+                    face.bevel_box(span*((a+b-1)*.5),-.006+rng.uniform(-.008,.005),
+                                   row*h/rows,width-.003,.053,h/rows-.002,
+                                   rng.choice(tones),min(.023,width*.19))
+            angle=side*pi/2
+            place(g,face,cx+sin(angle)*reach/2,cy-cos(angle)*reach/2,z,angle)
+    courses(x,y,.083,1.16,1.225,.159,2,9)
+    cx,cy=x+.323,y+.391
+    clipped(g,cx,cy,1.11,.159,.187,.478,'mortar',.015)
+    courses(cx,cy,1.124,.159,.187,.51,8,2)
+    g.box(cx,cy,1.623,.154,.177,.007,'dusk')
+    for side in (-1,1):
+        g.bevel_box(cx+.090*side,cy,1.633,.054,.240,.043,'creamstone',.009)
+        g.bevel_box(cx,cy+.092*side,1.633,.145,.054,.043,'ashlar',.009)
+
+
 def cottage(g):
     cx,cy=-.136,.108
     fy=cy-.610
@@ -101,11 +178,14 @@ def cottage(g):
         for yy in (cy-.49,cy+.51):
             g.stick((xx+side*.025,yy,.183),(xx+side*.017,yy,.812),.084,'wood',n=5)
         yy=cy+side*.607
-        g.front([(cx-.567,.78),(cx+.567,.78),(cx,1.25)],yy-.013,.034,'sap')
-        for offset in (-.418,-.271,-.124,.022,.171,.319,.473):
-            g.box(cx+offset,yy+side*.023,.791,.013,.015,.443*(1-abs(offset)/.565),'wood')
+        g.front([(cx-.567,.78),(cx+.567,.78),(cx,1.497)],yy-.013,.034,'wood')
+        for layer in range(7):
+            z=.84+layer*.085
+            half=.56*(1-(z-.80)/.73)
+            g.stick((cx-half,yy+side*.019,z),(cx+half,yy+side*.019,z),.099,'oak',n=9)
         g.stick((cx-.56,yy+side*.030,.801),(cx+.56,yy+side*.030,.801),.080,'wood')
-    reed_roof(g,cx,cy,.807)
+    cottage_thatch(g,cx,cy)
+    cottage_masonry(g,cx,cy)
     g.box(cx,fy,.174,1.078,.042,.584,'oak')
     for j in range(6):
         z=.213+j*.093
@@ -118,7 +198,7 @@ def cottage(g):
     side_window=Joinery()
     casement(side_window,0,0,0,.262,.231,True)
     place(g,side_window,cx+.589,cy+.10,.411,pi/2)
-    crest_banner(g,cx+.015,fy-.106,.873,.183,.196)
+    crest_banner(g,cx+.046,fy-.122,.690,.124,.218)
 
     # A ragged planked hood shelters the threshold.
     for i in range(6):
@@ -129,7 +209,7 @@ def cottage(g):
                 'wood' if i%3==0 else 'sap')
     for x in (cx-.351,cx-.025):
         g.stick((x,fy-.063,.520),(x,fy-.164,.661),.035,'wood')
-    log_stack(g,.663,-.16)
+    log_stack(g,cx+.318,-.630)
     doorstep(g,cx-.185)
     barrel(g,-.735,-.29,.082,.092,.215)
 
@@ -263,7 +343,7 @@ def build_mesh(name,recipe):
     paints=royal_palette()
     paints['cord']=paints['linen']
     obj=g.object(name,paints,ao=True)
-    finish_pbr(obj,[PROFILE[tag] for tag in g.materials])
+    finish_pbr(obj,[PROFILE[tag] for tag in g.materials],texture_size=1024)
     return obj
 
 

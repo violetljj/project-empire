@@ -300,7 +300,7 @@ describe('M13 seasons, skirmish options and analytics', () => {
       map.placements.length = 0;
       map.playerStarts = [{ playerIndex: 0, tileX: 6, tileY: 6 }, { playerIndex: 1, tileX: 29, tileY: 29 }];
     }, players.map(p => ({ ...p, civId: p.playerId ? 'solaris_dominion' : 'aurelian_empire' })));
-    for (const [age, minimum, houses] of [['feudal', 5, 2], ['castle', 8, 2], ['imperial', 11, 3]] as const) {
+    for (const [age, minimum, houses] of [['feudal', 6, 2], ['castle', 9, 2], ['imperial', 12, 3]] as const) {
       const sim = make(age), p = sim.players.get(0)!;
       const count = (id: string, owner = 0) => sim.entities.roster.liveEntities.filter(e =>
         e.ownerId === owner && e.defId === id && e.isComplete).length;

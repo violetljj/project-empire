@@ -1,4 +1,5 @@
 import { TEAM_COLORS } from '@empire/contracts';
+import type { ToastTone } from '../app/game-state.js';
 import './mp-chat-bar.css';
 
 const calls = [
@@ -13,7 +14,7 @@ export function formatChatText(text: string): string {
   return call ? `${call[0]} · ${call[2]}` : text;
 }
 
-/** Created for one live match. The relay echo is the only source of displayed chat. */
+/** A single match feed for relay chat and local session notices. */
 export class MpChatBar {
   private readonly root = document.createElement('div');
   private readonly feed = document.createElement('div');
@@ -109,11 +110,21 @@ export class MpChatBar {
   }
 
   showMessage(sender: string, text: string, seat: number): void {
+    if (seat === -1) { this.showSystem(text); return; }
+    this.appendLine(sender, text, TEAM_COLORS[seat] ?? 'var(--gold)');
+  }
+
+  showSystem(text: string, tone: ToastTone = 'info'): void {
+    this.appendLine('系统', text, 'var(--system-ink)', tone);
+  }
+
+  private appendLine(label: string, text: string, accent: string, tone?: ToastTone): void {
     const line = document.createElement('p');
     const from = document.createElement('strong');
     line.className = 'mp-field-message';
-    line.style.setProperty('--speaker-color', TEAM_COLORS[seat] ?? 'var(--gold)');
-    from.textContent = sender;
+    line.style.setProperty('--speaker-color', accent);
+    if (tone) line.dataset.systemTone = tone;
+    from.textContent = label;
     line.append(from, document.createTextNode(text));
     this.feed.append(line);
     this.feed.scrollTop = this.feed.scrollHeight;

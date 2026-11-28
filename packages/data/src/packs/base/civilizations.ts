@@ -11,9 +11,9 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     englishName: 'Kingdom of Aegis',
     tagline: '骑士修会堂向周边农田征收什一税产金，烽火一燃，铁骑出城。',
     archStyle: 'west_europe',
-    startingResources: { food: 225, wood: 200, gold: 100, stone: 200 },
+    startingResources: { food: 325, wood: 300, gold: 150, stone: 200 },
     startingUnits: [
-      { defId: 'villager', count: 3 },
+      { defId: 'villager', count: 4 },
       { defId: 'scout_cavalry', count: 1 },
     ],
     modifiers: [
@@ -44,14 +44,14 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     englishName: 'Khanate of the Steppe',
     tagline: '大汗敖包自动繁育羊群并提供高人口，游牧轻弓骑奔袭掠城。',
     archStyle: 'steppe_nomad',
-    startingResources: { food: 200, wood: 175, gold: 100, stone: 200 },
+    startingResources: { food: 300, wood: 275, gold: 150, stone: 200 },
     startingUnits: [
-      { defId: 'villager', count: 3 },
+      { defId: 'villager', count: 4 },
       { defId: 'scout_cavalry', count: 1 },
     ],
     modifiers: [
-      { id: 'steppe_yurt_pop', target: { defIds: ['house'] }, stat: 'populationProvided', op: 'set', value: 8 },
-      { id: 'steppe_pasture_pop', target: { defIds: ['ovoo_pasture'] }, stat: 'populationProvided', op: 'set', value: 12 },
+      { id: 'steppe_yurt_pop', target: { defIds: ['house'] }, stat: 'populationProvided', op: 'add', value: 3 },
+      { id: 'steppe_pasture_pop', target: { defIds: ['ovoo_pasture'] }, stat: 'populationProvided', op: 'set', value: 17 },
       { id: 'steppe_cav_speed', target: { tags: ['cavalry'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.1 },
     ],
     hooks: [
@@ -72,11 +72,11 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     id: 'xuanyao_dynasty',
     displayName: '玄曜皇朝',
     englishName: 'Xuanyao Dynasty',
-    tagline: '五村起家，司天观星台汇聚宫城百业收税，连弩齐发横扫战场。',
+    tagline: '六村起家，司天观星台汇聚宫城百业收税，连弩齐发横扫战场。',
     archStyle: 'east_asia',
-    startingResources: { food: 135, wood: 175, gold: 100, stone: 200 },
+    startingResources: { food: 235, wood: 275, gold: 150, stone: 200 },
     startingUnits: [
-      { defId: 'villager', count: 5 },
+      { defId: 'villager', count: 6 },
       { defId: 'scout_cavalry', count: 1 },
     ],
     modifiers: [
@@ -102,9 +102,9 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     englishName: 'Crescent Sultanate',
     tagline: '绿洲大巴扎自成商路枢纽，骆驼骑兵护送驼铃运回黄金与口粮。',
     archStyle: 'desert_oasis',
-    startingResources: { food: 200, wood: 225, gold: 150, stone: 200 },
+    startingResources: { food: 300, wood: 325, gold: 200, stone: 200 },
     startingUnits: [
-      { defId: 'villager', count: 3 },
+      { defId: 'villager', count: 4 },
       { defId: 'scout_cavalry', count: 1 },
     ],
     modifiers: [
@@ -132,9 +132,9 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     englishName: 'Jarldom of Frostwolf',
     tagline: '英灵长厅激发战歌狂潮，步兵可直接构筑前线兵营与哨塔，以战养战。',
     archStyle: 'nordic_viking',
-    startingResources: { food: 200, wood: 200, gold: 100, stone: 150 },
+    startingResources: { food: 300, wood: 300, gold: 150, stone: 150 },
     startingUnits: [
-      { defId: 'villager', count: 3 },
+      { defId: 'villager', count: 4 },
       { defId: 'militia', count: 2 },
     ],
     modifiers: [
@@ -164,9 +164,9 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     englishName: 'Aurelian Empire',
     tagline: '帝国蓄水池连网驱动全城采训提速与城防自愈，铁壁与重甲铁骑兼备。',
     archStyle: 'byzantine_med',
-    startingResources: { food: 200, wood: 225, gold: 100, stone: 250 },
+    startingResources: { food: 300, wood: 325, gold: 150, stone: 250 },
     startingUnits: [
-      { defId: 'villager', count: 4 },
+      { defId: 'villager', count: 5 },
       { defId: 'scout_cavalry', count: 1 },
     ],
     modifiers: [
@@ -195,9 +195,9 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     englishName: 'Dominion of Solaris',
     tagline: '无骑兵却有神速鹰羽斥候与猎豹武士，太阳神金字塔源源生发帝国威望。',
     archStyle: 'meso_sun',
-    startingResources: { food: 200, wood: 200, gold: 150, stone: 200 },
+    startingResources: { food: 300, wood: 300, gold: 200, stone: 200 },
     startingUnits: [
-      { defId: 'villager', count: 4 },
+      { defId: 'villager', count: 5 },
       { defId: 'eagle_scout', count: 1 },
     ],
     modifiers: [
@@ -224,9 +224,9 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     englishName: 'Ironforge Guild',
     tagline: '蒸汽鼓风高炉联锁矿场与兵工，城堡时代即可部署火绳枪与爆破奇兵。',
     archStyle: 'ironforge_guild',
-    startingResources: { food: 200, wood: 225, gold: 150, stone: 250 },
+    startingResources: { food: 300, wood: 325, gold: 200, stone: 250 },
     startingUnits: [
-      { defId: 'villager', count: 3 },
+      { defId: 'villager', count: 4 },
       { defId: 'scout_cavalry', count: 1 },
     ],
     modifiers: [

@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
-import { createServer, type IncomingMessage } from 'node:http';
+import { realpathSync } from 'node:fs';
+import { open, realpath } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import path from 'node:path';
 import { type Duplex } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { ClientFrameReader, encodeFrame, FrameError } from './ws-frames.js';
 
 export interface WebSocketPeer {
-  send(text: string): void;
+  send(text: string, options?: { replaySnapshot: boolean }): void;
   close(code?: number): void;
 }
 
@@ -36,9 +40,68 @@ function acceptUpgrade(req: IncomingMessage, socket: Duplex): boolean {
   return true;
 }
 
-export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => PeerHandlers) {
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg', '.woff2': 'font/woff2',
+};
+
+async function serveStatic(root: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { Allow: 'GET, HEAD' }).end();
+    return;
+  }
+  try {
+    const pathname = decodeURIComponent((req.url ?? '/').split('?', 1)[0]!);
+    if (!pathname.startsWith('/') || /[\\:\0]/.test(pathname) || pathname.split('/').includes('..')) {
+      res.writeHead(403).end();
+      return;
+    }
+    const file = await realpath(path.join(root, pathname === '/' ? 'index.html' : pathname));
+    const relative = path.relative(root, file);
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+      res.writeHead(403).end();
+      return;
+    }
+    const handle = await open(file, 'r');
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) {
+        res.writeHead(404).end();
+        return;
+      }
+      const ext = path.extname(file).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+        'Content-Length': stat.size,
+        'Cache-Control': ext === '.html' || ext === '.json' ? 'no-cache' : 'public, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (req.method === 'HEAD') res.end();
+      else await pipeline(handle.createReadStream(), res);
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if (res.headersSent || res.destroyed) return;
+    const code = (error as NodeJS.ErrnoException).code;
+    const status = error instanceof URIError ? 400 : code === 'EACCES' || code === 'EPERM' ? 403 :
+      code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR' ? 404 : 500;
+    res.writeHead(status).end();
+  }
+}
+
+export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => PeerHandlers, options: { staticDir?: string } = {}) {
   const peers = new Set<WebSocketPeer>();
-  const httpServer = createServer((_req, res) => {
+  const staticRoot = options.staticDir ? realpathSync(options.staticDir) : undefined;
+  const httpServer = createServer((req, res) => {
+    if (staticRoot) {
+      void serveStatic(staticRoot, req, res);
+      return;
+    }
     res.writeHead(426, { Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', Connection: 'close' });
     res.end('WebSocket upgrade required\n');
   });
@@ -65,16 +128,27 @@ export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => Pee
       body.writeUInt16BE(code);
       sendClose(body, awaitReply);
     }
-    function sendFrame(opcode: number, body: Buffer): void {
+    let queuedBytes = 0;
+    let snapshotPending = false;
+    function sendFrame(opcode: number, body: Buffer, replaySnapshot = false): void {
       if (closing || socket.destroyed) return;
-      if (socket.writableLength + body.length > MAX_QUEUED_BYTES) {
+      const frame = encodeFrame(opcode, body);
+      const bytes = frame.length;
+      // A full-match replay can itself exceed the backlog limit. Allow one in
+      // flight and bound the live turns waiting behind it as usual.
+      if (replaySnapshot ? snapshotPending : queuedBytes + bytes > MAX_QUEUED_BYTES) {
         peer.close(1008);
         return;
       }
-      socket.write(encodeFrame(opcode, body));
+      if (replaySnapshot) snapshotPending = true;
+      else queuedBytes += bytes;
+      socket.write(frame, () => {
+        if (replaySnapshot) snapshotPending = false;
+        else queuedBytes -= bytes;
+      });
     }
     const peer: WebSocketPeer = {
-      send(text) { sendFrame(1, Buffer.from(text)); },
+      send(text, options) { sendFrame(1, Buffer.from(text), options?.replaySnapshot); },
       close(code = 1000) { closeWithCode(code, true); },
     };
     peers.add(peer);

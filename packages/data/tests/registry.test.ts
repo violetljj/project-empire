@@ -18,9 +18,11 @@ describe('@empire/data ContentRegistry extensibility', () => {
   it('applies civilization & tech declarative modifiers without hardcoding', () => {
     const reg = new ContentRegistry([BASE_CONTENT_PACK]);
 
-    // Steppe Khanate houses give 8 pop instead of 5
+    // Steppe yurts retain their three extra places on top of the common house.
     const steppeHouse = reg.resolveEntityDef('house', 'steppe_khanate', 'dark', new Set());
-    expect(steppeHouse.populationProvided).toBe(8);
+    const baseHouse = reg.getEntity('house');
+    expect(baseHouse.populationProvided).toBe(10);
+    expect(steppeHouse.populationProvided).toBe(baseHouse.populationProvided + 3);
 
     // Aegis Kingdom knights gain +1/+1 armor in Castle Age, not Dark Age
     const darkKnight = reg.resolveEntityDef('knight', 'aegis_kingdom', 'dark', new Set());

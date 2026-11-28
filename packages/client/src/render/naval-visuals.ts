@@ -113,10 +113,23 @@ const waterFragment = /* glsl */ `
       foam=.78*lip+.28*shelf;
       pigment=mix(vec3(.17,.59,.74),vec3(.69,.93,1.),lip);
     } else if(hull.z < 0.) {
-      vec2 p=local-vec2(.09*sin(t*.77),.07*cos(t*.57));
-      float r=length(p), wave=fract(t*.28);
-      float crest=line(r-(.30+.82*wave),.011);
-      foam=crest*sin(3.14159*wave)*(.16+.22*smoothstep(-.6,.7,sin(2.*p.x+3.*p.y+t)));
+      // Organic multi-ring expanding fish surface ripples + subtle underwater shoal pool & breach glints.
+      vec2 p = local - vec2(.08*sin(t*.73), .06*cos(t*.59));
+      float r = length(p);
+      float a = atan(p.y, p.x);
+      float distort = .045*sin(3.*a + t*1.1) + .025*cos(5.*a - t*1.7);
+      float w1 = fract(t*.31);
+      float w2 = fract(t*.31 + .5);
+      float ring1 = exp(-pow((r - (.20 + .96*w1) + distort) / .042, 2.)) * sin(3.14159*w1) * (1. - .35*w1);
+      float ring2 = exp(-pow((r - (.16 + .92*w2) - distort*.8) / .048, 2.)) * sin(3.14159*w2) * (1. - .4*w2);
+      float arcMod = .55 + .45*smoothstep(-.4, .6, sin(2.*a - t*1.6 + r*4.));
+      float pool = smoothstep(.78, .08, r) * .18;
+      // Subtle sun-glint sparkle bursts where fish backs break the surface.
+      vec2 sp = local - vec2(.24*cos(t*.65), .21*sin(t*.65));
+      float glint = exp(-dot(sp, sp) * 42.) * pow(max(0., sin(t*2.9 + hull.w)), 6.) * .42;
+      float rippleAlpha = (ring1*.36 + ring2*.26) * arcMod + glint;
+      foam = clamp(pool + rippleAlpha, 0., .68);
+      pigment = mix(vec3(.11, .34, .42), vec3(.86, .97, .98), clamp(rippleAlpha / max(foam, .001), 0., 1.));
     } else {
       float speed=hull.z, aft=-local.y-.44, side=abs(local.x);
       float endFade=(1.-smoothstep(.25+2.05*speed,.52+2.68*speed,aft))*smoothstep(-.23,.17,aft);
@@ -156,7 +169,7 @@ export class NavalVisuals {
     this.rigs.push({ node, kind, width:width*(1+.10*displacement), length,
       rollResponse:1-.32*displacement, lastX:x, lastZ:z, speed:0, inView:false,
       lastYaw:node.currentYaw, turnBank:0, recoilVel:0, recoilRoll:0, recoilLeft:0,
-      origin:node.model.position.clone(), draft: kind === 'ship' ? Math.min(.13, width*.20) : .045,
+      origin:node.model.position.clone(), draft: kind === 'ship' ? Math.min(.13, width*.20) : .072,
       phase:(Math.imul(node.entity.id, 0x9e3779b1) >>> 0) * (6.2831853 / 0x100000000) });
     if (!this.batch || this.centres.count < this.rigs.length) this.resize();
   }
@@ -253,10 +266,11 @@ export class NavalVisuals {
           Math.sin(t*.93)*(.026+s*.016)*rig.rollResponse + rig.turnBank + rig.recoilRoll,'YXZ');
       } else {
         if (node.entity.resourceRemaining === 0) continue;
-        yaw = rig.phase+time*.23+.16*Math.sin(t*.74);
-        model.position.set(rig.origin.x+.067*Math.cos(yaw),rig.origin.y-rig.draft+.015*Math.sin(t*1.48),
-                           rig.origin.z+.067*Math.sin(yaw));
-        model.rotation.set(Math.sin(t)*.024,yaw,Math.sin(t*1.42)*.037,'YXZ');
+        yaw = rig.phase+time*.34+.18*Math.sin(t*.82);
+        const bob = .018*Math.sin(t*1.65) + .007*Math.sin(t*3.1 + 1.2);
+        model.position.set(rig.origin.x+.085*Math.cos(yaw),rig.origin.y-rig.draft+bob,
+                           rig.origin.z+.085*Math.sin(yaw));
+        model.rotation.set(Math.sin(t*1.35)*.042,yaw,Math.sin(t*1.75)*.055,'YXZ');
       }
       root.invalidateMatrix();
       if (rig.kind === 'ship' && !locked && s < .025) continue;

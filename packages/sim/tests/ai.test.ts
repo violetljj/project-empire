@@ -469,6 +469,9 @@ describe('asymmetric civilization tech trees', () => {
     const civ = pack.civilizations.find(c => c.id === 'aegis_kingdom')!;
     // Keep the stock castle. The engine admits its civilization's unique unit at this producer.
     civ.disabledTechIds.push('scale_mail_armor');
+    // Exercise the castle research window at the regular imperial transition speed.
+    pack.ages.find(a => a.id === 'imperial')!.advanceTicks = registry.getAge('imperial').advanceTicks;
+    const castleTech = civ.uniqueTechIds.find(id => registry.getTech(id).age === 'castle')!;
     const relevant = new Set(['forging', 'iron_casting', 'scale_mail_armor', 'chain_mail_armor', ...civ.uniqueTechIds]);
     pack.techs = pack.techs.filter(tech => relevant.has(tech.id));
     const rules = new ContentRegistry([pack]);
@@ -477,14 +480,14 @@ describe('asymmetric civilization tech trees', () => {
     for (let t = 0; t < 3000; t++) {
       sim.step();
       if (t % 32 === 31 && player.researchedTechIds.has('iron_casting') &&
-          player.researchedTechIds.has(civ.uniqueTechIds[0]!) &&
+          player.researchedTechIds.has(castleTech) &&
           sim.getPlayerView(0).ownEntities.some(e => e.defId === civ.uniqueUnitId)) break;
     }
     expect(player.researchedTechIds).toContain('forging');
     expect(player.researchedTechIds).toContain('iron_casting');
     expect(player.researchedTechIds).not.toContain('scale_mail_armor');
     expect(player.researchedTechIds).not.toContain('chain_mail_armor');
-    expect(player.researchedTechIds).toContain(civ.uniqueTechIds[0]!);
+    expect(player.researchedTechIds).toContain(castleTech);
     expect(sim.getPlayerView(0).ownEntities.some(e => e.defId === civ.uniqueUnitId)).toBe(true);
   }, 30_000);
 

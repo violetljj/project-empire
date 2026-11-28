@@ -1,4 +1,4 @@
-"""Octagonal grist mill with a shingled boat cap and four continuously turning cloth sails."""
+"""Stone grist mill with an oak cap, a sack hoist and four animated linen sails."""
 
 from math import cos, pi, sin, tau
 from pathlib import Path
@@ -8,7 +8,7 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from building_craft import Joinery, doorway, plot, window
+from building_craft import Joinery, doorway, palette, plot, window
 from common_utils import add_socket, export_glb, reset_scene
 from generator_cli import generator_args, selected_assets
 from hero_royal import PROFILE, lamp
@@ -18,87 +18,135 @@ from royal_masonry import clipped, place, remove_buried_faces, royal_palette, sp
 
 CY = .14
 AXLE = (0, -.56, 1.20)
+SHAKES = {'heartwood':'906d4f', 'split_oak':'a5805c', 'weathered':'998368'}
+
+
+def polar(r, a, z):
+    return (r*cos(a), CY+r*sin(a), z)
+
+
+def cladding(g, a, b, levels, tone):
+    """One dressed block, stave or shake with a raised crown and recessed joints."""
+    loops = []
+    for z, radius, thickness, bevel in levels:
+        inset = min((b-a)*.12, .006/radius)
+        start, end = a+inset*bevel, b-inset*bevel
+        mid = (start+end)/2
+        loops.append([polar(rad, theta, z) for theta, rad in (
+            (start, radius-thickness), (start, radius-.006), (start+inset, radius),
+            (mid, radius+.002), (end-inset, radius), (end, radius-.006),
+            (end, radius-thickness), (mid, radius-thickness))])
+    g.rings(loops, tone)
 
 
 def mill_tower(g):
-    # Eight real wall planes. Staggered stones follow each battered face all the way around.
-    spun(g,0,CY,[(.075,.530),(.15,.552),(.64,.485),(.685,.497)],8,
-         ['mossstone','mortar','creamstone'],pi/8)
-    for side in range(8):
-        angle = side*pi/4
-        for row in range(4):
-            z = .11+row*.133
-            r = (.551-row*.015)*cos(pi/8)
-            width = (.551-row*.015)*2*sin(pi/8)
-            cuts = (0,.47,1) if row%2==0 else (0,.24,.74,1)
-            for index,(a,b) in enumerate(zip(cuts,cuts[1:])):
-                stone = Joinery()
-                x1,x2 = (a-.5)*width+.003,(b-.5)*width-.003
-                color = ('ashlar','stone','creamstone','ashlar','mossstone')[(side+row+index*3)%5]
-                # The continuous mortar drum closes these stones from behind.
-                # Only the chipped face, bevels and reveals can catch light.
-                front = [(x1+.010,-r-.010,z+.005),(x2-.012,-r-.010,z+.006),
-                         (x2-.005,-r-.010,z+.020),(x2-.012,-r-.010,z+.117),
-                         (x1+.011,-r-.010,z+.119),(x1+.004,-r-.010,z+.105)]
-                back = [(x2,-r+.007,z+.015),(x2,-r+.007,z+.126),
-                        (x1+.005,-r+.007,z+.127),(x1,-r+.007,z+.014)]
-                stone.solid(front+back,[(0,1,2,3,4,5),(2,6,7,3),(3,7,8,4),(5,4,8,9),(0,5,9)],color)
-                place(g,stone,0,CY,yaw=angle)
-    spun(g,0,CY,[(.64,.505),(.70,.502),(.75,.460),(1.35,.361),(1.40,.390)],8,
-         ['wood','oak','plaster','wood'],pi/8)
-    for i in range(8):
-        a = pi/8 + i*pi/4
-        g.stick((.46*cos(a),CY+.46*sin(a),.72),(.366*cos(a),CY+.366*sin(a),1.37),
-                .045,'wood',end_width=.039)
-        part = Joinery()
-        if i in (0,2,4,6):
-            window(part,0,-.388,.858,.191,.294)
-            part.box(0,-.424,.984,.155,.020,.019,'oak')
-            for sign in (-1,1):
-                part.box(sign*.112,-.394,.855,.030,.025,.296,'slateblue')
-        else:
-            part.stick((-.138,-.422,.74),(.113,-.358,1.31),.037,'oak')
-        place(g,part,0,CY,yaw=i*pi/4)
-    doorway(g,0,CY-.493,.133,.258,.425)
-    for i in range(3):
-        clipped(g,0,-.685+i*.092,.081+i*.017,.356-i*.014,.135,.031,'ashlar',.017)
-    lamp(g,.246,-.29,.48)
-    g.stick((0,-.165,AXLE[2]),AXLE,.127,'wood',n=10)
+    spun(g,0,CY,[(.076,.516),(.18,.514),(.77,.420)],40,['mortar','mortar'])
+    for course in range(10):
+        z=.084+course*.067
+        n=22+(course%3)
+        for i in range(n):
+            a=(i+(course%2)*.51)*tau/n
+            b=a+tau/n
+            r=.542-.106*(z-.08)/.68+.005*sin(i*5.4+course)
+            tone=('ashlar','stone','mossstone','creamstone','ashlar','stone')[(i*7+course*5)%6]
+            cladding(g,a+.004,b-.004,[(z,r-.008,.036,1),(z+.009,r,.042,0),
+                       (z+.049,r-.003,.041,0),(z+.063,r-.010,.035,1)],tone)
+    for i in range(7):
+        a=(i+.02)*tau/7
+        if sin(a)<-.8:
+            continue
+        foot=Joinery()
+        for j in range(5):
+            foot.bevel_box(0,-.492+j*.010,.087+j*.095,.15-j*.009,.19-j*.018,.094,
+                           ('ashlar','mossstone','stone')[j%3],.011)
+        place(g,foot,0,CY,yaw=a+pi/2)
+    spun(g,0,CY,[(.735,.427),(.768,.461),(.806,.462),(.832,.426),
+                 (1.39,.353),(1.421,.398)],32,['oak','wood','oak','dark','wood'])
+    for i in range(38):
+        a=i*tau/38
+        cladding(g,a+.003,a+tau/38-.003,
+                 [(.81,.446,.035,1),(.827,.447,.036,0),(1.374,.373,.029,0),
+                  (1.39,.368,.028,1)],('wood','oak','wood','sap','oak')[i%5])
+    for z,r in ((.843,.447),(1.205,.398),(1.365,.380)):
+        spun(g,0,CY,[(z,r),(z+.005,r+.007),(z+.025,r+.007),(z+.032,r)],
+             38,['iron','iron','bronze'])
+        for i in range(19):
+            a=i*tau/19+.03
+            g.stick(polar(r+.004,a,z+.016),polar(r+.013,a,z+.016),.015,'iron',n=6)
+    for i in (0,1,3,5,7):
+        shutter=Joinery()
+        window(shutter,0,-.423,.91,.148,.217)
+        shutter.bevel_box(0,-.433,.892,.217,.066,.026,'oak',.005)
+        for sign in (-1,1):
+            for j in range(3):
+                shutter.box(sign*(.083+j*.018),-.408,.918,.017,.019,.186,'wood')
+        place(g,shutter,0,CY,yaw=i*pi/4)
+    doorway(g,0,CY-.537,.13,.25,.435)
+    for j in range(11):
+        a=j*pi/11
+        arch=Joinery()
+        coords=[(r*cos(t),.43+r*sin(t)) for r,t in
+                ((.137,a),(.179,a),(.179,a+pi/11-.014),(.137,a+pi/11-.014))]
+        arch.front(coords,-.455,.067,'creamstone' if j%3==0 else 'ashlar')
+        place(g,arch,0,0)
+    for j in range(4):
+        g.bevel_box(0,-.762+j*.083,.082,.382-j*.010,.148,.022+j*.015,'ashlar',.009)
+    lamp(g,.242,-.32,.51)
+    g.stick((0,-.143,AXLE[2]),AXLE,.131,'oak',n=14)
 
 
 def cap(g):
-    # Swept coopered roof. Ridge and eaves both lift at the two gable ends.
-    def point(side,t,v,lift=0):
-        x=side*(.021+.461*t)*(1-.10*v*v)
-        y=CY+.51*v
-        z=1.39+.434*(1-t**1.78)+.050*v*v+.023*t**4+lift
-        return (x,y,z)
-    for side in (-1,1):
-        g.solid([point(side,0,-1),point(side,1,-1),point(side,1,1),point(side,0,1)],
-                [(0,1,2,3)],'wood')
-        for row in range(5):
-            cuts = [-1]+[(-1+(i+(1 if row%2==0 else .5))/5*2) for i in range(5)
-                         if i+(1 if row%2==0 else .5)<5]+[1]
-            for col,(v,w) in enumerate(zip(cuts,cuts[1:])):
-                t=row/5; end=(row+1)/5
-                tone=('tile','red','tile','ember','tile','red')[(row*3+col*5+(side==1))%6]
-                lip=[point(side,end,v+.004,.012),point(side,end+.014,(v+w)/2,.017),
-                     point(side,end,w-.004,.010)]
-                back=[(x,y,z-.024) for x,y,z in lip]
-                pts=[point(side,t,v,.016),point(side,t,w,.016)]+lip+back
-                g.solid(pts,[(0,1,3),(0,3,2),(1,4,3),(2,3,6,5),(3,4,7,6)],
-                        [tone,tone,tone,'wood','wood'])
-        for end in (-1,1):
-            # Boarded gable closes the curved cap behind the windshaft.
-            curve=[point(side,j/5,end) for j in range(6)]
-            g.solid(curve+[(curve[-1][0],curve[-1][1],1.36),(0,curve[-1][1],1.36)],
-                    [tuple(range(8))],'oak')
-            for i in range(5):
-                g.stick(curve[i],curve[i+1],.035,'wood',n=5)
-    for j in range(7):
-        v,w = -1+j*2/7,-1+(j+1)*2/7
-        g.stick((0,CY+.51*v,1.843+.05*v*v),(0,CY+.51*w,1.843+.05*w*w),
-                .075,'tile' if j%2 else 'red',n=7)
+    spun(g,0,CY,[(1.39,.398),(1.425,.479),(1.45,.485),(1.72,.174),(1.875,.027)],
+         44,['wood','oak','oak','wood'])
+    for course in range(6):
+        t=course/6
+        n=39-4*course
+        z=1.443+.418*t
+        lower=.489-.455*t
+        upper=lower-.455/6
+        for i in range(n):
+            a=(i+.5*(course%2))*tau/n
+            cladding(g,a+.002,a+tau/n-.002,
+                     [(z,lower-.003,.023,1),(z+.009,lower+.003,.025,0),
+                      (z+.082,upper,.021,1)],('heartwood','split_oak','heartwood','weathered','split_oak')[(i+course*3)%5])
+    spun(g,0,CY,[(1.858,.048),(1.879,.047),(1.892,.027),(1.98,.009)],12,
+         ['bronze','iron','wood'])
+    g.front([(0,1.964),(.081,1.961),(.161,1.972),(.136,1.934),(.163,1.912),
+             (.082,1.924),(0,1.923)],CY-.010,.008,'team')
+
+
+def lean_to_and_hoist(g):
+    # Raised on stone shoes, the shelter leaves the stacked flour sacks visible from the lane.
+    for x in (.47,.81):
+        for y in (-.14,.387):
+            g.bevel_box(x,y,.084,.080,.079,.062,'stone',.010)
+            g.stick((x,y,.13),(x,y,.63-(x-.47)*.45),.049,'oak',n=6)
+    for y in (-.195,.007,.214,.431):
+        g.stick((.41,y,.675),(.868,y,.465),.032,'wood')
+    for j in range(3):
+        for i in range(11):
+            x=.423+j*.141
+            y=-.207+i*.060
+            z=.678-(x-.41)*.45+.006*sin(i*1.4+j)
+            roof=Joinery()
+            roof.bevel_box(0,0,0,.164,.065,.028,'slateblue' if (i+j)%4 else 'shale',.005)
+            # Match the rafters' fall, including the overlapping noses of each row.
+            for v in roof.verts:
+                v.z-=.45*v.x
+            place(g,roof,x,y,z)
+    for x in (-.32,-.11):
+        g.stick((x,.52,1.28),(x,.829,1.44),.041,'oak')
+        g.stick((x,.47,1.454),(x,.851,1.454),.054,'wood')
+    g.stick((-.367,.811,1.419),(-.070,.811,1.419),.031,'iron',n=10)
+    g.stick((-.251,.811,1.419),(-.181,.811,1.419),.130,'wood',n=18)
+    for x in (-.253,-.182):
+        g.stick((x,.811,1.419),(x+.014,.811,1.419),.141,'iron',n=20)
+    for y,z in ((.764,.662),(.865,.348)):
+        g.stick((-.212,y,z),(-.212,y,1.414),.011,'cord',n=7)
+    for j in range(5):
+        g.bevel_box(-.211,.765,.607+j*.018,.143,.127,.026,'wood' if j%2 else 'oak',.005)
+    for x in (-.27,-.15):
+        g.stick((x,.76,.649),(-.212,.764,.715),.010,'cord',n=6)
 
 
 def grain_yard(g):
@@ -131,34 +179,41 @@ def grain_yard(g):
 def sails(g):
     # Geometry is cut in axle-local coordinates, so the hub centre is exactly stationary.
     for blade in range(4):
-        theta = .43+blade*pi/2
+        theta = .76+blade*pi/2
         def at(r,w,dy):
             return (r*sin(theta)+w*cos(theta),dy,r*cos(theta)-w*sin(theta))
         g.stick(at(.035,0,-.004),at(.875,0,-.004),.057,'wood',end_width=.026,n=6)
-        for k in range(7):
-            r=.262+.094*k
-            g.stick(at(r,-.020,-.002),at(r,.156+.067*r,-.018),.019,'oak')
-        for w in (.113,.199):
-            g.stick(at(.255,w*.80,-.010),at(.855,w*1.07,-.021),.016,'oak')
-        # Partial boarding at the hub gives way to billowing canvas at the tip.
-        widths=(.035,.115,.203)
-        radii=(.351,.470,.590,.658,.765,.844)
-        for band,(a,b) in enumerate(zip(radii,radii[1:])):
-            for j in range(2):
-                panel=[]
-                for r in (a,b):
-                    for k in (j,j+1):
-                        w=widths[k]*(.76+.26*r)
-                        belly=.022*sin((r-.351)/.493*pi)+(.024 if k==1 else 0)
-                        panel.append(at(r,w,-.031-belly-.07*w))
-                front=[panel[i] for i in (0,1,3,2)]
-                faces=[(0,1,2,3),(4,7,6,5),(0,4,5,1)] if band==0 else [(0,1,2,3),(4,7,6,5)]
-                faces.append((3,7,4,0) if j==0 else (1,5,6,2))
-                if band==len(radii)-2:
-                    faces.append((2,6,7,3))
-                g.solid(front+[(x,y+.010,z) for x,y,z in front],faces,'team' if band==2 else 'linen')
-        for r in (.35,.66,.843):
-            g.stick(at(r,.013,-.022),at(r,.041,-.044),.012,'cord',n=5)
+        for k in range(10):
+            r=.238+.067*k
+            g.stick(at(r,-.026,.004),at(r,.164+.077*r,-.009),.015,'oak',n=5)
+        for j in range(4):
+            w=.021+.061*j
+            g.stick(at(.239,w*.82,.001),at(.865,w*1.085,-.014),.013,'wood',n=5)
+        # The first two bays expose the lattice. Tension at each bolt rope makes
+        # small alternating pockets of light across the broad linen surface.
+        for panel in range(7):
+            r0=.365+panel*.071
+            pts, faces=[],[]
+            for ir in range(5):
+                u=ir/4
+                r=r0+u*.068
+                for iw in range(7):
+                    v=iw/6
+                    w=.012+(.149+.072*r)*v
+                    belly=.016*sin(pi*u)*sin(pi*v)+.013*sin(pi*v)
+                    pts.append(at(r,w,-.025-belly-.065*w))
+            for ir in range(4):
+                for iw in range(6):
+                    j=ir*7+iw
+                    faces.append((j,j+1,j+8,j+7))
+            offset=len(g.verts)
+            g.verts.extend(Vector(p) for p in pts)
+            g.faces.extend(tuple(offset+i for i in f) for f in faces)
+            g.materials.extend('team' if panel==2 and j//6==1 else 'linen' for j in range(len(faces)))
+            for w in (.011,.167+.072*r0):
+                g.stick(at(r0,w,-.034),at(r0+.067,w+.002,-.034),.008,'cord',n=5)
+            for w in (.039,.142):
+                g.stick(at(r0-.012,w,-.012),at(r0+.009,w,-.039),.007,'cord',n=5)
     for y1,y2,span,mat in ((-.11,-.065,.118,'bronze'),(-.066,.042,.144,'wood'),(.04,.114,.119,'iron')):
         g.stick((0,y1,0),(0,y2,0),span,mat,n=12)
     g.stick((0,-.129,0),(0,-.101,0),.079,'iron',n=8)
@@ -170,16 +225,19 @@ def build_mill(path):
     plot(body,2)
     mill_tower(body)
     cap(body)
+    lean_to_and_hoist(body)
     grain_yard(body)
     sails(rotor)
     remove_buried_faces(body)
     body_vertex_count=len(body.verts)
     place(body,rotor,*AXLE)
     paints=royal_palette()
+    paints.update({tag:paint for tag,paint in palette(SHAKES).items() if tag in SHAKES})
     paints['cord']=paints['sap']
     obj=body.object('Mill tower',paints,ao=True)
     # Bake one painted atlas for the entire model, then separate the moving mesh.
-    finish_pbr(obj,[PROFILE[tag] for tag in body.materials])
+    surfaces=PROFILE | dict.fromkeys(SHAKES,'wood')
+    finish_pbr(obj,[surfaces[tag] for tag in body.materials],texture_size=1024)
     bpy.context.view_layer.objects.active=obj
     obj.select_set(True)
     bpy.ops.object.mode_set(mode='EDIT')

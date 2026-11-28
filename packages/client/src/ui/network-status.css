@@ -1,8 +1,33 @@
 #net-status {
-  display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px;
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px;
   font: 600 11px/1.4 var(--font-sans); color: var(--ivory); white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-#net-status[hidden] { display: none; }
+#net-status[hidden], #mp-banner[hidden] { display: none; }
 #net-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--emerald); }
-#net-status[data-alert] { color: #ffe4c2; background: #722f37; border-radius: 4px; }
-#net-status[data-alert]::before { background: #ffab7c; }
+#net-status[data-latency="medium"] { color: #ffda96; }
+#net-status[data-latency="medium"]::before { background: #f9b453; }
+#net-status[data-latency="high"] { color: #ffd3c4; background: #662d30; border-radius: 4px; }
+#net-status[data-latency="high"]::before { background: #ff8169; }
+
+/* The shared HUD hides offline time controls in multiplayer. These keys now submit room controls. */
+body.multiplayer #viewport-root #top-bar .speed-group { display: flex; }
+body.multiplayer #top-bar .speed-btn:is([data-speed="4"], [data-speed="8"]) { display: none; }
+
+#mp-banner {
+  position: fixed; z-index: 65; top: calc(var(--bar-h, 48px) + var(--tab-h, 24px) + 6px);
+  left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); width: max-content;
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 8px;
+  padding: 7px 12px; border: 1px solid #94774d; border-radius: var(--radius-m, 5px);
+  background: #242c29f5; box-shadow: 0 2px 9px #15181480; color: #fff1cc;
+  font: 600 13px/1.5 var(--font-sans); font-variant-numeric: tabular-nums;
+}
+#mp-banner button {
+  padding: 3px 9px; border: 1px solid #b49663; border-radius: 3px; background: #514833;
+  color: #fff0c7; font: inherit; cursor: pointer;
+}
+#mp-banner button:is(:hover, :focus-visible) { background: #675737; border-color: #ead3a1; }
+#mp-banner progress { width: 88px; height: 6px; accent-color: #ebc276; }
+@media (max-width: 1100px) {
+  body.multiplayer #net-status { gap: 3px; padding-inline: 3px; font-size: 10px; }
+}

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-28T09:28:21.398Z",
+  "generatedAt": "2026-11-28T12:28:29.143Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -3121,6 +3121,158 @@
       "expectsTeamColor": true,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "house_west_europe_imperial",
+      "url": "/assets/models/buildings/house_west_europe_imperial.glb",
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "age": "imperial",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "barracks_west_europe_imperial",
+      "url": "/assets/models/buildings/barracks_west_europe_imperial.glb",
+      "logicalKey": "barracks",
+      "archStyle": "west_europe",
+      "age": "imperial",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "archery_range_west_europe_castle",
+      "url": "/assets/models/buildings/archery_range_west_europe_castle.glb",
+      "logicalKey": "archery_range",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stable_west_europe_castle",
+      "url": "/assets/models/buildings/stable_west_europe_castle.glb",
+      "logicalKey": "stable",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "archery_range_west_europe_imperial",
+      "url": "/assets/models/buildings/archery_range_west_europe_imperial.glb",
+      "logicalKey": "archery_range",
+      "archStyle": "west_europe",
+      "age": "imperial",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stable_west_europe_imperial",
+      "url": "/assets/models/buildings/stable_west_europe_imperial.glb",
+      "logicalKey": "stable",
+      "archStyle": "west_europe",
+      "age": "imperial",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "blacksmith_west_europe_imperial",
+      "url": "/assets/models/buildings/blacksmith_west_europe_imperial.glb",
+      "logicalKey": "blacksmith",
+      "archStyle": "west_europe",
+      "age": "imperial",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "market_west_europe_imperial",
+      "url": "/assets/models/buildings/market_west_europe_imperial.glb",
+      "logicalKey": "market",
+      "archStyle": "west_europe",
+      "age": "imperial",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "mill_castle",
+      "url": "/assets/models/buildings/mill_castle.glb",
+      "logicalKey": "mill",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "watch_tower_imperial",
+      "url": "/assets/models/buildings/watch_tower_imperial.glb",
+      "logicalKey": "watch_tower",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "building_standard",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -3326,6 +3478,16 @@
     "castle_nordic_viking_castle": "/assets/icons/castle_nordic_viking_castle.png",
     "castle_byzantine_med_castle": "/assets/icons/castle_byzantine_med_castle.png",
     "castle_meso_sun_castle": "/assets/icons/castle_meso_sun_castle.png",
-    "castle_ironforge_guild_castle": "/assets/icons/castle_ironforge_guild_castle.png"
+    "castle_ironforge_guild_castle": "/assets/icons/castle_ironforge_guild_castle.png",
+    "house_west_europe_imperial": "/assets/icons/house_west_europe_imperial.png",
+    "barracks_west_europe_imperial": "/assets/icons/barracks_west_europe_imperial.png",
+    "archery_range_west_europe_castle": "/assets/icons/archery_range_west_europe_castle.png",
+    "stable_west_europe_castle": "/assets/icons/stable_west_europe_castle.png",
+    "archery_range_west_europe_imperial": "/assets/icons/archery_range_west_europe_imperial.png",
+    "stable_west_europe_imperial": "/assets/icons/stable_west_europe_imperial.png",
+    "blacksmith_west_europe_imperial": "/assets/icons/blacksmith_west_europe_imperial.png",
+    "market_west_europe_imperial": "/assets/icons/market_west_europe_imperial.png",
+    "mill_castle": "/assets/icons/mill_castle.png",
+    "watch_tower_imperial": "/assets/icons/watch_tower_imperial.png"
   }
 }
