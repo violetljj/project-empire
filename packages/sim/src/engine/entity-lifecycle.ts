@@ -5,6 +5,7 @@ import { isBridgeProp } from '../nav/nav-grid.js';
 import type { applyAgeBranch } from '../systems/abilities-edicts.js';
 import { onCivAgeUp, onCivBuildingComplete } from '../systems/civ-hooks.js';
 import { veteranHitPoints } from '../systems/combat.js';
+import { BuildingTiles } from '../systems/building-tiles.js';
 import { recomputeProsperity } from '../systems/m10a-depth.js';
 import { dropHeldRelics } from '../systems/relic-monk.js';
 import { hasBattlements } from '../systems/wall-battlements.js';
@@ -65,8 +66,6 @@ export function spawnEntityAtTile(
     carryAmount: 0,
     gatherAccumMilli: 0,
     resourceRemaining: def.resourceNode?.initialAmount,
-    tileX: def.footprint.shape === 'grid' ? tileX : undefined,
-    tileY: def.footprint.shape === 'grid' ? tileY : undefined,
     constructionWorkDone: isComplete ? workTotal : 0,
     constructionWorkTotal: workTotal,
     isComplete,
@@ -75,6 +74,13 @@ export function spawnEntityAtTile(
     attackCooldownTicks: 0,
   };
 
+  const anchorX = def.footprint.shape === 'grid' ? tileX : undefined;
+  const anchorY = def.footprint.shape === 'grid' ? tileY : undefined;
+  if (def.kind === 'building') BuildingTiles.initialize(entity, anchorX, anchorY);
+  else {
+    entity.tileX = anchorX;
+    entity.tileY = anchorY;
+  }
   engine.entities.set(id, entity);
   if (isBridgeProp(defId)) engine.nav.stampBridge(tileX, tileY, def.footprint.tilesX, def.footprint.tilesY);
   registerTacticsEntity(engine, entity);

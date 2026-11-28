@@ -6,14 +6,14 @@ import { matchParam, onCivKill, stepCivHooks } from '../systems/civ-hooks.js';
 import { stepCombatSystem, type CombatContext } from '../systems/combat.js';
 import { isHostile } from '../systems/diplomacy.js';
 import { stepEconomySystem, type EconomyContext } from '../systems/economy.js';
-import { computeInfluenceBonuses } from '../systems/influence.js';
+import { currentInfluenceBonuses } from '../systems/influence.js';
 import { stepM10aDepth } from '../systems/m10a-depth.js';
 import type { MovementContext } from '../systems/movement.js';
 import { stepRelicMonkSystem } from '../systems/relic-monk.js';
 import { stepTradeAndGatesSystem } from '../systems/trade-civic.js';
 import { stepVictorySystem } from '../systems/victory.js';
 import { WildlifeSystem } from '../systems/wildlife.js';
-import { isEntityVisible, stepTurretUpgrades } from '../systems/tactics-m10b.js';
+import { createStealthQuery, stepTurretUpgrades } from '../systems/tactics-m10b.js';
 import type { EngineState } from './engine-state.js';
 import { buildingCompleted, killEntity, recomputePopulations, refreshEntityHealth, resourceDepleted } from './entity-lifecycle.js';
 import { stepProduction } from './production-phase.js';
@@ -50,14 +50,17 @@ export class TickPipeline {
       concealableUnits: entities.roster.concealableUnits,
       elevation: map.elevation, mapWidth: map.width, nextProjectileId: () => state.nextProjectileSeq++,
       isTileVisible: (id, x, y) => engine.fog.isTileVisibleForPlayer(id, x, y),
-      isStealthVisible: (id, target) => {
-        const viewer = players.get(id);
-        return !!viewer && isEntityVisible(engine, viewer, target);
+      createStealthQuery: () => {
+        const visible = createStealthQuery(engine);
+        return (id, target) => {
+          const viewer = players.get(id);
+          return !!viewer && visible(viewer, target);
+        };
       },
       unitAttackBonusPct: entity => this.aura(entity, 'unitAttackPct'),
       chargeBonusPct: player => matchParam(engine, player, 'chargeBonusPct'),
-      onKill: (ownerId, victim) => {
-        onCivKill(engine, state.pendingEvents, ownerId, victim);
+      onKill: (ownerId, victim, frame) => {
+        onCivKill(engine, state.pendingEvents, ownerId, victim, frame);
         const victor = players.get(ownerId), defender = players.get(victim.ownerId);
         if (!victor || !defender || !isHostile(victor, defender)) return;
         const def = engine.getDefForEntity(victim);
@@ -91,7 +94,7 @@ export class TickPipeline {
     state.seasons?.step(engine, state);
     stepGarrisonOrders(engine, state);
     this.aura = stepBuildingAuras(engine, state.maxPopCap, state.analytics);
-    this.bonuses = computeInfluenceBonuses(engine, this.aura);
+    this.bonuses = currentInfluenceBonuses(engine, this.aura);
     this.economy.tick = tick;
     this.economy.candidates = engine.entities.roster.liveBuildersAndGatherers;
     stepEconomySystem(this.economy);

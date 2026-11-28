@@ -65,30 +65,37 @@ function acceptsCargo(ctx: EconomyContext, worker: SimEntity, def: EntityDef, dr
   return !!origin && ctx.getDef(origin).tags.includes('fish');
 }
 
+interface DropChoice { drop: SimEntity; def: EntityDef; distance: number }
+const dropChoices = new WeakMap<EconomyContext, DropChoice[]>();
+
 function findNearestDropOff(
   ctx: EconomyContext,
   worker: SimEntity,
   resType: ResourceType,
 ): SimEntity | undefined {
   const workerDef = ctx.getDef(worker);
-  let best: SimEntity | undefined;
-  let bestDist = Number.MAX_SAFE_INTEGER;
+  let choices = dropChoices.get(ctx);
+  if (!choices) dropChoices.set(ctx, choices = []);
+  let count = 0;
   for (const e of ctx.entities.roster?.liveDropOffs ?? ctx.entities.values()) {
     if (e.ownerId !== worker.ownerId || !e.isComplete || e.action === 'dead') continue;
     const def = ctx.getDef(e);
     if (!acceptsCargo(ctx, worker, workerDef, def, resType)) continue;
-    const d = distMilli(worker.x, worker.y, e.x, e.y);
-    if (d < bestDist || (d === bestDist && best && e.id < best.id)) {
-      if (!isWithinInteractReach(worker, workerDef, e, def) &&
-          !buildingAttackPath(ctx.nav, worker, e, def.footprint, {
-            mask: workerDef.footprint.passabilityMask, team: ctx.players.get(worker.ownerId)?.team,
-            radius: workerDef.footprint.radiusMilli ?? 300,
-          }).length) continue;
-      bestDist = d;
-      best = e;
-    }
+    const choice = choices[count] ??= { drop: e, def, distance: 0 };
+    choice.drop = e;
+    choice.def = def;
+    choice.distance = distMilli(worker.x, worker.y, e.x, e.y);
+    count++;
   }
-  return best;
+  // Preserve the integer-distance tie break while avoiding A* for farther depots.
+  choices.length = count;
+  choices.sort((a, b) => a.distance - b.distance || a.drop.id - b.drop.id);
+  const profile = { mask: workerDef.footprint.passabilityMask, team: ctx.players.get(worker.ownerId)?.team,
+    radius: workerDef.footprint.radiusMilli ?? 300 };
+  for (const { drop, def } of choices) {
+    if (isWithinInteractReach(worker, workerDef, drop, def) ||
+        buildingAttackPath(ctx.nav, worker, drop, def.footprint, profile).length) return drop;
+  }
 }
 
 /** A worker keeps its slot while delivering a load. Reassignments exclude the worker's old slot. */
@@ -103,7 +110,7 @@ export function countGatherers(entities: Iterable<SimEntity>, excludeId?: Entity
 }
 
 function nearestResource(entities: EconomyEntities, getDef: EconomyContext['getDef'],
-  counts: ReadonlyMap<EntityId, number>, worker: SimEntity, origin: Vec2i, type: ResourceType,
+  counts: ReadonlyMap<EntityId, number> | undefined, worker: SimEntity, origin: Vec2i, type: ResourceType,
   radius: number, farmsOnly = false): SimEntity | undefined {
   const workerDef = getDef(worker);
   let best: SimEntity | undefined;
@@ -116,7 +123,7 @@ function nearestResource(entities: EconomyEntities, getDef: EconomyContext['getD
     const res = def.resourceNode;
     if (res?.resourceType !== type || !canGatherResource(workerDef, def) ||
         (res.isFarm && node.ownerId !== worker.ownerId) || (farmsOnly && !res.isFarm) ||
-        (counts.get(node.id) ?? 0) >= res.maxGatherers) continue;
+        (entities.roster?.gatherAssignments.countAt(node.id, worker.id) ?? counts?.get(node.id) ?? 0) >= res.maxGatherers) continue;
     bestSq = d2;
     best = node;
   }
@@ -125,7 +132,7 @@ function nearestResource(entities: EconomyEntities, getDef: EconomyContext['getD
 
 function findNearestSimilarResource(ctx: EconomyContext, worker: SimEntity, origin: Vec2i, type: ResourceType,
   radius = 12 * MILLI_TILE): SimEntity | undefined {
-  const counts = countGatherers(ctx.entities.roster?.liveGatherers ?? ctx.entities.values(), worker.id);
+  const counts = ctx.entities.roster ? undefined : countGatherers(ctx.entities.values(), worker.id);
   return nearestResource(ctx.entities, ctx.getDef, counts, worker, origin, type, radius);
 }
 
@@ -184,8 +191,8 @@ export function assignGatherTarget(entities: EconomyEntities, getDef: EconomyCon
     const def = getDef(requested);
     const resource = def.resourceNode;
     if (resource && canGatherResource(getDef(worker), def) && (!resource.isFarm || requested.ownerId === worker.ownerId)) {
-      const counts = countGatherers(entities.roster?.liveGatherers ?? entities.values(), worker.id);
-      if ((counts.get(requested.id) ?? 0) < resource.maxGatherers) target = requested;
+      const counts = entities.roster ? undefined : countGatherers(entities.values(), worker.id);
+      if ((entities.roster?.gatherAssignments.countAt(requested.id, worker.id) ?? counts?.get(requested.id) ?? 0) < resource.maxGatherers) target = requested;
       else if (resource.isFarm) {
         target = nearestResource(entities, getDef, counts, worker, requested, resource.resourceType, 8 * MILLI_TILE, true);
       }
@@ -279,7 +286,7 @@ function joinConstruction(ctx: EconomyContext, e: SimEntity, def: EntityDef, own
 }
 
 function nextCampResource(ctx: EconomyContext, worker: SimEntity, site: SimEntity, accepts: ResourceType[]): SimEntity | undefined {
-  const counts = countGatherers(ctx.entities.roster?.liveGatherers ?? ctx.entities.values(), worker.id);
+  const counts = ctx.entities.roster ? undefined : countGatherers(ctx.entities.values(), worker.id);
   let closest: SimEntity | undefined;
   let distance = Infinity;
   for (const type of accepts) {
@@ -338,6 +345,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
   const candidates = ctx.candidates ?? ctx.entities.roster?.liveBuildersAndGatherers ??
     [...ctx.entities.values()].sort((a, b) => a.id - b.id);
   let crews: Map<EntityId, ConstructionCrew> | undefined;
+  let buildersBySite: Map<EntityId, SimEntity[]> | undefined;
   for (const e of candidates) {
     if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
     const def = ctx.getDef(e);
@@ -345,6 +353,12 @@ export function stepEconomySystem(ctx: EconomyContext): void {
     const owner = ctx.players.get(e.ownerId);
     if (!owner) continue;
     if (e.action === 'building') {
+      if (e.targetEntityId !== undefined) {
+        buildersBySite ??= new Map();
+        const builders = buildersBySite.get(e.targetEntityId);
+        if (builders) builders.push(e);
+        else buildersBySite.set(e.targetEntityId, [e]);
+      }
       joinConstruction(ctx, e, def, owner, crews ??= new Map());
       continue;
     }
@@ -458,7 +472,10 @@ export function stepEconomySystem(ctx: EconomyContext): void {
             ctx.onResourceDepleted(node);
           }
           // The last partial load is a delivery too, including immediately reseeded farms.
-          for (const worker of candidates) {
+          // Queued orders can release their reservation inside the loop.
+          const roster = ctx.entities.roster;
+          const workers = roster?.isWorkerFrame(candidates) ? roster.gatherAssignments.workersAt(node.id).slice() : candidates;
+          for (const worker of workers) {
             if (worker.gatherTargetId !== node.id) continue;
             if (worker.action === 'gathering' && worker.carryType && worker.carryAmount > 0) {
               startDelivery(ctx, worker, worker.carryType);
@@ -504,5 +521,5 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       gatherOrIdle(ctx.getDef, e, next);
     }
   }
-  if (crews) for (const crew of crews.values()) advanceConstruction(ctx, crew, candidates);
+  if (crews) for (const crew of crews.values()) advanceConstruction(ctx, crew, buildersBySite!.get(crew.site.id)!);
 }

@@ -39,26 +39,61 @@ function gameOver(engine: SimEngine, state: EngineState, winnerTeam: number, rea
   state.pendingEvents.push(state.gameOver);
 }
 
+class VictoryFrame {
+  readonly players: SimPlayerState[] = [];
+  readonly survivors: SimPlayerState[] = [];
+  readonly sites: SimEntity[] = [];
+  readonly missingForces = new Set<PlayerId>();
+  readonly fallen = new Set<PlayerId>();
+  readonly wonders = new Set<PlayerId>();
+  readonly relicOwners = new Set<PlayerId>();
+  readonly sacredOwners = new Set<PlayerId | undefined>();
+  readonly holders: SimPlayerState[] = [];
+  readonly sacredHolders: SimPlayerState[] = [];
+}
+const frames = new WeakMap<SimEngine, VictoryFrame>();
+const alive = (e: SimEntity) => e.action !== 'dead' && e.hp > 0;
+
 export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   if (state.gameOver) return;
   const standard = state.victoryMode === 'standard';
   const king = state.victoryMode === 'regicide' ? engine.registry.entities.get('king') : undefined;
   const roster = engine.entities.roster;
-  const alive = (entity: SimEntity) => entity.action !== 'dead' && entity.hp > 0;
-  const players = [...engine.players.values()].sort((a, b) => a.playerId - b.playerId);
+  let frame = frames.get(engine);
+  if (!frame) frames.set(engine, frame = new VictoryFrame());
+  const { players, survivors, missingForces, fallen, sites: sacredSites } = frame;
+  let playerCount = 0;
+  missingForces.clear();
+  for (const p of engine.players.values()) {
+    players[playerCount++] = p;
+    if (!p.defeated) missingForces.add(p.playerId);
+  }
+  players.length = playerCount;
+  players.sort((a, b) => a.playerId - b.playerId);
+  for (const force of roster.forces) {
+    if (alive(force)) missingForces.delete(force.ownerId);
+    if (!missingForces.size) break;
+  }
+  fallen.clear();
+  if (king) for (const royal of roster.actorsOfDefinition(king.id)) {
+    if (!alive(royal)) fallen.add(royal.ownerId);
+  }
   let kingJustLost = false;
+  let livingPlayers = 0;
   for (const p of players) {
     if (p.defeated) continue;
-    if (king && roster.actors.some(e => e.ownerId === p.playerId && e.defId === king.id && !alive(e))) {
+    if (fallen.has(p.playerId)) {
       kingJustLost = true;
       p.defeated = true;
-    } else if (!roster.forces.some(e => e.ownerId === p.playerId && alive(e))) {
+    } else if (missingForces.has(p.playerId)) {
       p.defeated = true;
-    }
+    } else survivors[livingPlayers++] = p;
   }
-  const sacredSites = roster.sacredSites.filter(alive);
+  survivors.length = livingPlayers;
+  let siteCount = 0;
+  for (const site of roster.sacredSites) if (alive(site)) sacredSites[siteCount++] = site;
+  sacredSites.length = siteCount;
   stepSacredSites(engine, sacredSites, state.pendingEvents);
-  const survivors = players.filter(p => !p.defeated);
   state.allPlayersDefeated = players.length > 0 && survivors.length === 0;
   // A single-seat sandbox has no opponents to conquer.
   if (players.length > 1 && survivors.length && allied(survivors)) {
@@ -71,8 +106,10 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
       !sacredSites.some(site => site.sacredOwnerId !== undefined) &&
       (!roster.relics.length || roster.relics.some(relic => alive(relic) && relic.garrisonedInId === undefined))) return;
 
-  const wonderOwners = new Set(roster.wonders.filter(e => e.isComplete && alive(e)).map(e => e.ownerId));
-  const relicOwners = new Set<PlayerId>();
+  const { wonders: wonderOwners, relicOwners, sacredOwners, holders, sacredHolders } = frame;
+  wonderOwners.clear();
+  relicOwners.clear();
+  for (const wonder of roster.wonders) if (wonder.isComplete && alive(wonder)) wonderOwners.add(wonder.ownerId);
   let unclaimedRelic = false;
   for (const relic of roster.relics) {
     if (!alive(relic)) continue;
@@ -88,11 +125,17 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
     unclaimedRelic = true;
     break;
   }
-  const holders = survivors.filter(p => relicOwners.has(p.playerId));
+  let holding = 0, holdingSites = 0;
+  sacredOwners.clear();
+  for (const site of sacredSites) sacredOwners.add(site.sacredOwnerId);
+  for (const p of survivors) {
+    if (relicOwners.has(p.playerId)) holders[holding++] = p;
+    if (sacredOwners.has(p.playerId)) sacredHolders[holdingSites++] = p;
+  }
+  holders.length = holding;
+  sacredHolders.length = holdingSites;
   const relicLeader = !unclaimedRelic && holders.length === relicOwners.size && allied(holders)
     ? holders[0] : undefined;
-  const sacredOwners = new Set(sacredSites.map(site => site.sacredOwnerId));
-  const sacredHolders = survivors.filter(p => sacredOwners.has(p.playerId));
   const sacredLeader = sacredHolders.length === sacredOwners.size && allied(sacredHolders)
     ? sacredHolders[0] : undefined;
   const current = state.victoryCountdown;

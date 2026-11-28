@@ -119,6 +119,7 @@ class ParkedSearch extends ParkedWorkspace {
     this.beginDiscs();
     this.visit = 0;
     let directBlocked = false;
+    let minX = left, minY = top, maxX = right, maxY = bottom;
     const dx = goal.x - start.x, dy = goal.y - start.y, directSq = dx * dx + dy * dy;
     const ids = queryNeighbors(spatial, Math.floor((left + right) / 2), Math.floor((top + bottom) / 2), query, this.neighbors);
     for (const id of ids) {
@@ -136,10 +137,15 @@ class ParkedSearch extends ParkedWorkspace {
       const nearest = Math.min(startSq, endSq);
       const radius = nearest >= capSq ? cap : Math.max(minimum, isqrt(nearest));
       const disc = this.addDisc(id, a.x, a.y, radius, startSq);
+      // Bisector portals may lie beyond the fine lattice, between two of these centres.
+      minX = Math.min(minX, a.x); maxX = Math.max(maxX, a.x);
+      minY = Math.min(minY, a.y); maxY = Math.max(maxY, a.y);
       if (!directBlocked && !passesDisc(start.x, start.y, dx, dy, directSq, disc)) directBlocked = true;
     }
     if (!directBlocked) return;
-    if (this.previousMiss(start.id, start, goal, profile, nav.revision)) {
+    const margin = profile.radius + 2 * MILLI_TILE;
+    const region = nav.areaRevision(minX - margin, minY - margin, maxX + margin, maxY + margin);
+    if (this.previousMiss(start.id, start, goal, profile, region)) {
       if (out) out.blocked = true;
       return;
     }
@@ -174,7 +180,7 @@ class ParkedSearch extends ParkedWorkspace {
     if (coarse || (this.exhausted && skipFineOnExhaustion)) return coarse;
     const fine = this.sealedPocket ? undefined : this.search(40, start, goal, profile);
     if (fine) return fine;
-    this.rememberMiss(start.id, start, goal, profile, nav.revision);
+    this.rememberMiss(start.id, start, goal, profile, region);
   }
 
   private clearPeople(a: Vec2i, b: Vec2i): boolean {

@@ -4,7 +4,7 @@ import type { AssetManager } from '../assets/asset-manager.js';
 import { isModelMesh } from '../assets/model-nodes.js';
 import type { TerrainRig } from './terrain-builder.js';
 import type { NaturalGround } from './natural-ground.js';
-import type { FogSubject, SceneryFog } from './scenery-fog.js';
+import type { SceneryFog } from './scenery-fog.js';
 import type { RiverReflections } from './river-reflections.js';
 import { buildRiverbankProps } from './riverbank-props.js';
 import { BridgeAtmosphere, collectBridgePiers, type BridgeFootprint, type BridgePier } from './bridge-atmosphere.js';
@@ -43,12 +43,12 @@ export class MapScenery {
   private readonly bank: ReturnType<typeof buildRiverbankProps>;
   private readonly grounding: SceneryGrounding;
   private readonly bridges?: BridgeAtmosphere;
-  private readonly reflectors: FogSubject[] = [];
+  private readonly releaseBanks: (() => void)[] = [];
   private readonly bridgeResources: Array<THREE.BufferGeometry | THREE.Material> = [];
   private fogVersion = -1;
 
   constructor(scene: THREE.Scene, map: MapDocument, assets: Pick<AssetManager, 'createPropVisual' | 'getTexture'>, terrain: TerrainRig,
-    private readonly fog: SceneryFog, private readonly reflections: RiverReflections, biome?: Biome, ground?: NaturalGround) {
+    fog: SceneryFog, private readonly reflections: RiverReflections, biome?: Biome, ground?: NaturalGround) {
     this.group.name = 'Map scenery';
     scene.add(this.group);
     this.grounding = new SceneryGrounding(terrain, map, biome, assets.getTexture('cliff_rock'));
@@ -82,20 +82,9 @@ export class MapScenery {
       if (!poses.length) continue;
       this.batches.push(new SceneryInstances(this.group, id, template, poses, map.width, fog, id !== flowers, this.grounding));
       if (id === flowers) continue;
-      // The water pass projects individual bank silhouettes. Only potential riverbank
-      // sources need a lightweight proxy; none of these clones enter the beauty scene.
-      for (const matrix of poses) {
-        ground?.prop(id,matrix,size);
-        const x = Math.floor(matrix.elements[12]!), z = Math.floor(matrix.elements[14]!);
-        if (!nearWater(map, x, z)) continue;
-        const proxy = new THREE.Group();
-        proxy.matrix.copy(matrix);
-        proxy.matrixAutoUpdate = false;
-        proxy.add(template.clone());
-        const subject = fog.track(proxy, z * map.width + x);
-        this.reflectors.push(subject);
-        reflections.track(subject);
-      }
+      for (const matrix of poses) ground?.prop(id, matrix, size);
+      const release = reflections.trackScenery(template, poses);
+      if (release) this.releaseBanks.push(release);
     }
   }
 
@@ -104,12 +93,11 @@ export class MapScenery {
     this.bridges?.update(grid, fogRevision, this.reflections.bridgeDetail);
     if (this.fogVersion === fogRevision) return;
     this.fogVersion = fogRevision;
-    for (const subject of this.reflectors) this.fog.update(subject, grid);
     this.bank.updateFog(grid);
   }
 
   dispose(): void {
-    for (const subject of this.reflectors) this.reflections.untrack(subject);
+    for (const release of this.releaseBanks) release();
     for (const batch of this.batches) batch.dispose();
     for (const resource of this.bridgeResources) resource.dispose();
     this.bridges?.dispose();
@@ -117,15 +105,6 @@ export class MapScenery {
     this.bank.dispose();
     this.group.removeFromParent();
   }
-}
-
-function nearWater(map: MapDocument, x: number, z: number): boolean {
-  for (let row = Math.max(0, z - 7); row <= Math.min(map.height - 1, z + 7); row++) {
-    for (let col = Math.max(0, x - 7); col <= Math.min(map.width - 1, x + 7); col++) {
-      if (wet(map.terrain[row * map.width + col])) return true;
-    }
-  }
-  return false;
 }
 
 /** Keep the stone courses, posts and UV scale of a full bay. Cut only the two

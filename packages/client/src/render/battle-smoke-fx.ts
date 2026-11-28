@@ -38,8 +38,7 @@ export function gildProjectileTrail(material: ProjectileInk, strength: { value: 
   };
 }
 
-/** One continuous, scalloped cloud with darker undersides. All puffs sharing it still
- * sort independently; the billows add shape and depth without child meshes. */
+/** A continuous scalloped cloud with darker undersides, shared by the instanced smoke column. */
 export function powderCloud(): THREE.BufferGeometry {
   const shape = new THREE.IcosahedronGeometry(1, 1);
   const p = shape.getAttribute('position');

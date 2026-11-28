@@ -1,6 +1,8 @@
 import { GAIA_PLAYER_ID, type AgeDef, type ResourceBundle, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { milliToTile, normalizeMilli } from '@empire/math';
 import { resourceInterests, type AIFrame } from './ai-context.js';
+import { spatialFor } from './ai-spatial.js';
+import { combatObservations } from './combat-observations.js';
 import { MarketExchange } from './market-exchange.js';
 import { hostileVictoryCountdown, sacredInterception } from './multiplayer-targeting.js';
 
@@ -15,9 +17,9 @@ const nearest = (from: Vec2i, units: readonly Unit[]): Unit | undefined => units
   undefined);
 
 function threatened(f: AIFrame, at: Vec2i): boolean {
-  return f.view.visibleEnemies.some(enemy => {
+  return spatialFor(f).any('enemies', at, Math.max(5000, combatObservations(f).reach + 1500), enemy => {
     const def = f.enemyDefs.get(enemy.defId), weapon = def?.combat?.weapons[0];
-    return weapon && !def.gatherer && sq(at, enemy) <= Math.max(5000, weapon.maxRangeMilli + 1500) ** 2;
+    return !!weapon && !def.gatherer && sq(at, enemy) <= Math.max(5000, weapon.maxRangeMilli + 1500) ** 2;
   });
 }
 
@@ -73,8 +75,9 @@ export class CivicMicro {
     const intact = (e: Unit): boolean => tags(f, e).includes('herdable') &&
       (e.resourceRemaining === undefined || e.resourceRemaining >= (f.defs.get(e.defId)?.resourceNode?.initialAmount ?? 1));
     const flock = f.own.filter(e => tags(f, e).includes('herdable') && (e.resourceRemaining ?? 1) > 0);
+    const present = new Set(flock.map(e => e.id));
     for (const id of this.pastures.keys()) {
-      if (!flock.some(e => e.id === id)) { this.pastures.delete(id); this.grazedAfter.delete(id); }
+      if (!present.has(id)) { this.pastures.delete(id); this.grazedAfter.delete(id); }
     }
     const stray = nearest(home, flock.filter(e => intact(e) && e.action === 'idle' && sq(home, e) > 4300 ** 2 &&
       tick >= (this.grazedAfter.get(e.id) ?? 0) && f.budget.available(e.id) && f.safeLeg(e, home)));
@@ -91,7 +94,7 @@ export class CivicMicro {
     let chosen: { scout: Unit; sheep: Unit; distance: number } | undefined;
     for (const scout of scouts) {
       const vision = f.defs.get(scout.defId)!.visionRadiusTiles;
-      for (const sheep of resourceInterests(f, 'animals')) {
+      for (const sheep of spatialFor(f).near('resources', scout, (vision + 2) * 1000)) {
         // Explored resource entries can outlive current sight; only acquire sheep the scout can see now.
         if (sheep.ownerId !== GAIA_PLAYER_ID || (milliToTile(sheep.x) - milliToTile(scout.x)) ** 2 +
             (milliToTile(sheep.y) - milliToTile(scout.y)) ** 2 > vision ** 2 || !intact(sheep) ||
@@ -113,6 +116,8 @@ export class CivicMicro {
   private monks(f: AIFrame): void {
     const { tick, playerId } = f.view;
     const monks = f.own.filter(e => tags(f, e).some(t => t === 'monk' || t === 'healer'));
+    if (!monks.length) return;
+    const spatial = spatialFor(f);
     const reserved = new Map<number, number>();
     for (const monk of monks) {
       const order = this.monkOrders.get(monk.id);
@@ -121,14 +126,14 @@ export class CivicMicro {
     const monasteries = f.own.filter(e => complete(e) && tags(f, e).includes('religious'));
     const friendlySacredClock = f.view.victoryCountdown?.kind === 'sacred_sites' && !hostileVictoryCountdown(f.view);
     const sites = [...(f.view.visibleObjectives ?? []), ...resourceInterests(f, 'sacred'), ...f.view.visibleEnemies].filter(e =>
-      !friendlySacredClock && e.ownerId !== playerId && e.sacredOwnerId !== playerId && tags(f, e).includes('sacred_site') && !f.view.visibleEnemies.some(guard =>
-        tags(f, guard).includes('monk') && sq(guard, e) <= 3000 ** 2));
+      !friendlySacredClock && e.ownerId !== playerId && e.sacredOwnerId !== playerId && tags(f, e).includes('sacred_site') && !spatial.any('enemies', e, 3000, guard => tags(f, guard).includes('monk')));
     const canRespond = (m: Unit) => f.budget.available(m.id) && tags(f, m).includes('monk') &&
       (m.action === 'idle' || m.action === 'moving');
     const interrupt = hostileVictoryCountdown(f.view)?.kind === 'sacred_sites' ? sacredInterception({
       ...f.view, visibleObjectives: sites.filter(s => !threatened(f, s) && monks.some(m => canRespond(m) && f.safeLeg(m, s))),
     }, f.defs) : undefined;
     const responder = interrupt && nearest(interrupt, monks.filter(m => canRespond(m) && f.safeLeg(m, interrupt)));
+    let canEscort: boolean | undefined;
     for (const monk of monks) {
       if (!f.budget.available(monk.id) || (monk.action !== 'idle' && monk.action !== 'moving')) continue;
       const capture = this.capturing.get(monk.id);
@@ -149,18 +154,18 @@ export class CivicMicro {
       const healthyRoute = (e: Unit): boolean => free(e) && f.safeLeg(monk, e) && !threatened(f, e);
       const priority = (e: Unit): number => Number(tags(f, e).some(t => t === 'hero' || t === 'heavy_cavalry' || t === 'cavalry')) * 2 +
         Number(tags(f, e).some(t => t === 'infantry' || t === 'melee'));
-      const wounded = f.own.filter(e => {
+      const wounded = spatial.near('own', monk, 12_000).filter(e => {
         const d = f.defs.get(e.defId);
         return e.id !== monk.id && d?.kind === 'unit' && (d.combat || d.tags.includes('hero')) && d.health &&
           !d.gatherer && !d.tags.some(t => t === 'siege' || t === 'ship') &&
-          e.hp * 100 < e.maxHp * 85 && sq(monk, e) <= 12_000 ** 2 && free(e) && f.safeLeg(monk, e) &&
+          e.hp * 100 < e.maxHp * 85 && free(e) && f.safeLeg(monk, e) &&
           (sq(monk, e) <= 4000 ** 2 || !threatened(f, e));
       }).sort((a, b) => priority(b) - priority(a) || a.hp * b.maxHp - b.hp * a.maxHp || sq(monk, a) - sq(monk, b) || a.id - b.id);
       const intercepting = monk.id === responder?.id;
       let target = intercepting ? interrupt : wounded[0];
       let interaction: 'gather' | 'attack_target' | 'move' = intercepting ? 'move' : target ? 'attack_target' : 'gather';
       if (!target && tags(f, monk).includes('monk')) {
-        const nearby = f.view.visibleEnemies.filter(e => sq(monk, e) <= 7000 ** 2 && f.enemyDefs.get(e.defId)?.combat);
+        const nearby = spatial.near('enemies', monk, 7000).filter(e => f.enemyDefs.get(e.defId)?.combat);
         if ((f.view.treatyRemainingTicks ?? 0) <= 0 &&
             nearby.length === 1 && tick >= (this.convertAfter.get(monk.id) ?? 0)) {
           const enemy = nearby[0]!, d = f.enemyDefs.get(enemy.defId)!;
@@ -178,7 +183,14 @@ export class CivicMicro {
         }
       }
       if (!target) {
-        this.escort(f, monk);
+        if (f.home && tick >= (this.escortAfter.get(monk.id) ?? 0)) {
+          if (canEscort === undefined) {
+            let outside = 0;
+            for (const unit of f.army) if (sq(unit, f.home) > 10_000 ** 2 && ++outside === 2) break;
+            canEscort = outside >= 2;
+          }
+          if (canEscort) this.escort(f, monk, f.home);
+        }
         continue;
       }
       const previous = this.monkOrders.get(monk.id);
@@ -204,12 +216,8 @@ export class CivicMicro {
     }
   }
 
-  private escort(f: AIFrame, monk: Unit): void {
-    const home = f.home;
-    if (!home || f.view.tick < (this.escortAfter.get(monk.id) ?? 0)) return;
-    const troops = f.army.filter(unit => sq(unit, home) > 10_000 ** 2);
-    if (troops.length < 2) return;
-    const escort = nearest(monk, troops)!;
+  private escort(f: AIFrame, monk: Unit, home: Unit): void {
+    const escort = spatialFor(f).nearest('army', monk, unit => sq(unit, home) > 10_000 ** 2)!;
     const rear = normalizeMilli(home.x - escort.x, home.y - escort.y);
     const target = { x: escort.x + 4 * rear.x, y: escort.y + 4 * rear.y };
     if (sq(monk, target) <= 2500 ** 2 || threatened(f, target) || !f.safeLeg(monk, target)) return;

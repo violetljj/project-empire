@@ -9,9 +9,11 @@ import { createTacticalFallback } from './tactical-fallbacks.js';
 import { isModelMesh, isModelSkin } from './model-nodes.js';
 import { prepareSkinIndexLayout } from './skin-index-layout.js';
 import { TextureDedup } from './texture-dedup.js';
+import { openingRoster, type OpeningRegistry, type OpeningSnapshot } from './opening-lineup.js';
+import { uploadOpeningTextures } from './opening-textures.js';
+import { FallbackPrimitives } from './fallback-primitives.js';
 import { getGamePreferences } from '../app/game-preferences.js';
 import { installShadowProxy } from '../render/shadow-proxy.js';
-import type { ContentRegistry } from '@empire/data';
 import {
   AGE_ORDER,
   AssetManifestSchema,
@@ -24,7 +26,6 @@ import {
   type ArchStyleId,
   type AssetManifest,
   type EntityRenderState,
-  type RenderSnapshot,
   type ModelAssetEntry,
 } from '@empire/contracts';
 
@@ -57,7 +58,7 @@ function castsModelShadow(key: string): boolean {
 }
 
 export class AssetManager {
-  constructor(private readonly registry?: Pick<ContentRegistry,'entities'>) {
+  constructor(private readonly registry?: OpeningRegistry) {
     const draco = new DRACOLoader();
     draco.setDecoderPath('/assets/draco/');
     for (const loader of [this.loader, this.streamLoader]) {
@@ -86,15 +87,13 @@ export class AssetManager {
     visible: new Set<string>(), failed: new Set<string>() };
   private readonly queuedTextures = new Set<THREE.Texture>();
   private readonly warmupModelIds = new Set<string>();
+  private openingModels = new Set<string>();
   private terrainLoad?: Promise<void[]>;
   private readonly teamMaterials = new Map<number, THREE.MeshStandardMaterial>();
   private teamClothNormal?: THREE.DataTexture;
   private readonly fallbackGeometry = new WeakMap<THREE.Group, THREE.BufferGeometry[]>();
   private readonly paintedFallbacks = new Map<string, THREE.Group>();
-  private readonly fallbackStone = new THREE.MeshStandardMaterial({ name: 'Rough stone', color: 0x9b9284, roughness: 0.88, flatShading: true });
-  private readonly fallbackTimber = new THREE.MeshStandardMaterial({ name: 'Timber', color: 0x6b4423, roughness: 0.85, flatShading: true });
-  private readonly fallbackRoof = new THREE.MeshStandardMaterial({ name: 'Roof tile', color: 0xa44a2a, roughness: 0.75, flatShading: true });
-  private readonly fallbackSkin = new THREE.MeshStandardMaterial({ name: 'Skin', color: 0xe6bfa0, roughness: 0.7, flatShading: true });
+  private readonly fallbackPrimitives = new FallbackPrimitives();
 
   async init(options?: { preload?: 'all' | 'textures-only' | 'manifest-only' }): Promise<void> {
     try {
@@ -138,7 +137,7 @@ export class AssetManager {
     includeAll = false,
     onProgress?: (loaded: number, total: number) => void,
     openingAgesOnly = true,
-    initial?: Pick<RenderSnapshot, 'entities' | 'fogGrid' | 'mapWidth'>,
+    initial?: OpeningSnapshot,
   ): Promise<void> {
     if (!this.manifest) return;
     const allowed = new Set<ArchStyleId>(['generic', 'west_europe', ...archStyles]);
@@ -151,18 +150,21 @@ export class AssetManager {
     this.stream.failed.clear();
     this.queuedTextures.clear();
     this.warmupModelIds.clear();
-    // A late-age start needs its real lineup on the first frame. Leave models that only
-    // exist under fog (and all other late-age families) for normal gameplay streaming.
-    const lineup = new Set<string>();
+    const lineup = openingRoster(this.registry, initial,
+      (key, style, age) => this.authoredFamily(key, style, age, this.registry?.entities.get(key)?.kind === 'building')?.variants[0]);
     if (initial) for (const e of initial.entities) {
       const tile = Math.floor(e.y / MILLI_TILE) * initial.mapWidth + Math.floor(e.x / MILLI_TILE);
       if (initial.fogGrid[tile] !== FogState.VISIBLE) continue;
       const model = this.desiredModel(e);
-      if (model) lineup.add(model.id);
+      if (!model) continue;
+      lineup.add(model.id);
+    }
+    if (openingAgesOnly) {
+      this.openingModels = lineup;
     }
     const queue: ModelAssetEntry[] = [];
     for (const entry of this.manifest.models) {
-      if (!includeAll && !allowed.has(entry.archStyle)) continue;
+      if (!includeAll && !allowed.has(entry.archStyle) && !lineup.has(entry.id)) continue;
       this.warmupModelIds.add(entry.id);
       const cached = this.prototypeCache.get(entry.id);
       if (cached) this.queueTextures(cached.textures);
@@ -175,6 +177,7 @@ export class AssetManager {
     let done = 0;
     const total = queue.length;
     onProgress?.(0, total);
+    if (initial?.players?.length) queue.sort((a, b) => Number(lineup.has(b.id)) - Number(lineup.has(a.id)));
     const iter = queue.values();
     await Promise.all(
       Array.from({ length: Math.min(6, queue.length) }, async () => {
@@ -283,6 +286,29 @@ export class AssetManager {
   }
 
   getDedupStats() { return this.modelTextures.getStats(); }
+
+  createOpeningProgramProbes(teamIndex = 0): THREE.Group {
+    const group = new THREE.Group();
+    for (const entry of this.manifest?.models ?? []) {
+      if (!this.openingModels.has(entry.id)) continue;
+      const proto = this.prototypeCache.get(entry.id);
+      if (!proto) continue;
+      const clone = cloneModel(proto, entry.scale);
+      this.paintTeam(clone, teamIndex);
+      clone.userData.assetModelId = entry.id;
+      group.add(clone);
+    }
+    return group;
+  }
+
+  prepareOpeningTextures(renderer: THREE.WebGLRenderer): () => boolean {
+    const textures = new Set(this.textureCache.values());
+    for (const id of this.openingModels) {
+      for (const texture of this.prototypeCache.get(id)?.textures ?? []) textures.add(texture);
+    }
+    if (this.teamClothNormal) textures.add(this.teamClothNormal);
+    return uploadOpeningTextures(renderer, textures, texture => this.getTexture(texture));
+  }
 
   /** Borrow the resident rigid primitives. Fog may expose a single tree after its instanced batch splits. */
   createStaticProgramProbes(keys: ReadonlySet<string>): THREE.Group {
@@ -496,20 +522,25 @@ export class AssetManager {
     return id !== undefined && this.prototypeCache.has(id);
   }
 
-  private desiredModel(entity: EntityRenderState): ModelAssetEntry | undefined {
-    let family = this.resolveFamily(entity.defId, entity.archStyle, entity.age, false);
+  private authoredFamily(key: string, style: ArchStyleId, age: AgeId, building: boolean): ModelFamily | undefined {
+    let family = this.resolveFamily(key, style, age, false);
     if (!family) return;
     // A civilization may reuse its castle model in Imperial. Match evolution-model's
     // earlier-age fallback before choosing the model to stream.
-    if (entity.kind === 'building' && family.age !== entity.age) {
-      const families = this.families.get(entity.defId)!;
-      const style = family.archStyle;
-      for (let i = AGE_ORDER.indexOf(entity.age) - 1; i >= 0; i--) {
-        const prior = families.find(f => f.archStyle === style && f.age === AGE_ORDER[i]);
+    if (building && family.age !== age) {
+      const families = this.families.get(key)!;
+      const matchedStyle = family.archStyle;
+      for (let i = AGE_ORDER.indexOf(age) - 1; i >= 0; i--) {
+        const prior = families.find(f => f.archStyle === matchedStyle && f.age === AGE_ORDER[i]);
         if (prior) { family = prior; break; }
       }
     }
-    return familyVariant(family, entity.id);
+    return family;
+  }
+
+  private desiredModel(entity: EntityRenderState): ModelAssetEntry | undefined {
+    const family = this.authoredFamily(entity.defId, entity.archStyle, entity.age, entity.kind === 'building');
+    return family && familyVariant(family, entity.id);
   }
 
   requestEntityModel(entity: EntityRenderState, model?: THREE.Group): boolean {
@@ -618,50 +649,6 @@ export class AssetManager {
       }
       return clone;
     }
-    const group = new THREE.Group();
-
-    if (entity.kind === 'building') {
-      const w = (entity.footprintTilesX ?? 2) * 0.88;
-      const d = (entity.footprintTilesY ?? 2) * 0.88;
-      const h = entity.defId === 'watch_tower' ? 2.6 : entity.defId === 'barracks' ? 1.4 : 1.05;
-
-      const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.fallbackStone);
-      base.position.y = h / 2;
-      base.castShadow = castsModelShadow(entity.defId);
-      base.receiveShadow = true;
-      group.add(base);
-
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.72, 0.85, 4), this.fallbackRoof);
-      roof.position.y = h + 0.42;
-      roof.rotation.y = Math.PI / 4;
-      roof.castShadow = castsModelShadow(entity.defId);
-      group.add(roof);
-
-      const banner = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.42), teamMat);
-      banner.position.set(w * 0.35, h * 0.65, d * 0.52);
-      group.add(banner);
-    } else if (entity.kind === 'unit') {
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.55, 7), teamMat);
-      body.position.y = 0.28;
-      body.castShadow = true;
-      group.add(body);
-
-      const head = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(0.13, 0),
-        this.fallbackSkin,
-      );
-      head.position.y = 0.66;
-      head.castShadow = true;
-      group.add(head);
-    } else {
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0),
-        entity.defId.endsWith('_mine') ? this.fallbackStone : this.fallbackTimber);
-      rock.position.y = 0.35;
-      rock.castShadow = true;
-      group.add(rock);
-    }
-
-    this.fallbackGeometry.set(group, group.children.filter((child): child is THREE.Mesh => child instanceof THREE.Mesh).map(child => child.geometry));
-    return group;
+    return this.fallbackPrimitives.create(entity, teamMat, castsModelShadow(entity.defId));
   }
 }

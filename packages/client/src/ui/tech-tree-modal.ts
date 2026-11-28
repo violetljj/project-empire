@@ -160,6 +160,7 @@ export class TechTreeModal {
     sites: ReadonlyMap<string, TrainingSite[]>): MatrixRow[] {
     const branches: Array<[string, string[]]> = [
       ['城镇 · 商贸', ['town_center', 'house', 'market', 'guild_hall', 'treasury_vault']],
+      ['时代 · 地标', ['landmark_feudal_eco', 'landmark_feudal_mil', 'landmark_castle_eco', 'landmark_castle_mil', 'landmark_imperial_eco', 'landmark_imperial_mil']],
       ['农业 · 林业', ['mill', 'farm', 'granary', 'lumber_camp']],
       ['矿业', ['mining_camp']],
       ['步兵 · 兵营', ['barracks', 'war_camp']],

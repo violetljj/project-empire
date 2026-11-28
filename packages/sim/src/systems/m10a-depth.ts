@@ -2,6 +2,7 @@ import { AGE_ORDER, GAIA_PLAYER_ID, MILLI_TILE, type AgeDef, type EntityDef, typ
 import type { SimEngine } from '../engine.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { isMutualAlly } from './diplomacy.js';
+import { buildingArea, unitArea, type EntityAreaIndex } from './area-index.js';
 
 const isComplete = (entity: SimEntity): boolean => entity.isComplete && entity.hp > 0 && entity.action !== 'dead';
 const within = (a: Vec2i, b: Vec2i, radius: number): boolean => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 <= radius ** 2;
@@ -11,23 +12,33 @@ export function prosperityTierDef(engine: Pick<SimEngine, 'registry'>, player?: 
 }
 
 export function recomputeProsperity(engine: SimEngine, player: SimPlayerState): void {
-  const centers: Vec2i[] = [];
-  const developments: SimEntity[] = [];
-  for (const site of engine.entities.roster.buildings) {
-    if (site.ownerId !== player.playerId || !isComplete(site)) continue;
-    const def = engine.getDefForEntity(site);
-    if (def.kind !== 'building') continue;
-    if (def.tags.includes('town_center')) centers.push(site);
-    if (def.prosperityPoints) developments.push(site);
-  }
-  const countByType = new Map<string, number>();
-  for (const site of developments) {
-    if (centers.some(center => within(site, center, 9 * MILLI_TILE))) {
-      countByType.set(site.defId, (countByType.get(site.defId) ?? 0) + 1);
+  updateProsperity(engine, player);
+}
+
+function updateProsperity(engine: SimEngine, only?: SimPlayerState): void {
+  const counted = new Set<number>();
+  const scores = new Map<number, Map<string, number>>();
+  let local: EntityAreaIndex | undefined;
+  for (const center of engine.entities.roster.buildings) {
+    if ((only && center.ownerId !== only.playerId) || !isComplete(center) ||
+        !engine.getDefForEntity(center).tags.includes('town_center')) continue;
+    local ??= buildingArea(engine);
+    let types = scores.get(center.ownerId);
+    if (!types) scores.set(center.ownerId, types = new Map());
+    for (const site of local.around(center, 9 * MILLI_TILE)) {
+      if (site.ownerId !== center.ownerId || !isComplete(site) || counted.has(site.id) ||
+          !within(site, center, 9 * MILLI_TILE) || !engine.getDefForEntity(site).prosperityPoints) continue;
+      counted.add(site.id);
+      types.set(site.defId, (types.get(site.defId) ?? 0) + 1);
     }
   }
+  if (only) applyProsperity(engine, only, scores.get(only.playerId));
+  else for (const p of engine.players.values()) if (!p.defeated) applyProsperity(engine, p, scores.get(p.playerId));
+}
+
+function applyProsperity(engine: SimEngine, player: SimPlayerState, countByType?: ReadonlyMap<string, number>): void {
   let score = 0;
-  for (const [id, count] of countByType) {
+  if (countByType) for (const [id, count] of countByType) {
     const def = player.resolvedDefs.get(id)!;
     const points = def.prosperityPoints!;
     score += def.tags.includes('house') ? Math.min(8, Math.min(count, 4) * points) : Math.min(count, 2) * points;
@@ -35,7 +46,7 @@ export function recomputeProsperity(engine: SimEngine, player: SimPlayerState): 
   let tier = 0;
   // Tiers 1, 2 and 3 require 1, 3 and 5 distinct local building types.
   for (const def of engine.registry.prosperityTiers) {
-    if (score >= def.minScore && countByType.size >= 2 * def.tier - 1) tier = def.tier;
+    if (score >= def.minScore && (countByType?.size ?? 0) >= 2 * def.tier - 1) tier = def.tier;
   }
   player.prosperityScore = score;
   player.prosperityTier = tier;
@@ -134,14 +145,19 @@ export function tradeYieldBonusPct(engine: SimEngine, player: SimPlayerState): n
   return stations * 25 + (policy?.tradeYieldPct ?? 0) + (doctrine?.tradeYieldPct ?? 0);
 }
 
-function captureWaystation(engine: SimEngine, site: SimEntity, guards: readonly SimEntity[]): void {
+function captureWaystation(engine: SimEngine, site: SimEntity, local: readonly SimEntity[]): void {
   let owner = engine.players.get(site.waystationOwnerId ?? GAIA_PLAYER_ID);
   if (owner?.defeated) {
     site.waystationOwnerId = undefined;
     owner = undefined;
   }
   const present = new Set<number>();
-  for (const unit of guards) if (within(site, unit, 4500)) present.add(unit.ownerId);
+  for (const unit of local) {
+    if (unit.ownerId === GAIA_PLAYER_ID || unit.garrisonedInId !== undefined || !isComplete(unit) ||
+        !within(site, unit, 4500) || engine.players.get(unit.ownerId)?.defeated !== false) continue;
+    const tags = engine.getDefForEntity(unit).tags;
+    if (tags.includes('military') || tags.includes('monk')) present.add(unit.ownerId);
+  }
   if (present.size === 0) {
     const remaining = owner ? 100 : Math.max(0, (site.waystationCaptureProgress ?? 0) - 2);
     site.waystationCaptureProgress = remaining;
@@ -149,7 +165,7 @@ function captureWaystation(engine: SimEngine, site: SimEntity, guards: readonly 
     return;
   }
   const claimants = [...present].sort((a, b) => a - b).map(id => engine.players.get(id)!);
-  const contested = claimants.some((p, i) => claimants.slice(i + 1).some(other => !isMutualAlly(p, other)));
+  const contested = claimants.some((p, i) => claimants.some((other, j) => j > i && !isMutualAlly(p, other)));
   if (contested) return;
   if (owner && claimants.every(p => isMutualAlly(p, owner))) {
     site.waystationCapturingPlayerId = undefined;
@@ -171,11 +187,11 @@ function captureWaystation(engine: SimEngine, site: SimEntity, guards: readonly 
 export function stepM10aDepth(engine: SimEngine): boolean {
   const elapsed = engine.tick + 1;
   const payday = elapsed % 60 === 0;
-  const repairs = new Map<number, number>();
+  let repairs: Map<number, number> | undefined;
+  if (elapsed % 20 === 0) updateProsperity(engine);
   for (const player of engine.players.values()) {
     if (player.policyCooldownTicks) player.policyCooldownTicks--;
     if (player.defeated) continue;
-    if (elapsed % 20 === 0) recomputeProsperity(engine, player);
     if (payday) {
       const tax = prosperityTierDef(engine, player)?.taxGoldPer60Ticks ?? 0;
       const bonus = engine.registry.economicPolicies.get(player.economicPolicyId ?? '')?.prosperityTaxBonusPct ?? 0;
@@ -183,10 +199,10 @@ export function stepM10aDepth(engine: SimEngine): boolean {
     }
     if (elapsed % 40 === 0 && player.doctrineId) {
       const heal = engine.registry.doctrines.get(player.doctrineId)?.fortRepairPer40Ticks;
-      if (heal) repairs.set(player.playerId, heal);
+      if (heal) (repairs ??= new Map()).set(player.playerId, heal);
     }
   }
-  if (repairs.size) {
+  if (repairs) {
     for (const e of engine.entities.roster.buildings) {
       const heal = repairs.get(e.ownerId);
       if (heal && isComplete(e) && e.hp < e.maxHp && engine.getDefForEntity(e).tags.includes('defense')) {
@@ -196,18 +212,13 @@ export function stepM10aDepth(engine: SimEngine): boolean {
   }
   const stations = engine.entities.roster.waystations;
   if (!stations.length) return false;
-  const guards: SimEntity[] = [];
-  for (const e of engine.entities.roster.units) {
-    if (e.ownerId === GAIA_PLAYER_ID || e.garrisonedInId !== undefined || !isComplete(e) ||
-        engine.players.get(e.ownerId)?.defeated !== false) continue;
-    const def = engine.getDefForEntity(e);
-    if (def.kind === 'unit' && (def.tags.includes('military') || def.tags.includes('monk'))) guards.push(e);
-  }
+  let guards: EntityAreaIndex | undefined;
   let visionChanged = false;
   for (const site of stations) {
     if (site.ownerId !== GAIA_PLAYER_ID || !isComplete(site)) continue;
     const priorOwner = site.waystationOwnerId;
-    captureWaystation(engine, site, guards);
+    guards ??= unitArea(engine);
+    captureWaystation(engine, site, guards.around(site, 4500));
     if (priorOwner !== site.waystationOwnerId) visionChanged = true;
     const holder = engine.players.get(site.waystationOwnerId ?? GAIA_PLAYER_ID);
     if (payday && holder) holder.resources.gold += 5;

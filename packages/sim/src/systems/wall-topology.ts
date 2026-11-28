@@ -17,19 +17,10 @@ function isWallConnectorDef(def: EntityDef): boolean {
   return isWallDef(def) || isGateDef(def) || (def.kind === 'building' && (def.tags.includes('tower') || def.tags.includes('castle')));
 }
 
-function occupiesTile(e: SimEntity, def: EntityDef, tx: number, ty: number): boolean {
-  if (e.tileX === undefined || e.tileY === undefined) return false;
-  const w = def.footprint.tilesX ?? 1;
-  const h = def.footprint.tilesY ?? 1;
-  return tx >= e.tileX && tx < e.tileX + w && ty >= e.tileY && ty < e.tileY + h;
-}
-
 function hasConnectorAt(engine: SimEngine, ownerId: PlayerId, tx: number, ty: number, excludeId: number): boolean {
-  for (const e of engine.entities.roster.buildings) {
+  for (const e of engine.entities.roster.buildingTiles.at(tx, ty)) {
     if (e.id === excludeId || e.action === 'dead' || e.ownerId !== ownerId) continue;
-    const def = engine.getDefForEntity(e);
-    if (!isWallConnectorDef(def)) continue;
-    if (occupiesTile(e, def, tx, ty)) return true;
+    if (isWallConnectorDef(engine.getDefForEntity(e))) return true;
   }
   return false;
 }
@@ -46,21 +37,10 @@ export function syncWallAndGateOrientations(
   h: number,
   ownerId: PlayerId,
 ): void {
-  const candidates: SimEntity[] = [];
-  for (const e of engine.entities.roster.buildings) {
-    if (e.action === 'dead' || e.ownerId !== ownerId || e.tileX === undefined || e.tileY === undefined) continue;
-    const def = engine.getDefForEntity(e);
-    if (!isWallDef(def) && !isGateDef(def)) continue;
-    const ew = def.footprint.tilesX ?? 1;
-    const eh = def.footprint.tilesY ?? 1;
-    const overlapsNeighborhood =
-      e.tileX <= tileX + w && e.tileX + ew >= tileX &&
-      e.tileY <= tileY + h && e.tileY + eh >= tileY;
-    if (overlapsNeighborhood) candidates.push(e);
-  }
-  candidates.sort((a, b) => a.id - b.id);
-  for (const b of candidates) {
+  for (const b of engine.entities.roster.buildingTiles.within(tileX - 1, tileY - 1, w + 2, h + 2)) {
+    if (b.action === 'dead' || b.ownerId !== ownerId) continue;
     const def = engine.getDefForEntity(b);
+    if (!isWallDef(def) && !isGateDef(def)) continue;
     const bw = def.footprint.tilesX ?? 1;
     const bh = def.footprint.tilesY ?? 1;
     const bx = b.tileX!;
@@ -83,8 +63,9 @@ export function syncWallAndGateOrientations(
 export function canReplaceExistingBuilding(incoming: EntityDef, existing: EntityDef): boolean {
   // Gates can be built directly on top of friendly walls (AoE classic workflow).
   if (isGateDef(incoming) && isWallDef(existing)) return true;
-  // Stone walls can directly upgrade friendly palisade walls in place.
-  if (incoming.id === 'stone_wall' && existing.id === 'palisade_wall') return true;
+  // A masonry wall can replace an unarmoured wall in place.
+  if (isWallDef(incoming) && isWallDef(existing) && (incoming.health?.armorByClass.stone_defense ?? 0) > 0 &&
+      !(existing.health?.armorByClass.stone_defense ?? 0)) return true;
   // Walls can also be built directly on top of a friendly gate when replacing/sealing it.
   if (isWallDef(incoming) && isGateDef(existing)) return true;
   return false;
@@ -106,16 +87,12 @@ export function findReplaceableWallOverlap(
   const w = bDef.footprint.tilesX ?? 1;
   const h = bDef.footprint.tilesY ?? 1;
   const overlapping: SimEntity[] = [];
-  for (const e of engine.entities.roster.buildings) {
-    if (e.action === 'dead' || e.tileX === undefined || e.tileY === undefined) continue;
+  for (const e of engine.entities.roster.buildingTiles.within(tileX, tileY, w, h)) {
+    if (e.action === 'dead') continue;
     const def = engine.getDefForEntity(e);
     if (!def.footprint.blocksMovement) continue;
-    const ew = def.footprint.tilesX ?? 1;
-    const eh = def.footprint.tilesY ?? 1;
-    if (e.tileX < tileX + w && e.tileX + ew > tileX && e.tileY < tileY + h && e.tileY + eh > tileY) {
-      if (e.ownerId !== ownerId || !canReplaceExistingBuilding(bDef, def)) return null;
-      overlapping.push(e);
-    }
+    if (e.ownerId !== ownerId || !canReplaceExistingBuilding(bDef, def)) return null;
+    overlapping.push(e);
   }
   if (!overlapping.length) return null;
 
@@ -138,7 +115,7 @@ export function findReplaceableWallOverlap(
   for (const entry of unstamped) {
     engine.nav.stampObstacle(entry.x, entry.y, entry.w, entry.h, 1, entry.team);
   }
-  return ok ? overlapping.sort((a, b) => a.id - b.id) : null;
+  return ok ? overlapping : null;
 }
 
 /**

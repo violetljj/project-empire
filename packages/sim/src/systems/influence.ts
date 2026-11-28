@@ -1,9 +1,9 @@
 import { type EntityId, type SimEvent, type Vec2i } from '@empire/contracts';
-import { SpatialHashGrid } from '@empire/math';
 import type { SimEngine } from '../engine.js';
-import type { SimEntity } from '../types.js';
+import type { SimEntity, SimPlayerState } from '../types.js';
 import { addPrestige, edictGoldIncome } from './abilities-edicts.js';
-import { computeBuildingAuraBonus } from './building-auras.js';
+import { computeBuildingAuraBonus, type BuildingAuraBonus } from './building-auras.js';
+import { EntityAreaIndex, unitArea } from './area-index.js';
 import { matchParam } from './civ-hooks.js';
 import { isHostile, isMutualAlly } from './diplomacy.js';
 
@@ -44,6 +44,7 @@ interface Topology {
 }
 
 const topologies = new WeakMap<SimEngine, Topology>();
+const districtGrids = new WeakMap<SimEngine, { food: EntityAreaIndex; tech: EntityAreaIndex; houses: EntityAreaIndex }>();
 const unchanged = (s: Location) => s.entity.ownerId === s.ownerId && s.entity.x === s.x &&
   s.entity.y === s.y && active(s.entity) === s.active;
 
@@ -60,6 +61,9 @@ function districts(engine: SimEngine): Topology {
   const multipliers = new Map<number, number>();
   for (const p of engine.players.values()) multipliers.set(p.playerId, Math.round(100 * matchParam(engine, p, 'influenceMultiplier', 1)));
   const roster = engine.entities.roster;
+  let grids = districtGrids.get(engine);
+  if (!grids) districtGrids.set(engine, grids = { food: new EntityAreaIndex(), tech: new EntityAreaIndex(), houses: new EntityAreaIndex() });
+  const food = grids.food.sync(roster.foodDrops), tech = grids.tech.sync(roster.techNeighbors), houses = grids.houses.sync(roster.houses);
   // A content pack may give a military unit a food drop or district role.
   for (const list of [roster.foodDrops, roster.techNeighbors, roster.houses]) {
     for (const e of list) if (engine.registry.getEntity(e.defId).kind !== 'building') remember(e);
@@ -73,13 +77,13 @@ function districts(engine: SimEngine): Topology {
     let base = 0, defender: number | undefined;
     let effect: District['effect'];
     if (def.resourceNode?.isFarm) {
-      if (countFriendly(building, roster.foodDrops, 4500, 1)) base = 15;
+      if (countFriendly(building, food.around(building, 4500), 4500, 1)) base = 15;
       effect = 'farmBonusPct';
     } else if (def.tags.includes('military') && def.production?.trainableIds.length) {
-      if (countFriendly(building, roster.techNeighbors, 4500, 1)) base = Math.round(20 * pct / 100);
+      if (countFriendly(building, tech.around(building, 4500), 4500, 1)) base = Math.round(20 * pct / 100);
       effect = 'militaryTrainPct';
     } else if (def.tags.includes('market')) {
-      base = 4 * countFriendly(building, roster.houses, 5000, 6);
+      base = 4 * countFriendly(building, houses.around(building, 5000), 5000, 6);
     }
     if (def.tags.some(tag => tag === 'castle' || tag === 'tower' || tag === 'town_center')) {
       defender = Math.round(15 * pct / 100);
@@ -93,108 +97,108 @@ function districts(engine: SimEngine): Topology {
 
 const guardRadius = 7000;
 
-/** The movement grid contains pre-motion positions and is also used by routing.
- * This grid tracks current military cells without letting snapshot reads change routing. */
-class DefenseGrid {
-  private readonly grid = new SpatialHashGrid(guardRadius);
-  private readonly cells: { unit: SimEntity; x: number; y: number }[] = [];
-  private readonly nearby = new Map<EntityId, SimEntity[]>();
+class InfluenceFrame {
+  private readonly military = new EntityAreaIndex();
+  private readonly guards: Location[] = [];
+  private readonly hostility: boolean[] = [];
   private topology?: Topology;
+  private aura?: BuildingAuraBonus;
+  private buildings = new Map<EntityId, number>();
+  private result: ReadonlyMap<EntityId, number> = this.buildings;
 
-  sync(units: readonly SimEntity[], topology: Topology): void {
-    if (topology !== this.topology) this.nearby.clear();
-    this.topology = topology;
-    if (units.length === this.cells.length) {
-      let i = 0;
-      for (; i < units.length; i++) {
-        const unit = units[i]!, cell = this.cells[i]!;
-        if (cell.unit !== unit) break;
-        const x = Math.floor(unit.x / guardRadius), y = Math.floor(unit.y / guardRadius);
-        if (cell.x === x && cell.y === y) continue;
-        cell.x = x;
-        cell.y = y;
-        this.grid.insertOrUpdate(unit.id, unit.x, unit.y);
-        this.nearby.clear();
+  read(engine: SimEngine, aura: BuildingAuraBonus): ReadonlyMap<EntityId, number> {
+    const topology = districts(engine);
+    let changed = this.topology !== topology || this.aura !== aura;
+    if (changed) {
+      this.topology = topology;
+      this.aura = aura;
+      this.buildings = new Map();
+      for (const { building, base, effect } of topology.districts) {
+        const bonus = effect ? Math.max(base, aura(building, effect)) : base;
+        if (bonus) this.buildings.set(building.id, bonus);
       }
-      if (i === units.length) return;
     }
-    this.grid.clear();
-    this.nearby.clear();
-    this.cells.length = 0;
-    for (const unit of units) {
-      this.grid.insertOrUpdate(unit.id, unit.x, unit.y);
-      this.cells.push({ unit, x: Math.floor(unit.x / guardRadius), y: Math.floor(unit.y / guardRadius) });
+    if (!topology.forts) return this.buildings;
+    const units = engine.entities.roster.militaryUnits;
+    if (units.length !== this.guards.length) changed = true;
+    for (let i = 0; i < units.length; i++) {
+      const e = units[i]!, mark = this.guards[i];
+      if (mark?.entity === e && unchanged(mark)) continue;
+      changed = true;
+      if (mark) {
+        mark.entity = e; mark.x = e.x; mark.y = e.y; mark.active = active(e); mark.ownerId = e.ownerId;
+      } else this.guards.push({ entity: e, x: e.x, y: e.y, active: active(e), ownerId: e.ownerId });
     }
-  }
-
-  around(engine: SimEngine, building: SimEntity): SimEntity[] {
-    let units = this.nearby.get(building.id);
-    if (!units) {
-      units = this.grid.queryRadius(building.x, building.y, guardRadius).map(id => engine.entities.get(id)!);
-      this.nearby.set(building.id, units);
+    this.guards.length = units.length;
+    let i = 0;
+    for (const a of engine.players.values()) for (const b of engine.players.values()) {
+      const hostile = isHostile(a, b);
+      if (this.hostility[i] !== hostile) { this.hostility[i] = hostile; changed = true; }
+      i++;
     }
-    return units;
+    if (!changed) return this.result;
+    const indexed = topology.forts > 1 && units.length >= 24;
+    if (indexed) this.military.sync(units);
+    let result = this.buildings;
+    for (const { building, defender } of topology.districts) {
+      if (defender === undefined) continue;
+      const owner = engine.players.get(building.ownerId)!;
+      const local = indexed ? this.military.around(building, guardRadius) : units;
+      if (!local.some(unit => {
+        if (unit.ownerId === owner.playerId || !active(unit) || !inRange(building, unit, guardRadius)) return false;
+        const opponent = engine.players.get(unit.ownerId);
+        return opponent && isHostile(owner, opponent);
+      })) continue;
+      for (const unit of local) {
+        if (unit.ownerId !== owner.playerId || !active(unit) || !inRange(building, unit, guardRadius)) continue;
+        if (result === this.buildings) result = new Map(this.buildings);
+        result.set(unit.id, defender);
+      }
+    }
+    return this.result = result;
   }
 }
 
-const militaryGrids = new WeakMap<SimEngine, DefenseGrid>();
+const influenceFrames = new WeakMap<SimEngine, InfluenceFrame>();
 
-export function computeInfluenceBonuses(engine: SimEngine, auraBonus = computeBuildingAuraBonus(engine)): Map<EntityId, number> {
-  const bonuses = new Map<EntityId, number>();
-  const topology = districts(engine);
-  const units = engine.entities.roster.militaryUnits;
-  // With only a scout or a single fort, a short scan costs less than building the grid.
-  let grid: DefenseGrid | undefined;
-  if (topology.forts > 1 && units.length >= 24) {
-    grid = militaryGrids.get(engine);
-    if (!grid) militaryGrids.set(engine, grid = new DefenseGrid());
-    grid.sync(units, topology);
-  } else militaryGrids.delete(engine);
-  for (const { building, base, effect, defender } of topology.districts) {
-    const bonus = effect ? Math.max(base, auraBonus(building, effect)) : base;
-    if (bonus) bonuses.set(building.id, bonus);
-    if (defender === undefined) continue;
-    const owner = engine.players.get(building.ownerId)!;
-    const local = grid ? grid.around(engine, building) : units;
-    if (!local.some(unit => {
-      if (unit.ownerId === owner.playerId || !active(unit) || !inRange(building, unit, guardRadius)) return false;
-      const opponent = engine.players.get(unit.ownerId);
-      return opponent && isHostile(owner, opponent);
-    })) continue;
-    for (const unit of local) {
-      if (unit.ownerId === owner.playerId && active(unit) && inRange(building, unit, guardRadius)) bonuses.set(unit.id, defender);
-    }
-  }
-  return bonuses;
+/** Snapshots may run after movement, capture or garrison changes in this same tick. */
+export function currentInfluenceBonuses(engine: SimEngine, aura = computeBuildingAuraBonus(engine)): ReadonlyMap<EntityId, number> {
+  let frame = influenceFrames.get(engine);
+  if (!frame) influenceFrames.set(engine, frame = new InfluenceFrame());
+  return frame.read(engine, aura);
+}
+
+export function computeInfluenceBonuses(engine: SimEngine, aura = computeBuildingAuraBonus(engine)): Map<EntityId, number> {
+  return new Map(currentInfluenceBonuses(engine, aura));
 }
 
 /** Progress is an integer percent. One uncontested tick advances one percent. */
 export function stepSacredSites(engine: SimEngine, sites: readonly SimEntity[], events: SimEvent[]): void {
   if (!sites.length) return;
-  const monks: SimEntity[] = [];
-  for (const e of engine.entities.roster.healers) {
-    const owner = engine.players.get(e.ownerId);
-    if (!owner || owner.defeated || !active(e)) continue;
-    const def = engine.getDefForEntity(e);
-    if (def.kind === 'unit' && def.tags.includes('monk')) monks.push(e);
-  }
+  const units = engine.entities.roster.healers.length ? unitArea(engine) : undefined;
+  const claimants: SimPlayerState[] = [];
+  const guards: SimPlayerState[] = [];
   for (const site of sites) {
     let owner = site.sacredOwnerId === undefined ? undefined : engine.players.get(site.sacredOwnerId);
     if (owner?.defeated) {
       site.sacredOwnerId = undefined;
       owner = undefined;
     }
-    const nearby = new Set(monks.filter(e => inRange(e, site, 3000)).map(e => e.ownerId));
-    const claimants = [...nearby].sort((a, b) => a - b).map(id => engine.players.get(id)!);
+    claimants.length = guards.length = 0;
+    if (units) for (const unit of units.around(site, 3000)) {
+      if (!active(unit) || !inRange(unit, site, 3000)) continue;
+      const player = engine.players.get(unit.ownerId);
+      if (!player || player.defeated) continue;
+      const tags = engine.getDefForEntity(unit).tags;
+      if (tags.includes('monk') && !claimants.includes(player)) claimants.push(player);
+      if (tags.includes('military') && !guards.includes(player)) guards.push(player);
+    }
+    claimants.sort((a, b) => a.playerId - b.playerId);
     if (!claimants.length || (owner && claimants.every(p => isMutualAlly(owner!, p)))) {
       site.sacredCapturingPlayerId = undefined;
       site.sacredCaptureProgress = owner ? 100 : 0;
-    } else if (claimants.every((p, i) => claimants.slice(i + 1).every(q => isMutualAlly(p, q)))) {
-      const contested = engine.entities.roster.units.some(e => {
-        if (!active(e) || !inRange(e, site, 3000) || !engine.getDefForEntity(e).tags.includes('military')) return false;
-        const guard = engine.players.get(e.ownerId);
-        return guard && !guard.defeated && claimants.some(p => isHostile(p, guard) || isHostile(guard, p));
-      });
+    } else if (claimants.every((p, i) => claimants.every((q, j) => j <= i || isMutualAlly(p, q)))) {
+      const contested = guards.some(guard => claimants.some(p => isHostile(p, guard) || isHostile(guard, p)));
       if (!contested) {
         // Allied monks cooperate at the normal rate. Keep the initiator while present.
         const claimant = claimants.find(p => p.playerId === site.sacredCapturingPlayerId) ?? claimants[0]!;

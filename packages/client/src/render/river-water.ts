@@ -37,6 +37,7 @@ export function createRiverMaterial(
       ...fogUniforms,
       uWaterPigment: { value: waterPigments(biome) },
       uTime: { value: 0 },
+      uCoarseWater: { value: false },
       uFreezeFactor: { value: 0 },
       uIceTiles: { value: null },
       uBankReflection: { value: null },
@@ -72,7 +73,7 @@ export function createRiverMaterial(
       uniform vec3 uWaterPigment[4];
       uniform sampler2D uBankReflection;
       uniform sampler2D uSkyReflection;
-      uniform bool fullyVisible;
+      uniform bool fullyVisible, uCoarseWater;
       varying vec3 vHalfSun;
       #include <cube_uv_reflection_fragment>
       varying vec4 vReflection;
@@ -135,12 +136,74 @@ export function createRiverMaterial(
         #include <colorspace_fragment>
         if (tile.r < .99) gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vision,1.);
       }
+      vec3 reflectedBank(vec3 water, vec2 slope, float sightFade, float grazing, float deep) {
+        if (sightFade > .01 && uReflectionStrength > .001) {
+          vec2 uv = vReflection.xy / vReflection.w * .5 + .5;
+          vec2 right = vec2(viewMatrix[0][0], viewMatrix[2][0]);
+          vec2 up = vec2(viewMatrix[0][1], viewMatrix[2][1]);
+          uv += vec2(dot(right,slope), -dot(up,slope)) * (.012 + .018*grazing);
+          if (all(greaterThan(uv,vec2(0.))) && all(lessThan(uv,vec2(1.)))) {
+            vec4 bank = texture2D(uBankReflection, uv);
+            // Bilinear sampling at the margin mixes with transparent black.
+            vec3 bankLight = bank.rgb / max(bank.a,.001);
+            vec3 reflected = .26*water + .34*bankLight;
+            water = mix(water, reflected, bank.a * uReflectionStrength * sightFade * (.38 + .31*grazing + .14*deep));
+          }
+        }
+        return water;
+      }
+
+      // Keep the bank contour, moving warm glints and fog transition with one
+      // noise field. No wave-packet loops, sky atlas lookup or Voronoi ice.
+      void coarseRiver(vec2 p, vec4 tile, vec4 vision) {
+        vec2 flow = normalize(vFlow + vec2(.0001,.0002));
+        vec2 across = vec2(-flow.y,flow.x);
+        float grain = fieldNoise(p*.91);
+        // Anchor the phases in world space. Projecting absolute positions onto
+        // a turning current stretches a small ripple into a stripe across the river.
+        float crossWave = cos(dot(p,vec2(-4.9,8.2)) + 3.*grain - uTime*.47);
+        float wave = sin(dot(p,vec2(12.3,5.9)) + 4.1*grain + .62*crossWave - uTime*1.27);
+        float d = max(0.,vWater.x), column = max(0.,vWater.z);
+        float channel = smoothstep(.16,2.7,d);
+        float deep = smoothstep(.04,.96,.71*vWater.y+.29*channel);
+        vec3 bed = mix(uWaterPigment[0],uWaterPigment[1],grain);
+        vec3 water = mix(bed,mix(uWaterPigment[2],uWaterPigment[3],grain),
+                         smoothstep(.06,1.2,.42*channel+.75*deep+.14*column));
+        vec2 slope = .090*wave*flow+.045*crossWave*across;
+        float sky = clamp(1.-viewMatrix[1][2]+slope.y,.0,.8);
+        water = mix(water, vec3(.34,.55,.82), sky*(.10+.31*deep)*vision.y);
+        water = reflectedBank(water,slope,vision.y,sky,deep);
+        float ridge = wave+.23*crossWave-.35;
+        float aa = .12+.55*fwidth(ridge);
+        float crest = (1.-smoothstep(.016,aa,abs(ridge)))*(.12/aa);
+        float sun = max(0.,dot(normalize(vec3(4.*slope.x,1.,4.*slope.y)),vHalfSun));
+        float glint = crest*smoothstep(.48,.77,grain)*smoothstep(.04,.86,crossWave)*pow(sun,10.)*vision.y;
+        water += vec3(1.75,1.23,.62)*glint;
+        float rim = d+.031*wave+.055*(grain-.5)-.15;
+        float foam = (1.-smoothstep(.012,.041+fwidth(rim),abs(rim)))*smoothstep(.35,.70,grain+.13*crossWave);
+        water = mix(water,vec3(.72,.79,.70),.66*foam);
+        float edge = smoothstep(.014,.34,d+.055*(grain-.5))*smoothstep(.015,.19,column);
+        float alpha = edge*min(.98,.26+.42*channel+.30*deep+.38*foam+.25*glint);
+        #ifdef EMPIRE_ICE
+          float mask = uFreezeFactor*smoothstep(.36,.86,texture2D(uIceTiles,p*uTileSize).r);
+          if (mask > .001) {
+            vec2 fissure = abs(fract(vec2(dot(p,vec2(.61,.29)),dot(p,vec2(-.21,.84)))+.26*grain)-.5);
+            float seam = min(fissure.x,fissure.y);
+            float line = 1.-smoothstep(.003,.012+fwidth(seam),seam);
+            vec3 ice = mix(vec3(.24,.45,.53),vec3(.68,.81,.86), smoothstep(.22,.83,grain+.20*(1.-channel)));
+            water = mix(water,ice+.17*line,mask);
+            alpha = mix(alpha,(.86+.10*(1.-channel))*smoothstep(.003,.052,column),mask);
+          }
+        #endif
+        finishRiver(water,alpha,tile,vision);
+      }
       void main() {
         vec2 p = vGround;
         vec4 tile = fullyVisible ? vec4(1.) : texture2D(uFogTex, (floor(p)+.5)*uTileSize);
         if (tile.g < .5) discard;
         vec4 vision = fieldVisibility(p,tile.r);
         if (vision.x < .001) discard;
+        if (uCoarseWater) { coarseRiver(p, tile, vision); return; }
         vec2 flow = normalize(vFlow + vec2(.0001, .0002));
         vec2 across = vec2(-flow.y, flow.x);
         // Smoothly fade river specular, sky & bank reflections across the fog rim instead of tile-grid stairs.
@@ -238,19 +301,7 @@ export function createRiverMaterial(
           water = mix(water, sky, skyWeight);
         }
 
-        if (sightFade > .01 && uReflectionStrength > .001) {
-          vec2 uv = vReflection.xy / vReflection.w * .5 + .5;
-          vec2 right = vec2(viewMatrix[0][0], viewMatrix[2][0]);
-          vec2 up = vec2(viewMatrix[0][1], viewMatrix[2][1]);
-          uv += vec2(dot(right,slope), -dot(up,slope)) * (.012 + .018*grazing);
-          if (all(greaterThan(uv,vec2(0.))) && all(lessThan(uv,vec2(1.)))) {
-            vec4 bank = texture2D(uBankReflection, uv);
-            // Bilinear sampling at the margin mixes with transparent black.
-            vec3 bankLight = bank.rgb / max(bank.a,.001);
-            vec3 reflected = .26*water + .34*bankLight;
-            water = mix(water, reflected, bank.a * uReflectionStrength * sightFade * (.38 + .31*grazing + .14*deep));
-          }
-        }
+        water = reflectedBank(water, slope, sightFade, grazing, deep);
 
         // Only small facets catch the sun; broad patches still reflect the cool sky.
         water += vec3(.046,.074,.070)*crest + vec3(1.95,1.35,.63)*glint;

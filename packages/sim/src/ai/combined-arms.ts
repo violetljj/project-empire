@@ -1,6 +1,7 @@
 import type { EntityDef, FormationType, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { distMilli, normalizeMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
+import { spatialFor } from './ai-spatial.js';
 import { effectiveBurst } from './siege-support.js';
 
 type Unit = VisibleEntityView;
@@ -55,12 +56,16 @@ function soft(d: EntityDef): number {
 }
 
 /** Current HP times burst damage per reload, scaled up before integer division. */
-function localPower(units: readonly Unit[], defs: Catalogue, foes: readonly Unit[], enemyDefs: Catalogue): number {
+function localPower(frame: AIFrame, units: readonly Unit[], defs: Catalogue, foes: readonly Unit[], enemyDefs: Catalogue,
+  group: 'army' | 'enemies'): number {
+  const foeIds = foes.length > 12 ? new Set(foes.map(e => e.id)) : undefined;
+  const spatial = spatialFor(frame);
   let total = 0;
   for (const unit of units) {
     const d = defs.get(unit.defId), weapon = d?.combat?.weapons[0];
     if (!d || !weapon) continue;
-    const foe = best(foes, e => -square(unit, e));
+    // Both groups are within 5.5 / 6.8 tiles of the same lead.
+    const foe = foeIds ? spatial.nearest(group, unit, e => foeIds.has(e.id), 12_300) : best(foes, e => -square(unit, e));
     const mark = foe && enemyDefs.get(foe.defId);
     if (mark) total += Math.trunc(unit.hp * effectiveBurst(d, mark) * 100 / weapon.reloadTicks);
   }
@@ -96,33 +101,38 @@ export class CombinedArms {
       if (square(u, previous.point) <= 2000 ** 2) this.regrouping.delete(u.id);
       else frame.budget.hold([u.id]);
     }
-    const enemy = frame.view.visibleEnemies.filter(e => {
+    const spatial = spatialFor(frame);
+    const hostile = (e: Unit) => {
       const d = frame.enemyDefs.get(e.defId);
-      return d?.kind === 'unit' && d.combat?.weapons.length && !d.gatherer;
-    });
-    if (!enemy.length) return;
-    const forts = frame.own.filter(u => {
-      const d = frame.defs.get(u.defId);
-      return d?.kind === 'building' && d.combat?.weapons.length && (u.constructionProgress ?? 1) >= 1;
-    });
-    const covered = (unit: Unit) => square(unit, home) <= 6500 ** 2 || forts.some(f => {
-      const d = frame.defs.get(f.defId)!;
-      return square(unit, f) <= ((d.combat!.weapons[0]!.maxRangeMilli) + 500 * (d.footprint.tilesX ?? 1)) ** 2;
-    });
+      return d?.kind === 'unit' && !!d.combat?.weapons.length && !d.gatherer;
+    };
+    if (!frame.view.visibleEnemies.some(hostile)) return;
+    const forts = new Map<number, number>();
+    let coverRange = 0;
+    for (const fort of frame.own) {
+      const d = frame.defs.get(fort.defId), w = d?.combat?.weapons[0];
+      if (d?.kind !== 'building' || !w || (fort.constructionProgress ?? 1) < 1) continue;
+      const range = w.maxRangeMilli + 500 * (d.footprint.tilesX ?? 1);
+      coverRange = Math.max(coverRange, range);
+      forts.set(fort.id, range ** 2);
+    }
+    const covered = (unit: Unit) => square(unit, home) <= 6500 ** 2 ||
+      spatial.any('buildings', unit, coverRange, f => square(unit, f) <= (forts.get(f.id) ?? -1));
+    const availableIds = new Set(available.map(u => u.id));
     const seen = new Set<number>();
     for (const lead of available) {
       if (seen.has(lead.id) || !frame.budget.available(lead.id) || covered(lead)) continue;
-      const threats = enemy.filter(e => square(lead, e) <= 6800 ** 2);
+      const threats = spatial.near('enemies', lead, 6800).filter(hostile);
       if (!threats.length) continue;
-      const allies = frame.army.filter(u => square(lead, u) <= 5500 ** 2);
+      const allies = spatial.near('army', lead, 5500);
       for (const u of allies) seen.add(u.id);
-      const strength = localPower(allies, frame.defs, threats, frame.enemyDefs);
-      if (strength * 100 >= localPower(threats, frame.enemyDefs, allies, frame.defs) * 68) continue;
-      const retreat = available.filter(u => square(lead, u) <= 5500 ** 2 && !covered(u) &&
+      const strength = localPower(frame, allies, frame.defs, threats, frame.enemyDefs, 'enemies');
+      if (strength * 100 >= localPower(frame, threats, frame.enemyDefs, allies, frame.defs, 'army') * 68) continue;
+      const retreat = allies.filter(u => availableIds.has(u.id) && !covered(u) &&
         frame.budget.available(u.id) && !frame.defs.get(u.defId)?.tags.includes('siege'));
       if (!retreat.length) continue;
       const from = center(retreat);
-      const shelter = best([home, ...forts], fort => frame.safeLeg(from, fort) ? -square(from, fort) : -Infinity);
+      const shelter = spatial.nearest('own', from, f => (f.id === home.id || forts.has(f.id)) && frame.safeLeg(from, f));
       const foe = center(threats);
       const offset = normalizeMilli(from.x - foe.x || (from.y === foe.y ? 1 : 0), from.y - foe.y);
       const point = shelter ?? bounded(frame, from.x + offset.x * 4, from.y + offset.y * 4);
@@ -156,6 +166,7 @@ export class CombinedArms {
     };
     const line = center(bows.length ? bows : available), guard: Unit[] = [];
     const contacts = new Map<number, number>();
+    const lineDistances = new Map(enemies.map(e => [e.id, distance(line, e)]));
     for (const unit of infantry) {
       const spear = frame.defs.get(unit.defId)!.tags.includes('anti_cavalry');
       const mark = best(enemies, e => {
@@ -164,7 +175,7 @@ export class CombinedArms {
         const capacity = d.kind === 'building' ? 4 * (d.footprint.tilesX ?? 2) : 3;
         if (fighters >= capacity) return -Infinity;
         const closing = !!d.combat?.weapons.length && !isRanged(d) && !d.gatherer && d.kind === 'unit';
-        const guarded = distance(line, e);
+        const guarded = lineDistances.get(e.id)!;
         if (bows.length && !closing && guarded > 4600) return -Infinity;
         return (closing ? 8000 : 0) + (spear && isMobile(d) ? 8500 : 0) -
           Math.trunc(guarded / 2) - distance(unit, e) - fighters * 600;
@@ -184,7 +195,8 @@ export class CombinedArms {
     // reserve a kill ahead of an archer who can release a shot immediately.
     const nearestShot = (u: Unit) => {
       const w = frame.defs.get(u.defId)!.combat!.weapons[0]!;
-      const near = best(enemies, e => -square(u, e))!;
+      const near = enemies.length > 12 ? spatialFor(frame).nearest('enemies', u, e => marks.has(e.id))! :
+        best(enemies, e => -square(u, e))!;
       return Math.max(0, distance(u, near) - w.maxRangeMilli);
     };
     const arrival = new Map(bows.map(u => [u.id, nearestShot(u)]));
@@ -226,12 +238,13 @@ export class CombinedArms {
   private flank(frame: AIFrame, cavalry: Unit[], foes: Unit[], orders: BattleOrders, defending: boolean): void {
     const from = center(cavalry);
     const spears = foes.filter(u => frame.enemyDefs.get(u.defId)?.tags.includes('anti_cavalry'));
+    const spearIds = new Set(spears.map(s => s.id)), spatial = spatialFor(frame);
     const mark = best(foes, e => {
       const d = frame.enemyDefs.get(e.defId)!;
-      const exposed = !spears.some(s => square(s, e) <= 2000 ** 2);
+      const exposed = !spatial.any('enemies', e, 2000, s => spearIds.has(s.id));
       const rank = soft(d);
       return (rank ? 14000 + rank * 1200 : 0) + (rank && exposed ? 15000 : 0) -
-        (spears.includes(e) ? 8000 : 0) - distance(from, e);
+        (spearIds.has(e.id) ? 8000 : 0) - distance(from, e);
     });
     if (!mark) return;
     if (clearsSpears(from, mark, spears) && frame.safeLeg(from, mark)) {

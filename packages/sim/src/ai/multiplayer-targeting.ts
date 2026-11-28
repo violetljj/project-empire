@@ -1,5 +1,6 @@
-import type { EntityDef, PlayerView, Vec2i, VictoryCountdown, VisibleEntityView } from '@empire/contracts';
+import { MILLI_TILE, type EntityDef, type PlayerView, type Vec2i, type VictoryCountdown, type VisibleEntityView } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
+import { SpatialBuckets } from './ai-spatial.js';
 import type { Sighting } from './scout-memory.js';
 
 interface Front {
@@ -81,11 +82,19 @@ export function selectFront(view: PlayerView, defs: ReadonlyMap<string, EntityDe
 
   // Non-personal live sightings can come from mutual allies. Include captured waystations
   // among personal eyes, as they too grant vision without an owned unit on the tile.
-  const eyes = attacking ? [...view.ownEntities, ...(view.visibleObjectives ?? []).filter(e => e.waystationOwnerId === view.playerId)]
-    .map(e => ({ x: milliToTile(e.x), y: milliToTile(e.y), radiusSq: ((defs.get(e.defId)?.visionRadiusTiles ?? 0) + 1) ** 2 })) : [];
+  let eyes: SpatialBuckets<Vec2i & { radiusSq: number }> | undefined, maxRadius = 0;
   const personalSight = (e: Sighting) => {
-    const x = milliToTile(e.x), y = milliToTile(e.y);
-    return eyes.some(o => (o.x - x) ** 2 + (o.y - y) ** 2 <= o.radiusSq);
+    if (!eyes) {
+      const points = [];
+      for (const eye of [...view.ownEntities, ...(view.visibleObjectives ?? []).filter(o => o.waystationOwnerId === view.playerId)]) {
+        const radius = ((defs.get(eye.defId)?.visionRadiusTiles ?? 0) + 1) * MILLI_TILE;
+        maxRadius = Math.max(maxRadius, radius);
+        points.push({ x: milliToTile(eye.x) * MILLI_TILE, y: milliToTile(eye.y) * MILLI_TILE, radiusSq: radius * radius });
+      }
+      eyes = new SpatialBuckets(points);
+    }
+    const x = milliToTile(e.x) * MILLI_TILE, y = milliToTile(e.y) * MILLI_TILE;
+    return eyes.any({ x, y }, maxRadius, o => (o.x - x) ** 2 + (o.y - y) ** 2 <= o.radiusSq);
   };
   const sacred = (view.visibleObjectives ?? []).filter(e => enemies.get(e.defId)?.tags.includes('sacred_site'));
   let best: Front | undefined;
@@ -93,19 +102,19 @@ export function selectFront(view: PlayerView, defs: ReadonlyMap<string, EntityDe
   if (site && clock) best = { ownerId: clock.ownerPlayerId, objective: { ...site, lastSeenTick: view.tick }, priority: 6, cost: 0 };
   for (const [ownerId, group] of groups) {
     let front: Front | undefined;
-    const defenders: Sighting[] = [], assault: Sighting[] = [];
+    const defenders: Sighting[] = [], assault = new Set<Sighting>();
     for (const e of group) {
       const def = enemies.get(e.defId)!;
       if (def.combat?.weapons.length && !def.gatherer) defenders.push(e);
       if (def.kind === 'unit' && def.combat?.weapons.length && !def.gatherer &&
-          e.lastSeenTick === view.tick && bases.some(b => march(b, e) <= 11000)) assault.push(e);
+          e.lastSeenTick === view.tick && bases.some(b => march(b, e) <= 11000)) assault.add(e);
     }
     for (const e of group) {
       const def = enemies.get(e.defId)!;
       const distance = Math.min(...bases.map(b => march(b, e)));
       const warUnit = def.kind === 'unit' && !!def.combat?.weapons.length && !def.gatherer;
       let cost = distance, priority = 0;
-      if (assault.includes(e) && (e.action === 'attacking' || assault.length >= 2 ||
+      if (assault.has(e) && (e.action === 'attacking' || assault.size >= 2 ||
           (def.tags.includes('siege') && distance <= 9000))) {
         priority = 7;
       } else if (def.tags.includes('wonder') && (e.constructionProgress ?? 1) >= 1) {

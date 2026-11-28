@@ -159,10 +159,10 @@ class Frontier {
 export class HpaPathfinder {
   private readonly chunkColumns: number;
   private readonly layers = new Map<string, Array<Chunk | undefined>>();
-  private readonly routes = new Map<string, Vec2i[]>();
+  private readonly routes = new Map<string, { path: Vec2i[]; chunks: number[]; revision: number }>();
+  private readonly searchedChunks = new Set<number>();
   private readonly frontier = new Frontier();
   private readonly floodQueue = new Uint16Array(CHUNK_SIZE * CHUNK_SIZE);
-  private routeRevision = -1;
   // Search stamps avoid O(map area) initialization on each individual order.
   private readonly seen: Uint32Array;
   private readonly costs: Int32Array;
@@ -179,6 +179,28 @@ export class HpaPathfinder {
 
   private chunkId(x: number, y: number): number {
     return (y >> 4) * this.chunkColumns + (x >> 4);
+  }
+
+  /** String-pulling can cross chunks outside the portal chain, even on a rejected ray. */
+  private watchSegment(from: Vec2i, to: Vec2i): void {
+    const span = CHUNK_SIZE * MILLI_TILE;
+    let x = Math.floor(from.x / span), y = Math.floor(from.y / span);
+    const ex = Math.floor(to.x / span), ey = Math.floor(to.y / span);
+    const dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y);
+    const sx = Math.sign(to.x - from.x), sy = Math.sign(to.y - from.y);
+    let crossX = Math.abs((x + Number(sx > 0)) * span - from.x) * dy;
+    let crossY = Math.abs((y + Number(sy > 0)) * span - from.y) * dx;
+    while (x !== ex || y !== ey) {
+      const moveX = x !== ex && (y === ey || crossX <= crossY);
+      const moveY = y !== ey && (x === ex || crossY <= crossX);
+      if (moveX && moveY) {
+        this.searchedChunks.add(y * this.chunkColumns + x + sx);
+        this.searchedChunks.add((y + sy) * this.chunkColumns + x);
+      }
+      if (moveX) { x += sx; crossX += span * dy; }
+      if (moveY) { y += sy; crossY += span * dx; }
+      this.searchedChunks.add(y * this.chunkColumns + x);
+    }
   }
 
   private localTile(chunk: Chunk, tile: number): number {
@@ -265,20 +287,23 @@ export class HpaPathfinder {
     if (!goal || !grid.isWalkable(milliToTile(start.x), milliToTile(start.y), mask, team)) return [];
     if (smooth && grid.canTravel(start, goal, grid.shortcutMask(mask), team)) return [goal];
 
-    // Both unreachable goals and chosen detours can change when obstacles or gates change anywhere.
-    if (this.routeRevision !== grid.revision) {
-      this.routes.clear();
-      this.routeRevision = grid.revision;
-    }
     const key = `${start.x},${start.y}/${goal.x},${goal.y}/${mask}/${team ?? '*'}/${maxExpansions}/${+smooth}`;
     const cached = this.routes.get(key);
-    if (cached) return cached.map(p => ({ ...p }));
+    if (cached) {
+      if (cached.revision === grid.revision || !grid.changedChunksSince(cached.chunks, cached.revision)) {
+        cached.revision = grid.revision;
+        return cached.path.map(p => ({ ...p }));
+      }
+      this.routes.delete(key);
+    }
 
+    this.searchedChunks.clear();
     const path = this.search(start, goal, mask, maxExpansions, team, smooth);
     if (path.length <= MAX_CACHED_WAYPOINTS) {
       if (this.routes.size === ROUTE_CACHE_SIZE) this.routes.delete(this.routes.keys().next().value!);
       // Movement owns the returned waypoints and can consume or edit them.
-      this.routes.set(key, path.map(p => ({ ...p })));
+      // A negative search also watches every expanded region, including blocked portals.
+      this.routes.set(key, { path: path.map(p => ({ ...p })), chunks: [...this.searchedChunks], revision: grid.revision });
     }
     return path;
   }
@@ -293,6 +318,7 @@ export class HpaPathfinder {
       const x = tile % grid.width;
       const y = Math.floor(tile / grid.width);
       const id = this.chunkId(x, y);
+      this.searchedChunks.add(id);
       const version = grid.chunkVersion(x >> 4, y >> 4);
       let chunk = layer[id];
       if (!chunk || version !== chunk.version) layer[id] = chunk = this.buildChunk(id, version, mask, team);
@@ -400,6 +426,7 @@ export class HpaPathfinder {
     let anchor = start;
     // The previous candidate is always visible from the anchor. Keep it when the next bends behind terrain.
     for (let i = 1; i < points.length; i++) {
+      this.watchSegment(anchor, points[i]!);
       if (grid.canTravel(anchor, points[i]!, shortcut, team)) continue;
       anchor = points[i - 1]!;
       pulled.push(anchor);

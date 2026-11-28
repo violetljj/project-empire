@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { MapDocument } from '@empire/contracts';
-import { FOG_GLSL, type TerrainRig } from './terrain-builder.js';
-import { fogPaletteUniforms } from './scene-palette.js';
+import type { TerrainRig } from './terrain-builder.js';
+import { meadowMaterial } from './meadow-material.js';
 import { plainWarmth } from './terrain-pigments.js';
 import { isTreeResource } from './cultural-scenery.js';
 
@@ -13,8 +13,7 @@ function fieldRandom(seed: number) {
   };
 }
 
-/** Build a rich 9-blade botanical tuft: 4 taller arching core blades surrounded by
- * 5 low outward-leaning skirt blades so clumps look full at both RTS and close-up zoom. */
+/** Two oat stems and three lower leaves share a tapered, three-triangle silhouette. */
 function createTuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
@@ -24,23 +23,16 @@ function createTuftGeometry(): THREE.BufferGeometry {
   const indices: number[] = [];
 
   const blades = [
-    // Tall gracefully arching core blades
-    { angle: 0.22, radius: 0.020, width: 0.025, height: 0.215, arch: 0.132, shade: 0.10, bloom: 1 },
-    { angle: 1.78, radius: 0.024, width: 0.024, height: 0.188, arch: 0.118, shade: -0.05, bloom: 0 },
-    { angle: 3.34, radius: 0.018, width: 0.026, height: 0.228, arch: 0.140, shade: 0.14, bloom: 0 },
-    { angle: 4.91, radius: 0.026, width: 0.023, height: 0.175, arch: 0.112, shade: -0.08, bloom: 0 },
-    // Lower basal rosette blades that cushion the root transition
-    { angle: 0.94, radius: 0.036, width: 0.027, height: 0.125, arch: 0.135, shade: -0.10, bloom: 0 },
-    { angle: 2.24, radius: 0.040, width: 0.026, height: 0.112, arch: 0.128, shade: 0.04, bloom: 0 },
-    { angle: 3.55, radius: 0.034, width: 0.028, height: 0.132, arch: 0.142, shade: -0.06, bloom: 0 },
-    { angle: 4.78, radius: 0.038, width: 0.025, height: 0.108, arch: 0.122, shade: 0.08, bloom: 0 },
-    { angle: 5.84, radius: 0.035, width: 0.026, height: 0.122, arch: 0.136, shade: -0.04, bloom: 0 },
+    { angle: 0.22, radius: 0.020, width: 0.032, height: 0.215, arch: 0.132, shade: 0.10, bloom: 1 },
+    { angle: 3.34, radius: 0.018, width: 0.030, height: 0.228, arch: 0.140, shade: 0.14, bloom: 0 },
+    { angle: 1.38, radius: 0.036, width: 0.032, height: 0.144, arch: 0.135, shade: -0.10, bloom: 0 },
+    { angle: 4.37, radius: 0.034, width: 0.034, height: 0.132, arch: 0.142, shade: -0.06, bloom: 0 },
+    { angle: 5.84, radius: 0.035, width: 0.030, height: 0.122, arch: 0.136, shade: 0.04, bloom: 0 },
   ] as const;
 
   const levels = [
     { t: 0.0, y: -0.014, w: 1.0, bend: 0.0 },
-    { t: 0.36, y: 0.40, w: 0.80, bend: 0.18 },
-    { t: 0.72, y: 0.77, w: 0.44, bend: 0.58 },
+    { t: 0.55, y: 0.61, w: 0.64, bend: 0.37 },
   ] as const;
 
   const tmpNormal = new THREE.Vector3();
@@ -84,9 +76,7 @@ function createTuftGeometry(): THREE.BufferGeometry {
     indices.push(
       baseVertex, baseVertex + 1, baseVertex + 3,
       baseVertex, baseVertex + 3, baseVertex + 2,
-      baseVertex + 2, baseVertex + 3, baseVertex + 5,
-      baseVertex + 2, baseVertex + 5, baseVertex + 4,
-      baseVertex + 4, baseVertex + 5, baseVertex + 6,
+      baseVertex + 2, baseVertex + 3, baseVertex + 4,
     );
   }
 
@@ -141,146 +131,9 @@ export function createMeadowGrass(
   map: MapDocument,
   terrain: TerrainRig,
   timeUniform: THREE.IUniform<number>,
-): THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
+): THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
   const geometry = createTuftGeometry();
-  const tileSize = new THREE.Vector2(1 / map.width, 1 / map.height);
-
-  // MeshStandardMaterial keeps HDR sky IBL, sun, season tint, hemisphere fill, and shadow
-  // depth 100% locked to the terrain while adding sunlit wind-wave translucency on tips.
-  const material = new THREE.MeshStandardMaterial({
-    name: 'Meadow blades',
-    roughness: 0.90,
-    metalness: 0.0,
-    side: THREE.DoubleSide,
-    transparent: true,
-    depthWrite: false,
-  });
-  material.customProgramCacheKey = () => 'empire-meadow-blades-v3';
-  material.onBeforeCompile = (shader) => {
-    Object.assign(
-      shader.uniforms,
-      {
-        uTime: timeUniform,
-        uFogTex: { value: terrain.fogTexture },
-        uTileSize: { value: tileSize },
-        fullyVisible: terrain.fullyVisible,
-      },
-      fogPaletteUniforms,
-    );
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform sampler2D uFogTex;
-        uniform vec2 uTileSize;
-        uniform float uTime;
-        uniform bool fullyVisible;
-        attribute float aTip, aBladeVar, aBloom, bladeHeight, woodland;
-        attribute vec4 aTint;
-        varying vec2 vGround;
-        varying vec3 vTint, vBladeNormal;
-        varying float vTip, vGrassAlpha, vWoodland, vGust, vBladeVar, vSeedHead;`,
-      )
-      .replace(
-        '#include <defaultnormal_vertex>',
-        `#include <defaultnormal_vertex>
-        vBladeNormal = normalize(transformedNormal);`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        vec3 root = instanceMatrix[3].xyz;
-        vec4 rootFog = fullyVisible ? vec4(1.0) : texture2D(uFogTex, (floor(root.xz) + 0.5) * uTileSize);
-        float stand = bladeHeight;
-        float visibleRoot = smoothstep(0.15, 0.85, rootFog.g);
-        float tuftLive = smoothstep(0.05, 0.34, stand) * visibleRoot;
-        vGrassAlpha = smoothstep(0.0, 0.25, aTip) * (1.0 - smoothstep(0.92, 1.0, aTip) * 0.16) * tuftLive;
-        vTip = aTip;
-        vWoodland = woodland;
-        vTint = aTint.rgb;
-        vBladeVar = aBladeVar;
-        vSeedHead = aBloom * aTint.a;
-        if (tuftLive < 0.01) {
-          vGust = 0.0;
-          transformed = vec3(0.0);
-        } else {
-          float waveA = sin(dot(root.xz, vec2(0.58, 0.34)) - uTime * 1.18);
-          float waveB = sin(root.z * 1.48 - root.x * 0.36 - uTime * 1.84);
-          float gust = waveA + 0.38 * waveB;
-          vGust = 0.5 + 0.5 * clamp(gust * 0.65, -1.0, 1.0);
-          float bend = aTip * aTip;
-          vec2 windWorld = vec2(0.056, 0.026) * gust * stand + vec2(0.062, 0.025) * (1.0 - stand);
-          vec2 axisX = instanceMatrix[0].xz;
-          vec2 axisZ = instanceMatrix[2].xz;
-          vec2 localWind = vec2(
-            dot(axisX, windWorld) / max(0.0001, dot(axisX, axisX)),
-            dot(axisZ, windWorld) / max(0.0001, dot(axisZ, axisZ))
-          );
-          transformed.xz += bend * localWind;
-          transformed.y *= stand * (1.0 - 0.24 * woodland);
-        }`,
-      )
-      .replace(
-        '#include <project_vertex>',
-        `#include <project_vertex>
-        vec3 worldPt = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
-        vGround = worldPt.xz;
-        if (tuftLive < 0.01) {
-          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        }`,
-      );
-
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        ${FOG_GLSL}
-        uniform bool fullyVisible;
-        varying vec3 vTint, vBladeNormal;
-        varying float vTip, vGrassAlpha, vWoodland, vGust, vBladeVar, vSeedHead;`,
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        if (vGrassAlpha < 0.015) discard;
-        vec4 fogCell = fullyVisible ? vec4(1.0) : texture2D(uFogTex, (floor(vGround) + 0.5) * uTileSize);
-        if (fogCell.g < 0.2) discard;
-        // Root locks tightly to terrain pigment; tips warm delicately into sunlit meadow oat tones.
-        vec3 rootTone = vTint * mix(vec3(0.95, 0.97, 0.94), vec3(0.84, 0.90, 0.86), vWoodland * 0.65);
-        vec3 tipTone = vTint * vec3(1.24, 1.21, 0.93) + vec3(0.016, 0.019, 0.004);
-        vec3 bladeRgb = mix(rootTone, tipTone, smoothstep(0.06, 0.92, vTip)) * (1.0 + vBladeVar);
-        // Subtle sunlit golden oat-heads / meadow cream tips on selected meadow blades.
-        float headMask = smoothstep(0.68, 0.96, vTip) * vSeedHead;
-        vec3 oatGold = vec3(0.46, 0.42, 0.18);
-        diffuseColor.rgb = mix(bladeRgb, oatGold, headMask * 0.62);
-        diffuseColor.a = vGrassAlpha * 0.94;`,
-      )
-      .replace(
-        '#include <normal_fragment_begin>',
-        `#include <normal_fragment_begin>
-        normal = normalize(vBladeNormal);`,
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        `// Soft backlit chlorophyll translucency ripples across sunlit meadows in the wind,
-        // while naturally vanishing inside cast shadows so shaded grass never glows or turns black.
-        float directLuma = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
-        float sunPresence = smoothstep(0.018, 0.13, directLuma);
-        float tipGlow = smoothstep(0.26, 1.0, vTip) * (0.58 + 0.42 * vGust);
-        outgoingLight += vTint * vec3(0.58, 0.66, 0.22) * sunPresence * tipGlow * (1.0 - 0.50 * vWoodland);
-        #include <opaque_fragment>`,
-      )
-      .replace(
-        '#include <fog_fragment>',
-        `#include <fog_fragment>
-        if (fogCell.r < 0.99) {
-          vec4 visFog = fieldVisibility(vGround, fogCell.r);
-          gl_FragColor.rgb = fieldFog(gl_FragColor.rgb, visFog, fogCell.b);
-          gl_FragColor.a *= visFog.x * mix(0.45, 1.0, fogCell.b);
-        }`,
-      );
-  };
-
+  const material = meadowMaterial(terrain, timeUniform, map.width, map.height);
   const geo = terrain.terrainMesh.geometry;
   const colorAttr = geo.getAttribute('color');
   const splatAttr = geo.getAttribute('aSplat');
@@ -334,7 +187,7 @@ export function createMeadowGrass(
   }
 
   const totalCandidates = openTiles.length + vergeTiles.length;
-  const maxCount = totalCandidates ? THREE.MathUtils.clamp(Math.round(totalCandidates * 1.15), 2400, 8800) : 0;
+  const maxCount = totalCandidates ? THREE.MathUtils.clamp(Math.round(totalCandidates * 0.98), 1500, 6400) : 0;
   const random = fieldRandom(map.seed ^ 0x174cff);
   const matrices: number[] = [];
   const tints: number[] = [];

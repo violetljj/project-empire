@@ -2,7 +2,7 @@ import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type Vec2
 import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type SpatialHashGrid, type StateHasher } from '@empire/math';
 import { isTreatyProtected } from '../engine/match-setup.js';
-import { inBuildingStrikeRange } from '../nav/building-approach.js';
+import { buildingStrikeReach, inBuildingStrikeRange } from '../nav/building-approach.js';
 import { hullSeparationRadius } from '../nav/clearance.js';
 import { planRoute } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
@@ -34,11 +34,12 @@ export interface CombatContext {
   getDef: (entity: SimEntity) => EntityDef;
   isTileVisible: (playerId: PlayerId, tx: number, ty: number) => boolean;
   isStealthVisible?: (playerId: PlayerId, entity: SimEntity) => boolean;
+  createStealthQuery?: () => (playerId: PlayerId, entity: SimEntity) => boolean;
   treatyRemainingTicks?: number;
   influenceBonusPct: (entity: SimEntity) => number;
   unitAttackBonusPct: (entity: SimEntity) => number;
   chargeBonusPct: (player: SimPlayerState) => number;
-  onKill: (ownerId: PlayerId, victim: SimEntity) => void;
+  onKill: (ownerId: PlayerId, victim: SimEntity, frame?: CombatFrame) => void;
   onEntityDied: (entity: SimEntity) => void;
 }
 
@@ -49,12 +50,23 @@ export function computeArmorClassDamage(
   targetElev: number,
   _targetDef?: EntityDef,
 ): number {
+  return armorClassDamage(attackByClass, armorByClass, attackerElev, targetElev, 0, 0, 0);
+}
+
+function armorClassDamage(attackByClass: Readonly<Record<string, number>>, armorByClass: Readonly<Record<string, number>>,
+  attackerElev: number, targetElev: number, meleeArmor: number, pierceArmor: number, crewDamage: number): number {
   let raw = 0;
-  for (const [cls, atk] of Object.entries(attackByClass)) {
+  for (const cls in attackByClass) {
+    if (!Object.hasOwn(attackByClass, cls)) continue;
     // Zero marks membership in a bonus class. An absent class never takes that bonus.
     const armor = armorByClass[cls];
     if (armor === undefined && cls !== 'melee' && cls !== 'pierce' && cls !== 'fire') continue;
-    raw += Math.max(0, atk - (armor ?? 0));
+    const extraArmor = cls === 'melee' ? meleeArmor : cls === 'pierce' ? pierceArmor : 0;
+    const atk = attackByClass[cls]! + (cls === 'building' ? crewDamage : 0);
+    raw += Math.max(0, atk - ((armor ?? 0) + extraArmor));
+  }
+  if (crewDamage && attackByClass.building === undefined && armorByClass.building !== undefined) {
+    raw += Math.max(0, crewDamage - armorByClass.building);
   }
   const base = Math.max(1, raw);
   if (attackerElev > targetElev) return Math.max(1, Math.trunc((base * 125) / 100));
@@ -62,18 +74,19 @@ export function computeArmorClassDamage(
   return base;
 }
 
+const unarmored = {};
 function damageAtTarget(ctx: CombatContext, target: SimEntity, def: EntityDef,
-  attack: Readonly<Record<string, number>>, sourceElevation: number): number {
-  let armor = def.health?.armorByClass ?? {};
+  attack: Readonly<Record<string, number>>, sourceElevation: number, crewDamage = 0): number {
+  const armor = def.health?.armorByClass ?? unarmored;
+  let melee = 0, pierce = 0;
   if (def.kind === 'unit') {
     const edictArmor = edictEffects(ctx.registry, ctx.players.get(target.ownerId))?.armorAdd ?? 0;
     const ability = abilityEffects(ctx.registry, target);
     const tacticalArmor = Number(target.tacticalFormation === 'box') - Number(wading(ctx.nav, target, def));
-    const melee = edictArmor + (ability?.meleeArmorAdd ?? 0) + tacticalArmor;
-    const pierce = edictArmor + (ability?.pierceArmorAdd ?? 0) + tacticalArmor + (target.mountedOnWallId !== undefined ? 3 : 0);
-    if (melee || pierce) armor = { ...armor, melee: (armor.melee ?? 0) + melee, pierce: (armor.pierce ?? 0) + pierce };
+    melee = edictArmor + (ability?.meleeArmorAdd ?? 0) + tacticalArmor;
+    pierce = edictArmor + (ability?.pierceArmorAdd ?? 0) + tacticalArmor + (target.mountedOnWallId !== undefined ? 3 : 0);
   }
-  return computeArmorClassDamage(attack, armor, sourceElevation, combatElevation(ctx, target), def);
+  return armorClassDamage(attack, armor, sourceElevation, combatElevation(ctx, target), melee, pierce, crewDamage);
 }
 
 function projectileKind(weapon: WeaponDef, attacker: EntityDef): SimProjectile['kind'] {
@@ -252,8 +265,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
       const braced = chargeBonus > 0 && target.bracing && angle < 60_000;
       const crew = tDef.kind === 'building' && aDef.locomotion && aDef.garrison && aDef.tags.includes('siege')
         ? attacker.garrisonedIds.length : 0;
-      const blow = crew ? { ...damage, building: (damage.building ?? 0) + crew * 20 } : damage;
-      const dmg = damageAtTarget(ctx, target, tDef, blow, aElev);
+      const dmg = damageAtTarget(ctx, target, tDef, damage, aElev, crew * 20);
       dealDamage(ctx, frame, target,
         impactModifier(flankingDamage(dmg, tDef, angle, flank) + (braced ? 0 : chargeBonus), target, 0, ambush),
         attacker, attacker.ownerId, chargeBonus && !braced ? 'charge' : undefined);
@@ -430,7 +442,7 @@ function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, d
       target.tradeGoldCarried = 0;
     }
     frame.died(target);
-    ctx.onKill(ownerId, target);
+    ctx.onKill(ownerId, target, frame);
     const defender = ctx.players.get(target.ownerId);
     if (!source || source.action === 'dead' || source.ownerId !== ownerId || !owner || !defender ||
         !isHostile(owner, defender) || ctx.getDef(source).kind !== 'unit' || ctx.getDef(target).kind !== 'unit') return;
@@ -451,15 +463,25 @@ function distanceSquared(a: Vec2i, b: Vec2i): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 }
 
-function attackDamage(damage: Readonly<Record<string, number>>, rank: number, buffPct: number): Readonly<Record<string, number>> {
+type Damage = Readonly<Record<string, number>>;
+const attackProfiles = new WeakMap<Damage, { values: Record<string, number>; channel?: string }>();
+
+function attackDamage(damage: Damage, rank: number, buffPct: number): Damage {
   if (!rank && !buffPct) return damage;
-  const channel = damage.melee !== undefined ? 'melee' : damage.pierce !== undefined ? 'pierce' : Object.keys(damage).sort()[0];
-  const adjusted = { ...damage };
-  if (rank && channel) adjusted[channel] = adjusted[channel]! + rank;
-  if (buffPct) {
-    for (const key of Object.keys(adjusted)) adjusted[key] = Math.round(adjusted[key]! * (100 + buffPct) / 100);
+  let profile = attackProfiles.get(damage);
+  if (!profile) {
+    let channel: string | undefined;
+    for (const cls in damage) if (channel === undefined || cls < channel) channel = cls;
+    if (damage.melee !== undefined) channel = 'melee';
+    else if (damage.pierce !== undefined) channel = 'pierce';
+    attackProfiles.set(damage, profile = { values: {}, channel });
   }
-  return adjusted;
+  // Melee consumes this workspace immediately. Projectiles own their damage at launch.
+  for (const cls in damage) {
+    const adjusted = damage[cls]! + (cls === profile.channel ? rank : 0);
+    profile.values[cls] = buffPct ? Math.round(adjusted * (100 + buffPct) / 100) : adjusted;
+  }
+  return profile.values;
 }
 
 function incomingAngle(target: SimEntity, source: Vec2i): number {
@@ -643,22 +665,28 @@ function findNearestEnemy(
 function nearestTurretTarget(ctx: CombatContext, frame: CombatFrame, building: SimEntity,
   def: EntityDef, owner: SimPlayerState, weapon: WeaponDef): SimEntity | undefined {
   let best: SimEntity | undefined, bestPriority = -1, bestDistance = Infinity;
-  const counters = Object.entries(weapon.damageByClass).filter(([tag]) => tag !== 'melee' && tag !== 'pierce' && tag !== 'fire');
-  for (const group of frame.enemiesOf(owner)) {
-    for (const candidate of group.targets) {
-      if (!canTarget(ctx, frame, building, candidate, def, owner, weapon, false)) continue;
-      const targetDef = ctx.getDef(candidate);
-      let priority = 0;
-      for (const [tag, bonus] of counters) {
-        if (targetDef.kind === tag || targetDef.tags.includes(tag)) priority = Math.max(priority, bonus);
+  const high = weapon.projectileSpeedMilliPerTick > 0 ? 1000 + Number(building.mountedOnWallId !== undefined) * 1000 : 0;
+  const radius = def.footprint.radiusMilli ?? 300;
+  const reach = Math.max(buildingStrikeReach(weapon, radius, high),
+    weapon.maxRangeMilli + high + hullSeparationRadius(def) - radius);
+  const counters: Damage = weapon.damageByClass;
+  for (const id of frame.turretCandidates(building.x, building.y, reach)) {
+    const candidate = ctx.entities.get(id)!;
+    const defender = ctx.players.get(candidate.ownerId);
+    if (!defender || !isHostile(owner, defender) || !canTarget(ctx, frame, building, candidate, def, owner, weapon, false)) continue;
+    const targetDef = ctx.getDef(candidate);
+    let priority = 0;
+    for (const tag in counters) {
+      if (tag !== 'melee' && tag !== 'pierce' && tag !== 'fire' && (targetDef.kind === tag || targetDef.tags.includes(tag))) {
+        priority = Math.max(priority, counters[tag]!);
       }
-      const distance = distanceSquared(building, candidate);
-      if (priority < bestPriority || (priority === bestPriority &&
-          (distance > bestDistance || (distance === bestDistance && best && candidate.id > best.id)))) continue;
-      best = candidate;
-      bestPriority = priority;
-      bestDistance = distance;
     }
+    const distance = distanceSquared(building, candidate);
+    if (priority < bestPriority || (priority === bestPriority &&
+        (distance > bestDistance || (distance === bestDistance && best && candidate.id > best.id)))) continue;
+    best = candidate;
+    bestPriority = priority;
+    bestDistance = distance;
   }
   return best;
 }

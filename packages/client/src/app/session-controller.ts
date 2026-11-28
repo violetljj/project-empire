@@ -23,6 +23,7 @@ import { LoadingCurtain, type SessionInit } from '../ui/loading-curtain.js';
 import { mountSettingsMenu } from '../ui/settings-menu.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, SnapshotEffects, SnapshotPacket, WorkerToClientMsg } from '../worker/sim.worker.js';
+import { restoreSnapshotDelta } from '../worker/snapshot-delta.js';
 import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, playSelectionSound, registry, sendCommand, setAttackMoveMode, setFlareMode, setSessionContent, showToast, sound, updateBootProgress } from './game-state.js';
 import { sessionAssets } from './session-assets.js';
 import { playSnapshotEvents } from './snapshot-events.js';
@@ -42,6 +43,7 @@ function debugOverlaysEnabled(options: ReturnType<DevDrawer['getOverlayOptions']
 /** Coalesce state at paint time. Keep the wire baseline current even while the world loads. */
 export class SnapshotFrames {
   baseline: RenderSnapshot['entities'] = [];
+  private previousPlayers: RenderSnapshot['players'] = [];
   private frame = 0;
   private ready = false;
   private rebuild = false;
@@ -54,14 +56,9 @@ export class SnapshotFrames {
     if (msg.discontinuity || msg.resetView) { this.rebuild = true; this.pending = undefined; this.effects.length = 0; }
     if (this.pending) { this.effects.push(this.pending.snapshot); msg.analytics ??= this.pending.analytics; }
     if (msg.priorEffects) for (const f of msg.priorEffects) this.effects.push(f);
-    if (msg.entitySlots) {
-      const changed = msg.snapshot.entities, slots = msg.entitySlots;
-      const entities = new Array<RenderSnapshot['entities'][number]>(slots.length);
-      let next = 0;
-      for (let i = 0; i < slots.length; i++) entities[i] = slots[i] ? this.baseline[slots[i]! - 1]! : changed[next++]!;
-      msg.snapshot.entities = entities;
-    }
+    restoreSnapshotDelta(msg, this.baseline, this.previousPlayers);
     this.baseline = msg.snapshot.entities;
+    this.previousPlayers = msg.snapshot.players;
     this.pending = msg;
     this.schedule();
   }
@@ -557,19 +554,18 @@ export class SessionController {
             const pct = 56 + Math.round((loaded / Math.max(1, total)) * 34);
             updateBootProgress(pct, `正在载入参战模型（${loaded}/${total}）`);
           }, true, msg.snapshot);
-          void Promise.all([assets.ensureTerrainTextures(), models]).then(() => {
+          void Promise.all([assets.ensureTerrainTextures(), models]).then(async () => {
             if (worker !== game.worker) return;
-            try {
-              updateBootProgress(94, '正在绘制地形与迷雾');
-              // Keep the outgoing world on screen until its replacement has a snapshot.
-              this.disposeWorld();
-              this.presentView();
-              resetHudForSession();
-              this.onReady(msg, label, previousView, restore);
-              frames.start();
-              curtain?.reveal();
-            } catch (error) { fail(String(error), true); }
-          }, error => {
+            updateBootProgress(94, '正在绘制地形与迷雾');
+            // Keep the outgoing world on screen until its replacement has a snapshot.
+            this.disposeWorld();
+            this.presentView();
+            resetHudForSession();
+            await this.onReady(msg, label, worker, previousView, restore);
+            if (worker !== game.worker) return;
+            frames.start();
+            curtain?.reveal();
+          }).catch(error => {
             if (worker === game.worker) fail(String(error), true);
           });
           break;
@@ -663,8 +659,8 @@ export class SessionController {
     world.setPlaybackSpeed(this.currentSpeed);
   }
 
-  private onReady(msg: Extract<WorkerToClientMsg, { type: 'ready' }>, label: string,
-    previousView?: { x: number; z: number; selected: ReadonlySet<number> }, restore?: ArchiveMeta): void {
+  private async onReady(msg: Extract<WorkerToClientMsg, { type: 'ready' }>, label: string, worker: Worker,
+    previousView?: { x: number; z: number; selected: ReadonlySet<number> }, restore?: ArchiveMeta): Promise<void> {
     const { map, snapshot } = msg;
     game.currentMap = map;
     game.latestSnapshot = snapshot;
@@ -687,6 +683,10 @@ export class SessionController {
     }
     if (restore) restoreArchiveView(restore, snapshot);
     world.syncSnapshot(snapshot, game.selectedIds);
+    updateBootProgress(96, '正在预热参战材质与水面光影');
+    const isCurrent = () => worker === game.worker && game.world === world;
+    await world.prepareOpening(isCurrent);
+    if (!isCurrent()) return;
     this.handleMatchEvents(snapshot, msg.analytics);
     this.scoreboard.sync(snapshot);
     this.production.sync(snapshot);

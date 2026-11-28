@@ -10,6 +10,7 @@ import { matchParam } from './civ-hooks.js';
 import { isMutualAlly, marketFeePercent } from './diplomacy.js';
 import { assignGatherTarget, isWithinInteractReach } from './economy.js';
 import { tradeCargoValue, tradeYieldBonusPct } from './m10a-depth.js';
+import { unitArea, type EntityAreaIndex } from './area-index.js';
 import { canInteract, interactionPath } from './relic-monk.js';
 
 const MIN_TRADE_ROUTE_MILLI = 8 * MILLI_TILE;
@@ -79,7 +80,7 @@ function assignTrade(engine: SimEngine, state: EngineState, player: SimPlayerSta
   cmd: Extract<SimCommand, { type: 'trade' }>): void {
   const remote = engine.entities.get(cmd.targetMarketId);
   if (!remote || !remoteMarket(engine, player, remote)) return;
-  const homes = [...engine.entities.values()].filter(e => e.ownerId === player.playerId &&
+  const homes = engine.entities.roster.buildings.filter(e => e.ownerId === player.playerId &&
     isMarket(engine, e) && distanceSq(e, remote) >= MIN_TRADE_ROUTE_MILLI ** 2);
   for (const cart of marchingUnits(engine, cmd.entityIds, player.playerId)) {
     if (!engine.getDefForEntity(cart).tags.includes('trade')) continue;
@@ -202,13 +203,14 @@ function townBell(engine: SimEngine, state: EngineState, player: SimPlayerState,
   let available = def.garrison.capacity - tc.garrisonedIds.length;
   for (const order of state.garrisonOrders.values()) if (order.buildingId === tc.id) available--;
   if (available <= 0) return;
-  const nearby = [...engine.entities.values()].filter(e => {
+  const nearby = engine.entities.roster.liveGatherers.filter(e => {
     if (e.ownerId !== tc.ownerId || e.garrisonedInId !== undefined || distanceSq(tc, e) > 14_000 ** 2) return false;
     if (e.action !== 'idle' && e.action !== 'gathering' && e.action !== 'returning' && e.action !== 'building') return false;
     const unitDef = engine.getDefForEntity(e);
     return unitDef.gatherer && unitDef.tags.some(t => def.garrison!.allowedTags.includes(t));
   }).sort((a, b) => distanceSq(tc, a) - distanceSq(tc, b) || a.id - b.id);
-  for (const worker of nearby.slice(0, available)) {
+  for (let i = 0; i < Math.min(available, nearby.length); i++) {
+    const worker = nearby[i]!;
     worker.savedJob = worker.action === 'building' && worker.targetEntityId !== undefined
       ? { action: 'building', targetId: worker.targetEntityId }
       : worker.gatherTargetId !== undefined ? { action: 'gathering', targetId: worker.gatherTargetId } : undefined;
@@ -218,18 +220,7 @@ function townBell(engine: SimEngine, state: EngineState, player: SimPlayerState,
   }
 }
 
-interface GateAccess { gate: SimEntity; ownerTeam: number; locked: boolean; allies: Set<number> }
-const gatesByMatch = new WeakMap<EngineState, Map<number, GateAccess>>();
-
-function syncGateAccess(engine: SimEngine, state: EngineState, gate: SimEntity, owner: SimPlayerState): void {
-  const nav = engine.nav;
-  let tiles = gatesByMatch.get(state);
-  if (!tiles) {
-    tiles = new Map<number, GateAccess>();
-    gatesByMatch.set(state, tiles);
-  }
-  const tile = nav.index(gate.tileX!, gate.tileY!);
-  const previous = tiles.get(tile);
+function allowedGateTeams(engine: SimEngine, owner: SimPlayerState): Set<number> {
   const allies = new Set([owner.team]);
   for (const player of engine.players.values()) {
     if (isMutualAlly(owner, player)) allies.add(player.team);
@@ -238,25 +229,14 @@ function syncGateAccess(engine: SimEngine, state: EngineState, gate: SimEntity, 
   for (const player of engine.players.values()) {
     if (player.team !== owner.team && !isMutualAlly(owner, player)) allies.delete(player.team);
   }
-  const locked = !!gate.gateLocked;
-  if (previous?.gate === gate && previous.locked === locked && previous.allies.size === allies.size &&
-      [...allies].every(t => previous.allies.has(t))) return;
-  const entry: GateAccess = { gate, ownerTeam: owner.team, locked, allies };
-  const fp = engine.getDefForEntity(gate).footprint;
-  for (let y = 0; y < (fp.tilesY ?? 1); y++) for (let x = 0; x < (fp.tilesX ?? 1); x++) {
-    const idx = nav.index(gate.tileX! + x, gate.tileY! + y);
-    tiles.set(idx, entry);
-    nav.setGateAccess(idx, locked, owner.team, allies);
-  }
-  refreshGate(engine, gate, owner.team);
+  return allies;
 }
 
-function refreshGate(engine: SimEngine, gate: SimEntity, team: number): void {
-  // Touch the original stamp so cached pathfinding chunks see a lock or diplomacy change.
-  const fp = engine.getDefForEntity(gate).footprint;
-  const bounds = [gate.tileX!, gate.tileY!, fp.tilesX ?? 1, fp.tilesY ?? 1] as const;
-  engine.nav.stampObstacle(...bounds, -1, team);
-  engine.nav.stampObstacle(...bounds, 1, team);
+function syncGateAccess(engine: SimEngine, gate: SimEntity, owner: SimPlayerState,
+                        allies = allowedGateTeams(engine, owner), lockChanged = false): void {
+  const nav = engine.nav;
+  nav.setGateAccess(nav.index(gate.tileX!, gate.tileY!), !!gate.gateLocked, owner.team, allies,
+    engine.getDefForEntity(gate).footprint, lockChanged);
 }
 
 export function executeTradeCivicCommand(engine: SimEngine, state: EngineState, player: SimPlayerState, cmd: SimCommand): boolean {
@@ -269,11 +249,10 @@ export function executeTradeCivicCommand(engine: SimEngine, state: EngineState, 
     case 'toggle_gate_lock': {
       const gate = engine.entities.get(cmd.buildingId);
       if (gate && gate.ownerId === player.playerId && complete(gate) && engine.getDefForEntity(gate).footprint.isGate) {
-        const changed = !!gate.gateLocked !== cmd.locked;
+        const lockChanged = !!gate.gateLocked !== cmd.locked;
         gate.gateLocked = cmd.locked;
         if (cmd.locked) gate.gateOpen = false;
-        syncGateAccess(engine, state, gate, player);
-        if (changed) refreshGate(engine, gate, player.team);
+        syncGateAccess(engine, gate, player, undefined, lockChanged);
       }
       break;
     }
@@ -284,6 +263,8 @@ export function executeTradeCivicCommand(engine: SimEngine, state: EngineState, 
 
 export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState, bonuses: ReadonlyMap<number, number>): void {
   const { roster } = engine.entities;
+  let units: EntityAreaIndex | undefined;
+  let rights: Map<number, Set<number>> | undefined;
   for (const entity of roster.tradeRepairGates) {
     if (entity.action === 'dead') continue;
     const gate = roster.isGate(entity);
@@ -298,10 +279,14 @@ export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState, b
       }
     }
     if (!gate) continue;
-    syncGateAccess(engine, state, entity, owner);
+    rights ??= new Map();
+    let allies = rights.get(owner.playerId);
+    if (!allies) rights.set(owner.playerId, allies = allowedGateTeams(engine, owner));
+    syncGateAccess(engine, entity, owner, allies);
     entity.gateOpen = false;
     if (entity.gateLocked) continue;
-    for (const unit of engine.entities.roster.units) {
+    units ??= unitArea(engine);
+    for (const unit of units.around(entity, 1800)) {
       if (unit.action !== 'dead' && unit.garrisonedInId === undefined && distanceSq(unit, entity) <= 1800 ** 2 &&
           allied(engine, owner, unit.ownerId)) {
         entity.gateOpen = true;

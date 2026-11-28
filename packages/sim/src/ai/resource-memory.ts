@@ -1,5 +1,4 @@
 import { GAIA_PLAYER_ID, type EntityDef, type PlayerView, type VisibleEntityView } from '@empire/contracts';
-import { milliToTile } from '@empire/math';
 import { entitiesById, type ResourceInterests } from './ai-context.js';
 import { SightGrid } from './sight-grid.js';
 
@@ -35,24 +34,13 @@ export class ResourceMemory {
     return roles;
   }
 
-  observe(view: PlayerView, defs: ReadonlyMap<string, EntityDef>): VisibleEntityView[] {
-    const { sight } = this;
+  observe(view: PlayerView, defs: ReadonlyMap<string, EntityDef>, sight = this.sight.observe(view, defs),
+    seedOnHandoff = view.tick > 0): VisibleEntityView[] {
     // On handoff, PlayerView includes the terrain resources the human already explored.
     // After this one seed, only revisiting a site can update what we remember there.
-    const takeover = !this.initialized && view.tick > 0;
+    const takeover = !this.initialized && seedOnHandoff;
     this.initialized = true;
-    sight.begin(view.mapWidth, view.mapHeight);
     const own = entitiesById(view.ownEntities);
-    const staleGrid = view.tick > 0 && view.tick % 2 === 0;
-    for (const e of own) {
-      const d = defs.get(e.defId);
-      if (!d || d.visionRadiusTiles <= 0 || e.action === 'dead') continue;
-      // The engine initializes sight at tick zero and refreshes after every even
-      // simulation step. On intervening views a mobile eye may have crossed a tile edge.
-      const mobile = d.locomotion || d.tags.includes('herdable');
-      const radius = d.visionRadiusTiles - (staleGrid && mobile ? 2 : 0);
-      if (radius >= 0) sight.paint(milliToTile(e.x), milliToTile(e.y), radius);
-    }
     const reports = entitiesById(view.visibleResources);
     const old = this.deposits, next = this.nextDeposits, result: VisibleEntityView[] = [];
     const interests: Record<Interest, VisibleEntityView[]> = { fish: [], animals: [], sacred: [] };

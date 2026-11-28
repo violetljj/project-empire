@@ -1,5 +1,6 @@
 import { AGE_ORDER, SIM_TPS, type AgeDef, type CivilizationDef, type ResourceBundle, type RoyalEdictDef, type VisibleEntityView } from '@empire/contracts';
 import { resourceInterests, resourceKeys, type AIFrame } from './ai-context.js';
+import { spatialFor } from './ai-spatial.js';
 import type { ScoutMemory } from './scout-memory.js';
 
 export type Posture = 'pressure' | 'boom' | 'defend' | 'raid' | 'siege' | 'sacred';
@@ -8,16 +9,17 @@ type Opening = CivilizationDef['aiPreferredStrategy'] | 'balanced';
 /** A passing scout inside town vision shouldn't mobilize the entire economy.
  * Workers under fire and groups that can contest the town warrant a response. */
 export function homeIncursion(frame: AIFrame): VisibleEntityView | undefined {
-  const { home, workers, view } = frame;
+  const { home } = frame;
   if (!home) return;
-  const raiders = view.visibleEnemies.filter(e => {
+  const spatial = spatialFor(frame);
+  const raiders = spatial.near('enemies', home, 9000).filter(e => {
     const def = frame.enemyDefs.get(e.defId);
     return def?.kind === 'unit' && def.combat && !def.gatherer &&
       (home.x - e.x) ** 2 + (home.y - e.y) ** 2 < 9000 ** 2;
   });
   if (raiders.length >= 2) return raiders[0];
   const lone = raiders[0];
-  if (lone && (lone.action === 'attacking' || workers.some(w => w.hp < w.maxHp &&
+  if (lone && (lone.action === 'attacking' || spatial.any('workers', lone, 4000, w => w.hp < w.maxHp &&
       (w.x - lone.x) ** 2 + (w.y - lone.y) ** 2 < 4000 ** 2))) return lone;
 }
 
@@ -54,7 +56,7 @@ export class PostureDirector {
     });
     const exposedWorkers = contacts.filter(e => (frame.enemyDefs.get(e.defId)?.gatherer ||
       frame.enemyDefs.get(e.defId)?.tags.includes('trade')) &&
-      !memory.fortifications.some(f => (f.x - e.x) ** 2 + (f.y - e.y) ** 2 < f.radius ** 2));
+      memory.safeLeg(e, e));
     const mounted = army.filter(e => frame.defs.get(e.defId)?.tags.includes('cavalry')).length;
     const objective = age >= AGE_ORDER.indexOf('castle') && [...resourceInterests(frame, 'sacred'), ...(view.visibleObjectives ?? [])].some(e => {
       const d = frame.enemyDefs.get(e.defId);

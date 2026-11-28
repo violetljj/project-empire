@@ -26,12 +26,19 @@ interface Lane {
   members: Entry[];
 }
 
+interface RouteScan {
+  revision: number;
+  route: Vec2i[];
+  left: number; right: number; top: number; bottom: number;
+  gate?: Throat;
+}
+
 const MAX_WIDTH = 3;
 const PRESSURE_PER_TILE = 20;
 
 /** Find the first enclosed cross-section actually traversed by a route. */
 export class ChokeTraffic {
-  private readonly routes = new WeakMap<MarchOrder, { revision: number; gate?: Throat }>();
+  private readonly routes = new WeakMap<MarchOrder, RouteScan>();
   private readonly peaks = new WeakMap<MarchOrder['group'], Map<string, number>>();
   private readonly guides = new Map<number, Vec2i>();
 
@@ -80,12 +87,16 @@ export class ChokeTraffic {
     }
   }
 
-  private section(entry: Entry, x: number, y: number, axis: 'x' | 'y', sign: number): Throat | undefined {
+  private section(entry: Entry, x: number, y: number, axis: 'x' | 'y', sign: number, scan: RouteScan): Throat | undefined {
     const { mask, team } = entry.order.profile;
     const along = axis === 'x' ? x : y;
     const across = axis === 'x' ? y : x;
-    const open = (a: number, b: number) => axis === 'x'
-      ? this.nav.isWalkable(a, b, mask, team) : this.nav.isWalkable(b, a, mask, team);
+    const open = (a: number, b: number) => {
+      const tx = axis === 'x' ? a : b, ty = axis === 'x' ? b : a;
+      scan.left = Math.min(scan.left, tx); scan.right = Math.max(scan.right, tx);
+      scan.top = Math.min(scan.top, ty); scan.bottom = Math.max(scan.bottom, ty);
+      return this.nav.isWalkable(tx, ty, mask, team);
+    };
     let lo = across;
     let hi = across;
     while (across - lo < MAX_WIDTH && open(along, lo - 1)) lo--;
@@ -110,7 +121,7 @@ export class ChokeTraffic {
     return { axis, sign, entrance, exit, middle, width, key: [axis, sign, entrance, exit, lo, hi].join('/') };
   }
 
-  private locate(entry: Entry): Throat | undefined {
+  private locate(entry: Entry, scan: RouteScan): Throat | undefined {
     let from = entry.position;
     const sample = MILLI_TILE / 2;
     for (const to of entry.route) {
@@ -122,11 +133,11 @@ export class ChokeTraffic {
         const y = milliToTile(from.y + Math.trunc(dy * i / steps));
         // A diagonal approach can enter a gate almost parallel to its wall.
         if (dx) {
-          const gate = this.section(entry, x, y, 'x', Math.sign(dx));
+          const gate = this.section(entry, x, y, 'x', Math.sign(dx), scan);
           if (gate) return gate;
         }
         if (dy) {
-          const gate = this.section(entry, x, y, 'y', Math.sign(dy));
+          const gate = this.section(entry, x, y, 'y', Math.sign(dy), scan);
           if (gate) return gate;
         }
       }
@@ -141,10 +152,14 @@ export class ChokeTraffic {
     for (const e of entries) {
       if (!e.route.length) continue;
       let memo = this.routes.get(e.order);
-      if (!memo || memo.revision !== this.nav.revision) {
-        memo = { revision: this.nav.revision, gate: this.locate(e) };
+      if (!memo || (memo.revision !== this.nav.revision && (memo.route !== e.route ||
+          this.nav.areaRevision(memo.left * MILLI_TILE, memo.top * MILLI_TILE,
+            memo.right * MILLI_TILE, memo.bottom * MILLI_TILE) > memo.revision))) {
+        const x = milliToTile(e.position.x), y = milliToTile(e.position.y);
+        memo = { revision: this.nav.revision, route: e.route, left: x, right: x, top: y, bottom: y };
+        memo.gate = this.locate(e, memo);
         this.routes.set(e.order, memo);
-      }
+      } else memo.revision = this.nav.revision;
       const gate = memo.gate;
       if (!gate) continue;
       this.guideLane(e, gate);

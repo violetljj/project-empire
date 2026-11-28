@@ -235,7 +235,8 @@ it('retains HDR, MSAA, bloom and river targets and the live shadow map across re
         const width = Math.round(1024 * scale), height = Math.round(768 * scale);
         expect(initialBeauty.viewport.toArray()).toEqual([0, 0, width, height]);
         if (perf.tier > 0) {
-          expect(draws).toEqual([initialBeauty, null]);
+          expect(composer.writeBuffer.samples).toBe(0);
+          expect(draws).toEqual([composer.writeBuffer, null]);
           const region = post['relief']!.material.uniforms.region!.value as THREE.Vector2;
           expect(region.toArray()).toEqual([width / 1024, height / 768]);
         }

@@ -1,6 +1,6 @@
 import { AGE_ORDER, PassabilityDomain, type EntityDef, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { AmphibiousAI } from './amphibious-ai.js';
-import { resourceInterests, type AIFrame } from './ai-context.js';
+import { isNavalBuilding, resourceInterests, type AIFrame } from './ai-context.js';
 import type { BasePlanner } from './base-planner.js';
 import { hullRole, isPort, NavalFleet, selectWarship, type HullRole } from './naval-fleet.js';
 import type { ScoutMemory } from './scout-memory.js';
@@ -36,6 +36,8 @@ export function landDefenseTimber(f: AIFrame, screenYard?: EntityDef): number {
   return Math.max(0, goal - operating) * cost + 2 * house;
 }
 
+type PortResearch = (dock: Unit, mayStart: boolean) => boolean;
+
 interface FishingOrder {
   school: number; tick: number; best: number; progress: number;
   phase: Unit['action']; remaining: number;
@@ -55,7 +57,7 @@ export class NavalAI {
   private probes = 0;
   private portsFound = 0;
 
-  run(f: AIFrame, memory: ScoutMemory, base: BasePlanner, screenYard?: EntityDef): void {
+  run(f: AIFrame, memory: ScoutMemory, base: BasePlanner, screenYard?: EntityDef, research?: PortResearch): void {
     const docks = f.own.filter(u => isPort(f.defs.get(u.defId)));
     const ships = f.own.filter(u => f.defs.get(u.defId)?.tags.includes('ship') && f.defs.get(u.defId)?.kind === 'unit');
     const fish = resourceInterests(f, 'fish').filter(e => {
@@ -67,6 +69,11 @@ export class NavalAI {
       return !e.vacated && (isPort(d) || d?.footprint.placementRule === 'shore_land' || d?.tags.includes('ship'));
     });
     if (!docks.length && !ships.length && !fish.length && !waters.length) return;
+    const maritime = !!(ships.length || waters.length);
+    if (maritime && research) for (const host of f.own) {
+      const d = f.defs.get(host.defId);
+      if (d && isNavalBuilding(d) && !isPort(d) && (host.constructionProgress ?? 1) >= 1) research(host, true);
+    }
     const complete = docks.filter(u => (u.constructionProgress ?? 1) >= 1);
     const boats = ships.filter(u => fishing(f.defs.get(u.defId)!));
     const ferries = ships.filter(u => transport(f.defs.get(u.defId)!));
@@ -89,7 +96,7 @@ export class NavalAI {
         this.tryDock(f, base, port, docks, [...fish, ...ships, ...waters]);
       }
     } else {
-      this.produce(f, complete, fish, boats, navy, enemies, enemyHarbor, needFerry, reserve, homeFishery);
+      this.produce(f, complete, fish, boats, navy, enemies, enemyHarbor, needFerry, reserve, homeFishery, maritime, research);
       const fort = f.buildings.find(d => d.footprint.placementRule === 'shore_land' && !!d.combat?.weapons.length);
       const leading = complete[0];
       if (leading && fort && !f.own.some(e => e.defId === fort.id) &&
@@ -224,7 +231,7 @@ export class NavalAI {
   }
 
   private produce(f: AIFrame, docks: Unit[], fish: Unit[], boats: Unit[], navy: Unit[], enemies: Unit[],
-    enemyPort: boolean, needFerry: boolean, reserve: number, homeFishery: boolean): void {
+    enemyPort: boolean, needFerry: boolean, reserve: number, homeFishery: boolean, maritime: boolean, research?: PortResearch): void {
     const rank = AGE_ORDER.indexOf(f.view.age);
     const fishingGoal = Math.min(6, Math.max(3, fish.length * 2), fish.reduce((sum, e) =>
       sum + f.defs.get(e.defId)!.resourceNode!.maxGatherers, 0), reserve ? 2 : 6);
@@ -252,6 +259,11 @@ export class NavalAI {
       if (!wanted && count(foes, 'fire') >= 2 && count(own, 'demolition') * 2 < count(foes, 'fire')) wanted = choose('demolition');
       if (!wanted && count(foes, 'galley') >= 2 && count(own, 'fire') < count(foes, 'galley')) wanted = choose('fire');
       if (!wanted && enemyPort && !count(own, 'bombard')) wanted = choose('bombard');
+      // Keep the only free slipway available for a landing or for replacements
+      // during enemy contact, even when this decision cannot afford the hull.
+      const urgent = needFerry || (enemies.length > 0 && fleet.length <= enemies.length) ||
+        (!boatsDue && fishingGoal > 0) || !!wanted;
+      if (research?.(dock, maritime && !urgent)) continue;
       if (!wanted && !own.length && (boatsDue || enemies.length || !fish.length)) wanted = choose('patrol');
       if (!wanted && boatsDue < fishingGoal) wanted = options.find(fishing);
       if (!wanted && own.length < fleetGoal) wanted = choose('patrol');

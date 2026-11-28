@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 import { installSoftShadowFilter } from './soft-shadows.js';
 import { withShadowProxies } from './shadow-proxy.js';
+import { StaticShadowCache } from './static-shadow-cache.js';
 
 export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 33, 25);
 export const BATTLE_SUN_COLOR = 0xffe7c4;
@@ -74,17 +75,25 @@ export class BattleLighting {
   private readonly viewBack = new THREE.Vector3();
   private readonly lastViewTarget = new THREE.Vector3();
   private readonly captureTarget = new THREE.Vector3();
+  private readonly shadowAnchor = new THREE.Vector3();
   private lastShadowTime = -Infinity;
   private lastPanTime = -Infinity;
   private panSamples = 0;
   private shadowIntervalMs = 120;
+  private shadowRadius = 3.1;
   private shadowDirty = true;
   private movingCasters = false;
   private readonly backdrop: THREE.CanvasTexture;
   private readonly paper = document.createElement('canvas');
   private readonly unsubscribe: () => void;
   private readonly environment: THREE.WebGLRenderTarget | null;
-  private readonly bindShadowProxies = () => withShadowProxies(this.renderer.shadowMap);
+  private readonly cache: StaticShadowCache;
+  private unbindShadows?: () => void;
+  private readonly bindShadowProxies = () => {
+    this.unbindShadows?.();
+    this.cache.dispose();
+    this.unbindShadows = withShadowProxies(this.renderer.shadowMap, this.cache.render);
+  };
 
   constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGLRenderer) {
     this.paper.width = 640;
@@ -103,6 +112,7 @@ export class BattleLighting {
     const rim = new THREE.DirectionalLight(0xa9c8e8, 0.32);
     rim.position.set(30, 22, -38);
     this.sun.castShadow = true;
+    this.cache = new StaticShadowCache(renderer, scene, this.sun);
     this.bindShadowProxies();
     renderer.domElement?.addEventListener('webglcontextrestored', this.bindShadowProxies);
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -123,12 +133,16 @@ export class BattleLighting {
 
   setShadowConfig(intervalMs: number, radius: number): void {
     this.shadowIntervalMs = Math.max(16, intervalMs);
-    if (radius > 0) this.sun.shadow.radius = radius;
+    if (radius > 0) this.shadowRadius = radius;
   }
 
   /** Project the visible ground rectangle into the sun's axes and allow headroom for tall roofs. */
-  frame(camera: THREE.OrthographicCamera, target: THREE.Vector3): void {
+  frame(camera: THREE.OrthographicCamera, target: THREE.Vector3, visibleUnits = 0): void {
     if (!this.renderer.shadowMap.enabled || !this.sun.castShadow) return;
+    // The sign selects the compact PCF kernel through the existing light uniform.
+    // Tier transitions require neither a render target nor a shader recompile.
+    const crowded = visibleUnits >= 96;
+    this.sun.shadow.radius = this.shadowIntervalMs >= 160 || crowded ? -this.shadowRadius : this.shadowRadius;
     this.viewRight.setFromMatrixColumn(camera.matrixWorld, 0);
     this.groundUp.setFromMatrixColumn(camera.matrixWorld, 1);
     this.viewBack.setFromMatrixColumn(camera.matrixWorld, 2);
@@ -145,12 +159,13 @@ export class BattleLighting {
       this.lastViewTarget.copy(target);
     }
     const panning = this.panSamples === 3 && now - this.lastPanTime < PAN_REFRESH_MS;
-    const interval = panning ? Math.max(this.shadowIntervalMs, PAN_REFRESH_MS) : this.shadowIntervalMs;
+    const interval = Math.max(this.shadowIntervalMs, panning ? PAN_REFRESH_MS : 0, crowded ? 230 : 0);
     const panSquared = this.captureTarget.distanceToSquared(target);
     const elapsed = now - this.lastShadowTime;
     const cadenceDue = (this.shadowDirty || panSquared > 0) && elapsed >= interval ||
       this.movingCasters && elapsed >= Math.max(interval, MOVEMENT_REFRESH_MS);
-    if (!this.renderer.shadowMap.needsUpdate && !fitChanged && panSquared <= PAN_LIMIT_SQ && !cadenceDue) return;
+    const leavesGuard = this.shadowAnchor.distanceToSquared(target) > PAN_LIMIT_SQ;
+    if (!this.renderer.shadowMap.needsUpdate && !fitChanged && !leavesGuard && panSquared <= PAN_LIMIT_SQ && !cadenceDue) return;
 
     // Keep the light, projection and captured map in the same texel space between renders.
     if (fitChanged) {
@@ -161,13 +176,19 @@ export class BattleLighting {
     }
     const texelX = 2 * spanX / this.sun.shadow.mapSize.x, texelY = 2 * spanY / this.sun.shadow.mapSize.y;
     this.sun.shadow.normalBias = .006 + .34 * Math.max(texelX, texelY);
-    const x = target.dot(this.right), y = target.dot(this.up);
-    this.sun.target.position.copy(target)
-      .addScaledVector(this.right, Math.round(x / texelX) * texelX - x)
-      .addScaledVector(this.up, Math.round(y / texelY) * texelY - y);
-    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunAxis, depth);
-    this.sun.target.updateMatrixWorld();
-    this.sun.updateMatrixWorld();
+    if (fitChanged || leavesGuard) {
+      // shadowExtent retains six tiles of padding. Keep cached texel coordinates
+      // fixed during small pans and move the sun only when the camera uses the guard.
+      const x = target.dot(this.right), y = target.dot(this.up);
+      this.sun.target.position.copy(target)
+        .addScaledVector(this.right, Math.round(x / texelX) * texelX - x)
+        .addScaledVector(this.up, Math.round(y / texelY) * texelY - y);
+      this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunAxis, depth);
+      this.sun.target.updateMatrixWorld();
+      this.sun.updateMatrixWorld();
+      this.shadowAnchor.copy(target);
+      this.cache.invalidateProjection();
+    }
     this.captureTarget.copy(target);
     this.lastShadowTime = now;
     this.shadowDirty = false;
@@ -205,6 +226,8 @@ export class BattleLighting {
   dispose(): void {
     this.unsubscribe();
     this.renderer.domElement?.removeEventListener('webglcontextrestored', this.bindShadowProxies);
+    this.unbindShadows?.();
+    this.cache.dispose();
     this.scene.environment = null;
     this.environment?.dispose();
     this.sun.shadow.dispose();

@@ -4,7 +4,7 @@ import {
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { alliedFlares, isHostile, isMutualAlly } from '../systems/diplomacy.js';
-import { isEntityVisible, tacticsObservation } from '../systems/tactics-m10b.js';
+import { createStealthQuery, tacticsObservation } from '../systems/tactics-m10b.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { SimEntity, SimPlayerView } from '../types.js';
 import type { EngineState } from './engine-state.js';
@@ -41,8 +41,14 @@ function mergeById<T extends { id: EntityId }>(base: readonly T[], extra: readon
   if (!base.length) return extra;
   if (base[base.length - 1]!.id < extra[0]!.id) return base.concat(extra);
   if (extra[extra.length - 1]!.id < base[0]!.id) return extra.concat(base);
-  const merged = base.slice();
-  for (const item of extra) merged.splice(indexById(merged, item.id), 0, item);
+  // Both sources are disjoint and already ID-ordered; insertions would shift a growing tail.
+  const merged: T[] = [];
+  let i = 0, j = 0;
+  while (i < base.length && j < extra.length) {
+    merged.push(base[i]!.id < extra[j]!.id ? base[i++]! : extra[j++]!);
+  }
+  while (i < base.length) merged.push(base[i++]!);
+  while (j < extra.length) merged.push(extra[j++]!);
   return merged;
 }
 
@@ -173,6 +179,7 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
   const player = engine.players.get(playerId);
   if (!player) throw new Error(`Unknown playerId: ${playerId}`);
   const fogGrid = engine.fog.getPlayerGrid(playerId);
+  const visible = createStealthQuery(engine);
   const ownEntities: VisibleEntityView[] = [];
   const visibleEnemies: VisibleEntityView[] = [];
   const dynamicResources: VisibleEntityView[] = [];
@@ -202,7 +209,7 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
       } else {
         const owner = engine.players.get(e.ownerId);
         if (!live || !owner || !isHostile(player, owner) || def.tags.includes('herdable') ||
-            (e.stealthed && !isEntityVisible(engine, player, e))) continue;
+            (e.stealthed && !visible(player, e))) continue;
         list = visibleEnemies;
       }
     }

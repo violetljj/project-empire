@@ -1,10 +1,10 @@
 import type { EntityDef, ResourceType, Vec2i, VisibleEntityView } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
+import { spatialFor } from './ai-spatial.js';
 import { canHarvestOnLand, safeGatherLeg } from './harvest-sites.js';
 
 type Unit = VisibleEntityView;
 const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
-const nearest = (p: Vec2i) => (a: Unit, b: Unit) => sq(a, p) - sq(b, p) || a.id - b.id;
 
 interface ShelterParty {
   jobs: Map<number, ResourceType | undefined>;
@@ -16,6 +16,7 @@ interface ShelterParty {
 /** An alarm belongs to the workers in range of a weapon, not to the whole settlement. */
 export class WorkerShelter {
   private hp = new Map<number, number>();
+  private nextHp = new Map<number, number>();
   private readonly parties = new Map<number, ShelterParty>();
   private readonly released = new Map<number, number>();
   private wakeTick = -1;
@@ -26,20 +27,30 @@ export class WorkerShelter {
     const { home, view, budget } = frame;
     if (!home) return;
     const now = view.tick;
-    const injured = new Set(frame.workers.filter(w => w.hp < (this.hp.get(w.id) ?? w.hp)).map(w => w.id));
-    this.hp = new Map(frame.workers.map(w => [w.id, w.hp]));
+    const injured = new Set<number>();
+    this.nextHp.clear();
+    for (const worker of frame.workers) {
+      if (worker.hp < (this.hp.get(worker.id) ?? worker.hp)) injured.add(worker.id);
+      this.nextHp.set(worker.id, worker.hp);
+    }
+    const oldHp = this.hp; this.hp = this.nextHp; this.nextHp = oldHp;
     for (const [id, until] of this.released) if (now >= until) this.released.delete(id);
     if (!enemies.length && !this.parties.size && !injured.size) return;
-    const shelters = frame.own.filter(b => {
-      const def = frame.defs.get(b.defId);
-      return def?.kind === 'building' && def.garrison && (b.constructionProgress ?? 1) >= 1;
-    });
+    const spatial = spatialFor(frame);
+    const ranges = new Map<number, number>();
+    for (const e of enemies) {
+      const def = frame.enemyDefs.get(e.defId)!;
+      let reach = 0;
+      for (const w of def.combat!.weapons) reach = Math.max(reach, w.maxRangeMilli);
+      ranges.set(e.id, Math.min(5000, reach + (def.footprint.radiusMilli ?? 300) + 650) ** 2);
+    }
+    const shelter = (b: Unit) => !!frame.defs.get(b.defId)?.garrison && (b.constructionProgress ?? 1) >= 1;
     const partyMembers = new Set<number>();
     for (const [id, party] of this.parties) {
-      const host = shelters.find(e => e.id === id);
+      const host = frame.own.find(e => e.id === id && frame.defs.get(e.defId)?.kind === 'building' && shelter(e));
       if (!host) { this.parties.delete(id); continue; }
       if (party.releasedAt !== undefined) {
-        this.resume(frame, host, party, enemies);
+        this.resume(frame, host, party, ranges);
         // A blocked exit can leave an occupant inside. Re-open briefly, with a
         // bound on retries because an absent passenger could also have died.
         const wait = now - party.releasedAt;
@@ -50,14 +61,14 @@ export class WorkerShelter {
         }
         continue;
       }
-      const close = enemies.some(e => sq(host, e) <= 5000 ** 2);
+      const close = spatial.any('enemies', host, 5000, e => ranges.has(e.id));
       if (!close || now >= party.until) {
         if (budget.issue({ type: 'ungarrison', playerId: view.playerId, buildingId: id })) {
           for (const worker of party.jobs.keys()) this.released.set(worker, now + 35);
           // Late arrivals are still visible, so resume them in this decision.
           // Seated units are absent from PlayerView. Wake on the tick that
           // the simulator exposes them again, then issue their work orders.
-          this.resume(frame, host, party, enemies);
+          this.resume(frame, host, party, ranges);
           if (!party.jobs.size) this.parties.delete(id);
           else { party.releasedAt = now; party.nextRetry = now + 30; this.wakeTick = now + 1; }
           continue;
@@ -70,17 +81,22 @@ export class WorkerShelter {
     const risks: { worker: Unit; host: Unit | undefined; threat: Unit | undefined; distance: number }[] = [];
     for (const worker of frame.workers) {
       if (partyMembers.has(worker.id) || !budget.available(worker.id) || (!injured.has(worker.id) && this.released.has(worker.id))) continue;
-      const threats = enemies.filter(e => {
-        const def = frame.enemyDefs.get(e.defId)!;
-        const radius = Math.min(5000, Math.max(...def.combat!.weapons.map(w => w.maxRangeMilli)) +
-          (def.footprint.radiusMilli ?? 300) + 650);
-        return sq(e, worker) <= radius ** 2;
-      }).sort(nearest(worker));
-      const threat = threats[0];
+      let threat: Unit | undefined, nearestRisk = Infinity, count = 0;
+      spatial.any('enemies', worker, 5000, e => {
+        const distance = sq(e, worker);
+        if (distance <= (ranges.get(e.id) ?? -1)) {
+          count++;
+          if (distance < nearestRisk || (distance === nearestRisk && threat && e.id < threat.id)) {
+            threat = e; nearestRisk = distance;
+          }
+        }
+        return false;
+      });
       if (!threat && !injured.has(worker.id)) continue;
-      const host = shelters.filter(b => frame.defs.get(b.defId)!.garrison!.allowedTags.some(t =>
-        frame.defs.get(worker.defId)!.tags.includes(t)) && frame.safeLeg(worker, b)).sort(nearest(worker))[0];
-      if (threat && threats.length === 1 && !injured.has(worker.id) && worker.hp * 2 > worker.maxHp &&
+      const tags = frame.defs.get(worker.defId)!.tags;
+      const host = spatial.nearest('buildings', worker, b => shelter(b) &&
+        frame.defs.get(b.defId)!.garrison!.allowedTags.some(t => tags.includes(t)) && frame.safeLeg(worker, b));
+      if (threat && count === 1 && !injured.has(worker.id) && worker.hp * 2 > worker.maxHp &&
           host && this.coveredByNeighbors(frame, worker, host, frame.enemyDefs.get(threat.defId)!)) continue;
       risks.push({ worker, host, threat, distance: threat ? sq(worker, threat) : 0 });
     }
@@ -111,23 +127,49 @@ export class WorkerShelter {
   private coveredByNeighbors(frame: AIFrame, worker: Unit, host: Unit, foe: EntityDef): boolean {
     if (!foe.tags.includes('light_cavalry') || !frame.defs.get(host.defId)?.combat?.weapons.some(w =>
       sq(host, worker) <= w.maxRangeMilli ** 2)) return false;
-    return frame.workers.filter(w => sq(w, worker) <= 4800 ** 2).length >= 4;
+    let nearby = 0;
+    return spatialFor(frame).any('workers', worker, 4800, () => ++nearby >= 4);
   }
 
-  private resume(frame: AIFrame, host: Unit, party: ShelterParty, enemies: readonly Unit[]): void {
-    const nodes = [...frame.view.visibleResources, ...frame.own].filter(node => {
-      const def = frame.defs.get(node.defId);
-      return def?.resourceNode && (node.resourceRemaining ?? 0) > 0 && (node.constructionProgress ?? 1) >= 1 &&
-        canHarvestOnLand(def, node, frame.view.playerId) && safeGatherLeg(frame, host, node) &&
-        enemies.every(e => sq(e, node) > 5000 ** 2);
-    }).sort(nearest(host));
+  private resume(frame: AIFrame, host: Unit, party: ShelterParty, enemies: ReadonlyMap<number, number>): void {
+    const spatial = spatialFor(frame);
+    const live = new Map(frame.workers.map(w => [w.id, w]));
+    const ready = [...party.jobs].filter(([id]) => live.has(id) && frame.budget.available(id));
+    if (!ready.length) return;
+    // A gatherer keeps its workplace while delivering. Use this seat's own orders
+    // to count occupied jobs even when a worker is far from the resource.
+    const assignment = new Map<number, number>();
+    for (const w of frame.workers) {
+      if (w.action !== 'gathering' && w.action !== 'returning') continue;
+      const node = frame.harvestNode?.(w.id);
+      if (node !== undefined) assignment.set(w.id, node);
+    }
+    for (const cmd of frame.budget.commands) {
+      if (cmd.type === 'gather') for (const id of cmd.entityIds) assignment.set(id, cmd.resourceEntityId);
+    }
+    const occupied = new Map<number, number>();
+    for (const node of assignment.values()) occupied.set(node, (occupied.get(node) ?? 0) + 1);
+    const nearestNode = (kind?: ResourceType): Unit | undefined => {
+      const accepts = (node: Unit) => {
+        const def = frame.defs.get(node.defId);
+        return !!def?.resourceNode && (occupied.get(node.id) ?? 0) < def.resourceNode.maxGatherers && (!kind || def.resourceNode.resourceType === kind) &&
+          (node.resourceRemaining ?? 0) > 0 && (node.constructionProgress ?? 1) >= 1 &&
+          canHarvestOnLand(def, node, frame.view.playerId) && safeGatherLeg(frame, host, node) &&
+          !spatial.any('enemies', node, 5000, e => enemies.has(e.id));
+      };
+      const wild = spatial.nearest('resources', host, accepts), owned = spatial.nearest('own', host, accepts);
+      const node = !wild || (owned && (sq(owned, host) < sq(wild, host) ||
+        (sq(owned, host) === sq(wild, host) && owned.id < wild.id))) ? owned : wild;
+      return node;
+    };
     const jobs = new Map<Unit, number[]>();
     const idle: number[] = [];
-    const visible = new Set(frame.workers.map(w => w.id));
-    for (const [id, previous] of party.jobs) {
-      if (!visible.has(id) || !frame.budget.available(id)) continue;
-      const node = nodes.find(n => frame.defs.get(n.defId)!.resourceNode!.resourceType === previous) ?? nodes[0];
+    for (const [id, previous] of ready) {
+      const old = assignment.get(id);
+      if (old !== undefined) occupied.set(old, occupied.get(old)! - 1);
+      const node = nearestNode(previous) ?? nearestNode();
       if (!node) { idle.push(id); continue; }
+      occupied.set(node.id, (occupied.get(node.id) ?? 0) + 1);
       const group = jobs.get(node) ?? [];
       group.push(id);
       jobs.set(node, group);

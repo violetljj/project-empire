@@ -1,13 +1,8 @@
 import type { AgeId } from '@empire/contracts';
+import { M23_TECH_DRAWINGS, brass, cut, disc, leather, p, steel, timber } from './m23-tech-icons.js';
 
 // The HUD shows these at 22–54 px. Each drawing keeps one main silhouette and a few broad material faces.
-const steel = 'url(#tool-steel)', brass = 'url(#tool-brass)', timber = 'url(#tool-wood)', leather = 'url(#tool-hide)';
 const coal = '#424442', ivory = '#e4d9bf', jade = '#68856e', ember = '#c56b42', blue = '#698697';
-const p = (d: string, fill = steel) => '<path d="' + d + '" fill="' + fill + '"/>';
-const cut = (d: string, color = '#ece4c9', width = 1.15) =>
-  '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="' + width + '"/>';
-const disc = (x: number, y: number, r: number, fill = brass) =>
-  '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + fill + '"/>';
 const part = (art: string, x: number, y: number, scale: number) =>
   '<g transform="translate(' + x + ' ' + y + ') scale(' + scale + ')">' + art + '</g>';
 const shaft = p('M6 28l-2-2L24 5l2 2z', timber);
@@ -137,6 +132,7 @@ const drawings: Readonly<Record<string, string>> = {
   ut_cistern_rolls: part(arch,-1,3,.86)+cut('M4 25q4-3 8 0t8 0t8 0','#80afba',2.2)+part(tablet,13,-1,.52),
   ut_dawn_procession: part(altar,-1,4,.84)+disc(16,8,5.5,brass)+cut('M16 1v3M9 4l2 2M23 4l-2 2M8 9h3M21 9h3','#f1d696',1.5),
   ut_furnace_gauges: part(furnace,-2,4,.76)+part(cannon,10,-1,.66)+part(compass,13,15,.48),
+  ...M23_TECH_DRAWINGS,
 };
 const eras: Record<AgeId,string> = { dark: stockade, feudal: wall+part(tent,5,-3,.74), castle: bastion, imperial: spires };
 

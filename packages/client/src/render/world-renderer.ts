@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FogState, MILLI_TILE, SIM_TICK_MS, TEAM_COLORS, type EntityId, type EntityRenderState,
   type MapDocument } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
-import { game } from '../app/game-state.js';
+import { game, overlayCtx } from '../app/game-state.js';
 import { applyAutoGraphicsQuality, getGamePreferences, hasSavedGraphicsPreference, subscribeGamePreferences } from '../app/game-preferences.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import type { AssetManager } from '../assets/asset-manager.js';
@@ -22,6 +22,9 @@ import { SelectionRings } from './selection-rings.js';
 import { MapScenery } from './map-scenery.js';
 import { isTreeResource } from './cultural-scenery.js';
 import { warmGatherPrograms } from './gather-program-warmup.js';
+import { warmOpeningCallouts, warmOpeningGpu } from './opening-gpu-warmup.js';
+import { OpeningCombatPrograms } from './opening-combat-programs.js';
+import { OpeningShadowPrograms } from './opening-shadow-programs.js';
 import { RallyVisuals } from './rally-visuals.js';
 import { QueuePathVisuals } from './queue-path-visuals.js';
 import { RiverReflections } from './river-reflections.js';
@@ -79,6 +82,8 @@ export class WorldRenderer {
   private readonly wallArchers: WallTopArchers;
   private readonly naval: NavalVisuals & { recoil?(root: THREE.Group, intensity: number): void };
   private readonly walls: WallBatches;
+  private readonly combatPrograms = new OpeningCombatPrograms();
+  private readonly shadowPrograms = new OpeningShadowPrograms();
   private readonly feedback: BattlefieldFeedback;
   private readonly budget = new RenderBudget();
   private readonly deferred = new DeferredVisuals();
@@ -121,6 +126,7 @@ export class WorldRenderer {
   private culledGeneration = -1;
   private hoveredEntityId: EntityId | null = null;
   private lastFrameStart?: number;
+  private warming = false;
   private readonly resetFrameClock = () => { this.lastFrameStart = undefined; };
   private readonly shadowMoved = (actor: ShadowActor) => {
     if (!actor.retiring || this.playbackSpeed > 0) this.lighting.invalidateMovingShadows();
@@ -202,7 +208,8 @@ export class WorldRenderer {
     this.activeQuality = getGamePreferences().graphicsQuality;
     this.applyEffectiveQuality(true);
     this.foundations.prewarm(this.sceneryFog, this.terrain, (root, clipped) => this.post.prewarmFoundation(root, clipped));
-    this.vfx.prepareBattlePrograms(templates => this.post.compileBeauty(templates.add(this.combatJuice.craterTemplate)));
+    this.vfx.prepareBattlePrograms(templates => this.combatPrograms.compile(templates.add(this.combatJuice.craterTemplate),
+      object => this.post.compileBeauty(object)));
     this.unsubscribePreferences = subscribeGamePreferences(prefs => {
       if (prefs.graphicsQuality === this.activeQuality) return;
       this.activeQuality = prefs.graphicsQuality;
@@ -565,6 +572,7 @@ export class WorldRenderer {
 
   renderWorldOverlay(ctx: CanvasRenderingContext2D, viewportRect: DOMRect,
     selectedIds: ReadonlySet<EntityId>, hoverBadge?: HoverBadgeInfo | null): void {
+    if (this.warming) return;
     // Snapshots initialize new nodes and setHoveredEntity handles cursor changes.
     // Between snapshots only selection edits can change the remaining markers.
     const previous = this.entityFrame.markedSelection;
@@ -596,7 +604,22 @@ export class WorldRenderer {
       this.hoveredEntityId, hoverBadge && this.entityNodes.get(hoverBadge.entityId));
   }
 
+  async prepareOpening(isCurrent: () => boolean): Promise<void> {
+    this.warming = true;
+    try {
+      warmOpeningCallouts(overlayCtx, this.cameraRig);
+      await warmOpeningGpu(this.renderer, this.assets, this.sceneryFog, this.walls, this.shadowPrograms, this.scene,
+        object => this.post.compileBeauty(object), isCurrent);
+    } finally {
+      this.warming = false;
+      this.resetFrameClock();
+    }
+    // Prime real geometry, shadow targets and composer passes before the curtain starts to fade.
+    if (isCurrent()) this.renderFrame(0);
+  }
+
   renderFrame(dtSec: number): void {
+    if (this.warming) return;
     const frameStart = performance.now();
     const realDt = this.lastFrameStart === undefined ? 0 : (frameStart - this.lastFrameStart) / 1000;
     this.lastFrameStart = frameStart;
@@ -645,7 +668,7 @@ export class WorldRenderer {
     this.vfx.update(gameDt, frameDt);
     // Propagate the animated bones once, before filling rigid instance transforms and any field pass.
     this.scene.updateMatrixWorld();
-    this.lighting.frame(this.cameraRig.camera, this.cameraRig.target);
+    this.lighting.frame(this.cameraRig.camera, this.cameraRig.target, this.entityFrame.visibleUnitCount);
     if (this.fogGrid) this.ambience.frame(this.elapsedSec, this.fogGrid, this.budget.frustum);
     this.contacts.frame();
     this.unitRings.frame(gameDt);
@@ -675,7 +698,7 @@ export class WorldRenderer {
     const disposables = [
       this.formationPreview, this.combatJuice, this.seasons, this.queuePaths, this.rally, this.abilityFx,
       this.deaths, this.surfaceMaterials, this.naval, this.evolution, this.scenery, this.reflections,
-      this.walls, this.contacts, this.naturalGround, this.unitRings, this.pennants, this.turrets,
+      this.walls, this.combatPrograms, this.shadowPrograms, this.contacts, this.naturalGround, this.unitRings, this.pennants, this.turrets,
       this.atmosphere, this.post, this.sceneryFog, this.ambience, this.variety, this.buildGhost,
       this.fieldRings, this.foundations, this.rings, this.vfx, this.lighting, this.terrain, this.renderer,
     ];

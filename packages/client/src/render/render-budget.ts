@@ -24,14 +24,31 @@ const strongCrowdRelief: PoseBudget = { near: 8, middle: 32, middleStride: 4, fa
 export class EntityGroup extends THREE.Group {
   private matrixDirty = true;
   matrixVersion = 0;
+  poseVersion = 0;
+  poseThrottled = false;
   retiring = false;
   frameVisibility = EntityVisibility.Hidden;
   crowdStride: 0 | PoseStride = 0;
+  projectedStride: PoseStride = 1;
+  farGeometryAllowed = false;
   centerDistanceSq = 0;
   contactShadowOnly = false;
+  normalPending = false;
   private fall?: { model: THREE.Group; clip?: THREE.AnimationAction; pose: number; height: number };
 
   invalidateMatrix(): void { this.matrixDirty = true; }
+
+  invalidatePose(): void {
+    this.poseVersion++;
+    this.invalidateMatrix();
+  }
+
+  setPoseThrottled(value: boolean): void {
+    if (value === this.poseThrottled) return;
+    this.poseThrottled = value;
+    // The draw switches between Three's world palette and the actor-local palette.
+    this.invalidatePose();
+  }
 
   trackUnitFall(model: THREE.Group, clip?: THREE.AnimationAction): void {
     this.fall = { model, clip, pose: NaN, height: NaN };
@@ -44,7 +61,8 @@ export class EntityGroup extends THREE.Group {
     const fall = this.fall;
     if (fall) {
       const pose = fall.clip?.time ?? fall.model.rotation.z;
-      if (fall.pose !== pose || fall.height !== this.position.y) this.matrixDirty = true;
+      if (fall.pose !== pose) this.invalidatePose();
+      else if (fall.height !== this.position.y) this.invalidateMatrix();
       fall.pose = pose;
       fall.height = this.position.y;
     }
@@ -152,12 +170,20 @@ export class RenderBudget {
   }
 
   /** Use the cylinder's screen height: the camera is orthographic, so depth alone is irrelevant. */
-  poseStride(radius: number, height: number): 1 | 2 | 3 {
-    if (!this.distant) return 1;
+  screenHeightFraction(radius: number, height: number): number {
     const vertical = this.frustum.planes[2]!.normal;
-    const span = height * Math.abs(vertical.y) + 2 * radius * this.reach[2]!.across;
-    if (this.frustumHeight >= 42 && span < this.frustumHeight * .035) return 3;
-    return span < this.frustumHeight * .065 ? 2 : 1;
+    return (height * Math.abs(vertical.y) + 2 * radius * this.reach[2]!.across) / this.frustumHeight;
+  }
+
+  poseStride(radius: number, height: number, fraction = this.screenHeightFraction(radius, height)): PoseStride {
+    if (!this.distant) return 1;
+    if (this.frustumHeight >= 42) {
+      // At the 800px reference viewport these exceptional tiers span <8 / <12 pixels.
+      if (fraction < .010) return 6;
+      if (fraction < .015) return 4;
+      if (fraction < .035) return 3;
+    }
+    return fraction < .065 ? 2 : 1;
   }
 
   visibility(foot: THREE.Vector3, radius: number, height: number, from?: THREE.Vector3, castsShadow = true): EntityVisibility {

@@ -1,4 +1,5 @@
 import type { EntityDef, ResourceType, Vec2i, VisibleEntityView } from '@empire/contracts';
+import { SpatialBuckets, spatialFor } from './ai-spatial.js';
 import type { AIFrame } from './ai-context.js';
 import { harvestBenefits } from './economic-districts.js';
 import type { HarvestRoutes } from './harvest-routes.js';
@@ -16,7 +17,10 @@ export function canHarvestOnLand(def: EntityDef, node: VisibleEntityView, player
 const finished = (e: VisibleEntityView): boolean => (e.constructionProgress ?? 1) >= 1;
 const distance2 = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
-export interface Source {
+export interface Source extends Vec2i {
+  circular: boolean;
+  faceRadius: number;
+  productivity: number;
   node: VisibleEntityView;
   type: ResourceType;
   depotId: number;
@@ -35,6 +39,9 @@ interface RaidSighting { x: number; y: number; reach: number; until: number }
 export class HarvestSafety {
   private readonly raiders = new Map<number, RaidSighting>();
 
+  private positions = new SpatialBuckets<RaidSighting>([]);
+  private maxReach = 0;
+
   observe(frame: AIFrame): void {
     for (const [id, last] of this.raiders) if (last.until <= frame.view.tick) this.raiders.delete(id);
     for (const enemy of frame.view.visibleEnemies) {
@@ -43,6 +50,9 @@ export class HarvestSafety {
       this.raiders.set(enemy.id, { x: enemy.x, y: enemy.y,
         reach: weapon.maxRangeMilli + 1200, until: frame.view.tick + 140 });
     }
+    const contacts = [...this.raiders.values()];
+    this.positions = new SpatialBuckets(contacts);
+    this.maxReach = contacts.reduce((max, r) => Math.max(max, 5900, r.reach + 2200), 0);
   }
 
   exposed(node: VisibleEntityView, depot: VisibleEntityView, guardRange: number): boolean {
@@ -50,16 +60,17 @@ export class HarvestSafety {
     const dx = node.x - depot.x, dy = node.y - depot.y;
     const length2 = dx * dx + dy * dy;
     const covered = guardRange > 0 && length2 <= guardRange ** 2;
-    for (const raider of this.raiders.values()) {
+    const mid = covered ? node : { x: depot.x + Math.trunc(dx / 2), y: depot.y + Math.trunc(dy / 2) };
+    const reach = this.maxReach + (covered ? 0 : Math.ceil((Math.abs(dx) + Math.abs(dy)) / 2));
+    return this.positions.any(mid, reach, raider => {
       const radius = covered ? Math.max(2350, raider.reach) : Math.max(5900, raider.reach + 2200);
       // Check both the job and the loaded trip. A raider behind the town on
       // another face does not close every route through the building's center.
       const t = covered ? 1000 : Math.max(350, Math.min(1000,
         Math.trunc(1000 * ((raider.x - depot.x) * dx + (raider.y - depot.y) * dy) / Math.max(1, length2))));
       const x = depot.x + Math.trunc(t * dx / 1000), y = depot.y + Math.trunc(t * dy / 1000);
-      if ((x - raider.x) ** 2 + (y - raider.y) ** 2 < radius ** 2) return true;
-    }
-    return false;
+      return (x - raider.x) ** 2 + (y - raider.y) ** 2 < radius ** 2;
+    });
   }
 }
 
@@ -81,28 +92,28 @@ export function atWorkFace(frame: AIFrame, worker: VisibleEntityView, source: So
   return dx * dx + dy * dy <= (radius + 380) ** 2;
 }
 
-/** Compare the approach and the first loaded trip, including the time spent filling the basket. */
-export function harvestTrip(frame: AIFrame, worker: VisibleEntityView, source: Source, load: number, trips = 1): number {
-  const def = frame.defs.get(worker.defId)!;
-  const node = source.node;
-  const patch = frame.defs.get(node.defId)!;
-  const tags = patch.tags;
-  const productivity = tags.includes('huntable') ? 125 : tags.includes('herdable') ? 105 :
-    source.farm ? 90 : tags.includes('berries') ? 95 : 100;
-  const gatherer = def.gatherer!;
+/** A full basket of work plus both legs of the haul, in walking-distance units. */
+export function harvestCycle(worker: EntityDef, source: Source): number {
+  const gatherer = worker.gatherer!;
   const workTicks = Math.ceil(gatherer.carryCapacity * 1_000_000_000 /
-    ((gatherer.gatherPerTickMilli[source.type] ?? 20) * productivity * (100 + source.yieldBonus) *
-    source.ratePct));
-  const approach = walkDistance(Math.abs(worker.x - node.x), Math.abs(worker.y - node.y));
-  // The approach is paid once, but the loader repeats both legs of the haul.
-  return approach + trips * (workTicks * def.locomotion!.speedMilliPerTick + 2 * source.haul + load * 1900);
+    ((gatherer.gatherPerTickMilli[source.type] ?? 20) * source.productivity * (100 + source.yieldBonus) * source.ratePct));
+  return workTicks * worker.locomotion!.speedMilliPerTick + 2 * source.haul;
+}
+
+export function approachDistance(worker: Vec2i, node: Vec2i): number {
+  return walkDistance(Math.abs(worker.x - node.x), Math.abs(worker.y - node.y));
+}
+
+/** Approach once, then gather and deliver one or more loads. */
+export function harvestTrip(frame: AIFrame, worker: VisibleEntityView, source: Source, load: number, trips = 1): number {
+  return approachDistance(worker, source) + trips * (harvestCycle(frame.defs.get(worker.defId)!, source) + load * 1900);
 }
 
 /** Resource sources with at least one open working face and a friendly drop-off. */
 export function inspectSources(frame: AIFrame, safety: HarvestSafety, routes: HarvestRoutes): Source[] {
   const { view, defs } = frame;
-  const drops: Record<ResourceType, { point: VisibleEntityView; def: EntityDef; guardRange: number }[]> =
-    { wood: [], food: [], stone: [], gold: [] };
+  type Drop = Vec2i & { point: VisibleEntityView; def: EntityDef; guardRange: number };
+  const drops: Record<ResourceType, Drop[]> = { wood: [], food: [], stone: [], gold: [] };
   const resources = view.visibleResources;
   routes.begin(view.mapWidth, view.mapHeight);
   routes.observeResources(resources, defs);
@@ -111,10 +122,12 @@ export function inspectSources(frame: AIFrame, safety: HarvestSafety, routes: Ha
     const fp = def?.footprint;
     if (fp?.blocksMovement && fp.shape === 'grid') routes.block(point, fp);
     if (!finished(point) || !def?.dropOffResources?.length) continue;
-    const drop = { point, def, guardRange: def.combat?.weapons[0]?.maxRangeMilli ?? 0 };
+    const drop = { x: point.x, y: point.y, point, def, guardRange: def.combat?.weapons[0]?.maxRangeMilli ?? 0 };
     for (const type of def.dropOffResources) drops[type].push(drop);
   }
   routes.finish();
+  const yards = { wood: new SpatialBuckets(drops.wood), food: new SpatialBuckets(drops.food),
+    stone: new SpatialBuckets(drops.stone), gold: new SpatialBuckets(drops.gold) };
   const sources: Source[] = [], distantOwnWood: VisibleEntityView[] = [];
   const predators = hasPredators(frame);
   const largeForest = frame.rules.microDepth > 0 && resources.length > 256;
@@ -151,19 +164,17 @@ export function inspectSources(frame: AIFrame, safety: HarvestSafety, routes: Ha
     }
     if (capacity <= 0) return;
     const ratePct = def.gatherRateMultiplierPct ?? 100;
-    let drop: (typeof drops.wood)[number] | undefined;
-    let haul2 = Infinity;
-    for (const candidate of drops[res.resourceType]) {
-      const d = distance2(candidate.point, node);
-      // A long food commute cannot sustain a ten-food load. Keep farming local.
-      if (d >= haul2 || (res.resourceType === 'food' && d > 14_000 ** 2)) continue;
-      if (ratePct > 100 && d > 16_000 ** 2 && !frame.army.some(u => distance2(u, node) <= 7000 ** 2)) continue;
-      if (!frame.safeLeg(candidate.point, node) || (predators && !wildlifeLaneOpen(frame, candidate.point, node)) ||
-          safety.exposed(node, candidate.point, candidate.guardRange)) continue;
-      drop = candidate;
-      haul2 = d;
-    }
+    // A short food commute and an escort for distant rich mines keep the
+    // nearest eligible yard useful. Older depots win exact distance ties.
+    const radius = res.resourceType === 'food' ? 14_000 : Infinity;
+    const drop = yards[res.resourceType].nearest(node, candidate => {
+      if (ratePct > 100 && distance2(candidate, node) > 16_000 ** 2 &&
+          !spatialFor(frame).any('army', node, 7000, () => true)) return false;
+      return frame.safeLeg(candidate, node) && (!predators || wildlifeLaneOpen(frame, candidate, node)) &&
+        !safety.exposed(node, candidate.point, candidate.guardRange);
+    }, radius, (a, b) => a.point.id < b.point.id);
     if (!drop) return;
+    const haul2 = distance2(node, drop);
     const depot = drop.def.footprint;
     const halfX = fp.radiusMilli ?? (fp.tilesX ?? 1) * 500;
     const halfY = fp.radiusMilli ?? (fp.tilesY ?? 1) * 500;
@@ -176,7 +187,10 @@ export function inspectSources(frame: AIFrame, safety: HarvestSafety, routes: Ha
       haul = Math.max(haul, routes.distance(drop.point, drop.def, node, def));
       if (!Number.isFinite(haul)) return;
     }
-    sources.push({ node, type: res.resourceType, depotId: drop.point.id, capacity, haul2, haul, farm: res.isFarm,
+    const productivity = def.tags.includes('huntable') ? 125 : def.tags.includes('herdable') ? 105 :
+      res.isFarm ? 90 : def.tags.includes('berries') ? 95 : 100;
+    sources.push({ node, productivity, x: node.x, y: node.y, circular: fp.shape === 'circle',
+      faceRadius: Math.max(1100, halfX + halfY + 380), type: res.resourceType, depotId: drop.point.id, capacity, haul2, haul, farm: res.isFarm,
       ratePct, yieldBonus: bonus(node, def) });
     // Count only work faces that can keep a cutter busy for several trips.
     if (res.resourceType === 'wood' && haul <= 16_000) {

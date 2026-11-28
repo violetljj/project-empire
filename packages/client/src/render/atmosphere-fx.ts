@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import type { BuildingAuraDef, EntityId, MapDocument } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { BuildingBase } from './building-lifecycle-fx.js';
-import { createTownWearAtlas, groundWearGLSL } from './ground-wear.js';
+import { createSoilGrain, createTownWearAtlas, groundWearGLSL } from './ground-wear.js';
 import { createMeadowGrass } from './meadow-grass.js';
 import { MeadowDrawList } from './meadow-draw-list.js';
-import { SunlightMotes, visibleGroundGLSL as field } from './sunlight-atmosphere.js';
+import { setAmbientParticles, SunlightMotes, visibleGroundGLSL as field } from './sunlight-atmosphere.js';
 import type { TerrainRig } from './terrain-builder.js';
 import { updateWallBastionView } from './wall-bastions.js';
 
@@ -14,10 +14,11 @@ export class AtmosphereFx {
   private readonly time = { value: 0 };
   private readonly focus = { value: new THREE.Vector3() };
   private readonly land: THREE.DataTexture;
-  private readonly grass: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  private readonly grass: ReturnType<typeof createMeadowGrass>;
   private readonly dust: SunlightMotes;
   private readonly decal: THREE.ShaderMaterial;
   private readonly townAtlas = createTownWearAtlas();
+  private readonly soilGrain = createSoilGrain();
   private readonly townDetail = { value: 1 };
   private readonly foundations = new Map<EntityId, { mesh: THREE.Mesh; tufts: number[]; base: BuildingBase }>();
   private readonly tuftsByTile = new Map<number, number[]>();
@@ -53,7 +54,8 @@ export class AtmosphereFx {
     this.meadow = new MeadowDrawList(this.grass, width, this.bladeHeight, this.woodland);
     scene.add(this.grass, this.dust);
     this.decal = new THREE.ShaderMaterial({
-      name: 'Compacted earth', uniforms: { ...uniforms, uTownAtlas: { value: this.townAtlas }, uTownDetail: this.townDetail },
+      name: 'Compacted earth', uniforms: { ...uniforms, uTownAtlas: { value: this.townAtlas }, uTownDetail: this.townDetail,
+        uSoilGrain: { value: this.soilGrain } },
       transparent: true, depthWrite: false,
       // Blend this soil filter into the lit terrain. Its paint, cast shadows and
       // cloudlight remain visible through the yard and along a wall's toes.
@@ -69,23 +71,15 @@ export class AtmosphereFx {
       fragmentShader: `${field}
         ${groundWearGLSL}
         varying vec2 vMark, vGround; varying vec4 vBiome, vFoot;
-        float hash(vec2 p) {
-          vec3 q = fract(p.xyx*vec3(.1031,.1030,.0973));
-          q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z);
-        }
-        float noise(vec2 p) {
-          vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
-          return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
-                     mix(hash(i+vec2(0,1)),hash(i+1.),f.x), f.y);
-        }
+        uniform sampler2D uSoilGrain;
         void main() {
           float light = sight(vGround);
           if (light < .01) discard;
           float corner = min(.32, .35*min(vFoot.x,vFoot.y));
           vec2 q = abs(vMark) - vFoot.xy + corner;
           float d = length(max(q,0.)) + min(max(q.x,q.y),0.) - corner;
-          float broad = noise(vGround*1.43);
-          float fine = noise(mat2(.81,.59,-.59,.81)*vGround*5.57);
+          vec2 grain = texture2D(uSoilGrain, vGround*.09).rg;
+          float broad = grain.r, fine = grain.g;
           float soil = .72*broad + .28*fine;
           float reach = mix(.48,1.28,smoothstep(.18,.85,soil))*vFoot.z;
           float toe = d + (soil-.5)*.23*vFoot.z;
@@ -152,21 +146,16 @@ export class AtmosphereFx {
     groundMarks.updateWorldMatrix(true, false);
     const inv = groundMarks.matrixWorld.clone().invert();
     const p = new THREE.Vector3();
-    const subdivisions = lightWear ? 1 : 4;
-    const columns = (x1-x0)*subdivisions, rows = (z1-z0)*subdivisions;
+    const columns = x1-x0, rows = z1-z0;
     for (let j=0; j<=rows; j++) {
       for (let i=0; i<=columns; i++) {
-        const x = x0+i/subdivisions, z = z0+j/subdivisions;
+        const x = x0+i, z = z0+j;
         p.set(x, this.terrain.getHeightAtWorld(x,z), z).applyMatrix4(inv);
         coords.push(p.x,p.y,p.z);
         uvs.push(x-cx,z-cz);
         footprint.push(halfX, halfZ, lightWear ? .56 : 1, base.yardStyle ?? 0);
-        const ix = Math.min(width-1,Math.floor(x)), iz = Math.min(height-1,Math.floor(z));
-        const fx = x-ix, fz = z-iz, corner = iz*(width+1)+ix;
-        const upper = fx+fz > 1, a = upper ? corner+width+2 : corner, b = corner+1, c = corner+width+1;
-        const wb = upper ? 1-fz : fx, wc = upper ? 1-fx : fz, wa = 1-wb-wc;
-        substrate.push(wa*cover.getX(a)+wb*cover.getX(b)+wc*cover.getX(c),
-          wa*cover.getZ(a)+wb*cover.getZ(b)+wc*cover.getZ(c), wa*splat.getZ(a)+wb*splat.getZ(b)+wc*splat.getZ(c));
+        const corner = z*(width+1)+x;
+        substrate.push(cover.getX(corner), cover.getZ(corner), splat.getZ(corner));
         if (i===columns || j===rows) continue;
         const v = j*(columns+1)+i, below = v+columns+1;
         indices.push(v,below,v+1, v+1,below,below+1);
@@ -255,8 +244,8 @@ export class AtmosphereFx {
     this.meadow.setDensity(grassScale);
     this.townDetail.value = Math.min(1, Math.max(0, grassScale * 1.5));
     this.motesEnabled = motesEnabled;
+    setAmbientParticles(this.scene, motesEnabled);
     if (!motesEnabled) this.dust.visible = false;
-    else this.dust.update(true);
   }
 
   frame(elapsed: number, cameraTarget: THREE.Vector3, frustum: THREE.Frustum,
@@ -265,7 +254,7 @@ export class AtmosphereFx {
     this.meadow.update(frustum, viewChanged, fog, fogRevision);
     this.time.value = elapsed;
     this.focus.value.copy(cameraTarget);
-    if (this.motesEnabled) this.dust.update();
+    if (this.motesEnabled) this.dust.update(fog, fogRevision);
   }
 
   dispose(): void {
@@ -278,6 +267,7 @@ export class AtmosphereFx {
     this.grass.dispose();
     this.land.dispose();
     this.townAtlas.dispose();
+    this.soilGrain.dispose();
     this.decal.dispose();
   }
 }

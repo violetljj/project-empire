@@ -1,19 +1,28 @@
 import * as THREE from 'three';
 import type { ModelAssetEntry } from '@empire/contracts';
 import { isModelMesh } from '../assets/model-nodes.js';
+import { markShadowGeometry, shadowCasterGeometry } from './shadow-geometry.js';
+export { shadowCasterGeometry } from './shadow-geometry.js';
 
 let shadowPass = false;
 
 /** r175 tests shadow casters against the *view* camera's layers. Limit proxy visibility
  * to the synchronous shadow pass itself; the beauty, picking and river passes see no hull. */
-export function withShadowProxies(map: Pick<THREE.WebGLShadowMap, 'render'>): void {
+type ShadowRender = THREE.WebGLShadowMap['render'];
+export function withShadowProxies(map: Pick<THREE.WebGLShadowMap, 'render'>,
+  draw?: (render: ShadowRender, ...args: Parameters<ShadowRender>) => void): () => void {
   const render = map.render;
+  const native = render?.bind(map);
   map.render = function (lights, scene, camera) {
     const previous = shadowPass;
     shadowPass = true;
-    try { render.call(this, lights, scene, camera); }
+    try {
+      if (draw) draw(native, lights, scene, camera);
+      else native(lights, scene, camera);
+    }
     finally { shadowPass = previous; }
   };
+  return () => { map.render = render; };
 }
 
 const shadowInk = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
@@ -26,6 +35,7 @@ class ShadowProxy extends THREE.Mesh {
     super(geometry, shadowInk);
     this.name = 'BuildingShadowProxy';
     this.castShadow = true;
+    this.userData.staticSunCaster = true;
     Object.defineProperty(this, 'visible', {
       get() { return shadowPass && this.shown; },
       set(value: boolean) { this.shown = value; },
@@ -149,7 +159,13 @@ function envelope(parts: THREE.Mesh[], root: THREE.Group, bounds: THREE.Box3): T
 /** A castle's banners and a mill's rotor stay animated while the rigid masonry gets a proxy. */
 export function installShadowProxy(root: THREE.Group, entry: Pick<ModelAssetEntry, 'category' | 'logicalKey'>,
                                    clips: readonly THREE.AnimationClip[] = []): THREE.Mesh | undefined {
-  if (!entry.category.startsWith('building_') || entry.logicalKey === 'farm' || entry.logicalKey.endsWith('_gate')) return;
+  const key = entry.logicalKey;
+  const groundDetail = key === 'farm' || key === 'prop_flowers_grass' || key === 'prop_tree_stump' ||
+    key === 'shore_fish' || key === 'deep_fish' || key.startsWith('prop_carry_');
+  if (groundDetail) { root.traverse(mesh => { mesh.castShadow = false; }); return; }
+  const building = entry.category.startsWith('building_') && !key.startsWith('prop_');
+  const natural = /(?:_tree|_mine|_grove|_bush)$/.test(key) || key === 'sacred_site';
+  if (!building && !natural && !key.startsWith('prop_')) return;
   const parts: THREE.Mesh[] = [];
   const moving = new Set<object>();
   for (const clip of clips) for (const track of clip.tracks) {
@@ -167,7 +183,15 @@ export function installShadowProxy(root: THREE.Group, entry: Pick<ModelAssetEntr
     for (const child of node.children) collect(child);
   }
   collect(root);
-  if (triangles <= 1200) return;
+  // Preserve the actual tier/hinge hierarchy and the open spaces under bridges.
+  // Each of these nodes has a shared depth-only replacement in the cache pass.
+  for (const mesh of parts) markShadowGeometry(mesh);
+  if (!building || key.endsWith('_gate') || triangles <= 1200) {
+    // Fit prototype proxies during asset loading. Bridges receive a terrain
+    // deformation and a fresh geometry in map-scenery, so fit their final bays.
+    if (!key.includes('bridge')) for (const mesh of parts) shadowCasterGeometry(mesh);
+    return;
+  }
   root.updateWorldMatrix(true, true);
   const bounds = new THREE.Box3(), local = new THREE.Box3();
   const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4();

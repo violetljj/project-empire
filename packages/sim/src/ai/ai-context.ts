@@ -1,8 +1,9 @@
 import {
   AGE_ORDER, SIM_TPS, type AIDifficulty, type CivAIProfile, type CivilizationDef, type EntityDef, type PlayerView, type ProsperityTierDef, type ResourceBundle,
-  type ResourceType, type SimCommand, type TechDef, type Vec2i, type VisibleEntityView,
+  type ResourceType, type SimCommand, type StatModifier, type TechDef, type Vec2i, type VisibleEntityView,
 } from '@empire/contracts';
 import type { CountdownPlan } from './countdown-crisis.js';
+import type { AISpatialIndex } from './ai-spatial.js';
 
 export interface DifficultyRules {
   cadence: number;
@@ -101,6 +102,13 @@ export class OrderBudget {
     return resourceKeys.every(key => this.funds[key] >= cost[key]);
   }
 
+  canIssueOrder(): boolean {
+    const burst = this.mobilizing ? this.limit : Math.min(this.rules.burst, this.limit);
+    return this.commands.length < burst - this.reserved &&
+      (this.mobilizing || this.history.length < this.rules.apm - this.clockReserve) &&
+      (!this.tactical || !this.rules.microDepth || this.tacticalHistory.length < Math.ceil(this.rules.apm * 2 / 3));
+  }
+
   issue(cmd: SimCommand, cost?: ResourceBundle): boolean {
     if (cost && !this.canAfford(cost)) return false;
     const ids = cmd.type === 'advance_age' ? [cmd.buildingId, ...(cmd.builderIds ?? [])] :
@@ -116,11 +124,7 @@ export class OrderBudget {
         return true;
       }
     }
-    const burst = this.mobilizing ? this.limit : Math.min(this.rules.burst, this.limit);
-    if (this.commands.length >= burst - this.reserved ||
-        (!this.mobilizing && this.history.length >= this.rules.apm - this.clockReserve)) return false;
-    if (this.tactical && this.rules.microDepth > 0 &&
-        this.tacticalHistory.length >= Math.ceil(this.rules.apm * 2 / 3)) return false;
+    if (!this.canIssueOrder()) return false;
     this.hold(ids);
     if (cost) for (const key of resourceKeys) this.funds[key] -= cost[key];
     this.commands.push(cmd);
@@ -132,6 +136,7 @@ export class OrderBudget {
 
 export interface AIFrame {
   view: PlayerView;
+  spatial?: AISpatialIndex;
   resourceInterests?: ResourceInterests;
   /** Survey point inside the scout's own sight, awaiting a legal coastal foundation. */
   scoutedShore?: Vec2i;
@@ -149,10 +154,14 @@ export interface AIFrame {
   uniqueBuildings: ReadonlySet<string>;
   uniqueTechs: ReadonlySet<string>;
   techs: readonly TechDef[];
+  /** The civilization's legal tree, including later ages, for discount forecasts. */
+  researchTree?: readonly TechDef[];
+  modifierTargets?: (modifier: StatModifier) => readonly string[];
   researched: ReadonlySet<string>;
   prosperityTiers?: readonly ProsperityTierDef[];
   safeLeg: (from: Vec2i, to: Vec2i) => boolean;
   harvestJob?: (workerId: number) => ResourceType | undefined;
+  harvestNode?: (workerId: number) => number | undefined;
   placeLandmark?: (def: EntityDef) => { landmarkTile: Vec2i; builderIds: number[] } | undefined;
   rules: DifficultyRules;
   own: readonly VisibleEntityView[];

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { EntityId, MapDocument } from '@empire/contracts';
+import { FogState, type EntityId, type MapDocument } from '@empire/contracts';
 import type { BuildingBase } from './building-lifecycle-fx.js';
 
 // Read the actual tile before feathering inwards. Interpolation must not reveal its neighbour.
@@ -14,21 +14,25 @@ export const visibleGroundGLSL = /* glsl */ `
   }`;
 
 interface Clearing { x: number; z: number; radius: number }
-const motesPerClearing = 8;
+const motesPerClearing = 4;
+const ambientEnabled = new WeakMap<THREE.Scene, boolean>();
+export function setAmbientParticles(scene: THREE.Scene, enabled: boolean): void { ambientEnabled.set(scene, enabled); }
+export function hasAmbientParticles(scene: THREE.Scene): boolean { return ambientEnabled.get(scene) ?? true; }
 
 /** One point batch for clearings and courtyards. A patch stays fixed in the world as the camera pans. */
 export class SunlightMotes extends THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial> {
   private readonly groves: Clearing[] = [];
   private readonly yards = new Map<EntityId, Clearing>();
   private dirty = true;
+  private lastRevision = -1;
+  private readonly width: number;
 
   constructor(map: MapDocument, uniforms: Record<string, THREE.IUniform>) {
     super(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
-      name: 'Sunlit motes', lights: true, transparent: true, depthWrite: false,
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...uniforms },
-      vertexShader: `${visibleGroundGLSL}
-        #include <common>
-        #include <shadowmap_pars_vertex>
+      name: 'Sunlit motes', transparent: true, depthWrite: false,
+      uniforms,
+      vertexShader: `uniform sampler2D uFog;
+        uniform vec2 uInvSize;
         uniform float uTime;
         uniform vec3 uFocus;
         uniform sampler2D uLand;
@@ -38,7 +42,7 @@ export class SunlightMotes extends THREE.Points<THREE.BufferGeometry, THREE.Shad
           vec2 anchor = position.xz;
           vec2 windowDist = abs(anchor - uFocus.xz);
           float zone = 1.-smoothstep(24.,36.,max(windowDist.x, windowDist.y));
-          if (zone <= 0. || sight(anchor) < .7) { gl_Position = vec4(2.,2.,2.,1.); return; }
+          if (zone <= 0.) { gl_Position = vec4(2.,2.,2.,1.); return; }
           float lane = float(gl_VertexID % ${motesPerClearing});
           float phase = dot(anchor,vec2(.431,.783)) + lane*2.39996;
           float depth = fract(phase*.75488);
@@ -52,24 +56,20 @@ export class SunlightMotes extends THREE.Points<THREE.BufferGeometry, THREE.Shad
           vec2 retreat = vec2(viewMatrix[0].z, viewMatrix[2].z) / max(.32, viewMatrix[1].z);
           vec2 behind = p - retreat*h;
           behind = p - retreat*max(0.,worldPosition.y-groundY(behind));
-          float visible = smoothstep(.67,.96,min(sight(p),sight(behind)));
+          ivec2 cell = ivec2(floor(behind));
+          float visible = 0.;
+          if (all(greaterThanEqual(cell,ivec2(0))) && all(lessThan(cell,textureSize(uFog,0))))
+            visible = texelFetch(uFog,cell,0).b;
           float shaft = smoothstep(-.80,.65,sin(dot(p,vec2(.90,-.53)) + .23*uTime + .9*cos(anchor.x*.37)));
           vLight = zone*visible*(.15+.25*shaft)*(.65+.35*depth);
-          vec3 transformedNormal = viewMatrix[1].xyz;
-          #include <shadowmap_vertex>
           gl_Position = projectionMatrix*viewMatrix*worldPosition;
           gl_PointSize = clamp((.017+.016*depth)*projectionMatrix[1][1]*500., 1.35, 3.4);
         }`,
       fragmentShader: `
-        #include <common>
-        #include <packing>
-        #include <shadowmap_pars_fragment>
-        uniform bool receiveShadow;
-        #include <shadowmask_pars_fragment>
         varying float vLight;
         void main() {
           float disc = 1.-smoothstep(.04,.50,length(gl_PointCoord-.5));
-          float alpha = disc*vLight*getShadowMask();
+          float alpha = disc*vLight;
           if (alpha < .014) discard;
           gl_FragColor = vec4(mix(vec3(.82,.56,.22),vec3(1.28,.98,.54),disc),alpha);
           #include <tonemapping_fragment>
@@ -77,7 +77,7 @@ export class SunlightMotes extends THREE.Points<THREE.BufferGeometry, THREE.Shad
         }`,
     }));
     this.name = 'Sunlit motes';
-    this.receiveShadow = true;
+    this.width = map.width;
     this.frustumCulled = false;
     const occupied = new Set<number>();
     for (const { defId, tileX, tileY } of map.placements) {
@@ -98,12 +98,16 @@ export class SunlightMotes extends THREE.Points<THREE.BufferGeometry, THREE.Shad
     if (this.yards.delete(id)) this.dirty = true;
   }
 
-  update(force = false): void {
-    if (!this.dirty && !force) return;
+  update(fog: Uint8Array | null, revision: number): void {
+    if (!this.dirty && this.lastRevision === revision) {
+      this.visible = this.geometry.drawRange.count > 0;
+      return;
+    }
     this.dirty = false;
+    this.lastRevision = revision;
     const count = (this.groves.length + this.yards.size) * motesPerClearing;
     this.visible = count > 0;
-    if (!count) return;
+    if (!count) { this.geometry.setDrawRange(0, 0); return; }
     let points = this.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
     if (!points || points.count < count) {
       this.geometry.dispose();
@@ -112,10 +116,20 @@ export class SunlightMotes extends THREE.Points<THREE.BufferGeometry, THREE.Shad
       this.geometry.setAttribute('position', points.setUsage(THREE.DynamicDrawUsage));
     }
     let index = 0;
-    for (const patch of [...this.groves, ...this.yards.values()]) {
-      for (let i = 0; i < motesPerClearing; i++) points.setXYZ(index++, patch.x, patch.radius, patch.z);
-    }
-    points.needsUpdate = true;
-    this.geometry.setDrawRange(0, count);
+    let changed = false;
+    const write = (patch: Clearing) => {
+      if (fog && fog[Math.floor(patch.z)*this.width+Math.floor(patch.x)] !== FogState.VISIBLE) return;
+      if (points.getX(index) !== patch.x || points.getY(index) !== Math.fround(patch.radius) || points.getZ(index) !== patch.z) {
+        for (let i = index; i < index+motesPerClearing; i++) points.setXYZ(i, patch.x, patch.radius, patch.z);
+        points.addUpdateRange(index*3, motesPerClearing*3);
+        changed = true;
+      }
+      index += motesPerClearing;
+    };
+    this.groves.forEach(write);
+    this.yards.forEach(write);
+    if (changed) points.needsUpdate = true;
+    this.geometry.setDrawRange(0, index);
+    this.visible = index > 0;
   }
 }

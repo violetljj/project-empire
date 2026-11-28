@@ -175,12 +175,37 @@ export class NavGrid {
     return false;
   }
 
-  setGateAccess(tile: number, locked: boolean, ownerTeam: number, allowedTeams: ReadonlySet<number>): void {
-    (this.gateAccess ??= new Map()).set(tile, { locked, ownerTeam, allowedTeams });
+  setGateAccess(tile: number, locked: boolean, ownerTeam: number, allowedTeams: ReadonlySet<number>,
+                footprint?: EntityDef['footprint'], lockChanged = false): void {
+    const previous = this.gateAccess?.get(tile);
+    let rightsChanged = true;
+    if (previous?.ownerTeam === ownerTeam && previous.locked === locked && previous.allowedTeams.size === allowedTeams.size) {
+      rightsChanged = false;
+      for (const team of allowedTeams) if (!previous.allowedTeams.has(team)) { rightsChanged = true; break; }
+    }
+    if (!rightsChanged && !lockChanged) return;
+    // Movement orders hash the nav epoch. Old replays advanced it twice per footprint refresh
+    // (remove and restore), once for access rights and again for an explicit lock transition.
+    const version = this.revision + (rightsChanged ? 2 : 0) + (lockChanged ? 2 : 0);
+    const access = { locked, ownerTeam, allowedTeams };
+    const tiles = this.gateAccess ??= new Map();
+    const left = tile % this.width, top = Math.floor(tile / this.width);
+    for (let y = top; y < Math.min(this.height, top + (footprint?.tilesY ?? 1)); y++) {
+      for (let x = left; x < Math.min(this.width, left + (footprint?.tilesX ?? 1)); x++) {
+        const index = this.index(x, y);
+        tiles.set(index, access);
+        if (this.gateTotal[index]) {
+          this.dirtyTile(x, y, version);
+          this.revision = version;
+        }
+      }
+    }
   }
 
   clearGateAccess(tile: number): void {
-    this.gateAccess?.delete(tile);
+    if (this.gateAccess?.delete(tile) && this.gateTotal[tile]) {
+      this.dirtyTile(tile % this.width, Math.floor(tile / this.width), ++this.revision);
+    }
   }
 
   inBounds(tx: number, ty: number): boolean {
@@ -263,6 +288,14 @@ export class NavGrid {
       for (let y = y0; y < Math.min(this.height, y0 + CHUNK_SIZE); y++) {
         for (let x = x0; x < Math.min(this.width, x0 + CHUNK_SIZE); x++) domain |= this.terrainMask[this.index(x, y)]!;
       }
+      // HPA keeps extra bank portals when either incident chunk contains a ford,
+      // even if the changed shallow tile itself sits in the chunk interior.
+      if ((domain ^ this.chunkTerrain[chunk]!) & PassabilityDomain.SHALLOW) {
+        if (x0 > 0) this.versions[chunk - 1] = version;
+        if (x0 + CHUNK_SIZE < this.width) this.versions[chunk + 1] = version;
+        if (y0 > 0) this.versions[chunk - this.chunkColumns] = version;
+        if (y0 + CHUNK_SIZE < this.height) this.versions[chunk + this.chunkColumns] = version;
+      }
       this.chunkTerrain[chunk] = domain;
     }
     if (chunks.size) this.revision = version;
@@ -270,6 +303,24 @@ export class NavGrid {
 
   chunkVersion(cx: number, cy: number): number {
     return this.versions[cy * this.chunkColumns + cx] ?? 0;
+  }
+
+  /** Latest terrain/portal edit in a millitile rectangle, including both endpoints. */
+  areaRevision(left: number, top: number, right: number, bottom: number): number {
+    const minX = Math.max(0, milliToTile(left) >> 4), minY = Math.max(0, milliToTile(top) >> 4);
+    const maxX = Math.min(this.chunkColumns - 1, milliToTile(right) >> 4);
+    const maxY = Math.min((this.height - 1) >> 4, milliToTile(bottom) >> 4);
+    let version = 0;
+    for (let y = minY; y <= maxY; y++) {
+      const row = y * this.chunkColumns;
+      for (let x = minX; x <= maxX; x++) version = Math.max(version, this.versions[row + x]!);
+    }
+    return version;
+  }
+
+  changedChunksSince(chunks: readonly number[], revision: number): boolean {
+    for (const id of chunks) if (this.versions[id]! > revision) return true;
+    return false;
   }
 
   /** Sufficient test for an open chunk. Gates and bridge railings still use tile/edge checks. */

@@ -1,4 +1,5 @@
 import { MILLI_TILE, PassabilityDomain, type EntityDef, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { SpatialBuckets, spatialFor } from './ai-spatial.js';
 import type { AIFrame } from './ai-context.js';
 
 const sq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -35,7 +36,7 @@ export function shoreline(frame: AIFrame, def: EntityDef, anchor: Unit | undefin
     if (!d || wet(e) || shoreRule(d)) return false;
     if (e.ownerId === view.playerId) return d.kind === 'building' || !!d.gatherer;
     return !!d.resourceNode && d.resourceNode.resourceType !== 'food' &&
-      frame.workers.some(worker => sq(worker, e) <= 6000 ** 2);
+      spatialFor(frame).any('workers', e, 6000, () => true);
   })) ?? home;
   const dx = (harbor && water ? water.x - harbor.x : landmark.x - land.x);
   const dy = (harbor && water ? water.y - harbor.y : landmark.y - land.y);
@@ -89,11 +90,12 @@ export function expansionDistrict(frame: AIFrame): Unit | undefined {
   if (!frame.home || frame.rules.microDepth < 2) return;
   const centers = frame.own.filter(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
   const working = frame.workers.filter(w => w.action === 'gathering' || w.action === 'returning');
+  const districts = new SpatialBuckets(working);
   let best: Unit | undefined, bestScore = 0;
   for (const worker of working) {
     const nearest = centers.reduce((d, tc) => Math.min(d, sq(tc, worker)), Infinity);
     if (nearest < 6500 ** 2 || nearest > 20_000 ** 2 || !frame.safeLeg(frame.home, worker)) continue;
-    const crew = working.filter(w => sq(w, worker) <= 4500 ** 2).length;
+    const crew = districts.near(worker, 4500).length;
     if (crew < 2) continue;
     const score = 2 * Math.min(8, crew) + Math.min(8, Math.floor(nearest / 16_000_000));
     if (score > bestScore || (score === bestScore && best && worker.id < best.id)) {

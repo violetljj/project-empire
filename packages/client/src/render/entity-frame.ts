@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FogState, type MapDocument, type PlayerHudState } from '@empire/contracts';
 import { isModelSkin } from '../assets/model-nodes.js';
+import { cacheActorSkin } from './actor-skin-palette.js';
 import type { EntityVisualNode } from './entity-visual-node.js';
 import { EntityVisibility, type RenderBudget } from './render-budget.js';
 import type { TerrainRig } from './terrain-builder.js';
@@ -56,8 +57,7 @@ export class EntityFrame {
   private visibleUnits = 0;
   private crowded = false;
   private tier = 0;
-  private readonly trackedPalettes = new WeakSet<THREE.Skeleton>();
-  private readonly trackedModels = new WeakSet<EntityVisualNode>();
+  private readonly trackedModels = new WeakMap<EntityVisualNode, { parts: EntityVisualNode['fog']['parts']; count: number }>();
   private readonly hoverMaterials = new Map<number, THREE.Mesh['material']>();
   private readonly suppressed = new WeakMap<EntityVisualNode, {
     parts: EntityVisualNode['fog']['parts']; count: number; caster?: THREE.Mesh;
@@ -98,28 +98,18 @@ export class EntityFrame {
     if (root.frameVisibility === EntityVisibility.Hidden && !root.visible && !node.inView) return;
     root.crowdStride = 0;
     this.visit[this.visitCount++] = node;
-    if (root.frameVisibility !== EntityVisibility.Hidden && !this.trackedModels.has(node)) this.cacheBoneUploads(node);
+    if (root.frameVisibility !== EntityVisibility.Hidden) this.cacheBoneUploads(node);
     if (root.frameVisibility !== EntityVisibility.InView || node.fog.state !== FogState.VISIBLE || entity.kind !== 'unit') return;
     this.visibleUnits++;
     if (node.motion.animated) this.candidates[this.candidateCount++] = node;
   };
 
   private cacheBoneUploads(node: EntityVisualNode): void {
-    this.trackedModels.add(node);
-    for (const part of node.fog.parts) {
-      if (!isModelSkin(part.mesh)) continue;
-      const skeleton = part.mesh.skeleton;
-      if (this.trackedPalettes.has(skeleton)) continue;
-      this.trackedPalettes.add(skeleton);
-      // Three updates drawn skeletons once per renderer frame, even if a skipped mixer pose
-      // left every bone unchanged. A moving actor still gets a fresh world-space palette.
-      const root = node.root, update = skeleton.update;
-      let uploaded = -1;
-      skeleton.update = function () {
-        if (uploaded === root.matrixVersion) return;
-        update.call(this);
-        uploaded = root.matrixVersion;
-      };
+    const parts = node.fog.parts, known = this.trackedModels.get(node);
+    if (known?.parts === parts && known.count === parts.length) return;
+    this.trackedModels.set(node, { parts, count: parts.length });
+    for (const part of parts) {
+      if (isModelSkin(part.mesh)) cacheActorSkin(node.root, part.mesh, node.model);
     }
   }
 
@@ -194,6 +184,11 @@ export class EntityFrame {
       root.visible = visibility !== EntityVisibility.Hidden;
       node.inView = visibility === EntityVisibility.InView;
       if (root.visible) this.rendered[this.renderedCount++] = node;
+      if (node.inView && this.budget.distant) {
+        const fraction = this.budget.screenHeightFraction(node.cullRadius, node.modelHeight);
+        root.projectedStride = this.budget.poseStride(node.cullRadius, node.modelHeight, fraction);
+        root.farGeometryAllowed = fraction < (root.farGeometryAllowed ? .065 : .055);
+      } else { root.projectedStride = 1; root.farGeometryAllowed = false; }
     }
     if (!node.inView && wasInView) motion.hidePose();
     if (!root.visible) return false;
@@ -232,6 +227,13 @@ export class EntityFrame {
       node.villager?.sync(entity, visible);
       root.invalidateMatrix();
     }
+    let stride: number = root.crowdStride || root.projectedStride;
+    if (entity.kind === 'unit') {
+      if (node.selectionRing?.visible || node.hoverRing?.visible || entity.action === 'dead') stride = 1;
+      else if (!root.crowdStride && this.tier === 2 && stride > 1) stride = stride === 2 ? 3 : 6;
+    }
+    const due = stride === 1 || (entity.id + this.phase) % stride === 0;
+    root.setPoseThrottled((entity.kind === 'unit' || motion.isAnimal) && (!node.inView || stride > 1));
     if (this.gameDt <= 0) return false;
 
     const position = root.position;
@@ -250,29 +252,29 @@ export class EntityFrame {
         let y = node.waterborne ? this.terrain.getWaterHeightAtWorld(x, z) : this.terrain.getHeightAtWorld(x, z);
         if (onIce) y = THREE.MathUtils.lerp(y, this.terrain.getWaterHeightAtWorld(x, z), this.ice);
         position.set(x, y, z);
-        if (!node.waterborne) {
-          this.terrain.getNormalAtWorld(x, z, normal);
-          if (onIce) normal.lerp(up, this.ice).normalize();
-          groundMarks.quaternion.setFromUnitVectors(up, normal);
-          groundMarks.position.copy(normal).multiplyScalar(.034);
-        }
+        root.normalPending = !node.waterborne;
         root.invalidateMatrix();
       }
       node.onIce = onIce;
     }
-    if (!node.inView) return false;
-    let stride: number = root.crowdStride || (this.budget.distant ? this.budget.poseStride(node.cullRadius, node.modelHeight) : 1);
-    if (entity.kind === 'unit') {
-      if (node.selectionRing?.visible || node.hoverRing?.visible || entity.action === 'dead') stride = 1;
-      else if (!root.crowdStride && this.tier === 2 && stride > 1) stride = stride === 2 ? 3 : 6;
+    // Feet still follow the exact triangle height every frame. Tiny stamps and the
+    // tilt of a distant rider can share their pose cadence, including the final stopped tile.
+    if (root.normalPending && node.inView && (due || !wasInView || refreshIce)) {
+      this.terrain.getNormalAtWorld(position.x, position.z, normal);
+      if (node.onIce) normal.lerp(up, this.ice).normalize();
+      groundMarks.quaternion.setFromUnitVectors(up, normal);
+      groundMarks.position.copy(normal).multiplyScalar(.034);
+      root.normalPending = false;
+      root.invalidateMatrix();
     }
-    const due = stride === 1 || (entity.id + this.phase) % stride === 0;
+    if (!node.inView) return false;
     const footstep = motion.animated ? motion.frame(entity, distance, this.frameDt, this.gameDt, normal, due) : undefined;
     // ResourceVisual always advances chopping, shake and collapse. Only ambient wind is sampled.
     const windDue = this.tier === 2 ? (entity.id + this.phase) % 6 === 0 : due;
     const resourceMoved = node.resource?.frame(this.gameDt, this.elapsed, visible, windDue);
     const buildingMoved = node.building?.frame(this.gameDt, visible);
-    if (footstep !== undefined || resourceMoved || buildingMoved) root.invalidateMatrix();
+    if (footstep !== undefined) root.invalidatePose();
+    else if (resourceMoved || buildingMoved) root.invalidateMatrix();
     node.evolution?.frame(this.gameDt);
     node.surface.frame(this.gameDt);
     return footstep === true && visible && !node.waterborne;

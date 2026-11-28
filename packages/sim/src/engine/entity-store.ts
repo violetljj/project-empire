@@ -3,6 +3,8 @@ import type { ContentRegistry } from '@empire/data';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { canHideInForest } from '../systems/tactics-m10b.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
+import { BuildingTiles } from '../systems/building-tiles.js';
+import { GatherAssignments } from '../systems/gather-assignments.js';
 
 // One bit per live list. Definition roles never depend on an entity's current job or owner.
 const enum Role {
@@ -19,6 +21,8 @@ interface DefinitionRoles {
   mapObjective: boolean;
   resourceType?: ResourceType;
   vision: number;
+  width: number;
+  height: number;
 }
 
 function classify(def: EntityDef, researchHosts: Set<string>, fieldBuilderTags: Set<string>): DefinitionRoles {
@@ -57,6 +61,7 @@ function classify(def: EntityDef, researchHosts: Set<string>, fieldBuilderTags: 
   if (def.populationCost || def.populationProvided) mask |= bit(Role.Population);
   if (canHideInForest(def)) mask |= bit(Role.Concealable);
   return { mask, gate: def.footprint.isGate, resourceType: def.resourceNode?.resourceType, vision: def.visionRadiusTiles,
+    width: def.footprint.tilesX ?? 1, height: def.footprint.tilesY ?? 1,
     mapObjective: !!def.isTradeWaystation || sacred || def.tags.includes('neutral_market') };
 }
 
@@ -81,6 +86,7 @@ class TickRoster {
   readonly liveEntities: SimEntity[] = [];
   // Regicide inspects fallen kings; explored objectives can remain visible on a player's map after death.
   readonly actors: SimEntity[] = [];
+  private readonly historyByDefinition = new Map<string, SimEntity[]>();
   readonly mapObjectives: SimEntity[] = [];
   readonly units = this.lists[Role.Unit]!;
   readonly buildings = this.lists[Role.Building]!;
@@ -107,6 +113,8 @@ class TickRoster {
   readonly liveGatherers = this.lists[Role.Gatherer]!;
   readonly populationSources = this.lists[Role.Population]!;
   readonly liveStaticResources = this.lists[Role.StaticResource]!;
+  readonly gatherAssignments = new GatherAssignments();
+  readonly buildingTiles = new BuildingTiles();
   private readonly byResource: Record<ResourceType, SimEntity[]> = { food: [], wood: [], stone: [], gold: [] };
   private readonly workerFrame: SimEntity[] = [];
   private readonly sightFrame: SimEntity[] = [];
@@ -134,6 +142,17 @@ class TickRoster {
   }
 
   liveResourcesByType(type: ResourceType): readonly SimEntity[] { return this.byResource[type]; }
+
+  actorsOfDefinition(defId: string): readonly SimEntity[] {
+    let actors = this.historyByDefinition.get(defId);
+    if (!actors) {
+      actors = this.actors.filter(entity => entity.defId === defId);
+      this.historyByDefinition.set(defId, actors);
+    }
+    return actors;
+  }
+
+  isWorkerFrame(list: readonly SimEntity[]): boolean { return list === this.workerFrame; }
 
   trackBuilder(entity: SimEntity): void {
     const candidates = this.lists[Role.WorkerCandidate]!;
@@ -210,12 +229,24 @@ class TickRoster {
 
   updateHistory(entity: SimEntity, add: boolean): void {
     const def = this.definitions.get(entity.defId)!;
-    if (def.mask & bit(Role.Actor)) updateSorted(this.actors, entity, add);
+    if (def.mask & bit(Role.Actor)) {
+      updateSorted(this.actors, entity, add);
+      const watched = this.historyByDefinition.get(entity.defId);
+      if (watched) updateSorted(watched, entity, add);
+    }
     if (def.mapObjective) updateSorted(this.mapObjectives, entity, add);
   }
 
   updateLive(entity: SimEntity, add: boolean): void {
     const def = this.definitions.get(entity.defId)!;
+    if (def.mask & bit(Role.Gatherer)) {
+      if (add) this.gatherAssignments.track(entity);
+      else this.gatherAssignments.untrack(entity);
+    }
+    if (def.mask & bit(Role.Building)) {
+      if (add) this.buildingTiles.track(entity, def.width, def.height);
+      else this.buildingTiles.untrack(entity);
+    }
     updateSorted(this.liveEntities, entity, add);
     if (def.resourceType) updateSorted(this.byResource[def.resourceType], entity, add);
     let mask = def.mask;
@@ -231,9 +262,12 @@ class TickRoster {
   }
 
   clear(): void {
+    for (const worker of this.liveGatherers) this.gatherAssignments.untrack(worker);
+    for (const building of this.buildings) this.buildingTiles.untrack(building);
     for (const list of this.lists) list.length = 0;
     for (const list of Object.values(this.byResource)) list.length = 0;
     this.liveEntities.length = this.actors.length = this.mapObjectives.length = 0;
+    for (const actors of this.historyByDefinition.values()) actors.length = 0;
     this.sightFrame.length = this.workerFrame.length = 0;
     this.buildingTopologyVersion++;
     this.staticResourceVersion++;
@@ -243,6 +277,9 @@ class TickRoster {
 /** Dead entities remain addressable by ID. Tick phases index only living participants. */
 export class EntityStore extends Map<EntityId, SimEntity> {
   readonly roster: TickRoster;
+  private highestInserted = -Infinity;
+  private orderedIds = true;
+  get idsInInsertionOrder(): boolean { return this.orderedIds; }
   // Normal simulation IDs start at one and increase by one. Keep the Map for sparse
   // imported IDs, iteration and public Map semantics, including retained corpses.
   private readonly byId: (SimEntity | undefined)[] = [undefined];
@@ -318,6 +355,10 @@ export class EntityStore extends Map<EntityId, SimEntity> {
   override set(id: EntityId, entity: SimEntity): this {
     const previous = this.get(id);
     if (previous) this.unindex(previous);
+    else {
+      if (id < this.highestInserted) this.orderedIds = false;
+      this.highestInserted = Math.max(this.highestInserted, id);
+    }
     super.set(id, entity);
     if (Number.isInteger(id) && id >= 0 && id <= this.byId.length) this.byId[id] = entity;
     this.roster.updateHistory(entity, true);
@@ -347,6 +388,8 @@ export class EntityStore extends Map<EntityId, SimEntity> {
 
   override clear(): void {
     super.clear();
+    this.highestInserted = -Infinity;
+    this.orderedIds = true;
     this.byId.length = 1;
     this.byId[0] = undefined;
     this.roster.clear();

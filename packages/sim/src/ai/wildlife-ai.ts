@@ -1,4 +1,5 @@
 import { AGE_ORDER, GAIA_PLAYER_ID, type EntityDef, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { SpatialBuckets, spatialFor } from './ai-spatial.js';
 import { resourceInterests, type AIFrame } from './ai-context.js';
 
 function estimatedStrike(attack: Readonly<Record<string, number>>, armor: Readonly<Record<string, number>>): number {
@@ -14,7 +15,10 @@ function estimatedStrike(attack: Readonly<Record<string, number>>, armor: Readon
 const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 type Animal = VisibleEntityView;
 interface Sighting { animal: Animal; def: EntityDef }
-interface Survey { predators: Sighting[]; boars: Sighting[] }
+interface Survey {
+  predators: Sighting[]; boars: Sighting[];
+  guards: SpatialBuckets<Animal>; ranges: Map<number, number>; maxAggro: number;
+}
 const surveys = new WeakMap<AIFrame, Survey>();
 
 /** A slain food animal remains in PlayerView with zero health and its meat. */
@@ -37,7 +41,14 @@ function survey(frame: AIFrame): Survey {
           (animal.resourceRemaining ?? 0) > 0) boars.push({ animal, def });
     }
   }
-  const result = { predators, boars };
+  const ranges = new Map<number, number>();
+  let maxAggro = 0;
+  for (const { animal, def } of predators) {
+    const radius = def.wildlifeBehavior!.aggroRadiusMilli;
+    ranges.set(animal.id, radius);
+    maxAggro = Math.max(maxAggro, radius);
+  }
+  const result = { predators, boars, guards: new SpatialBuckets(predators.map(p => p.animal)), ranges, maxAggro };
   surveys.set(frame, result);
   return result;
 }
@@ -49,15 +60,18 @@ export function hasPredators(frame: AIFrame): boolean {
 /** The full approach and loaded trip must clear visible aggro disks. A
  * villager already inside may take a leg leading straight out of danger. */
 export function wildlifeLaneOpen(frame: AIFrame, from: Vec2i, to: Vec2i, clearance = 600): boolean {
-  const predators = survey(frame).predators;
+  const { predators, guards, maxAggro, ranges } = survey(frame);
   if (!predators.length) return true;
   const dx = to.x - from.x, dy = to.y - from.y, len = Math.max(1, dx * dx + dy * dy);
-  return predators.every(({ animal, def }) => {
-    const range = def.wildlifeBehavior!.aggroRadiusMilli + clearance;
+  // The disc encloses the swept segment plus every observed aggression radius.
+  const mid = { x: from.x + Math.trunc(dx / 2), y: from.y + Math.trunc(dy / 2) };
+  return !guards.any(mid, Math.ceil((Math.abs(dx) + Math.abs(dy)) / 2) + maxAggro + clearance + 2, animal => {
+    const range = ranges.get(animal.id)! + clearance;
     const dot = (animal.x - from.x) * dx + (animal.y - from.y) * dy;
-    if (sq(from, animal) < range ** 2 && dot <= 0 && sq(to, animal) >= range ** 2) return true;
+    if (sq(from, animal) < range ** 2 && dot <= 0 && sq(to, animal) >= range ** 2) return false;
     const t = Math.max(0, Math.min(1000, Math.trunc(dot * 1000 / len)));
-    return sq(animal, { x: from.x + Math.trunc(dx * t / 1000), y: from.y + Math.trunc(dy * t / 1000) }) >= range ** 2;
+    const ox = animal.x - from.x - Math.trunc(dx * t / 1000), oy = animal.y - from.y - Math.trunc(dy * t / 1000);
+    return ox * ox + oy * oy < range ** 2;
   });
 }
 
@@ -108,7 +122,7 @@ export class WildlifeAI {
       const host = frame.own.find(u => u.id === sheltered.host);
       if (!host) this.shelter = undefined;
       else if (!boars.some(s => s.animal.id === sheltered.target) || frame.view.tick - sheltered.since >= 420) {
-        const enemyNearby = frame.view.visibleEnemies.some(u => u.ownerId !== GAIA_PLAYER_ID && sq(u, host) < 7000 ** 2);
+        const enemyNearby = spatialFor(frame).any('enemies', host, 7000, u => u.ownerId !== GAIA_PLAYER_ID && sq(u, host) < 7000 ** 2);
         if (!enemyNearby && frame.budget.issue({ type: 'ungarrison', playerId: frame.view.playerId, buildingId: host.id })) {
           this.shelter = undefined;
         }
@@ -120,12 +134,12 @@ export class WildlifeAI {
     if (!prey || prey.hp >= prey.maxHp) return;
     const wounded = frame.workers.filter(u => last.workers.includes(u.id) && frame.budget.available(u.id) && u.hp < u.maxHp);
     if (!wounded.length) return;
-    const host = frame.own.filter(u => {
+    const host = spatialFor(frame).nearest('buildings', prey, u => {
       const def = frame.defs.get(u.defId);
-      return def?.garrison && def.kind === 'building' && (u.constructionProgress ?? 1) >= 1 &&
+      return !!def?.garrison && (u.constructionProgress ?? 1) >= 1 &&
         wounded.every(w => frame.defs.get(w.defId)?.tags.some(t => def.garrison!.allowedTags.includes(t))) &&
-        (!this.shelter || this.shelter.host === u.id) && sq(u, prey) <= 10_000 ** 2 && frame.safeLeg(prey, u);
-    }).sort((a, b) => sq(a, prey) - sq(b, prey) || a.id - b.id)[0];
+        (!this.shelter || this.shelter.host === u.id) && frame.safeLeg(prey, u);
+    }, 10_000);
     if (!host) return;
     const ids = wounded.map(u => u.id);
     if (frame.budget.issue({ type: 'garrison', playerId: frame.view.playerId, entityIds: ids, buildingId: host.id })) {
@@ -136,7 +150,7 @@ export class WildlifeAI {
 
   run(frame: AIFrame): void {
     if (!frame.home || frame.crisis) { this.hunt = undefined; return; }
-    const { predators, boars } = survey(frame);
+    const { predators, boars, guards, ranges, maxAggro } = survey(frame);
     this.protectHunters(frame, boars);
     const last = this.hunt;
     if (last) {
@@ -154,22 +168,26 @@ export class WildlifeAI {
       if (runner?.action === 'moving' && sq(runner, frame.home) > 4500 ** 2) frame.budget.hold([runner.id]);
     }
     if (!predators.length && !boars.length) { this.hunt = undefined; return; }
-    const assets = [frame.home, ...frame.view.visibleResources.filter(e => {
+    const home = frame.home, spatial = spatialFor(frame);
+    const valuable = (e: Animal) => {
       const d = frame.defs.get(e.defId);
-      return d?.tags.includes('relic') || d?.resourceNode?.resourceType === 'gold' || d?.resourceNode?.resourceType === 'stone';
-    })];
-    const threats = predators.map(s => ({ ...s, distance: Math.min(...assets.map(a => sq(a, s.animal))) }))
-      .sort((a, b) => a.distance - b.distance || a.animal.id - b.animal.id);
-    const soldiers = frame.army.filter(u => frame.budget.available(u.id) &&
-      frame.defs.get(u.defId)?.combat?.weapons.length && !frame.defs.get(u.defId)?.tags.includes('siege'));
-    const nearest = (units: Animal[], target: Animal, limit: number) => units.filter(u =>
-      sq(u, target) <= limit ** 2 && frame.safeLeg(u, target)).sort((a, b) => sq(a, target) - sq(b, target) || a.id - b.id);
+      return !!d?.tags.includes('relic') || d?.resourceNode?.resourceType === 'gold' || d?.resourceNode?.resourceType === 'stone';
+    };
+    const threats = predators.map(s => {
+      const ore = spatial.nearest('resources', s.animal, valuable);
+      return { ...s, distance: Math.min(sq(home, s.animal), ore ? sq(ore, s.animal) : Infinity) };
+    }).sort((a, b) => a.distance - b.distance || a.animal.id - b.animal.id);
+    const soldier = (u: Animal) => frame.budget.available(u.id) && !!frame.defs.get(u.defId)?.combat?.weapons.length &&
+      !frame.defs.get(u.defId)?.tags.includes('siege');
+    const nearby = (group: 'army' | 'workers', target: Animal, radius: number, accept: (u: Animal) => boolean) =>
+      spatial.near(group, target, radius).filter(u => accept(u) && frame.safeLeg(u, target))
+        .sort((a, b) => sq(a, target) - sq(b, target) || a.id - b.id);
     for (const threat of threats) {
       const { animal, def } = threat;
-      const patrol = nearest(soldiers, animal, 13_000).slice(0, 4);
+      const patrol = nearby('army', animal, 13_000, soldier).slice(0, 4);
       if (!patrol.length) continue;
-      const pack = predators.filter(p => sq(animal, p.animal) <= (p.def.wildlifeBehavior!.aggroRadiusMilli + 2000) ** 2);
-      const local = sq(frame.home, animal) <= 10_000 ** 2 || frame.workers.some(w => sq(w, animal) < 6500 ** 2);
+      const pack = guards.near(animal, maxAggro + 2000).filter(p => sq(animal, p) <= (ranges.get(p.id)! + 2000) ** 2);
+      const local = sq(frame.home, animal) <= 10_000 ** 2 || spatial.any('workers', animal, 6500, w => sq(w, animal) < 6500 ** 2);
       if (threat.distance <= (def.wildlifeBehavior!.aggroRadiusMilli + 2400) ** 2 && (local || patrol.length >= 2) &&
           patrol.length >= pack.length && canClear(frame, threat, patrol)) { this.engage(frame, animal, patrol, []); return; }
       const lead = patrol[0]!;
@@ -184,20 +202,23 @@ export class WildlifeAI {
         return;
       }
     }
-    const home = frame.home;
+    const forts = frame.own.filter(u => {
+      const d = frame.defs.get(u.defId);
+      return d?.kind === 'building' && d.combat?.weapons[0]?.projectileSpeedMilliPerTick && (u.constructionProgress ?? 1) >= 1;
+    });
     for (const { animal } of boars.sort((a, b) => Number(b.animal.id === last?.target) - Number(a.animal.id === last?.target) ||
       sq(a.animal, home) - sq(b.animal, home) || a.animal.id - b.animal.id)) {
       if (sq(animal, home) > 10_000 ** 2 || !frame.safeLeg(home, animal) || !wildlifeLaneOpen(frame, home, animal)) continue;
-      const workers = nearest(frame.workers.filter(w => frame.budget.available(w.id) && w.hp * 2 >= w.maxHp &&
-        frame.defs.get(w.defId)?.combat?.weapons.length && (w.action === 'idle' || w.action === 'gathering' ||
-        (last?.target === animal.id && last.workers.includes(w.id))) && wildlifeLaneOpen(frame, w, animal)), animal, 8000).slice(0, 5);
+      const workers = nearby('workers', animal, 8000, w => frame.budget.available(w.id) && w.hp * 2 >= w.maxHp &&
+        !!frame.defs.get(w.defId)?.combat?.weapons.length && (w.action === 'idle' || w.action === 'gathering' ||
+        (last?.target === animal.id && last.workers.includes(w.id))) && wildlifeLaneOpen(frame, w, animal)).slice(0, 5);
       const continuing = last?.target === animal.id;
       if (!continuing && (!workers.length || (workers.length < 3 && !workers.every(w => protectedHunter(frame, w))))) continue;
-      const escort = nearest(soldiers, animal, 9000).slice(0, 2);
+      const escort = nearby('army', animal, 9000, soldier).slice(0, 2);
       // Forts may fire an explicit neutral-target order. A lure brings the
       // boar back under their arrows; wounded hunters can shoot from inside.
       let covered = false;
-      for (const fort of frame.own) {
+      for (const fort of forts) {
         const d = frame.defs.get(fort.defId), weapon = d?.combat?.weapons[0];
         const range = (weapon?.maxRangeMilli ?? 0) + (frame.defs.get(animal.defId)?.footprint.radiusMilli ?? 0);
         if (d?.kind !== 'building' || !weapon?.projectileSpeedMilliPerTick || (fort.constructionProgress ?? 1) < 1 ||
