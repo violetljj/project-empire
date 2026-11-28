@@ -183,14 +183,16 @@ it('layers sword sparks, arrow chips and heavy steps, bounds a melee, and recycl
   expect(scene.children).toHaveLength(0);
 });
 
-it('submits one opaque debris draw per shape while preserving pigments, fog and independent transparent draws', () => {
+it('submits one opaque debris draw per shape while preserving pigments, fog and batched sparks', () => {
   const scene = new Scene(), texture = new DataTexture(new Uint8Array(8), 2, 1);
   const vfx = new VfxSystem(scene, texture);
   try {
     vfx.spawnPetardBlast(.5, 0, .5);
-    const batches = scene.children.filter((object): object is InstancedMesh => object instanceof InstancedMesh);
+    const batches = scene.children.filter((object): object is InstancedMesh => object instanceof InstancedMesh && object.name.startsWith('VFX debris:'));
     expect(batches.map(b => b.count)).toEqual([10, 10]);
-    expect(scene.children.filter(o => o.name === 'VFX spark')).toHaveLength(12);
+    const sparks = scene.children.filter((object): object is InstancedMesh => object instanceof InstancedMesh && object.name === 'VFX spark');
+    expect(sparks).toHaveLength(1);
+    expect(sparks[0]!.count).toBe(12);
     const stones = batches.find(b => b.name === 'VFX debris: stone')!;
     vfx.spawnBurst(1.5, 0, .5, 0x9b8e75, 3, 0);
     expect(stones.count).toBe(13);

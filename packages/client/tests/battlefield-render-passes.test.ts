@@ -190,7 +190,7 @@ it('reuses the prepared crater mesh only on visible ground and detaches it on ex
   expect(scene.children).toHaveLength(0);
 });
 
-it('renders the five bloom mips without clearing overwrite targets, and skips bloom when disabled or empty', () => {
+it('renders two bloom levels in three passes without clearing overwrite targets, and skips disabled or empty bloom', () => {
   const { renderer, draws, clears } = recordPasses();
   const scene = new THREE.Scene(), camera = new THREE.OrthographicCamera();
   const post = new PostFx(renderer, scene, camera, new THREE.Vector3(), new THREE.DataTexture(), { value: true });
@@ -203,7 +203,7 @@ it('renders the five bloom mips without clearing overwrite targets, and skips bl
   try {
     post.applyGraphicsQuality('high');
     post.render();
-    expect(bloom()).toEqual(['bright', 'v0', 'h1', 'v1', 'h2', 'v2', 'h3', 'v3', 'h4', 'v4', 'h0']);
+    expect(bloom()).toEqual(['bright', 'wide', 'halo']);
     expect(clears.some(name => name.startsWith('UnrealBloomPass.'))).toBe(false);
     post.applyGraphicsQuality('medium');
     draws.length = 0;

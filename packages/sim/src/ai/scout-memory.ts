@@ -1,7 +1,8 @@
-import { GAIA_PLAYER_ID, type EntityDef, type PlayerView, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type PlayerView, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { cosDegMilli, milliToTile, sinDegMilli, tileToMilliCenter } from '@empire/math';
 import { selectFront } from './multiplayer-targeting.js';
 import { SightGrid } from './sight-grid.js';
+import { SpatialBuckets } from './ai-spatial.js';
 
 export interface Sighting extends VisibleEntityView {
   lastSeenTick: number;
@@ -12,6 +13,8 @@ export interface Sighting extends VisibleEntityView {
 // Each sector samples one tile. This is a recon itinerary, not a terrain or passability map.
 const SECTOR = 7;
 const MOBILE_MEMORY = 1200;
+const REGION = 8 * MILLI_TILE;
+type Fort = Vec2i & { radius: number; id: number };
 
 export class ScoutMemory {
   private readonly byId = new Map<number, Sighting>();
@@ -20,18 +23,26 @@ export class ScoutMemory {
   campaignObjective?: Sighting;
   private focusedContacts?: readonly Sighting[];
   get campaignContacts(): readonly Sighting[] { return this.focusedContacts ?? this.contacts; }
-  fortifications: readonly (Vec2i & { radius: number; id: number })[] = [];
+  fortifications: readonly Fort[] = [];
+  private fortIndex = new SpatialBuckets<Fort>([]);
+  private maxReach = 0;
+  private regionCols = 0;
+  private regionRows = 0;
+  private readonly legRegions = new Map<number, readonly Fort[]>();
   private columns = 0;
   private rows = 0;
   private sectors: Vec2i[] = [];
   private lastSeen = new Int32Array(0);
   private lastOrdered = new Int32Array(0);
-  private readonly innerSight = new SightGrid();
+  private readonly sight = new SightGrid();
 
-  observe(view: PlayerView, defs: ReadonlyMap<string, EntityDef>, enemyDefs = defs): void {
+  observe(view: PlayerView, defs: ReadonlyMap<string, EntityDef>, enemyDefs = defs,
+          sight = this.sight.observe(view, defs)): void {
     if (!this.columns) {
       this.columns = Math.ceil(view.mapWidth / SECTOR);
       this.rows = Math.ceil(view.mapHeight / SECTOR);
+      this.regionCols = Math.ceil(view.mapWidth * MILLI_TILE / REGION);
+      this.regionRows = Math.ceil(view.mapHeight * MILLI_TILE / REGION);
       this.sectors = Array.from({ length: this.columns * this.rows }, (_, i) => ({
         x: tileToMilliCenter(Math.min(view.mapWidth - 1, (i % this.columns) * SECTOR + (SECTOR >> 1))),
         y: tileToMilliCenter(Math.min(view.mapHeight - 1, Math.floor(i / this.columns) * SECTOR + (SECTOR >> 1))),
@@ -40,27 +51,8 @@ export class ScoutMemory {
       this.lastOrdered = new Int32Array(this.sectors.length).fill(-1);
     }
 
-    // Only older contacts can need a negative sighting. In peaceful openings
-    // the coarse sector itinerary is enough and no tile raster is necessary.
-    const revisit = this.byId.size > 0;
-    if (revisit) this.innerSight.begin(view.mapWidth, view.mapHeight);
-    for (const e of view.ownEntities) {
-      const x = milliToTile(e.x), y = milliToTile(e.y), radius = defs.get(e.defId)?.visionRadiusTiles ?? 0;
-      if (revisit && radius > 1) this.innerSight.paint(x, y, radius - 1);
-      const left = Math.max(0, Math.floor((x - radius) / SECTOR));
-      const right = Math.min(this.columns - 1, Math.floor((x + radius) / SECTOR));
-      const top = Math.max(0, Math.floor((y - radius) / SECTOR));
-      const bottom = Math.min(this.rows - 1, Math.floor((y + radius) / SECTOR));
-      for (let row = top; row <= bottom; row++) {
-        for (let col = left; col <= right; col++) {
-          const i = row * this.columns + col;
-          const sector = this.sectors[i]!;
-          if (this.lastSeen[i] === view.tick) continue;
-          const dx = milliToTile(sector.x) - x;
-          const dy = milliToTile(sector.y) - y;
-          if (dx * dx + dy * dy <= radius * radius) this.lastSeen[i] = view.tick;
-        }
-      }
+    for (let i = 0; i < this.sectors.length; i++) {
+      if (sight.seesSector(this.sectors[i]!)) this.lastSeen[i] = view.tick;
     }
 
     for (const e of view.visibleEnemies) {
@@ -79,7 +71,7 @@ export class ScoutMemory {
       // when deciding that a revisited position has been visibly vacated.
       if (mobile && view.tick - contact.lastSeenTick > MOBILE_MEMORY) {
         this.byId.delete(contact.id);
-      } else if (revisit && !contact.vacated && this.innerSight.sees(contact)) {
+      } else if (!contact.vacated && sight.seesInner(contact)) {
         if (mobile) contact.vacated = true;
         else this.byId.delete(contact.id);
       }
@@ -89,16 +81,52 @@ export class ScoutMemory {
     this.focusEnemyId = front?.ownerId;
     this.campaignObjective = front?.objective;
     this.focusedContacts = front && this.contacts.filter(e => e.ownerId === front.ownerId);
-    this.fortifications = this.contacts.flatMap(e => {
+    let changed: Fort[] | undefined;
+    let count = 0;
+    for (const e of this.contacts) {
       const def = enemyDefs.get(e.defId);
       // A newly placed foundation cannot shoot. Give nearly finished fortifications a
       // safety margin so scouts do not ride under a tower as it comes online.
-      if (def?.kind !== 'building' || !def.combat?.weapons.length || (e.constructionProgress ?? 1) < 0.8) return [];
-      const reach = Math.max(...def.combat.weapons.map(w => w.maxRangeMilli));
+      if (def?.kind !== 'building' || !def.combat?.weapons.length || (e.constructionProgress ?? 1) < 0.8) continue;
+      let reach = 0;
+      for (const weapon of def.combat.weapons) reach = Math.max(reach, weapon.maxRangeMilli);
       // A stationary weapon shoots from the building centre. Its footprint
       // affects a melee attack *against* it, not how far its arrows fly.
-      return [{ id: e.id, x: e.x, y: e.y, radius: reach + 1000 }];
-    });
+      const prev = this.fortifications[count], radius = reach + MILLI_TILE;
+      if (prev && prev.id === e.id && prev.x === e.x && prev.y === e.y && prev.radius === radius) {
+        changed?.push(prev);
+      } else {
+        (changed ??= this.fortifications.slice(0, count)).push({ id: e.id, x: e.x, y: e.y, radius });
+      }
+      count++;
+    }
+    if (changed || count !== this.fortifications.length) {
+      this.fortifications = changed ?? this.fortifications.slice(0, count);
+      this.fortIndex = new SpatialBuckets(this.fortifications);
+      this.maxReach = this.fortifications.reduce((radius, f) => Math.max(radius, f.radius), 0);
+      this.legRegions.clear();
+    }
+  }
+
+  /** Every leg between the two regions stays inside their common bounding box.
+   * Cache only the possible forts. Escape direction and exact sub-tile range still matter. */
+  private possibleForts(start: Vec2i, end: Vec2i): readonly Fort[] {
+    const ax = Math.floor(start.x / REGION), ay = Math.floor(start.y / REGION);
+    const bx = Math.floor(end.x / REGION), by = Math.floor(end.y / REGION);
+    if (ax < 0 || bx < 0 || ay < 0 || by < 0 || ax >= this.regionCols || bx >= this.regionCols ||
+        ay >= this.regionRows || by >= this.regionRows) return this.fortifications;
+    const a = ay * this.regionCols + ax, b = by * this.regionCols + bx;
+    const key = Math.min(a, b) * this.regionCols * this.regionRows + Math.max(a, b);
+    const cached = this.legRegions.get(key);
+    if (cached) return cached;
+    const left = Math.min(ax, bx) * REGION, right = (Math.max(ax, bx) + 1) * REGION;
+    const top = Math.min(ay, by) * REGION, bottom = (Math.max(ay, by) + 1) * REGION;
+    const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
+    const candidates = this.fortIndex.near(center, this.maxReach + (right - left + bottom - top) / 2)
+      .filter(f => f.x + f.radius >= left && f.x - f.radius <= right && f.y + f.radius >= top && f.y - f.radius <= bottom);
+    if (this.legRegions.size === 512) this.legRegions.delete(this.legRegions.keys().next().value!);
+    this.legRegions.set(key, candidates);
+    return candidates;
   }
 
   safeLeg(start: Vec2i, end: Vec2i): boolean {
@@ -106,16 +134,20 @@ export class ScoutMemory {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const d2 = Math.max(1, dx * dx + dy * dy);
-    return this.fortifications.every(fort => {
+    for (const fort of this.possibleForts(start, end)) {
       // Closest point on the proposed leg, including its endpoints.
       const dot = (fort.x - start.x) * dx + (fort.y - start.y) * dy;
       const inside = (fort.x - start.x) ** 2 + (fort.y - start.y) ** 2 < fort.radius ** 2;
-      if (inside) return dot <= 0 && (dx !== 0 || dy !== 0);
+      if (inside) {
+        if (dot > 0 || (dx === 0 && dy === 0)) return false;
+        continue;
+      }
       const t = Math.max(0, Math.min(1000, Math.trunc(1000 * dot / d2)));
       const x = start.x + Math.trunc(dx * t / 1000) - fort.x;
       const y = start.y + Math.trunc(dy * t / 1000) - fort.y;
-      return x * x + y * y >= fort.radius * fort.radius;
-    });
+      if (x * x + y * y < fort.radius * fort.radius) return false;
+    }
+    return true;
   }
 
   /** Approach a defended sighting far enough to see its outskirts without entering its weapons envelope. */
@@ -149,14 +181,14 @@ export class ScoutMemory {
       const dx = milliToTile(point.x) - sx;
       const dy = milliToTile(point.y) - sy;
       const d2 = dx * dx + dy * dy;
-      if (d2 < 9 || !this.safeLeg(scout, point)) continue;
+      if (d2 < 9) continue;
       const seen = this.lastSeen[i]!;
       const ordered = this.lastOrdered[i]!;
       const fresh = seen < 0 ? 200_000 : Math.min(6000, view.tick - seen);
       const retry = ordered < 0 ? 0 : Math.max(0, 2400 - (view.tick - ordered)) * 160;
       const bearing = Math.trunc((dx * headingX + dy * headingY) / scale);
       const score = fresh - retry - d2 + 14 * bearing;
-      if (score > bestScore) { best = i; bestScore = score; }
+      if (score > bestScore && this.safeLeg(scout, point)) { best = i; bestScore = score; }
     }
     if (best >= 0) return { sector: best, point: this.sectors[best]! };
   }

@@ -14,6 +14,30 @@ export function townYardStyle(defId: string): TownYardStyle {
 }
 
 const tile = 128, size = tile * 2;
+/** Two periodic scales of soil grain, baked once for the whole town. */
+export function createSoilGrain(): THREE.DataTexture {
+  const side = 128, pixels = new Uint8Array(side * side * 2);
+  for (const [channel, period] of [16, 64].entries()) {
+    const hash = (x: number, y: number) => {
+      const v = Math.imul((x % period) + 137 * (y % period) + 17, 0x45d9f3b);
+      return (Math.imul(v ^ (v >>> 16), 0x45d9f3b) >>> 24);
+    };
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+      const u = (x + .5) * period / side, v = (y + .5) * period / side;
+      const a = Math.floor(u), b = Math.floor(v);
+      const fx = THREE.MathUtils.smoothstep(u-a,0,1), fy = THREE.MathUtils.smoothstep(v-b,0,1);
+      const upper = THREE.MathUtils.lerp(hash(a,b),hash(a+1,b),fx);
+      const lower = THREE.MathUtils.lerp(hash(a,b+1),hash(a+1,b+1),fx);
+      pixels[2*(y*side+x)+channel] = Math.round(THREE.MathUtils.lerp(upper,lower,fy));
+    }
+  }
+  const tex = new THREE.DataTexture(pixels, side, side, THREE.RGFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = tex.needsUpdate = true;
+  return tex;
+}
 // Linear filter multipliers. The terrain underneath supplies the grain, light and shadows.
 type Pigment = readonly [number, number, number];
 const earth: Pigment = [1.26, .93, .69], wet: Pigment = [.60, .59, .53];

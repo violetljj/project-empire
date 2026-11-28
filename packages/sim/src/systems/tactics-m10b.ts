@@ -1,7 +1,7 @@
 import {
   AGE_ORDER, PassabilityDomain, type EntityDef, type SimEvent, type TurretUpgradeId, type Vec2i,
 } from '@empire/contracts';
-import { milliToTile, type StateHasher } from '@empire/math';
+import { milliToTile, SpatialHashGrid, type StateHasher } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
@@ -120,14 +120,44 @@ export function inStealthRevealRange(observer: Vec2i, target: Vec2i): boolean {
   return (observer.x - target.x) ** 2 + (observer.y - target.y) ** 2 <= STEALTH_REVEAL_RADIUS ** 2;
 }
 
-/** Call after normal fog filtering. Shared vision can reveal an ambusher at close range. */
-export function isEntityVisible(engine: Pick<SimEngine, 'nav' | 'players' | 'entities'>,
-  viewer: SimPlayerState, target: SimEntity): boolean {
+type VisibilityWorld = Pick<SimEngine, 'nav' | 'players' | 'entities'>;
+type StealthQuery = (viewer: SimPlayerState, target: SimEntity) => boolean;
+interface DetectorIndex { grid: SpatialHashGrid; ids: number[]; batch?: StealthQuery }
+const detectors = new WeakMap<VisibilityWorld['entities'], DetectorIndex>();
+
+function visibleWithoutDetectors(engine: VisibilityWorld, viewer: SimPlayerState, target: SimEntity): boolean {
   if (!target.stealthed || target.ownerId === viewer.playerId) return true;
   const cover = forestGrid(engine.nav);
   if (!cover || !underCover(engine.nav, target, cover)) return true;
   const owner = engine.players.get(target.ownerId);
-  if (owner && isMutualAlly(viewer, owner)) return true;
+  return !!owner && isMutualAlly(viewer, owner);
+}
+
+/** Use for one observation pass. The next pass sees same-tick movement, garrisons and new observers. */
+export function createStealthQuery(engine: VisibilityWorld): StealthQuery {
+  const visible: StealthQuery = (viewer, target) => {
+    if (visibleWithoutDetectors(engine, viewer, target)) return true;
+    let index = detectors.get(engine.entities);
+    if (!index) detectors.set(engine.entities, index = { grid: new SpatialHashGrid(STEALTH_REVEAL_RADIUS), ids: [] });
+    if (index.batch !== visible) {
+      index.grid.clear();
+      for (const eye of engine.entities.roster.sightSources) index.grid.insertOrUpdate(eye.id, eye.x, eye.y);
+      index.batch = visible;
+    }
+    for (const id of index.grid.queryRadiusInto(target.x, target.y, STEALTH_REVEAL_RADIUS, index.ids)) {
+      const observer = engine.entities.get(id)!;
+      if (!inStealthRevealRange(observer, target)) continue;
+      const eye = engine.players.get(observer.waystationOwnerId ?? observer.ownerId);
+      if (eye && isMutualAlly(viewer, eye)) return true;
+    }
+    return false;
+  };
+  return visible;
+}
+
+/** A single command can run between arbitrary mutations to the public entities. */
+export function isEntityVisible(engine: VisibilityWorld, viewer: SimPlayerState, target: SimEntity): boolean {
+  if (visibleWithoutDetectors(engine, viewer, target)) return true;
   for (const observer of engine.entities.roster.sightSources) {
     if (inStealthRevealRange(observer, target)) {
       const eye = engine.players.get(observer.waystationOwnerId ?? observer.ownerId);

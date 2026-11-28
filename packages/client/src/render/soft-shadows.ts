@@ -28,6 +28,18 @@ export function installSoftShadowFilter(): void {
     `vec3(${x.toFixed(9)}, ${y.toFixed(9)}, ${(weight / sum).toFixed(9)})`).join(', ');
   const replacement = `#elif defined( SHADOWMAP_TYPE_PCF_SOFT )
 			vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+			if (shadowRadius < 0.0) {
+				// Stable bilinear depth comparisons for medium quality or a crowded
+				// battlefield. Four fetches, with no screen-space stipple or recompilation.
+				vec2 pixel = shadowCoord.xy * shadowMapSize - 0.5;
+				vec2 blend = fract(pixel);
+				vec2 uv = (floor(pixel) + 0.5) * texelSize;
+				float a = texture2DCompare(shadowMap, uv, shadowCoord.z);
+				float b = texture2DCompare(shadowMap, uv + vec2(texelSize.x, 0.0), shadowCoord.z);
+				float c = texture2DCompare(shadowMap, uv + vec2(0.0, texelSize.y), shadowCoord.z);
+				float d = texture2DCompare(shadowMap, uv + texelSize, shadowCoord.z);
+				shadow = mix(mix(a,b,blend.x), mix(c,d,blend.x), blend.y);
+			} else {
 			float ign = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
 			float spin = ign * 6.2831853;
 			float radius = clamp( shadowRadius, 1.0, 4.0 );
@@ -58,6 +70,7 @@ export function installSoftShadowFilter(): void {
 					acc += texture2DCompare( shadowMap, shadowCoord.xy + offset, shadowCoord.z ) * disk[i].z;
 				}
 				shadow = acc;
+			}
 			}
 		`;
 

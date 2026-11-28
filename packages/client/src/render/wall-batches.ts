@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { FogState, type EntityRenderState } from '@empire/contracts';
+import { isModelMesh, isModelSkin } from '../assets/model-nodes.js';
 import type { FogSubject } from './scenery-fog.js';
 import { swatchBases } from './entity-variety.js';
 import { surfaceOrigins } from './entity-death-fx.js';
-import type { EntityGroup } from './render-budget.js';
+import { EntityGroup } from './render-budget.js';
+import { batchShaderKey, isStandardInk, poseMaterial, sameSurface, visibleInModel } from './actor-batch-materials.js';
+import { InstancedSkinBatches } from './instanced-skin-batches.js';
 
 interface ActorNode {
   root: EntityGroup;
@@ -23,6 +26,8 @@ interface ActorPart {
   boundsVersion: number;
   viewVersion: number;
   matrixVersion: number;
+  signVersion: number;
+  positiveScale: boolean;
   batch: Batch;
 }
 interface Batch {
@@ -37,53 +42,89 @@ interface Batch {
   dirty: boolean;
 }
 
-// After a hit or construction, EntitySurface can retain a private copy of the
-// intact material. Rejoin only after its tint, clipping and fade have all cleared.
-function sameSurface(mat: THREE.Material | THREE.Material[], base: THREE.MeshStandardMaterial): boolean {
-  return mat === base || (mat instanceof THREE.MeshStandardMaterial && mat.map === base.map &&
-    mat.onBeforeCompile === base.onBeforeCompile && mat.clippingPlanes === base.clippingPlanes &&
-    mat.transparent === base.transparent && mat.depthWrite === base.depthWrite && mat.opacity === base.opacity &&
-    mat.alphaTest === base.alphaTest && mat.alphaMap === base.alphaMap &&
-    mat.color.equals(base.color) && mat.emissive.equals(base.emissive) && mat.emissiveIntensity === base.emissiveIntensity);
-}
-
-function visibleInModel(source: THREE.Object3D, model: THREE.Object3D): boolean {
-  for (let part: THREE.Object3D | null = source; part; part = part.parent) {
-    if (!part.visible) return false;
-    if (part === model) return true;
-  }
-  return false;
-}
-
-// A scaled chest and rotated arm can shear a rigid mesh. The cofactor gives the
-// exact normal direction for positive determinants, preserving Three's tangent transform.
-function poseMaterial(source: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  const material = source.clone();
-  material.customProgramCacheKey = () => source.customProgramCacheKey() + '/rigid-pose';
-  material.onBeforeCompile = (shader, renderer) => {
-    source.onBeforeCompile(shader, renderer);
-    shader.vertexShader = shader.vertexShader.replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>
-      mat3 pose = mat3(instanceMatrix);
-      transformedNormal = normalMatrix * (cross(pose[1],pose[2])*objectNormal.x +
-        cross(pose[2],pose[0])*objectNormal.y + cross(pose[0],pose[1])*objectNormal.z);
-      #ifdef FLIP_SIDED
-        transformedNormal = -transformedNormal;
-      #endif`);
-  };
-  return material;
-}
-
 /** Instance repeated masonry and rigid equipment while the source objects keep their poses and reflections. */
 export class WallBatches {
   private readonly byRoot = new Map<THREE.Group, ActorPart[]>();
   private readonly batches = new Map<string, Batch>();
   private readonly repeated = new Set<Batch>();
-  private readonly poseMaterials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
+  private readonly poseMaterials = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly skins: InstancedSkinBatches;
+  private readonly warmed = new Set<string>();
   private readonly unbatched = new THREE.Group();
   private beautyFrustum: THREE.Frustum | null = null;
   private viewVersion = 0;
 
-  constructor(private readonly scene: THREE.Scene, private readonly compileBeauty?: (root: THREE.Object3D) => void) {}
+  constructor(private readonly scene: THREE.Scene, private readonly compileBeauty?: (root: THREE.Object3D) => void) {
+    this.skins = new InstancedSkinBatches(scene);
+  }
+
+  private batchMaterial(ink: THREE.MeshStandardMaterial, dynamic: boolean, coloured: boolean) {
+    if (!dynamic && !coloured) return ink;
+    const key = ink.id + '/' + coloured;
+    let pose = this.poseMaterials.get(key);
+    if (!pose) {
+      pose = poseMaterial(ink);
+      if (coloured) pose.color.setRGB(1, 1, 1);
+      this.poseMaterials.set(key, pose);
+    }
+    return pose;
+  }
+
+  private rigidProbe(mesh: THREE.Mesh, ink: THREE.MeshStandardMaterial, dynamic: boolean, coloured: boolean, stage: THREE.Group) {
+    const key = batchShaderKey(mesh, ink, [dynamic || coloured, coloured].join('/'));
+    if (this.warmed.has(key)) return;
+    this.warmed.add(key);
+    const probe = new THREE.InstancedMesh(mesh.geometry, this.batchMaterial(ink, dynamic, coloured), 1);
+    if (coloured) probe.setColorAt(0, ink.color);
+    probe.receiveShadow = mesh.receiveShadow;
+    stage.add(probe);
+  }
+
+  private standaloneProbe(mesh: THREE.Mesh, ink: THREE.MeshStandardMaterial, stage: THREE.Group) {
+    const key = batchShaderKey(mesh, ink, 'standalone');
+    if (this.warmed.has(key)) return;
+    this.warmed.add(key);
+    const probe = new THREE.Mesh(mesh.geometry, ink);
+    probe.receiveShadow = mesh.receiveShadow;
+    stage.add(probe);
+  }
+
+  private compileStage(stage: THREE.Group): void {
+    if (!stage.children.length) return;
+    try { this.compileBeauty?.(stage); }
+    finally {
+      for (const probe of stage.children) if (probe instanceof THREE.InstancedMesh) probe.dispose();
+      stage.clear();
+    }
+  }
+
+  /** Cover future models while the curtain is still opaque, including coloured foliage variants. */
+  prewarmModel(root: THREE.Object3D, animated: boolean): void {
+    if (!this.compileBeauty) return;
+    const stage = new THREE.Group();
+    root.traverse(mesh => {
+      if (!isModelMesh(mesh) || !isStandardInk(mesh.material) ||
+          mesh.material.transparent || mesh.morphTargetInfluences?.length) return;
+      if (isModelSkin(mesh)) this.skins.prewarmModel(mesh, mesh.material, stage);
+      else {
+        this.standaloneProbe(mesh, mesh.material, stage);
+        this.rigidProbe(mesh, mesh.material, animated, false, stage);
+        this.rigidProbe(mesh, mesh.material, animated, true, stage);
+      }
+    });
+    this.compileStage(stage);
+  }
+
+  prewarm(renderer?: THREE.WebGLRenderer): void {
+    if (!this.compileBeauty) return;
+    const stage = new THREE.Group();
+    for (const batch of this.batches.values()) {
+      this.standaloneProbe(batch.parts[0]!.source, batch.material, stage);
+      this.rigidProbe(batch.parts[0]!.source, batch.material, batch.dynamic, batch.coloured, stage);
+    }
+    this.skins.prewarm(stage, renderer);
+    this.compileStage(stage);
+  }
 
   track(node: ActorNode): void {
     this.untrack(node.root);
@@ -102,15 +143,20 @@ export class WallBatches {
       const gear = source.parent?.name.startsWith('Evolution_') === true;
       if (!gear && !batchBase) continue;
       if (node.entity.kind === 'building' && source.matrixWorld.determinant() <= 0) continue;
-      if (!(lit instanceof THREE.MeshStandardMaterial) || lit.transparent || lit.opacity !== 1 || lit.alphaHash ||
-          lit instanceof THREE.MeshPhysicalMaterial && lit.transmission > 0 ||
-          source instanceof THREE.InstancedMesh || source instanceof THREE.SkinnedMesh || source.morphTargetInfluences?.length ||
+      if (!isStandardInk(lit) || lit.transparent || lit.opacity !== 1 || lit.alphaHash ||
+          'transmission' in lit && typeof lit.transmission === 'number' && lit.transmission > 0 ||
+          source instanceof THREE.InstancedMesh || source.morphTargetInfluences?.length ||
           source.customDepthMaterial || source.customDistanceMaterial ||
-          source.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender || source.onBeforeShadow !== THREE.Object3D.prototype.onBeforeShadow ||
-          lit.onBeforeRender !== THREE.Material.prototype.onBeforeRender || (!gear && !castsShadow)) continue;
+          source.onBeforeRender !== Object.getPrototypeOf(source).onBeforeRender ||
+          source.onBeforeShadow !== Object.getPrototypeOf(source).onBeforeShadow ||
+          lit.onBeforeRender !== Object.getPrototypeOf(lit).onBeforeRender) continue;
       let parent = source.parent;
       while (parent && parent !== node.fog.root) parent = parent.parent;
       if (parent !== node.fog.root) continue;
+      if (isModelSkin(source)) {
+        this.skins.track(node, source, lit);
+        continue;
+      }
       const moving = dynamic || gear && node.entity.kind === 'unit';
       const base = swatchBases.get(lit);
       const key = [source.geometry.id, base?.id ?? lit.id, !!base, moving, castsShadow, source.receiveShadow, source.layers.mask, source.renderOrder].join('/');
@@ -120,7 +166,7 @@ export class WallBatches {
         this.batches.set(key, batch);
       }
       const part = { node, source, ink: lit, layers: source.layers.mask, eligible: false, inFrame: false,
-        matrixVersion: -1, boundsVersion: -1, viewVersion: -1, batch };
+        matrixVersion: -1, boundsVersion: -1, viewVersion: -1, signVersion: -1, positiveScale: true, batch };
       members.push(part);
       batch.parts.push(part);
       if (batch.parts.length === 2) this.repeated.add(batch);
@@ -130,6 +176,7 @@ export class WallBatches {
   }
 
   untrack(root: THREE.Group): void {
+    if (root instanceof EntityGroup) this.skins.untrack(root);
     const parts = this.byRoot.get(root);
     if (!parts) return;
     for (const part of parts) {
@@ -156,6 +203,7 @@ export class WallBatches {
   frame(beautyFrustum: THREE.Frustum | null, viewChanged: boolean): void {
     if (viewChanged || this.beautyFrustum !== beautyFrustum) this.viewVersion++;
     this.beautyFrustum = beautyFrustum;
+    this.skins.frame();
     this.repeated.forEach(this.updateBatch, this);
     if (this.unbatched.children.length) {
       try { this.compileBeauty!(this.unbatched); }
@@ -167,8 +215,18 @@ export class WallBatches {
     let count = 0, moved = false;
     for (const part of batch.parts) {
       const { node, source } = part;
+      // Walking/translating a unit cannot reverse a bone's handedness between poses.
+      const signVersion = node.entity.kind === 'unit' ? node.root.poseVersion : node.root.matrixVersion;
+      if (batch.dynamic && node.root.visible && part.signVersion !== signVersion) {
+        // Affine object transforms only need the 3x3 basis determinant. Translation
+        // and the last homogeneous row do not contribute to handedness.
+        const m = source.matrixWorld.elements;
+        const yz = m[5] * m[10] - m[6] * m[9], xz = m[1] * m[10] - m[2] * m[9];
+        part.positiveScale = m[0] * yz - m[4] * xz + m[8] * (m[1] * m[6] - m[2] * m[5]) > 0;
+        part.signVersion = signVersion;
+      }
       const eligible = node.root.visible && node.fog.root.visible && node.fog.state === FogState.VISIBLE &&
-        (batch.dynamic ? node.entity.action !== 'dead' && source.matrixWorld.determinant() > 0 :
+        (batch.dynamic ? node.entity.action !== 'dead' && part.positiveScale :
           (node.entity.constructionProgress ?? 1) >= 1 && node.entity.action !== 'dead') &&
         source.geometry === batch.geometry && source.castShadow === batch.castsShadow &&
         sameSurface(source.material, part.ink) && visibleInModel(source, node.fog.root);
@@ -206,21 +264,12 @@ export class WallBatches {
       // A first hit makes an actor leave this batch. Keep the standalone shader
       // on its actual shared source before the first damage flash needs a clone of it.
       if (!batch.mesh && this.compileBeauty && batch.parts[0]!.node.entity.kind !== 'resource') {
-        this.unbatched.add(new THREE.Mesh(batch.geometry, batch.material));
+        this.standaloneProbe(batch.parts[0]!.source, batch.material, this.unbatched);
       }
       batch.mesh?.removeFromParent().dispose();
       const source = batch.parts[0]!.source;
       const capacity = THREE.MathUtils.ceilPowerOfTwo(count);
-      let material = batch.material;
-      if (batch.dynamic || batch.coloured) {
-        let pose = this.poseMaterials.get(material);
-        if (!pose) {
-          pose = poseMaterial(material);
-          if (batch.coloured) pose.color.setRGB(1, 1, 1);
-          this.poseMaterials.set(material, pose);
-        }
-        material = pose;
-      }
+      const material = this.batchMaterial(batch.material, batch.dynamic, batch.coloured);
       const mesh = new THREE.InstancedMesh(batch.geometry, material, capacity);
       mesh.name = batch.dynamic ? 'Rigid model parts' : 'Masonry';
       if (batch.dynamic) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -255,6 +304,7 @@ export class WallBatches {
   }
 
   dispose(): void {
+    this.skins.dispose();
     for (const batch of this.batches.values()) {
       for (const part of batch.parts) part.source.layers.mask = part.layers;
       batch.mesh?.removeFromParent().dispose();
@@ -264,5 +314,6 @@ export class WallBatches {
     this.repeated.clear();
     for (const material of this.poseMaterials.values()) material.dispose();
     this.poseMaterials.clear();
+    this.warmed.clear();
   }
 }

@@ -1,5 +1,6 @@
 import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId } from '@empire/contracts';
 import { SpatialHashGrid } from '@empire/math';
+import { hullSeparationRadius } from '../nav/clearance.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import type { CombatContext } from './combat.js';
 import { isInsideGarrison } from './wall-battlements.js';
@@ -29,6 +30,8 @@ export class CombatFrame {
   readonly targetGroups = new Map<PlayerId, TargetGroup>();
   private readonly hostileGroups = new Map<PlayerId, TargetGroup[]>();
   private readonly hiddenSight = new Map<PlayerId, Map<EntityId, boolean>>();
+  private stealthQuery?: CombatContext['isStealthVisible'];
+  private maxTargetExtent?: number;
   private readonly localIds: EntityId[] = [];
   readonly impactIds: EntityId[] = [];
   private readonly localEnemies: SimEntity[] = [];
@@ -55,6 +58,8 @@ export class CombatFrame {
   private begin(trackMomentum: (e: SimEntity, def: EntityDef) => void): void {
     const ctx = this.ctx;
     this.impactGrid = undefined;
+    this.maxTargetExtent = undefined;
+    this.stealthQuery = undefined;
     let actorCount = 0;
     this.exposedCount = 0;
     this.commanders.length = this.wildlife.length = this.wildlifeThreats.length = 0;
@@ -180,7 +185,8 @@ export class CombatFrame {
     if (!seen) this.hiddenSight.set(owner, seen = new Map());
     let visible = seen.get(target.id);
     if (visible === undefined) {
-      visible = this.ctx.isStealthVisible?.(owner, target) ?? false;
+      this.stealthQuery ??= this.ctx.createStealthQuery?.() ?? this.ctx.isStealthVisible;
+      visible = this.stealthQuery?.(owner, target) ?? false;
       seen.set(target.id, visible);
     }
     return visible;
@@ -199,6 +205,21 @@ export class CombatFrame {
     return this.spatial.queryRadiusInto(x, y, radius, this.localIds);
   }
 
+  turretCandidates(x: number, y: number, range: number): readonly EntityId[] {
+    if (this.maxTargetExtent === undefined) {
+      let extent = 0;
+      // The broad phase searches a square. Its padding must include a grid building's
+      // near face even when the building centre lies outside the firing radius.
+      for (const def of this.actorDefs) {
+        const fp = def.footprint;
+        extent = Math.max(extent, fp.shape === 'grid'
+          ? Math.max(fp.tilesX ?? 1, fp.tilesY ?? 1) * 500 : hullSeparationRadius(def));
+      }
+      this.maxTargetExtent = extent;
+    }
+    return this.queryIds(x, y, range + this.maxTargetExtent);
+  }
+
   impactCandidates(x: number, y: number, radius: number, ids: EntityId[] = []): EntityId[] {
     this.spatial.queryRadiusInto(x, y, radius, ids);
     if (!this.occupants.size) return ids;
@@ -215,6 +236,7 @@ export class CombatFrame {
     // The casualty or its ejected garrison may be the only spotter for a hidden target.
     for (const seen of this.hiddenSight.values()) seen.clear();
     const units = this.occupants.get(entity.id);
+    this.stealthQuery = undefined;
     const onWall = units?.some(u => u.mountedOnWallId === entity.id) ?? false;
     this.ctx.onEntityDied(entity);
     if (!units) return;

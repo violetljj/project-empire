@@ -18,19 +18,19 @@ import type { SimEngine } from '../engine.js';
 import { paidBuildCost } from '../systems/civ-hooks.js';
 import { hashCombatMotion, projectileChargeBonus } from '../systems/combat.js';
 import { getStance, isMutualAlly, takeSnapshotEvents } from '../systems/diplomacy.js';
-import { canGatherResource, countGatherers } from '../systems/economy.js';
-import { computeInfluenceBonuses } from '../systems/influence.js';
+import { canGatherResource } from '../systems/economy.js';
+import { currentInfluenceBonuses } from '../systems/influence.js';
 import { hashProductionPayment } from '../systems/production.js';
 import { effectiveMarketPrices } from '../systems/trade-civic.js';
-import { hashTacticsEntity, isEntityVisible, tacticsObservation } from '../systems/tactics-m10b.js';
+import { createStealthQuery, hashTacticsEntity, tacticsObservation } from '../systems/tactics-m10b.js';
 import type { SimEntity } from '../types.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { EngineState } from './engine-state.js';
 import { resolveQueuedWaypoint } from './order-queue.js';
-import { computePowerRatings } from './power-rating.js';
+import { addEntityPower, computePowerRatings, initialPowerRatings } from './power-rating.js';
 export { getPlayerView } from './player-view.js';
 
-export function computeStateHash(engine: SimEngine, state: EngineState): number {
+export function computeStateHash(engine: SimEngine, state: EngineState, visit?: (entity: SimEntity) => void): number {
   const h = new StateHasher();
   h.writeInt(engine.tick);
   h.writeInt(state.nextEntityId);
@@ -119,6 +119,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
     const staticResource = liveStaticResources[nextStatic] === e;
     if (staticResource) nextStatic++;
     if (e.action === 'dead') continue;
+    visit?.(e);
     h.writeInt(e.id);
     h.writeString(e.defId);
     h.writeInt(e.ownerId);
@@ -284,9 +285,11 @@ export function getRenderSnapshot(
 ): RenderSnapshot {
   const observer = viewerPlayerId === -1;
   const viewer = engine.players.get(viewerPlayerId);
-  const fogGrid = new Uint8Array(viewer ? engine.fog.getPlayerGrid(viewerPlayerId) : engine.fog.getTeamGrid(0));
-  if (observer || state.flags.revealMode === 'visible') fogGrid.fill(FogState.VISIBLE);
-  if (state.flags.revealMode === 'explored') {
+  // Each caller owns its transferable buffer. An omniscient view can be filled directly.
+  const fogGrid = observer || state.flags.revealMode === 'visible'
+    ? new Uint8Array(engine.map.width * engine.map.height).fill(FogState.VISIBLE)
+    : (viewer ? engine.fog.getPlayerGrid(viewerPlayerId) : engine.fog.getTeamGrid(0)).slice();
+  if (!observer && state.flags.revealMode === 'explored') {
     for (let i = 0; i < fogGrid.length; i++) if (fogGrid[i] === FogState.UNEXPLORED) fogGrid[i] = FogState.EXPLORED;
   }
   const showRoutes = includeDebugOverlays || state.flags.revealMode !== 'normal';
@@ -297,18 +300,23 @@ export function getRenderSnapshot(
     workersByResource.set(playerId, { food: 0, wood: 0, gold: 0, stone: 0 });
   }
   const entities: EntityRenderState[] = [];
-  const gatherers = countGatherers(engine.entities.roster.liveGatherers);
-  const influence = computeInfluenceBonuses(engine);
+  const gatherers = engine.entities.roster.gatherAssignments;
+  const influence = currentInfluenceBonuses(engine);
+  const visible = createStealthQuery(engine);
 
-  for (const e of engine.entities.values()) {
-    if (e.action === 'dead' || (!observer && isInsideGarrison(e))) continue;
+  const ratings = initialPowerRatings(engine);
+  const collect = (e: SimEntity): void => {
+    if (e.action === 'dead') return;
     const owner = engine.players.get(e.ownerId);
+    const ownedDef = owner && engine.getDefForEntity(e);
+    addEntityPower(engine, ratings, e, ownedDef);
+    if (!observer && isInsideGarrison(e)) return;
     const tx = milliToTile(e.x);
     const ty = milliToTile(e.y);
     const fogVal = fogGrid[ty * engine.map.width + tx] ?? FogState.UNEXPLORED;
     // Unexplored, unowned scenery contributes to neither the view nor any player's HUD.
-    if (!observer && !owner && fogVal === FogState.UNEXPLORED) continue;
-    const def = engine.getDefForEntity(e);
+    if (!observer && !owner && fogVal === FogState.UNEXPLORED) return;
+    const def = ownedDef ?? engine.getDefForEntity(e);
     const villager = def.tags.includes('villager');
     if (owner && def.gatherer) {
       const resource = currentGatherResource(engine, e, def);
@@ -326,9 +334,9 @@ export function getRenderSnapshot(
     // Apply fog visibility filtering for enemies
     const isFriendly = owner && (viewer ? isMutualAlly(viewer, owner) : owner.team === 0);
     if (!observer && !isFriendly) {
-      if (viewer && e.stealthed && !isEntityVisible(engine, viewer, e)) continue;
-      if ((def.kind === 'unit' || (def.wildlifeBehavior && !e.resourceFelled)) && fogVal < FogState.VISIBLE) continue;
-      if (def.kind !== 'unit' && fogVal < FogState.EXPLORED) continue;
+      if (viewer && e.stealthed && !visible(viewer, e)) return;
+      if ((def.kind === 'unit' || (def.wildlifeBehavior && !e.resourceFelled)) && fogVal < FogState.VISIBLE) return;
+      if (def.kind !== 'unit' && fogVal < FogState.EXPLORED) return;
     }
 
     const interactTargetId = e.action === 'gathering' ? e.gatherTargetId
@@ -382,7 +390,7 @@ export function getRenderSnapshot(
     // Build the common object once; avoid temporary spread objects for every visible tree and unit.
     if (def.resourceNode) {
       rendered.resourceInitial = def.resourceNode.initialAmount;
-      rendered.activeGatherers = gatherers.get(e.id) ?? 0;
+      rendered.activeGatherers = gatherers.countAt(e.id);
       rendered.maxGatherers = def.resourceNode.maxGatherers;
     }
     if (e.turretUpgrade || e.pendingTurretUpgrade || e.stealthed) Object.assign(rendered, tacticsObservation(e));
@@ -410,7 +418,17 @@ export function getRenderSnapshot(
     if (e.frozenLocked) rendered.frozenLocked = true;
     if (showRoutes && e.waypoints.length) rendered.waypoints = e.waypoints.map(p => ({ x: p.x, y: p.y }));
     entities.push(rendered);
+  };
+  // Ordinary spawns follow ascending IDs. Hash, score and render that roster in one pass.
+  // A sparsely imported Map keeps its original public render order and canonical hash order.
+  let stateHash: number;
+  if (engine.entities.idsInInsertionOrder) {
+    stateHash = state.hashFarmCargo(computeStateHash(engine, state, collect));
+  } else {
+    for (const entity of engine.entities.values()) collect(entity);
+    stateHash = engine.computeStateHash();
   }
+  const powerRatings = computePowerRatings(engine, ratings);
 
   // Resolve against the filtered snapshot: a queued attack must not reveal a target that left sight.
   let visibleTargets: Map<EntityId, EntityRenderState> | undefined;
@@ -418,17 +436,20 @@ export function getRenderSnapshot(
     if ((!observer && unit.ownerId !== viewerPlayerId) || unit.kind !== 'unit') continue;
     const queue = engine.entities.get(unit.id)!.commandQueue;
     if (!queue.length) continue;
-    visibleTargets ??= new Map(entities.map(e => [e.id, e]));
+    if (!visibleTargets) {
+      visibleTargets = new Map();
+      for (const e of entities) visibleTargets.set(e.id, e);
+    }
     const points = [];
-    for (const order of queue.slice(0, 12)) {
+    for (let i = 0; i < Math.min(queue.length, 12); i++) {
+      const order = queue[i]!;
       const point = resolveQueuedWaypoint(order, visibleTargets);
       if (point) points.push(point);
     }
     if (points.length) unit.queuedWaypoints = points;
   }
 
-  const powerRatings = computePowerRatings(engine);
-  const players: PlayerHudState[] = Array.from(engine.players.values()).map((p) => ({
+  const players: PlayerHudState[] = Array.from(engine.players.values(), p => ({
     playerId: p.playerId,
     name: p.name,
     civId: p.civId,
@@ -477,7 +498,7 @@ export function getRenderSnapshot(
 
   return {
     tick: engine.tick,
-    stateHash: engine.computeStateHash(),
+    stateHash,
     mapWidth: engine.map.width,
     mapHeight: engine.map.height,
     viewerPlayerId,

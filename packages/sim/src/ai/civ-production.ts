@@ -6,8 +6,14 @@ import type { Posture } from './strategic-posture.js';
 import { breaksBuildings, effectiveBurst } from './siege-support.js';
 import { alliedArms, allyCoverBonus } from './ally-reports.js';
 
-export function trainedUnits(building: EntityDef, frame: AIFrame): EntityDef[] {
-  if (frame.disabled.has(building.id)) return [];
+const rosters = new WeakMap<AIFrame, Map<EntityDef, EntityDef[]>>();
+const emptyRoster: readonly EntityDef[] = [];
+export function trainedUnits(building: EntityDef, frame: AIFrame): readonly EntityDef[] {
+  if ((!building.production?.trainableIds.length && !building.tags.includes('castle')) || frame.disabled.has(building.id)) return emptyRoster;
+  let cache = rosters.get(frame);
+  if (!cache) { cache = new Map(); rosters.set(frame, cache); }
+  const cached = cache.get(building);
+  if (cached) return cached;
   const result: EntityDef[] = [];
   const ids = new Set(building.production?.trainableIds);
   if (frame.uniqueUnit && building.tags.includes('castle')) ids.add(frame.uniqueUnit);
@@ -19,11 +25,13 @@ export function trainedUnits(building: EntityDef, frame: AIFrame): EntityDef[] {
       building.production?.trainableIds.includes(id);
     if (unit?.kind === 'unit' && unit.cost && (early || AGE_ORDER.indexOf(unit.age) <= age)) result.push(unit);
   }
+  cache.set(building, result);
   return result;
 }
 
 /** Put resolved civilization and technology bonuses on the same scale as opening preferences. */
 function efficiencyBonus(unit: EntityDef, base: EntityDef): number {
+  if (unit === base) return 0;
   const change = (actual: number, original: number) =>
     Math.max(-30, Math.min(40, Math.trunc(100 * (actual - original) / Math.max(1, original))));
   const basePrice = resourceKeys.reduce((n, key) => n + (base.cost?.[key] ?? 0), 0);
@@ -121,6 +129,9 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
       (d.tags.includes('military') || d.tags.includes('monk') || d.tags.includes('wall') || d.tags.includes('landmark')),
   );
   const enemyArmy = enemies.filter(d => d.kind === 'unit');
+  // Compare each observed troop type once per candidate, retaining the weight of every sighting.
+  const enemyTypes = new Map<EntityDef, number>();
+  for (const def of enemies) enemyTypes.set(def, (enemyTypes.get(def) ?? 0) + 1);
   const theirSiege = enemyArmy.filter(d => d.tags.includes('siege')).length;
   const counterBattery = (d: EntityDef) => d.tags.includes('siege') && d.tags.includes('anti_siege') && !breaksBuildings(d);
   const ownCounters = army.filter(u => counterBattery(frame.defs.get(u.defId)!)).length;
@@ -139,6 +150,8 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
   for (const def of frame.buildings) {
     let best = -Infinity;
     for (const unit of trainedUnits(def, frame)) {
+      const known = unitScores.get(unit.id);
+      if (known !== undefined) { best = Math.max(best, known); continue; }
       if (!unit.combat || unit.gatherer) continue;
       if (reserveSupply && !(breaksBuildings(unit) && siegeCount < siegeGoal)) continue;
       const preference = mainTags.reduce((v, tag, index) =>
@@ -151,26 +164,30 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
       if (AGE_ORDER.indexOf(unit.age) > rank && !enemyArmy.length) continue;
       let counter = 0;
       const counterTags = unit.tags.filter(t => t.startsWith('anti_')).map(t => t.slice(5));
-      const matchups = enemyArmy.filter(enemy => counterTags.some(tag => enemy.tags.includes(tag))).length;
+      let matchups = 0, dangerous = 0, outranged = 0;
+      for (const [enemy, count] of enemyTypes) {
+        const armor = enemy.health!.armorByClass;
+        for (const key in armor) {
+          if (key === 'melee' || key === 'pierce') continue;
+          const cls = key as keyof typeof armor;
+          const bonus = weapon.damageByClass[cls];
+          if (bonus) counter += count * Math.min(25, Math.max(0, bonus - (armor[cls] ?? 0)));
+        }
+        if (weapon.splashRadiusMilli && enemy.tags.includes('archer')) counter += count * 8;
+        if (enemy.kind !== 'unit') continue;
+        if (counterTags.some(tag => enemy.tags.includes(tag))) matchups += count;
+        if (profile && hardCounter(enemy, unit.tags)) dangerous += count;
+        if (badMatchup && hardCounter(enemy, mainTags) &&
+            weapon.maxRangeMilli >= (enemy.combat?.weapons[0]?.maxRangeMilli ?? 0) + 2000) outranged += count;
+      }
       const majority = matchups >= 2 && matchups * 2 >= enemyArmy.length;
-      const vulnerable = !!profile && enemyArmy.length >= 2 &&
-        enemyArmy.filter(e => hardCounter(e, unit.tags)).length * 2 >= enemyArmy.length;
+      const vulnerable = !!profile && enemyArmy.length >= 2 && dangerous * 2 >= enemyArmy.length;
       if (vulnerable) vulnerableUnits.add(unit.id);
       // Against a screen that counters our signature line, train a unit that can fight
       // outside its reach. A mounted archer still counts as cavalry against a spear.
-      const outrangesScreen = badMatchup && !vulnerable && enemyArmy.filter(e => hardCounter(e, mainTags) &&
-        weapon.maxRangeMilli >= (e.combat?.weapons[0]?.maxRangeMilli ?? 0) + 2000).length * 2 >= enemyArmy.length;
+      const outrangesScreen = badMatchup && !vulnerable && outranged * 2 >= enemyArmy.length;
       const role = fieldRole(unit, counts.get(unit.id) ?? 0);
       if (majority || outrangesScreen || (role.counter && !vulnerable)) counterUnits.add(unit.id);
-      for (const enemy of enemies) {
-        const armor = enemy.health!.armorByClass;
-        for (const key of Object.keys(armor) as Array<keyof typeof armor>) {
-          if (key === 'melee' || key === 'pierce') continue;
-          const bonus = weapon.damageByClass[key];
-          if (bonus) counter += Math.min(25, Math.max(0, bonus - (armor[key] ?? 0)));
-        }
-        if (weapon.splashRadiusMilli && enemy.tags.includes('archer')) counter += 8;
-      }
       const elite = frame.uniqueUnits.has(unit.id) ? 24 : 0;
       const breaker = breaksBuildings(unit);
       const siege = siegeGoal && unit.tags.includes('siege') ? (fort && breaker ? 28 : 14) : 0;

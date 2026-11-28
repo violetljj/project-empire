@@ -331,7 +331,7 @@ describe('command deck', () => {
     expect(queue.querySelector('.queue-row > span')!.textContent).toBe('20%');
     select([town]);
     expect(queue.innerHTML).toContain('队列空闲');
-    for (const selected of [[{ ...town, ownerId: 1 }], [{ ...town, defId: 'house' }],
+    for (const selected of [[{ ...town, ownerId: 1 }], [{ ...town, defId: 'farm' }],
       [{ ...town, constructionProgress: 0.75 }], [town, { ...town, id: 8 }], [unit]]) {
       select(selected);
       expect(queue.innerHTML).toBe('');

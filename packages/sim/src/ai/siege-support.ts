@@ -1,14 +1,24 @@
 import type { EntityDef, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { distMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
+import { spatialFor } from './ai-spatial.js';
+import { combatObservations } from './combat-observations.js';
 
 type Unit = VisibleEntityView;
 const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+
+const bursts = new WeakMap<EntityDef, WeakMap<EntityDef, number>>();
+const ownSpeeds = new WeakMap<AIFrame, number>();
 
 /** Public equal-elevation burst estimate. A zero armor entry declares membership in a bonus class. */
 export function effectiveBurst(attacker: EntityDef, target: EntityDef): number {
   const w = attacker.combat?.weapons[0];
   if (!w) return 0;
+  // Resolved definitions change identity when a seat researches or advances.
+  let row = bursts.get(attacker);
+  if (!row) { row = new WeakMap(); bursts.set(attacker, row); }
+  const cached = row.get(target);
+  if (cached !== undefined) return cached;
   const armor: Readonly<Record<string, number | undefined>> = target.health?.armorByClass ?? {};
   let damage = 0;
   for (const [cls, power] of Object.entries(w.damageByClass)) {
@@ -16,7 +26,9 @@ export function effectiveBurst(attacker: EntityDef, target: EntityDef): number {
       damage += Math.max(0, power - (armor[cls] ?? 0));
     }
   }
-  return Math.max(1, damage) * w.burstCount;
+  const result = Math.max(1, damage) * w.burstCount;
+  row.set(target, result);
+  return result;
 }
 
 export function breaksBuildings(def: EntityDef | undefined): boolean {
@@ -47,18 +59,29 @@ export function canStorm(frame: AIFrame, troops: readonly Unit[], fort: Unit): b
   return count > 0 && hp * outgoing * count >= 2 * fort.hp * incoming * volleys;
 }
 
-export function exposedAtFort(frame: AIFrame, fort: Vec2i & { radius: number; id: number }, enemies: Unit[]): Unit[] {
-  const local = frame.army.filter(u => sq(u, fort) < (fort.radius + 6500) ** 2);
-  const sighting = frame.rules.microDepth >= 2 && frame.view.visibleEnemies.find(e => e.id === fort.id);
+export function exposedAtFort(frame: AIFrame, fort: Vec2i & { radius: number; id: number }): Unit[] {
+  const spatial = spatialFor(frame), range = fort.radius + 6500;
+  const local = spatial.near('army', fort, range).filter(u => sq(u, fort) < range ** 2);
+  if (!local.length) return [];
+  const sighting = frame.rules.microDepth >= 2 && combatObservations(frame).enemies.get(fort.id);
   const losing = sighting && !canStorm(frame, local, sighting);
   return local.filter(u => {
     if (sq(u, fort) >= fort.radius ** 2 || sq(u, frame.home!) <= 6500 ** 2 || !frame.budget.available(u.id)) return false;
-    const support = local.filter(ally => sq(ally, u) <= 6500 ** 2);
-    if (support.some(ally => breaksBuildings(frame.defs.get(ally.defId)))) return false;
-    if (losing) return true;
-    const defenders = enemies.filter(enemy => sq(enemy, u) <= 6500 ** 2);
-    if (support.length >= 12 && support.length >= 2 * defenders.length + 4) return false;
-    return support.length < 6 || (defenders.length + 2) * 2 >= support.length * 3;
+    let support = 0;
+    const hasSiege = spatial.any('army', u, 6500, ally => {
+      support++;
+      return breaksBuildings(frame.defs.get(ally.defId));
+    });
+    if (hasSiege) return false;
+    if (losing || support < 6) return true;
+    let defenders = 0;
+    spatial.any('enemies', u, 6500, e => {
+      const def = frame.enemyDefs.get(e.defId);
+      if (def?.kind === 'unit' && def.combat && !def.gatherer) defenders++;
+      return false;
+    });
+    if (support >= 12 && support >= 2 * defenders + 4) return false;
+    return (defenders + 2) * 2 >= support * 3;
   });
 }
 
@@ -80,9 +103,15 @@ export function clearSiegeShot(frame: AIFrame, gun: Unit, target: Unit): boolean
   const distance = distMilli(gun.x, gun.y, target.x, target.y);
   if (distance < weapon.minRangeMilli) return false;
   const flight = Math.ceil(distance / Math.max(1, weapon.projectileSpeedMilliPerTick));
-  return frame.own.every(ally => {
+  let fastest = ownSpeeds.get(frame);
+  if (fastest === undefined) {
+    fastest = 0;
+    for (const u of frame.own) fastest = Math.max(fastest, frame.defs.get(u.defId)?.locomotion?.speedMilliPerTick ?? 0);
+    ownSpeeds.set(frame, fastest);
+  }
+  return !spatialFor(frame).any('own', target, weapon.splashRadiusMilli + fastest * (flight + frame.rules.cadence), ally => {
     const speed = frame.defs.get(ally.defId)?.locomotion?.speedMilliPerTick ?? 0;
     const margin = weapon.splashRadiusMilli + speed * (flight + frame.rules.cadence);
-    return sq(ally, target) > margin ** 2;
+    return sq(ally, target) <= margin ** 2;
   });
 }

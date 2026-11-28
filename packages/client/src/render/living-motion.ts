@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MILLI_TILE, SIM_TPS, type EntityActionState, type EntityDef, type EntityRenderState } from '@empire/contracts';
 import '../assets/model-skinning.js';
+import { EntityGroup } from './render-budget.js';
 
 const tau = 2 * Math.PI;
 const { clamp, damp, smoothstep } = THREE.MathUtils;
@@ -275,9 +276,13 @@ export class LivingMotion {
           this.fall.reset().setLoop(THREE.LoopOnce, 1).play();
         } else this.model.rotation.z = Math.PI / 2;
       }
+      if (this.model.parent instanceof EntityGroup) this.model.parent.invalidatePose();
     }
     this.felled = felled || carcass;
-    if (carcass && (!inView || !this.posedInView) && this.fall?.isRunning()) this.mixer?.update(this.fall.getClip().duration);
+    if (carcass && (!inView || !this.posedInView) && this.fall?.isRunning()) {
+      this.mixer?.update(this.fall.getClip().duration);
+      if (this.model.parent instanceof EntityGroup) this.model.parent.invalidatePose();
+    }
     if (this.isAnimal) {
       if (e.action === 'attacking') this.targetYaw = yawFromFacing(e);
       else if (!this.felled && this.travelSpeed > .01) this.targetYaw = Math.atan2(dx, dz);
@@ -286,14 +291,8 @@ export class LivingMotion {
       const yaw = THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
       if (Math.abs(this.model.rotation.y - yaw) > 1e-4) {
         this.model.rotation.y = yaw;
-        this.model.updateMatrixWorld(true);
-        for (let p: THREE.Object3D | null = this.model.parent; p; p = p.parent) {
-          const group = p as unknown as { matrixVersion?: number };
-          if (typeof group.matrixVersion === 'number') {
-            group.matrixVersion++;
-            break;
-          }
-        }
+        if (this.model.parent instanceof EntityGroup) this.model.parent.invalidateMatrix();
+        else this.model.updateMatrixWorld(true);
       }
     }
   }

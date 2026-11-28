@@ -1,19 +1,9 @@
 import type { EntityDef, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
+import { HaulField, HAUL_RADIUS } from './haul-distance-field.js';
 
 const RESOURCE_WALL = 0xffffffff;
 const PREVIOUS_RESOURCE_WALL = 0xfffffffe;
-
-interface LaneField {
-  depth: Int32Array;
-  queue: Int32Array;
-  read: number;
-  write: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
 
 interface ResourceFootprint {
   width: number;
@@ -41,10 +31,12 @@ export class HarvestRoutes {
   private height = 0;
   private blocked = new Uint32Array(0);
   private generation = 0;
-  private cells = 0;
-  private previousCells = 0;
-  private changed = false;
-  private readonly fields = new Map<number, LaneField>();
+  private buildingCells: number[] = [];
+  private previousBuildings: number[] = [];
+  private dirtyBins = new Uint8Array(0);
+  private readonly fields = new Map<number, HaulField>();
+  // One shared overflow buffer preserves routes to isolated groves outside town.
+  private remote?: HaulField;
   private resourceCells: number[] = [];
   private nextResourceCells: number[] = [];
   private readonly resourceSites: ResourceSite[] = [];
@@ -63,6 +55,9 @@ export class HarvestRoutes {
       this.nextResourceCells.length = 0;
       this.columns = Math.ceil(width / 8);
       this.workAreas = new Uint8Array(this.columns * Math.ceil(height / 8));
+      this.dirtyBins = new Uint8Array(this.workAreas.length);
+      this.previousBuildings.length = this.buildingCells.length = 0;
+      this.remote = undefined;
       this.treeBins = Array.from({ length: this.workAreas.length }, () => []);
       this.resourceSites.length = 0;
       this.resourceTypes.clear();
@@ -71,9 +66,11 @@ export class HarvestRoutes {
       this.fields.clear();
     }
     this.generation++;
-    this.previousCells = this.cells;
-    this.cells = 0;
-    this.changed = false;
+    const old = this.previousBuildings;
+    this.previousBuildings = this.buildingCells;
+    this.buildingCells = old;
+    this.buildingCells.length = 0;
+    this.dirtyBins.fill(0);
     this.workAreas.fill(0);
   }
 
@@ -84,7 +81,6 @@ export class HarvestRoutes {
     const previous = this.resourceCells, next = this.nextResourceCells;
     for (const cell of previous) this.blocked[cell] = PREVIOUS_RESOURCE_WALL;
     next.length = 0;
-    let changed = false;
     this.resourceTypes.clear();
     this.otherResources.length = 0;
     for (const bin of this.treeBins) bin.length = 0;
@@ -112,14 +108,16 @@ export class HarvestRoutes {
         for (let i = y * this.width + fromX; i < y * this.width + toX; i++) {
           const cell = this.blocked[i];
           if (cell === RESOURCE_WALL) continue;
-          if (cell !== PREVIOUS_RESOURCE_WALL) changed = true;
+          if (cell !== PREVIOUS_RESOURCE_WALL) this.markChanged(i);
           this.blocked[i] = RESOURCE_WALL;
           next.push(i);
         }
       }
     }
-    for (const cell of previous) if (this.blocked[cell] === PREVIOUS_RESOURCE_WALL) this.blocked[cell] = 0;
-    if (changed || next.length !== previous.length) this.fields.clear();
+    for (const cell of previous) if (this.blocked[cell] === PREVIOUS_RESOURCE_WALL) {
+      this.blocked[cell] = 0;
+      this.markChanged(cell);
+    }
     this.resourceCells = next;
     this.nextResourceCells = previous;
   }
@@ -157,15 +155,30 @@ export class HarvestRoutes {
         const i = y * this.width + x;
         const last = this.blocked[i];
         if (last === this.generation || last === RESOURCE_WALL) continue;
-        if (last !== this.generation - 1) this.changed = true;
+        if (last !== this.generation - 1) this.markChanged(i);
         this.blocked[i] = this.generation;
-        this.cells++;
+        this.buildingCells.push(i);
       }
     }
   }
 
+  private markChanged(i: number): void {
+    this.dirtyBins[(Math.floor(i / this.width) >> 3) * this.columns + ((i % this.width) >> 3)] = 1;
+  }
+
   finish(): void {
-    if (this.changed || this.cells !== this.previousCells) this.fields.clear();
+    for (const cell of this.previousBuildings) {
+      if (this.blocked[cell] === this.generation - 1) this.markChanged(cell);
+    }
+    if (!this.dirtyBins.includes(1)) return;
+    for (const field of this.fields.values()) {
+      for (let row = field.top >> 3; !field.dirty && row <= (field.bottom >> 3); row++) {
+        for (let col = field.left >> 3; col <= (field.right >> 3); col++) {
+          if (this.dirtyBins[row * this.columns + col]) { field.dirty = true; break; }
+        }
+      }
+    }
+    if (this.remote) this.remote.dirty = true;
   }
 
   /** Keep trees near every crew and depot, including workers operating on a different island.
@@ -199,81 +212,26 @@ export class HarvestRoutes {
     return cell === this.generation || cell === RESOURCE_WALL;
   }
 
-  private perimeter(at: Vec2i, def: EntityDef, visit: (i: number) => void): void {
-    const w = def.footprint.tilesX ?? 1, h = def.footprint.tilesY ?? 1;
-    const left = milliToTile(at.x - w * 500), top = milliToTile(at.y - h * 500);
-    for (let x = left; x < left + w; x++) {
-      if (top > 0) visit((top - 1) * this.width + x);
-      if (top + h < this.height) visit((top + h) * this.width + x);
-    }
-    for (let y = top; y < top + h; y++) {
-      if (left > 0) visit(y * this.width + left - 1);
-      if (left + w < this.width) visit(y * this.width + left + w);
-    }
-  }
-
-  private nearestDepth(depth: Int32Array, left: number, top: number, width: number, height: number): number {
-    const stride = this.width, first = top * stride + left, below = first + height * stride;
-    if (width === 1 && height === 1 && left > 0 && left + 1 < stride && top > 0 && top + 1 < this.height) {
-      return Math.min(depth[first - 1] || Infinity, depth[first + 1] || Infinity,
-        depth[first - stride] || Infinity, depth[first + stride] || Infinity);
-    }
-    let best = Infinity;
-    if (top > 0) {
-      for (let i = first - stride; i < first - stride + width; i++) best = Math.min(best, depth[i] || Infinity);
-    }
-    if (top + height < this.height) {
-      for (let i = below; i < below + width; i++) best = Math.min(best, depth[i] || Infinity);
-    }
-    if (left > 0) {
-      for (let i = first - 1; i < below - 1; i += stride) best = Math.min(best, depth[i] || Infinity);
-    }
-    if (left + width < stride) {
-      for (let i = first + width; i < below + width; i += stride) best = Math.min(best, depth[i] || Infinity);
-    }
-    return best;
-  }
-
-  /** Grow a depot's four-neighbour distance field only to requested working faces.
-   * Each reachable cell is enqueued at most once per depot and observed layout. */
+  /** Keep only small district fields. Evicted depots reuse the oldest buffer;
+   * very distant or obstructed groves share one lazily allocated overflow field. */
   distance(depot: VisibleEntityView, depotDef: EntityDef, tree: VisibleEntityView, treeDef: EntityDef): number {
     let field = this.fields.get(depot.id);
-    const width = depotDef.footprint.tilesX ?? 1, height = depotDef.footprint.tilesY ?? 1;
-    if (!field || field.x !== depot.x || field.y !== depot.y || field.width !== width || field.height !== height) {
-      const size = this.blocked.length;
-      const start: LaneField = { queue: new Int32Array(size), depth: new Int32Array(size),
-        read: 0, write: 0, x: depot.x, y: depot.y, width, height };
-      this.perimeter(depot, depotDef, i => {
-        if (!this.isBlocked(i)) {
-          start.depth[i] = 1;
-          start.queue[start.write++] = i;
-        }
-      });
-      this.fields.set(depot.id, start);
-      field = start;
+    if (!field) {
+      if (this.fields.size >= 16) {
+        const oldest = this.fields.keys().next().value!;
+        field = this.fields.get(oldest)!;
+        this.fields.delete(oldest);
+      } else field = new HaulField(HAUL_RADIUS);
+      this.fields.set(depot.id, field);
     }
-    const { depth, queue } = field;
-    const treeWidth = treeDef.footprint.tilesX ?? 1, treeHeight = treeDef.footprint.tilesY ?? 1;
-    const left = milliToTile(tree.x - treeWidth * 500), top = milliToTile(tree.y - treeHeight * 500);
-    let best = this.nearestDepth(depth, left, top, treeWidth, treeHeight);
-    if (!Number.isFinite(best)) {
-      const visit = (i: number, value: number) => {
-        if (depth[i] || this.isBlocked(i)) return;
-        depth[i] = value;
-        queue[field.write++] = i;
-      };
-      while (field.read < field.write && !Number.isFinite(best)) {
-        const end = field.write;
-        while (field.read < end) {
-          const i = queue[field.read++]!, value = depth[i]! + 1, x = i % this.width;
-          if (x > 0) visit(i - 1, value);
-          if (x + 1 < this.width) visit(i + 1, value);
-          if (i >= this.width) visit(i - this.width, value);
-          if (i + this.width < depth.length) visit(i + this.width, value);
-        }
-        best = this.nearestDepth(depth, left, top, treeWidth, treeHeight);
-      }
+    const blocked = (i: number) => this.isBlocked(i);
+    field.prepare(depot, depotDef, this.width, this.height, blocked);
+    let depth = field.distance(tree, treeDef, blocked);
+    if (field.couldShortenOutside(tree, treeDef, depth)) {
+      this.remote ??= new HaulField(Math.max(this.width, this.height));
+      this.remote.prepare(depot, depotDef, this.width, this.height, blocked);
+      depth = this.remote.distance(tree, treeDef, blocked);
     }
-    return Math.max(0, (best - 1) * 800 - 350);
+    return Math.max(0, (depth - 1) * 800 - 350);
   }
 }

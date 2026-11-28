@@ -94,10 +94,10 @@ const contactShader = /* glsl */ `${surface}
 `;
 
 const gradeShader = /* glsl */ `${surface}
+  uniform vec3 focus;
+  #ifdef CONTACT
   uniform sampler2D contactDepth, halo;
   uniform bool hasHalo;
-  uniform vec3 focus;
-  uniform float aoStrength;
   vec2 contactAt(float z, float centerLight) {
     ivec2 size = textureSize(contactDepth, 0);
     vec2 coord = vUv * vec2(size) - .5;
@@ -117,23 +117,37 @@ const gradeShader = /* glsl */ `${surface}
     }
     return weights > .001 ? total / weights : vec2(0., centerLight);
   }
+  #else
+    uniform vec2 region;
+  #endif
   vec4 gradeScene() {
-    vec4 base = texture2D(beauty, vUv);
-    float depth = texture2D(sceneDepth, vUv).r;
+    #ifdef CONTACT
+      vec2 uv = vUv;
+    #else
+      vec2 halfPixel = .5 / vec2(textureSize(beauty, 0));
+      vec2 uv = clamp(vUv * region, halfPixel, region - halfPixel);
+    #endif
+    vec4 base = texture2D(beauty, uv);
+    float depth = texture2D(sceneDepth, uv).r;
     if (depth >= .9999) return base;
-    vec3 p = viewPosition(vUv, depth);
+    #ifdef CONTACT
+      vec3 p = viewPosition(vUv, depth);
+    #else
+      vec4 view = invProjection * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
+      vec3 p = view.xyz / view.w;
+    #endif
     float vis = sightFactor(p);
     if (vis < .005) return base;
 
     float luma = max(0., dot(base.rgb, lumaWeight));
     float tone = luma / (.52 + luma);
     vec3 lit = base.rgb;
-    if (aoStrength > .01) {
+    #ifdef CONTACT
       float logLight = log2(.04 + luma);
       vec2 field = contactAt(p.z, logLight);
       float clarity = clamp(logLight - field.y, -.55, .55);
-      lit *= exp2(.15 * aoStrength * clarity) * (1. - .44 * aoStrength * field.x);
-    }
+      lit *= exp2(.15 * clarity) * (1. - .44 * field.x);
+    #endif
 
     // Only muted midtones pick up gentle vibrance. Unify shadow/highlight warmth across terrain & assets.
     float peak = max(lit.r, max(lit.g, lit.b));
@@ -149,7 +163,9 @@ const gradeShader = /* glsl */ `${surface}
     float haze = .075 * smoothstep(1., 24., -p.z - focusDepth);
     vec3 scatter = mix(vec3(.22,.42,.68), vec3(1.06,.95,.76), smoothstep(.26,.80,tone));
     graded = mix(graded, scatter * (.25 + .72*luma), haze);
-    if (hasHalo) graded += texture2D(halo, vUv).rgb;
+    #ifdef CONTACT
+      if (hasHalo) graded += texture2D(halo, vUv).rgb;
+    #endif
     vec2 edge = vUv * 2. - 1.;
     graded *= 1. - .032 * smoothstep(.34, 1.74, dot(edge, edge));
     vec3 finalRgb = mix(base.rgb, max(graded, vec3(0.)), vis);
@@ -173,7 +189,6 @@ export class SsaoGradePass extends Pass {
   private readonly contact: THREE.ShaderMaterial;
   private readonly grade: THREE.ShaderMaterial;
   private readonly quad: FullScreenQuad;
-  private aoEnabled = true;
 
   constructor(camera: THREE.Camera, focus: THREE.Vector3, vision: THREE.DataTexture, halo: THREE.IUniform<THREE.Texture | null>,
     fullyVisible: THREE.IUniform<boolean>) {
@@ -182,18 +197,13 @@ export class SsaoGradePass extends Pass {
       invProjection: { value: camera.projectionMatrixInverse }, viewToWorld: { value: camera.matrixWorld } };
     const screen = { vertexShader, depthTest: false, depthWrite: false, toneMapped: false };
     this.contact = new THREE.ShaderMaterial({ ...screen, name: 'Contact AO', uniforms: surfaceUniforms, fragmentShader: contactShader });
-    this.grade = new THREE.ShaderMaterial({ ...screen, toneMapped: true, name: 'Battlefield grade', fragmentShader: gradeShader,
+    this.grade = new THREE.ShaderMaterial({ ...screen, toneMapped: true, name: 'Battlefield grade', defines: { CONTACT: 1 }, fragmentShader: gradeShader,
       uniforms: { ...surfaceUniforms, focus: { value: focus }, contactDepth: { value: this.ao.texture },
-        halo, hasHalo: { value: false }, aoStrength: { value: 1 } } });
+        halo, hasHalo: { value: false } } });
     this.quad = new FullScreenQuad(this.contact);
   }
 
-  setAoEnabled(enabled: boolean): void {
-    if (this.aoEnabled && !enabled) this.ao.dispose();
-    this.aoEnabled = enabled;
-    this.grade.uniforms.contactDepth!.value = enabled ? this.ao.texture : null;
-    this.grade.uniforms.aoStrength!.value = enabled ? 1 : 0;
-  }
+  releaseContact(): void { this.ao.dispose(); }
 
   override setSize(width: number, height: number): void {
     this.ao.setSize(Math.max(1, Math.ceil(width * .5)), Math.max(1, Math.ceil(height * .5)));
@@ -206,11 +216,9 @@ export class SsaoGradePass extends Pass {
     // Both opaque fullscreen triangles overwrite their whole destination, including sky pixels.
     const autoClear = renderer.autoClear;
     renderer.autoClear = false;
-    if (this.aoEnabled) {
-      this.quad.material = this.contact;
-      renderer.setRenderTarget(this.ao);
-      this.quad.render(renderer);
-    }
+    this.quad.material = this.contact;
+    renderer.setRenderTarget(this.ao);
+    this.quad.render(renderer);
     this.quad.material = this.grade;
     // Finish on the display so grading never needs a second full-resolution HDR resolve.
     renderer.setRenderTarget(this.renderToScreen ? null : write);
@@ -224,4 +232,37 @@ export class SsaoGradePass extends Pass {
     this.contact.dispose();
     this.grade.dispose();
   }
+}
+
+/** Same warm grade and distance haze at any scale, compiled without contact, bilateral or bloom samples. */
+export class ReliefOutput extends Pass {
+  private readonly uniforms;
+  readonly material: THREE.ShaderMaterial;
+  private readonly quad: FullScreenQuad;
+
+  constructor(camera: THREE.Camera, focus: THREE.Vector3, vision: THREE.DataTexture, fullyVisible: THREE.IUniform<boolean>) {
+    super();
+    this.enabled = this.needsSwap = false;
+    this.uniforms = { beauty: { value: null as THREE.Texture | null }, sceneDepth: { value: null as THREE.DepthTexture | null },
+      region: { value: new THREE.Vector2(1, 1) }, vision: { value: vision }, fullyVisible, focus: { value: focus },
+      invProjection: { value: camera.projectionMatrixInverse }, viewToWorld: { value: camera.matrixWorld } };
+    this.material = new THREE.ShaderMaterial({
+      name: 'Upscaled battlefield grade', uniforms: this.uniforms, depthTest: false, depthWrite: false,
+      vertexShader, fragmentShader: gradeShader,
+    });
+    this.quad = new FullScreenQuad(this.material);
+  }
+
+  override render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget): void {
+    this.uniforms.beauty.value = read.texture;
+    this.uniforms.sceneDepth.value = read.depthTexture;
+    this.uniforms.region.value.set(read.viewport.z / read.width, read.viewport.w / read.height);
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(null);
+    this.quad.render(renderer);
+    renderer.autoClear = autoClear;
+  }
+
+  override dispose(): void { this.material.dispose(); this.quad.dispose(); }
 }

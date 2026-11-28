@@ -126,6 +126,10 @@ interface FailedWorkRoute {
   x: number; y: number; target: SimEntity; tx: number; ty: number; def: EntityDef;
   revision: number; mask: number; radius: number; team?: number; blocked?: boolean;
 }
+function sweepChanged(nav: NavGrid, since: number, from: Vec2i, to: Vec2i, radius: number): boolean {
+  return nav.areaRevision(Math.min(from.x, to.x) - radius, Math.min(from.y, to.y) - radius,
+    Math.max(from.x, to.x) + radius, Math.max(from.y, to.y) + radius) > since;
+}
 const noWorkers = new SpatialHashGrid();
 const noReservations: WorkCrews = new Map();
 
@@ -288,9 +292,11 @@ export class MovementSystem {
         speed = 0;
         state.exit = undefined;
       } else {
-        if (state.revision !== ctx.nav.revision) {
+        if (state.revision !== ctx.nav.revision && (state.exit || sweepChanged(ctx.nav, state.revision, e, e, a.travel.radius))) {
           state.parkedFailures = 0;
           state.exit = clearSweep(ctx.nav, e, e, a.travel) ? undefined : exitPoint(ctx.nav, e, a.travel);
+        } else if (e.action === 'idle' && !e.waypoints.length && state.jobId === undefined) {
+          state.revision = ctx.nav.revision;
         }
         if (state.exit) state.revision = ctx.nav.revision;
         else if (e.action !== 'idle' || e.targetEntityId !== undefined || e.waypoints.length ||
@@ -462,7 +468,10 @@ export class MovementSystem {
     const chasing = e.attackMoveTarget !== undefined && e.targetEntityId !== undefined;
     if (order && !chasing && (e.action === 'moving' || state.engaged && e.attackMoveTarget)) {
       if (order.revision !== ctx.nav.revision || state.engaged) {
-        if (!e.waypoints.length || state.engaged || !clearSweep(ctx.nav, e, e.waypoints[0]!, p)) ctx.march.refresh(e, order);
+        const head = e.waypoints[0];
+        if (!head || state.engaged || (sweepChanged(ctx.nav, order.revision, e, head, p.radius) && !clearSweep(ctx.nav, e, head, p))) {
+          ctx.march.refresh(e, order);
+        }
         order.revision = ctx.nav.revision;
       }
       e.action = 'moving';
@@ -478,7 +487,8 @@ export class MovementSystem {
       const slop = Math.max(160, p.radius);
       const drifted = job && state.job &&
         (job.x - state.job.x) ** 2 + (job.y - state.job.y) ** 2 > slop ** 2;
-      const invalidHead = head && state.revision !== ctx.nav.revision && !clearSweep(ctx.nav, e, head, p);
+      const invalidHead = head && state.revision !== ctx.nav.revision &&
+        sweepChanged(ctx.nav, state.revision, e, head, p.radius) && !clearSweep(ctx.nav, e, head, p);
       const retry = !head && (ctx.tick + e.id) % 12 === 0;
       const moved = drifted && !state.escape;
       const reopened = !head && state.revision !== ctx.nav.revision;

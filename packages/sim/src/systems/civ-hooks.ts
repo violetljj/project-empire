@@ -1,9 +1,10 @@
 import { MILLI_TILE, PassabilityDomain, type CivilizationDef, type EffectHook, type EntityDef, type ResourceBundle, type SimEvent, type Vec2i } from '@empire/contracts';
-import { milliToTile } from '@empire/math';
+import { milliToTile, type SpatialHashGrid } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { lastCombatTick } from './combat.js';
 import { isHostile } from './diplomacy.js';
+import { unitArea } from './area-index.js';
 
 const resources = ['food', 'wood', 'gold', 'stone'] as const;
 const names = { food: '食物', wood: '木材', gold: '黄金', stone: '石料' };
@@ -35,13 +36,45 @@ function researchHooks(engine: SimEngine, event: EffectHook['event']): readonly 
   return index.get(event) ?? noResearchHooks;
 }
 
-function hooks(engine: SimEngine, player: SimPlayerState, event: EffectHook['event']): EffectHook[] {
-  const active = engine.registry.getCivilization(player.civId).hooks.filter(h => h.event === event);
-  if (player.researchedTechIds.size === 0) return active;
-  for (const { techId, hook } of researchHooks(engine, event)) {
-    if (player.researchedTechIds.has(techId)) active.push(hook);
+const civEvents = new WeakMap<CivilizationDef, Map<EffectHook['event'], EffectHook[]>>();
+const noHooks: readonly EffectHook[] = [];
+function civRules(civ: CivilizationDef, event: EffectHook['event']): readonly EffectHook[] {
+  let byEvent = civEvents.get(civ);
+  if (!byEvent) {
+    civEvents.set(civ, byEvent = new Map());
+    for (const hook of civ.hooks) {
+      let group = byEvent.get(hook.event);
+      if (!group) byEvent.set(hook.event, group = []);
+      group.push(hook);
+    }
   }
-  return active;
+  return byEvent.get(event) ?? noHooks;
+}
+
+interface HookSelection { base: readonly EffectHook[]; enabled: boolean[]; rules: EffectHook[] }
+const selections = new WeakMap<SimPlayerState, Map<EffectHook['event'], HookSelection>>();
+
+function hooks(engine: SimEngine, player: SimPlayerState, event: EffectHook['event']): readonly EffectHook[] {
+  const base = civRules(engine.registry.getCivilization(player.civId), event);
+  if (!player.researchedTechIds.size) return base;
+  const research = researchHooks(engine, event);
+  if (!research.length) return base;
+  let byEvent = selections.get(player);
+  if (!byEvent) selections.set(player, byEvent = new Map());
+  let selected = byEvent.get(event);
+  if (!selected || selected.base !== base) {
+    byEvent.set(event, selected = { base, enabled: [], rules: [] });
+  }
+  let changed = false;
+  for (let i = 0; i < research.length; i++) {
+    const enabled = player.researchedTechIds.has(research[i]!.techId);
+    if (selected.enabled[i] !== enabled) { changed = true; selected.enabled[i] = enabled; }
+  }
+  if (changed) {
+    selected.rules = [...base];
+    for (let i = 0; i < research.length; i++) if (selected.enabled[i]) selected.rules.push(research[i]!.hook);
+  }
+  return selected.rules;
 }
 
 /** Work per tick at this site, shared by order validation and active construction. */
@@ -58,8 +91,8 @@ export function constructionPower(civ: CivilizationDef, builder: EntityDef, site
 
 export function matchParam(engine: SimEngine, player: SimPlayerState, key: string, fallback = 0): number {
   let value = fallback;
-  for (const h of engine.registry.getCivilization(player.civId).hooks) {
-    if (h.event === 'onMatchStart' && typeof h.params[key] === 'number') {
+  for (const h of civRules(engine.registry.getCivilization(player.civId), 'onMatchStart')) {
+    if (typeof h.params[key] === 'number') {
       value = h.params[key];
       break;
     }
@@ -133,19 +166,37 @@ export function rememberBuildPayment(site: SimEntity, cost: ResourceBundle): voi
 export function paidBuildCost(site: SimEntity): ResourceBundle | undefined { return constructionCosts.get(site); }
 
 /** Recover nearby survivors, excluding transported/garrisoned units and other players' armies. */
-function healNearby(engine: SimEngine, player: SimPlayerState, params: Params, point: Vec2i): string {
+type CombatArea = { readonly spatial: SpatialHashGrid };
+const healIds = new WeakMap<SimEngine, number[]>();
+const nonCombatUnitTags = new WeakMap<SimEngine['registry'], Set<string>>();
+function combatCoversTag(engine: SimEngine, tag: string): boolean {
+  let excluded = nonCombatUnitTags.get(engine.registry);
+  if (!excluded) {
+    nonCombatUnitTags.set(engine.registry, excluded = new Set());
+    for (const def of engine.registry.entities.values()) {
+      if (def.kind === 'unit' && !def.health) for (const t of def.tags) excluded.add(t);
+    }
+  }
+  return !excluded.has(tag);
+}
+function healNearby(engine: SimEngine, player: SimPlayerState, params: Params, point: Vec2i, frame?: CombatArea): string {
   const heal = amount(params, 'healNearby'), radius = MILLI_TILE * amount(params, 'healRadiusTiles');
   const tag = params.healAllyTag;
   if (!(heal > 0 && radius > 0 && typeof tag === 'string')) return '';
   let count = 0;
-  for (const ally of engine.entities.roster.liveActors) {
+  const healAlly = (ally: SimEntity): void => {
     if (ally.ownerId !== player.playerId || !ally.isComplete || ally.garrisonedInId !== undefined ||
-        ally.hp <= 0 || ally.hp >= ally.maxHp || (ally.x - point.x) ** 2 + (ally.y - point.y) ** 2 > radius ** 2) continue;
+        ally.hp <= 0 || ally.hp >= ally.maxHp || (ally.x - point.x) ** 2 + (ally.y - point.y) ** 2 > radius ** 2) return;
     const def = engine.getDefForEntity(ally);
-    if (def.kind !== 'unit' || !def.tags.includes(tag)) continue;
+    if (def.kind !== 'unit' || !def.tags.includes(tag)) return;
     ally.hp = Math.min(ally.maxHp, ally.hp + heal);
     count++;
-  }
+  };
+  if (frame && combatCoversTag(engine, tag)) {
+    let ids = healIds.get(engine);
+    if (!ids) healIds.set(engine, ids = []);
+    for (const id of frame.spatial.queryRadiusInto(point.x, point.y, radius, ids)) healAlly(engine.entities.get(id)!);
+  } else for (const ally of unitArea(engine).around(point, radius)) healAlly(ally);
   return count ? count + ' 名友军恢复生命' : '';
 }
 
@@ -181,7 +232,7 @@ export function onCivUnitSpawn(engine: SimEngine, events: SimEvent[], player: Si
   }
 }
 
-export function onCivKill(engine: SimEngine, events: SimEvent[], killerOwnerId: number, victim: SimEntity): void {
+export function onCivKill(engine: SimEngine, events: SimEvent[], killerOwnerId: number, victim: SimEntity, frame?: CombatArea): void {
   const player = engine.players.get(killerOwnerId), enemy = engine.players.get(victim.ownerId);
   if (!player || !enemy || !isHostile(player, enemy)) return;
   const kind = engine.getDefForEntity(victim).kind;
@@ -203,12 +254,14 @@ export function onCivKill(engine: SimEngine, events: SimEvent[], killerOwnerId: 
       player.civBuffLabel = typeof params.buffLabel === 'string' ? params.buffLabel : '全军振奋';
       detail = `全军攻击 +${pct}%`;
     }
-    const recovery = healNearby(engine, player, params, victim);
+    const recovery = healNearby(engine, player, params, victim, frame);
     award(engine, events, player, detail ? player.civBuffLabel! : '战利品', reward, victim, [detail, recovery].filter(Boolean).join('，'));
   }
 }
 
 export function stepCivHooks(engine: SimEngine): void {
+  let due: Map<number, { params: Params; interval: number; heal: number }[]> | undefined;
+  let units = false, buildings = false, other = false;
   for (const player of engine.players.values()) {
     if (player.civAttackBuffTicks && --player.civAttackBuffTicks === 0) {
       player.civAttackBuffPct = undefined;
@@ -218,13 +271,33 @@ export function stepCivHooks(engine: SimEngine): void {
     for (const { params } of hooks(engine, player, 'periodicAura')) {
       const interval = amount(params, 'intervalTicks'), heal = amount(params, 'healAmount');
       if (!interval || heal <= 0 || (engine.tick + 1) % interval !== 0) continue;
-      for (const e of engine.entities.values()) {
-        if (e.ownerId !== player.playerId || !e.isComplete || e.action === 'dead' || e.hp >= e.maxHp) continue;
-        const def = engine.getDefForEntity(e);
+      due ??= new Map();
+      let rules = due.get(player.playerId);
+      if (!rules) due.set(player.playerId, rules = []);
+      rules.push({ params, interval, heal });
+      if (params.targetKind === 'unit') units = true;
+      else if (params.targetKind === 'building') buildings = true;
+      else other = true;
+    }
+  }
+  if (!due) return;
+  const apply = (list: readonly SimEntity[]) => {
+    for (const e of list) {
+      if (!e.isComplete || e.action === 'dead' || e.hp >= e.maxHp) continue;
+      const rules = due.get(e.ownerId);
+      if (!rules) continue;
+      const def = engine.getDefForEntity(e);
+      for (const { params, interval, heal } of rules) {
         if (def.kind !== params.targetKind || !matches(def, params)) continue;
         if (params.outOfCombatOnly && (e.action === 'attacking' || engine.tick - (lastCombatTick(e) ?? -interval) < interval)) continue;
         e.hp = Math.min(e.maxHp, e.hp + heal);
       }
     }
+  };
+  const { roster } = engine.entities;
+  if (other) apply(roster.liveEntities);
+  else {
+    if (units) apply(roster.units);
+    if (buildings) apply(roster.buildings);
   }
 }

@@ -1,5 +1,6 @@
-import { Material, Mesh, Texture, type BufferGeometry, type Object3D } from 'three';
+import type { Material, Texture, BufferGeometry, Object3D } from 'three';
 import type { AssetManager } from '../assets/asset-manager.js';
+import { isModelMesh } from '../assets/model-nodes.js';
 
 // Cached models share CPU geometry and images across matches. Release their renderer-specific
 // WebGL buffers/listeners while the old renderer still owns them, including off-screen models.
@@ -11,14 +12,14 @@ export function sessionAssets(assets: AssetManager) {
     if (!resource || seen.has(resource)) return resource;
     seen.add(resource);
     resources.add(new WeakRef(resource));
-    if (resource instanceof Material) {
-      for (const value of Object.values(resource)) if (value instanceof Texture) remember(value);
+    if ('isMaterial' in resource) {
+      for (const value of Object.values(resource)) if (value?.isTexture) remember(value);
     }
     return resource;
   }
   function rememberModel<T extends Object3D | null>(model: T): T {
     model?.traverse(node => {
-      if (!(node instanceof Mesh)) return;
+      if (!isModelMesh(node)) return;
       remember(node.geometry);
       if (Array.isArray(node.material)) node.material.forEach(remember);
       else remember(node.material);
@@ -31,9 +32,10 @@ export function sessionAssets(assets: AssetManager) {
     rememberModel(visual.group);
     return visual;
   };
-  shared.createPropVisual = key => rememberModel(assets.createPropVisual(key));
+  shared.createPropVisual = (...args) => rememberModel(assets.createPropVisual(...args));
+  shared.createOpeningProgramProbes = (...args) => rememberModel(assets.createOpeningProgramProbes(...args));
   shared.getTexture = key => remember(assets.getTexture(key));
-  shared.getTeamMaterial = index => remember(assets.getTeamMaterial(index));
+  shared.getTeamMaterial = (...args) => remember(assets.getTeamMaterial(...args));
   return {
     shared,
     release() {

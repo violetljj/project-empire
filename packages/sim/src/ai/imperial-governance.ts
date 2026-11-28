@@ -1,11 +1,11 @@
 import {
-  AGE_ORDER, type AgeDef, type EconomicPolicyDef, type EntityDef, type ImperialDoctrineDef,
-  type StatModifier, type TechDef, type VisibleEntityView,
+  AGE_ORDER, type EconomicPolicyDef, type EntityDef, type ImperialDoctrineDef,
+  type StatModifier,
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { AgeAdvancement } from './age-advancement.js';
 import type { AIFrame } from './ai-context.js';
-import { matchesModifier, modifierBenefit, researchOptions } from './research-planner.js';
+import { matchesModifier, modifierBenefit } from './research-planner.js';
 import type { Posture } from './strategic-posture.js';
 import { TradeGovernance } from './trade-governance.js';
 
@@ -182,20 +182,5 @@ export class ImperialGovernance {
     }
     if (best) frame.budget.issue({ type: 'adopt_doctrine', playerId: view.playerId, doctrineId: best.id });
     return true;
-  }
-
-  startResearch(frame: AIFrame, host: VisibleEntityView, building: EntityDef, scores: ReadonlyMap<string, number>,
-    pending: Set<string>, reserve?: AgeDef, signatureOnly = false): TechDef | undefined {
-    const castle = building.tags.includes('castle');
-    if (!frame.techs.some(t => !frame.researched.has(t.id) && !pending.has(t.id) &&
-        (!signatureOnly || frame.uniqueTechs.has(t.id)) &&
-        (t.researchedAtIds.includes(building.id) || (castle && frame.uniqueTechs.has(t.id))) &&
-        frame.budget.canAfford(t.cost))) return;
-    const tech = researchOptions(frame, building, scores, reserve, pending)
-      .find(option => (!signatureOnly || frame.uniqueTechs.has(option.id)) && frame.budget.canAfford(option.cost));
-    if (!tech || !frame.budget.issue({ type: 'research', playerId: frame.view.playerId,
-      buildingId: host.id, techId: tech.id }, tech.cost)) return;
-    pending.add(tech.id);
-    return tech;
   }
 }

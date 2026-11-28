@@ -4,6 +4,7 @@ import type { TerrainRig } from './terrain-builder.js';
 import { isModelMesh } from '../assets/model-nodes.js';
 import { VfxSystem } from './vfx-system.js';
 import { isTreeResource, type Biome } from './cultural-scenery.js';
+import { hasAmbientParticles } from './sunlight-atmosphere.js';
 
 // The lifecycle still drives its fire and damage effects. Everyday hearths share the plume draw below.
 export class TownVfx extends VfxSystem {
@@ -12,7 +13,7 @@ export class TownVfx extends VfxSystem {
   }
 }
 
-interface TownNode { entity: EntityRenderState; root: THREE.Group; model: THREE.Group; modelHeight: number }
+interface TownNode { entity: EntityRenderState; root: THREE.Group; model: THREE.Group; modelHeight: number; inView?: boolean }
 interface Outlet { source: THREE.Object3D; local: THREE.Vector3 }
 interface Hearth extends Outlet { node: TownNode; seed: number; forge: boolean }
 const hearths = new Set(['town_center', 'house', 'blacksmith', 'arsenal', 'steam_foundry']);
@@ -100,7 +101,7 @@ function plumeGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-/** Eight petals per standing tree, animated by the shared game clock in a single draw. */
+/** Four petals per nearby tree, animated by the shared game clock in a single draw. */
 class SakuraPetals {
   private readonly trees = new Map<THREE.Group,TownNode>();
   private readonly slots: TownNode[] = [];
@@ -109,7 +110,7 @@ class SakuraPetals {
 
   constructor(scene: THREE.Scene, clock: THREE.IUniform<number>, vision: THREE.DataTexture) {
     const pos: number[] = [], phases: number[] = [], indices: number[] = [];
-    for (let i=0; i<8; i++) {
+    for (let i=0; i<4; i++) {
       const k=i*5;
       pos.push(0,-1,0, .66,.14,0, .42,.87,0, -.28,.71,0, -.64,.04,0);
       phases.push(i,i,i,i,i); indices.push(k,k+1,k+2, k,k+2,k+3, k,k+3,k+4);
@@ -120,7 +121,7 @@ class SakuraPetals {
     geo.setIndex(indices);
     const ink = new THREE.ShaderMaterial({ transparent:true, depthWrite:false, side:THREE.DoubleSide,
       uniforms:{ time:clock, vision:{value:vision} },
-      vertexShader:`uniform float time; attribute float petal; varying vec2 ground, below, tree;
+      vertexShader:`${fogTest} uniform float time; attribute float petal;
         varying float alpha, dye;
         void main(){
           vec3 base=instanceMatrix[3].xyz;
@@ -134,15 +135,16 @@ class SakuraPetals {
           float tilt=.85*sin(spin*.72); blade=mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt))*blade;
           vec4 eye=viewMatrix*vec4(p,1.); eye.xy+=blade;
           vec3 look=vec3(viewMatrix[0][2],viewMatrix[1][2],viewMatrix[2][2]);
-          tree=base.xz; ground=p.xz; below=ground-look.xz*((p.y-base.y)/max(.16,look.y));
+          vec2 below=p.xz-look.xz*((p.y-base.y)/max(.16,look.y));
+          if(!known(base.xz,2)||!known(p.xz,2)||!known(below,2)) {gl_Position=vec4(2.,2.,2.,1.);return;}
           alpha=smoothstep(0.,.10,life)*(1.-smoothstep(.85,1.,life)); dye=seed;
           gl_Position=projectionMatrix*eye;
         }`,
-      fragmentShader:`${fogTest} varying vec2 ground,below,tree; varying float alpha,dye;
-        void main(){if(!known(tree,2)||!known(ground,2)||!known(below,2)) discard;
+      fragmentShader:`varying float alpha,dye;
+        void main(){
           gl_FragColor=vec4(mix(vec3(.98,.56,.64),vec3(1.,.92,.85),dye),alpha*.91);${output}}` });
     ink.forceSinglePass = true;
-    this.petals = new THREE.InstancedMesh(geo,ink,96);
+    this.petals = new THREE.InstancedMesh(geo,ink,64);
     this.petals.name='Drifting sakura petals';
     this.petals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.petals.frustumCulled=this.petals.visible=false;
@@ -150,15 +152,17 @@ class SakuraPetals {
   }
   track(node: TownNode): void { this.trees.set(node.root,node); }
   remove(root: THREE.Group): void { this.trees.delete(root); }
-  frame(fog: Uint8Array, width: number): void {
+  frame(fog: Uint8Array, width: number, enabled: boolean): void {
+    if (!enabled) { this.petals.visible = false; return; }
     let count=0, changed=false;
     for (const node of this.trees.values()) {
-      if (!node.root.visible || node.entity.resourceFelled) continue;
+      if (!node.root.visible || node.inView === false || node.entity.resourceFelled) continue;
       const {x,y,z} = node.root.position;
       if (fog[Math.floor(z)*width+Math.floor(x)] !== FogState.VISIBLE) continue;
       if (this.slots[count] !== node) {
         this.matrix.makeScale(phase(node.entity.id),node.modelHeight,1).setPosition(x,y,z);
         this.petals.setMatrixAt(count,this.matrix);
+        this.petals.instanceMatrix.addUpdateRange(count*16,16);
         this.slots[count]=node; changed=true;
       }
       if (++count === this.petals.instanceMatrix.count) break;
@@ -184,6 +188,9 @@ export class LivingAmbience {
   private readonly stamp = new THREE.Matrix4();
   private readonly sample = new THREE.Vector3();
   private readonly bounds = new THREE.Sphere(new THREE.Vector3(), 1.8);
+  private readonly birdGround = Array.from({ length: 8 }, () => ({ x: NaN, z: NaN, dx: NaN, dz: NaN, drop: 0 }));
+  private nextSmokeCheck = 0;
+  private smokeFogVersion = -1;
 
   constructor(private readonly scene: THREE.Scene, private readonly map: MapDocument, private readonly terrain: TerrainRig, biome?: Biome) {
     if (biome === 'japanese_sakura') this.petals = new SakuraPetals(scene,this.clock,terrain.fogTexture);
@@ -269,6 +276,7 @@ export class LivingAmbience {
     const id = node.entity.defId;
     if (id === 'sakura_tree') this.petals?.track(node);
     if (!hearths.has(id)) return;
+    this.nextSmokeCheck = 0;
     this.towns.set(node.root, { node, ...this.findOutlet(node), seed: phase(node.entity.id), forge: id === 'blacksmith' || id === 'arsenal' || id === 'steam_foundry' });
     if (this.towns.size <= this.smoke.instanceMatrix.count) return;
     const old = this.smoke;
@@ -294,14 +302,18 @@ export class LivingAmbience {
     }
     return outlet;
   }
-  untrack(root: THREE.Group): void { this.towns.delete(root); this.petals?.remove(root); }
+  untrack(root: THREE.Group): void {
+    if (this.towns.delete(root)) this.nextSmokeCheck = 0;
+    this.petals?.remove(root);
+  }
 
   frame(time: number, fog: Uint8Array, frustum: THREE.Frustum): void {
     this.clock.value = time;
-    this.petals?.frame(fog,this.map.width);
+    const ambient = hasAmbientParticles(this.scene);
+    this.petals?.frame(fog,this.map.width,ambient);
     const shift = this.birds.geometry.getAttribute('groundShift'), ray = frustum.planes[5]!.normal;
     let birds = 0;
-    for (let i = 0; i < 8 && this.roosts.length; i++) {
+    for (let i = 0; ambient && i < 8 && this.roosts.length; i++) {
       const site = this.roosts[i % this.roosts.length]!, seed = phase(this.map.seed + i*437);
       const a = time*.22 + i*.64 + seed*.72, radius = 2.6 + .8*seed;
       const x = site.x + Math.sin(a)*radius, z = site.z + Math.cos(a)*1.95;
@@ -311,12 +323,18 @@ export class LivingAmbience {
           !fog[Math.floor(z)*this.map.width + Math.floor(x)] || !frustum.intersectsSphere(this.bounds)) continue;
       // Check the terrain behind the silhouette as well as the vertical footprint.
       // March near to far so an intervening hillside wins over the valley floor.
-      let drop = 0;
-      if (!this.terrain.fullyVisible.value) {
+      let sx = 0, sz = 0;
+      if (!this.terrain.fullyVisible.value && Math.abs(ray.y) > .01) {
         const dx = -ray.x/ray.y, dz = -ray.z/ray.y;
-        while (drop < y+1 && y-drop > this.terrain.getHeightAtWorld(x+drop*dx, z+drop*dz)) drop += .16;
+        const cache = this.birdGround[i]!, cellX = Math.floor(x*8), cellZ = Math.floor(z*8);
+        if (cellX !== cache.x || cellZ !== cache.z || dx !== cache.dx || dz !== cache.dz) {
+          let drop = 0;
+          while (drop < y+1 && y-drop > this.terrain.getHeightAtWorld(x+drop*dx, z+drop*dz)) drop += .16;
+          cache.x = cellX; cache.z = cellZ; cache.dx = dx; cache.dz = dz; cache.drop = drop;
+        }
+        sx = cache.drop*dx; sz = cache.drop*dz;
       }
-      shift.setXY(birds, -drop*ray.x/ray.y, -drop*ray.z/ray.y);
+      shift.setXY(birds, sx, sz);
       this.stamp.makeRotationY(Math.atan2(Math.cos(a)*radius, -1.95*Math.sin(a)));
       this.stamp.scale(this.sample.setScalar(.53+.16*seed)).setPosition(this.bounds.center);
       this.birds.setMatrixAt(birds++, this.stamp);
@@ -325,20 +343,37 @@ export class LivingAmbience {
     this.birds.visible = birds > 0;
     if (birds) { this.birds.instanceMatrix.needsUpdate = true; shift.needsUpdate = true; }
 
-    let smoke = 0;
+    const fogVersion = this.terrain.fogTexture.version;
+    if (time < this.nextSmokeCheck && this.smokeFogVersion === fogVersion) return;
+    this.smokeFogVersion = fogVersion;
+    this.nextSmokeCheck = time + .10;
+    let smoke = 0, moved = false, changed = false;
     const info = this.smoke.geometry.getAttribute('plume');
+    const transforms = this.smoke.instanceMatrix;
     for (const h of this.towns.values()) {
       const { entity: e, root } = h.node;
       const tile = Math.floor(root.position.z)*this.map.width + Math.floor(root.position.x);
-      if (!root.visible || fog[tile] !== FogState.VISIBLE || (e.constructionProgress ?? 1) < 1 || e.hp < .75*e.maxHp) continue;
+      if (!root.visible || h.node.inView === false || fog[tile] !== FogState.VISIBLE || (e.constructionProgress ?? 1) < 1 || e.hp < .75*e.maxHp) continue;
       const p = this.bounds.center.copy(h.local).applyMatrix4(h.source.matrixWorld);
       if (!frustum.intersectsSphere(this.bounds) || fog[Math.floor(p.z)*this.map.width + Math.floor(p.x)] !== FogState.VISIBLE) continue;
-      this.smoke.setMatrixAt(smoke, this.stamp.makeTranslation(p.x,p.y,p.z));
-      info.setXYZ(smoke++, h.seed, e.productionQueue?.length ? 1 : 0, h.forge ? 1 : 0);
+      const k = smoke*16 + 12, data = transforms.array;
+      if (data[k] !== Math.fround(p.x) || data[k+1] !== Math.fround(p.y) || data[k+2] !== Math.fround(p.z)) {
+        this.smoke.setMatrixAt(smoke, this.stamp.makeTranslation(p.x,p.y,p.z));
+        transforms.addUpdateRange(smoke*16,16);
+        moved = true;
+      }
+      const work = e.productionQueue?.length ? 1 : 0, forge = Number(h.forge);
+      if (info.getX(smoke) !== Math.fround(h.seed) || info.getY(smoke) !== work || info.getZ(smoke) !== forge) {
+        info.setXYZ(smoke, h.seed, work, forge);
+        (info as THREE.InstancedBufferAttribute).addUpdateRange(smoke*3,3);
+        changed = true;
+      }
+      smoke++;
     }
     this.smoke.count = smoke;
     this.smoke.visible = smoke > 0;
-    if (smoke) { info.needsUpdate = true; this.smoke.instanceMatrix.needsUpdate = true; }
+    if (moved) transforms.needsUpdate = true;
+    if (changed) info.needsUpdate = true;
   }
   dispose(): void {
     this.petals?.dispose();

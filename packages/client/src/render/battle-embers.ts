@@ -11,7 +11,7 @@ export class BattleEmbers {
   private time = 0;
   private oldestExpiry = Infinity;
 
-  constructor(scene: THREE.Scene, vision: THREE.DataTexture) {
+  constructor(private readonly scene: THREE.Scene, vision: THREE.DataTexture) {
     const material = new THREE.ShaderMaterial({
       uniforms: { vision: { value: vision }, clock: { value: 0 } },
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
@@ -51,7 +51,6 @@ export class BattleEmbers {
     mesh.count = 0;
     mesh.visible = false;
     mesh.frustumCulled = false;
-    scene.add(mesh);
   }
 
   get count(): number { return this.mesh.count; }
@@ -66,6 +65,7 @@ export class BattleEmbers {
     slots[i + 6] = dz; slots[i + 7] = life; slots[i + 8] = Math.random() * Math.PI * 2;
     this.oldestExpiry = Math.min(this.oldestExpiry, this.time + life);
     this.mesh.instanceMatrix.needsUpdate = true;
+    if (!this.mesh.parent) this.scene.add(this.mesh);
     this.mesh.visible = true;
   }
 

@@ -3,7 +3,11 @@ import { FogState, type MapDocument } from '@empire/contracts';
 import type { FogSubject } from './scenery-fog.js';
 import type { TerrainRig } from './terrain-builder.js';
 
-const CAPTURE_INTERVAL = 1 / 9;
+import { StaticRiverbank } from './static-riverbank.js';
+
+const CAPTURE_INTERVAL = 1 / 5;
+const BANK_TINTS = [0xffffff,0xd7ccae,0x9a8c74,0x686b65,0x38453c,0x8b633e,0x724247,0x647545,0x536f86,0x37363c]
+  .map(hex => new THREE.Color(hex));
 const BANK_RADIUS = 7;
 const BUCKET_SIZE = 8; // A reflected bank can reach at most one neighbouring bucket.
 
@@ -39,12 +43,20 @@ export class RiverReflections {
   private readonly tileSphere = new THREE.Sphere(new THREE.Vector3(), 0.9);
   private readonly direction = new THREE.Vector3();
   private readonly oldColor = new THREE.Color();
-  private readonly target = new THREE.WebGLRenderTarget(320, 192, {
+  private readonly target = new THREE.WebGLRenderTarget(192, 120, {
     type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, stencilBuffer: false,
   });
   private readonly material: THREE.MeshBasicMaterial;
   private readonly bankInks = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly sourceInks = new WeakMap<THREE.Material, THREE.MeshBasicMaterial>();
+  private readonly scenery = new Set<StaticRiverbank>();
+  private sceneryCount = 0;
+  private resolution = 192;
+  private shoreDetail: 1 | 2 = 2;
+  private readonly sceneryTiles = new Set<number>();
+  private readonly hiddenSceneryTiles = new Set<number>();
+  private lastBankWasStatic = false;
   private readonly bucketColumns: number;
   private readonly wetBuckets = new Map<number, { tiles: WetTile[]; bounds: THREE.Box3 }>();
   private readonly bankBuckets = new Map<number, Set<Bank>>();
@@ -120,6 +132,25 @@ export class RiverReflections {
     return Math.floor(z / BUCKET_SIZE) * this.bucketColumns + Math.floor(x / BUCKET_SIZE);
   }
 
+  trackScenery(template: THREE.Group, poses: THREE.Matrix4[]): (() => void) | undefined {
+    const { width, height } = this.map;
+    const bankPoses = poses.filter(({ elements }) => {
+      const x = Math.floor(elements[12]!), z = Math.floor(elements[14]!);
+      return x >= 0 && x < width && z >= 0 && z < height && this.nearWater[z * width + x];
+    });
+    if (!bankPoses.length) return;
+    const batch = new StaticRiverbank(this.scene, template, bankPoses, width, material => this.bankInk(material));
+    this.scenery.add(batch);
+    this.waterFogVersion = -1;
+    this.invalidate();
+    return () => {
+      if (!this.scenery.delete(batch)) return;
+      batch.dispose();
+      this.waterFogVersion = -1;
+      this.invalidate();
+    };
+  }
+
   updateTile(subject: FogSubject, index: number): void {
     if (subject.tileIndex === index) return;
     subject.tileIndex = index;
@@ -166,11 +197,7 @@ export class RiverReflections {
 
   private touchesVisibleWater(subject: FogSubject): boolean {
     const tile = subject.tileIndex;
-    const { width, height } = this.map;
     if (!this.nearWater[tile]) return false;
-    const x = tile % width, z = Math.floor(tile / width);
-    if (x + BANK_RADIUS < this.wetExtent.min.x || z + BANK_RADIUS < this.wetExtent.min.y ||
-        x - BANK_RADIUS > this.wetExtent.max.x || z - BANK_RADIUS > this.wetExtent.max.y) return false;
     subject.root.updateWorldMatrix(true, false);
     let local = this.bounds.get(subject);
     if (!local) {
@@ -190,7 +217,14 @@ export class RiverReflections {
       this.bounds.set(subject, local);
     }
     this.bankBox.copy(local).applyMatrix4(subject.root.matrixWorld);
-    const { min, max } = this.bankBox;
+    return this.touchesWater(tile, this.bankBox);
+  }
+
+  private readonly touchesWater = (tile: number, box: THREE.Box3): boolean => {
+    const { width, height } = this.map, { min, max } = box;
+    const x = tile % width, z = Math.floor(tile / width);
+    if (x + BANK_RADIUS < this.wetExtent.min.x || z + BANK_RADIUS < this.wetExtent.min.y ||
+        x - BANK_RADIUS > this.wetExtent.max.x || z - BANK_RADIUS > this.wetExtent.max.y) return false;
     const sx = -this.direction.x / this.direction.y, sz = -this.direction.z / this.direction.y;
     const left = Math.max(0, x - BANK_RADIUS), right = Math.min(width - 1, x + BANK_RADIUS);
     for (let row = Math.max(0, z - BANK_RADIUS); row <= Math.min(height - 1, z + BANK_RADIUS); row++) {
@@ -206,7 +240,7 @@ export class RiverReflections {
       }
     }
     return false;
-  }
+  };
 
   private makeCopies(subject: FogSubject): BankMesh[] {
     return subject.parts.map(({mesh: source, lit}) => {
@@ -224,14 +258,23 @@ export class RiverReflections {
   // Only the reflected albedo is needed. Reuse the source's painted texture, vertex tint and cutout.
   private bankInk(source: THREE.Material): THREE.MeshBasicMaterial {
     if (!(source instanceof THREE.MeshStandardMaterial || source instanceof THREE.MeshBasicMaterial)) return this.material;
-    const key = [source.map?.uuid, source.color.getHex(), source.vertexColors, source.alphaMap?.uuid, source.alphaTest].join('/');
+    const cached = this.sourceInks.get(source);
+    if (cached) return cached;
+    const { r, g, b } = source.color;
+    let tint = 0, distance = Infinity;
+    for (const [i, c] of BANK_TINTS.entries()) {
+      const d = (c.r-r)**2 + (c.g-g)**2 + (c.b-b)**2;
+      if (d < distance) { distance = d; tint = i; }
+    }
+    const key = [source.map?.uuid, tint, source.vertexColors, source.alphaMap?.uuid, source.alphaTest].join('/');
     let ink = this.bankInks.get(key);
     if (!ink) {
-      ink = new THREE.MeshBasicMaterial({ color: source.color, map: source.map, vertexColors: source.vertexColors,
+      ink = new THREE.MeshBasicMaterial({ color: BANK_TINTS[tint]!, map: source.map, vertexColors: source.vertexColors,
         alphaMap: source.alphaMap, alphaTest: source.alphaTest, side: THREE.DoubleSide, toneMapped: false });
       ink.onBeforeCompile = this.material.onBeforeCompile;
       this.bankInks.set(key, ink);
     }
+    this.sourceInks.set(source, ink);
     return ink;
   }
 
@@ -280,12 +323,17 @@ export class RiverReflections {
   /** Shore details share the same quality and adaptive load budget as the river pass. */
   get bridgeDetail(): 0 | 1 | 2 {
     if (!this.enabled || this.suspended) return 0;
-    return this.captureInterval >= .22 ? 1 : 2;
+    return this.shoreDetail;
   }
 
   setCaptureConfig(intervalSec: number, suspended = false): void {
     const enabled = intervalSec > 0 || suspended;
-    if (suspended !== this.suspended) this.invalidate();
+    const resolution = intervalSec <= .09 ? 224 : intervalSec <= .13 ? 192 : 128;
+    const coarse = suspended || !enabled || resolution === 128;
+    if (this.uniforms.uCoarseWater) this.uniforms.uCoarseWater.value = coarse;
+    if (suspended !== this.suspended || resolution !== this.resolution) this.invalidate();
+    this.resolution = resolution;
+    this.shoreDetail = intervalSec >= .22 ? 1 : 2;
     this.suspended = suspended;
     if (this.enabled && !enabled) {
       this.invalidate();
@@ -293,19 +341,22 @@ export class RiverReflections {
       this.uniforms.uBankReflection!.value = null;
     }
     this.enabled = enabled;
-    this.captureInterval = intervalSec > 0 ? intervalSec : CAPTURE_INTERVAL;
+    this.captureInterval = resolution === 224 ? .125 : resolution === 192 ? CAPTURE_INTERVAL : Math.max(.35, 2 * intervalSec);
     if (enabled) this.uniforms.uBankReflection!.value = this.target.texture;
   }
 
   render(renderer: THREE.WebGLRenderer, main: THREE.OrthographicCamera, elapsedSec: number,
          fogVersion = this.terrain.fogTexture.version): void {
-    if (!this.enabled || this.suspended || !this.candidates.size) return;
+    if (!this.enabled || this.suspended || (!this.candidates.size && !this.scenery.size)) return;
     const fog = this.terrain.fogTexture;
     const pixels = fog.image.data as Uint8Array;
     if (fogVersion !== this.lastFogVersion) {
       this.lastFogVersion = fogVersion;
-      for (const tile of this.capturedFogTiles) {
-        if (pixels[tile*4+2] !== 255) { this.invalidate(); break; }
+      for (const tiles of [this.capturedFogTiles, this.sceneryTiles]) {
+        for (const tile of tiles) if (pixels[tile*4+2] !== 255) { this.invalidate(); break; }
+      }
+      for (const tile of this.hiddenSceneryTiles) {
+        if (pixels[tile*4+2] === 255) { this.invalidate(); break; }
       }
     }
     if (elapsedSec < this.nextCapture) {
@@ -320,7 +371,8 @@ export class RiverReflections {
     this.active.clear();
     this.capturedFogTiles.clear();
     this.mainProjection.multiplyMatrices(main.projectionMatrix, main.matrixWorldInverse);
-    const sameWater = fogVersion === this.waterFogVersion && this.mainProjection.equals(this.waterView);
+    const sameView = this.mainProjection.equals(this.waterView);
+    const sameWater = fogVersion === this.waterFogVersion && sameView;
     if (!sameWater) {
       this.waterFogVersion = fogVersion;
       this.waterView.copy(this.mainProjection);
@@ -356,6 +408,17 @@ export class RiverReflections {
 
     main.getWorldDirection(this.direction);
     this.direction.y *= -1;
+    let sceneryChanged = false;
+    if (!sameWater) {
+      this.sceneryCount = 0;
+      this.sceneryTiles.clear();
+      this.hiddenSceneryTiles.clear();
+      for (const batch of this.scenery) {
+        if (batch.collect(pixels, this.touchesWater)) sceneryChanged = true;
+        this.sceneryCount += batch.count;
+        batch.collectVisibleTiles(this.recordSceneryFog);
+      }
+    }
     for (const key of this.visibleBuckets) {
       const bucket = this.bankBuckets.get(key);
       if (!bucket) continue;
@@ -366,11 +429,13 @@ export class RiverReflections {
       for (const { copy } of bank.copies!) this.scene.remove(copy);
       this.attached.delete(bank);
     }
-    if (!this.active.size) return;
-    // MapScenery supplies detached, fixed-matrix bank props; gameplay actors are parented.
+    if (!this.active.size && !this.sceneryCount) return;
+    // Static scenery uses fixed instance buffers; gameplay actors are parented.
     // Reuse only an identical, purely static bank. A ship entering view, a moving camera,
     // changing visibility or an animated actor still captures the normal live pass.
-    let sameBank = hadCapture && sameWater && this.staticBanks.size === this.active.size;
+    // Moving the fog elsewhere on the map leaves a fixed shoreline's pixels intact.
+    const sameCaptureArea = sameWater || (sameView && !this.active.size && !sceneryChanged);
+    let sameBank = hadCapture && this.lastBankWasStatic && sameCaptureArea && this.staticBanks.size === this.active.size;
     for (const subject of this.active) {
       if (!this.staticBanks.has(subject) || subject.root.parent || subject.root.matrixAutoUpdate) sameBank = false;
     }
@@ -379,16 +444,19 @@ export class RiverReflections {
       return;
     }
     this.staticBanks.clear();
+    this.lastBankWasStatic = true;
     for (const subject of this.active) {
       if (subject.root.parent || subject.root.matrixAutoUpdate) {
+        this.lastBankWasStatic = false;
         this.staticBanks.clear();
         break;
       }
       this.staticBanks.add(subject);
     }
     this.aim(main);
-    const captureHeight = THREE.MathUtils.clamp(Math.round(320*(main.top-main.bottom)/(main.right-main.left)), 96, 320);
-    if (this.target.height !== captureHeight) this.target.setSize(320,captureHeight);
+    const width = this.resolution;
+    const height = THREE.MathUtils.clamp(Math.round(width*(main.top-main.bottom)/(main.right-main.left)), 64, width);
+    if (this.target.width !== width || this.target.height !== height) this.target.setSize(width,height);
     const previous = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
     const alpha = renderer.getClearAlpha(), autoClear = renderer.autoClear;
@@ -417,11 +485,21 @@ export class RiverReflections {
       this.attached.add(bank);
     }
     this.active.add(subject);
-    const { width, height } = this.map, { min, max } = this.bankBox;
+    this.recordFogTiles(this.bankBox, pixels, this.capturedFogTiles);
+  }
+
+  private readonly recordSceneryFog = (box: THREE.Box3, centre: number) => {
+    this.sceneryTiles.add(centre);
+    this.recordFogTiles(box, this.terrain.fogTexture.image.data as Uint8Array, this.sceneryTiles, this.hiddenSceneryTiles);
+  };
+
+  private recordFogTiles(box: THREE.Box3, pixels: Uint8Array, tiles: Set<number>, hidden?: Set<number>): void {
+    const { width, height } = this.map, { min, max } = box;
     for (let row = Math.max(0,Math.floor(min.z)); row <= Math.min(height-1,Math.floor(max.z)); row++) {
       for (let col = Math.max(0,Math.floor(min.x)); col <= Math.min(width-1,Math.floor(max.x)); col++) {
         const tile = row*width+col;
-        if (pixels[tile*4+2] === 255) this.capturedFogTiles.add(tile);
+        if (pixels[tile*4+2] === 255) tiles.add(tile);
+        else hidden?.add(tile);
       }
     }
   }
@@ -438,6 +516,10 @@ export class RiverReflections {
     this.attached.clear();
     this.bounds.clear();
     this.capturedFogTiles.clear();
+    for (const batch of this.scenery) batch.dispose();
+    this.scenery.clear();
+    this.sceneryTiles.clear();
+    this.hiddenSceneryTiles.clear();
     this.scene.clear();
     this.target.dispose();
     for (const ink of this.bankInks.values()) ink.dispose();

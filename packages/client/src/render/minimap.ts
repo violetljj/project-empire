@@ -1,10 +1,13 @@
 import {
-  FogState, GAIA_PLAYER_ID, MILLI_TILE, TEAM_COLORS,
+  FogState, MILLI_TILE, TEAM_COLORS,
   type EntityRenderState, type MapDocument, type MapTemplateDef, type RenderSnapshot, type TerrainType,
 } from '@empire/contracts';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 import { culturalPalette } from './cultural-palette.js';
+
+import { MinimapDamage } from './minimap-damage.js';
+import { MinimapInk, chartRadius, isChartLandmark, sameChartMark } from './minimap-ink.js';
 
 const PIGMENTS: Record<TerrainType, [number, number, number]> = {
   grass: [142, 151, 99], meadow: [168, 173, 112], dirt: [171, 137, 96],
@@ -17,19 +20,9 @@ export function chartPigments(biome?: MapTemplateDef['biome']): Record<TerrainTy
   return culturalPalette(biome)?.chart ?? PIGMENTS;
 }
 
-const RESOURCE_INK: Record<string, string> = {
-  gold_mine: '#f4cb66', stone_mine: '#d7d5c2', berry_bush: '#a2554c',
-  relic: '#ffe2a4', sheep: '#eee2b7', deer: '#9e6a42',
-};
-
-// Normalized vertices after the northern tip, clockwise.
-const MARKET_DIAMOND = [[1, 0], [0, 1], [-1, 0]] as const;
-const SACRED_STAR = [[0.32, -0.32], [1, 0], [0.32, 0.32], [0, 1],
-  [-0.32, 0.32], [-1, 0], [-0.32, -0.32]] as const;
-
 const pulseDuration = { flare: 4000, order: 950, attack: 4500 } as const;
 type PulseKind = keyof typeof pulseDuration;
-type LandmarkInk = { x: number; y: number; alpha: number; sacred: boolean; color: string };
+const UNIT_INTERVAL_MS = 100;
 const EDICT_MS = 2200;
 const minimaps = new WeakMap<MapDocument, MinimapRenderer>();
 
@@ -53,6 +46,7 @@ function canvasLayer(width: number, height: number): CanvasRenderingContext2D {
 export class MinimapRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly terrain: CanvasRenderingContext2D;
+  private readonly paper = canvasLayer(1, 1);
   private readonly backdrop = canvasLayer(1, 1);
   private readonly chart = canvasLayer(1, 1);
   private readonly tileImage: ImageData;
@@ -63,8 +57,14 @@ export class MinimapRenderer {
   private readonly seenSites = new Map<number, EntityRenderState>();
   private readonly markers: EntityRenderState[] = [];
   private memoryCount = 0;
-  private backdropEnd = 0;
-  private backdropLandmarks: LandmarkInk[] = [];
+  private readonly sites: EntityRenderState[] = [];
+  private readonly units = new Map<number, { entity: EntityRenderState; rank: number }>();
+  private readonly unitIds = new Set<number>();
+  private readonly ink = new MinimapInk();
+  private readonly unitDamage = new MinimapDamage();
+  private readonly overlayDamage = new MinimapDamage();
+  private pendingUnits = false;
+  private nextUnitPaint = 0;
   private readonly flares: { x: number; z: number; color: string; started: number; kind: PulseKind }[] = [];
   private readonly edicts: { x: number; z: number; started: number }[] = [];
   private readonly listeners = new AbortController();
@@ -103,8 +103,10 @@ export class MinimapRenderer {
       this.width = Math.max(1, canvas.clientWidth);
       this.height = Math.max(1, canvas.clientHeight);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = this.chart.canvas.width = this.backdrop.canvas.width = Math.round(this.width * dpr);
-      canvas.height = this.chart.canvas.height = this.backdrop.canvas.height = Math.round(this.height * dpr);
+      canvas.width = this.chart.canvas.width = this.backdrop.canvas.width = this.paper.canvas.width = Math.round(this.width * dpr);
+      canvas.height = this.chart.canvas.height = this.backdrop.canvas.height = this.paper.canvas.height = Math.round(this.height * dpr);
+      this.unitDamage.resize(this.width, this.height);
+      this.overlayDamage.resize(this.width, this.height);
       this.tileScale = Math.min(this.width / map.width, this.height / map.height);
       this.offsetX = (this.width - map.width * this.tileScale) / 2;
       this.offsetY = (this.height - map.height * this.tileScale) / 2;
@@ -201,7 +203,7 @@ export class MinimapRenderer {
   }
 
   private paintBackdrop(): void {
-    const ctx = this.backdrop;
+    const ctx = this.paper;
     const w = this.map.width * this.tileScale;
     const h = this.map.height * this.tileScale;
     ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
@@ -231,130 +233,133 @@ export class MinimapRenderer {
     }
   }
 
-  private updateChart(snapshot: RenderSnapshot): boolean {
-    const { entities, fogGrid } = snapshot;
-    const terrainChanged = this.updateTerrain(fogGrid);
-    const previous = this.snapshot;
-    const colorsChanged = !previous || previous.players.length !== snapshot.players.length ||
-      snapshot.players.some((p, i) => p.playerId !== previous.players[i]!.playerId || p.colorIndex !== previous.players[i]!.colorIndex);
-    let firstChanged = Infinity, prefixEnd = Infinity, count = 0;
-    const markers = this.markers;
-    const collect = (e: EntityRenderState) => {
-      const old = markers[count];
-      if (!old || old.x !== e.x || old.y !== e.y || old.defId !== e.defId || old.kind !== e.kind ||
-        old.ownerId !== e.ownerId || old.sacredOwnerId !== e.sacredOwnerId || old.footprintTilesX !== e.footprintTilesX) {
-        firstChanged = Math.min(firstChanged, count);
-      }
-      // Cache only a contiguous prefix: later buildings and resources must still overpaint
-      // earlier units, and landmark symbols always finish on top of both passes.
-      if (e.kind === 'unit') prefixEnd = Math.min(prefixEnd, count);
-      markers[count++] = e;
-    };
-    for (const [id, e] of this.seenSites) {
-      if (this.fogAt(e, fogGrid) === FogState.EXPLORED) collect(e);
-      else this.seenSites.delete(id);
-    }
-    const memoryCount = count;
-    for (const e of entities) {
-      if (this.fogAt(e, fogGrid) !== FogState.VISIBLE) continue;
-      if (e.kind !== 'unit') this.seenSites.set(e.id, e);
-      collect(e);
-    }
-    if (memoryCount !== this.memoryCount) firstChanged = Math.min(firstChanged, memoryCount, this.memoryCount);
-    if (markers.length > count) firstChanged = Math.min(firstChanged, count);
-    markers.length = count;
-    prefixEnd = Math.min(prefixEnd, count);
-    const repaintBackdrop = terrainChanged || colorsChanged || prefixEnd !== this.backdropEnd || firstChanged < prefixEnd;
-    this.backdropEnd = prefixEnd;
-    this.memoryCount = memoryCount;
-    if (!repaintBackdrop && firstChanged === Infinity) return false;
+  private touches(damage: MinimapDamage, e: EntityRenderState, write = false): boolean {
+    return damage.around(this.offsetX + e.x / MILLI_TILE * this.tileScale, this.offsetY + e.y / MILLI_TILE * this.tileScale,
+      chartRadius(e, this.tileScale), write);
+  }
 
-    const ctx = this.chart;
-    const teamInk = new Map(snapshot.players.map(({ playerId, colorIndex }) => {
-      const i = ((colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
-      return [playerId, TEAM_COLORS[i]!] as const;
-    }));
-    const landmarks: LandmarkInk[] = repaintBackdrop ? [] : this.backdropLandmarks.slice();
-    const mark = (ctx: CanvasRenderingContext2D, e: EntityRenderState) => {
-      const x = e.x / MILLI_TILE * this.tileScale;
-      const y = e.y / MILLI_TILE * this.tileScale;
-      const sacred = e.defId === 'sacred_site';
-      if (sacred || e.defId === 'neutral_market') {
-        const color = sacred ? teamInk.get(e.sacredOwnerId ?? GAIA_PLAYER_ID) ?? '#e8ae5c' : '#f7c66a';
-        landmarks.push({ x, y, alpha: ctx.globalAlpha, sacred, color });
-        return;
-      }
-      if (e.ownerId === GAIA_PLAYER_ID) {
-        ctx.fillStyle = RESOURCE_INK[e.defId] ?? '#385c49';
-        ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
-        return;
-      }
-      const size = e.kind === 'building' ? Math.max(4.5, (e.footprintTilesX ?? 2) * this.tileScale * 0.75) : 2.8;
-      ctx.fillStyle = e.kind === 'building' ? '#fbe9bc' : getScenePalette().minimap.outline;
-      ctx.fillRect(x - size / 2 - 0.6, y - size / 2 - 0.6, size + 1.2, size + 1.2);
-      ctx.fillStyle = teamInk.get(e.ownerId) ?? '#dad5b8';
-      ctx.fillRect(x - size / 2, y - size / 2, size, size);
-      if (e.defId === 'farm') {
-        ctx.fillStyle = '#e5c58b';
-        for (const row of [-0.2, 0.2]) ctx.fillRect(x - size * 0.34, y + size * row - 0.3, size * 0.68, 0.6);
-      }
-    };
-
-    const paintMarks = (target: CanvasRenderingContext2D, from: number, end: number) => {
-      target.globalAlpha = 0.48;
-      for (; from < Math.min(end, memoryCount); from++) mark(target, markers[from]!);
-      target.globalAlpha = 1;
-      for (; from < end; from++) mark(target, markers[from]!);
-    };
-    if (repaintBackdrop) {
-      this.paintBackdrop();
-      paintMarks(this.backdrop, 0, prefixEnd);
-      this.backdropLandmarks = landmarks.slice();
-    }
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1;
-    ctx.drawImage(this.backdrop.canvas, 0, 0);
-    ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
+  private drawMarkers(ctx: CanvasRenderingContext2D, mode: 'static' | 'full' | 'dirty', includeSites = true): void {
+    const dpr = this.canvas.width / this.width;
+    ctx.setTransform(dpr, 0, 0, this.canvas.height / this.height, 0, 0);
     ctx.translate(this.offsetX, this.offsetY);
-    paintMarks(ctx, prefixEnd, count);
-    // Draw landmarks above crowds of carts and capturing units.
-    const radius = Math.min(5.5, Math.max(3.6, this.tileScale * 1.55));
-    ctx.lineJoin = 'round';
-    for (const { x, y, alpha, sacred, color } of landmarks) {
-      ctx.globalAlpha = alpha;
-      const r = sacred ? radius + 1.3 : radius;
-      ctx.beginPath();
-      ctx.moveTo(x, y - r);
-      for (const [u, v] of sacred ? SACRED_STAR : MARKET_DIAMOND) ctx.lineTo(x + r * u, y + r * v);
-      ctx.closePath();
-      ctx.lineWidth = sacred ? 2.7 : 2.0;
-      ctx.strokeStyle = '#563820';
-      ctx.stroke();
-      if (sacred) {
-        ctx.lineWidth = 1.65;
-        ctx.strokeStyle = '#fff9eb';
-        ctx.stroke();
-      }
-      ctx.fillStyle = color;
-      ctx.fill();
-      if (!sacred) {
-        ctx.fillStyle = '#fff2c4';
-        ctx.fillRect(x - 0.9, y - 0.9, 1.8, 1.8);
+    // Remembered sites precede all live markers. Sacred sites and markets always overpaint the army.
+    for (const landmarks of [false, true]) {
+      for (let i = 0; i < this.markers.length; i++) {
+        const e = this.markers[i]!, unit = e.kind === 'unit';
+        if ((mode === 'static' && unit) || (!includeSites && !unit) || isChartLandmark(e) !== landmarks) continue;
+        if (mode === 'dirty' && !this.touches(this.unitDamage, e)) continue;
+        ctx.globalAlpha = i < this.memoryCount ? .48 : 1;
+        const x = e.x / MILLI_TILE * this.tileScale, y = e.y / MILLI_TILE * this.tileScale;
+        if (!unit && mode !== 'full') this.ink.stamp(ctx, e, x, y, this.tileScale, dpr);
+        else this.ink.paint(ctx, e, x, y, this.tileScale);
       }
     }
     ctx.globalAlpha = 1;
-    return true;
+  }
+
+  private updateChart(snapshot: RenderSnapshot, now: number): 'full' | 'dirty' | undefined {
+    const { entities, fogGrid } = snapshot;
+    let rebuild = false;
+    if (snapshot !== this.snapshot) {
+      const terrainChanged = this.updateTerrain(fogGrid);
+      const previous = this.snapshot;
+      const colorsChanged = !previous || previous.players.length !== snapshot.players.length ||
+        snapshot.players.some((p, i) => p.playerId !== previous.players[i]!.playerId || p.colorIndex !== previous.players[i]!.colorIndex);
+      if (colorsChanged) {
+        this.ink.clear();
+        this.ink.teams.clear();
+        for (const p of snapshot.players) {
+          const i = ((p.colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
+          this.ink.teams.set(p.playerId, TEAM_COLORS[i]!);
+        }
+      }
+      rebuild = terrainChanged || colorsChanged;
+      this.markers.length = 0;
+      let count = 0;
+      const collect = (e: EntityRenderState) => {
+        this.markers.push(e);
+        if (e.kind === 'unit') return;
+        if (!sameChartMark(this.sites[count], e)) rebuild = true;
+        this.sites[count++] = e;
+      };
+      for (const [id, e] of this.seenSites) {
+        if (this.fogAt(e, fogGrid) === FogState.EXPLORED) collect(e);
+        else this.seenSites.delete(id);
+      }
+      if (this.memoryCount !== count) rebuild = true;
+      this.memoryCount = count;
+      for (const e of entities) {
+        if (this.fogAt(e, fogGrid) !== FogState.VISIBLE) continue;
+        if (e.kind !== 'unit') this.seenSites.set(e.id, e);
+        collect(e);
+      }
+      if (this.sites.length !== count) rebuild = true;
+      this.sites.length = count;
+      this.pendingUnits = true;
+      this.snapshot = snapshot;
+    }
+
+    if (!rebuild && (!this.pendingUnits || now < this.nextUnitPaint)) return;
+    this.pendingUnits = false;
+    this.unitDamage.clear();
+    this.unitIds.clear();
+    for (let i = this.memoryCount; i < this.markers.length; i++) {
+      const e = this.markers[i]!;
+      if (e.kind !== 'unit') continue;
+      this.unitIds.add(e.id);
+      const old = this.units.get(e.id);
+      if (old && old.rank === i && sameChartMark(old.entity, e)) continue;
+      if (old) this.touches(this.unitDamage, old.entity, true);
+      this.touches(this.unitDamage, e, true);
+      if (old) { old.entity = e; old.rank = i; }
+      else this.units.set(e.id, { entity: e, rank: i });
+    }
+    for (const [id, old] of this.units) {
+      if (this.unitIds.has(id)) continue;
+      this.touches(this.unitDamage, old.entity, true);
+      this.units.delete(id);
+    }
+    if (!rebuild && !this.unitDamage.any) return;
+    this.nextUnitPaint = now + UNIT_INTERVAL_MS;
+    const ctx = this.chart;
+    if (rebuild) {
+      this.paintBackdrop();
+      for (const layer of [this.backdrop, ctx]) {
+        layer.setTransform(1, 0, 0, 1, 0, 0);
+        layer.drawImage(this.paper.canvas, 0, 0);
+      }
+      this.drawMarkers(this.backdrop, 'static');
+      this.drawMarkers(ctx, 'full');
+      return 'full';
+    }
+
+    // Empty ground comes straight from the static plate. Where sites share dirty cells
+    // with units, compose the cached glyphs in snapshot order, including foreground buildings.
+    const sitesInDamage = this.sites.some(e => this.touches(this.unitDamage, e));
+    this.unitDamage.copy(ctx, sitesInDamage ? this.paper.canvas : this.backdrop.canvas);
+    ctx.save();
+    this.unitDamage.clip(ctx);
+    this.drawMarkers(ctx, 'dirty', sitesInDamage);
+    ctx.restore();
+    return 'dirty';
   }
 
   render(snapshot: RenderSnapshot, cameraRig: IsometricCameraRig, viewportRect: DOMRect): void {
+    const now = performance.now();
     const corners = cameraRig.getVisibleWorldBounds(viewportRect);
-    const chartChanged = this.snapshot !== snapshot && this.updateChart(snapshot);
-    this.snapshot = snapshot;
-    if (!chartChanged && corners === this.lastCorners && !this.flares.length && !this.edicts.length) return;
+    const change = this.updateChart(snapshot, now);
+    if (!change && corners === this.lastCorners && !this.flares.length && !this.edicts.length) return;
     this.lastCorners = corners;
     const ctx = this.ctx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.chart.canvas, 0, 0);
+    ctx.globalAlpha = 1;
+    if (change === 'full') {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(this.chart.canvas, 0, 0);
+    } else {
+      if (change === 'dirty') this.unitDamage.copy(ctx, this.chart.canvas);
+      this.overlayDamage.copy(ctx, this.chart.canvas);
+    }
+    this.overlayDamage.clear();
     ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
     ctx.save();
     ctx.translate(this.offsetX, this.offsetY);
@@ -362,6 +367,11 @@ export class MinimapRenderer {
     ctx.rect(0, 0, this.map.width * this.tileScale, this.map.height * this.tileScale);
     ctx.clip();
     if (corners) {
+      for (let i = 0; i < 4; i++) {
+        const a = corners[i]!, b = corners[(i + 1) % 4]!;
+        this.overlayDamage.line(this.offsetX + a.x * this.tileScale, this.offsetY + a.z * this.tileScale,
+          this.offsetX + b.x * this.tileScale, this.offsetY + b.z * this.tileScale);
+      }
       ctx.beginPath();
       ctx.moveTo(corners[0].x * this.tileScale, corners[0].z * this.tileScale);
       for (let i = 1; i < 4; i++) ctx.lineTo(corners[i]!.x * this.tileScale, corners[i]!.z * this.tileScale);
@@ -374,8 +384,8 @@ export class MinimapRenderer {
       ctx.strokeStyle = '#f4dfaa';
       ctx.stroke();
     }
-    if (this.flares.length) this.drawFlares(performance.now());
-    if (this.edicts.length) this.drawEdicts(performance.now(), snapshot.fogGrid);
+    if (this.flares.length) this.drawFlares(now);
+    if (this.edicts.length) this.drawEdicts(now, snapshot.fogGrid);
     ctx.restore();
   }
 
@@ -414,6 +424,7 @@ export class MinimapRenderer {
       }
       const x = e.x * this.tileScale, y = e.z * this.tileScale;
       const radius = 6 + 14 * (1 - (1 - age) ** 2);
+      this.overlayDamage.around(this.offsetX + x, this.offsetY + y, Math.max(11, radius + 3));
       ctx.globalAlpha = 1 - age * age;
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, 2 * Math.PI);
@@ -441,6 +452,7 @@ export class MinimapRenderer {
       const pulse = (age * (f.kind === 'attack' ? 4 : f.kind === 'order' ? 1 : 3)) % 1;
       const x = f.x * this.tileScale;
       const y = f.z * this.tileScale;
+      this.overlayDamage.around(this.offsetX + x, this.offsetY + y, 6 + 15 * pulse);
       ctx.globalAlpha = (1 - pulse) * (1 - age * age);
       ctx.beginPath();
       ctx.arc(x, y, 3 + 15 * pulse, 0, 2 * Math.PI);
@@ -468,6 +480,11 @@ export class MinimapRenderer {
     if (this.activePointer !== null && this.canvas.hasPointerCapture(this.activePointer)) {
       this.canvas.releasePointerCapture(this.activePointer);
     }
+    this.ink.clear();
+    this.units.clear();
+    this.seenSites.clear();
+    this.markers.length = this.sites.length = 0;
+    for (const layer of [this.chart, this.backdrop, this.paper, this.terrain]) layer.canvas.width = layer.canvas.height = 0;
     this.listeners.abort();
     this.observer.disconnect();
     this.unsubscribePalette();

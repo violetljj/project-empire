@@ -1,5 +1,6 @@
 import type { EntityDef, PlayerId, PlayerPowerBreakdown, ResourceBundle } from '@empire/contracts';
 import type { SimEngine } from '../engine.js';
+import type { SimEntity } from '../types.js';
 
 const AGE_POINTS = { dark: 0, feudal: 280, castle: 760, imperial: 1500 } as const;
 
@@ -16,8 +17,10 @@ function economicBuildingPoints(tags: EntityDef['tags']): number {
   return 0;
 }
 
-/** Snapshot-only, including garrisoned forces and neutral objectives held by each player. */
-export function computePowerRatings(engine: SimEngine): Map<PlayerId, PlayerPowerBreakdown> {
+type PowerRatings = Map<PlayerId, PlayerPowerBreakdown>;
+
+/** Player and exploration contributions before scoring the living entities. */
+export function initialPowerRatings(engine: SimEngine): PowerRatings {
   const ratings = new Map<PlayerId, PlayerPowerBreakdown>();
   const tileCount = engine.map.width * engine.map.height;
   for (const p of engine.players.values()) {
@@ -35,40 +38,49 @@ export function computePowerRatings(engine: SimEngine): Map<PlayerId, PlayerPowe
     });
   }
 
-  for (const e of engine.entities.roster.liveEntities) {
-    if (e.action === 'dead' || e.hp <= 0 || !e.isComplete) continue;
-    if (e.sacredOwnerId !== undefined) {
-      const holder = ratings.get(e.sacredOwnerId);
-      if (holder) holder.expansion += 220;
+  return ratings;
+}
+
+export function addEntityPower(engine: SimEngine, ratings: PowerRatings, e: SimEntity, knownDef?: EntityDef): void {
+  if (e.action === 'dead' || e.hp <= 0 || !e.isComplete) return;
+  if (e.sacredOwnerId !== undefined) {
+    const holder = ratings.get(e.sacredOwnerId);
+    if (holder) holder.expansion += 220;
+  }
+  if (e.waystationOwnerId !== undefined) {
+    const holder = ratings.get(e.waystationOwnerId);
+    if (holder) holder.expansion += 140;
+  }
+  const rating = ratings.get(e.ownerId);
+  if (!rating) return;
+  const def = knownDef ?? engine.getDefForEntity(e);
+  const tags = def.tags;
+  rating.technology += ((e.relicCount ?? 0) + Number(e.carryingRelicId !== undefined)) * 160;
+  if (def.kind === 'building') {
+    rating.economy += economicBuildingPoints(tags);
+    rating.expansion += 25 + (tags.includes('wonder') ? 800 : 0);
+    if (tags.includes('tower') || tags.includes('outpost') || tags.includes('castle')) {
+      rating.military += Math.floor(resourceTotal(def.cost) * 35 / 100) + (e.turretUpgrade ? 90 : 0);
     }
-    if (e.waystationOwnerId !== undefined) {
-      const holder = ratings.get(e.waystationOwnerId);
-      if (holder) holder.expansion += 140;
-    }
-    const rating = ratings.get(e.ownerId);
-    if (!rating) continue;
-    const def = engine.getDefForEntity(e);
-    const tags = def.tags;
-    rating.technology += ((e.relicCount ?? 0) + Number(e.carryingRelicId !== undefined)) * 160;
-    if (def.kind === 'building') {
-      rating.economy += economicBuildingPoints(tags);
-      rating.expansion += 25 + (tags.includes('wonder') ? 800 : 0);
-      if (tags.includes('tower') || tags.includes('outpost') || tags.includes('castle')) {
-        rating.military += Math.floor(resourceTotal(def.cost) * 35 / 100) + (e.turretUpgrade ? 90 : 0);
-      }
-    } else if (def.kind === 'unit') {
-      if (tags.includes('villager')) {
-        rating.economy += 35;
-      } else if (tags.includes('trade') || tags.includes('fishing_boat')) {
-        rating.economy += 40;
-      } else if (tags.includes('military') || tags.includes('naval') || tags.includes('siege') || tags.includes('monk')) {
-        const base = Math.floor(resourceTotal(def.cost) * 45 / 100);
-        const healthPct = Math.max(25, Math.floor(e.hp * 100 / e.maxHp));
-        rating.military += Math.floor(base * (100 + (e.veteranRank ?? 0) * 12) * healthPct / 10_000);
-      }
+  } else if (def.kind === 'unit') {
+    if (tags.includes('villager')) {
+      rating.economy += 35;
+    } else if (tags.includes('trade') || tags.includes('fishing_boat')) {
+      rating.economy += 40;
+    } else if (tags.includes('military') || tags.includes('naval') || tags.includes('siege') || tags.includes('monk')) {
+      const base = Math.floor(resourceTotal(def.cost) * 45 / 100);
+      const healthPct = Math.max(25, Math.floor(e.hp * 100 / e.maxHp));
+      rating.military += Math.floor(base * (100 + (e.veteranRank ?? 0) * 12) * healthPct / 10_000);
     }
   }
+}
 
+/** Snapshots can supply totals already accumulated during their authoritative entity walk. */
+export function computePowerRatings(engine: SimEngine, accumulated?: PowerRatings): PowerRatings {
+  const ratings = accumulated ?? initialPowerRatings(engine);
+  if (!accumulated) {
+    for (const e of engine.entities.roster.liveEntities) addEntityPower(engine, ratings, e);
+  }
   for (const p of engine.players.values()) {
     const rating = ratings.get(p.playerId);
     if (rating) rating.total = rating.economy + rating.military + rating.technology + rating.expansion;

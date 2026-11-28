@@ -31,6 +31,7 @@ import { openReplay, replayRules, type ReplayRuntime, type ReplayRules } from '.
 import { RollingAutosave } from '../app/rolling-autosave.js';
 import { saveAutomaticMatch, type ArchiveMeta } from '../storage/match-archive.js';
 import { LockstepRuntime } from './lockstep-runtime.js';
+import { SnapshotDeltaEncoder } from './snapshot-delta.js';
 
 export type { MatchFormat } from './roster-builder.js';
 
@@ -98,6 +99,10 @@ export interface SnapshotPacket {
   resetView?: boolean;
   /** Zero for a changed entity, otherwise one plus its index in the preceding delivered snapshot. */
   entitySlots?: Int32Array;
+  /** Triples of changed-entity index, preceding full index and reused route/queue flags. */
+  entityListRefs?: Uint32Array;
+  /** Current player index maps to a flag byte for preceding tech and idle-villager lists. */
+  playerListMask?: Uint8Array;
   priorEffects?: SnapshotEffects[];
 }
 
@@ -263,41 +268,15 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
   return snapshot;
 }
 
-type RenderEntity = RenderSnapshot['entities'][number];
 let frameSync = false, sequence = 0, consumed = 0;
 let pendingFrame: SnapshotPacket | undefined;
 let earlierEffects: SnapshotEffects[] = [];
-let lastEntities: RenderEntity[] = [];
-const lastIndices = new Map<number, number>();
-
-function rememberEntities(entities: RenderEntity[]): void {
-  lastEntities = entities;
-  lastIndices.clear();
-  for (let i = 0; i < entities.length; i++) {
-    if (entities[i]!.kind !== 'unit') lastIndices.set(entities[i]!.id, i);
-  }
-}
-
-// Nested routes, production queues and active abilities are always sent on change.
-// Compare both directions so disappearing optional fields also invalidate a baseline.
-function sameStatic(a: RenderEntity, b: RenderEntity): boolean {
-  let key: keyof RenderEntity;
-  let fields = 0;
-  for (key in a) {
-    if (a[key] !== b[key]) return false;
-    fields++;
-  }
-  for (key in b) {
-    if (!(key in a)) return false;
-    fields--;
-  }
-  return fields === 0;
-}
+const frameDelta = new SnapshotDeltaEncoder();
 
 function resetDelivery(): void {
   pendingFrame = undefined;
   earlierEffects = [];
-  rememberEntities([]);
+  frameDelta.reset();
 }
 
 function publishFrame(msg: SnapshotPacket): void {
@@ -306,22 +285,7 @@ function publishFrame(msg: SnapshotPacket): void {
   if (frameSync) {
     msg.sequence = ++sequence;
     if (earlierEffects.length) { msg.priorEffects = earlierEffects; earlierEffects = []; }
-    const entities = snapshot.entities;
-    if (lastIndices.size) {
-      const slots = new Int32Array(entities.length), changed: RenderEntity[] = [];
-      for (let i = 0; i < entities.length; i++) {
-        const e = entities[i]!;
-        const old = e.kind !== 'unit' ? lastIndices.get(e.id) : undefined;
-        if (old !== undefined && sameStatic(e, lastEntities[old]!)) slots[i] = old + 1;
-        else changed.push(e);
-      }
-      if (changed.length < entities.length) {
-        snapshot.entities = changed;
-        msg.entitySlots = slots;
-        buffers.push(slots.buffer);
-      }
-    }
-    rememberEntities(entities);
+    frameDelta.encode(msg, buffers);
   }
   self.postMessage(msg, buffers);
 }
@@ -431,7 +395,7 @@ function scheduleLockstepPlayback(): void {
 
 function postReady(sim: SimEngine, restored = false, legacyContentPack?: ContentPack): void {
   const snapshot = battleSnapshot(sim);
-  if (frameSync) rememberEntities(snapshot.entities);
+  if (frameSync) frameDelta.reset(snapshot.entities);
   const result = sim.officialResult;
   if (restored) snapshot.events = result ? [result] : [];
   const analytics = result ? sim.getMatchAnalytics() : undefined;

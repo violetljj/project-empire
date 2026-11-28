@@ -44,43 +44,28 @@ function bastionGeometry(kind: Kind): THREE.BufferGeometry {
       vertex(i, levels.length - 1, .5 + outline[i]![0] / span, .5 + outline[i]![1] / span);
     for (let i = 1; i < outline.length - 1; i++) indices.push(cap, cap + i + 1, cap + i);
   }
-  function block(x: number, z: number, y: number, width: number, depth: number, height: number, colour: number) {
-    const w = width / 2, d = depth / 2, bevel = Math.min(w, d) * .17;
-    const perimeter: Point[] = [[w, -d + bevel], [w, d - bevel], [w - bevel, d], [-w + bevel, d],
-      [-w, d - bevel], [-w, -d + bevel], [-w + bevel, -d], [w - bevel, -d]];
-    const lip = Math.min(.012, height * .16);
-    loft(x, z, perimeter, [[y, .977], [y + lip, 1], [y + height - lip, 1], [y + height, .956]], colour, ASHLAR);
+  function rectangle(width: number, depth: number): Point[] {
+    const w = width / 2, d = depth / 2;
+    return [[w, -d], [w, d], [-w, d], [-w, -d]];
   }
 
   if (kind === 'stone') {
-    const shades = [0xafa99c, 0xa3a098, 0xaba89b, 0x98998c, 0xb8b1a1];
-    block(0, 0, 0, .73, .73, .072, 0x999883);
-    block(0, 0, .067, .69, .69, .061, 0xaaa797);
-    // Alternate the long faces of the quoins. The joints return around all four corners.
-    block(0, 0, .122, .584, .584, .633, 0x78766e);
-    for (let row = 0; row < 6; row++) {
-      const width = .646 - row * .007, thick = .092, y = .128 + row * .102;
-      for (let face = 0; face < 4; face++) {
-        const alongX = !!((face < 2 ? 1 : 0) ^ (row % 2));
-        const span = face < 2 ? width : width - 2 * thick, offset = (width - thick) / 2 * (face % 2 ? -1 : 1);
-        const split = span * (.44 + .12 * ((face + row) % 2));
-        for (let i = 0; i < 2; i++) {
-          const length = i ? span - split : split, at = i ? split / 2 : (split - span) / 2;
-          block(alongX ? at : offset, alongX ? offset : at, y, alongX ? length - .004 : thick,
-            alongX ? thick : length - .004, .099, shades[(row * 3 + face + i * 2) % shades.length]!);
-        }
-      }
-    }
-    block(0, 0, .730, .65, .65, .048, 0xa39f93);
-    block(0, 0, .774, .705, .705, .048, 0xc1bbac);
+    // Each tier has one continuous skin. The original wall's albedo, normal and
+    // roughness atlas supplies the coursed joints between the base and the cornice.
+    const pillar = rectangle(.69, .69);
+    loft(0, 0, pillar, [[0, 1.06], [.07, 1.06], [.09, 1.01], [.122, 1.01], [.14, .94]],
+      0xaaa797, ASHLAR, false);
+    loft(0, 0, pillar, [[.14, .94], [.73, .88]], 0xaba89b, ASHLAR, false);
+    loft(0, 0, pillar, [[.73, .88], [.751, .95], [.777, .95], [.797, 1.025], [.822, 1.025]],
+      0xb9b3a4, ASHLAR);
     for (const sign of [-1, 1]) {
-      block(0, sign * .302, .815, .682, .078, .065, 0xb3ac9e);
-      block(sign * .302, 0, .815, .078, .526, .065, 0xa9a597);
+      loft(0, sign * .303, rectangle(.682, .076), [[.822, 1], [.878, 1]], 0xb3ac9e, ASHLAR);
+      loft(sign * .303, 0, rectangle(.076, .530), [[.822, 1], [.878, 1]], 0xa9a597, ASHLAR);
     }
     for (const x of [-.294, 0, .294]) for (const z of [-.294, 0, .294]) {
       if (x === 0 && z === 0) continue;
-      block(x, z, .873, x ? .098 : .138, z ? .098 : .138, .108, 0xb0ac9f);
-      block(x, z, .977, x ? .107 : .15, z ? .107 : .15, .023, 0xc4bdae);
+      loft(x, z, rectangle(x ? .106 : .148, z ? .106 : .148),
+        [[.873, .94], [.975, 1], [1, .88]], 0xbab4a6, ASHLAR);
     }
   } else {
     const bark = [0x80634e, 0x715848, 0x8b7057, 0x765b47];
@@ -89,23 +74,20 @@ function bastionGeometry(kind: Kind): THREE.BufferGeometry {
       const z = log < 6 ? Math.sin(angle) * .124 : 0, radius = log < 6 ? .080 : .084;
       const top = log < 6 ? .88 + .044 * Math.sin(log * 2.3) : 1;
       const outline: Point[] = [];
-      for (let k = 0; k < 9; k++) {
-        const a = k * Math.PI * 2 / 9 + angle * .24, r = radius * (1 + .055 * Math.cos(3 * a + log));
-        outline.push([Math.cos(a) * r, Math.sin(a) * r]);
+      for (let k = 0; k < 6; k++) {
+        const a = k * Math.PI / 3 + angle * .24;
+        outline.push([Math.cos(a) * radius, Math.sin(a) * radius]);
       }
-      loft(x, z, outline, [[0, 1.10], [.09, 1], [top - .12, .91]], bark[log % 4]!, BARK);
-      loft(x, z, outline, [[top - .12, .91], [top - .056, .61], [top, .035]], 0xc3a077, CUT_WOOD);
+      loft(x, z, outline, [[0, 1.03], [top - .13, .92]], bark[log % 4]!, BARK, false);
+      loft(x, z, outline, [[top - .13, .92], [top, .025]], 0xc3a077, CUT_WOOD);
     }
-    // Three coils per binding sit proud of the uneven bark, the upper coil catches the light.
     const hoop: Point[] = [];
-    for (let i = 0; i < 18; i++) {
-      const a = i * Math.PI / 9, r = .189 + .009 * Math.cos(a * 6);
-      hoop.push([r * Math.cos(a), r * Math.sin(a)]);
+    for (let i = 0; i < 10; i++) {
+      const a = i * Math.PI / 5;
+      hoop.push([.196 * Math.cos(a), .196 * Math.sin(a)]);
     }
-    for (const base of [.265, .634]) for (let i = 0; i < 3; i++) {
-      const y = base + i * .014;
-      loft(0, 0, hoop, [[y, 1], [y + .006, 1.025], [y + .012, 1]], i === 1 ? 0xb09873 : 0x99805d, ROPE, false);
-    }
+    for (const base of [.27, .64])
+      loft(0, 0, hoop, [[base, 1], [base + .018, 1.035], [base + .035, 1]], 0xb09873, ROPE, false);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -184,7 +166,7 @@ class BastionBatch {
     mesh.visible = false;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage).onUpload(() => mesh.instanceMatrix.clearUpdateRanges());
     this.scene.add(mesh);
     return mesh;
   }
@@ -204,7 +186,12 @@ class BastionBatch {
     const level = THREE.MathUtils.smoothstep(node.progress, 0, 1);
     this.transform.makeScale(.72 + .28 * level, (node.height + .34) * Math.max(.0001, level), .72 + .28 * level);
     this.transform.setPosition(node.root.position);
-    this.mesh.setMatrixAt(node.slot, this.transform);
+    this.storeMatrix(node.slot);
+  }
+
+  private storeMatrix(slot: number): void {
+    this.mesh.setMatrixAt(slot, this.transform);
+    this.mesh.instanceMatrix.addUpdateRange(slot * 16, 16);
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -214,9 +201,8 @@ class BastionBatch {
     if (last !== node) {
       this.members[node.slot] = last;
       this.mesh.getMatrixAt(last.slot, this.transform);
-      this.mesh.setMatrixAt(node.slot, this.transform);
+      this.storeMatrix(node.slot);
       last.slot = node.slot;
-      this.mesh.instanceMatrix.needsUpdate = true;
     }
     node.slot = -1;
     this.mesh.count = this.members.length;
@@ -388,7 +374,9 @@ class WallBastionNode implements WallBastion {
       if (other?.kind === this.kind && other.owner === this.owner) mask |= 1 << i;
     }
     // Only two opposite neighbours form a through span. All other footprints are buttressed.
-    this.target = mask === 3 || mask === 12 ? 0 : 1;
+    const target = mask === 3 || mask === 12 ? 0 : 1;
+    if (this.target === target) return;
+    this.target = target;
     if (!this.presented || !this.inView) {
       this.progress = this.target;
       if (this.target && this.inView) this.batch!.write(this); else this.batch!.remove(this);

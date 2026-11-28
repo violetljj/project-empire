@@ -2,30 +2,70 @@ import * as THREE from 'three';
 
 const CELL_TILES = 6;
 
+type Tile = { index: number; tufts: number[]; known: boolean };
+type Cell = { bounds: THREE.Box3; tiles: Map<number, Tile>; visible: boolean };
+
 function stream(size: number, components: number): THREE.InstancedBufferAttribute {
-  return new THREE.InstancedBufferAttribute(new Float32Array(size * components), components)
-    .setUsage(THREE.DynamicDrawUsage);
+  const attr = new THREE.InstancedBufferAttribute(new Float32Array(size * components), components);
+  // The initial buffer creation uploads all bytes, then Three handles subsequent ranges.
+  return attr.setUsage(THREE.DynamicDrawUsage).onUpload(() => attr.clearUpdateRanges());
 }
 
-function upload(attribute: THREE.InstancedBufferAttribute, count: number): void {
-  attribute.clearUpdateRanges();
-  attribute.addUpdateRange(0, count * attribute.itemSize);
-  attribute.needsUpdate = true;
+/** Coalesce changed destination slots, in components as required by WebGLAttributes. */
+class DirtySlots {
+  private readonly flags: Uint8Array;
+  private readonly slots: number[] = [];
+
+  constructor(count: number) { this.flags = new Uint8Array(count); }
+
+  add(slot: number): void {
+    if (!this.flags[slot]) {
+      this.flags[slot] = 1;
+      this.slots.push(slot);
+    }
+  }
+
+  flush(count: number, attributes: THREE.InstancedBufferAttribute[]): void {
+    if (!this.slots.length) return;
+    this.slots.sort((a, b) => a - b);
+    let start = -1, end = -1;
+    for (const slot of this.slots) {
+      this.flags[slot] = 0;
+      if (slot >= count) continue;
+      if (slot === end) { end++; continue; }
+      if (start >= 0) this.range(attributes, start, end);
+      start = slot;
+      end = slot + 1;
+    }
+    if (start >= 0) {
+      this.range(attributes, start, end);
+      for (const attr of attributes) attr.needsUpdate = true;
+    }
+    this.slots.length = 0;
+  }
+
+  private range(attributes: THREE.InstancedBufferAttribute[], start: number, end: number): void {
+    for (const attr of attributes) attr.addUpdateRange(start * attr.itemSize, (end - start) * attr.itemSize);
+  }
 }
 
-/** Keep a single transparent grass batch, in authored blending order. Culling in
- * the vertex shader alone still submits both sides of every blade on the map. */
+/** A single grass draw. Track tile membership in six-tile cells; an evicted tuft
+ * swaps with the last visible slot so panning never shifts the rest of the meadow. */
 export class MeadowDrawList {
   readonly sourceMatrices: Float32Array;
   private readonly sourceTint: THREE.BufferAttribute;
   private readonly tint: THREE.InstancedBufferAttribute;
   private readonly height: THREE.InstancedBufferAttribute;
   private readonly shade: THREE.InstancedBufferAttribute;
-  private readonly tiles: Int32Array;
-  private readonly cells: Int32Array;
-  private readonly bounds: THREE.Box3[] = [];
-  private readonly inView: Uint8Array;
+  private readonly cells: Cell[] = [];
   private readonly order: Int32Array;
+  private readonly slotOf: Int32Array;
+  private readonly moves: DirtySlots;
+  private readonly heightEdits: DirtySlots;
+  private readonly shadeEdits: DirtySlots;
+  private readonly streams: THREE.InstancedBufferAttribute[];
+  private readonly heightStream: THREE.InstancedBufferAttribute[];
+  private readonly shadeStream: THREE.InstancedBufferAttribute[];
   private limit: number;
   private previousLimit = -1;
   private fogRevision = -1;
@@ -37,13 +77,15 @@ export class MeadowDrawList {
     private readonly sourceShade: THREE.InstancedBufferAttribute) {
     const count = mesh.count;
     this.limit = count;
-    this.order = new Int32Array(count);
-    this.tiles = new Int32Array(count);
-    this.cells = new Int32Array(count);
+    this.order = new Int32Array(count).fill(-1);
+    this.slotOf = new Int32Array(count).fill(-1);
+    this.moves = new DirtySlots(count);
+    this.heightEdits = new DirtySlots(count);
+    this.shadeEdits = new DirtySlots(count);
     this.sourceMatrices = mesh.instanceMatrix.array as Float32Array;
     this.sourceTint = mesh.geometry.getAttribute('aTint') as THREE.BufferAttribute;
     const columns = Math.ceil(width / CELL_TILES);
-    const lookup = new Map<number, number>();
+    const lookup = new Map<number, Cell>();
     const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
     let largestScale = 0;
     for (let i = 0; i < count; i++) {
@@ -51,27 +93,33 @@ export class MeadowDrawList {
       point.setFromMatrixPosition(matrix);
       largestScale = Math.max(largestScale, matrix.getMaxScaleOnAxis());
       const x = Math.floor(point.x), z = Math.floor(point.z);
-      this.tiles[i] = z * width + x;
+      const index = z * width + x;
       const key = Math.floor(z / CELL_TILES) * columns + Math.floor(x / CELL_TILES);
       let cell = lookup.get(key);
-      if (cell === undefined) {
-        cell = this.bounds.length;
+      if (!cell) {
+        cell = { bounds: new THREE.Box3(), tiles: new Map(), visible: false };
         lookup.set(key, cell);
-        this.bounds.push(new THREE.Box3());
+        this.cells.push(cell);
       }
-      this.cells[i] = cell;
-      this.bounds[cell]!.expandByPoint(point);
+      cell.bounds.expandByPoint(point);
+      let tile = cell.tiles.get(index);
+      if (!tile) {
+        tile = { index, tufts: [], known: false };
+        cell.tiles.set(index, tile);
+      }
+      tile.tufts.push(i);
     }
     mesh.geometry.computeBoundingSphere();
     const blade = mesh.geometry.boundingSphere!;
-    // Include all tilted/scaled blades and the shader's wind displacement at the boundary.
     const margin = (blade.center.length() + blade.radius) * largestScale + .25;
-    for (const box of this.bounds) box.expandByScalar(margin);
-    this.inView = new Uint8Array(this.bounds.length);
+    for (const cell of this.cells) cell.bounds.expandByScalar(margin);
     mesh.instanceMatrix = stream(count, 16);
     mesh.geometry.setAttribute('aTint', this.tint = stream(count, 4));
     mesh.geometry.setAttribute('bladeHeight', this.height = stream(count, 1));
     mesh.geometry.setAttribute('woodland', this.shade = stream(count, 1));
+    this.streams = [mesh.instanceMatrix, this.tint, this.height, this.shade];
+    this.heightStream = [this.height];
+    this.shadeStream = [this.shade];
     mesh.count = 0;
     mesh.visible = false;
   }
@@ -81,48 +129,87 @@ export class MeadowDrawList {
   }
 
   update(frustum: THREE.Frustum, changedView: boolean, fog: Uint8Array | null, revision: number): void {
-    let changed = this.limit !== this.previousLimit;
-    if (!this.limit) {
-      this.mesh.visible = false;
-      this.mesh.count = this.previousLimit = 0;
-      return;
-    }
-    if (changedView || this.previousLimit <= 0) {
-      for (let cell = 0; cell < this.bounds.length; cell++) {
-        const visible = Number(frustum.intersectsBox(this.bounds[cell]!));
-        if (visible !== this.inView[cell]) changed = true;
-        this.inView[cell] = visible;
-      }
-    }
+    const densityChanged = this.limit !== this.previousLimit;
     const heightsChanged = this.heightVersion !== this.sourceHeight.version;
     const shadeChanged = this.shadeVersion !== this.sourceShade.version;
-    if (!changed && !heightsChanged && !shadeChanged && this.fogRevision === revision) return;
-    let count = 0, moved = false;
-    for (let i = 0; i < this.limit; i++) {
-      if (!this.inView[this.cells[i]!] || fog?.[this.tiles[i]!] === 0 || this.sourceHeight.getX(i) <= .05) continue;
-      if (count >= this.mesh.count || this.order[count] !== i) {
-        this.order[count] = i;
-        moved = true;
-        for (let k = 0; k < 16; k++) this.mesh.instanceMatrix.array[count * 16 + k] = this.sourceMatrices[i * 16 + k]!;
-        for (let k = 0; k < 4; k++) this.tint.array[count * 4 + k] = this.sourceTint.array[i * 4 + k]!;
-        this.height.setX(count, this.sourceHeight.getX(i));
-        this.shade.setX(count, this.sourceShade.getX(i));
-      } else {
-        if (heightsChanged) this.height.setX(count, this.sourceHeight.getX(i));
-        if (shadeChanged) this.shade.setX(count, this.sourceShade.getX(i));
+    const fogChanged = this.fogRevision !== revision;
+    if (!this.limit) {
+      this.mesh.count = this.previousLimit = 0;
+      this.mesh.visible = false;
+      return;
+    }
+    if (!changedView && !densityChanged && !fogChanged && !heightsChanged && !shadeChanged) return;
+    // Quality changes are rare. Restore the original authored density prefix, in blend order.
+    const rebuild: number[] | null = densityChanged ? [] : null;
+    for (const cell of this.cells) {
+      const visible = changedView || this.previousLimit <= 0 ? frustum.intersectsBox(cell.bounds) : cell.visible;
+      const crossed = visible !== cell.visible;
+      cell.visible = visible;
+      if (!visible && !crossed) continue;
+      if (!crossed && !densityChanged && !fogChanged && !heightsChanged && !shadeChanged) continue;
+      for (const tile of cell.tiles.values()) {
+        const known = visible && fog?.[tile.index] !== 0;
+        const visibilityChanged = known !== tile.known;
+        tile.known = known;
+        if (!known && (rebuild || !visibilityChanged)) continue;
+        if (!rebuild && !visibilityChanged && !heightsChanged && !shadeChanged) continue;
+        for (const id of tile.tufts) {
+          if (id >= this.limit) continue;
+          const stand = this.sourceHeight.getX(id);
+          const allowed = known && stand > .05;
+          if (rebuild) {
+            if (allowed) rebuild.push(id);
+            continue;
+          }
+          const slot = this.slotOf[id]!;
+          if (!allowed) {
+            if (slot >= 0) this.remove(id, slot);
+          } else if (slot < 0) {
+            this.place(id, this.mesh.count++);
+          } else {
+            if (heightsChanged && this.height.getX(slot) !== stand) {
+              this.height.setX(slot, stand);
+              this.heightEdits.add(slot);
+            }
+            if (shadeChanged && this.shade.getX(slot) !== this.sourceShade.getX(id)) {
+              this.shade.setX(slot, this.sourceShade.getX(id));
+              this.shadeEdits.add(slot);
+            }
+          }
+        }
       }
-      count++;
     }
-    this.mesh.count = count;
+    if (rebuild) {
+      this.slotOf.fill(-1);
+      rebuild.sort((a, b) => a - b);
+      this.mesh.count = rebuild.length;
+      for (let slot = 0; slot < rebuild.length; slot++) this.place(rebuild[slot]!, slot);
+    }
+    const count = this.mesh.count;
+    this.moves.flush(count, this.streams);
+    this.heightEdits.flush(count, this.heightStream);
+    this.shadeEdits.flush(count, this.shadeStream);
     this.mesh.visible = count > 0;
-    if (count) {
-      if (moved) { upload(this.mesh.instanceMatrix, count); upload(this.tint, count); }
-      if (moved || heightsChanged) upload(this.height, count);
-      if (moved || shadeChanged) upload(this.shade, count);
-    }
     this.previousLimit = this.limit;
     this.heightVersion = this.sourceHeight.version;
     this.shadeVersion = this.sourceShade.version;
     this.fogRevision = revision;
+  }
+
+  private remove(id: number, slot: number): void {
+    this.slotOf[id] = -1;
+    const last = --this.mesh.count;
+    if (slot !== last) this.place(this.order[last]!, slot);
+  }
+
+  private place(id: number, slot: number): void {
+    this.order[slot] = id;
+    this.slotOf[id] = slot;
+    const source = id * 16, destination = slot * 16;
+    for (let k = 0; k < 16; k++) this.mesh.instanceMatrix.array[destination + k] = this.sourceMatrices[source + k]!;
+    for (let k = 0; k < 4; k++) this.tint.array[slot * 4 + k] = this.sourceTint.array[id * 4 + k]!;
+    this.height.setX(slot, this.sourceHeight.getX(id));
+    this.shade.setX(slot, this.sourceShade.getX(id));
+    this.moves.add(slot);
   }
 }
