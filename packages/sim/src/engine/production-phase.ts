@@ -4,9 +4,12 @@ import type { SimEngine } from '../engine.js';
 import { clearSweep } from '../nav/clearance.js';
 import { applyAgeBranch, edictEffects } from '../systems/abilities-edicts.js';
 import { onCivUnitSpawn } from '../systems/civ-hooks.js';
+import { isHostile, isMutualAlly } from '../systems/diplomacy.js';
 import { canGatherResource } from '../systems/economy.js';
 import { prosperityTierDef } from '../systems/m10a-depth.js';
 import { stepProductionSystem } from '../systems/production.js';
+import { isEntityVisible } from '../systems/tactics-m10b.js';
+import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { SimEntity } from '../types.js';
 import { executeCommand } from './command-dispatcher.js';
 import type { EngineState } from './engine-state.js';
@@ -36,11 +39,85 @@ function launchTile(engine: SimEngine, dock: SimEntity, ship: EntityDef): Vec2i 
   return best;
 }
 
+// Recheck defaults when buildings or their resolved definitions change.
+const rallyTopology = new WeakMap<SimEngine, number>();
+
+function setDefaultRally(engine: SimEngine, building: SimEntity): void {
+  const owner = engine.players.get(building.ownerId);
+  if (!owner) return;
+  const def = engine.getDefForEntity(building);
+  const first = def.production?.trainableIds[0];
+  if (def.kind !== 'building' || (!first && !def.tags.includes('castle'))) return;
+  const mask = first ? engine.registry.getEntity(first).footprint.passabilityMask : def.footprint.passabilityMask;
+  const width = def.footprint.tilesX ?? 1, height = def.footprint.tilesY ?? 1;
+  const tile = engine.nav.findNearestWalkableTile((building.tileX ?? milliToTile(building.x)) + Math.floor(width / 2),
+    (building.tileY ?? milliToTile(building.y)) + height + 1, mask, Math.max(width, height) + 2, owner.team);
+  if (tile) building.rallyPoint = { x: tileToMilliCenter(tile.x), y: tileToMilliCenter(tile.y) };
+}
+
+function rallyTrainedUnit(engine: SimEngine, state: EngineState, building: SimEntity, unit: SimEntity, def: EntityDef): void {
+  if (!building.rallyPoint) return;
+  const actors = { playerId: unit.ownerId, entityIds: [unit.id] };
+  let point = building.rallyPoint;
+  let march: 'move' | 'attack_move' = 'move';
+  const target = building.rallyTargetEntityId === undefined ? undefined : engine.entities.get(building.rallyTargetEntityId);
+  if (target) {
+    const owner = engine.players.get(unit.ownerId)!;
+    const other = engine.players.get(target.ownerId);
+    const friend = other && isMutualAlly(owner, other);
+    const targetDef = engine.getDefForEntity(target);
+    const enemy = other && isHostile(owner, other) && (targetDef.kind === 'unit' || targetDef.kind === 'building');
+    const live = target.action !== 'dead' && !isInsideGarrison(target);
+    const visible = friend || ((state.flags.revealMode === 'visible' ||
+      engine.fog.isTileVisibleForPlayer(unit.ownerId, milliToTile(target.x), milliToTile(target.y))) &&
+      isEntityVisible(engine, owner, target));
+    if (enemy) {
+      // A hidden or fallen enemy leaves only the position the player actually picked.
+      if (def.combat) march = 'attack_move';
+      if (live && visible) {
+        executeCommand(engine, state, { ...actors, type: 'attack_target', targetEntityId: target.id });
+        if (unit.targetEntityId === target.id || unit.convertTargetId === target.id) return;
+      }
+    } else if (live) {
+      const villager = def.tags.includes('villager');
+      if (villager && target.ownerId === unit.ownerId && !target.isComplete && targetDef.kind === 'building') {
+        executeCommand(engine, state, { ...actors, type: 'gather', resourceEntityId: target.id });
+        return;
+      }
+      if ((target.resourceRemaining ?? 0) > 0 && canGatherResource(def, targetDef) &&
+          (!targetDef.resourceNode?.isFarm || target.ownerId === unit.ownerId) &&
+          (visible || !targetDef.locomotion || target.resourceFelled)) {
+        executeCommand(engine, state, { ...actors, type: 'gather', resourceEntityId: target.id });
+        if (unit.gatherTargetId !== undefined) return;
+      }
+      if (villager && friend && target.isComplete && target.hp < target.maxHp &&
+          (targetDef.kind === 'building' || targetDef.tags.includes('siege'))) {
+        executeCommand(engine, state, { ...actors, type: 'repair', targetEntityId: target.id });
+        return;
+      }
+      if (def.tags.includes('trade') && targetDef.kind === 'building') {
+        executeCommand(engine, state, { ...actors, type: 'trade', targetMarketId: target.id });
+        if (unit.tradeRemoteMarketId === target.id) return;
+      }
+      if (target.ownerId === unit.ownerId && targetDef.garrison) {
+        executeCommand(engine, state, { ...actors, type: 'garrison', buildingId: target.id });
+        if (state.garrisonOrders.has(unit.id)) return;
+      }
+      if (friend && targetDef.kind === 'unit') point = { x: target.x, y: target.y };
+    }
+  }
+  executeCommand(engine, state, { ...actors, type: march, target: point });
+}
+
 export function stepProduction(engine: SimEngine, state: EngineState, bonuses: ReadonlyMap<number, number>): void {
   const ageOrders: { building: SimEntity; head: ProductionQueueItemView }[] = [];
   const shipOrders = new Map<SimEntity, ProductionQueueItemView>();
   const producing: SimEntity[] = [];
-  for (const building of engine.entities.roster.productionHosts) {
+  const roster = engine.entities.roster;
+  const refreshDefaults = rallyTopology.get(engine) !== roster.buildingTopologyVersion;
+  if (refreshDefaults) rallyTopology.set(engine, roster.buildingTopologyVersion);
+  for (const building of roster.productionHosts) {
+    if (refreshDefaults && !building.rallyPoint && building.isComplete) setDefaultRally(engine, building);
     const head = building.productionQueue[0];
     if (!head || building.action === 'dead' || !building.isComplete) continue;
     const owner = engine.players.get(building.ownerId);
@@ -102,27 +179,7 @@ export function stepProduction(engine: SimEngine, state: EngineState, bonuses: R
       onCivUnitSpawn(engine, state.pendingEvents, engine.players.get(unit.ownerId)!, unit);
       recomputePopulations(engine, state);
 
-      // Execute building rally point automatically
-      if (building.rallyTargetEntityId !== undefined) {
-        const rTarget = engine.entities.get(building.rallyTargetEntityId);
-        if (rTarget && (rTarget.resourceRemaining ?? 0) > 0 && canGatherResource(uDef, engine.getDefForEntity(rTarget))) {
-          executeCommand(engine, state, {
-            type: 'gather',
-            playerId: building.ownerId,
-            entityIds: [unit.id],
-            resourceEntityId: rTarget.id,
-          });
-          return;
-        }
-      }
-      if (building.rallyPoint) {
-        executeCommand(engine, state, {
-          type: 'move',
-          playerId: building.ownerId,
-          entityIds: [unit.id],
-          target: building.rallyPoint,
-        });
-      }
+      rallyTrainedUnit(engine, state, building, unit, uDef);
     },
     onAgeAdvanced: (player, newAge) => {
       // The production core has just removed this item. Keep its branch tied to that exact order.

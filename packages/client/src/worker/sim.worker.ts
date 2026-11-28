@@ -27,6 +27,7 @@ import {
 } from './roster-builder.js';
 import { ReplayRuntime, replayRules, type ReplayRules } from './replay-runtime.js';
 import { RollingAutosave } from '../app/rolling-autosave.js';
+import { saveAutomaticMatch, type ArchiveMeta } from '../storage/match-archive.js';
 import { LockstepRuntime } from './lockstep-runtime.js';
 
 export type { MatchFormat } from './roster-builder.js';
@@ -63,6 +64,7 @@ export type ClientToWorkerMsg =
   | { type: 'step_ticks'; ticks: number }
   | { type: 'set_debug_overlays'; enabled: boolean }
   | { type: 'init_replay'; replay: ReplayDocument; resume?: boolean }
+  | { type: 'autosave_context'; requestId: number; meta: ArchiveMeta }
   | { type: 'seek_replay'; tick: number }
   | { type: 'set_viewer'; playerId: number }
   | { type: 'get_analytics' }
@@ -87,6 +89,8 @@ export interface ClientBattleSnapshot extends RenderSnapshot {
 export type WorkerToClientMsg =
   | { type: 'hash_report'; tick: number; stateHash: number }
   | { type: 'lockstep_catchup'; done: number; total: number }
+  | { type: 'capture_autosave'; requestId: number }
+  | { type: 'restore_progress'; done: number; total: number }
   | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId; analytics?: MatchAnalytics }
   | { type: 'snapshot'; snapshot: ClientBattleSnapshot; analytics?: MatchAnalytics; discontinuity?: boolean }
   | { type: 'replay'; replay: ReplayDocument; requestId?: number }
@@ -116,7 +120,16 @@ let lastObserverDrain = 0;
 const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
 const muzzleFlashes = new Map<number, MuzzleFlash>();
 const artilleryImpacts: ArtilleryImpact[] = [];
-const autosave = new RollingAutosave();
+let autosaveRequestId = 0;
+let supplyAutosaveContext: ((meta: ArchiveMeta | null) => void) | undefined;
+const autosave = new RollingAutosave(async replay => {
+  supplyAutosaveContext?.(null);
+  const meta = await new Promise<ArchiveMeta | null>(resolve => {
+    supplyAutosaveContext = resolve;
+    self.postMessage({ type: 'capture_autosave', requestId: ++autosaveRequestId } satisfies WorkerToClientMsg);
+  });
+  return meta !== null && saveAutomaticMatch(replay, meta);
+});
 
 function takePendingCommands(): SimCommand[] {
   const batch = pendingCommands;
@@ -261,6 +274,8 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   if (timerId !== null) clearInterval(timerId);
   timerId = null;
   engine = sim;
+  supplyAutosaveContext?.(null);
+  supplyAutosaveContext = undefined;
   autosave.reset(sim.tick);
   scenarioId = scenario;
   viewerId = 0;
@@ -419,17 +434,25 @@ function receive(msg: ClientToWorkerMsg): void {
     if (!msg.showcase) startLoop();
   } else if (msg.type === 'init_replay') {
     const runtime = new ReplayRuntime(msg.replay, msg.resume);
-    const sim = msg.resume ? runtime.restore() : runtime.engine;
+    const sim = msg.resume ? runtime.restore((done, total) => {
+      self.postMessage({ type: 'restore_progress', done, total } satisfies WorkerToClientMsg);
+    }) : runtime.engine;
     resetSession(sim, runtime.scenarioId);
     openingRules = replayRules(msg.replay);
+    // The UI starts the clock after the world and saved view have been mounted.
+    speedMultiplier = 0;
     if (!msg.resume) {
       playback = runtime;
       replaySource = msg.replay;
-      speedMultiplier = 0;
       viewerId = -1;
     }
     postReady(sim, !!msg.resume);
     startLoop();
+  } else if (msg.type === 'autosave_context') {
+    if (msg.requestId === autosaveRequestId) {
+      supplyAutosaveContext?.(msg.meta);
+      supplyAutosaveContext = undefined;
+    }
   } else if (msg.type === 'seek_replay') {
     if (!playback || !Number.isFinite(msg.tick)) return;
     clearPresentation();

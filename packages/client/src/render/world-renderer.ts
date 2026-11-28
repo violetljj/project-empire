@@ -16,7 +16,7 @@ import { EntityVariety } from './entity-variety.js';
 import { LivingAmbience, TownVfx } from './living-ambience.js';
 import { AbilityFx } from './ability-fx.js';
 import { BattleLighting } from './battle-lighting.js';
-import { SceneryFog } from './scenery-fog.js';
+import { SceneryFog, type FogSubject } from './scenery-fog.js';
 import { fogPaletteUniforms } from './scene-palette.js';
 import { SelectionRings } from './selection-rings.js';
 import { MapScenery } from './map-scenery.js';
@@ -60,6 +60,17 @@ const RESOURCE_LABEL_META: Record<ResourceType, { zh: string; color: string }> =
   food: { zh: '食物', color: '#e2b87a' }, wood: { zh: '木材', color: '#d99b66' },
   gold: { zh: '黄金', color: '#fde047' }, stone: { zh: '石材', color: '#e2e8f0' },
 };
+
+// Observe the matrix propagation already performed by visible actors, including falling buildings.
+class ShadowActor extends EntityGroup {
+  fog?: FogSubject;
+  constructor(private readonly moved: (actor: ShadowActor) => void) { super(); }
+  override updateMatrixWorld(force?: boolean): void {
+    const previous = this.matrixVersion;
+    super.updateMatrixWorld(force);
+    if (previous !== this.matrixVersion && this.fog?.state === FogState.VISIBLE) this.moved(this);
+  }
+}
 
 export class WorldRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -114,6 +125,10 @@ export class WorldRenderer {
   private culledGeneration = -1;
   private hoveredEntityId: EntityId | null = null;
   private readonly markedSelection: EntityId[] = [];
+  private lastFrameStart?: number;
+  private readonly shadowMoved = (actor: ShadowActor) => {
+    if (!actor.retiring || this.playbackSpeed > 0) this.lighting.invalidateShadows();
+  };
   private lastSnapshotTime = performance.now();
   private snapshotIntervalMs = SIM_TICK_MS;
   private lastTick: number | null = null;
@@ -129,12 +144,8 @@ export class WorldRenderer {
   onCombatHitFeedback?: (kind: 'sword' | 'arrow' | 'siege') => void;
   onGunpowder?: (kind: GunpowderSound) => void;
 
-  constructor(
-    canvas: HTMLCanvasElement,
-    private readonly map: MapDocument,
-    private readonly assets: AssetManager,
-    private readonly registry: ContentRegistry,
-  ) {
+  constructor(canvas: HTMLCanvasElement, private readonly map: MapDocument,
+    private readonly assets: AssetManager, private readonly registry: ContentRegistry) {
     // Default-framebuffer samples cannot change after context creation. Low draws here
     // directly; profiles requesting AA resolve the HDR beauty target or use display FXAA.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -186,23 +197,20 @@ export class WorldRenderer {
       applyAutoGraphicsQuality(detectHardwareQuality(this.renderer.getContext()));
     }
     this.activeQuality = getGamePreferences().graphicsQuality;
-    this.applyEffectiveQuality();
-    this.vfx.prepareBattlePrograms(templates => {
-      templates.add(this.combatJuice.craterTemplate);
-      this.post.compileBeauty(templates);
-    });
+    this.applyEffectiveQuality(true);
+    this.vfx.prepareBattlePrograms(templates => this.post.compileBeauty(templates.add(this.combatJuice.craterTemplate)));
     this.unsubscribePreferences = subscribeGamePreferences(prefs => {
       if (prefs.graphicsQuality === this.activeQuality) return;
       this.activeQuality = prefs.graphicsQuality;
       this.perf.reset();
-      this.applyEffectiveQuality();
+      this.applyEffectiveQuality(true);
     });
   }
 
-  private applyEffectiveQuality(): void {
+  private applyEffectiveQuality(allowRebuild: boolean): void {
     const profile = resolveQualityProfile(this.activeQuality, this.perf.tier);
-    this.post.applyProfile(profile);
-    this.terrain.setLowDetail(this.activeQuality === 'low');
+    this.post.applyProfile(profile, allowRebuild);
+    if (allowRebuild) this.terrain.setLowDetail(this.activeQuality === 'low');
     this.lighting.setShadowConfig(profile.shadowIntervalMs, profile.shadowRadius);
     this.atmosphere.applyQuality(profile.grassScale, profile.motes);
     this.reflections.setCaptureConfig(profile.reflectionsIntervalSec);
@@ -225,38 +233,26 @@ export class WorldRenderer {
 
   setHoveredEntity(id: EntityId | null): void {
     if (this.hoveredEntityId === id) return;
-    if (this.hoveredEntityId !== null) {
-      const prev = this.entityNodes.get(this.hoveredEntityId);
-      if (prev) prev.hoverRing.visible = false;
-    }
+    const prev = this.hoveredEntityId === null ? undefined : this.entityNodes.get(this.hoveredEntityId);
+    if (prev) prev.hoverRing.visible = false;
     this.hoveredEntityId = id;
-    if (id !== null) {
-      const next = this.entityNodes.get(id);
-      if (next) this.entityFrame.showHover(next, this.rings, this.viewerPlayerId, this.index.players);
-    }
+    const next = id === null ? undefined : this.entityNodes.get(id);
+    if (next) this.entityFrame.showHover(next, this.rings, this.viewerPlayerId, this.index.players);
   }
 
   spawnOrderPulse(wx: number, wz: number, colorHex = 0x48bb78): void {
     this.vfx.spawnOrderPulse(wx, this.terrain.getWaterHeightAtWorld(wx, wz) + 0.08, wz, colorHex);
   }
 
-  updateBuildGhost(
-    tileX: number,
-    tileY: number,
-    tilesX: number,
-    tilesY: number,
-    visible: boolean,
-    isValid = true,
-    defId?: string | null,
-  ): void {
+  updateBuildGhost(tileX: number, tileY: number, tilesX: number, tilesY: number,
+    visible: boolean, isValid = true, defId?: string | null): void {
     const id = defId === undefined ? game.pendingBuildDefId : defId;
     if (this.wallDefId && visible && id === this.wallDefId) return;
     if (this.wallDefId) this.updateWallGhost([]);
     this.previewOrder = visible && id === game.pendingBuildDefId ? id : null;
     this.buildGhost.update(tileX, tileY, tilesX, tilesY, visible, isValid, id);
-    if (visible && id) {
-      this.fieldRings.influence('preview', id, tileX + tilesX / 2, tileY + tilesY / 2);
-    } else this.fieldRings.remove('preview');
+    if (visible && id) this.fieldRings.influence('preview', id, tileX + tilesX / 2, tileY + tilesY / 2);
+    else this.fieldRings.remove('preview');
   }
 
   updateWallGhost(cells: ReadonlyArray<{ tileX: number; tileY: number; valid: boolean }>, defId?: string | null): void {
@@ -279,7 +275,6 @@ export class WorldRenderer {
   }
 
   syncSnapshot(snapshot: ClientBattleSnapshot, selectedIds: ReadonlySet<EntityId>): void {
-    this.lighting.invalidateShadows();
     if (snapshot.season !== undefined) (this.seasons ??= new SeasonVisuals(this.scene, this.lighting, this.terrain, this.map)).sync(snapshot);
     else if (this.seasons) { this.seasons.dispose(); this.seasons = undefined; }
     const now = performance.now();
@@ -333,6 +328,7 @@ export class WorldRenderer {
       const wy = node.building ? node.root.position.y
         : node.waterborne ? this.terrain.getWaterHeightAtWorld(wx, wz) : this.terrain.getHeightAtWorld(wx, wz);
       const wasVisible = node.fog.state === FogState.VISIBLE;
+      if (node.inView && wasVisible !== inSight) this.lighting.invalidateShadows();
       node.fog.tileIndex = tile;
       this.sceneryFog.update(node.fog, snapshot.fogGrid);
       if (node.fog.state === FogState.UNEXPLORED) node.root.visible = false;
@@ -371,8 +367,7 @@ export class WorldRenderer {
           actor.action === 'gathering' && actor.interactTargetId === e.id) : undefined;
         if (node.resource.sync(e, visible, worker)) node.root.invalidateMatrix();
       }
-      const building: { sync(e: EntityRenderState, visible: boolean, viewerId: number): boolean } | undefined = node.building;
-      if (building?.sync(e, visible, this.viewerPlayerId)) node.root.invalidateMatrix();
+      if (node.building?.sync(e, visible, this.viewerPlayerId)) node.root.invalidateMatrix();
       if (node.inView && node.villager?.sync(e, visible)) node.root.invalidateMatrix();
       const refitted = node.evolution?.sync(e, visible, e.ownerId === snapshot.viewerPlayerId, priorTier);
       syncWoodland(node, e, snapshot, this.index.players, visible, this.vfx);
@@ -524,6 +519,7 @@ export class WorldRenderer {
   }
 
   private releaseNode(node: EntityVisualNode): void {
+    if (node.root.visible && node.fog.state === FogState.VISIBLE) this.lighting.invalidateShadows();
     this.turrets.release(node);
     this.naval.remove(node.root);
     this.unitRings.remove(node.root);
@@ -544,13 +540,8 @@ export class WorldRenderer {
     node.root.removeFromParent();
   }
 
-  private createNode(
-    entity: EntityRenderState,
-    factionColorIndex: number | undefined,
-    wx: number,
-    wz: number,
-  ): EntityVisualNode {
-    const root = new EntityGroup();
+  private createNode(entity: EntityRenderState, factionColorIndex: number | undefined, wx: number, wz: number): EntityVisualNode {
+    const root = new ShadowActor(this.shadowMoved);
     const def = this.registry.entities.get(entity.defId);
     const kind = navalKind(def?.tags);
     const waterborne = kind !== undefined;
@@ -558,15 +549,21 @@ export class WorldRenderer {
 
     const colorIndex = factionColorIndex ?? 0;
     const { group: model, animations } = createEvolutionModel(this.assets, entity, colorIndex);
+    const originalChild = model.children[0];
     this.variety.apply(entity, model, def);
     prepareGateModel(entity.defId, model);
     if (def?.footprint.isGate) {
       const w = entity.footprintTilesX ?? 1, h = entity.footprintTilesY ?? 1;
       model.rotation.y = this.buildGhost.gateYaw(Math.floor(wx - w / 2), Math.floor(wz - h / 2), w, h, entity.ownerId);
     }
-    const modelBounds = new THREE.Box3().setFromObject(model);
-    // Cull the entire moving actor and its shadow together. The bind-pose sphere
-    // still supplies the depth-sort centre and the broad phase for picking.
+    const cached: THREE.Box3 | undefined = model.userData.cachedBounds;
+    const modelBounds = cached ?? new THREE.Box3().setFromObject(model);
+    const wrapper = originalChild?.parent; // Resource variety turns the silhouette inside the scaled model.
+    if (cached && wrapper && wrapper !== model && wrapper.parent === model) {
+      wrapper.updateMatrix();
+      modelBounds.applyMatrix4(new THREE.Matrix4().copy(model.matrix).invert().premultiply(wrapper.matrix).premultiply(model.matrix));
+    }
+    // Cull bound actors as a whole so their moving limbs and shadows stay together.
     model.traverse(part => { if (isModelSkin(part)) part.frustumCulled = false; });
     root.add(model);
 
@@ -602,6 +599,7 @@ export class WorldRenderer {
     const placement = def?.footprint.placementRule;
     const foundation = entity.kind === 'building' ? this.foundations.place(entity, root, model, groundMarks, this.terrain, placement) : undefined;
     const fog = this.sceneryFog.track(foundation?.group ?? model, -1);
+    root.fog = fog;
     if (foundation && placement !== 'coastal') {
       this.foundations.blend(fog, foundation.base, root.position.y, this.terrain);
       const lightWear = def?.tags.some(tag => tag === 'farm' || tag === 'wall' || tag === 'gate') ?? false;
@@ -641,12 +639,8 @@ export class WorldRenderer {
     return (node.root.visible ? node.root.position : node.targetPos).clone();
   }
 
-  renderWorldOverlay(
-    ctx: CanvasRenderingContext2D,
-    viewportRect: DOMRect,
-    selectedIds: ReadonlySet<EntityId>,
-    hoverBadge?: HoverBadgeInfo | null,
-  ): void {
+  renderWorldOverlay(ctx: CanvasRenderingContext2D, viewportRect: DOMRect,
+    selectedIds: ReadonlySet<EntityId>, hoverBadge?: HoverBadgeInfo | null): void {
     // Snapshots initialize new nodes and setHoveredEntity handles cursor changes.
     // Between snapshots only selection edits can change the remaining markers.
     let selectionChanged = this.markedSelection.length !== selectedIds.size;
@@ -711,6 +705,9 @@ export class WorldRenderer {
   }
 
   renderFrame(dtSec: number): void {
+    const frameStart = performance.now();
+    const realDt = this.lastFrameStart === undefined ? dtSec : (frameStart - this.lastFrameStart) / 1000;
+    this.lastFrameStart = frameStart;
     if (this.previewOrder && this.previewOrder !== game.pendingBuildDefId) this.updateBuildGhost(0, 0, 1, 1, false);
     this.cameraRig.update(dtSec);
     this.combatJuice.frame(dtSec, dtSec * this.playbackSpeed);
@@ -718,7 +715,7 @@ export class WorldRenderer {
     this.pendingFrameTime += dtSec;
     // The dialog presents a cached field. Advance its poses and effects when that field is drawn again.
     if (this.post.presentCached(this.budget.modalOpen)) return;
-    if (this.perf.sample(dtSec, true)) this.applyEffectiveQuality();
+    if (this.perf.sample(realDt, !document.hidden && !this.budget.modalOpen)) this.applyEffectiveQuality(false);
     const gameDt = this.pendingGameTime, frameDt = this.pendingFrameTime;
     this.pendingGameTime = this.pendingFrameTime = 0;
     this.elapsedSec += gameDt;
@@ -732,7 +729,6 @@ export class WorldRenderer {
     if (this.buildGhost.group.visible) this.buildGhost.frame(performance.now() * .001);
     const cull = viewChanged || this.culledGeneration !== this.index.generation;
     this.culledGeneration = this.index.generation;
-    this.lighting.frame(this.cameraRig.camera, this.cameraRig.target);
     this.seasons?.frame(frameDt, this.cameraRig);
     this.terrain.updateWater(this.elapsedSec);
     this.atmosphere.frame(this.elapsedSec, this.cameraRig.target, this.budget.frustum, viewChanged, this.fogGrid, this.fogRevision);
@@ -749,13 +745,15 @@ export class WorldRenderer {
     this.vfx.update(gameDt, frameDt);
     // Propagate the animated bones once, before filling rigid instance transforms and any field pass.
     this.scene.updateMatrixWorld();
+    this.lighting.frame(this.cameraRig.camera, this.cameraRig.target);
     if (this.fogGrid) this.ambience.frame(this.elapsedSec, this.fogGrid, this.budget.frustum);
     this.contacts.frame();
     this.unitRings.frame(gameDt);
     this.pennants.frame(this.elapsedSec);
-    this.walls.frame(this.renderer.shadowMap.enabled ? null : this.budget.frustum, viewChanged);
+    this.walls.frame(this.budget.frustum, viewChanged);
     this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001);
     this.post.render();
+    if (realDt < 1 / 40 && performance.now() - frameStart < 12) this.assets.warmupTextures?.(this.renderer, 4);
   }
 
   updateFormationPreview(start?: { x: number; z: number }, end?: { x: number; z: number }, count?: number): void {

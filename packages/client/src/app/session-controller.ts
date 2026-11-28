@@ -8,14 +8,13 @@ import { DevDrawer } from '../ui/dev-drawer.js';
 import { closeAgeBranchModal } from '../ui/age-branch-modal.js';
 import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
-import { ArchiveModal } from '../ui/archive-modal.js';
 import { MultiplayerSession } from './multiplayer-session.js';
 import { defaultRelayAddress } from '../ui/multiplayer-lobby.js';
 import { mountFlareWheel } from '../ui/flare-wheel.js';
 import { ObserverBar } from '../ui/observer-bar.js';
 import { PowerScoreboard } from '../ui/power-scoreboard.js';
 import { ProductionStrip } from '../ui/production-strip.js';
-import type { ArchiveEntry } from '../storage/match-archive.js';
+import type { ArchiveEntry, ArchiveMeta } from '../storage/match-archive.js';
 import { describeSkirmish, restoreSkirmishConfig, type SkirmishLaunchConfig } from '../ui/lobby-roster.js';
 import { SkirmishLobbyModal } from '../ui/skirmish-lobby.js';
 import { HomeScreen } from '../ui/home-screen.js';
@@ -29,6 +28,7 @@ import { invalidateCommands, resetHudForSession, updateHud } from './hud-control
 import { advanceWallConstruction, resetBattlefieldInput } from './input-controller.js';
 import { issueMinimapOrder } from './minimap-orders.js';
 import { MatchRecordings } from './match-recordings.js';
+import { captureArchiveMeta, restoreArchiveView, SaveLoadController, showRestoreProgress } from './save-load-controller.js';
 import { UnderAttackTracker } from './under-attack-tracker.js';
 
 // Cached models share CPU geometry and images across matches. Release their renderer-specific
@@ -175,7 +175,7 @@ export class SessionController {
     playSelectionSound(entity);
     updateHud();
   });
-  private readonly archive = new ArchiveModal({ onOpen: entry => this.openArchiveEntry(entry) });
+  private readonly archive = new SaveLoadController(this.recordings, entry => this.openArchiveEntry(entry));
   private readonly observer = new ObserverBar({
     onPlay: playing => {
       if (!this.playback) return;
@@ -202,7 +202,7 @@ export class SessionController {
     if (game.multiplayer) { this.openHome(); this.online.lobby.show(); return; }
     if (this.scenarioId) this.startScenario(this.scenarioId);
     else this.startMatch(this.currentMatchConfig);
-  }, () => this.openHome(), download => this.recordings.request('replay', download, message => this.postmatchModal.setSaveStatus(message)), () => {
+  }, () => this.openHome(), download => this.recordings.saveReplay(download, message => this.postmatchModal.setSaveStatus(message)), () => {
     game.readOnly = true;
     postToWorker({ type: 'set_viewer', playerId: -1 });
     this.syncObserver();
@@ -259,7 +259,7 @@ export class SessionController {
   constructor() {
     this.settings = mountSettingsMenu({
       onHome: () => this.openHome(),
-      onSave: () => this.quickSave(),
+      onSave: () => this.openSaveMenu(),
       onNewMatch: () => this.openLobby(),
       onMenuOpen: () => {
         this.menuPaused = !game.multiplayer && !this.playback && !game.matchEnded && this.currentSpeed > 0;
@@ -275,7 +275,8 @@ export class SessionController {
     this.home = new HomeScreen(document.getElementById('home-screen')!, {
       lobby: () => this.openLobby(),
       multiplayer: () => this.online.lobby.show(),
-      archive: () => this.archive.show(),
+      archive: () => this.openArchive(),
+      resumeSave: id => { void this.archive.load(id); },
       quickPlay: () => this.startMatch(this.currentMatchConfig),
       encyclopedia: (featuredCivId?: string) => {
         const requested = featuredCivId ?? this.currentMatchConfig.playerCivId;
@@ -330,9 +331,10 @@ export class SessionController {
     this.lobbyModal.show(this.currentMatchConfig);
   }
 
-  quickSave(): void {
-    if (!this.atHome && !game.readOnly && !game.multiplayer) this.recordings.request('save');
-  }
+  quickSave(): void { this.archive.quickSave(); }
+  quickLoad(): void { void this.archive.load(); }
+  openArchive(): void { this.archive.show(); }
+  openSaveMenu(): void { this.archive.show(true); }
 
   togglePowerScoreboard(): void {
     if (this.observer.isVisible()) this.observer.toggleRoster();
@@ -462,7 +464,8 @@ export class SessionController {
     this.changeView('archive-match');
     this.scenarioId = SANDBOX_SCENARIOS.find(s => s.id === entry.replay.mapTemplateId)?.id;
     this.devDrawer.setScenario(this.scenarioId ?? null);
-    this.launchWorkerSession({ type: 'init_replay', replay: entry.replay, resume: entry.kind === 'save' }, entry.name);
+    const restore = entry.kind === 'save' ? { camera: entry.camera, controlGroups: entry.controlGroups } : undefined;
+    this.launchWorkerSession({ type: 'init_replay', replay: entry.replay, resume: !!restore }, entry.name, restore);
     if (entry.kind === 'replay' && !this.homeRequested) this.playback = { endTick: entry.finalTick, speed: 1 };
   }
 
@@ -513,7 +516,7 @@ export class SessionController {
     document.getElementById('age-banner')?.remove();
   }
 
-  private launchWorkerSession(initMsg: SessionInit, label: string): void {
+  private launchWorkerSession(initMsg: SessionInit, label: string, restore?: ArchiveMeta): void {
     const reconnect = initMsg.type === 'init_lockstep' && initMsg.catchUpBundles !== undefined;
     const target = reconnect && game.multiplayer ? game.world?.cameraRig.target : undefined;
     const previousView = target && { x: target.x, z: target.z, selected: new Set(game.selectedIds) };
@@ -542,6 +545,7 @@ export class SessionController {
       : initMsg.type === 'init_replay' ? initMsg.replay.diplomacyLocked : false) ?? false;
 
     const fail = (message: string, initializing = !game.latestSnapshot) => {
+      this.recordings.clear();
       curtain?.dismiss();
       if (initializing) {
         game.worker?.terminate();
@@ -588,6 +592,12 @@ export class SessionController {
     worker.onmessage = ({ data: msg }: MessageEvent<WorkerToClientMsg>) => {
       if (worker !== game.worker) return;
       switch (msg.type) {
+        case 'capture_autosave':
+          postToWorker({ type: 'autosave_context', requestId: msg.requestId, meta: captureArchiveMeta() });
+          break;
+        case 'restore_progress':
+          showRestoreProgress(this.curtain, msg.done, msg.total);
+          break;
         case 'ready': {
           curtain?.rendering(msg.map, msg.snapshot, game.localPlayerId);
           const styles = new Set<ArchStyleId>();
@@ -609,7 +619,7 @@ export class SessionController {
               this.disposeWorld();
               this.presentView();
               resetHudForSession();
-              this.onReady(msg, label, previousView);
+              this.onReady(msg, label, previousView, restore);
               worldReady = true;
               if (deferredSnapshot) {
                 const pending = deferredSnapshot;
@@ -631,15 +641,7 @@ export class SessionController {
           applySnapshot(msg);
           break;
         case 'replay':
-          // MatchRecordings owns positive IDs. A diagnostic ID encodes the divergence tick.
-          if (msg.requestId !== undefined && msg.requestId < 0) {
-            const url = URL.createObjectURL(new Blob([JSON.stringify(msg.replay)], { type: 'application/json' }));
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `desync-tick-${-msg.requestId - 1}.json`;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-          } else void this.recordings.receive(msg.replay, msg.requestId);
+          this.recordings.receive(msg.replay, msg.requestId);
           break;
         case 'lockstep_catchup':
           this.online.catchUp(msg.done, msg.total);
@@ -730,7 +732,7 @@ export class SessionController {
   }
 
   private onReady(msg: Extract<WorkerToClientMsg, { type: 'ready' }>, label: string,
-    previousView?: { x: number; z: number; selected: ReadonlySet<number> }): void {
+    previousView?: { x: number; z: number; selected: ReadonlySet<number> }, restore?: ArchiveMeta): void {
     const { map, snapshot } = msg;
     game.currentMap = map;
     game.latestSnapshot = snapshot;
@@ -751,6 +753,7 @@ export class SessionController {
       if (openingSelection) game.selectedIds.add(openingSelection.id);
       world.cameraRig.focusOnTile(focus ? focus.x / MILLI_TILE : map.width / 2, focus ? focus.y / MILLI_TILE : map.height / 2);
     }
+    if (restore) restoreArchiveView(restore, snapshot);
     world.syncSnapshot(snapshot, game.selectedIds);
     this.handleMatchEvents(snapshot, msg.analytics);
     this.scoreboard.sync(snapshot);
@@ -761,10 +764,10 @@ export class SessionController {
     const mapName = scenarioMeta?.name ?? registry.mapTemplates.get(map.templateId)?.displayName ?? map.templateId;
     document.getElementById('map-name')!.textContent = mapName;
     document.getElementById('map-scale')!.textContent = `${map.width} × ${map.height}`;
-    showToast(label);
+    showToast(restore && !game.matchEnded ? `${label} · 已暂停，按 P 继续` : label);
     dismissBootSplash();
     if (game.multiplayer) this.displaySpeed(this.currentSpeed);
-    else this.setSpeed(this.playback || game.matchEnded ? 0 : 1);
+    else this.setSpeed(restore || this.playback || game.matchEnded ? 0 : 1);
     if (debugOverlaysEnabled(this.devDrawer.getOverlayOptions())) postToWorker({ type: 'set_debug_overlays', enabled: true });
   }
 }

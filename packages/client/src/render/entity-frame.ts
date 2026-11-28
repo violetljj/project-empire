@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FogState, type MapDocument, type PlayerHudState } from '@empire/contracts';
 import type { EntityVisualNode } from './entity-visual-node.js';
-import type { RenderBudget } from './render-budget.js';
+import { EntityVisibility, type RenderBudget } from './render-budget.js';
 import type { TerrainRig } from './terrain-builder.js';
 import type { SeasonVisuals } from './season-visuals.js';
 import type { SelectionRings } from './selection-rings.js';
@@ -17,11 +17,11 @@ export function hoverColor(ownerId: number, viewerPlayerId: number, players: Pla
   return stance === 'ally' ? 0x67d4c8 : stance === 'neutral' ? 0xc4d0b0 : 0xe8a58d;
 }
 
-/** Interpolate world position every frame; sample distant skeletal poses at half rate. */
+/** Interpolate moving shadow casters every frame and sample visible poses by screen size. */
 export class EntityFrame {
   private readonly rendered: EntityVisualNode[] = [];
   private readonly hoverMaterials = new Map<number, THREE.Mesh['material']>();
-  private parity = 0;
+  private phase = 0;
   private alpha = 0;
   private elapsed = 0;
   private frameDt = 0;
@@ -40,7 +40,7 @@ export class EntityFrame {
     this.gameDt = gameDt;
     this.cull = cull;
     if (cull) this.clear();
-    this.parity ^= 1;
+    this.phase = (this.phase + 1) % 6; // Both two-frame and three-frame cohorts repeat here.
     this.seasons = seasons;
     const ice = seasons?.iceCover ?? 0;
     this.iceChanged = this.ice !== ice;
@@ -76,8 +76,10 @@ export class EntityFrame {
     if (this.cull) {
       const armed = entity.turretUpgrade || entity.pendingTurretUpgrade;
       const height = node.modelHeight + (armed ? 1.6 : node.building ? .9 : 0);
-      root.visible = node.fog.state !== FogState.UNEXPLORED && this.budget.contains(targetPos, node.cullRadius, height);
-      node.inView = root.visible && this.budget.containsPose(targetPos, node.cullRadius, height);
+      const visibility = node.fog.state === FogState.UNEXPLORED ? EntityVisibility.Hidden :
+        this.budget.visibility(targetPos, node.cullRadius, height);
+      root.visible = visibility !== EntityVisibility.Hidden;
+      node.inView = visibility === EntityVisibility.InView;
       if (root.visible) this.rendered.push(node);
     }
     if (!node.inView && wasInView) motion.hidePose();
@@ -118,14 +120,13 @@ export class EntityFrame {
       }
       node.onIce = onIce;
     }
-    let footstep: boolean | undefined;
-    if (node.inView) {
-      const due = !this.budget.distant || (entity.id & 1) === this.parity;
-      if (motion.animated) footstep = motion.frame(entity, distance, this.frameDt, this.gameDt, normal, due);
-      const resourceMoved = node.resource?.frame(this.gameDt, this.elapsed, visible, due);
-      const buildingMoved = node.building?.frame(this.gameDt, visible);
-      if (footstep !== undefined || resourceMoved || buildingMoved) root.invalidateMatrix();
-    }
+    if (!node.inView) return false;
+    const due = !this.budget.distant ||
+      (entity.id + this.phase) % this.budget.poseStride(node.cullRadius, node.modelHeight) === 0;
+    const footstep = motion.animated ? motion.frame(entity, distance, this.frameDt, this.gameDt, normal, due) : undefined;
+    const resourceMoved = node.resource?.frame(this.gameDt, this.elapsed, visible, due);
+    const buildingMoved = node.building?.frame(this.gameDt, visible);
+    if (footstep !== undefined || resourceMoved || buildingMoved) root.invalidateMatrix();
     node.evolution?.frame(this.gameDt);
     node.surface.frame(this.gameDt);
     return footstep === true && visible && !node.waterborne;

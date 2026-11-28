@@ -5,6 +5,8 @@ export type GraphicsQuality = GamePreferences['graphicsQuality'];
 export interface QualityProfile {
   /** Upper pixel-ratio cap (never supersamples above native DPR). */
   maxPixelRatio: number;
+  /** Fraction of the allocated beauty target used before compositing to the full viewport. */
+  renderScale: number;
   /** Shadow map resolution (0 disables shadows completely). */
   shadowSize: number;
   /** Soft shadow filter penumbra radius in shadow texels. */
@@ -30,6 +32,7 @@ export interface QualityProfile {
 export const QUALITY_PROFILES: Record<GraphicsQuality, Readonly<QualityProfile>> = {
   low: {
     maxPixelRatio: 0.78,
+    renderScale: 1,
     shadowSize: 0,
     shadowRadius: 0,
     shadowIntervalMs: 0,
@@ -43,9 +46,10 @@ export const QUALITY_PROFILES: Record<GraphicsQuality, Readonly<QualityProfile>>
   },
   medium: {
     maxPixelRatio: 1.0,
+    renderScale: 1,
     shadowSize: 1536,
     shadowRadius: 2.3,
-    shadowIntervalMs: 100,
+    shadowIntervalMs: 160,
     composer: true,
     msaa: false,
     ssao: false,
@@ -55,10 +59,11 @@ export const QUALITY_PROFILES: Record<GraphicsQuality, Readonly<QualityProfile>>
     reflectionsIntervalSec: 0.25,
   },
   high: {
-    maxPixelRatio: 1.25,
-    shadowSize: 2560,
+    maxPixelRatio: 1.0,
+    renderScale: 1,
+    shadowSize: 2048,
     shadowRadius: 3.1,
-    shadowIntervalMs: 66,
+    shadowIntervalMs: 120,
     composer: true,
     msaa: true,
     ssao: true,
@@ -68,10 +73,11 @@ export const QUALITY_PROFILES: Record<GraphicsQuality, Readonly<QualityProfile>>
     reflectionsIntervalSec: 1 / 8,
   },
   ultra: {
-    maxPixelRatio: 2.0,
-    shadowSize: 4096,
+    maxPixelRatio: 1.5,
+    renderScale: 1,
+    shadowSize: 3072,
     shadowRadius: 3.2,
-    shadowIntervalMs: 33,
+    shadowIntervalMs: 66,
     composer: true,
     msaa: true,
     ssao: true,
@@ -116,39 +122,27 @@ export function detectHardwareQuality(gl: WebGLRenderingContext | WebGL2Renderin
 export function resolveQualityProfile(quality: GraphicsQuality, reliefTier: 0 | 1 | 2): QualityProfile {
   const base = QUALITY_PROFILES[quality];
   if (reliefTier === 0) return { ...base };
-  if (reliefTier === 1) {
-    return {
-      ...base,
-      maxPixelRatio: Math.max(0.68, Math.round(base.maxPixelRatio * 0.86 * 100) / 100),
-      shadowIntervalMs: base.shadowIntervalMs ? Math.round(base.shadowIntervalMs * 1.6) : 0,
-      bloom: false,
-      grassScale: Math.round(base.grassScale * 0.65 * 100) / 100,
-      motes: false,
-      reflectionsIntervalSec: base.reflectionsIntervalSec ? base.reflectionsIntervalSec * 1.8 : 0,
-    };
-  }
+  const strong = reliefTier === 2;
   return {
     ...base,
-    maxPixelRatio: Math.max(0.62, Math.round(base.maxPixelRatio * 0.74 * 100) / 100),
-    shadowIntervalMs: base.shadowIntervalMs ? Math.round(base.shadowIntervalMs * 2.3) : 0,
-    msaa: false,
+    // DPR, MSAA, shadow size and composer topology belong to the manual preset.
+    renderScale: base.composer ? (strong ? 0.74 : 0.86) : 1,
+    shadowIntervalMs: Math.round(base.shadowIntervalMs * (strong ? 2.8 : 1.8)),
     ssao: false,
     bloom: false,
-    grassScale: Math.round(base.grassScale * 0.32 * 100) / 100,
+    grassScale: base.grassScale * (strong ? 0.2 : 0.55),
     motes: false,
-    reflectionsIntervalSec: 0,
+    reflectionsIntervalSec: base.reflectionsIntervalSec * (strong ? 4 : 1.8),
   };
 }
 
-/**
- * Hysteresis-guarded dynamic frame-time governor.
- * Smoothly relieves GPU load during sustained dips (< 29 FPS for 2.2s) and recovers
- * once headroom returns (> 54 FPS for 4.5s), eliminating embedded-browser stutter without flicker.
- */
+/** Observe only presented gameplay frames. Relief and recovery advance one tier at a time. */
 export class PerfGovernor {
   private _tier: 0 | 1 | 2 = 0;
-  private emaMs = 16.67;
-  private warmupSec = 3.0;
+  private emaMs = 0;
+  private spikeRate = 0;
+  private consecutiveSpikes = 0;
+  private settleSec = 0;
   private slowSec = 0;
   private fastSec = 0;
 
@@ -158,44 +152,41 @@ export class PerfGovernor {
 
   reset(): void {
     this._tier = 0;
-    this.emaMs = 16.67;
-    this.warmupSec = 3.0;
+    this.emaMs = 0;
+    this.spikeRate = 0;
+    this.consecutiveSpikes = 0;
+    this.settleSec = 0;
     this.slowSec = 0;
     this.fastSec = 0;
   }
 
   /** Feed real frame delta; returns true only when relief tier actually changes. */
   sample(dtSec: number, active: boolean): boolean {
-    if (!active || dtSec <= 0 || dtSec > 0.14) return false;
-    if (this.warmupSec > 0) {
-      this.warmupSec -= dtSec;
+    if (!active || !(dtSec > 0)) return false;
+    const dt = Math.min(dtSec, 0.12);
+    const ms = dt * 1000;
+    const spike = ms > 40;
+    if (this.emaMs === 0) this.emaMs = ms;
+    this.emaMs += (ms - this.emaMs) * 0.1;
+    // A frame-counted EMA estimates the proportion of spikes even if long and short frames alternate.
+    this.spikeRate += (Number(spike) - this.spikeRate) / 24;
+    this.consecutiveSpikes = spike ? this.consecutiveSpikes + 1 : 0;
+    const underPressure = ms > 25 || this.emaMs > 25 || this.spikeRate > 0.18;
+    this.slowSec = underPressure ? this.slowSec + dt : 0;
+    this.fastSec = !spike && this.emaMs < 1000 / 58 ? this.fastSec + dt : 0;
+    this.settleSec = Math.max(0, this.settleSec - dt);
+
+    if (this._tier < 2 && this.settleSec === 0 && (this.slowSec >= 1.5 || this.consecutiveSpikes >= 3)) {
+      this._tier = this._tier === 0 ? 1 : 2;
+      this.settleSec = 0.75;
+    } else if (this._tier > 0 && this.fastSec >= 8) {
+      this._tier = this._tier === 2 ? 1 : 0;
+    } else {
       return false;
     }
-    const ms = dtSec * 1000;
-    this.emaMs = this.emaMs * 0.9 + ms * 0.1;
-
-    if (this.emaMs > 34) {
-      this.slowSec += dtSec;
-      this.fastSec = 0;
-      if (this.slowSec >= 2.2 && this._tier < 2) {
-        this._tier = (this._tier + 1) as 0 | 1 | 2;
-        this.slowSec = 0;
-        this.warmupSec = 1.5;
-        return true;
-      }
-    } else if (this.emaMs < 18.5) {
-      this.fastSec += dtSec;
-      this.slowSec = 0;
-      if (this.fastSec >= 4.5 && this._tier > 0) {
-        this._tier = (this._tier - 1) as 0 | 1 | 2;
-        this.fastSec = 0;
-        this.warmupSec = 2.0;
-        return true;
-      }
-    } else {
-      this.slowSec = Math.max(0, this.slowSec - dtSec * 0.5);
-      this.fastSec = Math.max(0, this.fastSec - dtSec * 0.5);
-    }
-    return false;
+    this.consecutiveSpikes = 0;
+    this.slowSec = 0;
+    this.fastSec = 0;
+    return true;
   }
 }

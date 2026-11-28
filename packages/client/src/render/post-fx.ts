@@ -276,6 +276,76 @@ class SelectiveBloom extends Pass {
   }
 }
 
+/** Present a smaller region of the existing HDR buffer on the entire canvas. */
+class ReliefOutput extends Pass {
+  private readonly uniforms;
+  readonly material: THREE.ShaderMaterial;
+  private readonly quad: FullScreenQuad;
+
+  constructor(camera: THREE.Camera, focus: THREE.Vector3, vision: THREE.DataTexture, fullyVisible: THREE.IUniform<boolean>) {
+    super();
+    this.enabled = this.needsSwap = false;
+    this.uniforms = { beauty: { value: null as THREE.Texture | null }, depth: { value: null as THREE.DepthTexture | null },
+      region: { value: new THREE.Vector2(1, 1) }, vision: { value: vision }, fullyVisible, focus: { value: focus },
+      invProjection: { value: camera.projectionMatrixInverse }, viewToWorld: { value: camera.matrixWorld } };
+    this.material = new THREE.ShaderMaterial({
+      name: 'Upscaled battlefield grade', uniforms: this.uniforms, depthTest: false, depthWrite: false,
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+      fragmentShader: `varying vec2 vUv;
+        uniform vec2 region;
+        uniform sampler2D beauty, depth, vision;
+        uniform mat4 invProjection, viewToWorld;
+        uniform vec3 focus;
+        uniform bool fullyVisible;
+        void main() {
+          vec2 size = vec2(textureSize(beauty, 0));
+          vec2 sampleUv = clamp(vUv * region, .5 / size, region - .5 / size);
+          vec4 base = texture2D(beauty, sampleUv);
+          float d = texture2D(depth, sampleUv).r;
+          gl_FragColor = base;
+          if (d < .9999) {
+            // Unproject using full-screen coordinates: the reduced region still covers the whole camera.
+            vec4 p = invProjection * vec4(vUv * 2. - 1., d * 2. - 1., 1.);
+            vec2 fogUv = (viewToWorld * p).xz / (p.w * vec2(textureSize(vision, 0)));
+            vec4 edge = texture2D(vision, fogUv);
+            float vis = any(lessThan(fogUv, vec2(0.))) || any(greaterThanEqual(fogUv, vec2(1.))) ? 0. :
+              fullyVisible ? 1. : smoothstep(.14, .88, edge.b) * smoothstep(.16, .58, edge.a);
+            float light = max(0., dot(base.rgb, vec3(.2126,.7152,.0722)));
+            float tone = light / (.52 + light);
+            float peak = max(base.r, max(base.g, base.b));
+            float chroma = (peak - min(base.r, min(base.g,base.b))) / max(.02, peak);
+            float mids = smoothstep(.08,.38,tone) * (1. - smoothstep(.72,.96,tone));
+            vec3 color = mix(vec3(light), base.rgb, 1. + .08 * mids * (1. - chroma));
+            color *= mix(vec3(.90,.955,1.075), vec3(1.035,1.01,.97), smoothstep(.10,.62,tone));
+            color *= .97 + .32 * smoothstep(.12,.60,tone) - .24 * smoothstep(.68,.98,tone);
+            float focusDepth = dot(viewToWorld[3].xyz - focus, viewToWorld[2].xyz);
+            float haze = .075 * smoothstep(1., 24., -p.z / p.w - focusDepth);
+            color = mix(color, mix(vec3(.22,.42,.68), vec3(1.06,.95,.76), smoothstep(.26,.80,tone)) * (.25+.72*light), haze);
+            vec2 edgeUv = vUv * 2. - 1.;
+            color *= 1. - .032 * smoothstep(.34,1.74,dot(edgeUv,edgeUv));
+            gl_FragColor.rgb = mix(base.rgb, max(color, vec3(0.)), vis);
+          }
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.quad = new FullScreenQuad(this.material);
+  }
+
+  override render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget): void {
+    this.uniforms.beauty.value = read.texture;
+    this.uniforms.depth.value = read.depthTexture;
+    this.uniforms.region.value.set(read.viewport.z / read.width, read.viewport.w / read.height);
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(null);
+    this.quad.render(renderer);
+    renderer.autoClear = autoClear;
+  }
+
+  override dispose(): void { this.material.dispose(); this.quad.dispose(); }
+}
+
 export class PostFx {
   private linkedPrograms?: LinkedProgramWarmup;
   private composerEnabled = true;
@@ -284,6 +354,9 @@ export class PostFx {
   private readonly composer?: EffectComposer;
   private readonly selective?: SelectiveBloom;
   private readonly grade?: SsaoGradePass;
+  private readonly relief?: ReliefOutput;
+  private reliefProgramReady = false;
+  private renderScale = 1;
   private readonly view = new THREE.Matrix4();
   private readonly projection = new THREE.Matrix4();
   private readonly drawingSize = new THREE.Vector2();
@@ -324,13 +397,30 @@ export class PostFx {
     this.composer.addPass(new RenderPass(scene, camera));
     this.composer.addPass(this.selective);
     this.composer.addPass(this.grade);
+    this.relief = new ReliefOutput(camera, focus, fogTexture, fullyVisible);
+    this.composer.addPass(this.relief);
   }
 
   applyGraphicsQuality(quality: GamePreferences['graphicsQuality']): void {
     this.applyProfile(QUALITY_PROFILES[quality]);
   }
 
-  applyProfile(profile: QualityProfile): void {
+  applyProfile(profile: QualityProfile, allowRebuild = true): void {
+    this.renderScale = profile.renderScale;
+    if (this.selective) {
+      this.selective.enabled = profile.bloom;
+      if (!profile.bloom) this.selective.halo.value = null;
+    }
+    if (this.grade && this.relief) {
+      this.relief.enabled = this.renderScale < 1;
+      this.grade.enabled = !this.relief.enabled;
+    }
+    if (!allowRebuild) {
+      // Disabling SsaoGradePass through setAoEnabled disposes its AO surface.
+      // Skip that entire pass while under pressure and keep its GPU storage for recovery.
+      this.updateBeautyViewport();
+      return;
+    }
     const nativeDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
     const ratio = Math.max(0.5, Math.min(nativeDpr, profile.maxPixelRatio));
     this.composerEnabled = profile.composer;
@@ -372,10 +462,6 @@ export class PostFx {
       this.displayAA = undefined;
     }
     this.grade?.setAoEnabled(profile.ssao);
-    if (this.selective) {
-      this.selective.enabled = profile.bloom;
-      if (!profile.bloom) this.selective.halo.value = null;
-    }
     const size = this.renderer.getSize(this.drawingSize);
     this.resize(size.x, size.y);
     if (this.selective?.enabled && this.composerEnabled) {
@@ -389,6 +475,12 @@ export class PostFx {
 
   /** Queue imminent variants with the same lights and output encoding as their first real draw. */
   compileBeauty(object: THREE.Object3D): void {
+    if (this.relief && !this.reliefProgramReady) {
+      const warmup = new THREE.Mesh(new THREE.BufferGeometry(), this.relief.material);
+      this.compilePass(warmup, new THREE.Scene(), null);
+      warmup.geometry.dispose();
+      this.reliefProgramReady = true;
+    }
     const beauty = this.composerEnabled && this.composer ? this.composer.readBuffer : null;
     this.compilePass(object, this.scene, beauty);
   }
@@ -455,10 +547,21 @@ export class PostFx {
   resize(width: number, height: number): void {
     const scale = this.composerEnabled ? this.renderer.getPixelRatio() : 0;
     this.composer?.setSize(Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)));
+    this.updateBeautyViewport();
     this.backdrop?.dispose();
     this.backdrop = undefined;
     this.presentMaterial.uniforms.frame!.value = null;
     this.nextCapture = 0;
+  }
+
+  private updateBeautyViewport(): void {
+    const target = this.composer?.readBuffer;
+    if (!target) return;
+    const w = Math.max(1, Math.round(target.width * this.renderScale));
+    const h = Math.max(1, Math.round(target.height * this.renderScale));
+    target.viewport.set(0, 0, w, h);
+    target.scissor.copy(target.viewport);
+    target.scissorTest = this.renderScale < 1;
   }
 
   dispose(): void {
@@ -469,6 +572,7 @@ export class PostFx {
     this.presentQuad.dispose();
     this.selective?.dispose();
     this.grade?.dispose();
+    this.relief?.dispose();
     this.composer?.dispose();
   }
 }

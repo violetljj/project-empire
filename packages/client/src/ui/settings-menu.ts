@@ -1,5 +1,5 @@
 import { game, sound } from '../app/game-state.js';
-import { getGamePreferences, resetGamePreferences, subscribeGamePreferences, updateGamePreferences } from '../app/game-preferences.js';
+import { getGamePreferences, getRightDragMode, resetGamePreferences, subscribeGamePreferences, updateGamePreferences } from '../app/game-preferences.js';
 import { isVoiceLanguage } from '../audio/reverb-bus.js';
 import { campaignDialog } from './campaign-heraldry.js';
 import { hudIcon } from './svg-icons.js';
@@ -45,6 +45,7 @@ function audioControlsMarkup(prefix: string): string {
 const choices = {
   graphicsQuality: [['low', '低（核显流畅）'], ['medium', '中（均衡省电）'], ['high', '高（推荐画质）'], ['ultra', '极致（高分渲染）']],
   healthBars: [['smart', '智能受伤显示'], ['always', '始终显示'], ['selected', '仅选中显示']],
+  rightDragMode: [['pan', '右键拖动视角（Shift+右键展阵）'], ['formation', '右键拉线展阵（空选拖视角）']],
   autosaveMinutes: [[0, '关闭'], [3, '每 3 分钟'], [5, '每 5 分钟'], [10, '每 10 分钟']],
   uiScale: [[90, '紧凑 90%'], [100, '标准 100%'], [110, '舒适 110%']],
 } as const;
@@ -98,7 +99,10 @@ function bindGamePreferences(host: HTMLElement): void {
   }
   const sync = () => {
     const prefs = getGamePreferences();
-    for (const key of selectKeys) host.querySelector<HTMLSelectElement>(`#sp-${key}`)!.value = String(prefs[key]);
+    for (const key of selectKeys) {
+      const value = key === 'rightDragMode' ? getRightDragMode() : prefs[key];
+      host.querySelector<HTMLSelectElement>(`#sp-${key}`)!.value = String(value);
+    }
     for (const key of rangeKeys) {
       const el = host.querySelector<HTMLInputElement>(`#sp-${key}`)!;
       el.value = String(prefs[key]);
@@ -226,6 +230,7 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
         ${switchRow('motion', '减弱动效')}${switchRow('showFps', '显示实时帧率 FPS')}
       </section>
       <section role="tabpanel" id="sp-page-controls" aria-labelledby="sp-tab-controls" hidden>
+        ${selectRow('rightDragMode', '右键拖动')}
         ${rangeRow('panSpeed', '镜头平移速度')}${rangeRow('zoomSensitivity', '滚轮缩放灵敏度')}
         ${switchRow('edgeScroll', '屏幕边缘滚屏')}${switchRow('preferMilitary', '拖框优先选中军团')}
       </section>

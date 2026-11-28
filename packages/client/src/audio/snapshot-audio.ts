@@ -323,7 +323,7 @@ export class SnapshotAudio {
       else if (event.type === 'under_attack' && event.playerId === snapshot.viewerPlayerId) attack = true;
       else if (event.type === 'tactical_callout' && event.kind === 'wall_breach' && visible(snapshot, event)) breach = true;
       else if (event.type === 'entity_died' && definitions.get(event.defId)?.tags.includes('wall') &&
-          (event.ownerId === snapshot.viewerPlayerId || visible(snapshot, event))) breach = true;
+          event.ownerId === snapshot.viewerPlayerId) breach = true;
       else continue;
       latest = Math.max(latest, event.tick);
     }

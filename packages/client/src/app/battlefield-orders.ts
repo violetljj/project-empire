@@ -3,6 +3,7 @@ import type { GatherVoiceTask } from '../audio/sound-engine.js';
 import type { WorldRenderer } from '../render/world-renderer.js';
 import { isFemaleVillager } from '../render/villager-gender.js';
 import { ageAdvanceIssue } from '../ui/age-branch-modal.js';
+import { canBoardCarrier, canRallyFrom, isThreateningWildlife, monkInteraction } from '../ui/battlefield-cursors.js';
 import type { DevDrawer } from '../ui/dev-drawer.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { pickEntityAtScreen } from './battlefield-picking.js';
@@ -164,7 +165,25 @@ function landmarkBuilders(snapshot: RenderSnapshot, owner: PlayerHudState, def: 
   return nearest ? [nearest] : [];
 }
 
-// A brush, attack-move or placement order consumes the primary click before drag selection starts.
+function setRallyPoint(selection: EntityRenderState[], ground: Vec2i | null, hit: EntityRenderState | null, world: WorldRenderer): boolean {
+  if (game.readOnly || game.matchEnded || game.latestSnapshot?.viewerPlayerId !== game.localPlayerId) return false;
+  const map = game.currentMap;
+  // The roof of an edge building can project beyond the last terrain tile.
+  const onMap = ground && (!map || (ground.x >= 0 && ground.y >= 0 &&
+    ground.x < map.width * MILLI_TILE && ground.y < map.height * MILLI_TILE));
+  const target = onMap ? ground : hit && { x: hit.x, y: hit.y };
+  if (!target) return false;
+  const producers = selection.filter(e => canRallyFrom(e, registry.getEntity(e.defId), game.localPlayerId));
+  const lead = producers[0];
+  if (!lead) return false;
+  sendCommand({ type: 'set_rally', playerId: game.localPlayerId, buildingIds: producers.map(e => e.id),
+    target, targetEntityId: hit?.id });
+  playUnitOrderSound(lead, 'move');
+  world.spawnOrderPulse(target.x / MILLI_TILE, target.y / MILLI_TILE, 0xf6e05e);
+  return true;
+}
+
+// A pending order consumes the primary click before drag selection starts.
 export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): boolean {
   const { currentMap } = game;
   if (game.flareMode) {
@@ -175,6 +194,14 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   const attackOrder = game.attackOrder;
   if (attackOrder) {
     const target = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
+    if (attackOrder === 'set_rally') {
+      const hit = pickEntityAtScreen(ev.clientX, ev.clientY, rect);
+      if (!setRallyPoint(getSelectedEntities(), target, hit, world)) return true;
+      if (!ev.shiftKey) setAttackOrder(null);
+      invalidateCommands();
+      updateHud();
+      return true;
+    }
     if (attackOrder === 'land_transport') {
       if (!target || !isLandingGround(currentMap, target, true)) {
         showToast('请选择陆地或浅滩作为登陆点', 'warn');
@@ -293,16 +320,8 @@ function relationTo(ownerId: number) {
 }
 
 function passengersFor(sel: EntityRenderState[], target: EntityRenderState): EntityRenderState[] {
-  const wall = target.defId === 'stone_wall';
-  if ((!wall && target.kind !== 'unit') || target.ownerId !== game.localPlayerId) return [];
-  const carrier = registry.getEntity(target.defId).garrison;
-  if (!carrier) return [];
-  return sel.filter(e => {
-    if (e.ownerId !== target.ownerId || e.kind !== 'unit' || e.action === 'dead' || e.id === target.id || e.mountedOnWallId !== undefined) return false;
-    const tags = registry.getEntity(e.defId).tags;
-    if (wall && (!tags.includes('archer') || tags.some(tag => ['cavalry', 'camel', 'siege'].includes(tag)))) return false;
-    return !tags.includes('ship') && tags.some(tag => carrier.allowedTags.includes(tag));
-  });
+  const targetDef = registry.getEntity(target.defId);
+  return sel.filter(e => canBoardCarrier(e, registry.getEntity(e.defId), target, targetDef));
 }
 
 function seatCapacity(target: EntityRenderState): number {
@@ -359,7 +378,6 @@ export function updateCivicHover(): void {
 }
 
 export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): void {
-  if (game.readOnly || game.matchEnded || game.latestSnapshot?.viewerPlayerId !== game.localPlayerId) return;
   if (game.flareMode) { setFlareMode(false); return; }
   if (game.pendingBuildDefId || game.attackOrder) {
     if (game.pendingPlacement?.advance) devDrawer.cancelBrush();
@@ -374,26 +392,18 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     devDrawer.cancelBrush();
     return;
   }
+  if (game.readOnly || game.matchEnded || game.latestSnapshot?.viewerPlayerId !== game.localPlayerId) return;
 
   const sel = getSelectedEntities().filter((e) => e.ownerId === game.localPlayerId);
   if (sel.length === 0) return;
 
-  const targetEntity = pickEntityAtScreen(ev.clientX, ev.clientY);
+  const targetEntity = pickEntityAtScreen(ev.clientX, ev.clientY, rect);
   const targetMilli = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
-  if (!targetMilli) return;
-
   if (sel.every((e) => e.kind === 'building')) {
-    sendCommand({
-      type: 'set_rally',
-      playerId: game.localPlayerId,
-      buildingIds: sel.map((e) => e.id),
-      target: targetMilli,
-      targetEntityId: targetEntity?.id,
-    });
-    playUnitOrderSound(sel[0]!, 'move');
-    world.spawnOrderPulse(targetMilli.x / MILLI_TILE, targetMilli.y / MILLI_TILE, 0xf6e05e);
+    setRallyPoint(sel, targetMilli, targetEntity, world);
     return;
   }
+  if (!targetMilli) return;
 
   let units = sel.filter((e) => e.kind === 'unit');
   const landingPoint = targetEntity ? { x: targetEntity.x, y: targetEntity.y } : targetMilli;
@@ -407,8 +417,9 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   const lead = units[0];
   if (!lead) return;
   const unitIds = units.map(e => e.id);
+  const threat = targetEntity && isThreateningWildlife(targetEntity, registry.getEntity(targetEntity.defId));
 
-  if (targetEntity) {
+  if (targetEntity && !threat) {
     const order = civicOrder(units, targetEntity, ev.shiftKey);
     if (order === 'garrison') {
       const seats = seatCapacity(targetEntity) - (targetEntity.garrisonCount ?? 0);
@@ -453,10 +464,20 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       }
       return;
     }
+    // Healing and relic retrieval both use the simulation's targeted gather order.
+    const monks = units.filter(e => monkInteraction(e, registry.getEntity(e.defId), targetEntity, tDef, false));
+    if (monks.length) {
+      const ids = monks.map(e => e.id);
+      if (!ev.shiftKey) cancelWallConstruction(ids);
+      sendCommand({ type: 'gather', playerId: game.localPlayerId, entityIds: ids, resourceEntityId: targetEntity.id, queued: ev.shiftKey });
+      sound.playMonkChant();
+      world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, tDef.tags.includes('relic') ? 0xf6e05e : 0x65d39a);
+      return;
+    }
   }
 
   if (!ev.shiftKey) cancelWallConstruction(unitIds);
-  if (targetEntity && targetEntity.ownerId >= 0 && targetEntity.ownerId !== game.localPlayerId && !relationTo(targetEntity.ownerId).friendly) {
+  if (targetEntity && (threat || (targetEntity.ownerId >= 0 && targetEntity.ownerId !== game.localPlayerId && !relationTo(targetEntity.ownerId).friendly))) {
     sendCommand({
       type: 'attack_target',
       playerId: game.localPlayerId,

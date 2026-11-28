@@ -442,11 +442,27 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
     }
 
     case 'set_rally': {
+      if (!engine.nav.inBounds(milliToTile(cmd.target.x), milliToTile(cmd.target.y))) return;
+      const target = cmd.targetEntityId === undefined ? undefined : engine.entities.get(cmd.targetEntityId);
+      let targetId: EntityId | undefined;
+      if (target && target.action !== 'dead' && !isInsideGarrison(target)) {
+        const owner = engine.players.get(target.ownerId);
+        const ally = owner && getStance(player, owner.playerId) === 'ally' && getStance(owner, player.playerId) === 'ally';
+        const tx = milliToTile(target.x), ty = milliToTile(target.y);
+        const visible = state.flags.revealMode === 'visible' || engine.fog.isTileVisibleForPlayer(player.playerId, tx, ty);
+        const def = engine.getDefForEntity(target);
+        // The map remembers stationary landmarks and resources. A moving target requires current sight.
+        const stationary = def.kind !== 'unit' && (!def.wildlifeBehavior || target.resourceFelled);
+        const explored = state.flags.revealMode !== 'normal' || engine.fog.getPlayerGrid(player.playerId)[engine.nav.index(tx, ty)];
+        if (ally || ((visible || (stationary && explored)) && isEntityVisible(engine, player, target))) targetId = target.id;
+      }
       for (const bid of cmd.buildingIds) {
         const b = engine.entities.get(bid);
-        if (!b || b.ownerId !== cmd.playerId || b.action === 'dead') continue;
-        b.rallyPoint = { x: cmd.target.x, y: cmd.target.y };
-        b.rallyTargetEntityId = cmd.targetEntityId;
+        if (!b || b.ownerId !== cmd.playerId || !b.isComplete || b.action === 'dead') continue;
+        const def = engine.getDefForEntity(b);
+        if (def.kind !== 'building' || !(def.production?.trainableIds.length || def.tags.includes('castle'))) continue;
+        b.rallyPoint = { ...cmd.target };
+        b.rallyTargetEntityId = targetId;
       }
       break;
     }

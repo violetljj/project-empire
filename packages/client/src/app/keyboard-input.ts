@@ -13,6 +13,22 @@ export function bindKeyboardInput(session: SessionController): void {
   const { devDrawer, lobbyModal, techTreeModal } = session;
   const showHelp = mountHotkeyHelp();
   window.addEventListener('keydown', (ev) => {
+    const archiveKey = !ev.shiftKey && !ev.altKey && !ev.metaKey &&
+      (ev.ctrlKey ? ev.code === 'KeyS' || ev.code === 'KeyL' : ev.code === 'F5' || ev.code === 'F8');
+    if (archiveKey) {
+      if (ev.defaultPrevented) return;
+      ev.preventDefault();
+      const editing = ev.target instanceof HTMLElement &&
+        (ev.target.matches('input,select,textarea') || ev.target.isContentEditable);
+      if (editing || ev.repeat || session.isModalOpen()) return;
+      if (ev.code === 'KeyL') session.openArchive();
+      else if (ev.code === 'F8') session.quickLoad();
+      else if (!session.atHome) {
+        if (ev.code === 'KeyS') session.openSaveMenu();
+        else session.quickSave();
+      }
+      return;
+    }
     if (ev.code === 'F9') {
       ev.preventDefault();
       if (!game.multiplayer) devDrawer.toggle();
@@ -69,11 +85,6 @@ export function bindKeyboardInput(session: SessionController): void {
     if (session.isModalOpen()) return;
 
     const plain = !ev.ctrlKey && !ev.altKey && !ev.metaKey;
-    if (ev.code === 'KeyS' && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
-      ev.preventDefault();
-      if (!ev.repeat && !game.multiplayer) session.quickSave();
-      return;
-    }
     if (plain && (ev.code === 'F1' || ev.key === '?')) {
       ev.preventDefault();
       if (!ev.repeat) showHelp();

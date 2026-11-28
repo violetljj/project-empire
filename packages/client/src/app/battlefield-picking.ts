@@ -1,35 +1,54 @@
-import { GAIA_PLAYER_ID, type EntityDef, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
+import { FogState, GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
+import { Vector3 } from 'three';
+import { isTreeResource } from '../render/cultural-scenery.js';
+import type { WorldRenderer } from '../render/world-renderer.js';
+import {
+  BATTLEFIELD_CURSORS, resolveBattlefieldCursor, type BattlefieldCursorContext, type BattlefieldCursorKey,
+} from '../ui/battlefield-cursors.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { ACTION_ZH, RESOURCE_ZH, roleName } from './entity-presentation.js';
-import { canvas, game, getSelectedEntities, registry } from './game-state.js';
-import { economicAction, isLandingGround, isLoadedTransport } from './naval-orders.js';
+import { canvas, game, registry } from './game-state.js';
+import { isLandingGround, isLoadedTransport } from './naval-orders.js';
 
-export function pickEntityAtScreen(clientX: number, clientY: number): EntityRenderState | null {
+const sample = new Vector3();
+const screenPoint = { x: 0, y: 0 };
+
+// Borrow the exact interpolated render anchor, including foundations and wall-top archers.
+// getEntityWorldPosition returns an owned copy. Keep the read-only node lookup confined here.
+function visualAnchor(world: WorldRenderer, id: number): Readonly<Vector3> | null {
+  const node = world['entityNodes'].get(id);
+  if (!node || node.fog.state === FogState.UNEXPLORED) return null;
+  return node.root.visible ? node.root.position : node.targetPos;
+}
+
+/** Borrowed screen coordinates, consumed immediately by marquee and double-click selection. */
+export function projectEntityAnchor(world: WorldRenderer, id: number, rect: DOMRect) {
+  const pos = visualAnchor(world, id);
+  return pos ? world.cameraRig.projectWorldToScreen(pos, rect, screenPoint) : null;
+}
+
+export function pickEntityAtScreen(clientX: number, clientY: number, rect: DOMRect): EntityRenderState | null {
   const { world, latestSnapshot } = game;
   if (!latestSnapshot || !world) return null;
-  const rect = canvas.getBoundingClientRect();
   let best: EntityRenderState | null = null;
-  let bestDistPx = 64;
-
-  for (const e of latestSnapshot.entities) {
-    const pos = world.getEntityWorldPosition(e.id);
+  let bestDistance = Infinity;
+  const entities = latestSnapshot.entities;
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i]!;
+    const pos = visualAnchor(world, e.id);
     if (!pos) continue;
-
-    const sampleHeights =
-      e.kind === 'building'
-        ? [0.6, 1.5]
-        : e.defId.includes('tree')
-          ? [0.5, 1.35]
-          : [0.45];
-
-    const hitRadius = e.kind === 'building' ? 62 : e.kind === 'resource' ? 38 : 30;
-    for (const hOff of sampleHeights) {
-      const p = pos.clone();
-      p.y += hOff;
-      const sp = world.cameraRig.projectWorldToScreen(p, rect);
-      const d = Math.hypot(sp.x - clientX, sp.y - clientY);
-      if (d < hitRadius && d < bestDistPx) {
-        bestDistPx = d;
+    const building = e.kind === 'building';
+    const tree = isTreeResource(e.defId);
+    const radius = building ? 62 : e.kind === 'resource' ? 38 : 30;
+    const n = building || tree ? 2 : 1;
+    for (let j = 0; j < n; j++) {
+      const height = building ? (j ? 1.5 : 0.6) : tree ? (j ? 1.35 : 0.5) : 0.45;
+      sample.set(pos.x, pos.y + height, pos.z);
+      world.cameraRig.projectWorldToScreen(sample, rect, screenPoint);
+      const dx = screenPoint.x - clientX, dy = screenPoint.y - clientY;
+      const distance = dx * dx + dy * dy;
+      if (distance < radius * radius && distance < bestDistance) {
+        bestDistance = distance;
         best = e;
       }
     }
@@ -37,141 +56,164 @@ export function pickEntityAtScreen(clientX: number, clientY: number): EntityRend
   return best;
 }
 
-export function contextualHover(hit: EntityRenderState, selected: readonly EntityRenderState[],
-  players: readonly PlayerHudState[], viewerId: number, defs: ReadonlyMap<string, EntityDef>, capacity?: number) {
-  const self = hit.ownerId === viewerId;
-  const viewer = players.find(p => p.playerId === viewerId), owner = players.find(p => p.playerId === hit.ownerId);
+const selected: EntityRenderState[] = [];
+const landingPoint = { x: 0, y: 0 };
+const badge = { entityId: -1, title: '', subtitle: '', accentColor: '' };
+let context: BattlefieldCursorContext | undefined;
+let lastCursorKey: BattlefieldCursorKey | undefined;
+let lastBadgeHit: EntityRenderState | null = null;
+let lastBadgePlayers: readonly PlayerHudState[] | undefined;
+let lastBadgeKey: BattlefieldCursorKey | undefined;
+let lastCapacity: number | undefined;
+let lastCanRepair = false;
+let lastOrder: BattlefieldCursorContext['order'];
+
+function setCursor(key: BattlefieldCursorKey): void {
+  if (key === lastCursorKey) return;
+  // The legacy targeting class sets crosshair !important.
+  canvas.style.setProperty('cursor', BATTLEFIELD_CURSORS[key], 'important');
+  lastCursorKey = key;
+}
+
+export function clearHoverFeedback(key: BattlefieldCursorKey = 'default'): void {
+  game.world?.setHoveredEntity(null);
+  game.currentHoverBadge = null;
+  lastBadgeHit = null;
+  setCursor(key);
+}
+
+function canOfferRepair(ctx: BattlefieldCursorContext, hit: EntityRenderState): boolean {
+  if (hit.hp >= hit.maxHp) return false;
+  for (const e of ctx.selected) {
+    if (e.ownerId === hit.ownerId && e.action !== 'dead' && ctx.defs.get(e.defId)?.tags.includes('villager')) return true;
+  }
+  return false;
+}
+
+function describeHit(ctx: BattlefieldCursorContext, hit: EntityRenderState, key: BattlefieldCursorKey, repair: boolean) {
+  const def = ctx.defs.get(hit.defId);
+  const self = hit.ownerId === ctx.viewerId;
+  const viewer = ctx.players.find(p => p.playerId === ctx.viewerId);
+  const owner = ctx.players.find(p => p.playerId === hit.ownerId);
   const stance = viewer && owner ? stanceToward(viewer, owner) : 'neutral';
-  const mutual = self || (stance === 'ally' && viewer && owner && stanceToward(owner, viewer) === 'ally');
-  const def = defs.get(hit.defId);
   const ally = !self && stance === 'ally';
-  const status = `${roleName(def, hit)} · ${ACTION_ZH[hit.action] ?? hit.action}`;
-  const accentColor = ally ? '#67d4c8' : '#80bc9e';
-  const action = (hint: string, cursor = 'pointer') => ({
-    subtitle: (ally ? '盟友 · ' : '') + hint, accentColor, cursor,
-  });
-  const ownUnits = selected.filter(e => e.ownerId === viewerId && e.kind === 'unit' && e.action !== 'dead');
-  if (def && (hit.constructionProgress ?? 1) >= 1 && hit.action !== 'dead' && ownUnits.length) {
-    const someTag = (tag: string) => ownUnits.some(u => defs.get(u.defId)?.tags.includes(tag));
-    const trade = hit.ownerId === GAIA_PLAYER_ID ? def.isTradeWaystation || def.tags.includes('neutral_market') :
-      self ? def.buildingAura?.isDomesticTradeHub : mutual && def.tags.includes('market');
-    if (trade && someTag('trade')) return action('右键建立商路');
-    const wall = hit.defId === 'stone_wall';
-    const carrier = def.garrison;
-    const repair = mutual && hit.hp < hit.maxHp && (hit.kind === 'building' || def.tags.includes('siege')) && someTag('villager');
-    if (self && carrier && (wall || hit.kind === 'unit') && ownUnits.some(u => {
-      if (u.id === hit.id || u.mountedOnWallId !== undefined) return false;
-      const tags = defs.get(u.defId)?.tags ?? [];
-      return !tags.includes('ship') && tags.some(t => carrier.allowedTags.includes(t)) &&
-        (!wall || (tags.includes('archer') && !tags.some(t => ['cavalry', 'camel', 'siege'].includes(t))));
-    })) {
-      const used = hit.garrisonCount ?? 0, max = capacity ?? carrier.capacity;
-      const board = wall ? '右键登墙驻守' : def.tags.includes('transport') ? '右键登船' : '右键登车';
-      const hint = used < max ? board : '已满员';
-      return action(`${hint} (${used}/${max})` + (repair ? ' · Shift+右键修理' : ''), used < max ? 'pointer' : 'default');
-    }
-    if (repair) return action(`右键修理 (${hit.hp}/${hit.maxHp})`);
-  }
-  if (self || hit.ownerId === GAIA_PLAYER_ID) return;
-  if (ally) return action(status);
-  if (stance === 'neutral') return { subtitle: '中立 · ' + status, accentColor: '#c4d0b0', cursor: 'default' };
-  return { subtitle: `敌方 (${hit.hp}/${hit.maxHp})` + (ownUnits.length ? ' · 右键攻击' : ''),
-    accentColor: '#f87171', cursor: ownUnits.length ? 'crosshair' : 'default' };
-}
-
-export function updateHoverFeedback(clientX: number, clientY: number, modalOpen: boolean): void {
-  const { world, latestSnapshot } = game;
-  // Restore the selected targeting mode as soon as the pointer leaves a friendly unit.
-  if (canvas.style.getPropertyPriority('cursor')) canvas.style.removeProperty('cursor');
-  if (!world || !latestSnapshot || modalOpen || game.pendingBuildDefId) {
-    world?.setHoveredEntity(null);
-    game.currentHoverBadge = null;
-    if (!game.attackMoveMode) canvas.style.cursor = 'default';
-    return;
-  }
-
-  const hit = pickEntityAtScreen(clientX, clientY);
-  const sel = game.selectedIds.size ? getSelectedEntities().filter(e => e.ownerId === latestSnapshot.viewerPlayerId) : [];
-  const hasTransport = sel.some(e => isLoadedTransport(e, registry.getEntity(e.defId)));
-  const choosingBeach = game.attackOrder === 'land_transport';
-  if (hasTransport && (choosingBeach || !game.attackOrder)) {
-    const point = hit && !choosingBeach ? hit : world.cameraRig.screenToMilli(clientX, clientY, canvas.getBoundingClientRect());
-    const canLand = point && (!hit || choosingBeach || !registry.getEntity(hit.defId).tags.includes('ship')) &&
-      isLandingGround(game.currentMap, point, choosingBeach);
-    if (canLand || choosingBeach) {
-      world.setHoveredEntity(hit?.id ?? null);
-      game.currentHoverBadge = hit ? { entityId: hit.id, title: registry.getEntity(hit.defId).displayName,
-        subtitle: canLand ? (choosingBeach ? '左键确认登陆点' : '右键抢滩登陆') : '请选择陆地或浅滩', accentColor: '#82d1c9' } : null;
-      canvas.style.cursor = canLand ? 'crosshair' : 'not-allowed';
-      return;
-    }
-  }
-  if (!hit) {
-    world.setHoveredEntity(null);
-    game.currentHoverBadge = null;
-    if (!game.attackMoveMode) canvas.style.cursor = 'default';
-    return;
-  }
-
-  world.setHoveredEntity(hit.id);
-  const def = registry.entities.get(hit.defId);
-  const hasVillagerSelected = sel.some(e => registry.getEntity(e.defId).tags.includes('villager'));
-  const hint = contextualHover(hit, sel, latestSnapshot.players, latestSnapshot.viewerPlayerId, registry.entities,
-    latestSnapshot.garrisonCapacities?.get(hit.id));
-
-  if (hint) {
-    game.currentHoverBadge = { entityId: hit.id, title: def?.displayName ?? hit.defId,
-      subtitle: hint.subtitle, accentColor: hint.accentColor };
-    canvas.style.setProperty('cursor', hint.cursor, game.attackOrder && hint.cursor !== 'crosshair' ? 'important' : '');
-  } else if (def?.tags.includes('dock') && hit.ownerId === latestSnapshot.viewerPlayerId && (hit.constructionProgress ?? 1) >= 1 &&
-      sel.some(e => economicAction(e, registry.getEntity(e.defId), hit, def) === 'deposit')) {
-    game.currentHoverBadge = { entityId: hit.id, title: def.displayName, subtitle: '右键卸货 · 交付携带食物', accentColor: '#80bc9e' };
-    if (!game.attackOrder) canvas.style.cursor = 'pointer';
-  } else if (hit.kind === 'resource' || (hit.resourceRemaining !== undefined && hit.resourceRemaining > 0)) {
-    const rt = def?.resourceNode?.resourceType;
-    const rName = rt ? RESOURCE_ZH[rt] ?? rt : '资源';
-    const gather = def && sel.some(e => economicAction(e, registry.getEntity(e.defId), hit, def) === 'gather');
-    const hint = `剩余 ${hit.resourceRemaining ?? 0} ${rName}` + (gather ? (def.tags.includes('fish') ? ' · 右键捕鱼' : ' · 右键采集') :
-      def?.tags.includes('deep_fish') ? ' · 需渔船' : '');
-    game.currentHoverBadge = {
-      entityId: hit.id,
-      title: def?.displayName ?? hit.defId,
-      subtitle: hint,
-      accentColor: '#d0c292',
-    };
-    if (!game.attackOrder) canvas.style.cursor = gather ? 'pointer' : 'default';
-  } else if (hit.ownerId === latestSnapshot.viewerPlayerId && hit.kind === 'building' && (hit.constructionProgress ?? 1) < 1) {
-    const pct = Math.round((hit.constructionProgress ?? 0) * 100);
-    game.currentHoverBadge = {
-      entityId: hit.id,
-      title: `${def?.displayName ?? hit.defId} (${pct}%)`,
-      subtitle: hasVillagerSelected ? '右键协助建造' : '建造中',
-      accentColor: '#f6e05e',
-    };
-    if (!game.attackMoveMode) canvas.style.cursor = hasVillagerSelected ? 'pointer' : 'default';
+  let subtitle: string, accentColor = ally ? '#67d4c8' : '#80bc9e';
+  if (ctx.order === 'set_rally') subtitle = '左键设置集结点';
+  else if (key === 'trade') subtitle = '右键建立商路';
+  else if (key === 'land') subtitle = ctx.order ? '左键确认登陆点' : '右键抢滩登陆';
+  else if (ctx.order === 'land_transport') subtitle = '请选择陆地或浅滩';
+  else if (key === 'garrison' || (key === 'invalid' && def?.garrison)) {
+    const order = key === 'invalid' ? '已满员' : hit.defId === 'stone_wall' ? '右键登墙驻守' :
+      def?.tags.includes('transport') ? '右键登船' : '右键登车';
+    subtitle = `${order} (${hit.garrisonCount ?? 0}/${ctx.capacity ?? def?.garrison?.capacity})` + (repair ? ' · Shift+右键修理' : '');
+  } else if (key === 'repair') subtitle = `右键修理 (${hit.hp}/${hit.maxHp})`;
+  else if (key === 'heal') subtitle = `右键治疗 (${hit.hp}/${hit.maxHp})`;
+  else if (key === 'convert') subtitle = def?.tags.includes('relic') ? '右键拾取圣物' : '右键招降';
+  else if (key === 'deposit') subtitle = '右键卸货 · 交付携带资源';
+  else if (key === 'attack' && !ctx.order) {
+    subtitle = `${hit.ownerId === GAIA_PLAYER_ID ? '猛兽' : '敌方'} (${hit.hp}/${hit.maxHp}) · 右键攻击`;
+    accentColor = '#f87171';
+  } else if (self && (hit.constructionProgress ?? 1) < 1) {
+    subtitle = key === 'build' ? '右键协助建造' : '建造中';
+    accentColor = '#f6e05e';
+  } else if (def?.resourceNode || hit.kind === 'resource') {
+    const res = def?.resourceNode?.resourceType;
+    const action = key === 'fish' ? ' · 右键捕鱼' : key === 'chop' || key === 'mine' || key === 'gather' ? ' · 右键采集'
+      : def?.tags.includes('deep_fish') ? ' · 需渔船' : '';
+    subtitle = `剩余 ${hit.resourceRemaining ?? 0} ${res ? RESOURCE_ZH[res] : '资源'}${action}`;
+    accentColor = '#d0c292';
   } else {
-    game.currentHoverBadge = {
-      entityId: hit.id,
-      title: def?.displayName ?? hit.defId,
-      subtitle: `${roleName(def, hit)} · ${ACTION_ZH[hit.action] ?? hit.action}`,
-      accentColor: '#d4bc86',
-    };
-    if (!game.attackMoveMode) canvas.style.cursor = 'pointer';
+    const status = `${roleName(def, hit)} · ${ACTION_ZH[hit.action] ?? hit.action}`;
+    if (!self && hit.ownerId !== GAIA_PLAYER_ID && !ally) {
+      subtitle = (stance === 'enemy' ? '敌方 · ' : '中立 · ') + status;
+      accentColor = stance === 'enemy' ? '#f87171' : '#c4d0b0';
+    } else {
+      subtitle = status;
+      if (!ally) accentColor = '#d4bc86';
+    }
+  }
+  return { subtitle: (ally ? '盟友 · ' : '') + subtitle, accentColor,
+    cursor: key === 'attack' ? 'crosshair' : key === 'invalid' || key === 'default' ? 'default' : 'pointer' };
+}
+
+export function contextualHover(hit: EntityRenderState, selection: readonly EntityRenderState[],
+  players: readonly PlayerHudState[], viewerId: number, defs: ReadonlyMap<string, EntityDef>, capacity?: number) {
+  const ctx = { hit, selected: selection, players, viewerId, defs, capacity };
+  const key = resolveBattlefieldCursor(ctx);
+  return describeHit(ctx, hit, key, key === 'garrison' && canOfferRepair(ctx, hit));
+}
+
+// The input frame consumes the latest pointer sample once (also when the camera moves under a still mouse).
+export function updateHoverFeedback(x: number, y: number, rect: DOMRect, shift = false, placementValid?: boolean): void {
+  const { world, latestSnapshot: snapshot } = game;
+  if (!world || !snapshot) { clearHoverFeedback(); return; }
+  if (game.pendingBuildDefId) { clearHoverFeedback(placementValid ? 'build' : 'invalid'); return; }
+  const ctx = context ??= { hit: null, selected, players: snapshot.players, defs: registry.entities, viewerId: snapshot.viewerPlayerId };
+  ctx.hit = pickEntityAtScreen(x, y, rect);
+  ctx.players = snapshot.players;
+  ctx.viewerId = snapshot.viewerPlayerId;
+  ctx.defs = registry.entities;
+  ctx.readOnly = game.readOnly || game.matchEnded || game.localPlayerId !== ctx.viewerId;
+  ctx.order = game.attackOrder;
+  ctx.flare = game.flareMode;
+  ctx.preferRepair = shift;
+  ctx.capacity = ctx.hit ? snapshot.garrisonCapacities?.get(ctx.hit.id) : undefined;
+  ctx.landingValid = undefined;
+
+  let count = 0, transport = false;
+  if (!ctx.readOnly && game.selectedIds.size) {
+    for (let i = 0; i < snapshot.entities.length; i++) {
+      const e = snapshot.entities[i]!;
+      if (!game.selectedIds.has(e.id) || e.ownerId !== ctx.viewerId) continue;
+      selected[count++] = e;
+      if (e.garrisonCount && isLoadedTransport(e, registry.getEntity(e.defId))) transport = true;
+    }
+  }
+  selected.length = count;
+  if (transport && (!ctx.order || ctx.order === 'land_transport')) {
+    const explicit = ctx.order === 'land_transport';
+    const point = explicit ? null : ctx.hit;
+    if (point) ctx.landingValid = isLandingGround(game.currentMap, point);
+    else {
+      const surface = world.cameraRig.screenToWorld(x, y, rect);
+      if (surface) {
+        landingPoint.x = Math.round(surface.x * MILLI_TILE);
+        landingPoint.y = Math.round(surface.z * MILLI_TILE);
+        ctx.landingValid = isLandingGround(game.currentMap, landingPoint, explicit);
+      }
+    }
+  }
+  const key = resolveBattlefieldCursor(ctx);
+  setCursor(key);
+  const hit = ctx.hit;
+  world.setHoveredEntity(hit?.id ?? null);
+  if (!hit) { lastBadgeHit = null; game.currentHoverBadge = null; return; }
+  const repair = (key === 'garrison' || key === 'invalid') && canOfferRepair(ctx, hit);
+  if (lastBadgeHit !== hit || lastBadgePlayers !== ctx.players || lastBadgeKey !== key ||
+      lastCapacity !== ctx.capacity || lastCanRepair !== repair || lastOrder !== ctx.order || !game.currentHoverBadge) {
+    const desc = describeHit(ctx, hit, key, repair);
+    const title = registry.getEntity(hit.defId).displayName;
+    badge.entityId = hit.id;
+    badge.title = (hit.constructionProgress ?? 1) < 1 ? `${title} (${Math.round(hit.constructionProgress! * 100)}%)` : title;
+    badge.subtitle = desc.subtitle;
+    badge.accentColor = desc.accentColor;
+    game.currentHoverBadge = badge;
+    lastBadgeHit = hit;
+    lastBadgePlayers = ctx.players;
+    lastBadgeKey = key;
+    lastCapacity = ctx.capacity;
+    lastCanRepair = repair;
+    lastOrder = ctx.order;
   }
 }
 
-export function selectAllVisibleOfType(defId: string, ownerId: number): void {
+export function selectAllVisibleOfType(defId: string, ownerId: number, rect: DOMRect): void {
   const { world, latestSnapshot } = game;
   if (!latestSnapshot || !world) return;
-  const rect = canvas.getBoundingClientRect();
   game.selectedIds.clear();
   for (const e of latestSnapshot.entities) {
     if (e.ownerId !== ownerId || e.defId !== defId) continue;
-    const pos = world.getEntityWorldPosition(e.id);
-    if (!pos) continue;
-    const sp = world.cameraRig.projectWorldToScreen(pos, rect);
-    if (document.elementFromPoint(sp.x, sp.y) === canvas) {
-      game.selectedIds.add(e.id);
-    }
+    const p = projectEntityAnchor(world, e.id, rect);
+    if (p && document.elementFromPoint(p.x, p.y) === canvas) game.selectedIds.add(e.id);
   }
 }
