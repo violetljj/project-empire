@@ -26,6 +26,10 @@ export function chartRadius(e: EntityRenderState, scale: number): number {
   return e.ownerId === GAIA_PLAYER_ID ? 2 : Math.ceil(markerSize(e, scale) / 2 + 1);
 }
 
+export function chartNeutralInk(e: EntityRenderState): string | undefined {
+  return e.ownerId === GAIA_PLAYER_ID ? RESOURCE_INK[e.defId] ?? '#385c49' : undefined;
+}
+
 /** A common glyph sheet for sites with identical ink; memory opacity is applied by the caller. */
 export class MinimapInk {
   readonly teams = new Map<number, string>();
@@ -57,7 +61,7 @@ export class MinimapInk {
         ctx.fillRect(x - .9, y - .9, 1.8, 1.8);
       }
     } else if (e.ownerId === GAIA_PLAYER_ID) {
-      ctx.fillStyle = RESOURCE_INK[e.defId] ?? '#385c49';
+      ctx.fillStyle = chartNeutralInk(e)!;
       ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
     } else {
       const size = markerSize(e, scale);

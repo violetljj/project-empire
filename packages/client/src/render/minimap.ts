@@ -1,13 +1,13 @@
 import {
   FogState, MILLI_TILE, TEAM_COLORS,
-  type EntityRenderState, type MapDocument, type MapTemplateDef, type RenderSnapshot, type TerrainType,
+  type EntityId, type EntityRenderState, type MapDocument, type MapTemplateDef, type RenderSnapshot, type TerrainType,
 } from '@empire/contracts';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 import { culturalPalette } from './cultural-palette.js';
 
 import { MinimapDamage } from './minimap-damage.js';
-import { MinimapInk, chartRadius, isChartLandmark, sameChartMark } from './minimap-ink.js';
+import { MinimapInk, chartNeutralInk, chartRadius, isChartLandmark, sameChartMark } from './minimap-ink.js';
 
 const PIGMENTS: Record<TerrainType, [number, number, number]> = {
   grass: [142, 151, 99], meadow: [168, 173, 112], dirt: [171, 137, 96],
@@ -22,7 +22,8 @@ export function chartPigments(biome?: MapTemplateDef['biome']): Record<TerrainTy
 
 const pulseDuration = { flare: 4000, order: 950, attack: 4500 } as const;
 type PulseKind = keyof typeof pulseDuration;
-const UNIT_INTERVAL_MS = 100;
+const FAST_CHART_INTERVAL_MS = 100;
+const CHART_CELL_SIZE = 8;
 const EDICT_MS = 2200;
 const minimaps = new WeakMap<MapDocument, MinimapRenderer>();
 
@@ -47,6 +48,27 @@ function isMobileMark(e: EntityRenderState): boolean {
   return e.kind === 'unit' || (e.wildlifeEnraged !== undefined && !e.resourceFelled);
 }
 
+interface ChartMark {
+  entity: EntityRenderState;
+  x: number;
+  y: number;
+  radius: number;
+  remembered: boolean;
+}
+
+interface ChartSite extends ChartMark {
+  landmark: boolean;
+  cells: number[];
+}
+
+const siteOrder = (a: ChartSite, b: ChartSite) =>
+  Number(b.remembered) - Number(a.remembered) || a.entity.id - b.entity.id;
+
+function orderedById(entities: readonly EntityRenderState[]): boolean {
+  for (let i = 1; i < entities.length; i++) if (entities[i - 1]!.id >= entities[i]!.id) return false;
+  return true;
+}
+
 /** North-up chart. The same tile transform drives painting and pointer navigation. */
 export class MinimapRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -59,24 +81,28 @@ export class MinimapRenderer {
   private inks: Uint32Array[];
   private readonly unsubscribePalette: () => void;
   private readonly lastFog: Uint8Array;
-  private readonly seenSites = new Map<number, EntityRenderState>();
-  private readonly markers: EntityRenderState[] = [];
-  private memoryCount = 0;
-  private readonly sites: EntityRenderState[] = [];
-  private readonly units = new Map<number, { entity: EntityRenderState; rank: number }>();
-  private readonly unitIds = new Set<number>();
+  private readonly sites = new Map<EntityId, ChartSite>();
+  private readonly units = new Map<EntityId, ChartMark>();
+  private readonly landmarks = new Set<ChartSite>();
+  private readonly remembered = new Set<ChartSite>();
+  private readonly sitesByCell = new Map<number, Set<ChartSite>>();
+  private readonly paintSites = new Set<ChartSite>();
+  private readonly orderedSites: ChartSite[] = [];
+  private readonly roster = new Set<EntityId>();
   private readonly ink = new MinimapInk();
-  private readonly staticDamage = new MinimapDamage();
-  private readonly chartDamage = new MinimapDamage();
-  private readonly overlayDamage = new MinimapDamage();
+  private readonly staticDamage = new MinimapDamage(CHART_CELL_SIZE);
+  private readonly chartDamage = new MinimapDamage(CHART_CELL_SIZE);
+  private readonly overlayDamage = new MinimapDamage(CHART_CELL_SIZE);
+  private fullRepaint = true;
   private pendingUnits = false;
-  private nextUnitPaint = 0;
+  private nextChartPaint = 0;
   private readonly flares: { x: number; z: number; color: string; started: number; kind: PulseKind }[] = [];
   private readonly edicts: { x: number; z: number; started: number }[] = [];
   private readonly listeners = new AbortController();
   private readonly observer: ResizeObserver;
   private activePointer: number | null = null;
   private snapshot: RenderSnapshot | null = null;
+  private snapshotOrdered = false;
   private lastCorners?: ReturnType<IsometricCameraRig['getVisibleWorldBounds']>;
   private width = 1;
   private height = 1;
@@ -102,7 +128,7 @@ export class MinimapRenderer {
     this.unsubscribePalette = onScenePaletteChange((palette) => {
       this.inks = this.bakeInks(palette);
       this.lastFog.fill(255);
-      this.snapshot = null;
+      this.fullRepaint = true;
     });
 
     const resize = () => {
@@ -117,7 +143,10 @@ export class MinimapRenderer {
       this.tileScale = Math.min(this.width / map.width, this.height / map.height);
       this.offsetX = (this.width - map.width * this.tileScale) / 2;
       this.offsetY = (this.height - map.height * this.tileScale) / 2;
-      this.snapshot = null;
+      this.sitesByCell.clear();
+      for (const site of this.sites.values()) { this.placeMark(site); this.indexSite(site); }
+      for (const unit of this.units.values()) this.placeMark(unit);
+      this.fullRepaint = true;
     };
     this.observer = new ResizeObserver(resize);
     this.observer.observe(canvas);
@@ -247,39 +276,222 @@ export class MinimapRenderer {
     }
   }
 
-  private touches(damage: MinimapDamage, e: EntityRenderState, write = false): boolean {
-    return damage.around(this.offsetX + e.x / MILLI_TILE * this.tileScale, this.offsetY + e.y / MILLI_TILE * this.tileScale,
-      chartRadius(e, this.tileScale), write);
+  private placeMark(mark: ChartMark): void {
+    mark.x = this.offsetX + mark.entity.x / MILLI_TILE * this.tileScale;
+    mark.y = this.offsetY + mark.entity.y / MILLI_TILE * this.tileScale;
+    mark.radius = chartRadius(mark.entity, this.tileScale);
   }
 
-  private drawMarkers(ctx: CanvasRenderingContext2D, mode: 'static' | 'full' | 'dirty',
-    damage?: MinimapDamage, includeSites = true): void {
-    const dpr = this.canvas.width / this.width;
-    ctx.setTransform(dpr, 0, 0, this.canvas.height / this.height, 0, 0);
-    ctx.translate(this.offsetX, this.offsetY);
-    // Remembered sites precede all live markers. Sacred sites and markets always overpaint the army.
-    for (const landmarks of [false, true]) {
-      for (let i = 0; i < this.markers.length; i++) {
-        const e = this.markers[i]!, unit = isMobileMark(e);
-        if ((mode === 'static' && unit) || (!includeSites && !unit) || isChartLandmark(e) !== landmarks) continue;
-        if (damage && !this.touches(damage, e)) continue;
-        ctx.globalAlpha = i < this.memoryCount ? .48 : 1;
-        const x = e.x / MILLI_TILE * this.tileScale, y = e.y / MILLI_TILE * this.tileScale;
-        if (!unit && mode !== 'full') this.ink.stamp(ctx, e, x, y, this.tileScale, dpr);
-        else this.ink.paint(ctx, e, x, y, this.tileScale);
+  private indexSite(site: ChartSite): void {
+    site.cells.length = 0;
+    if (site.landmark) return;
+    this.staticDamage.around(site.x, site.y, site.radius, false, site.cells);
+    for (const index of site.cells) {
+      let sites = this.sitesByCell.get(index);
+      if (!sites) this.sitesByCell.set(index, sites = new Set());
+      sites.add(site);
+    }
+  }
+
+  private dirtySite(site: ChartSite): void {
+    (site.landmark ? this.chartDamage : this.staticDamage).around(site.x, site.y, site.radius);
+  }
+
+  private removeSite(site: ChartSite): void {
+    this.dirtySite(site);
+    for (const index of site.cells) {
+      const bucket = this.sitesByCell.get(index)!;
+      bucket.delete(site);
+      if (!bucket.size) this.sitesByCell.delete(index);
+    }
+    this.landmarks.delete(site);
+    this.remembered.delete(site);
+    this.sites.delete(site.entity.id);
+  }
+
+  private rememberSite(site: ChartSite): void {
+    if (site.remembered) return;
+    site.remembered = true;
+    this.remembered.add(site);
+    this.dirtySite(site);
+  }
+
+  private removeUnit(id: EntityId): void {
+    const mark = this.units.get(id);
+    if (!mark) return;
+    this.chartDamage.around(mark.x, mark.y, mark.radius);
+    this.units.delete(id);
+  }
+
+  private hideMark(id: EntityId, fog: Uint8Array): void {
+    this.removeUnit(id);
+    const site = this.sites.get(id);
+    if (!site) return;
+    if (this.fogAt(site.entity, fog) === FogState.EXPLORED) this.rememberSite(site);
+    else this.removeSite(site);
+  }
+
+  private syncMark(entity: EntityRenderState, fog: Uint8Array): void {
+    const { id } = entity;
+    if (this.fogAt(entity, fog) !== FogState.VISIBLE) {
+      this.hideMark(id, fog);
+      return;
+    }
+    const site = this.sites.get(id);
+    if (isMobileMark(entity)) {
+      if (site) this.removeSite(site);
+      let mark = this.units.get(id);
+      if (mark) {
+        if (sameChartMark(mark.entity, entity)) return;
+        this.chartDamage.around(mark.x, mark.y, mark.radius);
+        mark.entity = entity;
+      } else {
+        this.units.set(id, mark = { entity, x: 0, y: 0, radius: 0, remembered: false });
       }
+      this.placeMark(mark);
+      this.chartDamage.around(mark.x, mark.y, mark.radius);
+      return;
+    }
+    this.removeUnit(id);
+    if (site && sameChartMark(site.entity, entity)) {
+      if (site.remembered) {
+        site.remembered = false;
+        this.remembered.delete(site);
+        this.dirtySite(site);
+      }
+      return;
+    }
+    if (site) this.removeSite(site);
+    const mark: ChartSite = { entity, x: 0, y: 0, radius: 0, remembered: false, landmark: isChartLandmark(entity), cells: [] };
+    this.placeMark(mark);
+    this.sites.set(id, mark);
+    if (mark.landmark) this.landmarks.add(mark);
+    else this.indexSite(mark);
+    this.dirtySite(mark);
+  }
+
+  private syncMarks(snapshot: RenderSnapshot, previous: RenderSnapshot | null, fogChanged: boolean): void {
+    const { entities, fogGrid } = snapshot, before = previous?.entities;
+    const ordered = orderedById(entities);
+    const oldFog = fogChanged ? previous?.fogGrid : undefined;
+    if (before && ordered && this.snapshotOrdered) {
+      // Normal simulation snapshots follow ascending IDs. Align retained objects
+      // in one pass even when a low-ID tree vanishes or a new unit arrives.
+      let i = 0;
+      for (const entity of entities) {
+        while (i < before.length && before[i]!.id < entity.id) this.hideMark(before[i++]!.id, fogGrid);
+        const old = before[i]?.id === entity.id ? before[i++] : undefined;
+        if (entity !== old || (oldFog && this.fogAt(entity, oldFog) !== this.fogAt(entity, fogGrid))) this.syncMark(entity, fogGrid);
+      }
+      while (i < before.length) this.hideMark(before[i++]!.id, fogGrid);
+    } else {
+      this.syncUnorderedMarks(entities, fogGrid, before, oldFog);
+    }
+    this.snapshotOrdered = ordered;
+    // Remembered sites can remain on the chart after they leave the snapshot.
+    if (fogChanged) for (const site of this.remembered) {
+      if (this.fogAt(site.entity, fogGrid) !== FogState.EXPLORED) this.removeSite(site);
+    }
+  }
+
+  private syncUnorderedMarks(entities: readonly EntityRenderState[], fogGrid: Uint8Array,
+    before: readonly EntityRenderState[] | undefined, oldFog?: Uint8Array): void {
+    let rosterChanged = before?.length !== entities.length;
+    for (let i = 0; i < entities.length; i++) {
+      const entity = entities[i]!, old = before?.[i];
+      if (entity === old && (!oldFog || this.fogAt(entity, oldFog) === this.fogAt(entity, fogGrid))) continue;
+      if (entity.id !== old?.id) rosterChanged = true;
+      this.syncMark(entity, fogGrid);
+    }
+    // The expanded snapshot reuses unchanged entities. Only build a membership
+    // set when slots actually move, so ordinary packets never need a second walk.
+    if (before && rosterChanged) {
+      this.roster.clear();
+      for (const entity of entities) this.roster.add(entity.id);
+      for (const entity of before) if (!this.roster.has(entity.id)) this.hideMark(entity.id, fogGrid);
+    }
+  }
+
+  private drawStatic(damage?: MinimapDamage): void {
+    const ctx = this.backdrop, dpr = this.canvas.width / this.width;
+    const ordered = this.orderedSites;
+    if (damage) {
+      damage.forEachCell(cell => {
+        const sites = this.sitesByCell.get(cell);
+        if (sites) for (const site of sites) this.paintSites.add(site);
+      });
+      for (const site of this.paintSites) ordered.push(site);
+      this.paintSites.clear();
+    } else {
+      for (const site of this.sites.values()) if (!site.landmark) ordered.push(site);
+    }
+    ordered.sort(siteOrder);
+    ctx.setTransform(dpr, 0, 0, this.canvas.height / this.height, 0, 0);
+    let brush: string | undefined;
+    for (const site of ordered) {
+      const color = site.remembered ? undefined : chartNeutralInk(site.entity);
+      if (color !== brush) {
+        if (brush) ctx.fill();
+        brush = color;
+        if (brush) {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = brush;
+          ctx.beginPath();
+        }
+      }
+      if (brush) {
+        ctx.rect(site.x - 1.2, site.y - 1.2, 2.4, 2.4);
+        continue;
+      }
+      ctx.globalAlpha = site.remembered ? .48 : 1;
+      this.ink.stamp(ctx, site.entity, site.x, site.y, this.tileScale, dpr);
+    }
+    if (brush) ctx.fill();
+    ordered.length = 0;
+    ctx.globalAlpha = 1;
+  }
+
+  private drawForeground(damage?: MinimapDamage): void {
+    const ctx = this.chart, dpr = this.canvas.width / this.width;
+    ctx.setTransform(dpr, 0, 0, this.canvas.height / this.height, 0, 0);
+    for (const mark of this.units.values()) {
+      if (!damage || damage.around(mark.x, mark.y, mark.radius, false))
+        this.ink.paint(ctx, mark.entity, mark.x, mark.y, this.tileScale);
+    }
+    for (const site of this.landmarks) {
+      if (damage && !damage.around(site.x, site.y, site.radius, false)) continue;
+      ctx.globalAlpha = site.remembered ? .48 : 1;
+      this.ink.stamp(ctx, site.entity, site.x, site.y, this.tileScale, dpr);
     }
     ctx.globalAlpha = 1;
   }
 
+  private clearMarks(): void {
+    this.sites.clear();
+    this.units.clear();
+    this.sitesByCell.clear();
+    this.landmarks.clear();
+    this.remembered.clear();
+    this.roster.clear();
+  }
+
   private updateChart(snapshot: RenderSnapshot, now: number): 'full' | 'dirty' | undefined {
-    const { entities, fogGrid } = snapshot;
+    let previous = this.snapshot;
+    if (snapshot === previous && !this.fullRepaint && !this.pendingUnits) return;
     let full = false, terrainChanged = false;
-    if (snapshot !== this.snapshot) {
-      const previous = this.snapshot;
+    if (snapshot !== previous || this.fullRepaint) {
+      const differentView = previous && (snapshot.viewerPlayerId !== previous.viewerPlayerId || snapshot.tick < previous.tick);
       const colorsChanged = !previous || previous.players.length !== snapshot.players.length ||
-        snapshot.players.some((p, i) => p.playerId !== previous.players[i]!.playerId || p.colorIndex !== previous.players[i]!.colorIndex);
-      if (colorsChanged) {
+        snapshot.players.some((p, i) => p.playerId !== previous!.players[i]!.playerId || p.colorIndex !== previous!.players[i]!.colorIndex);
+      full = this.fullRepaint || colorsChanged || !!differentView;
+      // At 4x the render loop can see several new snapshots between chart paints.
+      // Leave them unprocessed and reconcile directly against the latest displayed data.
+      if (!full && previous && snapshot.tick - previous.tick >= 4 && now < this.nextChartPaint) return;
+      this.snapshot = snapshot;
+      this.fullRepaint = false;
+      if (differentView) { this.clearMarks(); previous = null; }
+      if (full) {
+        this.pendingUnits = false;
         this.ink.clear();
         this.ink.teams.clear();
         for (const p of snapshot.players) {
@@ -287,70 +499,29 @@ export class MinimapRenderer {
           this.ink.teams.set(p.playerId, TEAM_COLORS[i]!);
         }
       }
-      full = colorsChanged;
       this.staticDamage.clear();
-      terrainChanged = this.updateTerrain(fogGrid, full);
-      this.markers.length = 0;
-      let count = 0;
-      const collect = (e: EntityRenderState, remembered: boolean) => {
-        this.markers.push(e);
-        if (isMobileMark(e)) return;
-        const old = this.sites[count];
-        if (!full && (!sameChartMark(old, e) || remembered !== (count < this.memoryCount))) {
-          if (old) this.touches(this.staticDamage, old, true);
-          this.touches(this.staticDamage, e, true);
-        }
-        this.sites[count++] = e;
-      };
-      for (const [id, e] of this.seenSites) {
-        if (this.fogAt(e, fogGrid) === FogState.EXPLORED) collect(e, true);
-        else this.seenSites.delete(id);
-      }
-      const remembered = count;
-      for (const e of entities) {
-        if (this.fogAt(e, fogGrid) !== FogState.VISIBLE) continue;
-        if (!isMobileMark(e)) this.seenSites.set(e.id, e);
-        collect(e, false);
-      }
-      if (!full) for (let i = count; i < this.sites.length; i++) this.touches(this.staticDamage, this.sites[i]!, true);
-      this.memoryCount = remembered;
-      this.sites.length = count;
-      this.pendingUnits = true;
-      this.snapshot = snapshot;
+      if (!this.pendingUnits) this.chartDamage.clear();
+      terrainChanged = this.updateTerrain(snapshot.fogGrid, full);
+      this.syncMarks(snapshot, previous, terrainChanged);
+      this.chartDamage.include(this.staticDamage);
     }
-
-    if (!full && !this.staticDamage.any && (!this.pendingUnits || now < this.nextUnitPaint)) return;
+    if (!full && !this.staticDamage.any && now < this.nextChartPaint) {
+      if (this.chartDamage.any) this.pendingUnits = true;
+      return;
+    }
     this.pendingUnits = false;
-    this.chartDamage.clear();
-    this.chartDamage.include(this.staticDamage);
-    this.unitIds.clear();
-    for (let i = this.memoryCount; i < this.markers.length; i++) {
-      const e = this.markers[i]!;
-      if (!isMobileMark(e)) continue;
-      this.unitIds.add(e.id);
-      const old = this.units.get(e.id);
-      if (old && old.rank === i && sameChartMark(old.entity, e)) continue;
-      if (old) this.touches(this.chartDamage, old.entity, true);
-      this.touches(this.chartDamage, e, true);
-      if (old) { old.entity = e; old.rank = i; }
-      else this.units.set(e.id, { entity: e, rank: i });
-    }
-    for (const [id, old] of this.units) {
-      if (this.unitIds.has(id)) continue;
-      this.touches(this.chartDamage, old.entity, true);
-      this.units.delete(id);
-    }
     if (!full && !this.chartDamage.any) return;
-    this.nextUnitPaint = now + UNIT_INTERVAL_MS;
+    this.nextChartPaint = now + FAST_CHART_INTERVAL_MS;
+
     const ctx = this.chart;
     if (full) {
       this.paintBackdrop();
-      for (const layer of [this.backdrop, ctx]) {
-        layer.setTransform(1, 0, 0, 1, 0, 0);
-        layer.drawImage(this.paper.canvas, 0, 0);
-      }
-      this.drawMarkers(this.backdrop, 'static');
-      this.drawMarkers(ctx, 'full');
+      this.backdrop.setTransform(1, 0, 0, 1, 0, 0);
+      this.backdrop.drawImage(this.paper.canvas, 0, 0);
+      this.drawStatic();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(this.backdrop.canvas, 0, 0);
+      this.drawForeground();
       return 'full';
     }
 
@@ -364,18 +535,14 @@ export class MinimapRenderer {
       this.staticDamage.copy(this.backdrop, this.paper.canvas);
       this.backdrop.save();
       this.staticDamage.clip(this.backdrop);
-      this.drawMarkers(this.backdrop, 'static', this.staticDamage);
+      this.drawStatic(this.staticDamage);
       this.backdrop.restore();
-      this.staticDamage.clear();
     }
 
-    // Empty ground comes straight from the static plate. Where sites share dirty cells
-    // with units, compose the cached glyphs in snapshot order, including foreground buildings.
-    const sitesInDamage = this.sites.some(e => this.touches(this.chartDamage, e));
-    this.chartDamage.copy(ctx, sitesInDamage ? this.paper.canvas : this.backdrop.canvas);
+    this.chartDamage.copy(ctx, this.backdrop.canvas);
     ctx.save();
     this.chartDamage.clip(ctx);
-    this.drawMarkers(ctx, 'dirty', this.chartDamage, sitesInDamage);
+    this.drawForeground(this.chartDamage);
     ctx.restore();
     return 'dirty';
   }
@@ -392,7 +559,7 @@ export class MinimapRenderer {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(this.chart.canvas, 0, 0);
     } else {
-      if (change === 'dirty') this.chartDamage.copy(ctx, this.chart.canvas);
+      if (change === 'dirty') this.overlayDamage.include(this.chartDamage);
       this.overlayDamage.copy(ctx, this.chart.canvas);
     }
     this.overlayDamage.clear();
@@ -517,9 +684,7 @@ export class MinimapRenderer {
       this.canvas.releasePointerCapture(this.activePointer);
     }
     this.ink.clear();
-    this.units.clear();
-    this.seenSites.clear();
-    this.markers.length = this.sites.length = 0;
+    this.clearMarks();
     for (const layer of [this.chart, this.backdrop, this.paper, this.terrain]) layer.canvas.width = layer.canvas.height = 0;
     this.listeners.abort();
     this.observer.disconnect();
