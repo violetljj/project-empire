@@ -42,7 +42,8 @@ import { ScenerySurface } from './scenery-surface.js';
 import { SurfaceMaterialPool } from './surface-material-pool.js';
 import { AtmosphereFx, FieldRings } from './atmosphere-fx.js';
 import { PostFx } from './post-fx.js';
-import { detectHardwareQuality, PerfGovernor, recordPresentedFrame, resetFrameDiagnostics, resolveQualityProfile, type GraphicsQuality } from './perf-governor.js';
+import { detectHardwareQuality, PerfGovernor, readWebGlRenderer, recordPresentedFrame, resetFrameDiagnostics,
+  resolveQualityProfile, shortGpuName, type GraphicsQuality } from './perf-governor.js';
 import { DeferredVisuals, RenderBudget, ShadowActor } from './render-budget.js';
 import { ContactShadows } from './ground-instances.js';
 import { FactionUnitRings } from './faction-readability.js';
@@ -66,6 +67,8 @@ const teamRings = TEAM_COLORS.map(color => new THREE.Color(color).lerp(parchment
 
 export class WorldRenderer {
   readonly renderer: THREE.WebGLRenderer;
+  readonly gpuRenderer: string;
+  readonly gpuLabel: string;
   readonly scene: THREE.Scene;
   readonly cameraRig: IsometricCameraRig;
   readonly terrain: TerrainRig;
@@ -152,6 +155,9 @@ export class WorldRenderer {
     // Default-framebuffer samples cannot change after context creation. Low draws here
     // directly; profiles requesting AA resolve the HDR beauty target or use display FXAA.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    const gl = this.renderer.getContext();
+    this.gpuRenderer = readWebGlRenderer(gl);
+    this.gpuLabel = shortGpuName(this.gpuRenderer);
     this.renderer.info.autoReset = false;
     resetFrameDiagnostics();
     document.addEventListener('visibilitychange', this.resetFrameClock);
@@ -204,7 +210,7 @@ export class WorldRenderer {
     this.buildGhost = new BuildingGhost(this.terrain, map, assets, registry);
     this.scene.add(this.buildGhost.group);
     if (!hasSavedGraphicsPreference()) {
-      applyAutoGraphicsQuality(detectHardwareQuality(this.renderer.getContext()));
+      applyAutoGraphicsQuality(detectHardwareQuality(gl, this.gpuRenderer));
     }
     this.activeQuality = getGamePreferences().graphicsQuality;
     this.applyEffectiveQuality(true);
@@ -218,6 +224,8 @@ export class WorldRenderer {
       this.applyEffectiveQuality(true);
     });
   }
+
+  get reliefTier(): 0 | 1 | 2 { return this.perf.tier; }
 
   private applyEffectiveQuality(allowRebuild: boolean): void {
     const profile = resolveQualityProfile(this.activeQuality, this.perf.tier);

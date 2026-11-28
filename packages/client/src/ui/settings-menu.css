@@ -106,12 +106,21 @@
 @property --game-ui-scale { syntax: '<number>'; initial-value: 1; inherits: true; }
 :root:not([data-motion="reduced"]) { transition: --game-ui-scale .16s ease-out; }
 #top-bar, #bottom-dock, #event-ticker, #control-group-bar, .home-start, #settings-popover { zoom: var(--game-ui-scale, 1); }
+#minimap-panel:has(#map-diagnostics:not([hidden])) .map-footer { height: 39px; }
 #minimap-panel #map-diagnostics:not([hidden]) {
-  position: relative; inset: auto; display: block; width: fit-content; max-width: 100%; height: auto;
-  margin: 0 2px; color: var(--ivory-dim); font: 10px/1.4 monospace; overflow-wrap: anywhere;
+  inset: auto 35px 5px 9px; display: block; width: auto; height: auto; margin: 0; padding: 0;
+  border: 0; background: transparent; color: var(--ivory-dim); font: 10px/12px monospace;
 }
-#map-diagnostics:not([hidden]) #fps-badge { display: inline; margin: 0; }
-#map-diagnostics:not([hidden]):is(:hover, :focus-visible) #hash-readout { margin-right: 4px; }
+#map-diagnostics:not([hidden]) #fps-badge { display: grid; margin: 0; font: inherit; }
+#fps-badge :is([data-perf-rate], [data-perf-work], [data-perf-gpu]) {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre;
+}
+.map-perf-line { display: flex; justify-content: space-between; gap: 3px; min-width: 0; white-space: nowrap; }
+#map-diagnostics:not([hidden]):is(:hover, :focus-visible) #hash-readout {
+  position: absolute; bottom: calc(100% + 3px); left: 0; max-width: 100%; padding: 2px 4px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--base-1);
+}
 
 
 /* ---------- Settings / in-game menu dialog ---------- */
