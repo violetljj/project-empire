@@ -7,12 +7,14 @@ import { parseArgs } from 'node:util';
 import { withBrowser } from './browser.mjs';
 import { serveBuild } from './build-server.mjs';
 import { installPage } from './page.mjs';
-import { markdown, summarize } from './report.mjs';
+import { createFrameTelemetry } from './telemetry.mjs';
+import { coldWorkFailure, markdown, summarize } from './report.mjs';
 import { checkpoint, checkHashes, civs, opening, replayCommands, schedule, viewport } from './scenario.mjs';
 
 const usage = `node tools/perf-bench/cli.mjs [--url http://127.0.0.1:5173/ | --build DIR]
   [--compare-url URL | --compare-build DIR] [--alternate]
   [--seconds 15] [--runs 2] [--view static|pan|zoom|combat] [--fog full|normal]
+  [--speed 1|4] [--strict-shaders]
   [--browser chrome|edge-app] [--compare-browser chrome|edge-app] [--expected-hash INTEGER]
   Runs are per target. Use --seconds 60 --runs 5 --alternate for five A/B pairs.`;
 
@@ -22,6 +24,7 @@ function options(args) {
     'compare-url': { type: 'string' }, 'compare-build': { type: 'string' },
     seconds: { type: 'string', default: '15' }, runs: { type: 'string', default: '2' },
     view: { type: 'string', default: 'static' }, fog: { type: 'string', default: 'full' },
+    speed: { type: 'string', default: '1' }, 'strict-shaders': { type: 'boolean', default: false },
     browser: { type: 'string', default: 'chrome' }, 'compare-browser': { type: 'string' },
     'expected-hash': { type: 'string' }, alternate: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } }).values;
@@ -32,6 +35,7 @@ function options(args) {
   if (!['static', 'pan', 'zoom', 'combat'].includes(result.view) || !['full', 'normal'].includes(result.fog)) {
     throw new Error('Invalid --view or --fog');
   }
+  if (!['1', '4'].includes(result.speed)) throw new Error('Expected --speed 1 or 4');
   const a = { url: result.url, build: result.build, browser: result.browser, label: 'A' };
   if (!a.url && !a.build) a.url = 'http://127.0.0.1:5173/';
   const b = { url: result['compare-url'], build: result['compare-build'], browser: result['compare-browser'] ?? a.browser, label: 'B' };
@@ -50,7 +54,8 @@ function options(args) {
   if (expectedHash !== undefined && (!Number.isInteger(expectedHash) || expectedHash < 0 || expectedHash > 0xffffffff)) {
     throw new Error('Invalid --expected-hash');
   }
-  return { seconds, runs, targets, expectedHash, alternate: !!result.alternate, view: result.view, fog: result.fog };
+  return { seconds, runs, targets, expectedHash, alternate: !!result.alternate, view: result.view, fog: result.fog,
+    speed: Number(result.speed), strictShaders: result['strict-shaders'] };
 }
 
 async function ready(page, id) {
@@ -88,7 +93,8 @@ async function collect(target, config, out) {
   url.searchParams.set('play', '1');
   return withBrowser(target.browser, async (page, browser) => {
     console.log(`[${id}] ${browser.product} · ${url.href}`);
-    await page.navigate(url.href, installPage, { opening, replayCommands, checkpoint, view: config.view, fog: config.fog });
+    await page.navigate(url.href, installPage,
+      { opening, replayCommands, checkpoint, view: config.view, fog: config.fog, speed: config.speed }, createFrameTelemetry);
     const state = await ready(page, id);
     if (state.width !== 96 || state.height !== 96 || state.viewer !== (config.fog === 'full' ? -1 : 0) ||
         JSON.stringify(state.players) !== JSON.stringify(civs) || !Number.isInteger(state.stateHash)) {
@@ -124,12 +130,12 @@ async function collect(target, config, out) {
       throw new Error('Checkpoint PNG did not match the benchmark viewport');
     }
     await writeFile(join(out, id + '.png'), png);
-    console.log(`[${id}] sampling ${config.seconds}s at 1×`);
-    const sampleLength = await page.evaluate(async seconds => {
+    console.log(`[${id}] sampling ${config.seconds}s at ${config.speed}×`);
+    const sampleLength = await page.evaluate(async ([seconds, speed]) => {
       const probe = globalThis.__empirePerf;
-      probe.payload = JSON.stringify(await probe.measure(seconds));
+      probe.payload = JSON.stringify(await probe.measure(seconds, speed));
       return probe.payload.length;
-    }, config.seconds, (config.seconds + 15) * 1000);
+    }, [config.seconds, config.speed], (config.seconds + 15) * 1000);
     const result = JSON.parse(await readPayload(page, sampleLength));
     if (page.faults.length) throw new Error(page.faults.join('\n'));
     return { ...result, id, label: target.label, url: url.href, browser, checkpoint: state, warmup,
@@ -146,6 +152,11 @@ async function main() {
   await save('protocol.json', { config, checkpoint, opening, replayCommands, viewport,
     host: { os: platform(), release: release(), cpu: cpus()[0]?.model, logicalCpus: cpus().length, node: process.version } });
   const servers = [], runs = [], knownHashes = new Map();
+  async function saveSummary() {
+    await writeFile(join(out, 'summary.md'), markdown(runs, config));
+    await save('summary.json', runs.map(({ id, label, checkpoint, endTick, speed, hashChecks, accepted, summary }) =>
+      ({ id, label, checkpoint, endTick, speed, hashChecks, accepted, ...summary })));
+  }
   try {
     for (const target of config.targets) if (target.build) {
       const server = await serveBuild(target.build);
@@ -154,7 +165,14 @@ async function main() {
     }
     for (const target of schedule(config.targets, config.runs, config.alternate)) {
       const result = await collect(target, config, out);
+      const failed = coldWorkFailure(result.coldWork, config.strictShaders);
+      result.accepted = !failed;
       await save(result.id + '.json', result);
+      if (failed) {
+        runs.push(result);
+        await saveSummary();
+        throw new Error(`[${result.id}] ${failed}. Diagnostics: ${out}`);
+      }
       const first = runs[0];
       if (first) {
         result.hashChecks = checkHashes(knownHashes, result.hashes);
@@ -171,9 +189,7 @@ async function main() {
       console.log(`[${result.id}] ${result.frames.length} frames, ${result.ticks.length} ticks, ${result.gpuQueries.disjoint} disjoint` +
         (result.hashChecks ? `, ${result.hashChecks} shared tick hashes match` : ''));
     }
-    await writeFile(join(out, 'summary.md'), markdown(runs, config));
-    await save('summary.json', runs.map(({ id, label, checkpoint, endTick, hashChecks, summary }) =>
-      ({ id, label, checkpoint, endTick, hashChecks, ...summary })));
+    await saveSummary();
     console.log(`Results: ${out}`);
   } finally {
     await Promise.all(servers.map(server => server.close()));

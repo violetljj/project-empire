@@ -23,6 +23,38 @@ function enclosingFunction(node) {
   }
 }
 
+function callbackName(callback) {
+  if (!callback) return undefined;
+  if (ts.isVariableDeclaration(callback.parent) && ts.isIdentifier(callback.parent.name)) return callback.parent.name.text;
+  if (ts.isFunctionDeclaration(callback)) return callback.name?.text;
+}
+
+function schedulesItself(callback) {
+  const name = callbackName(callback);
+  if (!name) return false;
+  let found = false;
+  walk(callback.body, node => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'requestAnimationFrame' &&
+        node.arguments.some(arg => ts.isIdentifier(arg) && arg.text === name)) found = true;
+  });
+  return found;
+}
+
+function frameCallback(render) {
+  if (schedulesItself(render)) return render;
+  const name = callbackName(render);
+  if (!name) return undefined;
+  // Some entries split rendering from the rAF callback so that a failed
+  // render can be caught and the next frame can still be scheduled.
+  let callback;
+  walk(enclosingFunction(render) ?? render.getSourceFile(), node => {
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== name) return;
+    const caller = enclosingFunction(node);
+    if (schedulesItself(caller)) callback = caller;
+  });
+  return callback;
+}
+
 export function instrument(source, kind) {
   const file = ts.createSourceFile('probe.js', source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
   const edits = [];
@@ -36,12 +68,9 @@ export function instrument(source, kind) {
   walk(file, node => {
     if (!ts.isCallExpression(node)) return;
     if (kind === 'main' && property(node.expression, 'renderFrame')) {
-      const callback = enclosingFunction(node);
-      // The dev and production entry both assign the rAF callback to a local.
-      // Separate WorldRenderer.renderFrame() calls can exist inside other methods.
+      const callback = frameCallback(enclosingFunction(node));
+      // The dev and production entry assign the rAF callback to a local.
       if (!callback || !ts.isVariableDeclaration(callback.parent)) return;
-      const name = callback.parent.name.getText(file);
-      if (!callback.getText(file).match(new RegExp(`requestAnimationFrame\\(\\s*${name}\\s*\\)`))) return;
       enclose(callback, `${probe}.wrapFrame(`, ')');
       const receiver = node.expression.expression;
       enclose(receiver, `(${probe}.observeWorld(${receiver.getText(file)}),`, ')');
