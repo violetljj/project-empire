@@ -8,6 +8,7 @@ const DEFAULT_PITCH = Math.atan2(30, Math.hypot(28, 28));
 const MIN_PITCH = 0.42; // ~24 deg cinematic low battle angle
 const MAX_PITCH = 1.08; // ~62 deg high tactical overview
 const SHOWCASE_SPEED = .065;
+const MAX_ZOOM = 24; // Frustum height in tiles. Keep the same tactical scale on large maps.
 
 /**
  * Orthographic Isometric 2.5D/3D Camera Rig (AoE2/AoE4 hybrid golden angle).
@@ -36,7 +37,6 @@ export class IsometricCameraRig {
   azimuth = DEFAULT_AZIMUTH;
   pitch = DEFAULT_PITCH;
   private readonly minZoom = 9;
-  private readonly maxZoom: number;
   private readonly orbitDistance: number;
   private showcasePitch: number | null = null;
   private readonly keysPressed = new Set<string>();
@@ -60,12 +60,9 @@ export class IsometricCameraRig {
     this.mapWidth = mapWidth;
     this.mapHeight = mapHeight;
     this.aspect = Math.max(0.5, widthPx / Math.max(1, heightPx));
-    const extent = Math.max(mapWidth, mapHeight);
-    this.maxZoom = 44 + 14 * THREE.MathUtils.clamp((extent - 96) / 32, 0, 1)
-                      + 8 * THREE.MathUtils.clamp((extent - 128) / 96, 0, 1);
     // At the lowest pitch, a corner is halfHeight*cot(pitch) deeper than the focus.
     // Keep another twelve world units of vertical clearance for highland roofs and the map skirt.
-    const depth = this.maxZoom * .5 / Math.tan(MIN_PITCH) + 12 / Math.sin(MIN_PITCH);
+    const depth = MAX_ZOOM * .5 / Math.tan(MIN_PITCH) + 12 / Math.sin(MIN_PITCH);
     const far = Math.max(155, NEAR + 2 * Math.ceil(depth));
     this.orbitDistance = (NEAR + far) * .5;
 
@@ -127,7 +124,7 @@ export class IsometricCameraRig {
     if (this.showcasePitch !== null) return;
     this.frustumHeight = Math.max(
       this.minZoom,
-      Math.min(this.maxZoom, this.frustumHeight + delta * 1.8 * (getGamePreferences().zoomSensitivity / 100)),
+      Math.min(MAX_ZOOM, this.frustumHeight + delta * 1.8 * (getGamePreferences().zoomSensitivity / 100)),
     );
     this.updateProjection();
   }

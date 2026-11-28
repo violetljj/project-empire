@@ -9,10 +9,34 @@ export interface CachedModel {
   skinned: boolean;
   bounds: THREE.Box3;
   textures: THREE.Texture[];
+  buildingLod?: ReadonlyMap<THREE.Mesh, THREE.BufferGeometry>;
 }
 
 // These nodes are addressed by the gate, harvest and construction systems, even in GLBs without clips.
-const articulated = /^(?:SOCKET_|Canopy_|Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_|gate_leaf|portcullis|Mill_Axle|Canvas_Sails)/i;
+const articulated = /^(?:SOCKET_|Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_|gate_leaf|portcullis|Mill_Axle|Canvas_Sails)|canopy|crown|frond|blossom|leaf.cluster|pennant|banner|flag/i;
+
+function animatedNodes(root: THREE.Group, clips: readonly THREE.AnimationClip[]): Set<object> {
+  const targets = new Set<object>(), names = new Set<string>();
+  for (const clip of clips) for (const track of clip.tracks) {
+    const binding = THREE.PropertyBinding.parseTrackName(track.name);
+    if (names.has(binding.nodeName)) continue;
+    names.add(binding.nodeName);
+    const node = THREE.PropertyBinding.findNode(root, binding.nodeName);
+    if (node) targets.add(node);
+  }
+  return targets;
+}
+
+function rigidPrimitive(node: THREE.Object3D): node is THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
+  if (!isModelMesh(node) || isModelSkin(node) || 'isInstancedMesh' in node || node.children.length ||
+      Array.isArray(node.material) || node.material.transparent || node.material.opacity !== 1 ||
+      ('transmission' in node.material && typeof node.material.transmission === 'number' && node.material.transmission > 0) ||
+      node.morphTargetInfluences?.length || node.customDepthMaterial || node.customDistanceMaterial ||
+      node.matrixWorld.determinant() <= 0) return false;
+  const geometry = node.geometry;
+  return geometry.hasAttribute('position') && !geometry.groups.length && !Object.keys(geometry.morphAttributes).length &&
+    geometry.drawRange.start === 0 && geometry.drawRange.count === Infinity;
+}
 
 // Serialize the two downloads' parser/CPU continuations across painted frames.
 let nextStreamSlice = Promise.resolve();
@@ -44,42 +68,36 @@ export function yieldStreamSlice(): Promise<void> {
   return nextStreamSlice;
 }
 
-/** Bake rigid, opaque primitives with the same material into prototype space once, before any clones exist. */
-export async function batchStaticModel(root: THREE.Group, streamed: boolean): Promise<void> {
-  const batches = new Map<string, THREE.Mesh[]>();
-  const chunks = new Map<string, { index: number; vertices: number }>();
+/** Merge only branches that share a transform throughout every animation. */
+export async function batchStaticModel(root: THREE.Group, streamed: boolean, clips: readonly THREE.AnimationClip[] = []): Promise<void> {
+  const moving = animatedNodes(root, clips);
+  const batches = new Map<string, { scope: THREE.Object3D; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.Material>[] }>();
   root.updateWorldMatrix(true, true);
-  const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4(), identity = new THREE.Matrix4();
-  function collect(node: THREE.Object3D): void {
+  const inverse = new THREE.Matrix4(), relative = new THREE.Matrix4(), identity = new THREE.Matrix4();
+  function collect(node: THREE.Object3D, scope: THREE.Object3D): void {
     if (!node.visible || articulated.test(node.name)) return;
-    if (isModelMesh(node) && !node.children.length && !('isInstancedMesh' in node) &&
-        !Array.isArray(node.material) && !node.material.transparent && !node.morphTargetInfluences?.length &&
-        node.matrixWorld.determinant() > 0 && !node.geometry.groups.length &&
-        node.geometry.drawRange.start === 0 && node.geometry.drawRange.count === Infinity) {
-      const geo: THREE.BufferGeometry = node.geometry;
-      const layout = Object.keys(geo.attributes).sort().map(name => {
-        const a = geo.getAttribute(name);
-        return [name, a.itemSize, a.normalized, a.array.constructor.name].join(':');
+    if (moving.has(node) || 'isGroup' in node && node.renderOrder !== 0) scope = node;
+    if (node !== scope && rigidPrimitive(node)) {
+      const { geometry, material } = node;
+      const layout = Object.keys(geometry.attributes).sort().map(name => {
+        const a = geometry.getAttribute(name);
+        if (!('gpuType' in a) || 'isFloat16BufferAttribute' in a) return '';
+        return [name, a.itemSize, a.normalized, a.array.constructor.name, a.gpuType].join(':');
       });
-      let key = [node.material.uuid, !!geo.index, node.renderOrder, node.layers.mask, ...layout].join('/');
-      if (streamed) {
-        const count = geo.getAttribute('position').count;
-        if (count > 8192) return; // Already one draw. Avoid transforming a whole palace in one CPU slice.
-        let chunk = chunks.get(key);
-        if (!chunk) chunks.set(key, chunk = { index: 0, vertices: 0 });
-        if (chunk.vertices + count > 8192) { chunk.index++; chunk.vertices = 0; }
-        chunk.vertices += count;
-        key += '/' + chunk.index;
+      if (layout.every(Boolean)) {
+        const key = [scope.id, material.uuid, !!geometry.index, node.renderOrder, node.layers.mask,
+          node.castShadow, node.receiveShadow, node.frustumCulled, ...layout].join('/');
+        const batch = batches.get(key);
+        if (batch) batch.meshes.push(node); else batches.set(key, { scope, meshes: [node] });
       }
-      const list = batches.get(key);
-      if (list) list.push(node); else batches.set(key, [node]);
     }
-    for (const child of node.children) collect(child);
+    for (const child of node.children) collect(child, scope);
   }
-  collect(root);
+  for (const child of root.children) collect(child, root);
   let started = streamed ? performance.now() : 0;
-  for (const list of batches.values()) {
-    if (list.length < 2) continue;
+  for (const { scope, meshes: list } of batches.values()) {
+    if (list.length < 2 || scope.matrixWorld.determinant() <= 0) continue;
+    inverse.copy(scope.matrixWorld).invert();
     const bounds = new THREE.Box3();
     const parts: THREE.BufferGeometry[] = [];
     for (const mesh of list) {
@@ -102,9 +120,170 @@ export async function batchStaticModel(root: THREE.Group, streamed: boolean): Pr
     combined.name = first.name;
     combined.renderOrder = first.renderOrder;
     combined.layers.mask = first.layers.mask;
-    root.add(combined);
+    combined.castShadow = first.castShadow;
+    combined.receiveShadow = first.receiveShadow;
+    combined.frustumCulled = first.frustumCulled;
+    scope.add(combined);
     for (const mesh of list) mesh.removeFromParent();
   }
+}
+
+interface LodPrimitive {
+  mesh: THREE.Mesh;
+  points: Float64Array;
+  fromModel: THREE.Matrix4;
+  count: number;
+}
+
+type YieldIfBusy = () => Promise<void> | undefined;
+
+/** Per-model lattice keeps coincident points in different material slots coincident. */
+async function clusterBuilding(parts: readonly LodPrimitive[], bounds: THREE.Box3, divisions: number, yieldIfBusy: YieldIfBusy) {
+  const span = bounds.getSize(new THREE.Vector3());
+  const cells = span.clone().multiplyScalar(divisions / Math.max(span.x, span.y, span.z)).round().max(new THREE.Vector3(1, 1, 1));
+  const step = span.divide(cells), min = bounds.min, row = cells.x + 1, plane = row * (cells.y + 1);
+  const simplified: { part: LodPrimitive; vertexCells: Uint32Array; indices: Uint16Array | Uint32Array; kept: number }[] = [];
+  let removed = 0;
+  for (const part of parts) {
+    const { mesh, points, count } = part;
+    const source = mesh.geometry, vertexCount = points.length / 3;
+    const vertexCells = new Uint32Array(vertexCount);
+    for (let i = 0; i < vertexCount; i++) {
+      if ((i & 2047) === 0) { const pause = yieldIfBusy(); if (pause) await pause; }
+      const offset = i * 3;
+      const x = step.x ? Math.round((points[offset]! - min.x) / step.x) : 0;
+      const y = step.y ? Math.round((points[offset + 1]! - min.y) / step.y) : 0;
+      const z = step.z ? Math.round((points[offset + 2]! - min.z) / step.z) : 0;
+      vertexCells[i] = x + row * y + plane * z;
+    }
+    const index = source.index;
+    const indices = vertexCount <= 65535 ? new Uint16Array(count) : new Uint32Array(count);
+    let kept = 0;
+    for (let i = 0; i < count; i += 3) {
+      if (i % 6144 === 0) { const pause = yieldIfBusy(); if (pause) await pause; }
+      const a = index?.getX(i) ?? i, b = index?.getX(i + 1) ?? i + 1, c = index?.getX(i + 2) ?? i + 2;
+      if (vertexCells[a] === vertexCells[b] || vertexCells[b] === vertexCells[c] || vertexCells[c] === vertexCells[a]) continue;
+      indices[kept++] = a; indices[kept++] = b; indices[kept++] = c;
+    }
+    if (!kept || kept === count) continue;
+    simplified.push({ part, vertexCells, indices, kept });
+    removed += count - kept;
+  }
+  return { simplified, removed, step, row, plane };
+}
+
+/** Allocate GPU geometry only for the chosen lattice. Keep the original UV, tangent, normal and AO corners. */
+async function bakeBuildingLod(cluster: Awaited<ReturnType<typeof clusterBuilding>>, min: THREE.Vector3, yieldIfBusy: YieldIfBusy) {
+  const { step, row, plane } = cluster;
+  const result = new Map<THREE.Mesh, THREE.BufferGeometry>(), point = new THREE.Vector3();
+  for (const { part, vertexCells, indices, kept } of cluster.simplified) {
+    const source = part.mesh.geometry, positions = new Float32Array(part.points.length);
+    const bounds = source.boundingBox!.clone();
+    for (let i = 0; i < vertexCells.length; i++) {
+      if ((i & 2047) === 0) { const pause = yieldIfBusy(); if (pause) await pause; }
+      const cell = vertexCells[i]!;
+      const x = cell % row, y = Math.floor((cell % plane) / row), z = Math.floor(cell / plane);
+      point.set(min.x + x * step.x, min.y + y * step.y, min.z + z * step.z).applyMatrix4(part.fromModel);
+      point.toArray(positions, i * 3);
+      bounds.expandByPoint(point);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.attributes = { ...source.attributes, position: new THREE.BufferAttribute(positions, 3) };
+    geometry.setIndex(new THREE.BufferAttribute(indices.slice(0, kept), 1));
+    geometry.boundingBox = bounds;
+    geometry.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+    result.set(part.mesh, geometry);
+  }
+  return result;
+}
+
+/** Prepare one reduced beauty variant per heavy building, before linking any instance. */
+export async function prepareBuildingLod(root: THREE.Group, bounds: THREE.Box3, clips: readonly THREE.AnimationClip[],
+                                         streamed: boolean): Promise<ReadonlyMap<THREE.Mesh, THREE.BufferGeometry> | undefined> {
+  if (bounds.isEmpty() || bounds.min.equals(bounds.max)) return;
+  const moving = animatedNodes(root, clips), meshes: THREE.Mesh[] = [];
+  let triangles = 0;
+  root.traverseVisible(node => {
+    if (!isModelMesh(node)) return;
+    const count = node.geometry.index?.count ?? node.geometry.getAttribute('position')?.count ?? 0;
+    triangles += count / 3;
+    if (count < 768 || !rigidPrimitive(node)) return;
+    for (let ancestor: THREE.Object3D | null = node; ancestor; ancestor = ancestor.parent) {
+      if (moving.has(ancestor) || articulated.test(ancestor.name)) return;
+    }
+    meshes.push(node);
+  });
+  if (triangles <= 12000 || !meshes.length) return;
+  let started = streamed ? performance.now() : 0;
+  const yieldIfBusy = () => {
+    if (!streamed || performance.now() - started < 1.4) return;
+    return yieldStreamSlice().then(() => { started = performance.now(); });
+  };
+  const inverse = root.matrixWorld.clone().invert(), point = new THREE.Vector3();
+  const parts: LodPrimitive[] = [];
+  for (const mesh of meshes) {
+    const toModel = new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld);
+    const position = mesh.geometry.getAttribute('position');
+    const points = new Float64Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) {
+      if ((i & 2047) === 0) { const pause = yieldIfBusy(); if (pause) await pause; }
+      point.fromBufferAttribute(position, i).applyMatrix4(toModel).toArray(points, i * 3);
+    }
+    parts.push({ mesh, points, fromModel: toModel.invert(), count: mesh.geometry.index?.count ?? position.count });
+  }
+  // Find the fine lattice that cuts roughly 50–70% of the model, including unchanged trim.
+  let fine = 150, coarse = 34, divisions = 74;
+  let closest: Awaited<ReturnType<typeof clusterBuilding>> | undefined;
+  let closestError = Infinity;
+  for (let trial = 0; coarse <= fine && trial < 6; trial++) {
+    const cluster = await clusterBuilding(parts, bounds, divisions, yieldIfBusy);
+    const fraction = cluster.removed / (3 * triangles);
+    if (fraction >= .5 && fraction <= .7) return bakeBuildingLod(cluster, bounds.min, yieldIfBusy);
+    const error = Math.abs(fraction - .6);
+    if (cluster.removed > 0 && (error < closestError || error === closestError && cluster.removed < closest!.removed)) {
+      closest = cluster;
+      closestError = error;
+    }
+    if (fraction > .7) coarse = divisions + 1;
+    else fine = divisions - 1;
+    divisions = (coarse + fine) >>> 1;
+  }
+  return closest ? bakeBuildingLod(closest, bounds.min, yieldIfBusy) : new Map();
+}
+
+interface BuildingLodState { reduced: boolean; parts: { full: THREE.Mesh; lod: THREE.Mesh }[] }
+const buildingLods = new WeakMap<THREE.Group, BuildingLodState>();
+
+export function buildingLodState(model: THREE.Group): BuildingLodState | undefined { return buildingLods.get(model); }
+
+export function setBuildingLod(state: BuildingLodState, reduced: boolean): void {
+  if (state.reduced === reduced) return;
+  state.reduced = reduced;
+  for (const { full, lod } of state.parts) {
+    full.visible = !reduced;
+    lod.visible = reduced;
+  }
+}
+
+function linkBuildingLod(proto: CachedModel, clone: THREE.Group): void {
+  if (!proto.buildingLod?.size) return;
+  const parts: BuildingLodState['parts'] = [];
+  function link(source: THREE.Object3D, target: THREE.Object3D): void {
+    const geometry = isModelMesh(source) ? proto.buildingLod!.get(source) : undefined;
+    if (geometry && isModelMesh(target)) {
+      // Register both geometries before fog, shadow and masonry batching cache their meshes.
+      const lod = target.clone(false);
+      lod.name = '';
+      lod.geometry = geometry;
+      lod.visible = false;
+      lod.raycast = () => {}; // Roof and turret anchor queries use the exact original mesh.
+      target.parent!.add(lod);
+      parts.push({ full: target, lod });
+    }
+    for (let i = 0; i < source.children.length; i++) link(source.children[i]!, target.children[i]!);
+  }
+  link(proto.scene, clone);
+  buildingLods.set(clone, { reduced: false, parts });
 }
 
 export async function prototypeBounds(root: THREE.Group, streamed: boolean): Promise<THREE.Box3> {
@@ -144,7 +323,7 @@ export async function prototypeBounds(root: THREE.Group, streamed: boolean): Pro
   return result;
 }
 
-export function cloneModel(proto: CachedModel, scale: number): THREE.Group {
+export function cloneModel(proto: CachedModel, scale: number, withBuildingLod = false): THREE.Group {
   const clone = proto.skinned ? SkeletonUtils.clone(proto.scene) as THREE.Group : proto.scene.clone(true);
   if (scale !== 1) clone.scale.setScalar(scale);
   const bounds = new THREE.Box3();
@@ -154,6 +333,7 @@ export function cloneModel(proto: CachedModel, scale: number): THREE.Group {
     if (clone.matrixAutoUpdate) clone.updateMatrix();
     return bounds.copy(proto.bounds).applyMatrix4(clone.matrix);
   } });
+  if (withBuildingLod) linkBuildingLod(proto, clone);
   if (!proto.skinned) return clone;
   // glTF primitives can share a skin. SkeletonUtils binds each mesh separately,
   // preserving the inverse-bind array but allocating another matrix palette.

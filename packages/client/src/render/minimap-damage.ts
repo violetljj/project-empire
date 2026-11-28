@@ -20,6 +20,14 @@ export class MinimapDamage {
     this.any = false;
   }
 
+  include(other: MinimapDamage): void {
+    if (!other.any) return;
+    for (let i = 0; i < this.cells.length; i++) {
+      if (other.cells[i]) this.cells[i] = 1;
+    }
+    this.any = true;
+  }
+
   around(x: number, y: number, radius: number, write = true): boolean {
     const x0 = Math.max(0, Math.floor((x - radius) / this.cell));
     const x1 = Math.min(this.columns - 1, Math.floor((x + radius) / this.cell));

@@ -480,7 +480,7 @@ export class SessionController {
       return;
     }
     worker.onerror = event => { if (worker === game.worker) fail(event.message); };
-    const frames = this.snapshotFrames = new SnapshotFrames((msg, rebuild) => {
+    const frames = this.snapshotFrames = new SnapshotFrames((msg, rebuild, changes) => {
       if (worker !== game.worker) return;
       this.muteSnapshot = rebuild || !!msg.discontinuity;
       if (rebuild || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
@@ -491,7 +491,7 @@ export class SessionController {
       if (!game.readOnly && !msg.discontinuity) playSnapshotEvents(msg.snapshot, game.latestSnapshot);
       game.latestSnapshot = msg.snapshot;
       this.techTreeModal.sync(msg.snapshot);
-      game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
+      game.world?.syncSnapshot(msg.snapshot, game.selectedIds, changes);
       this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
       this.handleMatchEvents(msg.snapshot, msg.analytics);
       if (msg.seekRequestId === this.pendingSeek) this.pendingSeek = 0;

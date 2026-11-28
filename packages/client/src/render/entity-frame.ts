@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FogState, type MapDocument, type PlayerHudState } from '@empire/contracts';
 import { isModelSkin } from '../assets/model-nodes.js';
+import { buildingLodState, setBuildingLod } from '../assets/model-prototype.js';
 import { cacheActorSkin } from './actor-skin-palette.js';
 import type { EntityVisualNode } from './entity-visual-node.js';
 import { EntityVisibility, type RenderBudget } from './render-budget.js';
@@ -87,7 +88,8 @@ export class EntityFrame {
     const armed = node.entity.turretUpgrade || node.entity.pendingTurretUpgrade;
     const height = node.modelHeight + (armed ? 1.6 : node.building ? .9 : 0);
     const from = this.alpha < 1 && node.prevPos && !node.targetPos.equals(node.prevPos) ? node.prevPos : undefined;
-    const casts = !node.root.contactShadowOnly || !(this.budget.contactOnly || this.crowded);
+    const casts = node.fog.state === FogState.VISIBLE &&
+      (!node.root.contactShadowOnly || !(this.budget.contactOnly || this.crowded));
     return this.budget.visibility(node.targetPos, node.cullRadius, height, from, casts);
   }
 
@@ -179,25 +181,39 @@ export class EntityFrame {
     const { root, targetPos, prevPos, motion, entity, groundMarks, normal } = node;
     const wasRendered = root.visible, wasInView = node.inView;
     const visible = node.fog.state === FogState.VISIBLE;
+    const unit = entity.kind === 'unit';
     if (this.cull) {
       const visibility = this.prepared ? root.frameVisibility : this.visibility(node);
       root.visible = visibility !== EntityVisibility.Hidden;
       node.inView = visibility === EntityVisibility.InView;
       if (root.visible) this.rendered[this.renderedCount++] = node;
-      if (node.inView && this.budget.distant) {
+      if (node.inView && entity.kind === 'building') {
+        const lod = buildingLodState(node.model);
+        if (lod) setBuildingLod(lod, this.budget.useBuildingLod(node.cullRadius, node.modelHeight, this.tier, lod.reduced));
+      }
+      if (node.inView && (unit || this.budget.distant)) {
         const fraction = this.budget.screenHeightFraction(node.cullRadius, node.modelHeight);
+        root.fullUnitDetail = unit && this.budget.keepFullUnitDetail(fraction);
+        root.farGeometryAllowed = unit && !root.fullUnitDetail &&
+          this.budget.useFarUnitGeometry(fraction, this.tier, root.farGeometryAllowed);
         root.projectedStride = this.budget.poseStride(node.cullRadius, node.modelHeight, fraction);
-        root.farGeometryAllowed = fraction < (root.farGeometryAllowed ? .065 : .055);
-      } else { root.projectedStride = 1; root.farGeometryAllowed = false; }
+        if (root.farGeometryAllowed && root.projectedStride === 1) root.projectedStride = 2;
+      } else {
+        root.projectedStride = 1;
+        root.farGeometryAllowed = false;
+        root.fullUnitDetail = true;
+      }
     }
     if (!node.inView && wasInView) motion.hidePose();
     if (!root.visible) return false;
-    if (this.cull && (node.contactShadow || node.waterborne) && entity.kind === 'unit') {
-      // On water the existing waterline batch anchors the hull instead of a terrain stamp.
-      const farCrowd = root.crowdStride >= 4 && !node.selectionRing?.visible && !node.hoverRing?.visible &&
-        entity.mountedOnWallId === undefined;
-      const suppress = this.tier === 2 || farCrowd || !!node.contactShadow && entity.mountedOnWallId === undefined &&
-        (this.budget.contactOnly || this.budget.distant || this.crowded) && node.cullRadius <= 1.65 && node.modelHeight <= 2.8;
+    const unitInFocus = unit && (!!node.selectionRing?.visible || !!node.hoverRing?.visible ||
+      entity.mountedOnWallId !== undefined || entity.action === 'dead');
+    const smallUnit = unit && !unitInFocus && root.farGeometryAllowed;
+    // On water the existing waterline batch anchors the hull instead of a terrain stamp.
+    const usesGrounding = unit && (!!node.contactShadow || node.waterborne);
+    const suppress = usesGrounding && !unitInFocus && (smallUnit || this.tier === 2 || root.crowdStride >= 4 ||
+      !!node.contactShadow && (this.budget.contactOnly || this.crowded) && node.cullRadius <= 1.65 && node.modelHeight <= 2.8);
+    if (usesGrounding && (this.cull || root.contactShadowOnly !== suppress)) {
       const parts = node.fog.parts;
       if (suppress) {
         const saved = this.suppressed.get(node);
@@ -228,12 +244,14 @@ export class EntityFrame {
       root.invalidateMatrix();
     }
     let stride: number = root.crowdStride || root.projectedStride;
-    if (entity.kind === 'unit') {
-      if (node.selectionRing?.visible || node.hoverRing?.visible || entity.action === 'dead') stride = 1;
+    if (unit) {
+      if (unitInFocus || root.fullUnitDetail) stride = 1;
       else if (!root.crowdStride && this.tier === 2 && stride > 1) stride = stride === 2 ? 3 : 6;
     }
     const due = stride === 1 || (entity.id + this.phase) % stride === 0;
-    root.setPoseThrottled((entity.kind === 'unit' || motion.isAnimal) && (!node.inView || stride > 1));
+    // The local palette also serves tiny actors whose centre-of-screen pose is still sampled every frame.
+    root.setPoseThrottled((unit || motion.isAnimal) &&
+      (!node.inView || stride > 1 || smallUnit && root.contactShadowOnly));
     if (this.gameDt <= 0) return false;
 
     const position = root.position;
@@ -269,8 +287,9 @@ export class EntityFrame {
     }
     if (!node.inView) return false;
     const footstep = motion.animated ? motion.frame(entity, distance, this.frameDt, this.gameDt, normal, due) : undefined;
-    // ResourceVisual always advances chopping, shake and collapse. Only ambient wind is sampled.
-    const windDue = this.tier === 2 ? (entity.id + this.phase) % 6 === 0 : due;
+    // Keep stationary foliage transforms and shadow buffers reusable under load.
+    // ResourceVisual still advances chopping, impact shake and collapse.
+    const windDue = this.tier !== 2 && due;
     const resourceMoved = node.resource?.frame(this.gameDt, this.elapsed, visible, windDue);
     const buildingMoved = node.building?.frame(this.gameDt, visible);
     if (footstep !== undefined) root.invalidatePose();

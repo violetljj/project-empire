@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { isModelMesh } from '../assets/model-nodes.js';
-import { isStaticSunCaster, shadowCasterGeometry } from './shadow-geometry.js';
+import { isResourceSunCaster, isStaticSunCaster, shadowCasterGeometry } from './shadow-geometry.js';
 
 type ShadowRender = THREE.WebGLShadowMap['render'];
 interface CasterState {
@@ -21,6 +21,8 @@ export class StaticShadowCache {
   private readonly mobile: THREE.Mesh[] = [];
   private readonly swapped: THREE.Mesh[] = [];
   private readonly beauty: THREE.BufferGeometry[] = [];
+  private readonly beautyMaterials: THREE.Material[] = [];
+  private readonly resourceDepthSurface = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   private readonly casters = new WeakMap<THREE.Mesh, CasterState>();
   private pass = 0;
   private lastStaticCount = 0;
@@ -76,8 +78,11 @@ export class StaticShadowCache {
     const depth = shadowCasterGeometry(mesh);
     if (depth !== mesh.geometry) {
       this.beauty.push(mesh.geometry);
+      this.beautyMaterials.push(material);
       this.swapped.push(mesh);
       mesh.geometry = depth;
+      // The closed envelope has no texture coordinates. Only the shadow pass drops the alpha cutout.
+      if (isResourceSunCaster(mesh)) mesh.material = this.resourceDepthSurface;
     }
   };
 
@@ -144,12 +149,17 @@ export class StaticShadowCache {
       this.lastMobileCount = this.mobile.length;
       this.lastStaticCount = this.stationary.length;
     } finally {
-      for (let i = 0; i < this.swapped.length; i++) this.swapped[i]!.geometry = this.beauty[i]!;
-      this.swapped.length = this.beauty.length = this.stationary.length = this.mobile.length = 0;
+      for (let i = 0; i < this.swapped.length; i++) {
+        const mesh = this.swapped[i]!;
+        mesh.geometry = this.beauty[i]!;
+        mesh.material = this.beautyMaterials[i]!;
+      }
+      this.swapped.length = this.beauty.length = this.beautyMaterials.length = this.stationary.length = this.mobile.length = 0;
     }
   };
 
   dispose(): void {
+    this.resourceDepthSurface.dispose();
     this.target?.dispose();
     this.target = undefined;
     this.dirty = true;

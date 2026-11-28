@@ -170,8 +170,9 @@ export class InstancedSkinBatches {
       for (const member of page.members) {
         const { node, skin, ink } = member;
         if (node.root.visible && node.inView !== false && node.fog.state === FogState.VISIBLE &&
-            node.root.contactShadowOnly && node.root.poseThrottled && node.root.farGeometryAllowed && !skin.castShadow &&
-            node.entity.action !== 'dead' && sameSurface(skin.material, ink) && visibleInModel(skin, node.fog.root)) {
+            node.root.contactShadowOnly && node.root.poseThrottled && node.root.farGeometryAllowed && !node.root.fullUnitDetail &&
+            !skin.castShadow && node.entity.mountedOnWallId === undefined && node.entity.action !== 'dead' &&
+            sameSurface(skin.material, ink) && visibleInModel(skin, node.fog.root)) {
           active[activeCount++] = member;
         } else { skin.layers.mask = member.layers; member.slot = -1; }
       }
