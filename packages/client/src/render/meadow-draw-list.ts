@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { MEADOW_LOD_EDGE_ERROR } from './meadow-grass.js';
+import { sceneryPixelsPerTile } from './scenery-instances.js';
 
 const CELL_TILES = 6;
 
@@ -66,6 +68,8 @@ export class MeadowDrawList {
   private readonly streams: THREE.InstancedBufferAttribute[];
   private readonly heightStream: THREE.InstancedBufferAttribute[];
   private readonly shadeStream: THREE.InstancedBufferAttribute[];
+  private readonly detailedGeometry: THREE.BufferGeometry;
+  private readonly lodEdgeError: number;
   private limit: number;
   private previousLimit = -1;
   private fogRevision = -1;
@@ -74,7 +78,8 @@ export class MeadowDrawList {
 
   constructor(private readonly mesh: THREE.InstancedMesh, width: number,
     private readonly sourceHeight: THREE.InstancedBufferAttribute,
-    private readonly sourceShade: THREE.InstancedBufferAttribute) {
+    private readonly sourceShade: THREE.InstancedBufferAttribute,
+    private readonly compactGeometry?: THREE.BufferGeometry) {
     const count = mesh.count;
     this.limit = count;
     this.order = new Int32Array(count).fill(-1);
@@ -83,6 +88,7 @@ export class MeadowDrawList {
     this.heightEdits = new DirtySlots(count);
     this.shadeEdits = new DirtySlots(count);
     this.sourceMatrices = mesh.instanceMatrix.array as Float32Array;
+    this.detailedGeometry = mesh.geometry;
     this.sourceTint = mesh.geometry.getAttribute('aTint') as THREE.BufferAttribute;
     const columns = Math.ceil(width / CELL_TILES);
     const lookup = new Map<number, Cell>();
@@ -112,11 +118,15 @@ export class MeadowDrawList {
     mesh.geometry.computeBoundingSphere();
     const blade = mesh.geometry.boundingSphere!;
     const margin = (blade.center.length() + blade.radius) * largestScale + .25;
+    this.lodEdgeError = MEADOW_LOD_EDGE_ERROR * largestScale;
     for (const cell of this.cells) cell.bounds.expandByScalar(margin);
     mesh.instanceMatrix = stream(count, 16);
     mesh.geometry.setAttribute('aTint', this.tint = stream(count, 4));
     mesh.geometry.setAttribute('bladeHeight', this.height = stream(count, 1));
     mesh.geometry.setAttribute('woodland', this.shade = stream(count, 1));
+    compactGeometry?.setAttribute('aTint', this.tint);
+    compactGeometry?.setAttribute('bladeHeight', this.height);
+    compactGeometry?.setAttribute('woodland', this.shade);
     this.streams = [mesh.instanceMatrix, this.tint, this.height, this.shade];
     this.heightStream = [this.height];
     this.shadeStream = [this.shade];
@@ -137,6 +147,12 @@ export class MeadowDrawList {
       this.mesh.count = this.previousLimit = 0;
       this.mesh.visible = false;
       return;
+    }
+    if (this.compactGeometry && (changedView || this.previousLimit <= 0)) {
+      const error = this.lodEdgeError * sceneryPixelsPerTile(frustum);
+      const compact = this.mesh.geometry === this.compactGeometry;
+      // Opacity-weighted edge displacement, with a small hysteresis band around the cutoff.
+      this.mesh.geometry = error <= (compact ? .44 : .40) ? this.compactGeometry : this.detailedGeometry;
     }
     if (!changedView && !densityChanged && !fogChanged && !heightsChanged && !shadeChanged) return;
     // Quality changes are rare. Restore the original authored density prefix, in blend order.
@@ -194,6 +210,11 @@ export class MeadowDrawList {
     this.heightVersion = this.sourceHeight.version;
     this.shadeVersion = this.sourceShade.version;
     this.fogRevision = revision;
+  }
+
+  dispose(): void {
+    this.mesh.geometry = this.detailedGeometry;
+    this.compactGeometry?.dispose();
   }
 
   private remove(id: number, slot: number): void {

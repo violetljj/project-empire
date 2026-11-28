@@ -231,6 +231,10 @@ const GROUNDING_GLSL = /* glsl */ `
   }
 `;
 
+const groundGrit = 'float gGrit = fieldNoise(gPt * 6.4 + vWorldPos.y * 2.2);';
+const PLANT_GROUNDING_GLSL = GROUNDING_GLSL.replace(groundGrit,
+  'float gGrit = detailWeight > 0. ? mix(0.5, fieldNoise(gPt * 6.4 + vWorldPos.y * 2.2), detailWeight) : 0.5;');
+
 function buildBedTextures(terrain: TerrainRig, biome?: Biome): {
   bed: THREE.DataTexture;
   cover: THREE.DataTexture;
@@ -344,6 +348,26 @@ export class SceneryGrounding {
     material.customProgramCacheKey = () => programKey;
     material.onBeforeCompile = (shader, renderer) => {
       source.onBeforeCompile(shader, renderer);
+      const plant = profile.key === 'verge' || profile.key === 'shrub';
+      if (plant) {
+        const fogSample = 'vec4 tileFog = fullyVisible ? vec4(1.) : texture2D(uFogTex, (floor(vGround) + .5) * uTileSize);';
+        if (shader.fragmentShader.includes(fogSample)) {
+          // Reject wholly unknown tiles before sampling plant textures or evaluating lighting.
+          shader.fragmentShader = shader.fragmentShader.replace(fogSample, '')
+            .replace('if (tileFog.g < .1) discard;', '')
+            .replace('#include <map_fragment>', `${fogSample}\nif (tileFog.g < .1) discard;\n#include <map_fragment>`);
+        }
+        // A smooth pixel footprint filter removes aliased micro-grit while retaining
+        // the broad pigment, contact AO, textures, and direct/indirect lighting.
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <map_fragment>', `#include <map_fragment>
+            float footprint = max(length(dFdx(vWorldPos)), length(dFdy(vWorldPos)));
+            float detailWeight = 1. - smoothstep(.065, .145, footprint);`)
+          .replace('float patFine = fieldNoise(vWorldPos.xz * 6.8 - vWorldPos.y * 4.7);',
+            'float patFine = detailWeight > 0. ? mix(0.5, fieldNoise(vWorldPos.xz * 6.8 - vWorldPos.y * 4.7), detailWeight) : 0.5;')
+          .replace('float gritR = fieldNoise(vWorldPos.xz * 5.4 + vWorldPos.y * 3.8);',
+            'float gritR = detailWeight > 0. ? mix(0.5, fieldNoise(vWorldPos.xz * 5.4 + vWorldPos.y * 3.8), detailWeight) : 0.5;');
+      }
       shader.uniforms.uSceneryBed = { value: this.bed };
       shader.uniforms.uSceneryCover = { value: this.cover };
       shader.uniforms.uCliffTex = { value: this.cliffTex ?? this.dummyTex };
@@ -375,7 +399,7 @@ export class SceneryGrounding {
          varying vec3 vWorldNormal;\n` +
         shader.fragmentShader.replace(
           '#include <color_fragment>',
-          `#include <color_fragment>\n${GROUNDING_GLSL}`,
+          `#include <color_fragment>\n${plant ? PLANT_GROUNDING_GLSL : GROUNDING_GLSL}`,
         );
     };
     this.wrapped.set(cacheKey, material);

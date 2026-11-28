@@ -13,8 +13,12 @@ function fieldRandom(seed: number) {
   };
 }
 
-/** Two oat stems and three lower leaves share a tapered, three-triangle silhouette. */
-function createTuftGeometry(): THREE.BufferGeometry {
+// At the shoulder, opacity reaches .86 and the half-width changes by .223 of
+// the root width. The tapered root's opacity-weighted error peaks below .24.
+export const MEADOW_LOD_EDGE_ERROR = .034 * .24;
+
+/** The compact blade keeps the bend and tip, closing the low-opacity root into one triangle. */
+export function createTuftGeometry(compact = false): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
   const tips: number[] = [];
@@ -50,7 +54,8 @@ function createTuftGeometry(): THREE.BufferGeometry {
       const cx = ox + dx * reach;
       const cz = oz + dz * reach;
       const cy = lv.t === 0 ? lv.y : b.height * lv.y;
-      const hw = b.width * lv.w;
+      // Widen the shoulder slightly to restore the opacity-weighted area of the tapered root.
+      const hw = b.width * (compact ? (lv.t === 0 ? 0 : .863) : lv.w);
       tmpNormal.set(dx * (0.08 + 0.14 * lv.t), 1, dz * (0.08 + 0.14 * lv.t)).normalize();
 
       positions.push(cx - sx * hw, cy, cz - sz * hw);
@@ -59,6 +64,7 @@ function createTuftGeometry(): THREE.BufferGeometry {
       bladeVars.push(b.shade);
       blooms.push(0);
 
+      if (compact && lv.t === 0) continue;
       positions.push(cx + sx * hw, cy, cz + sz * hw);
       normals.push(tmpNormal.x, tmpNormal.y, tmpNormal.z);
       tips.push(lv.t);
@@ -73,11 +79,14 @@ function createTuftGeometry(): THREE.BufferGeometry {
     bladeVars.push(b.shade);
     blooms.push(b.bloom);
 
-    indices.push(
-      baseVertex, baseVertex + 1, baseVertex + 3,
-      baseVertex, baseVertex + 3, baseVertex + 2,
-      baseVertex + 2, baseVertex + 3, baseVertex + 4,
-    );
+    if (compact) indices.push(baseVertex, baseVertex + 2, baseVertex + 1, baseVertex + 1, baseVertex + 2, baseVertex + 3);
+    else {
+      indices.push(
+        baseVertex, baseVertex + 1, baseVertex + 3,
+        baseVertex, baseVertex + 3, baseVertex + 2,
+        baseVertex + 2, baseVertex + 3, baseVertex + 4,
+      );
+    }
   }
 
   const geometry = new THREE.BufferGeometry();

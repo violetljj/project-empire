@@ -3,7 +3,7 @@ import type { BuildingAuraDef, EntityId, MapDocument } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { BuildingBase } from './building-lifecycle-fx.js';
 import { createSoilGrain, createTownWearAtlas, groundWearGLSL } from './ground-wear.js';
-import { createMeadowGrass } from './meadow-grass.js';
+import { createMeadowGrass, createTuftGeometry } from './meadow-grass.js';
 import { MeadowDrawList } from './meadow-draw-list.js';
 import { setAmbientParticles, SunlightMotes, visibleGroundGLSL as field } from './sunlight-atmosphere.js';
 import type { TerrainRig } from './terrain-builder.js';
@@ -51,7 +51,7 @@ export class AtmosphereFx {
       else this.tuftsByTile.set(tile, [i]);
     }
     this.dust = new SunlightMotes(map, uniforms);
-    this.meadow = new MeadowDrawList(this.grass, width, this.bladeHeight, this.woodland);
+    this.meadow = new MeadowDrawList(this.grass, width, this.bladeHeight, this.woodland, createTuftGeometry(true));
     scene.add(this.grass, this.dust);
     this.decal = new THREE.ShaderMaterial({
       name: 'Compacted earth', uniforms: { ...uniforms, uTownAtlas: { value: this.townAtlas }, uTownDetail: this.townDetail,
@@ -259,6 +259,7 @@ export class AtmosphereFx {
 
   dispose(): void {
     for (const id of this.foundations.keys()) this.removeBuilding(id);
+    this.meadow.dispose();
     for (const obj of [this.grass, this.dust]) {
       obj.removeFromParent();
       obj.geometry.dispose();

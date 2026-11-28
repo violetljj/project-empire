@@ -4,8 +4,21 @@ import { fogPaletteUniforms } from './scene-palette.js';
 import { FOG_GLSL, type TerrainRig } from './terrain-builder.js';
 
 const neighbours = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+const REED_RING_SIDES = 5;
+const PEBBLE_COLUMNS = 8;
+const PEBBLE_ROWS = 5;
+const LOD_ENTER_PX = .72;
+const LOD_LEAVE_PX = .86;
+const CLOSE_PIXELS_PER_TILE = 60;
 
-function reedClump(): THREE.BufferGeometry {
+interface RiverbankDetail {
+  full: THREE.BufferGeometry;
+  coarse: THREE.BufferGeometry;
+  error: number;
+}
+type RiverbankTerrain = Pick<TerrainRig, 'fogTexture' | 'waterMesh' | 'getWaterHeightAtWorld' | 'getHeightAtWorld' | 'getNormalAtWorld'>;
+
+function reedClump(): RiverbankDetail {
   const vertices: number[] = [], colors: number[] = [], indices: number[] = [];
   const root = new THREE.Color('#667b4d'), leaf = new THREE.Color('#95a85f'), tip = new THREE.Color('#cad082');
   const stalk = new THREE.Color('#b4aa68'), husk = new THREE.Color('#8e6e4a');
@@ -26,21 +39,30 @@ function reedClump(): THREE.BufferGeometry {
     vertex(x + dx * reach, height * .94, z + dz * reach, tip);
     indices.push(k,k+1,k+3, k,k+3,k+2, k+3,k+1,k+4, k+2,k+3,k+5, k+3,k+4,k+5);
   }
+  const coarseIndices = indices.slice();
+  const projectedSides = [0, 2, 4] as const;
+  const rings = [[0,.010,root], [.42,.008,stalk], [.43,.021,husk], [.53,.018,husk],
+    [.545,.006,stalk], [.58,.001,tip]] as const;
   for (let i = 0; i < 2; i++) {
     const a = i * 2.9 + .57, scale = .78 + .14 * i;
-    const rings = [[0,.010,root], [.42,.008,stalk], [.43,.021,husk], [.53,.018,husk],
-      [.545,.006,stalk], [.58,.001,tip]] as const;
     for (let j = 0; j < rings.length; j++) {
       const [y, radius, c] = rings[j]!;
       const k = vertices.length / 3;
-      for (let s = 0; s < 5; s++) {
+      for (let s = 0; s < REED_RING_SIDES; s++) {
         const az = s * Math.PI * .4;
         vertex(Math.cos(a) * (.072 + y * .11) + radius * Math.cos(az), y * scale,
           Math.sin(a) * (.072 + y * .11) + radius * Math.sin(az), c);
         if (j) {
-          const next = (s + 1) % 5;
-          indices.push(k-5+s, k+s, k+next, k-5+s, k+next, k-5+next);
+          const next = (s + 1) % REED_RING_SIDES;
+          const prev = k - REED_RING_SIDES;
+          indices.push(prev+s, k+s, k+next, prev+s, k+next, prev+next);
         }
+      }
+      if (!j) continue;
+      const prev = k - REED_RING_SIDES;
+      for (const [side, start] of projectedSides.entries()) {
+        const next = projectedSides[(side + 1) % projectedSides.length]!;
+        coarseIndices.push(prev+start, k+start, k+next, prev+start, k+next, prev+next);
       }
     }
   }
@@ -56,11 +78,14 @@ function reedClump(): THREE.BufferGeometry {
     tmp.fromBufferAttribute(norm, i).lerp(skyUp, 0.74).normalize();
     norm.setXYZ(i, tmp.x, tmp.y, tmp.z);
   }
-  return geometry;
+  // The whole blade silhouette and its normals remain identical. A skipped
+  // side along a cattail ring can move by at most the largest ring's sagitta.
+  const error = .021 * (1 - Math.cos(2 * Math.PI / REED_RING_SIDES));
+  return { full: geometry, coarse: geometry.clone().setIndex(coarseIndices), error };
 }
 
-function pebble(): THREE.BufferGeometry {
-  const g = new THREE.SphereGeometry(1, 8, 5);
+function pebble(): RiverbankDetail {
+  const g = new THREE.SphereGeometry(1, PEBBLE_COLUMNS, PEBBLE_ROWS);
   const p = g.getAttribute('position'), colors = new Float32Array(p.count * 3);
   const silt = new THREE.Color('#6d6758'), quartz = new THREE.Color('#b5b1a0'), c = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
@@ -71,14 +96,51 @@ function pebble(): THREE.BufferGeometry {
   }
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   g.computeVertexNormals();
-  return g;
+  const columns = [0, 1, 2, 4, 5, 6, 8] as const;
+  const stride = PEBBLE_COLUMNS + 1, indices: number[] = [];
+  const coarse = g.clone(), reduced = coarse.getAttribute('position');
+  const original = new THREE.Vector3(), lo = new THREE.Vector3(), hi = new THREE.Vector3(), tip = new THREE.Vector3();
+  const plane = new THREE.Plane();
+  let chordError = 0, patchError = 0;
+  // Compensate the silhouette area lost to the longer chords. Measure the
+  // resulting displacement against the full geometry, including retained corners.
+  for (let i = 0; i < p.count; i++) {
+    original.fromBufferAttribute(p, i);
+    const lean = original.y * .08;
+    lo.set(lean + (original.x - lean) * 1.14, original.y, original.z * 1.14);
+    reduced.setXYZ(i, lo.x, lo.y, lo.z);
+    chordError = Math.max(chordError, original.distanceTo(lo));
+  }
+  for (let row = 0; row <= PEBBLE_ROWS; row++) {
+    for (let i = 1; i < columns.length; i++) {
+      const left = row * stride + columns[i - 1]!, right = row * stride + columns[i]!;
+      if (right - left > 1) {
+        lo.fromBufferAttribute(reduced, left);
+        hi.fromBufferAttribute(reduced, right);
+        original.fromBufferAttribute(p, left + 1);
+        chordError = Math.max(chordError, original.distanceTo(lo.lerp(hi, .5)));
+      }
+      if (row === PEBBLE_ROWS) continue;
+      const below = left + stride, across = right + stride;
+      if (row > 0) indices.push(right, left, across);
+      if (row < PEBBLE_ROWS - 1) indices.push(left, below, across);
+      if (right - left > 1 && row > 0 && row < PEBBLE_ROWS - 1) {
+        // The strips are nearly planar. Include the deviation of the far
+        // corner so the changed diagonal is covered by the same pixel budget.
+        plane.setFromCoplanarPoints(lo.fromBufferAttribute(reduced, left),
+          hi.fromBufferAttribute(reduced, right), tip.fromBufferAttribute(reduced, across));
+        patchError = Math.max(patchError, Math.abs(plane.distanceToPoint(original.fromBufferAttribute(reduced, below))));
+      }
+    }
+  }
+  return { full: g, coarse: coarse.setIndex(indices), error: chordError + patchError };
 }
 
-function bankMaterial(terrain: TerrainRig, reeds: boolean) {
+function bankMaterial(terrain: RiverbankTerrain, reeds: boolean, tiny = false) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: reeds ? .94 : .71,
     side: reeds ? THREE.DoubleSide : THREE.FrontSide });
   mat.name = reeds ? 'Cattails and rushes' : 'Waterworn shingle';
-  mat.customProgramCacheKey = () => reeds ? 'river-reed' : 'river-stone';
+  mat.customProgramCacheKey = () => reeds ? 'river-reed' : tiny ? 'river-stone-tiny' : 'river-stone';
   mat.onBeforeCompile = shader => {
     const { uTime, uFogTex, uTileSize } = terrain.waterMesh.material.uniforms;
     Object.assign(shader.uniforms, { uTime, uFogTex, uTileSize }, fogPaletteUniforms);
@@ -109,45 +171,71 @@ function bankMaterial(terrain: TerrainRig, reeds: boolean) {
         diffuseColor.rgb *= mix(vec3(.81,.87,.88),vec3(1.10,1.02,.92),vPigment);`)
       .replace('#include <fog_fragment>', `#include <fog_fragment>
         gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vision,vBankLit);`);
+    if (tiny) {
+      // Rough, few-pixel pebbles use the existing diffuse IBL sample for their
+      // broad reflected fill. Direct light, shadows and the full fog remain.
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_maps>',
+        THREE.ShaderChunk.lights_fragment_maps.replace(
+          'radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );',
+          'radiance += iblIrradiance * RECIPROCAL_PI;',
+        ));
+    }
   };
   return mat;
 }
 
-function makeBatch(matrices: number[], geometry: THREE.BufferGeometry, material: THREE.Material, width: number) {
+function makeBatch(matrices: number[], detail: RiverbankDetail, terrain: RiverbankTerrain, reeds: boolean, width: number) {
   const source = Float32Array.from(matrices);
-  const mesh = new THREE.InstancedMesh(geometry, material, matrices.length / 16);
-  mesh.name = material.name;
-  mesh.instanceMatrix.array.set(source);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.receiveShadow = true;
-  mesh.matrixAutoUpdate = false;
-  mesh.computeBoundingSphere();
-  mesh.boundingSphere!.radius += .12; // Allow for the reed tips at the edge of the camera.
-  const tiles = Uint32Array.from({length: mesh.count}, (_, i) =>
+  const count = source.length / 16, pose = new THREE.Matrix4();
+  const material = bankMaterial(terrain, reeds);
+  const coarseMaterial = reeds ? material : bankMaterial(terrain, false, true);
+  const meshes = [new THREE.InstancedMesh(detail.full, material, count),
+    new THREE.InstancedMesh(detail.coarse, coarseMaterial, count)];
+  for (const mesh of meshes) {
+    mesh.name = material.name;
+    mesh.instanceMatrix.array.set(source);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.computeBoundingSphere();
+    mesh.boundingSphere!.radius += .12; // Keep the existing margin for swaying reed tips.
+    mesh.count = 0;
+    mesh.visible = false;
+  }
+  const tiles = Uint32Array.from({length: count}, (_, i) =>
     Math.floor(source[16*i+12]!) + width * Math.floor(source[16*i+14]!));
-  const shown = new Uint8Array(mesh.count);
-  mesh.count = 0;
-  mesh.visible = false;
-  return { mesh, updateFog(grid: Uint8Array) {
+  const errors = Float32Array.from(tiles, (_, i) => pose.fromArray(source, i * 16).getMaxScaleOnAxis() * detail.error);
+  // Zero means hidden, one means full detail, two means coarse detail.
+  const shown = new Uint8Array(count);
+  return { meshes, update(grid: Uint8Array, pixelsPerTile: number) {
     let changed = false;
     for (let i = 0; i < tiles.length; i++) {
-      const known = Number(grid[tiles[i]!] !== 0);
-      if (shown[i] !== known) { shown[i] = known; changed = true; }
+      const threshold = shown[i] === 2 ? LOD_LEAVE_PX : LOD_ENTER_PX;
+      const coarse = pixelsPerTile < CLOSE_PIXELS_PER_TILE && errors[i]! * pixelsPerTile <= threshold;
+      const next = grid[tiles[i]!] ? (coarse ? 2 : 1) : 0;
+      if (shown[i] !== next) { shown[i] = next; changed = true; }
     }
     if (!changed) return;
-    // One compact draw for explored roots; foliage crossing a tile edge is clipped in the shader.
-    let n = 0;
-    for (let i = 0; i < tiles.length; i++) if (shown[i]) {
-      for (let j = 0; j < 16; j++) mesh.instanceMatrix.array[16*n+j] = source[16*i+j]!;
-      n++;
+    for (const mesh of meshes) mesh.count = 0;
+    for (let i = 0; i < tiles.length; i++) {
+      const mesh = meshes[shown[i]! - 1];
+      if (mesh) mesh.setMatrixAt(mesh.count++, pose.fromArray(source, i * 16));
     }
-    mesh.count = n;
-    mesh.visible = n > 0;
-    mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of meshes) {
+      mesh.visible = mesh.count > 0;
+      if (!mesh.visible) continue;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }, dispose() {
+    material.dispose();
+    if (coarseMaterial !== material) coarseMaterial.dispose();
+    for (const mesh of meshes) { mesh.geometry.dispose(); mesh.dispose(); }
   }};
 }
 
-export function buildRiverbankProps(map: MapDocument, terrain: TerrainRig, occupied: ReadonlySet<number>) {
+export function buildRiverbankProps(map: MapDocument, terrain: RiverbankTerrain, occupied: ReadonlySet<number>) {
   const reeds: number[] = [], stones: number[] = [];
   const normal = new THREE.Vector3(), up = new THREE.Vector3(0,1,0), pose = new THREE.Object3D();
   const tileAt = (x: number, z: number) => Math.floor(x) + map.width * Math.floor(z);
@@ -190,17 +278,19 @@ export function buildRiverbankProps(map: MapDocument, terrain: TerrainRig, occup
     }
   }
   const group = new THREE.Group(), batches: ReturnType<typeof makeBatch>[] = [];
-  if (reeds.length) batches.push(makeBatch(reeds, reedClump(), bankMaterial(terrain,true), map.width));
-  if (stones.length) batches.push(makeBatch(stones, pebble(), bankMaterial(terrain,false), map.width));
+  if (reeds.length) batches.push(makeBatch(reeds, reedClump(), terrain, true, map.width));
+  if (stones.length) batches.push(makeBatch(stones, pebble(), terrain, false, map.width));
   group.name = 'Riverbank ecology';
-  for (const batch of batches) group.add(batch.mesh);
-  let fogVersion = -1;
-  return { group, updateFog(grid: Uint8Array) {
-    if (fogVersion === terrain.fogTexture.version) return;
+  for (const batch of batches) group.add(...batch.meshes);
+  let fogVersion = -1, previousPixelsPerTile = Infinity;
+  return { group, updateFog(grid: Uint8Array, pixelsPerTile = Infinity) {
+    const sameScale = previousPixelsPerTile === pixelsPerTile || Math.abs(previousPixelsPerTile - pixelsPerTile) < .001;
+    if (fogVersion === terrain.fogTexture.version && sameScale) return;
     fogVersion = terrain.fogTexture.version;
-    for (const batch of batches) batch.updateFog(grid);
+    previousPixelsPerTile = pixelsPerTile;
+    for (const batch of batches) batch.update(grid, pixelsPerTile);
   }, dispose() {
     group.removeFromParent();
-    for (const {mesh} of batches) { mesh.geometry.dispose(); mesh.material.dispose(); mesh.dispose(); }
+    for (const batch of batches) batch.dispose();
   }};
 }
