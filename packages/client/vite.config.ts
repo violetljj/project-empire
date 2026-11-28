@@ -29,7 +29,7 @@ function embeddedMultiplayerRelay(): Plugin {
     child = undefined;
   };
   const ensureStarted = (httpServer?: { once(event: 'close', fn: () => void): unknown } | null) => {
-    if (process.env.EMPIRE_NO_EMBEDDED_MP === '1') return;
+    if (process.env.VITEST || process.env.EMPIRE_NO_EMBEDDED_MP === '1') return;
     void isPortListening(mpPort).then((alive) => {
       if (alive || child) return;
       const tsxCli = require.resolve('tsx/cli');

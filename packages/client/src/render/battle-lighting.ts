@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { SIM_TICK_MS } from '@empire/contracts';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 import { installSoftShadowFilter } from './soft-shadows.js';
 
 export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 33, 25);
 export const BATTLE_SUN_COLOR = 0xffe7c4;
 export const BATTLE_SKY_COLOR = 0x8db7e4;
+const PAN_REFRESH_MS = 180;
+const PAN_LIMIT_SQ = 20;
 
 /** Bake linear sky radiance once, independently of the theme's painted backdrop. */
 function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): THREE.WebGLRenderTarget {
@@ -69,10 +70,12 @@ export class BattleLighting {
   private readonly viewRight = new THREE.Vector3();
   private readonly groundUp = new THREE.Vector3();
   private readonly viewBack = new THREE.Vector3();
-  private readonly snappedTarget = new THREE.Vector3();
+  private readonly lastViewTarget = new THREE.Vector3();
+  private readonly captureTarget = new THREE.Vector3();
   private lastShadowTime = -Infinity;
-  private lastSnapshotTime = -Infinity;
-  private shadowIntervalMs = 66;
+  private lastPanTime = -Infinity;
+  private panSamples = 0;
+  private shadowIntervalMs = 120;
   private shadowDirty = true;
   private readonly backdrop: THREE.CanvasTexture;
   private readonly paper = document.createElement('canvas');
@@ -99,7 +102,7 @@ export class BattleLighting {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
-    const resolution = Math.min(3072, renderer.capabilities.maxTextureSize);
+    const resolution = Math.min(2048, renderer.capabilities.maxTextureSize);
     this.sun.shadow.mapSize.set(resolution, resolution);
     this.sun.shadow.bias = -0.00011;
     this.sun.shadow.intensity = 0.85;
@@ -113,9 +116,8 @@ export class BattleLighting {
   }
 
   setShadowConfig(intervalMs: number, radius: number): void {
-    this.shadowIntervalMs = Math.max(16, intervalMs || 66);
+    this.shadowIntervalMs = Math.max(16, intervalMs);
     if (radius > 0) this.sun.shadow.radius = radius;
-    this.shadowDirty = true;
   }
 
   /** Project the visible ground rectangle into the sun's axes and allow headroom for tall roofs. */
@@ -128,39 +130,43 @@ export class BattleLighting {
     const spanX = this.shadowExtent(this.right, camera), spanY = this.shadowExtent(this.up, camera);
     const depth = this.shadowExtent(this.sunAxis, camera) + 2;
     const shadow = this.sun.shadow.camera;
-    if (shadow.right !== spanX || shadow.top !== spanY || shadow.far !== 2 * depth) {
+    const fitChanged = shadow.right !== spanX || shadow.top !== spanY || shadow.far !== 2 * depth;
+    const now = performance.now();
+    if (!target.equals(this.lastViewTarget)) {
+      // Pointer samples can be separated by several render frames on a high-refresh display.
+      this.panSamples = now - this.lastPanTime < PAN_REFRESH_MS ? Math.min(3, this.panSamples + 1) : 1;
+      this.lastPanTime = now;
+      this.lastViewTarget.copy(target);
+    }
+    const panning = this.panSamples === 3 && now - this.lastPanTime < PAN_REFRESH_MS;
+    const interval = panning ? Math.max(this.shadowIntervalMs, PAN_REFRESH_MS) : this.shadowIntervalMs;
+    const panSquared = this.captureTarget.distanceToSquared(target);
+    const cadenceDue = (this.shadowDirty || panSquared > 0) && now - this.lastShadowTime >= interval;
+    if (!this.renderer.shadowMap.needsUpdate && !fitChanged && panSquared <= PAN_LIMIT_SQ && !cadenceDue) return;
+
+    // Keep the light, projection and captured map in the same texel space between renders.
+    if (fitChanged) {
       shadow.left = -spanX; shadow.right = spanX;
       shadow.bottom = -spanY; shadow.top = spanY;
       shadow.near = 1; shadow.far = 2 * depth;
       shadow.updateProjectionMatrix();
-      this.renderer.shadowMap.needsUpdate = true;
     }
     const texelX = 2 * spanX / this.sun.shadow.mapSize.x, texelY = 2 * spanY / this.sun.shadow.mapSize.y;
     this.sun.shadow.normalBias = .006 + .34 * Math.max(texelX, texelY);
     const x = target.dot(this.right), y = target.dot(this.up);
-    this.snappedTarget.copy(target)
+    this.sun.target.position.copy(target)
       .addScaledVector(this.right, Math.round(x / texelX) * texelX - x)
       .addScaledVector(this.up, Math.round(y / texelY) * texelY - y);
-    const now = performance.now();
-    // The fitted frustum includes two tiles of padding on every axis. Reuse the
-    // captured light space while panning inside one tile; a jump still refreshes immediately.
-    const panSquared = this.sun.target.position.distanceToSquared(this.snappedTarget);
-    const cadenceDue = now - this.lastShadowTime >= this.shadowIntervalMs;
-    const animationDue = now - this.lastSnapshotTime > 1.5 * SIM_TICK_MS && cadenceDue;
-    if (panSquared > 1 || ((panSquared > 0 || this.shadowDirty) && cadenceDue) || animationDue) {
-      this.renderer.shadowMap.needsUpdate = true;
-    }
-    // The reflection and bloom proxy scenes have no shadow-casting lights, so only the beauty pass consumes this flag.
-    if (this.renderer.shadowMap.needsUpdate) {
-      this.lastShadowTime = now;
-      this.shadowDirty = false;
-      this.sun.target.position.copy(this.snappedTarget);
-      this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunAxis, depth);
-    }
+    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunAxis, depth);
+    this.sun.target.updateMatrixWorld();
+    this.sun.updateMatrixWorld();
+    this.captureTarget.copy(target);
+    this.lastShadowTime = now;
+    this.shadowDirty = false;
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   invalidateShadows(): void {
-    this.lastSnapshotTime = performance.now();
     this.shadowDirty = true;
   }
 
@@ -168,7 +174,7 @@ export class BattleLighting {
     // At strategic zoom a highland wonder and its crown can sit at the very edge of the view.
     const headroom = 7 + THREE.MathUtils.clamp(camera.top - 22, 0, 2.5);
     return Math.ceil(camera.right * Math.abs(axis.dot(this.viewRight)) + camera.top * Math.abs(axis.dot(this.groundUp))
-      + headroom * Math.abs(axis.dot(this.viewBack) / this.viewBack.y) + 2);
+      + headroom * Math.abs(axis.dot(this.viewBack) / this.viewBack.y) + 6);
   }
 
   /** Radial wash behind the island; recoloured whenever the UI theme changes. */

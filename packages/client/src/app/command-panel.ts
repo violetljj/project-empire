@@ -52,7 +52,7 @@ export function resetCommandPanel(): void {
 }
 
 export function clearCommandSelection(): void {
-  if (game.attackOrder === 'land_transport') setAttackOrder(null);
+  if (game.attackOrder === 'land_transport' || game.attackOrder === 'set_rally') setAttackOrder(null);
   commandPanelEl.hidden = true;
   vilBuildTabsEl.classList.add('hidden');
   cmdStopBtn?.classList.add('hidden');
@@ -463,6 +463,13 @@ export function renderCommandButtons(
   updateHud: () => void,
 ): void {
   const first = sel[0];
+  const completedBuildings = sel.every(e => e.kind === 'building' && e.ownerId === game.localPlayerId)
+    ? sel.filter(e => e.hp > 0 && e.action !== 'dead' && (e.constructionProgress ?? 1) >= 1) : [];
+  const rallyBuildings = completedBuildings.filter(e => {
+    const def = registry.getEntity(e.defId);
+    return !!def.production?.trainableIds.length || def.tags.includes('castle');
+  });
+  if (game.attackOrder === 'set_rally' && !rallyBuildings.length) setAttackOrder(null);
   if (game.attackOrder === 'land_transport' && (sel.length !== 1 || first?.ownerId !== p0.playerId ||
       !first.garrisonCount || !registry.getEntity(first.defId).tags.includes('transport'))) setAttackOrder(null);
   if (!first || first.ownerId !== game.localPlayerId) {
@@ -481,8 +488,7 @@ export function renderCommandButtons(
 
   const civ = registry.getCivilization(p0.civId);
   const hasVillager = sel.some(e => e.ownerId === p0.playerId && e.kind === 'unit' && registry.getEntity(e.defId).tags.includes('villager'));
-  const buildings = sel.every(e => e.kind === 'building' && e.ownerId === p0.playerId && e.action !== 'dead' &&
-    (e.constructionProgress ?? 1) >= 1);
+  const buildings = completedBuildings.length === sel.length;
   const isSingleBuilding = buildings && sel.length === 1;
   const infantrySites = buildings || hasVillager ? [] : fieldBuildings.filter(id => {
     const def = registry.entities.get(id);
@@ -508,7 +514,9 @@ export function renderCommandButtons(
   const queueKey = buildings ? sel.map(e => e.productionQueue?.map(q => q.id).join(',') ?? '').join('|') : '';
   const prices = game.latestSnapshot?.marketPrices;
   const choices = isSingleBuilding ? exclusiveChoices(registry, p0, game.latestSnapshot?.entities ?? []) : undefined;
-  const civicKey = [first.townBellActive, first.gateLocked, first.turretUpgrade, first.pendingTurretUpgrade,
+  const rallyStatus = !rallyBuildings.length ? undefined : game.attackOrder === 'set_rally' ? '选择目标'
+    : rallyBuildings.every(e => e.rallyX !== undefined && e.rallyY !== undefined) ? '已设集结' : '右键直设';
+  const civicKey = [rallyStatus, first.townBellActive, first.gateLocked, first.turretUpgrade, first.pendingTurretUpgrade,
     p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone,
     ...(choices ? [...choices.values()].map(tech => tech.id) : [])].join('/');
   const nextAge = AGE_ORDER[AGE_ORDER.indexOf(p0.age) + 1];
@@ -523,7 +531,7 @@ export function renderCommandButtons(
   if (buildings && !isSingleBuilding) {
     const total = sel.reduce((n, e) => n + (e.productionQueue?.length ?? 0), 0);
     commandTitleEl.textContent = `联合训练 · ${sel.length} 座 · 排队 ${total}`;
-  } else commandTitleEl.textContent = isSingleBuilding ? '' : hasVillager ? '建造' : '战术指令';
+  } else commandTitleEl.textContent = isSingleBuilding || rallyStatus ? '' : hasVillager ? '建造' : '战术指令';
 
   const abilities = abilityButtons(sel, p0.playerId);
   const tactical = !buildings && !hasVillager && sel.some(e => e.kind === 'unit');
@@ -541,6 +549,17 @@ export function renderCommandButtons(
   } else if (sel.some(e => e.kind === 'unit')) {
     addTacticalCommands(sel, addBtn, updateHud);
     addBuildCommands(infantrySites, p0, civ, card => addBtn({ ...card, group: '野战筑城' }), updateHud);
+  }
+  if (rallyStatus) {
+    // Keep the rally action beside the first order even on a dock with a long roster.
+    cards.splice(1, 0, { id: 'set-rally', title: '设置集结点', explicitKey: 'G', fallbackIconKey: 'signalPin',
+      active: game.attackOrder === 'set_rally', status: rallyStatus,
+      costHtml: '左键指定集结点（或直接右键地图/资源/目标快速设置）',
+      onClick: () => {
+        setAttackOrder(game.attackOrder === 'set_rally' ? null : 'set_rally');
+        updateHud();
+      },
+    });
   }
   for (const button of abilities) addBtn(button);
   if (sel.length === 1 && first.kind === 'unit' && registry.getEntity(first.defId).garrison) {
@@ -576,6 +595,9 @@ export function renderCommandButtons(
   const townCenter = isSingleBuilding && registry.getEntity(first.defId).tags.includes('town_center');
   const paired = isSingleBuilding && cards.length >= 2 && cards.length <= 4;
   commandPanelEl.dataset.layout = townCenter ? 'town-center' : paired ? 'paired' : 'grid';
+  // The opening town has five actions. Keep them on one rail when there's room.
+  cmdGridEl.style.gridTemplateColumns = townCenter && cards.length === 5
+    ? 'repeat(auto-fit, minmax(min(100%, max(20%, 88px)), 1fr))' : '';
   if (isSingleBuilding && cards.length > 0) {
     if (cards.every(card => card.subject?.kind === 'unit')) commandTitleEl.textContent = '训练';
     else if (cards.every(card => card.subject?.kind === 'tech')) commandTitleEl.textContent = '研究';

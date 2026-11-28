@@ -13,7 +13,7 @@ export interface AudioPreferences {
 
 const storageKey = 'empire.audio';
 const defaults: AudioPreferences = {
-  musicVolume: 0.45, sfxVolume: 0.75, voiceVolume: 0.85, voiceLanguage: 'zh', musicEnabled: true, muted: false,
+  musicVolume: 0.45, sfxVolume: 0.75, voiceVolume: 0.62, voiceLanguage: 'zh', musicEnabled: true, muted: false,
 };
 
 export function isVoiceLanguage(value: unknown): value is VoiceLanguage {

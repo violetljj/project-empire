@@ -1,13 +1,13 @@
 import type { EntityId, EntityRenderState, Vec2i } from '@empire/contracts';
 import { buildingPlacementAt, issueContextOrder, issuePrimaryOrder, placeWallLine } from './battlefield-orders.js';
-import { pickEntityAtScreen, selectAllVisibleOfType, updateHoverFeedback } from './battlefield-picking.js';
+import { clearHoverFeedback, pickEntityAtScreen, projectEntityAnchor, selectAllVisibleOfType, updateHoverFeedback } from './battlefield-picking.js';
 import {
   canPlaceBuildingPreview, canvas, centerOnSelection, game, playSelectionSound, registry, setFlareMode, showToast, syncOverlaySize,
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 import { bindKeyboardInput } from './keyboard-input.js';
-import { formationDrag } from './formation-drag.js';
-import { getGamePreferences } from './game-preferences.js';
+import { rightButtonDrag } from './formation-drag.js';
+import { getGamePreferences, getRightDragMode } from './game-preferences.js';
 import type { SessionController } from './session-controller.js';
 
 export { selectNextIdleVillager } from './keyboard-input.js';
@@ -21,7 +21,9 @@ let canvasRect = new DOMRect();
 let topBarHeight = 0;
 let pointerClientX = window.innerWidth * 0.5;
 let pointerClientY = window.innerHeight * 0.5;
-let pointerInsideWindow = false;
+let pointerOverCanvas = false;
+let shiftHeld = false;
+let updatePointerFrame: ((modalOpen: boolean) => boolean) | undefined;
 let cancelActiveDrags: (() => void) | undefined;
 
 const atHome = () => document.body.classList.contains('at-home');
@@ -32,14 +34,10 @@ function refreshInputBounds(): void {
   topBarHeight = topBarEl.getBoundingClientRect().height;
 }
 
-function getCanvasRect(): DOMRect {
-  if (!canvasRect.width || !canvasRect.height) refreshInputBounds();
-  return canvasRect;
-}
-
 export function resetBattlefieldInput(): void {
   cancelActiveDrags?.();
-  pointerInsideWindow = false;
+  pointerOverCanvas = false;
+  shiftHeld = false;
 }
 
 // A straight drag stays on its axis; dragging across it adds one right-angle turn.
@@ -58,8 +56,9 @@ function wallPath(start: Vec2i, end: Vec2i, horizontal: boolean): Vec2i[] {
 
 export function bindInputEvents(session: SessionController): void {
   const { devDrawer } = session;
-  const formation = formationDrag(ev => {
-    if (game.world) issueContextOrder(ev, getCanvasRect(), game.world, devDrawer);
+  refreshInputBounds();
+  const right = rightButtonDrag(ev => {
+    if (game.world) issueContextOrder(ev, canvasRect, game.world, devDrawer);
   });
   let lastClickTime = 0;
   let lastClickedEntityId: EntityId | null = null;
@@ -72,20 +71,21 @@ export function bindInputEvents(session: SessionController): void {
   let middleMoved = false;
   let wallDrag: { id: number; defId: string; start: Vec2i; cells: Vec2i[]; horizontal?: boolean;
     end?: Vec2i; previewTick?: number } | null = null;
-  function previewBuilding(shift: boolean, rect: DOMRect): void {
+  function previewBuilding(shift: boolean, rect: DOMRect): boolean | undefined {
     if (!game.world || !game.pendingBuildDefId) return;
     const pt = game.world.cameraRig.screenToWorld(pointerClientX, pointerClientY, rect);
     if (!pt) {
       game.world.updateBuildGhost(0, 0, 1, 1, false);
-      return;
+      return false;
     }
     const def = registry.getEntity(game.pendingBuildDefId);
     const { tileX, tileY, width, height, issue } = buildingPlacementAt(def, pt, shift);
     game.world.updateBuildGhost(tileX, tileY, width, height, true, !issue);
+    return !issue;
   }
   function previewWall(ev: PointerEvent): void {
     if (!wallDrag || wallDrag.id !== ev.pointerId) return;
-    const pt = game.world?.cameraRig.screenToWorld(ev.clientX, ev.clientY, getCanvasRect());
+    const pt = game.world?.cameraRig.screenToWorld(ev.clientX, ev.clientY, canvasRect);
     if (!pt || !game.world) {
       wallDrag.end = undefined;
       wallDrag.cells = [];
@@ -133,7 +133,7 @@ export function bindInputEvents(session: SessionController): void {
     }
     middlePointerId = null;
     dragMode = 'none';
-    canvas.style.cursor = '';
+    clearHoverFeedback();
   }
   const resetCameraOrbit = () => {
     if (!game.world) return;
@@ -167,35 +167,49 @@ export function bindInputEvents(session: SessionController): void {
   canvas.addEventListener('dragstart', (e) => e.preventDefault());
   canvas.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
   canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
-  document.addEventListener('pointerleave', () => {
-    pointerInsideWindow = false;
+  function trackPointer(ev: PointerEvent): void {
+    pointerClientX = ev.clientX;
+    pointerClientY = ev.clientY;
+    pointerOverCanvas = ev.target === canvas;
+    shiftHeld = ev.shiftKey;
+  }
+  canvas.addEventListener('pointerenter', trackPointer);
+  canvas.addEventListener('pointerleave', () => {
+    pointerOverCanvas = false;
+    if (!right.active && middlePointerId === null) clearHoverFeedback();
+    game.lastCursorWorld = null;
+    if (game.pendingBuildDefId) game.world?.updateBuildGhost(0, 0, 2, 2, false);
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cancelActiveDrags?.();
+    if (document.hidden) resetBattlefieldInput();
   });
 
   canvas.addEventListener('pointerdown', (ev) => {
     const { world } = game;
     if (atHome() || !world || !game.latestSnapshot || session.isModalOpen()) return;
-    const rect = getCanvasRect();
+    trackPointer(ev);
+    const rect = canvasRect;
 
     if (ev.button === 1) {
       ev.preventDefault();
+      right.cancel();
+      cancelWallDrag();
       cancelSelectDrag();
       dragMode = ev.shiftKey ? 'pan' : 'orbit';
       middlePointerId = ev.pointerId;
       middleMoved = false;
       lastPanX = ev.clientX;
       lastPanY = ev.clientY;
-      canvas.style.cursor = 'grabbing';
+      clearHoverFeedback('pan');
       try { canvas.setPointerCapture(ev.pointerId); } catch {}
       return;
     }
 
     if (ev.button === 0) {
+      if (right.active || middlePointerId !== null) return;
       const defId = game.pendingBuildDefId;
       if (game.pendingPlacement?.advance && ev.shiftKey) {
-        const worker = pickEntityAtScreen(ev.clientX, ev.clientY);
+        const worker = pickEntityAtScreen(ev.clientX, ev.clientY, rect);
         if (worker?.ownerId === game.latestSnapshot.viewerPlayerId && worker.hp > 0 &&
             registry.getEntity(worker.defId).tags.includes('villager')) {
           const crew = game.latestSnapshot.entities.filter(e => game.selectedIds.has(e.id) &&
@@ -219,7 +233,7 @@ export function bindInputEvents(session: SessionController): void {
       cancelSelectDrag();
       dragMode = 'select';
       selectPointerId = ev.pointerId;
-      selectStartedOnEntity = pickEntityAtScreen(ev.clientX, ev.clientY) !== null;
+      selectStartedOnEntity = pickEntityAtScreen(ev.clientX, ev.clientY, rect) !== null;
       marqueeActive = false;
       startX = ev.clientX;
       startY = ev.clientY;
@@ -230,35 +244,32 @@ export function bindInputEvents(session: SessionController): void {
     if (ev.button === 2) {
       cancelSelectDrag();
       cancelWallDrag();
-      if (!devDrawer.getBrush().active && formation.begin(ev, world)) return;
-      issueContextOrder(ev, rect, world, devDrawer);
+      cancelMiddleDrag();
+      ev.preventDefault();
+      const cancelMode = !!(game.pendingBuildDefId || game.attackOrder || game.flareMode || devDrawer.getBrush().active);
+      right.begin(ev, world, rect, cancelMode, getRightDragMode());
+      if (cancelMode) clearHoverFeedback();
     }
   });
 
-  window.addEventListener('pointermove', (ev) => {
-    pointerClientX = ev.clientX;
-    pointerClientY = ev.clientY;
-    pointerInsideWindow = true;
+  let lastHoverTime = -Infinity;
+  updatePointerFrame = modalOpen => {
     const { world, currentMap } = game;
-    if (atHome() || !world) return;
-    if (session.isModalOpen()) formation.cancel();
-    else if (formation.update(ev, false)) return;
-    if (wallDrag) {
-      if (wallDrag.defId !== game.pendingBuildDefId || session.isModalOpen()) cancelWallDrag();
-      else previewWall(ev);
-      return;
+    if (!world) return false;
+    if (modalOpen) {
+      if (right.active || dragMode !== 'none' || wallDrag) cancelActiveDrags?.();
+      else if (game.currentHoverBadge || pointerOverCanvas) clearHoverFeedback();
+      return false;
     }
-
-    if (dragMode === 'none' && ev.target !== canvas) {
-      world.setHoveredEntity(null);
-      game.currentHoverBadge = null;
-      game.lastCursorWorld = null;
-      if (game.pendingBuildDefId) world.updateBuildGhost(0, 0, 2, 2, false);
-      return;
-    }
-    const rect = getCanvasRect();
+    if (!pointerOverCanvas || right.active || dragMode === 'orbit' || dragMode === 'pan' || wallDrag) return false;
+    if (dragMode === 'select') return true;
+    // Refresh moving targets, placement and keyboard modes even when the mouse is still.
+    const now = performance.now();
+    if (now - lastHoverTime < 16) return true;
+    lastHoverTime = now;
+    const rect = canvasRect;
     if (devDrawer.isOpen() || devDrawer.getOverlayOptions().showGrid || devDrawer.getOverlayOptions().showCursor) {
-      game.lastCursorWorld = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
+      game.lastCursorWorld = world.cameraRig.screenToWorld(pointerClientX, pointerClientY, rect);
       if (game.lastCursorWorld && currentMap) {
         const tx = Math.max(0, Math.min(currentMap.width - 1, Math.floor(game.lastCursorWorld.x)));
         const ty = Math.max(0, Math.min(currentMap.height - 1, Math.floor(game.lastCursorWorld.z)));
@@ -272,20 +283,37 @@ export function bindInputEvents(session: SessionController): void {
     } else {
       game.lastCursorWorld = null;
     }
-    previewBuilding(ev.shiftKey, rect);
+    const buildValid = previewBuilding(shiftHeld, rect);
+    if (game.flareMode) clearHoverFeedback('flare');
+    else if (devDrawer.getBrush().active) clearHoverFeedback('build');
+    else updateHoverFeedback(pointerClientX, pointerClientY, rect, shiftHeld, buildValid);
+    return true;
+  };
 
-    if (dragMode === 'orbit') {
+  window.addEventListener('pointermove', ev => {
+    trackPointer(ev);
+    if (!right.active && dragMode === 'none' && !wallDrag) return;
+    const { world } = game;
+    if (!world || atHome() || session.isModalOpen()) { cancelActiveDrags?.(); return; }
+    const wasPanning = right.panning;
+    if (right.update(ev, canvasRect, false)) {
+      if (!wasPanning && right.panning) clearHoverFeedback('pan');
+      else if (wasPanning && !right.active) clearHoverFeedback();
+      return;
+    }
+    if (wallDrag) {
+      if (wallDrag.defId !== game.pendingBuildDefId) cancelWallDrag();
+      else previewWall(ev);
+      return;
+    }
+    if (dragMode === 'orbit' || dragMode === 'pan') {
+      if (ev.pointerId !== middlePointerId) return;
+      if (!(ev.buttons & 4)) { cancelMiddleDrag(); return; }
       const dx = ev.clientX - lastPanX;
       const dy = ev.clientY - lastPanY;
       if (Math.abs(dx) > 1 || Math.abs(dy) > 1) middleMoved = true;
-      world.cameraRig.orbitByScreenDelta(dx, dy);
-      lastPanX = ev.clientX;
-      lastPanY = ev.clientY;
-    } else if (dragMode === 'pan') {
-      const dx = ev.clientX - lastPanX;
-      const dy = ev.clientY - lastPanY;
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) middleMoved = true;
-      world.cameraRig.panByScreenDelta(dx, dy, rect.height);
+      if (dragMode === 'orbit') world.cameraRig.orbitByScreenDelta(dx, dy);
+      else world.cameraRig.panByScreenDelta(dx, dy, canvasRect.height);
       lastPanX = ev.clientX;
       lastPanY = ev.clientY;
     } else if (dragMode === 'select') {
@@ -300,8 +328,7 @@ export function bindInputEvents(session: SessionController): void {
       if (marqueeActive || Math.hypot(dx, dy) >= threshold) {
         if (!marqueeActive) {
           marqueeActive = true;
-          world.setHoveredEntity(null);
-          game.currentHoverBadge = null;
+          clearHoverFeedback();
         }
         selBoxEl.classList.remove('hidden');
         selBoxEl.style.left = `${Math.min(startX, ev.clientX)}px`;
@@ -309,19 +336,18 @@ export function bindInputEvents(session: SessionController): void {
         selBoxEl.style.width = `${dx}px`;
         selBoxEl.style.height = `${dy}px`;
       }
-    } else if (game.flareMode) {
-      world.setHoveredEntity(null);
-      game.currentHoverBadge = null;
-    } else {
-      updateHoverFeedback(ev.clientX, ev.clientY, session.isModalOpen());
     }
   });
 
   window.addEventListener('pointerup', (ev) => {
-    if (atHome()) return;
+    if (atHome() || session.isModalOpen()) { cancelActiveDrags?.(); return; }
     const { world, latestSnapshot } = game;
-    if (session.isModalOpen()) formation.cancel();
-    else if (ev.button === 2 && formation.update(ev, true)) return;
+    const wasPanning = right.panning;
+    if (ev.button === 2 && right.update(ev, canvasRect, true)) {
+      if (wasPanning) clearHoverFeedback();
+      lastHoverTime = -Infinity;
+      return;
+    }
     if (wallDrag && ev.pointerId === wallDrag.id && ev.button === 0) {
       previewWall(ev);
       const { defId, cells } = wallDrag;
@@ -329,7 +355,7 @@ export function bindInputEvents(session: SessionController): void {
       if (defId === game.pendingBuildDefId && !session.isModalOpen()) placeWallLine(defId, cells, ev.shiftKey);
       return;
     }
-    if ((dragMode === 'orbit' || dragMode === 'pan') && ev.button === 1) {
+    if ((dragMode === 'orbit' || dragMode === 'pan') && ev.button === 1 && ev.pointerId === middlePointerId) {
       const wasStaticClick = !middleMoved;
       cancelMiddleDrag();
       if (wasStaticClick && world) {
@@ -349,12 +375,12 @@ export function bindInputEvents(session: SessionController): void {
       const sy = startY;
       cancelSelectDrag();
       if (!world || !latestSnapshot) return;
-      const rect = getCanvasRect();
+      const rect = canvasRect;
 
       if (!ev.shiftKey) game.selectedIds.clear();
 
       if (!wasMarquee) {
-        const hit = pickEntityAtScreen(ev.clientX, ev.clientY) ?? pickEntityAtScreen(sx, sy);
+        const hit = pickEntityAtScreen(ev.clientX, ev.clientY, rect) ?? pickEntityAtScreen(sx, sy, rect);
         if (hit) {
           const now = performance.now();
           if (
@@ -363,7 +389,7 @@ export function bindInputEvents(session: SessionController): void {
             hit.id === lastClickedEntityId &&
             now - lastClickTime < 340
           ) {
-            selectAllVisibleOfType(hit.defId, game.localPlayerId);
+            selectAllVisibleOfType(hit.defId, game.localPlayerId, rect);
             showToast(
               `已选中屏幕内全部【${registry.entities.get(hit.defId)?.displayName ?? hit.defId}】`,
             );
@@ -383,10 +409,8 @@ export function bindInputEvents(session: SessionController): void {
         const boxed: EntityRenderState[] = [];
         for (const e of latestSnapshot.entities) {
           if (e.ownerId !== game.localPlayerId || e.kind !== 'unit') continue;
-          const pos = world.getEntityWorldPosition(e.id);
-          if (!pos) continue;
-          const sp = world.cameraRig.projectWorldToScreen(pos, rect);
-          if (sp.x >= minX && sp.x <= maxX && sp.y >= minY && sp.y <= maxY) {
+          const sp = projectEntityAnchor(world, e.id, rect);
+          if (sp && sp.x >= minX && sp.x <= maxX && sp.y >= minY && sp.y <= maxY) {
             boxed.push(e);
           }
         }
@@ -407,13 +431,16 @@ export function bindInputEvents(session: SessionController): void {
     }
   });
   cancelActiveDrags = () => {
-    formation.cancel();
+    right.cancel();
     cancelWallDrag();
     cancelMiddleDrag();
     cancelSelectDrag();
+    clearHoverFeedback();
   };
-  canvas.addEventListener('pointercancel', cancelActiveDrags);
-  canvas.addEventListener('lostpointercapture', cancelActiveDrags);
+  canvas.addEventListener('pointercancel', resetBattlefieldInput);
+  canvas.addEventListener('lostpointercapture', () => {
+    if (right.active || dragMode !== 'none' || wallDrag) cancelActiveDrags?.();
+  });
   window.addEventListener('blur', resetBattlefieldInput);
 
   canvas.addEventListener(
@@ -426,14 +453,11 @@ export function bindInputEvents(session: SessionController): void {
     { passive: false },
   );
 
-  const refreshFarmOnShift = (ev: KeyboardEvent) => {
-    if (atHome() || ev.key !== 'Shift' || ev.repeat || !game.pendingBuildDefId || !pointerInsideWindow ||
-        !registry.getEntity(game.pendingBuildDefId).resourceNode?.isFarm ||
-        document.elementFromPoint(pointerClientX, pointerClientY) !== canvas || session.isModalOpen()) return;
-    previewBuilding(ev.shiftKey, getCanvasRect());
+  const trackShift = (ev: KeyboardEvent) => {
+    if (ev.key === 'Shift') shiftHeld = ev.shiftKey;
   };
-  window.addEventListener('keydown', refreshFarmOnShift);
-  window.addEventListener('keyup', refreshFarmOnShift);
+  window.addEventListener('keydown', trackShift);
+  window.addEventListener('keyup', trackShift);
 
   window.addEventListener('keydown', ev => {
     if (atHome()) return;
@@ -450,8 +474,7 @@ export function bindInputEvents(session: SessionController): void {
       // Native dialog navigation and dismissal retain their browser defaults.
       if (['KeyT', 'F9', 'Escape'].includes(ev.code)) ev.stopPropagation();
     } else if (ev.code === 'Escape' && !typing) {
-      formation.cancel();
-      cancelWallDrag();
+      cancelActiveDrags?.();
       if (game.flareMode) setFlareMode(false);
     }
   }, true);
@@ -473,17 +496,16 @@ export function bindInputEvents(session: SessionController): void {
 
 export function scrollAtViewportEdge(dt: number, session: SessionController): void {
   const { world } = game;
-  if (!world || !pointerInsideWindow || !getGamePreferences().edgeScroll || atHome() || session.isModalOpen()) return;
+  if (!world || atHome() || !updatePointerFrame?.(session.isModalOpen()) || !getGamePreferences().edgeScroll) return;
   const edge = 10;
   const speedPx = 420 * dt;
   let dx = 0;
   let dy = 0;
   if (pointerClientX < edge) dx = speedPx;
   else if (pointerClientX > window.innerWidth - edge) dx = -speedPx;
-  if (!topBarHeight) refreshInputBounds();
   if (pointerClientY >= topBarHeight && pointerClientY < topBarHeight + edge) dy = speedPx;
   else if (pointerClientY > window.innerHeight - edge) dy = -speedPx;
-  if ((dx !== 0 || dy !== 0) && document.elementFromPoint(pointerClientX, pointerClientY) === canvas) {
+  if (dx !== 0 || dy !== 0) {
     world.cameraRig.panByScreenDelta(dx, dy, window.innerHeight);
   }
 }

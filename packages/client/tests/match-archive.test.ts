@@ -1,8 +1,12 @@
 import type { ReplayDocument } from '@empire/contracts';
+import { BASE_CONTENT_PACK } from '@empire/data';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserStorageAdapter } from '../src/storage/indexeddb-storage.js';
-import { MatchArchive, archiveFinalTick, parseArchiveReplay } from '../src/storage/match-archive.js';
+import {
+  AUTOSAVE_ID, QUICKSAVE_ID, MatchArchive, archiveFinalTick, exportArchiveJson, parseArchiveReplay, type ArchiveMeta,
+} from '../src/storage/match-archive.js';
 import { RollingAutosave } from '../src/app/rolling-autosave.js';
+import { ReplayRuntime } from '../src/worker/replay-runtime.js';
 
 const replay: ReplayDocument = {
   formatVersion: 1,
@@ -40,7 +44,7 @@ describe('browser storage and match archive', () => {
     vi.stubGlobal('indexedDB', undefined);
     vi.stubGlobal('localStorage', localStorageFixture());
   });
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   it('retains the legacy localStorage key layout when IndexedDB is unavailable', async () => {
     const storage = new BrowserStorageAdapter();
@@ -87,6 +91,102 @@ describe('browser storage and match archive', () => {
     await reopened.remove(watched.id);
     expect(await archive.read(watched.id)).toBeNull();
     expect(await archive.list()).toHaveLength(1);
+  });
+
+  it('overwrites the same slot, retains its name and renames the index without changing save order', async () => {
+    const archive = new MatchArchive();
+    const first = await archive.saveOrOverwrite(replay, 'save', { name: '  北境防线  ' });
+    const meta = {
+      age: 'castle', population: 93, populationCap: 120,
+      camera: { x: 18.5, z: 32, zoom: 24, azimuth: 1.2, pitch: 0.86 },
+      controlGroups: { 1: [10, 25], 9: [32] },
+    } satisfies ArchiveMeta;
+    const saved = await archive.saveOrOverwrite({ ...replay, finalTick: 177 }, 'save', {
+      id: first.id, meta,
+    });
+    expect(saved).toMatchObject({ ...meta, name: '北境防线', playerCount: 1, kindTag: 'manual' });
+    await archive.rename(first.id, '  城堡反击  ');
+    const reopened = new MatchArchive();
+    expect(await reopened.read(first.id)).toEqual({ ...saved, name: '城堡反击' });
+    expect(await reopened.list()).toHaveLength(1);
+    await expect(reopened.rename(first.id, '   ')).rejects.toThrow();
+  });
+
+  it('pins quick and automatic slots while the latest playable save follows the save time', async () => {
+    const archive = new MatchArchive();
+    let now = 100;
+    vi.spyOn(Date, 'now').mockImplementation(() => ++now);
+    expect(await archive.latestSave()).toBeNull();
+    await archive.saveOrOverwrite(replay, 'save', { id: AUTOSAVE_ID });
+    await archive.saveOrOverwrite(replay, 'save', { id: QUICKSAVE_ID });
+    await archive.saveOrOverwrite({ ...replay, finalTick: 450 }, 'save', { id: QUICKSAVE_ID });
+    const manual = await archive.save(replay, 'save');
+    const film = await archive.save(replay, 'replay');
+    expect(await archive.list()).toMatchObject([
+      { id: QUICKSAVE_ID, kindTag: 'quick', finalTick: 450 }, { id: AUTOSAVE_ID, kindTag: 'auto' },
+      { id: film.id }, { id: manual.id },
+    ]);
+    expect((await archive.latestSave())?.id).toBe(manual.id);
+  });
+
+  it('loads legacy index and body pairs and can replace them in place', async () => {
+    const storage = new BrowserStorageAdapter();
+    const row = { id: 'v1', name: '旧战役', kind: 'save', savedAt: 3, finalTick: replay.finalTick,
+      playerCivId: replay.players[0]!.civId, mapTemplateId: replay.mapTemplateId };
+    await storage.setItem('match-archive-index', row.id, JSON.stringify(row));
+    await storage.setItem('match-archive-replays', row.id, JSON.stringify(replay));
+    const archive = new MatchArchive();
+    expect(await archive.latestSave()).toEqual(row);
+    expect(await archive.read(row.id)).toEqual({ ...row, replay });
+    const saved = await archive.saveOrOverwrite(replay, 'save', { id: row.id });
+    expect(await new MatchArchive().read(row.id)).toEqual(saved);
+  });
+
+  it('keeps the previous durable slot available after a low-quota overwrite falls back to this tab', async () => {
+    const archive = new MatchArchive();
+    const original = await archive.saveOrOverwrite(replay, 'save', { id: QUICKSAVE_ID });
+    const localSet = localStorage.setItem;
+    localStorage.setItem = (key, value) => {
+      if (key.startsWith('empire:match-archive-replays:')) throw new Error('quota');
+      localSet(key, value);
+    };
+    const later = await archive.saveOrOverwrite({ ...replay, finalTick: 200 }, 'save', { id: QUICKSAVE_ID });
+    expect(later.volatile).toBe(true);
+    expect(await archive.list()).toHaveLength(1);
+    expect(await archive.read(QUICKSAVE_ID)).toEqual(later);
+    expect(await new MatchArchive().read(QUICKSAVE_ID)).toEqual(original);
+  });
+
+  it('imports a portable save into a fresh manual slot and resumes its checked replay with progress', async () => {
+    const second = { ...replay.players[0]!, playerId: 1, team: 1, colorIndex: 1 };
+    const source = new ReplayRuntime({ ...replay, packIds: [BASE_CONTENT_PACK.id],
+      players: [...replay.players, second], spawnLayout: undefined, commandLog: [], checksums: [] }, true).engine;
+    source.step([{ type: 'debug_grant_resources', playerId: 0, resources: { food: 45, wood: 0, gold: 0, stone: 0 } }]);
+    while (source.tick < 705) source.step();
+    const doc = source.exportReplay();
+    expect(doc.checksums.length).toBeGreaterThan(0);
+    const archive = new MatchArchive();
+    const meta = { camera: { x: 17, z: 11, zoom: 20 }, controlGroups: { 2: [4, 5] } };
+    const slot = await archive.saveOrOverwrite(doc, 'save', { id: QUICKSAVE_ID, name: '渡河', meta });
+    const json = exportArchiveJson(slot);
+    expect(parseArchiveReplay(json)).toEqual(parseArchiveReplay(JSON.stringify(doc)));
+    const imported = await archive.importJson(json, '移动设备');
+    expect(imported).toMatchObject({ ...meta, name: '渡河', kind: 'save', kindTag: 'manual' });
+    expect(imported.id).not.toBe(slot.id);
+    const oldFile = await archive.importJson(JSON.stringify(doc), '旧版录像');
+    expect(oldFile).toMatchObject({ name: '旧版录像', kind: 'save' });
+    const progress: number[] = [];
+    const restored = new ReplayRuntime(imported.replay, true).restore((done, total) => {
+      expect(total).toBe(doc.finalTick);
+      progress.push(done);
+    });
+    expect(progress.some(tick => tick > 0 && tick < 705)).toBe(true);
+    expect(progress.at(-1)).toBe(705);
+    expect(progress.every((tick, index) => index === 0 || tick >= progress[index - 1]!)).toBe(true);
+    expect(restored.computeStateHash()).toBe(source.computeStateHash());
+    source.step();
+    restored.step();
+    expect(restored.computeStateHash()).toBe(source.computeStateHash());
   });
 });
 

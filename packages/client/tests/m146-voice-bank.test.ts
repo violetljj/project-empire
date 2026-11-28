@@ -120,13 +120,14 @@ describe('manifest-driven voice playback', () => {
   });
 
   it.each([
-    ['villager_select', 'infantry_select', 7000],
-    ['villager_f_select', 'villager_select', 7000],
-    ['villager_work', 'villager_f_chop', 4500],
-    ['cavalry_attack', 'infantry_move', 4500],
+    ['villager_select', 'infantry_select', 9500],
+    ['villager_f_select', 'villager_select', 9500],
+    ['villager_work', 'villager_f_chop', 6000],
+    ['cavalry_attack', 'infantry_move', 6000],
     ['taunt_14', 'taunt_30', 2000],
-    ['narrator_under_attack', 'narrator_under_attack', 26000],
-    ['narrator_wall_breach', 'narrator_wall_breach', 16000],
+    ['narrator_under_attack', 'narrator_under_attack', 60000],
+    ['narrator_wall_breach', 'narrator_wall_breach', 45000],
+    ['narrator_under_attack', 'narrator_tech_complete', 22000],
   ] as const)('enforces the %s post-speech cooldown through its exact interval', async (first, next, interval) => {
     const { bank, sources } = playback([first, next]);
     expect(await bank.play(first)).toBe(true);
@@ -231,7 +232,7 @@ it('loads legacy mixer settings, validates voice preferences and persists their 
     setItem: (key: string, value: string) => values.set(key, value),
   });
   const prefs = readAudioPreferences();
-  expect(prefs).toEqual({ musicVolume: .2, sfxVolume: 0, musicEnabled: false, muted: true, voiceLanguage: 'zh', voiceVolume: .85 });
+  expect(prefs).toEqual({ musicVolume: .2, sfxVolume: 0, musicEnabled: false, muted: true, voiceLanguage: 'zh', voiceVolume: .62 });
   writeAudioPreferences({ ...prefs, voiceLanguage: 'ja', voiceVolume: .35 });
   expect(readAudioPreferences()).toEqual({ ...prefs, voiceLanguage: 'ja', voiceVolume: .35 });
   values.set('empire.audio', JSON.stringify({ voiceLanguage: 'invalid', voiceVolume: 5 }));
@@ -334,7 +335,7 @@ it('rotates multi-variant clips without repeating the same variant consecutively
   for (let i = 0; i < 6; i++) {
     expect(await bank.play('villager_select')).toBe(true);
     sources.at(-1)!.finish();
-    vi.advanceTimersByTime(7000);
+    vi.advanceTimersByTime(9500);
   }
   const played = requests.filter(r => r.endsWith('.mp3'));
   expect(played.length).toBeGreaterThanOrEqual(2);

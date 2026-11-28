@@ -33,7 +33,7 @@ class GameState {
   get pendingBuildDefId(): string | null { return this.pendingPlacement?.defId ?? null; }
   set pendingBuildDefId(defId: string | null) { this.pendingPlacement = defId ? { defId } : null; }
   villagerBuildTab: BuildTab = 'eco';
-  attackOrder: 'attack_move' | 'attack_ground' | 'land_transport' | null = null;
+  attackOrder: 'attack_move' | 'attack_ground' | 'land_transport' | 'set_rally' | null = null;
   get attackMoveMode(): boolean { return this.attackOrder === 'attack_move'; }
   flareMode = false;
   flareIntent: FlareIntent = 'ping';

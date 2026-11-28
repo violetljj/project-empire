@@ -34,21 +34,25 @@ function baseClipId(fileId: string): VoiceClipId | undefined {
 function priority(clip: VoiceClipId): number {
   if (clip === 'narrator_victory' || clip === 'narrator_defeat') return 5;
   if (clip === 'narrator_under_attack' || clip === 'narrator_wall_breach' || clip === 'narrator_ambush' ||
-      clip === 'narrator_tech_complete' || clip === 'narrator_relic_secured' || clip === 'narrator_waystation_captured') return 3;
+      clip === 'narrator_tech_complete' || clip === 'narrator_relic_secured' || clip === 'narrator_waystation_captured' ||
+      clip === 'narrator_edict_enacted') return 3;
   if (clip.startsWith('narrator_')) return 4;
   return clip.startsWith('taunt_') ? 2 : 1;
 }
 
-export const UNIT_VOICE_COOLDOWN_MS = 4500;
-export const SELECT_VOICE_COOLDOWN_MS = 7000;
+export const UNIT_VOICE_COOLDOWN_MS = 6000;
+export const SELECT_VOICE_COOLDOWN_MS = 9500;
+export const NARRATOR_GLOBAL_COOLDOWN_MS = 22000;
+const NARRATOR_GAIN = 0.72;
 
 function cooldownFor(clip: VoiceClipId, rank: number): number {
   if (rank === 1) return clip.endsWith('_select') ? SELECT_VOICE_COOLDOWN_MS : UNIT_VOICE_COOLDOWN_MS;
   if (rank === 2) return 2000;
-  if (clip === 'narrator_under_attack') return 26000;
-  if (clip === 'narrator_wall_breach') return 16000;
-  if (clip === 'narrator_ambush') return 25000;
-  if (clip === 'narrator_tech_complete' || clip === 'narrator_relic_secured' || clip === 'narrator_waystation_captured') return 20000;
+  if (clip === 'narrator_under_attack') return 60000;
+  if (clip === 'narrator_wall_breach') return 45000;
+  if (clip === 'narrator_ambush') return 50000;
+  if (clip === 'narrator_edict_enacted') return 35000;
+  if (clip === 'narrator_tech_complete' || clip === 'narrator_relic_secured' || clip === 'narrator_waystation_captured') return 45000;
   return 0;
 }
 
@@ -93,10 +97,20 @@ export class VoiceBank {
   private readonly lifetime = new AbortController();
   private readonly nextAllowed = new Map<string, number>();
   private readonly lastVariant = new Map<string, string>();
+  private readonly narratorOut: AudioNode;
   private active?: Utterance;
   private revision = 0;
 
-  constructor(private readonly ctx: AudioContext, private readonly output: AudioNode, private language: VoiceLanguage = 'zh') {}
+  constructor(private readonly ctx: AudioContext, private readonly output: AudioNode, private language: VoiceLanguage = 'zh') {
+    if (typeof ctx.createGain === 'function') {
+      const trim = ctx.createGain();
+      trim.gain.value = NARRATOR_GAIN;
+      trim.connect(output);
+      this.narratorOut = trim;
+    } else {
+      this.narratorOut = output;
+    }
+  }
 
   setLanguage(language: VoiceLanguage): void {
     if (this.language === language || this.lifetime.signal.aborted) return;
@@ -149,7 +163,11 @@ export class VoiceBank {
     if (!variants?.length) return false;
     const rank = priority(clip);
     const group = throttleGroup(clip, rank);
-    if (performance.now() < (this.nextAllowed.get(group) ?? 0) || (this.active && rank <= this.active.priority)) return false;
+    const now = performance.now();
+    const isRoutineNarrator = rank === 3;
+    if (now < (this.nextAllowed.get(group) ?? 0) ||
+        (isRoutineNarrator && now < (this.nextAllowed.get('narrator_global') ?? 0)) ||
+        (this.active && rank <= this.active.priority)) return false;
     this.release();
     const request: Utterance = { priority: rank };
     this.active = request;
@@ -161,17 +179,21 @@ export class VoiceBank {
       const source = this.ctx.createBufferSource();
       request.source = source;
       source.buffer = buffer;
-      source.connect(this.output);
+      source.connect(clip.startsWith('narrator_') ? this.narratorOut : this.output);
       const interval = cooldownFor(clip, rank);
       const durationMs = Number.isFinite(buffer.duration) && buffer.duration > 0 ? buffer.duration * 1000 : 0;
       source.onended = () => {
         source.disconnect();
         if (this.active === request) this.active = undefined;
-        if (interval) this.nextAllowed.set(group, performance.now() + interval);
+        const doneAt = performance.now();
+        if (interval) this.nextAllowed.set(group, doneAt + interval);
+        if (isRoutineNarrator) this.nextAllowed.set('narrator_global', doneAt + NARRATOR_GLOBAL_COOLDOWN_MS);
       };
       source.start();
       // Reserve silence until playback completes plus the post-speech cooldown.
-      if (interval) this.nextAllowed.set(group, performance.now() + durationMs + interval);
+      const startedAt = performance.now();
+      if (interval) this.nextAllowed.set(group, startedAt + durationMs + interval);
+      if (isRoutineNarrator) this.nextAllowed.set('narrator_global', startedAt + durationMs + NARRATOR_GLOBAL_COOLDOWN_MS);
       return true;
     } catch {
       this.release();

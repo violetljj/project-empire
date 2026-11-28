@@ -9,6 +9,8 @@ import { createVolleyGunFallback } from './volley-gun-fallback.js';
 import { createTacticalFallback } from './tactical-fallbacks.js';
 import { isModelMesh, isModelSkin } from './model-nodes.js';
 import { prepareSkinIndexLayout } from './skin-index-layout.js';
+import { TextureDedup } from './texture-dedup.js';
+import { getGamePreferences } from '../app/game-preferences.js';
 import type { ContentRegistry } from '@empire/data';
 import {
   AGE_ORDER,
@@ -27,7 +29,8 @@ interface CachedModel {
   scene: THREE.Group;
   animations: THREE.AnimationClip[];
   skinned: boolean;
-  bindBoundsReady?: boolean;
+  bounds: THREE.Box3;
+  textures: THREE.Texture[];
 }
 
 interface ModelFamily {
@@ -86,21 +89,43 @@ function batchStaticModel(root: THREE.Group): void {
 function castsModelShadow(key: string): boolean {
   return key !== 'farm' && key !== 'prop_flowers_grass' && key !== 'prop_tree_stump' && !key.startsWith('prop_carry_');
 }
-function cloneModel(proto: CachedModel): THREE.Group {
-  if (!proto.skinned) return proto.scene.clone(true);
-  // Each clone needs the same local bind-pose bounds for its initial footprint.
-  // SkinnedMesh.copy copies this box, avoiding a full CPU skinning pass at every spawn.
-  if (!proto.bindBoundsReady) {
-    proto.scene.updateMatrixWorld(true);
-    proto.scene.traverse(mesh => {
-      if (!isModelSkin(mesh)) return;
+function prototypeBounds(root: THREE.Group): THREE.Box3 {
+  root.updateMatrixWorld(true);
+  const result = new THREE.Box3(), part = new THREE.Box3();
+  const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4();
+  root.traverse(mesh => {
+    if (!isModelMesh(mesh)) return;
+    const geometry = mesh.geometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    let bounds = geometry.boundingBox!;
+    if (isModelSkin(mesh)) {
       if (!mesh.boundingBox) mesh.computeBoundingBox();
-      // Depth sorting and picking also request a sphere. This encloses the existing pick box.
-      mesh.boundingSphere ??= mesh.boundingBox!.getBoundingSphere(new THREE.Sphere());
-    });
-    proto.bindBoundsReady = true;
-  }
-  const clone = SkeletonUtils.clone(proto.scene) as THREE.Group;
+      bounds = mesh.boundingBox!;
+      mesh.boundingSphere ??= bounds.getBoundingSphere(new THREE.Sphere());
+    } else if ('isInstancedMesh' in mesh) {
+      const instances = mesh as THREE.InstancedMesh;
+      if (!instances.boundingBox) instances.computeBoundingBox();
+      bounds = instances.boundingBox!;
+    }
+    result.union(part.copy(bounds).applyMatrix4(relative.multiplyMatrices(inverse, mesh.matrixWorld)));
+  });
+  // Object3D.copy JSON-serializes enumerable userData and would turn a Box3 into a plain object.
+  Object.defineProperty(root.userData, 'cachedBounds', { value: result, configurable: true });
+  return result;
+}
+
+function cloneModel(proto: CachedModel, scale: number): THREE.Group {
+  const clone = proto.skinned ? SkeletonUtils.clone(proto.scene) as THREE.Group : proto.scene.clone(true);
+  if (scale !== 1) clone.scale.setScalar(scale);
+  const bounds = new THREE.Box3();
+  Object.defineProperty(clone.userData, 'cachedBounds', { configurable: true, get() {
+    // Gate yaw and per-entity scale/tilt are applied after cloning. Transform just the eight
+    // cached corners into parent space, keeping those variations in culling and selection bounds.
+    if (clone.matrixAutoUpdate) clone.updateMatrix();
+    return bounds.copy(proto.bounds).applyMatrix4(clone.matrix);
+  } });
+  if (!proto.skinned) return clone;
   // glTF primitives can share a skin. SkeletonUtils binds each mesh separately,
   // preserving the inverse-bind array but allocating another matrix palette.
   const palettes = new Map<THREE.Matrix4[], THREE.Skeleton>();
@@ -133,6 +158,10 @@ export class AssetManager {
   private readonly inFlightLoads = new Map<string, Promise<void>>();
   private readonly families = new Map<string, ModelFamily[]>();
   private readonly textureCache = new Map<string, THREE.Texture>();
+  private readonly modelTextures = new TextureDedup();
+  private warmupQueue: THREE.Texture[] = [];
+  private readonly queuedTextures = new Set<THREE.Texture>();
+  private readonly warmupModelIds = new Set<string>();
   private terrainLoad?: Promise<void[]>;
   private readonly teamMaterials = new Map<number, THREE.MeshStandardMaterial>();
   private teamClothNormal?: THREE.DataTexture;
@@ -190,9 +219,19 @@ export class AssetManager {
   ): Promise<void> {
     if (!this.manifest) return;
     const allowed = new Set<ArchStyleId>(['generic', 'west_europe', ...archStyles]);
-    const queue = this.manifest.models.filter(
-      entry => !this.prototypeCache.has(entry.id) && (includeAll || allowed.has(entry.archStyle)),
-    );
+    // Keep CPU prototypes across games, but never repopulate a 1v1 renderer with the last
+    // eight-player game's extra atlases. Already cached members of the new lineup still warm.
+    this.warmupQueue = [];
+    this.queuedTextures.clear();
+    this.warmupModelIds.clear();
+    const queue: ModelAssetEntry[] = [];
+    for (const entry of this.manifest.models) {
+      if (!includeAll && !allowed.has(entry.archStyle)) continue;
+      this.warmupModelIds.add(entry.id);
+      const cached = this.prototypeCache.get(entry.id);
+      if (cached) this.queueTextures(cached.textures);
+      else queue.push(entry);
+    }
     if (!queue.length) {
       onProgress?.(1, 1);
       return;
@@ -265,6 +304,7 @@ export class AssetManager {
         if (staticAsset && !skinned && !gltf.animations.length && entry.logicalKey !== 'farm' && !entry.logicalKey.endsWith('_gate')) {
           batchStaticModel(root);
         }
+        const textures = await this.modelTextures.prepare(gltf, getGamePreferences().graphicsQuality === 'ultra' ? Infinity : 4);
         const castShadow = castsModelShadow(entry.logicalKey);
         root.traverse(obj => {
           if (isModelMesh(obj)) {
@@ -279,7 +319,8 @@ export class AssetManager {
             }
           }
         });
-        this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned });
+        this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned, bounds: prototypeBounds(root), textures });
+        if (this.warmupModelIds.has(entry.id)) this.queueTextures(textures);
       } catch (err) {
         console.warn(`[AssetManager] Failed loading ${entry.url}, using fallback:`, err);
       } finally {
@@ -290,8 +331,25 @@ export class AssetManager {
     return task;
   }
 
-  getTexture(key: string): THREE.Texture | undefined {
-    return this.textureCache.get(key);
+  /** The session facade tracks every texture returned here, including prewarmed, off-screen GLBs. */
+  getTexture(key: string | THREE.Texture): THREE.Texture | undefined {
+    return typeof key === 'string' ? this.textureCache.get(key) : key;
+  }
+
+  getDedupStats() { return this.modelTextures.getStats(); }
+
+  private queueTextures(textures: THREE.Texture[]): void {
+    for (const texture of textures) {
+      if (!this.queuedTextures.has(texture)) {
+        this.warmupQueue.push(texture);
+        this.queuedTextures.add(texture);
+      }
+    }
+  }
+
+  /** Returns true once this renderer has uploaded the current set, including any late GLBs. */
+  warmupTextures(renderer: THREE.WebGLRenderer, maxPerStep = 4): boolean {
+    return this.modelTextures.warmup(renderer, maxPerStep, this.warmupQueue, this);
   }
 
   hasModel(logicalKey: string): boolean {
@@ -301,16 +359,13 @@ export class AssetManager {
   createPropVisual(logicalKey: string, teamIndex?: number): THREE.Group | null {
     const entry = this.resolveModelVariant(logicalKey, 'generic', 'dark', 0);
     const proto = entry ? this.prototypeCache.get(entry.id) : undefined;
-    if (!proto) {
+    if (!entry || !proto) {
       const cultural = this.culturalFallbacks.create(logicalKey);
       if (cultural) return cultural;
       return logicalKey.startsWith('turret_') ? this.tacticalFallback(logicalKey, this.getTeamMaterial(teamIndex)) : null;
     }
-    const group = cloneModel(proto);
-    if (teamIndex !== undefined) {
-      this.paintTeam(group, teamIndex);
-      if (entry && entry.scale !== 1) group.scale.setScalar(entry.scale);
-    }
+    const group = cloneModel(proto, entry.scale);
+    if (teamIndex !== undefined) this.paintTeam(group, teamIndex);
     return group;
   }
 
@@ -429,12 +484,9 @@ export class AssetManager {
     const controller = entity.waystationOwnerId ?? entity.sacredOwnerId ?? entity.ownerId;
     const teamIndex = controller === GAIA_PLAYER_ID ? undefined : colorIndex;
 
-    if (proto) {
-      const clonedRoot = cloneModel(proto);
+    if (entry && proto) {
+      const clonedRoot = cloneModel(proto, entry.scale);
       this.paintTeam(clonedRoot, teamIndex);
-      if (entry && entry.scale !== 1) {
-        clonedRoot.scale.setScalar(entry.scale);
-      }
       return {
         group: clonedRoot,
         animations: proto.animations,

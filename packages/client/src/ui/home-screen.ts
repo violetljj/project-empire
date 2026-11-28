@@ -1,7 +1,9 @@
 import type { SandboxScenarioId } from '@empire/sim';
 import { BASE_CONTENT_PACK } from '@empire/data';
+import { matchArchive } from '../storage/match-archive.js';
 import { campaignPortrait } from './campaign-heraldry.js';
 import { MATCH_FORMAT_LABELS, SKIRMISH_STORAGE_KEY, type SkirmishLaunchConfig } from './lobby-roster.js';
+import { formatMatchTime } from './postmatch-charts.js';
 import { getCivCrestSvg, hudIcon, type HudIconKey } from './svg-icons.js';
 import './home-screen.css';
 
@@ -10,6 +12,7 @@ interface HomeActions {
   multiplayer(): void;
   quickPlay(): void;
   archive(): void;
+  resumeSave(id: string): void;
   encyclopedia(civId?: string): void;
   settings(): void;
   scenario(id: SandboxScenarioId): void;
@@ -32,6 +35,7 @@ const primary = [
 const secondary = [
   ['multiplayer', '多人联机', 'multiplayer'],
   ['archive', '存档与录像', 'archives'],
+  ['resumeSave', '继续上次进度', 'lobby'],
   ['encyclopedia', '文明百科', 'codex'],
   ['gallery', '沙盒阅兵场', 'parade'],
   ['settings', '游戏设置', 'gear'],
@@ -63,6 +67,8 @@ export class HomeScreen {
   private readonly gallery: HTMLDialogElement;
   private readonly menuButtons: HTMLButtonElement[];
   private readonly quickSummary: HTMLElement;
+  private readonly resumeButton: HTMLButtonElement;
+  private latestRequest = 0;
 
   constructor(host: HTMLElement, actions: HomeActions) {
     this.root = host.id === 'home-screen' ? host : document.createElement('section');
@@ -88,8 +94,8 @@ export class HomeScreen {
           </div>
           <div class="home-secondary">
             ${secondary.map(([action, label, icon]) => `
-              <button type="button" data-home-action="${action}"${popup(action)}>
-                ${hudIcon(icon)}<span>${label}</span><i class="home-arrow" aria-hidden="true"></i>
+              <button type="button" data-home-action="${action}"${popup(action)}${action === 'resumeSave' ? ' hidden' : ''}>
+                ${hudIcon(icon)}<span class="home-cta-text">${label}${action === 'resumeSave' ? '<small></small>' : ''}</span><i class="home-arrow" aria-hidden="true"></i>
               </button>`).join('')}
           </div>
         </nav>
@@ -113,8 +119,14 @@ export class HomeScreen {
     if (this.root !== host) host.appendChild(this.root);
     this.menuButtons = Array.from(this.root.querySelectorAll<HTMLButtonElement>('button[data-home-action], button[data-home-feature]'));
     this.quickSummary = this.root.querySelector<HTMLElement>('[data-home-action="quickPlay"] small')!;
+    this.resumeButton = this.root.querySelector<HTMLButtonElement>('[data-home-action="resumeSave"]')!;
+    this.resumeButton.addEventListener('click', () => {
+      const id = this.resumeButton.dataset.saveId;
+      if (id) actions.resumeSave(id);
+    });
     this.gallery = this.root.querySelector<HTMLDialogElement>('#home-gallery')!;
     for (const action of [...primary.map(([a]) => a), ...secondary.map(([a]) => a)]) {
+      if (action === 'resumeSave') continue;
       const button = this.root.querySelector<HTMLButtonElement>(`[data-home-action="${action}"]`)!;
       button.addEventListener('click', action === 'gallery' ? () => this.gallery.showModal() : () => actions[action]());
     }
@@ -138,19 +150,41 @@ export class HomeScreen {
   show(): void {
     this.quickSummary.textContent = quickPlaySummary();
     this.root.hidden = false;
+    void this.refreshRecentSave();
+    document.addEventListener('close', this.onArchiveClose, true);
     document.addEventListener('keydown', this.navigateMenu);
+  }
+
+  private readonly onArchiveClose = (event: Event): void => {
+    if (event.target instanceof HTMLElement && event.target.id === 'archive-modal') void this.refreshRecentSave();
+  };
+
+  private async refreshRecentSave(): Promise<void> {
+    const request = ++this.latestRequest;
+    const save = await matchArchive.latestSave().catch(() => null);
+    if (request !== this.latestRequest || this.root.hidden) return;
+    this.resumeButton.hidden = !save;
+    if (!save) {
+      delete this.resumeButton.dataset.saveId;
+      return;
+    }
+    this.resumeButton.dataset.saveId = save.id;
+    const map = BASE_CONTENT_PACK.mapTemplates.find(m => m.id === save.mapTemplateId)?.displayName ?? save.mapTemplateId;
+    const civ = BASE_CONTENT_PACK.civilizations.find(c => c.id === save.playerCivId)?.displayName ?? save.playerCivId;
+    this.resumeButton.querySelector('small')!.textContent = [map, civ, formatMatchTime(save.finalTick)].join(' · ');
   }
 
   private readonly navigateMenu = (event: KeyboardEvent): void => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         document.querySelector('dialog[open]')) return;
-    const current = this.menuButtons.findIndex(button => button === document.activeElement);
+    const buttons = this.menuButtons.filter(button => !button.hidden);
+    const current = buttons.findIndex(button => button === document.activeElement);
     const initialEnter = event.key === 'Enter' && document.activeElement === document.body;
     if (initialEnter || (current >= 0 && (event.key === 'Enter' || event.key === ' '))) {
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) {
-        const button = this.menuButtons[Math.max(0, current)];
+        const button = buttons[Math.max(0, current)];
         if (initialEnter) button?.focus({ preventScroll: true });
         button?.click();
       }
@@ -158,13 +192,14 @@ export class HomeScreen {
     }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     const forward = event.key === 'ArrowDown';
-    const count = this.menuButtons.length;
+    const count = buttons.length;
     const next = current < 0 ? (forward ? 0 : count - 1) : (current + (forward ? 1 : -1) + count) % count;
     event.preventDefault();
-    this.menuButtons[next]?.focus();
+    buttons[next]?.focus();
   };
 
   hide(): void {
+    document.removeEventListener('close', this.onArchiveClose, true);
     document.removeEventListener('keydown', this.navigateMenu);
     if (this.gallery.open) this.gallery.close();
     this.root.hidden = true;

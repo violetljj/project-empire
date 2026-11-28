@@ -1,15 +1,35 @@
 import * as THREE from 'three';
-import { FogState, MILLI_TILE, type EntityId, type PlayerHudState } from '@empire/contracts';
+import { FogState, GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type EntityId, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { AtmosphereFx } from './atmosphere-fx.js';
 import type { EntityVisualNode } from './entity-visual-node.js';
 import type { TerrainRig } from './terrain-builder.js';
 
-const GROUND = 0, GATHER = 1, JOIN = 2;
+const GROUND = 0, WORK = 1, JOIN = 2, ATTACK = 3, TRADE = 4;
+const routeColors = [0xffcf63, 0x43df93, 0x65caff, 0xf34e68, 0xff9447].map(hex => new THREE.Color(hex));
 const STRIDE = 5, RING_SEGMENTS = 32;
 interface Route {
   x: number; z: number; endX: number; endZ: number;
   kind: number; radius: number;
+}
+
+function targetKind(t: EntityRenderState, def: EntityDef, viewer: PlayerHudState, owner: PlayerHudState | undefined,
+  trainsBuilders: boolean): number {
+  const own = t.ownerId === viewer.playerId;
+  const teamStance = owner?.team === viewer.team ? 'ally' : 'enemy';
+  const stance = owner && (viewer.diplomacy?.[owner.playerId] ?? teamStance);
+  const friendly = own || (stance === 'ally' && (owner?.diplomacy?.[viewer.playerId] ?? teamStance) === 'ally');
+  if ((t.kind === 'unit' || t.kind === 'building') && !own && stance === 'enemy') return ATTACK;
+  const complete = (t.constructionProgress ?? 1) >= 1;
+  if (!complete) return own ? WORK : GROUND;
+  if (def.resourceNode && t.resourceRemaining !== 0 && (!def.resourceNode.isFarm || own)) return WORK;
+  const repairable = friendly && t.hp < t.maxHp && (t.kind === 'building' || def.tags.includes('siege'));
+  if (repairable && trainsBuilders) return WORK;
+  const tradePost = t.ownerId === GAIA_PLAYER_ID && (def.isTradeWaystation || def.tags.includes('neutral_market'));
+  const tradeMarket = own ? def.buildingAura?.isDomesticTradeHub : friendly && def.tags.includes('market');
+  if (tradePost || tradeMarket) return TRADE;
+  if ((own && def.garrison && (t.garrisonCount ?? 0) < def.garrison.capacity) || (friendly && t.kind === 'unit')) return JOIN;
+  return GROUND;
 }
 
 /** One line batch and two instanced meshes for every selected producer. */
@@ -22,7 +42,7 @@ export class RallyVisuals {
   private poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(.03, .03, 1.35, 6),
     new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }), 1);
   private flags = new THREE.InstancedMesh(new THREE.BoxGeometry(.48, .28, .04, 6, 1, 1),
-    new THREE.MeshStandardMaterial({ color: 0xf6e05e, emissive: 0x5c4a08 }), 1);
+    new THREE.MeshStandardMaterial({ emissive: 0x272727 }), 1);
   private readonly markers = new Set<number>();
   private readonly resourceRings = new Set<number>();
   private cursor = 0;
@@ -30,7 +50,7 @@ export class RallyVisuals {
   constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig,
     private readonly registry: ContentRegistry, private readonly mapWidth: number, wind: AtmosphereFx) {
     const ink = new THREE.ShaderMaterial({
-      uniforms: { fogMap: { value: terrain.fogTexture } },
+      uniforms: { fogMap: { value: terrain.fogTexture }, routeInk: { value: routeColors } },
       vertexShader: `attribute vec2 route;
         varying vec2 mark; varying vec2 tile;
         void main() {
@@ -38,6 +58,7 @@ export class RallyVisuals {
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
         }`,
       fragmentShader: `uniform highp sampler2D fogMap;
+        uniform vec3 routeInk[${routeColors.length}];
         varying vec2 mark; varying vec2 tile;
         void main() {
           ivec2 cell = ivec2(floor(tile)), size = textureSize(fogMap, 0);
@@ -48,9 +69,7 @@ export class RallyVisuals {
           float aa = clamp(fwidth(dash), .01, .18);
           float coverage = mark.x < 0. ? .76 : 1. - smoothstep(.30, .30 + aa, abs(fract(dash) - .5));
           if (coverage < .01) discard;
-          vec3 gold = vec3(1., .66, .19), ink = gold;
-          if (mark.y > 1.5) ink = mod(floor(dash), 4.) == 3. ? gold : vec3(.16, .70, 1.);
-          else if (mark.y > .5) ink = vec3(.12, .91, .46);
+          vec3 ink = routeInk[int(mark.y + .5)];
           gl_FragColor = vec4(ink, .78 * coverage * mix(.67, 1., fog.b));
           #include <colorspace_fragment>
         }`,
@@ -82,20 +101,21 @@ export class RallyVisuals {
     for (const id of selected) {
       const e = nodes.get(id)?.entity;
       if (!e || e.ownerId !== viewerId || !viewer || e.kind !== 'building' || e.action === 'dead' ||
-          e.rallyX === undefined || e.rallyY === undefined || !this.registry.entities.get(e.defId)?.production?.trainableIds.length) continue;
+          (e.constructionProgress ?? 1) < 1 || e.rallyX === undefined || e.rallyY === undefined) continue;
+      const producer = this.registry.entities.get(e.defId);
+      if (!producer?.production?.trainableIds.length && !producer?.tags.includes('castle')) continue;
       let kind = GROUND, radius = 0, endX = e.rallyX, endZ = e.rallyY;
       const target = e.rallyTargetEntityId === undefined ? undefined : nodes.get(e.rallyTargetEntityId);
       if (target?.fog.state === FogState.VISIBLE && target.entity.action !== 'dead') {
         const t = target.entity;
-        const owner = players.get(t.ownerId);
-        if (this.registry.entities.get(t.defId)?.resourceNode && t.resourceRemaining !== 0) {
-          kind = GATHER;
+        const def = this.registry.entities.get(t.defId);
+        const trainsBuilders = t.hp < t.maxHp && !!producer.production?.trainableIds.some(
+          unitId => this.registry.entities.get(unitId)?.tags.includes('villager'));
+        if (def) kind = targetKind(t, def, viewer, players.get(t.ownerId), trainsBuilders);
+        if (kind === WORK && def?.resourceNode && t.resourceRemaining !== 0 && (t.constructionProgress ?? 1) >= 1) {
           radius = Math.max(.55, (t.radiusMilli ?? 0) / MILLI_TILE + .12,
             .57 * Math.max(t.footprintTilesX ?? 0, t.footprintTilesY ?? 0));
-        } else if (t.kind === 'unit' && owner && (owner.playerId === viewerId ||
-            (viewer.diplomacy && owner.diplomacy
-              ? viewer.diplomacy[owner.playerId] === 'ally' && owner.diplomacy[viewerId] === 'ally'
-              : viewer.team === owner.team))) kind = JOIN;
+        }
         if (kind !== GROUND) { endX = t.x; endZ = t.y; }
       }
       const route = this.routes[count++] ??= { x: -1, z: -1, endX: -1, endZ: -1, kind: -1, radius: 0 };
@@ -116,7 +136,7 @@ export class RallyVisuals {
     for (let i = 0; i < this.activeRoutes; i++) {
       const r = this.routes[i]!;
       vertices += 2 * Math.ceil(Math.hypot(r.x - r.endX, r.z - r.endZ) / 400);
-      if (r.kind === GATHER) vertices += 2 * RING_SEGMENTS;
+      if (r.radius) vertices += 2 * RING_SEGMENTS;
     }
     if (vertices > this.buffer.count) {
       this.lines.geometry.dispose();
@@ -150,7 +170,7 @@ export class RallyVisuals {
         this.vertex(px, py, pz, length * t, r.kind);
       }
       const key = r.endZ * (this.mapWidth * MILLI_TILE + 1) + r.endX;
-      if (r.kind === GATHER && !this.resourceRings.has(key)) {
+      if (r.radius && !this.resourceRings.has(key)) {
         this.resourceRings.add(key);
         this.ring(endX, endZ, r.radius);
       }
@@ -158,23 +178,27 @@ export class RallyVisuals {
       this.markers.add(key);
       const y = this.terrain.getWaterHeightAtWorld(endX, endZ);
       this.poles.setMatrixAt(this.poles.count++, this.matrix.makeTranslation(endX, y + .675, endZ));
+      this.flags.setColorAt(this.flags.count, routeColors[r.kind]!);
       this.flags.setMatrixAt(this.flags.count++, this.matrix.makeTranslation(endX + .24, y + 1.15, endZ));
     }
     this.lines.visible = this.cursor > 0;
     this.lines.geometry.setDrawRange(0, this.cursor);
     if (this.cursor) this.buffer.needsUpdate = true;
     this.flags.visible = this.poles.visible = this.flags.count > 0;
-    if (this.flags.visible) this.flags.instanceMatrix.needsUpdate = this.poles.instanceMatrix.needsUpdate = true;
+    if (this.flags.visible) {
+      this.flags.instanceMatrix.needsUpdate = this.poles.instanceMatrix.needsUpdate = true;
+      this.flags.instanceColor!.needsUpdate = true;
+    }
   }
 
   private ring(x: number, z: number, radius: number): void {
     let px = x + radius, pz = z, py = this.terrain.getWaterHeightAtWorld(px, pz);
     for (let i = 1; i <= RING_SEGMENTS; i++) {
-      this.vertex(px, py, pz, -1, GATHER);
+      this.vertex(px, py, pz, -1, WORK);
       const angle = i * Math.PI * 2 / RING_SEGMENTS;
       px = x + radius * Math.cos(angle); pz = z + radius * Math.sin(angle);
       py = this.terrain.getWaterHeightAtWorld(px, pz);
-      this.vertex(px, py, pz, -1, GATHER);
+      this.vertex(px, py, pz, -1, WORK);
     }
   }
 

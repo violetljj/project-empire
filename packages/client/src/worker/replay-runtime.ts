@@ -7,6 +7,7 @@ import { assignPlayerStarts } from './roster-builder.js';
 
 export type ReplayRules = Pick<ReplayDocument, 'victoryMode' | 'maxPopulationCap' | 'diplomacyLocked' |
   'startingAge' | 'startingResourcesMode' | 'revealMode' | 'treatyMinutes' | 'seasonsEnabled' | 'spawnLayout'>;
+type ReplayProgress = (done: number, total: number) => void;
 
 export function replayRules(config: ReplayRules): ReplayRules {
   const { victoryMode, maxPopulationCap, diplomacyLocked, startingAge, startingResourcesMode,
@@ -62,17 +63,31 @@ export class ReplayRuntime {
     return sim;
   }
 
-  seek(target: number): void {
+  seek(target: number, onProgress?: ReplayProgress): void {
     const tick = Math.max(0, Math.min(this.finalTick, Math.floor(target)));
     if (tick < this.engine.tick) this.engine = this.createEngine();
-    while (this.engine.tick < tick) this.step();
+    let lastTick = this.engine.tick;
+    let lastReport = onProgress ? performance.now() : 0;
+    onProgress?.(lastTick, tick);
+    while (this.engine.tick < tick) {
+      this.step();
+      if (onProgress) {
+        const now = performance.now();
+        const done = this.engine.tick;
+        if (done === tick || done - lastTick >= 300 || now - lastReport >= 100) {
+          onProgress(done, tick);
+          lastTick = done;
+          lastReport = now;
+        }
+      }
+    }
   }
 
   step(advance: (sim: SimEngine, commands: SimCommand[]) => void = (sim, commands) => sim.step(commands)): void {
     if (this.engine.tick < this.finalTick) advance(this.engine, this.commands.get(this.engine.tick) ?? []);
   }
 
-  restore(): SimEngine {
+  restore(onProgress?: ReplayProgress): SimEngine {
     const sim = this.engine;
     const enableDecisions: Array<() => void> = [];
     for (const playerId of sim.aiControllers.sortedIds) {
@@ -91,8 +106,11 @@ export class ReplayRuntime {
         if (sim.aiControllers.get(playerId) === proxy) sim.setAIController(playerId, controller);
       });
     }
-    this.seek(this.finalTick);
-    for (const enable of enableDecisions) enable();
+    try {
+      this.seek(this.finalTick, onProgress);
+    } finally {
+      for (const enable of enableDecisions) enable();
+    }
     if (this.replay.checksums.length) {
       const generated = new Map(sim.exportReplay().checksums.map(({ tick, stateHash }) => [tick, stateHash]));
       const mismatch = this.replay.checksums.find(({ tick, stateHash }) => generated.get(tick) !== stateHash);
