@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { FogState, type EntityRenderState } from '@empire/contracts';
+import { FogState, TEAM_COLOR_MATERIAL_NAME, type EntityRenderState } from '@empire/contracts';
 import type { EntityGroup } from './render-budget.js';
 import type { FogSubject } from './scenery-fog.js';
 import { batchShaderKey, sameSurface, visibleInModel } from './actor-batch-materials.js';
 import { getPreparedCrowdSkinGeometry, prepareCrowdSkinGeometry } from './crowd-skin-geometry.js';
+import { swatchBases } from './entity-variety.js';
 
 interface Actor {
   root: EntityGroup;
@@ -16,6 +17,7 @@ interface Member {
   node: Actor;
   skin: THREE.SkinnedMesh;
   ink: THREE.MeshStandardMaterial;
+  pigment: BatchPigment;
   layers: number;
   signature: string;
   slot: number;
@@ -44,6 +46,44 @@ interface SkinBatchStats {
 // A compact page uploads once even if many actors change phase in the same frame.
 const PAGE_SIZE = 64;
 const identityBind = new THREE.Matrix4();
+const neutral = new THREE.Color(1, 1, 1);
+interface BatchPigment {
+  key: string;
+  instanceColor: boolean;
+  tintEmissive: boolean;
+}
+
+const perMaterialFields = new Set([
+  'id', 'uuid', 'version', 'color', '_listeners', 'onBeforeCompile', 'onBeforeRender', 'customProgramCacheKey',
+]);
+
+/** Only merge authored tint siblings. Match actual uniform values, textures and
+ * raster state too, since a shared program key alone says nothing about them. */
+function batchPigment(ink: THREE.MeshStandardMaterial): BatchPigment {
+  const separate = { key: String(ink.id), instanceColor: false, tintEmissive: false };
+  const team = ink.name === TEAM_COLOR_MATERIAL_NAME, base = swatchBases.get(ink);
+  if ((!team && !base) || ink.constructor !== THREE.MeshStandardMaterial ||
+      ink.onBeforeRender !== THREE.Material.prototype.onBeforeRender) return separate;
+  const tintEmissive = team && ink.emissiveIntensity !== 0 && ink.emissive.equals(ink.color);
+  const properties: unknown[] = [team ? TEAM_COLOR_MATERIAL_NAME : base!.id, ink.customProgramCacheKey(), tintEmissive];
+  for (const key of Object.keys(ink).sort()) {
+    if (perMaterialFields.has(key) || (key === 'emissive' && tintEmissive)) continue;
+    const value: unknown = Reflect.get(ink, key);
+    if (value == null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      properties.push(key, value);
+    } else if (value instanceof THREE.Texture) {
+      properties.push(key, value.uuid);
+    } else if (value instanceof THREE.Color || value instanceof THREE.Vector2 || value instanceof THREE.Euler) {
+      properties.push(key, value.toArray());
+    } else if (key === 'defines' && typeof value === 'object') {
+      properties.push(key, Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+    } else if (key !== 'userData' || typeof value !== 'object' || Object.keys(value).length) {
+      // Unknown state (for example private clipping planes) keeps its original material page.
+      return separate;
+    }
+  }
+  return { key: JSON.stringify(properties), instanceColor: true, tintEmissive };
+}
 
 function palette(joints: number, count: number): THREE.DataTexture {
   const texture = new THREE.DataTexture(new Float32Array(16 * joints * count), 4 * joints, count,
@@ -52,14 +92,18 @@ function palette(joints: number, count: number): THREE.DataTexture {
   return texture;
 }
 
-function skinMaterial(source: THREE.MeshStandardMaterial, bones: THREE.DataTexture, bind: THREE.Matrix4) {
+function skinMaterial(source: THREE.MeshStandardMaterial, bones: THREE.DataTexture, bind: THREE.Matrix4, pigment: BatchPigment) {
   const material = source.clone();
   // GLTFLoader binds its primitives with identity; avoid a full 4x4 product at every vertex.
   const needsBind = !identityBind.equals(bind);
   // Only the small silhouette tier uses this shader. Keep the PBR pigment, metal, roughness and team mask.
   material.normalMap = null;
   material.aoMap = null;
-  material.customProgramCacheKey = () => source.customProgramCacheKey() + '/crowd-local-skin/' + needsBind;
+  material.defines = { ...source.defines };
+  if (pigment.instanceColor) material.color.copy(neutral);
+  if (pigment.tintEmissive) material.emissive.copy(neutral);
+  material.customProgramCacheKey = () => source.customProgramCacheKey() + '/crowd-local-skin/' + needsBind
+    + (pigment.tintEmissive ? '/emissive-tint' : '');
   material.onBeforeCompile = (shader, renderer) => {
     source.onBeforeCompile(shader, renderer);
     shader.uniforms.crowdBones = { value: bones };
@@ -87,6 +131,15 @@ function skinMaterial(source: THREE.MeshStandardMaterial, bones: THREE.DataTextu
           objectTangent = mat3(crowdPose) * objectTangent;
         #endif`)
       .replace('#include <skinning_vertex>', 'transformed = (crowdPose * vec4(transformed, 1.)).xyz;');
+    if (pigment.tintEmissive) {
+      // The authored vertex colours multiply diffuse only, never the cloth's emissive ink.
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vCrowdPigment;')
+        .replace('#include <color_vertex>', '#include <color_vertex>\nvCrowdPigment = instanceColor;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vCrowdPigment;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vCrowdPigment;');
+    }
   };
   return material;
 }
@@ -106,6 +159,7 @@ export class InstancedSkinBatches {
   private readonly probes = new Map<string, THREE.MeshStandardMaterial>();
   private readonly probeTexture = palette(1, 1);
   private readonly geometry = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+  private readonly pigments = new WeakMap<THREE.MeshStandardMaterial, BatchPigment>();
   private readonly stats: SkinBatchStats = { eligible: 0, lodHits: 0, batchedInstances: 0, activePages: 0 };
 
   constructor(private readonly scene: THREE.Scene) {}
@@ -113,15 +167,22 @@ export class InstancedSkinBatches {
   track(node: Actor, skin: THREE.SkinnedMesh, ink: THREE.MeshStandardMaterial): void {
     if (node.entity.kind !== 'unit' || skin.bindMode !== THREE.AttachedBindMode ||
         !skin.skeleton.bones.length || skin.skeleton.bones.length > 512) return;
-    const signature = [ink.id, skin.skeleton.bones.length, skin.bindMatrix.elements.join(','),
+    const pigment = this.pigment(ink);
+    const signature = [pigment.key, skin.skeleton.bones.length, skin.bindMatrix.elements.join(','),
       skin.layers.mask, skin.receiveShadow, skin.renderOrder].join('/');
     const page = this.pageFor(skin.geometry, signature);
     let parts = this.byRoot.get(node.root);
     if (!parts) this.byRoot.set(node.root, parts = []);
-    const member: Member = { node, ink, skin, signature, layers: skin.layers.mask, page,
+    const member: Member = { node, ink, pigment, skin, signature, layers: skin.layers.mask, page,
       slot: -1, poseVersion: -1, matrixVersion: -1 };
     page.members.push(member);
     parts.push(member);
+  }
+
+  private pigment(ink: THREE.MeshStandardMaterial): BatchPigment {
+    let pigment = this.pigments.get(ink);
+    if (!pigment) this.pigments.set(ink, pigment = batchPigment(ink));
+    return pigment;
   }
 
   private pageFor(source: THREE.BufferGeometry, signature: string): Page {
@@ -171,11 +232,14 @@ export class InstancedSkinBatches {
   prewarmModel(skin: THREE.SkinnedMesh, ink: THREE.MeshStandardMaterial, stage: THREE.Group): void {
     const lod = this.readGeometry(skin.geometry);
     if (!lod) { void prepareCrowdSkinGeometry(skin.geometry); return; }
-    const key = batchShaderKey(skin, ink, 'crowd-skin/' + !identityBind.equals(skin.bindMatrix));
+    const pigment = this.pigment(ink);
+    const key = batchShaderKey(skin, ink, ['crowd-skin', !identityBind.equals(skin.bindMatrix),
+      pigment.instanceColor, pigment.tintEmissive].join('/'));
     if (this.probes.has(key)) return;
-    const material = skinMaterial(ink, this.probeTexture, skin.bindMatrix);
+    const material = skinMaterial(ink, this.probeTexture, skin.bindMatrix, pigment);
     this.probes.set(key, material);
     const probe = new THREE.InstancedMesh(lod, material, 1);
+    if (pigment.instanceColor) probe.setColorAt(0, neutral);
     probe.receiveShadow = skin.receiveShadow;
     stage.add(probe);
   }
@@ -237,25 +301,41 @@ export class InstancedSkinBatches {
         releasePage(page);
         const capacity = THREE.MathUtils.ceilPowerOfTwo(active.length);
         const tex = page.texture = palette(joints, capacity);
-        const mat = skinMaterial(first.ink, tex, first.skin.bindMatrix);
+        const mat = skinMaterial(first.ink, tex, first.skin.bindMatrix, first.pigment);
         const mesh = page.mesh = new THREE.InstancedMesh(lod, mat, capacity);
         mesh.name = 'Distant animated actors';
         mesh.frustumCulled = false;
         mesh.receiveShadow = first.skin.receiveShadow;
         mesh.renderOrder = first.skin.renderOrder;
         mesh.layers.mask = first.layers;
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage).onUpload(() => mesh.instanceMatrix.clearUpdateRanges());
+        if (first.pigment.instanceColor) {
+          mesh.setColorAt(0, neutral);
+          const colors = mesh.instanceColor!;
+          colors.setUsage(THREE.DynamicDrawUsage).onUpload(() => colors.clearUpdateRanges());
+        }
         this.scene.add(mesh);
       }
       const mesh = page.mesh!, texture = page.texture!, data = texture.image.data as Float32Array;
-      let changedPoses = 0, moved = false;
+      const colors = mesh.instanceColor;
+      let changedPoses = 0, moved = false, recolored = false;
       for (let slot = 0; slot < active.length; slot++) {
         const part = active[slot]!, root = part.node.root;
         const assigned = resized || slot !== part.slot;
         if (assigned || part.matrixVersion !== root.matrixVersion) {
           mesh.setMatrixAt(slot, part.node.model.matrixWorld);
+          mesh.instanceMatrix.addUpdateRange(slot * 16, 16);
           part.matrixVersion = root.matrixVersion;
           moved = true;
+        }
+        if (colors) {
+          const color = part.ink.color, offset = slot * 3;
+          if (assigned || colors.array[offset] !== Math.fround(color.r) ||
+              colors.array[offset + 1] !== Math.fround(color.g) || colors.array[offset + 2] !== Math.fround(color.b)) {
+            mesh.setColorAt(slot, color);
+            colors.addUpdateRange(offset, 3);
+            recolored = true;
+          }
         }
         if (assigned || part.poseVersion !== root.poseVersion) {
           const skeleton = part.skin.skeleton;
@@ -274,6 +354,7 @@ export class InstancedSkinBatches {
       mesh.count = active.length;
       mesh.visible = true;
       if (moved) mesh.instanceMatrix.needsUpdate = true;
+      if (recolored && colors) colors.needsUpdate = true;
       if (changedPoses) texture.needsUpdate = true;
     }
   }

@@ -33,6 +33,7 @@ export class RiverReflections {
   private readonly camera = new THREE.OrthographicCamera();
   private readonly projection = new THREE.Matrix4();
   private readonly mainProjection = new THREE.Matrix4();
+  private readonly waterGateView = new THREE.Matrix4();
   private readonly waterView = new THREE.Matrix4();
   private readonly inverseRoot = new THREE.Matrix4();
   private readonly relativeMatrix = new THREE.Matrix4();
@@ -59,6 +60,8 @@ export class RiverReflections {
   private lastBankWasStatic = false;
   private readonly bucketColumns: number;
   private readonly wetBuckets = new Map<number, { tiles: WetTile[]; bounds: THREE.Box3 }>();
+  private readonly wetBounds = new THREE.Box3();
+  private waterInView?: boolean;
   private readonly bankBuckets = new Map<number, Set<Bank>>();
   private readonly visibleBuckets = new Set<number>();
   private readonly visibleTiles: number[] = [];
@@ -103,7 +106,10 @@ export class RiverReflections {
         this.nearWater.fill(1, row * map.width + left, row * map.width + right);
       }
     }
-    for (const bucket of this.wetBuckets.values()) bucket.bounds.expandByScalar(this.tileSphere.radius);
+    for (const bucket of this.wetBuckets.values()) {
+      bucket.bounds.expandByScalar(this.tileSphere.radius);
+      this.wetBounds.union(bucket.bounds);
+    }
 
     this.material = new THREE.MeshBasicMaterial({ color: 0x456057, side: THREE.DoubleSide, toneMapped: false });
     this.material.onBeforeCompile = (shader) => {
@@ -345,9 +351,34 @@ export class RiverReflections {
     if (enabled) this.uniforms.uBankReflection!.value = this.target.texture;
   }
 
+  private hasWaterInView(main: THREE.OrthographicCamera): boolean {
+    this.mainProjection.multiplyMatrices(main.projectionMatrix, main.matrixWorldInverse);
+    if (this.waterInView !== undefined && this.mainProjection.equals(this.waterGateView)) return this.waterInView;
+    this.waterGateView.copy(this.mainProjection);
+    this.frustum.setFromProjectionMatrix(this.mainProjection);
+    this.waterInView = false;
+    if (!this.frustum.intersectsBox(this.wetBounds)) return false;
+    for (const bucket of this.wetBuckets.values()) {
+      if (!this.frustum.intersectsBox(bucket.bounds)) continue;
+      for (const { center } of bucket.tiles) {
+        this.tileSphere.center.copy(center);
+        if (this.frustum.intersectsSphere(this.tileSphere)) return this.waterInView = true;
+      }
+    }
+    return false;
+  }
+
   render(renderer: THREE.WebGLRenderer, main: THREE.OrthographicCamera, elapsedSec: number,
          fogVersion = this.terrain.fogTexture.version): void {
     if (!this.enabled || this.suspended || (!this.candidates.size && !this.scenery.size)) return;
+    if (this.terrain.waterMesh.visible === false || !this.hasWaterInView(main)) {
+      if (this.nextCapture !== 0 || this.uniforms.uReflectionStrength!.value !== 0) {
+        this.invalidate();
+        this.active.clear();
+        this.capturedFogTiles.clear();
+      }
+      return;
+    }
     const fog = this.terrain.fogTexture;
     const pixels = fog.image.data as Uint8Array;
     if (fogVersion !== this.lastFogVersion) {
@@ -370,7 +401,6 @@ export class RiverReflections {
     this.uniforms.uReflectionStrength!.value = 0;
     this.active.clear();
     this.capturedFogTiles.clear();
-    this.mainProjection.multiplyMatrices(main.projectionMatrix, main.matrixWorldInverse);
     const sameView = this.mainProjection.equals(this.waterView);
     const sameWater = fogVersion === this.waterFogVersion && sameView;
     if (!sameWater) {
@@ -379,7 +409,6 @@ export class RiverReflections {
       for (const tile of this.visibleTiles) this.seenWater[tile] = 0;
       this.visibleTiles.length = 0;
       this.visibleBuckets.clear();
-      this.frustum.setFromProjectionMatrix(this.mainProjection);
       this.wetExtent.makeEmpty();
       for (const [key, bucket] of this.wetBuckets) {
         if (!this.frustum.intersectsBox(bucket.bounds)) continue;

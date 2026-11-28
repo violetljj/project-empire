@@ -105,8 +105,11 @@ export class BattlefieldFeedback {
       this.field.hooks.onDepositFeedback?.(previous.carryType, amount);
     }
     if (wasVisible && visible && (e.kind !== 'resource' || node.motion.isAnimal && !e.resourceFelled) && e.hp < previous.hp && e.hp > 0) {
-      node.surface.hit();
-      node.motion.flinch(THREE.MathUtils.clamp(.45 + 2 * (previous.hp - e.hp) / e.maxHp, .45, 1.15));
+      if (node.surface.hit(e.kind)) {
+        const impact = THREE.MathUtils.clamp(.45 + 2 * (previous.hp - e.hp) / e.maxHp, .45, 1.15);
+        if (e.kind === 'building') node.building?.flinch(impact);
+        else node.motion.flinch(impact);
+      }
       const radius = Math.max(0.85, (e.footprintTilesX ?? 1) / 2, (e.footprintTilesY ?? 1) / 2);
       if (!this.field.index.hasImpact(wx, wz, radius) && this.field.readability.emit()) {
         this.field.vfx.spawnCombatHit(wx, wy + Math.min(0.65, node.modelHeight / 2), wz, 'sword');
