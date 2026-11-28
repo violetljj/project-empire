@@ -1,4 +1,4 @@
-import { assets, canvas, game, overlayCtx, registry, showBootFailure, showLoadingToast, syncOverlaySize, updateBootProgress } from './app/game-state.js';
+import { assets, canvas, game, overlayCtx, registry, showBootFailure, showLoadingToast, showToast, syncOverlaySize, updateBootProgress } from './app/game-state.js';
 import { bindHudControls, mountHudChrome } from './app/hud-controller.js';
 import { bindInputEvents, scrollAtViewportEdge, selectNextIdleVillager } from './app/input-controller.js';
 import { SessionController } from './app/session-controller.js';
@@ -32,6 +32,8 @@ function startRenderLoop(session: SessionController): void {
   let sampleFrames = 0;
   let sampleCpuMs = 0;
   let sampleUiMs = 0;
+  let contextLost = false;
+  let restorePending = false;
   const timings: WorldFrameTimings = { entityMs: 0, matrixMs: 0, batchMs: 0, webGlMs: 0 };
   const resetSample = (now: number) => {
     sampleStart = now;
@@ -39,23 +41,51 @@ function startRenderLoop(session: SessionController): void {
     timings.entityMs = timings.matrixMs = timings.batchMs = timings.webGlMs = 0;
   };
   const average = (ms: number) => (ms / sampleFrames).toFixed(1);
-  document.addEventListener('visibilitychange', () => { sampleStart = undefined; });
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  document.addEventListener('visibilitychange', () => { sampleStart = undefined; }, options);
   let cachedCanvasRect = canvas.getBoundingClientRect();
   const refreshCanvasRect = () => { cachedCanvasRect = canvas.getBoundingClientRect(); };
-  window.addEventListener('resize', refreshCanvasRect);
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(refreshCanvasRect).observe(canvas);
+  window.addEventListener('resize', refreshCanvasRect, options);
+  const resizeObserver = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(refreshCanvasRect);
+  resizeObserver?.observe(canvas);
 
-  const loop = (now: number) => {
+  // Every WorldRenderer uses this same renderer.domElement across session changes.
+  canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    if (contextLost) return;
+    contextLost = true;
+    restorePending = false;
+    sampleStart = undefined;
+    console.warn('Battlefield WebGL context lost. Waiting for restoration.');
+    showToast('图形上下文已中断，正在等待恢复。', 'warn');
+  }, options);
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
+    restorePending = true;
+  }, options);
+
+  const render = (now: number) => {
     const elapsed = (now - prevTime) / 1000;
     const dt = Math.min(0.1, elapsed);
     prevTime = now;
     const { world, currentMap, latestSnapshot, selectedIds, minimap } = game;
-    const sample = world && !session.atHome && !diagnostics.hidden && !document.hidden;
+    if (world && restorePending) {
+      // Run after Three.js has reinitialized WebGL and lighting has rebound its shadow cache.
+      world.resize(window.innerWidth, window.innerHeight);
+      syncOverlaySize();
+      refreshCanvasRect();
+      world.renderer.shadowMap.needsUpdate = true;
+      restorePending = false;
+      sampleStart = undefined;
+      showToast('图形上下文已恢复。');
+    }
+    const sample = world && !contextLost && !session.atHome && !diagnostics.hidden && !document.hidden;
     const frameStart = sample ? performance.now() : 0;
     let uiStart: number | undefined;
     if (world) {
       if (!session.atHome) scrollAtViewportEdge(dt, session);
-      world.renderFrame(dt, sample ? timings : undefined);
+      if (!contextLost) world.renderFrame(dt, sample ? timings : undefined);
       if (compassEl && world.cameraRig.azimuth !== lastCompassAzimuth) {
         lastCompassAzimuth = world.cameraRig.azimuth;
         const deg = ((lastCompassAzimuth - Math.PI / 4) * 180) / Math.PI;
@@ -106,9 +136,31 @@ function startRenderLoop(session: SessionController): void {
         resetSample(now);
       }
     }
-    requestAnimationFrame(loop);
   };
-  requestAnimationFrame(loop);
+
+  let frameId = 0;
+  let lastRenderError = -Infinity;
+  const loop = (now: number) => {
+    if (listeners.signal.aborted) return;
+    try {
+      render(now);
+    } catch (error) {
+      sampleStart = undefined;
+      if (now - lastRenderError >= 2000) {
+        lastRenderError = now;
+        console.error('Battlefield render frame failed.', error);
+      }
+    } finally {
+      if (!listeners.signal.aborted) frameId = requestAnimationFrame(loop);
+    }
+  };
+  window.addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    listeners.abort();
+    resizeObserver?.disconnect();
+    cancelAnimationFrame(frameId);
+  }, options);
+  frameId = requestAnimationFrame(loop);
 }
 
 async function bootstrap(): Promise<void> {

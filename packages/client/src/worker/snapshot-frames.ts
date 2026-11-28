@@ -15,6 +15,7 @@ export class SnapshotFrames {
   private frame = 0;
   private ready = false;
   private rebuild = false;
+  private paintFailed = false;
   private pending?: SnapshotPacket;
   private hasChanges = false;
   private readonly upserts = new Map<EntityId, Entities[number]>();
@@ -95,24 +96,38 @@ export class SnapshotFrames {
       this.frame = 0;
       const started = performance.now();
       const msg = this.pending!, snap = msg.snapshot, effects = this.effects;
-      const changes = this.hasChanges ? { upserts: [...this.upserts.values()], removed: [...this.removed] } : undefined;
       this.pending = undefined;
-      this.clearChanges();
-      if (msg.nativeRemoved !== undefined) snap.entities = this.paintEntities();
-      if (effects.length) {
-        effects.push(snap);
-        snap.events = effects.flatMap(f => f.events);
-        if (effects.some(f => f.muzzleFlashes?.length)) snap.muzzleFlashes = effects.flatMap(f => f.muzzleFlashes ?? []);
-        if (effects.some(f => f.artilleryImpacts?.length)) snap.artilleryImpacts = effects.flatMap(f => f.artilleryImpacts ?? []);
-        let detonatedIds: Set<EntityId> | undefined;
-        for (const f of effects) if (f.detonatedIds) for (const id of f.detonatedIds) (detonatedIds ??= new Set()).add(id);
-        if (detonatedIds) snap.detonatedIds = detonatedIds;
-        effects.length = 0;
-      }
-      try { this.present(msg, this.rebuild, changes); } finally {
+      let presented = false;
+      try {
+        // After a failed paint, let the renderer reconcile against the full wire baseline.
+        const changes = this.hasChanges && !this.paintFailed
+          ? { upserts: [...this.upserts.values()], removed: [...this.removed] } : undefined;
+        this.clearChanges();
+        if (msg.nativeRemoved !== undefined) snap.entities = this.paintEntities();
+        if (effects.length) {
+          effects.push(snap);
+          snap.events = effects.flatMap(f => f.events);
+          if (effects.some(f => f.muzzleFlashes?.length)) snap.muzzleFlashes = effects.flatMap(f => f.muzzleFlashes ?? []);
+          if (effects.some(f => f.artilleryImpacts?.length)) snap.artilleryImpacts = effects.flatMap(f => f.artilleryImpacts ?? []);
+          let detonatedIds: Set<EntityId> | undefined;
+          for (const f of effects) if (f.detonatedIds) for (const id of f.detonatedIds) (detonatedIds ??= new Set()).add(id);
+          if (detonatedIds) snap.detonatedIds = detonatedIds;
+          effects.length = 0;
+        }
+        this.present(msg, this.rebuild, changes);
+        presented = true;
+      } finally {
         this.rebuild = false;
-        recordSnapshotDuration(performance.now() - started);
+        this.paintFailed = !presented;
+        if (!presented) {
+          effects.length = 0;
+          this.clearChanges();
+          this.paintBuffers = undefined;
+          this.priorPaintSlots.clear();
+          this.pendingPaintSlots.clear();
+        }
         if (msg.sequence !== undefined) this.consumed?.(msg.sequence);
+        recordSnapshotDuration(performance.now() - started);
       }
     });
   }

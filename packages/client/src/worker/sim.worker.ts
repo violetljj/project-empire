@@ -161,14 +161,28 @@ let battleEvents: SimEvent[] = [];
 let detonatedIds: Set<EntityId> | undefined;
 let autosaveRequestId = 0;
 let supplyAutosaveContext: ((meta: ArchiveMeta | null) => void) | undefined;
-const autosave = new RollingAutosave(async replay => {
-  supplyAutosaveContext?.(null);
-  const meta = await new Promise<ArchiveMeta | null>(resolve => {
-    supplyAutosaveContext = resolve;
-    self.postMessage({ type: 'capture_autosave', requestId: ++autosaveRequestId } satisfies WorkerToClientMsg);
+function requestAutosaveContext(): Promise<ArchiveMeta | null> {
+  return new Promise((resolve, reject) => {
+    const finish = (meta: ArchiveMeta | null) => {
+      clearTimeout(timeout);
+      supplyAutosaveContext = undefined;
+      resolve(meta);
+    };
+    const timeout = setTimeout(() => finish(null), 5000);
+    supplyAutosaveContext = finish;
+    try {
+      self.postMessage({ type: 'capture_autosave', requestId: ++autosaveRequestId } satisfies WorkerToClientMsg);
+    } catch (error) {
+      clearTimeout(timeout);
+      supplyAutosaveContext = undefined;
+      reject(error);
+    }
   });
-  if (!meta) return false;
+}
+const autosave = new RollingAutosave(async replay => {
   const session = engine;
+  const meta = await requestAutosaveContext();
+  if (!meta || engine !== session) return false;
   try {
     if (await saveAutomaticMatch(replay, meta)) return true;
   } catch { /* A blocked or full IDB can still be rescued by the window's storage. */ }
@@ -340,20 +354,28 @@ function publishFrame(request: FrameRequest): void {
   const sim = engine;
   const discontinuity = request.discontinuity && request.tick === sim.tick;
   const resetView = request.resetView || request.discontinuity && !discontinuity;
-  const msg = buildFrame(sim, !frameSync || discontinuity || resetView);
-  msg.discontinuity = discontinuity;
-  msg.resetView = resetView || undefined;
-  msg.seekRequestId = request.seekRequestId;
-  const snapshot = msg.snapshot;
-  lastSnapshotTick = sim.tick;
-  if (discontinuity) snapshot.events = sim.officialResult ? [sim.officialResult] : [];
-  if (snapshot.events.some(event => event.type === 'game_over')) msg.analytics = sim.getMatchAnalytics();
-  const buffers: Transferable[] = [snapshot.fogGrid.buffer];
-  if (frameSync) {
-    msg.sequence = ++sequence;
-    if (typeof sim.getIncrementalRenderSnapshot !== 'function') frameDelta.encode(msg, buffers);
+  try {
+    const msg = buildFrame(sim, !frameSync || discontinuity || resetView);
+    msg.discontinuity = discontinuity;
+    msg.resetView = resetView || undefined;
+    msg.seekRequestId = request.seekRequestId;
+    const snapshot = msg.snapshot;
+    if (discontinuity) snapshot.events = sim.officialResult ? [sim.officialResult] : [];
+    if (snapshot.events.some(event => event.type === 'game_over')) msg.analytics = sim.getMatchAnalytics();
+    const buffers: Transferable[] = [snapshot.fogGrid.buffer];
+    if (frameSync) {
+      msg.sequence = sequence + 1;
+      if (typeof sim.getIncrementalRenderSnapshot !== 'function') frameDelta.encode(msg, buffers);
+    }
+    self.postMessage(msg, buffers);
+    if (frameSync) sequence++;
+    lastSnapshotTick = sim.tick;
+  } catch (error) {
+    // Building a packet may advance its delta baseline even if nothing reached the client.
+    resetDelivery();
+    pendingFrame = { ...request, resetView: true };
+    throw error;
   }
-  self.postMessage(msg, buffers);
 }
 
 function emitSnapshot(discontinuity = false): void {
@@ -378,7 +400,9 @@ function emitSnapshot(discontinuity = false): void {
   } else if (!pendingFrame || resetView && pendingFrame.discontinuity) {
     pendingFrame = { tick: sim.tick, discontinuity, resetView, seekRequestId };
   }
-  if (!scenarioId && !playback && !lockstep && !sim.officialResult) autosave.update(sim.tick, () => currentReplay(sim));
+  if (!scenarioId && !playback && !lockstep && !sim.officialResult) {
+    void autosave.update(sim.tick, () => captureAutomaticReplay(sim))?.catch(reportError);
+  }
 }
 
 function canObserve(sim: SimEngine): boolean {
@@ -390,6 +414,13 @@ function currentReplay(sim: SimEngine): ReplayDocument & { viewerPlayerId?: numb
   return replaySource ?? { ...sim.exportReplay(), ...openingRules, simulationVersion,
     ...(recordedSeat !== undefined && { viewerPlayerId: recordedSeat }),
     mapTemplateId: scenarioId ?? sim.map.templateId, finalTick: sim.tick };
+}
+
+async function captureAutomaticReplay(sim: SimEngine): Promise<ReplayDocument | null> {
+  // Keep replay copying off the snapshot publication stack. Capture a coherent
+  // command log and final tick together when this task runs.
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+  return engine === sim && !sim.officialResult ? currentReplay(sim) : null;
 }
 
 function clearPresentation(): void {
@@ -410,7 +441,6 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   timerId = null;
   engine = sim;
   supplyAutosaveContext?.(null);
-  supplyAutosaveContext = undefined;
   autosave.reset(sim.tick);
   scenarioId = scenario;
   viewerId = 0;
@@ -489,7 +519,7 @@ function emitAtCadence(sim: SimEngine, steps: number, final = false): void {
 
 function startLoop() {
   if (timerId !== null) clearInterval(timerId);
-  timerId = self.setInterval(() => {
+  const beat = () => {
     if (!engine) return;
     if (playback) {
       if (speedMultiplier <= 0 || engine.tick >= playback.finalTick) return;
@@ -521,6 +551,9 @@ function startLoop() {
       stepBattle(engine, batch);
     }
     emitAtCadence(engine, steps);
+  };
+  timerId = self.setInterval(() => {
+    try { beat(); } catch (error) { reportError(error); }
   }, SIM_TICK_MS);
 }
 
@@ -632,10 +665,7 @@ function receive(msg: ClientToWorkerMsg): void {
   } else if (msg.type === 'init_replay') {
     initReplay(msg);
   } else if (msg.type === 'autosave_context') {
-    if (msg.requestId === autosaveRequestId) {
-      supplyAutosaveContext?.(msg.meta);
-      supplyAutosaveContext = undefined;
-    }
+    if (msg.requestId === autosaveRequestId) supplyAutosaveContext?.(msg.meta);
   } else if (msg.type === 'seek_replay') {
     if (!playback || !Number.isFinite(msg.tick)) return;
     clearPresentation();
