@@ -6,6 +6,7 @@ import type { WallBatches } from './wall-batches.js';
 import type { OpeningShadowPrograms } from './opening-shadow-programs.js';
 import { BattlefieldOverlay } from './battle-overlay.js';
 import type { IsometricCameraRig } from './camera-rig.js';
+import { prepareCrowdSkinModels } from './crowd-skin-geometry.js';
 
 const yieldToBrowser = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
@@ -55,6 +56,9 @@ export async function warmOpeningGpu(renderer: WebGLRenderer, assets: AssetManag
   const skeletons = new Set<Skeleton>();
   const upload = assets.prepareOpeningTextures(renderer);
   try {
+    // The actual opening lineup includes loaded saves and runtime coat geometry views.
+    await prepareCrowdSkinModels(battlefield);
+    if (!current()) return;
     // A strategic zoom can reveal farms, hedgerows and rock instances absent from the initial camera.
     // Compiling the bound scene includes their real geometry attributes, fog materials and instancing.
     compile(battlefield);
@@ -66,6 +70,8 @@ export async function warmOpeningGpu(renderer: WebGLRenderer, assets: AssetManag
       model.traverse(mesh => {
         if (isModelSkin(mesh)) { animated = true; skeletons.add(mesh.skeleton); }
       });
+      if (animated) await prepareCrowdSkinModels(model);
+      if (!current()) return;
       fog.track(model, -1);
       compile(model);
       batches.prewarmModel(model, animated);

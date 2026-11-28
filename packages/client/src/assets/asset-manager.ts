@@ -8,6 +8,7 @@ import { createVolleyGunFallback } from './volley-gun-fallback.js';
 import { createTacticalFallback } from './tactical-fallbacks.js';
 import { isModelMesh, isModelSkin } from './model-nodes.js';
 import { prepareSkinIndexLayout } from './skin-index-layout.js';
+import { prepareCrowdSkinModels } from '../render/crowd-skin-geometry.js';
 import { TextureDedup } from './texture-dedup.js';
 import { openingRoster, type OpeningRegistry, type OpeningSnapshot } from './opening-lineup.js';
 import { uploadOpeningTextures } from './opening-textures.js';
@@ -266,6 +267,7 @@ export class AssetManager {
         });
         if (streamed) await yieldStreamSlice();
         const bounds = await prototypeBounds(root, streamed);
+        if (skinned) await prepareCrowdSkinModels(root);
         if (streamed) await yieldStreamSlice();
         const buildingLod = building && !keepsSeparateParts ? await prepareBuildingLod(root, bounds, gltf.animations, streamed) : undefined;
         installShadowProxy(root, entry, gltf.animations);
