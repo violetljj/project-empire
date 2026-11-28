@@ -141,8 +141,8 @@ async function preparePage(cdp) {
   return {
     faults,
     patched,
-    async navigate(url, init, config) {
-      await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${init})(${JSON.stringify(config)})` });
+    async navigate(url, init, config, telemetry) {
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${init})(${JSON.stringify(config)}, (${telemetry}))` });
       const result = await send('Page.navigate', { url });
       if (result.errorText) throw new Error(result.errorText);
     },

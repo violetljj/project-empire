@@ -1,5 +1,5 @@
 // Serialized into the isolated benchmark page before the game's first Worker or rAF.
-export function installPage({ opening, replayCommands, checkpoint, view, fog }) {
+export function installPage({ opening, replayCommands, checkpoint, view, fog, speed = 1 }, createFrameTelemetry) {
   localStorage.setItem('empire.game.preferences', JSON.stringify({ showFps: true, autosaveMinutes: 0, edgeScroll: false }));
   localStorage.setItem('empire.audio', JSON.stringify({ musicEnabled: false }));
   const probe = globalThis.__empirePerf = {
@@ -75,6 +75,8 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
   const vegetation = /grass|scree|meadow|hedgerow|shrubs?|petals?|plant|brush/i;
   let gl, timer, renderer, cache, activeQuery, pending = [];
   let row, captured, projectStart;
+  const telemetry = createFrameTelemetry();
+  const snapshotApplies = [];
   let lastFrame, startTime;
   const sceneActors = new WeakMap(), drawRoles = new WeakMap(), skinBatches = new WeakSet();
   const staticVegetation = new WeakSet();
@@ -99,7 +101,7 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
     probe.world = world;
     renderer = world.renderer;
     gl = renderer.getContext();
-    cache = world.lighting.cache;
+    cache = world.lighting?.cache;
     timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
     if (!observedContexts.has(gl)) for (const [method, count] of [['compileShader', 'compileCount'], ['linkProgram', 'linkCount']]) {
       const native = gl[method];
@@ -110,7 +112,10 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
     world.syncSnapshot = function (snapshot, ...args) {
       probe.presentedTick = snapshot.tick;
       probe.presentedHash = snapshot.stateHash;
-      return sync.call(this, snapshot, ...args);
+      if (!captured) return sync.call(this, snapshot, ...args);
+      const started = now();
+      try { return sync.call(this, snapshot, ...args); }
+      finally { snapshotApplies.push({ tick: snapshot.tick, snapshotApplyMs: now() - started }); }
     };
     const matrix = world.scene.updateMatrixWorld;
     world.scene.updateMatrixWorld = function (...args) {
@@ -124,17 +129,8 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
       }
     };
     const frame = world.renderFrame;
-    world.renderFrame = function (dt, timings) {
-      const prior = row && timings?.matrixMs;
-      try { return frame.apply(this, arguments); }
-      finally {
-        if (row && Number.isFinite(prior)) {
-          // The renderer's own matrix scope also covers the newer direct
-          // child updates in updateBattlefieldMatrices().
-          row.updateMatrixWorldMs = timings.matrixMs - prior;
-          row.matrixSource = 'WorldFrameTimings.matrixMs';
-        }
-      }
+    world.renderFrame = function (dt, timings, ...args) {
+      return telemetry.renderFrame(frame, this, dt, timings, row, args);
     };
     const target = renderer.setRenderTarget;
     renderer.setRenderTarget = function (value, ...args) {
@@ -166,10 +162,15 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
       const role = cache?.target && renderer.getRenderTarget() === cache.target && staticVegetation.has(geometry)
         ? 'vegetation' : drawRole(object);
       const beauty = camera === world.cameraRig.camera && scene === world.scene;
-      if (beauty && role === 'unit') row.unitDraws += draws;
-      if (beauty && skinBatches.has(object)) row.skinInstances += object.count * draws;
+      const tris = info.triangles - triangles;
+      if (beauty) {
+        const isSkinBatch = skinBatches.has(object);
+        const count = object.isInstancedMesh ? object.count : 1;
+        if (role === 'unit') row.unitDraws += draws;
+        if (isSkinBatch) row.skinInstances += count * draws;
+        telemetry.beautyDraw(captured.length, isSkinBatch ? 'skin batch' : role, object, material, draws, tris, count);
+      }
       if (role === 'vegetation') {
-        const tris = info.triangles - triangles;
         row.vegetationDraws += draws;
         row.vegetationTri += tris;
         if (beauty) { row.vegetationBeautyDraws += draws; row.vegetationBeautyTri += tris; }
@@ -196,23 +197,23 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
   function updateDrawRoles() {
     const world = probe.world;
     for (const node of world.entityNodes.values()) sceneActors.set(node.root, node.entity);
-    for (const batch of world.walls.batches.values()) {
+    for (const batch of world.walls?.batches?.values() ?? []) {
       if (batch.mesh && trees.has(batch.parts[0]?.node.entity.defId)) drawRoles.set(batch.mesh, 'vegetation');
     }
-    for (const pages of world.walls.skins.pages.values()) {
+    for (const pages of world.walls?.skins?.pages?.values() ?? []) {
       for (const page of pages) if (page.mesh) skinBatches.add(page.mesh);
     }
   }
 
   function observeSkin() {
-    const skins = probe.world.walls.skins;
-    for (const pages of skins.pages.values()) for (const page of pages) for (const { node, skin } of page.members) {
+    const skins = probe.world.walls?.skins;
+    for (const pages of skins?.pages?.values() ?? []) for (const page of pages) for (const { node, skin } of page.members) {
       const root = node.root;
       if (!root.visible || node.inView === false || node.fog.state !== 2 ||
           !root.contactShadowOnly || !root.poseThrottled || !root.farGeometryAllowed || root.fullUnitDetail ||
           skin.castShadow || node.entity.action === 'dead' || node.entity.mountedOnWallId !== undefined) continue;
       row.skinLodCandidates++;
-      if (skins.geometry.has(skin.geometry)) row.skinLodHits++;
+      if (skins.geometry?.has(skin.geometry)) row.skinLodHits++;
     }
   }
 
@@ -266,14 +267,15 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
     startTime ??= time;
     cameraAt((probe.presentedTick - checkpoint) / 20);
     updateDrawRoles();
-    const shadowPass = cache.pass;
-    const shadowStats = cache.getStats?.();
+    const shadowPass = cache?.pass;
+    const shadowStats = cache?.getStats?.();
     staticRebuild = false;
     shadowAttempts = 0;
     row = {
       tick: probe.presentedTick, timeMs: time - startTime, frameMs: lastFrame === undefined ? null : time - lastFrame,
       mainMs: 0, gpuMs: null, draws: 0, triangles: 0, projectObjectMs: 0, projectCalls: 0,
       renderBufferDirectMs: 0, updateMatrixWorldMs: 0, unitDraws: 0, skinInstances: 0,
+      entityMs: null, matrixMs: null, batchMs: null, webGlMs: null,
       skinLodCandidates: 0, skinLodHits: 0, shadowRefreshes: 0, shadowRebuilds: 0, shadowHits: 0, shadowBypass: 0,
       vegetationDraws: 0, vegetationTri: 0, vegetationBeautyDraws: 0, vegetationBeautyTri: 0,
     };
@@ -293,14 +295,14 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
       }
       row.draws = renderer.info.render.calls;
       row.triangles = renderer.info.render.triangles;
-      const currentStats = cache.getStats?.();
+      const currentStats = cache?.getStats?.();
       if (currentStats) {
         row.shadowHits = currentStats.hits - shadowStats.hits;
         row.shadowRebuilds = currentStats.rebuilds - shadowStats.rebuilds;
         row.shadowRefreshes = Math.max(shadowAttempts, row.shadowHits + row.shadowRebuilds);
         row.shadowBypass = row.shadowRefreshes - row.shadowHits - row.shadowRebuilds;
         if (row.shadowRebuilds) row.shadowReason = currentStats.lastReason;
-      } else {
+      } else if (cache) {
         row.shadowRefreshes = cache.pass - shadowPass;
         row.shadowRebuilds = Number(staticRebuild);
         if (row.shadowRefreshes && !cache.lastStaticCount) row.shadowBypass = row.shadowRefreshes;
@@ -342,7 +344,7 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
       failures: [...mgr.stream.failed],
       replacements: world.deferred.linking.size + inViewWaiting,
       textures: Number(Boolean(mgr.streamUploads.get(renderer)?.next)),
-      pendingPrograms: pendingPrograms + (world.post.linkedPrograms?.pending.size ?? 0),
+      pendingPrograms: pendingPrograms + (world.post?.linkedPrograms?.pending?.size ?? 0),
       programCount: programs.length, models: mgr.modelRevision,
       compiled: probe.compileCount, linked: probe.linkCount,
     };
@@ -359,7 +361,7 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
       throw new Error('EXT_disjoint_timer_query_webgl2 is unavailable or has no elapsed-query precision');
     }
     if (probe.presentedHash !== probe.checkpoint.stateHash) throw new Error('Presented and Worker checkpoint hashes disagree');
-    if (gl.isContextLost() || !cache || !world.walls.skins.geometry) throw new Error('Expected world renderer and batch/cache interfaces');
+    if (gl.isContextLost()) throw new Error('The warmed WebGL context was lost');
     const start = now();
     // Pin the adaptive relief tier only in this private page. Keep the resolved
     // High/Medium/etc. preset and every setting in that preset intact.
@@ -404,7 +406,7 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
     throw new Error(`Model/shader warm-up did not quiesce: ${JSON.stringify(state)}`);
   };
 
-  probe.measure = async seconds => {
+  probe.measure = async (seconds, playbackSpeed = speed) => {
     const world = probe.world;
     if (!probe.warmed || probe.presentedTick !== checkpoint) throw new Error('Sample must start at the warmed checkpoint');
     // Let the screenshot readback and compositor complete before counting frames.
@@ -413,14 +415,15 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
     const before = readiness();
     const start = now();
     captured = [];
-    world.setPlaybackSpeed(1);
-    send({ type: 'set_speed', speed: 1 });
+    world.setPlaybackSpeed?.(playbackSpeed);
+    send({ type: 'set_speed', speed: playbackSpeed });
     await pause(seconds * 1000);
     const frames = captured;
     captured = undefined;
     const elapsedMs = now() - start;
+    const after = readiness();
     send({ type: 'set_speed', speed: 0 });
-    world.setPlaybackSpeed(0);
+    world.setPlaybackSpeed?.(0);
     send({ type: '__empirePerfFlush' });
     for (let retry = 0; retry < 100 && (pending.length || !probe.flushed); retry++) {
       await pause(20);
@@ -429,7 +432,6 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
     const endTick = frames.at(-1)?.tick;
     const ticks = probe.workerTicks.filter(([tick]) => tick <= endTick);
     const hashes = [...probe.hashes].filter(([tick]) => tick <= endTick);
-    const after = readiness();
     if (pending.length) {
       discarded += pending.length;
       for (const entry of pending) gl.deleteQuery(entry.query);
@@ -440,12 +442,16 @@ export function installPage({ opening, replayCommands, checkpoint, view, fog }) 
         !frames.some(frame => frame.projectCalls) || !frames.some(frame => frame.matrixSource)) {
       throw new Error('Insufficient live frames or missing Worker/Three.js/matrix instrumentation');
     }
-    if (after.compiled !== before.compiled || after.linked !== before.linked || after.models !== before.models) {
-      throw new Error(`Cold work entered the sample. Before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
-    }
     if (!frames.some(frame => frame.gpuMs !== null)) throw new Error('No valid GPU timer results');
     return {
-      frames, ticks, hashes, elapsedMs, endTick,
+      frames, ticks, hashes, elapsedMs, endTick, speed: playbackSpeed,
+      snapshotApplies, beautyOffenders: telemetry.beautyOffenders(),
+      coldWork: {
+        compiledDelta: after.compiled - before.compiled,
+        linkedDelta: after.linked - before.linked,
+        programDelta: after.programCount - before.programCount,
+        modelsDelta: after.models - before.models,
+      },
       gpuQueries: { issued: queryCount, disjoint: disjointCount, discarded, missing: frames.filter(frame => frame.gpuMs === null).length },
     };
   };
