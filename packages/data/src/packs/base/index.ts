@@ -19,6 +19,7 @@ import { M21_TECHS } from './m21-techs.js';
 import { M21_TRAINING, M21_UNITS } from './m21-units.js';
 import { M23_BUILDING_TECHS } from './m23-building-techs.js';
 import { M23_LANDMARK_CIV_TECHS } from './m23-landmark-civ-techs.js';
+import { MARITIME_CHARTER, SACRED_RELIC_ORDER } from './m24-policies-doctrines.js';
 import { NAVAL_TECHS } from './naval-techs.js';
 import { M10B_ENTITIES, M10B_TURRET_UPGRADES } from './tactics.js';
 import { BASE_TECHS } from './techs.js';
@@ -55,8 +56,8 @@ export const BASE_CONTENT_PACK: ContentPack = ContentPackSchema.parse({
   triggers: [],
   abilities: BASE_ABILITIES,
   edicts: BASE_EDICTS,
-  economicPolicies: M10A_ECONOMIC_POLICIES,
-  doctrines: M10A_DOCTRINES,
+  economicPolicies: [...M10A_ECONOMIC_POLICIES, MARITIME_CHARTER],
+  doctrines: [...M10A_DOCTRINES, SACRED_RELIC_ORDER],
   prosperityTiers: M10A_PROSPERITY_TIERS,
   turretUpgrades: M10B_TURRET_UPGRADES,
 });

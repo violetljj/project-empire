@@ -6,6 +6,7 @@ import {
   BATTLEFIELD_CURSORS, resolveBattlefieldCursor, type BattlefieldCursorContext, type BattlefieldCursorKey,
 } from '../ui/battlefield-cursors.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
+import { seatCapacity } from '../ui/garrison-capacity.js';
 import { ACTION_ZH, RESOURCE_ZH, roleName } from './entity-presentation.js';
 import { canvas, game, registry } from './game-state.js';
 import { isLandingGround, isLoadedTransport } from './naval-orders.js';
@@ -35,6 +36,7 @@ export function pickEntityAtScreen(clientX: number, clientY: number, rect: DOMRe
   const entities = latestSnapshot.entities;
   for (let i = 0; i < entities.length; i++) {
     const e = entities[i]!;
+    if (e.action === 'dead' || e.hp <= 0) continue;
     const pos = visualAnchor(world, e.id);
     if (!pos) continue;
     const building = e.kind === 'building';
@@ -103,9 +105,12 @@ function describeHit(ctx: BattlefieldCursorContext, hit: EntityRenderState, key:
   else if (key === 'land') subtitle = ctx.order ? '左键确认登陆点' : '右键抢滩登陆';
   else if (ctx.order === 'land_transport') subtitle = '请选择陆地或浅滩';
   else if (key === 'garrison' || (key === 'invalid' && def?.garrison)) {
-    const order = key === 'invalid' ? '已满员' : hit.defId === 'stone_wall' ? '右键登墙驻守' :
-      def?.tags.includes('transport') ? '右键登船' : '右键登车';
-    subtitle = `${order} (${hit.garrisonCount ?? 0}/${ctx.capacity ?? def?.garrison?.capacity})` + (repair ? ' · Shift+右键修理' : '');
+    const order = key === 'invalid' ? '已满员' : def?.tags.includes('wall') ? '右键登墙驻守' :
+      hit.kind === 'building' ? '右键驻扎' : def?.tags.includes('transport') ? '右键登船' : '右键登车';
+    const deposit = ctx.selected.some(e => e.ownerId === hit.ownerId && e.carryType &&
+      (e.carryAmount ?? 0) > 0 && def?.dropOffResources?.includes(e.carryType));
+    subtitle = `${order} (${hit.garrisonCount ?? 0}/${ctx.capacity ?? def?.garrison?.capacity})` +
+      (repair ? ' · Shift+右键修理' : deposit ? ' · Shift+右键卸货' : '');
   } else if (key === 'repair') subtitle = `右键修理 (${hit.hp}/${hit.maxHp})`;
   else if (key === 'heal') subtitle = `右键治疗 (${hit.hp}/${hit.maxHp})`;
   else if (key === 'convert') subtitle = def?.tags.includes('relic') ? '右键拾取圣物' : '右键招降';
@@ -157,7 +162,7 @@ export function updateHoverFeedback(x: number, y: number, rect: DOMRect, shift =
   ctx.order = game.attackOrder;
   ctx.flare = game.flareMode;
   ctx.preferRepair = shift;
-  ctx.capacity = ctx.hit ? snapshot.garrisonCapacities?.get(ctx.hit.id) : undefined;
+  ctx.capacity = ctx.hit && registry.getEntity(ctx.hit.defId).garrison ? seatCapacity(ctx.hit) : undefined;
   ctx.landingValid = undefined;
 
   let count = 0, transport = false;
@@ -207,13 +212,15 @@ export function updateHoverFeedback(x: number, y: number, rect: DOMRect, shift =
   }
 }
 
-export function selectAllVisibleOfType(defId: string, ownerId: number, rect: DOMRect): void {
+export function selectAllVisibleOfType(defId: string, ownerId: number, rect: DOMRect, append = false): void {
   const { world, latestSnapshot } = game;
   if (!latestSnapshot || !world) return;
-  game.selectedIds.clear();
+  if (!append) game.selectedIds.clear();
   for (const e of latestSnapshot.entities) {
-    if (e.ownerId !== ownerId || e.defId !== defId) continue;
+    if (e.ownerId !== ownerId || e.defId !== defId || e.action === 'dead' || e.hp <= 0) continue;
     const p = projectEntityAnchor(world, e.id, rect);
-    if (p && document.elementFromPoint(p.x, p.y) === canvas) game.selectedIds.add(e.id);
+    if (p && p.x >= rect.left && p.x < rect.left + rect.width && p.y >= rect.top && p.y < rect.top + rect.height) {
+      game.selectedIds.add(e.id);
+    }
   }
 }

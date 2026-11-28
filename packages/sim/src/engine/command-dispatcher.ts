@@ -5,7 +5,7 @@ import type { SimEngine } from '../engine.js';
 import { buildingAttackPath } from '../nav/building-approach.js';
 import { lineFacing } from '../nav/line-deploy.js';
 import { applyAgeBranch, enactEdict, useAbility } from '../systems/abilities-edicts.js';
-import { constructionPower, rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
+import { constructionPower, paidBuildCost, rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
 import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
 import { assignGatherTarget, canDeliverResource, canGatherResource, isWithinInteractReach } from '../systems/economy.js';
 import { executeDepthCommand, hasExclusiveResearchConflict, hasPendingAge, landmarkForSite } from '../systems/m10a-depth.js';
@@ -15,13 +15,13 @@ import { assignTurretUpgrade, isEntityVisible } from '../systems/tactics-m10b.js
 import { executeTradeCivicCommand } from '../systems/trade-civic.js';
 import { moveHerdables } from '../systems/wildlife.js';
 import { hasBattlements, isInsideGarrison } from '../systems/wall-battlements.js';
-import { findReplaceableWallOverlap, replaceOverlappingWalls } from '../systems/wall-topology.js';
+import { findReplaceableWallOverlap, replaceOverlappingWalls, wallReplacementCost } from '../systems/wall-topology.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
 import { buildingCompleted, killEntity, rebuildResolvedDefs, recomputePopulations } from './entity-lifecycle.js';
 import { isTreatyBuildBlocked, isTreatyProtected } from './match-setup.js';
-import { deferOrder, issueQueuedSelection } from './order-queue.js';
+import { boundedOrderPoint, deferOrder, issueQueuedSelection } from './order-queue.js';
 import { cancelMarch, marchingUnits, orderUngarrison, releaseGarrison } from './unit-orders.js';
 
 function hasResources(player: SimPlayerState, cost: ResourceBundle): boolean {
@@ -79,6 +79,17 @@ function assignBuilders(engine: SimEngine, state: EngineState, builders: SimEnti
 }
 
 export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCommand): void {
+  // Validate before clearing an existing order or storing a Shift waypoint.
+  if (cmd.type === 'move' || cmd.type === 'attack_move') {
+    const target = boundedOrderPoint(engine, cmd.target);
+    const lineEnd = cmd.lineEnd && boundedOrderPoint(engine, cmd.lineEnd);
+    if (!target || (cmd.lineEnd && !lineEnd) || (cmd.facingMilliDeg !== undefined && !Number.isFinite(cmd.facingMilliDeg))) return;
+    cmd = { ...cmd, target, lineEnd };
+  } else if (cmd.type === 'ungarrison' && cmd.target) {
+    const target = boundedOrderPoint(engine, cmd.target);
+    if (!target) return;
+    cmd = { ...cmd, target };
+  }
   if (cmd.type === 'attack_target' && state.treatyRemainingTicks > 0) {
     const target = engine.entities.get(cmd.targetEntityId);
     if (target && isTreatyProtected(engine.players, state.treatyRemainingTicks, cmd.playerId, target.ownerId)) return;
@@ -306,8 +317,9 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       const w = bDef.footprint.tilesX ?? 2;
       const h = bDef.footprint.tilesY ?? 2;
       let replaceableWalls = null;
-      if (!engine.nav.canPlaceBuilding(cmd.tileX, cmd.tileY, w, h, bDef.footprint.placementRule)) {
-        replaceableWalls = findReplaceableWallOverlap(engine, cmd.playerId, bDef, cmd.tileX, cmd.tileY);
+      const occupants = engine.entities.roster.buildingTiles.within(cmd.tileX, cmd.tileY, w, h);
+      if (occupants.length || !engine.nav.canPlaceBuilding(cmd.tileX, cmd.tileY, w, h, bDef.footprint.placementRule)) {
+        replaceableWalls = findReplaceableWallOverlap(engine, cmd.playerId, bDef, cmd.tileX, cmd.tileY, occupants);
         if (!replaceableWalls) {
           state.pendingEvents.push({
             type: 'command_rejected',
@@ -318,20 +330,7 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
           return;
         }
       }
-      const effectiveCost = { ...bDef.cost };
-      if (replaceableWalls) {
-        // Preview net affordability including the salvage refund from replaced friendly walls/gates.
-        const refund = { food: 0, wood: 0, gold: 0, stone: 0 };
-        for (const old of replaceableWalls) {
-          const oldDef = engine.getDefForEntity(old);
-          if (!oldDef.cost || old.maxHp <= 0) continue;
-          const ratio = old.isComplete ? old.hp / old.maxHp : 1;
-          for (const r of ['food', 'wood', 'gold', 'stone'] as const) refund[r] += Math.floor(oldDef.cost[r] * ratio);
-        }
-        for (const r of ['food', 'wood', 'gold', 'stone'] as const) {
-          effectiveCost[r] = Math.max(0, bDef.cost[r] - refund[r]);
-        }
-      }
+      const effectiveCost = replaceableWalls ? wallReplacementCost(engine, bDef.cost, replaceableWalls) : bDef.cost;
       if (!hasResources(player, effectiveCost)) {
         state.pendingEvents.push({
           type: 'command_rejected',
@@ -341,8 +340,8 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
         });
         return;
       }
-      if (replaceableWalls) replaceOverlappingWalls(engine, state, player, replaceableWalls);
-      spendResources(player, bDef.cost);
+      if (replaceableWalls) replaceOverlappingWalls(engine, state, replaceableWalls);
+      spendResources(player, effectiveCost);
       const site = engine.spawnEntityAtTile(cmd.buildingDefId, cmd.playerId, cmd.tileX, cmd.tileY, state.flags.instantBuild);
       rememberBuildPayment(site, bDef.cost);
       if (!cmd.queued) for (const builder of builders) builder.commandQueue.length = 0;
@@ -446,8 +445,13 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
         if (!landmark) return;
         const { x, y } = cmd.landmarkTile;
         if (rejectTreatySite(engine, state, player, x, y, landmark)) return;
+        if (engine.entities.roster.buildingTiles.within(x, y, landmark.footprint.tilesX ?? 1, landmark.footprint.tilesY ?? 1).length) {
+          state.pendingEvents.push({ type: 'command_rejected', tick: engine.tick, playerId: player.playerId, reason: 'invalid_placement' });
+          return;
+        }
         spendResources(player, ageDef.advanceCost);
         const site = engine.spawnEntityAtTile(landmark.id, player.playerId, x, y, false);
+        rememberBuildPayment(site, ageDef.advanceCost);
         site.landmarkAgeTarget = cmd.targetAge;
         site.landmarkBranchId = cmd.branchId;
         const builders = buildersFor(engine, player, cmd.builderIds ?? [], landmark)
@@ -561,11 +565,12 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
         if (!e || e.ownerId !== cmd.playerId || e.action === 'dead') continue;
         const def = engine.getDefForEntity(e);
         if (def.tags.includes('king')) continue;
-        if (e.garrisonedIds.length) releaseGarrison(engine, e);
-        if (def.kind === 'building' && !e.isComplete && def.cost && e.constructionWorkTotal > 0) {
-          const remaining = Math.max(0, 1 - e.constructionWorkDone / e.constructionWorkTotal);
+        if (e.garrisonedIds.length && !hasBattlements(def)) releaseGarrison(engine, e);
+        const cost = paidBuildCost(e) ?? def.cost;
+        if (def.kind === 'building' && !e.isComplete && cost && e.constructionWorkTotal > 0) {
+          const remaining = Math.max(0, e.constructionWorkTotal - e.constructionWorkDone);
           for (const r of ['food', 'wood', 'gold', 'stone'] as const) {
-            const refund = Math.floor(def.cost[r] * remaining);
+            const refund = Math.floor(cost[r] * remaining / e.constructionWorkTotal);
             if (refund > 0) player.resources[r] += refund;
           }
         }

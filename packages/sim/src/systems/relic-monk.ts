@@ -97,7 +97,8 @@ function canConvert(ctx: MonkContext, monk: SimEntity, target: SimEntity, frame?
   if (!from || !to || !isHostile(from, to)) return false;
   if (target.stealthed && !(frame ? (frame.visible ??= createStealthQuery(ctx))(from, target) : isEntityVisible(ctx, from, target))) return false;
   const def = ctx.getDefForEntity(target);
-  if (def.kind !== 'unit' || def.tags.includes('king') || def.tags.includes('siege')) return false;
+  if (def.kind !== 'unit' || def.tags.includes('king') || def.tags.includes('siege') ||
+      def.tags.includes('ship') || def.tags.includes('transport')) return false;
   const tx = milliToTile(target.x), ty = milliToTile(target.y);
   const ownSight = ctx.getDefForEntity(monk).visionRadiusTiles;
   return (ownSight > 0 && (tx - milliToTile(monk.x)) ** 2 + (ty - milliToTile(monk.y)) ** 2 <= ownSight ** 2) ||

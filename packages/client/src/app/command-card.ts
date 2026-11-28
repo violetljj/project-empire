@@ -11,6 +11,7 @@ export interface CommandButton {
   costLabel?: string;
   trainingNote?: string;
   onClick: (shiftKey?: boolean) => void;
+  onCancel?: () => void;
   tooltipHtml?: string;
   active?: boolean;
   affordable?: boolean;
@@ -79,6 +80,7 @@ function setTip(tile: Tile): void {
   const state = data.reason ?? (data.requiredAge ? data.requiredAge + '解锁' : data.status);
   const keyHint = tile.shortcut && !tile.button.disabled ? '<kbd class="cmd-tip-key">' + tile.shortcut + '</kbd>' : '';
   const html = keyHint + (data.tooltipHtml ?? '<strong>' + data.title + '</strong>') +
+    (data.onCancel ? '<div class="tip-desc">右键取消队尾同类订单</div>' : '') +
     (state ? '<div class="tip-desc">' + state + '</div>' : '') + (data.costHtml ? cost : '');
   if (hovered === tile && tile.tip === html) return;
   hovered = tile;
@@ -132,6 +134,11 @@ function makeTile(data: CommandButton, player: PlayerHudState): Tile {
     },
   };
   button.addEventListener('click', ev => { if (!button.disabled) tile.data.onClick(ev.shiftKey); });
+  button.addEventListener('contextmenu', ev => {
+    if (!tile.data.onCancel) return;
+    ev.preventDefault();
+    tile.data.onCancel();
+  });
   for (const name of ['mouseenter', 'focus']) button.addEventListener(name, () => setTip(tile));
   for (const name of ['mouseleave', 'blur']) button.addEventListener(name, () => { if (hovered === tile) hideTip(); });
   return tile;
@@ -176,7 +183,7 @@ function syncTacticalTabs(grid: HTMLElement, groups: string[]): void {
   const activate = (group: string) => {
     tabs.dataset.group = group;
     for (const button of tabs.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.textContent === group));
-    for (const tile of tiles) tile.button.classList.toggle('other-tactical-group', tile.data.group !== group);
+    for (const tile of tiles) tile.button.classList.toggle('other-tactical-group', (tile.data.group ?? '行动指令') !== group);
     grid.scrollTop = 0;
   };
   for (const group of groups) {
@@ -195,6 +202,8 @@ export function syncCommandStates(grid: HTMLElement, cards: CommandButton[], pla
   const next = JSON.stringify([context, cards.map(d => [d.id ?? d.subject?.id ?? d.shortTitle ?? d.title,
   d.group, d.requiredAge, d.unique, d.specialization, d.subject?.kind, d.fallbackIconKey])]);
   const rebuild = structureKey !== next;
+  const active = hovered && document.activeElement === hovered.button ? hovered.data : undefined;
+  const restoreTip = !!hovered && rebuild;
   if (rebuild) {
     clearCommandTiles();
     grid.replaceChildren();
@@ -228,6 +237,13 @@ export function syncCommandStates(grid: HTMLElement, cards: CommandButton[], pla
     patchCommandTile(tile, card, key);
     if (key && !card.disabled && hotkeys.get(code(key)) !== tile.run) hotkeys.set(code(key), tile.run);
   });
+  if (restoreTip) {
+    const underPointer = tiles.find(tile => tile.button.matches(':hover'));
+    const replacement = active && tiles.find(({ data }) => data.id && data.id === active.id ||
+      data.subject && data.subject.kind === active.subject?.kind && data.subject.id === active.subject.id);
+    if (replacement) replacement.button.focus({ preventScroll: true });
+    if (underPointer) setTip(underPointer);
+  }
   return rebuild;
 }
 

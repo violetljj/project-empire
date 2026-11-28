@@ -1,4 +1,4 @@
-import type { AgeId, PlayerHudState, RenderSnapshot, ResourceType } from '@empire/contracts';
+import { SIM_TPS, type AgeId, type PlayerHudState, type RenderSnapshot, type ResourceType } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { factionColor, formatMatchTime } from './postmatch-charts.js';
 import { rankPowers } from './power-scoreboard.js';
@@ -21,7 +21,7 @@ export interface ObserverBarState {
 const AGES: Record<AgeId, string> = { dark: '黑暗', feudal: '封建', castle: '城堡', imperial: '帝王' };
 const RESOURCES = { food: '食', wood: '木', gold: '金', stone: '石' } satisfies Record<ResourceType, string>;
 const RESOURCE_KEYS = Object.keys(RESOURCES) as ResourceType[];
-const SPEEDS = [0.5, 1, 2, 4, 8];
+const SPEEDS = [0.5, 1, 2, 4, 8, 16];
 const POINTS = new Intl.NumberFormat('zh-CN');
 type SeatRow = {
   row: HTMLButtonElement;
@@ -69,10 +69,12 @@ export class ObserverBar {
       <div id="observer-roster" aria-label="各势力强度与经济总览"></div>
       <div class="observer-teams" hidden></div>
       <div id="replay-controls" aria-label="录像回放控制" hidden>
-        <button id="replay-toggle" type="button">暂停</button>
-        <select id="replay-speed" aria-label="回放倍速">
+        <button id="replay-toggle" type="button" data-tip-title="播放 / 暂停录像" data-tip-key="Space">暂停</button>
+        <select id="replay-speed" aria-label="回放倍速" data-tip-title="回放倍速" data-tip-key="[ / ]">
           ${SPEEDS.map(speed => `<option value="${speed}">${speed}×</option>`).join('')}
         </select>
+        <button type="button" data-replay-step="-5" aria-label="快退 5 秒" data-tip-title="快退 5 秒" data-tip-key="←">−5秒</button>
+        <button type="button" data-replay-step="5" aria-label="快进 5 秒" data-tip-title="快进 5 秒" data-tip-key="→">+5秒</button>
         <span id="replay-time"></span>
         <button id="replay-exit" type="button">退出回放</button>
         <input id="replay-seek" aria-label="录像进度" type="range" min="0" max="0" value="0">
@@ -94,6 +96,9 @@ export class ObserverBar {
       if (this.state?.replay) actions.onPlay(!this.state.replay.playing);
     });
     this.speed.addEventListener('change', () => actions.onSpeed(Number(this.speed.value)));
+    for (const button of this.transport.querySelectorAll<HTMLButtonElement>('[data-replay-step]')) {
+      button.addEventListener('click', () => this.seekBySeconds(Number(button.dataset.replayStep)));
+    }
     this.scrubber.addEventListener('input', () => {
       this.scrubbing = true;
       this.updateTime(this.scrubber.valueAsNumber);
@@ -108,6 +113,42 @@ export class ObserverBar {
       this.lastRefresh = -Infinity;
     });
     this.root.querySelector('#replay-exit')!.addEventListener('click', actions.onExit);
+    window.addEventListener('keydown', event => this.replayHotkey(event), { capture: true });
+  }
+
+  private seekBySeconds(seconds: number): void {
+    const replay = this.state?.replay;
+    if (!replay || !this.latestSnapshot) return;
+    this.actions.onSeek(Math.max(0, Math.min(replay.endTick, this.latestSnapshot.tick + seconds * SIM_TPS)));
+  }
+
+  private replayHotkey(event: KeyboardEvent): void {
+    const replay = this.state?.replay;
+    if (!replay || !this.isVisible() || event.defaultPrevented || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || document.querySelector('dialog[open]')) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && target !== this.scrubber) {
+      if (target.isContentEditable || target.closest('input,select,textarea') ||
+          (event.code === 'Space' && target.closest('button,summary,a[href],[role="button"]'))) return;
+    }
+    switch (event.code) {
+      case 'Space':
+        if (!event.repeat) this.actions.onPlay(!replay.playing);
+        break;
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        if (!event.repeat) this.seekBySeconds(event.code === 'ArrowRight' ? 5 : -5);
+        break;
+      case 'BracketRight':
+      case 'BracketLeft': {
+        const next = event.code === 'BracketRight' ? SPEEDS.find(n => n > replay.speed) : SPEEDS.findLast(n => n < replay.speed);
+        if (next !== undefined && !event.repeat) this.actions.onSpeed(next);
+        break;
+      }
+      default: return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
 
   isVisible(): boolean {

@@ -4,6 +4,8 @@ import {
 } from '@empire/contracts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LockstepClient } from '../src/net/lockstep-client.js';
+import { parseRelayMessage, type RelayBundle } from '../src/net/relay-message.js';
+import { LockstepRuntime } from '../src/worker/lockstep-runtime.js';
 
 class Socket {
   static OPEN = 1;
@@ -113,6 +115,9 @@ it('refills from the snapshot cursor without replaying old turns or waiting for 
   expect(socket.turns()).toEqual([]);
   socket.deliver({ type: 'match_control', paused: false, speed: 2 });
   vi.advanceTimersByTime(stepMs * 2);
+  expect(socket.turns()).toEqual([]);
+  client.openingReady();
+  vi.advanceTimersByTime(stepMs * 2);
   expect(socket.turns().map(message => message.turn)).toEqual([6, 7]);
   bundle(6);
   vi.advanceTimersByTime(stepMs / 2);
@@ -128,7 +133,7 @@ it('stamps the client build on all three admission requests and reports measured
   for (const message of requests) {
     client.send(message);
     expect(socket.sent.at(-1)).toEqual({ ...message, protocolVersion: LOCKSTEP_PROTOCOL_VERSION,
-      simulationBuild: REPLAY_SIMULATION_VERSION });
+      simulationBuild: REPLAY_SIMULATION_VERSION, ...(message.type === 'reconnect_room' && { waitForOpening: true }) });
   }
   client.send({ ...join, protocolVersion: 'other', simulationBuild: 'other' });
   expect(socket.sent.at(-1)).toMatchObject({ protocolVersion: LOCKSTEP_PROTOCOL_VERSION, simulationBuild: REPLAY_SIMULATION_VERSION });
@@ -139,6 +144,64 @@ it('stamps the client build on all three admission requests and reports measured
   expect(events.onLatency).toHaveBeenLastCalledWith(175);
   vi.advanceTimersByTime(3000);
   expect(socket.sent.at(-1)).toMatchObject({ type: 'ping', rttMs: 175 });
+});
+
+it('holds live bundles until the restored view starts and cancels all submissions on settlement', () => {
+  socket.deliver({ type: 'reconnect_snapshot', room, initialSeats: room.seats, yourSeatIndex: 1,
+    reconnectToken: 'secret-token', currentTurn: 1, bundles: [{ turn: 0, startTick: 0, commands: [] }] });
+  bundle(1);
+  socket.deliver({ type: 'player_disconnected', seatIndex: 0, replacedByAI: true });
+  socket.deliver({ type: 'player_reconnected', seatIndex: 0, name: '甲' });
+  vi.advanceTimersByTime(4 * stepMs);
+  expect(events.onMessage.mock.calls.filter(([message]) => message.type === 'turn_bundle')).toHaveLength(0);
+  expect(socket.turns()).toHaveLength(0);
+  client.openingReady();
+  expect(events.onMessage.mock.calls.filter(([message]) => message.type === 'turn_bundle')).toHaveLength(1);
+  expect(events.onMessage.mock.calls.slice(-3).map(([message]) => message.type))
+    .toEqual(['turn_bundle', 'player_disconnected', 'player_reconnected']);
+  client.finishMatch();
+  bundle(2);
+  vi.advanceTimersByTime(4 * stepMs);
+  expect(socket.sent.at(-1)).toMatchObject({ type: 'match_finished' });
+  expect(socket.turns()).toHaveLength(0);
+});
+
+it('applies administrative seat changes only from the relay prefix and preserves it across catch-up', () => {
+  const runtime = new LockstepRuntime(room, 1, room.seats);
+  const control = { type: 'set_player_autopilot', playerId: 1, enabled: true, mode: 'full', difficulty: 'standard' } as const;
+  const ordinary: RelayBundle = { turn: 0, startTick: 0, ticks: 1, commands: [control], systemCommandCount: 0 };
+  const administrative = { ...ordinary, turn: 1, startTick: 1, systemCommandCount: 1 };
+  const snapshot = parseRelayMessage({ type: 'reconnect_snapshot', room, initialSeats: room.seats, yourSeatIndex: 1,
+    reconnectToken: 'saved-token', currentTurn: 2, bundles: [ordinary, administrative] });
+  if (snapshot.type !== 'reconnect_snapshot') throw new Error('missing reconnect history');
+  runtime.apply(snapshot.bundles[0]!);
+  expect(runtime.engine.aiControllers.has(1)).toBe(false);
+  runtime.apply(snapshot.bundles[1]!);
+  expect(runtime.engine.aiControllers.has(1)).toBe(true);
+  const recovered = new LockstepRuntime(room, 1, room.seats);
+  recovered.fastForward(snapshot.bundles);
+  expect(recovered.engine.computeStateHash()).toBe(runtime.engine.computeStateHash());
+});
+
+it('distinguishes an absent legacy prefix from an explicit empty administrative channel', () => {
+  const control = { type: 'set_player_autopilot', playerId: 1, enabled: true, mode: 'full', difficulty: 'standard' } as const;
+  function fromWire(turn: number, systemCommandCount?: number): RelayBundle {
+    const decoded = parseRelayMessage({ type: 'turn_bundle',
+      bundle: { turn, startTick: turn, ticks: 1, commands: [control],
+        ...(systemCommandCount !== undefined && { systemCommandCount }) } });
+    if (decoded.type !== 'turn_bundle') throw new Error('missing live turn');
+    return decoded.bundle;
+  }
+  const runtime = new LockstepRuntime(room, 1, room.seats);
+  expect(fromWire(0)).not.toHaveProperty('systemCommandCount');
+  runtime.apply(fromWire(0));
+  expect(runtime.engine.aiControllers.has(1)).toBe(false);
+  runtime.replaceDisconnectedSeat(1);
+  runtime.apply(fromWire(1, 0));
+  expect(runtime.engine.aiControllers.has(1)).toBe(false);
+  runtime.replaceDisconnectedSeat(1);
+  runtime.apply(fromWire(2));
+  expect(runtime.engine.aiControllers.has(1)).toBe(true);
 });
 
 it('closes a connection to a relay that cannot enforce build matching', () => {

@@ -1,7 +1,8 @@
 import {
-  LOCKSTEP_PIPELINE_DEPTH, LOCKSTEP_PROTOCOL_VERSION, REPLAY_SIMULATION_VERSION, SIM_TICK_MS, ServerNetMessageSchema,
+  LOCKSTEP_PIPELINE_DEPTH, LOCKSTEP_PROTOCOL_VERSION, REPLAY_SIMULATION_VERSION, SIM_TICK_MS,
   type ClientNetMessage, type NetRoomState, type ServerNetMessage, type SimCommand,
 } from '@empire/contracts';
+import { parseRelayMessage } from './relay-message.js';
 
 declare const __EMPIRE_SIMULATION_BUILD__: string;
 const simulationBuild = typeof __EMPIRE_SIMULATION_BUILD__ === 'string' ? __EMPIRE_SIMULATION_BUILD__ : REPLAY_SIMULATION_VERSION;
@@ -31,6 +32,7 @@ export class LockstepClient {
   private paceAnchor = 0;
   private lastRttMs?: number;
   private pending: SimCommand[] = [];
+  private openingTurns?: Extract<ServerNetMessage, { type: 'turn_bundle' | 'player_disconnected' | 'player_reconnected' }>[];
   localPlayerId = -1;
 
   constructor(private readonly events: LockstepEvents) {}
@@ -79,7 +81,7 @@ export class LockstepClient {
         if (socket !== this.socket) return;
         let message: ServerNetMessage;
         try {
-          message = ServerNetMessageSchema.parse(JSON.parse(data));
+          message = parseRelayMessage(JSON.parse(data));
         } catch {
           fail('房间服消息格式不兼容，请确认双方游戏版本一致。', false);
           return;
@@ -96,7 +98,9 @@ export class LockstepClient {
   send(message: ClientNetMessage): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
     if (message.type === 'create_room' || message.type === 'join_room' || message.type === 'reconnect_room') {
-      message = { ...message, protocolVersion: LOCKSTEP_PROTOCOL_VERSION, simulationBuild };
+      this.socket.send(JSON.stringify({ ...message, protocolVersion: LOCKSTEP_PROTOCOL_VERSION, simulationBuild,
+        ...(message.type === 'reconnect_room' && { waitForOpening: true }) }));
+      return true;
     }
     this.socket.send(JSON.stringify(message));
     return true;
@@ -113,14 +117,14 @@ export class LockstepClient {
   }
 
   queueCommand(command: SimCommand): boolean {
-    if (!this.defaultTicks || command.playerId !== this.localPlayerId || command.type.startsWith('debug_')) return false;
+    if (!this.defaultTicks || this.openingTurns || !this.isPlayerInput(command)) return false;
     this.pending.push(command);
     return true;
   }
 
   sendTurnCommands(turn: number, commands: SimCommand[]): boolean {
-    if (this.paused || !this.sendSlots.length || turn !== this.nextSendTurn ||
-        commands.some(command => command.playerId !== this.localPlayerId || command.type.startsWith('debug_'))) return false;
+    if (this.paused || this.openingTurns || !this.sendSlots.length || turn !== this.nextSendTurn ||
+        commands.some(command => !this.isPlayerInput(command))) return false;
     if (!this.send({ type: 'turn_commands', turn, commands })) return false;
     this.nextSendTurn++;
     this.sendSlots.shift();
@@ -129,6 +133,28 @@ export class LockstepClient {
     this.flushTimer = undefined;
     this.scheduleFlush();
     return true;
+  }
+
+  private isPlayerInput(command: SimCommand): boolean {
+    return command.playerId === this.localPlayerId && command.type !== 'set_player_autopilot' && !command.type.startsWith('debug_');
+  }
+
+  openingReady(): void {
+    const turns = this.openingTurns;
+    if (!turns) return;
+    this.openingTurns = undefined;
+    this.paceAnchor = performance.now();
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: 'match_opening_ready' }));
+    for (const turn of turns) this.events.onMessage(turn);
+    this.scheduleFlush();
+  }
+
+  finishMatch(): void {
+    if (this.defaultTicks && this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ type: 'match_finished' }));
+    }
+    this.resetTurns();
+    clearInterval(this.heartbeat);
   }
 
   private receive(message: ServerNetMessage): void {
@@ -143,6 +169,7 @@ export class LockstepClient {
       this.beginMatch(message.room);
       this.localPlayerId = message.yourSeatIndex;
       if (message.type === 'reconnect_snapshot') {
+        this.openingTurns = [];
         const history = message.bundles;
         const last = history.at(-1);
         this.nextBundle = Math.max(message.currentTurn, last ? last.turn + 1 : 0);
@@ -152,7 +179,6 @@ export class LockstepClient {
         for (let t = this.nextSendTurn; t < this.nextBundle + this.depth; t++) {
           this.sendSlots.push(history[t - this.depth]?.ticks ?? this.effectiveTicks);
         }
-        this.scheduleFlush();
       }
     } else if (message.type === 'room_state') {
       this.localPlayerId = message.yourSeatIndex;
@@ -178,7 +204,13 @@ export class LockstepClient {
         this.nextSendTurn = turn + 1;
       }
       this.sendSlots.push(this.effectiveTicks);
+      if (this.openingTurns) { this.openingTurns.push(message); return; }
       this.scheduleFlush();
+    } else if (this.openingTurns && (message.type === 'player_reconnected' ||
+        (message.type === 'player_disconnected' && message.replacedByAI))) {
+      // Preserve the notification's wire position for historical relays without source prefixes.
+      this.openingTurns.push(message);
+      return;
     } else if (message.type === 'pong') {
       this.lastRttMs = Math.min(60_000, Math.max(0, Math.round(performance.now() - message.sentAt)));
       this.events.onLatency(this.lastRttMs);
@@ -209,7 +241,7 @@ export class LockstepClient {
 
   private scheduleFlush(): void {
     const ticks = this.sendSlots[0];
-    if (ticks === undefined || this.paused || this.flushTimer !== undefined) return;
+    if (ticks === undefined || this.paused || this.openingTurns || this.flushTimer !== undefined) return;
     const delay = this.paceAnchor + ticks * SIM_TICK_MS / this.speed - performance.now();
     this.flushTimer = setTimeout(() => {
       this.flushTimer = undefined;
@@ -224,6 +256,7 @@ export class LockstepClient {
     this.nextBundle = this.nextSendTurn = 0;
     this.sendSlots.length = 0;
     this.pending = [];
+    this.openingTurns = undefined;
   }
 
   close(): void {

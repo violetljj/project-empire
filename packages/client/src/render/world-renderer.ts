@@ -87,6 +87,7 @@ export class WorldRenderer {
   private readonly feedback: BattlefieldFeedback;
   private readonly budget = new RenderBudget();
   private readonly deferred = new DeferredVisuals();
+  private disposed = false;
   private readonly prepareStream = (old: EntityVisualNode) => {
     const e = old.entity, registration = { activate: () => {} };
     const node = this.createNode(e, old.factionColorIndex, e.x / MILLI_TILE, e.y / MILLI_TILE, registration);
@@ -321,6 +322,7 @@ export class WorldRenderer {
       if (node.seen === this.index.generation) continue;
       const id = node.entity.id;
       this.entityNodes.delete(id);
+      this.deferred.forget(node);
       this.naval.remove(node.root);
       this.unitRings.remove(node.root);
       this.pennants.remove(node.root);
@@ -535,7 +537,7 @@ export class WorldRenderer {
     const resource = ResourceVisual.supports(entity.defId)
       ? new ResourceVisual(entity, root, model, this.assets, this.vfx, surface, this.terrain.getHeightAtWorld, this.budget.frustum) : undefined;
     const building = entity.kind === 'building'
-      ? new BuildingLifecycleFx(entity, root, model, modelHeight, this.assets, this.vfx, surface) : undefined;
+      ? new BuildingLifecycleFx(entity, root, model, modelHeight, this.assets, this.vfx, surface, this.terrain.getHeightAtWorld) : undefined;
     const villager = entity.defId === 'villager' ? new VillagerRoleVisuals(model, this.assets) : undefined;
     const evolution = waterborne ? undefined : this.evolution.attach(entity, model, modelBounds, colorIndex, fog);
     const motion = new LivingMotion(entity, model, animations, def);
@@ -688,16 +690,20 @@ export class WorldRenderer {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     document.removeEventListener('visibilitychange', this.resetFrameClock);
     this.assets.cancelPendingModels();
     this.unsubscribePreferences();
+    this.deaths.dispose();
+    this.deferred.dispose();
     for (const node of this.entityNodes.values()) this.releaseNode(node);
     this.entityNodes.clear();
     this.entityFrame.clear();
     ResourceVisual.disposeShared(this.vfx);
     const disposables = [
       this.formationPreview, this.combatJuice, this.seasons, this.queuePaths, this.rally, this.abilityFx,
-      this.deaths, this.surfaceMaterials, this.naval, this.evolution, this.scenery, this.reflections,
+      this.surfaceMaterials, this.naval, this.evolution, this.scenery, this.reflections,
       this.walls, this.combatPrograms, this.shadowPrograms, this.contacts, this.naturalGround, this.unitRings, this.pennants, this.turrets,
       this.atmosphere, this.post, this.sceneryFog, this.ambience, this.variety, this.buildGhost,
       this.fieldRings, this.foundations, this.rings, this.vfx, this.lighting, this.terrain, this.renderer,

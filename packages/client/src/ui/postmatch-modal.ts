@@ -3,14 +3,14 @@ import type { ContentRegistry } from '@empire/data';
 import type { SoundEngine } from '../audio/sound-engine.js';
 import { game } from '../app/game-state.js';
 import { campaignDialog } from './campaign-heraldry.js';
-import { buildTimelineSvg, CHART_METRICS, factionColor, formatMatchTime, type ChartMetric } from './postmatch-charts.js';
+import { bindTimelineCursor, buildTimelineSvg, CHART_METRICS, factionColor, formatMatchTime, type ChartMetric } from './postmatch-charts.js';
 import { getCivCrestSvg } from './svg-icons.js';
 import './postmatch-analytics.css';
 
 const REASONS: Record<string, string> = {
   conquest: '征服胜利', regicide: '弑君胜利', wonder: '奇观胜利', relics: '圣物胜利', sacred_sites: '圣地胜利',
 };
-const TABS = { overview: '总览排名', timeline: '时间轴曲线', losses: '战损明细' } as const;
+const TABS = { overview: '总览排名', timeline: '时间轴曲线', economy: '经济统计', losses: '战损明细' } as const;
 type Tab = keyof typeof TABS;
 
 function factionLabel(name: string, colorIndex: number): HTMLSpanElement {
@@ -60,6 +60,13 @@ export class PostmatchModal {
           </div>
           <div id="postmatch-chart"></div>
           <div id="postmatch-series-legend" aria-label="图例"></div>
+        </div>
+        <div id="postmatch-economy" class="postmatch-scores" tabindex="0" role="tabpanel" aria-labelledby="postmatch-tab-economy" hidden>
+          <p class="postmatch-empty" hidden>本局暂无经济统计。</p>
+          <table aria-label="各势力累计采集资源与村民峰值">
+            <thead><tr><th scope="col">势力</th><th scope="col">累计食物</th><th scope="col">累计木材</th>
+              <th scope="col">累计黄金</th><th scope="col">累计石料</th><th scope="col">村民峰值（采样）</th></tr></thead><tbody></tbody>
+          </table>
         </div>
         <div id="postmatch-losses" class="postmatch-scores" tabindex="0" role="tabpanel" aria-labelledby="postmatch-tab-losses" hidden>
           <p class="postmatch-empty" hidden>本局暂无战损统计。</p>
@@ -166,7 +173,7 @@ export class PostmatchModal {
   private renderTab(): void {
     if (this.activeTab === 'overview') this.renderOverview();
     else if (this.activeTab === 'timeline') this.renderTimeline();
-    else this.renderLosses();
+    else this.renderStatistics(this.activeTab);
   }
 
   private civName(civId: string): string {
@@ -207,24 +214,29 @@ export class PostmatchModal {
     for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-chart-metric]')) {
       button.setAttribute('aria-pressed', String(button.dataset.chartMetric === this.metric));
     }
-    this.root.querySelector('#postmatch-chart')!.innerHTML = buildTimelineSvg(this.analytics, this.metric);
+    const chart = this.root.querySelector<HTMLElement>('#postmatch-chart')!;
+    chart.innerHTML = buildTimelineSvg(this.analytics, this.metric);
+    bindTimelineCursor(chart, this.analytics, this.metric, id => this.civName(id));
     const legend = this.root.querySelector('#postmatch-series-legend')!;
     legend.replaceChildren(...(this.analytics?.players.filter(player => player.timeline.length)
       .map(player => factionLabel(`${player.playerId + 1} 号 · ${this.civName(player.civId)}`, player.colorIndex)) ?? []));
   }
 
-  private renderLosses(): void {
-    const table = this.root.querySelector<HTMLTableElement>('#postmatch-losses table')!;
+  private renderStatistics(tab: 'losses' | 'economy'): void {
+    const pane = this.root.querySelector(`#postmatch-${tab}`)!;
+    const table = pane.querySelector('table')!;
     const players = this.analytics?.players ?? [];
     table.hidden = players.length === 0;
-    this.root.querySelector<HTMLElement>('#postmatch-losses .postmatch-empty')!.hidden = players.length > 0;
+    pane.querySelector<HTMLElement>('.postmatch-empty')!.hidden = players.length > 0;
     const tbody = table.tBodies[0]!;
     tbody.replaceChildren();
     for (const player of players) {
       const row = tbody.insertRow();
       row.insertCell().append(factionLabel(`${player.playerId + 1} 号 · ${this.civName(player.civId)}`, player.colorIndex));
-      const counters = [player.unitsKilled, player.unitsLost, player.buildingsDestroyed,
-        player.buildingsLost, player.tradeGoldEarned, player.peakPopulation];
+      const collected = player.resourcesCollected;
+      const counters = tab === 'economy' ? [collected.food, collected.wood, collected.gold, collected.stone,
+        player.timeline.length ? player.timeline.reduce((peak, sample) => Math.max(peak, sample.villagers), 0) : '—'] :
+        [player.unitsKilled, player.unitsLost, player.buildingsDestroyed, player.buildingsLost, player.tradeGoldEarned, player.peakPopulation];
       for (const count of counters) row.insertCell().textContent = String(count);
     }
   }

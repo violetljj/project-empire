@@ -2,7 +2,7 @@ import type { EntityId, EntityRenderState, Vec2i } from '@empire/contracts';
 import { buildingPlacementAt, issueContextOrder, issuePrimaryOrder, placeWallLine } from './battlefield-orders.js';
 import { clearHoverFeedback, pickEntityAtScreen, projectEntityAnchor, selectAllVisibleOfType, updateHoverFeedback } from './battlefield-picking.js';
 import {
-  canPlaceBuildingPreview, canvas, centerOnSelection, game, playSelectionSound, registry, setFlareMode, showToast, syncOverlaySize,
+  canPlaceBuildingPreview, canvas, centerOnSelection, clearSubgroupFocus, game, isMilitaryUnit, playSelectionSound, registry, setFlareMode, showToast, syncOverlaySize,
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 import { bindKeyboardInput } from './keyboard-input.js';
@@ -146,6 +146,7 @@ export function bindInputEvents(session: SessionController): void {
   let lastPanX = 0;
   let lastPanY = 0;
   const chooseIds = (ids: EntityId[]) => {
+    clearSubgroupFocus();
     game.selectedIds.clear();
     for (const id of ids) game.selectedIds.add(id);
     invalidateCommands();
@@ -377,19 +378,18 @@ export function bindInputEvents(session: SessionController): void {
       if (!world || !latestSnapshot) return;
       const rect = canvasRect;
 
-      if (!ev.shiftKey) game.selectedIds.clear();
-
       if (!wasMarquee) {
+        clearSubgroupFocus();
+        if (!ev.shiftKey) game.selectedIds.clear();
         const hit = pickEntityAtScreen(ev.clientX, ev.clientY, rect) ?? pickEntityAtScreen(sx, sy, rect);
         if (hit) {
           const now = performance.now();
           if (
             hit.ownerId === game.localPlayerId &&
-            hit.kind === 'unit' &&
-            hit.id === lastClickedEntityId &&
-            now - lastClickTime < 340
+            (hit.kind === 'unit' || hit.kind === 'building') &&
+            (ev.ctrlKey || (hit.id === lastClickedEntityId && now - lastClickTime < 340))
           ) {
-            selectAllVisibleOfType(hit.defId, game.localPlayerId, rect);
+            selectAllVisibleOfType(hit.defId, game.localPlayerId, rect, ev.shiftKey);
             showToast(
               `已选中屏幕内全部【${registry.entities.get(hit.defId)?.displayName ?? hit.defId}】`,
             );
@@ -408,7 +408,7 @@ export function bindInputEvents(session: SessionController): void {
 
         const boxed: EntityRenderState[] = [];
         for (const e of latestSnapshot.entities) {
-          if (e.ownerId !== game.localPlayerId || e.kind !== 'unit') continue;
+          if (e.ownerId !== game.localPlayerId || e.kind !== 'unit' || e.action === 'dead' || e.hp <= 0) continue;
           const sp = projectEntityAnchor(world, e.id, rect);
           if (sp && sp.x >= minX && sp.x <= maxX && sp.y >= minY && sp.y <= maxY) {
             boxed.push(e);
@@ -416,12 +416,18 @@ export function bindInputEvents(session: SessionController): void {
         }
 
         let chosen = boxed;
-        if (ev.altKey) {
-          chosen = boxed.filter(u => registry.getEntity(u.defId).tags.includes('villager'));
+        if (ev.ctrlKey && ev.altKey) {
+          chosen = boxed.filter(isMilitaryUnit);
+        } else if (ev.altKey) {
+          const villagers = boxed.filter(u => registry.getEntity(u.defId).tags.includes('villager'));
+          if (villagers.length) chosen = villagers;
         } else if (getGamePreferences().preferMilitary) {
-          const military = boxed.filter(u => registry.getEntity(u.defId).tags.includes('military'));
+          const military = boxed.filter(isMilitaryUnit);
           if (military.length) chosen = military;
         }
+        if (!chosen.length && ev.altKey) return;
+        clearSubgroupFocus();
+        if (!ev.shiftKey) game.selectedIds.clear();
         for (const u of chosen) game.selectedIds.add(u.id);
         if (chosen.length > 0) playSelectionSound(chosen[0]);
       }
@@ -472,7 +478,7 @@ export function bindInputEvents(session: SessionController): void {
       if (!ev.repeat) document.getElementById(diplomacy ? 'btn-diplomacy' : 'btn-flare')?.click();
     } else if (dialog) {
       // Native dialog navigation and dismissal retain their browser defaults.
-      if (['KeyT', 'F9', 'Escape'].includes(ev.code)) ev.stopPropagation();
+      if ((ev.code === 'KeyT' && dialog.id !== 'tech-tree-modal') || ev.code === 'F9' || ev.code === 'Escape') ev.stopPropagation();
     } else if (ev.code === 'Escape' && !typing) {
       cancelActiveDrags?.();
       if (game.flareMode) setFlareMode(false);

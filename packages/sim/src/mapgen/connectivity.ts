@@ -1,4 +1,7 @@
 import { BASE_CONTENT_PACK } from '@empire/data';
+import { certifyArchipelago } from './archipelago-certification.js';
+import { certifyBridges } from './bridges.js';
+import { adjacent, reachable, walkable } from './cardinal-access.js';
 import { RmsLayoutError, type RmsBoard } from './board.js';
 
 const entities = new Map(BASE_CONTENT_PACK.entities.map(d => [d.id, d]));
@@ -7,117 +10,6 @@ interface Destination {
   name: string;
   access: number[];
   pocket?: boolean;
-}
-
-// Cardinal connectivity matches a disc moving between adjacent tile centres.
-// Four-connected checks cannot certify a route through a diagonal corner.
-function adjacent(i: number, width: number, count: number, visit: (n: number) => void): void {
-  const x = i % width;
-  if (x > 0) visit(i - 1);
-  if (x + 1 < width) visit(i + 1);
-  if (i >= width) visit(i - width);
-  if (i + width < count) visit(i + width);
-}
-
-function walkable(board: RmsBoard, i: number): boolean {
-  return !board.blocked[i] && (board.map.terrain[i] !== 'deep_water' || board.bridgeDeck[i] === 1);
-}
-
-function reachable(board: RmsBoard, start: number): Uint8Array {
-  const { width, elevation } = board.map;
-  const count = board.blocked.length;
-  const seen = new Uint8Array(count);
-  if (!walkable(board, start)) return seen;
-  const queue = new Int32Array(count);
-  let tail = 1;
-  queue[0] = start;
-  seen[start] = 1;
-  let level: number;
-  const visit = (n: number) => {
-    if (seen[n] || !walkable(board, n) || Math.abs(elevation[n]! - level) > 1) return;
-    seen[n] = 1;
-    queue[tail++] = n;
-  };
-  for (let head = 0; head < tail; head++) {
-    const i = queue[head]!;
-    level = elevation[i]!;
-    adjacent(i, width, count, visit);
-  }
-  return seen;
-}
-
-/** Ships stay in four-connected deep water; an army may also traverse shallows.
- * Check the latter without trees, so chopping a woodline can never join two islands. */
-function certifyArchipelago(board: RmsBoard): void {
-  const { width: w, height: h, terrain, elevation, playerStarts } = board.map;
-  const count = terrain.length, components = new Uint16Array(count), queue = new Int32Array(count);
-  let label = 0, seas = 0;
-  for (let start = 0; start < count; start++) {
-    if (components[start]) continue;
-    const sea = terrain[start] === 'deep_water';
-    if (sea) seas++;
-    components[start] = ++label;
-    let tail = 1;
-    queue[0] = start;
-    const visit = (n: number) => {
-      if (components[n] || (terrain[n] === 'deep_water') !== sea) return;
-      components[n] = label;
-      queue[tail++] = n;
-    };
-    for (let head = 0; head < tail; head++) adjacent(queue[head]!, w, count, visit);
-  }
-  if (seas !== 1) throw new RmsLayoutError('Island harbours do not share one open sea');
-  const islands = new Set<number>();
-  for (const s of playerStarts) {
-    const tc = s.tileY * w + s.tileX, island = components[tc]!;
-    if (islands.has(island)) throw new RmsLayoutError('Land bridge between island starts');
-    islands.add(island);
-    const dry = (i: number) => terrain[i] !== 'deep_water' && terrain[i] !== 'shallow_water';
-    for (let dy = -2; dy <= 1; dy++) for (let dx = -2; dx <= 1; dx++) {
-      const i = tc + dy * w + dx;
-      if (!dry(i) || elevation[i] !== elevation[tc]) throw new RmsLayoutError('Uneven island TC');
-    }
-    const seen = reachable(board, tc + 3 * w);
-    let farm = false;
-    const launches = new Set<number>();
-    let left = s.tileX, right = left, top = s.tileY, bottom = top;
-    for (let t = 0; t < count; t++) if (seen[t]) {
-      const x = t % w, y = Math.floor(t / w);
-      left = Math.min(left, x); right = Math.max(right, x);
-      top = Math.min(top, y); bottom = Math.max(bottom, y);
-    }
-    for (let y = Math.max(2, top - 2); y <= Math.min(h - 3, bottom + 2) && (!farm || launches.size < 8); y++) {
-      for (let x = Math.max(2, left - 2); x <= Math.min(w - 3, right + 2) && (!farm || launches.size < 8); x++) {
-        const i = y * w + x;
-        if (launches.size < 8) {
-          // Use a coastal dock's actual footprint and its exterior launch ring.
-          let land = false, water = false, clear = true;
-          for (let dy = -1; dy <= 1 && clear; dy++) for (let dx = -1; dx <= 1; dx++) {
-            const t = i + dy * w + dx;
-            if (board.blocked[t] || elevation[t]! > 1) { clear = false; break; }
-            if (seen[t] && dry(t)) land = true;
-            if (!dry(t)) water = true;
-          }
-          if (clear && water) {
-            const apron: number[] = [];
-            for (let d = -1; d <= 1; d++) for (const t of [i - 2 * w + d, i + 2 * w + d, i + d * w - 2, i + d * w + 2]) {
-              if (seen[t] && dry(t)) land = true;
-              if (terrain[t] === 'deep_water' && !board.blocked[t]) apron.push(t);
-            }
-            if (land) for (const t of apron) launches.add(t);
-          }
-        }
-        if (!farm && Math.abs(x - s.tileX) <= 7 && Math.abs(y - s.tileY) <= 7 && seen[i]) {
-          farm = true;
-          for (let dy = -1; dy <= 1 && farm; dy++) for (let dx = -1; dx <= 1; dx++) {
-            const t = i + dy * w + dx;
-            if (!dry(t) || board.occupied[t] || !seen[t] || elevation[t] !== elevation[i]) { farm = false; break; }
-          }
-        }
-      }
-    }
-    if (!farm || launches.size < 8) throw new RmsLayoutError(`Island ${s.playerIndex}: farm=${farm}, coastal launches=${launches.size}`);
-  }
 }
 
 /** Partition unseen walkable ground only; all tiles in a component are interchangeable goals. */
@@ -365,7 +257,12 @@ export function ensureConnectivity(board: RmsBoard): void {
   if (!seen[root]) throw new RmsLayoutError('RMS blocked starting spawn at tile ' + root);
   const missing = targets.filter(t => !t.access.some(i => seen[i]));
   missing.push(...pockets(board, seen));
-  if (!missing.length || openGlades(board, missing, seen)) return;
+  if (!missing.length) return certifyBridges(board, seen);
+  if (openGlades(board, missing, seen)) {
+    if (board.map.bridges?.length) certifyBridges(board, reachable(board, root));
+    else certifyBridges(board, seen);
+    return;
+  }
 
   const original = Uint8Array.from(elevation);
   const dig = new Int32Array(count).fill(-1);
@@ -521,6 +418,7 @@ export function ensureConnectivity(board: RmsBoard): void {
   }
   if (needsGrading) grade(board, roads, original);
   const checked = reachable(board, root);
+  certifyBridges(board, checked);
   const failed = targets.find(t => !t.access.some(i => checked[i]));
   // A computed, committed path must pass verification. An invariant failure
   // here indicates a repair bug and must not be hidden by a layout retry.

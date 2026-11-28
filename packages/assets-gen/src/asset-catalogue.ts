@@ -103,6 +103,7 @@ function civCastleBuilding(id: string, tiles: number, archStyle: ModelAssetEntry
 export const terrainIds = ['grass', 'dirt_path', 'cliff_rock', 'shallow_sand', 'meadow_flowers', 'snow'];
 export const culturalGenerator = 'gen_m11_cultural.py';
 export const rosterGenerator = 'gen_m11w3_roster.py';
+export const culturalArchitectureGenerator = 'gen_m24_cultural_arch.py';
 
 // Keep model metadata, recipe ownership and full-build ordering in one catalogue.
 function from(generator: string, ...models: ModelAssetEntry[]) {
@@ -223,7 +224,7 @@ export const catalogue = [
     {...unit('trebuchet', true, 'generic', 'imperial', ['pack', 'unpack', 'fire']), footprintTiles: [1.5, 1.5]},
     {...unit('springald', true, 'generic', 'castle'), footprintTiles: [0.84, 0.84]},
     {...unit('bombard_cannon', true, 'generic', 'imperial'), footprintTiles: [0.96, 0.96]},
-    {...unit('organ_gun', true, 'west_europe', 'castle'), footprintTiles: [1.38, 1.62]}),
+    {...unit('organ_gun', true, 'ironforge_guild', 'castle'), footprintTiles: [1.38, 1.62]}),
   ...from('gen_wave5_monk.py', unit('monk')),
   ...from('gen_wave6_foot_elites.py',
     unit('jaguar_warrior', false, 'meso_sun', 'castle')),
@@ -255,7 +256,7 @@ export const catalogue = [
     building('mead_hall', 'mead_hall', 3, 'feudal'),
     building('aqueduct_cistern', 'aqueduct_cistern', 2, 'dark'),
     building('sun_pyramid', 'sun_pyramid', 3, 'feudal'),
-    building('steam_foundry', 'steam_foundry', 3, 'feudal')),
+    { ...building('steam_foundry', 'steam_foundry', 3, 'feudal'), archStyle: 'ironforge_guild' }),
   // M9 TASK-071: Anti-copy-paste lightweight silhouette variants (share parent logicalKey)
   ...from('gen_m9_env_variants.py',
     resource('oak_tree_v2', 1.4, [], 'nature', 'oak_tree'),
@@ -318,7 +319,7 @@ export const catalogue = [
     civCastleBuilding('runestone_circle', 2, 'nordic_viking'),
     civCastleBuilding('theodosian_bastion', 3, 'byzantine_med'),
     civCastleBuilding('obsidian_forge', 2, 'meso_sun'),
-    civCastleBuilding('iron_rail_depot', 3, 'west_europe')),
+    civCastleBuilding('iron_rail_depot', 3, 'ironforge_guild')),
   ...from('gen_m18_age_evolution.py',
     building('house_west_europe_imperial', 'house', 2, 'imperial'),
     building('barracks_west_europe_imperial', 'barracks', 3, 'imperial'),
@@ -340,6 +341,13 @@ export const catalogue = [
     building('barracks_nordic_viking_feudal', 'barracks', 3, 'feudal'),
     building('archery_range_steppe_nomad_feudal', 'archery_range', 3, 'feudal'),
     building('stable_steppe_nomad_feudal', 'stable', 3, 'feudal')),
+  ...from(culturalArchitectureGenerator,
+    building('town_center_ironforge_guild_dark', 'town_center', 4, 'dark'),
+    building('town_center_ironforge_guild_castle', 'town_center', 4, 'castle'),
+    building('house_ironforge_guild_dark', 'house', 2, 'dark'),
+    ...(['ironforge_guild', 'byzantine_med', 'meso_sun'] as const).flatMap(style =>
+      (style === 'meso_sun' ? ['barracks', 'archery_range'] : ['barracks', 'archery_range', 'stable'])
+        .map(key => building(`${key}_${style}_feudal`, key, 3, 'feudal')))),
 ];
 
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);

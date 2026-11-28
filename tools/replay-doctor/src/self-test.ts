@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import type { ReplayDocument, SimCommand } from '../../../packages/contracts/dist/index.js';
-import { BASE_CONTENT_PACK } from '../../../packages/data/dist/index.js';
-import { compare, createEngine, prepare, verify } from './playback.js';
+import { BASE_CONTENT_PACK, ContentRegistry } from '../../../packages/data/dist/index.js';
+import { SimEngine, generateStarterMap, createSandboxScenario } from '../../../packages/sim/dist/index.js';
+import { assignPlayerStarts } from '../../../packages/client/src/worker/roster-builder.js';
+import { compare, createEngine, engineAt, prepare, verify } from './playback.js';
 import { stateDiff } from './diff.js';
 
 const forkTick = 137;
@@ -49,6 +51,33 @@ function testDepthFork(doc: ReplayDocument) {
   console.log('[replay:doctor] PASS · M10A divergence at command tick 1:\n  ' + fields.join('\n  '));
 }
 
+function testRecordedOpenings() {
+  const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+  const seed = 1307;
+  const scenario = createSandboxScenario('age_evolution', registry, seed);
+  const staged = new SimEngine(registry, { seed, map: scenario.map, players: scenario.players });
+  scenario.setup(staged); // includes seven real simulation steps
+  staged.step();
+  const gallery = prepare(staged.exportReplay());
+  assert.equal(verify(gallery).mismatches, 0);
+  assert.equal(compare(gallery, gallery).split, undefined);
+  assert.equal(engineAt(gallery, staged.tick - 1).computeStateHash(), staged.computeStateHash());
+  const changed = prepare({ ...gallery.doc, commandLog: gallery.doc.commandLog.filter(order => order.tick !== 0) });
+  assert.equal(compare(gallery, changed).split?.tick, 0);
+  const civs = BASE_CONTENT_PACK.civilizations.slice(0, 4);
+  const players = civs.map((civ, i) => ({ playerId: i, civId: civ.id, name: civ.displayName,
+    team: i % 2, colorIndex: i, isAI: false }));
+  const rules = { startingAge: 'castle', startingResourcesMode: 'high', maxPopulationCap: 150,
+    revealMode: 'explored', treatyMinutes: 5, seasonsEnabled: true, diplomacyLocked: true } as const;
+  const generated = generateStarterMap({ templateId: 'open_plains', width: 64, height: 64, seed, playerCount: 4 });
+  const match = new SimEngine(registry, { seed, players, ...rules, map: assignPlayerStarts(generated, players, 'random') });
+  for (let i = 0; i < 102; i++) match.step();
+  const recorded = prepare({ ...match.exportReplay(), spawnLayout: 'random' });
+  assert.equal(verify(recorded).mismatches, 0);
+  assert.equal(engineAt(recorded, match.tick - 1).computeStateHash(), match.computeStateHash());
+  console.log('[replay:doctor] PASS · 7-tick sandbox opening, changed setup at tick 0, and 4-player random starts with custom match rules.');
+}
+
 export function selfTest() {
   const base = fixture('none'), changed = fixture('train');
   assert.equal(verify(base).mismatches, 0);
@@ -75,4 +104,5 @@ export function selfTest() {
   console.log('[replay:doctor] First divergent command tick ' + split.tick + ' (A -> B):\n  ' + fields.join('\n  '));
   console.log('[replay:doctor] PASS · one-tick divergence at ' + forkTick + ' also detected despite all recorded checksums matching.');
   testDepthFork(base.doc);
+  testRecordedOpenings();
 }

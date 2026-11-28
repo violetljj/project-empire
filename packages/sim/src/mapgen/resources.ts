@@ -31,9 +31,8 @@ const PATCHES: readonly Patch[] = [
 ];
 // The new hunting grounds exchange two starting deer for the pair of boars.
 const MIXED_GAME_PATCHES = PATCHES.map(p => p.id === 'deer' ? { ...p, count: 2 } : p);
-// A single rich seam and four ordinary nodes hold 2,800 gold (the full kit has
-// 2,750). One rich quarry holds 1,400 stone. The surrounding forest is a second woodline.
-const FOREST_VILLAGE_PATCHES: readonly Patch[] = [
+// Rich seams concentrate the opening ore supply into a smaller village footprint.
+const COMPACT_VILLAGE_PATCHES: readonly Patch[] = [
   PATCHES[0]!, PATCHES[1]!, { ...PATCHES[2]!, count: 6, outer: 10 },
   { id: 'rich_gold_mine', kind: 8, count: 1, inner: 7, outer: 10 },
   { id: 'gold_mine', kind: 8, count: 4, inner: 8, outer: 11 },
@@ -392,7 +391,10 @@ export function placeStartingResources(board: RmsBoard, rng: SeededRng): void {
     placeStrategicSites(board);
     return;
   }
-  const patches = compact ? FOREST_VILLAGE_PATCHES : board.template.id === 'black_forest_maze' ||
+  // A crowded fjord has less dry ground than a forest. Concentrate the village's
+  // ore into high-yield seams so mining claims leave room for the harbour roads.
+  const crowdedFjord = board.template.biome === 'nordic_fjord' && board.map.width * board.map.height < starts.length * 384;
+  const patches = compact || crowdedFjord ? COMPACT_VILLAGE_PATCHES : board.template.id === 'black_forest_maze' ||
     board.template.biome === 'mineral_crater' || board.template.biome === 'archipelago' ? MIXED_GAME_PATCHES : culturalOpening(board, PATCHES);
   placeStrategicSites(board);
   if (compact) placeCompactGlades(board, rng);

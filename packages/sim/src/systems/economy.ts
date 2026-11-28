@@ -372,21 +372,22 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       if (target && targetOwner && isMutualAlly(owner, targetOwner) && target.isComplete &&
           target.action !== 'dead' && target.garrisonedInId === undefined && target.hp < target.maxHp) {
         const targetDef = ctx.getDef(target);
-        const masonry = targetDef.cost !== undefined && targetDef.cost.stone > targetDef.cost.wood;
-        if (owner.resources.wood > 0 && (!masonry || owner.resources.stone > 0)) {
+        const timber = (targetDef.cost?.wood ?? 0) > 0;
+        const masonry = (targetDef.cost?.stone ?? 0) > 0;
+        if ((!timber || owner.resources.wood > 0) && (!masonry || owner.resources.stone > 0)) {
           e.villagerRole = 'builder';
           if (!isWithinInteractReach(e, def, target, targetDef)) continue;
           e.waypoints.length = 0;
           e.facingMilliDeg = atan2MilliDeg(target.y - e.y, target.x - e.x);
           const damage = target.maxHp - target.hp;
-          // Charge once per 25 HP (plus one stone per 100 HP for masonry), including the final partial bundle.
+          // Charge only the materials used in the structure, including the final partial bundle.
           const wood = Math.ceil(damage / 25), stone = Math.ceil(damage / 100);
           const remaining = Math.max(0, damage - Math.floor(def.gatherer.buildPowerPerTick * 3 / 2),
-            (wood - owner.resources.wood) * 25, masonry ? (stone - owner.resources.stone) * 100 : 0);
-          owner.resources.wood -= wood - Math.ceil(remaining / 25);
+            timber ? (wood - owner.resources.wood) * 25 : 0, masonry ? (stone - owner.resources.stone) * 100 : 0);
+          if (timber) owner.resources.wood -= wood - Math.ceil(remaining / 25);
           if (masonry) owner.resources.stone -= stone - Math.ceil(remaining / 100);
           target.hp = target.maxHp - remaining;
-          if (remaining > 0 && owner.resources.wood > 0 && (!masonry || owner.resources.stone > 0)) continue;
+          if (remaining > 0 && (!timber || owner.resources.wood > 0) && (!masonry || owner.resources.stone > 0)) continue;
         }
       }
       e.targetEntityId = undefined;

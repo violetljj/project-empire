@@ -102,22 +102,27 @@ const masonry: Gesture = (v, t, p) => {
 // IDs name the workshops whose data has only general "building" / "economic" tags.
 // New regional variants inherit the sound of the workshop named by their tags.
 const workshops: Readonly<Record<string, Gesture>> = {
-  blacksmith: anvil, arsenal: anvil, steam_foundry: anvil,
+  blacksmith: anvil, arsenal: anvil, steam_foundry: anvil, obsidian_forge: anvil, iron_rail_depot: wheel,
   market: purse, guild_hall: purse, trade_post: purse, trade_waystation: purse, caravanserai_palace: purse,
-  lumber_camp: wedge, mining_camp: pick, mill, granary: mill,
+  treasury_vault: purse, lumber_camp: wedge, mining_camp: pick, mill, granary: mill,
   stable: hoof, chapter_house: hoof, ovoo_pasture: hoof,
-  barracks: blade, mead_hall: blade, archery_range: bow,
-  monastery: chapel, religious: chapel, sun_pyramid: chapel,
+  barracks: blade, mead_hall: blade, war_camp: blade, archery_range: bow,
+  monastery: chapel, religious: chapel, sun_pyramid: chapel, pagoda_beacon: chapel, runestone_circle: chapel,
   castle: gate, wonder: gate, town_center: gate, age_landmark: gate,
   dock, harbor_fort: dock,
   university: academy, imperial_academy: academy, madrasa_dome: academy,
   stone_wall: masonry, stone_gate: masonry, stone_bastion: masonry, watch_tower: masonry, keep_tower: masonry,
+  theodosian_bastion: masonry, khan_ger_fort: gate,
 };
 
 export function buildingFoley(v: FoleyVoices, t: number, p: number, id: string | undefined, tags: readonly string[]): void {
   const key = id && Object.hasOwn(workshops, id) ? id : tags.find(tag => Object.hasOwn(workshops, tag));
   if (key) workshops[key]!(v, t, p);
   else v.timber(t, 206 * p, .083);
+}
+
+export function isHealer(tags: readonly string[]): boolean {
+  return tags.includes('monk') || tags.includes('healer') || tags.includes('field_medic');
 }
 
 export function unitFoley(v: FoleyVoices, t: number, p: number, tags: readonly string[], moving: boolean): void {
@@ -131,6 +136,10 @@ export function unitFoley(v: FoleyVoices, t: number, p: number, tags: readonly s
       splash(v, t + .14, pitch);
       splash(v, t + .326, pitch * .89);
     }
+  } else if (isHealer(tags)) {
+    chapel(v, t, pitch * 1.37);
+    if (!tags.includes('monk')) v.friction(t + .064, .125, 1340, 650, .06, 'bandpass', .025);
+    if (moving) v.tone(t + .091, 653 * p, .19, .027);
   } else if (tags.includes('hero') || tags.includes('king')) {
     v.horn(t, 294 * pitch, .285, .081);
     v.tone(t + .124, 717 * pitch, .153, .043);
@@ -141,13 +150,12 @@ export function unitFoley(v: FoleyVoices, t: number, p: number, tags: readonly s
     v.tone(t + .031, 2075 * pitch, .047, .062, 1410 * pitch);
     v.tone(t + .099, 781 * pitch, .157, .047);
     v.tone(t + .101, 1798 * pitch, .083, .025);
-    if (moving) v.timber(t + .172, 168 * pitch, .048);
+    if (tags.includes('cavalry')) hoof(v, t + .085, pitch);
+    else if (tags.includes('siege')) wheel(v, t + .085, pitch);
+    else if (moving) v.timber(t + .172, 168 * pitch, .048);
   } else if (tags.includes('siege') || tags.includes('trade')) {
     wheel(v, t, pitch);
     if (moving) v.timber(t + .187, 112 * p, .039);
-  } else if (tags.includes('monk')) {
-    chapel(v, t, pitch * 1.37);
-    if (moving) v.tone(t + .091, 653 * p, .19, .027);
   } else if (tags.includes('cavalry') || tags.includes('camel')) {
     hoof(v, t, pitch);
     if (moving) v.tone(t + .182, 128 * p, .089, .066, 66 * p);

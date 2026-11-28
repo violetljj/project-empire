@@ -124,6 +124,11 @@ describe('siege and defensive fire', () => {
     atMinimum.stance = 'no_attack';
     atMinimum.y = siege.y + min;
     sim.step([{ type: 'stop', playerId: 0, entityIds: [siege.id] }]);
+    if (sim.getDefForEntity(siege).combat!.weapons[0]!.requiresUnpacked) {
+      expect(siege.targetEntityId).toBe(atMinimum.id);
+      expect(sim.projectiles.some(p => p.sourceEntityId === siege.id)).toBe(false);
+      until(sim, () => sim.projectiles.some(p => p.sourceEntityId === siege.id), 20);
+    }
     expect(sim.projectiles.filter(p => p.sourceEntityId === siege.id).map(p => p.targetEntityId)).toEqual([atMinimum.id]);
   });
 

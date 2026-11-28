@@ -20,8 +20,8 @@
 #postmatch-overview th:nth-child(4), #postmatch-overview td:nth-child(4) { text-align: right; font-family: var(--figures); font-weight: 600; }
 #postmatch-overview th:nth-child(5), #postmatch-overview td:nth-child(5) { text-align: center; }
 #postmatch-overview td:last-child { max-width: 18rem; font: 12px/1.45 var(--figures); color: var(--ivory-dim); }
-#postmatch-losses th:not(:first-child), #postmatch-losses td:not(:first-child) { text-align: right; font-family: var(--figures); font-weight: 600; }
-#postmatch-losses td:first-child { color: var(--ivory); font: 500 13px/1.4 var(--font-sans); }
+:is(#postmatch-losses, #postmatch-economy) :is(th, td):not(:first-child) { text-align: right; font-family: var(--figures); font-weight: 600; }
+:is(#postmatch-losses, #postmatch-economy) td:first-child { color: var(--ivory); font: 500 13px/1.4 var(--font-sans); }
 .postmatch-status-pill {
   display: inline-block; padding: 1px 7px; border-radius: var(--radius-s);
   font: 600 11px/1.55 var(--font-sans); letter-spacing: .04em;
@@ -45,6 +45,17 @@
 .postmatch-axis text { fill: var(--ivory-dim); }
 .postmatch-series polyline { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
 .postmatch-series circle { stroke: var(--ivory); stroke-width: .75; }
+#postmatch-chart { position: relative; }
+.postmatch-crosshair { pointer-events: none; stroke: var(--gold-hi); stroke-width: 1; stroke-dasharray: 4 3; }
+.postmatch-chart-tip {
+  position: absolute; inset: 6px 8px auto auto; display: grid; gap: 3px; max-width: 60%; padding: 6px 9px;
+  pointer-events: none; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--base-2);
+  color: var(--ivory); font: 12px/1.35 var(--font-sans); font-variant-numeric: tabular-nums;
+}
+.postmatch-chart-tip[hidden] { display: none; }
+.postmatch-chart-tip.align-left { inset-inline: 8px auto; }
+.postmatch-chart-tip strong { color: var(--gold-hi); }
+.postmatch-chart-tip span { display: flex; justify-content: space-between; gap: 10px; padding-inline-start: 5px; border-inline-start: 2px solid var(--seat-color); }
 #postmatch-series-legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 18px; padding-block: 10px 14px; font-size: 12px; }
 #postmatch-series-legend .faction-label { display: inline-flex; align-items: center; gap: 6px; }
 .postmatch-save-status { flex: none; padding: 6px 24px; color: var(--gold-hi); font-size: 12px; text-align: center; }

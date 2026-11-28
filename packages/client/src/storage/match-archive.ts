@@ -1,5 +1,6 @@
 import { AgeIdSchema, PlayerHudStateSchema, ReplayDocumentSchema, type AgeId, type IStorageAdapter } from '@empire/contracts';
 import { BrowserStorageAdapter } from './indexeddb-storage.js';
+import { decodeReplayRecord, encodeReplayRecord, readReplayFile, replayFile } from './replay-codec.js';
 
 const INDEX = 'match-archive-index';
 const RECORDS = 'match-archive-replays';
@@ -96,8 +97,14 @@ export function parseArchiveReplay(text: string): ArchiveReplay {
 }
 
 export function exportArchiveJson(entry: ArchiveEntry): string {
-  return JSON.stringify({ ...entry.replay, archive: { name: entry.name, kind: entry.kind, meta: portableMeta(entry) } });
+  return JSON.stringify(portableDocument(entry));
 }
+
+function portableDocument(entry: ArchiveEntry) {
+  return { ...entry.replay, archive: { name: entry.name, kind: entry.kind, meta: portableMeta(entry) } };
+}
+
+export function exportArchiveFile(entry: ArchiveEntry): Promise<Blob> { return replayFile(portableDocument(entry)); }
 
 export function archiveFinalTick(replay: ArchiveReplay): number {
   if (replay.finalTick !== undefined) return replay.finalTick;
@@ -137,15 +144,26 @@ function pinned(id: string): number {
   return id === QUICKSAVE_ID || id === AUTOSAVE_ID ? 1 : 0;
 }
 
-export class MatchArchive {
-  private readonly transient = new Map<string, IndexRow>();
-  private writes: Promise<void> = Promise.resolve();
+let localWrites: Promise<void> = Promise.resolve();
 
+export class MatchArchive {
   constructor(private readonly storage: IStorageAdapter = new BrowserStorageAdapter()) {}
 
-  private mutate<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.writes.then(operation);
-    this.writes = result.then(() => {}, () => {});
+  private async mutate<T>(operation: () => Promise<T>): Promise<T> {
+    // Web Locks span same-origin workers and tabs; IDB still commits the record and
+    // index together when running in an older browser without the Locks API.
+    let acquired = false;
+    try {
+      const locks = globalThis.navigator?.locks;
+      if (locks) return await locks.request('empire:match-archive', () => {
+        acquired = true;
+        return operation();
+      });
+    } catch (error) {
+      if (acquired || !(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+    }
+    const result = localWrites.then(operation);
+    localWrites = result.then(() => {}, () => {});
     return result;
   }
 
@@ -169,28 +187,29 @@ export class MatchArchive {
   saveOrOverwrite(replay: ArchiveReplay, kind: ArchiveKind, options: ArchiveSaveOptions = {}): Promise<ArchiveEntry> {
     return this.mutate(async () => {
       const id = options.id ?? newId();
-      const stored = options.id ? await this.stored(id) : null;
-      const tab = this.transient.get(id);
-      const previous = tab ?? stored;
+      const previous = options.id ? await this.stored(id) : null;
       const name = options.name?.trim() || previous?.name || (kind === 'save' ? '战场存档' : '对局录像');
       const row: IndexRow = summarize(replay, id, kind, name, options.meta);
-      // Stage overwrites under a fresh key. Readers keep the previous complete slot
-      // even when the replacement exceeds quota or the index write fails.
       const key = options.id ? newId() : id;
       if (key !== id) row.recordKey = key;
-      await this.storage.setItem(RECORDS, key, JSON.stringify(replay));
-      if (this.isVolatile(RECORDS, key)) {
-        row.volatile = true;
-        this.transient.set(id, row);
+      const record = await encodeReplayRecord(replay);
+      if (this.storage instanceof BrowserStorageAdapter) {
+        const volatile = this.storage.isVolatile(INDEX, id);
+        const durable = volatile ? readSummary(await this.storage.getPersistentItem(INDEX, id), id) : previous;
+        await this.storage.writeCheckpoint(id, RECORDS, record, INDEX, JSON.stringify(row), key, durable?.recordKey ?? durable?.id);
+        if (volatile && previous) this.storage.forgetVolatile(RECORDS, previous.recordKey ?? id);
       } else {
+        await this.storage.setItem(RECORDS, key, record);
         try { await this.storage.setItem(INDEX, id, JSON.stringify(row)); }
         catch (error) { await this.storage.deleteItem(RECORDS, key); throw error; }
-        this.transient.delete(id);
-        if (stored && !this.isVolatile(INDEX, id)) await this.storage.deleteItem(RECORDS, stored.recordKey ?? id);
+        if (previous) await this.storage.deleteItem(RECORDS, previous.recordKey ?? id);
       }
-      if (tab) await this.storage.deleteItem(RECORDS, tab.recordKey ?? id);
       return { ...this.summary(row), replay };
     });
+  }
+
+  async importFile(file: Blob, fallbackName?: string, kind?: ArchiveKind): Promise<ArchiveEntry> {
+    return this.importJson(await readReplayFile(file), fallbackName, kind);
   }
 
   async importJson(text: string, fallbackName?: string, kind?: ArchiveKind): Promise<ArchiveEntry> {
@@ -207,19 +226,19 @@ export class MatchArchive {
     return this.mutate(async () => {
       const name = newName.trim();
       if (!name) throw new Error('请输入存档名称。');
-      const tab = this.transient.get(id);
-      const row = tab ?? await this.stored(id);
+      const row = await this.stored(id);
       if (!row) throw new Error('该档案已不存在。');
-      if (tab) this.transient.set(id, { ...tab, name });
-      else await this.storage.setItem(INDEX, id, JSON.stringify({ ...row, name }));
+      const text = JSON.stringify({ ...row, name });
+      if (this.storage instanceof BrowserStorageAdapter && this.storage.isVolatile(RECORDS, row.recordKey ?? id)) {
+        this.storage.setVolatile(INDEX, id, text);
+      } else await this.storage.setItem(INDEX, id, text);
     });
   }
 
   async list(): Promise<ArchiveSummary[]> {
     const keys = await this.storage.listKeys(INDEX);
-    const rows = new Map(this.transient);
+    const rows = new Map<string, IndexRow>();
     await Promise.all(keys.map(async id => {
-      if (rows.has(id)) return;
       const row = await this.stored(id);
       if (row) rows.set(id, row);
     }));
@@ -236,20 +255,23 @@ export class MatchArchive {
   }
 
   async read(id: string): Promise<ArchiveEntry | null> {
-    const row = this.transient.get(id) ?? await this.stored(id);
-    if (!row) return null;
-    const document = await this.storage.getItem(RECORDS, row.recordKey ?? id);
-    return document === null ? null : { ...this.summary(row), replay: parseArchiveReplay(document) };
+    const pair = await this.mutate(async () => {
+      const row = await this.stored(id);
+      if (!row) return null;
+      const document = await this.storage.getItem(RECORDS, row.recordKey ?? id);
+      return document === null ? null : { row: this.summary(row), document };
+    });
+    return pair && { ...pair.row, replay: parseArchiveReplay(await decodeReplayRecord(pair.document)) };
   }
 
   remove(id: string): Promise<void> {
     return this.mutate(async () => {
-      const tab = this.transient.get(id);
       const stored = await this.stored(id);
+      const durable = this.storage instanceof BrowserStorageAdapter && this.storage.isVolatile(INDEX, id)
+        ? readSummary(await this.storage.getPersistentItem(INDEX, id), id) : null;
       await this.storage.deleteItem(INDEX, id);
-      this.transient.delete(id);
       if (stored) await this.storage.deleteItem(RECORDS, stored.recordKey ?? id);
-      if (tab) await this.storage.deleteItem(RECORDS, tab.recordKey ?? id);
+      if (durable && durable.recordKey !== stored?.recordKey) await this.storage.deleteItem(RECORDS, durable.recordKey ?? id);
     });
   }
 }
@@ -258,9 +280,9 @@ const browserStorage = new BrowserStorageAdapter();
 export const matchArchive = new MatchArchive(browserStorage);
 
 /** Called from the simulation worker so large replay documents stay off the render thread. */
-export function saveAutomaticMatch(replay: ArchiveReplay, meta?: ArchiveMeta): Promise<boolean> {
-  const summary = summarize(replay, AUTOSAVE_ID, 'save', '自动存档', meta);
-  return browserStorage.writeCheckpoint(AUTOSAVE_ID, RECORDS, JSON.stringify(replay), INDEX, JSON.stringify(summary));
+export async function saveAutomaticMatch(replay: ArchiveReplay, meta?: ArchiveMeta): Promise<boolean> {
+  const entry = await matchArchive.saveOrOverwrite(replay, 'save', { id: AUTOSAVE_ID, name: '自动存档', meta });
+  return !entry.volatile;
 }
 
 let multiplayerViewer: number | undefined;

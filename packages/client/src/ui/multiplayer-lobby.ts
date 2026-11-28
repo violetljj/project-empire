@@ -433,10 +433,7 @@ export class MultiplayerLobby {
       ? [self && '你', hostSeat ? '房主' : seat.ready ? '已准备 ✓' : '未准备'].filter(Boolean).join(' · ')
       : seat.aiReplaced ? 'AI 接管' : seat.occupant === 'ai' ? '电脑席位' : '开放席位';
     row.querySelector<HTMLElement>('.mp-disconnected')!.hidden = !(seat.aiReplaced || (human && seat.connected === false));
-    const rtt = row.querySelector<HTMLElement>('.mp-rtt')!;
-    rtt.hidden = !human || seat.connected === false;
-    rtt.textContent = seat.rttMs === undefined ? '测速中' : `${seat.rttMs} ms`;
-    rtt.dataset.tone = seat.rttMs === undefined ? '' : seat.rttMs > 220 ? 'poor' : seat.rttMs > 120 ? 'fair' : 'good';
+    this.syncLatency(row, seat);
     row.querySelector<HTMLElement>('.mp-seat-actions')!.hidden = !(host && human && !self);
     for (const button of row.querySelectorAll<HTMLButtonElement>('[data-action]')) button.disabled = seat.connected === false;
     for (const field of row.querySelectorAll('select')) {
@@ -452,8 +449,27 @@ export class MultiplayerLobby {
     }
   }
 
+  private syncLatency(row: HTMLElement, seat: NetSeatState): void {
+    const rtt = row.querySelector<HTMLElement>('.mp-rtt')!;
+    rtt.hidden = seat.occupant !== 'human' || seat.connected === false;
+    rtt.textContent = seat.rttMs === undefined ? '测速中' : `${seat.rttMs} ms`;
+    rtt.dataset.tone = seat.rttMs === undefined ? '' : seat.rttMs > 220 ? 'poor' : seat.rttMs > 120 ? 'fair' : 'good';
+  }
+
   sync(room: NetRoomState, yourSeatIndex: number) {
     if (!this.dialog.open || room.phase !== 'lobby') return;
+    const old = this.room;
+    if (old?.roomCode === room.roomCode && this.localSeat === yourSeatIndex && old.hostClientId === room.hostClientId &&
+        old.seats.length === room.seats.length && Object.keys(room.config).every(key =>
+          room.config[key as keyof NetRoomState['config']] === old.config[key as keyof NetRoomState['config']]) &&
+        room.seats.every((seat, i) => Object.keys({ ...old.seats[i], ...seat }).every(key =>
+          key === 'rttMs' || seat[key as keyof NetSeatState] === old.seats[i]?.[key as keyof NetSeatState]))) {
+      for (const [i, seat] of room.seats.entries()) {
+        if (old.seats[i]?.rttMs !== seat.rttMs) this.syncLatency(this.rows[i]!, seat);
+      }
+      this.room = room;
+      return;
+    }
     const entering = this.room?.roomCode !== room.roomCode;
     const oldConfig = this.room?.config;
     if (entering) { this.resetRoom(); this.notice(); }

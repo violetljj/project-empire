@@ -1,4 +1,4 @@
-import { GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type Vec2i, type WeaponDef } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityDef, type EntityId, type PlayerId, type Vec2i, type WeaponDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type SpatialHashGrid, type StateHasher } from '@empire/math';
 import { isTreatyProtected } from '../engine/match-setup.js';
@@ -12,6 +12,7 @@ import { CombatFrame } from './combat-spatial.js';
 import { getStance, isHostile } from './diplomacy.js';
 import { commanderBonus, prosperityTierDef, tradeCargoValue } from './m10a-depth.js';
 import { isInsideGarrison } from './wall-battlements.js';
+import { readyToFire } from './siege-deployment.js';
 import {
   STAKE_RADIUS, activeStakes, highGroundSight, inStealthRevealRange, revealOnAttack, slowWithStakes, stepStakeTimers, wading,
 } from './tactics-m10b.js';
@@ -38,6 +39,8 @@ export interface CombatContext {
   treatyRemainingTicks?: number;
   influenceBonusPct: (entity: SimEntity) => number;
   unitAttackBonusPct: (entity: SimEntity) => number;
+  hasBallistics: (owner: SimPlayerState) => boolean;
+  previousVelocity: (id: EntityId) => Readonly<{ vx: number; vy: number }> | undefined;
   chargeBonusPct: (player: SimPlayerState) => number;
   onKill: (ownerId: PlayerId, victim: SimEntity, frame?: CombatFrame) => void;
   onEntityDied: (entity: SimEntity) => void;
@@ -124,6 +127,13 @@ export function stepCombatSystem(ctx: CombatContext): void {
   // 2. Unit / defensive building combat
   for (let actorIndex = 0; actorIndex < frame.actors.length; actorIndex++) {
     const attacker = frame.actors[actorIndex]!;
+    const aDef = frame.actorDefs[actorIndex]!;
+    const regen = aDef.health?.regenPerMinute;
+    if (regen && attacker.hp > 0 && attacker.hp < attacker.maxHp && attacker.isComplete && attacker.garrisonedInId === undefined) {
+      const minute = 60 * SIM_TPS, phase = ctx.tick % minute;
+      const heal = Math.trunc((phase + 1) * regen / minute) - Math.trunc(phase * regen / minute);
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + heal);
+    }
     if (attacker.explicitAttackTargetId !== undefined && (attacker.action !== 'attacking' ||
         attacker.targetEntityId !== attacker.explicitAttackTargetId)) {
       attacker.explicitAttackTargetId = undefined;
@@ -139,7 +149,6 @@ export function stepCombatSystem(ctx: CombatContext): void {
     ) {
       continue;
     }
-    const aDef = frame.actorDefs[actorIndex]!;
     if (attacker.turretUpgrade && attacker.stance !== 'no_attack') stepTurret(ctx, frame, attacker, aDef);
     if (!aDef.combat || aDef.combat.weapons.length === 0) continue;
     if (attacker.attackCooldownTicks > 0) attacker.attackCooldownTicks--;
@@ -214,6 +223,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
     attacker.action = 'attacking';
     attacker.facingMilliDeg = atan2MilliDeg(aim.y - attacker.y, aim.x - attacker.x);
 
+    if (weapon.requiresUnpacked && !readyToFire(attacker, ctx.tick)) continue;
     if (attacker.attackCooldownTicks > 0) continue;
     const cooldownPct = aDef.kind === 'unit' ? ctx.influenceBonusPct(attacker) + commanderBonus(ctx, attacker, owner, frame.commanders) +
       (edictEffects(ctx.registry, owner)?.attackCooldownPct ?? 0) +
@@ -283,12 +293,18 @@ function launchProjectiles(ctx: CombatContext, attacker: SimEntity, aim: Vec2i, 
   shots: number, chargeBonus = 0, ambush = false, flank = false): void {
   const dist = distMilli(attacker.x, attacker.y, aim.x, aim.y);
   const travelTicks = Math.max(1, Math.ceil(dist / weapon.projectileSpeedMilliPerTick));
+  const owner = ctx.players.get(attacker.ownerId);
+  const velocity = target && !weapon.splashRadiusMilli && (weapon.usesBallistics || (owner && ctx.hasBallistics(owner)))
+    ? ctx.previousVelocity(target.id) : undefined;
   for (let i = 0; i < shots; i++) {
+    const totalTicks = travelTicks + i;
+    const targetX = velocity ? Math.max(0, Math.min(ctx.nav.width * MILLI_TILE - 1, aim.x + velocity.vx * totalTicks)) : aim.x;
+    const targetY = velocity ? Math.max(0, Math.min(ctx.nav.height * MILLI_TILE - 1, aim.y + velocity.vy * totalTicks)) : aim.y;
     const shot: CombatProjectile = {
       id: ctx.nextProjectileId(), ownerId: attacker.ownerId, sourceEntityId: attacker.id, targetEntityId: target?.id, kind,
       x: attacker.x, y: attacker.y, z: attacker.z + 900, startX: attacker.x, startY: attacker.y, startZ: attacker.z + 900,
-      targetX: aim.x, targetY: aim.y, targetZ: target ? target.z + 400 : elevationAt(ctx, aim) * 750,
-      arcHeightMilli: weapon.projectileArcHeightMilli, elapsedTicks: 0, totalTicks: travelTicks + i,
+      targetX, targetY, targetZ: target ? target.z + 400 : elevationAt(ctx, aim) * 750,
+      arcHeightMilli: weapon.projectileArcHeightMilli, elapsedTicks: 0, totalTicks,
       splashRadiusMilli: weapon.splashRadiusMilli, friendlyFire: weapon.friendlyFire, damageByClass: { ...damage }, sourceElevation,
       chargeBonus: i === 0 ? chargeBonus : 0,
     };
@@ -385,6 +401,8 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, frame
     if (owner && getStance(owner, target.ownerId) === 'ally') return;
     const def = ctx.getDef(target);
     if (!def.health) return;
+    if (def.locomotion && (target.x - proj.targetX) ** 2 + (target.y - proj.targetY) ** 2 >
+        ((def.footprint.radiusMilli ?? 300) + 650) ** 2) return;
     const dmg = damageAtTarget(ctx, target, def, proj.damageByClass, proj.sourceElevation);
     const angle = incomingAngle(target, { x: proj.startX, y: proj.startY });
     dealDamage(ctx, frame, target,
@@ -509,6 +527,10 @@ export function lastCombatTick(entity: SimEntity): number | undefined {
 
 export function hashCombatMotion(h: StateHasher, e: SimEntity): void {
   h.writeInt(lastCombatTick(e) ?? -1);
+  if (e.siegeDeployment) {
+    h.writeString(e.siegeDeployment);
+    h.writeInt(e.siegeTransitionTick ?? -1);
+  }
   const m = motion.get(e);
   if (!m) return;
   h.writeInt(m.x);
@@ -588,8 +610,20 @@ function rangedHighGround(ctx: CombatContext, attacker: SimEntity, target: Vec2i
   return hill + (attacker.mountedOnWallId !== undefined ? 1000 : 0);
 }
 
+function distanceFromStructureSq(attacker: Vec2i, footprint: EntityDef['footprint'], target: Vec2i,
+                                 targetFootprint?: EntityDef['footprint']): number {
+  const grid = targetFootprint?.shape === 'grid';
+  const halfX = ((footprint.tilesX ?? 1) + (grid ? targetFootprint.tilesX ?? 1 : 0)) * (MILLI_TILE / 2);
+  const halfY = ((footprint.tilesY ?? 1) + (grid ? targetFootprint.tilesY ?? 1 : 0)) * (MILLI_TILE / 2);
+  return Math.max(0, Math.abs(attacker.x - target.x) - halfX) ** 2 + Math.max(0, Math.abs(attacker.y - target.y) - halfY) ** 2;
+}
+
 function inStrikeRange(ctx: CombatContext, attacker: SimEntity, aDef: EntityDef, target: Vec2i, def: EntityDef, weapon: WeaponDef): boolean {
   const highGround = rangedHighGround(ctx, attacker, target, weapon);
+  if (aDef.footprint.shape === 'grid' && weapon.maxRangeMilli <= 4000) {
+    const range = weapon.maxRangeMilli + highGround + (def.footprint.shape === 'grid' ? 0 : hullSeparationRadius(def));
+    return distanceFromStructureSq(attacker, aDef.footprint, target, def.footprint) <= range ** 2;
+  }
   if (def.footprint.shape === 'grid') {
     return inBuildingStrikeRange(attacker, target, def.footprint, weapon, aDef.footprint.radiusMilli ?? 300, highGround);
   }
@@ -637,12 +671,14 @@ function findNearestEnemy(
   owner: SimPlayerState, weapon: WeaponDef, canChase: boolean,
 ): SimEntity | undefined {
   let best: SimEntity | undefined;
-  const aggro = aDef.combat!.aggroRangeMilli;
+  const aggro = Math.max(aDef.combat!.aggroRangeMilli, weapon.maxRangeMilli);
   const radius = aggro + (weapon.projectileSpeedMilliPerTick > 0 ?
     (Number(elevationAt(ctx, attacker) > 0) + Number(attacker.mountedOnWallId !== undefined)) * 1000 : 0);
+  const grid = aDef.footprint.shape === 'grid';
+  const sourceExtent = grid ? ((aDef.footprint.tilesX ?? 1) + (aDef.footprint.tilesY ?? 1)) * (MILLI_TILE / 2) : 0;
   let bestSq = radius ** 2;
-  for (const candidate of frame.nearbyEnemies(owner, attacker.x, attacker.y, radius)) {
-    const d2 = distanceSquared(attacker, candidate);
+  for (const candidate of frame.nearbyEnemies(owner, attacker.x, attacker.y, radius + sourceExtent)) {
+    const d2 = grid ? distanceFromStructureSq(attacker, aDef.footprint, candidate) : distanceSquared(attacker, candidate);
     // Factions and newly ejected occupants may be visited out of entity-ID order.
     if (d2 > bestSq || (d2 === bestSq && best && !firstAtEqualDistance(candidate, best, weapon))) continue;
     if (d2 > aggro ** 2 && d2 > (aggro + rangedHighGround(ctx, attacker, candidate, weapon)) ** 2) continue;
@@ -652,7 +688,7 @@ function findNearestEnemy(
   }
   for (const animal of frame.wildlifeThreats) {
     if (animal.hp <= 0) continue;
-    const d2 = distanceSquared(attacker, animal);
+    const d2 = grid ? distanceFromStructureSq(attacker, aDef.footprint, animal) : distanceSquared(attacker, animal);
     if (d2 > bestSq || (d2 === bestSq && best && animal.id >= best.id)) continue;
     if (d2 > aggro ** 2 && d2 > (aggro + rangedHighGround(ctx, attacker, animal, weapon)) ** 2) continue;
     if (!canTarget(ctx, frame, attacker, animal, aDef, owner, weapon, canChase)) continue;
@@ -669,8 +705,9 @@ function nearestTurretTarget(ctx: CombatContext, frame: CombatFrame, building: S
   const radius = def.footprint.radiusMilli ?? 300;
   const reach = Math.max(buildingStrikeReach(weapon, radius, high),
     weapon.maxRangeMilli + high + hullSeparationRadius(def) - radius);
+  const sourceExtent = Math.max(def.footprint.tilesX ?? 1, def.footprint.tilesY ?? 1) * (MILLI_TILE / 2);
   const counters: Damage = weapon.damageByClass;
-  for (const id of frame.turretCandidates(building.x, building.y, reach)) {
+  for (const id of frame.turretCandidates(building.x, building.y, reach + sourceExtent)) {
     const candidate = ctx.entities.get(id)!;
     const defender = ctx.players.get(candidate.ownerId);
     if (!defender || !isHostile(owner, defender) || !canTarget(ctx, frame, building, candidate, def, owner, weapon, false)) continue;
@@ -681,6 +718,8 @@ function nearestTurretTarget(ctx: CombatContext, frame: CombatFrame, building: S
         priority = Math.max(priority, counters[tag]!);
       }
     }
+    // A bombardment turret counters siege and armed units before spending its shot on an undefended house.
+    if (counters.building && targetDef.kind === 'building' && !targetDef.combat && !candidate.turretUpgrade) priority = -1;
     const distance = distanceSquared(building, candidate);
     if (priority < bestPriority || (priority === bestPriority &&
         (distance > bestDistance || (distance === bestDistance && best && candidate.id > best.id)))) continue;

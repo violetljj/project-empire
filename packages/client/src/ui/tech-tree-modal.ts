@@ -160,7 +160,9 @@ export class TechTreeModal {
     sites: ReadonlyMap<string, TrainingSite[]>): MatrixRow[] {
     const branches: Array<[string, string[]]> = [
       ['城镇 · 商贸', ['town_center', 'house', 'market', 'guild_hall', 'treasury_vault']],
-      ['时代 · 地标', ['landmark_feudal_eco', 'landmark_feudal_mil', 'landmark_castle_eco', 'landmark_castle_mil', 'landmark_imperial_eco', 'landmark_imperial_mil']],
+      ['封建 · 地标', ['landmark_feudal_eco', 'landmark_feudal_mil']],
+      ['城堡 · 地标', ['landmark_castle_eco', 'landmark_castle_mil']],
+      ['帝王 · 地标', ['landmark_imperial_eco', 'landmark_imperial_mil']],
       ['农业 · 林业', ['mill', 'farm', 'granary', 'lumber_camp']],
       ['矿业', ['mining_camp']],
       ['步兵 · 兵营', ['barracks', 'war_camp']],
@@ -170,7 +172,8 @@ export class TechTreeModal {
       ['学术 · 信仰', ['university', 'monastery']],
       ['火药 · 攻城', ['arsenal', 'siege_workshop']],
       ['水师 · 船坞', ['dock', 'harbor_fort']],
-      ['城防 · 工事', ['outpost', 'palisade_wall', 'palisade_gate', 'watch_tower', 'stone_wall', 'stone_gate', 'keep_tower', 'stone_bastion', 'castle', 'wonder']],
+      ['城墙 · 箭塔', ['field_stakes', 'outpost', 'palisade_wall', 'palisade_gate', 'watch_tower', 'stone_wall', 'stone_gate', 'keep_tower']],
+      ['城堡 · 棱堡', ['castle', 'stone_bastion', 'wonder']],
     ];
     for (const id of uniqueBuildingsOf(civ)) branches.push([this.registry.getEntity(id).displayName, [id]]);
     const rows: MatrixRow[] = [{
@@ -189,6 +192,7 @@ export class TechTreeModal {
       rows.push({ label, items: ids.map(id => ({ kind: 'entity', id })) });
       for (const id of ids) coreBuildings.add(id);
     }
+    const rowsByHost = new Map<string, MatrixRow>();
     for (const [label, ids] of branches) {
       const buildings = ids.map(id => this.registry.entities.get(id)).filter((b): b is EntityDef => !!b && !foreign.has(b.id));
       const items: MatrixRow['items'] = buildings.filter(b => !coreBuildings.has(b.id)).map(b => ({ kind: 'entity', id: b.id }));
@@ -196,10 +200,16 @@ export class TechTreeModal {
         const origin = origins.find(site => ids.includes(site.id));
         if (origin) items.push({ kind: 'entity', id, age: origin.age });
       }
-      for (const tech of this.registry.techs.values()) {
-        if (!foreign.has(tech.id) && buildings.some(b => researchesAt(tech, b, civ))) items.push({ kind: 'tech', id: tech.id });
-      }
-      rows.push({ label, items });
+      const row = { label, items };
+      rows.push(row);
+      for (const b of buildings) rowsByHost.set(b.id, row);
+    }
+    for (const tech of this.registry.techs.values()) {
+      if (foreign.has(tech.id) || civ.uniqueTechIds.includes(tech.id)) continue;
+      const hosts = tech.researchedAtIds.filter(id => rowsByHost.has(id));
+      const host = hosts.find(id => !civ.disabledEntityIds.includes(id)) ?? hosts[0]
+        ?? [...rowsByHost.keys()].find(id => this.registry.getEntity(id).production?.researchableIds.includes(tech.id));
+      if (host) rowsByHost.get(host)!.items.push({ kind: 'tech', id: tech.id });
     }
     return rows;
   }
@@ -276,7 +286,7 @@ export class TechTreeModal {
         badge.classList.toggle('tt-locked', !banned && !!lock);
         card.classList.toggle('node-queued', !!queued && !done);
         card.classList.toggle('node-done', done);
-        card.title = banned ? status : lock || status || ageNeed;
+        card.dataset.status = banned ? status : lock || status || ageNeed;
       }
     }
     this.refreshInspector?.();
@@ -333,7 +343,7 @@ export class TechTreeModal {
                       ? 'node-bld'
                       : 'node-unit';
                 return `
-                  <button type="button" class="tt-card ${cls}" data-kind="entity" data-category="${def.kind}" data-search="${escapeAttr(def.displayName + ' ' + this.entitySummary(def))}" data-id="${def.id}" data-disabled="${disabled ? '1' : '0'}">
+                  <button type="button" class="tt-card ${cls}" data-kind="entity" data-category="${def.kind}" data-search="${escapeAttr(def.displayName + ' ' + this.entitySummary(def))}" data-tip-title="${escapeAttr(def.displayName)}" data-id="${def.id}" data-disabled="${disabled ? '1' : '0'}">
                     ${icon ? `<img class="tt-mini-icon" src="${icon}" alt="" />` : hudIcon(def.kind === 'building' ? 'home' : 'sword')}
                     <div class="tt-card-body">
                       <span class="tt-card-name">${def.displayName}</span>
@@ -356,7 +366,7 @@ export class TechTreeModal {
                   { registry: this.registry, assets: this.assets });
                 const cls = disabled ? 'node-banned' : isUnique ? 'node-unique' : 'node-tech';
                 return `
-                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-category="tech" data-search="${escapeAttr(tech.displayName + ' ' + tech.description)}" data-domain="${domain}" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}">
+                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-category="tech" data-search="${escapeAttr(tech.displayName + ' ' + tech.description)}" data-tip-title="${escapeAttr(tech.displayName)}" data-domain="${domain}" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}">
                     ${productionIconMarkup(icon, 'tt-mini-icon')}
                     <div class="tt-card-body">
                       <span class="tt-card-name">${escapeAttr(cardName)}</span>
@@ -527,9 +537,10 @@ export class TechTreeModal {
         return;
       }
       // Leaving the matrix to press the disclosure must keep its pressed text node mounted.
-      if (paintedCard === card && paintedStatus === card.title) return;
+      const status = card.dataset.status ?? '';
+      if (paintedCard === card && paintedStatus === status) return;
       paintedCard = card;
-      paintedStatus = card.title;
+      paintedStatus = status;
       inspectorFold.removeAttribute('data-empty');
       foldControl.tabIndex = 0;
       const id = card.dataset.id!;
@@ -552,9 +563,11 @@ export class TechTreeModal {
       } else if (sites.has(id)) {
         conditions.push('训练于 ' + sites.get(id)!.map(site => site.name + '（' + this.registry.getAge(site.age).displayName + '）').join('、'));
       }
-      if (card.title) conditions.unshift(card.title);
+      if (status) conditions.unshift(status);
       const summary = tech?.description ?? this.entitySummary(entity!);
       const requirements = conditions.join(' · ');
+      card.dataset.tipMeta = [era, plainCost(def.cost), status].filter(Boolean).join(' · ');
+      card.dataset.tip = [summary, ...conditions.filter(line => line !== status)].filter(Boolean).join('\n');
       previewLine.innerHTML = `<strong>${escapeAttr(def.displayName)}</strong>
         <span class="tt-detail-cost" aria-label="花费">${costMarkup(def.cost)}</span>
         <span class="tt-detail-excerpt">${escapeAttr(summary)}</span>`;

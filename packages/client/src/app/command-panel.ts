@@ -4,12 +4,15 @@ import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
 import { bindProductionIconFallback } from '../ui/production-icon.js';
 import { clearCommandTiles, syncCommandStates, canAfford, formatCostHtml, COST_GLYPHS, type CommandButton } from './command-card.js';
+import { addCivicCommands, addTurretCommands } from '../ui/building-commands.js';
+import { disarmRemoval, removalArmed, removalCard, removalKey, sendVillagersToShelter } from '../ui/selection-orders.js';
+import { cancelLastProduction } from '../ui/queue-cancel.js';
 import { exclusiveChoices, exclusiveLock } from '../ui/exclusive-research.js';
 import { appendTradeCargo } from './trade-cargo.js';
 import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
 import { resetTrainingOrders, trainUnits } from './training-orders.js';
 import { cancelWallConstruction } from './battlefield-orders.js';
-import { BUILD_TABS, type BuildTab, canAttackGround, canBuildWith, game, getMarketFeePercent, registry, sendCommand, setAttackMoveMode, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
+import { BUILD_TABS, type BuildTab, canAttackGround, canBuildWith, game, registry, sendCommand, setAttackMoveMode, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
 
 const vilBuildTabsEl = document.getElementById('vil-build-tabs')!;
 const cmdStopBtn = document.getElementById('btn-cmd-stop') as HTMLButtonElement | null;
@@ -22,8 +25,6 @@ const futureButton = document.getElementById('cmd-future') as HTMLButtonElement;
 let activeStopHandler: (() => void) | null = null;
 let disclosureContext = '';
 let patrolUnits: number[] | null = null;
-let armedDemolishKey = '';
-let armedDemolishUntil = 0;
 
 bindProductionIconFallback(cmdGridEl);
 function showTacticalPage(): void {
@@ -62,6 +63,7 @@ export function resetCommandPanel(): void {
 }
 
 export function clearCommandSelection(): void {
+  disarmRemoval();
   if (patrolUnits && game.attackMoveMode) setAttackMoveMode(false);
   patrolUnits = null;
   if (game.attackOrder === 'land_transport' || game.attackOrder === 'set_rally') setAttackOrder(null);
@@ -109,12 +111,17 @@ export function bindBuildTabs(updateHud: () => void): void {
 }
 
 function addTrainingCommands(producers: EntityRenderState[], p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton): void {
-  const facilities = [...new Set(producers.map(p => p.defId))].map(id => registry.getEntity(id));
-  const [first] = facilities;
-  if (!first) return;
-  const listed = first.production?.trainableIds ?? [];
-  const trainableIds = first.tags.includes('castle') && !listed.includes(civ.uniqueUnitId) ? [civ.uniqueUnitId, ...listed] : listed;
-  const dock = facilities.every(b => b.tags.includes('dock'));
+  const yards = new Map<string, EntityRenderState[]>();
+  for (const producer of producers) {
+    const def = registry.getEntity(producer.defId);
+    const listed = def.production?.trainableIds ?? [];
+    const ids = def.tags.includes('castle') && !listed.includes(civ.uniqueUnitId) ? [civ.uniqueUnitId, ...listed] : listed;
+    for (const id of ids) {
+      const candidates = yards.get(id);
+      if (candidates) candidates.push(producer);
+      else yards.set(id, [producer]);
+    }
+  }
   const ownUnits = uniqueUnitsOf(civ);
   const age = AGE_ORDER.indexOf(p0.age);
   const researched = new Set(p0.researchedTechIds), branches = new Set(Object.values(p0.chosenAgeBranches ?? {}));
@@ -124,15 +131,17 @@ function addTrainingCommands(producers: EntityRenderState[], p0: PlayerHudState,
       if (item.kind === 'unit') queued.set(item.id, (queued.get(item.id) ?? 0) + 1);
     }
   }
-  for (const uId of trainableIds) {
+  for (const [uId, hosts] of yards) {
     if (civ.disabledEntityIds.includes(uId)) continue;
     const ownUnique = ownUnits.includes(uId);
     if (!ownUnique && uniqueUnitIds.has(uId)) continue;
-    if (!facilities.every(b => b.production?.trainableIds.includes(uId) || (b.tags.includes('castle') && uId === civ.uniqueUnitId))) continue;
     const uDef = registry.resolveEntityDef(uId, p0.civId, p0.age, researched, branches, p0.economicPolicyId, p0.doctrineId);
-    const early = age >= AGE_ORDER.indexOf('castle') && facilities.every(b => b.tags.includes('unique_building') && b.production?.trainableIds.includes(uId));
-    const locked = AGE_ORDER.indexOf(uDef.age) > age && !early;
-    if (locked && !dock) continue;
+    const eligible = AGE_ORDER.indexOf(uDef.age) <= age ? hosts : hosts.filter(host => {
+      const def = registry.getEntity(host.defId);
+      return age >= AGE_ORDER.indexOf('castle') && def.tags.includes('unique_building') && def.production?.trainableIds.includes(uId);
+    });
+    const locked = !eligible.length;
+    if (locked && !hosts.some(host => registry.getEntity(host.defId).tags.includes('dock'))) continue;
     const w = uDef.combat?.weapons[0];
     const attack = w
       ? Object.entries(w.damageByClass).map(([k, v]) => `${DAMAGE_ZH[k] ?? k} ${v}`).join(' / ')
@@ -155,18 +164,22 @@ function addTrainingCommands(producers: EntityRenderState[], p0: PlayerHudState,
       tooltipHtml: `<strong>${uDef.displayName}</strong>${ownUnique ? ' <span class="hl-purple">文明专属</span>' : ''}
         <div class="tip-stats">${stats.map(([k, v]) => `<span><small>${k}</small>${v}</span>`).join('')}</div>
         <div class="tip-desc">按住 Shift 一次训练 5 名。</div>`,
-      onClick: shift => trainUnits(producers, p0, uDef, shift ? 5 : 1),
+      onCancel: () => cancelLastProduction('unit', uId, new Set(hosts.map(p => p.id))),
+      onClick: shift => trainUnits(eligible, p0, uDef, shift ? 5 : 1),
     });
   }
 }
 
-function addResearchCommands(first: EntityRenderState, p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, choices: ReadonlyMap<string, TechDef>, ageIssue?: string): void {
-  const bDef = registry.getEntity(first.defId), dock = bDef.tags.includes('dock');
+function addResearchCommands(producers: EntityRenderState[], p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton, choices: ReadonlyMap<string, TechDef>, ageIssue?: string): void {
+  // One research order per technology, at the least loaded eligible building.
+  const byLoad = [...producers].sort((a, b) => (a.productionQueue?.length ?? 0) - (b.productionQueue?.length ?? 0) || a.id - b.id);
+  const first = byLoad[0]!, bDef = registry.getEntity(first.defId);
   const researched = new Set(p0.researchedTechIds);
-  const queuedTechs = new Set(first.productionQueue?.filter(job => job.kind === 'tech').map(job => job.id));
+  const queuedTechs = new Set(producers.flatMap(b => (b.productionQueue ?? []).filter(job => job.kind === 'tech').map(job => job.id)));
   // Research discounts depend on the player's current age, including for earlier techs.
   let researchCostMilli = 1000;
-  for (const hook of civ.hooks) {
+  const hooks = [...civ.hooks, ...[...registry.techs.values()].flatMap(t => researched.has(t.id) ? t.hooks : [])];
+  for (const hook of hooks) {
     const factor = hook.params[p0.age];
     if (hook.event === 'onAgeUp' && typeof factor === 'number') {
       researchCostMilli = Math.trunc(researchCostMilli * Math.round(factor * 1000) / 1000);
@@ -175,8 +188,12 @@ function addResearchCommands(first: EntityRenderState, p0: PlayerHudState, civ: 
   for (const tDef of registry.techs.values()) {
     const techId = tDef.id;
     const ownUnique = civ.uniqueTechIds.includes(techId);
-    if (!tDef.researchedAtIds.includes(first.defId) && !bDef.production?.researchableIds.includes(techId) &&
-      !(ownUnique && bDef.tags.includes('castle'))) continue;
+    const host = byLoad.find(b => {
+      const def = registry.getEntity(b.defId);
+      return tDef.researchedAtIds.includes(b.defId) || def.production?.researchableIds.includes(techId) || (ownUnique && def.tags.includes('castle'));
+    });
+    if (!host) continue;
+    const dock = registry.getEntity(host.defId).tags.includes('dock');
     if (uniqueTechIds.has(techId) && !ownUnique) continue;
     if (civ.disabledTechIds.includes(techId) || (researched.has(techId) && !tDef.exclusiveGroup && !dock)) continue;
     if (tDef.displayNameOverrides && Object.keys(tDef.displayNameOverrides).every(id => civ.disabledEntityIds.includes(id))) continue;
@@ -200,13 +217,14 @@ function addResearchCommands(first: EntityRenderState, p0: PlayerHudState, civ: 
       specialization: !!tDef.exclusiveGroup, disabled: !!(requiredAge || status), requiredAge, status, reason: lock || prereqDesc || undefined,
       tooltipHtml: `<strong>${tDef.displayName}</strong><div class="tip-desc">${lock || `${prereqDesc}${tDef.description}`}</div>`,
       onClick: () => {
-        sound.playSelectBuilding(first.defId, bDef?.tags);
-        sendCommand({ type: 'research', playerId: p0.playerId, buildingId: first.id, techId });
+        if (!canAfford(p0.resources, cost)) { sound.playError(); showToast('研究资源不足', 'warn'); return; }
+        sound.playSelectBuilding(host.defId, registry.getEntity(host.defId).tags);
+        sendCommand({ type: 'research', playerId: p0.playerId, buildingId: host.id, techId });
       },
     });
   }
 
-  if (bDef?.production?.canAdvanceAge) {
+  if (producers.length === 1 && bDef.production?.canAdvanceAge) {
     const nextAgeIdx = AGE_ORDER.indexOf(p0.age) + 1;
     const nextAge = AGE_ORDER[nextAgeIdx];
     if (nextAge) {
@@ -308,96 +326,6 @@ function addVillagerCommands(sel: EntityRenderState[], p0: PlayerHudState, civ: 
   activeStopHandler = stopAction;
 }
 
-function addCivicCommands(building: EntityRenderState, p0: PlayerHudState, add: AddButton): void {
-  const def = registry.getEntity(building.defId);
-  if (def.id === 'stone_wall' && building.garrisonCount) {
-    add({ title: '撤离城墙', status: `${building.garrisonCount} 人下墙`, costHtml: `城垛上的 ${building.garrisonCount} 名弓手下墙`, fallbackIconKey: 'shield',
-      onClick: () => sendCommand({ type: 'ungarrison', playerId: p0.playerId, buildingId: building.id }) });
-  }
-  if (def.tags.includes('town_center')) {
-    add({ id: 'town-bell', title: building.townBellActive ? '解除复工' : '警钟避难', active: !!building.townBellActive,
-      status: building.townBellActive ? '避难中' : '召回村民',
-      costHtml: '召集附近村民在城镇中心避难，解除后恢复原工作', fallbackIconKey: 'idle',
-      onClick: () => {
-        sendCommand({ type: 'town_bell', playerId: game.localPlayerId, buildingId: building.id, ring: !building.townBellActive });
-        sound.playTownBell();
-      },
-    });
-  }
-  if (def.resourceNode?.isFarm || ['mill', 'granary', 'ovoo_pasture'].includes(def.id)) {
-    add({ title: '农田自动续耕', active: !!p0.autoReseedFarms, fallbackIconKey: 'food',
-      status: p0.autoReseedFarms ? '已开启' : '未开启',
-      costHtml: p0.autoReseedFarms ? '已开启，点击关闭' : '耗尽时按农田造价扣木续种，点击开启',
-      onClick: () => sendCommand({ type: 'toggle_auto_reseed', playerId: game.localPlayerId, enabled: !p0.autoReseedFarms }),
-    });
-  }
-  if (def.footprint.isGate) {
-    add({ id: 'gate-lock', title: building.gateLocked ? '解锁城门' : '锁定城门', active: !!building.gateLocked,
-      status: building.gateLocked ? '已锁定' : '可通行',
-      fallbackIconKey: 'shield', costHtml: building.gateLocked ? '恢复友军通行' : '关门并禁止所有地面单位通行',
-      onClick: () => {
-        sendCommand({ type: 'toggle_gate_lock', playerId: game.localPlayerId, buildingId: building.id, locked: !building.gateLocked });
-        sound.playGateToggle();
-      },
-    });
-  }
-  const prices = game.latestSnapshot?.marketPrices;
-  if (!def.tags.includes('market') || !prices) return;
-  const fee = getMarketFeePercent(p0);
-  for (const [resource, glyph] of COST_GLYPHS) {
-    if (resource === 'gold') continue;
-    for (const action of ['buy', 'sell'] as const) {
-      const buying = action === 'buy';
-      const gold = buying ? prices[resource] : Math.floor(prices[resource] * (100 - fee) / 100);
-      const affordable = buying ? p0.resources.gold >= gold : p0.resources[resource] >= 100;
-      const label = `${buying ? '买' : '卖'}100${glyph}`;
-      add({ title: `${label}（${gold}金）`, shortTitle: label, affordable, fallbackIconKey: resource,
-        costHtml: `<span class="cost-item" data-resource="gold">${gold}<i class="r-gold">金</i></span>`,
-        costLabel: buying ? '支付' : `实收 · 费率 ${fee}%`,
-        onClick: () => {
-          if (!affordable) { sound.playError(); showToast('库存不足，无法完成这笔交易', 'warn'); return; }
-          sendCommand({ type: 'market_trade', playerId: game.localPlayerId, action, resource, amount: 100 });
-          sound.playTributeCoins();
-        },
-      });
-    }
-  }
-}
-
-const turretQueueId = (id: string) => `turret:${id}`;
-
-function addTurretCommands(building: EntityRenderState, player: PlayerHudState, add: AddButton): void {
-  const tags = registry.getEntity(building.defId).tags;
-  const installed = building.turretUpgrade;
-  const pending = building.pendingTurretUpgrade;
-  const chosen = pending ?? installed;
-  const age = AGE_ORDER.indexOf(player.age);
-  for (const turret of registry.turretUpgrades.values()) {
-    if (chosen ? turret.id !== chosen : !turret.applicableTags.some(tag => tags.includes(tag))) continue;
-    const unlocked = age >= AGE_ORDER.indexOf(turret.minAge);
-    const ageName = registry.getAge(turret.minAge).displayName;
-    const affordable = canAfford(player.resources, turret.cost);
-    const costNote = COST_GLYPHS.filter(([kind]) => turret.cost[kind] > 0)
-      .map(([kind, glyph]) => `${turret.cost[kind]}${glyph}`).join(' / ');
-    const reason = !unlocked ? `${ageName}解锁 · ${costNote}` : !affordable ? `资源不足 · ${costNote}` : undefined;
-    add({
-      id: turretQueueId(turret.id), title: chosen ? turret.displayName : `安装 ${turret.displayName}`,
-      shortTitle: turret.displayName,
-      subject: { kind: 'turret', id: turret.id },
-      costHtml: formatCostHtml(turret.cost, player.resources),
-      affordable: chosen ? undefined : affordable,
-      active: chosen ? true : undefined,
-      disabled: !!chosen || !unlocked || !affordable,
-      status: pending ? '安装中' : installed ? '已安装' : undefined,
-      requiredAge: !chosen && !unlocked ? ageName : undefined,
-      reason: chosen ? undefined : reason,
-      tooltipHtml: `<strong>${turret.displayName}</strong><div class="tip-desc">${turret.description}</div>
-        <div class="tip-desc">${ageName}解锁 · 每座建筑限装一项 · ${Math.ceil(turret.researchTicks / SIM_TPS)} 秒</div>`,
-      onClick: () => sendCommand({ type: 'upgrade_turret', playerId: player.playerId, buildingId: building.id, turretId: turret.id }),
-    });
-  }
-}
-
 const stances = [
   { id: 'aggressive', name: '主动进攻', icon: 'sword', hint: '主动接敌并追击' },
   { id: 'defensive', name: '防御反击', icon: 'shield', hint: '警戒附近敌人，接敌反击' },
@@ -455,7 +383,7 @@ function addCombatOrders(sel: EntityRenderState[], add: AddButton, updateHud: ()
       entityIds: units.map(e => e.id), stance: next.id, queued: true }),
   });
   if (!units.some(e => !!registry.getEntity(e.defId).locomotion)) return;
-  add({ id: 'patrol', group: '部队阵形', title: '巡逻往返', explicitKey: 'P', fallbackIconKey: 'compass',
+  add({ id: 'patrol', group: '部队阵形', title: '巡逻往返', explicitKey: 'J', fallbackIconKey: 'compass',
     active: pickingPatrol(), costHtml: '左键指定折返点，沿途接敌，返回当前集结位置后结束。右键或 Esc 取消。',
     onClick: () => {
       patrolUnits = pickingPatrol() ? null : units.filter(e => !!registry.getEntity(e.defId).locomotion).map(e => e.id);
@@ -562,6 +490,7 @@ export function renderCommandButtons(
   if (game.attackOrder === 'land_transport' && (sel.length !== 1 || first?.ownerId !== p0.playerId ||
       !first.garrisonCount || !registry.getEntity(first.defId).tags.includes('transport'))) setAttackOrder(null);
   if (!first || first.ownerId !== game.localPlayerId) {
+    disarmRemoval();
     commandPanelEl.hidden = true;
     ordersDockEl.classList.remove('production-orders');
     disclosureContext = '';
@@ -602,10 +531,10 @@ export function renderCommandButtons(
   const resKey = [p0.resources.food, p0.resources.wood, p0.resources.gold, p0.resources.stone].join('/');
   const queueKey = buildings ? sel.map(e => e.productionQueue?.map(q => q.id).join(',') ?? '').join('|') : '';
   const prices = game.latestSnapshot?.marketPrices;
-  const choices = isSingleBuilding ? exclusiveChoices(registry, p0, game.latestSnapshot?.entities ?? []) : undefined;
+  const choices = buildings ? exclusiveChoices(registry, p0, game.latestSnapshot?.entities ?? []) : undefined;
   const rallyStatus = !rallyBuildings.length ? undefined : game.attackOrder === 'set_rally' ? '选择目标'
     : rallyBuildings.every(e => e.rallyX !== undefined && e.rallyY !== undefined) ? '已设集结' : '右键直设';
-  const civicKey = [rallyStatus, first.townBellActive, first.gateLocked, first.turretUpgrade, first.pendingTurretUpgrade,
+  const civicKey = [rallyStatus, sel.map(e => [!!e.townBellActive, !!e.gateLocked, e.turretUpgrade, e.pendingTurretUpgrade].join(',')).join('|'),
     p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone,
     ...(choices ? [...choices.values()].map(tech => tech.id) : [])].join('/');
   const nextAge = AGE_ORDER[AGE_ORDER.indexOf(p0.age) + 1];
@@ -613,15 +542,15 @@ export function renderCommandButtons(
     ? ageAdvanceIssue(first.id, nextAge) : undefined;
   const selectionKey = sel.map(e => [e.id, e.defId, e.ownerId, e.stance, e.action === 'dead', e.activeAbility?.id, seconds(e.activeAbility?.remainingTicks),
     seconds(e.abilityCooldownTicks), e.garrisonCount, e.tradeCargoResource].join('/')).join(',');
-  const demolishIdKey = allOwnBuildings ? sel.map(e => e.id).sort((a, b) => a - b).join(',') : '';
-  const demolishArmed = !!demolishIdKey && armedDemolishKey === demolishIdKey && Date.now() < armedDemolishUntil;
+  const demolishIdKey = removalKey(sel);
+  const demolishArmed = removalArmed(demolishIdKey);
   const stateKey = `${selectionKey}:${buildings}:${allOwnBuildings}:${demolishArmed}:${game.villagerBuildTab}:${p0.civId}:${p0.age}:${p0.economicPolicyId}:${p0.doctrineId}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${game.attackMoveMode}:${Object.values(p0.chosenAgeBranches ?? {}).join(',')}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
   if (stateKey === lastStateKey) return;
   lastStateKey = stateKey;
 
   if (buildings && !isSingleBuilding) {
     const total = sel.reduce((n, e) => n + (e.productionQueue?.length ?? 0), 0);
-    commandTitleEl.textContent = `联合训练 · ${sel.length} 座 · 排队 ${total}`;
+    commandTitleEl.textContent = `联合指挥 · ${sel.length} 座 · 排队 ${total}`;
   } else commandTitleEl.textContent = isSingleBuilding || rallyStatus ? '' : allOwnBuildings ? '施工中建筑' : hasVillager ? '建造' : '战术指令';
 
   const abilities = abilityButtons(sel, p0.playerId);
@@ -629,47 +558,22 @@ export function renderCommandButtons(
   const cards: CommandButton[] = [];
   const addBtn: AddButton = data => { cards.push(data); };
   if (buildings) {
-    if (isSingleBuilding) addTurretCommands(first, p0, addBtn);
-    addTrainingCommands(sel, p0, civ, addBtn);
-    if (choices) {
-      addResearchCommands(first, p0, civ, addBtn, choices, ageIssue);
-      addCivicCommands(first, p0, addBtn);
-    }
+    const training: CommandButton[] = [];
+    addTrainingCommands(sel, p0, civ, card => training.push(card));
+    // Keep the first recruit and the garrison controls above large imperial research menus.
+    if (training[0]) addBtn(training[0]);
+    addCivicCommands(sel, p0, addBtn);
+    addTurretCommands(sel, p0, addBtn);
+    cards.push(...training.slice(1));
+    if (choices) addResearchCommands(sel, p0, civ, addBtn, choices, ageIssue);
   } else if (hasVillager) {
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
+    addBtn({ title: '就近避难', explicitKey: 'G', fallbackIconKey: 'shield', costHtml: '村民分别进入最近且有空位的己方建筑。',
+      onClick: () => sendVillagersToShelter(sel) });
   } else if (sel.some(e => e.kind === 'unit')) {
     addTacticalCommands(sel, addBtn, updateHud);
     addBuildCommands(infantrySites, p0, civ, card => addBtn({ ...card, group: '野战筑城',
       shortTitle: card.subject?.id === 'field_stakes' ? '拒马桩' : card.shortTitle }), updateHud);
-  }
-  if (allOwnBuildings && !game.readOnly && !game.matchEnded) {
-    const anyIncomplete = sel.some(e => (e.constructionProgress ?? 1) < 1);
-    const demolishTitle = demolishArmed ? '确认拆毁' : anyIncomplete ? '取消 / 拆毁' : '拆毁建筑';
-    addBtn({
-      id: 'demolish-building',
-      title: demolishTitle,
-      shortTitle: demolishTitle,
-      explicitKey: 'Del',
-      active: demolishArmed,
-      status: demolishArmed ? '再点拆毁' : anyIncomplete ? '退未建资源' : '立刻拆除',
-      costHtml: demolishArmed ? '再次点击立即拆毁所选己方建筑（驻军会安全撤出）' : '双击或按 Del 拆毁所选己方建筑（未建成按剩余进度退还资源）',
-      fallbackIconKey: 'stop',
-      onClick: () => {
-        if (armedDemolishKey === demolishIdKey && Date.now() < armedDemolishUntil) {
-          armedDemolishKey = '';
-          armedDemolishUntil = 0;
-          sendCommand({ type: 'delete_entity', playerId: game.localPlayerId, entityIds: sel.map(e => e.id) });
-          game.selectedIds.clear();
-          showToast(sel.length > 1 ? `已拆毁 ${sel.length} 座建筑` : '已拆毁建筑');
-          updateHud();
-        } else {
-          armedDemolishKey = demolishIdKey;
-          armedDemolishUntil = Date.now() + 3500;
-          showToast('再次点击「确认拆毁」或按 Del 立刻拆毁', 'warn');
-          updateHud();
-        }
-      },
-    });
   }
   if (rallyStatus) {
     // Keep the rally action beside the first order even on a dock with a long roster.
@@ -714,6 +618,9 @@ export function renderCommandButtons(
       if (!card.group || (cards.length > 10 && (card.id === 'patrol' || card.id === 'combat-stance'))) card.group = '行动指令';
     }
     cards.sort((a,b) => groups.indexOf(a.group!) - groups.indexOf(b.group!));
+  }
+  if (demolishIdKey) {
+    addBtn(removalCard(sel, demolishIdKey, () => { invalidateCommands(); updateHud(); }));
   }
   const townCenter = isSingleBuilding && registry.getEntity(first.defId).tags.includes('town_center');
   const paired = isSingleBuilding && cards.length >= 2 && cards.length <= 4;

@@ -4,12 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { culturalGenerator, groups, rosterGenerator, selectAssets } from './asset-catalogue.js';
+import { culturalArchitectureGenerator, culturalGenerator, groups, rosterGenerator, selectAssets } from './asset-catalogue.js';
 import { assetsDir, detectBlenderBinary, packageDir, previewsDir, renderHudIcons, runBlenderScript, runBlenderScriptAsync } from './blender-runtime.js';
 import { iconPath, portraitId } from './map-landmark-props.js';
 
 type Selection = ReturnType<typeof selectAssets>;
-const generatorsWithIcons = [culturalGenerator, rosterGenerator];
+const generatorsWithIcons = [culturalGenerator, rosterGenerator, culturalArchitectureGenerator];
 
 async function buildModels(bin: string, stage: string, recipes: Selection['recipes'], concurrency: number) {
   const jobs = new Map<string, Selection['recipes']>();

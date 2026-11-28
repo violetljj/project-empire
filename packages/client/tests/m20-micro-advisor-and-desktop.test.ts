@@ -102,7 +102,7 @@ it('cycles all four stances and issues an outbound and queued return patrol from
   const snapshot = game.latestSnapshot = sim.getRenderSnapshot(0);
   const troops = snapshot.entities.filter(e => game.selectedIds.has(e.id));
   renderCommandButtons(troops, snapshot.players[0]!, () => {});
-  const patrol = node('command-grid').children.find(el => el.getAttribute('aria-keyshortcuts') === 'P');
+  const patrol = node('command-grid').children.find(el => el.getAttribute('aria-keyshortcuts') === 'J');
   expect(patrol?.getAttribute('aria-label')).toContain('巡逻');
   patrol!.dispatchEvent(new Event('click'));
   const home = {

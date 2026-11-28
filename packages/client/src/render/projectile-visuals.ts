@@ -78,7 +78,7 @@ export class ProjectileVisuals {
       new THREE.MeshStandardMaterial({ color: 0xd9e7ef, metalness: .70, roughness: .25 })));
     this.bolt.add(new THREE.Mesh(new THREE.ConeGeometry(.054, .60, 5).rotateZ(Math.PI).translate(0, -.70, 0),
       new THREE.MeshBasicMaterial({ color: 0xcae9fa, transparent: true, opacity: .52, depthWrite: false })));
-    for (const template of [this.arrow, this.spear, this.bolt, this.cannonball]) template.traverse(part => {
+    for (const template of [this.arrow, this.spear, this.boulder, this.bolt, this.cannonball]) template.traverse(part => {
       if (part instanceof THREE.Mesh) maskByVision(part.material);
     });
   }

@@ -11,6 +11,8 @@ export const BELL: readonly Mode[] = [
 // A unit-amplitude input spans three soft-knee widths at maximum drive.
 const IMPACT_CURVE = Float32Array.from({ length: 513 }, (_, i) => Math.tanh((i - 256) * 3 / 256));
 const VOWEL_FORMANTS = [[440, 590, 1], [1240, 940, 0.48]] as const;
+export const MAX_FOLEY_SOURCES = 48;
+const FIELD_CUE = /^(?:hit-|release-|work-|unit-fall|bridge-step|deposit|matchlock|cannon-blast|greek_fire|water_hit|raft_blast|petard|tree-fall|building-collapse)/;
 
 function variation(): number {
   return 0.94 + Math.random() * 0.12;
@@ -18,7 +20,8 @@ function variation(): number {
 
 /** One placement per gesture keeps the harmonics of a hoof, blade or bell together. */
 export class FoleyVoices {
-  private gesture?: { pan: StereoPannerNode; gain: number; sources: number };
+  private gesture?: { pan: StereoPannerNode; gain: number; sources: number; limit: number };
+  private readonly active = new Map<() => void, number>();
   private readonly noise: AudioBuffer;
   private readonly hornWave: PeriodicWave;
   private readonly nextCue = new Map<string, number>();
@@ -31,15 +34,21 @@ export class FoleyVoices {
     this.hornWave = ctx.createPeriodicWave(new Float32Array(harmonics.length), harmonics);
   }
 
+  get pressure(): number { return this.active.size; }
+
   protected cue(key: string, interval: number, play: (time: number, pitch: number) => void,
                 pan = (Math.random() - 0.5) * 0.32, gain = 1): void {
     const now = this.ctx.currentTime;
     if (gain <= 0 || now < (this.nextCue.get(key) ?? 0)) return;
     this.nextCue.set(key, now + interval);
+    // onended runs on the main thread and may lag behind the audio clock during a battle.
+    for (const [release, end] of this.active) if (end <= now) release();
+    const limit = FIELD_CUE.test(key) ? MAX_FOLEY_SOURCES - 12 : MAX_FOLEY_SOURCES;
+    if (this.active.size >= limit) return;
     const placement = this.ctx.createStereoPanner();
     placement.pan.value = Math.max(-1, Math.min(1, pan));
     placement.connect(this.output);
-    const gesture = { pan: placement, gain: Math.min(1, gain), sources: 0 };
+    const gesture = { pan: placement, gain: Math.min(1, gain), sources: 0, limit };
     this.gesture = gesture;
     try {
       play(now + 0.004, variation());
@@ -65,16 +74,24 @@ export class FoleyVoices {
       output.connect(amp);
     } else source.connect(amp);
     amp.connect(gesture.pan);
-    source.onended = () => {
+    const release = () => {
+      if (!this.active.delete(release)) return;
+      source.onended = null;
       source.disconnect();
       input?.disconnect();
       if (output !== input) output?.disconnect();
       amp.disconnect();
       if (--gesture.sources === 0) gesture.pan.disconnect();
     };
+    this.active.set(release, time + life + .006);
+    source.onended = release;
   }
 
+  // Check before allocating: each source owns up to three DSP nodes and shares one gesture panner.
+  private hasRoom(): boolean { return this.gesture !== undefined && this.active.size < this.gesture.limit; }
+
   tone(time: number, hz: number, life: number, level: number, endHz = hz): void {
+    if (!this.hasRoom()) return;
     const osc = this.ctx.createOscillator();
     osc.frequency.setValueAtTime(hz, time);
     if (endHz !== hz) osc.frequency.exponentialRampToValueAtTime(endHz, time + life * 0.8);
@@ -84,6 +101,7 @@ export class FoleyVoices {
   }
 
   impact(time: number, hz: number, endHz: number, life: number, level: number, drive = 2): void {
+    if (!this.hasRoom()) return;
     const core = this.ctx.createOscillator();
     core.frequency.setValueAtTime(hz, time);
     core.frequency.exponentialRampToValueAtTime(endHz, time + life * 0.65);
@@ -100,6 +118,7 @@ export class FoleyVoices {
 
   chantVoice(time: number, hz: number, life: number, level: number): void {
     for (const [open, closed, strength] of VOWEL_FORMANTS) {
+      if (!this.hasRoom()) return;
       const throat = this.ctx.createOscillator();
       throat.type = 'sawtooth';
       throat.frequency.setValueAtTime(hz * 0.992, time);
@@ -122,6 +141,7 @@ export class FoleyVoices {
 
   friction(time: number, life: number, startHz: number, endHz: number, level: number,
                    type: BiquadFilterType = 'bandpass', attack = 0.003): void {
+    if (!this.hasRoom()) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noise;
     const filter = this.ctx.createBiquadFilter();
@@ -148,6 +168,7 @@ export class FoleyVoices {
   }
 
   horn(time: number, hz: number, life: number, level: number): void {
+    if (!this.hasRoom()) return;
     const reed = this.ctx.createOscillator();
     reed.setPeriodicWave(this.hornWave);
     reed.frequency.setValueAtTime(hz * 0.97, time);

@@ -20,6 +20,7 @@ function relief(board: RmsBoard, t: number): number {
  * within the solver's existing economic distance bands. Dirt is also the road material. */
 export function habitatScore(board: RmsBoard, id: string, t: number): number {
   const { terrain, elevation, width } = board.map;
+  if (t < 0 || t >= terrain.length) return -1;
   const ground = terrain[t];
   if (!ground || ground === 'dirt' || ground === 'shallow_water' || ground === 'deep_water') return -1;
   const green = fertile(ground);
@@ -28,7 +29,7 @@ export function habitatScore(board: RmsBoard, id: string, t: number): number {
     if (ground === 'rock') return 6;
     const x = t % width;
     const seam = x > 0 && terrain[t-1] === 'rock' || x+1 < width && terrain[t+1] === 'rock' ||
-      terrain[t-width] === 'rock' || terrain[t+width] === 'rock';
+      t >= width && terrain[t-width] === 'rock' || t+width < terrain.length && terrain[t+width] === 'rock';
     return seam ? 5 : elevation[t]! > 1 || relief(board, t) === 1 ? 3 : 1;
   }
   if (trees.has(id)) {
@@ -51,6 +52,7 @@ export function habitatScore(board: RmsBoard, id: string, t: number): number {
 /** Guaranteed village patches may establish pasture or a woodlot on dry soil.
  * They never reclaim water, grade a cliff, or interrupt a surveyed road. */
 export function canSettle(board: RmsBoard, id: string, t: number): boolean {
+  if (t < 0 || t >= board.map.terrain.length) return false;
   const ground = board.map.terrain[t];
   if (!ground || ground === 'dirt' || ground === 'deep_water' || ground === 'shallow_water') return false;
   if (id === 'berry_bush') return relief(board, t) === 0;

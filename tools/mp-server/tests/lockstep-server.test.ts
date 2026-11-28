@@ -219,6 +219,55 @@ function expectDenied(sender: ReturnType<typeof peer>, msg: ClientNetMessage, co
   expect(sender.last('error').code).toBe(code);
 }
 
+it('keeps a disconnected seat reclaimable until settlement, then stops all turn and handoff timers', () => {
+  vi.useFakeTimers();
+  try {
+    const { host, guest, manager, roomCode, start } = lobby();
+    start();
+    const token = guest.last('match_started').reconnectToken!;
+    guest.disconnect();
+    host.receive(JSON.stringify({ type: 'match_finished' }));
+    expect(host.last('room_state').room.phase).toBe('playing');
+    const returned = peer(manager);
+    returned.receive(JSON.stringify({ ...entryMessage({ type: 'reconnect_room', roomCode, reconnectToken: token }), waitForOpening: true }));
+    expect(returned.last('reconnect_snapshot').room.phase).toBe('playing');
+    vi.advanceTimersByTime(3_000);
+    expect(returned.all('error')).toHaveLength(0);
+    returned.receive(JSON.stringify({ type: 'match_opening_ready' }));
+    returned.receive(JSON.stringify({ type: 'match_finished' }));
+    expect(host.last('room_state').room.phase).toBe('ended');
+    const turns = host.all('turn_bundle').length, handoffs = host.all('player_disconnected').length;
+    returned.disconnect();
+    vi.advanceTimersByTime(125_000);
+    expect(host.all('turn_bundle')).toHaveLength(turns);
+    expect(host.all('player_disconnected')).toHaveLength(handoffs);
+    expect(host.all('error')).toHaveLength(0);
+  } finally { vi.useRealTimers(); }
+});
+
+it('reports remaining grace independently to a returning seat and only publishes meaningful lobby latency changes', () => {
+  vi.useFakeTimers();
+  try {
+    const { host, guest, manager, roomCode, start } = lobby({}, 3);
+    const third = peer(manager);
+    third.send({ type: 'join_room', playerName: '  三号  ', roomCode });
+    expect(third.last('room_state').room.seats[2]?.name).toBe('三号');
+    third.send({ type: 'ping', sentAt: 0, rttMs: 57 });
+    const states = host.all('room_state').length;
+    third.send({ type: 'ping', sentAt: 2, rttMs: 56 });
+    expect(host.all('room_state')).toHaveLength(states);
+    third.send({ type: 'update_seat', seatIndex: 2, ready: true });
+    start();
+    const token = third.last('match_started').reconnectToken!;
+    guest.disconnect();
+    vi.advanceTimersByTime(8000);
+    third.disconnect();
+    const back = peer(manager);
+    back.send({ type: 'reconnect_room', roomCode, reconnectToken: token });
+    expect(back.last('player_disconnected')).toMatchObject({ seatIndex: 1, graceRemainingMs: 22_000 });
+  } finally { vi.useRealTimers(); }
+});
+
 it('enforces host-only lobby settings, team locking, ready resets, seat resizing, host transfer and kicking', () => {
   const { host, guest, manager, roomCode } = lobby({}, 3);
   const oldToken = guest.last('room_state').reconnectToken!;

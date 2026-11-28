@@ -1,6 +1,6 @@
 import type { EntityDef } from '@empire/contracts';
 
-export type UnitFamily = 'infantry' | 'spear' | 'ranged' | 'cavalry' | 'siege' | 'villager' | 'cart' | 'support';
+export type UnitFamily = 'infantry' | 'spear' | 'ranged' | 'gunpowder' | 'cavalry' | 'siege' | 'villager' | 'cart' | 'support';
 export type Socket = 'body' | 'roof' | 'head' | 'back' | 'left' | 'right' | 'hand' | 'horseHead' | 'saddle' | 'waist';
 export type Ink = 'stone' | 'marble' | 'bronze' | 'steel' | 'gold' | 'iron' | 'lamp' | 'team' | 'leather';
 export type Shape = 'box' | 'orb' | 'spire' | 'shaft' | 'banner' | 'pennant' | 'cape' | 'eagle';
@@ -13,6 +13,7 @@ export function unitFamily(def: EntityDef): UnitFamily | undefined {
   if (tags.includes('trade')) return 'cart';
   if (tags.includes('villager')) return 'villager';
   if (tags.includes('siege')) return 'siege';
+  if (tags.includes('gunpowder') && !tags.includes('ship')) return 'gunpowder';
   // Horse archers and camel lancers keep their mount's barding.
   if (tags.includes('cavalry') || tags.includes('camel')) return 'cavalry';
   if (tags.includes('ranged') || tags.includes('archer')) return 'ranged';
@@ -77,6 +78,25 @@ function ranged(put: Stamp, tier: number): void {
     put('spire', 'leather', 0, .095, 0, .67, .42, .67, 'head', -.12);
     put('shaft', 'gold', 0, -.055, .022, .78, .075, .76, 'head');
     put('orb', 'team', .29, .29, -.10, .105, .61, .22, 'head', -.47);
+  }
+}
+
+function gunpowder(put: Stamp, tier: number): void {
+  // The cross-belt sits on the chest; the flattened flask and stopper hang at the hip.
+  put('box', 'leather', .02, -.32, .64, .16, 1.08, .07, 'back', -.59);
+  put('orb', 'bronze', -.43, -.16, .20, .35, .43, .17, 'waist', -.22);
+  put('shaft', 'leather', -.39, .054, .20, .11, .12, .10, 'waist', -.22);
+  put('orb', 'steel', 0, -.062, .01, .77, .33, .78, 'head');
+  if (tier === 1) return;
+  put('shaft', 'steel', 0, -.11, .018, .87, .07, .83, 'head');
+  for (let i = 0; i < 3; i++) {
+    put('shaft', 'bronze', .12-i*.12, -.24-i*.16, .71, .091, .18, .092, 'back', -.15);
+  }
+  put('cape', 'team', .22, -.04, -.06, .80, tier === 3 ? .76 : .52, .045, 'back', .13);
+  if (tier === 3) {
+    put('box', 'gold', .16, -.12, .71, .18, .12, .045, 'back', -.59);
+    put('orb', 'team', .24, .17, -.07, .13, .52, .24, 'head', -.37);
+    put('orb', 'gold', .21, -.006, -.055, .14, .13, .14, 'head');
   }
 }
 
@@ -166,7 +186,7 @@ function support(put: Stamp, tier: number): void {
 }
 
 const kits: Record<UnitFamily, (put: Stamp, tier: number) => void> = {
-  infantry, spear, ranged, cavalry, siege, villager, cart, support,
+  infantry, spear, ranged, gunpowder, cavalry, siege, villager, cart, support,
 };
 
 export function stampUnit(put: Stamp, family: UnitFamily, tier: number): void {

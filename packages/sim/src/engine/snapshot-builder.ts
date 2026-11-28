@@ -96,6 +96,11 @@ export function computeStateHash(engine: SimEngine, state: EngineState, visit?: 
     h.writeString(p.autopilotDifficulty ?? '');
     h.writeString(p.autopilotMode ?? 'full');
     h.writeInt(p.civKillCounter ?? 0);
+    if (p.civKillProgress?.size) {
+      for (const id of [...p.civKillProgress.keys()].sort()) {
+        h.writeString('kill_rule'); h.writeString(id); h.writeInt(p.civKillProgress.get(id)!);
+      }
+    }
     h.writeInt(p.civAttackBuffTicks ?? 0);
     h.writeInt(p.civAttackBuffPct ?? 0);
     h.writeInt(p.marketFeePercent ?? -1);

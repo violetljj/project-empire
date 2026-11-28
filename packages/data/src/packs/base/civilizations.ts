@@ -56,7 +56,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     ],
     hooks: [
       { id: 'steppe_herd', event: 'onMatchStart', params: { bonusSheep: 1 } },
-      { id: 'steppe_plunder', event: 'onKill', params: { victimKind: 'building', food: 30, gold: 20 } },
+      { id: 'steppe_plunder', event: 'onKill', params: { victimKind: 'building', excludeTags: ['wall', 'stakes'], food: 30, gold: 20 } },
     ],
     uniqueUnitId: 'steppe_mangudai',
     extraUniqueUnitIds: ['nomad_horse_archer'],

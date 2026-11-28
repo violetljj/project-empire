@@ -70,13 +70,20 @@ export class BattlefieldOverlay {
       const bonus = entity.kind === 'building' && (isSelected || hoveredId === id) ? entity.influenceBonusPct ?? 0 : 0;
       const capture = entity.defId === 'sacred_site' ? entity.sacredCaptureProgress ?? 0 : 0;
       const capturing = capture > 0 && capture < 1;
-      const crew = entity.kind === 'unit' ? entity.garrisonCount ?? 0 : 0;
+      const crew = entity.garrisonCount ?? 0;
       if (!showBar && !rank && !bonus && !capturing && !crew) continue;
 
       tmp.copy(node.root.position);
       // Keep the building gauge just outside its ground silhouette at any zoom or camera yaw.
       // Its roof remains clear for hover text, flags and the sacred-site capture message.
       const atFoundation = entity.kind === 'building' && showBar && !capturing;
+      if (crew && entity.kind === 'building') {
+        tmp.y += node.modelHeight * Math.max(0.18, progress) + 0.16;
+        const roof = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
+        drawGoldBadge(ctx, Math.round(roof.x - left) - 25, Math.round(roof.y - top), 50, false, `驻军 ${crew}`);
+        if (!showBar && !bonus && !capturing) continue;
+        tmp.copy(node.root.position);
+      }
       if (!atFoundation) tmp.y += node.modelHeight * Math.max(0.18, progress) + 0.16;
       const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
       const w = entity.kind === 'building' ? 51 : 27;
@@ -89,7 +96,9 @@ export class BattlefieldOverlay {
         drawCaptureProgress(ctx, Math.round(sp.x - left), y, capture);
         continue;
       }
-      if (bonus || crew) drawGoldBadge(ctx, x, y, w, showBar, crew ? `载员 ${crew}` : `+${bonus}%`);
+      if (bonus || (crew && entity.kind === 'unit')) {
+        drawGoldBadge(ctx, x, y, w, showBar, bonus ? `+${bonus}%` : `载员 ${crew}`);
+      }
       if (rank) drawVeteranBadge(ctx, x + w / 2, y - (showBar ? 5 : 0), rank);
       if (!showBar) continue;
       drawCombatHealthBar(ctx, x, y, w, h, entity, underBuild ? progress : undefined, node.factionColorIndex);

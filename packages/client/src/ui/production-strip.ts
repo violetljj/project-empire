@@ -1,6 +1,7 @@
 import type { EntityRenderState, ProductionQueueItemView, RenderSnapshot } from '@empire/contracts';
 import { registry } from '../app/game-state.js';
 import { bindProductionIconFallback, productionIconMarkup, productionName, resolveProductionIcon } from './production-icon.js';
+import { cancelLastProduction } from './queue-cancel.js';
 import './production-strip.css';
 
 type WorkKind = ProductionQueueItemView['kind'] | 'turret';
@@ -81,6 +82,13 @@ export class ProductionStrip {
     this.root.hidden = true;
     slot.append(this.root);
     document.getElementById('hud')!.append(slot);
+    this.root.addEventListener('contextmenu', event => {
+      const button = (event.target as Element).closest<HTMLButtonElement>('button[data-building-id]');
+      const kind = button?.dataset.kind;
+      if (!button?.dataset.productId || (kind !== 'tech' && kind !== 'unit' && kind !== 'age')) return;
+      event.preventDefault();
+      cancelLastProduction(kind, button.dataset.productId);
+    });
     this.root.addEventListener('click', (event) => {
       const button = (event.target as Element).closest<HTMLButtonElement>('button[data-building-id]');
       if (button) onFocus(Number(button.dataset.buildingId));
@@ -114,6 +122,7 @@ export class ProductionStrip {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.kind = item.kind;
+        button.dataset.productId = item.id;
         const emblem = document.createElement('span');
         emblem.className = 'work-emblem';
         const count = document.createElement('small');
@@ -147,7 +156,7 @@ export class ProductionStrip {
     if (button.dataset.tipMeta !== state || button.dataset.tipTitle !== tipTitle || button.dataset.buildingId !== String(building.id)) {
       button.dataset.tipTitle = tipTitle;
       button.dataset.tipMeta = state;
-      button.dataset.tip = `点击定位${host}`;
+      button.dataset.tip = `点击定位${host}` + (kind === 'turret' || !building.productionQueue?.some(q => q.kind === kind && q.id === item.id) ? '' : ' · 右键取消队尾同类订单');
       button.setAttribute('aria-label', label);
     }
     const mark = `${Math.max(0, pct)}%`;

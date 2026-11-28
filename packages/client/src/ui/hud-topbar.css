@@ -84,25 +84,25 @@
 @keyframes tick-down { 0% { color: var(--crimson); text-shadow: 0 0 12px rgba(232, 105, 92, .9); } 100% { color: var(--ivory); } }
 .resource-art { display: grid; place-items: center; width: 20px; height: 20px; flex: none; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .7)); }
 .resource-art .hud-svg { width: 20px; height: 20px; }
-.population .resource-art, #btn-idle-vil .resource-art { color: var(--ivory-dim); }
-.population .resource-art .hud-svg, #btn-idle-vil .resource-art .hud-svg { width: 18px; height: 18px; }
+.population .resource-art, .idle-units .resource-art { color: var(--ivory-dim); }
+.population .resource-art .hud-svg, .idle-units .resource-art .hud-svg { width: 18px; height: 18px; }
 .population { padding: 0 10px; }
 .population.near-cap { background: rgb(var(--gold-rgb) / .11); box-shadow: inset 0 -2px rgb(var(--gold-rgb) / .58); }
 .population.near-cap :is(.resource-art, strong) { color: var(--amber); animation: none; }
 .population.capped { background: linear-gradient(180deg, #6a2e28, #44201f); box-shadow: inset 0 0 0 1px #e08b6c; }
 .population.capped .resource-art { color: #ffcdab; }
 .population.capped strong { color: #ffe2a4; animation: none; }
-.population.capped::before, #btn-idle-vil.has-idle::before, .population.capped + .resource::before { display: none; }
-#top-bar #btn-idle-vil { margin-left: 5px; padding: 0 10px; cursor: pointer; }
-#top-bar #btn-idle-vil:not(.has-idle):hover { background: rgb(var(--gold-rgb) / .1); }
-#btn-idle-vil strong { color: var(--amber); }
-#btn-idle-vil .zero { color: var(--slate-lo); }
-#btn-idle-vil.has-idle {
+.population.capped::before, .idle-units.has-idle::before, .population.capped + .resource::before { display: none; }
+#top-bar .idle-units { margin-left: 5px; padding: 0 10px; cursor: pointer; }
+#top-bar .idle-units:not(.has-idle):hover { background: rgb(var(--gold-rgb) / .1); }
+.idle-units strong { color: var(--amber); }
+.idle-units .zero { color: var(--slate-lo); }
+.idle-units.has-idle {
   color: var(--gold-hi); background: var(--field-selected);
   box-shadow: inset 0 -2px var(--gold-mid), var(--field-recess);
 }
-#btn-idle-vil.has-idle :is(.resource-art, strong) { color: inherit; }
-#btn-idle-vil.has-idle:hover { filter: brightness(1.08); }
+.idle-units.has-idle :is(.resource-art, strong) { color: inherit; }
+.idle-units.has-idle:hover { filter: brightness(1.08); }
 
 /* ---------- Inline tempo (clock + speed) tucked cleanly into the top bar ---------- */
 #top-bar .time-group {
@@ -286,16 +286,18 @@ button.battle-report:hover { color: var(--gold-hi); background: var(--field-sele
 /* Give seasonal, treaty and timed bonuses a second line inside the band when space is tight. */
 @container empire-bar (max-width: 1360px) {
   #top-bar .time-group:has(.match-conditions > :not([hidden])) {
-    display: grid; grid-template-columns: auto auto; gap: 1px 4px; height: auto; padding-block: 2px;
+    display: grid; grid-template-columns: max-content max-content; gap: 1px 4px; height: auto; padding-block: 2px;
+    flex-shrink: 0;
   }
   .time-group .match-conditions:has(> :not([hidden])) {
     grid-area: 2 / 1 / 3 / -1; display: flex; justify-content: center; gap: 3px; contain: inline-size;
+    min-width: 0; overflow: hidden;
   }
   .match-conditions :is(#season-pill, #treaty-pill, #civ-buff) { padding: 0 3px; font-size: 10px; }
 }
 @container empire-bar (max-width: 1240px) {
   .resource { padding: 0 7px; gap: 5px; }
-  .population, #top-bar #btn-idle-vil { padding: 0 8px; }
+  .population, #top-bar .idle-units { padding: 0 8px; }
   #top-bar #civ-crest-btn { padding-right: 12px; }
   #top-bar .time-group { padding-left: 8px; gap: 5px; }
   #top-bar .speed-btn { width: 22px; }
@@ -308,8 +310,8 @@ button.battle-report:hover { color: var(--gold-hi); background: var(--field-sele
   .resource-art, .resource-art .hud-svg { width: 18px; height: 18px; }
   .resources-group { gap: 1px; padding-inline: 3px; }
   .resource { gap: 3px; padding-inline: 3px; }
-  .population, #top-bar #btn-idle-vil { padding-inline: 4px; }
-  #top-bar #btn-idle-vil { margin-left: 2px; }
+  .population, #top-bar .idle-units { padding-inline: 4px; }
+  #top-bar .idle-units { margin-left: 2px; }
   #top-bar #civ-crest-btn { gap: 6px; padding-right: 7px; }
   #civ-crest-slot { width: 28px; height: 28px; }
   #top-bar .time-group { gap: 3px; padding-inline: 4px; }
@@ -324,6 +326,9 @@ button.battle-report:hover { color: var(--gold-hi); background: var(--field-sele
   #top-bar #ico-lobby { display: none; }
 }
 @container empire-bar (max-width: 980px) {
+  #top-bar .session-controls { gap: 0; margin-left: 3px; padding-left: 3px; }
+  #top-bar .idle-units { margin-left: 0; padding-inline: 3px; }
+  #top-bar #civ-crest-btn { padding-inline: 5px; }
   .realm-name small { display: none; }
   .resource:has(.gatherer-count) { height: 38px; padding-bottom: 12px; }
   #top-bar .gatherer-count { position: absolute; bottom: 0; right: 3px; height: 13px; }

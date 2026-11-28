@@ -60,6 +60,7 @@ export class ClientFrameReader {
     private readonly onText: (text: string) => void,
     private readonly onPing: (body: Buffer) => void,
     private readonly onClose: (body: Buffer) => void,
+    private readonly onPong?: (body: Buffer) => void,
   ) {}
 
   receive(bytes: Buffer): void {
@@ -127,6 +128,7 @@ export class ClientFrameReader {
       return false;
     }
     if (opcode === 9) this.onPing(body);
+    if (opcode === 10) this.onPong?.(body);
     if (opcode >= 8) return true;
     if (opcode === 1 && final) {
       this.onText(readText(body));

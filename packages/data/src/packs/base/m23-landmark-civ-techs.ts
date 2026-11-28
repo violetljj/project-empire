@@ -108,8 +108,11 @@ export const M23_LANDMARK_CIV_TECHS: TechDef[] = [
   tech({
     id: 'lionheart_cavalry_drills', displayName: '狮心骑兵操典', age: 'imperial', researchedAtIds: ['landmark_castle_mil'],
     requiresTechIds: ['royal_war_college'], cost: { food: 340, gold: 280 }, researchTicks: 920,
-    description: '骑兵生命提高 10%、移速提高 8%。能冲锋的部队额外获得相当于基础伤害 20% 的冲锋加成。',
-    modifiers: [mod('lionheart_health', cavalry, health, 'mul', 1.10), mod('lionheart_pace', cavalry, speed, 'mul', 1.08)],
+    description: '骑兵生命提高 10%、移速提高 8%，近战步兵移速提高 6%。能冲锋的部队额外获得相当于基础伤害 20% 的冲锋加成。',
+    modifiers: [
+      mod('lionheart_health', cavalry, health, 'mul', 1.10), mod('lionheart_pace', cavalry, speed, 'mul', 1.08),
+      mod('lionheart_infantry_pace', { tags: ['infantry', 'melee'] }, speed, 'mul', 1.06),
+    ],
     hooks: [{ id: 'lionheart_charge', event: 'onMatchStart', params: { chargeBonusPctAdd: 20 } }],
   }),
   tech({

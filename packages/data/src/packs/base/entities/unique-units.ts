@@ -8,7 +8,7 @@ export const CORE_UNIQUE_UNITS: EntityDef[] = [
     displayName: '圣殿重骑',
     kind: 'unit',
     age: 'castle',
-    tags: ['unit', 'military', 'cavalry', 'heavy_cavalry', 'unique'],
+    tags: ['unit', 'military', 'cavalry', 'heavy_cavalry', 'melee', 'unique'],
     cost: { food: 75, wood: 0, gold: 80, stone: 0 },
     trainTicks: 450,
     buildTicks: 0,

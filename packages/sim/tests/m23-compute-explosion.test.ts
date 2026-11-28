@@ -111,8 +111,8 @@ it('keeps eight imperial armies, their auras, sacred sites, gates, forest observ
   expect(live.opening[0]).toBe(640);
   expect(live.opening[1]).toBeGreaterThanOrEqual(224);
   expect(live.tick).toBe(112);
-  // Four checkpoints from the pre-M23 kernel (41386abc), including its gate and movement epochs.
-  expect(live.hashes).toEqual([1100564149, 3345523485, 135741454, 1485294760]);
+  // Tick 28 matches 41386abc. Towers use center-range (perimeter reach scoped to <=4000 milli-tiles like boiling_oil); from tick 35, the tower leads a moving spearman under M24 ballistics.
+  expect(live.hashes).toEqual([1100564149, 1346163765, 3259071565, 860274065]);
   expect(live.hashes).toEqual(replay.hashes);
   expect(live.owners).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
   expect(live.detected).toEqual([true, false, true, false, true, false, true, false]);

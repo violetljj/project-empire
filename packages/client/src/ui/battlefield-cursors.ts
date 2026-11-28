@@ -77,9 +77,10 @@ export function canRallyFrom(actor: EntityRenderState, def: EntityDef, viewerId:
 
 export function canBoardCarrier(unit: EntityRenderState, unitDef: EntityDef, target: EntityRenderState, targetDef: EntityDef): boolean {
   const carrier = targetDef.garrison;
-  const wall = target.defId === 'stone_wall';
-  if (!carrier || (target.kind !== 'unit' && !wall) || target.action === 'dead' || (target.constructionProgress ?? 1) < 1 ||
-      unit.ownerId !== target.ownerId || unit.kind !== 'unit' || unit.action === 'dead' || unit.id === target.id ||
+  const wall = targetDef.tags.includes('wall');
+  if (!carrier || (target.kind !== 'unit' && target.kind !== 'building') || target.action === 'dead' || target.hp <= 0 ||
+      (target.constructionProgress ?? 1) < 1 || unit.ownerId !== target.ownerId || unit.kind !== 'unit' ||
+      unit.action === 'dead' || unit.hp <= 0 || unit.id === target.id || (unit.garrisonCount ?? 0) > 0 ||
       unit.mountedOnWallId !== undefined || unitDef.tags.includes('ship')) return false;
   const tags = unitDef.tags;
   if (wall && (!tags.includes('archer') || tags.includes('cavalry') || tags.includes('camel') || tags.includes('siege'))) return false;
@@ -168,6 +169,7 @@ export function resolveBattlefieldCursor(ctx: BattlefieldCursorContext): Battlef
   if (!hit || !target) return 'move';
   if (trade) return 'trade';
   if (repair && ctx.preferRepair) return 'repair';
+  if (work === 'deposit' && ctx.preferRepair) return 'deposit';
   if (board) return (hit.garrisonCount ?? 0) < (ctx.capacity ?? target.garrison!.capacity) ? 'garrison' : 'invalid';
   if (repair) return 'repair';
   if (isThreateningWildlife(hit, target)) return 'attack';

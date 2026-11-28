@@ -142,6 +142,7 @@ pnpm verify
    * 并行派单前必须明确零重叠的文件写入边界；
    * **向本机 Codex 桌面端线程派活**必须使用 `& "E:\codex-tools\bin\codex.exe" queue --resume --thread <THREAD_UUID> --message "<工单说明>"`（将指令直接排入用户可见的 Codex 桌面会话，**严禁**误用 `codex exec resume` 撞写锁或私自改跑桌面端不可见的 `codex exec --ephemeral`）；
    * 每个绿灯里程碑完成后及时执行 `pnpm verify` + `pnpm squad:status` 体检并以规范 Conventional Commit（`feat(mX): ...`、`refactor(...): ...`、`chore(repo): ...`）安全提交。
+   * **快收口与极简工单**：日常里程碑验收提交与 Codex 派单由主代理单线直跑（不额外套多层 `/swarm` 传话），`pnpm verify` 与 `pnpm qa:visual` 等独立门禁优先并发拉起、遇到 1–2 处集成小冲突就地快修；派单文档控制为 **30–50 行极简结构**（目标条目、核心约定、`Allowed/Forbidden` 零重叠边界、验收命令），主看板 [PROJECT_BOARD.md](./docs/PROJECT_BOARD.md) 保持轻量，避免反复读写超长历史明细。
 6. **务实简洁与反过度工程原则（Anti-Over-Engineering）**：
    * **拒绝“雷霆大测试”**：单测聚焦核心玩法不变量与真实回归场景（日常测试目标 `< 2s`），**严禁**为了验一个小改动而克隆整个仓库跑全量镜像基准、或生成大量临时脚手架文件做冗余暴力测试。
    * **克制防御性编程**：信任同仓库内经 Zod Schema 与 TS `strict` 校验的内部契约，不为假想的极端输入层层套娃兜底，也不做无意义的过度抽象（模块拆解以“职责单一、好读好改”为准，而非机械凑细碎文件）。

@@ -122,6 +122,7 @@ export function paintCulturalLandscape(board: RmsBoard, rng: SeededRng): boolean
     biome === 'european_valley' ? rhine(phase, width, height) :
     biome === 'desert_oasis' ? oasis(phase) : fjords(phase, width);
   const noise = noiseField(width, height, Math.max(4, Math.floor(Math.min(width, height) / 14)), rng);
+  const tightFjord = biome === 'nordic_fjord' && width * height < playerStarts.length * 512;
   for (let y = 0; y < height; y++) {
     const v = Math.trunc(((2 * y + 1) - height) * 1000 / height);
     for (let x = 0; x < width; x++) {
@@ -136,6 +137,11 @@ export function paintCulturalLandscape(board: RmsBoard, rng: SeededRng): boolean
         // Keep the village level and taper each adjacent terrace by one band.
         // A round apron leaves canals and lakes between tightly packed villages.
         elevation[i] = wet && !reclaim ? 0 : Math.max(1 - taper, Math.min(band, 1 + taper));
+        // In a crowded fjord the square TC terraces meet across both outer ridges.
+        // Keep their dry shoulders one step above the village, outside its six-tile apron.
+        if (tightFjord && !wet && u * v > 0 && u * u + v * v > 500 ** 2 && dx * dx + dy * dy >= 49) {
+          elevation[i] = Math.max(2, elevation[i]!);
+        }
         terrain[i] = reclaim ? (biome === 'nordic_fjord' ? 'snow' : 'meadow') : ground;
       } else { terrain[i] = ground; elevation[i] = band; }
       board.woodland[i] = forest;
@@ -261,12 +267,14 @@ export function placeCulturalSites(board: RmsBoard, place: PlaceSite): boolean {
         place('rich_stone_mine', 1, 1, cx + side * 5 * step, cy - side * (3 * step - 3), false, onOuterRidge);
       }
     } else {
+      if (biome === 'nordic_fjord') {
+        // Claim the few mirrored ridge sites before the unrestricted central deposits.
+        const fjordRidge = (x: number, y: number) => (2 * x + 1 - width) * (2 * y + 1 - height) > 0 && onOuterRidge(x, y);
+        place('rich_gold_mine', 1, 1, cx - 3 * step, cy - 2 * step, true, fjordRidge);
+        place('relic', 1, 1, cx - 3 * step + 3, cy - 2 * step, true, fjordRidge);
+      }
       pair('rich_gold_mine', 3, 2);
       pair('rich_stone_mine', -step * 2, step);
-      if (biome === 'nordic_fjord') {
-        place('rich_gold_mine', 1, 1, cx - 3 * step, cy - 2 * step, false, onOuterRidge);
-        place('relic', 1, 1, cx - 3 * step + 3, cy - 2 * step, false, onOuterRidge);
-      }
     }
     if (playerStarts.length >= 5) pair('sacred_site', 2 * step, -step);
   }

@@ -2,7 +2,7 @@ import type { SimEngine } from '../engine.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { addPrestige, applyAgeBranch, edictGoldIncome, stepAbilityEdictTimers } from '../systems/abilities-edicts.js';
 import { stepBuildingAuras, type BuildingAuraBonus } from '../systems/building-auras.js';
-import { matchParam, onCivKill, stepCivHooks } from '../systems/civ-hooks.js';
+import { matchParam, onCivKill, playerHasBallistics, stepCivHooks } from '../systems/civ-hooks.js';
 import { stepCombatSystem, type CombatContext } from '../systems/combat.js';
 import { isHostile } from '../systems/diplomacy.js';
 import { stepEconomySystem, type EconomyContext } from '../systems/economy.js';
@@ -58,6 +58,8 @@ export class TickPipeline {
         };
       },
       unitAttackBonusPct: entity => this.aura(entity, 'unitAttackPct'),
+      hasBallistics: owner => playerHasBallistics(engine, owner),
+      previousVelocity: id => state.motion.previousVelocity(id),
       chargeBonusPct: player => matchParam(engine, player, 'chargeBonusPct'),
       onKill: (ownerId, victim, frame) => {
         onCivKill(engine, state.pendingEvents, ownerId, victim, frame);

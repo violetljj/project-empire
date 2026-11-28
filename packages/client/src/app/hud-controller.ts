@@ -3,7 +3,7 @@ import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
 import { mountRichTooltip } from '../ui/rich-tooltip.js';
-import { centerOnTownCenter, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
+import { centerOnTownCenter, game, getSelectedEntities, isIdleMilitary, registry, sendCommand, sound } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, invalidateCommands, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
 import { renderSelectionDetails } from './selection-panel.js';
@@ -22,8 +22,8 @@ const resourceCounters = [
 ] as const;
 const resourceCells = resourceCounters.map(([kind, counter]) => ({ kind, counter, cell: counter.closest<HTMLElement>('[data-res-cell]')! }));
 const popCell = resPopEl.closest<HTMLElement>('.population')!;
-const idleCountEl = document.getElementById('idle-vil-count')!;
-const idleBtnEl = document.querySelector<HTMLButtonElement>('#btn-idle-vil');
+const idleWorkers = document.querySelector<HTMLButtonElement>('#btn-idle-vil')!;
+const idleArmy = document.querySelector<HTMLButtonElement>('#btn-idle-mil')!;
 const civCrestSlotEl = document.getElementById('civ-crest-slot')!;
 const civBadgeEl = document.getElementById('civ-badge')!;
 const ageBadgeEl = document.getElementById('age-badge')!;
@@ -230,6 +230,16 @@ function putText(el: HTMLElement, text: string): void {
   if (el.textContent !== text) el.textContent = text;
 }
 
+function updateIdleCount(button: HTMLButtonElement, count: number, readOnly: boolean): void {
+  const counter = button.querySelector('strong')!;
+  putText(counter, String(count));
+  counter.classList.toggle('zero', count === 0);
+  button.classList.toggle('has-idle', count > 0);
+  button.disabled = readOnly;
+  const label = `当前空闲 ${count}`;
+  if (button.dataset.tipMeta !== label) button.dataset.tipMeta = label;
+}
+
 const pendingFlashes = new Map<HTMLElement, string>();
 let flashFrame = 0;
 
@@ -282,15 +292,12 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
   const popMeta = `${p0.population} / ${p0.populationCap}${popState}`;
   if (popCell.dataset.tipMeta !== popMeta) popCell.dataset.tipMeta = popMeta;
 
-  const idleCount = readOnly ? 0 : p0.idleVillagerIds.length;
-  putText(idleCountEl, String(idleCount));
-  idleCountEl.classList.toggle('zero', idleCount === 0);
-  idleBtnEl?.classList.toggle('has-idle', idleCount > 0);
-  if (idleBtnEl) {
-    idleBtnEl.disabled = readOnly;
-    const idleMeta = idleCount > 0 ? `当前 ${idleCount} 人空闲` : '当前无闲置村民';
-    if (idleBtnEl.dataset.tipMeta !== idleMeta) idleBtnEl.dataset.tipMeta = idleMeta;
+  let idleMilitary = 0;
+  if (!readOnly) for (const e of latestSnapshot.entities) {
+    if (e.ownerId === p0.playerId && isIdleMilitary(e)) idleMilitary++;
   }
+  updateIdleCount(idleWorkers, readOnly ? 0 : p0.idleVillagerIds.length, readOnly);
+  updateIdleCount(idleArmy, idleMilitary, readOnly);
 
   const civ = registry.civilizations.get(p0.civId);
   if (lastCivCrestId !== p0.civId) {
@@ -402,6 +409,7 @@ export function mountHudChrome(): void {
   mountSvg('ico-stone', 'stone');
   mountSvg('ico-pop', 'pop');
   mountSvg('ico-idle', 'idle');
+  mountSvg('ico-idle-mil', 'sword');
   mountSvg('ico-tech-tree', 'techTree');
   mountSvg('ico-map-compass', 'compass');
   mountSvg('ico-lobby', 'lobbyBar');
@@ -443,7 +451,7 @@ export function bindHudControls(actions: HudActions): void {
   document.getElementById('civ-crest-btn')?.addEventListener('click', actions.openTechTree);
   document.getElementById('btn-lobby')?.addEventListener('click', actions.openLobby);
   bindBuildTabs(updateHud);
-  document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>('.speed-btn:not([data-speed="0"])').forEach((btn) => {
     btn.addEventListener('click', () => actions.setSpeed(Number(btn.dataset.speed)));
   });
 }

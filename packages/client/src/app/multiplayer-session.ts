@@ -20,7 +20,6 @@ export class MultiplayerSession {
   private address = '';
   private myClientId?: string;
   private currentRoom?: NetRoomState;
-  private legacyHandoffs = false;
   private reconnectToken?: string;
   private savedAt = 0;
   private connection = 0;
@@ -105,10 +104,6 @@ export class MultiplayerSession {
     }
     for (const seat of msg.room.seats) {
       if (seat.occupant !== 'human' || seat.connected) this.grace.delete(seat.seatIndex);
-      else if (!this.grace.has(seat.seatIndex)) {
-        const remaining = msg.room.pauseRemainingMs ?? msg.room.config.reconnectGraceSec * 1000;
-        this.grace.set(seat.seatIndex, Date.now() + remaining);
-      }
     }
     this.showLatency();
   }
@@ -203,7 +198,6 @@ export class MultiplayerSession {
     this.stopRetry();
     this.restoring = false;
     this.timedOut = false;
-    this.legacyHandoffs = msg.initialSeats === undefined;
     this.disconnected = undefined;
     this.desyncTick = undefined;
     this.ended = false;
@@ -212,7 +206,7 @@ export class MultiplayerSession {
     this.status.hidden = false;
     this.lobby.hide();
     this.closeChatBar();
-    this.syncPercent = msg.type === 'reconnect_snapshot' && msg.bundles.length ? 0 : undefined;
+    this.syncPercent = msg.type === 'reconnect_snapshot' ? 0 : undefined;
     setMultiplayerArchiveViewer(msg.yourSeatIndex);
     game.readOnly = false;
     this.launch(msg);
@@ -228,9 +222,16 @@ export class MultiplayerSession {
 
   catchUp(done: number, total: number): void {
     if (this.disconnected || this.ended) return;
-    const percent = done < total ? Math.floor(100 * done / total) : undefined;
+    const percent = total ? Math.floor(100 * done / total) : 100;
     if (this.syncPercent === percent) return;
     this.syncPercent = percent;
+    this.drawBanner();
+  }
+
+  openingReady(): void {
+    if (this.ended || this.disconnected) return;
+    this.client.openingReady();
+    this.syncPercent = undefined;
     this.drawBanner();
   }
 
@@ -258,7 +259,7 @@ export class MultiplayerSession {
       case 'error':
         if (msg.code === 'turn_timeout') {
           this.timedOut = true;
-        } else if (this.restoring && (msg.code === 'room_not_found' || msg.code === 'invalid_token')) {
+        } else if (this.restoring && (msg.code === 'room_not_found' || msg.code === 'invalid_token' || msg.code === 'match_ended')) {
           this.client.close();
           this.forgetCredential();
           this.linkLost(msg.message, false);
@@ -283,7 +284,7 @@ export class MultiplayerSession {
         if (!game.multiplayer || this.ended) break;
         if (msg.replacedByAI) {
           this.grace.delete(msg.seatIndex);
-          if (this.legacyHandoffs) game.worker?.postMessage(msg);
+          game.worker?.postMessage(msg);
           showToast(`${msg.seatIndex + 1} 号席位已由 AI 接管`, 'warn');
         } else {
           this.grace.set(msg.seatIndex, Date.now() + (msg.graceRemainingMs ?? 0));
@@ -372,6 +373,7 @@ export class MultiplayerSession {
   }
 
   matchEnded(): void {
+    this.client.finishMatch();
     this.ended = true;
     if (this.retrying) {
       this.connection++;

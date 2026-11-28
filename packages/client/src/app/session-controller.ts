@@ -3,7 +3,7 @@ import { SnapshotAudio } from '../audio/snapshot-audio.js';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { MinimapRenderer } from '../render/minimap.js';
 import { WorldRenderer } from '../render/world-renderer.js';
-import { recordSnapshotDuration } from '../render/perf-governor.js';
+import { gateBattlefieldAudio } from '../render/battlefield-feedback.js';
 import { DevDrawer } from '../ui/dev-drawer.js';
 import { AdvisorGuide } from '../ui/advisor-guide.js';
 import { closeAgeBranchModal } from '../ui/age-branch-modal.js';
@@ -15,15 +15,17 @@ import { mountFlareWheel } from '../ui/flare-wheel.js';
 import { ObserverBar } from '../ui/observer-bar.js';
 import { PowerScoreboard } from '../ui/power-scoreboard.js';
 import { ProductionStrip } from '../ui/production-strip.js';
-import type { ArchiveEntry, ArchiveMeta } from '../storage/match-archive.js';
+import { AUTOSAVE_ID, saveArchiveEntry, type ArchiveEntry, type ArchiveMeta } from '../storage/match-archive.js';
 import { describeSkirmish, restoreSkirmishConfig, type SkirmishLaunchConfig } from '../ui/lobby-roster.js';
 import { SkirmishLobbyModal } from '../ui/skirmish-lobby.js';
 import { HomeScreen } from '../ui/home-screen.js';
 import { LoadingCurtain, type SessionInit } from '../ui/loading-curtain.js';
 import { mountSettingsMenu } from '../ui/settings-menu.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
-import type { ClientToWorkerMsg, SnapshotEffects, SnapshotPacket, WorkerToClientMsg } from '../worker/sim.worker.js';
-import { restoreSnapshotDelta } from '../worker/snapshot-delta.js';
+import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
+import { SnapshotFrames } from '../worker/snapshot-frames.js';
+import { resumedPlayerId } from '../worker/replay-seat.js';
+export { SnapshotFrames };
 import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, playSelectionSound, registry, sendCommand, setAttackMoveMode, setFlareMode, setSessionContent, showToast, sound, updateBootProgress } from './game-state.js';
 import { sessionAssets } from './session-assets.js';
 import { playSnapshotEvents } from './snapshot-events.js';
@@ -40,52 +42,6 @@ function debugOverlaysEnabled(options: ReturnType<DevDrawer['getOverlayOptions']
   return options.showWaypoints || options.showRanges || options.showGrid || options.showCursor;
 }
 
-/** Coalesce state at paint time. Keep the wire baseline current even while the world loads. */
-export class SnapshotFrames {
-  baseline: RenderSnapshot['entities'] = [];
-  private previousPlayers: RenderSnapshot['players'] = [];
-  private frame = 0;
-  private ready = false;
-  private rebuild = false;
-  private pending?: SnapshotPacket;
-  private readonly effects: SnapshotEffects[] = [];
-  constructor(private readonly present: (msg: SnapshotPacket, rebuild: boolean) => void, private readonly consumed?: (sequence: number) => void) {}
-  start(): void { this.ready = true; this.schedule(); }
-  cancel(): void { cancelAnimationFrame(this.frame); }
-  receive(msg: SnapshotPacket): void {
-    if (msg.discontinuity || msg.resetView) { this.rebuild = true; this.pending = undefined; this.effects.length = 0; }
-    if (this.pending) { this.effects.push(this.pending.snapshot); msg.analytics ??= this.pending.analytics; }
-    if (msg.priorEffects) for (const f of msg.priorEffects) this.effects.push(f);
-    restoreSnapshotDelta(msg, this.baseline, this.previousPlayers);
-    this.baseline = msg.snapshot.entities;
-    this.previousPlayers = msg.snapshot.players;
-    this.pending = msg;
-    this.schedule();
-  }
-  private schedule(): void {
-    if (!this.ready || !this.pending || this.frame) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = 0;
-      const started = performance.now();
-      const msg = this.pending!, snap = msg.snapshot, effects = this.effects;
-      this.pending = undefined;
-      if (effects.length) {
-        effects.push(snap);
-        snap.events = effects.flatMap(f => f.events);
-        if (effects.some(f => f.muzzleFlashes?.length)) snap.muzzleFlashes = effects.flatMap(f => f.muzzleFlashes ?? []);
-        if (effects.some(f => f.artilleryImpacts?.length)) snap.artilleryImpacts = effects.flatMap(f => f.artilleryImpacts ?? []);
-        for (const f of effects) if (f.detonatedIds) for (const id of f.detonatedIds) (snap.detonatedIds ??= new Set()).add(id);
-        effects.length = 0;
-      }
-      try { this.present(msg, this.rebuild); } finally {
-        this.rebuild = false;
-        recordSnapshotDuration(performance.now() - started);
-        if (msg.sequence !== undefined) this.consumed?.(msg.sequence);
-      }
-    });
-  }
-}
-
 export class SessionController {
   private snapshotFrames?: SnapshotFrames;
   readonly underAttack = new UnderAttackTracker();
@@ -94,6 +50,9 @@ export class SessionController {
   private readonly home: HomeScreen;
   private readonly curtain = new LoadingCurtain();
   private homeRequested = false;
+  private seekRequest = 0;
+  private pendingSeek = 0;
+  private muteSnapshot = false;
   private readonly settings: ReturnType<typeof mountSettingsMenu>;
   private currentSpeed = 1;
   private resumeSpeed = 1;
@@ -116,7 +75,7 @@ export class SessionController {
     postToWorker({ type: 'match_control', paused, speed });
     this.resumeSpeed = speed;
     this.displaySpeed(paused ? 0 : speed);
-  }, tick => postToWorker({ type: 'export_replay', requestId: -(tick + 1) }));
+  }, tick => postToWorker({ type: 'export_replay', requestId: -(tick + 1), asFile: true }));
   private readonly recordings = new MatchRecordings();
   private readonly scoreboard = new PowerScoreboard(registry);
   private readonly production = new ProductionStrip(id => {
@@ -134,7 +93,7 @@ export class SessionController {
     onPlay: playing => {
       if (!this.playback) return;
       if (playing && game.latestSnapshot && game.latestSnapshot.tick >= this.playback.endTick) {
-        postToWorker({ type: 'seek_replay', tick: 0 });
+        this.seek(0);
       }
       this.setSpeed(playing ? this.playback.speed : 0);
     },
@@ -144,7 +103,7 @@ export class SessionController {
       if (this.currentSpeed > 0) this.setSpeed(speed);
       else this.syncObserver();
     },
-    onSeek: tick => { if (this.playback) postToWorker({ type: 'seek_replay', tick }); },
+    onSeek: tick => this.seek(tick),
     onView: playerId => postToWorker({ type: 'set_viewer', playerId }),
     onExit: () => this.openHome(),
   }, registry);
@@ -191,7 +150,7 @@ export class SessionController {
       if (this.currentSpeed !== 0) this.setSpeed(0);
       postToWorker({ type: 'step_ticks', ticks });
     },
-    onExportReplay: () => postToWorker({ type: 'export_replay' }),
+    onExportReplay: () => postToWorker({ type: 'export_replay', asFile: true }),
     onOverlayChange: opts => postToWorker({ type: 'set_debug_overlays', enabled: debugOverlaysEnabled(opts) }),
     onBrushChange: (brush) => {
       if (brush.active) {
@@ -282,7 +241,7 @@ export class SessionController {
     if (!game.worker || this.atHome || (game.matchEnded && !this.playback)) return;
     if (game.multiplayer) { this.online.requestSpeed(0); return; }
     if (this.playback && this.currentSpeed === 0 && (game.latestSnapshot?.tick ?? 0) >= this.playback.endTick) {
-      postToWorker({ type: 'seek_replay', tick: 0 });
+      this.seek(0);
     }
     this.setSpeed(this.currentSpeed > 0 ? 0 : this.playback?.speed ?? this.resumeSpeed);
   }
@@ -297,11 +256,21 @@ export class SessionController {
     this.displaySpeed(speed);
   }
 
+  private seek(tick: number): void {
+    if (!this.playback) return;
+    this.pendingSeek = ++this.seekRequest;
+    postToWorker({ type: 'seek_replay', tick, requestId: this.pendingSeek });
+  }
+
+  private battlefieldAudible(): boolean {
+    if (this.muteSnapshot || this.pendingSeek || this.currentSpeed <= 0) return false;
+    return this.playback ? this.currentSpeed <= 1 : !game.matchEnded;
+  }
+
   private displaySpeed(speed: number): void {
     if (this.playback && speed > 0) this.playback.speed = speed;
     if (speed > 0) this.resumeSpeed = speed;
     this.currentSpeed = speed;
-    if (speed === 0) this.audio.resetCombat();
     game.world?.setPlaybackSpeed(speed);
     this.devDrawer.syncState(game.latestSnapshot, speed);
     document.querySelectorAll<HTMLButtonElement>('.speed-btn').forEach((b) => {
@@ -431,6 +400,8 @@ export class SessionController {
     this.snapshotFrames = undefined;
     this.advisor.reset();
     this.playback = undefined;
+    this.pendingSeek = 0;
+    this.muteSnapshot = true;
     this.resumeSpeed = this.currentSpeed = 1;
     this.recordings.clear();
     this.observer.sync(null);
@@ -464,7 +435,8 @@ export class SessionController {
     const curtain = this.curtain.startSession(initMsg, label, registry);
     if (game.multiplayer && initMsg.type !== 'init_lockstep') this.online.leave();
     game.network = initMsg.type === 'init_lockstep' ? this.online.client : null;
-    game.localPlayerId = initMsg.type === 'init_lockstep' ? initMsg.localPlayerId : 0;
+    game.localPlayerId = initMsg.type === 'init_lockstep' ? initMsg.localPlayerId
+      : initMsg.type === 'init_replay' && initMsg.resume ? resumedPlayerId(initMsg.replay) : 0;
     document.body.classList.toggle('multiplayer', game.multiplayer);
     const fractional = document.querySelector('.speed-btn[data-speed="1.5"]');
     if (!game.multiplayer) fractional?.remove();
@@ -510,19 +482,20 @@ export class SessionController {
     worker.onerror = event => { if (worker === game.worker) fail(event.message); };
     const frames = this.snapshotFrames = new SnapshotFrames((msg, rebuild) => {
       if (worker !== game.worker) return;
-      // A catch-up Worker posts its ready state and a discontinuity at the same tick.
-      const sameRestoredTick = reconnect && msg.snapshot.tick === game.latestSnapshot?.tick;
-      if ((rebuild && !sameRestoredTick) || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
+      this.muteSnapshot = rebuild || !!msg.discontinuity;
+      if (rebuild || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
         this.rebuildObserverView(msg.snapshot);
       }
-      if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera,
-        this.currentSpeed > 0, !msg.discontinuity && (!this.playback || this.currentSpeed <= 1));
+      if (this.battlefieldAudible()) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera);
+      else this.audio.observeMuted(msg.snapshot.tick);
       if (!game.readOnly && !msg.discontinuity) playSnapshotEvents(msg.snapshot, game.latestSnapshot);
       game.latestSnapshot = msg.snapshot;
       this.techTreeModal.sync(msg.snapshot);
       game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
       this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
       this.handleMatchEvents(msg.snapshot, msg.analytics);
+      if (msg.seekRequestId === this.pendingSeek) this.pendingSeek = 0;
+      this.muteSnapshot = false;
       if (!game.readOnly && msg.snapshot.viewerPlayerId === game.localPlayerId) advanceWallConstruction(msg.snapshot);
       if (this.playback && this.currentSpeed > 0 && msg.snapshot.tick >= this.playback.endTick) this.setSpeed(0);
       this.syncObserver();
@@ -535,6 +508,11 @@ export class SessionController {
       switch (msg.type) {
         case 'capture_autosave':
           postToWorker({ type: 'autosave_context', requestId: msg.requestId, meta: captureArchiveMeta() });
+          break;
+        case 'autosave_fallback':
+          void saveArchiveEntry(msg.replay, 'save', { id: AUTOSAVE_ID, name: '自动存档', meta: msg.meta }).then(entry => {
+            if (worker === game.worker && entry.volatile) showToast('自动存档仅保存在当前页面，请导出备份。', 'warn');
+          }).catch(() => { if (worker === game.worker) showToast('自动存档失败，请导出当前对局。', 'error'); });
           break;
         case 'restore_progress':
           showRestoreProgress(this.curtain, msg.done, msg.total);
@@ -563,7 +541,9 @@ export class SessionController {
             resetHudForSession();
             await this.onReady(msg, label, worker, previousView, restore);
             if (worker !== game.worker) return;
+            this.muteSnapshot = false;
             frames.start();
+            if (initMsg.type === 'init_lockstep') this.online.openingReady();
             curtain?.reveal();
           }).catch(error => {
             if (worker === game.worker) fail(String(error), true);
@@ -574,6 +554,8 @@ export class SessionController {
           return frames.receive(msg);
         case 'replay':
           return this.recordings.receive(msg.replay, msg.requestId);
+        case 'replay_file':
+          return this.recordings.receiveFile(msg.file, msg.name, msg.requestId);
         case 'lockstep_catchup':
           return this.online.catchUp(msg.done, msg.total);
         case 'hash_report':
@@ -629,10 +611,10 @@ export class SessionController {
   }
 
   private attachBattlefield(world: WorldRenderer, map: MapDocument): void {
-    world.onCombatHitFeedback = kind => this.audio.combatHit(kind);
-    world.onDepositFeedback = () => sound.playDepositResource();
-    world.onWorkTickFeedback = kind => sound.playWorkTick(kind);
-    world.onGunpowder = kind => sound.playGunpowder(kind);
+    Object.assign(world, gateBattlefieldAudio({
+      onCombatHitFeedback: kind => this.audio.combatHit(kind), onGunpowder: kind => sound.playGunpowder(kind),
+      onDepositFeedback: () => sound.playDepositResource(), onWorkTickFeedback: kind => sound.playWorkTick(kind),
+    }, () => this.battlefieldAudible()));
     game.minimap = new MinimapRenderer(minimapCanvas, map, (tx, ty) => {
       if (game.flareMode) placeMapFlare(tx, ty);
       else game.world?.cameraRig.focusOnTile(tx, ty);
@@ -665,6 +647,7 @@ export class SessionController {
     game.currentMap = map;
     game.latestSnapshot = snapshot;
     const world = this.createWorld(map);
+    this.audio.setMap(map);
     this.audio.update(snapshot, null, undefined, true, !this.playback && snapshot.tick === 0);
     this.attachBattlefield(world, map);
     const tc = snapshot.entities.find((e) => e.ownerId === game.localPlayerId && e.defId === 'town_center');
@@ -681,7 +664,7 @@ export class SessionController {
       if (openingSelection) game.selectedIds.add(openingSelection.id);
       world.cameraRig.focusOnTile(focus ? focus.x / MILLI_TILE : map.width / 2, focus ? focus.y / MILLI_TILE : map.height / 2);
     }
-    if (restore) restoreArchiveView(restore, snapshot);
+    if (restore) restoreArchiveView(restore, snapshot, msg.garrisonedUnitIds);
     world.syncSnapshot(snapshot, game.selectedIds);
     updateBootProgress(96, '正在预热参战材质与水面光影');
     const isCurrent = () => worker === game.worker && game.world === world;
@@ -697,6 +680,7 @@ export class SessionController {
     document.getElementById('map-name')!.textContent = mapName;
     document.getElementById('map-scale')!.textContent = `${map.width} × ${map.height}`;
     showToast(restore && !game.matchEnded ? `${label} · 已暂停，按 P 继续` : label);
+    if (msg.compatibilityNote) showToast(msg.compatibilityNote, 'warn');
     dismissBootSplash();
     if (game.multiplayer) this.displaySpeed(this.currentSpeed);
     else this.setSpeed(restore || this.playback || game.matchEnded ? 0 : 1);

@@ -2,6 +2,7 @@ import type { PlayerId } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { EngineState } from '../engine/engine-state.js';
+import { killEntity, recomputePopulations } from '../engine/entity-lifecycle.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { isMutualAlly } from './diplomacy.js';
 import { stepSacredSites } from './influence.js';
@@ -54,6 +55,17 @@ class VictoryFrame {
 const frames = new WeakMap<SimEngine, VictoryFrame>();
 const alive = (e: SimEntity) => e.action !== 'dead' && e.hp > 0;
 
+function removeDefeatedAssets(engine: SimEngine, state: EngineState): void {
+  // The historical roster stays in ID order as killEntity releases passengers and drops relics.
+  for (const entity of engine.entities.roster.actors) {
+    if (entity.action === 'dead' || !engine.players.get(entity.ownerId)?.defeated) continue;
+    const { kind } = engine.getDefForEntity(entity);
+    if (kind === 'unit' || kind === 'building') killEntity(engine, state, entity);
+  }
+  recomputePopulations(engine, state);
+  engine.fog.update(engine.entities.roster.sightSources, engine.players, engine.registry);
+}
+
 export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   if (state.gameOver) return;
   const standard = state.victoryMode === 'standard';
@@ -79,17 +91,18 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
     if (!alive(royal)) fallen.add(royal.ownerId);
   }
   let kingJustLost = false;
+  let eliminated = false;
   let livingPlayers = 0;
   for (const p of players) {
     if (p.defeated) continue;
-    if (fallen.has(p.playerId)) {
-      kingJustLost = true;
-      p.defeated = true;
-    } else if (missingForces.has(p.playerId)) {
+    if (fallen.has(p.playerId) || missingForces.has(p.playerId)) {
+      kingJustLost ||= fallen.has(p.playerId);
+      eliminated = true;
       p.defeated = true;
     } else survivors[livingPlayers++] = p;
   }
   survivors.length = livingPlayers;
+  if (eliminated && players.length > 1 && survivors.length > 0) removeDefeatedAssets(engine, state);
   let siteCount = 0;
   for (const site of roster.sacredSites) if (alive(site)) sacredSites[siteCount++] = site;
   sacredSites.length = siteCount;
@@ -152,6 +165,7 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
       for (const player of survivors) {
         if (!winners.every(winner => isMutualAlly(winner, player))) player.defeated = true;
       }
+      removeDefeatedAssets(engine, state);
       gameOver(engine, state, current.ownerTeam, current.kind);
     }
     return;

@@ -94,7 +94,8 @@ async function serveStatic(root: string, req: IncomingMessage, res: ServerRespon
   }
 }
 
-export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => PeerHandlers, options: { staticDir?: string } = {}) {
+export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => PeerHandlers,
+  options: { staticDir?: string; heartbeatMs?: number } = {}) {
   const peers = new Set<WebSocketPeer>();
   const staticRoot = options.staticDir ? realpathSync(options.staticDir) : undefined;
   const httpServer = createServer((req, res) => {
@@ -151,8 +152,16 @@ export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => Pee
       send(text, options) { sendFrame(1, Buffer.from(text), options?.replaySnapshot); },
       close(code = 1000) { closeWithCode(code, true); },
     };
+    let awaitingPong = false;
+    const heartbeat = setInterval(() => {
+      if (closing) return;
+      if (awaitingPong) { socket.destroy(); return; }
+      awaitingPong = true;
+      sendFrame(9, Buffer.alloc(0));
+    }, options.heartbeatMs ?? 30_000).unref();
     peers.add(peer);
     socket.once('close', () => {
+      clearInterval(heartbeat);
       clearTimeout(closeTimeout);
       peers.delete(peer);
       handlers?.onClose();
@@ -161,7 +170,7 @@ export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => Pee
     socket.once('end', () => socket.end());
     const reader = new ClientFrameReader(text => {
       if (!closing) handlers?.onText(text);
-    }, body => sendFrame(10, body), body => sendClose(body, false));
+    }, body => sendFrame(10, body), body => sendClose(body, false), () => { awaitingPong = false; });
     function receive(chunk: Buffer): void {
       if (socket.writableEnded) return;
       try { reader.receive(chunk); }

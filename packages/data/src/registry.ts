@@ -109,6 +109,7 @@ function applyStatModifierToClone(def: EntityDef, mod: StatModifier): void {
     const w = def.combat.weapons[0];
     if (parts[1] === 'primaryMaxRangeMilli') {
       w.maxRangeMilli = Math.max(0, applyNumericOp(w.maxRangeMilli, mod.op, mod.value));
+      def.combat.aggroRangeMilli = Math.max(def.combat.aggroRangeMilli, w.maxRangeMilli);
     } else if (parts[1] === 'primaryAttack' && parts[2]) {
       const cls = parts[2] as keyof typeof w.damageByClass;
       const cur = w.damageByClass[cls] ?? 0;

@@ -1,9 +1,10 @@
-import { MILLI_TILE, type EntityDef, type PlayerId } from '@empire/contracts';
+import { MILLI_TILE, type EntityDef, type PlayerId, type ResourceBundle } from '@empire/contracts';
 import type { SimEngine } from '../engine.js';
 import type { EngineState } from '../engine/engine-state.js';
 import { killEntity } from '../engine/entity-lifecycle.js';
 import { releaseGarrison } from '../engine/unit-orders.js';
-import type { SimEntity, SimPlayerState } from '../types.js';
+import type { SimEntity } from '../types.js';
+import { paidBuildCost } from './civ-hooks.js';
 
 export function isWallDef(def: EntityDef): boolean {
   return def.kind === 'building' && def.tags.includes('wall') && !def.footprint.isGate;
@@ -82,15 +83,15 @@ export function findReplaceableWallOverlap(
   bDef: EntityDef,
   tileX: number,
   tileY: number,
+  occupants: readonly SimEntity[],
 ): SimEntity[] | null {
   if (!isGateDef(bDef) && !isWallDef(bDef)) return null;
   const w = bDef.footprint.tilesX ?? 1;
   const h = bDef.footprint.tilesY ?? 1;
   const overlapping: SimEntity[] = [];
-  for (const e of engine.entities.roster.buildingTiles.within(tileX, tileY, w, h)) {
+  for (const e of occupants) {
     if (e.action === 'dead') continue;
     const def = engine.getDefForEntity(e);
-    if (!def.footprint.blocksMovement) continue;
     if (e.ownerId !== ownerId || !canReplaceExistingBuilding(bDef, def)) return null;
     overlapping.push(e);
   }
@@ -118,28 +119,28 @@ export function findReplaceableWallOverlap(
   return ok ? overlapping : null;
 }
 
-/**
- * Safely clear replaceable friendly walls/gates before placing a gate or upgraded wall:
- * dismount any garrisoned wall-top archers, refund remaining-HP resource share, and remove old entities.
- */
+/** Net cost for both the affordability check and the actual payment; negative entries return surplus salvage. */
+export function wallReplacementCost(engine: SimEngine, price: ResourceBundle, walls: readonly SimEntity[]): ResourceBundle {
+  const net = { ...price };
+  for (const wall of walls) {
+    const paid = paidBuildCost(wall) ?? engine.getDefForEntity(wall).cost;
+    if (!paid || wall.maxHp <= 0) continue;
+    const remaining = wall.isComplete ? wall.hp : Math.max(0, wall.constructionWorkTotal - wall.constructionWorkDone);
+    const total = wall.isComplete ? wall.maxHp : Math.max(1, wall.constructionWorkTotal);
+    for (const r of ['food', 'wood', 'gold', 'stone'] as const) net[r] -= Math.floor(paid[r] * remaining / total);
+  }
+  return net;
+}
+
 export function replaceOverlappingWalls(
   engine: SimEngine,
   state: EngineState,
-  player: SimPlayerState,
   overlapping: readonly SimEntity[],
 ): void {
   for (const old of overlapping) {
     if (old.action === 'dead') continue;
-    const def = engine.getDefForEntity(old);
     if (old.garrisonedIds.length) releaseGarrison(engine, old);
-    if (def.cost && old.maxHp > 0) {
-      const ratio = old.isComplete ? old.hp / old.maxHp : 1;
-      for (const r of ['food', 'wood', 'gold', 'stone'] as const) {
-        const amt = Math.floor(def.cost[r] * ratio);
-        if (amt > 0) player.resources[r] += amt;
-      }
-    }
-    killEntity(engine, state, old);
+    killEntity(engine, state, old, 'replacement');
   }
 }
 

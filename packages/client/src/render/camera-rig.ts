@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MILLI_TILE, type Vec2i } from '@empire/contracts';
-import { getGamePreferences } from '../app/game-preferences.js';
+import { getGamePreferences, getPanKeys } from '../app/game-preferences.js';
 
 const NEAR = 4;
 const DEFAULT_AZIMUTH = Math.PI / 4;
@@ -159,9 +159,11 @@ export class IsometricCameraRig {
   }
 
   setKey(code: string, down: boolean): void {
-    if (down) this.keysPressed.add(code);
+    if (down && (code.startsWith('Arrow') || (getPanKeys() === 'wasd' && ['KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(code)))) this.keysPressed.add(code);
     else this.keysPressed.delete(code);
   }
+
+  clearKeys(): void { this.keysPressed.clear(); }
 
   update(dtSec: number): void {
     if (this.showcasePitch !== null) {
@@ -173,10 +175,11 @@ export class IsometricCameraRig {
     }
     let sx = 0;
     let sy = 0;
-    if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) sx -= 1;
-    if (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight')) sx += 1;
-    if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) sy -= 1;
-    if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) sy += 1;
+    const wasd = getPanKeys() === 'wasd';
+    if (this.keysPressed.has('ArrowLeft') || (wasd && this.keysPressed.has('KeyA'))) sx -= 1;
+    if (this.keysPressed.has('ArrowRight') || (wasd && this.keysPressed.has('KeyD'))) sx += 1;
+    if (this.keysPressed.has('ArrowUp') || (wasd && this.keysPressed.has('KeyW'))) sy -= 1;
+    if (this.keysPressed.has('ArrowDown') || (wasd && this.keysPressed.has('KeyS'))) sy += 1;
 
     if (sx !== 0 || sy !== 0) {
       const speed = this.frustumHeight * 1.15 * dtSec * (getGamePreferences().panSpeed / 100);

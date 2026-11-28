@@ -222,7 +222,6 @@ export class DeferredVisuals {
   private snapshot?: ClientBattleSnapshot;
   private selected?: ReadonlySet<number>;
 
-
   begin(snapshot: ClientBattleSnapshot, selected: ReadonlySet<number>): void {
     this.snapshot = snapshot;
     this.selected = selected;
@@ -257,8 +256,10 @@ export class DeferredVisuals {
   }
 
   takeReplacement(): EntityVisualNode | undefined {
-    this.replacement?.activate();
-    return this.replacement?.node;
+    const staged = this.replacement;
+    this.replacement = undefined;
+    staged?.activate();
+    return staged?.node;
   }
 
   drain(assets: AssetManager, sync: (e: EntityRenderState, snapshot: ClientBattleSnapshot,
@@ -272,7 +273,10 @@ export class DeferredVisuals {
       this.linking.delete(node);
       this.replacement = staged;
       try { sync(node.entity, this.snapshot, this.selected, 1, false, true); }
-      finally { this.replacement = undefined; }
+      finally {
+        this.replacement?.cancel(); // sync may exit before taking ownership.
+        this.replacement = undefined;
+      }
       // The first real draw also uploads the new model's demanded textures.
       return true;
     }
@@ -295,5 +299,16 @@ export class DeferredVisuals {
       count++;
     }
     return count > 0;
+  }
+
+  dispose(): void {
+    this.snapshot = this.selected = undefined;
+    this.offscreen.length = this.next = 0;
+    this.checkedRevision = -1;
+    for (const node of this.linking.keys()) this.forget(node);
+    this.waiting.clear();
+    const staged = this.replacement;
+    this.replacement = undefined;
+    staged?.cancel();
   }
 }

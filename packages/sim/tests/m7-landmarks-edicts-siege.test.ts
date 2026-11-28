@@ -82,7 +82,7 @@ describe('M7 age branches, edicts and siege tactics', () => {
     step(sim, 2);
     expect(scout.maxHp).toBe(Math.round(hp * 1.1));
     expect(scout.hp).toBe(scout.maxHp - 5);
-    expect(own(sim, 'militia')).toHaveLength(2);
+    expect(own(sim, 'shield_swordsman')).toHaveLength(2);
     expect(own(sim, 'knight')).toHaveLength(0);
     expect(woodRate()).toBe(charterRate);
     expect(sim.getRenderSnapshot(0).players[0]?.chosenAgeBranches).toEqual({

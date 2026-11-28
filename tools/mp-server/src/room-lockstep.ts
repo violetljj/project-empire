@@ -18,6 +18,8 @@ export class RoomLockstep {
   private hostPaused = false;
   private deadline?: NodeJS.Timeout;
   private readonly grace = new Map<number, GracePeriod>();
+  private readonly finished = new Set<number>();
+  private readonly restoring = new Map<number, NodeJS.Timeout>();
 
   constructor(
     private readonly state: NetRoomState,
@@ -43,6 +45,12 @@ export class RoomLockstep {
   }
 
   submit(seatIndex: number, turn: number, commands: SimCommand[]): SubmissionError | undefined {
+    if (this.state.phase !== 'playing' || this.finished.has(seatIndex)) {
+      return { code: 'wrong_phase', message: '此席位已结束对局。' };
+    }
+    if (commands.some(command => command.type === 'set_player_autopilot' || command.type.startsWith('debug_'))) {
+      return { code: 'forbidden', message: '联机席位不能提交系统指令。' };
+    }
     if (turn < this.nextTurn || turn >= this.nextTurn + LOCKSTEP_PIPELINE_DEPTH) {
       return { code: 'wrong_turn', message: '指令回合过期或超前。' };
     }
@@ -51,9 +59,7 @@ export class RoomLockstep {
     if (commands.some(command => command.playerId !== seatIndex)) {
       return { code: 'invalid_player_id', message: '指令玩家与发送席位不符。' };
     }
-    if (commands.some(command => command.type.startsWith('debug_'))) {
-      return { code: 'forbidden', message: '联机对局禁用调试指令。' };
-    }
+    this.clearRestore(seatIndex);
     inputs.set(seatIndex, commands);
     this.submissions.set(turn, inputs);
     this.advanceIfReady();
@@ -73,6 +79,11 @@ export class RoomLockstep {
   }
 
   disconnect(seat: NetSeatState, allowReconnectGrace = true): void {
+    this.clearRestore(seat.seatIndex);
+    if (this.state.phase !== 'playing' || this.finished.has(seat.seatIndex) || this.finishIfDone()) {
+      this.publishSeats();
+      return;
+    }
     this.discardInputs(seat.seatIndex);
     const ms = allowReconnectGrace ? this.state.config.reconnectGraceSec * 1000 : 0;
     if (ms === 0) {
@@ -98,6 +109,7 @@ export class RoomLockstep {
     const wasPaused = this.state.paused;
     seat.occupant = 'ai';
     seat.aiReplaced = true;
+    if (this.finishIfDone()) { this.publishSeats(); return; }
     this.queueAutopilot(seat, true);
     this.refreshPauseRemaining();
     this.broadcast({ type: 'player_disconnected', seatIndex: seat.seatIndex, replacedByAI: true });
@@ -106,7 +118,13 @@ export class RoomLockstep {
     this.advanceIfReady();
   }
 
-  reclaim(seat: NetSeatState): void {
+  reclaim(seat: NetSeatState, waitForOpening: boolean): void {
+    this.clearRestore(seat.seatIndex);
+    if (waitForOpening) {
+      // Replaying a long history and prewarming assets can take longer than the live turn clock.
+      this.clearDeadline();
+      this.restoring.set(seat.seatIndex, setTimeout(() => this.onTimeout(seat.seatIndex), 120_000).unref());
+    }
     this.clearGrace(seat.seatIndex);
     this.discardInputs(seat.seatIndex);
     if (seat.aiReplaced) this.queueAutopilot(seat, false);
@@ -120,6 +138,52 @@ export class RoomLockstep {
   syncAfterReconnect(): void {
     this.sendControl();
     this.advanceIfReady();
+  }
+
+  openingReady(seat: number): void {
+    if (!this.restoring.has(seat)) return;
+    this.clearRestore(seat);
+    this.advanceIfReady();
+  }
+
+  sendOutstandingGrace(send: (message: ServerNetMessage) => void): void {
+    for (const [seatIndex, period] of this.grace) {
+      send({ type: 'player_disconnected', seatIndex, replacedByAI: false,
+        graceRemainingMs: Math.max(0, period.expiresAt - Date.now()) });
+    }
+  }
+
+  acknowledgeEnd(seat: number): void {
+    if (this.finished.has(seat) || this.state.phase !== 'playing') return;
+    this.finished.add(seat);
+    this.clearRestore(seat);
+    this.discardInputs(seat);
+    if (this.finishIfDone()) this.publishSeats();
+    else this.advanceIfReady();
+  }
+
+  hasFinished(seat: number): boolean { return this.finished.has(seat); }
+
+  get remainingGraceMs(): number {
+    let end = 0;
+    for (const period of this.grace.values()) end = Math.max(end, period.expiresAt);
+    return Math.max(0, end - Date.now());
+  }
+
+  private finishIfDone(): boolean {
+    // Disconnected human seats still have the right to replay and confirm during their grace.
+    if (this.state.seats.some(s => s.occupant === 'human' && !this.finished.has(s.seatIndex))) return false;
+    this.state.phase = 'ended';
+    this.close();
+    this.state.paused = false;
+    delete this.state.pauseReason;
+    delete this.state.pauseRemainingMs;
+    return true;
+  }
+
+  private clearRestore(seat: number): void {
+    clearTimeout(this.restoring.get(seat));
+    this.restoring.delete(seat);
   }
 
   private discardInputs(seatIndex: number): void {
@@ -143,8 +207,7 @@ export class RoomLockstep {
     this.state.pauseReason = reason;
     if (reason === 'reconnect') {
       // The room resumes once the last missing seat is resolved.
-      const end = Math.max(...Array.from(this.grace.values(), period => period.expiresAt));
-      this.state.pauseRemainingMs = Math.max(0, end - Date.now());
+      this.state.pauseRemainingMs = this.remainingGraceMs;
     } else {
       delete this.state.pauseRemainingMs;
     }
@@ -157,7 +220,7 @@ export class RoomLockstep {
   }
 
   private connectedHumans(): NetSeatState[] {
-    return this.state.seats.filter(seat => seat.connected && seat.occupant === 'human');
+    return this.state.seats.filter(seat => seat.connected && seat.occupant === 'human' && !this.finished.has(seat.seatIndex));
   }
 
   private adaptTicks(humans: NetSeatState[]): void {
@@ -173,31 +236,32 @@ export class RoomLockstep {
   }
 
   private advanceIfReady(): void {
-    if (this.state.paused) return;
+    if (this.state.phase !== 'playing' || this.state.paused) return;
     const humans = this.connectedHumans();
     if (!humans.length) return;
     for (;;) {
       const inputs = this.submissions.get(this.nextTurn);
       if (!inputs || !humans.every(seat => inputs.has(seat.seatIndex))) break;
       this.adaptTicks(humans);
+      const systemCommandCount = this.systemCommands.length;
       const commands = this.systemCommands.concat(humans.flatMap(seat => inputs.get(seat.seatIndex)!));
       this.systemCommands = [];
       this.submissions.delete(this.nextTurn);
       this.clearDeadline();
-      this.emitBundle(commands);
+      this.emitBundle(commands, systemCommandCount);
     }
     this.armDeadline();
   }
 
-  private emitBundle(commands: SimCommand[]): void {
-    const bundle = { turn: this.nextTurn++, startTick: this.nextStartTick, ticks: this.ticks, commands };
+  private emitBundle(commands: SimCommand[], systemCommandCount = 0): void {
+    const bundle = { turn: this.nextTurn++, startTick: this.nextStartTick, ticks: this.ticks, commands, systemCommandCount };
     this.nextStartTick += this.ticks;
     this.bundles.push(bundle);
     this.broadcast({ type: 'turn_bundle', bundle });
   }
 
   private armDeadline(): void {
-    if (this.deadline) return;
+    if (this.deadline || this.restoring.size || this.state.phase !== 'playing') return;
     this.deadline = setTimeout(() => {
       this.deadline = undefined;
       const inputs = this.submissions.get(this.nextTurn);
@@ -215,5 +279,9 @@ export class RoomLockstep {
     this.clearDeadline();
     for (const period of this.grace.values()) clearTimeout(period.timer);
     this.grace.clear();
+    for (const timer of this.restoring.values()) clearTimeout(timer);
+    this.restoring.clear();
+    this.submissions.clear();
+    this.systemCommands.length = 0;
   }
 }

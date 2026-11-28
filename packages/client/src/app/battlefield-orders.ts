@@ -5,6 +5,7 @@ import { placementFor } from '../render/build-placement.js';
 import { isFemaleVillager } from '../render/villager-gender.js';
 import { ageAdvanceIssue } from '../ui/age-branch-modal.js';
 import { canBoardCarrier, canRallyFrom, isThreateningWildlife, monkInteraction } from '../ui/battlefield-cursors.js';
+import { seatCapacity } from '../ui/garrison-capacity.js';
 import type { DevDrawer } from '../ui/dev-drawer.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { pickEntityAtScreen } from './battlefield-picking.js';
@@ -336,10 +337,6 @@ function passengersFor(sel: EntityRenderState[], target: EntityRenderState): Ent
   return sel.filter(e => canBoardCarrier(e, registry.getEntity(e.defId), target, targetDef));
 }
 
-function seatCapacity(target: EntityRenderState): number {
-  return game.latestSnapshot?.garrisonCapacities?.get(target.id) ?? registry.getEntity(target.defId).garrison!.capacity;
-}
-
 function landTransports(ships: EntityRenderState[], target: Vec2i, world: WorldRenderer): void {
   if (!ships.length) return;
   for (const ship of ships) sendCommand({ type: 'ungarrison', playerId: ship.ownerId, buildingId: ship.id, target });
@@ -359,6 +356,8 @@ function civicOrder(sel: EntityRenderState[], target: EntityRenderState, preferR
   const canRepair = allied && target.hp < target.maxHp && (target.kind === 'building' || def.tags.includes('siege')) &&
     sel.some(e => registry.getEntity(e.defId).tags.includes('villager'));
   if (preferRepair && canRepair) return 'repair';
+  // A loaded worker can still deliver to a garrisonable drop-off with Shift + right click.
+  if (preferRepair && sel.some(e => economicAction(e, registry.getEntity(e.defId), target, def) === 'deposit')) return;
   if (passengersFor(sel, target).length) return 'garrison';
   if (canRepair) return 'repair';
 }
@@ -378,8 +377,8 @@ export function updateCivicHover(): void {
   else if (order === 'garrison') {
     const transport = registry.getEntity(target.defId).tags.includes('transport');
     const used = target.garrisonCount ?? 0, capacity = seatCapacity(target);
-    const wall = target.defId === 'stone_wall';
-    badge.subtitle = `${wall ? '城垛' : transport ? '载员' : '进驻'} ${used}/${capacity} · ${used >= capacity ? '已满员' : wall ? '右键登墙' : transport ? '右键登船' : '右键登车'}`;
+    const wall = registry.getEntity(target.defId).tags.includes('wall');
+    badge.subtitle = `${wall ? '城垛' : transport ? '载员' : '驻军'} ${used}/${capacity} · ${used >= capacity ? '已满员' : wall ? '右键登墙' : target.kind === 'building' ? '右键驻扎' : transport ? '右键登船' : '右键登车'}`;
     if (!transport && target.hp < target.maxHp && getSelectedEntities().some(e => e.ownerId === target.ownerId && registry.getEntity(e.defId).tags.includes('villager'))) {
       badge.subtitle += ' · Shift+右键修理';
     }
@@ -435,13 +434,13 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     const order = civicOrder(units, targetEntity, ev.shiftKey);
     if (order === 'garrison') {
       const seats = seatCapacity(targetEntity) - (targetEntity.garrisonCount ?? 0);
-      if (seats <= 0) { showToast('乘员已满', 'warn'); return; }
+      if (seats <= 0) { showToast(targetEntity.kind === 'building' ? '驻军已满' : '载员已满', 'warn'); return; }
       const passengers = passengersFor(units, targetEntity).slice(0, seats);
       const ids = passengers.map(e => e.id);
       cancelWallConstruction(ids);
-      sendCommand({ type: 'garrison', playerId: targetEntity.ownerId, entityIds: ids, buildingId: targetEntity.id });
-      if (targetEntity.defId === 'stone_wall') sound.playWallMount(true, true);
-      else playUnitOrderSound(passengers[0]!, 'move');
+      sendCommand({ type: 'garrison', playerId: game.localPlayerId, entityIds: ids, buildingId: targetEntity.id });
+      // The snapshot plays the wall-mount cue when the archer actually reaches the battlement.
+      if (!registry.getEntity(targetEntity.defId).tags.includes('wall')) playUnitOrderSound(passengers[0]!, 'move');
     } else if (order === 'repair') {
       const repairers = units.filter(e => registry.getEntity(e.defId).tags.includes('villager'));
       const vils = repairers.map(e => e.id);

@@ -77,7 +77,7 @@ function freeze(engine: SimEngine, state: EngineState): void {
     const occupant = { entity, radius: radiusMilli ?? 300 };
     occupants.push(occupant);
     if ((mask & PassabilityDomain.WATER) && !(mask & PassabilityDomain.LAND) &&
-        nav.isWinterIce(nav.index(milliToTile(entity.x), milliToTile(entity.y)))) ships.push(occupant);
+        touchesIce(engine, entity, occupant.radius)) ships.push(occupant);
   }
   // Roster order is entity ID order. Later ships see the berths already taken this transition.
   for (const { entity, radius } of ships) {
@@ -98,9 +98,33 @@ function touchesIce(engine: SimEngine, entity: SimEntity, radius: number): boole
   const top = Math.max(0, milliToTile(entity.y - radius));
   const bottom = Math.min(nav.height - 1, milliToTile(entity.y + radius));
   for (let y = top; y <= bottom; y++) {
-    for (let x = left; x <= right; x++) if (nav.isWinterIce(nav.index(x, y))) return true;
+    for (let x = left; x <= right; x++) {
+      if (!nav.isWinterIce(nav.index(x, y))) continue;
+      const dx = Math.max(x * MILLI_TILE - entity.x, entity.x - (x + 1) * MILLI_TILE, 0);
+      const dy = Math.max(y * MILLI_TILE - entity.y, entity.y - (y + 1) * MILLI_TILE, 0);
+      if (dx * dx + dy * dy < radius * radius) return true;
+    }
   }
   return false;
+}
+
+/** exitPoint already scans tile centers map-wide. A crowded shore can still fit a
+ * hull between centers, so try the half-tile lattice before giving up on it. */
+function crowdedShore(engine: SimEngine, from: Vec2i, profile: TravelProfile,
+                      free: (point: Vec2i) => boolean): Vec2i | undefined {
+  const { nav } = engine;
+  let best: Vec2i | undefined, bestSq = Infinity;
+  const point = { x: 0, y: 0 };
+  for (point.y = MILLI_TILE / 4; point.y < nav.height * MILLI_TILE; point.y += MILLI_TILE / 2) {
+    for (point.x = MILLI_TILE / 4; point.x < nav.width * MILLI_TILE; point.x += MILLI_TILE / 2) {
+      const sq = distanceSq(point, from);
+      if (sq < bestSq && clearSweep(nav, point, point, profile) && free(point)) {
+        best = { ...point };
+        bestSq = sq;
+      }
+    }
+  }
+  return best;
 }
 
 function thaw(engine: SimEngine, state: EngineState): void {
@@ -111,8 +135,9 @@ function thaw(engine: SimEngine, state: EngineState): void {
     if (entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
     const def = engine.getDefForEntity(entity);
     const animal = def.tags.includes('herdable') || def.tags.includes('huntable') || !!def.wildlifeBehavior;
-    if (!def.locomotion && !animal) continue;
-    const mask = def.locomotion ? def.footprint.passabilityMask : PassabilityDomain.LAND;
+    const relic = def.tags.includes('relic');
+    if (!def.locomotion && !animal && !relic) continue;
+    const mask = def.locomotion || relic ? def.footprint.passabilityMask : PassabilityDomain.LAND;
     if (mask & PassabilityDomain.AIR) continue;
     const radius = Math.max(animal ? 380 : 0, def.footprint.radiusMilli ?? 300);
     occupants.push({ entity, radius });
@@ -128,7 +153,8 @@ function thaw(engine: SimEngine, state: EngineState): void {
     const free = (point: Vec2i) => occupants.every(other => other.entity === entity ||
       distanceSq(point, other.entity) >= (profile.radius + other.radius) ** 2);
     const shore = exitPoint(engine.nav, entity, { ...profile, mask: PassabilityDomain.LAND }, free) ??
-      exitPoint(engine.nav, entity, profile, free);
+      (profile.mask !== PassabilityDomain.LAND ? exitPoint(engine.nav, entity, profile, free) : undefined) ??
+      crowdedShore(engine, entity, profile, free);
     if (!shore) continue;
     relocate(engine, entity, shore);
     stopRoute(state, entity);
@@ -211,7 +237,9 @@ export class SeasonSystem {
       shelter.neighborhoods.clear();
     }
     for (const building of engine.entities.roster.liveBuildings) {
-      if (building.action === 'dead') continue;
+      if (building.action === 'dead' || !building.isComplete) continue;
+      const def = engine.getDefForEntity(building);
+      if (def.tags.includes('stakes') || (def.tags.includes('wall') && !def.garrison?.capacity)) continue;
       let shelter = this.shelters.get(building.ownerId);
       if (!shelter) {
         shelter = { grid: new SpatialHashGrid(SHELTER_RADIUS), neighborhoods: new Map() };

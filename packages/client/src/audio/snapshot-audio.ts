@@ -1,4 +1,4 @@
-import { FogState, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState, type RenderSnapshot,
+import { bridgeTileBounds, FogState, MILLI_TILE, SIM_TPS, type EntityRenderState, type MapDocument, type PlayerHudState, type RenderSnapshot,
   type TurretUpgradeId, type VictoryCountdown } from '@empire/contracts';
 import { Vector3, type Camera } from 'three';
 import { BASE_CONTENT_PACK } from '@empire/data';
@@ -75,6 +75,8 @@ function visibleTurret(snapshot: RenderSnapshot, entityId: number): boolean {
 /** Turn authoritative changes into one audible cue per kind, even at accelerated playback. */
 export class SnapshotAudio {
   private readonly entitySlots: number[] = [];
+  private readonly bridgeDecks = new Map<number, boolean>();
+  private lastBridgeStep = -Infinity;
   private readonly spatial = { pan: 0, gain: 1, onScreen: true };
   private readonly mix = { water: 0, town: 0, fire: 0, battle: 0 };
   private readonly burstTimes: number[] = [];
@@ -92,9 +94,20 @@ export class SnapshotAudio {
 
   constructor(private readonly sound: SoundEngine) {}
 
+  setMap(map: MapDocument): void {
+    this.bridgeDecks.clear();
+    for (const bridge of map.bridges ?? []) {
+      const { minX, minY, maxX, maxY } = bridgeTileBounds(bridge);
+      for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+        this.bridgeDecks.set(y * map.width + x, bridge.style === 'stone');
+      }
+    }
+  }
+
   resetCombat(): void {
     this.burstCount = 0;
     this.lastBlast = -Infinity;
+    this.lastBridgeStep = -Infinity;
     this.lastTick = this.lastEventTick = this.lastBattleEventTick = this.lastNarratorEventTick = -1;
     this.lastTickSoundTime = -Infinity;
     if (this.intensity) this.sound.setCombatIntensity(0);
@@ -110,6 +123,11 @@ export class SnapshotAudio {
   combatHit(kind: 'sword' | 'arrow' | 'siege'): void {
     // An onscreen cannon impact already supplied a spatialized low-frequency tail.
     if (kind !== 'siege' || performance.now() - this.lastBlast > 160) this.sound.playCombatHit(kind);
+  }
+
+  /** Consume retained reports on fast-forward/seek without altering the paused soundscape. */
+  observeMuted(tick: number): void {
+    this.lastTick = this.lastEventTick = this.lastBattleEventTick = this.lastNarratorEventTick = tick;
   }
 
   update(snapshot: ClientBattleSnapshot, previous: ClientBattleSnapshot | null, camera?: Camera, playing = true, narrate = true): void {
@@ -128,7 +146,7 @@ export class SnapshotAudio {
     const fresh = continuous && snapshot.tick > previous.tick && snapshot.tick !== this.lastTick;
     this.lastTick = snapshot.tick;
     this.narration(snapshot, previous, player, prior, !!fresh, playing && narrate);
-    if (fresh && player && prior) {
+    if (playing && fresh && player && prior) {
       if (player.economicPolicyId && player.economicPolicyId !== prior.economicPolicyId) this.sound.playPolicySwitch();
       if (player.doctrineId && player.doctrineId !== prior.doctrineId) this.sound.playDoctrineAdopt();
       if (player.researchedTechIds.length > prior.researchedTechIds.length) this.sound.playTechComplete();
@@ -142,6 +160,8 @@ export class SnapshotAudio {
     let promotion = 0, weight = 0, captured = false, ambush = false, ambushPan = 0, ambushGain = 0;
     let town = 0, fire = 0, water = 0, chime = false;
     let chantGain = 0, chantPan = 0;
+    const hearBridge = this.bridgeDecks.size > 0 && now - this.lastBridgeStep >= 270;
+    let stepStone = false, stepGain = 0, stepPan = 0;
     for (const entity of snapshot.entities) {
       const seen = visible(snapshot, entity);
       const building = entity.kind === 'building', wet = waterside.has(entity.defId);
@@ -170,6 +190,16 @@ export class SnapshotAudio {
       }
       if (old?.id !== entity.id) continue;
       if (playing && seen && visible(previous, old)) {
+        if (camera && building && (!!old.gateLocked !== !!entity.gateLocked || !!old.gateOpen !== !!entity.gateOpen)) {
+          const cue = spatialOf(camera, entity, this.spatial);
+          if (cue && !!old.gateLocked !== !!entity.gateLocked) this.sound.playGateLock(!!entity.gateLocked, cue.pan, cue.gain);
+          if (cue && !!old.gateOpen !== !!entity.gateOpen) this.sound.playGateToggle(!!entity.gateOpen, cue.pan, cue.gain);
+        }
+        if (camera && hearBridge && entity.kind === 'unit' && !wet && (entity.x !== old.x || entity.y !== old.y)) {
+          const stone = this.bridgeDecks.get(Math.floor(entity.y / MILLI_TILE) * snapshot.mapWidth + Math.floor(entity.x / MILLI_TILE));
+          const cue = stone !== undefined && spatialOf(camera, entity, this.spatial);
+          if (cue && cue.onScreen && cue.gain > stepGain) { stepStone = stone; stepGain = cue.gain; stepPan = cue.pan; }
+        }
         if (camera && entity.resourceFelled && !old.resourceFelled && definitions.get(entity.defId)?.tags.includes('tree')) {
           const cue = spatialOf(camera, entity, this.spatial);
           if (cue) this.sound.playTreeFall(cue.pan, cue.gain);
@@ -204,8 +234,12 @@ export class SnapshotAudio {
         }
       }
     }
-    if (captured) this.sound.playWaystationCapture();
-    if (promotion) this.sound.playVeteranPromote(promotion);
+    if (playing && captured) this.sound.playWaystationCapture();
+    if (playing && promotion) this.sound.playVeteranPromote(promotion);
+    if (stepGain) {
+      this.sound.playBridgeStep(stepStone, stepPan, stepGain);
+      this.lastBridgeStep = now;
+    }
     if (!fresh || !playing) {
       // Initial, paused and replay-seek snapshots establish a baseline for retained events.
       for (const event of snapshot.events) {
@@ -273,8 +307,9 @@ export class SnapshotAudio {
         if (!camera || cue || (viewerPlayerId >= 0 && (unit?.ownerId ?? event.ownerId) === viewerPlayerId)) weight += 2;
       }
       if (camera && !cue) continue;
-      if (unit?.kind === 'building' && (unit.constructionProgress ?? 1) >= 1 && cue) {
-        this.sound.playBuildingCollapse(cue.pan, cue.gain);
+      if (unit?.kind === 'building' && cue) {
+        if ((unit.constructionProgress ?? 1) < 1) this.sound.playConstructionCancel(cue.pan, cue.gain);
+        else this.sound.playBuildingCollapse(cue.pan, cue.gain);
       }
       if ((unit?.kind ?? def?.kind) !== 'unit') continue;
       // When several units fall together, keep the heaviest audible impact.

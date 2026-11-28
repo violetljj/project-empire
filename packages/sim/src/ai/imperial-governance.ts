@@ -60,6 +60,10 @@ function policyUse(frame: AIFrame, posture: Posture): PolicyUse {
 // comparison so the policy already in force does not distort its competitors' scores.
 function policyScore(frame: AIFrame, policy: EconomicPolicyDef, use: PolicyUse, registry: ContentRegistry): number {
   if (use === 'commerce') return policy.tradeYieldPct + policy.prosperityTaxBonusPct + policy.marketFeeDiscountPct;
+  const hasMaritime = frame.own.some(e => {
+    const d = frame.defs.get(e.defId);
+    return d?.tags.includes('dock') || d?.tags.includes('ship');
+  });
   let score = 0;
   for (const mod of policy.modifiers) {
     if (!activeModifier(frame, mod)) continue;
@@ -71,6 +75,7 @@ function policyScore(frame: AIFrame, policy: EconomicPolicyDef, use: PolicyUse, 
     for (const def of registry.entities.values()) {
       if (frame.disabled.has(def.id) || !matchesModifier(def, mod)) continue;
       if (crop ? !def.resourceNode?.isFarm : def.kind !== 'unit') continue;
+      if (!hasMaritime && (def.tags.includes('ship') || def.tags.includes('fishing_boat'))) continue;
       if ((gathering && !def.gatherer) || (recruitment && (!def.combat || def.gatherer))) continue;
       total += modifierBenefit(def, mod);
       count++;

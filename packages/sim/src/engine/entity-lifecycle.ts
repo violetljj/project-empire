@@ -102,7 +102,7 @@ export function spawnEntityAtTile(
   return entity;
 }
 
-export function killEntity(engine: SimEngine, state: EngineState, entity: SimEntity): void {
+export function killEntity(engine: SimEngine, state: EngineState, entity: SimEntity, reason?: 'replacement'): void {
   if (entity.action === 'dead') return;
   state.carriedFarmIds.delete(entity.id);
   cancelMarch(state, entity);
@@ -149,7 +149,7 @@ export function killEntity(engine: SimEngine, state: EngineState, entity: SimEnt
     entity.garrisonedInId = undefined;
     entity.mountedOnWallId = undefined;
   }
-  if (hasBattlements(def)) {
+  if (hasBattlements(def) && reason !== 'replacement') {
     state.tacticalCallout?.(engine.tick, 'wall_breach', entity.x, entity.y);
     for (const id of entity.garrisonedIds) {
       const archer = engine.entities.get(id);
