@@ -66,20 +66,21 @@ export function meadowMaterial(terrain: TerrainRig, time: THREE.IUniform<number>
       uniform bool fullyVisible;
       varying vec4 vLeaf;
       void main() {
+        if (vLeaf.a < .015) discard;
+        vec4 cell = vec4(1.);
+        if (!fullyVisible) {
+          cell = texelFetch(uFogTex,ivec2(floor(vGround)),0);
+          if (cell.g < .2) discard;
+        }
         gl_FragColor = vLeaf;
-        if (gl_FragColor.a < .015) discard;
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        if (!fullyVisible) {
-          vec4 cell = texelFetch(uFogTex,ivec2(floor(vGround)),0);
-          if (cell.g < .2) discard;
-          if (cell.r < .99) {
-            vec2 edge = texture2D(uFogTex,vGround*uTileSize).ba;
-            float known = smoothstep(1.05,3.05,edge.y*5.);
-            float lit = smoothstep(.1,.9,edge.x);
-            gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vec4(known,lit,.5,1.),cell.b);
-            gl_FragColor.a *= known*mix(.45,1.,cell.b);
-          }
+        if (cell.r < .99) {
+          vec2 edge = texture2D(uFogTex,vGround*uTileSize).ba;
+          float known = smoothstep(1.05,3.05,edge.y*5.);
+          float lit = smoothstep(.1,.9,edge.x);
+          gl_FragColor.rgb = fieldFog(gl_FragColor.rgb,vec4(known,lit,.5,1.),cell.b);
+          gl_FragColor.a *= known*mix(.45,1.,cell.b);
         }
       }`,
   });

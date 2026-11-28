@@ -8,7 +8,7 @@ import type { SceneryFog } from './scenery-fog.js';
 import type { RiverReflections } from './river-reflections.js';
 import { buildRiverbankProps } from './riverbank-props.js';
 import { BridgeAtmosphere, collectBridgePiers, type BridgeFootprint, type BridgePier } from './bridge-atmosphere.js';
-import { SceneryInstances } from './scenery-instances.js';
+import { SceneryInstances, sceneryPixelsPerTile } from './scenery-instances.js';
 import { groundPropPose, SceneryGrounding, type GroundPoseOptions } from './scenery-grounding.js';
 import { isTreeResource, landmarksFor, scatterLandmarks, type Biome } from './cultural-scenery.js';
 
@@ -45,7 +45,6 @@ export class MapScenery {
   private readonly bridges?: BridgeAtmosphere;
   private readonly releaseBanks: (() => void)[] = [];
   private readonly bridgeResources: Array<THREE.BufferGeometry | THREE.Material> = [];
-  private fogVersion = -1;
 
   constructor(scene: THREE.Scene, map: MapDocument, assets: Pick<AssetManager, 'createPropVisual' | 'getTexture'>, terrain: TerrainRig,
     fog: SceneryFog, private readonly reflections: RiverReflections, biome?: Biome, ground?: NaturalGround) {
@@ -89,11 +88,10 @@ export class MapScenery {
   }
 
   update(grid: Uint8Array, frustum: THREE.Frustum, fogRevision: number): void {
-    for (const batch of this.batches) batch.update(grid, frustum);
+    const pixelsPerTile = sceneryPixelsPerTile(frustum);
+    for (const batch of this.batches) batch.update(grid, frustum, pixelsPerTile);
     this.bridges?.update(grid, fogRevision, this.reflections.bridgeDetail);
-    if (this.fogVersion === fogRevision) return;
-    this.fogVersion = fogRevision;
-    this.bank.updateFog(grid);
+    this.bank.updateFog(grid, pixelsPerTile);
   }
 
   dispose(): void {
