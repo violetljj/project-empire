@@ -72,11 +72,129 @@ interface Batch {
   dirty: boolean;
 }
 
+interface SourceBranch {
+  object: THREE.Object3D;
+  start: number;
+  end: number;
+  next: number;
+}
+
+/** Cache subtree coverage independently of authored visibility. A hidden LOD
+ * or a shadow-only proxy with live layers can still draw in a later pass. */
+class SourceCompaction {
+  private readonly watched: THREE.Object3D[] = [];
+  private readonly meshes: (THREE.Mesh | undefined)[] = [];
+  private readonly branches: SourceBranch[] = [];
+  private readonly candidates: THREE.Object3D[] = [];
+  private readonly hidden: THREE.Object3D[] = [];
+  private blocked = new Uint32Array(0);
+  private topologyDirty = true;
+  private masksDirty = true;
+
+  constructor(private readonly actor: ActorNode, private readonly skinned: boolean) {}
+
+  private readonly topologyChanged = () => {
+    this.topologyDirty = true;
+    this.maskChanged(false);
+    this.actor.root.invalidateMatrix();
+  };
+
+  maskChanged(masked: boolean): void {
+    this.masksDirty = true;
+    if (!masked) {
+      this.restore();
+      this.actor.root.setStaticBatchMatrices(false);
+    }
+  }
+
+  private watch(object: THREE.Object3D): void {
+    object.addEventListener('childadded', this.topologyChanged);
+    object.addEventListener('childremoved', this.topologyChanged);
+    this.watched.push(object);
+  }
+
+  private unwatch(): void {
+    for (const object of this.watched) {
+      object.removeEventListener('childadded', this.topologyChanged);
+      object.removeEventListener('childremoved', this.topologyChanged);
+    }
+    this.watched.length = 0;
+  }
+
+  private rebuild(): void {
+    this.unwatch();
+    this.branches.length = this.meshes.length = 0;
+    const collect = (object: THREE.Object3D): void => {
+      this.watch(object);
+      const slot = this.branches.length;
+      const branch = { object, start: this.meshes.length, end: 0, next: 0 };
+      this.branches.push(branch);
+      if (isModelMesh(object)) this.meshes.push(object);
+      else if ('isLight' in object || 'isLOD' in object || 'isSprite' in object ||
+          'isLine' in object || 'isPoints' in object) this.meshes.push(undefined);
+      // Three's LOD can change its children's visibility during projection.
+      if (!('isLOD' in object)) for (const child of object.children) collect(child);
+      branch.end = this.meshes.length;
+      branch.next = this.branches.length;
+      if (branch.start === branch.end) this.branches.length = slot;
+    };
+    this.watch(this.actor.root);
+    collect(this.actor.model);
+    this.blocked = new Uint32Array(this.meshes.length + 1);
+    this.topologyDirty = false;
+    this.masksDirty = true;
+  }
+
+  private refreshCandidates(): void {
+    let blocked = 0;
+    for (let i = 0; i < this.meshes.length; i++) {
+      if (this.meshes[i]?.layers.mask !== 0) blocked++;
+      this.blocked[i + 1] = blocked;
+    }
+    this.candidates.length = 0;
+    for (let i = 0; i < this.branches.length;) {
+      const branch = this.branches[i]!;
+      if (this.blocked[branch.end] === this.blocked[branch.start]) {
+        this.candidates.push(branch.object);
+        i = branch.next;
+      } else i++;
+    }
+    this.masksDirty = false;
+  }
+
+  prune(): boolean {
+    const { root, model, fog, entity, motion } = this.actor;
+    if (!root.visible || !model.visible || !fog.root.visible) return false;
+    if (this.topologyDirty) this.rebuild();
+    // The skin batch owns its layer mask and can change eligibility every frame.
+    if (this.skinned || this.masksDirty) this.refreshCandidates();
+    for (const object of this.candidates) {
+      if (!object.visible) continue;
+      object.visible = false;
+      this.hidden.push(object);
+    }
+    root.setStaticBatchMatrices(this.hidden[0] === model && entity.kind !== 'unit' && !motion.mixer);
+    return this.hidden.length > 0;
+  }
+
+  restore(): void {
+    for (const object of this.hidden) object.visible = true;
+    this.hidden.length = 0;
+  }
+
+  dispose(): void {
+    this.maskChanged(false);
+    this.unwatch();
+  }
+}
+
 /** Instance repeated masonry and rigid equipment while the source objects keep their poses and reflections. */
 export class WallBatches {
   private readonly byRoot = new Map<THREE.Group, { live: ActorPart[]; remembered: ActorPart[] }>();
   private readonly batches = new Map<string, Batch>();
   private readonly active = new Set<Batch>();
+  private readonly sourceCompaction = new Map<THREE.Group, SourceCompaction>();
+  private readonly prunedSources: SourceCompaction[] = [];
   private readonly poseMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private readonly resourceGeometries = new Map<string, Pick<ResourceShape, 'geometry' | 'forestLod'>>();
   private readonly forestPrimitives = new WeakMap<THREE.BufferGeometry, { solid?: THREE.BufferGeometry; cutout?: THREE.BufferGeometry }>();
@@ -180,6 +298,7 @@ export class WallBatches {
     if (node.entity.kind === 'building') node.fog.root.updateWorldMatrix(true, true);
     const live: ActorPart[] = [], remembered: ActorPart[] = [];
     const primitives: ResourcePrimitive[] = [];
+    let skinned = false;
     for (const fogPart of node.fog.parts) {
       const { mesh: source, lit: slot, castsShadow } = fogPart;
       if (Array.isArray(slot)) continue;
@@ -203,6 +322,7 @@ export class WallBatches {
       if (parent !== node.fog.root) continue;
       if (isModelSkin(source)) {
         this.skins.track(node, source, lit);
+        skinned = true;
         continue;
       }
       if (staticResource) {
@@ -222,6 +342,7 @@ export class WallBatches {
       this.trackResources(node, primitives, live, remembered);
     }
     if (live.length) this.byRoot.set(node.root, { live, remembered });
+    if (live.length || skinned) this.sourceCompaction.set(node.root, new SourceCompaction(node, skinned));
   }
 
   private trackResources(node: ActorNode, primitives: readonly ResourcePrimitive[], live: ActorPart[], remembered: ActorPart[]): void {
@@ -356,9 +477,12 @@ export class WallBatches {
     } else {
       part.source.layers.mask = layers;
     }
+    this.sourceCompaction.get(part.node.root)?.maskChanged(masked);
   }
 
   untrack(root: THREE.Group): void {
+    this.sourceCompaction.get(root)?.dispose();
+    this.sourceCompaction.delete(root);
     if (root instanceof EntityGroup) this.skins.untrack(root);
     const tracked = this.byRoot.get(root);
     if (!tracked) return;
@@ -428,6 +552,37 @@ export class WallBatches {
     if (this.unbatched.children.length) {
       try { this.compileBeauty!(this.unbatched); }
       finally { this.unbatched.clear(); }
+    }
+  }
+
+  private restoreSources(): void {
+    for (const source of this.prunedSources) source.restore();
+    this.prunedSources.length = 0;
+  }
+
+  /** Prune for beauty projection. The shadow cache can reuse masked sources
+   * as canonical casters, so restore them before Three calls the shadow pass. */
+  renderCompacted(actors: readonly ActorNode[], draw: () => void, shadowMap?: Pick<THREE.WebGLShadowMap, 'render'>): void {
+    const shadowRender = shadowMap?.render;
+    let renderWithSources: typeof shadowRender;
+    try {
+      for (const actor of actors) {
+        const source = this.sourceCompaction.get(actor.root);
+        if (source?.prune()) this.prunedSources.push(source);
+      }
+      if (this.prunedSources.length && shadowMap && shadowRender) {
+        renderWithSources = (lights, scene, camera) => {
+          const skipShadow = 'autoUpdate' in shadowMap && 'needsUpdate' in shadowMap &&
+            !shadowMap.autoUpdate && !shadowMap.needsUpdate;
+          if (scene === this.scene && !skipShadow) this.restoreSources();
+          shadowRender.call(shadowMap, lights, scene, camera);
+        };
+        shadowMap.render = renderWithSources;
+      }
+      draw();
+    } finally {
+      if (shadowMap && shadowRender && shadowMap.render === renderWithSources) shadowMap.render = shadowRender;
+      this.restoreSources();
     }
   }
 
@@ -605,6 +760,8 @@ export class WallBatches {
   }
 
   dispose(): void {
+    for (const source of this.sourceCompaction.values()) source.dispose();
+    this.sourceCompaction.clear();
     this.skins.dispose();
     for (const batch of this.batches.values()) {
       for (const part of batch.parts) this.maskPart(part, false);

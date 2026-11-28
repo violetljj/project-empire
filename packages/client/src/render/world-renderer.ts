@@ -44,7 +44,7 @@ import { AtmosphereFx, FieldRings } from './atmosphere-fx.js';
 import { PostFx } from './post-fx.js';
 import { detectHardwareQuality, PerfGovernor, readWebGlRenderer, recordPresentedFrame, resetFrameDiagnostics,
   resolveQualityProfile, shortGpuName, type GraphicsQuality } from './perf-governor.js';
-import { DeferredVisuals, RenderBudget, ShadowActor } from './render-budget.js';
+import { DeferredVisuals, RenderBudget, ShadowActor, updateBattlefieldMatrices } from './render-budget.js';
 import { ContactShadows } from './ground-instances.js';
 import { FactionUnitRings } from './faction-readability.js';
 import { FactionPennants } from './faction-pennants.js';
@@ -734,7 +734,7 @@ export class WorldRenderer {
     this.vfx.update(gameDt, frameDt);
     // Propagate the animated bones once, before filling rigid instance transforms and any field pass.
     const matrixStart = timings ? performance.now() : 0;
-    this.scene.updateMatrixWorld();
+    updateBattlefieldMatrices(this.scene);
     if (timings) timings.matrixMs += performance.now() - matrixStart;
     this.lighting.frame(this.cameraRig.camera, this.cameraRig.target, this.entityFrame.visibleUnitCount);
     if (this.fogGrid) this.ambience.frame(this.elapsedSec, this.fogGrid, this.budget.frustum);
@@ -747,7 +747,7 @@ export class WorldRenderer {
     const webGlStart = performance.now();
     if (timings) timings.batchMs += webGlStart - batchStart;
     this.reflections.render(this.renderer, this.cameraRig.camera, webGlStart * 0.001, this.fogRevision);
-    this.post.render();
+    this.walls.renderCompacted(this.entityFrame.visibleNodes, this.drawBattlefield, this.renderer.shadowMap);
     if (timings) timings.webGlMs += performance.now() - webGlStart;
     const deadline = this.budget.uploadDeadline(this.cameraRig.target, frameStart, Math.max(realDt, dtSec));
     const streamPending = this.assets.flushStreamTexture?.(this.renderer,
@@ -755,6 +755,8 @@ export class WorldRenderer {
     if (!added && !streamPending && deadline > performance.now()) this.assets.warmupTextures(this.renderer, 1, deadline);
     if (!document.hidden && !this.budget.modalOpen && info.render) recordPresentedFrame(realDt * 1000, info.render.calls, info.render.triangles);
   }
+
+  private readonly drawBattlefield = () => this.post.render();
 
   updateFormationPreview(start?: { x: number; z: number }, end?: { x: number; z: number }, count?: number): void {
     this.formationPreview.update(start, end, count);
