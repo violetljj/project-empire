@@ -12,6 +12,8 @@ from building_craft import Joinery, barrel, doorway, palette, pennant, shield
 from common_utils import export_glb, reset_scene
 from gen_buildings import weapon_rack
 from gen_wave2_timber import PAINT, breeze, hewn_log
+from m18_w2_frontier_wildlife_timber import center_mesh, stockade as palisade
+from m18_w2_frontier_wildlife_timber_craft import FINISHES
 from gen_wave3_houses import casement, slate_roof
 from gen_wave3_yards import effigy
 from generator_cli import generator_args, selected_assets
@@ -129,39 +131,6 @@ def rope_loop(g, points):
             g.materials.append('bast')
 
 
-def palisade(g):
-    earthwork(g,1.06,.69,.054,('schist','soil','moss','soil'),'soil')
-    for i in range(7):
-        x = (i-3)*.145
-        y = -.055+.012*sin(2*i)
-        h = (.76,.832,.797,.858,.78,.824,.766)[i]
-        end_x = x+.012*cos(i*2.1)
-        hewn_log(g,(x,y,.037),(end_x,y,h),.153,.145,9)
-        # The shoulder follows the last bark ring. Two asymmetric axe cuts meet off-centre.
-        def cut_ring(z,r,dx,dy):
-            return [(end_x+dx+r*cos(pi+(j+.17)*tau/9),
-                     y+dy+r*sin(pi+(j+.17)*tau/9),z) for j in range(9)]
-        rings = [cut_ring(h-.01,.072,0,0),cut_ring(h+.056,.051,.004,0),
-                 cut_ring(h+.14+.018*sin(i),.003,.016*cos(i),.008*sin(i))]
-        grain = ['pale','split','pale','adze','split','pale','split','pale','adze']
-        g.rings(rings,['pale']+grain+grain+['pale'])
-    for level in (.331,.605):
-        hewn_log(g,(-.49,.041,level),(.49,.045,level+.012),.108,.099,8)
-        for i in (1,3,5):
-            x = (i-3)*.145
-            for sign in (-1,1):
-                rope_loop(g,[(x+sign*.048*cos(a),-.015-.124*sin(a),
-                              level+.005+sign*.065*sin(a+.55))
-                             for a in (j*tau/8 for j in range(8))])
-    for x in (-.29,.29):
-        hewn_log(g,(x,.263,.055),(x,.086,.512),.103,.073,7)
-        fieldstone(g,x,.267,.027,.081,.068,.069,x*3,'schist')
-    for i,(x,y) in enumerate(((-.43,-.166),(-.27,-.218),(-.075,-.16),
-                              (.244,-.185),(.395,-.155))):
-        fieldstone(g,x,y,.031,.048,.034,.040,i,'granite' if i%2 else 'schist')
-    breeze(g,.115,-.112,.795,.244,.117)
-
-
 RECIPES = [('barracks_west_europe_feudal',barracks),('palisade_wall',palisade)]
 
 
@@ -170,8 +139,10 @@ def build(name, recipe):
     g = Joinery()
     recipe(g)
     if recipe is palisade:
-        colors = palette({tag: value for tag,(value,_) in PAINT.items()})
-        profiles = {tag: kind for tag,(_,kind) in PAINT.items()} | {'team':'team'}
+        center_mesh(g)
+        paints = PAINT | FINISHES
+        colors = palette({tag: value for tag,(value,_) in paints.items()})
+        profiles = {tag: kind for tag,(_,kind) in paints.items()} | {'team':'team'}
     else:
         colors = royal_palette()
         colors['cord'] = colors['linen']

@@ -16,6 +16,8 @@ from common_utils import export_glb, make_pbr_material, reset_scene
 from generator_cli import generator_args, selected_assets
 from gen_wave6_royal_ages import COLORS as STONE_COLORS, SURFACE
 from pbr_craft import finish_pbr
+from m18_w2_frontier_wildlife_road import ROAD_PAINT, trade_waystation
+from m18_w2_frontier_wildlife_road_stakes import STAKE_PAINT, field_stakes
 
 MINE_PAINT = {
     'basalt_split': ('40454a','granite'), 'graphite': ('51545a','granite'),
@@ -180,159 +182,6 @@ def rich_stone_mine():
     return mineral_ridge(False)
 
 
-ROAD_PAINT = {
-    'road_loam': ('967952', 'earth'), 'road_verge': ('999458', 'earth'),
-    'travertine': ('c6b18c', 'stone'), 'butterstone': ('dfcfad', 'stone'),
-    'way_grit': ('ae9878', 'granite'), 'way_chalk': ('edddbc', 'marble'),
-    'way_shadow': ('655847', 'stone'), 'way_shake': ('a1794e', 'shingle'),
-    'sun_shake': ('c29561', 'shingle'), 'brown_shake': ('8b6748', 'shingle'),
-    'tent_hemp': ('bb9870', 'cloth'), 'tent_cream': ('eee0c0', 'cloth'),
-    'sacking': ('ba9e74', 'cloth'), 'way_umber': ('80583c', 'wood'),
-    'way_azure': ('3c6674', 'plaster'), 'terracotta': ('bd744c', 'plaster'),
-    'wicker_tie': ('aa885f', 'rope'), 'coffee': ('523e31', 'earth'),
-    'way_olive': ('758052', 'leaf'), 'way_sage': ('adb074', 'leaf'),
-}
-
-
-def trade_waystation():
-    from math import cos, pi, sin
-    from building_craft import Joinery, barrel, roof
-    from civ6_details import face
-    from gen_courts import tube, vase
-    from gen_guilds import sack
-    from royal_masonry import clipped, place, spun
-
-    g = Joinery()
-    verge = [(-.94,-.55),(-.82,-.86),(-.37,-.93),(.04,-.90),(.44,-.94),(.79,-.78),
-             (.94,-.43),(.88,.10),(.92,.59),(.66,.88),(.24,.92),(-.17,.89),(-.55,.94),
-             (-.82,.75),(-.92,.48),(-.88,.02)]
-    g.rings([[(s*x,s*y,z) for x,y in verge] for s,z in ((.99,0),(1,.020),(.97,.049))],
-            ['road_loam']+['road_loam']*len(verge)+['road_verge']*len(verge)+['road_loam'])
-    # The paired setts swing from the trough apron through the actual opening.
-    for j in range(12):
-        y=-.83+j*.147
-        cx=.42-.35*max(0,-y)**2+.053*sin(4*y)
-        for i in (-1,0,1):
-            h=(j*5+i*7)%3
-            clipped(g,cx+i*.135,y+.013*i,.045,.130,.138,.024,
-                    ('way_grit','travertine','butterstone')[h],.013)
-
-    cx, cy, spring = .45,.19,.61
-    for sign in (-1,1):
-        x=cx+sign*.335
-        clipped(g,x,cy,.047,.232,.277,.104,'travertine',.019)
-        for j in range(4):
-            clipped(g,x,cy,.148+j*.111,.184,.230,.109,
-                    ('butterstone','travertine','butterstone','way_grit')[j],.008)
-        clipped(g,x,cy,.578,.225,.27,.053,'way_chalk',.014)
-    for i in range(11):
-        a,b=pi*(i+.017)/11,pi*(i+1-.017)/11
-        inner=.246
-        outer=.423
-        def arc(t,r):
-            return (cx+r*cos(t),spring+r*sin(t))
-        g.front([arc(a,inner),arc(b,inner),arc(b,outer),arc(a,outer)],
-                cy-.132-.012*(i==5),.257+.024*(i==5),('butterstone','travertine','way_chalk')[i%3])
-        xa,za=arc(a,outer); xb,zb=arc(b,outer)
-        g.front([(xa,za),(xb,zb),(xb,1.059),(xa,1.059)],cy-.094,.186,'travertine')
-    clipped(g,cx,cy,1.047,.905,.262,.058,'way_chalk',.014)
-    clipped(g,cx,cy,1.098,.723,.210,.160,'travertine',.014)
-    g.box(cx,cy-.106,1.114,.641,.019,.118,'way_chalk')
-    # Distance inscription VIA XII and a laurel carved into the pediment.
-    glyphs=[[(0,1),(.5,0),(1,1)],[(.5,0),(.5,1)],[(0,0),(.5,1),(1,0)],[],
-            [(0,0),(1,1)],[(.5,0),(.5,1)],[(.5,0),(.5,1)]]
-    for j,chain in enumerate(glyphs):
-        def letter(p):
-            return (cx+(j-3)*.063+(p[0]-.5)*.042,cy-.122,1.145+.057*p[1])
-        for a,b in zip(chain,chain[1:]): g.stick(letter(a),letter(b),.008,'way_shadow')
-        if j==2: g.stick(letter((.26,.45)),letter((.74,.45)),.006,'way_shadow')
-        if j==4: g.stick(letter((0,1)),letter((1,0)),.008,'way_shadow')
-    g.front([(cx-.33,1.254),(cx+.33,1.254),(cx,1.435)],cy-.098,.196,'butterstone')
-    for sign in (-1,1):
-        g.stick((cx+sign*.357,cy-.105,1.263),(cx,cy-.105,1.451),.039,'way_chalk')
-        for j in range(4):
-            angle=.3+j*.36
-            x=cx+sign*.085*sin(angle); z=1.282+.088*(1-cos(angle))
-            g.front([(x-sign*.010,z),(x+sign*.021,z+.037),(x+sign*.018,z+.011)],cy-.109,.008,'way_shadow')
-
-    sx,sy=-.44,.25
-    lid=Joinery()
-    roof(lid,sx,sy,.82,.91,.97,.311,'tile')
-    lid.materials=[{'tile':'way_shake','red':'brown_shake','ember':'sun_shake'}.get(k,k) for k in lid.materials]
-    place(g,lid,0,0)
-    for y in (-.18,.65):
-        g.stick((sx-.39,y,.799),(sx+.39,y,.799),.065,'wood')
-        for side in (-1,1):
-            x=sx+side*.36
-            clipped(g,x,y,.050,.123,.128,.087,'way_grit',.014)
-            g.stick((x,y,.11),(x,y,.81),.072,'oak')
-            g.stick((x,y,.621),(x-side*.15,y,.795),.049,'sap')
-            g.stick((x,y,.810),(sx,y,1.085),.059,'oak')
-    for col in range(7):
-        t=col/6
-        g.box(sx-.37+.114*col,.660,.107,.109,.037,.50+.054*sin(pi*t),'way_umber')
-    for sign in (-1,1):
-        g.stick((sx,.695,.18),(sx+sign*.346,.695,.61),.040,'oak')
-    g.stick((sx-.373,.694,.17),(sx+.373,.694,.17),.041,'sap')
-    for j in range(7):
-        def cloth(i,t):
-            f=i/7
-            return (sx-.43+.86*f,-.208-.373*t,.85-.14*t-.048*sin(pi*t)-.025*sin(pi*f))
-        for l,h in ((0,.5),(.5,1)):
-            q=[cloth(j,l),cloth(j+1,l),cloth(j+1,h),cloth(j,h)]
-            g.rings([q,[(x,y,z-.011) for x,y,z in q]],'tent_cream' if j%3 else 'linen')
-        a,b=cloth(j,1),cloth(j+1,1)
-        g.front([(a[0],a[2]),(b[0],b[2]),(b[0]-.004,b[2]-.037),((a[0]+b[0])/2,a[2]-.079),(a[0],a[2]-.040)],
-                a[1],.014,'tent_cream')
-    for x in (sx-.39,sx+.39):
-        g.stick((x,-.55,.05),(x,-.55,.70),.039,'oak',n=6)
-    for j,x in enumerate((-.72,-.52,-.27)):
-        sack(g,x,-.126,.395-.045*(j%2),.069+.009*j,.181+.016*j,'sacking')
-        g.stick((x+.021,-.126,.571),(x+.04,-.157,.813),.012,'wicker_tie',n=5)
-    for x,y,r,h in ((-.71,.27,.115,.31),(-.46,.38,.13,.34)): barrel(g,x,y,.05,r,h)
-    for x,y,r,h,clay in ((-.13,-.37,.102,.26,'butterstone'),(-.325,-.34,.096,.238,'terracotta')):
-        vase(g,x,y,.052,r,h,clay)
-        g.pillar(x,y,.052+h*.63,r*.939,r*.904,h*.049,'way_azure',8)
-    tx,ty=-.46,-.72
-    clipped(g,tx,ty,.048,.72,.272,.064,'travertine',.019)
-    for d in (-1,1):
-        clipped(g,tx,ty+d*.11,.109,.678,.045,.139,'butterstone',.009)
-        clipped(g,tx+d*.316,ty,.110,.047,.200,.139,'butterstone',.009)
-    clipped(g,tx,ty,.172,.612,.177,.010,'water',.009)
-    for j in range(3):
-        x=tx+(j-1)*.18
-        g.front([(x-.069,.180),(x,.224),(x+.069,.180),(x,.136)],ty-.137,.008,'travertine')
-        g.front([(x-.048,.180),(x,.208),(x+.048,.180),(x,.152)],ty-.141,.006,'way_chalk')
-    clipped(g,tx-.26,ty+.107,.233,.17,.096,.117,'travertine',.014)
-    tube(g,[(tx-.26,ty+.057,.29),(tx-.26,ty-.004,.28),(tx-.26,ty-.012,.189)],.012,'water',5)
-    fx,fy=-.80,.11
-    g.stick((fx,fy,.05),(fx,fy,1.89),.043,'oak',.026,n=8)
-    spun(g,fx,fy,[(1.876,.024),(1.90,.043),(1.968,.003)],8,['brass','brass'])
-    for z in (1.518,1.826): g.pillar(fx,fy,z,.027,.027,.028,'brass',8)
-    def silk(t,v,yoff=0):
-        tx=t-.32*max(0,2*t-1)*(1-2*abs(v-.5))
-        return (fx+.016+.92*tx,fy+.051*sin(7*tx)+yoff,1.848+.041*sin(5*tx)-.059*tx-v*(.335-.074*tx))
-    for i in range(7):
-        for lo,hi in ((0,.5),(.5,1)):
-            q=[silk(i/7,lo),silk((i+1)/7,lo),silk((i+1)/7,hi),silk(i/7,hi)]
-            g.rings([q,[(x,y+.005,z) for x,y,z in q]],'team')
-    for offset in (-.009,.014):
-        rim=[silk(.21+.068*cos(i*pi/6),.50+.190*sin(i*pi/6),offset) for i in range(13)]
-        tube(g,rim,.005,'brass',4)
-        for i in range(0,12,2): g.stick(silk(.21,.5,offset),rim[i],.008,'brass')
-    # Roadside grasses colonize the edges of the stonework and the shaded trough.
-    for k,(x,y) in enumerate(((-.79,-.73),(-.64,-.87),(-.91,.42),(-.09,.65),
-                              (.83,.30),(.82,.48),(.66,-.52),(.25,.70),(.07,-.72))):
-        for i in range(9):
-            a=i*2.40+.57*k; dx,dy=cos(a),sin(a); h=.055+.018*((i+k)%4)
-            p=(x+.035*dx,y+.035*dy,.049)
-            blade=[p,(p[0]+.017*dx-.011*dy,p[1]+.017*dy+.011*dx,.077),
-                   (p[0]+.043*dx,p[1]+.043*dy,.049+h),
-                   (p[0]+.017*dx+.011*dy,p[1]+.017*dy-.011*dx,.077)]
-            face(g,blade,'way_sage' if i%4==0 else 'way_olive',(dx,dy,.5))
-    return [('trade_waystation',g)]
-
-
 TURRET_PAINT = {
     'cast_bronze': ('c59758','bronze'), 'scroll_gold': ('f5cb7c','bronze'),
     'latten': ('c5a96f','armour'), 'blackened': ('45413a','armour'),
@@ -477,47 +326,6 @@ def folded_pennon(g, x, y, h, w, drop, horizontal=False):
     g.rings([pleat, [(a,b+.005,c) for a,b,c in pleat]], 'team')
 
 
-def field_stakes():
-    from landmark6_carving import hoop
-    g=Joinery()
-    # Each worn patch silhouettes the feet without giving a field prop a square plinth.
-    for i in range(3):
-        x=-.305+i*.305
-        rim=[(x+(.185+.016*sin(3*j+i))*cos(j*tau/11),
-              (.191+.033*cos(2*j+i))*sin(j*tau/11)) for j in range(11)]
-        g.rings([[(a,b,0) for a,b in rim],[(x+.90*(a-x),.89*b,.016+.004*sin(k+i))
-                 for k,(a,b) in enumerate(rim)]],'soil' if i%2 else 'grass')
-    for i in range(5):
-        x=-.37+.176*i
-        lean=Vector((.015*sin(i),.33+.018*cos(i),.39+.025*sin(2*i)))
-        foot=Vector((x,-.19+.012*sin(i),.014))
-        u=Vector((1,0,0)); v=lean.cross(u).normalized()
-        outline=[u*cos(tau*j/7)+v*sin(tau*j/7) for j in range(7)]
-        rings=[[foot+t*lean+(.041 if t<.6 else .038)*n for n in outline] for t in (0,.61,.78)]
-        rings.append([foot+lean+.013*u+.004*n for n in outline])
-        g.rings(rings,['weathered']+['weathered']*14+['heartwood' if j%3 else 'oak' for j in range(7)]+['heartwood'])
-        g.stick((x+.042,.154,.009),(x-.013,-.136,.273),.063,'weathered',.051,n=6)
-        center=foot+.49*lean
-        if i%2==0:
-            for k in range(2):
-                hoop(g,center+(k-.5)*.016*lean.normalized(),u,v,.049,.008,'coir',8)
-    g.stick((-.453,-.022,.183),(.448,-.014,.202),.084,'oak',n=7)
-    for x in (-.24,.021,.238):
-        g.stick((x-.020,-.018,.19),(x+.020,-.018,.19),.096,'ironwork',n=7)
-    g.stick((-.41,-.06,.016),(-.397,-.055,.526),.027,'oak',n=6)
-    g.pillar(-.397,-.055,.526,.021,.002,.042,'brass',6)
-    folded_pennon(g,-.395,-.054,.507,.222,.106,True)
-    rng=Random(10077)
-    for i in range(17):
-        x,y=rng.uniform(-.415,.42),rng.uniform(-.172,.153)
-        for j in range(3):
-            a=2.4*j+x*11
-            g.solid([(x-.008*sin(a),y+.008*cos(a),.005),
-                     (x+.008*sin(a),y-.008*cos(a),.005),
-                     (x+.023*cos(a),y+.023*sin(a),rng.uniform(.029,.069))],[(0,1,2)],'weeds')
-    return [('field_stakes',g)]
-
-
 def turret_boiling_oil():
     from landmark6_carving import hoop
     from royal_masonry import spun
@@ -570,8 +378,8 @@ def turret_boiling_oil():
 RECIPES = [
     ('rich_gold_mine', 'nature', rich_gold_mine, MINE_PAINT, 1.4, .88, 2200),
     ('rich_stone_mine', 'nature', rich_stone_mine, MINE_PAINT, 1.4, .90, 2200),
-    ('trade_waystation', 'buildings', trade_waystation, ROAD_PAINT, 1.84, None, 6500),
-    ('field_stakes', 'buildings', field_stakes, FIELD_PAINT, .84, None, 1200),
+    ('trade_waystation', 'buildings', trade_waystation, ROAD_PAINT, 1.84, None, 42000),
+    ('field_stakes', 'buildings', field_stakes, STAKE_PAINT, .84, None, 8000),
     ('turret_boiling_oil', 'props', turret_boiling_oil, FIELD_PAINT, .9, None, 1400),
     ('turret_springald', 'props', turret_springald, TURRET_PAINT, .9, None, 1500),
     ('turret_cannon', 'props', turret_cannon, TURRET_PAINT, .9, None, 1500),

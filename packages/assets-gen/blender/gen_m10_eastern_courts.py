@@ -1,6 +1,7 @@
 """Castle-age eastern courts: the gilt ger of the steppe and the double-eaved jade palace."""
 import sys
 from math import cos, pi, sin, tau
+from functools import partial
 from pathlib import Path
 
 sys.dont_write_bytecode=True
@@ -12,6 +13,8 @@ from common_utils import reset_scene, export_glb
 from generator_cli import generator_args, selected_assets
 from m9c_eco_helpers import finish_building
 from m10_ordo_craft import golden_ordo, pendant, piping, skin
+from m18_w2_courts_landmarks_eastern_ordo import khan_court, PAINT as ORDO_PAINT
+from m18_w2_courts_landmarks_eastern_palace import jade_court, PAINT as COURT_PAINT
 from pbr_craft import SURFACES
 from royal_masonry import clipped, place, spun
 
@@ -226,7 +229,15 @@ def jade_palace(g):
         palace_lantern(g,s*.78,-1.542)
 
 
-RECIPES={'town_center_east_asia_castle':jade_palace,'town_center_steppe_nomad_castle':golden_ordo}
+RECIPES={'town_center_east_asia_castle':partial(jade_court,dais=stone_dais,arcade=arcade,
+                                                 guardian=guardian,lantern=palace_lantern),
+         'town_center_steppe_nomad_castle':khan_court}
+BUDGETS={'town_center_east_asia_castle':(40000,56000),'town_center_steppe_nomad_castle':(38000,54000)}
+COURT_MATERIALS=COLORS | ORDO_PAINT | COURT_PAINT | {
+    'gilt':('d8aa52','gilt_bronze'), 'turquoise':('368892','glazed_tile'),
+    'porcelain':('4e9393','glazed_tile'), 'cartouche':('2a676a','glazed_tile'),
+    'ridge':('89a58b','glazed_tile'),
+}
 
 
 def build(directory,only=None):
@@ -239,11 +250,13 @@ def build(directory,only=None):
         hi=[max(p[k] for p in g.verts) for k in range(3)]
         center=Vector(((lo[0]+hi[0])/2,(lo[1]+hi[1])/2,lo[2]))
         for p in g.verts: p-=center
-        model=finish_building(g,name,COLORS)
+        model=finish_building(g,name,COURT_MATERIALS)
         model.data.calc_loop_triangles()
         triangles=len(model.data.loop_triangles)
         print(f'[castle court] {name}: {triangles} tris, {tuple(round(d,3) for d in model.dimensions)}',flush=True)
-        if triangles>18000: raise ValueError(f'{name} exceeds the landmark triangle budget')
+        minimum,maximum=BUDGETS[name]
+        if not minimum<=triangles<=maximum:
+            raise ValueError(f'{name}: {triangles} outside the {minimum}–{maximum} triangle range')
         export_glb(str(directory/(name+'.glb')),export_yup=True,export_tangents=True,export_vertex_color='ACTIVE')
 
 
