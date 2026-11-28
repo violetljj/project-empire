@@ -85,3 +85,40 @@ it('stops both a claimed animal and a felled animal on the same tick', () => {
   for (let i = 0; i < 145; i++) sim.step();
   expect(pose()).toEqual(before);
 });
+
+it('keeps sheep flocks cleanly separated when grazing and when herded to one point', () => {
+  const width = 32;
+  const map: MapDocument = {
+    formatVersion: 1, id: 'flock', name: 'Flock', templateId: 'open_plains', seed: 42, width, height: width,
+    terrain: Array(width * width).fill('grass'), elevation: Array(width * width).fill(1),
+    placements: [], playerStarts: [], triggers: [],
+  };
+  const makeSim = () => {
+    const sim = new SimEngine(registry, { seed: map.seed, map, players: [
+      { playerId: 0, name: 'Shepherd', civId: 'aegis_kingdom', team: 0, colorIndex: 0, isAI: false },
+    ] });
+    const flock = [
+      sim.spawnEntityAtTile('sheep', 0, 12, 12, true),
+      sim.spawnEntityAtTile('sheep', 0, 12, 12, true),
+      sim.spawnEntityAtTile('sheep', 0, 12, 13, true),
+      sim.spawnEntityAtTile('sheep', 0, 13, 12, true),
+    ];
+    return { sim, flock };
+  };
+  const { sim, flock } = makeSim();
+  const cmd: SimCommand = { type: 'move', playerId: 0, entityIds: flock.map(s => s.id), target: { x: 18500, y: 18500 } };
+  for (let t = 0; t < 420; t++) sim.step(t === 2 ? [cmd] : []);
+  let minDistSq = Infinity;
+  for (let i = 0; i < flock.length; i++) {
+    for (let j = i + 1; j < flock.length; j++) {
+      const a = flock[i]!, b = flock[j]!;
+      minDistSq = Math.min(minDistSq, (a.x - b.x) ** 2 + (a.y - b.y) ** 2);
+    }
+  }
+  expect(minDistSq).toBeGreaterThanOrEqual(820 ** 2);
+
+  // Confirm 100% deterministic replay with flock separation active.
+  const { sim: replay } = makeSim();
+  for (let t = 0; t < 420; t++) replay.step(t === 2 ? [cmd] : []);
+  expect(replay.computeStateHash()).toBe(sim.computeStateHash());
+});

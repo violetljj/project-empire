@@ -143,8 +143,9 @@ export function createRiverMaterial(
         if (vision.x < .001) discard;
         vec2 flow = normalize(vFlow + vec2(.0001, .0002));
         vec2 across = vec2(-flow.y, flow.x);
-        bool inSight = tile.b > .99;
-        float t = inSight ? uTime : 0.;
+        // Smoothly fade river specular, sky & bank reflections across the fog rim instead of tile-grid stairs.
+        float sightFade = vision.y;
+        float t = uTime;
         float sand = fieldNoise(p * 1.65 + 13.);
         float breadth = fieldNoise(p * .42);
         float d = max(0., vWater.x);
@@ -192,7 +193,7 @@ export function createRiverMaterial(
         vec2 facetSlope = slope + .39 * slow.y * flow + .35 * crossWave.y * across;
         vec3 facetNormal = normalize(vec3(facetSlope.x, 1., facetSlope.y));
         float sunFacet = pow(max(dot(facetNormal, vHalfSun), 0.), 12.);
-        float glint = inSight ? sunFacet * crest * detail : 0.;
+        float glint = sightFade * sunFacet * crest * detail;
 
         // The pale bed shows through the thin green margin. Broken caustic
         // threads are strongest over the ford and die away in the blue trough.
@@ -226,18 +227,18 @@ export function createRiverMaterial(
         vec3 water = mix(deepLight, shallows, transmission);
         water += vec3(.002,.006,.008) * slow.x;
 
-        if (inSight) {
+        if (sightFade > .01) {
           vec3 skyRay = reflect(-eye, normal);
           #ifdef ENVMAP_TYPE_CUBE_UV
             vec3 sky = textureCubeUV(uSkyReflection, skyRay, .25 + .17*(1.-detail)).rgb;
           #else
             vec3 sky = mix(vec3(.96,.83,.64), vec3(.17,.42,.85), smoothstep(.02,.90,skyRay.y));
           #endif
-          float skyWeight = fresnel * (.48 + .52*channel) + .07*channel + .055*deep;
+          float skyWeight = (fresnel * (.48 + .52*channel) + .07*channel + .055*deep) * sightFade;
           water = mix(water, sky, skyWeight);
         }
 
-        if (inSight && uReflectionStrength > .001) {
+        if (sightFade > .01 && uReflectionStrength > .001) {
           vec2 uv = vReflection.xy / vReflection.w * .5 + .5;
           vec2 right = vec2(viewMatrix[0][0], viewMatrix[2][0]);
           vec2 up = vec2(viewMatrix[0][1], viewMatrix[2][1]);
@@ -247,7 +248,7 @@ export function createRiverMaterial(
             // Bilinear sampling at the margin mixes with transparent black.
             vec3 bankLight = bank.rgb / max(bank.a,.001);
             vec3 reflected = .26*water + .34*bankLight;
-            water = mix(water, reflected, bank.a * uReflectionStrength * (.38 + .31*grazing + .14*deep));
+            water = mix(water, reflected, bank.a * uReflectionStrength * sightFade * (.38 + .31*grazing + .14*deep));
           }
         }
 

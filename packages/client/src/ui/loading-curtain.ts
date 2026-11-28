@@ -46,77 +46,60 @@ function battlefieldDetails(registry: ContentRegistry, civ: string | undefined, 
 }
 
 const tips = [
-  '弓手从高处向低处放箭，射程多一格。让敌军来爬坡。',
-  '选中陆军，按住右键拖出至少一格半：拖多宽，阵线就铺多宽。',
-  '选中步弓手，右击己方已建成的石墙，让弓手登上城垛。',
-  '把拒马铺在骑兵必经的隘口，再用长矛兵守住两翼。',
-  '霜冬河面结冰，步兵可借冰面过浅滩；水上的舰船要等解冻。',
-  '按 F4 查看文明强度榜。领先的是谁，不只看眼前这一队兵。',
-  '单人对局按 F6 把事务交给 AI 副官；再按一次，收回指挥权。',
-  '按 Alt + F 选择集火或求援信号，再点地图，让盟友知道打哪里。',
-  '在 F10 设置中可切换中、英、日三种语音，不必退出对局。',
-  '按住 Shift 连点右键，可给斥候排好一整条探路路线。',
-  '遇袭时按 Tab 跳到事发地点，再按一次可巡看其他战线。',
-  '多选同类军营，按住 Shift 训练，一次排入五名新兵并分摊队列。',
+  '弓手从高处向低处放箭，射程多一格。',
+  '按住右键拖动，为部队拉开阵线。',
+  '右击己方石墙，让选中的步弓手登上城垛。',
+  '用拒马封住骑兵必经的隘口。',
+  '霜冬浅滩结冰，步兵可踏冰过河。',
+  '按 F4 查看各国的国力排行。',
+  '按 F6 开关 AI 副官。',
+  '按 Alt + F，在地图上标记求援或集火位置。',
+  '按 F10 进入设置，可切换语音语言。',
+  '按住 Shift 连点右键，为斥候规划路线。',
+  '遇袭时按 Tab，跳转到事发地点。',
+  '按住 Shift 训练，一次排入五名新兵。',
 ];
-const stages = [['推演山川地形', 14], ['集结诸国军马', 46], ['渲染战场光影', 81], ['万事俱备', 100]] as const;
-
-// Engraved brass limb, turning chapter ring and a stationary two-tone compass rose.
-const compass = `<svg class="lc-compass" viewBox="-112 -112 224 224" fill="none" aria-hidden="true">
-  <circle r="88" fill="#251713" stroke="#92683f"/><circle r="84" stroke="#d6af70"/>
-  <g class="lc-orbit" stroke="#d2a769">
-    <circle r="79" stroke-width="5" stroke-dasharray="0.9 4.1" pathLength="360"/>
-    ${Array.from({ length: 12 }, (_, i) => `<path transform="rotate(${i * 30})" d="M0-76v7m-3-3 3 4 3-4"/>`).join('')}
-  </g>
-  <g stroke="#956d44" stroke-width=".8"><circle r="64"/><circle r="46"/>
-    <path d="M0-64 64 0 0 64-64 0ZM-45-45h90v90h-90ZM0-91v182M-91 0H91"/></g>
-  ${Array.from({ length: 4 }, (_, i) => `<g transform="rotate(${i * 90})">
-    <path d="m0-62 10 51L0 0Z" fill="${i ? '#e3c18a' : '#e4774e'}"/>
-    <path d="m0-62-10 51L0 0Z" fill="${i ? '#9a7449' : '#8e3126'}"/>
-    <path d="m32-32-12 24L0 0Z" fill="#c29458"/><path d="m32-32-24 12L0 0Z" fill="#775436"/></g>`).join('')}
-  <circle r="8" fill="#491f18" stroke="#e2be7d"/><circle r="3" fill="#ebcd94"/>
-  <g fill="#cfaf80" font-size="10" text-anchor="middle" dominant-baseline="central">
-    <text y="-101">北</text><text x="101">东</text><text y="101">南</text><text x="-101">西</text></g></svg>`;
-
-// Static contour engraving; no bitmap fetch, texture or canvas to warm up during a hand-off.
-const mountains = `<svg class="lc-horizon" viewBox="0 0 1440 270" preserveAspectRatio="none" aria-hidden="true">
-  <defs><pattern id="lc-hatch" patternUnits="userSpaceOnUse" width="7" height="7">
-    <path d="M0 7 7 0" stroke="#b48c59" opacity=".22" stroke-width=".7"/></pattern></defs>
-  <path d="M0 40 46 75 58 73 106 109 155 83 186 107 202 108 299 175 350 160 408 189 430 187 463 201 520 184 616 224 721 211 792 223 886 176 926 185 1028 127 1081 142 1146 100 1165 98 1210 59 1254 75 1321 20 1344 35 1361 32 1440 80V270H0Z"
-    fill="url(#lc-hatch)" stroke="#8e6742" stroke-width=".8"/>
-  <path d="M0 105 94 133 148 115 275 197 335 187 437 221 542 219 646 246 811 237 928 206 1011 215 1179 127 1240 133 1330 68 1381 89 1440 61V270H0Z"
-    fill="#211614" stroke="#78533b"/>
-  <path d="M0 150 107 159 175 151 310 219 397 210 542 238M908 242 995 219 1042 226 1185 157 1247 166 1334 124 1370 140 1440 103"
-    fill="none" stroke="#916b44" stroke-width=".8"/></svg>`;
+const stages = [['正在准备对局', 0], ['等待战场就绪', 33], ['正在载入战场画面', 67], ['载入完成', 100]] as const;
 
 export class LoadingCurtain {
   readonly root = document.createElement('section');
   private ticket = 0;
   private tipIndex = 0;
-  private stageTimer = 0;
   private tipTimer = 0;
   private hideTimer = 0;
   private frame = 0;
 
   constructor() {
-    this.root.className = 'loading-curtain';
+    this.root.className = 'loading-curtain loading-scene';
     this.root.hidden = true;
     this.root.setAttribute('aria-labelledby', 'lc-title');
-    this.root.innerHTML = `${mountains}<div class="lc-folio"><div class="lc-plate">${compass}</div>
-      <div class="lc-brief"><span class="lc-mode"></span><h2 id="lc-title"></h2><p class="lc-meta"></p>
-        <div class="lc-reading"><span class="lc-stage" role="status"></span><span class="lc-percent" aria-hidden="true"></span></div>
-        <div class="lc-track" role="progressbar" aria-label="场景载入进度" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-      </div><aside class="lc-tip"><b>行军要诀</b><span></span></aside></div>`;
+    this.root.innerHTML = `<div class="loading-art" aria-hidden="true"></div>
+      <header class="loading-caption lc-brief">
+        <span class="lc-mode"></span><h2 id="lc-title" class="loading-title"></h2><p class="lc-meta"></p>
+      </header>
+      <footer class="loading-footer">
+        <p class="lc-tip loading-tip"><span></span></p>
+        <div class="loading-progress">
+          <div class="loading-reading"><span class="lc-stage" role="status" aria-atomic="true"></span><span class="lc-percent" aria-hidden="true"></span></div>
+          <div class="lc-track loading-track" role="progressbar" aria-label="场景载入阶段进度" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        </div>
+      </footer>`;
     document.body.append(this.root);
   }
 
   private field(selector: string): HTMLElement { return this.root.querySelector<HTMLElement>(selector)!; }
 
   private stopTimers(): void {
-    window.clearTimeout(this.stageTimer);
     window.clearInterval(this.tipTimer);
     window.clearTimeout(this.hideTimer);
     window.cancelAnimationFrame(this.frame);
+  }
+
+  hide(): void {
+    this.stopTimers();
+    ++this.ticket;
+    this.root.hidden = true;
+    delete this.root.dataset.phase;
   }
 
   private reducedMotion(): boolean {
@@ -137,7 +120,7 @@ export class LoadingCurtain {
     const brief = sessionBriefing(init, label, registry);
     const trip = this.show(brief);
     return {
-      reveal: trip.reveal, dismiss: trip.dismiss,
+      requested: trip.requested, reveal: trip.reveal, dismiss: trip.dismiss,
       rendering(map: MapDocument, snapshot: RenderSnapshot, playerId: number) {
         const civ = snapshot.players.find(p => p.playerId === playerId)?.civId;
         const name = mapName(registry, map.templateId);
@@ -162,19 +145,18 @@ export class LoadingCurtain {
     this.root.hidden = false;
     this.stage(0);
     nextTip();
-    this.stageTimer = window.setTimeout(() => this.stage(1), 180);
     this.tipTimer = window.setInterval(nextTip, 6500);
 
     const dismiss = () => {
       if (!current()) return;
       this.stopTimers();
       this.root.dataset.phase = 'leaving';
-      this.hideTimer = window.setTimeout(() => { this.root.hidden = true; }, this.reducedMotion() ? 0 : 360);
+      this.hideTimer = window.setTimeout(() => { this.root.hidden = true; }, this.reducedMotion() ? 0 : 180);
     };
     return {
+      requested: () => { if (current()) this.stage(1); },
       rendering: (subtitle: string) => {
         if (!current()) return;
-        window.clearTimeout(this.stageTimer);
         this.field('.lc-meta').textContent = subtitle;
         this.stage(2);
       },

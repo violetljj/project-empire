@@ -19,6 +19,7 @@ import { hashCombatMotion, projectileChargeBonus } from '../systems/combat.js';
 import { getStance, isMutualAlly, takeSnapshotEvents } from '../systems/diplomacy.js';
 import { canGatherResource, countGatherers } from '../systems/economy.js';
 import { computeInfluenceBonuses } from '../systems/influence.js';
+import { hashProductionPayment } from '../systems/production.js';
 import { effectiveMarketPrices } from '../systems/trade-civic.js';
 import { hashTacticsEntity, isEntityVisible, tacticsObservation } from '../systems/tactics-m10b.js';
 import type { SimEntity } from '../types.js';
@@ -226,6 +227,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState): number 
       if (item.kind === 'age') h.writeString(item.branchId ?? '');
       h.writeInt(item.progressTicks);
       h.writeInt(item.totalTicks);
+      hashProductionPayment(engine, e, item, h);
     }
     state.motion.hashEntity(h, e, state.march.orders.get(e.id));
   }

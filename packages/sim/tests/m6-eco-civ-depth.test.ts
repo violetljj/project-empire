@@ -115,6 +115,7 @@ describe('M6 economy, civilization hooks and sacred sites', () => {
     const soldier = sim.spawnEntityAtTile('militia', 0, 16, 16, true);
     const patient = sim.spawnEntityAtTile('militia', 0, 8, 25, true);
     const enemy = sim.spawnEntityAtTile('militia', 1, 17, 16, true);
+    enemy.x = soldier.x + 650;
     soldier.hp = patient.hp = 20;
     enemy.hp = 1;
     enemy.stance = 'no_attack';

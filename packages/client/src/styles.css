@@ -1,95 +1,150 @@
-/* Imperial Indigo & Gold — design tokens, viewport chrome and global overlays.
- * Region styles: ui/hud-topbar.css (top ribbon) and ui/hud-dock.css (command deck). */
+/* Imperial design system — tokens, materials, viewport chrome and global overlays.
+ * Field equipment and campaign folios share tooled hide, bronze hardware and dyed lacquer.
+ * Region styles: ui/hud-topbar.css (imperial bar) · ui/hud-dock.css (command deck) · ui/hud-feedback.css. */
 @import './ui/hud-topbar.css';
 @import './ui/hud-dock.css';
+@import './ui/town-center-orders.css';
 @import './ui/hud-feedback.css';
+@import './ui/hud-materials.css';
+@import './ui/unit-dossier.css';
 
 /* ---------- Theme palettes (switchable at runtime via html[data-theme]) ---------- */
+/* 青黛鎏金: desaturated ink-navy lacquer with burnished bronze-gold. */
 :root, :root[data-theme="indigo"] {
   color-scheme: dark;
-  /* Midnight indigo scale */
-  --base-0: #060a13;
-  --base-1: #0b111e;
-  --base-2: #111a2c;
-  --base-3: #18233b;
-  --base-4: #22304f;
-  --base-5: #2e3f66;
-  --deep-rgb: 4 7 14;
-  --glass-top-rgb: 34 46 76;
-  --glass-bot-rgb: 14 21 37;
-  --tile-rgb: 52 70 112;
-  --tile-hi-rgb: 74 92 140;
-  --cool-rgb: 80 104 168;
-  --medal-hi: #34497d;
-  --medal-lo: #111a2e;
-  /* Champagne gold */
-  --gold-rgb: 232 196 126;
-  --gold-hi: #fbe9bc;
-  --gold: #e8c47e;
-  --gold-mid: #c9a05a;
-  --gold-lo: #8f723f;
-  /* Ivory & slate text */
-  --ivory: #f4eedf;
-  --ivory-dim: #d3ccbb;
-  --slate: #929cb2;
-  --slate-lo: #5f6982;
+  --base-0: #06080c;
+  --base-1: #0b0f16;
+  --base-2: #10161f;
+  --base-3: #161d29;
+  --base-4: #1f2836;
+  --base-5: #2b3647;
+  --deep-rgb: 4 6 10;
+  --glass-top-rgb: 28 35 48;
+  --glass-bot-rgb: 13 17 25;
+  --tile-rgb: 40 50 67;
+  --tile-hi-rgb: 60 72 94;
+  --cool-rgb: 72 94 134;
+  --medal-hi: #2d3b57;
+  --medal-lo: #0e141f;
+  --gold-rgb: 220 184 112;
+  --gold-hi: #f2dca6;
+  --gold: #dcb870;
+  --gold-mid: #b8914f;
+  --gold-lo: #7b6139;
+  --ivory: #f0eadd;
+  --ivory-dim: #c8c1b2;
+  --slate: #adb8c9;
+  --slate-lo: #939eaf;
+  --line-disabled: #788499;
+  --folio-dye: 19 33 48;
+  --folio-glaze: 64 84 101;
 }
-/* Obsidian & Gold: warm lacquered black with forged gold */
+/* 玄黑鎏金: warm lacquered black with forged gold */
 :root[data-theme="obsidian"] {
-  --base-0: #080605;
-  --base-1: #0f0c0a;
-  --base-2: #16120f;
-  --base-3: #201a15;
-  --base-4: #2c241d;
-  --base-5: #3b3027;
+  --base-0: #080706;
+  --base-1: #0e0c0a;
+  --base-2: #15120f;
+  --base-3: #1d1915;
+  --base-4: #28221c;
+  --base-5: #362e26;
   --deep-rgb: 7 5 4;
-  --glass-top-rgb: 48 39 31;
-  --glass-bot-rgb: 15 12 10;
-  --tile-rgb: 86 68 48;
-  --tile-hi-rgb: 120 94 62;
-  --cool-rgb: 190 120 56;
-  --medal-hi: #5e4632;
-  --medal-lo: #18120d;
-  --gold-rgb: 238 190 104;
-  --gold-hi: #ffe5a8;
-  --gold: #eebe68;
-  --gold-mid: #cf9a48;
-  --gold-lo: #8d6833;
-  --ivory: #f7ecd8;
-  --ivory-dim: #dacdb4;
-  --slate: #ab9c89;
-  --slate-lo: #716455;
+  --glass-top-rgb: 39 33 27;
+  --glass-bot-rgb: 16 13 11;
+  --tile-rgb: 72 59 45;
+  --tile-hi-rgb: 98 81 59;
+  --cool-rgb: 150 104 60;
+  --medal-hi: #4a3828;
+  --medal-lo: #15100c;
+  --gold-rgb: 228 186 112;
+  --gold-hi: #f6e0ad;
+  --gold: #e4ba70;
+  --gold-mid: #c29551;
+  --gold-lo: #826439;
+  --ivory: #f4ebdc;
+  --ivory-dim: #d3c8b5;
+  --slate: #bcb0a0;
+  --slate-lo: #a19888;
+  --line-disabled: #857a6e;
+  --folio-dye: 43 29 21;
+  --folio-glaze: 90 72 52;
 }
 
 :root {
-  --line: rgb(var(--gold-rgb) / .22);
-  --line-strong: rgb(var(--gold-rgb) / .5);
-  --crimson: #ea6a5e;
-  --emerald: #7fd6a0;
-  --amber: #f2bd5c;
+  --line: rgb(var(--gold-rgb) / .16);
+  --line-strong: rgb(var(--gold-rgb) / .42);
+  --crimson: #e8695c;
+  --emerald: #79d39b;
+  --amber: #f0bb5a;
+  --status-work: var(--emerald);
+  --status-march: var(--gold);
+  --status-combat: var(--crimson);
+  --status-idle: var(--amber);
   --r-food: #f39f80;
   --r-wood: #dba774;
   --r-gold: #f6d473;
   --r-stone: #cbd1dd;
 
-  --glass: linear-gradient(180deg, rgb(var(--glass-top-rgb) / .80) 0%, rgb(var(--glass-bot-rgb) / .88) 100%);
-  --glass-strong: linear-gradient(180deg, rgb(var(--glass-top-rgb) / .94) 0%, rgb(var(--glass-bot-rgb) / .96) 100%);
-  --blur: blur(14px) saturate(1.35);
-  --gold-face: linear-gradient(180deg, #fff1cb 0%, #f1d08a 38%, #cfa45c 62%, #e9c67f 100%);
-  --gold-text: linear-gradient(180deg, #fff7df 0%, #f2d699 52%, #d4ab62 100%);
-  --hairline: linear-gradient(90deg, transparent, rgb(var(--gold-rgb) / .55) 18%, var(--gold-hi) 50%, rgb(var(--gold-rgb) / .55) 82%, transparent);
-  --shadow-float: 0 22px 44px -14px rgba(0, 0, 0, .8), 0 2px 8px rgba(0, 0, 0, .35);
-  --sheen: inset 0 1px rgba(255, 240, 214, .11);
-  --radius-s: 6px;
-  --radius-m: 10px;
-  --radius-l: 16px;
-  --edge: clamp(10px, 1.2vw, 22px);
+  /* Hide, cast fittings and fired glaze use light from the upper left. */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 .92 0 0 0 0 .78 0 0 0 .055 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --folio-hide:
+    radial-gradient(ellipse at 10% 0%, rgb(var(--folio-glaze) / .18), transparent 62%),
+    linear-gradient(130deg, rgb(var(--folio-dye) / .48), rgb(var(--folio-dye) / .32) 38%, rgb(var(--deep-rgb) / .5)),
+    url('/assets/ui/field-leather.webp') left top / 288px 288px repeat, var(--base-2);
+  --folio-metal:
+    linear-gradient(114deg, rgb(249 218 161 / .17), transparent 28%, rgb(24 18 15 / .2) 55%, rgb(225 189 135 / .08) 75%, rgb(14 13 12 / .36)),
+    url('/assets/ui/folio-bronze.webp') center / 132px 88px repeat,
+    linear-gradient(175deg, color-mix(in srgb, var(--gold-lo) 80%, var(--base-3)), color-mix(in srgb, var(--gold-lo) 42%, var(--base-2)));
+  --folio-tile:
+    radial-gradient(ellipse 125% 130% at 0% -32%, rgb(var(--folio-glaze) / .52), transparent 68%),
+    linear-gradient(170deg, rgb(var(--folio-dye) / .81), rgb(var(--glass-bot-rgb) / .9)),
+    url('/assets/ui/field-leather.webp') left top / 220px 220px repeat, var(--base-3);
+  --folio-bevel: inset 0 1px rgb(244 224 185 / .28), inset 1px 0 rgb(220 202 167 / .13),
+    inset -1px -2px rgb(6 8 9 / .64), 0 0 0 1px rgb(10 11 11 / .87), 0 2px 3px rgb(0 0 0 / .46);
+  --folio-inset: inset 0 2px 4px rgb(4 6 7 / .7), inset 1px 0 2px rgb(6 6 6 / .42),
+    inset 0 -1px rgb(236 215 175 / .16), 0 1px rgb(242 220 178 / .1);
+  --panel: var(--folio-hide);
+  --panel-solid: var(--folio-hide);
+  --well: rgb(var(--deep-rgb) / .55);
+  /* Outer ink edge + inner bronze hairline + top sheen + drop shadow */
+  --frame: var(--folio-bevel), 0 12px 28px -12px rgb(0 0 0 / .78);
+  --frame-hover: 0 0 0 1px rgb(0 0 0 / .62), inset 0 0 0 1px rgb(var(--gold-rgb) / .4), inset 0 1px 0 rgb(255 246 226 / .08), 0 14px 32px -12px rgb(0 0 0 / .78);
+  /* Heraldic corner brackets for ceremonial surfaces (apply to a ::after with inset:0). */
+  --corner-ink: rgb(var(--gold-rgb) / .78);
+  --corners:
+    linear-gradient(var(--corner-ink), var(--corner-ink)) left top / 12px 1px no-repeat,
+    linear-gradient(var(--corner-ink), var(--corner-ink)) left top / 1px 12px no-repeat,
+    linear-gradient(var(--corner-ink), var(--corner-ink)) right top / 12px 1px no-repeat,
+    linear-gradient(var(--corner-ink), var(--corner-ink)) right top / 1px 12px no-repeat,
+    linear-gradient(var(--corner-ink), var(--corner-ink)) left bottom / 12px 1px no-repeat,
+    linear-gradient(var(--corner-ink), var(--corner-ink)) left bottom / 1px 12px no-repeat,
+    linear-gradient(var(--corner-ink), var(--corner-ink)) right bottom / 12px 1px no-repeat,
+    linear-gradient(var(--corner-ink), var(--corner-ink)) right bottom / 1px 12px no-repeat;
+
+  /* Legacy aliases kept for older surfaces */
+  --glass: var(--panel);
+  --glass-strong: var(--panel-solid);
+  --blur: none;
+  --gold-face: linear-gradient(170deg, rgb(251 236 203 / .62), rgb(var(--gold-rgb) / .42) 46%, transparent),
+    linear-gradient(180deg, var(--gold-hi), var(--gold) 48%, var(--gold-mid));
+  --gold-text: linear-gradient(180deg, #fff6dc 0%, #f0d595 55%, #c9a05a 100%);
+  --hairline: linear-gradient(90deg, transparent, rgb(var(--gold-rgb) / .5) 20%, rgb(var(--gold-rgb) / .85) 50%, rgb(var(--gold-rgb) / .5) 80%, transparent);
+  --shadow-float: 0 14px 32px -12px rgb(0 0 0 / .78);
+  --sheen: inset 0 1px rgb(255 246 226 / .06);
+  --radius-s: 3px;
+  --radius-m: 5px;
+  --radius-l: 8px;
+  --edge: clamp(10px, 1.1vw, 20px);
+  --bar-h: 46px;
+  --tab-h: 30px;
   --ease-out: cubic-bezier(.2, .8, .2, 1);
   --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
 
-  --font-display: "STZhongsong", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif;
-  --font-sans: "Microsoft YaHei UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --figures: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+  /* Type system: serif display strictly for large ceremonial titles (>=22px);
+   * sans for all HUD/UI copy; paired tabular Latin+CJK figures so icons and numbers share exact vertical metrics. */
+  --font-display: "Source Han Serif SC", "Noto Serif SC", "STZhongsong", "Songti SC", "SimSun", Georgia, serif;
+  --font-sans: "Noto Sans SC", "Source Han Sans SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  --figures: "Segoe UI", var(--font-sans);
+  --font-latin: "Cormorant Garamond", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
 }
 /* Smooth cross-fade when the palette changes */
 :root.theme-shift *, :root.theme-shift *::before, :root.theme-shift *::after {
@@ -103,8 +158,8 @@
 * { box-sizing: border-box; }
 html, body, #viewport-root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body {
-  background: var(--base-0); color: var(--ivory); font: 14px var(--font-sans);
-  font-variant-numeric: lining-nums; -webkit-font-smoothing: antialiased;
+  background: var(--base-0); color: var(--ivory); font: 14px/1.45 var(--font-sans);
+  font-variant-numeric: lining-nums tabular-nums; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
 }
 body, button, canvas { user-select: none; }
 h1, h2, h3, p { margin: 0; }
@@ -116,44 +171,72 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--gold-h
 .hud-svg, .civ-crest-svg { display: inline-flex; flex: none; width: 1.15em; height: 1.15em; vertical-align: middle; }
 .hud-svg svg, .civ-crest-svg svg { display: block; width: 100%; height: 100%; }
 .civ-crest-svg { width: 32px; height: 32px; }
-kbd { font: 11px/1.2 var(--figures); color: var(--gold); }
+kbd {
+  display: inline-block; min-width: 1.6em; padding: 0 4px; border-radius: 3px; text-align: center;
+  border: 1px solid rgb(var(--gold-rgb) / .24); background: var(--folio-tile); box-shadow: var(--folio-bevel);
+  color: var(--gold-hi); font: 600 10px/15px var(--figures); letter-spacing: .02em;
+}
 
-/* Frosted indigo glass, shared by every floating HUD surface */
-.glass, .resources-group, .time-group, #civ-crest-btn, .dock-card, #cmd-tooltip, .cg-pill {
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  border: 1px solid var(--line);
-  box-shadow: var(--sheen), var(--shadow-float);
+/* Native form controls share one dark lacquer look everywhere (lobby, settings, observer bar). */
+select {
+  appearance: none !important; -webkit-appearance: none !important; -moz-appearance: none !important;
+  padding-right: 26px !important; line-height: 1.25; vertical-align: middle; cursor: pointer;
+  background-color: var(--base-3); box-shadow: var(--folio-inset);
+  /* !important so per-surface `background:` shorthands keep the bronze chevron */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 6'%3E%3Cpath fill='none' stroke='%23d9b46a' stroke-width='1.4' d='M1 1l3.5 3.5L8 1'/%3E%3C/svg%3E"),
+    linear-gradient(170deg, rgb(var(--folio-glaze) / .24), transparent 52%, rgb(var(--deep-rgb) / .24)) !important;
+  background-repeat: no-repeat !important; background-position: right 9px center, center !important; background-size: 9px 6px, 100% 100% !important;
+}
+select::-ms-expand,
+select::picker-icon { display: none !important; }
+select option { background: var(--base-2); color: var(--ivory); }
+input[type="checkbox"]:not([role="switch"]) {
+  appearance: none; -webkit-appearance: none; flex: none; width: 15px; height: 15px; margin: 0; display: inline-grid; place-content: center;
+  border: 1px solid var(--line-strong); border-radius: 3px; background: rgb(var(--deep-rgb) / .6); cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+input[type="checkbox"]:not([role="switch"])::after {
+  content: ""; width: 8px; height: 5px; margin-top: -2px; border: solid #231a0b; border-width: 0 0 2px 2px; transform: rotate(-45deg) scale(0);
+  transition: transform .15s var(--ease-spring);
+}
+input[type="checkbox"]:not([role="switch"]):checked { background: var(--gold-face); border-color: var(--gold-hi); }
+input[type="checkbox"]:not([role="switch"]):checked::after { transform: rotate(-45deg) scale(1); }
+input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 2px; }
+
+/* Lacquer panel shared by every floating HUD surface */
+:where(.glass, #civ-crest-btn, .dock-card, #cmd-tooltip, .cg-pill) {
+  background: var(--panel);
+  box-shadow: var(--frame);
+  border: 0;
 }
 
 /* ---------- Viewport & cinematic grade ---------- */
 #viewport-root { position: relative; isolation: isolate; }
 #game-canvas, #overlay-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+#game-canvas { touch-action: none; }
 #game-canvas.cursor-attack { cursor: crosshair !important; }
 #overlay-canvas, #selection-box { pointer-events: none; }
 #viewport-root::after {
   content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
   background:
-    linear-gradient(180deg, rgb(var(--deep-rgb) / .55) 0, transparent 110px),
-    linear-gradient(0deg, rgb(var(--deep-rgb) / .5) 0, transparent 170px),
-    radial-gradient(ellipse 80% 75% at 50% 50%, transparent 60%, rgb(var(--deep-rgb) / .55) 100%);
+    linear-gradient(180deg, rgb(var(--deep-rgb) / .42) 0, transparent 130px),
+    linear-gradient(0deg, rgb(var(--deep-rgb) / .5) 0, transparent 190px),
+    radial-gradient(ellipse 85% 80% at 50% 48%, transparent 62%, rgb(var(--deep-rgb) / .5) 100%);
 }
 #selection-box {
-  position: fixed; z-index: 4; border-radius: 3px;
-  border: 1px solid var(--gold-hi); background: rgb(var(--gold-rgb) / .10);
-  box-shadow: 0 0 0 1px rgb(var(--deep-rgb) / .5), inset 0 0 18px rgb(var(--gold-rgb) / .16);
+  position: fixed; z-index: 4; border-radius: 2px;
+  border: 1px solid var(--gold-hi); background: rgb(var(--gold-rgb) / .08);
+  box-shadow: 0 0 0 1px rgb(var(--deep-rgb) / .5), inset 0 0 18px rgb(var(--gold-rgb) / .14);
 }
 
 /* ---------- Toast ---------- */
 #toast-banner, #cmd-tooltip { position: fixed; pointer-events: none; z-index: 12; }
 #toast-banner {
-  top: 112px; left: 50%; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 10px; padding: 9px 22px 9px 16px; border-radius: 999px;
-  background: linear-gradient(180deg, rgb(var(--glass-top-rgb) / .9), rgb(var(--glass-bot-rgb) / .92));
-  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
-  border: 1px solid var(--line-strong); box-shadow: var(--sheen), 0 14px 30px -10px rgba(0, 0, 0, .8), 0 0 30px -8px rgb(var(--gold-rgb) / .35);
-  font: 600 14px/1.4 var(--font-display); letter-spacing: .06em; color: var(--ivory); white-space: nowrap;
+  top: calc(var(--bar-h) + 14px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; padding: 8px 20px 8px 14px; border-radius: var(--radius-m);
+  background: var(--panel-solid);
+  box-shadow: var(--frame), 0 0 30px -10px rgb(var(--gold-rgb) / .35);
+  font: 500 14px/1.4 var(--font-sans); letter-spacing: .04em; color: var(--ivory); white-space: nowrap;
   animation: toast-in .42s var(--ease-out);
 }
 #toast-banner::before {
@@ -167,16 +250,16 @@ kbd { font: 11px/1.2 var(--figures); color: var(--gold); }
 
 /* ---------- Command tooltip ---------- */
 #cmd-tooltip {
-  width: max-content; max-width: min(320px, 90vw); padding: 12px 15px 11px; border-radius: var(--radius-m);
-  background: linear-gradient(180deg, rgb(var(--glass-top-rgb) / .94), rgb(var(--glass-bot-rgb) / .96));
-  color: var(--ivory-dim); font-size: 12px; line-height: 1.7;
+  width: max-content; max-width: min(320px, 90vw); padding: 11px 14px 10px; border-radius: var(--radius-m);
+  background: var(--panel-solid);
+  color: var(--ivory-dim); font-size: 12px; line-height: 1.65;
   animation: tip-in .16s var(--ease-out);
 }
 #cmd-tooltip::before {
-  content: ""; position: absolute; left: 14px; right: 14px; top: -1px; height: 1px; background: var(--hairline);
+  content: ""; position: absolute; left: 12px; right: 12px; top: 0; height: 1px; background: var(--hairline);
 }
-#cmd-tooltip strong { color: var(--gold-hi); font: 700 15px/1.5 var(--font-display); letter-spacing: .04em; }
-#cmd-tooltip .hl-purple { padding: 1px 6px; border-radius: 999px; background: rgba(196, 150, 230, .16); color: #e2c6f5; font-size: 10px; }
+#cmd-tooltip strong { color: var(--gold-hi); font: 600 14px/1.45 var(--font-sans); letter-spacing: .04em; }
+#cmd-tooltip .hl-purple { padding: 1px 6px; border-radius: 3px; background: rgba(196, 150, 230, .16); color: #e2c6f5; font-size: 10px; }
 #cmd-tooltip .tip-cost {
   display: flex; gap: 8px; align-items: baseline; margin-top: 8px; padding-top: 7px;
   border-top: 1px solid var(--line); color: var(--slate); font-size: 11px;
@@ -184,37 +267,73 @@ kbd { font: 11px/1.2 var(--figures); color: var(--gold); }
 #cmd-tooltip .tip-cost .cmd-cost { font-size: 12px; color: var(--ivory); }
 #cmd-tooltip .tip-desc { margin-top: 3px; color: var(--ivory-dim); }
 #cmd-tooltip .tip-stats { display: grid; grid-template-columns: repeat(3, auto); gap: 4px 14px; margin-top: 6px; }
-#cmd-tooltip .tip-stats span { display: grid; gap: 1px; color: var(--ivory); font: 600 12px var(--figures); }
-#cmd-tooltip .tip-stats small { color: var(--slate); font: 10px var(--font-sans); letter-spacing: .12em; }
+#cmd-tooltip .tip-stats span { display: grid; gap: 1px; color: var(--ivory); font: 600 13px var(--figures); }
+#cmd-tooltip .tip-stats small { color: var(--slate); font: 10px var(--font-sans); letter-spacing: .1em; }
 @keyframes tip-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
-/* ---------- Boot splash ---------- */
-#boot-splash {
-  position: fixed; inset: 0; z-index: 40; display: grid; place-content: center; justify-items: center; gap: 14px;
-  background: radial-gradient(ellipse at 50% 40%, var(--medal-hi) 0%, var(--base-2) 55%, var(--base-0) 100%);
-  color: var(--ivory); text-align: center; transition: opacity .55s ease, visibility .55s;
+/* ---------- Illustrated loading scenes ---------- */
+.loading-scene {
+  --scene-gutter: clamp(24px, 6vw, 112px);
+  position: fixed; inset: 0; isolation: isolate; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: end;
+  padding: 0 var(--scene-gutter) max(clamp(22px, 4vh, 48px), env(safe-area-inset-bottom));
+  background: #101b1d; color: #f9efd9; font-family: var(--font-sans);
 }
+#boot-splash { z-index: 40; transition: opacity 220ms ease-out, visibility 220ms; }
 #boot-splash.done { opacity: 0; visibility: hidden; pointer-events: none; }
-.boot-emblem { width: 80px; height: 90px; animation: emblem-glow 2.4s ease-in-out infinite; }
-.boot-emblem svg { width: 100%; height: 100%; }
-#boot-splash h1 {
-  font: 700 clamp(30px, 4vw, 48px)/1.1 var(--font-display); letter-spacing: .34em; margin-right: -.34em;
-  background: var(--gold-text); -webkit-background-clip: text; background-clip: text; color: transparent;
-  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .7));
+.loading-art { position: absolute; z-index: -1; inset: 0; pointer-events: none; background: #28363a url('/assets/ui/xuanyao-river-gate.webp') center 41% / cover no-repeat; }
+.loading-art::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(to top, #081316 0%, rgb(8 19 22 / .94) 7%, rgb(8 19 22 / .67) 19%, rgb(8 19 22 / .15) 36%, transparent 51%),
+    radial-gradient(ellipse 53% 35% at 6% 85%, rgb(4 12 13 / .56), transparent 88%);
 }
-#boot-splash .boot-sub { font: 13px var(--figures); letter-spacing: .6em; margin-right: -.6em; color: var(--slate); }
-.boot-bar { position: relative; width: 220px; height: 2px; margin-top: 16px; overflow: hidden; border-radius: 2px; background: rgb(var(--gold-rgb) / .16); }
-.boot-bar::after {
-  content: ""; position: absolute; inset: 0 auto 0 0; width: 40%;
-  background: linear-gradient(90deg, transparent, var(--gold-hi), transparent);
-  animation: boot-sweep 1.3s ease-in-out infinite;
+.loading-caption { margin: 0 0 clamp(22px, 3.9vh, 46px); max-width: min(100%, 46rem); }
+.loading-title { margin: 0; color: #f8efdc; font: 700 clamp(64px, 7.6vw, 118px)/1.06 var(--font-display); letter-spacing: .055em; text-shadow: 0 2px 10px rgb(5 12 12 / .35); }
+#boot-title { display: flex; align-items: center; gap: .17em; }
+.boot-imprint {
+  display: inline-grid; align-content: center; writing-mode: vertical-rl;
+  padding: .37em .18em .28em; background: #803c2b; color: #ffead0; border: 1px solid #d29677;
+  font: 600 .19em/1 var(--font-display); letter-spacing: .12em; text-shadow: none;
 }
-#boot-splash small { font: 12px var(--font-display); letter-spacing: .24em; color: var(--slate); }
-@keyframes boot-sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-@keyframes emblem-glow {
-  0%, 100% { filter: drop-shadow(0 10px 20px rgba(0, 0, 0, .7)); }
-  50% { filter: drop-shadow(0 10px 26px rgb(var(--gold-rgb) / .45)); }
+.boot-wordmark {
+  margin: 6px 0 0; color: #dfcea9; font: 500 clamp(12px, 1.08vw, 16px)/1.4 Georgia, serif;
+  letter-spacing: .26em; text-transform: uppercase;
 }
+.loading-footer {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(235px, 36%); align-items: center;
+  gap: clamp(22px, 6vw, 96px); border-top: 1px solid rgb(225 206 167 / .38);
+  padding-top: clamp(14px, 2.3vh, 26px);
+}
+.loading-tip { margin: 0; color: #e4dfd3; font: 400 clamp(12px, 1.04vw, 15px)/1.6 var(--font-sans); }
+.loading-progress { min-width: 0; }
+.loading-reading { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; color: #f0e8d6; font-size: 12px; line-height: 1.45; }
+.loading-reading :is(.lc-percent, #boot-pct) { flex: none; color: #e9c98e; font: 600 15px/1.2 var(--figures); font-variant-numeric: tabular-nums; }
+.loading-track { height: 2px; margin-top: 9px; background: rgb(225 206 167 / .28); overflow: hidden; }
+.loading-track i { display: block; height: 100%; background: #dfb572; }
+#boot-fill { transition: width 180ms ease-out; }
+.loading-retry:not([hidden]) {
+  padding: 6px 16px; border: 1px solid #ab916b; border-radius: 2px; color: #f9ebce;
+  background: #28302e; font: 600 13px/1.35 var(--font-sans); cursor: pointer;
+}
+.loading-retry:focus-visible { outline: 2px solid #f7d69d; outline-offset: 4px; }
+#boot-splash[data-failed="true"] .loading-reading { align-items: center; }
+@media (max-width: 700px) {
+  .loading-scene { --scene-gutter: clamp(20px, 6vw, 40px); }
+  .loading-art { background-position: 80% 39%; }
+  .loading-footer { grid-template-columns: 1fr; gap: 12px; }
+  .loading-progress { grid-row: 1; }
+  .loading-tip { line-height: 1.55; }
+}
+@media (max-aspect-ratio: 2/3) {
+  .loading-art { background-position: 89% center; }
+}
+@media (max-height: 480px) and (min-width: 701px) {
+  .loading-scene { padding-bottom: 14px; }
+  .loading-title { font-size: clamp(40px, 10vh, 56px); }
+  .loading-caption { margin-bottom: 12px; }
+  .loading-footer { padding-top: 10px; }
+}
+:root[data-motion="reduced"] :is(#boot-splash, #boot-fill) { transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

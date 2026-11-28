@@ -1,7 +1,7 @@
 import { PassabilityDomain, type EntityDef, type EntityId, type PlayerId, type Vec2i } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { SpatialHashGrid, StateHasher, atan2MilliDeg, distMilli, milliToTile, tileToMilliCenter } from '@empire/math';
-import { clearSweep, exitPoint, standingPoint, type TravelProfile } from '../nav/clearance.js';
+import { clearSweep, exitPoint, hullSeparationRadius, standingPoint, type TravelProfile } from '../nav/clearance.js';
 import { siegeApproach, inBuildingStrikeRange } from '../nav/building-approach.js';
 import { MarchPlanner, planRoute, type MarchOrder } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
@@ -36,9 +36,10 @@ export interface MovementContext {
 type Approacher = Parameters<ChokeTraffic['schedule']>[0][number];
 
 // The ORCA velocity is a pre-move snapshot, independent of motion.vx/vy written during solving.
-interface FrameAgent extends OrcaAgent, TravelProfile {
+interface FrameAgent extends OrcaAgent {
   entity: SimEntity;
   motion: Motion;
+  travel: TravelProfile;
   noRestingPush: boolean;
   stalled: boolean;
   approacher?: Approacher;
@@ -78,10 +79,11 @@ function jobTarget(ctx: MovementContext, e: SimEntity, def: EntityDef): SimEntit
   const half =
     td.footprint.shape === 'grid'
       ? Math.max(td.footprint.tilesX ?? 1, td.footprint.tilesY ?? 1) * 500
-      : (td.footprint.radiusMilli ?? 300);
+      : hullSeparationRadius(td);
+  const hullExtra = td.footprint.shape === 'grid' ? 0 : hullSeparationRadius(def) - (def.footprint.radiusMilli ?? 300);
   let reach: number;
   if (working) reach = computeInteractReach(td);
-  else if (def.combat && e.stance !== 'stand_ground') reach = half + (def.combat.weapons[0]?.maxRangeMilli ?? 0);
+  else if (def.combat && e.stance !== 'stand_ground') reach = half + hullExtra + (def.combat.weapons[0]?.maxRangeMilli ?? 0);
   else return;
   const dx = t.x - e.x;
   const dy = t.y - e.y;
@@ -125,6 +127,7 @@ export class MovementSystem {
   private traffic?: ChokeTraffic;
   private readonly memory = new Map<number, FrameAgent>();
   private readonly agents = new Map<number, FrameAgent>();
+  private readonly profiles = new Map<number, TravelProfile>();
   private readonly frame: FrameAgent[] = [];
   private readonly mobiles: SimEntity[] = [];
   private readonly velocities = new Map<number, Vec2i>();
@@ -246,16 +249,20 @@ export class MovementSystem {
       if (!a) {
         const motion: Motion = { vx: 0, vy: 0, remaining: 0, since: ctx.tick, attempts: 0,
           parkedFailures: 0, revision: -1, engaged: false, lastTravel: ctx.tick };
-        a = { id, entity: e, motion, x: 0, y: 0, vx: 0, vy: 0, speed: 0, radius: 0, layer: 0, mask: 0,
-          team: undefined, moving: false, stalled: false, noRestingPush: false, approacher: undefined };
+        const travel: TravelProfile = { mask: 0, team: undefined, radius: 0 };
+        a = { id, entity: e, motion, travel, x: 0, y: 0, vx: 0, vy: 0, speed: 0, radius: 0, layer: 0,
+          moving: false, stalled: false, noRestingPush: false, approacher: undefined };
         this.memory.set(id, a);
       }
       if (frame[count] !== a) { frame[count] = a; membershipChanged = true; }
       count++;
       a.entity = e;
-      a.mask = def.footprint.passabilityMask;
-      a.team = owner?.team;
-      const radius = def.footprint.radiusMilli ?? 300, layer = a.mask & PassabilityDomain.AIR;
+      const mask = def.footprint.passabilityMask;
+      const travelRadius = def.footprint.radiusMilli ?? 300;
+      const radius = hullSeparationRadius(def), layer = mask & PassabilityDomain.AIR;
+      a.travel.mask = mask;
+      a.travel.team = owner?.team;
+      a.travel.radius = travelRadius;
       if (a.radius !== radius || a.layer !== layer) checkAllContacts = true;
       if (!checkAllContacts && (a.x !== e.x || a.y !== e.y)) {
         markContactCells(this.contactCells, a.x, a.y, e.x, e.y, radius + this.lastRadius, stride, rows);
@@ -269,12 +276,12 @@ export class MovementSystem {
       } else {
         if (state.revision !== ctx.nav.revision) {
           state.parkedFailures = 0;
-          state.exit = clearSweep(ctx.nav, e, e, a) ? undefined : exitPoint(ctx.nav, e, a);
+          state.exit = clearSweep(ctx.nav, e, e, a.travel) ? undefined : exitPoint(ctx.nav, e, a.travel);
         }
         if (state.exit) state.revision = ctx.nav.revision;
         else if (e.action !== 'idle' || e.targetEntityId !== undefined || e.waypoints.length ||
                  state.route !== e.waypoints || state.revision !== ctx.nav.revision || state.engaged || state.jobId !== undefined) {
-          this.prepare(ctx, e, state, a, def, crews);
+          this.prepare(ctx, e, state, a.travel, def, crews);
         }
       }
       a.x = e.x; a.y = e.y;
@@ -303,7 +310,11 @@ export class MovementSystem {
       checkAllContacts = true;
       frame.length = count;
       agents.clear();
-      for (const a of frame) agents.set(a.id, a);
+      this.profiles.clear();
+      for (const a of frame) {
+        agents.set(a.id, a);
+        this.profiles.set(a.id, a.travel);
+      }
     }
     this.lastRadius = largestRadius;
     this.traffic ??= new ChokeTraffic(ctx.nav);
@@ -320,8 +331,7 @@ export class MovementSystem {
     let dockingReady = false, hasMoving = false;
     velocities.clear();
     for (const a of frame) {
-      const { id, entity: e, motion: state } = a;
-      const p = a;
+      const { id, entity: e, motion: state, travel: p } = a;
       state.vx = 0;
       state.vy = 0;
       if (!a.moving) {
@@ -385,13 +395,12 @@ export class MovementSystem {
       velocities.set(id, terrainVelocity(ctx.nav, a, v, p, desired));
     }
 
-    if (hasMoving) yieldToTraffic(ctx.nav, agents, agents, ctx.spatial, velocities, ctx.entities, ctx.march.orders,
+    if (hasMoving) yieldToTraffic(ctx.nav, agents, this.profiles, ctx.spatial, velocities, ctx.entities, ctx.march.orders,
       Math.max(restingRadius[0], restingRadius[1]));
     if (velocities.size) resolveContacts(agents, velocities, ctx.spatial, largestRadius);
     else if (!hasMoving) return;
     for (const a of frame) {
-      const { id, entity: e, motion: state } = a;
-      const p = a;
+      const { id, entity: e, motion: state, travel: p } = a;
       const velocity = velocities.get(id);
       if (velocity && (velocity.x || velocity.y)) this.apply(ctx, e, velocity, a.moving ? state : undefined, forest);
       if (!a.moving) continue;

@@ -40,13 +40,13 @@ const SHIPS: EntityDef[] = [
   ship({
     id: 'fishing_boat', name: 'Fishing Boat', displayName: '渔船', age: 'dark',
     tags: ['economic', 'fishing_boat'], wood: 75, trainTicks: 600,
-    maxHp: 60, speed: 118, radius: 320, visionRadiusTiles: 6,
+    maxHp: 60, speed: 118, radius: 380, visionRadiusTiles: 6,
     gatherer: { carryCapacity: 15, gatherPerTickMilli: { food: 26, wood: 1, gold: 1, stone: 1 }, buildPowerPerTick: 1 },
   }),
   ship({
     id: 'transport_ship', name: 'Transport Ship', displayName: '运输船', age: 'feudal',
     tags: ['transport'], wood: 125, trainTicks: 700,
-    maxHp: 110, speed: 132, radius: 430, visionRadiusTiles: 7,
+    maxHp: 110, speed: 132, radius: 460, visionRadiusTiles: 7,
     garrison: {
       capacity: 12, allowedTags: ['villager', 'infantry', 'archer', 'cavalry', 'camel', 'monk', 'siege', 'hero'],
       extraArrowsPerUnit: 0, speedBonusPerUnitPercent: 0,
@@ -55,7 +55,7 @@ const SHIPS: EntityDef[] = [
   ship({
     id: 'war_galley', name: 'War Galley', displayName: '战舰', age: 'feudal',
     tags: ['military', 'ranged'], wood: 90, gold: 30, trainTicks: 600,
-    maxHp: 125, armor: { pierce: 6 }, speed: 135, radius: 430, visionRadiusTiles: 9,
+    maxHp: 125, armor: { pierce: 6 }, speed: 135, radius: 460, visionRadiusTiles: 9,
     combat: armament({
       id: 'galley_arrow', damageByClass: { pierce: 8, ship: 10 }, maxRangeMilli: 7000, reloadTicks: 42,
       projectileSpeedMilliPerTick: 510, projectileArcHeightMilli: 700, burstCount: 2, usesBallistics: true,
@@ -64,7 +64,7 @@ const SHIPS: EntityDef[] = [
   ship({
     id: 'fire_ship', name: 'Fire Ship', displayName: '喷火战船', age: 'castle',
     tags: ['military', 'ranged'], wood: 75, gold: 45, trainTicks: 650,
-    maxHp: 130, armor: { pierce: 7, ship: 6 }, speed: 130, radius: 400, visionRadiusTiles: 8,
+    maxHp: 130, armor: { pierce: 7, ship: 6 }, speed: 130, radius: 440, visionRadiusTiles: 8,
     combat: armament({
       id: 'greek_fire_stream', damageByClass: { fire: 6, ship: 11 }, maxRangeMilli: 3200, reloadTicks: 12,
       projectileSpeedMilliPerTick: 480,
@@ -73,11 +73,14 @@ const SHIPS: EntityDef[] = [
   ship({
     id: 'demolition_raft', name: 'Demolition Raft', displayName: '爆破火船', age: 'castle',
     tags: ['military', 'demolisher'], wood: 70, gold: 50, trainTicks: 560,
-    maxHp: 65, speed: 158, radius: 320, visionRadiusTiles: 7,
-    combat: armament({
-      id: 'raft_explosion', damageByClass: { melee: 90, ship: 145, building: 200 }, maxRangeMilli: 900,
-      reloadTicks: 1, splashRadiusMilli: 2600, selfDestructOnHit: true,
-    }),
+    maxHp: 65, speed: 158, radius: 360, visionRadiusTiles: 7,
+    combat: {
+      ...armament({
+        id: 'raft_explosion', damageByClass: { melee: 90, ship: 145, building: 200 }, maxRangeMilli: 540,
+        reloadTicks: 1, splashRadiusMilli: 2600, selfDestructOnHit: true,
+      }),
+      aggroRangeMilli: 900,
+    },
   }),
   ship({
     id: 'cannon_galleon', name: 'Cannon Galleon', displayName: '重炮盖伦', age: 'imperial',

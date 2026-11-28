@@ -8,7 +8,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bpy
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 
 import gen_m10_repeater as court
 import gen_m9_civ_heroes as heroes
@@ -350,9 +350,86 @@ def imperial_guard():
     return mesh
 
 
+def face_wrap(brush, rows, tags, start=-1.6, end=1.6):
+    """Wrap continuous courses of armour or cloth around the cheekbones."""
+    angles = [start+(end-start)*i/20 for i in range(21)]
+    rings = [[(w*sin(a),-d*cos(a),z+lift*sin(a)**2) for a in angles] for z,w,d,lift in rows]
+    base = len(brush.mesh.faces)
+    vertex = len(brush.mesh.vertices)
+    faces = [(j*21+i,j*21+i+1,(j+1)*21+i+1,(j+1)*21+i)
+             for j in range(len(rows)-1) for i in range(20)]
+    brush.solid([p for ring in rings for p in ring],faces,tags[0])
+    for i,face in enumerate(faces):
+        idx=base+i
+        brush.mesh.face_materials[idx]=tags[i//20]
+        brush.mesh.faces[idx]=tuple(vertex+j for j in face)
+
+
+def dress_faces(mesh,kind):
+    head=mesh.brush('Head')
+    first=len(mesh.vertices)
+    if kind.startswith('villager') or kind=='archer':
+        # Delete the opaque sclera/iris polygons; keep original vertex indices for the kirtle skin.
+        visible=[(f,m) for f,m in zip(mesh.faces,mesh.face_materials) if m not in ('eye','iris')]
+        mesh.faces,mesh.face_materials=map(list,zip(*visible))
+        if kind=='archer':
+            face_wrap(head,[(.820,.047,.049,.018),(.851,.069,.080,.018),(.866,.072,.083,.011),
+                            (.875,.069,.079,.008),(.889,.074,.096,-.001),(.906,.069,.093,-.018)],
+                      ['fern','moss','fern','moss','fern'])
+            face_wrap(head,[(.937,.073,.103,-.024),(.950,.079,.102,-.027),(.970,.072,.087,-.035)],
+                      ['moleskin','fern'])
+        else:
+            for s in (-1,1):
+                # A flesh-coloured upper lid and fine crease sit flush in the orbital hollow.
+                path=[(s*x,-.070+.24*(x-.019),z) for x,z in
+                      ((.014,.916),(.021,.919),(.030,.920),(.039,.919),(.047,.916))]
+                piping(head,path,.0026,'warm_skin',10)
+                piping(head,[(x,y-.0013,z-.0018) for x,y,z in path],.0008,'beard_brown',8)
+        pivot=Vector((0,0,.813))
+        lift=Quaternion((1,0,0),-pi/18)
+        for i in range(first,len(mesh.vertices)):
+            mesh.vertices[i]=organic.BODY_SCALE*(pivot+lift@(mesh.vertices[i]-pivot))
+        return
+    western=kind in ('militia','spearman')
+    eye=.714 if western else .736
+    face_wrap(head,[(eye-.005,.055,.065,0),(eye+.005,.057,.069,.002),
+                    (eye+.010,.059,.072,.003)],['ink','iron'])
+    if kind=='militia' or kind==court.ID:
+        # A visor with a narrow vision slit and a swept cheek line. The imperial guard's jaw is lacquer and gold.
+        tags=['steelblue','helmsteel','pewter'] if western else ['darkmetal','pitch','gilt']
+        face_wrap(head,[(eye-.062,.035,.047,.026),(eye-.044,.053,.076,.017),
+                        (eye-.010,.057,.079,.003),(eye-.008,.057,.078,.003)],tags)
+    else:
+        metal='helmsteel' if western else 'steelblue'
+        for a,b in ((-1.64,-.50),(.50,1.64)):
+            face_wrap(head,[(eye-.056,.043,.060,.012),(eye-.043,.056,.069,.014),
+                            (eye-.008,.060,.073,.002)],['ringmail' if western else 'pitch',metal],a,b)
+
+
+def cap_helmet(mesh,kind,chin,crown):
+    if kind not in ('spearman',court.ID):
+        return
+    # Form the bowl over the fitted forehead, with enough depth at the occiput.
+    # The crest, nasal bar and cheek plates already follow their own bind points.
+    imperial=kind==court.ID
+    height=crown.z-chin.z
+    cy=mesh.bones['Head'][0].y+.005
+    head=mesh.brush('Head')
+    steel='steelblue' if imperial else 'helmsteel'
+    rim='gilt' if imperial else 'pewter'
+    courses=[(.55,.047,.052),(.57,.048,.053),(.60,.047,.052),(.74,.045,.049),
+             (.85,.040,.044),(.94,.032,.035),(1.,.020,.021),(1.035,.005,.006)]
+    rows=[(0,cy,chin.z+height*f,w,d) for f,w,d in courses]
+    head.loft(rows,steel,28,(False,True))
+    head.loft([(x,y,z,w+.0009,d+.0009) for x,y,z,w,d in rows[:2]],rim,28,OPEN)
+    for a in (0,pi/2,pi,3*pi/2):
+        path=[(w*cos(a),cy+d*sin(a),z) for _,_,z,w,d in rows[1:]]
+        piping(head,path,.0011,rim,6)
+
+
 def build(outdir, kind):
     reset_scene()
-    with highcraft(kind,foot_armour):
+    with highcraft(kind,foot_armour,dress_faces,cap_helmet):
         if kind in ('villager','villager_female','archer'):
             organic.build_person(kind)
         elif kind in ('militia','spearman'):

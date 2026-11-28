@@ -4,7 +4,9 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable", "WebWorker"],
     "rootDir": "src",
     "outDir": "dist-types",
-    "emitDeclarationOnly": true
+    "emitDeclarationOnly": true,
+    "declarationMap": false,
+    "sourceMap": false
   },
   "include": ["src/**/*.ts"],
   "references": [

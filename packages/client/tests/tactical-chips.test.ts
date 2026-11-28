@@ -28,16 +28,17 @@ describe('selection dossier', () => {
   it('tracks tile, active formation, visibility and freezing rather than a unit’s initial stance', () => {
     const unit = { ...actor, stealthed: true, stakeSlowed: true };
     const activeFormations = new Map([[unit.id, 'staggered' as const]]);
-    const chips = tacticalChips(unit, spearman, { ...snapshot, activeFormations }, map).map(c => c.label);
-    expect(chips).toEqual(['⛰ 高地', '🌿 密林隐蔽', '🌊 涉水', '🪵 拒马减速', '🛡 散阵']);
-    expect(tacticalChips(actor, spearman, { ...snapshot, waterFrozen: true }, map).map(c => c.label)).toEqual(['⛰ 高地']);
+    const chips = tacticalChips(unit, spearman, { ...snapshot, activeFormations }, map);
+    expect(chips.map(c => c.label)).toEqual(['高地', '密林隐蔽', '涉水', '拒马减速', '散阵']);
+    expect(chips.map(c => c.icon)).toEqual(['highGround', 'forestCover', 'ford', 'fieldStakes', 'formationStaggered']);
+    expect(tacticalChips(actor, spearman, { ...snapshot, waterFrozen: true }, map).map(c => c.label)).toEqual(['高地']);
     const bridge = { defId: 'prop_bridge_wood', tileX: 1, tileY: 2, ownerId: -1, facingMilliDeg: 0 };
-    expect(tacticalChips(actor, spearman, snapshot, { ...map, placements: [bridge] }).map(c => c.label)).toEqual(['⛰ 高地']);
+    expect(tacticalChips(actor, spearman, snapshot, { ...map, placements: [bridge] }).map(c => c.label)).toEqual(['高地']);
     const unknown = { ...snapshot, viewerPlayerId: 1, fogGrid: new Uint8Array(9).fill(FogState.EXPLORED) };
     expect(tacticalChips(unit, spearman, unknown, map)).toEqual([]);
     const ship = registry.getEntity('fire_ship');
     expect(tacticalChips({ ...actor, frozenLocked: true }, ship, { ...snapshot, waterFrozen: true }, map)
-      .map(c => c.label)).toContain('🧊 冰封困船');
+      .map(c => c.icon)).toContain('icebound');
     expect(tacticalChips(actor, ship, snapshot, map).some(c => c.label.includes('涉水'))).toBe(false);
   });
 

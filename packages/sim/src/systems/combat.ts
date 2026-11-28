@@ -3,6 +3,7 @@ import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type SpatialHashGrid, type StateHasher } from '@empire/math';
 import { isTreatyProtected } from '../engine/match-setup.js';
 import { inBuildingStrikeRange } from '../nav/building-approach.js';
+import { hullSeparationRadius } from '../nav/clearance.js';
 import { planRoute } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState, SimProjectile, TacticalCallout } from '../types.js';
@@ -557,7 +558,8 @@ function inStrikeRange(ctx: CombatContext, attacker: SimEntity, aDef: EntityDef,
   if (def.footprint.shape === 'grid') {
     return inBuildingStrikeRange(attacker, target, def.footprint, weapon, aDef.footprint.radiusMilli ?? 300, highGround);
   }
-  return distanceSquared(attacker, target) <= (weapon.maxRangeMilli + highGround + (def.footprint.radiusMilli ?? 300)) ** 2;
+  const hullExtra = hullSeparationRadius(aDef) - (aDef.footprint.radiusMilli ?? 300);
+  return distanceSquared(attacker, target) <= (weapon.maxRangeMilli + highGround + hullExtra + hullSeparationRadius(def)) ** 2;
 }
 
 function canTarget(

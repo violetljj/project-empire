@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { ASSET_TRI_BUDGETS, TEAM_COLOR_MATERIAL_NAME, type ModelAssetEntry } from '@empire/contracts';
 import { mapPropSpecs } from './map-landmark-props.js';
 
@@ -21,21 +21,45 @@ function invalid(file: string, reason: string): never {
   throw new Error(`${file}: ${reason}`);
 }
 
+const MAX_JSON_BYTES = 64 * 1024 * 1024;
+
 function readGlb(file: string): Glb {
-  const data = readFileSync(file);
-  if (data.length < 28 || data.toString('ascii', 0, 4) !== 'glTF' ||
-      data.readUInt32LE(4) !== 2 || data.readUInt32LE(8) !== data.length) {
-    invalid(file, 'invalid GLB 2 header or declared file length');
+  const fd = openSync(file, 'r');
+  let gltf: Glb;
+  let binLength: number;
+  try {
+    const size = fstatSync(fd).size;
+    function readRange(offset: number, length: number): Buffer {
+      const bytes = Buffer.allocUnsafe(length);
+      for (let done = 0; done < length;) {
+        const count = readSync(fd, bytes, done, length - done, offset + done);
+        if (count === 0) invalid(file, 'truncated GLB');
+        done += count;
+      }
+      return bytes;
+    }
+    if (size < 28) invalid(file, 'invalid GLB 2 header or declared file length');
+    const header = readRange(0, 20);
+    if (header.readUInt32LE(0) !== 0x46546c67 ||
+        header.readUInt32LE(4) !== 2 || header.readUInt32LE(8) !== size) {
+      invalid(file, 'invalid GLB 2 header or declared file length');
+    }
+    const jsonLength = header.readUInt32LE(12);
+    const jsonEnd = 20 + jsonLength;
+    if (!jsonLength || jsonLength % 4 || jsonLength > MAX_JSON_BYTES ||
+        jsonEnd + 8 > size || header.readUInt32LE(16) !== 0x4e4f534a) {
+      invalid(file, 'invalid JSON chunk');
+    }
+    // Validate the embedded BIN header and its extent without loading any of its payload.
+    const binHeader = readRange(jsonEnd, 8);
+    binLength = binHeader.readUInt32LE(0);
+    if (binHeader.readUInt32LE(4) !== 0x004e4942 || binLength % 4 || jsonEnd + 8 + binLength !== size) {
+      invalid(file, 'invalid or truncated embedded BIN chunk');
+    }
+    gltf = JSON.parse(readRange(20, jsonLength).toString('utf8')) as Glb;
+  } finally {
+    closeSync(fd);
   }
-  const jsonEnd = 20 + data.readUInt32LE(12);
-  if (jsonEnd % 4 || jsonEnd + 8 > data.length || data.toString('ascii', 16, 20) !== 'JSON') {
-    invalid(file, 'invalid JSON chunk');
-  }
-  const binLength = data.readUInt32LE(jsonEnd);
-  if (data.readUInt32LE(jsonEnd + 4) !== 0x004e4942 || binLength % 4 || jsonEnd + 8 + binLength !== data.length) {
-    invalid(file, 'invalid or truncated embedded BIN chunk');
-  }
-  const gltf = JSON.parse(data.toString('utf8', 20, jsonEnd)) as Glb;
   const buffer = gltf.buffers?.[0];
   if (gltf.asset?.version !== '2.0' || gltf.buffers?.length !== 1 || !buffer || buffer.uri !== undefined ||
       !Number.isSafeInteger(buffer.byteLength) || buffer.byteLength <= 0 ||

@@ -15,6 +15,7 @@ type Tab = keyof typeof TABS;
 
 function factionLabel(name: string, colorIndex: number): HTMLSpanElement {
   const label = document.createElement('span');
+  label.className = 'faction-label';
   const dot = document.createElement('i');
   dot.className = 'seat-dot';
   dot.style.setProperty('--seat-color', factionColor(colorIndex));
@@ -189,7 +190,11 @@ export class PostmatchModal {
       faction.append(factionLabel(this.civName(player.civId), player.colorIndex), seat);
       row.insertCell().textContent = this.registry.ages.get(player.age)?.displayName ?? player.age;
       row.insertCell().textContent = String(player.score);
-      row.insertCell().textContent = player.defeated ? '已淘汰' : '存活';
+      const statusCell = row.insertCell();
+      const statusPill = document.createElement('span');
+      statusPill.className = `postmatch-status-pill ${player.defeated ? 'is-defeated' : 'is-alive'}`;
+      statusPill.textContent = player.defeated ? '已淘汰' : '存活';
+      statusCell.append(statusPill);
       const ticks = data.get(player.playerId);
       row.insertCell().textContent = AGE_ORDER.flatMap(age => {
         const tick = ticks?.[age];

@@ -46,6 +46,7 @@ describe('diplomacy and victory', () => {
     const sim = new SimEngine(base, config());
     const attacker = sim.spawnEntityAtTile('militia', 0, 18, 13, true);
     const target = sim.spawnEntityAtTile('militia', 1, 19, 13, true);
+    target.x = attacker.x + 650;
     target.stance = 'no_attack';
     const attack: SimCommand = { type: 'attack_target', playerId: 0, entityIds: [attacker.id], targetEntityId: target.id };
     sim.step();

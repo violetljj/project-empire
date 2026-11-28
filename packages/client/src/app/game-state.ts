@@ -62,12 +62,64 @@ export function showLoadingToast(): void {
   toastEl.classList.remove('hidden');
 }
 
-/** Fades the boot splash out once the first battlefield is on screen. */
+const BOOT_TIPS = [
+  '高地弓手向坡下放箭，射程多一格。',
+  '长枪兵停步面向来敌，可架枪迎击骑兵。',
+  '右击己方石墙，让选中的步弓手登上城垛。',
+  '按住右键拖动，为部队拉开阵线。',
+  '按住 Shift 连点右键，为斥候规划路线。',
+  '多名步兵可进驻冲车，加快推进。',
+];
+let bootTipTimer: number | undefined;
+let bootTipIndex = Math.floor(Math.random() * BOOT_TIPS.length);
+
+export function updateBootProgress(percent: number, status?: string): void {
+  const splash = document.getElementById('boot-splash');
+  if (!splash || splash.classList.contains('done') || splash.dataset.failed === 'true') return;
+  const clamped = Math.max(4, Math.min(100, Math.round(percent)));
+  document.getElementById('boot-track')!.setAttribute('aria-valuenow', String(clamped));
+  document.getElementById('boot-fill')!.style.width = `${clamped}%`;
+  document.getElementById('boot-pct')!.textContent = `${clamped}%`;
+  const label = document.getElementById('boot-status')!;
+  if (status && label.textContent !== status) label.textContent = status;
+  if (bootTipTimer === undefined) {
+    const tip = document.getElementById('boot-tip')!;
+    const nextTip = () => {
+      tip.textContent = BOOT_TIPS[bootTipIndex]!;
+      bootTipIndex = (bootTipIndex + 1) % BOOT_TIPS.length;
+    };
+    nextTip();
+    bootTipTimer = window.setInterval(nextTip, 6500);
+  }
+}
+
+/** An unexpected startup failure leaves one keyboard-accessible way back in. */
+export function showBootFailure(cause: unknown): void {
+  console.error('Game startup failed', cause);
+  const splash = document.getElementById('boot-splash');
+  if (!splash || splash.classList.contains('done')) return;
+  window.clearInterval(bootTipTimer);
+  bootTipTimer = undefined;
+  splash.dataset.failed = 'true';
+  document.getElementById('boot-tip')!.textContent = '重新载入后将再次准备游戏。';
+  document.getElementById('boot-status')!.textContent = '游戏未能启动';
+  document.getElementById('boot-track')!.hidden = true;
+  document.getElementById('boot-pct')!.hidden = true;
+  const retry = document.getElementById('boot-retry') as HTMLButtonElement;
+  retry.hidden = false;
+  retry.onclick = () => window.location.reload();
+  retry.focus();
+}
+
+/** Release the splash as soon as the first battlefield is ready. */
 export function dismissBootSplash(): void {
   const splash = document.getElementById('boot-splash');
   if (!splash || splash.classList.contains('done')) return;
+  updateBootProgress(100, '载入完成');
+  window.clearInterval(bootTipTimer);
+  bootTipTimer = undefined;
   splash.classList.add('done');
-  window.setTimeout(() => splash.remove(), 600);
+  window.setTimeout(() => splash.remove(), 220);
 }
 
 export type ToastTone = 'info' | 'success' | 'warn' | 'error';

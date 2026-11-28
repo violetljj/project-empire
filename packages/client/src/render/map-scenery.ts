@@ -7,6 +7,7 @@ import type { FogSubject, SceneryFog } from './scenery-fog.js';
 import type { RiverReflections } from './river-reflections.js';
 import { buildRiverbankProps } from './riverbank-props.js';
 import { SceneryInstances } from './scenery-instances.js';
+import { groundPropPose, SceneryGrounding, type GroundPoseOptions } from './scenery-grounding.js';
 import { isTreeResource, landmarksFor, scatterLandmarks, type Biome } from './cultural-scenery.js';
 
 const flowers = 'prop_flowers_grass', rocks = 'prop_rock_cluster';
@@ -16,8 +17,6 @@ const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const wet = (kind: TerrainType | undefined) => kind === 'shallow_water' || kind === 'deep_water';
 const grass = (kind: TerrainType | undefined) => kind === 'meadow' || kind === 'grass';
 const hashAt = (x: number, z: number, seed: number) => Math.imul(x * 73856093 ^ z * 19349663 ^ seed, 0x27d4eb2d) >>> 0;
-const up = new THREE.Vector3(0, 1, 0);
-const level = new THREE.Quaternion();
 
 interface Prop {
   template: THREE.Group;
@@ -40,13 +39,15 @@ export class MapScenery {
   private readonly group = new THREE.Group();
   private readonly batches: SceneryInstances[] = [];
   private readonly bank: ReturnType<typeof buildRiverbankProps>;
+  private readonly grounding: SceneryGrounding;
   private readonly reflectors: FogSubject[] = [];
   private fogVersion = -1;
 
-  constructor(scene: THREE.Scene, map: MapDocument, assets: AssetManager, private readonly terrain: TerrainRig,
+  constructor(scene: THREE.Scene, map: MapDocument, assets: AssetManager, terrain: TerrainRig,
     private readonly fog: SceneryFog, private readonly reflections: RiverReflections, biome?: Biome, ground?: NaturalGround) {
     this.group.name = 'Map scenery';
     scene.add(this.group);
+    this.grounding = new SceneryGrounding(terrain, map, biome, assets.getTexture('cliff_rock'));
     const props = new Map<string, Prop>();
     const culture = landmarksFor(biome);
     const ids = new Set([wood, stone, marker, ruins, outcrop, hedge, flowers, rocks]);
@@ -65,7 +66,7 @@ export class MapScenery {
     this.group.add(this.bank.group);
     for (const [id, { template, poses, size }] of props) {
       if (!poses.length) continue;
-      this.batches.push(new SceneryInstances(this.group, id, template, poses, map.width, fog, id !== flowers));
+      this.batches.push(new SceneryInstances(this.group, id, template, poses, map.width, fog, id !== flowers, this.grounding));
       if (id === flowers) continue;
       // The water pass projects individual bank silhouettes. Only potential riverbank
       // sources need a lightweight proxy; none of these clones enter the beauty scene.
@@ -84,10 +85,10 @@ export class MapScenery {
     }
   }
 
-  update(grid: Uint8Array, frustum: THREE.Frustum): void {
+  update(grid: Uint8Array, frustum: THREE.Frustum, fogRevision: number): void {
     for (const batch of this.batches) batch.update(grid, frustum);
-    if (this.fogVersion === this.terrain.fogTexture.version) return;
-    this.fogVersion = this.terrain.fogTexture.version;
+    if (this.fogVersion === fogRevision) return;
+    this.fogVersion = fogRevision;
     for (const subject of this.reflectors) this.fog.update(subject, grid);
     this.bank.updateFog(grid);
   }
@@ -95,6 +96,7 @@ export class MapScenery {
   dispose(): void {
     for (const subject of this.reflectors) this.reflections.untrack(subject);
     for (const batch of this.batches) batch.dispose();
+    this.grounding.dispose();
     this.bank.dispose();
     this.group.removeFromParent();
   }
@@ -132,19 +134,25 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
   }
   for (const start of map.playerStarts) reserve(start.tileX, start.tileY, 4);
 
-  const place = (id: string, x: number, z: number, angle: number, scale = 1, sink = 0, onSlope = false) => {
-    const prop = props.get(id)!;
-    plots.position.set(x, terrain.getHeightAtWorld(x, z) - sink, z);
-    plots.rotation.set(0, angle, 0);
-    if (onSlope) {
-      terrain.getNormalAtWorld(x, z, normal);
-      plots.quaternion.setFromUnitVectors(up, normal).slerp(level, .5);
-      plots.rotateY(angle);
-    }
-    plots.scale.setScalar(scale);
-    plots.updateMatrix();
-    prop.poses.push(plots.matrix.clone());
+  const place = (id: string, x: number, z: number, angle: number, scale = 1, sink = 0, onSlope = false, extra?: GroundPoseOptions): boolean => {
+    const prop = props.get(id);
+    if (!prop) return false;
+    const isRock = id === outcrop || id === rocks;
+    const isFlower = id === flowers;
+    const pose = groundPropPose(map, terrain, prop.size, x, z, angle, scale, {
+      // Bury the narrow lower undercut bevel of boulder meshes so their widest mass emerges solidly from the earth.
+      sink: Math.max(sink, isRock ? 0.18 : isFlower ? 0.025 : 0.03),
+      embed: isRock ? 0.14 : isFlower ? 0.02 : 0.04,
+      minNormalY: isRock ? 0.89 : isFlower ? 0.90 : 0.88,
+      maxRelief: isRock ? 0.34 * scale : isFlower ? 0.24 : 0.38,
+      maxSinkFraction: isRock ? 0.48 : 0.36,
+      conformSlope: onSlope ? (isRock ? 0.72 : 0.55) : isFlower ? 0.72 : 0.0,
+      ...extra,
+    });
+    if (!pose) return false;
+    prop.poses.push(pose);
     occupied.add(Math.floor(z) * width + Math.floor(x));
+    return true;
   };
 
   const culture = landmarksFor(biome);
@@ -206,16 +214,16 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
         const cell = z*width+x;
         if (!inside(x,z,2) || occupied.has(cell) || wet(map.terrain[cell]) || map.terrain[cell] === 'dirt') continue;
         if (terrain.getNormalAtWorld(x+.5,z+.5,normal).y < .91) continue;
-        place(ruins, x+.5, z+.5, a + .7, .82 + .17 * placed, .06);
+        if (!place(ruins, x+.5, z+.5, a + .7, .82 + .17 * placed, .06)) continue;
         // Tuck overgrown shrubs & meadow grass around the column base so ruins feel reclaimed by nature.
         if (props.has(hedge) && grass(map.terrain[cell])) {
           const ba = a + 2.1 + placed * 1.3;
-          place(hedge, x + .5 + Math.cos(ba) * .68, z + .5 + Math.sin(ba) * .68, ba, .58, .08);
+          place(hedge, x + .5 + Math.cos(ba) * .68, z + .5 + Math.sin(ba) * .68, ba, .58, .08, true, { requireGrass: true });
         }
         if (props.has(flowers) && grass(map.terrain[cell])) {
           for (let k = 0; k < 2; k++) {
             const fa = a + k * 2.5 + .4;
-            place(flowers, x + .5 + Math.cos(fa) * .85, z + .5 + Math.sin(fa) * .85, fa, .85 + .18 * k);
+            place(flowers, x + .5 + Math.cos(fa) * .85, z + .5 + Math.sin(fa) * .85, fa, .85 + .18 * k, .025, true, { requireGrass: true });
           }
         }
         reserve(x,z,1); placed++;
@@ -247,28 +255,57 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
     const x = i%width, z = Math.floor(i/width), kind = map.terrain[i];
     if (!inside(x,z,2) || occupied.has(i) || wet(kind) || kind === 'dirt') continue;
     const hash = ranks[i]!, angle = ((hash >>> 4)%360) * Math.PI / 180;
-    if (props.has(outcrop) && !ridge.has(i)) {
-      let drop = 0, dx = 0, dz = 0;
+    if (props.has(rocks) && !ridge.has(i)) {
+      let drop = 0, maxDrop = 0, dx = 0, dz = 0;
       for (const [sx,sz] of sides) {
         const step = elevation[i]! - elevation[i+sx+sz*width]!;
+        if (step > maxDrop) maxDrop = step;
         if (step <= drop || wet(map.terrain[i+sx+sz*width])) continue;
         drop = step; dx = sx; dz = sz;
       }
-      if (drop === 1 && hash%11 === 0) {
-        const bx = x+.5+dx*.16, bz = z+.5+dz*.16;
-        place(outcrop, bx, bz, Math.atan2(-dz,dx), .68+((hash>>>13)%22)/100, .30, true);
-        // Pair each cliff outcrop with a tucked companion rock & shrub instead of a lone bollard.
-        if (props.has(rocks)) {
-          const sx = bx - dz * .62, sz = bz + dx * .62;
-          if (inside(Math.floor(sx), Math.floor(sz), 2) && !wet(map.terrain[Math.floor(sz)*width+Math.floor(sx)])) {
-            place(rocks, sx, sz, angle + 1.1, .52, .16, true);
+      // Compose low, deeply embedded multi-boulder scree formations at gentle terrace toes/shoulders —
+      // keeping a full 1-tile dry buffer around riverbanks so heavy boulders never overhang shore slopes.
+      if (drop === 1 && maxDrop === 1 && hash % 11 === 0) {
+        const dryHalo = (cx: number, cz: number) => {
+          if (!inside(cx, cz, 2)) return false;
+          for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
+            if (wet(map.terrain[(cz + oz) * width + (cx + ox)])) return false;
           }
+          return true;
+        };
+        const fx = x + dx, fz = z + dz, footCell = fz * width + fx;
+        const footDry = dryHalo(fx, fz) && !occupied.has(footCell) && map.terrain[footCell] !== 'dirt';
+        const shoulderDry = dryHalo(x, z);
+        if (!footDry && !shoulderDry) continue;
+        const anchorX = footDry ? fx + 0.5 + dx * 0.14 : x + 0.5 - dx * 0.24;
+        const anchorZ = footDry ? fz + 0.5 + dz * 0.14 : z + 0.5 - dz * 0.24;
+        const baseScale = 0.64 + ((hash >>> 13) % 18) / 100;
+        const stretchA: readonly [number, number, number] = [
+          0.95 + ((hash >>> 3) % 20) / 100,
+          0.74 + ((hash >>> 7) % 18) / 100,
+          0.92 + ((hash >>> 11) % 20) / 100,
+        ];
+        if (place(rocks, anchorX, anchorZ, angle, baseScale, 0.22, true, { forbidDirt: true, stretch: stretchA })) {
+          const satellites = [
+            { along: 0.42, cross: 0.08, s: 0.56, sink: 0.21, rot: 1.35 },
+            { along: -0.40, cross: -0.06, s: 0.44, sink: 0.20, rot: 2.85 },
+          ];
+          for (const sat of satellites) {
+            const sx = anchorX - dz * sat.along + dx * sat.cross;
+            const sz = anchorZ + dx * sat.along + dz * sat.cross;
+            if (inside(Math.floor(sx), Math.floor(sz), 2)) {
+              place(rocks, sx, sz, angle + sat.rot, baseScale * sat.s, sat.sink, true, {
+                forbidDirt: true,
+                stretch: [1.06, 0.72, 0.94],
+              });
+            }
+          }
+          if (props.has(flowers) && grass(footDry ? map.terrain[footCell] : kind) && props.get(flowers)!.poses.length < flowerLimit) {
+            place(flowers, anchorX + dz * 0.58, anchorZ - dx * 0.58, angle + 0.8, 0.88, 0.03, true, { requireGrass: true });
+          }
+          reserve(x, z, 4, ridge);
+          continue;
         }
-        if (props.has(hedge) && grass(kind)) {
-          place(hedge, bx + dz * .64, bz - dx * .64, angle, .54, .09);
-        }
-        reserve(x,z,4,ridge);
-        continue;
       }
     }
     if (props.has(hedge) && grass(kind) && !edge.has(i)) {
@@ -277,22 +314,22 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
         if (!trees.has(i+dx+dz*width)) continue;
         count++; towardX += dx; towardZ += dz;
       }
-      if (count >= 2 && count < 12 && towardX*towardX+towardZ*towardZ > 3 && hash%2 === 0) {
+      // Tuck undergrowth shrubs tightly against actual dense forest borders (not lone open-lawn bushes).
+      if (count >= 3 && count < 12 && towardX*towardX+towardZ*towardZ > 4 && hash%3 === 0) {
         const along = Math.atan2(-towardX, -towardZ);
-        const s0 = .68+((hash>>>9)%28)/100;
-        place(hedge, x+.5, z+.5, along, s0, .06);
-        // Add a soft nested companion shrub + wildflower tuft for an organic forest skirt.
-        if ((hash >>> 17) % 2 === 0) {
-          const tx = x + .5 + Math.cos(along) * .58, tz = z + .5 + Math.sin(along) * .58;
-          if (inside(Math.floor(tx), Math.floor(tz), 2) && grass(map.terrain[Math.floor(tz)*width+Math.floor(tx)])) {
-            place(hedge, tx, tz, along + 1.4, s0 * .72, .08);
+        const s0 = .64+((hash>>>9)%28)/100;
+        const bushStretch: readonly [number, number, number] = [
+          0.86 + ((hash >>> 5) % 30) / 100,
+          0.82 + ((hash >>> 10) % 28) / 100,
+          0.88 + ((hash >>> 14) % 28) / 100,
+        ];
+        if (place(hedge, x+.5, z+.5, along, s0, .09, true, { requireGrass: true, stretch: bushStretch })) {
+          if (props.has(flowers) && props.get(flowers)!.poses.length < flowerLimit) {
+            place(flowers, x + .5 - Math.cos(along) * .54, z + .5 - Math.sin(along) * .54, angle, .90, .03, true, { requireGrass: true });
           }
+          reserve(x,z,3,edge);
+          continue;
         }
-        if (props.has(flowers) && props.get(flowers)!.poses.length < flowerLimit) {
-          place(flowers, x + .5 - Math.cos(along) * .52, z + .5 - Math.sin(along) * .52, angle, .92);
-        }
-        reserve(x,z,2,edge);
-        continue;
       }
     }
     if (props.has(flowers) && grass(kind) && hash%37 === 0 && props.get(flowers)!.poses.length < flowerLimit) {
@@ -303,16 +340,22 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
         const ca = angle + k * 2.15, dist = k === 0 ? 0 : .38 + .24 * k;
         const fx = cx + Math.cos(ca) * dist, fz = cz + Math.sin(ca) * dist;
         if (inside(Math.floor(fx), Math.floor(fz), 2) && grass(map.terrain[Math.floor(fz)*width+Math.floor(fx)])) {
-          place(flowers, fx, fz, ca, .74 + ((hash >>> (22 + k)) % 36) / 100);
+          place(flowers, fx, fz, ca, .74 + ((hash >>> (22 + k)) % 36) / 100, .025, true, { requireGrass: true });
         }
       }
     } else if (props.has(rocks) && (kind === 'rock' || kind === 'snow') && hash%23 === 0 && props.get(rocks)!.poses.length < rockLimit) {
-      const s0 = .72+((hash>>>24)%36)/100;
-      place(rocks, x+.5, z+.5, angle, s0, .08);
-      // Companion smaller half-buried boulder forms an authentic geological cluster.
-      const rx = x + .5 + Math.cos(angle) * .68, rz = z + .5 + Math.sin(angle) * .68;
-      if (inside(Math.floor(rx), Math.floor(rz), 2) && !wet(map.terrain[Math.floor(rz)*width+Math.floor(rx)])) {
-        place(rocks, rx, rz, angle + 1.7, s0 * .56, .14);
+      const s0 = .74+((hash>>>24)%34)/100;
+      const rockStretch: readonly [number, number, number] = [
+        0.88 + ((hash >>> 4) % 28) / 100,
+        0.80 + ((hash >>> 9) % 30) / 100,
+        0.90 + ((hash >>> 15) % 24) / 100,
+      ];
+      if (place(rocks, x+.5, z+.5, angle, s0, .12, true, { forbidDirt: true, stretch: rockStretch })) {
+        // Interlocking smaller half-buried boulder forms an authentic geological cluster.
+        const rx = x + .5 + Math.cos(angle) * .54, rz = z + .5 + Math.sin(angle) * .54;
+        if (inside(Math.floor(rx), Math.floor(rz), 2)) {
+          place(rocks, rx, rz, angle + 1.8, s0 * .58, .16, true, { forbidDirt: true, stretch: [1.10, 0.76, 0.92] });
+        }
       }
     }
   }

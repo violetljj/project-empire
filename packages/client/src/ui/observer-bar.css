@@ -1,8 +1,7 @@
 #observer-bar {
   position: absolute; z-index: 7; top: calc(var(--autopilot-top, 105px) + 30px); right: var(--edge);
-  width: min(323px, calc(100vw - 2 * var(--edge))); padding: 7px;
-  border-radius: var(--radius-m); background: var(--glass-strong); color: var(--ivory);
-  font: 12px/1.3 var(--font-sans); font-variant-numeric: tabular-nums; pointer-events: auto;
+  width: min(328px, calc(100vw - 2 * var(--edge))); padding: 8px;
+  color: var(--ivory); font: 12px/1.3 var(--font-sans); font-variant-numeric: tabular-nums; pointer-events: auto;
 }
 #observer-bar[hidden], #observer-bar [hidden] { display: none; }
 #hud:has(#autopilot-status:not([hidden])) #observer-bar {
@@ -14,29 +13,31 @@
     white-space: normal;
   }
 }
-.observer-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.observer-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 #observer-bar :is(select, button) {
-  min-width: 0; border: 1px solid var(--line); border-radius: 4px;
-  padding: 4px 7px; background: rgb(var(--deep-rgb) / .5); color: inherit; font: inherit; cursor: pointer;
+  min-width: 0; min-height: 28px; border: 1px solid var(--line); border-radius: var(--radius-s);
+  padding: 4px 8px; background: var(--folio-tile); box-shadow: var(--folio-bevel); color: inherit; font: inherit; cursor: pointer;
 }
 #observer-bar select option { background: var(--base-2); }
-#observer-bar :is(select, button:enabled):hover { border-color: var(--gold); }
+#observer-bar :is(select, button:enabled):hover { border-color: var(--gold); color: var(--gold-hi); }
 #observer-bar :is(input, select, button):focus-visible { outline: 2px solid var(--gold-hi); outline-offset: -2px; }
-#observer-bar .observer-expand { color: var(--gold-hi); font-weight: 700; }
-.observer-expand::before { content: '▸'; display: inline-block; margin-inline-end: 5px; }
+#observer-bar .observer-expand { display: inline-flex; align-items: center; color: var(--gold-hi); font-weight: 600; }
+.observer-expand::before { content: '▸'; display: inline-block; margin-inline-end: 5px; transition: transform .15s var(--ease-out); }
 .observer-expand[aria-expanded="true"]::before { transform: rotate(90deg); }
 #observer-view { flex: 1; }
 #observer-roster {
-  display: grid; gap: 3px; max-height: min(38vh, 255px); margin-top: 6px;
+  display: grid; gap: 4px; max-height: min(38vh, 255px); margin-top: 7px;
   overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
 }
 #observer-bar .observer-seat {
-  display: grid; grid-template-columns: minmax(0, 2fr) auto auto auto auto;
-  gap: 3px 6px; align-items: baseline; text-align: left; border-inline-start: 3px solid var(--seat-color);
+  display: grid; grid-template-columns: minmax(0, 1.8fr) auto auto auto auto;
+  gap: 3px 7px; align-items: center; text-align: left; border-inline-start: 3px solid var(--seat-color);
+  padding: 5px 7px;
 }
 #observer-bar .observer-seat > [data-team] { color: var(--slate); font-size: 10px; }
-#observer-bar .observer-seat > [data-score] { color: var(--gold-hi); font-weight: 700; }
-#observer-bar .observer-seat[aria-pressed="true"] { background: rgb(var(--gold-rgb) / .15); }
+#observer-bar .observer-seat > [data-score] { color: var(--gold-hi); font: 600 12px/1 var(--figures); text-align: right; }
+#observer-bar .observer-seat > [data-pop] { font: 600 11px/1 var(--figures); text-align: right; }
+#observer-bar .observer-seat[aria-pressed="true"] { background: var(--field-selected); box-shadow: var(--field-recess); }
 #observer-bar .observer-seat:disabled { cursor: default; opacity: 1; }
 #observer-bar .observer-eliminated .observer-name { text-decoration: line-through; color: var(--slate); }
 .observer-name, .observer-seat > [data-score], .observer-seat > [data-pop], .observer-res {
@@ -63,4 +64,20 @@
 #replay-seek { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--gold); }
 #hud:has(#observer-bar:not([hidden])) #event-ticker {
   inset-inline: var(--edge) auto; top: calc(var(--autopilot-top, 105px) + 42px); justify-items: start;
+}
+
+/* The opposite corners meet on a phone. Stack the roster below the actual
+   alert height so an attack and its link stay readable during playback. */
+@media (max-width: 680px) {
+  #hud-alert-stack { anchor-name: --observer-alerts; }
+  #hud:has(#observer-bar:not([hidden])) #hud-alert-stack {
+    top: var(--autopilot-top); inset-inline: auto var(--edge); justify-items: end;
+  }
+  #hud:has(#observer-bar:not([hidden])):has(#autopilot-status:not([hidden])) #hud-alert-stack {
+    top: calc(var(--autopilot-top) + 40px);
+  }
+  #hud #observer-bar, #hud:has(#autopilot-status:not([hidden])) #observer-bar {
+    top: calc(var(--autopilot-top) + 94px);
+    top: calc(anchor(--observer-alerts bottom, calc(var(--autopilot-top) + 90px)) + 5px);
+  }
 }

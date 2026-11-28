@@ -1,4 +1,4 @@
-import { MILLI_TILE, type Vec2i } from '@empire/contracts';
+import { MILLI_TILE, PassabilityDomain, type EntityDef, type Vec2i } from '@empire/contracts';
 import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { NavGrid } from './nav-grid.js';
 
@@ -7,6 +7,15 @@ export interface TravelProfile {
   team?: number;
   radius: number;
   excludedTiles?: ReadonlySet<number>;
+}
+
+/** Keep terrain clearance <= 480 so wide hulls dock and pass 1-tile straits;
+ * water-only vessels use an expanded hull-to-hull separation disc on open water. */
+export function hullSeparationRadius(def: EntityDef): number {
+  const base = def.footprint.radiusMilli ?? 300;
+  const waterOnly = (def.footprint.passabilityMask & PassabilityDomain.WATER) !== 0 &&
+    (def.footprint.passabilityMask & PassabilityDomain.LAND) === 0;
+  return waterOnly ? Math.trunc(base * 165 / 100) : base;
 }
 
 // A tile and a finite segment are convex. If their bounding boxes overlap, the

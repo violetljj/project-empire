@@ -33,11 +33,11 @@ export class ImperialPolicyPanel {
   private lastState = '';
 
   constructor() {
-    this.trigger.querySelector('.policy-seal')!.innerHTML = hudIcon('techTree');
+    this.trigger.querySelector('.policy-seal')!.innerHTML = hudIcon('policy');
     this.dialog.innerHTML = `
       <article class="campaign-book imperial-book">
         <header class="campaign-header">
-          <div class="campaign-heading"><span class="campaign-header-mark" aria-hidden="true">${hudIcon('techTree')}</span>
+          <div class="campaign-heading"><span class="campaign-header-mark" aria-hidden="true">${hudIcon('policy')}</span>
             <h2 id="imperial-policy-title">帝国国政</h2></div>
           <button type="button" class="campaign-close" aria-label="关闭国政面板" autofocus>${hudIcon('close')}</button>
         </header>
@@ -116,10 +116,14 @@ export class ImperialPolicyPanel {
     const title = policy?.displayName ?? '未定国策';
     const ready = canIssue && Array.from(registry.doctrines.values()).some(doctrine => canAdopt(player, doctrine));
     this.trigger.disabled = false;
-    this.trigger.title = `帝国国政 · ${title} · 繁荣 ${tier} 档${ready ? ' · 可采纳帝国信条' : ''}`;
-    this.trigger.setAttribute('aria-label', this.trigger.title);
+    const summary = `帝国国政 · ${title} · 繁荣 ${tier} 档${ready ? ' · 可采纳帝国信条' : ''}`;
+    this.trigger.removeAttribute('title');
+    this.trigger.dataset.tipTitle = '帝国国政';
+    this.trigger.dataset.tipMeta = `${title} · 繁荣 ${tier} 档`;
+    this.trigger.dataset.tip = ready ? '可采纳永久帝国信条，点击打开国政面板' : '查看城镇繁荣度、切换经济政策或采纳帝国信条';
+    this.trigger.setAttribute('aria-label', summary);
     this.trigger.querySelector('.policy-abbr')!.textContent = policy ? title.match(/重农|兴商|战备/)?.[0] ?? title.slice(0, 2) : '国策';
-    this.trigger.querySelector('.policy-stars')!.textContent = `✦${tier}`;
+    this.trigger.querySelector('.policy-stars')!.textContent = `✦ ${tier}`;
     this.trigger.classList.toggle('doctrine-ready', ready);
 
     const tiers = registry.prosperityTiers;
@@ -143,7 +147,7 @@ export class ImperialPolicyPanel {
     for (const [id, button] of this.policies) {
       const active = id === player.economicPolicyId;
       const duration = Math.ceil(registry.economicPolicies.get(id)!.cooldownTicks / SIM_TPS);
-      setChoice(button, active, canIssue && !active && !cooldown, active ? '◆ 施行中' : cooldown ? '更换冷却中' : `施行 · 冷却 ${duration} 秒`);
+      setChoice(button, active, canIssue && !active && !cooldown, active ? '施行中' : cooldown ? '更换冷却中' : `施行 · 冷却 ${duration} 秒`);
     }
     this.dialog.querySelector('#doctrine-prestige')!.textContent = `三选一 · 永久生效　威望 ${prestige}`;
     for (const [id, button] of this.doctrines) {
@@ -151,7 +155,7 @@ export class ImperialPolicyPanel {
       const active = player.doctrineId === id;
       const oldEnough = AGE_ORDER.indexOf(player.age) >= AGE_ORDER.indexOf(doctrine.minAge);
       let label = `采纳 · ${doctrine.prestigeCost} 威望`;
-      if (player.doctrineId) label = active ? '♛ 已采纳 · 永久' : '已择他典';
+      if (player.doctrineId) label = active ? '已采纳 · 永久' : '已择他典';
       else if (!oldEnough) label = `${registry.getAge(doctrine.minAge).displayName}解锁 · ${doctrine.prestigeCost} 威望`;
       else if (prestige < doctrine.prestigeCost) label = `需 ${doctrine.prestigeCost} 威望 · 尚缺 ${doctrine.prestigeCost - prestige}`;
       setChoice(button, active, canIssue && canAdopt(player, doctrine), label);

@@ -27,7 +27,7 @@
       <div id="cmd-tooltip" class="hidden" role="tooltip"></div>
 
       <header id="top-bar" aria-label="帝国状态与对局控制">
-        <button id="civ-crest-btn" title="查看当前文明科技树（T）">
+        <button id="civ-crest-btn" data-tip-title="文明科技树" data-tip-key="T" data-tip="查看当前文明的科技路线、专属兵种与建筑传统">
           <span id="civ-crest-slot"></span>
           <span class="realm-name">
             <strong id="civ-badge">圣盾王国</strong>
@@ -35,40 +35,42 @@
           </span>
         </button>
         <div class="resources-group" aria-label="资源储备">
-          <div class="resource" title="食物"><span id="ico-food" class="resource-art"></span><span><small>食物</small><strong id="res-food">—</strong></span></div>
-          <div class="resource" title="木材"><span id="ico-wood" class="resource-art"></span><span><small>木材</small><strong id="res-wood">—</strong></span></div>
-          <div class="resource" title="黄金"><span id="ico-gold" class="resource-art"></span><span><small>黄金</small><strong id="res-gold">—</strong></span></div>
-          <div class="resource" title="石材"><span id="ico-stone" class="resource-art"></span><span><small>石材</small><strong id="res-stone">—</strong></span></div>
-          <div class="resource population" title="人口 / 人口上限"><span id="ico-pop" class="resource-art"></span><span><small>人口</small><strong id="res-pop">—</strong></span></div>
-          <button id="btn-idle-vil" class="resource" title="定位闲置村民（.）"><span id="ico-idle" class="resource-art"></span><span><small>闲民</small><strong id="idle-vil-count">—</strong></span></button>
+          <div class="resource" data-res-cell="food" aria-label="食物" data-tip-title="食物" data-tip="用于训练单位与晋升时代"><span id="ico-food" class="resource-art"></span><strong id="res-food">—</strong></div>
+          <div class="resource" data-res-cell="wood" aria-label="木材" data-tip-title="木材" data-tip="用于建造建筑、农田与远程部队"><span id="ico-wood" class="resource-art"></span><strong id="res-wood">—</strong></div>
+          <div class="resource" data-res-cell="gold" aria-label="黄金" data-tip-title="黄金" data-tip="用于训练精锐部队、研发科技与贸易"><span id="ico-gold" class="resource-art"></span><strong id="res-gold">—</strong></div>
+          <div class="resource" data-res-cell="stone" aria-label="石材" data-tip-title="石材" data-tip="用于修筑石墙、箭塔、城堡与城镇中心"><span id="ico-stone" class="resource-art"></span><strong id="res-stone">—</strong></div>
+          <div class="resource population" data-res-cell="pop" aria-label="人口" data-tip-title="人口上限" data-tip="建造房屋或城镇中心可提升人口上限"><span id="ico-pop" class="resource-art"></span><strong id="res-pop">—</strong></div>
+          <button id="btn-idle-vil" class="resource" aria-label="闲置村民" data-tip-title="闲置村民" data-tip-key="." data-tip="点击轮选空闲村民，派往采集或建造"><span id="ico-idle" class="resource-art"></span><strong id="idle-vil-count">—</strong></button>
         </div>
         <div class="time-group" aria-label="时间与倍速">
           <time id="match-clock">00:00</time>
           <div class="speed-group">
-            <button data-speed="0" class="speed-btn" aria-label="暂停" title="暂停 / 继续（P）"></button>
-            <button data-speed="1" class="speed-btn active" title="常速">1×</button>
-            <button data-speed="2" class="speed-btn" title="两倍速">2×</button>
-            <button data-speed="4" class="speed-btn" title="四倍速">4×</button>
-            <button data-speed="8" class="speed-btn" title="八倍速观战">8×</button>
+            <button data-speed="0" class="speed-btn" aria-label="暂停" data-tip-title="暂停 / 继续" data-tip-key="P"></button>
+            <button data-speed="1" class="speed-btn active" data-tip-title="常速" data-tip="1× 正常对局流速">1×</button>
+            <button data-speed="2" class="speed-btn" data-tip-title="两倍速" data-tip="2× 加快推进">2×</button>
+            <button data-speed="4" class="speed-btn" data-tip-title="四倍速" data-tip="4× 高速演算">4×</button>
+            <button data-speed="8" class="speed-btn" data-tip-title="八倍速" data-tip="8× 极速观战">8×</button>
           </div>
         </div>
         <nav class="field-controls glass" aria-label="战场指挥">
           <button type="button" id="btn-imperial-policy" aria-label="国政与繁荣" aria-haspopup="dialog" aria-controls="imperial-policy-modal" disabled>
             <span class="policy-seal" aria-hidden="true"></span><span class="policy-abbr">国策</span><span class="policy-stars">✦0</span>
           </button>
-          <button id="btn-diplomacy" title="外交与进贡（F3）" aria-haspopup="dialog">外交 <kbd>F3</kbd></button>
-          <button id="btn-flare" title="在地图上标记信号（Alt+F）" aria-pressed="false">信号 <kbd>Alt+F</kbd></button>
+          <button id="btn-diplomacy" aria-haspopup="dialog" data-tip-title="外交与进贡" data-tip-key="F3" data-tip="调整同盟/敌对立场或向各国进贡资源">外交</button>
+          <button id="btn-flare" aria-pressed="false" data-tip-title="战场信号" data-tip-key="Alt+F" data-tip="在战场或小地图上标记集结与警示信号">信号</button>
         </nav>
         <nav class="session-controls" aria-label="对局菜单">
-          <button id="btn-mute" class="bar-button icon-btn" aria-label="声音与语音调节" aria-haspopup="true" aria-expanded="false" title="声音与语音调节（左键展开调音台 · 右键一键静音）"></button>
-          <button id="btn-tech-tree" class="bar-button icon-btn" aria-label="科技树" title="科技树与文明图鉴（T）"><span id="ico-tech-tree"></span></button>
-          <button id="btn-lobby" class="bar-button" title="打开遭遇战大厅"><span id="ico-lobby"></span><span>开局大厅</span></button>
+          <button id="btn-mute" class="bar-button icon-btn" aria-label="声音与语音调节" aria-haspopup="true" aria-expanded="false" data-tip-title="声音与语音" data-tip="左键展开调音台 · 右键一键静音"></button>
+          <button id="btn-tech-tree" class="bar-button icon-btn" aria-label="科技树" data-tip-title="科技树与文明百科" data-tip-key="T"><span id="ico-tech-tree"></span></button>
+          <button type="button" id="btn-lobby" class="bar-button" aria-label="新对局" aria-haspopup="dialog" data-tip-title="新对局" data-tip="打开遭遇战房间配置"><span id="ico-lobby" aria-hidden="true"></span><span class="lobby-label">新对局</span></button>
         </nav>
       </header>
       <div id="victory-countdown" class="glass" role="timer" aria-label="胜利倒计时" hidden>
         <span id="victory-objective"></span><time id="victory-clock"></time>
       </div>
-      <aside id="event-ticker" aria-label="战况播报" role="log" aria-live="polite"></aside>
+      <div id="hud-alert-stack" aria-label="战况与警报">
+        <aside id="event-ticker" aria-label="战况播报" role="log" aria-live="polite"></aside>
+      </div>
 
       <footer id="bottom-dock">
         <div id="orders-dock">
@@ -85,22 +87,29 @@
             <div class="command-heading">
               <h3 id="command-title">指令</h3>
               <div id="vil-build-tabs" class="cmd-seg-tabs hidden" role="group" aria-label="建造类别">
-                <button type="button" data-tab="eco" class="cmd-seg-btn active" aria-pressed="true">经济</button>
-                <button type="button" data-tab="tech" class="cmd-seg-btn" aria-pressed="false">科技</button>
-                <button type="button" data-tab="mil" class="cmd-seg-btn" aria-pressed="false">军事</button>
-                <button type="button" data-tab="def" class="cmd-seg-btn" aria-pressed="false">防御</button>
-                <kbd title="切换建造类别">B</kbd>
+                <button type="button" data-tab="eco" class="cmd-seg-btn active" aria-pressed="true" data-tip-title="经济建筑" data-tip-key="B" data-tip="按 B 键循环切换建造分类">经济</button>
+                <button type="button" data-tab="tech" class="cmd-seg-btn" aria-pressed="false" data-tip-title="科技与信仰建筑" data-tip-key="B" data-tip="按 B 键循环切换建造分类">科技</button>
+                <button type="button" data-tab="mil" class="cmd-seg-btn" aria-pressed="false" data-tip-title="军事训练建筑" data-tip-key="B" data-tip="按 B 键循环切换建造分类">军事</button>
+                <button type="button" data-tab="def" class="cmd-seg-btn" aria-pressed="false" data-tip-title="城防与防御工事" data-tip-key="B" data-tip="按 B 键循环切换建造分类">防御</button>
               </div>
+              <button type="button" id="btn-cmd-stop" class="cmd-head-action hidden" aria-label="停止行动（S）" data-tip-title="停止行动" data-tip-key="S" data-tip="立即清空所选村民的当前采集、建造或行军指令"></button>
             </div>
+            <div id="tactical-tabs" class="tactical-tabs" role="group" aria-label="战术类别" hidden></div>
             <div id="command-grid"></div>
+            <button type="button" id="cmd-future" aria-expanded="false" aria-controls="command-grid" hidden></button>
           </section>
         </div>
         <aside id="minimap-panel" class="dock-card" aria-label="战场小地图">
-          <div class="map-caption"><span class="map-compass" title="点击重置默认视角（按住滚轮拖动可旋转视角）" aria-hidden="true">✥</span><h3 id="map-name">战场舆图</h3><span class="map-north" role="button" tabindex="0" title="点击重置默认视角（按住滚轮拖动旋转视角，双击滚轮重置）">N</span></div>
+          <div class="map-caption">
+            <h3 id="map-name">战场舆图</h3>
+            <button type="button" class="map-north" aria-label="重置地图视角" data-tip-title="重置地图视角" data-tip="点击恢复默认等距视角，按住滚轮拖动可旋转">
+              <span id="ico-map-compass" class="map-compass" aria-hidden="true"></span>
+            </button>
+          </div>
           <div class="minimap-bezel"><canvas id="minimap-canvas" width="200" height="200" aria-label="战场舆图，点击或拖动定位"></canvas></div>
           <div class="map-footer">
             <span id="map-scale"></span>
-            <button id="btn-center-tc" title="回到城镇中心（H）"></button>
+            <button id="btn-center-tc" aria-label="回到城镇中心" data-tip-title="回到城镇中心" data-tip-key="H" data-tip="立即将镜头居中至我方城镇中心"></button>
           </div>
           <span id="map-diagnostics" tabindex="0" aria-label="对局同步信息"><span id="hash-readout"></span><span id="fps-badge"></span></span>
         </aside>
@@ -108,14 +117,19 @@
       </div>
     </main>
     <script type="module" src="/src/main.ts"></script>
-    <div id="boot-splash" role="status" aria-label="正在载入">
-      <div class="boot-emblem" aria-hidden="true">
-        <svg viewBox="0 0 64 72"><defs><linearGradient id="boot-gilt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6e3aa"/><stop offset=".5" stop-color="#c9a461"/><stop offset="1" stop-color="#8a6c3a"/></linearGradient><linearGradient id="boot-field" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--medal-hi)"/><stop offset="1" style="stop-color:var(--medal-lo)"/></linearGradient></defs><path d="M32 4 58 10v24c0 17-11 28-26 34C17 62 6 51 6 34V10Z" fill="url(#boot-field)" stroke="url(#boot-gilt)" stroke-width="3"/><path d="M32 11 51 15.5V34c0 12.5-7.6 21-19 26-11.4-5-19-13.5-19-26V15.5Z" fill="none" stroke="#d2b06c" stroke-opacity=".45"/><path d="M29 18h6v13h12v6H35v15h-6V37H17v-6h12Z" fill="url(#boot-gilt)"/></svg>
-      </div>
-      <h1>代号：帝国</h1>
-      <p class="boot-sub">PROJECT EMPIRE</p>
-      <div class="boot-bar"></div>
-      <small>正在布置战场…</small>
-    </div>
+    <section id="boot-splash" class="loading-scene" aria-labelledby="boot-title">
+      <div class="loading-art" aria-hidden="true"></div>
+      <header class="loading-caption">
+        <h1 id="boot-title" class="loading-title" aria-label="代号：帝国"><span class="boot-imprint" aria-hidden="true">代号</span><span aria-hidden="true">帝国</span></h1>
+        <p class="boot-wordmark" lang="en">Project Empire</p>
+      </header>
+      <footer class="loading-footer">
+        <p id="boot-tip" class="loading-tip">按住 Shift 连点右键，可为斥候规划路线。</p>
+        <div class="loading-progress">
+          <div class="loading-reading"><span id="boot-status" role="status" aria-atomic="true">正在载入文明资料</span><span id="boot-pct" aria-hidden="true">8%</span><button type="button" id="boot-retry" class="loading-retry" hidden>重新载入</button></div>
+          <div id="boot-track" class="loading-track" role="progressbar" aria-label="启动进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8"><i id="boot-fill" style="width: 8%"></i></div>
+        </div>
+      </footer>
+    </section>
   </body>
 </html>

@@ -5,16 +5,10 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import type { FogSubject } from './scenery-fog.js';
-import { LinkedProgramWarmup } from './linked-program-warmup.js';
 import { SsaoGradePass } from './ssao-grade-pass.js';
+import { LinkedProgramWarmup } from './linked-program-warmup.js';
 import type { GamePreferences } from '../app/game-preferences.js';
-
-const qualityPresets = {
-  low: { ratio: .75, shadow: 0, bloom: false },
-  medium: { ratio: 1, shadow: 1024, bloom: false },
-  high: { ratio: 1.5, shadow: 2048, bloom: true },
-  ultra: { ratio: 2, shadow: 4096, bloom: true },
-} as const;
+import { QUALITY_PROFILES, type QualityProfile } from './perf-governor.js';
 
 type Source = 'ore' | 'lamp' | 'flame';
 const seedVertex = /* glsl */ `
@@ -85,6 +79,7 @@ class SelectiveBloom extends Pass {
     inverseSize: { value: new THREE.Vector2(1, 1) },
   };
   private readonly fireMeshes = new WeakSet<THREE.Mesh>();
+  private flamePrepared = false;
   private readonly oldClear = new THREE.Color();
   private readonly tileSize: THREE.Vector2;
 
@@ -124,12 +119,25 @@ class SelectiveBloom extends Pass {
     scene.addEventListener('childadded', this.onEffect);
   }
 
-  private mask(kind: Source, original: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial): THREE.ShaderMaterial {
+  /** Compile against the seed pass's unlit scene, not the battle scene's light/shadow variant. */
+  prepareFlame(compile: (object: THREE.Object3D, scene: THREE.Scene, target: THREE.WebGLRenderTarget) => void): void {
+    if (this.flamePrepared) return;
+    const geometry = new THREE.IcosahedronGeometry(.15, 0);
+    try {
+      compile(new THREE.Mesh(geometry, this.mask('flame')), this.sources, this.seeds);
+      this.flamePrepared = true;
+    } finally {
+      geometry.dispose();
+    }
+  }
+
+  private mask(kind: Source, original?: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial): THREE.ShaderMaterial {
     const pbr = original instanceof THREE.MeshStandardMaterial ? original : undefined;
     const pattern = kind === 'ore' ? pbr?.map : pbr?.emissiveMap;
-    const emission = pbr?.emissive ?? original.color;
+    const emission = pbr?.emissive ?? original?.color ?? new THREE.Color();
     const intensity = pbr?.emissiveIntensity ?? 1;
-    const key = [kind, pattern?.uuid, emission.r, emission.g, emission.b, intensity].join('/');
+    // Flame proxies supply their current pigment and opacity per draw, including recycled puffs.
+    const key = kind === 'flame' ? kind : [kind, pattern?.uuid, emission.r, emission.g, emission.b, intensity].join('/');
     let material = this.masks.get(key);
     if (!material) {
       pattern?.updateMatrix();
@@ -269,7 +277,8 @@ class SelectiveBloom extends Pass {
 
 export class PostFx {
   private linkedPrograms?: LinkedProgramWarmup;
-  private quality?: GamePreferences['graphicsQuality'];
+  private composerEnabled = true;
+  private maxMsaaSamples = 0;
   private readonly sun?: THREE.DirectionalLight;
   private readonly composer?: EffectComposer;
   private readonly selective?: SelectiveBloom;
@@ -301,6 +310,7 @@ export class PostFx {
     const counts: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
     // WebGL can round this request up if the driver only offers 4 samples for RGBA16F.
     const samples = Math.min(2, counts[0] ?? 0);
+    this.maxMsaaSamples = samples;
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType,
       samples,
       depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
@@ -315,15 +325,20 @@ export class PostFx {
   }
 
   applyGraphicsQuality(quality: GamePreferences['graphicsQuality']): void {
-    if (this.quality === quality) return;
-    this.quality = quality;
-    const { ratio, shadow, bloom } = qualityPresets[quality];
+    this.applyProfile(QUALITY_PROFILES[quality]);
+  }
+
+  applyProfile(profile: QualityProfile): void {
+    const nativeDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
+    const ratio = Math.max(0.5, Math.min(nativeDpr, profile.maxPixelRatio));
+    this.composerEnabled = profile.composer;
     this.renderer.setPixelRatio(ratio);
-    this.renderer.shadowMap.enabled = shadow > 0;
+    this.renderer.shadowMap.enabled = profile.shadowSize > 0;
     if (this.sun) {
-      this.sun.castShadow = shadow > 0;
+      this.sun.castShadow = profile.shadowSize > 0;
+      if (profile.shadowRadius > 0) this.sun.shadow.radius = profile.shadowRadius;
       const target = this.sun.shadow;
-      const size = Math.min(shadow, this.renderer.capabilities.maxTextureSize);
+      const size = Math.min(profile.shadowSize, this.renderer.capabilities.maxTextureSize);
       if (!size || target.mapSize.x !== size) {
         target.map?.dispose();
         target.map = null;
@@ -331,12 +346,25 @@ export class PostFx {
       }
       this.renderer.shadowMap.needsUpdate = true;
     }
+    if (this.composer) {
+      const nextSamples = profile.msaa ? this.maxMsaaSamples : 0;
+      for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+        if (rt.samples !== nextSamples) {
+          rt.samples = nextSamples;
+          rt.dispose();
+        }
+      }
+    }
+    this.grade?.setAoEnabled(profile.ssao);
     if (this.selective) {
-      this.selective.enabled = bloom;
-      if (!bloom) this.selective.halo.value = null;
+      this.selective.enabled = profile.bloom;
+      if (!profile.bloom) this.selective.halo.value = null;
     }
     const size = this.renderer.getSize(this.drawingSize);
     this.resize(size.x, size.y);
+    if (this.selective?.enabled && this.composerEnabled) {
+      this.selective.prepareFlame((object, scene, target) => this.compilePass(object, scene, target));
+    }
   }
 
   tagModel(model: THREE.Group, entity: EntityRenderState, fog: FogSubject): void {
@@ -345,16 +373,20 @@ export class PostFx {
 
   /** Queue imminent variants with the same lights and output encoding as their first real draw. */
   compileBeauty(object: THREE.Object3D): void {
+    const beauty = this.composerEnabled && this.composer ? this.composer.readBuffer : null;
+    this.compilePass(object, this.scene, beauty);
+  }
+
+  private compilePass(object: THREE.Object3D, scene: THREE.Scene, target: THREE.WebGLRenderTarget | null): void {
     const renderer = this.renderer;
     const previous = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
-    const beauty = this.quality !== 'low' && this.composer ? this.composer.readBuffer : null;
     const programs = renderer.info.programs, first = programs?.length ?? 0;
     try {
-      if (previous !== beauty) renderer.setRenderTarget(beauty);
-      renderer.compile(object, this.camera, this.scene);
+      if (previous !== target) renderer.setRenderTarget(target);
+      renderer.compile(object, this.camera, scene);
     } finally {
-      if (previous !== beauty) renderer.setRenderTarget(previous, face, mip);
+      if (previous !== target) renderer.setRenderTarget(previous, face, mip);
     }
     if (programs && programs.length > first) {
       (this.linkedPrograms ??= new LinkedProgramWarmup(renderer.getContext())).enqueue(programs, first);
@@ -379,7 +411,7 @@ export class PostFx {
   }
 
   render(): void {
-    if (this.composer && this.quality !== 'low') this.composer.render();
+    if (this.composer && this.composerEnabled) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
     if (!this.modalOpen) return;
     if (!this.backdrop) {
@@ -395,7 +427,7 @@ export class PostFx {
   }
 
   resize(width: number, height: number): void {
-    const scale = this.quality === 'low' ? 0 : this.renderer.getPixelRatio();
+    const scale = this.composerEnabled ? this.renderer.getPixelRatio() : 0;
     this.composer?.setSize(Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)));
     this.backdrop?.dispose();
     this.backdrop = undefined;

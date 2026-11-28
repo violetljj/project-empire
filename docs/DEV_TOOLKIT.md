@@ -46,7 +46,7 @@ pnpm qa:visual --only main,villager --no-overview # 保留逐场 PNG 与报告�
 
 `--only` 可选 `home`、`main`、`villager`、`narrow`（1024×768）、`lobby`、`techtree` 和 `--help` 列出的沙盒 ID。每次运行的截图清单、FPS、溢出和错误数见 `tools/qa-visual/out/report.json`。其中 `drawCallsPerFrame` 与 `peakDrawCalls` 是游戏画布在采样窗口内每个完整显示帧的 WebGL 绘制调用均值和峰值，缺少样本时为 `null`。默认另生成 `overview.png`。
 
-巡检同时检查玩家看到的画面。战场与沙盒出现结算或意外弹窗、启动画面仍在遮挡时，该项标为 `FAIL` 并保留现场 PNG。`home` 检查主页入口和实景巡航，`lobby`、`techtree` 检查各自的弹窗和八文明入口。`civ_parade` 按当前玩家可见的存活单位或建筑统计八个不同文明，报告列出各文明的实体数。`villager` 实际点击闲置村民与建造按钮，核对三维预览及 Escape 取消，再右键资源，等待同一村民对该资源采集并在面板显示背货。
+巡检同时检查玩家看到的画面。战场与沙盒出现结算或意外弹窗、启动画面仍在遮挡时，该项标为 `FAIL` 并保留现场 PNG。`home` 检查主页入口（遭遇战 / 快速开始 / 文明百科 / 沙盒阅兵场 / 游戏设置），`lobby`、`techtree` 检查各自的弹窗和八文明入口。`civ_parade` 按当前玩家可见的存活单位或建筑统计八个不同文明，报告列出各文明的实体数。`villager` 实际点击闲置村民与建造按钮，核对三维预览及 Escape 取消，再右键资源，等待同一村民对该资源采集并在面板显示背货。
 
 同组首屏启动超时，首项记为 `FAIL`；后续依赖该页面的项目记为 `SKIP`（`startup timeout; skipped`），独立页面继续运行。报告分别统计三种结果，整体仍返回失败退出码。运行 `node --test tools/qa-visual/*.test.mjs` 可复查语义断言与超时归因。
 
@@ -174,9 +174,10 @@ pnpm assets:inspect --id mangonel
 pnpm assets:inspect --id farm,gold_mine          # 一次启动 Blender，每个模型单独出卡
 pnpm assets:inspect --id farm --id gold_mine     # 等价写法，重复 ID 只处理一次
 
-# 5. 全量重建与合同硬校验
+# 5. 全量重建、合同硬校验与资产防浪费审计
 pnpm assets:build
 pnpm assets:validate
+pnpm assets:audit                                            # <0.5s 体积预算/PNG/Draco/重复贴图/孤儿/缓存膨胀体检（--clean-caches 可清过期缓存）
 ```
 
 ---

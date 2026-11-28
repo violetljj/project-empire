@@ -17,11 +17,11 @@ class CraterPool {
   private readonly rows = Array.from({ length: 4 }, () =>
     new THREE.InstancedBufferAttribute(new Float32Array(SLOTS * 4), 4));
   private readonly transform = new THREE.Matrix4();
-  private readonly mesh: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  readonly mesh: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private next = 0;
   private expires = 0;
 
-  constructor(scene: THREE.Scene, private readonly terrain: TerrainRig) {
+  constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig) {
     const geometry = new THREE.PlaneGeometry(3, 3, 3, 3).rotateX(-Math.PI / 2).translate(1.5, 0, 1.5);
     geometry.setAttribute('scar', this.style.setUsage(THREE.DynamicDrawUsage));
     for (let i = 0; i < 4; i++) geometry.setAttribute('row' + i, this.rows[i]!.setUsage(THREE.DynamicDrawUsage));
@@ -65,7 +65,6 @@ class CraterPool {
     this.mesh.count = 0;
     this.mesh.visible = false;
     this.mesh.renderOrder = 1;
-    scene.add(this.mesh);
   }
 
   stamp(x: number, z: number, radius: number, now: number): void {
@@ -80,6 +79,7 @@ class CraterPool {
     this.style.setXYZW(slot, x, z, radius, now);
     this.style.needsUpdate = true;
     this.mesh.count = Math.max(slot + 1, this.mesh.count);
+    if (!this.mesh.parent) this.scene.add(this.mesh);
     this.mesh.visible = true;
     this.expires = now + LIFE;
     this.next = (slot + 1) % SLOTS;
@@ -91,7 +91,11 @@ class CraterPool {
     else this.mesh.material.uniforms.clock!.value = now;
   }
 
-  clear(): void { this.mesh.visible = false; this.next = this.mesh.count = 0; }
+  clear(): void {
+    this.mesh.removeFromParent();
+    this.mesh.visible = false;
+    this.next = this.mesh.count = 0;
+  }
 
   dispose(): void {
     this.mesh.removeFromParent(); this.mesh.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose();
@@ -99,7 +103,7 @@ class CraterPool {
 }
 
 export class CombatJuice {
-  private pool?: CraterPool;
+  private readonly pool: CraterPool;
   private readonly point = new THREE.Vector3();
   private readonly motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly lastLabel = new Map<keyof typeof callouts, number>();
@@ -111,8 +115,13 @@ export class CombatJuice {
   private amplitude = 0;
   private duration = .18;
 
-  constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig,
-    private readonly camera: IsometricCameraRig, private readonly vfx: VfxSystem, private readonly map: MapDocument) {}
+  constructor(scene: THREE.Scene, private readonly terrain: TerrainRig,
+    private readonly camera: IsometricCameraRig, private readonly vfx: VfxSystem, private readonly map: MapDocument) {
+    this.pool = new CraterPool(scene, terrain);
+  }
+
+  /** The compile target is the real pool, detached and empty until the first visible impact. */
+  get craterTemplate(): THREE.InstancedMesh { return this.pool.mesh; }
 
   private reduced(): boolean {
     return document.documentElement.dataset.reducedMotion === 'true' || this.motionPreference.matches;
@@ -140,14 +149,13 @@ export class CombatJuice {
   }
 
   private stamp(x: number, z: number, radius: number): void {
-    this.pool ??= new CraterPool(this.scene, this.terrain);
     this.pool.stamp(x, z, radius, this.gameTime);
   }
 
   sync(snapshot: RenderSnapshot): void {
     if (this.lastTick === snapshot.tick) return;
     if (snapshot.tick < this.lastTick) {
-      this.pool?.clear(); this.lastLabel.clear(); this.eventTick = -1;
+      this.pool.clear(); this.lastLabel.clear(); this.eventTick = -1;
       this.amplitude = 0; this.camera.setImpactOffset(0, 0);
     }
     // A new observer or a rewind can carry historical events; only the arrival tick belongs to this view.
@@ -178,7 +186,7 @@ export class CombatJuice {
   frame(dt: number, gameDt: number): void {
     this.realTime += dt;
     this.gameTime += gameDt;
-    this.pool?.frame(this.gameTime);
+    this.pool.frame(this.gameTime);
     if (!this.amplitude) return;
     this.shakeAge += dt;
     const t = this.shakeAge / this.duration;
@@ -191,5 +199,5 @@ export class CombatJuice {
     this.camera.setImpactOffset(envelope * .88 * Math.cos(t * 13), envelope * .46 * Math.sin(t * 17));
   }
 
-  dispose(): void { this.camera.setImpactOffset(0, 0); this.pool?.dispose(); }
+  dispose(): void { this.camera.setImpactOffset(0, 0); this.pool.dispose(); }
 }

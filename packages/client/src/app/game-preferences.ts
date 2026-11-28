@@ -51,6 +51,23 @@ function readSaved(): Readonly<GamePreferences> {
 let current = readSaved();
 export function getGamePreferences(): Readonly<GamePreferences> { return current; }
 
+export function hasSavedGraphicsPreference(): boolean {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    return typeof parsed?.graphicsQuality === 'string';
+  } catch {
+    return false;
+  }
+}
+
+/** Apply hardware-detected default quality on first launch without overriding an explicit user choice. */
+export function applyAutoGraphicsQuality(quality: GamePreferences['graphicsQuality']): void {
+  if (hasSavedGraphicsPreference()) return;
+  publish(validate({ ...current, graphicsQuality: quality }), false);
+}
+
 function publish(next: Readonly<GamePreferences>, persist: boolean): void {
   if (keys.every(key => next[key] === current[key])) return;
   const minutesChanged = current.autosaveMinutes !== next.autosaveMinutes;

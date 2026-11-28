@@ -28,11 +28,7 @@
   max-height: 100%;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 21px;
-  background: var(--glass-strong);
-  box-shadow: var(--sheen), var(--shadow-float);
+  padding: 5px;
   pointer-events: auto;
   scrollbar-width: thin;
 }
@@ -45,31 +41,46 @@
   flex: none;
   width: 34px;
   height: 34px;
-  padding: 3px;
+  padding: 1px 1px 4px;
   border: 0;
-  border-radius: 50%;
-  color: var(--work-color);
-  background: conic-gradient(var(--work-color) var(--work-progress), var(--gold-lo) 0);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .11);
+  border-radius: var(--radius-s);
+  color: var(--ivory);
+  background: var(--field-well); box-shadow: var(--field-recess);
+}
+#production-strip button::after {
+  content: '';
+  position: absolute;
+  inset: auto 2px 0;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--work-color) var(--work-progress), var(--base-3) 0);
 }
 #production-strip button[data-kind="tech"] { --work-color: #a8d5d0; }
 #production-strip button[data-kind="age"] { --work-color: #ffcf73; }
 #production-strip button[data-kind="turret"] { --work-color: #e5ac93; }
 #production-strip button:is(:hover, :focus-visible) { outline: 1px solid var(--ivory); outline-offset: 1px; }
+#production-strip button:active { background: var(--field-selected); }
 #production-strip .work-emblem {
   display: grid;
   place-items: center;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border-radius: 50%;
-  background: radial-gradient(at 30% 20%, var(--medal-hi), var(--base-1));
+  border-radius: var(--radius-s);
 }
-#production-strip .hud-svg { width: 17px; height: 17px; }
-#production-strip img { width: 100%; height: 100%; object-fit: cover; }
+#production-strip .hud-svg { width: 25px; height: 25px; }
+#production-strip img { width: 100%; height: 100%; object-fit: contain; }
+#sel-queue :is(.queue-icon, .queue-chip) {
+  box-shadow: none;
+  animation: none;
+  background: transparent;
+}
+#sel-queue :is(.queue-icon, .queue-chip) img { object-fit: contain; }
+#sel-queue .queue-icon .hud-svg { width: 26px; height: 26px; }
+#sel-queue .queue-chip .hud-svg { width: 18px; height: 18px; }
 #production-strip small {
   position: absolute;
-  bottom: -1px;
+  top: -2px;
   inset-inline-end: -2px;
   padding: 1px 3px;
   border: 1px solid var(--line);

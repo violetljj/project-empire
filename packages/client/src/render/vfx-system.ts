@@ -6,7 +6,7 @@ import type { IsometricCameraRig } from './camera-rig.js';
 import { drawCaptureProgress, drawGoldBadge } from './building-lifecycle-fx.js';
 import { drawVeteranBadge } from './ability-fx.js';
 import type { FogSubject } from './scenery-fog.js';
-import { drawCombatHealthBar } from './combat-health-overlay.js';
+import { drawCombatHealthBar, shouldShowCombatHealthBar } from './combat-health-overlay.js';
 import { ProjectileVisuals, type ProjectileImpact } from './projectile-visuals.js';
 import { fireModelPorts } from './artillery-muzzles.js';
 import { NavalCombatFx } from './naval-combat-fx.js';
@@ -24,6 +24,7 @@ interface OverlayNode {
   root: THREE.Group;
   entity: EntityRenderState;
   modelHeight: number;
+  cullRadius: number;
   fog: FogSubject;
   factionColorIndex: number | undefined;
 }
@@ -671,6 +672,7 @@ export class VfxSystem {
     ctx.scale(dpr, dpr);
     const tmp = this.overlayPoint;
     const { healthBars, tacticalCallouts } = getGamePreferences();
+    const groundDepthPixels = Math.sin(cameraRig.pitch) * height / cameraRig.frustumHeight;
 
     for (const node of nodes) {
       const { entity } = node;
@@ -679,8 +681,7 @@ export class VfxSystem {
 
       const progress = entity.constructionProgress ?? 1;
       const underBuild = entity.kind === 'building' && progress < 1;
-      const showBar = isSelected || healthBars === 'always' || (healthBars === 'smart' &&
-        (underBuild || entity.hp < entity.maxHp || entity.kind === 'unit' && entity.action === 'attacking'));
+      const showBar = shouldShowCombatHealthBar(entity, healthBars, isSelected);
       const rank = entity.kind === 'unit' ? entity.veteranRank ?? 0 : 0;
       const bonus = entity.kind === 'building' && (isSelected || hoveredId === id) ? entity.influenceBonusPct ?? 0 : 0;
       const capture = entity.defId === 'sacred_site' ? entity.sacredCaptureProgress ?? 0 : 0;
@@ -689,19 +690,22 @@ export class VfxSystem {
       if (!showBar && !rank && !bonus && !capturing && !crew) continue;
 
       tmp.copy(node.root.position);
-      tmp.y += node.modelHeight * Math.max(0.18, progress) + 0.16;
+      // Keep the building gauge just outside its ground silhouette at any zoom or camera yaw.
+      // Its roof remains clear for hover text, flags and the sacred-site capture message.
+      const atFoundation = entity.kind === 'building' && showBar && !capturing;
+      if (!atFoundation) tmp.y += node.modelHeight * Math.max(0.18, progress) + 0.16;
       const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
       const w = entity.kind === 'building' ? 51 : 27;
       const h = entity.kind === 'building' ? 4 : 3;
       const x = Math.round(sp.x - left - w * 0.5);
-      const y = Math.round(sp.y - top);
+      const y = Math.round(sp.y - top + (atFoundation ? node.cullRadius * groundDepthPixels + 6 : 0));
       if (x < -w || x > width || y < 0 || y > height) continue;
 
       if (capturing) {
         drawCaptureProgress(ctx, Math.round(sp.x - left), y, capture);
         continue;
       }
-      if (bonus || crew) drawGoldBadge(ctx, x, y, w, showBar, crew ? `⚔×${crew}` : `+${bonus}%`);
+      if (bonus || crew) drawGoldBadge(ctx, x, y, w, showBar, crew ? `载员 ${crew}` : `+${bonus}%`);
       if (rank) drawVeteranBadge(ctx, x + w / 2, y - (showBar ? 5 : 0), rank);
       if (!showBar) continue;
       drawCombatHealthBar(ctx, x, y, w, h, entity, underBuild ? progress : undefined, node.factionColorIndex);

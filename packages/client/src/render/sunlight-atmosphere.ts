@@ -98,8 +98,8 @@ export class SunlightMotes extends THREE.Points<THREE.BufferGeometry, THREE.Shad
     if (this.yards.delete(id)) this.dirty = true;
   }
 
-  update(): void {
-    if (!this.dirty) return;
+  update(force = false): void {
+    if (!this.dirty && !force) return;
     this.dirty = false;
     const count = (this.groves.length + this.yards.size) * motesPerClearing;
     this.visible = count > 0;

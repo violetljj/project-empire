@@ -8,15 +8,13 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bpy
-import imbuf
-import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.geometry import delaunay_2d_cdt
 
 from building_craft import Joinery, palette
 from common_utils import export_glb, make_pbr_material, reset_scene
 from gen_landscape import surface
-from gen_portraits import photograph, resize, to_imbuf
+from gen_portraits import photograph_standalone as transparent_icon
 from generator_cli import generator_args, selected_assets
 from pbr_craft import finish_pbr
 from royal_masonry import spun
@@ -275,27 +273,6 @@ def fit_model(size, limit):
         tris += len(obj.data.loop_triangles)
     if tris > limit:
         raise ValueError(f'{meshes[0].name}: {tris} triangles exceeds {limit}')
-
-
-def transparent_icon(model, filename, exposure):
-    angle = 25 if model.stem != 'prop_bamboo_bridge' else 18
-    pixels,_ = photograph(model, model.parent.name, exposure, ('idle',1,angle))
-    # Average premultiplied colour before restoring straight PNG alpha. This
-    # preserves leaf gaps and avoids dark fringes on pale terrain or HUDs.
-    pixels = pixels.copy()
-    pixels[:,:,:3] = (pixels[:,:,:3] * (pixels[:,:,3:4].astype(float)/255)).round()
-    scale = 476/max(pixels.shape[:2])
-    w,h = [max(1,round(v*scale)) for v in (pixels.shape[1],pixels.shape[0])]
-    canvas = np.zeros((512,512,4), dtype=np.uint8)
-    x,y = (512-w)//2,(512-h)//2
-    canvas[y:y+h,x:x+w] = resize(pixels,w,h)
-    out = canvas.reshape(128,4,128,4,4).mean(axis=(1,3))
-    out[:,:,:3] *= 255/np.maximum(1,out[:,:,3:4])
-    buf = to_imbuf(np.rint(np.clip(out,0,255)).astype(np.uint8))
-    try:
-        imbuf.write(buf, filepath=str(filename))
-    finally:
-        buf.free()
 
 
 def build(root, ids):

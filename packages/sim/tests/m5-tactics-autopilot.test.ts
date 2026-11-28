@@ -114,6 +114,7 @@ describe('M5 autopilot, placement and battlefield orders', () => {
     const knight = sim.spawnEntityAtTile('knight', 0, 20, 20, true);
     knight.stance = 'no_attack';
     const victim = sim.spawnEntityAtTile('militia', 1, 21, 20, true);
+    victim.x = knight.x + 750;
     victim.stance = 'no_attack';
     const hit = (facing: number) => {
       victim.hp = victim.maxHp;
@@ -129,6 +130,7 @@ describe('M5 autopilot, placement and battlefield orders', () => {
     let hp = knight.maxHp;
     for (let kills = 1; kills <= 7; kills++) {
       const enemy = sim.spawnEntityAtTile('militia', 1, 21, 20, true);
+      enemy.x = knight.x + 750;
       enemy.hp = 1;
       enemy.stance = 'no_attack';
       knight.attackCooldownTicks = 0;

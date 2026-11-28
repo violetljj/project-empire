@@ -35,28 +35,27 @@ export async function writeOverview(browser, rows, path) {
         ctx.fillText(tile.status + '   ' + tile.label, x + 4, y + height + 24);
       };
     }, rows.length);
-    // Send one screenshot per CDP message. Eight full-size PNGs can exceed the socket frame limit together.
-    for (const [index, row] of rows.entries()) {
-      await page.evaluate(({ index, tile }) => window.drawOverviewTile(index, tile), {
-        index, tile: {
-          label: row.name + '   ' + row.width + ' × ' + row.height,
-          status: row.status, note: row.skipReason ?? 'Screenshot unavailable',
-          data: row.screenshot ? (await readFile(row.screenshot)).toString('base64') : null,
-        },
-      });
-    }
+    const tiles = await Promise.all(rows.map(async row => ({
+      label: row.name + '   ' + row.width + ' × ' + row.height,
+      status: row.status, note: row.skipReason ?? 'Screenshot unavailable',
+      data: row.screenshot ? await readFile(row.screenshot, 'base64') : null,
+    })));
+    // Decoders can finish in any order. The index fixes placement, and each CDP frame carries one PNG.
+    await Promise.all(tiles.map((tile, index) => page.evaluate(
+      ({ index, tile }) => window.drawOverviewTile(index, tile), { index, tile },
+    )));
     const length = await page.evaluate(() => {
       window.overviewPng = document.querySelector('canvas').toDataURL('image/png').split(',')[1];
       return window.overviewPng.length;
     });
     // Limit the return trip too. A full contact sheet can exceed a single Chromium WebSocket response.
     const chunkSize = 512 * 1024; // whole base64 quartets
-    const chunks = [];
+    const reads = [];
     for (let offset = 0; offset < length; offset += chunkSize) {
-      const chunk = await page.evaluate(([start, end]) => window.overviewPng.slice(start, end), [offset, offset + chunkSize]);
-      chunks.push(Buffer.from(chunk, 'base64'));
+      reads.push(page.evaluate(([start, end]) => window.overviewPng.slice(start, end), [offset, offset + chunkSize])
+        .then(chunk => Buffer.from(chunk, 'base64')));
     }
-    await writeFile(path, Buffer.concat(chunks));
+    await writeFile(path, Buffer.concat(await Promise.all(reads)));
   } catch (error) {
     // A broken transport may reject tab cleanup as well. Preserve the original capture error.
     await page.close().catch(() => {});

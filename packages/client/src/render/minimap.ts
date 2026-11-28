@@ -12,6 +12,11 @@ const PIGMENTS: Record<TerrainType, [number, number, number]> = {
   shallow_water: [111, 161, 153], deep_water: [68, 115, 123],
 };
 
+/** Chart pigments shared by the in-game atlas and the lobby's map preview. */
+export function chartPigments(biome?: MapTemplateDef['biome']): Record<TerrainType, readonly [number, number, number]> {
+  return culturalPalette(biome)?.chart ?? PIGMENTS;
+}
+
 const RESOURCE_INK: Record<string, string> = {
   gold_mine: '#f4cb66', stone_mine: '#d7d5c2', berry_bush: '#a2554c',
   relic: '#ffe2a4', sheep: '#eee2b7', deer: '#9e6a42',

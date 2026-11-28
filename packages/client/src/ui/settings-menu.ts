@@ -6,6 +6,8 @@ import { hudIcon } from './svg-icons.js';
 import { THEMES, applyTheme, currentTheme, isReducedMotion, setReducedMotion, type ThemeId } from './theme.js';
 import './settings-menu.css';
 
+const CHECK_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.6 11.6 12.6 4.8"/></svg>`;
+
 function audioControlsMarkup(prefix: string): string {
   return `
     <label class="sp-toggle">
@@ -17,26 +19,31 @@ function audioControlsMarkup(prefix: string): string {
       <input type="checkbox" role="switch" id="${prefix}-music-enabled" /><i aria-hidden="true"></i>
     </label>
     <div class="sp-volume">
-      <label for="${prefix}-music-volume">配乐音量</label>
-      <input type="range" id="${prefix}-music-volume" min="0" max="100" step="1" />
-      <output for="${prefix}-music-volume" aria-hidden="true"></output>
-      <label for="${prefix}-sfx-volume">音效音量</label>
-      <input type="range" id="${prefix}-sfx-volume" min="0" max="100" step="1" />
-      <output for="${prefix}-sfx-volume" aria-hidden="true"></output>
-      <label for="${prefix}-voice-language">语音语言</label>
-      <select id="${prefix}-voice-language">
-        <option value="zh" lang="zh">中文</option><option value="en" lang="en">English</option>
-        <option value="ja" lang="ja">日本語</option><option value="off">关闭</option>
-      </select>
-      <label for="${prefix}-voice-volume">语音音量</label>
-      <input type="range" id="${prefix}-voice-volume" min="0" max="100" step="1" />
-      <output for="${prefix}-voice-volume" aria-hidden="true"></output>
+      <div class="sp-row">
+        <label for="${prefix}-music-volume">配乐音量</label>
+        <div class="sp-range"><input type="range" id="${prefix}-music-volume" min="0" max="100" step="1" /><output for="${prefix}-music-volume" aria-hidden="true"></output></div>
+      </div>
+      <div class="sp-row">
+        <label for="${prefix}-sfx-volume">音效音量</label>
+        <div class="sp-range"><input type="range" id="${prefix}-sfx-volume" min="0" max="100" step="1" /><output for="${prefix}-sfx-volume" aria-hidden="true"></output></div>
+      </div>
+      <div class="sp-row">
+        <label for="${prefix}-voice-language">语音语言</label>
+        <select id="${prefix}-voice-language">
+          <option value="zh" lang="zh">中文</option><option value="en" lang="en">English</option>
+          <option value="ja" lang="ja">日本語</option><option value="off">关闭</option>
+        </select>
+      </div>
+      <div class="sp-row">
+        <label for="${prefix}-voice-volume">语音音量</label>
+        <div class="sp-range"><input type="range" id="${prefix}-voice-volume" min="0" max="100" step="1" /><output for="${prefix}-voice-volume" aria-hidden="true"></output></div>
+      </div>
     </div>`;
 }
 
 
 const choices = {
-  graphicsQuality: [['low', '低'], ['medium', '中'], ['high', '高'], ['ultra', '极致']],
+  graphicsQuality: [['low', '低（核显流畅）'], ['medium', '中（均衡省电）'], ['high', '高（推荐画质）'], ['ultra', '极致（高分渲染）']],
   healthBars: [['smart', '智能受伤显示'], ['always', '始终显示'], ['selected', '仅选中显示']],
   autosaveMinutes: [[0, '关闭'], [3, '每 3 分钟'], [5, '每 5 分钟'], [10, '每 10 分钟']],
   uiScale: [[90, '紧凑 90%'], [100, '标准 100%'], [110, '舒适 110%']],
@@ -55,6 +62,16 @@ function rangeRow(key: typeof rangeKeys[number], label: string): string {
     <input type="range" id="sp-${key}" min="50" max="200" step="1"><output for="sp-${key}"></output></div></div>`;
 }
 
+function syncRangeTrack(input: HTMLInputElement): void {
+  const min = Number(input.min);
+  const max = Number(input.max || 100);
+  const pct = (input.valueAsNumber - min) / (max - min) * 100;
+  input.style.setProperty('--val', `${pct}%`);
+  const label = `${input.value}%`;
+  input.setAttribute('aria-valuetext', label);
+  input.parentElement!.querySelector('output')!.value = label;
+}
+
 function switchRow(key: typeof switchKeys[number] | 'motion', label: string): string {
   return `<label class="sp-toggle"><span><b>${label}</b></span>
     <input type="checkbox" role="switch" id="sp-${key}"><i aria-hidden="true"></i></label>`;
@@ -71,7 +88,9 @@ function bindGamePreferences(host: HTMLElement): void {
   }
   for (const key of rangeKeys) {
     const el = host.querySelector<HTMLInputElement>(`#sp-${key}`)!;
-    el.addEventListener('input', () => updateGamePreferences({ [key]: el.valueAsNumber }));
+    const update = () => updateGamePreferences({ [key]: el.valueAsNumber });
+    el.addEventListener('input', update);
+    el.addEventListener('change', update);
   }
   for (const key of switchKeys) {
     const el = host.querySelector<HTMLInputElement>(`#sp-${key}`)!;
@@ -83,8 +102,7 @@ function bindGamePreferences(host: HTMLElement): void {
     for (const key of rangeKeys) {
       const el = host.querySelector<HTMLInputElement>(`#sp-${key}`)!;
       el.value = String(prefs[key]);
-      el.setAttribute('aria-valuetext', el.value + '%');
-      host.querySelector<HTMLOutputElement>(`output[for="${el.id}"]`)!.value = el.value + '%';
+      syncRangeTrack(el);
     }
     for (const key of switchKeys) host.querySelector<HTMLInputElement>(`#sp-${key}`)!.checked = prefs[key];
     document.documentElement.style.setProperty('--game-ui-scale', String(prefs.uiScale / 100));
@@ -124,8 +142,18 @@ function bindTabs(host: HTMLElement): void {
   select(0);
 }
 
+interface MenuHooks {
+  onHome(): void;
+  onSave?(): void;
+  onNewMatch?(): void;
+  /** Single-player matches pause while the in-game menu is open; returns true when it paused. */
+  onMenuOpen?(): boolean;
+  onMenuClose?(): void;
+}
+
 /** A single settings dialog + quick audio mixer popover shared by the home screen and top bar. */
-export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { show(): void; hide(): void } {
+export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): void } {
+  const { onHome, onSave } = hooks;
   const controls = document.querySelector<HTMLElement>('#top-bar .session-controls')!;
   const lobbyBtn = document.getElementById('btn-lobby')!;
   const muteButton = controls.querySelector<HTMLButtonElement>('#btn-mute');
@@ -142,12 +170,14 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
   const button = document.createElement('button');
   button.id = 'btn-settings';
   button.className = 'bar-button icon-btn';
-  button.title = '游戏设置与菜单（F10）';
-  button.setAttribute('aria-label', '游戏设置与菜单');
+  button.dataset.tipTitle = '游戏菜单与设置';
+  button.dataset.tipKey = 'F10';
+  button.dataset.tip = '画质、音效、操控与存档管理';
+  button.setAttribute('aria-label', '游戏菜单与设置');
   button.setAttribute('aria-controls', 'settings-dialog');
   button.setAttribute('aria-haspopup', 'dialog');
   button.setAttribute('aria-expanded', 'false');
-  button.innerHTML = hudIcon('gear');
+  button.innerHTML = hudIcon('gearBar');
   controls.insertBefore(button, lobbyBtn);
 
   // Quick audio mixer popover anchored right under the speaker icon (non-blocking during gameplay).
@@ -165,9 +195,20 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
   const dialog = campaignDialog('settings-dialog', 'settings-title', () => dialog.close());
   const popover = document.createElement('section');
   popover.id = 'settings-popover';
+  popover.className = 'campaign-book';
   popover.innerHTML = `
-    <div class="sp-head"><strong id="settings-title">游戏设置</strong>
-      <kbd>F10</kbd><button type="button" class="campaign-close" aria-label="关闭设置">${hudIcon('close')}</button></div>
+    <div class="sp-head campaign-header">
+      <span class="campaign-header-mark" aria-hidden="true">${hudIcon('gearBar')}</span>
+      <strong id="settings-title">游戏设置</strong>
+      <span class="sp-paused" aria-live="polite">已暂停</span>
+      <button type="button" class="campaign-close" aria-label="关闭菜单" data-tip-title="关闭菜单" data-tip-key="Esc / F10">${hudIcon('close')}</button></div>
+    <nav class="sp-game-actions" aria-label="对局操作">
+      <button type="button" data-resume class="sp-primary"><span>返回战场</span><kbd>Esc</kbd></button>
+      <button type="button" data-save-match><span>保存进度</span><kbd>Ctrl S</kbd></button>
+      <button type="button" data-new-match><span>新对局</span></button>
+      <button type="button" data-hotkeys><span>快捷键</span><kbd>F1</kbd></button>
+      <button type="button" data-home class="sp-leave"><span>退出到主页</span></button>
+    </nav>
     <div class="sp-tabs" role="tablist" aria-label="设置分类">
       ${tabs.map(([id, name]) => `<button type="button" role="tab" id="sp-tab-${id}" aria-controls="sp-page-${id}">${name}</button>`).join('')}
     </div>
@@ -177,9 +218,9 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
         <div class="sp-colors"><h3 id="sp-colors-label">画面色调</h3>
           <div class="sp-themes" role="group" aria-labelledby="sp-colors-label">
             ${THEMES.map(t => `<button type="button" class="sp-theme" data-theme-id="${t.id}">
-              <span class="sp-swatch" style="--sw-a:${t.swatch[0]};--sw-b:${t.swatch[1]};--sw-c:${t.swatch[2]}"><i></i><i></i><i></i></span>
+              <span class="sp-swatch" style="--sw-a:${t.swatch[0]};--sw-b:${t.swatch[1]};--sw-c:${t.swatch[2]}"><i></i><i></i></span>
               <b>${t.id === 'obsidian' ? '玄黑鎏金' : '青黛鎏金'}</b>
-              <span class="sp-check" aria-hidden="true">✓</span></button>`).join('')}
+              <span class="sp-check" aria-hidden="true">${CHECK_SVG}</span></button>`).join('')}
           </div></div>
         ${selectRow('healthBars', '血条显示')}
         ${switchRow('motion', '减弱动效')}${switchRow('showFps', '显示实时帧率 FPS')}
@@ -195,22 +236,24 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
       <section role="tabpanel" id="sp-page-audio" aria-labelledby="sp-tab-audio" hidden>${audioControlsMarkup('sp')}</section>
     </div>
     <footer class="sp-actions">
-      <button type="button" data-reset>恢复默认</button>
-      <button type="button" data-hotkeys>快捷键 <kbd>F1</kbd></button>
-      <button type="button" data-save-match>保存进度</button>
-      <button type="button" data-home>返回主页</button>
+      <button type="button" data-reset>恢复默认设置</button>
+      <button type="button" data-hotkeys class="sp-home-only">快捷键 <kbd>F1</kbd></button>
     </footer>`;
   dialog.appendChild(popover);
   bindTabs(popover);
   bindGamePreferences(popover);
   const home = popover.querySelector<HTMLButtonElement>('[data-home]')!;
   const save = popover.querySelector<HTMLButtonElement>('[data-save-match]')!;
+  const newMatch = popover.querySelector<HTMLButtonElement>('[data-new-match]')!;
+  const title = popover.querySelector<HTMLElement>('#settings-title')!;
   save.addEventListener('click', () => { dialog.close(); onSave?.(); });
+  newMatch.addEventListener('click', () => { dialog.close(); hooks.onNewMatch?.(); });
+  popover.querySelector('[data-resume]')!.addEventListener('click', () => dialog.close());
   const openHotkeys = () => {
     dialog.close();
     document.getElementById('btn-hotkey-help')?.click();
   };
-  popover.querySelector('[data-hotkeys]')!.addEventListener('click', openHotkeys);
+  for (const btn of popover.querySelectorAll('[data-hotkeys]')) btn.addEventListener('click', openHotkeys);
   dialog.addEventListener('keydown', event => {
     if (event.code !== 'F1') return;
     event.preventDefault();
@@ -227,11 +270,6 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
     const musicVolume = host.querySelector<HTMLInputElement>(`#${prefix}-music-volume`)!;
     const sfxVolume = host.querySelector<HTMLInputElement>(`#${prefix}-sfx-volume`)!;
     const voiceVolume = host.querySelector<HTMLInputElement>(`#${prefix}-voice-volume`)!;
-    const showVolume = (input: HTMLInputElement) => {
-      const percent = `${input.value}%`;
-      host.querySelector<HTMLOutputElement>(`output[for="${input.id}"]`)!.value = percent;
-      input.setAttribute('aria-valuetext', percent);
-    };
     const sync = () => {
       const isMuted = sound.isMuted();
       const prefs = sound.getVolumes();
@@ -243,7 +281,7 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
       voiceVolume.disabled = isMuted || language.value === 'off';
       for (const [input, value] of [[musicVolume, prefs.music], [sfxVolume, prefs.sfx], [voiceVolume, sound.getVoiceVolume()]] as const) {
         input.value = String(Math.round(100 * value));
-        showVolume(input);
+        syncRangeTrack(input);
       }
     };
     muted.addEventListener('change', () => {
@@ -260,10 +298,12 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
       [sfxVolume, (v: number) => sound.setSfxVolume(v)],
       [voiceVolume, (v: number) => sound.setVoiceVolume(v)],
     ] as const) {
-      input.addEventListener('input', () => {
+      const update = () => {
         setVolume(input.valueAsNumber / 100);
         onSyncAll();
-      });
+      };
+      input.addEventListener('input', update);
+      input.addEventListener('change', update);
     }
     return sync;
   };
@@ -273,6 +313,7 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
   const syncAllAudio = () => { syncMuteButton(); syncAudioPopover(); syncSettingsAudio(); };
   syncAudioPopover = bindAudioGroup(audioPopover, 'ap', syncAllAudio);
   syncSettingsAudio = bindAudioGroup(popover, 'sp', syncAllAudio);
+  syncAllAudio();
 
   const syncState = () => {
     const active = currentTheme();
@@ -324,9 +365,12 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
     closeAudioPopover();
     if (dialog.open) return;
     dialog.dataset.location = inGame ? 'game' : 'home';
+    title.textContent = inGame ? '游戏菜单' : '游戏设置';
     save.disabled = !inGame || !onSave || game.multiplayer || game.readOnly;
+    newMatch.disabled = !inGame || game.multiplayer;
     home.disabled = !inGame;
     syncState();
+    popover.toggleAttribute('data-paused', inGame && hooks.onMenuOpen?.() === true);
     dialog.showModal();
     button.setAttribute('aria-expanded', 'true');
     button.classList.add('active');
@@ -336,6 +380,7 @@ export function mountSettingsMenu(onHome: () => void, onSave?: () => void): { sh
   dialog.addEventListener('close', () => {
     button.setAttribute('aria-expanded', 'false');
     button.classList.remove('active');
+    if (dialog.dataset.location === 'game') hooks.onMenuClose?.();
   });
   const hide = () => { closeAudioPopover(); dialog.close(); };
   button.addEventListener('click', () => open(true));

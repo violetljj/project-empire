@@ -1,8 +1,11 @@
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { scanWorkspace, summarizeChanges, summarizeVisual } from '../src/status.js';
+import { scanWorkspace, scanWorkspaceReport, summarizeChanges, summarizeVisual } from '../src/status.js';
 
 async function inTemporaryWorkspace(run: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'empire-squad-status-'));
@@ -87,4 +90,50 @@ describe('squad status', () => {
       ]);
     });
   });
+
+  it('skips only designated asset and scratch roots, including their descendants', async () => {
+    await inTemporaryWorkspace(async root => {
+      const excluded = ['packages/client/public', 'packages/assets-gen/previews', 'packages/assets-gen/concepts',
+        'packages/assets-gen/textures', 'tools/qa-visual/out', 'tmp', '.codex'];
+      const included = ['packages/client/src/public', 'packages/assets-gen/previews-old', 'tools/sample/out',
+        'tools/sample/tmp', 'tools/sample/.codex'];
+      for (const dir of [...excluded, ...included]) {
+        const scratch = join(root, dir, 'cli-check-art');
+        await mkdir(scratch, { recursive: true });
+        await writeFile(join(scratch, 'large.ts'), '\n'.repeat(801));
+      }
+      const report = await scanWorkspaceReport(root);
+      expect(report.temporaryDirs).toEqual(included.map(dir => dir + '/cli-check-art').sort());
+      expect(report.largeFiles.map(file => file.path).sort()).toEqual(included.map(dir => dir + '/cli-check-art/large.ts').sort());
+    });
+  });
+
+  it('separates inclusive 750–800 line hotspots from warnings across mixed line endings', async () => {
+    await inTemporaryWorkspace(async root => {
+      await mkdir(join(root, 'tools'));
+      for (const lines of [749, 750, 800, 801]) {
+        const breaks = '\r\n字\r字\n'.repeat(Math.floor((lines - 1) / 3));
+        const tail = '\r\n'.repeat((lines - 1) % 3) + '末行';
+        await writeFile(join(root, 'tools', lines + '.ts'), breaks + tail);
+      }
+      const report = await scanWorkspaceReport(root);
+      expect(report.hotspots).toEqual([{ path: 'tools/800.ts', lines: 800 }, { path: 'tools/750.ts', lines: 750 }]);
+      expect(report.largeFiles).toEqual([{ path: 'tools/801.ts', lines: 801 }]);
+    });
+  });
+
+  it('writes a single JSON document with status summaries and optional file details', async () => {
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath,
+      ['--import', 'tsx', 'tools/squad-status/src/cli.ts', '--json', '--files'], { cwd: root });
+    const report = JSON.parse(stdout);
+    expect(report).toMatchObject({
+      changes: { files: expect.any(Number), groups: expect.any(Array) },
+      manifest: { models: expect.any(Number), textures: expect.any(Number), icons: expect.any(Number) },
+      largeFiles: expect.any(Array), temporaryDirs: expect.any(Array), hotspots: expect.any(Array),
+      elapsedMs: expect.any(Number),
+    });
+    expect(report).toHaveProperty('visual');
+    for (const group of report.changes.groups) expect(group.paths).toHaveLength(group.files);
+  }, 20_000);
 });

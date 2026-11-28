@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-27T21:05:46.051Z",
+  "generatedAt": "2026-11-28T09:28:21.398Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -1198,7 +1198,7 @@
       "id": "hand_cannoneer_guard",
       "url": "/assets/models/units/hand_cannoneer_guard.glb",
       "logicalKey": "hand_cannoneer_guard",
-      "archStyle": "west_europe",
+      "archStyle": "ironforge_guild",
       "age": "castle",
       "category": "hero_elite",
       "footprintTiles": [
@@ -2677,7 +2677,7 @@
       "logicalKey": "royal_longbowman",
       "archStyle": "west_europe",
       "age": "castle",
-      "category": "infantry",
+      "category": "hero_elite",
       "footprintTiles": [
         0.9,
         0.9

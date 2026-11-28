@@ -29,7 +29,7 @@ export const M11W3_CIV_UNITS: EntityDef[] = [
   ship({
     id: 'mamluk_dhow', name: 'Mamluk Dhow', displayName: '新月商战帆船', age: 'castle',
     tags: ['military', 'ranged', 'unique'], wood: 95, gold: 55, trainTicks: 660,
-    maxHp: 145, armor: { melee: 1, pierce: 7, ship: 2 }, speed: 155, radius: 410, visionRadiusTiles: 9,
+    maxHp: 145, armor: { melee: 1, pierce: 7, ship: 2 }, speed: 155, radius: 440, visionRadiusTiles: 9,
     combat: armament({
       id: 'dhow_arrow', damageByClass: { pierce: 7, ship: 11 }, maxRangeMilli: 7500, reloadTicks: 48,
       projectileSpeedMilliPerTick: 540, projectileArcHeightMilli: 650, burstCount: 3, usesBallistics: true,
@@ -38,7 +38,7 @@ export const M11W3_CIV_UNITS: EntityDef[] = [
   ship({
     id: 'viking_longboat', name: 'Viking Longboat', displayName: '维京龙头长船', age: 'feudal',
     tags: ['military', 'ranged', 'unique'], wood: 85, gold: 40, trainTicks: 620,
-    maxHp: 135, armor: { melee: 1, pierce: 6, ship: 1 }, speed: 152, radius: 400, visionRadiusTiles: 8,
+    maxHp: 135, armor: { melee: 1, pierce: 6, ship: 1 }, speed: 152, radius: 440, visionRadiusTiles: 8,
     combat: armament({
       id: 'longboat_arrow', damageByClass: { pierce: 6, ship: 9 }, maxRangeMilli: 6500, reloadTicks: 54,
       projectileSpeedMilliPerTick: 510, projectileArcHeightMilli: 780, burstCount: 4, usesBallistics: true,
@@ -47,7 +47,7 @@ export const M11W3_CIV_UNITS: EntityDef[] = [
   ship({
     id: 'dromon_fire_ship', name: 'Dromon Fire Ship', displayName: '拜占庭喷火德罗蒙', age: 'castle',
     tags: ['military', 'ranged', 'unique'], wood: 110, gold: 70, trainTicks: 720,
-    maxHp: 175, armor: { melee: 2, pierce: 8, ship: 8 }, speed: 132, radius: 450, visionRadiusTiles: 8,
+    maxHp: 175, armor: { melee: 2, pierce: 8, ship: 8 }, speed: 132, radius: 470, visionRadiusTiles: 8,
     combat: armament({
       id: 'dromon_greek_fire', damageByClass: { fire: 9, ship: 16, building: 12 }, maxRangeMilli: 4600, reloadTicks: 11,
       projectileSpeedMilliPerTick: 480,
@@ -58,7 +58,7 @@ export const M11W3_CIV_UNITS: EntityDef[] = [
     tags: ['unit', 'military', 'siege', 'ranged', 'gunpowder', 'unique'],
     cost: { food: 0, wood: 90, gold: 85, stone: 0 },
     trainTicks: 800, buildTicks: 0, populationCost: 1, populationProvided: 0, formationRank: 8,
-    footprint: { shape: 'circle', radiusMilli: 440, passabilityMask: LAND_PASSABILITY, blocksMovement: false, isGate: false },
+    footprint: { shape: 'circle', radiusMilli: 480, passabilityMask: LAND_PASSABILITY, blocksMovement: false, isGate: false },
     health: { maxHp: 75, armorByClass: { melee: 2, pierce: 5, siege: 0 }, regenPerMinute: 0 },
     locomotion: { speedMilliPerTick: 78, turnRateDegPerTick: 14 },
     combat: armament({

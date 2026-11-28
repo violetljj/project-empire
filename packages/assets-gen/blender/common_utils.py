@@ -264,7 +264,8 @@ def export_glb(filepath: str, *, rigid_parts: bool = False, **export_options) ->
                 if rig is not None:
                     parent_rigid_parts_to_bones(obj, rig)
     settings = dict(export_format="GLB", export_yup=True, export_apply=True,
-                    export_materials="EXPORT", export_normals=True)
+                    export_materials="EXPORT", export_normals=True,
+                    export_image_format="WEBP", export_image_quality=88)
     settings.update(export_options)
     bpy.ops.export_scene.gltf(filepath=filepath, **settings)
     print(f"[blender-gen] Exported: {filepath}")

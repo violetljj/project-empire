@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { isModelMesh } from '../assets/model-nodes.js';
 import { FogState } from '@empire/contracts';
-import { FOG_GLSL } from './terrain-builder.js';
+import { FOG_GLSL } from './fog-shader.js';
 import { fogPaletteUniforms } from './scene-palette.js';
 import { swatchBases } from './entity-variety.js';
 
@@ -168,8 +168,11 @@ export class SceneryFog {
         .replace('#include <fog_fragment>', `#include <fog_fragment>
           vec4 tileFog = fullyVisible ? vec4(1.) : texture2D(uFogTex, (floor(vGround) + .5) * uTileSize);
           if (tileFog.g < .1) discard;
-          if (tileFog.r < .99 || uVisibilityLimit < .5)
-            gl_FragColor.rgb = fieldFog(gl_FragColor.rgb, fieldVisibility(vGround, tileFog.r), uVisibilityLimit);`);
+          if (tileFog.r < .99 || uVisibilityLimit < .5) {
+            vec4 vis = fieldVisibility(vGround, tileFog.r);
+            if (vis.x < .04) discard;
+            gl_FragColor.rgb = fieldFog(gl_FragColor.rgb, vis, uVisibilityLimit);
+          }`);
     };
     cache.set(source, material);
     return material;

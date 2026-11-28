@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SIM_TICK_MS } from '@empire/contracts';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
+import { installSoftShadowFilter } from './soft-shadows.js';
 
 export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 33, 25);
 export const BATTLE_SUN_COLOR = 0xffe7c4;
@@ -60,7 +61,7 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
 }
 
 export class BattleLighting {
-  private readonly sun = new THREE.DirectionalLight(BATTLE_SUN_COLOR, 2.95);
+  private readonly sun = new THREE.DirectionalLight(BATTLE_SUN_COLOR, 3.22);
   private readonly sky: THREE.HemisphereLight;
   private readonly sunAxis = BATTLE_SUN_OFFSET.clone().normalize();
   private readonly right = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, this.sunAxis).normalize();
@@ -71,6 +72,8 @@ export class BattleLighting {
   private readonly snappedTarget = new THREE.Vector3();
   private lastShadowTime = -Infinity;
   private lastSnapshotTime = -Infinity;
+  private shadowIntervalMs = 66;
+  private shadowDirty = true;
   private readonly backdrop: THREE.CanvasTexture;
   private readonly paper = document.createElement('canvas');
   private readonly unsubscribe: () => void;
@@ -85,21 +88,22 @@ export class BattleLighting {
     this.unsubscribe = onScenePaletteChange((palette) => this.paintBackdrop(palette));
     scene.background = this.backdrop;
 
+    installSoftShadowFilter();
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
-    scene.environmentIntensity = 0.92;
-    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, 0x6a5c44, this.environment ? 0.52 : 0.94);
-    const rim = new THREE.DirectionalLight(0xa9c8e8, 0.34);
+    scene.environmentIntensity = 0.88;
+    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, 0x6a5c44, this.environment ? 0.50 : 0.94);
+    const rim = new THREE.DirectionalLight(0xa9c8e8, 0.32);
     rim.position.set(30, 22, -38);
     this.sun.castShadow = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap; // This kernel honours shadow.radius in texels.
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
-    const resolution = Math.min(2048, renderer.capabilities.maxTextureSize);
+    const resolution = Math.min(3072, renderer.capabilities.maxTextureSize);
     this.sun.shadow.mapSize.set(resolution, resolution);
-    this.sun.shadow.bias = -0.00009;
-    this.sun.shadow.intensity = 0.88;
-    this.sun.shadow.radius = 2.45;
+    this.sun.shadow.bias = -0.00011;
+    this.sun.shadow.intensity = 0.85;
+    this.sun.shadow.radius = 3.1;
     scene.add(this.sky, rim, this.sun, this.sun.target);
   }
 
@@ -108,8 +112,15 @@ export class BattleLighting {
     this.sky.color.copy(sky);
   }
 
+  setShadowConfig(intervalMs: number, radius: number): void {
+    this.shadowIntervalMs = Math.max(16, intervalMs || 66);
+    if (radius > 0) this.sun.shadow.radius = radius;
+    this.shadowDirty = true;
+  }
+
   /** Project the visible ground rectangle into the sun's axes and allow headroom for tall roofs. */
   frame(camera: THREE.OrthographicCamera, target: THREE.Vector3): void {
+    if (!this.renderer.shadowMap.enabled || !this.sun.castShadow) return;
     this.viewRight.setFromMatrixColumn(camera.matrixWorld, 0);
     this.groundUp.setFromMatrixColumn(camera.matrixWorld, 1);
     this.viewBack.setFromMatrixColumn(camera.matrixWorld, 2);
@@ -125,26 +136,32 @@ export class BattleLighting {
       this.renderer.shadowMap.needsUpdate = true;
     }
     const texelX = 2 * spanX / this.sun.shadow.mapSize.x, texelY = 2 * spanY / this.sun.shadow.mapSize.y;
-    this.sun.shadow.normalBias = .008 + .54 * Math.max(texelX, texelY);
+    this.sun.shadow.normalBias = .006 + .34 * Math.max(texelX, texelY);
     const x = target.dot(this.right), y = target.dot(this.up);
     this.snappedTarget.copy(target)
       .addScaledVector(this.right, Math.round(x / texelX) * texelX - x)
       .addScaledVector(this.up, Math.round(y / texelY) * texelY - y);
-    // A regular 20 Hz snapshot already refreshes moving casters. Only fill gaps between snapshots.
     const now = performance.now();
-    const animationDue = now - this.lastSnapshotTime > 1.5 * SIM_TICK_MS && now - this.lastShadowTime >= 1000 / 30;
-    if (animationDue || !this.sun.target.position.equals(this.snappedTarget)) {
+    // The fitted frustum includes two tiles of padding on every axis. Reuse the
+    // captured light space while panning inside one tile; a jump still refreshes immediately.
+    const panSquared = this.sun.target.position.distanceToSquared(this.snappedTarget);
+    const cadenceDue = now - this.lastShadowTime >= this.shadowIntervalMs;
+    const animationDue = now - this.lastSnapshotTime > 1.5 * SIM_TICK_MS && cadenceDue;
+    if (panSquared > 1 || ((panSquared > 0 || this.shadowDirty) && cadenceDue) || animationDue) {
       this.renderer.shadowMap.needsUpdate = true;
     }
     // The reflection and bloom proxy scenes have no shadow-casting lights, so only the beauty pass consumes this flag.
-    if (this.renderer.shadowMap.needsUpdate) this.lastShadowTime = now;
-    this.sun.target.position.copy(this.snappedTarget);
-    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunAxis, depth);
+    if (this.renderer.shadowMap.needsUpdate) {
+      this.lastShadowTime = now;
+      this.shadowDirty = false;
+      this.sun.target.position.copy(this.snappedTarget);
+      this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunAxis, depth);
+    }
   }
 
   invalidateShadows(): void {
     this.lastSnapshotTime = performance.now();
-    this.renderer.shadowMap.needsUpdate = true;
+    this.shadowDirty = true;
   }
 
   private shadowExtent(axis: THREE.Vector3, camera: THREE.OrthographicCamera): number {

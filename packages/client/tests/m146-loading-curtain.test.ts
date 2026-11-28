@@ -47,12 +47,16 @@ it('presents the briefing, advances on ready, and uncovers only after a drawn fr
   const trip = curtain.show(match);
   expect(curtain.root.hidden).toBe(false);
   expect(field('#lc-title').textContent).toBe(match.title);
-  expect(field('.lc-stage').textContent).toBe('推演山川地形');
+  expect(field('.lc-stage').textContent).toBe('正在准备对局');
   vi.advanceTimersByTime(180);
-  expect(field('.lc-stage').textContent).toBe('集结诸国军马');
+  expect(field('.lc-track').setAttribute).toHaveBeenLastCalledWith('aria-valuenow', '0');
+  trip.requested();
+  expect(field('.lc-stage').textContent).toBe('等待战场就绪');
+  expect(field('.lc-track').setAttribute).toHaveBeenLastCalledWith('aria-valuenow', '33');
   trip.rendering('圣盾王国 · 江南 · 96×96');
   expect(field('.lc-meta').textContent).toContain('96×96');
-  expect(field('.lc-stage').textContent).toBe('渲染战场光影');
+  expect(field('.lc-stage').textContent).toBe('正在载入战场画面');
+  expect(field('.lc-track').setAttribute).toHaveBeenLastCalledWith('aria-valuenow', '67');
   trip.reveal();
   vi.advanceTimersByTime(16);
   expect(field('.lc-track').setAttribute).toHaveBeenLastCalledWith('aria-valuenow', '100');
@@ -71,7 +75,7 @@ it('can dismiss on a worker error without a ready message or a rendering frame',
   trip.reveal();
   vi.advanceTimersByTime(360);
   expect(curtain.root.hidden).toBe(true);
-  expect(field('.lc-stage').textContent).not.toBe('万事俱备');
+  expect(field('.lc-stage').textContent).not.toBe('载入完成');
   expect(vi.getTimerCount()).toBe(0);
 });
 

@@ -177,6 +177,29 @@ describe('anti-stuck navigation', () => {
     expect(faces.size).toBe(4);
   });
 
+  it('closes melee infantry right up against a 3x3 building edge instead of striking thin air', () => {
+    const sim = field(map(), 2);
+    const pyramid = sim.spawnEntityAtTile('sun_pyramid', 1, 20, 16, true);
+    const spear = sim.spawnEntityAtTile('spearman', 0, 15, 16, true);
+    const halberd = sim.spawnEntityAtTile('halberdier', 0, 25, 16, true);
+    const sword = sim.spawnEntityAtTile('militia', 0, 20, 11, true);
+    const attackers = [spear, halberd, sword];
+    sim.step(); // Establish shared fog sight from the 3-sided squad before ordering the assault.
+    const hpBefore = pyramid.hp;
+    const struck = new Set<number>();
+    for (let t = 0; t < 240 && struck.size < attackers.length; t++) {
+      sim.step(t === 0 ? [{ type: 'attack_target', playerId: 0, entityIds: attackers.map(u => u.id), targetEntityId: pyramid.id }] : []);
+      for (const u of attackers) if (u.attackCooldownTicks > 0) struck.add(u.id);
+    }
+    expect(struck.size).toBe(attackers.length);
+    expect(pyramid.hp).toBeLessThan(hpBefore);
+    for (const u of attackers) {
+      const dx = Math.max(0, Math.abs(u.x - pyramid.x) - 1500);
+      const dy = Math.max(0, Math.abs(u.y - pyramid.y) - 1500);
+      expect(dx * dx + dy * dy).toBeLessThanOrEqual(430 ** 2);
+    }
+  });
+
   it('routes distinct cross-map orders on 224² in under 3 ms on average and replays the march', () => {
     const terrain = map(224);
     for (let y = 0; y < 224; y++) if (y !== 129 && y !== 130) {

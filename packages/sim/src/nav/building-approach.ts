@@ -7,13 +7,22 @@ import type { NavGrid } from './nav-grid.js';
 
 type Footprint = EntityDef['footprint'];
 const DOCK_MARGIN = 80;
+const MELEE_BUILDING_MARGIN = 130;
+
+export function buildingStrikeReach(weapon: WeaponDef, radius: number, extraRange = 0): number {
+  const dock = radius + DOCK_MARGIN;
+  if (weapon.projectileSpeedMilliPerTick <= 0) {
+    return Math.max(dock, Math.min(weapon.maxRangeMilli + extraRange, radius + MELEE_BUILDING_MARGIN));
+  }
+  return Math.max(weapon.maxRangeMilli + extraRange, dock);
+}
 
 export function inBuildingStrikeRange(
   from: Vec2i, center: Vec2i, footprint: Footprint, weapon: WeaponDef, radius: number, extraRange = 0,
 ): boolean {
   const dx = Math.max(0, Math.abs(from.x - center.x) - (footprint.tilesX ?? 1) * MILLI_TILE / 2);
   const dy = Math.max(0, Math.abs(from.y - center.y) - (footprint.tilesY ?? 1) * MILLI_TILE / 2);
-  const reach = Math.max(weapon.maxRangeMilli + extraRange, radius + DOCK_MARGIN);
+  const reach = buildingStrikeReach(weapon, radius, extraRange);
   return dx * dx + dy * dy <= reach * reach;
 }
 
@@ -124,7 +133,7 @@ export function siegeApproach(ctx: SiegeContext, unit: SimEntity, target: SimEnt
   }
   const hx = (footprint.tilesX ?? 1) * MILLI_TILE / 2, hy = (footprint.tilesY ?? 1) * MILLI_TILE / 2;
   const gap = profile.radius + DOCK_MARGIN;
-  const reach = Math.max(gap, weapon.maxRangeMilli);
+  const reach = buildingStrikeReach(weapon, profile.radius);
   const parked: { position: Vec2i; radius: number }[] = [];
   const loads = [0, 0, 0, 0];
   const nearby = ctx.spatial.queryRadius(target.x, target.y, Math.max(hx, hy) + reach + 2 * MILLI_TILE);

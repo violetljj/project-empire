@@ -111,6 +111,7 @@ describe('M8B declarations through simulation commands', () => {
     const sim = field(['aegis_kingdom', 'aegis_kingdom', 'aegis_kingdom'], [0, 1, 0]);
     const bomb = sim.spawnEntityAtTile('test_demolisher', 0, 19, 20, true);
     const wall = sim.spawnEntityAtTile('stone_wall', 1, 20, 20, true);
+    bomb.x = wall.x - 900;
     const victim = sim.spawnEntityAtTile('militia', 1, 21, 20, true);
     const ally = sim.spawnEntityAtTile('villager', 2, 20, 21, true);
     const outside = sim.spawnEntityAtTile('villager', 1, 22, 20, true);
@@ -247,7 +248,11 @@ describe('M8B building auras', () => {
     sim.spawnEntityAtTile('sun_pyramid', 0, 32, 23, true);
     const soldier = sim.spawnEntityAtTile('knight', 0, 14, 14, true);
     const control = sim.spawnEntityAtTile('knight', 0, 24, 14, true);
-    const enemies = [15, 25].map(x => sim.spawnEntityAtTile('militia', 1, x, 14, true));
+    const enemies = [15, 25].map((x, i) => {
+      const unit = sim.spawnEntityAtTile('militia', 1, x, 14, true);
+      unit.x = (i === 0 ? soldier : control).x + 750;
+      return unit;
+    });
     const patient = sim.spawnEntityAtTile('militia', 0, 10, 17, true);
     for (const u of [patient, ...enemies, soldier, control]) u.stance = 'no_attack';
     const hits = (units: SimEntity[]) => units.map((u, i): SimCommand => ({

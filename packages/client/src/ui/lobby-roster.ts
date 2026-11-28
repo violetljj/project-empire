@@ -114,28 +114,28 @@ export function describeSkirmish(registry: ContentRegistry, config: SkirmishLaun
 
 export function renderDeployment(): string {
   return `
-    <fieldset class="lobby-field"><legend>参战席位配置</legend>
+    <fieldset class="lobby-field"><legend class="lobby-visually-hidden">参战席位</legend>
       <table class="lobby-seat-table">
         <thead><tr><th scope="col">席位</th><th scope="col">文明</th><th scope="col">队伍</th><th scope="col">难度</th></tr></thead>
         <tbody id="lobby-seats"></tbody>
       </table>
-      <label class="lobby-toggle"><input type="checkbox" id="lobby-start-autopilot"> 1 号位开局即 AI 托管</label>
+      <label class="lobby-toggle"><input type="checkbox" id="lobby-start-autopilot"> 我方开局即由 AI 托管</label>
     </fieldset>
-    <fieldset class="lobby-field"><legend>一键设置 AI 难度</legend>
+    <fieldset class="lobby-field"><legend>全体 AI 难度</legend>
       <div class="lobby-diff-row">${AIDifficultySchema.options.map(id =>
-        `<button type="button" class="lobby-opt-btn" data-diff="${id}" title="${difficulties[id].description}">${difficulties[id].name}</button>`).join('')}</div>
+        `<button type="button" class="lobby-opt-btn" data-diff="${id}" data-tip-title="${difficulties[id].name} AI" data-tip="${difficulties[id].description}">${difficulties[id].name}</button>`).join('')}</div>
       <p class="lobby-help" id="lobby-diff-note" aria-live="polite"></p>
     </fieldset>
-    <fieldset class="lobby-field"><legend>出生分布</legend>
+    <fieldset class="lobby-field"><legend>出生点分布</legend>
       <div class="lobby-diff-row lobby-spawn-row">${Object.entries(layouts).map(([id, layout]) =>
-        `<button type="button" class="lobby-opt-btn" data-spawn-layout="${id}">${layout.name}</button>`).join('')}</div>
+        `<button type="button" class="lobby-opt-btn" data-spawn-layout="${id}" data-tip-title="${layout.name}" data-tip="${layout.description}">${layout.name}</button>`).join('')}</div>
       <p class="lobby-help" id="lobby-spawn-note" aria-live="polite"></p>
     </fieldset>
     <div class="lobby-row-inline lobby-rule-row">
       <label class="lobby-field">人口上限
         <select id="lobby-population-cap">${POPULATION_CAPS.map(cap => `<option value="${cap}">${cap}</option>`).join('')}</select>
       </label>
-      <label class="lobby-toggle" title="开局后各方维持初始外交立场"><input type="checkbox" id="lobby-diplomacy-locked"> 锁定外交</label>
+      <label class="lobby-toggle" data-tip-title="锁定外交" data-tip="开局后各方维持初始同盟与敌对关系，局内不可背盟或结盟"><input type="checkbox" id="lobby-diplomacy-locked"> 锁定外交</label>
     </div>`;
 }
 

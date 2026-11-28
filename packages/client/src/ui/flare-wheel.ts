@@ -1,9 +1,10 @@
 import type { FlareIntent } from '@empire/contracts';
+import { hudIcon, type HudIconKey } from './svg-icons.js';
 import './tactical-signals.css';
 
 export const signalLabels = {
-  ping: ['📍', '标记'], attack: ['⚔', '集火进攻'], defend: ['🛡', '速来协防'], resources: ['💰', '请求资源'],
-} as const satisfies Record<FlareIntent, readonly [string, string]>;
+  ping: ['signalPin', '标记'], attack: ['statAtk', '集火进攻'], defend: ['shield', '速来协防'], resources: ['carry', '请求资源'],
+} as const satisfies Record<FlareIntent, readonly [HudIconKey, string]>;
 
 export function mountFlareWheel(select: (intent: FlareIntent) => void): void {
   const trigger = document.getElementById('btn-flare')!;
@@ -16,7 +17,9 @@ export function mountFlareWheel(select: (intent: FlareIntent) => void): void {
     const choice = document.createElement('button');
     choice.type = 'button';
     choice.dataset.intent = intent;
-    choice.textContent = signalLabels[intent].join(' ');
+    const [icon, label] = signalLabels[intent];
+    choice.innerHTML = hudIcon(icon);
+    choice.append(label);
     choice.setAttribute('aria-pressed', String(intent === 'ping'));
     choice.addEventListener('click', () => {
       select(intent);

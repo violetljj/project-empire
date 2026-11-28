@@ -1,6 +1,6 @@
 import type { EntityRenderState, ProductionQueueItemView } from '@empire/contracts';
 import { expect, it, vi } from 'vitest';
-import { collectProduction } from '../src/ui/production-strip.js';
+import { buildingProjects, collectProduction } from '../src/ui/production-strip.js';
 
 vi.mock('../src/app/game-state.js', () => ({ assets: {}, registry: {} }));
 
@@ -27,4 +27,15 @@ it('merges waiting and active orders, focuses the furthest active producer and i
   expect(work.get('tech/fletching')).toMatchObject({ count: 1, progress: 0.1 });
   expect(work.get('age/castle')).toMatchObject({ building: { id: 6 }, progress: 0.73 });
   expect(work.get('turret/springald')).toMatchObject({ building: { id: 8 }, progress: 0.44 });
+});
+
+it('keeps installation alongside research and clears each channel on its own completion', () => {
+  const tower = site(12, {
+    productionQueue: [{ kind: 'tech', id: 'masonry', progressTicks: 4, totalTicks: 20 }],
+    pendingTurretUpgrade: 'cannon', turretUpgradeProgress: 0.6,
+  });
+  expect(buildingProjects(tower)).toEqual([{ kind: 'turret', id: 'cannon', progress: 0.6 }]);
+  expect([...collectProduction([tower], 0).keys()]).toEqual(['tech/masonry', 'turret/cannon']);
+  expect([...collectProduction([{ ...tower, productionQueue: [] }], 0).keys()]).toEqual(['turret/cannon']);
+  expect(buildingProjects({ ...tower, pendingTurretUpgrade: undefined, turretUpgrade: 'cannon' })).toEqual([]);
 });

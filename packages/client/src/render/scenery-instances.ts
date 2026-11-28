@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FogState } from '@empire/contracts';
 import type { SceneryFog } from './scenery-fog.js';
+import type { SceneryGrounding } from './scenery-grounding.js';
 import { isModelMesh } from '../assets/model-nodes.js';
 
 const fogStates = new Uint8Array([FogState.VISIBLE, FogState.EXPLORED]);
@@ -15,7 +16,7 @@ export class SceneryInstances {
   private readonly matrix = new THREE.Matrix4();
 
   constructor(parent: THREE.Group, name: string, template: THREE.Group, positions: THREE.Matrix4[],
-    mapWidth: number, fog: SceneryFog, castsShadow: boolean) {
+    mapWidth: number, fog: SceneryFog, castsShadow: boolean, grounding?: SceneryGrounding) {
     const sphere = new THREE.Box3().setFromObject(template).getBoundingSphere(new THREE.Sphere());
     // Keep off-screen casters whose shadows can reach the edge of the view.
     this.bounds = positions.map(pose => {
@@ -40,6 +41,7 @@ export class SceneryInstances {
         mesh.frustumCulled = mesh.matrixAutoUpdate = false;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         fog.update(fog.track(mesh, index), fogStates);
+        grounding?.apply(name, mesh);
         mesh.visible = false;
         mesh.count = 0;
         parent.add(mesh);

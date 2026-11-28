@@ -22,6 +22,7 @@ export class RiverReflections {
   private readonly camera = new THREE.OrthographicCamera();
   private readonly projection = new THREE.Matrix4();
   private readonly mainProjection = new THREE.Matrix4();
+  private readonly waterView = new THREE.Matrix4();
   private readonly inverseRoot = new THREE.Matrix4();
   private readonly relativeMatrix = new THREE.Matrix4();
   private readonly meshBox = new THREE.Box3();
@@ -45,9 +46,13 @@ export class RiverReflections {
   private readonly candidates = new Map<FogSubject, BankMesh[] | null>();
   private readonly active = new Set<FogSubject>();
   private readonly capturedFogTiles = new Set<number>();
+  private readonly staticBanks = new Set<FogSubject>();
+  private waterFogVersion = -1;
   private readonly uniforms: THREE.ShaderMaterial['uniforms'];
   private lastFogVersion = -1;
   private nextCapture = 0;
+  private captureInterval = CAPTURE_INTERVAL;
+  private enabled = true;
 
   constructor(private readonly map: MapDocument, private readonly terrain: TerrainRig) {
     this.scene.matrixWorldAutoUpdate = false;
@@ -107,6 +112,7 @@ export class RiverReflections {
 
   private invalidate(): void {
     this.uniforms.uReflectionStrength!.value = 0;
+    this.staticBanks.clear();
     this.nextCapture = 0;
   }
 
@@ -224,8 +230,20 @@ export class RiverReflections {
     this.projection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
   }
 
+  setCaptureConfig(intervalSec: number): void {
+    const enabled = intervalSec > 0;
+    if (this.enabled && !enabled) {
+      this.invalidate();
+      this.target.dispose();
+      this.uniforms.uBankReflection!.value = null;
+    }
+    this.enabled = enabled;
+    this.captureInterval = intervalSec > 0 ? intervalSec : CAPTURE_INTERVAL;
+    if (enabled) this.uniforms.uBankReflection!.value = this.target.texture;
+  }
+
   render(renderer: THREE.WebGLRenderer, main: THREE.OrthographicCamera, elapsedSec: number): void {
-    if (!this.wetTiles.length || !this.candidates.size) return;
+    if (!this.enabled || !this.wetTiles.length || !this.candidates.size) return;
     const fog = this.terrain.fogTexture;
     const pixels = fog.image.data as Uint8Array;
     if (fog.version !== this.lastFogVersion) {
@@ -240,26 +258,32 @@ export class RiverReflections {
       }
       if (elapsedSec < this.nextCapture) return;
     }
-    this.nextCapture = elapsedSec + CAPTURE_INTERVAL;
+    this.nextCapture = elapsedSec + this.captureInterval;
+    const hadCapture = this.uniforms.uReflectionStrength!.value === 1;
     this.uniforms.uReflectionStrength!.value = 0;
     for (const subject of this.active) {
       for (const pair of this.candidates.get(subject) ?? []) pair.copy.visible = false;
     }
     this.active.clear();
     this.capturedFogTiles.clear();
-    this.seenWater.fill(0);
     this.mainProjection.multiplyMatrices(main.projectionMatrix, main.matrixWorldInverse);
-    this.frustum.setFromProjectionMatrix(this.mainProjection);
-    this.wetExtent.makeEmpty();
-    for (const { index, center } of this.wetTiles) {
-      if (pixels[index*4+2] !== 255) continue;
-      this.tileSphere.center.copy(center);
-      if (!this.frustum.intersectsSphere(this.tileSphere)) continue;
-      this.seenWater[index] = 1;
-      this.wetExtent.min.x = Math.min(this.wetExtent.min.x, center.x - 0.5);
-      this.wetExtent.max.x = Math.max(this.wetExtent.max.x, center.x - 0.5);
-      this.wetExtent.min.y = Math.min(this.wetExtent.min.y, center.z - 0.5);
-      this.wetExtent.max.y = Math.max(this.wetExtent.max.y, center.z - 0.5);
+    const sameWater = fog.version === this.waterFogVersion && this.mainProjection.equals(this.waterView);
+    if (!sameWater) {
+      this.waterFogVersion = fog.version;
+      this.waterView.copy(this.mainProjection);
+      this.seenWater.fill(0);
+      this.frustum.setFromProjectionMatrix(this.mainProjection);
+      this.wetExtent.makeEmpty();
+      for (const { index, center } of this.wetTiles) {
+        if (pixels[index*4+2] !== 255) continue;
+        this.tileSphere.center.copy(center);
+        if (!this.frustum.intersectsSphere(this.tileSphere)) continue;
+        this.seenWater[index] = 1;
+        this.wetExtent.min.x = Math.min(this.wetExtent.min.x, center.x - 0.5);
+        this.wetExtent.max.x = Math.max(this.wetExtent.max.x, center.x - 0.5);
+        this.wetExtent.min.y = Math.min(this.wetExtent.min.y, center.z - 0.5);
+        this.wetExtent.max.y = Math.max(this.wetExtent.max.y, center.z - 0.5);
+      }
     }
     if (this.wetExtent.isEmpty()) return;
 
@@ -283,6 +307,25 @@ export class RiverReflections {
       }
     }
     if (!this.active.size) return;
+    // MapScenery supplies detached, fixed-matrix bank props; gameplay actors are parented.
+    // Reuse only an identical, purely static bank. A ship entering view, a moving camera,
+    // changing visibility or an animated actor still captures the normal live pass.
+    let sameBank = hadCapture && sameWater && this.staticBanks.size === this.active.size;
+    for (const subject of this.active) {
+      if (!this.staticBanks.has(subject) || subject.root.parent || subject.root.matrixAutoUpdate) sameBank = false;
+    }
+    if (sameBank) {
+      this.uniforms.uReflectionStrength!.value = 1;
+      return;
+    }
+    this.staticBanks.clear();
+    for (const subject of this.active) {
+      if (subject.root.parent || subject.root.matrixAutoUpdate) {
+        this.staticBanks.clear();
+        break;
+      }
+      this.staticBanks.add(subject);
+    }
     this.aim(main);
     const captureHeight = THREE.MathUtils.clamp(Math.round(320*(main.top-main.bottom)/(main.right-main.left)), 96, 320);
     if (this.target.height !== captureHeight) this.target.setSize(320,captureHeight);

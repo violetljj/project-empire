@@ -1,5 +1,6 @@
 import { MILLI_TILE, type RenderSnapshot } from '@empire/contracts';
 import { game, sound } from './game-state.js';
+import { hudIcon } from '../ui/svg-icons.js';
 
 const lifetimeMs = 12_000;
 interface Front { x: number; z: number; updated: number }
@@ -8,6 +9,7 @@ interface Front { x: number; z: number; updated: number }
 export class UnderAttackTracker {
   private readonly fronts: Front[] = [];
   private readonly button = document.createElement('button');
+  private readonly count = document.createElement('span');
   private readonly seenAtTick = new Set<number>();
   private lastEventTick = -1;
   private lastSound = -Infinity;
@@ -21,11 +23,18 @@ export class UnderAttackTracker {
     const button = this.button;
     button.type = 'button';
     button.id = 'btn-under-attack';
-    button.innerHTML = '⚔ 遇袭 <kbd>Tab</kbd>';
+    this.count.className = 'front-count';
+    this.count.hidden = true;
+    const shortcut = document.createElement('kbd');
+    shortcut.textContent = 'Tab';
+    shortcut.setAttribute('aria-hidden', 'true');
+    button.innerHTML = hudIcon('statAtk');
+    button.append('遇袭', this.count, shortcut);
+    button.setAttribute('aria-keyshortcuts', 'Tab');
     button.title = '定位最近遇袭点，连续点击或按 Tab 轮切战线';
     button.hidden = true;
     button.addEventListener('click', () => this.jump());
-    document.querySelector('.field-controls')!.append(button);
+    (document.getElementById('hud-alert-stack') ?? document.querySelector('.field-controls'))?.prepend(button);
   }
 
   receive(snapshot: RenderSnapshot): void {
@@ -53,13 +62,24 @@ export class UnderAttackTracker {
       sound.playTownBell();
       this.lastSound = now;
     }
-    this.button.hidden = false;
-    window.clearTimeout(this.expiry);
-    this.expiry = window.setTimeout(() => { this.button.hidden = true; this.fronts.length = 0; }, lifetimeMs);
+    this.refreshAlert(now);
   }
 
   private prune(now: number): void {
     while (this.fronts.length && now - this.fronts[this.fronts.length - 1]!.updated >= lifetimeMs) this.fronts.pop();
+  }
+
+  private refreshAlert(now: number): void {
+    window.clearTimeout(this.expiry);
+    this.prune(now);
+    const count = this.fronts.length;
+    this.button.hidden = count === 0;
+    this.button.setAttribute('aria-label', count > 1 ? `定位遇袭战线，共 ${count} 处` : '定位遇袭地点');
+    this.count.hidden = count < 2;
+    this.count.textContent = count > 1 ? `×${count}` : '';
+    const oldest = this.fronts[count - 1];
+    if (oldest) this.expiry = window.setTimeout(() => this.refreshAlert(performance.now()),
+      Math.ceil(oldest.updated + lifetimeMs - now));
   }
 
   jump(): boolean {
@@ -75,12 +95,11 @@ export class UnderAttackTracker {
   }
 
   reset(): void {
-    window.clearTimeout(this.expiry);
     this.fronts.length = 0;
+    this.refreshAlert(performance.now());
     this.seenAtTick.clear();
     this.lastEventTick = -1;
     this.previous = undefined;
     this.lastJump = this.lastSound = -Infinity;
-    this.button.hidden = true;
   }
 }

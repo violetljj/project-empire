@@ -10,13 +10,13 @@ export function isTreeResource(id: string): boolean {
 
 interface Landmarks { main: string; beside: string; bridge?: string }
 const bamboo = 'prop_bamboo_bridge', lantern = 'prop_stone_lantern';
-const ruins = 'prop_ancient_ruins', cliff = 'prop_cliff_outcrop';
+const ruins = 'prop_ancient_ruins', boulder = 'prop_rock_cluster';
 const landmarks: Partial<Record<Biome, Landmarks>> = {
   east_asia_jiangnan: { main: 'prop_chinese_archway', beside: lantern, bridge: bamboo },
   japanese_sakura: { main: 'prop_torii_gate', beside: lantern, bridge: bamboo },
-  european_valley: { main: ruins, beside: cliff, bridge: 'prop_stone_arch_bridge' },
+  european_valley: { main: ruins, beside: boulder, bridge: 'prop_stone_arch_bridge' },
   desert_oasis: { main: 'prop_desert_obelisk', beside: ruins },
-  nordic_fjord: { main: 'prop_nordic_runestone', beside: cliff },
+  nordic_fjord: { main: 'prop_nordic_runestone', beside: boulder },
 };
 export function landmarksFor(biome?: Biome): Landmarks | undefined { return biome && landmarks[biome]; }
 

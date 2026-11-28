@@ -104,6 +104,7 @@ describe('M7 age branches, edicts and siege tactics', () => {
     expect(p.prestige).toBe(1);
     const attacker = spawn(sim, 'militia', 0, 17, 12);
     const victim = spawn(sim, 'militia', 1, 18, 12);
+    victim.x = attacker.x + 650;
     victim.hp = 1;
     sim.step([attack(attacker, victim)]);
     expect(p.prestige).toBe(4);
@@ -130,7 +131,11 @@ describe('M7 age branches, edicts and siege tactics', () => {
   it('applies shield armor, instant cavalry momentum and volley reload on activation, then respects cooldown', () => {
     const sim = scenario();
     const shield = spawn(sim, 'militia', 0, 19, 14), plain = spawn(sim, 'militia', 0, 19, 25);
-    const melee = [14, 25].map(y => spawn(sim, 'militia', 1, 20, y));
+    const melee = [14, 25].map(y => {
+      const unit = spawn(sim, 'militia', 1, 20, y);
+      unit.x = shield.x + 650;
+      return unit;
+    });
     const bows = [14, 25].map(y => spawn(sim, 'archer', 1, 23, y));
     const horses = [34, 38].map(y => spawn(sim, 'scout_cavalry', 0, 12, y));
     const origins = horses.map(h => h.x);

@@ -303,6 +303,7 @@ it('combines policy, doctrine and at most two waystations, unloads selected carg
     expect(cart.tradeLeg).toBe('to_home');
     if (resource === 'gold') {
       const foe = sim.spawnEntityAtTile('militia', 1, 18, 19, true);
+      foe.x = cart.x - 700;
       cart.hp = 1;
       const gold = sim.players.get(1)!.resources.gold;
       sim.step([attack(foe, cart)]);
@@ -325,12 +326,14 @@ it('promotes on kills 2/5/10 and applies a single four-tile allied commander aur
   let hp = hero.maxHp;
   for (let kills = 1; kills <= 10; kills++) {
     const victim = sim.spawnEntityAtTile('militia', 2, 17, 17, true);
+    victim.x = hero.x + 650;
     victim.hp = 1; hero.attackCooldownTicks = 0;
     sim.step([attack(hero, victim)]);
     if ([2,5,10].includes(kills)) hp = Math.floor(hp * 115 / 100);
     expect([hero.killCount, hero.veteranRank ?? 0, hero.maxHp]).toEqual([kills, kills < 2 ? 0 : kills < 5 ? 1 : kills < 10 ? 2 : 3, hp]);
   }
   const target = sim.spawnEntityAtTile('militia', 2, 17, 17, true);
+  target.x = hero.x + 650;
   target.stance = 'no_attack'; target.facingMilliDeg = 180_000;
   hero.attackCooldownTicks = 0;
   sim.step([attack(hero, target)]);
@@ -338,6 +341,7 @@ it('promotes on kills 2/5/10 and applies a single four-tile allied commander aur
   expect(target.maxHp - target.hp).toBe(Math.round((raw+2)*1.15) - (sim.getDefForEntity(target).health!.armorByClass.melee ?? 0));
   const strike = (x: number) => {
     const unit = sim.spawnEntityAtTile('militia', 1, x, 17, true), enemy = sim.spawnEntityAtTile('militia', 2, x, 18, true);
+    enemy.y = unit.y + 650;
     sim.step([attack(unit, enemy)]);
     return unit.attackCooldownTicks;
   };

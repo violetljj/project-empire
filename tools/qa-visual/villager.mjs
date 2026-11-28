@@ -107,7 +107,7 @@ export function readGatherResult(plan, battlefield = window.__empireQaBattlefiel
   const worker = snapshot.entities.find(e => e.id === before.id);
   const carried = worker?.carryAmount ?? 0;
   const status = hud.querySelector('#selection-panel .sel-status-line')?.textContent.trim();
-  const load = hud.querySelector('#selection-panel [title="当前携带资源"]')?.textContent.trim();
+  const load = hud.querySelector('#selection-panel [data-stat="carry"] > span:last-child, #selection-panel [title="当前携带资源"] > span:last-child')?.textContent.trim();
   const resourceName = { food: '食物', wood: '木材', gold: '黄金', stone: '石材' }[worker?.carryType];
   const actual = { worker: worker?.id, action: worker?.action, target: worker?.interactTargetId, resource: plan.defId,
     carried, type: worker?.carryType, status, load, tick: snapshot.tick, commandTick: order.tick };

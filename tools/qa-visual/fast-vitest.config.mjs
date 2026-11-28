@@ -26,8 +26,7 @@ export default defineConfig({
     ...base.test,
     include: files,
     pool: 'threads',
-    poolOptions: { threads: { singleThread: true } },
-    isolate: false,
+    poolOptions: { threads: { minThreads: 2, maxThreads: 4 } },
     testNamePattern: new RegExp(`^(?!\\s*(?:${sampledSuites.join('|')}))|${samples.join('|')}`),
   },
 });

@@ -33,10 +33,10 @@ export async function connectCdp(url) {
     }
     pending.clear();
   });
-  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  const send = (method, params = {}, sessionId, timeoutMs = 30000) => new Promise((resolve, reject) => {
     if (socket.readyState !== WebSocket.OPEN) return reject(new Error(`CDP disconnected: ${method}`));
     const id = ++nextId;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timed out: ${method}`)); }, 30000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timed out: ${method}`)); }, timeoutMs);
     pending.set(id, { method, resolve, reject, timer });
     socket.send(JSON.stringify({ id, method, params, sessionId }));
   });
@@ -50,9 +50,13 @@ function exceptionText(details) {
 }
 
 export async function createPage(cdp, width, height) {
-  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  // Keep the home and game renderers visible when the other target is activated.
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true });
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-  const send = (method, params) => cdp.send(method, params, sessionId);
+  const send = (method, params, timeoutMs) => cdp.send(method, params, sessionId, timeoutMs);
+  const setViewport = (width, height) => send('Emulation.setDeviceMetricsOverride', {
+    width, height, deviceScaleFactor: 1, mobile: false,
+  });
   const subscriptions = new Map();
   const observedWorkers = new Set();
   const issueListeners = new Set();
@@ -134,12 +138,12 @@ export async function createPage(cdp, width, height) {
     send('Page.enable'), send('Runtime.enable'), send('Log.enable'), send('Network.enable'),
     send('Page.setLifecycleEventsEnabled', { enabled: true }),
     send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }),
-    send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }),
+    setViewport(width, height),
   ]);
   await send('Page.bringToFront');
-  async function evaluate(fn, arg) {
+  async function evaluate(fn, arg, timeoutMs) {
     const expression = `(${fn.toString()})(${JSON.stringify(arg) ?? 'undefined'})`;
-    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }, timeoutMs);
     if (result.exceptionDetails) throw new Error(exceptionText(result.exceptionDetails));
     return result.result.value;
   }
@@ -180,6 +184,13 @@ export async function createPage(cdp, width, height) {
       }
     },
     evaluate,
+    async resize(width, height) {
+      await setViewport(width, height);
+      await evaluate(() => {
+        window.dispatchEvent(new Event('resize'));
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      });
+    },
     move,
     clickAt,
     async click(selector) {

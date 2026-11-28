@@ -2,10 +2,50 @@ import {
   type AgeId,
   type EntityDef,
   type PlayerId,
+  type ProductionQueueItemView,
+  type ResourceBundle,
   type SimEvent,
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import type { StateHasher } from '@empire/math';
+import type { SimEngine } from '../engine.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
+import { researchCost } from './civ-hooks.js';
+
+const resources = ['food', 'wood', 'gold', 'stone'] as const;
+const payments = new WeakMap<ProductionQueueItemView, { payer: PlayerId; cost: ResourceBundle }>();
+
+export function enqueueProduction(building: SimEntity, player: SimPlayerState, item: ProductionQueueItemView, cost: ResourceBundle): void {
+  for (const key of resources) player.resources[key] -= cost[key];
+  payments.set(item, { payer: player.playerId, cost: { ...cost } });
+  building.productionQueue.push(item);
+}
+
+export function cancelProduction(engine: SimEngine, building: SimEntity, index: number): void {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= building.productionQueue.length) return;
+  const payment = payments.get(building.productionQueue[index]!);
+  if (!payment) return;
+  const payer = engine.players.get(payment.payer)!;
+  for (const key of resources) payer.resources[key] += payment.cost[key];
+  building.productionQueue.splice(index, 1);
+}
+
+/** Keep existing replay hashes when the refund follows from the visible order and current rules.
+ * A changed owner or changed price makes the original payment independent authoritative state. */
+export function hashProductionPayment(engine: SimEngine, building: SimEntity, item: ProductionQueueItemView, hash: StateHasher): void {
+  const payment = payments.get(item);
+  if (!payment) return;
+  const owner = engine.players.get(building.ownerId);
+  if (owner && payment.payer === owner.playerId) {
+    const current = item.kind === 'unit' ? owner.resolvedDefs.get(item.id)?.cost
+      : item.kind === 'tech' ? researchCost(engine, owner, engine.registry.getTech(item.id).cost)
+      : engine.registry.getAge(item.id as AgeId).advanceCost;
+    if (current && resources.every(key => current[key] === payment.cost[key])) return;
+  }
+  hash.writeString('productionPayment');
+  hash.writeInt(payment.payer);
+  for (const key of resources) hash.writeInt(payment.cost[key]);
+}
 
 export interface ProductionContext {
   tick: number;

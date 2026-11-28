@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { mapPropGenerator, mapPropSpecs } from './map-landmark-props.js';
 
@@ -24,19 +25,40 @@ export function detectBlenderBinary(): string {
   throw new Error('Blender 5.3.0 was not found. Set BLENDER_BIN to its executable.');
 }
 
-export function runBlenderScript(bin: string, script: string, args: string[]): void {
+function blenderArgs(script: string, args: string[]): string[] {
   const filter = args.indexOf('--only');
   console.log('[assets:build] ' + script + (filter < 0 ? '' : ' --only ' + args[filter+1]));
-  const result = spawnSync(bin, [
+  return [
     '--background', '--factory-startup', '--python-exit-code', '1',
     '--python-expr', 'import sys; sys.dont_write_bytecode = True',
     '--python', path.join(packageDir, 'blender', script), '--', ...args,
-  ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  ];
+}
+
+function forwardGeneratorLog(line: string) {
+  if (line.includes('[blender-gen]')) console.log('  ' + line);
+}
+
+const processOptions = { encoding: 'utf8' as const, maxBuffer: 32 * 1024 * 1024, windowsHide: true };
+
+export function runBlenderScript(bin: string, script: string, args: string[]): void {
+  const result = spawnSync(bin, blenderArgs(script, args), processOptions);
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${script} exited with ${result.status ?? result.signal}\n${result.stdout}\n${result.stderr}`);
-  for (const line of result.stdout.split(/\r?\n/)) {
-    if (line.includes('[blender-gen]')) console.log('  ' + line);
-  }
+  result.stdout.split(/\r?\n/).forEach(forwardGeneratorLog);
+}
+
+export function runBlenderScriptAsync(bin: string, script: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(bin, blenderArgs(script, args), processOptions, (error, stdout, stderr) => {
+      if (error) {
+        reject(new Error(`${script} failed (${error.code ?? error.signal ?? error.message})\n${stdout}\n${stderr}`, { cause: error }));
+      } else {
+        resolve();
+      }
+    });
+    if (child.stdout) createInterface({ input: child.stdout }).on('line', forwardGeneratorLog);
+  });
 }
 
 export function renderHudIcons(

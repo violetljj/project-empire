@@ -1,85 +1,20 @@
 import * as THREE from 'three';
 import { groundBlend, groundTexture, biomePigment, plainWarmth } from './terrain-pigments.js';
+import { configureLowGround } from './low-ground.js';
 import { buildMapSection, sectionPigment, sectionNormal, sectionUniforms } from './map-section.js';
 import { culturalPalette, groundPigments } from './cultural-palette.js';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 import { createTerrainFog } from './terrain-fog.js';
+import { FOG_GLSL, NOISE_GLSL } from './fog-shader.js';
 import { createRiverMaterial } from './river-water.js';
 import { fogPaletteUniforms } from './scene-palette.js';
 import type { MapDocument, MapTemplateDef, TerrainType } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 
+export { FOG_GLSL } from './fog-shader.js';
+
 const ELEVATION_STEP = 0.75;
 const WATER_DEPTH = 0.29;
-
-// The surface, cut earth and water all sample the same atlas after lighting.
-// Ink on an unknown tile is independent of its terrain, height, shadows and time.
-const NOISE_GLSL = /* glsl */ `
-  float fieldHash(vec2 p) {
-    vec3 q = fract(p.xyx * vec3(.1031, .11369, .13787));
-    q += dot(q, q.yzx + 19.19);
-    return fract((q.x + q.y) * q.z);
-  }
-  float fieldNoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f * f * (3. - 2. * f);
-    return mix(mix(fieldHash(i), fieldHash(i + vec2(1,0)), f.x),
-               mix(fieldHash(i + vec2(0,1)), fieldHash(i + 1.), f.x), f.y);
-  }`;
-
-export const FOG_GLSL = /* glsl */ `
-  uniform sampler2D uFogTex;
-  uniform vec2 uTileSize;
-  uniform vec3 uFogInkA, uFogInkB, uFogDuskA, uFogDuskB;
-  varying vec2 vGround;
-  ${NOISE_GLSL}
-  float fieldCloud(vec2 p) { return .67 * fieldNoise(p * .18) + .33 * fieldNoise(p * .46 + 3.7); }
-  vec3 fieldInk(float cloud) {
-    vec3 ink = mix(uFogInkA, uFogInkB, cloud);
-    #ifndef TONE_MAPPING
-      ink *= .17 + .37 * ink;
-    #endif
-    return ink;
-  }
-  vec4 fieldVisibility(vec2 p, float safeInterior) {
-    if (safeInterior > .99) return vec4(1., 1., 0., 1.);
-    vec2 uv = p * uTileSize;
-    float cloud = fieldCloud(p);
-    vec2 drift = vec2(cloud - .5, fieldNoise(p * .31 + 5.) - .5) * .34;
-    vec2 inkUV = uv + drift * uTileSize;
-    vec2 edge = texture2D(uFogTex, inkUV).gb * .52;
-    vec2 d = uTileSize * .74;
-    edge += .12 * (texture2D(uFogTex, inkUV + vec2(d.x,0)).gb
-                 + texture2D(uFogTex, inkUV - vec2(d.x,0)).gb
-                 + texture2D(uFogTex, inkUV + vec2(0,d.y)).gb
-                 + texture2D(uFogTex, inkUV - vec2(0,d.y)).gb);
-    // In an unknown tile the bilinear Chebyshev distance never exceeds 0.75:
-    // its own centre is zero and its three adjacent samples are at most one.
-    // Feathering inwards stays continuous across the grid without revealing terrain.
-    float interior = texture2D(uFogTex, uv).a * 3.;
-    float known = smoothstep(.76, 1.9 + (cloud-.5)*.43, interior);
-    float lit = smoothstep(.18, .93, edge.y);
-    return vec4(known, lit, cloud, 1.);
-  }
-  vec4 fieldVisibility(vec2 p) {
-    return fieldVisibility(p, texture2D(uFogTex, (floor(p)+.5)*uTileSize).r);
-  }
-  vec3 fieldFog(vec3 pigment, vec4 f, float litCap) {
-    float luma = clamp(dot(pigment, vec3(.299,.587,.114)), 0., 1.);
-    #ifndef TONE_MAPPING
-      luma = sqrt(luma);
-    #endif
-    vec3 dusk = mix(uFogDuskA, uFogDuskB, luma);
-    // These theme swatches are painted in display RGB. In a linear HDR target
-    // use the low-light inverse of our ACES curve before the final OutputPass.
-    #ifndef TONE_MAPPING
-      dusk *= .17 + .37 * dusk;
-    #endif
-    vec3 memory = mix(dusk, clamp(pigment, 0., 1.), .10);
-    return mix(fieldInk(f.z), mix(memory, pigment, min(f.y,litCap)), f.x);
-  }
-  vec3 fieldFog(vec3 pigment, vec2 p, float litCap) { return fieldFog(pigment, fieldVisibility(p), litCap); }
-  vec3 fieldFog(vec3 pigment, vec2 p) { return fieldFog(pigment, p, 1.); }`;
 
 function isWater(t: TerrainType | undefined): boolean {
   return t === 'shallow_water' || t === 'deep_water';
@@ -227,9 +162,11 @@ export interface TerrainRig {
   waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   fogTexture: THREE.DataTexture;
   fullyVisible: THREE.IUniform<boolean>;
-  updateFog: (fogGrid: Uint8Array) => void;
+  updateFog: (fogGrid: Uint8Array) => boolean;
+  stepFog: (dtSec: number) => void;
   updateWater: (elapsedSec: number) => void;
   updateView: (camera: THREE.OrthographicCamera) => void;
+  setLowDetail: (enabled: boolean) => void;
   getHeightAtWorld: (wx: number, wz: number) => number;
   getWaterHeightAtWorld: (wx: number, wz: number) => number;
   getNormalAtWorld: (wx: number, wz: number, target?: THREE.Vector3) => THREE.Vector3;
@@ -356,7 +293,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  const { fogTexture, fullyVisible, updateFog } = createTerrainFog(w, h);
+  const { fogTexture, fullyVisible, updateFog, stepFog } = createTerrainFog(w, h);
   const fogUniforms = {
     uFogTex: { value: fogTexture },
     uTileSize: { value: new THREE.Vector2(1 / w, 1 / h) },
@@ -414,11 +351,14 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   };
   const textured = Object.values(textures).every(Boolean);
   const anisotropy = Math.max(1, Math.min(16, maxAnisotropy));
-  for (const texture of Object.values(textures)) {
-    if (!texture || texture.anisotropy === anisotropy) continue;
-    texture.anisotropy = anisotropy;
-    texture.needsUpdate = true;
+  function setFiltering(level: number): void {
+    for (const texture of Object.values(textures)) {
+      if (!texture || texture.anisotropy === level) continue;
+      texture.anisotropy = level;
+      texture.needsUpdate = true;
+    }
   }
+  setFiltering(anisotropy);
   for (const mat of [groundMat, skirtMat]) {
     const isGround = mat === groundMat;
     mat.customProgramCacheKey = () =>
@@ -458,6 +398,10 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         );
       if (isGround) {
         shader.uniforms.uTime = fieldTime;
+        if (groundMat.defines.EMPIRE_LOW_GROUND) {
+          configureLowGround(shader, textures, textured);
+          return;
+        }
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>
             uniform float uTime;
@@ -502,7 +446,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             normal = normalize(abs(area)*normal - sign(area)*gradient);
             diffuseColor.rgb *= 1. + band.x*roadLip*(.16*chips-.095) + band.y*.042*rockFace*ribs;`)
           .replace('#include <lights_fragment_begin>', `
-            float inSight = fogCell.b;
+            float inSight = fullyVisible ? 1. : smoothstep(.12, .88, texture2D(uFogTex, vGround * uTileSize).b);
             float cloudCover = smoothstep(.30,.80,vFieldAir.z) * inSight;
             ${THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );', `
               getDirectionalLightInfo( directionalLight, directLight );
@@ -520,6 +464,11 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             // Cloud cover removes direct sun; open sky still fills overcast grass and sheltered valleys.
             vec3 skyFill = (1.-.38*vLandform.x) * mix(vec3(1.), vec3(.97,1.035,1.16), cloudCover);
             outgoingLight += (skyFill-1.) * reflectedLight.indirectDiffuse;
+            // Cool atmospheric sky bounce inside cast shadows eliminates flat muddy shadow patches.
+            const vec3 shadowLuma = vec3(.2126,.7152,.0722);
+            float directRatio = dot(reflectedLight.directDiffuse, shadowLuma) / max(.04, dot(diffuseColor.rgb, shadowLuma));
+            float castShadow = 1. - smoothstep(.09, .44, directRatio);
+            outgoingLight *= mix(vec3(1.), vec3(.86, .93, 1.09), castShadow * .50 * inSight);
             #ifdef EMPIRE_SNOW
               if (snowCover > .001) {
                 // Direct diffuse already includes cast shadows. Skylight colours the shaded side of a snowbank.
@@ -651,6 +600,14 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     fogTexture,
     fullyVisible,
     updateFog,
+    stepFog,
+    setLowDetail(enabled) {
+      if (enabled === !!groundMat.defines.EMPIRE_LOW_GROUND) return;
+      if (enabled) groundMat.defines.EMPIRE_LOW_GROUND = 1;
+      else delete groundMat.defines.EMPIRE_LOW_GROUND;
+      setFiltering(enabled ? Math.min(2, anisotropy) : anisotropy);
+      groundMat.needsUpdate = true;
+    },
     updateView(camera) {
       // Both index buffers are sorted by map row. Intersect the four parallel
       // corner rays with the entire elevation range; only these rows can reach the screen.

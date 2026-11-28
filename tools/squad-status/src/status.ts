@@ -15,8 +15,11 @@ function areaOf(file: string): Area {
   return 'repo/other';
 }
 
-export function summarizeChanges(porcelain: string) {
-  const groups = areas.map(area => ({ area, files: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0 }));
+export function summarizeChanges(porcelain: string, includePaths = false) {
+  const groups = areas.map(area => ({
+    area, files: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0,
+    paths: includePaths ? [] as string[] : undefined,
+  }));
   const byArea = new Map(groups.map(group => [group.area, group]));
   const entries = porcelain.split('\0');
   let files = 0;
@@ -26,7 +29,9 @@ export function summarizeChanges(porcelain: string) {
     const xy = entry.slice(0, 2);
     // With -z, rename/copy entries put the destination first, then a bare source pathname.
     if (/[RC]/.test(xy)) i++;
-    const group = byArea.get(areaOf(entry.slice(3)))!;
+    const path = entry.slice(3);
+    const group = byArea.get(areaOf(path))!;
+    group.paths?.push(path);
     files++;
     group.files++;
     if (xy === '??') group.untracked++;
@@ -43,14 +48,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function summarizeManifest(value: unknown) {
+export function manifestCounts(value: unknown) {
   if (!isRecord(value) || !Array.isArray(value.models) || !isRecord(value.textures) || !isRecord(value.icons)) {
     throw new Error('资产清单缺少 models 数组、textures 或 icons 字典');
   }
-  return `模型 ${value.models.length} · 贴图 ${Object.keys(value.textures).length} · 图标 ${Object.keys(value.icons).length}`;
+  return { models: value.models.length, textures: Object.keys(value.textures).length, icons: Object.keys(value.icons).length };
 }
 
-export function summarizeVisual(value: unknown) {
+export function summarizeManifest(value: unknown) {
+  const { models, textures, icons } = manifestCounts(value);
+  return `模型 ${models} · 贴图 ${textures} · 图标 ${icons}`;
+}
+
+export function visualCounts(value: unknown) {
   if (!isRecord(value) || typeof value.startedAt !== 'string' || typeof value.ok !== 'boolean'
     || !Array.isArray(value.checks) || !isRecord(value.counts) || !Array.isArray(value.errors)) {
     throw new Error('视觉报告缺少 startedAt、ok、checks、counts 或 errors');
@@ -74,12 +84,24 @@ export function summarizeVisual(value: unknown) {
   }
   const errors = diagnostics.reduce((total, count) => total + count, 0) + assertions + value.errors.length;
   const ok = value.ok && errors === 0 && passed > 0 && passed === value.checks.length;
-  const fps = samples ? (fpsSum / samples).toFixed(1) : '无采样';
-  return `${value.startedAt} · ${ok ? '绿灯' : '红灯'} · 通过 ${passed}/${value.checks.length} · 平均 FPS ${fps} · 报错 ${errors}`
-    + `（页面/Console/WebGL/网络 ${diagnostics.join('/')}，断言 ${assertions}，工具 ${value.errors.length}）`;
+  return { startedAt: value.startedAt, ok, passed, total: value.checks.length, averageFps: samples ? fpsSum / samples : null,
+    errors, counts: { pageerror: diagnostics[0]!, console: diagnostics[1]!, webgl: diagnostics[2]!, network: diagnostics[3]! },
+    assertions, toolErrors: value.errors.length };
 }
 
+export function formatVisual(report: ReturnType<typeof visualCounts>) {
+  const fps = report.averageFps?.toFixed(1) ?? '无采样';
+  return `${report.startedAt} · ${report.ok ? '绿灯' : '红灯'} · 通过 ${report.passed}/${report.total} · 平均 FPS ${fps} · 报错 ${report.errors}`
+    + `（页面/Console/WebGL/网络 ${Object.values(report.counts).join('/')}，断言 ${report.assertions}，工具 ${report.toolErrors}）`;
+}
+
+export const summarizeVisual = (value: unknown) => formatVisual(visualCounts(value));
+
 const skippedDirs = new Set(['.git', 'node_modules', '.pnpm-store', 'dist', 'dist-types', '__pycache__']);
+const skippedPaths = new Set([
+  'packages/client/public', 'packages/assets-gen/previews', 'packages/assets-gen/concepts',
+  'packages/assets-gen/textures', 'tools/qa-visual/out', 'tmp', '.codex',
+]);
 const sourceExtensions = new Set(['.ts', '.tsx', '.py', '.css', '.mjs']);
 const temporaryDirName = /^(?:\.task.*-benchmark|cli-check-.*|emit-smoke-.*)$/;
 
@@ -93,33 +115,67 @@ async function ifPresent<T>(read: Promise<T>): Promise<T | undefined> {
   }
 }
 
-export async function scanWorkspace(root: string): Promise<string> {
-  const largeFiles: Array<{ path: string; lines: number }> = [];
-  const temporaryDirs: string[] = [];
-  const directories = [''];
-  while (directories.length) {
-    const dir = directories.pop()!;
-    const entries = await ifPresent(readdir(join(root, dir), { withFileTypes: true }));
-    const scanSources = /^(?:packages|tools)(?:\/|$)/.test(dir);
-    for (const entry of entries ?? []) {
-      const path = dir ? dir + '/' + entry.name : entry.name;
-      if (entry.isDirectory() && !skippedDirs.has(entry.name)) {
-        if (temporaryDirName.test(entry.name)) temporaryDirs.push(path);
-        directories.push(path);
-      } else if (entry.isFile() && scanSources && sourceExtensions.has(extname(entry.name).toLowerCase())) {
-        const code = await ifPresent(readFile(join(root, path), 'utf8'));
-        if (!code) continue;
-        const breaks = code.match(/\r\n|[\r\n]/g)?.length ?? 0;
-        const lines = breaks + (/[\r\n]$/.test(code) ? 0 : 1);
-        if (lines > 800) largeFiles.push({ path, lines });
-      }
-    }
+async function forEachConcurrent(paths: string[], visit: (path: string) => Promise<void>) {
+  const pending = paths.values();
+  await Promise.all(Array.from({ length: Math.min(32, paths.length) }, async () => {
+    for (const path of pending) await visit(path);
+  }));
+}
+
+function physicalLines(bytes: Buffer): number {
+  let lines = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 10 || (bytes[i] === 13 && bytes[i + 1] !== 10)) lines++;
   }
-  largeFiles.sort((a, b) => b.lines - a.lines || a.path.localeCompare(b.path));
+  const last = bytes.at(-1);
+  return lines + Number(last !== undefined && last !== 13 && last !== 10);
+}
+
+interface SourceFile { path: string; lines: number }
+
+export async function scanWorkspaceReport(root: string) {
+  const largeFiles: SourceFile[] = [];
+  const hotspots: SourceFile[] = [];
+  const temporaryDirs: string[] = [];
+  const sources: string[] = [];
+  let directories = [''];
+  while (directories.length) {
+    const next: string[] = [];
+    await forEachConcurrent(directories, async dir => {
+      const entries = await ifPresent(readdir(join(root, dir), { withFileTypes: true }));
+      const scanSources = /^(?:packages|tools)(?:\/|$)/.test(dir);
+      for (const entry of entries ?? []) {
+        const path = dir ? dir + '/' + entry.name : entry.name;
+        if (entry.isDirectory() && !skippedDirs.has(entry.name) && !skippedPaths.has(path)) {
+          if (temporaryDirName.test(entry.name)) temporaryDirs.push(path);
+          next.push(path);
+        } else if (entry.isFile() && scanSources && sourceExtensions.has(extname(entry.name).toLowerCase())) {
+          sources.push(path);
+        }
+      }
+    });
+    directories = next;
+  }
+  await forEachConcurrent(sources, async path => {
+    const bytes = await ifPresent(readFile(join(root, path)));
+    if (!bytes) return;
+    const lines = physicalLines(bytes);
+    if (lines > 800) largeFiles.push({ path, lines });
+    else if (lines >= 750) hotspots.push({ path, lines });
+  });
+  const bySize = (a: SourceFile, b: SourceFile) => b.lines - a.lines || a.path.localeCompare(b.path);
+  return { largeFiles: largeFiles.sort(bySize), temporaryDirs: temporaryDirs.sort(), hotspots: hotspots.sort(bySize) };
+}
+
+export function formatWorkspace({ largeFiles, temporaryDirs }: Awaited<ReturnType<typeof scanWorkspaceReport>>) {
   return [
     '大文件告警: ' + largeFiles.length,
     ...largeFiles.map(file => '  ' + file.lines + ' 行 · ' + file.path),
     '临时目录告警: ' + temporaryDirs.length,
-    ...temporaryDirs.sort().map(dir => '  ' + dir + '/'),
+    ...temporaryDirs.map(dir => '  ' + dir + '/'),
   ].join('\n');
+}
+
+export async function scanWorkspace(root: string): Promise<string> {
+  return formatWorkspace(await scanWorkspaceReport(root));
 }

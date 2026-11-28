@@ -1,4 +1,4 @@
-import { FogState, MILLI_TILE, type MapDocument, type MatchAnalytics, type RenderSnapshot, type SeasonId } from '@empire/contracts';
+import { FogState, MILLI_TILE, type ArchStyleId, type MapDocument, type MatchAnalytics, type RenderSnapshot, type SeasonId } from '@empire/contracts';
 import { Material, Mesh, Texture, type BufferGeometry, type Object3D } from 'three';
 import { SnapshotAudio } from '../audio/snapshot-audio.js';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
@@ -22,7 +22,7 @@ import { LoadingCurtain, type SessionInit } from '../ui/loading-curtain.js';
 import { mountSettingsMenu } from '../ui/settings-menu.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
-import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, playSelectionSound, registry, sendCommand, setAttackMoveMode, setFlareMode, showAgeBanner, showToast, sound } from './game-state.js';
+import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, playSelectionSound, registry, sendCommand, setAttackMoveMode, setFlareMode, showAgeBanner, showToast, sound, updateBootProgress } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
 import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
 import { advanceWallConstruction, resetBattlefieldInput } from './input-controller.js';
@@ -104,8 +104,6 @@ function playSnapshotEvents(snapshot: RenderSnapshot, previous: RenderSnapshot |
         const wz = bEnt.y / MILLI_TILE;
         world.vfx.spawnBuildingComplete(wx, world.terrain.getHeightAtWorld(wx, wz), wz);
       }
-      const bName = registry.entities.get(e.defId)?.displayName ?? e.defId;
-      showToast(`【${bName}】建造完成`, 'success');
     } else if (e.type === 'entity_spawned' && e.ownerId === game.localPlayerId && snapshot.tick > 5) {
       const d = registry.entities.get(e.defId);
       if (d?.kind === 'unit') sound.playTrainComplete();
@@ -144,6 +142,7 @@ export class SessionController {
   private readonly settings: ReturnType<typeof mountSettingsMenu>;
   private currentSpeed = 1;
   private resumeSpeed = 1;
+  private menuPaused = false;
   private scenarioId?: SandboxScenarioId;
   private playback?: { endTick: number; speed: number };
   private diplomacyLocked = false;
@@ -236,6 +235,7 @@ export class SessionController {
     onOverlayChange: opts => postToWorker({ type: 'set_debug_overlays', enabled: debugOverlaysEnabled(opts) }),
     onBrushChange: (brush) => {
       if (brush.active) {
+        void assets.preloadAll();
         game.pendingBuildDefId = null;
         setAttackMoveMode(false);
         setFlareMode(false);
@@ -247,16 +247,29 @@ export class SessionController {
   });
 
   constructor() {
-    this.settings = mountSettingsMenu(() => this.openHome(), () => this.quickSave());
+    this.settings = mountSettingsMenu({
+      onHome: () => this.openHome(),
+      onSave: () => this.quickSave(),
+      onNewMatch: () => this.openLobby(),
+      onMenuOpen: () => {
+        this.menuPaused = !game.multiplayer && !this.playback && !game.matchEnded && this.currentSpeed > 0;
+        if (this.menuPaused) this.setSpeed(0);
+        return this.menuPaused;
+      },
+      onMenuClose: () => {
+        if (this.menuPaused && !this.atHome && this.currentSpeed === 0) this.setSpeed(this.resumeSpeed);
+        this.menuPaused = false;
+      },
+    });
     mountFlareWheel(intent => { game.flareIntent = intent; });
     this.home = new HomeScreen(document.getElementById('home-screen')!, {
       lobby: () => this.openLobby(),
       multiplayer: () => this.online.lobby.show(),
       archive: () => this.archive.show(),
       quickPlay: () => this.startMatch(this.currentMatchConfig),
-      encyclopedia: () => {
-        const civ = registry.civilizations.has(this.currentMatchConfig.playerCivId)
-          ? this.currentMatchConfig.playerCivId : registry.civilizations.keys().next().value;
+      encyclopedia: (featuredCivId?: string) => {
+        const requested = featuredCivId ?? this.currentMatchConfig.playerCivId;
+        const civ = registry.civilizations.has(requested) ? requested : registry.civilizations.keys().next().value;
         if (civ) this.techTreeModal.inspect(civ);
       },
       settings: () => this.settings.show(),
@@ -265,12 +278,7 @@ export class SessionController {
     document.getElementById('btn-diplomacy')!.addEventListener('click', () => {
       if (!game.latestSnapshot || game.readOnly || this.postmatchModal.isOpen()) return;
       setFlareMode(false);
-      this.diplomacyModal.toggle(game.latestSnapshot);
-      if (!this.diplomacyLocked) return;
-      for (const field of document.querySelectorAll<HTMLFieldSetElement>('#diplomacy-modal[open] fieldset:has([data-stance])')) {
-        field.disabled = true;
-        field.querySelector('legend')!.textContent = '我方立场 · 已锁定';
-      }
+      this.diplomacyModal.toggle(game.latestSnapshot, this.diplomacyLocked);
     });
     document.getElementById('btn-flare')!.addEventListener('click', () => {
       if (!game.latestSnapshot || game.matchEnded || game.readOnly || game.latestSnapshot.viewerPlayerId !== game.localPlayerId || this.isModalOpen()) return;
@@ -379,7 +387,15 @@ export class SessionController {
     this.scenarioId = undefined;
     this.devDrawer.hide();
     this.devDrawer.setScenario(null);
-    this.launchWorkerSession({ type: 'init_scenario', scenarioId: 'age_evolution', seed: 202611, showcase: true }, '');
+    this.curtain.hide();
+    if (game.multiplayer) this.online.leave();
+    game.network = null;
+    game.localPlayerId = 0;
+    document.body.classList.remove('multiplayer');
+    this.resetSession();
+    this.disposeWorld();
+    this.presentView();
+    dismissBootSplash();
   }
 
   startMatch(cfg: SkirmishLaunchConfig): void {
@@ -426,12 +442,7 @@ export class SessionController {
     this.lobbyModal.hide();
   }
 
-  private launchWorkerSession(initMsg: SessionInit, label: string): void {
-    const curtain = this.curtain.startSession(initMsg, label, registry);
-    if (game.multiplayer && initMsg.type !== 'init_lockstep') this.online.leave();
-    game.network = initMsg.type === 'init_lockstep' ? this.online.client : null;
-    game.localPlayerId = initMsg.type === 'init_lockstep' ? initMsg.localPlayerId : 0;
-    document.body.classList.toggle('multiplayer', game.multiplayer);
+  private resetSession(): void {
     this.playback = undefined;
     this.resumeSpeed = this.currentSpeed = 1;
     this.recordings.clear();
@@ -439,18 +450,14 @@ export class SessionController {
     this.scoreboard.setSuppressed(false);
     this.scoreboard.sync(null);
     this.production.sync(null);
-    const isPlayback = initMsg.type === 'init_replay' && !initMsg.resume;
-    this.diplomacyLocked = (initMsg.type === 'init' ? initMsg.diplomacyLocked
-      : initMsg.type === 'init_lockstep' ? initMsg.room.config.diplomacyLocked
-      : initMsg.type === 'init_replay' ? initMsg.replay.diplomacyLocked : false) ?? false;
     this.underAttack.reset();
     resetBattlefieldInput();
     this.postmatchModal.hide();
     this.audio.resetCombat();
-    game.readOnly = isPlayback || this.scenarioId === 'ai_watch';
-    game.matchEnded = isPlayback;
-    document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = game.readOnly;
+    game.readOnly = false;
+    game.matchEnded = false;
     game.worker?.terminate();
+    game.worker = null;
     game.selectedIds.clear();
     game.controlGroups.clear();
     game.currentHoverBadge = null;
@@ -461,6 +468,22 @@ export class SessionController {
     setAttackMoveMode(false);
     setFlareMode(false);
     document.getElementById('age-banner')?.remove();
+  }
+
+  private launchWorkerSession(initMsg: SessionInit, label: string): void {
+    const curtain = this.curtain.startSession(initMsg, label, registry);
+    if (game.multiplayer && initMsg.type !== 'init_lockstep') this.online.leave();
+    game.network = initMsg.type === 'init_lockstep' ? this.online.client : null;
+    game.localPlayerId = initMsg.type === 'init_lockstep' ? initMsg.localPlayerId : 0;
+    document.body.classList.toggle('multiplayer', game.multiplayer);
+    this.resetSession();
+    const isPlayback = initMsg.type === 'init_replay' && !initMsg.resume;
+    game.readOnly = isPlayback || this.scenarioId === 'ai_watch';
+    game.matchEnded = isPlayback;
+    document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = game.readOnly;
+    this.diplomacyLocked = (initMsg.type === 'init' ? initMsg.diplomacyLocked
+      : initMsg.type === 'init_lockstep' ? initMsg.room.config.diplomacyLocked
+      : initMsg.type === 'init_replay' ? initMsg.replay.diplomacyLocked : false) ?? false;
 
     const fail = (message: string, initializing = !game.latestSnapshot) => {
       curtain?.dismiss();
@@ -477,44 +500,77 @@ export class SessionController {
       worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module' });
       game.worker = worker;
       worker.postMessage(initMsg);
+      curtain?.requested();
     } catch (error) {
       fail(String(error));
       return;
     }
     worker.onerror = event => { if (worker === game.worker) fail(event.message); };
+    let worldReady = false;
+    let deferredSnapshot: Extract<WorkerToClientMsg, { type: 'snapshot' }> | null = null;
+    const applySnapshot = (msg: Extract<WorkerToClientMsg, { type: 'snapshot' }>) => {
+      if (msg.discontinuity || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
+        this.rebuildObserverView(msg.snapshot);
+      }
+      if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera,
+        this.currentSpeed > 0, !msg.discontinuity && (!this.playback || this.currentSpeed <= 1));
+      if (!game.readOnly && !msg.discontinuity) playSnapshotEvents(msg.snapshot, game.latestSnapshot);
+      game.latestSnapshot = msg.snapshot;
+      this.techTreeModal.sync(msg.snapshot);
+      game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
+      this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
+      this.handleMatchEvents(msg.snapshot, msg.analytics);
+      if (!game.readOnly && msg.snapshot.viewerPlayerId === game.localPlayerId) advanceWallConstruction(msg.snapshot);
+      if (this.playback && this.currentSpeed > 0 && msg.snapshot.tick >= this.playback.endTick) this.setSpeed(0);
+      this.syncObserver();
+      this.scoreboard.sync(msg.snapshot);
+      this.production.sync(msg.snapshot);
+      updateHud();
+    };
     worker.onmessage = ({ data: msg }: MessageEvent<WorkerToClientMsg>) => {
       if (worker !== game.worker) return;
       switch (msg.type) {
         case 'ready': {
           curtain?.rendering(msg.map, msg.snapshot, game.localPlayerId);
-          try {
-            // Keep the outgoing world on screen until its replacement has a snapshot.
-            this.disposeWorld();
-            this.presentView();
-            resetHudForSession();
-            this.onReady(msg, label);
-            curtain?.reveal();
-          } catch (error) { fail(String(error), true); }
+          const styles = new Set<ArchStyleId>();
+          for (const p of msg.snapshot.players) {
+            const style = registry.civilizations.get(p.civId)?.archStyle;
+            if (style) styles.add(style);
+          }
+          for (const e of msg.snapshot.entities) styles.add(e.archStyle);
+          updateBootProgress(56, '正在载入参战模型');
+          const models = assets.ensureArchStylesLoaded(styles, this.devDrawer.isOpen(), (loaded, total) => {
+            const pct = 56 + Math.round((loaded / Math.max(1, total)) * 34);
+            updateBootProgress(pct, `正在载入参战模型（${loaded}/${total}）`);
+          });
+          void Promise.all([assets.ensureTerrainTextures(), models]).then(() => {
+            if (worker !== game.worker) return;
+            try {
+              updateBootProgress(94, '正在绘制地形与迷雾');
+              // Keep the outgoing world on screen until its replacement has a snapshot.
+              this.disposeWorld();
+              this.presentView();
+              resetHudForSession();
+              this.onReady(msg, label);
+              worldReady = true;
+              if (deferredSnapshot) {
+                const pending = deferredSnapshot;
+                deferredSnapshot = null;
+                applySnapshot(pending);
+              }
+              curtain?.reveal();
+            } catch (error) { fail(String(error), true); }
+          }, error => {
+            if (worker === game.worker) fail(String(error), true);
+          });
           break;
         }
         case 'snapshot':
-          if (msg.discontinuity || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
-            this.rebuildObserverView(msg.snapshot);
+          if (!worldReady) {
+            deferredSnapshot = msg;
+            break;
           }
-          if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera,
-            this.currentSpeed > 0, !msg.discontinuity && (!this.playback || this.currentSpeed <= 1));
-          if (!game.readOnly && !msg.discontinuity) playSnapshotEvents(msg.snapshot, game.latestSnapshot);
-          game.latestSnapshot = msg.snapshot;
-          this.techTreeModal.sync(msg.snapshot);
-          game.world?.syncSnapshot(msg.snapshot, game.selectedIds);
-          this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
-          this.handleMatchEvents(msg.snapshot, msg.analytics);
-          if (!game.readOnly && msg.snapshot.viewerPlayerId === game.localPlayerId) advanceWallConstruction(msg.snapshot);
-          if (this.playback && this.currentSpeed > 0 && msg.snapshot.tick >= this.playback.endTick) this.setSpeed(0);
-          this.syncObserver();
-          this.scoreboard.sync(msg.snapshot);
-          this.production.sync(msg.snapshot);
-          updateHud();
+          applySnapshot(msg);
           break;
         case 'replay':
           void this.recordings.receive(msg.replay, msg.requestId);
@@ -608,21 +664,6 @@ export class SessionController {
     game.currentMap = map;
     game.latestSnapshot = snapshot;
     const world = this.createWorld(map);
-    if (this.atHome) {
-      // The diorama keeps its first revealed snapshot. Only the camera and scenery keep moving.
-      game.worker?.terminate();
-      game.worker = null;
-      const wonder = snapshot.entities.find(e => e.defId === 'wonder');
-      const anchor = wonder && snapshot.entities.find(e => e.ownerId === wonder.ownerId && e.defId === 'town_center');
-      const x = wonder && anchor ? (wonder.x + anchor.x) / (2 * MILLI_TILE) : map.width / 2;
-      const z = wonder && anchor ? (wonder.y + anchor.y) / (2 * MILLI_TILE) : map.height / 2;
-      world.cameraRig.focusOnTile(x - 2, z + 2);
-      world.cameraRig.zoomBy(-1);
-      world.cameraRig.setShowcaseOrbit(true);
-      world.syncSnapshot(snapshot, game.selectedIds);
-      dismissBootSplash();
-      return;
-    }
     this.audio.update(snapshot, null, undefined, true, !this.playback && snapshot.tick === 0);
     this.attachBattlefield(world, map);
     const tc = snapshot.entities.find((e) => e.ownerId === game.localPlayerId && e.defId === 'town_center');

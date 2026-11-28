@@ -60,7 +60,7 @@ export class ObserverBar {
     this.root.id = 'observer-bar';
     this.root.className = 'glass';
     this.root.hidden = true;
-    this.root.setAttribute('aria-label', '观战总览与强度榜');
+    this.root.setAttribute('aria-label', '观战总览与国力榜');
     this.root.innerHTML = `
       <div class="observer-header">
         <button type="button" class="observer-expand" aria-controls="observer-roster" aria-expanded="true" title="展开或收起观战总览（F4）">观战总览</button>

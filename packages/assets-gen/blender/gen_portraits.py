@@ -39,8 +39,10 @@ UNITS = {
     "villager": "村民",
     "militia": "民兵",
     "spearman": "长矛兵",
+    "shield_swordsman": "重盾剑士", "halberdier": "重戟禁卫", "royal_longbowman": "皇家长弓手",
     "archer": "弓箭手",
     "scout_cavalry": "斥候骑兵",
+    "hussar_raider": "翼骠骑兵",
     "knight": "骑士",
     "trade_cart": "贸易马车", "king": "国王",
 }
@@ -96,6 +98,7 @@ NEW_CIVS = {
     "wonder_ironforge_guild_imperial": "赤铁 · 帝国星盘大钟楼与蒸汽圣炉",
 }
 SIEGE_SUPPORT = {
+    "organ_gun": "风琴炮",
     "springald": "重型弩炮", "bombard_cannon": "重型加农炮",
     "battering_ram": "包铁冲车", "mangonel": "配重投石车", "monk": "僧侣",
     "skirmisher": "标枪散兵", "cavalry_archer": "轻装骑射手", "trebuchet": "巨型配重投石机",
@@ -162,9 +165,11 @@ PORTRAIT_POSES = {
     "springald": ("idle", 1, 52), "bombard_cannon": ("idle", 1, 54),
     "sheep": ("idle", 1, 43), "deer": ("walk", 4, 48), "sacred_site": ("idle", 1, 27),
     "militia": ("idle", 1, 24), "scout_cavalry": ("walk", 4, 46),
-    "mill_dark": ("idle", 0, 22),
+    # Look almost along the furrows so the dark channels survive the HUD's 40 px downsample.
+    "farm": ("idle", 1, 6), "mill_dark": ("idle", 0, 22),
     "king": ("idle", 1, 25), "spearman": ("idle", 1, 24), "trade_cart": ("walk", 5, 53),
     "villager": ("idle", 1, 26), "archer": ("attack", 16, 42), "knight": ("idle", 1, 50),
+    "royal_longbowman": ("attack", 16, -105),
     "cavalry_archer": ("attack", 14, -45), "steppe_mangudai": ("attack", 14, -45),
     "templar_paladin": ("idle", 1, 42), "cataphract": ("idle", 1, 42),
     "imperial_camel": ("idle", 1, 53), "monk": ("attack", 18, 33),
@@ -177,6 +182,14 @@ PORTRAIT_POSES = {
     "fishing_boat": ("idle", 1, 46), "transport_ship": ("idle", 1, 48),
     "war_galley": ("idle", 1, 55), "fire_ship": ("idle", 1, 48),
     "demolition_raft": ("idle", 1, 42), "cannon_galleon": ("idle", 1, 58),
+}
+
+# Spears and upright bows extend well above the face at queue size. Photograph these
+# figures closer to eye level; the horse and weapon then read at 24 px as separate shapes.
+HUD_UNIT_ANGLES = {
+    "archer": (-66, 27), "halberdier": (18, 26), "royal_longbowman": (-105, 26),
+    "skirmisher": (18, 26), "knight": (72, 27), "cataphract": (72, 27),
+    "hussar_raider": (66, 27), "cavalry_archer": (-66, 27),
 }
 
 @dataclass
@@ -266,8 +279,9 @@ def photograph(path, category, temp_png, pose=None, *, with_contacts=False):
     if pose:
         azimuth = radians(pose[2])
         direction = Vector((sin(azimuth),-cos(azimuth),tan(radians(38))))
-    if path.stem == "archer":  # Show the bowstring in silhouette beside the body.
-        direction.x *= -1
+    if path.stem in HUD_UNIT_ANGLES:
+        azimuth, elevation = (radians(value) for value in HUD_UNIT_ANGLES[path.stem])
+        direction = Vector((sin(azimuth), -cos(azimuth), tan(elevation)))
     direction.normalize()
     camera = bpy.data.objects.new("Plate camera", bpy.data.cameras.new("Orthographic"))
     bpy.context.collection.objects.link(camera)
@@ -286,6 +300,8 @@ def photograph(path, category, temp_png, pose=None, *, with_contacts=False):
     studio_lamp("Warm key", target, (-1.5, -2.2, 3.8), 2.4, 295, (1.0, 0.83, 0.65), span)
     studio_lamp("Sky fill", target, (2.3, -0.2, 1.5), 2.9, 120, (0.69, 0.82, 1.0), span)
     studio_lamp("Rim", target, (-0.4, 2.2, 2.5), 1.4, 215, (1.0, 0.86, 0.60), span)
+    if path.stem in HUD_UNIT_ANGLES:
+        studio_lamp("Portrait fill", target, direction * 2.7 + Vector((0, 0, 1)), 3.0, 180, (.94, .95, 1.0), span)
     scene.world = bpy.data.worlds.new("Overcast sky")
     scene.world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.40, 0.46, 0.54, 1)
     scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.34
@@ -303,7 +319,7 @@ def photograph(path, category, temp_png, pose=None, *, with_contacts=False):
     scene.render.image_settings.color_mode = "RGBA"
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
-    scene.view_settings.exposure = -0.5
+    scene.view_settings.exposure = .25 if path.stem in HUD_UNIT_ANGLES else -.5
     scene.render.filepath = str(temp_png)
     bpy.ops.render.render(write_still=True)
     buffer = imbuf.load(str(temp_png))
@@ -385,41 +401,37 @@ def composite_model(canvas, pixels, bounds, outline, contacts=()):
     dest[:] = dest*(1-alpha[:, :, None]) + src[:, :, :3]*alpha[:, :, None]
 
 
-def hud_icon(pixels, filename):
-    # Four samples per axis preserve the chamfer tips and slim gold engravings at 128 px.
-    size = 512
-    yy, xx = np.mgrid[:size, :size].astype(float) / 4
-    edge = np.minimum.reduce([xx, yy, 127.75-xx, 127.75-yy])
-    chamfer = (np.minimum(xx, 127.75-xx) + np.minimum(yy, 127.75-yy) - 9) * 0.7071
-    rim = np.minimum(edge, chamfer)
-    field_light = np.exp(-((xx-48)/57)**2 - ((yy-44)/65)**2)
-    tooth = np.sin(xx*8.3+yy*6.3) * np.cos(yy*3.6-xx*2.3)
-    rgb = np.array((40, 45, 41)) + np.array((49, 48, 34))*field_light[:, :, None] + tooth[:, :, None]*1.4
-    # A fine, incised compass rose behind the figure, like a painted shield boss.
-    distance = np.hypot(xx-64, yy-66)
-    for radius in (45, 47):
-        ring = (np.abs(distance-radius) < .34) & (rim > 7)
-        rgb[ring] += 9
-    glint = (1.0 - (xx+yy)/256)[:, :, None]
-    rgb[rim < 5.8] = (39, 29, 23)
-    rgb[rim < 4.5] = (185, 141, 81)
-    rgb[rim < 3.6] = (67, 48, 31)
-    bronze = np.array((104, 72, 42)) + glint*np.array((127, 112, 80))
-    rgb[rim < 3.0] = bronze[rim < 3.0]
-    rgb[rim < 1.0] = (48, 34, 24)
-    u, v = np.minimum(xx, 127.75-xx), np.minimum(yy, 127.75-yy)
-    corner = (np.abs(u-9)+np.abs(v-9) < 2.4) & (rim > 4.5)
-    rgb[corner] = (217, 179, 111)
-    rgb[(np.abs(u-9)+np.abs(v-9) < 1.0) & corner] = (255, 224, 163)
-    canvas = np.empty((size, size, 4), dtype=np.uint8)
-    canvas[:, :, :3] = np.clip(rgb, 0, 255)
-    canvas[:, :, 3] = np.where(rim >= 0, 255, 0)
-    composite_model(canvas, pixels, (25, 26, 462, 458), outline=3)
-    # Box-filter all 16 spatial samples; ImBuf's bilinear resize would skip samples.
-    out = canvas.reshape(128, 4, 128, 4, 4).mean(axis=(1, 3)).round().astype(np.uint8)
-    buf = to_imbuf(out)
-    imbuf.write(buf, filepath=str(filename))
-    buf.free()
+def transparent_hud_icon(pixels, filename):
+    """Fit the subject to 119 of 128 pixels; filter coverage and colour together."""
+    if Path(filename).stem in HUD_UNIT_ANGLES:
+        # Trim only the sparse tip of upright weapons. Keep the head, shield, horse
+        # and feet in frame while increasing their share of the small silhouette.
+        coverage = pixels[:, :, 3].sum(axis=1, dtype=np.float64).cumsum()
+        top = min(int(np.searchsorted(coverage, coverage[-1] * .016)), pixels.shape[0] // 6)
+        pixels = pixels[top:]
+    pixels = pixels.copy()
+    pixels[:, :, :3] = np.rint(pixels[:, :, :3] * (pixels[:, :, 3:4].astype(float) / 255))
+    scale = 476 / max(pixels.shape[:2])
+    w, h = (max(1, round(v * scale)) for v in (pixels.shape[1], pixels.shape[0]))
+    canvas = np.zeros((512, 512, 4), dtype=np.uint8)
+    x, y = (512 - w) // 2, (512 - h) // 2
+    canvas[y:y+h, x:x+w] = resize(pixels, w, h)
+    out = canvas.reshape(128, 4, 128, 4, 4).mean(axis=(1, 3))
+    out[:, :, :3] *= 255 / np.maximum(1, out[:, :, 3:4])
+    buf = to_imbuf(np.rint(np.clip(out, 0, 255)).astype(np.uint8))
+    try:
+        imbuf.write(buf, filepath=str(filename))
+    finally:
+        buf.free()
+
+
+def photograph_standalone(model, filename, exposure):
+    """Use the same view for standalone models in a geometry build or a portrait-only refresh."""
+    angle = 18 if model.stem == "prop_bamboo_bridge" else 25
+    category = model.parent.name
+    pose = None if model.stem in GROUPS[category] else ("idle", 1, angle)
+    pixels, _ = photograph(model, category, exposure, pose)
+    transparent_hud_icon(pixels, filename)
 
 
 def load_fonts():
@@ -493,14 +505,25 @@ def draw_plate(portraits, path, fonts, keys, title, series, cols, hero_key=None,
 
 
 def main(asset_root, previews, only=None, skip_previews=False, source_root=None):
+    source_root = source_root or asset_root
     available = set().union(*GROUPS.values())
     selected = available if only is None else set(only)
-    if not selected or not selected <= available:
-        raise ValueError(f"Unknown or empty portrait selection: {sorted(selected - available)}")
+    # Additional rosters export their own icons during a model build. A portrait-only
+    # refresh can use the already published GLB without invoking any geometry generator.
+    extra = selected - available
+    standalone = {}
+    if extra:
+        for root in (source_root, asset_root):
+            for folder in GROUPS:
+                for model in (root / "models" / folder).glob("*.glb"):
+                    if model.stem in extra:
+                        standalone[model.stem] = model
+    unknown = extra - standalone.keys()
+    if not selected or unknown:
+        raise ValueError(f"Unknown or empty portrait selection: {sorted(unknown)}")
     plates = [] if skip_previews else [plate for plate in PLATES if selected & plate.members()]
     plate_members = set().union(*(plate.members() for plate in plates))
     needed = selected | plate_members
-    source_root = source_root or asset_root
     icons = asset_root / "icons"
     icons.mkdir(exist_ok=True, parents=True)
     if plates:
@@ -508,6 +531,8 @@ def main(asset_root, previews, only=None, skip_previews=False, source_root=None)
     portraits = []
     # Cycles writes display-transformed sRGB. Only the final plates/icons persist.
     with tempfile.TemporaryDirectory(prefix=".studio-", dir=icons) as temp:
+        for key, model in sorted(standalone.items()):
+            photograph_standalone(model, icons / f"{key}.png", Path(temp) / "exposure.png")
         for category, group in GROUPS.items():
             for key, name in group.items():
                 if key not in needed:
@@ -525,7 +550,7 @@ def main(asset_root, previews, only=None, skip_previews=False, source_root=None)
                 portrait = Portrait(key, name, *photograph(model, category, Path(temp) / "exposure.png",
                                                            with_contacts=contacts))
                 if key in selected:
-                    hud_icon(portrait.pixels, icons / f"{key}.png")
+                    transparent_hud_icon(portrait.pixels, icons / f"{key}.png")
                 if key in plate_members:
                     portraits.append(portrait)
     if plates:

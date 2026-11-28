@@ -1,0 +1,48 @@
+/* Portrait, readable statistics and the current order stay in the same places
+   whether the selected unit is idle, working or fighting. */
+#orders-dock:has(> #selection-panel:not([hidden])) #selection-panel:has(> #sel-inspector[data-kind="unit"]) {
+  display: flex; flex-direction: column;
+}
+@media (max-width: 580px) {
+  #orders-dock:has(> #selection-panel:not([hidden]) > #sel-inspector[data-kind="unit"]) {
+    grid-template-rows: 100px minmax(0, 1fr);
+  }
+}
+#orders-dock #sel-inspector[data-kind="unit"] {
+  display: grid; flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin;
+  grid-template: "portrait stats" minmax(min-content, 1fr) "tactics tactics" auto "order order" auto / 68px minmax(0, 1fr);
+  align-items: center; gap: 3px 8px;
+  & .sel-portrait-frame { grid-area: portrait; width: 100%; height: 76px; }
+  & .sel-portrait-img { inset: 0; width: 100%; height: 100%; }
+  & .sel-detail-col { grid-area: stats; gap: 1px; }
+  & .sel-durability, & .sel-stat-grid .stat-chip:has(.stat-label) {
+    display: grid; grid-template-columns: 2.15em minmax(0, 1fr); align-items: baseline; align-content: center;
+    min-height: 18px; gap: 7px; font-size: 12px;
+  }
+  & .sel-durability > span, & .sel-stat-grid .stat-label {
+    margin: 0; font: 500 11.5px/1.25 var(--font-sans); color: var(--ivory-dim);
+  }
+  & .sel-stat-grid .stat-chip:has(.stat-label) > .hud-svg { display: none; }
+  & .sel-stat-grid { gap: 1px; }
+  & .stat-chip { height: 19px; }
+  & .sel-tactics { grid-area: tactics; }
+  & .sel-unit-order {
+    grid-area: order; align-self: end; display: grid; grid-template-columns: 68px minmax(0, 1fr);
+    align-items: baseline; gap: 2px 8px;
+    padding-top: 6px; border-top: 1px solid var(--field-rim);
+  }
+  & .sel-order-label, & .sel-order-hint { color: var(--ivory-dim); font: 500 11.5px/1.4 var(--font-sans); }
+  & .sel-order-hint, & .sel-unit-order > .stat-chip { grid-column: 2; }
+  & .sel-status-line { align-self: center; }
+
+  @media (max-width: 580px) {
+    grid-template: "portrait stats order" auto "tactics tactics tactics" auto / 36px minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 1px 4px;
+    & .sel-portrait-frame { height: 46px; }
+    & .sel-detail-col { display: grid; gap: 1px; }
+    & .sel-stat-grid { gap: 0; }
+    & .sel-durability, & .sel-stat-grid .stat-chip:has(.stat-label) { min-height: 14px; height: 14px; gap: 4px; }
+    & .sel-unit-order { align-self: center; display: flex; flex-wrap: wrap; border: 0; padding: 0; gap: 0 3px; }
+    & .sel-order-hint { flex-basis: 100%; }
+  }
+}

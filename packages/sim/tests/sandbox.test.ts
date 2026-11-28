@@ -248,7 +248,7 @@ function checkScenario(id: SandboxScenarioId, sim: SimEngine): void {
     }
     case 'age_evolution': {
       const snap = sim.getRenderSnapshot(0);
-      const tcs = snap.entities.filter(e => e.defId === 'town_center' && e.archStyle === 'west_europe');
+      const tcs = snap.entities.filter(e => e.defId === 'town_center' && e.ownerId % 2 === 0);
       expect(tcs.sort((a, b) => a.x - b.x).map(tc => tc.age)).toEqual(AGE_ORDER);
       expect(snap.entities.some(e => e.defId === 'town_center' && e.archStyle === 'east_asia')).toBe(true);
       expect(snap.entities.find(e => e.defId === 'wonder')?.age).toBe('imperial');

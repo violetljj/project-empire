@@ -4,71 +4,109 @@ import { constants } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
-import { scanWorkspace, summarizeChanges, summarizeManifest, summarizeVisual } from './status.js';
+import { formatVisual, formatWorkspace, manifestCounts, scanWorkspaceReport, summarizeChanges, visualCounts } from './status.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const exec = promisify(execFile);
 const seconds = (start: number) => ((performance.now() - start) / 1000).toFixed(2);
 
-async function showChanges() {
+async function readChanges(includePaths: boolean) {
   const { stdout } = await exec('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], {
     cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, windowsHide: true,
   });
-  const { files, groups } = summarizeChanges(stdout);
+  return summarizeChanges(stdout, includePaths);
+}
+
+function showChanges({ files, groups }: ReturnType<typeof summarizeChanges>) {
   console.log(files ? `工作区有改动 · 共 ${files} 个文件` : '工作区干净 · 0 个改动文件');
   console.table(groups.map(g => ({
     分区: g.area, 文件: g.files, 暂存: g.staged, 未暂存: g.unstaged, 未跟踪: g.untracked, 冲突: g.conflicted,
   })));
+  for (const group of groups) {
+    if (group.paths?.length) {
+      console.log(`${group.area} · ${group.files} 个改动文件`);
+      for (const path of group.paths) console.log('  ' + path);
+    }
+  }
 }
 
 async function readJson(relativePath: string): Promise<unknown> {
   return JSON.parse(await readFile(join(root, relativePath), 'utf8'));
 }
 
-async function visualStatus(): Promise<string> {
+async function visualStatus() {
   try {
-    return summarizeVisual(await readJson('tools/qa-visual/out/report.json'));
+    return visualCounts(await readJson('tools/qa-visual/out/report.json'));
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return '尚无报告（首次运行 pnpm qa:visual 后生成）';
+      return null;
     }
     throw error;
   }
 }
 
-function runFast(): number {
+function runFast(json: boolean): number {
   const start = performance.now();
   const windows = process.platform === 'win32';
   const result = spawnSync(windows ? 'cmd.exe' : 'pnpm', windows ? ['/d', '/c', 'pnpm verify:fast'] : ['verify:fast'], {
-    cwd: root, stdio: 'inherit', windowsHide: true,
+    cwd: root, stdio: ['inherit', json ? 2 : 1, 2], windowsHide: true,
   });
   if (result.error) console.error(result.error.message);
   const exitCode = result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1);
-  console.log(`verify:fast · ${exitCode === 0 ? '绿灯' : '红灯'} · ${seconds(start)} 秒 · 退出码 ${exitCode}`);
+  (json ? console.error : console.log)(`verify:fast · ${exitCode === 0 ? '绿灯' : '红灯'} · ${seconds(start)} 秒 · 退出码 ${exitCode}`);
   return exitCode;
 }
 
 async function main() {
   const start = performance.now();
-  const { values } = parseArgs({ options: { fast: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+  const { values } = parseArgs({ options: {
+    fast: { type: 'boolean' }, json: { type: 'boolean' }, files: { type: 'boolean' },
+    'changed-areas': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+  } });
   if (values.help) {
-    console.log('pnpm squad:status [--fast]\n显示工作区改动、资产清单、视觉报告、超过 800 行的源码与疑似遗留的临时目录。--fast 同时运行 pnpm verify:fast。');
+    console.log('pnpm squad:status [--fast] [--json] [--files | --changed-areas]\n显示工作区改动、资产清单、视觉报告与源码告警。--files 列出分区文件及 750–800 行观察项。--fast 同时运行 pnpm verify:fast。');
     return;
   }
-  const [git, manifest, visual, hygiene] = await Promise.allSettled([
-    showChanges(), readJson('packages/client/public/assets/manifest.json').then(summarizeManifest), visualStatus(), scanWorkspace(root),
+  const includePaths = Boolean(values.files || values['changed-areas']);
+  const results = await Promise.allSettled([
+    readChanges(includePaths), readJson('packages/client/public/assets/manifest.json').then(manifestCounts),
+    visualStatus(), scanWorkspaceReport(root),
   ]);
-  for (const [label, result] of [['Git', git], ['资产清单', manifest], ['视觉巡检', visual], ['源码与目录', hygiene]] as const) {
-    if (result.status === 'rejected') {
-      console.error(`${label}读取失败 · ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
-      process.exitCode = 1;
-    } else if (typeof result.value === 'string') console.log(`${label} · ${result.value}`);
+  const errors: string[] = [];
+  function section<T>(result: PromiseSettledResult<T>, label: string) {
+    if (result.status === 'fulfilled') return result.value;
+    const message = `${label}读取失败 · ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`;
+    errors.push(message);
+    console.error(message);
+    process.exitCode = 1;
+    return null;
+  }
+  const changes = section(results[0], 'Git');
+  const manifest = section(results[1], '资产清单');
+  const visual = section(results[2], '视觉巡检');
+  const hygiene = section(results[3], '源码与目录');
+  if (!values.json) {
+    if (changes) showChanges(changes);
+    if (manifest) console.log(`资产清单 · 模型 ${manifest.models} · 贴图 ${manifest.textures} · 图标 ${manifest.icons}`);
+    if (results[2].status === 'fulfilled') console.log('视觉巡检 · ' + (visual ? formatVisual(visual) : '尚无报告（首次运行 pnpm qa:visual 后生成）'));
+    if (hygiene) {
+      console.log('源码与目录 · ' + formatWorkspace(hygiene));
+      if (includePaths) {
+        console.log(`临界观察（750–800 行）: ${hygiene.hotspots.length}`);
+        for (const file of hygiene.hotspots) console.log(`  ${file.lines} 行 · ${file.path}`);
+      }
+    }
   }
   if (values.fast) {
-    const code = runFast();
+    const code = runFast(Boolean(values.json));
     if (code) process.exitCode = code;
   }
-  console.log(`体检总耗时 ${seconds(start)} 秒`);
+  if (values.json) console.log(JSON.stringify({
+    changes, manifest, visual, largeFiles: hygiene?.largeFiles ?? null, temporaryDirs: hygiene?.temporaryDirs ?? null,
+    ...(includePaths && { hotspots: hygiene?.hotspots ?? null }), ...(errors.length && { errors }),
+    elapsedMs: Math.round(performance.now() - start),
+  }));
+  else console.log(`体检总耗时 ${seconds(start)} 秒`);
 }
 
 main().catch((error: unknown) => {
