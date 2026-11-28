@@ -11,17 +11,21 @@ import { isModelMesh, isModelSkin } from './model-nodes.js';
 import { prepareSkinIndexLayout } from './skin-index-layout.js';
 import { TextureDedup } from './texture-dedup.js';
 import { getGamePreferences } from '../app/game-preferences.js';
+import { installShadowProxy } from '../render/shadow-proxy.js';
 import type { ContentRegistry } from '@empire/data';
 import {
   AGE_ORDER,
   AssetManifestSchema,
+  FogState,
   GAIA_PLAYER_ID,
+  MILLI_TILE,
   TEAM_COLORS,
   TEAM_COLOR_MATERIAL_NAME,
   type AgeId,
   type ArchStyleId,
   type AssetManifest,
   type EntityRenderState,
+  type RenderSnapshot,
   type ModelAssetEntry,
 } from '@empire/contracts';
 
@@ -40,6 +44,12 @@ interface ModelFamily {
   firstLoaded?: ModelAssetEntry;
 }
 
+function familyVariant(family: ModelFamily, seed: number): ModelAssetEntry {
+  if (family.variants.length === 1) return family.variants[0]!;
+  const hash = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b);
+  return family.variants[((hash ^ (hash >>> 16)) >>> 0) % family.variants.length]!;
+}
+
 export interface CreatedEntityVisual {
   group: THREE.Group;
   animations: THREE.AnimationClip[];
@@ -48,11 +58,23 @@ export interface CreatedEntityVisual {
 // These nodes are addressed by the gate, harvest and construction systems, even in GLBs without clips.
 const articulated = /^(?:SOCKET_|Canopy_|Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_|gate_leaf|portcullis|Mill_Axle|Canvas_Sails)/i;
 
+// The two late-model decoders share a main thread. Resume one CPU slice after paint,
+// so simultaneous network completions cannot schedule both GLBs into one animation frame.
+let nextStreamSlice = Promise.resolve();
+function yieldStreamSlice(): Promise<void> {
+  nextStreamSlice = nextStreamSlice.then(() => new Promise<void>(resume => {
+    if (typeof requestAnimationFrame === 'function' && !globalThis.document?.hidden) {
+      requestAnimationFrame(() => setTimeout(resume, 0));
+    } else setTimeout(resume, 0);
+  }));
+  return nextStreamSlice;
+}
+
 /** Bake rigid, opaque primitives with the same material into prototype space once, before any clones exist. */
-function batchStaticModel(root: THREE.Group): void {
+async function batchStaticModel(root: THREE.Group, streamed: boolean): Promise<void> {
   const batches = new Map<string, THREE.Mesh[]>();
   root.updateWorldMatrix(true, true);
-  const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4();
+  const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4(), identity = new THREE.Matrix4();
   function collect(node: THREE.Object3D): void {
     if (!node.visible || articulated.test(node.name)) return;
     if (isModelMesh(node) && !node.children.length && !('isInstancedMesh' in node) &&
@@ -71,12 +93,27 @@ function batchStaticModel(root: THREE.Group): void {
     for (const child of node.children) collect(child);
   }
   collect(root);
+  let started = streamed ? performance.now() : 0;
   for (const list of batches.values()) {
     if (list.length < 2) continue;
-    const parts = list.map(mesh => mesh.geometry.clone().applyMatrix4(relative.multiplyMatrices(inverse, mesh.matrixWorld)));
+    if (streamed && performance.now() - started >= 2) {
+      await yieldStreamSlice();
+      started = performance.now();
+    }
+    const bounds = new THREE.Box3();
+    const parts = list.map(mesh => {
+      relative.multiplyMatrices(inverse, mesh.matrixWorld);
+      // Most architectural vertices are already authored in prototype space. mergeGeometries
+      // copies its inputs; cloning and transforming an identity mesh visits every vertex twice.
+      const part = relative.equals(identity) ? mesh.geometry : mesh.geometry.clone().applyMatrix4(relative);
+      if (!part.boundingBox) part.computeBoundingBox();
+      bounds.union(part.boundingBox!);
+      return part;
+    });
     const geometry = mergeGeometries(parts);
-    for (const part of parts) part.dispose();
     if (!geometry) continue;
+    geometry.boundingBox = bounds;
+    geometry.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
     const first = list[0]!, combined = new THREE.Mesh(geometry, first.material);
     combined.name = first.name;
     combined.renderOrder = first.renderOrder;
@@ -149,6 +186,7 @@ export class AssetManager {
     const draco = new DRACOLoader();
     draco.setDecoderPath('/assets/draco/');
     this.loader.setDRACOLoader(draco);
+    this.loader.register(parser => this.modelTextures.shareEmbeddedImages(parser));
   }
   private readonly culturalFallbacks = new CulturalFallbacks();
   private manifest: AssetManifest | null = null;
@@ -160,6 +198,11 @@ export class AssetManager {
   private readonly textureCache = new Map<string, THREE.Texture>();
   private readonly modelTextures = new TextureDedup();
   private warmupQueue: THREE.Texture[] = [];
+  private priorityTextures: THREE.Texture[] = [];
+  private readonly priorityModels = new Set<string>();
+  // Session facades inherit the manager. Keep mutable stream state on a shared object.
+  private readonly stream = { revision: 0, active: 0, demand: new Map<string, ModelAssetEntry>(),
+    visible: new Set<string>(), failed: new Set<string>() };
   private readonly queuedTextures = new Set<THREE.Texture>();
   private readonly warmupModelIds = new Set<string>();
   private terrainLoad?: Promise<void[]>;
@@ -216,21 +259,36 @@ export class AssetManager {
     archStyles: Iterable<ArchStyleId>,
     includeAll = false,
     onProgress?: (loaded: number, total: number) => void,
+    openingAgesOnly = true,
+    initial?: Pick<RenderSnapshot, 'entities' | 'fogGrid' | 'mapWidth'>,
   ): Promise<void> {
     if (!this.manifest) return;
     const allowed = new Set<ArchStyleId>(['generic', 'west_europe', ...archStyles]);
     // Keep CPU prototypes across games, but never repopulate a 1v1 renderer with the last
     // eight-player game's extra atlases. Already cached members of the new lineup still warm.
     this.warmupQueue = [];
+    this.priorityTextures = [];
+    this.priorityModels.clear();
+    this.cancelPendingModels();
+    this.stream.failed.clear();
     this.queuedTextures.clear();
     this.warmupModelIds.clear();
+    // A late-age start needs its real lineup on the first frame. Leave models that only
+    // exist under fog (and all other late-age families) for normal gameplay streaming.
+    const lineup = new Set<string>();
+    if (initial) for (const e of initial.entities) {
+      const tile = Math.floor(e.y / MILLI_TILE) * initial.mapWidth + Math.floor(e.x / MILLI_TILE);
+      if (initial.fogGrid[tile] !== FogState.VISIBLE) continue;
+      const model = this.desiredModel(e);
+      if (model) lineup.add(model.id);
+    }
     const queue: ModelAssetEntry[] = [];
     for (const entry of this.manifest.models) {
       if (!includeAll && !allowed.has(entry.archStyle)) continue;
       this.warmupModelIds.add(entry.id);
       const cached = this.prototypeCache.get(entry.id);
       if (cached) this.queueTextures(cached.textures);
-      else queue.push(entry);
+      else if (!openingAgesOnly || !this.isLateModel(entry) || lineup.has(entry.id)) queue.push(entry);
     }
     if (!queue.length) {
       onProgress?.(1, 1);
@@ -254,7 +312,7 @@ export class AssetManager {
 
   /** Background preload remaining models (e.g. when F9 God-Mode brush is opened). */
   preloadAll(): Promise<void> {
-    return this.ensureArchStylesLoaded([], true);
+    return this.ensureArchStylesLoaded([], true, undefined, false);
   }
 
   private refreshFamilyAvailability(): void {
@@ -291,6 +349,8 @@ export class AssetManager {
     const task = (async () => {
       try {
         const gltf = await this.loader.loadAsync(entry.url);
+        const streamed = this.isLateModel(entry);
+        if (streamed) await yieldStreamSlice();
         const root = gltf.scene;
         if (this.registry?.entities.get(entry.logicalKey)?.tags.includes('ship')) {
           for (const clip of gltf.animations) {
@@ -302,7 +362,8 @@ export class AssetManager {
         const skinned = !!root.getObjectByProperty('isSkinnedMesh', true);
         const staticAsset = entry.category.startsWith('building_') || entry.logicalKey.startsWith('prop_');
         if (staticAsset && !skinned && !gltf.animations.length && entry.logicalKey !== 'farm' && !entry.logicalKey.endsWith('_gate')) {
-          batchStaticModel(root);
+          await batchStaticModel(root, streamed);
+          if (streamed) await yieldStreamSlice();
         }
         const textures = await this.modelTextures.prepare(gltf, getGamePreferences().graphicsQuality === 'ultra' ? Infinity : 4);
         const castShadow = castsModelShadow(entry.logicalKey);
@@ -319,9 +380,16 @@ export class AssetManager {
             }
           }
         });
-        this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned, bounds: prototypeBounds(root), textures });
+        if (streamed) await yieldStreamSlice();
+        const bounds = prototypeBounds(root);
+        installShadowProxy(root, entry, gltf.animations);
+        this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned, bounds, textures });
+        const family = this.families.get(entry.logicalKey)?.find(f => f.archStyle === entry.archStyle && f.age === entry.age);
+        if (family) family.firstLoaded = family.variants.find(v => this.prototypeCache.has(v.id));
+        this.stream.revision++;
         if (this.warmupModelIds.has(entry.id)) this.queueTextures(textures);
       } catch (err) {
+        this.stream.failed.add(entry.id);
         console.warn(`[AssetManager] Failed loading ${entry.url}, using fallback:`, err);
       } finally {
         this.inFlightLoads.delete(entry.id);
@@ -347,9 +415,19 @@ export class AssetManager {
     }
   }
 
-  /** Returns true once this renderer has uploaded the current set, including any late GLBs. */
-  warmupTextures(renderer: THREE.WebGLRenderer, maxPerStep = 4): boolean {
-    return this.modelTextures.warmup(renderer, maxPerStep, this.warmupQueue, this);
+  prioritizeModelTextures(model: THREE.Group): void {
+    const pending: string | undefined = model.userData.pendingModelId;
+    if (pending && this.stream.demand.has(pending)) this.stream.visible.add(pending);
+    const id: string | undefined = model.userData.assetModelId;
+    if (!id || this.priorityModels.has(id)) return;
+    this.priorityModels.add(id);
+    const cached = this.prototypeCache.get(id);
+    if (cached) this.priorityTextures.push(...cached.textures);
+  }
+
+  /** Returns true when all eligible speculative uploads have been considered for this renderer. */
+  warmupTextures(renderer: THREE.WebGLRenderer, maxPerStep = 1, deadline = performance.now() + 1.4): boolean {
+    return this.modelTextures.warmup(renderer, maxPerStep, deadline, this.warmupQueue, this.priorityTextures, this);
   }
 
   hasModel(logicalKey: string): boolean {
@@ -468,10 +546,79 @@ export class AssetManager {
   resolveModelVariant(defId: string, archStyle: ArchStyleId, age: AgeId, variantSeed: number): ModelAssetEntry | undefined {
     const family = this.resolveFamily(defId, archStyle, age, true);
     if (!family || family.variants.length === 1) return family?.firstLoaded;
-    const hash = Math.imul(variantSeed ^ (variantSeed >>> 16), 0x45d9f3b);
-    const index = ((hash ^ (hash >>> 16)) >>> 0) % family.variants.length;
-    const chosen = family.variants[index]!;
+    const chosen = familyVariant(family, variantSeed);
     return this.prototypeCache.has(chosen.id) ? chosen : family.firstLoaded;
+  }
+
+  get modelRevision(): number { return this.stream.revision; }
+
+  /** On world teardown only the requests already inside GLTFLoader finish into the CPU cache. */
+  cancelPendingModels(): void {
+    this.stream.visible.clear();
+    this.stream.demand.clear();
+  }
+
+  private isLateModel(entry: ModelAssetEntry): boolean {
+    // Several generic ships, siege units and defenses have no visual age variant.
+    // Their gameplay unlock still puts their only model in the late streaming set.
+    const age = entry.age ?? this.registry?.entities.get(entry.logicalKey)?.age;
+    return age === 'castle' || age === 'imperial';
+  }
+
+  isStreamReplacementReady(model: THREE.Group): boolean {
+    const id: string | undefined = model.userData.pendingModelId;
+    return id !== undefined && this.prototypeCache.has(id);
+  }
+
+  private desiredModel(entity: EntityRenderState): ModelAssetEntry | undefined {
+    let family = this.resolveFamily(entity.defId, entity.archStyle, entity.age, false);
+    if (!family) return;
+    // A civilization may reuse its castle model in Imperial. Match evolution-model's
+    // earlier-age fallback before choosing the model to stream.
+    if (entity.kind === 'building' && family.age !== entity.age) {
+      const families = this.families.get(entity.defId)!;
+      const style = family.archStyle;
+      for (let i = AGE_ORDER.indexOf(entity.age) - 1; i >= 0; i--) {
+        const prior = families.find(f => f.archStyle === style && f.age === AGE_ORDER[i]);
+        if (prior) { family = prior; break; }
+      }
+    }
+    return familyVariant(family, entity.id);
+  }
+
+  requestEntityModel(entity: EntityRenderState, model?: THREE.Group): boolean {
+    const desired = this.desiredModel(entity);
+    if (!desired) return false;
+    // Only age-delayed prototypes need hot replacement. Opening variants and the
+    // gendered villager model keep their existing deterministic selection.
+    if (!this.isLateModel(desired) || this.stream.failed.has(desired.id)) {
+      if (model) delete model.userData.pendingModelId;
+      return false;
+    }
+    const waiting = model ? model.userData.assetModelId !== desired.id : !this.prototypeCache.has(desired.id);
+    if (model) model.userData.pendingModelId = waiting ? desired.id : undefined;
+    if (waiting && !this.prototypeCache.has(desired.id) && !this.inFlightLoads.has(desired.id) && !this.stream.demand.has(desired.id)) {
+      this.warmupModelIds.add(desired.id);
+      this.stream.demand.set(desired.id, desired);
+      this.pumpDemand();
+    }
+    return waiting;
+  }
+
+  private pumpDemand(): void {
+    // No background GLB decode competes with the opening camera or an unrelated game.
+    // Actual sight of a late model admits it immediately. Repeated requests share the load.
+    while (this.stream.active < 2 && this.stream.demand.size) {
+      const visible = this.stream.visible.values().next().value;
+      const entry = visible === undefined ? this.stream.demand.values().next().value! : this.stream.demand.get(visible)!;
+      if (visible !== undefined) this.stream.visible.delete(visible);
+      this.stream.demand.delete(entry.id);
+      this.stream.active++;
+      void this.loadModel(entry).finally(() => {
+        this.stream.active--;
+        this.pumpDemand();
+      });
+    }
   }
 
   createEntityVisual(entity: EntityRenderState, colorIndex: number): CreatedEntityVisual {
@@ -486,6 +633,8 @@ export class AssetManager {
 
     if (entry && proto) {
       const clonedRoot = cloneModel(proto, entry.scale);
+      clonedRoot.userData.assetModelId = entry.id;
+      this.requestEntityModel(entity, clonedRoot);
       this.paintTeam(clonedRoot, teamIndex);
       return {
         group: clonedRoot,
@@ -493,10 +642,9 @@ export class AssetManager {
       };
     }
 
-    return {
-      group: this.createFallbackMesh(entity, this.getTeamMaterial(teamIndex)),
-      animations: [],
-    };
+    const group = this.createFallbackMesh(entity, this.getTeamMaterial(teamIndex));
+    this.requestEntityModel(entity, group);
+    return { group, animations: [] };
   }
 
   releaseFallbackGeometry(model: THREE.Group): void {

@@ -26,7 +26,7 @@ export const BASE_CIVILIZATIONS: CivilizationDef[] = [
     ],
     hooks: [
       { id: 'aegis_beacons', event: 'onMatchStart', params: { influenceMultiplier: 1.6, chargeBonusPct: 20 } },
-      { id: 'aegis_royal_farms', event: 'onBuildingComplete', params: { tagFilter: 'farm', flatWoodRefund: 12 } },
+      { id: 'aegis_royal_farms', event: 'onBuildingComplete', params: { tagFilter: 'farm', flatWoodRefund: 16 } },
     ],
     uniqueUnitId: 'templar_paladin',
     extraUniqueUnitIds: ['royal_longbowman'],

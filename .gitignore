@@ -29,3 +29,4 @@ Thumbs.db
 .vscode/*.log
 
 .env.local
+.desktop-dist/

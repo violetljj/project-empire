@@ -16,7 +16,7 @@ import { EntityVariety } from './entity-variety.js';
 import { LivingAmbience, TownVfx } from './living-ambience.js';
 import { AbilityFx } from './ability-fx.js';
 import { BattleLighting } from './battle-lighting.js';
-import { SceneryFog, type FogSubject } from './scenery-fog.js';
+import { SceneryFog } from './scenery-fog.js';
 import { fogPaletteUniforms } from './scene-palette.js';
 import { SelectionRings } from './selection-rings.js';
 import { MapScenery } from './map-scenery.js';
@@ -39,7 +39,7 @@ import { SurfaceMaterialPool } from './surface-material-pool.js';
 import { AtmosphereFx, FieldRings } from './atmosphere-fx.js';
 import { PostFx } from './post-fx.js';
 import { detectHardwareQuality, PerfGovernor, resolveQualityProfile, type GraphicsQuality } from './perf-governor.js';
-import { EntityGroup, RenderBudget } from './render-budget.js';
+import { DeferredVisuals, RenderBudget, ShadowActor } from './render-budget.js';
 import { ContactShadows } from './ground-instances.js';
 import { FactionUnitRings } from './faction-readability.js';
 import { FactionPennants } from './faction-pennants.js';
@@ -61,16 +61,9 @@ const RESOURCE_LABEL_META: Record<ResourceType, { zh: string; color: string }> =
   gold: { zh: '黄金', color: '#fde047' }, stone: { zh: '石材', color: '#e2e8f0' },
 };
 
-// Observe the matrix propagation already performed by visible actors, including falling buildings.
-class ShadowActor extends EntityGroup {
-  fog?: FogSubject;
-  constructor(private readonly moved: (actor: ShadowActor) => void) { super(); }
-  override updateMatrixWorld(force?: boolean): void {
-    const previous = this.matrixVersion;
-    super.updateMatrixWorld(force);
-    if (previous !== this.matrixVersion && this.fog?.state === FogState.VISIBLE) this.moved(this);
-  }
-}
+const parchment = new THREE.Color('#f9edc8');
+const neutralRing = new THREE.Color('#e4c281'), unitRing = new THREE.Color('#f4d48a'), hoverRingColor = new THREE.Color(0xc4d0b0);
+const teamRings = TEAM_COLORS.map(color => new THREE.Color(color).lerp(parchment, .55));
 
 export class WorldRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -93,6 +86,12 @@ export class WorldRenderer {
   private readonly soundPoint = new THREE.Vector3();
   private readonly flareColor = new THREE.Color();
   private readonly budget = new RenderBudget();
+  private readonly deferred = new DeferredVisuals();
+  private readonly prepareStream = (old: EntityVisualNode) => {
+    const e = old.entity, registration = { activate: () => {} };
+    const node = this.createNode(e, old.factionColorIndex, e.x / MILLI_TILE, e.y / MILLI_TILE, registration);
+    return { node, activate: registration.activate, ready: this.post.prepareStream(node.root), cancel: () => this.releaseNode(node) };
+  };
   private readonly entityFrame: EntityFrame;
   private readonly lighting: BattleLighting;
   private readonly turrets: TurretVisuals;
@@ -124,7 +123,6 @@ export class WorldRenderer {
   private previewOrder: string | null = null;
   private culledGeneration = -1;
   private hoveredEntityId: EntityId | null = null;
-  private readonly markedSelection: EntityId[] = [];
   private lastFrameStart?: number;
   private readonly shadowMoved = (actor: ShadowActor) => {
     if (!actor.retiring || this.playbackSpeed > 0) this.lighting.invalidateShadows();
@@ -296,112 +294,8 @@ export class WorldRenderer {
     this.vfx.syncProjectiles(snapshot, this.projectileImpact, this.terrain.getWaterHeightAtWorld);
     this.combatJuice.sync(snapshot);
 
-    for (const incoming of snapshot.entities) {
-      const wx = incoming.x / MILLI_TILE;
-      const wz = incoming.y / MILLI_TILE;
-      const tile = Math.floor(wz) * snapshot.mapWidth + Math.floor(wx);
-      const inSight = snapshot.fogGrid[tile] === FogState.VISIBLE;
-      let node = this.entityNodes.get(incoming.id);
-      // Keep the last observed age and allegiance when a building or sacred site enters memory.
-      const e = !inSight && node && (incoming.kind === 'building' || incoming.defId === 'sacred_site') && incoming.ownerId !== snapshot.viewerPlayerId
-        ? node.entity : incoming;
-      const owner = e.sacredOwnerId ?? e.waystationOwnerId ?? e.ownerId;
-      const index = this.index.players.get(owner)?.colorIndex;
-      const color = index === undefined ? undefined : THREE.MathUtils.euclideanModulo(index, TEAM_COLORS.length);
-      const replaced = !node || node.factionColorIndex !== color || needsModelSwap(this.assets, node, e);
-      let priorTier: number | undefined;
-      if (!node || replaced) {
-        if (node) {
-          if (node.entity.ownerId === e.ownerId && node.entity.defId === e.defId) priorTier = node.evolution?.observedTier;
-          this.fieldRings.remove(e.id);
-          this.atmosphere.removeBuilding(e.id);
-          this.reflections.untrack(node.fog);
-          this.releaseNode(node);
-        }
-        node = this.createNode(e, color, wx, wz);
-        this.entityNodes.set(e.id, node);
-        this.scene.add(node.root);
-        this.ambience.track(node);
-      }
-      node.seen = this.index.generation;
-
-      const wy = node.building ? node.root.position.y
-        : node.waterborne ? this.terrain.getWaterHeightAtWorld(wx, wz) : this.terrain.getHeightAtWorld(wx, wz);
-      const wasVisible = node.fog.state === FogState.VISIBLE;
-      if (node.inView && wasVisible !== inSight) this.lighting.invalidateShadows();
-      node.fog.tileIndex = tile;
-      this.sceneryFog.update(node.fog, snapshot.fogGrid);
-      if (node.fog.state === FogState.UNEXPLORED) node.root.visible = false;
-
-      const visible = node.fog.state === FogState.VISIBLE;
-      if (visible && e.kind === 'resource') this.naturalGround.harvest(e);
-      if (visible && !wasVisible && isTreeResource(e.defId) && !e.resourceFelled)
-        this.atmosphere.shadeWoodland(wx, wz, Math.min(2.2, node.cullRadius));
-      const previous = node.entity;
-      const amount = previous.carryAmount ?? 0;
-      if (visible && e.ownerId === this.viewerPlayerId && previous.action === 'returning' && amount > 0 && !e.carryAmount && previous.carryType) {
-        const meta = RESOURCE_LABEL_META[previous.carryType];
-        this.vfx.spawnFloatingLabel(wx, wy + 1.1, wz, `+${amount} ${meta.zh}`, meta.color, 'deposit');
-        this.onDepositFeedback?.(previous.carryType, amount);
-      }
-      if (wasVisible && visible && (e.kind !== 'resource' || node.motion.isAnimal && !e.resourceFelled) && e.hp < previous.hp && e.hp > 0) {
-        node.surface.hit();
-        node.motion.flinch(THREE.MathUtils.clamp(.45 + 2 * (previous.hp - e.hp) / e.maxHp, .45, 1.15));
-        const radius = Math.max(0.85, (e.footprintTilesX ?? 1) / 2, (e.footprintTilesY ?? 1) / 2);
-        if (!this.index.hasImpact(wx, wz, radius)) {
-          this.vfx.spawnCombatHit(wx, wy + Math.min(0.65, node.modelHeight / 2), wz, 'sword');
-          this.onCombatHitFeedback?.('sword');
-        }
-      }
-      if (e.action === 'trading' && visible) {
-        if (this.index.tradeStop(node, e, this.registry)) this.vfx.spawnTradeCoins(wx, wy + .35, wz);
-      }
-      else if (previous.action === 'trading' && e.action !== 'trading') {
-        node.tradeHome = undefined;
-        node.tradeOnReturn = false;
-      }
-      node.entity = e;
-      if (node.resource) {
-        const firstCut = visible && wasVisible && e.resourceFelled && !node.resource.isFelled;
-        const worker = firstCut ? snapshot.entities.find(actor =>
-          actor.action === 'gathering' && actor.interactTargetId === e.id) : undefined;
-        if (node.resource.sync(e, visible, worker)) node.root.invalidateMatrix();
-      }
-      if (node.building?.sync(e, visible, this.viewerPlayerId)) node.root.invalidateMatrix();
-      if (node.inView && node.villager?.sync(e, visible)) node.root.invalidateMatrix();
-      const refitted = node.evolution?.sync(e, visible, e.ownerId === snapshot.viewerPlayerId, priorTier);
-      syncWoodland(node, e, snapshot, this.index.players, visible, this.vfx);
-      const turretMoved = this.turrets.sync(node, e, snapshot, fresh);
-      if (refitted || turretMoved || e.kind === 'resource' && (previous.facingMilliDeg !== e.facingMilliDeg || previous.resourceFelled !== e.resourceFelled)) {
-        node.root.invalidateMatrix();
-      }
-      if (refitted || replaced) {
-        if (!replaced) this.reflections.untrack(node.fog);
-        this.reflections.track(node.fog);
-        this.walls.track(node);
-      }
-
-      const dx = e.mountedOnWallId === undefined ? wx - node.targetPos.x : 0;
-      const dz = e.mountedOnWallId === undefined ? wz - node.targetPos.z : 0;
-      node.motion.sync(e, dx, dz, ticks, node.resource?.isFelled, visible && (replaced || node.inView));
-      node.prevPos.copy(node.root.visible ? node.root.position : node.targetPos);
-      node.targetPos.set(wx, wy, wz);
-      if (!node.root.visible && !node.building && !node.root.position.equals(node.targetPos)) {
-        node.root.position.copy(node.targetPos);
-        node.root.invalidateMatrix();
-      }
-
-      const isSelected = selectedIds.has(e.id);
-      this.wallArchers.observe(node);
-      if (e.defId === 'sacred_site') {
-        const index = e.sacredOwnerId === undefined ? undefined : this.index.players.get(e.sacredOwnerId)?.colorIndex;
-        const color = index === undefined ? undefined : TEAM_COLORS[((index % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length];
-        if (visible) this.fieldRings.sacred(e.id, wx, wz, color);
-        else this.fieldRings.remove(e.id);
-      } else this.updateInfluence(node, isSelected);
-      node.selectionRing.visible = isSelected;
-      if (this.hoveredEntityId === e.id) this.entityFrame.showHover(node, this.rings, this.viewerPlayerId, this.index.players);
-    }
+    this.deferred.begin(snapshot, selectedIds);
+    for (const e of snapshot.entities) this.syncEntity(e, snapshot, selectedIds, ticks, fresh, false);
 
     for (const event of snapshot.events) {
       if (fresh && event.type === 'entity_died' && snapshot.detonatedIds?.has(event.entityId))
@@ -471,14 +365,120 @@ export class WorldRenderer {
     this.vfx.syncTactics(snapshot, this.entityNodes, this.terrain.getWaterHeightAtWorld);
     this.abilityFx.sync(snapshot, this.entityNodes);
     this.rally.sync(selectedIds, this.entityNodes, this.viewerPlayerId, this.index.players);
-    this.rememberSelection(selectedIds);
+    this.entityFrame.rememberSelection(selectedIds);
   }
 
-  private rememberSelection(ids: ReadonlySet<EntityId>): void {
-    let i = 0;
-    for (const id of ids) this.markedSelection[i++] = id;
-    this.markedSelection.length = i;
-  }
+  private readonly syncEntity = (incoming: EntityRenderState, snapshot: ClientBattleSnapshot,
+    selectedIds: ReadonlySet<EntityId>, ticks: number, fresh: boolean, queued: boolean): void => {
+    const wx = incoming.x / MILLI_TILE;
+    const wz = incoming.y / MILLI_TILE;
+    const tile = Math.floor(wz) * snapshot.mapWidth + Math.floor(wx);
+    const inSight = snapshot.fogGrid[tile] === FogState.VISIBLE;
+    let node = this.entityNodes.get(incoming.id);
+    if (!node && !queued && !inSight && !selectedIds.has(incoming.id) && (snapshot.fogGrid[tile] === FogState.UNEXPLORED ||
+        this.deferred.defer(incoming, wx, this.terrain.getHeightAtWorld(wx, wz), wz, this.budget))) return;
+    // Keep the last observed age and allegiance when a building or sacred site enters memory.
+    const e = !inSight && node && (incoming.kind === 'building' || incoming.defId === 'sacred_site') && incoming.ownerId !== snapshot.viewerPlayerId
+      ? node.entity : incoming;
+    const owner = e.sacredOwnerId ?? e.waystationOwnerId ?? e.ownerId;
+    const index = this.index.players.get(owner)?.colorIndex;
+    const color = index === undefined ? undefined : THREE.MathUtils.euclideanModulo(index, TEAM_COLORS.length);
+    if (node && node.entity.age !== e.age) this.deferred.watch(node, this.assets, e);
+    const replaced = queued || !node || node.factionColorIndex !== color || needsModelSwap(this.assets, node, e);
+    let priorTier: number | undefined;
+    if (!node || replaced) {
+      if (node) {
+        if (node.entity.ownerId === e.ownerId && node.entity.defId === e.defId) priorTier = node.evolution?.observedTier;
+        this.fieldRings.remove(e.id);
+        this.atmosphere.removeBuilding(e.id);
+        this.reflections.untrack(node.fog);
+        this.releaseNode(node);
+      }
+      node = this.deferred.takeReplacement() ?? this.createNode(e, color, wx, wz);
+      this.entityNodes.set(e.id, node);
+      this.deferred.watch(node, this.assets);
+      this.scene.add(node.root);
+      this.ambience.track(node);
+    }
+    node.seen = this.index.generation;
+
+    const wy = node.building ? node.root.position.y
+      : node.waterborne ? this.terrain.getWaterHeightAtWorld(wx, wz) : this.terrain.getHeightAtWorld(wx, wz);
+    const wasVisible = node.fog.state === FogState.VISIBLE;
+    if (node.inView && wasVisible !== inSight) this.lighting.invalidateShadows();
+    node.fog.tileIndex = tile;
+    this.sceneryFog.update(node.fog, snapshot.fogGrid);
+    if (node.fog.state === FogState.UNEXPLORED) node.root.visible = false;
+
+    const visible = node.fog.state === FogState.VISIBLE;
+    if (visible && e.kind === 'resource') this.naturalGround.harvest(e);
+    if (visible && !wasVisible && isTreeResource(e.defId) && !e.resourceFelled)
+      this.atmosphere.shadeWoodland(wx, wz, Math.min(2.2, node.cullRadius));
+    const previous = node.entity;
+    const amount = previous.carryAmount ?? 0;
+    if (visible && e.ownerId === this.viewerPlayerId && previous.action === 'returning' && amount > 0 && !e.carryAmount && previous.carryType) {
+      const meta = RESOURCE_LABEL_META[previous.carryType];
+      this.vfx.spawnFloatingLabel(wx, wy + 1.1, wz, `+${amount} ${meta.zh}`, meta.color, 'deposit');
+      this.onDepositFeedback?.(previous.carryType, amount);
+    }
+    if (wasVisible && visible && (e.kind !== 'resource' || node.motion.isAnimal && !e.resourceFelled) && e.hp < previous.hp && e.hp > 0) {
+      node.surface.hit();
+      node.motion.flinch(THREE.MathUtils.clamp(.45 + 2 * (previous.hp - e.hp) / e.maxHp, .45, 1.15));
+      const radius = Math.max(0.85, (e.footprintTilesX ?? 1) / 2, (e.footprintTilesY ?? 1) / 2);
+      if (!this.index.hasImpact(wx, wz, radius)) {
+        this.vfx.spawnCombatHit(wx, wy + Math.min(0.65, node.modelHeight / 2), wz, 'sword');
+        this.onCombatHitFeedback?.('sword');
+      }
+    }
+    if (e.action === 'trading' && visible) {
+      if (this.index.tradeStop(node, e, this.registry)) this.vfx.spawnTradeCoins(wx, wy + .35, wz);
+    }
+    else if (previous.action === 'trading' && e.action !== 'trading') {
+      node.tradeHome = undefined;
+      node.tradeOnReturn = false;
+    }
+    node.entity = e;
+    if (node.resource) {
+      const firstCut = visible && wasVisible && e.resourceFelled && !node.resource.isFelled;
+      const worker = firstCut ? snapshot.entities.find(actor =>
+        actor.action === 'gathering' && actor.interactTargetId === e.id) : undefined;
+      if (node.resource.sync(e, visible, worker)) node.root.invalidateMatrix();
+    }
+    if (node.building?.sync(e, visible, this.viewerPlayerId)) node.root.invalidateMatrix();
+    if (node.inView && node.villager?.sync(e, visible)) node.root.invalidateMatrix();
+    const refitted = node.evolution?.sync(e, visible, e.ownerId === snapshot.viewerPlayerId, priorTier);
+    syncWoodland(node, e, snapshot, this.index.players, visible, this.vfx);
+    const turretMoved = this.turrets.sync(node, e, snapshot, fresh);
+    if (refitted || turretMoved || e.kind === 'resource' && (previous.facingMilliDeg !== e.facingMilliDeg || previous.resourceFelled !== e.resourceFelled)) {
+      node.root.invalidateMatrix();
+    }
+    if (refitted || replaced) {
+      if (!replaced) this.reflections.untrack(node.fog);
+      this.reflections.track(node.fog);
+      this.walls.track(node);
+    }
+
+    const dx = e.mountedOnWallId === undefined ? wx - node.targetPos.x : 0;
+    const dz = e.mountedOnWallId === undefined ? wz - node.targetPos.z : 0;
+    node.motion.sync(e, dx, dz, ticks, node.resource?.isFelled, visible && (replaced || node.inView));
+    node.prevPos.copy(node.root.visible ? node.root.position : node.targetPos);
+    node.targetPos.set(wx, wy, wz);
+    if (!node.root.visible && !node.building && !node.root.position.equals(node.targetPos)) {
+      node.root.position.copy(node.targetPos);
+      node.root.invalidateMatrix();
+    }
+
+    const isSelected = selectedIds.has(e.id);
+    this.wallArchers.observe(node);
+    if (e.defId === 'sacred_site') {
+      const index = e.sacredOwnerId === undefined ? undefined : this.index.players.get(e.sacredOwnerId)?.colorIndex;
+      const color = index === undefined ? undefined : TEAM_COLORS[((index % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length];
+      if (visible) this.fieldRings.sacred(e.id, wx, wz, color);
+      else this.fieldRings.remove(e.id);
+    } else this.updateInfluence(node, isSelected);
+    node.selectionRing.visible = isSelected;
+    if (this.hoveredEntityId === e.id) this.entityFrame.showHover(node, this.rings, this.viewerPlayerId, this.index.players);
+  };
 
   private readonly projectileImpact = (x: number, z: number, kind: 'arrow' | 'siege' | 'cannonball' | 'fire_stream'): void => {
     this.index.impacts.push(x, z);
@@ -520,6 +520,7 @@ export class WorldRenderer {
 
   private releaseNode(node: EntityVisualNode): void {
     if (node.root.visible && node.fog.state === FogState.VISIBLE) this.lighting.invalidateShadows();
+    this.deferred.forget(node);
     this.turrets.release(node);
     this.naval.remove(node.root);
     this.unitRings.remove(node.root);
@@ -540,7 +541,8 @@ export class WorldRenderer {
     node.root.removeFromParent();
   }
 
-  private createNode(entity: EntityRenderState, factionColorIndex: number | undefined, wx: number, wz: number): EntityVisualNode {
+  private createNode(entity: EntityRenderState, factionColorIndex: number | undefined, wx: number, wz: number,
+    registration?: { activate: () => void }): EntityVisualNode {
     const root = new ShadowActor(this.shadowMoved);
     const def = this.registry.entities.get(entity.defId);
     const kind = navalKind(def?.tags);
@@ -556,13 +558,7 @@ export class WorldRenderer {
       const w = entity.footprintTilesX ?? 1, h = entity.footprintTilesY ?? 1;
       model.rotation.y = this.buildGhost.gateYaw(Math.floor(wx - w / 2), Math.floor(wz - h / 2), w, h, entity.ownerId);
     }
-    const cached: THREE.Box3 | undefined = model.userData.cachedBounds;
-    const modelBounds = cached ?? new THREE.Box3().setFromObject(model);
-    const wrapper = originalChild?.parent; // Resource variety turns the silhouette inside the scaled model.
-    if (cached && wrapper && wrapper !== model && wrapper.parent === model) {
-      wrapper.updateMatrix();
-      modelBounds.applyMatrix4(new THREE.Matrix4().copy(model.matrix).invert().premultiply(wrapper.matrix).premultiply(model.matrix));
-    }
+    const modelBounds = this.budget.modelBounds(model, originalChild);
     // Cull bound actors as a whole so their moving limbs and shadows stay together.
     model.traverse(part => { if (isModelSkin(part)) part.frustumCulled = false; });
     root.add(model);
@@ -575,17 +571,13 @@ export class WorldRenderer {
           ? 0.62
           : Math.max(0.45, (entity.radiusMilli ?? 300) / MILLI_TILE + 0.16);
 
-    const ringColor =
-      entity.ownerId >= 0
-        ? new THREE.Color(TEAM_COLORS[colorIndex] ?? '#e4c281').lerp(new THREE.Color('#f9edc8'), 0.55)
-        : new THREE.Color('#e4c281');
-    const selectionRing = this.rings.create(ringRadius, entity.kind === 'unit' ? new THREE.Color('#f4d48a') : ringColor, false, waterborne);
-    const hoverRing = this.rings.create(ringRadius, new THREE.Color(0xc4d0b0), true, waterborne);
+    const color = entity.kind === 'unit' ? unitRing : entity.ownerId >= 0 ? teamRings[colorIndex] ?? neutralRing : neutralRing;
+    const selectionRing = this.rings.create(ringRadius, color, false, waterborne);
+    const hoverRing = this.rings.create(ringRadius, hoverRingColor, true, waterborne);
     const groundMarks = new THREE.Group();
     const bed = entity.kind === 'resource' && this.naturalGround.add(entity.id, entity.defId, wx, wz,
       modelBounds.max.x-modelBounds.min.x, modelBounds.max.z-modelBounds.min.z);
     const contactShadow = !bed && !waterborne && entity.kind !== 'building' ? this.rings.createContactShadow(ringRadius) : undefined;
-    if (contactShadow) this.contacts.add(root, groundMarks, contactShadow);
     groundMarks.add(selectionRing, hoverRing);
     root.add(groundMarks);
     if (waterborne) this.groundNormal.copy(this.up);
@@ -600,11 +592,7 @@ export class WorldRenderer {
     const foundation = entity.kind === 'building' ? this.foundations.place(entity, root, model, groundMarks, this.terrain, placement) : undefined;
     const fog = this.sceneryFog.track(foundation?.group ?? model, -1);
     root.fog = fog;
-    if (foundation && placement !== 'coastal') {
-      this.foundations.blend(fog, foundation.base, root.position.y, this.terrain);
-      const lightWear = def?.tags.some(tag => tag === 'farm' || tag === 'wall' || tag === 'gate') ?? false;
-      this.atmosphere.addBuilding(entity.id, groundMarks, foundation.base, lightWear);
-    }
+    if (foundation && placement !== 'coastal') this.foundations.blend(fog, foundation.base, root.position.y, this.terrain);
     this.post.tagModel(model, entity, fog);
     const surface = new ScenerySurface(fog, this.surfaceMaterials);
     const resource = ResourceVisual.supports(entity.defId)
@@ -624,12 +612,18 @@ export class WorldRenderer {
       get currentYaw() { return motion.currentYaw; },
       workFxTimer: 0.2 + ((entity.id * 0.23) % 0.6),
     };
-    if (kind) this.naval.track(node, kind, modelBounds);
-    if ((entity.kind === 'unit' && factionColorIndex !== undefined) || def?.wildlifeBehavior) {
-      const large = def?.tags.includes('siege') || def?.tags.includes('cavalry') || def?.tags.includes('trade');
-      this.unitRings.track(node, waterborne ? ringRadius : THREE.MathUtils.clamp(Math.max(ringRadius, cullRadius * .76), .44, large ? 1.18 : .61), waterborne);
-    }
-    this.pennants.track(node, def);
+    const activate = () => {
+      if (foundation && placement !== 'coastal') this.atmosphere.addBuilding(entity.id, groundMarks,
+        foundation.base, def?.tags.some(tag => tag === 'farm' || tag === 'wall' || tag === 'gate') ?? false);
+      if (contactShadow) this.contacts.add(root, groundMarks, contactShadow);
+      if (kind) this.naval.track(node, kind, modelBounds);
+      if ((entity.kind === 'unit' && factionColorIndex !== undefined) || def?.wildlifeBehavior) {
+        const large = def?.tags.includes('siege') || def?.tags.includes('cavalry') || def?.tags.includes('trade');
+        this.unitRings.track(node, waterborne ? ringRadius : THREE.MathUtils.clamp(Math.max(ringRadius, cullRadius * .76), .44, large ? 1.18 : .61), waterborne);
+      }
+      this.pennants.track(node, def);
+    };
+    if (registration) registration.activate = activate; else activate();
     return node;
   }
 
@@ -643,9 +637,9 @@ export class WorldRenderer {
     selectedIds: ReadonlySet<EntityId>, hoverBadge?: HoverBadgeInfo | null): void {
     // Snapshots initialize new nodes and setHoveredEntity handles cursor changes.
     // Between snapshots only selection edits can change the remaining markers.
-    let selectionChanged = this.markedSelection.length !== selectedIds.size;
-    for (let i = 0; i < this.markedSelection.length; i++) {
-      const id = this.markedSelection[i]!;
+    const previous = this.entityFrame.markedSelection;
+    let selectionChanged = previous.length !== selectedIds.size;
+    for (const id of previous) {
       if (selectedIds.has(id)) continue;
       selectionChanged = true;
       const node = this.entityNodes.get(id);
@@ -662,7 +656,7 @@ export class WorldRenderer {
         node.hoverRing.visible = false;
         this.updateInfluence(node, true);
       }
-      this.rememberSelection(selectedIds);
+      this.entityFrame.rememberSelection(selectedIds);
       this.rally.sync(selectedIds, this.entityNodes, this.viewerPlayerId, this.index.players);
       this.queuePaths.select(selectedIds);
     }
@@ -722,12 +716,13 @@ export class WorldRenderer {
     fogPaletteUniforms.uFogTime.value = (fogPaletteUniforms.uFogTime.value + frameDt) % 3600;
     this.terrain.stepFog(frameDt);
     // An animated fog texture needs uploading, but only a new sight grid changes culling.
-    const viewChanged = this.budget.update(this.cameraRig.camera, this.fogRevision);
+    const viewChanged = this.budget.update(this.cameraRig.camera, this.fogRevision, this.perf.tier > 0);
     if (viewChanged) this.terrain.updateView(this.cameraRig.camera);
     if (viewChanged && this.fogGrid) this.scenery.update(this.fogGrid, this.budget.frustum, this.fogRevision);
     if (this.fogGrid) this.naturalGround.update(this.fogGrid, this.budget.frustum, viewChanged);
     if (this.buildGhost.group.visible) this.buildGhost.frame(performance.now() * .001);
-    const cull = viewChanged || this.culledGeneration !== this.index.generation;
+    const added = this.deferred.drain(this.assets, this.syncEntity, this.prepareStream);
+    const cull = added || viewChanged || this.culledGeneration !== this.index.generation;
     this.culledGeneration = this.index.generation;
     this.seasons?.frame(frameDt, this.cameraRig);
     this.terrain.updateWater(this.elapsedSec);
@@ -736,7 +731,9 @@ export class WorldRenderer {
     const alpha = THREE.MathUtils.clamp((performance.now() - this.lastSnapshotTime) / this.snapshotIntervalMs, 0, 1);
     this.entityFrame.begin(alpha, this.elapsedSec, frameDt, gameDt, cull, this.seasons);
     for (const node of this.entityFrame.nodes(this.entityNodes)) {
+      const entered = !node.inView;
       if (this.entityFrame.update(node)) this.spawnFootstep(node);
+      if (entered && node.inView) this.deferred.entered(node, this.assets);
       if (gameDt > 0 && node.inView && node.fog.state === FogState.VISIBLE &&
           !node.waterborne && node.entity.kind === 'unit' && !node.isTranslating) this.updateWorkFx(node, gameDt);
     }
@@ -753,7 +750,8 @@ export class WorldRenderer {
     this.walls.frame(this.budget.frustum, viewChanged);
     this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001);
     this.post.render();
-    if (realDt < 1 / 40 && performance.now() - frameStart < 12) this.assets.warmupTextures?.(this.renderer, 4);
+    const deadline = this.budget.uploadDeadline(this.cameraRig.target, frameStart, Math.max(realDt, dtSec));
+    if (!added && deadline > performance.now()) this.assets.warmupTextures(this.renderer, 1, deadline);
   }
 
   updateFormationPreview(start?: { x: number; z: number }, end?: { x: number; z: number }, count?: number): void {
@@ -761,6 +759,7 @@ export class WorldRenderer {
   }
 
   dispose(): void {
+    this.assets.cancelPendingModels();
     this.unsubscribePreferences();
     for (const node of this.entityNodes.values()) this.releaseNode(node);
     this.entityNodes.clear();

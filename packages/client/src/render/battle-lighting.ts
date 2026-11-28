@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 import { installSoftShadowFilter } from './soft-shadows.js';
+import { withShadowProxies } from './shadow-proxy.js';
 
 export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 33, 25);
 export const BATTLE_SUN_COLOR = 0xffe7c4;
@@ -81,6 +82,7 @@ export class BattleLighting {
   private readonly paper = document.createElement('canvas');
   private readonly unsubscribe: () => void;
   private readonly environment: THREE.WebGLRenderTarget | null;
+  private readonly bindShadowProxies = () => withShadowProxies(this.renderer.shadowMap);
 
   constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGLRenderer) {
     this.paper.width = 640;
@@ -99,6 +101,8 @@ export class BattleLighting {
     const rim = new THREE.DirectionalLight(0xa9c8e8, 0.32);
     rim.position.set(30, 22, -38);
     this.sun.castShadow = true;
+    this.bindShadowProxies();
+    renderer.domElement?.addEventListener('webglcontextrestored', this.bindShadowProxies);
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
@@ -191,6 +195,7 @@ export class BattleLighting {
 
   dispose(): void {
     this.unsubscribe();
+    this.renderer.domElement?.removeEventListener('webglcontextrestored', this.bindShadowProxies);
     this.scene.environment = null;
     this.environment?.dispose();
     this.sun.shadow.dispose();

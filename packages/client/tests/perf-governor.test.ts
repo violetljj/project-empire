@@ -5,9 +5,13 @@ import { BattleLighting } from '../src/render/battle-lighting.js';
 import { PerfGovernor, QUALITY_PROFILES, resolveQualityProfile } from '../src/render/perf-governor.js';
 import { PostFx } from '../src/render/post-fx.js';
 import { RiverReflections } from '../src/render/river-reflections.js';
+import { DeferredVisuals, RenderBudget } from '../src/render/render-budget.js';
 import { fogPaletteUniforms } from '../src/render/scene-palette.js';
 import type { TerrainRig } from '../src/render/terrain-builder.js';
 import { WorldRenderer } from '../src/render/world-renderer.js';
+import type { AssetManager } from '../src/assets/asset-manager.js';
+import type { EntityVisualNode } from '../src/render/entity-visual-node.js';
+import type { ClientBattleSnapshot } from '../src/worker/sim.worker.js';
 
 vi.mock('../src/app/game-state.js', () => ({ game: {} }));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -17,6 +21,55 @@ function frames(perf: PerfGovernor, count: number, dt: number): number[] {
   for (let i = 0; i < count; i++) if (perf.sample(dt, true)) changes.push(perf.tier);
   return changes;
 }
+
+it('materializes at most two offscreen visuals per frame and discards stale entries on a newer snapshot', () => {
+  vi.stubGlobal('document', { getElementById: () => null });
+  vi.spyOn(performance, 'now').mockReturnValue(10);
+  const budget = new RenderBudget(), queue = new DeferredVisuals(), sync = vi.fn();
+  budget.update(new THREE.OrthographicCamera(-5, 5, 5, -5, .1, 30), 0);
+  const entities = Array.from({ length: 4 }, (_, i) => ({ id: i + 1, defId: 'archer', archStyle: 'generic',
+    age: 'dark', ownerId: 0, kind: 'unit', x: 0, y: 0, facingMilliDeg: 0, hp: 10, maxHp: 10, action: 'idle' } as const));
+  const assets = {} as AssetManager, selected = new Set<number>();
+  const snapshot = { entities } as unknown as ClientBattleSnapshot;
+  queue.begin(snapshot, selected);
+  expect(queue.defer(entities[0]!, 0, 0, -2, budget)).toBe(false);
+  for (const e of entities) expect(queue.defer(e, 100, 0, -2, budget)).toBe(true);
+  expect(queue.drain(assets, sync)).toBe(true);
+  expect(sync.mock.calls.map(call => call[0].id)).toEqual([1, 2]);
+  const fresh = { ...snapshot, entities: [entities[3]!] };
+  queue.begin(fresh, selected);
+  queue.defer(entities[3]!, 100, 0, -2, budget);
+  expect(queue.drain(assets, sync)).toBe(true);
+  expect(sync.mock.calls.map(call => call[0].id)).toEqual([1, 2, 4]);
+  expect(queue.drain(assets, sync)).toBe(false);
+});
+
+it('keeps the fallback live in a paused world until the streamed model and its shaders are ready', () => {
+  const node = { entity: { id: 8 }, model: new THREE.Group(), inView: true } as EntityVisualNode;
+  const snapshot = { entities: [node.entity] } as ClientBattleSnapshot, selected = new Set([8]);
+  const source = { modelRevision: 0, requestEntityModel: () => true, prioritizeModelTextures: vi.fn(),
+    isStreamReplacementReady: vi.fn<() => boolean>().mockReturnValue(false) };
+  const assets = source as unknown as AssetManager, queue = new DeferredVisuals();
+  const staged = { node: { ...node }, activate: vi.fn(), cancel: vi.fn(), ready: vi.fn<() => boolean>().mockReturnValue(false) };
+  const prepare = vi.fn(() => staged), sync = vi.fn(() => expect(queue.takeReplacement()).toBe(staged.node));
+  queue.begin(snapshot, selected);
+  queue.watch(node, assets);
+  expect(source.prioritizeModelTextures).toHaveBeenCalledWith(node.model);
+  expect(queue.drain(assets, sync)).toBe(false);
+  expect(queue.drain(assets, sync)).toBe(false);
+  expect(source.isStreamReplacementReady).toHaveBeenCalledTimes(1);
+  source.modelRevision++;
+  source.isStreamReplacementReady.mockReturnValue(true);
+  expect(queue.drain(assets, sync, prepare)).toBe(true);
+  expect(queue.drain(assets, sync, prepare)).toBe(false);
+  expect(sync).not.toHaveBeenCalled();
+  staged.ready.mockReturnValue(true);
+  expect(queue.drain(assets, sync, prepare)).toBe(true);
+  expect(staged.activate).toHaveBeenCalledOnce();
+  expect(staged.cancel).not.toHaveBeenCalled();
+  expect(sync).toHaveBeenCalledWith(node.entity, snapshot, selected, 1, false, true);
+  expect(queue.drain(assets, sync)).toBe(false);
+});
 
 it('holds full quality at 75 fps and ignores an isolated stall or inactive frames', () => {
   const perf = new PerfGovernor();
@@ -110,7 +163,7 @@ it('holds shadow coverage during a continuous four-tile pan and a long static in
 it('retains HDR, MSAA, bloom and river targets and the live shadow map across relief and recovery', () => {
   let now = 0;
   vi.spyOn(performance, 'now').mockImplementation(() => now);
-  vi.stubGlobal('document', { hidden: false });
+  vi.stubGlobal('document', { hidden: false, getElementById: () => null });
   const previousFogTime = fogPaletteUniforms.uFogTime.value;
   let target: THREE.WebGLRenderTarget | null = null;
   const draws: (THREE.WebGLRenderTarget | null)[] = [];
@@ -127,15 +180,16 @@ it('retains HDR, MSAA, bloom and river targets and the live shadow map across re
   sun.castShadow = true; scene.add(sun);
   const post = new PostFx(renderer, scene, camera, new THREE.Vector3(), fog, { value: true });
   const uniforms = { uBankReflection: { value: null }, uReflectionProjection: { value: null }, uReflectionStrength: { value: 0 } };
-  const terrain = { setLowDetail() {}, stepFog() {}, updateWater() {},
+  const terrain = { setLowDetail() {}, stepFog() {}, updateWater() {}, updateView() {},
     waterMesh: { material: { uniforms } }, fogTexture: fog } as unknown as TerrainRig;
   const reflections = new RiverReflections({ width: 1, height: 1, terrain: ['grass'] } as MapDocument, terrain);
   const perf = new PerfGovernor();
   // Run the real frame loop on an empty field; only the GL driver and unrelated scene systems are stubs.
   const effects = { update() {}, frame() {}, applyQuality() {} };
+  const warmupTextures = vi.fn(), targetPoint = new THREE.Vector3();
   const world: WorldRenderer = Object.assign(Object.create(WorldRenderer.prototype), {
-    scene, renderer, activeQuality: 'high', perf, post, terrain, reflections, assets: {},
-    cameraRig: { ...effects, camera, target: new THREE.Vector3() }, budget: { update: () => false, modalOpen: false },
+    scene, renderer, activeQuality: 'high', perf, post, terrain, reflections, assets: { warmupTextures },
+    cameraRig: { ...effects, camera, target: targetPoint }, budget: new RenderBudget(), deferred: new DeferredVisuals(),
     lighting: { frame() {}, setShadowConfig() {} }, entityFrame: { begin() {}, nodes: () => [] },
     index: { generation: 0 }, buildGhost: { group: { visible: false } }, playbackSpeed: 1,
     pendingFrameTime: 0, pendingGameTime: 0, elapsedSec: 0, lastSnapshotTime: 0, snapshotIntervalMs: 50,
@@ -192,6 +246,21 @@ it('retains HDR, MSAA, bloom and river targets and the live shadow map across re
     expect(renderer.compile).not.toHaveBeenCalled();
     expect(resized).not.toHaveBeenCalled();
     expect(disposed).not.toHaveBeenCalled();
+    // Feed the same frame loop fast idle frames, a slow frame, camera movement and CPU contention.
+    warmupTextures.mockClear();
+    now += 8; world.renderFrame(.008);
+    expect(warmupTextures).toHaveBeenCalledOnce();
+    const [recipient, count, deadline] = warmupTextures.mock.calls[0]!;
+    expect(recipient).toBe(renderer);
+    expect(count).toBe(1);
+    expect(deadline - now).toBeGreaterThan(0);
+    expect(deadline - now).toBeLessThan(1.5);
+    now += 18; world.renderFrame(.018);
+    targetPoint.x += .25;
+    now += 8; world.renderFrame(.008);
+    vi.spyOn(post, 'render').mockImplementationOnce(() => { now += 9; });
+    now += 8; world.renderFrame(.008);
+    expect(warmupTextures).toHaveBeenCalledOnce();
   } finally {
     fogPaletteUniforms.uFogTime.value = previousFogTime;
     post.dispose(); reflections.dispose(); shadow.dispose(); fog.dispose();

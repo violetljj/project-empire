@@ -485,20 +485,41 @@ export class PostFx {
     this.compilePass(object, this.scene, beauty);
   }
 
-  private compilePass(object: THREE.Object3D, scene: THREE.Scene, target: THREE.WebGLRenderTarget | null): void {
+  /** Link the incoming model with the battlefield light, fog and HDR variants while its fallback stays live. */
+  prepareStream(model: THREE.Object3D): () => boolean {
+    const gl = this.renderer.getContext(), parallel = gl.getExtension('KHR_parallel_shader_compile');
+    if (!parallel) return () => true;
+    const materials = this.compilePass(model, this.scene, this.composerEnabled && this.composer ? this.composer.readBuffer : null);
+    const programs = new Set<THREE.WebGLProgram>();
+    for (const mat of materials) {
+      const props = this.renderer.properties.get(mat) as { currentProgram?: THREE.WebGLProgram };
+      if (props.currentProgram) programs.add(props.currentProgram);
+    }
+    return () => {
+      for (const program of programs) {
+        if (program.program && !gl.getProgramParameter(program.program, parallel.COMPLETION_STATUS_KHR)) return false;
+        programs.delete(program);
+      }
+      return true;
+    };
+  }
+
+  private compilePass(object: THREE.Object3D, scene: THREE.Scene, target: THREE.WebGLRenderTarget | null): Set<THREE.Material> {
     const renderer = this.renderer;
     const previous = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     const programs = renderer.info.programs, first = programs?.length ?? 0;
+    let materials: Set<THREE.Material>;
     try {
       if (previous !== target) renderer.setRenderTarget(target);
-      renderer.compile(object, this.camera, scene);
+      materials = renderer.compile(object, this.camera, scene);
     } finally {
       if (previous !== target) renderer.setRenderTarget(previous, face, mip);
     }
     if (programs && programs.length > first) {
       (this.linkedPrograms ??= new LinkedProgramWarmup(renderer.getContext())).enqueue(programs, first);
     }
+    return materials;
   }
 
   /** A blurred dialog presents live snapshots between full world draws. The HUD remains native. */

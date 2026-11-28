@@ -11,7 +11,7 @@ import { chooseBranch, chooseEdict, homeIncursion, PostureDirector, type Posture
 import { resourcePriorities } from './resource-priorities.js';
 import type { ImperialGovernance } from './imperial-governance.js';
 import { rankMilitary, trainedUnits } from './civ-production.js';
-import { extraMilitaryProducer, fieldingFirstWave } from './macro-expansion.js';
+import { boomingWorkerGoal, extraMilitaryProducer, fieldingFirstWave } from './macro-expansion.js';
 import { countdownStrategy, trainCountdownRelief } from './countdown-macro.js';
 import { additionalSignatureProject, signatureAnchor } from './civ-districts.js';
 import { capitalWorks } from './capital-works.js';
@@ -188,6 +188,7 @@ export class StrategicDirector {
       workerGoal = rules.targetWorkers + 4 * rank + (secondCenter ? 8 : 0);
     }
     if (treaty) workerGoal += rules.microDepth ? 10 : 4;
+    workerGoal = boomingWorkerGoal(frame, workerGoal);
     const ageWorkers = Math.min(workerGoal, rapid && rank >= 2 ? 4 : opening.ageWorkers + 4 * rank);
     let armyGoal = nextAge ? Math.max(opening.firstArmy, rules.attackSize) + 1 + rank * 4 +
       (posture === 'defend' ? 4 : posture === 'raid' ? 3 : 0) : rules.targetWorkers * 2;

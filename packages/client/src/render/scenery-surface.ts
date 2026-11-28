@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { EntitySurface } from './entity-death-fx.js';
+import { EntitySurface, surfaceOrigins } from './entity-death-fx.js';
 import type { FogSubject } from './scenery-fog.js';
 import type { SurfaceMaterialPool } from './surface-material-pool.js';
 
@@ -13,6 +13,7 @@ export class ScenerySurface extends EntitySurface {
   private hitHold = 0;
   private tintColor: THREE.Color = white;
   private clipPlane: THREE.Plane | null = null;
+  private readonly constructionDust = { value: 0 };
   private alpha = 1;
   private retiring = false;
 
@@ -30,6 +31,7 @@ export class ScenerySurface extends EntitySurface {
       // Evolution can replace or attach gear while its wearer is charred or flashing.
       next.setTint(this.tintColor);
       next.setClipPlane(this.clipPlane);
+      if (this.clipPlane) this.finishConstructionMaterials();
       if (this.hitHold > 0) { next.hit(); next.frame(.25 - this.hitHold); }
       next.fade(this.alpha);
     }
@@ -66,7 +68,46 @@ export class ScenerySurface extends EntitySurface {
     if (this.clipPlane === plane) return;
     this.clipPlane = plane;
     this.edit().setClipPlane(plane);
+    if (plane) this.finishConstructionMaterials();
     this.releaseIfIntact();
+  }
+
+  setConstructionProgress(progress: number): void {
+    this.constructionDust.value = 1 - THREE.MathUtils.smoothstep(progress, .58, 1);
+  }
+
+  // The clipping plane already owns both fog slots. Shade the textured albedo
+  // (including vertex paint); the GLB's baseColorFactor alone is often white.
+  private finishConstructionMaterials(): void {
+    const dust = this.constructionDust;
+    const slots = new Set<THREE.Material>();
+    for (const { lit, remembered } of this.fog.parts) {
+      for (const slot of [lit, remembered]) {
+        if (Array.isArray(slot)) slot.forEach(material => slots.add(material));
+        else slots.add(slot);
+      }
+    }
+    for (const material of slots) {
+      const source = surfaceOrigins.get(material);
+      if (!source || !(material instanceof THREE.MeshStandardMaterial)) continue;
+      material.customProgramCacheKey = () => source.customProgramCacheKey() + '/construction-dust';
+      material.onBeforeCompile = (shader, renderer) => {
+        source.onBeforeCompile(shader, renderer);
+        shader.uniforms.uConstructionDust = dust;
+        shader.fragmentShader = 'uniform float uConstructionDust;\n' + shader.fragmentShader
+          .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
+            float chalk = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722));
+            vec3 unfinished = mix(diffuseColor.rgb, vec3(chalk), .29) * vec3(.62, .52, .41);
+            diffuseColor.rgb = mix(diffuseColor.rgb, unfinished,
+              uConstructionDust * (.32 + .68 * smoothstep(.055, .6, chalk)));`)
+          .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+            roughnessFactor = mix(roughnessFactor, max(.89, roughnessFactor), uConstructionDust);
+            metalnessFactor *= 1. - .68 * uConstructionDust;`)
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            totalEmissiveRadiance *= 1. - .94 * uConstructionDust;`);
+      };
+      material.needsUpdate = true;
+    }
   }
 
   override fade(opacity: number): void {

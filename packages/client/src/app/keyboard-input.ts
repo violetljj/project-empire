@@ -1,17 +1,48 @@
 import { MILLI_TILE, type EntityRenderState } from '@empire/contracts';
 import { mountHotkeyHelp } from '../ui/hotkey-help-modal.js';
 import {
-  centerOnSelection, centerOnTownCenter, game, playSelectionSound, registry, setAttackMoveMode, showToast,
+  canvas, centerOnSelection, centerOnTownCenter, game, playSelectionSound, registry, setAttackMoveMode, showToast,
 } from './game-state.js';
+import { commitPatrol, pickingPatrol } from './command-panel.js';
 import { activeCommandHotkeys, invalidateCommands, renderControlGroupBar, toggleAutopilot, updateHud } from './hud-controller.js';
 import type { SessionController } from './session-controller.js';
 
 let idleCycleIdx = 0;
 let lastControlGroupPress = { num: -1, time: 0 };
 
+function describeControlGroup(ev: Event): void {
+  const button = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button[data-group]') : null;
+  const members = button && game.controlGroups.get(Number(button.dataset.group));
+  if (!button || !members || !game.latestSnapshot) return;
+  const ids = new Set(members);
+  const counts = new Map<string, number>();
+  for (const entity of game.latestSnapshot.entities) {
+    if (ids.has(entity.id)) counts.set(entity.defId, (counts.get(entity.defId) ?? 0) + 1);
+  }
+  const roster = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 2)
+    .map(([id, count]) => `${registry.getEntity(id).displayName} ×${count}`);
+  button.title = [`第 ${button.dataset.group} 编队 · ${ids.size} 个成员`, ...roster].join('，');
+  button.setAttribute('aria-label', button.title);
+}
+
 export function bindKeyboardInput(session: SessionController): void {
   const { devDrawer, lobbyModal, techTreeModal } = session;
   const showHelp = mountHotkeyHelp();
+  const pauseKey = [...document.querySelectorAll('#hotkey-help-modal dt')].find(dt => dt.textContent === 'P / Pause');
+  if (pauseKey?.nextElementSibling) pauseKey.nextElementSibling.textContent =
+    'P 让选中的军队巡逻往返一轮；未选军队或已暂停时切换暂停。Pause 始终切换暂停。';
+  const groups = document.getElementById('control-group-bar');
+  groups?.addEventListener('pointerover', describeControlGroup);
+  groups?.addEventListener('focusin', describeControlGroup);
+  canvas.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 || (ev.buttons & 6) || !pickingPatrol() || !game.world || session.atHome || session.isModalOpen()) return;
+    const target = game.world.cameraRig.screenToMilli(ev.clientX, ev.clientY, canvas.getBoundingClientRect());
+    if (commitPatrol(target)) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      updateHud();
+    }
+  }, { capture: true });
   window.addEventListener('keydown', (ev) => {
     const archiveKey = !ev.shiftKey && !ev.altKey && !ev.metaKey &&
       (ev.ctrlKey ? ev.code === 'KeyS' || ev.code === 'KeyL' : ev.code === 'F5' || ev.code === 'F8');
@@ -97,9 +128,17 @@ export function bindKeyboardInput(session: SessionController): void {
           if (!ev.repeat) session.togglePowerScoreboard();
           return;
         case 'KeyP':
+          ev.preventDefault();
+          if (!ev.repeat) {
+            const patrol = !session.paused && !game.readOnly && !game.matchEnded &&
+              game.latestSnapshot?.viewerPlayerId === game.localPlayerId && activeCommandHotkeys.get('KeyP');
+            if (patrol) patrol();
+            else session.togglePause();
+          }
+          return;
         case 'Pause':
           ev.preventDefault();
-          if (!ev.repeat && !game.multiplayer) session.togglePause();
+          if (!ev.repeat) session.togglePause();
           return;
         case 'Comma':
           ev.preventDefault();

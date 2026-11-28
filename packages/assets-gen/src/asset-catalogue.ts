@@ -325,6 +325,16 @@ export const catalogue = [
     building('market_west_europe_imperial', 'market', 3, 'imperial'),
     building('mill_castle', 'mill', 2, 'castle'),
     building('watch_tower_imperial', 'watch_tower', 1, 'imperial')),
+  ...from('gen_m20_cultural_military.py',
+    building('barracks_east_asia_feudal', 'barracks', 3, 'feudal'),
+    building('archery_range_east_asia_feudal', 'archery_range', 3, 'feudal'),
+    building('stable_east_asia_feudal', 'stable', 3, 'feudal'),
+    building('barracks_desert_oasis_feudal', 'barracks', 3, 'feudal'),
+    building('archery_range_desert_oasis_feudal', 'archery_range', 3, 'feudal'),
+    building('stable_desert_oasis_feudal', 'stable', 3, 'feudal'),
+    building('barracks_nordic_viking_feudal', 'barracks', 3, 'feudal'),
+    building('archery_range_steppe_nomad_feudal', 'archery_range', 3, 'feudal'),
+    building('stable_steppe_nomad_feudal', 'stable', 3, 'feudal')),
 ];
 
 const groupIds = (match: (m: ModelAssetEntry) => boolean) => catalogue.filter(r => match(r.model)).map(r => r.model.id);

@@ -1,5 +1,78 @@
-import { AGE_ORDER, type EntityDef } from '@empire/contracts';
-import type { AIFrame } from './ai-context.js';
+import { AGE_ORDER, SIM_TPS, type EntityDef, type ResourceBundle } from '@empire/contracts';
+import { resourceKeys, type AIFrame } from './ai-context.js';
+
+/** Use the capacity the player actually has; leave the majority of it to combat and support. */
+export function boomingWorkerGoal(frame: AIFrame, openingGoal: number): number {
+  if (!frame.rules.microDepth || (frame.view.age !== 'castle' && frame.view.age !== 'imperial')) return openingGoal;
+  const share = 34 + 2 * frame.rules.microDepth;
+  return Math.max(openingGoal, Math.floor(frame.view.populationCap * share / 100));
+}
+
+export function expansionCenter(frame: AIFrame, nextAgeCost?: ResourceBundle): EntityDef | undefined {
+  const { view, workers, home } = frame;
+  if (!home || workers.length === 0 || !frame.rules.microDepth || view.age === 'dark') return;
+  const center = frame.buildings.find(d => d.production?.canAdvanceAge);
+  if (!center?.cost || !frame.budget.canAfford(center.cost)) return;
+  const centers = frame.own.filter(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
+  if (!centers.length || centers.some(e => (e.constructionProgress ?? 1) < 1)) return;
+  if (view.visibleEnemies.some(e => frame.enemyDefs.get(e.defId)?.combat &&
+      (e.x - home.x) ** 2 + (e.y - home.y) ** 2 <= 10_000 ** 2)) return;
+  const cost = center.cost;
+  const cash = frame.budget.funds, food = frame.defs.get(workers[0]!.defId)?.cost?.food ?? 0;
+  const liquid = cash.food >= food * 8 && cash.wood >= cost.wood * 2;
+  let capacity = 2;
+  if (view.age !== 'feudal') {
+    if (workers.length >= (liquid ? 17 : 34)) capacity = 4;
+    else if (workers.length >= (liquid ? 11 : 21)) capacity = 3;
+  }
+  if (centers.length >= capacity || cash.food < food * centers.length) return;
+  if (view.age === 'feudal') {
+    const treaty = (view.treatyRemainingTicks ?? 0) > 30 * SIM_TPS;
+    if (treaty && workers.length >= 8 && resourceKeys.every(k => cash[k] >=
+        cost[k] + (nextAgeCost?.[k] ?? 0) + (k === 'food' ? 2 * food : 0))) return center;
+    const farmers = workers.filter(w => frame.harvestJob?.(w.id) === 'food').length;
+    const houseWood = frame.buildings.find(d => d.tags.includes('house'))?.cost?.wood ?? 0;
+    if (workers.length < 12 || farmers < 6 || cash.wood < cost.wood + 2 * houseWood || cash.food < 4 * food) return;
+    if (nextAgeCost && cash.food * 4 >= nextAgeCost.food * 3 &&
+        resourceKeys.some(k => cash[k] - cost[k] < nextAgeCost[k])) return;
+  }
+  return center;
+}
+
+/** PlayerView omits queues. Only count this seat's own paid military orders. */
+export class MilitaryOrders {
+  private readonly pending = new Map<number, { unit: EntityDef; until: number }>();
+
+  observe(frame: AIFrame): void {
+    for (const [id, job] of this.pending) if (frame.view.tick >= job.until) this.pending.delete(id);
+    for (const order of frame.budget.commands) {
+      if (order.type !== 'train') continue;
+      const unit = frame.defs.get(order.unitDefId);
+      if (unit?.combat && !unit.gatherer) this.pending.set(order.buildingId,
+        { unit, until: frame.view.tick + unit.trainTicks * order.count });
+    }
+  }
+
+  expansion(frame: AIFrame): EntityDef | undefined {
+    const { view, budget, workers } = frame;
+    if (!frame.rules.microDepth || (view.age !== 'castle' && view.age !== 'imperial') || workers.length < 16 ||
+        view.population + 2 >= view.populationCap || !resourceKeys.some(k => budget.funds[k] >= 900)) return;
+    const yards = frame.own.filter(e => {
+      const def = frame.defs.get(e.defId);
+      return def?.production?.trainableIds.some(id => frame.defs.get(id)?.tags.includes('military'));
+    });
+    if (yards.length >= Math.min(16, 3 + Math.floor(workers.length / 4)) ||
+        yards.some(yard => (yard.constructionProgress ?? 1) < 1)) return;
+    for (const yard of yards) {
+      const job = this.pending.get(yard.id), def = frame.defs.get(yard.defId)!;
+      if (!job || !def.cost || !job.unit.cost || frame.disabled.has(def.id) || frame.uniqueBuildings.has(def.id) ||
+          def.tags.includes('castle') || def.production?.canAdvanceAge) continue;
+      const siblings = yards.filter(e => e.defId === def.id);
+      if (siblings.length >= 4 || siblings.some(e => !this.pending.has(e.id))) continue;
+      if (resourceKeys.every(k => budget.funds[k] >= def.cost![k] + 2 * job.unit.cost![k])) return def;
+    }
+  }
+}
 
 /** Keep the castle and its first unique technology payable after a wonder starts. */
 export function wonderStoneReserve(frame: AIFrame): number {
@@ -30,12 +103,17 @@ export function extraMilitaryProducer(frame: AIFrame, ranked: readonly { def: En
   const stock = frame.budget.funds;
   const broadEconomy = rank >= AGE_ORDER.indexOf('castle') &&
     (stock.food + stock.wood + stock.gold >= 1800 || frame.workers.length >= 32);
-  const target = broadEconomy ? Math.min(8, Math.max(6, Math.ceil(frame.workers.length / 7))) :
+  const target = broadEconomy ? Math.min(14, Math.max(6, Math.ceil(frame.workers.length / 6))) :
     Math.min(4, Math.max(fieldingFirstWave(frame) ? 2 : rank, Math.floor(frame.workers.length / 8)));
-  if (!existing.length || existing.length >= target || existing.some(e => (e.constructionProgress ?? 1) < 1)) return;
+  if (!existing.length || existing.some(e => (e.constructionProgress ?? 1) < 1)) return;
   if (stock.food < 150 && stock.gold < 600) return;
-  // Signature districts contribute their training queue, but additional lines
-  // use repeatable yards and leave the civilization's district plan intact.
+  // A second siege line can maintain a battery while the main yards replace its escort.
+  if (broadEconomy && frame.army.length >= 30 && stock.wood >= 450 && stock.gold >= 400) {
+    const workshop = ranked.find(p => p.def.tags.includes('siege_production') && !frame.uniqueBuildings.has(p.def.id) &&
+      p.def.cost && frame.budget.canAfford(p.def.cost));
+    if (workshop && frame.own.filter(e => e.defId === workshop.def.id).length < 2) return workshop.def;
+  }
+  if (existing.length >= target) return;
   return lines.find(p => p.def.cost && !frame.uniqueBuildings.has(p.def.id) &&
     frame.budget.canAfford(p.def.cost))?.def;
 }

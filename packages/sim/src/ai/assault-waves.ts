@@ -53,7 +53,12 @@ export class AssaultWaves {
     const rally = waitingGun && memory.safeLeg(home, waitingGun) ? waitingGun : memory.safeLeg(home, forward) ? forward : home;
     const assembly = recruits.filter(u => sq(u, rally) <= 5300 ** 2 ||
       (sq(u, home) > 5200 ** 2 && sq(u, objective) < sq(home, objective)));
-    const targetSize = assaultSize(frame.view.age, frame.profile);
+    const opening = assaultSize(frame.view.age, frame.profile);
+    const late = frame.view.age === 'castle' || frame.view.age === 'imperial';
+    // Scale follow-up columns once the settlement can replace losses. Near the
+    // cap, send the army already mustered rather than wait for impossible reinforcements.
+    const massing = late && frame.workers.length >= 28 && force.length >= 40;
+    const targetSize = massing ? Math.min(100, Math.max(40, Math.floor(force.length * 2 / 3))) : opening;
     if (assembly.length >= 4) this.assemblingSince ??= frame.view.tick;
     else this.assemblingSince = undefined;
     // A stranded field army with no workers cannot replenish. It may raid a
@@ -72,7 +77,9 @@ export class AssaultWaves {
       const machines = column.filter(isSiege), engines = machines.length;
       const strength = column.length + machines.reduce((sum, gun) => sum + crewSize(gun.id), 0);
       const troops = column.length - engines;
-      const required = lastStand ? frame.rules.attackSize : targetSize;
+      const waited = this.assemblingSince !== undefined && frame.view.tick - this.assemblingSince >= 900;
+      const relieved = massing && (waited || frame.view.populationCap - frame.view.population < 3);
+      const required = lastStand ? frame.rules.attackSize : relieved ? Math.min(opening, targetSize) : targetSize;
       const siegeOpening = engines && troops >= 4 && this.assemblingSince !== undefined &&
         frame.view.tick - this.assemblingSince >= 900 && troops >= 2 * defenders;
       if (!(engines && troops >= 2 && !frame.workers.length) && !siegeOpening && strength < required) continue;

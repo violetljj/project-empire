@@ -5,6 +5,7 @@ import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { MinimapRenderer } from '../render/minimap.js';
 import { WorldRenderer } from '../render/world-renderer.js';
 import { DevDrawer } from '../ui/dev-drawer.js';
+import { AdvisorGuide } from '../ui/advisor-guide.js';
 import { closeAgeBranchModal } from '../ui/age-branch-modal.js';
 import { DiplomacyModal } from '../ui/diplomacy-modal.js';
 import { PostmatchModal } from '../ui/postmatch-modal.js';
@@ -136,6 +137,7 @@ function debugOverlaysEnabled(options: ReturnType<DevDrawer['getOverlayOptions']
 
 export class SessionController {
   readonly underAttack = new UnderAttackTracker();
+  private readonly advisor = new AdvisorGuide(game, registry);
   private currentMatchConfig = restoreSkirmishConfig(registry);
   private readonly home: HomeScreen;
   private readonly curtain = new LoadingCurtain();
@@ -208,12 +210,8 @@ export class SessionController {
     this.syncObserver();
   });
 
-  readonly lobbyModal = new SkirmishLobbyModal(
-    registry,
-    this.currentMatchConfig,
-    cfg => this.startMatch(cfg),
-    (civId) => this.techTreeModal.inspect(civId),
-  );
+  readonly lobbyModal = new SkirmishLobbyModal(registry, this.currentMatchConfig,
+    cfg => this.startMatch(cfg), civId => this.techTreeModal.inspect(civId));
 
   readonly devDrawer = new DevDrawer(registry, {
     onLaunchScenario: (id) => this.startScenario(id),
@@ -286,14 +284,6 @@ export class SessionController {
       settings: () => this.settings.show(),
       scenario: id => this.startScenario(id),
     });
-    window.addEventListener('keydown', event => {
-      if (!game.multiplayer || (event.code !== 'KeyP' && event.code !== 'Pause') || event.repeat ||
-        event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || this.isModalOpen()) return;
-      if (event.target instanceof HTMLElement &&
-        (event.target.matches('input,select,textarea') || event.target.isContentEditable)) return;
-      event.preventDefault();
-      this.togglePause();
-    });
     document.getElementById('btn-diplomacy')!.addEventListener('click', () => {
       if (!game.latestSnapshot || game.readOnly || this.postmatchModal.isOpen()) return;
       setFlareMode(false);
@@ -314,22 +304,17 @@ export class SessionController {
     }
   }
 
-  isModalOpen(): boolean {
-    return document.querySelector('dialog[open]') !== null;
-  }
+  isModalOpen(): boolean { return document.querySelector('dialog[open]') !== null; }
 
-  get atHome(): boolean {
-    return !this.home.root.hidden;
-  }
+  get atHome(): boolean { return !this.home.root.hidden; }
+  get paused(): boolean { return this.currentSpeed === 0; }
 
   openTechTree(): void {
     const player = game.latestSnapshot?.players.find((p) => p.playerId === game.localPlayerId);
     if (player && game.latestSnapshot) this.techTreeModal.toggle(player, game.latestSnapshot.entities);
   }
 
-  openLobby(): void {
-    this.lobbyModal.show(this.currentMatchConfig);
-  }
+  openLobby(): void { this.lobbyModal.show(this.currentMatchConfig); }
 
   quickSave(): void { this.archive.quickSave(); }
   quickLoad(): void { void this.archive.load(); }
@@ -489,6 +474,7 @@ export class SessionController {
   }
 
   private resetSession(): void {
+    this.advisor.reset();
     this.playback = undefined;
     this.resumeSpeed = this.currentSpeed = 1;
     this.recordings.clear();
@@ -610,7 +596,7 @@ export class SessionController {
           const models = assets.ensureArchStylesLoaded(styles, this.devDrawer.isOpen(), (loaded, total) => {
             const pct = 56 + Math.round((loaded / Math.max(1, total)) * 34);
             updateBootProgress(pct, `正在载入参战模型（${loaded}/${total}）`);
-          });
+          }, true, msg.snapshot);
           void Promise.all([assets.ensureTerrainTextures(), models]).then(() => {
             if (worker !== game.worker) return;
             try {
@@ -660,6 +646,7 @@ export class SessionController {
   }
 
   private handleMatchEvents(snapshot: RenderSnapshot, analytics?: MatchAnalytics): void {
+    this.advisor.sync(snapshot, !this.scenarioId && !this.playback);
     if (this.playback) return;
     this.diplomacyModal.update(snapshot);
     const result = snapshot.events.find(e => e.type === 'game_over');

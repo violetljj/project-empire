@@ -1,5 +1,12 @@
 import * as THREE from 'three';
+import { FogState, type EntityRenderState } from '@empire/contracts';
+import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
+import type { AssetManager } from '../assets/asset-manager.js';
+import type { EntityVisualNode } from './entity-visual-node.js';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
+import type { FogSubject } from './scenery-fog.js';
+
+export const enum EntityVisibility { Hidden, ShadowOnly, InView }
 
 // The world scene has a fixed identity transform. Only a changed actor needs
 // to propagate its matrices to its meshes, sockets and bones.
@@ -7,6 +14,10 @@ export class EntityGroup extends THREE.Group {
   private matrixDirty = true;
   matrixVersion = 0;
   retiring = false;
+  frameVisibility = EntityVisibility.Hidden;
+  crowdStride: 0 | 1 | 2 | 3 = 0;
+  centerDistanceSq = 0;
+  contactShadowOnly = false;
 
   invalidateMatrix(): void { this.matrixDirty = true; }
 
@@ -18,25 +29,54 @@ export class EntityGroup extends THREE.Group {
   }
 }
 
-export const enum EntityVisibility { Hidden, ShadowOnly, InView }
+/** Contact-only actors don't dirty the directional shadow map on every pose change. */
+export class ShadowActor extends EntityGroup {
+  fog?: FogSubject;
+  private lastContactOnly = false;
+  constructor(private readonly moved: (actor: ShadowActor) => void) { super(); }
+
+  override updateMatrixWorld(force?: boolean): void {
+    const previous = this.matrixVersion;
+    super.updateMatrixWorld(force);
+    const changedCaster = this.lastContactOnly !== this.contactShadowOnly;
+    if (this.fog?.state === FogState.VISIBLE && (changedCaster || !this.contactShadowOnly && previous !== this.matrixVersion)) {
+      this.moved(this);
+    }
+    this.lastContactOnly = this.contactShadowOnly;
+  }
+}
 
 /** Orthographic camera planes expanded by the model cylinder, its cast shadow and a four-tile margin. */
 export class RenderBudget {
   private readonly clip = new THREE.Matrix4();
   private readonly lastClip = new THREE.Matrix4();
+  private readonly wrapperTransform = new THREE.Matrix4();
   readonly frustum = new THREE.Frustum();
   private readonly reach = Array.from({ length: 6 }, () => ({ across: 0, up: 0, shadow: 0 }));
   private frustumHeight = 0;
   private lastFogVersion = -1;
+  private previousTargetX = NaN;
+  private previousTargetZ = NaN;
   distant = false;
+  contactOnly = false;
   private readonly lobby = document.getElementById('skirmish-lobby-modal') as HTMLDialogElement | null;
   private readonly tree = document.getElementById('tech-tree-modal') as HTMLDialogElement | null;
 
   get modalOpen(): boolean { return !!(this.lobby?.open || this.tree?.open); }
 
-  update(camera: THREE.OrthographicCamera, fogVersion: number): boolean {
+  uploadDeadline(target: THREE.Vector3, frameStart: number, dt: number): number {
+    const still = target.x === this.previousTargetX && target.z === this.previousTargetZ;
+    this.previousTargetX = target.x;
+    this.previousTargetZ = target.z;
+    if (!still || !(dt > 0 && dt <= .014)) return 0;
+    const now = performance.now();
+    return Math.min(frameStart + dt * 1000, now + 1.4);
+  }
+
+  update(camera: THREE.OrthographicCamera, fogVersion: number, underPressure = false): boolean {
     this.frustumHeight = (camera.top - camera.bottom) / camera.zoom;
     this.distant = this.frustumHeight >= 28;
+    this.contactOnly = this.frustumHeight > 30 || underPressure;
     this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     if (this.clip.equals(this.lastClip) && this.lastFogVersion === fogVersion) return false;
     this.lastClip.copy(this.clip);
@@ -52,6 +92,26 @@ export class RenderBudget {
       reach.shadow = Math.max(reach.up, -(normal.x * sun.x + normal.z * sun.z) / sun.y);
     }
     return true;
+  }
+
+  modelBounds(model: THREE.Group, originalChild?: THREE.Object3D): THREE.Box3 {
+    const cached: THREE.Box3 | undefined = model.userData.cachedBounds;
+    // EvolutionRig retains the box, including when a fallback has no prototype bounds.
+    if (!cached) return new THREE.Box3().setFromObject(model);
+    const wrapper = originalChild?.parent;
+    if (!wrapper || wrapper === model || wrapper.parent !== model) return cached;
+    wrapper.updateMatrix();
+    return cached.clone().applyMatrix4(this.wrapperTransform.copy(model.matrix).invert()
+      .premultiply(wrapper.matrix).premultiply(model.matrix));
+  }
+
+  /** Horizontal and vertical distances from the orthographic view centre in world units. */
+  screenDistanceSq(foot: THREE.Vector3, height: number): number {
+    const left = this.frustum.planes[0]!, right = this.frustum.planes[1]!;
+    const bottom = this.frustum.planes[2]!, top = this.frustum.planes[3]!;
+    const dx = left.distanceToPoint(foot) - right.distanceToPoint(foot) + height * left.normal.y;
+    const dy = bottom.distanceToPoint(foot) - top.distanceToPoint(foot) + height * bottom.normal.y;
+    return (dx * dx + dy * dy) * .25;
   }
 
   /** Use the cylinder's screen height: the camera is orthographic, so depth alone is irrelevant. */
@@ -74,5 +134,100 @@ export class RenderBudget {
       }
     }
     return visible;
+  }
+}
+
+interface LinkedActor {
+  node: EntityVisualNode;
+  ready: () => boolean;
+  activate: () => void;
+  cancel: () => void;
+}
+
+/** Rebuild only current snapshot references; never replay stale events when a streamed visual arrives. */
+export class DeferredVisuals {
+  private readonly offscreen: EntityRenderState[] = [];
+  private readonly waiting = new Set<EntityVisualNode>();
+  private checkedRevision = -1;
+  private readonly linking = new Map<EntityVisualNode, LinkedActor>();
+  private replacement?: LinkedActor;
+  private readonly foot = new THREE.Vector3();
+  private next = 0;
+  private snapshot?: ClientBattleSnapshot;
+  private selected?: ReadonlySet<number>;
+
+
+  begin(snapshot: ClientBattleSnapshot, selected: ReadonlySet<number>): void {
+    this.snapshot = snapshot;
+    this.selected = selected;
+    this.offscreen.length = this.next = 0;
+  }
+
+  defer(entity: EntityRenderState, x: number, y: number, z: number, budget: RenderBudget): boolean {
+    const radius = Math.max(entity.footprintTilesX ?? 1, entity.footprintTilesY ?? 1);
+    if (budget.visibility(this.foot.set(x, y, z), radius, 2 * radius + 2) !== EntityVisibility.Hidden) return false;
+    this.offscreen.push(entity);
+    return true;
+  }
+
+  watch(node: EntityVisualNode, assets: AssetManager, requested = node.entity): void {
+    this.forget(node);
+    if (assets.requestEntityModel(requested, node.model)) {
+      this.waiting.add(node);
+      this.checkedRevision = -1;
+      if (node.inView) assets.prioritizeModelTextures(node.model);
+    } else this.waiting.delete(node);
+  }
+
+  forget(node: EntityVisualNode): void {
+    this.waiting.delete(node);
+    const staged = this.linking.get(node);
+    if (staged) { this.linking.delete(node); staged.cancel(); }
+  }
+
+  entered(node: EntityVisualNode, assets: AssetManager): void {
+    assets.prioritizeModelTextures(node.model);
+    if (this.waiting.has(node)) this.checkedRevision = -1;
+  }
+
+  takeReplacement(): EntityVisualNode | undefined {
+    this.replacement?.activate();
+    return this.replacement?.node;
+  }
+
+  drain(assets: AssetManager, sync: (e: EntityRenderState, snapshot: ClientBattleSnapshot,
+        selected: ReadonlySet<number>, ticks: number, fresh: boolean, queued: boolean) => void,
+        prepare?: (node: EntityVisualNode) => LinkedActor): boolean {
+    if (!this.snapshot || !this.selected) return false;
+    let count = 0;
+    const deadline = performance.now() + 1;
+    for (const [node, staged] of this.linking) {
+      if (!staged.ready()) continue;
+      this.linking.delete(node);
+      this.replacement = staged;
+      try { sync(node.entity, this.snapshot, this.selected, 1, false, true); }
+      finally { this.replacement = undefined; }
+      // The first real draw also uploads the new model's demanded textures.
+      return true;
+    }
+    if (this.checkedRevision !== assets.modelRevision) {
+      for (const node of this.waiting) {
+        if (prepare && !node.inView) continue;
+        if (!assets.isStreamReplacementReady(node.model)) continue;
+        this.waiting.delete(node);
+        if (prepare && node.entity.kind !== 'resource') {
+          this.linking.set(node, prepare(node));
+          return true;
+        }
+        sync(node.entity, this.snapshot, this.selected, 1, false, true);
+        if (++count === 2 || performance.now() >= deadline) return true;
+      }
+      this.checkedRevision = assets.modelRevision;
+    }
+    while (this.next < this.offscreen.length && count < 2 && performance.now() < deadline) {
+      sync(this.offscreen[this.next++]!, this.snapshot, this.selected, 1, false, true);
+      count++;
+    }
+    return count > 0;
   }
 }
