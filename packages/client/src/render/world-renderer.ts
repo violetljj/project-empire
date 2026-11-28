@@ -66,6 +66,13 @@ const parchment = new THREE.Color('#f9edc8');
 const neutralRing = new THREE.Color('#e4c281'), unitRing = new THREE.Color('#f4d48a'), hoverRingColor = new THREE.Color(0xc4d0b0);
 const teamRings = TEAM_COLORS.map(color => new THREE.Color(color).lerp(parchment, .55));
 
+export interface WorldFrameTimings {
+  entityMs: number;
+  matrixMs: number;
+  batchMs: number;
+  webGlMs: number;
+}
+
 export class WorldRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly gpuRenderer: string;
@@ -670,7 +677,7 @@ export class WorldRenderer {
     if (isCurrent()) this.renderFrame(0);
   }
 
-  renderFrame(dtSec: number): void {
+  renderFrame(dtSec: number, timings?: WorldFrameTimings): void {
     if (this.warming) return;
     const frameStart = performance.now();
     const realDt = this.lastFrameStart === undefined ? 0 : (frameStart - this.lastFrameStart) / 1000;
@@ -681,7 +688,11 @@ export class WorldRenderer {
     this.pendingGameTime += dtSec * this.playbackSpeed;
     this.pendingFrameTime += dtSec;
     // The dialog presents a cached field. Advance its poses and effects when that field is drawn again.
-    if (this.post.presentCached(this.budget.modalOpen)) return;
+    const cachedStart = timings && this.budget.modalOpen ? performance.now() : 0;
+    if (this.post.presentCached(this.budget.modalOpen)) {
+      if (timings) timings.webGlMs += performance.now() - cachedStart;
+      return;
+    }
     const info = this.renderer.info;
     info.reset?.();
     const qualityChanged = this.perf.sample(realDt, !document.hidden && !this.budget.modalOpen, this.entityFrame.visibleUnitCount);
@@ -704,7 +715,8 @@ export class WorldRenderer {
     this.terrain.updateWater(this.elapsedSec);
     this.atmosphere.frame(this.elapsedSec, this.cameraRig.target, this.budget.frustum, viewChanged, this.fogGrid, this.fogRevision);
     if (this.fogGrid) this.deaths.update(gameDt, this.fogGrid, this.map.width);
-    const alpha = THREE.MathUtils.clamp((performance.now() - this.lastSnapshotTime) / this.snapshotIntervalMs, 0, 1);
+    const entityStart = performance.now();
+    const alpha = THREE.MathUtils.clamp((entityStart - this.lastSnapshotTime) / this.snapshotIntervalMs, 0, 1);
     this.entityFrame.begin(alpha, this.elapsedSec, frameDt, gameDt, cull, this.seasons, this.perf.tier);
     const nodes = this.entityFrame.nodes(this.entityNodes);
     if (cull) this.scene.userData.visibleUnitCount = this.entityFrame.visibleUnitCount;
@@ -716,20 +728,27 @@ export class WorldRenderer {
       if (gameDt > 0 && node.inView && node.fog.state === FogState.VISIBLE &&
           !node.waterborne && node.entity.kind === 'unit' && !node.isTranslating) this.feedback.work(node, gameDt, this.viewerPlayerId);
     }
+    if (timings) timings.entityMs += performance.now() - entityStart;
     this.naval.frame(this.elapsedSec, gameDt);
     this.abilityFx.update(gameDt);
     this.vfx.update(gameDt, frameDt);
     // Propagate the animated bones once, before filling rigid instance transforms and any field pass.
+    const matrixStart = timings ? performance.now() : 0;
     this.scene.updateMatrixWorld();
+    if (timings) timings.matrixMs += performance.now() - matrixStart;
     this.lighting.frame(this.cameraRig.camera, this.cameraRig.target, this.entityFrame.visibleUnitCount);
     if (this.fogGrid) this.ambience.frame(this.elapsedSec, this.fogGrid, this.budget.frustum);
     this.contacts.frame();
     this.unitRings.frame(gameDt);
     this.pennants.frame(this.elapsedSec);
+    const batchStart = timings ? performance.now() : 0;
     this.walls.frame(this.budget.frustum, viewChanged,
       viewChanged || this.walls.needsViewRefresh ? this.entityFrame.visibleNodes : undefined);
-    this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001, this.fogRevision);
+    const webGlStart = performance.now();
+    if (timings) timings.batchMs += webGlStart - batchStart;
+    this.reflections.render(this.renderer, this.cameraRig.camera, webGlStart * 0.001, this.fogRevision);
     this.post.render();
+    if (timings) timings.webGlMs += performance.now() - webGlStart;
     const deadline = this.budget.uploadDeadline(this.cameraRig.target, frameStart, Math.max(realDt, dtSec));
     const streamPending = this.assets.flushStreamTexture?.(this.renderer,
       added ? 0 : Math.min(frameStart + 12, performance.now() + 1.4));

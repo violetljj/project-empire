@@ -347,3 +347,150 @@ export function cloneModel(proto: CachedModel, scale: number, withBuildingLod = 
   });
   return clone;
 }
+
+interface LeafCard {
+  indices: number[];
+  bounds: THREE.Box3;
+  centre: THREE.Vector3;
+  size: number;
+  distance: number;
+}
+
+/** Retain complete UV islands for foliage built from overlapping cutout cards. */
+function sampleLeafCards(source: THREE.BufferGeometry, index: THREE.BufferAttribute, maximum: number): number[] | undefined {
+  const position = source.getAttribute('position'), uv = source.getAttribute('uv');
+  if (!uv) return;
+  const corners = new Map<string, number>(), parent = new Int32Array(position.count);
+  const round = (value: number) => Math.round(value * 100000);
+  for (let i = 0; i < parent.length; i++) {
+    const key = [round(position.getX(i)), round(position.getY(i)), round(position.getZ(i)),
+      round(uv.getX(i)), round(uv.getY(i))].join('/');
+    const previous = corners.get(key);
+    if (previous === undefined) corners.set(key, i);
+    parent[i] = previous ?? i;
+  }
+  const root = (index: number): number => {
+    while (parent[index] !== index) {
+      parent[index] = parent[parent[index]!]!;
+      index = parent[index]!;
+    }
+    return index;
+  };
+  for (let i = 0; i < index.count; i += 3) {
+    const first = root(index.getX(i));
+    parent[root(index.getX(i + 1))] = first;
+    parent[root(index.getX(i + 2))] = first;
+  }
+  const cards = new Map<number, LeafCard>(), point = new THREE.Vector3();
+  for (let i = 0; i < index.count; i += 3) {
+    const id = root(index.getX(i));
+    let card = cards.get(id);
+    if (!card) cards.set(id, card = { indices: [], bounds: new THREE.Box3(), centre: new THREE.Vector3(), size: 0, distance: Infinity });
+    for (let corner = i; corner < i + 3; corner++) {
+      const vertex = index.getX(corner);
+      card.indices.push(vertex);
+      card.bounds.expandByPoint(point.fromBufferAttribute(position, vertex));
+    }
+  }
+  // Long curved fronds are tessellated UV islands. Simplify the surface instead
+  // of removing an entire frond to meet the card budget.
+  const pending = [...cards.values()];
+  if (pending.some(card => card.indices.length > 18)) return;
+  const span = source.boundingBox!.getSize(new THREE.Vector3());
+  const scale = new THREE.Vector3(1 / (span.x || 1), 1 / (span.y || 1), 1 / (span.z || 1));
+  for (const card of pending) {
+    card.bounds.getCenter(card.centre).multiply(scale);
+    card.size = card.bounds.getSize(point).multiply(scale).lengthSq();
+  }
+  const kept: number[] = [], coverage = new THREE.Box3(), expanded = new THREE.Box3();
+  while (kept.length < maximum) {
+    let choice = -1, best = -1;
+    for (let i = 0; i < pending.length; i++) {
+      const card = pending[i]!;
+      if (kept.length + card.indices.length > maximum) continue;
+      const extendsSilhouette = expanded.copy(coverage).union(card.bounds).getSize(point).multiply(scale).lengthSq();
+      const score = extendsSilhouette + (kept.length ? card.distance : card.size);
+      if (score > best) { best = score; choice = i; }
+    }
+    if (choice < 0) break;
+    const [card] = pending.splice(choice, 1);
+    kept.push(...card!.indices);
+    coverage.union(card!.bounds);
+    for (const other of pending) other.distance = Math.min(other.distance, other.centre.distanceToSquared(card!.centre));
+  }
+  return kept;
+}
+
+/** Thin opaque twigs, bark and the curved leaf strips without changing the
+ * authored texture coordinates, normals or baked pigment at surviving corners. */
+function clusterForestPrimitive(source: THREE.BufferGeometry, index: THREE.BufferAttribute, maximum: number) {
+  const position = source.getAttribute('position'), { min, max } = source.boundingBox!;
+  const span = new THREE.Vector3().subVectors(max, min), extent = Math.max(span.x, span.y, span.z);
+  if (!extent) return;
+  const cells = new Uint32Array(position.count);
+  let best: { indices: number[]; positions: Float32Array } | undefined;
+  const tried = new Set<number>();
+  function sample(bins: number): number {
+    tried.add(bins);
+    const sx = Math.max(1, Math.round(bins * span.x / extent)), sy = Math.max(1, Math.round(bins * span.y / extent));
+    const sz = Math.max(1, Math.round(bins * span.z / extent)), row = sx + 1, plane = row * (sy + 1);
+    const dx = span.x / sx, dy = span.y / sy, dz = span.z / sz;
+    for (let i = 0; i < cells.length; i++) {
+      const x = dx ? Math.round((position.getX(i) - min.x) / dx) : 0;
+      const y = dy ? Math.round((position.getY(i) - min.y) / dy) : 0;
+      const z = dz ? Math.round((position.getZ(i) - min.z) / dz) : 0;
+      cells[i] = x + y * row + z * plane;
+    }
+    const indices: number[] = [];
+    for (let i = 0; i < index.count; i += 3) {
+      const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+      if (cells[a] !== cells[b] && cells[b] !== cells[c] && cells[a] !== cells[c]) indices.push(a, b, c);
+    }
+    if (indices.length > maximum || !indices.length || best && indices.length <= best.indices.length) return indices.length;
+    const positions = new Float32Array(cells.length * 3);
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i]!;
+      positions[3 * i] = min.x + cell % row * dx;
+      positions[3 * i + 1] = min.y + Math.floor(cell % plane / row) * dy;
+      positions[3 * i + 2] = min.z + Math.floor(cell / plane) * dz;
+    }
+    best = { indices, positions };
+    return indices.length;
+  }
+  // Tall bamboo culms need more vertical cells before their thin strips survive.
+  const maxBins = span.y >= 2.5 && span.y > 2 * Math.max(span.x, span.z) ? 64 : 32;
+  let coarse = 2, fine = maxBins;
+  while (coarse <= fine) {
+    const bins = (coarse + fine) >>> 1;
+    if (sample(bins) > maximum) fine = bins - 1;
+    else coarse = bins + 1;
+  }
+  // Adjacent grids can differ substantially when several thin stems fall on a cell edge.
+  if (!best || best.indices.length < maximum * .9) {
+    for (let bins = Math.max(2, fine - 3); bins <= Math.min(maxBins, coarse + 3); bins++) {
+      if (!tried.has(bins)) sample(bins);
+    }
+  }
+  return best;
+}
+
+/** Shared beauty geometry for stationary forest batches. Source meshes retain their harvest rig. */
+export function forestPrimitiveLod(source: THREE.BufferGeometry, cutout: boolean): THREE.BufferGeometry {
+  const { index } = source;
+  if (!index || index.count < 96 || source.drawRange.start !== 0 || source.drawRange.count !== Infinity) return source;
+  if (!source.boundingBox) source.computeBoundingBox();
+  // Small leaf clusters need whole sheets at the tips.
+  const fraction = cutout && index.count <= 120 ? .40 : .30;
+  const maximum = Math.floor(index.count / 3 * fraction) * 3;
+  const cards = cutout ? sampleLeafCards(source, index, maximum) : undefined;
+  const cluster = cards?.length ? undefined : clusterForestPrimitive(source, index, maximum);
+  const indices = cards?.length ? cards : cluster?.indices;
+  if (!indices?.length) return source;
+  const geometry = new THREE.BufferGeometry();
+  geometry.attributes = { ...source.attributes };
+  if (cluster) geometry.setAttribute('position', new THREE.BufferAttribute(cluster.positions, 3));
+  geometry.setIndex(indices);
+  geometry.boundingBox = source.boundingBox!.clone();
+  geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+  return geometry;
+}
