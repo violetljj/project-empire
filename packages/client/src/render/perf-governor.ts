@@ -92,23 +92,31 @@ export const QUALITY_PROFILES: Record<GraphicsQuality, Readonly<QualityProfile>>
   },
 };
 
-/** Inspect WebGL GPU renderer and basic device specs to pick a smooth first-launch preset. */
-export function detectHardwareQuality(gl: WebGLRenderingContext | WebGL2RenderingContext): GraphicsQuality {
-  let rendererStr = '';
+export function readWebGlRenderer(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
   try {
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    if (dbg) {
-      rendererStr = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? '');
-    } else {
-      rendererStr = String(gl.getParameter(gl.RENDERER) ?? '');
-    }
+    const model = dbg && gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+    return String(model || gl.getParameter(gl.RENDERER) || '');
   } catch {
-    rendererStr = '';
+    return '';
   }
+}
 
-  if (/swiftshader|llvmpipe|softpipe|basic render driver|software|mesa offscreen/i.test(rendererStr)) {
-    return 'low';
+const softwareRenderer = /swiftshader|llvmpipe|softpipe|basic render driver|software|mesa offscreen/i;
+
+export function shortGpuName(renderer: string): string {
+  if (softwareRenderer.test(renderer)) return '软件渲染';
+  if (/\bIntel\b/i.test(renderer)) {
+    const model = renderer.match(/\b(?:Arc(?:\s+[AB]\d{3}M?)?|Iris(?:\s+Xe)?|UHD|HD)\b/i)?.[0];
+    return model ? `Intel ${model}` : 'Intel';
   }
+  return renderer.match(/\b(?:RTX|GTX)\s+[A-Z]?\d{3,4}(?:\s+Ti)?\b|\b(?:RX\s+\d{3,4}|Apple M\d+|Adreno\s+\d+|Mali-[A-Z]\d+)\b/i)?.[0] ??
+    renderer.match(/\b(?:NVIDIA|AMD|Radeon|Apple|Qualcomm|Mali|Adreno|PowerVR)\b/i)?.[0] ?? 'GPU 未公开';
+}
+
+/** Inspect WebGL GPU renderer and basic device specs to pick a smooth first-launch preset. */
+export function detectHardwareQuality(gl: WebGLRenderingContext | WebGL2RenderingContext, rendererStr = readWebGlRenderer(gl)): GraphicsQuality {
+  if (softwareRenderer.test(rendererStr)) return 'low';
   const clearlyDiscrete = /\b(rtx|gtx|rx\s*[4-9]\d{2,3}|arc\s*[ab]\d|radeon\s+pro|quadro|titan|apple\s+m[1-9])\b/i.test(rendererStr);
   if (clearlyDiscrete) return 'high';
 
@@ -224,6 +232,10 @@ export function recordPresentedFrame(ms: number, drawCalls: number, triangles: n
   frameCount = Math.min(frameCount + 1, frameTimes.length);
   calls = drawCalls;
   tris = triangles;
+}
+
+export function readPresentedWorkload() {
+  return { drawCalls: calls, triangles: tris };
 }
 
 export function readFrameDiagnostics() {

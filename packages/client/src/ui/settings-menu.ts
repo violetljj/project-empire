@@ -229,7 +229,7 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
               <span class="sp-check" aria-hidden="true">${CHECK_SVG}</span></button>`).join('')}
           </div></div>
         ${selectRow('healthBars', '血条显示')}
-        ${switchRow('motion', '减弱动效')}${switchRow('showFps', '显示实时帧率 FPS')}
+        ${switchRow('motion', '减弱动效')}${switchRow('showFps', '显示性能诊断（FPS、GPU）')}
       </section>
       <section role="tabpanel" id="sp-page-controls" aria-labelledby="sp-tab-controls" hidden>
         ${selectRow('rightDragMode', '右键拖动')}

@@ -148,6 +148,7 @@ let seekRequestId: number | undefined;
 let playbackSteps = 0;
 let observerTick: number | undefined;
 let lastObserverDrain = 0;
+let lastSnapshotTick = 0;
 const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
 const muzzleFlashes: MuzzleFlash[] = [];
 const volleyBySource = new Map<number, MuzzleFlash>();
@@ -326,6 +327,7 @@ function emitSnapshot(discontinuity = false): void {
     discontinuity = true;
   }
   const snap = battleSnapshot(sim);
+  lastSnapshotTick = sim.tick;
   if (discontinuity) snap.events = sim.officialResult ? [sim.officialResult] : [];
   const analytics = snap.events.some(event => event.type === 'game_over') ? engine.getMatchAnalytics() : undefined;
   deliverFrame({ type: 'snapshot', snapshot: snap, analytics, discontinuity, seekRequestId });
@@ -412,6 +414,7 @@ function scheduleLockstepPlayback(): void {
 
 function postReady(sim: SimEngine, restored = false, legacyContentPack?: ContentPack, includeGarrison = false, compatibilityNote?: string): void {
   const snapshot = battleSnapshot(sim);
+  lastSnapshotTick = sim.tick;
   if (frameSync) frameDelta.reset(snapshot.entities);
   const result = sim.officialResult;
   if (restored) snapshot.events = result ? [result] : [];
@@ -458,6 +461,13 @@ function startLoop() {
     for (let s = 0; s < steps; s++) {
       const batch = s === 0 ? takePendingCommands() : [];
       stepBattle(engine, batch);
+    }
+    if (frameSync && steps >= 4 && !engine.officialResult) {
+      // Fast forward still runs every tick. Delay building the expensive full
+      // snapshot until two beats have accumulated, or four if paint is backed up.
+      // The bounded wait also drains events while the tab is in the background.
+      const beats = sequence - consumed >= 2 ? 4 : 2;
+      if (engine.tick - lastSnapshotTick < steps * beats) return;
     }
     emitSnapshot();
   }, SIM_TICK_MS);
@@ -601,7 +611,10 @@ function receive(msg: ClientToWorkerMsg): void {
       if (msg.command.type.startsWith('debug_')) hasPendingDebugCommand = true;
     }
   } else if (msg.type === 'set_speed') {
-    if (!lockstep && Number.isFinite(msg.speed)) speedMultiplier = Math.max(0, Math.min(16, msg.speed));
+    if (!lockstep && Number.isFinite(msg.speed)) {
+      speedMultiplier = Math.max(0, Math.min(16, msg.speed));
+      if (speedMultiplier === 0 && engine && engine.tick !== lastSnapshotTick) emitSnapshot();
+    }
   } else if (msg.type === 'step_ticks') {
     if (!engine || lockstep) return;
     const count = Math.max(1, Math.min(200, Math.round(msg.ticks)));
