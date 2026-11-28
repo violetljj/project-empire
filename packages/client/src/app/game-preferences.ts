@@ -1,4 +1,5 @@
 export type RightDragMode = 'pan' | 'formation';
+export type PanKeys = 'arrows' | 'wasd';
 
 export interface GamePreferences {
   graphicsQuality: 'low' | 'medium' | 'high' | 'ultra';
@@ -7,6 +8,7 @@ export interface GamePreferences {
   panSpeed: number;
   /** Existing profiles inherit camera panning unless they override the drag gesture. */
   rightDragMode?: RightDragMode;
+  panKeys?: PanKeys;
   zoomSensitivity: number;
   edgeScroll: boolean;
   preferMilitary: boolean;
@@ -21,7 +23,7 @@ const defaults: Readonly<GamePreferences> = Object.freeze({
   panSpeed: 100, zoomSensitivity: 100, edgeScroll: true, preferMilitary: true,
   tacticalCallouts: true, autosaveMinutes: 5, uiScale: 100,
 });
-const keys = [...Object.keys(defaults), 'rightDragMode'] as (keyof GamePreferences)[];
+const keys = [...Object.keys(defaults), 'rightDragMode', 'panKeys'] as (keyof GamePreferences)[];
 const listeners = new Set<(prefs: Readonly<GamePreferences>) => void>();
 
 function choice<T extends string | number>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -41,6 +43,7 @@ function validate(input: unknown): Readonly<GamePreferences> {
     graphicsQuality: choice(p.graphicsQuality, ['low', 'medium', 'high', 'ultra'], defaults.graphicsQuality),
     healthBars: choice(p.healthBars, ['smart', 'always', 'selected'], defaults.healthBars),
     ...(p.rightDragMode === 'formation' && { rightDragMode: 'formation' as const }),
+    ...(p.panKeys === 'wasd' && { panKeys: 'wasd' as const }),
     showFps: flag('showFps'), panSpeed: percent(p.panSpeed), zoomSensitivity: percent(p.zoomSensitivity),
     edgeScroll: flag('edgeScroll'), preferMilitary: flag('preferMilitary'), tacticalCallouts: flag('tacticalCallouts'),
     autosaveMinutes: choice(p.autosaveMinutes, [0, 3, 5, 10], defaults.autosaveMinutes),
@@ -56,6 +59,7 @@ function readSaved(): Readonly<GamePreferences> {
 let current = readSaved();
 export function getGamePreferences(): Readonly<GamePreferences> { return current; }
 export function getRightDragMode(): RightDragMode { return current.rightDragMode ?? 'pan'; }
+export function getPanKeys(): PanKeys { return current.panKeys ?? 'arrows'; }
 
 export function hasSavedGraphicsPreference(): boolean {
   try {

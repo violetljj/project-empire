@@ -117,6 +117,9 @@ export interface SimEntity {
 
   // Combat cooldown & M5 tactics
   attackCooldownTicks: number;
+  /** Omitted while packed. Only weapons that require deployment use these fields. */
+  siegeDeployment?: 'unpacking' | 'deployed' | 'packing';
+  siegeTransitionTick?: number;
   killCount?: number;
   veteranRank?: number;
   chargeDistMilli?: number;
@@ -197,6 +200,7 @@ export interface SimPlayerState {
   autopilotMode?: AutopilotMode;
   autopilotStatus?: string;
   civKillCounter?: number;
+  civKillProgress?: Map<string, number>;
   civAttackBuffTicks?: number;
   civAttackBuffPct?: number;
   civBuffLabel?: string;

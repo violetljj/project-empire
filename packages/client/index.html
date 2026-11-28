@@ -40,12 +40,13 @@
           <div class="resource" data-res-cell="gold" aria-label="黄金" data-tip-title="黄金" data-tip="用于训练精锐部队、研发科技与贸易"><span id="ico-gold" class="resource-art"></span><strong id="res-gold">—</strong></div>
           <div class="resource" data-res-cell="stone" aria-label="石材" data-tip-title="石材" data-tip="用于修筑石墙、箭塔、城堡与城镇中心"><span id="ico-stone" class="resource-art"></span><strong id="res-stone">—</strong></div>
           <div class="resource population" data-res-cell="pop" aria-label="人口" data-tip-title="人口上限" data-tip="建造房屋或城镇中心可提升人口上限"><span id="ico-pop" class="resource-art"></span><strong id="res-pop">—</strong></div>
-          <button id="btn-idle-vil" class="resource" aria-label="闲置村民" data-tip-title="闲置村民" data-tip-key="." data-tip="点击轮选空闲村民，派往采集或建造"><span id="ico-idle" class="resource-art"></span><strong id="idle-vil-count">—</strong></button>
+          <button id="btn-idle-vil" class="resource idle-units" aria-label="闲置村民" data-tip-title="闲置村民" data-tip-key="." data-tip="点击轮选空闲村民，派往采集或建造"><span id="ico-idle" class="resource-art"></span><strong id="idle-vil-count">—</strong></button>
+          <button id="btn-idle-mil" class="resource idle-units" aria-label="闲置军队" data-tip-title="闲置军队" data-tip-key="," data-tip="点击轮选尚未接令的己方军事单位"><span id="ico-idle-mil" class="resource-art"></span><strong id="idle-mil-count">—</strong></button>
         </div>
         <div class="time-group" aria-label="时间与倍速">
           <time id="match-clock">00:00</time>
           <div class="speed-group">
-            <button data-speed="0" class="speed-btn" aria-label="暂停" data-tip-title="暂停 / 继续" data-tip-key="P"></button>
+            <button data-speed="0" class="speed-btn" aria-label="暂停 / 继续" data-tip-title="暂停 / 继续" data-tip-key="Pause / P"></button>
             <button data-speed="1" class="speed-btn active" data-tip-title="常速" data-tip="1× 正常对局流速">1×</button>
             <button data-speed="2" class="speed-btn" data-tip-title="两倍速" data-tip="2× 加快推进">2×</button>
             <button data-speed="4" class="speed-btn" data-tip-title="四倍速" data-tip="4× 高速演算">4×</button>

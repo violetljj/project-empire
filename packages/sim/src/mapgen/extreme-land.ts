@@ -27,11 +27,13 @@ export function equipForestBanks(board: RmsBoard): void {
       if (y < 0 || y >= height) continue;
       for (const side of [inward,-inward]) {
         const x = spine + side;
-        if (placed < kit.length && board.place(kit[placed]!, x, y, true)) {
-          const t = y*width+x;
-          elevation[t] = Math.min(elevation[t]!, elevation[y*width+spine]!+1);
-          placed++;
-        }
+        if (placed >= kit.length || x < 0 || x >= width || spine < 0 || spine >= width) continue;
+        const t = y * width + x, original = elevation[t]!;
+        // Habitat and hauling must be checked against the final grade beside the lane.
+        // An occupied or unsuitable plot keeps its original terrain.
+        elevation[t] = Math.min(original, elevation[y * width + spine]! + 1);
+        if (board.place(kit[placed]!, x, y, true)) placed++;
+        else elevation[t] = original;
       }
     }
     if (placed !== kit.length) throw new RmsLayoutError('Insufficient forest village plots at TC ' + s.playerIndex);
@@ -48,7 +50,7 @@ export function placeCompactGlades(board: RmsBoard, rng: SeededRng): void {
       const inward = s.tileX < width/2 ? 1 : -1;
       for (let dy = -6; dy <= 6; dy++) for (let dx = 10; dx <= 17; dx++) {
         const x = s.tileX + inward*dx, y = s.tileY + dy, d = dx*dx + dy*dy;
-        if (y < 0 || y >= height || d < 121 || d > 324) continue;
+        if (x < 0 || x >= width || y < 0 || y >= height || d < 121 || d > 324) continue;
         const t = y*width+x;
         if (board.occupied[t] || board.reserved[t] || !canSettle(board, 'wild_boar', t) ||
             playerStarts.some(other => other !== s && (other.tileX-x)**2 + (other.tileY-y)**2 <= d)) continue;
@@ -87,8 +89,10 @@ export function placeCompactGlades(board: RmsBoard, rng: SeededRng): void {
     if (!best) throw new RmsLayoutError('No space for a hidden forest clearing on ' + board.map.id);
     let side = rng.nextInt(0, 1) ? 1 : -1;
     if (!canSettle(board, 'rich_gold_mine', best.y * width + best.x + side)) side = -side;
-    board.place('relic', best.x-side, best.y, true);
-    board.place('rich_gold_mine', best.x+side, best.y, true);
+    if (!board.place('relic', best.x-side, best.y, true) ||
+        !board.place('rich_gold_mine', best.x+side, best.y, true)) {
+      throw new RmsLayoutError(`Incomplete forest clearing at (${best.x}, ${best.y}) on ${board.map.id}`);
+    }
     for (const cell of candidates) cell.spread = Math.min(cell.spread, (cell.x-best.x)**2 + (cell.y-best.y)**2);
   }
 }
@@ -184,6 +188,7 @@ export function plantBlackForest(board: RmsBoard, rng: SeededRng, buffer: Uint8A
       if (p.defId !== 'relic') continue;
       for (let dy = -3; dy <= 3; dy++) {
         const r = 4 - Math.abs(dy), y = p.tileY+dy;
+        if (y < 0 || y >= height) continue;
         buffer.fill(1, y*width+Math.max(0,p.tileX-r), y*width+Math.min(width,p.tileX+r+1));
       }
     }
@@ -220,7 +225,7 @@ export function plantBlackForest(board: RmsBoard, rng: SeededRng, buffer: Uint8A
   const queue = new Int32Array(area), seen = new Uint8Array(area);
   let tail = 0;
   function offer(i: number): void {
-    if (seen[i] || terrain[i] === 'deep_water' || board.blocked[i]) return;
+    if (i < 0 || i >= area || seen[i] || terrain[i] === 'deep_water' || board.blocked[i]) return;
     seen[i] = 1;
     queue[tail++] = i;
     if (board.woodland[i] && toOpen > 0) { board.woodland[i] = 0; toOpen--; }

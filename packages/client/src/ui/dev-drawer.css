@@ -1,8 +1,9 @@
+body { --dev-drawer-w: min(292px, 45vw); }
 #dev-drawer {
   position: fixed;
-  top: 52px;
-  right: 12px;
-  width: 292px;
+  top: calc((var(--bar-h) + var(--tab-h) + 8px) * var(--game-ui-scale, 1));
+  right: var(--edge);
+  width: var(--dev-drawer-w);
   max-width: calc(100vw - 24px);
   box-sizing: border-box;
   max-height: calc(100vh - 285px);
@@ -221,8 +222,12 @@
   line-height: 1.45;
 }
 
+body:has(#dev-drawer:not(.hidden)) #hud:not(:has(#observer-bar:not([hidden]))) #hud-alert-stack {
+  inset-inline-end: calc((var(--dev-drawer-w) + var(--edge) + 8px) / var(--game-ui-scale, 1));
+  max-width: calc((100vw - var(--dev-drawer-w) - 3 * var(--edge)) / var(--game-ui-scale, 1));
+}
 @media (max-width: 640px) {
-  #dev-drawer { top: 76px; }
+  #dev-drawer { top: calc((70px + var(--tab-h) + 8px) * var(--game-ui-scale, 1)); }
 }
 @media (max-height: 560px) {
   #dev-drawer { bottom: 10px; max-height: none; }

@@ -44,6 +44,7 @@ interface PlayerSight {
   exploredTiles: number[];
   diplomacy?: ReadonlyMap<PlayerId, DiplomaticStance>;
   diplomacyRevision?: number;
+  defeated?: boolean;
 }
 
 interface SightSource {
@@ -103,16 +104,23 @@ export class FogOfWarSystem {
       const diplomacy = sight.player.diplomacy;
       const revision = diplomacy instanceof VersionedDiplomacy ? diplomacy.revision : undefined;
       // Callers may supply or replace a plain Map. Its entries still need checking on each update.
-      if (sight.diplomacy !== diplomacy || sight.diplomacyRevision !== revision ||
+      if (sight.diplomacy !== diplomacy || sight.diplomacyRevision !== revision || sight.defeated !== sight.player.defeated ||
           (diplomacy !== undefined && revision === undefined)) dirty = true;
       sight.diplomacy = diplomacy;
       sight.diplomacyRevision = revision;
+      sight.defeated = sight.player.defeated;
     }
     if (!dirty) return;
     let changed = false;
+    this.teams.clear();
     for (const owner of this.players.values()) {
+      const representative = this.teams.get(owner.player.team);
+      if (!representative || (representative.player.defeated && !owner.player.defeated)) {
+        this.teams.set(owner.player.team, owner);
+      }
       for (const viewer of this.players.values()) {
-        const sharing = owner === viewer || isMutualAlly(owner.player, viewer.player);
+        const sharing = !owner.player.defeated && !viewer.player.defeated &&
+          (owner === viewer || isMutualAlly(owner.player, viewer.player));
         const index = owner.recipients.indexOf(viewer);
         if (sharing === (index >= 0)) continue;
         changed = true;
@@ -157,7 +165,7 @@ export class FogOfWarSystem {
       if (entity.action === 'dead' || isInsideGarrison(entity)) continue;
       const ownerId = entity.waystationOwnerId ?? entity.ownerId;
       const owner = this.players.get(ownerId);
-      if (!owner) continue;
+      if (!owner || owner.player.defeated) continue;
       const def = playersById.get(ownerId)?.resolvedDefs.get(entity.defId) ?? registry.entities.get(entity.defId);
       if (!def || def.visionRadiusTiles <= 0) continue;
       const x = milliToTile(entity.x), y = milliToTile(entity.y);

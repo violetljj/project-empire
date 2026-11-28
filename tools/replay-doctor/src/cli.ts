@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { parseArgs } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
 import type { SimEngine } from '../../../packages/sim/dist/index.js';
 import { hex, stateDiff } from './diff.js';
 import type { Recording, verify } from './playback.js';
@@ -13,7 +14,11 @@ const usage = [
 ].join('\n');
 
 async function load<T>(path: string, decode: (input: unknown) => T): Promise<T> {
-  try { return decode(JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''))); }
+  try {
+    const bytes = await readFile(path);
+    const content = bytes[0] === 0x1f && bytes[1] === 0x8b ? await promisify(gunzip)(bytes) : bytes;
+    return decode(JSON.parse(content.toString('utf8').replace(/^\uFEFF/, '')));
+  }
   catch (error) { throw new Error(path + ': ' + (error instanceof Error ? error.message : String(error))); }
 }
 
@@ -59,6 +64,7 @@ async function main() {
     'emit-test': { type: 'string' }, summary: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) { console.log(usage); return; }
+  if (process.argv.length === 2) values['self-test'] = true;
   if ([values['self-test'], values.file, values.compare].filter(Boolean).length !== 1 ||
       positionals.length !== (values.compare ? 1 : 0) || (values['emit-test'] !== undefined && !values.file)
       || (values.summary && (!values.file || values['emit-test'] !== undefined))) throw new Error(usage);
@@ -72,9 +78,9 @@ async function main() {
     selfTest();
     return;
   }
-  const { compare, engineAt, prepare, verify } = await import('./playback.js');
+  const { compare, engineAt, prepareCompatible, verify } = await import('./playback.js');
   if (values.file) {
-    const rec = await load(values.file, prepare);
+    const rec = await load(values.file, prepareCompatible);
     const check = reportCheck(rec, values.file, verify(rec));
     if (check.first) {
       printCheckpointContext(engineAt(rec, check.first.tick), rec, check.first.tick, check.first.previous);
@@ -89,7 +95,7 @@ async function main() {
     if (!check.ok) process.exitCode = 1;
     return;
   }
-  const [a, b] = await Promise.all([load(values.compare!, prepare), load(positionals[0]!, prepare)]);
+  const [a, b] = await Promise.all([load(values.compare!, prepareCompatible), load(positionals[0]!, prepareCompatible)]);
   const { verifiedA, verifiedB, split } = compare(a, b);
   const left = reportCheck(a, 'A', verifiedA), right = reportCheck(b, 'B', verifiedB);
   if (split) {

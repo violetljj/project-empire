@@ -60,7 +60,7 @@ export class StreamedOst {
   private calmTimer?: ReturnType<typeof setTimeout>;
   private manifestState: 'pending' | 'ready' = 'pending';
   private running = false;
-  private playing = false;
+  private playing?: boolean;
   private preparing = false;
   private opening?: { id: string; media: HTMLAudioElement };
 
@@ -131,6 +131,8 @@ export class StreamedOst {
     if (this.running || !this.duck) return;
     this.running = true;
     this.failed.clear();
+    this.playing = undefined;
+    this.notify(false); // The score leads until a real media play() succeeds, even on a pending manifest.
     this.route();
   }
 
@@ -160,6 +162,7 @@ export class StreamedOst {
   setHomeMode(home: boolean): void {
     if (this.scene.homeMode === home) return;
     this.scene.homeMode = home;
+    this.failed.clear();
     clearTimeout(this.enterTimer);
     clearTimeout(this.calmTimer);
     this.enterTimer = this.calmTimer = undefined;
@@ -173,6 +176,7 @@ export class StreamedOst {
   setCiv(civId: string | undefined): void {
     if (this.scene.civId === civId) return;
     this.scene.civId = civId;
+    this.failed.clear();
     this.playlist = civPlaylist(civId, this.installed);
     this.lastPeace = this.peaceTrack = undefined;
     this.preferAge = true;
@@ -254,8 +258,7 @@ export class StreamedOst {
       if (slot.phase === 'loading' && slot.id !== wanted) this.park(slot, true);
     }
     if (!wanted) {
-      this.playing = false;
-      this.onPlayingChange(false);
+      this.notify(false);
       for (const slot of this.slots) if (slot.phase === 'playing') this.retire(slot, OST_CROSSFADE_SECONDS, true);
       return;
     }

@@ -6,6 +6,7 @@ import { AssetManager } from '../assets/asset-manager.js';
 import { placementFor, type PlacementRule } from '../render/build-placement.js';
 import { SoundEngine } from '../audio/sound-engine.js';
 import { isFemaleVillager } from '../render/villager-gender.js';
+import { rememberGroundOrder } from '../render/queue-path-visuals.js';
 import type { MinimapRenderer } from '../render/minimap.js';
 import type { WorldRenderer, HoverBadgeInfo } from '../render/world-renderer.js';
 import type { ClientBattleSnapshot, ClientToWorkerMsg } from '../worker/sim.worker.js';
@@ -46,6 +47,43 @@ class GameState {
   currentMap: MapDocument | null = null;
   latestSnapshot: ClientBattleSnapshot | null = null;
   readonly selectedIds = new Set<EntityId>();
+  private subgroup?: { ids: Set<EntityId>; defId: string; map: MapDocument | null };
+
+  clearSubgroupFocus(): void { this.subgroup = undefined; }
+
+  focusedSubgroup(): { members: EntityRenderState[]; defId: string } | undefined {
+    const focus = this.subgroup;
+    if (!focus) return;
+    const members = this.latestSnapshot?.entities.filter(e => focus.ids.has(e.id) &&
+      e.ownerId === this.localPlayerId && e.hp > 0 && e.action !== 'dead') ?? [];
+    const selected = members.filter(e => e.defId === focus.defId);
+    if (focus.map !== this.currentMap || !selected.length || selected.length !== this.selectedIds.size ||
+        !selected.every(e => this.selectedIds.has(e.id))) {
+      this.clearSubgroupFocus();
+      return;
+    }
+    return { members, defId: focus.defId };
+  }
+
+  cycleSubgroup(): boolean {
+    const previous = this.focusedSubgroup();
+    const members = previous?.members ?? getSelectedEntities();
+    if (members.some(e => e.ownerId !== this.localPlayerId || e.kind !== 'unit' || e.action === 'dead' || e.hp <= 0)) return false;
+    const types = [...new Set(members.map(e => e.defId))];
+    if (types.length < 2) return false;
+    const index = previous ? types.indexOf(previous.defId) + 1 : 0;
+    if (index === types.length) {
+      this.clearSubgroupFocus();
+      this.selectedIds.clear();
+      for (const e of members) this.selectedIds.add(e.id);
+      return true;
+    }
+    const defId = types[index]!;
+    this.subgroup = { ids: new Set(members.map(e => e.id)), defId, map: this.currentMap };
+    this.selectedIds.clear();
+    for (const e of members) if (e.defId === defId) this.selectedIds.add(e.id);
+    return true;
+  }
   readonly controlGroups = new Map<number, EntityId[]>();
   pendingPlacement: { defId: string; advance?: Extract<SimCommand, { type: 'advance_age' }> } | null = null;
   get pendingBuildDefId(): string | null { return this.pendingPlacement?.defId ?? null; }
@@ -62,6 +100,18 @@ class GameState {
 }
 
 export const game = new GameState();
+
+export function clearSubgroupFocus(): void { game.clearSubgroupFocus(); }
+
+export function isMilitaryUnit(entity: EntityRenderState): boolean {
+  if (entity.kind !== 'unit' || entity.hp <= 0 || entity.action === 'dead') return false;
+  const tags = registry.getEntity(entity.defId).tags;
+  return tags.includes('military') && !tags.includes('villager') && !tags.includes('king');
+}
+
+export function isIdleMilitary(entity: EntityRenderState): boolean {
+  return entity.action === 'idle' && !entity.queuedWaypoints?.length && isMilitaryUnit(entity);
+}
 export const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const overlayCanvas = document.getElementById('overlay-canvas') as HTMLCanvasElement;
 export const overlayCtx = overlayCanvas.getContext('2d')!;
@@ -232,6 +282,7 @@ export function sendCommand(command: SimCommand): void {
   if (game.latestSnapshot && game.latestSnapshot.viewerPlayerId !== game.localPlayerId && command.type !== 'set_player_autopilot') return;
   if (!game.worker) return;
   if (game.matchEnded && !command.type.startsWith('debug_')) return;
+  if (game.world && command.playerId === game.localPlayerId) rememberGroundOrder(game.world.scene, command);
   if (game.network) {
     if (command.playerId === game.localPlayerId && !command.type.startsWith('debug_') && command.type !== 'set_player_autopilot') {
       game.network.queueCommand(command);

@@ -51,7 +51,7 @@ export class DiplomacyModal {
   constructor(
     private readonly registry: ContentRegistry,
     private readonly send: (cmd: SimCommand) => void,
-    private readonly sound: Pick<SoundEngine, 'playDiplomacyHorn' | 'playTributeCoins'>,
+    private readonly sound: Pick<SoundEngine, 'playDiplomacyHorn' | 'playTributeCoins' | 'playError'>,
   ) {
     this.root.innerHTML = `
       <section class="campaign-book diplomacy-book">
@@ -62,7 +62,7 @@ export class DiplomacyModal {
         <div class="dip-body" tabindex="0" role="region" aria-label="参战势力列表">
           <ul class="dip-roster" aria-label="参战势力"></ul>
         </div>
-        <p class="dip-fee"></p>
+        <p class="dip-fee"><span class="dip-terms"></span> <span class="dip-response" role="status"></span></p>
       </section>`;
     this.root.querySelector('.campaign-close')!.addEventListener('click', () => this.hide());
     this.root.addEventListener('click', (ev) => {
@@ -90,6 +90,15 @@ export class DiplomacyModal {
         this.send({ type: 'set_diplomacy', playerId, targetPlayerId, stance });
         this.sound.playDiplomacyHorn(stance);
       } else if (resource) {
+        const viewer = this.snapshot.players.find(p => p.playerId === playerId);
+        if (!viewer) return;
+        const response = this.root.querySelector<HTMLElement>('.dip-response')!;
+        if (viewer.resources[resource] < 100) {
+          this.sound.playError();
+          response.textContent = `还差 ${100 - viewer.resources[resource]} ${RESOURCE_ZH[resource]}。`;
+          return;
+        }
+        response.textContent = '';
         this.send({ type: 'tribute', playerId, targetPlayerId, resource, amount: 100 });
         this.sound.playTributeCoins();
       }
@@ -101,6 +110,7 @@ export class DiplomacyModal {
   toggle(snapshot: RenderSnapshot, diplomacyLocked: boolean): void {
     if (this.root.open) { this.hide(); return; }
     const roster = this.root.querySelector('.dip-roster')!;
+    this.root.querySelector('.dip-response')!.textContent = '';
     roster.replaceChildren(...snapshot.players.map(p => this.makeRow(p, p.playerId === snapshot.viewerPlayerId, diplomacyLocked)));
     this.root.showModal();
     this.root.querySelector('.dip-body')!.scrollTop = 0;
@@ -169,7 +179,7 @@ export class DiplomacyModal {
       e.constructionProgress === 1 && this.registry.entities.get(e.defId)?.tags.includes('market'));
     const fee = hasMarket ? getMarketFeePercent(viewer) : 30;
     const note = hasMarket ? '市场已建成' : '无市场时仅可向双向同盟进贡';
-    this.root.querySelector('.dip-fee')!.textContent = `${note}。进贡税率 ${fee}%，每送出 100，对方实收 ${100 - fee}。`;
+    this.root.querySelector('.dip-terms')!.textContent = `${note}。进贡税率 ${fee}%，每送出 100，对方实收 ${100 - fee}。`;
     for (const player of snapshot.players) {
       const row = this.root.querySelector<HTMLElement>(`[data-player-id="${player.playerId}"]`)!;
       const age = this.registry.ages.get(player.age)?.displayName ?? player.age;
@@ -186,9 +196,11 @@ export class DiplomacyModal {
       }
       for (const btn of row.querySelectorAll<HTMLButtonElement>('button[data-resource]')) {
         const resource = btn.dataset.resource as ResourceType;
-        const disabled = game.matchEnded || viewer.defeated || player.defeated || !canTribute || viewer.resources[resource] < 100;
+        const disabled = game.readOnly || viewer.playerId !== game.localPlayerId || game.matchEnded || viewer.defeated || player.defeated || !canTribute;
+        const short = viewer.resources[resource] < 100;
         btn.disabled = disabled;
-        const reason = game.matchEnded ? '对局已结束' : viewer.defeated || player.defeated ? '势力已淘汰' : !canTribute ? '需要市场或双向同盟'
+        btn.classList.toggle('cant-afford', !disabled && short);
+        const reason = game.readOnly || viewer.playerId !== game.localPlayerId ? '观战席无法进贡' : game.matchEnded ? '对局已结束' : viewer.defeated || player.defeated ? '势力已淘汰' : !canTribute ? '需要市场或双向同盟'
           : viewer.resources[resource] < 100 ? `${RESOURCE_ZH[resource]}不足 100` : '';
         if (disabled) {
           btn.title = `进贡 100 ${RESOURCE_ZH[resource]} · ${reason}`;
@@ -197,7 +209,7 @@ export class DiplomacyModal {
         } else {
           btn.removeAttribute('title');
           btn.dataset.tipTitle = `进贡 100 ${RESOURCE_ZH[resource]}`;
-          btn.dataset.tip = `税率 ${fee}% · 对方实收 ${100 - fee}`;
+          btn.dataset.tip = short ? `库存 ${viewer.resources[resource]} / 100 · ${reason}` : `税率 ${fee}% · 对方实收 ${100 - fee}`;
         }
       }
     }

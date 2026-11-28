@@ -194,6 +194,8 @@
   color: var(--slate-lo); background: rgb(var(--deep-rgb) / .45); box-shadow: var(--folio-inset);
 }
 .dip-resources button:disabled .hud-svg { filter: saturate(.4); opacity: .65; }
+.campaign-screen .dip-choices .cant-afford, .dip-response { color: var(--crimson); }
+.dip-resources .cant-afford .hud-svg { filter: saturate(.5); }
 .dip-fee {
   flex: none; margin: 0; padding: 12px 24px; color: var(--ivory-dim); border-top: 1px solid var(--line);
   background: rgb(var(--deep-rgb) / .28); font: 12px/1.5 var(--font-sans); font-variant-numeric: tabular-nums;

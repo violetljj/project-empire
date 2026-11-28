@@ -1,4 +1,4 @@
-import type { EntityId, SimCommand, Vec2i } from '@empire/contracts';
+import { MILLI_TILE, type EntityId, type SimCommand, type Vec2i } from '@empire/contracts';
 import type { SimEngine } from '../engine.js';
 import { FormationPlanner } from '../nav/formation.js';
 import { lineFacing, planDrawnLine } from '../nav/line-deploy.js';
@@ -9,6 +9,14 @@ import { cancelMarch } from './unit-orders.js';
 
 type Issue = (engine: SimEngine, state: EngineState, cmd: SimCommand, queuedFacing?: number) => void;
 type UnitOrder = Extract<SimCommand, { type: 'move' | 'attack_move' | 'gather' | 'attack_target' | 'repair' }>;
+
+/** Clamp before any int32 conversion so large positive coordinates stay on the far edge. */
+export function boundedOrderPoint(engine: SimEngine, point: Vec2i): Vec2i | undefined {
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+  const x = Math.max(0, Math.min(engine.map.width * MILLI_TILE - 1, Math.trunc(point.x)));
+  const y = Math.max(0, Math.min(engine.map.height * MILLI_TILE - 1, Math.trunc(point.y)));
+  return { x, y };
+}
 
 export function resolveQueuedWaypoint(order: QueuedOrder, targets: ReadonlyMap<EntityId, Vec2i>): Vec2i | undefined {
   const point = 'targetId' in order ? targets.get(order.targetId)
@@ -120,7 +128,8 @@ export function issueQueuedSelection(engine: SimEngine, state: EngineState, cmd:
     const slots = facingMilliDeg !== undefined && cmd.lineEnd ? planDrawnLine(members, cmd.target, cmd.lineEnd, facingMilliDeg)
       : FormationPlanner.plan(members, cmd.target, formation);
     for (const unit of selected) {
-      const slot = slots.get(unit.id);
+      const planned = slots.get(unit.id);
+      const slot = planned && boundedOrderPoint(engine, planned);
       if (!deferOrder(engine, state, unit, { kind: cmd.type, ...cmd.target, formation, slot, facingMilliDeg }, issue)) {
         issue(engine, state, { ...cmd, entityIds: [unit.id], target: slot ?? cmd.target, formation, lineEnd: undefined }, facingMilliDeg);
       }

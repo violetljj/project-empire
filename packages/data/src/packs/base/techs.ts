@@ -365,6 +365,8 @@ export const BASE_TECHS: TechDef[] = [
     modifiers: [
       { id: 'fletch_r', target: { tags: ['archer'] }, stat: 'combat.primaryMaxRangeMilli', op: 'add', value: 1000 },
       { id: 'fletch_d', target: { tags: ['archer'] }, stat: 'combat.primaryAttack.pierce', op: 'add', value: 1 },
+      { id: 'fletch_def_r', target: { tags: ['defense'], notTags: ['archer'] }, stat: 'combat.primaryMaxRangeMilli', op: 'add', value: 1000 },
+      { id: 'fletch_def_d', target: { tags: ['defense'], notTags: ['archer'] }, stat: 'combat.primaryAttack.pierce', op: 'add', value: 1 },
     ],
     hooks: [],
     unlocksEntityIds: [],
@@ -413,6 +415,8 @@ export const BASE_TECHS: TechDef[] = [
     modifiers: [
       { id: 'sb_m', target: { tags: ['cavalry'] }, stat: 'health.armorByClass.melee', op: 'add', value: 1 },
       { id: 'sb_p', target: { tags: ['cavalry'] }, stat: 'health.armorByClass.pierce', op: 'add', value: 1 },
+      { id: 'sb_camel_m', target: { tags: ['camel'], notTags: ['cavalry'] }, stat: 'health.armorByClass.melee', op: 'add', value: 1 },
+      { id: 'sb_camel_p', target: { tags: ['camel'], notTags: ['cavalry'] }, stat: 'health.armorByClass.pierce', op: 'add', value: 1 },
     ],
     hooks: [],
     unlocksEntityIds: [],
@@ -420,7 +424,7 @@ export const BASE_TECHS: TechDef[] = [
   {
     id: 'chain_barding',
     displayName: '骑兵锁甲',
-    description: '骑兵近战/远程护甲再 +1。',
+    description: '骑兵与骆驼近战/远程护甲再 +1。',
     age: 'castle',
     cost: { food: 250, wood: 0, gold: 150, stone: 0 },
     researchTicks: 1000,
@@ -429,6 +433,8 @@ export const BASE_TECHS: TechDef[] = [
     modifiers: [
       { id: 'cb_m', target: { tags: ['cavalry'] }, stat: 'health.armorByClass.melee', op: 'add', value: 1 },
       { id: 'cb_p', target: { tags: ['cavalry'] }, stat: 'health.armorByClass.pierce', op: 'add', value: 1 },
+      { id: 'cb_camel_m', target: { tags: ['camel'], notTags: ['cavalry'] }, stat: 'health.armorByClass.melee', op: 'add', value: 1 },
+      { id: 'cb_camel_p', target: { tags: ['camel'], notTags: ['cavalry'] }, stat: 'health.armorByClass.pierce', op: 'add', value: 1 },
     ],
     hooks: [],
     unlocksEntityIds: [],
@@ -436,7 +442,7 @@ export const BASE_TECHS: TechDef[] = [
   {
     id: 'plate_barding',
     displayName: '骑兵全覆板甲',
-    description: '骑兵近战 +1、远程护甲 +2。',
+    description: '骑兵与骆驼近战护甲 +1、远程护甲 +2。',
     age: 'imperial',
     cost: { food: 350, wood: 0, gold: 200, stone: 0 },
     researchTicks: 1300,
@@ -445,6 +451,8 @@ export const BASE_TECHS: TechDef[] = [
     modifiers: [
       { id: 'pb_m', target: { tags: ['cavalry'] }, stat: 'health.armorByClass.melee', op: 'add', value: 1 },
       { id: 'pb_p', target: { tags: ['cavalry'] }, stat: 'health.armorByClass.pierce', op: 'add', value: 2 },
+      { id: 'pb_camel_m', target: { tags: ['camel'], notTags: ['cavalry'] }, stat: 'health.armorByClass.melee', op: 'add', value: 1 },
+      { id: 'pb_camel_p', target: { tags: ['camel'], notTags: ['cavalry'] }, stat: 'health.armorByClass.pierce', op: 'add', value: 2 },
     ],
     hooks: [],
     unlocksEntityIds: [],
@@ -508,6 +516,7 @@ export const BASE_TECHS: TechDef[] = [
     researchedAtIds: ['university'],
     modifiers: [
       { id: 'chem_d', target: { tags: ['ranged'] }, stat: 'combat.primaryAttack.pierce', op: 'add', value: 1 },
+      { id: 'chem_def_d', target: { tags: ['defense'], notTags: ['ranged'] }, stat: 'combat.primaryAttack.pierce', op: 'add', value: 1 },
     ],
     hooks: [],
     unlocksEntityIds: [],
@@ -586,6 +595,7 @@ export const BASE_TECHS: TechDef[] = [
     researchedAtIds: ['castle'],
     modifiers: [
       { id: 'ut_wg_speed', target: { tags: ['siege'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.15 },
+      { id: 'ut_wg_archer_speed', target: { tags: ['cavalry', 'archer'], notTags: ['siege'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.15 },
     ],
     hooks: [],
     unlocksEntityIds: [],

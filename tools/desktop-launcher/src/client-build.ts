@@ -14,9 +14,8 @@ async function modifiedSince(file: string, cutoff: number): Promise<boolean> {
 }
 
 /** Use the same tsc + Vite entry points as the client's build script, from any working directory. */
-export async function ensureClientBuild(root: string, force = false): Promise<string> {
+export async function ensureClientBuild(root: string, force = false, output = path.join(root, 'packages/client/dist')): Promise<string> {
   const client = path.join(root, 'packages/client');
-  const output = path.join(client, 'dist');
   const index = await stat(path.join(output, 'index.html')).catch(() => undefined);
   if (index?.isFile() && !force) {
     const inputs = ['packages/client/public', 'packages/client/index.html', 'packages/client/vite.config.ts',
@@ -25,10 +24,11 @@ export async function ensureClientBuild(root: string, force = false): Promise<st
     if (!changed.some(Boolean)) return output;
   }
   console.log('正在构建游戏客户端…');
-  const require = createRequire(path.join(client, 'package.json'));
-  const tsc = require.resolve('typescript/bin/tsc');
-  const vite = path.join(path.dirname(require.resolve('vite/package.json')), 'bin/vite.js');
-  for (const command of [[tsc, '-b'], [vite, 'build']]) {
+  const rootRequire = createRequire(path.join(root, 'package.json'));
+  const clientRequire = createRequire(path.join(client, 'package.json'));
+  const tsc = rootRequire.resolve('typescript/bin/tsc');
+  const vite = path.join(path.dirname(clientRequire.resolve('vite/package.json')), 'bin/vite.js');
+  for (const command of [[tsc, '-b'], [vite, 'build', '--outDir', output]]) {
     const result = spawnSync(process.execPath, command, { cwd: client, stdio: 'inherit', windowsHide: true });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error('客户端构建失败，请查看上方构建输出。');

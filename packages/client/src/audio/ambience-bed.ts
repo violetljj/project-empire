@@ -38,6 +38,7 @@ export class AmbienceBed {
   private readonly loops = new Map<Layer, SceneLoop>();
   private readonly textures = new Map<Layer, AudioBuffer>();
   private readonly activeBirds = new Set<() => void>();
+  private readonly fading = new Set<() => void>();
 
   constructor(private readonly ctx: BaseAudioContext, private readonly out: AudioNode, private readonly bank?: Partial<SoundscapeBank>) {}
 
@@ -49,6 +50,7 @@ export class AmbienceBed {
 
   start(): void {
     if (this.wind || this.ctx.state === 'closed') return;
+    for (const finish of this.fading) finish();
     const t = this.ctx.currentTime;
     this.leaves ??= this.buffer('leaves', () => airNoise());
     const wind = this.ctx.createBufferSource();
@@ -159,29 +161,45 @@ export class AmbienceBed {
     trim.gain.setTargetAtTime(profile.trim, t, .65);
   }
 
-  stop(): void {
+  private retire(source: AudioScheduledSourceNode, end: number, release: () => void, modulation?: OscillatorNode): void {
+    const finish = () => {
+      this.fading.delete(cut);
+      release();
+    };
+    const cut = () => {
+      // Bring the original scheduled stops forward when the next bed starts during the fade.
+      source.stop(this.ctx.currentTime);
+      modulation?.stop(this.ctx.currentTime);
+      finish();
+    };
+    source.stop(end);
+    modulation?.stop(end);
+    if (end <= this.ctx.currentTime) finish();
+    else {
+      this.fading.add(cut);
+      source.onended = finish;
+    }
+  }
+
+  stop(immediate = false): void {
     if (this.birdTimer !== undefined) window.clearTimeout(this.birdTimer);
     this.birdTimer = undefined;
+    if (immediate || this.ctx.state !== 'running') for (const finish of this.fading) finish();
     if (!this.wind) return;
     const { source, swell, gain, release } = this.wind;
     this.wind = undefined;
     const t = this.ctx.currentTime;
-    const end = t + (this.ctx.state === 'running' ? .16 : 0);
+    const end = t + (!immediate && this.ctx.state === 'running' ? .16 : 0);
     gain.gain.setTargetAtTime(0, t, .022);
-    source.stop(end);
-    swell.stop(end);
-    if (end === t) release();
+    this.retire(source, end, release, swell);
     for (const loop of this.loops.values()) {
       loop.gain.gain.setTargetAtTime(0, t, .022);
-      loop.source.stop(end);
-      if (end === t) loop.release();
+      this.retire(loop.source, end, loop.release);
     }
     this.loops.clear();
     for (const stopBird of this.activeBirds) stopBird();
     if (this.weather) {
-      this.weather.source.stop(end);
-      this.weather.gust.stop(end);
-      if (end === t) this.weather.release();
+      this.retire(this.weather.source, end, this.weather.release, this.weather.gust);
       this.weather = undefined;
     }
   }
@@ -231,7 +249,10 @@ export class AmbienceBed {
         chirp.disconnect(); level.disconnect(); pan.disconnect();
         this.activeBirds.delete(stopBird);
       };
-      const stopBird = () => { chirp.stop(); release(); };
+      const stopBird = () => {
+        try { chirp.stop(); } catch { /* The scheduled chirp may already have ended. */ }
+        release();
+      };
       this.activeBirds.add(stopBird);
       chirp.onended = release;
       chirp.start(start);

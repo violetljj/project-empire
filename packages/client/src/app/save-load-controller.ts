@@ -43,7 +43,7 @@ function defaultName(): string {
 }
 
 /** Apply only after the new renderer and its default opening camera are in place. */
-export function restoreArchiveView(entry: ArchiveMeta, snapshot: RenderSnapshot): void {
+export function restoreArchiveView(entry: ArchiveMeta, snapshot: RenderSnapshot, garrisonedUnitIds: readonly number[] = []): void {
   const camera = entry.camera;
   const rig = game.world?.cameraRig;
   if (camera && rig) {
@@ -61,6 +61,7 @@ export function restoreArchiveView(entry: ArchiveMeta, snapshot: RenderSnapshot)
   game.controlGroups.clear();
   if (!entry.controlGroups) return;
   const alive = new Set(snapshot.entities.filter(e => e.hp > 0).map(e => e.id));
+  for (const id of garrisonedUnitIds) alive.add(id);
   for (let slot = 1; slot <= 9; slot++) {
     const members = entry.controlGroups[slot]?.filter(id => alive.has(id));
     if (members?.length) game.controlGroups.set(slot, [...new Set(members)]);
@@ -85,7 +86,7 @@ export class SaveLoadController {
   private quickWrite?: Promise<boolean>;
 
   constructor(private readonly recordings: MatchRecordings, private readonly launch: (entry: ArchiveEntry) => void) {
-    this.modal = new ArchiveModal({ onOpen: entry => {
+    this.modal = new ArchiveModal({ registry, onOpen: entry => {
       if (game.multiplayer) { showToast('请先退出联机房间，再打开本地战局。', 'warn'); return; }
       this.launch(entry);
     } });
@@ -133,7 +134,8 @@ export class SaveLoadController {
     const visit = ++this.visit;
     try {
       if (!id) {
-        if (this.quickWrite && !await this.quickWrite) return;
+        // F5 reports a failed write. F8 can still read the last successful quick or automatic slot.
+        await this.quickWrite;
         const saves = await matchArchive.list();
         id = saves.filter(s => s.kind === 'save' && (s.id === AUTOSAVE_ID || s.id === QUICKSAVE_ID))
           .sort((a, b) => b.savedAt - a.savedAt)[0]?.id;

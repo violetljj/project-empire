@@ -1,7 +1,7 @@
 import { SIM_TPS } from '@empire/contracts';
-import { BASE_CONTENT_PACK } from '@empire/data';
+import type { ContentRegistry } from '@empire/data';
 import {
-  AUTOSAVE_ID, QUICKSAVE_ID, exportArchiveJson, matchArchive,
+  AUTOSAVE_ID, QUICKSAVE_ID, exportArchiveFile, matchArchive,
   type ArchiveEntry, type ArchiveKind, type ArchiveSummary,
 } from '../storage/match-archive.js';
 import { campaignDialog } from './campaign-heraldry.js';
@@ -9,9 +9,6 @@ import { hudIcon } from './svg-icons.js';
 import './archive-modal.css';
 
 const timeLabel = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
-const civs = new Map(BASE_CONTENT_PACK.civilizations.map(civ => [civ.id, civ.displayName]));
-const maps = new Map(BASE_CONTENT_PACK.mapTemplates.map(map => [map.id, map.displayName]));
-const ages = new Map(BASE_CONTENT_PACK.ages.map(age => [age.id, age.displayName]));
 
 export interface ArchiveSaveContext {
   defaultName: string;
@@ -43,12 +40,12 @@ function makeButton(label: string, onClick: () => void): HTMLButtonElement {
   return button;
 }
 
-function download(entry: ArchiveEntry): void {
-  const blob = new Blob([exportArchiveJson(entry)], { type: 'application/json' });
+async function download(entry: ArchiveEntry): Promise<void> {
+  const blob = await exportArchiveFile(entry);
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `empire-${entry.kind}-seed${entry.replay.seed}-t${entry.finalTick}.json`;
+  anchor.download = `empire-${entry.kind}-seed${entry.replay.seed}-t${entry.finalTick}.json${blob.type === 'application/gzip' ? '.gz' : ''}`;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -68,7 +65,7 @@ export class ArchiveModal {
   private visit = 0;
   private request = 0;
 
-  constructor(private readonly actions: { onOpen: (entry: ArchiveEntry) => void; onChange?: () => void }) {
+  constructor(private readonly actions: { registry: ContentRegistry; onOpen: (entry: ArchiveEntry) => void; onChange?: () => void }) {
     this.root.innerHTML = `
       <section class="campaign-book archive-book">
         <header class="campaign-header">
@@ -91,7 +88,7 @@ export class ArchiveModal {
         <footer class="archive-actions">
           <span class="archive-count" aria-live="polite"></span>
           <button type="button" data-import-replay>导入 JSON</button>
-          <input type="file" accept="application/json,.json" hidden>
+          <input type="file" accept="application/json,application/gzip,.json,.gz,.json.gz" hidden>
         </footer>
       </section>`;
     this.list = this.root.querySelector('.archive-list')!;
@@ -129,8 +126,7 @@ export class ArchiveModal {
       fileInput.value = '';
       if (!file) return;
       void this.change(async () => {
-        const fileText = await file.text();
-        const record = await matchArchive.importJson(fileText, file.name.replace(/\.json$/i, ''));
+        const record = await matchArchive.importFile(file, file.name.replace(/(?:\.json)?\.gz$|\.json$/i, ''));
         return { message: `已导入「${record.name}」${record.volatile ? '（仅当前页面）' : ''}。`, reveal: true, id: record.id };
       });
     });
@@ -175,8 +171,10 @@ export class ArchiveModal {
     const rows = this.records.filter(record => {
       if (this.filter !== 'all' && this.filter !== record.kind) return false;
       if (!query) return true;
-      const terms = [record.name, maps.get(record.mapTemplateId), civs.get(record.playerCivId), badgeLabels[slotType(record)],
-        record.mapTemplateId, record.playerCivId, record.age && ages.get(record.age)];
+      const { mapTemplates, civilizations, ages } = this.actions.registry;
+      const terms = [record.name, mapTemplates.get(record.mapTemplateId)?.displayName,
+        civilizations.get(record.playerCivId)?.displayName, badgeLabels[slotType(record)],
+        record.mapTemplateId, record.playerCivId, record.age && ages.get(record.age)?.displayName];
       return terms.some(term => term?.toLocaleLowerCase().includes(query));
     });
     for (const button of this.filters) {
@@ -203,8 +201,10 @@ export class ArchiveModal {
     name.textContent = record.name;
     title.append(badge, name);
     const meta = document.createElement('p');
-    const labels = [maps.get(record.mapTemplateId) ?? record.mapTemplateId, civs.get(record.playerCivId) ?? record.playerCivId];
-    if (record.age) labels.push(ages.get(record.age) ?? record.age);
+    const { mapTemplates, civilizations, ages } = this.actions.registry;
+    const labels = [mapTemplates.get(record.mapTemplateId)?.displayName ?? record.mapTemplateId,
+      civilizations.get(record.playerCivId)?.displayName ?? record.playerCivId];
+    if (record.age) labels.push(ages.get(record.age)?.displayName ?? record.age);
     if (record.population !== undefined) labels.push(`人口 ${record.population}${record.populationCap !== undefined ? '/' + record.populationCap : ''}`);
     if (record.playerCount !== undefined) labels.push(`${record.playerCount} 人局`);
     const dur = document.createElement('span');

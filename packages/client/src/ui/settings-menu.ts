@@ -1,5 +1,5 @@
 import { game, sound } from '../app/game-state.js';
-import { getGamePreferences, getRightDragMode, resetGamePreferences, subscribeGamePreferences, updateGamePreferences } from '../app/game-preferences.js';
+import { getGamePreferences, getPanKeys, getRightDragMode, resetGamePreferences, subscribeGamePreferences, updateGamePreferences } from '../app/game-preferences.js';
 import { isVoiceLanguage } from '../audio/reverb-bus.js';
 import { campaignDialog } from './campaign-heraldry.js';
 import { hudIcon } from './svg-icons.js';
@@ -46,6 +46,7 @@ const choices = {
   graphicsQuality: [['low', '低（核显流畅）'], ['medium', '中（均衡省电）'], ['high', '高（推荐画质）'], ['ultra', '极致（高分渲染）']],
   healthBars: [['smart', '智能受伤显示'], ['always', '始终显示'], ['selected', '仅选中显示']],
   rightDragMode: [['pan', '右键拖动视角（Shift+右键展阵）'], ['formation', '右键拉线展阵（空选拖视角）']],
+  panKeys: [['arrows', '方向键（经典 RTS）'], ['wasd', '方向键与 WASD（选区指令优先）']],
   autosaveMinutes: [[0, '关闭'], [3, '每 3 分钟'], [5, '每 5 分钟'], [10, '每 10 分钟']],
   uiScale: [[90, '紧凑 90%'], [100, '标准 100%'], [110, '舒适 110%']],
 } as const;
@@ -100,7 +101,7 @@ function bindGamePreferences(host: HTMLElement): void {
   const sync = () => {
     const prefs = getGamePreferences();
     for (const key of selectKeys) {
-      const value = key === 'rightDragMode' ? getRightDragMode() : prefs[key];
+      const value = key === 'rightDragMode' ? getRightDragMode() : key === 'panKeys' ? getPanKeys() : prefs[key];
       host.querySelector<HTMLSelectElement>(`#sp-${key}`)!.value = String(value);
     }
     for (const key of rangeKeys) {
@@ -209,6 +210,7 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
     <nav class="sp-game-actions" aria-label="对局操作">
       <button type="button" data-resume class="sp-primary"><span>返回战场</span><kbd>Esc</kbd></button>
       <button type="button" data-save-match><span>保存进度</span><kbd>Ctrl S</kbd></button>
+      <button type="button" data-load-match title="Ctrl L 打开档案，F8 快速读档"><span>读取进度 / 档案</span><kbd>Ctrl L / F8</kbd></button>
       <button type="button" data-new-match><span>新对局</span></button>
       <button type="button" data-hotkeys><span>快捷键</span><kbd>F1</kbd></button>
       <button type="button" data-home class="sp-leave"><span>退出到主页</span></button>
@@ -231,6 +233,7 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
       </section>
       <section role="tabpanel" id="sp-page-controls" aria-labelledby="sp-tab-controls" hidden>
         ${selectRow('rightDragMode', '右键拖动')}
+        ${selectRow('panKeys', '键盘平移')}
         ${rangeRow('panSpeed', '镜头平移速度')}${rangeRow('zoomSensitivity', '滚轮缩放灵敏度')}
         ${switchRow('edgeScroll', '屏幕边缘滚屏')}${switchRow('preferMilitary', '拖框优先选中军团')}
       </section>
@@ -249,9 +252,11 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
   bindGamePreferences(popover);
   const home = popover.querySelector<HTMLButtonElement>('[data-home]')!;
   const save = popover.querySelector<HTMLButtonElement>('[data-save-match]')!;
+  const load = popover.querySelector<HTMLButtonElement>('[data-load-match]')!;
   const newMatch = popover.querySelector<HTMLButtonElement>('[data-new-match]')!;
   const title = popover.querySelector<HTMLElement>('#settings-title')!;
   save.addEventListener('click', () => { dialog.close(); onSave?.(); });
+  load.addEventListener('click', () => { dialog.close(); window.dispatchEvent(new Event('empire:open-archive')); });
   newMatch.addEventListener('click', () => { dialog.close(); hooks.onNewMatch?.(); });
   popover.querySelector('[data-resume]')!.addEventListener('click', () => dialog.close());
   const openHotkeys = () => {
@@ -372,6 +377,7 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
     dialog.dataset.location = inGame ? 'game' : 'home';
     title.textContent = inGame ? '游戏菜单' : '游戏设置';
     save.disabled = !inGame || !onSave || game.multiplayer || game.readOnly;
+    load.disabled = game.multiplayer;
     newMatch.disabled = !inGame || game.multiplayer;
     home.disabled = !inGame;
     syncState();
@@ -405,7 +411,7 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
     sound.setMusicEnabled(true);
     sound.setMusicVolume(.45);
     sound.setSfxVolume(.75);
-    sound.setVoiceVolume(.85);
+    sound.setVoiceVolume(.62);
     sound.setVoiceLanguage('zh');
     syncState();
   });

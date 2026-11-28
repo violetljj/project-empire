@@ -9,6 +9,9 @@ const output = join(root, 'packages/client/src/worker/legacy');
 const releases = {
   m19: '6f9f0cc350692ff1cb80d70147675f3b3e063488',
   m20: 'f18cb5fb2d7458cb8dea0ce932e0a227d3f10634',
+  m21: 'c69a4e7f2be35338180bd1f678777d6a47db5b71',
+  m22: '41386abc3570af6cb17e8c7ae6d2b302affad3f6',
+  m23: 'd174e896567a71fd84b404e8ed53d3bc2b107b41',
 };
 
 // Load only the pinned source trees. The active working copy is never used for
@@ -34,6 +37,7 @@ function historicalSources(commit) {
 
 await mkdir(output, { recursive: true });
 for (const [version, commit] of Object.entries(releases)) {
+  if (process.argv.length > 2 && !process.argv.slice(2).includes(version)) continue;
   const sources = historicalSources(commit);
   await build({
     absWorkingDir: root,

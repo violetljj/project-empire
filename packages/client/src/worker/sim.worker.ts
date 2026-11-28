@@ -28,8 +28,10 @@ import {
   type LobbySeatConfig, type MatchFormat, type PopulationCap, type SpawnLayout,
 } from './roster-builder.js';
 import { openReplay, replayRules, type ReplayRuntime, type ReplayRules } from './replay-runtime.js';
+import { resumedPlayerId, resumedSeatCommands } from './replay-seat.js';
 import { RollingAutosave } from '../app/rolling-autosave.js';
 import { saveAutomaticMatch, type ArchiveMeta } from '../storage/match-archive.js';
+import { replayFile } from '../storage/replay-codec.js';
 import { LockstepRuntime } from './lockstep-runtime.js';
 import { SnapshotDeltaEncoder } from './snapshot-delta.js';
 
@@ -70,10 +72,10 @@ export type ClientToWorkerMsg =
   | { type: 'set_debug_overlays'; enabled: boolean }
   | { type: 'init_replay'; replay: ReplayDocument; resume?: boolean }
   | { type: 'autosave_context'; requestId: number; meta: ArchiveMeta }
-  | { type: 'seek_replay'; tick: number }
+  | { type: 'seek_replay'; tick: number; requestId?: number }
   | { type: 'set_viewer'; playerId: number }
   | { type: 'get_analytics' }
-  | { type: 'export_replay'; requestId?: number };
+  | { type: 'export_replay'; requestId?: number; asFile?: boolean };
 
 interface MuzzleFlash {
   sourceId: number; tick: number; x: number; y: number; z: number; yaw: number;
@@ -95,6 +97,7 @@ export type SnapshotEffects = Pick<ClientBattleSnapshot, 'events' | 'muzzleFlash
 export interface SnapshotPacket {
   type: 'snapshot'; snapshot: ClientBattleSnapshot; analytics?: MatchAnalytics; discontinuity?: boolean;
   sequence?: number;
+  seekRequestId?: number;
   /** A seek/view change was followed by more live ticks before the next delivery. */
   resetView?: boolean;
   /** Zero for a changed entity, otherwise one plus its index in the preceding delivered snapshot. */
@@ -110,11 +113,13 @@ export type WorkerToClientMsg =
   | { type: 'hash_report'; tick: number; stateHash: number }
   | { type: 'lockstep_catchup'; done: number; total: number }
   | { type: 'capture_autosave'; requestId: number }
+  | { type: 'autosave_fallback'; replay: ReplayDocument; meta: ArchiveMeta }
   | { type: 'restore_progress'; done: number; total: number }
   | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId;
-      analytics?: MatchAnalytics; legacyContentPack?: ContentPack }
+      analytics?: MatchAnalytics; legacyContentPack?: ContentPack; garrisonedUnitIds?: number[]; compatibilityNote?: string }
   | SnapshotPacket
   | { type: 'replay'; replay: ReplayDocument; requestId?: number }
+  | { type: 'replay_file'; file: Blob; name: string; requestId?: number }
   | { type: 'analytics'; analytics: MatchAnalytics }
   | { type: 'error'; message: string };
 
@@ -137,6 +142,9 @@ let simulationVersion: string = REPLAY_SIMULATION_VERSION;
 let openingRules: ReplayRules = {};
 let scenarioId: SandboxScenarioId | undefined;
 let viewerId = 0;
+let localSeat = 0;
+let recordedSeat: number | undefined;
+let seekRequestId: number | undefined;
 let playbackSteps = 0;
 let observerTick: number | undefined;
 let lastObserverDrain = 0;
@@ -152,7 +160,13 @@ const autosave = new RollingAutosave(async replay => {
     supplyAutosaveContext = resolve;
     self.postMessage({ type: 'capture_autosave', requestId: ++autosaveRequestId } satisfies WorkerToClientMsg);
   });
-  return meta !== null && saveAutomaticMatch(replay, meta);
+  if (!meta) return false;
+  const session = engine;
+  try {
+    if (await saveAutomaticMatch(replay, meta)) return true;
+  } catch { /* A blocked or full IDB can still be rescued by the window's storage. */ }
+  if (engine === session) self.postMessage({ type: 'autosave_fallback', replay, meta } satisfies WorkerToClientMsg);
+  return false;
 });
 
 function takePendingCommands(): SimCommand[] {
@@ -306,25 +320,26 @@ function deliverFrame(msg: SnapshotPacket): void {
 function emitSnapshot(discontinuity = false): void {
   if (!engine) return;
   const sim = engine;
-  if (!lockstep && viewerId !== 0 && !canObserve(sim)) {
-    viewerId = 0;
+  if (!lockstep && viewerId !== localSeat && !canObserve(sim)) {
+    viewerId = localSeat;
     clearPresentation();
     discontinuity = true;
   }
   const snap = battleSnapshot(sim);
   if (discontinuity) snap.events = sim.officialResult ? [sim.officialResult] : [];
   const analytics = snap.events.some(event => event.type === 'game_over') ? engine.getMatchAnalytics() : undefined;
-  deliverFrame({ type: 'snapshot', snapshot: snap, analytics, discontinuity });
+  deliverFrame({ type: 'snapshot', snapshot: snap, analytics, discontinuity, seekRequestId });
   if (!scenarioId && !playback && !lockstep && !sim.officialResult) autosave.update(sim.tick, () => currentReplay(sim));
 }
 
 function canObserve(sim: SimEngine): boolean {
-  const local = sim.players.get(0);
+  const local = sim.players.get(localSeat);
   return !!playback || scenarioId === 'ai_watch' || !!sim.officialResult || !!local?.defeated || !!local?.autopilotEnabled;
 }
 
-function currentReplay(sim: SimEngine): ReplayDocument {
+function currentReplay(sim: SimEngine): ReplayDocument & { viewerPlayerId?: number } {
   return replaySource ?? { ...sim.exportReplay(), ...openingRules, simulationVersion,
+    ...(recordedSeat !== undefined && { viewerPlayerId: recordedSeat }),
     mapTemplateId: scenarioId ?? sim.map.templateId, finalTick: sim.tick };
 }
 
@@ -348,6 +363,8 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   autosave.reset(sim.tick);
   scenarioId = scenario;
   viewerId = 0;
+  localSeat = 0;
+  recordedSeat = seekRequestId = undefined;
   speedMultiplier = 1;
   playbackSteps = 0;
   takePendingCommands();
@@ -393,13 +410,19 @@ function scheduleLockstepPlayback(): void {
   }, Math.max(0, due - now));
 }
 
-function postReady(sim: SimEngine, restored = false, legacyContentPack?: ContentPack): void {
+function postReady(sim: SimEngine, restored = false, legacyContentPack?: ContentPack, includeGarrison = false, compatibilityNote?: string): void {
   const snapshot = battleSnapshot(sim);
   if (frameSync) frameDelta.reset(snapshot.entities);
   const result = sim.officialResult;
   if (restored) snapshot.events = result ? [result] : [];
   const analytics = result ? sim.getMatchAnalytics() : undefined;
-  const out: WorkerToClientMsg = { type: 'ready', map: sim.map, snapshot, scenarioId, analytics, legacyContentPack };
+  const out: WorkerToClientMsg = { type: 'ready', map: sim.map, snapshot, scenarioId, analytics, legacyContentPack, compatibilityNote };
+  if (includeGarrison) {
+    for (const unit of sim.entities.values()) {
+      if (unit.ownerId === localSeat && unit.hp > 0 && unit.action !== 'dead' &&
+          unit.garrisonedInId !== undefined && unit.mountedOnWallId === undefined) (out.garrisonedUnitIds ??= []).push(unit.id);
+    }
+  }
   self.postMessage(out, [snapshot.fogGrid.buffer]);
 }
 
@@ -453,8 +476,12 @@ function initReplay(msg: Extract<ClientToWorkerMsg, { type: 'init_replay' }>): v
       playback = runtime;
       replaySource = { ...msg.replay, simulationVersion };
       viewerId = -1;
+    } else {
+      viewerId = localSeat = resumedPlayerId(msg.replay);
+      if ('viewerPlayerId' in msg.replay) recordedSeat = localSeat;
+      pendingCommands.push(...resumedSeatCommands(msg.replay, runtime.engine));
     }
-    postReady(runtime.engine, !!msg.resume, runtime.legacyContentPack);
+    postReady(runtime.engine, !!msg.resume, runtime.legacyContentPack, !!msg.resume, runtime.compatibilityNote);
     startLoop();
   };
   const runtime = openReplay(msg.replay, !!msg.resume, (done, total) => {
@@ -490,11 +517,12 @@ function receive(msg: ClientToWorkerMsg): void {
     lockstep = runtime;
     lockstepSpeed = msg.speed ?? msg.room.speed ?? 1;
     lockstepPaused = msg.paused ?? msg.room.paused ?? false;
-    viewerId = runtime.localPlayerId;
+    viewerId = localSeat = recordedSeat = runtime.localPlayerId;
     includeDebugOverlays = false;
     openingRules = replayRules(msg.room.config);
     postReady(runtime.engine, !!history?.length);
-    if (history?.length) emitSnapshot(true);
+    // The new renderer already starts at the ready tick. This wire baseline is continuous with it.
+    if (history?.length) emitSnapshot();
   } else if (msg.type === 'turn_bundle') {
     if (lockstep?.enqueue(msg.bundle)) scheduleLockstepPlayback();
   } else if (msg.type === 'match_control') {
@@ -552,6 +580,7 @@ function receive(msg: ClientToWorkerMsg): void {
     clearPresentation();
     playback.seek(msg.tick);
     engine = playback.engine;
+    seekRequestId = msg.requestId;
     playbackSteps = 0;
     emitSnapshot(true);
   } else if (msg.type === 'set_viewer') {
@@ -566,8 +595,8 @@ function receive(msg: ClientToWorkerMsg): void {
     self.postMessage(out);
   } else if (msg.type === 'command') {
     if (lockstep) return;
-    const localHandoff = msg.command.type === 'set_player_autopilot' && msg.command.playerId === 0 && engine?.players.get(0)?.autopilotEnabled;
-    if (!playback && (viewerId === 0 || localHandoff)) {
+    const localHandoff = msg.command.type === 'set_player_autopilot' && msg.command.playerId === localSeat && engine?.players.get(localSeat)?.autopilotEnabled;
+    if (!playback && (viewerId === localSeat || localHandoff)) {
       pendingCommands.push(msg.command);
       if (msg.command.type.startsWith('debug_')) hasPendingDebugCommand = true;
     }
@@ -588,6 +617,15 @@ function receive(msg: ClientToWorkerMsg): void {
   } else if (msg.type === 'export_replay') {
     if (!engine) return;
     const replay = currentReplay(engine);
+    if (msg.asFile) {
+      const id = msg.requestId, diagnostic = id !== undefined && id < 0;
+      void replayFile(replay, diagnostic).then(file => {
+        const name = diagnostic ? `desync-tick-${-id - 1}.json`
+          : `empire-replay-seed${replay.seed}-t${replay.finalTick ?? 0}.json${file.type === 'application/gzip' ? '.gz' : ''}`;
+        self.postMessage({ type: 'replay_file', file, name, requestId: id } satisfies WorkerToClientMsg);
+      }).catch(reportError);
+      return;
+    }
     const out: WorkerToClientMsg = { type: 'replay', replay, requestId: msg.requestId };
     self.postMessage(out);
   }

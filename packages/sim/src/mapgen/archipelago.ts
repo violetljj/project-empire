@@ -164,6 +164,37 @@ function groves(board: RmsBoard, site: Island, grain: Uint8Array, clearings: Uin
   }
 }
 
+export function archipelagoRelicCount(players: number): number {
+  return Math.max(3, Math.min(players + 1, 7));
+}
+
+function treasureIsland(board: RmsBoard, heart: Island, clearings: Uint8Array): void {
+  const { width, playerStarts } = board.map;
+  const place = (id: string, dx: number, dy: number) => {
+    const x = heart.x + dx, y = heart.y + dy;
+    if (!board.place(id, x, y, true)) throw new RmsLayoutError('No space for treasure island ' + id);
+    // Leave room for a worker at every face and for a second worker to walk past.
+    for (let yy = y - 2; yy <= y + 2; yy++) {
+      clearings.fill(1, yy * width + x - 2, yy * width + x + 3);
+    }
+  };
+  place('sacred_site', 0, 0);
+  for (const x of [-2, 2]) {
+    place('rich_gold_mine', x, -2);
+    place('rich_stone_mine', x, 2);
+  }
+  const count = archipelagoRelicCount(playerStarts.length);
+  const r = Math.max(3, Math.floor(Math.min(heart.x1 - heart.x0, heart.y1 - heart.y0) / 6));
+  const pairs = [[r, 0], [0, r], [r, -Math.floor(r / 2)]] as const;
+  if (count % 2) place('relic', 0, 1);
+  for (const [dx, dy] of pairs.slice(0, Math.floor(count / 2))) {
+    place('relic', dx, dy);
+    place('relic', -dx, -dy);
+  }
+  // Two landing lanes lead from opposite beaches all the way to the shrine.
+  clearings.fill(1, heart.y * width + heart.x0, heart.y * width + heart.x1);
+}
+
 export function buildArchipelago(board: RmsBoard, rng: SeededRng): void {
   const { width, height, terrain, elevation, playerStarts } = board.map;
   terrain.fill('deep_water');
@@ -191,12 +222,6 @@ export function buildArchipelago(board: RmsBoard, rng: SeededRng): void {
     if (s) equipHome(board, site, s, phase, clearings);
     groves(board, site, grain, clearings, s);
   }
-  for (const [dx, dy, id] of [[0, 0, 'sacred_site'], [-2, 1, 'relic'], [-2, -2, 'rich_gold_mine'],
-  [2, -2, 'rich_gold_mine'], [2, 1, 'rich_stone_mine'], [0, 3, 'rich_stone_mine']] as const) {
-    if (!board.place(id, heart.x + dx, heart.y + dy, true)) throw new RmsLayoutError('No space for treasure island ' + id);
-    for (let yy = -1; yy <= 1; yy++) for (let xx = -1; xx <= 1; xx++) {
-      clearings[(heart.y + dy + yy) * width + heart.x + dx + xx] = 1;
-    }
-  }
+  treasureIsland(board, heart, clearings);
   groves(board, heart, grain, clearings);
 }

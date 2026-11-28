@@ -81,7 +81,7 @@ export class CombatFrame {
           units.push(e);
         }
       }
-      if (e.ownerId === GAIA_PLAYER_ID && !def.combat && !e.commandQueue.length) continue;
+      if (e.ownerId === GAIA_PLAYER_ID && !def.combat && !def.health?.regenPerMinute && !e.commandQueue.length) continue;
       // Research and ownership changes precede combat. Both momentum and the
       // firing pass therefore consume the same resolved definition for this tick.
       const resolved = ctx.getDef(e);

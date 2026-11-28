@@ -57,11 +57,17 @@
 .observer-team-bar { grid-column: 1 / -1; display: flex; gap: 1px; height: 3px; overflow: hidden; border-radius: 2px; background: var(--base-1); }
 .observer-team-bar i { flex: 0 1 0; }
 #replay-controls {
-  display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 4px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px;
+  grid-template-areas: "play speed exit" "back time forward" "seek seek seek";
   margin-top: 6px; padding-top: 7px; border-top: 1px solid var(--line);
 }
-#replay-time { text-align: center; color: var(--gold-hi); white-space: nowrap; }
-#replay-seek { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--gold); }
+#replay-toggle { grid-area: play; }
+#replay-speed { grid-area: speed; }
+#replay-exit { grid-area: exit; }
+[data-replay-step="-5"] { grid-area: back; }
+[data-replay-step="5"] { grid-area: forward; }
+#replay-time { grid-area: time; text-align: center; color: var(--gold-hi); white-space: nowrap; }
+#replay-seek { grid-area: seek; width: 100%; margin: 0; accent-color: var(--gold); }
 #hud:has(#observer-bar:not([hidden])) #event-ticker {
   inset-inline: var(--edge) auto; top: calc(var(--autopilot-top, 105px) + 42px); justify-items: start;
 }

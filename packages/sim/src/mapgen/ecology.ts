@@ -33,38 +33,42 @@ function homeIslands(board: RmsBoard): Uint8Array {
 }
 
 const BOAR_GROUNDS: Tile[] = [];
+const INNER_GROUNDS: Tile[] = [];
 for (let y = -18; y <= 18; y++) for (let x = -18; x <= 18; x++) {
   const d = x * x + y * y;
   if (d >= 121 && d <= 324) BOAR_GROUNDS.push({ tileX: x, tileY: y });
+  else if (d >= 49 && d < 121) INNER_GROUNDS.push({ tileX: x, tileY: y });
 }
 
 export function placeBoars(board: RmsBoard, rng: SeededRng, islands?: Uint8Array): void {
   const { width, height, playerStarts } = board.map;
   const bearings = playerStarts.map(() => rng.nextInt(0, 359));
   const counts = new Uint8Array(playerStarts.length);
-  // First assign private hunting grounds to everyone. On a crowded 48x48 map a
-  // corner TC may only have shared outer-ring ground left after the starting kit.
-  for (const shared of [false, true]) for (const seat of playerStarts) {
+  // On a crowded fjord a town's entire 11–18 tile belt may lie offshore.
+  // Keep both animals on its own dry headland, outside the six-tile TC apron.
+  const crampedCoast = board.template.biome === 'nordic_fjord' && width * height < 512 * playerStarts.length;
+  for (const pass of ['private', crampedCoast ? 'headland' : 'shared'] as const) for (const seat of playerStarts) {
     const owner = seat.playerIndex + 1;
     for (let n = counts[seat.playerIndex]!; n < 2; n++) {
       const angle = (bearings[seat.playerIndex]! + 137 * n) % 360;
       const targetX = Math.trunc((13 + 2 * n) * cosDegMilli(angle) / 1000);
       const targetY = Math.trunc((13 + 2 * n) * sinDegMilli(angle) / 1000);
       let best = -1, bestScore = Infinity;
-      for (const offset of BOAR_GROUNDS) {
+      for (const offset of pass === 'headland' ? INNER_GROUNDS : BOAR_GROUNDS) {
         const x = seat.tileX + offset.tileX, y = seat.tileY + offset.tileY, t = y * width + x;
-        if (x < 0 || y < 0 || x >= width || y >= height || (!shared && board.local[t] !== owner) ||
-            islands && islands[t] !== owner || board.occupied[t] ||
+        if (x < 0 || y < 0 || x >= width || y >= height || (pass !== 'shared' && board.local[t] !== owner) ||
+            islands && islands[t] !== owner || board.bridgeDeck[t] || board.occupied[t] ||
             board.blocked[t] || !canSettle(board, 'wild_boar', t)) continue;
         // Even a shared hunt remains >=10 tiles from every TC, including spawn exits.
-        if (shared && playerStarts.some(other => sqDistance(other, x, y) < 100)) continue;
+        if (pass === 'shared' && playerStarts.some(other => sqDistance(other, x, y) < 100)) continue;
         // Keep the pair in its hunting ring; prefer existing forage to a reclaimed clearing.
         const habitat = habitatScore(board, 'wild_boar', t);
         const score = (offset.tileX - targetX) ** 2 + (offset.tileY - targetY) ** 2 +
-          (board.reserved[t] ? 4096 : 0) + (habitat < 0 ? 8192 : 0);
+          (board.reserved[t] ? 4096 : 0) + (habitat < 0 ? 8192 : 0) +
+          (pass === 'headland' && sqDistance(seat, x, y) < 64 ? 16384 : 0);
         if (score < bestScore) { best = t; bestScore = score; }
       }
-      if (best < 0 && !shared) break;
+      if (best < 0 && pass === 'private') break;
       if (best < 0 || !board.place('wild_boar', best % width, Math.floor(best / width), true, true)) {
         throw new RmsLayoutError('No boar hunting ground for player ' + seat.playerIndex + ' on ' + board.map.id);
       }

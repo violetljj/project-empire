@@ -35,7 +35,7 @@ function profile(engine: SimEngine, e: SimEntity): TravelProfile {
 
 // The gangplank may cross the terrain boundary, but never a building or gate.
 function canTransfer(engine: SimEngine, host: SimEntity, land: Vec2i, passenger: TravelProfile, range: number): boolean {
-  return distanceSq(host, land) <= range ** 2 && clearSweep(engine.nav, land, host,
+  return distanceSq(host, land) <= range ** 2 && clearSweep(engine.nav, land, land, passenger) && clearSweep(engine.nav, land, host,
     { ...passenger, mask: passenger.mask | engine.getDefForEntity(host).footprint.passabilityMask });
 }
 
@@ -87,17 +87,21 @@ function routeBoarding(engine: SimEngine, state: EngineState, host: SimEntity, u
   }
 }
 
+function widestPassengersFirst(engine: SimEngine, ship: SimEntity): SimEntity[] {
+  return ship.garrisonedIds.map(id => engine.entities.get(id)).filter((p): p is SimEntity =>
+    p !== undefined && p.action !== 'dead' && p.garrisonedInId === ship.id)
+    .sort((a, b) => profile(engine, b).radius - profile(engine, a).radius || a.id - b.id);
+}
+
 function sailToLanding(engine: SimEngine, state: EngineState, ship: SimEntity, target: Vec2i): void {
-  const passengers = ship.garrisonedIds.map(id => engine.entities.get(id)!).filter(Boolean);
-  // Plan for the widest passenger first (a siege engine can need a wider beach).
-  passengers.sort((a, b) => profile(engine, b).radius - profile(engine, a).radius || a.id - b.id);
-  const passenger = passengers[0];
-  if (!passenger) return;
-  const site = findBeach(engine, state, ship, passenger, target, false);
-  if (!site) return;
-  ship.transportLanding = site.point;
-  ship.waypoints = site.sail;
-  ship.action = 'moving';
+  for (const passenger of widestPassengersFirst(engine, ship)) {
+    const site = findBeach(engine, state, ship, passenger, target, false);
+    if (!site) continue;
+    ship.transportLanding = site.point;
+    ship.waypoints = site.sail;
+    ship.action = 'moving';
+    return;
+  }
 }
 
 export function orderUngarrison(engine: SimEngine, state: EngineState, host: SimEntity, target?: Vec2i): void {
@@ -114,9 +118,11 @@ export function stepGarrisonOrders(engine: SimEngine, state: EngineState): void 
   for (const host of engine.entities.roster.mobile) {
     const point = host.transportLanding;
     if (!point) continue;
-    const passenger = engine.entities.get(host.garrisonedIds[0]!);
-    if (!passenger) { host.transportLanding = undefined; continue; }
-    if (canTransfer(engine, host, point, profile(engine, passenger), 1500)) {
+    if (!host.garrisonedIds.length) { host.transportLanding = undefined; continue; }
+    if (host.garrisonedIds.some(id => {
+      const passenger = engine.entities.get(id);
+      return passenger && canTransfer(engine, host, point, profile(engine, passenger), 1500);
+    })) {
       if (!host.waypoints.length && (engine.tick + host.id) % 10 !== 0) continue;
       host.waypoints = [];
       host.action = 'idle';
@@ -198,9 +204,11 @@ function releasePassengers(engine: SimEngine, host: SimEntity): void {
   if (!anchor && host.action === 'dead') {
     // A wreck can only evacuate onto a beach within reach. Survivors can spread
     // inland from that beach so a full ship does not lose passengers to crowding.
-    const widest = host.garrisonedIds.map(id => profile(engine, engine.entities.get(id)!))
-      .sort((a, b) => b.radius - a.radius)[0]!;
-    anchor = nearby.find(p => clearSweep(engine.nav, p, p, widest) && canTransfer(engine, host, p, widest, 2500));
+    for (const passenger of widestPassengersFirst(engine, host)) {
+      const land = profile(engine, passenger);
+      anchor = nearby.find(p => canTransfer(engine, host, p, land, 2500));
+      if (anchor) break;
+    }
   }
   const points = anchor ? nearbyPoints(anchor, 4500) : nearby;
   const retained: EntityId[] = [];

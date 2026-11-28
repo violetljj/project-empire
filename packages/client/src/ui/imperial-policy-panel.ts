@@ -149,7 +149,7 @@ export class ImperialPolicyPanel {
       const duration = Math.ceil(registry.economicPolicies.get(id)!.cooldownTicks / SIM_TPS);
       setChoice(button, active, canIssue && !active && !cooldown, active ? '施行中' : cooldown ? '更换冷却中' : `施行 · 冷却 ${duration} 秒`);
     }
-    this.dialog.querySelector('#doctrine-prestige')!.textContent = `三选一 · 永久生效　威望 ${prestige}`;
+    this.dialog.querySelector('#doctrine-prestige')!.textContent = `择一采纳 · 永久生效　威望 ${prestige}`;
     for (const [id, button] of this.doctrines) {
       const doctrine = registry.doctrines.get(id)!;
       const active = player.doctrineId === id;

@@ -185,7 +185,7 @@
   padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--radius-s);
   background: var(--base-3); color: var(--ivory-dim); font: 500 12px/1.4 var(--font-sans);
 }
-.sel-type-chip:is(:hover, :focus-visible) { color: var(--gold-hi); border-color: var(--gold); }
+.sel-type-chip:is(:hover, :focus-visible, [aria-pressed="true"]) { color: var(--gold-hi); border-color: var(--gold); }
 #sel-queue [data-cancel-queue-index] { position: relative; border: 0; padding: 0; cursor: pointer; color: inherit; }
 #sel-queue .queue-head[data-cancel-queue-index] { background: transparent; text-align: left; }
 #sel-queue [data-cancel-queue-index]:is(:hover, :focus-visible)::after {

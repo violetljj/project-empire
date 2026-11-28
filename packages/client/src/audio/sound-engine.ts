@@ -1,6 +1,7 @@
 import type { AgeId, ArchStyleId, SeasonId, TurretUpgradeId } from '@empire/contracts';
 import { AmbienceBed, type SceneAmbienceMix } from './ambience-bed.js';
 import { FoleySynth, type BeastVoice, type GunpowderSound, type ProjectileRelease } from './foley-synth.js';
+import { isHealer } from './building-foley.js';
 export type { GunpowderSound } from './foley-synth.js';
 import { MedievalMusic } from './medieval-music.js';
 import { StreamedOst } from './streamed-ost.js';
@@ -16,10 +17,10 @@ function villagerReply(action: VillagerReply, female: boolean): VoiceClipId {
   return female ? `villager_f_${action}` : `villager_${action}`;
 }
 
-function unitReply(tags: readonly string[], order: 'select' | 'move' | 'attack', female: boolean): VoiceClipId | undefined {
+export function unitReply(tags: readonly string[], order: 'select' | 'move' | 'attack', female = false): VoiceClipId | undefined {
   if (tags.some(t => t === 'resource' || t === 'building' || t === 'gaia' || t === 'wildlife' || t === 'herdable')) return;
+  if (isHealer(tags)) return order === 'select' ? 'monk_select' : 'monk_order';
   if (tags.includes('hero')) return order === 'attack' ? 'hero_attack' : order === 'move' ? 'hero_move' : 'hero_select';
-  if (tags.includes('monk')) return order === 'select' ? 'monk_select' : 'monk_order';
   if (tags.includes('ship')) return order === 'attack' ? 'ship_attack' : 'ship_order';
   if (tags.includes('siege')) return order === 'attack' ? 'siege_attack' : 'siege_order';
   // Villagers have no attack line. Use their own acknowledgement rather than an infantry voice.
@@ -113,7 +114,7 @@ export class SoundEngine {
     this.voices?.dispose();
     this.voices = undefined;
     this.music?.dispose();
-    this.ambience?.stop();
+    this.ambience?.stop(true);
     this.bus?.dispose();
     if (this.ctx) {
       this.ctx.onstatechange = null;
@@ -200,7 +201,7 @@ export class SoundEngine {
     this.hall = undefined;
     this.voices = new VoiceBank(ctx, this.bus.voiceInput, this.preferences.voiceLanguage);
     this.foley = new FoleySynth(ctx, this.bus.sfxInput);
-    this.music = new MedievalMusic(ctx, this.bus.musicInput, this.bus.sfxInput, this.opening);
+    this.music = new MedievalMusic(ctx, this.bus.musicInput, this.bus.musicInput, this.opening);
     this.opening = undefined;
     this.ambience = new AmbienceBed(ctx, this.bus.sfxInput, ambient);
     this.music.setHomeMode(this.homeMode ?? true);
@@ -367,7 +368,7 @@ export class SoundEngine {
     this.sfx?.playSelectBuilding(defId, tags);
   }
   playOrderMove(tags?: readonly string[], female = this.selectedFemale): void {
-    this.sfx?.playOrderMove(tags);
+    this.sfx?.playOrderMove(tags ?? this.selectedTags);
     this.speak(unitReply(tags ?? this.selectedTags, 'move', female));
   }
   playOrderGather(task?: GatherVoiceTask, female = this.selectedFemale): void {
@@ -396,7 +397,13 @@ export class SoundEngine {
   playTreatyHorn(): void { this.sfx?.playTreatyHorn(); this.playNarrator('narrator_treaty_ended'); }
   playTurretComplete(id: TurretUpgradeId): void { this.sfx?.playTurretComplete(id); }
   playAmbushStrike(): void { this.sfx?.playAmbushStrike(); this.playNarrator('narrator_ambush'); }
-  playGateToggle(): void { this.sfx?.playGateToggle(); }
+  playGateToggle(open?: boolean, pan?: number, gain?: number): void {
+    // The command panel requests a lock change. Only its authoritative transition moves the gate.
+    if (open !== undefined) this.sfx?.playGateToggle(open, pan, gain);
+  }
+  playGateLock(locked: boolean, pan?: number, gain?: number): void { this.sfx?.playGateLock(locked, pan, gain); }
+  playBridgeStep(stone: boolean, pan: number, gain: number): void { this.sfx?.playBridgeStep(stone, pan, gain); }
+  playConstructionCancel(pan: number, gain: number): void { this.sfx?.playConstructionCancel(pan, gain); }
   playTributeCoins(): void { this.sfx?.playTributeCoins(); }
   playDiplomacyHorn(stance: 'ally' | 'neutral' | 'enemy'): void { this.sfx?.playDiplomacyHorn(stance); }
   playMapFlare(): void { this.sfx?.playMapFlare(); }
@@ -433,9 +440,13 @@ export class SoundEngine {
   playWaystationCapture(): void { this.sfx?.playWaystationCapture(); this.playNarrator('narrator_waystation_captured'); }
   playVeteranPromote(rank = 1): void { this.sfx?.playVeteranPromote(rank); }
   playTechComplete(): void { this.sfx?.playTechComplete(); this.playNarrator('narrator_tech_complete'); }
-  playAgeUpHorn(): void { if (this.sfx) this.music?.playStinger('age'); }
+  private stinger(kind: 'age' | 'victory' | 'defeat'): void {
+    if (this.ctx?.state === 'running' && this.inForeground && !this.preferences.muted &&
+        this.preferences.musicEnabled && this.preferences.musicVolume > 0) this.music?.playStinger(kind);
+  }
+  playAgeUpHorn(): void { this.stinger('age'); }
   playVictoryFanfare(won: boolean): void {
-    if (this.sfx) this.music?.playStinger(won ? 'victory' : 'defeat');
+    this.stinger(won ? 'victory' : 'defeat');
     this.playNarrator(won ? 'narrator_victory' : 'narrator_defeat');
   }
 }

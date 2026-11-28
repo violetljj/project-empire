@@ -1,8 +1,15 @@
 import { spawn } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 
+export function isAppPage(candidate: string, origin: string): boolean {
+  if (!URL.canParse(candidate)) return false;
+  const location = new URL(candidate);
+  return location.protocol === 'http:' && location.origin === origin;
+}
+
 /** Track the app page over Chromium's private inherited pipes, even if Edge keeps background windows alive. */
 export function runAppWindow(browser: string, url: string, profile: string): Promise<void> {
+  const origin = new URL(url).origin;
   const child = spawn(browser, [`--app=${url}`, `--user-data-dir=${profile}`, '--remote-debugging-pipe',
     '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions',
     '--disable-background-mode', '--disable-features=msEdgeFirstSyncOnFirstRun,msCombinedSyncSignIn'],
@@ -50,7 +57,8 @@ export function runAppWindow(browser: string, url: string, profile: string): Pro
         const event = JSON.parse(buffer.slice(0, end));
         buffer = buffer.slice(end + 1);
         const info = event.params?.targetInfo;
-        if (!target && info?.type === 'page' && info.url === url) target = info.targetId;
+        // A dedicated profile may report about:blank first and the redirected app URL later.
+        if (!target && info?.type === 'page' && isAppPage(info.url, origin)) target = info.targetId;
         if (event.method === 'Target.targetDestroyed' && target && event.params.targetId === target) stop();
       }
     });

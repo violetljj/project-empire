@@ -2,6 +2,7 @@ import { MILLI_TILE, PassabilityDomain, type EntityDef, type EntityId, type Play
 import type { ContentRegistry } from '@empire/data';
 import { SpatialHashGrid, StateHasher, atan2MilliDeg, distMilli, milliToTile, tileToMilliCenter } from '@empire/math';
 import { clearSweep, exitPoint, hullSeparationRadius, standingPoint, type TravelProfile } from '../nav/clearance.js';
+import { holdSiegePosition } from './siege-deployment.js';
 import { siegeApproach, inBuildingStrikeRange } from '../nav/building-approach.js';
 import { MarchPlanner, planRoute, type MarchOrder } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
@@ -157,6 +158,10 @@ export class MovementSystem {
   private readonly contactNeighbors = (id: number) => this.agents.get(id)?.contacts;
   private trafficQuery?: { grid: SpatialHashGrid; queryRadius(x: number, y: number, radius: number): number[] };
 
+  previousVelocity(id: EntityId): Readonly<Pick<Motion, 'vx' | 'vy'>> | undefined {
+    return this.memory.get(id)?.motion;
+  }
+
   hashEntity(h: StateHasher, e: SimEntity, order?: MarchOrder): void {
     const state = this.memory.get(e.id)?.motion;
     this.deployment.hashOrder(h, order);
@@ -304,6 +309,7 @@ export class MovementSystem {
           this.prepare(ctx, e, state, a.travel, def, crews);
         }
       }
+      if (e.siegeDeployment && holdSiegePosition(e, ctx.tick, !!state.exit || e.waypoints.length > 0)) speed = 0;
       a.x = e.x; a.y = e.y;
       a.vx = state.vx; a.vy = state.vy;
       a.speed = speed;

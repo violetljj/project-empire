@@ -1,15 +1,21 @@
 import type { ReplayDocument } from '@empire/contracts';
 import { saveArchiveEntry } from '../storage/match-archive.js';
+import { replayFile } from '../storage/replay-codec.js';
 import { game, showToast } from './game-state.js';
 
-export function downloadReplay(replay: ReplayDocument, diagnosticName?: string): void {
-  const blob = new Blob([JSON.stringify(replay, null, diagnosticName ? undefined : 2)], { type: 'application/json' });
+function downloadFile(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = diagnosticName ?? `empire-replay-seed${replay.seed}-t${replay.finalTick ?? game.latestSnapshot?.tick ?? 0}.json`;
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadReplay(replay: ReplayDocument, diagnosticName?: string): Promise<void> {
+  const blob = await replayFile(replay, !!diagnosticName);
+  const extension = blob.type === 'application/gzip' ? '.json.gz' : '.json';
+  downloadFile(blob, diagnosticName ?? `empire-replay-seed${replay.seed}-t${replay.finalTick ?? game.latestSnapshot?.tick ?? 0}${extension}`);
 }
 
 export class MatchRecordings {
@@ -34,15 +40,17 @@ export class MatchRecordings {
     });
   }
 
+  receiveFile(file: Blob, replayName: string, requestId?: number): void {
+    downloadFile(file, replayName);
+    if (requestId === undefined) showToast('已导出确定性录像');
+  }
+
   receive(replay: ReplayDocument, requestId?: number): void {
     // The relay encodes the divergence tick as a negative export request.
-    if (requestId !== undefined && requestId < 0) {
-      downloadReplay(replay, `desync-tick-${-requestId - 1}.json`);
-      return;
-    }
-    if (requestId === undefined) {
-      downloadReplay(replay);
-      showToast('已导出确定性录像 JSON');
+    if (requestId === undefined || requestId < 0) {
+      const diagnostic = requestId === undefined ? undefined : `desync-tick-${-requestId - 1}.json`;
+      void downloadReplay(replay, diagnostic).then(() => showToast('已导出确定性录像'),
+        () => showToast('导出录像失败，请重试。', 'error'));
       return;
     }
     this.requests.get(requestId)?.resolve(replay);
@@ -57,7 +65,7 @@ export class MatchRecordings {
       const message = entry.volatile ? '录像已保存到当前页面。浏览器未允许持久存储。' : '录像已保存到本地录像库';
       onStatus(message);
       showToast(message, entry.volatile ? 'warn' : 'success');
-      if (download) downloadReplay(replay);
+      if (download) await downloadReplay(entry.replay);
     } catch (error) {
       const message = `保存失败：${error instanceof Error ? error.message : String(error)}`;
       onStatus(message);

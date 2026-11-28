@@ -1,5 +1,6 @@
 import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityDef, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
 import { hudIcon } from '../ui/svg-icons.js';
+import { seatCapacity } from '../ui/garrison-capacity.js';
 import { buildingProjects } from '../ui/production-strip.js';
 import { bindProductionIconFallback, productionIconMarkup, productionName, resolveProductionIcon, type ProductionSubject } from '../ui/production-icon.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
@@ -102,9 +103,11 @@ selQueueEl.addEventListener('click', event => {
 selGridEl.addEventListener('click', event => {
   const chip = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-filter-def]') : null;
   if (!chip) return;
-  for (const entity of getSelectedEntities()) {
-    const matches = entity.defId === chip.dataset.filterDef;
-    if (event.shiftKey === matches) game.selectedIds.delete(entity.id);
+  const members = game.focusedSubgroup?.()?.members ?? getSelectedEntities();
+  game.clearSubgroupFocus?.();
+  game.selectedIds.clear();
+  for (const entity of members) {
+    if (event.shiftKey !== (entity.defId === chip.dataset.filterDef)) game.selectedIds.add(entity.id);
   }
   invalidateCommands();
   updateHud();
@@ -115,7 +118,11 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
   const first = sel[0]!;
   const def = registry.entities.get(first.defId);
 
-  if (sel.length === 1) {
+  const focus = game.focusedSubgroup?.();
+  const queued = sel.reduce((n, e) => Math.max(n, e.queuedWaypoints?.length ?? 0), 0);
+  const queueHint = queued ? `排队 +${queued} 项` : '';
+
+  if (sel.length === 1 && !focus) {
     if (selInspectorEl.dataset.kind !== first.kind) selInspectorEl.dataset.kind = first.kind;
     delete selGridEl.dataset.kind;
     const isUnit = first.kind === 'unit';
@@ -194,11 +201,11 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
       statusText = `<strong>${count ? '耕作中' : '空闲农田'} (${count}/${first.maxGatherers})</strong>`;
       tone = count ? 'work' : 'idle';
     } else if (resolvedDef?.garrison && resolvedDef.tags.includes('transport')) {
-      const capacity = snapshot.garrisonCapacities?.get(first.id) ?? resolvedDef.garrison.capacity;
+      const capacity = seatCapacity(first);
       statusText = `<strong>载员 ${first.garrisonCount ?? 0} / ${capacity}</strong> · ${first.garrisonCount ? '右键海岸登陆' : '可接载陆军'}`;
     } else if (first.kind === 'unit' && resolvedDef?.garrison?.speedBonusPerUnitPercent) {
       const crew = first.garrisonCount ?? 0;
-      statusText = `<strong>进驻 ${crew}/${resolvedDef.garrison.capacity}</strong> · +${crew * resolvedDef.garrison.speedBonusPerUnitPercent}% 移速 / +${crew * 20} 攻城`;
+      statusText = `<strong>进驻 ${crew}/${seatCapacity(first)}</strong> · +${crew * resolvedDef.garrison.speedBonusPerUnitPercent}% 移速 / +${crew * 20} 攻城`;
     } else if (first.kind === 'resource') {
       statusText = resolvedDef?.tags.includes('deep_fish') ? '派渔船右键捕鱼，满载后返回己方码头' :
         resolvedDef?.tags.includes('shore_fish') ? '渔船或村民可采集浅滩鱼群' : '右键派遣村民即可开始采集';
@@ -215,6 +222,7 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const idleVillager = isUnit && first.action === 'idle' && resolvedDef?.tags.includes('villager') &&
       first.ownerId === game.localPlayerId && first.ownerId === snapshot.viewerPlayerId && !game.readOnly && !game.matchEnded;
     const hint = idleVillager ? '<span class="sel-order-hint">右键资源开始采集</span>' : '';
+    if (queueHint && isUnit) statusText += ' · ' + queueHint;
     const statusLine = statusText ? `<div class="sel-status-line"${tone ? ` data-tone="${tone}"` : ''}>${statusText}</div>` : '';
     const turretId = first.turretUpgrade ?? first.pendingTurretUpgrade;
     const tactics = resolvedDef ? tacticalChips(first, resolvedDef, snapshot, game.currentMap,
@@ -279,15 +287,16 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const kind = buildings ? 'buildings' : 'group';
     if (selGridEl.dataset.kind !== kind) selGridEl.dataset.kind = kind;
     updateHeading(buildings ? '已选建筑' : '已选队伍',
-      buildings ? `${sel.length} 座` : `${sel.length} 个目标`, 'faction-badge ally');
+      buildings ? `${sel.length} 座` : [focus ? `${registry.getEntity(focus.defId).displayName} · ${sel.length}/${focus.members.length}` :
+        `${sel.length} 个目标`, queueHint].filter(Boolean).join(' · '), 'faction-badge ally');
     delete selSubEl.dataset.tipTitle;
     delete selSubEl.dataset.tip;
     setMarkup(selInspectorEl, '');
     setMarkup(selQueueEl, '');
     const counts = new Map<string, number>();
-    for (const entity of sel) counts.set(entity.defId, (counts.get(entity.defId) ?? 0) + 1);
+    for (const entity of focus?.members ?? sel) counts.set(entity.defId, (counts.get(entity.defId) ?? 0) + 1);
     const filters = counts.size > 1 ? `<div class="sel-type-filters" role="group" aria-label="按兵种筛选">${Array.from(counts, ([id, count]) =>
-      `<button type="button" class="sel-type-chip" data-filter-def="${id}" data-tip="点击仅选该类，Shift 点击移出该类">${registry.entities.get(id)?.displayName ?? id} ×${count}</button>`).join('')}</div>` : '';
+      `<button type="button" class="sel-type-chip" data-filter-def="${id}" aria-pressed="${focus?.defId === id}" data-tip="点击仅选该类，Shift 点击移出该类">${registry.entities.get(id)?.displayName ?? id} ×${count}</button>`).join('')}</div>` : '';
     setMarkup(selGridEl, filters + sel
       .map((u, i) => {
         const d = registry.entities.get(u.defId);

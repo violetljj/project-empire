@@ -7,7 +7,7 @@ import { cancelMarch, marchingUnits, releaseGarrison } from '../engine/unit-orde
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { edictGoldIncome } from './abilities-edicts.js';
 import { matchParam } from './civ-hooks.js';
-import { isMutualAlly, marketFeePercent } from './diplomacy.js';
+import { allowedGateTeams, discountedFeeBasisPoints, isMutualAlly, marketFeePercent, syncGateAccess } from './diplomacy.js';
 import { assignGatherTarget, isWithinInteractReach } from './economy.js';
 import { tradeCargoValue, tradeYieldBonusPct } from './m10a-depth.js';
 import { unitArea, type EntityAreaIndex } from './area-index.js';
@@ -36,9 +36,20 @@ function remoteMarket(engine: SimEngine, owner: SimPlayerState, entity: SimEntit
   return isMarket(engine, entity) && allied(engine, owner, entity.ownerId);
 }
 
+const MARKET_STEP = 3;
+function protectedMarket(engine: SimEngine, player?: SimPlayerState): boolean {
+  return !!player?.doctrineId && !!engine.registry.doctrines.get(player.doctrineId)?.marketNoPricePenalty;
+}
+
+// The guild absorbs up to 15 gold of drift on each lot; sustained demand still raises the next quote.
+function guildQuote(resource: keyof MarketPrices, price: number): number {
+  return price + Math.max(-15, Math.min(15, BASE_MARKET_PRICES[resource] - price));
+}
+
 export function effectiveMarketPrices(engine: SimEngine, state: EngineState, player?: SimPlayerState): Readonly<MarketPrices> {
-  return player?.doctrineId && engine.registry.doctrines.get(player.doctrineId)?.marketNoPricePenalty
-    ? BASE_MARKET_PRICES : state.marketPrices;
+  const prices = state.marketPrices;
+  if (!protectedMarket(engine, player)) return prices;
+  return { food: guildQuote('food', prices.food), wood: guildQuote('wood', prices.wood), stone: guildQuote('stone', prices.stone) };
 }
 
 function exchange(engine: SimEngine, state: EngineState, player: SimPlayerState,
@@ -48,22 +59,27 @@ function exchange(engine: SimEngine, state: EngineState, player: SimPlayerState,
   const marketFee = marketFeePercent(engine, player);
   if (marketFee === undefined) return;
   const fee = Math.min(player.marketFeePercent ?? marketFee, marketFee);
-  const discount = engine.registry.economicPolicies.get(player.economicPolicyId ?? 'agrarian')?.marketFeeDiscountPct ?? 0;
-  const feeBasisPoints = fee * Math.max(0, 100 - discount);
-  const prices = effectiveMarketPrices(engine, state, player);
+  const feeBasisPoints = discountedFeeBasisPoints(engine, player, fee);
+  const guild = protectedMarket(engine, player);
+  const guildInMarket = action === 'sell' && (guild || [...engine.players.values()].some(p => !p.defeated && protectedMarket(engine, p)));
   const stock = player.resources;
   for (let remaining = amount; remaining >= 100; remaining -= 100) {
-    const price = prices[resource];
+    const market = state.marketPrices[resource];
+    const price = guild ? guildQuote(resource, market) : market;
     if (action === 'buy') {
       if (stock.gold < price) break;
       stock.gold -= price;
       stock[resource] += 100;
-      if (prices === state.marketPrices) state.marketPrices[resource] = Math.min(300, price + 3);
+      state.marketPrices[resource] = Math.min(300, market + MARKET_STEP);
     } else {
       if (stock[resource] < 100) break;
       stock[resource] -= 100;
-      stock.gold += Math.floor(price * (10_000 - feeBasisPoints) / 10_000);
-      if (prices === state.marketPrices) state.marketPrices[resource] = Math.max(20, price - 3);
+      const next = Math.max(20, market - MARKET_STEP);
+      // Any buyer (including an ally) could reverse this sale at the next quote. Keep
+      // the bid below that cheapest ask, including when policy discounts erase most of the fee.
+      const buyback = guildInMarket ? Math.min(next, guildQuote(resource, next)) : next;
+      stock.gold += Math.min(buyback, Math.floor(price * (10_000 - feeBasisPoints) / 10_000));
+      state.marketPrices[resource] = next;
     }
   }
 }
@@ -220,25 +236,6 @@ function townBell(engine: SimEngine, state: EngineState, player: SimPlayerState,
   }
 }
 
-function allowedGateTeams(engine: SimEngine, owner: SimPlayerState): Set<number> {
-  const allies = new Set([owner.team]);
-  for (const player of engine.players.values()) {
-    if (isMutualAlly(owner, player)) allies.add(player.team);
-  }
-  // A path carries a team, so a foreign team with mixed diplomatic stances cannot share a key.
-  for (const player of engine.players.values()) {
-    if (player.team !== owner.team && !isMutualAlly(owner, player)) allies.delete(player.team);
-  }
-  return allies;
-}
-
-function syncGateAccess(engine: SimEngine, gate: SimEntity, owner: SimPlayerState,
-                        allies = allowedGateTeams(engine, owner), lockChanged = false): void {
-  const nav = engine.nav;
-  nav.setGateAccess(nav.index(gate.tileX!, gate.tileY!), !!gate.gateLocked, owner.team, allies,
-    engine.getDefForEntity(gate).footprint, lockChanged);
-}
-
 export function executeTradeCivicCommand(engine: SimEngine, state: EngineState, player: SimPlayerState, cmd: SimCommand): boolean {
   switch (cmd.type) {
     case 'market_trade': exchange(engine, state, player, cmd); break;
@@ -270,7 +267,7 @@ export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState, b
     const gate = roster.isGate(entity);
     if (!gate && entity.action !== 'trading' && entity.action !== 'repairing') continue;
     const owner = engine.players.get(entity.ownerId);
-    if (!owner || !entity.isComplete || entity.garrisonedInId !== undefined) continue;
+    if (!owner || (!entity.isComplete && !gate) || entity.garrisonedInId !== undefined) continue;
     if (entity.action === 'trading') stepCart(engine, entity, owner, bonuses, state.analytics);
     if (entity.action === 'repairing' && !entity.waypoints.length && entity.targetEntityId !== undefined) {
       const target = engine.entities.get(entity.targetEntityId);
@@ -284,7 +281,7 @@ export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState, b
     if (!allies) rights.set(owner.playerId, allies = allowedGateTeams(engine, owner));
     syncGateAccess(engine, entity, owner, allies);
     entity.gateOpen = false;
-    if (entity.gateLocked) continue;
+    if (!entity.isComplete || entity.gateLocked) continue;
     units ??= unitArea(engine);
     for (const unit of units.around(entity, 1800)) {
       if (unit.action !== 'dead' && unit.garrisonedInId === undefined && distanceSq(unit, entity) <= 1800 ** 2 &&

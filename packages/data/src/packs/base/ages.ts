@@ -76,7 +76,7 @@ export const BASE_AGES: AgeDef[] = [
         id: 'castle_citadel_order',
         displayName: '骑士枢密院',
         subtitle: '铁甲精锐 · 中盘决战',
-        description: '永久提升全部军事单位生命 +10%、近远护甲 +1；晋升后立刻增援 2 名骑士。可选址兴建地标「雄狮皇家军学院」。',
+        description: '全部军事单位生命 +10%、近远护甲 +1。晋升时增援 2 名骑士，禁用骑士的文明获得 2 名重盾剑士。可选址兴建地标「雄狮皇家军学院」。',
         focus: 'military',
         landmarkBuildingId: 'landmark_castle_mil',
         modifiers: [
@@ -85,7 +85,7 @@ export const BASE_AGES: AgeDef[] = [
           { id: 'br_castle_mil_parm', target: { tags: ['military'] }, stat: 'health.armorByClass.pierce', op: 'add', value: 1 },
         ],
         grantUnits: [{ defId: 'knight', count: 2 }],
-        fallbackUnitDefId: 'militia',
+        fallbackUnitDefId: 'shield_swordsman',
       },
     ],
   },

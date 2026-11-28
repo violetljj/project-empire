@@ -13,7 +13,8 @@ const zero = (): ResourceBundle => ({ food: 0, wood: 0, gold: 0, stone: 0 });
 const amount = (params: Params, key: string): number =>
   typeof params[key] === 'number' ? Math.trunc(params[key]) : 0;
 const matches = (def: EntityDef, p: Params): boolean =>
-  p.tagFilter === undefined || (typeof p.tagFilter === 'string' && def.tags.includes(p.tagFilter));
+  (p.tagFilter === undefined || (typeof p.tagFilter === 'string' && def.tags.includes(p.tagFilter))) &&
+  (!Array.isArray(p.excludeTags) || !p.excludeTags.some(tag => typeof tag === 'string' && def.tags.includes(tag)));
 
 // Index the immutable content pack once. Event dispatch never scans the player's research tree.
 type ResearchHook = { techId: string; hook: EffectHook };
@@ -75,6 +76,10 @@ function hooks(engine: SimEngine, player: SimPlayerState, event: EffectHook['eve
     for (let i = 0; i < research.length; i++) if (selected.enabled[i]) selected.rules.push(research[i]!.hook);
   }
   return selected.rules;
+}
+
+export function playerHasBallistics(engine: SimEngine, player: SimPlayerState): boolean {
+  return hooks(engine, player, 'onUnitSpawn').some(rule => rule.params.enableBallistics === true);
 }
 
 /** Work per tick at this site, shared by order validation and active construction. */
@@ -160,10 +165,13 @@ export function onCivAgeUp(engine: SimEngine, events: SimEvent[], player: SimPla
 }
 
 const constructionCosts = new WeakMap<SimEntity, ResourceBundle>();
+const completedWallCosts = new WeakMap<SimEntity, ResourceBundle>();
 export function rememberBuildPayment(site: SimEntity, cost: ResourceBundle): void {
   constructionCosts.set(site, { ...cost });
 }
-export function paidBuildCost(site: SimEntity): ResourceBundle | undefined { return constructionCosts.get(site); }
+export function paidBuildCost(site: SimEntity): ResourceBundle | undefined {
+  return constructionCosts.get(site) ?? completedWallCosts.get(site);
+}
 
 /** Recover nearby survivors, excluding transported/garrisoned units and other players' armies. */
 type CombatArea = { readonly spatial: SpatialHashGrid };
@@ -205,6 +213,7 @@ export function onCivBuildingComplete(engine: SimEngine, events: SimEvent[], pla
   constructionCosts.delete(site);
   if (!cost) return;
   const def = engine.getDefForEntity(site);
+  if (def.footprint.isGate || def.tags.includes('wall')) completedWallCosts.set(site, cost);
   for (const { params } of hooks(engine, player, 'onBuildingComplete')) {
     if (!matches(def, params)) continue;
     const reward = zero();
@@ -235,21 +244,31 @@ export function onCivUnitSpawn(engine: SimEngine, events: SimEvent[], player: Si
 export function onCivKill(engine: SimEngine, events: SimEvent[], killerOwnerId: number, victim: SimEntity, frame?: CombatArea): void {
   const player = engine.players.get(killerOwnerId), enemy = engine.players.get(victim.ownerId);
   if (!player || !enemy || !isHostile(player, enemy)) return;
-  const kind = engine.getDefForEntity(victim).kind;
+  const def = engine.getDefForEntity(victim), kind = def.kind;
   if (kind !== 'building' && kind !== 'unit') return;
   const rules = hooks(engine, player, 'onKill');
   if (!rules.length) return;
-  player.civKillCounter = (player.civKillCounter ?? 0) + 1;
-  for (const { params } of rules) {
-    if (params.victimKind !== undefined && params.victimKind !== kind) continue;
+  let counted = false;
+  for (const { id, params } of rules) {
+    if ((params.victimKind !== undefined && params.victimKind !== kind) || !matches(def, params)) continue;
+    if (!counted) {
+      player.civKillCounter = (player.civKillCounter ?? 0) + 1;
+      counted = true;
+    }
     const every = amount(params, 'everyNKills');
-    if (every > 0 && player.civKillCounter % every !== 0) continue;
+    if (every > 1) {
+      const progress = player.civKillProgress ??= new Map();
+      const count = (progress.get(id) ?? 0) + 1;
+      if (count < every) { progress.set(id, count); continue; }
+      progress.delete(id);
+    }
     const reward = zero();
     for (const key of resources) reward[key] = amount(params, key);
     const ticks = amount(params, 'buffTicks'), pct = amount(params, 'attackBuffPct');
     let detail = '';
-    if (ticks > 0 && pct > 0) {
-      player.civAttackBuffTicks = ticks;
+    const activePct = player.civAttackBuffTicks ? player.civAttackBuffPct ?? 0 : 0;
+    if (ticks > 0 && pct > 0 && pct >= activePct) {
+      player.civAttackBuffTicks = pct === activePct ? Math.max(ticks, player.civAttackBuffTicks ?? 0) : ticks;
       player.civAttackBuffPct = pct;
       player.civBuffLabel = typeof params.buffLabel === 'string' ? params.buffLabel : '全军振奋';
       detail = `全军攻击 +${pct}%`;

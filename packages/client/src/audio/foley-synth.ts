@@ -363,6 +363,26 @@ export class FoleySynth extends FoleyVoices {
     }, pan, gain);
   }
 
+  playConstructionCancel(pan: number, gain: number): void {
+    this.cue('construction-cancel', .28, (t, p) => {
+      this.friction(t, .13, 1780, 650, .092);
+      this.timber(t + .055, 203 * p, .066);
+      this.tone(t + .14, 374 * p, .07, .038, 246 * p);
+    }, pan, gain);
+  }
+
+  playBridgeStep(stone: boolean, pan: number, gain: number): void {
+    this.cue('bridge-step', .22, (t, p) => {
+      if (stone) {
+        this.tone(t, 247 * p, .06, .054, 127 * p);
+        this.friction(t, .065, 2230, 690, .084);
+      } else {
+        this.timber(t, 142 * p, .069);
+        this.tone(t + .035, 257 * p, .12, .028, 189 * p);
+      }
+    }, pan, gain);
+  }
+
   playMonkChant(pan?: number, gain?: number): void {
     this.cue('monk-chant', 1.8, (t, p) => {
       this.chantVoice(t, 146.83 * p, 1.48, .095);
@@ -383,15 +403,22 @@ export class FoleySynth extends FoleyVoices {
     });
   }
 
-  playGateToggle(): void {
-    this.cue('gate', 0.36, (t, p) => {
-      this.friction(t, 0.54, 280, 740, 0.39, 'lowpass', 0.075);
+  playGateLock(locked: boolean, pan?: number, gain?: number): void {
+    this.cue(locked ? 'lock' : 'unlock', .20, (t, p) => {
+      this.friction(t, .069, locked ? 2350 : 760, locked ? 540 : 2840, .104);
+      this.modes(t + .067, (locked ? 419 : 792) * p, .061, STEEL);
+    }, pan, gain);
+  }
+
+  playGateToggle(open = true, pan?: number, gain?: number): void {
+    this.cue(open ? 'gate-open' : 'gate-close', 0.36, (t, p) => {
+      this.friction(t, 0.54, open ? 280 : 740, open ? 740 : 280, 0.26, 'lowpass', 0.075);
       for (let i = 0; i < 4; i++) {
         this.tone(t + 0.061 * i, (210 + i * 21) * p, 0.102, 0.044, (171 + i * 13) * p);
       }
-      this.timber(t + 0.44, 103 * p, 0.12);
-      this.modes(t + 0.459, 390 * p, 0.085, STEEL);
-    });
+      this.timber(t + 0.44, (open ? 143 : 98) * p, open ? .068 : .12);
+      this.modes(t + 0.459, 390 * p, open ? .042 : .085, STEEL);
+    }, pan, gain);
   }
 
   playTributeCoins(): void {

@@ -185,22 +185,45 @@ export function prepareGateModel(defId: string, model: THREE.Group): void {
   gateRigs.set(model, rig);
 }
 
-// Feather both edges in geometry. The pulse needs no texture, light or extra post pass.
-function groundHalo(inner: number, color: number) {
-  const geometry = new THREE.RingGeometry(inner, 1, 56, 2);
-  const opacity: number[] = [];
-  const pos = geometry.getAttribute('position');
-  for (let i = 0; i < pos.count; i++) {
-    const r = Math.hypot(pos.getX(i), pos.getY(i));
-    opacity.push(1, 1, 1, Math.abs(r - (1 + inner) / 2) < 0.001 ? 1 : 0);
+// Match the ground's tile corners and diagonal. The bell expands across the
+// fixed surface in the shader, so crossing a ridge costs no vertex uploads.
+function groundHalo(root: THREE.Group, gate: boolean, footprint: number, heightAt?: (x: number, z: number) => number) {
+  const { x: cx, y: cy, z: cz } = root.position;
+  const maxRadius = gate ? .47 : .72 * footprint;
+  const x0 = Math.floor(cx - maxRadius), x1 = Math.ceil(cx + maxRadius);
+  const z0 = Math.floor(cz - maxRadius), z1 = Math.ceil(cz + maxRadius);
+  const vertices: number[] = [], indices: number[] = [], stride = x1 - x0 + 1;
+  for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+    const i = vertices.length / 3;
+    vertices.push(x - cx, (heightAt?.(x,z) ?? cy) - cy + .068, z - cz);
+    if (x < x1 && z < z1) indices.push(i, i + stride, i + 1, i + 1, i + stride, i + stride + 1);
   }
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(opacity, 4));
-  geometry.rotateX(-Math.PI / 2);
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-    color, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(indices);
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    uniforms: {
+      radius: { value: gate ? new THREE.Vector2(.30,.47) : new THREE.Vector2().setScalar(.53 * footprint) },
+      inner: { value: gate ? .48 : .89 }, strength: { value: 0 },
+      ink: { value: new THREE.Color(gate ? 0xe5be77 : 0xff9c54) },
+    },
+    vertexShader: `varying vec2 ground;
+      void main() {
+        ground = position.xz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `varying vec2 ground; uniform vec2 radius; uniform float inner, strength; uniform vec3 ink;
+      void main() {
+        float r = length(ground / radius);
+        float edge = abs(2. * r - 1. - inner) / (1. - inner);
+        if (edge >= 1.) discard;
+        gl_FragColor = vec4(ink, (1. - edge) * strength);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5,
   }));
-  mesh.position.y = .068;
   mesh.renderOrder = 5;
   return mesh;
 }
@@ -331,7 +354,8 @@ export class BuildingLifecycleFx {
 
   constructor(e: EntityRenderState, private readonly root: THREE.Group, private readonly model: THREE.Group,
     private readonly modelHeight: number, private readonly assets: AssetManager,
-    private readonly vfx: VfxSystem, private readonly surface: EntitySurface & { setConstructionProgress?(p: number): void }) {
+    private readonly vfx: VfxSystem, private readonly surface: EntitySurface & { setConstructionProgress?(p: number): void },
+    private readonly heightAt?: (x: number, z: number) => number) {
     this.width = e.footprintTilesX ?? 2;
     this.depth = e.footprintTilesY ?? 2;
     this.stakes = e.defId === 'field_stakes';
@@ -387,8 +411,7 @@ export class BuildingLifecycleFx {
     }
     this.bell = active && e.defId === 'town_center' && !!e.townBellActive;
     if (!this.halo && active && (this.gateTarget || this.bell)) {
-      this.halo = groundHalo(this.gate ? 0.48 : 0.89, this.gate ? 0xe5be77 : 0xff9c54);
-      if (this.gate) this.halo.scale.set(0.30, 1, 0.47);
+      this.halo = groundHalo(this.root, !!this.gate, Math.max(this.width, this.depth), this.heightAt);
       this.root.add(this.halo);
       changed = true;
     }
@@ -432,14 +455,14 @@ export class BuildingLifecycleFx {
     }
     if (this.halo && this.gate) {
       this.halo.visible = this.gateTravel > 0.03;
-      this.halo.material.opacity = this.gateTravel * 0.44;
+      this.halo.material.uniforms.strength!.value = this.gateTravel * 0.44;
     } else if (this.halo && this.bell) {
       const cycle = (this.clock * 0.76) % 1;
       const radius = (0.53 + cycle * 0.19) * Math.max(this.width, this.depth);
-      this.halo.scale.set(radius, 1, radius);
-      this.halo.material.opacity = 0.67 * Math.sin(Math.PI * cycle);
-      this.halo.material.color.setRGB(1, 0.41 - cycle * 0.25, 0.075);
-      changed = true;
+      const { uniforms } = this.halo.material;
+      uniforms.radius!.value.setScalar(radius);
+      uniforms.strength!.value = 0.67 * Math.sin(Math.PI * cycle);
+      uniforms.ink!.value.setRGB(1, 0.41 - cycle * 0.25, 0.075);
     }
     if (!this.damage && !this.hearth) return changed;
     if (this.damage === 3) {

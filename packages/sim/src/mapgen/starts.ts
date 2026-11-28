@@ -16,14 +16,23 @@ function opposingBanks(config: MapGeneratorConfig, rng: SeededRng, forest = fals
   const bank = forest ? 3 : Math.floor(across / 5) + rng.nextInt(-1, 1);
   const flipped = rng.nextInt(0, 1);
   const slots: PlayerStartSlot[] = [];
+  const firstBankCount = Math.ceil(playerCount / 2);
+  const margin = forest ? 4 : 6;
   const drift = rng.nextInt(-Math.floor(along / (playerCount * 12)), Math.floor(along / (playerCount * 12)));
   for (let i = 0; i < playerCount; i++) {
-    const half = i % 2;
+    // Headless callers use slot indices directly. Default team rosters put allies
+    // in consecutive seats; in FFA the same two banks differ by at most one town.
+    const half = Number(i >= firstBankCount);
+    const rank = half ? i - firstBankCount : i;
     const side = half ^ flipped;
-    const count = half ? Math.floor(playerCount / 2) : Math.ceil(playerCount / 2);
-    const middle = Math.floor((2 * Math.floor(i / 2) + 1) * along / (2 * count)) + drift;
-    let v = forest ? 4 + Math.round(Math.floor(i / 2) * (along - 9) / (count-1)) :
-      Math.max(6, Math.min(along - 7, middle));
+    const count = half ? playerCount - firstBankCount : firstBankCount;
+    const room = along - 1 - 2 * margin;
+    // Prefer disjoint six-tile home clearings. On a tiny custom map reserve
+    // an equal share of the available frontage for each remaining neighbour.
+    const gap = count > 1 ? Math.min(13, Math.floor(room / (count - 1))) : 0;
+    const middle = forest && count > 1 ? margin + Math.round(rank * room / (count - 1)) :
+      Math.floor((2 * rank + 1) * along / (2 * count)) + drift;
+    let v = Math.max(margin + rank * gap, Math.min(along - 1 - margin - (count - 1 - rank) * gap, middle));
     if (half) v = along - 1 - v;
     const baseline = side ? across - 1 - bank : bank;
     // Follow the slant of the Rhine, keeping room on the outer bank for the village.
@@ -72,6 +81,10 @@ export function startingSlots(config: MapGeneratorConfig, rng: SeededRng): Playe
   const w = width - 1 - 2 * mx;
   const h = height - 1 - 2 * my;
   const perimeter = 2 * (w + h);
+  // Small fjords need opposing headlands for the mirrored harbours and ridge
+  // treasures. For odd rosters one berth on that symmetric ring stays neutral.
+  const ringSeats = config.templateId === 'valhalla_fjord' && width * height < playerCount * 384
+    ? playerCount + playerCount % 2 : playerCount;
   const start = rng.nextInt(0, perimeter - 1);
   const direction = rng.nextInt(0, 1) ? 1 : -1;
   let best: PlayerStartSlot[] = [];
@@ -81,9 +94,9 @@ export function startingSlots(config: MapGeneratorConfig, rng: SeededRng): Playe
   for (let phase = 0; phase < 12; phase++) {
     const slots: PlayerStartSlot[] = [];
     let spacing = Number.MAX_SAFE_INTEGER;
-    for (let i = 0; i < playerCount; i++) {
-      const arc = Math.floor(i * perimeter / playerCount);
-      const t = (start + Math.floor(phase * perimeter / (12 * playerCount)) + direction * arc + perimeter) % perimeter;
+    for (let i = 0; i < ringSeats; i++) {
+      const arc = Math.floor(i * perimeter / ringSeats);
+      const t = (start + Math.floor(phase * perimeter / (12 * ringSeats)) + direction * arc + perimeter) % perimeter;
       let x: number;
       let y: number;
       if (t < w) { x = t; y = 0; }
@@ -94,7 +107,7 @@ export function startingSlots(config: MapGeneratorConfig, rng: SeededRng): Playe
       for (const other of slots) spacing = Math.min(spacing, (slot.tileX - other.tileX) ** 2 + (slot.tileY - other.tileY) ** 2);
       slots.push(slot);
     }
-    if (spacing > bestSpacing) { bestSpacing = spacing; best = slots; }
+    if (spacing > bestSpacing) { bestSpacing = spacing; best = slots.slice(0, playerCount); }
   }
   return best;
 }

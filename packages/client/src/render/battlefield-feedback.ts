@@ -20,6 +20,16 @@ export interface BattlefieldFeedbackHooks {
   onGunpowder?: (kind: GunpowderSound) => void;
 }
 
+/** Read the live playback state at emission time: projectiles may land between Worker snapshots. */
+export function gateBattlefieldAudio(hooks: Required<BattlefieldFeedbackHooks>, audible: () => boolean): Required<BattlefieldFeedbackHooks> {
+  return {
+    onDepositFeedback(resource, amount) { if (audible()) hooks.onDepositFeedback(resource, amount); },
+    onWorkTickFeedback(kind) { if (audible()) hooks.onWorkTickFeedback(kind); },
+    onCombatHitFeedback(kind) { if (audible()) hooks.onCombatHitFeedback(kind); },
+    onGunpowder(kind) { if (audible()) hooks.onGunpowder(kind); },
+  };
+}
+
 interface FeedbackContext {
   map: MapDocument;
   registry: ContentRegistry;

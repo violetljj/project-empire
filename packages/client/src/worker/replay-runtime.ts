@@ -1,19 +1,11 @@
 import { REPLAY_SIMULATION_VERSION, type PlayerView, type ReplayDocument, type SimCommand } from '@empire/contracts';
-import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
-import {
-  SANDBOX_SCENARIOS, SimEngine, createSandboxScenario, generateStarterMap, type SandboxScenarioId,
-} from '@empire/sim';
-import { assignPlayerStarts } from './roster-builder.js';
+import type { ContentRegistry } from '@empire/data';
+import type { SimEngine, SandboxScenarioId } from '@empire/sim';
+import { createReplayWorld, currentSimulation as current } from './replay-setup.js';
+import { candidateVersions, loadSimulation } from './replay-versions.js';
+export { replayRules, type ReplayRules } from './replay-setup.js';
 
-export type ReplayRules = Pick<ReplayDocument, 'victoryMode' | 'maxPopulationCap' | 'diplomacyLocked' |
-  'startingAge' | 'startingResourcesMode' | 'revealMode' | 'treatyMinutes' | 'seasonsEnabled' | 'spawnLayout'>;
 type ReplayProgress = (done: number, total: number) => void;
-const current = { BASE_CONTENT_PACK, ContentRegistry, SANDBOX_SCENARIOS, SimEngine, createSandboxScenario,
-  generateStarterMap, assignPlayerStarts };
-const historical = new Map<string, () => Promise<typeof current>>([
-  ['m20', () => import('./legacy/m20.mjs')],
-  ['m19', () => import('./legacy/m19.mjs')],
-]);
 
 export function openReplay(replay: ReplayDocument, resume: boolean, onProgress?: ReplayProgress) {
   if (replay.simulationVersion === REPLAY_SIMULATION_VERSION) {
@@ -26,35 +18,43 @@ export function openReplay(replay: ReplayDocument, resume: boolean, onProgress?:
 
 async function openHistoricalReplay(replay: ReplayDocument, resume: boolean, onProgress?: ReplayProgress): Promise<ReplayRuntime> {
   const version = replay.simulationVersion;
-  if (!version && !replay.checksums.length && replayDuration(replay) > 0) {
+  if ((!version || version === 'm21') && !replay.checksums.length && replayDuration(replay) > 0) {
     throw new Error('此档案缺少模拟版本和状态校验点，无法确定原局规则。');
   }
-  const candidates = version ? [version] : replay.checksums.length ? [...historical.keys(), REPLAY_SIMULATION_VERSION] : ['m20'];
+  // All three releases stamped 'm21'. Only their recorded checksums can distinguish them.
+  const ambiguous = version === 'm21';
+  const candidates = candidateVersions(version, !!replay.checksums.length);
+  let compatible: ReplayRuntime | undefined;
+  const first = replay.checksums.reduce<ReplayDocument['checksums'][number] | undefined>(
+    (earliest, check) => !earliest || check.tick < earliest.tick ? check : earliest, undefined);
   for (const candidate of candidates) {
-    const load = historical.get(candidate);
-    if (!load && candidate !== REPLAY_SIMULATION_VERSION) throw new Error(`当前游戏未包含模拟版本 ${candidate}。`);
-    const rules = load ? await load() : current;
+    const rules = await loadSimulation(candidate);
     try {
       const runtime = new ReplayRuntime(replay, resume, rules, candidate);
+      if (first && candidates.length > 1) {
+        // Rule or map changes often diverge at tick zero. Avoid replaying hours under the wrong kernel.
+        const preview = resume ? new ReplayRuntime(replay, false, rules, candidate) : runtime;
+        preview.seek(first.tick + 1);
+        preview.verifyChecksums([first]);
+      }
       if (resume) runtime.restore(onProgress);
       else {
         runtime.seek(runtime.finalTick, onProgress);
         runtime.verifyChecksums();
         runtime.seek(0);
       }
-      return runtime;
+      if (!ambiguous) return runtime;
+      if (compatible) {
+        compatible.compatibilityNote = `存档所标 m21 涵盖多个发行版，现有校验点无法区分；本次使用 ${compatible.simulationVersion} 规则。`;
+        break;
+      }
+      compatible = runtime;
     } catch (error) {
-      if (version || candidate === candidates.at(-1)) throw error;
+      if (candidates.length === 1 || (candidate === candidates.at(-1) && !compatible)) throw error;
     }
   }
+  if (compatible) return compatible;
   throw new Error('找不到可还原此档案的模拟版本。');
-}
-
-export function replayRules(config: ReplayRules): ReplayRules {
-  const { victoryMode, maxPopulationCap, diplomacyLocked, startingAge, startingResourcesMode,
-    revealMode, treatyMinutes, seasonsEnabled, spawnLayout } = config;
-  return { victoryMode, maxPopulationCap, diplomacyLocked, startingAge, startingResourcesMode,
-    revealMode, treatyMinutes, seasonsEnabled, spawnLayout };
 }
 
 export function replayDuration(replay: ReplayDocument): number {
@@ -66,6 +66,7 @@ export function replayDuration(replay: ReplayDocument): number {
 }
 
 export class ReplayRuntime {
+  compatibilityNote?: string;
   readonly finalTick: number;
   readonly scenarioId?: SandboxScenarioId;
   engine: SimEngine;
@@ -95,18 +96,7 @@ export class ReplayRuntime {
   get legacyContentPack() { return this.rules === current ? undefined : this.rules.BASE_CONTENT_PACK; }
 
   private createEngine(): SimEngine {
-    const { SimEngine, createSandboxScenario, generateStarterMap, assignPlayerStarts } = this.rules;
-    const { seed, mapTemplateId, mapSizeTiles, players, spawnLayout } = this.replay;
-    const scenario = this.scenarioId && createSandboxScenario(this.scenarioId, this.registry, seed);
-    const generated = scenario ? scenario.map : generateStarterMap({
-      templateId: mapTemplateId, seed, width: mapSizeTiles, height: mapSizeTiles, playerCount: players.length,
-    });
-    // Legacy v1 recordings indexed the original generator slots directly.
-    const map = !scenario && spawnLayout ? assignPlayerStarts(generated, players, spawnLayout) : generated;
-    const sim = new SimEngine(this.registry, { ...replayRules(this.replay), seed, map, players });
-    if (this.resume && scenario) scenario.setup(sim);
-    if (!this.resume) sim.aiControllers.clear();
-    return sim;
+    return createReplayWorld(this.replay, this.registry, this.rules, this.scenarioId, this.resume, this.commands);
   }
 
   seek(target: number, onProgress?: ReplayProgress): void {
@@ -161,10 +151,10 @@ export class ReplayRuntime {
     return sim;
   }
 
-  verifyChecksums(): void {
-    if (this.replay.checksums.length) {
+  verifyChecksums(expected = this.replay.checksums): void {
+    if (expected.length) {
       const generated = new Map(this.engine.exportReplay().checksums.map(({ tick, stateHash }) => [tick, stateHash]));
-      const mismatch = this.replay.checksums.find(({ tick, stateHash }) => generated.get(tick) !== stateHash);
+      const mismatch = expected.find(({ tick, stateHash }) => generated.get(tick) !== stateHash);
       if (mismatch) throw new Error(`无法还原档案：第 ${mismatch.tick} tick 的状态校验与所用模拟版本不一致。`);
     }
   }

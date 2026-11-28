@@ -60,11 +60,10 @@ const orders = new Map<number, SimCommand[]>([
   [1199, [{ type: 'debug_kill_entities', playerId: 0, entityIds: [id('enemyKing')] }]],
 ]);
 
-// The original 1,200-tick fixture hashes also match the pre-M13 kernel (b2bfa24)
-// with the pinned opening economy above.
+// The first six checkpoints match b2bfa24. M24 removes the defeated king's assets at tick 1,200.
 const referenceHashes = new Map([
   [1, 1853818819], [66, 3254132107], [121, 2441092394], [123, 925178651],
-  [162, 2696526764], [222, 3419413776], [1200, 2921584040],
+  [162, 2696526764], [222, 3419413776], [1200, 1959081889],
 ]);
 
 describe('optimized simulation preserves authoritative behavior', () => {

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-28T15:47:33.622Z",
+  "generatedAt": "2026-11-28T18:41:46.315Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -1761,7 +1761,7 @@
       "id": "steam_foundry",
       "url": "/assets/models/buildings/steam_foundry.glb",
       "logicalKey": "steam_foundry",
-      "archStyle": "generic",
+      "archStyle": "ironforge_guild",
       "age": "feudal",
       "category": "building_landmark",
       "footprintTiles": [
@@ -2595,7 +2595,7 @@
       "id": "organ_gun",
       "url": "/assets/models/units/organ_gun.glb",
       "logicalKey": "organ_gun",
-      "archStyle": "west_europe",
+      "archStyle": "ironforge_guild",
       "age": "castle",
       "category": "cavalry_siege",
       "footprintTiles": [
@@ -2880,7 +2880,7 @@
       "id": "iron_rail_depot",
       "url": "/assets/models/buildings/iron_rail_depot.glb",
       "logicalKey": "iron_rail_depot",
-      "archStyle": "west_europe",
+      "archStyle": "ironforge_guild",
       "age": "castle",
       "category": "building_standard",
       "footprintTiles": [
@@ -3488,6 +3488,171 @@
         "death"
       ],
       "scale": 1
+    },
+    {
+      "id": "town_center_ironforge_guild_dark",
+      "url": "/assets/models/buildings/town_center_ironforge_guild_dark.glb",
+      "logicalKey": "town_center",
+      "archStyle": "ironforge_guild",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "town_center_ironforge_guild_castle",
+      "url": "/assets/models/buildings/town_center_ironforge_guild_castle.glb",
+      "logicalKey": "town_center",
+      "archStyle": "ironforge_guild",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "house_ironforge_guild_dark",
+      "url": "/assets/models/buildings/house_ironforge_guild_dark.glb",
+      "logicalKey": "house",
+      "archStyle": "ironforge_guild",
+      "age": "dark",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "barracks_ironforge_guild_feudal",
+      "url": "/assets/models/buildings/barracks_ironforge_guild_feudal.glb",
+      "logicalKey": "barracks",
+      "archStyle": "ironforge_guild",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "archery_range_ironforge_guild_feudal",
+      "url": "/assets/models/buildings/archery_range_ironforge_guild_feudal.glb",
+      "logicalKey": "archery_range",
+      "archStyle": "ironforge_guild",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stable_ironforge_guild_feudal",
+      "url": "/assets/models/buildings/stable_ironforge_guild_feudal.glb",
+      "logicalKey": "stable",
+      "archStyle": "ironforge_guild",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "barracks_byzantine_med_feudal",
+      "url": "/assets/models/buildings/barracks_byzantine_med_feudal.glb",
+      "logicalKey": "barracks",
+      "archStyle": "byzantine_med",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "archery_range_byzantine_med_feudal",
+      "url": "/assets/models/buildings/archery_range_byzantine_med_feudal.glb",
+      "logicalKey": "archery_range",
+      "archStyle": "byzantine_med",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stable_byzantine_med_feudal",
+      "url": "/assets/models/buildings/stable_byzantine_med_feudal.glb",
+      "logicalKey": "stable",
+      "archStyle": "byzantine_med",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "barracks_meso_sun_feudal",
+      "url": "/assets/models/buildings/barracks_meso_sun_feudal.glb",
+      "logicalKey": "barracks",
+      "archStyle": "meso_sun",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "archery_range_meso_sun_feudal",
+      "url": "/assets/models/buildings/archery_range_meso_sun_feudal.glb",
+      "logicalKey": "archery_range",
+      "archStyle": "meso_sun",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -3716,6 +3881,17 @@
     "pavise_warden": "/assets/icons/pavise_warden.png",
     "field_pioneer": "/assets/icons/field_pioneer.png",
     "hospitaller_standard": "/assets/icons/hospitaller_standard.png",
-    "carbine_dragoon": "/assets/icons/carbine_dragoon.png"
+    "carbine_dragoon": "/assets/icons/carbine_dragoon.png",
+    "town_center_ironforge_guild_dark": "/assets/icons/town_center_ironforge_guild_dark.png",
+    "town_center_ironforge_guild_castle": "/assets/icons/town_center_ironforge_guild_castle.png",
+    "house_ironforge_guild_dark": "/assets/icons/house_ironforge_guild_dark.png",
+    "barracks_ironforge_guild_feudal": "/assets/icons/barracks_ironforge_guild_feudal.png",
+    "archery_range_ironforge_guild_feudal": "/assets/icons/archery_range_ironforge_guild_feudal.png",
+    "stable_ironforge_guild_feudal": "/assets/icons/stable_ironforge_guild_feudal.png",
+    "barracks_byzantine_med_feudal": "/assets/icons/barracks_byzantine_med_feudal.png",
+    "archery_range_byzantine_med_feudal": "/assets/icons/archery_range_byzantine_med_feudal.png",
+    "stable_byzantine_med_feudal": "/assets/icons/stable_byzantine_med_feudal.png",
+    "barracks_meso_sun_feudal": "/assets/icons/barracks_meso_sun_feudal.png",
+    "archery_range_meso_sun_feudal": "/assets/icons/archery_range_meso_sun_feudal.png"
   }
 }

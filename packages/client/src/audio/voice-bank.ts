@@ -94,6 +94,8 @@ interface Utterance { priority: number; source?: AudioBufferSourceNode }
 export class VoiceBank {
   private manifest?: Promise<Manifest>;
   private readonly buffers = new Map<string, Promise<AudioBuffer | undefined>>();
+  // After a language switch the device may briefly retain a clip. Reuse it without pinning its PCM.
+  private readonly decoded = new Map<string, WeakRef<AudioBuffer>>();
   private readonly lifetime = new AbortController();
   private readonly nextAllowed = new Map<string, number>();
   private readonly lastVariant = new Map<string, string>();
@@ -115,6 +117,7 @@ export class VoiceBank {
   setLanguage(language: VoiceLanguage): void {
     if (this.language === language || this.lifetime.signal.aborted) return;
     this.stop();
+    this.buffers.clear();
     this.nextAllowed.clear();
     this.lastVariant.clear();
     this.language = language;
@@ -139,10 +142,15 @@ export class VoiceBank {
     const key = lang + '/' + fileId;
     let cached = this.buffers.get(key);
     if (!cached) {
-      cached = (async () => {
+      const resident = this.decoded.get(key)?.deref();
+      cached = resident ? Promise.resolve(resident) : (async () => {
         try {
           const response = await fetch('/assets/voices/' + key + '.mp3', { signal: this.lifetime.signal });
-          if (response.ok) return await this.ctx.decodeAudioData(await response.arrayBuffer());
+          if (response.ok) {
+            const buffer = await this.ctx.decodeAudioData(await response.arrayBuffer());
+            if (!this.lifetime.signal.aborted) this.decoded.set(key, new WeakRef(buffer));
+            return buffer;
+          }
         } catch { /* Remember broken files for this bank instead of retrying on every order. */ }
       })();
       this.buffers.set(key, cached);
@@ -219,5 +227,6 @@ export class VoiceBank {
     this.stop();
     this.lifetime.abort();
     this.buffers.clear();
+    this.decoded.clear();
   }
 }

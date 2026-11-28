@@ -238,7 +238,7 @@ export const TickCommandBundleSchema = z.object({
 export type TickCommandBundle = z.infer<typeof TickCommandBundleSchema>;
 
 /** Bump when a released simulation's rules or generated maps change. */
-export const REPLAY_SIMULATION_VERSION = 'm21';
+export const REPLAY_SIMULATION_VERSION = 'm24';
 
 export const ReplayDocumentSchema = z.object({
   formatVersion: z.literal(1),

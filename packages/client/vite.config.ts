@@ -12,15 +12,17 @@ const clientDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(clientDir, '../..');
 const mpPort = Number(process.env.EMPIRE_MP_PORT || 8787);
 const require = createRequire(import.meta.url);
+const fingerprintPackages = ['contracts', 'data', 'math', 'sim'];
+const fingerprintWorkers = ['lockstep-runtime.ts', 'replay-runtime.ts', 'replay-setup.ts', 'roster-builder.ts', 'sim.worker.ts'];
 
 function simulationBuild(): string {
   // Fingerprint the actual shared JS consumed by the Worker, plus its lobby setup.
-  const files = ['contracts', 'data', 'math', 'sim'].flatMap(name => {
+  const files = fingerprintPackages.flatMap(name => {
     const dir = `packages/${name}/dist`;
     return readdirSync(path.join(repoRoot, dir), { recursive: true }).filter(file => file.endsWith('.js'))
       .map(file => `${dir}/${file.replaceAll('\\', '/')}`);
   });
-  for (const file of ['lockstep-runtime.ts', 'replay-runtime.ts', 'roster-builder.ts', 'sim.worker.ts']) {
+  for (const file of fingerprintWorkers) {
     files.push(`packages/client/src/worker/${file}`);
   }
   const hash = createHash('sha256');
@@ -28,6 +30,32 @@ function simulationBuild(): string {
     hash.update(file + '\0').update(readFileSync(path.join(repoRoot, file), 'utf8').replaceAll('\r\n', '\n')).update('\0');
   }
   return hash.digest('hex');
+}
+
+function developmentFingerprint(): Plugin {
+  let hash: string | undefined;
+  const roots = fingerprintPackages.map(name => path.resolve(repoRoot, 'packages', name, 'dist'));
+  const workerFiles = new Set(fingerprintWorkers.map(name => path.resolve(clientDir, 'src/worker', name)));
+  return {
+    name: 'empire-development-simulation-build',
+    apply: 'serve',
+    configureServer(server) {
+      server.watcher.add([...roots, ...workerFiles]);
+      let reload: ReturnType<typeof setTimeout>;
+      server.watcher.on('all', (_event, filename) => {
+        const file = path.resolve(filename);
+        if (!workerFiles.has(file) && !(file.endsWith('.js') && roots.some(root => file.startsWith(root + path.sep)))) return;
+        hash = undefined;
+        clearTimeout(reload);
+        reload = setTimeout(() => server.ws.send({ type: 'full-reload' }), 200);
+      });
+      server.httpServer?.once('close', () => clearTimeout(reload));
+    },
+    transformIndexHtml() {
+      hash ??= simulationBuild();
+      return [{ tag: 'script', children: `globalThis.__EMPIRE_SIMULATION_BUILD__=${JSON.stringify(hash)}`, injectTo: 'head-prepend' }];
+    },
+  };
 }
 
 function isPortListening(port: number, host = '127.0.0.1'): Promise<boolean> {
@@ -92,9 +120,9 @@ function clientChunk(id: string): string | undefined {
   }
 }
 
-export default defineConfig({
-  define: { __EMPIRE_SIMULATION_BUILD__: JSON.stringify(simulationBuild()) },
-  plugins: [embeddedMultiplayerRelay()],
+export default defineConfig(({ command }) => ({
+  define: command === 'build' ? { __EMPIRE_SIMULATION_BUILD__: JSON.stringify(simulationBuild()) } : {},
+  plugins: [developmentFingerprint(), embeddedMultiplayerRelay()],
   server: {
     host: process.env.HOST || '127.0.0.1',
     port: 5173,
@@ -127,4 +155,4 @@ export default defineConfig({
     outDir: 'dist',
     rollupOptions: { output: { manualChunks: clientChunk } },
   },
-});
+}));

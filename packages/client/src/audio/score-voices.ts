@@ -147,7 +147,8 @@ export class ScoreVoices {
     depth.gain.setValueAtTime(0, t);
     depth.gain.linearRampToValueAtTime(airy ? 12 : 7, t + duration * .64);
     vibrato.connect(depth).connect(pipe.detune);
-    vibrato.onended = () => { vibrato.disconnect(); depth.disconnect(); };
+    if (out !== this.stingerOut) this.score.set(vibrato, { gain: depth.gain, end: t + duration });
+    vibrato.onended = () => { this.score.delete(vibrato); vibrato.disconnect(); depth.disconnect(); };
     vibrato.start(t); vibrato.stop(t + duration);
     this.voice(pipe, out, t, duration, gain, .052, duration * .25, pan);
     this.voice(this.osc('sine', f * 2), out, t, duration * .92, gain * .12, .055, duration * .22, pan);

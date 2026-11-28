@@ -127,9 +127,18 @@ export class RoomManager {
         try { json = JSON.parse(text); } catch {
           return error(session, 'invalid_message', '消息不是有效 JSON。');
         }
+        if (json && typeof json === 'object' && 'type' in json &&
+            (json.type === 'match_finished' || json.type === 'match_opening_ready')) {
+          const membership = session.membership;
+          if (!membership?.room.match) return error(session, 'wrong_phase', '当前没有正在进行的对局。');
+          if (json.type === 'match_finished') membership.room.match.acknowledgeEnd(membership.seat.seatIndex);
+          else membership.room.match.openingReady(membership.seat.seatIndex);
+          return;
+        }
         const parsed = ClientNetMessageSchema.safeParse(json);
         if (!parsed.success) return error(session, 'invalid_message', '消息不符合联机协议。');
-        this.handle(session, parsed.data);
+        this.handle(session, parsed.data, !!json && typeof json === 'object' &&
+          'waitForOpening' in json && json.waitForOpening === true);
       },
       disconnect: (): void => {
         connected = false;
@@ -179,13 +188,16 @@ export class RoomManager {
     publishSeats(room);
   }
 
-  private reconnect(member: Session, message: Extract<ClientNetMessage, { type: 'reconnect_room' }>): void {
+  private reconnect(member: Session, message: Extract<ClientNetMessage, { type: 'reconnect_room' }>, waitForOpening: boolean): void {
     if (member.membership) return error(member, 'already_in_room', '请先离开当前房间。');
     const room = this.rooms.get(message.roomCode.toUpperCase());
     if (!room) return error(member, 'room_not_found', '房间不存在。');
     if (message.simulationBuild !== room.simulationBuild) return error(member, 'version_mismatch', '你的模拟版本与房间不一致，请同步游戏版本。');
     const seat = room.state.seats.find(s => room.tokens.get(s.seatIndex) === message.reconnectToken);
     if (!seat) return error(member, 'invalid_token', '重连凭证无效或席位已释放。');
+    if (room.state.phase === 'ended' || room.match?.hasFinished(seat.seatIndex)) {
+      return error(member, 'match_ended', '这场对局已经结束。');
+    }
 
     const previous = room.members.get(seat.seatIndex);
     if (previous) {
@@ -200,10 +212,11 @@ export class RoomManager {
     delete seat.rttMs;
     const match = room.match;
     if (match) {
-      match.reclaim(seat);
+      match.reclaim(seat, waitForOpening);
       member.send({ type: 'reconnect_snapshot', room: structuredClone(room.state),
         initialSeats: match.initialSeats, yourSeatIndex: seat.seatIndex, reconnectToken: message.reconnectToken,
         bundles: [...match.bundles], currentTurn: match.nextTurn });
+      match.sendOutstandingGrace(member.send);
     }
     broadcast(room, { type: 'player_reconnected', seatIndex: seat.seatIndex, name: seat.name });
     publishSeats(room);
@@ -226,8 +239,9 @@ export class RoomManager {
     seat.connected = false;
     seat.ready = false;
     if (!room.members.size) {
-      const graceMs = room.state.config.reconnectGraceSec * 1000;
-      if (!room.match || !graceMs || explicit) return this.removeRoom(room);
+      const graceMs = Math.max(room.match?.remainingGraceMs ?? 0,
+        explicit || room.match?.hasFinished(seat.seatIndex) ? 0 : room.state.config.reconnectGraceSec * 1000);
+      if (!room.match || room.state.phase === 'ended' || !graceMs) return this.removeRoom(room);
       // Keep a briefly empty match reclaimable without running an AI-only simulation forever.
       room.emptyDeadline = setTimeout(() => this.removeRoom(room), graceMs).unref();
     } else if (room.state.hostClientId === member.id) {
@@ -266,15 +280,17 @@ export class RoomManager {
     match.start();
   }
 
-  private handle(member: Session, message: ClientNetMessage): void {
+  private handle(member: Session, message: ClientNetMessage, waitForOpening: boolean): void {
     if (message.type === 'ping') {
       member.send({ type: 'pong', sentAt: message.sentAt });
       if (member.membership && message.rttMs !== undefined) {
         const { room, seat } = member.membership;
-        if (seat.rttMs !== message.rttMs) {
-          seat.rttMs = message.rttMs;
-          if (room.state.phase === 'lobby') publishSeats(room);
-        }
+        const previous = seat.rttMs;
+        const rtt = message.rttMs;
+        const band = (ms: number) => ms > 220 ? 2 : ms > 120 ? 1 : 0;
+        const changed = previous === undefined || band(previous) !== band(rtt) || Math.abs(previous - rtt) >= 20;
+        if (room.state.phase !== 'lobby' || changed) seat.rttMs = rtt;
+        if (room.state.phase === 'lobby' && changed) publishSeats(room);
       }
       return;
     }
@@ -282,9 +298,11 @@ export class RoomManager {
       if (message.protocolVersion !== LOCKSTEP_PROTOCOL_VERSION || !message.simulationBuild) {
         return error(member, 'version_mismatch', '客户端与房间服版本不兼容，请刷新或同步版本。');
       }
-      if (message.type === 'create_room') return this.create(member, message, message.simulationBuild);
-      if (message.type === 'join_room') return this.join(member, message);
-      return this.reconnect(member, message);
+      if (message.type === 'reconnect_room') return this.reconnect(member, message, waitForOpening);
+      const playerName = message.playerName.trim();
+      if (!playerName) return error(member, 'invalid_name', '玩家昵称不能为空。');
+      if (message.type === 'create_room') return this.create(member, { ...message, playerName }, message.simulationBuild);
+      return this.join(member, { ...message, playerName });
     }
     if (message.type === 'leave_room') return this.leave(member, true);
     if (!member.membership) return error(member, 'not_in_room', '请先加入房间。');
@@ -300,7 +318,7 @@ export class RoomManager {
       return broadcast(room, { type: 'chat', seatIndex: seat.seatIndex, senderName: seat.name, text });
     }
     if (message.type === 'turn_commands' || message.type === 'hash_report') {
-      if (!room.match) return error(member, 'wrong_phase', '对局尚未开始。');
+      if (!room.match || room.state.phase !== 'playing') return error(member, 'wrong_phase', '当前没有正在进行的对局。');
       if (message.type === 'hash_report') return reportHash(room, seat.seatIndex, message.tick, message.stateHash);
       const issue = room.match.submit(seat.seatIndex, message.turn, message.commands);
       if (issue) error(member, issue.code, issue.message);
@@ -310,7 +328,7 @@ export class RoomManager {
       return error(member, 'forbidden', '仅房主可操作。');
     }
     if (message.type === 'set_match_pause' || message.type === 'set_match_speed' || message.type === 'force_ai_takeover') {
-      if (!room.match) return error(member, 'wrong_phase', '对局尚未开始。');
+      if (!room.match || room.state.phase !== 'playing') return error(member, 'wrong_phase', '当前没有正在进行的对局。');
       if (message.type === 'set_match_pause') return room.match.setHostPaused(message.paused);
       if (message.type === 'set_match_speed') return room.match.setSpeed(message.speed);
       const target = room.state.seats[message.seatIndex];

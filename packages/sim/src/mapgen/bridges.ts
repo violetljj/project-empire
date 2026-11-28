@@ -1,10 +1,16 @@
-import type { MapBridge } from '@empire/contracts';
-import type { RmsBoard } from './board.js';
+import { bridgeTileBounds, type MapBridge } from '@empire/contracts';
+import { RmsLayoutError, type RmsBoard } from './board.js';
+
+const bridgeStyles = new Map<string, MapBridge['style']>([
+  ['open_plains', 'wood'], ['twin_rivers', 'stone'], ['rhine_castles', 'stone'],
+  ['jiangnan_mist', 'east_asia'], ['sakura_shrine', 'east_asia'], ['valhalla_fjord', 'stone'],
+  ['highland_fjords', 'stone'], ['imperial_crown', 'stone'],
+]);
 
 /** Survey a transect near a trunk road. All three lanes need solid ground at
  * both ends, a wet channel between them, and an unclaimed approach on each bank. */
 function crossing(board: RmsBoard, horizontal: boolean, alongPct: number, acrossPct: number,
-  style: MapBridge['style'], lanes = 3, allowFord = false): void {
+  style: MapBridge['style'], lanes = 3, allowFord = false, wholeRiver = false): void {
   const { width, height, terrain, elevation } = board.map;
   const along = horizontal ? width : height, across = horizontal ? height : width;
   const target = Math.floor(along * alongPct / 100), line = Math.floor(across * acrossPct / 100);
@@ -13,7 +19,7 @@ function crossing(board: RmsBoard, horizontal: boolean, alongPct: number, across
     const t = terrain[index(u, v)];
     return t === 'shallow_water' || t === 'deep_water';
   };
-  const radius = Math.max(4, Math.min(12, Math.floor(across / 12)));
+  const radius = wholeRiver ? across : Math.max(4, Math.min(12, Math.floor(across / 12)));
   const firstLane = lanes === 3 ? -1 : 0;
   const shrine = board.template.biome === 'japanese_sakura';
   const minSpan = shrine ? 9 : 7;
@@ -25,7 +31,7 @@ function crossing(board: RmsBoard, horizontal: boolean, alongPct: number, across
       const begin = u;
       while (u < along - 1 && wet(u, v)) u++;
       const mid = (begin + u - 1) >> 1;
-      if (u - begin + 2 > maxSpan || Math.abs(mid - target) > Math.max(5, along / 7)) continue;
+      if (u - begin + 2 > maxSpan || (!wholeRiver && Math.abs(mid - target) > Math.max(5, along / 7))) continue;
       // Trace a single connected water interval on EACH lane. An island must
       // terminate the transect, even when the neighbouring lanes are all water.
       let a = begin - 1, b = u, innerLeft = a, innerRight = b;
@@ -45,8 +51,16 @@ function crossing(board: RmsBoard, horizontal: boolean, alongPct: number, across
       for (let lane = v + firstLane; lane <= v + 1 && clear; lane++) {
         for (let p = a - 1; p <= b + 1; p++) {
           const i = index(p, lane);
+          const inside = p > a && p < b, water = wet(p, lane);
           if (board.occupied[i] || board.reserved[i] || board.blocked[i] ||
-              (!wet(p, lane) && elevation[i]! > 2) || ((p <= a || p >= b) && wet(p, lane))) { clear = false; break; }
+              (!water && elevation[i]! > 2) || (!inside && water)) { clear = false; break; }
+          // Squaring a bank may clear its shallow lip, but cannot excavate a
+          // six-tile TC plateau. A road on an already-level apron remains legal.
+          if (inside && !water) {
+            const home = board.map.playerStarts[board.local[i]! - 1];
+            if (home && ((horizontal ? p : lane) - home.tileX) ** 2 +
+                ((horizontal ? lane : p) - home.tileY) ** 2 <= 36) { clear = false; break; }
+          }
           if (terrain[i] === 'deep_water') deep++;
         }
       }
@@ -101,13 +115,38 @@ export function placeBridges(board: RmsBoard): void {
     cross(true, 41, 47, 'stone');
     cross(true, 59, 53, 'stone');
   }
-  // On tiny crowded maps a village can cover an entire sill. Prefer deep
-  // water, then reuse a wet ford if the remaining deep reaches are offshore.
-  if (!board.map.bridges!.length && (id === 'highland_fjords' || id === 'imperial_crown')) {
-    for (const ford of [false, true]) for (const horizontal of [true, false]) {
-      for (const v of [15, 35, 65, 85]) for (const u of [15, 35, 65, 85]) {
-        crossing(board, horizontal, u, v, 'stone', 2, ford);
-        if (board.map.bridges!.length) return;
+  const style = bridgeStyles.get(id);
+  if (!style || board.map.bridges!.length) return;
+  // Crowded starts can reclaim every authored sill. Survey the entire river
+  // for a two-lane throat, preferring deep crossings to traversable fords.
+  for (const ford of [false, true]) for (const horizontal of [true, false]) {
+    crossing(board, horizontal, 50, 50, style, 2, ford, true);
+    if (board.map.bridges!.length) return;
+  }
+  throw new RmsLayoutError(`No unobstructed river crossing on ${id}`);
+}
+
+/** Prove that each lane actually connects two reachable land approaches over water. */
+export function certifyBridges(board: RmsBoard, reached: Uint8Array): void {
+  const { bridges = [], width, height, terrain, elevation } = board.map;
+  if (!bridges.length && bridgeStyles.has(board.template.id)) throw new RmsLayoutError('Missing river crossing');
+  for (const bridge of bridges) {
+    const { minX, minY, maxX, maxY } = bridgeTileBounds(bridge);
+    const horizontal = bridge.startTileY === bridge.endTileY;
+    const start = horizontal ? minX : minY, end = horizontal ? maxX : maxY;
+    if (minX < (horizontal ? 1 : 0) || minY < (horizontal ? 0 : 1) ||
+        maxX >= width - (horizontal ? 1 : 0) || maxY >= height - (horizontal ? 0 : 1)) {
+      throw new RmsLayoutError(`Missing bank for ${bridge.id}`);
+    }
+    for (let lane = horizontal ? minY : minX; lane <= (horizontal ? maxY : maxX); lane++) {
+      for (let pos = start - 1; pos <= end + 1; pos++) {
+        const i = horizontal ? lane * width + pos : pos * width + lane;
+        const wet = terrain[i] === 'deep_water' || terrain[i] === 'shallow_water';
+        if (!reached[i] || board.blocked[i] || (pos >= start && pos <= end && !board.bridgeDeck[i]) ||
+            wet !== (pos > start && pos < end) ||
+            (pos > start - 1 && Math.abs(elevation[i]! - elevation[i - (horizontal ? 1 : width)]!) > 1)) {
+          throw new RmsLayoutError(`Broken crossing on ${bridge.id} at tile ${i}`);
+        }
       }
     }
   }
