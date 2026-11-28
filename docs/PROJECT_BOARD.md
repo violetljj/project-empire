@@ -42,13 +42,14 @@
 | **M16** | **UI 视觉质感与前端交互全面重塑**（手绘玄曜水门全景秒开首页；底栏左下联排一体化消除 134px 割裂 + 醒目语义状态条 + 根治指令卡右偏/锁卡占 `Q`/每 tick 重建 DOM 吞点击 + 战术「行动指令/部队阵形」分组与极简高轮廓 6 图标 + 队列点消 `cancel_train` 与多选分队筛选/分色血条；右上角遇袭警报与战报独立分轨零重叠 + 国力榜收敛 + 顶栏 0 采集降噪与 1024×768 清晰可读 + Tooltip 缩放修正与输入零回流；遭遇战大厅表单质感追平立绘且彻底消除右栏腰斩；文明科技树双列压缩消灭 4 行空洞 + 筛选胶囊/即时搜索/结构化检视栏；修复设置滑块 `--val` 冻结 50% Bug；清零 3 组重复补丁 CSS） | ✅ 已完成 (本轮合并) | `qa:visual` **7/7 PASS（150–236 FPS · 0 报错 · 0px 溢出）**、`command-panel` **13/13 单测全绿** |
 | **M16.5** | **验收与自动化工具链极速化（Turbo）**（`qa:visual` 热身页签复用 + CDP 动态窄屏缩放 + 双页并发提速；`assets:validate` 仅读 GLB 20B 头 + JSON Chunk 16 并发提速 **13.8× (297ms)** 与 `assets:build --jobs` 多核调度；`squad:status` 跳过重资产目录 32 并发提速 **13.4× (0.29s)** + `--json`；统一并发门禁中枢 `verify:smart` / `verify` / `verify:full` / `accept` + `fast-vitest` 多线程与 `client` 编译去重，`pnpm verify` 7 门禁由 ~120s 压至 **17.7s**） | ✅ 已完成 (`03cc868`) | **`pnpm verify` 7/7 PASS (17.7s)**、`squad:status` **0.12s**、`assets:validate` **0.35s**、`data:lint` **0.39s**、**大文件告警 0 · 临时目录告警 0** |
 | **M17** | **开箱即用联机系统全面重塑（启动内置 `/mp` 中继 · 房主权威主控 · 断线重连追帧 · 2 回合管线与 20Hz 平滑同步 · 单端口 `pnpm mp:host`）**（Vite 启动即自动拉起 `:8787` 中继并同源代理 `/mp`；房主独占规则/席位扩缩容/锁队/踢人/移交/局内暂停调速/强制 AI 接管；30s 断线宽限暂停 + 服务端确定性注入 AI 接管 + `sessionStorage` 刷新自动重连与快进追帧；2 回合输入流水线 + 自适应 RTT 步进 + Worker 20Hz 平滑分帧；`?room=` 一键邀请链接与失步录像导出） | ✅ 已完成 (本轮合并) | **联机单测 3 文件 `26/26` PASS**、`pnpm verify` **7/7 PASS (17.4s)**、`qa:visual` **8/8 零报错** |
-| **M18** | **繁荣帝国与 1–2h 长局经济重塑 · 10 座跨时代建筑演进 · 鱼群重塑与全库 205 模型 100% 真 PBR + WebP 大一统**（4 村民开局/10 人口屋/矿林 2.2×–3× 扩容/采集 +45%/快训提速 30%/顺滑升代；新增 10 座城堡/帝王时代主力建筑 `195→205`；高精翻新 13 栋核心高频建筑 + 16 件旧单位与全 10 艘战舰；彻底重做近海/深海鱼群告别惨白静态圆环并升级有机双层水波着色器；全库批量完成真 PBR 材质增强与 WebP 轻量化；顺手修复步兵指令栏 `#vil-build-tabs` 误显裁切） | ✅ 已完成 (本轮合并) | **`205/205` GLB 100% WebP（`0` 旧 PNG · 贴图 `-95.4 MB / -37.6%`）**、`balance:lab` **0 护甲泄露**、`qa:visual` **8/8 PASS (156–236 FPS)**、大文件/临时目录告警 **0** |
+| **M18** | **繁荣帝国与 1–2h 长局经济重塑 · 10 座跨时代建筑演进 · 鱼群重塑与全库 205 模型 100% 真 PBR + WebP 大一统**（4 村民开局/10 人口屋/矿林 2.2×–3× 扩容/采集 +45%/快训提速 30%/顺滑升代；新增 10 座城堡/帝王时代主力建筑 `195→205`；高精翻新 13 栋核心高频建筑 + 16 件旧单位与全 10 艘战舰；彻底重做近海/深海鱼群告别惨白静态圆环并升级有机双层水波着色器；全库批量完成真 PBR 材质增强与 WebP 轻量化；顺手修复步兵指令栏 `#vil-build-tabs` 误显裁切） | ✅ 已完成 (`e2edb7f`) | **`205/205` GLB 100% WebP（`0` 旧 PNG · 贴图 `-95.4 MB / -37.6%`）**、`balance:lab` **0 护甲泄露**、`qa:visual` **8/8 PASS (156–236 FPS)**、大文件/临时目录告警 **0** |
+| **M18-W2** | **全库剩余 59 件旧建筑/地标/城防/猛兽 100% 高模几何精雕齐平（205/205 零低模死角）**（6 异域黑暗主城 `39k–48k` + 6 异域民居 `22k–29k` / 6 异域城堡主城 `51k–55k` + 6 时代地标 `34k–74k` / 8 文明第 1 专属地标 `38k–49k` + 4 M8B 建筑 `30k–36k` / 8 文明第 2 专属建筑与 3 M11-W3 建筑 `28k–37k` / 港口 `42k`·海防 `37k`·商驿 `40k–41k`·木墙木门哨站拒马 + 4 大猛兽 `8k–10.2k` 保 13 骨 4 动作；全员 2D 三视图先行 + 真 PBR + WebP） | ✅ 已完成 (本轮合并) | **全库 `205/205` 100% WebP（`0` PNG · `0` 低模建筑死角）**、`pnpm verify` **7/7 PASS (13.27s)**、`qa:visual` **9/9 PASS (154–238 FPS · 0 报错)**、大文件/临时目录告警 **0** |
 
 ---
 
 ## 2. 当前活跃工单（`docs/tasks/`）
 
-> 当前 M17 + M18 已全量归档；下一波 **M18-W2（全库剩余 58 件旧建筑/地标/猛兽 100% 高模几何精雕翻新）** 正在拆单派发。
+> ✅ 当前全部里程碑工单（`TASK-001`–`TASK-182`）均已验收归档，工作区零遗留活跃工单。
 
 ### 资产库总览（✅ 全库 **205/205 GLB (100% WebP / 0 PNG)** + **22 套 1024px 写实 PBR 材质球** + **6 张 1024px 地表** + **205 图标** + **27 首 Lyria 3.5 原声 OST** + **330 条三语真语音** 100% 校验通过）
 - **7 档分级多边形预算金字塔（`ASSET_TRI_BUDGETS` · M15）**：`resource (2.8k/4.5k)` · `infantry (9k/15k)` · `cavalry_siege (16k/26k)` · `hero_elite (22k/36k)` · `building_standard (26k/45k)` · `building_landmark (48k/80k)` · `building_monument (80k/130k)`；
@@ -69,7 +70,7 @@
 | **P1** | `packages/client/src/render/world-renderer.ts` | ~~946 行~~ → 770 行（已入观察区） | ✅ M3.8 清零，保持监控 |
 | **P1** | `packages/assets-gen/blender/gen_m15_highcraft_infantry_w2.py` | ~~891 行~~ → 拆出 `m15_infantry_w2_gear.py` (395 行) 后主脚本 **502 行** | ✅ M16.5 清零（大文件告警 0） |
 | **P2** | 临界大文件观察区（`750–800` 行） | `techs.ts` (784)、`gen_m8b_generic_pack.py` (783)、`world-renderer.ts` (770)、`gen_m15_highcraft_cavalry_w2.py` (753)、`terrain-builder.ts` (752) | 👀 禁止继续堆积新功能，后续改动优先拆出独立子模块 |
-| **P2** | 未进入 M15-W1/W2 的残余旧建筑与地标 PBR 齐平 | 材质贴图已通过 `TASK-176` 全库 **205/205 (100%)** 真 PBR+WebP 齐平；剩余 54 栋异域主城/地标/特色建筑与 4 猛兽待 M18-W2 几何高模重塑 | 🔄 M18-W2 5 线并进重塑中 |
+| **P2** | 未进入 M15-W1/W2 的残余旧建筑与地标 PBR 齐平 | 全库 **205/205 (100%)** 真 PBR+WebP 且所有建筑/地标/单位/战舰/猛兽 100% 达高模预算（0 低模死角） | ✅ M18-W2 彻底清零 |
 
 ---
 
@@ -254,3 +255,8 @@
 | [TASK-175](./tasks/archive/TASK-175-m18-legacy-units-and-naval-pbr-remaster.md) | M18：全军残余 16 件旧单位与战舰真 PBR + WebP 精雕翻新（1:7 成年英雄比例） | Codex 4 | ✅ |
 | [TASK-176](./tasks/archive/TASK-176-m18-batch-legacy-pbr-webp-upgrade.md) | M18：全库剩余旧资产一键真 PBR 材质增强 + WebP 轻量化大一统管线（205/205 100% WebP） | Codex 5 | ✅ |
 | [TASK-177](./tasks/archive/TASK-177-m18-fish-school-3d-remodel.md) | M18：鱼群 3D 模型重塑（移除惨白静态圆环 · 自然比例水下回游银鱼/深海鱼群） | Codex 3 | ✅ |
+| [TASK-178](./tasks/archive/TASK-178-m18w2-exotic-dark-tcs-and-houses.md) | M18-W2：六大异域文明黑暗主城与黑暗民居高精几何重塑（12 栋 · 22k–48k 面 · 真 PBR+WebP） | Codex 1 | ✅ |
+| [TASK-179](./tasks/archive/TASK-179-m18w2-exotic-castle-tcs-and-age-landmarks.md) | M18-W2：六大异域城堡主城与六座时代晋升地标高精几何重塑（12 栋 · 34k–74k 面 · 真 PBR+WebP） | Codex 2 | ✅ |
+| [TASK-180](./tasks/archive/TASK-180-m18w2-m8b-civ-landmarks-and-generic-buildings.md) | M18-W2：八文明第 1 专属地标与 M8B 四通用建筑高精几何重塑（12 栋 · 30k–49k 面 · 真 PBR+WebP） | Codex 3 | ✅ |
+| [TASK-181](./tasks/archive/TASK-181-m18w2-m11w3-roster-buildings-highcraft.md) | M18-W2：八文明第 2 专属建筑与 M11-W3 扩编三建筑高精几何重塑（11 栋 · 28k–37k 面 · 真 PBR+WebP） | Codex 4 | ✅ |
+| [TASK-182](./tasks/archive/TASK-182-m18w2-harbor-frontier-and-wildlife-highcraft.md) | M18-W2：港口海防、前线木防/商驿与四大野生猛兽高精几何重塑（12 件 · 4 猛兽保 13 骨 4 动作） | Codex 5 | ✅ |

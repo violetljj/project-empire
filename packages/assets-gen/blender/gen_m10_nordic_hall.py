@@ -326,17 +326,13 @@ def watchtower(g,x,y):
 def build(directory):
     reset_scene()
     g=Joinery()
-    court(g)
-    nave(g)
-    watchtower(g,-1.495,-1.00)
-    watchtower(g,1.495,.99)
-    for x in (-.80,.80):
-        brazier(g,x,-1.67)
+    from m18_w2_courts_landmarks_nordic import great_hall
+    great_hall(g)
     model=finish_building(g,ID,PAINT)
     model.data.calc_loop_triangles()
     count=len(model.data.loop_triangles)
     print(f'{ID}: {count:,} triangles',flush=True)
-    if not 11000 <= count <= 16000:
+    if not 38000 <= count <= 54000:
         raise ValueError(f'Unexpected royal-hall triangle count {count}')
     directory.mkdir(parents=True,exist_ok=True)
     export_glb(str(directory/(ID+'.glb')),export_yup=True,export_tangents=True,

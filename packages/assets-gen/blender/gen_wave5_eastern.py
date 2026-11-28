@@ -131,59 +131,8 @@ def khan_standard(g,x,y):
 
 
 def steppe(g):
-    plot(g,4)
-    x,y=-.26,.36
-    wool_tent(g,x,y,1.10,True)
-    # Turn the upper cover into saffron brocade, keeping the ivory wall cloth below it.
-    for i,(face,dye) in enumerate(zip(g.faces,g.materials)):
-        if dye in ('felt','wool') and min(g.verts[k].z for k in face)>1.24:
-            g.materials[i]='brocade' if dye=='felt' else 'saffron'
-    crown=1.563
-    spun(g,x,y,[(crown,.276),(crown+.044,.284),(crown+.071,.262),(crown+.107,.236),
-                (crown+.174,.202),(crown+.240,.132),(crown+.273,.062)],24,
-         ['wine','brass','gilt','brocade','gilt','brass'])
-    for i in range(12):
-        a=i*tau/12
-        points=[radial(x,y,a,r,z) for r,z in ((.260,crown+.069),(.212,crown+.172),
-                                               (.15,crown+.228),(.056,crown+.278))]
-        tube(g,points,.010,'brass',5)
-    for s in (-1,1):
-        horn(g,x,y,crown+.265,s,.54,'gilt')
-    # Slender door panels carry paired curled ram horns above the jointed threshold.
-    for s in (-1,1):
-        cx=x+s*.116
-        for z in (.31,.56):
-            relief(g,cx,-.802,z,[(-.043,-.040),(.016,-.040),(.041,-.012),(.026,.024),
-                   (-.014,.037),(-.038,.022),(-.023,.007)],'brass',.010)
-        g.pillar(x+s*.32,-.801,.096,.042,.039,.83,'madder',8)
-        for z in (.175,.809,.896):
-            g.pillar(x+s*.32,-.801,z,.044,.046,.032,'brass',8)
-    baggage_ger(g,1.17,.70,.51)
-    ground_rug(g,x,-1.19,.83,.98)
-    festival_drum(g,1.25,-.36)
-    baggage(g,-1.49,.63)
-    saddle(g,-1.37,-.33)
-    standard(g,.70,-1.51,.086,1.28)
-    khan_standard(g,-1.50,-.87)
-    fire_ring(g,1.27,-1.14)
-    for k in range(10):
-        a=(k+1)*tau/12
-        if abs(sin(a))<.1:
-            continue
-        # The braided guy lines tether the padded wall to iron-tipped pegs.
-        q=radial(x,y,a,1.257,.105)
-        p=radial(x,y,a,1.08,.921)
-        mid=Vector(p).lerp(Vector(q),.50)-Vector((0,0,.028))
-        tube(g,[p,mid,q],.012,'cord',5)
-        g.stick(q,(q[0]+.021*sin(a),q[1]-.021*cos(a),.187),.045,'iron',.034,n=5)
-    fence(g,(-1.68,.95),(-1.30,1.55),4,.35)
-    fence(g,(.05,1.65),(.98,1.65),5,.37)
-    for i,(gx,gy) in enumerate([(-1.65,1.26),(-1.38,1.51),(1.41,1.52),
-                                 (1.62,.94),(1.59,-.75),(-1.61,-1.45)]):
-        feather_grass(g,gx,gy,i*.52)
-    add_socket('SOCKET_RALLY',(-.24,-1.65,.12))
-    add_socket('SOCKET_FIRE_01',(-.26,.34,1.48))
-    add_socket('SOCKET_MUZZLE',(-.30,-.57,1.10))
+    from m18_w2_exotic_dark_steppe_nomad import town
+    town(g)
 
 
 def ridge_beast(g,x,y,z,s):
@@ -257,53 +206,8 @@ def ceremonial_screen(g,x,y):
 
 
 def palace(g):
-    eastern_palace(g)
-    # Locate the red silk envelope independently from the vermilion column lacquer.
-    for i,(face,dye) in enumerate(zip(g.faces,g.materials)):
-        p=g.verts[face[0]]
-        if dye=='cinnabar' and 1.12<p.z<1.40 and p.y<-.70 and .68<abs(p.x)<1.12:
-            g.materials[i]='lamp_silk'
-    for w,d,z,rise,bays in ((3.36,2.34,1.50,.63,11),(2.36,1.54,2.40,.64,9)):
-        tiled_courses(g,.23,z,w,d,rise,bays)
-    for s in (-1,1):
-        ridge_beast(g,s*.743,.23,3.082,s)
-    for yy in (-.69,1.15):
-        for x in (-1.30,-.44,.44,1.30):
-            for z,rr in ((.536,.074),(1.167,.071)):
-                g.pillar(x,yy,z,rr+.008,rr,.031,'brass',10)
-    for x in (-.91,.91):
-        for z,r in ((1.292,.103),(1.236,.117),(1.183,.102)):
-            g.pillar(x,-.81,z,r,r,.009,'brass',12)
-        for i in range(6):
-            a=i*tau/6
-            points=[(x+r*cos(a),-.81+r*sin(a),z) for z,r in
-                    ((1.313,.077),(1.256,.119),(1.221,.117),(1.174,.084))]
-            tube(g,points,.005,'saffron',4)
-        # The swallowtail banners carry a small coiled dragon embroidered in gilt.
-        relief(g,x*.95,-.793,.824,[(-.132,.166),(-.107,.094),(-.056,.064),(.030,.062),
-               (.071,.104),(.058,.154),(-.014,.180),(-.046,.225),(-.013,.255),
-               (.053,.247),(.081,.273),(.106,.266)],'saffron',.013)
-    for face in (-1,1):
-        yy=.23+face*.527
-        for x in (-.60,0,.60):
-            for k in (-1,0,1):
-                g.box(x+k*.083,yy,2.039,.013,.018,.142,'pinewood')
-            g.box(x,yy,2.098,.309,.021,.013,'saffron')
-    ceremonial_screen(g,1.24,-1.60)
-    # Leaded lattice squares; the warm interior stands behind the outer frames.
-    for x in (-.72,.72):
-        for i in range(4):
-            for j in range(2):
-                cx=x-.153+i*.102
-                cz=.664+j*.222
-                g.box(cx,-.361,cz,.072,.017,.141,'window')
-    # Engraved approach treads frame a softer central carpet of stone.
-    for j in range(4):
-        yy=-1.58+.215*j
-        for s in (-1,1):
-            for k in range(3):
-                x=s*(.284+.115*k)
-                g.box(x,yy,.091+.084*(j+1),.091,.044,.008,'basalt')
+    from m18_w2_exotic_dark_east_asia import town
+    town(g)
 
 
 EASTERN_PROFILE={
@@ -327,19 +231,8 @@ RECIPES={'town_center_steppe_nomad_dark':steppe,'town_center_east_asia_dark':pal
 
 
 def build_mesh(name,recipe):
-    reset_scene()
-    g=CourtMesh()
-    recipe(g)
-    g.remove_buried_faces()
-    paints=palette(PALACE_DYES if recipe is palace else STEPPE_DYES)
-    obj=g.object(name,paints,ao=True)
-    pigment='lamp_silk' if recipe is palace else 'fire_glow'
-    rgb=(.85,.115,.043,1) if recipe is palace else (1,.30,.059,1)
-    glow=make_pbr_material('MAT_VERMILION_SILK' if recipe is palace else 'MAT_STEPPE_COALS',
-                           rgb,roughness=.67,emission_color=rgb,emission_strength=.85)
-    finish_pbr(obj,[PROFILES[m] for m in g.materials],
-               emissive_materials={pigment:glow})
-    return obj
+    from m18_w2_exotic_dark_craft import sculpt
+    return sculpt(name, recipe)
 
 
 if __name__=='__main__':

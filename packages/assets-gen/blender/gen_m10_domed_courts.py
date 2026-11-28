@@ -207,72 +207,8 @@ def tower(g,x,y):
 
 
 def oasis(g):
-    base(g,'basalt','traves')
-    cy=.69
-    clipped(g,0,cy,.166,2.48,1.79,1.06,'tufa',.06)
-    for z,w,d,h,mat in ((1.19,2.54,1.84,.085,'lime'),(1.255,2.49,1.81,.074,'tile')):
-        clipped(g,0,cy,z,w,d,h,mat)
-    for s in (-1,1):
-        tower(g,s*1.52,1.37)
-        half=Joinery()
-        for j in range(4):
-            arch(half,(j-1.5)*.54,0,.177,.215,.38,.22,.046,.15,True)
-        clipped(half,0,.152,.807,2.21,.39,.09,'sandwork')
-        clipped(half,0,.152,.882,2.25,.44,.08,'tile')
-        for edge in (-1,1):
-            half.box(0,.152+edge*.204,.949,2.23,.026,.026,'traves')
-        zellij(half,0,-.057,.872,2.19,.084,23)
-        place(g,half,s*1.64,-.42,0,s*pi/2)
-        cheek=Joinery()
-        for j in (-1,0,1):
-            arch(cheek,j*.325,0,.178,.125,.37,.18,.032,.225,True)
-        clipped(cheek,0,.115,.737,1.016,.29,.092,'tile')
-        place(g,cheek,s*1.19,-1.49)
-    # An open iwan frames the pool through the entry elevation.
-    arch(g,0,-1.44,.178,.575,.78,.52,.091,.24,True)
-    entry_spandrels(g)
-    for s in (-1,1):
-        g.box(s*.715,-1.309,.18,.264,.30,1.40,'sandwork')
-        zellij(g,s*.753,-1.472,.275,.103,1.24,1)
-        drape(g,s*.405,-1.372,1.40,.34,1.05,True,s)
-        flag(g,s*1.28,-.81,.958,.57)
-    clipped(g,0,-1.302,1.554,1.67,.356,.142,'lime')
-    zellij(g,0,-1.485,1.57,1.61,.09,19)
-    for j in range(12):
-        g.front([(j*.135-.807,1.688),(j*.135-.751,1.764),(j*.135-.695,1.688)],-1.43,.14,'traves')
-    for j in range(-2,3):
-        arch(g,j*.43,-.218,.18,.154,.56,.24,.044,.053,True,True)
-    for heading in (pi,pi/2,-pi/2):
-        sidewall=Joinery()
-        width=2.45 if heading==pi else 1.78
-        count=5 if heading==pi else 3
-        for i in range(count):
-            arch(sidewall,(i-(count-1)/2)*width/count,0,0,.137,.46,.20,.037,.045,True,True)
-        rr=.899 if heading==pi else 1.25
-        place(g,sidewall,rr*sin(heading),cy-rr*cos(heading),.37,heading)
-    spun(g,0,cy,[(1.29,.873),(1.35,.91),(1.39,.895),(1.67,.895),(1.70,.94),(1.75,.924)],24,
-         ['lime','goldleaf','tufa','tile','goldleaf'])
-    round_windows(g,0,cy,1.397,.895,24,.245)
-    profile=[(0,.818),(.09,.922),(.24,.970),(.40,.974),(.58,.916),(.72,.825),
-             (.86,.682),(1.0,.493),(1.115,.301),(1.18,.161),(1.23,.049),(1.26,.012)]
-    fluted_shell(g,0,cy,1.714,profile,48,'tile','tilelit',16)
-    spun(g,0,cy,[(2.904,.073),(2.969,.093),(3.003,.052),(3.035,.035),(3.065,.038)],12,
-         ['goldleaf','copper','goldleaf','copper'])
-    moon=[(.074*cos(a),cy,3.142+.077*sin(a)) for a in
-          (2.28+j*(tau-1.44)/11 for j in range(12))]
-    tube(g,moon,.013,'goldleaf',6)
-    # The pool lies on the entrance axis, clear of the front threshold.
-    clipped(g,0,-.868,.173,.58,1.16,.045,'tile',.085)
-    clipped(g,0,-.868,.21,.52,1.10,.02,'lagoon',.073)
-    for w,h,r1,r2,tag in ((.230,.045,.290,.31,'lime'),(.275,.040,.29,.25,'tile'),
-                           (.315,.012,.245,.245,'lagoon'),(.32,.107,.056,.035,'copper'),
-                           (.427,.045,.123,.148,'lime'),(.472,.014,.129,.12,'lagoon')):
-        g.pillar(0,-.56,w,r1,r2,h,tag,12)
-    for j in range(6):
-        a=j*tau/6
-        tube(g,[(r*cos(a),-.56+r*sin(a),z) for r,z in ((.014,.477),(.053,.528),(.090,.533),(.14,.485),(.18,.332))],
-             .007,'lagoon',5)
-    steps(g,0,-1.92,0,.98,4,.075,.045,'lime')
+    from m18_w2_courts_landmarks_domed_oasis import build
+    build(g)
 
 
 def apse():
@@ -294,84 +230,8 @@ def apse():
 
 
 def byzantium(g):
-    base(g,'basalt','porphyry')
-    cy=.13
-    stripe(g,0,cy,.176,1.89,1.89,1.57,8)
-    for z,w,h,tag in ((1.66,1.98,.051,'copper'),(1.704,2.02,.076,'lime'),(1.762,1.98,.043,'porphyry')):
-        clipped(g,0,cy,z,w,w,h,tag,.042)
-    for i in range(4):
-        a=i*pi/2
-        place(g,apse(),.884*sin(a),cy-.884*cos(a),0,a)
-        wing=Joinery()
-        for s in (-1,1):
-            arch(wing,s*.74,0,.97,.084,.18,.105,.024,.041,glazed=True)
-            wing.box(s*.855,-.022,.43,.075,.079,1.18,'redbrick')
-            for z in (.45,.81,1.18,1.56):
-                wing.box(s*.855,-.022,z,.087,.086,.041,'lime')
-        place(g,wing,.96*sin(a),cy-.96*cos(a),0,a)
-    # Spherical triangular pendentives cut back the four corners between drum and crossing.
-    for i in range(4):
-        a=pi/4+i*pi/2
-        part=Joinery()
-        part.rings([[(.92*cos(t),.92*sin(t),1.79) for t in (-pi/5,-.32,0,.32,pi/5)],
-                    [(.76*cos(t),.76*sin(t),1.935) for t in (-pi/5,-.32,0,.32,pi/5)]],'chalkband')
-        place(g,part,0,cy,0,a)
-    spun(g,0,cy,[(1.80,.908),(1.86,.935),(1.89,.913),(2.255,.913),(2.295,.957),
-                 (2.338,.932)],24,['copper','lime','tufa','lime','copper'],pi/24)
-    round_windows(g,0,cy,1.900,.918,24,.342)
-    fluted_shell(g,0,cy,2.337,dome_profile(.959,.608),48,'copper','goldleaf',20)
-    spun(g,0,cy,[(2.908,.062),(2.948,.085),(2.983,.049),(3.011,.019)],12,
-         ['goldleaf','lightgold','copper'])
-    g.stick((0,cy,2.995),(0,cy,3.123),.023,'goldleaf',n=6)
-    g.stick((-.04,cy,3.08),(.04,cy,3.08),.02,'goldleaf',n=6)
-    # Portico canopy, independent of the apsidal roof behind; let the arches stay open.
-    for x in (-.475,0,.475):
-        arch(g,x,-1.664,.336,.192,.425,.21,.046,.116)
-    for s in (-1,1):
-        for y in (-1.60,-1.19):
-            g.pillar(s*.731,y,.335,.064,.053,.558,'lime',10)
-        drape(g,s*.748,-1.675,1.017,.152,.643)
-    clipped(g,0,-1.40,.987,1.62,.64,.067,'goldleaf')
-    g.rings([[(-.838,-1.746,1.042),(.838,-1.746,1.042),(.838,-1.072,1.042),(-.838,-1.072,1.042)],
-             [(-.56,-1.408,1.245),(.56,-1.408,1.245),(.56,-1.391,1.245),(-.56,-1.391,1.245)]],'purple')
-    for x in (-.54,0,.54):
-        g.stick((x,-1.743,1.043),(x*.66,-1.406,1.249),.017,'goldleaf',n=5)
-    clipped(g,0,-1.42,.174,1.71,.62,.163,'porphyry')
-    stair_front=-1.915
-    steps(g,0,stair_front,.014,1.43,5,.071,.063,'lime')
-    for j in range(5):
-        g.box(0,stair_front+(j+.5)*.071,.016+(j+1)*.063,.87,.074,.006,'purple')
-    for s in (-1,1):
-        for t in (-1,1):
-            x,y=s*1.56,t*1.48
-            stripe(g,x,y,.175,.32,.32,.399,2)
-            clipped(g,x,y,.554,.37,.37,.055,'lime')
-            for j in range(4):
-                a=pi/4+j*pi/2
-                g.box(x+.153*cos(a),y+.153*sin(a),.608,.074,.074,.062,'lime')
-            if t<0:
-                flag(g,x,y,.607,.56)
-        for j in range(2):
-            wall=Joinery()
-            length=2.65 if j==0 else .71
-            wall.box(0,0,.174,length,.095,.211,'tufa')
-            wall.box(0,0,.374,length+.015,.114,.035,'lime')
-            n=15 if j==0 else 4
-            for k in range(n):
-                wall.box(length*((k+.5)/n-.5),0,.407,.085,.106,.064,'lime')
-            if j==0:
-                place(g,wall,s*1.56,0,0,pi/2)
-            else:
-                place(g,wall,s*1.16,-1.48)
-        # Paired purple shaded courtyards, visible through the angles of the quatrefoil.
-        for t in (-1,1):
-            x,y=s*1.05,cy+t*.97
-            for sx in (-1,1):
-                g.pillar(x+.28*sx,y+.23*t,.19,.033,.028,.53,'lime',8)
-            g.rings([[(x+dx,y+dy,.685+.15*(.5-dy*t)) for dx,dy in
-                      ((-.34,-.27),(.34,-.27),(.34,.27),(-.34,.27))],
-                     [(x+dx,y+dy,.705+.15*(.5-dy*t)) for dx,dy in
-                      ((-.34,-.27),(.34,-.27),(.34,.27),(-.34,.27))]],'purple')
+    from m18_w2_courts_landmarks_domed_roman import build
+    build(g)
 
 
 RECIPES={OASIS:oasis,ROMAN:byzantium}
@@ -381,12 +241,14 @@ def build(asset_id, directory):
     reset_scene()
     g=Joinery()
     RECIPES[asset_id](g)
-    model=finish_building(g,asset_id,PAINT)
+    from m18_w2_courts_landmarks_domed import PAINT as finishes
+    model=finish_building(g,asset_id,PAINT | finishes)
     model.data.calc_loop_triangles()
     tris=len(model.data.loop_triangles)
     print(f'[domed courts] {asset_id}: {tris:,} triangles', flush=True)
-    if tris>18000:
-        raise ValueError(f'{asset_id} exceeds the landmark triangle limit')
+    low,high=(38000,54000) if asset_id == OASIS else (40000,56000)
+    if not low <= tris <= high:
+        raise ValueError(f'{asset_id} has {tris} triangles, expected {low}..{high}')
     directory.mkdir(parents=True, exist_ok=True)
     export_glb(str(directory/(asset_id+'.glb')),export_yup=True,export_tangents=True,export_vertex_color='ACTIVE')
 

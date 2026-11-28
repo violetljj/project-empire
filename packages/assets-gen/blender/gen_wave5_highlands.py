@@ -112,80 +112,8 @@ def shield(g,x,y,z,r,side,tint):
 
 
 def nordic(g):
-    tile_base(g,4,'grass','slate')
-    terrace(g,0,.15,.09,3.07,3.03,.15,'slate')
-    terrace(g,0,.15,.23,3.01,3.00,.072,'stone')
-    g.box(0,.22,.30,1.84,2.38,.99,'pinewood')
-    for sign in (-1,1):
-        yy=.22+sign*1.19
-        g.front([(-.92,1.28),(.92,1.28),(0,2.44)],yy-.025,.05,'tar')
-        for k in range(-5,6):
-            px=k*.146
-            height=1.12*(1-abs(px)/.92)
-            g.box(px,yy+sign*.031,1.28,.122,.034,height,'wood' if k%2 else 'pinewood')
-        # Interlaced gable boards cross above the peak; a carved dragon rises at each end.
-        for side in (-1,1):
-            g.stick((side*.93,yy+sign*.067,1.30),(-side*.13,yy+sign*.067,2.67),
-                    .095,'carving',.068)
-            # The two looping ribbons meet at the carved gable's central boss.
-            for strand in (-1,1):
-                path=[]
-                for j in range(15):
-                    t=j/14
-                    path.append((side*(.66*(1-t)+.01),yy+sign*(.072+.007*cos(2*pi*t)),
-                                 1.43+.58*t+strand*.117*sin(2*pi*t)))
-                tube(g,path,.017,'carving' if strand>0 else 'oak',5)
-        g.stick((0,yy+sign*.06,2.015),(0,yy+sign*.11,2.015),.117,'brass',.088,n=10)
-        for side in (-1,1):
-            prow=Joinery()
-            dragon(prow,0,0,0,1.02,sign)
-            place(g,prow,side*.048,yy+sign*.149,2.57,-side*sign*.68)
-    northern_roof(g,.22,1.22,2.32,2.66,1.22,7,14)
-    # Covered open galleries leave warm staved walls and shields visible between the knees.
-    for s in (-1,1):
-        for i in range(16):
-            yy=-.928+i*.150
-            g.box(s*.925,yy,.32,.046,.14,.91,'pinewood' if i%3 else 'oak')
-        for i in range(2):
-            yy=-.40+i*1.12
-            g.box(s*.958,yy,.79,.035,.30,.27,'flame')
-            for j in (-1,0,1):
-                g.box(s*.981,yy+j*.108,.766,.03,.021,.31,'tar')
-        for k in range(5):
-            yy=-1.07+k*.636
-            g.pillar(s*1.355,yy,.303,.066,.048,.65,'oak',7)
-            for j in (-1,1):
-                g.stick((s*1.355,yy,.708),(s*1.355,yy+j*.158,.97),.042,'carving')
-        g.box(s*1.355,.19,.558,.086,2.68,.095,'pinewood')
-        g.box(s*1.355,.19,.932,.10,2.71,.092,'oak')
-        for k in range(4):
-            shield(g,s*1.406,-.754+k*.637,.654,.156,s,
-                   ('oxblood','sea','team','oxblood')[k])
-        for row in range(2):
-            for j in range(13):
-                u0,u1=j/13,(j+1)/13
-                def p(t,u,h): return (s*(.92+.64*t),-1.19+u*2.80,1.36-.36*t+h)
-                t0,t1=row/2,(row+1)/2
-                pts=[p(t0,u0,.007),p(t0,u1-.003,.007),p(t1,u1-.003,.041),
-                     p(t1+.024,(u0+u1)/2,.043),p(t1,u0,.041)]
-                face(g,pts,'shake' if (row+j)%3 else 'shake_lit',(s,0,1))
-                for a,b in zip(pts[2:],pts[3:]):
-                    face(g,[a,b,(b[0],b[1],b[2]-.043),(a[0],a[1],a[2]-.043)],'tar',(s,0,1))
-        for xx in (.96,1.54):
-            g.box(s*xx,.21,1.31-(xx-.93)*.59,.075,2.82,.067,'tar')
-    doorway(g,0,-.992,.304,.50,.79)
-    for px in (-.48,.48):
-        g.pillar(px,-1.39,.30,.073,.067,.67,'oak',8)
-        banner(g,px,-1.455,.885,.244,.319)
-    northern_roof(g,-1.226,.96,1.34,.69,.59,4,5)
-    dragon(g,0,-1.59,1.60,.53,-1)
-    stair(g,0,-1.79,.092,.86,4,.102,.053)
-    fire(g,1.20,-1.53,.092,.226,True)
-    for j in range(4):
-        px=-1.24+((j%2)-.5)*.14
-        py=-1.50+j//2*.14
-        g.stick((px-.12,py,.156),(px+.12,py,.156),.105,'oak' if j%2 else 'wood',n=7)
-    add_socket('SOCKET_RALLY',(0,-1.82,.13))
+    from m18_w2_exotic_dark_nordic_viking import town
+    town(g)
 
 
 def temple_column(g,x,y,z):
@@ -272,84 +200,18 @@ def stone_mask(g,x,y,z):
 
 
 def meso(g):
-    tile_base(g,4,'moss','basalt')
-    y=.215
-    top=.092
-    for i,(w,d) in enumerate(((3.48,3.02),(2.88,2.46),(2.28,1.92))):
-        z=top
-        square_rings(g,0,y,z,w,d,.38,.106,'sand')
-        for course in range(2):
-            inset=.106*course/2
-            batter_blocks(g,0,y,z+course*.174,w-2*inset,d-2*inset,.174,.049,2*i+course)
-        terrace(g,0,y,z+.35,w-.080,d-.080,.14,'jade')
-        for side in range(4):
-            sign=(-1,1,1,-1)[side]
-            xx=(w-.08)*.5*sign if side%2 else 0
-            yy=y if side%2 else y+(d-.08)*.5*sign
-            fret(g,xx,yy,z+.36,(d if side%2 else w)-.29,side)
-        terrace(g,0,y,z+.48,w-.045,d-.045,.065,'limestone')
-        paving_circuit(g,y,z+.545,w-.045,d-.045)
-        for s in (-1,1):
-            stone_mask(g,s*(w/2-.405),y-d*.5+.040,z+.057)
-        top=z+.541
-    # A deep portico with freestanding turquoise columns stands above the central stair.
-    g.box(0,.51,top,1.29,.68,.72,'basalt')
-    for side in (-1,1):
-        temple_column(g,side*.56,-.307,top)
-        temple_column(g,side*.57,.72,top)
-        g.box(side*.632,.532,top+.128,.082,.57,.484,'cinnabar')
-        for j in (-1,1):
-            g.box(side*.681,.52+j*.124,top+.239,.025,.114,.242,'jade')
-    g.box(0,.167,top+.016,.461,.025,.572,'coal')
-    for side in (-1,1):
-        g.box(side*.27,.146,top+.012,.071,.082,.602,'brass')
-    terrace(g,0,.245,top+.676,1.66,1.28,.13,'jade')
-    terrace(g,0,.245,top+.793,1.74,1.34,.102,'limestone')
-    square_rings(g,0,.43,top+.88,1.32,.68,.25,.155,'cinnabar')
-    terrace(g,0,.43,top+1.12,1.073,.456,.089,'basalt')
-    sun_disk(g,0,.055,top+1.094,.259)
-    for s in (-1,1):
-        for j in range(3):
-            u=.36+j*.128
-            g.front([(s*u,top+.741),(s*(u+.065),top+.792),(s*(u+.12),top+.745),
-                     (s*(u+.058),top+.697)],-.404,.014,'gold')
-    stair_front, stair_back=-1.83,-.47
-    count=19
-    stair(g,0,stair_front,.092,.71,count,(stair_back-stair_front)/count,(top-.092)/count)
-    for s in (-1,1):
-        px=s*.42
-        g.stick((px,stair_front,.147),(px,stair_back,top+.084),.136,'limestone')
-        for i in range(8):
-            t=i/8
-            py=stair_front+(stair_back-stair_front)*t
-            h=.145+(top-.056)*t
-            g.stick((px,py,h+.032),(px,py+.06,h+.101),.046,'jade')
-        # Plumed serpents look down from the landing. The standards sit on its upper terrace.
-        feather_standard(g,s*.88,.62,top,s)
-        fire(g,s*.82,-.47,top,.128)
-        head_y=-1.65
-        terrace(g,s*.505,head_y,.094,.24,.345,.165,'basalt')
-        terrace(g,s*.505,head_y-.012,.237,.208,.304,.082,'jade')
-        g.box(s*.505,head_y-.16,.19,.185,.055,.038,'limestone')
-        for k in (-1,1):
-            g.pillar(s*.505+k*.059,head_y-.087,.304,.031,.029,.020,'gold',6)
-    add_socket('SOCKET_RALLY',(0,-1.84,.13))
+    from m18_w2_exotic_dark_meso_sun import town
+    town(g)
 
 
 MODELS={'town_center_nordic_viking_dark':nordic, 'town_center_meso_sun_dark':meso}
 
 
 def build(outdir, only=None):
-    for name,model in selected_assets(MODELS.items(),only):
-        reset_scene()
-        g=CourtMesh()
-        model(g)
-        g.remove_buried_faces()
-        obj=g.object(name,palette({k:v[0] for k,v in PAINT.items()}),ao=True)
-        glow=make_pbr_material('MAT_GOLD_FIRE',(.95,.37,.055,1),roughness=.6,
-                               emission_color=(1,.43,.055,1),emission_strength=1.7)
-        finish_pbr(obj,(PAINT[k][1] for k in g.materials),emissive_materials={'flame':glow})
-        export_glb(str(outdir/(name+'.glb')),export_vertex_color='ACTIVE',export_tangents=True)
+    from m18_w2_exotic_dark_craft import sculpt
+    for name, recipe in selected_assets(MODELS.items(), only):
+        sculpt(name, recipe)
+        export_glb(str(outdir / (name + '.glb')), export_vertex_color='ACTIVE', export_tangents=True)
 
 
 if __name__=='__main__':

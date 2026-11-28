@@ -189,41 +189,22 @@ def rug_terrace(g):
 
 
 def create_market():
+    from m18_w2_frontier_wildlife_market import PAINT, court
+
     g = Joinery()
-    tile_base(g,2,'road','edge')
-    for j in range(3):
-        for i in range(5):
-            cx,cy=(i-2)*.302,-.715+j*.196
-            clipped(g,cx,cy,.091,.288,.179,.015,'pavers' if (i+j)%4 else 'terrace',.022)
-    mosaic(g,.103,-.589,.106,.115,'glaze')
-    pavilion(g,-.478,.432)
-    # East stables flank the open street court with two real stone archways.
-    for xx in (.172,.594):
-        arcade(g,xx,.275,.094,.362,.588,.097)
-    arcade(g,.797,.548,.094,.362,.588,.097,90)
-    g.box(.353,.799,.094,.949,.083,.622,'adobe')
-    clipped(g,.352,.532,.716,1.027,.652,.064,'terrace')
-    clipped(g,.351,.532,.778,.996,.626,.029,'adobe')
-    for yy in (.235,.825):
-        g.box(.351,yy,.805,.977,.028,.058,'sand')
-    for xx in (-.126,.828):
-        g.box(xx,.532,.805,.028,.565,.058,'sand')
-    rug_terrace(g)
-    for xx in (.17,.59):
-        lantern(g,xx,.258,.632)
-    # Back-loaded high canopy keeps the customer-side edge of the wares in view.
-    awning(g,-.486,.102,.748,.651,.625,.198,
-           ['claret','madder','ivory','madder','claret','ivory','madder'])
-    cloth_bolts(g,-.483,-.502)
-    spice_stall(g,.492,-.085)
-    vase(g,.777,.066,.094,.068,.211,'dyed_clay')
-    vase(g,.721,.157,.094,.063,.153,'glaze')
-    lantern(g,-.742,-.524,.551,.036)
-    merchant_standard(g,.526,.641)
-    materials=palette({key: rgb for key,(rgb,profile) in PIGMENTS.items()})
-    obj=g.object('neutral_market',materials,ao=True)
-    finish_pbr(obj,[PIGMENTS[key][1] for key in g.materials])
-    add_socket('SOCKET_RALLY',(.15,-.856,.11))
+    court(g)
+    lantern(g, -.568, -.785, .828, .035)
+    lantern(g, .318, .436, .484, .026)
+    offset = Vector(((min(p.x for p in g.verts)+max(p.x for p in g.verts))/2,
+                     (min(p.y for p in g.verts)+max(p.y for p in g.verts))/2,
+                     min(p.z for p in g.verts)))
+    for vertex in g.verts:
+        vertex -= offset
+    pigments = PIGMENTS | PAINT
+    materials = palette({key: rgb for key, (rgb, _) in pigments.items()})
+    obj = g.object('neutral_market', materials, ao=True)
+    finish_pbr(obj, [pigments[key][1] for key in g.materials], texture_size=1024)
+    add_socket('SOCKET_RALLY', Vector((-.565, -.920, .068))-offset)
     return obj
 
 

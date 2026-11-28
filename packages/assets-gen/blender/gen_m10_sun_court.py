@@ -319,18 +319,13 @@ def shrine(g):
 def build(outdir):
     reset_scene()
     g=Joinery()
-    clipped(g,0,0,0,3.84,3.84,.090,'tufadark',.055)
-    for i in range(4):
-        terrace(g,i,3.72-.550*i,3.46-.525*i,.088+i*.454)
-    # Crown landing and the stair's short final bridge above the notched retaining walls.
-    clipped(g,0,.307,SUMMIT-.042,2.055,1.526,.042,'coping',.028)
-    for s in (-1,1):
-        clipped(g,s*.870,-.598,SUMMIT-.042,.316,.389,.042,'coping',.022)
-    staircase(g)
-    shrine(g)
-    obj=finish_building(g,ID,PAINT)
+    from m18_w2_courts_landmarks_sun import PAINT as court_paint, audience_court
+    audience_court(g)
+    obj=finish_building(g,ID,PAINT | court_paint)
     obj.data.calc_loop_triangles()
     print(f'{ID}: {len(obj.data.loop_triangles)} sculpted triangles; {tuple(obj.dimensions)}',flush=True)
+    if not 38000 <= len(obj.data.loop_triangles) <= 54000:
+        raise ValueError(f'Unexpected solar court triangle count {len(obj.data.loop_triangles)}')
     add_socket('SOCKET_RALLY',(0,-1.87,.085))
     add_socket('SOCKET_FIRE_01',(-.74,-.462,SUMMIT+.214))
     outdir.mkdir(parents=True,exist_ok=True)
