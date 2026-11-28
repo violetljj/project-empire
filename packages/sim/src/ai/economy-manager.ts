@@ -1,6 +1,7 @@
 import { AGE_ORDER, SIM_TPS, type EntityDef, type ResourceBundle, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
 import { networkExtension } from './economic-districts.js';
+import { expansionCenter, MilitaryOrders } from './macro-expansion.js';
 import { HarvestRoutes } from './harvest-routes.js';
 import { repairCountdownDefense } from './countdown-repair.js';
 import { atWorkFace, HarvestSafety, harvestTrip, inspectSources, safeGatherLeg, type Source } from './harvest-sites.js';
@@ -53,6 +54,7 @@ function lumberCrew(frame: AIFrame, available: number): number {
   // A small town still needs a food crew that can keep its first TC running.
   if (frame.view.age === 'dark') return Math.floor((available + 1) / 3);
   if (AGE_ORDER.indexOf(frame.view.age) >= AGE_ORDER.indexOf('castle') && cash.wood < available * 14) {
+    if (available >= 28 && cash.food < available * 5) return Math.floor(available / 3);
     return Math.floor(available * 3 / 5);
   }
   const nextVillager = frame.workers[0] && frame.defs.get(frame.workers[0].defId)?.cost?.food;
@@ -65,6 +67,7 @@ function lumberCrew(frame: AIFrame, available: number): number {
 }
 
 export class EconomyManager {
+  private readonly militaryOrders = new MilitaryOrders();
   private readonly jobs = new Map<number, Assignment>();
   private readonly repairTargets = new Map<number, number>();
   private readonly blockedJobs = new Map<number, { point: Vec2i; until: number }>();
@@ -110,35 +113,14 @@ export class EconomyManager {
     }
     // A completed building with unused supply reveals the scenario's absolute cap.
     if (completedCap > frame.view.populationCap) return;
-    const margin = Math.max(2, Math.min(producers + 1, 6));
+    const mature = frame.view.age === 'castle' || frame.view.age === 'imperial';
+    const margin = Math.max(2, Math.min(producers + 1, mature ? 16 : 6));
     if (frame.view.populationCap + pendingCap - frame.view.population > margin) return;
     return frame.buildings.find(def => def.tags.includes('house') && def.populationProvided > 0);
   }
 
   expansion(frame: AIFrame, nextAgeCost?: ResourceBundle): EntityDef | undefined {
-    const { view, home, workers } = frame;
-    if (!home || !workers.length || frame.rules.microDepth === 0 ||
-        AGE_ORDER.indexOf(view.age) < AGE_ORDER.indexOf('feudal')) return;
-    const centers = frame.own.filter(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
-    const treaty = (view.treatyRemainingTicks ?? 0) > 30 * SIM_TPS;
-    if (!centers.length || centers.length >= (treaty && workers.length >= 24 ? 3 : 2) || centers.some(e => !finished(e))) return;
-    if (view.visibleEnemies.some(e => frame.enemyDefs.get(e.defId)?.combat && distance2(e, home) <= 10_000 ** 2)) return;
-    const center = frame.buildings.find(d => d.production?.canAdvanceAge);
-    const foodPerWorker = frame.defs.get(workers[0]!.defId)?.cost?.food ?? 0;
-    if (!center?.cost || !frame.budget.canAfford(center.cost)) return;
-    const cash = frame.budget.funds;
-    if (treaty && workers.length >= 8 && TYPES.every(k => cash[k] >=
-        center.cost![k] + (nextAgeCost?.[k] ?? 0) + (k === 'food' ? 2 * foodPerWorker : 0))) return center;
-    if (view.age === 'feudal') {
-      const farmers = workers.filter(w => this.jobs.get(w.id)?.type === 'food').length;
-      // An extra queue needs working farms and room for two houses. Keep the
-      // next age's deposit intact if the existing town is close to paying it.
-      const house = frame.buildings.find(d => d.tags.includes('house'))?.cost?.wood ?? 0;
-      if (workers.length < 12 || farmers < 6 || cash.wood < center.cost.wood + 2 * house ||
-          cash.food < center.cost.food + 4 * foodPerWorker || (nextAgeCost &&
-          cash.food * 4 >= nextAgeCost.food * 3 && TYPES.some(k => cash[k] - center.cost![k] < nextAgeCost[k]))) return;
-    }
-    if (cash.food >= center.cost.food + 2 * foodPerWorker) return center;
+    return expansionCenter(frame, nextAgeCost);
   }
 
   repair(frame: AIFrame): void {
@@ -191,12 +173,17 @@ export class EconomyManager {
     if (naturalSlots + farms.length < wantedFarmers && !farms.some(e => !finished(e))) {
       const farm = frame.buildings.find(d => d.resourceNode?.isFarm);
       if (farm?.cost && frame.budget.canAfford(farm.cost)) {
-        const foodDrop = frame.own.find(e => finished(e) && frame.defs.get(e.defId)?.tags.includes('drop_off') &&
-          frame.defs.get(e.defId)?.dropOffResources?.includes('food'));
+        // Spread mature farm rings over food depots, including expansion TCs.
+        const drops = frame.own.filter(e => finished(e) && frame.defs.get(e.defId)?.dropOffResources?.includes('food'));
+        const fieldsAt = (e: VisibleEntityView) => farms.filter(f => distance2(e, f) <= 7000 ** 2).length;
+        const foodDrop = farms.length < 5 ? drops.find(e => frame.defs.get(e.defId)?.tags.includes('drop_off')) :
+          drops.reduce<VisibleEntityView | undefined>((best, e) => !best || fieldsAt(e) < fieldsAt(best) ? e : best, undefined);
         field = { def: farm, anchor: foodDrop ?? frame.home };
       }
     }
     if (field && naturalSlots + farms.length < 3) return field;
+    const yard = this.militaryOrders.expansion(frame);
+    if (yard && (!field || frame.budget.funds.food >= 400)) return { def: yard };
     const extension = networkExtension(frame);
     const villager = frame.workers[0] && frame.defs.get(frame.workers[0].defId);
     if (frame.workers.length < 4 || !villager?.gatherer || !villager.locomotion) return field ?? (extension && { def: extension });
@@ -315,6 +302,7 @@ export class EconomyManager {
   }
 
   gather(frame: AIFrame, demand: ResourceBundle, takeover = false): void {
+    this.militaryOrders.observe(frame);
     const sources = this.sources(frame);
     const rich = frame.rules.microDepth > 0 && sources.some(source => source.ratePct > 100);
     const workers = frame.workers.filter(w => w.action !== 'building' && frame.budget.available(w.id));

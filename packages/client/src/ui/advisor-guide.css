@@ -1,0 +1,65 @@
+#advisor-guide {
+  --advisor-inset: var(--edge, 10px);
+  --advisor-top: calc((var(--bar-h) + var(--tab-h) + 14px) * var(--game-ui-scale, 1));
+  position: absolute; z-index: 5; inset-inline-start: var(--advisor-inset); top: var(--advisor-top);
+  max-width: min(250px, calc(50% - var(--advisor-inset) - 4px));
+  color: var(--ivory); font: 12px/1.45 var(--font-sans); pointer-events: auto;
+  background: var(--field-surface); border: 1px solid var(--field-rim); border-radius: 3px 9px 3px 3px;
+  box-shadow: inset 2px 0 var(--gold-lo), var(--field-shadow); overflow: hidden;
+}
+#hud:has(#control-group-bar:not(:empty)) #advisor-guide { top: calc(var(--advisor-top) + 75px); }
+@supports (top: anchor(--production-groups bottom)) {
+  #hud:has(#control-group-bar:not(:empty)) #advisor-guide {
+    top: max(var(--advisor-top), calc(anchor(--production-groups bottom) + 6px));
+  }
+}
+#hud:has(#production-strip:not([hidden])) #advisor-guide:has(.advisor-toggle[aria-expanded=true]) {
+  --advisor-inset: calc(var(--edge, 10px) + 48px);
+}
+#hud:has(#edict-panel:popover-open) #advisor-guide { visibility: hidden; }
+#advisor-guide button {
+  appearance: none; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+#advisor-guide button:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: -2px; }
+.advisor-bar { display: flex; align-items: stretch; }
+#advisor-guide .advisor-toggle {
+  display: flex; align-items: center; gap: 6px; padding: 5px 9px; width: 100%; min-height: 27px;
+  color: var(--gold-hi); font-weight: 600; text-align: start; white-space: nowrap;
+}
+.advisor-toggle .hud-svg { flex: none; width: 15px; height: 15px; }
+.advisor-toggle small { margin-inline-start: auto; color: var(--ivory-dim); font: 11px var(--figures); }
+.advisor-toggle i {
+  width: 5px; height: 5px; border: solid var(--gold); border-width: 0 1px 1px 0;
+  transform: rotate(45deg); margin: -2px 0 0 2px;
+}
+.advisor-toggle[aria-expanded=true] i { transform: rotate(225deg); margin-top: 2px; }
+#advisor-detail {
+  position: relative; width: 245px; max-width: 100%; max-height: min(29dvh, 185px);
+  padding: 9px 11px 8px; overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--line);
+  background: linear-gradient(135deg, rgb(var(--gold-rgb) / .07), transparent 55%);
+}
+#advisor-detail::after {
+  content: ''; position: absolute; right: 0; top: 0; border: 5px solid transparent;
+  border-color: var(--gold-lo) var(--gold-lo) transparent transparent; pointer-events: none;
+}
+.advisor-heading { color: var(--gold-hi); font: 700 15px/1.4 var(--font-display); letter-spacing: .07em; }
+#advisor-detail p { margin: 5px 0 8px; color: var(--ivory-dim); overflow-wrap: anywhere; }
+#advisor-detail ol { display: inline-flex; vertical-align: middle; gap: 3px; list-style: none; margin: 0; padding: 0; }
+#advisor-detail li {
+  display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 50%;
+  font: 10px var(--figures); color: var(--slate);
+}
+#advisor-detail li[data-state=current] { border-color: var(--gold); color: var(--gold-hi); }
+#advisor-detail li[data-state=done] { background: var(--gold-lo); color: var(--ivory); }
+#advisor-guide .advisor-dismiss { flex: none; padding: 0 7px; border-inline-start: 1px solid var(--line); font-size: 14px; color: var(--ivory-dim); }
+#advisor-guide .advisor-dismiss:hover, #advisor-guide .advisor-toggle:hover { color: var(--gold-hi); background: rgb(var(--gold-rgb) / .09); }
+.hotkey-book .advisor-help {
+  align-self: flex-start; flex: none; margin: 0 23px 14px; padding: 6px 11px;
+  color: var(--gold-hi); border: 1px solid var(--line-strong); border-radius: 3px; background: var(--folio-tile);
+  font: 600 12px/1.4 var(--font-sans);
+}
+@media (max-width: 500px) {
+  #advisor-guide { font-size: 11px; }
+  #advisor-detail { padding: 7px; }
+  #advisor-guide .advisor-toggle { gap: 3px; padding-inline: 5px; }
+}

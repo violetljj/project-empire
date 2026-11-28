@@ -10,13 +10,39 @@ Follows docs/ASSET_PIPELINE.md strictly:
 - Zero deprecated Blender 3.x APIs (no use_auto_smooth, no legacy BSDF socket names)
 """
 
+import atexit
 import math
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import bpy
 import bmesh
 from mathutils import Matrix, Vector
 
 TEAM_COLOR_MATERIAL_NAME = "MAT_TEAM_COLOR"
+_pending_skin_exports = set()
+
+
+@atexit.register
+def _finish_skin_exports():
+    """The headless recipes finish planting feet and hooves before the build reads their files."""
+    if not _pending_skin_exports:
+        return
+    try:
+        from compress_glb_draco import compress
+        for path in sorted(_pending_skin_exports):
+            if path.is_file():  # Some generators create and consume temporary motion donors.
+                with TemporaryDirectory(dir=path.parent, prefix='.draco-') as stage:
+                    result = Path(stage) / path.name
+                    compress(path, result, repack_images=False)
+                    result.replace(path)
+    except Exception:
+        # Python ignores exceptions in atexit callbacks. Make the batch builder discard its stage.
+        import sys
+        import traceback
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(1)
 
 
 def reset_scene() -> None:
@@ -265,9 +291,24 @@ def export_glb(filepath: str, *, rigid_parts: bool = False, **export_options) ->
                     parent_rigid_parts_to_bones(obj, rig)
     settings = dict(export_format="GLB", export_yup=True, export_apply=True,
                     export_materials="EXPORT", export_normals=True,
-                    export_image_format="WEBP", export_image_quality=88)
+                    export_image_format="WEBP", export_image_quality=85,
+                    export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
+                    export_draco_position_quantization=14, export_draco_normal_quantization=10,
+                    export_draco_texcoord_quantization=12, export_draco_color_quantization=10,
+                    export_draco_generic_quantization=12)
     settings.update(export_options)
+    path = Path(filepath).resolve()
+    _pending_skin_exports.discard(path)
+    # Grounding and animation editors consume raw POSITION/JOINTS after export. Defer packing
+    # default skinned batch exports until those edits finish. Explicit codec options take effect immediately.
+    deferred = (bpy.app.background and settings.get('export_skins', True)
+                and not any(k.startswith('export_draco_') for k in export_options)
+                and any(o.type == 'ARMATURE' for o in bpy.context.scene.objects))
+    if deferred:
+        settings['export_draco_mesh_compression_enable'] = False
     bpy.ops.export_scene.gltf(filepath=filepath, **settings)
+    if deferred:
+        _pending_skin_exports.add(path)
     print(f"[blender-gen] Exported: {filepath}")
 
 

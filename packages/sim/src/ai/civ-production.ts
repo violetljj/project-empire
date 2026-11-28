@@ -1,5 +1,6 @@
 import { AGE_ORDER, type EntityDef, type VisibleEntityView } from '@empire/contracts';
 import { resourceKeys, type AIFrame } from './ai-context.js';
+import { boomingWorkerGoal } from './macro-expansion.js';
 import type { ScoutMemory } from './scout-memory.js';
 import type { Posture } from './strategic-posture.js';
 import { breaksBuildings } from './siege-support.js';
@@ -76,6 +77,12 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
   posture: Posture, siegeGoal: number, fort: VisibleEntityView | undefined, enemySiege: boolean) {
   const { rules, view, army } = frame;
   const rank = AGE_ORDER.indexOf(view.age);
+  // Reserve living space for the next farming generation before the last
+  // few houses fill with infantry. A local attack still takes precedence.
+  const farmerSlots = boomingWorkerGoal(frame, 0);
+  const reserveSupply = posture !== 'defend' && view.populationCap >= 100 && frame.workers.length >= 20 &&
+    frame.workers.length < farmerSlots && army.length >= view.populationCap - farmerSlots;
+  const siegeCount = reserveSupply ? army.filter(u => frame.defs.get(u.defId)?.tags.includes('siege')).length : 0;
   const counts = new Map<string, number>();
   for (const unit of army) counts.set(unit.defId, (counts.get(unit.defId) ?? 0) + 1);
   // Key presence is meaningful: zero cavalry armor still identifies a cavalry target.
@@ -103,6 +110,7 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
     let best = -Infinity;
     for (const unit of trainedUnits(def, frame)) {
       if (!unit.combat || unit.gatherer) continue;
+      if (reserveSupply && !(unit.tags.includes('siege') && siegeCount < siegeGoal)) continue;
       const preference = mainTags.reduce((v, tag, index) =>
         v + (unit.tags.includes(tag) ? Math.max(5, 24 - index * 5) : 0), 0);
       const weapon = unit.combat.weapons[0];
@@ -145,7 +153,13 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
       const counterPriority = majority && profile?.counterPriorityTags.some(tag => unit.tags.includes(tag)) ? 25 : 0;
       const avoid = profile?.avoidUnitTags.some(tag => unit.tags.includes(tag)) && !majority ? 32 : 0;
       const redundant = ownCounters >= 2 && ownCounters > theirSiege && counterBattery(unit) ? 140 : 0;
-      const value = 30 + bias + (vulnerable ? -65 : elite) + siege + specialist + campaignBonus + counterPriority + role.bonus - avoid - redundant +
+      // Buy from the overflowing stock first if two suitable lines can fight
+      // the same matchup. A gold surplus alone cannot pay for a wood-starved engine.
+      const price = unit.cost!;
+      const stocked = rank >= 2 && frame.budget.canAfford(price) ? resourceKeys.reduce((sum, k) =>
+        sum + Math.min(price[k], Math.max(0, frame.budget.funds[k] - 800)), 0) : 0;
+      const spendBias = Math.min(18, Math.floor(stocked / 6));
+      const value = 30 + bias + (vulnerable ? -65 : elite) + siege + specialist + campaignBonus + counterPriority + role.bonus + spendBias - avoid - redundant +
         (outrangesScreen ? 65 : 0) + (spike && preference && !vulnerable ? 8 : 0) +
         efficiencyBonus(unit, frame.enemyDefs.get(unit.id) ?? unit) +
         8 * AGE_ORDER.indexOf(unit.age) +

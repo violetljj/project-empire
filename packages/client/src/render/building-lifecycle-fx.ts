@@ -424,39 +424,83 @@ function bronzeLock() {
 
 function constructionSite(assets: AssetManager, width: number, depth: number, height: number) {
   const group = new THREE.Group();
-  const box = new THREE.BoxGeometry();
-  const soil = new THREE.MeshStandardMaterial({ color: 0x927653, roughness: 1 });
-  const slab = new THREE.Mesh(box, soil);
-  slab.scale.set(width * 0.99, .036, depth * 0.99);
-  slab.position.y = .016;
-  slab.receiveShadow = true;
-  group.add(slab);
+  const parts: THREE.BufferGeometry[] = [];
+  const paint = new THREE.Color();
+  function painted(geometry: THREE.BufferGeometry, tint: number) {
+    const pos = geometry.getAttribute('position'), colors = new Float32Array(pos.count * 3);
+    paint.setHex(tint);
+    for (let i = 0; i < pos.count; i++) paint.toArray(colors, i * 3);
+    parts.push(geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3)));
+  }
 
-  // The production prop is a hollow four-sided frame measured at 1.8 × 1.6 × 1.8.
-  const frame = assets.createPropVisual('prop_scaffold_frame');
-  const timber = frame ? null : new THREE.MeshStandardMaterial({ color: 0x8a633d, roughness: 1 });
+  // Feather disturbed soil into the grass, with a low mound and broken corners.
+  const soil = new THREE.PlaneGeometry(width, depth, 12, 12).rotateX(-Math.PI / 2);
+  painted(soil, 0x806b4f);
+  const pos = soil.getAttribute('position'), colors = soil.getAttribute('color');
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i), u = Math.abs(2 * x / width), v = Math.abs(2 * z / depth);
+    const grain = ((Math.imul(i + 11, 683) ^ Math.imul(i * i, 73)) & 63) / 63;
+    const edge = THREE.MathUtils.smoothstep(Math.max(u, v), .67, 1);
+    const taper = 1 - .19 * Math.max(0, u + v - 1.48) - .035 * edge * grain;
+    pos.setXYZ(i, x * taper, .066 - .09 * edge + .017 * grain, z * taper);
+    paint.setHex(0x81694c).multiplyScalar(.79 + grain * .25 + edge * .07);
+    colors.setXYZ(i, paint.r, paint.g, paint.b);
+  }
+  soil.computeVertexNormals();
+
   const railHeight = THREE.MathUtils.clamp(height * 0.64, 0.48, 2.4);
+  function plank(x: number, y: number, z: number, w: number, h: number, d: number, tint: number, tilt = 0) {
+    painted(new THREE.BoxGeometry(w, h, d).rotateZ(tilt).translate(x, y, z), tint);
+  }
+  const frame = assets.createPropVisual('prop_scaffold_frame');
   if (frame) {
+    // The authored gantry includes lashed knee braces, staggers in its walkway and a hoist.
     frame.scale.set(width / 1.8, railHeight / 1.6, depth / 1.8);
     group.add(frame);
-  } else if (timber) {
-    const beam = (x: number, y: number, z: number, w: number, h: number, d: number) => {
-      const part = new THREE.Mesh(box, timber);
-      part.position.set(x, y, z);
-      part.scale.set(w, h, d);
-      group.add(part);
-    };
+  } else {
+    const span = width * .83, rise = railHeight * .58;
     for (const sign of [-1, 1]) {
-      beam(0, railHeight * 0.82, sign * depth / 2, width, 0.08, 0.14);
-      beam(sign * width / 2, railHeight * 0.79, 0, 0.14, 0.08, depth);
-      for (const side of [-1, 1]) beam(sign * width / 2, railHeight / 2, side * depth / 2, 0.08, railHeight, 0.08);
+      const z = sign * depth * .44;
+      plank(0, railHeight * .71, z, width * .93, .07, .12, 0x8a663f);
+      plank(0, railHeight * .39, z, Math.hypot(span, rise), .055, .06, 0x765236, sign * Math.atan2(rise, span));
+      for (const side of [-1, 1]) plank(side * span / 2, railHeight / 2, z, .075, railHeight, .08, 0x725238);
+      for (let lane = 0; lane < 2; lane++)
+        plank(sign * (width * .44 - lane * .084), railHeight * .67, 0, .079, .047, depth * .94, lane ? 0x806343 : 0x977b58);
     }
   }
+  // A mason's landing and a staggered stack of rough-cut blocks sit beside the hoist.
+  const unit = Math.min(1, width / 2, depth / 2), corner = width * .28;
+  for (let i = 0; i < 3; i++)
+    plank(corner, .085 + i * .003, depth * .42 - i * .09 * unit, .65 * unit, .048, .084 * unit,
+      i === 1 ? 0x8b6949 : 0xa28459);
+  for (let i = 0; i < 6; i++) {
+    const upper = i >= 4;
+    const rock = new THREE.CylinderGeometry(1, 1, 1, 8, 2, false, Math.PI / 8);
+    const vertices = rock.getAttribute('position');
+    for (let j = 0; j < vertices.count; j++) {
+      const x = vertices.getX(j), y = vertices.getY(j), z = vertices.getZ(j);
+      // Wider middle course chips the arrises; the bedding planes are nearly level.
+      const bevel = 1 - Math.abs(y) * .18;
+      vertices.setXYZ(j, THREE.MathUtils.clamp(x, -.78, .78) * bevel, y + .055 * x - .03 * z,
+        THREE.MathUtils.clamp(z, -.8, .8) * bevel);
+    }
+    rock.scale(.14 * unit, .083 * unit, .097 * unit).rotateY((i % 3 - 1) * .12)
+      .translate(corner + ((i % 2) - .5) * .209 * unit, .106 + (upper ? .119 : .04) * unit,
+        depth * .419 - ((upper ? .5 : Math.floor(i / 2)) * .152 + .037) * unit);
+    painted(rock, [0x867d70, 0x9a8b76, 0x80776a][i % 3]!);
+  }
+  const geometry = mergeGeometries(parts)!;
+  for (const part of parts) part.dispose();
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .96, flatShading: true });
+  const yard = new THREE.Mesh(geometry, material);
+  yard.castShadow = yard.receiveShadow = true;
+  group.add(yard);
   return {
     group,
     dispose() {
       group.removeFromParent();
-      for (const resource of [box, soil, timber]) resource?.dispose();
+      geometry.dispose();
+      material.dispose();
     },
   };
 }
@@ -486,7 +530,7 @@ export class BuildingLifecycleFx {
 
   constructor(e: EntityRenderState, private readonly root: THREE.Group, private readonly model: THREE.Group,
     private readonly modelHeight: number, private readonly assets: AssetManager,
-    private readonly vfx: VfxSystem, private readonly surface: EntitySurface) {
+    private readonly vfx: VfxSystem, private readonly surface: EntitySurface & { setConstructionProgress?(p: number): void }) {
     this.width = e.footprintTilesX ?? 2;
     this.depth = e.footprintTilesY ?? 2;
     this.stakes = e.defId === 'field_stakes';
@@ -500,6 +544,7 @@ export class BuildingLifecycleFx {
   sync(e: EntityRenderState, visible: boolean, viewerPlayerId = 0): boolean {
     const progress = e.constructionProgress ?? 1;
     let changed = this.progress !== progress;
+    if (changed) this.surface.setConstructionProgress?.(progress);
     if (progress < 1) {
       if (!this.clip) {
         if (!this.stakes) {

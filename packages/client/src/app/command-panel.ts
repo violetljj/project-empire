@@ -1,4 +1,4 @@
-import { AGE_ORDER, SIM_TPS, type CivilizationDef, type EntityRenderState, type PlayerHudState, type TechDef } from '@empire/contracts';
+import { AGE_ORDER, MILLI_TILE, SIM_TPS, type CivilizationDef, type CombatStance, type EntityRenderState, type PlayerHudState, type TechDef, type Vec2i } from '@empire/contracts';
 import { ageAdvanceIssue, openAgeBranchModal } from '../ui/age-branch-modal.js';
 import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
@@ -14,14 +14,22 @@ import { BUILD_TABS, type BuildTab, canAttackGround, canBuildWith, game, getMark
 const vilBuildTabsEl = document.getElementById('vil-build-tabs')!;
 const cmdStopBtn = document.getElementById('btn-cmd-stop') as HTMLButtonElement | null;
 const cmdGridEl = document.getElementById('command-grid')!;
+const tacticalTabsEl = document.getElementById('tactical-tabs')!;
 const commandPanelEl = document.getElementById('command-panel')!;
 const commandTitleEl = document.getElementById('command-title')!;
 const ordersDockEl = document.getElementById('orders-dock')!;
 const futureButton = document.getElementById('cmd-future') as HTMLButtonElement;
 let activeStopHandler: (() => void) | null = null;
 let disclosureContext = '';
+let patrolUnits: number[] | null = null;
 
 bindProductionIconFallback(cmdGridEl);
+function showTacticalPage(): void {
+  if (tacticalTabsEl.dataset.paged !== 'true') return;
+  for (const tile of cmdGridEl.querySelectorAll<HTMLElement>('.cmd-btn')) tile.hidden = tile.classList.contains('other-tactical-group');
+  for (const tab of tacticalTabsEl.querySelectorAll('button')) tab.classList.toggle('active', tab.getAttribute('aria-pressed') === 'true');
+}
+tacticalTabsEl.addEventListener('click', showTacticalPage);
 futureButton.addEventListener('click', () => {
   futureButton.setAttribute('aria-expanded', String(futureButton.getAttribute('aria-expanded') !== 'true'));
 });
@@ -52,6 +60,8 @@ export function resetCommandPanel(): void {
 }
 
 export function clearCommandSelection(): void {
+  if (patrolUnits && game.attackMoveMode) setAttackMoveMode(false);
+  patrolUnits = null;
   if (game.attackOrder === 'land_transport' || game.attackOrder === 'set_rally') setAttackOrder(null);
   commandPanelEl.hidden = true;
   vilBuildTabsEl.classList.add('hidden');
@@ -386,16 +396,86 @@ function addTurretCommands(building: EntityRenderState, player: PlayerHudState, 
   }
 }
 
+const stances = [
+  { id: 'aggressive', name: '主动进攻', icon: 'sword', hint: '主动接敌并追击' },
+  { id: 'defensive', name: '防御反击', icon: 'shield', hint: '警戒附近敌人，接敌反击' },
+  { id: 'stand_ground', name: '坚守阵地', icon: 'formationBox', hint: '在射程内攻击，不主动追击' },
+  { id: 'no_attack', name: '按兵不动', icon: 'pause', hint: '不主动寻找新目标' },
+] as const satisfies readonly { id: CombatStance; name: string; icon: HudIconKey; hint: string }[];
+
+function isArmedUnit(e: EntityRenderState): boolean {
+  return e.ownerId === game.localPlayerId && e.kind === 'unit' && e.hp > 0 && e.action !== 'dead' &&
+    !!registry.getEntity(e.defId).combat?.weapons.length;
+}
+
+export function pickingPatrol(): boolean { return !!patrolUnits && game.attackMoveMode; }
+
+export function commitPatrol(target: Vec2i | null): boolean {
+  if (!pickingPatrol()) return false;
+  const snap = game.latestSnapshot;
+  if (!snap || game.readOnly || game.matchEnded || snap.viewerPlayerId !== game.localPlayerId) return true;
+  if (!target || target.x < 0 || target.y < 0 || target.x >= snap.mapWidth * MILLI_TILE || target.y >= snap.mapHeight * MILLI_TILE) {
+    showToast('请在地图内指定巡逻折返点');
+    return true;
+  }
+  const members = new Set(patrolUnits);
+  const units = snap.entities.filter(e => members.has(e.id) && game.selectedIds.has(e.id) && isArmedUnit(e));
+  if (units.length) {
+    const home = { x: 0, y: 0 };
+    for (const unit of units) { home.x += unit.x; home.y += unit.y; }
+    home.x = Math.round(home.x / units.length);
+    home.y = Math.round(home.y / units.length);
+    const order = { type: 'attack_move', playerId: game.localPlayerId, entityIds: units.map(e => e.id) } as const;
+    cancelWallConstruction(order.entityIds);
+    sendCommand({ ...order, target });
+    sendCommand({ ...order, target: home, queued: true });
+    game.world?.spawnOrderPulse(target.x / MILLI_TILE, target.y / MILLI_TILE, 0xefc46e);
+  }
+  patrolUnits = null;
+  setAttackMoveMode(false);
+  return true;
+}
+
+function addCombatOrders(sel: EntityRenderState[], add: AddButton, updateHud: () => void): void {
+  const units = sel.filter(isArmedUnit);
+  if (!units.length || game.readOnly || game.matchEnded) return;
+  const stance = units[0]!.stance ?? 'aggressive';
+  const mixed = units.some(e => (e.stance ?? 'aggressive') !== stance);
+  const index = stances.findIndex(option => option.id === stance);
+  const current = stances[index]!;
+  const next = stances[mixed ? 0 : (index + 1) % stances.length]!;
+  const label = mixed ? '混合姿态' : current.name;
+  add({ id: 'combat-stance', group: '部队阵形', title: '战斗姿态 · ' + label, shortTitle: label,
+    active: !mixed, fallbackIconKey: mixed ? 'shield' : current.icon, costHtml: '点击切换为' + next.name,
+    tooltipHtml: '<strong>战斗姿态 · ' + label + '</strong>' +
+      stances.map(s => `<div class="tip-desc">${s.name} · ${s.hint}</div>`).join(''),
+    onClick: () => sendCommand({ type: 'set_stance', playerId: game.localPlayerId,
+      entityIds: units.map(e => e.id), stance: next.id, queued: true }),
+  });
+  if (!units.some(e => !!registry.getEntity(e.defId).locomotion)) return;
+  add({ id: 'patrol', group: '部队阵形', title: '巡逻往返', explicitKey: 'P', fallbackIconKey: 'compass',
+    active: pickingPatrol(), costHtml: '左键指定折返点，沿途接敌，返回当前集结位置后结束。右键或 Esc 取消。',
+    onClick: () => {
+      patrolUnits = pickingPatrol() ? null : units.filter(e => !!registry.getEntity(e.defId).locomotion).map(e => e.id);
+      setAttackMoveMode(!!patrolUnits);
+      if (patrolUnits) showToast('左键指定巡逻折返点，往返一轮；右键或 Esc 取消');
+      invalidateCommands();
+      updateHud();
+    },
+  });
+}
+
 function addTacticalCommands(sel: EntityRenderState[], addBtn: AddButton, updateHud: () => void): void {
   addBtn({
     title: '攻击移动',
-    status: game.attackMoveMode ? '选择落点' : undefined,
+    status: game.attackMoveMode && !pickingPatrol() ? '选择落点' : undefined,
     costHtml: '沿途自动接敌',
-    active: game.attackMoveMode,
+    active: game.attackMoveMode && !pickingPatrol(),
     explicitKey: 'A',
     fallbackIconKey: 'attackMove',
     onClick: () => {
-      setAttackMoveMode(!game.attackMoveMode);
+      setAttackMoveMode(!game.attackMoveMode || pickingPatrol());
+      patrolUnits = null;
       invalidateCommands();
       if (game.attackMoveMode) showToast('左键指定进攻目标，或右键拖动展开阵线；右键点按取消');
       updateHud();
@@ -419,6 +499,7 @@ function addTacticalCommands(sel: EntityRenderState[], addBtn: AddButton, update
         showToast('已切换为【'+title+'】');
       } });
   }
+  addCombatOrders(sel, addBtn, updateHud);
 }
 
 const seconds = (ticks = 0) => Math.ceil(ticks / SIM_TPS);
@@ -463,6 +544,11 @@ export function renderCommandButtons(
   updateHud: () => void,
 ): void {
   const first = sel[0];
+  if (patrolUnits && (!game.attackMoveMode || !patrolUnits.every(id => game.selectedIds.has(id)) ||
+      game.readOnly || game.matchEnded || game.latestSnapshot?.viewerPlayerId !== game.localPlayerId)) {
+    if (game.attackMoveMode) setAttackMoveMode(false);
+    patrolUnits = null;
+  }
   const completedBuildings = sel.every(e => e.kind === 'building' && e.ownerId === game.localPlayerId)
     ? sel.filter(e => e.hp > 0 && e.action !== 'dead' && (e.constructionProgress ?? 1) >= 1) : [];
   const rallyBuildings = completedBuildings.filter(e => {
@@ -522,7 +608,7 @@ export function renderCommandButtons(
   const nextAge = AGE_ORDER[AGE_ORDER.indexOf(p0.age) + 1];
   const ageIssue = isSingleBuilding && nextAge && registry.getEntity(first.defId).production?.canAdvanceAge
     ? ageAdvanceIssue(first.id, nextAge) : undefined;
-  const selectionKey = sel.map(e => [e.id, e.defId, e.ownerId, e.action === 'dead', e.activeAbility?.id, seconds(e.activeAbility?.remainingTicks),
+  const selectionKey = sel.map(e => [e.id, e.defId, e.ownerId, e.stance, e.action === 'dead', e.activeAbility?.id, seconds(e.activeAbility?.remainingTicks),
     seconds(e.abilityCooldownTicks), e.garrisonCount, e.tradeCargoResource].join('/')).join(',');
   const stateKey = `${selectionKey}:${buildings}:${game.villagerBuildTab}:${p0.civId}:${p0.age}:${p0.economicPolicyId}:${p0.doctrineId}:${ageIssue ?? ''}:${game.pendingBuildDefId ?? ''}:${game.attackOrder}:${game.attackMoveMode}:${Object.values(p0.chosenAgeBranches ?? {}).join(',')}:${p0.researchedTechIds.join(',')}:${resKey}:${queueKey}:${civicKey}`;
   if (stateKey === lastStateKey) return;
@@ -548,7 +634,8 @@ export function renderCommandButtons(
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
   } else if (sel.some(e => e.kind === 'unit')) {
     addTacticalCommands(sel, addBtn, updateHud);
-    addBuildCommands(infantrySites, p0, civ, card => addBtn({ ...card, group: '野战筑城' }), updateHud);
+    addBuildCommands(infantrySites, p0, civ, card => addBtn({ ...card, group: '野战筑城',
+      shortTitle: card.subject?.id === 'field_stakes' ? '拒马桩' : card.shortTitle }), updateHud);
   }
   if (rallyStatus) {
     // Keep the rally action beside the first order even on a dock with a long roster.
@@ -589,15 +676,21 @@ export function renderCommandButtons(
   }
   if (tactical) {
     const groups = ['行动指令','部队阵形','野战筑城'];
-    for (const card of cards) card.group ??= '行动指令';
+    for (const card of cards) {
+      if (!card.group || (cards.length > 10 && (card.id === 'patrol' || card.id === 'combat-stance'))) card.group = '行动指令';
+    }
     cards.sort((a,b) => groups.indexOf(a.group!) - groups.indexOf(b.group!));
   }
   const townCenter = isSingleBuilding && registry.getEntity(first.defId).tags.includes('town_center');
   const paired = isSingleBuilding && cards.length >= 2 && cards.length <= 4;
   commandPanelEl.dataset.layout = townCenter ? 'town-center' : paired ? 'paired' : 'grid';
+  const combatDeck = tactical && cards.some(card => card.id === 'patrol');
+  // Five four-character labels fit the command rail when adjacent cells share their gutter.
+  cmdGridEl.style.columnGap = combatDeck ? '0' : '';
   // The opening town has five actions. Keep them on one rail when there's room.
   cmdGridEl.style.gridTemplateColumns = townCenter && cards.length === 5
-    ? 'repeat(auto-fit, minmax(min(100%, max(20%, 88px)), 1fr))' : '';
+    ? 'repeat(auto-fit, minmax(min(100%, max(20%, 88px)), 1fr))'
+    : combatDeck ? 'repeat(auto-fit, minmax(min(100%, max(20%, 62px)), 1fr))' : '';
   if (isSingleBuilding && cards.length > 0) {
     if (cards.every(card => card.subject?.kind === 'unit')) commandTitleEl.textContent = '训练';
     else if (cards.every(card => card.subject?.kind === 'tech')) commandTitleEl.textContent = '研究';
@@ -612,6 +705,19 @@ export function renderCommandButtons(
   const context = JSON.stringify([sel.map(e => [e.id,e.defId]),p0.civId,p0.archStyle,p0.age,p0.researchedTechIds,
     game.villagerBuildTab,choices && [...choices.values()].map(t => t.id)]);
   const rebuilt = syncCommandStates(cmdGridEl,cards,p0,context,activeCommandHotkeys);
+  if (rebuilt) {
+    const paged = tactical && cards.length > 10;
+    tacticalTabsEl.dataset.paged = String(paged);
+    tacticalTabsEl.style.display = paged ? 'flex' : '';
+    // A third heading would push field construction below the two-row rail.
+    if (tactical && (infantrySites.length || paged)) {
+      for (const heading of cmdGridEl.querySelectorAll<HTMLElement>('.cmd-group-heading')) heading.hidden = true;
+    }
+    if (paged) {
+      for (const tab of tacticalTabsEl.querySelectorAll('button')) tab.classList.add('cmd-seg-btn');
+      showTacticalPage();
+    }
+  }
   if (rebuilt && hasVillager) {
     activeCommandHotkeys.set('KeyS', () => activeStopHandler?.());
     activeCommandHotkeys.set('KeyB',() => setBuildTab(BUILD_TABS[(BUILD_TABS.indexOf(game.villagerBuildTab)+1)%BUILD_TABS.length]!,updateHud));

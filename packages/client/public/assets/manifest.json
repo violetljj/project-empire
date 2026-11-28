@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-28T13:30:07.790Z",
+  "generatedAt": "2026-11-28T14:37:19.317Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -3273,6 +3273,141 @@
       "expectsTeamColor": true,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "barracks_east_asia_feudal",
+      "url": "/assets/models/buildings/barracks_east_asia_feudal.glb",
+      "logicalKey": "barracks",
+      "archStyle": "east_asia",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "archery_range_east_asia_feudal",
+      "url": "/assets/models/buildings/archery_range_east_asia_feudal.glb",
+      "logicalKey": "archery_range",
+      "archStyle": "east_asia",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stable_east_asia_feudal",
+      "url": "/assets/models/buildings/stable_east_asia_feudal.glb",
+      "logicalKey": "stable",
+      "archStyle": "east_asia",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "barracks_desert_oasis_feudal",
+      "url": "/assets/models/buildings/barracks_desert_oasis_feudal.glb",
+      "logicalKey": "barracks",
+      "archStyle": "desert_oasis",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "archery_range_desert_oasis_feudal",
+      "url": "/assets/models/buildings/archery_range_desert_oasis_feudal.glb",
+      "logicalKey": "archery_range",
+      "archStyle": "desert_oasis",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stable_desert_oasis_feudal",
+      "url": "/assets/models/buildings/stable_desert_oasis_feudal.glb",
+      "logicalKey": "stable",
+      "archStyle": "desert_oasis",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "barracks_nordic_viking_feudal",
+      "url": "/assets/models/buildings/barracks_nordic_viking_feudal.glb",
+      "logicalKey": "barracks",
+      "archStyle": "nordic_viking",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "archery_range_steppe_nomad_feudal",
+      "url": "/assets/models/buildings/archery_range_steppe_nomad_feudal.glb",
+      "logicalKey": "archery_range",
+      "archStyle": "steppe_nomad",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "stable_steppe_nomad_feudal",
+      "url": "/assets/models/buildings/stable_steppe_nomad_feudal.glb",
+      "logicalKey": "stable",
+      "archStyle": "steppe_nomad",
+      "age": "feudal",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
     }
   ],
   "textures": {
@@ -3488,6 +3623,15 @@
     "blacksmith_west_europe_imperial": "/assets/icons/blacksmith_west_europe_imperial.png",
     "market_west_europe_imperial": "/assets/icons/market_west_europe_imperial.png",
     "mill_castle": "/assets/icons/mill_castle.png",
-    "watch_tower_imperial": "/assets/icons/watch_tower_imperial.png"
+    "watch_tower_imperial": "/assets/icons/watch_tower_imperial.png",
+    "barracks_east_asia_feudal": "/assets/icons/barracks_east_asia_feudal.png",
+    "archery_range_east_asia_feudal": "/assets/icons/archery_range_east_asia_feudal.png",
+    "stable_east_asia_feudal": "/assets/icons/stable_east_asia_feudal.png",
+    "barracks_desert_oasis_feudal": "/assets/icons/barracks_desert_oasis_feudal.png",
+    "archery_range_desert_oasis_feudal": "/assets/icons/archery_range_desert_oasis_feudal.png",
+    "stable_desert_oasis_feudal": "/assets/icons/stable_desert_oasis_feudal.png",
+    "barracks_nordic_viking_feudal": "/assets/icons/barracks_nordic_viking_feudal.png",
+    "archery_range_steppe_nomad_feudal": "/assets/icons/archery_range_steppe_nomad_feudal.png",
+    "stable_steppe_nomad_feudal": "/assets/icons/stable_steppe_nomad_feudal.png"
   }
 }

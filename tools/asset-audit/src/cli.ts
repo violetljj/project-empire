@@ -65,19 +65,68 @@ interface GlbAudit {
   geoBytes: number;
   pngCount: number;
   webpCount: number;
-  hasDraco: boolean;
-  hasMeshopt: boolean;
+  compressedGeometry: boolean;
   imageHashes: Array<{ hash: string; bytes: number }>;
+}
+
+interface StorageRange { buffer: number; byteOffset?: number; byteLength: number }
+interface GlbDocument {
+  images?: Array<{ mimeType?: string; bufferView?: number }>;
+  bufferViews?: Array<StorageRange & { extensions?: { EXT_meshopt_compression?: StorageRange } }>;
+  accessors?: Array<{ bufferView?: number; sparse?: { indices: { bufferView: number }; values: { bufferView: number } } }>;
+  meshes?: Array<{ primitives: Array<{
+    attributes: Record<string, number>; indices?: number; targets?: Record<string, number>[];
+    extensions?: { KHR_draco_mesh_compression?: { bufferView: number; attributes: Record<string, number> } };
+  }> }>;
+}
+
+/** Count physical mesh bytes once, including shared/interleaved views and any embedded codec fallback. */
+function geometryStorage(gltf: GlbDocument) {
+  const views = gltf.bufferViews ?? [];
+  const meshViews = new Set<number>();
+  const primitives = (gltf.meshes ?? []).flatMap(mesh => mesh.primitives);
+  let compressedCount = 0;
+  for (const prim of primitives) {
+    const draco = prim.extensions?.KHR_draco_mesh_compression;
+    if (draco) meshViews.add(draco.bufferView);
+    const position = prim.attributes.POSITION;
+    const posView = position !== undefined ? gltf.accessors?.[position]?.bufferView : undefined;
+    if ((draco?.attributes.POSITION !== undefined && views[draco.bufferView]?.byteLength) ||
+        (posView !== undefined && views[posView]?.extensions?.EXT_meshopt_compression)) compressedCount++;
+    const attributes = [...Object.values(prim.attributes), ...(prim.targets ?? []).flatMap(t => Object.values(t))];
+    if (prim.indices !== undefined) attributes.push(prim.indices);
+    for (const index of attributes) {
+      const acc = gltf.accessors?.[index];
+      if (acc?.bufferView !== undefined) meshViews.add(acc.bufferView);
+      if (acc?.sparse) {
+        meshViews.add(acc.sparse.indices.bufferView);
+        meshViews.add(acc.sparse.values.bufferView);
+      }
+    }
+  }
+  const ranges: StorageRange[] = [];
+  for (const index of meshViews) {
+    const view = views[index];
+    if (!view) continue;
+    if (view.buffer === 0) ranges.push(view);
+    const codec = view.extensions?.EXT_meshopt_compression;
+    if (codec?.buffer === 0) ranges.push(codec);
+  }
+  ranges.sort((a, b) => (a.byteOffset ?? 0) - (b.byteOffset ?? 0));
+  let end = 0, geoBytes = 0;
+  for (const view of ranges) {
+    const start = view.byteOffset ?? 0;
+    const nextEnd = start + view.byteLength;
+    geoBytes += Math.max(0, nextEnd - Math.max(start, end));
+    end = Math.max(end, nextEnd);
+  }
+  return { geoBytes, compressedGeometry: primitives.length > 0 && compressedCount === primitives.length };
 }
 
 function auditGlb(id: string, category: AssetCategory, absPath: string, relPath: string): GlbAudit {
   const buf = fs.readFileSync(absPath);
   const jsonLen = buf.readUInt32LE(12);
-  const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as {
-    images?: Array<{ mimeType?: string; bufferView?: number }>;
-    bufferViews?: Array<{ byteOffset?: number; byteLength: number }>;
-    extensionsUsed?: string[];
-  };
+  const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as GlbDocument;
   const binHeaderOffset = 20 + jsonLen;
   const binStart = binHeaderOffset + 8;
   let imgBytes = 0;
@@ -101,18 +150,15 @@ function auditGlb(id: string, category: AssetCategory, absPath: string, relPath:
     }
   }
 
-  const exts = gltf.extensionsUsed ?? [];
   return {
     id,
     category,
     relPath,
     bytes: buf.length,
     imgBytes,
-    geoBytes: Math.max(0, buf.length - imgBytes),
+    ...geometryStorage(gltf),
     pngCount,
     webpCount,
-    hasDraco: exts.includes('KHR_draco_mesh_compression'),
-    hasMeshopt: exts.includes('EXT_meshopt_compression'),
     imageHashes,
   };
 }
@@ -200,7 +246,8 @@ function main() {
   const totalImgBytes = glbAudits.reduce((s, a) => s + a.imgBytes, 0);
   const totalGeoBytes = glbAudits.reduce((s, a) => s + a.geoBytes, 0);
   const pngModels = glbAudits.filter(a => a.pngCount > 0);
-  const compressedGeoModels = glbAudits.filter(a => a.hasDraco || a.hasMeshopt);
+  const otherBytes = totalGlbBytes - totalImgBytes - totalGeoBytes;
+  const compressedGeoModels = glbAudits.filter(a => a.compressedGeometry);
   const overBudget = glbAudits
     .filter(a => a.bytes / 1048576 > CATEGORY_MB_BUDGET[a.category])
     .sort((a, b) => b.bytes - a.bytes);
@@ -219,6 +266,7 @@ function main() {
       totalMB: +(totalGlbBytes / 1048576).toFixed(2),
       imgMB: +(totalImgBytes / 1048576).toFixed(2),
       geoMB: +(totalGeoBytes / 1048576).toFixed(2),
+      otherMB: +(otherBytes / 1048576).toFixed(2),
       pngModels: pngModels.length,
       webpModels: glbAudits.filter(a => a.webpCount > 0).length,
       compressedGeoModels: compressedGeoModels.length,
@@ -251,7 +299,7 @@ function main() {
   console.log(`  ${'TOTAL'.padEnd(26)}               ${mb(grandTotal).padStart(10)}\n`);
 
   console.log(`GLB 结构体检 (${glbAudits.length} 模型):`);
-  console.log(`  • 总体积: ${mb(totalGlbBytes)}  (贴图 ${mb(totalImgBytes)} · 几何 ${mb(totalGeoBytes)})`);
+  console.log(`  • 总体积: ${mb(totalGlbBytes)}  (贴图 ${mb(totalImgBytes)} · 几何 ${mb(totalGeoBytes)} · 动画/元数据等 ${mb(otherBytes)})`);
   console.log(`  • 贴图格式: WebP ${report.models.webpModels} 个 / 未压缩 PNG ${pngModels.length} 个`);
   console.log(`  • 几何压缩: Draco/Meshopt ${compressedGeoModels.length}/${glbAudits.length} 个`);
   console.log(`  • 跨模型重复内嵌贴图: ${mb(duplicateImgBytes)}`);
