@@ -43,7 +43,12 @@ async function findBrowser(): Promise<string> {
 
 export async function launchDesktop(): Promise<void> {
   if (process.platform !== 'win32') throw new Error('桌面窗口启动器需要 Windows。');
-  const { values } = parseArgs({ options: { port: { type: 'string', default: String(defaultPort) } } });
+  const { values } = parseArgs({ options: {
+    port: { type: 'string', default: String(defaultPort) }, scenario: { type: 'string' },
+  } });
+  if (values.scenario !== undefined && !/^[a-z][a-z0-9_]*$/.test(values.scenario)) {
+    throw new Error('沙盒场景须使用场景 ID，例如 siege_battle。');
+  }
   const entry = fileURLToPath(import.meta.url);
   const browser = await findBrowser();
   const portable = path.basename(entry) === 'launcher.mjs';
@@ -51,7 +56,9 @@ export async function launchDesktop(): Promise<void> {
     : await ensureClientBuild(path.resolve(path.dirname(entry), '../../..'));
   const server = await startDesktopHost(dist, Number(values.port));
   try {
-    console.log(`本机游戏  ${server.url}\n联机中继  ws://127.0.0.1:${server.port}/mp`);
+    const url = new URL(server.url);
+    if (values.scenario) url.searchParams.set('scenario', values.scenario);
+    console.log(`本机游戏  ${url.href}\n联机中继  ws://127.0.0.1:${server.port}/mp`);
     const addresses = new Set(Object.values(networkInterfaces()).flat()
       .filter(iface => iface?.family === 'IPv4' && !iface.internal).map(iface => iface!.address));
     for (const address of addresses) console.log(`局域网开黑  http://${address}:${server.port}/`);
@@ -61,7 +68,7 @@ export async function launchDesktop(): Promise<void> {
     // Separate simultaneous hosts while preserving this origin's saves across ordinary launches.
     const profile = path.join(local, 'ProjectEmpire', 'Desktop', `profile-${server.port}`);
     await mkdir(profile, { recursive: true });
-    await runAppWindow(browser, server.url, profile);
+    await runAppWindow(browser, url.href, profile);
   } finally { await server.close(); }
 }
 

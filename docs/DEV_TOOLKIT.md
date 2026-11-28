@@ -44,6 +44,17 @@ pnpm qa:visual --only main,siege_battle           # 仅检查 1280×800 主界�
 pnpm qa:visual --only main,villager --no-overview # 保留逐场 PNG 与报告，跳过拼图
 ```
 
+#### 城堡攻防实机快验
+
+```powershell
+pnpm desktop:run --scenario siege_battle           # 桌面版直接进入已列阵的城堡攻防
+pnpm qa:combat                                    # 实机下令并批进 240 tick
+pnpm qa:combat --url http://127.0.0.1:18787/       # 用正在运行的桌面服验同一场
+pnpm qa:combat --realtime                         # 以 1× 速度复验，对照最终哈希
+```
+
+快验按需构建并复用桌面客户端。Chrome 使用独立测试配置，从固定种子进入沙盒，关闭背景音乐并保留战斗音效。工具用键鼠给开场选中的单位下达攻击移动指令。每推进 20 tick，等战场画面接收新状态后再推进下一批。报告记录双方可见战损、局面哈希和耗时。双方均出现战损且页面、WebGL 和战场画面检查通过才返回成功。默认 240 tick 相当于 12 秒游戏时间。
+
 `--only` 可选 `home`、`main`、`villager`、`narrow`（1024×768）、`lobby`、`techtree` 和 `--help` 列出的沙盒 ID。每次运行的截图清单、FPS、溢出和错误数见 `tools/qa-visual/out/report.json`。其中 `drawCallsPerFrame` 与 `peakDrawCalls` 是游戏画布在采样窗口内每个完整显示帧的 WebGL 绘制调用均值和峰值，缺少样本时为 `null`。默认另生成 `overview.png`。
 
 巡检同时检查玩家看到的画面。战场与沙盒出现结算或意外弹窗、启动画面仍在遮挡时，该项标为 `FAIL` 并保留现场 PNG。`home` 检查主页入口（遭遇战 / 快速开始 / 文明百科 / 沙盒阅兵场 / 游戏设置），`lobby`、`techtree` 检查各自的弹窗和八文明入口。`civ_parade` 按当前玩家可见的存活单位或建筑统计八个不同文明，报告列出各文明的实体数。`villager` 实际点击闲置村民与建造按钮，核对三维预览及 Escape 取消，再右键资源，等待同一村民对该资源采集并在面板显示背货。
