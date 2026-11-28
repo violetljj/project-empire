@@ -1,4 +1,4 @@
-import { ContentPackSchema, type ContentPack } from '@empire/contracts';
+import { ContentPackSchema, type ContentPack, type EntityDef } from '@empire/contracts';
 import { BASE_ABILITIES } from './abilities.js';
 import { BASE_AGES } from './ages.js';
 import { CIV_AI_PROFILES } from './civ-ai-profiles.js';
@@ -15,9 +15,25 @@ import {
   M10A_TECHS,
 } from './m10a-progression.js';
 import { BASE_MAP_TEMPLATES } from './maps.js';
+import { M21_TECHS } from './m21-techs.js';
+import { M21_TRAINING, M21_UNITS } from './m21-units.js';
 import { NAVAL_TECHS } from './naval-techs.js';
 import { M10B_ENTITIES, M10B_TURRET_UPGRADES } from './tactics.js';
 import { BASE_TECHS } from './techs.js';
+
+// Extend completed building definitions after all content waves have registered their original rosters.
+function withM21Production(def: EntityDef): EntityDef {
+  if (def.kind !== 'building') return def;
+  const units = M21_TRAINING[def.id] ?? [];
+  const techs = M21_TECHS.filter(tech => tech.researchedAtIds.includes(def.id)).map(tech => tech.id);
+  if (!units.length && !techs.length) return def;
+  const production = def.production;
+  return { ...def, production: {
+    canAdvanceAge: production?.canAdvanceAge ?? false,
+    trainableIds: [...new Set([...(production?.trainableIds ?? []), ...units])],
+    researchableIds: [...new Set([...(production?.researchableIds ?? []), ...techs])],
+  } };
+}
 
 export const BASE_CONTENT_PACK: ContentPack = ContentPackSchema.parse({
   id: 'base',
@@ -25,8 +41,8 @@ export const BASE_CONTENT_PACK: ContentPack = ContentPackSchema.parse({
   displayName: '《代号：帝国》官方基础内容包',
   dependencies: [],
   ages: BASE_AGES,
-  entities: [...BASE_ENTITIES, ...M10A_ENTITIES, ...M10B_ENTITIES],
-  techs: [...BASE_TECHS, ...EXPANDED_TECHS, ...M10A_TECHS, ...FUNCTIONAL_BUILDING_TECHS, ...NAVAL_TECHS],
+  entities: [...BASE_ENTITIES, ...M10A_ENTITIES, ...M10B_ENTITIES, ...M21_UNITS].map(withM21Production),
+  techs: [...BASE_TECHS, ...EXPANDED_TECHS, ...M10A_TECHS, ...FUNCTIONAL_BUILDING_TECHS, ...NAVAL_TECHS, ...M21_TECHS],
   civilizations: BASE_CIVILIZATIONS.map((civ) => ({
     ...civ,
     aiProfile: civ.aiProfile ?? CIV_AI_PROFILES[civ.id],

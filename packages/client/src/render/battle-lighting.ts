@@ -7,6 +7,7 @@ export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 33, 25);
 export const BATTLE_SUN_COLOR = 0xffe7c4;
 export const BATTLE_SKY_COLOR = 0x8db7e4;
 const PAN_REFRESH_MS = 180;
+const MOVEMENT_REFRESH_MS = 160;
 const PAN_LIMIT_SQ = 20;
 
 /** Bake linear sky radiance once, independently of the theme's painted backdrop. */
@@ -78,6 +79,7 @@ export class BattleLighting {
   private panSamples = 0;
   private shadowIntervalMs = 120;
   private shadowDirty = true;
+  private movingCasters = false;
   private readonly backdrop: THREE.CanvasTexture;
   private readonly paper = document.createElement('canvas');
   private readonly unsubscribe: () => void;
@@ -145,7 +147,9 @@ export class BattleLighting {
     const panning = this.panSamples === 3 && now - this.lastPanTime < PAN_REFRESH_MS;
     const interval = panning ? Math.max(this.shadowIntervalMs, PAN_REFRESH_MS) : this.shadowIntervalMs;
     const panSquared = this.captureTarget.distanceToSquared(target);
-    const cadenceDue = (this.shadowDirty || panSquared > 0) && now - this.lastShadowTime >= interval;
+    const elapsed = now - this.lastShadowTime;
+    const cadenceDue = (this.shadowDirty || panSquared > 0) && elapsed >= interval ||
+      this.movingCasters && elapsed >= Math.max(interval, MOVEMENT_REFRESH_MS);
     if (!this.renderer.shadowMap.needsUpdate && !fitChanged && panSquared <= PAN_LIMIT_SQ && !cadenceDue) return;
 
     // Keep the light, projection and captured map in the same texel space between renders.
@@ -167,11 +171,16 @@ export class BattleLighting {
     this.captureTarget.copy(target);
     this.lastShadowTime = now;
     this.shadowDirty = false;
+    this.movingCasters = false;
     this.renderer.shadowMap.needsUpdate = true;
   }
 
   invalidateShadows(): void {
     this.shadowDirty = true;
+  }
+
+  invalidateMovingShadows(): void {
+    this.movingCasters = true;
   }
 
   private shadowExtent(axis: THREE.Vector3, camera: THREE.OrthographicCamera): number {

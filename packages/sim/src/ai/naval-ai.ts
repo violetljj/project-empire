@@ -13,6 +13,29 @@ const fishing = (d: EntityDef) => d.tags.includes('ship') && !!d.gatherer;
 const transport = (d: EntityDef) => d.tags.includes('transport') || (d.tags.includes('ship') && !!d.garrison?.capacity);
 const fighting = (d: EntityDef) => d.tags.includes('ship') && !!d.combat?.weapons.length && !fishing(d) && !transport(d);
 
+/** An inland fishing pond is a food opportunity, not evidence that warships can
+ * reach the enemy. Fund land production first when the town already has land food. */
+export function landDefenseTimber(f: AIFrame, screenYard?: EntityDef): number {
+  if (!f.home || f.rules.microDepth < 2 || treatyActive(f.view)) return 0;
+  if (!f.view.visibleResources.some(e => {
+    const d = f.defs.get(e.defId);
+    return d?.resourceNode?.resourceType === 'food' && !d.tags.includes('fish') &&
+      (e.resourceRemaining ?? 0) > 0 && sq(e, f.home!) <= 14_000 ** 2;
+  })) return 0;
+  const yards = f.buildings.filter(d => !isPort(d) && !d.production?.canAdvanceAge &&
+    d.cost && d.production?.trainableIds.some(id => {
+      const u = f.defs.get(id);
+      return u?.combat && !u.gatherer && !u.tags.includes('ship') && !f.disabled.has(id);
+    }));
+  if (!yards.length || f.army.length >= Math.max(6, Math.ceil(f.workers.length / 3))) return 0;
+  const lines = new Set(yards.map(d => d.id));
+  const operating = f.own.filter(e => lines.has(e.defId)).length;
+  const goal = f.workers.length >= 10 ? 2 : 1;
+  const cost = screenYard?.cost?.wood ?? Math.min(...yards.map(d => d.cost!.wood));
+  const house = f.buildings.find(d => d.tags.includes('house'))?.cost?.wood ?? 0;
+  return Math.max(0, goal - operating) * cost + 2 * house;
+}
+
 interface FishingOrder {
   school: number; tick: number; best: number; progress: number;
   phase: Unit['action']; remaining: number;
@@ -32,7 +55,7 @@ export class NavalAI {
   private probes = 0;
   private portsFound = 0;
 
-  run(f: AIFrame, memory: ScoutMemory, base: BasePlanner): void {
+  run(f: AIFrame, memory: ScoutMemory, base: BasePlanner, screenYard?: EntityDef): void {
     const docks = f.own.filter(u => isPort(f.defs.get(u.defId)));
     const ships = f.own.filter(u => f.defs.get(u.defId)?.tags.includes('ship') && f.defs.get(u.defId)?.kind === 'unit');
     const fish = resourceInterests(f, 'fish').filter(e => {
@@ -54,17 +77,25 @@ export class NavalAI {
     this.settleQueues(f, complete, ships);
     this.fish(f, complete, boats, fish, enemies);
     const port = f.buildings.find(isPort);
+    const enemyHarbor = waters.some(e => f.enemyDefs.get(e.defId)?.kind === 'building');
+    const reserve = needFerry || enemies.length || enemyHarbor ? 0 : landDefenseTimber(f, screenYard);
+    // Two schools on our own shore, including deep water, can repay a single
+    // fishing dock without funding a patrol fleet on a distant inland lake.
+    const local = f.home ? fish.filter(node => sq(node, f.home!) <= 12_000 ** 2) : [];
+    const homeFishery = local.length >= 2 && local.some(node =>
+      !!((f.defs.get(node.defId)?.footprint.passabilityMask ?? 0) & PassabilityDomain.WATER));
     if (!docks.length) {
-      if (port) this.tryDock(f, base, port, docks, [...fish, ...ships, ...waters]);
+      if (port && (homeFishery || f.budget.funds.wood >= reserve + (port.cost?.wood ?? 0))) {
+        this.tryDock(f, base, port, docks, [...fish, ...ships, ...waters]);
+      }
     } else {
-      const enemyHarbor = waters.some(e => f.enemyDefs.get(e.defId)?.kind === 'building');
-      this.produce(f, complete, fish, boats, navy, enemies, enemyHarbor, needFerry);
+      this.produce(f, complete, fish, boats, navy, enemies, enemyHarbor, needFerry, reserve, homeFishery);
       const fort = f.buildings.find(d => d.footprint.placementRule === 'shore_land' && !!d.combat?.weapons.length);
       const leading = complete[0];
       if (leading && fort && !f.own.some(e => e.defId === fort.id) &&
           (enemies.length >= 2 || (boats.length >= 3 && navy.length >= 2 && waters.length))) base.build(f, fort, leading);
       if (!f.crisis && port && docks.length === 1 && boats.length >= 3 && (fish.length >= 2 || enemies.length >= 3) &&
-          f.budget.funds.wood >= (port.cost?.wood ?? 0) + 100) this.tryDock(f, base, port, docks, [...fish, ...ships, ...waters]);
+          f.budget.funds.wood >= (port.cost?.wood ?? 0) + 100 + reserve) this.tryDock(f, base, port, docks, [...fish, ...ships, ...waters]);
     }
     if (!peace) this.fleet.run(f, memory, complete, fish, navy);
   }
@@ -193,10 +224,10 @@ export class NavalAI {
   }
 
   private produce(f: AIFrame, docks: Unit[], fish: Unit[], boats: Unit[], navy: Unit[], enemies: Unit[],
-    enemyPort: boolean, needFerry: boolean): void {
+    enemyPort: boolean, needFerry: boolean, reserve: number, homeFishery: boolean): void {
     const rank = AGE_ORDER.indexOf(f.view.age);
     const fishingGoal = Math.min(6, Math.max(3, fish.length * 2), fish.reduce((sum, e) =>
-      sum + f.defs.get(e.defId)!.resourceNode!.maxGatherers, 0));
+      sum + f.defs.get(e.defId)!.resourceNode!.maxGatherers, 0), reserve ? 2 : 6);
     const fleetGoal = Math.min(16, Math.max(2, enemies.length + 2, enemyPort ? rank * 2 : 0));
     for (const dock of docks) {
       if (this.queues.has(dock.id) || !f.budget.available(dock.id)) continue;
@@ -205,7 +236,9 @@ export class NavalAI {
       const options = (yard.production?.trainableIds ?? []).flatMap(id => {
         const d = f.defs.get(id);
         return d?.kind === 'unit' && d.tags.includes('ship') && !f.disabled.has(id) && AGE_ORDER.indexOf(d.age) <= rank &&
-          d.populationCost <= room && d.cost && f.budget.canAfford(d.cost) ? [d] : [];
+          d.populationCost <= room && d.cost && f.budget.canAfford(d.cost) &&
+          ((homeFishery && fishing(d) && !boats.length && !pending.some(fishing)) ||
+           f.budget.funds.wood >= d.cost.wood + reserve) ? [d] : [];
       });
       const boatsDue = boats.length + pending.filter(fishing).length;
       const fleet = [...navy.map(u => f.defs.get(u.defId)!), ...pending.filter(fighting)];
@@ -213,7 +246,7 @@ export class NavalAI {
       const foes = enemies.map(u => hullRole(f.enemyDefs.get(u.defId)!));
       const count = (roles: HullRole[], role: HullRole) => roles.filter(r => r === role).length;
       let wanted: EntityDef | undefined;
-      const warships = options.filter(fighting);
+      const warships = reserve ? [] : options.filter(fighting);
       const choose = (role: HullRole | 'patrol') => selectWarship(warships, fleet, f.uniqueUnits, role);
       if (needFerry && !pending.some(transport)) wanted = options.find(transport);
       if (!wanted && count(foes, 'fire') >= 2 && count(own, 'demolition') * 2 < count(foes, 'fire')) wanted = choose('demolition');

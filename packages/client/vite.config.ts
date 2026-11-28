@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
@@ -10,6 +12,23 @@ const clientDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(clientDir, '../..');
 const mpPort = Number(process.env.EMPIRE_MP_PORT || 8787);
 const require = createRequire(import.meta.url);
+
+function simulationBuild(): string {
+  // Fingerprint the actual shared JS consumed by the Worker, plus its lobby setup.
+  const files = ['contracts', 'data', 'math', 'sim'].flatMap(name => {
+    const dir = `packages/${name}/dist`;
+    return readdirSync(path.join(repoRoot, dir), { recursive: true }).filter(file => file.endsWith('.js'))
+      .map(file => `${dir}/${file.replaceAll('\\', '/')}`);
+  });
+  for (const file of ['lockstep-runtime.ts', 'replay-runtime.ts', 'roster-builder.ts', 'sim.worker.ts']) {
+    files.push(`packages/client/src/worker/${file}`);
+  }
+  const hash = createHash('sha256');
+  for (const file of files.sort()) {
+    hash.update(file + '\0').update(readFileSync(path.join(repoRoot, file), 'utf8').replaceAll('\r\n', '\n')).update('\0');
+  }
+  return hash.digest('hex');
+}
 
 function isPortListening(port: number, host = '127.0.0.1'): Promise<boolean> {
   return new Promise((resolve) => {
@@ -74,6 +93,7 @@ function clientChunk(id: string): string | undefined {
 }
 
 export default defineConfig({
+  define: { __EMPIRE_SIMULATION_BUILD__: JSON.stringify(simulationBuild()) },
   plugins: [embeddedMultiplayerRelay()],
   server: {
     host: process.env.HOST || '127.0.0.1',

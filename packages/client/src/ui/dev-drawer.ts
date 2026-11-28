@@ -2,6 +2,7 @@ import type { AgeId, DebugFlags, RenderSnapshot } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import type { DebugOverlayOptions } from '../render/debug-overlay.js';
+import { readFrameDiagnostics } from '../render/perf-governor.js';
 import './dev-drawer.css';
 
 export interface DevBrushState {
@@ -46,6 +47,8 @@ export class DevDrawer {
     ownerId: 0,
   };
   private readoutEl: HTMLDivElement | null = null;
+  private perfReadout: HTMLElement | null = null;
+  private perfTimer = 0;
   private players: RenderSnapshot['players'] = [];
   private inspector: HTMLDetailsElement | null = null;
   private playerList: HTMLDivElement | null = null;
@@ -72,13 +75,16 @@ export class DevDrawer {
   }
 
   show(): void {
+    if (this.open) return;
     this.open = true;
     this.root.classList.remove('hidden');
     this.render();
+    this.perfTimer = window.setInterval(() => this.updatePerfReadout(), 500);
   }
 
   hide(): void {
     this.open = false;
+    window.clearInterval(this.perfTimer);
     this.root.classList.add('hidden');
     if (this.brush.active) {
       this.brush.active = false;
@@ -133,6 +139,15 @@ export class DevDrawer {
     if (this.open && this.readoutEl) {
       this.readoutEl.textContent = text;
     }
+  }
+
+  private updatePerfReadout(): void {
+    if (!this.open || !this.perfReadout) return;
+    const { fps, lowFps, spikeMs, drawCalls, triangles, snapshotMs } = readFrameDiagnostics();
+    const text = `平均 ${fps.toFixed(1)} FPS · 1% Low ${lowFps.toFixed(1)} FPS\n` +
+      `最近尖峰 ${spikeMs.toFixed(1)} ms · 快照 ${snapshotMs.toFixed(1)} ms\n` +
+      `Draw Calls ${drawCalls} · 三角面 ${triangles.toLocaleString('zh-CN')}`;
+    if (this.perfReadout.textContent !== text) this.perfReadout.textContent = text;
   }
 
   private updateInspector(): void {
@@ -203,6 +218,10 @@ export class DevDrawer {
         <button id="dev-close" class="dev-close-btn">关闭 [F9]</button>
       </div>
       <div class="dev-body">
+        <div class="dev-section">
+          <div class="dev-sec-title">帧性能</div>
+          <div id="dev-perf-readout" class="dev-readout" style="white-space:pre-line"></div>
+        </div>
         <div class="dev-section">
           <div class="dev-sec-title">一键沙盒场景</div>
           <div class="dev-grid-2">
@@ -287,6 +306,8 @@ export class DevDrawer {
       </div>
     `;
 
+    this.perfReadout = this.root.querySelector('#dev-perf-readout');
+    this.updatePerfReadout();
     this.inspector = this.root.querySelector('#dev-ai-inspector');
     this.playerList = this.root.querySelector('#dev-ai-players');
     this.inspector?.addEventListener('toggle', () => this.updateInspector());

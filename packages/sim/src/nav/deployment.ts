@@ -1,7 +1,7 @@
 import type { EntityDef, Vec2i } from '@empire/contracts';
 import type { StateHasher } from '@empire/math';
 import type { SimEntity } from '../types.js';
-import { clearSweep } from './clearance.js';
+import { clearShortcut, clearSweep } from './clearance.js';
 import { planRoute, type MarchOrder, type MarchPlanner } from './march.js';
 
 interface Context {
@@ -51,7 +51,7 @@ function assign(member: Member, goal: Vec2i, route: Vec2i[]): void {
 function redirectedRoute(march: MarchPlanner, { entity, order }: Member, goal: Vec2i): Vec2i[] {
   const route = entity.waypoints;
   const lastBend = route.at(-2) ?? entity;
-  if (clearSweep(march.nav, lastBend, goal, order.profile)) {
+  if (clearShortcut(march.nav, lastBend, goal, order.profile)) {
     return [...route.slice(0, -1), goal];
   }
   const field = march.fields.get(order.group.target, order.profile.mask, order.profile.team);
@@ -131,7 +131,7 @@ export class DeploymentPlanner {
       for (const donor of available) {
         if (arriving === donor) { state.claimed.add(arriving.order); break; }
         const far = donor.order.goal;
-        if (!clearSweep(march.nav, arriving.entity, far, arriving.order.profile)) continue;
+        if (!clearShortcut(march.nav, arriving.entity, far, arriving.order.profile)) continue;
         const old = arriving.order.goal;
         const route = redirectedRoute(march, donor, old);
         if (!route.length) continue;

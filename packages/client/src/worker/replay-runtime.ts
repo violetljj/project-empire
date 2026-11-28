@@ -1,4 +1,4 @@
-import { type PlayerView, type ReplayDocument, type SimCommand } from '@empire/contracts';
+import { REPLAY_SIMULATION_VERSION, type PlayerView, type ReplayDocument, type SimCommand } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import {
   SANDBOX_SCENARIOS, SimEngine, createSandboxScenario, generateStarterMap, type SandboxScenarioId,
@@ -8,6 +8,47 @@ import { assignPlayerStarts } from './roster-builder.js';
 export type ReplayRules = Pick<ReplayDocument, 'victoryMode' | 'maxPopulationCap' | 'diplomacyLocked' |
   'startingAge' | 'startingResourcesMode' | 'revealMode' | 'treatyMinutes' | 'seasonsEnabled' | 'spawnLayout'>;
 type ReplayProgress = (done: number, total: number) => void;
+const current = { BASE_CONTENT_PACK, ContentRegistry, SANDBOX_SCENARIOS, SimEngine, createSandboxScenario,
+  generateStarterMap, assignPlayerStarts };
+const historical = new Map<string, () => Promise<typeof current>>([
+  ['m20', () => import('./legacy/m20.mjs')],
+  ['m19', () => import('./legacy/m19.mjs')],
+]);
+
+export function openReplay(replay: ReplayDocument, resume: boolean, onProgress?: ReplayProgress) {
+  if (replay.simulationVersion === REPLAY_SIMULATION_VERSION) {
+    const runtime = new ReplayRuntime(replay, resume);
+    if (resume) runtime.restore(onProgress);
+    return runtime;
+  }
+  return openHistoricalReplay(replay, resume, onProgress);
+}
+
+async function openHistoricalReplay(replay: ReplayDocument, resume: boolean, onProgress?: ReplayProgress): Promise<ReplayRuntime> {
+  const version = replay.simulationVersion;
+  if (!version && !replay.checksums.length && replayDuration(replay) > 0) {
+    throw new Error('此档案缺少模拟版本和状态校验点，无法确定原局规则。');
+  }
+  const candidates = version ? [version] : replay.checksums.length ? [...historical.keys(), REPLAY_SIMULATION_VERSION] : ['m20'];
+  for (const candidate of candidates) {
+    const load = historical.get(candidate);
+    if (!load && candidate !== REPLAY_SIMULATION_VERSION) throw new Error(`当前游戏未包含模拟版本 ${candidate}。`);
+    const rules = load ? await load() : current;
+    try {
+      const runtime = new ReplayRuntime(replay, resume, rules, candidate);
+      if (resume) runtime.restore(onProgress);
+      else {
+        runtime.seek(runtime.finalTick, onProgress);
+        runtime.verifyChecksums();
+        runtime.seek(0);
+      }
+      return runtime;
+    } catch (error) {
+      if (version || candidate === candidates.at(-1)) throw error;
+    }
+  }
+  throw new Error('找不到可还原此档案的模拟版本。');
+}
 
 export function replayRules(config: ReplayRules): ReplayRules {
   const { victoryMode, maxPopulationCap, diplomacyLocked, startingAge, startingResourcesMode,
@@ -28,16 +69,18 @@ export class ReplayRuntime {
   readonly finalTick: number;
   readonly scenarioId?: SandboxScenarioId;
   engine: SimEngine;
-  private readonly registry = new ContentRegistry([BASE_CONTENT_PACK]);
+  private readonly registry: ContentRegistry;
   private readonly commands = new Map<number, SimCommand[]>();
 
-  constructor(private readonly replay: ReplayDocument, private readonly resume = false) {
+  constructor(private readonly replay: ReplayDocument, private readonly resume = false,
+              private readonly rules = current, readonly simulationVersion: string = REPLAY_SIMULATION_VERSION) {
+    this.registry = new rules.ContentRegistry([rules.BASE_CONTENT_PACK]);
     if (replay.packIds.length !== this.registry.packIds.length ||
         replay.packIds.some((packId, index) => packId !== this.registry.packIds[index])) {
       throw new Error('这份录像使用了当前版本未加载的内容包。');
     }
     this.finalTick = replayDuration(replay);
-    this.scenarioId = SANDBOX_SCENARIOS.find(scenario => scenario.id === replay.mapTemplateId)?.id;
+    this.scenarioId = rules.SANDBOX_SCENARIOS.find(scenario => scenario.id === replay.mapTemplateId)?.id;
     if (!this.scenarioId && !this.registry.mapTemplates.has(replay.mapTemplateId)) {
       throw new Error('当前版本没有这份录像所用的地图。');
     }
@@ -49,7 +92,10 @@ export class ReplayRuntime {
     this.engine = this.createEngine();
   }
 
+  get legacyContentPack() { return this.rules === current ? undefined : this.rules.BASE_CONTENT_PACK; }
+
   private createEngine(): SimEngine {
+    const { SimEngine, createSandboxScenario, generateStarterMap, assignPlayerStarts } = this.rules;
     const { seed, mapTemplateId, mapSizeTiles, players, spawnLayout } = this.replay;
     const scenario = this.scenarioId && createSandboxScenario(this.scenarioId, this.registry, seed);
     const generated = scenario ? scenario.map : generateStarterMap({
@@ -111,11 +157,15 @@ export class ReplayRuntime {
     } finally {
       for (const enable of enableDecisions) enable();
     }
-    if (this.replay.checksums.length) {
-      const generated = new Map(sim.exportReplay().checksums.map(({ tick, stateHash }) => [tick, stateHash]));
-      const mismatch = this.replay.checksums.find(({ tick, stateHash }) => generated.get(tick) !== stateHash);
-      if (mismatch) throw new Error(`无法继续存档：第 ${mismatch.tick} tick 的校验值与当前模拟版本不一致。`);
-    }
+    this.verifyChecksums();
     return sim;
+  }
+
+  verifyChecksums(): void {
+    if (this.replay.checksums.length) {
+      const generated = new Map(this.engine.exportReplay().checksums.map(({ tick, stateHash }) => [tick, stateHash]));
+      const mismatch = this.replay.checksums.find(({ tick, stateHash }) => generated.get(tick) !== stateHash);
+      if (mismatch) throw new Error(`无法还原档案：第 ${mismatch.tick} tick 的状态校验与所用模拟版本不一致。`);
+    }
   }
 }

@@ -5,6 +5,7 @@ import type { TerrainRig } from './terrain-builder.js';
 
 const CAPTURE_INTERVAL = 1 / 9;
 const BANK_RADIUS = 7;
+const BUCKET_SIZE = 8; // A reflected bank can reach at most one neighbouring bucket.
 
 interface BankMesh {
   source: THREE.Mesh;
@@ -14,6 +15,12 @@ interface BankMesh {
 interface WetTile {
   index: number;
   center: THREE.Vector3;
+}
+
+interface Bank {
+  subject: FogSubject;
+  key: number;
+  copies?: BankMesh[];
 }
 
 /** An unlit, low-resolution bank-colour pass, clipped to objects and water currently in sight. */
@@ -38,13 +45,18 @@ export class RiverReflections {
   });
   private readonly material: THREE.MeshBasicMaterial;
   private readonly bankInks = new Map<string, THREE.MeshBasicMaterial>();
-  private readonly wetTiles: WetTile[] = [];
+  private readonly bucketColumns: number;
+  private readonly wetBuckets = new Map<number, { tiles: WetTile[]; bounds: THREE.Box3 }>();
+  private readonly bankBuckets = new Map<number, Set<Bank>>();
+  private readonly visibleBuckets = new Set<number>();
+  private readonly visibleTiles: number[] = [];
   private readonly nearWater: Uint8Array;
   private readonly seenWater: Uint8Array;
   private readonly waterLevels: Float32Array;
   private readonly wetExtent = new THREE.Box2();
-  private readonly candidates = new Map<FogSubject, BankMesh[] | null>();
+  private readonly candidates = new Map<FogSubject, Bank>();
   private readonly active = new Set<FogSubject>();
+  private readonly attached = new Set<Bank>();
   private readonly capturedFogTiles = new Set<number>();
   private readonly staticBanks = new Set<FogSubject>();
   private waterFogVersion = -1;
@@ -53,10 +65,12 @@ export class RiverReflections {
   private nextCapture = 0;
   private captureInterval = CAPTURE_INTERVAL;
   private enabled = true;
+  private suspended = false;
 
   constructor(private readonly map: MapDocument, private readonly terrain: TerrainRig) {
     this.scene.matrixWorldAutoUpdate = false;
     this.target.texture.name = 'Visible riverbank colour';
+    this.bucketColumns = Math.ceil(map.width / BUCKET_SIZE);
     this.nearWater = new Uint8Array(map.width * map.height);
     this.seenWater = new Uint8Array(this.nearWater.length);
     this.waterLevels = new Float32Array(this.nearWater.length);
@@ -66,12 +80,18 @@ export class RiverReflections {
       const x = i % map.width, z = Math.floor(i / map.width);
       const y = terrain.getWaterHeightAtWorld(x + 0.5, z + 0.5);
       this.waterLevels[i] = y;
-      this.wetTiles.push({ index: i, center: new THREE.Vector3(x + 0.5, y, z + 0.5) });
+      const key = this.bucketKey(x, z);
+      let bucket = this.wetBuckets.get(key);
+      if (!bucket) this.wetBuckets.set(key, bucket = { tiles: [], bounds: new THREE.Box3() });
+      const center = new THREE.Vector3(x + .5, y, z + .5);
+      bucket.tiles.push({ index: i, center });
+      bucket.bounds.expandByPoint(center);
       const left = Math.max(0, x - BANK_RADIUS), right = Math.min(map.width, x + BANK_RADIUS + 1);
       for (let row = Math.max(0, z - BANK_RADIUS); row <= Math.min(map.height - 1, z + BANK_RADIUS); row++) {
         this.nearWater.fill(1, row * map.width + left, row * map.width + right);
       }
     }
+    for (const bucket of this.wetBuckets.values()) bucket.bounds.expandByScalar(this.tileSphere.radius);
 
     this.material = new THREE.MeshBasicMaterial({ color: 0x456057, side: THREE.DoubleSide, toneMapped: false });
     this.material.onBeforeCompile = (shader) => {
@@ -96,12 +116,40 @@ export class RiverReflections {
     this.uniforms.uReflectionStrength!.value = 0;
   }
 
+  private bucketKey(x: number, z: number): number {
+    return Math.floor(z / BUCKET_SIZE) * this.bucketColumns + Math.floor(x / BUCKET_SIZE);
+  }
+
+  updateTile(subject: FogSubject, index: number): void {
+    if (subject.tileIndex === index) return;
+    subject.tileIndex = index;
+    this.track(subject);
+  }
+
   track(subject: FogSubject): void {
-    if (this.wetTiles.length && !this.candidates.has(subject)) this.candidates.set(subject, null);
+    const tile = subject.tileIndex;
+    const previous = this.candidates.get(subject);
+    if (!this.nearWater[tile]) {
+      if (previous) this.untrack(subject);
+      return;
+    }
+    const key = this.bucketKey(tile % this.map.width, Math.floor(tile / this.map.width));
+    if (previous?.key === key) return;
+    const bank = previous ?? { subject, key };
+    if (previous) this.bankBuckets.get(previous.key)!.delete(bank);
+    else this.candidates.set(subject, bank);
+    bank.key = key;
+    let bucket = this.bankBuckets.get(key);
+    if (!bucket) this.bankBuckets.set(key, bucket = new Set());
+    bucket.add(bank);
   }
 
   untrack(subject: FogSubject): void {
-    for (const { copy } of this.candidates.get(subject) ?? []) {
+    const bank = this.candidates.get(subject);
+    if (!bank) return;
+    this.bankBuckets.get(bank.key)!.delete(bank);
+    this.attached.delete(bank);
+    for (const { copy } of bank.copies ?? []) {
       this.scene.remove(copy);
       if (copy instanceof THREE.InstancedMesh) copy.dispose();
     }
@@ -169,7 +217,6 @@ export class RiverReflections {
       copy.material = pigment;
       copy.matrixAutoUpdate = copy.matrixWorldAutoUpdate = false;
       copy.castShadow = copy.receiveShadow = false;
-      this.scene.add(copy);
       return { source, copy };
     });
   }
@@ -230,8 +277,10 @@ export class RiverReflections {
     this.projection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
   }
 
-  setCaptureConfig(intervalSec: number): void {
-    const enabled = intervalSec > 0;
+  setCaptureConfig(intervalSec: number, suspended = false): void {
+    const enabled = intervalSec > 0 || suspended;
+    if (suspended !== this.suspended) this.invalidate();
+    this.suspended = suspended;
     if (this.enabled && !enabled) {
       this.invalidate();
       this.target.dispose();
@@ -242,12 +291,13 @@ export class RiverReflections {
     if (enabled) this.uniforms.uBankReflection!.value = this.target.texture;
   }
 
-  render(renderer: THREE.WebGLRenderer, main: THREE.OrthographicCamera, elapsedSec: number): void {
-    if (!this.enabled || !this.wetTiles.length || !this.candidates.size) return;
+  render(renderer: THREE.WebGLRenderer, main: THREE.OrthographicCamera, elapsedSec: number,
+         fogVersion = this.terrain.fogTexture.version): void {
+    if (!this.enabled || this.suspended || !this.candidates.size) return;
     const fog = this.terrain.fogTexture;
     const pixels = fog.image.data as Uint8Array;
-    if (fog.version !== this.lastFogVersion) {
-      this.lastFogVersion = fog.version;
+    if (fogVersion !== this.lastFogVersion) {
+      this.lastFogVersion = fogVersion;
       for (const tile of this.capturedFogTiles) {
         if (pixels[tile*4+2] !== 255) { this.invalidate(); break; }
       }
@@ -261,50 +311,54 @@ export class RiverReflections {
     this.nextCapture = elapsedSec + this.captureInterval;
     const hadCapture = this.uniforms.uReflectionStrength!.value === 1;
     this.uniforms.uReflectionStrength!.value = 0;
-    for (const subject of this.active) {
-      for (const pair of this.candidates.get(subject) ?? []) pair.copy.visible = false;
-    }
     this.active.clear();
     this.capturedFogTiles.clear();
     this.mainProjection.multiplyMatrices(main.projectionMatrix, main.matrixWorldInverse);
-    const sameWater = fog.version === this.waterFogVersion && this.mainProjection.equals(this.waterView);
+    const sameWater = fogVersion === this.waterFogVersion && this.mainProjection.equals(this.waterView);
     if (!sameWater) {
-      this.waterFogVersion = fog.version;
+      this.waterFogVersion = fogVersion;
       this.waterView.copy(this.mainProjection);
-      this.seenWater.fill(0);
+      for (const tile of this.visibleTiles) this.seenWater[tile] = 0;
+      this.visibleTiles.length = 0;
+      this.visibleBuckets.clear();
       this.frustum.setFromProjectionMatrix(this.mainProjection);
       this.wetExtent.makeEmpty();
-      for (const { index, center } of this.wetTiles) {
-        if (pixels[index*4+2] !== 255) continue;
-        this.tileSphere.center.copy(center);
-        if (!this.frustum.intersectsSphere(this.tileSphere)) continue;
-        this.seenWater[index] = 1;
-        this.wetExtent.min.x = Math.min(this.wetExtent.min.x, center.x - 0.5);
-        this.wetExtent.max.x = Math.max(this.wetExtent.max.x, center.x - 0.5);
-        this.wetExtent.min.y = Math.min(this.wetExtent.min.y, center.z - 0.5);
-        this.wetExtent.max.y = Math.max(this.wetExtent.max.y, center.z - 0.5);
+      for (const [key, bucket] of this.wetBuckets) {
+        if (!this.frustum.intersectsBox(bucket.bounds)) continue;
+        const start = this.visibleTiles.length;
+        for (const { index, center } of bucket.tiles) {
+          if (pixels[index*4+2] !== 255) continue;
+          this.tileSphere.center.copy(center);
+          if (!this.frustum.intersectsSphere(this.tileSphere)) continue;
+          this.seenWater[index] = 1;
+          this.visibleTiles.push(index);
+          this.wetExtent.min.x = Math.min(this.wetExtent.min.x, center.x - 0.5);
+          this.wetExtent.max.x = Math.max(this.wetExtent.max.x, center.x - 0.5);
+          this.wetExtent.min.y = Math.min(this.wetExtent.min.y, center.z - 0.5);
+          this.wetExtent.max.y = Math.max(this.wetExtent.max.y, center.z - 0.5);
+        }
+        if (this.visibleTiles.length === start) continue;
+        const column = key % this.bucketColumns, row = Math.floor(key / this.bucketColumns);
+        for (let z = Math.max(0, row - 1); z <= row + 1; z++) {
+          for (let x = Math.max(0, column - 1); x <= Math.min(this.bucketColumns - 1, column + 1); x++) {
+            this.visibleBuckets.add(z * this.bucketColumns + x);
+          }
+        }
       }
     }
     if (this.wetExtent.isEmpty()) return;
 
-    const { width, height } = this.map;
     main.getWorldDirection(this.direction);
     this.direction.y *= -1;
-    for (const [subject, existing] of this.candidates) {
-      if (subject.state !== FogState.VISIBLE || !subject.root.visible || !this.touchesVisibleWater(subject)) continue;
-      const copies = existing ?? this.makeCopies(subject);
-      if (!copies.length) continue;
-      if (!existing) this.candidates.set(subject, copies);
-      if (!this.syncCopies(subject, copies)) continue;
-      this.active.add(subject);
-      // If a previously seen crown, buttress, etc. loses sight, retire its old silhouette immediately.
-      const { min, max } = this.bankBox;
-      for (let row = Math.max(0,Math.floor(min.z)); row <= Math.min(height-1,Math.floor(max.z)); row++) {
-        for (let col = Math.max(0,Math.floor(min.x)); col <= Math.min(width-1,Math.floor(max.x)); col++) {
-          const tile = row*width+col;
-          if (pixels[tile*4+2] === 255) this.capturedFogTiles.add(tile);
-        }
-      }
+    for (const key of this.visibleBuckets) {
+      const bucket = this.bankBuckets.get(key);
+      if (!bucket) continue;
+      for (const bank of bucket) this.collectBank(bank, pixels);
+    }
+    for (const bank of this.attached) {
+      if (this.active.has(bank.subject)) continue;
+      for (const { copy } of bank.copies!) this.scene.remove(copy);
+      this.attached.delete(bank);
     }
     if (!this.active.size) return;
     // MapScenery supplies detached, fixed-matrix bank props; gameplay actors are parented.
@@ -347,14 +401,35 @@ export class RiverReflections {
     }
   }
 
+  private collectBank(bank: Bank, pixels: Uint8Array): void {
+    const { subject } = bank;
+    if (subject.state !== FogState.VISIBLE || !subject.root.visible || !this.touchesVisibleWater(subject)) return;
+    const copies = bank.copies ??= this.makeCopies(subject);
+    if (!this.syncCopies(subject, copies)) return;
+    if (!this.attached.has(bank)) {
+      for (const { copy } of copies) this.scene.add(copy);
+      this.attached.add(bank);
+    }
+    this.active.add(subject);
+    const { width, height } = this.map, { min, max } = this.bankBox;
+    for (let row = Math.max(0,Math.floor(min.z)); row <= Math.min(height-1,Math.floor(max.z)); row++) {
+      for (let col = Math.max(0,Math.floor(min.x)); col <= Math.min(width-1,Math.floor(max.x)); col++) {
+        const tile = row*width+col;
+        if (pixels[tile*4+2] === 255) this.capturedFogTiles.add(tile);
+      }
+    }
+  }
+
   dispose(): void {
     this.invalidate();
     this.uniforms.uBankReflection!.value = null;
     this.active.clear();
-    for (const copies of this.candidates.values()) {
+    for (const { copies } of this.candidates.values()) {
       for (const { copy } of copies ?? []) if (copy instanceof THREE.InstancedMesh) copy.dispose();
     }
     this.candidates.clear();
+    this.bankBuckets.clear();
+    this.attached.clear();
     this.bounds.clear();
     this.capturedFogTiles.clear();
     this.scene.clear();

@@ -120,16 +120,26 @@ describe('RTS order queue and telemetry', () => {
     expect(worker.carryType).toBe('food');
   });
 
-  it('executes the queued destination when a node runs out despite an available tree next to it', () => {
+  it('delivers the final log before the queued move and leaves the neighboring tree alone', () => {
     const sim = field();
     const worker = sim.spawnEntityAtTile('villager', 0, 5, 7, true);
     const old = sim.spawnEntityAtTile('bamboo_grove', GAIA_PLAYER_ID, 6, 7, true);
     const next = sim.spawnEntityAtTile('sakura_tree', GAIA_PLAYER_ID, 7, 7, true);
     old.resourceRemaining = 1;
     const destination = point(9, 12);
+    const owner = sim.players.get(0)!, startingWood = owner.resources.wood;
+    const speed = sim.getDefForEntity(worker).locomotion!.speedMilliPerTick;
+    const travelTicks = (to: Vec2i) => Math.ceil((Math.abs(worker.x - to.x) + Math.abs(worker.y - to.y)) / speed) + 24;
     sim.step([gather(worker, old), move(worker, destination, true)]);
     until(sim, () => old.resourceRemaining === 0, 110);
-    until(sim, () => near(worker, destination), 160);
+    expect(worker).toMatchObject({ action: 'returning', carryAmount: 1 });
+    expect(owner.resources.wood).toBe(startingWood);
+    const drop = sim.entities.get(worker.dropOffTargetId!)!;
+    expect(drop).toMatchObject({ ownerId: worker.ownerId, defId: 'town_center' });
+    until(sim, () => owner.resources.wood > startingWood, travelTicks(drop));
+    expect(owner.resources.wood).toBe(startingWood + 1);
+    expect(worker.carryAmount).toBe(0);
+    until(sim, () => near(worker, destination), travelTicks(destination));
     expect(next.resourceRemaining).toBe(sim.getDefForEntity(next).resourceNode!.initialAmount);
   });
 

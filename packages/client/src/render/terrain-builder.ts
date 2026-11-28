@@ -8,7 +8,7 @@ import { createTerrainFog } from './terrain-fog.js';
 import { FOG_GLSL, NOISE_GLSL } from './fog-shader.js';
 import { createRiverMaterial } from './river-water.js';
 import { fogPaletteUniforms } from './scene-palette.js';
-import type { MapDocument, MapTemplateDef, TerrainType } from '@empire/contracts';
+import { bridgeTileBounds, type MapDocument, type MapTemplateDef, type TerrainType } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 
 export { FOG_GLSL } from './fog-shader.js';
@@ -593,6 +593,31 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   const minY = Math.min(geo.boundingBox!.min.y, waterGeo.boundingBox?.min.y ?? Infinity);
   const maxY = Math.max(geo.boundingBox!.max.y, waterGeo.boundingBox?.max.y ?? -Infinity);
 
+  // The riverbed remains in the terrain mesh and the ship/water sampler. Land
+  // actors and their selection marks share a separate continuous deck surface.
+  const decks = new Map<number, (x: number, z: number, normal?: THREE.Vector3) => number>();
+  for (const bridge of map.bridges ?? []) {
+    const { minX, minY, maxX, maxY } = bridgeTileBounds(bridge);
+    const alongX = bridge.startTileY === bridge.endTileY;
+    const begin = (alongX ? minX : minY) + .5, end = (alongX ? maxX : maxY) + .5;
+    const span = end - begin;
+    const height = (x: number, z: number) => {
+      const across = alongX ? z : x, along = alongX ? x : z;
+      if (along <= begin || along >= end) return sampleSurface(x, z);
+      const t = (along - begin) / span, u = 1 - t;
+      const bankA = alongX ? sampleSurface(begin, across) : sampleSurface(across, begin);
+      const bankB = alongX ? sampleSurface(end, across) : sampleSurface(across, end);
+      return THREE.MathUtils.lerp(bankA, bankB, t*t*(3-2*t)) + 16*t*t*u*u*bridge.deckHeightOffset;
+    };
+    const sample = (x: number, z: number, normal?: THREE.Vector3) => {
+      if (normal) normal.set(height(x-.01,z)-height(x+.01,z), .02, height(x,z-.01)-height(x,z+.01)).normalize();
+      return height(x,z);
+    };
+    for (let z = minY; z <= maxY; z++) for (let x = minX; x <= maxX; x++) decks.set(z*w+x, sample);
+  }
+  const walkSurface = decks.size ? (x: number, z: number, normal?: THREE.Vector3) =>
+    (decks.get(tileAt(Math.floor(x),Math.floor(z))) ?? sampleSurface)(x,z,normal) : sampleSurface;
+
   return {
     group,
     terrainMesh,
@@ -626,7 +651,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
       fieldTime.value = elapsedSec;
       waterMat.uniforms.uTime!.value = elapsedSec;
     },
-    getHeightAtWorld: sampleSurface,
+    getHeightAtWorld: walkSurface,
     getWaterHeightAtWorld(wx, wz) {
       const x = THREE.MathUtils.clamp(wx, 0, w),
         z = THREE.MathUtils.clamp(wz, 0, h);
@@ -651,7 +676,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
       return THREE.MathUtils.lerp(centre, edge, radial);
     },
     getNormalAtWorld(wx, wz, target = new THREE.Vector3()) {
-      sampleSurface(wx, wz, target);
+      walkSurface(wx, wz, target);
       return target;
     },
     dispose() {

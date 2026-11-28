@@ -12,7 +12,7 @@ export const M10B_ENTITIES: EntityDef[] = [
     tags: ['building', 'defense', 'stakes', 'trap'],
     cost: { food: 0, wood: 30, gold: 0, stone: 0 },
     trainTicks: 0,
-    buildTicks: 220,
+    buildTicks: 1000,
     populationCost: 0,
     populationProvided: 0,
     formationRank: 10,

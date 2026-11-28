@@ -170,15 +170,47 @@ interface RetiringVisual {
   root: THREE.Object3D;
   age: number;
   duration: number;
+  fade?: PendingFade;
   animate(age: number, dt: number): void;
   cleanup(): void;
 }
 
+interface PendingFade { surface: EntitySurface; ready?: () => boolean }
+
 export class EntityDeathFx {
   private readonly retiring: RetiringVisual[] = [];
+  private readonly pending = new Set<PendingFade>();
+  private cancelIdle?: () => void;
 
-  constructor(private readonly compileFade?: (root: THREE.Object3D) => void,
+  constructor(private readonly compileFade?: (root: THREE.Object3D) => () => boolean,
     private readonly materials?: SurfaceMaterialPool) {}
+
+  private queueFade(surface: EntitySurface): PendingFade | undefined {
+    if (!this.compileFade) return;
+    const job: PendingFade = { surface };
+    this.pending.add(job);
+    return job;
+  }
+
+  // Admit at most one corpse per displayed frame. A busy driver can finish after
+  // the corpse expires: continue its sink normally without ever drawing an unlinked variant.
+  private scheduleFade(): void {
+    if (!this.pending.size || this.cancelIdle) return;
+    const run = (deadline?: IdleDeadline) => {
+      this.cancelIdle = undefined;
+      const job = this.pending.values().next().value;
+      if (!job || (deadline && deadline.timeRemaining() < 2)) return;
+      this.pending.delete(job);
+      job.surface.prepareFade(root => { job.ready = this.compileFade!(root); });
+    };
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(run);
+      this.cancelIdle = () => cancelIdleCallback(id);
+    } else {
+      const id = setTimeout(run, 0);
+      this.cancelIdle = () => clearTimeout(id);
+    }
+  }
 
   startUnit(root: THREE.Group, model: THREE.Group, mixer: THREE.AnimationMixer | null,
     death: THREE.AnimationAction | undefined, surface: EntitySurface, cleanup: () => void): void {
@@ -188,7 +220,7 @@ export class EntityDeathFx {
     const lingerTime = 1.6;
     const fadeTime = 0.8;
     const fadeStart = fallTime + lingerTime;
-    if (this.compileFade) surface.prepareFade(this.compileFade);
+    const fade = this.queueFade(surface);
     mixer?.stopAllAction();
     if (death) {
       death.reset().setLoop(THREE.LoopOnce, 1).setEffectiveTimeScale(1);
@@ -196,7 +228,7 @@ export class EntityDeathFx {
       death.play();
     }
     this.retiring.push({
-      root, age: 0, duration: fadeStart + fadeTime, cleanup,
+      root, age: 0, duration: fadeStart + fadeTime, cleanup, fade,
       animate(age, dt) {
         surface.frame(dt);
         if (death) mixer?.update(dt);
@@ -204,7 +236,7 @@ export class EntityDeathFx {
         if (age > fadeStart) {
           const sink = THREE.MathUtils.smoothstep(age, fadeStart, fadeStart + fadeTime);
           root.position.y = ground - sink * 0.65;
-          surface.fade(1 - sink);
+          if (!fade || fade.ready?.()) surface.fade(1 - sink);
         }
       },
     });
@@ -219,10 +251,15 @@ export class EntityDeathFx {
 
   addStump(stump: THREE.Object3D, cleanup?: () => void): void {
     const surface = new EntitySurface(stump, this.materials);
-    if (this.compileFade) surface.prepareFade(this.compileFade);
+    const ground = stump.position.y, fade = this.queueFade(surface);
     this.retiring.push({
-      root: stump, age: 0, duration: 4,
-      animate: age => surface.fade(1 - THREE.MathUtils.smoothstep(age, 3, 4)),
+      root: stump, age: 0, duration: 4, fade,
+      animate: age => {
+        if (age <= 3) return;
+        const amount = THREE.MathUtils.smoothstep(age, 3, 4);
+        if (!fade || fade.ready?.()) surface.fade(1 - amount);
+        else stump.position.y = ground - amount * 0.5;
+      },
       cleanup: () => { surface.dispose(); cleanup?.(); },
     });
   }
@@ -235,14 +272,19 @@ export class EntityDeathFx {
       fx.age = Math.min(fx.duration, fx.age + dt);
       fx.animate(fx.age, dt);
       if (fx.age >= fx.duration) {
+        if (fx.fade) this.pending.delete(fx.fade);
         fx.root.removeFromParent();
         fx.cleanup();
         this.retiring.splice(i, 1);
       }
     }
+    this.scheduleFade();
   }
 
   dispose(): void {
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    this.pending.clear();
     for (const fx of this.retiring) {
       fx.root.removeFromParent();
       fx.cleanup();

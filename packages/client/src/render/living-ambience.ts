@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FogState, type EntityRenderState, type MapDocument } from '@empire/contracts';
 import type { TerrainRig } from './terrain-builder.js';
+import { isModelMesh } from '../assets/model-nodes.js';
 import { VfxSystem } from './vfx-system.js';
 import { isTreeResource, type Biome } from './cultural-scenery.js';
 
@@ -48,13 +49,14 @@ function capOf(geometry: THREE.BufferGeometry): THREE.Vector3 {
 function outletOf(node: TownNode): Outlet {
   node.model.updateWorldMatrix(true, true);
   const socket = node.model.getObjectByName('SOCKET_SMOKE') ?? node.model.getObjectByName('SOCKET_FIRE_01');
-  const sample = new THREE.Vector3();
-  if (socket && socket.getWorldPosition(sample).y - node.root.position.y > .55 * node.modelHeight) {
+  const sample = new THREE.Vector3(), fallback = node.root.getWorldPosition(new THREE.Vector3());
+  if (socket && socket.getWorldPosition(sample).y - fallback.y > .55 * node.modelHeight) {
     return { source: socket, local: new THREE.Vector3() };
   }
-  let highest = -Infinity, source: THREE.Object3D = node.model, local = new THREE.Vector3(0, node.modelHeight, 0);
+  fallback.y += node.modelHeight;
+  let highest = -Infinity, source: THREE.Object3D = node.model, local = node.model.worldToLocal(fallback);
   node.model.traverse(part => {
-    if (!(part instanceof THREE.Mesh) || Array.isArray(part.material) || part.material.transparent ||
+    if (!isModelMesh(part) || part.name === 'BuildingShadowProxy' || Array.isArray(part.material) || part.material.transparent ||
         /TEAM_COLOR|window|glass|flame|gilt/i.test(part.material.name)) return;
     const cap = capOf(part.geometry);
     sample.copy(cap).applyMatrix4(part.matrixWorld);
@@ -172,6 +174,7 @@ class SakuraPetals {
 }
 
 export class LivingAmbience {
+  private readonly outlets = new Map<string, { path: number[]; local: THREE.Vector3 }>();
   private readonly petals?: SakuraPetals;
   private readonly towns = new Map<THREE.Group,Hearth>();
   private readonly birds: THREE.InstancedMesh;
@@ -266,12 +269,30 @@ export class LivingAmbience {
     const id = node.entity.defId;
     if (id === 'sakura_tree') this.petals?.track(node);
     if (!hearths.has(id)) return;
-    this.towns.set(node.root, { node, ...outletOf(node), seed: phase(node.entity.id), forge: id === 'blacksmith' || id === 'arsenal' || id === 'steam_foundry' });
+    this.towns.set(node.root, { node, ...this.findOutlet(node), seed: phase(node.entity.id), forge: id === 'blacksmith' || id === 'arsenal' || id === 'steam_foundry' });
     if (this.towns.size <= this.smoke.instanceMatrix.count) return;
     const old = this.smoke;
     this.smoke = this.makeSmoke(plumeGeometry(), old.material as THREE.Material, old.instanceMatrix.count*2);
     this.scene.add(this.smoke);
     old.removeFromParent(); old.dispose(); old.geometry.dispose();
+  }
+  private findOutlet(node: TownNode): Outlet {
+    const id: string | undefined = node.model.userData.assetModelId;
+    const cached = id ? this.outlets.get(id) : undefined;
+    if (cached) {
+      let part: THREE.Object3D = node.model;
+      for (const index of cached.path) part = part.children[index]!;
+      part.updateWorldMatrix(true, false);
+      return { source: part, local: cached.local };
+    }
+    const outlet = outletOf(node);
+    if (id) {
+      const path: number[] = [];
+      for (let part = outlet.source; part !== node.model; part = part.parent!)
+        path.push(part.parent!.children.indexOf(part));
+      this.outlets.set(id, { path: path.reverse(), local: outlet.local });
+    }
+    return outlet;
   }
   untrack(root: THREE.Group): void { this.towns.delete(root); this.petals?.remove(root); }
 
@@ -322,6 +343,7 @@ export class LivingAmbience {
   dispose(): void {
     this.petals?.dispose();
     this.towns.clear();
+    this.outlets.clear();
     for (const mesh of [this.birds, this.smoke]) {
       mesh.removeFromParent(); mesh.dispose(); mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();

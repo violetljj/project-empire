@@ -1,0 +1,449 @@
+[
+  {
+    "replay": {
+      "formatVersion": 1,
+      "finalTick": 200,
+      "seed": 202611,
+      "packIds": [
+        "base"
+      ],
+      "mapTemplateId": "open_plains",
+      "mapSizeTiles": 64,
+      "players": [
+        {
+          "playerId": 0,
+          "name": "帝国统帅",
+          "civId": "aegis_kingdom",
+          "team": 0,
+          "colorIndex": 0,
+          "isAI": false
+        },
+        {
+          "playerId": 1,
+          "name": "苍穹汗国（AI）",
+          "civId": "steppe_khanate",
+          "team": 1,
+          "colorIndex": 1,
+          "isAI": true,
+          "aiDifficulty": "standard"
+        }
+      ],
+      "commandLog": [
+        {
+          "tick": 0,
+          "commands": [
+            {
+              "type": "train",
+              "playerId": 0,
+              "buildingId": 510,
+              "unitDefId": "villager",
+              "count": 2
+            },
+            {
+              "type": "gather",
+              "playerId": 1,
+              "entityIds": [
+                517,
+                520,
+                518,
+                519
+              ],
+              "resourceEntityId": 44
+            },
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                521
+              ],
+              "target": {
+                "x": 48500,
+                "y": 9500
+              }
+            },
+            {
+              "type": "train",
+              "playerId": 1,
+              "buildingId": 516,
+              "unitDefId": "villager",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "tick": 3,
+          "commands": [
+            {
+              "type": "build",
+              "playerId": 1,
+              "builderIds": [
+                519
+              ],
+              "buildingDefId": "ovoo_pasture",
+              "tileX": 57,
+              "tileY": 12
+            }
+          ]
+        },
+        {
+          "tick": 33,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                21
+              ],
+              "target": {
+                "x": 50150,
+                "y": 10000
+              }
+            },
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                521
+              ],
+              "target": {
+                "x": 48140,
+                "y": 7985
+              }
+            },
+            {
+              "type": "build",
+              "playerId": 1,
+              "builderIds": [
+                517
+              ],
+              "buildingDefId": "barracks",
+              "tileX": 47,
+              "tileY": 13
+            }
+          ]
+        },
+        {
+          "tick": 63,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                521
+              ],
+              "target": {
+                "x": 48898,
+                "y": 7364
+              }
+            }
+          ]
+        },
+        {
+          "tick": 93,
+          "commands": [
+            {
+              "type": "gather",
+              "playerId": 1,
+              "entityIds": [
+                517
+              ],
+              "resourceEntityId": 20
+            }
+          ]
+        },
+        {
+          "tick": 153,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                22
+              ],
+              "target": {
+                "x": 51350,
+                "y": 7150
+              }
+            },
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                521
+              ],
+              "target": {
+                "x": 38500,
+                "y": 10500
+              },
+              "formation": "line"
+            }
+          ]
+        },
+        {
+          "tick": 183,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                23
+              ],
+              "target": {
+                "x": 53000,
+                "y": 7150
+              }
+            }
+          ]
+        }
+      ],
+      "checksums": [
+        {
+          "tick": 0,
+          "stateHash": 3129557211
+        },
+        {
+          "tick": 100,
+          "stateHash": 2023719083
+        }
+      ],
+      "spawnLayout": "random"
+    },
+    "savedHash": 761132068,
+    "continuedHash": 135371441
+  },
+  {
+    "replay": {
+      "formatVersion": 1,
+      "finalTick": 200,
+      "seed": 202611,
+      "packIds": [
+        "base"
+      ],
+      "mapTemplateId": "twin_rivers",
+      "mapSizeTiles": 64,
+      "players": [
+        {
+          "playerId": 0,
+          "name": "帝国统帅",
+          "civId": "aegis_kingdom",
+          "team": 0,
+          "colorIndex": 0,
+          "isAI": false
+        },
+        {
+          "playerId": 1,
+          "name": "苍穹汗国（AI）",
+          "civId": "steppe_khanate",
+          "team": 1,
+          "colorIndex": 1,
+          "isAI": true,
+          "aiDifficulty": "standard"
+        }
+      ],
+      "commandLog": [
+        {
+          "tick": 0,
+          "commands": [
+            {
+              "type": "train",
+              "playerId": 0,
+              "buildingId": 669,
+              "unitDefId": "villager",
+              "count": 2
+            },
+            {
+              "type": "gather",
+              "playerId": 1,
+              "entityIds": [
+                678,
+                677,
+                676,
+                679
+              ],
+              "resourceEntityId": 472
+            },
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                680
+              ],
+              "target": {
+                "x": 16500,
+                "y": 33500
+              }
+            },
+            {
+              "type": "train",
+              "playerId": 1,
+              "buildingId": 675,
+              "unitDefId": "villager",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "tick": 3,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                23
+              ],
+              "target": {
+                "x": 14850,
+                "y": 32650
+              }
+            },
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                680
+              ],
+              "target": {
+                "x": 16500,
+                "y": 32500
+              }
+            },
+            {
+              "type": "build",
+              "playerId": 1,
+              "builderIds": [
+                679
+              ],
+              "buildingDefId": "ovoo_pasture",
+              "tileX": 12,
+              "tileY": 37
+            }
+          ]
+        },
+        {
+          "tick": 33,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                21
+              ],
+              "target": {
+                "x": 14850,
+                "y": 31000
+              }
+            },
+            {
+              "type": "build",
+              "playerId": 1,
+              "builderIds": [
+                677
+              ],
+              "buildingDefId": "barracks",
+              "tileX": 16,
+              "tileY": 34
+            },
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                680
+              ],
+              "target": {
+                "x": 24500,
+                "y": 38500
+              },
+              "formation": "line"
+            }
+          ]
+        },
+        {
+          "tick": 63,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                22
+              ],
+              "target": {
+                "x": 13650,
+                "y": 33850
+              }
+            }
+          ]
+        },
+        {
+          "tick": 93,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                24
+              ],
+              "target": {
+                "x": 12000,
+                "y": 33850
+              }
+            },
+            {
+              "type": "gather",
+              "playerId": 1,
+              "entityIds": [
+                677
+              ],
+              "resourceEntityId": 681
+            }
+          ]
+        },
+        {
+          "tick": 123,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                680
+              ],
+              "target": {
+                "x": 31500,
+                "y": 31500
+              },
+              "formation": "line"
+            }
+          ]
+        },
+        {
+          "tick": 153,
+          "commands": [
+            {
+              "type": "move",
+              "playerId": 1,
+              "entityIds": [
+                680
+              ],
+              "target": {
+                "x": 28039,
+                "y": 41465
+              }
+            }
+          ]
+        }
+      ],
+      "checksums": [
+        {
+          "tick": 0,
+          "stateHash": 2865219148
+        },
+        {
+          "tick": 100,
+          "stateHash": 980619097
+        }
+      ],
+      "spawnLayout": "random"
+    },
+    "savedHash": 2214877192,
+    "continuedHash": 3016183940
+  }
+]

@@ -29,7 +29,7 @@ SPECS = {
     'prop_stone_lantern': ('props', (.65, .65, 1.45), 1200),
     'prop_desert_obelisk': ('props', (.95, .95, 3.20), 1400),
     'prop_nordic_runestone': ('props', (.95, .55, 2.30), 1400),
-    'prop_bamboo_bridge': ('props', (2.80, 1.35, 1.15), 2200),
+    'prop_bamboo_bridge': ('props', (2.80, 1.35, 1.15), 4500),
 }
 
 STONE = {
@@ -286,10 +286,14 @@ def build(root, ids):
         for name in selected_assets(SPECS, ids, key=str):
             folder, size, limit = SPECS[name]
             reset_scene()
-            builders[name]()
-            fit_model(size,limit)
             model = root/folder/(name+'.glb')
-            export_glb(str(model),export_vertex_color='ACTIVE',export_tangents=True)
+            if name == 'prop_bamboo_bridge':
+                from gen_m10_map_landmarks import export_arch_bridge
+                export_arch_bridge(model,eastern=True)
+            else:
+                builders[name]()
+                fit_model(size,limit)
+                export_glb(str(model),export_vertex_color='ACTIVE',export_tangents=True)
             transparent_icon(model, icons/(name+'.png'), Path(studio)/'exposure.png')
 
 

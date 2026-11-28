@@ -176,11 +176,16 @@ it('pays for two automatic AI reseeds with one market lot of wood on a treeless 
     { type: 'gather', playerId: 0, entityIds: [farmer.id], resourceEntityId: farm.id },
   ]);
   expect([owner.resources.gold, owner.resources.wood]).toEqual([0, 100]);
+  const startingFood = owner.resources.food;
   for (let harvest = 1; harvest <= 2; harvest++) {
     farm.resourceRemaining = 1;
     until(sim, () => farm.resourceRemaining === crop.resourceNode!.initialAmount, 100);
     expect(owner.resources.wood).toBe(100 - harvest * crop.cost!.wood);
-    expect(farmer.gatherTargetId).toBe(farm.id);
+    expect(farmer).toMatchObject({ action: 'returning', carryAmount: 1, gatherTargetId: farm.id });
+    expect(owner.resources.food).toBe(startingFood + harvest - 1);
+    until(sim, () => farmer.action === 'gathering' && distMilli(farmer.x, farmer.y, farm.x, farm.y) <= 1100, 300);
+    expect(farmer).toMatchObject({ gatherTargetId: farm.id, carryAmount: 0 });
+    expect(owner.resources.food).toBe(startingFood + harvest);
   }
 });
 
@@ -205,6 +210,10 @@ it('reseeds the working farm for its wood cost and toggles actual team passage t
   until(sim, () => owner.resources.wood < wood, 100);
   expect(owner.resources.wood).toBe(wood - reseedCost);
   expect(farm.resourceRemaining).toBe(def.resourceNode!.initialAmount);
+  expect(worker).toMatchObject({ action: 'returning', carryAmount: 1, gatherTargetId: farm.id });
+  const foodBeforeDelivery = owner.resources.food;
+  until(sim, () => worker.action === 'gathering' && distMilli(worker.x, worker.y, farm.x, farm.y) <= 1100, 360);
+  expect(owner.resources.food).toBe(foodBeforeDelivery + 1);
   expect(worker).toMatchObject({ action: 'gathering', gatherTargetId: farm.id });
   farm.resourceRemaining = 1;
   sim.step([

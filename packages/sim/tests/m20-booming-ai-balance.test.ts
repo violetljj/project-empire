@@ -33,19 +33,25 @@ it('turns a funded Castle economy into extra completed TCs, simultaneous militar
   const sim = castleTown();
   sim.setAIController(0, new HierarchicalAIController('hard', registry));
   const openingGold = sim.players.get(0)!.resources.gold;
+  // Allow both expansions and the second workshop their solo construction time.
+  const expansionWork = 2 * registry.getEntity('town_center').buildTicks + registry.getEntity('siege_workshop').buildTicks;
+  const expansionDeadline = Math.ceil(expansionWork / registry.getEntity('villager').gatherer!.buildPowerPerTick);
+  let centers = 0, workshops = 0;
   let parallel = 0;
-  while (sim.tick < 640) {
+  while (sim.tick < expansionDeadline && (centers < 4 || workshops < 2)) {
     sim.step();
     if (sim.tick % 20 === 0) {
-      const active = sim.entities.roster.liveBuildings.filter(e => e.ownerId === 0 &&
+      const buildings = sim.entities.roster.liveBuildings.filter(e => e.ownerId === 0 && e.isComplete);
+      centers = buildings.filter(e => registry.getEntity(e.defId).production?.canAdvanceAge).length;
+      workshops = buildings.filter(e => registry.getEntity(e.defId).tags.includes('siege_production')).length;
+      const active = buildings.filter(e =>
         e.productionQueue.some(q => q.kind === 'unit' && registry.getEntity(q.id).tags.includes('military')));
       parallel = Math.max(parallel, active.length);
     }
   }
   const units = sim.entities.roster.units.filter(e => e.ownerId === 0);
-  const buildings = sim.entities.roster.liveBuildings.filter(e => e.ownerId === 0 && e.isComplete);
-  expect(buildings.filter(e => registry.getEntity(e.defId).production?.canAdvanceAge)).toHaveLength(4);
-  expect(buildings.filter(e => registry.getEntity(e.defId).tags.includes('siege_production')).length).toBeGreaterThanOrEqual(2);
+  expect(centers).toBe(4);
+  expect(workshops).toBeGreaterThanOrEqual(2);
   expect(parallel).toBeGreaterThanOrEqual(3);
   expect(units.filter(e => registry.getEntity(e.defId).tags.includes('military')).length).toBeGreaterThanOrEqual(6);
   expect(units.some(e => registry.getEntity(e.defId).tags.includes('siege'))).toBe(true);
@@ -54,12 +60,18 @@ it('turns a funded Castle economy into extra completed TCs, simultaneous militar
   const orders = new Map(recording.commandLog.map(b => [b.tick, b.commands]));
   while (replay.tick < sim.tick) replay.step(orders.get(replay.tick));
   expect(replay.computeStateHash()).toBe(sim.computeStateHash());
-  expect(recording.checksums.at(-1)?.tick).toBe(600);
+  expect(recording.checksums.at(-1)?.tick).toBe(Math.floor((sim.tick - 1) / 100) * 100);
   expect(replay.exportReplay().checksums).toEqual(recording.checksums);
-  // Let the already-paid advance finish with only the workers and orders in the replay.
-  while (replay.tick < 3000 && replay.players.get(0)!.age === 'castle') replay.step();
-  expect(replay.players.get(0)!.age).toBe('imperial');
-});
+  // The full expansion now outlasts the Imperial advance. Cut the orders at payment
+  // to verify that the existing workers finish it without another AI decision.
+  const payment = recording.commandLog.find(b => b.commands.some(c => c.type === 'advance_age' && c.targetAge === 'imperial'));
+  expect(payment).toBeDefined();
+  const paid = castleTown();
+  while (paid.tick <= payment!.tick) paid.step(orders.get(paid.tick));
+  expect(paid.players.get(0)!.age).toBe('castle');
+  while (paid.tick < payment!.tick + 3000 && paid.players.get(0)!.age === 'castle') paid.step();
+  expect(paid.players.get(0)!.age).toBe('imperial');
+}, 30_000);
 
 it('continues funding villagers above the old cap but leaves military population at 200 supply', () => {
   const sim = castleTown(), base = sim.getPlayerView(0);

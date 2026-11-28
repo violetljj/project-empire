@@ -1,7 +1,7 @@
 import { type EntityDef, type FormationType, type Vec2i } from '@empire/contracts';
 import { cosDegMilli, milliToTile, sinDegMilli, tileToMilliCenter } from '@empire/math';
 import type { SimEntity } from '../types.js';
-import { clearSweep, standingPoint, type TravelProfile } from './clearance.js';
+import { clearShortcut, standingPoint, type TravelProfile } from './clearance.js';
 import { findClearancePath } from './clearance-path.js';
 import { FlowFieldCache, type FlowField } from './flow-field.js';
 import { FormationPlanner } from './formation.js';
@@ -31,7 +31,7 @@ export interface MarchOrder {
 }
 
 export function planRoute(nav: NavGrid, start: Vec2i, goal: Vec2i, profile: TravelProfile, field?: FlowField | null): Vec2i[] {
-  if (clearSweep(nav, start, goal, profile)) return [goal];
+  if (clearShortcut(nav, start, goal, profile)) return [goal];
   let raw: Vec2i[] = [];
   if (field && field.distance(start) >= 0) {
     let tile: Vec2i = start;
@@ -41,7 +41,7 @@ export function planRoute(nav: NavGrid, start: Vec2i, goal: Vec2i, profile: Trav
       const next = field.next(tile, false);
       if (!next) break;
       raw.push(next);
-      if (clearSweep(nav, next, goal, profile)) {
+      if ((next.x === goal.x && next.y === goal.y) || clearShortcut(nav, next, goal, profile)) {
         raw.push(goal);
         break;
       }

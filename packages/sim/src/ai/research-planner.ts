@@ -157,6 +157,11 @@ export function modifierBenefit(def: EntityDef, mod: StatModifier, opponents?: R
   else if (group === 'locomotion' && field === 'speedMilliPerTick') before = def.locomotion?.speedMilliPerTick;
   else if (group === 'gatherer' && field === 'gatherPerTickMilli' && key && def.gatherer) {
     before = def.gatherer.gatherPerTickMilli[key as keyof typeof def.gatherer.gatherPerTickMilli];
+  } else if (group === 'gatherer' && field === 'carryCapacity' && def.gatherer) {
+    // More capacity saves delivery trips, not harvesting time. Apply the same three-quarter
+    // productive duty cycle as the income forecast to the new load size.
+    const capacity = def.gatherer.carryCapacity, larger = changedStat(capacity, mod);
+    return larger > 0 ? Math.trunc(100 * (larger - capacity) / (3 * larger + capacity)) : 0;
   } else if (group === 'resourceNode' && field === 'initialAmount') before = def.resourceNode?.initialAmount;
   else if (group === 'trainTicks') before = def.trainTicks;
   else if (group === 'cost' && field && def.cost) before = def.cost[field as keyof typeof def.cost];
@@ -218,7 +223,8 @@ function ranked(frame: AIFrame, building: EntityDef, weights: ReadonlyMap<Entity
   }
   for (const tech of frame.techs) {
     const unique = frame.uniqueTechs.has(tech.id);
-    const validHost = tech.researchedAtIds.includes(building.id) || (unique && building.tags.includes('castle'));
+    const validHost = tech.researchedAtIds.includes(building.id) || (unique && building.tags.includes('castle') &&
+      tech.researchedAtIds.every(id => frame.disabled.has(id)));
     if (!validHost || frame.researched.has(tech.id) || pending?.has(tech.id) ||
         (tech.exclusiveGroup && reservedGroups.has(tech.exclusiveGroup)) ||
         AGE_ORDER.indexOf(tech.age) > rank || !tech.requiresTechIds.every(id => frame.researched.has(id))) continue;

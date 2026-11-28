@@ -3,7 +3,8 @@ import { resourceKeys, type AIFrame } from './ai-context.js';
 import { boomingWorkerGoal } from './macro-expansion.js';
 import type { ScoutMemory } from './scout-memory.js';
 import type { Posture } from './strategic-posture.js';
-import { breaksBuildings } from './siege-support.js';
+import { breaksBuildings, effectiveBurst } from './siege-support.js';
+import { alliedArms, allyCoverBonus } from './ally-reports.js';
 
 export function trainedUnits(building: EntityDef, frame: AIFrame): EntityDef[] {
   if (frame.disabled.has(building.id)) return [];
@@ -37,7 +38,10 @@ function efficiencyBonus(unit: EntityDef, base: EntityDef): number {
 
 /** Support the main line with troops suited to the observed engagement and current war chest. */
 function fieldRoles(frame: AIFrame, opponents: readonly EntityDef[], fortified: boolean, siegeGoal: number) {
-  const archers = opponents.filter(e => e.tags.includes('archer')).length;
+  const bows = new Map<EntityDef, number>();
+  for (const enemy of opponents) if (enemy.tags.includes('archer') && enemy.combat?.weapons.length)
+    bows.set(enemy, (bows.get(enemy) ?? 0) + 1);
+  const archers = [...bows.values()].reduce((n, count) => n + count, 0);
   const bowLine = archers >= 3 && archers * 2 >= opponents.length;
   const infantry = opponents.filter(e => e.tags.includes('infantry')).length;
   const infantryLine = infantry >= 3 && infantry * 2 >= opponents.length;
@@ -53,6 +57,21 @@ function fieldRoles(frame: AIFrame, opponents: readonly EntityDef[], fortified: 
     const pike = tags.includes('anti_cavalry'), rider = tags.includes('light_cavalry');
     const levy = price?.gold === 0 && (pike || rider);
     const shield = tags.includes('infantry') && (unit.health?.armorByClass.pierce ?? 0) >= 4;
+    // Extra armor stops buying survival once ordinary arrows reach minimum damage.
+    // Compare damage over the screen's life, paid resources and occupied training time.
+    let shieldValue = 0;
+    if (shield && bowLine && unit.health && price && frame.rules.microDepth >= 2) {
+      const own = weapons[0]!;
+      const bill = resourceKeys.reduce((sum, key) => sum + price[key], 0);
+      for (const [bowman, count] of bows) {
+        const bow = bowman.combat!.weapons[0]!;
+        const incoming = effectiveBurst(bowman, unit);
+        const outgoing = effectiveBurst(unit, bowman);
+        const volleys = Math.ceil(unit.health.maxHp / incoming);
+        shieldValue += count * Math.trunc(volleys * bow.reloadTicks * outgoing / own.reloadTicks);
+      }
+      shieldValue = Math.min(60, Math.trunc(1000 * shieldValue / Math.max(1, archers * bill * unit.trainTicks)));
+    }
     const bow = !tags.includes('siege') && weapons.some(w => w.maxRangeMilli >= 8000);
     const volley = tags.includes('siege') && tags.includes('gunpowder') &&
       weapons.some(w => w.burstCount > 1 && w.maxRangeMilli > 2000);
@@ -63,7 +82,7 @@ function fieldRoles(frame: AIFrame, opponents: readonly EntityDef[], fortified: 
     const goldTight = levy && (frame.view.age === 'castle' || frame.view.age === 'imperial') &&
       frame.budget.canAfford(price) && funds.gold < price.food + price.wood &&
       3 * funds.gold < funds.food + funds.wood;
-    const raw = (needBreach && breachingGun(unit) ? 35 : 0) +
+    const raw = shieldValue + (needBreach && breachingGun(unit) ? 35 : 0) +
       (counter ? 28 + 5 * frame.rules.counterWeight : 0) + (goldTight ? 42 : 0) +
       (fireSupport ? 28 + 3 * frame.rules.counterWeight : 0);
     // Light cavalry, shield screens and batteries support a mixed field army. Their
@@ -77,12 +96,13 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
   posture: Posture, siegeGoal: number, fort: VisibleEntityView | undefined, enemySiege: boolean) {
   const { rules, view, army } = frame;
   const rank = AGE_ORDER.indexOf(view.age);
+  const allies = rules.microDepth >= 2 ? alliedArms(view) : undefined;
   // Reserve living space for the next farming generation before the last
   // few houses fill with infantry. A local attack still takes precedence.
   const farmerSlots = boomingWorkerGoal(frame, 0);
   const reserveSupply = posture !== 'defend' && view.populationCap >= 100 && frame.workers.length >= 20 &&
     frame.workers.length < farmerSlots && army.length >= view.populationCap - farmerSlots;
-  const siegeCount = reserveSupply ? army.filter(u => frame.defs.get(u.defId)?.tags.includes('siege')).length : 0;
+  const siegeCount = reserveSupply ? army.filter(u => breaksBuildings(frame.defs.get(u.defId))).length : 0;
   const counts = new Map<string, number>();
   for (const unit of army) counts.set(unit.defId, (counts.get(unit.defId) ?? 0) + 1);
   // Key presence is meaningful: zero cavalry armor still identifies a cavalry target.
@@ -110,7 +130,7 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
     let best = -Infinity;
     for (const unit of trainedUnits(def, frame)) {
       if (!unit.combat || unit.gatherer) continue;
-      if (reserveSupply && !(unit.tags.includes('siege') && siegeCount < siegeGoal)) continue;
+      if (reserveSupply && !(breaksBuildings(unit) && siegeCount < siegeGoal)) continue;
       const preference = mainTags.reduce((v, tag, index) =>
         v + (unit.tags.includes(tag) ? Math.max(5, 24 - index * 5) : 0), 0);
       const weapon = unit.combat.weapons[0];
@@ -160,6 +180,7 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
         sum + Math.min(price[k], Math.max(0, frame.budget.funds[k] - 800)), 0) : 0;
       const spendBias = Math.min(18, Math.floor(stocked / 6));
       const value = 30 + bias + (vulnerable ? -65 : elite) + siege + specialist + campaignBonus + counterPriority + role.bonus + spendBias - avoid - redundant +
+        allyCoverBonus(allies, unit) +
         (outrangesScreen ? 65 : 0) + (spike && preference && !vulnerable ? 8 : 0) +
         efficiencyBonus(unit, frame.enemyDefs.get(unit.id) ?? unit) +
         8 * AGE_ORDER.indexOf(unit.age) +

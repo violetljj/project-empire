@@ -5,7 +5,7 @@ import type { EconomyManager } from './economy-manager.js';
 import type { StrategyPlan } from './strategic-director.js';
 import { prosperityProject } from './urban-planning.js';
 import { civDistrict } from './civ-districts.js';
-import { wonderStoneReserve } from './macro-expansion.js';
+import { fieldingFirstWave, wonderStoneReserve } from './macro-expansion.js';
 
 /** Keep enough wood for the next house when the queues could fill the remaining supply.
  * A foundation already paid for contributes its future capacity. */
@@ -48,6 +48,19 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
     if (plan.militaryBuilding) base.build(frame, plan.militaryBuilding);
     return;
   }
+  // When land production is missing, continuously shaving off timber for another
+  // mill or logging camp can leave a large settlement unarmed. Buy its yard first.
+  const screen = plan.screenYard;
+  const field = economy.foodSecurity(frame);
+  if (field && (!house || frame.view.population + 1 < frame.view.populationCap) &&
+      (!screen || frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('military') &&
+        frame.defs.get(e.defId)?.production?.trainableIds.length)) &&
+      base.build(frame, field.def, field.anchor)) return;
+  if (screen?.cost && (!house || frame.view.population + 2 < frame.view.populationCap)) {
+    if (base.build(frame, screen)) return;
+    if (frame.budget.funds.wood < screen.cost.wood &&
+        frame.workers.some(w => frame.harvestJob?.(w.id) === 'wood')) return;
+  }
   const housed = house && base.build(frame, house);
   if (plan.openingIndustry?.length && !plan.threat && frame.workers.length >= 3) {
     const queued = frame.own.filter(e => (e.constructionProgress ?? 1) < 1 &&
@@ -57,7 +70,9 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
       frame.budget.canAfford(plan.advance.advanceCost) ? plan.advance.advanceCost : undefined;
     const worker = frame.workers[0] && frame.defs.get(frame.workers[0].defId);
     let started = 0;
-    for (const def of plan.openingIndustry) {
+    const signature = plan.civicProject?.def;
+    const projects = signature && signature.id === frame.uniqueBuilding ? [signature, ...plan.openingIndustry] : plan.openingIndustry;
+    for (const def of projects) {
       if (queued + started + Number(!!housed) >= capacity) break;
       if (def.cost && resourceKeys.every(k => frame.budget.funds[k] >=
           def.cost![k] + (advance?.[k] ?? 0) + (worker?.cost?.[k] ?? 0)) && base.build(frame, def)) started++;
@@ -86,12 +101,12 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
         resourceKeys.some(k => frame.budget.funds[k] < cost[k] + houseCost[k])) return false;
     if (marketReserve && def !== market && !timberCamp &&
         cost.wood > 0 && frame.budget.funds.wood < cost.wood + marketReserve) return false;
-    if (plan.siegeReserve && def !== urgentYard && !timberCamp &&
+    const center = def.production?.canAdvanceAge;
+    if (plan.expansionFund && !center && !timberCamp && def !== urgentYard && !def.resourceNode?.isFarm &&
+        !def.dropOffResources?.includes('stone') && (['wood', 'stone'] as const).some(k =>
+          cost[k] > 0 && frame.budget.funds[k] - cost[k] < plan.expansionFund![k])) return false;
+    if (plan.siegeReserve && def !== urgentYard && !timberCamp && !center &&
         resourceKeys.some(k => cost[k] && frame.budget.funds[k] < cost[k] + plan.siegeReserve![k])) return false;
-    if (plan.signatureReserve && def !== market && def !== urgentYard && !timberCamp &&
-        !def.tags.includes('house') && !def.tags.includes('castle') &&
-        resourceKeys.some(k => cost[k] > 0 && plan.signatureReserve![k] > 0 &&
-          frame.budget.funds[k] < cost[k] + plan.signatureReserve![k])) return false;
     return base.build(frame, def, additional ? civic?.anchor : anchor, innerCity);
   };
 
@@ -111,9 +126,6 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
         frame.budget.funds[k] >= wonder.cost![k] + (replacement?.[k] ?? 0) + (k === 'stone' ? stoneReserve : 0)) &&
         investment(wonder)) return;
   }
-  if (frame.rules.microDepth === 1 && frame.view.age === 'feudal' && frame.workers.length >= 12 &&
-      frame.army.length < 12 && frame.budget.funds.food >= 180 && yard?.production?.trainableIds.length &&
-      investment(yard)) return;
   const infrastructure = economy.infrastructure(frame, plan.demand);
   const project = infrastructure?.def;
   // A threatened hunt can disappear overnight. When too few villagers have a
@@ -126,7 +138,9 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
   const productiveWoodCamp = project?.tags.includes('drop_off') && project.dropOffResources?.includes('wood');
   // Timber finances the entire town. A working forest needs its camp even if
   // another drop-off was already built for berries or ore.
-  if (productiveWoodCamp && investment(project, infrastructure?.anchor)) return;
+  const firstMineCamp = frame.rules.microDepth >= 2 && project?.tags.includes('drop_off') && project.dropOffResources?.includes('gold') &&
+    !frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('drop_off') && frame.defs.get(e.defId)?.dropOffResources?.includes('gold'));
+  if ((productiveWoodCamp || firstMineCamp) && investment(project, infrastructure?.anchor)) return;
   const district = civDistrict(frame, plan);
   // Put the first field or domestic trade endpoint to work before buying another TC.
   // Further fields compete with expansion and defense normally.
@@ -139,6 +153,8 @@ export function developSettlement(frame: AIFrame, plan: StrategyPlan, economy: E
   if (civic?.capitalWork && investment(civic.def, civic.anchor)) return;
   if (district && !district.activatesHub && investment(district.def, district.anchor)) return;
   if (civic && (civic.def.id === frame.uniqueBuilding || plan.posture === 'sacred') && investment(civic.def, civic.anchor)) return;
+  if (fieldingFirstWave(frame) && frame.workers.length >= 12 && yard?.production?.trainableIds.length &&
+      investment(yard)) return;
 
   const worker = frame.workers[0] && frame.defs.get(frame.workers[0].defId);
   const emergencyFood = project?.resourceNode?.isFarm && frame.budget.funds.food < 2 * (worker?.cost?.food ?? 0);

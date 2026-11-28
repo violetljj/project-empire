@@ -290,6 +290,10 @@ describe('M8B building auras', () => {
 });
 
 it('plans each civilization’s own signature building from its declared early roster', () => {
+  // The funded opening can put all twelve villagers on ordinary buildings first.
+  // Allow one opening yard its solo construction time, then two decisions to reassign its crew.
+  const yardWork = Math.max(definition('stable').buildTicks, definition('archery_range').buildTicks);
+  const budget = Math.ceil(yardWork / gatherer.buildPowerPerTick) + 2 * DIFFICULTIES.hard.cadence;
   for (const civ of registry.civilizations.values()) {
     const sim = field([civ.id]);
     const ai = new StarterAIController('hard', registry);
@@ -298,7 +302,7 @@ it('plans each civilization’s own signature building from its declared early r
     for (let i = 0; i < 12; i++) sim.spawnEntityAtTile('villager', 0, 7 + i % 4, 9 + Math.floor(i / 4), true);
     sim.step([{ type: 'debug_set_age', playerId: 0, age: 'feudal' }]);
     const built = new Set<string>();
-    for (let i = 0; i < 12 * DIFFICULTIES.hard.cadence && !built.has(civ.uniqueBuildingId!); i++) {
+    for (let i = 0; i < budget && !built.has(civ.uniqueBuildingId!); i++) {
       const commands = sim.tick % DIFFICULTIES.hard.cadence === 0 ? ai.decide(sim.getPlayerView(0)) : [];
       for (const cmd of commands) {
         if (cmd.type === 'build') built.add(cmd.buildingDefId);

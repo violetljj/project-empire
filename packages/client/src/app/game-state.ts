@@ -1,5 +1,5 @@
 import type { Vector3 } from 'three';
-import { MILLI_TILE, type CivilizationDef, type EntityDef, type EntityId, type EntityRenderState, type FlareIntent, type MapDocument, type PlayerHudState, type SimCommand } from '@empire/contracts';
+import { MILLI_TILE, type CivilizationDef, type ContentPack, type EntityDef, type EntityId, type EntityRenderState, type FlareIntent, type MapDocument, type PlayerHudState, type SimCommand } from '@empire/contracts';
 import type { LockstepClient } from '../net/lockstep-client.js';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { AssetManager } from '../assets/asset-manager.js';
@@ -10,7 +10,25 @@ import type { MinimapRenderer } from '../render/minimap.js';
 import type { WorldRenderer, HoverBadgeInfo } from '../render/world-renderer.js';
 import type { ClientBattleSnapshot, ClientToWorkerMsg } from '../worker/sim.worker.js';
 
-export const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+const baseRegistry = new ContentRegistry([BASE_CONTENT_PACK]);
+let activeRegistry = baseRegistry;
+const registryMethods = new Map<PropertyKey, unknown>();
+
+// Panels and renderers keep this reference across sessions. Their lookups must
+// follow the active simulation's content when an old save is resumed.
+export const registry = new Proxy(baseRegistry, {
+  get(_target, key) {
+    const value: unknown = Reflect.get(activeRegistry, key);
+    if (typeof value !== 'function') return value;
+    if (!registryMethods.has(key)) registryMethods.set(key, value.bind(activeRegistry));
+    return registryMethods.get(key);
+  },
+});
+
+export function setSessionContent(pack?: ContentPack): void {
+  activeRegistry = pack ? new ContentRegistry([pack]) : baseRegistry;
+  registryMethods.clear();
+}
 export const assets = new AssetManager(registry);
 export const sound = new SoundEngine();
 (import.meta as ImportMeta & { hot?: { dispose(cb: () => void): void } }).hot?.dispose(() => sound.dispose());

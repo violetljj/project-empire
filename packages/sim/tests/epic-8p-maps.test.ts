@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { GAIA_PLAYER_ID, type MapDocument, type MapEntityPlacement } from '@empire/contracts';
+import { bridgeTileBounds, GAIA_PLAYER_ID, type MapDocument, type MapEntityPlacement } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { generateStarterMap } from '../src/mapgen/starter-map.js';
 
@@ -22,6 +22,11 @@ function audit(map: MapDocument) {
     direction === 0 ? tile >= width : direction === 1 ? tile % width !== width - 1 :
       direction === 2 ? tile < area - width : tile % width !== 0;
   const open = Uint8Array.from(terrain, t => Number(t !== 'deep_water'));
+  const deck = new Uint8Array(area);
+  for (const b of map.bridges ?? []) {
+    const { minX, maxX, minY, maxY } = bridgeTileBounds(b);
+    for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) deck[index(x,y)] = open[index(x,y)] = 1;
+  }
   const occupied = new Uint8Array(area);
   const deposits = new Map<number, { kind: string; yield: number }>();
   const objectives = placements.filter(p => objectiveIds.includes(p.defId));
@@ -53,7 +58,7 @@ function audit(map: MapDocument) {
       kind: node.resourceType === 'wood' ? 'wood' : p.defId, yield: node.initialAmount,
     });
   }
-  const roadTile = (i: number) => terrain[i] === 'dirt' || terrain[i] === 'shallow_water';
+  const roadTile = (i: number) => terrain[i] === 'dirt' || terrain[i] === 'shallow_water' || deck[i] === 1;
   const queue = new Int32Array(area);
   function flood(seeds: number[], roadsOnly: boolean) {
     const seen = new Uint8Array(area);

@@ -8,24 +8,28 @@ export function boomingWorkerGoal(frame: AIFrame, openingGoal: number): number {
   return Math.max(openingGoal, Math.floor(frame.view.populationCap * share / 100));
 }
 
-export function expansionCenter(frame: AIFrame, nextAgeCost?: ResourceBundle): EntityDef | undefined {
+/** Publish the next TC's bill to the gather planner even before the final stone delivery. */
+export function expansionGoal(frame: AIFrame, nextAgeCost?: ResourceBundle): EntityDef | undefined {
   const { view, workers, home } = frame;
   if (!home || workers.length === 0 || !frame.rules.microDepth || view.age === 'dark') return;
   const center = frame.buildings.find(d => d.production?.canAdvanceAge);
-  if (!center?.cost || !frame.budget.canAfford(center.cost)) return;
+  if (!center?.cost) return;
   const centers = frame.own.filter(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
-  if (!centers.length || centers.some(e => (e.constructionProgress ?? 1) < 1)) return;
+  if (!centers.length) return;
   if (view.visibleEnemies.some(e => frame.enemyDefs.get(e.defId)?.combat &&
       (e.x - home.x) ** 2 + (e.y - home.y) ** 2 <= 10_000 ** 2)) return;
   const cost = center.cost;
   const cash = frame.budget.funds, food = frame.defs.get(workers[0]!.defId)?.cost?.food ?? 0;
   const liquid = cash.food >= food * 8 && cash.wood >= cost.wood * 2;
+  const sites = centers.filter(e => (e.constructionProgress ?? 1) < 1).length;
+  if (sites && (sites >= 2 || view.age === 'feudal' || frame.rules.microDepth < 2 || !liquid ||
+      !frame.budget.canAfford(cost) || workers.filter(w => w.action !== 'building').length < 12)) return;
   let capacity = 2;
   if (view.age !== 'feudal') {
     if (workers.length >= (liquid ? 17 : 34)) capacity = 4;
     else if (workers.length >= (liquid ? 11 : 21)) capacity = 3;
   }
-  if (centers.length >= capacity || cash.food < food * centers.length) return;
+  if (centers.length >= capacity) return;
   if (view.age === 'feudal') {
     const treaty = (view.treatyRemainingTicks ?? 0) > 30 * SIM_TPS;
     if (treaty && workers.length >= 8 && resourceKeys.every(k => cash[k] >=
@@ -37,6 +41,22 @@ export function expansionCenter(frame: AIFrame, nextAgeCost?: ResourceBundle): E
         resourceKeys.some(k => cash[k] - cost[k] < nextAgeCost[k])) return;
   }
   return center;
+}
+
+export function expansionCenter(frame: AIFrame, nextAgeCost?: ResourceBundle): EntityDef | undefined {
+  const goal = expansionGoal(frame, nextAgeCost);
+  return goal?.cost && frame.budget.canAfford(goal.cost) ? goal : undefined;
+}
+
+/** A screened Castle town can accumulate its TC timber while food/gold troops keep training. */
+export function expansionFund(frame: AIFrame, center?: EntityDef): ResourceBundle | undefined {
+  if (!center?.cost || frame.rules.microDepth < 2 || frame.view.age === 'feudal' ||
+      frame.workers.length < 16 || frame.army.length < 6) return;
+  const centers = frame.own.filter(e => frame.defs.get(e.defId)?.production?.canAdvanceAge).length;
+  if (centers >= 3 || frame.budget.funds.stone * 2 < center.cost.stone) return;
+  const logging = frame.workers.some(w => frame.harvestJob?.(w.id) === 'wood');
+  if (!logging && frame.budget.funds.wood < center.cost.wood) return;
+  return center.cost;
 }
 
 /** PlayerView omits queues. Only count this seat's own paid military orders. */
@@ -83,7 +103,7 @@ export function wonderStoneReserve(frame: AIFrame): number {
 }
 
 export function fieldingFirstWave(frame: AIFrame): boolean {
-  if (frame.rules.microDepth !== 1 || frame.view.age !== 'feudal' || frame.workers.length < 10 || frame.army.length >= 14) return false;
+  if (!frame.rules.microDepth || frame.view.age === 'dark' || frame.workers.length < 10) return false;
   const lines = frame.own.filter(e => frame.defs.get(e.defId)?.production?.trainableIds.some(id => {
     const unit = frame.defs.get(id);
     return unit?.combat && !unit.gatherer;
@@ -106,7 +126,7 @@ export function extraMilitaryProducer(frame: AIFrame, ranked: readonly { def: En
   const target = broadEconomy ? Math.min(14, Math.max(6, Math.ceil(frame.workers.length / 6))) :
     Math.min(4, Math.max(fieldingFirstWave(frame) ? 2 : rank, Math.floor(frame.workers.length / 8)));
   if (!existing.length || existing.some(e => (e.constructionProgress ?? 1) < 1)) return;
-  if (stock.food < 150 && stock.gold < 600) return;
+  if (existing.length >= 2 && stock.food < 150 && stock.gold < 600) return;
   // A second siege line can maintain a battery while the main yards replace its escort.
   if (broadEconomy && frame.army.length >= 30 && stock.wood >= 450 && stock.gold >= 400) {
     const workshop = ranked.find(p => p.def.tags.includes('siege_production') && !frame.uniqueBuildings.has(p.def.id) &&
@@ -114,6 +134,10 @@ export function extraMilitaryProducer(frame: AIFrame, ranked: readonly { def: En
     if (workshop && frame.own.filter(e => e.defId === workshop.def.id).length < 2) return workshop.def;
   }
   if (existing.length >= target) return;
-  return lines.find(p => p.def.cost && !frame.uniqueBuildings.has(p.def.id) &&
-    frame.budget.canAfford(p.def.cost))?.def;
+  const viable = lines.filter(p => p.def.cost && !frame.uniqueBuildings.has(p.def.id) &&
+    frame.budget.canAfford(p.def.cost));
+  // Add a complementary line when two yards have similar matchups. A major counter still wins
+  // the slot, and an already-proven producer can be duplicated once its queues are saturated.
+  const duplicates = (def: EntityDef) => existing.filter(e => e.defId === def.id).length;
+  return viable.sort((a, b) => (b.value - 12 * duplicates(b.def)) - (a.value - 12 * duplicates(a.def)))[0]?.def;
 }

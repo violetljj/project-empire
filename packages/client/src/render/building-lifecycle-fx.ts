@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { isModelMesh } from '../assets/model-nodes.js';
 import type { PlacementRule } from './build-placement.js';
 import { dockDeckLevel, fitBuildingFootprint } from './building-footprint.js';
 import { FoundationSediment } from './foundation-sediment.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import type { EntityRenderState } from '@empire/contracts';
-import type { FogSubject } from './scenery-fog.js';
+import type { FogSubject, SceneryFog } from './scenery-fog.js';
 import type { AssetManager } from '../assets/asset-manager.js';
 import type { EntitySurface } from './entity-death-fx.js';
 import type { TerrainRig } from './terrain-builder.js';
@@ -125,30 +126,90 @@ function conformFootprint(root: THREE.Group, model: THREE.Group, width: number, 
 /** Shared per battlefield. Cache UVs by footprint and course count, never by world position. */
 export interface BuildingBase { x: number; z: number; halfX: number; halfZ: number; blend: boolean; platformY?: number }
 
-// The ground plate and roof frequently share one GLB primitive. Measure vertices at the foot.
-function measureFoot(model: THREE.Group, base: BuildingBase, floor: number): void {
-  const box = new THREE.Box3(), foot = new THREE.Box3(), p = new THREE.Vector3();
-  model.updateWorldMatrix(true, true);
-  model.traverse(mesh => {
-    if (!(mesh instanceof THREE.Mesh)) return;
-    const geo = mesh.geometry;
-    if (!geo.boundingBox) geo.computeBoundingBox();
-    if (box.copy(geo.boundingBox!).applyMatrix4(mesh.matrixWorld).min.y > floor + .11) return;
-    const xyz = geo.getAttribute('position');
-    for (let i = 0; i < xyz.count; i++) {
-      p.fromBufferAttribute(xyz, i).applyMatrix4(mesh.matrixWorld);
-      if (p.y <= floor + .11) foot.expandByPoint(p);
+// Buildings which use sediment stand upright (fields follow the slope separately).
+// Keep each column's lowest vertex; roofs sharing the GLB primitive cannot widen
+// the contact patch. The convex outline gives exact world bounds at any yaw.
+class FootProfile {
+  private readonly columns: THREE.Vector3[];
+  private readonly outlines = new Map<number, THREE.Vector3[]>();
+  private readonly levels: number[];
+
+  constructor(model: THREE.Group, readonly ceiling: number) {
+    const columns = new Map<number, Map<number, THREE.Vector3>>();
+    const relative = new THREE.Matrix4(), bounds = new THREE.Box3(), p = new THREE.Vector3();
+    const inverse = model.matrixWorld.clone().invert();
+    model.traverse(mesh => {
+      if (!isModelMesh(mesh) || mesh.name === 'BuildingShadowProxy') return;
+      relative.multiplyMatrices(inverse, mesh.matrixWorld);
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      if (bounds.copy(mesh.geometry.boundingBox!).applyMatrix4(relative).min.y > ceiling) return;
+      const xyz = mesh.geometry.getAttribute('position');
+      for (let i = 0; i < xyz.count; i++) {
+        p.fromBufferAttribute(xyz, i).applyMatrix4(relative);
+        if (p.y > ceiling) continue;
+        let row = columns.get(p.x);
+        if (!row) columns.set(p.x, row = new Map());
+        const prior = row.get(p.z);
+        if (!prior) row.set(p.z, p.clone());
+        else if (p.y < prior.y) prior.y = p.y;
+      }
+    });
+    this.columns = Array.from(columns.values()).flatMap(row => Array.from(row.values())).sort((a,b) => a.x-b.x || a.z-b.z);
+    this.levels = [...new Set(this.columns.map(p => p.y))].sort((a,b) => a-b);
+  }
+
+  outline(cut: number): THREE.Vector3[] {
+    let lo = 0, hi = this.levels.length;
+    while (lo < hi) {
+      const mid = (lo+hi) >>> 1;
+      if (this.levels[mid]! <= cut) lo = mid+1; else hi = mid;
     }
-  });
-  if (foot.isEmpty() || foot.max.x - foot.min.x < .1 || foot.max.z - foot.min.z < .1) return;
-  base.x = (foot.min.x + foot.max.x) / 2;
-  base.z = (foot.min.z + foot.max.z) / 2;
-  base.halfX = (foot.max.x - foot.min.x) / 2;
-  base.halfZ = (foot.max.z - foot.min.z) / 2;
+    const prior = this.outlines.get(lo);
+    if (prior) return prior;
+    const lower: THREE.Vector3[] = [], upper: THREE.Vector3[] = [];
+    const push = (half: THREE.Vector3[], p: THREE.Vector3, side: number) => {
+      while (half.length >= 2) {
+        const a = half[half.length-2]!, b = half[half.length-1]!;
+        if (side * ((b.x-a.x)*(p.z-a.z) - (b.z-a.z)*(p.x-a.x)) > 0) break;
+        half.pop();
+      }
+      half.push(p);
+    };
+    for (const p of this.columns) if (p.y <= cut) { push(lower,p,1); push(upper,p,-1); }
+    const result = lower.concat(upper.slice(1,-1));
+    this.outlines.set(lo,result);
+    return result;
+  }
 }
 
 export class BuildingFoundations {
   private readonly sediment = new FoundationSediment();
+  private readonly feet = new Map<string, FootProfile>();
+  private readonly footPoint = new THREE.Vector3();
+  private readonly footBounds = new THREE.Box3();
+
+  prewarm(fog: SceneryFog, terrain: TerrainRig, compile: (model: THREE.Object3D, clipped: boolean) => void): void {
+    this.sediment.prewarm(fog, terrain, compile);
+  }
+
+  private measureFoot(model: THREE.Group, base: BuildingBase, floor: number): void {
+    model.updateWorldMatrix(true, false);
+    const id: string | undefined = model.userData.assetModelId;
+    const matrix = model.matrixWorld, m = matrix.elements;
+    const cut = (floor + .11 - m[13]) / m[5];
+    let profile = id ? this.feet.get(id) : undefined;
+    if (!profile || cut > profile.ceiling) {
+      model.updateWorldMatrix(false, true);
+      profile = new FootProfile(model, Math.max(.25, 2*cut));
+      if (id) this.feet.set(id, profile);
+    }
+    const foot = this.footBounds.makeEmpty();
+    for (const p of profile.outline(cut))
+      foot.expandByPoint(this.footPoint.copy(p).applyMatrix4(matrix));
+    if (foot.max.x-foot.min.x < .1 || foot.max.z-foot.min.z < .1) return;
+    base.x = (foot.min.x+foot.max.x)/2; base.z = (foot.min.z+foot.max.z)/2;
+    base.halfX = (foot.max.x-foot.min.x)/2; base.halfZ = (foot.max.z-foot.min.z)/2;
+  }
 
   blend(fog: FogSubject, base: BuildingBase, floor: number, terrain: TerrainRig): void {
     if (base.blend) this.sediment.apply(fog, floor, terrain);
@@ -191,7 +252,7 @@ export class BuildingFoundations {
     }
 
     if (!height) {
-      if (base.blend) measureFoot(model, base, root.position.y);
+      if (base.blend) this.measureFoot(model, base, root.position.y);
       return { group: model, base };
     }
     const capHeight = 0.065, wallHeight = height - capHeight;
@@ -213,6 +274,7 @@ export class BuildingFoundations {
 
   dispose(): void {
     this.sediment.dispose();
+    this.feet.clear();
     for (const resource of [this.stone, this.coping, this.texture, ...this.walls.values()]) resource.dispose();
     this.walls.clear();
   }

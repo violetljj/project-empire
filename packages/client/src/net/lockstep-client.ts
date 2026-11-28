@@ -1,7 +1,10 @@
 import {
-  LOCKSTEP_PIPELINE_DEPTH, LOCKSTEP_PROTOCOL_VERSION, SIM_TICK_MS, ServerNetMessageSchema,
+  LOCKSTEP_PIPELINE_DEPTH, LOCKSTEP_PROTOCOL_VERSION, REPLAY_SIMULATION_VERSION, SIM_TICK_MS, ServerNetMessageSchema,
   type ClientNetMessage, type NetRoomState, type ServerNetMessage, type SimCommand,
 } from '@empire/contracts';
+
+declare const __EMPIRE_SIMULATION_BUILD__: string;
+const simulationBuild = typeof __EMPIRE_SIMULATION_BUILD__ === 'string' ? __EMPIRE_SIMULATION_BUILD__ : REPLAY_SIMULATION_VERSION;
 
 interface LockstepEvents {
   onMessage(message: ServerNetMessage): void;
@@ -81,6 +84,10 @@ export class LockstepClient {
           fail('房间服消息格式不兼容，请确认双方游戏版本一致。', false);
           return;
         }
+        if (message.type === 'welcome' && message.protocolVersion !== LOCKSTEP_PROTOCOL_VERSION) {
+          fail('房间服协议版本不一致，请同步游戏版本。', false);
+          return;
+        }
         this.receive(message);
       };
     });
@@ -89,7 +96,7 @@ export class LockstepClient {
   send(message: ClientNetMessage): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
     if (message.type === 'create_room' || message.type === 'join_room' || message.type === 'reconnect_room') {
-      message = { ...message, protocolVersion: message.protocolVersion ?? LOCKSTEP_PROTOCOL_VERSION };
+      message = { ...message, protocolVersion: LOCKSTEP_PROTOCOL_VERSION, simulationBuild };
     }
     this.socket.send(JSON.stringify(message));
     return true;

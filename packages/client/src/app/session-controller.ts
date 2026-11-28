@@ -4,6 +4,7 @@ import { SnapshotAudio } from '../audio/snapshot-audio.js';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { MinimapRenderer } from '../render/minimap.js';
 import { WorldRenderer } from '../render/world-renderer.js';
+import { recordSnapshotDuration } from '../render/perf-governor.js';
 import { DevDrawer } from '../ui/dev-drawer.js';
 import { AdvisorGuide } from '../ui/advisor-guide.js';
 import { closeAgeBranchModal } from '../ui/age-branch-modal.js';
@@ -22,8 +23,8 @@ import { HomeScreen } from '../ui/home-screen.js';
 import { LoadingCurtain, type SessionInit } from '../ui/loading-curtain.js';
 import { mountSettingsMenu } from '../ui/settings-menu.js';
 import { TechTreeModal } from '../ui/tech-tree-modal.js';
-import type { ClientToWorkerMsg, WorkerToClientMsg } from '../worker/sim.worker.js';
-import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, playSelectionSound, registry, sendCommand, setAttackMoveMode, setFlareMode, showAgeBanner, showToast, sound, updateBootProgress } from './game-state.js';
+import type { ClientToWorkerMsg, SnapshotEffects, SnapshotPacket, WorkerToClientMsg } from '../worker/sim.worker.js';
+import { assets, canvas, dismissBootSplash, game, minimapCanvas, placeMapFlare, playSelectionSound, registry, sendCommand, setAttackMoveMode, setFlareMode, setSessionContent, showAgeBanner, showToast, sound, updateBootProgress } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
 import { invalidateCommands, resetHudForSession, updateHud } from './hud-controller.js';
 import { advanceWallConstruction, resetBattlefieldInput } from './input-controller.js';
@@ -135,7 +136,58 @@ function debugOverlaysEnabled(options: ReturnType<DevDrawer['getOverlayOptions']
   return options.showWaypoints || options.showRanges || options.showGrid || options.showCursor;
 }
 
+/** Coalesce state at paint time. Keep the wire baseline current even while the world loads. */
+export class SnapshotFrames {
+  baseline: RenderSnapshot['entities'] = [];
+  private frame = 0;
+  private ready = false;
+  private rebuild = false;
+  private pending?: SnapshotPacket;
+  private readonly effects: SnapshotEffects[] = [];
+  constructor(private readonly present: (msg: SnapshotPacket, rebuild: boolean) => void, private readonly consumed?: (sequence: number) => void) {}
+  start(): void { this.ready = true; this.schedule(); }
+  cancel(): void { cancelAnimationFrame(this.frame); }
+  receive(msg: SnapshotPacket): void {
+    if (msg.discontinuity || msg.resetView) { this.rebuild = true; this.pending = undefined; this.effects.length = 0; }
+    if (this.pending) { this.effects.push(this.pending.snapshot); msg.analytics ??= this.pending.analytics; }
+    if (msg.priorEffects) for (const f of msg.priorEffects) this.effects.push(f);
+    if (msg.entitySlots) {
+      const changed = msg.snapshot.entities, slots = msg.entitySlots;
+      const entities = new Array<RenderSnapshot['entities'][number]>(slots.length);
+      let next = 0;
+      for (let i = 0; i < slots.length; i++) entities[i] = slots[i] ? this.baseline[slots[i]! - 1]! : changed[next++]!;
+      msg.snapshot.entities = entities;
+    }
+    this.baseline = msg.snapshot.entities;
+    this.pending = msg;
+    this.schedule();
+  }
+  private schedule(): void {
+    if (!this.ready || !this.pending || this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      const started = performance.now();
+      const msg = this.pending!, snap = msg.snapshot, effects = this.effects;
+      this.pending = undefined;
+      if (effects.length) {
+        effects.push(snap);
+        snap.events = effects.flatMap(f => f.events);
+        if (effects.some(f => f.muzzleFlashes?.length)) snap.muzzleFlashes = effects.flatMap(f => f.muzzleFlashes ?? []);
+        if (effects.some(f => f.artilleryImpacts?.length)) snap.artilleryImpacts = effects.flatMap(f => f.artilleryImpacts ?? []);
+        for (const f of effects) if (f.detonatedIds) for (const id of f.detonatedIds) (snap.detonatedIds ??= new Set()).add(id);
+        effects.length = 0;
+      }
+      try { this.present(msg, this.rebuild); } finally {
+        this.rebuild = false;
+        recordSnapshotDuration(performance.now() - started);
+        if (msg.sequence !== undefined) this.consumed?.(msg.sequence);
+      }
+    });
+  }
+}
+
 export class SessionController {
+  private snapshotFrames?: SnapshotFrames;
   readonly underAttack = new UnderAttackTracker();
   private readonly advisor = new AdvisorGuide(game, registry);
   private currentMatchConfig = restoreSkirmishConfig(registry);
@@ -474,6 +526,9 @@ export class SessionController {
   }
 
   private resetSession(): void {
+    setSessionContent();
+    this.snapshotFrames?.cancel();
+    this.snapshotFrames = undefined;
     this.advisor.reset();
     this.playback = undefined;
     this.resumeSpeed = this.currentSpeed = 1;
@@ -545,6 +600,7 @@ export class SessionController {
     try {
       worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module' });
       game.worker = worker;
+      worker.postMessage({ type: 'enable_frame_sync' } satisfies ClientToWorkerMsg);
       worker.postMessage(initMsg);
       curtain?.requested();
     } catch (error) {
@@ -552,12 +608,11 @@ export class SessionController {
       return;
     }
     worker.onerror = event => { if (worker === game.worker) fail(event.message); };
-    let worldReady = false;
-    let deferredSnapshot: Extract<WorkerToClientMsg, { type: 'snapshot' }> | null = null;
-    const applySnapshot = (msg: Extract<WorkerToClientMsg, { type: 'snapshot' }>) => {
+    const frames = this.snapshotFrames = new SnapshotFrames((msg, rebuild) => {
+      if (worker !== game.worker) return;
       // A catch-up Worker posts its ready state and a discontinuity at the same tick.
       const sameRestoredTick = reconnect && msg.snapshot.tick === game.latestSnapshot?.tick;
-      if ((msg.discontinuity && !sameRestoredTick) || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
+      if ((rebuild && !sameRestoredTick) || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
         this.rebuildObserverView(msg.snapshot);
       }
       if (!game.matchEnded) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera,
@@ -574,7 +629,7 @@ export class SessionController {
       this.scoreboard.sync(msg.snapshot);
       this.production.sync(msg.snapshot);
       updateHud();
-    };
+    }, sequence => worker.postMessage({ type: 'snapshot_consumed', sequence } satisfies ClientToWorkerMsg));
     worker.onmessage = ({ data: msg }: MessageEvent<WorkerToClientMsg>) => {
       if (worker !== game.worker) return;
       switch (msg.type) {
@@ -585,6 +640,8 @@ export class SessionController {
           showRestoreProgress(this.curtain, msg.done, msg.total);
           break;
         case 'ready': {
+          if (msg.legacyContentPack) setSessionContent(msg.legacyContentPack);
+          frames.baseline = msg.snapshot.entities;
           curtain?.rendering(msg.map, msg.snapshot, game.localPlayerId);
           const styles = new Set<ArchStyleId>();
           for (const p of msg.snapshot.players) {
@@ -606,12 +663,7 @@ export class SessionController {
               this.presentView();
               resetHudForSession();
               this.onReady(msg, label, previousView, restore);
-              worldReady = true;
-              if (deferredSnapshot) {
-                const pending = deferredSnapshot;
-                deferredSnapshot = null;
-                applySnapshot(pending);
-              }
+              frames.start();
               curtain?.reveal();
             } catch (error) { fail(String(error), true); }
           }, error => {
@@ -620,27 +672,17 @@ export class SessionController {
           break;
         }
         case 'snapshot':
-          if (!worldReady) {
-            deferredSnapshot = msg;
-            break;
-          }
-          applySnapshot(msg);
-          break;
+          return frames.receive(msg);
         case 'replay':
-          this.recordings.receive(msg.replay, msg.requestId);
-          break;
+          return this.recordings.receive(msg.replay, msg.requestId);
         case 'lockstep_catchup':
-          this.online.catchUp(msg.done, msg.total);
-          break;
+          return this.online.catchUp(msg.done, msg.total);
         case 'hash_report':
-          game.network?.send(msg);
-          break;
+          return game.network?.send(msg);
         case 'analytics':
-          this.postmatchModal.setAnalytics(msg.analytics);
-          break;
+          return this.postmatchModal.setAnalytics(msg.analytics);
         case 'error':
-          fail(msg.message);
-          break;
+          return fail(msg.message);
       }
     };
   }

@@ -1,4 +1,4 @@
-import { MILLI_TILE, PassabilityDomain, type EntityDef, type MapDocument, type TerrainType, type Vec2i } from '@empire/contracts';
+import { bridgeTileBounds, MILLI_TILE, PassabilityDomain, type EntityDef, type MapDocument, type TerrainType, type Vec2i } from '@empire/contracts';
 import { clampInt, milliToTile, tileToMilliCenter } from '@empire/math';
 import { HpaPathfinder, CHUNK_SIZE } from './hpa-pathfinder.js';
 import { terrainPassability, winterCrossings } from './winter-crossings.js';
@@ -15,6 +15,7 @@ export class NavGrid {
 
   private readonly terrainMask: Uint8Array;
   private readonly terrain: readonly TerrainType[];
+  private readonly bridgeRoutes: boolean;
   private bridges?: Uint16Array;
   private ice?: ReturnType<typeof winterCrossings>;
   /** Four terrain-domain nibbles per anchor: NW, NE, SW, SE. Blocked cells are zero. */
@@ -36,6 +37,8 @@ export class NavGrid {
     this.height = map.height;
     this.elevation = map.elevation;
     this.terrain = map.terrain;
+    // Recorded orders on pre-bridge maps must still choose their original shore approaches.
+    this.bridgeRoutes = map.bridges !== undefined;
     const total = this.width * this.height;
     this.terrainMask = new Uint8Array(total);
     this.openQuads = new Uint16Array(total);
@@ -68,6 +71,10 @@ export class NavGrid {
         this.openQuads[tile] = quad;
       }
     }
+    for (const bridge of map.bridges ?? []) {
+      const { minX, maxX, minY, maxY } = bridgeTileBounds(bridge);
+      this.stampBridge(minX, minY, maxX - minX + 1, maxY - minY + 1);
+    }
     this.pathfinder = new HpaPathfinder(this);
   }
 
@@ -81,6 +88,20 @@ export class NavGrid {
 
   isUnfrozenShallows(tile: number): boolean {
     return !this.waterFrozen && this.terrainMask[tile] === PassabilityDomain.SHALLOW;
+  }
+
+  isBridgeTile(tile: number): boolean {
+    return !!this.bridges?.[tile];
+  }
+
+  /** Uncosted shortcuts may use the deck or ice, but may not erase a chosen detour around a ford. */
+  shortcutMask(mask: number): number {
+    return this.bridgeRoutes && this.hasShallows && !this.waterFrozen && (mask & PassabilityDomain.LAND) && !(mask & PassabilityDomain.AIR)
+      ? mask & ~PassabilityDomain.SHALLOW : mask;
+  }
+
+  hasShallowsInChunk(cx: number, cy: number): boolean {
+    return !!(this.chunkTerrain[cy * this.chunkColumns + cx]! & PassabilityDomain.SHALLOW);
   }
 
   isWinterIce(tile: number): boolean {
@@ -294,6 +315,7 @@ export class NavGrid {
         const x = tileX + dx, y = tileY + dy;
         if (!this.isWalkable(x, y, mask)) return false;
         const index = this.index(x, y);
+        if (this.bridgeRoutes && this.isBridgeTile(index)) return false;
         if (this.waterFrozen && !coastal && this.isWinterIce(index)) return false;
         const height = this.elevation[index]!;
         lowest = Math.min(lowest, height);

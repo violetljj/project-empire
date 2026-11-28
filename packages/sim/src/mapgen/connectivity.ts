@@ -20,7 +20,7 @@ function adjacent(i: number, width: number, count: number, visit: (n: number) =>
 }
 
 function walkable(board: RmsBoard, i: number): boolean {
-  return !board.blocked[i] && board.map.terrain[i] !== 'deep_water';
+  return !board.blocked[i] && (board.map.terrain[i] !== 'deep_water' || board.bridgeDeck[i] === 1);
 }
 
 function reachable(board: RmsBoard, start: number): Uint8Array {
@@ -379,7 +379,7 @@ export function ensureConnectivity(board: RmsBoard): void {
       let hard = false;
       brush(i, width, n => {
         if (board.protected[n] && board.blocked[n]) hard = true;
-        else if (terrain[n] === 'deep_water') {
+        else if (terrain[n] === 'deep_water' && !board.bridgeDeck[n]) {
           if (board.template.biome === 'riverlands') hard = true; // Only the template may author a ford.
           else cost += 32_768;
         }
@@ -508,7 +508,7 @@ export function ensureConnectivity(board: RmsBoard): void {
       board.clear(i % width, Math.floor(i / width));
     }
     board.woodland[i] = 0;
-    if (terrain[i] === 'deep_water') terrain[i] = 'shallow_water';
+    if (terrain[i] === 'deep_water' && !board.bridgeDeck[i]) terrain[i] = 'shallow_water';
   }
   // Removing trees on level ground opens a route without changing any elevation.
   // Only roads that introduced a steep edge need the full terrain grading pass.

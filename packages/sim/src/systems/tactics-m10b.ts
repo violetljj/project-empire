@@ -209,7 +209,8 @@ export function hashTacticsEntity(h: StateHasher, e: SimEntity): void {
 export function highGroundSight(elevation: number): number { return elevation >= 3 ? 2 : elevation >= 2 ? 1 : 0; }
 
 export function wading(nav: NavGrid, entity: SimEntity, def: EntityDef): boolean {
-  return nav.hasShallows && def.kind === 'unit' && (def.footprint.passabilityMask & PassabilityDomain.LAND) !== 0 &&
-    nav.isUnfrozenShallows(milliToTile(entity.y) * nav.width + milliToTile(entity.x));
+  if (!nav.hasShallows || def.kind !== 'unit' || !(def.footprint.passabilityMask & PassabilityDomain.LAND)) return false;
+  const tile = nav.index(milliToTile(entity.x), milliToTile(entity.y));
+  return !nav.isBridgeTile(tile) && nav.isUnfrozenShallows(tile);
 }
 

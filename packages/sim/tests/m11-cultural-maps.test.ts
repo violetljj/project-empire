@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { GAIA_PLAYER_ID, type MapDocument, type MapEntityPlacement } from '@empire/contracts';
+import { bridgeContainsTile, GAIA_PLAYER_ID, type MapDocument, type MapEntityPlacement } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { generateStarterMap } from '../src/mapgen/starter-map.js';
 import { NavGrid } from '../src/nav/nav-grid.js';
@@ -66,7 +66,8 @@ function ground(m: MapDocument) {
   };
   for (const p of m.placements) stamp(p, p.defId);
   for (const s of m.playerStarts) stamp({ tileX: s.tileX - 2, tileY: s.tileY - 2 }, 'town_center');
-  const land = components(m, Uint8Array.from(m.terrain, (t, i) => Number(t !== 'deep_water' && !blocked[i])));
+  const land = components(m, Uint8Array.from(m.terrain, (t, i) => Number(!blocked[i] &&
+    (t !== 'deep_water' || m.bridges?.some(b => bridgeContainsTile(b, i % m.width, Math.floor(i / m.width)))))));
   const home = land[cell(m, m.playerStarts[0]!) + 3 * m.width]!;
   expect(home, 'walkable TC exit').toBeGreaterThan(0);
   return { occupied, blocked, land, home };

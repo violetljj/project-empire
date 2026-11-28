@@ -230,11 +230,24 @@ function putText(el: HTMLElement, text: string): void {
   if (el.textContent !== text) el.textContent = text;
 }
 
-function setTickingValue(el: HTMLElement, value: number, flashes: { el: HTMLElement; direction: string }[], text = String(value)): void {
+const pendingFlashes = new Map<HTMLElement, string>();
+let flashFrame = 0;
+
+function setTickingValue(el: HTMLElement, value: number, text = String(value)): void {
   const prev = el.dataset.value;
   if (prev !== undefined && Number(prev) !== value) {
     el.classList.remove('tick-up', 'tick-down');
-    flashes.push({ el, direction: value > Number(prev) ? 'tick-up' : 'tick-down' });
+    pendingFlashes.set(el, value > Number(prev) ? 'tick-up' : 'tick-down');
+    if (!flashFrame) {
+      // Let the browser paint the cleared class before restarting the CSS animation.
+      flashFrame = requestAnimationFrame(() => {
+        flashFrame = requestAnimationFrame(() => {
+          for (const [counter, direction] of pendingFlashes) counter.classList.add(direction);
+          pendingFlashes.clear();
+          flashFrame = 0;
+        });
+      });
+    }
   }
   if (prev !== String(value)) el.dataset.value = String(value);
   putText(el, text);
@@ -253,20 +266,14 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
     const label = `${buff.label} ${Math.ceil(buff.remainingTicks / SIM_TPS)}s`;
     if (civBuff.textContent !== label) civBuff.textContent = label;
   }
-  const flashes: { el: HTMLElement; direction: string }[] = [];
   for (const { kind, counter, cell } of resourceCells) {
     const amount = p0.resources[kind];
-    setTickingValue(counter, amount, flashes);
+    setTickingValue(counter, amount);
     const workers = readOnly ? 0 : (p0.gatherersByResource?.[kind] ?? 0);
     const meta = `储备 ${amount} · 采集 ${workers} 人`;
     if (cell.dataset.tipMeta !== meta) cell.dataset.tipMeta = meta;
   }
-  setTickingValue(resPopEl, p0.population, flashes, `${p0.population} / ${p0.populationCap}`);
-  if (flashes.length) {
-    // Restart all changed CSS animations in one layout, even for a multi-resource purchase.
-    void resPopEl.offsetWidth;
-    for (const { el, direction } of flashes) el.classList.add(direction);
-  }
+  setTickingValue(resPopEl, p0.population, `${p0.population} / ${p0.populationCap}`);
   const remaining = p0.populationCap - p0.population;
   const nearCap = remaining > 0 && remaining <= 2;
   popCell.classList.toggle('capped', remaining <= 0);
@@ -370,7 +377,13 @@ export function resetHudForSession(): void {
   autopilotButton.disabled = true;
   autopilotButton.setAttribute('aria-pressed', 'false');
   setMarkup(cgBarEl, '');
-  for (const el of [resFoodEl, resWoodEl, resGoldEl, resStoneEl, resPopEl]) delete el.dataset.value;
+  cancelAnimationFrame(flashFrame);
+  flashFrame = 0;
+  pendingFlashes.clear();
+  for (const el of [resFoodEl, resWoodEl, resGoldEl, resStoneEl, resPopEl]) {
+    delete el.dataset.value;
+    el.classList.remove('tick-up', 'tick-down');
+  }
   selectionPanelEl.hidden = true;
   resetCommandPanel();
 }

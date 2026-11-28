@@ -71,29 +71,28 @@ it('keeps the fallback live in a paused world until the streamed model and its s
   expect(queue.drain(assets, sync)).toBe(false);
 });
 
-it('holds full quality at 75 fps and ignores an isolated stall or inactive frames', () => {
+it('relieves an isolated foreground stall and ignores inactive frames', () => {
   const perf = new PerfGovernor();
   expect(frames(perf, 750, 1 / 75)).toEqual([]);
-  expect(perf.sample(.35, true)).toBe(false);
+  expect(perf.sample(.35, true)).toBe(true);
   expect(frames(perf, 225, 1 / 75)).toEqual([]);
   for (let i = 0; i < 80; i++) expect(perf.sample(.20, false)).toBe(false);
-  expect(perf.tier).toBe(0);
+  expect(perf.tier).toBe(1);
 });
 
 it('relieves sustained 30 fps in two distinct steps without waiting for a hitch', () => {
   const perf = new PerfGovernor();
   frames(perf, 240, 1 / 60);
-  expect(frames(perf, 30, 1 / 30)).toEqual([]);
-  expect(frames(perf, 27, 1 / 30)).toEqual([1]);
-  expect(frames(perf, 100, 1 / 30)).toEqual([2]);
+  expect(frames(perf, 15, 1 / 30)).toEqual([1]);
+  expect(frames(perf, 27, 1 / 30)).toEqual([2]);
   expect(frames(perf, 120, 1 / 30)).toEqual([]);
 });
 
 it('counts long stalls and requires eight clean seconds again after a recovery spike', () => {
   const perf = new PerfGovernor();
   frames(perf, 240, 1 / 60);
-  expect(frames(perf, 4, .25)).toEqual([1]);
-  expect(frames(perf, 30, .25)).toEqual([2]);
+  expect(frames(perf, 1, .25)).toEqual([1]);
+  expect(frames(perf, 3, .25)).toEqual([2]);
   expect(frames(perf, 580, 1 / 75)).toEqual([]);
   perf.sample(.045, true);
   expect(frames(perf, 580, 1 / 75)).toEqual([]);
@@ -108,7 +107,7 @@ it('detects repeated separated spikes even when the mean stays above 70 fps', ()
   for (let i = 0; i < 50; i++) {
     for (const dt of [.041, .005, .005, .005]) if (perf.sample(dt, true)) changes.push(perf.tier);
   }
-  expect(changes).toEqual([1]);
+  expect(changes).toEqual([1, 2]);
 });
 
 it('keeps preset allocations stable while reducing shadow, grass, particles and reflection work', () => {
@@ -120,8 +119,9 @@ it('keeps preset allocations stable while reducing shadow, grass, particles and 
     const profile = resolveQualityProfile('high', tier);
     expect(profile).toMatchObject({ maxPixelRatio: base.maxPixelRatio, msaa: base.msaa,
       shadowSize: base.shadowSize, composer: base.composer, ssao: false, bloom: false, motes: false,
-      grassScale: tier === 1 ? .55 : .2, shadowIntervalMs: tier === 1 ? 216 : 336 });
-    expect(profile.reflectionsIntervalSec).toBeGreaterThan(base.reflectionsIntervalSec);
+      grassScale: tier === 1 ? .55 : .2, shadowIntervalMs: tier === 1 ? 216 : 350 });
+    if (tier === 2) expect(profile.reflectionsIntervalSec).toBe(0);
+    else expect(profile.reflectionsIntervalSec).toBeGreaterThan(base.reflectionsIntervalSec);
   }
 });
 

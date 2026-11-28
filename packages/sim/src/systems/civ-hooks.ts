@@ -1,4 +1,4 @@
-import { PassabilityDomain, type CivilizationDef, type EffectHook, type EntityDef, type ResourceBundle, type SimEvent, type Vec2i } from '@empire/contracts';
+import { MILLI_TILE, PassabilityDomain, type CivilizationDef, type EffectHook, type EntityDef, type ResourceBundle, type SimEvent, type Vec2i } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
@@ -14,8 +14,34 @@ const amount = (params: Params, key: string): number =>
 const matches = (def: EntityDef, p: Params): boolean =>
   p.tagFilter === undefined || (typeof p.tagFilter === 'string' && def.tags.includes(p.tagFilter));
 
+// Index the immutable content pack once. Event dispatch never scans the player's research tree.
+type ResearchHook = { techId: string; hook: EffectHook };
+const researchEvents = new WeakMap<SimEngine['registry'], Map<EffectHook['event'], ResearchHook[]>>();
+const noResearchHooks: readonly ResearchHook[] = [];
+
+function researchHooks(engine: SimEngine, event: EffectHook['event']): readonly ResearchHook[] {
+  let index = researchEvents.get(engine.registry);
+  if (!index) {
+    index = new Map();
+    for (const tech of engine.registry.techs.values()) {
+      for (const hook of tech.hooks) {
+        const bucket = index.get(hook.event) ?? [];
+        bucket.push({ techId: tech.id, hook });
+        index.set(hook.event, bucket);
+      }
+    }
+    researchEvents.set(engine.registry, index);
+  }
+  return index.get(event) ?? noResearchHooks;
+}
+
 function hooks(engine: SimEngine, player: SimPlayerState, event: EffectHook['event']): EffectHook[] {
-  return engine.registry.getCivilization(player.civId).hooks.filter(h => h.event === event);
+  const active = engine.registry.getCivilization(player.civId).hooks.filter(h => h.event === event);
+  if (player.researchedTechIds.size === 0) return active;
+  for (const { techId, hook } of researchHooks(engine, event)) {
+    if (player.researchedTechIds.has(techId)) active.push(hook);
+  }
+  return active;
 }
 
 /** Work per tick at this site, shared by order validation and active construction. */
@@ -31,10 +57,19 @@ export function constructionPower(civ: CivilizationDef, builder: EntityDef, site
 }
 
 export function matchParam(engine: SimEngine, player: SimPlayerState, key: string, fallback = 0): number {
+  let value = fallback;
   for (const h of engine.registry.getCivilization(player.civId).hooks) {
-    if (h.event === 'onMatchStart' && typeof h.params[key] === 'number') return h.params[key];
+    if (h.event === 'onMatchStart' && typeof h.params[key] === 'number') {
+      value = h.params[key];
+      break;
+    }
   }
-  return fallback;
+  if (player.researchedTechIds.size) {
+    for (const { techId, hook } of researchHooks(engine, 'onMatchStart')) {
+      if (player.researchedTechIds.has(techId)) value += amount(hook.params, key + 'Add');
+    }
+  }
+  return value;
 }
 
 function award(engine: SimEngine, events: SimEvent[], player: SimPlayerState, title: string,
@@ -86,6 +121,7 @@ export function onCivAgeUp(engine: SimEngine, events: SimEvent[], player: SimPla
   for (const { params } of hooks(engine, player, 'onAgeUp')) {
     const reward = zero();
     reward.gold = amount(params, 'ageUpGoldBonus');
+    reward.wood = amount(params, 'ageUpWoodBonus');
     award(engine, events, player, '时代赏赐', reward);
   }
 }
@@ -95,6 +131,23 @@ export function rememberBuildPayment(site: SimEntity, cost: ResourceBundle): voi
   constructionCosts.set(site, { ...cost });
 }
 export function paidBuildCost(site: SimEntity): ResourceBundle | undefined { return constructionCosts.get(site); }
+
+/** Recover nearby survivors, excluding transported/garrisoned units and other players' armies. */
+function healNearby(engine: SimEngine, player: SimPlayerState, params: Params, point: Vec2i): string {
+  const heal = amount(params, 'healNearby'), radius = MILLI_TILE * amount(params, 'healRadiusTiles');
+  const tag = params.healAllyTag;
+  if (!(heal > 0 && radius > 0 && typeof tag === 'string')) return '';
+  let count = 0;
+  for (const ally of engine.entities.roster.liveActors) {
+    if (ally.ownerId !== player.playerId || !ally.isComplete || ally.garrisonedInId !== undefined ||
+        ally.hp <= 0 || ally.hp >= ally.maxHp || (ally.x - point.x) ** 2 + (ally.y - point.y) ** 2 > radius ** 2) continue;
+    const def = engine.getDefForEntity(ally);
+    if (def.kind !== 'unit' || !def.tags.includes(tag)) continue;
+    ally.hp = Math.min(ally.maxHp, ally.hp + heal);
+    count++;
+  }
+  return count ? count + ' 名友军恢复生命' : '';
+}
 
 export function onCivBuildingComplete(engine: SimEngine, events: SimEvent[], player: SimPlayerState, site: SimEntity): void {
   const cost = constructionCosts.get(site);
@@ -106,7 +159,8 @@ export function onCivBuildingComplete(engine: SimEngine, events: SimEvent[], pla
     const reward = zero();
     for (const key of resources) reward[key] = Math.floor(cost[key] * amount(params, 'refundPercent') / 100);
     reward.wood += amount(params, 'flatWoodRefund');
-    award(engine, events, player, '营建返还', reward, site);
+    const recovery = healNearby(engine, player, params, site);
+    award(engine, events, player, recovery ? '营建补给' : '营建返还', reward, site, recovery);
   }
 }
 
@@ -114,7 +168,13 @@ export function onCivUnitSpawn(engine: SimEngine, events: SimEvent[], player: Si
   const def = engine.getDefForEntity(unit);
   for (const { params } of hooks(engine, player, 'onUnitSpawn')) {
     if (!matches(def, params)) continue;
+    if (typeof params.withinAuraOf === 'string' && !engine.entities.roster.auraBuildings.some(source => {
+      if (source.defId !== params.withinAuraOf || source.ownerId !== unit.ownerId || !source.isComplete || source.hp <= 0) return false;
+      const radius = (engine.getDefForEntity(source).buildingAura?.radiusTiles ?? 0) * MILLI_TILE;
+      return (source.x - unit.x) ** 2 + (source.y - unit.y) ** 2 <= radius ** 2;
+    })) continue;
     const reward = zero();
+    reward.food = amount(params, 'foodRefund');
     reward.wood = amount(params, 'woodRefund');
     reward.gold = amount(params, 'goldRefund');
     award(engine, events, player, '训练返还', reward, unit);
@@ -143,7 +203,8 @@ export function onCivKill(engine: SimEngine, events: SimEvent[], killerOwnerId: 
       player.civBuffLabel = typeof params.buffLabel === 'string' ? params.buffLabel : '全军振奋';
       detail = `全军攻击 +${pct}%`;
     }
-    award(engine, events, player, detail ? player.civBuffLabel! : '战利品', reward, victim, detail);
+    const recovery = healNearby(engine, player, params, victim);
+    award(engine, events, player, detail ? player.civBuffLabel! : '战利品', reward, victim, [detail, recovery].filter(Boolean).join('，'));
   }
 }
 

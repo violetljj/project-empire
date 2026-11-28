@@ -29,6 +29,38 @@ export const PlayerStartSlotSchema = z.object({
 });
 export type PlayerStartSlot = z.infer<typeof PlayerStartSlotSchema>;
 
+const tileCoordinate = z.number().int().nonnegative();
+export const MapBridgeSchema = z.object({
+  id: z.string().min(1),
+  style: z.enum(['stone', 'wood', 'east_asia']),
+  startTileX: tileCoordinate,
+  startTileY: tileCoordinate,
+  endTileX: tileCoordinate,
+  endTileY: tileCoordinate,
+  widthTiles: z.number().int().positive(),
+  /** Rise of the crown above the interpolated bank heights, in world meters. */
+  deckHeightOffset: z.number().finite().nonnegative(),
+}).refine(b => (b.startTileX === b.endTileX) !== (b.startTileY === b.endTileY),
+  'Bridge abutments must be distinct and share one tile axis');
+export type MapBridge = z.infer<typeof MapBridgeSchema>;
+
+/** Inclusive bank-to-bank footprint. Even widths put the extra lane on the positive side. */
+export function bridgeTileBounds(b: MapBridge) {
+  const horizontal = b.startTileY === b.endTileY;
+  const left = Math.floor((b.widthTiles - 1) / 2), right = b.widthTiles - 1 - left;
+  return {
+    minX: Math.min(b.startTileX, b.endTileX) - (horizontal ? 0 : left),
+    maxX: Math.max(b.startTileX, b.endTileX) + (horizontal ? 0 : right),
+    minY: Math.min(b.startTileY, b.endTileY) - (horizontal ? left : 0),
+    maxY: Math.max(b.startTileY, b.endTileY) + (horizontal ? right : 0),
+  };
+}
+
+export function bridgeContainsTile(b: MapBridge, x: number, y: number): boolean {
+  const { minX, maxX, minY, maxY } = bridgeTileBounds(b);
+  return x >= minX && x <= maxX && y >= minY && y <= maxY;
+}
+
 export const MapDocumentSchema = z.object({
   formatVersion: z.literal(1),
   id: z.string(),
@@ -43,7 +75,15 @@ export const MapDocumentSchema = z.object({
   terrain: z.array(TerrainTypeSchema),
   playerStarts: z.array(PlayerStartSlotSchema),
   placements: z.array(MapEntityPlacementSchema),
+  bridges: z.array(MapBridgeSchema).optional(),
   triggers: z.array(TriggerDefSchema).default([]),
+}).superRefine((map, ctx) => {
+  map.bridges?.forEach((bridge, i) => {
+    const { minX, maxX, minY, maxY } = bridgeTileBounds(bridge);
+    if (minX < 0 || minY < 0 || maxX >= map.width || maxY >= map.height) {
+      ctx.addIssue({ code: 'custom', path: ['bridges', i], message: 'Bridge footprint lies outside the map' });
+    }
+  });
 });
 export type MapDocument = z.infer<typeof MapDocumentSchema>;
 

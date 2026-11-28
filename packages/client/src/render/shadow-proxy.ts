@@ -167,7 +167,7 @@ export function installShadowProxy(root: THREE.Group, entry: Pick<ModelAssetEntr
     for (const child of node.children) collect(child);
   }
   collect(root);
-  if (triangles <= 6000) return;
+  if (triangles <= 1200) return;
   root.updateWorldMatrix(true, true);
   const bounds = new THREE.Box3(), local = new THREE.Box3();
   const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4();

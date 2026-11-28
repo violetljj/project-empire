@@ -52,4 +52,22 @@ export const BASE_ABILITIES: AbilityDef[] = [
       chargeInstant: false,
     },
   },
+  {
+    id: 'plant_pavise', displayName: '落盾封线', hotkey: 'V',
+    description: '塔盾落地支撑 7 秒，远防 +9、近防 +1；移速降低 80%，适合护住正面射击线。',
+    appliesToTags: ['pavise'], appliesToDefIds: [], durationTicks: 140, cooldownTicks: 580,
+    effects: { meleeArmorAdd: 1, pierceArmorAdd: 9, speedPct: -80, attackCooldownPct: 0, chargeInstant: false },
+  },
+  {
+    id: 'carbine_caracole', displayName: '轮骑排射', hotkey: 'V',
+    description: '放慢马步轮番接射 6 秒，射击间隔缩短 36%，移速降低 35%。敌方枪骑贴身前记得撤出。',
+    appliesToTags: [], appliesToDefIds: ['carbine_dragoon'], durationTicks: 120, cooldownTicks: 600,
+    effects: { meleeArmorAdd: 0, pierceArmorAdd: 0, speedPct: -35, attackCooldownPct: 36, chargeInstant: false },
+  },
+  {
+    id: 'triage_dash', displayName: '驰援伤兵', hotkey: 'F',
+    description: '医官疾行 8 秒，移速提高 45%、远防 +2，可穿过火线赶到伤兵身边或及时撤回。',
+    appliesToTags: ['field_medic'], appliesToDefIds: [], durationTicks: 160, cooldownTicks: 640,
+    effects: { meleeArmorAdd: 0, pierceArmorAdd: 2, speedPct: 45, attackCooldownPct: 0, chargeInstant: false },
+  },
 ];

@@ -1,4 +1,8 @@
 import type { GamePreferences } from '../app/game-preferences.js';
+import { FogState } from '@empire/contracts';
+import type { EntityVisualNode } from './entity-visual-node.js';
+import type { IsometricCameraRig } from './camera-rig.js';
+import { shouldShowCombatHealthBar } from './combat-health-overlay.js';
 
 export type GraphicsQuality = GamePreferences['graphicsQuality'];
 
@@ -126,22 +130,22 @@ export function resolveQualityProfile(quality: GraphicsQuality, reliefTier: 0 | 
   return {
     ...base,
     // DPR, MSAA, shadow size and composer topology belong to the manual preset.
-    renderScale: base.composer ? (strong ? 0.74 : 0.86) : 1,
-    shadowIntervalMs: Math.round(base.shadowIntervalMs * (strong ? 2.8 : 1.8)),
+    renderScale: base.composer && strong ? 0.74 : 1,
+    shadowIntervalMs: base.shadowSize && strong ? Math.max(350, base.shadowIntervalMs * 2.8) : Math.round(base.shadowIntervalMs * 1.8),
     ssao: false,
     bloom: false,
     grassScale: base.grassScale * (strong ? 0.2 : 0.55),
     motes: false,
-    reflectionsIntervalSec: base.reflectionsIntervalSec * (strong ? 4 : 1.8),
+    reflectionsIntervalSec: strong ? 0 : base.reflectionsIntervalSec * 1.8,
   };
 }
 
 /** Observe only presented gameplay frames. Relief and recovery advance one tier at a time. */
 export class PerfGovernor {
+  readonly readability = new BattleReadability();
   private _tier: 0 | 1 | 2 = 0;
   private emaMs = 0;
   private spikeRate = 0;
-  private consecutiveSpikes = 0;
   private settleSec = 0;
   private slowSec = 0;
   private fastSec = 0;
@@ -154,7 +158,6 @@ export class PerfGovernor {
     this._tier = 0;
     this.emaMs = 0;
     this.spikeRate = 0;
-    this.consecutiveSpikes = 0;
     this.settleSec = 0;
     this.slowSec = 0;
     this.fastSec = 0;
@@ -162,21 +165,20 @@ export class PerfGovernor {
 
   /** Feed real frame delta; returns true only when relief tier actually changes. */
   sample(dtSec: number, active: boolean): boolean {
-    if (!active || !(dtSec > 0)) return false;
-    const dt = Math.min(dtSec, 0.12);
+    if (!active || !(dtSec > 0) || !Number.isFinite(dtSec)) return false;
+    const dt = dtSec;
     const ms = dt * 1000;
     const spike = ms > 40;
     if (this.emaMs === 0) this.emaMs = ms;
     this.emaMs += (ms - this.emaMs) * 0.1;
     // A frame-counted EMA estimates the proportion of spikes even if long and short frames alternate.
     this.spikeRate += (Number(spike) - this.spikeRate) / 24;
-    this.consecutiveSpikes = spike ? this.consecutiveSpikes + 1 : 0;
-    const underPressure = ms > 25 || this.emaMs > 25 || this.spikeRate > 0.18;
+    const underPressure = ms > 25 || (this.emaMs > 25 && this.spikeRate > 0.1) || this.spikeRate > 0.18;
     this.slowSec = underPressure ? this.slowSec + dt : 0;
     this.fastSec = !spike && this.emaMs < 1000 / 58 ? this.fastSec + dt : 0;
     this.settleSec = Math.max(0, this.settleSec - dt);
 
-    if (this._tier < 2 && this.settleSec === 0 && (this.slowSec >= 1.5 || this.consecutiveSpikes >= 3)) {
+    if (this._tier < 2 && this.settleSec === 0 && (ms > 50 || this.slowSec >= 0.4)) {
       this._tier = this._tier === 0 ? 1 : 2;
       this.settleSec = 0.75;
     } else if (this._tier > 0 && this.fastSec >= 8) {
@@ -184,9 +186,81 @@ export class PerfGovernor {
     } else {
       return false;
     }
-    this.consecutiveSpikes = 0;
     this.slowSec = 0;
     this.fastSec = 0;
     return true;
+  }
+}
+
+// Sample whole foreground frames. Only the open F9 drawer asks for a sorted copy.
+const frameTimes = new Float64Array(256), sortedTimes = new Float64Array(frameTimes.length);
+let frameCount = 0, cursor = 0, calls = 0, tris = 0, lastSnapshotMs = 0;
+
+export function resetFrameDiagnostics(): void {
+  frameCount = cursor = calls = tris = lastSnapshotMs = 0;
+}
+
+export function recordSnapshotDuration(ms: number): void { lastSnapshotMs = ms; }
+
+export function recordPresentedFrame(ms: number, drawCalls: number, triangles: number): void {
+  if (!(ms > 0) || !Number.isFinite(ms)) return;
+  frameTimes[cursor] = ms;
+  cursor = (cursor + 1) % frameTimes.length;
+  frameCount = Math.min(frameCount + 1, frameTimes.length);
+  calls = drawCalls;
+  tris = triangles;
+}
+
+export function readFrameDiagnostics() {
+  const times = sortedTimes.subarray(0, frameCount);
+  times.set(frameTimes.subarray(0, frameCount));
+  times.sort();
+  const tailStart = frameCount - Math.ceil(frameCount * .01);
+  let sum = 0, tail = 0;
+  for (let i = 0; i < frameCount; i++) {
+    sum += times[i]!;
+    if (i >= tailStart) tail += times[i]!;
+  }
+  return { fps: sum ? 1000 * frameCount / sum : 0, lowFps: tail ? 1000 * (frameCount - tailStart) / tail : 0,
+    spikeMs: times[frameCount - 1] ?? 0, drawCalls: calls, triangles: tris, snapshotMs: lastSnapshotMs };
+}
+
+/** For crowded smart-mode overlays, keep the most injured unit in each screen cell. */
+export class BattleReadability {
+  private readonly cells = new Map<number, EntityVisualNode>();
+  private readonly result: EntityVisualNode[] = [];
+  private readonly screen = { x: 0, y: 0 };
+  private particles = Infinity;
+  private dense = false;
+
+  begin(visibleUnits: number): void {
+    this.dense = visibleUnits >= 80;
+    this.particles = this.dense ? 6 : Infinity;
+  }
+
+  emit(): boolean { return this.particles-- > 0; }
+
+  overlays(nodes: Iterable<EntityVisualNode>, selected: ReadonlySet<number>, hovered: number | null,
+    mode: GamePreferences['healthBars'], camera: IsometricCameraRig, rect: DOMRect): Iterable<EntityVisualNode> {
+    if (!this.dense || mode !== 'smart') return nodes;
+    this.cells.clear();
+    this.result.length = 0;
+    const cols = Math.ceil(rect.width / 30) + 2;
+    for (const node of nodes) {
+      const e = node.entity;
+      if (!node.root.visible || node.fog.state !== FogState.VISIBLE || e.kind === 'resource') continue;
+      if (e.kind !== 'unit' || selected.has(e.id) || e.id === hovered || e.veteranRank || e.garrisonCount) {
+        this.result.push(node);
+        continue;
+      }
+      if (!shouldShowCombatHealthBar(e, mode, false)) continue;
+      const p = camera.projectWorldToScreen(node.root.position, rect, this.screen);
+      const cell = Math.floor((p.x - rect.left) / 30) + cols * Math.floor((p.y - rect.top) / 13);
+      const prior = this.cells.get(cell)?.entity;
+      if (!prior || e.hp * prior.maxHp < prior.hp * e.maxHp ||
+          e.hp * prior.maxHp === prior.hp * e.maxHp && e.id < prior.id) this.cells.set(cell, node);
+    }
+    for (const node of this.cells.values()) this.result.push(node);
+    return this.result;
   }
 }

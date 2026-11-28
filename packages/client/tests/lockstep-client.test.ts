@@ -1,5 +1,5 @@
 import {
-  LOCKSTEP_PROTOCOL_VERSION, NetRoomConfigSchema, SIM_TICK_MS,
+  LOCKSTEP_PROTOCOL_VERSION, NetRoomConfigSchema, REPLAY_SIMULATION_VERSION, SIM_TICK_MS,
   type ClientNetMessage, type LockstepTurnBundle, type NetRoomState, type ServerNetMessage,
 } from '@empire/contracts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -119,7 +119,7 @@ it('refills from the snapshot cursor without replaying old turns or waiting for 
   expect(socket.turns().at(-1)?.turn).toBe(8);
 });
 
-it('versions all three admission requests, preserves explicit versions and reports measured RTT on heartbeat', () => {
+it('stamps the client build on all three admission requests and reports measured RTT on heartbeat', () => {
   const join = { type: 'join_room' as const, roomCode: room.roomCode, playerName: '乙' };
   const requests = [
     { type: 'create_room', playerName: '甲', seatCount: 2 }, join,
@@ -127,10 +127,11 @@ it('versions all three admission requests, preserves explicit versions and repor
   ] satisfies ClientNetMessage[];
   for (const message of requests) {
     client.send(message);
-    expect(socket.sent.at(-1)).toEqual({ ...message, protocolVersion: LOCKSTEP_PROTOCOL_VERSION });
+    expect(socket.sent.at(-1)).toEqual({ ...message, protocolVersion: LOCKSTEP_PROTOCOL_VERSION,
+      simulationBuild: REPLAY_SIMULATION_VERSION });
   }
-  client.send({ ...join, protocolVersion: 'other' });
-  expect(socket.sent.at(-1)).toMatchObject({ protocolVersion: 'other' });
+  client.send({ ...join, protocolVersion: 'other', simulationBuild: 'other' });
+  expect(socket.sent.at(-1)).toMatchObject({ protocolVersion: LOCKSTEP_PROTOCOL_VERSION, simulationBuild: REPLAY_SIMULATION_VERSION });
 
   const firstPing = socket.sent.find(msg => msg.type === 'ping')!;
   vi.advanceTimersByTime(175);
@@ -138,6 +139,12 @@ it('versions all three admission requests, preserves explicit versions and repor
   expect(events.onLatency).toHaveBeenLastCalledWith(175);
   vi.advanceTimersByTime(3000);
   expect(socket.sent.at(-1)).toMatchObject({ type: 'ping', rttMs: 175 });
+});
+
+it('closes a connection to a relay that cannot enforce build matching', () => {
+  socket.deliver({ type: 'welcome', clientId: 'old', serverVersion: '2', protocolVersion: '2' });
+  expect(events.onDisconnect).toHaveBeenCalledWith(expect.stringContaining('版本'), false);
+  expect(client.send({ type: 'join_room', roomCode: room.roomCode, playerName: '乙' })).toBe(false);
 });
 
 it('sends authoritative control requests without freezing or advancing local time independently', () => {

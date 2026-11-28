@@ -27,16 +27,6 @@ TIMBER_PAINT = {
 }
 
 
-def timber_course(g, x, y, z, width, depth, height, tag, chip=.018):
-    """Short dressed stone course, with irregular arrises and a light-catching lip."""
-    a,b = width/2,depth/2
-    corners = [(-a+chip,-b),(a,-b),(a,b-chip),(a-chip,b),(-a,b),(-a,-b+chip)]
-    levels = ((1,0),(.96,height)) if height>.08 else ((.98,0),(1,height*.77),(.91,height))
-    rings = [[(x+u*t,y+v*t,z+h) for u,v in corners]
-             for t,h in levels]
-    g.rings(rings,tag)
-
-
 def timber_chain(g, points, width, tint, sides=5):
     """Continuous rounded hemp or iron strand, with a cross section normal to its path."""
     pts = [Vector(p) for p in points]
@@ -53,75 +43,136 @@ def timber_chain(g, points, width, tint, sides=5):
     surface(g,[v for ring in rings for v in ring],indices,[tint]*len(indices))
 
 
-def bridge_lamp(g, x, y, z):
-    from gen_wave6_world_props import turning
-    turning(g,x,y,[(z,.053,'ironwork'),(z+.011,.060,'bronze'),(z+.026,.043,'ironwork'),
-                   (z+.116,.055,'lamp'),(z+.120,.070,'bronze'),(z+.133,.067,'ironwork'),
-                   (z+.167,.023,'ironwork'),(z+.174,.015,'bronze')],4,pi/4)
-    for a in range(4):
-        dx,dy=cos(pi/4+a*pi/2),sin(pi/4+a*pi/2)
-        g.stick((x+dx*.043,y+dy*.043,z+.020),(x+dx*.055,y+dy*.055,z+.120),.010,'ironwork')
-    loop=[(x+.014*sin(i*tau/6),y,z+.183-.013*cos(i*tau/6)) for i in range(7)]
-    timber_chain(g,loop,.0037,'bronze',3)
+# The roadway follows the same parabola used when adjoining spans are fitted to a map.
+TRESTLE_LENGTH = 1.98
+TRESTLE_CLEAR_WIDTH = .644
+TRESTLE_BASE = .225
+TRESTLE_RISE = .043
 
 
 def bridge(g):
     from gen_landscape import surface
-    def deck(y):
-        return .185+.187*(1-(y/.98)**2)
-    rng=Random(623)
-    # Two bent laminations follow the deck with a deeper haunch at each stone bearing.
-    stations=[(j-5)*.176 for j in range(11)]
-    for x in (-.354,.354):
-        rings=[]
-        for y in stations:
-            height=.067+.115*(abs(y)/.88)**3
-            z=deck(y)-.018
-            rings.append([(x+dx,y,z-height*(1-t)) for dx,t in
-                          ((-.052,0),(-.052,.43),(-.052,1),(.052,1),(.052,.43),(.052,0))])
-        faces=[tuple(reversed(range(6)))]
-        pigments=['sawn']
-        for j in range(len(stations)-1):
-            for i,tag in enumerate(('heart','adze','honey','adze','heart','heart')):
-                k=(i+1)%6
-                faces.append((6*j+i,6*j+k,6*j+6+k,6*j+6+i))
-                pigments.append(tag)
-        faces.append(tuple(range(len(rings)*6-6,len(rings)*6)))
-        surface(g,[p for ring in rings for p in ring],faces,pigments+['sawn'])
-    for y in (-.80,-.40,0,.40,.80):
-        g.box(0,y,deck(y)-.061,.82,.050,.048,'heart')
-    for i in range(19):
-        y0,y1=(i/19-.5)*1.93+.0015,((i+1)/19-.5)*1.93-.0015
-        x0,x1=-.406-rng.uniform(0,.011),.406+rng.uniform(0,.011)
-        loops=[[(x0,y,z-.027),(x1,y,z-.027),(x1,y,z),(x0,y,z)] for y,z in ((y0,deck(y0)),(y1,deck(y1)))]
-        dye=('footboard','honey','bleached','footboard','adze')[i%5]
-        g.rings(loops,[dye,'heart','sawn',dye,'sawn',dye])
-    for sign in (-1,1):
-        x=sign*.38
-        rail=[-.84,-.56,-.28,0,.28,.56,.84]
-        for i,(a,b) in enumerate(zip(rail,rail[1:])):
-            for dz,width,mat in ((.239,.041,'honey'),(.068,.032,'adze')):
-                g.stick((x,a,deck(a)+dz),(x,b,deck(b)+dz),width,mat)
-            za,zb=(.074,.232) if i%2==0 else (.232,.074)
-            g.stick((x,a,deck(a)+za),(x,b,deck(b)+zb),.034,'adze')
-        for y in rail[1:-1]:
-            g.box(x,y,deck(y)-.068,.057,.050,.318,'honey')
-            for z in (deck(y)-.030,deck(y)+.223):
-                pin=[(x+sign*.029,y+.009*cos(a*tau/5),z+sign*.009*sin(a*tau/5)) for a in range(5)]
-                surface(g,pin,[(0,1,2,3,4)],['bronze'])
-        for end in (-1,1):
-            y=end*.872
-            # Offset individual headers against a dark rubble core.
-            for row in range(2):
-                for half in (-1,1):
-                    xx=x+(half*.059 if row==0 else 0)
-                    yy=y+(half*.060 if row==1 else 0)
-                    timber_course(g,xx,yy,row*.085,.114 if row==0 else .213,
-                                  .217 if row==0 else .114,.086,'grey' if half<0 else 'ochre')
-            timber_course(g,x,y,.170,.203,.201,.045,'buff')
-            timber_course(g,x,y,.207,.134,.132,.214,'grey',.017)
-            timber_course(g,x,y,.416,.170,.173,.045,'buff')
-            bridge_lamp(g,x,y,.461)
+
+    half = TRESTLE_LENGTH / 2
+    rail_y = TRESTLE_CLEAR_WIDTH / 2 + .024
+    rng = Random(195)
+    bents = [-.825, -.275, .275, .825]
+
+    def deck(x):
+        return TRESTLE_BASE + TRESTLE_RISE * (1 - (x / half) ** 2)
+
+    def bolt(x, y, z, sign, r=.008):
+        # Forged heads have a flat struck face, a rounded shoulder and a visible washer.
+        loops = [[(x + rad*cos(i*tau/8), y + sign*out, z + rad*sin(i*tau/8))
+                  for i in range(8)] for out, rad in ((0,r*1.3),(.002,r*1.3),(.003,r),(.006,r*.73))]
+        g.rings(loops, 'fastener')
+
+    def stringer(xa, xb, y, top, w, h, tag):
+        # The shoulders follow the deck rather than cutting through it at midspan.
+        section = [(-w/2+.004,-h),(w/2-.004,-h),(w/2,-h+.004),(w/2,-.004),
+                   (w/2-.004,0),(-w/2+.004,0),(-w/2,-.004),(-w/2,-h+.004)]
+        g.rings([[(x,y+dy,deck(x)+top+dz) for dy,dz in section]
+                 for x in (xa, (xa+xb)/2, xb)], tag)
+
+    # Close-joined transverse oak boards, with end grain, adzed corners and a slight eased lip.
+    board_count = 42
+    width = .778
+    for j in range(board_count):
+        x0 = -half + TRESTLE_LENGTH*j/board_count + (.0009 if j else 0)
+        x1 = -half + TRESTLE_LENGTH*(j+1)/board_count - (.0009 if j+1<board_count else 0)
+        dy = width/2-rng.uniform(0,.003)
+        chip = rng.uniform(.002,.005)
+        outline = [(x0,-dy+chip),(x0+chip,-dy),(x1,-dy),(x1,dy-chip),
+                   (x1-chip,dy),(x0,dy)]
+        tag = rng.choice(('oak','oak','golden','worn','umber'))
+        g.rings([[(x,y,deck(x)+z) for x,y in outline] for z in (-.031,0)],
+                ['umber','end','end','oak','end','end','oak',tag])
+        if j % 4 == 1:
+            # Short tapered seasoning checks at the edge of a few boards.
+            x = x0+(x1-x0)*.48
+            side = -1 if j%3 else 1
+            surface(g,[(x-.0019,side*.32,deck(x)+.00048),
+                       (x+.0015,side*.32,deck(x)+.00048),
+                       (x+.0029,side*rng.uniform(.18,.27),deck(x)+.00048)],
+                    [(0,1,2) if side<0 else (2,1,0)],['split'])
+
+    stations = [-half,*bents,half]
+    for y in (-rail_y,0,rail_y):
+        for a,b in zip(stations,stations[1:]):
+            stringer(a,b,y,-.030,.063,.059,'umber')
+    for x in bents:
+        z = deck(x)
+        # One battered cap timber sits across paired round driven piles at either side.
+        g.bevel_box(x,0,z-.128,.088,.748,.043,'oak',.006)
+        for side in (-1,1):
+            y = side*(rail_y-.024)
+            for off in (-.023,.023):
+                px=x+off
+                g.pillar(px,y,0,.030,.028,z-.125,'pile',10,.13)
+            # A single iron hoop cinches the pair. Its oblong outline hugs both logs.
+            collar = [(x+.023+.032*cos(i*pi/5), y+.032*sin(i*pi/5))
+                      for i in range(-2,4)]
+            collar += [(x-.023+.032*cos(i*pi/5), y+.032*sin(i*pi/5))
+                       for i in range(3,9)]
+            g.rings([[(cx,cy,z*h) for cx,cy in collar] for h in (.20,.27)],'iron')
+            for dx in (-.020,.020):
+                bolt(x+dx,y+side*.032,z*.236,side,.0048)
+            for direction in (-1,1):
+                g.stick((x,y,z-.18),(x+direction*.104,y,deck(x+direction*.104)-.083),.031,'golden')
+        for side in (-1,1):
+            g.stick((x,side*.215,z-.109),(x,side*.293,z-.177),.031,'umber')
+
+    # Three repeating trestle bays, each with an intermediate stanchion and two braced panels.
+    uprights = sorted(bents+[(a+b)/2 for a,b in zip(bents,bents[1:])])
+    for side in (-1,1):
+        y = side*rail_y
+        for a,b in zip(stations,stations[1:]):
+            stringer(a,b,side*.363,.008,.038,.032,'golden')
+        for i,x in enumerate(uprights):
+            z = deck(x)
+            main = i%2 == 0
+            w = .048 if main else .031
+            crown = .145 if main else .136
+            g.bevel_box(x,y,z-.073 if main else z-.008,w,w,crown+(.073 if main else .008),'oak',.004)
+            g.bevel_box(x,y,z+crown-.009,w+.005,w+.005,.015,'golden',.005)
+            for dz in ((-.047,.026,.117) if main else (.027,.116)):
+                g.bevel_box(x,y,z+dz,w+.004,w+.006,.014,'iron',.0016)
+                bolt(x, y+side*(w+.006)/2, z+dz+.007,side,.0046)
+        for i,(a,b) in enumerate(zip(uprights,uprights[1:])):
+            stringer(a,b,y,.132,.019,.018,'golden')
+            stringer(a,b,y,.033,.019,.017,'oak')
+            for shift,za,zb in ((-.007,.032,.117),(.007,.117,.032)):
+                g.stick((a,y+shift,deck(a)+za),(b,y+shift,deck(b)+zb),.016,
+                        'oak' if i%2 else 'golden')
+            m=(a+b)/2
+            bolt(m,y+side*.017,deck(m)+.073,side,.004)
+        # Iron fishplates stitch the outside faces of the long stringers to the cap timbers.
+        for x in bents:
+            z=deck(x)
+            g.bevel_box(x,side*(rail_y+.032),z-.084,.090,.006,.049,'iron',.0014)
+            for delta in (-.031,.031):
+                for level in (-.071,-.046):
+                    bolt(x+delta, side*(rail_y+.035), z+level,side,.0048)
+
+
+def export_trestle_bridge(filepath):
+    """Export a complete three-bay modular trestle, including its walking surface datum."""
+    reset_scene()
+    g = Joinery()
+    bridge(g)
+    paints = {'oak':('936a42','wood'), 'golden':('ae824c','wood'),
+              'worn':('a48661','wood'), 'umber':('79583b','wood'), 'pile':('76583d','wood'),
+              'end':('a7845d','endgrain'), 'split':('604c36','wood'),
+              'iron':('57524a','cast_iron'), 'fastener':('6e6a61','steel')}
+    model = g.object('Iron-bound oak trestle', palette({k:v[0] for k,v in paints.items()}), ao=True)
+    finish_pbr(model, [paints[k][1] for k in g.materials], texture_size=1024)
+    model['bridgeDeckWidth'] = TRESTLE_CLEAR_WIDTH
+    model['bridgeDeckLength'] = TRESTLE_LENGTH
+    model['bridgeDeckBase'] = TRESTLE_BASE
+    model['bridgeDeckRise'] = TRESTLE_RISE
+    filepath = Path(filepath)
+    filepath.parent.mkdir(parents=True, exist_ok=True)
+    export_glb(str(filepath), export_extras=True, export_tangents=True, export_vertex_color='ACTIVE')
 
 
 def scaffold(g):
@@ -600,4 +651,7 @@ if __name__ == '__main__':
         ('prop_carry_food', carry_food, LOAD_PAINT, .38),
     )
     for asset in selected_assets(recipes, only):
-        export_prop(output, *asset)
+        if asset[1] is bridge:
+            export_trestle_bridge(output / (asset[0] + '.glb'))
+        else:
+            export_prop(output, *asset)
