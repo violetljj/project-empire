@@ -31,15 +31,29 @@ describe('@empire/math determinism', () => {
     expect(atan2MilliDeg(-1000, 0)).toBe(270_000);
   });
 
-  it('StateHasher produces stable hashes', () => {
-    const h1 = new StateHasher();
-    const h2 = new StateHasher();
-    for (const h of [h1, h2]) {
-      h.writeInt(12345);
-      h.writeString('empire');
-      h.writeInt(-99);
+  it('keeps replay hashes identical to byte-by-byte little-endian FNV-1a', () => {
+    const hash = new StateHasher();
+    let reference = 0x811c9dc5;
+    const byte = (b: number) => { reference = Math.imul(reference ^ (b & 255), 0x01000193); };
+    const int = (v: number) => { for (let shift = 0; shift < 32; shift += 8) byte(v >>> shift); };
+    for (let prefix = 0; prefix < 256; prefix++) {
+      hash.writeByte(prefix);
+      byte(prefix);
+      for (const value of [-1, 0, prefix, 256, 65535, -99, 0x80000000, 0xffffffff, 12.75]) {
+        int(value);
+        hash.writeInt(value);
+        expect(hash.digest()).toBe(reference >>> 0);
+      }
     }
-    expect(h1.digest()).toBe(h2.digest());
+    for (const s of ['', 'empire', 'é', '帝国🏰']) {
+      hash.writeString(s);
+      int(s.length);
+      for (let i = 0; i < s.length; i++) {
+        byte(s.charCodeAt(i));
+        byte(s.charCodeAt(i) >>> 8);
+      }
+      expect(hash.digest()).toBe(reference >>> 0);
+    }
   });
 
   it('proves the integer distance near square-root rounding and world-coordinate limits', () => {
