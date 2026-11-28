@@ -3,7 +3,7 @@ import { FogState, type EntityRenderState } from '@empire/contracts';
 import type { EntityGroup } from './render-budget.js';
 import type { FogSubject } from './scenery-fog.js';
 import { batchShaderKey, sameSurface, visibleInModel } from './actor-batch-materials.js';
-import { crowdSkinGeometry } from './crowd-skin-geometry.js';
+import { getPreparedCrowdSkinGeometry, prepareCrowdSkinGeometry } from './crowd-skin-geometry.js';
 
 interface Actor {
   root: EntityGroup;
@@ -17,6 +17,7 @@ interface Member {
   skin: THREE.SkinnedMesh;
   ink: THREE.MeshStandardMaterial;
   layers: number;
+  signature: string;
   slot: number;
   matrixVersion: number;
   poseVersion: number;
@@ -26,10 +27,18 @@ interface Member {
 }
 interface Page {
   key: string;
+  source: THREE.BufferGeometry;
   members: Member[];
   active: Member[];
   mesh?: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   texture?: THREE.DataTexture;
+}
+
+interface SkinBatchStats {
+  eligible: number;
+  lodHits: number;
+  batchedInstances: number;
+  activePages: number;
 }
 
 // A compact page uploads once even if many actors change phase in the same frame.
@@ -94,55 +103,74 @@ function releasePage(page: Page): void {
 export class InstancedSkinBatches {
   private readonly pages = new Map<string, Page[]>();
   private readonly byRoot = new Map<EntityGroup, Member[]>();
-  private readonly live = new Set<Page>();
   private readonly probes = new Map<string, THREE.MeshStandardMaterial>();
   private readonly probeTexture = palette(1, 1);
-  private readonly geometry = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
+  private readonly geometry = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+  private readonly stats: SkinBatchStats = { eligible: 0, lodHits: 0, batchedInstances: 0, activePages: 0 };
 
   constructor(private readonly scene: THREE.Scene) {}
 
   track(node: Actor, skin: THREE.SkinnedMesh, ink: THREE.MeshStandardMaterial): void {
     if (node.entity.kind !== 'unit' || skin.bindMode !== THREE.AttachedBindMode ||
         !skin.skeleton.bones.length || skin.skeleton.bones.length > 512) return;
-    const key = [skin.geometry.id, ink.id, skin.skeleton.bones.length, skin.bindMatrix.elements.join(','),
+    const signature = [ink.id, skin.skeleton.bones.length, skin.bindMatrix.elements.join(','),
       skin.layers.mask, skin.receiveShadow, skin.renderOrder].join('/');
-    let pages = this.pages.get(key);
-    if (!pages) this.pages.set(key, pages = []);
-    let page = pages.find(p => p.members.length < PAGE_SIZE);
-    if (!page) pages.push(page = { key, members: [], active: [] });
+    const page = this.pageFor(skin.geometry, signature);
     let parts = this.byRoot.get(node.root);
     if (!parts) this.byRoot.set(node.root, parts = []);
-    const member = { node, ink, skin, layers: skin.layers.mask, page, slot: -1, poseVersion: -1, matrixVersion: -1 };
+    const member: Member = { node, ink, skin, signature, layers: skin.layers.mask, page,
+      slot: -1, poseVersion: -1, matrixVersion: -1 };
     page.members.push(member);
     parts.push(member);
-    if (page.members.length === 2) this.live.add(page);
+  }
+
+  private pageFor(source: THREE.BufferGeometry, signature: string): Page {
+    const key = source.id + '/' + signature;
+    let pages = this.pages.get(key);
+    if (!pages) {
+      this.pages.set(key, pages = []);
+      if (!this.readGeometry(source)) void prepareCrowdSkinGeometry(source);
+    }
+    let page = pages.find(p => p.members.length < PAGE_SIZE);
+    if (!page) pages.push(page = { key, source, members: [], active: [] });
+    return page;
+  }
+
+  private detach(part: Member): void {
+    const { page } = part;
+    part.skin.layers.mask = part.layers;
+    part.slot = -1;
+    page.members.splice(page.members.indexOf(part), 1);
+    if (page.members.length < 2) {
+      if (page.mesh) page.mesh.visible = false;
+      const last = page.members[0];
+      if (last) { last.skin.layers.mask = last.layers; last.slot = -1; }
+      else {
+        releasePage(page);
+        const siblings = this.pages.get(page.key)!;
+        siblings.splice(siblings.indexOf(page), 1);
+        if (!siblings.length) this.pages.delete(page.key);
+      }
+    }
   }
 
   untrack(root: EntityGroup): void {
-    for (const part of this.byRoot.get(root) ?? []) {
-      const { page } = part;
-      part.skin.layers.mask = part.layers;
-      page.members.splice(page.members.indexOf(part), 1);
-      if (page.members.length < 2) {
-        this.live.delete(page);
-        if (page.mesh) page.mesh.visible = false;
-        const last = page.members[0];
-        if (last) { last.skin.layers.mask = last.layers; last.slot = -1; }
-        else {
-          releasePage(page);
-          const siblings = this.pages.get(page.key)!;
-          siblings.splice(siblings.indexOf(page), 1);
-          if (!siblings.length) this.pages.delete(page.key);
-        }
-      }
-    }
+    for (const part of this.byRoot.get(root) ?? []) this.detach(part);
     this.byRoot.delete(root);
   }
 
+  private readGeometry(source: THREE.BufferGeometry): THREE.BufferGeometry | undefined {
+    let lod = this.geometry.get(source);
+    if (!lod) {
+      lod = getPreparedCrowdSkinGeometry(source);
+      if (lod) this.geometry.set(source, lod);
+    }
+    return lod;
+  }
+
   prewarmModel(skin: THREE.SkinnedMesh, ink: THREE.MeshStandardMaterial, stage: THREE.Group): void {
-    const original = skin.geometry;
-    let lod = this.geometry.get(original);
-    if (!lod) { lod = crowdSkinGeometry(original); this.geometry.set(original, lod); }
+    const lod = this.readGeometry(skin.geometry);
+    if (!lod) { void prepareCrowdSkinGeometry(skin.geometry); return; }
     const key = batchShaderKey(skin, ink, 'crowd-skin/' + !identityBind.equals(skin.bindMatrix));
     if (this.probes.has(key)) return;
     const material = skinMaterial(ink, this.probeTexture, skin.bindMatrix);
@@ -161,27 +189,38 @@ export class InstancedSkinBatches {
   }
 
   frame(): void {
-    for (const page of this.live) {
-      // A streamed type outside the opening roster stays on its native path. Never simplify on a live frame.
-      const lod = this.geometry.get(page.members[0]!.skin.geometry);
-      if (!lod) continue;
-      const active = page.active;
-      let activeCount = 0;
-      for (const member of page.members) {
-        const { node, skin, ink } = member;
-        if (node.root.visible && node.inView !== false && node.fog.state === FogState.VISIBLE &&
-            node.root.contactShadowOnly && node.root.poseThrottled && node.root.farGeometryAllowed && !node.root.fullUnitDetail &&
-            !skin.castShadow && node.entity.mountedOnWallId === undefined && node.entity.action !== 'dead' &&
-            sameSurface(skin.material, ink) && visibleInModel(skin, node.fog.root)) {
-          active[activeCount++] = member;
-        } else { skin.layers.mask = member.layers; member.slot = -1; }
+    const stats = this.stats;
+    stats.eligible = stats.lodHits = stats.batchedInstances = stats.activePages = 0;
+    for (const pages of this.pages.values()) for (const page of pages) page.active.length = 0;
+    for (const parts of this.byRoot.values()) for (const member of parts) {
+      const { node, skin, ink } = member;
+      if (skin.geometry !== member.page.source) {
+        this.detach(member);
+        member.page = this.pageFor(skin.geometry, member.signature);
+        member.page.members.push(member);
       }
-      active.length = activeCount;
-      if (active.length < 2) {
+      if (node.root.visible && node.inView !== false && node.fog.state === FogState.VISIBLE &&
+          node.root.contactShadowOnly && node.root.poseThrottled && node.root.farGeometryAllowed && !node.root.fullUnitDetail &&
+          !skin.castShadow && !skin.morphTargetInfluences?.length && node.entity.mountedOnWallId === undefined &&
+          node.entity.action !== 'dead' && sameSurface(skin.material, ink) && visibleInModel(skin, node.fog.root)) {
+        member.page.active.push(member);
+        stats.eligible++;
+      } else if (member.slot >= 0) {
+        skin.layers.mask = member.layers;
+        member.slot = -1;
+      }
+    }
+    for (const pages of this.pages.values()) for (const page of pages) {
+      const active = page.active;
+      const lod = active.length ? this.readGeometry(page.source) : undefined;
+      if (lod) stats.lodHits += active.length;
+      if (!lod || active.length < 2) {
         if (page.mesh) page.mesh.visible = false;
-        if (active.length) { active[0]!.skin.layers.mask = active[0]!.layers; active[0]!.slot = -1; }
+        for (const part of active) { part.skin.layers.mask = part.layers; part.slot = -1; }
         continue;
       }
+      stats.batchedInstances += active.length;
+      stats.activePages++;
       // Preserve surviving slots. A hit in the middle of a formation should only move
       // the actor filling that hole, not re-upload every subsequent soldier's palette.
       for (let i = 0; i < active.length; i++) {
@@ -239,18 +278,18 @@ export class InstancedSkinBatches {
     }
   }
 
+  getStats(): Readonly<SkinBatchStats> { return { ...this.stats }; }
+
   dispose(): void {
     for (const pages of this.pages.values()) for (const page of pages) {
       for (const part of page.members) part.skin.layers.mask = part.layers;
       releasePage(page);
     }
     for (const material of this.probes.values()) material.dispose();
-    for (const [original, lod] of this.geometry) if (lod !== original) lod.dispose();
-    this.geometry.clear();
     this.probes.clear();
     this.probeTexture.dispose();
     this.byRoot.clear();
     this.pages.clear();
-    this.live.clear();
+    this.stats.eligible = this.stats.lodHits = this.stats.batchedInstances = this.stats.activePages = 0;
   }
 }
