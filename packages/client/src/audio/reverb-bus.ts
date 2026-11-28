@@ -45,6 +45,15 @@ export function writeAudioPreferences(settings: AudioPreferences): void {
   catch { /* When storage is unavailable the live mix still follows the controls. */ }
 }
 
+/** Setting buffer builds Chromium's native convolution kernels synchronously, even for parked audio. */
+export function prepareHall(ctx: BaseAudioContext, pcm?: StereoPcm): readonly [ConvolverNode, ConvolverNode] {
+  const impulse = toAudioBuffer(ctx, pcm ?? hallImpulse(ctx.sampleRate));
+  const sfx = ctx.createConvolver(), music = ctx.createConvolver();
+  sfx.buffer = impulse;
+  music.buffer = impulse;
+  return [sfx, music];
+}
+
 export class ReverbBus {
   readonly sfxInput: GainNode;
   readonly musicInput: GainNode;
@@ -54,7 +63,7 @@ export class ReverbBus {
   private readonly master: GainNode;
   private readonly nodes: AudioNode[] = [];
 
-  constructor(private readonly ctx: BaseAudioContext, settings: AudioPreferences, hall?: StereoPcm) {
+  constructor(private readonly ctx: BaseAudioContext, settings: AudioPreferences, hall: ReturnType<typeof prepareHall>) {
     this.master = ctx.createGain();
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -8;
@@ -75,11 +84,10 @@ export class ReverbBus {
     this.master.connect(limiter).connect(ceiling).connect(ctx.destination);
     this.nodes.push(this.master, limiter, ceiling);
 
-    const impulse = toAudioBuffer(ctx, hall ?? hallImpulse(ctx.sampleRate));
     this.sfxGain = ctx.createGain();
     this.musicGain = ctx.createGain();
-    this.sfxInput = this.channel(this.sfxGain, impulse, 0.19);
-    this.musicInput = this.channel(this.musicGain, impulse, 0.27);
+    this.sfxInput = this.channel(this.sfxGain, hall[0], 0.19);
+    this.musicInput = this.channel(this.musicGain, hall[1], 0.27);
     // Keep spoken consonants clear above the score and battlefield reflections.
     this.voiceInput = ctx.createGain();
     this.voiceInput.connect(this.master);
@@ -90,10 +98,8 @@ export class ReverbBus {
     this.musicGain.gain.value = settings.musicEnabled ? settings.musicVolume : 0;
   }
 
-  private channel(level: GainNode, impulse: AudioBuffer, wetLevel: number): GainNode {
+  private channel(level: GainNode, hall: ConvolverNode, wetLevel: number): GainNode {
     const input = this.ctx.createGain();
-    const hall = this.ctx.createConvolver();
-    hall.buffer = impulse;
     const wet = this.ctx.createGain();
     wet.gain.value = wetLevel;
     input.connect(hall).connect(wet).connect(level);

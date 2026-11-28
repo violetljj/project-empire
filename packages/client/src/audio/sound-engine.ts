@@ -4,7 +4,7 @@ import { FoleySynth, type BeastVoice, type GunpowderSound, type ProjectileReleas
 export type { GunpowderSound } from './foley-synth.js';
 import { MedievalMusic } from './medieval-music.js';
 import { StreamedOst } from './streamed-ost.js';
-import { ReverbBus, readAudioPreferences, volume, writeAudioPreferences, type VoiceLanguage } from './reverb-bus.js';
+import { prepareHall, ReverbBus, readAudioPreferences, volume, writeAudioPreferences, type VoiceLanguage } from './reverb-bus.js';
 import { VoiceBank, type NarratorId, type VoiceClipId } from './voice-bank.js';
 import type { SoundscapeBank } from './soundscape-pcm.js';
 
@@ -40,7 +40,8 @@ export class SoundEngine {
   private ctx?: AudioContext;
   private listeners?: AbortController;
   private baking?: Worker;
-  private samples?: SoundscapeBank;
+  private samples?: Partial<SoundscapeBank>;
+  private hall?: ReturnType<typeof prepareHall>;
   private activated = false;
   private bootSuspended = false;
   private bus?: ReverbBus;
@@ -107,6 +108,7 @@ export class SoundEngine {
     this.baking?.terminate();
     this.baking = undefined;
     this.samples = undefined;
+    this.hall = undefined;
     this.activated = this.bootSuspended = this.resuming = false;
     this.voices?.dispose();
     this.voices = undefined;
@@ -156,6 +158,12 @@ export class SoundEngine {
         worker.terminate();
         this.baking = undefined;
         this.samples = bank;
+        if (bank && !this.activated && this.ctx?.state === 'suspended' && this.inForeground && !this.preferences.muted) {
+          try {
+            this.hall = prepareHall(this.ctx, bank.hall);
+            delete this.samples!.hall;
+          } catch { /* Keep the PCM and retry with the live device at activation. */ }
+        }
         this.syncPlayback();
       };
       worker.onmessage = (event: MessageEvent<SoundscapeBank>) => finish(event.data);
@@ -188,7 +196,8 @@ export class SoundEngine {
   private createMix(ctx: AudioContext): void {
     const { hall, ...ambient } = this.samples ?? {};
     this.samples = undefined;
-    this.bus = new ReverbBus(ctx, this.preferences, hall);
+    this.bus = new ReverbBus(ctx, this.preferences, this.hall ?? prepareHall(ctx, hall));
+    this.hall = undefined;
     this.voices = new VoiceBank(ctx, this.bus.voiceInput, this.preferences.voiceLanguage);
     this.foley = new FoleySynth(ctx, this.bus.sfxInput);
     this.music = new MedievalMusic(ctx, this.bus.musicInput, this.bus.sfxInput, this.opening);

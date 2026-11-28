@@ -8,7 +8,10 @@ function browser(muted = false, hidden = false) {
   const active = { isActive: false };
   const calls: string[] = [];
   const workers: Bake[] = [];
+  const devices: Device[] = [];
+  const filters: Array<{ buffer?: AudioBuffer }> = [];
   class Bake {
+    onmessage?: (event: { data: object }) => void;
     terminate = vi.fn();
     postMessage = vi.fn();
     constructor() { workers.push(this); }
@@ -20,7 +23,10 @@ function browser(muted = false, hidden = false) {
     constructor() {
       calls.push('create');
       if (fail) { fail = false; throw Error('unavailable'); }
+      devices.push(this);
     }
+    createBuffer(_channels: number, length: number) { return { getChannelData: () => new Float32Array(length) }; }
+    createConvolver() { const node = {}; filters.push(node); return node; }
     suspend() { calls.push('suspend'); return new Promise<void>(() => {}); }
     async resume() { calls.push('resume'); }
     async close() { calls.push('close'); }
@@ -30,8 +36,24 @@ function browser(muted = false, hidden = false) {
   vi.stubGlobal('document', doc);
   vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ muted }), setItem() {} });
   vi.stubGlobal('Worker', Bake);
-  return { calls, active, doc, workers, failNext: () => { fail = true; } };
+  return { calls, active, doc, workers, devices, filters, failNext: () => { fail = true; } };
 }
+
+it('installs both kernels on disconnected nodes while suspended without activating the mix', () => {
+  const { calls, workers, devices, filters } = browser();
+  const engine = new SoundEngine();
+  devices[0]!.state = 'suspended';
+  const response = () => ({ data: { hall: { rate: 48000, channels: [new Float32Array(8), new Float32Array(8)] } } });
+  try {
+    workers[0]!.onmessage!(response());
+    expect(filters).toHaveLength(2);
+    expect(filters[0]!.buffer).toBeDefined();
+    expect(filters[0]!.buffer).toBe(filters[1]!.buffer);
+    expect(calls).toEqual(['create', 'suspend']);
+  } finally { engine.dispose(); }
+  workers[0]!.onmessage!(response());
+  expect(filters).toHaveLength(2); // neither stale replies nor teardown reallocate the filters
+});
 
 it('parks one output during loading and queues resume inside the gesture even while suspend is pending', () => {
   const { calls, active, workers } = browser();
