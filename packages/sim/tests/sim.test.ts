@@ -4,8 +4,9 @@ import { DIFFICULTIES } from '../src/ai/ai-context.js';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { SimEngine, computeArmorClassDamage, generateStarterMap } from '../src/index.js';
 
+const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+
 function createTestSim(seed = 2026) {
-  const registry = new ContentRegistry([BASE_CONTENT_PACK]);
   const map = generateStarterMap({
     templateId: 'open_plains',
     seed,
@@ -107,7 +108,6 @@ describe('@empire/sim deterministic core', () => {
     }
     expect(computeArmorClassDamage({ pierce: 3, ship: 100 }, { pierce: 9 }, 1, 2)).toBe(1);
 
-    const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const spear = registry.getEntity('spearman').combat!.weapons[0]!.damageByClass;
     for (const id of ['knight', 'villager']) {
       const target = registry.getEntity(id);
@@ -119,7 +119,6 @@ describe('@empire/sim deterministic core', () => {
   });
 
   it('gathers diagonally adjacent 1x1 trees without stalling, faces target, and auto-works completed farms', () => {
-    const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const map = generateStarterMap({
       templateId: 'open_plains',
       seed: 42,

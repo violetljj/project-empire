@@ -17,9 +17,6 @@
     bottom: max(24%, calc(anchor(--production-orders top, 24%) + 8px));
   }
 }
-#hud:has(#production-strip:not([hidden])):has(#observer-bar:not([hidden])) #event-ticker {
-  inset-inline-start: calc(var(--edge) + 56px);
-}
 #production-strip {
   display: flex;
   flex-direction: column;

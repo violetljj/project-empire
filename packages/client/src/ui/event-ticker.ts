@@ -111,7 +111,7 @@ export class EventTicker {
       this.updateToggle();
     });
     this.updateToggle();
-    container.append(this.list, this.toggle);
+    container.append(this.toggle, this.list);
   }
 
   private updateToggle(): void {

@@ -1,7 +1,12 @@
 /* Feedback layer: toast tones, age-up proclamation, command flashes and empty-deck hint. */
 
+/* Only the alerts and observer controls occupy these rows. The other HUD panels are positioned independently. */
+#hud:not([hidden]) {
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start;
+}
 #hud-alert-stack {
-  position: absolute; z-index: 6; top: calc(var(--bar-h) + var(--tab-h) + 12px); inset-inline-end: var(--edge);
+  grid-area: 1 / 1; justify-self: end; z-index: 6; anchor-name: --hud-alerts;
+  margin-block-start: calc(var(--bar-h) + var(--tab-h) + 6px); margin-inline-end: var(--edge);
   display: grid; grid-template-rows: 0 auto; justify-items: end; row-gap: 0;
   width: min(clamp(232px, 25vw, 310px), calc(100% - 2 * var(--edge))); pointer-events: none; zoom: var(--game-ui-scale, 1);
 }
@@ -27,12 +32,12 @@
     min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
 }
-/* Replay controls occupy the right corner. Keep the whole alert stack together on the left. */
-#hud:has(#observer-bar:not([hidden])) #hud-alert-stack {
-  inset-inline: var(--edge) auto; top: calc(var(--autopilot-top, 105px) + 42px); justify-items: start;
+@media (max-width: 680px) {
+  #hud:has(#victory-countdown:not([hidden])) #hud-alert-stack { margin-block-start: var(--autopilot-top); }
+  #hud:has(#autopilot-status:not([hidden])) #hud-alert-stack { margin-block-start: calc(var(--autopilot-top) + 40px); }
 }
-#hud:has(#production-strip:not([hidden])):has(#observer-bar:not([hidden])) #hud-alert-stack {
-  inset-inline-start: calc(var(--edge) + 56px);
+@supports (top: anchor(--hud-alerts bottom)) {
+  body > #dev-drawer:not(.hidden) { top: calc(anchor(--hud-alerts bottom) + 6px); }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) #hud-alert-stack { transition: grid-template-rows .18s var(--ease-out), row-gap .18s var(--ease-out); }

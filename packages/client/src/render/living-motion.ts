@@ -259,6 +259,8 @@ export class LivingMotion {
     this.cooldown = cooldown;
     this.state = e.action;
     this.travelSpeed = Math.hypot(dx, dz) * SIM_TPS / ticks;
+    // Flock separation can slide an idle animal sideways without taking a step.
+    if (this.isAnimal && e.action === 'idle') this.travelSpeed = 0;
     // Sheep and deer have a ResourceVisual fall. A hunted boar stays in the snapshot as food.
     const carcass = this.isAnimal && !!e.resourceFelled && !felled;
     if ((felled || carcass) && !this.felled && this.isAnimal) {
@@ -284,8 +286,7 @@ export class LivingMotion {
       if (this.model.parent instanceof EntityGroup) this.model.parent.invalidatePose();
     }
     if (this.isAnimal) {
-      if (e.action === 'attacking') this.targetYaw = yawFromFacing(e);
-      else if (!this.felled && this.travelSpeed > .01) this.targetYaw = Math.atan2(dx, dz);
+      if (!this.felled && (e.action === 'moving' || e.action === 'attacking')) this.targetYaw = yawFromFacing(e);
     } else if (e.kind === 'unit') this.targetYaw = yawFromFacing(e);
     else if ((e.kind === 'resource' && !felled) || (e.kind === 'building' && (e.defId.endsWith('_wall') || e.defId.endsWith('_gate')))) {
       const yaw = THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
@@ -325,7 +326,12 @@ export class LivingMotion {
     if (oneShot) next.setDuration(this.burstLeft);
     else if (isWork(action) && name !== 'idle' && name !== 'walk') next.setDuration(.82);
     else next.setEffectiveTimeScale(1);
-    if (name === 'walk' || name === 'idle') next.time = this.phase * duration;
+    if (name === 'walk' || name === 'idle') {
+      const from = this.active?.getClip();
+      const phase = this.isAnimal && from && from.duration > 0 && (from.name === 'walk' || from.name === 'idle')
+        ? this.active!.time / from.duration : this.phase;
+      next.time = phase * duration;
+    }
     if (this.active && this.active !== next) {
       this.active.crossFadeTo(next, fade, false);
       this.outgoing = this.active;
@@ -369,9 +375,11 @@ export class LivingMotion {
     const previous = this.smoothedSpeed;
     this.smoothedSpeed = damp(previous, this.travelSpeed, 10, gameDt);
     const speed = this.smoothedSpeed / this.nominalSpeed;
-    const moving = this.travelSpeed > (this.isTranslating ? .08 : .18);
+    const gaitSpeed = this.isAnimal ? this.smoothedSpeed : this.travelSpeed;
+    const moving = gaitSpeed > (this.isTranslating ? .08 : .18);
     this.gaitTimer = moving === this.isTranslating ? 0 : this.gaitTimer + gameDt;
-    if (this.gaitTimer >= (moving ? .04 : .06)) { this.isTranslating = moving; this.gaitTimer = 0; }
+    const gaitDelay = moving ? .04 : this.isAnimal ? .16 : .06;
+    if (this.gaitTimer >= gaitDelay) { this.isTranslating = moving; this.gaitTimer = 0; }
     this.restorePose();
     this.play(e.action);
     const walkClip = this.clips.get('walk');
