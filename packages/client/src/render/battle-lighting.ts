@@ -91,7 +91,7 @@ export class BattleLighting {
   private unbindShadows?: () => void;
   private readonly bindShadowProxies = () => {
     this.unbindShadows?.();
-    this.cache.dispose();
+    this.cache.reset();
     this.unbindShadows = withShadowProxies(this.renderer.shadowMap, this.cache.render);
   };
 
@@ -112,7 +112,7 @@ export class BattleLighting {
     const rim = new THREE.DirectionalLight(0xa9c8e8, 0.32);
     rim.position.set(30, 22, -38);
     this.sun.castShadow = true;
-    this.cache = new StaticShadowCache(renderer, scene, this.sun);
+    this.cache = new StaticShadowCache(renderer, scene, this.sun, true);
     this.bindShadowProxies();
     renderer.domElement?.addEventListener('webglcontextrestored', this.bindShadowProxies);
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -199,6 +199,8 @@ export class BattleLighting {
   invalidateShadows(): void {
     this.shadowDirty = true;
   }
+
+  getShadowCacheStats(): ReturnType<StaticShadowCache['getStats']> { return this.cache.getStats(); }
 
   invalidateMovingShadows(): void {
     this.movingCasters = true;
