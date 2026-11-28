@@ -18,6 +18,10 @@ interface ActorPart {
   ink: THREE.MeshStandardMaterial;
   layers: number;
   eligible: boolean;
+  inFrame: boolean;
+  worldBounds?: THREE.Box3;
+  boundsVersion: number;
+  viewVersion: number;
   matrixVersion: number;
   batch: Batch;
 }
@@ -76,6 +80,8 @@ export class WallBatches {
   private readonly repeated = new Set<Batch>();
   private readonly poseMaterials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
   private readonly unbatched = new THREE.Group();
+  private beautyFrustum: THREE.Frustum | null = null;
+  private viewVersion = 0;
 
   constructor(private readonly scene: THREE.Scene, private readonly compileBeauty?: (root: THREE.Object3D) => void) {}
 
@@ -113,7 +119,8 @@ export class WallBatches {
         batch = { key, geometry: source.geometry, material: lit, dynamic: moving, coloured: !!base, castsShadow, parts: [], dirty: true };
         this.batches.set(key, batch);
       }
-      const part = { node, source, ink: lit, layers: source.layers.mask, eligible: false, matrixVersion: -1, batch };
+      const part = { node, source, ink: lit, layers: source.layers.mask, eligible: false, inFrame: false,
+        matrixVersion: -1, boundsVersion: -1, viewVersion: -1, batch };
       members.push(part);
       batch.parts.push(part);
       if (batch.parts.length === 2) this.repeated.add(batch);
@@ -146,7 +153,9 @@ export class WallBatches {
   }
 
   /** The scene's world matrices have already been updated for this frame. */
-  frame(): void {
+  frame(beautyFrustum: THREE.Frustum | null, viewChanged: boolean): void {
+    if (viewChanged || this.beautyFrustum !== beautyFrustum) this.viewVersion++;
+    this.beautyFrustum = beautyFrustum;
     this.repeated.forEach(this.updateBatch, this);
     if (this.unbatched.children.length) {
       try { this.compileBeauty!(this.unbatched); }
@@ -163,10 +172,31 @@ export class WallBatches {
           (node.entity.constructionProgress ?? 1) >= 1 && node.entity.action !== 'dead') &&
         source.geometry === batch.geometry && source.castShadow === batch.castsShadow &&
         sameSurface(source.material, part.ink) && visibleInModel(source, node.fog.root);
-      if (eligible !== part.eligible) { part.eligible = eligible; batch.dirty = true; }
+      let inFrame = eligible;
+      if (eligible && this.beautyFrustum && !batch.dynamic && source.frustumCulled) {
+        // The actor bounds include its projected shadow and all its attached details.
+        // A shadowless beauty pass only needs geometry that actually reaches the camera.
+        if (!part.eligible || part.viewVersion !== this.viewVersion || part.boundsVersion !== node.root.matrixVersion) {
+          const bounds = part.worldBounds ??= new THREE.Box3();
+          if (part.boundsVersion !== node.root.matrixVersion) {
+            if (!source.geometry.boundingBox) source.geometry.computeBoundingBox();
+            bounds.copy(source.geometry.boundingBox!).applyMatrix4(source.matrixWorld);
+            part.boundsVersion = node.root.matrixVersion;
+          }
+          inFrame = this.beautyFrustum.intersectsBox(bounds);
+          part.viewVersion = this.viewVersion;
+        } else {
+          inFrame = part.inFrame;
+        }
+      }
+      if (eligible !== part.eligible || inFrame !== part.inFrame) {
+        part.eligible = eligible;
+        part.inFrame = inFrame;
+        batch.dirty = true;
+      }
       if (eligible) {
         count++;
-        moved ||= node.root.matrixVersion !== part.matrixVersion;
+        moved ||= inFrame && node.root.matrixVersion !== part.matrixVersion;
       }
     }
     if (!batch.dirty && (!moved || count < 2)) return;
@@ -207,7 +237,7 @@ export class WallBatches {
       const batched = count > 1 && part.eligible;
       // Layers exclude only this draw, so child effects and the reflection system can still follow the source.
       part.source.layers.mask = batched ? 0 : part.layers;
-      if (batched) {
+      if (batched && part.inFrame) {
         if (batch.coloured && membershipChanged) batch.mesh!.setColorAt(instance, part.ink.color);
         if (membershipChanged || part.matrixVersion !== part.node.root.matrixVersion) {
           batch.mesh!.setMatrixAt(instance, part.source.matrixWorld);

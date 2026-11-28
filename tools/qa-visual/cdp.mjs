@@ -206,12 +206,17 @@ export async function createPage(cdp, width, height) {
       }, selector);
       await clickAt(point.x, point.y);
     },
-    async press(key) {
+    async press(key, holdMs = 0) {
       const letter = /^[a-z]$/i.test(key);
       const code = letter ? `Key${key.toUpperCase()}` : key;
-      const keyCode = letter ? key.toUpperCase().charCodeAt(0) : ({ Escape: 27, Enter: 13, Tab: 9 }[key] || 0);
-      for (const type of ['keyDown', 'keyUp']) {
-        await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode });
+      const keyCode = letter ? key.toUpperCase().charCodeAt(0) :
+        ({ Escape: 27, Enter: 13, Tab: 9, ArrowLeft: 37, ArrowRight: 39 }[key] || 0);
+      const event = { key, code, windowsVirtualKeyCode: keyCode };
+      await send('Input.dispatchKeyEvent', { ...event, type: 'keyDown' });
+      try {
+        if (holdMs > 0) await new Promise(resolve => setTimeout(resolve, holdMs));
+      } finally {
+        await send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
       }
     },
     async screenshot(path) {

@@ -3,8 +3,10 @@ import { AmbienceBed, type SceneAmbienceMix } from './ambience-bed.js';
 import { FoleySynth, type BeastVoice, type GunpowderSound, type ProjectileRelease } from './foley-synth.js';
 export type { GunpowderSound } from './foley-synth.js';
 import { MedievalMusic } from './medieval-music.js';
+import { StreamedOst } from './streamed-ost.js';
 import { ReverbBus, readAudioPreferences, volume, writeAudioPreferences, type VoiceLanguage } from './reverb-bus.js';
 import { VoiceBank, type NarratorId, type VoiceClipId } from './voice-bank.js';
+import type { SoundscapeBank } from './soundscape-pcm.js';
 
 export type GatherVoiceTask = 'chop' | 'mine' | 'hunt' | 'farm' | 'forage' | 'fish' | 'relic';
 
@@ -32,13 +34,19 @@ function unitReply(tags: readonly string[], order: 'select' | 'move' | 'attack',
   return order === 'attack' ? 'infantry_attack' : order === 'move' ? 'infantry_move' : 'infantry_select';
 }
 
-/** The client owns one mix. No AudioContext or scheduling timer exists before a user gesture. */
+/** Probe the real output during loading. Only a user gesture may start the mix or its timers. */
 export class SoundEngine {
   private readonly preferences = readAudioPreferences();
   private ctx?: AudioContext;
+  private listeners?: AbortController;
+  private baking?: Worker;
+  private samples?: SoundscapeBank;
+  private activated = false;
+  private bootSuspended = false;
   private bus?: ReverbBus;
   private foley?: FoleySynth;
   private music?: MedievalMusic;
+  private opening?: StreamedOst;
   private ambience?: AmbienceBed;
   private voices?: VoiceBank;
   private selectedTags: readonly string[] = [];
@@ -50,7 +58,7 @@ export class SoundEngine {
   private parked = false;
   private combatIntensity = 0;
   private countdownTension = 0;
-  private homeMode = true;
+  private homeMode?: boolean;
   private readonly sceneAmbience: SceneAmbienceMix = { water: 0, town: 0, fire: 0, battle: 0 };
   private season?: SeasonId;
   private waterFrozen?: boolean;
@@ -58,6 +66,7 @@ export class SoundEngine {
   constructor() {
     if (typeof window === 'undefined') return;
     const listeners = new AbortController();
+    this.listeners = listeners;
     const options = { capture: true, passive: true, signal: listeners.signal };
     const onGesture = (event: Event) => {
       if (event.isTrusted && (navigator.userActivation?.isActive ?? true)) this.unlock();
@@ -66,20 +75,26 @@ export class SoundEngine {
     for (const event of ['pointerdown', 'pointerup', 'click', 'keydown']) {
       window.addEventListener(event, onGesture, options);
     }
-    document.addEventListener('visibilitychange', () => this.syncPlayback(), options);
+    const refresh = () => {
+      if (!this.ctx && !this.preferences.muted && this.inForeground) this.openDevice(true);
+      this.prepareOpening();
+      this.syncPlayback();
+    };
+    document.addEventListener('visibilitychange', refresh, options);
     window.addEventListener('pagehide', (event) => {
       this.parked = true;
       if (event.persisted) {
+        this.prepareOpening();
         this.syncPlayback();
       } else {
-        listeners.abort();
-        this.releaseAudio();
+        this.dispose();
       }
     }, options);
     window.addEventListener('pageshow', () => {
       this.parked = false;
-      this.syncPlayback();
+      refresh();
     }, options);
+    refresh();
   }
 
   private get inForeground(): boolean {
@@ -87,6 +102,12 @@ export class SoundEngine {
   }
 
   private releaseAudio(): void {
+    this.opening?.dispose();
+    this.opening = undefined;
+    this.baking?.terminate();
+    this.baking = undefined;
+    this.samples = undefined;
+    this.activated = this.bootSuspended = this.resuming = false;
     this.voices?.dispose();
     this.voices = undefined;
     this.music?.dispose();
@@ -104,46 +125,92 @@ export class SoundEngine {
   }
 
   dispose(): void {
+    this.listeners?.abort();
     this.releaseAudio();
   }
 
-  private unlock(): void {
-    if (this.preferences.muted || !this.inForeground || this.ctx?.state === 'running') return;
-    if (!this.ctx) {
-      const AudioCtx = window.AudioContext ??
-        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      try {
-        this.ctx = new AudioCtx();
-        this.bus = new ReverbBus(this.ctx, this.preferences);
-        this.voices = new VoiceBank(this.ctx, this.bus.voiceInput, this.preferences.voiceLanguage);
-        this.foley = new FoleySynth(this.ctx, this.bus.sfxInput);
-        this.music = new MedievalMusic(this.ctx, this.bus.musicInput, this.bus.sfxInput);
-        this.ambience = new AmbienceBed(this.ctx, this.bus.sfxInput);
-        this.music.setHomeMode(this.homeMode);
-        this.music.setMusicalContext(this.archStyle, this.age, this.civId);
-        this.music.setCombatIntensity(this.combatIntensity);
-        this.music.setCountdownTension(this.countdownTension);
-        this.ambience.setCombatIntensity(this.combatIntensity);
-        this.ambience.setSeasonAmbience(this.season);
-        this.ambience.setSceneAmbience(this.sceneAmbience);
-        this.ctx.onstatechange = () => this.syncPlayback();
-      } catch {
-        // An unavailable audio device leaves gameplay usable; retry on the next gesture.
-        this.releaseAudio();
-        return;
+  private openDevice(park: boolean): void {
+    const AudioCtx = window.AudioContext ??
+      (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      const ctx = this.ctx = new AudioCtx();
+      if (park) {
+        // Native output discovery can wait >150ms on Windows, even with an explicit sample rate.
+        // Queue suspend before any later gesture's resume; never suspend from a delayed callback.
+        this.bootSuspended = true;
+        void ctx.suspend().catch(() => {});
       }
+      ctx.onstatechange = () => this.syncPlayback();
+      this.bakeSamples(ctx.sampleRate);
+    } catch {
+      this.releaseAudio(); // An unavailable device can be retried on the next gesture.
     }
-    if (this.ctx.state !== 'running' && !this.resuming) {
+  }
+
+  private bakeSamples(rate: number): void {
+    try {
+      const worker = this.baking = new Worker(new URL('./soundscape.worker.ts', import.meta.url), { type: 'module' });
+      const finish = (bank?: SoundscapeBank) => {
+        if (this.baking !== worker) return;
+        worker.terminate();
+        this.baking = undefined;
+        this.samples = bank;
+        this.syncPlayback();
+      };
+      worker.onmessage = (event: MessageEvent<SoundscapeBank>) => finish(event.data);
+      worker.onerror = event => { event.preventDefault(); finish(); };
+      worker.postMessage(rate);
+    } catch {
+      this.baking?.terminate();
+      this.baking = undefined; // The original on-demand synthesis remains available without workers.
+    }
+  }
+
+  private unlock(): void {
+    if (this.preferences.muted || !this.inForeground) return;
+    if (this.activated && this.ctx?.state === 'running' && !this.bootSuspended) return;
+    if (this.ctx?.state === 'closed') this.releaseAudio();
+    if (!this.ctx) this.openDevice(false);
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.activated = true;
+    if ((ctx.state !== 'running' || this.bootSuspended) && !this.resuming) {
+      this.bootSuspended = false;
       this.resuming = true;
-      void this.ctx.resume().then(() => this.syncPlayback(), () => {}).finally(() => { this.resuming = false; });
+      void ctx.resume().then(() => this.syncPlayback(), () => {}).finally(() => {
+        if (this.ctx === ctx) this.resuming = false;
+      });
     }
     this.syncPlayback();
   }
 
+  private createMix(ctx: AudioContext): void {
+    const { hall, ...ambient } = this.samples ?? {};
+    this.samples = undefined;
+    this.bus = new ReverbBus(ctx, this.preferences, hall);
+    this.voices = new VoiceBank(ctx, this.bus.voiceInput, this.preferences.voiceLanguage);
+    this.foley = new FoleySynth(ctx, this.bus.sfxInput);
+    this.music = new MedievalMusic(ctx, this.bus.musicInput, this.bus.sfxInput, this.opening);
+    this.opening = undefined;
+    this.ambience = new AmbienceBed(ctx, this.bus.sfxInput, ambient);
+    this.music.setHomeMode(this.homeMode ?? true);
+    this.music.setMusicalContext(this.archStyle, this.age, this.civId);
+    this.music.setCombatIntensity(this.combatIntensity);
+    this.music.setCountdownTension(this.countdownTension);
+    this.ambience.setCombatIntensity(this.combatIntensity);
+    this.ambience.setSeasonAmbience(this.season);
+    this.ambience.setSceneAmbience(this.sceneAmbience);
+  }
+
   private syncPlayback(): void {
-    this.bus?.apply(this.preferences, this.inForeground);
+    if (!this.activated) return;
     const audible = this.ctx?.state === 'running' && this.inForeground && !this.preferences.muted;
+    if (audible && !this.bus && !this.baking) {
+      try { this.createMix(this.ctx!); }
+      catch { this.releaseAudio(); return; }
+    }
+    this.bus?.apply(this.preferences, this.inForeground);
     if (!audible || this.preferences.voiceVolume === 0) this.voices?.stop();
     if (audible && this.preferences.musicEnabled && this.preferences.musicVolume > 0) this.music?.start();
     else this.music?.stop();
@@ -153,7 +220,20 @@ export class SoundEngine {
 
   private saveMix(): void {
     writeAudioPreferences(this.preferences);
+    this.prepareOpening();
     this.startMusic();
+  }
+
+  private prepareOpening(): void {
+    if (!this.ctx || this.music || this.homeMode === undefined) return;
+    const net = (navigator as Navigator & { connection?: { saveData: boolean } }).connection;
+    if (!this.inForeground || this.preferences.muted || !this.preferences.musicEnabled ||
+        this.preferences.musicVolume === 0 || net?.saveData) {
+      this.opening?.dispose();
+      this.opening = undefined;
+      return;
+    }
+    (this.opening ??= new StreamedOst(this.ctx)).prepareOpening(this.homeMode, this.civId, this.countdownTension);
   }
 
   isMuted(): boolean { return this.preferences.muted; }
@@ -176,12 +256,14 @@ export class SoundEngine {
     this.age = age;
     this.civId = civId;
     this.music?.setMusicalContext(archStyle, age, civId);
+    this.prepareOpening();
   }
 
   setCountdownTension(level: number): void {
     if (this.countdownTension === level) return;
     this.countdownTension = level;
     this.music?.setCountdownTension(level);
+    this.prepareOpening();
   }
 
   setHomeMode(home: boolean): void {
@@ -191,6 +273,7 @@ export class SoundEngine {
     this.selectedTags = [];
     this.selectedFemale = false;
     this.music?.setHomeMode(home);
+    this.prepareOpening();
   }
 
   setSceneAmbience(mix: SceneAmbienceMix): void {

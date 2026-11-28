@@ -135,7 +135,9 @@ export class WorldRenderer {
     private readonly assets: AssetManager,
     private readonly registry: ContentRegistry,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    // Default-framebuffer samples cannot change after context creation. Low draws here
+    // directly; profiles requesting AA resolve the HDR beauty target or use display FXAA.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.localClippingEnabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -751,7 +753,7 @@ export class WorldRenderer {
     this.contacts.frame();
     this.unitRings.frame(gameDt);
     this.pennants.frame(this.elapsedSec);
-    this.walls.frame();
+    this.walls.frame(this.renderer.shadowMap.enabled ? null : this.budget.frustum, viewChanged);
     this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001);
     this.post.render();
   }

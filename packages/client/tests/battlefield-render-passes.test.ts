@@ -44,6 +44,7 @@ it('reflects both linked sides on separate idle frames without querying an unfin
 function recordPasses() {
   let target: THREE.WebGLRenderTarget | null = null;
   const draws: string[] = [], clears: string[] = [];
+  const copies: THREE.FramebufferTexture[] = [];
   const compiled: Array<{ object: THREE.Object3D; scene: THREE.Scene; target: THREE.WebGLRenderTarget | null }> = [];
   const flames: Array<{ mask: THREE.ShaderMaterial; tint: number; alpha: number; scene: THREE.Scene; target: THREE.WebGLRenderTarget | null }> = [];
   const renderer = {
@@ -51,6 +52,8 @@ function recordPasses() {
     shadowMap: { enabled: false, needsUpdate: false }, capabilities: { maxTextureSize: 4096 },
     extensions: { has: () => true }, getContext: () => ({ getInternalformatParameter: () => [2] }),
     getPixelRatio: () => 1, setPixelRatio: () => {}, getSize: (v: THREE.Vector2) => v.set(800, 600),
+    getDrawingBufferSize: (v: THREE.Vector2) => v.set(800, 600),
+    copyFramebufferToTexture: (texture: THREE.FramebufferTexture) => { copies.push(texture); },
     getRenderTarget: () => target, setRenderTarget: (next: THREE.WebGLRenderTarget | null) => { target = next; },
     getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
     info: { programs: [] },
@@ -70,8 +73,64 @@ function recordPasses() {
       });
     },
   } as unknown as THREE.WebGLRenderer;
-  return { renderer, draws, clears, compiled, flames };
+  return { renderer, draws, clears, compiled, flames, copies };
 }
+
+it('switches from direct low to multisampled HDR and back without copying the default framebuffer', () => {
+  const { renderer, draws, compiled, copies } = recordPasses();
+  const scene = new THREE.Scene();
+  const post = new PostFx(renderer, scene, new THREE.PerspectiveCamera(), new THREE.Vector3(),
+    new THREE.DataTexture(), { value: true });
+  try {
+    for (const [quality, samples] of [['low', null], ['high', 2], ['medium', 0], ['ultra', 2], ['low', null]] as const) {
+      post.applyGraphicsQuality(quality);
+      post.compileBeauty(scene);
+      expect(compiled.at(-1)?.target?.samples ?? null).toBe(samples);
+      draws.length = 0;
+      post.render();
+      if (quality === 'low') expect(draws).toEqual(['screen']);
+    }
+    expect(copies).toHaveLength(0);
+  } finally { post.dispose(); }
+});
+
+it.each(['no HDR', 'HDR without multisampling'])('applies display AA only when requested on %s hardware', support => {
+  const { renderer, copies, draws } = recordPasses();
+  vi.spyOn(renderer.extensions, 'has').mockReturnValue(support !== 'no HDR');
+  const gl = { getInternalformatParameter: () => new Int32Array([1]) };
+  vi.spyOn(renderer, 'getContext').mockReturnValue(gl as unknown as WebGL2RenderingContext);
+  const size = vi.spyOn(renderer, 'getDrawingBufferSize');
+  const render = vi.spyOn(renderer, 'render');
+  const post = new PostFx(renderer, new THREE.Scene(), new THREE.PerspectiveCamera(), new THREE.Vector3(),
+    new THREE.DataTexture(), { value: true });
+  try {
+    post.applyGraphicsQuality('low');
+    post.render();
+    expect(draws).toEqual(['screen']);
+    expect(copies).toHaveLength(0);
+    post.applyGraphicsQuality('high');
+    post.render();
+    const display = (render.mock.calls.at(-1)![0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material;
+    expect(display.name).toBe('Display edge AA');
+    expect(display.uniforms.tDiffuse!.value).toBe(copies[0]);
+    expect(copies[0]!.minFilter).toBe(THREE.LinearFilter);
+    expect(display.uniforms.resolution!.value.toArray()).toEqual([1 / 800, 1 / 600]);
+    const released = vi.fn();
+    copies[0]!.addEventListener('dispose', released);
+    size.mockImplementation(v => v.set(640, 480));
+    post.resize(640, 480);
+    expect(released).toHaveBeenCalledOnce();
+    post.render();
+    expect(copies[1]).not.toBe(copies[0]);
+    expect(display.uniforms.resolution!.value.toArray()).toEqual([1 / 640, 1 / 480]);
+    post.applyGraphicsQuality('low');
+    draws.length = 0;
+    post.render();
+    expect(draws).toEqual(['screen']);
+    expect(copies).toHaveLength(2);
+    expect(display.uniforms.tDiffuse!.value).toBeNull();
+  } finally { post.dispose(); }
+});
 
 it('prepares only an enabled flame seed pass and reuses that mask for distinctly tinted live puffs', () => {
   const { renderer, draws, compiled, flames } = recordPasses();

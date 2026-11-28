@@ -103,6 +103,42 @@ const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const url = (track: string) => '/assets/music/' + track + '.mp3';
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it('warms the selected opening without playing, and reuses it for the real crossfading slot', async () => {
+  const play = vi.fn(async () => {});
+  const { stream, requests, media, channel, manifest } = playback(['home_overture', 'civ_' + peace.civId], play);
+  stream.prepareOpening(false, undefined, 0);
+  await advance(0);
+  expect(requests).toEqual([]); // a direct match has not supplied its civilization yet
+  stream.prepareOpening(false, peace.civId, 0);
+  stream.prepareOpening(false, peace.civId, 0);
+  expect(requests).toEqual([url('civ_' + peace.civId)]);
+  expect(media).toHaveLength(1);
+  expect(media[0]!.paused).toBe(true);
+  expect(channel.size).toBe(0);
+  expect(play).not.toHaveBeenCalled();
+  stream.start();
+  await advance(0);
+  expect(play).toHaveBeenCalledTimes(1);
+  expect(requests).toEqual([url('civ_' + peace.civId)]);
+  expect(channel.has(media[0]!)).toBe(true);
+  expect(manifest).toHaveBeenCalledTimes(1);
+  stream.dispose();
+});
+
+it('cancels a superseded or disposed preloaded stream without starting it', async () => {
+  const play = vi.fn(async () => {});
+  const { stream, media, requests } = playback(['home_overture', 'civ_' + peace.civId], play);
+  stream.prepareOpening(true, undefined, 0);
+  await advance(0);
+  stream.prepareOpening(false, undefined, 0);
+  expect(media[0]!.src).toBe('');
+  stream.prepareOpening(false, peace.civId, 0);
+  expect(requests).toEqual([url('home_overture'), url('civ_' + peace.civId)]);
+  stream.dispose();
+  expect(media.at(-1)!.src).toBe('');
+  expect(play).not.toHaveBeenCalled();
+});
+
 describe('civilization playlists', () => {
   const civ = 'civ_' + peace.civId;
   async function startPlaylist(tracks: string[], playTrack?: (path: string) => Promise<void>) {

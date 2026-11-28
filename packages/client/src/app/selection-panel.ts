@@ -21,6 +21,13 @@ bindProductionIconFallback(selInspectorEl);
 
 const researchSites = new Set([...registry.techs.values()].flatMap(tech => tech.researchedAtIds));
 
+function updateHeading(title: string, subtitle: string, badgeClass: string): void {
+  if (selTitleEl.textContent !== title) selTitleEl.textContent = title;
+  if (selSubEl.textContent !== subtitle) selSubEl.textContent = subtitle;
+  if (selSubEl.className !== badgeClass) selSubEl.className = badgeClass;
+  selSubEl.removeAttribute('title');
+}
+
 function hasProduction(def: EntityDef | undefined): boolean {
   const production = def?.production;
   return Boolean(production?.trainableIds.length || production?.researchableIds.length || production?.canAdvanceAge ||
@@ -80,7 +87,7 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
   const def = registry.entities.get(first.defId);
 
   if (sel.length === 1) {
-    selInspectorEl.dataset.kind = first.kind;
+    if (selInspectorEl.dataset.kind !== first.kind) selInspectorEl.dataset.kind = first.kind;
     delete selGridEl.dataset.kind;
     const isUnit = first.kind === 'unit';
     const owner = snapshot.players.find(p => p.playerId === first.ownerId);
@@ -89,7 +96,6 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
           new Set(Object.values(owner.chosenAgeBranches ?? {})), owner.economicPolicyId, owner.doctrineId)
       : def;
     const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
-    selTitleEl.textContent = resolvedDef?.displayName ?? first.defId;
     const ownerId = resolvedDef?.isTradeWaystation ? first.waystationOwnerId ?? GAIA_PLAYER_ID : first.ownerId;
     const other = ownerId !== p0.playerId && ownerId !== GAIA_PLAYER_ID;
     const stance = other ? p0.diplomacy?.[ownerId] : undefined;
@@ -97,12 +103,12 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const role = roleName(resolvedDef, first);
     const aura = resolvedDef?.buildingAura && summarizeBuildingAura(resolvedDef.buildingAura, registry);
     const rank = ['', '★ 老兵', '★★ 百战统领', '★★★ 王牌老兵'][first.veteranRank ?? 0];
-    selSubEl.textContent = resolvedDef?.isTradeWaystation ? stationOwner(first, snapshot)
+    const subtitle = resolvedDef?.isTradeWaystation ? stationOwner(first, snapshot)
       : (faction ? `${faction} · ` : '') + (rank || role);
-    selSubEl.removeAttribute('title');
-    selSubEl.dataset.tipTitle = role;
-    selSubEl.dataset.tip = aura ?? '';
-    selSubEl.className = `faction-badge ${faction === '敌方' ? 'enemy' : 'ally'}${first.veteranRank === 3 ? ' ace' : ''}`;
+    updateHeading(resolvedDef?.displayName ?? first.defId, subtitle,
+      `faction-badge ${faction === '敌方' ? 'enemy' : 'ally'}${first.veteranRank === 3 ? ' ace' : ''}`);
+    if (selSubEl.dataset.tipTitle !== role) selSubEl.dataset.tipTitle = role;
+    if (selSubEl.dataset.tip !== (aura ?? '')) selSubEl.dataset.tip = aura ?? '';
 
     const actionLabel = ACTION_ZH[first.action] ?? first.action;
 
@@ -236,13 +242,12 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
   } else {
     delete selInspectorEl.dataset.kind;
     const buildings = sel.every(entity => entity.kind === 'building');
-    selGridEl.dataset.kind = buildings ? 'buildings' : 'group';
-    selTitleEl.textContent = buildings ? '已选建筑' : '已选队伍';
-    selSubEl.textContent = buildings ? `${sel.length} 座` : `${sel.length} 个目标`;
-    selSubEl.removeAttribute('title');
+    const kind = buildings ? 'buildings' : 'group';
+    if (selGridEl.dataset.kind !== kind) selGridEl.dataset.kind = kind;
+    updateHeading(buildings ? '已选建筑' : '已选队伍',
+      buildings ? `${sel.length} 座` : `${sel.length} 个目标`, 'faction-badge ally');
     delete selSubEl.dataset.tipTitle;
     delete selSubEl.dataset.tip;
-    selSubEl.className = 'faction-badge ally';
     setMarkup(selInspectorEl, '');
     setMarkup(selQueueEl, '');
     const counts = new Map<string, number>();
