@@ -1,8 +1,18 @@
 import * as THREE from 'three';
 
 const originals = new WeakSet<THREE.BufferGeometry>();
-const proxies = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
-const resourceProxies = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+type Position = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+interface ShadowShape {
+  proxy: THREE.BufferGeometry;
+  position: Position;
+  positionVersion: number;
+  index: THREE.BufferAttribute | null;
+  indexVersion: number;
+  start: number;
+  count: number;
+}
+const proxies = new WeakMap<THREE.BufferGeometry, ShadowShape>();
+const resourceProxies = new WeakMap<THREE.BufferGeometry, ShadowShape>();
 
 export function markShadowGeometry(mesh: THREE.Mesh): void {
   mesh.userData.staticSunCaster = true;
@@ -70,7 +80,7 @@ function resourceEnvelope(source: THREE.BufferGeometry): THREE.BufferGeometry {
  * Only consumed by MeshDepthMaterial during the sun pass. */
 function cluster(source: THREE.BufferGeometry): THREE.BufferGeometry {
   const p = source.getAttribute('position'), triangles = source.index?.count ?? p.count;
-  if (triangles <= 180 || source.drawRange.count !== Infinity) return source;
+  if (triangles <= 180 || source.drawRange.start !== 0 || source.drawRange.count !== Infinity) return source;
   if (!source.boundingBox) source.computeBoundingBox();
   const { min, max } = source.boundingBox!;
   const bins = THREE.MathUtils.clamp(Math.floor(Math.sqrt(triangles / 36)), 3, 9);
@@ -121,20 +131,30 @@ export function shadowCasterGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
   const resource = isResourceSunCaster(mesh);
   if (Array.isArray(mesh.material) || !resource && (mesh.material.alphaTest || mesh.material.alphaHash) ||
       'displacementMap' in mesh.material && mesh.material.displacementMap) return source;
+  const position = source.getAttribute('position');
+  if (!position) return source;
+  const positionVersion = position instanceof THREE.InterleavedBufferAttribute ? position.data.version : position.version;
+  const { index, drawRange: { start, count } } = source, indexVersion = index?.version ?? -1;
   const cache = resource ? resourceProxies : proxies;
-  let proxy = cache.get(source);
-  if (!proxy) {
-    proxy = resource ? resourceEnvelope(source) : cluster(source);
-    cache.set(source, proxy);
-    if (proxy !== source) {
-      const geometry = proxy;
-      const release = () => {
-        geometry.dispose();
-        cache.delete(source);
-        source.removeEventListener('dispose', release);
-      };
-      source.addEventListener('dispose', release);
-    }
+  const previous = cache.get(source);
+  if (previous?.position === position && previous.positionVersion === positionVersion &&
+      previous.index === index && previous.indexVersion === indexVersion && previous.start === start && previous.count === count) {
+    return previous.proxy;
   }
+  if (previous) {
+    if (previous.proxy !== source) previous.proxy.dispose();
+    source.computeBoundingBox();
+    source.computeBoundingSphere();
+  } else {
+    const release = () => {
+      const geometry = cache.get(source)?.proxy;
+      if (geometry && geometry !== source) geometry.dispose();
+      cache.delete(source);
+      source.removeEventListener('dispose', release);
+    };
+    source.addEventListener('dispose', release);
+  }
+  const proxy = resource ? resourceEnvelope(source) : cluster(source);
+  cache.set(source, { proxy, position, positionVersion, index, indexVersion, start, count });
   return proxy;
 }

@@ -1,99 +1,301 @@
 import * as THREE from 'three';
+import { FogState } from '@empire/contracts';
 import { isModelMesh } from '../assets/model-nodes.js';
+import type { ShadowActor } from './render-budget.js';
 import { isResourceSunCaster, isStaticSunCaster, shadowCasterGeometry } from './shadow-geometry.js';
 
 type ShadowRender = THREE.WebGLShadowMap['render'];
-interface CasterState {
+type Reason = 'initial' | 'projection' | 'caster-changed' | 'caster-removed' | 'caster-settled';
+const SETTLE_MS = 450;
+const VALIDATE_MS = 150;
+
+interface Caster {
+  mesh: THREE.Mesh;
+  actor?: ShadowActor;
   matrix: THREE.Matrix4;
   geometry: THREE.BufferGeometry;
-  material: THREE.Material;
-  instances: number;
-  movingUntil: number;
-  lastStaticPass: number;
+  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+  index: THREE.BufferAttribute | null;
+  positionVersion: number;
+  indexVersion: number;
+  drawStart: number;
+  drawCount: number;
+  side: THREE.Side;
+  quietSince: number;
+  observations: number;
+  instances?: { version: number; count: number; members: string[] };
 }
 
-/** Store the packed colour depth AND the hardware depth of stationary casters.
- * The native Three depth shader can then depth-test moving silhouettes against
- * this copy, leaving all beauty receivers on the original single shadow sampler. */
+function sameStaticMatrix(a: THREE.Matrix4, b: THREE.Matrix4): boolean {
+  // Wind can flex an intact tree crown by less than a shadow texel without changing cast depth.
+  const ae = a.elements, be = b.elements;
+  for (let i = 0; i < 16; i++) if (Math.abs(ae[i]! - be[i]!) > 0.025) return false;
+  return true;
+}
+
+function hasActorFog(object: THREE.Object3D): object is ShadowActor & { fog: NonNullable<ShadowActor['fog']> } {
+  return 'matrixVersion' in object && 'fog' in object && !!object.fog;
+}
+
+/** The cached pass owns light-space membership. Beauty batches remain free to
+ * compact, reorder and cull their draw lists without changing that membership. */
 export class StaticShadowCache {
   private target?: THREE.WebGLRenderTarget;
+  private readonly casters = new WeakMap<THREE.Mesh, Caster>();
+  private readonly baked = new Set<Caster>();
+  private readonly settled = new Set<Caster>();
   private readonly stationary: THREE.Mesh[] = [];
+  private readonly aliases: THREE.Mesh[] = [];
+  private readonly masonry = new Set<THREE.BufferGeometry>();
   private readonly mobile: THREE.Mesh[] = [];
-  private readonly swapped: THREE.Mesh[] = [];
-  private readonly beauty: THREE.BufferGeometry[] = [];
-  private readonly beautyMaterials: THREE.Material[] = [];
+  private readonly renderedMobile = new Set<THREE.Mesh>();
+  private readonly reveal = new Set<ShadowActor>();
+  private readonly fogHidden: ShadowActor[] = [];
+  private readonly unmask: THREE.Mesh[] = [];
+  private readonly projection = new THREE.Matrix4();
+  private readonly instanceWorld = new THREE.Matrix4();
+  private readonly sphere = new THREE.Sphere();
+  private readonly actorMatrices = new WeakMap<ShadowActor, number>();
+  private readonly actorSphere = new THREE.Sphere();
+  private readonly staticScene = new THREE.Scene();
+  private readonly depthInks = new Map<THREE.Side, THREE.MeshBasicMaterial>();
   private readonly resourceDepthSurface = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  private readonly casters = new WeakMap<THREE.Mesh, CasterState>();
-  private pass = 0;
-  private lastStaticCount = 0;
-  private lastMobileCount = 0;
-  private dirty = true;
-  private now = 0;
-  private viewLayers = new THREE.Layers();
+  private reason?: Reason = 'initial';
+  private lastReason: Reason | 'observing' = 'initial';
+  private projected = false;
+  private observed = false;
+  private lastMobile = false;
+  private casterChanged = false;
+  private hits = 0;
+  private rebuilds = 0;
+  private now = -Infinity;
+  private layers = new THREE.Layers();
+  private updatedHiddenActor?: ShadowActor;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene,
-    private readonly sun: THREE.DirectionalLight) {}
+    private readonly sun: THREE.DirectionalLight, private readonly actorBatches = false) {}
 
-  invalidateProjection(): void { this.dirty = true; }
+  getStats(): Readonly<{ hits: number; rebuilds: number; hitRate: number; lastReason: string }> {
+    const passes = this.hits + this.rebuilds;
+    return { hits: this.hits, rebuilds: this.rebuilds, hitRate: passes ? this.hits / passes : 0, lastReason: this.lastReason };
+  }
 
-  private readonly classify = (object: THREE.Object3D): void => {
-    if (!object.castShadow || !isModelMesh(object) || !object.layers.test(this.viewLayers)) return;
-    const mesh = object;
-    const material = mesh.material;
-    if (!Array.isArray(material) && !material.visible) return;
-    if (!isStaticSunCaster(mesh) || Array.isArray(material) ||
-        material.clipShadows && material.clippingPlanes?.length) {
-      this.mobile.push(mesh);
-      return;
+  invalidateProjection(): void { this.reason = 'projection'; }
+
+  private inLight(geometry: THREE.BufferGeometry, world: THREE.Matrix4): boolean {
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    return this.sun.shadow.getFrustum().intersectsSphere(this.sphere.copy(geometry.boundingSphere!).applyMatrix4(world));
+  }
+
+  private instanceMembers(mesh: THREE.InstancedMesh, geometry: THREE.BufferGeometry): string[] {
+    const members: string[] = [];
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, this.instanceWorld);
+      this.instanceWorld.premultiply(mesh.matrixWorld);
+      if (this.inLight(geometry, this.instanceWorld)) members.push(this.instanceWorld.elements.join(','));
     }
-    const instances = 'isInstancedMesh' in mesh ? (mesh as THREE.InstancedMesh).instanceMatrix.version : 0;
+    return members.sort();
+  }
+
+  private observe(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, side: THREE.Side, initialScenery: boolean, actor?: ShadowActor): boolean {
     let record = this.casters.get(mesh);
-    if (!record) {
-      record = { matrix: mesh.matrixWorld.clone(), geometry: mesh.geometry, material, instances,
-        movingUntil: -Infinity, lastStaticPass: -2 };
+    const position = geometry.getAttribute('position');
+    const positionVersion = position instanceof THREE.InterleavedBufferAttribute ? position.data.version : position.version;
+    const index = geometry.index, indexVersion = index?.version ?? -1;
+    const { start: drawStart, count: drawCount } = geometry.drawRange;
+    const changed = !record || record.geometry !== geometry || record.side !== side || !sameStaticMatrix(record.matrix, mesh.matrixWorld) ||
+      record.position !== position || record.index !== index || record.positionVersion !== positionVersion ||
+      record.indexVersion !== indexVersion ||
+      record.drawStart !== drawStart || record.drawCount !== drawCount;
+    let instances = record?.instances, membershipChanged = false;
+    if (mesh instanceof THREE.InstancedMesh) {
+      const { version } = mesh.instanceMatrix;
+      // Versions are a hint to re-read the active range. Order and unused
+      // capacity are irrelevant to depth. Only light-visible transforms count.
+      if (changed || this.reason === 'projection' || instances?.version !== version || instances.count !== mesh.count) {
+        const members = this.instanceMembers(mesh, geometry);
+        membershipChanged = !instances || members.length !== instances.members.length ||
+          members.some((member, i) => member !== instances!.members[i]);
+        instances = { version, count: mesh.count, members };
+      }
+      if (!instances.members.length) return false;
+    }
+    if (changed || membershipChanged) {
+      this.casterChanged = true;
+      if (record && this.baked.has(record)) this.reason ??= 'caster-changed';
+      record = { mesh, actor, matrix: mesh.matrixWorld.clone(), geometry, position, index, positionVersion, indexVersion, side,
+        drawStart, drawCount, quietSince: this.now - (initialScenery ? SETTLE_MS : 0),
+        observations: initialScenery ? 2 : 1, instances };
       this.casters.set(mesh, record);
     } else {
-      // Wind can flex an intact crown by less than a shadow texel. An opening
-      // gate, falling trunk or sinking ruin leaves the cache until it settles.
-      const previous = record.matrix.elements, current = mesh.matrixWorld.elements;
-      let moved = false;
-      for (let i = 0; i < 15; i++) {
-        if (Math.abs(previous[i]! - current[i]!) > .025) { moved = true; break; }
+      record!.instances = instances;
+      record!.observations++;
+    }
+    if (record!.observations < 2 || this.now - record!.quietSince < SETTLE_MS) return false;
+    this.settled.add(record!);
+    if (!this.baked.has(record!)) this.reason ??= 'caster-settled';
+    return true;
+  }
+
+  private hasBakedStale(): boolean {
+    for (const caster of this.baked) {
+      const { mesh, actor } = caster;
+      if (!mesh.castShadow || !mesh.parent ||
+          (actor && (!actor.parent || actor.fog?.state !== FogState.VISIBLE)) ||
+          !sameStaticMatrix(caster.matrix, mesh.matrixWorld)) return true;
+    }
+    return false;
+  }
+
+  private collect(object: THREE.Object3D, actor?: ShadowActor): void {
+    if (this.actorBatches && hasActorFog(object)) {
+      if (object.fog.state !== FogState.VISIBLE) {
+        if (object.visible) this.fogHidden.push(object);
+        return;
       }
-      if (moved || record.geometry !== mesh.geometry) {
-        record.matrix.copy(mesh.matrixWorld);
-        record.geometry = mesh.geometry;
-        record.movingUntil = this.now + 450;
+      if (object.parent === this.scene && !this.sun.shadow.getFrustum().intersectsSphere(this.actorSphere.set(object.position, 14))) {
+        return;
       }
-      // Instanced arch bays / masonry update when visibility or membership changes.
-      if (instances !== record.instances) { record.instances = instances; this.dirty = true; }
-      if (record.material !== material) { record.material = material; this.dirty = true; }
+      actor = object;
+      if (object.fog.parts.length) {
+        for (const part of object.fog.parts) {
+          const mesh = part.mesh;
+          if (!mesh.castShadow) continue;
+          let hidden = !mesh.visible;
+          for (let p = mesh.parent; !hidden && p && p !== object; p = p.parent) {
+            if (!p.visible) hidden = true;
+          }
+          if (!hidden) this.collectMesh(mesh, object);
+        }
+        return;
+      }
+    } else if (!object.visible) return;
+
+    if (object.castShadow && isModelMesh(object)) this.collectMesh(object, actor);
+    for (const child of object.children) this.collect(child, actor);
+  }
+
+  private collectMesh(mesh: THREE.Mesh, actor?: ShadowActor): void {
+    if (this.actorBatches && mesh instanceof THREE.InstancedMesh &&
+        (mesh.name === 'Masonry' || mesh.name === 'Resource instances')) {
+      this.aliases.push(mesh);
+      return;
     }
-    if (record.movingUntil > this.now) this.mobile.push(mesh);
-    else {
-      this.dirty ||= record.lastStaticPass !== this.pass - 1;
-      record.lastStaticPass = this.pass;
-      this.stationary.push(mesh);
+    const known = isStaticSunCaster(mesh) || !!actor && this.masonry.has(mesh.geometry);
+    const canonical = !!actor && known;
+    const masked = mesh.layers.mask === 0 && canonical;
+    if (!masked && !mesh.layers.test(this.layers) || actor && !actor.visible && !canonical) return;
+    if (actor && !actor.visible && actor !== this.updatedHiddenActor &&
+        this.actorMatrices.get(actor) !== actor.matrixVersion) {
+      // Only a branch whose transforms actually changed needs its culled poses restored.
+      actor.updateWorldMatrix(true, true);
+      this.actorMatrices.set(actor, actor.matrixVersion);
+      this.updatedHiddenActor = actor;
     }
-    const depth = shadowCasterGeometry(mesh);
-    if (depth !== mesh.geometry) {
-      this.beauty.push(mesh.geometry);
-      this.beautyMaterials.push(material);
-      this.swapped.push(mesh);
-      mesh.geometry = depth;
-      // The closed envelope has no texture coordinates. Only the shadow pass drops the alpha cutout.
-      if (isResourceSunCaster(mesh)) mesh.material = this.resourceDepthSurface;
+    const material = mesh.material;
+    if (!Array.isArray(material) && !material.visible) return;
+    const geometry = known ? shadowCasterGeometry(mesh) : mesh.geometry;
+    const envelope = geometry !== mesh.geometry && isResourceSunCaster(mesh);
+    // Compact scenery comes from a view-only stream without independent fog
+    // ownership. Redraw it live rather than let absent slots leave cached depth.
+    const compactScenery = mesh instanceof THREE.InstancedMesh && mesh.userData.fogState !== undefined;
+    if (known && !compactScenery && !(mesh instanceof THREE.InstancedMesh) && !this.inLight(geometry, mesh.matrixWorld)) return;
+    if (known && !compactScenery && geometry.hasAttribute('position') && !Array.isArray(material) && !mesh.customDepthMaterial &&
+        !('isSkinnedMesh' in mesh) && !mesh.morphTargetInfluences?.length &&
+        !(material.clipShadows && material.clippingPlanes?.length) &&
+        (!material.alphaTest || envelope) && !material.alphaHash &&
+        !('displacementMap' in material && material.displacementMap) && !('wireframe' in material && material.wireframe)) {
+      const side = envelope ? THREE.DoubleSide : material.shadowSide ??
+        (material.side === THREE.DoubleSide ? THREE.DoubleSide : material.side === THREE.FrontSide ? THREE.BackSide : THREE.FrontSide);
+      // Authored scenery already present at the opening is settled. Actors and
+      // later arrivals must prove their current pose has stopped changing.
+      if (this.observe(mesh, geometry, side, !this.observed && !actor, actor)) {
+        this.stationary.push(mesh);
+        return;
+      }
     }
-  };
+    this.mobile.push(mesh);
+    if (masked) this.unmask.push(mesh);
+    if (actor && !actor.visible) this.reveal.add(actor);
+  }
+
+  private rebuildStatic(native: ShadowRender, lights: THREE.Light[], camera: THREE.Camera): void {
+    const shadow = this.sun.shadow, live = shadow.map;
+    if (!this.actorBatches) {
+      shadow.map = this.target!;
+      try { this.drawNative(native, lights, camera, this.mobile, this.stationary, false); }
+      finally { shadow.map = live; }
+      this.commitBake();
+      return;
+    }
+    const groups = new Map<string, { caster: Caster; matrices: THREE.Matrix4[] }>();
+    for (const caster of this.settled) {
+      const key = caster.geometry.id + '/' + caster.side;
+      let group = groups.get(key);
+      if (!group) groups.set(key, group = { caster, matrices: [] });
+      if (caster.mesh instanceof THREE.InstancedMesh) {
+        for (let i = 0; i < caster.mesh.count; i++) {
+          caster.mesh.getMatrixAt(i, this.instanceWorld);
+          this.instanceWorld.premultiply(caster.matrix);
+          if (this.inLight(caster.geometry, this.instanceWorld)) group.matrices.push(this.instanceWorld.clone());
+        }
+      } else group.matrices.push(caster.matrix);
+    }
+    try {
+      for (const { caster, matrices } of groups.values()) {
+        let ink = this.depthInks.get(caster.side);
+        if (!ink) {
+          ink = new THREE.MeshBasicMaterial();
+          ink.shadowSide = caster.side;
+          this.depthInks.set(caster.side, ink);
+        }
+        // Mirrored GLB parts rely on Three's per-object winding. An instance
+        // cannot reverse the batch's front face on its own.
+        const ordinary: THREE.Matrix4[] = [];
+        for (const matrix of matrices) {
+          if (matrix.determinant() >= 0) {
+            ordinary.push(matrix);
+            continue;
+          }
+          const mesh = new THREE.Mesh(caster.geometry, ink);
+          mesh.matrixWorld.copy(matrix);
+          mesh.castShadow = true;
+          mesh.frustumCulled = false;
+          mesh.layers.mask = camera.layers.mask;
+          this.staticScene.add(mesh);
+        }
+        if (!ordinary.length) continue;
+        const mesh = new THREE.InstancedMesh(caster.geometry, ink, ordinary.length);
+        mesh.castShadow = true;
+        mesh.frustumCulled = false;
+        mesh.layers.mask = camera.layers.mask;
+        for (let i = 0; i < ordinary.length; i++) mesh.setMatrixAt(i, ordinary[i]!);
+        this.staticScene.add(mesh);
+      }
+      shadow.map = this.target!;
+      this.renderer.shadowMap.needsUpdate = true;
+      native(lights, this.staticScene, camera);
+    } finally {
+      shadow.map = live;
+      for (const mesh of this.staticScene.children) if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
+      this.staticScene.clear();
+    }
+    this.commitBake();
+  }
+
+  private commitBake(): void {
+    this.baked.clear();
+    for (const caster of this.settled) this.baked.add(caster);
+    this.rebuilds++;
+  }
 
   /** Both targets are single-sample RGBA8 with matching depth renderbuffers. */
   private readonly copyStaticDepth = (): void => {
     const live = this.sun.shadow.map!;
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    const source = this.renderer.properties.get(this.target!) as { __webglFramebuffer: WebGLFramebuffer };
-    const dest = this.renderer.properties.get(live) as { __webglFramebuffer: WebGLFramebuffer };
-    // Three has already bound live for both READ and DRAW. Only borrow READ,
-    // and restore that exact binding before returning to renderer state tracking.
+    const source = this.renderer.properties.get(this.target!) as { __webglFramebuffer?: WebGLFramebuffer } | undefined;
+    const dest = this.renderer.properties.get(live) as { __webglFramebuffer?: WebGLFramebuffer } | undefined;
+    if (!source?.__webglFramebuffer || !dest?.__webglFramebuffer) return;
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.__webglFramebuffer);
     try {
       gl.blitFramebuffer(0, 0, live.width, live.height, 0, 0, live.width, live.height,
@@ -101,67 +303,131 @@ export class StaticShadowCache {
     } finally { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, dest.__webglFramebuffer); }
   };
 
+  private drawNative(native: ShadowRender, lights: THREE.Light[], camera: THREE.Camera,
+    hidden: readonly THREE.Mesh[], proxies: readonly THREE.Mesh[], useCache: boolean): void {
+    const clear = this.renderer.clear;
+    const geometries: THREE.BufferGeometry[] = [], materials: THREE.Mesh['material'][] = [];
+    for (const mesh of this.aliases) mesh.castShadow = false;
+    for (const mesh of hidden) mesh.castShadow = false;
+    for (const actor of this.reveal) actor.visible = true;
+    for (const actor of this.fogHidden) actor.visible = false;
+    for (const mesh of this.unmask) mesh.layers.mask = this.layers.mask;
+    for (const mesh of proxies) {
+      const geometry = shadowCasterGeometry(mesh);
+      geometries.push(mesh.geometry);
+      materials.push(mesh.material);
+      if (geometry !== mesh.geometry && isResourceSunCaster(mesh)) mesh.material = this.resourceDepthSurface;
+      mesh.geometry = geometry;
+    }
+    if (useCache) this.renderer.clear = this.copyStaticDepth;
+    this.renderer.shadowMap.needsUpdate = true;
+    try { native(lights, this.scene, camera); }
+    finally {
+      this.renderer.clear = clear;
+      for (let i = 0; i < proxies.length; i++) {
+        proxies[i]!.geometry = geometries[i]!;
+        proxies[i]!.material = materials[i]!;
+      }
+      for (const mesh of this.unmask) mesh.layers.mask = 0;
+      for (const actor of this.fogHidden) actor.visible = true;
+      for (const actor of this.reveal) actor.visible = false;
+      for (const mesh of hidden) mesh.castShadow = true;
+      for (const mesh of this.aliases) mesh.castShadow = true;
+    }
+  }
+
   readonly render = (native: ShadowRender, lights: THREE.Light[], scene: THREE.Scene, camera: THREE.Camera): void => {
     const map = this.renderer.shadowMap;
-    if (!map.enabled || !map.autoUpdate && !map.needsUpdate) return;
+    if (!map.enabled) return;
+    const requested = map.autoUpdate || map.needsUpdate;
     if (scene !== this.scene || lights.length !== 1 || lights[0] !== this.sun || map.type !== THREE.PCFSoftShadowMap) {
-      native(lights, scene, camera);
+      if (requested) native(lights, scene, camera);
       return;
     }
+    // Offscreen actors can lose fog visibility or be removed without the
+    // beauty renderer requesting a pass. Audit at shadow cadence even at rest.
+    const now = performance.now();
+    if (!requested && (!this.actorBatches || now - this.now < VALIDATE_MS)) return;
     const shadow = this.sun.shadow;
-    this.pass++;
-    this.now = performance.now();
-    this.viewLayers = camera.layers;
+    const { x, y } = shadow.mapSize;
+    shadow.updateMatrices(this.sun);
+    if (!this.projected || !this.projection.equals(shadow.matrix)) {
+      if (this.projected) this.invalidateProjection();
+      this.projection.copy(shadow.matrix);
+      this.projected = true;
+    }
+    if (shadow.map && (shadow.map.width !== x || shadow.map.height !== y)) {
+      shadow.map.dispose();
+      shadow.map = null;
+    }
+    if (!requested && !this.reason && this.baked.size > 0 && shadow.map && !this.hasBakedStale()) {
+      this.now = now;
+      return;
+    }
+    this.now = now;
+    this.casterChanged = false;
+    this.layers = camera.layers;
     try {
-      scene.traverseVisible(this.classify);
-      this.dirty ||= this.lastStaticCount !== this.stationary.length || !shadow.map;
-      if (!this.stationary.length) {
-        native(lights, scene, camera);
-      } else if (this.dirty || this.mobile.length || this.lastMobileCount) {
-        const { x, y } = shadow.mapSize;
-        if (!this.target || this.target.width !== x || this.target.height !== y) {
-          this.target?.dispose();
-          this.target = new THREE.WebGLRenderTarget(x, y, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-          this.target.texture.name = 'Stationary sunlight depth';
-          this.dirty = true;
-        }
-        if (this.dirty) {
-          const live = shadow.map;
-          shadow.map = this.target;
-          for (const mesh of this.mobile) mesh.castShadow = false;
-          try { native(lights, scene, camera); }
-          finally {
-            shadow.map = live;
-            for (const mesh of this.mobile) mesh.castShadow = true;
-          }
-        }
-        for (const mesh of this.stationary) mesh.castShadow = false;
-        map.needsUpdate = true;
-        const clear = this.renderer.clear;
-        this.renderer.clear = this.copyStaticDepth;
-        try { native(lights, scene, camera); }
-        finally {
-          this.renderer.clear = clear;
-          for (const mesh of this.stationary) mesh.castShadow = true;
-        }
-      } else { map.needsUpdate = false; }
-      this.dirty = false;
-      this.lastMobileCount = this.mobile.length;
-      this.lastStaticCount = this.stationary.length;
-    } finally {
-      for (let i = 0; i < this.swapped.length; i++) {
-        const mesh = this.swapped[i]!;
-        mesh.geometry = this.beauty[i]!;
-        mesh.material = this.beautyMaterials[i]!;
+      if (this.actorBatches) for (const mesh of scene.children) {
+        if (mesh instanceof THREE.InstancedMesh && mesh.name === 'Masonry') this.masonry.add(mesh.geometry);
       }
-      this.swapped.length = this.beauty.length = this.beautyMaterials.length = this.stationary.length = this.mobile.length = 0;
+      this.collect(scene);
+      this.observed = true;
+      for (const caster of this.baked) if (!this.settled.has(caster)) {
+        this.reason ??= 'caster-removed';
+        break;
+      }
+      const useCache = this.settled.size > 0;
+      const needsBake = useCache && !!this.reason;
+      const invalid = !useCache && this.baked.size > 0 || this.reason === 'projection';
+      if (!requested && !this.casterChanged && !needsBake && !invalid && shadow.map &&
+          this.mobile.length === this.renderedMobile.size && this.mobile.every(mesh => this.renderedMobile.has(mesh))) return;
+      if (useCache && (!this.target || this.target.width !== x || this.target.height !== y)) {
+        this.target?.dispose();
+        this.target = new THREE.WebGLRenderTarget(x, y, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+        this.target.texture.name = 'Stationary sunlight depth';
+        this.reason ??= 'projection';
+      }
+      if (useCache && this.reason) {
+        this.rebuildStatic(native, lights, camera);
+        this.lastReason = this.reason;
+      } else if (useCache) this.hits++;
+      else {
+        this.lastReason = this.baked.size ? this.reason ?? 'caster-removed' : 'observing';
+        this.baked.clear();
+      }
+      if (!useCache || this.reason || this.mobile.length || this.lastMobile || !shadow.map) {
+        this.drawNative(native, lights, camera, this.stationary, this.mobile, useCache);
+      }
+      else map.needsUpdate = false;
+      this.reason = useCache ? undefined : 'initial';
+      this.lastMobile = this.mobile.length > 0;
+      this.renderedMobile.clear();
+      for (const mesh of this.mobile) this.renderedMobile.add(mesh);
+    } finally {
+      this.settled.clear();
+      this.reveal.clear();
+      this.masonry.clear();
+      this.updatedHiddenActor = undefined;
+      this.stationary.length = this.aliases.length = this.mobile.length = this.unmask.length = this.fogHidden.length = 0;
     }
   };
 
-  dispose(): void {
-    this.resourceDepthSurface.dispose();
+  reset(): void {
     this.target?.dispose();
     this.target = undefined;
-    this.dirty = true;
+    this.baked.clear();
+    this.renderedMobile.clear();
+    this.reason = 'initial';
+    this.lastReason = 'initial';
+    this.projected = this.lastMobile = false;
+    this.now = -Infinity;
+  }
+
+  dispose(): void {
+    this.reset();
+    this.resourceDepthSurface.dispose();
+    for (const ink of this.depthInks.values()) ink.dispose();
+    this.depthInks.clear();
   }
 }
