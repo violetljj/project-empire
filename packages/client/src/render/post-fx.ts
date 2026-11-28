@@ -5,6 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import type { FogSubject } from './scenery-fog.js';
+import { LinkedProgramWarmup } from './linked-program-warmup.js';
 import { SsaoGradePass } from './ssao-grade-pass.js';
 import type { GamePreferences } from '../app/game-preferences.js';
 
@@ -75,6 +76,8 @@ class SelectiveBloom extends Pass {
   private readonly sources = new THREE.Scene();
   private readonly seeds = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   private readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .19, .16, .86);
+  private readonly bloomQuad = new FullScreenQuad();
+  private readonly firstBlur: THREE.ShaderMaterial;
   private readonly unused = new THREE.Material();
   private readonly masks = new Map<string, THREE.ShaderMaterial>();
   private readonly uniforms = {
@@ -91,8 +94,29 @@ class SelectiveBloom extends Pass {
     this.needsSwap = false;
     this.sources.matrixWorldAutoUpdate = false;
     this.unused.visible = false;
-    // Grading reads the combined halo directly. Its additive copy back into seeds is never sampled.
-    this.bloom.blendMaterial.visible = false;
+    // The largest mip uses a 5x5 separable Gaussian. Each side's two adjacent texels
+    // can be fetched at their weighted midpoint with bilinear sampling: 3x3 fetches,
+    // one draw, same kernel, no horizontal intermediate/round trip through HDR memory.
+    const first = this.bloom.separableBlurMaterials[0]!;
+    const [center, near, far] = first.uniforms.gaussianCoefficients!.value as [number, number, number];
+    const side = near + far, sum = center + 2 * side;
+    this.firstBlur = new THREE.ShaderMaterial({
+      vertexShader: first.vertexShader, depthTest: false, depthWrite: false, toneMapped: false,
+      uniforms: { bright: { value: this.bloom.renderTargetBright.texture } },
+      fragmentShader: `uniform sampler2D bright;
+        varying vec2 vUv;
+        void main() {
+          vec2 stepUv = ${((near + 2 * far) / side).toFixed(9)} / vec2(textureSize(bright, 0));
+          const float weight[3] = float[3](${(side / sum).toFixed(9)}, ${(center / sum).toFixed(9)}, ${(side / sum).toFixed(9)});
+          vec3 total = vec3(0.);
+          for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+            total += weight[x+1] * weight[y+1] * texture2D(bright, vUv + vec2(x,y)*stepUv).rgb;
+          }
+          gl_FragColor = vec4(total, 1.);
+        }`,
+    });
+    this.bloom.materialHighPassFilter.uniforms.tDiffuse!.value = this.seeds.texture;
+    this.bloom.compositeMaterial.uniforms.bloomRadius!.value = this.bloom.radius;
     this.bloom.renderTargetBright.depthBuffer = false;
     for (const target of this.bloom.renderTargetsHorizontal) target.depthBuffer = false;
     for (const target of this.bloom.renderTargetsVertical) target.depthBuffer = false;
@@ -122,22 +146,24 @@ class SelectiveBloom extends Pass {
   }
 
   private follow(mesh: THREE.Mesh, mask: THREE.Material | THREE.Material[], fog?: FogSubject): void {
-    const proxy = new THREE.Mesh(mesh.geometry, mask);
-    proxy.frustumCulled = false;
     const flame = mask instanceof THREE.ShaderMaterial && mask.defines.FLAME;
-    if (flame && mask instanceof THREE.ShaderMaterial) {
-      proxy.onBeforeRender = () => {
-        const pigment = mesh.material as THREE.MeshBasicMaterial;
-        mask.uniforms.alpha!.value = pigment.opacity;
-        mask.uniforms.emission!.value.copy(pigment.color);
-        mask.uniformsNeedUpdate = true;
-      };
-    }
+    let proxy: THREE.Mesh | undefined;
     const previous = mesh.onBeforeRender;
     mesh.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
       previous.call(mesh, renderer, scene, camera, geometry, material, group);
       if (!this.enabled || scene !== this.scene || camera !== this.camera || (fog && fog.state !== FogState.VISIBLE)) return;
       if (flame && !this.isFire(material)) return;
+      // Medium/low quality and actors never seen by this camera need no proxy objects.
+      if (!proxy) {
+        proxy = new THREE.Mesh(mesh.geometry, mask);
+        proxy.frustumCulled = false;
+        if (flame && mask instanceof THREE.ShaderMaterial) proxy.onBeforeRender = () => {
+          const pigment = mesh.material as THREE.MeshBasicMaterial;
+          mask.uniforms.alpha!.value = pigment.opacity;
+          mask.uniforms.emission!.value.copy(pigment.color);
+          mask.uniformsNeedUpdate = true;
+        };
+      }
       if (proxy.parent) return;
       proxy.matrixWorld.copy(mesh.matrixWorld);
       this.sources.add(proxy);
@@ -185,7 +211,30 @@ class SelectiveBloom extends Pass {
     this.uniforms.inverseSize.value.set(1 / w, 1 / h);
   }
 
-  override render(renderer: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget): void {
+  private drawBloom(renderer: THREE.WebGLRenderer): void {
+    const { renderTargetBright, renderTargetsHorizontal, renderTargetsVertical, separableBlurMaterials } = this.bloom;
+    const draw = (material: THREE.Material, to: THREE.WebGLRenderTarget) => {
+      this.bloomQuad.material = material;
+      renderer.setRenderTarget(to);
+      this.bloomQuad.render(renderer);
+    };
+    // Opaque, full-target triangles; only the sparse seed pass requires a clear.
+    draw(this.bloom.materialHighPassFilter, renderTargetBright);
+    draw(this.firstBlur, renderTargetsVertical[0]!);
+    for (let i = 1; i < renderTargetsVertical.length; i++) {
+      const blur = separableBlurMaterials[i]!;
+      const direction = blur.uniforms.direction!.value as THREE.Vector2;
+      blur.uniforms.colorTexture!.value = renderTargetsVertical[i - 1]!.texture;
+      direction.set(1, 0);
+      draw(blur, renderTargetsHorizontal[i]!);
+      blur.uniforms.colorTexture!.value = renderTargetsHorizontal[i]!.texture;
+      direction.set(0, 1);
+      draw(blur, renderTargetsVertical[i]!);
+    }
+    draw(this.bloom.compositeMaterial, renderTargetsHorizontal[0]!);
+  }
+
+  override render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget): void {
     // Leave both scene attachments in read. The grading pass consumes the original depth and adds this halo.
     this.halo.value = this.sources.children.length ? this.bloom.renderTargetsHorizontal[0]!.texture : null;
     if (!this.halo.value) return;
@@ -196,12 +245,12 @@ class SelectiveBloom extends Pass {
     renderer.autoClear = false;
     renderer.setRenderTarget(this.seeds);
     renderer.setClearColor(0, 0);
-    renderer.clear();
+    renderer.clear(true, false, false);
     renderer.render(this.sources, this.camera);
     // Transient, private draw proxies. Object3D.clear() spreads and splices this array per lamp.
     for (const proxy of this.sources.children) proxy.parent = null;
     this.sources.children.length = 0;
-    this.bloom.render(renderer, write, this.seeds, 0, false);
+    this.drawBloom(renderer);
     renderer.setClearColor(this.oldClear, alpha);
     renderer.autoClear = autoClear;
   }
@@ -209,6 +258,8 @@ class SelectiveBloom extends Pass {
   override dispose(): void {
     this.scene.removeEventListener('childadded', this.onEffect);
     for (const mask of this.masks.values()) mask.dispose();
+    this.firstBlur.dispose();
+    this.bloomQuad.dispose();
     this.bloom.materialHighPassFilter.dispose();
     this.bloom.dispose();
     this.seeds.dispose();
@@ -217,6 +268,7 @@ class SelectiveBloom extends Pass {
 }
 
 export class PostFx {
+  private linkedPrograms?: LinkedProgramWarmup;
   private quality?: GamePreferences['graphicsQuality'];
   private readonly sun?: THREE.DirectionalLight;
   private readonly composer?: EffectComposer;
@@ -291,6 +343,24 @@ export class PostFx {
     this.selective?.tagModel(model, entity, fog);
   }
 
+  /** Queue imminent variants with the same lights and output encoding as their first real draw. */
+  compileBeauty(object: THREE.Object3D): void {
+    const renderer = this.renderer;
+    const previous = renderer.getRenderTarget();
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    const beauty = this.quality !== 'low' && this.composer ? this.composer.readBuffer : null;
+    const programs = renderer.info.programs, first = programs?.length ?? 0;
+    try {
+      if (previous !== beauty) renderer.setRenderTarget(beauty);
+      renderer.compile(object, this.camera, this.scene);
+    } finally {
+      if (previous !== beauty) renderer.setRenderTarget(previous, face, mip);
+    }
+    if (programs && programs.length > first) {
+      (this.linkedPrograms ??= new LinkedProgramWarmup(renderer.getContext())).enqueue(programs, first);
+    }
+  }
+
   /** A blurred dialog presents live snapshots between full world draws. The HUD remains native. */
   presentCached(modalOpen: boolean): boolean {
     if (modalOpen !== this.modalOpen) {
@@ -334,6 +404,7 @@ export class PostFx {
   }
 
   dispose(): void {
+    this.linkedPrograms?.dispose();
     this.backdrop?.dispose();
     this.presentMaterial.dispose();
     this.presentQuad.dispose();

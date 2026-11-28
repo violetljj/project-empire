@@ -44,13 +44,14 @@ async function browserCandidates() {
   return [...new Set(candidates)];
 }
 
-async function start(executable) {
+async function start(executable, adapterLuid) {
   const profile = await mkdtemp(join(tmpdir(), 'empire-visual-'));
   const args = [
     '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     '--disable-background-networking', '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
+    ...(adapterLuid ? ['--use-angle=d3d11', `--use-adapter-luid=${adapterLuid}`] : []),
     `--user-data-dir=${profile}`, 'about:blank',
   ];
   const child = spawn(executable, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -108,11 +109,14 @@ async function start(executable) {
   }
 }
 
-export async function launchBrowser() {
+export async function launchBrowser({ adapterLuid } = {}) {
+  if (adapterLuid !== undefined && (!windows || !/^-?\d+,\d+$/.test(adapterLuid))) {
+    throw new Error('A D3D11 adapter LUID requires Windows and decimal high,low parts');
+  }
   const failures = [];
   for (const path of await browserCandidates()) {
     try { await access(path); } catch { continue; }
-    try { return await start(path); }
+    try { return await start(path, adapterLuid); }
     catch (error) { failures.push(`${path}: ${error.message}`); }
   }
   const tried = failures.length ? `\n${failures.join('\n')}` : '';

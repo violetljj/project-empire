@@ -75,8 +75,9 @@ export class WallBatches {
   private readonly batches = new Map<string, Batch>();
   private readonly repeated = new Set<Batch>();
   private readonly poseMaterials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
+  private readonly unbatched = new THREE.Group();
 
-  constructor(private readonly scene: THREE.Scene) {}
+  constructor(private readonly scene: THREE.Scene, private readonly compileBeauty?: (root: THREE.Object3D) => void) {}
 
   track(node: ActorNode): void {
     this.untrack(node.root);
@@ -145,7 +146,13 @@ export class WallBatches {
   }
 
   /** The scene's world matrices have already been updated for this frame. */
-  frame(): void { this.repeated.forEach(this.updateBatch, this); }
+  frame(): void {
+    this.repeated.forEach(this.updateBatch, this);
+    if (this.unbatched.children.length) {
+      try { this.compileBeauty!(this.unbatched); }
+      finally { this.unbatched.clear(); }
+    }
+  }
 
   private updateBatch(batch: Batch): void {
     let count = 0, moved = false;
@@ -166,6 +173,11 @@ export class WallBatches {
     const membershipChanged = batch.dirty;
     batch.dirty = false;
     if (count > 1 && (!batch.mesh || count > batch.mesh.instanceMatrix.count)) {
+      // A first hit makes an actor leave this batch. Keep the standalone shader
+      // on its actual shared source before the first damage flash needs a clone of it.
+      if (!batch.mesh && this.compileBeauty && batch.parts[0]!.node.entity.kind !== 'resource') {
+        this.unbatched.add(new THREE.Mesh(batch.geometry, batch.material));
+      }
       batch.mesh?.removeFromParent().dispose();
       const source = batch.parts[0]!.source;
       const capacity = THREE.MathUtils.ceilPowerOfTwo(count);

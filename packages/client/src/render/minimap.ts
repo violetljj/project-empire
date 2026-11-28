@@ -24,6 +24,7 @@ const SACRED_STAR = [[0.32, -0.32], [1, 0], [0.32, 0.32], [0, 1],
 
 const pulseDuration = { flare: 4000, order: 950, attack: 4500 } as const;
 type PulseKind = keyof typeof pulseDuration;
+type LandmarkInk = { x: number; y: number; alpha: number; sacred: boolean; color: string };
 const EDICT_MS = 2200;
 const minimaps = new WeakMap<MapDocument, MinimapRenderer>();
 
@@ -47,6 +48,7 @@ function canvasLayer(width: number, height: number): CanvasRenderingContext2D {
 export class MinimapRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly terrain: CanvasRenderingContext2D;
+  private readonly backdrop = canvasLayer(1, 1);
   private readonly chart = canvasLayer(1, 1);
   private readonly tileImage: ImageData;
   private readonly tilePixels: Uint32Array;
@@ -54,6 +56,10 @@ export class MinimapRenderer {
   private readonly unsubscribePalette: () => void;
   private readonly lastFog: Uint8Array;
   private readonly seenSites = new Map<number, EntityRenderState>();
+  private readonly markers: EntityRenderState[] = [];
+  private memoryCount = 0;
+  private backdropEnd = 0;
+  private backdropLandmarks: LandmarkInk[] = [];
   private readonly flares: { x: number; z: number; color: string; started: number; kind: PulseKind }[] = [];
   private readonly edicts: { x: number; z: number; started: number }[] = [];
   private readonly listeners = new AbortController();
@@ -92,8 +98,8 @@ export class MinimapRenderer {
       this.width = Math.max(1, canvas.clientWidth);
       this.height = Math.max(1, canvas.clientHeight);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = this.chart.canvas.width = Math.round(this.width * dpr);
-      canvas.height = this.chart.canvas.height = Math.round(this.height * dpr);
+      canvas.width = this.chart.canvas.width = this.backdrop.canvas.width = Math.round(this.width * dpr);
+      canvas.height = this.chart.canvas.height = this.backdrop.canvas.height = Math.round(this.height * dpr);
       this.tileScale = Math.min(this.width / map.width, this.height / map.height);
       this.offsetX = (this.width - map.width * this.tileScale) / 2;
       this.offsetY = (this.height - map.height * this.tileScale) / 2;
@@ -176,8 +182,7 @@ export class MinimapRenderer {
     return fog[y * this.map.width + x] ?? FogState.UNEXPLORED;
   }
 
-  private updateChart(snapshot: RenderSnapshot): void {
-    const { fogGrid, entities } = snapshot;
+  private updateTerrain(fogGrid: Uint8Array): boolean {
     let terrainChanged = false;
     for (let i = 0; i < this.lastFog.length; i++) {
       const state = fogGrid[i] ?? FogState.UNEXPLORED;
@@ -187,8 +192,11 @@ export class MinimapRenderer {
       terrainChanged = true;
     }
     if (terrainChanged) this.terrain.putImageData(this.tileImage, 0, 0);
+    return terrainChanged;
+  }
 
-    const ctx = this.chart;
+  private paintBackdrop(): void {
+    const ctx = this.backdrop;
     const w = this.map.width * this.tileScale;
     const h = this.map.height * this.tileScale;
     ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
@@ -216,13 +224,53 @@ export class MinimapRenderer {
         ctx.fillRect(w * x / 4 - 0.4, h * y / 4 - 1.8, 0.8, 3.6);
       }
     }
+  }
 
+  private updateChart(snapshot: RenderSnapshot): boolean {
+    const { entities, fogGrid } = snapshot;
+    const terrainChanged = this.updateTerrain(fogGrid);
+    const previous = this.snapshot;
+    const colorsChanged = !previous || previous.players.length !== snapshot.players.length ||
+      snapshot.players.some((p, i) => p.playerId !== previous.players[i]!.playerId || p.colorIndex !== previous.players[i]!.colorIndex);
+    let firstChanged = Infinity, prefixEnd = Infinity, count = 0;
+    const markers = this.markers;
+    const collect = (e: EntityRenderState) => {
+      const old = markers[count];
+      if (!old || old.x !== e.x || old.y !== e.y || old.defId !== e.defId || old.kind !== e.kind ||
+        old.ownerId !== e.ownerId || old.sacredOwnerId !== e.sacredOwnerId || old.footprintTilesX !== e.footprintTilesX) {
+        firstChanged = Math.min(firstChanged, count);
+      }
+      // Cache only a contiguous prefix: later buildings and resources must still overpaint
+      // earlier units, and landmark symbols always finish on top of both passes.
+      if (e.kind === 'unit') prefixEnd = Math.min(prefixEnd, count);
+      markers[count++] = e;
+    };
+    for (const [id, e] of this.seenSites) {
+      if (this.fogAt(e, fogGrid) === FogState.EXPLORED) collect(e);
+      else this.seenSites.delete(id);
+    }
+    const memoryCount = count;
+    for (const e of entities) {
+      if (this.fogAt(e, fogGrid) !== FogState.VISIBLE) continue;
+      if (e.kind !== 'unit') this.seenSites.set(e.id, e);
+      collect(e);
+    }
+    if (memoryCount !== this.memoryCount) firstChanged = Math.min(firstChanged, memoryCount, this.memoryCount);
+    if (markers.length > count) firstChanged = Math.min(firstChanged, count);
+    markers.length = count;
+    prefixEnd = Math.min(prefixEnd, count);
+    const repaintBackdrop = terrainChanged || colorsChanged || prefixEnd !== this.backdropEnd || firstChanged < prefixEnd;
+    this.backdropEnd = prefixEnd;
+    this.memoryCount = memoryCount;
+    if (!repaintBackdrop && firstChanged === Infinity) return false;
+
+    const ctx = this.chart;
     const teamInk = new Map(snapshot.players.map(({ playerId, colorIndex }) => {
       const i = ((colorIndex % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length;
       return [playerId, TEAM_COLORS[i]!] as const;
     }));
-    const landmarks: { x: number; y: number; alpha: number; sacred: boolean; color: string }[] = [];
-    const mark = (e: EntityRenderState) => {
+    const landmarks: LandmarkInk[] = repaintBackdrop ? [] : this.backdropLandmarks.slice();
+    const mark = (ctx: CanvasRenderingContext2D, e: EntityRenderState) => {
       const x = e.x / MILLI_TILE * this.tileScale;
       const y = e.y / MILLI_TILE * this.tileScale;
       const sacred = e.defId === 'sacred_site';
@@ -247,19 +295,23 @@ export class MinimapRenderer {
       }
     };
 
-    // Keep only the last observed position of a site while outside live vision.
-    // A freshly revealed tile clears its old marker even if the site vanished.
-    ctx.globalAlpha = 0.48;
-    for (const [id, e] of this.seenSites) {
-      if (this.fogAt(e, fogGrid) === FogState.EXPLORED) mark(e);
-      else this.seenSites.delete(id);
+    const paintMarks = (target: CanvasRenderingContext2D, from: number, end: number) => {
+      target.globalAlpha = 0.48;
+      for (; from < Math.min(end, memoryCount); from++) mark(target, markers[from]!);
+      target.globalAlpha = 1;
+      for (; from < end; from++) mark(target, markers[from]!);
+    };
+    if (repaintBackdrop) {
+      this.paintBackdrop();
+      paintMarks(this.backdrop, 0, prefixEnd);
+      this.backdropLandmarks = landmarks.slice();
     }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
-    for (const e of entities) {
-      if (this.fogAt(e, fogGrid) !== FogState.VISIBLE) continue;
-      if (e.kind !== 'unit') this.seenSites.set(e.id, e);
-      mark(e);
-    }
+    ctx.drawImage(this.backdrop.canvas, 0, 0);
+    ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
+    ctx.translate(this.offsetX, this.offsetY);
+    paintMarks(ctx, prefixEnd, count);
     // Draw landmarks above crowds of carts and capturing units.
     const radius = Math.min(5.5, Math.max(3.6, this.tileScale * 1.55));
     ctx.lineJoin = 'round';
@@ -286,14 +338,14 @@ export class MinimapRenderer {
       }
     }
     ctx.globalAlpha = 1;
+    return true;
   }
 
   render(snapshot: RenderSnapshot, cameraRig: IsometricCameraRig, viewportRect: DOMRect): void {
     const corners = cameraRig.getVisibleWorldBounds(viewportRect);
-    if (this.snapshot !== snapshot) {
-      this.updateChart(snapshot);
-      this.snapshot = snapshot;
-    } else if (corners === this.lastCorners && !this.flares.length && !this.edicts.length) return;
+    const chartChanged = this.snapshot !== snapshot && this.updateChart(snapshot);
+    this.snapshot = snapshot;
+    if (!chartChanged && corners === this.lastCorners && !this.flares.length && !this.edicts.length) return;
     this.lastCorners = corners;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);

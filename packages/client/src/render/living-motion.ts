@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MILLI_TILE, SIM_TPS, type EntityActionState, type EntityDef, type EntityRenderState } from '@empire/contracts';
+import '../assets/model-skinning.js';
 
 const tau = 2 * Math.PI;
 const { clamp, damp, smoothstep } = THREE.MathUtils;
