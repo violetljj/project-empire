@@ -299,13 +299,19 @@ export function getRenderSnapshot(
 
   for (const e of engine.entities.values()) {
     if (e.action === 'dead' || (!observer && isInsideGarrison(e))) continue;
-    const def = engine.getDefForEntity(e);
     const owner = engine.players.get(e.ownerId);
-
-    const resource = currentGatherResource(engine, e, def);
-    if (resource && owner) workersByResource.get(e.ownerId)![resource]++;
-
-    if (def.tags.includes('villager') && e.action === 'idle') {
+    const tx = milliToTile(e.x);
+    const ty = milliToTile(e.y);
+    const fogVal = fogGrid[ty * engine.map.width + tx] ?? FogState.UNEXPLORED;
+    // Unexplored, unowned scenery contributes to neither the view nor any player's HUD.
+    if (!observer && !owner && fogVal === FogState.UNEXPLORED) continue;
+    const def = engine.getDefForEntity(e);
+    const villager = def.tags.includes('villager');
+    if (owner && def.gatherer) {
+      const resource = currentGatherResource(engine, e, def);
+      if (resource) workersByResource.get(e.ownerId)![resource]++;
+    }
+    if (owner && villager && e.action === 'idle') {
       let arr = idleByPlayer.get(e.ownerId);
       if (!arr) {
         arr = [];
@@ -315,9 +321,6 @@ export function getRenderSnapshot(
     }
 
     // Apply fog visibility filtering for enemies
-    const tx = milliToTile(e.x);
-    const ty = milliToTile(e.y);
-    const fogVal = fogGrid[ty * engine.map.width + tx] ?? 0;
     const isFriendly = owner && (viewer ? isMutualAlly(viewer, owner) : owner.team === 0);
     if (!observer && !isFriendly) {
       if (viewer && e.stealthed && !isEntityVisible(engine, viewer, e)) continue;
@@ -329,7 +332,7 @@ export function getRenderSnapshot(
       : e.action === 'returning' ? e.dropOffTargetId
       : e.action === 'building' || e.action === 'attacking' ? e.targetEntityId
       : undefined;
-    entities.push({
+    const rendered: EntityRenderState = {
       id: e.id,
       defId: e.defId,
       kind: def.kind,
@@ -345,7 +348,6 @@ export function getRenderSnapshot(
       action: e.action,
       stance: e.stance,
       formation: e.formation,
-      ...((e.turretUpgrade || e.pendingTurretUpgrade || e.stealthed) && tacticsObservation(e)),
       constructionProgress:
         def.kind === 'building'
           ? e.isComplete
@@ -353,28 +355,10 @@ export function getRenderSnapshot(
             : e.constructionWorkDone / Math.max(1, e.constructionWorkTotal)
           : undefined,
       resourceRemaining: e.resourceRemaining,
-      ...(def.resourceNode && { resourceInitial: def.resourceNode.initialAmount,
-        activeGatherers: gatherers.get(e.id) ?? 0, maxGatherers: def.resourceNode.maxGatherers }),
       influenceBonusPct: influence.get(e.id),
-      ...(def.tags.includes('sacred_site') && { sacredOwnerId: e.sacredOwnerId,
-        sacredCaptureProgress: (e.sacredCaptureProgress ?? 0) / 100 }),
-      ...(def.isTradeWaystation && fogVal === FogState.VISIBLE && {
-        waystationOwnerId: e.waystationOwnerId,
-        waystationCaptureProgress: (e.waystationCaptureProgress ?? 0) / 100,
-      }),
-      ...(def.tags.includes('trade') && { tradeCargoResource: e.tradeCargoResource ?? 'gold' }),
-      ...(e.landmarkAgeTarget && (isFriendly || fogVal === FogState.VISIBLE) && {
-        landmarkAgeTarget: e.landmarkAgeTarget, landmarkBranchId: e.landmarkBranchId,
-      }),
-      ...(e.resourceFelled && { resourceFelled: true }),
-      ...(def.wildlifeBehavior && { wildlifeEnraged: e.wildlifeEnraged === true }),
-      ...(def.tags.includes('villager') && { villagerRole: e.villagerRole ?? 'idle' }),
-      ...(interactTargetId !== undefined && { interactTargetId }),
       carryType: e.carryType,
       carryAmount: e.carryAmount,
       garrisonCount: e.garrisonedIds.length,
-      ...(e.mountedOnWallId !== undefined && { mountedOnWallId: e.mountedOnWallId }),
-      ...(e.attackCooldownTicks > 0 && { attackCooldownTicks: e.attackCooldownTicks }),
       gateLocked: e.gateLocked,
       gateOpen: e.gateOpen,
       townBellActive: e.townBellActive,
@@ -387,17 +371,42 @@ export function getRenderSnapshot(
       abilityCooldownTicks: e.abilityCooldownTicks ?? 0,
       rallyX: e.rallyPoint?.x,
       rallyY: e.rallyPoint?.y,
-      ...((observer || e.ownerId === viewerPlayerId) && e.rallyTargetEntityId !== undefined && {
-        rallyTargetEntityId: e.rallyTargetEntityId,
-      }),
-      ...((e.stakeSlowTicks ?? 0) > 0 && { stakeSlowed: true }),
-      ...(e.frozenLocked && { frozenLocked: true }),
       productionQueue: e.productionQueue.length > 0 ? e.productionQueue.map((q) => ({ ...q })) : undefined,
       footprintTilesX: def.footprint.tilesX,
       footprintTilesY: def.footprint.tilesY,
       radiusMilli: def.footprint.radiusMilli,
-      ...(showRoutes && e.waypoints.length ? { waypoints: e.waypoints.map(p => ({ x: p.x, y: p.y })) } : {}),
-    });
+    };
+    // Build the common object once; avoid temporary spread objects for every visible tree and unit.
+    if (def.resourceNode) {
+      rendered.resourceInitial = def.resourceNode.initialAmount;
+      rendered.activeGatherers = gatherers.get(e.id) ?? 0;
+      rendered.maxGatherers = def.resourceNode.maxGatherers;
+    }
+    if (e.turretUpgrade || e.pendingTurretUpgrade || e.stealthed) Object.assign(rendered, tacticsObservation(e));
+    if (def.tags.includes('sacred_site')) {
+      rendered.sacredOwnerId = e.sacredOwnerId;
+      rendered.sacredCaptureProgress = (e.sacredCaptureProgress ?? 0) / 100;
+    }
+    if (def.isTradeWaystation && fogVal === FogState.VISIBLE) {
+      rendered.waystationOwnerId = e.waystationOwnerId;
+      rendered.waystationCaptureProgress = (e.waystationCaptureProgress ?? 0) / 100;
+    }
+    if (e.landmarkAgeTarget && (isFriendly || fogVal === FogState.VISIBLE)) {
+      rendered.landmarkAgeTarget = e.landmarkAgeTarget;
+      rendered.landmarkBranchId = e.landmarkBranchId;
+    }
+    if (def.tags.includes('trade')) rendered.tradeCargoResource = e.tradeCargoResource ?? 'gold';
+    if (e.resourceFelled) rendered.resourceFelled = true;
+    if (def.wildlifeBehavior) rendered.wildlifeEnraged = e.wildlifeEnraged === true;
+    if (villager) rendered.villagerRole = e.villagerRole ?? 'idle';
+    if (interactTargetId !== undefined) rendered.interactTargetId = interactTargetId;
+    if (e.mountedOnWallId !== undefined) rendered.mountedOnWallId = e.mountedOnWallId;
+    if (e.attackCooldownTicks > 0) rendered.attackCooldownTicks = e.attackCooldownTicks;
+    if ((observer || e.ownerId === viewerPlayerId) && e.rallyTargetEntityId !== undefined) rendered.rallyTargetEntityId = e.rallyTargetEntityId;
+    if ((e.stakeSlowTicks ?? 0) > 0) rendered.stakeSlowed = true;
+    if (e.frozenLocked) rendered.frozenLocked = true;
+    if (showRoutes && e.waypoints.length) rendered.waypoints = e.waypoints.map(p => ({ x: p.x, y: p.y }));
+    entities.push(rendered);
   }
 
   // Resolve against the filtered snapshot: a queued attack must not reveal a target that left sight.

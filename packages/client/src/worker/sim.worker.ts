@@ -91,6 +91,7 @@ export type WorkerToClientMsg =
 
 let engine: SimEngine | null = null;
 let pendingCommands: SimCommand[] = [];
+let hasPendingDebugCommand = false;
 let speedMultiplier = 1;
 let includeDebugOverlays = false;
 let timerId: number | null = null;
@@ -107,6 +108,13 @@ const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
 const muzzleFlashes = new Map<number, MuzzleFlash>();
 const artilleryImpacts: ArtilleryImpact[] = [];
 const autosave = new RollingAutosave();
+
+function takePendingCommands(): SimCommand[] {
+  const batch = pendingCommands;
+  pendingCommands = [];
+  hasPendingDebugCommand = false;
+  return batch;
+}
 
 function seesTile(sim: SimEngine, tile: number): boolean {
   return viewerId === -1 || sim.debugFlags.revealMode === 'visible' || sim.fog.getPlayerGrid(viewerId)[tile] === FogState.VISIBLE;
@@ -248,7 +256,7 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   viewerId = 0;
   speedMultiplier = 1;
   playbackSteps = 0;
-  pendingCommands = [];
+  takePendingCommands();
   playback = undefined;
   lockstep = undefined;
   replaySource = undefined;
@@ -280,10 +288,9 @@ function startLoop() {
       return;
     }
     if (speedMultiplier <= 0) {
-      // Flush immediate debug/UI commands even while paused (without advancing sim ticks)
-      if (pendingCommands.length > 0) {
-        const batch = pendingCommands.splice(0, pendingCommands.length);
-        for (const cmd of batch) {
+      // Normal orders wait for a real step; only debug work changes the paused view.
+      if (hasPendingDebugCommand) {
+        for (const cmd of takePendingCommands()) {
           if (cmd.type.startsWith('debug_')) {
             stepBattle(engine, [cmd]);
           } else {
@@ -296,7 +303,7 @@ function startLoop() {
     }
     const steps = Math.max(1, Math.min(16, Math.round(speedMultiplier)));
     for (let s = 0; s < steps; s++) {
-      const batch = s === 0 ? pendingCommands.splice(0, pendingCommands.length) : [];
+      const batch = s === 0 ? takePendingCommands() : [];
       stepBattle(engine, batch);
     }
     emitSnapshot();
@@ -386,7 +393,10 @@ function receive(msg: ClientToWorkerMsg): void {
   } else if (msg.type === 'command') {
     if (lockstep) return;
     const localHandoff = msg.command.type === 'set_player_autopilot' && msg.command.playerId === 0 && engine?.players.get(0)?.autopilotEnabled;
-    if (!playback && (viewerId === 0 || localHandoff)) pendingCommands.push(msg.command);
+    if (!playback && (viewerId === 0 || localHandoff)) {
+      pendingCommands.push(msg.command);
+      if (msg.command.type.startsWith('debug_')) hasPendingDebugCommand = true;
+    }
   } else if (msg.type === 'set_speed') {
     if (!lockstep && Number.isFinite(msg.speed)) speedMultiplier = Math.max(0, Math.min(16, msg.speed));
   } else if (msg.type === 'step_ticks') {
@@ -394,7 +404,7 @@ function receive(msg: ClientToWorkerMsg): void {
     const count = Math.max(1, Math.min(200, Math.round(msg.ticks)));
     for (let i = 0; i < count; i++) {
       if (playback) playback.step(stepBattle);
-      else stepBattle(engine, i === 0 ? pendingCommands.splice(0, pendingCommands.length) : []);
+      else stepBattle(engine, i === 0 ? takePendingCommands() : []);
     }
     emitSnapshot();
   } else if (msg.type === 'set_debug_overlays') {
