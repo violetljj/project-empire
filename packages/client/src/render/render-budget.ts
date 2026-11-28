@@ -30,6 +30,7 @@ const smallUnitFraction = [.075, .09, .105] as const;
 // to propagate its matrices to its meshes, sockets and bones.
 export class EntityGroup extends THREE.Group {
   private matrixDirty = true;
+  private staticBatchMatrices = false;
   matrixVersion = 0;
   poseVersion = 0;
   poseThrottled = false;
@@ -45,6 +46,15 @@ export class EntityGroup extends THREE.Group {
   private fall?: { model: THREE.Group; clip?: THREE.AnimationAction; pose: number; height: number };
 
   invalidateMatrix(): void { this.matrixDirty = true; }
+
+  get canSkipBatchMatrixUpdate(): boolean {
+    return this.staticBatchMatrices && !this.matrixDirty && !this.retiring;
+  }
+
+  setStaticBatchMatrices(reusable: boolean): void {
+    if (this.staticBatchMatrices && !reusable) this.invalidateMatrix();
+    this.staticBatchMatrices = reusable;
+  }
 
   invalidatePose(): void {
     this.poseVersion++;
@@ -78,6 +88,19 @@ export class EntityGroup extends THREE.Group {
     super.updateMatrixWorld(true);
     this.matrixVersion++;
     this.matrixDirty = false;
+  }
+}
+
+/** Skip settled batch roots in the fixed battlefield scene. Explicit updates
+ * and scenes with a changing transform still follow Three's normal path. */
+export function updateBattlefieldMatrices(scene: THREE.Scene): void {
+  if (scene.matrixAutoUpdate || scene.matrixWorldAutoUpdate || scene.matrixWorldNeedsUpdate) {
+    scene.updateMatrixWorld();
+    return;
+  }
+  for (const child of scene.children) {
+    if (child instanceof EntityGroup && child.canSkipBatchMatrixUpdate) continue;
+    child.updateMatrixWorld();
   }
 }
 

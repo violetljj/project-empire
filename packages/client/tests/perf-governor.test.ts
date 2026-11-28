@@ -194,7 +194,8 @@ it('retains HDR, MSAA, bloom and river targets and the live shadow map across re
     index: { generation: 0 }, buildGhost: { group: { visible: false } }, playbackSpeed: 1,
     pendingFrameTime: 0, pendingGameTime: 0, elapsedSec: 0, lastSnapshotTime: 0, snapshotIntervalMs: 50,
     combatJuice: effects, atmosphere: effects, naval: effects, abilityFx: effects, vfx: effects,
-    contacts: effects, unitRings: effects, pennants: effects, walls: effects,
+    contacts: effects, unitRings: effects, pennants: effects, drawBattlefield: () => post.render(),
+    walls: { ...effects, renderCompacted: (_nodes: unknown, draw: () => void) => draw() },
   });
   const shadow = new THREE.WebGLRenderTarget(2048, 2048);
   try {
