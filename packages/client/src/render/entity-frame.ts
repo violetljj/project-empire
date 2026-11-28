@@ -195,7 +195,7 @@ export class EntityFrame {
         const fraction = this.budget.screenHeightFraction(node.cullRadius, node.modelHeight);
         root.fullUnitDetail = unit && this.budget.keepFullUnitDetail(fraction);
         root.farGeometryAllowed = unit && !root.fullUnitDetail &&
-          this.budget.useFarUnitGeometry(fraction, this.tier, root.farGeometryAllowed);
+          this.budget.useFarUnitGeometry(fraction, this.tier, root.farGeometryAllowed, this.crowded);
         root.projectedStride = this.budget.poseStride(node.cullRadius, node.modelHeight, fraction);
         if (root.farGeometryAllowed && root.projectedStride === 1) root.projectedStride = 2;
       } else {
@@ -206,6 +206,14 @@ export class EntityFrame {
     }
     if (!node.inView && wasInView) motion.hidePose();
     if (!root.visible) return false;
+    if (!this.cull && !unit && wasRendered && wasInView && !motion.animated && !motion.isAnimal && !root.normalPending &&
+        (node.building || root.position.x === targetPos.x && root.position.z === targetPos.z) &&
+        !node.surface.active && (!visible || (!node.building?.active &&
+          (!node.resource || (!node.resource.active && root.canSkipBatchMatrixUpdate && node.resource.batchReady))))) {
+      // A tier-up sweep owns its own clock, even when the building's pose is settled.
+      if (this.gameDt > 0) node.evolution?.frame(this.gameDt);
+      return false;
+    }
     const unitInFocus = unit && (!!node.selectionRing?.visible || !!node.hoverRing?.visible ||
       entity.mountedOnWallId !== undefined || entity.action === 'dead');
     const smallUnit = unit && !unitInFocus && root.farGeometryAllowed;
@@ -257,7 +265,7 @@ export class EntityFrame {
     const position = root.position;
     let distance = 0;
     const canWalkOnIce = (this.ice > 0 || this.iceChanged) && !node.waterborne && entity.mountedOnWallId === undefined &&
-      (entity.kind === 'unit' || motion.isAnimal);
+      (unit || motion.isAnimal);
     const refreshIce = canWalkOnIce && (this.iceChanged || this.ice > 0 && node.inView && !wasInView);
     if (!node.building && (!wasRendered || position.x !== targetPos.x || position.z !== targetPos.z ||
         refreshIce)) {

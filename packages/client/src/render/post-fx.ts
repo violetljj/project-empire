@@ -11,6 +11,22 @@ import { LinkedProgramWarmup } from './linked-program-warmup.js';
 import type { GamePreferences } from '../app/game-preferences.js';
 import { QUALITY_PROFILES, type QualityProfile } from './perf-governor.js';
 
+// The compositor already samples HDR beauty at native resolution. Share a little
+// coverage across a high-contrast edge in the current fragment quad, before the
+// grade, without another texture tap, target, resolve or fullscreen draw.
+const reliefEdgeShader = /* glsl */ `
+  uniform bool reliefEdgeAA;
+  vec3 reliefCoverage(vec3 center) {
+    vec3 dx = dFdx(center), dy = dFdy(center);
+    float contrastX = abs(dot(dx, lumaWeight)), contrastY = abs(dot(dy, lumaWeight));
+    bool alongX = contrastX >= contrastY;
+    float threshold = .025 + .12 * dot(center, lumaWeight);
+    float coverage = .24 * clamp(3. * (max(contrastX, contrastY) - threshold), 0., 1.);
+    int lane = (alongX ? int(gl_FragCoord.x) : int(gl_FragCoord.y)) & 1;
+    return max(vec3(0.), center + (lane == 0 ? coverage : -coverage) * (alongX ? dx : dy));
+  }
+`;
+
 export class PostFx {
   private linkedPrograms?: LinkedProgramWarmup;
   private composerEnabled = true;
@@ -20,6 +36,7 @@ export class PostFx {
   private readonly selective?: SelectiveBloom;
   private readonly grade?: SsaoGradePass;
   private readonly relief?: ReliefOutput;
+  private readonly reliefEdgeAA = { value: false };
   private reliefProgramReady = false;
   private renderScale = 1;
   private useSpareBeauty = false;
@@ -67,6 +84,38 @@ export class PostFx {
     this.composer.addPass(this.selective);
     this.composer.addPass(this.grade);
     this.relief = new ReliefOutput(camera, focus, fogTexture, fullyVisible);
+    const relief = this.relief.material;
+    relief.uniforms.reliefEdgeAA = this.reliefEdgeAA;
+    relief.fragmentShader = relief.fragmentShader
+      .replace('vec4 gradeScene() {', `${reliefEdgeShader}\nvec4 gradeScene() {`)
+      .replace(`#ifdef CONTACT
+      vec2 uv = vUv;
+    #else
+      vec2 halfPixel = .5 / vec2(textureSize(beauty, 0));
+      vec2 uv = clamp(vUv * region, halfPixel, region - halfPixel);
+    #endif
+    vec4 base = texture2D(beauty, uv);
+    float depth = texture2D(sceneDepth, uv).r;`, `vec4 base;
+      float depth;
+      if (reliefEdgeAA) {
+        ivec2 pixel = ivec2(gl_FragCoord.xy);
+        base = texelFetch(beauty, pixel, 0);
+        base.rgb = reliefCoverage(base.rgb);
+        depth = texelFetch(sceneDepth, pixel, 0).r;
+      } else {
+        vec2 halfPixel = .5 / vec2(textureSize(beauty, 0));
+        vec2 uv = clamp(vUv * region, halfPixel, region - halfPixel);
+        base = texture2D(beauty, uv);
+        depth = texture2D(sceneDepth, uv).r;
+      }`);
+    if (camera instanceof THREE.OrthographicCamera) {
+      // The relief depth transform is affine for the isometric camera.
+      relief.fragmentShader = relief.fragmentShader.replace(
+        `vec4 view = invProjection * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
+      vec3 p = view.xyz / view.w;`,
+        'vec3 p = viewPosition(vUv, depth);',
+      );
+    }
     this.composer.addPass(this.relief);
   }
 
@@ -80,11 +129,12 @@ export class PostFx {
     if (this.grade && this.relief) {
       this.relief.enabled = !profile.ssao || this.renderScale < 1;
       this.grade.enabled = !this.relief.enabled;
+      this.reliefEdgeAA.value = profile.composer && profile.msaa && this.relief.enabled && this.renderScale === 1;
     }
     // Base High/Ultra keeps its allocated multisample buffer ready for recovery.
     this.useSpareBeauty = Boolean(!allowRebuild && !profile.ssao && this.composer?.readBuffer.samples);
     if (!allowRebuild) {
-      if (this.displayAA) this.presentQuad.material = profile.ssao ? this.displayAA : this.presentMaterial;
+      if (this.displayAA) this.presentQuad.material = this.reliefEdgeAA.value ? this.presentMaterial : this.displayAA;
       this.updateBeautyViewport();
       return;
     }
@@ -121,7 +171,7 @@ export class PostFx {
         vertexShader: FXAAShader.vertexShader, fragmentShader: FXAAShader.fragmentShader,
         uniforms: { tDiffuse: this.presentMaterial.uniforms.frame!, resolution: { value: new THREE.Vector2() } },
       });
-      this.presentQuad.material = this.displayAA;
+      this.presentQuad.material = this.reliefEdgeAA.value ? this.presentMaterial : this.displayAA;
     } else if (this.displayAA) {
       this.presentQuad.material = this.presentMaterial;
       this.displayAA.dispose();

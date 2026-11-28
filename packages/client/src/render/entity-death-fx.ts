@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FogState } from '@empire/contracts';
+import { FogState, type EntityRenderState } from '@empire/contracts';
 import type { BuildingLifecycleFx } from './building-lifecycle-fx.js';
 import type { FogSubject } from './scenery-fog.js';
 import type { SurfaceMaterialPool } from './surface-material-pool.js';
@@ -10,8 +10,10 @@ type SurfaceMaterial = THREE.Material & {
   emissiveIntensity?: number;
 };
 type Slot = THREE.Material | THREE.Material[];
-const hitColor = new THREE.Color(0xffe9c7);
-const flashSeconds = 0.10;
+const unitHit = { seconds: .10, color: new THREE.Color(0xf4cf9a), diffuse: .42, emissive: .32 };
+const buildingHit = { seconds: .11, color: new THREE.Color(0xdcb27d), diffuse: .16, emissive: .14 };
+const hitStyle = (kind: EntityRenderState['kind']) => kind === 'building' ? buildingHit : unitHit;
+export const hitFlashDuration = (kind: EntityRenderState['kind']): number => hitStyle(kind).seconds;
 // A hit can arrive on the same tick as a model refit. Batch against the shared
 // original once its temporary char/flash/clip has cleared.
 export const surfaceOrigins = new WeakMap<THREE.Material, THREE.Material>();
@@ -22,6 +24,7 @@ export class EntitySurface {
   private readonly restore: Array<() => void> = [];
   private readonly tint = new THREE.Color(1, 1, 1);
   private flash = 0;
+  private flashStyle = unitHit;
   private opacity = 1;
   private plane: THREE.Plane | null = null;
   private fading = false;
@@ -83,10 +86,14 @@ export class EntitySurface {
     }
   }
 
-  hit(): void {
+  get active(): boolean { return this.flash > 0; }
+
+  hit(kind: EntityRenderState['kind'] = 'unit'): boolean {
     this.ownMaterials();
-    this.flash = flashSeconds;
+    this.flashStyle = hitStyle(kind);
+    this.flash = this.flashStyle.seconds;
     this.paint();
+    return true;
   }
 
   frame(dt: number): void {
@@ -140,16 +147,26 @@ export class EntitySurface {
   }
 
   private paint(): void {
-    const light = this.flash / flashSeconds;
+    const style = this.flashStyle;
+    const light = this.flash / style.seconds;
     for (const [source, mat] of this.copies!) {
       if (mat.color && source.color) {
         mat.color.copy(source.color).multiply(this.tint);
-        if (light > 0) mat.color.lerp(hitColor, light * 0.65);
+        if (light > 0) mat.color.lerp(style.color, light * style.diffuse);
       }
       if (mat.emissive && source.emissive) {
-        mat.emissive.copy(source.emissive).lerp(hitColor, light);
         const intensity = source.emissiveIntensity ?? 1;
-        mat.emissiveIntensity = THREE.MathUtils.lerp(intensity, Math.max(1, intensity), light);
+        mat.emissive.copy(source.emissive);
+        mat.emissiveIntensity = intensity;
+        if (light > 0) {
+          const glow = light * style.emissive;
+          const base = source.emissive.r || source.emissive.g || source.emissive.b ? intensity : 0;
+          const total = base + glow;
+          mat.emissiveIntensity = total;
+          mat.emissive.setRGB((source.emissive.r * base + style.color.r * glow) / total,
+            (source.emissive.g * base + style.color.g * glow) / total,
+            (source.emissive.b * base + style.color.b * glow) / total);
+        }
       }
       mat.opacity = source.opacity * this.opacity;
     }

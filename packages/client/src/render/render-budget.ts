@@ -24,7 +24,7 @@ const buildingDetail: Record<GamePreferences['graphicsQuality'], readonly [frust
 };
 const tacticalZoom = 21;
 const closeUpZoom = 14;
-const smallUnitFraction = [.075, .09, .105] as const;
+const smallUnitFraction = [.09, .105, .12] as const;
 
 // The world scene has a fixed identity transform. Only a changed actor needs
 // to propagate its matrices to its meshes, sockets and bones.
@@ -46,6 +46,10 @@ export class EntityGroup extends THREE.Group {
   private fall?: { model: THREE.Group; clip?: THREE.AnimationAction; pose: number; height: number };
 
   invalidateMatrix(): void { this.matrixDirty = true; }
+
+  get needsMatrixUpdate(): boolean {
+    return this.visible && (this.matrixDirty || this.retiring || !!this.fall);
+  }
 
   get canSkipBatchMatrixUpdate(): boolean {
     return this.staticBatchMatrices && !this.matrixDirty && !this.retiring;
@@ -99,7 +103,7 @@ export function updateBattlefieldMatrices(scene: THREE.Scene): void {
     return;
   }
   for (const child of scene.children) {
-    if (child instanceof EntityGroup && child.canSkipBatchMatrixUpdate) continue;
+    if (!child.visible || (child instanceof EntityGroup && (!child.needsMatrixUpdate || child.canSkipBatchMatrixUpdate))) continue;
     child.updateMatrixWorld();
   }
 }
@@ -223,8 +227,8 @@ export class RenderBudget {
     return this.frustumHeight < closeUpZoom || fraction >= .14;
   }
 
-  useFarUnitGeometry(fraction: number, tier: number, reduced: boolean): boolean {
-    const zoom = tier === 2 ? closeUpZoom : tier === 1 ? 16 : tacticalZoom;
+  useFarUnitGeometry(fraction: number, tier: number, reduced: boolean, crowded = false): boolean {
+    const zoom = tier === 2 ? closeUpZoom : tier === 1 ? 15 : crowded ? 17 : tacticalZoom;
     const size = tier === 2 ? smallUnitFraction[2] : tier === 1 ? smallUnitFraction[1] : smallUnitFraction[0];
     return this.frustumHeight >= zoom && fraction <= size + (reduced ? .01 : 0);
   }

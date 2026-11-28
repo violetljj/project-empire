@@ -349,8 +349,17 @@ export class BuildingLifecycleFx {
   private lock?: ReturnType<typeof bronzeLock>;
   private halo?: ReturnType<typeof groundHalo>;
   private bell = false;
+  private recoilTime = 0;
+  private recoilPower = 0;
+  private recoilRoll = 0;
   private collapseTilt = 0;
   private impact = false;
+
+  get active(): boolean {
+    // A neighbour can grow or shrink a wall bastion independently of this building's snapshot.
+    return this.progress >= 1 && (!!this.bastion || this.gateTravel !== this.gateTarget || this.bell ||
+      this.damage > 0 || !!this.hearth || this.recoilTime > 0);
+  }
 
   constructor(e: EntityRenderState, private readonly root: THREE.Group, private readonly model: THREE.Group,
     private readonly modelHeight: number, private readonly assets: AssetManager,
@@ -366,6 +375,12 @@ export class BuildingLifecycleFx {
     this.gate = gateRigs.get(model);
     this.base = foundationOf(root);
     this.bastion = createWallBastion(e.defId, root, model, modelHeight, assets);
+  }
+
+  flinch(intensity: number): void {
+    if (this.progress < 1) return;
+    this.recoilTime = .12;
+    this.recoilPower = intensity * .004;
   }
 
   sync(e: EntityRenderState, visible: boolean, viewerPlayerId = 0): boolean {
@@ -417,7 +432,13 @@ export class BuildingLifecycleFx {
     }
     if (this.halo) this.halo.visible = active && (this.bell || !!this.gate && this.gateTravel > 0.03);
 
-    if (!visible) return changed;
+    if (!visible) {
+      this.recoilTime = 0;
+      if (!this.recoilRoll) return changed;
+      this.model.rotation.z -= this.recoilRoll;
+      this.recoilRoll = 0;
+      return true;
+    }
     const ratio = progress < 1 ? 1 : e.hp / Math.max(1, e.maxHp);
     const stage = ratio >= 0.75 ? 0 : ratio >= 0.5 ? 1 : ratio >= 0.25 ? 2 : 3;
     if (stage === this.damage) return changed;
@@ -430,8 +451,8 @@ export class BuildingLifecycleFx {
       }
     }
     this.surface.setTint(CHAR[stage]);
-    if (stage < 3 && this.model.rotation.z !== 0) {
-      this.model.rotation.z = 0;
+    if (stage < 3 && this.model.rotation.z !== this.recoilRoll) {
+      this.model.rotation.z = this.recoilRoll;
       changed = true;
     }
     this.nextPuff = stage ? this.phase * 0.24 : 2 + 4 * this.phase;
@@ -464,11 +485,16 @@ export class BuildingLifecycleFx {
       uniforms.strength!.value = 0.67 * Math.sin(Math.PI * cycle);
       uniforms.ink!.value.setRGB(1, 0.41 - cycle * 0.25, 0.075);
     }
-    if (!this.damage && !this.hearth) return changed;
-    if (this.damage === 3) {
-      this.model.rotation.z = (0.042 + 0.008 * Math.sin(this.clock * 3 + this.phase)) * (this.phase < 0.5 ? -1 : 1);
-      changed = true;
+    if (this.damage === 3 || this.recoilTime > 0 || this.recoilRoll) {
+      const prior = this.model.rotation.z, direction = this.phase < .5 ? -1 : 1;
+      const base = this.damage === 3 ? direction * (.042 + .008 * Math.sin(this.clock * 3 + this.phase)) : prior - this.recoilRoll;
+      this.recoilTime = Math.max(0, this.recoilTime - dt);
+      const decay = this.recoilTime / .12;
+      this.recoilRoll = direction * this.recoilPower * Math.sin(Math.PI * decay) * decay;
+      this.model.rotation.z = base + this.recoilRoll;
+      changed ||= this.model.rotation.z !== prior;
     }
+    if (!this.damage && !this.hearth) return changed;
     this.nextPuff -= dt;
     if (this.nextPuff > 0) return changed;
 

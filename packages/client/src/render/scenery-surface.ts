@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { EntitySurface, surfaceOrigins } from './entity-death-fx.js';
+import type { EntityRenderState } from '@empire/contracts';
+import { EntitySurface, hitFlashDuration, surfaceOrigins } from './entity-death-fx.js';
 import type { FogSubject } from './scenery-fog.js';
 import type { SurfaceMaterialPool } from './surface-material-pool.js';
 
 const white = new THREE.Color(1, 1, 1);
+const buildingFlashCooldownMs = 450;
 
 /** Return a healed/completed model to shared fog slots. Keep consecutive hits on the same set. */
 export class ScenerySurface extends EntitySurface {
@@ -11,6 +13,8 @@ export class ScenerySurface extends EntitySurface {
   private partCount = 0;
   private lastPart?: FogSubject['parts'][number];
   private hitHold = 0;
+  private hitKind: EntityRenderState['kind'] = 'unit';
+  private nextBuildingHit = -Infinity;
   private tintColor: THREE.Color = white;
   private clipPlane: THREE.Plane | null = null;
   private readonly constructionDust = { value: 0 };
@@ -32,7 +36,10 @@ export class ScenerySurface extends EntitySurface {
       next.setTint(this.tintColor);
       next.setClipPlane(this.clipPlane);
       if (this.clipPlane) this.finishConstructionMaterials();
-      if (this.hitHold > 0) { next.hit(); next.frame(.25 - this.hitHold); }
+      if (this.hitHold > 0) {
+        next.hit(this.hitKind);
+        next.frame(hitFlashDuration(this.hitKind) - this.hitHold);
+      }
       next.fade(this.alpha);
     }
     return next;
@@ -44,13 +51,26 @@ export class ScenerySurface extends EntitySurface {
     this.effect = undefined;
   }
 
-  override hit(): void {
-    this.hitHold = .25;
-    this.edit().hit();
+  override get active(): boolean {
+    if (this.hitHold > 0) return true;
+    if (!this.effect) return false;
+    const { parts } = this.fog;
+    return this.partCount !== parts.length || this.lastPart !== parts[parts.length - 1];
+  }
+
+  override hit(kind: EntityRenderState['kind'] = 'unit'): boolean {
+    if (kind === 'building') {
+      const now = performance.now();
+      if (now < this.nextBuildingHit) return false;
+      this.nextBuildingHit = now + buildingFlashCooldownMs;
+    }
+    this.hitKind = kind;
+    this.hitHold = hitFlashDuration(kind);
+    return this.edit().hit(kind);
   }
 
   override frame(dt: number): void {
-    if (!this.effect) return;
+    if (!this.active) return;
     this.edit().frame(dt);
     if (this.hitHold <= 0) return;
     this.hitHold -= dt;
@@ -125,5 +145,6 @@ export class ScenerySurface extends EntitySurface {
   override dispose(): void {
     this.effect?.dispose();
     this.effect = undefined;
+    this.hitHold = 0;
   }
 }
