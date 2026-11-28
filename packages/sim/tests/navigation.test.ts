@@ -9,6 +9,7 @@ import { SimEngine, type SimEntity } from '../src/index.js';
 import { FlowFieldCache } from '../src/nav/flow-field.js';
 import { FormationPlanner } from '../src/nav/formation.js';
 import { clearSweep } from '../src/nav/clearance.js';
+import { NavGrid } from '../src/nav/nav-grid.js';
 
 const { LAND, WATER, SHALLOW, AIR } = PassabilityDomain;
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
@@ -66,7 +67,7 @@ function distanceToWallSquared(x: number, y: number, left: number, top: number, 
 
 describe('deterministic navigation', () => {
   it('sweeps short steps past tangent walls and enforces corner permissions', () => {
-    const { nav } = createSim();
+    const nav = new NavGrid(flatMap());
     nav.stampObstacle(6, 5, 1, 1, 1, 1);
     const enemy = { mask: LAND, team: 0, radius: 0 };
     const ally = { ...enemy, team: 1 };
@@ -241,7 +242,7 @@ describe('deterministic navigation', () => {
     const map = flatMap();
     map.terrain[7 * map.width + 7] = 'deep_water';
     map.terrain[7 * map.width + 8] = 'shallow_water';
-    const { nav } = createSim(map);
+    const nav = new NavGrid(map);
     expect(nav.isWalkable(7, 7, LAND)).toBe(false);
     expect(nav.isWalkable(7, 7, WATER)).toBe(true);
     expect(nav.isWalkable(8, 7, SHALLOW)).toBe(true);
@@ -316,7 +317,7 @@ describe('deterministic navigation', () => {
   });
 
   it('reuses sub-tile destinations and evicts the least recently used field', () => {
-    const cache = new FlowFieldCache(createSim().nav, 2);
+    const cache = new FlowFieldCache(new NavGrid(flatMap()), 2);
     const a = center(12, 12);
     const b = center(18, 18);
     const fieldA = cache.get(a, LAND);

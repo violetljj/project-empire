@@ -17,6 +17,7 @@ const WILDLIFE_GAP = 140;
 const CARCASS_GAP = 60;
 const UNIT_GAP = 60;
 const SEPARATION_PUSH = 18;
+const IDLE_PUSH_DEADBAND = 4; // Millitiles of net correction inside the spacing buffer.
 const HERD_RING_SPACING = 940;
 
 const grazingTiles = new WeakMap<SimEngine, { version: number; tiles: ReadonlySet<number> }>();
@@ -301,11 +302,11 @@ function separateWildlife(engine: SimEngine, live: readonly LiveAnimal[], neighb
         ry += Math.sign(dy) * Math.round(Math.abs(dy) * push / dist);
       }
     }
-    if (!rx && !ry) {
+    const rSq = rx * rx + ry * ry;
+    if (!rSq || (a.action === 'idle' && rSq <= IDLE_PUSH_DEADBAND ** 2)) {
       if (!touchingUnit) neighbors.settled(i);
       continue;
     }
-    const rSq = rx * rx + ry * ry;
     if (rSq > SEPARATION_PUSH * SEPARATION_PUSH) {
       const len = isqrt(rSq - 1) + 1;
       rx = Math.trunc(rx * SEPARATION_PUSH / len);
@@ -443,13 +444,12 @@ export class WildlifeSystem {
         state = { home: { x: animal.x, y: animal.y }, nextWalk: engine.tick + grazeHash(seed, animal.id, 0) % 12 };
         this.grazing.set(animal, entry.grazing = state);
       }
-      if (state) {
-        entry.pasture = state.home;
-        // Distant grazing advances in ID slots. A unit entering the area above, a gather
-        // order, retaliation, or an explicit herd command takes effect on its first tick.
-        if (!entry.active && animal.hp === animal.maxHp && (engine.tick - animal.id) % 4 !== 0) continue;
-      }
-      if (state && engine.tick >= state.nextWalk) {
+      entry.pasture = state?.home;
+      if (state && !animal.waypoints.length) {
+        animal.action = 'idle';
+        // Stagger the choice of a new grazing spot. An existing leg advances every tick.
+        if (engine.tick < state.nextWalk ||
+            (!entry.active && animal.hp === animal.maxHp && (engine.tick - animal.id) % 4 !== 0)) continue;
         const roll = grazeHash(seed, animal.id, engine.tick);
         state.nextWalk = engine.tick + 80 + (roll >>> 16) % 61;
         const stride = 800 + (roll >>> 8) % (MAX_GRAZING_STRIDE - 800 + 1);

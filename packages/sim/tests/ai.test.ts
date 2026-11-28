@@ -351,10 +351,10 @@ describe('hierarchical AI', () => {
 
 // Scenario rules accelerate queues, never alter prices, prerequisites, bans, damage or gathering rates.
 // This isolates technology-tree correctness from the separate real-time economy and balance tests above.
-function trainingPack() {
+function trainingPack(startingFood = 6500) {
   const pack = structuredClone(BASE_CONTENT_PACK);
   for (const civ of pack.civilizations) {
-    civ.startingResources = { food: 6500, wood: 4500, gold: 3500, stone: 1600 };
+    civ.startingResources = { food: startingFood, wood: 4500, gold: 3500, stone: 1600 };
     for (const stack of civ.startingUnits) {
       if (registry.getEntity(stack.defId).gatherer) stack.count = 12;
     }
@@ -403,7 +403,10 @@ function trainingEngine(rules: ContentRegistry, civId: string, level: AIDifficul
         } else if (cmd.type === 'research') {
           const tech = rules.getTech(cmd.techId);
           const building = view.ownEntities.find(e => e.id === cmd.buildingId)!;
-          expect(tech.researchedAtIds).toContain(building.defId);
+          const producer = rules.getEntity(building.defId);
+          expect(tech.researchedAtIds.includes(building.defId) ||
+            producer.production?.researchableIds.includes(tech.id) ||
+            (producer.tags.includes('castle') && civ.uniqueTechIds.includes(tech.id)), tech.id).toBe(true);
           expect(civ.disabledTechIds).not.toContain(tech.id);
           if (uniqueTechs.has(tech.id)) expect(civ.uniqueTechIds).toContain(tech.id);
           expect(AGE_ORDER.indexOf(tech.age)).toBeLessThanOrEqual(AGE_ORDER.indexOf(view.age));
@@ -420,7 +423,8 @@ function trainingEngine(rules: ContentRegistry, civId: string, level: AIDifficul
 }
 
 describe('asymmetric civilization tech trees', () => {
-  const training = new ContentRegistry([trainingPack()]);
+  // Fund the extra building research introduced in M23 alongside the original elite/tech objectives.
+  const training = new ContentRegistry([trainingPack(8500)]);
   const civs = [...training.civilizations.keys()].sort();
 
   it.each(civs)('%s reaches early Castle from Dark on standard and hard with legal orders and repeatable hashes', civId => {
@@ -517,12 +521,13 @@ describe('asymmetric civilization tech trees', () => {
   });
 
   it('builds a siege workshop and produces its first machine against a scouted wall', () => {
+    const siegeRules = new ContentRegistry([trainingPack()]);
     for (const level of ['hard', 'grandmaster'] as const) {
-      const sim = trainingEngine(training, 'ironforge_guild', level, true);
+      const sim = trainingEngine(siegeRules, 'ironforge_guild', level, true);
       const firstView = sim.getPlayerView(0);
       expect(firstView.visibleEnemies.some(e => e.defId === 'stone_wall')).toBe(true);
       expect(firstView.ownEntities.some(e => e.defId === 'siege_workshop')).toBe(false);
-      const products = training.getEntity('siege_workshop').production!.trainableIds;
+      const products = siegeRules.getEntity('siege_workshop').production!.trainableIds;
       let built = false, deployed = false;
       for (let t = 0; t < 3000 && !(built && deployed); t++) {
         sim.step();
