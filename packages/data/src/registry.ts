@@ -42,10 +42,9 @@ function matchesSelector(def: EntityDef, mod: StatModifier): boolean {
   return true;
 }
 
-function applyNumericOp(current: number, op: 'add' | 'mul' | 'set', value: number): number {
-  if (op === 'add') return Math.round(current + value);
-  if (op === 'mul') return Math.round(current * value);
-  return Math.round(value);
+function applyNumericOp(current: number, op: 'add' | 'mul' | 'set', value: number, precision = 1): number {
+  const next = op === 'add' ? current + value : op === 'mul' ? current * value : value;
+  return Math.round(next * precision) / precision;
 }
 
 function applyStatModifierToClone(def: EntityDef, mod: StatModifier): void {
@@ -93,11 +92,16 @@ function applyStatModifierToClone(def: EntityDef, mod: StatModifier): void {
     );
     return;
   }
-  if (parts[0] === 'gatherer' && def.gatherer && parts[1] === 'gatherPerTickMilli' && parts[2]) {
-    const res = parts[2] as keyof typeof def.gatherer.gatherPerTickMilli;
-    const cur = def.gatherer.gatherPerTickMilli[res];
-    if (cur !== undefined) {
-      def.gatherer.gatherPerTickMilli[res] = Math.max(1, applyNumericOp(cur, mod.op, mod.value));
+  if (parts[0] === 'gatherer' && def.gatherer) {
+    const key = parts[1];
+    if (key === 'carryCapacity' || key === 'buildPowerPerTick') {
+      // Stock is counted in whole units. Construction accumulates thousandths of a work unit.
+      const precision = key === 'buildPowerPerTick' ? 1000 : 1;
+      def.gatherer[key] = Math.max(1, applyNumericOp(def.gatherer[key], mod.op, mod.value, precision));
+    } else if (key === 'gatherPerTickMilli' && parts[2]) {
+      const rates = def.gatherer.gatherPerTickMilli;
+      const res = parts[2] as keyof typeof rates;
+      if (rates[res] !== undefined) rates[res] = Math.max(1, applyNumericOp(rates[res], mod.op, mod.value));
     }
     return;
   }

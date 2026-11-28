@@ -10,6 +10,7 @@ type Send = (message: ServerNetMessage) => void;
 type Session = { id: string; send: Send; chatTimes: number[]; membership?: { room: Room; seat: NetSeatState } };
 type Room = {
   state: NetRoomState;
+  simulationBuild: string;
   members: Map<number, Session>;
   tokens: Map<number, string>;
   match?: RoomLockstep;
@@ -118,7 +119,7 @@ export class RoomManager {
   connect(send: Send) {
     const session: Session = { id: randomUUID(), send, chatTimes: [] };
     let connected = true;
-    send({ type: 'welcome', clientId: session.id, serverVersion: '2', protocolVersion: LOCKSTEP_PROTOCOL_VERSION });
+    send({ type: 'welcome', clientId: session.id, serverVersion: LOCKSTEP_PROTOCOL_VERSION, protocolVersion: LOCKSTEP_PROTOCOL_VERSION });
     return {
       receive: (text: string): void => {
         if (!connected) return;
@@ -147,7 +148,7 @@ export class RoomManager {
     this.rooms.clear();
   }
 
-  private create(member: Session, message: Extract<ClientNetMessage, { type: 'create_room' }>): void {
+  private create(member: Session, message: Extract<ClientNetMessage, { type: 'create_room' }>, simulationBuild: string): void {
     if (member.membership) return error(member, 'already_in_room', '请先离开当前房间。');
     const config = NetRoomConfigSchema.parse({ seed: randomInt(0x80000000), ...message.config });
     if (!maps.has(config.templateId)) return error(member, 'invalid_map', '地图模板不存在。');
@@ -158,6 +159,7 @@ export class RoomManager {
     const seats = Array.from({ length: message.seatCount }, (_, index) => openSeat(index));
     const room: Room = {
       state: { roomCode, hostClientId: member.id, phase: 'lobby', seats, config },
+      simulationBuild,
       members: new Map(), tokens: new Map(), hashes: new Map(),
     };
     this.rooms.set(roomCode, room);
@@ -169,6 +171,7 @@ export class RoomManager {
     if (member.membership) return error(member, 'already_in_room', '请先离开当前房间。');
     const room = this.rooms.get(message.roomCode.toUpperCase());
     if (!room) return error(member, 'room_not_found', '房间不存在。');
+    if (message.simulationBuild !== room.simulationBuild) return error(member, 'version_mismatch', '你的模拟版本与房间不一致，请同步游戏版本。');
     if (room.state.phase !== 'lobby') return error(member, 'wrong_phase', '对局已开始。');
     const seat = room.state.seats.find((candidate) => candidate.occupant === 'open');
     if (!seat) return error(member, 'room_full', '房间已满。');
@@ -180,6 +183,7 @@ export class RoomManager {
     if (member.membership) return error(member, 'already_in_room', '请先离开当前房间。');
     const room = this.rooms.get(message.roomCode.toUpperCase());
     if (!room) return error(member, 'room_not_found', '房间不存在。');
+    if (message.simulationBuild !== room.simulationBuild) return error(member, 'version_mismatch', '你的模拟版本与房间不一致，请同步游戏版本。');
     const seat = room.state.seats.find(s => room.tokens.get(s.seatIndex) === message.reconnectToken);
     if (!seat) return error(member, 'invalid_token', '重连凭证无效或席位已释放。');
 
@@ -274,13 +278,14 @@ export class RoomManager {
       }
       return;
     }
-    if ('protocolVersion' in message && message.protocolVersion !== undefined &&
-        message.protocolVersion !== LOCKSTEP_PROTOCOL_VERSION) {
-      return error(member, 'version_mismatch', '客户端与房间服协议版本不一致，请刷新或同步版本。');
+    if (message.type === 'create_room' || message.type === 'join_room' || message.type === 'reconnect_room') {
+      if (message.protocolVersion !== LOCKSTEP_PROTOCOL_VERSION || !message.simulationBuild) {
+        return error(member, 'version_mismatch', '客户端与房间服版本不兼容，请刷新或同步版本。');
+      }
+      if (message.type === 'create_room') return this.create(member, message, message.simulationBuild);
+      if (message.type === 'join_room') return this.join(member, message);
+      return this.reconnect(member, message);
     }
-    if (message.type === 'create_room') return this.create(member, message);
-    if (message.type === 'join_room') return this.join(member, message);
-    if (message.type === 'reconnect_room') return this.reconnect(member, message);
     if (message.type === 'leave_room') return this.leave(member, true);
     if (!member.membership) return error(member, 'not_in_room', '请先加入房间。');
     const { room, seat } = member.membership;

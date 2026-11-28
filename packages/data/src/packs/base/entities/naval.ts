@@ -99,7 +99,7 @@ export const NAVAL_ENTITIES: EntityDef[] = [
     id: 'dock', name: 'Dock', displayName: '码头', kind: 'building', age: 'dark',
     tags: ['building', 'economic', 'military', 'dock', 'naval', 'drop_off'],
     cost: { food: 0, wood: 150, gold: 0, stone: 0 },
-    trainTicks: 0, buildTicks: 700, populationCost: 0, populationProvided: 0, formationRank: 10,
+    trainTicks: 0, buildTicks: 5600, populationCost: 0, populationProvided: 0, formationRank: 10,
     footprint: {
       shape: 'grid', tilesX: 3, tilesY: 3, passabilityMask: LAND_PASSABILITY | WATER_PASSABILITY,
       blocksMovement: true, isGate: false, placementRule: 'coastal',
@@ -117,7 +117,7 @@ export const NAVAL_ENTITIES: EntityDef[] = [
     id: 'harbor_fort', name: 'Harbor Fort', displayName: '海防炮台', kind: 'building', age: 'castle',
     tags: ['building', 'defense', 'tower', 'naval', 'harbor_fort'],
     cost: { food: 0, wood: 100, gold: 0, stone: 200 },
-    trainTicks: 0, buildTicks: 1260, populationCost: 0, populationProvided: 0, formationRank: 10,
+    trainTicks: 0, buildTicks: 9600, populationCost: 0, populationProvided: 0, formationRank: 10,
     footprint: {
       shape: 'grid', tilesX: 2, tilesY: 2, passabilityMask: LAND_PASSABILITY,
       blocksMovement: true, isGate: false, placementRule: 'shore_land',

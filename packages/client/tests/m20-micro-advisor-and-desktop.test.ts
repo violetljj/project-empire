@@ -3,7 +3,7 @@ import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ServerNetMessageSchema, SimCommandSchema, type MapDocument, type RenderSnapshot, type SimCommand } from '@empire/contracts';
+import { LOCKSTEP_PROTOCOL_VERSION, ServerNetMessageSchema, SimCommandSchema, type MapDocument, type RenderSnapshot, type SimCommand } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { SimEngine } from '@empire/sim';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -192,15 +192,16 @@ it('serves the desktop game and a working /mp room on the next port when its pre
     expect(await page.text()).toBe(html);
     const relay = new URL('/mp', host.url);
     relay.protocol = 'ws:';
+    const versions = { protocolVersion: LOCKSTEP_PROTOCOL_VERSION, simulationBuild: 'desktop-fixture' };
     const owner = await connect(relay);
     const roomCreated = receive(owner);
-    owner.send(JSON.stringify({ type: 'create_room', playerName: '房主', seatCount: 2 }));
+    owner.send(JSON.stringify({ type: 'create_room', playerName: '房主', seatCount: 2, ...versions }));
     const created = await roomCreated;
     if (created.type !== 'room_state') throw new Error('Desktop relay did not create a room');
     expect(created.room.roomCode).toMatch(/^[A-Z0-9]{6}$/);
     const guest = await connect(relay);
     const roomJoined = receive(guest);
-    guest.send(JSON.stringify({ type: 'join_room', playerName: '盟友', roomCode: created.room.roomCode }));
+    guest.send(JSON.stringify({ type: 'join_room', playerName: '盟友', roomCode: created.room.roomCode, ...versions }));
     expect(await roomJoined).toMatchObject({ type: 'room_state', room: {
       roomCode: created.room.roomCode, seats: [{ name: '房主' }, { name: '盟友' }],
     } });

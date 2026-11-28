@@ -1,6 +1,7 @@
 import {
   AGE_ORDER,
   FogState,
+  REPLAY_SIMULATION_VERSION,
   SIM_TPS,
   type EntityDef,
   type EntityId,
@@ -506,6 +507,7 @@ export function getRenderSnapshot(
 export function exportReplay(engine: SimEngine, state: EngineState): ReplayDocument {
   return {
     formatVersion: 1,
+    simulationVersion: REPLAY_SIMULATION_VERSION,
     ...state.replayRules,
     finalTick: engine.tick,
     seed: state.initSeed,

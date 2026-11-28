@@ -321,7 +321,8 @@ describe('one-click sandbox scenarios', () => {
       const issued = live.exportReplay().commandLog.flatMap(bundle => bundle.commands).filter(cmd => !cmd.type.startsWith('debug_'));
       expect(new Set(issued.map(cmd => cmd.playerId))).toEqual(new Set([0, 1]));
     }
-    const replay = new SimEngine(registry, { seed, map: second.map, players: second.players.map(p => ({ ...p, isAI: false })) });
+    const replay = new SimEngine(registry, { seed, map: second.map, players: second.players });
+    replay.aiControllers.clear();
     expect(replayCommands(live, replay, startTick)).toEqual(hashes);
   });
 });

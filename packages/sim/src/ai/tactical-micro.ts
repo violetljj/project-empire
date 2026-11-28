@@ -1,7 +1,8 @@
 import type { AbilityDef, FormationType, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { cosDegMilli, distMilli, normalizeMilli, sinDegMilli } from '@empire/math';
 import { advanceInterval, combatInterval, type AIFrame } from './ai-context.js';
-import { AssaultWaves } from './assault-waves.js';
+import { AssaultWaves, marchColumns } from './assault-waves.js';
+import { escapeLane } from './march-discipline.js';
 import { CombinedArms, type BattleOrders } from './combined-arms.js';
 import { attackableOnRaid, deployFieldParties, layFieldworks } from './civ-fieldcraft.js';
 import { WorkerShelter } from './worker-shelter.js';
@@ -10,7 +11,7 @@ import { RamCrews } from './ram-crews.js';
 import { treatyActive, TreatyMuster } from './treaty-muster.js';
 import type { Posture } from './strategic-posture.js';
 import type { ScoutMemory } from './scout-memory.js';
-import { breaksBuildings, clearSiegeShot, escorted, exposedAtFort, structurePriority } from './siege-support.js';
+import { breaksBuildings, canStorm, clearSiegeShot, escorted, exposedAtFort, structurePriority } from './siege-support.js';
 export { clearSiegeShot } from './siege-support.js';
 type Unit = VisibleEntityView;
 const sq = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -47,6 +48,7 @@ interface LastOrder {
   key: string;
   tick: number;
   focus?: { id: number; x: number; y: number };
+  march?: { point: Vec2i; tick: number; via?: Vec2i };
 }
 
 export class TacticalMicro {
@@ -70,14 +72,43 @@ export class TacticalMicro {
   private lastSpread = -1000;
   private move(frame: AIFrame, group: readonly Unit[], key: string, target: Vec2i,
     assault: boolean, formation: FormationType, interval: number): boolean {
-    const units = group.filter(u => this.ready(frame, u, key, interval));
+    let units = group.filter(u => this.ready(frame, u, key, interval));
     if (!units.length) return false;
+    const now = frame.view.tick, disciplined = assault && frame.rules.microDepth >= 2;
+    if (disciplined) {
+      const stalled: Unit[] = [];
+      units = units.filter(u => {
+        const order = this.orders.get(u.id), march = order?.march;
+        if (order?.key !== key || !march) return true;
+        if (march.via) return sq(u, march.via) < 1700 ** 2 || now - march.tick > 2 * interval;
+        if (u.action === 'attacking') return false;
+        if (u.action !== 'moving' || sq(u, target) < 6500 ** 2) return true;
+        if (sq(u, march.point) >= 850 ** 2) {
+          march.point = { x: u.x, y: u.y }; march.tick = now;
+          return false;
+        }
+        if (now - march.tick < 2 * interval) return false;
+        stalled.push(u);
+        return false;
+      });
+      if (stalled.length) {
+        const lead = stalled[0]!, via = escapeLane(frame, lead, target);
+        if (via) {
+          const group = stalled.filter(u => sq(u, lead) <= 3200 ** 2).slice(0, 6);
+          if (frame.budget.issue({ type: 'move', playerId: frame.view.playerId, entityIds: ids(group), target: via, formation: 'line' })) {
+            for (const u of group) this.orders.set(u.id, { key, tick: now, march: { point: { x: u.x, y: u.y }, tick: now, via } });
+          }
+        } else units.push(...stalled);
+      }
+      if (!units.length) return false;
+    }
     const accepted = frame.budget.issue({
       type: assault ? 'attack_move' : 'move', playerId: frame.view.playerId,
       entityIds: ids(units), target: { x: target.x, y: target.y }, formation,
     });
     if (accepted) {
-      for (const u of units) this.orders.set(u.id, { key, tick: frame.view.tick });
+      for (const u of units) this.orders.set(u.id, { key, tick: now,
+        march: disciplined ? { point: { x: u.x, y: u.y }, tick: now } : undefined });
     }
     return accepted;
   }
@@ -306,9 +337,13 @@ export class TacticalMicro {
       if (!frame.budget.available(unit.id)) continue;
       const def = frame.defs.get(unit.defId);
       const last = this.orders.get(unit.id);
-      if (def?.tags.includes('cavalry') && unit.hp * 4 < unit.maxHp && frame.home) {
-        if (sq(unit, frame.home) > 5500 ** 2) {
-          this.move(frame, [unit], 'withdraw', frame.home, false, 'line', combatInterval(frame.rules));
+      const valuable = def?.tags.includes('cavalry') || def?.tags.includes('hero');
+      const recovering = last?.key === 'recover' && unit.hp * 3 < unit.maxHp * 2;
+      if (valuable && frame.home && (unit.hp * 4 < unit.maxHp || recovering)) {
+        const medic = frame.rules.microDepth >= 2 ? this.nearbyMedic(frame, unit) : undefined;
+        const shelter = medic ?? frame.home;
+        if (sq(unit, shelter) > (medic ? 3600 : 5500) ** 2 || unit.action === 'attacking') {
+          this.move(frame, [unit], medic ? 'recover' : 'withdraw', shelter, false, 'line', combatInterval(frame.rules));
         }
         frame.budget.hold([unit.id]);
         continue;
@@ -328,6 +363,14 @@ export class TacticalMicro {
       if (last?.focus && frame.view.tick - last.tick < weapon.reloadTicks) continue;
       this.move(frame, [unit], 'kite', retreat, false, 'line', weapon.reloadTicks);
     }
+  }
+
+  private nearbyMedic(frame: AIFrame, unit: Unit): Unit | undefined {
+    return nearest(unit, frame.own.filter(e => {
+      const def = frame.defs.get(e.defId);
+      return e.action !== 'returning' && e.action !== 'gathering' && def?.kind === 'unit' &&
+        def.tags.some(t => t === 'monk' || t === 'healer') && frame.safeLeg(unit, e);
+    }));
   }
 
   private protectScout(frame: AIFrame, memory: ScoutMemory, scout: Unit, skills: readonly AbilityDef[] = []): void {
@@ -405,9 +448,9 @@ export class TacticalMicro {
   private scout(frame: AIFrame, memory: ScoutMemory, unit: Unit, home: Unit): void {
     if (!frame.budget.available(unit.id)) return;
     if (frame.rules.microDepth && unit.hp * 4 < unit.maxHp && memory.contacts.length) {
-      const medic = nearest(unit, frame.own.filter(e => frame.defs.get(e.defId)?.tags.includes('healer') && memory.safeLeg(unit, e)));
+      const medic = this.nearbyMedic(frame, unit);
       const shelter = medic ?? home;
-      if (sq(unit, shelter) > 4700 ** 2 && memory.safeLeg(unit, shelter)) {
+      if (sq(unit, shelter) > (medic ? 3600 : 4700) ** 2 && memory.safeLeg(unit, shelter)) {
         this.move(frame, [unit], 'recover-scout', shelter, false, 'line', 100);
       }
       return;
@@ -491,18 +534,26 @@ export class TacticalMicro {
       }
       const weapon = frame.defs.get(gun.defId)?.combat?.weapons[0];
       if (!weapon) continue;
-      const clear = (e: Unit) => visible.has(e.id) && clearSiegeShot(frame, gun, e);
-      const mark = structures.find(clear) ?? this.target(frame, gun, frame.view.visibleEnemies.filter(clear), false);
-      if (mark) {
-        const footprint = frame.enemyDefs.get(mark.defId)?.footprint;
+      const canFire = (e: Unit) => {
+        if (!visible.has(e.id)) return false;
+        const footprint = frame.enemyDefs.get(e.defId)?.footprint;
         const half = footprint?.shape === 'grid' ? (footprint.tilesX ?? 1) * 500 : footprint?.radiusMilli ?? 300;
-        if (sq(gun, mark) <= (weapon.maxRangeMilli + half) ** 2) {
-          this.focus(frame, [gun], mark);
-          continue;
-        }
+        const d2 = sq(gun, e);
+        return d2 >= weapon.minRangeMilli ** 2 && d2 <= (weapon.maxRangeMilli + half) ** 2 && clearSiegeShot(frame, gun, e);
+      };
+      // A distant town centre must not mask an open shot on the production line being
+      // breached. Field artillery supports the escort against visible combatants first.
+      const breaches = breaksBuildings(frame.defs.get(gun.defId));
+      const structure = structures.find(canFire);
+      const unit = !breaches || !structure ? this.target(frame, gun, frame.view.visibleEnemies.filter(e =>
+        frame.enemyDefs.get(e.defId)?.kind === 'unit' && canFire(e)), false) : undefined;
+      const mark = breaches ? structure ?? unit : unit ?? structure;
+      if (mark) {
+        this.focus(frame, [gun], mark);
+        continue;
       }
       // March in short legs. A last-known structure is only a position until reacquired.
-      const destination = mark ?? objective;
+      const destination = objective;
       const range = Math.max(weapon.minRangeMilli + 500, weapon.maxRangeMilli - 400);
       const distance = distMilli(gun.x, gun.y, destination.x, destination.y);
       const stride = Math.min(3000, distance - range);
@@ -521,8 +572,10 @@ export class TacticalMicro {
     if (!group.length) return;
     const from = center(group);
     // Small waves can deny exposed work, but cannot trade effectively under a fresh TC.
-    const probe = frame.rules.microDepth > 0 && (raid || group.length < 6) && !frame.army.some(u =>
-      frame.defs.get(u.defId)?.tags.includes('siege') && sq(u, from) < 7500 ** 2);
+    const objectiveFort = memory.campaignObjective ?? this.waves.objective;
+    const outgunned = frame.rules.microDepth >= 2 && objectiveFort && !canStorm(frame, group, objectiveFort);
+    const probe = frame.rules.microDepth > 0 && (raid || group.length < 6 || outgunned) && !frame.army.some(u =>
+      breaksBuildings(frame.defs.get(u.defId)) && sq(u, from) < 7500 ** 2);
     const attackable = attackableOnRaid(frame, group, !probe && !raid);
     const targets = frame.view.visibleEnemies.filter(e => attackable(e) && sq(from, e) < 8600 ** 2 &&
       (memory.focusEnemyId === undefined || e.ownerId === memory.focusEnemyId ||
@@ -580,7 +633,8 @@ export class TacticalMicro {
     const exposed = probe ? nearest(from, workers.filter(e => memory.safeLeg(from, e))) ??
       nearest(from, landmarks.filter(e => memory.safeLeg(from, e))) : undefined;
     const objective = exposed ?? (raid ? raidObjective ?? nearest(from, workers) ?? nearest(from, landmarks) :
-      memory.campaignObjective ?? this.target(frame, from, landmarks, false) ?? nearest(from, workers) ?? nearest(from, locations));
+      (frame.rules.microDepth >= 2 ? objectiveFort : memory.campaignObjective) ??
+      this.target(frame, from, landmarks, false) ?? nearest(from, workers) ?? nearest(from, locations));
     if (!objective) return;
     if (probe && !memory.safeLeg(from, objective)) {
       const post = memory.observationPost(frame.view, from, objective);
@@ -643,7 +697,9 @@ export class TacticalMicro {
         else raiders.length = 0;
         main = main.filter(e => !raiders.includes(e));
       }
-      this.advance(frame, memory, main, false);
+      const available = main.filter(u => frame.budget.available(u.id));
+      const columns = frame.rules.microDepth >= 2 ? marchColumns(available, this.waves.objective) : [available];
+      for (const column of columns) this.advance(frame, memory, column, false);
     }
     if (scout) this.scout(frame, memory, scout, home);
     const living = new Set(frame.own.map(e => e.id));

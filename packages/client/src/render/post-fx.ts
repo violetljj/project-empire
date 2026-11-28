@@ -357,6 +357,7 @@ export class PostFx {
   private readonly relief?: ReliefOutput;
   private reliefProgramReady = false;
   private renderScale = 1;
+  private baseSsao = false;
   private readonly view = new THREE.Matrix4();
   private readonly projection = new THREE.Matrix4();
   private readonly drawingSize = new THREE.Vector2();
@@ -407,12 +408,13 @@ export class PostFx {
 
   applyProfile(profile: QualityProfile, allowRebuild = true): void {
     this.renderScale = profile.renderScale;
+    if (allowRebuild) this.baseSsao = profile.ssao;
     if (this.selective) {
       this.selective.enabled = profile.bloom;
       if (!profile.bloom) this.selective.halo.value = null;
     }
     if (this.grade && this.relief) {
-      this.relief.enabled = this.renderScale < 1;
+      this.relief.enabled = this.renderScale < 1 || (this.baseSsao && !profile.ssao);
       this.grade.enabled = !this.relief.enabled;
     }
     if (!allowRebuild) {
@@ -485,15 +487,57 @@ export class PostFx {
     this.compilePass(object, this.scene, beauty);
   }
 
+  /** Three r175 only selects per-material clipping planes in its real draw path.
+   * Exercise that path behind the loading curtain, with the battlefield's program keys. */
+  prewarmFoundation(probe: THREE.Object3D, clipped: boolean): void {
+    if (!clipped) { this.compileBeauty(probe); return; }
+    const renderer = this.renderer, shadow = renderer.shadowMap, stage = new THREE.Scene();
+    stage.matrixWorldAutoUpdate = false;
+    stage.fog = this.scene.fog;
+    stage.environment = this.scene.environment;
+    this.scene.traverseVisible(light => { if (light instanceof THREE.Light) stage.children.push(light); });
+    probe.updateWorldMatrix(true, true);
+    stage.children.push(probe); // Borrow lights and probes without changing scene ownership.
+    const hdr = this.composerEnabled && this.composer ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }) : null;
+    const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    const scissor = renderer.getScissor(new THREE.Vector4()), scissorTest = renderer.getScissorTest();
+    const clear = renderer.autoClear, autoShadow = shadow.autoUpdate, needsShadow = shadow.needsUpdate;
+    try {
+      renderer.setRenderTarget(hdr); // Direct-output profiles use the canvas' sRGB/tone-mapping variant.
+      if (!hdr) { renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true); }
+      renderer.autoClear = shadow.autoUpdate = shadow.needsUpdate = false;
+      renderer.render(stage, this.camera);
+      stage.children.length = 0;
+      renderer.render(stage, this.camera); // Restore Three's global clipping count before the next compile().
+    } finally {
+      renderer.autoClear = clear;
+      shadow.autoUpdate = autoShadow;
+      shadow.needsUpdate = needsShadow;
+      if (!hdr) { renderer.setScissor(scissor); renderer.setScissorTest(scissorTest); }
+      renderer.setRenderTarget(target, face, mip);
+      hdr?.dispose();
+    }
+  }
+
   /** Link the incoming model with the battlefield light, fog and HDR variants while its fallback stays live. */
   prepareStream(model: THREE.Object3D): () => boolean {
+    return this.preparePrograms(model, true);
+  }
+
+  /** Without a nonblocking link probe the corpse keeps its normal material as it sinks. */
+  prepareFade(model: THREE.Object3D): () => boolean {
+    return this.preparePrograms(model, false);
+  }
+
+  private preparePrograms(model: THREE.Object3D, drawWithoutProbe: boolean): () => boolean {
     const gl = this.renderer.getContext(), parallel = gl.getExtension('KHR_parallel_shader_compile');
-    if (!parallel) return () => true;
+    if (!parallel) return () => drawWithoutProbe;
     const materials = this.compilePass(model, this.scene, this.composerEnabled && this.composer ? this.composer.readBuffer : null);
     const programs = new Set<THREE.WebGLProgram>();
     for (const mat of materials) {
-      const props = this.renderer.properties.get(mat) as { currentProgram?: THREE.WebGLProgram };
-      if (props.currentProgram) programs.add(props.currentProgram);
+      // Transparent double-sided materials link separate back and front programs.
+      const props = this.renderer.properties.get(mat) as { programs?: Map<string, THREE.WebGLProgram> };
+      if (props.programs) for (const program of props.programs.values()) programs.add(program);
     }
     return () => {
       for (const program of programs) {

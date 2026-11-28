@@ -196,6 +196,7 @@ export class HierarchicalAIController implements IAIController {
       nextAge ? this.registry.ages.get(nextAge) : undefined);
     seat.lastPlan = plan;
     seat.allies.respond(frame, plan);
+    seat.director.startPaidSignature(frame, plan);
     const openingCrew = firstDecision || (frame.workers.length <= 4 && frame.workers.every(w => w.action === 'idle'));
     if (!crisis && view.age === 'dark' && openingCrew && frame.workers.length < plan.ageWorkers &&
         !plan.threat && view.population < view.populationCap) seat.economy.startCrew(frame);
@@ -219,7 +220,7 @@ export class HierarchicalAIController implements IAIController {
       plan.ageReady && frame.workers.length >= plan.ageWorkers);
     seat.wildlife.run(frame);
     if (!treaty) seat.tactics.protectWorkers(frame);
-    seat.navy.run({ ...frame, buildings: seat.buildings }, memory, seat.base);
+    seat.navy.run({ ...frame, buildings: seat.buildings }, memory, seat.base, plan.screenYard);
     seat.coast.run(frame, seat.tactics.scoutMarch, seat.port, seat.base);
     const reserve = frame.workers.length && rules.microDepth ? 2 : 0;
     frame.budget.useTacticalLane(reserve);
@@ -245,6 +246,7 @@ export class HierarchicalAIController implements IAIController {
     seat.economy.gather(frame, plan.demand, firstDecision && view.tick > 0);
     frame.budget.useTacticalLane(0);
     if (!crisis) {
+      if (!treaty && !plan.threat) seat.allies.prepareAssault(frame, memory, plan.posture);
       const firstOrder = frame.budget.commands.length;
       seat.tactics.maneuver(frame, seat.memory, plan.posture);
       if (!treaty && !plan.threat) seat.allies.observeAssault(frame, seat.memory, firstOrder);

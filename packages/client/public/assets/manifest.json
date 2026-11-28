@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "generatedAt": "2026-11-28T14:37:19.317Z",
+  "generatedAt": "2026-11-28T15:47:33.622Z",
   "blenderVersion": "Blender 5.3.0",
   "models": [
     {
@@ -3408,6 +3408,86 @@
       "expectsTeamColor": true,
       "expectedAnimations": [],
       "scale": 1
+    },
+    {
+      "id": "pavise_warden",
+      "url": "/assets/models/units/pavise_warden.glb",
+      "logicalKey": "pavise_warden",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "field_pioneer",
+      "url": "/assets/models/units/field_pioneer.glb",
+      "logicalKey": "field_pioneer",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "hospitaller_standard",
+      "url": "/assets/models/units/hospitaller_standard.glb",
+      "logicalKey": "hospitaller_standard",
+      "archStyle": "generic",
+      "age": "castle",
+      "category": "infantry",
+      "footprintTiles": [
+        0.9,
+        0.9
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "carbine_dragoon",
+      "url": "/assets/models/units/carbine_dragoon.glb",
+      "logicalKey": "carbine_dragoon",
+      "archStyle": "generic",
+      "age": "imperial",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        1.4,
+        1.4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "attack",
+        "death"
+      ],
+      "scale": 1
     }
   ],
   "textures": {
@@ -3632,6 +3712,10 @@
     "stable_desert_oasis_feudal": "/assets/icons/stable_desert_oasis_feudal.png",
     "barracks_nordic_viking_feudal": "/assets/icons/barracks_nordic_viking_feudal.png",
     "archery_range_steppe_nomad_feudal": "/assets/icons/archery_range_steppe_nomad_feudal.png",
-    "stable_steppe_nomad_feudal": "/assets/icons/stable_steppe_nomad_feudal.png"
+    "stable_steppe_nomad_feudal": "/assets/icons/stable_steppe_nomad_feudal.png",
+    "pavise_warden": "/assets/icons/pavise_warden.png",
+    "field_pioneer": "/assets/icons/field_pioneer.png",
+    "hospitaller_standard": "/assets/icons/hospitaller_standard.png",
+    "carbine_dragoon": "/assets/icons/carbine_dragoon.png"
   }
 }

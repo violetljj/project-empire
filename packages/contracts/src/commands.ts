@@ -237,8 +237,12 @@ export const TickCommandBundleSchema = z.object({
 });
 export type TickCommandBundle = z.infer<typeof TickCommandBundleSchema>;
 
+/** Bump when a released simulation's rules or generated maps change. */
+export const REPLAY_SIMULATION_VERSION = 'm21';
+
 export const ReplayDocumentSchema = z.object({
   formatVersion: z.literal(1),
+  simulationVersion: z.string().min(1).max(128).optional(),
   seed: z.number().int(),
   packIds: z.array(z.string()),
   mapTemplateId: z.string(),

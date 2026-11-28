@@ -2,7 +2,7 @@ import type { AgeId, CivAIProfile, Vec2i, VisibleEntityView } from '@empire/cont
 import { distMilli, normalizeMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 import type { BattleOrders } from './combined-arms.js';
-import type { ScoutMemory } from './scout-memory.js';
+import type { ScoutMemory, Sighting } from './scout-memory.js';
 import { EndgameSweep } from './endgame-sweep.js';
 import { breaksBuildings, escorted, structurePriority } from './siege-support.js';
 
@@ -17,7 +17,22 @@ export function assaultSize(age: AgeId, profile?: CivAIProfile): number {
   return 6 + Math.trunc(caution * 2 / 100);
 }
 
+/** A fresh reinforcement column and a fighting vanguard have different contact pictures. */
+export function marchColumns(force: Unit[], objective: Vec2i | undefined): Unit[][] {
+  if (!objective || force.length < 4) return [force];
+  const columns: Unit[][] = [];
+  // The lead unit anchors each column. A long string of reinforcements cannot move its
+  // centre backwards and make the vanguard lose a target already within weapons range.
+  for (const unit of [...force].sort((a, b) => sq(a, objective) - sq(b, objective) || a.id - b.id)) {
+    const column = columns.find(c => sq(c[0]!, unit) <= 7500 ** 2);
+    if (column) column.push(unit);
+    else columns.push([unit]);
+  }
+  return columns;
+}
+
 export class AssaultWaves {
+  objective?: Sighting;
   private readonly deployed = new Set<number>();
   private readonly search = new EndgameSweep();
   private assemblingSince?: number;
@@ -30,6 +45,7 @@ export class AssaultWaves {
     const nearest = (a: Unit, b: Unit) => sq(home, a) - sq(home, b) || a.id - b.id;
     const objective = memory.campaignObjective ?? known.sort((a, b) =>
       structurePriority(frame.enemyDefs.get(b.defId)) - structurePriority(frame.enemyDefs.get(a.defId)) || nearest(a, b))[0];
+    this.objective = objective;
     if (!objective) {
       this.search.run(frame, memory, force, home, sweep);
       return [];
@@ -72,6 +88,11 @@ export class AssaultWaves {
       return frame.view.tick - e.lastSeenTick < 360 && def?.kind === 'unit' &&
         !def.gatherer && def.combat && sq(e, objective) <= 8000 ** 2;
     }).length;
+    const targetDef = frame.enemyDefs.get(objective.defId);
+    const economicTarget = targetDef?.gatherer || targetDef?.dropOffResources?.length ||
+      targetDef?.production || targetDef?.resourceNode?.isFarm;
+    const openingToRaid = frame.rules.microDepth >= 2 && !defenders && economicTarget &&
+      frame.view.tick - objective.lastSeenTick <= 160 && frame.safeLeg(rally, objective);
     for (const lead of assembly) {
       const column = assembly.filter(u => sq(u, lead) <= (targetSize >= 20 ? 6500 : 4800) ** 2);
       const machines = column.filter(isSiege), engines = machines.length;
@@ -79,7 +100,8 @@ export class AssaultWaves {
       const troops = column.length - engines;
       const waited = this.assemblingSince !== undefined && frame.view.tick - this.assemblingSince >= 900;
       const relieved = massing && (waited || frame.view.populationCap - frame.view.population < 3);
-      const required = lastStand ? frame.rules.attackSize : relieved ? Math.min(opening, targetSize) : targetSize;
+      const required = lastStand ? frame.rules.attackSize : relieved ? Math.min(opening, targetSize) :
+        openingToRaid && !massing && !old.length ? Math.min(5, opening) : targetSize;
       const siegeOpening = engines && troops >= 4 && this.assemblingSince !== undefined &&
         frame.view.tick - this.assemblingSince >= 900 && troops >= 2 * defenders;
       if (!(engines && troops >= 2 && !frame.workers.length) && !siegeOpening && strength < required) continue;

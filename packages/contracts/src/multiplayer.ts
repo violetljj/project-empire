@@ -6,7 +6,8 @@ import { AgeIdSchema, StartingResourcesModeSchema, VictoryModeSchema } from './p
 /** Fixed simulation ticks per deterministic lockstep network turn (3 ticks = 150ms @ 20 TPS). */
 export const LOCKSTEP_TURN_TICKS = 3;
 /** Wire protocol version validated during room entry and reconnect. */
-export const LOCKSTEP_PROTOCOL_VERSION = '2';
+export const LOCKSTEP_PROTOCOL_VERSION = '3';
+const SimulationBuildSchema = z.string().min(1).max(128).optional();
 /** Default in-flight turn pipeline depth so network RTT overlaps simulation. */
 export const LOCKSTEP_PIPELINE_DEPTH = 2;
 
@@ -86,18 +87,21 @@ export const ClientNetMessageSchema = z.discriminatedUnion('type', [
     seatCount: z.number().int().min(2).max(8).default(2),
     config: NetRoomConfigSchema.partial().optional(),
     protocolVersion: z.string().optional(),
+    simulationBuild: SimulationBuildSchema,
   }),
   z.object({
     type: z.literal('join_room'),
     roomCode: z.string().min(4).max(12),
     playerName: z.string().min(1).max(24),
     protocolVersion: z.string().optional(),
+    simulationBuild: SimulationBuildSchema,
   }),
   z.object({
     type: z.literal('reconnect_room'),
     roomCode: z.string().min(4).max(12),
     reconnectToken: z.string().min(8).max(128),
     protocolVersion: z.string().optional(),
+    simulationBuild: SimulationBuildSchema,
   }),
   z.object({
     type: z.literal('leave_room'),

@@ -153,22 +153,22 @@ const landmarkBase = (
 });
 
 export const M10A_ENTITIES: EntityDef[] = [
-  landmarkBase('landmark_feudal_eco', 'Royal Merchant Vault', '皇家商会金库', 'feudal', 3, 66000, 2200, {
+  landmarkBase('landmark_feudal_eco', 'Royal Merchant Vault', '皇家商会金库', 'feudal', 3, 15000, 2200, {
     radiusTiles: 7, farmBonusPct: 15, passiveGoldPer40Ticks: 3,
   }, ['economic']),
-  landmarkBase('landmark_feudal_mil', 'Iron Anvil Citadel', '铁砧演武要塞', 'feudal', 3, 66000, 2400, {
+  landmarkBase('landmark_feudal_mil', 'Iron Anvil Citadel', '铁砧演武要塞', 'feudal', 3, 15000, 2400, {
     radiusTiles: 7, militaryTrainPct: 20, unitAttackPct: 8,
   }, ['military']),
-  landmarkBase('landmark_castle_eco', 'Imperial Grand Abbey', '帝国圣辉大修院', 'castle', 3, 111000, 2800, {
+  landmarkBase('landmark_castle_eco', 'Imperial Grand Abbey', '帝国圣辉大修院', 'castle', 3, 21000, 2800, {
     radiusTiles: 8, passiveGoldPer40Ticks: 5, infantryHealPerInterval: 5, prestigePer60Ticks: 2,
   }, ['economic', 'religious']),
-  landmarkBase('landmark_castle_mil', 'Lionheart Military Academy', '雄狮皇家军学院', 'castle', 3, 111000, 3000, {
+  landmarkBase('landmark_castle_mil', 'Lionheart Military Academy', '雄狮皇家军学院', 'castle', 3, 21000, 3000, {
     radiusTiles: 8, militaryTrainPct: 25, unitAttackPct: 12,
   }, ['military']),
-  landmarkBase('landmark_imperial_eco', 'Grand World Exchange', '万国大交易所', 'imperial', 4, 174000, 3800, {
+  landmarkBase('landmark_imperial_eco', 'Grand World Exchange', '万国大交易所', 'imperial', 4, 27000, 3800, {
     radiusTiles: 9, passiveGoldPer40Ticks: 9, isDomesticTradeHub: true, buildSpeedPct: 25,
   }, ['economic', 'market']),
-  landmarkBase('landmark_imperial_mil', 'Imperial Ordnance Command', '皇家火药统帅部', 'imperial', 4, 174000, 4200, {
+  landmarkBase('landmark_imperial_mil', 'Imperial Ordnance Command', '皇家火药统帅部', 'imperial', 4, 27000, 4200, {
     radiusTiles: 9, militaryTrainPct: 30, unitAttackPct: 15, buildingHealPerInterval: 10,
   }, ['military', 'defense']),
   {

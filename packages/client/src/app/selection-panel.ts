@@ -21,6 +21,35 @@ bindProductionIconFallback(selInspectorEl);
 
 const researchSites = new Set([...registry.techs.values()].flatMap(tech => tech.researchedAtIds));
 
+let inspectedDef: { id: string; packIds: readonly string[]; owner: PlayerHudState; def: EntityDef } | undefined;
+
+function sameModifiers(a: PlayerHudState, b: PlayerHudState): boolean {
+  if (a.playerId !== b.playerId || a.civId !== b.civId || a.age !== b.age ||
+      a.economicPolicyId !== b.economicPolicyId || a.doctrineId !== b.doctrineId ||
+      a.researchedTechIds.length !== b.researchedTechIds.length) return false;
+  for (let i = 0; i < a.researchedTechIds.length; i++) {
+    if (a.researchedTechIds[i] !== b.researchedTechIds[i]) return false;
+  }
+  for (const age in a.chosenAgeBranches) {
+    if (a.chosenAgeBranches[age] !== b.chosenAgeBranches?.[age]) return false;
+  }
+  for (const age in b.chosenAgeBranches) {
+    if (a.chosenAgeBranches?.[age] === undefined) return false;
+  }
+  return true;
+}
+
+function resolveInspectedDef(id: string, owner: PlayerHudState): EntityDef {
+  if (inspectedDef?.id === id && inspectedDef.packIds === registry.packIds && sameModifiers(inspectedDef.owner, owner)) {
+    return inspectedDef.def;
+  }
+  const def = registry.resolveEntityDef(id, owner.civId, owner.age, new Set(owner.researchedTechIds),
+    new Set(Object.values(owner.chosenAgeBranches ?? {})), owner.economicPolicyId, owner.doctrineId);
+  inspectedDef = { id, packIds: registry.packIds, owner: { ...owner, researchedTechIds: [...owner.researchedTechIds],
+    chosenAgeBranches: { ...owner.chosenAgeBranches } }, def };
+  return def;
+}
+
 function updateHeading(title: string, subtitle: string, badgeClass: string): void {
   if (selTitleEl.textContent !== title) selTitleEl.textContent = title;
   if (selSubEl.textContent !== subtitle) selSubEl.textContent = subtitle;
@@ -91,10 +120,7 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     delete selGridEl.dataset.kind;
     const isUnit = first.kind === 'unit';
     const owner = snapshot.players.find(p => p.playerId === first.ownerId);
-    const resolvedDef = owner
-      ? registry.resolveEntityDef(first.defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
-          new Set(Object.values(owner.chosenAgeBranches ?? {})), owner.economicPolicyId, owner.doctrineId)
-      : def;
+    const resolvedDef = owner ? resolveInspectedDef(first.defId, owner) : def;
     const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
     const ownerId = resolvedDef?.isTradeWaystation ? first.waystationOwnerId ?? GAIA_PLAYER_ID : first.ownerId;
     const other = ownerId !== p0.playerId && ownerId !== GAIA_PLAYER_ID;
@@ -142,7 +168,15 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
       chips.push(`<span class="stat-chip" data-tip-title="协同加成" data-tip="受周边文明建筑影响，效率提升 +${first.influenceBonusPct}%">${hudIcon('boltSmall', 'hud-svg', 'selection-influence')}+${first.influenceBonusPct}%</span>`);
     }
     let carry = '';
-    if (first.carryAmount && first.carryAmount > 0 && first.carryType) {
+    if (isUnit && resolvedDef?.gatherer) {
+      const amount = first.carryAmount ?? 0;
+      const capacity = resolvedDef.gatherer.carryCapacity;
+      const resource = first.carryType && amount > 0 ? ` ${RESOURCE_ZH[first.carryType] ?? first.carryType}` : '';
+      const full = amount >= capacity;
+      carry = `<span class="stat-chip" data-stat="carry" data-tip-title="负重" data-tip="单趟最多携带 ${capacity}，返回经济建筑交纳">
+        <meter aria-label="负重" min="0" max="${capacity}" value="${amount}" style="width:1.6em"><span>${amount}${resource}</span></meter>
+        <span>${amount} / ${capacity}${resource}</span>${full ? '<strong>满载</strong>' : ''}</span>`;
+    } else if (first.carryAmount && first.carryAmount > 0 && first.carryType) {
       const resName = RESOURCE_ZH[first.carryType] ?? first.carryType;
       carry = `<span class="stat-chip" data-stat="carry" data-tip-title="当前携带" data-tip="携带 ${first.carryAmount} ${resName}，返回经济建筑交纳">${hudIcon('carry')}<span>${first.carryAmount} ${resName}</span></span>`;
       if (!isUnit) chips.push(carry);

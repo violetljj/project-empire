@@ -14,9 +14,10 @@ export class FlowField {
   readonly revision: number;
   private readonly costs: Int32Array;
   private readonly settled: Uint8Array;
+  private readonly wading?: Uint8Array;
   private readonly stride: number;
-  // Dial's queue: the largest edge costs 14, so 15 buckets cannot alias live costs.
-  private readonly buckets = Array.from({ length: 15 }, (): number[] => []);
+  // Even a diagonal through a ford costs at most 28.
+  private readonly buckets = Array.from({ length: 29 }, (): number[] => []);
   private cursor = 0;
   private pending = 1;
 
@@ -33,13 +34,18 @@ export class FlowField {
     const cells = this.stride * (nav.height + 2);
     this.costs = new Int32Array(cells).fill(-1);
     this.settled = new Uint8Array(cells);
+    if (nav.shortcutMask(mask) !== mask) this.wading = new Uint8Array(cells);
     for (let top = 0; top < nav.height; top += CHUNK_SIZE) {
       for (let left = 0; left < nav.width; left += CHUNK_SIZE) {
         const free = nav.openChunk(left >> 4, top >> 4, mask);
         const right = Math.min(left + CHUNK_SIZE, nav.width);
         const bottom = Math.min(top + CHUNK_SIZE, nav.height);
+        const wet = this.wading && nav.hasShallowsInChunk(left >> 4, top >> 4);
         for (let y = top; y < bottom; y++) {
           const row = (y + 1) * this.stride + 1;
+          if (wet) for (let x = left; x < right; x++) {
+            if (nav.isUnfrozenShallows(nav.index(x, y))) this.wading![row + x] = 1;
+          }
           if (free) this.costs.fill(0x7fffffff, row + left, row + right);
           else for (let x = left; x < right; x++) {
             if (nav.isWalkable(x, y, mask, team)) this.costs[row + x] = 0x7fffffff;
@@ -71,27 +77,30 @@ export class FlowField {
       bucket.push(id);
       this.pending++;
     };
-    // Settle a whole cost bucket at a time; all its nodes share the same two
-    // destination buckets. Later queries resume exactly where this one stopped.
+    // Later queries resume exactly where this reverse search stopped.
     while (this.pending > 0 && this.settled[tile] === 0) {
-      const score = this.cursor, bucket = this.buckets[score % 15]!;
-      const straight = this.buckets[(score + 10) % 15]!;
-      const diagonal = this.buckets[(score + 14) % 15]!;
+      const score = this.cursor, bucket = this.buckets[score % 29]!;
+      const dryCard = this.buckets[(score + 10) % 29]!, dryDiag = this.buckets[(score + 14) % 29]!;
+      const wetCard = this.buckets[(score + 20) % 29]!, wetDiag = this.buckets[(score + 28) % 29]!;
       while (bucket.length) {
         const id = bucket.pop()!;
         this.pending--;
         if (costs[id] !== score) continue;
         this.settled[id] = 1;
         const n = id - stride, e = id + 1, s = id + stride, w = id - 1;
-        relax(n, score + 10, straight);
-        relax(e, score + 10, straight);
-        relax(s, score + 10, straight);
-        relax(w, score + 10, straight);
+        // Reverse search pays for entering this tile in forward travel.
+        const wet = this.wading?.[id];
+        const straight = score + (wet ? 20 : 10), diagonal = score + (wet ? 28 : 14);
+        const card = wet ? wetCard : dryCard, diag = wet ? wetDiag : dryDiag;
+        relax(n, straight, card);
+        relax(e, straight, card);
+        relax(s, straight, card);
+        relax(w, straight, card);
         // A diagonal may never cross the common corner of two solid cells.
-        if (costs[e]! >= 0 && costs[n]! >= 0) relax(n + 1, score + 14, diagonal);
-        if (costs[e]! >= 0 && costs[s]! >= 0) relax(s + 1, score + 14, diagonal);
-        if (costs[w]! >= 0 && costs[s]! >= 0) relax(s - 1, score + 14, diagonal);
-        if (costs[w]! >= 0 && costs[n]! >= 0) relax(n - 1, score + 14, diagonal);
+        if (costs[e]! >= 0 && costs[n]! >= 0) relax(n + 1, diagonal, diag);
+        if (costs[e]! >= 0 && costs[s]! >= 0) relax(s + 1, diagonal, diag);
+        if (costs[w]! >= 0 && costs[s]! >= 0) relax(s - 1, diagonal, diag);
+        if (costs[w]! >= 0 && costs[n]! >= 0) relax(n - 1, diagonal, diag);
         if (id === tile) return score;
       }
       this.cursor++;
@@ -109,7 +118,8 @@ export class FlowField {
     let nearest = Number.MAX_SAFE_INTEGER;
     for (const [dx, dy, edgeCost] of STEPS) {
       const neighbor = origin + dx + dy * this.stride;
-      if (this.settled[neighbor] !== 1 || this.costs[neighbor]! + edgeCost !== this.costs[origin]!) continue;
+      const cost = this.wading?.[neighbor] ? 2 * edgeCost : edgeCost;
+      if (this.settled[neighbor] !== 1 || this.costs[neighbor]! + cost !== this.costs[origin]!) continue;
       if (dx && dy && (this.costs[origin + dx]! < 0 || this.costs[origin + dy * this.stride]! < 0)) continue;
       const ex = gx - x - dx;
       const ey = gy - y - dy;
@@ -139,7 +149,7 @@ export class FlowField {
         x: lookAhead && x === originX ? from.x : tileToMilliCenter(x),
         y: lookAhead && y === originY ? from.y : tileToMilliCenter(y),
       };
-      if (!this.nav.canTravel(from, point, this.mask, this.team)) break;
+      if (!this.nav.canTravel(from, point, i ? this.nav.shortcutMask(this.mask) : this.mask, this.team)) break;
       waypoint = point;
       tile = next;
     }

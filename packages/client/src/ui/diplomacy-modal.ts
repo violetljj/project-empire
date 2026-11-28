@@ -1,7 +1,7 @@
 import { TEAM_COLORS, type DiplomaticStance, type PlayerHudState, type RenderSnapshot, type ResourceType, type SimCommand } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { RESOURCE_ZH } from '../app/entity-presentation.js';
-import { game, getMarketFeePercent } from '../app/game-state.js';
+import { game, getMarketFeePercent, showToast } from '../app/game-state.js';
 import type { SoundEngine } from '../audio/sound-engine.js';
 import { campaignDialog } from './campaign-heraldry.js';
 import { hudIcon } from './svg-icons.js';
@@ -9,8 +9,39 @@ import { hudIcon } from './svg-icons.js';
 const STANCES: Record<DiplomaticStance, string> = { ally: '同盟', neutral: '中立', enemy: '敌对' };
 const RESOURCES: readonly ResourceType[] = ['food', 'wood', 'gold', 'stone'];
 
+// The note also appears verbatim in human allies' battle reports.
+export const homeSignals = {
+  food: { intent: 'resources', note: '请求粮食', icon: 'food', short: '求粮' },
+  wood: { intent: 'resources', note: '请求木材', icon: 'wood', short: '求木' },
+  gold: { intent: 'resources', note: '请求黄金', icon: 'gold', short: '求金' },
+  stone: { intent: 'resources', note: '请求石料', icon: 'stone', short: '求石' },
+  hold: { intent: 'defend', note: '固守防线', icon: 'shield', short: '固守防线' },
+  free: { intent: 'attack', note: '自由进攻', icon: 'statAtk', short: '自由进攻' },
+} as const;
+export type HomeSignal = keyof typeof homeSignals;
+
 export function stanceToward(from: PlayerHudState, to: PlayerHudState): DiplomaticStance {
   return from.diplomacy?.[to.playerId] ?? (from.team === to.team ? 'ally' : 'enemy');
+}
+
+export function canSignalAllies(snapshot: RenderSnapshot): boolean {
+  const viewer = snapshot.players.find(player => player.playerId === snapshot.viewerPlayerId);
+  return !!viewer && !viewer.defeated && !game.readOnly && !game.matchEnded && viewer.playerId === game.localPlayerId &&
+    snapshot.players.some(other => !other.defeated && other !== viewer &&
+      stanceToward(viewer, other) === 'ally' && stanceToward(other, viewer) === 'ally');
+}
+
+/** Non-positional requests pin the sender's settlement, in snapshot milli-tiles. */
+export function sendHomeSignal(snapshot: RenderSnapshot, key: HomeSignal, registry: ContentRegistry, send: (cmd: SimCommand) => void): void {
+  if (!canSignalAllies(snapshot)) return;
+  const playerId = snapshot.viewerPlayerId;
+  const own = snapshot.entities.filter(e => e.ownerId === playerId && e.action !== 'dead');
+  const home = own.find(e => e.kind === 'building' && e.constructionProgress === 1 && registry.entities.get(e.defId)?.production?.canAdvanceAge)
+    ?? own.find(e => e.kind === 'building') ?? own[0];
+  if (!home) { showToast('暂无可标记的己方据点或部队'); return; }
+  const { intent, note } = homeSignals[key];
+  send({ type: 'map_flare', playerId, intent, note, target: { x: home.x, y: home.y } });
+  showToast(`已通知盟友 · ${note}`);
 }
 
 export class DiplomacyModal {
@@ -35,10 +66,23 @@ export class DiplomacyModal {
       </section>`;
     this.root.querySelector('.campaign-close')!.addEventListener('click', () => this.hide());
     this.root.addEventListener('click', (ev) => {
-      const button = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button[data-stance], button[data-resource]') : null;
+      const button = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button') : null;
       const row = button?.closest<HTMLElement>('[data-player-id]');
       if (!button || !row || button.matches(':disabled') || !this.snapshot) return;
       const playerId = this.snapshot.viewerPlayerId;
+      const aim = button.dataset.aim;
+      if (aim === 'attack' || aim === 'defend' || button.dataset.homeSignal) {
+        const snapshot = this.snapshot;
+        if (!canSignalAllies(snapshot)) return;
+        this.hide();
+        if (aim === 'attack' || aim === 'defend') {
+          game.flareIntent = aim;
+          document.getElementById('btn-flare')!.click();
+        } else {
+          sendHomeSignal(snapshot, button.dataset.homeSignal as HomeSignal, this.registry, this.send);
+        }
+        return;
+      }
       const targetPlayerId = Number(row.dataset.playerId);
       const stance = button.dataset.stance as DiplomaticStance | undefined;
       const resource = button.dataset.resource as ResourceType | undefined;
@@ -79,7 +123,24 @@ export class DiplomacyModal {
     </div>`;
     row.querySelector('h3 > span')!.textContent = this.registry.civilizations.get(player.civId)?.displayName ?? player.civId;
     row.querySelector('.dip-seat')!.textContent = `${player.playerId + 1} 号 · 第 ${player.team + 1} 队${self ? '' : ' · ' + player.name}`;
-    if (!self) {
+    if (self) {
+      row.insertAdjacentHTML('beforeend', `
+        <fieldset class="dip-actions" data-allied-orders hidden>
+          <legend class="dip-legend-row"><span>向全体盟友下令</span></legend>
+          <div class="dip-choices" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+            <button type="button" data-aim="attack" title="点选战场或小地图，指定集结总攻的目标">集结总攻</button>
+            <button type="button" data-aim="defend" title="点选战场或小地图，指定需要援军的位置">紧急协防</button>
+            <button type="button" data-home-signal="hold" title="请盟友驻守我方据点">固守防线</button>
+            <button type="button" data-home-signal="free" title="解除固守，由盟友自行选择进攻目标">自由进攻</button>
+          </div>
+        </fieldset>
+        <fieldset class="dip-actions" data-allied-orders hidden>
+          <legend class="dip-legend-row"><span>向全体盟友求援</span></legend>
+          <div class="dip-choices dip-resources">
+            ${RESOURCES.map(id => `<button type="button" data-home-signal="${id}" aria-label="${homeSignals[id].note}">${hudIcon(id)}${homeSignals[id].short}</button>`).join('')}
+          </div>
+        </fieldset>`);
+    } else {
       row.insertAdjacentHTML('beforeend', `
         <fieldset class="dip-actions"${diplomacyLocked ? ' disabled' : ''}>
           <legend class="dip-legend-row"><span>${diplomacyLocked ? '我方立场 · 已锁定' : '我方立场'}</span><span class="dip-incoming"></span></legend>
@@ -102,6 +163,8 @@ export class DiplomacyModal {
     this.snapshot = snapshot;
     const viewer = snapshot.players.find(p => p.playerId === snapshot.viewerPlayerId);
     if (!viewer) return;
+    const canSignal = canSignalAllies(snapshot);
+    for (const controls of this.root.querySelectorAll<HTMLElement>('[data-allied-orders]')) controls.hidden = !canSignal;
     const hasMarket = snapshot.entities.some(e => e.ownerId === viewer.playerId && e.action !== 'dead' &&
       e.constructionProgress === 1 && this.registry.entities.get(e.defId)?.tags.includes('market'));
     const fee = hasMarket ? getMarketFeePercent(viewer) : 30;

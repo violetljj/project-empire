@@ -120,6 +120,11 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
     case 'set_player_autopilot': {
       const difficulty = cmd.difficulty ?? 'grandmaster';
       const mode = cmd.mode ?? 'full';
+      // A deputy taking charge of the economy renews fields at the normal wood price.
+      // Do this on handoff so a repeated command cannot undo the player's subsequent toggle.
+      if (cmd.enabled && mode !== 'military' && (!player.autopilotEnabled || player.autopilotMode === 'military')) {
+        player.autoReseedFarms = true;
+      }
       if (mode !== player.autopilotMode) player.autopilotStatus = undefined;
       player.autopilotMode = mode;
       if (cmd.enabled) {

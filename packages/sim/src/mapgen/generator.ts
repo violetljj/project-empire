@@ -3,6 +3,7 @@ import { BASE_CONTENT_PACK } from '@empire/data';
 import { SeededRng } from '@empire/math';
 import { archipelagoStarts, buildArchipelago } from './archipelago.js';
 import { RmsBoard, RmsLayoutError } from './board.js';
+import { placeBridges } from './bridges.js';
 import { ensureConnectivity } from './connectivity.js';
 import { isCompactBlackForest } from './extreme-land.js';
 import { fillCompactForestEdges, paintLandscape, placeNeutralLandscape } from './landscape.js';
@@ -50,7 +51,7 @@ function build(config: MapGeneratorConfig, rng: SeededRng): MapDocument {
     elevation: new Array<number>(width * height).fill(1),
     terrain: new Array<TerrainType>(width * height).fill('grass'),
     playerStarts: islands ? archipelagoStarts(config, seats) : startingSlots(config, seats),
-    placements: [], triggers: [],
+    placements: [], triggers: [], bridges: [],
   };
   const board = new RmsBoard(map, template, facings);
   if (islands) {
@@ -61,6 +62,7 @@ function build(config: MapGeneratorConfig, rng: SeededRng): MapDocument {
   }
   paintLandscape(board, terrainRng);
   flattenHomeGround(board);
+  placeBridges(board);
   const hasVillageRoads = prepareTinyForestRoads(board);
   if (!isCompactBlackForest(board)) placeRelics(board, relics);
   placeStartingResources(board, economy);

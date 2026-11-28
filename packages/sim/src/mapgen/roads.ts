@@ -69,8 +69,8 @@ class RoadSurvey {
     this.distance = new Int32Array(n);
     this.previous = new Int32Array(n);
     for (let i = n - 1; i >= 0; i--) {
-      if (terrain[i] === 'deep_water' || board.blocked[i] || board.occupied[i]) continue;
-      this.cost[i] = 4 + (board.woodland[i] ? 3 : 0)
+      if ((terrain[i] === 'deep_water' && !board.bridgeDeck[i]) || board.blocked[i] || board.occupied[i]) continue;
+      this.cost[i] = board.bridgeDeck[i] ? 3 : 4 + (board.woodland[i] ? 3 : 0)
         + (terrain[i] === 'shallow_water' ? (board.template.biome === 'desert' ? 24 : 5) : 0);
       if (i + width + 1 >= n || i % width === width - 1) continue;
       const right = i + 1, down = i + width, corner = down + 1;
@@ -96,7 +96,7 @@ class RoadSurvey {
           const tx = x + dx;
           if (tx < 0 || tx >= width) continue;
           const i = ty * width + tx, d = dx * dx + dy * dy;
-          if (d < bestDistance && this.wide[i] && terrain[i] !== 'shallow_water') {
+          if (d < bestDistance && this.wide[i] && terrain[i] !== 'shallow_water' && terrain[i] !== 'deep_water') {
             best = i; bestDistance = d;
           }
         }
@@ -111,7 +111,7 @@ class RoadSurvey {
     const { terrain } = this.board.map;
     this.built[i] = this.board.reserved[i] = 1;
     this.board.woodland[i] = 0;
-    if (terrain[i] !== 'shallow_water') terrain[i] = 'dirt';
+    if (terrain[i] !== 'shallow_water' && terrain[i] !== 'deep_water') terrain[i] = 'dirt';
   }
 
   /** Integer A* with bounded terrain costs. A small cross-track penalty keeps
@@ -243,6 +243,11 @@ export function layImperialRoads(board: RmsBoard): void {
     }
   }
 
+  for (const deck of board.map.bridges ?? []) {
+    const start = deck.startTileY * width + deck.startTileX, end = deck.endTileY * width + deck.endTileX;
+    survey.attach([start]);
+    survey.connect(start, end);
+  }
   for (const s of playerStarts) survey.attach([(s.tileY + 4) * width + s.tileX]);
   for (const p of placements) {
     const shape = footprints.get(p.defId);

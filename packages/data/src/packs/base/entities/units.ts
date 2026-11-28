@@ -44,9 +44,9 @@ export const REGULAR_UNITS: EntityDef[] = [
       ],
     },
     gatherer: {
-      carryCapacity: 15,
+      carryCapacity: 10,
       gatherPerTickMilli: { food: 32, wood: 29, gold: 28, stone: 26 },
-      buildPowerPerTick: 15,
+      buildPowerPerTick: 10,
     },
     visionRadiusTiles: 6,
     visualAssetKey: 'villager',

@@ -124,7 +124,9 @@ function roofAnchor(node: PennantNode): THREE.Vector3 {
     const pick = new THREE.Raycaster(), hits: THREE.Intersection[] = [];
     pick.ray.direction.set(0,-1,0);
     for (const [u,v] of roofSamples) {
-      pick.ray.origin.set(base.x + u*w, base.y + modelHeight + 3, base.z + v*d);
+      // Sample the authored footprint, including the quarter turns used by house variants.
+      pick.ray.origin.set(u*w, 0, v*d).applyMatrix4(model.matrixWorld);
+      pick.ray.origin.y = base.y + modelHeight + 3;
       hits.length = 0;
       model.traverseVisible(part => { if (solidSurface(part)) part.raycast(pick,hits); });
       for (const hit of hits) {
@@ -159,6 +161,7 @@ function solidSurface(part: THREE.Object3D): part is THREE.Mesh {
 }
 
 export class FactionPennants {
+  private readonly roofs = new Map<string, THREE.Vector3>();
   private readonly entries = new Map<THREE.Group, Standard>();
   private readonly order: Standard[] = [];
   private readonly time = { value: 0 };
@@ -221,7 +224,14 @@ export class FactionPennants {
       const working = entity.kind === 'building' && !!entity.productionQueue?.length;
       if (this.order[count] !== entry || colorIndex !== entry.colorIndex || working !== entry.working ||
           !entry.lastPose.equals(model.matrixWorld)) {
-        entry.anchor ??= roofAnchor(node);
+        if (!entry.anchor) {
+          const id: string | undefined = model.userData.assetModelId;
+          entry.anchor = id ? this.roofs.get(id) : undefined;
+          if (!entry.anchor) {
+            entry.anchor = roofAnchor(node);
+            if (id) this.roofs.set(id, entry.anchor);
+          } else model.updateWorldMatrix(true, false);
+        }
         this.point.copy(entry.anchor).applyMatrix4(model.matrixWorld);
         this.size.setScalar(entry.scale);
         if (working) this.size.x *= 1.16;
@@ -244,6 +254,6 @@ export class FactionPennants {
   dispose(): void {
     this.mesh.removeFromParent(); this.mesh.dispose();
     this.geometry.dispose(); this.material.dispose();
-    this.entries.clear(); this.order.length = 0;
+    this.entries.clear(); this.roofs.clear(); this.order.length = 0;
   }
 }

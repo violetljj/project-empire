@@ -38,7 +38,7 @@ import { ScenerySurface } from './scenery-surface.js';
 import { SurfaceMaterialPool } from './surface-material-pool.js';
 import { AtmosphereFx, FieldRings } from './atmosphere-fx.js';
 import { PostFx } from './post-fx.js';
-import { detectHardwareQuality, PerfGovernor, resolveQualityProfile, type GraphicsQuality } from './perf-governor.js';
+import { detectHardwareQuality, PerfGovernor, recordPresentedFrame, resetFrameDiagnostics, resolveQualityProfile, type GraphicsQuality } from './perf-governor.js';
 import { DeferredVisuals, RenderBudget, ShadowActor } from './render-budget.js';
 import { ContactShadows } from './ground-instances.js';
 import { FactionUnitRings } from './faction-readability.js';
@@ -90,7 +90,8 @@ export class WorldRenderer {
   private readonly prepareStream = (old: EntityVisualNode) => {
     const e = old.entity, registration = { activate: () => {} };
     const node = this.createNode(e, old.factionColorIndex, e.x / MILLI_TILE, e.y / MILLI_TILE, registration);
-    return { node, activate: registration.activate, ready: this.post.prepareStream(node.root), cancel: () => this.releaseNode(node) };
+    const linked = this.post.prepareStream(node.root), uploaded = this.assets.prepareStreamTextures(node.model, this.renderer);
+    return { node, activate: registration.activate, ready: () => linked() && uploaded(), cancel: () => this.releaseNode(node) };
   };
   private readonly entityFrame: EntityFrame;
   private readonly lighting: BattleLighting;
@@ -112,11 +113,12 @@ export class WorldRenderer {
   private readonly fieldRings: FieldRings;
   private readonly reflections: RiverReflections;
   private readonly surfaceMaterials = new SurfaceMaterialPool();
-  private readonly deaths = new EntityDeathFx(root => this.post.compileBeauty(root), this.surfaceMaterials);
+  private readonly deaths = new EntityDeathFx(root => this.post.prepareFade(root), this.surfaceMaterials);
   private fogGrid: Uint8Array | null = null;
   private fogRevision = 0;
   private readonly rally: RallyVisuals;
   private viewerPlayerId = -1;
+  private viewerChanged = true;
   private readonly foundations = new BuildingFoundations();
   private readonly buildGhost: BuildingGhost;
   private wallDefId: string | null = null;
@@ -124,8 +126,9 @@ export class WorldRenderer {
   private culledGeneration = -1;
   private hoveredEntityId: EntityId | null = null;
   private lastFrameStart?: number;
+  private readonly resetFrameClock = () => { this.lastFrameStart = undefined; };
   private readonly shadowMoved = (actor: ShadowActor) => {
-    if (!actor.retiring || this.playbackSpeed > 0) this.lighting.invalidateShadows();
+    if (!actor.retiring || this.playbackSpeed > 0) this.lighting.invalidateMovingShadows();
   };
   private lastSnapshotTime = performance.now();
   private snapshotIntervalMs = SIM_TICK_MS;
@@ -147,6 +150,9 @@ export class WorldRenderer {
     // Default-framebuffer samples cannot change after context creation. Low draws here
     // directly; profiles requesting AA resolve the HDR beauty target or use display FXAA.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    this.renderer.info.autoReset = false;
+    resetFrameDiagnostics();
+    document.addEventListener('visibilitychange', this.resetFrameClock);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.localClippingEnabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -196,6 +202,7 @@ export class WorldRenderer {
     }
     this.activeQuality = getGamePreferences().graphicsQuality;
     this.applyEffectiveQuality(true);
+    this.foundations.prewarm(this.sceneryFog, this.terrain, (root, clipped) => this.post.prewarmFoundation(root, clipped));
     this.vfx.prepareBattlePrograms(templates => this.post.compileBeauty(templates.add(this.combatJuice.craterTemplate)));
     this.unsubscribePreferences = subscribeGamePreferences(prefs => {
       if (prefs.graphicsQuality === this.activeQuality) return;
@@ -211,7 +218,7 @@ export class WorldRenderer {
     if (allowRebuild) this.terrain.setLowDetail(this.activeQuality === 'low');
     this.lighting.setShadowConfig(profile.shadowIntervalMs, profile.shadowRadius);
     this.atmosphere.applyQuality(profile.grassScale, profile.motes);
-    this.reflections.setCaptureConfig(profile.reflectionsIntervalSec);
+    this.reflections.setCaptureConfig(profile.reflectionsIntervalSec, this.perf.tier === 2 && this.activeQuality !== 'low');
   }
 
   resize(widthPx: number, heightPx: number): void {
@@ -285,6 +292,7 @@ export class WorldRenderer {
     this.lastTick = snapshot.tick;
     this.lastSnapshotTime = now;
     this.fogGrid = snapshot.fogGrid;
+    this.viewerChanged = this.viewerPlayerId !== snapshot.viewerPlayerId;
     this.viewerPlayerId = snapshot.viewerPlayerId;
     this.evolution.tiers.research(snapshot.players);
     if (this.terrain.updateFog(snapshot.fogGrid)) this.fogRevision++;
@@ -385,6 +393,13 @@ export class WorldRenderer {
     const color = index === undefined ? undefined : THREE.MathUtils.euclideanModulo(index, TEAM_COLORS.length);
     if (node && node.entity.age !== e.age) this.deferred.watch(node, this.assets, e);
     const replaced = queued || !node || node.factionColorIndex !== color || needsModelSwap(this.assets, node, e);
+    if (!replaced && node && node.entity === incoming && !this.viewerChanged &&
+        (e.kind === 'building' || e.kind === 'resource' && !node.motion.isAnimal) &&
+        node.fog.state === snapshot.fogGrid[tile] && node.selectionRing.visible === selectedIds.has(e.id) &&
+        this.hoveredEntityId !== e.id) {
+      node.seen = this.index.generation;
+      return;
+    }
     let priorTier: number | undefined;
     if (!node || replaced) {
       if (node) {
@@ -406,7 +421,7 @@ export class WorldRenderer {
       : node.waterborne ? this.terrain.getWaterHeightAtWorld(wx, wz) : this.terrain.getHeightAtWorld(wx, wz);
     const wasVisible = node.fog.state === FogState.VISIBLE;
     if (node.inView && wasVisible !== inSight) this.lighting.invalidateShadows();
-    node.fog.tileIndex = tile;
+    this.reflections.updateTile(node.fog, tile);
     this.sceneryFog.update(node.fog, snapshot.fogGrid);
     if (node.fog.state === FogState.UNEXPLORED) node.root.visible = false;
 
@@ -425,7 +440,7 @@ export class WorldRenderer {
       node.surface.hit();
       node.motion.flinch(THREE.MathUtils.clamp(.45 + 2 * (previous.hp - e.hp) / e.maxHp, .45, 1.15));
       const radius = Math.max(0.85, (e.footprintTilesX ?? 1) / 2, (e.footprintTilesY ?? 1) / 2);
-      if (!this.index.hasImpact(wx, wz, radius)) {
+      if (!this.index.hasImpact(wx, wz, radius) && this.perf.readability.emit()) {
         this.vfx.spawnCombatHit(wx, wy + Math.min(0.65, node.modelHeight / 2), wz, 'sword');
         this.onCombatHitFeedback?.('sword');
       }
@@ -661,7 +676,8 @@ export class WorldRenderer {
       this.queuePaths.select(selectedIds);
     }
     const drawn = this.culledGeneration === this.index.generation ? this.entityFrame.visibleNodes : this.entityNodes.values();
-    this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, drawn, selectedIds, hoverBadge,
+    const bars = this.perf.readability.overlays(drawn, selectedIds, this.hoveredEntityId, getGamePreferences().healthBars, this.cameraRig, viewportRect);
+    this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, bars, selectedIds, hoverBadge,
       this.hoveredEntityId, hoverBadge && this.entityNodes.get(hoverBadge.entityId));
   }
 
@@ -692,7 +708,7 @@ export class WorldRenderer {
       : resource === 'wood' || resource === 'food' ? resource : 'mine';
     if (action === 'gathering' && target?.resource && target.fog.state === FogState.VISIBLE) {
       target.resource.hit(node.root.position);
-    } else {
+    } else if (this.perf.readability.emit()) {
       this.vfx.spawnWorkBurst(x + reachX, y + 0.35, z + reachZ, kind);
     }
     if (ownerId === this.viewerPlayerId) this.onWorkTickFeedback?.(kind === 'repair' ? 'build' : kind);
@@ -700,7 +716,7 @@ export class WorldRenderer {
 
   renderFrame(dtSec: number): void {
     const frameStart = performance.now();
-    const realDt = this.lastFrameStart === undefined ? dtSec : (frameStart - this.lastFrameStart) / 1000;
+    const realDt = this.lastFrameStart === undefined ? 0 : (frameStart - this.lastFrameStart) / 1000;
     this.lastFrameStart = frameStart;
     if (this.previewOrder && this.previewOrder !== game.pendingBuildDefId) this.updateBuildGhost(0, 0, 1, 1, false);
     this.cameraRig.update(dtSec);
@@ -709,6 +725,8 @@ export class WorldRenderer {
     this.pendingFrameTime += dtSec;
     // The dialog presents a cached field. Advance its poses and effects when that field is drawn again.
     if (this.post.presentCached(this.budget.modalOpen)) return;
+    const info = this.renderer.info;
+    info.reset?.();
     if (this.perf.sample(realDt, !document.hidden && !this.budget.modalOpen)) this.applyEffectiveQuality(false);
     const gameDt = this.pendingGameTime, frameDt = this.pendingFrameTime;
     this.pendingGameTime = this.pendingFrameTime = 0;
@@ -729,10 +747,12 @@ export class WorldRenderer {
     this.atmosphere.frame(this.elapsedSec, this.cameraRig.target, this.budget.frustum, viewChanged, this.fogGrid, this.fogRevision);
     if (this.fogGrid) this.deaths.update(gameDt, this.fogGrid, this.map.width);
     const alpha = THREE.MathUtils.clamp((performance.now() - this.lastSnapshotTime) / this.snapshotIntervalMs, 0, 1);
-    this.entityFrame.begin(alpha, this.elapsedSec, frameDt, gameDt, cull, this.seasons);
-    for (const node of this.entityFrame.nodes(this.entityNodes)) {
+    this.entityFrame.begin(alpha, this.elapsedSec, frameDt, gameDt, cull, this.seasons, this.perf.tier);
+    const nodes = this.entityFrame.nodes(this.entityNodes);
+    this.perf.readability.begin(this.entityFrame.visibleUnitCount);
+    for (const node of nodes) {
       const entered = !node.inView;
-      if (this.entityFrame.update(node)) this.spawnFootstep(node);
+      if (this.entityFrame.update(node) && this.perf.readability.emit()) this.spawnFootstep(node);
       if (entered && node.inView) this.deferred.entered(node, this.assets);
       if (gameDt > 0 && node.inView && node.fog.state === FogState.VISIBLE &&
           !node.waterborne && node.entity.kind === 'unit' && !node.isTranslating) this.updateWorkFx(node, gameDt);
@@ -748,10 +768,13 @@ export class WorldRenderer {
     this.unitRings.frame(gameDt);
     this.pennants.frame(this.elapsedSec);
     this.walls.frame(this.budget.frustum, viewChanged);
-    this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001);
+    this.reflections.render(this.renderer, this.cameraRig.camera, performance.now() * 0.001, this.fogRevision);
     this.post.render();
     const deadline = this.budget.uploadDeadline(this.cameraRig.target, frameStart, Math.max(realDt, dtSec));
-    if (!added && deadline > performance.now()) this.assets.warmupTextures(this.renderer, 1, deadline);
+    const streamPending = this.assets.flushStreamTexture?.(this.renderer,
+      added ? 0 : Math.min(frameStart + 12, performance.now() + 1.4));
+    if (!added && !streamPending && deadline > performance.now()) this.assets.warmupTextures(this.renderer, 1, deadline);
+    if (!document.hidden && !this.budget.modalOpen && info.render) recordPresentedFrame(realDt * 1000, info.render.calls, info.render.triangles);
   }
 
   updateFormationPreview(start?: { x: number; z: number }, end?: { x: number; z: number }, count?: number): void {
@@ -759,6 +782,7 @@ export class WorldRenderer {
   }
 
   dispose(): void {
+    document.removeEventListener('visibilitychange', this.resetFrameClock);
     this.assets.cancelPendingModels();
     this.unsubscribePreferences();
     for (const node of this.entityNodes.values()) this.releaseNode(node);

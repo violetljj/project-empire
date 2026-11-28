@@ -1,4 +1,4 @@
-import type { TechDef } from '@empire/contracts';
+import type { ResourceType, StatModifier, TechDef } from '@empire/contracts';
 
 const upgradeStats = {
   hp: ['health.maxHp', '生命'],
@@ -39,6 +39,26 @@ function unitUpgrade(unit: string, building: string, spec: UnitUpgrade): TechDef
   };
 }
 
+type WorkerResearch = Pick<TechDef, 'id' | 'displayName' | 'description' | 'age' | 'researchTicks' | 'researchedAtIds'> & {
+  cost: Partial<TechDef['cost']>;
+  requiresTechIds?: string[];
+};
+
+type WorkerEffect = [id: string, stat: string, op: StatModifier['op'], value: number];
+
+function workerTech({ cost, requiresTechIds = [], ...spec }: WorkerResearch, ...effects: WorkerEffect[]): TechDef {
+  return {
+    ...spec, cost: { food: 0, wood: 0, gold: 0, stone: 0, ...cost }, requiresTechIds,
+    modifiers: effects.map(([id, stat, op, value]) => ({ id, target: { tags: ['villager'] }, stat, op, value })),
+    hooks: [], unlocksEntityIds: [],
+  };
+}
+
+const allResources: ResourceType[] = ['food', 'wood', 'gold', 'stone'];
+function gatherRates(prefix: string, resources: ResourceType[], multiplier: number): WorkerEffect[] {
+  return resources.map(resource => [prefix + resource[0], 'gatherer.gatherPerTickMilli.' + resource, 'mul', multiplier]);
+}
+
 /**
  * Full 4-Age Directed Acyclic Graph (DAG) Tech Tree:
  * - Economy chains (Town Center / Lumber / Mining / Mill)
@@ -65,72 +85,50 @@ export const BASE_TECHS: TechDef[] = [
     hooks: [],
     unlocksEntityIds: [],
   },
-  {
-    id: 'wheelbarrow',
-    displayName: '独轮手推车',
-    description: '村民移动速度 +10%，全资源采集速率 +10%。',
-    age: 'feudal',
-    cost: { food: 175, wood: 50, gold: 0, stone: 0 },
-    researchTicks: 900,
-    requiresTechIds: [],
-    researchedAtIds: ['town_center'],
-    modifiers: [
-      { id: 'wb_spd', target: { tags: ['villager'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.1 },
-      { id: 'wb_f', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.food', op: 'mul', value: 1.1 },
-      { id: 'wb_w', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.wood', op: 'mul', value: 1.1 },
-    ],
-    hooks: [],
-    unlocksEntityIds: [],
-  },
-  {
-    id: 'hand_cart',
-    displayName: '双轮重车',
-    description: '村民移动速度再 +10%，全资源采集效率再 +15%。',
-    age: 'castle',
-    cost: { food: 300, wood: 200, gold: 0, stone: 0 },
-    researchTicks: 1100,
-    requiresTechIds: ['wheelbarrow'],
-    researchedAtIds: ['town_center'],
-    modifiers: [
-      { id: 'hc_spd', target: { tags: ['villager'] }, stat: 'locomotion.speedMilliPerTick', op: 'mul', value: 1.1 },
-      { id: 'hc_f', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.food', op: 'mul', value: 1.15 },
-      { id: 'hc_w', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.wood', op: 'mul', value: 1.15 },
-    ],
-    hooks: [],
-    unlocksEntityIds: [],
-  },
+  workerTech({
+    id: 'wheelbarrow', displayName: '独轮手推车', age: 'feudal', researchedAtIds: ['town_center'],
+    description: '村民移动速度与全资源采集速率 +10%，每趟多携带 5 单位资源。',
+    cost: { food: 175, wood: 50 }, researchTicks: 900,
+  }, ['wb_spd', 'locomotion.speedMilliPerTick', 'mul', 1.1], ['wb_load', 'gatherer.carryCapacity', 'add', 5],
+  ...gatherRates('wb_', allResources, 1.1)),
+  workerTech({
+    id: 'hand_cart', displayName: '双轮重车', age: 'castle', researchedAtIds: ['town_center'],
+    description: '村民移动速度再 +10%，全资源采集速率再 +15%，每趟再多携带 10 单位资源。',
+    cost: { food: 300, wood: 200 }, researchTicks: 1100, requiresTechIds: ['wheelbarrow'],
+  }, ['hc_spd', 'locomotion.speedMilliPerTick', 'mul', 1.1], ['hc_load', 'gatherer.carryCapacity', 'add', 10],
+  ...gatherRates('hc_', allResources, 1.15)),
 
   // ===================== ECONOMY DROP-OFFS =====================
-  {
-    id: 'double_bit_axe',
-    displayName: '双刃斧',
+  workerTech({
+    id: 'timber_sledges', displayName: '重木拖橇', age: 'castle', researchedAtIds: ['lumber_camp'],
+    description: '村民伐木速率 +10%，每趟多携带 3 单位资源。',
+    cost: { food: 150, wood: 100 }, researchTicks: 700,
+  }, ['sledges_load', 'gatherer.carryCapacity', 'add', 3], ...gatherRates('sledges_', ['wood'], 1.1)),
+  workerTech({
+    id: 'mine_carts', displayName: '矿道推车', age: 'castle', researchedAtIds: ['mining_camp'],
+    description: '村民采金和采石速率 +10%，每趟多携带 3 单位资源。',
+    cost: { food: 150, wood: 100 }, researchTicks: 700,
+  }, ['mine_carts_load', 'gatherer.carryCapacity', 'add', 3], ...gatherRates('mine_carts_', ['gold', 'stone'], 1.1)),
+  workerTech({
+    id: 'harvest_baskets', displayName: '宽口粮篓', age: 'feudal', researchedAtIds: ['mill'],
+    description: '村民采食速率 +8%，每趟多携带 2 单位资源。',
+    cost: { food: 75, wood: 50 }, researchTicks: 500,
+  }, ['baskets_load', 'gatherer.carryCapacity', 'add', 2], ...gatherRates('baskets_', ['food'], 1.08)),
+  workerTech({
+    id: 'pulley_scaffolding', displayName: '轮滑脚手架', age: 'castle', researchedAtIds: ['university', 'guild_hall'],
+    description: '村民建造速度 +25%。',
+    cost: { wood: 175, gold: 100 }, researchTicks: 800,
+  }, ['scaffolding_build', 'gatherer.buildPowerPerTick', 'mul', 1.25]),
+  workerTech({
+    id: 'double_bit_axe', displayName: '双刃斧', age: 'feudal', researchedAtIds: ['lumber_camp'],
     description: '村民伐木采集效率 +20%。',
-    age: 'feudal',
-    cost: { food: 100, wood: 50, gold: 0, stone: 0 },
-    researchTicks: 500,
-    requiresTechIds: [],
-    researchedAtIds: ['lumber_camp'],
-    modifiers: [
-      { id: 'dba_wood', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.wood', op: 'mul', value: 1.2 },
-    ],
-    hooks: [],
-    unlocksEntityIds: [],
-  },
-  {
-    id: 'bow_saw',
-    displayName: '弓锯',
+    cost: { food: 100, wood: 50 }, researchTicks: 500,
+  }, ['dba_wood', 'gatherer.gatherPerTickMilli.wood', 'mul', 1.2]),
+  workerTech({
+    id: 'bow_saw', displayName: '弓锯', age: 'castle', researchedAtIds: ['lumber_camp'],
     description: '村民伐木采集效率再 +20%。',
-    age: 'castle',
-    cost: { food: 150, wood: 100, gold: 0, stone: 0 },
-    researchTicks: 750,
-    requiresTechIds: ['double_bit_axe'],
-    researchedAtIds: ['lumber_camp'],
-    modifiers: [
-      { id: 'bs_wood', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.wood', op: 'mul', value: 1.2 },
-    ],
-    hooks: [],
-    unlocksEntityIds: [],
-  },
+    cost: { food: 150, wood: 100 }, researchTicks: 750, requiresTechIds: ['double_bit_axe'],
+  }, ['bs_wood', 'gatherer.gatherPerTickMilli.wood', 'mul', 1.2]),
   {
     id: 'two_man_saw',
     displayName: '双人长锯',

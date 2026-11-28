@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { MapDocument, RenderSnapshot } from '@empire/contracts';
+import { bridgeTileBounds, type MapDocument, type RenderSnapshot } from '@empire/contracts';
 import { BATTLE_SKY_COLOR, BATTLE_SUN_COLOR, type BattleLighting } from './battle-lighting.js';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { setRiverFreeze } from './river-water.js';
@@ -114,7 +114,7 @@ function weatherPoints(fog: THREE.DataTexture): THREE.Points<THREE.BufferGeometr
 
 /** Match winter passability: all shallows and deep runs of up to three tiles
  * enclosed between banks. The map is immutable, so build the texture once. */
-function winterIceTexture({ terrain, width, height }: MapDocument): THREE.DataTexture {
+function winterIceTexture({ terrain, width, height, bridges }: MapDocument): THREE.DataTexture {
   const mask = new Uint8Array(width * height);
   const isWater = (i: number) => terrain[i] === 'shallow_water' || terrain[i] === 'deep_water';
   for (let i = 0; i < mask.length; i++) if (terrain[i] === 'shallow_water') mask[i] = 255;
@@ -129,6 +129,10 @@ function winterIceTexture({ terrain, width, height }: MapDocument): THREE.DataTe
   };
   for (let row = 0; row < height; row++) scan(row * width, width, 1);
   for (let column = 0; column < width; column++) scan(column, height, width);
+  for (const bridge of bridges ?? []) {
+    const { minX, maxX, minY, maxY } = bridgeTileBounds(bridge);
+    for (let y = minY; y <= maxY; y++) mask.fill(0, y * width + minX, y * width + maxX + 1);
+  }
   const texture = new THREE.DataTexture(mask, width, height, THREE.RedFormat);
   texture.name = 'Winter crossings';
   texture.magFilter = texture.minFilter = THREE.LinearFilter;

@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { BASE_CONTENT_PACK } from '../../../packages/data/src/index.js';
 import { SimEngine } from '../../../packages/sim/src/engine.js';
 import { makeRtsRunner } from '../src/batch/engine.js';
 import { runBatch } from '../src/batch/pool.js';
@@ -8,6 +9,7 @@ const strict: BatchConfig = {
   mode: 'rts', seed: 202611, matches: 4, workers: 1, ticks: null, untilVictory: true,
   units: ['archer', 'militia'], hp: {}, budget: 100, civs: ['aegis_kingdom', 'steppe_khanate'], difficulty: 'standard',
 };
+const openingGold = (civId: string) => BASE_CONTENT_PACK.civilizations.find(civ => civ.id === civId)!.startingResources.gold;
 
 it('runs simultaneous elimination to the time limit when the engine declares no game_over', () => {
   const step = SimEngine.prototype.step;
@@ -24,7 +26,8 @@ it('runs simultaneous elimination to the time limit when the engine declares no 
       mode: 'rts', seed: 202611, matches: 1, workers: 1, ticks: 3, units: ['archer', 'militia'],
       hp: {}, budget: 100, civs: ['aegis_kingdom', 'aegis_kingdom'], difficulty: 'standard',
     });
-    expect(run(0)).toEqual({ outcome: 'limitDraw', ticks: 3, aRemaining: 0, bRemaining: 0, aGold: 100, bGold: 137 });
+    const gold = openingGold('aegis_kingdom');
+    expect(run(0)).toEqual({ outcome: 'limitDraw', ticks: 3, aRemaining: 0, bRemaining: 0, aGold: gold, bGold: gold + 37 });
   } finally {
     spy.mockRestore();
   }
@@ -43,7 +46,8 @@ it('accepts official victory at the watchdog boundary and rejects a provable dea
       ...init.map, playerStarts: [], placements: [{ defId: 'militia', ownerId: 0, tileX: 10, tileY: 10, facingMilliDeg: 0 }],
     } }));
     expect(makeRtsRunner({ ...strict, ticks: 1 })(0)).toEqual({
-      outcome: 'a', ticks: 1, aRemaining: 1, bRemaining: 0, aGold: 100, bGold: 100,
+      outcome: 'a', ticks: 1, aRemaining: 1, bRemaining: 0,
+      aGold: openingGold(strict.civs[0]), bGold: openingGold(strict.civs[1]),
     });
     spy.mockImplementationOnce((registry, init) => create(registry, { ...init, map: {
       ...init.map, playerStarts: [], placements: [],

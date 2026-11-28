@@ -1,11 +1,11 @@
-import { MILLI_TILE, type EntityDef, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { MILLI_TILE, SIM_TPS, type EntityDef, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
 import { domesticMarketSite, DOMESTIC_MARKET_SPACING } from './civ-districts.js';
 import { districtPlacement } from './economic-districts.js';
 import { clearRoad } from './trade-governance.js';
 import { civicSiting } from './urban-planning.js';
-import { openDistricts, shoreRule, shoreline } from './site-placement.js';
+import { expansionDistrict, openDistricts, shoreRule, shoreline } from './site-placement.js';
 
 const VISION = 1;
 const OCCUPIED = 2;
@@ -50,7 +50,7 @@ class SiteMap {
     }
   }
 
-  footprint(e: Vec2i, def: EntityDef): void {
+  footprint(e: Vec2i, def: EntityDef, busyYard = false): void {
     const w = def.footprint.tilesX ?? 1, h = def.footprint.tilesY ?? 1;
     const x = def.footprint.shape === 'grid' ? milliToTile(e.x - w * 500) : milliToTile(e.x);
     const y = def.footprint.shape === 'grid' ? milliToTile(e.y - h * 500) : milliToTile(e.y);
@@ -61,10 +61,22 @@ class SiteMap {
           OCCUPIED | (def.footprint.blocksMovement ? BLOCKED : 0));
       }
     }
+    // Single-file alleys work for pathfinding but jam when a siege train meets
+    // returning villagers. Leave passing space around the busiest land buildings.
+    if (busyYard && gap) {
+      for (let i = -2; i <= w + 1; i++) {
+        this.mark(x + i, y - 2, HAUL);
+        this.mark(x + i, y + h + 1, HAUL);
+      }
+      for (let j = -1; j <= h; j++) {
+        this.mark(x - 2, y + j, HAUL);
+        this.mark(x + w + 1, y + j, HAUL);
+      }
+    }
     // Training exits face south in the host. Keep the first two rows outside clear.
     if (def.production?.trainableIds.length) {
       const exit = x + Math.floor(w / 2);
-      for (let dy = 0; dy < 2; dy++) {
+      for (let dy = 0; dy < (busyYard ? 4 : 2); dy++) {
         for (let dx = -1; dx <= 1; dx++) this.mark(exit + dx, y + h + dy, EXIT);
       }
     }
@@ -192,13 +204,16 @@ class SiteMap {
 function observedMap(frame: AIFrame, freshSight: boolean): SiteMap {
   const { view, defs } = frame;
   const sites = new SiteMap(view.mapWidth, view.mapHeight);
+  const busyTown = frame.rules.microDepth >= 2 && frame.workers.length + frame.army.length >= 10;
+  const busyYard = (def: EntityDef) => busyTown && !shoreRule(def) &&
+    (!!def.dropOffResources?.length || !!def.production?.trainableIds.length);
   for (const e of frame.own) {
     const def = defs.get(e.defId);
     if (def) sites.vision(e, def, freshSight);
   }
   for (const e of [...frame.own, ...view.visibleResources, ...view.visibleEnemies, ...(view.visibleObjectives ?? [])]) {
     const def = defs.get(e.defId);
-    if (def) sites.footprint(e, def);
+    if (def) sites.footprint(e, def, e.ownerId === view.playerId && busyYard(def));
   }
   // Settlement and age decisions share one snapshot. Ordinary foundations placed earlier
   // in this command bundle must already reserve their footprint for landmark siting.
@@ -206,7 +221,7 @@ function observedMap(frame: AIFrame, freshSight: boolean): SiteMap {
     if (cmd.type === 'build') {
       const def = defs.get(cmd.buildingDefId)!;
       sites.footprint({ x: cmd.tileX * MILLI_TILE + (def.footprint.tilesX ?? 2) * 500,
-        y: cmd.tileY * MILLI_TILE + (def.footprint.tilesY ?? 2) * 500 }, def);
+        y: cmd.tileY * MILLI_TILE + (def.footprint.tilesY ?? 2) * 500 }, def, busyYard(def));
     }
   }
   for (const node of view.visibleResources) {
@@ -304,15 +319,31 @@ export class BasePlanner {
     }
     const builders = fieldBuilders?.filter(e => frame.budget.available(e.id)) ?? this.availableBuilders(frame);
     const probe = previous?.probe ?? 0;
-    const site = this.selectSite(frame, def, builders, anchor, fieldBuilders ? 'field' : innerCity ? 'civic' : 'ordinary', 8000, probe);
+    const groupWork = !fieldBuilders && frame.rules.microDepth >= 2 &&
+      (!!def.production || innerCity || !!def.dropOffResources?.length);
+    const site = this.selectSite(frame, def, builders, anchor, fieldBuilders ? 'field' : innerCity ? 'civic' : 'ordinary', 8000, probe, groupWork);
     if (!site) return false;
     const center = { x: site.x * MILLI_TILE + (def.footprint.tilesX ?? 2) * 500,
       y: site.y * MILLI_TILE + (def.footprint.tilesY ?? 2) * 500 };
     const helpers = site.crew?.filter(w => w.id !== site.worker.id && distance2(w, center) <= 11_000 ** 2)
       .sort((a, b) => distance2(a, center) - distance2(b, center) || a.id - b.id) ?? [];
-    const count = Math.min(5, Math.max(2, Math.floor(builders.length / 3)));
+    // A funded production line starts paying back when its first queue opens. Size
+    // the crew to the actual work bill while leaving workers on the resource lines.
+    const rich = groupWork && frame.budget.funds.food >= 2 * (def.cost.food + 200) &&
+      frame.budget.funds.wood >= 2 * def.cost.wood;
+    const crewCap = Math.min(rich ? 8 : 5, Math.max(2, Math.floor(builders.length / (rich ? 2 : 3))));
+    const worker = frame.defs.get(site.worker.defId);
+    const cycle = Math.max(8 * SIM_TPS, worker?.trainTicks ?? 20 * SIM_TPS);
+    const targetTicks = rich ? Math.ceil(cycle / 2) : cycle;
+    const crew = [site.worker];
+    let power = worker?.gatherer?.buildPowerPerTick ?? 0;
+    for (const helper of helpers) {
+      if (crew.length >= crewCap || (groupWork && power * targetTicks >= def.buildTicks)) break;
+      crew.push(helper);
+      power += frame.defs.get(helper.defId)?.gatherer?.buildPowerPerTick ?? 0;
+    }
     const accepted = frame.budget.issue({
-      type: 'build', playerId: frame.view.playerId, builderIds: [site.worker.id, ...helpers.slice(0, count - 1).map(w => w.id)],
+      type: 'build', playerId: frame.view.playerId, builderIds: crew.map(w => w.id),
       buildingDefId: def.id, tileX: site.x, tileY: site.y,
     }, def.cost);
     if (accepted) {
@@ -403,7 +434,7 @@ export class BasePlanner {
   }
 
   private selectSite(frame: AIFrame, def: EntityDef, workers: VisibleEntityView[], anchor: VisibleEntityView | undefined,
-    purpose: 'ordinary' | 'civic' | 'landmark' | 'field', landmarkRadius = 8000, probe = 0) {
+    purpose: 'ordinary' | 'civic' | 'landmark' | 'field', landmarkRadius = 8000, probe = 0, groupWork = false) {
     const { home, view } = frame;
     if (!home || !workers.length) return;
     const w = def.footprint.tilesX ?? 2, h = def.footprint.tilesY ?? 2;
@@ -420,9 +451,10 @@ export class BasePlanner {
     const city = civicSiting(frame, def);
     const landmark = purpose === 'landmark';
     const field = purpose === 'field' && anchor;
+    const expansion = def.production?.canAdvanceAge ? expansionDistrict(frame) : undefined;
     const market = domesticMarketSite(frame, def);
     const foci: Vec2i[] = shore ? [shore.aim] : field ? [field] :
-      market ? [market.target, home] : foodDrops.length ? [...foodDrops] : [anchor && !defense ? anchor : home];
+      market ? [market.target, home] : foodDrops.length ? [...foodDrops] : expansion ? [expansion, home] : [anchor && !defense ? anchor : home];
     for (const point of landmark || field || shore ? [] : [...district.anchors, ...(city?.centers ?? [])]) {
       if (foci.every(other => distance2(point, other) >= 6500 ** 2)) foci.push(point);
     }
@@ -493,6 +525,7 @@ export class BasePlanner {
           // Build in concentric rings; drops sit just off the resource face.
           // Keep haul lanes clear even when a densely covered district is valuable.
           score = score * 20 + Math.abs(distance2(center, focus) - (ring * MILLI_TILE) ** 2) - influence * 5_000_000;
+          if (expansion) score += 4 * distance2(center, expansion);
           if (shore) score += distance2(center, shore.aim) * 18;
           if (city && insideCity) score -= city.weight * 3_000_000;
           if (landmark) {
@@ -532,7 +565,7 @@ export class BasePlanner {
           const needsApproach = landmark || large || marketEdge;
           const approaches = needsApproach ? sites.buildingApproaches(x, y, w, h) : 0;
           if (needsApproach && !approaches) continue;
-          const crew: VisibleEntityView[] | undefined = landmark || large ? [] : undefined;
+          const crew: VisibleEntityView[] | undefined = landmark || large || groupWork ? [] : undefined;
           let siteScore = Infinity, builder: VisibleEntityView | undefined;
           for (const worker of workers) {
             const d = distance2(worker, center);

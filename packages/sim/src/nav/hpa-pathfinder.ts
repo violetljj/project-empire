@@ -1,4 +1,4 @@
-import { type Vec2i } from '@empire/contracts';
+import { MILLI_TILE, type Vec2i } from '@empire/contracts';
 import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { NavGrid } from './nav-grid.js';
 
@@ -23,6 +23,7 @@ interface Chunk {
   x: number;
   y: number;
   clear: boolean;
+  weighted: boolean;
   open: Uint8Array;
   portals: Portal[];
   byTile: Map<number, Portal>;
@@ -32,6 +33,29 @@ interface Chunk {
 function flood(chunk: Chunk, source: number, queue: Uint16Array): Int16Array {
   const distance = new Int16Array(CELLS).fill(-1);
   distance[source] = 0;
+  if (chunk.weighted) {
+    // Only wet chunks need Dijkstra. A cost-one/two edge fits three cyclic buckets.
+    const buckets: number[][] = [[source], [], []];
+    let pending = 1;
+    for (let cost = 0; pending; cost++) {
+      const currentBucket = buckets[cost % 3]!;
+      while (currentBucket.length) {
+        const current = currentBucket.pop()!;
+        pending--;
+        if (distance[current] !== cost) continue;
+        for (const step of ADJACENT) {
+          const next = current + step, weight = chunk.open[next]!;
+          if (!weight) continue;
+          const candidate = cost + Math.max(chunk.open[current]!, weight);
+          if (distance[next] !== -1 && distance[next]! <= candidate) continue;
+          distance[next] = candidate;
+          buckets[candidate % 3]!.push(next);
+          pending++;
+        }
+      }
+    }
+    return distance;
+  }
   queue[0] = source;
   let end = 1;
   for (let head = 0; head < end; head++) {
@@ -60,22 +84,20 @@ function distancesFrom(chunk: Chunk, source: number, queue: Uint16Array, portal?
 
 /** Trace a previously checked segment between tile centers into adjacent grid steps. */
 function appendCenters(points: Vec2i[], from: Vec2i, to: Vec2i): void {
-  let x = milliToTile(from.x);
-  let y = milliToTile(from.y);
-  const endX = milliToTile(to.x);
-  const endY = milliToTile(to.y);
+  let x = from.x, y = from.y;
+  const endX = to.x, endY = to.y;
   const dx = Math.abs(endX - x);
   const dy = Math.abs(endY - y);
   let crossX = dy;
   let crossY = dx;
-  const stepX = Math.sign(endX - x);
-  const stepY = Math.sign(endY - y);
+  const stepX = Math.sign(endX - x) * MILLI_TILE;
+  const stepY = Math.sign(endY - y) * MILLI_TILE;
   while (x !== endX || y !== endY) {
     const advanceX = x !== endX && (y === endY || crossX <= crossY);
     const advanceY = y !== endY && (x === endX || crossY <= crossX);
     if (advanceX) { x += stepX; crossX += 2 * dy; }
     if (advanceY) { y += stepY; crossY += 2 * dx; }
-    points.push({ x: tileToMilliCenter(x), y: tileToMilliCenter(y) });
+    points.push({ x, y });
   }
 }
 
@@ -166,20 +188,27 @@ export class HpaPathfinder {
     const y = Math.floor(id / this.chunkColumns) * CHUNK_SIZE;
     const w = Math.min(CHUNK_SIZE, this.grid.width - x);
     const h = Math.min(CHUNK_SIZE, this.grid.height - y);
-    const knownOpen = this.grid.openChunk(x >> 4, y >> 4, mask);
-    const chunk: Chunk = { id, version, x, y, clear: true, open: knownOpen ? OPEN_CHUNK : new Uint8Array(CELLS), portals: [], byTile: new Map() };
+    const wades = this.grid.shortcutMask(mask) !== mask;
+    const uniformOpen = (cx: number, cy: number) => this.grid.openChunk(cx, cy, mask) &&
+      !(wades && this.grid.hasShallowsInChunk(cx, cy));
+    const knownOpen = uniformOpen(x >> 4, y >> 4);
+    const chunk: Chunk = { id, version, x, y, clear: true, weighted: false, open: knownOpen ? OPEN_CHUNK : new Uint8Array(CELLS), portals: [], byTile: new Map() };
     for (let dy = 0; !knownOpen && dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
-        if (this.grid.isWalkable(x + dx, y + dy, mask, team)) chunk.open[(dy + 1) * STRIDE + dx + 1] = 1;
-        else chunk.clear = false;
+        const tx = x + dx, ty = y + dy;
+        if (!this.grid.isWalkable(tx, ty, mask, team)) { chunk.clear = false; continue; }
+        const wet = wades && this.grid.isUnfrozenShallows(this.grid.index(tx, ty));
+        chunk.open[(dy + 1) * STRIDE + dx + 1] = wet ? 2 : 1;
+        if (wet) { chunk.clear = false; chunk.weighted = true; }
       }
     }
 
     // Each maximal open run on a shared edge has the same representative on both sides.
     const scan = (sx: number, sy: number, ax: number, ay: number, nx: number, ny: number, count: number) => {
-      const addRun = (start: number, end: number) => {
-        const middle = (start + end - 1) >> 1;
-        const tile = this.grid.index(sx + ax * middle, sy + ay * middle);
+      const wetEdge = wades && (this.grid.hasShallowsInChunk(x >> 4, y >> 4) ||
+        this.grid.hasShallowsInChunk((sx + nx) >> 4, (sy + ny) >> 4));
+      const addPortal = (offset: number) => {
+        const tile = this.grid.index(sx + ax * offset, sy + ay * offset);
         let portal = chunk.byTile.get(tile);
         if (!portal) {
           portal = { tile, local: this.localTile(chunk, tile), crossings: [] };
@@ -188,20 +217,28 @@ export class HpaPathfinder {
         }
         portal.crossings.push(tile + ny * this.grid.width + nx);
       };
-      if (chunk.clear && this.grid.openChunk((sx + nx) >> 4, (sy + ny) >> 4, mask)) {
+      const addRun = (start: number, end: number) => {
+        addPortal((start + end - 1) >> 1);
+        // A midpoint many tiles inland can hide a bridge approach immediately
+        // across the chunk boundary. Retain the bank ends of long wet-edge runs.
+        if (wetEdge && end - start >= 3) { addPortal(start); addPortal(end - 1); }
+      };
+      if (chunk.clear && uniformOpen((sx + nx) >> 4, (sy + ny) >> 4)) {
         addRun(0, count);
         return;
       }
-      let start = -1;
+      let start = 0, previous = 0;
       for (let i = 0; i <= count; i++) {
         const tx = sx + ax * i;
         const ty = sy + ay * i;
-        if (i < count && this.grid.isWalkable(tx, ty, mask, team) && this.grid.isWalkable(tx + nx, ty + ny, mask, team)) {
-          if (start < 0) start = i;
-        } else if (start >= 0) {
-          addRun(start, i);
-          start = -1;
-        }
+        const pass = i < count && this.grid.isWalkable(tx, ty, mask, team) && this.grid.isWalkable(tx + nx, ty + ny, mask, team);
+        const wet = pass && wades && (this.grid.isUnfrozenShallows(this.grid.index(tx, ty)) ||
+          this.grid.isUnfrozenShallows(this.grid.index(tx + nx, ty + ny)));
+        const cost = pass ? (wet ? 2 : 1) : 0;
+        if (cost === previous) continue;
+        if (previous) addRun(start, i);
+        start = i;
+        previous = cost;
       }
     };
     if (x > 0) scan(x, y, 0, 1, -1, 0, h);
@@ -215,7 +252,7 @@ export class HpaPathfinder {
     const grid = this.grid;
     const goal = grid.resolveGoal(requested, mask, team);
     if (!goal || !grid.isWalkable(milliToTile(start.x), milliToTile(start.y), mask, team)) return [];
-    if (smooth && grid.canTravel(start, goal, mask, team)) return [goal];
+    if (smooth && grid.canTravel(start, goal, grid.shortcutMask(mask), team)) return [goal];
 
     // Both unreachable goals and chosen detours can change when obstacles or gates change anywhere.
     if (this.routeRevision !== grid.revision) {
@@ -237,6 +274,7 @@ export class HpaPathfinder {
 
   private search(start: Vec2i, goal: Vec2i, mask: number, maxExpansions: number, team: number | undefined, smooth: boolean): Vec2i[] {
     const grid = this.grid;
+    const shortcut = grid.shortcutMask(mask);
     const layerKey = mask + '/' + (team ?? '*');
     let layer = this.layers.get(layerKey);
     if (!layer) { layer = []; this.layers.set(layerKey, layer); }
@@ -296,7 +334,10 @@ export class HpaPathfinder {
           if (distance >= 0) visit(portal.tile, cost + distance, tile);
         }
       }
-      if (from) for (const other of from.crossings) visit(other, cost + 1, tile);
+      if (from) for (const other of from.crossings) {
+        const wet = mask !== shortcut && (grid.isUnfrozenShallows(tile) || grid.isUnfrozenShallows(other));
+        visit(other, cost + (wet ? 2 : 1), tile);
+      }
     }
     if (this.seen[goalTile] !== serial) return [];
 
@@ -309,14 +350,15 @@ export class HpaPathfinder {
     for (const tile of chain) {
       const nextChunk = lookup(tile);
       const end = this.center(tile);
-      if (chunk.id === nextChunk.id && !chunk.clear && !grid.canTravel(points[points.length - 1]!, end, mask, team)) {
+      if (chunk.id === nextChunk.id && !chunk.clear && !grid.canTravel(points[points.length - 1]!, end, shortcut, team)) {
         const distances = tile === goalTile ? goalDistances : distancesFrom(chunk, this.localTile(chunk, tile), this.floodQueue, chunk.byTile.get(tile));
         if (!distances) throw new Error('Missing intra-chunk portal distances');
         let local = this.localTile(chunk, prev);
         while (distances[local]! > 0) {
           const currentDistance = distances[local]!;
           for (const step of ADJACENT) {
-            if (distances[local + step] !== currentDistance - 1) continue;
+            const edge = Math.max(chunk.open[local]!, chunk.open[local + step]!);
+            if (distances[local + step]! < 0 || distances[local + step] !== currentDistance - edge) continue;
             local += step;
             break;
           }
@@ -343,7 +385,7 @@ export class HpaPathfinder {
     let anchor = start;
     // The previous candidate is always visible from the anchor. Keep it when the next bends behind terrain.
     for (let i = 1; i < points.length; i++) {
-      if (grid.canTravel(anchor, points[i]!, mask, team)) continue;
+      if (grid.canTravel(anchor, points[i]!, shortcut, team)) continue;
       anchor = points[i - 1]!;
       pulled.push(anchor);
     }

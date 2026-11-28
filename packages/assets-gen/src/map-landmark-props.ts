@@ -4,7 +4,7 @@ export const mapPropSpecs = new Map<string, { footprint: [number, number]; hardL
   ['prop_ancient_ruins',      { footprint: [1.35, 1.15], hardLimit: 1600 }],
   ['prop_cliff_outcrop',      { footprint: [1.45, 1.10], hardLimit: 1100 }],
   ['prop_hedgerow_bush',      { footprint: [1.25, .95], hardLimit: 1200 }],
-  ['prop_stone_arch_bridge',  { footprint: [2.60, 1.65], hardLimit: 2200 }],
+  ['prop_stone_arch_bridge',  { footprint: [2.60, 1.65], hardLimit: 4500 }],
 ]);
 
 // Cosmetic villagers share the command-card portrait of their simulation entity.

@@ -311,4 +311,9 @@ RECIPES = [('relic','nature',reliquary,.86), ('prop_bridge_wood','props',bridge,
 if __name__ == '__main__':
     models, only = generator_args()
     for key, folder, sculpt, span in selected_assets(RECIPES, only):
-        build_ecology(models/folder/(key+'.glb'), key, sculpt, span, COLORS, PROFILES)
+        target = models / folder / (key + '.glb')
+        if key == 'prop_bridge_wood':
+            from gen_m9b_map_props import export_trestle_bridge
+            export_trestle_bridge(target)
+        else:
+            build_ecology(target, key, sculpt, span, COLORS, PROFILES)

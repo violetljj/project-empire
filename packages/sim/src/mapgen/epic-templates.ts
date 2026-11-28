@@ -158,8 +158,10 @@ export function paintLandscape(board: RmsBoard, rng: SeededRng): void {
         z = mesa < 13 ? 3 : mesa < 24 ? 2 : 1;
         if (mesa < 17) ground = grove > 158 ? 'rock' : 'meadow';
         const stream = Math.abs(ny - turns[x]! + Math.trunc(nx / 6));
-        if (stream <= 2 && ax < 118) { ground = 'shallow_water'; z = 0; }
-        else if (stream <= 4 && ax < 120) ground = 'sand';
+        const shore = Math.max(4, Math.ceil(280 / height));
+        const ford = Math.abs(ax - 98) < 8;
+        if (stream <= shore) { ground = ford || stream > shore - 2 ? 'shallow_water' : 'deep_water'; z = 0; }
+        else if (stream <= shore + 2) ground = 'sand';
         else if ((Math.abs(radius - 84 - ripple) < 8 && grove + (detail >> 3) > 97) ||
             (radius > 101 && grove > 180)) tree = detail < 118 ? 1 : 2;
       }

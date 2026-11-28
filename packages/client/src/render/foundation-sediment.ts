@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { swatchBases } from './entity-variety.js';
-import type { FogSubject } from './scenery-fog.js';
+import type { FogSubject, SceneryFog } from './scenery-fog.js';
+import { ScenerySurface } from './scenery-surface.js';
 import type { TerrainRig } from './terrain-builder.js';
 
 /** Store the terrain's painted corner colour and elevation in the terrain mesh's own grid. */
@@ -63,9 +64,41 @@ interface Coat {
 /** Field-wide materials let adjoining wall segments keep the same instancing key. */
 export class FoundationSediment {
   private bed?: THREE.DataTexture;
+  private releaseProbes?: () => void;
   private readonly coats = new Map<THREE.Material, Coat>();
   private readonly subjects = new WeakMap<FogSubject, Set<Coat>>();
   private readonly swatches = new WeakMap<THREE.Material, THREE.MeshStandardMaterial>();
+
+  /** Prime the library's masonry, vertex paint and normal-mapped team pigments while loading.
+   * Holding these tiny real materials keeps Three's program references alive between buildings. */
+  prewarm(fog: SceneryFog, terrain: TerrainRig, compile: (model: THREE.Object3D, clipped: boolean) => void): void {
+    if (this.releaseProbes) return;
+    const geo = new THREE.PlaneGeometry(.1,.1);
+    const count = geo.getAttribute('position').count;
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(new Float32Array(count*4).fill(1),4));
+    geo.computeTangents();
+    const tex = new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1);
+    tex.needsUpdate = true;
+    const painted = new THREE.MeshPhysicalMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    const stone = painted.clone();
+    stone.map = stone.roughnessMap = stone.metalnessMap = stone.normalMap = stone.aoMap = tex;
+    const team = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, normalMap: tex });
+    const probes = new THREE.Group();
+    probes.add(new THREE.Mesh(geo,painted),new THREE.Mesh(geo,stone),new THREE.Mesh(geo,team));
+    const subject = fog.track(probes,0);
+    this.apply(subject,0,terrain);
+    probes.visible = true;
+    for (const mesh of probes.children) mesh.frustumCulled = false;
+    const construction = new ScenerySurface(subject);
+    this.releaseProbes = () => {
+      construction.dispose();
+      this.release(subject);
+      geo.dispose(); tex.dispose(); stone.dispose(); painted.dispose(); team.dispose();
+    };
+    compile(probes,false);
+    construction.setClipPlane(new THREE.Plane(new THREE.Vector3(0,-1,0)));
+    compile(probes,true);
+  }
 
   apply(fog: FogSubject, floor: number, terrain: TerrainRig): void {
     const bed = this.bed ??= makeBed(terrain);
@@ -119,6 +152,8 @@ export class FoundationSediment {
   }
 
   dispose(): void {
+    this.releaseProbes?.();
+    this.releaseProbes = undefined;
     for (const entry of this.coats.values()) entry.material.dispose();
     this.coats.clear();
     this.bed?.dispose();

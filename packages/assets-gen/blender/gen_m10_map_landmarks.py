@@ -250,72 +250,151 @@ def hedgerow(g):
                 g.solid(fruit,[(i,(i+1)%5,p) for p in (5,6) for i in range(5)],'berry')
 
 
-def stone_bridge(g):
-    spring, span, breadth = .11,.93,.70
-    ashlar = ('ashlar','warm','granite','ashlar','cap','warm','ashlar')
+def pierced_panel(g, x, y, z, width, slope):
+    """Carve a quatrefoil aperture clear through a limestone parapet panel."""
+    outer=[(1,1),(-1,1),(-1,-1),(1,-1)]
+    angles=[pi/4+tau*i/16 for i in range(16)]
+    hole=[((.67+.16*cos(4*a))*cos(a),(.67+.16*cos(4*a))*sin(a)) for a in angles]
+    ring=outer+hole
+    points=[(x+dx*width*.5, y+depth, z+dz*.094+slope*dx*width*.5)
+            for depth in (-.032,.032) for dx,dz in ring]
+    faces=[]
+    # The square frame and its sixteen-sided pierced reveal share the same corner fans.
+    for j in range(4):
+        a,b=j,(j+1)%4
+        h=[4+(4*j+i)%16 for i in range(5)]
+        front=[(a,h[1],h[0]),(a,h[2],h[1]),(a,b,h[2]),(b,h[3],h[2]),(b,h[4],h[3])]
+        faces.extend(front)
+        faces.extend(tuple(idx+20 for idx in tri[::-1]) for tri in front)
+        faces.extend((u,v,u+20) for u,v in zip(h,h[1:]))
+        faces.extend((v,v+20,u+20) for u,v in zip(h,h[1:]))
+    surface(g,points,faces,['chalk']*len(faces))
 
-    def deck(x):
-        return .752-.231*(x/span)**2
 
-    def arc(t,outer=False,crown=0):
-        return ((span if outer else .758)*cos(t),spring+((.503+crown) if outer else .398)*sin(t))
-
-    def slab(x0,x1,y,depth,base,height,tag):
-        g.front([(x0,deck(x0)+base),(x1,deck(x1)+base),(x1,deck(x1)+base+height),
-                 (x0,deck(x0)+base+height)],y,depth,tag)
-
-    # A stone barrel vault spans the full width. Only the voussoirs stand proud.
-    count = 13
-    for i in range(count):
-        a,b = i*pi/count,(i+1)*pi/count
-        p,q = arc(a,True),arc(b,True)
-        g.front([arc(a),arc(b),q,p],-breadth,2*breadth,'shadow')
-        g.front([q,p,(p[0],deck(p[0])),(q[0],deck(q[0]))],-breadth,2*breadth,'ashlar')
-        key = i==count//2
-        lo,hi = a+.011,b-.011
-        facing = [arc(lo),arc(hi),arc(hi,True,.038 if key else 0),arc(lo,True,.038 if key else 0)]
-        lip = .048 if key else .025
-        for y in (-breadth-lip,breadth-.009):
-            g.front(facing,y,lip+.009,'chalk' if key else ashlar[i%len(ashlar)])
-        # The two exposed spandrel courses stop at the outer edge of the vault.
-        for row,(lower,upper) in enumerate(((.018,.49),(.525,.985))):
+def stone_bridge(g, eastern=False):
+    from royal_masonry import spun
+    end, breadth, rail_y = 3.0, .91, .835
+    base, rise = (.54,.36) if eastern else (.65,.23)
+    road = lambda x: base+rise*(1-(x/end)**2)
+    face = 'bluestone' if eastern else 'ashlar'
+    tints = ('slate','bluestone','grey') if eastern else ('warm','cap','ashlar')
+    trim = 'grey' if eastern else 'chalk'
+    def course(x0,x1,y0,depth,bottom,top,tag):
+        points=[(x,y,road(x)+h) for y in (y0,y0+depth) for x,h in
+                [(x0,bottom),(x1,bottom),(x1,top),(x0,top)]]
+        surface(g,points,[(0,1,2,3),(7,6,5,4),(3,2,6,7),(4,5,1,0)],[tag]*4)
+    # A full-width barrel vault sits behind the individually faced voussoirs and spandrel courses.
+    arches = [(-1.77,.64,.44),(0,.87,.59),(1.77,.64,.44)]
+    bands = []
+    for cx,radius,crown in arches:
+        outer = radius+.10
+        bands.append((cx-outer,cx+outer))
+        def arc(a, lip):
+            return (cx+(radius+lip)*cos(a), .075+(crown+lip)*sin(a))
+        for i in range(11):
+            a,b = pi*i/11,pi*(i+1)/11
+            lo,hi = arc(a,0),arc(b,0)
+            pts=[(x,y,z) for y in (-breadth,breadth) for x,z in
+                 [lo,hi,(hi[0],road(hi[0])-.028),(lo[0],road(lo[0])-.028)]]
+            surface(g,pts,[(3,2,1,0),(4,5,6,7),(0,1,5,4)],[face]*3)
             for side in (-1,1):
-                face = []
-                for t,f in [(b-.009,lower),(a+.009,lower),(a+.009,upper),(b-.009,upper)]:
-                    px,pz = arc(t,True)
-                    face.append((px,side*(breadth+.001),pz+f*(deck(px)-pz)))
-                winding = (0,1,2,3) if side<0 else (3,2,1,0)
-                surface(g,face,[winding],[ashlar[(i+row*3)%len(ashlar)]])
+                key = i==5 and not eastern
+                outerlip = .12 if key else .10
+                outline=[arc(a+.012,0),arc(b-.012,0),arc(b-.012,outerlip),arc(a+.012,outerlip)]
+                y = side*breadth
+                tag='ochre' if key else tints[i%3]
+                block=[(x,y+side*d,z) for d in (.032,.001) for x,z in outline]
+                quad=[(3,2,1,0),(0,1,5,4),(2,3,7,6)]
+                surface(g,block,quad if side<0 else [q[::-1] for q in quad],[tag]*3)
+                pts=[arc(b-.012,.101),arc(a+.012,.101)]
+                for row in range(2):
+                    panel=[]
+                    for (x,z),f in [(pts[0],row/2+.02),(pts[1],row/2+.02),
+                                    (pts[1],(row+1)/2-.02),(pts[0],(row+1)/2-.02)]:
+                        panel.append((x,y+side*.003,z+f*(road(x)-.025-z)))
+                    surface(g,panel,[(0,1,2,3) if side<0 else (3,2,1,0)],[tints[(i+row)%3]])
+        for side in (-1,1):
+            x0,x1 = sorted((cx+side*radius,cx+side*outer))
+            g.front([(x0,.07),(x1,.07),(x1,road(x1)-.028),(x0,road(x0)-.028)],-breadth,2*breadth,face)
 
-    for end in (-1,1):
-        x = .866*end
-        g.box(x,0,0,.255,1.49,spring+.025,'wet')
-        for bank in (-1,1):
-            heel = bank*.666
-            footprint = [(x-.115,heel),(x+.115,heel),(x+.08,bank*.778),
-                         (x,bank*.825),(x-.08,bank*.778)]
-            for z,h,tint in [(0,.114,'wet'),(.114,.146,'granite'),(.260,.042,'moss'),(.302,.060,'cap')]:
-                g.horizontal(footprint,z,h,tint)
-        for j,top in enumerate((.398,.267,.133)):
-            low,high = span+j*(1.30-span)/3,span+(j+1)*(1.30-span)/3
-            cx,width,depth = end*(low+high)/2,high-low,1.40+.064*j
-            g.box(cx,0,0,width,depth,top-.027,'granite')
-            g.box(cx,0,top-.027,width-.003,depth+.008,.027,'cap')
+    for a,b in zip([-end]+[hi for _,hi in bands],[lo for lo,_ in bands]+[end]):
+        x=(a+b)/2
+        g.front([(a,0),(b,0),(b,road(b)-.027),(a,road(a)-.027)],-breadth,2*breadth,face)
+        for row in range(4):
+            for j in range(2+(row%2)):
+                n=2+row%2
+                x0,x1 = a+(b-a)*j/n+.004,a+(b-a)*(j+1)/n-.004
+                for sign in (-1,1):
+                    coords=[(u,sign*(breadth+.004),v*(road(u)-.03)) for u,v in
+                            [(x0,row/4+.01),(x1,row/4+.01),(x1,(row+1)/4-.01),(x0,(row+1)/4-.01)]]
+                    surface(g,coords,[(0,1,2,3) if sign<0 else (3,2,1,0)],[tints[(row+j)%3]])
+        g.box(x,0,0,b-a+.12,breadth*2+.08,.077,'wet')
+        if abs(x)<2:
+            for sign in (-1,1):
+                loop=[(x-.15,sign*.80),(x+.15,sign*.80),(x+.15,sign*.94),
+                      (x,sign*1.12),(x-.15,sign*.94)]
+                g.horizontal(loop,0,.23,tints[0])
+                g.solid([(px,py,.23) for px,py in loop]+[(x,sign*.89,.44)],
+                        [(0,1,2,3,4)]+[(j,(j+1)%5,5) for j in range(5)],trim)
 
-    for lane in range(5):
-        y = (lane-2.5)*.247
-        joints = [-.90+j*.25+(lane%2)*.117 for j in range(9)]
-        cuts = [-span]+[x for x in joints if -span+.05<x<span-.05]+[span]
-        for n,(a,b) in enumerate(zip(cuts,cuts[1:])):
-            slab(a+.004,b-.004,y+.002,.243,-.006,.030,ashlar[(n*3+lane*2)%len(ashlar)])
-    for side in (-1,1):
-        cy = side*.678
-        for i in range(9):
-            a,b = -span+i*2*span/9,-span+(i+1)*2*span/9
-            endpost = i in (0,8)
-            wall = .161 if endpost else .135
-            slab(a+.003,b-.003,cy-.065,.130,-.005,wall,ashlar[(i+2)%len(ashlar)])
-            slab(a+.005,b-.005,cy-.084,.168,wall-.006,.049,'chalk' if endpost else 'cap')
+    for i in range(20):
+        a=-end+i*.30
+        course(a,a+.30,-breadth,2*breadth,-.060,-.008,'shadow')
+    for row in range(9):
+        cuts=sorted(set([-end,end]+[v for j in range(19) if -end < (v:=-end+j*.36+(row%2)*.18)<end]))
+        for i,(a,b) in enumerate(zip(cuts,cuts[1:])):
+            yy=-.765+row*.17
+            a,b=a+.002,b-.002
+            tint = 'slate' if not eastern and row in (1,7) else (('grey','paver','bluestone') if eastern else
+                    ('paver','granite','warm'))[(row*7+i*2)%3]
+            surface(g,[(a,yy+.002,road(a)),(b,yy+.002,road(b)),(b,yy+.168,road(b)),(a,yy+.168,road(a))],
+                    [(0,1,2,3)],[tint])
+    stations = [-2.92,-1.97,-.90,0,.90,1.97,2.92] if eastern else [-2.91,-.90,.90,2.91]
+    for sign in (-1,1):
+        y=rail_y*sign
+        for x in stations:
+            z=road(x)-.012
+            for w,h,offset in [(.195,.047,0),(.145,.193,.047),(.19,.042,.24)]:
+                g.box(x,y,z+offset,w,w,h,trim)
+            if eastern:
+                loops=[[(x+r*cos(i*tau/8),y+r*sin(i*tau/8),z+h+(.033*(i%2) if h==.358 else 0))
+                        for i in range(8)] for h,r in [(.282,.040),(.358,.071),(.385,.022)]]
+                g.rings(loops,trim)
+            else:
+                spun(g,x,y,[(z+.282,.042),(z+.301,.035),(z+.335,.065),(z+.370,.052),(z+.396,.014)],8,
+                     ['warm','chalk','chalk','cap'])
+        for a,b in zip(stations,stations[1:]):
+            pieces=2 if eastern else (4 if a<0<b else 3)
+            for j in range(pieces):
+                x0,x1=a+(b-a)*j/pieces,a+(b-a)*(j+1)/pieces
+                course(x0,x1,y-.067,.134,-.022,.035,trim)
+                course(x0,x1,y-.044,.088,.205,.245,'lacquer_top' if eastern else trim)
+                mid=(x0+x1)/2
+                if eastern:
+                    course(x0,x1,y-.021,.042,.052,.074,'vermilion')
+                    course(x0,x1,y-.016,.032,.123,.141,'vermilion')
+                    for x,low,high in [(x0,.068,.210),(mid,.069,.125)]:
+                        g.box(x,y,road(x)+low,.038,.042,high-low,'vermilion')
+                else:
+                    pierced_panel(g,mid,y,(road(x0)+road(x1))/2+.12,x1-x0,(road(x1)-road(x0))/(x1-x0))
+    return base,rise
+
+
+def export_arch_bridge(path,eastern=False):
+    g=Joinery()
+    base,rise=stone_bridge(g,eastern)
+    scale=(2.80 if eastern else 2.60)/6
+    g.verts=[v*scale for v in g.verts]
+    extra={'bluestone':('818b91','granite'),'grey':('a4aaa9','granite'),'slate':('555d68','granite'),
+           'paver':('aba591','stone'),'vermilion':('a4442c','wood'),'lacquer_top':('634535','wood')}
+    pigments=palette(COLORS|{k:v[0] for k,v in extra.items()})
+    profiles=PROFILES|{k:v[1] for k,v in extra.items()}
+    obj=g.object(path.stem,pigments,ao=True)
+    finish_pbr(obj,[profiles[k] for k in g.materials],texture_size=1024)
+    for key,value in [('bridgeDeckLength',6.),('bridgeDeckWidth',2*.835-.195),
+                      ('bridgeDeckBase',base),('bridgeDeckRise',rise)]:
+        obj[key]=value*scale
+    export_glb(str(path),export_vertex_color='ACTIVE',export_tangents=True,export_extras=True)
 
 
 # Envelopes here use Blender X/Y/Z, with height last; glTF export maps height to Y.
@@ -330,6 +409,8 @@ RECIPES = [
 
 def build_model(path,sculpt,size):
     reset_scene()
+    if sculpt is stone_bridge:
+        return export_arch_bridge(path)
     g = Joinery()
     sculpt(g)
     # Sink the very lowest bark or broken-stone corners into the local ground plane.

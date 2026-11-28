@@ -58,21 +58,46 @@ export interface CreatedEntityVisual {
 // These nodes are addressed by the gate, harvest and construction systems, even in GLBs without clips.
 const articulated = /^(?:SOCKET_|Canopy_|Ore_Tier_|Rock_Tier_|Mineral_Surface_|Berry_Cluster_|gate_leaf|portcullis|Mill_Axle|Canvas_Sails)/i;
 
-// The two late-model decoders share a main thread. Resume one CPU slice after paint,
-// so simultaneous network completions cannot schedule both GLBs into one animation frame.
+// Serialize the two downloads' parser/CPU continuations across painted frames.
 let nextStreamSlice = Promise.resolve();
+const maxStreamSliceWait = 120;
 function yieldStreamSlice(): Promise<void> {
   nextStreamSlice = nextStreamSlice.then(() => new Promise<void>(resume => {
-    if (typeof requestAnimationFrame === 'function' && !globalThis.document?.hidden) {
-      requestAnimationFrame(() => setTimeout(resume, 0));
-    } else setTimeout(resume, 0);
+    if (typeof requestAnimationFrame !== 'function' || globalThis.document?.hidden) { setTimeout(resume, 0); return; }
+    let frame: number | undefined;
+    let idleRequest: number | undefined;
+    const finish = () => {
+      clearTimeout(timeout);
+      if (frame !== undefined) globalThis.cancelAnimationFrame?.(frame);
+      if (idleRequest !== undefined) globalThis.cancelIdleCallback?.(idleRequest);
+      resume();
+    };
+    // The timer also covers a tab hidden between enqueueing and the next paint.
+    const timeout = setTimeout(finish, maxStreamSliceWait);
+    const idle = (deadline: IdleDeadline) => {
+      idleRequest = undefined;
+      if (deadline.timeRemaining() >= 1.4) finish();
+      else idleRequest = requestIdleCallback(idle);
+    };
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      if (typeof requestIdleCallback === 'function') idleRequest = requestIdleCallback(idle);
+      else setTimeout(finish, 0);
+    });
   }));
   return nextStreamSlice;
+}
+
+class StreamLoader extends GLTFLoader {
+  override parse(...args: Parameters<GLTFLoader['parse']>): void {
+    void yieldStreamSlice().then(() => super.parse(...args)).catch(args[3]);
+  }
 }
 
 /** Bake rigid, opaque primitives with the same material into prototype space once, before any clones exist. */
 async function batchStaticModel(root: THREE.Group, streamed: boolean): Promise<void> {
   const batches = new Map<string, THREE.Mesh[]>();
+  const chunks = new Map<string, { index: number; vertices: number }>();
   root.updateWorldMatrix(true, true);
   const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4(), identity = new THREE.Matrix4();
   function collect(node: THREE.Object3D): void {
@@ -86,7 +111,16 @@ async function batchStaticModel(root: THREE.Group, streamed: boolean): Promise<v
         const a = geo.getAttribute(name);
         return [name, a.itemSize, a.normalized, a.array.constructor.name].join(':');
       });
-      const key = [node.material.uuid, !!geo.index, node.renderOrder, node.layers.mask, ...layout].join('/');
+      let key = [node.material.uuid, !!geo.index, node.renderOrder, node.layers.mask, ...layout].join('/');
+      if (streamed) {
+        const count = geo.getAttribute('position').count;
+        if (count > 8192) return; // Already one draw. Avoid transforming a whole palace in one CPU slice.
+        let chunk = chunks.get(key);
+        if (!chunk) chunks.set(key, chunk = { index: 0, vertices: 0 });
+        if (chunk.vertices + count > 8192) { chunk.index++; chunk.vertices = 0; }
+        chunk.vertices += count;
+        key += '/' + chunk.index;
+      }
       const list = batches.get(key);
       if (list) list.push(node); else batches.set(key, [node]);
     }
@@ -96,20 +130,20 @@ async function batchStaticModel(root: THREE.Group, streamed: boolean): Promise<v
   let started = streamed ? performance.now() : 0;
   for (const list of batches.values()) {
     if (list.length < 2) continue;
-    if (streamed && performance.now() - started >= 2) {
-      await yieldStreamSlice();
-      started = performance.now();
-    }
     const bounds = new THREE.Box3();
-    const parts = list.map(mesh => {
+    const parts: THREE.BufferGeometry[] = [];
+    for (const mesh of list) {
+      if (streamed && performance.now() - started >= 1.4) {
+        await yieldStreamSlice();
+        started = performance.now();
+      }
       relative.multiplyMatrices(inverse, mesh.matrixWorld);
-      // Most architectural vertices are already authored in prototype space. mergeGeometries
-      // copies its inputs; cloning and transforming an identity mesh visits every vertex twice.
+      // Authored prototype-space geometry needs no transform before merging.
       const part = relative.equals(identity) ? mesh.geometry : mesh.geometry.clone().applyMatrix4(relative);
       if (!part.boundingBox) part.computeBoundingBox();
       bounds.union(part.boundingBox!);
-      return part;
-    });
+      parts.push(part);
+    }
     const geometry = mergeGeometries(parts);
     if (!geometry) continue;
     geometry.boundingBox = bounds;
@@ -126,18 +160,29 @@ async function batchStaticModel(root: THREE.Group, streamed: boolean): Promise<v
 function castsModelShadow(key: string): boolean {
   return key !== 'farm' && key !== 'prop_flowers_grass' && key !== 'prop_tree_stump' && !key.startsWith('prop_carry_');
 }
-function prototypeBounds(root: THREE.Group): THREE.Box3 {
+async function prototypeBounds(root: THREE.Group, streamed: boolean): Promise<THREE.Box3> {
   root.updateMatrixWorld(true);
   const result = new THREE.Box3(), part = new THREE.Box3();
   const inverse = root.matrixWorld.clone().invert(), relative = new THREE.Matrix4();
-  root.traverse(mesh => {
-    if (!isModelMesh(mesh)) return;
+  const point = new THREE.Vector3(), meshes: THREE.Mesh[] = [];
+  root.traverse(mesh => { if (isModelMesh(mesh)) meshes.push(mesh); });
+  let started = streamed ? performance.now() : 0;
+  for (const mesh of meshes) {
     const geometry = mesh.geometry;
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
     let bounds = geometry.boundingBox!;
     if (isModelSkin(mesh)) {
-      if (!mesh.boundingBox) mesh.computeBoundingBox();
+      if (!mesh.boundingBox && streamed) {
+        mesh.boundingBox = new THREE.Box3();
+        for (let i = 0, count = geometry.getAttribute('position').count; i < count; i++) {
+          if ((i & 127) === 0 && performance.now() - started >= 1.4) {
+            await yieldStreamSlice();
+            started = performance.now();
+          }
+          mesh.boundingBox.expandByPoint(mesh.getVertexPosition(i, point));
+        }
+      } else if (!mesh.boundingBox) mesh.computeBoundingBox();
       bounds = mesh.boundingBox!;
       mesh.boundingSphere ??= bounds.getBoundingSphere(new THREE.Sphere());
     } else if ('isInstancedMesh' in mesh) {
@@ -146,7 +191,7 @@ function prototypeBounds(root: THREE.Group): THREE.Box3 {
       bounds = instances.boundingBox!;
     }
     result.union(part.copy(bounds).applyMatrix4(relative.multiplyMatrices(inverse, mesh.matrixWorld)));
-  });
+  }
   // Object3D.copy JSON-serializes enumerable userData and would turn a Box3 into a plain object.
   Object.defineProperty(root.userData, 'cachedBounds', { value: result, configurable: true });
   return result;
@@ -176,21 +221,22 @@ function cloneModel(proto: CachedModel, scale: number): THREE.Group {
   return clone;
 }
 
-/**
- * Loads Blender 5.3.0-generated .glb assets via manifest.json,
- * clones skinned/animated hierarchies safely with SkeletonUtils,
- * dynamically swaps MAT_TEAM_COLOR slots, and resolves 2D icons & seamless terrain textures.
- */
 export class AssetManager {
   constructor(private readonly registry?: Pick<ContentRegistry,'entities'>) {
     const draco = new DRACOLoader();
     draco.setDecoderPath('/assets/draco/');
-    this.loader.setDRACOLoader(draco);
-    this.loader.register(parser => this.modelTextures.shareEmbeddedImages(parser));
+    for (const loader of [this.loader, this.streamLoader]) {
+      loader.setDRACOLoader(draco);
+      loader.register(parser => this.modelTextures.shareEmbeddedImages(parser));
+    }
   }
   private readonly culturalFallbacks = new CulturalFallbacks();
   private manifest: AssetManifest | null = null;
   private readonly loader = new GLTFLoader();
+  private readonly streamLoader = new StreamLoader();
+  private readonly streamUploads = new WeakMap<THREE.WebGLRenderer, {
+    next?: { texture: THREE.Texture; queuedAt: number }; resumeAt: number;
+  }>();
   private readonly texLoader = new THREE.TextureLoader();
   private readonly prototypeCache = new Map<string, CachedModel>();
   private readonly inFlightLoads = new Map<string, Promise<void>>();
@@ -251,10 +297,7 @@ export class AssetManager {
     await this.terrainLoad;
   }
 
-  /**
-   * Load only the GLBs needed for the active session's architectural styles (+ generic/nature/props/west_europe fallback).
-   * Avoids downloading & decoding unused civilizations' Wonders/Castles/TCs on boot or 1v1 matches.
-   */
+  /** Load opening and visible models for this session's architectural styles. */
   async ensureArchStylesLoaded(
     archStyles: Iterable<ArchStyleId>,
     includeAll = false,
@@ -301,7 +344,7 @@ export class AssetManager {
     await Promise.all(
       Array.from({ length: Math.min(6, queue.length) }, async () => {
         for (const entry of iter) {
-          await this.loadModel(entry);
+          await this.loadModel(entry, !openingAgesOnly && this.isLateModel(entry));
           done++;
           onProgress?.(done, total);
         }
@@ -342,14 +385,13 @@ export class AssetManager {
     }
   }
 
-  private loadModel(entry: ModelAssetEntry): Promise<void> {
+  private loadModel(entry: ModelAssetEntry, streamed = false): Promise<void> {
     if (this.prototypeCache.has(entry.id)) return Promise.resolve();
     const pending = this.inFlightLoads.get(entry.id);
     if (pending) return pending;
     const task = (async () => {
       try {
-        const gltf = await this.loader.loadAsync(entry.url);
-        const streamed = this.isLateModel(entry);
+        const gltf = await (streamed ? this.streamLoader : this.loader).loadAsync(entry.url);
         if (streamed) await yieldStreamSlice();
         const root = gltf.scene;
         if (this.registry?.entities.get(entry.logicalKey)?.tags.includes('ship')) {
@@ -381,7 +423,8 @@ export class AssetManager {
           }
         });
         if (streamed) await yieldStreamSlice();
-        const bounds = prototypeBounds(root);
+        const bounds = await prototypeBounds(root, streamed);
+        if (streamed) await yieldStreamSlice();
         installShadowProxy(root, entry, gltf.animations);
         this.prototypeCache.set(entry.id, { scene: root, animations: gltf.animations, skinned, bounds, textures });
         const family = this.families.get(entry.logicalKey)?.find(f => f.archStyle === entry.archStyle && f.age === entry.age);
@@ -425,7 +468,40 @@ export class AssetManager {
     if (cached) this.priorityTextures.push(...cached.textures);
   }
 
-  /** Returns true when all eligible speculative uploads have been considered for this renderer. */
+  /** Hold the fallback until the demanded prototype's PBR maps are resident. Each renderer
+   * has one upload slot, shared even when several civilizations enter a new age together. */
+  prepareStreamTextures(model: THREE.Group, renderer: THREE.WebGLRenderer): () => boolean {
+    const textures = this.prototypeCache.get(model.userData.assetModelId)?.textures ?? [];
+    let state = this.streamUploads.get(renderer);
+    if (!state) this.streamUploads.set(renderer, state = { resumeAt: 0 });
+    let index = 0;
+    return () => {
+      while (index < textures.length) {
+        const tex = textures[index]!;
+        if (!renderer.properties.has(tex) ||
+            (renderer.properties.get(tex) as { __version?: number }).__version !== tex.version) {
+          state.next ??= { texture: tex, queuedAt: performance.now() };
+          return false;
+        }
+        index++;
+      }
+      return true;
+    };
+  }
+
+  flushStreamTexture(renderer: THREE.WebGLRenderer, deadline: number): boolean {
+    const state = this.streamUploads.get(renderer);
+    if (!state?.next) return false;
+    const now = performance.now();
+    if (now >= state.resumeAt && (deadline - now >= 0.8 || now - state.next.queuedAt >= 250)) {
+      renderer.initTexture(this.getTexture(state.next.texture)!);
+      state.next = undefined;
+      const elapsed = performance.now() - now;
+      if (elapsed > 1.4) state.resumeAt = now + 16 * elapsed;
+    }
+    return true;
+  }
+
   warmupTextures(renderer: THREE.WebGLRenderer, maxPerStep = 1, deadline = performance.now() + 1.4): boolean {
     return this.modelTextures.warmup(renderer, maxPerStep, deadline, this.warmupQueue, this.priorityTextures, this);
   }
@@ -606,15 +682,14 @@ export class AssetManager {
   }
 
   private pumpDemand(): void {
-    // No background GLB decode competes with the opening camera or an unrelated game.
-    // Actual sight of a late model admits it immediately. Repeated requests share the load.
+    // Two fetches may overlap; StreamLoader serializes their idle CPU slices.
     while (this.stream.active < 2 && this.stream.demand.size) {
       const visible = this.stream.visible.values().next().value;
       const entry = visible === undefined ? this.stream.demand.values().next().value! : this.stream.demand.get(visible)!;
       if (visible !== undefined) this.stream.visible.delete(visible);
       this.stream.demand.delete(entry.id);
       this.stream.active++;
-      void this.loadModel(entry).finally(() => {
+      void this.loadModel(entry, true).finally(() => {
         this.stream.active--;
         this.pumpDemand();
       });

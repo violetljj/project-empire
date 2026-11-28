@@ -3,7 +3,7 @@ import { distMilli, isqrt } from '@empire/math';
 import type { MovementContext } from '../systems/movement.js';
 import type { SimEntity } from '../types.js';
 import { siegeApproach } from './building-approach.js';
-import { clearSweep, type TravelProfile } from './clearance.js';
+import { clearShortcut, clearSweep, type TravelProfile } from './clearance.js';
 import { findClearancePath } from './clearance-path.js';
 import type { OrcaAgent } from './orca.js';
 import { aroundParked, type ParkedAgent, type ParkedQuery } from './parked-path.js';
@@ -111,7 +111,7 @@ export function recoverMotion(ctx: MovementContext, e: SimEntity, state: Motion,
   const end = e.waypoints.at(-1)!;
   // A turning point that was free when planned may now lie inside a parked
   // rank. Re-enter from the final berth instead of searching for that lost point.
-  if (e.waypoints.length > 1 && ctx.march.orders.has(e.id) && !state.engaged && clearSweep(ctx.nav, e, end, p)) {
+  if (e.waypoints.length > 1 && ctx.march.orders.has(e.id) && !state.engaged && clearShortcut(ctx.nav, e, end, p)) {
     e.waypoints = [end];
     state.docking = false;
   }
@@ -128,7 +128,7 @@ export function recoverMotion(ctx: MovementContext, e: SimEntity, state: Motion,
       replacement = siegeApproach(ctx, e, target, p, crews.get(target.id) ?? [], true);
     }
   }
-  if (!replacement.length && state.attempts % 3 === 0 && !clearSweep(ctx.nav, e, end, p)) {
+  if (!replacement.length && state.attempts % 3 === 0 && !clearShortcut(ctx.nav, e, end, p)) {
     replacement = findClearancePath(ctx.nav, e, end, p);
   }
   if (replacement.length) {

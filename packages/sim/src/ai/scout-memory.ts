@@ -91,7 +91,9 @@ export class ScoutMemory {
     this.focusedContacts = front && this.contacts.filter(e => e.ownerId === front.ownerId);
     this.fortifications = this.contacts.flatMap(e => {
       const def = enemyDefs.get(e.defId);
-      if (def?.kind !== 'building' || !def.combat?.weapons.length) return [];
+      // A newly placed foundation cannot shoot. Give nearly finished fortifications a
+      // safety margin so scouts do not ride under a tower as it comes online.
+      if (def?.kind !== 'building' || !def.combat?.weapons.length || (e.constructionProgress ?? 1) < 0.8) return [];
       const reach = Math.max(...def.combat.weapons.map(w => w.maxRangeMilli));
       // A stationary weapon shoots from the building centre. Its footprint
       // affects a melee attack *against* it, not how far its arrows fly.

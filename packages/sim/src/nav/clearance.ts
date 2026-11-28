@@ -9,6 +9,12 @@ export interface TravelProfile {
   excludedTiles?: ReadonlySet<number>;
 }
 
+/** A proposed shortcut must not erase the pathfinder's choice of a dry crossing. */
+export function clearShortcut(nav: NavGrid, from: Vec2i, to: Vec2i, profile: TravelProfile): boolean {
+  const mask = nav.shortcutMask(profile.mask);
+  return clearSweep(nav, from, to, mask === profile.mask ? profile : { ...profile, mask });
+}
+
 /** Keep terrain clearance <= 480 so wide hulls dock and pass 1-tile straits;
  * water-only vessels use an expanded hull-to-hull separation disc on open water. */
 export function hullSeparationRadius(def: EntityDef): number {

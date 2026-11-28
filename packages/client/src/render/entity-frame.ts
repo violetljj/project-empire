@@ -53,9 +53,15 @@ export class EntityFrame {
   private candidateCount = 0;
   private visitCount = 0;
   private prepared = false;
+  private visibleUnits = 0;
+  private crowded = false;
+  private tier = 0;
   private readonly trackedPalettes = new WeakSet<THREE.Skeleton>();
   private readonly trackedModels = new WeakSet<EntityVisualNode>();
   private readonly hoverMaterials = new Map<number, THREE.Mesh['material']>();
+  private readonly suppressed = new WeakMap<EntityVisualNode, {
+    parts: EntityVisualNode['fog']['parts']; count: number; caster?: THREE.Mesh;
+  }>();
   private phase = 0;
   private alpha = 0;
   private elapsed = 0;
@@ -65,6 +71,8 @@ export class EntityFrame {
   private seasons?: SeasonVisuals;
   private ice = 0;
   private iceChanged = false;
+
+  get visibleUnitCount(): number { return this.visibleUnits; }
 
   constructor(private readonly terrain: TerrainRig, private readonly budget: RenderBudget, private readonly map: MapDocument) {}
 
@@ -87,13 +95,13 @@ export class EntityFrame {
     root.crowdStride = 0;
     // Include departures so update() releases their pose and hides the old shadow.
     if (root.frameVisibility !== EntityVisibility.Hidden || root.visible || node.inView) this.visit[this.visitCount++] = node;
-    if (root.frameVisibility !== EntityVisibility.InView || node.fog.state !== FogState.VISIBLE ||
-        entity.kind !== 'unit' || !node.motion.animated) return;
-    this.candidates[this.candidateCount++] = node;
+    if (root.frameVisibility !== EntityVisibility.Hidden && !this.trackedModels.has(node)) this.cacheBoneUploads(node);
+    if (root.frameVisibility !== EntityVisibility.InView || node.fog.state !== FogState.VISIBLE || entity.kind !== 'unit') return;
+    this.visibleUnits++;
+    if (node.motion.animated) this.candidates[this.candidateCount++] = node;
   };
 
   private cacheBoneUploads(node: EntityVisualNode): void {
-    if (!node.motion.mixer || this.trackedModels.has(node)) return;
     this.trackedModels.add(node);
     for (const part of node.fog.parts) {
       if (!isModelSkin(part.mesh)) continue;
@@ -112,14 +120,15 @@ export class EntityFrame {
     }
   }
 
-  begin(alpha: number, elapsed: number, frameDt: number, gameDt: number, cull: boolean, seasons?: SeasonVisuals): void {
+  begin(alpha: number, elapsed: number, frameDt: number, gameDt: number, cull: boolean, seasons?: SeasonVisuals, tier = 0): void {
     this.alpha = alpha;
     this.elapsed = elapsed;
     this.frameDt = frameDt;
     this.gameDt = gameDt;
-    this.cull = cull;
+    this.cull = cull || this.tier !== tier;
+    this.tier = tier;
     this.prepared = false;
-    if (cull) this.renderedCount = this.candidateCount = this.visitCount = 0;
+    if (this.cull) this.renderedCount = this.candidateCount = this.visitCount = this.visibleUnits = 0;
     this.phase = (this.phase + 1) % 6; // Both two-frame and three-frame cohorts repeat here.
     this.seasons = seasons;
     const ice = seasons?.iceCover ?? 0;
@@ -130,17 +139,19 @@ export class EntityFrame {
   nodes(all: ReadonlyMap<number, EntityVisualNode>): readonly EntityVisualNode[] {
     if (!this.cull) return this.visibleNodes;
     all.forEach(this.collect);
+    this.crowded = this.visibleUnits >= (this.crowded ? 36 : 48);
     const crowd = this.candidates;
     crowd.length = this.candidateCount;
     this.visit.length = this.visitCount;
-    if (crowd.length > 24) {
+    const near = this.tier === 2 ? 8 : 24;
+    const middle = this.tier === 2 ? 32 : 70;
+    if (crowd.length > near) {
       for (const node of crowd) node.root.centerDistanceSq = this.budget.screenDistanceSq(node.targetPos, node.modelHeight);
-      partitionAt(crowd, 0, crowd.length - 1, 24);
-      if (crowd.length > 70) partitionAt(crowd, 24, crowd.length - 1, 70);
+      partitionAt(crowd, 0, crowd.length - 1, near);
+      if (crowd.length > middle) partitionAt(crowd, near, crowd.length - 1, middle);
       for (let i = 0; i < crowd.length; ++i) {
         const node = crowd[i]!;
-        node.root.crowdStride = i < 24 ? 1 : i < 70 ? 2 : 3;
-        if (i >= 24) this.cacheBoneUploads(node);
+        node.root.crowdStride = i < near ? 1 : i < middle ? 2 : 3;
       }
     }
     this.prepared = true;
@@ -148,7 +159,8 @@ export class EntityFrame {
   }
 
   clear(): void {
-    this.renderedCount = this.candidateCount = this.visitCount = 0;
+    this.renderedCount = this.candidateCount = this.visitCount = this.visibleUnits = 0;
+    this.crowded = false;
     this.rendered.length = this.candidates.length = this.visit.length = 0;
   }
 
@@ -183,13 +195,28 @@ export class EntityFrame {
     }
     if (!node.inView && wasInView) motion.hidePose();
     if (!root.visible) return false;
-    if (node.contactShadow && entity.kind === 'unit') {
-      const suppress = this.budget.contactOnly && node.cullRadius <= 1.2 && node.modelHeight <= 2.4 &&
-        entity.mountedOnWallId === undefined;
-      if (root.contactShadowOnly !== suppress || suppress && this.cull) {
-        // SceneryFog restores authored cast flags on reveal. Re-apply the LOD after that transition.
-        for (const part of node.fog.parts) part.mesh.castShadow = !suppress && visible && part.castsShadow;
-        if (root.contactShadowOnly !== suppress) root.invalidateMatrix();
+    if ((node.contactShadow || node.waterborne) && entity.kind === 'unit') {
+      // On water the existing waterline batch anchors the hull instead of a terrain stamp.
+      const suppress = this.tier === 2 || !!node.contactShadow && entity.mountedOnWallId === undefined &&
+        (this.budget.contactOnly || this.budget.distant || this.crowded) && node.cullRadius <= 1.65 && node.modelHeight <= 2.8;
+      const parts = node.fog.parts;
+      if (suppress) {
+        const saved = this.suppressed.get(node);
+        // Fog reveal restores all authored cast flags together. Inspect one caster until a refit or reveal.
+        if (!saved || saved.parts !== parts || saved.count !== parts.length || saved.caster?.castShadow) {
+          let caster: THREE.Mesh | undefined;
+          for (const part of parts) {
+            if (!caster && part.castsShadow) caster = part.mesh;
+            part.mesh.castShadow = false;
+          }
+          this.suppressed.set(node, { parts, count: parts.length, caster });
+        }
+      } else if (root.contactShadowOnly) {
+        for (const part of parts) part.mesh.castShadow = visible && part.castsShadow;
+        this.suppressed.delete(node);
+      }
+      if (root.contactShadowOnly !== suppress) {
+        root.invalidateMatrix();
         root.contactShadowOnly = suppress;
       }
     }
@@ -230,10 +257,17 @@ export class EntityFrame {
       node.onIce = onIce;
     }
     if (!node.inView) return false;
-    const stride = root.crowdStride || (this.budget.distant ? this.budget.poseStride(node.cullRadius, node.modelHeight) : 1);
+    let stride: number = root.crowdStride || (this.budget.distant ? this.budget.poseStride(node.cullRadius, node.modelHeight) : 1);
+    if (this.tier === 2 && entity.kind === 'unit') {
+      // Keep hero/selection feedback responsive, and spend pose samples on the screen centre first.
+      if (node.selectionRing?.visible || entity.action === 'dead') stride = 1;
+      else if (stride > 1) stride = stride === 2 ? 3 : 6;
+    }
     const due = stride === 1 || (entity.id + this.phase) % stride === 0;
     const footstep = motion.animated ? motion.frame(entity, distance, this.frameDt, this.gameDt, normal, due) : undefined;
-    const resourceMoved = node.resource?.frame(this.gameDt, this.elapsed, visible, due);
+    // ResourceVisual always advances chopping, shake and collapse. Only ambient wind is sampled.
+    const windDue = this.tier === 2 ? (entity.id + this.phase) % 6 === 0 : due;
+    const resourceMoved = node.resource?.frame(this.gameDt, this.elapsed, visible, windDue);
     const buildingMoved = node.building?.frame(this.gameDt, visible);
     if (footstep !== undefined || resourceMoved || buildingMoved) root.invalidateMatrix();
     node.evolution?.frame(this.gameDt);

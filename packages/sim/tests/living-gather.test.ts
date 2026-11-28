@@ -78,7 +78,10 @@ describe('villager work at the resource', () => {
     const farm = sim.spawnEntityAtTile('farm', 0, 13, 11, false);
     gather(farm);
     expect(view(worker)).toMatchObject({ action: 'building', villagerRole: 'builder', interactTargetId: farm.id });
-    until(sim, () => worker.gatherAccumMilli > 0, 140);
+    const builder = sim.getDefForEntity(worker);
+    const workTicks = Math.ceil(farm.constructionWorkTotal / builder.gatherer!.buildPowerPerTick);
+    const travelTicks = Math.ceil(distMilli(worker.x, worker.y, farm.x, farm.y) / builder.locomotion!.speedMilliPerTick);
+    until(sim, () => worker.gatherAccumMilli > 0, workTicks + travelTicks + 4);
     expect(farm.isComplete).toBe(true);
     expect(distMilli(worker.x, worker.y, farm.x, farm.y)).toBeLessThanOrEqual(1100);
     expect(view(worker)).toMatchObject({ action: 'gathering', villagerRole: 'farmer', interactTargetId: farm.id });

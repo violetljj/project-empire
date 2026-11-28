@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import type { MapDocument, TerrainType } from '@empire/contracts';
+import { bridgeTileBounds, type MapBridge, type MapDocument, type TerrainType } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
+import { isModelMesh } from '../assets/model-nodes.js';
 import type { TerrainRig } from './terrain-builder.js';
 import type { NaturalGround } from './natural-ground.js';
 import type { FogSubject, SceneryFog } from './scenery-fog.js';
@@ -12,6 +13,7 @@ import { isTreeResource, landmarksFor, scatterLandmarks, type Biome } from './cu
 
 const flowers = 'prop_flowers_grass', rocks = 'prop_rock_cluster';
 const wood = 'prop_bridge_wood', stone = 'prop_stone_arch_bridge', marker = 'prop_waystone_milestone';
+const bridgeModels = { stone, wood, east_asia: 'prop_bamboo_bridge' };
 const ruins = 'prop_ancient_ruins', outcrop = 'prop_cliff_outcrop', hedge = 'prop_hedgerow_bush';
 const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const wet = (kind: TerrainType | undefined) => kind === 'shallow_water' || kind === 'deep_water';
@@ -23,6 +25,7 @@ interface Prop {
   size: THREE.Vector3;
   poses: THREE.Matrix4[];
 }
+type BridgeProfile = { bridgeDeckWidth: number; bridgeDeckLength: number; bridgeDeckBase: number; bridgeDeckRise: number };
 interface Ford {
   tile: number;
   x: number;
@@ -41,9 +44,10 @@ export class MapScenery {
   private readonly bank: ReturnType<typeof buildRiverbankProps>;
   private readonly grounding: SceneryGrounding;
   private readonly reflectors: FogSubject[] = [];
+  private readonly bridgeResources: Array<THREE.BufferGeometry | THREE.Material> = [];
   private fogVersion = -1;
 
-  constructor(scene: THREE.Scene, map: MapDocument, assets: AssetManager, terrain: TerrainRig,
+  constructor(scene: THREE.Scene, map: MapDocument, assets: Pick<AssetManager, 'createPropVisual' | 'getTexture'>, terrain: TerrainRig,
     private readonly fog: SceneryFog, private readonly reflections: RiverReflections, biome?: Biome, ground?: NaturalGround) {
     this.group.name = 'Map scenery';
     scene.add(this.group);
@@ -51,6 +55,7 @@ export class MapScenery {
     const props = new Map<string, Prop>();
     const culture = landmarksFor(biome);
     const ids = new Set([wood, stone, marker, ruins, outcrop, hedge, flowers, rocks]);
+    for (const bridge of map.bridges ?? []) ids.add(bridgeModels[bridge.style]);
     if (culture) {
       ids.add(culture.main); ids.add(culture.beside);
       if (culture.bridge) ids.add(culture.bridge);
@@ -62,6 +67,10 @@ export class MapScenery {
       props.set(id, { template, size, poses: [] });
     }
     const occupied = scatter(map, terrain, props, biome);
+    for (const bridge of map.bridges ?? []) {
+      const model = props.get(bridgeModels[bridge.style])?.template;
+      assembleBridge(bridge, model, terrain, props, this.bridgeResources);
+    }
     this.bank = buildRiverbankProps(map, terrain, occupied);
     this.group.add(this.bank.group);
     for (const [id, { template, poses, size }] of props) {
@@ -96,6 +105,7 @@ export class MapScenery {
   dispose(): void {
     for (const subject of this.reflectors) this.reflections.untrack(subject);
     for (const batch of this.batches) batch.dispose();
+    for (const resource of this.bridgeResources) resource.dispose();
     this.grounding.dispose();
     this.bank.dispose();
     this.group.removeFromParent();
@@ -109,6 +119,158 @@ function nearWater(map: MapDocument, x: number, z: number): boolean {
     }
   }
   return false;
+}
+
+/** Keep the stone courses, posts and UV scale of a full bay. Cut only the two
+ * outside ends, where the masonry meets the banks, using linear edge interpolation. */
+function cutAtBank(geo: THREE.BufferGeometry, lo: number, hi: number, landings: number[]): THREE.BufferGeometry {
+  geo.computeBoundingBox();
+  if (!landings.length && geo.boundingBox!.min.x >= lo-.0001 && geo.boundingBox!.max.x <= hi+.0001) return geo;
+  const attrs = Object.entries(geo.attributes), pos = geo.getAttribute('position');
+  const streams = attrs.map(() => [] as number[]), result = new THREE.BufferGeometry();
+  const edges = [lo,...landings,hi];
+  const groups = geo.groups.length ? geo.groups : [{ start: 0, count: geo.index?.count ?? pos.count, materialIndex: 0 }];
+  for (const group of groups) {
+    const start = streams[0]!.length / attrs[0]![1].itemSize;
+    for (let j = group.start; j < group.start+group.count; j += 3) {
+      const ids = [0,1,2].map(k => geo.index?.getX(j+k) ?? j+k);
+      const xs = ids.map(i => pos.getX(i));
+      const leftmost = Math.min(...xs), rightmost = Math.max(...xs);
+      if (rightmost < lo || leftmost > hi) continue;
+      if (leftmost >= lo && rightmost <= hi && !landings.some(edge => leftmost < edge && rightmost > edge)) {
+        for (const [n,[,attr]] of attrs.entries()) for (const id of ids) {
+          for (let c=0; c<attr.itemSize; c++) streams[n]!.push(attr.getComponent(id,c));
+        }
+        continue;
+      }
+      const x = (v: THREE.Vector3) => v.x*xs[0]! + v.y*xs[1]! + v.z*xs[2]!;
+      for (let band=1;band<edges.length;band++) {
+        const left = edges[band-1]!, right = edges[band]!;
+        if (rightmost <= left || leftmost >= right) continue;
+        let polygon = [new THREE.Vector3(1,0,0), new THREE.Vector3(0,1,0), new THREE.Vector3(0,0,1)];
+        for (const [edge, sign] of [[left,1],[right,-1]] as const) {
+          const clipped: THREE.Vector3[] = [];
+          for (let k = 0; k < polygon.length; k++) {
+            const a = polygon[k]!, b = polygon[(k+1)%polygon.length]!;
+            const da = sign*(x(a)-edge), db = sign*(x(b)-edge);
+            if (da >= 0) clipped.push(a);
+            if (da*db < 0) clipped.push(a.clone().lerp(b,da/(da-db)));
+          }
+          polygon = clipped;
+        }
+        for (let k=1; k+1<polygon.length; k++) for (const v of [polygon[0]!,polygon[k]!,polygon[k+1]!]) {
+          for (const [n,[,attr]] of attrs.entries()) for (let c=0; c<attr.itemSize; c++) {
+            streams[n]!.push(v.x*attr.getComponent(ids[0]!,c) + v.y*attr.getComponent(ids[1]!,c) + v.z*attr.getComponent(ids[2]!,c));
+          }
+        }
+      }
+    }
+    if (geo.groups.length) result.addGroup(start, streams[0]!.length/attrs[0]![1].itemSize-start, group.materialIndex);
+  }
+  for (const [n,[key,attr]] of attrs.entries()) result.setAttribute(key, new THREE.Float32BufferAttribute(streams[n]!,attr.itemSize));
+  geo.dispose();
+  return result;
+}
+
+function fallbackBridge(style: MapBridge['style'], owned: Array<THREE.BufferGeometry | THREE.Material>) {
+  const group = new THREE.Group(), deck = new THREE.MeshStandardMaterial({ color: style === 'wood' ? 0x946f4c : 0x93938b });
+  const trim = new THREE.MeshStandardMaterial({ color: style === 'east_asia' ? 0x914f38 : style === 'wood' ? 0x664d37 : 0x797b78 });
+  owned.push(deck, trim);
+  const box = (x: number,y: number,z: number,w: number,h: number,d: number,mat: THREE.Material) => {
+    const geo = new THREE.BoxGeometry(w,h,d, Math.max(1,Math.ceil(w*3)),1,1);
+    owned.push(geo);
+    const mesh = new THREE.Mesh(geo,mat);
+    mesh.castShadow = mesh.receiveShadow = true; mesh.position.set(x,y,z); group.add(mesh);
+  };
+  box(0,.38,0, 2,.16,1.2, deck);
+  for (const z of [-.56,.56]) box(0,.69,z, 2,.12,.08,trim);
+  for (const x of [-.94,.94]) for (const z of [-.56,.56]) box(x,.39,z, .11,.78,.1,trim);
+  group.userData = { bridgeDeckWidth: 1.04, bridgeDeckLength: 2, bridgeDeckBase: .46, bridgeDeckRise: 0 };
+  return group;
+}
+
+function assembleBridge(bridge: MapBridge, source: THREE.Group | undefined, terrain: TerrainRig,
+  props: Map<string, Prop>, owned: Array<THREE.BufferGeometry | THREE.Material>): void {
+  // Production GLBs carry the walkable width and centerline equation in glTF extras.
+  // Old cultural placeholders have arbitrary dimensions; use a calibrated low-detail bay until the GLB is available.
+  let profile: BridgeProfile | undefined;
+  source?.traverse(node => { if (typeof node.userData.bridgeDeckWidth === 'number') profile = node.userData as BridgeProfile; });
+  if (!source || !profile) { source = fallbackBridge(bridge.style, owned); profile = source.userData as BridgeProfile; }
+  const { bridgeDeckWidth: width, bridgeDeckLength: length, bridgeDeckBase: base, bridgeDeckRise: rise } = profile;
+  const acrossX = bridge.startTileY === bridge.endTileY;
+  const { minX, minY, maxX, maxY } = bridgeTileBounds(bridge);
+  const first = acrossX ? minX : minY, last = (acrossX ? maxX : maxY) + 1;
+  const transverse = acrossX ? (minY+maxY+1)/2 : (minX+maxX+1)/2;
+  const scale = bridge.widthTiles / width, bayLength = length * scale;
+  const count = Math.ceil((last-first)/bayLength);
+  source.updateMatrixWorld(true);
+  const size = new THREE.Box3().setFromObject(source).getSize(new THREE.Vector3());
+  const slopes = new Map<number, THREE.Vector3>(), n = new THREE.Vector3();
+  const underlay = bridge.style === 'wood' ? new THREE.MeshStandardMaterial({ color: 0x443326, roughness: 1 }) : undefined;
+  if (underlay) owned.push(underlay);
+  // Retain the actual outer abutments when the crossing is a fractional number
+  // of bays. The two short bank pieces come from the land-facing ends of the GLB.
+  const cap = count*bayLength-(last-first) > .05 ? Math.min(bayLength*.12,(last-first)*.18) : 0;
+  const sections = Array.from({ length: count }, (_, i) => {
+    const center = (first+last)/2 + (i+.5-count/2)*bayLength;
+    return { center, from: Math.max(first+cap,center-bayLength/2), to: Math.min(last-cap,center+bayLength/2) };
+  });
+  if (cap) sections.push({center:first+bayLength/2,from:first,to:first+cap},
+    {center:last-bayLength/2,from:last-cap,to:last});
+  for (const [i,{center,from,to}] of sections.entries()) {
+    if (to <= from) continue;
+    const section = new THREE.Group(), offset = (from+to)/2;
+    const cx = acrossX ? offset : transverse, cz = acrossX ? transverse : offset;
+    const landings = [first+.5,last-.5].filter(q => q>from && q<to).map(q => q-center);
+    source.traverse(part => {
+      if (!isModelMesh(part)) return;
+      let geo = part.geometry.clone().applyMatrix4(part.matrixWorld);
+      if (size.z > size.x) geo.rotateY(Math.PI/2);
+      geo.scale(scale, scale, scale);
+      geo = cutAtBank(geo,from-center,to-center,landings);
+      const p = geo.getAttribute('position'), normals = geo.getAttribute('normal');
+      if (!p.count) { geo.dispose(); return; }
+      for (let j=0; j<p.count; j++) {
+        const along = p.getX(j), cross = p.getZ(j), t = THREE.MathUtils.clamp(.5+along/bayLength,0,1);
+        const x = acrossX ? center+along : transverse-cross, z = acrossX ? transverse+cross : center+along;
+        // The outer rail and pier caps can overhang a navigable lane. Sample the
+        // edge of the road beneath them, never the riverbed on the neighboring tile.
+        const wx = THREE.MathUtils.clamp(x,minX,maxX+.99999), wz = THREE.MathUtils.clamp(z,minY,maxY+.99999);
+        const road = terrain.getHeightAtWorld(wx,wz);
+        p.setXYZ(j,x-cx,road + p.getY(j) - scale*(base+4*t*(1-t)*rise),z-cz);
+        if (normals) {
+          // Transform the original sculpted normal by the inverse transpose of
+          // the vertical bend; averaging split Draco vertices would facet the bevels.
+          const key = Math.floor(wx*8)+4096*Math.floor(wz*8);
+          let s = slopes.get(key);
+          if (!s) { s = terrain.getNormalAtWorld(wx,wz); slopes.set(key,s); }
+          const up = normals.getY(j), dx = acrossX ? s.x : s.z, dz = acrossX ? s.z : -s.x;
+          const nx = normals.getX(j)+up*(dx/s.y+4*rise/length*(1-2*t)), nz = normals.getZ(j)+up*dz/s.y;
+          n.set(acrossX ? nx : -nz, up, acrossX ? nz : nx).normalize();
+          normals.setXYZ(j,n.x,n.y,n.z);
+        }
+      }
+      geo.deleteAttribute('tangent'); geo.computeBoundingSphere(); geo.computeBoundingBox();
+      owned.push(geo);
+      const mesh = new THREE.Mesh(geo, part.material); mesh.castShadow = mesh.receiveShadow = true; section.add(mesh);
+    });
+    if (underlay) {
+      // A dark subfloor closes the millimetre gaps between the authored oak
+      // planks, without covering their bevels, wood grain or forged fasteners.
+      const floor = new THREE.PlaneGeometry(to-from,bridge.widthTiles,Math.ceil((to-from)*8),bridge.widthTiles*2);
+      floor.rotateX(-Math.PI/2);
+      if (!acrossX) floor.rotateY(-Math.PI/2);
+      const p = floor.getAttribute('position');
+      for (let j=0;j<p.count;j++) {
+        const x = THREE.MathUtils.clamp(cx+p.getX(j),minX,maxX+.99999), z = THREE.MathUtils.clamp(cz+p.getZ(j),minY,maxY+.99999);
+        p.setY(j,terrain.getHeightAtWorld(x,z)-.018);
+      }
+      floor.computeVertexNormals(); owned.push(floor); section.add(new THREE.Mesh(floor,underlay));
+    }
+    const box = new THREE.Box3().setFromObject(section);
+    props.set(`bridge/${bridge.id}/${i}`, { template: section, size: box.getSize(new THREE.Vector3()),
+      poses: [new THREE.Matrix4().makeTranslation(cx,0,cz)] });
+  }
 }
 
 function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>, biome?: Biome): Set<number> {
@@ -157,7 +319,12 @@ function scatter(map: MapDocument, terrain: TerrainRig, props: Map<string, Prop>
 
   const culture = landmarksFor(biome);
   const bridge = culture?.bridge ? props.get(culture.bridge) : undefined;
-  if (bridge || props.has(stone) || props.has(wood)) {
+  if (map.bridges) {
+    for (const crossing of map.bridges) {
+      const { minX, minY, maxX, maxY } = bridgeTileBounds(crossing);
+      for (let row = minY; row <= maxY; row++) for (let col = minX; col <= maxX; col++) occupied.add(row*width+col);
+    }
+  } else if (bridge || props.has(stone) || props.has(wood)) {
     const fords = findFords(map, terrain, biome);
     const limit = THREE.MathUtils.clamp(Math.round(Math.sqrt(area) / 17), 4, 12);
     const used: Ford[] = [];

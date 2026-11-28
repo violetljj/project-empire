@@ -132,6 +132,8 @@ pnpm sim:batch --mode rts --until-victory --matches 10000 --host local=6 --host 
 
 #### 录像与全量遥测
 
+游戏内存档和录像记录 `simulationVersion`。M19、M20 的模拟、地图生成与内容包随游戏按需加载，未标版本的旧档用状态校验点匹配规则。同一房间的客户端须使用相同的模拟构建指纹。发布新的模拟规则前，先固定上一发行版的源码提交并加入兼容列表，再更新 `REPLAY_SIMULATION_VERSION`。用 `node tools/replay-doctor/build-legacy.mjs` 重建已固定的历史包。
+
 ```powershell
 # 1. 从 F9 或竞技场录像查玩家命令频次、APM、最长空窗及政策／升代／信条指令
 pnpm replay:doctor --file path/to/empire-replay.json --summary

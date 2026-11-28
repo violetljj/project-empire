@@ -38,8 +38,9 @@ function shrine(phase: number): Relief {
   return (u, v, grain) => {
     const r = octagon(u, v);
     const moat = Math.abs(r - 520 - Math.trunc(wave(u * 3 + v, phase) / 25));
-    const path = Math.min(Math.abs(u), Math.abs(v), Math.abs(Math.abs(u) - Math.abs(v))) < 19;
-    if (moat < 95 && !path) return [moat < 18 && grain < 105 ? 'deep_water' : 'shallow_water', 0, 0];
+    const diagonal = Math.abs(Math.abs(u) - Math.abs(v)) < 19;
+    const path = Math.min(Math.abs(u), Math.abs(v)) < 19 || diagonal;
+    if (moat < 95 && !diagonal) return [moat < 53 ? 'deep_water' : 'shallow_water', 0, 0];
     const z = r < 135 ? 3 : r < 298 ? 2 : r < 463 ? 1 : r < 622 ? 0 : r > 870 && grain > 105 ? 2 : 1;
     return [path ? 'dirt' : r < 146 ? 'rock' : grain < 118 ? 'meadow' : 'grass', z,
       path || r < 138 ? 0 : tree(grain, 122)];

@@ -53,22 +53,33 @@ export function canDeliverResource(worker: EntityDef, drop: EntityDef, resource:
     (!worker.tags.includes('fishing_boat') || drop.tags.includes('dock'));
 }
 
+function foodOrigin(ctx: EconomyContext, worker: SimEntity): SimEntity | undefined {
+  const id = ctx.carriedFarmIds.get(worker.id);
+  return id === undefined ? undefined : ctx.entities.get(id);
+}
+
+function acceptsCargo(ctx: EconomyContext, worker: SimEntity, def: EntityDef, drop: EntityDef, resource: ResourceType): boolean {
+  if (!canDeliverResource(def, drop, resource)) return false;
+  if (resource !== 'food' || !drop.tags.includes('dock') || def.tags.includes('fishing_boat')) return true;
+  const origin = foodOrigin(ctx, worker);
+  return !!origin && ctx.getDef(origin).tags.includes('fish');
+}
+
 function findNearestDropOff(
   ctx: EconomyContext,
   worker: SimEntity,
   resType: ResourceType,
 ): SimEntity | undefined {
   const workerDef = ctx.getDef(worker);
-  const boat = workerDef.tags.includes('fishing_boat');
   let best: SimEntity | undefined;
   let bestDist = Number.MAX_SAFE_INTEGER;
   for (const e of ctx.entities.roster?.liveDropOffs ?? ctx.entities.values()) {
     if (e.ownerId !== worker.ownerId || !e.isComplete || e.action === 'dead') continue;
     const def = ctx.getDef(e);
-    if (!canDeliverResource(workerDef, def, resType)) continue;
+    if (!acceptsCargo(ctx, worker, workerDef, def, resType)) continue;
     const d = distMilli(worker.x, worker.y, e.x, e.y);
     if (d < bestDist || (d === bestDist && best && e.id < best.id)) {
-      if (boat && !isWithinInteractReach(worker, workerDef, e, def) &&
+      if (!isWithinInteractReach(worker, workerDef, e, def) &&
           !buildingAttackPath(ctx.nav, worker, e, def.footprint, {
             mask: workerDef.footprint.passabilityMask, team: ctx.players.get(worker.ownerId)?.team,
             radius: workerDef.footprint.radiusMilli ?? 300,
@@ -180,10 +191,18 @@ export function assignGatherTarget(entities: EconomyEntities, getDef: EconomyCon
       }
     }
   }
+  if (target && target.id !== worker.gatherTargetId) {
+    const previous = worker.gatherTargetId === undefined ? undefined : entities.get(worker.gatherTargetId);
+    // With a load and an interrupted order, the fractional work can belong to a
+    // different node than the cargo. After an actual deposit, its type is known.
+    const previousType = previous ? getDef(previous).resourceNode?.resourceType
+      : worker.carryAmount === 0 ? worker.carryType : undefined;
+    if (getDef(target).resourceNode?.resourceType !== previousType) worker.gatherAccumMilli = 0;
+  }
   gatherOrIdle(getDef, worker, target);
 }
 
-// Distribute fractional work across ticks, including builders whose base rate is just one.
+// Distribute fractional gathering-rate modifiers across simulation ticks.
 function workThisTick(numerator: number, denominator: number, tick: number): number {
   const whole = Math.floor(numerator / denominator);
   const remainder = numerator % denominator;
@@ -198,7 +217,38 @@ function foodSourcePercent(def: EntityDef): number {
     : def.tags.includes('herdable') ? 105 : def.tags.includes('berries') ? 95 : 100;
 }
 
-function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: SimPlayerState, candidates: readonly SimEntity[]): void {
+function depositLoad(ctx: EconomyContext, worker: SimEntity, owner: SimPlayerState, resource: ResourceType): void {
+  const farm = foodOrigin(ctx, worker);
+  if (resource === 'food' && farm?.ownerId === owner.playerId && ctx.getDef(farm).resourceNode?.isFarm) {
+    owner.resources.gold += ctx.auraBonus(farm, 'farmGoldPerDeposit');
+  }
+  ctx.carriedFarmIds.delete(worker.id);
+  owner.resources[resource] += worker.carryAmount;
+  owner.score += worker.carryAmount;
+  ctx.onResourceDeposited?.(owner.playerId, resource, worker.carryAmount);
+  worker.carryAmount = 0;
+}
+
+function startDelivery(ctx: EconomyContext, worker: SimEntity, resource: ResourceType): void {
+  const drop = findNearestDropOff(ctx, worker, resource);
+  if (!drop) {
+    gatherOrIdle(ctx.getDef, worker);
+    return;
+  }
+  worker.action = 'returning';
+  worker.dropOffTargetId = drop.id;
+  worker.waypoints = [];
+}
+
+interface ConstructionCrew {
+  site: SimEntity;
+  leadId: EntityId;
+  leadPowerMilli: number;
+  totalPowerMilli: number;
+}
+
+function joinConstruction(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: SimPlayerState,
+  crews: Map<EntityId, ConstructionCrew>): void {
   const site = e.targetEntityId === undefined ? undefined : ctx.entities.get(e.targetEntityId);
   if (!site || site.action === 'dead' || site.ownerId !== e.ownerId || site.isComplete) {
     const farm = !e.commandQueue.length && def.gatherer && site?.ownerId === e.ownerId ? site : undefined;
@@ -215,41 +265,79 @@ function stepBuilder(ctx: EconomyContext, e: SimEntity, def: EntityDef, owner: S
   if (e.waypoints.length || !isWithinInteractReach(e, def, site, siteDef)) return;
 
   e.facingMilliDeg = atan2MilliDeg(site.y - e.y, site.x - e.x);
-  const buildPct = Math.max(0, 100 + (edictEffects(ctx.registry, owner)?.buildSpeedPct ?? 0) +
-    ctx.auraBonus(site, 'buildSpeedPct'));
-  site.constructionWorkDone = Math.min(site.constructionWorkTotal,
-    site.constructionWorkDone + workThisTick(power * buildPct, 100, ctx.tick));
-  site.hp = Math.max(1, Math.floor(site.maxHp * site.constructionWorkDone / Math.max(1, site.constructionWorkTotal)));
-  if (site.constructionWorkDone < site.constructionWorkTotal) return;
-  site.isComplete = true;
-  site.hp = site.maxHp;
-  ctx.onBuildingCompleted(site);
-
-  // Release the whole crew, including workers already processed earlier this tick.
-  for (const builder of candidates) {
-    if (builder.action !== 'building' || builder.targetEntityId !== site.id) continue;
-    if (builder.commandQueue.length) {
-      gatherOrIdle(ctx.getDef, builder);
-    } else if (siteDef.resourceNode?.isFarm) {
-      assignGatherTarget(ctx.entities, ctx.getDef, builder, ctx.getDef(builder).gatherer ? site : undefined);
+  const powerMilli = Math.round(power * 1000);
+  const crew = crews.get(site.id);
+  if (!crew) {
+    crews.set(site.id, { site, leadId: e.id, leadPowerMilli: powerMilli, totalPowerMilli: powerMilli });
+  } else {
+    crew.totalPowerMilli += powerMilli;
+    if (e.id < crew.leadId) {
+      crew.leadId = e.id;
+      crew.leadPowerMilli = powerMilli;
     }
   }
-  if (!siteDef.resourceNode?.isFarm && !e.commandQueue.length) {
-    // Villagers can work the new camp. Field engineers return to their military role.
-    let next: SimEntity | undefined;
-    if (def.gatherer) {
-      for (const resource of siteDef.dropOffResources ?? []) {
-        next = findNearestSimilarResource(ctx, e, site, resource, 9 * MILLI_TILE);
-        if (next) break;
-      }
+}
+
+function nextCampResource(ctx: EconomyContext, worker: SimEntity, site: SimEntity, accepts: ResourceType[]): SimEntity | undefined {
+  const counts = countGatherers(ctx.entities.roster?.liveGatherers ?? ctx.entities.values(), worker.id);
+  let closest: SimEntity | undefined;
+  let distance = Infinity;
+  for (const type of accepts) {
+    const node = nearestResource(ctx.entities, ctx.getDef, counts, worker, site, type, 9 * MILLI_TILE);
+    if (!node) continue;
+    const d = (node.x - site.x) ** 2 + (node.y - site.y) ** 2;
+    if (d < distance || (d === distance && closest && node.id < closest.id)) {
+      closest = node;
+      distance = d;
     }
-    gatherOrIdle(ctx.getDef, e, next);
+  }
+  return closest;
+}
+
+function advanceConstruction(ctx: EconomyContext, crew: ConstructionCrew, candidates: readonly SimEntity[]): void {
+  const { site, totalPowerMilli, leadPowerMilli } = crew;
+  const owner = ctx.players.get(site.ownerId)!;
+  const buildPct = Math.max(0, 100 + (edictEffects(ctx.registry, owner)?.buildSpeedPct ?? 0) +
+    ctx.auraBonus(site, 'buildSpeedPct'));
+  // A foundation cannot gather. Its hashed work accumulator stores construction
+  // remainder until completion, so joining/leaving a crew never discards a third.
+  // Units of work are scaled by 1000 (power), 100 (percent) and 3 (assistants).
+  const denominator = 300_000;
+  const credit = site.gatherAccumMilli + (totalPowerMilli + 2 * leadPowerMilli) * buildPct;
+  const work = Math.floor(credit / denominator);
+  site.gatherAccumMilli = credit % denominator;
+  site.constructionWorkDone = Math.min(site.constructionWorkTotal, site.constructionWorkDone + work);
+  site.hp = Math.max(1, Math.floor(site.maxHp * site.constructionWorkDone / site.constructionWorkTotal));
+  if (site.constructionWorkDone < site.constructionWorkTotal) return;
+  site.gatherAccumMilli = 0;
+  site.isComplete = true;
+  ctx.onBuildingCompleted(site);
+  const siteDef = ctx.getDef(site);
+  for (const builder of candidates) {
+    if (builder.action !== 'building' || builder.targetEntityId !== site.id ||
+        builder.ownerId !== site.ownerId || builder.garrisonedInId !== undefined) continue;
+    const def = ctx.getDef(builder);
+    const load = builder.carryType;
+    const acceptsLoad = load && builder.carryAmount > 0 && acceptsCargo(ctx, builder, def, siteDef, load);
+    const atSite = isWithinInteractReach(builder, def, site, siteDef);
+    if (acceptsLoad && atSite) depositLoad(ctx, builder, owner, load);
+    let next: SimEntity | undefined;
+    if (def.gatherer && !builder.commandQueue.length) {
+      if (siteDef.resourceNode?.isFarm) next = site;
+      else if (siteDef.dropOffResources) next = nextCampResource(ctx, builder, site, siteDef.dropOffResources);
+    }
+    assignGatherTarget(ctx.entities, ctx.getDef, builder, next);
+    if (acceptsLoad && !atSite && !builder.commandQueue.length) {
+      builder.action = 'returning';
+      builder.dropOffTargetId = site.id;
+    }
   }
 }
 
 export function stepEconomySystem(ctx: EconomyContext): void {
   const candidates = ctx.candidates ?? ctx.entities.roster?.liveBuildersAndGatherers ??
     [...ctx.entities.values()].sort((a, b) => a.id - b.id);
+  let crews: Map<EntityId, ConstructionCrew> | undefined;
   for (const e of candidates) {
     if (e.action === 'dead' || e.garrisonedInId !== undefined) continue;
     const def = ctx.getDef(e);
@@ -257,7 +345,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
     const owner = ctx.players.get(e.ownerId);
     if (!owner) continue;
     if (e.action === 'building') {
-      stepBuilder(ctx, e, def, owner, candidates);
+      joinConstruction(ctx, e, def, owner, crews ??= new Map());
       continue;
     }
     if (!def.gatherer) continue;
@@ -295,17 +383,11 @@ export function stepEconomySystem(ctx: EconomyContext): void {
     if (e.action === 'gathering') {
       const node = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);
       if (!node || node.action === 'dead' || (node.resourceRemaining ?? 0) <= 0) {
-        if (e.commandQueue.length) {
-          gatherOrIdle(ctx.getDef, e);
-          continue;
-        }
-        const alt = e.carryType && findNearestSimilarResource(ctx, e, e, e.carryType);
-        if (!alt && e.carryAmount > 0 && e.carryType) {
-          e.action = 'returning';
-          e.gatherTargetId = undefined;
-          e.waypoints = [];
+        if (e.carryType && e.carryAmount > 0) {
+          startDelivery(ctx, e, e.carryType);
         } else {
-          gatherOrIdle(ctx.getDef, e, alt);
+          const type = node ? ctx.getDef(node).resourceNode?.resourceType : e.carryType;
+          gatherOrIdle(ctx.getDef, e, type && !e.commandQueue.length ? findNearestSimilarResource(ctx, e, e, type) : undefined);
         }
         continue;
       }
@@ -317,12 +399,10 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         continue;
       }
       e.villagerRole = gatherRole(nodeDef);
-      if (e.carryType && e.carryType !== resType) {
-        e.carryAmount = 0;
-        ctx.carriedFarmIds.delete(e.id);
-        e.gatherAccumMilli = 0;
+      if (e.carryType === resType && e.carryAmount >= def.gatherer.carryCapacity) {
+        startDelivery(ctx, e, resType);
+        continue;
       }
-      e.carryType = resType;
       if (e.waypoints.length || !isWithinInteractReach(e, def, node, nodeDef)) continue;
 
       e.facingMilliDeg = atan2MilliDeg(node.y - e.y, node.x - e.x);
@@ -345,10 +425,25 @@ export function stepEconomySystem(ctx: EconomyContext): void {
         const whole = Math.floor(e.gatherAccumMilli / MILLI_TILE);
         e.gatherAccumMilli -= whole * MILLI_TILE;
         const remaining = node.resourceRemaining ?? 0;
+        // A new order or swing does not replace the old load. The first harvested
+        // unit of a different resource does, unless the worker delivered it first.
+        if (e.carryType !== resType) {
+          ctx.carriedFarmIds.delete(e.id);
+          e.carryAmount = 0;
+          e.carryType = resType;
+        }
         const room = Math.max(0, def.gatherer.carryCapacity - e.carryAmount);
         const taken = Math.min(whole, remaining, room);
-        // Preserve the harvest location even if a later order changes this worker's target.
-        if (taken > 0 && nodeDef.resourceNode?.isFarm) ctx.carriedFarmIds.set(e.id, node.id);
+        // Farms and shore fish need their origin after the worker changes jobs:
+        // farm income depends on the plot, and docks accept a land worker's fish-only load.
+        if (taken > 0 && resType === 'food' && !def.tags.includes('fishing_boat')) {
+          if (nodeDef.resourceNode?.isFarm || (!e.carryAmount && nodeDef.tags.includes('shore_fish'))) {
+            ctx.carriedFarmIds.set(e.id, node.id);
+          } else if (!nodeDef.tags.includes('fish')) {
+            const origin = foodOrigin(ctx, e);
+            if (origin && ctx.getDef(origin).tags.includes('fish')) ctx.carriedFarmIds.delete(e.id);
+          }
+        }
         e.carryAmount += taken;
         node.resourceRemaining = remaining - taken;
         if (taken > 0) ctx.entities.markStaticResourceChanged?.(node);
@@ -362,42 +457,34 @@ export function stepEconomySystem(ctx: EconomyContext): void {
           } else {
             ctx.onResourceDepleted(node);
           }
-          // All workers finish this harvest, even if the farm immediately starts a new crop.
+          // The last partial load is a delivery too, including immediately reseeded farms.
           for (const worker of candidates) {
-            if (worker.gatherTargetId === node.id && worker.commandQueue.length &&
-                (worker.action === 'gathering' || worker.action === 'returning' || worker.action === 'moving')) {
-              gatherOrIdle(ctx.getDef, worker);
+            if (worker.gatherTargetId !== node.id) continue;
+            if (worker.action === 'gathering' && worker.carryType && worker.carryAmount > 0) {
+              startDelivery(ctx, worker, worker.carryType);
+            }
+            if (worker.commandQueue.length) {
+              if (worker.action === 'returning') worker.gatherTargetId = undefined;
+              else if (worker.action === 'gathering' || worker.action === 'moving') gatherOrIdle(ctx.getDef, worker);
             }
           }
-          if (e.commandQueue.length) continue;
+          continue;
         }
       }
 
-      if (e.carryAmount >= def.gatherer.carryCapacity || (node.resourceRemaining ?? 0) <= 0) {
-        const drop = findNearestDropOff(ctx, e, resType);
-        if (drop) {
-          e.action = 'returning';
-          e.dropOffTargetId = drop.id;
-        }
-      }
+      if (e.carryType === resType && e.carryAmount >= def.gatherer.carryCapacity) startDelivery(ctx, e, resType);
       continue;
     }
 
     if (e.action === 'returning') {
-      if (e.commandQueue.length && e.gatherTargetId !== undefined) {
-        const source = ctx.entities.get(e.gatherTargetId);
-        if (!source || source.action === 'dead' || (source.resourceRemaining ?? 0) <= 0) {
-          gatherOrIdle(ctx.getDef, e);
-          continue;
-        }
-      }
       if (!e.carryType || e.carryAmount <= 0) {
         assignGatherTarget(ctx.entities, ctx.getDef, e, e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId));
         continue;
       }
       if (!e.villagerRole || e.villagerRole === 'idle') e.villagerRole = carryRoles[e.carryType];
       let drop = e.dropOffTargetId === undefined ? undefined : ctx.entities.get(e.dropOffTargetId);
-      if (!drop || drop.action === 'dead' || !drop.isComplete) {
+      if (!drop || drop.action === 'dead' || !drop.isComplete || drop.ownerId !== e.ownerId ||
+          !acceptsCargo(ctx, e, def, ctx.getDef(drop), e.carryType)) {
         drop = findNearestDropOff(ctx, e, e.carryType);
         e.dropOffTargetId = drop?.id;
         e.waypoints = [];
@@ -409,16 +496,7 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       if (e.waypoints.length || !isWithinInteractReach(e, def, drop, ctx.getDef(drop))) continue;
 
       e.facingMilliDeg = atan2MilliDeg(drop.y - e.y, drop.x - e.x);
-      const farmId = ctx.carriedFarmIds.get(e.id);
-      const farm = farmId === undefined ? undefined : ctx.entities.get(farmId);
-      if (e.carryType === 'food' && farm?.ownerId === owner.playerId) {
-        owner.resources.gold += ctx.auraBonus(farm, 'farmGoldPerDeposit');
-      }
-      ctx.carriedFarmIds.delete(e.id);
-      owner.resources[e.carryType] += e.carryAmount;
-      ctx.onResourceDeposited?.(owner.playerId, e.carryType, e.carryAmount);
-      owner.score += e.carryAmount;
-      e.carryAmount = 0;
+      depositLoad(ctx, e, owner, e.carryType);
       let next = e.gatherTargetId === undefined ? undefined : ctx.entities.get(e.gatherTargetId);
       if (!next || next.action === 'dead' || (next.resourceRemaining ?? 0) <= 0) {
         next = e.commandQueue.length ? undefined : findNearestSimilarResource(ctx, e, drop, e.carryType);
@@ -426,4 +504,5 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       gatherOrIdle(ctx.getDef, e, next);
     }
   }
+  if (crews) for (const crew of crews.values()) advanceConstruction(ctx, crew, candidates);
 }

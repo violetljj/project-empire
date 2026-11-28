@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { GAIA_PLAYER_ID, MapDocumentSchema, type MapDocument, type MapGeneratorConfig, type PlayerStartSlot } from '@empire/contracts';
+import { bridgeContainsTile, GAIA_PLAYER_ID, MapDocumentSchema, type MapDocument, type MapGeneratorConfig, type PlayerStartSlot } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { SeededRng } from '@empire/math';
 import { RmsBoard } from '../src/mapgen/board.js';
@@ -23,7 +23,8 @@ function battlefield(map: MapDocument) {
   const { width, height } = map;
   const n = width * height;
   requireMap(map.elevation.length === n && map.terrain.length === n, map, 'terrain dimensions');
-  const ground = Uint8Array.from(map.terrain, t => Number(t !== 'deep_water'));
+  const ground = Uint8Array.from(map.terrain, (t, i) => Number(t !== 'deep_water' ||
+    map.bridges?.some(b => bridgeContainsTile(b, i % width, Math.floor(i / width)))));
   const occupied = new Uint8Array(n);
   const kinds = new Array<string>(n).fill('');
   const index = (x: number, y: number) => x + y * width;

@@ -1,6 +1,7 @@
 import type { EntityDef, Vec2i } from '@empire/contracts';
 import { resourceInterests, type AIFrame } from './ai-context.js';
 import type { BasePlanner } from './base-planner.js';
+import { landDefenseTimber } from './naval-ai.js';
 
 const gap = (a: Vec2i, b: Vec2i) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
@@ -37,7 +38,8 @@ export class CoastSurvey {
           const d = frame.defs.get(u.defId);
           return d?.footprint.blocksMovement && gap(aim, u) < (1300 + (d.footprint.tilesX ?? 1) * 500) ** 2;
         })) return;
-    if (base.build({ ...frame, scoutedShore: aim, buildings: [port] }, port)) {
+    if (frame.budget.funds.wood >= port.cost.wood + landDefenseTimber(frame) &&
+        base.build({ ...frame, scoutedShore: aim, buildings: [port] }, port)) {
       this.nextProbe = frame.view.tick + 1200;
       this.last = undefined;
     }

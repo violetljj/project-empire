@@ -1,6 +1,7 @@
 import type { EntityDef, FormationType, Vec2i, VisibleEntityView } from '@empire/contracts';
 import { distMilli, normalizeMilli } from '@empire/math';
 import type { AIFrame } from './ai-context.js';
+import { effectiveBurst } from './siege-support.js';
 
 type Unit = VisibleEntityView;
 type Catalogue = ReadonlyMap<string, EntityDef>;
@@ -53,21 +54,6 @@ function soft(d: EntityDef): number {
   return d.kind === 'unit' && isRanged(d) ? 3 : 0;
 }
 
-/** Estimate one burst from the public definitions at equal elevation, before transient buffs. */
-function shot(attacker: EntityDef, target: EntityDef): number {
-  const weapon = attacker.combat?.weapons[0];
-  if (!weapon) return 0;
-  const armor: Readonly<Record<string, number>> = target.health?.armorByClass ?? {};
-  let hit = 0;
-  for (const [kind, damage] of Object.entries(weapon.damageByClass)) {
-    if (kind === 'building' && target.kind !== 'building') continue;
-    if (kind === 'siege' && !target.tags.includes('siege')) continue;
-    if ((kind === 'stone_defense' || kind === 'wall') && armor[kind] === undefined) continue;
-    hit += Math.max(0, damage - (armor[kind] ?? 0));
-  }
-  return weapon.burstCount * Math.max(1, hit);
-}
-
 /** Current HP times burst damage per reload, scaled up before integer division. */
 function localPower(units: readonly Unit[], defs: Catalogue, foes: readonly Unit[], enemyDefs: Catalogue): number {
   let total = 0;
@@ -76,7 +62,7 @@ function localPower(units: readonly Unit[], defs: Catalogue, foes: readonly Unit
     if (!d || !weapon) continue;
     const foe = best(foes, e => -square(unit, e));
     const mark = foe && enemyDefs.get(foe.defId);
-    if (mark) total += Math.trunc(unit.hp * shot(d, mark) * 100 / weapon.reloadTicks);
+    if (mark) total += Math.trunc(unit.hp * effectiveBurst(d, mark) * 100 / weapon.reloadTicks);
   }
   return total;
 }
@@ -210,7 +196,10 @@ export class CombinedArms {
         if (remaining.get(e.id)! <= 0) return -Infinity;
         const d = frame.enemyDefs.get(e.defId)!, dist = distance(unit, e);
         const outside = Math.max(0, dist - w.maxRangeMilli - (d.footprint.radiusMilli ?? 350));
-        return soft(d) * 1300 + (d.kind === 'unit' ? 3000 : 0) +
+        // Prefer a target this weapon can actually hurt. The first volley can still finish a
+        // wounded threat, but an archer cannot spend its anti-infantry bonus on heavy cavalry.
+        const damage = frame.rules.microDepth >= 2 ? Math.min(25, effectiveBurst(own, d)) : 0;
+        return soft(d) * 1300 + (d.kind === 'unit' ? 3000 : 0) + damage * 130 +
           Math.trunc((e.maxHp - e.hp) * 2000 / Math.max(1, e.maxHp)) - Math.trunc(dist / 3) - 3 * outside;
       });
       if (!mark) {
@@ -218,7 +207,7 @@ export class CombinedArms {
         continue;
       }
       assign(unit, mark);
-      remaining.set(mark.id, remaining.get(mark.id)! - shot(own, frame.enemyDefs.get(mark.defId)!));
+      remaining.set(mark.id, remaining.get(mark.id)! - effectiveBurst(own, frame.enemyDefs.get(mark.defId)!));
     }
     for (const [id, squad] of shots) orders.focus(squad, marks.get(id)!);
     if (cavalry.length) this.flank(frame, cavalry, enemies, orders, defending);

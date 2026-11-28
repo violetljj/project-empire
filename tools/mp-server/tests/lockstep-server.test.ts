@@ -12,6 +12,14 @@ import { generateStarterMap, SimEngine } from '../../../packages/sim/dist/index.
 import { RoomManager } from '../src/room-manager.js';
 import { createMpServer } from '../src/server.js';
 
+const simulationBuild = 'fixture-build';
+function entryMessage(message: ClientNetMessage): ClientNetMessage {
+  if (message.type === 'create_room' || message.type === 'join_room' || message.type === 'reconnect_room') {
+    return { protocolVersion: LOCKSTEP_PROTOCOL_VERSION, simulationBuild, ...message };
+  }
+  return message;
+}
+
 class Client {
   readonly socket: WebSocket;
   private readonly messages;
@@ -23,7 +31,7 @@ class Client {
   }
 
   send(message: ClientNetMessage) {
-    this.socket.send(JSON.stringify(message));
+    this.socket.send(JSON.stringify(entryMessage(message)));
   }
 
   async next<T extends ServerNetMessage['type']>(type: T) {
@@ -187,7 +195,7 @@ function peer(manager: RoomManager) {
     if (!message) throw new Error(`No ${type} received in ${wire.map(m => m.type).join(', ')}`);
     return message;
   };
-  return { wire, all, last, send: (m: ClientNetMessage) => session.receive(JSON.stringify(m)), ...session };
+  return { wire, all, last, send: (m: ClientNetMessage) => session.receive(JSON.stringify(entryMessage(m))), ...session };
 }
 
 function lobby(config: Partial<NetRoomConfig> = {}, seatCount = 2) {
@@ -255,7 +263,7 @@ it('enforces host-only lobby settings, team locking, ready resets, seat resizing
   expect(guest.last('room_state').reconnectToken).not.toBe(oldToken);
 });
 
-it('negotiates the protocol at all three entry points, validates input and keeps seat tokens private', () => {
+it('checks the protocol and simulation at admission and before reclaiming a seat', () => {
   const { host, guest, manager, roomCode, start } = lobby();
   const stranger = peer(manager);
   stranger.receive(JSON.stringify({ type: 'create_room', playerName: 'X', seatCount: 9 }));
@@ -269,11 +277,19 @@ it('negotiates the protocol at all three entry points, validates input and keeps
     { type: 'join_room', roomCode, playerName: '旧版' },
     { type: 'reconnect_room', roomCode, reconnectToken: token },
   ] as const) expectDenied(stranger, { ...message, protocolVersion: '1' }, 'version_mismatch');
+  expectDenied(stranger, { type: 'create_room', playerName: '无构建号', seatCount: 2,
+    simulationBuild: undefined }, 'version_mismatch');
+  expectDenied(stranger, { type: 'join_room', roomCode, playerName: '另一构建',
+    simulationBuild: 'other-build' }, 'version_mismatch');
   start();
   expect(JSON.stringify(host.wire)).not.toContain(token);
   expect(JSON.stringify(guest.wire)).not.toContain(hostToken);
   expect(JSON.stringify(guest.last('match_started').initialSeats)).not.toContain('reconnectToken');
   expect(guest.last('match_started').reconnectToken).toBe(token);
+  expectDenied(stranger, { type: 'reconnect_room', roomCode, reconnectToken: token,
+    simulationBuild: 'other-build' }, 'version_mismatch');
+  expect(stranger.all('reconnect_snapshot')).toHaveLength(0);
+  expect(guest.all('kicked')).toHaveLength(0);
   stranger.send({ type: 'reconnect_room', roomCode, reconnectToken: 'unknown-token' });
   expect(stranger.all('reconnect_snapshot')).toHaveLength(0);
   expect(stranger.last('error').code).toBeTruthy();

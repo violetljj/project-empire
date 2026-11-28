@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { GAIA_PLAYER_ID, type AgeId, type MapDocument, type MapEntityPlacement, type SimCommand } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, type AgeId, type MapDocument, type MapEntityPlacement, type SimCommand } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { milliToTile } from '@empire/math';
 import { HierarchicalAIController } from '../src/ai/hierarchical-ai.js';
@@ -57,8 +57,16 @@ it('discovers an unmarked coast from scouting while an initially indistinguishab
   };
   const island = make(true), inland = make(false);
   expect(island.getPlayerView(0)).toEqual(inland.getPlayerView(0));
-  while (island.tick < 400) { island.step(); inland.step(); }
-  expect(sample(island, 'dock')?.isComplete).toBe(true);
+  while (island.tick < 400 && !sample(island, 'dock')) { island.step(); inland.step(); }
+  const dock = sample(island, 'dock');
+  expect(dock).toBeDefined();
+  // Discovery has its own deadline. The selected villager still has to cross the settlement and build.
+  const villager = registry.getEntity('villager');
+  const crossMapTicks = Math.ceil(island.map.width * MILLI_TILE / villager.locomotion!.speedMilliPerTick);
+  const workTicks = Math.ceil(dock.constructionWorkTotal / villager.gatherer!.buildPowerPerTick);
+  const completionDeadline = island.tick + crossMapTicks + workTicks;
+  while (island.tick < completionDeadline && !dock.isComplete) { island.step(); inland.step(); }
+  expect(dock.isComplete).toBe(true);
   expect(commands(inland).some(c => c.type === 'build' && c.buildingDefId === 'dock')).toBe(false);
 });
 

@@ -13,6 +13,7 @@ export class RmsBoard {
   readonly occupied: Uint8Array;
   readonly blocked: Uint8Array;
   readonly reserved: Uint8Array;
+  readonly bridgeDeck: Uint8Array;
   readonly protected: Uint8Array;
   readonly woodland: Uint8Array;
   readonly local: Uint8Array;
@@ -24,6 +25,7 @@ export class RmsBoard {
     this.occupied = new Uint8Array(area);
     this.blocked = new Uint8Array(area);
     this.reserved = new Uint8Array(area);
+    this.bridgeDeck = new Uint8Array(area);
     this.protected = new Uint8Array(area);
     this.woodland = new Uint8Array(area);
     this.local = new Uint8Array(area);
@@ -67,7 +69,7 @@ export class RmsBoard {
         const i = (y + dy) * width + x + dx;
         const domain = terrain[i] === 'deep_water' ? PassabilityDomain.WATER :
           terrain[i] === 'shallow_water' ? PassabilityDomain.SHALLOW : PassabilityDomain.LAND;
-        if (this.occupied[i] || this.blocked[i] || !(spawnMask & domain)) return false;
+        if (this.occupied[i] || this.blocked[i] || this.bridgeDeck[i] || !(spawnMask & domain)) return false;
         if (this.reserved[i] && !(allowReserved && !footprint.blocksMovement)) return false;
       }
     }

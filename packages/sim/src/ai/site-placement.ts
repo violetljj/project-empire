@@ -82,3 +82,24 @@ export function openDistricts(frame: AIFrame, foci: Vec2i[]): void {
     if (sq(worker, frame.home) <= 24_000 ** 2 && foci.every(p => sq(worker, p) >= 8000 ** 2)) foci.push(worker);
   }
 }
+
+/** A second town can cover a working resource district without moving the whole economy.
+ * Prefer several exposed workers to a solitary worker crossing the map. */
+export function expansionDistrict(frame: AIFrame): Unit | undefined {
+  if (!frame.home || frame.rules.microDepth < 2) return;
+  const centers = frame.own.filter(e => frame.defs.get(e.defId)?.production?.canAdvanceAge);
+  const working = frame.workers.filter(w => w.action === 'gathering' || w.action === 'returning');
+  let best: Unit | undefined, bestScore = 0;
+  for (const worker of working) {
+    const nearest = centers.reduce((d, tc) => Math.min(d, sq(tc, worker)), Infinity);
+    if (nearest < 6500 ** 2 || nearest > 20_000 ** 2 || !frame.safeLeg(frame.home, worker)) continue;
+    const crew = working.filter(w => sq(w, worker) <= 4500 ** 2).length;
+    if (crew < 2) continue;
+    const score = 2 * Math.min(8, crew) + Math.min(8, Math.floor(nearest / 16_000_000));
+    if (score > bestScore || (score === bestScore && best && worker.id < best.id)) {
+      best = worker;
+      bestScore = score;
+    }
+  }
+  return best;
+}

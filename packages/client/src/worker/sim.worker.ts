@@ -1,8 +1,10 @@
 import {
   FogState,
   MILLI_TILE,
+  REPLAY_SIMULATION_VERSION,
   SIM_TICK_MS,
   type AIDifficulty,
+  type ContentPack,
   type FormationType,
   type LockstepTurnBundle,
   type MapDocument,
@@ -25,7 +27,7 @@ import {
   assignPlayerStarts, createRoster, openingAutopilot,
   type LobbySeatConfig, type MatchFormat, type PopulationCap, type SpawnLayout,
 } from './roster-builder.js';
-import { ReplayRuntime, replayRules, type ReplayRules } from './replay-runtime.js';
+import { openReplay, replayRules, type ReplayRuntime, type ReplayRules } from './replay-runtime.js';
 import { RollingAutosave } from '../app/rolling-autosave.js';
 import { saveAutomaticMatch, type ArchiveMeta } from '../storage/match-archive.js';
 import { LockstepRuntime } from './lockstep-runtime.js';
@@ -61,6 +63,8 @@ export type ClientToWorkerMsg =
   | { type: 'match_control'; paused: boolean; speed: number }
   | { type: 'player_disconnected'; seatIndex: number; replacedByAI: boolean }
   | { type: 'set_speed'; speed: number }
+  | { type: 'enable_frame_sync' }
+  | { type: 'snapshot_consumed'; sequence: number }
   | { type: 'step_ticks'; ticks: number }
   | { type: 'set_debug_overlays'; enabled: boolean }
   | { type: 'init_replay'; replay: ReplayDocument; resume?: boolean }
@@ -86,13 +90,25 @@ export interface ClientBattleSnapshot extends RenderSnapshot {
   detonatedIds?: Set<number>;
 }
 
+export type SnapshotEffects = Pick<ClientBattleSnapshot, 'events' | 'muzzleFlashes' | 'artilleryImpacts' | 'detonatedIds'>;
+export interface SnapshotPacket {
+  type: 'snapshot'; snapshot: ClientBattleSnapshot; analytics?: MatchAnalytics; discontinuity?: boolean;
+  sequence?: number;
+  /** A seek/view change was followed by more live ticks before the next delivery. */
+  resetView?: boolean;
+  /** Zero for a changed entity, otherwise one plus its index in the preceding delivered snapshot. */
+  entitySlots?: Int32Array;
+  priorEffects?: SnapshotEffects[];
+}
+
 export type WorkerToClientMsg =
   | { type: 'hash_report'; tick: number; stateHash: number }
   | { type: 'lockstep_catchup'; done: number; total: number }
   | { type: 'capture_autosave'; requestId: number }
   | { type: 'restore_progress'; done: number; total: number }
-  | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId; analytics?: MatchAnalytics }
-  | { type: 'snapshot'; snapshot: ClientBattleSnapshot; analytics?: MatchAnalytics; discontinuity?: boolean }
+  | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId;
+      analytics?: MatchAnalytics; legacyContentPack?: ContentPack }
+  | SnapshotPacket
   | { type: 'replay'; replay: ReplayDocument; requestId?: number }
   | { type: 'analytics'; analytics: MatchAnalytics }
   | { type: 'error'; message: string };
@@ -111,6 +127,8 @@ let lockstepTimer: number | undefined;
 let lastBeatAt: number | undefined;
 let nextBeatAt: number | undefined;
 let replaySource: ReplayDocument | undefined;
+let replayLoad = 0;
+let simulationVersion: string = REPLAY_SIMULATION_VERSION;
 let openingRules: ReplayRules = {};
 let scenarioId: SandboxScenarioId | undefined;
 let viewerId = 0;
@@ -118,7 +136,8 @@ let playbackSteps = 0;
 let observerTick: number | undefined;
 let lastObserverDrain = 0;
 const matchlockRounds = new WeakSet<SimEngine['projectiles'][number]>();
-const muzzleFlashes = new Map<number, MuzzleFlash>();
+const muzzleFlashes: MuzzleFlash[] = [];
+const volleyBySource = new Map<number, MuzzleFlash>();
 const artilleryImpacts: ArtilleryImpact[] = [];
 let autosaveRequestId = 0;
 let supplyAutosaveContext: ((meta: ArchiveMeta | null) => void) | undefined;
@@ -153,6 +172,7 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
   }
   sim.step(commands);
   if (sim.tick === tick) { artilleryImpacts.length = initial; return; }
+  volleyBySource.clear();
   for (const shot of sim.projectiles) {
     if (shot.elapsedTicks !== 0 || shot.kind !== 'cannonball') continue;
     const source = sim.entities.get(shot.sourceEntityId);
@@ -163,10 +183,14 @@ function stepBattle(sim: SimEngine, commands: SimCommand[]): void {
     if (kind === 'matchlock') matchlockRounds.add(shot);
     const tile = Math.floor(shot.startY / MILLI_TILE) * sim.map.width + Math.floor(shot.startX / MILLI_TILE);
     if (!seesTile(sim, tile)) continue;
-    const volley = muzzleFlashes.get(source.id);
-    if (volley?.tick === sim.tick) volley.rounds++;
-    else muzzleFlashes.set(source.id, { sourceId: source.id, tick: sim.tick, x: shot.startX, y: shot.startY,
-      z: shot.startZ, yaw: Math.atan2(shot.targetX - shot.startX, shot.targetY - shot.startY), kind, rounds: 1 });
+    const volley = volleyBySource.get(source.id);
+    if (volley) volley.rounds++;
+    else {
+      const flash = { sourceId: source.id, tick: sim.tick, x: shot.startX, y: shot.startY, z: shot.startZ,
+        yaw: Math.atan2(shot.targetX - shot.startX, shot.targetY - shot.startY), kind, rounds: 1 } satisfies MuzzleFlash;
+      volleyBySource.set(source.id, flash);
+      muzzleFlashes.push(flash);
+    }
   }
 }
 
@@ -190,8 +214,8 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
     snapshot.fogGrid[Math.floor(y / MILLI_TILE)*snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
   if (artilleryImpacts.length) snapshot.artilleryImpacts = artilleryImpacts.filter(p => visible(p.x, p.y));
   artilleryImpacts.length = 0;
-  if (muzzleFlashes.size) snapshot.muzzleFlashes = [...muzzleFlashes.values()].filter(f => visible(f.x, f.y));
-  muzzleFlashes.clear();
+  if (muzzleFlashes.length) snapshot.muzzleFlashes = muzzleFlashes.filter(f => visible(f.x, f.y));
+  muzzleFlashes.length = 0;
   for (const event of snapshot.events) {
     if (event.type !== 'entity_died' || (event.defId !== 'demolition_raft' && event.defId !== 'petard') || !visible(event.x,event.y)) continue;
     // A self-destruct weapon starts its reload immediately before killing its owner.
@@ -208,6 +232,7 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
     shot.vz = Math.round((p.targetZ-p.startZ)/ticks + 4*p.arcHeightMilli*(ticks-2*p.elapsedTicks-1)/(ticks*ticks));
   }
   for (const entity of snapshot.entities) {
+    if (entity.kind === 'resource' && entity.action === 'idle' && !entity.tradeCargoResource && !entity.queuedWaypoints?.length) continue;
     const formation = entity.kind === 'unit' && sim.entities.get(entity.id)?.tacticalFormation;
     if (formation) (snapshot.activeFormations ??= new Map()).set(entity.id, formation);
     if (entity.ownerId === snapshot.viewerPlayerId && entity.queuedWaypoints?.length && !entity.waypoints) {
@@ -238,18 +263,94 @@ function battleSnapshot(sim: SimEngine): ClientBattleSnapshot {
   return snapshot;
 }
 
+type RenderEntity = RenderSnapshot['entities'][number];
+let frameSync = false, sequence = 0, consumed = 0;
+let pendingFrame: SnapshotPacket | undefined;
+let earlierEffects: SnapshotEffects[] = [];
+let lastEntities: RenderEntity[] = [];
+const lastIndices = new Map<number, number>();
+
+function rememberEntities(entities: RenderEntity[]): void {
+  lastEntities = entities;
+  lastIndices.clear();
+  for (let i = 0; i < entities.length; i++) {
+    if (entities[i]!.kind !== 'unit') lastIndices.set(entities[i]!.id, i);
+  }
+}
+
+// Nested routes, production queues and active abilities are always sent on change.
+// Compare both directions so disappearing optional fields also invalidate a baseline.
+function sameStatic(a: RenderEntity, b: RenderEntity): boolean {
+  let key: keyof RenderEntity;
+  let fields = 0;
+  for (key in a) {
+    if (a[key] !== b[key]) return false;
+    fields++;
+  }
+  for (key in b) {
+    if (!(key in a)) return false;
+    fields--;
+  }
+  return fields === 0;
+}
+
+function resetDelivery(): void {
+  pendingFrame = undefined;
+  earlierEffects = [];
+  rememberEntities([]);
+}
+
+function publishFrame(msg: SnapshotPacket): void {
+  const snapshot = msg.snapshot;
+  const buffers: Transferable[] = [snapshot.fogGrid.buffer];
+  if (frameSync) {
+    msg.sequence = ++sequence;
+    if (earlierEffects.length) { msg.priorEffects = earlierEffects; earlierEffects = []; }
+    const entities = snapshot.entities;
+    if (lastIndices.size) {
+      const slots = new Int32Array(entities.length), changed: RenderEntity[] = [];
+      for (let i = 0; i < entities.length; i++) {
+        const e = entities[i]!;
+        const old = e.kind !== 'unit' ? lastIndices.get(e.id) : undefined;
+        if (old !== undefined && sameStatic(e, lastEntities[old]!)) slots[i] = old + 1;
+        else changed.push(e);
+      }
+      if (changed.length < entities.length) {
+        snapshot.entities = changed;
+        msg.entitySlots = slots;
+        buffers.push(slots.buffer);
+      }
+    }
+    rememberEntities(entities);
+  }
+  self.postMessage(msg, buffers);
+}
+
+function deliverFrame(msg: SnapshotPacket): void {
+  if (msg.discontinuity) resetDelivery();
+  if (!frameSync || sequence - consumed < 2) { publishFrame(msg); return; }
+  if (pendingFrame) {
+    const { events, artilleryImpacts, muzzleFlashes, detonatedIds } = pendingFrame.snapshot;
+    if (events.length || artilleryImpacts?.length || muzzleFlashes?.length || detonatedIds?.size)
+      earlierEffects.push({ events, artilleryImpacts, muzzleFlashes, detonatedIds });
+    msg.analytics ??= pendingFrame.analytics;
+    msg.resetView = pendingFrame.discontinuity || pendingFrame.resetView;
+  }
+  pendingFrame = msg;
+}
+
 function emitSnapshot(discontinuity = false): void {
   if (!engine) return;
   const sim = engine;
   if (!lockstep && viewerId !== 0 && !canObserve(sim)) {
     viewerId = 0;
     clearPresentation();
+    discontinuity = true;
   }
   const snap = battleSnapshot(sim);
-  if (discontinuity) snap.events = [];
+  if (discontinuity) snap.events = sim.officialResult ? [sim.officialResult] : [];
   const analytics = snap.events.some(event => event.type === 'game_over') ? engine.getMatchAnalytics() : undefined;
-  const msg: WorkerToClientMsg = { type: 'snapshot', snapshot: snap, analytics, discontinuity };
-  self.postMessage(msg, [snap.fogGrid.buffer]);
+  deliverFrame({ type: 'snapshot', snapshot: snap, analytics, discontinuity });
   if (!scenarioId && !playback && !lockstep && !sim.officialResult) autosave.update(sim.tick, () => currentReplay(sim));
 }
 
@@ -259,17 +360,21 @@ function canObserve(sim: SimEngine): boolean {
 }
 
 function currentReplay(sim: SimEngine): ReplayDocument {
-  return replaySource ?? { ...sim.exportReplay(), ...openingRules, mapTemplateId: scenarioId ?? sim.map.templateId, finalTick: sim.tick };
+  return replaySource ?? { ...sim.exportReplay(), ...openingRules, simulationVersion,
+    mapTemplateId: scenarioId ?? sim.map.templateId, finalTick: sim.tick };
 }
 
 function clearPresentation(): void {
   artilleryImpacts.length = 0;
-  muzzleFlashes.clear();
+  muzzleFlashes.length = 0;
+  volleyBySource.clear();
   observerTick = undefined;
   lastObserverDrain = 0;
 }
 
 function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
+  consumed = sequence;
+  resetDelivery();
   stopLockstepPlayback();
   if (timerId !== null) clearInterval(timerId);
   timerId = null;
@@ -285,6 +390,7 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   playback = undefined;
   lockstep = undefined;
   replaySource = undefined;
+  simulationVersion = REPLAY_SIMULATION_VERSION;
   openingRules = {};
   clearPresentation();
 }
@@ -323,12 +429,13 @@ function scheduleLockstepPlayback(): void {
   }, Math.max(0, due - now));
 }
 
-function postReady(sim: SimEngine, restored = false): void {
+function postReady(sim: SimEngine, restored = false, legacyContentPack?: ContentPack): void {
   const snapshot = battleSnapshot(sim);
+  if (frameSync) rememberEntities(snapshot.entities);
   const result = sim.officialResult;
   if (restored) snapshot.events = result ? [result] : [];
   const analytics = result ? sim.getMatchAnalytics() : undefined;
-  const out: WorkerToClientMsg = { type: 'ready', map: sim.map, snapshot, scenarioId, analytics };
+  const out: WorkerToClientMsg = { type: 'ready', map: sim.map, snapshot, scenarioId, analytics, legacyContentPack };
   self.postMessage(out, [snapshot.fogGrid.buffer]);
 }
 
@@ -369,8 +476,45 @@ function startLoop() {
   }, SIM_TICK_MS);
 }
 
+function initReplay(msg: Extract<ClientToWorkerMsg, { type: 'init_replay' }>): void {
+  const load = ++replayLoad;
+  const finish = (runtime: ReplayRuntime) => {
+    if (load !== replayLoad) return;
+    resetSession(runtime.engine, runtime.scenarioId);
+    openingRules = replayRules(msg.replay);
+    simulationVersion = runtime.simulationVersion;
+    // The UI starts the clock after the world and saved view have been mounted.
+    speedMultiplier = 0;
+    if (!msg.resume) {
+      playback = runtime;
+      replaySource = { ...msg.replay, simulationVersion };
+      viewerId = -1;
+    }
+    postReady(runtime.engine, !!msg.resume, runtime.legacyContentPack);
+    startLoop();
+  };
+  const runtime = openReplay(msg.replay, !!msg.resume, (done, total) => {
+    if (load === replayLoad) self.postMessage({ type: 'restore_progress', done, total } satisfies WorkerToClientMsg);
+  });
+  if (runtime instanceof Promise) void runtime.then(finish).catch(error => {
+    if (load === replayLoad) reportError(error);
+  });
+  else finish(runtime);
+}
+
 function receive(msg: ClientToWorkerMsg): void {
-  if (msg.type === 'init_lockstep') {
+  if (msg.type === 'init' || msg.type === 'init_scenario' || msg.type === 'init_lockstep') replayLoad++;
+  if (msg.type === 'enable_frame_sync') {
+    frameSync = true;
+  } else if (msg.type === 'snapshot_consumed') {
+    if (msg.sequence <= consumed || msg.sequence > sequence) return;
+    consumed = msg.sequence;
+    if (pendingFrame) {
+      const frame = pendingFrame;
+      pendingFrame = undefined;
+      publishFrame(frame);
+    }
+  } else if (msg.type === 'init_lockstep') {
     const runtime = new LockstepRuntime(msg.room, msg.localPlayerId, msg.initialSeats);
     const history = msg.catchUpBundles;
     if (history?.length) {
@@ -433,21 +577,7 @@ function receive(msg: ClientToWorkerMsg): void {
     // Scenario setup has already revealed the diorama. Only the camera needs a live clock.
     if (!msg.showcase) startLoop();
   } else if (msg.type === 'init_replay') {
-    const runtime = new ReplayRuntime(msg.replay, msg.resume);
-    const sim = msg.resume ? runtime.restore((done, total) => {
-      self.postMessage({ type: 'restore_progress', done, total } satisfies WorkerToClientMsg);
-    }) : runtime.engine;
-    resetSession(sim, runtime.scenarioId);
-    openingRules = replayRules(msg.replay);
-    // The UI starts the clock after the world and saved view have been mounted.
-    speedMultiplier = 0;
-    if (!msg.resume) {
-      playback = runtime;
-      replaySource = msg.replay;
-      viewerId = -1;
-    }
-    postReady(sim, !!msg.resume);
-    startLoop();
+    initReplay(msg);
   } else if (msg.type === 'autosave_context') {
     if (msg.requestId === autosaveRequestId) {
       supplyAutosaveContext?.(msg.meta);
