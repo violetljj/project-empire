@@ -21,6 +21,7 @@ import { MovementPhase } from './movement-phase.js';
 import type { MatchAnalyticsTracker } from './match-analytics.js';
 import { treatyTicks } from './match-setup.js';
 import { SeasonSystem } from '../systems/seasons.js';
+import type { IncrementalSnapshot } from './incremental-snapshot.js';
 
 export const BASE_MARKET_PRICES: Readonly<MarketPrices> = { food: 100, wood: 100, stone: 130 };
 
@@ -60,6 +61,7 @@ export class EngineState {
   readonly seasons?: SeasonSystem;
   treatyRemainingTicks: number;
   analytics?: MatchAnalyticsTracker;
+  renderSnapshots?: IncrementalSnapshot;
   readonly marketPrices: MarketPrices = { ...BASE_MARKET_PRICES };
   victoryCountdown?: VictoryCountdown;
   gameOver?: Readonly<Extract<SimEvent, { type: 'game_over' }>>;

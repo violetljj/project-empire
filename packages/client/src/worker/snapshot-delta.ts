@@ -7,6 +7,52 @@ export interface SnapshotEntityChanges {
   readonly upserts: readonly Entity[];
   readonly removed: readonly EntityId[];
 }
+
+/** Dense wire baseline. Keep a ready/full packet intact until the first native delta. */
+export class SnapshotEntitySlots {
+  entities: Entity[] = [];
+  private readonly slots = new Map<EntityId, number>();
+  private owned = false;
+
+  reset(entities: Entity[]): void {
+    this.entities = entities;
+    this.slots.clear();
+    this.owned = false;
+  }
+
+  prepare(): void {
+    if (this.owned) return;
+    this.entities = this.entities.slice();
+    for (let i = 0; i < this.entities.length; i++) this.slots.set(this.entities[i]!.id, i);
+    this.owned = true;
+  }
+
+  apply(changes: SnapshotEntityChanges, touched: Set<number>): void {
+    this.prepare();
+    const { entities, slots } = this;
+    for (const id of changes.removed) {
+      const slot = slots.get(id);
+      if (slot === undefined) continue;
+      const last = entities.pop()!;
+      slots.delete(id);
+      if (slot < entities.length) {
+        entities[slot] = last;
+        slots.set(last.id, slot);
+        touched.add(slot);
+      }
+    }
+    for (const entity of changes.upserts) {
+      let slot = slots.get(entity.id);
+      if (slot === undefined) {
+        slot = entities.length;
+        slots.set(entity.id, slot);
+      }
+      entities[slot] = entity;
+      touched.add(slot);
+    }
+  }
+}
+
 const TECHS = 1, IDLE_VILLAGERS = 2;
 const WAYPOINTS = 1, QUEUED_WAYPOINTS = 2, PRODUCTION = 4;
 const omitted: never[] = [];

@@ -89,10 +89,13 @@ it('limits real worker transfers to two until paint, restores stable static refe
   expect(packets.map(p => p.snapshot.tick - ready.snapshot.tick)).toEqual([1, 2]);
   for (const p of packets) {
     const count = p.snapshot.entities.length;
-    expect(p.entitySlots!.length).toBeGreaterThan(count);
-    const slot = p.entitySlots!.findIndex(v => v !== 0), prior = frames.baseline[p.entitySlots![slot]! - 1];
+    expect(p.nativeRemoved).toBeDefined();
+    expect(count).toBeLessThan(ready.snapshot.entities.length);
+    const unchanged = ready.snapshot.entities.find(
+      e => !p.snapshot.entities.some(u => u.id === e.id) && !p.nativeRemoved!.includes(e.id),
+    )!;
     frames.receive(p);
-    expect(p.snapshot.entities[slot]).toBe(prior);
+    expect(p.snapshot.entities.find(e => e.id === unchanged.id)).toBe(unchanged);
   }
   draw();
   const newest = messages.at(-1);
@@ -103,7 +106,8 @@ it('limits real worker transfers to two until paint, restores stable static refe
   const flares = newest.snapshot.events.filter(e => e.type === 'map_flare');
   expect(flares.map(e => e.x)).toEqual([4003, 4004, 4005, 4006, 4007, 4008]);
   expect(newest.snapshot.stateHash).toBe(reference.snapshot.stateHash);
-  expect(newest.snapshot.entities).toEqual(reference.snapshot.entities);
+  const byId = (list: typeof reference.snapshot.entities) => [...list].sort((a, b) => a.id - b.id);
+  expect(byId(newest.snapshot.entities)).toEqual(byId(reference.snapshot.entities));
 });
 
 it('bounds rapid observer changes and delivers a complete baseline for the final viewer', () => {
@@ -119,5 +123,6 @@ it('bounds rapid observer changes and delivers a complete baseline for the final
   if (latest?.type !== 'snapshot') throw Error('Missing final observer view');
   expect(latest.resetView).toBe(true);
   expect(latest.entitySlots).toBeUndefined();
+  expect(latest.nativeRemoved).toBeUndefined();
   expect(latest.snapshot.viewerPlayerId).toBe(1);
 });
