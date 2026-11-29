@@ -12,6 +12,8 @@ import { batchShaderKey, isStandardInk, poseMaterial, sameSurface, visibleInMode
 import { InstancedSkinBatches } from './instanced-skin-batches.js';
 import { isBatchableResource, type ResourceVisual } from './resource-visuals.js';
 import { isTreeResource } from './cultural-scenery.js';
+import { sameMatrixSlot, TimberPileBatch } from './timber-pile-batch.js';
+import { createUnitGearProgramProbe } from './evolution-visuals.js';
 
 interface ActorNode {
   root: EntityGroup;
@@ -64,6 +66,7 @@ interface Batch {
   resource: boolean;
   forwardsBloom: boolean;
   coloured: boolean;
+  minCount: number;
   parts: ActorPart[];
   viewParts: ActorPart[];
   nextViewParts: ActorPart[];
@@ -201,6 +204,7 @@ export class WallBatches {
   private readonly forestGeometries = new Set<THREE.BufferGeometry>();
   private readonly geometryLayouts = new WeakMap<THREE.BufferGeometry, string>();
   private readonly skins: InstancedSkinBatches;
+  private evolutionWarmup?: ReturnType<typeof createUnitGearProgramProbe>;
   private readonly warmed = new Set<string>();
   private readonly unbatched = new THREE.Group();
   private beautyFrustum: THREE.Frustum | null = null;
@@ -281,6 +285,10 @@ export class WallBatches {
       this.standaloneProbe(batch.parts[0]!.source, batch.material, stage);
       this.rigidProbe(batch.parts[0]!.source, batch.material, batch.dynamic, batch.coloured, stage);
     }
+    TimberPileBatch.acquire(this.scene)?.prewarm(stage);
+    const { mesh } = this.evolutionWarmup ??= createUnitGearProgramProbe();
+    this.standaloneProbe(mesh, mesh.material, stage);
+    this.rigidProbe(mesh, mesh.material, true, false, stage);
     this.skins.prewarm(stage, renderer);
     this.compileStage(stage);
   }
@@ -305,6 +313,7 @@ export class WallBatches {
       const lit = surfaceOrigins.get(slot) ?? slot;
       const gear = source.parent?.name.startsWith('Evolution_') === true;
       const lamp = gear && lit.name === 'Evolution lamp';
+      const unitGear = gear && node.entity.kind === 'unit' && (lit.name === 'Evolution steel' || lit.name === 'Evolution leather');
       if (!gear && !batchBase) continue;
       if (node.entity.kind === 'building' && source.matrixWorld.determinant() <= 0) continue;
       if (!isStandardInk(lit) || lit.transparent || lit.opacity !== 1 || lit.alphaHash ||
@@ -334,8 +343,8 @@ export class WallBatches {
       }
       const moving = dynamic || gear && node.entity.kind === 'unit';
       const base = swatchBases.get(lit);
-      const key = [source.geometry.id, base?.id ?? lit.id, !!base, moving, castsShadow, source.receiveShadow, source.layers.mask, source.renderOrder, lamp].join('/');
-      const part = this.registerPart(node, source, lit, key, moving, !!base, castsShadow, false, undefined, lamp);
+      const key = [source.geometry.id, base?.id ?? lit.id, !!base, moving, castsShadow, source.receiveShadow, source.layers.mask, source.renderOrder, lamp, unitGear].join('/');
+      const part = this.registerPart(node, source, lit, key, moving, !!base, castsShadow, false, undefined, lamp, unitGear);
       live.push(part);
     }
     if (primitives.length) {
@@ -450,11 +459,12 @@ export class WallBatches {
   }
 
   private registerPart(node: ActorNode, source: THREE.Mesh, ink: THREE.MeshStandardMaterial, key: string,
-    dynamic: boolean, coloured: boolean, castsShadow: boolean, remembered: boolean, shape?: ResourceShape, lamp = false): ActorPart {
+    dynamic: boolean, coloured: boolean, castsShadow: boolean, remembered: boolean, shape?: ResourceShape,
+    lamp = false, unitGear = false): ActorPart {
     let batch = this.batches.get(key);
     if (!batch) {
       batch = { key, geometry: shape?.geometry ?? source.geometry, forestLod: shape?.forestLod,
-        material: ink, dynamic, coloured, castsShadow, remembered, resource: !!shape,
+        material: ink, dynamic, coloured, castsShadow, remembered, resource: !!shape, minCount: shape || unitGear ? 1 : 2,
         forwardsBloom: lamp || (!!shape && !remembered && node.entity.defId.endsWith('gold_mine')),
         parts: [], viewParts: [], nextViewParts: [], slots: [], dirty: true };
       this.batches.set(key, batch);
@@ -463,7 +473,7 @@ export class WallBatches {
       matrixVersion: -1, slot: -1, boundsVersion: -1, viewVersion: -1, signVersion: -1, viewMembership: -1,
       positiveScale: true, shape, batch };
     batch.parts.push(part);
-    if (shape || batch.parts.length === 2) this.active.add(batch);
+    if (batch.parts.length === batch.minCount) this.active.add(batch);
     batch.dirty = true;
     if (batch.resource || !batch.dynamic) this.staticViewDirty = true;
     return part;
@@ -502,7 +512,7 @@ export class WallBatches {
       if (viewIndex >= 0) batch.viewParts.splice(viewIndex, 1);
       if (batch.forestLod) this.staticViewDirty = true;
       batch.dirty = true;
-      if (batch.parts.length === 1 && !batch.resource) {
+      if (batch.parts.length === 1 && batch.minCount === 2) {
         this.active.delete(batch);
         const last = batch.parts[0]!;
         this.maskPart(last, false);
@@ -548,6 +558,7 @@ export class WallBatches {
         height >= (quality === 'ultra' ? 20 : 15) - (this.compactForest ? 2 : 0) ||
         this.forestTriangles >= (this.compactForest ? 240_000 : 350_000);
     } else this.compactForest = false;
+    TimberPileBatch.forScene(this.scene)?.frame();
     this.skins.frame();
     this.active.forEach(this.updateBatch, this);
     if (this.unbatched.children.length) {
@@ -618,7 +629,7 @@ export class WallBatches {
   private appendViewParts(parts: readonly ActorPart[], membership: number): void {
     for (const part of parts) {
       if (part.batch.dynamic && !part.batch.resource) continue;
-      if (!part.batch.resource && part.batch.parts.length < 2) continue;
+      if (part.batch.parts.length < part.batch.minCount) continue;
       part.viewMembership = membership;
       part.batch.nextViewParts.push(part);
     }
@@ -632,7 +643,7 @@ export class WallBatches {
     const stationary = batch.resource || !batch.dynamic;
     const parts = stationary && this.viewMembership ? batch.viewParts : batch.parts;
     const fogState = batch.remembered ? FogState.EXPLORED : FogState.VISIBLE;
-    const minCount = batch.resource ? 1 : 2;
+    const { minCount } = batch;
     let count = 0, moved = false;
     for (const part of parts) {
       const { node, source } = part;
@@ -769,6 +780,8 @@ export class WallBatches {
     for (const source of this.sourceCompaction.values()) source.dispose();
     this.sourceCompaction.clear();
     this.skins.dispose();
+    TimberPileBatch.forScene(this.scene)?.dispose();
+    this.evolutionWarmup?.dispose();
     for (const batch of this.batches.values()) {
       for (const part of batch.parts) this.maskPart(part, false);
       batch.mesh?.removeFromParent().dispose();
@@ -784,9 +797,4 @@ export class WallBatches {
     this.poseMaterials.clear();
     this.warmed.clear();
   }
-}
-
-function sameMatrixSlot(array: ArrayLike<number>, offset: number, matrix: THREE.Matrix4): boolean {
-  for (let i = 0; i < 16; i++) if (array[offset + i] !== Math.fround(matrix.elements[i]!)) return false;
-  return true;
 }

@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { ArchStyleId, EntityDef, EntityRenderState } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { AssetManager } from '../assets/asset-manager.js';
-import type { SceneryFog, FogSubject } from './scenery-fog.js';
+import { SceneryFog, type FogSubject } from './scenery-fog.js';
 import type { PostFx } from './post-fx.js';
 import type { VfxSystem } from './vfx-system.js';
 
@@ -19,6 +19,16 @@ interface Batch { socket: Socket; ink: Ink; geometry: THREE.BufferGeometry; tran
 function outlined(points: number[][]): THREE.BufferGeometry {
   const path = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x!, y!)));
   return new THREE.ExtrudeGeometry(path, { depth: 1, bevelEnabled: false }).translate(0, 0, -.5);
+}
+
+/** Steel and leather use the same mapless fog shader and differ only in uniform values. */
+export function createUnitGearProgramProbe() {
+  const texture = new THREE.DataTexture(), fog = new SceneryFog(texture, 1, 1, { value: true });
+  const geometry = new THREE.BoxGeometry(), ink = new THREE.MeshStandardMaterial();
+  const mesh = new THREE.Mesh(geometry, ink);
+  mesh.receiveShadow = true;
+  fog.track(mesh, -1);
+  return { mesh, dispose() { fog.dispose(); ink.dispose(); geometry.dispose(); texture.dispose(); } };
 }
 
 /** Batched geometry is shared across both armies, including teams with different banner colours. */
@@ -105,11 +115,15 @@ export class EvolutionVisuals {
       else stampUnit(stamp, family as UnitFamily, tier);
       batches = [];
       for (const [socket, mats] of parts) for (const [ink, pieces] of mats) {
-        // Lamp offsets differ by building and era. Single-piece armour also
-        // varies in size. Share the actual primitive and instance its fit.
-        const singleMetalOrHide = pieces.length === 1 && pieces[0]![0] !== 'cape' && (ink === 'steel' || ink === 'leather');
-        if (ink === 'lamp' || singleMetalOrHide) {
-          for (const [shape, x, y, z, w, h, d, tilt] of pieces) {
+        // Keep steel and leather on shared shapes across sockets, tiers and units.
+        // Each piece keeps its exact fit, including the socket's animated transform.
+        if (ink === 'lamp' || (!architecture || pieces.length === 1) && (ink === 'steel' || ink === 'leather')) {
+          for (const piece of pieces) {
+            const [shape, x, y, z, w, h, d, tilt] = piece;
+            if (shape === 'cape') {
+              batches.push({ socket, ink, geometry: this.bake([piece]) });
+              continue;
+            }
             const transform = new THREE.Matrix4().makeRotationZ(tilt).scale(new THREE.Vector3(w, h, d)).setPosition(x, y, z);
             batches.push({ socket, ink, geometry: this.forms[shape], transform });
           }

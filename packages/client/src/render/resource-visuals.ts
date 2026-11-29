@@ -8,6 +8,7 @@ import { isModelMesh } from '../assets/model-nodes.js';
 import { isTreeResource } from './cultural-scenery.js';
 import { markResourceShadowGeometry } from './shadow-geometry.js';
 import { StumpVisual } from './stump-batch.js';
+import { TimberPileBatch } from './timber-pile-batch.js';
 
 const treeLeaves: Record<string, number> = { oak_tree: 0x83994e, pine_tree: 0x2f855a, palm_tree: 0x768357,
   bamboo_grove: 0x819d51, sakura_tree: 0xffc7cf };
@@ -151,6 +152,7 @@ export class ResourceVisual {
   private readonly crown: { part: THREE.Object3D; restZ: number; flex: number }[] = [];
   private readonly debris = new THREE.Group();
   private logPile?: THREE.Mesh;
+  private timber?: { batch: TimberPileBatch; anchor: THREE.Object3D };
   private readonly direction = new THREE.Vector3();
   private readonly blow = new THREE.Vector3();
   private readonly axis = new THREE.Vector3();
@@ -310,9 +312,10 @@ export class ResourceVisual {
       if (this.isFelled) p.addScaledVector(this.direction, this.size.y*Math.max(.12,this.ratio*.68));
       p.y = this.heightAt(p.x,p.z)+.15;
       const leaf = treeLeaves[this.id] ?? 0x83994e;
-      if (this.id === 'palm_tree' && !this.logPile && this.step < 4) this.vfx.spawnWorkBurst(p.x,p.y,p.z,'wood');
+      const bucked = this.logPile || this.timber;
+      if (this.id === 'palm_tree' && !bucked && this.step < 4) this.vfx.spawnWorkBurst(p.x,p.y,p.z,'wood');
       else this.vfx.spawnBurst(p.x,p.y,p.z,0xa77842,3,.69,.39);
-      if (!this.logPile && this.step < 4) {
+      if (!bucked && this.step < 4) {
         this.model.localToWorld(p.set(0,this.size.y*.64/this.model.scale.y,0));
         this.vfx.spawnBurst(p.x,p.y,p.z,this.id === 'palm_tree' ? 0x83994e : leaf,2,.48,.66);
       }
@@ -418,14 +421,39 @@ export class ResourceVisual {
     for (const {mesh} of this.meshes) mesh.visible = false;
     const length = this.size.y*.86/11, {x,z} = this.direction;
     const bamboo = this.id === 'bamboo_grove';
-    const parts: THREE.BufferGeometry[] = [], pose = new THREE.Object3D();
-    for (let i=0; i<Math.max(1,12-this.step); i++) {
+    const batch = this.timber?.batch ?? TimberPileBatch.acquire(this.debris);
+    const parts: THREE.BufferGeometry[] = [], segments: THREE.Matrix4[] = [], pose = new THREE.Object3D();
+    for (let i=0; i<12-this.step; i++) {
       const a = .13+i*length, b = a+length, r = this.size.y*(bamboo ? .016 : .068-.003*i);
       const dy = this.ground(x*b,z*b)-this.ground(x*a,z*a);
       pose.scale.set(r,Math.hypot(length,dy),r);
       pose.position.set(x*(a+b)/2,this.ground(x*(a+b)/2,z*(a+b)/2)+r,z*(a+b)/2);
       pose.quaternion.setFromUnitVectors(up,this.point.set(x*length,dy,z*length).normalize());
-      parts.push(this.art.bakeTimber(bamboo ? woodColors.bamboo : woodColors.log, pose));
+      if (!batch) parts.push(this.art.bakeTimber(bamboo ? woodColors.bamboo : woodColors.log, pose));
+      else {
+        pose.updateMatrix();
+        segments.push(pose.matrix.clone());
+      }
+    }
+    if (batch) {
+      if (!this.timber) {
+        const anchor = new THREE.Object3D();
+        anchor.name = 'Bucked logs';
+        this.debris.add(anchor);
+        this.timber = { batch, anchor };
+        this.logPile?.geometry.dispose();
+        this.logPile?.removeFromParent();
+        this.logPile = undefined;
+      }
+      if (segments.length) batch.set(this.timber.anchor, segments, bamboo);
+      else batch.remove(this.timber.anchor);
+      return;
+    }
+    if (!parts.length) {
+      this.logPile?.geometry.dispose();
+      this.logPile?.removeFromParent();
+      this.logPile = undefined;
+      return;
     }
     const geometry = mergeTimber(parts);
     if (this.logPile) {
@@ -494,6 +522,7 @@ export class ResourceVisual {
     }
   }
   dispose(): void {
+    if (this.timber) this.timber.batch.remove(this.timber.anchor);
     this.logPile?.geometry.dispose();
     if (this.stump) {
       StumpVisual.untrack(this.stump);
