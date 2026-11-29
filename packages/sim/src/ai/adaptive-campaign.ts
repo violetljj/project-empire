@@ -175,6 +175,13 @@ export class AdaptiveCampaign {
     const { view, home, army } = frame;
     const now = view.tick;
     const ice = view.waterFrozen && (view as WinterObservation)[winterObservations];
+    const openingRaid = frame.rules.microDepth === 0 && now < 10 * 60 * SIM_TPS && !purpose?.recall;
+    if (openingRaid) {
+      // Defense has already issued orders. The commander and ordinary muster
+      // share the same three ID-ordered slots, ahead of newly trained troops.
+      const raiders = army.filter(u => !frame.defs.get(u.defId)?.tags.includes('siege')).slice(0, 3);
+      frame.budget.hold(army.filter(u => !raiders.includes(u)).map(u => u.id));
+    }
     // Finish the previous column's withdrawal even if the seat adopts a new
     // strategic intent en route. Its reinforcements and garrison remain free.
     const previous = this.expedition;
@@ -265,6 +272,17 @@ export class AdaptiveCampaign {
       const order: FieldDirective = { kind: purpose.fieldKind, x: purpose.site.x, y: purpose.site.y,
         radiusTiles: 6, retreatLossPct: 35, avoidCastles: true, issuedTick: now, initialArmyCount: army.length };
       this.expedition = { site: purpose.site, order };
+      return order;
+    }
+    if (openingRaid) {
+      for (const enemy of view.visibleEnemies) {
+        const def = frame.enemyDefs.get(enemy.defId);
+        if (enemy.ownerId >= 0 && (def?.gatherer || def?.tags.includes('trade'))) consider(enemy, 30_000);
+      }
+      if (!site) return;
+      const order: FieldDirective = { kind: 'raid_economy', x: site.x, y: site.y, radiusTiles: 5,
+        retreatLossPct: 30, avoidCastles: true, issuedTick: now, initialArmyCount: Math.min(3, army.length) };
+      this.expedition = { order, site };
       return order;
     }
     if (purpose) return;

@@ -215,6 +215,7 @@ export interface SimPlayerState {
   defeated: boolean;
   diplomacy?: Map<PlayerId, DiplomaticStance>;
   autoReseedFarms?: boolean;
+  autoShelterVillagers?: boolean;
   autopilotEnabled?: boolean;
   autopilotDifficulty?: AIDifficulty;
   autopilotMode?: AutopilotMode;

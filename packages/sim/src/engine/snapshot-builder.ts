@@ -23,7 +23,7 @@ import { getStance, isMutualAlly, takeSnapshotEvents } from '../systems/diplomac
 import { canGatherResource } from '../systems/economy.js';
 import { currentInfluenceBonuses } from '../systems/influence.js';
 import { hashProductionPayment } from '../systems/production.js';
-import { effectiveMarketPrices } from '../systems/trade-civic.js';
+import { effectiveMarketPrices, hashAutoShelter } from '../systems/trade-civic.js';
 import { createStealthQuery, hashTacticsEntity, tacticsObservation } from '../systems/tactics-m10b.js';
 import { bindStrategicIntent, type SimEntity, type SimPlayerState } from '../types.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
@@ -109,6 +109,10 @@ export function computeStateHash(engine: SimEngine, state: EngineState, visit?: 
     h.writeString(p.age);
     h.writeInt(p.defeated ? 1 : 0);
     h.writeInt(p.autoReseedFarms ? 1 : 0);
+    if (p.autoShelterVillagers) {
+      h.writeString('auto_shelter');
+      hashAutoShelter(h, p);
+    }
     h.writeInt(p.autopilotEnabled ? 1 : 0);
     h.writeString(p.autopilotDifficulty ?? '');
     h.writeString(p.autopilotMode ?? 'full');
@@ -701,6 +705,7 @@ export function finishRenderFrame(frame: RenderFrame, entities: EntityRenderStat
     defeated: p.defeated,
     diplomacy: Object.fromEntries(p.diplomacy ?? []),
     autoReseedFarms: p.autoReseedFarms ?? false,
+    ...((observer || p.playerId === viewerPlayerId) && { autoShelterVillagers: p.autoShelterVillagers ?? false }),
     autopilotEnabled: p.autopilotEnabled ?? false,
     autopilotDifficulty: p.autopilotDifficulty,
     autopilotMode: p.autopilotMode ?? 'full',

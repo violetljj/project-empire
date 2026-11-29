@@ -94,9 +94,20 @@ class GameState {
   flareMode = false;
   flareIntent: FlareIntent = 'ping';
   matchEnded = false;
+  sandboxContinued = false;
   readOnly = false;
   currentHoverBadge: HoverBadgeInfo | null = null;
   lastCursorWorld: Vector3 | null = null;
+
+  canContinueSandbox(): boolean {
+    return this.matchEnded && !this.readOnly && !this.multiplayer &&
+      !!this.latestSnapshot?.players.some(p => p.playerId === this.localPlayerId && !p.defeated);
+  }
+
+  continueSandbox(): void {
+    this.matchEnded = false;
+    this.sandboxContinued = true;
+  }
 
   /** Commit a Worker-confirmed handoff when the new country's snapshot is painted. */
   takeoverSeat(playerId: number): void {

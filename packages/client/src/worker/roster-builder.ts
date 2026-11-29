@@ -1,4 +1,4 @@
-import type { AIDifficulty, MapDocument, PlayerStartSlot, SimCommand } from '@empire/contracts';
+import type { AIDifficulty, AutopilotMode, MapDocument, PlayerStartSlot, SimCommand } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { SeededRng } from '@empire/math';
 import type { MatchPlayerConfig } from '@empire/sim';
@@ -14,6 +14,7 @@ export interface LobbySeatConfig {
   team: number | 'solo';
   difficulty: AIDifficulty;
   autopilot?: boolean;
+  autopilotMode?: AutopilotMode;
 }
 
 interface RosterDefaults {
@@ -79,7 +80,7 @@ export function createRoster(
 
 export function openingAutopilot(seat: LobbySeatConfig | undefined): SimCommand | undefined {
   if (seat?.autopilot) {
-    return { type: 'set_player_autopilot', playerId: 0, enabled: true, mode: 'full', difficulty: seat.difficulty };
+    return { type: 'set_player_autopilot', playerId: 0, enabled: true, mode: seat.autopilotMode ?? 'full', difficulty: seat.difficulty };
   }
 }
 

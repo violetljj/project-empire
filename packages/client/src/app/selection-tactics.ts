@@ -11,6 +11,111 @@ const targetLabels: Record<Exclude<ArmorClass, keyof typeof attackTypes>, string
   monk: '对僧侣', villager: '对村民', hero: '对英雄',
 };
 
+const forces = {
+  cavalry: ['骑兵', '克骑'], infantry: ['步兵', '克步'], archer: ['弓手', '克弓'],
+  siege: ['攻城器械', '克械'], ship: ['战舰', '克舰'],
+} as const;
+export type ForceType = keyof typeof forces;
+
+function forceType(def: EntityDef): ForceType | undefined {
+  if (!def.tags.includes('military') || !def.combat?.weapons.length) return;
+  if (def.tags.includes('ship')) return 'ship';
+  if (def.tags.includes('siege')) return 'siege';
+  if (def.tags.includes('cavalry') || def.tags.includes('camel')) return 'cavalry';
+  if (def.tags.includes('archer') || def.tags.includes('ranged')) return 'archer';
+  if (def.tags.includes('infantry')) return 'infantry';
+}
+
+export function counterBadge(def: EntityDef, target: ForceType, armorClass: ArmorClass = target): string | undefined {
+  const weapons = def.combat?.weapons;
+  if (!def.tags.includes('military') || !weapons?.length) return;
+  const role = forceType(def);
+  const bonus = weapons.some(w => (w.damageByClass[armorClass] ?? 0) > 0);
+  const flanker = role === 'cavalry' && !def.tags.includes('ranged') && (target === 'archer' || target === 'siege');
+  const volley = target === 'infantry' && (role === 'archer' || role === 'siege') &&
+    weapons.some(w => w.projectileSpeedMilliPerTick > 0 && (w.splashRadiusMilli > 0 || (role === 'archer' && !def.tags.includes('anti_archer'))));
+  return bonus || flanker || volley ? forces[target][1] : undefined;
+}
+
+type RoleText = [headline: string, strongAgainst: string, watchFor: string, advice: string];
+function roleText(def: EntityDef): RoleText {
+  const tags = def.tags, weapons = def.combat?.weapons ?? [];
+  if (tags.includes('monk')) return ['随军救护，也能夺取圣地', '消耗战', '突入后排的骑兵', '跟在前排身后，路过圣物时带回修道院。'];
+  if (tags.includes('healer')) return ['跟随队伍救治伤员', '持久消耗战', '突入后排的骑兵', '把医官留在伤兵附近，让前排挡住追兵。'];
+  if (tags.includes('trade')) return ['往返市场运送货物', '资源短缺', '沿途劫掠', '选一条有守军照看的长商路。'];
+  if (tags.includes('transport')) return ['渡水运兵，开辟第二战线', '水道阻隔', '拦截的战舰', '先探清登陆点，再派战舰护送。'];
+  if (def.gatherer) return tags.includes('ship')
+    ? ['捕鱼供粮，满载回港', '陆上粮源不足', '封港的战舰', '选码头附近的鱼群，遇敌立即回港。']
+    : ['采集资源，也能建造', '经济短缺', '突袭的骑兵', '靠近交货点开工，遇袭就近驻防。'];
+  if (tags.includes('king')) return ['守住国王，保住王旗', '需要固守的局面', '孤身遭伏', '跟随卫队，远离交战前沿。'];
+  const role = forceType(def);
+  if (weapons.some(w => w.selfDestructOnHit)) return ['贴近目标，一击爆破', '扎堆的目标', '接近前遭集火', '从侧面靠近，选择最密集处。'];
+  if (role === 'ship') return ['控制水路，护住航线', '水面敌舰', '火船贴身', '拉开舰距，护住码头和运输船。'];
+  if (role === 'siege') {
+    if (tags.includes('anti_siege')) return ['从后排点杀敌方器械', '敌方攻城器械', '骑兵绕后', '藏在步兵后面，先打敌军炮阵。'];
+    if (weapons.some(w => w.splashRadiusMilli > 0) && !weapons.some(w => (w.damageByClass.building ?? 0) > 100))
+      return ['从后排轰击密集队形', '扎堆的步弓手', '骑兵绕后', '瞄准人群，将护卫留在两侧。'];
+    return ['打穿城防，为大军开道', '城门和防御建筑', '骑兵绕后', '先让护卫到位，再推进器械。'];
+  }
+  if (role === 'cavalry' && tags.includes('ranged')) return ['骑射游击，边走边打', '落单的慢速部队', '弓手齐射', '保持射距，边打边转移。'];
+  if (role === 'cavalry') return ['绕过前排，截击后军', '弓手和落单器械', '成排的反骑步兵', '从侧翼切入，别正冲枪阵。'];
+  if (role === 'archer') return ['隔着前排，集中远射', '慢速近战部队', '骑兵贴身', '让步兵挡在前面，齐射同一目标。'];
+  if (tags.includes('anti_building')) return ['贴近城墙，打开缺口', '工事与城门', '城头集火', '先让盾兵接敌，再靠近城门。'];
+  if (weapons.some(w => (w.damageByClass.cavalry ?? 0) > 0))
+    return ['列阵挡住骑兵冲锋', '骑兵', '弓手远射', '守住路口或列在弓手前方。'];
+  if (weapons.some(w => (w.damageByClass.archer ?? 0) > 0))
+    return ['迎着箭雨压近弓手', '弓手', '成群近战重兵', '贴近敌方射手，为后排挡箭。'];
+  return ['近身稳住战线', '落单的轻装部队', '远程集火', '结队接战，为后排留出射击空间。'];
+}
+
+const matchupLabels = {
+  cavalry: '骑兵', camel: '骆驼骑兵', archer: '弓手', infantry: '步兵', siege: '攻城器械',
+  ship: '战舰', building: '建筑', wall: '城墙', stone_defense: '石砌工事', monk: '僧侣', villager: '村民', hero: '英雄',
+} as const;
+type UnitRole = { headline: string; strongAgainst: string; watchFor: string; advice: string };
+const rolesByDef = new WeakMap<EntityDef, UnitRole>();
+export function describeUnitRole(def: EntityDef): UnitRole {
+  const known = rolesByDef.get(def);
+  if (known) return known;
+  const [headline, usualTargets, watchFor, advice] = roleText(def);
+  const weapons = def.combat?.weapons ?? [];
+  const strongest = (Object.keys(matchupLabels) as (keyof typeof matchupLabels)[])
+    .map(type => ({ label: matchupLabels[type], damage: Math.max(0, ...weapons.map(w => w.damageByClass[type] ?? 0)) }))
+    .filter(bonus => bonus.damage > 0).sort((a, b) => b.damage - a.damage).slice(0, 2);
+  const role = { headline, strongAgainst: strongest.map(b => b.label).join('、') || usualTargets, watchFor, advice };
+  rolesByDef.set(def, role);
+  return role;
+}
+
+export function visibleEnemyForce(snapshot: RenderSnapshot, defs: ReadonlyMap<string, EntityDef>) {
+  const viewer = snapshot.players.find(p => p.playerId === snapshot.viewerPlayerId);
+  if (!viewer) return;
+  const hostile = new Set(snapshot.players.filter(p => {
+    if (p.playerId === viewer.playerId || p.defeated) return false;
+    const defaultStance = p.team === viewer.team ? 'ally' : 'enemy';
+    return (viewer.diplomacy?.[p.playerId] ?? defaultStance) === 'enemy';
+  }).map(p => p.playerId));
+  const counts = new Map<ForceType, number>();
+  let camels = 0;
+  for (const e of snapshot.entities) {
+    if (e.kind !== 'unit' || e.action === 'dead' || !hostile.has(e.ownerId)) continue;
+    const x = Math.floor(e.x / MILLI_TILE), y = Math.floor(e.y / MILLI_TILE);
+    if (x < 0 || x >= snapshot.mapWidth || y < 0 || y >= snapshot.mapHeight ||
+        snapshot.fogGrid[y * snapshot.mapWidth + x] !== FogState.VISIBLE) continue;
+    const def = defs.get(e.defId), type = def && forceType(def);
+    if (type) {
+      counts.set(type, (counts.get(type) ?? 0) + 1);
+      if (type === 'cavalry' && def?.tags.includes('camel')) camels++;
+    }
+  }
+  let strongest: { type: ForceType; label: string; count: number; armorClass?: 'camel' } | undefined;
+  for (const [type, count] of counts) {
+    if (count >= 2 && count > (strongest?.count ?? 0)) strongest = { type, label: forces[type][0], count };
+  }
+  if (strongest?.type === 'cavalry' && camels * 2 > strongest.count) strongest.armorClass = 'camel';
+  return strongest;
+}
+
 export function weaponStats(weapon: WeaponDef) {
   const physical = (Object.keys(attackTypes) as (keyof typeof attackTypes)[])
     .filter(type => (weapon.damageByClass[type] ?? 0) > 0);

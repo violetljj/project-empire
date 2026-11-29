@@ -1,4 +1,4 @@
-import { AIDifficultySchema, TEAM_COLORS, type AIDifficulty, type VictoryMode } from '@empire/contracts';
+import { AIDifficultySchema, AutopilotModeSchema, TEAM_COLORS, type AIDifficulty, type AutopilotMode, type VictoryMode } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import {
   POPULATION_CAPS, defaultLobbySeats, firstOpponentIndex,
@@ -22,6 +22,7 @@ export interface SkirmishLaunchConfig extends ClassicMatchRules {
   diplomacyLocked: boolean;
   fastForwardTicks?: number;
   observerStart?: boolean;
+  autoShelterStart?: boolean;
 }
 
 export const MATCH_FORMAT_LABELS: Record<MatchFormat, string> = {
@@ -36,6 +37,7 @@ export const LOBBY_PRESETS = {
   duel: { label: '双雄决战', cue: '1v1', format: '1v1', mapSize: 64 },
   team_duel: { label: '双队会战', cue: '2v2', format: '2v2', mapSize: 80 },
   six_kingdoms: { label: '六国乱世', cue: '自由外交', format: 'ffa6', mapSize: 80 },
+  friendly_city: { label: '休闲建城', cue: '8 分钟和平 · 自动避难', format: 'ffa6', mapSize: 80 },
   midgame: { label: '乱世中局', cue: '快进 4 分钟', format: 'ffa6', mapSize: 80 },
   observers: { label: '诸侯演武', cue: '纯观战', format: 'ffa6', mapSize: 80 },
   survival: { label: '乱世求存', cue: '密林弑君', format: 'ffa6', mapSize: 96 },
@@ -43,7 +45,7 @@ export const LOBBY_PRESETS = {
 export type LobbyPresetId = keyof typeof LOBBY_PRESETS;
 export const LOBBY_MODES = {
   classic: { label: '经典征服', cue: '公平竞技 · 对称开局 · 紧凑节奏', presets: ['duel', 'team_duel'] },
-  sandbox: { label: '帝国沙盘', cue: '多国演义 · 自由外交 · 导演剧本', presets: ['six_kingdoms', 'midgame', 'observers', 'survival'] },
+  sandbox: { label: '帝国沙盘', cue: '多国演义 · 自由外交 · 导演剧本', presets: ['six_kingdoms', 'friendly_city', 'midgame', 'observers', 'survival'] },
 } as const;
 export type LobbyMode = keyof typeof LOBBY_MODES;
 
@@ -55,10 +57,11 @@ export function applyLobbyPreset(config: SkirmishLaunchConfig, preset: LobbyPres
   const { format: matchFormat, mapSize } = LOBBY_PRESETS[preset];
   const classic = matchFormat === '1v1' || matchFormat === '2v2';
   const survival = preset === 'survival';
+  const friendly = preset === 'friendly_city';
   const midgame = preset === 'midgame';
   const observerStart = preset === 'observers';
   const seats = seatsForFormat(config, matchFormat).map(({ civId, team, difficulty }, index) => ({
-    civId, team, difficulty: survival ? 'hard' as const : difficulty,
+    civId, team, difficulty: friendly ? 'casual' as const : survival ? 'hard' as const : difficulty,
     ...(index === 0 && observerStart && { autopilot: true }),
   }));
   const next: SkirmishLaunchConfig = {
@@ -67,6 +70,7 @@ export function applyLobbyPreset(config: SkirmishLaunchConfig, preset: LobbyPres
     templateId: survival ? 'blackwood_pass' : 'open_plains', mapSize, spawnLayout: 'together',
     victoryMode: classic ? 'conquest' : survival ? 'regicide' : 'standard', maxPopulationCap: 200,
     diplomacyLocked: classic, seasonsEnabled: !classic,
+    treatyMinutes: friendly ? 8 : 0, autoShelterStart: friendly,
     startingAge: midgame ? 'feudal' : 'dark', fastForwardTicks: midgame ? MIDGAME_TICKS : 0, observerStart,
   };
   syncLegacy(next);
@@ -84,6 +88,9 @@ const difficulties: Record<AIDifficulty, { name: string; description: string }> 
   standard: { name: '标准', description: '兼顾经济发展与侦察。' },
   hard: { name: '困难', description: '加快升级，按战况转换兵种。' },
   grandmaster: { name: '宗师', description: '多线袭扰，频繁拉扯部队。' },
+};
+const playerRoles: Record<'manual' | AutopilotMode, string> = {
+  manual: '亲自统筹', military: '专注建城（军团副官守家）', economy: '专注打仗（内政副官管资源）', full: '全权托管',
 };
 const layouts: Record<SpawnLayout, { name: string; description: string }> = {
   together: { name: '同队同侧', description: '盟友相邻部署，便于协防与通商。' },
@@ -129,6 +136,7 @@ export function restoreSkirmishConfig(registry: ContentRegistry): SkirmishLaunch
   const sandbox = stored.lobbyMode === 'sandbox' || (oldConfig && (director || String(stored.matchFormat).startsWith('ffa')));
   const base: Omit<SkirmishLaunchConfig, 'seats'> = {
     ...restoreClassicMatchRules(stored),
+    ...(sandbox && stored.treatyMinutes === 8 && { treatyMinutes: 8 }),
     lobbyMode: sandbox ? 'sandbox' : 'classic',
     matchFormat: typeof stored.matchFormat === 'string' && Object.hasOwn(MATCH_FORMAT_LABELS, stored.matchFormat)
       ? stored.matchFormat : defaults.matchFormat,
@@ -146,6 +154,7 @@ export function restoreSkirmishConfig(registry: ContentRegistry): SkirmishLaunch
     diplomacyLocked: stored.diplomacyLocked === undefined ? !oldConfig && !sandbox : stored.diplomacyLocked === true,
     fastForwardTicks: sandbox && stored.fastForwardTicks === MIDGAME_TICKS ? MIDGAME_TICKS : 0,
     observerStart: sandbox && stored.observerStart === true,
+    autoShelterStart: sandbox && stored.autoShelterStart === true,
   };
   const seats = defaultLobbySeats(base).map((fallback, index): LobbySeatConfig => {
     const saved = Array.isArray(stored.seats) ? stored.seats[index] : undefined;
@@ -155,7 +164,9 @@ export function restoreSkirmishConfig(registry: ContentRegistry): SkirmishLaunch
       civId: validCiv(saved.civId) ? saved.civId : fallback.civId,
       team: team ?? fallback.team,
       difficulty: difficulty(saved.difficulty) ?? fallback.difficulty,
-      ...(sandbox && index === 0 && (saved.autopilot === true || base.observerStart) && { autopilot: true }),
+      ...(index === 0 && (saved.autopilot === true || base.observerStart) && {
+        autopilot: true, autopilotMode: base.observerStart ? 'full' : AutopilotModeSchema.safeParse(saved.autopilotMode).data ?? 'full',
+      }),
     };
   });
   // A valid match needs a rival. Preserve seat picks and restore the preset teams if needed.
@@ -171,19 +182,18 @@ export function describeSkirmish(registry: ContentRegistry, config: SkirmishLaun
   const match = config.seats.length === 2 ? `${name(config.playerCivId)} 对阵 ${name(config.enemyCivId)}` : name(config.playerCivId);
   const player = config.seats[0]!;
   return [MATCH_FORMAT_LABELS[config.matchFormat], match, level ? difficulties[level].name : 'AI 难度自定义',
-    config.observerStart ? '纯观战' : player.autopilot ? `已托管（${difficulties[player.difficulty].name}）` : '',
+    config.observerStart ? '纯观战' : player.autopilot ? playerRoles[player.autopilotMode ?? 'full'] : '',
     config.fastForwardTicks ? '快进 4 分钟' : '', config.diplomacyLocked ? '外交锁定' : '']
     .filter(Boolean).join(' · ');
 }
 
-export function renderDeployment(mode: LobbyMode): string {
+export function renderDeployment(): string {
   return `
     <fieldset class="lobby-field"><legend class="lobby-visually-hidden">参战席位</legend>
       <table class="lobby-seat-table">
         <thead><tr><th scope="col">席位</th><th scope="col">文明</th><th scope="col">队伍</th><th scope="col">难度</th></tr></thead>
         <tbody id="lobby-seats"></tbody>
       </table>
-      ${mode === 'sandbox' ? '<label class="lobby-toggle"><input type="checkbox" id="lobby-start-autopilot"> 我方开局即由 AI 托管</label>' : ''}
     </fieldset>
     <fieldset class="lobby-field"><legend>全体 AI 难度</legend>
       <div class="lobby-diff-row">${AIDifficultySchema.options.map(id =>
@@ -213,7 +223,6 @@ export function renderPlacementRules(): string {
 export class LobbyRoster {
   private readonly rows: HTMLElement;
   private readonly random: HTMLInputElement;
-  private readonly autopilot: HTMLInputElement | null;
   private previousPicks?: string[];
 
   constructor(
@@ -224,19 +233,16 @@ export class LobbyRoster {
   ) {
     this.rows = root.querySelector('#lobby-seats')!;
     this.random = root.querySelector('#lobby-random-civs')!;
-    this.autopilot = root.querySelector('#lobby-start-autopilot');
     this.rows.addEventListener('change', event => this.editSeat(event.target as HTMLSelectElement));
     this.random.addEventListener('change', () => this.randomizeCivs());
-    this.autopilot?.addEventListener('change', () => {
-      this.config.seats[0]!.autopilot = this.autopilot!.checked;
-      this.sync();
-    });
     const observer = root.querySelector<HTMLInputElement>('#lobby-observer-start');
     if (observer) {
       observer.checked = !!config.observerStart;
       observer.addEventListener('change', () => {
         config.observerStart = observer.checked;
-        config.seats[0]!.autopilot = observer.checked;
+        const player = config.seats[0]!;
+        player.autopilot = observer.checked;
+        delete player.autopilotMode;
         this.sync();
       });
     }
@@ -279,6 +285,13 @@ export class LobbyRoster {
   }
 
   private editSeat(select: HTMLSelectElement): void {
+    if (select.dataset.field === 'autopilotMode') {
+      const player = this.config.seats[0]!;
+      player.autopilot = select.value !== 'manual';
+      player.autopilotMode = AutopilotModeSchema.safeParse(select.value).data;
+      this.sync();
+      return;
+    }
     const row = select.closest<HTMLElement>('tr[data-seat]')!;
     const seat = this.config.seats[Number(row.dataset.seat)]!;
     if (select.dataset.field === 'civId') seat.civId = select.value;
@@ -316,7 +329,12 @@ export class LobbyRoster {
         <td><select data-field="civId" aria-label="${number} 号位文明">${civOptions}</select></td>
         <td><select data-field="team" aria-label="${number} 号位队伍">${teamOptions}</select></td>
         <td><select data-field="difficulty" aria-label="${number} 号位难度">${difficultyOptions}</select></td>
-      </tr>`;
+      </tr>${index === 0 ? `<tr class="lobby-player-role">
+        <th scope="row"><label for="lobby-player-role">扮演角色</label></th>
+        <td colspan="3"><select id="lobby-player-role" data-field="autopilotMode">
+          ${Object.entries(playerRoles).map(([role, label]) => `<option value="${role}">${label}</option>`).join('')}
+        </select></td>
+      </tr>` : ''}`;
     }).join('');
     this.syncLayout();
     this.sync();
@@ -334,11 +352,10 @@ export class LobbyRoster {
     syncLegacy(this.config);
     const seats = this.config.seats;
     this.random.checked = seats.every(seat => seat.civId === 'random');
-    if (this.autopilot) {
-      this.autopilot.checked = !!seats[0]!.autopilot;
-      this.autopilot.disabled = !!this.config.observerStart;
-    }
-    Array.from(this.rows.children).forEach((row, index) => {
+    const role = this.rows.querySelector<HTMLSelectElement>('#lobby-player-role')!;
+    role.value = seats[0]!.autopilot ? seats[0]!.autopilotMode ?? 'full' : 'manual';
+    role.disabled = !!this.config.observerStart;
+    this.rows.querySelectorAll('tr[data-seat]').forEach((row, index) => {
       const seat = seats[index]!;
       row.querySelector('[data-seat-role]')!.textContent = this.config.observerStart ? 'AI' : index === 0 ? '我方' : allied(seats, seat) ? '盟友' : '对手';
       row.querySelector<HTMLSelectElement>('[data-field="civId"]')!.value = seat.civId;

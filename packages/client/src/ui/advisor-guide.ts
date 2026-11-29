@@ -1,22 +1,16 @@
-import { FogState, MILLI_TILE, type RenderSnapshot } from '@empire/contracts';
+import { AGE_ORDER, FogState, MILLI_TILE, SIM_TPS, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { game } from '../app/game-state.js';
+import { counterBadge, visibleEnemyForce } from '../app/selection-tactics.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import { hudIcon } from './svg-icons.js';
 import './advisor-guide.css';
 
-const lessons = [
-  ['兴建帝国', '选中村民，右键资源开始采集。再从建造栏放下一座房屋或兵营，等它完工。'],
-  ['统御视角与编队', '空选时按住右键拖动镜头。也可选兵按 Ctrl+1 建队，或选中生产建筑按 G 后点地设置集结点。'],
-  ['时代跃迁', '选中城镇中心晋升封建时代。选定一条地标路线，再派村民完成地标。'],
-  ['战术攻防', '选陆军按住 Alt 拖动右键展开阵线，或切换战斗姿态。步弓手也可右键登上己方石墙。'],
-  ['决胜帝国', '派斥候探明神圣遗址，或点威望吊牌颁布敕令。率军攻取战局胜利也能完成此步。'],
-] as const;
 const preferenceKey = 'empire.advisor.dismissed';
 type PreferenceStore = Pick<Storage, 'getItem' | 'setItem'>;
 
 export class AdvisorProgress {
-  private readonly marks = lessons.map(() => false);
+  private readonly marks = Array<boolean>(5).fill(false);
   private readonly openingBuildings = new Set<number>();
   private readonly rallies = new Map<number, { x?: number; y?: number; target?: number }>();
   private gathered = false;
@@ -96,39 +90,135 @@ export class AdvisorProgress {
   }
 }
 
+export const cityTiers = ['村落', '商镇', '重镇', '帝都'] as const;
+export type AdvisorAction = 'shelter' | 'military' | 'economy';
+type Advice = { kind: 'counter' | 'population' | 'wood' | 'idle' | 'border' | 'age' | 'explore' | 'prosperity' | 'peace'; text: string };
+
+function readyAge(player: PlayerHudState, buildings: EntityRenderState[], registry: ContentRegistry): string | undefined {
+  const nextId = AGE_ORDER[AGE_ORDER.indexOf(player.age) + 1];
+  const next = nextId && registry.ages.get(nextId);
+  if (!next || (['food', 'wood', 'gold', 'stone'] as const).some(r => player.resources[r] < next.advanceCost[r])) return;
+  let town = false, castle = false, current = 0;
+  for (const b of buildings) {
+    if (b.productionQueue?.some(q => q.kind === 'age') || (b.landmarkAgeTarget && (b.constructionProgress ?? 1) < 1)) return;
+    if ((b.constructionProgress ?? 1) < 1) continue;
+    const def = registry.entities.get(b.defId);
+    town ||= !!def?.production?.canAdvanceAge;
+    if (def?.age === player.age) { current++; castle ||= def.tags.includes('castle'); }
+  }
+  if (town && (current >= next.requiredPreviousAgeBuildings || (player.age === 'castle' && castle))) return next.displayName;
+}
+
+export function diagnoseEmpire(snapshot: RenderSnapshot, playerId: number, registry: ContentRegistry, previousTier?: number): Advice[] {
+  const player = snapshot.players.find(p => p.playerId === playerId);
+  if (!player || player.defeated || playerId !== snapshot.viewerPlayerId) return [];
+  const advice: Advice[] = [];
+  const force = visibleEnemyForce(snapshot, registry.entities);
+  if (force) {
+    const responses = {
+      cavalry: force.armorClass === 'camel' ? '用专攻骆驼骑兵的部队迎敌，先把骑兵撤出接战线。' : '让长兵器步兵迎住冲锋，把弓手留在阵后。',
+      infantry: '用克步兵的远程部队隔着前排集火，别在窄口与他们挤作一团。',
+      archer: '让盾兵掩护推进，或用骑兵绕侧逼近弓手。',
+      siege: '派机动部队从侧面接近器械，先断掉攻城火力。',
+      ship: '从船坞补上克制敌舰的战船，渔船先避开交战水域。',
+    };
+    const measure = force.type === 'siege' ? '台' : force.type === 'ship' ? '艘' : '名';
+    let response = responses[force.type];
+    for (const e of snapshot.entities) {
+      if (e.ownerId !== playerId || e.kind !== 'unit' || e.hp <= 0 || e.action === 'dead') continue;
+      const def = registry.entities.get(e.defId);
+      if (def && counterBadge(def, force.type, force.armorClass)) {
+        response = `让现有的${def.displayName}迎战，其他部队护住它的侧翼。`;
+        break;
+      }
+    }
+    advice.push({ kind: 'counter', text: `已看见 ${force.count} ${measure}敌方${force.armorClass === 'camel' ? '骆驼骑兵' : force.label}。${response}` });
+  }
+  const room = player.populationCap - player.population;
+  if (room <= 2 && player.populationCap > 0) advice.push({ kind: 'population', text: `人口只余 ${Math.max(0, room)} 个位置，先让村民补一座民居。` });
+  const tier = player.prosperityTier ?? 0;
+  if (previousTier !== undefined && tier > previousTier) advice.push({ kind: 'prosperity', text: `城市已从${cityTiers[previousTier]}晋为${cityTiers[tier]}，市井比从前更繁盛了。` });
+  if (player.resources.wood < 50) advice.push({ kind: 'wood', text: '木材已不足 50。让村民到伐木场附近采木，给下一轮建设留些余量。' });
+  if (player.idleVillagerIds.length >= 3) advice.push({ kind: 'idle', text: `有 ${player.idleVillagerIds.length} 名村民在等差事。点顶栏的空闲村民，给他们分配最近的资源。` });
+  if (advice.length >= 2) return advice.slice(0, 2);
+  const own = snapshot.entities.filter(e => e.ownerId === playerId && e.hp > 0 && e.action !== 'dead');
+  const buildings = own.filter(e => e.kind === 'building');
+  const next = readyAge(player, buildings, registry);
+  if (next) advice.push({ kind: 'age', text: `晋升${next}的条件已齐。选中城镇中心，挑选适合眼下战局的路线。` });
+  if (advice.length < 2 && snapshot.tick >= SIM_TPS * 60) {
+    const home = buildings.find(b => registry.entities.get(b.defId)?.production?.canAdvanceAge && (b.constructionProgress ?? 1) >= 1);
+    if (home) {
+      const distance2 = (a: EntityRenderState, b: EntityRenderState) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+      let frontier = home;
+      for (const b of buildings) if (distance2(home, b) > distance2(home, frontier)) frontier = b;
+      const guard = own.some(e => e.kind === 'unit' && registry.entities.get(e.defId)?.tags.includes('military') &&
+        distance2(e, frontier) <= (9 * MILLI_TILE) ** 2);
+      if (!guard) advice.push({ kind: 'border', text: '外围缺少驻军。留一小队守住通往城镇的路口，村民遇袭也好退回来。' });
+    }
+  }
+  if (advice.length < 2) {
+    let dark = 0;
+    for (const tile of snapshot.fogGrid) {
+      if (tile === FogState.UNEXPLORED && ++dark > snapshot.fogGrid.length / 3) {
+        advice.push({ kind: 'explore', text: '地图还有大片空白。让斥候沿已探明的边缘绕一圈，找下一处资源或渡口。' });
+        break;
+      }
+    }
+  }
+  if (!advice.length) advice.push({ kind: 'peace', text: `眼下${cityTiers[tier]}运转平稳，可以从容安排下一轮生产。` });
+  return advice.slice(0, 2);
+}
+
 export class AdvisorGuide {
   private readonly progress: AdvisorProgress;
   private readonly root = document.createElement('aside');
   private readonly toggle: HTMLButtonElement;
   private readonly detail: HTMLElement;
-  private readonly title: HTMLElement;
-  private readonly instruction: HTMLElement;
-  private readonly tally: HTMLElement;
-  private readonly steps: HTMLElement[];
+  private readonly list: HTMLElement;
+  private readonly tierLabel: HTMLElement;
+  private readonly actions: HTMLButtonElement[];
+  private snapshot?: RenderSnapshot;
+  private lastRead = -Infinity;
+  private tier?: number;
+  private oldTier?: number;
+  private promotedTick = -Infinity;
+  private pressureTick = -Infinity;
   private available = false;
   private opened = false;
   private requested = false;
   private rendered = '';
 
-  constructor(private readonly state: typeof game, registry: ContentRegistry) {
+  constructor(private readonly state: typeof game, private readonly registry: ContentRegistry) {
     let store: Storage | null = null;
     try { store = window.localStorage; } catch { /* Private browsing may deny access. */ }
     this.progress = new AdvisorProgress(registry, store);
     this.root.id = 'advisor-guide';
     this.root.hidden = true;
-    this.root.setAttribute('aria-label', '帝国幕僚');
+    this.root.setAttribute('aria-label', '王室顾问');
     this.root.innerHTML = `<div class="advisor-bar"><button class="advisor-toggle" type="button" aria-controls="advisor-detail" aria-expanded="false">
-        ${hudIcon('archives')}<span>帝国幕僚</span><small></small><i aria-hidden="true"></i></button>
-        <button class="advisor-dismiss" type="button" aria-label="关闭帝国幕僚引导" title="关闭引导，可从 ? 帮助重新开启">×</button></div>
-      <section id="advisor-detail" hidden><div class="advisor-heading" aria-live="polite"></div>
-        <p></p><ol aria-label="五步上手">${lessons.map(([name]) => `<li aria-label="${name}" title="${name}"></li>`).join('')}</ol></section>`;
+        ${hudIcon('archives')}<span>王室顾问</span><small></small><i aria-hidden="true"></i></button>
+        <button class="advisor-dismiss" type="button" aria-label="关闭王室顾问" title="关闭顾问，可从 ? 帮助重新开启">×</button></div>
+      <section id="advisor-detail" hidden><ul aria-label="当下建议" aria-live="polite"></ul>
+        <div class="advisor-actions">
+          <button type="button" data-action="shelter" title="遇袭时村民就近避难">自动避难</button>
+          <button type="button" data-action="military" title="专注建城，让军团副官驻守主城周围">专注建城</button>
+          <button type="button" data-action="economy" title="专注打仗，由内政副官管理资源">专注打仗</button>
+        </div></section>`;
     this.toggle = this.root.querySelector('button')!;
     this.detail = this.root.querySelector('section')!;
-    this.title = this.root.querySelector('.advisor-heading')!;
-    this.instruction = this.root.querySelector('p')!;
-    this.tally = this.toggle.querySelector('small')!;
-    this.steps = [...this.detail.querySelectorAll('li')];
-    this.toggle.addEventListener('click', () => { this.opened = !this.opened; this.draw(); });
+    this.list = this.detail.querySelector('ul')!;
+    this.tierLabel = this.toggle.querySelector('small')!;
+    this.actions = [...this.detail.querySelectorAll('button')];
+    for (const button of this.actions) button.addEventListener('click', () => {
+      window.dispatchEvent(new CustomEvent<AdvisorAction>('empire:advisor-action', { detail: button.dataset.action as AdvisorAction }));
+    });
+    this.toggle.addEventListener('click', () => { this.opened = !this.opened; this.draw(true); });
+    window.addEventListener('empire:counter-pressure', event => {
+      const hit = (event as CustomEvent<{playerId: number; tick: number}>).detail;
+      if (!this.available || hit?.playerId !== this.state.localPlayerId) return;
+      this.pressureTick = hit.tick;
+      this.draw(true);
+    });
     this.root.querySelector('.advisor-dismiss')!.addEventListener('click', () => {
       this.progress.dismiss();
       this.opened = this.requested = false;
@@ -137,7 +227,6 @@ export class AdvisorGuide {
     });
     document.getElementById('hud')!.append(this.root);
     this.mountHelp();
-    this.watchPan();
   }
 
   private mountHelp(): void {
@@ -148,12 +237,12 @@ export class AdvisorGuide {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'advisor-help';
-      button.textContent = '开启帝国幕僚引导';
+      button.textContent = '开启王室顾问';
       button.addEventListener('click', () => {
         this.progress.reopen();
         this.opened = this.requested = true;
         dialog.close();
-        if (this.available) { this.root.hidden = false; this.draw(); this.toggle.focus({ preventScroll: true }); }
+        if (this.available) { this.root.hidden = false; this.draw(true); this.toggle.focus({ preventScroll: true }); }
       });
       book.append(button);
       return true;
@@ -165,63 +254,69 @@ export class AdvisorGuide {
     }
   }
 
-  private watchPan(): void {
-    const canvas = document.getElementById('game-canvas')!;
-    let drag: { id: number; px: number; py: number; x: number; z: number } | undefined;
-    canvas.addEventListener('pointerdown', e => {
-      const at = this.state.world?.cameraRig.target;
-      if (e.button === 2 && at && !this.root.hidden && !this.progress.completed[1]) {
-        drag = { id: e.pointerId, px: e.clientX, py: e.clientY, x: at.x, z: at.z };
-      }
-    });
-    canvas.addEventListener('pointercancel', () => { drag = undefined; });
-    window.addEventListener('pointerup', e => {
-      const start = drag;
-      if (!start || e.pointerId !== start.id || e.button !== 2) return;
-      drag = undefined;
-      if (Math.hypot(e.clientX - start.px, e.clientY - start.py) < 6) return;
-      queueMicrotask(() => {
-        const at = this.state.world?.cameraRig.target;
-        if (this.available && at && (at.x !== start.x || at.z !== start.z)) { this.progress.notePan(); this.draw(); }
-      });
-    });
-  }
-
   reset(): void {
     this.progress.reset();
     this.available = false;
     this.root.hidden = true;
     this.opened = this.requested;
     this.rendered = '';
+    this.snapshot = undefined;
+    this.tier = this.oldTier = undefined;
+    this.lastRead = this.promotedTick = this.pressureTick = -Infinity;
   }
 
   sync(snapshot: RenderSnapshot, regularMatch: boolean): void {
     const playerId = this.state.localPlayerId;
-    this.available = !this.state.readOnly && !this.state.matchEnded && snapshot.viewerPlayerId === playerId &&
-      !snapshot.players.some(p => p.playerId === playerId && (p.defeated || p.autopilotEnabled));
-    const visible = this.available && !this.progress.dismissed && (this.requested || (regularMatch && !navigator.webdriver));
+    this.snapshot = snapshot;
+    const player = snapshot.players.find(p => p.playerId === playerId);
+    this.available = !this.state.readOnly && !this.state.matchEnded && snapshot.viewerPlayerId === playerId && !!player && !player.defeated;
+    const visible = this.available && !this.progress.dismissed && (this.requested || regularMatch);
     if (this.root.hidden === visible) this.root.hidden = !visible;
-    if (!visible) return;
-    this.progress.update(snapshot, playerId, [...this.state.controlGroups.values()].some(ids => ids.length > 0));
-    this.draw();
+    if (!visible || !player) return;
+    const tier = player.prosperityTier ?? 0;
+    const changed = tier !== this.tier;
+    if (changed) {
+      this.oldTier = this.tier;
+      this.tier = tier;
+      this.promotedTick = snapshot.tick;
+      this.tierLabel.textContent = cityTiers[tier]!;
+    }
+    this.draw(changed);
   }
 
-  private draw(): void {
-    const marks = this.progress.completed;
-    const key = marks.join('') + this.opened;
+  private draw(force = false): void {
+    if (force) {
+      this.toggle.setAttribute('aria-expanded', String(this.opened));
+      this.detail.hidden = !this.opened;
+    }
+    const snapshot = this.snapshot;
+    if (!snapshot || !this.opened || this.root.hidden || (!force && snapshot.tick - this.lastRead < SIM_TPS)) return;
+    this.lastRead = snapshot.tick;
+    const player = snapshot.players.find(p => p.playerId === this.state.localPlayerId);
+    if (!player) return;
+    const advice = diagnoseEmpire(snapshot, player.playerId, this.registry,
+      snapshot.tick - this.promotedTick < SIM_TPS * 12 ? this.oldTier : undefined);
+    if (snapshot.tick - this.pressureTick < SIM_TPS * 8) {
+      const specific = advice.find(a => a.kind === 'counter');
+      const pressure = specific ? `前线接连吃了克制打击。${specific.text}` : '前线接连吃了克制打击。先把受创部队拉开，再让援军接战。';
+      if (specific) specific.text = pressure;
+      else advice.unshift({ kind: 'counter', text: pressure });
+    }
+    for (const button of this.actions) {
+      const action = button.dataset.action;
+      const active = action === 'shelter' ? !!player.autoShelterVillagers : !!player.autopilotEnabled && player.autopilotMode === action &&
+        (action !== 'military' || player.campaignDirective?.kind === 'defend_zone');
+      button.setAttribute('aria-pressed', String(active));
+      button.disabled = active || (action !== 'shelter' && this.state.multiplayer);
+    }
+    const messages = advice.slice(0, 2).map(a => a.text);
+    const key = messages.join('\n');
     if (this.rendered === key) return;
     this.rendered = key;
-    const next = marks.indexOf(false);
-    this.toggle.setAttribute('aria-expanded', String(this.opened));
-    this.detail.hidden = !this.opened;
-    this.tally.textContent = `${marks.filter(Boolean).length}/5`;
-    this.title.textContent = next < 0 ? '五项训练已完成' : lessons[next]![0];
-    this.instruction.hidden = next < 0;
-    this.instruction.textContent = next < 0 ? '' : lessons[next]![1];
-    this.steps.forEach((item, i) => {
-      item.dataset.state = marks[i] ? 'done' : i === next ? 'current' : 'pending';
-      item.textContent = marks[i] ? '✓' : String(i + 1);
-      item.setAttribute('aria-label', `${lessons[i]![0]}，${marks[i] ? '已完成' : i === next ? '进行中' : '待完成'}`);
-    });
+    this.list.replaceChildren(...messages.map(message => {
+      const item = document.createElement('li');
+      item.textContent = message;
+      return item;
+    }));
   }
 }

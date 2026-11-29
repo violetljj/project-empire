@@ -294,7 +294,7 @@ export class SnapshotAudio {
       if (!visible(snapshot, event)) continue;
       if (event.type === 'tactical_callout') {
         const cue = camera && spatialOf(camera, event, this.spatial);
-        if (cue) this.sound.playTacticalCallout(event.kind, cue.pan, cue.gain);
+        if (cue) this.sound.playTacticalCallout(event.kind === 'counter' ? 'stakes' : event.kind, cue.pan, cue.gain);
         if (camera && event.kind === 'ambush') ambush = false;
         continue;
       }

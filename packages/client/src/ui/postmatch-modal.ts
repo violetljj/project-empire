@@ -42,6 +42,7 @@ export class PostmatchModal {
     onHome: () => void,
     onSaveReplay?: (download: boolean) => void,
     onStay?: () => void,
+    private readonly onContinue?: () => void,
   ) {
     this.root.innerHTML = `
       <section class="campaign-book postmatch-book">
@@ -101,11 +102,13 @@ export class PostmatchModal {
         <p class="postmatch-save-status" role="status"></p>
         <footer class="postmatch-actions">
           <button type="button" data-home>返回主页</button><button type="button" data-watch>留场观战</button>
+          <button type="button" data-continue-sandbox hidden>继续经营帝国</button>
           ${onSaveReplay ? '<button type="button" data-save-replay>保存录像</button><button type="button" data-download-replay>保存并下载</button>' : ''}
           <button type="button" data-rematch>再来一局</button>
         </footer>
       </section>`;
     this.root.querySelector('[data-watch]')!.addEventListener('click', () => { this.hide(); onStay?.(); });
+    this.root.querySelector('[data-continue-sandbox]')!.addEventListener('click', () => this.onContinue?.());
     this.root.querySelector('[data-home]')!.addEventListener('click', () => { this.hide(); onHome(); });
     this.root.querySelector('[data-rematch]')!.addEventListener('click', () => { this.hide(); onRematch(); });
     const save = (download: boolean) => {
@@ -149,6 +152,8 @@ export class PostmatchModal {
     const viewer = snapshot.players.find(p => p.playerId === snapshot.viewerPlayerId)
       ?? snapshot.players.find(p => p.playerId === game.localPlayerId);
     if (!viewer) return;
+    this.root.querySelector<HTMLButtonElement>('[data-continue-sandbox]')!.hidden =
+      !this.onContinue || !game.canContinueSandbox();
     const winner = snapshot.players.find(p => !p.defeated && p.team === event.winnerTeam);
     // In conquest and timed victories the simulation also keeps cross-team allied winners alive.
     const won = !viewer.defeated && (viewer.team === event.winnerTeam || !!(winner &&

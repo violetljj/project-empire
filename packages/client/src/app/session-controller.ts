@@ -129,7 +129,7 @@ export class SessionController {
     game.readOnly = true;
     postToWorker({ type: 'set_viewer', playerId: -1 });
     this.syncObserver();
-  });
+  }, () => this.continueSandbox());
 
   readonly lobbyModal = new SkirmishLobbyModal(registry, this.currentMatchConfig,
     cfg => this.startMatch(cfg), civId => this.techTreeModal.inspect(civId));
@@ -388,8 +388,12 @@ export class SessionController {
 
   takeoverSeat(playerId: number): void {
     const snapshot = game.latestSnapshot;
-    if (!snapshot || snapshot.viewerPlayerId !== playerId || game.multiplayer || this.playback || game.matchEnded) return;
+    if (!snapshot || snapshot.viewerPlayerId !== playerId || game.multiplayer || this.playback || game.matchEnded || game.sandboxContinued) return;
     if (snapshot.players.some(p => p.playerId === playerId && !p.defeated)) postToWorker({ type: 'takeover_seat', playerId });
+  }
+
+  continueSandbox(): void {
+    if (!this.playback && game.canContinueSandbox()) postToWorker({ type: 'continue_sandbox' });
   }
 
   private syncObserver(): void {
@@ -397,13 +401,13 @@ export class SessionController {
     const local = snapshot?.players.find(p => p.playerId === game.localPlayerId);
     const viewable = game.readOnly || !!local?.autopilotEnabled || !!local?.defeated;
     const visible = !!snapshot && !game.multiplayer && !this.atHome && viewable;
-    const releaseAvailable = !!local && !local.defeated && !this.atHome && !game.multiplayer &&
-      !this.playback && !game.matchEnded && !game.readOnly;
+    const canChangeSeat = !this.playback && !game.matchEnded && !game.sandboxContinued;
+    const releaseAvailable = !!local && !local.defeated && !this.atHome && !game.multiplayer && canChangeSeat && !game.readOnly;
     this.observer.sync(snapshot, {
       visible,
       viewable,
       releaseAvailable,
-      takeoverAvailable: visible && !this.playback && !game.matchEnded,
+      takeoverAvailable: visible && canChangeSeat,
       replay: this.playback && { ...this.playback, playing: this.currentSpeed > 0 },
     });
     this.scoreboard.setSuppressed(visible);
@@ -436,6 +440,7 @@ export class SessionController {
     this.audio.resetCombat();
     game.readOnly = false;
     game.matchEnded = false;
+    game.sandboxContinued = false;
     game.worker?.terminate();
     game.worker = null;
     game.selectedIds.clear();
@@ -614,6 +619,14 @@ export class SessionController {
           break;
         }
         case 'snapshot':
+          if (msg.sandboxContinued && game.matchEnded) {
+            game.continueSandbox();
+            this.postmatchModal.hide();
+            this.displaySpeed(1);
+            document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = false;
+            invalidateCommands();
+            showToast('战事已定，继续经营你的帝国');
+          }
           if (msg.takenOverSeat !== undefined) confirmedSeat = msg.takenOverSeat;
           if (msg.releasedToObserver) confirmedSeat = -1;
           return frames.receive(msg);
@@ -639,7 +652,7 @@ export class SessionController {
     if (this.playback) return;
     const result = snapshot.events.find(e => e.type === 'game_over');
     if (!result && !game.matchEnded && !this.atHome) this.underAttack.receive(snapshot);
-    if (!result || game.matchEnded) return;
+    if (!result || game.matchEnded || game.sandboxContinued) return;
     game.matchEnded = true;
     this.underAttack.reset();
     document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = true;

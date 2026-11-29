@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FogState, MILLI_TILE, type MapDocument, type RenderSnapshot } from '@empire/contracts';
+import { FogState, MILLI_TILE, SIM_TPS, type MapDocument, type RenderSnapshot } from '@empire/contracts';
 import type { IsometricCameraRig } from './camera-rig.js';
 import type { TerrainRig } from './terrain-builder.js';
 import type { VfxSystem } from './vfx-system.js';
@@ -7,7 +7,7 @@ import type { VfxSystem } from './vfx-system.js';
 const SLOTS = 32, LIFE = 25;
 const callouts = {
   ambush: ['伏击!', '#c8ea98'], charge: ['冲锋!', '#ff994d'], brace: ['拒马!', '#a7d8ee'],
-  stakes: ['反骑!', '#ffcb65'], wall_breach: ['城墙破口!', '#ff7863'],
+  stakes: ['反骑!', '#ffcb65'], wall_breach: ['城墙破口!', '#ff7863'], counter: ['克制!', '#ffd97a'],
 } as const;
 
 /** Each instance follows the same three-by-three patch of triangles as the terrain.
@@ -111,6 +111,9 @@ export class CombatJuice {
   private realTime = 0;
   private eventTick = -1;
   private lastTick = -1;
+  private viewer?: number;
+  private recentCounter?: { tick: number; x: number; y: number };
+  private lastCounterHint = -Infinity;
   private shakeAge = 0;
   private amplitude = 0;
   private duration = .18;
@@ -153,13 +156,17 @@ export class CombatJuice {
   }
 
   sync(snapshot: RenderSnapshot): void {
-    if (this.lastTick === snapshot.tick) return;
-    if (snapshot.tick < this.lastTick) {
+    const newView = this.viewer !== snapshot.viewerPlayerId;
+    if (this.lastTick === snapshot.tick && !newView) return;
+    if (snapshot.tick < this.lastTick || newView) {
       this.pool.clear(); this.lastLabel.clear(); this.eventTick = -1;
       this.amplitude = 0; this.camera.setImpactOffset(0, 0);
+      this.recentCounter = undefined;
+      this.lastCounterHint = -Infinity;
     }
     // A new observer or a rewind can carry historical events; only the arrival tick belongs to this view.
-    const earliest = this.lastTick < 0 || snapshot.tick < this.lastTick ? snapshot.tick - 1 : this.lastTick;
+    const earliest = newView || this.lastTick < 0 || snapshot.tick < this.lastTick ? snapshot.tick - 1 : this.lastTick;
+    this.viewer = snapshot.viewerPlayerId;
     this.lastTick = snapshot.tick;
     let latest = this.eventTick;
     for (const event of snapshot.events) {
@@ -168,6 +175,7 @@ export class CombatJuice {
       const x = event.x / MILLI_TILE, z = event.y / MILLI_TILE;
       const tile = Math.floor(z) * this.map.width + Math.floor(x);
       if (snapshot.fogGrid[tile] !== FogState.VISIBLE) continue;
+      if (event.kind === 'counter') this.observeCounter(snapshot, event);
       const y = this.terrain.getHeightAtWorld(x, z), shown = this.inView(x, y, z);
       if (event.kind === 'wall_breach') {
         this.stamp(x, z, .92);
@@ -181,6 +189,25 @@ export class CombatJuice {
       this.vfx.spawnFloatingLabel(x, y + (event.kind === 'wall_breach' ? 1.6 : 1.15), z, text, ink);
     }
     this.eventTick = latest;
+  }
+
+  private observeCounter(snapshot: RenderSnapshot, hit: { tick: number; x: number; y: number }): void {
+    const playerId = snapshot.viewerPlayerId;
+    if (playerId < 0 || this.realTime - this.lastCounterHint < 15) return;
+    // The callout carries impact coordinates, not an attacker or victim ID.
+    // Match the actual target tile position or its simultaneous attack alert.
+    const alert = snapshot.events.find(e => e.type === 'under_attack' && e.playerId === playerId &&
+      e.tick === hit.tick && e.x === hit.x && e.y === hit.y);
+    const ownUnit = snapshot.entities.some(unit => unit.ownerId === playerId && unit.kind === 'unit' &&
+      ((unit.x === hit.x && unit.y === hit.y) || (alert?.type === 'under_attack' && unit.id === alert.entityId)));
+    if (!ownUnit) return;
+    const prior = this.recentCounter;
+    this.recentCounter = hit;
+    if (!prior || hit.tick - prior.tick > 6 * SIM_TPS ||
+        (hit.x - prior.x) ** 2 + (hit.y - prior.y) ** 2 > (8 * MILLI_TILE) ** 2) return;
+    this.recentCounter = undefined;
+    this.lastCounterHint = this.realTime;
+    window.dispatchEvent(new CustomEvent('empire:counter-pressure', { detail: { playerId, tick: hit.tick, x: hit.x, y: hit.y } }));
   }
 
   frame(dt: number, gameDt: number): void {

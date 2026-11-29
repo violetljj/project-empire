@@ -130,6 +130,7 @@ export const PlayerHudStateSchema = z.object({
   defeated: z.boolean(),
   diplomacy: z.record(z.string(), DiplomaticStanceSchema).optional(),
   autoReseedFarms: z.boolean().optional(),
+  autoShelterVillagers: z.boolean().optional(),
   autopilotEnabled: z.boolean().optional(),
   autopilotDifficulty: z.enum(['casual', 'standard', 'hard', 'grandmaster']).optional(),
   autopilotMode: AutopilotModeSchema.optional(),
@@ -331,7 +332,7 @@ export const SimEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('tactical_callout'),
     tick: z.number().int(),
-    kind: z.enum(['ambush', 'charge', 'brace', 'stakes', 'wall_breach']),
+    kind: z.enum(['ambush', 'charge', 'brace', 'stakes', 'wall_breach', 'counter']),
     x: z.number().int(),
     y: z.number().int(),
     value: z.number().int().optional(),
