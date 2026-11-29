@@ -18,8 +18,13 @@ export class SnapshotVisualIndex {
 
   update(snapshot: RenderSnapshot, registry: ContentRegistry, changes?: SnapshotEntityChanges): boolean {
     this.generation++;
-    const paletteChanged = snapshot.players.length !== this.players.size ||
-      snapshot.players.some(p => this.players.get(p.playerId)?.colorIndex !== p.colorIndex);
+    const playerVisualsChanged = snapshot.players.length !== this.players.size || snapshot.players.some(p => {
+      const prior = this.players.get(p.playerId);
+      return !prior || prior.colorIndex !== p.colorIndex || prior.age !== p.age ||
+        (prior.researchedTechIds !== p.researchedTechIds &&
+          (prior.researchedTechIds.length !== p.researchedTechIds.length ||
+           prior.researchedTechIds.some((id, i) => id !== p.researchedTechIds[i])));
+    });
     this.players.clear();
     this.exits.clear();
     this.impacts.length = 0;
@@ -36,7 +41,7 @@ export class SnapshotVisualIndex {
     for (const event of snapshot.events) {
       if (event.type === 'entity_died' || event.type === 'resource_depleted') this.exits.set(event.entityId, event.type);
     }
-    return paletteChanged;
+    return playerVisualsChanged;
   }
 
   private remove(id: EntityId, width: number): void {
@@ -53,8 +58,13 @@ export class SnapshotVisualIndex {
   private upsert(entity: EntityRenderState, registry: ContentRegistry, width: number): void {
     const { id, kind, defId } = entity;
     const prior = this.entities.get(id);
+    const actor = this.actors.has(id);
+    if (prior && actor && prior.kind === kind && prior.defId === defId) {
+      this.entities.set(id, entity);
+      return;
+    }
     const tile = tileOf(entity, width);
-    if (!prior || prior.defId !== defId || prior.kind !== kind || !this.actors.has(id) && tileOf(prior, width) !== tile) {
+    if (!prior || prior.defId !== defId || prior.kind !== kind || tileOf(prior, width) !== tile) {
       this.remove(id, width);
       const tags = registry.entities.get(defId)?.tags;
       if (kind === 'unit' || tags?.some(tag => tag === 'herdable' || tag === 'huntable' || tag === 'predator' || tag === 'wildlife')) {
@@ -71,9 +81,13 @@ export class SnapshotVisualIndex {
     else this.markets.delete(id);
   }
 
-  addFogChanges(ids: Set<EntityId>, previous: Uint8Array, current: Uint8Array): void {
+  addFogChanges(ids: Set<EntityId>, previous: Uint8Array, current: Uint8Array, width: number): void {
     for (const [tile, occupants] of this.staticTiles) {
       if (previous[tile] !== current[tile]) for (const id of occupants) ids.add(id);
+    }
+    for (const id of this.actors) {
+      const tile = tileOf(this.entities.get(id)!, width);
+      if (previous[tile] !== current[tile]) ids.add(id);
     }
   }
 

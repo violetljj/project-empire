@@ -2,41 +2,13 @@ import * as THREE from 'three';
 import { isModelMesh } from '../assets/model-nodes.js';
 import type { PlacementRule } from './build-placement.js';
 import { dockDeckLevel, fitBuildingFootprint } from './building-footprint.js';
+import { FoundationGroundBatch } from './scenery-grounding.js';
 import { FoundationSediment } from './foundation-sediment.js';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
 import type { EntityRenderState } from '@empire/contracts';
 import type { FogSubject, SceneryFog } from './scenery-fog.js';
 import type { TerrainRig } from './terrain-builder.js';
 import { townYardStyle, type TownYardStyle } from './ground-wear.js';
-
-// Four staggered courses of dressed fieldstone. Mortar and chipped edges also
-// drive the bump map, so the joints pick up the same sunlight as the stonework.
-function masonryTexture(): THREE.DataTexture {
-  const width = 128, height = 64;
-  const pixels = new Uint8Array(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    const row = Math.floor(y / 16);
-    for (let x = 0; x < width; x++) {
-      const u = (x + (row % 2) * 16 + 1.2 * Math.sin(y * Math.PI / 8)) / 32;
-      const v = (y + 0.7 * Math.sin(x * Math.PI / 16)) / 16;
-      const stone = Math.floor(u) % 4;
-      const grain = ((Math.imul(x + 17, 757) ^ Math.imul(y + x * y, 113)) & 15) / 15;
-      const joint = Math.min(32 * Math.abs(u - Math.round(u)), 16 * Math.abs(v - Math.round(v)));
-      const face = THREE.MathUtils.smoothstep(joint + grain * 0.7, 0.5, 2.3);
-      const shade = 56 + face * (24 + ((stone * 71 + row * 19) % 29)) + grain * 7;
-      const i = (y * width + x) * 4;
-      pixels.set([shade + 5, shade + 3, shade - 3, 255], i);
-    }
-  }
-  const texture = new THREE.DataTexture(pixels, width, height);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
-}
 
 const fittedFields = new WeakMap<THREE.Group, THREE.BufferGeometry[]>();
 export function releaseFieldGeometry(model: THREE.Group): void {
@@ -124,7 +96,7 @@ function conformFootprint(root: THREE.Group, model: THREE.Group, width: number, 
   fittedFields.set(model, owned);
 }
 
-/** Shared per battlefield. Cache UVs by footprint and course count, never by world position. */
+/** World-space contact bounds, also consumed by the shared ground-wear decal. */
 export interface BuildingBase {
   x: number; z: number; halfX: number; halfZ: number; blend: boolean; platformY?: number;
   yardStyle?: TownYardStyle;
@@ -188,13 +160,69 @@ class FootProfile {
       half.push(p);
     };
     for (const p of this.columns) if (p.y <= cut) { push(lower,p,1); push(upper,p,-1); }
-    const result = lower.concat(upper.slice(1,-1));
+    const result = lower.concat(upper.slice(1,-1).reverse());
     this.outlines.set(lo,result);
     return result;
   }
 }
 
+const villagePads = new Set(['house', 'market', 'mill', 'barracks', 'blacksmith']);
+
+// Bound the fill mesh even for round monuments with hundreds of contact columns.
+// Preserve the extremities, then sample long straight runs against the terrain.
+function skirtOutline(outline: THREE.Vector3[], transform: THREE.Matrix4): THREE.Vector3[] {
+  let ring = outline;
+  if (ring.length > 16) {
+    const corners = new Set<THREE.Vector3>();
+    for (let step = 0; step < 16; step++) {
+      const angle = step * Math.PI / 8, dx = Math.cos(angle), dz = Math.sin(angle);
+      let farthest = outline[0]!;
+      for (const p of outline)
+        if (p.x*dx + p.z*dz > farthest.x*dx + farthest.z*dz) farthest = p;
+      corners.add(farthest);
+    }
+    ring = outline.filter(p => corners.has(p));
+  }
+  return ring.map(p => p.clone().applyMatrix4(transform));
+}
+
+function slopeToes(outline: THREE.Vector3[], base: BuildingBase, floor: number, terrain: TerrainRig): THREE.Matrix4[] {
+  const lip: THREE.Vector3[] = [], foot: THREE.Vector3[] = [];
+  const exposed: boolean[] = [];
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i]!, b = outline[(i+1) % outline.length]!;
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x-a.x, b.z-a.z) / .72));
+    for (let j = 0; j < steps; j++) {
+      const x = THREE.MathUtils.lerp(a.x,b.x,j/steps), z = THREE.MathUtils.lerp(a.z,b.z,j/steps);
+      const clearance = floor - terrain.getHeightAtWorld(x,z);
+      const dx = x-base.x, dz = z-base.z, radial = Math.max(.01, Math.hypot(dx,dz));
+      const outward = THREE.MathUtils.clamp(clearance * 1.24, 0, .74) / radial;
+      const toeX = x + dx*outward, toeZ = z + dz*outward;
+      // A buried lip joins the model, a splayed toe disappears under the actual soil.
+      lip.push(new THREE.Vector3(x - .016*dx/radial, floor+.012, z - .016*dz/radial));
+      foot.push(new THREE.Vector3(toeX, Math.min(floor, terrain.getHeightAtWorld(toeX,toeZ))-.024, toeZ));
+      exposed.push(clearance > .045);
+    }
+  }
+  const triangles: THREE.Matrix4[] = [];
+  const ab = new THREE.Vector3(), ac = new THREE.Vector3(), normal = new THREE.Vector3();
+  function face(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3): void {
+    ab.subVectors(b,a); ac.subVectors(c,a);
+    normal.crossVectors(ac,ab);
+    if (normal.lengthSq() > 1e-12)
+      triangles.push(new THREE.Matrix4().makeBasis(ab,normal.normalize(),ac).setPosition(a));
+  }
+  for (let i = 0; i < lip.length; i++) {
+    const j = (i+1) % lip.length;
+    if (!exposed[i] && !exposed[j]) continue;
+    face(lip[i]!,lip[j]!,foot[j]!);
+    face(lip[i]!,foot[j]!,foot[i]!);
+  }
+  return triangles;
+}
+
 export class BuildingFoundations {
+  private readonly ground = new FoundationGroundBatch();
   private readonly sediment = new FoundationSediment();
   private readonly feet = new Map<string, FootProfile>();
   private readonly footPoint = new THREE.Vector3();
@@ -202,9 +230,10 @@ export class BuildingFoundations {
 
   prewarm(fog: SceneryFog, terrain: TerrainRig, compile: (model: THREE.Object3D, clipped: boolean) => void): void {
     this.sediment.prewarm(fog, terrain, compile);
+    this.ground.prewarm(fog, this.sediment.groundBed(terrain), compile);
   }
 
-  private measureFoot(model: THREE.Group, base: BuildingBase, floor: number): void {
+  private measureFoot(model: THREE.Group, base: BuildingBase, floor: number): THREE.Vector3[] {
     model.updateWorldMatrix(true, false);
     const id: string | undefined = model.userData.assetModelId;
     const matrix = model.matrixWorld, m = matrix.elements;
@@ -216,80 +245,78 @@ export class BuildingFoundations {
       if (id) this.feet.set(id, profile);
     }
     const foot = this.footBounds.makeEmpty();
-    for (const p of profile.outline(cut))
+    const outline = profile.outline(cut);
+    for (const p of outline)
       foot.expandByPoint(this.footPoint.copy(p).applyMatrix4(matrix));
-    if (foot.max.x-foot.min.x < .1 || foot.max.z-foot.min.z < .1) return;
+    if (foot.max.x-foot.min.x < .1 || foot.max.z-foot.min.z < .1) return [];
     base.x = (foot.min.x+foot.max.x)/2; base.z = (foot.min.z+foot.max.z)/2;
     base.halfX = (foot.max.x-foot.min.x)/2; base.halfZ = (foot.max.z-foot.min.z)/2;
+    return outline;
   }
 
   blend(fog: FogSubject, base: BuildingBase, floor: number, terrain: TerrainRig): void {
     if (base.blend) this.sediment.apply(fog, floor, terrain);
   }
 
-  release(fog: FogSubject): void { this.sediment.release(fog); }
-  private readonly texture = masonryTexture();
-  private readonly stone = new THREE.MeshStandardMaterial({
-    map: this.texture, bumpMap: this.texture, bumpScale: 0.014, roughness: 0.96,
-  });
-  private readonly coping = new THREE.MeshStandardMaterial({ color: 0x5f584d, roughness: 0.95 });
-  private readonly walls = new Map<string, THREE.BoxGeometry>();
-
-  private wallBox(width: number, depth: number, courses: number): THREE.BoxGeometry {
-    const key = [width, depth, courses].join('/');
-    let box = this.walls.get(key);
-    if (box) return box;
-    box = new THREE.BoxGeometry();
-    const uv = box.getAttribute('uv'), normals = box.getAttribute('normal');
-    for (let i = 0; i < uv.count; i++) {
-      const side = normals.getX(i) !== 0 ? depth : width;
-      uv.setXY(i, uv.getX(i) * side / 1.75, uv.getY(i) * courses / 4);
-    }
-    this.walls.set(key, box);
-    return box;
+  release(fog: FogSubject): void {
+    if (fog.root.parent) this.ground.remove(fog.root.parent);
+    this.sediment.release(fog);
   }
 
   place(e: EntityRenderState, root: THREE.Group, model: THREE.Group, marks: THREE.Group, terrain: TerrainRig, rule?: PlacementRule) {
     const width = e.footprintTilesX ?? 2, depth = e.footprintTilesY ?? 2;
     const { x, z } = root.position;
     const coastal = rule === 'coastal';
-    const followsSlope = e.defId === 'farm' || e.defId === 'field_stakes';
-    const base: BuildingBase = { x, z, halfX: width / 2, halfZ: depth / 2, blend: !coastal && !followsSlope,
-      yardStyle: townYardStyle(e.defId), groundScorch: 0 };
+    const field = e.defId === 'farm' || e.defId === 'field_stakes';
+    const wall = e.defId.endsWith('_wall'), gate = e.defId.endsWith('_gate');
+    const yaw = width === depth ? e.facingMilliDeg : THREE.MathUtils.radToDeg(model.rotation.y)*1000;
+    const base: BuildingBase = { x, z, halfX: width/2, halfZ: depth/2, blend: !coastal && !field,
+      yardStyle: townYardStyle(e.defId, yaw), groundScorch: 0 };
     buildingBases.set(root, base);
-    const height = fitBuildingFootprint(root, width, depth, followsSlope, terrain, coastal ? dockDeckLevel(model) : undefined);
     marks.quaternion.identity();
-    marks.position.set(0, 0.034, 0);
-    if (followsSlope) {
-      conformFootprint(root, model, width, depth, terrain);
+    marks.position.set(0,.034,0);
+    if (field || coastal) {
+      fitBuildingFootprint(root, width, depth, field, terrain, coastal ? dockDeckLevel(model) : undefined);
+      if (field) conformFootprint(root,model,width,depth,terrain);
       return { group: model, base };
     }
 
-    if (!height) {
-      if (base.blend) this.measureFoot(model, base, root.position.y);
-      return { group: model, base };
+    // Quarter-turn actors settle to their commanded heading in LivingMotion.sync.
+    // Measure them in that pose while preserving oblique authored transforms and gate assembly.
+    if (!gate && (width === depth || wall) && Math.abs(Math.sin(2*model.rotation.y)) < 1e-6)
+      model.rotation.y = THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
+    const outline = this.measureFoot(model,base,root.position.y);
+    let low = Infinity, high = -Infinity;
+    const sample = (px: number, pz: number) => {
+      const h = terrain.getHeightAtWorld(px,pz);
+      low = Math.min(low,h); high = Math.max(high,h);
+    };
+    const left = base.x-base.halfX, right = base.x+base.halfX;
+    const back = base.z-base.halfZ, front = base.z+base.halfZ;
+    // Include interior ridges even on a 7x7 monument and narrow runs between grid vertices.
+    for (const px of [left,base.x,right]) for (const pz of [back,base.z,front]) sample(px,pz);
+    for (let iz = Math.ceil(back); iz < front; iz++)
+      for (let ix = Math.ceil(left); ix < right; ix++) sample(ix,iz);
+    const pad = villagePads.has(e.defId), relief = high-low;
+    const embed = pad ? .085 : .03;
+    const cut = Math.min(wall || gate ? .14 : .38,relief*.72);
+    root.position.y = high - embed - cut;
+    marks.position.y += embed + cut - .03;
+
+    let skirt: THREE.Matrix4[] = [];
+    if (!gate && root.position.y-low > .045) {
+      const ring = outline.length >= 3 ? skirtOutline(outline,model.matrixWorld) :
+        [new THREE.Vector3(left,0,back), new THREE.Vector3(right,0,back),
+         new THREE.Vector3(right,0,front), new THREE.Vector3(left,0,front)];
+      skirt = slopeToes(ring,base,root.position.y,terrain);
     }
-    const capHeight = 0.045, wallHeight = height - capHeight;
-    const box = this.wallBox(width, depth, Math.max(1, Math.round(wallHeight / 0.18)));
-    const wall = new THREE.Mesh(box, this.stone);
-    wall.scale.set(width, wallHeight, depth);
-    wall.position.y = -capHeight - wallHeight / 2 - 0.010;
-    const cap = new THREE.Mesh(box, this.coping);
-    cap.scale.set(width + 0.03, capHeight, depth + 0.03);
-    cap.position.y = -capHeight / 2 - 0.010;
-    wall.castShadow = wall.receiveShadow = cap.castShadow = cap.receiveShadow = true;
-    const assembly = new THREE.Group();
-    assembly.add(model, wall, cap);
-    root.add(assembly);
-    base.halfX = cap.scale.x / 2;
-    base.halfZ = cap.scale.z / 2;
-    return { group: assembly, base };
+    if (pad || wall || skirt.length) this.ground.add(root, base, terrain, wall, skirt, pad || wall);
+    return { group: model, base };
   }
 
   dispose(): void {
+    this.ground.dispose();
     this.sediment.dispose();
     this.feet.clear();
-    for (const resource of [this.stone, this.coping, this.texture, ...this.walls.values()]) resource.dispose();
-    this.walls.clear();
   }
 }

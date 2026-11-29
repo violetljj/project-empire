@@ -1,17 +1,24 @@
 import * as THREE from 'three';
 
-/** Four atlas stamps and a soft working yard. Zero selects the ordinary soil apron. */
-export type TownYardStyle = 0 | 1 | 2 | 3 | 4 | 5;
+/** The merged apron carries the stamp and its quarter turn in one float (turn * 8 + stamp). */
+export type TownYardStyle = number;
 
-export function townYardStyle(defId: string): TownYardStyle {
+function yardStamp(defId: string): number {
   switch (defId) {
     case 'town_center': return 1;
     case 'market': case 'caravanserai_palace': case 'neutral_market': case 'trade_waystation': return 2;
     case 'barracks': case 'mead_hall': return 3;
     case 'castle': return 4;
-    case 'house': case 'mill': case 'lumber_camp': return 5;
+    case 'house': case 'mill': case 'lumber_camp': case 'blacksmith': return 5;
+    case 'stone_wall': case 'palisade_wall': return 6;
     default: return 0;
   }
+}
+
+export function townYardStyle(defId: string, facingMilliDeg = 0): TownYardStyle {
+  const stamp = yardStamp(defId);
+  return stamp === 0 || stamp === 6 ? stamp
+    : stamp + 8 * THREE.MathUtils.euclideanModulo(Math.round(facingMilliDeg / 90_000), 4);
 }
 
 const tile = 128, size = tile * 2;
@@ -80,25 +87,29 @@ function paintYard(pixels: Uint8Array, style: number): void {
 
   for (side = 0; side < 4; side++) {
     const gate = (random() - .5) * 24;
-    if (style === 1) {
+    // Small patches of loam and washed-out gravel break the line of the wall.
+    // Only the local +Z face carries the open approach, wheel ruts or parade lane.
+    for (let i = 0; i < 8; i++) {
+      const s = (random() - .5) * 73, lean = (random() - .5) * .55;
+      stamp(s, 1 + random() * 3, 5 + random() * 7, 4 + random() * 5, lean, wet, .28);
+      stamp(s + 2, 3 + random() * 6, 4 + random() * 6, 3 + random() * 4, lean, grit, .20);
+    }
+    if (side === 0 && style === 1) {
       // A village threshold branches into footpaths of individually set, uneven stepping stones.
-      const branches = side === 0 ? 2 : 1, length = side % 2 ? 3 : 5;
-      for (let branch = 0; branch < branches; branch++) {
-        const bend = (branch % 2 ? -1 : 1) * (side % 2 ? .19 : .64);
+      for (const bend of [-.64, .64]) {
         stamp(gate + bend * 8, 7, 5.5, 18, -bend * .65, earth, .7);
-        for (let i = 0; i < length; i++) {
+        for (let i = 0; i < 5; i++) {
           const t = 1 + 4.3 * i, s = gate + bend * t + (random() - .5) * 3;
           const lean = (random() - .5) * .72, w = 2.6 + random() * 1.6;
           stamp(s, t + .65, w + .2, 2.6, lean, wet, .62, true);
           stamp(s, t, w, 2.55, lean, flags[i % flags.length]!, .86, true);
         }
       }
-    } else if (style === 4) {
+    } else if (side === 0 && style === 4) {
       // Bonded rows of large sandstone setts fan out from the fortified gate.
-      const wide = side % 2 === 0, breadth = wide ? 22 : 11;
-      stamp(gate, 5, breadth + 6, wide ? 19 : 11, .10, earth, .72);
-      for (let row = 0; row < (wide ? 5 : 3); row++) {
-        const chord = breadth - row * 1.85, drift = Math.sin(row * .72 + side);
+      stamp(gate, 5, 28, 19, .10, earth, .72);
+      for (let row = 0; row < 5; row++) {
+        const chord = 22 - row * 1.85, drift = Math.sin(row * .72);
         for (let s = -chord; s <= chord; s += 7) {
           if (random() < .12) continue;
           const x = gate + s + drift + (row % 2) * 2.5, y = 1 + row * 3.65 + random() * 1.1;
@@ -108,15 +119,15 @@ function paintYard(pixels: Uint8Array, style: number): void {
           stamp(x, y, w, h, lean, flags[Math.floor(random() * flags.length)]!, .87, true);
         }
       }
-    } else if (style === 2) {
+    } else if (side === 0 && style === 2) {
       // A curving cart lane crosses the front of the stalls, with a darker furrow under each wheel.
-      const span = side % 2 === 0 ? 45 : 27;
+      const span = 45;
       stamp(gate, 4, span, 23, .13, earth, .84);
       // The unloading space reaches the cart lane; its far side breaks into two uneven treads.
       stamp(gate + span*.24, 12, span*.41, 14, -.34, earth, .65);
       for (let s = -span; s < span; s += 2.6) {
         const phase = s * .048 + side;
-        const t = 9 + Math.sin(phase) * 3.5 + (side === 0 ? .0032 * (s + 10) * (s + 10) : 0);
+        const t = 9 + Math.sin(phase) * 3.5 + .0032 * (s + 10) * (s + 10);
         const fade = Math.min(1, (span - Math.abs(s)) * .12);
         stamp(s, t, 4.8, 6.7, .16 * Math.cos(phase), earth, .43 * fade);
         for (const offset of [-3.6, 3.6]) {
@@ -125,9 +136,9 @@ function paintYard(pixels: Uint8Array, style: number): void {
           stamp(s, tWheel, 3.2, 1.05, .16 * Math.cos(phase), wet, (.53 + .27 * random()) * fade);
         }
       }
-    } else {
+    } else if (side === 0) {
       // Compacted assembly lanes with two alternating tracks of heel marks.
-      for (let lane = 0; lane < (side % 2 === 0 ? 3 : 1); lane++) {
+      for (let lane = 0; lane < 3; lane++) {
         const start = gate - 12 + lane * 12, lean = (random() - .5) * .35;
         stamp(start, 6, 5.6, 17, -lean, earth, .68);
         for (let step = 0; step < 5; step++) {
@@ -160,18 +171,30 @@ export function createTownWearAtlas(): THREE.DataTexture {
 export const groundWearGLSL = /* glsl */ `
   uniform sampler2D uTownAtlas;
   uniform float uTownDetail;
-  vec4 townWear(vec2 mark, vec2 halfFoot, float style) {
+  vec4 townWear(vec2 mark, vec2 halfFoot, float packedStyle) {
+    float turn = floor(packedStyle / 8.);
+    float style = packedStyle - 8.*turn;
+    if (mod(turn, 2.) > .5) {
+      mark = vec2(-mark.y,mark.x);
+      halfFoot = halfFoot.yx;
+    }
+    if (turn > 1.5) mark = -mark;
     vec2 dist = abs(mark);
     if (style > 4.5) {
-      // Broad threshold fans taper sideways into grass. The street batch carries
-      // the front doorstep onward to the actual cart road, using the building yaw.
-      vec2 outside = dist-halfFoot;
-      float along = outside.x > outside.y ? mark.y/halfFoot.y : mark.x/halfFoot.x;
-      float fan = 1.-smoothstep(.10,1.04,abs(along+.16*sin(4.1*along+outside.y)));
-      float reach = mix(.12,1.32,fan);
-      float edge = length(max(outside,0.)) + min(max(outside.x,outside.y),0.);
-      float wear = (.40+.46*fan)*(1.-smoothstep(-.18,reach,edge));
-      vec3 dirt = mix(vec3(1.20,.83,.67),vec3(1.65,1.10,.78),smoothstep(-.10,1.07,edge));
+      vec2 q = dist - halfFoot + .12;
+      float edge = length(max(q,0.)) + min(max(q.x,q.y),0.) - .12;
+      float toe = 1.-smoothstep(-.07,.27,edge);
+      if (style > 5.5) {
+        // A narrow damp seam. Long runs of wall retain the surrounding turf.
+        return vec4(vec3(.35,.34,.28),1.)*(.23*toe);
+      }
+      // A worn doorstep fans out and bends slightly into the street on local +Z.
+      float approach = mark.y-halfFoot.y;
+      float breadth = mix(.32,.66,smoothstep(-.12,1.1,approach));
+      float fan = (1.-smoothstep(.12,breadth,abs(mark.x - .16*approach)))
+        * smoothstep(-.49,-.14,approach) * (1.-smoothstep(.68,1.32,approach));
+      float wear = .25*toe + .78*fan*(1.-.25*toe);
+      vec3 dirt = mix(vec3(.91,.83,.67),vec3(1.54,1.12,.85),fan);
       return vec4(.5*dirt*wear,wear);
     }
     vec2 extent = min(dist / max(halfFoot, vec2(.03)), 1.) * .594

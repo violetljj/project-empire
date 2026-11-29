@@ -35,7 +35,7 @@ function litterAtlas(): THREE.DataTexture {
       const extent = gravel ? Math.min(.99,boundary+.075) : boundary;
       const edge = 1-THREE.MathUtils.smoothstep(radius,extent-.52,extent);
       const core = Math.exp(-radius*radius/(gravel ? .16 : .055));
-      const i = base+4*(y*size+x), crumb = .030*Math.sin(x*.17+y*.11+phases[2]!)*Math.sin(y*.21);
+      const i = base+4*(y*size+x), crumb = .019*Math.sin(x*.17+y*.11+phases[2]!)*Math.sin(y*.21);
       // Broken shale ledges feather into powdered stone and rusty earth at the toe.
       // Bake this into the mineral cells so distant mips keep the broad strata.
       let relief = crumb;
@@ -46,8 +46,8 @@ function litterAtlas(): THREE.DataTexture {
       if (gravel) {
         const along = dx*dipX + dy*dipY, across = dy*dipX - dx*dipY;
         const fold = Math.sin(across*6 + phases[0]!) + .45*Math.sin(across*13 + along*4);
-        const strata = Math.sin(along*19 + fold + phases[2]!);
-        relief += .14*strata*(.65+.35*Math.sin(across*9 + phases[2]!)) - .08*(1-edge);
+        const strata = Math.sin(along*13 + fold + phases[2]!);
+        relief += .10*strata*(.65+.35*Math.sin(across*7 + phases[2]!)) - .06*(1-edge);
       }
       data[i] = 127 * (bed[0] - .28*core + relief);
       data[i+1] = 127 * (bed[1] - .28*core + relief);
@@ -58,7 +58,10 @@ function litterAtlas(): THREE.DataTexture {
     // directed highlights survive close zoom and mip into pigment at RTS scale.
     for (let k = 0; k < (gravel ? 90 : 140); k++) {
       const angle = noise()*Math.PI*2, radius = (gravel ? .89 : .81)*Math.sqrt(noise());
-      const cx = cell*(.5+.5*radius*Math.cos(angle)), cy = cell*(.5+.5*radius*Math.sin(angle));
+      // Scree gathers below the ledge; keep a quiet crescent of fine soil above it.
+      const drift = gravel ? .17*(1.-radius) : 0;
+      const cx = cell*(.5+.5*(radius*Math.cos(angle)+drift*dipX));
+      const cy = cell*(.5+.5*(radius*Math.sin(angle)+drift*dipY));
       const phi = noise()*6.28, co = Math.cos(phi), si = Math.sin(phi);
       const len = (gravel ? 1.5 : 2.1)+noise()**2*(gravel ? 3.8 : 3.2), width = len*(gravel ? .64 : .31);
       const tone = noise(), fade = 1-THREE.MathUtils.smoothstep(radius,.68,gravel ? .91 : .86);
@@ -67,7 +70,7 @@ function litterAtlas(): THREE.DataTexture {
         const shape = gravel ? Math.max(Math.abs(u),Math.abs(v+.24*u),.86*Math.abs(u-.8*v)) : Math.abs(u)**1.45 + Math.abs(v);
         const ink = 1-THREE.MathUtils.smoothstep(shape,.73,1.);
         if (!ink) continue;
-        const i = base+4*(y*size+x), ridge = v < -.18*u ? 1 : .72;
+        const i = base+4*(y*size+x), ridge = v < -.18*u ? 1 : .82;
         const red = gravel ? (kind === ORE ? .92 : .86)+.33*tone : .84+.20*tone;
         const green = gravel ? (kind === ORE ? .77 : .83)+.29*tone : .74+.18*tone;
         const blue = gravel ? (kind === ORE ? .60 : .78)+.27*tone : .48+.14*tone;

@@ -61,11 +61,11 @@ export function meadowMaterial(terrain: TerrainRig, time: THREE.IUniform<number>
         // At overview scale each tip covers a fraction of a pixel. Fold its contrast back
         // into the clump while retaining the full silhouette and wind motion.
         float closeView = smoothstep(.05,.15,projectionMatrix[1][1]);
-        vec3 tipTone = mix(vec3(1.03,1.06,1.),vec3(1.10,1.06,.96),warmth);
-        vec3 pigment = leaf * mix(vec3(.93,.96,.93),tipTone,aTip*(.52+.48*closeView))
-                       * (1.+aBladeVar*(.22+.50*closeView));
-        vec3 seedHead = mix(vec3(.30,.27,.17),vec3(.33,.25,.11),warmth);
-        pigment = mix(pigment,seedHead,aBloom*aTint.a*(.20+.34*closeView));
+        vec3 tipTone = mix(vec3(1.02,1.04,1.),vec3(1.12,1.08,.97),warmth);
+        vec3 pigment = leaf * mix(vec3(.95,.98,.94),tipTone,aTip*(.31+.69*closeView))
+                       * (1.+aBladeVar*(.11+.51*closeView));
+        vec3 seedHead = mix(vec3(.31,.30,.21),vec3(.36,.30,.15),warmth);
+        pigment = mix(pigment,seedHead,aBloom*aTint.a*(.12+.38*closeView));
         float alpha = smoothstep(0.,.25,aTip)*(1.-.16*aTip)*smoothstep(.05,.34,bladeHeight);
         vLeaf = vec4(pigment*light,.94*alpha);
       }`,

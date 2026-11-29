@@ -8,6 +8,7 @@ import { EntityVisibility, type RenderBudget } from './render-budget.js';
 import type { TerrainRig } from './terrain-builder.js';
 import type { SeasonVisuals } from './season-visuals.js';
 import type { SelectionRings } from './selection-rings.js';
+import type { WallBatches } from './wall-batches.js';
 
 const up = new THREE.Vector3(0, 1, 0);
 type PlayerRelations = ReadonlyMap<number, Pick<PlayerHudState, 'team' | 'diplomacy'>>;
@@ -15,6 +16,35 @@ type PlayerRelations = ReadonlyMap<number, Pick<PlayerHudState, 'team' | 'diplom
 function unitInFocus(node: EntityVisualNode): boolean {
   return !!node.selectionRing?.visible || !!node.hoverRing?.visible ||
     node.entity.mountedOnWallId !== undefined || node.entity.action === 'dead';
+}
+
+/** Register rigid moving parts under the same shadow state used for this frame's beauty pass.
+ * Fog keeps the original cast flags so focus/reveal can restore directional shadows. */
+export class RigidUnitBatchViews {
+  private readonly tracked = new WeakSet<EntityVisualNode>();
+
+  track(node: EntityVisualNode, batches: Pick<WallBatches, 'track'>): void {
+    if (node.entity.kind !== 'unit' || !node.motion.mixer ||
+        !node.fog.parts.some(part => part.castsShadow && !isModelSkin(part.mesh))) {
+      batches.track(node);
+      return;
+    }
+    this.tracked.add(node);
+    if (!node.root.contactShadowOnly) {
+      batches.track(node);
+      return;
+    }
+    // Only registration reads this list. Keep the real actor in the per-frame batch loops.
+    const parts = node.fog.parts;
+    node.fog.parts = parts.map(part => part.castsShadow && !isModelSkin(part.mesh)
+      ? Object.create(part, { castsShadow: { value: false } }) : part);
+    try { batches.track(node); }
+    finally { node.fog.parts = parts; }
+  }
+
+  changed(node: EntityVisualNode, previous: boolean): boolean {
+    return node.root.contactShadowOnly !== previous && this.tracked.has(node);
+  }
 }
 
 function nearer(a: EntityVisualNode, b: EntityVisualNode): boolean {
@@ -97,7 +127,7 @@ export class EntityFrame {
       (!!node.contactShadow || node.waterborne) && !unitInFocus(node);
     const casts = node.fog.state === FogState.VISIBLE && !tierTwoContact &&
       (!node.root.contactShadowOnly || !(this.budget.contactOnly || this.crowded));
-    return this.budget.visibility(node.targetPos, node.cullRadius, height, from, casts);
+    return this.budget.visibility(node.targetPos, node.cullRadius, height, from, casts, node.root);
   }
 
   private readonly collect = (node: EntityVisualNode) => {
@@ -216,7 +246,7 @@ export class EntityFrame {
     }
     if (!node.inView && wasInView) motion.hidePose();
     if (!root.visible) return false;
-    if (!this.cull && !unit && wasRendered && wasInView && !motion.animated && !motion.isAnimal && !root.normalPending &&
+    if (!unit && node.inView && wasRendered && wasInView && !motion.animated && !motion.isAnimal && !root.normalPending &&
         (node.building || root.position.x === targetPos.x && root.position.z === targetPos.z) &&
         !node.surface.active && (!visible || (!node.building?.active &&
           (!node.resource || (!node.resource.active && root.canSkipBatchMatrixUpdate && node.resource.batchReady))))) {
@@ -262,8 +292,11 @@ export class EntityFrame {
       root.invalidateMatrix();
     }
     let stride: number = root.crowdStride || root.projectedStride;
+    const distantCrowd = this.visibleUnits > 240 && this.budget.distant && root.crowdStride > 1 &&
+      root.contactShadowOnly && !root.fullUnitDetail && !focused;
     if (unit) {
       if (focused || root.fullUnitDetail) stride = 1;
+      else if (distantCrowd) stride = Math.max(4, stride === 6 ? 8 : stride);
       else if (!root.crowdStride && this.tier === 2 && stride > 1) stride = stride === 2 ? 3 : 6;
     }
     const due = stride === 1 || (entity.id + this.phase) % stride === 0;
@@ -281,7 +314,12 @@ export class EntityFrame {
         refreshIce)) {
       const x = THREE.MathUtils.lerp(prevPos.x, targetPos.x, this.alpha);
       const z = THREE.MathUtils.lerp(prevPos.z, targetPos.z, this.alpha);
-      distance = Math.hypot(x - position.x, z - position.z);
+      const dx = x - position.x, dz = z - position.z;
+      // At overview zoom a .02-tile step is under one pixel in the native 1080p view.
+      // Keep larger corrections, ice transitions, pose samples and the final position immediate.
+      const hold = distantCrowd && !due && ((this.phase + entity.id) & 1) !== 0 &&
+        this.alpha < 1 && wasInView && !canWalkOnIce && dx * dx + dz * dz < .0004;
+      distance = hold ? 0 : Math.sqrt(dx * dx + dz * dz);
       const onIce = this.ice > 0 && canWalkOnIce &&
         this.seasons?.isIceTile(Math.floor(z) * this.map.width + Math.floor(x)) === true;
       if (distance || !wasRendered || (onIce || node.onIce) && refreshIce) {
@@ -293,7 +331,7 @@ export class EntityFrame {
       }
       node.onIce = onIce;
     }
-    // Feet still follow the exact triangle height every frame. Tiny stamps and the
+    // Feet follow the exact triangle height at the displayed position. Tiny stamps and the
     // tilt of a distant rider can share their pose cadence, including the final stopped tile.
     if (root.normalPending && node.inView && (due || !wasInView || refreshIce)) {
       this.terrain.getNormalAtWorld(position.x, position.z, normal);

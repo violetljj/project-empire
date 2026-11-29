@@ -11,11 +11,11 @@ function makeBed(terrain: TerrainRig): THREE.DataTexture {
   const xyz = geo.getAttribute('position'), colors = geo.getAttribute('color');
   const splat = geo.getAttribute('aSplat'), cover = geo.getAttribute('aCover');
   const bed = new Float32Array(4 * xyz.count);
-  const clay = new THREE.Color(0xa38a64), local = new THREE.Color();
+  const clay = new THREE.Color(0x99805d), local = new THREE.Color();
   for (let i = 0; i < xyz.count; i++) {
     // Exposed loam has less chlorophyll than live turf. Snow and native
     // rock retain the map palette, including its cultural colour variations.
-    const wear = .54 * splat.getX(i) + .30 * splat.getY(i);
+    const wear = .43 * splat.getX(i) + .29 * splat.getY(i);
     local.fromBufferAttribute(colors, i).lerp(clay, wear * (1 - cover.getX(i)));
     local.toArray(bed, 4 * i);
     bed[4*i+3] = xyz.getY(i);
@@ -39,23 +39,25 @@ const paint = /* glsl */ `
     // Reconstruct world Y from the lit vertex position, including instance,
     // skin and gate transforms. This stays valid for a wall running downhill.
     float clearance = cameraPosition.y - dot(viewMatrix[1].xyz,vViewPosition) - bed.a;
-    if (clearance < .36) {
-      float grit = fieldNoise(p * 7.3);
-      float pocket = .7*fieldNoise(p*2.3) + .3*grit;
-      float splash = .085 + .27*pocket;
-      float damp = 1.-smoothstep(-.025,splash,clearance);
+    if (clearance < .34) {
+      // A single broad field breaks up the waterline. Keep the original stone/wood
+      // texture at every zoom without a second layer of shimmering fine grain.
+      float pocket = fieldNoise(p*2.3);
+      float splash = .12 + .21*pocket;
+      float damp = 1.-smoothstep(.01,splash,clearance);
       float side = .7;
       #ifndef FLAT_SHADED
         side = 1.-smoothstep(.18,.92,dot(normalize(vNormal),viewMatrix[1].xyz));
       #endif
       float stoneLight = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
-      vec3 silt = bed.rgb*(.81+.23*grit+.16*stoneLight);
-      // Damp pockets pick up local moss on grassy soil; dry mineral beds retain their hue.
-      float moss = smoothstep(-.008,.055,bed.g-bed.r) * smoothstep(.45,.78,pocket) * side;
-      silt *= mix(vec3(1.), vec3(.79,.96,.77), moss);
-      // A shallow stain on paving, a broken tide mark in the bottom courses.
-      diffuseColor.rgb = mix(diffuseColor.rgb,silt,damp*(.34+.57*side));
-      diffuseColor.rgb *= 1.-.15*(1.-smoothstep(-.025,.11,clearance))*(.4+.6*side);
+      vec3 silt = bed.rgb*(.82+.20*pocket+.22*stoneLight);
+      float moss = smoothstep(-.008,.045,bed.g-bed.r)*smoothstep(.35,.76,pocket);
+      silt *= mix(vec3(1.), vec3(.78,.93,.73), moss*side);
+      // Shallow horizontal plinths inherit the ground colour too. Contact shadow
+      // remains strongest right under an upright wall and softens into the verge.
+      diffuseColor.rgb = mix(diffuseColor.rgb,silt,damp*(.71+.17*side));
+      float contact = 1.-smoothstep(-.045,.13+.04*pocket,clearance);
+      diffuseColor.rgb *= 1.-contact*(.06+.17*side);
     }
   }`;
 
@@ -72,6 +74,10 @@ export class FoundationSediment {
   private readonly coats = new Map<THREE.Material, Coat>();
   private readonly subjects = new WeakMap<FogSubject, Set<Coat>>();
   private readonly swatches = new WeakMap<THREE.Material, THREE.MeshStandardMaterial>();
+
+  groundBed(terrain: TerrainRig): THREE.DataTexture {
+    return this.bed ??= makeBed(terrain);
+  }
 
   /** Prime the library's masonry, vertex paint and normal-mapped team pigments while loading.
    * Holding these tiny real materials keeps Three's program references alive between buildings. */
@@ -105,7 +111,7 @@ export class FoundationSediment {
   }
 
   apply(fog: FogSubject, floor: number, terrain: TerrainRig): void {
-    const bed = this.bed ??= makeBed(terrain);
+    const bed = this.groundBed(terrain);
     const used = new Set<Coat>(), bounds = new THREE.Box3();
     const coat = (source: THREE.Material) => {
       if (!(source instanceof THREE.MeshStandardMaterial)) return source;

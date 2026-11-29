@@ -166,11 +166,11 @@ export function createRiverMaterial(
       void coarseRiver(vec2 p, vec4 tile, vec4 vision) {
         vec2 flow = normalize(vFlow + vec2(.0001,.0002));
         vec2 across = vec2(-flow.y,flow.x);
-        float grain = fieldNoise(p*.91);
+        float grain = fieldNoise(p*.28);
         // Anchor the phases in world space. Projecting absolute positions onto
         // a turning current stretches a small ripple into a stripe across the river.
-        float crossWave = cos(dot(p,vec2(-4.9,8.2)) + 3.*grain - uTime*.47);
-        float wave = sin(dot(p,vec2(12.3,5.9)) + 4.1*grain + .62*crossWave - uTime*1.27);
+        float crossWave = cos(dot(p,vec2(-2.3,3.1)) + 9.*grain - uTime*.47);
+        float wave = sin(dot(p,vec2(5.7,4.2)) + 13.*grain + 1.7*crossWave - uTime*1.12);
         float d = max(0.,vWater.x), column = max(0.,vWater.z);
         float channel = smoothstep(.16,2.7,d);
         float deep = smoothstep(.04,.96,.71*vWater.y+.29*channel);
@@ -187,11 +187,11 @@ export function createRiverMaterial(
         float sun = max(0.,dot(normalize(vec3(4.*slope.x,1.,4.*slope.y)),vHalfSun));
         float glint = crest*smoothstep(.48,.77,grain)*smoothstep(.04,.86,crossWave)*pow(sun,10.)*vision.y;
         water += vec3(.06,.095,.11)*crest*(.45+.55*grain)*vision.y + vec3(1.45,1.24,.87)*glint;
-        float rim = d+.031*wave+.055*(grain-.5)-.15;
-        float foam = (1.-smoothstep(.012,.041+fwidth(rim),abs(rim)))*smoothstep(.35,.70,grain+.13*crossWave);
-        water = mix(water,vec3(.74,.84,.79),.72*foam);
+        float rim = d+.045*wave+.21*(grain-.5)-.17;
+        float foam = (1.-smoothstep(.012,.083+fwidth(rim),abs(rim)))*smoothstep(.42,.77,grain+.17*crossWave);
+        water = mix(water,vec3(.74,.84,.79),.49*foam);
         water *= 1. - .48*vBridgeShade;
-        float edge = smoothstep(.014,.34,d+.055*(grain-.5))*smoothstep(.015,.19,column);
+        float edge = smoothstep(.012,.25+.34*grain,d)*smoothstep(.015,.19,column);
         float alpha = edge*min(.98,.32+.42*channel+.25*deep+.38*foam+.25*glint);
         #ifdef EMPIRE_ICE
           float mask = uFreezeFactor*smoothstep(.36,.86,texture2D(uIceTiles,p*uTileSize).r);
@@ -219,10 +219,10 @@ export function createRiverMaterial(
         float sightFade = vision.y;
         float t = uTime;
         float sand = fieldNoise(p * 1.65 + 13.);
-        float breadth = fieldNoise(p * .42);
+        float breadth = fieldNoise(p * .21);
         float d = max(0., vWater.x);
         float waterColumn = max(0., vWater.z);
-        float edge = smoothstep(.014, .34, d + (sand-.5)*.09);
+        float edge = smoothstep(.012, .23 + .29*breadth + .07*sand, d);
         float channel = smoothstep(.18, 2.8, d);
         float deep = smoothstep(.02, .98, .71 * vWater.y + .29 * channel);
         float depth = smoothstep(.015,.19,waterColumn);
@@ -240,14 +240,17 @@ export function createRiverMaterial(
             return;
           }
         #endif
-        vec2 slow = waveField(p, flow, t * 1.42, 2.35, 14.2);
-        vec2 crossWave = waveField(p + 8.7, normalize(.49 * flow + .87 * across), t * 1.06, 1.45, 19.5);
+        // One current-aligned packet field. A broad, fixed bend breaks the
+        // secondary ripples into eddies without a second four-packet evaluation.
+        vec2 slow = waveField(p, flow, t * 1.25, 2.9, 9.6);
+        float crossPhase = dot(p,vec2(-5.1,6.8)) + 13.*breadth + 2.4*slow.x - t*.87;
+        vec2 crossWave = vec2(sin(crossPhase), cos(crossPhase));
         #ifdef EMPIRE_ICE
           slow *= 1. - iceMask;
           crossWave *= 1. - iceMask;
         #endif
-        float detail = 1. - smoothstep(.045, .13, pixel);
-        vec2 slope = flow * slow.y * .105 + across * crossWave.y * (.058*detail);
+        float detail = 1. - smoothstep(.029, .11, pixel);
+        vec2 slope = flow * slow.y * .105 + across * crossWave.y * (.042*detail);
         vec3 normal = normalize(vec3(slope.x, 1., slope.y));
         float grazing = 1. - clamp(dot(eye, normal), 0., 1.);
         float fresnel = .025 + .88*pow(grazing, 5.);
@@ -258,11 +261,10 @@ export function createRiverMaterial(
         float width = .13 + .48 * fwidth(ridge);
         float stroke = (1. - smoothstep(.02, width, abs(ridge))) * (.13 / width);
         float gust = smoothstep(.39,.74,slick);
-        float brush = fieldNoise(p*2.7 + vec2(.3,-.4)*crossWave.x - flow*t*.12);
-        float crest = stroke * gust * smoothstep(.24,.67,brush);
+        float crest = stroke * gust * smoothstep(.25,.72,sand + .15*crossWave.x);
         // A single small face of the capillary wave can catch the low sun while
         // the mean water normal still carries an undisturbed reflection of the sky.
-        vec2 facetSlope = slope + .39 * slow.y * flow + .35 * crossWave.y * across;
+        vec2 facetSlope = slope + .39 * slow.y * flow + .23 * crossWave.y * across;
         vec3 facetNormal = normalize(vec3(facetSlope.x, 1., facetSlope.y));
         float sunFacet = pow(max(dot(facetNormal, vHalfSun), 0.), 12.);
         float glint = sightFade * sunFacet * crest * detail;
@@ -270,10 +272,8 @@ export function createRiverMaterial(
         // The pale bed shows through the thin green margin. Broken caustic
         // threads are strongest over the ford and die away in the blue trough.
         vec2 bed = p + .034 * (slow.x * flow + crossWave.y * across);
-        float gravel = fieldNoise(bed * 6.1) * .56 + fieldNoise(bed * 2.1) * .44;
-        float c1 = sin(bed.x*8.9 + bed.y*4. + 2.1 * sin(bed.y*3.8-t*.46) + t*.41);
-        float c2 = cos(bed.y*9.8 - bed.x*3.2 + 1.8 * sin(bed.x*4.4+t*.31) - t*.48);
-        float weave = c1+c2*.84;
+        float gravel = mix(breadth, sand, .58);
+        float weave = slow.x + .73*crossWave.x;
         float caustic = (1.-smoothstep(.025,.12+fwidth(weave),abs(weave))) * (.35+.65*sand) * detail;
         vec3 shallows = mix(uWaterPigment[0], uWaterPigment[1], gravel);
         vec3 deepLight = mix(uWaterPigment[2], uWaterPigment[3], breadth);
@@ -317,12 +317,11 @@ export function createRiverMaterial(
         // On a cut bank the submerged bed can meet the water inside the tile.
         // Follow that contour and break the swash into short uneven strokes.
         float shore = min(d, waterColumn * pixel / max(.001, fwidth(vWater.z)));
-        float rim = shore + .035 * slow.x + .076 * (gravel-.5);
+        float rim = shore + .045*slow.x + .20*(breadth-.5) + .08*(gravel-.5);
         float aa = max(.009, pixel * .72);
-        float foam = (1.-smoothstep(.012,.039+aa,abs(rim-.15))) * smoothstep(.36,.67,sand+.13*crossWave.x);
-        foam += .36 * (1.-smoothstep(.008,.029+aa,abs(rim-.29))) * smoothstep(.53,.78,brush);
+        float foam = (1.-smoothstep(.012,.087+aa,abs(rim-.17))) * smoothstep(.40,.76,sand+.17*crossWave.x);
         foam *= smoothstep(.012,.065,waterColumn) * (.47+.53*detail);
-        water = mix(water, vec3(.74,.84,.79), min(.86, foam * .85));
+        water = mix(water, vec3(.74,.84,.79), foam * .59);
         water *= 1. - .48*vBridgeShade;
         float alpha = edge * depth * (.32 + .42*channel + .25*deep);
         alpha = clamp(alpha + edge*(.43*foam + .28*glint),0.,.98);

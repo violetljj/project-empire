@@ -11,9 +11,7 @@ const surface = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D sceneDepth, vision;
   uniform bool fullyVisible;
-  uniform sampler2D beauty;
   uniform mat4 invProjection, viewToWorld;
-  const vec3 lumaWeight = vec3(.2126, .7152, .0722);
   vec3 viewPosition(vec2 uv, float depth) {
     vec3 axes = vec3(invProjection[0][0], invProjection[1][1], invProjection[2][2]);
     return invProjection[3].xyz + axes * (vec3(uv, depth) * 2. - 1.);
@@ -62,8 +60,6 @@ const contactShader = /* glsl */ `${surface}
     const float radius = .58;
     vec2 uvRadius = .5 * radius / vec2(invProjection[0][0], invProjection[1][1]);
     float contact = 0.;
-    float logLight = log2(.04 + dot(texelFetch(beauty, center, 0).rgb, lumaWeight));
-    float sampleWeight = 1.;
     for (int i = 0; i < 6; i++) {
       vec2 uv = vUv + dir * uvRadius * reach[i];
       dir = nextSpoke * dir;
@@ -76,34 +72,29 @@ const contactShader = /* glsl */ `${surface}
       if (distance2 > radius * radius || distance2 < .0004) continue;
       float planeOffset = dot(n, ray);
       float horizon = planeOffset * inversesqrt(distance2);
-      // Four taps on the receiver's plane supply a local exposure reference at half resolution.
-      // Reject foreground silhouettes so a bright roof never outlines the figure in front of it.
-      if (i != 2 && i != 5) {
-        float weight = 1. - smoothstep(.045, .16, abs(planeOffset));
-        logLight += weight * log2(.04 + dot(texelFetch(beauty, tap, 0).rgb, lumaWeight));
-        sampleWeight += weight;
-      }
       if (horizon > .14) {
         // Reject steep foreground silhouette occluders far in front of the receiver.
         float rangeFade = 1. - smoothstep(.22, radius, length(ray));
         contact += (horizon - .14) * rangeFade;
       }
     }
-    gl_FragColor = vec4(min(1., contact * (.37 * 8. / 6.)) * vis, p.z, logLight / sampleWeight, 1.);
+    gl_FragColor = vec4(min(1., contact * (.37 * 8. / 6.)) * vis, p.z, 0., 1.);
   }
 `;
 
 const gradeShader = /* glsl */ `${surface}
+  uniform sampler2D beauty;
+  const vec3 lumaWeight = vec3(.2126, .7152, .0722);
   uniform vec3 focus;
   #ifdef CONTACT
   uniform sampler2D contactDepth, halo;
   uniform bool hasHalo;
-  vec2 contactAt(float z, float centerLight) {
+  float contactAt(float z) {
     ivec2 size = textureSize(contactDepth, 0);
     vec2 coord = vUv * vec2(size) - .5;
     ivec2 cell = ivec2(floor(coord));
     vec2 f = clamp(fract(coord), 0., 1.);
-    vec2 total = vec2(0.);
+    float total = 0.;
     float weights = 0.;
     for (int y = 0; y < 2; y++) {
       for (int x = 0; x < 2; x++) {
@@ -111,11 +102,11 @@ const gradeShader = /* glsl */ `${surface}
         vec4 field = texelFetch(contactDepth, tap, 0);
         vec2 tent = mix(1. - f, f, vec2(float(x), float(y)));
         float weight = tent.x * tent.y * field.w * (1. - smoothstep(.035, .18, abs(field.y - z)));
-        total += field.xz * weight;
+        total += field.x * weight;
         weights += weight;
       }
     }
-    return weights > .001 ? total / weights : vec2(0., centerLight);
+    return total / max(weights, .001);
   }
   #else
     uniform vec2 region;
@@ -143,13 +134,10 @@ const gradeShader = /* glsl */ `${surface}
     float tone = luma / (.52 + luma);
     vec3 lit = base.rgb;
     #ifdef CONTACT
-      float logLight = log2(.04 + luma);
-      vec2 field = contactAt(p.z, logLight);
-      float clarity = clamp(logLight - field.y, -.55, .55);
       // A dark slate shingle already has little reflected light. Keep its relief
       // without applying the full contact penalty a second time in its shadow.
-      float contactStrength = mix(.10, .27, smoothstep(.06, .38, tone));
-      lit *= exp2(.02 * clarity) * (1. - contactStrength * field.x);
+      float contactStrength = mix(.08, .24, smoothstep(.06, .38, tone));
+      lit *= 1. - contactStrength * contactAt(p.z);
     #endif
 
     // Daylight sets the colour of a face. Adjust its exposure with a scalar so
@@ -190,12 +178,12 @@ export class SsaoGradePass extends Pass {
   constructor(camera: THREE.Camera, focus: THREE.Vector3, vision: THREE.DataTexture, halo: THREE.IUniform<THREE.Texture | null>,
     fullyVisible: THREE.IUniform<boolean>) {
     super();
-    const surfaceUniforms = { sceneDepth: this.depth, beauty: this.beauty, vision: { value: vision }, fullyVisible,
+    const surfaceUniforms = { sceneDepth: this.depth, vision: { value: vision }, fullyVisible,
       invProjection: { value: camera.projectionMatrixInverse }, viewToWorld: { value: camera.matrixWorld } };
     const screen = { vertexShader, depthTest: false, depthWrite: false, toneMapped: false };
     this.contact = new THREE.ShaderMaterial({ ...screen, name: 'Contact AO', uniforms: surfaceUniforms, fragmentShader: contactShader });
     this.grade = new THREE.ShaderMaterial({ ...screen, toneMapped: true, name: 'Battlefield grade', defines: { CONTACT: 1 }, fragmentShader: gradeShader,
-      uniforms: { ...surfaceUniforms, focus: { value: focus }, contactDepth: { value: this.ao.texture },
+      uniforms: { ...surfaceUniforms, beauty: this.beauty, focus: { value: focus }, contactDepth: { value: this.ao.texture },
         halo, hasHalo: { value: false } } });
     this.quad = new FullScreenQuad(this.contact);
   }

@@ -4,6 +4,7 @@ import type { TerrainRig } from './terrain-builder.js';
 import type { Biome } from './cultural-scenery.js';
 import { groundPigments } from './cultural-palette.js';
 import { isModelMesh } from '../assets/model-nodes.js';
+import type { SceneryFog } from './scenery-fog.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const LEVEL = new THREE.Quaternion();
@@ -412,5 +413,214 @@ export class SceneryGrounding {
     this.bed.dispose();
     this.cover.dispose();
     this.dummyTex.dispose();
+  }
+}
+
+function groundingGeometry(skirt: boolean): THREE.BufferGeometry {
+  const positions: number[] = [], colors: number[] = [];
+  const ink = new THREE.Color();
+  function vertex(x: number, y: number, z: number, tint: number) {
+    positions.push(x,y,z);
+    ink.setHex(tint).toArray(colors,colors.length);
+  }
+  if (skirt) {
+    vertex(0,0,0,0x796c52); vertex(1,0,0,0x6e664d); vertex(0,0,1,0x625e43);
+  } else {
+    // Two shallow, open-bottom caps: damp ochre soil and lichen on a loose stone.
+    for (const [cx,cz,rx,rz,h,base,top] of [
+      [-.044,.014,.115,.063,.049,0x645339,0x8e7957],
+      [.077,-.017,.059,.043,.059,0x5e6045,0x89896a],
+    ] as const) {
+      for (let i=0; i<4; i++) {
+        const a=i*Math.PI/2, b=a+Math.PI/2;
+        vertex(cx+rx*Math.cos(b),0,cz+rz*Math.sin(b),base);
+        vertex(cx+rx*Math.cos(a),0,cz+rz*Math.sin(a),base);
+        vertex(cx-.13*rx,h,cz+.12*rz,top);
+      }
+    }
+    // Five leaning, tapered blades sharing the rubble's vertex-painted draw.
+    for (let i=0; i<5; i++) {
+      const a=i*2.40, c=Math.cos(a), s=Math.sin(a);
+      const x=-.014+.043*c, z=.012+.040*s;
+      vertex(x-.015*s,.018,z+.015*c,0x4b5033);
+      vertex(x+.015*s,.018,z-.015*c,0x57583a);
+      vertex(x+.041*c,.092+.016*(i%3),z+.041*s,0x919357);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+interface GroundSlot { index: number; matrix: THREE.Matrix4; owner: THREE.Object3D }
+
+/** Dense static instances. Demolition only rewrites the slot filled by the last survivor. */
+class GroundInstances {
+  private readonly slots: GroundSlot[] = [];
+  mesh: THREE.InstancedMesh;
+
+  constructor(private readonly name: string, geometry: THREE.BufferGeometry, material: THREE.Material) {
+    this.mesh = this.allocate(geometry,material,32);
+  }
+
+  private allocate(geometry: THREE.BufferGeometry, material: THREE.Material, count: number) {
+    geometry.setAttribute('footingCell',new THREE.InstancedBufferAttribute(new Float32Array(2*count),2).setUsage(THREE.DynamicDrawUsage));
+    const mesh = new THREE.InstancedMesh(geometry,material,count);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.name = this.name;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.matrixAutoUpdate = mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  private write(slot: GroundSlot) {
+    const { index, owner } = slot, mesh = this.mesh;
+    mesh.setMatrixAt(index,slot.matrix);
+    mesh.instanceMatrix.addUpdateRange(index*16,16);
+    mesh.instanceMatrix.needsUpdate = true;
+    const cell = mesh.geometry.getAttribute('footingCell') as THREE.InstancedBufferAttribute;
+    cell.setXY(index,Math.floor(owner.position.x),Math.floor(owner.position.z));
+    cell.addUpdateRange(index*2,2);
+    cell.needsUpdate = true;
+  }
+
+  insert(owner: THREE.Object3D, matrix: THREE.Matrix4): GroundSlot {
+    const prior = this.mesh;
+    if (prior.count === prior.instanceMatrix.count) {
+      this.mesh = this.allocate(prior.geometry.clone(),prior.material as THREE.Material,prior.count*2);
+      prior.parent?.add(this.mesh);
+      prior.removeFromParent();
+      prior.dispose(); prior.geometry.dispose();
+      for (const slot of this.slots) this.write(slot);
+    }
+    const slot = { index: this.slots.length, matrix, owner };
+    this.slots.push(slot);
+    this.write(slot);
+    this.mesh.count = this.slots.length;
+    this.mesh.visible = true;
+    return slot;
+  }
+
+  remove(slot: GroundSlot) {
+    const last = this.slots.pop()!;
+    if (slot !== last) {
+      last.index = slot.index;
+      this.slots[last.index] = last;
+      this.write(last);
+    }
+    this.mesh.count = this.slots.length;
+    this.mesh.visible = this.mesh.count > 0;
+  }
+
+  dispose() {
+    this.mesh.removeFromParent();
+    this.mesh.dispose(); this.mesh.geometry.dispose();
+    this.slots.length = 0;
+  }
+}
+
+type GroundBase = { x: number; z: number; halfX: number; halfZ: number };
+
+/** One verge draw for the settlement and one optional draw on exposed slopes. */
+export class FoundationGroundBatch {
+  private readonly material = new THREE.MeshStandardMaterial({ vertexColors:true, side:THREE.DoubleSide, roughness:1 });
+  private readonly verge = new GroundInstances('Foundation verge clusters',groundingGeometry(false),this.material);
+  private readonly toe = new GroundInstances('Foundation slope toes',groundingGeometry(true),this.material);
+  private readonly removals = new Map<THREE.Object3D, () => void>();
+
+  prewarm(fog: SceneryFog, bed: THREE.DataTexture, compile: (node: THREE.Object3D, clipped: boolean) => void): void {
+    if (this.verge.mesh.material !== this.material) return;
+    const mesh = this.verge.mesh;
+    const wrapped = fog.track(mesh,0).parts[0]!.lit as THREE.Material;
+    // A verge may straddle explored ground while its owner is still in the shroud.
+    // Sample its owner's tile once per vertex in addition to the shared fragment fog.
+    const patch = wrapped.onBeforeCompile;
+    wrapped.onBeforeCompile = (shader, renderer) => {
+      patch.call(wrapped,shader,renderer);
+      shader.uniforms.uFootingBed = { value: bed };
+      shader.vertexShader = 'attribute vec2 footingCell; uniform sampler2D uFogTex, uFootingBed; uniform bool fullyVisible; varying float vFootingLive;\n' +
+        shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+          vec3 footingPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;
+          ivec2 corner = clamp(ivec2(floor(footingPos.xz + .5)), ivec2(0), textureSize(uFootingBed,0)-1);
+          vec4 soil = texelFetch(uFootingBed, corner, 0);
+          vColor.rgb = mix(vColor.rgb, soil.rgb, .76 - .49*smoothstep(.02,.36,footingPos.y-soil.a));
+          vec4 ownerFog = fullyVisible ? vec4(1.) : texelFetch(uFogTex, ivec2(footingCell), 0);
+          vFootingLive = ownerFog.b;
+          if (ownerFog.g < .1) gl_Position = vec4(2.,2.,2.,1.);`);
+      shader.fragmentShader = 'varying float vFootingLive;\n' + shader.fragmentShader
+        .replace('tileFog.r < .99 || uVisibilityLimit < .5','tileFog.r < .99 || vFootingLive < .99 || uVisibilityLimit < .5')
+        .replace('fieldFog(gl_FragColor.rgb, vis, uVisibilityLimit)','fieldFog(gl_FragColor.rgb, vis, min(vFootingLive,uVisibilityLimit))');
+    };
+    const key = wrapped.customProgramCacheKey();
+    wrapped.customProgramCacheKey = () => key + '/footing-cell';
+    mesh.material = this.toe.mesh.material = wrapped;
+    mesh.visible = true;
+    compile(mesh,false);
+    mesh.visible = mesh.count > 0;
+  }
+
+  add(root: THREE.Object3D, base: GroundBase, terrain: TerrainRig, wall: boolean, skirt: readonly THREE.Matrix4[] = [], details = true): void {
+    if (!skirt.length && !details) return;
+    const vergeSlots: GroundSlot[] = [], toeSlots: GroundSlot[] = [];
+    const attach = () => {
+      const parent = root.parent!;
+      const cell = Math.imul(Math.round(base.x*32),73856093) ^ Math.imul(Math.round(base.z*32),19349663);
+      const seed = (cell ^ (cell >>> 16)) >>> 0;
+      // One interruption every few wall segments. Keep house doors and wall joins clear.
+      if (details && (!wall || seed%3===0)) for (let i=0; i<(wall ? 1 : 2); i++) {
+        const sx = ((seed&1)===i ? -1 : 1), sz = ((seed>>1&1)===i ? -1 : 1);
+        const alongX = wall ? base.halfX >= base.halfZ : Boolean(i);
+        const fraction = wall ? .32 : .66+.19*((seed>>4&15)/15);
+        const x = base.x + sx*(alongX ? base.halfX*fraction : base.halfX+.052);
+        const z = base.z + sz*(alongX ? base.halfZ+.052 : base.halfZ*fraction);
+        const y = terrain.getHeightAtWorld(x,z);
+        const cover = terrain.terrainMesh?.geometry.getAttribute('aCover');
+        if (cover) {
+          const {width,height} = terrain.fogTexture.image;
+          const corner = THREE.MathUtils.clamp(Math.round(z),0,height)*(width+1)+THREE.MathUtils.clamp(Math.round(x),0,width);
+          if (cover.getW(corner) > .49 || cover.getX(corner) > .55) continue;
+        }
+        const normal = terrain.getNormalAtWorld?.(x,z,scratchNormal) ?? UP;
+        if (normal.y < .73) continue;
+        scratchQuat.setFromUnitVectors(UP,normal);
+        scratchYaw.setFromAxisAngle(UP,(seed%97)*.17+i*2.4);
+        scratchScale.setScalar(.78+(seed>>8&31)*.013);
+        const matrix = new THREE.Matrix4().compose(scratchPos.set(x,y-.013,z),scratchQuat.multiply(scratchYaw),scratchScale);
+        vergeSlots.push(this.verge.insert(root,matrix));
+      }
+      for (const face of skirt) toeSlots.push(this.toe.insert(root,face));
+      if (vergeSlots.length && !this.verge.mesh.parent) parent.add(this.verge.mesh);
+      if (toeSlots.length && !this.toe.mesh.parent) parent.add(this.toe.mesh);
+    };
+    const detach = () => {
+      for (const slot of vergeSlots) this.verge.remove(slot);
+      for (const slot of toeSlots) this.toe.remove(slot);
+      vergeSlots.length = toeSlots.length = 0;
+    };
+    this.remove(root);
+    // Streamed replacements can spend several frames staged outside the scene.
+    root.addEventListener('added',attach);
+    root.addEventListener('removed',detach);
+    this.removals.set(root, () => {
+      root.removeEventListener('added',attach); root.removeEventListener('removed',detach);
+      detach();
+    });
+    if (root.parent) attach();
+  }
+
+  remove(root: THREE.Object3D): void {
+    this.removals.get(root)?.();
+    this.removals.delete(root);
+  }
+
+  dispose(): void {
+    for (const remove of this.removals.values()) remove();
+    this.removals.clear();
+    this.verge.dispose(); this.toe.dispose();
+    this.material.dispose();
   }
 }

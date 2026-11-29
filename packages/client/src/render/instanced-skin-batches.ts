@@ -28,13 +28,16 @@ interface Member {
   poseVersion: number;
   boneBytes?: Float32Array;
   paletteSlice?: Float32Array;
-  page: Page;
+  group: SkinGroup;
 }
-interface Page {
+interface SkinGroup {
   key: string;
   source: THREE.BufferGeometry;
   members: Member[];
   active: Member[];
+  pages: Page[];
+}
+interface Page {
   mesh?: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   texture?: THREE.DataTexture;
 }
@@ -180,9 +183,17 @@ function releasePage(page: Page): void {
   }
 }
 
+// matrixVersion covers the entire articulated hierarchy. A pose or ground mark can
+// change on its own; compare in the precision actually consumed by the instance attribute.
+function sameInstanceMatrix(array: Float32Array, offset: number, matrix: THREE.Matrix4): boolean {
+  const values = matrix.elements;
+  for (let i = 0; i < 16; i++) if (array[offset + i] !== Math.fround(values[i]!)) return false;
+  return true;
+}
+
 /** Far actors share a draw, never a pose. Each instance reads its own actor-local palette layer. */
 export class InstancedSkinBatches {
-  private readonly pages = new Map<string, Page[]>();
+  private readonly groups = new Map<string, SkinGroup>();
   private readonly byRoot = new Map<EntityGroup, Member[]>();
   private readonly probes = new Map<string, THREE.MeshStandardMaterial>();
   private readonly probeTexture = palette(1, 1);
@@ -198,12 +209,12 @@ export class InstancedSkinBatches {
     const pigment = this.pigment(ink);
     const signature = [pigment.key, skin.skeleton.bones.length, skin.bindMatrix.elements.join(','),
       skin.layers.mask, skin.receiveShadow, skin.renderOrder].join('/');
-    const page = this.pageFor(skin.geometry, signature);
+    const group = this.groupFor(skin.geometry, signature);
     let parts = this.byRoot.get(node.root);
     if (!parts) this.byRoot.set(node.root, parts = []);
-    const member: Member = { node, ink, surface: ink, pigment, skin, signature, layers: skin.layers.mask, page,
+    const member: Member = { node, ink, surface: ink, pigment, skin, signature, layers: skin.layers.mask, group,
       slot: -1, poseVersion: -1, matrixVersion: -1 };
-    page.members.push(member);
+    group.members.push(member);
     parts.push(member);
   }
 
@@ -213,32 +224,29 @@ export class InstancedSkinBatches {
     return pigment;
   }
 
-  private pageFor(source: THREE.BufferGeometry, signature: string): Page {
+  private groupFor(source: THREE.BufferGeometry, signature: string): SkinGroup {
     const key = source.id + '/' + signature;
-    let pages = this.pages.get(key);
-    if (!pages) {
-      this.pages.set(key, pages = []);
+    let group = this.groups.get(key);
+    if (!group) {
+      group = { key, source, members: [], active: [], pages: [] };
+      this.groups.set(key, group);
       if (!this.readGeometry(source)) void prepareCrowdSkinGeometry(source);
     }
-    let page = pages.find(p => p.members.length < PAGE_SIZE);
-    if (!page) pages.push(page = { key, source, members: [], active: [] });
-    return page;
+    return group;
   }
 
   private detach(part: Member): void {
-    const { page } = part;
+    const { group } = part;
     part.skin.layers.mask = part.layers;
     part.slot = -1;
-    page.members.splice(page.members.indexOf(part), 1);
-    if (page.members.length < 2) {
-      if (page.mesh) page.mesh.visible = false;
-      const last = page.members[0];
+    group.members.splice(group.members.indexOf(part), 1);
+    if (group.members.length < 2) {
+      for (const page of group.pages) if (page.mesh) page.mesh.visible = false;
+      const last = group.members[0];
       if (last) { last.skin.layers.mask = last.layers; last.slot = -1; }
       else {
-        releasePage(page);
-        const siblings = this.pages.get(page.key)!;
-        siblings.splice(siblings.indexOf(page), 1);
-        if (!siblings.length) this.pages.delete(page.key);
+        for (const page of group.pages) releasePage(page);
+        this.groups.delete(group.key);
       }
     }
   }
@@ -274,8 +282,8 @@ export class InstancedSkinBatches {
 
   prewarm(stage: THREE.Group, renderer?: THREE.WebGLRenderer): void {
     renderer?.initTexture(this.probeTexture);
-    for (const pages of this.pages.values()) {
-      const { skin, ink } = pages[0]!.members[0]!;
+    for (const group of this.groups.values()) {
+      const { skin, ink } = group.members[0]!;
       this.prewarmModel(skin, ink, stage);
     }
   }
@@ -283,40 +291,43 @@ export class InstancedSkinBatches {
   frame(): void {
     const stats = this.stats;
     stats.eligible = stats.lodHits = stats.batchedInstances = stats.activePages = 0;
-    for (const pages of this.pages.values()) for (const page of pages) page.active.length = 0;
-    for (const parts of this.byRoot.values()) for (const member of parts) {
-      const { node, skin, ink } = member;
-      if (skin.geometry !== member.page.source) {
-        this.detach(member);
-        member.page = this.pageFor(skin.geometry, member.signature);
-        member.page.members.push(member);
-      }
-      const surface = node.root.visible && node.inView !== false && node.fog.state === FogState.VISIBLE &&
-          node.root.contactShadowOnly && node.root.poseThrottled &&
-          (node.root.tacticalSkinAllowed || node.root.farGeometryAllowed && !node.root.fullUnitDetail) &&
-          !skin.castShadow && !skin.morphTargetInfluences?.length && node.entity.mountedOnWallId === undefined &&
-          node.entity.action !== 'dead' && visibleInModel(skin, node.fog.root) &&
-          batchSurface(skin.material, ink, node.concealed);
-      if (surface) {
-        member.surface = surface;
-        member.page.active.push(member);
-        stats.eligible++;
-      } else if (member.slot >= 0) {
-        skin.layers.mask = member.layers;
-        member.slot = -1;
+    for (const group of this.groups.values()) group.active.length = 0;
+    for (const parts of this.byRoot.values()) {
+      const { node } = parts[0]!, { root } = node;
+      const eligible = root.visible && node.inView !== false && node.fog.state === FogState.VISIBLE &&
+        root.contactShadowOnly && root.poseThrottled && (root.tacticalSkinAllowed || root.farGeometryAllowed && !root.fullUnitDetail) &&
+        node.entity.mountedOnWallId === undefined && node.entity.action !== 'dead';
+      for (const member of parts) {
+        const { skin, ink } = member;
+        if (skin.geometry !== member.group.source) {
+          this.detach(member);
+          member.group = this.groupFor(skin.geometry, member.signature);
+          member.group.members.push(member);
+        }
+        const surface = eligible && !skin.castShadow && !skin.morphTargetInfluences?.length &&
+          visibleInModel(skin, node.fog.root) && batchSurface(skin.material, ink, node.concealed);
+        if (surface) {
+          member.surface = surface;
+          member.group.active.push(member);
+          stats.eligible++;
+        } else if (member.slot >= 0) {
+          skin.layers.mask = member.layers;
+          member.slot = -1;
+        }
       }
     }
-    for (const pages of this.pages.values()) for (const page of pages) {
-      const active = page.active;
-      const lod = active.length ? this.readGeometry(page.source) : undefined;
+    for (const group of this.groups.values()) {
+      const { active, pages } = group;
+      const lod = active.length ? this.readGeometry(group.source) : undefined;
       if (lod) stats.lodHits += active.length;
-      if (!lod || active.length < 2) {
-        if (page.mesh) page.mesh.visible = false;
+      const pageCount = lod && active.length >= 2 ? Math.ceil(active.length / PAGE_SIZE) : 0;
+      for (let index = pageCount; index < pages.length; index++) pages[index]!.mesh!.visible = false;
+      if (!lod || pageCount === 0) {
         for (const part of active) { part.skin.layers.mask = part.layers; part.slot = -1; }
         continue;
       }
       stats.batchedInstances += active.length;
-      stats.activePages++;
+      stats.activePages += pageCount;
       // Preserve surviving slots. A hit in the middle of a formation should only move
       // the actor filling that hole, not re-upload every subsequent soldier's palette.
       for (let i = 0; i < active.length; i++) {
@@ -327,90 +338,110 @@ export class InstancedSkinBatches {
           active[i] = member = displaced;
         }
       }
-      const first = active[0]!, joints = first.skin.skeleton.bones.length, floats = joints * 16, row = floats + 4;
-      const resized = !page.mesh || page.mesh.instanceMatrix.count < active.length;
-      if (resized) {
-        releasePage(page);
-        const capacity = THREE.MathUtils.ceilPowerOfTwo(active.length);
-        const tex = page.texture = palette(joints, capacity);
-        const mat = skinMaterial(first.ink, tex, first.skin.bindMatrix, first.pigment);
-        const mesh = page.mesh = new THREE.InstancedMesh(lod, mat, capacity);
-        mesh.name = 'Distant animated actors';
-        mesh.frustumCulled = false;
-        mesh.receiveShadow = first.skin.receiveShadow;
-        mesh.renderOrder = first.skin.renderOrder;
-        mesh.layers.mask = first.layers;
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage).onUpload(() => mesh.instanceMatrix.clearUpdateRanges());
-        mesh.setColorAt(0, neutral);
-        const colors = mesh.instanceColor!;
-        colors.setUsage(THREE.DynamicDrawUsage).onUpload(() => colors.clearUpdateRanges());
-        this.scene.add(mesh);
+      // Allocate rows for visible actors. Off-screen/focused members do not leave holes between draw calls.
+      for (let index = 0; index < pageCount; index++) {
+        const start = index * PAGE_SIZE;
+        this.writePage(pages[index] ??= {}, lod, active, start, Math.min(PAGE_SIZE, active.length - start));
       }
-      const mesh = page.mesh!, texture = page.texture!, data = texture.image.data as Float32Array;
+    }
+  }
+
+  private writePage(page: Page, lod: THREE.BufferGeometry, active: Member[], start: number, count: number): void {
+    const first = active[start]!, joints = first.skin.skeleton.bones.length, floats = joints * 16, row = floats + 4;
+    const resized = !page.mesh || page.mesh.instanceMatrix.count < count;
+    if (resized) {
+      releasePage(page);
+      const capacity = THREE.MathUtils.ceilPowerOfTwo(count);
+      const tex = page.texture = palette(joints, capacity);
+      const mat = skinMaterial(first.ink, tex, first.skin.bindMatrix, first.pigment);
+      const mesh = page.mesh = new THREE.InstancedMesh(lod, mat, capacity);
+      mesh.name = 'Distant animated actors';
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = first.skin.receiveShadow;
+      mesh.renderOrder = first.skin.renderOrder;
+      mesh.layers.mask = first.layers;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage).onUpload(() => mesh.instanceMatrix.clearUpdateRanges());
+      mesh.setColorAt(0, neutral);
       const colors = mesh.instanceColor!;
-      let paletteChanged = false, moved = false, recolored = false;
-      for (let slot = 0; slot < active.length; slot++) {
-        const part = active[slot]!, root = part.node.root;
-        const assigned = resized || slot !== part.slot;
-        if (assigned || part.matrixVersion !== root.matrixVersion) {
-          mesh.setMatrixAt(slot, part.node.model.matrixWorld);
-          mesh.instanceMatrix.addUpdateRange(slot * 16, 16);
-          part.matrixVersion = root.matrixVersion;
+      colors.setUsage(THREE.DynamicDrawUsage).onUpload(() => colors.clearUpdateRanges());
+      this.scene.add(mesh);
+    }
+    const mesh = page.mesh!, texture = page.texture!, data = texture.image.data as Float32Array;
+    const colors = mesh.instanceColor!;
+    let firstDirty = -1, lastDirty = -1;
+    let paletteChanged = false, moved = false, recolored = false;
+    for (let slot = 0; slot < count; slot++) {
+      const part = active[start + slot]!, root = part.node.root;
+      const assigned = resized || start + slot !== part.slot;
+      if (assigned || part.matrixVersion !== root.matrixVersion) {
+        const matrix = part.node.model.matrixWorld;
+        if (assigned || !sameInstanceMatrix(mesh.instanceMatrix.array as Float32Array, slot * 16, matrix)) {
+          mesh.setMatrixAt(slot, matrix);
+          if (lastDirty < slot - 1 && firstDirty >= 0) {
+            mesh.instanceMatrix.addUpdateRange(firstDirty * 16, (lastDirty - firstDirty + 1) * 16);
+            firstDirty = -1;
+          }
+          if (firstDirty < 0) firstDirty = slot;
+          lastDirty = slot;
           moved = true;
         }
-        const color = part.surface.color, offset = slot * 3;
-        if (assigned || colors.array[offset] !== Math.fround(color.r) ||
-            colors.array[offset + 1] !== Math.fround(color.g) || colors.array[offset + 2] !== Math.fround(color.b)) {
-          mesh.setColorAt(slot, color);
-          colors.addUpdateRange(offset, 3);
-          recolored = true;
-        }
-        const base = part.pigment.tintEmissive ? color : part.ink.emissive;
-        const light = part.surface.emissive, factor = part.surface.emissiveIntensity;
-        const baseFactor = part.ink.emissiveIntensity, pixel = slot * row + floats;
-        const r = Math.fround(light.r * factor - base.r * baseFactor);
-        const g = Math.fround(light.g * factor - base.g * baseFactor);
-        const b = Math.fround(light.b * factor - base.b * baseFactor);
-        const alpha = Math.fround(part.surface.opacity);
-        if (data[pixel] !== r || data[pixel + 1] !== g || data[pixel + 2] !== b || data[pixel + 3] !== alpha) {
-          data[pixel] = r; data[pixel + 1] = g; data[pixel + 2] = b;
-          data[pixel + 3] = alpha;
-          paletteChanged = true;
-        }
-        if (assigned || part.poseVersion !== root.poseVersion) {
-          const skeleton = part.skin.skeleton;
-          skeleton.update(); // ActorSkin caches this by poseVersion, including shared body/team primitives.
-          if (part.boneBytes !== skeleton.boneMatrices) {
-            part.boneBytes = skeleton.boneMatrices;
-            part.paletteSlice = part.boneBytes.subarray(0, floats); // Three may pad the individual bone texture.
-          }
-          data.set(part.paletteSlice!, slot * row);
-          part.poseVersion = root.poseVersion;
-          paletteChanged = true;
-        }
-        part.slot = slot;
-        part.skin.layers.mask = 0;
+        part.matrixVersion = root.matrixVersion;
       }
-      mesh.count = active.length;
-      mesh.visible = true;
-      if (moved) mesh.instanceMatrix.needsUpdate = true;
-      if (recolored && colors) colors.needsUpdate = true;
-      if (paletteChanged) texture.needsUpdate = true;
+      const color = part.surface.color, offset = slot * 3;
+      if (assigned || colors.array[offset] !== Math.fround(color.r) ||
+          colors.array[offset + 1] !== Math.fround(color.g) || colors.array[offset + 2] !== Math.fround(color.b)) {
+        mesh.setColorAt(slot, color);
+        colors.addUpdateRange(offset, 3);
+        recolored = true;
+      }
+      const base = part.pigment.tintEmissive ? color : part.ink.emissive;
+      const light = part.surface.emissive, factor = part.surface.emissiveIntensity;
+      const baseFactor = part.ink.emissiveIntensity, pixel = slot * row + floats;
+      const r = Math.fround(light.r * factor - base.r * baseFactor);
+      const g = Math.fround(light.g * factor - base.g * baseFactor);
+      const b = Math.fround(light.b * factor - base.b * baseFactor);
+      const alpha = Math.fround(part.surface.opacity);
+      if (data[pixel] !== r || data[pixel + 1] !== g || data[pixel + 2] !== b || data[pixel + 3] !== alpha) {
+        data[pixel] = r; data[pixel + 1] = g; data[pixel + 2] = b;
+        data[pixel + 3] = alpha;
+        paletteChanged = true;
+      }
+      if (assigned || part.poseVersion !== root.poseVersion) {
+        const skeleton = part.skin.skeleton;
+        skeleton.update(); // ActorSkin caches this by poseVersion, including shared body/team primitives.
+        if (part.boneBytes !== skeleton.boneMatrices) {
+          part.boneBytes = skeleton.boneMatrices;
+          part.paletteSlice = part.boneBytes.subarray(0, floats); // Three may pad the individual bone texture.
+        }
+        data.set(part.paletteSlice!, slot * row);
+        part.poseVersion = root.poseVersion;
+        paletteChanged = true;
+      }
+      part.slot = start + slot;
+      part.skin.layers.mask = 0;
     }
+    mesh.count = count;
+    mesh.visible = true;
+    if (moved) {
+      mesh.instanceMatrix.addUpdateRange(firstDirty * 16, (lastDirty - firstDirty + 1) * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    if (recolored && colors) colors.needsUpdate = true;
+    if (paletteChanged) texture.needsUpdate = true;
   }
 
   getStats(): Readonly<SkinBatchStats> { return { ...this.stats }; }
 
   dispose(): void {
-    for (const pages of this.pages.values()) for (const page of pages) {
-      for (const part of page.members) part.skin.layers.mask = part.layers;
-      releasePage(page);
+    for (const group of this.groups.values()) {
+      for (const part of group.members) part.skin.layers.mask = part.layers;
+      for (const page of group.pages) releasePage(page);
     }
     for (const material of this.probes.values()) material.dispose();
     this.probes.clear();
     this.probeTexture.dispose();
     this.byRoot.clear();
-    this.pages.clear();
+    this.groups.clear();
     this.stats.eligible = this.stats.lodHits = this.stats.batchedInstances = this.stats.activePages = 0;
   }
 }

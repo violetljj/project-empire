@@ -56,7 +56,7 @@ import { WallBatches } from './wall-batches.js';
 import { SnapshotVisualIndex } from './snapshot-visual-index.js';
 import type { SnapshotEntityChanges } from '../worker/snapshot-delta.js';
 import type { EntityVisualNode } from './entity-visual-node.js';
-import { EntityFrame } from './entity-frame.js';
+import { EntityFrame, RigidUnitBatchViews } from './entity-frame.js';
 import { syncWoodland } from './woodland-visuals.js';
 import { SeasonVisuals } from './season-visuals.js';
 import { TurretVisuals } from './turret-visuals.js';
@@ -111,6 +111,7 @@ export class WorldRenderer {
     return { node, activate: registration.activate, ready: () => linked() && uploaded(), cancel: () => this.releaseNode(node) };
   };
   private readonly entityFrame: EntityFrame;
+  private readonly rigidBatchViews = new RigidUnitBatchViews();
   private readonly lighting: BattleLighting;
   private readonly turrets: TurretVisuals;
   private seasons?: SeasonVisuals;
@@ -145,6 +146,7 @@ export class WorldRenderer {
   private visibilityDirty = true;
   private readonly deferredIds = new Set<EntityId>();
   private readonly syncIds = new Set<EntityId>();
+  private readonly continuingActors = new Set<EntityId>();
   private hoveredEntityId: EntityId | null = null;
   private lastFrameStart?: number;
   private warming = false;
@@ -343,26 +345,26 @@ export class WorldRenderer {
     this.buildGhost.syncSnapshot(snapshot);
     this.gateGhost.sync(snapshot);
     this.queuePaths.sync(snapshot, selectedIds);
-    const paletteChanged = this.index.update(snapshot, this.registry, changes);
+    const playerVisualsChanged = this.index.update(snapshot, this.registry, changes);
     this.vfx.syncProjectiles(snapshot, this.feedback.projectileImpact, this.terrain.getWaterHeightAtWorld);
     this.combatJuice.sync(snapshot);
 
     this.deferred.begin(snapshot, selectedIds);
-    if (!changes || paletteChanged) {
+    if (!changes || playerVisualsChanged) {
       this.deferredIds.clear();
       for (const e of snapshot.entities) this.syncEntity(e, snapshot, selectedIds, ticks, fresh, false);
       this.visibilityDirty = true;
     } else {
       const ids = this.syncIds;
       ids.clear();
-      // Actors still need a zero-velocity sample when they stop between packets.
-      for (const id of this.index.actors) ids.add(id);
+      // Moving actors need a final zero-velocity sample even if the Worker omits them.
+      for (const id of this.continuingActors) ids.add(id);
       for (const e of changes.upserts) ids.add(e.id);
       for (const id of this.deferredIds) ids.add(id);
       for (const id of this.entityFrame.markedSelection) if (!selectedIds.has(id)) ids.add(id);
       for (const id of selectedIds) if (!this.entityNodes.get(id)?.selectionRing.visible) ids.add(id);
       if (this.hoveredEntityId !== null) ids.add(this.hoveredEntityId);
-      if (fogChanged && previousFog) this.index.addFogChanges(ids, previousFog, snapshot.fogGrid);
+      if (fogChanged && previousFog) this.index.addFogChanges(ids, previousFog, snapshot.fogGrid, snapshot.mapWidth);
       for (const id of ids) {
         const e = this.index.entities.get(id);
         if (e) this.syncEntity(e, snapshot, selectedIds, ticks, fresh, false);
@@ -390,6 +392,7 @@ export class WorldRenderer {
 
   private retireEntity(id: EntityId, fogGrid: Uint8Array): void {
     this.deferredIds.delete(id);
+    this.continuingActors.delete(id);
     const node = this.entityNodes.get(id);
     if (!node) return;
     this.entityNodes.delete(id);
@@ -503,7 +506,7 @@ export class WorldRenderer {
     if (refitted || replaced) {
       if (!replaced) this.reflections.untrack(node.fog);
       this.reflections.track(node.fog);
-      this.walls.track(node);
+      this.rigidBatchViews.track(node, this.walls);
     }
 
     const dx = e.mountedOnWallId === undefined ? wx - node.targetPos.x : 0;
@@ -518,6 +521,9 @@ export class WorldRenderer {
       node.root.position.copy(node.targetPos);
       node.root.invalidateMatrix();
     }
+    if (this.index.actors.has(e.id) && (dx || dz || e.action === 'trading' || e.stealthed ||
+        (e.mountedOnWallId === undefined && !node.prevPos.equals(node.targetPos)))) this.continuingActors.add(e.id);
+    else this.continuingActors.delete(e.id);
 
     const isSelected = selectedIds.has(e.id);
     this.visibilityDirty ||= replaced || refitted === true || turretMoved || previousFogState !== node.fog.state ||
@@ -757,8 +763,13 @@ export class WorldRenderer {
     this.perf.readability.begin(this.entityFrame.visibleUnitCount);
     for (const node of nodes) {
       const entered = !node.inView;
+      const contactOnly = node.root.contactShadowOnly;
       if (this.entityFrame.update(node) && this.perf.readability.emit()) this.feedback.footstep(node, this.seasons?.iceCover ?? 0);
-      if (entered && node.inView) this.deferred.entered(node, this.assets);
+      if (this.rigidBatchViews.changed(node, contactOnly)) this.rigidBatchViews.track(node, this.walls);
+      if (entered && node.inView) {
+        this.deferred.entered(node, this.assets);
+        if (node.villager || node.motion.isAnimal) this.continuingActors.add(node.entity.id);
+      }
       if (gameDt > 0 && node.inView && node.fog.state === FogState.VISIBLE &&
           !node.waterborne && node.entity.kind === 'unit' && !node.isTranslating) this.feedback.work(node, gameDt, this.viewerPlayerId);
     }
