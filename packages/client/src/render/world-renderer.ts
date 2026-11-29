@@ -21,7 +21,7 @@ import { fogPaletteUniforms } from './scene-palette.js';
 import { SelectionRings } from './selection-rings.js';
 import { MapScenery } from './map-scenery.js';
 import { isTreeResource } from './cultural-scenery.js';
-import { warmGatherPrograms } from './gather-program-warmup.js';
+import { warmFarmPrograms, warmGatherPrograms } from './gather-program-warmup.js';
 import { warmOpeningCallouts, warmOpeningGpu } from './opening-gpu-warmup.js';
 import { OpeningCombatPrograms } from './opening-combat-programs.js';
 import { OpeningShadowPrograms } from './opening-shadow-programs.js';
@@ -670,6 +670,8 @@ export class WorldRenderer {
     this.warming = true;
     try {
       warmOpeningCallouts(overlayCtx, this.cameraRig);
+      warmFarmPrograms(this.assets, this.sceneryFog, this.surfaceMaterials,
+        (object, clipped) => this.post.prewarmFoundation(object, clipped));
       await warmOpeningGpu(this.renderer, this.assets, this.sceneryFog, this.walls, this.shadowPrograms, this.scene,
         object => this.post.compileBeauty(object), isCurrent);
     } finally {

@@ -2,8 +2,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { FogState, type EntityRenderState, type MapDocument } from '@empire/contracts';
 import { AssetManager } from '../src/assets/asset-manager.js';
-import { warmGatherPrograms } from '../src/render/gather-program-warmup.js';
+import { warmFarmPrograms, warmGatherPrograms } from '../src/render/gather-program-warmup.js';
 import { SceneryFog } from '../src/render/scenery-fog.js';
+import { SurfaceMaterialPool } from '../src/render/surface-material-pool.js';
 import { EntityFrame } from '../src/render/entity-frame.js';
 import type { EntityVisualNode } from '../src/render/entity-visual-node.js';
 import { PerfGovernor, resolveQualityProfile } from '../src/render/perf-governor.js';
@@ -12,6 +13,43 @@ import type { TerrainRig } from '../src/render/terrain-builder.js';
 import { summarizeFrameTimes } from '../../../tools/qa-visual/frame-timing.mjs';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('prewarms flat and terrain-fitted farm surfaces in both construction states', () => {
+  const assets = new AssetManager(), texture = new THREE.DataTexture();
+  const fog = new SceneryFog(texture, 4, 4, { value: false }), pool = new SurfaceMaterialPool();
+  const geometry = new THREE.BoxGeometry(), authored = new THREE.MeshStandardMaterial();
+  const farm = new THREE.Mesh(geometry, authored), probes = new THREE.Group().add(farm);
+  const create = vi.spyOn(assets, 'createStaticProgramProbes').mockReturnValue(probes);
+  const passes: { clipped: boolean; planes: number; key: string; material: THREE.Material }[] = [];
+  try {
+    warmFarmPrograms(assets, fog, pool, (object, clipped) => {
+      expect(object).toBe(probes);
+      expect(probes.visible).toBe(true);
+      expect(farm.frustumCulled).toBe(false);
+      const { material } = farm;
+      const fitted = probes.children[1] as THREE.Mesh;
+      expect(fitted.material).toBe(material);
+      expect(fitted.geometry.morphTargetsRelative).toBe(true);
+      expect(fitted.morphTargetInfluences).toHaveLength(1);
+      expect(fitted.frustumCulled).toBe(false);
+      passes.push({ clipped, planes: material.clippingPlanes?.length ?? 0,
+        key: material.customProgramCacheKey(), material });
+    });
+    expect(create).toHaveBeenCalledWith(new Set(['farm']));
+    expect(passes.map(({ clipped, planes }) => [clipped, planes])).toEqual([[false, 0], [true, 1]]);
+    expect(passes[1]!.key).toBe(passes[0]!.key + '/construction-dust');
+    expect(farm.material).toBe(passes[0]!.material);
+    const reused = pool.take(farm.material, false);
+    expect(reused).toBe(passes[1]!.material);
+    pool.release(farm.material, reused, false);
+  } finally {
+    pool.dispose();
+    fog.dispose();
+    texture.dispose();
+    geometry.dispose();
+    authored.dispose();
+  }
+});
 
 it('prepares the standalone fogged tree and the plain carry program without painting the preview', () => {
   const assets = new AssetManager();

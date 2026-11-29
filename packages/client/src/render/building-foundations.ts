@@ -64,6 +64,14 @@ export function fieldTemplate(original: THREE.BufferGeometry): THREE.BufferGeome
   return template;
 }
 
+export function createFittedFieldGeometry(original: THREE.BufferGeometry) {
+  const geometry = fieldTemplate(original).clone();
+  const offsets = new THREE.Float32BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 3), 3);
+  geometry.morphTargetsRelative = true;
+  geometry.morphAttributes.position = [offsets];
+  return { geometry, offsets };
+}
+
 // A field or stake row spans the fold between terrain triangles. Add vertices on
 // folded ground while keeping bind-pose heights for ResourceVisual.harvestRows.
 function conformFootprint(root: THREE.Group, model: THREE.Group, width: number, depth: number, terrain: TerrainRig): void {
@@ -86,9 +94,8 @@ function conformFootprint(root: THREE.Group, model: THREE.Group, width: number, 
   const turn = new THREE.Quaternion();
   model.traverse(mesh => {
     if (!(mesh instanceof THREE.Mesh)) return;
-    const geometry = fieldTemplate(mesh.geometry).clone();
+    const { geometry, offsets } = createFittedFieldGeometry(mesh.geometry);
     const pos = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
-    const offsets = new THREE.Float32BufferAttribute(new Float32Array(pos.count * 3), 3);
     const lift = new THREE.Vector3(0, 1, 0).applyMatrix3(new THREE.Matrix3().setFromMatrix4(mesh.matrixWorld).invert());
     for (let i = 0; i < pos.count; i++) {
       point.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
@@ -109,8 +116,6 @@ function conformFootprint(root: THREE.Group, model: THREE.Group, width: number, 
         normal.setXYZ(j, point.x, point.y, point.z);
       }
     }
-    geometry.morphTargetsRelative = true;
-    geometry.morphAttributes.position = [offsets];
     mesh.geometry = geometry;
     mesh.updateMorphTargets();
     mesh.morphTargetInfluences![0] = 1;

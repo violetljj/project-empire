@@ -1,9 +1,44 @@
 import * as THREE from 'three';
 import { ResourceTypeSchema, type EntityRenderState, type MapDocument } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
+import { createFittedFieldGeometry } from './building-foundations.js';
 import { isTreeResource } from './cultural-scenery.js';
 import type { SceneryFog } from './scenery-fog.js';
+import { ScenerySurface } from './scenery-surface.js';
+import type { SurfaceMaterialPool } from './surface-material-pool.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
+
+/** Farm GLBs can first enter play long after the opening models. Link both
+ * their finished surfaces and the actual clipped construction shaders. */
+export function warmFarmPrograms(assets: AssetManager, fog: SceneryFog, pool: SurfaceMaterialPool,
+  compile: (object: THREE.Object3D, clipped: boolean) => void): void {
+  const probes = assets.createStaticProgramProbes(new Set(['farm']));
+  if (!probes.children.length) return;
+  // Uneven ground converts authored RGBA paint to RGB and adds a position
+  // morph target. Both changes affect Three's program key.
+  const fitted: THREE.Mesh[] = [];
+  for (const part of probes.children) {
+    if (!(part instanceof THREE.Mesh)) continue;
+    const { geometry } = createFittedFieldGeometry(part.geometry);
+    const probe = new THREE.Mesh(geometry, part.material);
+    probe.receiveShadow = part.receiveShadow;
+    fitted.push(probe);
+  }
+  probes.add(...fitted);
+  const subject = fog.track(probes, -1);
+  probes.visible = true;
+  for (const mesh of probes.children) mesh.frustumCulled = false;
+  const surface = new ScenerySurface(subject, pool);
+  try {
+    compile(probes, false);
+    surface.setClipPlane(new THREE.Plane(new THREE.Vector3(0, -1, 0)));
+    compile(probes, true);
+  } finally {
+    // The regular material pool keeps the linked construction copies alive.
+    surface.dispose();
+    for (const probe of fitted) probe.geometry.dispose();
+  }
+}
 
 /** Compile the ordinary (unbatched) fog pass and the plain outfit/cargo passes
  * while the opening world loads. None of the probes enter the rendered scene. */
