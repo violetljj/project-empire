@@ -123,7 +123,7 @@ vi.mock('../src/app/hud-controller.js', () => ({
 }));
 vi.mock('../src/ui/hotkey-help-modal.js', () => ({ mountHotkeyHelp: () => vi.fn() }));
 vi.mock('../src/ui/age-branch-modal.js', () => ({ ageAdvanceIssue: vi.fn(), openAgeBranchModal: vi.fn() }));
-vi.mock('../src/render/build-placement.js', () => ({ placementFor: vi.fn() }));
+vi.mock('../src/render/build-placement.js', () => ({ placementFor: vi.fn(), pickGateInFootprint: vi.fn(() => null) }));
 vi.mock('../src/ui/skirmish-lobby.js', () => ({ renderCivRules: vi.fn() }));
 
 const session = { isModalOpen: () => false, devDrawer: { getBrush: () => ({ active: false }) } } as unknown as SessionController;

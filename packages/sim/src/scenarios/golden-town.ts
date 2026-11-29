@@ -4,6 +4,7 @@ import type { SimEngine } from '../engine.js';
 import type { SimEntity } from '../types.js';
 
 type Tile = readonly [number, number];
+type GateOpening = readonly [x: number, y: number, width?: number, height?: number];
 // The castle ward looks down over the market street and the mill fields.
 const buildings = [
   ['town_center', 28, 24, 0], ['monastery', 26, 20, 90000], ['market', 33, 30, 270000],
@@ -32,11 +33,19 @@ function place(map: MapDocument, id: string, x: number, y: number, owner = 0, fa
 }
 
 function ward(map: MapDocument, x0: number, y0: number, x1: number, y1: number,
-  gates: readonly Tile[], towers: readonly Tile[]): void {
+  gates: readonly GateOpening[], towers: readonly Tile[]): void {
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
     if (x !== x0 && x !== x1 && y !== y0 && y !== y1) continue;
-    const matches = ([a, b]: Tile) => x === a && y === b;
-    place(map, gates.some(matches) ? 'stone_gate' : towers.some(matches) ? 'watch_tower' : 'stone_wall', x, y);
+    const gate = gates.find(([gx, gy, w = 1, h = 1]) => x >= gx && x < gx + w && y >= gy && y < gy + h);
+    if (gate) {
+      if (x === gate[0] && y === gate[1]) {
+        const [, , w = 1, h = 1] = gate;
+        map.placements.push({ defId: 'stone_gate', ownerId: 0, tileX: x, tileY: y,
+          facingMilliDeg: h > w ? 90000 : 0, ...(w > 1 || h > 1 ? { footprintTilesX: w, footprintTilesY: h } : {}) });
+      }
+    } else {
+      place(map, towers.some(([a, b]) => x === a && y === b) ? 'watch_tower' : 'stone_wall', x, y);
+    }
   }
 }
 
@@ -67,8 +76,8 @@ export function layOutGoldenTown(map: MapDocument): void {
   for (const [id, x, y, facing] of buildings) place(map, id, x, y, 0, facing);
   for (const [x, y, facing] of houses) place(map, 'house', x, y, 0, facing);
   for (const [x, y] of farms) place(map, 'farm', x, y);
-  ward(map, 16, 15, 39, 38, [[16, 23], [24, 15], [31, 38], [39, 32]], [[16, 15], [39, 15], [16, 38], [39, 38]]);
-  ward(map, 25, 19, 35, 29, [[30, 29], [25, 23]], [[25, 19], [35, 19]]);
+  ward(map, 16, 15, 39, 38, [[16, 23], [24, 15], [30, 38, 3, 1], [39, 31, 1, 3]], [[16, 15], [39, 15], [16, 38], [39, 38]]);
+  ward(map, 25, 19, 35, 29, [[29, 29, 3, 1], [25, 23]], [[25, 19], [35, 19]]);
   place(map, 'neutral_market', 51, 31, GAIA_PLAYER_ID, 270000);
   for (const [id, x, y] of mines) place(map, id, x, y, GAIA_PLAYER_ID);
   for (const [x, y] of [[14, 27], [12, 28], [13, 29]] as const) place(map, 'berry_bush', x, y, GAIA_PLAYER_ID);

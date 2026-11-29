@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { EntityRenderState } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
+import { EntityGroup } from './render-budget.js';
 
 type Kind = 'stone' | 'wood';
 type Assets = Pick<AssetManager, 'getTexture'>;
@@ -17,6 +18,7 @@ const ROPE: Swatch = [.262, .512, .218];
 /** Loft flat-hewn faces straight into one indexed geometry with a single material. */
 function bastionGeometry(kind: Kind): THREE.BufferGeometry {
   const positions: number[] = [], uvs: number[] = [], colors: number[] = [], indices: number[] = [];
+  const morphs: number[][] = [];
   const ink = new THREE.Color();
   function loft(x: number, z: number, outline: Point[], levels: Ring[], colour: number, swatch: Swatch, capped = true) {
     ink.setHex(colour);
@@ -50,22 +52,30 @@ function bastionGeometry(kind: Kind): THREE.BufferGeometry {
   }
 
   if (kind === 'stone') {
-    // Each tier has one continuous skin. The original wall's albedo, normal and
-    // roughness atlas supplies the coursed joints between the base and the cornice.
-    const pillar = rectangle(.69, .69);
-    loft(0, 0, pillar, [[0, 1.06], [.07, 1.06], [.09, 1.01], [.122, 1.01], [.14, .94]],
-      0xaaa797, ASHLAR, false);
-    loft(0, 0, pillar, [[.14, .94], [.73, .88]], 0xaba89b, ASHLAR, false);
-    loft(0, 0, pillar, [[.73, .88], [.751, .95], [.777, .95], [.797, 1.025], [.822, 1.025]],
-      0xb9b3a4, ASHLAR);
-    for (const sign of [-1, 1]) {
-      loft(0, sign * .303, rectangle(.682, .076), [[.822, 1], [.878, 1]], 0xb3ac9e, ASHLAR);
-      loft(sign * .303, 0, rectangle(.076, .530), [[.822, 1], [.878, 1]], 0xa9a597, ASHLAR);
-    }
-    for (const x of [-.294, 0, .294]) for (const z of [-.294, 0, .294]) {
-      if (x === 0 && z === 0) continue;
-      loft(x, z, rectangle(x ? .106 : .148, z ? .106 : .148),
-        [[.873, .94], [.975, 1], [1, .88]], 0xbab4a6, ASHLAR);
+    loft(0, 0, rectangle(.76, .76), [[0, 1.025], [.08, 1.025], [.105, 1], [.63, 1],
+      [.65, 1.015], [.68, 1.015]], 0x9b9588, ASHLAR);
+    // One morph per compass side. Opening it extends the walk to the tile
+    // boundary and folds the parapet into the masonry, including in the shadow pass.
+    for (let side = 0; side < 4; side++) {
+      const alongX = side < 2, sign = side % 2 ? 1 : -1;
+      const prism = (out: number, lateral: number, width: number, length: number,
+        levels: Ring[], color: number) => loft(alongX ? sign * out : lateral, alongX ? lateral : sign * out,
+        rectangle(alongX ? width : length, alongX ? length : width), levels, color, ASHLAR);
+      const deltas: number[] = [], begin = positions.length;
+      prism(.374, 0, .012, .76, [[0, 1], [.679, 1]], 0x979183);
+      const rails = positions.length;
+      prism(.343, 0, .084, .65, [[.68, 1], [.782, 1]], 0x958e80);
+      for (const t of [-.221, .221]) prism(.343, t, .092, .154,
+        [[.781, 1], [.934, 1], [.95, .88]], 0xa0998b);
+      for (let p = begin; p < positions.length; p += 3) {
+        const axis = alongX ? p : p + 2;
+        if (p < rails) {
+          if (sign * positions[axis]! > .375) deltas[axis] = sign * .12;
+        } else {
+          deltas[p] = -positions[p]!; deltas[p + 1] = .62 - positions[p + 1]!; deltas[p + 2] = -positions[p + 2]!;
+        }
+      }
+      morphs.push(deltas);
     }
   } else {
     const bark = [0x80634e, 0x715848, 0x8b7057, 0x765b47];
@@ -95,6 +105,15 @@ function bastionGeometry(kind: Kind): THREE.BufferGeometry {
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  if (morphs.length) {
+    geometry.morphTargetsRelative = true;
+    geometry.morphAttributes.position = morphs.map(deltas => new THREE.Float32BufferAttribute(
+      positions.map((_, index) => deltas[index] ?? 0), 3));
+    // Three's automatic relative-target bound sums all extrema, including
+    // retracted parapets. The physical envelope is fixed for all 16 masks.
+    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(-.5, 0, -.5), new THREE.Vector3(.5, .95, .5));
+    geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+  }
   return geometry;
 }
 
@@ -126,9 +145,11 @@ class BastionBatch {
   private atlasReady = false;
   private readonly members: WallBastionNode[] = [];
   private readonly transform = new THREE.Matrix4();
+  private readonly shape: THREE.Mesh;
 
   constructor(private readonly scene: THREE.Object3D, private readonly kind: Kind, model: THREE.Group, assets: Assets) {
     this.geometry = bastionGeometry(kind);
+    this.shape = new THREE.Mesh(this.geometry, this.material);
     this.useAtlas(model);
     if (!this.atlasReady) {
       const map = (kind === 'stone' && assets.getTexture('cliff_rock')) || (this.ownedTexture = fallbackGrain(kind));
@@ -144,11 +165,22 @@ class BastionBatch {
       if (this.atlasReady || !(child instanceof THREE.Mesh)) return;
       const inks = Array.isArray(child.material) ? child.material : [child.material];
       for (const ink of inks) {
-        if (!(ink instanceof THREE.MeshStandardMaterial) || !ink.map || ink.name === 'MAT_TEAM_COLOR') continue;
+        if (!(ink instanceof THREE.MeshStandardMaterial) || ink.name === 'MAT_TEAM_COLOR') continue;
+        if (!ink.map) {
+          if (ink.customProgramCacheKey().includes('/empire-scenery-fog')) {
+            this.material.onBeforeCompile = ink.onBeforeCompile;
+            this.material.customProgramCacheKey = ink.customProgramCacheKey.bind(ink);
+            this.material.needsUpdate = true;
+          }
+          continue;
+        }
         this.material.map = ink.map;
         this.material.normalMap = ink.normalMap;
         this.material.normalScale.copy(ink.normalScale);
         this.material.roughnessMap = ink.roughnessMap;
+        this.material.color.copy(ink.color);
+        this.material.onBeforeCompile = ink.onBeforeCompile;
+        this.material.customProgramCacheKey = ink.customProgramCacheKey.bind(ink);
         this.material.bumpMap = null;
         this.material.needsUpdate = true;
         this.ownedTexture?.dispose();
@@ -161,10 +193,11 @@ class BastionBatch {
 
   private allocate(capacity: number): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(this.geometry, this.material, capacity);
+    if (this.shape.morphTargetInfluences) mesh.setMorphAt(0, this.shape);
     mesh.name = 'WallBastions:' + this.kind;
     mesh.count = 0;
     mesh.visible = false;
-    mesh.receiveShadow = true;
+    mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage).onUpload(() => mesh.instanceMatrix.clearUpdateRanges());
     this.scene.add(mesh);
@@ -177,6 +210,7 @@ class BastionBatch {
         const old = this.mesh;
         this.mesh = this.allocate(this.members.length * 2);
         this.mesh.instanceMatrix.array.set(old.instanceMatrix.array);
+        for (const member of this.members) this.setShape(member);
         old.removeFromParent().dispose();
       }
       node.slot = this.members.push(node) - 1;
@@ -184,9 +218,18 @@ class BastionBatch {
       this.mesh.visible = true;
     }
     const level = THREE.MathUtils.smoothstep(node.progress, 0, 1);
-    this.transform.makeScale(.72 + .28 * level, (node.height + .34) * Math.max(.0001, level), .72 + .28 * level);
+    this.transform.makeScale(1, (this.kind === 'stone' ? 1 : node.height) * Math.max(.0001, level), 1);
     this.transform.setPosition(node.root.position);
     this.storeMatrix(node.slot);
+    this.setShape(node);
+  }
+
+  private setShape(node: WallBastionNode): void {
+    const weights = this.shape.morphTargetInfluences;
+    if (!weights) return;
+    for (let i = 0; i < 4; i++) weights[i] = (node.mask >> i) & 1;
+    this.mesh.setMorphAt(node.slot, this.shape);
+    this.mesh.morphTexture!.needsUpdate = true;
   }
 
   private storeMatrix(slot: number): void {
@@ -203,6 +246,7 @@ class BastionBatch {
       this.mesh.getMatrixAt(last.slot, this.transform);
       this.storeMatrix(node.slot);
       last.slot = node.slot;
+      this.setShape(last);
     }
     node.slot = -1;
     this.mesh.count = this.members.length;
@@ -244,9 +288,9 @@ class BastionField {
     chunk.add(node);
     node.chunkKey = key;
     node.inView = x >= this.x0 && x <= this.x1 && z >= this.z0 && z <= this.z1;
-    if (p.y < this.base || p.y + node.height + .34 > this.crown) {
+    if (p.y < this.base || p.y + node.height > this.crown) {
       this.base = Math.min(this.base, p.y);
-      this.crown = Math.max(this.crown, p.y + node.height + .34);
+      this.crown = Math.max(this.crown, p.y + node.height);
       this.heightChanged = true;
     }
   }
@@ -303,6 +347,7 @@ export function updateWallBastionView(scene: THREE.Scene, frustum: THREE.Frustum
 }
 
 export interface WallBastion {
+  readonly active: boolean;
   sync(entity: EntityRenderState, visible: boolean): void;
   frame(dt: number): void;
   dispose(): void;
@@ -312,6 +357,9 @@ class WallBastionNode implements WallBastion {
   private field?: BastionField;
   private batch?: BastionBatch;
   private key = 0;
+  private width = 0;
+  private depth = 0;
+  private readonly straight?: THREE.Group;
   private owner = -1;
   private target = 0;
   private presented = false;
@@ -321,9 +369,20 @@ class WallBastionNode implements WallBastion {
   chunkKey = 0;
   progress = 0;
   slot = -1;
+  mask = -1;
 
-  constructor(private readonly kind: Kind, readonly root: THREE.Group, private readonly model: THREE.Group,
-    readonly height: number, private readonly assets: Assets) {}
+  get active(): boolean { return this.inView && this.progress !== this.target; }
+
+  constructor(private readonly kind: Kind | undefined, readonly root: THREE.Group, private readonly model: THREE.Group,
+    readonly height: number, private readonly assets: Assets) {
+    if (kind === 'stone') {
+      // Keep one visibility switch above both full and reduced GLB meshes.
+      // Zoom-driven LOD swaps and remembered-fog material swaps remain independent.
+      this.straight = new THREE.Group();
+      for (const part of [...model.children]) this.straight.add(part);
+      model.add(this.straight);
+    }
+  }
 
   sync(e: EntityRenderState, visible: boolean): void {
     if (this.disposed) return;
@@ -332,18 +391,25 @@ class WallBastionNode implements WallBastion {
       this.detach();
       return;
     }
-    const key = Math.floor(this.root.position.x) + STRIDE * Math.floor(this.root.position.z);
-    if (this.field?.scene === scene && this.key === key && this.owner === e.ownerId) return;
+    const width = e.footprintTilesX ?? 1, depth = e.footprintTilesY ?? 1;
+    const key = Math.floor(this.root.position.x - (width > 1 ? width / 2 : 0)) +
+      STRIDE * Math.floor(this.root.position.z - (depth > 1 ? depth / 2 : 0));
+    if (this.field?.scene === scene && this.key === key && this.owner === e.ownerId &&
+        width === this.width && depth === this.depth) return;
     this.detach();
     let field = fields.get(scene);
     if (!field) fields.set(scene, field = new BastionField(scene));
-    let batch = field.batches.get(this.kind);
-    if (!batch) field.batches.set(this.kind, batch = new BastionBatch(scene, this.kind, this.model, this.assets));
-    else batch.useAtlas(this.model);
     this.field = field;
-    this.batch = batch;
+    if (this.kind) {
+      let batch = field.batches.get(this.kind);
+      if (!batch) field.batches.set(this.kind, batch = new BastionBatch(scene, this.kind, this.model, this.assets));
+      else batch.useAtlas(this.model);
+      this.batch = batch;
+    }
     this.owner = e.ownerId;
     this.key = key;
+    this.width = width;
+    this.depth = depth;
     // Freshly extended walls grow as the former end lowers. Initial snapshots and
     // walls returning from fog must show their observed silhouette immediately.
     this.presented = false;
@@ -355,9 +421,14 @@ class WallBastionNode implements WallBastion {
       }
     }
     this.firstPlacement = false;
-    field.tiles.set(key, this);
-    field.index(this, true);
-    field.refresh(key);
+    this.eachTile(tile => field.tiles.set(tile, this));
+    if (this.kind) field.index(this, true);
+    this.eachTile(tile => field.refresh(tile));
+  }
+
+  private eachTile(visit: (key: number) => void): void {
+    for (let z = 0; z < this.depth; z++) for (let x = 0; x < this.width; x++)
+      visit(this.key + z * STRIDE + x);
   }
 
   showChunk(visible: boolean): void {
@@ -368,23 +439,31 @@ class WallBastionNode implements WallBastion {
   }
 
   retarget(): void {
+    if (!this.kind) return;
     let mask = 0;
     for (let i = 0; i < 4; i++) {
       const other = this.field!.tiles.get(this.key + neighbours[i]!);
-      if (other?.kind === this.kind && other.owner === this.owner) mask |= 1 << i;
+      if (other && other !== this && other.owner === this.owner && (!other.kind || other.kind === this.kind)) mask |= 1 << i;
     }
     // Only two opposite neighbours form a through span. All other footprints are buttressed.
     const target = mask === 3 || mask === 12 ? 0 : 1;
-    if (this.target === target) return;
+    if (this.target === target && this.mask === mask) return;
+    this.mask = mask;
     this.target = target;
-    if (!this.presented || !this.inView) {
+    if (this.straight) {
+      // The straight GLB's parapets would otherwise cut across a turning walk.
+      this.straight.visible = !target;
+      if (this.root instanceof EntityGroup) this.root.invalidateMatrix();
+      this.progress = target;
+      if (target && this.inView) this.batch!.write(this); else this.batch!.remove(this);
+    } else if (!this.presented || !this.inView) {
       this.progress = this.target;
       if (this.target && this.inView) this.batch!.write(this); else this.batch!.remove(this);
     }
   }
 
   frame(dt: number): void {
-    if (!this.field || !this.inView) return;
+    if (!this.batch || !this.inView) return;
     this.presented = true;
     if (this.target === this.progress || dt <= 0) return;
     const step = dt / .3;
@@ -392,16 +471,22 @@ class WallBastionNode implements WallBastion {
     if (this.progress > 0) this.batch!.write(this); else this.batch!.remove(this);
   }
 
+  private restoreModel(): void {
+    if (!this.straight || this.straight.visible) return;
+    this.straight.visible = true;
+    if (this.root instanceof EntityGroup) this.root.invalidateMatrix();
+  }
+
   private detach(): void {
     const field = this.field;
     if (!field) return;
-    this.batch!.remove(this);
-    field.index(this, false);
-    if (field.tiles.get(this.key) === this) {
-      field.tiles.delete(this.key);
-      field.refresh(this.key);
-    }
+    this.restoreModel();
+    this.batch?.remove(this);
+    if (this.kind) field.index(this, false);
+    this.eachTile(tile => { if (field.tiles.get(tile) === this) field.tiles.delete(tile); });
+    this.eachTile(tile => field.refresh(tile));
     this.progress = this.target = 0;
+    this.mask = -1;
     this.field = this.batch = undefined;
     if (!field.tiles.size) {
       for (const batch of field.batches.values()) batch.dispose();
@@ -419,5 +504,7 @@ export function createWallBastion(defId: string, root: THREE.Group, model: THREE
   height: number, assets: Assets): WallBastion | undefined {
   if (defId === 'stone_wall') return new WallBastionNode('stone', root, model, height, assets);
   if (defId === 'palisade_wall' || defId === 'wood_wall') return new WallBastionNode('wood', root, model, height, assets);
+  if (['stone_gate','palisade_gate','watch_tower','keep_tower','castle','stone_bastion'].includes(defId))
+    return new WallBastionNode(undefined, root, model, height, assets);
   return undefined;
 }

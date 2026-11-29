@@ -1,11 +1,11 @@
 import { MILLI_TILE, type EntityDef, type EntityId, type Vec2i, type WeaponDef } from '@empire/contracts';
 import { clampInt, type SpatialHashGrid } from '@empire/math';
-import type { SimEntity } from '../types.js';
+import { entityFootprint, type SimEntity } from '../types.js';
 import { clearSweep, type TravelProfile } from './clearance.js';
 import { planRoute } from './march.js';
 import type { NavGrid } from './nav-grid.js';
 
-type Footprint = EntityDef['footprint'];
+type Footprint = Pick<EntityDef['footprint'], 'tilesX' | 'tilesY'>;
 const DOCK_MARGIN = 80;
 const MELEE_BUILDING_MARGIN = 130;
 
@@ -126,7 +126,7 @@ function flankRoute(nav: NavGrid, from: Vec2i, center: Vec2i, hx: number, hy: nu
 
 export function siegeApproach(ctx: SiegeContext, unit: SimEntity, target: SimEntity, profile: TravelProfile,
                               crew: readonly EntityId[], retry = false): Vec2i[] {
-  const footprint = ctx.getDef(target).footprint;
+  const footprint = entityFootprint(target, ctx.getDef(target));
   const weapon = ctx.getDef(unit).combat?.weapons[0];
   if (!weapon || weapon.projectileSpeedMilliPerTick) {
     return buildingAttackPath(ctx.nav, unit, target, footprint, profile);

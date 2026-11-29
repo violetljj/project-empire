@@ -120,6 +120,17 @@ export const EntityDefSchema = z.object({
     blocksMovement: z.boolean().default(false),
     isGate: z.boolean().default(false),
     placementRule: z.enum(['land', 'coastal', 'shore_land']).optional(),
+    variableSpan: z
+      .object({
+        min: z.number().int().min(1),
+        max: z.number().int().min(1).max(8),
+        defaultSpan: z.number().int().min(1).max(8),
+        extraTileCost: ResourceBundleSchema,
+        extraTileHp: z.number().int().min(0),
+        extraTileBuildTicks: z.number().int().min(0),
+        extraGarrisonPerTile: z.number().int().min(0).default(0),
+      })
+      .optional(),
   }),
   health: z
     .object({

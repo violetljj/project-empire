@@ -10,13 +10,28 @@ import { summarizeFrameTimes } from './frame-timing.mjs';
 import { installProbes, waitForGame } from './probes.mjs';
 import { connectServer } from './server.mjs';
 
-const { values: { tag } } = parseArgs({ options: { tag: { type: 'string' } } });
+const { values: { tag, rounds, scenes, 'noise-audit': noiseAudit } } = parseArgs({ options: {
+  tag: { type: 'string' }, rounds: { type: 'string', default: '1' }, scenes: { type: 'string' },
+  'noise-audit': { type: 'boolean', default: false },
+} });
 if (tag !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(tag)) throw new Error('Invalid audit tag');
+const roundCount = Number(rounds);
+if (!/^[1-9]\d*$/.test(rounds) || !Number.isSafeInteger(roundCount)) throw new Error('--rounds requires a positive integer');
 const out = new URL(tag ? './out/' + tag + '/' : './out/', import.meta.url);
 const repo = new URL('../../', import.meta.url);
 const cases = [['main', 1], ['golden_town', 1], ['golden_town', 4], ['siege_battle', 1],
   ['epic_late_war', 1], ['epic_late_war', 4], ['material_calib', null]];
 const windowMs = 8000;
+const requested = scenes === undefined ? null : new Set(scenes.split(',').map(s => s.trim()));
+for (const scene of requested ?? []) {
+  if (!cases.some(([name]) => name === scene)) throw new Error('Unknown --scenes entry: ' + JSON.stringify(scene));
+}
+const selectedCases = cases.filter(([scene]) => !requested || requested.has(scene));
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
+  return (sorted[middle] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2;
+}
 
 async function clientFingerprint() {
   const git = args => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
@@ -36,11 +51,28 @@ function holdOpening() {
   localStorage.setItem('empire.game.preferences', JSON.stringify({
     graphicsQuality: 'high', edgeScroll: false, autosaveMinutes: 0,
   }));
+  // The page queues its next loop from inside the current callback. Install before bootstrap
+  // so even the first sampled game callback is bracketed. Ignore time between callbacks.
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = callback => raf(stamp => {
+    const samples = window.__goldenAuditBusy;
+    if (!samples) return callback(stamp);
+    const begin = performance.now();
+    try { return callback(stamp); }
+    finally { samples.set(stamp, (samples.get(stamp) ?? 0) + performance.now() - begin); }
+  });
   window.Worker = new Proxy(window.Worker, {
     construct(Target, args, newTarget) {
       const worker = Reflect.construct(Target, args, newTarget);
       if (!/\/sim\.worker(?:-[\w-]+)?\.(?:ts|js)$/.test(new URL(args[0], document.baseURI).pathname)) return worker;
       const send = worker.postMessage.bind(worker);
+      worker.addEventListener('message', ({ data }) => {
+        // Ready carries the complete opening roster; subsequent packets can contain only changed entities.
+        if (data.type === 'ready') window.__goldenAuditOpening = {
+          tick: data.snapshot.tick,
+          entityCount: data.snapshot.entities?.filter(e => e.hp > 0 && e.action !== 'dead').length ?? null,
+        };
+      });
       let held = false;
       worker.postMessage = (message, ...rest) => {
         if (message.type === 'init' || message.type === 'init_scenario') {
@@ -70,6 +102,8 @@ async function sampleLiveFrames({ duration, speed }) {
   const startTick = battle.snapshot.tick;
   const startHash = battle.snapshot.stateHash;
   const times = [], draws = [], triangles = [], undo = [];
+  const busy = new Map(), stamps = [];
+  let started, elapsedMs, endTick;
   let first, last, calls = 0, tris = 0, queued = false, active = true, timer, finish;
   const done = new Promise(resolve => { finish = resolve; });
   function flush() {
@@ -80,13 +114,14 @@ async function sampleLiveFrames({ duration, speed }) {
       if (first === undefined) first = stamp;
       else times.push(stamp - last);
       draws.push(0);
+      stamps.push(stamp);
       triangles.push(0);
       last = stamp;
     }
     draws[draws.length - 1] += calls;
     triangles[triangles.length - 1] += tris;
     calls = tris = 0;
-    if (stamp - first >= duration && times.length >= 200) finish();
+    if (stamp - first >= duration) finish();
   }
   try {
     for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) {
@@ -106,6 +141,8 @@ async function sampleLiveFrames({ duration, speed }) {
       };
       undo.push(() => descriptor ? Object.defineProperty(gl, name, descriptor) : delete gl[name]);
     }
+    window.__goldenAuditBusy = busy;
+    started = performance.now();
     battle.resumeOpening?.();
     window.__resumeGoldenAudit?.();
     const button = document.querySelector('.speed-btn[data-speed="'+speed+'"]');
@@ -113,28 +150,46 @@ async function sampleLiveFrames({ duration, speed }) {
     if (!button.classList.contains('active') || window.__goldenAuditSpeed !== speed) throw new Error('Speed not applied: '+speed);
     timer = setTimeout(finish, duration + 12000);
     await done;
+    elapsedMs = performance.now() - started;
+    endTick = battle.snapshot.tick;
   } finally {
+    delete window.__goldenAuditBusy;
     active = false;
     clearTimeout(timer);
     for (const restore of undo) restore();
   }
   const meanComplete = values => Math.round(10 * values.slice(1, -1).reduce((sum,n) => sum+n, 0) / (values.length-2)) / 10;
-  if (times.length < 100 || last - first < duration || battle.snapshot.tick <= startTick ||
+  if (times.length < 3 || last - first < duration || endTick <= startTick ||
       document.hidden || gl.isContextLost()) throw new Error('Insufficient live frames or simulation did not advance');
-  return { times, startTick, endTick: battle.snapshot.tick, startHash, seed: battle.map.seed, gpu,
+  const cpu = stamps.slice(1, -1).map(stamp => busy.get(stamp)).sort((a,b) => a-b);
+  if (!cpu.every(Number.isFinite)) throw new Error('Missing rAF CPU timing on a rendered frame');
+  const cpuMedian = (cpu[Math.floor(cpu.length/2)] + cpu[Math.floor((cpu.length-1)/2)]) / 2;
+  return { times, startTick, endTick, startHash, seed: battle.map.seed, gpu, windowMs: elapsedMs,
+    measuredTps: Math.round((endTick - startTick) * 10000 / elapsedMs) / 10, cpuBusyMs: +cpuMedian.toFixed(2),
     buffer: [gl.drawingBufferWidth, gl.drawingBufferHeight],
     drawsPerFrame: meanComplete(draws), trianglesPerFrame: meanComplete(triangles) };
 }
 
-async function capturePair(page, scene) {
+async function wheelSteps(page, steps) {
+  await page.evaluate(async steps => {
+    const canvas = document.querySelector('#game-canvas');
+    for (let i = 0; i < Math.abs(steps); i++) canvas.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: 100 * Math.sign(steps), bubbles: true, cancelable: true,
+    }));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, steps);
+}
+
+async function capturePair(page, scene, noiseOnly) {
   const hud = scene + '_hud.png', nohud = scene + '_nohud.png';
+  const shots = {};
   const previous = await page.evaluate(() => {
     const el = document.querySelector('#hud');
     if (!el?.checkVisibility()) throw new Error('HUD missing for paired capture');
     return { display: el.style.getPropertyValue('display'), priority: el.style.getPropertyPriority('display'),
       tick: window.__empireQaBattlefield.snapshot.tick };
   });
-  await page.screenshot(fileURLToPath(new URL(hud, out)));
+  if (!noiseOnly) await page.screenshot(fileURLToPath(new URL(hud, out)));
   try {
     await page.evaluate(async () => {
       const el = document.querySelector('#hud');
@@ -142,7 +197,15 @@ async function capturePair(page, scene) {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       if (el.checkVisibility()) throw new Error('HUD still visible');
     });
-    await page.screenshot(fileURLToPath(new URL(nohud, out)));
+    if (noiseOnly) {
+      // The camera starts at maximum overview. From the near stop four outward steps give the middle view.
+      for (const [distance, steps] of [['close', -32], ['mid', 4], ['far', 32]]) {
+        await wheelSteps(page, steps);
+        await delay(500);
+        shots[distance] = 'golden_town_' + distance + '_nohud.png';
+        await page.screenshot(fileURLToPath(new URL(shots[distance], out)));
+      }
+    } else await page.screenshot(fileURLToPath(new URL(nohud, out)));
   } finally {
     await page.evaluate(({display,priority}) => {
       const el = document.querySelector('#hud');
@@ -153,11 +216,12 @@ async function capturePair(page, scene) {
   }
   if (await page.evaluate(() => window.__empireQaBattlefield.snapshot.tick) !== previous.tick)
     throw new Error('Simulation moved during paired capture');
+  if (noiseOnly) return { ...shots, tick: previous.tick, viewport: [1280, 800] };
   if (!tag && scene === 'golden_town') await copyFile(new URL(hud, out), new URL('golden_town_1280x800.png', out));
   return { hud, nohud, tick: previous.tick };
 }
 
-async function auditScene(browser, address, scene, speed) {
+async function auditScene(browser, address, scene, speed, capture, noiseOnly = false) {
   const page = await browser.newPage(1280, 800);
   const issues = [], failures = [];
   const row = { scene, speed, issues, failures };
@@ -191,10 +255,7 @@ async function auditScene(browser, address, scene, speed) {
       await page.clickAt(point.x, point.y);
       await page.move(640, 400);
       const scrolls = scene === 'material_calib' ? 1 : 32;
-      await page.evaluate(scrolls => {
-        const canvas = document.querySelector('#game-canvas');
-        for (let i = 0; i < scrolls; i++) canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
-      }, scrolls);
+      await wheelSteps(page, scrolls);
       row.camera = { ...tile, zoom: scrolls === 1 ? 'one step out' : 'maximum overview' };
     }
     if (scene === 'golden_town' || scene === 'material_calib') {
@@ -208,9 +269,14 @@ async function auditScene(browser, address, scene, speed) {
     if (covered) throw new Error('Battlefield is hidden or covered');
     Object.assign(row, await page.evaluate(() => {
       const { map, snapshot } = window.__empireQaBattlefield;
-      return { seed: map.seed, startTick: snapshot.tick, startHash: snapshot.stateHash };
+      const gl = window.__empireQaGameContext;
+      if (gl.drawingBufferWidth !== innerWidth || gl.drawingBufferHeight !== innerHeight)
+        throw new Error('Expected native framebuffer, got ' + gl.drawingBufferWidth + '×' + gl.drawingBufferHeight);
+      const opening = window.__goldenAuditOpening;
+      return { seed: map.seed, startTick: snapshot.tick, startHash: snapshot.stateHash,
+        entityCount: opening?.entityCount ?? null, entityCountTick: opening?.tick ?? null };
     }));
-    if (speed !== 4) row.screenshots = await capturePair(page, scene);
+    if (capture && speed !== 4) row.screenshots = await capturePair(page, scene, noiseOnly);
     if (speed !== null) {
       const { times, ...sample } = await page.evaluate(sampleLiveFrames, { duration: windowMs, speed }, windowMs + 25000);
       const stats = summarizeFrameTimes(times);
@@ -222,9 +288,22 @@ async function auditScene(browser, address, scene, speed) {
   } catch (error) {
     failures.push(error.message);
   } finally {
-    await page.close();
+    try { await page.close(); } catch (error) { failures.push('Closing audit page: ' + error.message); }
   }
   row.errors = issues.length + failures.length;
+  return row;
+}
+
+function summarizeRounds(rounds) {
+  const row = { ...rounds[0], rounds, issues: rounds.flatMap(r => r.issues), failures: rounds.flatMap(r => r.failures) };
+  row.errors = row.issues.length + row.failures.length;
+  if (row.speed === null || rounds.length === 1) return row;
+  // Invalid or incomplete pairs remain inspectable. Never silently compute a median over fewer rounds.
+  for (const key of ['avgFps', 'onePercentLowFps', 'p50Ms', 'p95Ms', 'p99Ms', 'drawsPerFrame', 'trianglesPerFrame',
+    'measuredTps', 'cpuBusyMs']) {
+    row[key] = row.errors ? null : +median(rounds.map(r => r[key])).toFixed(key === 'measuredTps' ? 1 : 3);
+  }
+  row.maxFrameMs = row.errors ? null : Math.max(...rounds.map(r => r.maxFrameMs));
   return row;
 }
 
@@ -236,23 +315,51 @@ async function main() {
     const browser = await launchBrowser();
     try {
       const results = [];
-      for (const [scene, speed] of cases) {
-        console.log('[golden-audit] ' + scene + (speed ? ' '+speed+'×' : ' paired capture'));
-        const row = await auditScene(browser, server.url, scene, speed);
-        const opening = results.find(other => other.scene === scene && !other.errors);
-        if (opening && opening.startHash !== row.startHash) {
-          row.failures.push('Start hash differs between playback speeds'); row.errors++;
+      for (const scene of new Set(selectedCases.map(([name]) => name))) {
+        const speeds = selectedCases.filter(([name]) => name === scene).map(([, speed]) => speed);
+        const runs = new Map(speeds.map(speed => [speed, []]));
+        let opening;
+        for (let round = 1; round <= (speeds[0] === null ? 1 : roundCount); round++) {
+          for (const speed of speeds) {
+            console.log('[golden-audit] ' + scene + (speed ? ' '+speed+'×' : ' paired capture') + ' round ' + round);
+            const run = await auditScene(browser, server.url, scene, speed, round === 1);
+            run.round = round;
+            if (run.errors) console.error('[golden-audit]', scene, speed, 'round', round, run.failures, run.issues);
+            if (!run.errors) {
+              opening ??= run;
+              if (['startHash', 'startTick', 'seed', 'entityCount'].some(key => run[key] !== opening[key])) {
+                run.failures.push('Opening hash, tick, seed or entity count differs across paired runs');
+                run.errors++;
+              }
+            }
+            runs.get(speed).push(run);
+          }
         }
-        results.push(row);
+        for (const samples of runs.values()) results.push(summarizeRounds(samples));
+      }
+      const golden = results.find(r => r.scene === 'golden_town' && r.speed === 1);
+      if (noiseAudit && golden) {
+        // Keep camera changes out of timing runs. Match the baseline's native pixel grid for image comparisons.
+        await browser.close();
+        const noiseBrowser = await launchBrowser();
+        try {
+          const shots = await auditScene(noiseBrowser, server.url, golden.scene, null, true, true);
+          golden.noiseAudit = shots;
+          if (!shots.errors && shots.startHash !== golden.startHash) {
+            shots.failures.push('Noise capture opening differs from the performance opening'); shots.errors++;
+          }
+          golden.issues.push(...shots.issues); golden.failures.push(...shots.failures); golden.errors += shots.errors;
+        } finally { await noiseBrowser.close(); }
       }
       const report = { recordedAt: new Date().toISOString(), browser: browser.description, url: server.url,
-        ...source, reusedServer: server.reused, viewport: [1280, 800], quality: 'high', windowMs, results };
+        ...source, reusedServer: server.reused, viewport: [1280, 800], quality: 'high', windowMs, roundCount,
+        cpuBusySource: 'median summed main-thread rAF callback wall time per complete rendered frame (ms)', results };
       if ((await clientFingerprint()).clientSourceSha256 !== source.clientSourceSha256)
         throw new Error('Client source changed during audit; rerun to freeze one version');
       await writeFile(new URL('profiling.json', out), JSON.stringify(report, null, 2) + '\n');
       if (!tag) await copyFile(new URL('profiling.json', out), new URL('m32a-profiling.json', out));
       console.table(results, ['scene','speed','avgFps','onePercentLowFps','p50Ms','p95Ms','p99Ms','maxFrameMs',
-        'drawsPerFrame','trianglesPerFrame','errors']);
+        'drawsPerFrame','trianglesPerFrame','measuredTps','entityCount','cpuBusyMs','errors']);
       for (const row of results) if (row.errors) {
         console.error(row.scene, row.failures, row.issues);
         process.exitCode = 1;

@@ -19,6 +19,8 @@ export const MapEntityPlacementSchema = z.object({
   tileX: z.number().int().min(0),
   tileY: z.number().int().min(0),
   facingMilliDeg: z.number().int().default(0),
+  footprintTilesX: z.number().int().min(1).max(8).optional(),
+  footprintTilesY: z.number().int().min(1).max(8).optional(),
 });
 export type MapEntityPlacement = z.infer<typeof MapEntityPlacementSchema>;
 

@@ -78,92 +78,191 @@ def leaf_clumps(g, x, y, scale):
         g.solid(leaf,[(0,1,2),(0,2,3),(1,3,2)],'lichen' if i%3 else 'leaf')
 
 
+def bond(left, right, row, count, seed):
+    """A staggered bond with full-height joints only where modules meet."""
+    cuts = [left]
+    for i in range(0 if row % 2 else 1, count):
+        u = (i + .5 * (row % 2) + .09 * sin(2.3*i + 1.7*row + seed)) / count
+        cuts.append(left + u * (right-left))
+    cuts.append(right)
+    return zip(cuts, cuts[1:])
+
+
+def ashlar_body(g, x, width, depth, lantern_niche=False):
+    # The mortar spine closes the end face; dressed stones turn the corners.
+    inset = .054 if lantern_niche else 0
+    g.box(x, inset/2, .057, width-.020, depth-.016-inset, .605, 'mortar')
+    for face in (-1, 1):
+        if face < 0 and lantern_niche:
+            # Recess the lantern between the quoins: even its hood stays inside the pier.
+            front = -depth/2+.013
+            courses(g,x,front+inset,.06,width,.60,7,2,seed=4)
+            for z,h,rows in ((.06,.28,3),(.582,.078,1)):
+                g.box(x,front+inset/2,z,width-.004,inset,h,'mortar')
+                courses(g,x,front,z,width,h,rows,2,seed=4)
+            for sign in (-1,1):
+                xx=x+sign*(width/2-.026)
+                g.box(xx,front+inset/2,.34,.050,inset,.242,'mortar')
+                courses(g,xx,front,.34,.052,.242,3,1,seed=2)
+            continue
+        courses(g, x, face*(depth/2-.013), .06, width, .60, 7,
+                max(2, round(width*6)), 0 if face < 0 else pi, 5+face)
+    for side in (-1, 1):
+        end = Joinery()
+        courses(end, 0, 0, .06, depth-.022, .60, 7, 4, seed=7)
+        # End faces are the mating planes, so cut the relief flush at the joint.
+        for v in end.verts:
+            v.y = max(0, v.y+.008)
+        place(g, end, x+side*width/2, 0, yaw=side*pi/2)
+    # A narrow external plinth batters back to the coursed masonry above it.
+    plinth_depth = .88 if width == 1 else depth
+    g.rings([[(x+sx*width/2, sy*d/2, z) for sx, sy in ((-1,-1),(1,-1),(1,1),(-1,1))]
+             for d,z in ((plinth_depth,0),(plinth_depth,.02),(depth,.06))], 'mossstone')
+
+
+def walk(g, x, width, tower=False):
+    # The continuous flush mortar slab is exactly level with the flags at their joints.
+    # Split the top surface into sandstone flags and thin mortar strips at the same height.
+    left, right = x-width/2, x+width/2
+    g.box(x, 0, .653, width, .76, .024, 'ashlar')
+    def top(a,b,c,d,ink):
+        g.solid([(a,c,.68),(b,c,.68),(b,d,.68),(a,d,.68)], [(0,1,2,3)], ink)
+    # A two-centimetre drip flashing at the front parapet leaves precisely .52 clear.
+    g.bevel_box(x,-.25,.676,width,.020,.014,'mossstone',.002)
+    edge, rows = -.24, 3
+    for row in range(rows):
+        lo, hi = edge + row*.52/rows, edge + (row+1)*.52/rows
+        top(left, right, lo, lo+.0016, 'mortar')
+        for col,(a,b) in enumerate(bond(left,right,row,max(1,round(width*5)),3)):
+            top(a,a+.0018,lo+.0016,hi,'mortar')
+            top(a+.0018,b,lo+.0016,hi,('stone','ashlar','creamstone','ashlar','stone')[(col+row*3)%5])
+    for outer in (True, False):
+        y, depth = (-.325,.13) if outer else (.33,.10)
+        if tower:
+            y, depth = (-.345,.17) if outer else (.355,.15)
+        high = .95 if tower else (.80 if outer else .77)
+        # Recess the joint backing on every exposed face; a flush cap would
+        # intersect the coping's top plane and self-occlude in the sunlight.
+        g.box(x, y, .676, width-.004, depth-.012, high-.686, 'mortar')
+        for col,(a,b) in enumerate(bond(left,right,0,max(1,round(width*5)),2)):
+            g.bevel_box((a+b)/2, y, .68, b-a-.001, depth, high-.68,
+                        ('stone','ashlar','stone','ashlar')[col%4],.004)
+        if not outer and not tower:
+            continue
+        blocks = 2 if tower else max(2,round(width*3))
+        pitch = width/blocks
+        for i in range(blocks):
+            cx = left+(i+.5)*pitch
+            cap = 1.08 if tower else .95
+            w = pitch * (.70 if tower else .61)
+            g.bevel_box(cx,y,high-.003,w,depth-.006,cap-high-.019,'stone',.005)
+            g.bevel_box(cx,y,cap-.023,w+.004,depth,.023,'ashlar',.004)
+
+
+def standard(g,x,y,top,width,height):
+    """Swallowtail wool on a capped bronze rod, with a small gilt sheaf."""
+    g.stick((x-width*.59,y,top),(x+width*.59,y,top),.012,'brass',n=8)
+    columns=((-0.5,.0,1.),(-.3,-.008,.92),(0,-.003,.70),(.26,-.011,.88),(.5,0,1.))
+    def mark(i,t):
+        u,fold,tail=columns[i]
+        return (x+u*width,y+fold-.005*t,top-.005-t*tail*height)
+    for i in range(4):
+        quad=[mark(i,0),mark(i+1,0),mark(i+1,1),mark(i,1)]
+        g.rings([quad,[(a,b+.002,c) for a,b,c in quad]],'team')
+        stripe=[mark(i,.925),mark(i+1,.925),mark(i+1,.948),mark(i,.948)]
+        g.solid([(a,b-.001,c) for a,b,c in stripe],[(0,3,2,1)],'brass')
+    if width >= .12:
+        # Embroidery follows the central folds without becoming a raised shield.
+        for offset in (-.10,0,.10):
+            xx=x+offset*width
+            zz=top-(.31+abs(offset)*.32)*height
+            r=width*.047
+            g.front([(xx,zz+r*2),(xx+r,zz),(x,zz-r*2),(xx-r,zz)],y-.014,.002,'brass')
+
+
 def stone_wall(g):
-    # A metrical X span, front towards -Y. The mortar webs reach the adjoining tile.
-    clipped(g,0,0,0,1,.65,.052,'mossstone',.019)
-    g.box(0,0,.045,.974,.338,.637,'mortar')
-    for face in (-1,1):
-        courses(g,0,face*.169,.052,1,.628,6,4,0 if face==-1 else pi,4)
-        courses(g,face*.487,0,.052,.338,.628,6,2,face*pi/2,8)
+    ashlar_body(g,0,1,.76)
+    walk(g,0,1)
+    standard(g,0,-.392,.778,.16,.22)
+
+
+def stone_gate():
+    span = Joinery()
+    # Each voussoir extends through the opening. The joint backing above its
+    # extrados leaves a real passage even after the grille lifts.
+    spring,rise,radius = .314,.250,.216
+    def arc(t,outer):
+        return ((radius+outer*.044)*cos(t),spring+(rise+outer*.063)*sin(t))
     for side in (-1,1):
-        x = side*.346
-        for sign in (-1,1):
-            part = Joinery()
-            part.front([(-.065,.035),(.065,.035),(.054,.098),(.035,.460),(-.035,.460),(-.054,.098)],
-                       -.019,.078,'mossstone')
-            # Pitched face caps the battered buttress against the stepped stringcourse.
-            part.rings([[(-w,-depth,h),(w,-depth,h),(w,.082,h),(-w,.082,h)]
-                        for w,depth,h in ((.071,.082,.049),(.055,.061,.20),(.039,.010,.43),
-                                          (.031,-.022,.488))],'stone')
-            place(g,part,x,sign*.204,0,0 if sign==-1 else pi)
-    g.box(0,0,.676,1,.408,.055,'creamstone')
-    g.box(0,-.150,.730,1,.103,.093,'stone')
-    merlons(g,1,-.149,.820,4,.115)
-    for x in (-.375,-.125,.125,.375):
-        g.stick((x,.164,.438),(x,.286,.660),.061,'oak')
-    for i in range(10):
-        g.box(-.45+i*.1,.223,.651,.096,.203,.035,'wood' if i%3==1 else 'oak')
-    crest_banner(g,0,-.193,.645,.209,.321)
-    for x in (-.405,-.302,.266,.392):
-        leaf_clumps(g,x,-.24,1.0)
-
-
-def stone_gate(g):
-    r, spring, rise = .262,.365,.232
-    # Keep the arch open from front to rear, including above the recessed ironwork.
-    clipped(g,0,0,0,1,.71,.043,'mossstone',.024)
+        span.box(side*.238,0,0,.044,.748,spring,'mortar')
+        for i in range(4):
+            span.bevel_box(side*.238,0,i*spring/4,.044,.76,spring/4-.001,'stone',.003)
+    stones=13
+    for i in range(stones):
+        a,b=i*pi/stones,(i+1)*pi/stones
+        span.front([arc(a,0),arc(b,0),arc(b,1),arc(a,1)],-.37,.74,'mortar')
+        wedge=[arc(a+.004,0),arc(b-.004,0),arc(b-.004,1),arc(a+.004,1)]
+        stone=('ashlar','stone','ashlar','creamstone','ashlar')[i%5]
+        if i==stones//2:
+            wedge[2]=(wedge[2][0],wedge[2][1]+.008)
+            wedge[3]=(wedge[3][0],wedge[3][1]+.008)
+        # The raised ring on both portals catches a narrow band of light.
+        for y in (-.381,.367):
+            span.front(wedge,y,.014,stone)
+        lx,lz=arc(a,1)
+        rx,rz=arc(b,1)
+        span.front([(lx,lz),(rx,rz),(rx,.657),(lx,.657)],-.369,.738,'ashlar')
+    walk(span,0,.52)
     for side in (-1,1):
-        x = side*(.50+r)/2
-        width = .50-r
-        g.box(x-side*.0065,0,.043,width-.013,.43,.647,'mortar')
-        courses(g,side*.487,0,.045,.428,.635,6,3,side*pi/2,7)
-        for sign,angle in ((-1,0),(1,pi)):
-            courses(g,x,sign*.215,.045,width,.635,6,2,angle,3)
-        clip_width = width-.004
-        clipped(g,x,0,.044,clip_width,.491,.069,'mossstone',.015)
-        clipped(g,x,0,spring-.029,clip_width,.477,.047,'creamstone',.012)
+        standard(span,side*.188,-.392,.765,.065,.139)
 
-    n = 11
-    def arc(t,band):
-        return (cos(t)*(r+band), spring+sin(t)*(rise+band))
+    parts=[]
+    for name,side in (('gate_pier_left',-1),('gate_pier_right',1)):
+        g=Joinery()
+        x=side*.38
+        ashlar_body(g,x,.24,.86,lantern_niche=True)
+        walk(g,x,.24,True)
+        # Smaller lantern than the watchtower's: preserve the single-cell envelope.
+        light=Joinery()
+        lamp(light,0,0,0)
+        for vertex in light.verts:
+            vertex *= .51
+        place(g,light,x,-.395,.47)
+        parts.append((name,g,(x,0,0)))
 
-    for i in range(n):
-        a, b = i*pi/n, (i+1)*pi/n
-        trim = .081+(.023 if i==n//2 else 0)
-        g.front([arc(a+.005,0),arc(b-.005,0),arc(b-.005,trim),arc(a+.005,trim)],
-                -.255-(.012 if i==n//2 else 0),.51+(.024 if i==n//2 else 0),
-                'creamstone' if i%3==2 or i==n//2 else 'ashlar')
-        g.front([arc(a,trim-.008),arc(b,trim-.008),
-                 (arc(b,trim-.008)[0],.807),(arc(a,trim-.008)[0],.807)],
-                -.207,.414,'mortar')
-    # A full-width lintel and shallow parapets frame a cobbled upper guard walk.
-    g.box(0,0,.740,1,.466,.067,'ashlar')
-    clipped(g,0,0,.801,1,.507,.060,'creamstone',.011)
-    for side in (-1,1):
-        g.box(0,side*.184,.857,.995,.097,.077,'ashlar')
-        merlons(g,1,side*.182,.928,5,.107)
-    for i in range(10):
-        g.box(-.45+i*.1,0,.86,.096,.245,.026,'stone' if i%3 else 'mossstone')
-    for side in (-1,1):
-        lamp(g,side*.365,-.286,.509)
-        shield(g,side*.375,-.255,.127,.116,.139)
-    crest_banner(g,0,-.224,.919,.212,.206)
-
-    # Silhouette of the raised iron teeth remains readable against the open passage.
+    grid=Joinery()
     for i in range(-3,4):
-        x = i*.070
-        high = spring + rise*(max(0,1-(x/r)**2)**.5)
-        tooth = .170+.022*(abs(i)%2)
-        g.front([(x-.011,high+.016),(x+.011,high+.016),(x+.011,tooth+.052),
-                 (x,tooth),(x-.011,tooth+.052)],-.067,.029,'wrought')
-    for z,w in ((.305,.51),(.414,.488),(.493,.400)):
-        g.box(0,-.074,z,w,.027,.021,'wrought')
-        for i in range(-3,4):
-            if abs(i*.070)<w/2-.008:
-                g.front([(i*.070,z-.002),(i*.070+.008,z+.009),(i*.070,z+.020),
-                         (i*.070-.008,z+.009)],-.090,.006,'iron')
-    for i in range(5):
-        g.box((i-2)*.105,0,.043,.101,.692,.013,'stone' if i%2 else 'ashlar')
+        x=i*.060
+        h=spring+rise*(1-(x/radius)**2)**.5+.002
+        grid.front([(x-.0075,h),(x+.0075,h),(x+.0075,.055),(x,.012),(x-.0075,.055)],
+                   -.129,.018,'wrought')
+    for i in range(4):
+        z=.105+i*.105
+        w=.419 if z<spring else 2*radius*(1-((z-spring)/rise)**2)**.5
+        grid.box(0,-.131,z,w,.014,.014,'wrought')
+        for j in range(-3,4):
+            x=j*.060
+            if abs(x)<w/2-.003:
+                grid.front([(x,z+.003),(x+.004,z+.007),(x,z+.011),(x-.004,z+.007)],-.140,.004,'iron')
+    parts.append(('portcullis',grid,(0,-.12,0)))
+    return span,parts
+
+
+def build_segment(asset_id, outdir):
+    # Import after this module is initialized; shared fort painting itself imports cut_stone.
+    from m9c_fort_helpers import paint
+    reset_scene()
+    if asset_id == 'stone_wall':
+        g=Joinery()
+        stone_wall(g)
+        paint(asset_id,g)
+    elif asset_id == 'stone_gate':
+        span,parts=stone_gate()
+        paint('gate_arch_span',span,parts)
+    else:
+        raise ValueError('Unsupported fortification segment: '+asset_id)
+    export_glb(str(Path(outdir)/(asset_id+'.glb')),export_yup=True,
+               export_vertex_color='ACTIVE',export_tangents=True)
 
 
 def roof_shell(g, base):
@@ -262,6 +361,9 @@ def build_mesh(name, recipe):
 
 def main(directory, only=None):
     for name, recipe in selected_assets(RECIPES,only):
+        if name in ('stone_wall','stone_gate'):
+            build_segment(name,directory)
+            continue
         build_mesh(name,recipe)
         export_glb(str(directory/(name+'.glb')),export_vertex_color='ACTIVE',export_tangents=True)
 

@@ -105,6 +105,8 @@ export interface SimEntity {
   // Construction (for buildings)
   tileX?: number;
   tileY?: number;
+  footprintTilesX?: number;
+  footprintTilesY?: number;
   constructionWorkDone: number;
   constructionWorkTotal: number;
   isComplete: boolean;
@@ -169,6 +171,52 @@ export interface SimEntity {
   stakeSlowTicks?: number;
   stakeCooldownTicks?: number;
   frozenLocked?: boolean;
+}
+
+type InstanceSize = Pick<SimEntity, 'footprintTilesX' | 'footprintTilesY'>;
+
+export function entityFootprint(size: InstanceSize, def: EntityDef) {
+  return {
+    tilesX: size.footprintTilesX ?? def.footprint.tilesX ?? 1,
+    tilesY: size.footprintTilesY ?? def.footprint.tilesY ?? 1,
+  };
+}
+
+export function isValidEntityFootprint(size: InstanceSize, def: EntityDef): boolean {
+  if (size.footprintTilesX === undefined && size.footprintTilesY === undefined) return true;
+  const { tilesX, tilesY } = entityFootprint(size, def);
+  const rule = def.footprint.variableSpan;
+  if (!rule) return tilesX === (def.footprint.tilesX ?? 1) && tilesY === (def.footprint.tilesY ?? 1);
+  const span = Math.max(tilesX, tilesY);
+  return Number.isInteger(tilesX) && Number.isInteger(tilesY) && Math.min(tilesX, tilesY) === 1 &&
+    span >= rule.min && span <= rule.max;
+}
+
+// Many systems read the resolved definition during a tick. Share the few possible
+// span variants per resolved definition; a research/civ refit gets a fresh cache.
+const spanDefs = new WeakMap<EntityDef, Map<number, EntityDef>>();
+export function withEntityFootprint(size: InstanceSize, base: EntityDef): EntityDef {
+  if (size.footprintTilesX === undefined && size.footprintTilesY === undefined) return base;
+  const rule = base.footprint.variableSpan;
+  if (!rule) return base;
+  const { tilesX, tilesY } = entityFootprint(size, base);
+  if (tilesX === (base.footprint.tilesX ?? 1) && tilesY === (base.footprint.tilesY ?? 1)) return base;
+  const key = tilesX > 1 ? tilesX : -tilesY;
+  let variants = spanDefs.get(base);
+  if (!variants) spanDefs.set(base, variants = new Map());
+  const cached = variants.get(key);
+  if (cached) return cached;
+  const extra = Math.max(tilesX, tilesY) - 1;
+  const def: EntityDef = { ...base, footprint: { ...base.footprint, tilesX, tilesY },
+    buildTicks: base.buildTicks + extra * rule.extraTileBuildTicks };
+  if (base.cost) {
+    def.cost = { ...base.cost };
+    for (const key of ['wood', 'stone', 'food', 'gold'] as const) def.cost[key] += extra * rule.extraTileCost[key];
+  }
+  if (base.health) def.health = { ...base.health, maxHp: base.health.maxHp + extra * rule.extraTileHp };
+  if (base.garrison) def.garrison = { ...base.garrison, capacity: base.garrison.capacity + extra * rule.extraGarrisonPerTile };
+  variants.set(key, def);
+  return def;
 }
 
 export interface SimProjectile {

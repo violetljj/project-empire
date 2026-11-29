@@ -4,7 +4,10 @@ from math import cos, pi, sin, tau
 from pathlib import Path
 import sys
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bpy
+import bmesh
 from mathutils import Vector
 from building_craft import Joinery, palette
 from common_utils import add_socket, export_glb, reset_scene
@@ -132,14 +135,36 @@ RECIPES = [('palisade_gate',palisade_gate),('outpost',outpost)]
 def build_one(name,recipe):
     reset_scene()
     g=Joinery()
-    recipe(g)
-    offset = center_mesh(g)
+    parts = recipe(g)
+    offset = None if parts else center_mesh(g)
     paints = PAINT | FINISHES
     materials=palette({tag: fields[0] for tag,fields in paints.items()})
     profiles={tag: fields[1] for tag,fields in paints.items()}
     profiles['team']='team'
     obj=g.object(name,materials,ao=True)
     finish_pbr(obj,[profiles[tag] for tag in g.materials])
+    if parts:
+        # Split the finished atlas in bind space, keeping the shared material,
+        # vertex pigments and UVs at both sides of the closed doors.
+        assert len(obj.data.vertices) == len(g.verts)
+        root=bpy.data.objects.new(name+'_assembly',None)
+        bpy.context.collection.objects.link(root)
+        for part_name,first,end,pivot in parts:
+            data=obj.data.copy()
+            bm=bmesh.new()
+            bm.from_mesh(data)
+            bmesh.ops.delete(bm,geom=[v for v in bm.verts if not first <= v.index < end],context='VERTS')
+            for v in bm.verts:
+                v.co -= Vector(pivot)
+            bm.to_mesh(data)
+            bm.free()
+            data.name = part_name+'_surface'
+            module=bpy.data.objects.new(part_name,data)
+            bpy.context.collection.objects.link(module)
+            module.parent=root
+            module.location=pivot
+        bpy.data.objects.remove(obj,do_unlink=True)
+        return root
     if name=='outpost':
         add_socket('SOCKET_FIRE_01',Vector((.405,-.240,1.222))+offset)
     return obj

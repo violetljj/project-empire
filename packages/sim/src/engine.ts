@@ -28,7 +28,7 @@ import { expireFlares, initializeDiplomacy } from './systems/diplomacy.js';
 import { FogOfWarSystem, VersionedDiplomacy } from './systems/fog.js';
 import { startRegicide } from './systems/victory.js';
 import { initializeForestConcealment } from './systems/tactics-m10b.js';
-import type { SimEntity, SimInitConfig, SimPlayerState, SimPlayerView, SimProjectile } from './types.js';
+import { withEntityFootprint, type SimEntity, type SimInitConfig, type SimPlayerState, type SimPlayerView, type SimProjectile } from './types.js';
 
 function describeOrders(commands: readonly SimCommand[]): string {
   const types = new Set(commands.map(cmd => cmd.type));
@@ -243,7 +243,7 @@ export class SimEngine {
         this.nav.stampBridge(pl.tileX, pl.tileY);
         continue;
       }
-      this.spawnEntityAtTile(pl.defId, pl.ownerId, pl.tileX, pl.tileY, true, pl.facingMilliDeg);
+      this.spawnEntityAtTile(pl.defId, pl.ownerId, pl.tileX, pl.tileY, true, pl.facingMilliDeg, pl.footprintTilesX, pl.footprintTilesY);
     }
 
     // Spawn each player's starting Town Center & starting units
@@ -297,11 +297,8 @@ export class SimEngine {
 
   getDefForEntity(entity: SimEntity): EntityDef {
     const owner = this.players.get(entity.ownerId);
-    if (owner) {
-      const resolved = owner.resolvedDefs.get(entity.defId);
-      if (resolved) return resolved;
-    }
-    return this.registry.getEntity(entity.defId);
+    const base = owner?.resolvedDefs.get(entity.defId) ?? this.registry.getEntity(entity.defId);
+    return withEntityFootprint(entity, base);
   }
 
   spawnEntityAtTile(
@@ -311,8 +308,10 @@ export class SimEngine {
     tileY: number,
     isComplete: boolean,
     facingMilliDeg = 0,
+    footprintTilesX?: number,
+    footprintTilesY?: number,
   ): SimEntity {
-    return spawnEntityAtTile(this, this.state, defId, ownerId, tileX, tileY, isComplete, facingMilliDeg);
+    return spawnEntityAtTile(this, this.state, defId, ownerId, tileX, tileY, isComplete, facingMilliDeg, footprintTilesX, footprintTilesY);
   }
 
   private dispatchTick(externalCommands: readonly SimCommand[]): void {

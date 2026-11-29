@@ -6,6 +6,8 @@ import type { EntitySurface } from './entity-death-fx.js';
 import type { VfxSystem } from './vfx-system.js';
 
 import { foundationOf, releaseFieldGeometry, type BuildingBase } from './building-foundations.js';
+import { gateRigFor, poseGate, releaseGateModel, type GateRig } from './gate-assembler.js';
+export { prepareGateModel } from './gate-assembler.js';
 import { createWallBastion, type WallBastion } from './wall-bastions.js';
 
 export { BuildingFoundations, fieldTemplate, type BuildingBase } from './building-foundations.js';
@@ -47,151 +49,21 @@ export function drawGoldBadge(ctx: CanvasRenderingContext2D, x: number, y: numbe
   ctx.fillText(label, left + width / 2, y + 3);
 }
 
-interface GateRig {
-  pivots: THREE.Group[];
-  stone: boolean;
-  lift: number;
-  geometry: THREE.BufferGeometry[];
-}
-const gateRigs = new WeakMap<THREE.Group, GateRig>();
-const gatePaint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
-
-// Wave 2 bakes all the joinery into PBR primitives. Weld coincident face corners just
-// for component identification, so an arch or buttress crossing the door volume stays intact.
-function partitionGate(mesh: THREE.Mesh, rig: GateRig): void {
-  const source = mesh.geometry;
-  const pos = source.getAttribute('position');
-  const count = source.index?.count ?? pos.count;
-  const vertex = (i: number) => source.index?.getX(i) ?? i;
-  const parent = new Int32Array(pos.count);
-  const corners = new Map<string, number>();
-  for (let i = 0; i < pos.count; i++) {
-    const key = [pos.getX(i), pos.getY(i), pos.getZ(i)].map(v => Math.round(v * 1e5)).join(',');
-    parent[i] = corners.get(key) ?? i;
-    corners.set(key, parent[i]!);
-  }
-  function component(i: number): number {
-    while (parent[i] !== i) {
-      parent[i] = parent[parent[i]!]!;
-      i = parent[i]!;
-    }
-    return i;
-  }
-  for (let i = 0; i < count; i += 3) {
-    const a = component(vertex(i));
-    parent[component(vertex(i + 1))] = a;
-    parent[component(vertex(i + 2))] = a;
-  }
-  const fixed = new Set<number>();
-  for (let i = 0; i < pos.count; i++) {
-    const x = Math.abs(pos.getX(i)), y = pos.getY(i), z = pos.getZ(i);
-    // Door envelopes in the authored, Y-up GLB, including straps, teeth and handles.
-    const inside = rig.stone
-      ? x <= 0.256 && y >= 0.16 && y <= 0.62 && z >= 0.037 && z <= 0.093
-      : x <= 0.345 && y >= 0.05 && y <= 0.765 && Math.abs(z) <= 0.094;
-    if (!inside) fixed.add(component(i));
-  }
-  const parts: number[][] = [[], [], []]; // Frame, left leaf (or grille), right leaf.
-  for (let i = 0; i < count; i += 3) {
-    const a = vertex(i);
-    const part = fixed.has(component(a)) ? 0 : rig.stone || pos.getX(a) < 0 ? 1 : 2;
-    parts[part]!.push(a, vertex(i + 1), vertex(i + 2));
-  }
-  if (parts[0]!.length === count) return;
-  for (let part = 0; part < parts.length; part++) {
-    const indices = parts[part]!;
-    if (!indices.length) continue;
-    const geometry = source.clone();
-    geometry.setIndex(indices);
-    rig.geometry.push(geometry);
-    if (!part) { mesh.geometry = geometry; continue; }
-    const leaf = mesh.clone(false);
-    leaf.geometry = geometry;
-    mesh.parent!.add(leaf);
-    rig.pivots[part - 1]!.attach(leaf);
-  }
-  if (!parts[0]!.length) mesh.removeFromParent();
-}
-
-// Keep the painted wall GLB as two jambs while loading the old wall-alias manifest.
-// An absent GLB gets a timber or masonry frame around the same working doors.
-function fallbackGate(model: THREE.Group, rig: GateRig, wall: THREE.Object3D | undefined): void {
-  if (wall) {
-    const post = wall.clone(true);
-    for (const side of [-1, 1]) {
-      const jamb = side < 0 ? wall : post;
-      jamb.scale.x *= 0.235;
-      jamb.position.x = side * 0.385;
-      model.add(jamb);
-    }
-  } else {
-    for (const child of [...model.children]) if (!rig.pivots.includes(child as THREE.Group)) child.removeFromParent();
-  }
-  type Block = [number, number, number, number, number, number, number];
-  function blocks(group: THREE.Group, parts: Block[]) {
-    const boxes = parts.map(([x,y,z,w,h,d,tint]) => {
-      const box = new THREE.BoxGeometry(w,h,d).translate(x,y,z);
-      const color = new THREE.Color(tint);
-      const values = new Float32Array(box.getAttribute('position').count * 3);
-      for (let i = 0; i < values.length; i += 3) color.toArray(values, i);
-      return box.setAttribute('color', new THREE.BufferAttribute(values, 3));
-    });
-    const geometry = mergeGeometries(boxes)!;
-    boxes.forEach(box => box.dispose());
-    rig.geometry.push(geometry);
-    const mesh = new THREE.Mesh(geometry, gatePaint);
-    mesh.castShadow = mesh.receiveShadow = true;
-    group.add(mesh);
-  }
-  const color = rig.stone ? 0xa19075 : 0x795332;
-  const frame: Block[] = [[0,0.86,0,0.96,rig.stone ? 0.24 : 0.13,0.27,color]];
-  if (!wall) for (const x of [-0.39,0.39]) frame.push([x,0.49,0,0.16,0.98,0.29,color]);
-  blocks(model, frame);
-  if (rig.stone) {
-    const bars: Block[] = [];
-    for (let i = -3; i <= 3; i++) bars.push([i*0.084,0.375,0,0.033,0.58,0.045,0x4b4540]);
-    for (const y of [0.27,0.50]) bars.push([0,y,0.017,0.60,0.039,0.045,0x686057]);
-    blocks(rig.pivots[0]!, bars);
-    rig.lift = 0.58;
-  } else {
-    rig.pivots.forEach((pivot, i) => {
-      const side = i ? -1 : 1;
-      const boards: Block[] = [];
-      for (let j = 0; j < 4; j++) boards.push([side*(j+0.5)*0.080,0.42,0,0.077,0.69,0.070,j%2 ? 0x997247 : 0x805734]);
-      for (const y of [0.25,0.59]) boards.push([side*0.16,y,0.042,0.30,0.034,0.018,0x494440]);
-      blocks(pivot, boards);
-    });
-  }
-}
-
-/** Build pivots before bounds, picking, fog material variants and construction clipping are registered. */
-export function prepareGateModel(defId: string, model: THREE.Group): void {
-  if (defId !== 'stone_gate' && defId !== 'palisade_gate') return;
-  const stone = defId === 'stone_gate';
-  const leaves = stone ? ['portcullis'] : ['gate_leaf_left', 'gate_leaf_right'];
-  const named = leaves.map(name => model.getObjectByName(name));
-  const pivots = leaves.map(() => new THREE.Group());
-  const rig = { stone, pivots, lift: 0.43, geometry: [] as THREE.BufferGeometry[] };
-  const authored = model.getObjectByName(defId);
-  pivots.forEach((pivot, i) => { pivot.position.x = stone ? 0 : i ? 0.324 : -0.324; model.add(pivot); });
-  if (named.every(node => node !== undefined)) {
-    pivots.forEach((pivot, i) => pivot.attach(named[i]!));
-  } else if (authored) {
-    const meshes = authored.getObjectsByProperty('isMesh', true);
-    for (const mesh of meshes) if (mesh instanceof THREE.Mesh) partitionGate(mesh, rig);
-  } else {
-    fallbackGate(model, rig, model.getObjectByName(stone ? 'stone_wall' : 'palisade_wall'));
-  }
-  gateRigs.set(model, rig);
-}
-
 // Match the ground's tile corners and diagonal. The bell expands across the
 // fixed surface in the shader, so crossing a ridge costs no vertex uploads.
-function groundHalo(root: THREE.Group, gate: boolean, footprint: number, heightAt?: (x: number, z: number) => number) {
+function groundHalo(root: THREE.Group, gate: boolean, width: number, depth: number,
+  heightAt?: (x: number, z: number) => number, gateYaw = 0) {
   const { x: cx, y: cy, z: cz } = root.position;
-  const maxRadius = gate ? .47 : .72 * footprint;
-  const x0 = Math.floor(cx - maxRadius), x1 = Math.ceil(cx + maxRadius);
-  const z0 = Math.floor(cz - maxRadius), z1 = Math.ceil(cz + maxRadius);
+  const span = Math.max(width, depth);
+  const radius = new THREE.Vector2().setScalar(.53 * span);
+  if (gate) {
+    const halfOpening = Math.max(.30, span / 2 - .20);
+    if (depth > width || (depth === width && Math.abs(Math.sin(gateYaw)) > .5)) radius.set(.47, halfOpening);
+    else radius.set(halfOpening, .47);
+  }
+  const maxX = gate ? radius.x : .72 * span, maxZ = gate ? radius.y : .72 * span;
+  const x0 = Math.floor(cx - maxX), x1 = Math.ceil(cx + maxX);
+  const z0 = Math.floor(cz - maxZ), z1 = Math.ceil(cz + maxZ);
   const vertices: number[] = [], indices: number[] = [], stride = x1 - x0 + 1;
   for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
     const i = vertices.length / 3;
@@ -203,7 +75,7 @@ function groundHalo(root: THREE.Group, gate: boolean, footprint: number, heightA
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
     uniforms: {
-      radius: { value: gate ? new THREE.Vector2(.30,.47) : new THREE.Vector2().setScalar(.53 * footprint) },
+      radius: { value: radius },
       inner: { value: gate ? .48 : .89 }, strength: { value: 0 },
       ink: { value: new THREE.Color(gate ? 0xe5be77 : 0xff9c54) },
     },
@@ -253,7 +125,7 @@ export function createBuildingLifecycleProgramProbes(): THREE.Mesh<THREE.BufferG
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(12).fill(1), 3));
   const yard = new THREE.Mesh(geometry, constructionInk());
   yard.castShadow = yard.receiveShadow = true;
-  return [yard, groundHalo(new THREE.Group(), false, 2), bronzeLock()];
+  return [yard, groundHalo(new THREE.Group(), false, 2, 2), bronzeLock()];
 }
 
 function constructionSite(assets: AssetManager, width: number, depth: number, height: number) {
@@ -370,7 +242,7 @@ export class BuildingLifecycleFx {
 
   get active(): boolean {
     // A neighbour can grow or shrink a wall bastion independently of this building's snapshot.
-    return this.progress >= 1 && (!!this.bastion || this.gateTravel !== this.gateTarget || this.bell ||
+    return this.progress >= 1 && (this.bastion?.active === true || this.gateTravel !== this.gateTarget || this.bell ||
       this.damage > 0 || !!this.hearth || this.recoilTime > 0);
   }
 
@@ -385,7 +257,7 @@ export class BuildingLifecycleFx {
     this.nextPuff = 1.2 + 4 * this.phase;
     this.hearth = ['blacksmith', 'town_center', 'house'].includes(e.defId) ? e.defId : undefined;
     this.chimney = model.getObjectByName('SOCKET_FIRE_01');
-    this.gate = gateRigs.get(model);
+    this.gate = gateRigFor(model);
     this.base = foundationOf(root);
     this.bastion = createWallBastion(e.defId, root, model, modelHeight, assets);
   }
@@ -439,7 +311,7 @@ export class BuildingLifecycleFx {
     }
     this.bell = active && e.defId === 'town_center' && !!e.townBellActive;
     if (!this.halo && active && (this.gateTarget || this.bell)) {
-      this.halo = groundHalo(this.root, !!this.gate, Math.max(this.width, this.depth), this.heightAt);
+      this.halo = groundHalo(this.root, !!this.gate, this.width, this.depth, this.heightAt, this.model.rotation.y);
       this.root.add(this.halo);
       changed = true;
     }
@@ -481,10 +353,7 @@ export class BuildingLifecycleFx {
       const p = THREE.MathUtils.damp(this.gateTravel, this.gateTarget, 6.2, dt);
       this.gateTravel = Math.abs(p - this.gateTarget) < 0.002 ? this.gateTarget : p;
       const eased = THREE.MathUtils.smoothstep(this.gateTravel, 0, 1);
-      if (this.gate.stone) this.gate.pivots[0]!.position.y = eased * this.gate.lift;
-      else for (let i = 0; i < this.gate.pivots.length; i++) {
-        this.gate.pivots[i]!.rotation.y = (i ? -1 : 1) * eased * 1.48;
-      }
+      poseGate(this.gate, eased);
       changed = true;
     }
     if (this.halo && this.gate) {
@@ -588,7 +457,7 @@ export class BuildingLifecycleFx {
       mesh?.geometry.dispose();
       mesh?.material.dispose();
     }
-    this.gate?.geometry.forEach(geometry => geometry.dispose());
+    releaseGateModel(this.model);
     this.bastion?.dispose();
     releaseFieldGeometry(this.model);
   }

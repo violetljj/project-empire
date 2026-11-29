@@ -34,6 +34,7 @@ import { createEvolutionModel, needsModelSwap } from './evolution-model.js';
 import { LivingMotion } from './living-motion.js';
 import { NavalVisuals, navalKind } from './naval-visuals.js';
 import { BuildingFoundations, BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
+import { GatePlacementGhost } from './gate-assembler.js';
 import { BuildingGhost } from './build-ghost.js';
 import { drawPlanningOverlay } from './battle-overlay.js';
 import { LivingEconomyWorld } from './living-economy-visuals.js';
@@ -137,6 +138,7 @@ export class WorldRenderer {
   private viewerChanged = true;
   private readonly foundations = new BuildingFoundations();
   private readonly buildGhost: BuildingGhost;
+  private readonly gateGhost: GatePlacementGhost;
   private readonly economy: LivingEconomyWorld;
   private wallDefId: string | null = null;
   private previewOrder: string | null = null;
@@ -224,7 +226,8 @@ export class WorldRenderer {
     this.rally = new RallyVisuals(this.scene, this.terrain, registry, map.width, this.atmosphere);
 
     this.buildGhost = new BuildingGhost(this.terrain, map, assets, registry);
-    this.scene.add(this.buildGhost.group);
+    this.gateGhost = new GatePlacementGhost(map, this.terrain, assets, registry);
+    this.scene.add(this.buildGhost.group, this.gateGhost.group);
     if (!hasSavedGraphicsPreference()) {
       applyAutoGraphicsQuality(detectHardwareQuality(gl, this.gpuRenderer));
     }
@@ -283,12 +286,15 @@ export class WorldRenderer {
   }
 
   updateBuildGhost(tileX: number, tileY: number, tilesX: number, tilesY: number,
-    visible: boolean, isValid = true, defId?: string | null): void {
+    visible: boolean, isValid = true, defId?: string | null, label = ''): void {
     const id = defId === undefined ? game.pendingBuildDefId : defId;
     if (this.wallDefId && visible && id === this.wallDefId) return;
     if (this.wallDefId) this.updateWallGhost([]);
     this.previewOrder = visible && id === game.pendingBuildDefId ? id : null;
-    this.buildGhost.update(tileX, tileY, tilesX, tilesY, visible, isValid, id);
+    const gate = visible && id && this.registry.entities.get(id)?.footprint.isGate;
+    this.gateGhost.group.visible = !!gate;
+    this.buildGhost.update(tileX, tileY, tilesX, tilesY, visible && !gate, isValid, id);
+    if (gate && id) this.gateGhost.show(id, tileX, tileY, tilesX, tilesY, isValid, label);
     if (visible && id) this.fieldRings.influence('preview', id, tileX + tilesX / 2, tileY + tilesY / 2);
     else this.fieldRings.remove('preview');
   }
@@ -296,6 +302,7 @@ export class WorldRenderer {
   updateWallGhost(cells: ReadonlyArray<{ tileX: number; tileY: number; valid: boolean }>, defId?: string | null): void {
     const id = defId ?? game.pendingBuildDefId ?? 'palisade_wall';
     if (cells.length) {
+      this.gateGhost.group.visible = false;
       this.buildGhost.update(0, 0, 1, 1, false, true, null);
       this.fieldRings.remove('preview');
       this.previewOrder = id === game.pendingBuildDefId ? id : null;
@@ -334,6 +341,7 @@ export class WorldRenderer {
     if (fogChanged) this.fogRevision++;
     this.ambience.syncTown(snapshot);
     this.buildGhost.syncSnapshot(snapshot);
+    this.gateGhost.sync(snapshot);
     this.queuePaths.sync(snapshot, selectedIds);
     const paletteChanged = this.index.update(snapshot, this.registry, changes);
     this.vfx.syncProjectiles(snapshot, this.feedback.projectileImpact, this.terrain.getWaterHeightAtWorld);
@@ -439,7 +447,9 @@ export class WorldRenderer {
     const index = this.index.players.get(owner)?.colorIndex;
     const color = index === undefined ? undefined : THREE.MathUtils.euclideanModulo(index, TEAM_COLORS.length);
     if (node && node.entity.age !== e.age) this.deferred.watch(node, this.assets, e);
-    const replaced = queued || !node || node.factionColorIndex !== color || needsModelSwap(this.assets, node, e);
+    const replaced = queued || !node || node.factionColorIndex !== color ||
+      node.entity.footprintTilesX !== e.footprintTilesX || node.entity.footprintTilesY !== e.footprintTilesY ||
+      needsModelSwap(this.assets, node, e);
     if (!replaced && node && node.entity === incoming && !this.viewerChanged &&
         (e.kind === 'building' || e.kind === 'resource' && !node.motion.isAnimal) &&
         node.fog.state === snapshot.fogGrid[tile] && node.selectionRing.visible === selectedIds.has(e.id) &&
@@ -499,7 +509,9 @@ export class WorldRenderer {
     const dx = e.mountedOnWallId === undefined ? wx - node.targetPos.x : 0;
     const dz = e.mountedOnWallId === undefined ? wz - node.targetPos.z : 0;
     const heightChanged = wy !== node.targetPos.y;
-    node.motion.sync(e, dx, dz, ticks, node.resource?.isFelled, visible && (replaced || node.inView));
+    const facing: number | undefined = node.model.userData.gateFacingMilliDeg;
+    const pose = facing === undefined || e.facingMilliDeg === facing ? e : { ...e, facingMilliDeg: facing };
+    node.motion.sync(pose, dx, dz, ticks, node.resource?.isFelled, visible && (replaced || node.inView));
     node.prevPos.copy(node.root.visible ? node.root.position : node.targetPos);
     node.targetPos.set(wx, wy, wz);
     if (!node.root.visible && !node.building && !node.root.position.equals(node.targetPos)) {
@@ -559,12 +571,14 @@ export class WorldRenderer {
     const { group: model, animations } = createEvolutionModel(this.assets, entity, colorIndex);
     const originalChild = model.children[0];
     this.variety.apply(entity, model, def);
-    prepareGateModel(entity.defId, model);
+    const w = entity.footprintTilesX ?? 1, h = entity.footprintTilesY ?? 1;
+    prepareGateModel(entity.defId, model, w, h);
     if (def?.footprint.isGate) {
-      const w = entity.footprintTilesX ?? 1, h = entity.footprintTilesY ?? 1;
-      model.rotation.y = this.buildGhost.gateYaw(Math.floor(wx - w / 2), Math.floor(wz - h / 2), w, h, entity.ownerId);
+      model.rotation.y = w === h ? this.buildGhost.gateYaw(Math.floor(wx - w / 2), Math.floor(wz - h / 2), w, h, entity.ownerId)
+        : h > w ? Math.PI / 2 : 0;
+      model.userData.gateFacingMilliDeg = Math.round(THREE.MathUtils.radToDeg(model.rotation.y) * 1000);
     }
-    const modelBounds = this.budget.modelBounds(model, originalChild);
+    const modelBounds = def?.footprint.isGate ? new THREE.Box3().setFromObject(model) : this.budget.modelBounds(model, originalChild);
     // Cull bound actors as a whole so their moving limbs and shadows stay together.
     model.traverse(part => { if (isModelSkin(part)) part.frustumCulled = false; });
     root.add(model);
@@ -580,6 +594,10 @@ export class WorldRenderer {
     const color = entity.kind === 'unit' ? unitRing : entity.ownerId >= 0 ? teamRings[colorIndex] ?? neutralRing : neutralRing;
     const selectionRing = this.rings.create(ringRadius, color, false, waterborne);
     const hoverRing = this.rings.create(ringRadius, hoverRingColor, true, waterborne);
+    if (def?.footprint.isGate && w !== h) {
+      selectionRing.scale.set(w * .55, 1, h * .55);
+      hoverRing.scale.copy(selectionRing.scale);
+    }
     const groundMarks = new THREE.Group();
     const bed = entity.kind === 'resource' && this.naturalGround.add(entity.id, entity.defId, wx, wz,
       modelBounds.max.x-modelBounds.min.x, modelBounds.max.z-modelBounds.min.z);
@@ -674,6 +692,7 @@ export class WorldRenderer {
       this.hoveredEntityId, hoverBadge && this.entityNodes.get(hoverBadge.entityId));
     drawPlanningOverlay(ctx, viewportRect, this.cameraRig, this.buildGhost, game.pendingBuildDefId,
       selectedIds, this.index.entities, this.terrain.getWaterHeightAtWorld);
+    this.gateGhost.drawLabel(ctx, viewportRect, this.cameraRig);
   }
 
   async prepareOpening(isCurrent: () => boolean): Promise<void> {
@@ -795,7 +814,7 @@ export class WorldRenderer {
       this.formationPreview, this.combatJuice, this.seasons, this.queuePaths, this.rally, this.abilityFx, this.economy,
       this.surfaceMaterials, this.naval, this.evolution, this.scenery, this.reflections,
       this.villagerBatch, this.walls, this.combatPrograms, this.shadowPrograms, this.contacts, this.naturalGround, this.unitRings, this.pennants, this.turrets,
-      this.atmosphere, this.post, this.sceneryFog, this.ambience, this.variety, this.buildGhost,
+      this.atmosphere, this.post, this.sceneryFog, this.ambience, this.variety, this.buildGhost, this.gateGhost,
       this.fieldRings, this.foundations, this.rings, this.vfx, this.lighting, this.terrain, this.renderer,
     ];
     for (const item of disposables) item?.dispose();
