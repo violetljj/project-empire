@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { BuildingAuraDef, EntityId, MapDocument } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { BuildingBase } from './building-lifecycle-fx.js';
@@ -9,6 +10,15 @@ import { setAmbientParticles, SunlightMotes, visibleGroundGLSL as field } from '
 import type { TerrainRig } from './terrain-builder.js';
 import { updateWallBastionView } from './wall-bastions.js';
 
+interface FoundationApron {
+  geometry: THREE.BufferGeometry;
+  vertexOffset: number;
+  vertexCount: number;
+  scorch: number;
+  tufts: number[];
+  base: BuildingBase;
+}
+
 // Flat, terrain-hugging compacted-earth apron around every building (zero raised bulges / zero Z-fighting).
 export class AtmosphereFx {
   private readonly time = { value: 0 };
@@ -16,11 +26,12 @@ export class AtmosphereFx {
   private readonly land: THREE.DataTexture;
   private readonly grass: ReturnType<typeof createMeadowGrass>;
   private readonly dust: SunlightMotes;
-  private readonly decal: THREE.ShaderMaterial;
+  private readonly aprons: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly townAtlas = createTownWearAtlas();
   private readonly soilGrain = createSoilGrain();
   private readonly townDetail = { value: 1 };
-  private readonly foundations = new Map<EntityId, { mesh: THREE.Mesh; tufts: number[]; base: BuildingBase }>();
+  private readonly foundations = new Map<EntityId, FoundationApron>();
+  private apronsDirty = false;
   private readonly tuftsByTile = new Map<number, number[]>();
   private readonly pressures = new Map<number, Map<EntityId, number>>();
   private readonly bladeHeight: THREE.InstancedBufferAttribute;
@@ -53,7 +64,7 @@ export class AtmosphereFx {
     this.dust = new SunlightMotes(map, uniforms);
     this.meadow = new MeadowDrawList(this.grass, width, this.bladeHeight, this.woodland, createTuftGeometry(true));
     scene.add(this.grass, this.dust);
-    this.decal = new THREE.ShaderMaterial({
+    const decal = new THREE.ShaderMaterial({
       name: 'Compacted earth', uniforms: { ...uniforms, uTownAtlas: { value: this.townAtlas }, uTownDetail: this.townDetail,
         uSoilGrain: { value: this.soilGrain } },
       transparent: true, depthWrite: false,
@@ -111,6 +122,13 @@ export class AtmosphereFx {
           gl_FragColor = apron*light;
         }`,
     });
+    this.aprons = new THREE.Mesh(new THREE.BufferGeometry(), decal);
+    this.aprons.name = 'Compacted earth';
+    this.aprons.renderOrder = 1;
+    this.aprons.frustumCulled = false;
+    this.aprons.matrixAutoUpdate = false;
+    this.aprons.visible = false;
+    scene.add(this.aprons);
   }
 
   /** Low woodland groundcover persists in the clearing after a tree is felled. */
@@ -132,7 +150,8 @@ export class AtmosphereFx {
     }
   }
 
-  addBuilding(id: EntityId, groundMarks: THREE.Group, base: BuildingBase, lightWear: boolean): void {
+  addBuilding(id: EntityId, _groundMarks: THREE.Group, base: BuildingBase, lightWear: boolean): void {
+    this.removeBuilding(id);
     const { width, height } = this.map;
     const { x: cx, z: cz, halfX, halfZ } = base;
     const rx = halfX + 1.35, rz = halfZ + 1.35;
@@ -143,15 +162,11 @@ export class AtmosphereFx {
     const ground = this.terrain.terrainMesh.geometry;
     const cover = ground.getAttribute('aCover'), splat = ground.getAttribute('aSplat');
     const matrices = this.meadow.sourceMatrices;
-    groundMarks.updateWorldMatrix(true, false);
-    const inv = groundMarks.matrixWorld.clone().invert();
-    const p = new THREE.Vector3();
     const columns = x1-x0, rows = z1-z0;
     for (let j=0; j<=rows; j++) {
       for (let i=0; i<=columns; i++) {
         const x = x0+i, z = z0+j;
-        p.set(x, this.terrain.getHeightAtWorld(x,z), z).applyMatrix4(inv);
-        coords.push(p.x,p.y,p.z);
+        coords.push(x, this.terrain.getHeightAtWorld(x,z), z);
         uvs.push(x-cx,z-cz);
         footprint.push(halfX, halfZ, lightWear ? .56 : 1, base.yardStyle ?? 0);
         const corner = z*(width+1)+x;
@@ -187,19 +202,21 @@ export class AtmosphereFx {
     patch.setAttribute('uv', new THREE.Float32BufferAttribute(uvs,2));
     patch.setAttribute('footprint', new THREE.Float32BufferAttribute(footprint,4));
     patch.setAttribute('substrate', new THREE.Float32BufferAttribute(substrate,3));
-    const burn = new THREE.BufferAttribute(new Float32Array(coords.length / 3).fill(base.groundScorch ?? 0), 1);
-    burn.setUsage(THREE.DynamicDrawUsage);
-    patch.setAttribute('groundScorch', burn);
+    patch.setIndex(indices);
+    const apron: FoundationApron = { geometry: patch, vertexOffset: -1, vertexCount: coords.length / 3,
+      scorch: Math.fround(base.groundScorch ?? 0), tufts, base };
     base.onGroundScorch = intensity => {
-      if (burn.getX(0) === Math.fround(intensity)) return;
-      burn.array.fill(intensity);
+      const scorch = Math.fround(intensity);
+      if (apron.scorch === scorch) return;
+      apron.scorch = scorch;
+      if (apron.vertexOffset < 0) return;
+      const burn = this.aprons.geometry.getAttribute('groundScorch') as THREE.BufferAttribute;
+      burn.array.fill(scorch, apron.vertexOffset, apron.vertexOffset + apron.vertexCount);
+      burn.addUpdateRange(apron.vertexOffset, apron.vertexCount);
       burn.needsUpdate = true;
     };
-    patch.setIndex(indices);
-    const mesh = new THREE.Mesh(patch,this.decal);
-    mesh.renderOrder = 1;
-    groundMarks.add(mesh);
-    this.foundations.set(id, { mesh, tufts, base });
+    this.foundations.set(id, apron);
+    this.apronsDirty = true;
     if (!lightWear) this.dust.addYard(id, base);
     if (tufts.length) this.bladeHeight.needsUpdate = true;
   }
@@ -209,8 +226,8 @@ export class AtmosphereFx {
     if (!patch) return;
     this.dust.removeYard(id);
     delete patch.base.onGroundScorch;
-    patch.mesh.removeFromParent();
-    patch.mesh.geometry.dispose();
+    patch.vertexOffset = -1;
+    patch.geometry.dispose();
     // Where yards overlap, each surviving building still presses the same blades.
     for (const tuft of patch.tufts) {
       const weights = this.pressures.get(tuft)!;
@@ -220,6 +237,27 @@ export class AtmosphereFx {
     }
     if (patch.tufts.length) this.bladeHeight.needsUpdate = true;
     this.foundations.delete(id);
+    this.apronsDirty = true;
+  }
+
+  private rebuildAprons(): void {
+    const pieces: THREE.BufferGeometry[] = [];
+    let vertexCount = 0;
+    for (const apron of this.foundations.values()) {
+      apron.vertexOffset = vertexCount;
+      vertexCount += apron.vertexCount;
+      pieces.push(apron.geometry);
+    }
+    const geometry = pieces.length ? mergeGeometries(pieces)! : new THREE.BufferGeometry();
+    const scorch = new Float32Array(vertexCount);
+    for (const apron of this.foundations.values()) {
+      scorch.fill(apron.scorch, apron.vertexOffset, apron.vertexOffset + apron.vertexCount);
+    }
+    geometry.setAttribute('groundScorch', new THREE.BufferAttribute(scorch, 1).setUsage(THREE.DynamicDrawUsage));
+    this.aprons.geometry.dispose();
+    this.aprons.geometry = geometry;
+    this.aprons.visible = vertexCount > 0;
+    this.apronsDirty = false;
   }
 
   /** This material belongs to the rally marker. Its left edge is pinned to the pole at x=-0.24. */
@@ -250,6 +288,7 @@ export class AtmosphereFx {
 
   frame(elapsed: number, cameraTarget: THREE.Vector3, frustum: THREE.Frustum,
     viewChanged: boolean, fog: Uint8Array | null, fogRevision: number): void {
+    if (this.apronsDirty) this.rebuildAprons();
     updateWallBastionView(this.scene, frustum, viewChanged);
     this.meadow.update(frustum, viewChanged, fog, fogRevision);
     this.time.value = elapsed;
@@ -269,7 +308,9 @@ export class AtmosphereFx {
     this.land.dispose();
     this.townAtlas.dispose();
     this.soilGrain.dispose();
-    this.decal.dispose();
+    this.aprons.removeFromParent();
+    this.aprons.geometry.dispose();
+    this.aprons.material.dispose();
   }
 }
 

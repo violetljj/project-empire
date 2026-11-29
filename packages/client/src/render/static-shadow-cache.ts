@@ -8,6 +8,7 @@ type ShadowRender = THREE.WebGLShadowMap['render'];
 type Reason = 'initial' | 'projection' | 'caster-changed' | 'caster-removed' | 'caster-settled';
 const SETTLE_MS = 450;
 const VALIDATE_MS = 150;
+const STATIC_MATRIX_TOLERANCE = Math.fround(0.025);
 
 interface Caster {
   mesh: THREE.Mesh;
@@ -23,14 +24,47 @@ interface Caster {
   side: THREE.Side;
   quietSince: number;
   observations: number;
-  instances?: { version: number; count: number; members: string[] };
+  instances?: { version: number; count: number; members: THREE.Matrix4[] };
 }
 
 function sameStaticMatrix(a: THREE.Matrix4, b: THREE.Matrix4): boolean {
   // Wind can flex an intact tree crown by less than a shadow texel without changing cast depth.
   const ae = a.elements, be = b.elements;
-  for (let i = 0; i < 16; i++) if (Math.abs(ae[i]! - be[i]!) > 0.025) return false;
+  for (let i = 0; i < 16; i++) if (Math.abs(ae[i]! - be[i]!) > STATIC_MATRIX_TOLERANCE) return false;
   return true;
+}
+
+function instanceCell(value: number): number {
+  return Math.round(value / (2 * STATIC_MATRIX_TOLERANCE));
+}
+
+function alignInstanceMembers(anchors: THREE.Matrix4[], members: THREE.Matrix4[]): THREE.Matrix4[] | undefined {
+  if (anchors.length !== members.length) return;
+  const cells = new Map<string, THREE.Matrix4[]>();
+  for (const matrix of anchors) {
+    const key = `${instanceCell(matrix.elements[12]!)},${instanceCell(matrix.elements[14]!)}`;
+    const cell = cells.get(key);
+    if (cell) cell.push(matrix);
+    else cells.set(key, [matrix]);
+  }
+  // A sub-tolerance move can cross a cell boundary. Use nearby keys to find
+  // candidates and compare all matrix elements against their original poses.
+  const aligned: THREE.Matrix4[] = [];
+  member: for (const matrix of members) {
+    const x = instanceCell(matrix.elements[12]!), z = instanceCell(matrix.elements[14]!);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = cells.get(`${x+dx},${z+dz}`);
+      if (!cell) continue;
+      const index = cell.findIndex(anchor => sameStaticMatrix(anchor, matrix));
+      if (index < 0) continue;
+      aligned.push(cell[index]!);
+      cell[index] = cell[cell.length - 1]!;
+      cell.pop();
+      continue member;
+    }
+    return;
+  }
+  return aligned;
 }
 
 function hasActorFog(object: THREE.Object3D): object is ShadowActor & { fog: NonNullable<ShadowActor['fog']> } {
@@ -87,14 +121,26 @@ export class StaticShadowCache {
     return this.sun.shadow.getFrustum().intersectsSphere(this.sphere.copy(geometry.boundingSphere!).applyMatrix4(world));
   }
 
-  private instanceMembers(mesh: THREE.InstancedMesh, geometry: THREE.BufferGeometry): string[] {
-    const members: string[] = [];
+  private sameInstanceOrder(mesh: THREE.InstancedMesh, geometry: THREE.BufferGeometry, anchors: THREE.Matrix4[]): boolean {
+    let count = 0;
     for (let i = 0; i < mesh.count; i++) {
       mesh.getMatrixAt(i, this.instanceWorld);
       this.instanceWorld.premultiply(mesh.matrixWorld);
-      if (this.inLight(geometry, this.instanceWorld)) members.push(this.instanceWorld.elements.join(','));
+      if (!this.inLight(geometry, this.instanceWorld)) continue;
+      const anchor = anchors[count++];
+      if (!anchor || !sameStaticMatrix(anchor, this.instanceWorld)) return false;
     }
-    return members.sort();
+    return count === anchors.length;
+  }
+
+  private instanceMembers(mesh: THREE.InstancedMesh, geometry: THREE.BufferGeometry): THREE.Matrix4[] {
+    const members: THREE.Matrix4[] = [];
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, this.instanceWorld);
+      this.instanceWorld.premultiply(mesh.matrixWorld);
+      if (this.inLight(geometry, this.instanceWorld)) members.push(this.instanceWorld.clone());
+    }
+    return members;
   }
 
   private observe(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, side: THREE.Side, initialScenery: boolean, actor?: ShadowActor): boolean {
@@ -113,9 +159,13 @@ export class StaticShadowCache {
       // Versions are a hint to re-read the active range. Order and unused
       // capacity are irrelevant to depth. Only light-visible transforms count.
       if (changed || this.reason === 'projection' || instances?.version !== version || instances.count !== mesh.count) {
-        const members = this.instanceMembers(mesh, geometry);
-        membershipChanged = !instances || members.length !== instances.members.length ||
-          members.some((member, i) => member !== instances!.members[i]);
+        let members = instances?.members;
+        if (!members || !this.sameInstanceOrder(mesh, geometry, members)) {
+          const current = this.instanceMembers(mesh, geometry);
+          const aligned = members && alignInstanceMembers(members, current);
+          membershipChanged = !aligned;
+          members = aligned ?? current;
+        }
         instances = { version, count: mesh.count, members };
       }
       if (!instances.members.length) return false;
@@ -233,12 +283,8 @@ export class StaticShadowCache {
       const key = caster.geometry.id + '/' + caster.side;
       let group = groups.get(key);
       if (!group) groups.set(key, group = { caster, matrices: [] });
-      if (caster.mesh instanceof THREE.InstancedMesh) {
-        for (let i = 0; i < caster.mesh.count; i++) {
-          caster.mesh.getMatrixAt(i, this.instanceWorld);
-          this.instanceWorld.premultiply(caster.matrix);
-          if (this.inLight(caster.geometry, this.instanceWorld)) group.matrices.push(this.instanceWorld.clone());
-        }
+      if (caster.instances) {
+        for (const matrix of caster.instances.members) group.matrices.push(matrix);
       } else group.matrices.push(caster.matrix);
     }
     try {
