@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
+import { daylightPalette, getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
 import { installSoftShadowFilter } from './soft-shadows.js';
 import { withShadowProxies } from './shadow-proxy.js';
 import { StaticShadowCache } from './static-shadow-cache.js';
 
 export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 29, 25);
-export const BATTLE_SUN_COLOR = 0xffe3bc;
-export const BATTLE_SKY_COLOR = 0xa4b8cc;
+export const BATTLE_SUN_COLOR = daylightPalette.sun;
+export const BATTLE_SKY_COLOR = daylightPalette.sky;
 const PAN_REFRESH_MS = 180;
 const MOVEMENT_REFRESH_MS = 160;
 const PAN_LIMIT_SQ = 20;
@@ -46,7 +46,7 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
         float sun = max(mu, 0.);
         sky += vec3(.64,.52,.36) * pow(sun, 16.);
         sky += vec3(1.45,1.18,.82) * pow(sun, 96.);
-        sky += vec3(5.6,4.8,3.6) * smoothstep(.996, .9996, sun);
+        sky += vec3(4.4,3.8,2.8) * smoothstep(.996, .9996, sun);
         // Subtle cool opposite-sky rim band keeps shaded armor bevels legible.
         float antiSun = max(-mu, 0.);
         sky += vec3(.17,.24,.32) * pow(antiSun, 4.) * smoothstep(.05, .45, height);
@@ -107,9 +107,9 @@ export class BattleLighting {
     installSoftShadowFilter();
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
-    scene.environmentIntensity = 0.56;
-    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, 0x74664e, this.environment ? 0.36 : 0.86);
-    const rim = new THREE.DirectionalLight(0xb1c2d1, 0.14);
+    scene.environmentIntensity = 0.72;
+    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, daylightPalette.earth, this.environment ? 0.48 : 0.92);
+    const rim = new THREE.DirectionalLight(daylightPalette.rim, 0.18);
     rim.position.set(30, 22, -38);
     this.sun.position.copy(BATTLE_SUN_OFFSET);
     this.sun.castShadow = true;
@@ -122,7 +122,7 @@ export class BattleLighting {
     const resolution = Math.min(2048, renderer.capabilities.maxTextureSize);
     this.sun.shadow.mapSize.set(resolution, resolution);
     this.sun.shadow.bias = -0.00011;
-    this.sun.shadow.intensity = 0.90;
+    this.sun.shadow.intensity = 0.76;
     this.sun.shadow.radius = 3.1;
     scene.add(this.sky, rim, this.sun, this.sun.target);
   }

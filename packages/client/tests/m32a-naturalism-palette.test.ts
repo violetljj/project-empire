@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
-import { FogState, type MapDocument } from '@empire/contracts';
+import { FogState, type EntityRenderState, type MapDocument } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { BattleLighting } from '../src/render/battle-lighting.js';
+import { LivingMotion } from '../src/render/living-motion.js';
+import { EntityGroup } from '../src/render/render-budget.js';
+import { SceneryFog } from '../src/render/scenery-fog.js';
+import { ScenerySurface } from '../src/render/scenery-surface.js';
 import { FieldRings } from '../src/render/atmosphere-fx.js';
 import { FactionUnitRings } from '../src/render/faction-readability.js';
 import { meadowMaterial } from '../src/render/meadow-material.js';
@@ -26,14 +30,12 @@ it.each([true, false])('balances sunlight and ambient fill with baked sky availa
     const sky = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight)!;
     expect(bake).toHaveBeenCalledTimes(baked ? 1 : 0);
     expect(Boolean(scene.environment)).toBe(baked);
-    expect(scene.environmentIntensity).toBeGreaterThanOrEqual(.52);
-    expect(scene.environmentIntensity).toBeLessThanOrEqual(.60);
-    expect(sky.intensity).toBeGreaterThanOrEqual(baked ? .32 : .74);
-    expect(sky.intensity).toBeLessThanOrEqual(baked ? .40 : .95);
-    expect(rim.intensity).toBeGreaterThanOrEqual(.10);
-    expect(rim.intensity).toBeLessThanOrEqual(.18);
-    expect(sun.shadow.intensity).toBeGreaterThanOrEqual(.88);
-    expect(sun.shadow.intensity).toBeLessThanOrEqual(.94);
+    expect(scene.environmentIntensity).toBeCloseTo(.72);
+    expect(sky.intensity).toBeCloseTo(baked ? .48 : .92);
+    expect(sky.color.b).toBeGreaterThan(sky.color.r);
+    expect(sky.groundColor.r).toBeGreaterThan(sky.groundColor.b);
+    expect(rim.intensity).toBeCloseTo(.18);
+    expect(sun.shadow.intensity).toBeCloseTo(.76);
     expect(sun.position.clone().normalize().y).toBeGreaterThan(.45);
     expect(sun.position.clone().normalize().y).toBeLessThan(.57);
     expect(sun.color.r).toBeGreaterThan(sun.color.b);
@@ -47,12 +49,111 @@ it.each([true, false])('balances sunlight and ambient fill with baked sky availa
 });
 
 const size = 32;
+it('orients square houses along all four streets and preserves rectangular footprints and gate facing', () => {
+  const entity: EntityRenderState = { id: 1, ownerId: 0, defId: 'house', kind: 'building', archStyle: 'generic',
+    age: 'castle', x: 0, y: 0, z: 0, facingMilliDeg: 0, hp: 100, maxHp: 100, action: 'idle',
+    footprintTilesX: 2, footprintTilesY: 2 };
+  const model = new THREE.Group(), motion = new LivingMotion(entity, model, []);
+  const root = new EntityGroup();
+  root.add(new THREE.Group().add(model));
+  root.updateMatrixWorld();
+  for (const quarter of [1, 2, 3, 0]) {
+    motion.sync({ ...entity, facingMilliDeg: 90000 * quarter }, 0, 0, 1);
+    expect(model.rotation.y).toBeCloseTo(quarter * Math.PI / 2);
+    expect(root.needsMatrixUpdate).toBe(true);
+    root.updateMatrixWorld();
+  }
+  const rectangle = { ...entity, footprintTilesY: 3, facingMilliDeg: 90000 };
+  motion.sync(rectangle, 0, 0, 1);
+  expect(model.rotation.y).toBe(0);
+  motion.sync({ ...rectangle, defId: 'stone_gate' }, 0, 0, 1);
+  expect(model.rotation.y).toBeCloseTo(Math.PI / 2);
+  motion.dispose();
+});
+
+it('shares finished amber panes, closes them during construction and keeps hulls and stone independent', () => {
+  const texture = new THREE.DataTexture(), fog = new SceneryFog(texture, 1, 1, { value: false });
+  const pane = new THREE.MeshStandardMaterial({ name: 'MAT_AMBER_WINDOW', emissive: new THREE.Color(.28, .1484, .0588) });
+  const glass = new THREE.MeshStandardMaterial({ name: 'MAT_GLASS' });
+  const stone = new THREE.MeshStandardMaterial({ name: 'PBR town_center' });
+  const geometry = new THREE.BoxGeometry();
+  const fixture = (kind: string) => {
+    const model = new THREE.Group();
+    model.userData.shaderWarmupKind = kind;
+    for (const material of [pane, glass, stone]) model.add(new THREE.Mesh(geometry, material));
+    const subject = fog.track(new THREE.Group().add(model), 0);
+    const surface = new ScenerySurface(subject);
+    fog.update(subject, Uint8Array.of(FogState.VISIBLE));
+    return { subject, surface, slot: (i: number) => subject.parts[i]!.mesh.material as THREE.MeshStandardMaterial };
+  };
+  const house = fixture('building'), neighbor = fixture('building'), ship = fixture('unit');
+  try {
+    const warm = house.slot(0);
+    expect(neighbor.slot(0)).toBe(warm);
+    expect(warm.emissive.r).toBeGreaterThan(warm.emissive.g);
+    expect(warm.emissive.g).toBeGreaterThan(warm.emissive.b);
+    expect(warm.emissive.r * warm.emissiveIntensity).toBeGreaterThan(0);
+    expect(warm.emissive.r * warm.emissiveIntensity).toBeLessThan(.28);
+    expect(house.slot(1).emissiveIntensity * house.slot(1).emissive.r).toBeGreaterThan(0);
+    expect(house.slot(1).emissiveIntensity * house.slot(1).emissive.r).toBeLessThan(.025);
+    expect(house.slot(2)).toBe(ship.slot(2));
+    expect(ship.slot(0).emissive).toEqual(pane.emissive);
+    expect(ship.slot(0).customProgramCacheKey()).toBe(warm.customProgramCacheKey());
+    house.surface.setClipPlane(new THREE.Plane(new THREE.Vector3(0, -1, 0)));
+    const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as THREE.WebGLProgramParametersWithUniforms;
+    house.slot(0).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect(shader.uniforms.uClosedWindow?.value).toBe(1);
+    expect(neighbor.slot(0)).toBe(warm);
+    house.surface.setClipPlane(null);
+    expect(house.slot(0)).toBe(warm);
+    fog.update(house.subject, Uint8Array.of(FogState.EXPLORED));
+    expect(house.slot(0).emissiveIntensity).toBe(0);
+  } finally {
+    for (const item of [house, neighbor, ship]) item.surface.dispose();
+    fog.dispose(); geometry.dispose(); texture.dispose(); pane.dispose(); glass.dispose(); stone.dispose();
+  }
+});
+
 function ground() {
   const map: MapDocument = { formatVersion: 1, id: 'olive-field', name: 'Olive field', templateId: 'open_plains', seed: 82,
     width: size, height: size, terrain: Array(size * size).fill('grass'), elevation: Array(size * size).fill(0),
     placements: [], playerStarts: [], triggers: [] };
   return buildTerrainRig(map);
 }
+
+it('softens shared leaf slots in sight and memory without changing bark, cutouts or shader identity', () => {
+  const vision = new THREE.DataTexture(), fog = new SceneryFog(vision, 1, 1, { value: false });
+  const geometry = new THREE.BoxGeometry(), scene = new THREE.Scene();
+  scene.environment = new THREE.Texture();
+  const leaf = new THREE.MeshStandardMaterial({ name: 'Painted oak_tree foliage', roughness: .72, alphaTest: .5 });
+  const needles = new THREE.MeshStandardMaterial({ name: 'Pine needles', roughness: .98, envMapIntensity: .32 });
+  const bark = new THREE.MeshStandardMaterial({ name: 'PBR oak_tree', roughness: .76 });
+  const root = new THREE.Group(), model = new THREE.Group();
+  model.userData.shaderWarmupKind = 'resource';
+  root.add(model.add(new THREE.Mesh(geometry, [leaf, needles, bark])));
+  const subject = fog.track(model, 0);
+  const slots = subject.parts[0]!.lit as THREE.MeshStandardMaterial[];
+  const shared = slots[0]!, key = shared.customProgramCacheKey(), version = shared.version;
+  const surface = new ScenerySurface(subject);
+  scene.add(root);
+  try {
+    for (const state of [FogState.VISIBLE, FogState.EXPLORED]) {
+      fog.update(subject, Uint8Array.of(state));
+      const [canopy, pine, trunk] = subject.parts[0]!.mesh.material as THREE.MeshStandardMaterial[];
+      expect(canopy!.roughness).toBe(.93);
+      expect(canopy!.envMapIntensity).toBe(.45);
+      expect(canopy!.envMap).toBe(scene.environment);
+      expect(canopy!.alphaTest).toBe(.5);
+      expect([pine!.roughness, pine!.envMapIntensity]).toEqual([.98, .32]);
+      expect([trunk!.roughness, trunk!.envMapIntensity, trunk!.envMap]).toEqual([.76, 1, null]);
+    }
+    expect(slots[0]).toBe(shared);
+    expect([shared.customProgramCacheKey(), shared.version]).toEqual([key, version]);
+  } finally {
+    surface.dispose(); fog.dispose(); vision.dispose(); scene.environment.dispose();
+    geometry.dispose(); leaf.dispose(); needles.dispose(); bark.dispose();
+  }
+});
 
 it('carries distinct dark moss and warm dry-grass pigments into both terrain quality paths and meadow blades', () => {
   const rig = ground(), blades = meadowMaterial(rig, { value: 0 }, size, size);

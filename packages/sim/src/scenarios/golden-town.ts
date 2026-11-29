@@ -90,12 +90,17 @@ export function layOutGoldenTown(map: MapDocument): void {
   for (const [x, y] of battlements) place(map, 'archer', x + (y === 26 ? (x === 25 ? 1 : -1) : 0), y === 38 ? 37 : y);
   for (const [id, y] of patrol) for (const x of [22, 23, 24]) place(map, id, x, y);
 
-  // Keep the farm hedge and the two riverside pockets clear of the bridge approaches.
-  // Append them after the residents so existing units and order targets retain their IDs.
+  // Append the planted pockets after the residents to preserve unit and order target IDs.
   for (const [id, x, y, facing] of [
     ['berry_bush', 14, 32, 90000], ['berry_bush', 13, 33, 0],
     ['oak_tree', 42, 16, 270000], ['berry_bush', 43, 17, 0],
     ['oak_tree', 41, 36, 90000], ['berry_bush', 41, 37, 180000],
+    // The western meadow opens out towards the farm hedge, north of the sentries' beat.
+    ['oak_tree', 13, 35, 138000], ['berry_bush', 14, 36, 71000],
+    // On the quarry shoulder, leave the camp-to-vein approach on the west side open.
+    ['oak_tree', 31, 9, 224000], ['berry_bush', 30, 7, 32000], ['berry_bush', 32, 8, 157000],
+    // Across the river, below the trading post and away from the stone bridge and ford.
+    ['oak_tree', 51, 36, 58000], ['oak_tree', 53, 38, 201000], ['berry_bush', 50, 37, 109000],
   ] as const) place(map, id, x, y, GAIA_PLAYER_ID, facing);
 }
 

@@ -30,12 +30,16 @@ export function createRiverMaterial(
     ENVMAP_TYPE_CUBE_UV: 1, CUBEUV_TEXEL_WIDTH: 1 / atlas.width, CUBEUV_TEXEL_HEIGHT: 1 / atlas.height,
     CUBEUV_MAX_MIP: (Math.log2(atlas.height) - 2).toFixed(1),
   } : {};
-  return new THREE.ShaderMaterial({
+  const pigments = waterPigments(biome);
+  // Tint the submerged gravel toward jade, then lose its red component in the channel.
+  const bedTint = new THREE.Color(.78, 1.18, 1.16), channelTint = new THREE.Color(.72, 1.15, 1.56);
+  pigments.forEach((ink, index) => ink.multiply(index < 2 ? bedTint : channelTint));
+  const material = new THREE.ShaderMaterial({
     name: 'River water',
     defines,
     uniforms: {
       ...fogUniforms,
-      uWaterPigment: { value: waterPigments(biome) },
+      uWaterPigment: { value: pigments },
       uTime: { value: 0 },
       uCoarseWater: { value: false },
       uFreezeFactor: { value: 0 },
@@ -51,6 +55,8 @@ export function createRiverMaterial(
     vertexShader: /* glsl */ `
       attribute vec3 aWater;
       attribute vec2 aFlow;
+      attribute float aBridgeShade;
+      varying float vBridgeShade;
       uniform mat4 uReflectionProjection;
       uniform vec3 uSun;
       varying vec3 vHalfSun;
@@ -62,6 +68,7 @@ export function createRiverMaterial(
         vec4 world = modelMatrix * vec4(position, 1.);
         vGround = world.xz;
         vFlow = aFlow;
+        vBridgeShade = aBridgeShade;
         vWater = aWater;
         vReflection = uReflectionProjection * world;
         vHalfSun = normalize(uSun + vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]));
@@ -74,6 +81,7 @@ export function createRiverMaterial(
       uniform sampler2D uBankReflection;
       uniform sampler2D uSkyReflection;
       uniform bool fullyVisible, uCoarseWater;
+      varying float vBridgeShade;
       varying vec3 vHalfSun;
       #include <cube_uv_reflection_fragment>
       varying vec4 vReflection;
@@ -178,12 +186,13 @@ export function createRiverMaterial(
         float crest = (1.-smoothstep(.016,aa,abs(ridge)))*(.12/aa);
         float sun = max(0.,dot(normalize(vec3(4.*slope.x,1.,4.*slope.y)),vHalfSun));
         float glint = crest*smoothstep(.48,.77,grain)*smoothstep(.04,.86,crossWave)*pow(sun,10.)*vision.y;
-        water += vec3(1.75,1.23,.62)*glint;
+        water += vec3(.06,.095,.11)*crest*(.45+.55*grain)*vision.y + vec3(1.45,1.24,.87)*glint;
         float rim = d+.031*wave+.055*(grain-.5)-.15;
         float foam = (1.-smoothstep(.012,.041+fwidth(rim),abs(rim)))*smoothstep(.35,.70,grain+.13*crossWave);
-        water = mix(water,vec3(.72,.79,.70),.66*foam);
+        water = mix(water,vec3(.74,.84,.79),.72*foam);
+        water *= 1. - .48*vBridgeShade;
         float edge = smoothstep(.014,.34,d+.055*(grain-.5))*smoothstep(.015,.19,column);
-        float alpha = edge*min(.98,.26+.42*channel+.30*deep+.38*foam+.25*glint);
+        float alpha = edge*min(.98,.32+.42*channel+.25*deep+.38*foam+.25*glint);
         #ifdef EMPIRE_ICE
           float mask = uFreezeFactor*smoothstep(.36,.86,texture2D(uIceTiles,p*uTileSize).r);
           if (mask > .001) {
@@ -304,7 +313,7 @@ export function createRiverMaterial(
         water = reflectedBank(water, slope, sightFade, grazing, deep);
 
         // Only small facets catch the sun; broad patches still reflect the cool sky.
-        water += vec3(.046,.074,.070)*crest + vec3(1.95,1.35,.63)*glint;
+        water += sightFade * vec3(.077,.117,.13)*crest + vec3(1.65,1.34,.89)*glint;
         // On a cut bank the submerged bed can meet the water inside the tile.
         // Follow that contour and break the swash into short uneven strokes.
         float shore = min(d, waterColumn * pixel / max(.001, fwidth(vWater.z)));
@@ -313,8 +322,9 @@ export function createRiverMaterial(
         float foam = (1.-smoothstep(.012,.039+aa,abs(rim-.15))) * smoothstep(.36,.67,sand+.13*crossWave.x);
         foam += .36 * (1.-smoothstep(.008,.029+aa,abs(rim-.29))) * smoothstep(.53,.78,brush);
         foam *= smoothstep(.012,.065,waterColumn) * (.47+.53*detail);
-        water = mix(water, vec3(.72,.79,.70), min(.85, foam * .81));
-        float alpha = edge * depth * (.26 + .42*channel + .30*deep);
+        water = mix(water, vec3(.74,.84,.79), min(.86, foam * .85));
+        water *= 1. - .48*vBridgeShade;
+        float alpha = edge * depth * (.32 + .42*channel + .25*deep);
         alpha = clamp(alpha + edge*(.43*foam + .28*glint),0.,.98);
         #ifdef EMPIRE_ICE
           water = mix(water, ice, iceMask);
@@ -323,4 +333,7 @@ export function createRiverMaterial(
         finishRiver(water, alpha, tile, vision);
       }`,
   });
+  // A river without a crossing uses the same program with a constant vertex input.
+  Object.assign(material.defaultAttributeValues, { aBridgeShade: [0] });
+  return material;
 }

@@ -55,13 +55,13 @@ export function meadowMaterial(terrain: TerrainRig, time: THREE.IUniform<number>
             .5 + .5*dot(n,hemisphereLights[i].direction));
         #endif
         // Instance tint already carries the local biome and baked slope warmth.
-        float dry = clamp(.52+4.5*(aTint.r-aTint.g)-.18*woodland,0.,1.);
+        float dry = smoothstep(.48,.90,aTint.r/max(.001,aTint.g)-.12*woodland);
         vec3 ink = mix(vec3(${turfPigments.moss.join(',')}),vec3(${turfPigments.straw.join(',')}),dry);
-        vec3 leaf = mix(aTint.rgb,ink*(.40+3.65*dot(aTint.rgb,vec3(.2126,.7152,.0722))),.54);
+        vec3 leaf = mix(aTint.rgb,ink*(.40+3.65*dot(aTint.rgb,vec3(.2126,.7152,.0722))),.65);
         vec3 rootTone = leaf * mix(vec3(.94,.96,.93),vec3(.83,.89,.85),woodland*.65);
-        vec3 tipTone = leaf*vec3(1.15,1.12,1.02) + vec3(.009,.009,.004);
+        vec3 tipTone = leaf*mix(vec3(1.06,1.11,1.04),vec3(1.18,1.14,1.01),dry);
         vec3 pigment = mix(rootTone,tipTone,aTip) * (1.+aBladeVar);
-        pigment = mix(pigment,vec3(.34,.28,.14),aBloom*aTint.a*.62);
+        pigment = mix(pigment,mix(vec3(.39,.36,.25),vec3(.41,.32,.14),dry),aBloom*aTint.a*.64);
         pigment += leaf*vec3(.12,.11,.07)*aTip*(.75+.16*gust)*(1.-.5*woodland);
         float alpha = smoothstep(0.,.25,aTip)*(1.-.16*aTip)*smoothstep(.05,.34,bladeHeight);
         vLeaf = vec4(pigment*light,.94*alpha);

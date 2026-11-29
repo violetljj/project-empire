@@ -24,36 +24,47 @@ function litterAtlas(): THREE.DataTexture {
     const phases = [noise()*6.28, noise()*6.28, noise()*6.28];
     const gravel = kind >= GRAVEL;
     // Linear filters for weathered rock, iron-stained ore spoil and leaf litter.
-    const bed: [number, number, number] = kind === ORE ? [.66,.59,.48] : gravel ? [.63,.63,.59] : [.78,.72,.52];
+    const bed: [number, number, number] = kind === ORE ? [.92,.80,.69] : gravel ? [.86,.83,.81] : [.78,.72,.52];
+    const dipX = Math.cos(phases[1]!), dipY = Math.sin(phases[1]!);
     for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
       const dx = (x+.5)/cell*2-1, dy = (y+.5)/cell*2-1;
       const a = Math.atan2(dy,dx), radius = Math.hypot(dx,dy);
       const boundary = .81 + .083*Math.sin(a*3+phases[0]!) + .045*Math.cos(a*5+phases[1]!) + .029*Math.sin(a*9+phases[2]!);
-      const edge = 1-THREE.MathUtils.smoothstep(radius,boundary-.44,boundary);
+      const extent = gravel ? Math.min(.99,boundary+.075) : boundary;
+      const edge = 1-THREE.MathUtils.smoothstep(radius,extent-.44,extent);
       const core = Math.exp(-radius*radius/(gravel ? .16 : .055));
       const i = base+4*(y*size+x), crumb = .030*Math.sin(x*.17+y*.11+phases[2]!)*Math.sin(y*.21);
-      data[i] = 127 * (bed[0] - .28*core + crumb);
-      data[i+1] = 127 * (bed[1] - .28*core + crumb);
-      data[i+2] = 127 * (bed[2] - .26*core + crumb);
+      // Broken shale ledges feather into powdered stone and rusty earth at the toe.
+      // Bake this into the mineral cells so distant mips keep the broad strata.
+      let relief = crumb;
+      if (gravel) {
+        const along = dx*dipX + dy*dipY, across = dy*dipX - dx*dipY;
+        const fold = Math.sin(across*6 + phases[0]!) + .45*Math.sin(across*13 + along*4);
+        const strata = Math.sin(along*19 + fold + phases[2]!);
+        relief += .14*strata*(.65+.35*Math.sin(across*9 + phases[2]!)) - .08*(1-edge);
+      }
+      data[i] = 127 * (bed[0] - .28*core + relief);
+      data[i+1] = 127 * (bed[1] - .28*core + relief);
+      data[i+2] = 127 * (bed[2] - .26*core + relief);
       data[i+3] = 255 * edge * ((gravel ? .76 : .68)+.22*core);
     }
     // Embed tapered fallen leaves or angular scree in the wash. The thin
     // directed highlights survive close zoom and mip into pigment at RTS scale.
     for (let k = 0; k < (gravel ? 90 : 140); k++) {
-      const angle = noise()*Math.PI*2, radius = .81*Math.sqrt(noise());
+      const angle = noise()*Math.PI*2, radius = (gravel ? .89 : .81)*Math.sqrt(noise());
       const cx = cell*(.5+.5*radius*Math.cos(angle)), cy = cell*(.5+.5*radius*Math.sin(angle));
       const phi = noise()*6.28, co = Math.cos(phi), si = Math.sin(phi);
       const len = (gravel ? 1.5 : 2.1)+noise()**2*(gravel ? 3.8 : 3.2), width = len*(gravel ? .64 : .31);
-      const tone = noise(), fade = 1-THREE.MathUtils.smoothstep(radius,.68,.86);
+      const tone = noise(), fade = 1-THREE.MathUtils.smoothstep(radius,.68,gravel ? .91 : .86);
       for (let y = Math.floor(cy-len); y <= cy+len; y++) for (let x = Math.floor(cx-len); x <= cx+len; x++) {
         const dx = x+.5-cx, dy = y+.5-cy, u = (dx*co+dy*si)/len, v = (-dx*si+dy*co)/width;
-        const shape = gravel ? Math.max(Math.abs(u),Math.abs(v),.69*Math.abs(u+.8*v)) : Math.abs(u)**1.45 + Math.abs(v);
+        const shape = gravel ? Math.max(Math.abs(u),Math.abs(v+.24*u),.86*Math.abs(u-.8*v)) : Math.abs(u)**1.45 + Math.abs(v);
         const ink = 1-THREE.MathUtils.smoothstep(shape,.73,1.);
         if (!ink) continue;
         const i = base+4*(y*size+x), ridge = v < -.18*u ? 1 : .72;
-        const red = gravel ? (kind === ORE ? .72+.16*tone : .71+.15*tone) : .84+.20*tone;
-        const green = gravel ? (kind === ORE ? .65+.13*tone : .70+.14*tone) : .74+.18*tone;
-        const blue = gravel ? (kind === ORE ? .53+.12*tone : .65+.14*tone) : .48+.14*tone;
+        const red = gravel ? (kind === ORE ? .92 : .86)+.33*tone : .84+.20*tone;
+        const green = gravel ? (kind === ORE ? .77 : .83)+.29*tone : .74+.18*tone;
+        const blue = gravel ? (kind === ORE ? .60 : .78)+.27*tone : .48+.14*tone;
         const m = ink*fade;
         data[i] = THREE.MathUtils.lerp(data[i]!,127*ridge*red,m);
         data[i+1] = THREE.MathUtils.lerp(data[i+1]!,127*ridge*green,m);

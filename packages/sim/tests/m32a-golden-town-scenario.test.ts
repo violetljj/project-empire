@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { MapDocumentSchema } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MapDocumentSchema } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { createSandboxScenario, SANDBOX_SCENARIOS, SimEngine } from '../src/index.js';
 
@@ -78,4 +78,27 @@ it('keeps both runs in lockstep for 120 ticks while carts travel and villagers h
   expect([a.tick, b.tick]).toEqual([startTick + 120, startTick + 120]);
   expect(carts.some(({ entity, x, y }) => (entity.x - x) ** 2 + (entity.y - y) ** 2 > 1000 ** 2)).toBe(true);
   expect(harvest.some(({ node, remaining }) => node.resourceRemaining! < remaining)).toBe(true);
+});
+
+it('places mixed oak and berry pockets on dry grass clear of the castle, bridge and patrol road', () => {
+  const { map } = createSandboxScenario('golden_town', registry, seed);
+  const bridge = map.bridges![0]!;
+  for (const pocket of [
+    [[13, 35], [14, 36]],                    // Western meadow
+    [[31, 9], [30, 7], [32, 8]],             // Quarry shoulder
+    [[51, 36], [53, 38], [50, 37]],          // Far bank
+  ] as const) {
+    const species = new Set<string>();
+    for (const [x, y] of pocket) {
+      const occupants = map.placements.filter(p => p.tileX === x && p.tileY === y);
+      expect(occupants).toHaveLength(1);
+      expect(occupants[0]!.ownerId).toBe(GAIA_PLAYER_ID);
+      species.add(occupants[0]!.defId);
+      expect(['grass', 'meadow']).toContain(map.terrain[y * map.width + x]);
+      expect(x < 16 || x > 39 || y < 15 || y > 38).toBe(true);
+      expect(Math.abs(y - bridge.startTileY)).toBeGreaterThan(bridge.widthTiles);
+      expect(y < 40 || y > 42 || x < 22 || x > 37).toBe(true);
+    }
+    expect(species).toEqual(new Set(['oak_tree', 'berry_bush']));
+  }
 });

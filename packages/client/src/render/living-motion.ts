@@ -288,11 +288,15 @@ export class LivingMotion {
     if (this.isAnimal) {
       if (!this.felled && (e.action === 'moving' || e.action === 'attacking')) this.targetYaw = yawFromFacing(e);
     } else if (e.kind === 'unit') this.targetYaw = yawFromFacing(e);
-    else if ((e.kind === 'resource' && !felled) || (e.kind === 'building' && (e.defId.endsWith('_wall') || e.defId.endsWith('_gate')))) {
+    else if ((e.kind === 'resource' && !felled) || (e.kind === 'building' && (
+      (e.footprintTilesX ?? 1) === (e.footprintTilesY ?? 1) || e.defId.endsWith('_wall') || e.defId.endsWith('_gate')))) {
       const yaw = THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
       if (Math.abs(this.model.rotation.y - yaw) > 1e-4) {
         this.model.rotation.y = yaw;
-        if (this.model.parent instanceof EntityGroup) this.model.parent.invalidateMatrix();
+        // Raised foundations wrap the model in an assembly below the batched entity root.
+        let root = this.model.parent;
+        while (root && !(root instanceof EntityGroup)) root = root.parent;
+        if (root) root.invalidateMatrix();
         else this.model.updateMatrixWorld(true);
       }
     }
