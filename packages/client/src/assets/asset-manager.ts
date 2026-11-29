@@ -325,7 +325,10 @@ export class AssetManager {
         const model = this.prototypeCache.get(variant.id);
         if (!model || model.skinned) continue;
         model.scene.traverse(part => {
-          if (isModelMesh(part)) group.add(new THREE.Mesh(part.geometry, part.material));
+          if (!isModelMesh(part)) return;
+          const probe = new THREE.Mesh(part.geometry, part.material);
+          probe.receiveShadow = part.receiveShadow;
+          group.add(probe);
         });
       }
     }

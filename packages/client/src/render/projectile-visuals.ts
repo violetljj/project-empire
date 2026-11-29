@@ -63,6 +63,7 @@ export class ProjectileVisuals {
     new THREE.MeshStandardMaterial({ color: 0x291f1c, roughness: .46, metalness: .64, emissive: 0x3a0e06 }));
   private readonly bolt = new THREE.Mesh(new THREE.CylinderGeometry(.035, .046, .92, 7),
     new THREE.MeshStandardMaterial({ color: 0x644233 }));
+  private readonly templates = [this.arrow, this.spear, this.boulder, this.bolt, this.cannonball];
   private readonly projectiles = new Map<number, {
     mesh: THREE.Mesh; tick: number; end: THREE.Vector3; velocity: THREE.Vector3; trail: number;
     kind: RenderSnapshot['projectiles'][number]['kind'] | 'matchlock'; source?: THREE.Vector3;
@@ -78,9 +79,13 @@ export class ProjectileVisuals {
       new THREE.MeshStandardMaterial({ color: 0xd9e7ef, metalness: .70, roughness: .25 })));
     this.bolt.add(new THREE.Mesh(new THREE.ConeGeometry(.054, .60, 5).rotateZ(Math.PI).translate(0, -.70, 0),
       new THREE.MeshBasicMaterial({ color: 0xcae9fa, transparent: true, opacity: .52, depthWrite: false })));
-    for (const template of [this.arrow, this.spear, this.boulder, this.bolt, this.cannonball]) template.traverse(part => {
+    for (const template of this.templates) template.traverse(part => {
       if (part instanceof THREE.Mesh) maskByVision(part.material);
     });
+  }
+
+  addProgramProbes(stage: THREE.Object3D): void {
+    for (const template of this.templates) stage.add(template.clone());
   }
 
   private visibleFlight(from: THREE.Vector3, toX: number, toZ: number): boolean {
@@ -182,7 +187,7 @@ export class ProjectileVisuals {
   dispose(): void {
     for (const { mesh } of this.projectiles.values()) this.scene.remove(mesh);
     this.projectiles.clear();
-    for (const template of [this.arrow, this.spear, this.boulder, this.bolt, this.cannonball]) template.traverse(part => {
+    for (const template of this.templates) template.traverse(part => {
       if (part instanceof THREE.Mesh) { part.material.dispose(); part.geometry.dispose(); }
     });
   }

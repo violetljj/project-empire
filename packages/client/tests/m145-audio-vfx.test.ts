@@ -221,14 +221,15 @@ it('submits one opaque debris draw per shape while preserving pigments, fog and 
   expect(scene.children).toHaveLength(0);
 });
 
-it('prepares the actual colored, lit debris variant and three first-contact effects without adding a draw', () => {
+it('prepares first-contact effects and the exact projectile programs without adding a draw', () => {
   const scene = new Scene(), texture = new DataTexture(), vfx = new VfxSystem(scene, texture);
   const start = [...scene.children];
   let lit: MeshStandardMaterial | undefined, puff: Mesh | undefined;
+  const projectileMaterials = new Set<Mesh['material']>();
   try {
     vfx.prepareBattlePrograms(templates => {
-      expect(templates.children).toHaveLength(4);
-      const [debris, smoke, step, guard] = templates.children;
+      const [debris, smoke, step, guard, ...shots] = templates.children;
+      expect(shots).toHaveLength(5);
       expect(debris).toBeInstanceOf(InstancedMesh);
       expect((debris as InstancedMesh).instanceColor).not.toBeNull();
       lit = (debris as InstancedMesh).material as MeshStandardMaterial;
@@ -237,11 +238,16 @@ it('prepares the actual colored, lit debris variant and three first-contact effe
       puff = smoke as Mesh;
       expect((step as Mesh).material).not.toBe((guard as Mesh).material);
       expect(templates.parent).toBeNull();
+      for (const mesh of shots) if (mesh instanceof Mesh) projectileMaterials.add(mesh.material);
     });
     expect(scene.children).toEqual(start);
     vfx.spawnPetardBlast(1, 0, 1);
     expect(scene.children).toContain(puff);
     expect((scene.children.find(o => o.name === 'VFX debris: stone') as InstancedMesh).material).toBe(lit);
+    const beforeShot = [...scene.children];
+    vfx.syncProjectiles(snapshot(1, { projectiles: [shot(1, 'boulder')] }));
+    const boulder = scene.children.find(object => !beforeShot.includes(object)) as Mesh;
+    expect(projectileMaterials.has(boulder.material)).toBe(true);
   } finally {
     vfx.dispose();
     texture.dispose();

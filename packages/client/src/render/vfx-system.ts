@@ -64,7 +64,7 @@ export class VfxSystem {
   private fogGrid?: Uint8Array;
   private readonly stepGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 
-  /** Compile the four programs first hit by moving/bracing troops without submitting any fake particles. */
+  /** Compile first-contact effects with the same geometries and materials as live draws. */
   prepareBattlePrograms(compile: (templates: THREE.Object3D) => void): void {
     const templates = new THREE.Group();
     const draws = [this.particles.stoneTemplate, this.particles.puffTemplate, this.marks.stepTemplate];
@@ -72,6 +72,7 @@ export class VfxSystem {
     const parents = draws.map(draw => draw.parent);
     const visibility = draws.map(draw => draw.visible);
     templates.add(...draws, new THREE.Mesh(this.stepGeo, this.guardInk));
+    this.shots.addProgramProbes(templates);
     try {
       for (const draw of draws) draw.visible = true;
       compile(templates);
