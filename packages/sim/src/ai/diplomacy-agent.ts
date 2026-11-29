@@ -31,6 +31,11 @@ const STANCE_COOLDOWN = 105 * SIM_TPS;
 const TRIBUTE_COOLDOWN = 120 * SIM_TPS;
 const PEACE_GIFT = 180;
 const STALE_FRONT = 4 * 60 * SIM_TPS;
+const PAIR_TRUCE_COOLDOWN = 8 * 60 * SIM_TPS;
+
+function outmatches(score: number, opponent: number): boolean {
+  return score >= opponent + 650 && 100 * score >= 145 * opponent;
+}
 
 type DiplomacyFrame = Pick<AIFrame, 'defs' | 'budget'> & Partial<Pick<AIFrame, 'army'>> &
   { view: PlayerView & DiplomacyObservation };
@@ -72,6 +77,7 @@ export class DiplomacyAgent {
   private nextTribute = 0;
   private personality?: DiplomaticPersonality;
   private readonly fronts = new Map<PlayerId, { since: number; margin: number }>();
+  private readonly nextTruce = new Map<PlayerId, number>();
 
   private observeFronts(view: PlayerView, rivals: readonly RivalDiplomacyView[], ownScore: number): void {
     for (const rival of rivals) {
@@ -89,36 +95,36 @@ export class DiplomacyAgent {
     threat: RivalDiplomacyView | undefined, weights: Weights, gifts: ReadonlyMap<PlayerId, number> | undefined,
     ownScore: number): RivalDiplomacyView | undefined {
     const { view, army } = frame, { food, wood, gold } = view.resources;
-    const strained = food < 120 || (wood < 120 && gold < 100);
+    // A developed economy can replace a single depleted stockpile after a purchase.
+    const strained = (food <= 60 && (view.population <= 8 || wood < 120)) || (wood < 65 && gold < 65 && food < 180);
     const wounded = army?.filter(unit => unit.hp * 2 <= unit.maxHp).length ?? 0;
     const regroup = wounded >= 2 && wounded * 4 >= (army?.length ?? 0);
-    const hostileFronts = rivals.filter(r => r.ourStance === 'enemy').length;
+    // The grudge ledger spans three minutes. Require current combat contacts
+    // on two fronts before counting it as simultaneous pressure.
+    const multipleAttacks = attackers.length >= 2 && attackers.filter(id =>
+      view.visibleEnemies.some(e => e.ownerId === id && e.action === 'attacking')).length >= 2;
+    const pacified = rivals.some(r => r.ourStance === 'neutral' && r.theirStance !== 'ally');
     let best: RivalDiplomacyView | undefined, bestValue = 0;
     for (const rival of rivals) {
-      if (rival === threat || rival.ourStance !== 'enemy' || attackers.includes(rival.playerId)) continue;
+      if (rival === threat || rival.ourStance !== 'enemy' || attackers.includes(rival.playerId) ||
+          outmatches(ownScore, rival.score) || view.tick < (this.nextTruce.get(rival.playerId) ?? 0)) continue;
       const offer = rival.theirStance === 'neutral';
       if (!offer && rival.theirStance !== 'enemy') continue;
       const age = view.tick - this.fronts.get(rival.playerId)!.since;
       const stalled = age >= STALE_FRONT;
       const aid = gifts?.get(rival.playerId) ?? 0;
-      if (offer) {
-        // At first contact, postpone a standalone proposal until there is a reason to regroup.
-        // A commercial power can still secure an immediate truce with a market gift below.
-        if (view.tick < 20 * SIM_TPS && !threat && !attackers.length && !strained && !regroup && !aid) continue;
-      } else {
-        // Keep one front open. Closing a second front needs either a sustained stalemate
-        // or an observed reason to concentrate forces, not simply the FFA opening stances.
-        if (hostileFronts < 2 || age < 90 * SIM_TPS || (!stalled && !threat && !attackers.length && !strained && !regroup)) continue;
-      }
-      let value = Math.floor(weights.balance / 5) + Math.floor(weights.generosity / 7) - Math.floor(weights.opportunism / 6);
-      if (offer) value += 20;
-      if (stalled) value += 16;
-      if (hostileFronts > 1) value += 6;
-      if (threat || attackers.length) value += 15;
-      if (strained || regroup) value += 12;
-      value += Math.min(15, Math.floor(aid / 12));
-      if (ownScore >= rival.score + 800 && ownScore * 2 >= rival.score * 3) value -= 18;
-      if (value >= 35 && value > bestValue) { best = rival; bestValue = value; }
+      const commonThreat = threat && threat.team !== rival.team &&
+        (view.victoryCountdown?.ownerPlayerId === threat.playerId || outmatches(threat.score, rival.score));
+      const losing = outmatches(rival.score, ownScore);
+      if (!commonThreat && !multipleAttacks && !(regroup && attackers.length) && !strained && !losing && aid < PEACE_GIFT) continue;
+      // One quiet front already buys breathing room. A further concession needs a new military crisis.
+      if (pacified && !(multipleAttacks && regroup) && aid < PEACE_GIFT) continue;
+      if (!offer && (!rivals.some(r => r !== rival && r.ourStance === 'enemy') ||
+          age < 90 * SIM_TPS || (!stalled && !multipleAttacks && !commonThreat && aid < PEACE_GIFT))) continue;
+      const value = Math.floor(weights.balance / 6) + Math.floor(weights.generosity / 8) - Math.floor(weights.opportunism / 8) +
+        (offer ? 12 : 0) + (stalled ? 8 : 0) + (commonThreat ? 16 : 0) + (multipleAttacks ? 18 : 0) +
+        (strained ? 15 : 0) + (regroup ? 12 : 0) + (losing ? 10 : 0) + Math.min(18, Math.floor(aid / 10));
+      if (value >= 32 && value > bestValue) { best = rival; bestValue = value; }
     }
     return best;
   }
@@ -178,8 +184,11 @@ export class DiplomacyAgent {
 
   private setStance(frame: DiplomacyFrame, rival: RivalDiplomacyView, stance: DiplomaticStance): boolean {
     const { view, budget } = frame;
+    if (stance === 'neutral' && (view.tick < (this.nextTruce.get(rival.playerId) ?? 0) ||
+        outmatches(view[diplomacyObservations]?.ownScore ?? 0, rival.score))) return false;
     if (!budget.issue({ type: 'set_diplomacy', playerId: view.playerId, targetPlayerId: rival.playerId, stance })) return false;
     this.nextStance = view.tick + STANCE_COOLDOWN;
+    if (stance === 'neutral') this.nextTruce.set(rival.playerId, view.tick + PAIR_TRUCE_COOLDOWN);
     return true;
   }
 

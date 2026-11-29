@@ -32,9 +32,11 @@ function policyForecast(frame: AIFrame, posture: Posture, registry: ContentRegis
   const capacity = new Map<EntityDef, number>();
   let nodes: Map<number, ResourceType> | undefined;
   let activeCarts = 0, markets = 0, farms = 0;
+  let hasNavalAssets = false;
   for (const e of frame.own) {
     const def = frame.defs.get(e.defId);
     if (!def || (e.constructionProgress ?? 1) < 1) continue;
+    hasNavalAssets ||= def.tags.includes('dock') || def.tags.includes('ship') || def.tags.includes('fishing_boat');
     if (def.tags.includes('trade') && e.action === 'trading') activeCarts++;
     if (def.tags.includes('market')) markets++;
     if (def.resourceNode?.isFarm) farms++;
@@ -97,7 +99,7 @@ function policyForecast(frame: AIFrame, posture: Posture, registry: ContentRegis
   // Price protection is useful when there is both a market and a stockpile to sell.
   const exchange = markets && resourceKeys.some(k => view.resources[k] >= 300) &&
     resourceKeys.some(k => view.resources[k] < 60) ? 1 : 0;
-  return { crews, production, activeCarts, farms, tax, exchange, urgent };
+  return { crews, production, activeCarts, farms, tax, exchange, urgent, hasNavalAssets };
 }
 
 function policyScore(frame: AIFrame, policy: EconomicPolicyDef, forecast: ReturnType<typeof policyForecast>): number {
@@ -206,6 +208,7 @@ export class ImperialGovernance {
     const forecast = policyForecast(frame, posture, registry);
     let winner: EconomicPolicyDef | undefined, best = -Infinity;
     for (const policy of registry.economicPolicies.values()) {
+      if (policy.id === 'maritime_charter' && !forecast.hasNavalAssets) continue;
       const score = policyScore(frame, policy, forecast);
       if (score > best || (score === best && (policy.id === view.economicPolicyId ||
           (winner?.id !== view.economicPolicyId && policy.id < winner!.id)))) {

@@ -145,3 +145,16 @@ it('keeps food policy at an idle market and adopts commerce once trade is workin
   expect(policy({ ...idle, ownEntities: [piece(1, 'town_center'), market, ...farmers, ...working],
     resources: { ...idle.resources, food: 350 }, prosperityTier: 2 })).toBe('mercantile');
 });
+
+it('chooses commerce for an inland trade route and the maritime charter for an operating fishing port', () => {
+  const town = [piece(2, 'market'), piece(3, 'barracks'), piece(4, 'stable'), piece(5, 'spearman'),
+    piece(6, 'trade_cart', 'trading'), piece(7, 'trade_cart', 'trading')];
+  const policy = (port: VisibleEntityView[]) => {
+    const view = position('crescent_sultanate', [...town, ...port], { prosperityTier: 1 });
+    return brain().decide(view).find(c => c.type === 'set_economic_policy')?.policyId;
+  };
+  const dock = piece(8, 'dock');
+  expect(policy([])).toBe('mercantile');
+  expect(policy([{ ...dock, constructionProgress: 0.5 }])).toBe('mercantile');
+  expect(policy([dock, piece(9, 'fishing_boat', 'gathering')])).toBe('maritime_charter');
+});
