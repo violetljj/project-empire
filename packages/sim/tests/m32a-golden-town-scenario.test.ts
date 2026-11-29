@@ -26,8 +26,14 @@ it('opens a castle-age river town with workshops, defended walls and an operatin
   const town = entities.filter(e => e.ownerId === 0 && e.hp > 0);
   expect(town.filter(e => e.defId === 'town_center')).toHaveLength(1);
   const houses = town.filter(e => e.defId === 'house');
-  expect(houses.length).toBeGreaterThanOrEqual(10);
-  expect(houses.length).toBeLessThanOrEqual(12);
+  expect(houses).toHaveLength(11);
+  expect(new Set(houses.map(e => e.facingMilliDeg))).toEqual(new Set([0, 90000, 180000, 270000]));
+  for (const [x, y] of [[14, 32], [13, 33], [42, 16], [43, 17], [41, 36], [41, 37]] as const) {
+    const occupants = sim.map.placements.filter(p => p.tileX === x && p.tileY === y);
+    expect(occupants).toHaveLength(1);
+    expect(['oak_tree', 'berry_bush']).toContain(occupants[0]!.defId);
+    expect(['grass', 'meadow']).toContain(sim.map.terrain[y * sim.map.width + x]);
+  }
   expect(town.map(e => e.defId)).toEqual(expect.arrayContaining([
     'farm', 'mill', 'lumber_camp', 'mining_camp', 'market', 'blacksmith', 'barracks', 'archery_range', 'stone_gate', 'watch_tower',
     'shield_swordsman', 'spearman', 'knight',

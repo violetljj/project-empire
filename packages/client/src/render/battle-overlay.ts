@@ -123,10 +123,11 @@ export class BattlefieldOverlay {
       const underBuild = entity.kind === 'building' && progress < 1;
       const showBar = shouldShowCombatHealthBar(entity, healthBars, isSelected);
       const rank = entity.kind === 'unit' ? entity.veteranRank ?? 0 : 0;
-      const bonus = entity.kind === 'building' && (isSelected || hoveredId === id) ? entity.influenceBonusPct ?? 0 : 0;
+      const focusedBuilding = entity.kind === 'building' && (isSelected || hoveredId === id);
+      const bonus = focusedBuilding ? entity.influenceBonusPct ?? 0 : 0;
       const capture = entity.defId === 'sacred_site' ? entity.sacredCaptureProgress ?? 0 : 0;
       const capturing = capture > 0 && capture < 1;
-      const crew = entity.garrisonCount ?? 0;
+      const crew = focusedBuilding || entity.kind === 'unit' ? entity.garrisonCount ?? 0 : 0;
       if (!showBar && !rank && !bonus && !capturing && !crew) continue;
 
       tmp.copy(node.root.position);
