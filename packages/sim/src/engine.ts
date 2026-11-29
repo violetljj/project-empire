@@ -18,7 +18,7 @@ import { EngineState } from './engine/engine-state.js';
 import { EntityStore } from './engine/entity-store.js';
 import { rebuildResolvedDefs, recomputePopulations, spawnEntityAtTile } from './engine/entity-lifecycle.js';
 import { TickPipeline } from './engine/tick-pipeline.js';
-import { computeStateHash, drainRenderEvents, exportReplay, getPlayerView, getRenderSnapshot } from './engine/snapshot-builder.js';
+import { drainRenderEvents, exportReplay, getPlayerView, getRenderSnapshot, renderStateHash } from './engine/snapshot-builder.js';
 import { IncrementalSnapshot, type IncrementalRenderSnapshot } from './engine/incremental-snapshot.js';
 import { isBridgeProp, NavGrid } from './nav/nav-grid.js';
 import { emptyMatchAnalytics, MatchAnalyticsTracker } from './engine/match-analytics.js';
@@ -379,7 +379,7 @@ export class SimEngine {
   }
 
   computeStateHash(): number {
-    return this.state.hashFarmCargo(computeStateHash(this, this.state));
+    return renderStateHash(this, this.state);
   }
 
   getPlayerView(playerId: PlayerId): SimPlayerView {

@@ -32,6 +32,12 @@ export interface MarchOrder {
 
 export function planRoute(nav: NavGrid, start: Vec2i, goal: Vec2i, profile: TravelProfile, field?: FlowField | null): Vec2i[] {
   if (clearShortcut(nav, start, goal, profile)) return [goal];
+  return routeAroundObstacle(nav, start, goal, profile, field);
+}
+
+/** Continue a route after its direct shortcut has already failed. */
+export function routeAroundObstacle(nav: NavGrid, start: Vec2i, goal: Vec2i, profile: TravelProfile,
+                                    field?: FlowField | null): Vec2i[] {
   let raw: Vec2i[] = [];
   if (field && field.distance(start) >= 0) {
     let tile: Vec2i = start;
