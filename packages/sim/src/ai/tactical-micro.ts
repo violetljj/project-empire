@@ -138,6 +138,7 @@ export class TacticalMicro extends UnitMicro {
     });
     this.retreatFromForts(frame, memory);
     this.ramCrews.update(frame, memory, this.scoutId);
+    if (frame.campaign?.holdOffensive) this.recallCampaign(frame, memory, home);
     const fieldTroops = frame.army.filter(u => u.id !== scout?.id && !this.ramCrews.boarding(u.id) &&
       !frame.defs.get(u.defId)?.tags.includes('siege'));
     if (frame.rules.microDepth) this.combined.regroup(frame, fieldTroops, this.battleOrders(frame));
@@ -356,6 +357,26 @@ export class TacticalMicro extends UnitMicro {
       objective, true, formation, advanceInterval(frame.rules));
   }
 
+  private recallCampaign(frame: AIFrame, memory: ScoutMemory, home: VisibleEntityView): void {
+    const screen = new Set(frame.campaign?.screen?.ids);
+    const returning: VisibleEntityView[] = [];
+    for (const unit of frame.army) {
+      if (unit.id === this.scoutId || this.ramCrews.boarding(unit.id) || screen.has(unit.id) ||
+          !frame.budget.available(unit.id) || sq(unit, home) <= 9000 ** 2) continue;
+      const last = this.orders.get(unit.id);
+      if (last?.key === 'campaign-regroup' && unit.action === 'moving' && frame.view.tick - last.tick < 120) {
+        frame.budget.hold([unit.id]);
+      } else if ((this.waves.isDeployed(unit.id) || last?.march || last?.focus) && memory.safeLeg(unit, home)) {
+        returning.push(unit);
+      }
+    }
+    const column = returning.slice(0, 8);
+    if (!column.length) return;
+    const from = center(column);
+    const rally = away(frame, home, { x: 2 * home.x - from.x, y: 2 * home.y - from.y }, 3600);
+    if (memory.safeLeg(from, rally)) this.move(frame, column, 'campaign-regroup', rally, false, 'box', 120);
+  }
+
   maneuver(frame: AIFrame, memory: ScoutMemory, posture: Posture): void {
     const home = frame.home;
     if (!home || !frame.army.length) return;
@@ -391,15 +412,6 @@ export class TacticalMicro extends UnitMicro {
     const force = frame.campaign?.holdOffensive ? [] :
       this.waves.muster(frame, memory, eligible, home, this.battleOrders(frame), id => this.ramCrews.crewSize(id),
         (group, sector, point) => this.move(frame, group, 'sweep-' + sector, point, true, 'line', 80));
-    if (frame.campaign?.holdOffensive) {
-      const returning = eligible.filter(u => frame.budget.available(u.id) && sq(u, home) > 9000 ** 2 &&
-        (this.orders.get(u.id)?.march || this.orders.get(u.id)?.focus) && memory.safeLeg(u, home)).slice(0, 8);
-      if (returning.length) {
-        const from = center(returning);
-        const rally = away(frame, home, { x: 2 * home.x - from.x, y: 2 * home.y - from.y }, 3600);
-        if (memory.safeLeg(from, rally)) this.move(frame, returning, 'campaign-regroup', rally, false, 'box', 120);
-      }
-    }
     if (force.length) {
       let main = this.siegeColumn(frame, memory, force);
       if (posture !== 'defend' && (frame.rules.microDepth >= 2 || (frame.rules.microDepth && posture === 'raid')) &&

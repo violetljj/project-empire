@@ -46,6 +46,13 @@ describe('grandmaster campaign', () => {
     expect(heavy.priority).toBe('defend');
     expect(heavy.postponeAge).toBe(true);
     expect(heavy.holdOffensive).toBe(true);
+    const moving = knights.map(foe => ({ ...foe, action: 'moving' as const }));
+    const pause = campaign.plan(frame(4 * SIM_TPS, line, workers, moving), memory, age, false);
+    expect(pause.holdOffensive).toBe(true);
+    const withdrawing = campaign.plan(frame(6 * SIM_TPS, line, workers, []), memory, age, false);
+    expect(withdrawing.holdOffensive).toBe(true);
+    const clear = campaign.plan(frame(10 * SIM_TPS, line, workers, []), memory, age, false);
+    expect(clear.holdOffensive).toBe(false);
   });
 
   it('drops a stalled objective and chooses a freshly exposed alternative', () => {
