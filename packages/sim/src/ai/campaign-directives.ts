@@ -1,4 +1,4 @@
-import { MILLI_TILE, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { MILLI_TILE, type EntityDef, type EntityId, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { cosDegMilli, distMilli, sinDegMilli } from '@empire/math';
 import type { SimPlayerView } from '../types.js';
 import type { FieldDirective } from './adaptive-campaign.js';
@@ -7,11 +7,30 @@ import type { ScoutMemory } from './scout-memory.js';
 import { away, center, ids, nearest, sq } from './unit-micro.js';
 
 type Unit = VisibleEntityView;
+/** Seat-local liveness at the observation tick, including passengers. */
+export const livingCampaignMember = Symbol('living campaign member');
+export interface CampaignObservation {
+  readonly [livingCampaignMember]?: (id: EntityId) => boolean;
+}
 type FieldOrder = { kind: 'move' | 'attack_move'; point: Vec2i; tolerance: number } |
   { kind: 'attack_target'; enemy: Unit };
 
 function move(point: Vec2i, tolerance = 1600): FieldOrder {
   return { kind: 'move', point, tolerance };
+}
+
+function accountedSize(def: EntityDef, militaryOnly: boolean): number {
+  return militaryOnly ? Number(def.kind === 'unit' && def.tags.includes('military')) : def.populationCost;
+}
+
+function shelteredCount(frame: AIFrame): number {
+  const headcount = (frame.view as SimPlayerView).campaignArmyCount;
+  let visible = 0;
+  for (const own of frame.own) {
+    const def = frame.defs.get(own.defId);
+    if (own.hp > 0 && own.action !== 'dead' && def) visible += accountedSize(def, headcount !== undefined);
+  }
+  return Math.max(0, (headcount ?? frame.view.population) - visible);
 }
 
 /** A firing envelope can cover the destination or cut across the march. Pick a
@@ -78,12 +97,58 @@ function fieldOrder(frame: AIFrame, order: FieldDirective, troops: readonly Unit
 export class CampaignCommander {
   private mission = '';
   private withdrawing = false;
+  private members = new Set<EntityId>();
+  private initialCount = 0;
+  private lostCount = 0;
   private readonly last = new Map<number, { key: string; tick: number }>();
 
   reset(): void {
     this.mission = '';
     this.withdrawing = false;
+    this.members.clear();
+    this.initialCount = this.lostCount = 0;
     this.last.clear();
+  }
+
+  private enlist(frame: AIFrame, order: FieldDirective, explicit: boolean): void {
+    const assigned = order.returningMembers ?? order.winterRaid?.members;
+    let field = frame.army.filter(u => u.hp > 0 && frame.defs.get(u.defId)?.locomotion);
+    if (assigned) {
+      this.members = new Set(assigned);
+    } else {
+      if (!explicit && (order.kind === 'raid_economy' || order.kind === 'feint_pressure')) {
+        const guards = new Set(frame.campaign?.screen?.ids);
+        const limit = Math.min(8, Math.ceil(field.length / 3), Math.max(0, field.length - 1));
+        field = field.filter(u => frame.budget.available(u.id) && !guards.has(u.id) &&
+          u.hp * 2 >= u.maxHp && !frame.defs.get(u.defId)!.tags.includes('siege')).sort((a, b) =>
+          frame.defs.get(b.defId)!.locomotion!.speedMilliPerTick - frame.defs.get(a.defId)!.locomotion!.speedMilliPerTick ||
+          sq(a, order) - sq(b, order) || a.id - b.id).slice(0, limit);
+      } else if (!explicit) {
+        field = field.filter(u => frame.budget.available(u.id));
+      }
+      this.members = new Set(field.map(u => u.id));
+    }
+    // A player order can precede this seat's first decision. Preserve already
+    // observed losses once at handoff; later recruitment never changes the roster.
+    const atHandoff = (frame.view as SimPlayerView).campaignArmyCount;
+    this.lostCount = explicit && atHandoff !== undefined ? Math.max(0, order.initialArmyCount - atHandoff) : 0;
+    this.initialCount = this.members.size + this.lostCount;
+  }
+
+  private accountLosses(frame: AIFrame, field: readonly Unit[]): void {
+    const missing = this.initialCount - field.length;
+    if (missing <= this.lostCount) return;
+    const alive = (frame.view as CampaignObservation)[livingCampaignMember];
+    if (alive) {
+      for (const id of this.members) {
+        if (alive(id)) continue;
+        this.members.delete(id);
+        this.lostCount++;
+      }
+    } else {
+      // Older hosts expose only total hidden population; count only provable losses.
+      this.lostCount = Math.max(this.lostCount, missing - shelteredCount(frame));
+    }
   }
 
   run(frame: AIFrame, memory: ScoutMemory, order: FieldDirective, explicit = true): void {
@@ -92,13 +157,16 @@ export class CampaignCommander {
     const mission = [order.issuedTick, explicit ? order.kind : 'expedition', order.x, order.y, order.radiusTiles,
       order.retreatLossPct, order.avoidCastles, order.initialArmyCount].join('/');
     if (this.mission !== mission) { this.reset(); this.mission = mission; }
+    if (!this.initialCount) this.enlist(frame, order, explicit);
     const raid = order.winterRaid;
-    const field = raid ? frame.army.filter(u => raid.members.has(u.id)) : frame.army;
-    const current = (explicit ? (frame.view as SimPlayerView).campaignArmyCount : undefined) ??
-      (explicit ? frame.own.filter(e => e.hp > 0 && frame.defs.get(e.defId)?.kind === 'unit' &&
-        frame.defs.get(e.defId)?.tags.includes('military')).length : field.length);
-    if (raid?.returning || (order.initialArmyCount - current) * 100 > order.initialArmyCount * order.retreatLossPct) this.withdrawing = true;
-    const troops = field.filter(u => u.hp > 0 && frame.budget.available(u.id) && frame.defs.get(u.defId)?.locomotion);
+    const field = frame.army.filter(u => u.hp > 0 && u.action !== 'dead' && this.members.has(u.id));
+    this.accountLosses(frame, field);
+    if (raid?.returning || order.returningMembers || this.lostCount > 0 && 100 * this.lostCount >= this.initialCount * order.retreatLossPct) {
+      this.withdrawing = true;
+      if (raid) raid.returning = true;
+      else if (!explicit) order.returningMembers ??= new Set(this.members);
+    }
+    const troops = field.filter(u => frame.budget.available(u.id));
     if (!troops.length) return;
     const command = this.withdrawing ? move(raid?.rally ?? frame.home ?? center(troops), 2500) : fieldOrder(frame, order, troops);
     const goal = command.kind === 'attack_target' ? command.enemy : command.point;
@@ -108,7 +176,7 @@ export class CampaignCommander {
       if (defended || order.avoidCastles && !memory.safeLeg(u, goal)) blocked.push(u);
       else direct.push(u);
     }
-    if (raid?.returning) frame.budget.spendEmergencyReserve(true);
+    if (this.withdrawing) frame.budget.spendEmergencyReserve(true);
     this.send(frame, direct, command);
     if (blocked.length) {
       const post = detour(frame, memory, center(blocked), goal);
@@ -121,7 +189,7 @@ export class CampaignCommander {
       this.halt(frame, stranded);
     }
     frame.budget.hold(ids(troops));
-    if (raid?.returning) frame.budget.spendEmergencyReserve(false);
+    if (this.withdrawing) frame.budget.spendEmergencyReserve(false);
   }
 
   private send(frame: AIFrame, troops: readonly Unit[], order: FieldOrder): void {

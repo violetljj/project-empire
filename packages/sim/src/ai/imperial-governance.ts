@@ -1,15 +1,14 @@
 import {
   AGE_ORDER, type EconomicPolicyDef, type EntityDef, type ImperialDoctrineDef,
-  type StatModifier,
+  type ResourceBundle, type ResourceType, type StatModifier,
 } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { AgeAdvancement } from './age-advancement.js';
-import type { AIFrame } from './ai-context.js';
+import { resourceKeys, type AIFrame } from './ai-context.js';
+import { trainedUnits } from './civ-production.js';
 import { matchesModifier, modifierBenefit } from './research-planner.js';
 import type { Posture } from './strategic-posture.js';
 import { TradeGovernance } from './trade-governance.js';
-
-type PolicyUse = 'settlement' | 'timber' | 'commerce' | 'mobilization';
 
 function activeModifier(frame: AIFrame, mod: StatModifier): boolean {
   const cond = mod.condition;
@@ -20,92 +19,163 @@ function activeModifier(frame: AIFrame, mod: StatModifier): boolean {
     (!cond.requiresTech || frame.researched.has(cond.requiresTech));
 }
 
-function policyUse(frame: AIFrame, posture: Posture): PolicyUse {
-  if (posture === 'defend' || posture === 'siege') return 'mobilization';
-  const fieldForce = frame.army.length >= frame.rules.attackSize;
-  if (fieldForce && (posture === 'raid' || (posture === 'pressure' &&
-      (frame.view.visibleEnemies.length > 0 || frame.army.some(unit => unit.action === 'attacking'))))) {
-    return 'mobilization';
+function policyForecast(frame: AIFrame, posture: Posture, registry: ContentRegistry) {
+  const { view } = frame;
+  const crews = new Map<EntityDef, ResourceBundle>(), production = new Map<EntityDef, number>();
+  const hostile = view.visibleEnemies.filter(e => {
+    const def = frame.enemyDefs.get(e.defId);
+    return def?.kind === 'unit' && def.combat?.weapons.length && !def.gatherer;
+  });
+  const urgent = posture === 'defend' || !!frame.crisis;
+  const combat = urgent || frame.army.some(e => e.action === 'attacking') ||
+    (hostile.length >= 2 && frame.army.length >= frame.rules.attackSize) || posture === 'siege';
+  const capacity = new Map<EntityDef, number>();
+  let nodes: Map<number, ResourceType> | undefined;
+  let activeCarts = 0, markets = 0, farms = 0;
+  for (const e of frame.own) {
+    const def = frame.defs.get(e.defId);
+    if (!def || (e.constructionProgress ?? 1) < 1) continue;
+    if (def.tags.includes('trade') && e.action === 'trading') activeCarts++;
+    if (def.tags.includes('market')) markets++;
+    if (def.resourceNode?.isFarm) farms++;
+    if (def.production?.trainableIds.length) capacity.set(def, (capacity.get(def) ?? 0) + 1);
+    if (!def.gatherer) continue;
+    const base = registry.entities.get(def.id)!;
+    let jobs = crews.get(base);
+    if (!jobs) crews.set(base, jobs = { food: 0, wood: 0, gold: 0, stone: 0 });
+    let job = e.carryType ?? frame.harvestJob?.(e.id);
+    if (e.action === 'gathering' && e.workTargetId !== undefined && !job) {
+      if (!nodes) {
+        nodes = new Map();
+        for (const node of view.visibleResources) {
+          const resource = frame.defs.get(node.defId)?.resourceNode;
+          if (resource) nodes.set(node.id, resource.resourceType);
+        }
+        for (const crop of frame.own) {
+          if (frame.defs.get(crop.defId)?.resourceNode?.isFarm) nodes.set(crop.id, 'food');
+        }
+      }
+      job = nodes.get(e.workTargetId);
+    }
+    job ??= e.action === 'gathering' && def.tags.includes('fishing_boat') ? 'food' : undefined;
+    if (job && e.action !== 'building' && e.action !== 'repairing') jobs[job]++;
   }
-  const enemies = frame.view.visibleEnemies.filter(unit => {
-    const def = frame.enemyDefs.get(unit.defId);
-    return def?.kind === 'unit' && def.combat && !def.gatherer;
-  }).length;
-  if (enemies >= 3 && enemies * 2 > frame.army.length * 3) return 'mobilization';
-  // A funded TC with a founder already on local timber can afford to shift
-  // income toward building materials before farms or a standing army exist.
-  const home = frame.home;
-  if (frame.view.age === 'dark' && frame.workers.length >= 3 && frame.workers.length <= 4 && home) {
-    const recruit = frame.defs.get(frame.workers[0]!.defId)?.cost?.food;
-    if (recruit && frame.budget.funds.food >= 2 * recruit && frame.workers.some(w =>
-      frame.harvestJob?.(w.id) === 'wood' && (w.x - home.x) ** 2 + (w.y - home.y) ** 2 <= 4500 ** 2 &&
-      frame.view.visibleResources.some(node => frame.defs.get(node.defId)?.resourceNode?.resourceType === 'wood' &&
-        (w.x - node.x) ** 2 + (w.y - node.y) ** 2 <= 2300 ** 2))) return 'timber';
+
+  for (const [host, count] of capacity) {
+    const units = trainedUnits(host, frame);
+    const villager = units.find(u => u.tags.includes('villager'));
+    if (villager) {
+      const base = registry.entities.get(villager.id)!;
+      let jobs = crews.get(base);
+      if (!jobs) crews.set(base, jobs = { food: 0, wood: 0, gold: 0, stone: 0 });
+      // The next recruit needs food. An underfunded settlement needs lumber
+      // before it can add farms, houses and production, even with a full larder.
+      jobs.food += view.resources.food < 2 * (villager.cost?.food ?? 50) ? 2 : 1;
+      if (view.age !== 'dark' && frame.workers.length && view.resources.gold < 300) jobs.gold++;
+      if (frame.workers.length && view.resources.wood < 150 && view.resources.food > view.resources.wood * 2) {
+        jobs.wood += Math.min(8, Math.ceil((150 - view.resources.wood) / 25));
+      }
+    }
+    const choices = units.filter(u => u.tags.includes('military') || u.tags.includes('fishing_boat'));
+    if (!choices.length) continue;
+    // Split throughput across legal choices. A barracks with eight upgrades
+    // still has only one queue. Contact increases the value of filling it.
+    for (const unit of choices) {
+      const base = registry.entities.get(unit.id)!;
+      const load = Math.round(count * (combat ? 400 : frame.army.length ? 95 : 40) / choices.length);
+      production.set(base, (production.get(base) ?? 0) + load);
+    }
   }
-  const profile = frame.profile;
-  if (profile && profile.tradeBias >= 65 && (frame.view.prosperityTier ?? 0) > 0 &&
-      frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('market') &&
-        (e.constructionProgress ?? 1) >= 0.5)) return 'commerce';
-  if (profile && posture === 'boom' && profile.boomBias > profile.tradeBias + 20 &&
-      (frame.view.prosperityTier ?? 0) < 2 &&
-      !frame.own.some(e => frame.defs.get(e.defId)?.tags.includes('trade'))) return 'settlement';
-  if ((frame.view.prosperityTier ?? 0) >= 2 || frame.own.some(e => {
-    const d = frame.defs.get(e.defId);
-    return (e.constructionProgress ?? 1) >= 1 && (d?.tags.includes('trade') || d?.tags.includes('market'));
-  })) return 'commerce';
-  return 'settlement';
+  if (urgent && !production.size && hostile[0]) {
+    const muster = frame.buildings.find(def => !frame.disabled.has(def.id) &&
+      AGE_ORDER.indexOf(def.age) <= AGE_ORDER.indexOf(view.age) &&
+      trainedUnits(def, frame).some(unit => unit.tags.includes('military')));
+    const defender = muster && trainedUnits(muster, frame).find(unit => unit.tags.includes('military'));
+    if (defender) production.set(registry.getEntity(defender.id), 100 * Math.max(2, hostile.length));
+  }
+  const tax = registry.prosperityTiers.find(t => t.tier === view.prosperityTier)?.taxGoldPer60Ticks ?? 0;
+  // Price protection is useful when there is both a market and a stockpile to sell.
+  const exchange = markets && resourceKeys.some(k => view.resources[k] >= 300) &&
+    resourceKeys.some(k => view.resources[k] < 60) ? 1 : 0;
+  return { crews, production, activeCarts, farms, tax, exchange, urgent };
 }
 
-// Compare policies on their declared recipients and stat changes. Use base stats for this
-// comparison so the policy already in force does not distort its competitors' scores.
-function policyScore(frame: AIFrame, policy: EconomicPolicyDef, use: PolicyUse, registry: ContentRegistry): number {
-  if (use === 'commerce') return policy.tradeYieldPct + policy.prosperityTaxBonusPct + policy.marketFeeDiscountPct;
-  const hasMaritime = frame.own.some(e => {
-    const d = frame.defs.get(e.defId);
-    return d?.tags.includes('dock') || d?.tags.includes('ship');
-  });
-  let score = 0;
+function policyScore(frame: AIFrame, policy: EconomicPolicyDef, forecast: ReturnType<typeof policyForecast>): number {
+  const { crews, production, activeCarts, farms, tax, exchange } = forecast;
+  // Under immediate threat the town must survive before it realizes future tax income.
+  let score = activeCarts * 2 * policy.tradeYieldPct + Math.trunc(tax * policy.prosperityTaxBonusPct / (forecast.urgent ? 12 : 3)) +
+    exchange * policy.marketFeeDiscountPct;
   for (const mod of policy.modifiers) {
     if (!activeModifier(frame, mod)) continue;
-    const gathering = mod.stat === 'gatherer.gatherPerTickMilli.food' || mod.stat === 'gatherer.gatherPerTickMilli.wood';
-    const crop = mod.stat === 'resourceNode.initialAmount';
-    const recruitment = mod.stat === 'trainTicks' || mod.stat.startsWith('cost.');
-    if (use === 'timber' ? !gathering : use === 'settlement' ? !gathering && !crop : !recruitment) continue;
-    let total = 0, count = 0;
-    for (const def of registry.entities.values()) {
-      if (frame.disabled.has(def.id) || !matchesModifier(def, mod)) continue;
-      if (crop ? !def.resourceNode?.isFarm : def.kind !== 'unit') continue;
-      if (!hasMaritime && (def.tags.includes('ship') || def.tags.includes('fishing_boat'))) continue;
-      if ((gathering && !def.gatherer) || (recruitment && (!def.combat || def.gatherer))) continue;
-      total += modifierBenefit(def, mod);
-      count++;
+    if (mod.stat.startsWith('gatherer.gatherPerTickMilli.')) {
+      const key = resourceKeys.find(r => mod.stat.endsWith('.' + r));
+      if (key) for (const [worker, jobs] of crews) {
+        // The scarce input limits the next production cycle; an extra delivery
+        // of an already plentiful resource cannot unlock it.
+        const scarce = key === 'food' || key === 'wood' ? frame.view.resources[key] < 100 &&
+          frame.view.resources[key === 'food' ? 'wood' : 'food'] >= 200 : false;
+        if (matchesModifier(worker, mod)) score += jobs[key] * modifierBenefit(worker, mod) * (scarce ? 2 : 1);
+      }
+    } else if (mod.stat === 'resourceNode.initialAmount' && farms) {
+      const farm = frame.buildings.find(b => b.resourceNode?.isFarm && matchesModifier(b, mod));
+      if (farm) score += Math.trunc(Math.min(3, farms) * modifierBenefit(farm, mod) / 3);
+    } else if (mod.stat === 'trainTicks' || mod.stat.startsWith('cost.')) {
+      for (const [unit, load] of production) {
+        if (matchesModifier(unit, mod)) score += Math.trunc(modifierBenefit(unit, mod) * load / 100);
+      }
+    } else if (mod.stat === 'locomotion.speedMilliPerTick' && activeCarts) {
+      const cart = frame.own.find(e => e.action === 'trading' && matchesModifier(frame.defs.get(e.defId)!, mod));
+      if (cart) score += activeCarts * modifierBenefit(frame.defs.get(cart.defId)!, mod);
     }
-    const food = mod.stat === 'gatherer.gatherPerTickMilli.food';
-    const weight = use === 'timber' ? (food ? 1 : 2) : (food ? 2 : 1);
-    if (count) score += Math.trunc(total * weight / count);
   }
   return score;
 }
 
-/** Fielded forces carry most of the vote. An unlocked line that a completed producer
- * could train, or a civilization's own signature unit, breaks ties in a small army. */
-function doctrineRoster(frame: AIFrame): Map<EntityDef, number> {
-  const roster = new Map<EntityDef, number>();
-  const trainable = new Set<string>();
+// Predict a line's next reinforcements and fortifications separately from the
+// fielded force. A longer tech tree is not itself a larger production plan.
+function doctrineRoster(frame: AIFrame, posture: Posture): Map<EntityDef, number> {
+  const roster = new Map<EntityDef, number>(), profile = frame.profile;
+  const candidates = new Set<EntityDef>();
+  const add = (def: EntityDef, weight: number) => roster.set(def, (roster.get(def) ?? 0) + weight);
   for (const unit of frame.own) {
-    if ((unit.constructionProgress ?? 1) < 1) continue;
     const def = frame.defs.get(unit.defId);
     if (!def) continue;
-    roster.set(def, (roster.get(def) ?? 0) + 12);
-    for (const id of def.production?.trainableIds ?? []) trainable.add(id);
-  }
-  for (const id of frame.uniqueUnits) trainable.add(id);
-  for (const id of trainable) {
-    const def = frame.defs.get(id);
-    if (def && !frame.disabled.has(id) && AGE_ORDER.indexOf(def.age) <= AGE_ORDER.indexOf(frame.view.age)) {
-      roster.set(def, (roster.get(def) ?? 0) + (frame.uniqueUnits.has(id) ? 2 : 1));
+    if ((unit.constructionProgress ?? 1) >= 1 || def.tags.includes('defense')) {
+      add(def, def.tags.includes('trade') && unit.action !== 'trading' ? 1 : 12);
     }
+    if (def.production) for (const candidate of trainedUnits(def, frame)) candidates.add(candidate);
   }
+  const rank = AGE_ORDER.indexOf(frame.view.age);
+  const sacred = posture === 'sacred' || (frame.view.visibleObjectives ?? []).some(e =>
+    frame.enemyDefs.get(e.defId)?.tags.includes('sacred_site') && e.sacredOwnerId !== frame.view.playerId);
+  for (const def of frame.defs.values()) {
+    if (frame.disabled.has(def.id) || AGE_ORDER.indexOf(def.age) > rank) continue;
+    if (def.kind === 'unit' && (frame.uniqueUnits.has(def.id) ||
+      profile?.preferredUnitTags.some(tag => def.tags.includes(tag)) ||
+      (sacred && def.tags.includes('monk')) || (posture === 'siege' && def.tags.includes('siege')))) candidates.add(def);
+  }
+  // Normalize the projected wave: five compatible archer definitions compete
+  // for the same future training slots, rather than five independent armies.
+  const intentions = new Map<EntityDef, number>();
+  let total = 0;
+  for (const def of candidates) {
+    if (!def.tags.some(t => ['military', 'trade', 'monk'].includes(t))) continue;
+    let intent = 1;
+    for (const [index, tag] of (profile?.preferredUnitTags ?? []).entries()) {
+      if (def.tags.includes(tag)) intent += Math.max(2, 12 - 2 * index);
+    }
+    if (def.tags.includes('trade')) intent += Math.max(0, Math.trunc(((profile?.tradeBias ?? 50) - 50) / 3));
+    if (sacred && def.tags.includes('monk')) intent += 30;
+    if (posture === 'siege' && def.tags.includes('siege')) intent += 20;
+    if (frame.uniqueUnits.has(def.id)) intent += 5;
+    if (profile?.avoidUnitTags.some(tag => def.tags.includes(tag))) intent = Math.max(1, Math.trunc(intent / 4));
+    intentions.set(def, intent);
+    total += intent;
+  }
+  for (const [def, intent] of intentions) add(def, Math.round(48 * intent / total));
+  const fort = frame.buildings.find(b => b.tags.includes('defense') && b.tags.includes('castle') &&
+    !frame.disabled.has(b.id) && AGE_ORDER.indexOf(b.age) <= rank);
+  if (fort) add(fort, Math.trunc((profile?.fortifyBias ?? 40) / 3) + (posture === 'defend' ? 15 : 0));
   return roster;
 }
 
@@ -117,8 +187,8 @@ function doctrineValue(frame: AIFrame, doctrine: ImperialDoctrineDef, roster: Ma
       if (activeModifier(frame, mod) && matchesModifier(def, mod)) benefit += modifierBenefit(def, mod);
     }
     if (def.tags.includes('trade')) benefit += doctrine.tradeYieldPct;
-    if (def.tags.includes('market') && doctrine.marketNoPricePenalty) benefit += 15;
-    if (def.kind === 'building' && def.tags.includes('defense')) benefit += 2 * doctrine.fortRepairPer40Ticks;
+    if (def.tags.includes('market') && doctrine.marketNoPricePenalty) benefit += 5;
+    if (def.tags.includes('defense')) benefit += 2 * doctrine.fortRepairPer40Ticks;
     score += count * benefit;
   }
   return score;
@@ -127,40 +197,27 @@ function doctrineValue(frame: AIFrame, doctrine: ImperialDoctrineDef, roster: Ma
 export class ImperialGovernance {
   readonly advancement = new AgeAdvancement();
   readonly trade = new TradeGovernance();
-  private readonly policies = new Map<PolicyUse, string | undefined>();
-  private policyAge?: AIFrame['view']['age'];
-  private policyTechs?: ReadonlySet<string>;
 
   private setPolicy(frame: AIFrame, posture: Posture, registry: ContentRegistry): void {
     const { view } = frame;
-    if ((view.policyCooldownTicks ?? 0) > 0 || !registry.economicPolicies.size) return;
-    // Older hosts do not expose policy state or acknowledge policy changes.
+    if ((view.policyCooldownTicks ?? 0) > 0 || !registry.economicPolicies.size || !frame.budget.canIssueOrder()) return;
     if (view.economicPolicyId === undefined && view.policyCooldownTicks === undefined &&
         view.prosperityTier === undefined && view.visibleObjectives === undefined) return;
-    if (this.policyAge !== view.age || this.policyTechs !== frame.researched) {
-      this.policies.clear();
-      this.policyAge = view.age;
-      this.policyTechs = frame.researched;
-    }
-    const use = policyUse(frame, posture);
-    if (!this.policies.has(use)) {
-      let winner: string | undefined, highest = use === 'timber' ? -Infinity : 0;
-      for (const policy of registry.economicPolicies.values()) {
-        const score = policyScore(frame, policy, use, registry);
-        if (score > highest || (score === highest && winner !== undefined && policy.id < winner)) {
-          winner = policy.id;
-          highest = score;
-        }
+    const forecast = policyForecast(frame, posture, registry);
+    let winner: EconomicPolicyDef | undefined, best = -Infinity;
+    for (const policy of registry.economicPolicies.values()) {
+      const score = policyScore(frame, policy, forecast);
+      if (score > best || (score === best && (policy.id === view.economicPolicyId ||
+          (winner?.id !== view.economicPolicyId && policy.id < winner!.id)))) {
+        winner = policy;
+        best = score;
       }
-      this.policies.set(use, winner);
     }
-    const id = this.policies.get(use);
-    if (id && id !== view.economicPolicyId) {
-      frame.budget.issue({ type: 'set_economic_policy', playerId: view.playerId, policyId: id });
+    if (winner && winner.id !== view.economicPolicyId) {
+      frame.budget.issue({ type: 'set_economic_policy', playerId: view.playerId, policyId: winner.id });
     }
   }
 
-  /** Returns true when this decision reserves prestige for a permanent doctrine. */
   govern(frame: AIFrame, posture: Posture, registry: ContentRegistry): boolean {
     if (!frame.rules.microDepth) return false;
     this.setPolicy(frame, posture, registry);
@@ -171,14 +228,12 @@ export class ImperialGovernance {
     if (!eligible.length) return false;
     const affordable = eligible.filter(d => d.prestigeCost <= (view.prestige ?? 0));
     if (!affordable.length) return posture !== 'defend';
-    const roster = doctrineRoster(frame);
+    const roster = doctrineRoster(frame, posture);
     let best: ImperialDoctrineDef | undefined, bestValue = -Infinity;
     for (const doctrine of affordable) {
       const value = doctrineValue(frame, doctrine, roster);
-      // Between compatible choices, favor the civilization's long-term composition.
-      // A large standing army or an emergency can outweigh that preference.
       const preferred = frame.profile?.preferredDoctrineId === doctrine.id && posture !== 'defend';
-      const score = preferred ? value + Math.trunc(value / 3) : value;
+      const score = preferred ? value + Math.trunc(Math.max(0, value) / 3) : value;
       if (score > bestValue || (score === bestValue && best && (doctrine.prestigeCost < best.prestigeCost ||
           (doctrine.prestigeCost === best.prestigeCost && doctrine.id < best.id)))) {
         best = doctrine;

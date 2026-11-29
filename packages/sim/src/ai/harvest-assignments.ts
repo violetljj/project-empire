@@ -1,6 +1,7 @@
 import { AGE_ORDER, SIM_TPS, type ResourceBundle, type ResourceType, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
 import { SpatialBuckets } from './ai-spatial.js';
+import type { GatherDemand } from './resource-priorities.js';
 import { approachDistance, atWorkFace, harvestCycle, harvestTrip, safeGatherLeg, type HarvestSafety, type Source } from './harvest-sites.js';
 
 const TYPES: readonly ResourceType[] = ['food', 'wood', 'gold', 'stone'];
@@ -19,16 +20,27 @@ interface Assignment {
 }
 
 /** Largest remainder allocation, with resource order as the deterministic tie break. */
-function apportion(count: number, demand: ResourceBundle, sources: readonly Source[], lumberCrew: number, foodCrew: number): ResourceBundle {
+function apportion(count: number, demand: GatherDemand, sources: readonly Source[], lumberCrew: number, foodCrew: number): ResourceBundle {
   const capacity = zero();
   for (const entry of sources) capacity[entry.type] += entry.capacity;
   const wanted = zero();
-  wanted.food = Math.min(foodCrew, capacity.food);
-  wanted.wood = Math.min(lumberCrew, capacity.wood, count - wanted.food);
+  // Pay the mineral portion of an actual project out of a viable field crew.
+  // Leave at least half the available hands for food and timber. A missing
+  // safe work face or a fully funded bill releases the mining places at once.
+  let mineSlots = Math.floor(count / 2);
+  for (const ore of ['stone', 'gold'] as const) {
+    const missing = demand.oreShortfall?.[ore] ?? 0;
+    const crew = missing > 0 ? Math.max(missing >= 100 ? 2 : 1, Math.ceil(missing / 150)) : 0;
+    wanted[ore] = Math.min(capacity[ore], mineSlots, 4, crew);
+    mineSlots -= wanted[ore];
+  }
+  const remaining = count - wanted.gold - wanted.stone;
+  wanted.food = Math.min(foodCrew, capacity.food, remaining);
+  wanted.wood = Math.min(lumberCrew, capacity.wood, remaining - wanted.food);
   const weights = TYPES.map(r => capacity[r] > 0 ? demand[r] : 0);
   const total = weights.reduce((a, b) => a + b, 0);
   if (total === 0) return wanted;
-  for (let n = wanted.wood + wanted.food; n < count; n++) {
+  for (let n = wanted.wood + wanted.food + wanted.gold + wanted.stone; n < count; n++) {
     let best: ResourceType | undefined;
     let maxDeficit = -Infinity;
     for (const [i, type] of TYPES.entries()) {

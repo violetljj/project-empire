@@ -220,5 +220,25 @@ export function rankMilitary(frame: AIFrame, memory: ScoutMemory, fallbackTags: 
     if (best > -Infinity) producers.push({ def, value: best });
   }
   producers.sort((a, b) => b.value - a.value || (a.def.id < b.def.id ? -1 : a.def.id > b.def.id ? 1 : 0));
-  return { producers, unitScores, counterUnits, vulnerableUnits };
+  // A ranked recruit is useful only if a yard can actually field it. In a
+  // developing town reserve the first missing line before optional workshops
+  // consume its timber. Count foundations too, so one line gets one yard.
+  let preferredYard: EntityDef | undefined;
+  const primary = mainTags[0];
+  if (profile && primary && rank > 0 && frame.workers.length >= 8 && !frame.crisis && posture !== 'defend') {
+    const existing = new Set(frame.own.map(e => e.defId));
+    const availableScore = producers.find(p => existing.has(p.def.id))?.value ?? -Infinity;
+    const logging = frame.workers.some(w => frame.harvestJob?.(w.id) === 'wood');
+    const workingLine = producers.some(p => existing.has(p.def.id) && trainedUnits(p.def, frame).some(u =>
+      unitScores.has(u.id) && !vulnerableUnits.has(u.id) && mainTags.some(tag => u.tags.includes(tag))));
+    if (!workingLine) {
+      preferredYard = producers.find(p => p.value > availableScore && p.def.tags.includes('military') &&
+        !p.def.tags.includes('castle') && !p.def.tags.includes('age_landmark') &&
+        !p.def.production?.canAdvanceAge && !frame.uniqueBuildings.has(p.def.id) && p.def.cost &&
+        (logging || frame.budget.canAfford(p.def.cost)) &&
+        trainedUnits(p.def, frame).some(u => unitScores.get(u.id) === p.value &&
+          !vulnerableUnits.has(u.id) && u.tags.includes(primary)))?.def;
+    }
+  }
+  return { producers, unitScores, counterUnits, vulnerableUnits, preferredYard };
 }

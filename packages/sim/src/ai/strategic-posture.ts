@@ -126,7 +126,8 @@ export function chooseBranch(frame: AIFrame, posture: Posture, next: AgeDef | un
   return choice;
 }
 
-export function chooseEdict(frame: AIFrame, posture: Posture, edicts: Iterable<RoyalEdictDef>, age?: AgeDef): RoyalEdictDef | undefined {
+export function chooseEdict(frame: AIFrame, posture: Posture, edicts: Iterable<RoyalEdictDef>, age?: AgeDef,
+  busyMilitaryYards = 0): RoyalEdictDef | undefined {
   const { view, army, workers } = frame;
   if (view.activeEdictId || (view.edictCooldownTicks ?? 0) > 0) return;
   const fighting = army.filter(u => u.action === 'attacking').length;
@@ -134,8 +135,27 @@ export function chooseEdict(frame: AIFrame, posture: Posture, edicts: Iterable<R
     !frame.enemyDefs.get(e.defId)?.gatherer && (frame.home!.x - e.x) ** 2 + (frame.home!.y - e.y) ** 2 < 9000 ** 2) : [];
   const emergency = posture === 'defend' && (enemiesAtHome.length >= 2 || enemiesAtHome.some(e =>
     frame.enemyDefs.get(e.defId)?.tags.includes('siege')));
-  const yards = frame.own.filter(e => (e.constructionProgress ?? 1) >= 1 &&
-    frame.defs.get(e.defId)?.production?.trainableIds.some(id => frame.defs.get(id)?.tags.includes('military'))).length;
+  const fundedYards = frame.own.filter(e => (e.constructionProgress ?? 1) >= 1 &&
+    frame.defs.get(e.defId)?.tags.includes('military') && view.population < view.populationCap &&
+    frame.defs.get(e.defId)?.production?.trainableIds.some(id => {
+      const unit = frame.defs.get(id);
+      return unit?.cost && unit.tags.includes('military') && !frame.disabled.has(id) &&
+        AGE_ORDER.indexOf(unit.age) <= AGE_ORDER.indexOf(view.age) && frame.budget.canAfford(unit.cost);
+    })).length;
+  const reinforcementWindow = fighting > 0 || emergency || posture === 'raid' || posture === 'siege' ||
+    (posture === 'defend' && enemiesAtHome.length > army.length);
+  // Paid queues will benefit immediately. Idle, funded yards matter when contact
+  // calls for a second wave; soldiers already fighting do not erase that demand.
+  const training = 3 * busyMilitaryYards + (reinforcementWindow ? Math.max(0, fundedYards - busyMilitaryYards) : 0);
+  const moving = army.filter(u => u.action === 'moving').length;
+  let goldCartSpeed = 0;
+  for (const e of frame.own) {
+    if (e.action !== 'trading' || (e.tradeCargoResource ?? 'gold') !== 'gold') continue;
+    const def = frame.defs.get(e.defId);
+    if (def?.tags.includes('trade')) goldCartSpeed += def.locomotion?.speedMilliPerTick ?? 0;
+  }
+  const heldSites = view.visibleObjectives?.filter(e => e.sacredOwnerId === view.playerId &&
+    frame.enemyDefs.get(e.defId)?.tags.includes('sacred_site')).length ?? 0;
   const works = frame.own.filter(e => (e.constructionProgress ?? 1) < 1).length;
   let result: RoyalEdictDef | undefined, best = 0;
   for (const edict of edicts) {
@@ -147,7 +167,7 @@ export function chooseEdict(frame: AIFrame, posture: Posture, edicts: Iterable<R
       const fightingWeight = Math.max(1, army.length);
       const marching = frame.crisis.mode === 'assault' ? fightingWeight : Math.floor(fightingWeight / 2);
       const utility = fightingWeight * (effect.attackCooldownPct + 10 * effect.armorAdd) +
-        marching * effect.unitSpeedPct + yards * effect.trainSpeedPct + 90 * levy;
+        marching * effect.unitSpeedPct + training * effect.trainSpeedPct + 90 * levy;
       const score = Math.trunc(100 * utility / Math.max(1, edict.prestigeCost));
       if (score > 0 && (score > best || (score === best && result && edict.id < result.id))) {
         result = edict; best = score;
@@ -157,9 +177,13 @@ export function chooseEdict(frame: AIFrame, posture: Posture, edicts: Iterable<R
     const combat = emergency ? Math.max(4, fighting) : fighting;
     let utility = combat * (effect.attackCooldownPct + 10 * effect.armorAdd) +
       (emergency ? 75 : 0) * edict.spawnUnitsAtTc.reduce((n, stack) => n + stack.count, 0);
-    if (army.length >= frame.rules.attackSize && yards && !fighting && posture !== 'boom') {
-      utility += Math.min(4, yards) * (effect.trainSpeedPct + effect.unitSpeedPct);
-    }
+    utility += training * effect.trainSpeedPct + (reinforcementWindow ? moving + busyMilitaryYards : 0) * effect.unitSpeedPct;
+    // Trade pays on the return leg: 24 gold per 10 tiles, across two legs
+    // of travel. A held site pays two gold every 40 ticks. Scale both to
+    // the actual edict window; idle carts and non-gold cargo add nothing.
+    const expectedGold = Math.trunc(goldCartSpeed * edict.durationTicks * 24 / 20_000) +
+      Math.trunc(heldSites * edict.durationTicks / 20);
+    utility += Math.trunc(expectedGold * effect.goldIncomeMultiplierPct / 100);
     utility += works * effect.buildSpeedPct + Math.trunc(workers.length * effect.gatherRatePct / 2);
     for (const k of resourceKeys) {
       const gap = Math.max(0, (age?.advanceCost[k] ?? 0) - view.resources[k]);

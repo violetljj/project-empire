@@ -5,6 +5,7 @@ import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { diplomacyObservations, type DiplomacyObservation } from '../ai/diplomacy-agent.js';
 import { winterObservations, type WinterObservation } from '../ai/adaptive-campaign.js';
+import { livingCampaignMember, type CampaignObservation } from '../ai/campaign-directives.js';
 import { visibleAttackers } from '../systems/combat.js';
 import { alliedFlares, getStance, isHostile, isMutualAlly, receivedTributes } from '../systems/diplomacy.js';
 import { createStealthQuery, tacticsObservation } from '../systems/tactics-m10b.js';
@@ -247,12 +248,13 @@ export function campaignArmyCount(engine: SimEngine, playerId: PlayerId): number
   return count;
 }
 
-export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): SimPlayerView & DiplomacyObservation & WinterObservation {
+export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): SimPlayerView & DiplomacyObservation & WinterObservation & CampaignObservation {
   const player = engine.players.get(playerId);
   if (!player) throw new Error(`Unknown playerId: ${playerId}`);
   const fogGrid = engine.fog.getPlayerGrid(playerId);
   const visible = createStealthQuery(engine);
   const ownEntities: VisibleEntityView[] = [];
+  let ownPassengers: Set<EntityId> | undefined;
   const visibleEnemies: VisibleEntityView[] = [];
   const dynamicResources: VisibleEntityView[] = [];
   const visibleObjectives: VisibleEntityView[] = [];
@@ -268,7 +270,11 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
 
   const actors = playerId === GAIA_PLAYER_ID ? liveEntities : mergeById(liveActors, statics.owned);
   for (const e of actors) {
-    if (e.action === 'dead' || isInsideGarrison(e)) continue;
+    if (e.action === 'dead') continue;
+    if (isInsideGarrison(e)) {
+      if (e.ownerId === playerId && e.hp > 0) (ownPassengers ??= new Set()).add(e.id);
+      continue;
+    }
     const def = engine.getDefForEntity(e);
     let list: VisibleEntityView[];
     if (e.ownerId === playerId) {
@@ -359,6 +365,11 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     mapWidth: engine.map.width,
     mapHeight: engine.map.height,
     ownEntities,
+    [livingCampaignMember]: id => {
+      if (ownPassengers?.has(id)) return true;
+      const own = ownEntities[indexById(ownEntities, id)];
+      return own?.id === id && own.hp > 0;
+    },
     ...(player.campaignDirective && {
       campaignDirective: { ...player.campaignDirective },
       campaignArmyCount: campaignArmyCount(engine, playerId),
