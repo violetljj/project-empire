@@ -1,0 +1,202 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { SIM_TPS, StrategicIntentGoalSchema } from '../../../packages/contracts/src/primitives.js';
+import { BASE_CONTENT_PACK, ContentRegistry } from '../../../packages/data/dist/index.js';
+import { SimEngine } from '../../../packages/sim/src/engine.js';
+import { generateStarterMap } from '../../../packages/sim/src/mapgen/starter-map.js';
+
+const registry = new ContentRegistry([BASE_CONTENT_PACK]);
+const civilizations = [...registry.civilizations.keys()].sort();
+const mapSize = 96;
+const goals = StrategicIntentGoalSchema.options;
+type Counts = Record<string, number>;
+const zero = (ids: Iterable<string>): Counts => Object.fromEntries(Array.from(ids, id => [id, 0]));
+const hash = (n: number) => n.toString(16).padStart(8, '0');
+
+function setup(index: number) {
+  const war = index < 3;
+  const seed = war ? 28101 + index : 28200;
+  const templateId = war && index !== 1 ? 'twin_rivers' : 'open_plains';
+  const seats = war ? Array.from({ length: 6 }, (_, p) => civilizations[(2 * index + p) % 8]!) :
+    [civilizations[index - 3]!, 'aegis_kingdom'];
+  const map = generateStarterMap({ templateId, seed, playerCount: seats.length, width: mapSize, height: mapSize });
+  const sim = new SimEngine(registry, {
+    seed, map, victoryMode: war ? 'standard' : 'conquest', diplomacyLocked: !war,
+    seasonsEnabled: war, treatyMinutes: war ? 0 : 20, retainHistory: true,
+    players: seats.map((civId, playerId) => ({ civId, name: registry.getCivilization(civId).displayName, playerId,
+      team: playerId + 1, colorIndex: playerId, isAI: war || playerId === 0, aiDifficulty: 'hard' })),
+  });
+  return { sim, seed, templateId, seats, mapHash: createHash('sha256').update(JSON.stringify(map)).digest('hex') };
+}
+
+function census(sim: SimEngine, id: number) {
+  const player = sim.players.get(id)!;
+  const civ = registry.getCivilization(player.civId);
+  const unique = zero([civ.uniqueBuildingId, ...(civ.extraUniqueBuildingIds ?? [])].filter((s): s is string => !!s));
+  const force = { infantry: 0, archer: 0, cavalry: 0, siege: 0, other: 0, trade: 0 };
+  for (const e of sim.entities.roster.buildings) {
+    if (e.ownerId === id && e.isComplete && e.action !== 'dead' && e.defId in unique) unique[e.defId]!++;
+  }
+  for (const e of sim.entities.roster.units) {
+    if (e.ownerId !== id || !e.isComplete || e.action === 'dead') continue;
+    const def = sim.getDefForEntity(e), tags = def.tags;
+    if (tags.includes('trade') && !tags.includes('ship')) force.trade++;
+    else if (def.combat && !def.gatherer) {
+      const role = tags.includes('siege') ? 'siege' : tags.includes('cavalry') || tags.includes('camel') ? 'cavalry' :
+        tags.includes('archer') ? 'archer' : tags.includes('infantry') ? 'infantry' : 'other';
+      force[role]++;
+    }
+  }
+  return { civ: civ.id, name: civ.displayName, age: player.age, policy: player.economicPolicyId ?? null, force, unique };
+}
+
+function observeWar(sim: SimEngine, limit: number) {
+  const seats = [...sim.players.values()];
+  const seatStats = seats.map(p => ({
+    last: '', length: 0, since: -1, switches: 0, renewals: 0, live: 0, unassigned: 0,
+    ticks: zero(goals), spells: zero(goals), longest: zero(goals), terms: zero(goals),
+    policy: p.economicPolicyId, doctrine: p.doctrineId,
+  }));
+  const opening = seats.map(p => ({ policy: p.economicPolicyId ?? null, doctrine: p.doctrineId ?? null }));
+  const policy = zero(registry.economicPolicies.keys()), doctrine = zero(registry.doctrines.keys());
+  const edict = zero(registry.edicts.keys()), policyTicks = { ...policy, none: 0 }, doctrineTicks = { ...doctrine, none: 0 };
+  const relations = seats.map(p => new Map(p.diplomacy));
+  const diplomacy = { allyOffers: 0, alliances: 0, neutralDeclarations: 0, ceasefires: 0, wars: 0,
+    brokenPromises: 0, betrayedAlliances: 0, tributes: 0, netTribute: 0 };
+  const timeline: { tick: number; what: string; from: number; to: number; detail?: string }[] = [];
+  let frozen = 0, winterStarts = 0, raids = 0;
+  const iceOperations = new Set<string>();
+  // A battle record's start tick and pair stay fixed as its location and casualty count evolve.
+  // Track multiplicity in case two fronts involving the same pair start on the same tick.
+  const battleCounts = new Map<string, number>();
+  while (sim.tick < limit && !sim.officialResult) {
+    sim.step();
+    if (sim.nav.waterFrozen) frozen++;
+    for (const p of seats) {
+      if (p.defeated) continue;
+      const s = seatStats[p.playerId]!;
+      s.live++;
+      const pol = p.economicPolicyId, doc = p.doctrineId;
+      (policyTicks as Counts)[pol ?? 'none']!++;
+      (doctrineTicks as Counts)[doc ?? 'none']!++;
+      if (pol && pol !== s.policy) policy[pol]!++;
+      if (doc && doc !== s.doctrine) doctrine[doc]!++;
+      s.policy = pol;
+      s.doctrine = doc;
+      const intent = p.strategicIntent;
+      if (!intent) { s.unassigned++; s.last = ''; s.length = 0; s.since = -1; continue; }
+      const { goal, sinceTick } = intent;
+      const changed = s.last !== goal;
+      if (changed) {
+        if (s.last) s.switches++;
+        s.spells[goal]!++;
+        s.length = 0;
+      }
+      if (changed || s.since !== sinceTick) {
+        if (!changed) s.renewals++;
+        s.terms[goal]!++;
+        if (goal === 'winter_strike' && sim.nav.waterFrozen) winterStarts++;
+      }
+      s.last = goal;
+      s.since = sinceTick;
+      s.ticks[goal]!++;
+      s.longest[goal] = Math.max(s.longest[goal]!, ++s.length);
+    }
+    if (sim.nav.waterFrozen && seats.some(p => !p.defeated && p.strategicIntent?.goal === 'winter_strike')) {
+      for (const u of sim.entities.roster.units) {
+        const intent = sim.players.get(u.ownerId)?.strategicIntent;
+        if (intent?.goal !== 'winter_strike' || u.action === 'dead') continue;
+        const key = u.ownerId + '/' + intent.sinceTick;
+        if (!iceOperations.has(key) && sim.nav.isWinterIce(Math.floor(u.y / 1000) * mapSize + Math.floor(u.x / 1000)) &&
+          sim.getDefForEntity(u).tags.includes('military')) iceOperations.add(key);
+      }
+    }
+    let casualties = false;
+    for (const event of sim.drainRenderEvents(-1)) {
+      if (event.type === 'entity_died') casualties = true;
+      if (event.type === 'civ_bonus_triggered' && event.title === '截获敌方商队') raids++;
+      if (event.type === 'edict_enacted') edict[event.edictId]!++;
+      if (event.type === 'tribute_sent') {
+        diplomacy.tributes++;
+        diplomacy.netTribute += event.netAmount;
+        timeline.push({ tick: event.tick, what: '进贡', from: event.fromPlayerId, to: event.toPlayerId,
+          detail: event.resource + ' ' + event.netAmount });
+      }
+      if (event.type !== 'diplomacy_changed') continue;
+      const { playerId: from, targetPlayerId: to, stance, tick } = event;
+      const before = relations[from]!.get(to), reverse = relations[to]!.get(from);
+      relations[from]!.set(to, stance);
+      if (before === stance) continue;
+      let what: string;
+      if (stance === 'ally') {
+        diplomacy.allyOffers++;
+        if (reverse === 'ally') diplomacy.alliances++;
+        what = reverse === 'ally' ? '缔结同盟' : '结盟提议';
+      } else if (stance === 'neutral') {
+        diplomacy.neutralDeclarations++;
+        if (reverse === 'neutral') diplomacy.ceasefires++;
+        what = reverse === 'neutral' ? '达成停战' : '单方中立';
+      } else {
+        diplomacy.wars++;
+        if (before === 'ally') diplomacy.brokenPromises++;
+        if (before === 'ally' && reverse === 'ally') diplomacy.betrayedAlliances++;
+        what = before === 'ally' ? '背盟宣战' : '宣战';
+      }
+      timeline.push({ tick, what, from, to });
+    }
+    if (casualties) {
+      const current = new Map<string, number>();
+      for (const entry of sim.getMatchAnalytics().chronicle ?? []) {
+        if (entry.kind !== 'battle' || entry.title !== '关键战役') continue;
+        const key = entry.tick + '/' + entry.playerIds.join(',');
+        current.set(key, (current.get(key) ?? 0) + 1);
+      }
+      for (const [key, count] of current) battleCounts.set(key, Math.max(count, battleCounts.get(key) ?? 0));
+    }
+  }
+  const report = sim.getMatchAnalytics();
+  return { seatStats, opening, policy, doctrine, edict, policyTicks, doctrineTicks, diplomacy, timeline,
+    frozen, winterStarts, onIce: iceOperations.size, raids, battles: [...battleCounts.values()].reduce((a,b) => a+b, 0),
+    survivors: seats.filter(p => !p.defeated).map(p => p.playerId), ages: seats.map(p => p.age),
+    losses: report.players.map(p => p.unitsLost), outcome: sim.officialResult ?? null,
+    chronicle: report.chronicle, landmarks: report.historicalLandmarks, dossiers: report.heroicDossiers };
+}
+
+function measure(index: number) {
+  const start = performance.now();
+  const { sim, ...fixture } = setup(index);
+  let observations;
+  if (index < 3) observations = observeWar(sim, 24000);
+  else {
+    while (sim.tick < 14400 && !sim.officialResult) { sim.step(); sim.drainRenderEvents(-1); }
+    const p = sim.getMatchAnalytics().players.find(p => p.playerId === 0)!;
+    observations = { ...census(sim, 0), collected: p.resourcesCollected, tradeGold: p.tradeGoldEarned,
+      reached: p.ageReachedTicks, outcome: sim.officialResult ?? null };
+  }
+  return { index, ...fixture, ticks: sim.tick, stateHash: hash(sim.computeStateHash()),
+    seconds: +((performance.now() - start) / 1000).toFixed(2), observations };
+}
+
+async function main() {
+  if (process.argv[2] === '--fixture') {
+    const index = Number(process.argv[3]);
+    if (!Number.isInteger(index) || index < 0 || index >= 11) throw new Error('fixture index must be 0..10');
+    console.log(JSON.stringify(measure(index)));
+    return;
+  }
+  const start = performance.now();
+  const run = promisify(execFile);
+  let next = 0;
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    while (next < 11) {
+      const index = next++;
+      const { stdout } = await run(process.execPath, ['--import', 'tsx', process.argv[1]!, '--fixture', String(index)],
+        { maxBuffer: 8 * 1024 * 1024, windowsHide: true });
+      console.log(stdout.trim());
+    }
+  }));
+  console.log(JSON.stringify({ wallSeconds: +((performance.now() - start) / 1000).toFixed(2), ticksPerSecond: SIM_TPS }));
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
