@@ -1,5 +1,6 @@
-import { AGE_ORDER, SIM_TPS, type EntityDef, type ResourceBundle } from '@empire/contracts';
+import { AGE_ORDER, SIM_TPS, type EntityDef, type ResourceBundle, type ResourceType } from '@empire/contracts';
 import { resourceKeys, type AIFrame } from './ai-context.js';
+import { canHarvestOnLand, safeGatherLeg } from './harvest-sites.js';
 
 /** Use the capacity the player actually has; leave the majority of it to combat and support. */
 export function boomingWorkerGoal(frame: AIFrame, openingGoal: number): number {
@@ -46,6 +47,23 @@ export function expansionGoal(frame: AIFrame, nextAgeCost?: ResourceBundle): Ent
 export function expansionCenter(frame: AIFrame, nextAgeCost?: ResourceBundle): EntityDef | undefined {
   const goal = expansionGoal(frame, nextAgeCost);
   return goal?.cost && frame.budget.canAfford(goal.cost) ? goal : undefined;
+}
+
+/** Do not freeze reinforcement money for a bill the observed economy cannot finish. */
+export function hasIncome(frame: AIFrame, type: ResourceType): boolean {
+  if (type === 'gold' && ((frame.view.prosperityTier ?? 0) > 0 ||
+      frame.view.visibleObjectives?.some(e => e.sacredOwnerId === frame.view.playerId))) return true;
+  if (frame.own.some(e => e.action === 'trading' && (e.tradeCargoResource ?? 'gold') === type ||
+      e.action === 'returning' && e.carryType === type && (e.carryAmount ?? 0) > 0)) return true;
+  const home = frame.home;
+  if (!home) return false;
+  const workable = (node: (typeof frame.own)[number]) => {
+    if (!(node.resourceRemaining && node.resourceRemaining > 0)) return false;
+    const def = frame.defs.get(node.defId);
+    return def?.resourceNode?.resourceType === type && canHarvestOnLand(def, node, frame.view.playerId) &&
+      safeGatherLeg(frame, home, node);
+  };
+  return frame.view.visibleResources.some(workable) || (type === 'food' && frame.own.some(workable));
 }
 
 /** A screened Castle town can accumulate its TC timber while food/gold troops keep training. */

@@ -250,11 +250,12 @@ export class HierarchicalAIController implements IAIController {
       plan.advancing ? undefined : plan.advance?.advanceCost);
     seat.economy.gather(frame, plan.demand, handoff);
     frame.budget.useTacticalLane(0);
-    const limited = !directive && delegated && !crisis && !treaty && (!frame.campaign?.holdOffensive || operation.recall)
-      ? seat.campaign.limitedWar(frame, sees, operation) : undefined;
+    const canIssueFieldOrder = !directive && delegated && !crisis && !treaty &&
+      (!frame.campaign?.holdOffensive || operation.recall || seat.campaign.returning);
+    const limited = canIssueFieldOrder ? seat.campaign.limitedWar(frame, sees, operation) : undefined;
     if (limited) {
       seat.commander.run(frame, memory, limited, false);
-    } else if (!directive) {
+    } else if (!directive && (canIssueFieldOrder || !delegated || treaty)) {
       seat.commander.reset();
     }
     if (!crisis && !directive && !limited) {

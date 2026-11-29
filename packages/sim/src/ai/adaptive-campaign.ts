@@ -1,4 +1,4 @@
-import { SIM_TPS, type AgeDef, type CampaignDirective, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { SIM_TPS, type AgeDef, type CampaignDirective, type EntityId, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import type { AIFrame } from './ai-context.js';
 import { resourceKeys } from './ai-context.js';
 import type { ScoutMemory, Sighting } from './scout-memory.js';
@@ -20,7 +20,8 @@ export interface WinterObservation {
 
 export interface FieldDirective extends CampaignDirective {
   /** Autonomous expedition roster, never part of a player-issued order. */
-  winterRaid?: { members: ReadonlySet<number>; targetId: number; rally: Vec2i; returning: boolean; returnDeadline?: number };
+  winterRaid?: { members: ReadonlySet<EntityId>; targetId: EntityId; rally: Vec2i; returning: boolean; returnDeadline?: number };
+  returningMembers?: ReadonlySet<EntityId>;
 }
 
 export interface CampaignPlan {
@@ -50,13 +51,17 @@ export class AdaptiveCampaign {
   private watch?: AttackWatch;
   private readonly rejected = new Map<number, number>();
   private recallUntil = 0;
-  private expedition?: { site: Unit; order: FieldDirective; holdingSince?: number };
+  private expedition?: { site: Unit; order: FieldDirective; holdingSince?: number; returnDeadline?: number };
   private nextSurvey = 0;
   private nextIceSurvey = 0;
   private operation?: StrategicOperation;
   private readonly restedSites = new Map<number, number>();
 
   constructor(private readonly adaptive = true) {}
+
+  get returning(): boolean {
+    return !!(this.expedition?.order.returningMembers || this.expedition?.order.winterRaid?.returning);
+  }
 
   plan(frame: AIFrame, memory: ScoutMemory, nextAge: AgeDef | undefined, economicStall: boolean): CampaignPlan {
     const now = frame.view.tick;
@@ -161,7 +166,7 @@ export class AdaptiveCampaign {
   /** Commit to one observed frontier location, occupy it, then free the army for the next operation. */
   winterOpportunity(frame: AIFrame, sees: (point: Vec2i) => boolean): { site: Unit; order: FieldDirective } | undefined {
     const ice = frame.view.waterFrozen && (frame.view as WinterObservation)[winterObservations];
-    if (!frame.home || !ice || frame.view.tick < this.nextIceSurvey || this.expedition?.order.winterRaid?.returning) return;
+    if (!frame.home || !ice || frame.view.tick < this.nextIceSurvey || this.returning) return;
     this.nextIceSurvey = frame.view.tick + 4 * SIM_TPS;
     return this.winterExpedition(frame, frame.home, ice, sees);
   }
@@ -170,6 +175,32 @@ export class AdaptiveCampaign {
     const { view, home, army } = frame;
     const now = view.tick;
     const ice = view.waterFrozen && (view as WinterObservation)[winterObservations];
+    // Finish the previous column's withdrawal even if the seat adopts a new
+    // strategic intent en route. Its reinforcements and garrison remain free.
+    const previous = this.expedition;
+    const retiring = previous?.order.returningMembers ??
+      (previous?.order.winterRaid?.returning ? previous.order.winterRaid.members : undefined);
+    if (previous && retiring) {
+      const rally = previous.order.winterRaid?.rally ?? home;
+      const survivors = army.filter(u => retiring.has(u.id) && u.hp > 0);
+      if (rally) {
+        const withdrawal = previous.order.winterRaid ?? previous;
+        withdrawal.returnDeadline ??= now + 20 * SIM_TPS +
+          survivors.reduce((ticks, u) => Math.max(ticks, travelTicks(frame, u, rally)), 0);
+        if (now < withdrawal.returnDeadline && survivors.some(u =>
+          sq(u, rally) > 2750 ** 2 || u.action === 'moving' || u.action === 'attacking')) return previous.order;
+      }
+      this.restedSites.set(previous.site.id, now + 120 * SIM_TPS);
+      this.expedition = undefined;
+      this.nextSurvey = now + 4 * SIM_TPS;
+      return;
+    }
+    // Thaw is observable before the strategic layer replaces a winter intent
+    // with home defense. Keep the outbound detachment intact for that recall.
+    if (!ice && previous?.order.winterRaid) {
+      previous.order.winterRaid.returning = true;
+      return previous.order;
+    }
     if (purpose && this.operation !== purpose) {
       this.operation = purpose;
       this.expedition = purpose.winter && purpose.site ? { site: purpose.site, order: purpose.winter } : undefined;
@@ -192,19 +223,9 @@ export class AdaptiveCampaign {
         const untilHome = survivors.reduce((ticks, u) => Math.max(ticks,
           travelTicks(frame, u, raid.rally)), 0);
         if (!ice || ice.ticksUntilThaw <= untilHome + Math.max(4 * SIM_TPS, 2 * frame.rules.cadence) ||
-            (raid.members.size - survivors.length) * 100 >= raid.members.size * order.retreatLossPct ||
             sees(site) && !view.visibleEnemies.some(e => e.id === site.id) && order.kind === 'raid_economy' ||
             now - order.issuedTick >= 90 * SIM_TPS) raid.returning = true;
-        if (!raid.returning) return order;
-        // Once the river thaws, disconnected survivors may need an ordinary
-        // naval extraction. Do not tie up the seat's army indefinitely.
-        raid.returnDeadline ??= now + untilHome + 20 * SIM_TPS;
-        if (now < raid.returnDeadline && survivors.some(u => sq(u, raid.rally) > 2750 ** 2 ||
-            u.action === 'moving' || u.action === 'attacking')) return order;
-        this.restedSites.set(site.id, now + 120 * SIM_TPS);
-        this.expedition = undefined;
-        this.nextSurvey = now + 4 * SIM_TPS;
-        return;
+        return order;
       }
       const expired = expedition.holdingSince === undefined ? now - order.issuedTick >= 90 * SIM_TPS :
         now - expedition.holdingSince >= 30 * SIM_TPS;
@@ -246,6 +267,7 @@ export class AdaptiveCampaign {
       this.expedition = { site: purpose.site, order };
       return order;
     }
+    if (purpose) return;
     for (const point of view.visibleObjectives ?? []) {
       const def = frame.defs.get(point.defId);
       const owner = point.sacredOwnerId ?? point.waystationOwnerId;

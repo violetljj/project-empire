@@ -9,9 +9,9 @@ import type { ScoutMemory } from './scout-memory.js';
 import type { StrategicOperation } from './strategic-intent.js';
 import { hostTechs, upgradeBuilding } from './research-planner.js';
 import { chooseBranch, chooseEdict, homeIncursion, PostureDirector, type Posture } from './strategic-posture.js';
-import { resourcePriorities } from './resource-priorities.js';
+import { protectInvestment, resourcePriorities } from './resource-priorities.js';
 import { rankMilitary, trainedUnits } from './civ-production.js';
-import { boomingWorkerGoal, expansionFund, expansionGoal, extraMilitaryProducer, fieldingFirstWave } from './macro-expansion.js';
+import { boomingWorkerGoal, expansionFund, expansionGoal, extraMilitaryProducer, fieldingFirstWave, hasIncome } from './macro-expansion.js';
 import { breaksBuildings } from './siege-support.js';
 import { countdownStrategy } from './countdown-macro.js';
 import { additionalSignatureProject, signatureAnchor } from './civ-districts.js';
@@ -219,8 +219,17 @@ export class StrategicDirector extends StrategicProduction {
       rank >= AGE_ORDER.indexOf(frame.profile.powerSpikeAge) && !threat;
     const siegeGoal = rank >= AGE_ORDER.indexOf('castle') && rules.microDepth && (fort || enemySiege || stalled || artillery || army.length >= 6) ?
       Math.min(5, 2 + Math.floor(army.length / 10)) : 0;
-    const { producers, unitScores, counterUnits, vulnerableUnits } = rankMilitary(frame, memory, opening.preferredTags, posture, siegeGoal, fort, enemySiege);
+    const { producers, unitScores, counterUnits, vulnerableUnits, preferredYard } = rankMilitary(frame, memory, opening.preferredTags, posture, siegeGoal, fort, enemySiege);
     const existing = new Set(buildings.map(e => e.defId));
+    const canInvest = rules.microDepth > 0 && !assault && !frame.campaign?.postponeAge;
+    const paidScreen = army.length >= rules.attackSize || (!threat && workers.length >= (treaty ? 18 : 24));
+    // Start saving while the required yards go up. Waiting until they are
+    // complete lets recruits spend both the yard timber and the transition food.
+    const needsYard = canInvest && rank === 1 && nextAge && !ageReady && paidScreen && workers.length >= ageWorkers &&
+      buildings.filter(e => defs.get(e.defId)?.age === view.age).length < nextAge.requiredPreviousAgeBuildings;
+    const newAgeYards = needsYard ? producers.filter(p => p.def.age === view.age && p.def.cost &&
+      !p.def.tags.includes('age_landmark')) : [];
+    const prerequisite = newAgeYards.find(p => !existing.has(p.def.id))?.def ?? newAgeYards[0]?.def;
     // A scout or a fishing fleet cannot defend the first food and timber lines.
     // Choose the best recruitable land yard the workers can actually finance.
     const combatYards = rules.microDepth >= 2 && !treaty && rank > 0 && workers.length >= 8 ?
@@ -229,11 +238,11 @@ export class StrategicDirector extends StrategicProduction {
         trainedUnits(p.def, frame).some(u => u.combat && !u.gatherer && !u.tags.includes('ship'))) : [];
     const yardCount = buildings.filter(e => combatYards.some(p => p.def.id === e.defId)).length;
     const screening = !yardCount || (workers.length >= 16 && yardCount < 2 && army.length < Math.floor(workers.length / 3));
-    const screenYard = screening ? combatYards.sort((a, b) => {
+    const screenYard = (screening ? combatYards.sort((a, b) => {
       const strength = (p: typeof a) => p.value - (existing.has(p.def.id) ? 15 : 0) -
         Math.ceil(resourceKeys.reduce((sum, k) => sum + Math.max(0, p.def.cost![k] - frame.budget.funds[k]), 0) / 3);
       return strength(b) - strength(a);
-    })[0]?.def : undefined;
+    })[0]?.def : undefined) ?? (assault ? undefined : preferredYard) ?? prerequisite;
     const bestExisting = producers.find(p => existing.has(p.def.id));
     const potential = producers.filter(p => !existing.has(p.def.id) &&
       (!p.def.tags.includes('castle') || (p.def.cost && frame.budget.canAfford(p.def.cost))));
@@ -317,34 +326,48 @@ export class StrategicDirector extends StrategicProduction {
       signatureLab = this.bestResearch(frame, land.filter(host => (host.constructionProgress ?? 1) >= 1),
         unitScores, pendingTechs, undefined, true, t => frame.budget.canAfford(t.cost))?.host;
     }
-    const nextCenter = rules.microDepth >= 2 && rank >= 2 && !threat ? expansionGoal(frame) : undefined;
+    const fortBill = canInvest && castle?.cost && workers.length >= 10 &&
+      (frame.budget.funds.stone >= castle.cost.stone || hasIncome(frame, 'stone')) ? castle : undefined;
+    const nextCenter = rules.microDepth >= 2 && rank >= 1 && !threat ? expansionGoal(frame, nextAge?.advanceCost) : undefined;
+    const signature = canInvest && frame.uniqueBuilding && !existing.has(frame.uniqueBuilding)
+      ? frame.buildings.find(d => d.id === frame.uniqueBuilding) : undefined;
+    const prerequisitesPlanned = ageReady || !!prerequisite || (!!nextAge &&
+      buildings.filter(e => defs.get(e.defId)?.age === view.age).length >= nextAge.requiredPreviousAgeBuildings);
+    const ageBill = canInvest && (nextAge?.id === 'imperial' || nextAge?.id === 'castle') && !advancing && prerequisitesPlanned &&
+      workers.length >= ageWorkers && paidScreen &&
+      resourceKeys.every(k => frame.budget.funds[k] >= nextAge.advanceCost[k] || hasIncome(frame, k))
+      ? nextAge : undefined;
     const demand = resourcePriorities(frame, opening.weights, [
       { cost: workers.length < workerGoal && workers[0] ? defs.get(workers[0].defId)?.cost : undefined, copies: 2, priority: 80 },
-      { cost: advancing ? undefined : nextAge?.advanceCost, priority: openingBank ? 110 :
-        campaign?.postponeAge ? 55 : posture === 'boom' || campaign?.screen && campaign.priority === 'develop' ? 95 : ageReady ? 68 : 38 },
+      { cost: advancing ? undefined : nextAge?.advanceCost, priority: ageBill ? 135 : openingBank ? 110 :
+        campaign?.postponeAge ? 55 : posture === 'boom' || campaign?.screen && campaign.priority === 'develop' ? 95 : ageReady ? 68 : 38,
+        investment: !!ageBill },
       { cost: screenYard?.cost ?? militaryBuilding?.cost, priority: screenYard ? 128 : posture === 'defend' ? 105 : 70 },
       { cost: army.length < armyGoal ? desired?.cost : undefined, copies: posture === 'defend' || posture === 'raid' ? 4 : 2,
         priority: campaign?.priority === 'defend' ? 112 : campaign?.priority === 'attack' ? 102 : 82 },
-      { cost: (frontierDefense ?? castle)?.cost, priority: threat ? 92 : 45 },
-      { cost: civic?.def.cost, priority: posture === 'sacred' ? 83 : 40 },
+      { cost: (fortBill ?? frontierDefense ?? castle)?.cost, priority: fortBill ? 132 : threat ? 92 : 45, investment: !!fortBill },
+      { cost: civic?.def.cost ?? signature?.cost, priority: posture === 'sacred' ? 83 : 40, investment: !!signature && canInvest },
       { cost: signatureCost ?? tech?.cost, priority: 52 },
-      { cost: nextCenter?.cost, priority: 84 },
+      { cost: nextCenter?.cost, priority: 84, investment: canInvest && !fortBill },
       { cost: siegeReserve, priority: fort ? 102 : 72 },
     ]);
     if (operation?.intent.goal === 'secure_gold' && operation.site && view.resources.gold < 120) {
       demand.gold += Math.ceil((120 - view.resources.gold) / 4);
     }
+    protectInvestment(frame, fortBill ?? (prerequisite && screenYard), ageBill);
     return { posture, armyGoal, workerGoal, ageWorkers, ageReady, advancing, advance: nextAge,
       branchId: openingBranch ?? chooseBranch(frame, posture, nextAge, demand),
       firstProducer: bestExisting || deferYard ? undefined : missing?.def,
       militaryBuilding, openingIndustry, frontierDefense, civicProject: civic,
       threat, demand, unitScores, counterUnits, vulnerableUnits, siegeGoal, siegeReserve, fort,
-      expansionFund: expansionFund(frame, nextCenter), screenYard, signatureLab, raidWarning };
+      expansionFund: fortBill ? undefined : expansionFund(frame, nextCenter), screenYard, signatureLab, raidWarning };
   }
 
   enactEdict(frame: AIFrame, plan: StrategyPlan, edicts: Iterable<RoyalEdictDef>): void {
     const { view } = frame;
-    const edict = chooseEdict(frame, plan.posture, edicts, plan.advance);
+    const busyYards = [...this.production.values()].filter(job => job.kind === 'unit' &&
+      frame.defs.get(job.unitId)?.tags.includes('military')).length;
+    const edict = chooseEdict(frame, plan.posture, edicts, plan.advance, busyYards);
     if (edict) frame.budget.issue({ type: 'enact_edict', playerId: view.playerId, edictId: edict.id });
   }
 }
