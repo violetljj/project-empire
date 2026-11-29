@@ -7,9 +7,11 @@ import { BuildBlueprint } from './build-blueprint.js';
 import { fieldTemplate } from './building-lifecycle-fx.js';
 import { dockDeckLevel, fitBuildingFootprint } from './building-footprint.js';
 import { createEvolutionModel } from './evolution-model.js';
+import { EconomyPlanningOverlay, type EconomyPlacement } from './living-economy-visuals.js';
 import type { TerrainRig } from './terrain-builder.js';
 
 type WallCell = { tileX: number; tileY: number; valid: boolean };
+const noWallCells: readonly WallCell[] = [];
 interface Template { geometry: THREE.BufferGeometry; modelId: string | null; deckY?: number }
 interface WallPair { depth: THREE.InstancedMesh; surface: THREE.InstancedMesh }
 
@@ -108,6 +110,7 @@ function templateFromGLB(model: THREE.Group, field: boolean): THREE.BufferGeomet
 
 export class BuildingGhost {
   readonly group = new THREE.Group();
+  readonly planning: EconomyPlanningOverlay;
   private readonly blueprint: BuildBlueprint;
   private readonly single = new THREE.Group();
   private readonly pose = new THREE.Group();
@@ -143,6 +146,7 @@ export class BuildingGhost {
   constructor(private readonly terrain: TerrainRig, map: MapDocument, private readonly assets: AssetManager,
     private readonly registry: ContentRegistry) {
     this.blueprint = new BuildBlueprint(map,terrain,registry);
+    this.planning = new EconomyPlanningOverlay(map, registry);
     this.group.name = 'Construction previews';
     this.wire.name = 'Hologram wire fallback';
     this.wire.uniforms = this.uniforms;
@@ -162,10 +166,20 @@ export class BuildingGhost {
   }
 
   syncSnapshot(snapshot: RenderSnapshot): void {
+    this.planning.sync(snapshot);
     this.player = snapshot.players.find(p => p.playerId === snapshot.viewerPlayerId);
     this.blueprint.snapshot(snapshot);
     if (this.single.visible) this.redrawSingle();
     if (this.walls.visible) this.redrawWalls();
+  }
+
+  placementPreview(pendingId: string | null): EconomyPlacement | undefined {
+    if (!pendingId || pendingId !== this.singleId || !this.single.visible || !this.uniforms.valid.value) return;
+    return { defId: pendingId, tileX: this.tx, tileY: this.tz, tilesX: this.width, tilesY: this.depthTiles };
+  }
+
+  wallPreview(pendingId: string | null): readonly WallCell[] {
+    return pendingId && pendingId === this.wallId && this.walls.visible ? this.cells : noWallCells;
   }
 
   gateYaw(x: number, z: number, width: number, depth: number, owner = this.player?.playerId ?? 0): number {

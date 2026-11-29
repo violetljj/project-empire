@@ -10,7 +10,7 @@ import { assets, game, getSelectedEntities, registry, sendCommand, sound } from 
 import { invalidateCommands } from './command-panel.js';
 import { updateHud } from './hud-controller.js';
 import { ACTION_ZH, RESOURCE_ZH, roleName, stationOwner, strategicStatus } from './entity-presentation.js';
-import { describeUnitRole, weaponStats, tacticalChips } from './selection-tactics.js';
+import { armyComposition, describeUnitRole, resolvedTacticalDef, shelterVacancy, weaponStats, tacticalChips } from './selection-tactics.js';
 import '../ui/tactical-chips.css';
 
 const selTitleEl = document.getElementById('sel-title')!;
@@ -22,35 +22,6 @@ bindProductionIconFallback(selQueueEl);
 bindProductionIconFallback(selInspectorEl);
 
 const researchSites = new Set([...registry.techs.values()].flatMap(tech => tech.researchedAtIds));
-
-let inspectedDef: { id: string; packIds: readonly string[]; owner: PlayerHudState; def: EntityDef } | undefined;
-
-function sameModifiers(a: PlayerHudState, b: PlayerHudState): boolean {
-  if (a.playerId !== b.playerId || a.civId !== b.civId || a.age !== b.age ||
-      a.economicPolicyId !== b.economicPolicyId || a.doctrineId !== b.doctrineId ||
-      a.researchedTechIds.length !== b.researchedTechIds.length) return false;
-  for (let i = 0; i < a.researchedTechIds.length; i++) {
-    if (a.researchedTechIds[i] !== b.researchedTechIds[i]) return false;
-  }
-  for (const age in a.chosenAgeBranches) {
-    if (a.chosenAgeBranches[age] !== b.chosenAgeBranches?.[age]) return false;
-  }
-  for (const age in b.chosenAgeBranches) {
-    if (a.chosenAgeBranches?.[age] === undefined) return false;
-  }
-  return true;
-}
-
-function resolveInspectedDef(id: string, owner: PlayerHudState): EntityDef {
-  if (inspectedDef?.id === id && inspectedDef.packIds === registry.packIds && sameModifiers(inspectedDef.owner, owner)) {
-    return inspectedDef.def;
-  }
-  const def = registry.resolveEntityDef(id, owner.civId, owner.age, new Set(owner.researchedTechIds),
-    new Set(Object.values(owner.chosenAgeBranches ?? {})), owner.economicPolicyId, owner.doctrineId);
-  inspectedDef = { id, packIds: registry.packIds, owner: { ...owner, researchedTechIds: [...owner.researchedTechIds],
-    chosenAgeBranches: { ...owner.chosenAgeBranches } }, def };
-  return def;
-}
 
 function updateHeading(title: string, subtitle: string, badgeClass: string): void {
   if (selTitleEl.textContent !== title) selTitleEl.textContent = title;
@@ -130,7 +101,6 @@ selGridEl.addEventListener('click', event => {
 export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudState, snapshot: ClientBattleSnapshot,
   setMarkup: (el: HTMLElement, html: string) => void): void {
   const first = sel[0]!;
-  const def = registry.entities.get(first.defId);
 
   const focus = game.focusedSubgroup?.();
   const queued = sel.reduce((n, e) => Math.max(n, e.queuedWaypoints?.length ?? 0), 0);
@@ -141,7 +111,7 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     delete selGridEl.dataset.kind;
     const isUnit = first.kind === 'unit';
     const owner = snapshot.players.find(p => p.playerId === first.ownerId);
-    const resolvedDef = owner ? resolveInspectedDef(first.defId, owner) : def;
+    const resolvedDef = resolvedTacticalDef(first, snapshot, registry);
     const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
     const ownerId = resolvedDef?.isTradeWaystation ? first.waystationOwnerId ?? GAIA_PLAYER_ID : first.ownerId;
     const other = ownerId !== p0.playerId && ownerId !== GAIA_PLAYER_ID;
@@ -161,6 +131,11 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
 
     const chips: string[] = [];
     const statLabel = (label: string) => first.kind === 'building' || isUnit ? `<small class="stat-label">${label}</small>` : '';
+    const shelter = first.ownerId === game.localPlayerId && snapshot.viewerPlayerId === first.ownerId && resolvedDef?.garrison
+      ? shelterVacancy(first, resolvedDef, seatCapacity(first)) : undefined;
+    if (shelter) {
+      chips.push(`<span class="stat-chip" data-stat="shelter" data-tip-title="${shelter.label}"${shelter.full ? ' style="color:#e9a156" data-tip="已满员，可前往其他驻防建筑"' : ''}>${hudIcon('home')}${shelter.label}</span>`);
+    }
     const primaryWeapon = resolvedDef?.combat?.weapons[0];
     if (primaryWeapon) {
       const { base, bonusLabels, description, range } = weaponStats(primaryWeapon);
@@ -319,7 +294,10 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     for (const entity of focus?.members ?? sel) counts.set(entity.defId, (counts.get(entity.defId) ?? 0) + 1);
     const filters = counts.size > 1 ? `<div class="sel-type-filters" role="group" aria-label="按兵种筛选">${Array.from(counts, ([id, count]) =>
       `<button type="button" class="sel-type-chip" data-filter-def="${id}" aria-pressed="${focus?.defId === id}" data-tip="点击仅选该类，Shift 点击移出该类">${registry.entities.get(id)?.displayName ?? id} ×${count}</button>`).join('')}</div>` : '';
-    setMarkup(selGridEl, filters + sel
+    const composition = snapshot.viewerPlayerId === game.localPlayerId && !buildings
+      ? armyComposition(sel, game.localPlayerId, entity => registry.entities.get(entity.defId)) : '';
+    const formation = composition ? `<div class="sel-army-composition" aria-label="部队职能构成" style="grid-column:1/-1;color:var(--gold-hi);font-size:11px">${composition}</div>` : '';
+    setMarkup(selGridEl, formation + filters + sel
       .map((u, i) => {
         const d = registry.entities.get(u.defId);
         const name = d?.displayName ?? u.defId;

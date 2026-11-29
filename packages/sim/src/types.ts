@@ -82,6 +82,7 @@ export interface SimEntity {
   attackMoveTarget?: Vec2i;
   targetEntityId?: EntityId;
   explicitAttackTargetId?: EntityId;
+  guardTargetId?: EntityId;
   commandQueue: QueuedOrder[];
 
   // Gathering

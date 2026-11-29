@@ -9,6 +9,23 @@ import { drawCaptureProgress, drawGoldBadge } from './building-lifecycle-fx.js';
 import { drawVeteranBadge } from './ability-fx.js';
 import type { FogSubject } from './scenery-fog.js';
 import { drawCombatHealthBar, shouldShowCombatHealthBar } from './combat-health-overlay.js';
+import type { BuildingGhost } from './build-ghost.js';
+import { drawEconomyOverlay } from './living-economy-visuals.js';
+
+const economyPoint = new THREE.Vector3();
+const economyScreen = { x: 0, y: 0 };
+
+export function drawPlanningOverlay(ctx: CanvasRenderingContext2D, rect: DOMRect, camera: IsometricCameraRig,
+  ghost: BuildingGhost, pendingId: string | null, selected: ReadonlySet<EntityId>,
+  entities: ReadonlyMap<EntityId, EntityRenderState>, heightAt: (x: number, z: number) => number): void {
+  const marks = ghost.planning.marks(selected, ghost.placementPreview(pendingId), ghost.wallPreview(pendingId), entities);
+  drawEconomyOverlay(ctx, marks, (x, z) => {
+    camera.projectWorldToScreen(economyPoint.set(x, heightAt(x, z), z), rect, economyScreen);
+    economyScreen.x -= rect.left;
+    economyScreen.y -= rect.top;
+    return economyScreen;
+  }, ghost.planning.explored, ctx.canvas.width / Math.max(1, rect.width));
+}
 
 export interface HoverBadgeInfo {
   entityId: EntityId;

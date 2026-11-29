@@ -1,5 +1,7 @@
-import { GAIA_PLAYER_ID, type DiplomaticStance, type EntityDef, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, type DiplomaticStance, type EntityDef, type EntityRenderState, type PlayerHudState, type RenderSnapshot } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
 import { economicAction, isLoadedTransport } from '../app/naval-orders.js';
+import { enemyCountersSelection, resolvedTacticalDef, shelterVacancy } from '../app/selection-tactics.js';
 
 // A bright rim against forest, a dark keyline against snow. Each SVG is encoded once.
 const brass = 'url(#brass)', steel = 'url(#steel)', jade = 'url(#jade)', ruby = 'url(#ruby)';
@@ -38,6 +40,10 @@ export const BATTLEFIELD_CURSORS = Object.freeze({
   garrison: cursor(nib + path('M12 7q6 2 10-2l6 3-1 11q-3 7-9 10-5-3-7-9Z', steel)
     + path('M13 10q5 1 10-1l2 1-1 9q-2 5-6 8l-4-4Z', '#45677c')
     + path('M3 17h12v-5l8 7-8 7v-5H3Z')),
+  escort: cursor(nib + path('m9 8 9-3 10 3-1 11q-2 6-9 10-8-4-9-11Z', jade)
+    + line('m12 17 4 4 8-10', ivory, 2)),
+  counterAttack: cursor(path('M16 3 30 27H2Z', amber) + line('M16 11v8', '#573718', 2.8)
+    + circle(16, 23, 1.5, '#573718'), 'crosshair', true),
   trade: cursor(nib + path('m13 6 4 2 3-4 5 2-4 6q6 4 8 12 0 6-10 6-12 0-12-6 0-6 8-12Z', amber)
     + path('m14 11 9-.2-.3 3-9 .3Z', leather) + circle(18.5, 21, 4.5, brass) + line('m18 18 1 5', '#8f642f')),
   heal: cursor(nib + path('M14 6h7v8h8v7h-8v8h-7v-8H7v-7h7Z', jade) + line('M16 8v8H9')),
@@ -68,6 +74,67 @@ export interface BattlefieldCursorContext {
   flare?: boolean;
   pan?: boolean;
   readOnly?: boolean;
+}
+
+let battlefield: { registry: ContentRegistry; snapshot: () => RenderSnapshot | null } | undefined;
+export function bindCursorBattlefield(registry: ContentRegistry, snapshot: () => RenderSnapshot | null): void {
+  battlefield = { registry, snapshot };
+}
+
+function liveSnapshot(ctx: BattlefieldCursorContext) {
+  const snapshot = battlefield?.snapshot();
+  return snapshot?.players === ctx.players && battlefield?.registry.entities === ctx.defs ? snapshot : undefined;
+}
+
+export function canEscortCart(unit: EntityRenderState, def: EntityDef, target: EntityRenderState, targetDef: EntityDef): boolean {
+  return target.kind === 'unit' && target.hp > 0 && target.action !== 'dead' && targetDef.tags.includes('trade') &&
+    unit.kind === 'unit' && unit.hp > 0 && unit.action !== 'dead' && unit.mountedOnWallId === undefined &&
+    unit.id !== target.id && def.tags.includes('military') && !!def.locomotion && !!def.combat?.weapons.length;
+}
+
+// A full clicked segment may still accept orders for connected ramparts within ten tiles.
+const adjacentSeats = new WeakMap<RenderSnapshot, Map<number, boolean>>();
+function hasAdjacentSeats(ctx: BattlefieldCursorContext, wall: EntityRenderState): boolean {
+  const snapshot = liveSnapshot(ctx);
+  if (!snapshot) return false;
+  let answers = adjacentSeats.get(snapshot);
+  if (!answers) adjacentSeats.set(snapshot, answers = new Map());
+  const cached = answers.get(wall.id);
+  if (cached !== undefined) return cached;
+  const cells = new Map<number, boolean>();
+  const width = snapshot.mapWidth, ox = Math.floor(wall.x / MILLI_TILE), oy = Math.floor(wall.y / MILLI_TILE);
+  for (const e of snapshot.entities) {
+    if (e.ownerId !== wall.ownerId || e.kind !== 'building' || e.hp <= 0 || e.action === 'dead' || (e.constructionProgress ?? 1) < 1) continue;
+    const x = Math.floor(e.x / MILLI_TILE), y = Math.floor(e.y / MILLI_TILE);
+    if (Math.abs(x - ox) + Math.abs(y - oy) > 10) continue;
+    const def = ctx.defs.get(e.defId);
+    if (def?.tags.includes('wall') && def.garrison) cells.set(y * width + x, (e.garrisonCount ?? 0) < def.garrison.capacity);
+  }
+  const start = oy * width + ox, queue = [start];
+  cells.delete(start);
+  for (let i = 0; i < queue.length; i++) {
+    const tile = queue[i]!, x = tile % width;
+    for (const next of [tile - width, tile + width, x > 0 ? tile - 1 : -1, x < width - 1 ? tile + 1 : -1]) {
+      if (cells.get(next)) { answers.set(wall.id, true); return true; }
+      if (cells.delete(next)) queue.push(next);
+    }
+  }
+  answers.set(wall.id, false);
+  return false;
+}
+
+export function tacticalHover(ctx: BattlefieldCursorContext, hit: EntityRenderState, key: BattlefieldCursorKey,
+  base: { subtitle: string; accentColor: string; cursor: string }) {
+  const def = ctx.defs.get(hit.defId);
+  if (!def || ctx.order || ctx.flare) return base;
+  if (key === 'counterAttack') return { subtitle: `敌方 (${hit.hp}/${hit.maxHp}) · ⚠ 对方克制我方主力`, accentColor: '#edb45d', cursor: 'crosshair' };
+  if (key === 'escort') return { subtitle: (hit.ownerId === ctx.viewerId ? '' : '盟友 · ') + '右键护航商队', accentColor: '#79cead', cursor: 'pointer' };
+  if (key === 'garrison' && def.tags.includes('wall')) {
+    const full = (hit.garrisonCount ?? 0) >= (ctx.capacity ?? def.garrison!.capacity);
+    return { ...base, subtitle: base.subtitle + (full ? ' · 分赴邻墙空位' : '') + ' · 射程/视野/护甲提升' };
+  }
+  const shelter = hit.ownerId === ctx.viewerId && shelterVacancy(hit, def, ctx.capacity);
+  return shelter ? { ...base, subtitle: base.subtitle + ' · ' + shelter.label, accentColor: shelter.full ? '#ed9d55' : base.accentColor } : base;
 }
 
 export function canRallyFrom(actor: EntityRenderState, def: EntityDef, viewerId: number): boolean {
@@ -140,7 +207,7 @@ export function resolveBattlefieldCursor(ctx: BattlefieldCursorContext): Battlef
   const market = target && (hit?.ownerId === GAIA_PLAYER_ID ? target.isTradeWaystation || target.tags.includes('neutral_market')
     : self ? target.buildingAura?.isDomesticTradeHub : mutual && target.tags.includes('market'));
 
-  let unit = false, producer = false, loaded = false, trade = false, board = false, repair = false;
+  let unit = false, producer = false, loaded = false, trade = false, board = false, repair = false, escort = false;
   let work: BattlefieldCursorKey | undefined, prayer: BattlefieldCursorKey | undefined;
   for (let i = 0; i < ctx.selected.length; i++) {
     const actor = ctx.selected[i]!;
@@ -156,6 +223,7 @@ export function resolveBattlefieldCursor(ctx: BattlefieldCursorContext): Battlef
     if (!hit || !target) continue;
     if ((hit.constructionProgress ?? 1) >= 1) {
       trade ||= !!market && def.tags.includes('trade');
+      escort ||= !!mutual && canEscortCart(actor, def, hit, target);
       repair ||= !!mutual && hit.hp < hit.maxHp && (hit.kind === 'building' || target.tags.includes('siege')) && def.tags.includes('villager');
       board ||= !!self && canBoardCarrier(actor, def, hit, target);
       prayer ??= monkInteraction(actor, def, hit, target, outward === 'enemy');
@@ -168,13 +236,21 @@ export function resolveBattlefieldCursor(ctx: BattlefieldCursorContext): Battlef
   if (loaded && ctx.landingValid && !target?.tags.includes('ship')) return 'land';
   if (!hit || !target) return 'move';
   if (trade) return 'trade';
+  if (escort) return 'escort';
   if (repair && ctx.preferRepair) return 'repair';
   if (work === 'deposit' && ctx.preferRepair) return 'deposit';
-  if (board) return (hit.garrisonCount ?? 0) < (ctx.capacity ?? target.garrison!.capacity) ? 'garrison' : 'invalid';
+  if (board) return (hit.garrisonCount ?? 0) < (ctx.capacity ?? target.garrison!.capacity) ||
+    (target.tags.includes('wall') && hasAdjacentSeats(ctx, hit)) ? 'garrison' : 'invalid';
   if (repair) return 'repair';
   if (isThreateningWildlife(hit, target)) return 'attack';
   if (work) return work;
   if (prayer) return prayer;
+  if (outward === 'enemy' && hit.kind === 'unit') {
+    const snapshot = liveSnapshot(ctx);
+    const lookup = (entity: EntityRenderState) => snapshot && battlefield
+      ? resolvedTacticalDef(entity, snapshot, battlefield.registry) : defs.get(entity.defId);
+    if (enemyCountersSelection(lookup(hit) ?? target, ctx.selected, viewerId, lookup)) return 'counterAttack';
+  }
   // Explicit attacks on neutral players are allowed, although monks cannot convert them.
   return !self && owner && outward !== 'ally' && (hit.kind === 'unit' || hit.kind === 'building') ? 'attack' : 'move';
 }

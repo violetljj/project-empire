@@ -3,6 +3,7 @@ import { SnapshotAudio } from '../audio/snapshot-audio.js';
 import { SANDBOX_SCENARIOS, type SandboxScenarioId } from '@empire/sim';
 import { MinimapRenderer } from '../render/minimap.js';
 import { WorldRenderer } from '../render/world-renderer.js';
+import { setBuildingRuinsSource } from '../render/living-economy-visuals.js';
 import { gateBattlefieldAudio } from '../render/battlefield-feedback.js';
 import { DevDrawer } from '../ui/dev-drawer.js';
 import { AdvisorGuide } from '../ui/advisor-guide.js';
@@ -35,6 +36,9 @@ import { issueMinimapOrder } from './minimap-orders.js';
 import { MatchRecordings } from './match-recordings.js';
 import { captureArchiveMeta, restoreArchiveView, SaveLoadController, showRestoreProgress } from './save-load-controller.js';
 import { UnderAttackTracker } from './under-attack-tracker.js';
+import { clearBuildingRuins, getActiveBuildingRuins, recordBuildingRuins, syncReinforcementControlGroups } from './building-ruins.js';
+
+setBuildingRuinsSource(getActiveBuildingRuins);
 
 function postToWorker(msg: ClientToWorkerMsg): void { game.worker?.postMessage(msg); }
 
@@ -435,6 +439,7 @@ export class SessionController {
     this.scoreboard.sync(null);
     this.production.sync(null);
     this.underAttack.reset();
+    clearBuildingRuins();
     resetBattlefieldInput();
     this.postmatchModal.hide();
     this.audio.resetCombat();
@@ -522,6 +527,7 @@ export class SessionController {
         } else game.takeoverSeat(msg.snapshot.viewerPlayerId);
         confirmedSeat = undefined;
         this.devDrawer.cancelBrush();
+        clearBuildingRuins();
         resetBattlefieldInput();
         this.underAttack.reset();
         this.advisor.reset();
@@ -536,6 +542,8 @@ export class SessionController {
       else this.audio.observeMuted(msg.snapshot.tick);
       if (!game.readOnly && !msg.discontinuity && !tookControl) playSnapshotEvents(msg.snapshot, game.latestSnapshot);
       game.latestSnapshot = msg.snapshot;
+      recordBuildingRuins(msg.snapshot);
+      syncReinforcementControlGroups(msg.snapshot);
       this.techTreeModal.sync(msg.snapshot);
       game.world?.syncSnapshot(msg.snapshot, game.selectedIds, changes);
       this.devDrawer.syncState(msg.snapshot, this.currentSpeed);
@@ -711,6 +719,7 @@ export class SessionController {
     setAttackMoveMode(false);
     setFlareMode(false);
     this.underAttack.reset();
+    clearBuildingRuins();
     resetBattlefieldInput();
     resetHudForSession();
     const world = this.createWorld(map);

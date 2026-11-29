@@ -18,7 +18,7 @@ import {
 import { StateHasher, milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { paidBuildCost } from '../systems/civ-hooks.js';
-import { hashCombatMotion, projectileChargeBonus } from '../systems/combat.js';
+import { hashCombatMotion, isSiegeProjectile, projectileChargeBonus } from '../systems/combat.js';
 import { getStance, isMutualAlly, takeSnapshotEvents } from '../systems/diplomacy.js';
 import { canGatherResource } from '../systems/economy.js';
 import { currentInfluenceBonuses } from '../systems/influence.js';
@@ -179,6 +179,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState, visit?: 
   // In-flight shots may already differ before they cause any HP change.
   h.writeInt(engine.projectiles.length);
   for (const shot of engine.projectiles) {
+    if (isSiegeProjectile(shot)) h.writeString('siege-shot');
     if (shot.ambush || shot.flankBonus) {
       h.writeString('tactical-shot');
       h.writeInt(shot.ambush ? 1 : 0);
@@ -225,6 +226,10 @@ function writeEntityBeforeCombat(h: StateHasher, e: SimEntity, staticResource: b
   if (!staticResource) hashTacticsEntity(h, e);
   h.writeInt(e.targetEntityId ?? -1);
   h.writeInt(e.explicitAttackTargetId ?? -1);
+  if (e.guardTargetId !== undefined) {
+    h.writeString('guard');
+    h.writeInt(e.guardTargetId);
+  }
   h.writeInt(e.commandQueue.length);
   for (const order of e.commandQueue) {
     h.writeString(order.kind);
@@ -397,7 +402,7 @@ let staticRuns: { beforeCombat: HashRun; beforeFacing: HashRun; afterFormation: 
  * combat stamps, facing and formation are still written on each publication. */
 function writeStaticEntityTail(h: RenderStateHasher, engine: SimEngine, state: EngineState, e: SimEntity): boolean {
   if (e.action !== 'idle' || e.wildlifeHome || e.transportLanding || e.frozenLocked ||
-      e.targetEntityId !== undefined || e.explicitAttackTargetId !== undefined ||
+      e.targetEntityId !== undefined || e.explicitAttackTargetId !== undefined || e.guardTargetId !== undefined ||
       e.commandQueue.length || e.gatherTargetId !== undefined || e.dropOffTargetId !== undefined ||
       e.attackCooldownTicks || e.killCount || e.veteranRank || e.chargeDistMilli || e.chargeReady || e.bracing ||
       e.activeAbilityId || e.activeAbilityTicks || e.abilityCooldownTicks ||
@@ -599,6 +604,12 @@ export function projectRenderEntity(frame: RenderFrame, e: SimEntity, def: Entit
     rendered.landmarkBranchId = e.landmarkBranchId;
   }
   if (def.tags.includes('trade')) rendered.tradeCargoResource = e.tradeCargoResource ?? 'gold';
+  if (def.kind === 'unit' && (observer || (frame.viewer && isFriendly))) {
+    if (e.guardTargetId !== undefined) rendered.guardTargetId = e.guardTargetId;
+    if (e.tradeGoldCarried !== undefined) rendered.tradeGoldCarried = e.tradeGoldCarried;
+    if (e.tradeHomeMarketId !== undefined) rendered.tradeHomeMarketId = e.tradeHomeMarketId;
+    if (e.tradeRemoteMarketId !== undefined) rendered.tradeRemoteMarketId = e.tradeRemoteMarketId;
+  }
   if (e.resourceFelled) rendered.resourceFelled = true;
   if (def.wildlifeBehavior) rendered.wildlifeEnraged = e.wildlifeEnraged === true;
   if (def.tags.includes('villager')) rendered.villagerRole = e.villagerRole ?? 'idle';

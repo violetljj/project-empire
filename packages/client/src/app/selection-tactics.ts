@@ -1,7 +1,9 @@
 import {
   FogState, MILLI_TILE, PassabilityDomain, type ArmorClass, type EntityDef, type EntityRenderState,
-  type FormationType, type MapDocument, type RenderSnapshot, type TurretUpgradeDef, type WeaponDef,
+  type FormationType, type MapDocument, type PlayerHudState, type RenderSnapshot, type TurretUpgradeDef, type WeaponDef,
 } from '@empire/contracts';
+import type { ContentRegistry } from '@empire/data';
+import { computeArmorClassDamage } from '@empire/sim';
 import type { HudIconKey } from '../ui/svg-icons.js';
 
 const attackTypes = { melee: '近战', pierce: '穿刺', fire: '火焰' } as const;
@@ -24,6 +26,88 @@ function forceType(def: EntityDef): ForceType | undefined {
   if (def.tags.includes('cavalry') || def.tags.includes('camel')) return 'cavalry';
   if (def.tags.includes('archer') || def.tags.includes('ranged')) return 'archer';
   if (def.tags.includes('infantry')) return 'infantry';
+  return def.combat.weapons[0]!.projectileSpeedMilliPerTick > 0 ? 'archer' : 'infantry';
+}
+
+type DefLookup = (unit: EntityRenderState) => EntityDef | undefined;
+const roleLabels: Record<ForceType, string> = { infantry: '前排', archer: '远程', cavalry: '机动', siege: '攻城', ship: '舰船' };
+function fightingUnit(unit: EntityRenderState, ownerId: number): boolean {
+  return unit.ownerId === ownerId && unit.kind === 'unit' && unit.hp > 0 && unit.action !== 'dead';
+}
+
+export function armyComposition(units: readonly EntityRenderState[], ownerId: number, lookup: DefLookup): string {
+  const counts = { infantry: 0, archer: 0, cavalry: 0, siege: 0, ship: 0 };
+  let total = 0;
+  for (const unit of units) {
+    if (!fightingUnit(unit, ownerId)) continue;
+    const def = lookup(unit), role = def && forceType(def);
+    if (role) { counts[role]++; total++; }
+  }
+  if (total < 2) return '';
+  return (Object.keys(counts) as ForceType[]).filter(role => counts[role])
+    .map(role => roleLabels[role] + ' ' + counts[role]).join(' · ');
+}
+
+/** Compare the primary targeted strike with and without specialized armor classes on equal ground. */
+export function enemyCountersSelection(enemy: EntityDef, units: readonly EntityRenderState[], ownerId: number, lookup: DefLookup): boolean {
+  const weapon = enemy.combat?.weapons[0];
+  if (!weapon || enemy.kind !== 'unit' || !enemy.tags.includes('military')) return false;
+  const attack = weapon.damageByClass;
+  let soldiers = 0, exposed = 0;
+  for (const unit of units) {
+    if (!fightingUnit(unit, ownerId)) continue;
+    const def = lookup(unit), armor = def?.health?.armorByClass;
+    if (!def?.tags.includes('military') || !def.combat?.weapons.length || !armor) continue;
+    soldiers++;
+    if (unit.mountedOnWallId !== undefined && !weapon.projectileSpeedMilliPerTick) continue;
+    const physical = { melee: armor.melee ?? 0, pierce: armor.pierce ?? 0, fire: armor.fire ?? 0 };
+    const base = computeArmorClassDamage(attack, physical, 0, 0);
+    if (computeArmorClassDamage(attack, armor, 0, 0) * 2 >= base * 3) exposed++;
+  }
+  return exposed * 2 > soldiers;
+}
+
+export function shelterVacancy(entity: EntityRenderState, def: EntityDef, capacity = def.garrison?.capacity ?? 0) {
+  if (entity.kind !== 'building' || entity.hp <= 0 || entity.action === 'dead' || (entity.constructionProgress ?? 1) < 1 ||
+      !def.garrison?.allowedTags.includes('villager') || capacity <= 0) return;
+  const available = Math.max(0, capacity - (entity.garrisonCount ?? 0));
+  return { available, capacity, full: available === 0, label: `避难余量 ${available} / ${capacity}` };
+}
+
+interface PlayerDefinitions {
+  packIds: readonly string[]; owner: PlayerHudState; defs: Map<string, EntityDef>;
+}
+const visibleDefinitions = new WeakMap<ContentRegistry, Map<number, PlayerDefinitions>>();
+
+function sameModifiers(a: PlayerHudState, b: PlayerHudState): boolean {
+  if (a.civId !== b.civId || a.age !== b.age || a.economicPolicyId !== b.economicPolicyId || a.doctrineId !== b.doctrineId ||
+      a.researchedTechIds.length !== b.researchedTechIds.length) return false;
+  for (let i = 0; i < a.researchedTechIds.length; i++) {
+    if (a.researchedTechIds[i] !== b.researchedTechIds[i]) return false;
+  }
+  for (const age in a.chosenAgeBranches) if (a.chosenAgeBranches[age] !== b.chosenAgeBranches?.[age]) return false;
+  for (const age in b.chosenAgeBranches) if (a.chosenAgeBranches?.[age] === undefined) return false;
+  return true;
+}
+
+/** Selection and hover use the same visible age, policy, branch and research modifiers. */
+export function resolvedTacticalDef(unit: EntityRenderState, snapshot: Pick<RenderSnapshot,'players'>, registry: ContentRegistry) {
+  const owner = snapshot.players.find(p => p.playerId === unit.ownerId);
+  if (!owner || !registry.entities.has(unit.defId)) return registry.entities.get(unit.defId);
+  let players = visibleDefinitions.get(registry);
+  if (!players) visibleDefinitions.set(registry, players = new Map());
+  let view = players.get(owner.playerId);
+  if (!view || view.packIds !== registry.packIds || !sameModifiers(view.owner, owner)) {
+    view = { packIds: registry.packIds, owner: { ...owner, researchedTechIds: [...owner.researchedTechIds],
+      chosenAgeBranches: { ...owner.chosenAgeBranches } }, defs: new Map() };
+    players.set(owner.playerId, view);
+  }
+  const cached = view.defs.get(unit.defId);
+  if (cached) return cached;
+  const def = registry.resolveEntityDef(unit.defId, owner.civId, owner.age, new Set(owner.researchedTechIds),
+    new Set(Object.values(owner.chosenAgeBranches ?? {})), owner.economicPolicyId, owner.doctrineId);
+  view.defs.set(unit.defId, def);
+  return def;
 }
 
 export function counterBadge(def: EntityDef, target: ForceType, armorClass: ArmorClass = target): string | undefined {

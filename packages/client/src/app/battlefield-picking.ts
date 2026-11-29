@@ -3,7 +3,7 @@ import { Vector3 } from 'three';
 import { isTreeResource } from '../render/cultural-scenery.js';
 import type { WorldRenderer } from '../render/world-renderer.js';
 import {
-  BATTLEFIELD_CURSORS, resolveBattlefieldCursor, type BattlefieldCursorContext, type BattlefieldCursorKey,
+  BATTLEFIELD_CURSORS, resolveBattlefieldCursor, tacticalHover, type BattlefieldCursorContext, type BattlefieldCursorKey,
 } from '../ui/battlefield-cursors.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { seatCapacity } from '../ui/garrison-capacity.js';
@@ -137,8 +137,8 @@ function describeHit(ctx: BattlefieldCursorContext, hit: EntityRenderState, key:
       if (!ally) accentColor = '#d4bc86';
     }
   }
-  return { subtitle: (ally ? '盟友 · ' : '') + subtitle, accentColor,
-    cursor: key === 'attack' ? 'crosshair' : key === 'invalid' || key === 'default' ? 'default' : 'pointer' };
+  return tacticalHover(ctx, hit, key, { subtitle: (ally ? '盟友 · ' : '') + subtitle, accentColor,
+    cursor: key === 'attack' ? 'crosshair' : key === 'invalid' || key === 'default' ? 'default' : 'pointer' });
 }
 
 export function contextualHover(hit: EntityRenderState, selection: readonly EntityRenderState[],
