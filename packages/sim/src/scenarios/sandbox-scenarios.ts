@@ -7,6 +7,7 @@ import { EPIC_WAR_SIZE, epicWarOrders, layOutEpicWar } from '../sandbox.js';
 import type { MatchPlayerConfig, SimEntity } from '../types.js';
 import { evolutionPlayers, layOutEvolution, layOutDuel, startEvolution } from './evolution-and-duel.js';
 import { goldenTownOrders, layOutGoldenTown } from './golden-town.js';
+import { layOutMaterialCalib, materialCalibPlayers } from './material-calib.js';
 
 export const SANDBOX_SCENARIOS = [
   { id: 'civ_parade', name: '八文明大阅兵', description: '在同一片草坪上检阅八种阵营色、建筑和文明专属精锐。' },
@@ -19,6 +20,7 @@ export const SANDBOX_SCENARIOS = [
   { id: 'age_evolution', name: '时代跃迁与奇观阅兵场', description: '沿检阅道逐列比较四代城镇中心、升代地标、军备与八文明精锐。' },
   { id: 'm10a_duel', name: 'M10A 高级 AI 对决', description: '苍穹汗国与紫宸拜占庭两位宗师在平原商道上争夺驿站与富矿。' },
   { id: 'golden_town', name: '黄金中世纪城镇样板', description: '登上双重城垣，俯瞰磨坊麦田、往返石桥的商车与南门巡防队。' },
+  { id: 'material_calib', name: '基础材质校准场', description: '在同一片草坪与石坪上，对照石木、屋瓦、布篷、金属甲胄与树冠。' },
 ] as const;
 
 export type SandboxScenarioId = typeof SANDBOX_SCENARIOS[number]['id'];
@@ -253,7 +255,8 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
   const epicWar = scenarioId === 'epic_late_war';
   const playerCount = paradeMode ? Math.min(8, civIds.length) : watching || duel || epicWar || scenarioId === 'siege_battle' || scenarioId === 'naval_clash' ? 2 : 1;
   const seats = duel ? ['steppe_khanate', 'aurelian_empire'] : epicWar ? ['aurelian_empire', 'ironforge_guild'] : civIds.slice(0, playerCount);
-  const players: MatchPlayerConfig[] = scenarioId === 'age_evolution' ? evolutionPlayers(registry) : Array.from({ length: playerCount }, (_, playerId) => {
+  const players: MatchPlayerConfig[] = scenarioId === 'age_evolution' ? evolutionPlayers(registry) :
+    scenarioId === 'material_calib' ? materialCalibPlayers() : Array.from({ length: playerCount }, (_, playerId) => {
     const civ = registry.getCivilization(seats[playerId % seats.length]!);
     return { playerId, civId: civ.id, name: civ.displayName, team: paradeMode ? 0 : playerId, colorIndex: playerId,
       isAI: watching || duel, aiDifficulty: duel ? 'grandmaster' : watching ? (playerId === 0 ? 'grandmaster' : 'hard') : undefined };
@@ -276,6 +279,7 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
     case 'age_evolution': layOutEvolution(map, registry, players); break;
     case 'm10a_duel': layOutDuel(map); break;
     case 'golden_town': layOutGoldenTown(map); break;
+    case 'material_calib': layOutMaterialCalib(map); break;
   }
   const initialDebugFlags: DebugFlags = { instantBuild: false, revealMode: 'visible' };
   return {
@@ -298,6 +302,12 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
       else if (scenarioId === 'naval_clash') orders.push(...navalOrders(engine));
       else if (scenarioId === 'eco_stress') orders.push(...ecoOrders(engine));
       else if (scenarioId === 'golden_town') orders.push(...goldenTownOrders(engine));
+      else if (scenarioId === 'material_calib') orders.push(
+        { type: 'debug_set_age', playerId: 0, age: 'castle' },
+        // Neutral exhibits stay idle without claiming an allied-conquest victory.
+        { type: 'set_diplomacy', playerId: 0, targetPlayerId: 1, stance: 'neutral' },
+        { type: 'set_diplomacy', playerId: 1, targetPlayerId: 0, stance: 'neutral' },
+      );
       engine.step(orders);
     },
   };

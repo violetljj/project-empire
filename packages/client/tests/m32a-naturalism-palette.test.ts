@@ -11,6 +11,7 @@ import { FieldRings } from '../src/render/atmosphere-fx.js';
 import { FactionUnitRings } from '../src/render/faction-readability.js';
 import { meadowMaterial } from '../src/render/meadow-material.js';
 import { SelectionRings } from '../src/render/selection-rings.js';
+import { ReliefOutput, SsaoGradePass } from '../src/render/ssao-grade-pass.js';
 import { buildTerrainRig } from '../src/render/terrain-builder.js';
 import { turfPigments } from '../src/render/terrain-pigments.js';
 
@@ -30,12 +31,19 @@ it.each([true, false])('balances sunlight and ambient fill with baked sky availa
     const sky = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight)!;
     expect(bake).toHaveBeenCalledTimes(baked ? 1 : 0);
     expect(Boolean(scene.environment)).toBe(baked);
-    expect(scene.environmentIntensity).toBeCloseTo(.72);
-    expect(sky.intensity).toBeCloseTo(baked ? .48 : .92);
+    expect(scene.children.filter(o => o instanceof THREE.Light)).toHaveLength(3);
+    expect(scene.children.filter(o => o instanceof THREE.Light && o.castShadow)).toEqual([sun]);
+    expect(scene.environmentIntensity).toBeGreaterThan(.4);
+    expect(scene.environmentIntensity).toBeLessThan(.67);
+    expect(sky.intensity).toBeGreaterThan(baked ? .6 : .9);
+    expect(sky.intensity).toBeLessThan(baked ? .85 : 1.2);
     expect(sky.color.b).toBeGreaterThan(sky.color.r);
     expect(sky.groundColor.r).toBeGreaterThan(sky.groundColor.b);
-    expect(rim.intensity).toBeCloseTo(.18);
-    expect(sun.shadow.intensity).toBeCloseTo(.76);
+    expect(rim.intensity).toBeGreaterThan(0);
+    expect(rim.intensity).toBeLessThan(.16);
+    expect(sun.shadow.intensity).toBeGreaterThan(.77);
+    expect(sun.shadow.intensity).toBeLessThan(.92);
+    expect(sun.intensity).toBeGreaterThan(2 * sky.intensity);
     expect(sun.position.clone().normalize().y).toBeGreaterThan(.45);
     expect(sun.position.clone().normalize().y).toBeLessThan(.57);
     expect(sun.color.r).toBeGreaterThan(sun.color.b);
@@ -46,6 +54,30 @@ it.each([true, false])('balances sunlight and ambient fill with baked sky availa
     expect([sun.color, sky.color]).toEqual([winterSun, winterSky]);
     expect([sun.intensity, sky.intensity, rim.intensity]).toEqual(intensities);
   } finally { lighting.dispose(); }
+});
+
+it('grades the beauty buffer in the existing two high-quality draws or one relief draw', () => {
+  const camera = new THREE.OrthographicCamera(), focus = new THREE.Vector3(), fog = new THREE.DataTexture();
+  const hdr = new THREE.WebGLRenderTarget(2, 2), destination = new THREE.WebGLRenderTarget(2, 2);
+  const visible = { value: true };
+  const high = new SsaoGradePass(camera, focus, fog, { value: null }, visible);
+  const relief = new ReliefOutput(camera, focus, fog, visible);
+  const draws: THREE.ShaderMaterial[] = [];
+  const renderer = { autoClear: true, setRenderTarget() {},
+    render(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>) { draws.push(mesh.material); },
+  } as unknown as THREE.WebGLRenderer;
+  try {
+    high.render(renderer, destination, hdr);
+    expect(draws.map(m => m.name)).toEqual(['Contact AO', 'Battlefield grade']);
+    const grade = draws[1]!;
+    expect(grade.toneMapped).toBe(true);
+    expect(grade.uniforms.beauty!.value).toBe(hdr.texture);
+    expect(grade.uniforms.hasHalo!.value).toBe(false);
+    draws.length = 0;
+    relief.render(renderer, destination, hdr);
+    expect(draws).toEqual([relief.material]);
+    expect(relief.material.fragmentShader).toBe(grade.fragmentShader);
+  } finally { high.dispose(); relief.dispose(); hdr.dispose(); destination.dispose(); fog.dispose(); }
 });
 
 const size = 32;
@@ -121,16 +153,18 @@ function ground() {
   return buildTerrainRig(map);
 }
 
-it('softens shared leaf slots in sight and memory without changing bark, cutouts or shader identity', () => {
+it('softens shared leaves and bark in sight and memory while preserving cutouts and shader identity', () => {
   const vision = new THREE.DataTexture(), fog = new SceneryFog(vision, 1, 1, { value: false });
   const geometry = new THREE.BoxGeometry(), scene = new THREE.Scene();
   scene.environment = new THREE.Texture();
   const leaf = new THREE.MeshStandardMaterial({ name: 'Painted oak_tree foliage', roughness: .72, alphaTest: .5 });
   const needles = new THREE.MeshStandardMaterial({ name: 'Pine needles', roughness: .98, envMapIntensity: .32 });
   const bark = new THREE.MeshStandardMaterial({ name: 'PBR oak_tree', roughness: .76 });
+  const berryLeaf = new THREE.MeshStandardMaterial({ name: 'Painted berry_bush foliage', alphaTest: .5 });
+  const fruit = new THREE.MeshStandardMaterial({ name: 'PBR berry_bush' });
   const root = new THREE.Group(), model = new THREE.Group();
   model.userData.shaderWarmupKind = 'resource';
-  root.add(model.add(new THREE.Mesh(geometry, [leaf, needles, bark])));
+  root.add(model.add(new THREE.Mesh(geometry, [leaf, needles, bark, berryLeaf, fruit])));
   const subject = fog.track(model, 0);
   const slots = subject.parts[0]!.lit as THREE.MeshStandardMaterial[];
   const shared = slots[0]!, key = shared.customProgramCacheKey(), version = shared.version;
@@ -139,20 +173,96 @@ it('softens shared leaf slots in sight and memory without changing bark, cutouts
   try {
     for (const state of [FogState.VISIBLE, FogState.EXPLORED]) {
       fog.update(subject, Uint8Array.of(state));
-      const [canopy, pine, trunk] = subject.parts[0]!.mesh.material as THREE.MeshStandardMaterial[];
+      const [canopy, pine, trunk, berry, cluster] = subject.parts[0]!.mesh.material as THREE.MeshStandardMaterial[];
       expect(canopy!.roughness).toBe(.93);
       expect(canopy!.envMapIntensity).toBe(.45);
       expect(canopy!.envMap).toBe(scene.environment);
       expect(canopy!.alphaTest).toBe(.5);
       expect([pine!.roughness, pine!.envMapIntensity]).toEqual([.98, .32]);
-      expect([trunk!.roughness, trunk!.envMapIntensity, trunk!.envMap]).toEqual([.76, 1, null]);
+      expect(trunk!.roughness).toBeGreaterThanOrEqual(.85);
+      expect(berry!.alphaTest).toBe(.5);
+      expect(cluster!.envMap).toBeNull();
+      expect(new Set([canopy!, berry!, cluster!].map(material => material.customProgramCacheKey())).size).toBe(3);
+      for (const material of [canopy!, berry!, cluster!]) {
+        const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as THREE.WebGLProgramParametersWithUniforms;
+        material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+        expect(shader.fragmentShader).toContain('#include <alphatest_fragment>');
+        expect(shader.fragmentShader).toContain('gl_FragColor.rgb = fieldFog');
+        expect(shader.fragmentShader.includes('leafMidtone')).toBe(material !== cluster);
+        expect(shader.fragmentShader.includes('#define RE_Direct RE_Direct_Foliage')).toBe(material !== cluster);
+        expect(shader.fragmentShader.includes('vec3(.92, 1., .93)')).toBe(material === berry);
+      }
     }
     expect(slots[0]).toBe(shared);
     expect([shared.customProgramCacheKey(), shared.version]).toEqual([key, version]);
   } finally {
     surface.dispose(); fog.dispose(); vision.dispose(); scene.environment.dispose();
-    geometry.dispose(); leaf.dispose(); needles.dispose(); bark.dispose();
+    geometry.dispose(); leaf.dispose(); needles.dispose(); bark.dispose(); berryLeaf.dispose(); fruit.dispose();
   }
+});
+
+it('applies substrate floors after packed ORM sampling and preserves authored texture channels', () => {
+  const vision = new THREE.DataTexture(), fog = new SceneryFog(vision, 1, 1, { value: false });
+  const geometry = new THREE.BoxGeometry(), base = new THREE.Texture(), orm = new THREE.Texture(), normal = new THREE.Texture();
+  base.colorSpace = THREE.SRGBColorSpace;
+  // Shipped buildings and knights use a single atlas for multiple physical materials.
+  const cases = [
+    ['PBR stone_wall', .88], ['PBR palisade_wall', .85],
+    ['PBR house_west_europe_castle', .90], ['PBR town_center_west_europe_dark', .90],
+    ['PBR market_west_europe_feudal', .90], ['MAT_TEAM_COLOR', .90],
+    ['Painted oak_tree foliage', .93], ['Painted pine_tree foliage', .93], ['PBR knight', .90],
+  ] as const;
+  const source = cases.map(([name]) => new THREE.MeshStandardMaterial({ name, map: base, normalMap: normal,
+    roughness: .7, roughnessMap: orm, metalness: 1, metalnessMap: orm, normalScale: new THREE.Vector2(1, -1) }));
+  const subject = fog.track(new THREE.Group().add(new THREE.Mesh(geometry, source)), 0);
+  const surface = new ScenerySurface(subject);
+  try {
+    expect(subject.parts).toHaveLength(1);
+    for (const state of [FogState.VISIBLE, FogState.EXPLORED]) {
+      fog.update(subject, Uint8Array.of(state));
+      const calibrated = subject.parts[0]!.mesh.material as THREE.MeshStandardMaterial[];
+      for (const [i, [, floor]] of cases.entries()) {
+        const slot = calibrated[i]!;
+        expect(slot.map).toBe(base);
+        expect(slot.roughnessMap).toBe(orm);
+        expect(slot.metalnessMap).toBe(orm);
+        expect(slot.normalMap).toBe(normal);
+        expect(slot.map!.colorSpace).toBe(THREE.SRGBColorSpace);
+        expect(slot.roughnessMap!.colorSpace).toBe(THREE.NoColorSpace);
+        expect(slot.normalMap!.colorSpace).toBe(THREE.NoColorSpace);
+        expect(slot.normalScale.x).toBeGreaterThan(0);
+        expect(slot.normalScale.x).toBeLessThan(1);
+        expect(slot.normalScale.y).toBeCloseTo(-slot.normalScale.x);
+        const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as THREE.WebGLProgramParametersWithUniforms;
+        slot.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+        expect(shader.uniforms.uFieldRoughnessFloor?.value, slot.name).toBeGreaterThanOrEqual(floor);
+        const metalSample = shader.fragmentShader.indexOf('#include <metalnessmap_fragment>');
+        expect(metalSample).toBeGreaterThan(-1);
+        expect(shader.fragmentShader.slice(metalSample)).toContain('uFieldRoughnessFloor');
+      }
+      expect(new Set(calibrated.filter((_, i) => i !== 6 && i !== 7).map(slot => slot.customProgramCacheKey())).size).toBe(1);
+    }
+  } finally {
+    surface.dispose(); fog.dispose(); geometry.dispose();
+    for (const item of [...source, base, orm, normal, vision]) item.dispose();
+  }
+});
+
+it('retains a restrained forged reflection for steel beside matte leather with scalar PBR', () => {
+  const texture = new THREE.DataTexture(), fog = new SceneryFog(texture, 1, 1, { value: true });
+  const geometry = new THREE.BoxGeometry();
+  const iron = new THREE.MeshStandardMaterial({ name: 'Forged steel', metalness: .92, roughness: .29 });
+  const leather = new THREE.MeshStandardMaterial({ name: 'Dark leather', metalness: 0, roughness: .29 });
+  const subject = fog.track(new THREE.Group().add(new THREE.Mesh(geometry, [iron, leather])), 0);
+  try {
+    fog.update(subject, Uint8Array.of(FogState.VISIBLE));
+    const [metal, hide] = subject.parts[0]!.mesh.material as THREE.MeshStandardMaterial[];
+    expect(metal!.metalness).toBe(iron.metalness);
+    expect(metal!.roughness).toBeGreaterThan(.35);
+    expect(metal!.roughness).toBeLessThan(.6);
+    expect(hide!.roughness).toBeGreaterThanOrEqual(.85);
+    expect(metal!.customProgramCacheKey()).toBe(hide!.customProgramCacheKey());
+  } finally { fog.dispose(); texture.dispose(); geometry.dispose(); iron.dispose(); leather.dispose(); }
 });
 
 it('carries distinct dark moss and warm dry-grass pigments into both terrain quality paths and meadow blades', () => {

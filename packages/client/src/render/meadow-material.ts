@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FOG_GLSL, type TerrainRig } from './terrain-builder.js';
 import { fogPaletteUniforms } from './scene-palette.js';
-import { turfPigments } from './terrain-pigments.js';
+import { turfPaintGLSL } from './terrain-pigments.js';
 
 /** Matte leaves need the seasonal sky and sun colors, but no BRDF, IBL or shadow-map taps. */
 export function meadowMaterial(terrain: TerrainRig, time: THREE.IUniform<number>, width: number, height: number) {
@@ -32,6 +32,7 @@ export function meadowMaterial(terrain: TerrainRig, time: THREE.IUniform<number>
       #endif
       varying vec2 vGround;
       varying vec4 vLeaf;
+      ${turfPaintGLSL}
       void main() {
         vec2 root = instanceMatrix[3].xz;
         float gust = sin(dot(root,vec2(.58,.34)) - uTime*1.18)
@@ -54,15 +55,17 @@ export function meadowMaterial(terrain: TerrainRig, time: THREE.IUniform<number>
           light += .3183 * mix(hemisphereLights[i].groundColor,hemisphereLights[i].skyColor,
             .5 + .5*dot(n,hemisphereLights[i].direction));
         #endif
-        // Instance tint already carries the local biome and baked slope warmth.
-        float dry = smoothstep(.48,.90,aTint.r/max(.001,aTint.g)-.12*woodland);
-        vec3 ink = mix(vec3(${turfPigments.moss.join(',')}),vec3(${turfPigments.straw.join(',')}),dry);
-        vec3 leaf = mix(aTint.rgb,ink*(.40+3.65*dot(aTint.rgb,vec3(.2126,.7152,.0722))),.65);
-        vec3 rootTone = leaf * mix(vec3(.94,.96,.93),vec3(.83,.89,.85),woodland*.65);
-        vec3 tipTone = leaf*mix(vec3(1.06,1.11,1.04),vec3(1.18,1.14,1.01),dry);
-        vec3 pigment = mix(rootTone,tipTone,aTip) * (1.+aBladeVar);
-        pigment = mix(pigment,mix(vec3(.39,.36,.25),vec3(.41,.32,.14),dry),aBloom*aTint.a*.64);
-        pigment += leaf*vec3(.12,.11,.07)*aTip*(.75+.16*gust)*(1.-.5*woodland);
+        // aTint stores the terrain's interpolated slope warmth as a red/green pigment shift.
+        float warmth = smoothstep(.55,.83, aTint.r / max(.001,aTint.g));
+        vec3 leaf = turfPaint(aTint.rgb, warmth, woodland);
+        // At overview scale each tip covers a fraction of a pixel. Fold its contrast back
+        // into the clump while retaining the full silhouette and wind motion.
+        float closeView = smoothstep(.05,.15,projectionMatrix[1][1]);
+        vec3 tipTone = mix(vec3(1.03,1.06,1.),vec3(1.10,1.06,.96),warmth);
+        vec3 pigment = leaf * mix(vec3(.93,.96,.93),tipTone,aTip*(.52+.48*closeView))
+                       * (1.+aBladeVar*(.22+.50*closeView));
+        vec3 seedHead = mix(vec3(.30,.27,.17),vec3(.33,.25,.11),warmth);
+        pigment = mix(pigment,seedHead,aBloom*aTint.a*(.20+.34*closeView));
         float alpha = smoothstep(0.,.25,aTip)*(1.-.16*aTip)*smoothstep(.05,.34,bladeHeight);
         vLeaf = vec4(pigment*light,.94*alpha);
       }`,

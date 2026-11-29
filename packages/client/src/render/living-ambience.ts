@@ -131,16 +131,19 @@ function laneMaterial(vision: THREE.DataTexture): THREE.ShaderMaterial {
       }
       void main() {
         if (!known(ground,1)) discard;
-        float wear = noiseAt(ground*2.6);
-        float grit = noiseAt(ground*16.);
+        float drift = noiseAt(course*vec2(.66,.48));
+        float wear = noiseAt(ground*2.6 + (drift-.5)*1.8);
+        float grit = mix(noiseAt(ground*13.),.5,smoothstep(.18,.74,13.*max(fwidth(ground.x),fwidth(ground.y))));
         float edge = .5-abs(side);
-        float shoulder = smoothstep(.018,.24,edge+.23*(wear-.55)+.058*(grit-.5));
-        float cap = smoothstep(.02,.39,min(ends.x,ends.y)+.13*(wear-.5));
-        float alpha = shoulder*smoothstep(0.,.08,edge)*cap*(.66+.23*wear);
+        float shoulder = smoothstep(.035,.28,edge+.25*(wear-.55)+.18*(drift-.5));
+        float weeds = (1.-smoothstep(.06,.30,edge))*smoothstep(.48,.78,wear+.24*(grit-.5));
+        float cap = smoothstep(.0,.48,min(ends.x,ends.y)+.21*(wear-.5));
+        float alpha = shoulder*smoothstep(0.,.09,edge)*cap*(.83+.12*wear)*(1.-.78*weeds);
         if (alpha < .005) discard;
         // These are multipliers on the lit ground. Dry sand lifts the red channel
         // out of green turf while the soil grain and cast shadows stay visible.
-        vec3 mud = mix(vec3(1.10,.88,.71),vec3(1.66,1.17,.90),wear);
+        vec3 mud = mix(vec3(1.24,.83,.64),vec3(1.74,1.12,.80),wear);
+        float tread = 1.-smoothstep(.07,.26,abs(side-(drift-.5)*.17));
         vec3 pigment;
         if (mode < 3.5) {
           vec2 p = course*vec2(3.7,4.6) + vec2(.16,-.11)*(wear-.5);
@@ -154,7 +157,7 @@ function laneMaterial(vision: THREE.DataTexture): THREE.ShaderMaterial {
         } else {
           pigment = mix(mud,vec3(1.62,1.30,1.08),.55*smoothstep(.68,.87,grit));
         }
-        gl_FragColor = vec4(pigment*alpha,alpha);
+        gl_FragColor = vec4(pigment*(1.-.20*tread)*alpha,alpha);
       }`,
   });
 }
@@ -256,6 +259,8 @@ interface StreetSite {
   inner: boolean;
   endpoint: boolean;
   blocking: boolean;
+  gate: boolean;
+  yaw: number;
   ready: boolean;
   alive: boolean;
   halfX: number;
@@ -312,13 +317,15 @@ class TownStreets {
 
   track(node: TownNode, def?: EntityDef): void {
     const e = node.entity;
-    if (e.kind !== 'building' || def?.footprint.isGate) return;
+    if (e.kind !== 'building') return;
+    const gate = !!def?.footprint.isGate;
     const inner = innerTown.has(e.defId) || !!def?.tags.some(t => innerTown.has(t));
     const outer = outerTown.has(e.defId) || !!def?.tags.some(t => t === 'drop_off' || t === 'farm' || t === 'siege_production');
-    const endpoint = e.ownerId >= 0 && (inner || outer);
-    const blocking = def?.footprint.blocksMovement ?? true;
+    const endpoint = e.ownerId >= 0 && (inner || outer || gate);
+    // A walkable crop still owns its planted bed. Keep unrelated cart lanes out of the furrows.
+    const blocking = !gate && ((def?.footprint.blocksMovement ?? true) || e.defId === 'farm' || !!def?.tags.includes('farm'));
     if (!endpoint && !blocking) return;
-    this.sites.set(node.root, {node, inner, endpoint, blocking, ready:false, alive:false,
+    this.sites.set(node.root, {node, inner, endpoint, blocking, gate, yaw:node.model.rotation.y, ready:false, alive:false,
       halfX:(e.footprintTilesX ?? def?.footprint.tilesX ?? 1)/2,
       halfZ:(e.footprintTilesY ?? def?.footprint.tilesY ?? 1)/2});
     this.dirty = true;
@@ -331,7 +338,7 @@ class TownStreets {
     const towns = new Map<number,StreetSite[]>(), blockers = new Map<number,StreetSite[]>();
     for (const site of this.sites.values()) {
       const p = site.node.root.position;
-      if (site.ready) bucketSite(towns,cellKey(p.x,p.z),site);
+      if (site.ready && !site.gate) bucketSite(towns,cellKey(p.x,p.z),site);
       if (!site.blocking || !site.alive) continue;
       // Index the entire footprint, including hostile and unfinished buildings.
       for (let z=Math.floor((p.z-site.halfZ)/10); z<=Math.floor((p.z+site.halfZ)/10); z++)
@@ -339,7 +346,16 @@ class TownStreets {
           bucketSite(blockers,x+1024*z,site);
     }
     const edges = new Set<string>();
+    // Put threshold-to-road links first so the busy market can keep its apron at the batch cap.
     for (const site of this.sites.values()) if (site.ready) {
+      const id = site.node.entity.defId;
+      if (site.gate || id === 'house' || id === 'mill' || id === 'market') {
+        this.linkEntrance(site, 1, blockers);
+        if (site.gate) this.linkEntrance(site, -1, blockers);
+      }
+    }
+    for (const site of this.sites.values()) if (site.ready) {
+      if (site.gate) continue;
       const pos=site.node.root.position, owner=site.node.entity.ownerId, key=cellKey(pos.x,pos.z);
       const nearby: {site:StreetSite;d:number}[]=[];
       for (let dz=-1;dz<=1;dz++) for (let dx=-1;dx<=1;dx++) {
@@ -350,26 +366,56 @@ class TownStreets {
         }
       }
       nearby.sort((a,b)=>a.d-b.d || a.site.node.entity.id-b.site.node.entity.id);
-      for (const {site: other, d} of nearby.slice(0,2)) {
+      let linked = 0;
+      for (const {site: other, d} of nearby) {
         const a=site.node.entity.id,b=other.node.entity.id;
         const key=Math.min(a,b)+'/'+Math.max(a,b);
-        if (edges.has(key)) continue;
-        edges.add(key);
-        this.addRoute(site,other,Math.sqrt(d),blockers);
+        if (edges.has(key)) { if (++linked === 2) break; continue; }
+        if (this.addRoute(site,other,Math.sqrt(d),blockers)) {
+          edges.add(key);
+          if (++linked === 2) break;
+        }
       }
     }
     this.dirty=false;
   }
 
-  private addRoute(a: StreetSite, b: StreetSite, distance: number, blockers: ReadonlyMap<number,StreetSite[]>): void {
+  private linkEntrance(site: StreetSite, sign: number, blockers: ReadonlyMap<number, StreetSite[]>): void {
+    // The front of the Y-up buildings is local +Z. Keep the paved approach in front of the door.
+    const fx = sign*Math.sin(site.yaw), fz = sign*Math.cos(site.yaw);
+    const width = site.gate ? .92 : site.node.entity.defId === 'market' ? 1.58 : site.node.entity.defId === 'mill' ? 1.22 : .94;
+    const p = site.node.root.position;
+    const reach = Math.min(site.halfX/Math.abs(fx),site.halfZ/Math.abs(fz)) + .04;
+    const ax = p.x + reach*fx, az = p.z + reach*fz;
+    let bx = ax, bz = az, best = Infinity;
+    for (let z=Math.max(0,Math.floor(az-4)); z<=Math.min(this.map.height-1,Math.floor(az+4)); z++) {
+      for (let x=Math.max(0,Math.floor(ax-4)); x<=Math.min(this.map.width-1,Math.floor(ax+4)); x++) {
+        if (this.map.terrain[z*this.map.width+x] !== 'dirt') continue;
+        const dx = x+.5-ax, dz = z+.5-az, advance = dx*fx+dz*fz, sideways = dx*fz-dz*fx;
+        if (advance < .55 || Math.abs(sideways) > .65*advance || dx*dx+dz*dz > 16) continue;
+        const cost = dx*dx+dz*dz+2*sideways*sideways;
+        if (cost < best) { best=cost; bx=x+.5; bz=z+.5; }
+      }
+    }
+    if (best === Infinity) return;
+    const length=Math.hypot(bx-ax,bz-az);
+    this.layStrip(ax,az,(bx-ax)/length,(bz-az)/length,length,width,false,blockers,site);
+  }
+
+  private addRoute(a: StreetSite, b: StreetSite, distance: number, blockers: ReadonlyMap<number,StreetSite[]>): boolean {
     const from = a.node.root.position, to = b.node.root.position;
     const ux = (to.x-from.x)/distance, uz = (to.z-from.z)/distance;
-    const inner = a.inner && b.inner, width = inner ? .62 : .74, hw = width/2;
+    const inner = a.inner && b.inner, width = inner ? .91 : 1.08, hw = width/2;
     const margin = (s: StreetSite) => .06 + Math.min((s.halfX+hw*Math.abs(uz))/Math.abs(ux),
       (s.halfZ+hw*Math.abs(ux))/Math.abs(uz));
     const start = margin(a), length = distance-start-margin(b);
-    if (length < .35) return;
-    const ax = from.x+ux*start, az=from.z+uz*start, mx=ax+ux*length/2, mz=az+uz*length/2;
+    if (length < .35) return false;
+    return this.layStrip(from.x+ux*start,from.z+uz*start,ux,uz,length,width,inner,blockers,a,b);
+  }
+
+  private layStrip(ax:number, az:number, ux:number, uz:number, length:number, width:number, inner:boolean,
+    blockers: ReadonlyMap<number,StreetSite[]>, a:StreetSite, b?:StreetSite): boolean {
+    const hw=width/2, mx=ax+ux*length/2, mz=az+uz*length/2;
     const halfX=Math.abs(ux)*length/2+Math.abs(uz)*hw, halfZ=Math.abs(uz)*length/2+Math.abs(ux)*hw;
     // Separating-axis test of the entire paved strip against each footprint. Even a
     // corner between two terrain samples blocks the route.
@@ -380,7 +426,7 @@ class TownStreets {
           const dx=site.node.root.position.x-mx, dz=site.node.root.position.z-mz;
           if (Math.abs(dx)<=halfX+site.halfX && Math.abs(dz)<=halfZ+site.halfZ &&
               Math.abs(dx*ux+dz*uz)<=length/2+site.halfX*Math.abs(ux)+site.halfZ*Math.abs(uz) &&
-              Math.abs(dx*uz-dz*ux)<=hw+site.halfX*Math.abs(uz)+site.halfZ*Math.abs(ux)) return;
+              Math.abs(dx*uz-dz*ux)<=hw+site.halfX*Math.abs(uz)+site.halfZ*Math.abs(ux)) return false;
         }
       }
     }
@@ -394,13 +440,14 @@ class TownStreets {
     for (let i=0;i<count;i++) {
       const s=(i+.5)*depth, x=ax+ux*s, z=az+uz*s;
       const tile=this.map.terrain[Math.floor(z)*this.map.width+Math.floor(x)];
-      if (x<0||z<0||x>=this.map.width||z>=this.map.height||tile==='deep_water'||tile==='shallow_water') return;
+      if (x<0||z<0||x>=this.map.width||z>=this.map.height||tile==='deep_water'||tile==='shallow_water') return false;
       const far=crossSection((i+1)*depth);
       pieces.push({x,z,heights:[near[0],far[0],far[1],near[1]]});
       near=far;
     }
     this.routes.push({inner,width,length,angle:Math.atan2(ux,uz),pieces,
       bounds:new THREE.Sphere(new THREE.Vector3(mx,height(mx,mz),mz),length/2+1.4)});
+    return true;
   }
 
   frame(time:number, fog:Uint8Array, frustum:THREE.Frustum): void {
@@ -411,8 +458,9 @@ class TownStreets {
     for (const site of this.sites.values()) {
       const e=site.node.entity;
       const alive=e.action!=='dead' && e.hp>0, ready=site.endpoint && alive && (e.constructionProgress ?? 1)>=1;
-      if (alive!==site.alive || ready!==site.ready) {
-        site.alive=alive; site.ready=ready; this.dirty=true;
+      const yaw = site.node.model.rotation.y;
+      if (alive!==site.alive || ready!==site.ready || (ready && yaw!==site.yaw)) {
+        site.alive=alive; site.ready=ready; site.yaw=yaw; this.dirty=true;
       }
     }
     if (this.dirty) this.rebuild();

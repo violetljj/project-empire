@@ -288,7 +288,7 @@ function checkScenario(id: SandboxScenarioId, sim: SimEngine): void {
 
 describe('one-click sandbox scenarios', () => {
   it('lists each public scenario ID exactly once', () => {
-    expect(SANDBOX_SCENARIOS.map(s => s.id).sort()).toEqual([...scenarioIds, 'epic_late_war', 'golden_town'].sort());
+    expect(SANDBOX_SCENARIOS.map(s => s.id).sort()).toEqual([...scenarioIds, 'epic_late_war', 'golden_town', 'material_calib'].sort());
   });
 
   it.each(scenarioIds)('%s starts its advertised scenario and replays every tick from setup', id => {

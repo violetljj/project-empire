@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { groundBlend, groundTexture, biomePigment, plainWarmth } from './terrain-pigments.js';
+import { groundBlend, groundTexture, biomePigment, plainWarmth, turfPaintGLSL } from './terrain-pigments.js';
 import { configureLowGround } from './low-ground.js';
 import { buildMapSection, sectionPigment, sectionNormal, sectionUniforms } from './map-section.js';
 import { culturalPalette, groundPigments } from './cultural-palette.js';
@@ -137,8 +137,8 @@ function bakeLandform(map: MapDocument, groundAt: (x: number, z: number) => numb
       values[i] = Math.round(255 * THREE.MathUtils.smoothstep(shelter / 8, 0, .48));
       values[i+1] = Math.round(255 * THREE.MathUtils.smoothstep(convexity / 8, .015, .36));
       // Low-frequency warmth across open plains; the facing slope dominates on ridgelines.
-      const plain = .29 * (plainWarmth(x,z) - .5);
-      values[i+2] = Math.round(255 * THREE.MathUtils.smoothstep(sunSlope / 4 + plain, -.107, .107));
+      const plain = plainWarmth(x-17,z-29);
+      values[i+2] = Math.round(255 * THREE.MathUtils.smoothstep(plain + sunSlope * .84, .18, .82));
     }
   }
   // Woodland pigment stays in the soil after harvesting. Overlapping crowns darken the forest interior.
@@ -261,8 +261,8 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
       if (wet === 0 && high - low < 0.05 && x > 2 && x < w - 2 && z > 2 && z < h - 2) {
         const edgeFade = THREE.MathUtils.smoothstep(Math.min(x - 2, w - 2 - x, z - 2, h - 2 - z), 0, 4);
         const plazaKeep = 1 - THREE.MathUtils.clamp(wear * 1.25, 0, 1);
-        const wave = (plainWarmth(x * 0.62 + 13.4, z * 0.62 - 7.1) - 0.5) * 0.22;
-        roll = wave * edgeFade * plazaKeep;
+        const wave = (plainWarmth(x + 13.4, z - 7.1) - .5) * .52;
+        roll = wave * edgeFade * plazaKeep * (grass - snow) * .25;
       }
       positions.set([x, height + roll, z], i * 3);
       const pigment = 0.25 * worn;
@@ -381,7 +381,9 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           // Cloud cover and the slow UV warp span several tiles. Interpolate them
           // from the ground vertices so each covered pixel only shades fine detail.
           vec2 cloudUV = vGround*.064 + uTime*vec2(-.008,.004);
-          vFieldAir = vec3(fieldNoise(vGround*.172+4.1), fieldNoise(vGround*.14+2.1),
+          vec2 fold = vec2(land.b-.5, fieldNoise(vGround*.085+2.1)-.5);
+          vec2 patchUV = mat2(.92,.39,-.39,.92)*vGround + 3.6*fold;
+          vFieldAir = vec3(fieldNoise(patchUV*.14+4.1), fieldNoise(patchUV*.257+2.1),
                            .74*fieldNoise(cloudUV+5.)+.26*fieldNoise(cloudUV*2.37));
           vLandform = vec3(land.rg,position.y);
           vGrade = normal.xz / max(.01,normal.y);
@@ -398,6 +400,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         );
       if (isGround) {
         shader.uniforms.uTime = fieldTime;
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + turfPaintGLSL);
         if (groundMat.defines.EMPIRE_LOW_GROUND) {
           configureLowGround(shader, textures, textured);
           return;
@@ -421,7 +424,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             // Fade each frequency before its features shrink below a few screen pixels.
             float pixelSpan = length(fwidth(vGround));
             vec3 band = 1. - smoothstep(vec3(.18), vec3(.50), pixelSpan * vec3(5.,4.,1.2));
-            vec3 depth = band * vec3(.047*roadLip*(1.-snowCover), -.022*rockFace, .055*grassSlope);
+            vec3 depth = band * vec3(.027*roadLip*(1.-snowCover), -.022*rockFace, .042*grassSlope);
             normal = normalize(mix(normal, facet, .28*rockFace));
             vec3 acrossX = cross(surfaceY, normal), acrossY = cross(normal, surfaceX);
             float area = dot(surfaceX, acrossX);
@@ -432,7 +435,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             // The interpolated wet neighbour count extends damp, smoother soil just above the waterline.
             float damp = smoothstep(.018,.64, vCover.w*(.82+.35*chips));
             diffuseColor.rgb *= mix(vec3(1.), vec3(.69,.76,.74), damp);
-            roughnessFactor -= .28*damp + .095*soils.y + .03*cliff*(1.-bedding);
+            roughnessFactor = max(.94, roughnessFactor - .03*cliff*(1.-bedding)) - .28*damp;
             #ifdef EMPIRE_DUNES
               // Narrow crests and broad troughs catch the scene light across the prevailing wind.
               float phase = dot(vGround, vec2(12.6,-5.1)) + 1.7*relief.z + 1.15*sin(vGround.y*.79);
@@ -441,7 +444,6 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
               float rippleDepth = .025*vCover.z*(1. - smoothstep(.12,.32,pixelSpan*2.2));
               gradient += rippleDepth * (acrossX*dFdx(dune) + acrossY*dFdy(dune));
               diffuseColor.rgb *= mix(vec3(1.), vec3(1.12,1.015,.85), vCover.z);
-              roughnessFactor -= vCover.z*.12;
             #endif
             normal = normalize(abs(area)*normal - sign(area)*gradient);
             diffuseColor.rgb *= 1. + band.x*roadLip*(.16*chips-.095) + band.y*.042*rockFace*ribs;`)

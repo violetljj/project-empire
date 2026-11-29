@@ -17,7 +17,7 @@ function inks(swatches: Record<TerrainType, number>) {
   return { ground, chart };
 }
 
-const plain = inks({ grass: 0x6b7b44, meadow: 0x7c864b, dirt: 0x8f7553, rock: 0x777166,
+const plain = inks({ grass: 0x637344, meadow: 0x898951, dirt: 0x89704e, rock: 0x777166,
   sand: 0xc2aa7c, shallow_water: 0xb3a984, deep_water: 0x739087, snow: 0xd8e1e8 }).ground;
 const island = { ...plain, sand: new Color(0xe8d5ac), grass: new Color(0x738443),
   shallow_water: new Color(0xb4ceb5), deep_water: new Color(0x41748a) };
@@ -36,7 +36,7 @@ const cultures: Partial<Record<Biome, ReturnType<typeof inks>>> = {
     sand: 0xd6c6b7, snow: 0xeee8e9, shallow_water: 0xa3c7bd, deep_water: 0x558a99,
   }),
   european_valley: inks({
-    grass: 0x4b855c, meadow: 0x90a867, dirt: 0x9b866b, rock: 0xa4a9aa,
+    grass: 0x526f45, meadow: 0x8a9659, dirt: 0x967954, rock: 0xa4a9aa,
     sand: 0xcbc0a4, snow: 0xdde5ee, shallow_water: 0x75aab9, deep_water: 0x305e8a,
   }),
   desert_oasis: inks({
