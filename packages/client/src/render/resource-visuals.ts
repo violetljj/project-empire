@@ -7,6 +7,7 @@ import type { VfxSystem } from './vfx-system.js';
 import { isModelMesh } from '../assets/model-nodes.js';
 import { isTreeResource } from './cultural-scenery.js';
 import { markResourceShadowGeometry } from './shadow-geometry.js';
+import { StumpVisual } from './stump-batch.js';
 
 const treeLeaves: Record<string, number> = { oak_tree: 0x83994e, pine_tree: 0x2f855a, palm_tree: 0x768357,
   bamboo_grove: 0x819d51, sakura_tree: 0xffc7cf };
@@ -16,7 +17,6 @@ const fallDuration = .65;
 const woodColors = {
   log: [0x725337, 0xc5945e, 0xb57e4c],
   bamboo: [0x7b8d4f, 0xdac487, 0xa5ae72],
-  chip: [0x806041, 0xd8ad71, 0xb98755],
   stump: [0x765338, 0xc8915d, 0x674730],
   cane: [0x718449, 0xdbc891, 0x6e7042],
 } as const;
@@ -30,7 +30,7 @@ export function isBatchableResource(id: string): boolean {
   return isTreeResource(id) || mines.has(id) || id === 'berry_bush';
 }
 
-// Parts are shared for the battlefield lifetime, including stumps fading after their entity exits.
+// Parts are shared for the battlefield lifetime, including stumps after their entity exits.
 class ResourceArt {
   readonly chip = new THREE.IcosahedronGeometry(1, 0);
   private readonly timber = new THREE.CylinderGeometry(.91, 1, 1, 8);
@@ -232,7 +232,10 @@ export class ResourceVisual {
 
   sync(entity: EntityRenderState, visible: boolean, worker?: EntityRenderState): boolean {
     this.debris.visible = visible;
-    if (this.stump) this.stump.visible = visible;
+    if (this.stump) {
+      this.stump.visible = visible;
+      StumpVisual.track(this.stump)?.sync(visible);
+    }
     if (!visible) {
       this.seen = false;
       const settle = !this.isFelled && this.staticPose && this.shake > 0;
@@ -244,6 +247,7 @@ export class ResourceVisual {
       if (!this.isFelled || this.fallTime >= fallDuration) return false;
       this.fallTime = fallDuration;
       this.pose(1);
+      if (this.tree && this.step >= 1) this.buckLog();
       return true;
     }
     let changed = false;
@@ -269,6 +273,10 @@ export class ResourceVisual {
     const step = Math.min(steps,Math.floor((1-this.ratio)*steps+.00001));
     if (this.step === step) return changed;
     this.step = step;
+    if (this.tree && this.isFelled && this.fallTime >= fallDuration && step >= 1) {
+      this.buckLog();
+      return true;
+    }
     if (this.tiers.length) {
       const loss = (1-this.ratio) * (this.tree ? 3 : 1);
       const removed = Math.min(this.tiers.length, Math.floor(loss*this.tiers.length+.00001));
@@ -279,7 +287,6 @@ export class ResourceVisual {
       const berries = !this.tree;
       if (!this.tiers.length) for (const { mesh,full } of this.meshes)
         mesh.geometry = this.art.harvest(full, Math.min(4,step), berries);
-      if (this.tree && step >= 4) { this.buckLog(); return true; }
     } else if (mines.has(this.id)) {
       if (!this.tiers.length) {
         const y = this.floorY - this.size.y*.095*step;
@@ -303,9 +310,9 @@ export class ResourceVisual {
       if (this.isFelled) p.addScaledVector(this.direction, this.size.y*Math.max(.12,this.ratio*.68));
       p.y = this.heightAt(p.x,p.z)+.15;
       const leaf = treeLeaves[this.id] ?? 0x83994e;
-      if (this.id === 'palm_tree' && this.step < 4) this.vfx.spawnWorkBurst(p.x,p.y,p.z,'wood');
+      if (this.id === 'palm_tree' && !this.logPile && this.step < 4) this.vfx.spawnWorkBurst(p.x,p.y,p.z,'wood');
       else this.vfx.spawnBurst(p.x,p.y,p.z,0xa77842,3,.69,.39);
-      if (this.step < 4) {
+      if (!this.logPile && this.step < 4) {
         this.model.localToWorld(p.set(0,this.size.y*.64/this.model.scale.y,0));
         this.vfx.spawnBurst(p.x,p.y,p.z,this.id === 'palm_tree' ? 0x83994e : leaf,2,.48,.66);
       }
@@ -335,6 +342,7 @@ export class ResourceVisual {
       this.fallTime = Math.min(fallDuration,before+dt);
       this.pose(this.fallTime/fallDuration,recoil);
       if (before < fallDuration && this.fallTime === fallDuration) {
+        if (this.tree && this.step >= 1) this.buckLog();
         const {x,z} = this.root.position, reach = this.size.y*.70;
         const px = x+this.direction.x*reach, pz = z+this.direction.z*reach;
         this.vfx.spawnSmokePuff(px,this.heightAt(px,pz)+.07,pz,this.tree ? 'dust' : 'hoof');
@@ -389,11 +397,12 @@ export class ResourceVisual {
   }
   private createStump(): void {
     const bamboo = this.id === 'bamboo_grove';
-    this.stump = (bamboo ? null : this.assets.createPropVisual('prop_tree_stump')) ?? this.art.stump(bamboo);
+    this.stump = (bamboo ? null : this.assets.createPropVisual?.('prop_tree_stump')) ?? this.art.stump(bamboo);
     this.stump.rotation.y = this.phase;
     this.stump.scale.multiply(this.model.scale);
     this.stump.castShadow = false;
     this.root.add(this.stump);
+    StumpVisual.track(this.stump)?.sync(true);
   }
   detachStump(depleted = false): THREE.Object3D | null {
     if (!this.stump && depleted && this.tree) this.createStump();
@@ -407,7 +416,7 @@ export class ResourceVisual {
 
   private buckLog(): void {
     for (const {mesh} of this.meshes) mesh.visible = false;
-    const length = this.size.y*.86/8, {x,z} = this.direction;
+    const length = this.size.y*.86/11, {x,z} = this.direction;
     const bamboo = this.id === 'bamboo_grove';
     const parts: THREE.BufferGeometry[] = [], pose = new THREE.Object3D();
     for (let i=0; i<Math.max(1,12-this.step); i++) {
@@ -418,20 +427,13 @@ export class ResourceVisual {
       pose.quaternion.setFromUnitVectors(up,this.point.set(x*length,dy,z*length).normalize());
       parts.push(this.art.bakeTimber(bamboo ? woodColors.bamboo : woodColors.log, pose));
     }
-    for (let i=0; i<Math.min(6,this.step-3); i++) {
-      const side = .27+(i%3)*.076, along = .24+(i%2)*.026;
-      const px = x*along-z*side, pz = z*along+x*side;
-      pose.position.set(px,this.ground(px,pz)+.039+.065*Math.floor(i/3),pz);
-      pose.scale.set(.045,.255+.02*(i%2),.045);
-      pose.quaternion.setFromUnitVectors(up,this.direction);
-      parts.push(this.art.bakeTimber(woodColors.chip, pose));
-    }
     const geometry = mergeTimber(parts);
     if (this.logPile) {
       this.logPile.geometry.dispose();
       this.logPile.geometry = geometry;
     } else {
       this.logPile = this.art.timberMesh(geometry, true);
+      this.logPile.name = 'Bucked logs';
       this.debris.add(this.logPile);
     }
   }
@@ -493,7 +495,11 @@ export class ResourceVisual {
   }
   dispose(): void {
     this.logPile?.geometry.dispose();
-    this.stump?.removeFromParent(); this.debris.removeFromParent();
+    if (this.stump) {
+      StumpVisual.untrack(this.stump);
+      this.stump.removeFromParent();
+    }
+    this.debris.removeFromParent();
     for (const {mesh,full} of this.meshes) {
       if (this.id==='farm' && mesh.geometry !== full) mesh.geometry.dispose();
       mesh.geometry=full;

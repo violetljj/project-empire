@@ -3,6 +3,7 @@ import { FogState, type EntityRenderState } from '@empire/contracts';
 import type { BuildingLifecycleFx } from './building-lifecycle-fx.js';
 import type { FogSubject } from './scenery-fog.js';
 import type { SurfaceMaterialPool } from './surface-material-pool.js';
+import { StumpVisual } from './stump-batch.js';
 
 type SurfaceMaterial = THREE.Material & {
   color?: THREE.Color;
@@ -267,17 +268,32 @@ export class EntityDeathFx {
   }
 
   addStump(stump: THREE.Object3D, cleanup?: () => void): void {
-    const surface = new EntitySurface(stump, this.materials);
-    const ground = stump.position.y, fade = this.queueFade(surface);
+    const visual = StumpVisual.track(stump);
+    // Scene stumps sink through terrain. Preserve the fade path for detached FX callers.
+    const surface = !stump.parent ? new EntitySurface(stump, this.materials) : undefined;
+    const fade = surface ? this.queueFade(surface) : undefined;
+    const ground = stump.position.y;
+    const top = new THREE.Box3().setFromObject(stump).max.y;
+    const depth = Number.isFinite(top) ? Math.max(.05, top - ground + .04) : .5;
+    let visible: boolean | undefined;
     this.retiring.push({
       root: stump, age: 0, duration: 4, fade,
       animate: age => {
-        if (age <= 3) return;
-        const amount = THREE.MathUtils.smoothstep(age, 3, 4);
-        if (!fade || fade.ready?.()) surface.fade(1 - amount);
-        else stump.position.y = ground - amount * 0.5;
+        if (age > 3) {
+          const sink = THREE.MathUtils.smoothstep(age, 3, 4);
+          if (surface && (!fade || fade.ready?.())) surface.fade(1 - sink);
+          else stump.position.y = ground - sink * depth;
+        }
+        if (age < 4 && (stump.visible !== visible || (age > 3 && stump.visible))) {
+          visible = stump.visible;
+          visual?.sync(visible);
+        }
       },
-      cleanup: () => { surface.dispose(); cleanup?.(); },
+      cleanup: () => {
+        StumpVisual.untrack(stump);
+        surface?.dispose();
+        cleanup?.();
+      },
     });
   }
 
