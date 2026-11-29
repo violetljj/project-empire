@@ -98,6 +98,7 @@ export class MultiplayerSession {
 
   private updateRoom(msg: MatchEntry | Extract<ServerNetMessage, { type: 'room_state' }>): void {
     this.currentRoom = msg.room;
+    game.multiplayerAutopilotAllowed = Boolean(msg.room.config.allowAutopilot);
     if (msg.reconnectToken && msg.yourSeatIndex >= 0 && !this.ended) {
       this.reconnectToken = msg.reconnectToken;
       this.saveCredential(msg.yourSeatIndex);
@@ -126,6 +127,7 @@ export class MultiplayerSession {
   }
 
   private linkLost(reason: string, retryable = true): void {
+    game.multiplayerAutopilotAllowed = false;
     this.closeChatBar();
     if (!game.multiplayer) { this.lobby.error(reason, true); return; }
     if (this.ended || game.matchEnded) return;
@@ -373,6 +375,7 @@ export class MultiplayerSession {
   }
 
   matchEnded(): void {
+    game.multiplayerAutopilotAllowed = false;
     this.client.finishMatch();
     this.ended = true;
     if (this.retrying) {

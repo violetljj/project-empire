@@ -40,6 +40,13 @@ export class RoomLockstep {
   }
 
   start(): void {
+    if (this.state.config.autoShelterStart) {
+      for (const seat of this.initialSeats) {
+        if (seat.occupant === 'human') {
+          this.systemCommands.push({ type: 'toggle_auto_shelter', playerId: seat.seatIndex, enabled: true });
+        }
+      }
+    }
     for (let i = 0; i < LOCKSTEP_PIPELINE_DEPTH; i++) this.emitBundle([]);
     this.armDeadline();
   }
@@ -48,7 +55,9 @@ export class RoomLockstep {
     if (this.state.phase !== 'playing' || this.finished.has(seatIndex)) {
       return { code: 'wrong_phase', message: '此席位已结束对局。' };
     }
-    if (commands.some(command => command.type === 'set_player_autopilot' || command.type.startsWith('debug_'))) {
+    const seat = this.state.seats[seatIndex];
+    const canDelegate = this.state.config.allowAutopilot && seat?.connected && seat.occupant === 'human';
+    if (commands.some(command => command.type.startsWith('debug_') || (command.type === 'set_player_autopilot' && !canDelegate))) {
       return { code: 'forbidden', message: '联机席位不能提交系统指令。' };
     }
     if (turn < this.nextTurn || turn >= this.nextTurn + LOCKSTEP_PIPELINE_DEPTH) {
@@ -243,17 +252,18 @@ export class RoomLockstep {
       const inputs = this.submissions.get(this.nextTurn);
       if (!inputs || !humans.every(seat => inputs.has(seat.seatIndex))) break;
       this.adaptTicks(humans);
-      const systemCommandCount = this.systemCommands.length;
-      const commands = this.systemCommands.concat(humans.flatMap(seat => inputs.get(seat.seatIndex)!));
-      this.systemCommands = [];
+      const commands = humans.flatMap(seat => inputs.get(seat.seatIndex)!);
       this.submissions.delete(this.nextTurn);
       this.clearDeadline();
-      this.emitBundle(commands, systemCommandCount);
+      this.emitBundle(commands);
     }
     this.armDeadline();
   }
 
-  private emitBundle(commands: SimCommand[], systemCommandCount = 0): void {
+  private emitBundle(playerCommands: SimCommand[]): void {
+    const systemCommandCount = this.systemCommands.length;
+    const commands = systemCommandCount ? this.systemCommands.concat(playerCommands) : playerCommands;
+    this.systemCommands.length = 0;
     const bundle = { turn: this.nextTurn++, startTick: this.nextStartTick, ticks: this.ticks, commands, systemCommandCount };
     this.nextStartTick += this.ticks;
     this.bundles.push(bundle);

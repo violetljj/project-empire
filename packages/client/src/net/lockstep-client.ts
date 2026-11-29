@@ -21,6 +21,7 @@ export class LockstepClient {
   private heartbeat?: ReturnType<typeof setInterval>;
   private flushTimer?: ReturnType<typeof setTimeout>;
   private defaultTicks = 0;
+  private allowAutopilot = false;
   private effectiveTicks = 0;
   private depth = LOCKSTEP_PIPELINE_DEPTH;
   private speed = 1;
@@ -136,7 +137,8 @@ export class LockstepClient {
   }
 
   private isPlayerInput(command: SimCommand): boolean {
-    return command.playerId === this.localPlayerId && command.type !== 'set_player_autopilot' && !command.type.startsWith('debug_');
+    return command.playerId === this.localPlayerId && !command.type.startsWith('debug_') &&
+      (command.type !== 'set_player_autopilot' || this.allowAutopilot);
   }
 
   openingReady(): void {
@@ -221,6 +223,7 @@ export class LockstepClient {
   private beginMatch(room: NetRoomState): void {
     this.resetTurns();
     this.defaultTicks = this.effectiveTicks = room.config.turnTicks;
+    this.allowAutopilot = room.config.allowAutopilot;
     this.depth = room.pipelineDepth ?? LOCKSTEP_PIPELINE_DEPTH;
     this.nextSendTurn = this.depth;
     this.speed = room.speed ?? 1;
@@ -253,6 +256,7 @@ export class LockstepClient {
     clearTimeout(this.flushTimer);
     this.flushTimer = undefined;
     this.defaultTicks = this.effectiveTicks = 0;
+    this.allowAutopilot = false;
     this.nextBundle = this.nextSendTurn = 0;
     this.sendSlots.length = 0;
     this.pending = [];

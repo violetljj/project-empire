@@ -34,7 +34,7 @@
 }
 .advisor-toggle[aria-expanded=true] i { transform: rotate(225deg); margin-top: 2px; }
 #advisor-detail {
-  position: relative; width: 245px; max-width: 100%; max-height: min(29dvh, 185px);
+  position: relative; box-sizing: border-box; width: 245px; max-width: 100%; max-height: min(29dvh, 185px);
   padding: 9px 11px 8px; overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--line);
   background: linear-gradient(135deg, rgb(var(--gold-rgb) / .07), transparent 55%);
 }
@@ -47,6 +47,10 @@
   padding-inline-start: 8px; border-inline-start: 2px solid var(--gold-lo); overflow-wrap: anywhere;
 }
 #advisor-detail li + li { margin-top: 6px; color: var(--ivory-dim); border-color: var(--line); }
+#advisor-detail details { padding: 3px 6px; background: var(--folio-tile); }
+#advisor-detail summary { cursor: pointer; color: var(--gold-hi); font-weight: 600; }
+#advisor-detail details p { margin: 3px 0 0; }
+#advisor-guide .advisor-shortcut { color: var(--gold-hi); padding: 3px 0; text-decoration: underline; text-underline-offset: 2px; }
 .advisor-actions { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 8px; }
 #advisor-guide .advisor-actions button {
   padding: 3px 6px; border: 1px solid var(--line-strong); border-radius: 3px; color: var(--gold-hi); font-size: 11px;

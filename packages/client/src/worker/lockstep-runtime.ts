@@ -17,6 +17,7 @@ export class LockstepRuntime {
   private readonly legacyControlled = new Set<number>();
   private replayingHistory = false;
   private readonly serverHandoffs: boolean;
+  private readonly allowAutopilot: boolean;
   private readonly queue: LockstepTurnBundle[] = [];
   private readonly turnTicks: number;
   private nextEnqueueTurn = 0;
@@ -26,6 +27,7 @@ export class LockstepRuntime {
   constructor(room: NetRoomState, readonly localPlayerId: number, initialSeats?: NetSeatState[]) {
     const { config } = room;
     this.serverHandoffs = initialSeats !== undefined;
+    this.allowAutopilot = config.allowAutopilot;
     this.seats = [...(initialSeats ?? room.seats)].sort((a, b) => a.seatIndex - b.seatIndex);
     if (!this.seats.some(s => s.seatIndex === localPlayerId && s.occupant === 'human')) {
       throw new Error('联机对局缺少你的真人席位，请重新加入房间。');
@@ -70,6 +72,8 @@ export class LockstepRuntime {
   private openingCommands(bundle: RelayBundle): SimCommand[] {
     const commands = bundle.commands.filter((cmd, index) => {
       if (cmd.type !== 'set_player_autopilot') return !cmd.type.startsWith('debug_');
+      // The relay verifies seat ownership before broadcasting ordinary deputy orders to every peer.
+      if (this.allowAutopilot && this.seats.some(seat => seat.seatIndex === cmd.playerId && seat.occupant === 'human')) return true;
       if (bundle.systemCommandCount !== undefined) return index < bundle.systemCommandCount;
       // Legacy saved histories came directly from the relay before the prefix existed.
       // On the live channel, even legacy clients need a matching disconnect notification.

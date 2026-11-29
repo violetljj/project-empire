@@ -41,6 +41,8 @@ class GameState {
   localPlayerId = 0;
   network: LockstepClient | null = null;
   get multiplayer(): boolean { return this.network !== null; }
+  multiplayerAutopilotAllowed = false;
+  get autopilotAllowed(): boolean { return !this.multiplayer || this.multiplayerAutopilotAllowed; }
   worker: Worker | null = null;
   world: WorldRenderer | null = null;
   minimap: MinimapRenderer | null = null;

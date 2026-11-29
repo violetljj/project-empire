@@ -86,6 +86,35 @@ it('honours a negotiated depth of one', () => {
   expect(socket.turns()).toEqual([{ type: 'turn_commands', turn: 1, commands: [] }]);
 });
 
+it('sends deputy orders only for the local seat in an opted-in match, including after reconnect', () => {
+  const deputy = { type: 'set_player_autopilot', playerId: 1, enabled: true, mode: 'economy' } as const;
+  const otherSeat = { ...deputy, playerId: 0 };
+  start();
+  bundle(0);
+  expect(client.queueCommand(deputy)).toBe(false);
+  expect(client.sendTurnCommands(2, [deputy])).toBe(false);
+
+  const config = { ...room.config, allowAutopilot: true };
+  start({ config });
+  bundle(0);
+  expect(client.queueCommand(otherSeat)).toBe(false);
+  expect(client.sendTurnCommands(2, [otherSeat])).toBe(false);
+  expect(client.queueCommand(deputy)).toBe(true);
+  vi.advanceTimersByTime(stepMs);
+  expect(socket.turns()).toEqual([{ type: 'turn_commands', turn: 2, commands: [deputy] }]);
+
+  socket.deliver({ type: 'reconnect_snapshot', room: { ...room, config }, yourSeatIndex: 1, initialSeats: room.seats,
+    reconnectToken: 'saved-token', currentTurn: 2, bundles: [0, 1].map(turn => ({
+      turn, startTick: turn * config.turnTicks, ticks: config.turnTicks, commands: [],
+    })) });
+  client.openingReady();
+  const reclaim = { ...deputy, enabled: false };
+  expect(client.sendTurnCommands(2, [reclaim])).toBe(true);
+  expect(socket.turns().at(-1)).toEqual({ type: 'turn_commands', turn: 2, commands: [reclaim] });
+  start();
+  expect(client.queueCommand(deputy)).toBe(false);
+});
+
 it('freezes pending input on pause and resumes at the server speed with adaptive tick counts', () => {
   start({ pipelineDepth: 1 });
   bundle(0, 4);

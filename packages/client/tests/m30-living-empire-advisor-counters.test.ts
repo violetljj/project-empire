@@ -8,7 +8,7 @@ import { CombatJuice } from '../src/render/combat-juice.js';
 import { LivingAmbience } from '../src/render/living-ambience.js';
 import { setAmbientParticles } from '../src/render/sunlight-atmosphere.js';
 import type { TerrainRig } from '../src/render/terrain-builder.js';
-import { diagnoseEmpire } from '../src/ui/advisor-guide.js';
+import { AdvisorGuide, diagnoseEmpire } from '../src/ui/advisor-guide.js';
 import { createRoster } from '../src/worker/roster-builder.js';
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
@@ -71,6 +71,82 @@ it('reads anti-cavalry bonuses from the definition and ignores allied, hidden an
   expect(visibleEnemyForce(snapshot, registry.entities)).toBeUndefined();
 });
 
+function peacefulTown() {
+  const { snapshot, local } = fixture();
+  snapshot.entities = snapshot.entities.filter(e => e.ownerId === local.playerId);
+  local.age = 'feudal';
+  local.idleVillagerIds = [];
+  local.populationCap = 50;
+  local.resources = { wood: 200, food: 100, stone: 0, gold: 0 };
+  local.prosperityTier = 0;
+  const home = snapshot.entities.find(e => e.kind === 'building')!;
+  return { snapshot, local, home, advice: () => diagnoseEmpire(snapshot, local.playerId, registry) };
+}
+
+it('advances from trade to defense to a prosperous town as the player completes each milestone', () => {
+  const { snapshot, local, home, advice } = peacefulTown();
+  const getStage = () => advice().find(a => ['market','defense','town'].includes(a.kind));
+  const market = { ...home, id: 601, ownerId: 1, defId: 'market', constructionProgress: 1 };
+  snapshot.entities.push(market, { ...home, id: 603, defId: 'trade_waystation' });
+  const unbuilt = getStage();
+  expect(unbuilt?.kind).toBe('market');
+  market.ownerId = local.playerId;
+  market.constructionProgress = .4;
+  const construction = getStage();
+  expect(construction?.kind).toBe('market');
+  expect(construction?.text).not.toBe(unbuilt?.text);
+  market.constructionProgress = 1;
+  expect(getStage()?.kind).toBe('defense');
+  snapshot.entities.push({ ...home, id: 602, defId: 'barracks', constructionProgress: 1 });
+  expect(getStage()?.kind).toBe('town');
+  local.prosperityTier = 1;
+  expect(getStage()).toBeUndefined();
+  expect(diagnoseEmpire(snapshot, local.playerId, registry, 0).map(a => a.text).join('')).toMatch(/村落.*商镇/);
+});
+
+it('gives immediate housing, idle-worker and attack warnings priority over optional construction', () => {
+  const { snapshot, local, home, advice } = peacefulTown();
+  const kinds = () => advice().map(a => a.kind);
+  const hasMilestone = () => kinds().some(kind => ['market','defense','town'].includes(kind));
+  local.populationCap = local.population + 1;
+  expect(kinds()).toContain('population');
+  expect(hasMilestone()).toBe(false);
+  local.populationCap += 10;
+  local.idleVillagerIds = [501,502,503];
+  expect(kinds()).toContain('idle');
+  expect(hasMilestone()).toBe(false);
+  local.idleVillagerIds = [];
+  const alarm = { type: 'under_attack', tick: snapshot.tick, playerId: local.playerId,
+    entityId: home.id, x: home.x, y: home.y } as const;
+  snapshot.events = [alarm];
+  expect(kinds()).toContain('attack');
+  expect(hasMilestone()).toBe(false);
+  snapshot.events = [{ ...alarm, playerId: 1 }];
+  expect(kinds()).toContain('market');
+});
+
+it.each(['spearman','archer','knight','mangonel'])('recommends a partner for six %s units, including exactly 80%% of the army', defId => {
+  const { snapshot, local, advice } = peacefulTown();
+  const soldier = snapshot.entities.find(e => e.kind === 'unit')!;
+  snapshot.entities = snapshot.entities.filter(e => e.kind !== 'unit');
+  const troop = (id: number, unit = defId, ownerId = local.playerId) => ({ ...soldier, id, ownerId, defId: unit });
+  const composition = () => advice().find(a => a.kind === 'composition');
+  for (let i = 0; i < 5; i++) snapshot.entities.push(troop(701+i));
+  snapshot.entities.push(troop(710,defId,1), { ...troop(711), hp: 0, action: 'dead' });
+  expect(composition()).toBeUndefined();
+  snapshot.entities.push(troop(712));
+  expect(composition()?.text).toBeTruthy();
+  const partner = defId === 'archer' ? 'spearman' : 'archer';
+  snapshot.entities.push(troop(713), troop(714), troop(715, partner), troop(716, partner));
+  expect(composition()).toBeDefined(); // 8 / 10 living friendly troops
+  snapshot.entities.push(troop(717, partner));
+  expect(composition()).toBeUndefined(); // 8 / 11
+  const firstTroop = snapshot.entities.findIndex(e => e.kind === 'unit');
+  snapshot.entities.splice(firstTroop, Infinity, ...['archer','spearman','knight','mangonel','archer','spearman','knight','mangonel']
+    .map((unit, i) => troop(720 + i, unit)));
+  expect(composition()).toBeUndefined();
+});
+
 // Only the browser primitives exercised by the real command tiles and their focus tooltip.
 class Node extends EventTarget {
   readonly children: Node[] = [];
@@ -85,7 +161,8 @@ class Node extends EventTarget {
   getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   removeAttribute(k: string) { this.attrs.delete(k); }
   appendChild(n: Node) { this.children.push(n); return n; }
-  replaceChildren() { this.children.length = 0; }
+  append(...nodes: Node[]) { this.children.push(...nodes); }
+  replaceChildren(...nodes: Node[]) { this.children.splice(0, this.children.length, ...nodes); }
   querySelectorAll(selector: string) {
     return this.children.filter(n => n.tag === selector || n.className === selector.slice(1));
   }
@@ -93,6 +170,48 @@ class Node extends EventTarget {
     return this.innerHTML.includes('class="' + selector.slice(1) + '"') ? new Node('span') : null;
   }
 }
+
+it('enables both multiplayer advisor role buttons only when the room permits autopilot', () => {
+  class GuideElement extends Node {
+    disabled = false;
+    hidden = false;
+    readonly selectors = new Map<string, GuideElement>();
+    override querySelector(selector: string): GuideElement {
+      if (!this.selectors.has(selector)) this.selectors.set(selector, new GuideElement(selector));
+      return this.selectors.get(selector)!;
+    }
+  }
+  const root = new GuideElement('aside'), detail = root.querySelector('section');
+  const actions = ['shelter','military','economy'].map(action => {
+    const button = new GuideElement('button');
+    button.dataset.action = action;
+    detail.append(button);
+    return button;
+  });
+  const win = new EventTarget();
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('document', {
+    createElement: (tag: string) => tag === 'aside' ? root : new GuideElement(tag),
+    getElementById: (id: string) => root.querySelector('#' + id),
+    querySelector: (selector: string) => root.querySelector(selector),
+  });
+  const { snapshot } = peacefulTown();
+  const state = { ...game, multiplayer: true, autopilotAllowed: false, readOnly: false, matchEnded: false };
+  const guide = new AdvisorGuide(state as unknown as ConstructorParameters<typeof AdvisorGuide>[0], registry);
+  guide.sync(snapshot, true);
+  root.querySelector('button').dispatchEvent(new Event('click'));
+  expect(actions.map(button => button.disabled)).toEqual([false, true, true]);
+  state.autopilotAllowed = true;
+  guide.sync({ ...snapshot, tick: snapshot.tick + 100 }, true);
+  expect(actions.map(button => button.disabled)).toEqual([false, false, false]);
+  const sent: string[] = [];
+  win.addEventListener('empire:advisor-action', e => sent.push((e as CustomEvent<string>).detail));
+  for (const button of actions.slice(1)) {
+    expect(root.innerHTML).toContain(`data-action="${button.dataset.action}"`);
+    button.dispatchEvent(new Event('click'));
+  }
+  expect(sent).toEqual(['military','economy']);
+});
 
 it('marks the live barracks recruit, puts plain-language tactics above stats and clears the mark without reselecting', async () => {
   const nodes = new Map<string,Node>();

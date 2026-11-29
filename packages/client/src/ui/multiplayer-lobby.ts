@@ -39,6 +39,7 @@ const labels = {
   startingAge: '起始时代', startingResourcesMode: '起始资源', revealMode: '地图探索',
   maxPopulationCap: '人口上限', treatyMinutes: '停战期', seed: '地图种子',
   seasonsEnabled: '动态四季', diplomacyLocked: '锁定外交',
+  allowAutopilot: '允许分工托管（副官）', autoShelterStart: '开局自动避难',
   lockTeams: '房主分配队伍', adaptiveSync: '自适应延迟同步', reconnectGraceSec: '断线等待宽限',
 } satisfies Partial<Record<keyof NetRoomConfig, string>>;
 type Rule = keyof typeof labels;
