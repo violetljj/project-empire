@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { ModelAssetEntry } from '@empire/contracts';
 import { isModelMesh } from '../assets/model-nodes.js';
-import { markShadowGeometry, shadowCasterGeometry } from './shadow-geometry.js';
+import { isLiveOnlyShadowDetail, markShadowGeometry, shadowCasterGeometry } from './shadow-geometry.js';
 export { shadowCasterGeometry } from './shadow-geometry.js';
 
 let shadowPass = false;
@@ -163,6 +163,10 @@ export function installShadowProxy(root: THREE.Group, entry: Pick<ModelAssetEntr
   const groundDetail = key === 'farm' || key === 'prop_flowers_grass' || key === 'prop_tree_stump' ||
     key === 'shore_fish' || key === 'deep_fish' || key.startsWith('prop_carry_');
   if (groundDetail) { root.traverse(mesh => { mesh.castShadow = false; }); return; }
+  if (isLiveOnlyShadowDetail(key)) {
+    root.traverse(part => { if (isModelMesh(part)) part.userData.liveOnlySunCaster = true; });
+    return;
+  }
   const building = entry.category.startsWith('building_') && !key.startsWith('prop_');
   const natural = /(?:_tree|_mine|_grove|_bush)$/.test(key) || key === 'sacred_site';
   if (!building && !natural && !key.startsWith('prop_')) return;

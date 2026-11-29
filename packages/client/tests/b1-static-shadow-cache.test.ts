@@ -120,10 +120,12 @@ it('draws a new building and a moving gate live, then promotes only after a quie
     expect(f.paint(1049)).toEqual([-3, 2]);
     expect(f.cache.getStats().rebuilds).toBe(1);
     f.paint(1050);
+    expect(f.cache.getStats().rebuilds).toBe(1);
+    f.paint(4050);
     expect(f.cache.getStats()).toMatchObject({ rebuilds: 2, lastReason: 'caster-settled' });
     gate.root.position.x = 1;
     gate.root.invalidateMatrix();
-    expect(f.paint(1100)).toEqual([-3, 1]);
+    expect(f.paint(4100)).toEqual([-3, 1]);
     expect(f.cache.getStats()).toMatchObject({ rebuilds: 3, lastReason: 'caster-changed' });
   } finally { f.dispose(); }
 });
@@ -136,21 +138,25 @@ it('clears felled trees and fogged or destroyed buildings and rebakes a shifted 
     f.paint(0);
     f.paint(500);
     tree.mesh.castShadow = false;
-    expect(f.paint(620)).toEqual([0, 2]);
+    f.paint(620);
+    expect(f.cache.getStats().rebuilds).toBe(1);
+    expect(f.paint(1620)).toEqual([0, 2]);
     expect(f.cache.getStats()).toMatchObject({ rebuilds: 2, lastReason: 'caster-removed' });
     house.fog.state = FogState.EXPLORED;
-    expect(f.paint(740)).toEqual([0]);
+    expect(f.paint(1740)).toEqual([0]);
     expect(f.cache.getStats().rebuilds).toBe(3);
     house.fog.state = FogState.VISIBLE;
-    expect(f.paint(860)).toEqual([0, 2]);
-    expect(f.cache.getStats().rebuilds).toBe(4);
+    expect(f.paint(1860)).toEqual([0, 2]);
+    expect(f.paint(4860)).toEqual([0, 2]);
+    expect(f.cache.getStats()).toMatchObject({ rebuilds: 4, lastReason: 'caster-settled' });
     house.root.visible = false;
     house.root.removeFromParent();
-    expect(f.paint(1020, false)).toEqual([0]);
+    f.paint(5020, false);
+    expect(f.paint(6020, false)).toEqual([0]);
     expect(f.cache.getStats().rebuilds).toBe(5);
     // The camera pan crosses its guard band and moves the light with it.
     f.sun.position.x = f.sun.target.position.x = 1;
-    expect(f.paint(1100)).toEqual([0]);
+    expect(f.paint(6100)).toEqual([0]);
     expect(f.cache.getStats()).toMatchObject({ rebuilds: 6, lastReason: 'projection' });
   } finally { f.dispose(); }
 });
