@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isFoliageMaterialName } from '../assets/foliage-material.js';
 import { isModelMesh } from '../assets/model-nodes.js';
 import { FogState } from '@empire/contracts';
 import { FOG_GLSL } from './fog-shader.js';
@@ -6,6 +7,30 @@ import { fogPaletteUniforms } from './scene-palette.js';
 import { swatchBases } from './entity-variety.js';
 
 type Slot = THREE.Material | THREE.Material[];
+
+// Buildings and soldiers often use one painted atlas for several substrates.
+// The packed metal channel decides which individual pixels can retain a forged highlight.
+function fieldFinish(material: THREE.MeshStandardMaterial, foliage: boolean): number {
+  const name = material.name;
+  const glass = /window|glass/i.test(name);
+  if (glass) return 0;
+  const wood = /wood|timber|palisade|bark|oak_tree|pine_tree|palm_tree/i.test(name);
+  const stone = /stone|granite|limestone|masonry|slate|roof.?tile/i.test(name);
+  const floor = foliage ? .93 : stone ? .88 : wood ? .85 : .90;
+  if (material.normalMap) {
+    const cap = foliage ? .26 : stone ? .44 : wood ? .60 : .52;
+    const scale = material.normalScale;
+    const peak = Math.max(Math.abs(scale.x), Math.abs(scale.y));
+    if (peak > cap) scale.multiplyScalar(cap / peak);
+  }
+  // Unmapped factors reach the GPU directly. A packed atlas needs the same
+  // floor applied after the green roughness and blue metalness samples instead.
+  if (!material.metalnessMap) {
+    const metal = THREE.MathUtils.smoothstep(material.metalness, .22, .72);
+    material.roughness = Math.max(material.roughness, THREE.MathUtils.lerp(floor, .42, metal));
+  }
+  return floor;
+}
 
 interface FogMaterials {
   lit: Slot;
@@ -135,13 +160,18 @@ export class SceneryFog {
     const swatch = swatchBases.get(mat);
     if (swatch) swatchBases.set(material, swatch);
     material.onBeforeRender = source.onBeforeRender;
-    const key = source.customProgramCacheKey() + '/empire-scenery-fog';
+    const foliage = source instanceof THREE.MeshStandardMaterial && isFoliageMaterialName(source.name);
+    const roughnessFloor = material instanceof THREE.MeshStandardMaterial ? fieldFinish(material, foliage) : 0;
+    const berryLeaves = foliage && /berry_bush/i.test(source.name);
+    const surfaceKey = berryLeaves ? '/berry-leaves' : foliage ? '/foliage' : '';
+    const key = source.customProgramCacheKey() + '/empire-scenery-fog' + surfaceKey;
     material.customProgramCacheKey = () => key;
     material.onBeforeCompile = (shader, renderer) => {
       source.onBeforeCompile(shader, renderer);
       shader.uniforms.uFogTex = { value: this.texture };
       shader.uniforms.uTileSize = { value: this.tileSize };
       shader.uniforms.uVisibilityLimit = { value: remembered ? 0 : 1 };
+      shader.uniforms.uFieldRoughnessFloor = { value: roughnessFloor };
       shader.uniforms.fullyVisible = this.fullyVisible;
       Object.assign(shader.uniforms, fogPaletteUniforms);
       shader.vertexShader = shader.vertexShader
@@ -155,18 +185,10 @@ export class SceneryFog {
           vGround = worldPt.xz;
           vWorldPos = worldPt;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${FOG_GLSL}\nvarying vec3 vWorldPos;\nuniform float uVisibilityLimit; uniform bool fullyVisible;`)
-        .replace('#include <color_fragment>', `#include <color_fragment>
-          // Subtle world-space patina & micro-grit breakup eliminates uniform "dry clay CG" flat surfaces.
-          float patBroad = fieldNoise(vWorldPos.xz * 1.35 + vWorldPos.y * .9);
-          float patFine = fieldNoise(vWorldPos.xz * 6.8 - vWorldPos.y * 4.7);
-          float patina = (patBroad - .5) * .09 + (patFine - .5) * .055;
-          diffuseColor.rgb *= 1. + patina;`)
-        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          // Realistic micro-roughness breakup + lifting over-chalky 0.88+ stone/wood into tactile specular range.
-          float gritR = fieldNoise(vWorldPos.xz * 5.4 + vWorldPos.y * 3.8);
-          float dielectricLift = smoothstep(.62, .94, roughnessFactor) * .11;
-          roughnessFactor = clamp(roughnessFactor - dielectricLift + (gritR - .5) * .13, .14, .92);`)
+        .replace('#include <common>', `#include <common>\n${FOG_GLSL}\nvarying vec3 vWorldPos;\nuniform float uVisibilityLimit, uFieldRoughnessFloor; uniform bool fullyVisible;`)
+        .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+          float metalFinish = smoothstep(.22, .72, metalnessFactor);
+          roughnessFactor = max(roughnessFactor, mix(uFieldRoughnessFloor, min(.42, uFieldRoughnessFloor), metalFinish));`)
         .replace('#include <fog_fragment>', `#include <fog_fragment>
           vec4 tileFog = fullyVisible ? vec4(1.) : texture2D(uFogTex, (floor(vGround) + .5) * uTileSize);
           if (tileFog.g < .1) discard;
@@ -180,6 +202,34 @@ export class SceneryFog {
             if (vis.x < .04) discard;
             gl_FragColor.rgb = fieldFog(gl_FragColor.rgb, vis, uVisibilityLimit);
           }`);
+
+      shader.fragmentShader = foliage ? shader.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          // Temper the baked paper highlights and dark flecks without fading the pigment or mask.
+          float leafLuma = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722));
+          float leafMidtone = mix(leafLuma, .18, .44);
+          diffuseColor.rgb *= clamp(leafMidtone / max(leafLuma, .01), .65, 1.55);
+          ${berryLeaves ? 'diffuseColor.rgb *= vec3(.92, 1., .93);' : ''}`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          normal = normalize(mix(normal, viewMatrix[1].xyz, .15));`)
+        .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>
+          // Thin leaves scatter some backlight. The light colour already includes field shadows.
+          void RE_Direct_Foliage(const in IncidentLight light, const in vec3 position,
+              const in vec3 normal, const in vec3 viewDir, const in vec3 coatNormal,
+              const in PhysicalMaterial surface, inout ReflectedLight reflected) {
+            float incidence = dot(normal, light.direction);
+            float diffuse = .70 * max(incidence, 0.) + .17 * (1. + incidence);
+            vec3 transmitted = vec3(.88, 1., .72) * (.18 * max(-incidence, 0.));
+            reflected.directDiffuse += light.color * BRDF_Lambert(surface.diffuseColor) * (vec3(diffuse) + transmitted);
+          }
+          #undef RE_Direct
+          #define RE_Direct RE_Direct_Foliage`)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          reflectedLight.indirectSpecular *= .28;`) : shader.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          // Let the atlas describe grain and mortar; retain only broad weathering here.
+          float patBroad = fieldNoise(vWorldPos.xz * 1.35 + vWorldPos.y * .9);
+          diffuseColor.rgb *= 1. + (patBroad - .5) * .07;`);
     };
     cache.set(source, material);
     return material;

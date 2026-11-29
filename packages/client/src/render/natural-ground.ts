@@ -29,14 +29,20 @@ function litterAtlas(): THREE.DataTexture {
     for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
       const dx = (x+.5)/cell*2-1, dy = (y+.5)/cell*2-1;
       const a = Math.atan2(dy,dx), radius = Math.hypot(dx,dy);
-      const boundary = .81 + .083*Math.sin(a*3+phases[0]!) + .045*Math.cos(a*5+phases[1]!) + .029*Math.sin(a*9+phases[2]!);
+      const drift = dx*dipX + dy*dipY, cross = dy*dipX - dx*dipY;
+      const tongue = Math.sin(8*cross+2.7*drift+phases[2]!);
+      const boundary = .77 + .13*Math.sin(a*3+phases[0]!) + .09*Math.cos(a*5+phases[1]!) + .055*tongue;
       const extent = gravel ? Math.min(.99,boundary+.075) : boundary;
-      const edge = 1-THREE.MathUtils.smoothstep(radius,extent-.44,extent);
+      const edge = 1-THREE.MathUtils.smoothstep(radius,extent-.52,extent);
       const core = Math.exp(-radius*radius/(gravel ? .16 : .055));
       const i = base+4*(y*size+x), crumb = .030*Math.sin(x*.17+y*.11+phases[2]!)*Math.sin(y*.21);
       // Broken shale ledges feather into powdered stone and rusty earth at the toe.
       // Bake this into the mineral cells so distant mips keep the broad strata.
       let relief = crumb;
+      if (!gravel) {
+        // Parted leaf litter exposes the moss bed in windward streaks instead of a round brown pad.
+        relief += .13 * (.55*tongue+.45*Math.sin(4*drift-cross+phases[0]!));
+      }
       if (gravel) {
         const along = dx*dipX + dy*dipY, across = dy*dipX - dx*dipY;
         const fold = Math.sin(across*6 + phases[0]!) + .45*Math.sin(across*13 + along*4);

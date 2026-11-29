@@ -7,7 +7,7 @@ import { visibleEnemyForce, describeUnitRole, counterBadge } from '../src/app/se
 import { CombatJuice } from '../src/render/combat-juice.js';
 import { LivingAmbience } from '../src/render/living-ambience.js';
 import { setAmbientParticles } from '../src/render/sunlight-atmosphere.js';
-import type { TerrainRig } from '../src/render/terrain-builder.js';
+import { buildTerrainRig, type TerrainRig } from '../src/render/terrain-builder.js';
 import { AdvisorGuide, diagnoseEmpire } from '../src/ui/advisor-guide.js';
 import { createRoster } from '../src/worker/roster-builder.js';
 
@@ -324,6 +324,43 @@ it('rejects a road crossed by a wall or grazed by a barracks foundation, and all
     ambient.untrack(barracks);
     expect(draw(4)).toBe(openRoad);
   } finally { ambient.dispose(); fogTexture.dispose(); }
+});
+
+it('connects the market threshold to worn soil only on the street-facing side', () => {
+  const { map, snapshot } = fixture();
+  map.terrain[16 * map.width + 12] = 'dirt';
+  const terrain = buildTerrainRig(map), scene = new THREE.Scene();
+  const ambient = new LivingAmbience(scene, map, terrain);
+  const root = new THREE.Group(), model = new THREE.Group();
+  root.position.set(12.5, 0, 11.5); root.add(model);
+  const def = registry.getEntity('market');
+  const entity = { ...snapshot.entities.find(e => e.kind === 'building')!, defId: 'market',
+    x: 12500, y: 11500, footprintTilesX: def.footprint.tilesX, footprintTilesY: def.footprint.tilesY };
+  ambient.track({ entity, root, model, modelHeight: 2, inView: true }, def);
+  const lanes = scene.getObjectByName('townLanes') as THREE.InstancedMesh;
+  try {
+    ambient.frame(0, snapshot.fogGrid, new THREE.Frustum());
+    expect(lanes.count).toBeGreaterThan(0);
+    const segment = new THREE.Matrix4();
+    for (let i = 0; i < lanes.count; i++) {
+      lanes.getMatrixAt(i, segment);
+      expect(segment.elements[14]).toBeGreaterThan(root.position.z + def.footprint.tilesY / 2);
+    }
+    model.rotation.y = Math.PI;
+    ambient.frame(1, snapshot.fogGrid, new THREE.Frustum());
+    expect(lanes.count).toBe(0);
+  } finally { ambient.dispose(); terrain.dispose(); }
+});
+
+it('bakes broad warm and shaded ground on open plains while keeping the starting hall level', () => {
+  const { map } = fixture(), rig = buildTerrainRig(map);
+  try {
+    const field = rig.terrainMesh.geometry.getAttribute('aLandform');
+    const warmth = Array.from({length: field.count}, (_, i) => field.getZ(i));
+    expect(Math.max(...warmth) - Math.min(...warmth)).toBeGreaterThan(.60);
+    expect(rig.getHeightAtWorld(8.5,8.5)).toBeCloseTo(0);
+    expect(rig.terrainMesh.material.roughness).toBeGreaterThanOrEqual(.94);
+  } finally { rig.dispose(); }
 });
 
 it('notifies once for repeated visible counter-hits on friendly units and stays quiet for hits on enemies', () => {

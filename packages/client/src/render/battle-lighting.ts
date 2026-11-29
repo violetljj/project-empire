@@ -42,11 +42,12 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
         vec3 ground = mix(vec3(.11,.10,.065), vec3(.34,.28,.17), smoothstep(-.9,-.06,dir.y));
         sky = mix(ground, sky, smoothstep(-.14,.02,dir.y));
 
-        // A softer disc supplies a small warm catchlight above the diffuse sky.
+        // The shadow-casting sun already supplies the direct specular lobe. Keep
+        // its reflected disc broad and dim enough for a hammered edge to read.
         float sun = max(mu, 0.);
         sky += vec3(.64,.52,.36) * pow(sun, 16.);
-        sky += vec3(1.45,1.18,.82) * pow(sun, 96.);
-        sky += vec3(4.4,3.8,2.8) * smoothstep(.996, .9996, sun);
+        sky += vec3(1.06,.92,.70) * pow(sun, 96.);
+        sky += vec3(2.36,2.06,1.58) * smoothstep(.996, .9996, sun);
         // Subtle cool opposite-sky rim band keeps shaded armor bevels legible.
         float antiSun = max(-mu, 0.);
         sky += vec3(.17,.24,.32) * pow(antiSun, 4.) * smoothstep(.05, .45, height);
@@ -65,7 +66,7 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
 }
 
 export class BattleLighting {
-  private readonly sun = new THREE.DirectionalLight(BATTLE_SUN_COLOR, 3.1);
+  private readonly sun = new THREE.DirectionalLight(BATTLE_SUN_COLOR, 2.85);
   private readonly sky: THREE.HemisphereLight;
   private readonly sunAxis = BATTLE_SUN_OFFSET.clone().normalize();
   private readonly right = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, this.sunAxis).normalize();
@@ -107,9 +108,9 @@ export class BattleLighting {
     installSoftShadowFilter();
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
-    scene.environmentIntensity = 0.72;
-    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, daylightPalette.earth, this.environment ? 0.48 : 0.92);
-    const rim = new THREE.DirectionalLight(daylightPalette.rim, 0.18);
+    scene.environmentIntensity = 0.56;
+    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, daylightPalette.earth, this.environment ? 0.72 : 1.04);
+    const rim = new THREE.DirectionalLight(daylightPalette.rim, 0.12);
     rim.position.set(30, 22, -38);
     this.sun.position.copy(BATTLE_SUN_OFFSET);
     this.sun.castShadow = true;
@@ -122,7 +123,7 @@ export class BattleLighting {
     const resolution = Math.min(2048, renderer.capabilities.maxTextureSize);
     this.sun.shadow.mapSize.set(resolution, resolution);
     this.sun.shadow.bias = -0.00011;
-    this.sun.shadow.intensity = 0.76;
+    this.sun.shadow.intensity = 0.82;
     this.sun.shadow.radius = 3.1;
     scene.add(this.sky, rim, this.sun, this.sun.target);
   }

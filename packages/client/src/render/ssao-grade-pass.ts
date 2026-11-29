@@ -148,18 +148,14 @@ const gradeShader = /* glsl */ `${surface}
       float clarity = clamp(logLight - field.y, -.55, .55);
       // A dark slate shingle already has little reflected light. Keep its relief
       // without applying the full contact penalty a second time in its shadow.
-      float contactStrength = mix(.16, .28, smoothstep(.06, .38, tone));
+      float contactStrength = mix(.10, .27, smoothstep(.06, .38, tone));
       lit *= exp2(.02 * clarity) * (1. - contactStrength * field.x);
     #endif
 
-    // Only muted midtones pick up gentle vibrance. Unify shadow/highlight warmth across terrain & assets.
-    float peak = max(lit.r, max(lit.g, lit.b));
-    float chroma = (peak - min(lit.r, min(lit.g, lit.b))) / max(.02, peak);
-    float mids = smoothstep(.08, .38, tone) * (1. - smoothstep(.72, .96, tone));
-    vec3 graded = mix(vec3(dot(lit, lumaWeight)), lit, 1. + .08 * mids * (1. - chroma));
-    graded *= mix(vec3(.985, 1., 1.035), vec3(1.035, 1.01, .97), smoothstep(.10, .62, tone));
-    // Shape light in linear space before the single ACES highlight shoulder.
-    graded *= 1.08 + .21 * smoothstep(.12, .60, tone) - .24 * smoothstep(.68, .98, tone);
+    // Daylight sets the colour of a face. Adjust its exposure with a scalar so
+    // slate and blue cloth retain their own hues through the final ACES curve.
+    vec3 graded = lit * (1.12 + .10 * smoothstep(.12, .54, tone)
+                              - .21 * smoothstep(.56, .92, tone));
 
     // Orthographic view rays are parallel. Measure tiles beyond the current focus plane, not screen height.
     float focusDepth = dot(viewToWorld[3].xyz - focus, viewToWorld[2].xyz);
@@ -169,8 +165,6 @@ const gradeShader = /* glsl */ `${surface}
     #ifdef CONTACT
       if (hasHalo) graded += texture2D(halo, vUv).rgb;
     #endif
-    vec2 edge = vUv * 2. - 1.;
-    graded *= 1. - .032 * smoothstep(.34, 1.74, dot(edge, edge));
     vec3 finalRgb = mix(base.rgb, max(graded, vec3(0.)), vis);
     return vec4(finalRgb, base.a);
   }

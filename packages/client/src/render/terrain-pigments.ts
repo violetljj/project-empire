@@ -2,9 +2,19 @@
 // Bake the fBM once into the normalized vertex colour field. Rotated octaves
 // break up long uninterrupted plains without adding fragment texture fetches.
 export const turfPigments = {
-  moss: [.072, .123, .059],
-  straw: [.240, .220, .082],
+  moss: [.063, .121, .057],
+  straw: [.235, .213, .071],
 } as const;
+
+// The turf and its standing blades use the same linear pigments and exposure curve.
+export const turfPaintGLSL = /* glsl */ `
+  vec3 turfPaint(vec3 base, float warmth, float shelter) {
+    float sun = smoothstep(.12, .86, warmth - .22*shelter);
+    vec3 soil = mix(vec3(${turfPigments.moss.join(',')}), vec3(${turfPigments.straw.join(',')}), sun);
+    float value = dot(base, vec3(.2126,.7152,.0722));
+    vec3 paint = mix(base, soil*(.50 + 3.15*value), .74);
+    return paint * mix(.85, 1.15, sun) * mix(vec3(1.), vec3(.80,.86,.75), shelter);
+  }`;
 
 function lattice(x: number, z: number): number {
   let h = Math.imul(x, 0x1b873593) ^ Math.imul(z, 0x5bd1e995);
@@ -24,19 +34,22 @@ function noise(x: number, z: number): number {
 }
 
 export function plainWarmth(x: number, z: number): number {
-  return .68*noise(x*.068+z*.026+3.7,z*.068-x*.026+7.2)
-    + .23*noise(x*.145-z*.086+11.4,z*.145+x*.086-2.7)
-    + .09*noise(x*.301+z*.165-6.2,z*.301-x*.165+17.1);
+  const bend = noise(x*.048-z*.018+2.13, z*.048+x*.018+6.4) - .5;
+  // The two oblique hill fields have lattice spacings of 26 and 21 tiles.
+  return .72*noise(x*.035+z*.016+3.7 + .62*bend, z*.035-x*.016+7.2)
+    + .28*noise(x*.042-z*.022+11.4, z*.042+x*.022-2.7 - .49*bend);
 }
 
 export const groundBlend = /* glsl */ `
     vec2 p = vGround;
     float broad = vFieldAir.x;
-    float chips = fieldNoise(p * 3.2);
+    float chips = mix(fieldNoise(p * 3.2), .5, smoothstep(.12,.33,length(fwidth(p))));
     vec4 soils = vSplat;
     // Displace only the soil/turf interface. Pure road, snow and shoreline retain their weights.
     float shoulderWear = 4.*soils.x*soils.y*(1.-vCover.x);
-    float erosion = clamp(shoulderWear*(.26*(vFieldAir.y-.5)+.22*(chips-.5)), -soils.y, soils.x);
+    // Meandering soil tongues follow the field, while smaller clods nick their rims.
+    float verge = .64*(vFieldAir.y-.5) + .36*(broad-.5);
+    float erosion = clamp(shoulderWear*(1.36*verge+.27*(chips-.5)), -soils.y, soils.x);
     soils.xy += vec2(-erosion,erosion);
     float roadLip = smoothstep(0.,.82,4. * soils.y * (1.-soils.y));
     float snowCover = vCover.x;
@@ -65,7 +78,7 @@ export const groundTexture = /* glsl */ `
         vec2 stepUV = vec2(.38197,.61803);
         vec2 u0 = a*uv + i*stepUV, u1 = b*uv + (i+1.)*stepUV;
         float blend = smoothstep(.18,.82,fract(phase));
-        float flowers = smoothstep(.035,.85,vCover.y+.12*(chips-.5));
+        float flowers = smoothstep(.035,.85,vCover.y*(1.+.24*(chips-.5)));
         if (flowers < 1.) {
           turf = mix(textureGrad(uGrass,u0,a*ux,a*uy).rgb,textureGrad(uGrass,u1,b*ux,b*uy).rgb,blend);
         }
@@ -118,7 +131,7 @@ export const groundTexture = /* glsl */ `
     float summit = max(max(score.x,score.y),max(score.z,score.w));
     // Let soil show through turf before it dominates the shoulder. Keep rock faces crisp.
     float shoulder = min(1.,4.*soils.x*soils.y);
-    vec4 mass = soils * max(vec4(0.), score - summit + mix(.31,.85,shoulder));
+    vec4 mass = soils * max(vec4(0.), score - summit + mix(.38,1.10,shoulder));
     soils = mass / max(.00001,dot(mass,vec4(1.)));
     roadLip = smoothstep(0.,.82,4.*soils.y*(1.-soils.y));
     vec3 pigment = turf*soils.x + earth*soils.y + stone*soils.z + sand*soils.w;
@@ -154,12 +167,18 @@ export const groundTexture = /* glsl */ `
     float pair = abs(blade.x + clamp(blade.y,.0,.16)*.48);
     float grain = (1.-smoothstep(.018,.042+fwidth(blade.x)*.44,min(stem,pair)))
                 * smoothstep(-.035,.012,blade.y) * (1.-smoothstep(.12,.24,blade.y));
-    diffuseColor.rgb += vec3(.057,.047,.024) * grain * cover * smoothstep(.49,.84,seed);
+    float fineVisible = 1. - smoothstep(.11, .38, max(fwidth(g.x), fwidth(g.y)));
+    diffuseColor.rgb += vec3(.035,.032,.017) * grain * cover * smoothstep(.49,.84,seed) * fineVisible;
+    // Small stones occupy a fraction of a grass tuft, rather than tinting
+    // whole noise cells pale. Filter them away when the head is sub-pixel.
+    float pebble = 1.-smoothstep(.026,.090,length(blade*vec2(.82,1.18)));
+    diffuseColor.rgb += vec3(.047,.040,.028)*pebble*cover*fineVisible
+                      * smoothstep(.64,.82,.61*vFieldAir.y+.39*broad)*smoothstep(.48,.81,seed);
     // Small pale heads in sheltered meadow pockets. Fade to the authored paint at distance.
-    float bloomPocket = vCover.y * smoothstep(.48,.77,.63*vFieldAir.y+.37*broad);
+    float bloomPocket = (.23+.77*vCover.y) * smoothstep(.52,.81,.63*vFieldAir.y+.37*broad);
     float petal = 1.-smoothstep(.035,.085+fwidth(g.x)*.3,length(blade-vec2(.06,.15)));
     diffuseColor.rgb += mix(vec3(.37,.28,.10),vec3(.44,.41,.31),chips) * petal
-                       * bloomPocket*cover*smoothstep(.78,.92,seed)*(1.-smoothstep(.12,.42,fwidth(g.x)));
+                       * bloomPocket*cover*smoothstep(.78,.92,seed)*fineVisible;
     #ifdef EMPIRE_SAKURA
       // A few pale petal flecks settle in the sheltered turf under the canopy.
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.78,.51,.54),
@@ -171,11 +190,18 @@ export const biomePigment = /* glsl */ `
     float turfCover = soils.x*(1.-snowCover);
     // Use the baked field warmth and shelter on high and low detail alike. The
     // authored pigment contributes its local colour and its original painted relief.
-    float dry = smoothstep(.17,.82,.82*vBiome.x+.18*broad-.26*vBiome.y);
     float turfValue = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
-    vec3 fieldInk = mix(vec3(${turfPigments.moss.join(',')}),vec3(${turfPigments.straw.join(',')}),dry);
-    diffuseColor.rgb = mix(diffuseColor.rgb,fieldInk*(.40+3.65*turfValue),.65*turfCover);
-    diffuseColor.rgb *= mix(vec3(1.),vec3(.74,.85,.77),vBiome.y*turfCover);
+    vec3 fieldInk = turfPaint(diffuseColor.rgb, vBiome.x, vBiome.y);
+    // Dry grass thins into irregular soil and gravel pockets. They reuse the
+    // existing 3–8 tile field and its filtered grit, even on an all-grass map.
+    float soilPocket = .61*vFieldAir.y + .39*broad + .045*(chips-.5);
+    float stubble = smoothstep(.50,.73,soilPocket) * (.38+.62*vBiome.x);
+    float earthBreak = smoothstep(.52,.86,soilPocket + .05*vBiome.y);
+    fieldInk = mix(fieldInk, vec3(.236,.189,.088)*(.61+2.55*turfValue), .59*stubble);
+    fieldInk = mix(fieldInk, vec3(.195,.151,.088)*(.46+3.35*turfValue), .57*earthBreak);
+    diffuseColor.rgb = mix(diffuseColor.rgb,fieldInk,turfCover);
+    float tread = smoothstep(.36,.85,soils.y)*(1.-snowCover);
+    diffuseColor.rgb *= mix(vec3(1.), vec3(.77,.76,.73), tread*(.74+.26*broad));
     // Sand fines and pale grit gather in breaks along grassy verges; leave the road grain legible.
     float fines = roadLip*turfCover*smoothstep(.28,.73,.6*vFieldAir.y+.4*chips);
     diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.32,.245,.15)*(.54+2.4*turfValue),.42*fines);

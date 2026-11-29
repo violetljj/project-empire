@@ -41,7 +41,7 @@ export function createSoilGrain(): THREE.DataTexture {
 }
 // Linear filter multipliers. The terrain underneath supplies the grain, light and shadows.
 type Pigment = readonly [number, number, number];
-const earth: Pigment = [1.52, 1.03, .80], wet: Pigment = [.77, .71, .61];
+const earth: Pigment = [1.63, 1.05, .74], wet: Pigment = [.90, .77, .62];
 const grit: Pigment = [1.55, 1.23, .98], moss: Pigment = [.86, .92, .65];
 const flags: readonly Pigment[] = [[1.44, 1.19, .94], [1.23, 1.10, .90], [1.50, 1.31, 1.09]];
 
@@ -111,7 +111,9 @@ function paintYard(pixels: Uint8Array, style: number): void {
     } else if (style === 2) {
       // A curving cart lane crosses the front of the stalls, with a darker furrow under each wheel.
       const span = side % 2 === 0 ? 45 : 27;
-      stamp(gate, 6, span*.87, 17, .13, earth, .66);
+      stamp(gate, 4, span, 23, .13, earth, .84);
+      // The unloading space reaches the cart lane; its far side breaks into two uneven treads.
+      stamp(gate + span*.24, 12, span*.41, 14, -.34, earth, .65);
       for (let s = -span; s < span; s += 2.6) {
         const phase = s * .048 + side;
         const t = 9 + Math.sin(phase) * 3.5 + (side === 0 ? .0032 * (s + 10) * (s + 10) : 0);
@@ -161,13 +163,16 @@ export const groundWearGLSL = /* glsl */ `
   vec4 townWear(vec2 mark, vec2 halfFoot, float style) {
     vec2 dist = abs(mark);
     if (style > 4.5) {
-      // Foot traffic fans out from the working facades. Leave grass in the corners.
+      // Broad threshold fans taper sideways into grass. The street batch carries
+      // the front doorstep onward to the actual cart road, using the building yaw.
       vec2 outside = dist-halfFoot;
       float along = outside.x > outside.y ? mark.y/halfFoot.y : mark.x/halfFoot.x;
-      float reach = mix(.32,1.30,1.-smoothstep(.12,1.05,abs(along-.18)));
+      float fan = 1.-smoothstep(.10,1.04,abs(along+.16*sin(4.1*along+outside.y)));
+      float reach = mix(.12,1.32,fan);
       float edge = length(max(outside,0.)) + min(max(outside.x,outside.y),0.);
-      float wear = .66*(1.-smoothstep(-.12,reach,edge));
-      return vec4(.5*vec3(1.60,1.06,.86)*wear,wear);
+      float wear = (.40+.46*fan)*(1.-smoothstep(-.18,reach,edge));
+      vec3 dirt = mix(vec3(1.20,.83,.67),vec3(1.65,1.10,.78),smoothstep(-.10,1.07,edge));
+      return vec4(.5*dirt*wear,wear);
     }
     vec2 extent = min(dist / max(halfFoot, vec2(.03)), 1.) * .594
       + clamp((dist - halfFoot) / 1.35, 0., 1.) * .406;

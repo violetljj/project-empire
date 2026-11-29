@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { EntityRenderState } from '@empire/contracts';
+import { isFoliageMaterialName } from '../assets/foliage-material.js';
 import { EntitySurface, hitFlashDuration, surfaceOrigins } from './entity-death-fx.js';
 import type { FogSubject } from './scenery-fog.js';
 import type { SurfaceMaterialPool } from './surface-material-pool.js';
@@ -11,14 +12,12 @@ const windowSlots = new WeakMap<THREE.MeshStandardMaterial, THREE.MeshStandardMa
 const isPane = (mat: THREE.Material): mat is THREE.MeshStandardMaterial =>
   mat instanceof THREE.MeshStandardMaterial && /window|glass/i.test(mat.name);
 
-const leafName = /foliage|leaves|needles|fronds|canopy|crown|leaf/i;
-function softenFoliage(fog: FogSubject): void {
+function bindFoliageEnvironment(fog: FogSubject): void {
   let unbound: Set<THREE.MeshStandardMaterial> | undefined;
   const isLeaf = (m: THREE.Material): m is THREE.MeshStandardMaterial =>
-    m instanceof THREE.MeshStandardMaterial && leafName.test(m.name);
+    m instanceof THREE.MeshStandardMaterial && isFoliageMaterialName(m.name);
   function soften(m: THREE.Material): void {
     if (!isLeaf(m)) return;
-    m.roughness = Math.max(.93, m.roughness);
     m.envMapIntensity = Math.min(.45, m.envMapIntensity);
     if (!m.envMap) (unbound ??= new Set()).add(m);
   }
@@ -82,7 +81,7 @@ export class ScenerySurface extends EntitySurface {
     // On slopes the foundation wraps the GLB in an assembly. Ships can use the same authored panes.
     if (fog.root.userData.shaderWarmupKind !== 'building' &&
         !fog.root.children.some(child => child.userData.shaderWarmupKind === 'building')) {
-      if (fog.root.userData.shaderWarmupKind !== 'unit') softenFoliage(fog);
+      if (fog.root.userData.shaderWarmupKind !== 'unit') bindFoliageEnvironment(fog);
       return;
     }
     for (const part of fog.parts) {
