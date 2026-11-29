@@ -1,6 +1,7 @@
 import { MILLI_TILE, type Vec2i } from '@empire/contracts';
 import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { NavGrid } from './nav-grid.js';
+import { DisconnectedRoutes } from './disconnected-routes.js';
 
 export const CHUNK_SIZE = 16;
 const STRIDE = CHUNK_SIZE + 2;
@@ -163,6 +164,7 @@ export class HpaPathfinder {
   private readonly searchedChunks = new Set<number>();
   private readonly frontier = new Frontier();
   private readonly floodQueue = new Uint16Array(CHUNK_SIZE * CHUNK_SIZE);
+  private disconnected?: DisconnectedRoutes;
   // Search stamps avoid O(map area) initialization on each individual order.
   private readonly seen: Uint32Array;
   private readonly costs: Int32Array;
@@ -284,9 +286,12 @@ export class HpaPathfinder {
   findPath(start: Vec2i, requested: Vec2i, mask: number, maxExpansions = this.seen.length, team?: number, smooth = true): Vec2i[] {
     const grid = this.grid;
     const goal = grid.resolveGoal(requested, mask, team);
-    if (!goal || !grid.isWalkable(milliToTile(start.x), milliToTile(start.y), mask, team)) return [];
+    const sx = milliToTile(start.x), sy = milliToTile(start.y);
+    if (!goal || !grid.isWalkable(sx, sy, mask, team)) return [];
     if (smooth && grid.canTravel(start, goal, grid.shortcutMask(mask), team)) return [goal];
 
+    const layer = mask + '/' + (team ?? '*');
+    if (this.disconnected?.separates(layer, grid.index(sx, sy), grid.index(milliToTile(goal.x), milliToTile(goal.y)))) return [];
     const key = `${start.x},${start.y}/${goal.x},${goal.y}/${mask}/${team ?? '*'}/${maxExpansions}/${+smooth}`;
     const cached = this.routes.get(key);
     if (cached) {
@@ -376,7 +381,12 @@ export class HpaPathfinder {
         visit(other, cost + (wet ? 2 : 1), tile);
       }
     }
-    if (this.seen[goalTile] !== serial) return [];
+    if (this.seen[goalTile] !== serial) {
+      if (expansions < maxExpansions) {
+        (this.disconnected ??= new DisconnectedRoutes(grid)).learn(layerKey, startTile, goalTile, mask, team);
+      }
+      return [];
+    }
 
     const chain: number[] = [];
     for (let tile = goalTile; tile !== startTile; tile = this.parent[tile]!) chain.push(tile);

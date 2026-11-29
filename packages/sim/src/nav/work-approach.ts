@@ -2,7 +2,7 @@ import type { EntityId, Vec2i } from '@empire/contracts';
 import type { MovementContext } from '../systems/movement.js';
 import type { SimEntity } from '../types.js';
 import { clearSweep, type TravelProfile } from './clearance.js';
-import { planRoute } from './march.js';
+import { planRoute, routeAroundObstacle } from './march.js';
 
 type WorkContext = Pick<MovementContext, 'nav' | 'spatial' | 'entities' | 'getDef'>;
 export type WorkCrews = ReadonlyMap<EntityId, EntityId[]>;
@@ -82,8 +82,11 @@ export function workApproach(ctx: WorkContext, worker: SimEntity, target: SimEnt
   for (const { point } of berths) {
     if (clearSweep(ctx.nav, worker, point, profile)) return [point];
   }
+  // When the shortcut uses this exact mask, the first pass already ran the
+  // same clearance sweep for every berth.
+  const route = ctx.nav.shortcutMask(profile.mask) === profile.mask ? routeAroundObstacle : planRoute;
   for (const { point } of berths) {
-    const path = planRoute(ctx.nav, worker, point, profile);
+    const path = route(ctx.nav, worker, point, profile);
     if (path.length) return path;
   }
   return [];
