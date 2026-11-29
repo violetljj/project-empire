@@ -13,7 +13,8 @@ import { sockets, type Anchor } from './evolution-anchors.js';
 import { EvolutionTiers } from './evolution-tiers.js';
 
 type Family = BuildingFamily | UnitFamily;
-interface Batch { socket: Socket; ink: Ink; geometry: THREE.BufferGeometry }
+type Placement = [shape: Shape, x: number, y: number, z: number, w: number, h: number, d: number, tilt: number];
+interface Batch { socket: Socket; ink: Ink; geometry: THREE.BufferGeometry; transform?: THREE.Matrix4 }
 
 function outlined(points: number[][]): THREE.BufferGeometry {
   const path = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x!, y!)));
@@ -51,6 +52,7 @@ export class EvolutionVisuals {
     eagle: outlined([[-.5,.48],[-.23,.26],[-.09,.22],[-.02,.39],[.13,.37],[.21,.23],[.09,.24],[.12,.12],[.5,.48],[.40,.05],[.22,-.13],[.06,-.16],[.14,-.43],[0,-.32],[-.14,-.43],[-.06,-.15],[-.29,-.10],[-.43,.09]]),
   };
   private readonly kits = new Map<string, Batch[]>();
+  private readonly baked = new Map<string, THREE.BufferGeometry>();
   readonly tiers: EvolutionTiers;
 
   constructor(private readonly registry: ContentRegistry, private readonly assets: AssetManager,
@@ -91,34 +93,32 @@ export class EvolutionVisuals {
     const key = family + '/' + tier + '/' + style;
     let batches = this.kits.get(key);
     if (!batches) {
-      const parts = new Map<Socket, Map<Ink, THREE.BufferGeometry[]>>();
+      const parts = new Map<Socket, Map<Ink, Placement[]>>();
       const stamp: Stamp = (shape,ink,x,y,z,w,h,d,socket='body',tilt=0) => {
-        const source = this.forms[shape];
-        const copy = source.index ? source.toNonIndexed() : source.clone();
-        // A cape falls behind the back rather than intersecting the legs.
-        if (shape === 'cape') {
-          const pos = copy.getAttribute('position');
-          for (let i=0; i<pos.count; i++) pos.setZ(i, pos.getZ(i) + pos.getY(i)*.26*h/d + Math.cos(pos.getX(i)*14)*.22);
-          copy.computeVertexNormals();
-        }
-        copy.scale(w,h,d).rotateZ(tilt).translate(x,y,z);
         let byInk = parts.get(socket);
         if (!byInk) parts.set(socket, byInk = new Map());
         const pieces = byInk.get(ink);
-        if (pieces) pieces.push(copy); else byInk.set(ink,[copy]);
+        const placement: Placement = [shape, x, y, z, w, h, d, tilt];
+        if (pieces) pieces.push(placement); else byInk.set(ink, [placement]);
       };
       if (architecture) stampBuilding(stamp, family as BuildingFamily, tier, style);
       else stampUnit(stamp, family as UnitFamily, tier);
       batches = [];
       for (const [socket, mats] of parts) for (const [ink, pieces] of mats) {
-        const geometry = mergeGeometries(pieces)!;
-        batches.push({socket, ink, geometry});
-        for (const piece of pieces) piece.dispose();
+        // Lamp offsets differ by building and era. Single-piece armour also
+        // varies in size. Share the actual primitive and instance its fit.
+        const singleMetalOrHide = pieces.length === 1 && pieces[0]![0] !== 'cape' && (ink === 'steel' || ink === 'leather');
+        if (ink === 'lamp' || singleMetalOrHide) {
+          for (const [shape, x, y, z, w, h, d, tilt] of pieces) {
+            const transform = new THREE.Matrix4().makeRotationZ(tilt).scale(new THREE.Vector3(w, h, d)).setPosition(x, y, z);
+            batches.push({ socket, ink, geometry: this.forms[shape], transform });
+          }
+        } else batches.push({ socket, ink, geometry: this.bake(pieces) });
       }
       this.kits.set(key,batches);
     }
     const nodes = new Map<Socket,THREE.Group>();
-    for (const {socket, ink, geometry} of batches) {
+    for (const {socket, ink, geometry, transform} of batches) {
       let group = nodes.get(socket);
       if (!group) {
         group = new THREE.Group();
@@ -132,6 +132,7 @@ export class EvolutionVisuals {
       }
       const mesh = new THREE.Mesh(geometry, ink === 'team' ? team : this.ink(ink, style));
       mesh.matrixAutoUpdate = false;
+      if (transform) mesh.matrix.copy(transform);
       // Gear receives the figure's shadow; tiny rivets need no shadow-map draws.
       mesh.receiveShadow = true;
       group.add(mesh);
@@ -139,12 +140,35 @@ export class EvolutionVisuals {
     return [...nodes.values()];
   }
 
+  private bake(placements: Placement[]): THREE.BufferGeometry {
+    // Unchanged accessories share geometry across tiers and styles.
+    const key = JSON.stringify(placements);
+    let geometry = this.baked.get(key);
+    if (geometry) return geometry;
+    const pieces = placements.map(([shape, x, y, z, w, h, d, tilt]) => {
+      const source = this.forms[shape];
+      const copy = source.index ? source.toNonIndexed() : source.clone();
+      // A cape falls behind the back rather than intersecting the legs.
+      if (shape === 'cape') {
+        const pos = copy.getAttribute('position');
+        for (let i = 0; i < pos.count; i++) pos.setZ(i, pos.getZ(i) + pos.getY(i) * .26 * h / d + Math.cos(pos.getX(i) * 14) * .22);
+        copy.computeVertexNormals();
+      }
+      return copy.scale(w, h, d).rotateZ(tilt).translate(x, y, z);
+    });
+    geometry = mergeGeometries(pieces)!;
+    for (const piece of pieces) piece.dispose();
+    this.baked.set(key, geometry);
+    return geometry;
+  }
+
   dispose(): void {
-    for (const kit of this.kits.values()) for (const {geometry} of kit) geometry.dispose();
+    for (const geometry of this.baked.values()) geometry.dispose();
     for (const shape of Object.values(this.forms)) shape.dispose();
     for (const mat of this.materials.values()) mat.dispose();
     this.gilding.dispose();
     this.kits.clear();
+    this.baked.clear();
     this.materials.clear();
   }
 }

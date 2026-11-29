@@ -62,7 +62,7 @@ interface Batch {
   castsShadow: boolean;
   remembered: boolean;
   resource: boolean;
-  forwardsOreBloom: boolean;
+  forwardsBloom: boolean;
   coloured: boolean;
   parts: ActorPart[];
   viewParts: ActorPart[];
@@ -304,13 +304,14 @@ export class WallBatches {
       if (Array.isArray(slot)) continue;
       const lit = surfaceOrigins.get(slot) ?? slot;
       const gear = source.parent?.name.startsWith('Evolution_') === true;
+      const lamp = gear && lit.name === 'Evolution lamp';
       if (!gear && !batchBase) continue;
       if (node.entity.kind === 'building' && source.matrixWorld.determinant() <= 0) continue;
       if (!isStandardInk(lit) || lit.transparent || lit.opacity !== 1 || lit.alphaHash ||
           'transmission' in lit && typeof lit.transmission === 'number' && lit.transmission > 0 ||
           source instanceof THREE.InstancedMesh || source.morphTargetInfluences?.length ||
           source.customDepthMaterial || source.customDistanceMaterial ||
-          (staticResource ? fogPart.authoredRenderHook : source.onBeforeRender) !== Object.getPrototypeOf(source).onBeforeRender ||
+          (staticResource || lamp ? fogPart.authoredRenderHook : source.onBeforeRender) !== Object.getPrototypeOf(source).onBeforeRender ||
           source.onBeforeShadow !== Object.getPrototypeOf(source).onBeforeShadow ||
           lit.onBeforeRender !== Object.getPrototypeOf(lit).onBeforeRender) continue;
       let parent: THREE.Object3D | null = source;
@@ -333,8 +334,8 @@ export class WallBatches {
       }
       const moving = dynamic || gear && node.entity.kind === 'unit';
       const base = swatchBases.get(lit);
-      const key = [source.geometry.id, base?.id ?? lit.id, !!base, moving, castsShadow, source.receiveShadow, source.layers.mask, source.renderOrder].join('/');
-      const part = this.registerPart(node, source, lit, key, moving, !!base, castsShadow, false);
+      const key = [source.geometry.id, base?.id ?? lit.id, !!base, moving, castsShadow, source.receiveShadow, source.layers.mask, source.renderOrder, lamp].join('/');
+      const part = this.registerPart(node, source, lit, key, moving, !!base, castsShadow, false, undefined, lamp);
       live.push(part);
     }
     if (primitives.length) {
@@ -449,12 +450,12 @@ export class WallBatches {
   }
 
   private registerPart(node: ActorNode, source: THREE.Mesh, ink: THREE.MeshStandardMaterial, key: string,
-    dynamic: boolean, coloured: boolean, castsShadow: boolean, remembered: boolean, shape?: ResourceShape): ActorPart {
+    dynamic: boolean, coloured: boolean, castsShadow: boolean, remembered: boolean, shape?: ResourceShape, lamp = false): ActorPart {
     let batch = this.batches.get(key);
     if (!batch) {
       batch = { key, geometry: shape?.geometry ?? source.geometry, forestLod: shape?.forestLod,
         material: ink, dynamic, coloured, castsShadow, remembered, resource: !!shape,
-        forwardsOreBloom: !!shape && !remembered && node.entity.defId.endsWith('gold_mine'),
+        forwardsBloom: lamp || (!!shape && !remembered && node.entity.defId.endsWith('gold_mine')),
         parts: [], viewParts: [], nextViewParts: [], slots: [], dirty: true };
       this.batches.set(key, batch);
     }
@@ -705,7 +706,7 @@ export class WallBatches {
       mesh.receiveShadow = source.receiveShadow;
       mesh.layers.mask = batch.parts[0]!.layers;
       mesh.renderOrder = source.renderOrder;
-      if (batch.forwardsOreBloom) this.captureOreBloom(mesh, batch);
+      if (batch.forwardsBloom) this.captureBloom(mesh, batch);
       batch.mesh = mesh;
       for (const part of slots) part.matrixVersion = -1;
       this.scene.add(mesh);
@@ -745,11 +746,16 @@ export class WallBatches {
     }
   }
 
-  /** The selective bloom pass follows the original ore meshes to collect its seeds. */
-  private captureOreBloom(mesh: THREE.InstancedMesh, batch: Batch): void {
+  /** The selective bloom pass follows the original ore and lamp meshes for its seeds. */
+  private captureBloom(mesh: THREE.InstancedMesh, batch: Batch): void {
     mesh.onBeforeRender = (renderer, scene, camera, _geometry, _material, group) => {
       for (const part of batch.slots) {
-        for (const { fogPart } of part.shape!.parts) {
+        if (!part.shape) {
+          const { source } = part;
+          if (!Array.isArray(source.material)) source.onBeforeRender(renderer, scene, camera, source.geometry, source.material, group);
+          continue;
+        }
+        for (const { fogPart } of part.shape.parts) {
           const source = fogPart.mesh;
           if (source.onBeforeRender !== fogPart.authoredRenderHook && !Array.isArray(source.material)) {
             source.onBeforeRender(renderer, scene, camera, source.geometry, source.material, group);

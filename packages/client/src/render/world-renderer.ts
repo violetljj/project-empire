@@ -37,6 +37,7 @@ import { BuildingFoundations, BuildingLifecycleFx, prepareGateModel } from './bu
 import { BuildingGhost } from './build-ghost.js';
 import { addMinimapEdict } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
+import { VillagerAccessoryBatch } from './villager-accessory-batch.js';
 import { EntityDeathFx } from './entity-death-fx.js';
 import { ScenerySurface } from './scenery-surface.js';
 import { SurfaceMaterialPool } from './surface-material-pool.js';
@@ -93,6 +94,7 @@ export class WorldRenderer {
   private readonly wallArchers: WallTopArchers;
   private readonly naval: NavalVisuals & { recoil?(root: THREE.Group, intensity: number): void };
   private readonly walls: WallBatches;
+  private readonly villagerBatch: VillagerAccessoryBatch;
   private readonly combatPrograms = new OpeningCombatPrograms();
   private readonly shadowPrograms = new OpeningShadowPrograms();
   private readonly feedback: BattlefieldFeedback;
@@ -181,6 +183,7 @@ export class WorldRenderer {
     this.scene.matrixAutoUpdate = false;
     this.contacts = new ContactShadows(this.scene);
     this.walls = new WallBatches(this.scene, root => this.post.compileBeauty(root));
+    this.villagerBatch = new VillagerAccessoryBatch(this.scene);
     this.lighting = new BattleLighting(this.scene, this.renderer);
 
     this.cameraRig = new IsometricCameraRig(map.width, map.height, window.innerWidth, window.innerHeight);
@@ -594,7 +597,7 @@ export class WorldRenderer {
       ? new ResourceVisual(entity, root, model, this.assets, this.vfx, surface, this.terrain.getHeightAtWorld, this.budget.frustum) : undefined;
     const building = entity.kind === 'building'
       ? new BuildingLifecycleFx(entity, root, model, modelHeight, this.assets, this.vfx, surface, this.terrain.getHeightAtWorld) : undefined;
-    const villager = entity.defId === 'villager' ? new VillagerRoleVisuals(model, this.assets) : undefined;
+    const villager = entity.defId === 'villager' ? new VillagerRoleVisuals(model, this.assets, this.villagerBatch) : undefined;
     const evolution = waterborne ? undefined : this.evolution.attach(entity, model, modelBounds, colorIndex, fog);
     const motion = new LivingMotion(entity, model, animations, def);
     const node: EntityVisualNode = {
@@ -742,6 +745,7 @@ export class WorldRenderer {
     this.unitRings.frame(gameDt);
     this.pennants.frame(this.elapsedSec);
     const batchStart = timings ? performance.now() : 0;
+    this.villagerBatch.frame();
     this.walls.frame(this.budget.frustum, viewChanged,
       viewChanged || this.walls.needsViewRefresh ? this.entityFrame.visibleNodes : undefined);
     const webGlStart = performance.now();
@@ -777,7 +781,7 @@ export class WorldRenderer {
     const disposables = [
       this.formationPreview, this.combatJuice, this.seasons, this.queuePaths, this.rally, this.abilityFx,
       this.surfaceMaterials, this.naval, this.evolution, this.scenery, this.reflections,
-      this.walls, this.combatPrograms, this.shadowPrograms, this.contacts, this.naturalGround, this.unitRings, this.pennants, this.turrets,
+      this.villagerBatch, this.walls, this.combatPrograms, this.shadowPrograms, this.contacts, this.naturalGround, this.unitRings, this.pennants, this.turrets,
       this.atmosphere, this.post, this.sceneryFog, this.ambience, this.variety, this.buildGhost,
       this.fieldRings, this.foundations, this.rings, this.vfx, this.lighting, this.terrain, this.renderer,
     ];

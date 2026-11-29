@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { EntityRenderState, ResourceType, VillagerRole } from '@empire/contracts';
+import { VillagerRoleSchema, type EntityRenderState, type ResourceType, type VillagerRole } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
+import type { VillagerAccessoryBatch } from './villager-accessory-batch.js';
 
-// Each painted accessory costs one draw per animated joint, regardless of its number of parts.
 const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, flatShading: true });
 const wardrobe = new Map<VillagerRole, { head?: THREE.BufferGeometry; chest?: THREE.BufferGeometry }>();
 const packs = new Map<ResourceType, THREE.BufferGeometry>();
@@ -100,6 +100,14 @@ function outfit(role: VillagerRole) {
   return kit;
 }
 
+function* outfitPieces(): Iterable<[string, THREE.BufferGeometry]> {
+  for (const role of VillagerRoleSchema.options) {
+    const kit = outfit(role);
+    if (kit.head) yield [role + ':head', kit.head];
+    if (kit.chest) yield [role + ':chest', kit.chest];
+  }
+}
+
 function fallbackPack(type: ResourceType): THREE.Mesh {
   let geo = packs.get(type);
   if (!geo) {
@@ -152,11 +160,12 @@ export class VillagerRoleVisuals {
   private role: VillagerRole = 'idle';
   private carriedType?: ResourceType;
 
-  constructor(model: THREE.Group, private readonly assets: AssetManager) {
+  constructor(model: THREE.Group, private readonly assets: AssetManager, private readonly batch?: VillagerAccessoryBatch) {
     wearers++;
     this.head = socket(model, 'Head', 0.644);
     this.chest = socket(model, 'Chest', 0.31);
     this.chest.add(this.chestOutfit, this.packMount);
+    batch?.prepareOutfits(outfitPieces(), cloth);
   }
 
   sync(entity: EntityRenderState, visible: boolean): boolean {
@@ -169,26 +178,36 @@ export class VillagerRoleVisuals {
     const changedRole = role !== this.role;
     if (changedRole) {
       this.role = role;
-      this.head.clear();
-      this.chestOutfit.clear();
       const kit = outfit(role);
-      if (kit.head) this.head.add(new THREE.Mesh(kit.head, cloth));
-      if (kit.chest) this.chestOutfit.add(new THREE.Mesh(kit.chest, cloth));
+      if (this.batch) {
+        if (kit.head) this.batch.track(this.head, role + ':head');
+        else this.batch.untrack(this.head);
+        if (kit.chest) this.batch.track(this.chestOutfit, role + ':chest');
+        else this.batch.untrack(this.chestOutfit);
+      } else {
+        this.head.clear();
+        this.chestOutfit.clear();
+        if (kit.head) this.head.add(new THREE.Mesh(kit.head, cloth));
+        if (kit.chest) this.chestOutfit.add(new THREE.Mesh(kit.chest, cloth));
+      }
     }
     if (carried && carried !== this.carriedType) {
       this.carriedType = carried;
-      this.packMount.clear();
       const bag = this.assets.createPropVisual('prop_carry_' + carried) ?? fallbackPack(carried);
       bag.position.set(0.028, 0.102, -0.158);
       bag.rotation.z = -0.1;
       bag.scale.multiplyScalar(0.87);
-      this.packMount.add(bag);
+      if (this.batch) this.batch.track(this.packMount, { bag, type: carried });
+      else this.packMount.clear().add(bag);
       return true;
     }
     return changedRole;
   }
 
   dispose(): void {
+    this.batch?.untrack(this.head);
+    this.batch?.untrack(this.chestOutfit);
+    this.batch?.untrack(this.packMount);
     this.head.removeFromParent();
     this.chest.removeFromParent();
     if (--wearers > 0) return;
