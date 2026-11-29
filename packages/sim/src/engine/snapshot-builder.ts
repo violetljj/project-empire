@@ -25,12 +25,26 @@ import { currentInfluenceBonuses } from '../systems/influence.js';
 import { hashProductionPayment } from '../systems/production.js';
 import { effectiveMarketPrices } from '../systems/trade-civic.js';
 import { createStealthQuery, hashTacticsEntity, tacticsObservation } from '../systems/tactics-m10b.js';
-import type { SimEntity, SimPlayerState } from '../types.js';
+import { bindStrategicIntent, type SimEntity, type SimPlayerState } from '../types.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { EngineState } from './engine-state.js';
 import { resolveQueuedWaypoint } from './order-queue.js';
 import { addEntityPower, computePowerRatings, initialPowerRatings } from './power-rating.js';
-export { getPlayerView } from './player-view.js';
+import { getPlayerView as observePlayer } from './player-view.js';
+
+export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId) {
+  const view = observePlayer(engine, state, playerId);
+  const controller = engine.aiControllers.get(playerId);
+  if (controller) {
+    const tick = engine.tick;
+    bindStrategicIntent(view, intent => {
+      if (engine.tick === tick && engine.aiControllers.get(playerId) === controller) {
+        engine.players.get(playerId)!.strategicIntent = { ...intent };
+      }
+    });
+  }
+  return view;
+}
 
 export function computeStateHash(engine: SimEngine, state: EngineState, visit?: (entity: SimEntity) => void,
   fast?: RenderStateHasher): number {
@@ -459,6 +473,7 @@ export function renderFrame(engine: SimEngine, state: EngineState, viewerPlayerI
     idleByPlayer, workersByResource, ratings: initialPowerRatings(engine),
     gatherers: engine.entities.roster.gatherAssignments, influence: currentInfluenceBonuses(engine),
     visible: createStealthQuery(engine),
+    visibleDossierIds: state.analytics ? new Set<EntityId>() : undefined,
   };
 }
 
@@ -474,10 +489,14 @@ export function renderFriendly(frame: RenderFrame, owner?: SimPlayerState): bool
 
 export function renderVisible(frame: RenderFrame, e: SimEntity, def: EntityDef, friendly: boolean, fogVal: number): boolean {
   if (e.action === 'dead') return false;
-  if (frame.observer) return true;
-  if (isInsideGarrison(e)) return false;
-  if (friendly) return true;
-  if (frame.viewer && e.stealthed && !frame.visible(frame.viewer, e)) return false;
+  if (!frame.observer && (isInsideGarrison(e) ||
+    (!friendly && frame.viewer && e.stealthed && !frame.visible(frame.viewer, e)))) return false;
+  if (frame.observer || friendly || fogVal === FogState.VISIBLE) {
+    // Deltas call this even for unchanged units and buildings. A remembered
+    // building silhouette in explored fog grants no access to its new deeds.
+    if (def.kind === 'unit' || def.kind === 'building') frame.visibleDossierIds?.add(e.id);
+    return true;
+  }
   return fogVal >= (def.kind === 'unit' || def.wildlifeBehavior && !e.resourceFelled ? FogState.VISIBLE : FogState.EXPLORED);
 }
 
@@ -689,6 +708,10 @@ export function finishRenderFrame(frame: RenderFrame, entities: EntityRenderStat
     ...((observer || p.playerId === viewerPlayerId) && p.campaignDirective && {
       campaignDirective: { ...p.campaignDirective },
     }),
+    ...(p.strategicIntent && (p.isAI || p.autopilotEnabled || engine.aiControllers.has(p.playerId)) &&
+      (observer || p.playerId === viewerPlayerId || viewer && isMutualAlly(viewer, p)) && {
+      strategicIntent: { ...p.strategicIntent },
+    }),
     activeCivBuff: p.civAttackBuffTicks && p.civBuffLabel ?
       { label: p.civBuffLabel, remainingTicks: p.civAttackBuffTicks } : undefined,
     prestige: p.prestige ?? 0,
@@ -705,6 +728,7 @@ export function finishRenderFrame(frame: RenderFrame, entities: EntityRenderStat
 
   const events = observer && !consumeObserver ? structuredClone([...state.pendingEvents])
     : drainRenderEvents(engine, state, viewerPlayerId, fogGrid);
+  const dossiers = frame.visibleDossierIds && state.analytics?.getVisibleDossiers(viewerPlayerId, frame.visibleDossierIds);
 
   return {
     tick: engine.tick,
@@ -730,6 +754,7 @@ export function finishRenderFrame(frame: RenderFrame, entities: EntityRenderStat
     marketPrices: { ...effectiveMarketPrices(engine, state, viewer) },
     victoryCountdown: state.victoryCountdown && { ...state.victoryCountdown },
     ...(state.analytics && { historicalLandmarks: [...state.analytics.landmarks] }),
+    ...(dossiers?.length && { heroicDossiers: dossiers }),
     ...state.seasons?.snapshot(),
     ...(state.replayRules.treatyMinutes ? { treatyRemainingTicks: state.treatyRemainingTicks } : {}),
     events,

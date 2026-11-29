@@ -19,6 +19,7 @@ import type {
   RevealMode,
   SimEvent,
   StartingResourcesMode,
+  StrategicIntent,
   TurretUpgradeId,
   Vec2i,
   VictoryMode,
@@ -34,6 +35,21 @@ export interface SimPlayerView extends PlayerView {
   militaryDelegated?: boolean;
   ownEntities: readonly SimVisibleEntityView[];
   visibleEnemies: readonly SimVisibleEntityView[];
+}
+
+/** Decision metadata travels back to the originating seat without exposing its world. */
+const intentPublishers = new WeakMap<PlayerView, (intent: StrategicIntent) => void>();
+
+export function bindStrategicIntent(view: PlayerView, publish: (intent: StrategicIntent) => void): void {
+  intentPublishers.set(view, publish);
+}
+
+export function publishStrategicIntent(view: PlayerView, intent: StrategicIntent): void {
+  const publish = intentPublishers.get(view);
+  if (publish) {
+    intentPublishers.delete(view);
+    publish(intent);
+  }
 }
 
 interface SimVisibleEntityView extends VisibleEntityView {
@@ -204,6 +220,7 @@ export interface SimPlayerState {
   autopilotMode?: AutopilotMode;
   autopilotStatus?: string;
   campaignDirective?: CampaignDirective;
+  strategicIntent?: StrategicIntent;
   civKillCounter?: number;
   civKillProgress?: Map<string, number>;
   civAttackBuffTicks?: number;

@@ -8,7 +8,7 @@ import { BasePlanner } from './base-planner.js';
 import { AllyCoordination } from './ally-coordination.js';
 import { AdaptiveCampaign } from './adaptive-campaign.js';
 import { CampaignCommander } from './campaign-directives.js';
-import type { SimPlayerView } from '../types.js';
+import { publishStrategicIntent, type SimPlayerView } from '../types.js';
 import { CivicMicro } from './civic-micro.js';
 import { CoastSurvey } from './coast-survey.js';
 import { CountdownBattle } from './countdown-battle.js';
@@ -25,6 +25,7 @@ import { SeatRules } from './seat-rules.js';
 import { AISpatialIndex } from './ai-spatial.js';
 import { SightGrid } from './sight-grid.js';
 import { StrategicDirector, type StrategyPlan } from './strategic-director.js';
+import { StrategicIntentPlanner } from './strategic-intent.js';
 import { homeIncursion } from './strategic-posture.js';
 import { TacticalMicro } from './tactical-micro.js';
 import { nextTreatyDecision, treatyActive } from './treaty-muster.js';
@@ -38,6 +39,7 @@ class Seat {
   readonly diplomacy = new DiplomacyAgent();
   readonly campaign: AdaptiveCampaign;
   readonly commander = new CampaignCommander();
+  readonly intent = new StrategicIntentPlanner();
   lastPlan?: StrategyPlan;
   readonly memory = new ScoutMemory();
   readonly resources = new ResourceMemory();
@@ -162,7 +164,11 @@ export class HierarchicalAIController implements IAIController {
       frame.budget.spendEmergencyReserve(false);
       frame.budget.useEconomicLane();
     }
-    const crisis = treaty ? undefined : seat.countdown.plan(frame, memory);
+    const sees = (point: { x: number; y: number }) => seat.sight.sees(point);
+    const operation = seat.intent.decide(frame, sees, () => delegated && !treaty ? seat.campaign.winterOpportunity(frame, sees) : undefined, directive);
+    publishStrategicIntent(input, operation.intent);
+    const countdownPlan = treaty ? undefined : seat.countdown.plan(frame, memory);
+    const crisis = operation.recall && countdownPlan?.mode !== 'hold' ? undefined : countdownPlan;
     frame.crisis = crisis;
     if (this.difficulty === 'casual' && seat.lastPlan && seat.allies.wake(view.tick) &&
         view.tick % rules.cadence !== this.phase(view.playerId) && seat.countdownWake !== view.tick &&
@@ -183,7 +189,7 @@ export class HierarchicalAIController implements IAIController {
       frame.campaign = seat.campaign.plan(frame, memory, age, economicStall);
     }
     const plan = seat.director.plan(frame, rules.microDepth >= 2 && civ ? civ.aiPreferredStrategy : 'balanced', seat.memory,
-      age);
+      age, operation);
     seat.lastPlan = plan;
     seat.allies.respond(frame, plan);
     seat.diplomacy.run(frame, seat.profile?.diplomacyPersonality ?? civ?.aiProfile?.diplomacyPersonality,
@@ -244,8 +250,8 @@ export class HierarchicalAIController implements IAIController {
       plan.advancing ? undefined : plan.advance?.advanceCost);
     seat.economy.gather(frame, plan.demand, handoff);
     frame.budget.useTacticalLane(0);
-    const limited = !directive && delegated && !crisis && !treaty && !frame.campaign?.holdOffensive
-      ? seat.campaign.limitedWar(frame, point => seat.sight.sees(point)) : undefined;
+    const limited = !directive && delegated && !crisis && !treaty && (!frame.campaign?.holdOffensive || operation.recall)
+      ? seat.campaign.limitedWar(frame, sees, operation) : undefined;
     if (limited) {
       seat.commander.run(frame, memory, limited, false);
     } else if (!directive) {

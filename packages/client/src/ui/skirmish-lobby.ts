@@ -6,8 +6,8 @@ import type { MatchFormat } from '../worker/roster-builder.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
 import { bindClassicMatchRules, renderClassicMatchRules } from './classic-match-rules.js';
 import {
-  applySandboxPreset, LobbyRoster, MAP_SIZES, MATCH_FORMAT_LABELS, MIDGAME_TICKS,
-  renderDeployment, SANDBOX_PRESETS, SKIRMISH_STORAGE_KEY, type SandboxPresetId, type SkirmishLaunchConfig,
+  applyLobbyMode, applyLobbyPreset, LobbyRoster, LOBBY_MODES, LOBBY_PRESETS, MAP_SIZES, MATCH_FORMAT_LABELS, MIDGAME_TICKS,
+  renderDeployment, renderPlacementRules, SKIRMISH_STORAGE_KEY, type LobbyMode, type LobbyPresetId, type SkirmishLaunchConfig,
 } from './lobby-roster.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 import type { MapPreview } from './map-preview.js';
@@ -191,6 +191,8 @@ export class SkirmishLobbyModal {
   }
 
   private render(): void {
+    const mode = this.config.lobbyMode;
+    const sandbox = mode === 'sandbox';
     const civs = Array.from(this.registry.civilizations.values());
     const maps = Array.from(this.registry.mapTemplates.values());
     const map = this.registry.mapTemplates.get(this.config.templateId);
@@ -206,10 +208,15 @@ export class SkirmishLobbyModal {
     this.root.innerHTML = `
       <section class="campaign-book lobby-dialog">
         <header class="campaign-header">
-          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('lobby')}</span><h2 id="lobby-title">遭遇战</h2>
-            <span class="campaign-subtitle">挑选文明、战场与对手，与 AI 一决高下</span></div>
+          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('lobby')}</span><h2 id="lobby-title">遭遇战</h2></div>
           <button class="campaign-close" id="lobby-close" aria-label="关闭遭遇战设置" data-tip-title="关闭" data-tip-key="Esc">${hudIcon('close')}</button>
         </header>
+        <div class="lobby-modes" role="group" aria-label="对局模式">
+          ${Object.entries(LOBBY_MODES).map(([id, entry]) =>
+            `<button type="button" data-lobby-mode="${id}" aria-pressed="${id === mode}">
+              ${hudIcon(id === 'classic' ? 'shield' : 'diplomacy')}<strong>${entry.label}</strong><small>${entry.cue}</small>
+            </button>`).join('')}
+        </div>
         <div class="lobby-body">
           <section class="lobby-atlas" aria-labelledby="lobby-civ-heading" tabindex="0">
             <div class="campaign-section"><h3 id="lobby-civ-heading">选择你的文明</h3><label class="lobby-random-civs"><input type="checkbox" id="lobby-random-civs"> 全员随机文明</label></div>
@@ -220,12 +227,11 @@ export class SkirmishLobbyModal {
             <div class="lobby-scroll-shell">
             <div class="lobby-scroll lobby-order-fields" tabindex="0" role="region" aria-labelledby="lobby-orders-heading">
               <h3 id="lobby-orders-heading" class="lobby-visually-hidden">对局设置</h3>
-              <fieldset class="lobby-field"><legend>沙盘剧本预设</legend>
-                <div class="lobby-director-presets">${Object.entries(SANDBOX_PRESETS).map(([id, preset]) =>
-                  `<button type="button" class="lobby-opt-btn" data-sandbox-preset="${id}"
-                    data-tip-title="${preset.label}" data-tip="${preset.detail}">${preset.label}<small>${preset.cue}</small></button>`).join('')}</div>
+              <fieldset class="lobby-field"><legend>${sandbox ? '沙盘剧本' : '竞技预设'}</legend>
+                <div class="lobby-presets">${LOBBY_MODES[mode].presets.map(id =>
+                  `<button type="button" class="lobby-opt-btn" data-lobby-preset="${id}">
+                    ${LOBBY_PRESETS[id].label}<small>${LOBBY_PRESETS[id].cue}</small></button>`).join('')}</div>
               </fieldset>
-              <h4 class="lobby-step"><i>1</i>对局形式</h4>
               <div class="lobby-row-inline">
                 <label class="lobby-field">对战规模
                   <select id="lobby-format-select">
@@ -238,7 +244,8 @@ export class SkirmishLobbyModal {
                   </select>
                 </label>
               </div>
-              <h4 class="lobby-step"><i>2</i>战场地图</h4>
+              ${sandbox ? renderPlacementRules() : ''}
+              <h4 class="lobby-step">战场地图</h4>
               <fieldset class="lobby-field lobby-map-field" aria-describedby="lobby-map-note"><legend class="lobby-visually-hidden">战场地图</legend>
                 <div class="lobby-map-card" data-biome="${map?.biome ?? 'temperate'}">
                   <div class="lobby-map-text">
@@ -266,15 +273,15 @@ export class SkirmishLobbyModal {
                 </div></div>
               </div>
               <p class="lobby-help" id="lobby-size-note" role="status" hidden></p>
-              <h4 class="lobby-step"><i>3</i>参战各方</h4>
-              ${renderDeployment()}
+              <h4 class="lobby-step">参战各方</h4>
+              ${renderDeployment(mode)}
               <details class="lobby-advanced">
                 <summary><span>进阶规则</span><small>起始时代 · 资源 · 迷雾 · 停战 · 四季</small></summary>
                 ${renderClassicMatchRules()}
-                <fieldset class="lobby-field lobby-director-rules"><legend class="lobby-visually-hidden">开局方式</legend>
+                ${sandbox ? `<fieldset class="lobby-field lobby-director-rules"><legend class="lobby-visually-hidden">开局方式</legend>
                   <label class="lobby-toggle"><input type="checkbox" id="lobby-observer-start"> 开局入席观战</label>
                   <label class="lobby-toggle"><input type="checkbox" id="lobby-fast-forward"> 快进 4 分钟</label>
-                </fieldset>
+                </fieldset>` : renderPlacementRules()}
               </details>
               <div class="lobby-scroll-end" aria-hidden="true"></div>
             </div>
@@ -375,15 +382,20 @@ export class SkirmishLobbyModal {
       this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));
     };
     bindClassicMatchRules(this.root, this.config);
-    const fastForward = this.root.querySelector<HTMLInputElement>('#lobby-fast-forward')!;
-    fastForward.checked = !!this.config.fastForwardTicks;
-    fastForward.addEventListener('change', () => { this.config.fastForwardTicks = fastForward.checked ? MIDGAME_TICKS : 0; });
-    for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-sandbox-preset]')) {
+    const fastForward = this.root.querySelector<HTMLInputElement>('#lobby-fast-forward');
+    if (fastForward) {
+      fastForward.checked = !!this.config.fastForwardTicks;
+      fastForward.addEventListener('change', () => { this.config.fastForwardTicks = fastForward.checked ? MIDGAME_TICKS : 0; });
+    }
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-lobby-mode], [data-lobby-preset]')) {
       button.addEventListener('click', () => {
-        const preset = button.dataset.sandboxPreset as SandboxPresetId;
-        this.config = applySandboxPreset(this.config, preset);
+        const chosenMode = button.dataset.lobbyMode as LobbyMode | undefined;
+        const preset = button.dataset.lobbyPreset as LobbyPresetId;
+        if (chosenMode === mode) return;
+        this.config = chosenMode ? applyLobbyMode(this.config, chosenMode) : applyLobbyPreset(this.config, preset);
         this.render();
-        this.root.querySelector<HTMLButtonElement>(`[data-sandbox-preset="${preset}"]`)!.focus({ preventScroll: true });
+        const selector = chosenMode ? `[data-lobby-mode="${chosenMode}"]` : `[data-lobby-preset="${preset}"]`;
+        this.root.querySelector<HTMLButtonElement>(selector)!.focus({ preventScroll: true });
       });
     }
     const roster = new LobbyRoster(this.root, this.registry, this.config, () => {

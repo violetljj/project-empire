@@ -28,8 +28,40 @@ const RESOURCES = { food: '食', wood: '木', gold: '金', stone: '石' } satisf
 const RESOURCE_KEYS = Object.keys(RESOURCES) as ResourceType[];
 const SPEEDS = [0.5, 1, 2, 4, 8, 16];
 const POINTS = new Intl.NumberFormat('zh-CN');
+
+export function createIntentBadge() {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.className = 'observer-intent';
+  element.hidden = true;
+  let active: PlayerHudState['strategicIntent'];
+  element.addEventListener('click', () => {
+    if (active?.x === undefined || active.y === undefined) return;
+    window.dispatchEvent(new CustomEvent('empire:focus-world', { detail: { x: active.x, y: active.y } }));
+  });
+  return {
+    element,
+    update(player: Pick<PlayerHudState, 'strategicIntent' | 'defeated'>, tick: number): void {
+      const intent = player.strategicIntent;
+      active = !player.defeated && intent && intent.sinceTick <= tick ? intent : undefined;
+      if (element.hidden !== !active) element.hidden = !active;
+      if (!active) return;
+      const headline = `谋划：${active.headline}`;
+      const detail = `战略判断：${active.rationale}\n备选方案：${active.fallback}`;
+      if (element.textContent !== headline) element.textContent = headline;
+      if (element.title !== detail) element.title = detail;
+      const readOnly = active.x === undefined || active.y === undefined;
+      if (element.getAttribute('aria-disabled') !== String(readOnly)) {
+        element.setAttribute('aria-disabled', String(readOnly));
+      }
+    },
+  };
+}
+
 type SeatRow = {
+  group: HTMLElement;
   row: HTMLButtonElement;
+  intent: ReturnType<typeof createIntentBadge>;
   team: HTMLElement;
   age: HTMLElement;
   score: HTMLElement;
@@ -228,6 +260,9 @@ export class ObserverBar {
       this.rosterKey = rosterKey;
       this.rebuildRoster(snapshot.players);
     }
+    if (this.expanded) {
+      for (const player of snapshot.players) this.rows.get(player.playerId)!.intent.update(player, snapshot.tick);
+    }
     const replay = state.replay;
     const controlsKey = `${snapshot.viewerPlayerId}:${state.viewable}:${replay?.endTick}:${replay?.playing}:${replay?.speed}`;
     if (rosterChanged || controlsKey !== this.controlsKey) {
@@ -243,7 +278,7 @@ export class ObserverBar {
       standings.forEach(({ player, total }, index) => {
         const seat = this.rows.get(player.playerId)!;
         const slot = this.roster.children[index] ?? null;
-        if (seat.row !== slot) this.roster.insertBefore(seat.row, slot);
+        if (seat.group !== slot) this.roster.insertBefore(seat.group, slot);
         this.updateRow(seat, player, total, multipleTeams);
       });
       this.updateTeams(comparison);
@@ -277,9 +312,14 @@ export class ObserverBar {
         </span>`;
       row.querySelector('.observer-name')!.textContent = `${player.playerId + 1} · ${name}`;
       row.addEventListener('click', () => this.selectView(player.playerId));
-      this.roster.append(row);
+      // Selecting a country's view and focusing its battle plan are independent keyboard actions.
+      const group = document.createElement('div');
+      group.className = 'observer-country';
+      const intent = createIntentBadge();
+      group.append(row, intent.element);
+      this.roster.append(group);
       this.rows.set(player.playerId, {
-        row,
+        group, row, intent,
         team: row.querySelector('[data-team]')!,
         age: row.querySelector('[data-age]')!,
         score: row.querySelector('[data-score]')!,

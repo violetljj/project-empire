@@ -4,6 +4,7 @@ import { resourceKeys } from './ai-context.js';
 import type { ScoutMemory, Sighting } from './scout-memory.js';
 import { spatialFor } from './ai-spatial.js';
 import { sq } from './unit-micro.js';
+import type { StrategicOperation } from './strategic-intent.js';
 
 type Unit = VisibleEntityView;
 type Priority = 'develop' | 'defend' | 'attack';
@@ -52,6 +53,7 @@ export class AdaptiveCampaign {
   private expedition?: { site: Unit; order: FieldDirective; holdingSince?: number };
   private nextSurvey = 0;
   private nextIceSurvey = 0;
+  private operation?: StrategicOperation;
   private readonly restedSites = new Map<number, number>();
 
   constructor(private readonly adaptive = true) {}
@@ -157,13 +159,28 @@ export class AdaptiveCampaign {
   }
 
   /** Commit to one observed frontier location, occupy it, then free the army for the next operation. */
-  limitedWar(frame: AIFrame, sees: (point: Vec2i) => boolean): FieldDirective | undefined {
+  winterOpportunity(frame: AIFrame, sees: (point: Vec2i) => boolean): { site: Unit; order: FieldDirective } | undefined {
+    const ice = frame.view.waterFrozen && (frame.view as WinterObservation)[winterObservations];
+    if (!frame.home || !ice || frame.view.tick < this.nextIceSurvey || this.expedition?.order.winterRaid?.returning) return;
+    this.nextIceSurvey = frame.view.tick + 4 * SIM_TPS;
+    return this.winterExpedition(frame, frame.home, ice, sees);
+  }
+
+  limitedWar(frame: AIFrame, sees: (point: Vec2i) => boolean, purpose?: StrategicOperation): FieldDirective | undefined {
     const { view, home, army } = frame;
     const now = view.tick;
     const ice = view.waterFrozen && (view as WinterObservation)[winterObservations];
-    if (!this.expedition?.order.winterRaid && home && ice && now >= this.nextIceSurvey) {
-      this.nextIceSurvey = now + 4 * SIM_TPS;
-      const raid = this.winterExpedition(frame, home, ice, sees);
+    if (purpose && this.operation !== purpose) {
+      this.operation = purpose;
+      this.expedition = purpose.winter && purpose.site ? { site: purpose.site, order: purpose.winter } : undefined;
+      this.nextSurvey = now;
+    }
+    if (purpose?.recall && home) {
+      return { kind: 'defend_zone', x: home.x, y: home.y, radiusTiles: 8, issuedTick: purpose.intent.sinceTick,
+        initialArmyCount: 0, retreatLossPct: 35, avoidCastles: true };
+    }
+    if (!purpose && !this.expedition?.order.winterRaid) {
+      const raid = this.winterOpportunity(frame, sees);
       if (raid) this.expedition = raid;
     }
     const expedition = this.expedition;
@@ -222,6 +239,13 @@ export class AdaptiveCampaign {
         site = point;
       }
     };
+    if (purpose?.fieldKind && purpose.site) {
+      if (purpose.winter || this.restedSites.has(purpose.site.id) || !frame.safeLeg(home, purpose.site)) return;
+      const order: FieldDirective = { kind: purpose.fieldKind, x: purpose.site.x, y: purpose.site.y,
+        radiusTiles: 6, retreatLossPct: 35, avoidCastles: true, issuedTick: now, initialArmyCount: army.length };
+      this.expedition = { site: purpose.site, order };
+      return order;
+    }
     for (const point of view.visibleObjectives ?? []) {
       const def = frame.defs.get(point.defId);
       const owner = point.sacredOwnerId ?? point.waystationOwnerId;

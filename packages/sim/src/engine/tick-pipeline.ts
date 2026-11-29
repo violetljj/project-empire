@@ -117,6 +117,7 @@ export class TickPipeline {
     state.analytics?.beforeCombat(engine);
     stepCombatSystem(this.combat);
     this.stepRelics(tick);
+    state.analytics?.observeRegiments(engine);
     this.wildlife.stepWildlifeSystem(engine, state.initSeed);
     this.movement.tick = tick;
     this.movement.mobile = engine.entities.roster.mobile;

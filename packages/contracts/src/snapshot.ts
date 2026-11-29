@@ -11,10 +11,12 @@ import {
   EntityKindSchema,
   FogState,
   FormationTypeSchema,
+  HeroicDossierSchema,
   HistoricalLandmarkSchema,
   ResourceBundleSchema,
   ResourceTypeSchema,
   SeasonIdSchema,
+  StrategicIntentSchema,
   TurretUpgradeIdSchema,
   Vec2iSchema,
   VictoryCountdownSchema,
@@ -155,6 +157,7 @@ export const PlayerHudStateSchema = z.object({
   prosperityTier: z.number().int().min(0).max(3).optional(),
   powerRating: PlayerPowerBreakdownSchema.optional(),
   campaignDirective: CampaignDirectiveSchema.optional(),
+  strategicIntent: StrategicIntentSchema.optional(),
 });
 export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 
@@ -381,6 +384,7 @@ export const MatchAnalyticsSchema = z.object({
   players: z.array(PlayerMatchSummarySchema),
   chronicle: z.array(ChronicleEntrySchema).optional(),
   historicalLandmarks: z.array(HistoricalLandmarkSchema).optional(),
+  heroicDossiers: z.array(HeroicDossierSchema).optional(),
 });
 export type MatchAnalytics = z.infer<typeof MatchAnalyticsSchema>;
 
@@ -411,6 +415,7 @@ export const RenderSnapshotSchema = z.object({
   waterFrozen: z.boolean().optional(),
   treatyRemainingTicks: z.number().int().min(0).optional(),
   historicalLandmarks: z.array(HistoricalLandmarkSchema).optional(),
+  heroicDossiers: z.array(HeroicDossierSchema).optional(),
 }).refine(snapshot => snapshot.fogGrid.length === snapshot.mapWidth * snapshot.mapHeight, {
   path: ['fogGrid'],
   message: 'Expected one fog cell per map tile',

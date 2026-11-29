@@ -1,4 +1,4 @@
-import { FogState, MILLI_TILE, type MatchAnalytics, type RenderSnapshot } from '@empire/contracts';
+import { FogState, MILLI_TILE, type HeroicDossier, type MatchAnalytics, type RenderSnapshot } from '@empire/contracts';
 import { formatMatchTime } from './postmatch-charts.js';
 
 const filters = { all: '全部', battle: '战役', diplomacy: '外交', age: '时代' } as const;
@@ -24,11 +24,40 @@ const css = `
   #chronicle-drawer time { margin-right:7px; color:var(--slate); font-family:var(--figures); font-variant-numeric:tabular-nums }
 `;
 
+const rosterKeys = new WeakMap<HTMLElement, string>();
+
+export function renderHeroicRoster(list: HTMLElement, dossiers: readonly HeroicDossier[]): void {
+  const lines = dossiers.map(dossier => {
+    const { title, kind, battles, kills, fallenTick } = dossier;
+    const status = kind === 'citadel' ? (fallenTick === undefined ? '屹立' : '陷落') :
+      (fallenTick === undefined ? '在役' : '阵亡');
+    return { title, score: `${status} · 历战 ${battles} 场 · 斩敌 ${kills}` };
+  });
+  // The HUD can receive many snapshots with identical visible dossiers.
+  const key = JSON.stringify(lines);
+  if (key === rosterKeys.get(list)) return;
+  rosterKeys.set(list, key);
+  const rows = lines.map(({ title, score }) => {
+    const row = document.createElement('li');
+    const name = document.createElement('strong');
+    name.textContent = title;
+    row.append(name, ` · ${score}`);
+    return row;
+  });
+  if (!rows.length) {
+    const empty = document.createElement('li');
+    empty.textContent = '尚无授勋记录';
+    rows.push(empty);
+  }
+  list.replaceChildren(...rows);
+}
+
 export class ChronicleDrawer {
   private readonly toggle = document.createElement('button');
   private readonly panel = document.createElement('section');
   private readonly events = document.createElement('ul');
   private readonly places = document.createElement('ul');
+  private readonly heroes = document.createElement('ul');
   private readonly choices = new Map<Filter, HTMLButtonElement>();
   private filter: Filter = 'all';
   private snapshot?: RenderSnapshot;
@@ -68,9 +97,10 @@ export class ChronicleDrawer {
       this.analytics = (event as CustomEvent<MatchAnalytics>).detail;
       this.render();
     });
-    const title = document.createElement('h3'), sites = document.createElement('h3');
+    const title = document.createElement('h3'), sites = document.createElement('h3'), rolls = document.createElement('h3');
     title.textContent = '帝国纪事';
     sites.textContent = '古战场地标';
+    rolls.textContent = '功勋与英灵';
     const nav = document.createElement('nav');
     nav.setAttribute('aria-label', '纪事分类');
     for (const filter of Object.keys(filters) as Filter[]) {
@@ -84,7 +114,9 @@ export class ChronicleDrawer {
     }
     this.events.id = 'chronicle-drawer-events';
     this.places.id = 'chronicle-drawer-landmarks';
-    this.panel.append(title, nav, this.events, sites, this.places);
+    this.heroes.id = 'chronicle-drawer-heroes';
+    this.heroes.setAttribute('aria-label', '功勋与英灵');
+    this.panel.append(title, nav, this.events, sites, this.places, rolls, this.heroes);
     anchor.append(style, this.toggle, this.panel);
     this.reset();
   }
@@ -96,6 +128,7 @@ export class ChronicleDrawer {
     if (rewind) { this.analytics = undefined; this.signature = ''; this.nextRequest = 0; this.requestedTick = -1; }
     if (this.panel.hidden) return;
     if (rewind) this.render();
+    else this.renderHeroes();
     if (snapshot.tick !== this.requestedTick && performance.now() >= this.nextRequest) this.request();
   }
 
@@ -110,6 +143,7 @@ export class ChronicleDrawer {
     this.nextRequest = 0;
     this.events.replaceChildren();
     this.places.replaceChildren();
+    renderHeroicRoster(this.heroes, []);
   }
 
   close(): void { this.show(false); }
@@ -150,7 +184,18 @@ export class ChronicleDrawer {
     return row;
   }
 
+  private renderHeroes(): void {
+    const snapshot = this.snapshot;
+    if (!snapshot) return;
+    const living = snapshot.heroicDossiers ?? [];
+    const fallen = this.analytics?.heroicDossiers?.filter(dossier => dossier.fallenTick !== undefined &&
+      (snapshot.viewerPlayerId < 0 || dossier.ownerId === snapshot.viewerPlayerId) &&
+      !living.some(current => current.entityId === dossier.entityId)) ?? [];
+    renderHeroicRoster(this.heroes, [...living, ...fallen]);
+  }
+
   private render(): void {
+    this.renderHeroes();
     for (const [key, choice] of this.choices) choice.setAttribute('aria-pressed', String(key === this.filter));
     const entries = (this.analytics?.chronicle ?? []).filter(entry =>
       (this.filter === 'all' || this.filter === entry.kind) &&
