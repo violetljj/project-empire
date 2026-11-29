@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 
 const originals = new WeakSet<THREE.BufferGeometry>();
+const liveOnlyDetails = new Set([
+  'Bucked logs', 'Tree stumps', 'prop_tree_stump', 'prop_rock_cluster',
+  'prop_waystone_milestone', 'prop_stone_lantern', 'prop_hedgerow_bush', 'prop_scaffold_frame',
+]);
 type Position = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
 interface ShadowShape {
   proxy: THREE.BufferGeometry;
@@ -28,9 +32,15 @@ export function isResourceSunCaster(mesh: THREE.Mesh): boolean {
     mesh instanceof THREE.InstancedMesh && mesh.name === 'Resource instances';
 }
 
+export function isLiveOnlyShadowDetail(name: string): boolean { return liveOnlyDetails.has(name); }
+
+export function isLiveOnlySunCaster(mesh: THREE.Mesh): boolean {
+  return mesh.userData.liveOnlySunCaster === true || isLiveOnlyShadowDetail(mesh.name);
+}
+
 export function isStaticSunCaster(mesh: THREE.Mesh): boolean {
-  return isResourceSunCaster(mesh) || mesh.userData.staticSunCaster === true || originals.has(mesh.geometry) ||
-    'isInstancedMesh' in mesh && (mesh.userData.fogState !== undefined || mesh.name === 'Masonry');
+  return !isLiveOnlySunCaster(mesh) && (isResourceSunCaster(mesh) || mesh.userData.staticSunCaster === true ||
+    originals.has(mesh.geometry) || 'isInstancedMesh' in mesh && (mesh.userData.fogState !== undefined || mesh.name === 'Masonry'));
 }
 
 /** Six sides and 12 triangles capture each material batch's crown or deposit silhouette. */
