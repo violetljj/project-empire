@@ -44,8 +44,10 @@ function apportion(count: number, demand: ResourceBundle, sources: readonly Sour
 /** Houses, fields and military queues consume wood continuously. A paid bill
  * only removes its immediate deficit, it does not make the lumber line obsolete. */
 export function lumberCrew(frame: AIFrame, available: number): number {
-  if (!frame.rules.microDepth || available < 4) return 0;
+  if (available < 4) return 0;
   const cash = frame.budget.funds;
+  // The slower opening still needs timber for its next house and production yard.
+  if (!frame.rules.microDepth) return cash.wood < 200 ? Math.floor(available / 4) : 0;
   const stocked = cash.wood >= Math.max(400, available * 25);
   if (stocked) return Math.floor(available / 7);
   // A small town still needs a food crew that can keep its first TC running.

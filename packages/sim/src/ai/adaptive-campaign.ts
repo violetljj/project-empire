@@ -36,6 +36,8 @@ export class AdaptiveCampaign {
   private readonly rejected = new Map<number, number>();
   private recallUntil = 0;
 
+  constructor(private readonly adaptive = true) {}
+
   plan(frame: AIFrame, memory: ScoutMemory, nextAge: AgeDef | undefined, economicStall: boolean): CampaignPlan {
     const now = frame.view.tick;
     for (const [id, until] of this.rejected) if (until <= now) this.rejected.delete(id);
@@ -63,7 +65,8 @@ export class AdaptiveCampaign {
       const attackers = local.reduce((sum, foe) => sum + this.strength(frame, foe, true), 0);
       const foeTags = frame.enemyDefs.get(threat.defId)!.tags;
       const horse = foeTags.includes('cavalry') && !foeTags.includes('ranged');
-      const candidates = army.filter(u => sq(u, threat) <= 15_000 ** 2 &&
+      const screenReach = this.adaptive ? 15_000 : 11_000;
+      const candidates = army.filter(u => sq(u, threat) <= screenReach ** 2 &&
         !frame.defs.get(u.defId)?.tags.includes('siege') && frame.safeLeg(u, threat))
         .map(u => {
           const d = frame.defs.get(u.defId)!;
@@ -82,7 +85,7 @@ export class AdaptiveCampaign {
     }
 
     const primary = memory.campaignObjective;
-    const objective = this.chooseObjective(frame, memory, primary);
+    const objective = this.adaptive ? this.chooseObjective(frame, memory, primary) : undefined;
     const surplus = Math.max(0, army.length - defenders.length - frame.rules.attackSize);
     const nearAge = nextAge && resourceKeys.every(k => 4 * frame.view.resources[k] >= 3 * nextAge.advanceCost[k]);
     const scores: Record<Priority, number> = {
@@ -111,7 +114,7 @@ export class AdaptiveCampaign {
       screen: threat ? { enemy: threat, ids: defenders } : undefined,
       objective,
       holdOffensive,
-      postponeAge: emergency,
+      postponeAge: this.adaptive && emergency,
     };
   }
 

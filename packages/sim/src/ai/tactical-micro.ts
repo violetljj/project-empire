@@ -138,11 +138,15 @@ export class TacticalMicro extends UnitMicro {
     });
     this.retreatFromForts(frame, memory);
     this.ramCrews.update(frame, memory, this.scoutId);
-    if (frame.campaign?.holdOffensive) this.recallCampaign(frame, memory, home);
+    if (frame.campaign?.holdOffensive) {
+      frame.budget.spendEmergencyReserve(frame.rules.microDepth === 2);
+      this.recallCampaign(frame, memory, home);
+      frame.budget.spendEmergencyReserve(false);
+    }
     const fieldTroops = frame.army.filter(u => u.id !== scout?.id && !this.ramCrews.boarding(u.id) &&
       !frame.defs.get(u.defId)?.tags.includes('siege'));
     if (frame.rules.microDepth) this.combined.regroup(frame, fieldTroops, this.battleOrders(frame));
-    if (frame.campaign) this.squads.run(frame, fieldTroops, this.battleOrders(frame));
+    if (frame.campaign && frame.rules.microDepth >= 3) this.squads.run(frame, fieldTroops, this.battleOrders(frame));
     this.skirmish(frame, fieldTroops);
     this.activateAbilities(frame, skills);
     const screen = frame.campaign?.screen;
@@ -153,20 +157,34 @@ export class TacticalMicro extends UnitMicro {
       frame.budget.hold(screen.ids);
       return;
     }
-    if (!invaders.length) return;
-    const target = this.target(frame, home, invaders, false);
-    if (target) {
-      const troops = frame.army.filter(u => (u.id !== scout?.id || sq(home, u) < 9000 ** 2) &&
-        !frame.defs.get(u.defId)?.tags.includes('siege'));
-      const local = troops.filter(u => sq(home, u) < 14_000 ** 2);
-      const responders = local.length ? local : troops;
-      const defenders = [...responders].sort((a, b) => sq(target, a) - sq(target, b) || a.id - b.id)
-        .slice(0, Math.max(2, invaders.length * 2));
-      if (frame.rules.microDepth) {
-        this.combined.engage(frame, defenders, nearHome, this.battleOrders(frame), true);
-      } else this.focus(frame, defenders, target);
-      frame.budget.hold(ids(defenders));
-    }
+    const homeTarget = this.target(frame, home, invaders, false);
+    const worksite = !homeTarget && frame.rules.microDepth === 1 ? this.worksiteThreat(frame, home) : undefined;
+    const target = homeTarget ?? worksite;
+    if (!target) return;
+    const troops = frame.army.filter(u => (u.id !== scout?.id || sq(home, u) < 9000 ** 2) &&
+      !frame.defs.get(u.defId)?.tags.includes('siege'));
+    const local = worksite
+      ? troops.filter(u => sq(target, u) <= 10_500 ** 2 && frame.safeLeg(u, target))
+      : troops.filter(u => sq(home, u) < 14_000 ** 2);
+    const responders = worksite || local.length ? local : troops;
+    const defenders = [...responders].sort((a, b) => sq(target, a) - sq(target, b) || a.id - b.id)
+      .slice(0, worksite ? 3 : Math.max(2, invaders.length * 2));
+    if (frame.rules.microDepth) {
+      this.combined.engage(frame, defenders, worksite ? [target] : nearHome, this.battleOrders(frame), true);
+    } else this.focus(frame, defenders, target);
+    frame.budget.hold(ids(defenders));
+  }
+
+  private worksiteThreat(frame: AIFrame, home: Unit): Unit | undefined {
+    const spatial = spatialFor(frame);
+    return spatial.nearest('enemies', home, enemy => {
+      const def = frame.enemyDefs.get(enemy.defId);
+      const weapon = def?.combat?.weapons[0];
+      if (enemy.ownerId < 0 || def?.kind !== 'unit' || !weapon || def.gatherer || def.tags.includes('ship')) return false;
+      const reach = Math.min(5200, weapon.maxRangeMilli + 2600);
+      return spatial.any('workers', enemy, reach, worker =>
+        (worker.action === 'gathering' || worker.action === 'returning') && sq(worker, enemy) <= reach ** 2);
+    });
   }
 
   private target(frame: AIFrame, from: Vec2i, choices: readonly Unit[], raid: boolean): Unit | undefined {
@@ -409,6 +427,12 @@ export class TacticalMicro extends UnitMicro {
       if (scout) this.protectScout(frame, memory, scout);
     }
     const eligible = frame.army.filter(e => e.id !== scout?.id && !this.ramCrews.boarding(e.id));
+    if (!frame.rules.microDepth && eligible.length >= frame.rules.attackSize + 2) {
+      const guards = eligible.filter(u => u.action === 'idle' && sq(u, home) <= 5200 ** 2 &&
+        !this.waves.isDeployed(u.id) && !frame.defs.get(u.defId)?.tags.includes('siege'))
+        .sort((a, b) => sq(a, home) - sq(b, home) || a.id - b.id).slice(0, 2);
+      frame.budget.hold(ids(guards));
+    }
     const force = frame.campaign?.holdOffensive ? [] :
       this.waves.muster(frame, memory, eligible, home, this.battleOrders(frame), id => this.ramCrews.crewSize(id),
         (group, sector, point) => this.move(frame, group, 'sweep-' + sector, point, true, 'line', 80));
