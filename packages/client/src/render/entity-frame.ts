@@ -12,6 +12,11 @@ import type { SelectionRings } from './selection-rings.js';
 const up = new THREE.Vector3(0, 1, 0);
 type PlayerRelations = ReadonlyMap<number, Pick<PlayerHudState, 'team' | 'diplomacy'>>;
 
+function unitInFocus(node: EntityVisualNode): boolean {
+  return !!node.selectionRing?.visible || !!node.hoverRing?.visible ||
+    node.entity.mountedOnWallId !== undefined || node.entity.action === 'dead';
+}
+
 function nearer(a: EntityVisualNode, b: EntityVisualNode): boolean {
   return a.root.centerDistanceSq < b.root.centerDistanceSq ||
     a.root.centerDistanceSq === b.root.centerDistanceSq && a.entity.id < b.entity.id;
@@ -88,7 +93,9 @@ export class EntityFrame {
     const armed = node.entity.turretUpgrade || node.entity.pendingTurretUpgrade;
     const height = node.modelHeight + (armed ? 1.6 : node.building ? .9 : 0);
     const from = this.alpha < 1 && node.prevPos && !node.targetPos.equals(node.prevPos) ? node.prevPos : undefined;
-    const casts = node.fog.state === FogState.VISIBLE &&
+    const tierTwoContact = this.tier === 2 && node.entity.kind === 'unit' &&
+      (!!node.contactShadow || node.waterborne) && !unitInFocus(node);
+    const casts = node.fog.state === FogState.VISIBLE && !tierTwoContact &&
       (!node.root.contactShadowOnly || !(this.budget.contactOnly || this.crowded));
     return this.budget.visibility(node.targetPos, node.cullRadius, height, from, casts);
   }
@@ -196,11 +203,14 @@ export class EntityFrame {
         root.fullUnitDetail = unit && this.budget.keepFullUnitDetail(fraction);
         root.farGeometryAllowed = unit && !root.fullUnitDetail &&
           this.budget.useFarUnitGeometry(fraction, this.tier, root.farGeometryAllowed, this.crowded);
+        root.tacticalSkinAllowed = unit && !node.waterborne && motion.animated &&
+          this.budget.useTacticalSkin(fraction, this.tier, root.tacticalSkinAllowed);
         root.projectedStride = this.budget.poseStride(node.cullRadius, node.modelHeight, fraction);
         if (root.farGeometryAllowed && root.projectedStride === 1) root.projectedStride = 2;
       } else {
         root.projectedStride = 1;
         root.farGeometryAllowed = false;
+        root.tacticalSkinAllowed = false;
         root.fullUnitDetail = true;
       }
     }
@@ -214,12 +224,12 @@ export class EntityFrame {
       if (this.gameDt > 0) node.evolution?.frame(this.gameDt);
       return false;
     }
-    const unitInFocus = unit && (!!node.selectionRing?.visible || !!node.hoverRing?.visible ||
-      entity.mountedOnWallId !== undefined || entity.action === 'dead');
-    const smallUnit = unit && !unitInFocus && root.farGeometryAllowed;
+    const focused = unit && unitInFocus(node);
+    const smallUnit = unit && !focused && root.farGeometryAllowed;
     // On water the existing waterline batch anchors the hull instead of a terrain stamp.
     const usesGrounding = unit && (!!node.contactShadow || node.waterborne);
-    const suppress = usesGrounding && !unitInFocus && (smallUnit || this.tier === 2 || root.crowdStride >= 4 ||
+    const tacticalSkin = !!usesGrounding && !focused && root.tacticalSkinAllowed;
+    const suppress = usesGrounding && !focused && (smallUnit || tacticalSkin || this.tier === 2 || root.crowdStride >= 4 ||
       !!node.contactShadow && (this.budget.contactOnly || this.crowded) && node.cullRadius <= 1.65 && node.modelHeight <= 2.8);
     if (usesGrounding && (this.cull || root.contactShadowOnly !== suppress)) {
       const parts = node.fog.parts;
@@ -253,13 +263,13 @@ export class EntityFrame {
     }
     let stride: number = root.crowdStride || root.projectedStride;
     if (unit) {
-      if (unitInFocus || root.fullUnitDetail) stride = 1;
+      if (focused || root.fullUnitDetail) stride = 1;
       else if (!root.crowdStride && this.tier === 2 && stride > 1) stride = stride === 2 ? 3 : 6;
     }
     const due = stride === 1 || (entity.id + this.phase) % stride === 0;
-    // The local palette also serves tiny actors whose centre-of-screen pose is still sampled every frame.
-    root.setPoseThrottled((unit || motion.isAnimal) &&
-      (!node.inView || stride > 1 || smallUnit && root.contactShadowOnly));
+    // The local palette also serves batched actors sampled at full cadence.
+    root.setPoseThrottled((unit || motion.isAnimal) && !focused &&
+      (!node.inView || stride > 1 || tacticalSkin || smallUnit && root.contactShadowOnly));
     if (this.gameDt <= 0) return false;
 
     const position = root.position;

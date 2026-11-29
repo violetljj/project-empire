@@ -39,6 +39,7 @@ export class EntityGroup extends THREE.Group {
   crowdStride: 0 | PoseStride = 0;
   projectedStride: PoseStride = 1;
   farGeometryAllowed = false;
+  tacticalSkinAllowed = false;
   fullUnitDetail = true;
   centerDistanceSq = 0;
   contactShadowOnly = false;
@@ -231,6 +232,16 @@ export class RenderBudget {
     const zoom = tier === 2 ? closeUpZoom : tier === 1 ? 15 : crowded ? 17 : tacticalZoom;
     const size = tier === 2 ? smallUnitFraction[2] : tier === 1 ? smallUnitFraction[1] : smallUnitFraction[0];
     return this.frustumHeight >= zoom && fraction <= size + (reduced ? .01 : 0);
+  }
+
+  /** At gameplay zoom a long spear or bow can inflate the actor cylinder
+   * enough to miss the small-unit gate. Batch these poses at their existing cadence. */
+  useTacticalSkin(fraction: number, tier: number, batched: boolean): boolean {
+    if (tier === 0) return false;
+    const zoom = tier === 2 ? 16.5 : 19;
+    const size = tier === 2 ? .23 : .18;
+    return this.frustumHeight >= zoom - (batched ? .65 : 0) &&
+      fraction <= size + (batched ? .02 : 0);
   }
 
   poseStride(radius: number, height: number, fraction = this.screenHeightFraction(radius, height)): PoseStride {
