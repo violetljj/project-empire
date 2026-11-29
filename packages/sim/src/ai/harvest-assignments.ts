@@ -162,6 +162,7 @@ export class HarvestAssignments {
     }
     // Idle/rallied new workers get the first actions. Do not intercept a deposit.
     const order = [...workers].sort((a, b) => Number(this.jobs.has(a.id)) - Number(this.jobs.has(b.id)) || a.id - b.id);
+    let visibleWorksites: Set<number> | undefined;
     for (const worker of order) {
       if (worker.action === 'returning') continue;
       const observeUntil = this.unidentified.get(worker.id);
@@ -223,6 +224,11 @@ export class HarvestAssignments {
       const blocked = this.blockedJobs.get(worker.id);
       const claimed = current?.nodeId;
       const displaced = !current || !oldSource || stalled;
+      // When a raid closes a live worksite, try a safe site of the same kind
+      // first so an interrupted worker can finish the load already in hand.
+      const interrupted = frame.campaign?.screen && current && !oldSource &&
+        (visibleWorksites ??= new Set(frame.view.visibleResources.filter(node => (node.resourceRemaining ?? 0) > 0)
+          .map(node => node.id))).has(current.nodeId);
       let costs = cycles.get(worker.defId);
       if (detailed && !costs) {
         const minimum = { food: Infinity, wood: Infinity, gold: Infinity, stone: Infinity };
@@ -238,7 +244,9 @@ export class HarvestAssignments {
       }
       const needs = TYPES.map(type => {
         const deficit = quotas[type] - employed[type] + Number(current?.type === type);
-        return { type, need: deficit > 0 ? deficit + (job?.type === type && displaced ? workers.length : 0) : 0 };
+        const need = interrupted && current.type === type ? 2 * workers.length + 1 :
+          deficit > 0 ? deficit + (job?.type === type && displaced ? workers.length : 0) : 0;
+        return { type, need };
       }).sort((a, b) => b.need - a.need);
       for (const { type, need } of needs) {
         if (need <= 0 || need < bestNeed) break;

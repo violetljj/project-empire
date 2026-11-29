@@ -36,6 +36,7 @@ export class AssaultWaves {
   private readonly deployed = new Set<number>();
   private readonly search = new EndgameSweep();
   private assemblingSince?: number;
+  isDeployed(id: number): boolean { return this.deployed.has(id); }
   recall(id: number): void { this.deployed.delete(id); }
 
   muster(frame: AIFrame, memory: ScoutMemory, force: Unit[], home: Unit, orders: BattleOrders,

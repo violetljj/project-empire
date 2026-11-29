@@ -34,6 +34,7 @@ export class AdaptiveCampaign {
   private target?: Sighting;
   private watch?: AttackWatch;
   private readonly rejected = new Map<number, number>();
+  private recallUntil = 0;
 
   plan(frame: AIFrame, memory: ScoutMemory, nextAge: AgeDef | undefined, economicStall: boolean): CampaignPlan {
     const now = frame.view.tick;
@@ -53,8 +54,12 @@ export class AdaptiveCampaign {
       !closest || (home && sq(home, e) < sq(home, closest)) ? e : closest, undefined);
     const defenders: number[] = [];
     let uncovered = 0;
+    let underAttack = false;
+    let localCount = 0;
     if (threat) {
       const local = threats.filter(e => sq(e, threat) <= 8500 ** 2);
+      localCount = local.length;
+      underAttack = local.some(e => e.action === 'attacking');
       const attackers = local.reduce((sum, foe) => sum + this.strength(frame, foe, true), 0);
       const foeTags = frame.enemyDefs.get(threat.defId)!.tags;
       const horse = foeTags.includes('cavalry') && !foeTags.includes('ranged');
@@ -82,7 +87,7 @@ export class AdaptiveCampaign {
     const nearAge = nextAge && resourceKeys.every(k => 4 * frame.view.resources[k] >= 3 * nextAge.advanceCost[k]);
     const scores: Record<Priority, number> = {
       develop: 28 + (nearAge ? 20 : 0) + (economicStall ? 32 : 0) + (workers.length < 10 ? 16 : 0),
-      defend: threat ? 22 + 3 * Math.min(20, uncovered) + (threat.action === 'attacking' ? 12 : 0) : 0,
+      defend: threat ? 22 + 3 * Math.min(20, uncovered) + (underAttack ? 12 : 0) : 0,
       attack: objective && surplus > 0 ? 24 + Math.min(32, 3 * surplus) + (objective.id !== primary?.id ? 8 : 0) : 0,
     };
     let priority: Priority = 'develop';
@@ -90,14 +95,19 @@ export class AdaptiveCampaign {
       if (scores[candidate] + (candidate === this.priority ? 5 : 0) >
         scores[priority] + (priority === this.priority ? 5 : 0)) priority = candidate;
     }
-    const emergency = priority === 'defend' && uncovered >= 4 &&
-      (threat?.action === 'attacking' || surplus === 0);
+    if (priority === 'defend' && uncovered >= 4 && (underAttack || surplus === 0)) {
+      this.recallUntil = now + 5 * SIM_TPS;
+    } else if (now < this.recallUntil && localCount >= 4) {
+      // An army that pauses between swings can still contest the same mine.
+      this.recallUntil = now + 5 * SIM_TPS;
+    }
+    const emergency = now < this.recallUntil;
     const holdOffensive = emergency || (!objective && this.rejected.size > 0);
-    this.priority = priority;
+    this.priority = emergency ? 'defend' : priority;
     this.target = objective;
     if (holdOffensive || !objective || this.watch?.target.id !== objective.id) this.watch = undefined;
     return {
-      priority,
+      priority: this.priority,
       screen: threat ? { enemy: threat, ids: defenders } : undefined,
       objective,
       holdOffensive,
