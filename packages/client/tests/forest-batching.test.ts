@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FogState, type EntityRenderState } from '@empire/contracts';
 import { expect, it } from 'vitest';
 import { AssetManager } from '../src/assets/asset-manager.js';
+import { forestPrimitiveLod } from '../src/assets/model-prototype.js';
 import { EntitySurface } from '../src/render/entity-death-fx.js';
 import { EntityGroup } from '../src/render/render-budget.js';
 import { ResourceVisual } from '../src/render/resource-visuals.js';
@@ -72,6 +74,29 @@ function field() {
   };
   return { scene, fog, walls, plant, frames, instances, dispose };
 }
+
+it('does not draw coincident faces created when simplifying a thin trunk', () => {
+  const outer = new THREE.CylinderGeometry(.17, .28, 4, 16, 8, true);
+  const inner = outer.clone().scale(.96, 1, .96);
+  const trunk = mergeGeometries([outer, inner]);
+  outer.dispose();
+  inner.dispose();
+  const lod = forestPrimitiveLod(trunk, false);
+  try {
+    expect(lod.index!.count).toBeLessThan(trunk.index!.count / 2);
+    const positions = lod.getAttribute('position'), indices = lod.index!;
+    const vertex = (i: number) => [positions.getX(i), positions.getY(i), positions.getZ(i)].join('/');
+    const faces = new Set<string>();
+    for (let i = 0; i < indices.count; i += 3) {
+      const face = [vertex(indices.getX(i)), vertex(indices.getX(i + 1)), vertex(indices.getX(i + 2))].sort().join('|');
+      expect(faces.has(face)).toBe(false);
+      faces.add(face);
+    }
+  } finally {
+    if (lod !== trunk) lod.dispose();
+    trunk.dispose();
+  }
+});
 
 it('submits 250 eleven-primitive trees as four draws across two fog states and two materials', () => {
   const board = field();

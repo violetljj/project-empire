@@ -573,9 +573,9 @@ export class WallBatches {
       }
       if (this.prunedSources.length && shadowMap && shadowRender) {
         renderWithSources = (lights, scene, camera) => {
-          const skipShadow = 'autoUpdate' in shadowMap && 'needsUpdate' in shadowMap &&
-            !shadowMap.autoUpdate && !shadowMap.needsUpdate;
-          if (scene === this.scene && !skipShadow) this.restoreSources();
+          // The static shadow cache can redraw stale casters even when neither
+          // of Three's shadow update flags is set.
+          if (scene === this.scene) this.restoreSources();
           shadowRender.call(shadowMap, lights, scene, camera);
         };
         shadowMap.render = renderWithSources;

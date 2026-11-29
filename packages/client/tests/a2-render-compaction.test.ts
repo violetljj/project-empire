@@ -191,11 +191,11 @@ it('restores the original scene when the draw throws', () => {
   } finally { board.dispose(); }
 });
 
-it('restores masked canonical casters before the battlefield shadow pass', () => {
+it.each([true, false])('restores masked tree casters when the shadow update flag is %s', needsUpdate => {
   const board = field();
   try {
-    const a = board.add();
-    board.add();
+    const a = board.add('resource');
+    board.add('resource');
     board.frame();
     const camera = new THREE.OrthographicCamera();
     const render = vi.fn<THREE.WebGLShadowMap['render']>((_lights, scene) => {
@@ -206,7 +206,7 @@ it('restores masked canonical casters before the battlefield shadow pass', () =>
       scene.traverseVisible((object: THREE.Object3D) => visited.push(object));
       expect(visited).toContain(a.source);
     });
-    const shadowMap = { render };
+    const shadowMap = { render, autoUpdate: false, needsUpdate };
     board.render(() => {
       expect(a.model.visible).toBe(false);
       shadowMap.render([], new THREE.Scene(), camera);
