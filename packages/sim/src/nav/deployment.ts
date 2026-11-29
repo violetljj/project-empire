@@ -1,6 +1,7 @@
 import type { EntityDef, Vec2i } from '@empire/contracts';
 import type { StateHasher } from '@empire/math';
 import type { SimEntity } from '../types.js';
+import type { ChokePassage } from './choke.js';
 import { clearShortcut, clearSweep } from './clearance.js';
 import { planRoute, type MarchOrder, type MarchPlanner } from './march.js';
 
@@ -14,6 +15,7 @@ interface Context {
 interface Member {
   entity: SimEntity;
   order: MarchOrder;
+  passage?: ChokePassage;
 }
 
 interface Deployment {
@@ -27,6 +29,11 @@ function distanceSq(a: Vec2i, b: Vec2i): number {
 
 function deploymentFor(members: readonly Member[]): Deployment | null {
   if (members.length < 24) return null;
+  const gate = members.find(member => member.passage)?.passage;
+  if (gate) {
+    const entry = gate.axis === 'x' ? { x: gate.exit, y: gate.middle } : { x: gate.middle, y: gate.exit };
+    return { entry, claimed: new WeakSet<MarchOrder>() };
+  }
   // An unobstructed march can keep its initial lateral order. A common last
   // bend indicates that the formation had to funnel through a detour.
   const bends: Vec2i[] = [];
@@ -41,10 +48,10 @@ function deploymentFor(members: readonly Member[]): Deployment | null {
   return { entry: { x, y }, claimed: new WeakSet<MarchOrder>() };
 }
 
-function assign(member: Member, goal: Vec2i, route: Vec2i[]): void {
+function assign(member: Member, goal: Vec2i, route?: Vec2i[]): void {
   member.order.goal = goal;
-  member.entity.waypoints = route;
-  if (member.order.group.attackMove) member.entity.attackMoveTarget = goal;
+  if (route) member.entity.waypoints = route;
+  if (member.order.group.attackMove) member.entity.attackMoveTarget = member.order.afterPassage?.order.goal ?? goal;
 }
 
 /** Keep the donor's approach to the gate and replace only its final leg when possible. */
@@ -70,14 +77,21 @@ export class DeploymentPlanner {
 
   update(ctx: Context): void {
     const batches = new Map<MarchOrder['group'], Member[]>();
+    const add = (entity: SimEntity, order: MarchOrder, passage?: ChokePassage) => {
+      const batch = batches.get(order.group) ?? [];
+      batch.push({ entity, order, passage });
+      batches.set(order.group, batch);
+    };
     for (const id of [...ctx.march.orders.keys()].sort((a, b) => a - b)) {
       const order = ctx.march.orders.get(id)!;
-      if (!order.shared || this.groups.get(order.group) === null) continue;
+      const deferred = order.afterPassage;
+      const active = order.shared && this.groups.get(order.group) !== null;
+      const future = deferred?.order.shared && this.groups.get(deferred.order.group) !== null ? deferred : undefined;
+      if (!active && !future) continue;
       const entity = ctx.entities.get(id);
       if (!entity || entity.action === 'dead' || entity.garrisonedInId !== undefined) continue;
-      const batch = batches.get(order.group) ?? [];
-      batch.push({ entity, order });
-      batches.set(order.group, batch);
+      if (active) add(entity, order);
+      if (future) add(entity, future.order, future.gate);
     }
 
     for (const [group, members] of batches) {
@@ -111,8 +125,8 @@ export class DeploymentPlanner {
     const target = free[0]!.order.group.target;
     const axisX = target.x - state.entry.x;
     const axisY = target.y - state.entry.y;
-    const ready = free.filter(({ entity, order }) =>
-      entity.waypoints.length === 1 &&
+    const ready = free.filter(({ entity, order, passage }) =>
+      !passage && entity.waypoints.length === 1 &&
       (entity.x - state.entry.x) * axisX + (entity.y - state.entry.y) * axisY >= 0 &&
       clearSweep(march.nav, entity, order.goal, order.profile));
     // A tie in arrival tick goes to the unit already furthest into the destination area.
@@ -133,9 +147,16 @@ export class DeploymentPlanner {
         const far = donor.order.goal;
         if (!clearShortcut(march.nav, arriving.entity, far, arriving.order.profile)) continue;
         const old = arriving.order.goal;
-        const route = redirectedRoute(march, donor, old);
-        if (!route.length) continue;
-        assign(donor, old, route);
+        if (donor.passage) {
+          // Exchange the reserved berth without touching the route still feeding the gate.
+          const gate = donor.passage;
+          if (gate.sign * (old[gate.axis] - gate.exit) < donor.order.profile.radius) continue;
+          assign(donor, old);
+        } else {
+          const route = redirectedRoute(march, donor, old);
+          if (!route.length) continue;
+          assign(donor, old, route);
+        }
         assign(arriving, far, [far]);
         state.claimed.add(arriving.order);
         break;

@@ -11,7 +11,7 @@ interface Entry {
   order: MarchOrder;
 }
 
-interface Throat {
+export interface ChokePassage {
   axis: 'x' | 'y';
   entrance: number;
   exit: number;
@@ -22,7 +22,7 @@ interface Throat {
 }
 
 interface Lane {
-  gate: Throat;
+  gate: ChokePassage;
   members: Entry[];
 }
 
@@ -30,7 +30,7 @@ interface RouteScan {
   revision: number;
   route: Vec2i[];
   left: number; right: number; top: number; bottom: number;
-  gate?: Throat;
+  gate?: ChokePassage;
 }
 
 const MAX_WIDTH = 3;
@@ -48,10 +48,17 @@ export class ChokeTraffic {
     return this.guides.get(id);
   }
 
+  queuedPassage(order: MarchOrder, position: Vec2i): ChokePassage | undefined {
+    const scan = this.routes.get(order);
+    const gate = scan?.gate;
+    if (!gate || scan.revision !== this.nav.revision || gate.sign * (position[gate.axis] - gate.exit) >= 0) return;
+    if ((this.peaks.get(order.group)?.get(gate.key) ?? 0) > gate.width * PRESSURE_PER_TILE) return gate;
+  }
+
   /** Opposite directions retain disjoint lanes across a long enclosed aisle.
    * Look through the exit where possible so a whole column never queues at
    * the exact same entrance waypoint. Short gates retain deployment's width. */
-  private guideLane(entry: Entry, gate: Throat): void {
+  private guideLane(entry: Entry, gate: ChokePassage): void {
     const p = entry.order.profile;
     const length = Math.abs(gate.exit - gate.entrance);
     if (length < 3 * MILLI_TILE || gate.width < 2 || 4 * p.radius + 80 > gate.width * MILLI_TILE) return;
@@ -87,7 +94,7 @@ export class ChokeTraffic {
     }
   }
 
-  private section(entry: Entry, x: number, y: number, axis: 'x' | 'y', sign: number, scan: RouteScan): Throat | undefined {
+  private section(entry: Entry, x: number, y: number, axis: 'x' | 'y', sign: number, scan: RouteScan): ChokePassage | undefined {
     const { mask, team } = entry.order.profile;
     const along = axis === 'x' ? x : y;
     const across = axis === 'x' ? y : x;
@@ -121,7 +128,7 @@ export class ChokeTraffic {
     return { axis, sign, entrance, exit, middle, width, key: [axis, sign, entrance, exit, lo, hi].join('/') };
   }
 
-  private locate(entry: Entry, scan: RouteScan): Throat | undefined {
+  private locate(entry: Entry, scan: RouteScan): ChokePassage | undefined {
     let from = entry.position;
     const sample = MILLI_TILE / 2;
     for (const to of entry.route) {
