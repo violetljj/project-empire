@@ -23,6 +23,8 @@ function litterAtlas(): THREE.DataTexture {
     const base = 4 * (kind * cell * size + variant * cell);
     const phases = [noise()*6.28, noise()*6.28, noise()*6.28];
     const gravel = kind >= GRAVEL;
+    // Linear filters for weathered rock, iron-stained ore spoil and leaf litter.
+    const bed: [number, number, number] = kind === ORE ? [.66,.59,.48] : gravel ? [.63,.63,.59] : [.78,.72,.52];
     for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
       const dx = (x+.5)/cell*2-1, dy = (y+.5)/cell*2-1;
       const a = Math.atan2(dy,dx), radius = Math.hypot(dx,dy);
@@ -30,15 +32,10 @@ function litterAtlas(): THREE.DataTexture {
       const edge = 1-THREE.MathUtils.smoothstep(radius,boundary-.44,boundary);
       const core = Math.exp(-radius*radius/(gravel ? .16 : .055));
       const i = base+4*(y*size+x), crumb = .030*Math.sin(x*.17+y*.11+phases[2]!)*Math.sin(y*.21);
-      // Keep multiplicative soil filters strictly achromatic/subtractive so rock and
-      // snow beds never pick up magenta/purple channel amplification.
-      const bedRed = gravel ? (kind === ORE ? .88 : .74) : .78;
-      const bedGreen = gravel ? (kind === ORE ? .78 : .74) : .72;
-      const bedBlue = gravel ? (kind === ORE ? .56 : .73) : .52;
-      data[i] = 127 * (bedRed - .28*core + crumb);
-      data[i+1] = 127 * (bedGreen - .28*core + crumb);
-      data[i+2] = 127 * (bedBlue - .26*core + crumb);
-      data[i+3] = 255 * edge * (.68+.22*core);
+      data[i] = 127 * (bed[0] - .28*core + crumb);
+      data[i+1] = 127 * (bed[1] - .28*core + crumb);
+      data[i+2] = 127 * (bed[2] - .26*core + crumb);
+      data[i+3] = 255 * edge * ((gravel ? .76 : .68)+.22*core);
     }
     // Embed tapered fallen leaves or angular scree in the wash. The thin
     // directed highlights survive close zoom and mip into pigment at RTS scale.
@@ -54,9 +51,9 @@ function litterAtlas(): THREE.DataTexture {
         const ink = 1-THREE.MathUtils.smoothstep(shape,.73,1.);
         if (!ink) continue;
         const i = base+4*(y*size+x), ridge = v < -.18*u ? 1 : .72;
-        const red = gravel ? (kind === ORE ? .96+.16*tone : .82+.18*tone) : .84+.20*tone;
-        const green = gravel ? (kind === ORE ? .84+.14*tone : .81+.18*tone) : .74+.18*tone;
-        const blue = gravel ? (kind === ORE ? .54+.12*tone : .79+.17*tone) : .48+.14*tone;
+        const red = gravel ? (kind === ORE ? .72+.16*tone : .71+.15*tone) : .84+.20*tone;
+        const green = gravel ? (kind === ORE ? .65+.13*tone : .70+.14*tone) : .74+.18*tone;
+        const blue = gravel ? (kind === ORE ? .53+.12*tone : .65+.14*tone) : .48+.14*tone;
         const m = ink*fade;
         data[i] = THREE.MathUtils.lerp(data[i]!,127*ridge*red,m);
         data[i+1] = THREE.MathUtils.lerp(data[i+1]!,127*ridge*green,m);

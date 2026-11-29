@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FOG_GLSL, type TerrainRig } from './terrain-builder.js';
 import { fogPaletteUniforms } from './scene-palette.js';
+import { turfPigments } from './terrain-pigments.js';
 
 /** Matte leaves need the seasonal sky and sun colors, but no BRDF, IBL or shadow-map taps. */
 export function meadowMaterial(terrain: TerrainRig, time: THREE.IUniform<number>, width: number, height: number) {
@@ -53,11 +54,15 @@ export function meadowMaterial(terrain: TerrainRig, time: THREE.IUniform<number>
           light += .3183 * mix(hemisphereLights[i].groundColor,hemisphereLights[i].skyColor,
             .5 + .5*dot(n,hemisphereLights[i].direction));
         #endif
-        vec3 rootTone = aTint.rgb * mix(vec3(.95,.97,.94),vec3(.84,.90,.86),woodland*.65);
-        vec3 tipTone = aTint.rgb*vec3(1.24,1.21,.93) + vec3(.016,.019,.004);
+        // Instance tint already carries the local biome and baked slope warmth.
+        float dry = clamp(.52+4.5*(aTint.r-aTint.g)-.18*woodland,0.,1.);
+        vec3 ink = mix(vec3(${turfPigments.moss.join(',')}),vec3(${turfPigments.straw.join(',')}),dry);
+        vec3 leaf = mix(aTint.rgb,ink*(.40+3.65*dot(aTint.rgb,vec3(.2126,.7152,.0722))),.54);
+        vec3 rootTone = leaf * mix(vec3(.94,.96,.93),vec3(.83,.89,.85),woodland*.65);
+        vec3 tipTone = leaf*vec3(1.15,1.12,1.02) + vec3(.009,.009,.004);
         vec3 pigment = mix(rootTone,tipTone,aTip) * (1.+aBladeVar);
-        pigment = mix(pigment,vec3(.46,.42,.18),aBloom*aTint.a*.62);
-        pigment += aTint.rgb*vec3(.22,.23,.08)*aTip*(.75+.16*gust)*(1.-.5*woodland);
+        pigment = mix(pigment,vec3(.34,.28,.14),aBloom*aTint.a*.62);
+        pigment += leaf*vec3(.12,.11,.07)*aTip*(.75+.16*gust)*(1.-.5*woodland);
         float alpha = smoothstep(0.,.25,aTip)*(1.-.16*aTip)*smoothstep(.05,.34,bladeHeight);
         vLeaf = vec4(pigment*light,.94*alpha);
       }`,

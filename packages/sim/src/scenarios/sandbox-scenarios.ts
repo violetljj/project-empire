@@ -6,6 +6,7 @@ import { generateFairMap } from '../mapgen/generator.js';
 import { EPIC_WAR_SIZE, epicWarOrders, layOutEpicWar } from '../sandbox.js';
 import type { MatchPlayerConfig, SimEntity } from '../types.js';
 import { evolutionPlayers, layOutEvolution, layOutDuel, startEvolution } from './evolution-and-duel.js';
+import { goldenTownOrders, layOutGoldenTown } from './golden-town.js';
 
 export const SANDBOX_SCENARIOS = [
   { id: 'civ_parade', name: '八文明大阅兵', description: '在同一片草坪上检阅八种阵营色、建筑和文明专属精锐。' },
@@ -17,6 +18,7 @@ export const SANDBOX_SCENARIOS = [
   { id: 'ai_watch', name: '上帝视角 AI 观战', description: '全图观看最高难度与困难 AI 在公平随机平原上的对局。' },
   { id: 'age_evolution', name: '时代跃迁与奇观阅兵场', description: '沿检阅道逐列比较四代城镇中心、升代地标、军备与八文明精锐。' },
   { id: 'm10a_duel', name: 'M10A 高级 AI 对决', description: '苍穹汗国与紫宸拜占庭两位宗师在平原商道上争夺驿站与富矿。' },
+  { id: 'golden_town', name: '黄金中世纪城镇样板', description: '登上双重城垣，俯瞰磨坊麦田、往返石桥的商车与南门巡防队。' },
 ] as const;
 
 export type SandboxScenarioId = typeof SANDBOX_SCENARIOS[number]['id'];
@@ -273,6 +275,7 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
     case 'eco_stress': ecoStress(map); break;
     case 'age_evolution': layOutEvolution(map, registry, players); break;
     case 'm10a_duel': layOutDuel(map); break;
+    case 'golden_town': layOutGoldenTown(map); break;
   }
   const initialDebugFlags: DebugFlags = { instantBuild: false, revealMode: 'visible' };
   return {
@@ -294,6 +297,7 @@ export function createSandboxScenario(scenarioId: SandboxScenarioId, registry: C
       else if (epicWar) orders.push(...epicWarOrders(engine));
       else if (scenarioId === 'naval_clash') orders.push(...navalOrders(engine));
       else if (scenarioId === 'eco_stress') orders.push(...ecoOrders(engine));
+      else if (scenarioId === 'golden_town') orders.push(...goldenTownOrders(engine));
       engine.step(orders);
     },
   };

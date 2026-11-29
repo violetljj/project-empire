@@ -103,10 +103,10 @@ export class SelectionRings {
             float brass = (1.0 - smoothstep(aa * 0.15, aa * 0.9, min(abs(vMark.x), abs(vMark.y))))
               * (1.0 - smoothstep(0.020, 0.037 + aa, abs(r - 0.895)));
             float aura = 1.0 - smoothstep(0.02, 0.105, abs(r - 0.87));
-            float opacity = max(stroke * 0.90, max(brass, inner * (0.44 - 0.28 * hover)));
-            opacity = max(opacity, aura * 0.11);
+            float opacity = max(stroke * mix(.80, .72, hover), max(.84 * brass, inner * mix(.36, .16, hover)));
+            opacity = max(opacity, aura * .075);
             if (opacity < 0.015) discard;
-            gl_FragColor = vec4(mix(ink, vec3(1.0, 0.89, 0.6), brass * 0.8), opacity);
+            gl_FragColor = vec4(mix(ink, vec3(.76, .61, .38), brass * .67), opacity);
             #include <colorspace_fragment>
           }`,
       });

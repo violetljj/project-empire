@@ -79,7 +79,7 @@ export class FactionUnitRings {
             // Two broken arcs keep the terrain visible through formations without glowing like toy bases.
             float arc = smoothstep(.12, .26 + px, abs(delta.x + .25 * delta.y));
             vec3 pigment = mix(vec3(.025, .022, .016), dye * 1.08 + .012, core);
-            gl_FragColor = vec4(pigment, arc * (.19 * hem + .38 * core));
+            gl_FragColor = vec4(pigment, arc * (.16 * hem + .32 * core));
           }
           #include <colorspace_fragment>
         }`,

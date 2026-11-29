@@ -1,6 +1,6 @@
 #sel-inspector:has(.sel-tactics) {
   flex-wrap: wrap;
-  row-gap: 6px;
+  row-gap: 4px;
 }
 
 .sel-tactics {
@@ -11,14 +11,17 @@
 }
 
 .sel-tactics .stat-chip {
-  padding: 2px 5px;
-  font: 600 10px/1.25 var(--font-sans);
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 2px;
+  font: 500 10px/1.25 var(--font-sans);
   white-space: nowrap;
 }
 
-.sel-stat-grid .stat-chip small { color: var(--gold-hi); font-size: 10px; }
-.sel-tactics .tactic-terrain, .sel-tactics .tactic-gold { color: #f0d59b; background: #98743830; }
-.sel-tactics .tactic-cover { color: #c2dfa9; background: #406c3d4a; }
-.sel-tactics .tactic-water { color: #b3d9ef; background: #3c718142; }
-.sel-tactics .tactic-formation { color: #c9d5ea; background: #54678742; }
-.sel-tactics .tactic-danger { color: #efbc9c; background: #8f4a3447; }
+.sel-stat-grid .stat-chip small { color: var(--ivory-dim); font-size: 10px; }
+.sel-tactics .stat-chip .hud-svg { color: inherit; }
+.sel-tactics .tactic-terrain, .sel-tactics .tactic-gold { color: var(--ivory-dim); background: rgb(255 255 255 / .055); }
+.sel-tactics .tactic-cover { color: #bed1b3; background: #82947724; }
+.sel-tactics .tactic-water { color: #b6ced6; background: #738e9c24; }
+.sel-tactics .tactic-formation { color: #c5cedc; background: #79889e24; }
+.sel-tactics .tactic-danger { color: #e6b8a4; background: #a25b432e; }

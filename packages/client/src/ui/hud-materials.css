@@ -1,18 +1,41 @@
-/* The hide and bronze come from the same material library as the units. The frame
-   repeats along each edge so its bevel and corner joints retain their scale. */
+/* Battlefield glass is distinct from the embossed folios used in campaign menus. */
 #hud {
-  --field-top: color-mix(in srgb, rgb(var(--glass-top-rgb)) 60%, #544b37);
-  --field-bottom: color-mix(in srgb, rgb(var(--glass-bot-rgb)) 70%, #323528);
-  --field-surface: linear-gradient(145deg, rgb(var(--glass-top-rgb) / .42), rgb(var(--glass-bot-rgb) / .55)),
-    url('/assets/ui/field-leather.webp') center / 256px 256px repeat, var(--field-bottom);
-  --field-rim: rgb(var(--gold-rgb) / .37);
-  --field-shadow: inset 0 2px 2px rgb(255 240 201 / .13), inset 0 -2px 2px rgb(0 0 0 / .45), 0 4px 9px rgb(0 0 0 / .48);
-  --field-recess: inset 0 1px 3px rgb(0 0 0 / .5), 0 1px rgb(255 237 199 / .11);
+  --field-surface: rgba(19, 21, 24, 0.85);
+  --field-rim: rgba(196, 174, 134, 0.22);
+  --field-blur: blur(8px);
+  --field-shadow: 0 2px 8px rgb(0 0 0 / .20);
+  --field-recess: none;
+  --field-well: rgb(255 255 255 / .055);
+  --field-selected: rgb(212 182 128 / .14);
+
+  --folio-hide: var(--field-surface);
+  --folio-metal: #42403a;
+  --folio-tile: var(--field-well);
+  --folio-bevel: none;
+  --folio-inset: none;
+  --panel: var(--field-surface);
+  --panel-solid: #1a1c1f;
+  --glass: var(--field-surface);
+  --glass-strong: var(--panel-solid);
+  --frame: var(--field-shadow);
+  --frame-hover: 0 0 0 1px var(--field-rim);
+  --line: rgb(205 199 188 / .14);
+  --line-strong: rgb(205 199 188 / .28);
+  --corners: none;
+  --sheen: none;
 }
 
+/* Blur the small panel surfaces, keeping the full-screen HUD and world canvas out of the filter. */
 #hud :is(#top-bar, #orders-dock:has(> #selection-panel:not([hidden])), #minimap-panel) {
+  background: var(--field-surface);
   border: 1px solid var(--field-rim);
-  border-image: url('/assets/ui/field-bronze-frame.png') 26 / var(--fitting-width, 20px) / 0 repeat;
+  box-shadow: var(--field-shadow);
+  backdrop-filter: var(--field-blur);
 }
-#hud #top-bar { --fitting-width: 12px; }
 #hud #top-bar::before { content: none; }
+#hud .map-caption :is(#btn-campaign-directive, #btn-chronicle-drawer):not(:hover, :focus-visible, [aria-expanded="true"], [data-issued]) {
+  background: transparent;
+  color: var(--ivory-dim);
+  border-color: var(--field-rim);
+}
+#hud kbd { color: var(--ivory-dim); background: var(--field-well); border-color: var(--line); }

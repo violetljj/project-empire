@@ -314,20 +314,21 @@ export class AtmosphereFx {
   }
 }
 
-const defense = { radius: 7, ink: '#94bce0' };
-const industry = { radius: 4.5, ink: '#ebca81' };
+const defense = { radius: 7, ink: '#8caaad' };
+const industry = { radius: 4.5, ink: '#cbbd95' };
+const harvestInk = '#93aa8a', tradeInk = '#bd996c';
 const influenceFields: Readonly<Partial<Record<string, typeof defense>>> = {
-  mill: { radius: 4.5, ink: '#82d7a0' }, blacksmith: industry, university: industry,
-  market: { radius: 5, ink: '#e7ac60' }, castle: defense, watch_tower: defense, town_center: defense,
+  mill: { radius: 4.5, ink: harvestInk }, blacksmith: industry, university: industry,
+  market: { radius: 5, ink: tradeInk }, castle: defense, watch_tower: defense, town_center: defense,
 };
 
 function auraInk(aura: BuildingAuraDef): string {
-  if (aura.networkScalePerCopyPct) return '#80c7e9';
+  if (aura.networkScalePerCopyPct) return defense.ink;
   if (aura.farmGoldPerDeposit || aura.goldPerNearbyHouse || aura.goldPerNearbyDistinctBuilding ||
-      aura.passiveGoldPer40Ticks || aura.isDomesticTradeHub) return '#edc46b';
-  if (aura.farmBonusPct || aura.miningGatherPct || aura.buildSpeedPct || aura.spawnEntityDefId) return '#82d7a0';
-  if (aura.unitAttackPct || aura.militaryTrainPct || aura.infantryHealPerInterval) return '#e58e82';
-  return '#82d7a0';
+      aura.passiveGoldPer40Ticks || aura.isDomesticTradeHub) return tradeInk;
+  if (aura.farmBonusPct || aura.miningGatherPct || aura.buildSpeedPct || aura.spawnEntityDefId) return harvestInk;
+  if (aura.unitAttackPct || aura.militaryTrainPct || aura.infantryHealPerInterval) return '#b58c7d';
+  return harvestInk;
 }
 type FieldKey = EntityId | 'preview';
 
@@ -346,7 +347,7 @@ export class FieldRings {
     else this.remove(key);
   }
 
-  sacred(id: EntityId, x: number, z: number, ink = '#e3b675'): void {
+  sacred(id: EntityId, x: number, z: number, ink = '#c7ad81'): void {
     this.show(id, x, z, 2.2, ink, true);
   }
 
@@ -409,18 +410,18 @@ export class FieldRings {
           if (texelFetch(vision, ivec2(floor(ground)), 0).b < .5) discard;
           float d = length(local) - radius, aa = max(.008, fwidth(d));
           float edge = abs(d);
-          float core = 1. - smoothstep(.014, .019 + aa, edge);
-          float halo = 1. - smoothstep(.018, .10 + aa, edge);
+          float core = 1. - smoothstep(.007, .014 + aa, edge);
+          float halo = 1. - smoothstep(.014, .065 + aa, edge);
           float turn = atan(local.y,local.x) / 6.2831853;
           float segment = cos(turn * 6.2831853 * floor(radius * 7.));
           float dash = smoothstep(-.43 - fwidth(segment), -.38 + fwidth(segment), segment);
-          float alpha = (.74 * core + .17 * halo) * (sacred ? 1. : dash);
+          float alpha = (.30 * core + .06 * halo) * (sacred ? 1. : dash);
           if (sacred) {
             float arc = smoothstep(.62,.90,cos(turn*50.26548));
-            alpha += .57 * arc * (1. - smoothstep(.014,.022+aa,abs(d+.13)));
+            alpha += .38 * arc * (1. - smoothstep(.010,.018+aa,abs(d+.13)));
           }
           if (alpha < .01) discard;
-          gl_FragColor = vec4(mix(ink, vec3(1.,.93,.74), .13*core), alpha);
+          gl_FragColor = vec4(mix(ink, vec3(.66,.53,.34), .055*core), alpha);
           #include <colorspace_fragment>
         }`,
     });

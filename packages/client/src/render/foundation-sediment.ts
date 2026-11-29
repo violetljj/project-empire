@@ -11,11 +11,11 @@ function makeBed(terrain: TerrainRig): THREE.DataTexture {
   const xyz = geo.getAttribute('position'), colors = geo.getAttribute('color');
   const grass = geo.getAttribute('aSplat'), cover = geo.getAttribute('aCover');
   const bed = new Float32Array(4 * xyz.count);
-  const clay = new THREE.Color(0x98774f), local = new THREE.Color();
+  const clay = new THREE.Color(0x806446), local = new THREE.Color();
   for (let i = 0; i < xyz.count; i++) {
     // Exposed loam has less chlorophyll than live turf. Snow and native
     // rock retain the map palette, including its cultural colour variations.
-    local.fromBufferAttribute(colors, i).lerp(clay, .39 * grass.getX(i) * (1 - cover.getX(i)));
+    local.fromBufferAttribute(colors, i).lerp(clay, .44 * grass.getX(i) * (1 - cover.getX(i)));
     local.toArray(bed, 4 * i);
     bed[4*i+3] = xyz.getY(i);
   }
@@ -41,17 +41,20 @@ const paint = /* glsl */ `
     if (clearance < .36) {
       float grit = fieldNoise(p * 7.3);
       float pocket = .7*fieldNoise(p*2.3) + .3*grit;
-      float splash = .065 + .27*pocket;
+      float splash = .085 + .27*pocket;
       float damp = 1.-smoothstep(-.025,splash,clearance);
       float side = .7;
       #ifndef FLAT_SHADED
         side = 1.-smoothstep(.18,.92,dot(normalize(vNormal),viewMatrix[1].xyz));
       #endif
       float stoneLight = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
-      vec3 silt = bed.rgb*(.76+.26*grit+.21*stoneLight);
+      vec3 silt = bed.rgb*(.72+.24*grit+.20*stoneLight);
+      // Damp pockets pick up local moss on grassy soil; dry mineral beds retain their hue.
+      float moss = smoothstep(-.008,.055,bed.g-bed.r) * smoothstep(.45,.78,pocket) * side;
+      silt *= mix(vec3(1.), vec3(.79,.96,.77), moss);
       // A shallow stain on paving, a broken tide mark in the bottom courses.
-      diffuseColor.rgb = mix(diffuseColor.rgb,silt,damp*(.34+.53*side));
-      diffuseColor.rgb *= 1.-.16*(1.-smoothstep(-.025,.095,clearance))*(.4+.6*side);
+      diffuseColor.rgb = mix(diffuseColor.rgb,silt,damp*(.34+.57*side));
+      diffuseColor.rgb *= 1.-.20*(1.-smoothstep(-.025,.11,clearance))*(.4+.6*side);
     }
   }`;
 

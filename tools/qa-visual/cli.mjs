@@ -9,9 +9,9 @@ import { connectServer } from './server.mjs';
 
 const supported = ['default', 'lobby', 'techtree', 'home'];
 const screenChecks = ['home', 'main', 'villager', 'narrow', 'lobby', 'techtree'];
-const sandboxChecks = ['civ_parade', 'slope_march', 'siege_battle', 'epic_late_war', 'naval_clash', 'eco_stress', 'ai_watch', 'age_evolution', 'm10a_duel'];
+const sandboxChecks = ['civ_parade', 'slope_march', 'siege_battle', 'epic_late_war', 'naval_clash', 'eco_stress', 'ai_watch', 'age_evolution', 'm10a_duel', 'golden_town'];
 const help = `pnpm qa:visual [--url http://127.0.0.1:5173] [--out tools/qa-visual/out]
-               [--scenarios home,default,lobby,techtree] [--extra-scenarios civ_parade,slope_march]
+               [--scenarios home,default,lobby,techtree] [--extra-scenarios civ_parade,golden_town]
                [--only home,main,siege_battle] [--fast | --no-overview] [--serial]
 --only selects individual checks from ${[...screenChecks, ...sandboxChecks].join(', ')}.
 --extra-scenarios adds named sandboxes to the selected checks.

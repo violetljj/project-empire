@@ -28,15 +28,15 @@ export type ScenePaletteId = 'indigo' | 'obsidian';
 
 export const SCENE_PALETTES: Record<ScenePaletteId, ScenePalette> = {
   indigo: {
-    backdrop: ['#2a3654', '#18213a', '#080c17'],
-    fogInk: [[0.048, 0.062, 0.106], [0.102, 0.125, 0.192]],
-    fogDusk: [[0.122, 0.146, 0.215], [0.44, 0.468, 0.545]],
+    backdrop: ['#313e49', '#1d2834', '#0c111a'],
+    fogInk: [[0.054, 0.071, 0.091], [0.114, 0.143, 0.169]],
+    fogDusk: [[0.139, 0.163, 0.182], [0.446, 0.478, 0.503]],
     minimap: { paper: '#0b111e', unknown: [22, 29, 48], memoryLift: [22, 28, 46], outline: '#0b111e', frustumShadow: 'rgba(6,10,19,0.85)' },
   },
   obsidian: {
-    backdrop: ['#3a2e23', '#1c1611', '#080605'],
-    fogInk: [[0.060, 0.050, 0.042], [0.122, 0.104, 0.086]],
-    fogDusk: [[0.172, 0.145, 0.118], [0.51, 0.47, 0.41]],
+    backdrop: ['#3b3429', '#211d17', '#0d0b08'],
+    fogInk: [[0.064, 0.058, 0.047], [0.132, 0.119, 0.097]],
+    fogDusk: [[0.168, 0.153, 0.130], [0.494, 0.461, 0.408]],
     minimap: { paper: '#0f0c0a', unknown: [33, 27, 22], memoryLift: [32, 26, 20], outline: '#0f0c0a', frustumShadow: 'rgba(10,7,5,0.85)' },
   },
 };
