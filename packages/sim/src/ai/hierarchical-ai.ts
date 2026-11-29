@@ -7,12 +7,15 @@ import { DIFFICULTIES, entitiesById, OrderBudget, type AIFrame } from './ai-cont
 import { BasePlanner } from './base-planner.js';
 import { AllyCoordination } from './ally-coordination.js';
 import { AdaptiveCampaign } from './adaptive-campaign.js';
+import { CampaignCommander } from './campaign-directives.js';
+import type { SimPlayerView } from '../types.js';
 import { CivicMicro } from './civic-micro.js';
 import { CoastSurvey } from './coast-survey.js';
 import { CountdownBattle } from './countdown-battle.js';
 import { CountdownStrategy, nextCountdownDecision } from './countdown-crisis.js';
 import { resolveCivDoctrine } from './civ-doctrine.js';
 import { developSettlement, marketInvestment } from './construction-priorities.js';
+import { DiplomacyAgent } from './diplomacy-agent.js';
 import { EconomyManager } from './economy-manager.js';
 import { ImperialGovernance } from './imperial-governance.js';
 import { NavalAI } from './naval-ai.js';
@@ -32,7 +35,9 @@ let defaultRuleset: ContentRegistry | undefined;
 
 class Seat {
   readonly allies = new AllyCoordination();
+  readonly diplomacy = new DiplomacyAgent();
   readonly campaign: AdaptiveCampaign;
+  readonly commander = new CampaignCommander();
   lastPlan?: StrategyPlan;
   readonly memory = new ScoutMemory();
   readonly resources = new ResourceMemory();
@@ -148,6 +153,15 @@ export class HierarchicalAIController implements IAIController {
     };
     frame.spatial = new AISpatialIndex(frame);
     const treaty = treatyActive(view);
+    const delegated = (input as SimPlayerView).militaryDelegated !== false;
+    const directive = delegated && !treaty ? view.campaignDirective : undefined;
+    if (directive) {
+      frame.budget.useTacticalLane(0);
+      frame.budget.spendEmergencyReserve(true);
+      seat.commander.run(frame, memory, directive);
+      frame.budget.spendEmergencyReserve(false);
+      frame.budget.useEconomicLane();
+    }
     const crisis = treaty ? undefined : seat.countdown.plan(frame, memory);
     frame.crisis = crisis;
     if (this.difficulty === 'casual' && seat.lastPlan && seat.allies.wake(view.tick) &&
@@ -172,6 +186,8 @@ export class HierarchicalAIController implements IAIController {
       age);
     seat.lastPlan = plan;
     seat.allies.respond(frame, plan);
+    seat.diplomacy.run(frame, seat.profile?.diplomacyPersonality ?? civ?.aiProfile?.diplomacyPersonality,
+      plan.advancing ? undefined : plan.advance?.advanceCost);
     seat.director.startPaidSignature(frame, plan);
     const openingCrew = firstDecision || (frame.workers.length <= 4 && frame.workers.every(w => w.action === 'idle'));
     if (!crisis && view.age === 'dark' && openingCrew && frame.workers.length < plan.ageWorkers &&
@@ -206,7 +222,7 @@ export class HierarchicalAIController implements IAIController {
     seat.coast.run(frame, seat.tactics.scoutMarch, catalog.port, seat.base);
     const reserve = frame.workers.length && rules.microDepth ? 2 : 0;
     frame.budget.useTacticalLane(reserve);
-    if (!crisis && !treaty) seat.tactics.defend(frame, seat.memory, this.registry.abilities.values());
+    if (!directive && !crisis && !treaty) seat.tactics.defend(frame, seat.memory, this.registry.abilities.values());
     if (!crisis && (view.treatyRemainingTicks ?? 0) <= 30 * SIM_TPS) {
       seat.tactics.fieldworks(frame, seat.memory, plan.posture, seat.base, () =>
         (marketInvestment(frame, plan)?.cost?.wood ?? 0) + (seat.economy.housing(frame)?.cost?.wood ?? 0) +
@@ -228,7 +244,14 @@ export class HierarchicalAIController implements IAIController {
       plan.advancing ? undefined : plan.advance?.advanceCost);
     seat.economy.gather(frame, plan.demand, handoff);
     frame.budget.useTacticalLane(0);
-    if (!crisis) {
+    const limited = !directive && delegated && !crisis && !treaty && !frame.campaign?.holdOffensive
+      ? seat.campaign.limitedWar(frame, point => seat.sight.sees(point)) : undefined;
+    if (limited) {
+      seat.commander.run(frame, memory, limited, false);
+    } else if (!directive) {
+      seat.commander.reset();
+    }
+    if (!crisis && !directive && !limited) {
       if (!treaty && !plan.threat) seat.allies.prepareAssault(frame, memory, plan.posture);
       const firstOrder = frame.budget.commands.length;
       seat.tactics.maneuver(frame, seat.memory, plan.posture);

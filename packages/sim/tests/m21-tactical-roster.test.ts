@@ -172,7 +172,8 @@ describe('M21 tactical roster in the live simulation', () => {
     sim.step([attack(bow, house)]);
     for (let i = 0; i < 40 && house.hp > 0; i++) sim.step();
     expect(house.hp).toBeLessThanOrEqual(0);
-    expect(local.maxHp - local.hp).toBe(6);
+    // M25 steppe_plunder (12) + ut_kurultai_spoils (24) heals 36 >= 30 missing HP for nearby cavalry only.
+    expect(local.maxHp - local.hp).toBe(0);
     for (const untouched of [distant, bow, enemy]) expect(untouched.maxHp - untouched.hp).toBe(30);
   });
 

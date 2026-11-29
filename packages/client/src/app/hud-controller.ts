@@ -2,8 +2,11 @@ import { AGE_ORDER, SIM_TPS, type AIDifficulty, type AutopilotMode, type PlayerH
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
+import { CampaignDirectiveBar } from '../ui/campaign-directive-bar.js';
+import { setCampaignMapOverlay } from '../render/battle-overlay.js';
 import { mountRichTooltip } from '../ui/rich-tooltip.js';
-import { centerOnTownCenter, game, getSelectedEntities, isIdleMilitary, registry, sendCommand, sound } from './game-state.js';
+import { canvas, centerOnTownCenter, game, getSelectedEntities, isIdleMilitary, minimapCanvas, registry,
+  sendCommand, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
 import { AGE_ROMAN } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, invalidateCommands, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
 import { renderSelectionDetails } from './selection-panel.js';
@@ -34,6 +37,7 @@ const objectiveEl = document.getElementById('victory-objective')!;
 const victoryClockEl = document.getElementById('victory-clock')!;
 const eventTicker = new EventTicker(document.getElementById('event-ticker')!);
 let imperialPolicy: ImperialPolicyPanel;
+let campaignBar: CampaignDirectiveBar;
 const hashEl = document.getElementById('hash-readout')!;
 const muteBtnEl = document.getElementById('btn-mute') as HTMLButtonElement;
 const selectionPanelEl = document.getElementById('selection-panel')!;
@@ -343,6 +347,10 @@ function formatClock(seconds: number): string {
 export function updateHud(): void {
   const { latestSnapshot, selectedIds } = game;
   if (!latestSnapshot) return;
+  setCampaignMapOverlay(latestSnapshot, game.localPlayerId, game.world?.terrain.getHeightAtWorld);
+  const local = latestSnapshot.players.find(p => p.playerId === game.localPlayerId);
+  campaignBar.update(local, latestSnapshot.mapWidth, latestSnapshot.mapHeight,
+    !game.readOnly && !game.matchEnded && latestSnapshot.viewerPlayerId === game.localPlayerId);
   const p0 = latestSnapshot.players.find(p => p.playerId === latestSnapshot.viewerPlayerId) ?? latestSnapshot.players[0];
   if (!p0) {
     selectionPanelEl.hidden = true;
@@ -370,6 +378,8 @@ export function updateHud(): void {
 }
 
 export function resetHudForSession(): void {
+  campaignBar.reset();
+  setCampaignMapOverlay(null, game.localPlayerId);
   updateGathererCounts();
   imperialPolicy.reset();
   eventTicker.reset();
@@ -419,6 +429,17 @@ export function mountHudChrome(): void {
   const centerTcBtn = document.getElementById('btn-center-tc');
   if (centerTcBtn) centerTcBtn.innerHTML = hudIcon('home');
   mountAutopilot();
+  campaignBar = new CampaignDirectiveBar(document.querySelector<HTMLElement>('.map-caption')!, canvas, minimapCanvas, {
+    send: sendCommand,
+    pickWorld: (x, y) => game.world?.cameraRig.screenToMilli(x, y, canvas.getBoundingClientRect()) ?? null,
+    prepare: () => {
+      setFlareMode(false);
+      setAttackOrder(null);
+      game.pendingBuildDefId = null;
+      game.world?.updateBuildGhost(0, 0, 1, 1, false);
+    },
+    notify: showToast,
+  });
   mountEdicts();
   civBuff.id = 'civ-buff';
   civBuff.hidden = true;

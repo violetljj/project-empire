@@ -22,6 +22,7 @@ import type { EngineState } from './engine-state.js';
 import { buildingCompleted, killEntity, rebuildResolvedDefs, recomputePopulations } from './entity-lifecycle.js';
 import { isTreatyBuildBlocked, isTreatyProtected } from './match-setup.js';
 import { boundedOrderPoint, deferOrder, issueQueuedSelection } from './order-queue.js';
+import { campaignArmyCount } from './player-view.js';
 import { cancelMarch, marchingUnits, orderUngarrison, releaseGarrison } from './unit-orders.js';
 
 function hasResources(player: SimPlayerState, cost: ResourceBundle): boolean {
@@ -115,6 +116,21 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
   if (!player || (player.defeated && !cmd.type.startsWith('debug_'))) return;
 
   switch (cmd.type) {
+    case 'set_campaign_directive': {
+      const directive = cmd.directive;
+      if (directive === null) {
+        player.campaignDirective = undefined;
+        break;
+      }
+      const target = boundedOrderPoint(engine, directive);
+      if (!target) break;
+      player.campaignDirective = {
+        kind: directive.kind, ...target, radiusTiles: directive.radiusTiles ?? 10,
+        retreatLossPct: directive.retreatLossPct ?? 35, avoidCastles: directive.avoidCastles ?? true,
+        issuedTick: engine.tick, initialArmyCount: campaignArmyCount(engine, player.playerId),
+      };
+      break;
+    }
     case 'set_economic_policy':
     case 'adopt_doctrine':
     case 'set_trade_cargo':

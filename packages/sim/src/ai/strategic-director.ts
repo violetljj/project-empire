@@ -142,7 +142,8 @@ export class StrategicDirector extends StrategicProduction {
           workers.some(w => (enemy.x - w.x) ** 2 + (enemy.y - w.y) ** 2 <= 8500 ** 2);
         if (nearEconomy) raiders += d.tags.includes('transport') ? 3 : 1;
       }
-      if (raiders >= 3 || workers.length < this.lastWorkerCount) this.lastRaidTick = view.tick;
+      // A screened probe at an outlying worksite does not justify changing the town's build order.
+      if ((raiders >= 3 && !campaign?.screen?.secondary) || workers.length < this.lastWorkerCount) this.lastRaidTick = view.tick;
     }
     this.lastWorkerCount = workers.length;
     const raidWarning = view.tick - this.lastRaidTick <= 2 * 60 * SIM_TPS;

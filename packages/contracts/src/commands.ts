@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   AgeIdSchema,
   AutopilotModeSchema,
+  CampaignDirectiveKindSchema,
   CombatStanceSchema,
   DiplomaticStanceSchema,
   FormationTypeSchema,
@@ -171,6 +172,19 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     enabled: z.boolean(),
     difficulty: z.enum(['casual', 'standard', 'hard', 'grandmaster']).optional(),
     mode: AutopilotModeSchema.optional(),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('set_campaign_directive'),
+    directive: z
+      .object({
+        kind: CampaignDirectiveKindSchema,
+        x: z.number().int(),
+        y: z.number().int(),
+        radiusTiles: z.number().int().min(3).max(24).optional(),
+        retreatLossPct: z.number().int().min(10).max(80).optional(),
+        avoidCastles: z.boolean().optional(),
+      })
+      .nullable(),
   }),
   BaseCommandSchema.extend({
     type: z.literal('attack_ground'),

@@ -55,7 +55,7 @@ it('extends Wind Gallop to cavalry archers while keeping melee horsemen at their
 
 it('excludes cheap barriers from plunder and retains the reward for settlements', () => {
   const plunder = registry.getCivilization('steppe_khanate').hooks.find(h => h.id === 'steppe_plunder')!;
-  expect(plunder).toMatchObject({ event: 'onKill', params: { victimKind: 'building', food: 30, gold: 20 } });
+  expect(plunder).toMatchObject({ event: 'onKill', params: { victimKind: 'building', food: 40, gold: 28 } });
   const excluded = plunder.params.excludeTags;
   expect(excluded).toEqual(['wall', 'stakes']);
   for (const id of ['palisade_wall', 'stone_wall', 'field_stakes', 'lumber_camp', 'castle']) {
@@ -79,16 +79,16 @@ it('grants an available Castle-age reinforcement and a useful landmark drill for
 
 it('trades stone output for cheaper ships, a maritime food supply and faster merchants', () => {
   const policy = registry.economicPolicies.get('maritime_charter')!;
-  expect(policy).toMatchObject({ tradeYieldPct: 15, prosperityTaxBonusPct: 10 });
+  expect(policy).toMatchObject({ tradeYieldPct: 20, prosperityTaxBonusPct: 10 });
   const charter = (id: string) => registry.resolveEntityDef(id, 'aegis_kingdom', 'imperial', new Set(), undefined, policy.id);
   for (const id of ['dock', 'war_galley', 'fishing_boat']) {
-    expect(charter(id).cost!.wood).toBe(Math.round(resolved(id).cost!.wood * 0.88));
+    expect(charter(id).cost!.wood).toBe(Math.round(resolved(id).cost!.wood * 0.82));
   }
   expect(charter('fishing_boat').gatherer!.gatherPerTickMilli.food).toBe(
-    Math.round(resolved('fishing_boat').gatherer!.gatherPerTickMilli.food! * 1.15));
+    Math.round(resolved('fishing_boat').gatherer!.gatherPerTickMilli.food! * 1.25));
   expect(charter('villager').gatherer!.gatherPerTickMilli.stone).toBe(
-    Math.round(resolved('villager').gatherer!.gatherPerTickMilli.stone! * 0.92));
-  expect(charter('trade_cart').locomotion!.speedMilliPerTick).toBe(Math.round(resolved('trade_cart').locomotion!.speedMilliPerTick * 1.08));
+    Math.round(resolved('villager').gatherer!.gatherPerTickMilli.stone! * 0.75));
+  expect(charter('trade_cart').locomotion!.speedMilliPerTick).toBe(Math.round(resolved('trade_cart').locomotion!.speedMilliPerTick * 1.1));
   expect(charter('barracks').cost).toEqual(resolved('barracks').cost);
 });
 

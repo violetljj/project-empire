@@ -64,7 +64,7 @@ describe('M7 age branches, edicts and siege tactics', () => {
     const woodRate = () => sim.getDefForEntity(worker).gatherer!.gatherPerTickMilli.wood!;
     // The charter is applied and rounded before the agrarian policy's timber penalty.
     const baseRate = registry.getEntity('villager').gatherer!.gatherPerTickMilli.wood!;
-    const charterRate = Math.round(Math.round(baseRate * 1.1) * .85);
+    const charterRate = Math.round(Math.round(baseRate * 1.1) * .8);
     const promote = (targetAge: 'feudal' | 'castle', branchId?: string): Extract<SimCommand, { type: 'advance_age' }> => ({
       type: 'advance_age', playerId: 0, buildingId: tc.id, targetAge, branchId,
     });
@@ -125,9 +125,15 @@ describe('M7 age branches, edicts and siege tactics', () => {
     const snapshot = sim.getRenderSnapshot(0);
     expect(snapshot.players[0]?.activeEdict).toMatchObject({ id: decree.edictId, label: '盛世商路诏' });
     expect(snapshot.events.filter(e => e.type === 'edict_enacted')).toHaveLength(1);
-    expect([p.resources.food - food, p.resources.gold - gold]).toEqual([120, 180]);
+    expect([p.resources.food - food, p.resources.gold - gold]).toEqual([0, 0]);
+    const yards = [spawn(sim, 'barracks', 0, 18, 22), spawn(sim, 'barracks', 1, 38, 33)];
+    sim.step(yards.map(yard => ({ type: 'train', playerId: yard.ownerId, buildingId: yard.id, unitDefId: 'militia', count: 1 })));
+    const afterTrainingPayment = p.resources.gold;
     step(sim, 120 - sim.tick);
-    expect(p.resources.gold - gold).toBe(184);
+    expect(p.resources.gold - afterTrainingPayment).toBe(4); // A sacred site normally pays 2 gold here.
+    const [charterTraining, normalTraining] = yards.map(yard => yard.productionQueue[0]!.progressTicks);
+    expect(normalTraining).toBe(19);
+    expect(charterTraining).toBe(14);
   });
 
   it('applies shield armor, instant cavalry momentum and volley reload on activation, then respects cooldown', () => {

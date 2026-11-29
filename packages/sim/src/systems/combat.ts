@@ -1,4 +1,4 @@
-import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityDef, type EntityId, type PlayerId, type Vec2i, type WeaponDef } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityDef, type EntityId, type PlayerId, type SimEvent, type Vec2i, type WeaponDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { atan2MilliDeg, distMilli, lerpInt, milliToTile, type SpatialHashGrid, type StateHasher } from '@empire/math';
 import { isTreatyProtected } from '../engine/match-setup.js';
@@ -30,7 +30,7 @@ export interface CombatContext {
   nav: NavGrid;
   elevation: readonly number[];
   mapWidth: number;
-  events: { reportAttack(tick: number, target: SimEntity): void };
+  events: SimEvent[] & { reportAttack(tick: number, target: SimEntity): void };
   tacticalCallout?: TacticalCallout;
   getDef: (entity: SimEntity) => EntityDef;
   isTileVisible: (playerId: PlayerId, tx: number, ty: number) => boolean;
@@ -416,6 +416,27 @@ export function veteranHitPoints(hp: number, ranks: number): number {
   return hp;
 }
 
+const lastVisibleAttacks = new WeakMap<SimPlayerState, Map<PlayerId, number>>();
+const GRUDGE_TICKS = 180 * SIM_TPS;
+
+export function visibleAttackers(player: SimPlayerState, tick: number): readonly PlayerId[] {
+  const observations = lastVisibleAttacks.get(player);
+  return observations ? [...observations].filter(([, at]) => tick - at < GRUDGE_TICKS)
+    .map(([id]) => id).sort((a, b) => a - b) : [];
+}
+
+function rememberVisibleAttack(ctx: CombatContext, frame: CombatFrame, target: SimEntity, source: SimEntity, ownerId: PlayerId): void {
+  const defender = ctx.players.get(target.ownerId), attacker = ctx.players.get(ownerId);
+  if (!defender || !attacker || defender === attacker || source.ownerId !== ownerId || source.action === 'dead' || isInsideGarrison(source) ||
+      getStance(attacker, defender.playerId) === 'ally') return;
+  let observations = lastVisibleAttacks.get(defender);
+  if ((observations?.get(ownerId) ?? -SIM_TPS) + SIM_TPS > ctx.tick ||
+      !ctx.isTileVisible(defender.playerId, milliToTile(source.x), milliToTile(source.y)) ||
+      (source.stealthed && !frame.canSeeStealth(defender.playerId, source))) return;
+  if (!observations) lastVisibleAttacks.set(defender, observations = new Map());
+  observations.set(ownerId, ctx.tick);
+}
+
 function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, dmg: number,
   source: SimEntity | undefined, ownerId: PlayerId, callout?: 'charge' | 'brace' | 'stakes'): void {
   if (target.hp <= 0 || dmg <= 0) return;
@@ -423,7 +444,10 @@ function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, d
   recentCombat.set(target, ctx.tick);
   target.hp -= dmg;
   if (callout) ctx.tacticalCallout?.(ctx.tick, callout, target.x, target.y);
-  if (target.ownerId >= 0) ctx.events.reportAttack(ctx.tick, target);
+  if (target.ownerId >= 0) {
+    ctx.events.reportAttack(ctx.tick, target);
+    if (source && ctx.players.size >= 3) rememberVisibleAttack(ctx, frame, target, source, ownerId);
+  }
   const def = ctx.getDef(target);
   const behavior = def.wildlifeBehavior;
   if (target.hp > 0 && target.ownerId === GAIA_PLAYER_ID && behavior && !target.wildlifeReturning && !target.wildlifeEnraged &&
@@ -454,14 +478,20 @@ function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, d
         return;
       }
     }
-    if (owner && (target.tradeGoldCarried ?? 0) > 0 && getStance(owner, target.ownerId) !== 'ally' &&
-        ctx.getDef(target).tags.includes('trade')) {
-      owner.resources[target.tradeCargoResource ?? 'gold'] += Math.floor(tradeCargoValue(target) / 2);
+    const defender = ctx.players.get(target.ownerId);
+    if (owner && (target.tradeGoldCarried ?? 0) > 0 && getStance(owner, target.ownerId) !== 'ally' && def.tags.includes('trade')) {
+      const cargo = target.tradeCargoResource ?? 'gold';
+      const loot = Math.floor(tradeCargoValue(target) / 2);
+      owner.resources[cargo] += loot;
       target.tradeGoldCarried = 0;
+      if (loot > 0 && defender && isHostile(owner, defender)) {
+        const label = { gold: '金', food: '食物', wood: '木材', stone: '石料' }[cargo];
+        ctx.events.push({ type: 'civ_bonus_triggered', tick: ctx.tick, playerId: ownerId, title: '截获敌方商队',
+          detail: `掠得 ${loot} ${label}` });
+      }
     }
     frame.died(target);
     ctx.onKill(ownerId, target, frame);
-    const defender = ctx.players.get(target.ownerId);
     if (!source || source.action === 'dead' || source.ownerId !== ownerId || !owner || !defender ||
         !isHostile(owner, defender) || ctx.getDef(source).kind !== 'unit' || ctx.getDef(target).kind !== 'unit') return;
     source.killCount = (source.killCount ?? 0) + 1;
@@ -509,7 +539,9 @@ function incomingAngle(target: SimEntity, source: Vec2i): number {
 
 function flankingDamage(base: number, target: EntityDef, angle: number, flankBonus = false): number {
   if (target.kind !== 'unit' || !target.locomotion || angle < 60_000) return base;
-  return Math.trunc(base * ((angle > 135_000 ? 130 : 115) + (flankBonus ? 10 : 0)) / 100);
+  const rear = angle > 135_000;
+  const multiplier = rear ? (flankBonus ? 150 : 130) : (flankBonus ? 130 : 115);
+  return Math.trunc(base * multiplier / 100);
 }
 
 function impactModifier(damage: number, target: SimEntity, splashRadius: number, ambush = false): number {

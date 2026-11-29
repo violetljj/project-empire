@@ -24,6 +24,14 @@ const registry = new ContentRegistry([{
     startingResources: { food: 200, wood: 200, gold: 100, stone: 200 },
     modifiers: civ.modifiers.filter(modifier => !modifier.stat.startsWith('gatherer.gatherPerTickMilli.')),
   } : civ),
+  economicPolicies: BASE_CONTENT_PACK.economicPolicies?.map(policy => policy.id === 'agrarian' ? {
+    ...policy,
+    modifiers: [
+      { id: 'pol_agr_food', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.food', op: 'mul', value: 1.08 },
+      { id: 'pol_agr_farm', target: { tags: ['farm'] }, stat: 'resourceNode.initialAmount', op: 'mul', value: 1.2 },
+      { id: 'pol_agr_wood', target: { tags: ['villager'] }, stat: 'gatherer.gatherPerTickMilli.wood', op: 'mul', value: 0.85 },
+    ],
+  } : policy),
 }]);
 const placements = [
   ['town', 'town_center', 0, 1, 1], ['enemyTown', 'town_center', 1, 33, 33],

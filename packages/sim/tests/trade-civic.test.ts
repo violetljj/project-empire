@@ -90,7 +90,7 @@ it('rejects adjacent domestic markets and trades with a home market exactly eigh
   expect(shipment).toBeGreaterThan(0);
   expect(wallet).toEqual(before);
   until(sim, () => wallet.gold > before.gold, 360);
-  expect([wallet.gold, wallet.food]).toEqual([before.gold + shipment, before.food + 20]);
+  expect([wallet.gold, wallet.food]).toEqual([before.gold + shipment, before.food + 28]);
 });
 
 it('cancels an in-flight shipment when its route becomes shorter than eight tiles', () => {

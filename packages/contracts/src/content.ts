@@ -286,6 +286,16 @@ export const RoyalEdictDefSchema = z.object({
 });
 export type RoyalEdictDef = z.infer<typeof RoyalEdictDefSchema>;
 
+export const DiplomaticPersonalitySchema = z.enum([
+  'ambitious',
+  'guardian',
+  'opportunist',
+  'mercantile',
+  'vengeful',
+  'balancer',
+]);
+export type DiplomaticPersonality = z.infer<typeof DiplomaticPersonalitySchema>;
+
 export const CivAIProfileSchema = z.object({
   playstyleName: z.string(),
   powerSpikeAge: AgeIdSchema,
@@ -296,6 +306,7 @@ export const CivAIProfileSchema = z.object({
   forwardBuildBias: z.number().int().min(0).max(100).default(20),
   raidHarassWeight: z.number().int().min(0).max(100).default(30),
   uniqueBuildingTargetCount: z.number().int().min(1).max(6).default(1),
+  diplomacyPersonality: DiplomaticPersonalitySchema.optional(),
   ageUpFocus: z.object({
     feudal: z.enum(['economy', 'military']),
     castle: z.enum(['economy', 'military']),

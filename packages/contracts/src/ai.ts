@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { SimCommand } from './commands.js';
 import type {
   AgeId,
+  CampaignDirective,
+  DiplomaticStance,
   EntityActionState,
   EntityId,
   PlayerId,
@@ -51,6 +53,18 @@ export interface AlliedFlareView {
   note?: string;
 }
 
+/** Public scoreboard & diplomatic state visible to every player without leaking hidden economy or fogged armies. */
+export interface RivalDiplomacyView {
+  playerId: PlayerId;
+  civId: string;
+  team: number;
+  age: AgeId;
+  score: number;
+  defeated: boolean;
+  ourStance: DiplomaticStance;
+  theirStance: DiplomaticStance;
+}
+
 /**
  * Fog-of-war-respecting read-only view exposed to IAIController.
  * Guarantees AI cannot cheat by inspecting unexplored enemy state.
@@ -89,6 +103,9 @@ export interface PlayerView {
   startingResourcesMode?: StartingResourcesMode;
   alliedPlayerIds?: readonly PlayerId[];
   alliedFlares?: readonly AlliedFlareView[];
+  diplomacyLocked?: boolean;
+  otherPlayers?: readonly RivalDiplomacyView[];
+  campaignDirective?: CampaignDirective;
 }
 
 export interface IAIController {

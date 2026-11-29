@@ -97,6 +97,20 @@ class GameState {
   readOnly = false;
   currentHoverBadge: HoverBadgeInfo | null = null;
   lastCursorWorld: Vector3 | null = null;
+
+  /** Commit a Worker-confirmed handoff when the new country's snapshot is painted. */
+  takeoverSeat(playerId: number): void {
+    this.localPlayerId = playerId;
+    this.readOnly = false;
+    this.selectedIds.clear();
+    this.controlGroups.clear();
+    this.clearSubgroupFocus();
+    this.pendingPlacement = null;
+    this.currentHoverBadge = null;
+    setAttackOrder(null);
+    setFlareMode(false);
+    this.world?.updateBuildGhost(0, 0, 1, 1, false);
+  }
 }
 
 export const game = new GameState();

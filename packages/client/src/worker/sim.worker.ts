@@ -53,6 +53,8 @@ export type ClientToWorkerMsg =
       spawnLayout?: SpawnLayout;
       maxPopulationCap?: PopulationCap;
       diplomacyLocked?: boolean;
+      fastForwardTicks?: number;
+      observerStart?: boolean;
       players?: MatchPlayerConfig[];
     } & ReplayRules
   | {
@@ -76,6 +78,7 @@ export type ClientToWorkerMsg =
   | { type: 'autosave_context'; requestId: number; meta: ArchiveMeta }
   | { type: 'seek_replay'; tick: number; requestId?: number }
   | { type: 'set_viewer'; playerId: number }
+  | { type: 'takeover_seat'; playerId: number }
   | { type: 'get_analytics' }
   | { type: 'export_replay'; requestId?: number; asFile?: boolean };
 
@@ -100,6 +103,7 @@ export interface SnapshotPacket {
   type: 'snapshot'; snapshot: ClientBattleSnapshot; analytics?: MatchAnalytics; discontinuity?: boolean;
   sequence?: number;
   seekRequestId?: number;
+  takenOverSeat?: number;
   /** A seek/view change was followed by more live ticks before the next delivery. */
   resetView?: boolean;
   /** Present on native deltas; snapshot.entities contains only upserts. */
@@ -119,6 +123,7 @@ export type WorkerToClientMsg =
   | { type: 'capture_autosave'; requestId: number }
   | { type: 'autosave_fallback'; replay: ReplayDocument; meta: ArchiveMeta }
   | { type: 'restore_progress'; done: number; total: number }
+  | { type: 'fast_forward_progress'; done: number; total: number }
   | { type: 'ready'; map: MapDocument; snapshot: ClientBattleSnapshot; scenarioId?: SandboxScenarioId;
       analytics?: MatchAnalytics; legacyContentPack?: ContentPack; garrisonedUnitIds?: number[]; compatibilityNote?: string }
   | SnapshotPacket
@@ -147,6 +152,7 @@ let openingRules: ReplayRules = {};
 let scenarioId: SandboxScenarioId | undefined;
 let viewerId = 0;
 let localSeat = 0;
+let pureObserver = false;
 let recordedSeat: number | undefined;
 let seekRequestId: number | undefined;
 let playbackSteps = 0;
@@ -340,7 +346,7 @@ function buildFrame(sim: SimEngine, full: boolean): SnapshotPacket {
 }
 
 let frameSync = false, sequence = 0, consumed = 0;
-interface FrameRequest { tick: number; discontinuity: boolean; resetView: boolean; seekRequestId?: number }
+interface FrameRequest { tick: number; discontinuity: boolean; resetView: boolean; seekRequestId?: number; takenOverSeat?: number }
 let pendingFrame: FrameRequest | undefined;
 const frameDelta = new SnapshotDeltaEncoder();
 
@@ -359,6 +365,7 @@ function publishFrame(request: FrameRequest): void {
     msg.discontinuity = discontinuity;
     msg.resetView = resetView || undefined;
     msg.seekRequestId = request.seekRequestId;
+    msg.takenOverSeat = request.takenOverSeat;
     const snapshot = msg.snapshot;
     if (discontinuity) snapshot.events = sim.officialResult ? [sim.officialResult] : [];
     if (snapshot.events.some(event => event.type === 'game_over')) msg.analytics = sim.getMatchAnalytics();
@@ -378,7 +385,7 @@ function publishFrame(request: FrameRequest): void {
   }
 }
 
-function emitSnapshot(discontinuity = false): void {
+function emitSnapshot(discontinuity = false, takenOverSeat?: number): void {
   if (!engine) return;
   const sim = engine;
   if (!lockstep && viewerId !== localSeat && !canObserve(sim)) {
@@ -394,9 +401,9 @@ function emitSnapshot(discontinuity = false): void {
   const resetView = !!(pendingFrame?.discontinuity || pendingFrame?.resetView);
   // Under backpressure keep only the intent to publish. State and effects stay
   // with the simulation until a packet can actually become the wire baseline.
-  if (!frameSync || sequence - consumed < 2) {
+  if (!frameSync || sequence - consumed < 2 || takenOverSeat !== undefined) {
     pendingFrame = undefined;
-    publishFrame({ tick: sim.tick, discontinuity, resetView, seekRequestId });
+    publishFrame({ tick: sim.tick, discontinuity, resetView, seekRequestId, takenOverSeat });
   } else if (!pendingFrame || resetView && pendingFrame.discontinuity) {
     pendingFrame = { tick: sim.tick, discontinuity, resetView, seekRequestId };
   }
@@ -407,12 +414,12 @@ function emitSnapshot(discontinuity = false): void {
 
 function canObserve(sim: SimEngine): boolean {
   const local = sim.players.get(localSeat);
-  return !!playback || scenarioId === 'ai_watch' || !!sim.officialResult || !!local?.defeated || !!local?.autopilotEnabled;
+  return !!playback || pureObserver || !!sim.officialResult || !!local?.defeated || !!local?.autopilotEnabled;
 }
 
 function currentReplay(sim: SimEngine): ReplayDocument & { viewerPlayerId?: number } {
   return replaySource ?? { ...sim.exportReplay(), ...openingRules, simulationVersion,
-    ...(recordedSeat !== undefined && { viewerPlayerId: recordedSeat }),
+    ...(pureObserver || recordedSeat !== undefined ? { viewerPlayerId: pureObserver ? -1 : recordedSeat } : {}),
     mapTemplateId: scenarioId ?? sim.map.templateId, finalTick: sim.tick };
 }
 
@@ -445,6 +452,7 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   scenarioId = scenario;
   viewerId = 0;
   localSeat = 0;
+  pureObserver = scenario === 'ai_watch';
   recordedSeat = seekRequestId = undefined;
   speedMultiplier = 1;
   playbackSteps = 0;
@@ -572,7 +580,9 @@ function initReplay(msg: Extract<ClientToWorkerMsg, { type: 'init_replay' }>): v
       viewerId = -1;
     } else {
       viewerId = localSeat = resumedPlayerId(msg.replay);
-      if ('viewerPlayerId' in msg.replay) recordedSeat = localSeat;
+      if ('viewerPlayerId' in msg.replay) pureObserver = msg.replay.viewerPlayerId === -1;
+      if (pureObserver) viewerId = -1;
+      else if ('viewerPlayerId' in msg.replay) recordedSeat = localSeat;
       pendingCommands.push(...resumedSeatCommands(msg.replay, runtime.engine));
     }
     postReady(runtime.engine, !!msg.resume, runtime.legacyContentPack, !!msg.resume, runtime.compatibilityNote);
@@ -585,6 +595,76 @@ function initReplay(msg: Extract<ClientToWorkerMsg, { type: 'init_replay' }>): v
     if (load === replayLoad) reportError(error);
   });
   else finish(runtime);
+}
+
+function startSkirmish(sim: SimEngine, msg: Extract<ClientToWorkerMsg, { type: 'init' }>): void {
+  const total = msg.fastForwardTicks && Number.isSafeInteger(msg.fastForwardTicks) && msg.fastForwardTicks > 0
+    ? msg.fastForwardTicks : 0;
+  pureObserver = !!msg.observerStart;
+  if (pureObserver) viewerId = -1;
+  const configured = openingAutopilot(msg.seats?.[0]);
+  const temporaryDeputy = total > 1 && !pureObserver && !configured && !sim.aiControllers.has(localSeat);
+  const opening = configured ?? (pureObserver || temporaryDeputy ? {
+    type: 'set_player_autopilot', playerId: localSeat, enabled: true, mode: 'full',
+    difficulty: msg.seats?.[0]?.difficulty ?? msg.aiDifficulty,
+  } satisfies SimCommand : undefined);
+  if (!total) {
+    if (opening) stepBattle(sim, [opening]);
+    postReady(sim);
+    startLoop();
+    return;
+  }
+
+  // Only the completed opening is playable. Yield between batches so a new session can cancel it.
+  engine = null;
+  const load = replayLoad;
+  const progress = () => self.postMessage({ type: 'fast_forward_progress', done: sim.tick, total } satisfies WorkerToClientMsg);
+  const advance = () => {
+    if (load !== replayLoad) return;
+    try {
+      const end = Math.min(total, sim.tick + 80);
+      while (sim.tick < end) {
+        if (sim.tick === 0 && opening) sim.step([opening]);
+        else if (temporaryDeputy && sim.tick === total - 1)
+          sim.step([{ type: 'set_player_autopilot', playerId: localSeat, enabled: false }]);
+        else sim.step();
+      }
+      // Keep command history and checksums, discard presentation effects from skipped frames.
+      sim.drainRenderEvents(-1);
+      progress();
+      if (sim.tick < total) { setTimeout(advance, 0); return; }
+      engine = sim;
+      autosave.reset(sim.tick);
+      postReady(sim, true);
+      startLoop();
+    } catch (error) { reportError(error); }
+  };
+  progress();
+  setTimeout(advance, 0);
+}
+
+function takeOverSeat(playerId: number): void {
+  const sim = engine;
+  if (!sim || lockstep || playback || sim.officialResult) return;
+  const target = sim.players.get(playerId);
+  if (!target || target.defeated || !sim.aiControllers.has(playerId)) return;
+  const handoff = takePendingCommands();
+  const previous = sim.players.get(localSeat);
+  const queuedDeputyChange = handoff.some(c => c.type === 'set_player_autopilot' && c.playerId === localSeat);
+  if (previous && !previous.defeated && playerId !== localSeat &&
+      (!sim.aiControllers.has(localSeat) || (previous.autopilotEnabled && previous.autopilotMode !== 'full') || queuedDeputyChange)) {
+    handoff.push({ type: 'set_player_autopilot', playerId: localSeat, enabled: true, mode: 'full',
+      difficulty: previous.autopilotDifficulty ?? previous.aiDifficulty ?? 'standard' });
+  }
+  handoff.push({ type: 'set_player_autopilot', playerId, enabled: false });
+  if (pureObserver && scenarioId === 'ai_watch')
+    handoff.push({ type: 'debug_set_flags', playerId, revealMode: 'normal' });
+  // Log both changes in the same tick (even while paused), before polling either controller.
+  sim.step(handoff);
+  viewerId = localSeat = recordedSeat = playerId;
+  pureObserver = false;
+  clearPresentation();
+  emitSnapshot(true, playerId);
 }
 
 function receive(msg: ClientToWorkerMsg): void {
@@ -644,11 +724,7 @@ function receive(msg: ClientToWorkerMsg): void {
     const sim = new SimEngine(registry, { ...rules, seed: msg.seed, map, players });
     resetSession(sim);
     openingRules = rules;
-    // Run the tick-0 handoff before publishing the first frame or starting the interval.
-    const autopilot = openingAutopilot(msg.seats?.[0]);
-    if (autopilot) stepBattle(sim, [autopilot]);
-    postReady(sim);
-    startLoop();
+    startSkirmish(sim, msg);
   } else if (msg.type === 'init_scenario') {
     const registry = new ContentRegistry([BASE_CONTENT_PACK]);
     const scenario = createSandboxScenario(msg.scenarioId, registry, msg.seed);
@@ -680,12 +756,15 @@ function receive(msg: ClientToWorkerMsg): void {
     viewerId = msg.playerId;
     clearPresentation();
     emitSnapshot(true);
+  } else if (msg.type === 'takeover_seat') {
+    takeOverSeat(msg.playerId);
   } else if (msg.type === 'get_analytics') {
     if (!engine) return;
     const out: WorkerToClientMsg = { type: 'analytics', analytics: engine.getMatchAnalytics() };
     self.postMessage(out);
   } else if (msg.type === 'command') {
-    if (lockstep) return;
+    if (!engine || lockstep || pureObserver) return;
+    if (msg.command.playerId !== localSeat && !msg.command.type.startsWith('debug_')) return;
     const localHandoff = msg.command.type === 'set_player_autopilot' && msg.command.playerId === localSeat && engine?.players.get(localSeat)?.autopilotEnabled;
     if (!playback && (viewerId === localSeat || localHandoff)) {
       pendingCommands.push(msg.command);

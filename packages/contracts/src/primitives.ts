@@ -136,6 +136,45 @@ export type StartingResourcesMode = z.infer<typeof StartingResourcesModeSchema>;
 export const AutopilotModeSchema = z.enum(['full', 'economy', 'military']);
 export type AutopilotMode = z.infer<typeof AutopilotModeSchema>;
 
+export const CampaignDirectiveKindSchema = z.enum([
+  'seize_hold',
+  'raid_economy',
+  'feint_pressure',
+  'defend_zone',
+]);
+export type CampaignDirectiveKind = z.infer<typeof CampaignDirectiveKindSchema>;
+
+export const CampaignDirectiveSchema = z.object({
+  kind: CampaignDirectiveKindSchema,
+  x: z.number().int(),
+  y: z.number().int(),
+  radiusTiles: z.number().int().min(3).max(24).default(10),
+  retreatLossPct: z.number().int().min(10).max(80).default(35),
+  avoidCastles: z.boolean().default(true),
+  issuedTick: z.number().int().min(0),
+  initialArmyCount: z.number().int().min(0),
+});
+export type CampaignDirective = z.infer<typeof CampaignDirectiveSchema>;
+
+export const HistoricalLandmarkKindSchema = z.enum([
+  'battlefield',
+  'fallen_citadel',
+  'trade_crossroad',
+  'winter_crossing',
+]);
+export type HistoricalLandmarkKind = z.infer<typeof HistoricalLandmarkKindSchema>;
+
+export const HistoricalLandmarkSchema = z.object({
+  id: z.string().min(1),
+  tick: z.number().int().min(0),
+  kind: HistoricalLandmarkKindSchema,
+  name: z.string().min(1),
+  x: z.number().int(),
+  y: z.number().int(),
+  playerIds: z.array(z.number().int()),
+});
+export type HistoricalLandmark = z.infer<typeof HistoricalLandmarkSchema>;
+
 export const VictoryCountdownSchema = z.object({
   kind: z.enum(['wonder', 'relics', 'sacred_sites']),
   ownerPlayerId: z.number().int(),

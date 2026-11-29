@@ -64,8 +64,12 @@ export class TickPipeline {
       onKill: (ownerId, victim, frame) => {
         onCivKill(engine, state.pendingEvents, ownerId, victim, frame);
         const victor = players.get(ownerId), defender = players.get(victim.ownerId);
-        if (!victor || !defender || !isHostile(victor, defender)) return;
+        if (!victor || !defender) return;
+        const hostile = isHostile(victor, defender);
+        if (!hostile && !state.analytics) return;
         const def = engine.getDefForEntity(victim);
+        state.analytics?.observeKill(engine, victor, victim, def, hostile);
+        if (!hostile) return;
         state.analytics?.recordKill(ownerId, victim, def);
         const kind = def.kind;
         if (kind === 'unit' || kind === 'building') addPrestige(victor, kind === 'building' ? 8 : 3);
@@ -110,6 +114,7 @@ export class TickPipeline {
     this.combat.tick = tick;
     this.combat.treatyRemainingTicks = state.treatyRemainingTicks;
     this.combat.candidates = engine.entities.roster.liveActors;
+    state.analytics?.beforeCombat(engine);
     stepCombatSystem(this.combat);
     this.stepRelics(tick);
     this.wildlife.stepWildlifeSystem(engine, state.initSeed);
@@ -122,6 +127,7 @@ export class TickPipeline {
     if (!state.gameOver) stepVictorySystem(engine, state);
     stepAbilityEdictTimers(engine);
     if (state.treatyRemainingTicks > 0) stepTreaty(engine, state);
+    state.analytics?.observeTick(engine, state.pendingEvents);
   }
 
   private stepRelics(tick: number): void {

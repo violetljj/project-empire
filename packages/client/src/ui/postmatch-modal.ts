@@ -1,4 +1,4 @@
-import { AGE_ORDER, type MatchAnalytics, type RenderSnapshot, type SimEvent } from '@empire/contracts';
+import { AGE_ORDER, SIM_TPS, type ChronicleEntry, type MatchAnalytics, type RenderSnapshot, type SimEvent } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { SoundEngine } from '../audio/sound-engine.js';
 import { game } from '../app/game-state.js';
@@ -10,8 +10,12 @@ import './postmatch-analytics.css';
 const REASONS: Record<string, string> = {
   conquest: '征服胜利', regicide: '弑君胜利', wonder: '奇观胜利', relics: '圣物胜利', sacred_sites: '圣地胜利',
 };
-const TABS = { overview: '总览排名', timeline: '时间轴曲线', economy: '经济统计', losses: '战损明细' } as const;
+const TABS = { overview: '总览排名', timeline: '时间轴曲线', economy: '经济统计', losses: '战损明细', chronicle: '帝国编年史' } as const;
 type Tab = keyof typeof TABS;
+const CHRONICLE_LABELS: Record<ChronicleEntry['kind'], string> = {
+  age: '时代晋升', diplomacy: '外交', tribute: '进贡', battle: '战役', raid: '商道劫掠',
+  landmark: '城防陷落', wonder: '胜利倒计时', defeat: '势力灭亡', season: '季节', edict: '敕令',
+};
 
 function factionLabel(name: string, colorIndex: number): HTMLSpanElement {
   const label = document.createElement('span');
@@ -75,6 +79,20 @@ export class PostmatchModal {
               <th scope="col">拆毁建筑</th><th scope="col">损失建筑</th><th scope="col">贸易黄金</th><th scope="col">巅峰人口</th></tr></thead><tbody></tbody>
           </table>
         </div>
+        <div id="postmatch-chronicle" class="postmatch-scores" tabindex="0" role="tabpanel" aria-labelledby="postmatch-tab-chronicle" hidden>
+          <div class="chronicle-scroll">
+            <div class="chronicle-toolbar">
+              <label for="postmatch-chronicle-filter">纪事分类</label>
+              <select id="postmatch-chronicle-filter">
+                <option value="">全部纪事</option>
+                ${Object.entries(CHRONICLE_LABELS).map(([kind, label]) => `<option value="${kind}">${label}</option>`).join('')}
+              </select>
+              <small id="postmatch-chronicle-count" role="status"></small>
+            </div>
+            <ol id="postmatch-chronicle-entries" aria-label="战局纪事"></ol>
+            <p id="postmatch-chronicle-empty" class="postmatch-empty" hidden></p>
+          </div>
+        </div>
         <p class="postmatch-save-status" role="status"></p>
         <footer class="postmatch-actions">
           <button type="button" data-home>返回主页</button><button type="button" data-watch>留场观战</button>
@@ -110,6 +128,7 @@ export class PostmatchModal {
         this.renderTimeline();
       });
     }
+    this.root.querySelector('#postmatch-chronicle-filter')!.addEventListener('change', () => this.renderChronicle());
     this.selectTab('overview');
   }
 
@@ -137,6 +156,7 @@ export class PostmatchModal {
     this.snapshot = snapshot;
     this.analytics = analytics;
     this.metric = 'score';
+    this.root.querySelector<HTMLSelectElement>('#postmatch-chronicle-filter')!.value = '';
     this.setSaveStatus('');
     this.selectTab('overview');
     for (const btn of this.root.querySelectorAll<HTMLButtonElement>('[data-save-replay], [data-download-replay], [data-watch]')) {
@@ -173,6 +193,7 @@ export class PostmatchModal {
   private renderTab(): void {
     if (this.activeTab === 'overview') this.renderOverview();
     else if (this.activeTab === 'timeline') this.renderTimeline();
+    else if (this.activeTab === 'chronicle') this.renderChronicle();
     else this.renderStatistics(this.activeTab);
   }
 
@@ -220,6 +241,55 @@ export class PostmatchModal {
     const legend = this.root.querySelector('#postmatch-series-legend')!;
     legend.replaceChildren(...(this.analytics?.players.filter(player => player.timeline.length)
       .map(player => factionLabel(`${player.playerId + 1} 号 · ${this.civName(player.civId)}`, player.colorIndex)) ?? []));
+  }
+
+  private renderChronicle(): void {
+    const filter = this.root.querySelector<HTMLSelectElement>('#postmatch-chronicle-filter')!;
+    const list = this.root.querySelector<HTMLOListElement>('#postmatch-chronicle-entries')!;
+    const empty = this.root.querySelector<HTMLElement>('#postmatch-chronicle-empty')!;
+    const entries = this.analytics?.chronicle ?? [];
+    const visible = entries.filter(entry => !filter.value || entry.kind === filter.value)
+      .sort((a, b) => a.tick - b.tick);
+    const players = new Map(this.snapshot?.players.map(player => [player.playerId, player]));
+    const summaries = new Map(this.analytics?.players.map(player => [player.playerId, player]));
+    filter.disabled = !entries.length;
+    this.root.querySelector('#postmatch-chronicle-count')!.textContent =
+      entries.length ? `${visible.length} / ${entries.length} 条` : '';
+    list.hidden = !visible.length;
+    empty.hidden = !!visible.length;
+    empty.textContent = entries.length ? '此分类暂无纪事。' : '这局暂无编年史记录。';
+    list.replaceChildren(...visible.map(entry => {
+      const item = document.createElement('li');
+      item.className = 'chronicle-entry';
+      item.dataset.kind = entry.kind;
+      const meta = document.createElement('div');
+      meta.className = 'chronicle-meta';
+      const time = document.createElement('time');
+      time.dateTime = `PT${entry.tick / SIM_TPS}S`;
+      time.textContent = formatMatchTime(entry.tick);
+      const badge = document.createElement('span');
+      badge.className = 'chronicle-badge';
+      badge.textContent = CHRONICLE_LABELS[entry.kind];
+      meta.append(time, badge);
+      const content = document.createElement('div');
+      content.className = 'chronicle-content';
+      const title = document.createElement('h3'), detail = document.createElement('p');
+      title.textContent = entry.title;
+      detail.textContent = entry.detail;
+      content.append(title, detail);
+      if (entry.playerIds.length) {
+        const factions = document.createElement('div');
+        factions.className = 'chronicle-factions';
+        for (const id of entry.playerIds) {
+          const player = summaries.get(id) ?? players.get(id);
+          factions.append(factionLabel(player ? `${id + 1} 号 · ${this.civName(player.civId)}` : `${id + 1} 号势力`,
+            player?.colorIndex ?? id));
+        }
+        content.append(factions);
+      }
+      item.append(meta, content);
+      return item;
+    }));
   }
 
   private renderStatistics(tab: 'losses' | 'economy'): void {
