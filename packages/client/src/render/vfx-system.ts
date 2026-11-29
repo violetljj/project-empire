@@ -71,7 +71,9 @@ export class VfxSystem {
     // A repeated warmup may encounter already-mounted batches. Compile without disturbing the live scene.
     const parents = draws.map(draw => draw.parent);
     const visibility = draws.map(draw => draw.visible);
-    templates.add(...draws, new THREE.Mesh(this.stepGeo, this.guardInk));
+    const tactical = new THREE.Mesh(this.stepGeo, this.guardInk);
+    tactical.add(new THREE.Mesh(this.chantGeo, this.chantInk), new THREE.Points(this.moteGeo, this.moteInk), this.naval.stream.clone());
+    templates.add(...draws, tactical);
     this.shots.addProgramProbes(templates);
     try {
       for (const draw of draws) draw.visible = true;

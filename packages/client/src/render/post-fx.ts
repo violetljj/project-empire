@@ -8,6 +8,10 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import type { FogSubject } from './scenery-fog.js';
 import { SsaoGradePass, ReliefOutput } from './ssao-grade-pass.js';
 import { LinkedProgramWarmup } from './linked-program-warmup.js';
+import { OpeningShadowPrograms } from './opening-shadow-programs.js';
+import { SurfaceMaterialPool } from './surface-material-pool.js';
+import { EntitySurface } from './entity-death-fx.js';
+import { ScenerySurface } from './scenery-surface.js';
 import type { GamePreferences } from '../app/game-preferences.js';
 import { QUALITY_PROFILES, type QualityProfile } from './perf-governor.js';
 
@@ -29,6 +33,10 @@ const reliefEdgeShader = /* glsl */ `
 
 export class PostFx {
   private linkedPrograms?: LinkedProgramWarmup;
+  private readonly streamShadows = new OpeningShadowPrograms();
+  private readonly streamSurfaces = new SurfaceMaterialPool();
+  private readonly clipStage = new THREE.Scene();
+  private readonly depthTarget = new THREE.WebGLRenderTarget(1, 1);
   private composerEnabled = true;
   private maxMsaaSamples = 0;
   private readonly sun?: THREE.DirectionalLight;
@@ -197,7 +205,7 @@ export class PostFx {
       warmup.geometry.dispose();
       this.reliefProgramReady = true;
     }
-    this.compilePass(object, this.scene, this.beautyTarget());
+    this.compileBeautyVariants(object);
   }
 
   private beautyTarget(): THREE.WebGLRenderTarget | null {
@@ -205,41 +213,32 @@ export class PostFx {
     return this.useSpareBeauty ? this.composer.writeBuffer : this.composer.readBuffer;
   }
 
-  /** Three r175 only selects per-material clipping planes in its real draw path.
-   * Exercise that path behind the loading curtain, with the battlefield's program keys. */
+  /** Use the live clipping key without drawing the probe or reflecting its program on the render thread. */
   prewarmFoundation(probe: THREE.Object3D, clipped: boolean): void {
-    if (!clipped) { this.compileBeauty(probe); return; }
-    const renderer = this.renderer, shadow = renderer.shadowMap, stage = new THREE.Scene();
-    stage.matrixWorldAutoUpdate = false;
-    stage.fog = this.scene.fog;
-    stage.environment = this.scene.environment;
-    this.scene.traverseVisible(light => { if (light instanceof THREE.Light) stage.children.push(light); });
-    probe.updateWorldMatrix(true, true);
-    stage.children.push(probe); // Borrow lights and probes without changing scene ownership.
-    const hdr = this.composerEnabled && this.composer ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }) : null;
-    const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
-    const scissor = renderer.getScissor(new THREE.Vector4()), scissorTest = renderer.getScissorTest();
-    const clear = renderer.autoClear, autoShadow = shadow.autoUpdate, needsShadow = shadow.needsUpdate;
+    if (!clipped) this.compileBeauty(probe);
+    else this.withClipping(1, () => this.compilePass(probe, this.scene, this.beautyTarget()));
+  }
+
+  private withClipping<T>(planes: number, compile: () => T): T {
+    if (!planes) return compile();
+    const renderer = this.renderer;
+    const original = renderer.clippingPlanes, clear = renderer.autoClear, reset = renderer.info.autoReset;
     try {
-      renderer.setRenderTarget(hdr); // Direct-output profiles use the canvas' sRGB/tone-mapping variant.
-      if (!hdr) { renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true); }
-      renderer.autoClear = shadow.autoUpdate = shadow.needsUpdate = false;
-      renderer.render(stage, this.camera);
-      stage.children.length = 0;
-      renderer.render(stage, this.camera); // Restore Three's global clipping count before the next compile().
+      renderer.clippingPlanes = Array.from({ length: planes }, () => new THREE.Plane());
+      renderer.autoClear = renderer.info.autoReset = false;
+      // Three r175's compile() reads the clip count set by the last render.
+      renderer.render(this.clipStage, this.camera);
+      return compile();
     } finally {
-      renderer.autoClear = clear;
-      shadow.autoUpdate = autoShadow;
-      shadow.needsUpdate = needsShadow;
-      if (!hdr) { renderer.setScissor(scissor); renderer.setScissorTest(scissorTest); }
-      renderer.setRenderTarget(target, face, mip);
-      hdr?.dispose();
+      renderer.clippingPlanes = original;
+      try { renderer.render(this.clipStage, this.camera); }
+      finally { renderer.autoClear = clear; renderer.info.autoReset = reset; }
     }
   }
 
   /** Link the incoming model with the battlefield light, fog and HDR variants while its fallback stays live. */
   prepareStream(model: THREE.Object3D): () => boolean {
-    return this.preparePrograms(model, true);
+    return this.preparePrograms(model, true, true);
   }
 
   /** Without a nonblocking link probe the corpse keeps its normal material as it sinks. */
@@ -247,23 +246,89 @@ export class PostFx {
     return this.preparePrograms(model, false);
   }
 
-  private preparePrograms(model: THREE.Object3D, drawWithoutProbe: boolean): () => boolean {
-    const gl = this.renderer.getContext(), parallel = gl.getExtension('KHR_parallel_shader_compile');
-    if (!parallel) return () => drawWithoutProbe;
-    const materials = this.compilePass(model, this.scene, this.beautyTarget());
+  private preparePrograms(model: THREE.Object3D, drawWithoutProbe: boolean, shadow = false): () => boolean {
+    const warmup = this.linkedPrograms ??= new LinkedProgramWarmup(this.renderer.getContext());
+    if (!warmup.canPoll) return () => drawWithoutProbe;
+    const materials = this.compileBeautyVariants(model);
+    if (shadow) {
+      let kind: 'unit' | 'building' | undefined;
+      model.traverse(object => {
+        const candidate = object.userData.shaderWarmupKind;
+        if (candidate === 'unit' || candidate === 'building') kind = candidate;
+      });
+      const beauty = (root: THREE.Object3D) => {
+        for (const ink of this.compileBeautyVariants(root)) materials.add(ink);
+      };
+      const depth = (root: THREE.Object3D, planes: number) => {
+        for (const ink of this.withClipping(planes, () => this.compilePass(root, this.scene, this.depthTarget))) materials.add(ink);
+      };
+      if (kind === 'unit') {
+        const fade = new EntitySurface(model, this.streamSurfaces);
+        try { fade.prepareFade(beauty); }
+        finally { fade.dispose(); }
+      }
+      const castsShadow = this.renderer.shadowMap.enabled;
+      if (castsShadow) this.streamShadows.prepare(model, depth);
+      const fog = (model as THREE.Object3D & { fog?: FogSubject }).fog;
+      if (kind === 'building' && fog) {
+        // The candidate is linked before its lifecycle applies construction progress.
+        const construction = new ScenerySurface(fog, this.streamSurfaces);
+        try {
+          construction.setClipPlane(new THREE.Plane(new THREE.Vector3(0, -1, 0)));
+          beauty(model);
+          if (castsShadow) this.streamShadows.prepare(model, depth);
+        } finally { construction.dispose(); }
+      }
+    }
     const programs = new Set<THREE.WebGLProgram>();
     for (const mat of materials) {
       // Transparent double-sided materials link separate back and front programs.
       const props = this.renderer.properties.get(mat) as { programs?: Map<string, THREE.WebGLProgram> };
       if (props.programs) for (const program of props.programs.values()) programs.add(program);
     }
-    return () => {
-      for (const program of programs) {
-        if (program.program && !gl.getProgramParameter(program.program, parallel.COMPLETION_STATUS_KHR)) return false;
-        programs.delete(program);
+    warmup.enqueue(programs);
+    return () => warmup.ready(programs);
+  }
+
+  private compileBeautyVariants(model: THREE.Object3D): Set<THREE.Material> {
+    const target = this.beautyTarget();
+    const stages = new Map<number, THREE.Group>();
+    model.traverse(object => {
+      if (!(object instanceof THREE.Mesh)) return;
+      for (const ink of Array.isArray(object.material) ? object.material : [object.material]) {
+        const planes = ink.clippingPlanes?.length ?? 0;
+        if (!planes) continue;
+        let stage = stages.get(planes);
+        if (!stage) stages.set(planes, stage = new THREE.Group());
+        const probe = object.clone(false);
+        probe.material = ink;
+        stage.add(probe);
       }
-      return true;
-    };
+    });
+    if (!stages.size) return this.compilePass(model, this.scene, target);
+    const solid = new THREE.Group();
+    model.traverse(object => {
+      if (object instanceof THREE.Mesh) {
+        for (const ink of Array.isArray(object.material) ? object.material : [object.material]) {
+          if (ink.clippingPlanes?.length) continue;
+          const probe = object.clone(false);
+          probe.material = ink;
+          solid.add(probe);
+        }
+      } else if (object instanceof THREE.Sprite || object instanceof THREE.Points || object instanceof THREE.Line) {
+        solid.add(object.clone(false));
+      }
+    });
+    if (solid.children.length) stages.set(0, solid);
+    const materials = new Set<THREE.Material>();
+    for (const [planes, stage] of stages) {
+      try {
+        for (const ink of this.withClipping(planes, () => this.compilePass(stage, this.scene, target))) materials.add(ink);
+      } finally {
+        for (const probe of stage.children) if (probe instanceof THREE.InstancedMesh) probe.dispose();
+      }
+    }
+    return materials;
   }
 
   private compilePass(object: THREE.Object3D, scene: THREE.Scene, target: THREE.WebGLRenderTarget | null): Set<THREE.Material> {
@@ -358,6 +423,9 @@ export class PostFx {
 
   dispose(): void {
     this.linkedPrograms?.dispose();
+    this.streamShadows.dispose();
+    this.streamSurfaces.dispose();
+    this.depthTarget.dispose();
     this.backdrop?.dispose();
     this.presentMaterial.dispose();
     this.displayAA?.dispose();

@@ -5,7 +5,7 @@ import { createFittedFieldGeometry } from './building-foundations.js';
 import { isTreeResource } from './cultural-scenery.js';
 import type { SceneryFog } from './scenery-fog.js';
 import { ScenerySurface } from './scenery-surface.js';
-import type { SurfaceMaterialPool } from './surface-material-pool.js';
+import { SurfaceMaterialPool } from './surface-material-pool.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 
 /** Farm GLBs can first enter play long after the opening models. Link both
@@ -60,6 +60,37 @@ export function warmGatherPrograms(map: MapDocument, worker: EntityRenderState, 
     }
     compile(templates);
     compile(ghost);
+    const scaffolding = assets.createPropVisual('prop_scaffold_frame');
+    if (scaffolding) compile(scaffolding);
+
+    // A rebuilt observer view also enters through this path, without a loading-curtain pass.
+    const surfaces = new SurfaceMaterialPool();
+    warmFarmPrograms(assets, fog, surfaces, compile);
+    const buildings = assets.createOpeningProgramProbes(0, 'buildings');
+    if (buildings.children.length) {
+      const surface = new ScenerySurface(fog.track(buildings, -1), surfaces);
+      try {
+        compile(buildings);
+        surface.setClipPlane(new THREE.Plane(new THREE.Vector3(0, -1, 0)));
+        compile(buildings);
+      } finally { surface.dispose(); }
+    }
+
+    const fallbacks = assets.createFallbackProgramProbes(worker);
+    const geometry = new THREE.BoxGeometry(), ink = new THREE.MeshStandardMaterial();
+    // Mapless rigid upgrade attachments share this stock fogged Standard program on death.
+    const upgrade = new THREE.Mesh(geometry, ink);
+    upgrade.receiveShadow = true;
+    fallbacks.add(upgrade);
+    const fade = new ScenerySurface(fog.track(fallbacks, -1), surfaces);
+    try {
+      compile(fallbacks);
+      fade.prepareFade(compile);
+    } finally {
+      fade.dispose();
+      geometry.dispose();
+      ink.dispose();
+    }
   } finally {
     kit.dispose();
   }
