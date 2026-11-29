@@ -1,14 +1,14 @@
 #flare-wheel {
   display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 2;
-  grid-template-columns: repeat(2, max-content); gap: 4px; padding: 5px;
-  border: 1px solid var(--field-rim); border-radius: 5px; background: var(--field-surface); box-shadow: var(--field-shadow);
+  grid-template-columns: repeat(2, max-content); gap: 2px; padding: 4px;
+  border: 1px solid var(--field-rim); border-radius: 4px; background: var(--field-surface); box-shadow: var(--field-shadow);
+  backdrop-filter: var(--field-blur);
 }
 #btn-flare[aria-pressed="true"] + #flare-wheel { display: grid; }
-#top-bar .field-controls:has(> #btn-flare[aria-pressed="true"]) { clip-path: none; }
 #top-bar #flare-wheel button {
   display: flex; align-items: center; justify-content: flex-start; gap: 5px;
-  padding: 6px 8px; border: 1px solid transparent; border-radius: 5px; color: var(--ivory);
-  background: var(--folio-tile); box-shadow: var(--folio-bevel); font: 12px var(--font-sans); text-align: left;
+  padding: 5px 8px; border: 1px solid transparent; border-radius: 3px; color: var(--ivory);
+  background: transparent; font: 12px var(--font-sans); text-align: left;
 }
 #flare-wheel .hud-svg, .battle-report .hud-svg, #btn-under-attack .hud-svg {
   width: 15px; height: 15px; flex: none;
@@ -17,8 +17,9 @@ button.map-north {
   width: 24px; height: 24px; padding: 0; background: transparent; border-color: transparent;
 }
 .map-compass .hud-svg { display: block; width: 18px; height: 18px; }
-#top-bar #flare-wheel button[aria-pressed="true"], #top-bar #flare-wheel button:hover {
-  color: var(--gold-hi); border-color: var(--gold-lo); background: var(--field-selected); box-shadow: var(--field-recess);
+#top-bar #flare-wheel button:hover { background: var(--field-well); }
+#top-bar #flare-wheel button[aria-pressed="true"] {
+  color: var(--gold-hi); border-color: var(--field-rim); background: var(--field-selected);
 }
 .battle-report[data-intent] { border-inline-start-color: var(--emerald); }
-.flare-badge { flex: none; border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; color: var(--gold-hi); font-size: 10px; }
+.flare-badge { flex: none; padding: 1px 3px; color: var(--ivory-dim); font-size: 10px; }

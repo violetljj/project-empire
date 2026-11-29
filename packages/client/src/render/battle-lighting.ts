@@ -4,9 +4,9 @@ import { installSoftShadowFilter } from './soft-shadows.js';
 import { withShadowProxies } from './shadow-proxy.js';
 import { StaticShadowCache } from './static-shadow-cache.js';
 
-export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 33, 25);
-export const BATTLE_SUN_COLOR = 0xffe7c4;
-export const BATTLE_SKY_COLOR = 0x8db7e4;
+export const BATTLE_SUN_OFFSET = new THREE.Vector3(-39, 29, 25);
+export const BATTLE_SUN_COLOR = 0xffe3bc;
+export const BATTLE_SKY_COLOR = 0xa4b8cc;
 const PAN_REFRESH_MS = 180;
 const MOVEMENT_REFRESH_MS = 160;
 const PAN_LIMIT_SQ = 20;
@@ -29,27 +29,27 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
         vec3 dir = normalize(skyRay);
         float mu = dot(dir, sunDirection), height = max(dir.y, 0.);
         float rayleigh = .75 * (1. + mu * mu);
-        vec3 zenith = vec3(.10,.28,.66) + vec3(.05,.11,.22) * rayleigh;
-        vec3 horizon = mix(vec3(.74,.82,.92), vec3(1.58,1.12,.64), smoothstep(-.35,.82,mu));
-        vec3 lowSky = mix(vec3(.42,.64,.95), horizon, exp(-7.5 * height));
+        vec3 zenith = vec3(.15,.25,.40) + vec3(.04,.07,.12) * rayleigh;
+        vec3 horizon = mix(vec3(.67,.74,.80), vec3(1.10,.91,.69), smoothstep(-.35,.82,mu));
+        vec3 lowSky = mix(vec3(.43,.56,.70), horizon, exp(-7.5 * height));
         vec3 sky = mix(zenith, lowSky, exp(-2.9 * height));
-        // Sculpted sunlit cloud bands give metals, domes, glazed roofs and armour crisp HDR reflection contrast.
+        // Broad luminance bands remain visible in polished metal at lower ambient radiance.
         vec2 cloudP = dir.xz / (height + .22);
         float cloud = sin(cloudP.x * 2.1 + sin(cloudP.y * 1.7)) * cos(cloudP.y * 1.9 - cloudP.x * .8);
         float cloudBand = smoothstep(.15, .82, .5 + .5 * cloud) * smoothstep(.04, .28, height) * (1. - smoothstep(.55, .92, height));
-        vec3 cloudLit = mix(vec3(.55,.64,.78), vec3(1.75,1.46,1.08), smoothstep(-.2, .75, mu));
-        sky = mix(sky, cloudLit, cloudBand * .55);
+        vec3 cloudLit = mix(vec3(.52,.59,.67), vec3(1.21,1.06,.87), smoothstep(-.2, .75, mu));
+        sky = mix(sky, cloudLit, cloudBand * .46);
         vec3 ground = mix(vec3(.11,.10,.065), vec3(.34,.28,.17), smoothstep(-.9,-.06,dir.y));
         sky = mix(ground, sky, smoothstep(-.14,.02,dir.y));
 
-        // Crisp solar disc + warm aureole give polished steel, bronze and gold sharp specular catchlights.
+        // A softer disc supplies a small warm catchlight above the diffuse sky.
         float sun = max(mu, 0.);
-        sky += vec3(2.45,1.82,1.02) * pow(sun, 12.);
-        sky += vec3(5.4,4.35,2.95) * pow(sun, 180.);
-        sky += vec3(28.0,23.5,16.8) * smoothstep(.9982, .99975, sun);
+        sky += vec3(.64,.52,.36) * pow(sun, 16.);
+        sky += vec3(1.45,1.18,.82) * pow(sun, 96.);
+        sky += vec3(5.6,4.8,3.6) * smoothstep(.996, .9996, sun);
         // Subtle cool opposite-sky rim band keeps shaded armor bevels legible.
         float antiSun = max(-mu, 0.);
-        sky += vec3(.32,.52,.82) * pow(antiSun, 4.) * smoothstep(.05, .45, height);
+        sky += vec3(.17,.24,.32) * pow(antiSun, 4.) * smoothstep(.05, .45, height);
         gl_FragColor = vec4(sky, 1.);
       }`,
   });
@@ -65,7 +65,7 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
 }
 
 export class BattleLighting {
-  private readonly sun = new THREE.DirectionalLight(BATTLE_SUN_COLOR, 3.22);
+  private readonly sun = new THREE.DirectionalLight(BATTLE_SUN_COLOR, 3.1);
   private readonly sky: THREE.HemisphereLight;
   private readonly sunAxis = BATTLE_SUN_OFFSET.clone().normalize();
   private readonly right = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, this.sunAxis).normalize();
@@ -107,10 +107,11 @@ export class BattleLighting {
     installSoftShadowFilter();
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
-    scene.environmentIntensity = 0.88;
-    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, 0x6a5c44, this.environment ? 0.50 : 0.94);
-    const rim = new THREE.DirectionalLight(0xa9c8e8, 0.32);
+    scene.environmentIntensity = 0.56;
+    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, 0x74664e, this.environment ? 0.36 : 0.86);
+    const rim = new THREE.DirectionalLight(0xb1c2d1, 0.14);
     rim.position.set(30, 22, -38);
+    this.sun.position.copy(BATTLE_SUN_OFFSET);
     this.sun.castShadow = true;
     this.cache = new StaticShadowCache(renderer, scene, this.sun, true);
     this.bindShadowProxies();
@@ -121,7 +122,7 @@ export class BattleLighting {
     const resolution = Math.min(2048, renderer.capabilities.maxTextureSize);
     this.sun.shadow.mapSize.set(resolution, resolution);
     this.sun.shadow.bias = -0.00011;
-    this.sun.shadow.intensity = 0.85;
+    this.sun.shadow.intensity = 0.90;
     this.sun.shadow.radius = 3.1;
     scene.add(this.sky, rim, this.sun, this.sun.target);
   }

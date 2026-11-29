@@ -1,5 +1,5 @@
 /* Imperial design system — tokens, materials, viewport chrome and global overlays.
- * Field equipment and campaign folios share tooled hide, bronze hardware and dyed lacquer.
+ * Campaign folios use leather and bronze. The battlefield has its own matte surface tokens.
  * Region styles: ui/hud-topbar.css (imperial bar) · ui/hud-dock.css (command deck) · ui/hud-feedback.css. */
 @import './ui/hud-topbar.css';
 @import './ui/hud-dock.css';
@@ -134,7 +134,7 @@
   --radius-m: 5px;
   --radius-l: 8px;
   --edge: clamp(10px, 1.1vw, 20px);
-  --bar-h: 46px;
+  --bar-h: 40px;
   --tab-h: 30px;
   --ease-out: cubic-bezier(.2, .8, .2, 1);
   --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
@@ -203,7 +203,7 @@ input[type="checkbox"]:not([role="switch"]):checked { background: var(--gold-fac
 input[type="checkbox"]:not([role="switch"]):checked::after { transform: rotate(-45deg) scale(1); }
 input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 2px; }
 
-/* Lacquer panel shared by every floating HUD surface */
+/* Floating surfaces inherit the material of their containing screen. */
 :where(.glass, #civ-crest-btn, .dock-card, #cmd-tooltip, .cg-pill) {
   background: var(--panel);
   box-shadow: var(--frame);
@@ -232,20 +232,20 @@ input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid v
 /* ---------- Toast ---------- */
 #toast-banner, #cmd-tooltip { position: fixed; pointer-events: none; z-index: 12; }
 #toast-banner {
-  top: calc(var(--bar-h) + 14px); left: 50%; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 10px; padding: 8px 20px 8px 14px; border-radius: var(--radius-m);
-  background: var(--panel-solid);
-  box-shadow: var(--frame), 0 0 30px -10px rgb(var(--gold-rgb) / .35);
-  font: 500 14px/1.4 var(--font-sans); letter-spacing: .04em; color: var(--ivory); white-space: nowrap;
-  animation: toast-in .42s var(--ease-out);
+  top: calc(var(--bar-h) + 6px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px; width: max-content; max-width: min(340px, 52vw);
+  padding: 4px 10px; border-radius: 4px; border: 1px solid var(--field-rim);
+  background: var(--field-surface); backdrop-filter: var(--field-blur); box-shadow: var(--field-shadow);
+  color: var(--ivory); font: 500 12px/1.45 var(--font-sans); overflow-wrap: anywhere;
+  animation: toast-in .18s var(--ease-out);
 }
 #toast-banner::before {
-  content: ""; width: 7px; height: 7px; flex: none; transform: rotate(45deg);
-  background: var(--gold-face); box-shadow: 0 0 10px var(--gold);
+  content: ""; width: 3px; height: 10px; flex: none; border-radius: 2px;
+  background: var(--slate);
 }
 @keyframes toast-in {
-  from { opacity: 0; transform: translate(-50%, -10px) scale(.96); }
-  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  from { opacity: 0; transform: translate(-50%, -3px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
 }
 
 /* ---------- Command tooltip ---------- */
@@ -258,7 +258,7 @@ input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid v
 #cmd-tooltip::before {
   content: ""; position: absolute; left: 12px; right: 12px; top: 0; height: 1px; background: var(--hairline);
 }
-#cmd-tooltip strong { color: var(--gold-hi); font: 600 14px/1.45 var(--font-sans); letter-spacing: .04em; }
+#cmd-tooltip strong { color: var(--ivory); font: 600 14px/1.45 var(--font-sans); }
 #cmd-tooltip .hl-purple { padding: 1px 6px; border-radius: 3px; background: rgba(196, 150, 230, .16); color: #e2c6f5; font-size: 10px; }
 #cmd-tooltip .tip-cost {
   display: flex; gap: 8px; align-items: baseline; margin-top: 8px; padding-top: 7px;

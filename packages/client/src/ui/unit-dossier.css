@@ -15,6 +15,7 @@
   & .sel-portrait-frame { grid-area: portrait; width: 100%; height: 68px; align-self: center; }
   & .sel-portrait-img { inset: 0; width: 100%; height: 100%; }
   & .sel-detail-col { grid-area: stats; gap: 1px; align-self: center; }
+  & .sel-role-line { color: var(--ivory-dim) !important; }
   & .sel-durability, & .sel-stat-grid .stat-chip:has(.stat-label) {
     display: grid; grid-template-columns: 2.15em minmax(0, 1fr); align-items: baseline; align-content: center;
     min-height: 15.5px; gap: 6px; font-size: 11.5px;
@@ -33,6 +34,12 @@
   }
   & .sel-order-label, & .sel-order-hint { color: var(--ivory-dim); font: 500 11.5px/1.35 var(--font-sans); }
   & .sel-order-hint, & .sel-unit-order > .stat-chip { grid-column: 2; }
+  & [data-stat="carry"] {
+    gap: 4px; padding: 0; border: 0; background: transparent;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  & [data-stat="carry"] meter { flex: none; }
+  & [data-stat="carry"] strong { font-size: 10px; color: var(--ivory-dim); }
   & .sel-status-line { align-self: center; }
 
   @media (max-width: 580px) {

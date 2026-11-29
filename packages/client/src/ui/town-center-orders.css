@@ -1,7 +1,7 @@
-/* The upper band identifies the town and its current job. Orders share one rail below. */
+/* Keep the town, queue and the two rows of orders in a single field panel. */
 #orders-dock.production-orders:has(> #command-panel[data-layout="town-center"]:not([hidden])) {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 48% minmax(0, 1fr);
+  grid-template-rows: minmax(68px, max-content) minmax(0, 1fr);
   padding: 7px 12px;
 
   & #selection-panel {
@@ -29,10 +29,10 @@
     justify-content: center;
   }
   & .command-heading { display: none; }
-  & #command-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+  & #command-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px 0; }
   & #command-grid .cmd-btn {
-    grid-template: "art" 35px "title" 19px "cost" 15px / minmax(0, 1fr);
-    align-content: center; gap: 2px; padding: 2px 5px; min-height: 75px;
+    grid-template: "art title" 18px "art cost" 16px / 29px minmax(0, 1fr);
+    align-content: center; justify-items: start; gap: 1px 5px; padding: 3px 5px; min-height: 46px;
     border: 0; border-radius: 2px; background: transparent;
   }
   & .cmd-btn + .cmd-btn::before {
@@ -40,9 +40,9 @@
   }
   & #command-grid .cmd-btn:is(:enabled:hover, :focus-visible, .active) { background: var(--field-selected); box-shadow: var(--field-recess); }
   & #command-grid .cmd-icon-frame { grid-area: art; align-items: center; justify-content: center; }
-  & #command-grid .cmd-icon, & #command-grid .cmd-icon-frame > .hud-svg { width: 35px; height: 35px; max-width: 100%; }
+  & #command-grid .cmd-icon, & #command-grid .cmd-icon-frame > .hud-svg { width: 29px; height: 29px; max-width: 100%; }
   & .cmd-btn-title { grid-area: title; }
-  & .cmd-btn-cost { grid-area: cost; align-self: start; height: 15px; line-height: 15px; }
+  & .cmd-btn-cost { grid-area: cost; align-self: start; justify-content: flex-start; height: 15px; line-height: 15px; }
   & #command-grid :is(.cmd-cost, .cost-item, .cmd-status-label, .cost-item i) { line-height: 15px; }
 
   @media (max-width: 580px) {
