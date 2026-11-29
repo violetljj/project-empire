@@ -8,9 +8,23 @@ import { sq } from './unit-micro.js';
 type Unit = VisibleEntityView;
 type Priority = 'develop' | 'defend' | 'attack';
 
+/** Private seat observation: a crossing must be supported by scouted terrain. */
+export const winterObservations = Symbol('observed winter crossings');
+export interface WinterObservation {
+  readonly [winterObservations]?: {
+    readonly ticksUntilThaw: number;
+    readonly crossesIce: (from: Vec2i, to: Vec2i) => boolean;
+  };
+}
+
+export interface FieldDirective extends CampaignDirective {
+  /** Autonomous expedition roster, never part of a player-issued order. */
+  winterRaid?: { members: ReadonlySet<number>; targetId: number; rally: Vec2i; returning: boolean; returnDeadline?: number };
+}
+
 export interface CampaignPlan {
   priority: Priority;
-  screen?: { enemy: Unit; ids: readonly number[]; secondary?: boolean };
+  screen?: { enemy: Unit; ids: readonly number[]; secondary?: boolean; iceFlank?: boolean };
   objective?: Sighting;
   /** Only reads as a veto when a known attack was abandoned or home needs the army. */
   holdOffensive: boolean;
@@ -35,8 +49,9 @@ export class AdaptiveCampaign {
   private watch?: AttackWatch;
   private readonly rejected = new Map<number, number>();
   private recallUntil = 0;
-  private expedition?: { site: Unit; order: CampaignDirective; holdingSince?: number };
+  private expedition?: { site: Unit; order: FieldDirective; holdingSince?: number };
   private nextSurvey = 0;
+  private nextIceSurvey = 0;
   private readonly restedSites = new Map<number, number>();
 
   constructor(private readonly adaptive = true) {}
@@ -48,10 +63,20 @@ export class AdaptiveCampaign {
 
     const { home, army, workers } = frame;
     const spatial = spatialFor(frame);
+    const ice = frame.view.waterFrozen && (frame.view as WinterObservation)[winterObservations];
+    const iceFlanks = new Set<number>();
     const threats = frame.view.visibleEnemies.filter(e => {
       const def = frame.enemyDefs.get(e.defId);
       if (def?.kind !== 'unit' || !def.combat?.weapons.length || def.gatherer || def.tags.includes('ship')) return false;
       const reach = def.combat.weapons[0]!.maxRangeMilli + 4200;
+      if (ice && ((home && sq(home, e) <= 14000 ** 2 && ice.crossesIce(home, e)) ||
+          spatial.any('workers', e, reach + 4500, w => ice.crossesIce(w, e)) ||
+          spatial.any('buildings', e, reach + 4500, b =>
+            !!(frame.defs.get(b.defId)?.dropOffResources?.length || frame.defs.get(b.defId)?.tags.includes('outpost')) &&
+            ice.crossesIce(b, e)))) {
+        iceFlanks.add(e.id);
+        return true;
+      }
       return !!home && sq(e, home) <= 7200 ** 2 ||
         spatial.any('workers', e, reach, () => true) ||
         spatial.any('buildings', e, reach, building => {
@@ -65,6 +90,7 @@ export class AdaptiveCampaign {
     let uncovered = 0;
     let underAttack = false;
     let secondary = false;
+    const iceFlank = threat !== undefined && iceFlanks.has(threat.id);
     let localCount = 0;
     if (threat) {
       const local = threats.filter(e => sq(e, threat) <= 8500 ** 2);
@@ -74,7 +100,7 @@ export class AdaptiveCampaign {
       const attackers = local.reduce((sum, foe) => sum + this.strength(frame, foe, true), 0);
       const foeTags = frame.enemyDefs.get(threat.defId)!.tags;
       const horse = foeTags.includes('cavalry') && !foeTags.includes('ranged');
-      const screenReach = this.adaptive ? 15_000 : 11_000;
+      const screenReach = (this.adaptive ? 15_000 : 11_000) + (iceFlank ? 5000 : 0);
       // A probe at an outlying mine warrants a detachment even when guards
       // have to march out from town. Keep the main column on its own front.
       const candidates = army.filter(u => (secondary || sq(u, threat) <= screenReach ** 2) &&
@@ -90,7 +116,8 @@ export class AdaptiveCampaign {
       for (const candidate of candidates) {
         defenders.push(candidate.u.id);
         reserve += candidate.strength;
-        if (reserve >= attackers + 3 || secondary && defenders.length >= Math.max(1, Math.floor(army.length / 3))) break;
+        if (reserve >= attackers + (iceFlank ? 7 : 3) ||
+            secondary && defenders.length >= Math.max(1, Math.floor(army.length / 3))) break;
       }
       uncovered = Math.max(0, attackers - reserve);
     }
@@ -122,7 +149,7 @@ export class AdaptiveCampaign {
     if (holdOffensive || !objective || this.watch?.target.id !== objective.id) this.watch = undefined;
     return {
       priority: this.priority,
-      screen: threat ? { enemy: threat, ids: defenders, secondary } : undefined,
+      screen: threat ? { enemy: threat, ids: defenders, secondary, ...(iceFlank && { iceFlank }) } : undefined,
       objective,
       holdOffensive,
       postponeAge: this.adaptive && emergency,
@@ -130,12 +157,38 @@ export class AdaptiveCampaign {
   }
 
   /** Commit to one observed frontier location, occupy it, then free the army for the next operation. */
-  limitedWar(frame: AIFrame, sees: (point: Vec2i) => boolean): CampaignDirective | undefined {
+  limitedWar(frame: AIFrame, sees: (point: Vec2i) => boolean): FieldDirective | undefined {
     const { view, home, army } = frame;
     const now = view.tick;
+    const ice = view.waterFrozen && (view as WinterObservation)[winterObservations];
+    if (!this.expedition?.order.winterRaid && home && ice && now >= this.nextIceSurvey) {
+      this.nextIceSurvey = now + 4 * SIM_TPS;
+      const raid = this.winterExpedition(frame, home, ice, sees);
+      if (raid) this.expedition = raid;
+    }
     const expedition = this.expedition;
     if (expedition) {
       const { order, site } = expedition;
+      if (order.winterRaid) {
+        const raid = order.winterRaid;
+        const survivors = army.filter(u => raid.members.has(u.id));
+        const untilHome = survivors.reduce((ticks, u) => Math.max(ticks,
+          travelTicks(frame, u, raid.rally)), 0);
+        if (!ice || ice.ticksUntilThaw <= untilHome + Math.max(4 * SIM_TPS, 2 * frame.rules.cadence) ||
+            (raid.members.size - survivors.length) * 100 >= raid.members.size * order.retreatLossPct ||
+            sees(site) && !view.visibleEnemies.some(e => e.id === site.id) && order.kind === 'raid_economy' ||
+            now - order.issuedTick >= 90 * SIM_TPS) raid.returning = true;
+        if (!raid.returning) return order;
+        // Once the river thaws, disconnected survivors may need an ordinary
+        // naval extraction. Do not tie up the seat's army indefinitely.
+        raid.returnDeadline ??= now + untilHome + 20 * SIM_TPS;
+        if (now < raid.returnDeadline && survivors.some(u => sq(u, raid.rally) > 2750 ** 2 ||
+            u.action === 'moving' || u.action === 'attacking')) return order;
+        this.restedSites.set(site.id, now + 120 * SIM_TPS);
+        this.expedition = undefined;
+        this.nextSurvey = now + 4 * SIM_TPS;
+        return;
+      }
       const expired = expedition.holdingSince === undefined ? now - order.issuedTick >= 90 * SIM_TPS :
         now - expedition.holdingSince >= 30 * SIM_TPS;
       if (expired || !army.length) {
@@ -191,6 +244,57 @@ export class AdaptiveCampaign {
       retreatLossPct: 35, avoidCastles: true, issuedTick: now, initialArmyCount: army.length };
     this.expedition = { order, site };
     return order;
+  }
+
+  private winterExpedition(frame: AIFrame, home: Unit, ice: NonNullable<WinterObservation[typeof winterObservations]>,
+    sees: (point: Vec2i) => boolean): { site: Unit; order: FieldDirective } | undefined {
+    const { view, army } = frame;
+    // Keep a home reserve and select by declared mobility, including fast foot troops.
+    const riders = army.filter(u => {
+      const d = frame.defs.get(u.defId);
+      return frame.budget.available(u.id) && u.hp * 2 >= u.maxHp && !!d?.locomotion && !d.tags.includes('siege') &&
+        (d.tags.includes('cavalry') || d.locomotion.speedMilliPerTick >= 100);
+    }).sort((a, b) => frame.defs.get(b.defId)!.locomotion!.speedMilliPerTick -
+      frame.defs.get(a.defId)!.locomotion!.speedMilliPerTick || a.id - b.id);
+    if (riders.length < 2) return;
+    let site: Unit | undefined, selected: Unit[] = [], best = -Infinity;
+    const consider = (target: Unit, value: number) => {
+      if ((this.restedSites.get(target.id) ?? 0) > view.tick || !sees(target) ||
+          !ice.crossesIce(home, target) || !frame.safeLeg(home, target)) return;
+      const party = riders.filter(u => ice.crossesIce(u, target) && frame.safeLeg(u, target))
+        .slice(0, Math.min(8, Math.max(2, Math.floor(army.length / 2))));
+      if (party.length < 2) return;
+      const escorts = spatialFor(frame).near('enemies', target, 6000).filter(e => {
+        const d = frame.enemyDefs.get(e.defId);
+        return e.ownerId >= 0 && d?.kind === 'unit' && !d.gatherer && !!d.combat?.weapons.length;
+      }).length;
+      if (escorts * 2 > party.length) return;
+      const travel = party.reduce((time, u) => Math.max(time, travelTicks(frame, u, target)), 0);
+      const back = Math.ceil(distFrom(target, home) * 2 / frame.defs.get(party[party.length - 1]!.defId)!.locomotion!.speedMilliPerTick);
+      if (travel + back + Math.max(8 * SIM_TPS, 3 * frame.rules.cadence) >= ice.ticksUntilThaw) return;
+      const score = value - 150 * escorts - travel;
+      if (score > best || score === best && target.id < (site?.id ?? Infinity)) {
+        best = score; site = target; selected = party;
+      }
+    };
+    for (const e of view.visibleEnemies) {
+      if (e.ownerId < 0) continue;
+      const d = frame.enemyDefs.get(e.defId);
+      if (d?.tags.includes('trade')) consider(e, 1400);
+      else if (d?.gatherer || d?.dropOffResources?.length || d?.resourceNode) consider(e, 1000);
+      else if (d?.tags.includes('outpost') || d?.footprint.isGate) consider(e, 700);
+    }
+    for (const e of view.visibleObjectives ?? []) {
+      if (frame.defs.get(e.defId)?.isTradeWaystation && e.waystationOwnerId !== view.playerId &&
+          !view.alliedPlayerIds?.includes(e.waystationOwnerId ?? -1)) consider(e, 1150);
+    }
+    if (!site) return;
+    const d = frame.enemyDefs.get(site.defId);
+    const kind = site.ownerId >= 0 && (d?.gatherer || d?.tags.includes('trade') || d?.dropOffResources?.length ||
+      d?.resourceNode) ? 'raid_economy' : 'seize_hold';
+    return { site, order: { kind, x: site.x, y: site.y, radiusTiles: 5, retreatLossPct: 30,
+      issuedTick: view.tick, initialArmyCount: selected.length, avoidCastles: true,
+      winterRaid: { members: new Set(selected.map(u => u.id)), targetId: site.id, rally: { x: home.x, y: home.y }, returning: false } } };
   }
 
   /** Start the watchdog only after a corresponding field order has used the ordinary order budget. */
@@ -270,8 +374,13 @@ export class AdaptiveCampaign {
   }
 }
 
-function distFrom(a: Unit, b: Unit): number {
+function distFrom(a: Vec2i, b: Vec2i): number {
   // Integer distance estimate with an extra cost for a diagonal leg.
   const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
   return Math.max(dx, dy) + Math.trunc(2 * Math.min(dx, dy) / 5);
+}
+
+// Include formation delays and bank approaches in both the launch and return budget.
+function travelTicks(frame: AIFrame, unit: Unit, to: Vec2i): number {
+  return Math.ceil(2 * distFrom(unit, to) / frame.defs.get(unit.defId)!.locomotion!.speedMilliPerTick);
 }

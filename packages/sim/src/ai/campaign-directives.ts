@@ -1,6 +1,7 @@
-import { MILLI_TILE, type CampaignDirective, type Vec2i, type VisibleEntityView } from '@empire/contracts';
+import { MILLI_TILE, type Vec2i, type VisibleEntityView } from '@empire/contracts';
 import { cosDegMilli, distMilli, sinDegMilli } from '@empire/math';
 import type { SimPlayerView } from '../types.js';
+import type { FieldDirective } from './adaptive-campaign.js';
 import type { AIFrame } from './ai-context.js';
 import type { ScoutMemory } from './scout-memory.js';
 import { away, center, ids, nearest, sq } from './unit-micro.js';
@@ -34,7 +35,7 @@ function detour(frame: AIFrame, memory: ScoutMemory, from: Vec2i, goal: Vec2i): 
   return best;
 }
 
-function fieldOrder(frame: AIFrame, order: CampaignDirective, troops: readonly Unit[]): FieldOrder {
+function fieldOrder(frame: AIFrame, order: FieldDirective, troops: readonly Unit[]): FieldOrder {
   const radius = order.radiusTiles * MILLI_TILE, from = center(troops);
   const local = frame.view.visibleEnemies.filter(e => e.ownerId >= 0 && e.hp > 0 && sq(e, order) <= radius ** 2);
   const guards = local.filter(e => {
@@ -59,7 +60,8 @@ function fieldOrder(frame: AIFrame, order: CampaignDirective, troops: readonly U
       const def = frame.enemyDefs.get(e.defId);
       return def?.gatherer || def?.tags.includes('trade') || def?.resourceNode || def?.dropOffResources?.length;
     });
-    const target = nearest(from, targets.filter(e => !order.avoidCastles || frame.safeLeg(from, e)));
+    const safe = targets.filter(e => !order.avoidCastles || frame.safeLeg(from, e));
+    const target = safe.find(e => e.id === order.winterRaid?.targetId) ?? nearest(from, safe);
     if (target) return { kind: 'attack_target', enemy: target };
     // Occupy a working resource site to disrupt its users. Neutral deposits are never attack targets.
     const site = nearest(order, frame.view.visibleResources.filter(e => sq(order, e) <= radius ** 2 &&
@@ -84,19 +86,21 @@ export class CampaignCommander {
     this.last.clear();
   }
 
-  run(frame: AIFrame, memory: ScoutMemory, order: CampaignDirective, explicit = true): void {
+  run(frame: AIFrame, memory: ScoutMemory, order: FieldDirective, explicit = true): void {
     // Occupying an autonomous objective changes seize to hold within the same
     // operation. Reinforcements during that transition must not cancel a recall.
     const mission = [order.issuedTick, explicit ? order.kind : 'expedition', order.x, order.y, order.radiusTiles,
       order.retreatLossPct, order.avoidCastles, order.initialArmyCount].join('/');
     if (this.mission !== mission) { this.reset(); this.mission = mission; }
+    const raid = order.winterRaid;
+    const field = raid ? frame.army.filter(u => raid.members.has(u.id)) : frame.army;
     const current = (explicit ? (frame.view as SimPlayerView).campaignArmyCount : undefined) ??
       (explicit ? frame.own.filter(e => e.hp > 0 && frame.defs.get(e.defId)?.kind === 'unit' &&
-        frame.defs.get(e.defId)?.tags.includes('military')).length : frame.army.length);
-    if ((order.initialArmyCount - current) * 100 > order.initialArmyCount * order.retreatLossPct) this.withdrawing = true;
-    const troops = frame.army.filter(u => u.hp > 0 && frame.budget.available(u.id) && frame.defs.get(u.defId)?.locomotion);
+        frame.defs.get(e.defId)?.tags.includes('military')).length : field.length);
+    if (raid?.returning || (order.initialArmyCount - current) * 100 > order.initialArmyCount * order.retreatLossPct) this.withdrawing = true;
+    const troops = field.filter(u => u.hp > 0 && frame.budget.available(u.id) && frame.defs.get(u.defId)?.locomotion);
     if (!troops.length) return;
-    const command = this.withdrawing ? move(frame.home ?? center(troops), 2500) : fieldOrder(frame, order, troops);
+    const command = this.withdrawing ? move(raid?.rally ?? frame.home ?? center(troops), 2500) : fieldOrder(frame, order, troops);
     const goal = command.kind === 'attack_target' ? command.enemy : command.point;
     const defended = order.avoidCastles && !memory.safeLeg(goal, goal);
     const blocked: Unit[] = [], direct: Unit[] = [];
@@ -104,6 +108,7 @@ export class CampaignCommander {
       if (defended || order.avoidCastles && !memory.safeLeg(u, goal)) blocked.push(u);
       else direct.push(u);
     }
+    if (raid?.returning) frame.budget.spendEmergencyReserve(true);
     this.send(frame, direct, command);
     if (blocked.length) {
       const post = detour(frame, memory, center(blocked), goal);
@@ -116,6 +121,7 @@ export class CampaignCommander {
       this.halt(frame, stranded);
     }
     frame.budget.hold(ids(troops));
+    if (raid?.returning) frame.budget.spendEmergencyReserve(false);
   }
 
   private send(frame: AIFrame, troops: readonly Unit[], order: FieldOrder): void {

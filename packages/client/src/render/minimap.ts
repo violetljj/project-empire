@@ -1,6 +1,7 @@
 import {
   FogState, MILLI_TILE, TEAM_COLORS,
-  type EntityId, type EntityRenderState, type MapDocument, type MapTemplateDef, type RenderSnapshot, type TerrainType,
+  type CampaignDirective, type EntityId, type EntityRenderState, type HistoricalLandmark, type MapDocument,
+  type MapTemplateDef, type RenderSnapshot, type TerrainType,
 } from '@empire/contracts';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scene-palette.js';
@@ -93,6 +94,9 @@ export class MinimapRenderer {
   private readonly staticDamage = new MinimapDamage(CHART_CELL_SIZE);
   private readonly chartDamage = new MinimapDamage(CHART_CELL_SIZE);
   private readonly overlayDamage = new MinimapDamage(CHART_CELL_SIZE);
+  private overlaySnapshot?: RenderSnapshot;
+  private directive?: CampaignDirective;
+  private readonly discoveredHistory: HistoricalLandmark[] = [];
   private fullRepaint = true;
   private pendingUnits = false;
   private nextChartPaint = 0;
@@ -218,7 +222,7 @@ export class MinimapRenderer {
     });
   }
 
-  private fogAt(entity: EntityRenderState, fog: Uint8Array): number {
+  private fogAt(entity: Pick<EntityRenderState, 'x' | 'y'>, fog: Uint8Array): number {
     const x = Math.floor(entity.x / MILLI_TILE);
     const y = Math.floor(entity.y / MILLI_TILE);
     if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return FogState.UNEXPLORED;
@@ -547,11 +551,66 @@ export class MinimapRenderer {
     return 'dirty';
   }
 
+  private syncCampaignOverlay(snapshot: RenderSnapshot): boolean {
+    if (snapshot === this.overlaySnapshot) return false;
+    this.overlaySnapshot = snapshot;
+    const order = snapshot.players.find(player => player.playerId === snapshot.viewerPlayerId)?.campaignDirective;
+    let changed = order?.x !== this.directive?.x || order?.y !== this.directive?.y ||
+      order?.radiusTiles !== this.directive?.radiusTiles;
+    this.directive = order;
+    let count = 0;
+    for (const mark of snapshot.historicalLandmarks ?? []) {
+      if (this.fogAt(mark, snapshot.fogGrid) === FogState.UNEXPLORED) continue;
+      const old = this.discoveredHistory[count];
+      if (old?.x !== mark.x || old.y !== mark.y) changed = true;
+      this.discoveredHistory[count++] = mark;
+    }
+    if (count !== this.discoveredHistory.length) changed = true;
+    this.discoveredHistory.length = count;
+    return changed;
+  }
+
+  private drawCampaignOverlay(): void {
+    const ctx = this.ctx;
+    if (this.directive) {
+      const x = this.directive.x / MILLI_TILE * this.tileScale, y = this.directive.y / MILLI_TILE * this.tileScale;
+      const radius = this.directive.radiusTiles * this.tileScale;
+      this.overlayDamage.around(this.offsetX + x, this.offsetY + y, Math.max(radius, 2) + 2);
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = 'rgba(182,227,218,.87)';
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(175,225,217,.81)';
+      ctx.beginPath();
+      ctx.arc(x, y, 2, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    for (const mark of this.discoveredHistory) {
+      const x = mark.x / MILLI_TILE * this.tileScale, y = mark.y / MILLI_TILE * this.tileScale;
+      this.overlayDamage.around(this.offsetX + x, this.offsetY + y, 5);
+      ctx.beginPath();
+      ctx.moveTo(x, y - 3);
+      ctx.lineTo(x + 1, y - 1); ctx.lineTo(x + 3, y); ctx.lineTo(x + 1, y + 1);
+      ctx.lineTo(x, y + 3); ctx.lineTo(x - 1, y + 1); ctx.lineTo(x - 3, y); ctx.lineTo(x - 1, y - 1);
+      ctx.closePath();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = 'rgba(75,57,32,.85)';
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(245,221,161,.93)';
+      ctx.fill();
+    }
+  }
+
   render(snapshot: RenderSnapshot, cameraRig: IsometricCameraRig, viewportRect: DOMRect): void {
     const now = performance.now();
     const corners = cameraRig.getVisibleWorldBounds(viewportRect);
     const change = this.updateChart(snapshot, now);
-    if (!change && corners === this.lastCorners && !this.flares.length && !this.edicts.length) return;
+    const campaignChanged = this.syncCampaignOverlay(snapshot);
+    if (!change && !campaignChanged && corners === this.lastCorners && !this.flares.length && !this.edicts.length) return;
     this.lastCorners = corners;
     const ctx = this.ctx;
     ctx.globalAlpha = 1;
@@ -569,6 +628,7 @@ export class MinimapRenderer {
     ctx.beginPath();
     ctx.rect(0, 0, this.map.width * this.tileScale, this.map.height * this.tileScale);
     ctx.clip();
+    this.drawCampaignOverlay();
     if (corners) {
       for (let i = 0; i < 4; i++) {
         const a = corners[i]!, b = corners[(i + 1) % 4]!;

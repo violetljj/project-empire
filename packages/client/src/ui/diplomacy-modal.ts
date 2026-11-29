@@ -1,5 +1,6 @@
-import { TEAM_COLORS, type DiplomaticStance, type PlayerHudState, type RenderSnapshot, type ResourceType, type SimCommand } from '@empire/contracts';
+import { DiplomaticPersonalitySchema, TEAM_COLORS, type CivAIProfile, type DiplomaticPersonality, type DiplomaticStance, type PlayerHudState, type RenderSnapshot, type ResourceType, type SimCommand } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { StateHasher } from '@empire/math';
 import { RESOURCE_ZH } from '../app/entity-presentation.js';
 import { game, getMarketFeePercent, showToast } from '../app/game-state.js';
 import type { SoundEngine } from '../audio/sound-engine.js';
@@ -8,6 +9,27 @@ import { hudIcon } from './svg-icons.js';
 
 const STANCES: Record<DiplomaticStance, string> = { ally: '同盟', neutral: '中立', enemy: '敌对' };
 const RESOURCES: readonly ResourceType[] = ['food', 'wood', 'gold', 'stone'];
+const PERSONALITIES: Record<DiplomaticPersonality, readonly [string, string]> = {
+  ambitious: ['雄心扩张', '国力占优时，倾向向弱邻扩张。'],
+  guardian: ['秩序守护', '重视攻守同盟，遇强敌时联合抗衡。'],
+  opportunist: ['见风使舵', '紧盯强弱变化，趁对手衰弱时出兵。'],
+  mercantile: ['商道务实', '善用物资盈余进贡，扶持盟友、缓和敌意。'],
+  vengeful: ['睚眦必报', '遭受进攻时，优先向来犯之国宣战。'],
+  balancer: ['均势纵横', '警惕一家独大，倾向结盟牵制霸主。'],
+};
+
+export function diplomacyPersonalityOf(player: Pick<PlayerHudState, 'civId' | 'playerId'>,
+  registry: Pick<ContentRegistry, 'civilizations'> & { civAIProfiles?: ReadonlyMap<string, CivAIProfile> }): DiplomaticPersonality {
+  const configured = registry.civAIProfiles?.get(player.civId)?.diplomacyPersonality ??
+    registry.civilizations.get(player.civId)?.aiProfile?.diplomacyPersonality;
+  if (configured) return configured;
+  // Use the same civ/seat seed and personality order as the simulation's diplomacy agent.
+  const hash = new StateHasher();
+  hash.writeString(player.civId);
+  hash.writeInt(player.playerId);
+  const ids = DiplomaticPersonalitySchema.options;
+  return ids[hash.digest() % ids.length]!;
+}
 
 // The note also appears verbatim in human allies' battle reports.
 export const homeSignals = {
@@ -22,6 +44,23 @@ export type HomeSignal = keyof typeof homeSignals;
 
 export function stanceToward(from: PlayerHudState, to: PlayerHudState): DiplomaticStance {
   return from.diplomacy?.[to.playerId] ?? (from.team === to.team ? 'ally' : 'enemy');
+}
+
+/** Alliances require agreement. Either participant can start hostilities. */
+export function diplomacyRelations(player: PlayerHudState, players: readonly PlayerHudState[]) {
+  const allies: PlayerHudState[] = [], enemies: PlayerHudState[] = [];
+  if (!player.defeated) for (const other of players) {
+    if (other.playerId === player.playerId || other.defeated) continue;
+    const outgoing = stanceToward(player, other), incoming = stanceToward(other, player);
+    if (outgoing === 'ally' && incoming === 'ally') allies.push(other);
+    else if (outgoing === 'enemy' || incoming === 'enemy') enemies.push(other);
+  }
+  return { allies, enemies };
+}
+
+export function canIssueDiplomacy(snapshot: RenderSnapshot): boolean {
+  return !game.readOnly && !game.matchEnded && snapshot.viewerPlayerId === game.localPlayerId &&
+    snapshot.players.some(player => player.playerId === snapshot.viewerPlayerId && !player.defeated);
 }
 
 export function canSignalAllies(snapshot: RenderSnapshot): boolean {
@@ -47,6 +86,8 @@ export function sendHomeSignal(snapshot: RenderSnapshot, key: HomeSignal, regist
 export class DiplomacyModal {
   private readonly root = campaignDialog('diplomacy-modal', 'diplomacy-title', () => this.hide());
   private snapshot: RenderSnapshot | null = null;
+  private diplomacyLocked = false;
+  private rowKey = '';
 
   constructor(
     private readonly registry: ContentRegistry,
@@ -70,6 +111,7 @@ export class DiplomacyModal {
       const row = button?.closest<HTMLElement>('[data-player-id]');
       if (!button || !row || button.matches(':disabled') || !this.snapshot) return;
       const playerId = this.snapshot.viewerPlayerId;
+      if (!canIssueDiplomacy(this.snapshot)) return;
       const aim = button.dataset.aim;
       if (aim === 'attack' || aim === 'defend' || button.dataset.homeSignal) {
         const snapshot = this.snapshot;
@@ -109,9 +151,9 @@ export class DiplomacyModal {
 
   toggle(snapshot: RenderSnapshot, diplomacyLocked: boolean): void {
     if (this.root.open) { this.hide(); return; }
-    const roster = this.root.querySelector('.dip-roster')!;
+    this.diplomacyLocked = diplomacyLocked;
+    this.rowKey = '';
     this.root.querySelector('.dip-response')!.textContent = '';
-    roster.replaceChildren(...snapshot.players.map(p => this.makeRow(p, p.playerId === snapshot.viewerPlayerId, diplomacyLocked)));
     this.root.showModal();
     this.root.querySelector('.dip-body')!.scrollTop = 0;
     this.update(snapshot);
@@ -122,16 +164,20 @@ export class DiplomacyModal {
     this.snapshot = null;
   }
 
-  private makeRow(player: PlayerHudState, self: boolean, diplomacyLocked: boolean): HTMLLIElement {
+  private makeRow(player: PlayerHudState, self: boolean, observing: boolean, showGraph: boolean): HTMLLIElement {
     const row = document.createElement('li');
     row.className = `dip-row${self ? ' dip-self' : ''}`;
     row.dataset.playerId = String(player.playerId);
     row.style.setProperty('--seat-color', TEAM_COLORS[player.colorIndex] ?? 'var(--gold)');
     row.innerHTML = `<div class="dip-identity">
-      <h3><i class="seat-dot" aria-hidden="true"></i><span></span>${self ? '<span class="dip-self-pill">我方</span>' : ''}</h3>
-      <p class="dip-seat"></p><p class="dip-score"></p>
+      <h3><i class="seat-dot" aria-hidden="true"></i><span></span>${self ? `<span class="dip-self-pill">${observing ? '观察中' : '我方'}</span>` : ''}</h3>
+      <p class="dip-seat"></p><p class="dip-score"></p><span class="dip-personality"></span>
     </div>`;
     row.querySelector('h3 > span')!.textContent = this.registry.civilizations.get(player.civId)?.displayName ?? player.civId;
+    const badge = row.querySelector<HTMLElement>('.dip-personality')!;
+    const [label, tip] = PERSONALITIES[diplomacyPersonalityOf(player, this.registry)];
+    badge.textContent = label;
+    badge.title = tip;
     row.querySelector('.dip-seat')!.textContent = `${player.playerId + 1} 号 · 第 ${player.team + 1} 队${self ? '' : ' · ' + player.name}`;
     if (self) {
       row.insertAdjacentHTML('beforeend', `
@@ -152,8 +198,8 @@ export class DiplomacyModal {
         </fieldset>`);
     } else {
       row.insertAdjacentHTML('beforeend', `
-        <fieldset class="dip-actions"${diplomacyLocked ? ' disabled' : ''}>
-          <legend class="dip-legend-row"><span>${diplomacyLocked ? '我方立场 · 已锁定' : '我方立场'}</span><span class="dip-incoming"></span></legend>
+        <fieldset class="dip-actions"${this.diplomacyLocked ? ' disabled' : ''}>
+          <legend class="dip-legend-row"><span>${observing ? '外交立场' : this.diplomacyLocked ? '我方立场 · 已锁定' : '我方立场'}</span><span class="dip-incoming"></span></legend>
           <div class="dip-choices">
             ${Object.entries(STANCES).map(([id, label]) => `<button type="button" data-stance="${id}">${label}</button>`).join('')}
           </div>
@@ -165,43 +211,84 @@ export class DiplomacyModal {
           </div>
         </fieldset>`);
     }
+    if (showGraph) row.insertAdjacentHTML('beforeend', '<div class="dip-relations" aria-label="合纵连横关系"></div>');
     return row;
+  }
+
+  private updateRelations(node: HTMLElement, player: PlayerHudState, players: PlayerHudState[]): void {
+    const { allies, enemies } = diplomacyRelations(player, players);
+    const key = [allies, enemies].map(group => group.map(p => p.playerId).join(',')).join('/');
+    if (node.dataset.members === key) return;
+    node.dataset.members = key;
+    const chips: HTMLElement[] = [];
+    for (const [kind, label, peers] of [['ally', '盟', allies], ['enemy', '战', enemies]] as const) {
+      const group = document.createElement('span');
+      group.className = `dip-pact dip-pact-${kind}`;
+      group.title = kind === 'ally' ? '双方均承认同盟' : '至少一方已宣告敌对';
+      const mark = document.createElement('b');
+      mark.textContent = label;
+      group.append(mark);
+      if (!peers.length) group.append('—');
+      for (const peer of peers) {
+        const name = this.registry.civilizations.get(peer.civId)?.displayName ?? peer.name;
+        const chip = document.createElement('span');
+        chip.className = 'dip-peer';
+        chip.style.setProperty('--seat-color', TEAM_COLORS[peer.colorIndex] ?? 'var(--gold)');
+        chip.textContent = Array.from(name).slice(0, 2).join('');
+        chip.title = `${peer.playerId + 1} 号 · ${name}`;
+        group.append(chip);
+      }
+      chips.push(group);
+    }
+    node.replaceChildren(...chips);
   }
 
   update(snapshot: RenderSnapshot): void {
     if (!this.root.open) return;
     this.snapshot = snapshot;
     const viewer = snapshot.players.find(p => p.playerId === snapshot.viewerPlayerId);
-    if (!viewer) return;
+    const observing = !viewer || game.readOnly || snapshot.viewerPlayerId !== game.localPlayerId;
+    const showGraph = snapshot.players.length >= 3;
+    const key = [snapshot.viewerPlayerId, observing, ...snapshot.players.map(p => `${p.playerId}/${p.civId}/${p.colorIndex}`)].join(':');
+    if (this.rowKey !== key) {
+      this.rowKey = key;
+      this.root.querySelector('.dip-response')!.textContent = '';
+      this.root.querySelector('.dip-roster')!.replaceChildren(...snapshot.players.map(p =>
+        this.makeRow(p, p.playerId === snapshot.viewerPlayerId, observing, showGraph)));
+    }
+    const canAct = canIssueDiplomacy(snapshot);
     const canSignal = canSignalAllies(snapshot);
     for (const controls of this.root.querySelectorAll<HTMLElement>('[data-allied-orders]')) controls.hidden = !canSignal;
-    const hasMarket = snapshot.entities.some(e => e.ownerId === viewer.playerId && e.action !== 'dead' &&
+    const hasMarket = !!viewer && !observing && snapshot.entities.some(e => e.ownerId === viewer.playerId && e.action !== 'dead' &&
       e.constructionProgress === 1 && this.registry.entities.get(e.defId)?.tags.includes('market'));
-    const fee = hasMarket ? getMarketFeePercent(viewer) : 30;
+    const fee = hasMarket && viewer ? getMarketFeePercent(viewer) : 30;
     const note = hasMarket ? '市场已建成' : '无市场时仅可向双向同盟进贡';
-    this.root.querySelector('.dip-terms')!.textContent = `${note}。进贡税率 ${fee}%，每送出 100，对方实收 ${100 - fee}。`;
+    this.root.querySelector('.dip-terms')!.textContent = observing ? '观战席 · 仅查看各国外交关系。' :
+      `${note}。进贡税率 ${fee}%，每送出 100，对方实收 ${100 - fee}。`;
     for (const player of snapshot.players) {
       const row = this.root.querySelector<HTMLElement>(`[data-player-id="${player.playerId}"]`)!;
       const age = this.registry.ages.get(player.age)?.displayName ?? player.age;
       row.querySelector('.dip-score')!.textContent = `${age} · ${player.score} 分 · ${player.defeated ? '已淘汰' : '存活'}`;
-      if (player.playerId === viewer.playerId) continue;
-      const outgoing = stanceToward(viewer, player), incoming = stanceToward(player, viewer);
+      if (showGraph) this.updateRelations(row.querySelector('.dip-relations')!, player, snapshot.players);
+      if (player.playerId === viewer?.playerId) continue;
+      const outgoing = viewer && stanceToward(viewer, player), incoming = viewer && stanceToward(player, viewer);
       const canTribute = hasMarket || (outgoing === 'ally' && incoming === 'ally');
       const incomingEl = row.querySelector<HTMLElement>('.dip-incoming')!;
-      incomingEl.textContent = `对方：${STANCES[incoming]}`;
-      incomingEl.className = `dip-incoming stance-${incoming}`;
+      incomingEl.textContent = incoming ? `对方：${STANCES[incoming]}` : '';
+      incomingEl.className = incoming ? `dip-incoming stance-${incoming}` : 'dip-incoming';
       for (const btn of row.querySelectorAll<HTMLButtonElement>('button[data-stance]')) {
         btn.setAttribute('aria-pressed', String(btn.dataset.stance === outgoing));
-        btn.disabled = game.matchEnded || viewer.defeated || player.defeated;
+        btn.disabled = this.diplomacyLocked || !canAct || player.defeated;
       }
       for (const btn of row.querySelectorAll<HTMLButtonElement>('button[data-resource]')) {
         const resource = btn.dataset.resource as ResourceType;
-        const disabled = game.readOnly || viewer.playerId !== game.localPlayerId || game.matchEnded || viewer.defeated || player.defeated || !canTribute;
-        const short = viewer.resources[resource] < 100;
+        const disabled = !canAct || player.defeated || !canTribute;
+        const amount = viewer?.resources[resource] ?? 0;
+        const short = amount < 100;
         btn.disabled = disabled;
         btn.classList.toggle('cant-afford', !disabled && short);
-        const reason = game.readOnly || viewer.playerId !== game.localPlayerId ? '观战席无法进贡' : game.matchEnded ? '对局已结束' : viewer.defeated || player.defeated ? '势力已淘汰' : !canTribute ? '需要市场或双向同盟'
-          : viewer.resources[resource] < 100 ? `${RESOURCE_ZH[resource]}不足 100` : '';
+        const reason = observing ? '观战席无法进贡' : game.matchEnded ? '对局已结束' : viewer?.defeated || player.defeated ? '势力已淘汰' : !canTribute ? '需要市场或双向同盟'
+          : short ? `${RESOURCE_ZH[resource]}不足 100` : '';
         if (disabled) {
           btn.title = `进贡 100 ${RESOURCE_ZH[resource]} · ${reason}`;
           delete btn.dataset.tipTitle;
@@ -209,7 +296,7 @@ export class DiplomacyModal {
         } else {
           btn.removeAttribute('title');
           btn.dataset.tipTitle = `进贡 100 ${RESOURCE_ZH[resource]}`;
-          btn.dataset.tip = short ? `库存 ${viewer.resources[resource]} / 100 · ${reason}` : `税率 ${fee}% · 对方实收 ${100 - fee}`;
+          btn.dataset.tip = short ? `库存 ${amount} / 100 · ${reason}` : `税率 ${fee}% · 对方实收 ${100 - fee}`;
         }
       }
     }

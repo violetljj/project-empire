@@ -28,7 +28,8 @@ const style = `
   #campaign-directive-bar button:is(:hover,:focus-visible,[aria-pressed=true]),
   #btn-campaign-directive:is(:hover,:focus-visible,[aria-expanded=true],[data-issued]) {
     color:var(--gold-hi); border-color:var(--gold); background:var(--field-selected); }
-  #campaign-directive-bar [data-directive-retreat] { grid-column:span 2 }
+  #campaign-directive-bar :is([data-directive-retreat],[data-directive-deputy]) { grid-column:span 2 }
+  #campaign-directive-bar [hidden] { display:none }
   @media(max-width:580px) { #campaign-directive-bar { grid-template-columns:repeat(2,max-content) }
     #campaign-directive-bar [data-directive-retreat] { grid-column:auto } }
 `;
@@ -39,6 +40,10 @@ export class CampaignDirectiveBar {
   private readonly kinds = new Map<CampaignDirectiveKind, HTMLButtonElement>();
   private readonly avoid = document.createElement('button');
   private readonly retreat = document.createElement('button');
+  private readonly deputy = document.createElement('button');
+  private readonly stopDeputy = document.createElement('button');
+  private autoDeputy = true;
+  private deputyAvailable = true;
   private player?: PlayerHudState;
   private width = 0;
   private height = 0;
@@ -97,6 +102,24 @@ export class CampaignDirectiveBar {
       this.expand(false);
     });
     this.panel.append(this.avoid, this.retreat, revoke);
+    this.deputy.type = this.stopDeputy.type = 'button';
+    this.deputy.dataset.directiveDeputy = '';
+    this.deputy.title = '下达军令时自动启用军团副官';
+    this.deputy.addEventListener('click', () => {
+      this.autoDeputy = !this.autoDeputy;
+      this.refreshDeputy();
+    });
+    this.stopDeputy.dataset.directiveStop = '';
+    this.stopDeputy.textContent = '停用副官';
+    this.stopDeputy.addEventListener('click', () => {
+      if (!this.player || !this.deputyAvailable || !this.militaryActive()) return;
+      this.actions.send({ type: 'set_player_autopilot', playerId: this.player.playerId, enabled: false });
+      this.autoDeputy = false;
+      this.cancel();
+      this.expand(false);
+      this.actions.notify('副官已停用 · 部队交由手动指挥');
+    });
+    this.panel.append(this.deputy, this.stopDeputy);
     anchor.append(css, this.toggle, this.panel);
     this.reset();
 
@@ -116,10 +139,14 @@ export class CampaignDirectiveBar {
         if (event.button === 2) { this.cancel(); return; }
         const directive = this.placement(point(event));
         if (!directive) return;
+        const military = this.militaryActive();
+        const engage = !military && this.autoDeputy && this.deputyAvailable;
+        if (engage) this.actions.send({ type: 'set_player_autopilot', playerId: this.player.playerId,
+          enabled: true, mode: 'military', difficulty: this.player.autopilotDifficulty ?? 'grandmaster' });
         this.actions.send({ type: 'set_campaign_directive', playerId: this.player.playerId, directive });
-        const military = this.player.autopilotEnabled && this.player.autopilotMode !== 'economy';
-        this.actions.notify(military ? `军令已下达 · ${campaignDirectiveLabels[directive.kind]}` :
-          '军令已登记 · 请在 F6 托管中选择军团或全权执行');
+        const label = campaignDirectiveLabels[directive.kind];
+        this.actions.notify(engage ? `军团副官已接令 · ${label}（F6 可接管）` :
+          military ? `军令已下达 · ${label}` : `战区已标定 · ${label}`);
         this.cancel();
         this.expand(false);
       }, true);
@@ -155,6 +182,7 @@ export class CampaignDirectiveBar {
   }
 
   private refresh(): void {
+    this.refreshDeputy();
     this.avoid.setAttribute('aria-pressed', String(this.avoidCastles));
     this.retreat.textContent = `撤退线 ${this.retreatLossPct}%`;
     for (const [kind, button] of this.kinds) button.setAttribute('aria-pressed', String(kind === this.kind));
@@ -163,8 +191,29 @@ export class CampaignDirectiveBar {
 
   private cancel(): void { this.kind = null; preview = null; this.refresh(); }
 
-  update(player: PlayerHudState | undefined, width: number, height: number, enabled: boolean): void {
+  close(): void {
+    if (this.panel.hidden) return;
+    this.cancel();
+    this.expand(false);
+  }
+
+  private militaryActive(): boolean {
+    return !!this.player?.autopilotEnabled && this.player.autopilotMode !== 'economy';
+  }
+
+  private refreshDeputy(): void {
+    const linked = this.autoDeputy && this.deputyAvailable;
+    this.deputy.textContent = linked ? '军团副官 · 联动' : '仅标定战区';
+    this.deputy.setAttribute('aria-pressed', String(linked));
+    this.deputy.disabled = !this.deputyAvailable;
+    this.stopDeputy.hidden = !this.deputyAvailable || !this.militaryActive();
+  }
+
+  update(player: PlayerHudState | undefined, width: number, height: number, enabled: boolean, deputyAvailable = true): void {
+    const wasMilitary = this.militaryActive(), availabilityChanged = deputyAvailable !== this.deputyAvailable;
     this.player = enabled && !player?.defeated ? player : undefined;
+    this.deputyAvailable = deputyAvailable;
+    if (availabilityChanged || wasMilitary !== this.militaryActive()) this.refreshDeputy();
     this.width = width;
     this.height = height;
     this.toggle.hidden = !this.player;
@@ -174,6 +223,8 @@ export class CampaignDirectiveBar {
 
   reset(): void {
     this.player = undefined;
+    this.autoDeputy = true;
+    this.deputyAvailable = true;
     this.toggle.hidden = true;
     this.avoidCastles = true;
     this.retreatLossPct = 35;

@@ -40,6 +40,7 @@ export class EngineState {
   readonly maxPopCap: number;
   readonly lastAttackAlertTick = new Map<string, number>();
   readonly recentFlares: { flare: AlliedFlareView; recipients: PlayerId[] }[] = [];
+  readonly recentTributes: { tick: number; fromPlayerId: PlayerId; toPlayerId: PlayerId; netAmount: number }[] = [];
   readonly tacticalCallout?: TacticalCallout;
   readonly pendingEvents = Object.assign([] as SimEvent[], {
     reportAttack: (tick: number, target: SimEntity): void => {

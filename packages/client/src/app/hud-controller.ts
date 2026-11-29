@@ -3,7 +3,9 @@ import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
 import { CampaignDirectiveBar } from '../ui/campaign-directive-bar.js';
+import { ChronicleDrawer } from '../ui/chronicle-drawer.js';
 import { setCampaignMapOverlay } from '../render/battle-overlay.js';
+import { addMinimapFlare } from '../render/minimap.js';
 import { mountRichTooltip } from '../ui/rich-tooltip.js';
 import { canvas, centerOnTownCenter, game, getSelectedEntities, isIdleMilitary, minimapCanvas, registry,
   sendCommand, setAttackOrder, setFlareMode, showToast, sound } from './game-state.js';
@@ -38,6 +40,7 @@ const victoryClockEl = document.getElementById('victory-clock')!;
 const eventTicker = new EventTicker(document.getElementById('event-ticker')!);
 let imperialPolicy: ImperialPolicyPanel;
 let campaignBar: CampaignDirectiveBar;
+let chronicleDrawer: ChronicleDrawer;
 const hashEl = document.getElementById('hash-readout')!;
 const muteBtnEl = document.getElementById('btn-mute') as HTMLButtonElement;
 const selectionPanelEl = document.getElementById('selection-panel')!;
@@ -348,9 +351,10 @@ export function updateHud(): void {
   const { latestSnapshot, selectedIds } = game;
   if (!latestSnapshot) return;
   setCampaignMapOverlay(latestSnapshot, game.localPlayerId, game.world?.terrain.getHeightAtWorld);
+  chronicleDrawer.update(latestSnapshot);
   const local = latestSnapshot.players.find(p => p.playerId === game.localPlayerId);
   campaignBar.update(local, latestSnapshot.mapWidth, latestSnapshot.mapHeight,
-    !game.readOnly && !game.matchEnded && latestSnapshot.viewerPlayerId === game.localPlayerId);
+    !game.readOnly && !game.matchEnded && latestSnapshot.viewerPlayerId === game.localPlayerId, !game.multiplayer);
   const p0 = latestSnapshot.players.find(p => p.playerId === latestSnapshot.viewerPlayerId) ?? latestSnapshot.players[0];
   if (!p0) {
     selectionPanelEl.hidden = true;
@@ -379,6 +383,7 @@ export function updateHud(): void {
 
 export function resetHudForSession(): void {
   campaignBar.reset();
+  chronicleDrawer.reset();
   setCampaignMapOverlay(null, game.localPlayerId);
   updateGathererCounts();
   imperialPolicy.reset();
@@ -429,7 +434,8 @@ export function mountHudChrome(): void {
   const centerTcBtn = document.getElementById('btn-center-tc');
   if (centerTcBtn) centerTcBtn.innerHTML = hudIcon('home');
   mountAutopilot();
-  campaignBar = new CampaignDirectiveBar(document.querySelector<HTMLElement>('.map-caption')!, canvas, minimapCanvas, {
+  const caption = document.querySelector<HTMLElement>('.map-caption')!;
+  campaignBar = new CampaignDirectiveBar(caption, canvas, minimapCanvas, {
     send: sendCommand,
     pickWorld: (x, y) => game.world?.cameraRig.screenToMilli(x, y, canvas.getBoundingClientRect()) ?? null,
     prepare: () => {
@@ -440,6 +446,12 @@ export function mountHudChrome(): void {
     },
     notify: showToast,
   });
+  chronicleDrawer = new ChronicleDrawer(caption, (x, z) => {
+    game.world?.cameraRig.focusOnTile(x, z);
+    if (game.currentMap) addMinimapFlare(game.currentMap, x, z, '#e4c580');
+  });
+  caption.querySelector('#btn-chronicle-drawer')!.addEventListener('click', () => campaignBar.close());
+  caption.querySelector('#btn-campaign-directive')!.addEventListener('click', () => chronicleDrawer.close());
   mountEdicts();
   civBuff.id = 'civ-buff';
   civBuff.hidden = true;

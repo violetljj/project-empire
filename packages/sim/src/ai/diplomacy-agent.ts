@@ -8,21 +8,28 @@ import { resourceKeys, type AIFrame } from './ai-context.js';
 /** In-process perception shared by the simulation's view builder and its AI. */
 export const diplomacyObservations = Symbol('diplomacy observations');
 export interface DiplomacyObservation {
-  readonly [diplomacyObservations]?: Readonly<{ ownScore: number; visibleAttackers: readonly PlayerId[] }>;
+  readonly [diplomacyObservations]?: Readonly<{
+    ownScore: number;
+    visibleAttackers: readonly PlayerId[];
+    receivedTributeByPlayer?: ReadonlyMap<PlayerId, number>;
+  }>;
 }
 
+// Gift required to accept an alliance offer directly from an enemy. A truce
+// already in place can be upgraded on the strength of the offer alone.
 const personalities = {
-  ambitious:   { balance: 55, revenge: 75, opportunism: 85, generosity: 15 },
-  guardian:    { balance: 85, revenge: 75, opportunism: 20, generosity: 45 },
-  opportunist: { balance: 50, revenge: 45, opportunism: 100, generosity: 35 },
-  mercantile:  { balance: 75, revenge: 45, opportunism: 20, generosity: 100 },
-  vengeful:    { balance: 45, revenge: 100, opportunism: 50, generosity: 20 },
-  balancer:    { balance: 100, revenge: 65, opportunism: 40, generosity: 45 },
+  ambitious:   { balance: 55, revenge: 75, opportunism: 85, generosity: 15, allianceGift: 300 },
+  guardian:    { balance: 85, revenge: 75, opportunism: 20, generosity: 45, allianceGift: 0 },
+  opportunist: { balance: 50, revenge: 45, opportunism: 100, generosity: 35, allianceGift: 180 },
+  mercantile:  { balance: 75, revenge: 45, opportunism: 20, generosity: 100, allianceGift: 0 },
+  vengeful:    { balance: 45, revenge: 100, opportunism: 50, generosity: 20, allianceGift: 240 },
+  balancer:    { balance: 100, revenge: 65, opportunism: 40, generosity: 45, allianceGift: 0 },
 } satisfies Record<DiplomaticPersonality, Record<string, number>>;
 type Weights = typeof personalities[DiplomaticPersonality];
 const personalityIds = Object.keys(personalities) as DiplomaticPersonality[];
 const STANCE_COOLDOWN = 105 * SIM_TPS;
 const TRIBUTE_COOLDOWN = 120 * SIM_TPS;
+const PEACE_GIFT = 180;
 
 type DiplomacyFrame = Pick<AIFrame, 'defs' | 'budget'> & { view: PlayerView & DiplomacyObservation };
 
@@ -49,6 +56,15 @@ function hegemon(view: PlayerView, rivals: readonly RivalDiplomacyView[], ownSco
   if (first.score >= baseline + 800 && first.score * 100 >= baseline * leadPct) return first;
 }
 
+function coalitionPartner(rivals: readonly RivalDiplomacyView[], opponent: RivalDiplomacyView,
+  attackers: readonly PlayerId[], threat: RivalDiplomacyView | undefined): RivalDiplomacyView | undefined {
+  // Third-party stances aren't in PlayerView. Use public teams, scores and the
+  // candidate's own stance toward us; rivals arrive in descending score order.
+  const partners = rivals.filter(r => r.team !== opponent.team && r !== threat &&
+    r.ourStance !== 'ally' && !attackers.includes(r.playerId));
+  return partners.find(r => r.theirStance === 'ally') ?? partners.find(r => r.theirStance === 'neutral') ?? partners[0];
+}
+
 export class DiplomacyAgent {
   private nextStance = 0;
   private nextTribute = 0;
@@ -64,22 +80,37 @@ export class DiplomacyAgent {
     const observation = view[diplomacyObservations];
     const ownScore = observation?.ownScore ?? 0;
     const attackers = observation?.visibleAttackers ?? [];
+    const gifts = observation?.receivedTributeByPlayer;
     const threat = hegemon(view, rivals, ownScore, weights);
     const warAllowed = !view.treatyRemainingTicks;
 
     if (view.tick >= this.nextStance) {
+      const invader = rivals.find(r => attackers.includes(r.playerId) &&
+        r.score >= ownScore + 450 && r.score * 100 >= ownScore * 130);
+      if (invader) {
+        const partner = coalitionPartner(rivals, invader, attackers, threat);
+        if (partner && this.setStance(frame, partner, 'ally')) return;
+      }
       const aggressor = rivals.find(rival => attackers.includes(rival.playerId) && rival.ourStance !== 'enemy' &&
         (weights.revenge >= 65 || rival.theirStance === 'enemy'));
       if (warAllowed && aggressor && this.setStance(frame, aggressor, 'enemy')) return;
+      for (const rival of rivals) {
+        if (rival === threat || attackers.includes(rival.playerId) || rival.ourStance === 'ally') continue;
+        const paid = gifts?.get(rival.playerId) ?? 0;
+        const offer = rival.theirStance === 'ally';
+        if (offer && (rival.ourStance === 'neutral' || paid >= weights.allianceGift)) {
+          if (this.setStance(frame, rival, 'ally')) return;
+        } else if (rival.ourStance === 'enemy' && (offer || paid >= PEACE_GIFT)) {
+          if (this.setStance(frame, rival, 'neutral')) return;
+        }
+      }
       if (threat) {
         if (warAllowed && threat.ourStance !== 'enemy' && this.setStance(frame, threat, 'enemy')) return;
-        const partners = rivals.filter(rival => rival !== threat && rival.ourStance !== 'ally' &&
-          !attackers.includes(rival.playerId));
-        const partner = partners.find(rival => rival.theirStance === 'ally') ??
-          partners.find(rival => rival.theirStance === 'neutral') ?? partners[0];
+        const partner = coalitionPartner(rivals, threat, attackers, threat);
         if (partner && this.setStance(frame, partner, 'ally')) return;
       } else if (warAllowed && weights.opportunism >= 75) {
         const target = rivals.findLast(rival => rival.team !== view.playerTeam && rival.ourStance !== 'enemy' &&
+          (gifts?.get(rival.playerId) ?? 0) < PEACE_GIFT &&
           ownScore >= rival.score + 850 && ownScore * 100 >= rival.score * (250 - weights.opportunism));
         if (target && this.setStance(frame, target, 'enemy')) return;
       }

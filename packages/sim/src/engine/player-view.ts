@@ -1,11 +1,12 @@
 import {
-  FogState, GAIA_PLAYER_ID, type EntityDef, type EntityId, type PlayerId, type VisibleEntityView,
+  FogState, GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityDef, type EntityId, type PlayerId, type Vec2i, type VisibleEntityView,
 } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { diplomacyObservations, type DiplomacyObservation } from '../ai/diplomacy-agent.js';
+import { winterObservations, type WinterObservation } from '../ai/adaptive-campaign.js';
 import { visibleAttackers } from '../systems/combat.js';
-import { alliedFlares, getStance, isHostile, isMutualAlly } from '../systems/diplomacy.js';
+import { alliedFlares, getStance, isHostile, isMutualAlly, receivedTributes } from '../systems/diplomacy.js';
 import { createStealthQuery, tacticsObservation } from '../systems/tactics-m10b.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { SimEntity, SimPlayerView } from '../types.js';
@@ -177,6 +178,67 @@ class StaticResourceViews {
 
 const staticViews = new WeakMap<SimEngine, StaticResourceViews>();
 
+const enum WinterTile { Unknown, Land, Ice, Blocked }
+interface WinterChart {
+  seasonStart: number;
+  explored: number;
+  water: number[];
+  tiles: Uint8Array;
+}
+const winterCharts = new WeakMap<Uint8Array, WinterChart>();
+
+/** Ground is permanent. Ice and bridge decks are identified only on water tiles
+ * this seat actually sees during this freeze. Never query pathfinding through fog. */
+function winterChart(engine: SimEngine, playerId: PlayerId, fog: Uint8Array, seasonStart: number): Uint8Array {
+  let chart = winterCharts.get(fog);
+  if (!chart || chart.seasonStart !== seasonStart) {
+    chart = { seasonStart, explored: 0, water: [], tiles: new Uint8Array(fog.length) };
+    winterCharts.set(fog, chart);
+  }
+  const old = chart.tiles;
+  const mark = (tile: number, value: WinterTile) => {
+    if (chart.tiles[tile] === value) return;
+    if (chart.tiles === old) chart.tiles = old.slice();
+    chart.tiles[tile] = value;
+  };
+  const explored = engine.fog.getPlayerExploredTiles(playerId);
+  for (let i = chart.explored; i < explored.length; i++) {
+    const tile = explored[i]!, terrain = engine.map.terrain[tile];
+    if (terrain === 'shallow_water' || terrain === 'deep_water') chart.water.push(tile);
+    else mark(tile, WinterTile.Land);
+  }
+  chart.explored = explored.length;
+  for (const tile of chart.water) {
+    if (fog[tile] === FogState.VISIBLE) mark(tile, engine.nav.isWinterIce(tile) ? WinterTile.Ice : WinterTile.Blocked);
+  }
+  return chart.tiles;
+}
+
+/** Integer supercover of the march. Touching ice only at a diagonal corner is
+ * insufficient, and an unscouted or open-water cell breaks the entire corridor. */
+function crossesKnownIce(tiles: Uint8Array, width: number, from: Vec2i, to: Vec2i): boolean {
+  let x = milliToTile(from.x), y = milliToTile(from.y);
+  const endX = milliToTile(to.x), endY = milliToTile(to.y);
+  const at = (tx: number, ty: number) => tx >= 0 && tx < width ? tiles[ty * width + tx] : undefined;
+  const passable = (tile: number | undefined) => tile === WinterTile.Land || tile === WinterTile.Ice;
+  const dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y);
+  const sx = Math.sign(to.x - from.x), sy = Math.sign(to.y - from.y);
+  let crossX = Math.abs((x + (sx > 0 ? 1 : 0)) * MILLI_TILE - from.x) * dy;
+  let crossY = Math.abs((y + (sy > 0 ? 1 : 0)) * MILLI_TILE - from.y) * dx;
+  let ice = false;
+  for (;;) {
+    const tile = at(x, y);
+    if (!passable(tile)) return false;
+    if (tile === WinterTile.Ice) ice = true;
+    if (x === endX && y === endY) return ice;
+    const stepX = x !== endX && (y === endY || crossX <= crossY);
+    const stepY = y !== endY && (x === endX || crossY <= crossX);
+    if (stepX && stepY && (!passable(at(x + sx, y)) || !passable(at(x, y + sy)))) return false;
+    if (stepX) { x += sx; crossX += MILLI_TILE * dy; }
+    if (stepY) { y += sy; crossY += MILLI_TILE * dx; }
+  }
+}
+
 export function campaignArmyCount(engine: SimEngine, playerId: PlayerId): number {
   let count = 0;
   for (const unit of engine.entities.roster.militaryUnits) {
@@ -185,7 +247,7 @@ export function campaignArmyCount(engine: SimEngine, playerId: PlayerId): number
   return count;
 }
 
-export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): SimPlayerView & DiplomacyObservation {
+export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): SimPlayerView & DiplomacyObservation & WinterObservation {
   const player = engine.players.get(playerId);
   if (!player) throw new Error(`Unknown playerId: ${playerId}`);
   const fogGrid = engine.fog.getPlayerGrid(playerId);
@@ -196,6 +258,10 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
   const visibleObjectives: VisibleEntityView[] = [];
   const { liveEntities, liveActors, mapObjectives } = engine.entities.roster;
   const width = engine.map.width;
+  const season = state.seasons?.snapshot();
+  // SeasonSystem freezes through 90% (inclusive) of its four-minute winter.
+  const seasonTicks = 4 * 60 * SIM_TPS, elapsed = Math.round((season?.seasonProgress ?? 0) * seasonTicks);
+  const tiles = season?.waterFrozen ? winterChart(engine, playerId, fogGrid, Math.floor(engine.tick / seasonTicks)) : undefined;
   let statics = staticViews.get(engine);
   if (!statics) staticViews.set(engine, statics = new StaticResourceViews());
   statics.refresh(engine);
@@ -268,6 +334,8 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
       score: other.score, defeated: other.defeated,
       ourStance: getStance(player, other.playerId), theirStance: getStance(other, playerId),
     }));
+  const openDiplomacy = !state.diplomacyLocked && otherPlayers.length >= 2;
+  const receipts = state.recentTributes.length || openDiplomacy ? receivedTributes(state, engine.tick, playerId) : undefined;
 
   return {
     tick: engine.tick,
@@ -298,8 +366,9 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     militaryDelegated: player.isAI || (!!player.autopilotEnabled && player.autopilotMode !== 'economy'),
     diplomacyLocked: state.diplomacyLocked,
     otherPlayers,
-    ...(!state.diplomacyLocked && otherPlayers.length >= 2 && {
-      [diplomacyObservations]: { ownScore: player.score, visibleAttackers: visibleAttackers(player, engine.tick) },
+    ...((receipts?.size || openDiplomacy) && {
+      [diplomacyObservations]: { ownScore: player.score, visibleAttackers: visibleAttackers(player, engine.tick),
+        receivedTributeByPlayer: receipts },
     }),
     alliedPlayerIds: [...engine.players.values()]
       .filter(other => other.playerId !== playerId && !other.defeated && isMutualAlly(player, other))
@@ -311,7 +380,9 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     visibleObjectives,
     victoryCountdown: state.victoryCountdown && { ...state.victoryCountdown },
     exploredRatio: engine.fog.getPlayerExploredRatio(playerId),
-    ...state.seasons?.snapshot(),
+    ...season,
+    ...(tiles && { [winterObservations]: { ticksUntilThaw: 1 + seasonTicks * 9 / 10 - elapsed,
+      crossesIce: (from: Vec2i, to: Vec2i) => crossesKnownIce(tiles, width, from, to) } }),
     ...(state.replayRules.treatyMinutes ? { treatyRemainingTicks: state.treatyRemainingTicks } : {}),
     ...(state.replayRules.startingAge ? { startingAge: state.replayRules.startingAge } : {}),
     ...(state.replayRules.startingResourcesMode ? { startingResourcesMode: state.replayRules.startingResourcesMode } : {}),

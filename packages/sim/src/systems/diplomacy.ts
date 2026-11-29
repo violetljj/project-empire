@@ -65,6 +65,7 @@ type Flare = Extract<SimEvent, { type: 'map_flare' }>;
 const flareRecipients = new WeakMap<Flare, Set<PlayerId>>();
 
 export function expireFlares(state: EngineState, tick: number): void {
+  if (state.recentTributes.length) expireTributes(state, tick);
   const flares = state.recentFlares;
   let count = 0;
   while (count < flares.length && tick - flares[count]!.flare.tick >= 60 * SIM_TPS) count++;
@@ -72,6 +73,22 @@ export function expireFlares(state: EngineState, tick: number): void {
 }
 
 const NO_FLARES: readonly AlliedFlareView[] = Object.freeze([]);
+
+function expireTributes(state: EngineState, tick: number): void {
+  const ledger = state.recentTributes;
+  let expired = 0;
+  while (expired < ledger.length && tick - ledger[expired]!.tick >= 180 * SIM_TPS) expired++;
+  if (expired) ledger.splice(0, expired);
+}
+
+export function receivedTributes(state: EngineState, tick: number, viewer: PlayerId): ReadonlyMap<PlayerId, number> {
+  expireTributes(state, tick);
+  const receipts = new Map<PlayerId, number>();
+  for (const gift of state.recentTributes) {
+    if (gift.toPlayerId === viewer) receipts.set(gift.fromPlayerId, (receipts.get(gift.fromPlayerId) ?? 0) + gift.netAmount);
+  }
+  return receipts;
+}
 
 export function alliedFlares(engine: SimEngine, state: EngineState, player: SimPlayerState): readonly AlliedFlareView[] {
   if (!state.recentFlares.length) return NO_FLARES;
@@ -126,12 +143,15 @@ export function executeDiplomacyCommand(engine: SimEngine, state: EngineState, p
   if (netAmount < 1) return;
   player.resources[cmd.resource] -= cmd.amount;
   target.resources[cmd.resource] += netAmount;
+  expireTributes(state, tick);
+  state.recentTributes.push({ tick, fromPlayerId: player.playerId, toPlayerId: target.playerId, netAmount });
   state.pendingEvents.push({ type: 'tribute_sent', tick, fromPlayerId: player.playerId, toPlayerId: target.playerId,
     resource: cmd.resource, amount: cmd.amount, netAmount });
 }
 
 /** A snapshot consumes ordinary events once; each ally can read their own copy of a live flare. */
 export function takeSnapshotEvents(engine: SimEngine, state: EngineState, viewer: PlayerId): SimEvent[] {
+  if (state.recentTributes.length) expireTributes(state, engine.tick);
   const events: SimEvent[] = [];
   for (const event of state.pendingEvents.splice(0)) {
     if (event.type !== 'map_flare') {
