@@ -219,6 +219,38 @@ function expectDenied(sender: ReturnType<typeof peer>, msg: ClientNetMessage, co
   expect(sender.last('error').code).toBe(code);
 }
 
+it('allows player-issued deputies only in opted-in rooms and only for the sending human seat', () => {
+  const military: SimCommand = { type: 'set_player_autopilot', playerId: 0, enabled: true, mode: 'military' };
+  const economy: SimCommand = { type: 'set_player_autopilot', playerId: 1, enabled: true, mode: 'economy' };
+  const standard = lobby();
+  standard.start();
+  expectDenied(standard.guest, { type: 'turn_commands', turn: 2, commands: [economy] });
+
+  const { host, guest, start } = lobby({ allowAutopilot: true });
+  start();
+  expectDenied(guest, { type: 'turn_commands', turn: 2, commands: [military] }, 'invalid_player_id');
+  guest.send({ type: 'turn_commands', turn: 2, commands: [economy] });
+  host.send({ type: 'turn_commands', turn: 2, commands: [military] });
+  const { bundle } = host.last('turn_bundle');
+  expect(bundle).toMatchObject({ turn: 2, systemCommandCount: 0, commands: [military, economy] });
+  expect(guest.last('turn_bundle').bundle).toEqual(bundle);
+});
+
+it('injects automatic shelter once in turn zero for the human seats and skips the AI seat', () => {
+  const { host, guest, start } = lobby({ autoShelterStart: true }, 3);
+  const started = start();
+  expect(started.room.seats[2]?.occupant).toBe('ai');
+  const bundles = host.all('turn_bundle').map(message => message.bundle);
+  expect(bundles).toMatchObject([
+    { turn: 0, startTick: 0, systemCommandCount: 2, commands: [
+      { type: 'toggle_auto_shelter', playerId: 0, enabled: true },
+      { type: 'toggle_auto_shelter', playerId: 1, enabled: true },
+    ] },
+    { turn: 1, systemCommandCount: 0, commands: [] },
+  ]);
+  expect(guest.all('turn_bundle').map(message => message.bundle)).toEqual(bundles);
+});
+
 it('keeps a disconnected seat reclaimable until settlement, then stops all turn and handoff timers', () => {
   vi.useFakeTimers();
   try {

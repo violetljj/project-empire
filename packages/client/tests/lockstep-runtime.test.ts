@@ -1,5 +1,6 @@
 import { FogState, NetRoomConfigSchema, type LockstepTurnBundle, type NetRoomState, type SimCommand } from '@empire/contracts';
 import { expect, it, vi } from 'vitest';
+import type { RelayBundle } from '../src/net/relay-message.js';
 import { ReplayRuntime } from '../src/worker/replay-runtime.js';
 import { LockstepRuntime } from '../src/worker/lockstep-runtime.js';
 import type { ClientToWorkerMsg, WorkerToClientMsg } from '../src/worker/sim.worker.js';
@@ -55,6 +56,44 @@ it('advances two seat-specific views from identical bundles, reporting exact tic
   expect(reports[0]).toEqual(reports[1]);
   expect(() => guest.apply({ turn: 11, startTick: 77, commands: [] })).toThrow('联机回合不连续');
   expect(guest.engine.tick).toBe(70);
+});
+
+it('applies military and economy deputies from authoritative seat inputs exactly once on both peers', () => {
+  const state = room();
+  state.config.allowAutopilot = true;
+  state.config.autoShelterStart = true;
+  const host = new LockstepRuntime(state, 0, state.seats);
+  const guest = new LockstepRuntime(state, 1, state.seats);
+  const shelter: SimCommand[] = [0, 1].map(playerId => ({ type: 'toggle_auto_shelter', playerId, enabled: true }));
+  const deputies: SimCommand[] = [
+    { type: 'set_player_autopilot', playerId: 0, enabled: true, mode: 'military' },
+    { type: 'set_player_autopilot', playerId: 1, enabled: true, mode: 'economy' },
+  ];
+  const history: RelayBundle[] = [];
+  for (let turn = 0; turn < 10; turn++) {
+    const bundle: RelayBundle = { turn, startTick: turn * 3, ticks: 3,
+      systemCommandCount: turn === 0 ? shelter.length : 0,
+      commands: turn === 0 ? shelter : turn === 2 ? deputies : [] };
+    history.push(bundle);
+    host.apply(bundle);
+    guest.enqueue(bundle);
+    while (guest.queuedTicks) guest.stepOneTick();
+    expect(host.engine.computeStateHash()).toBe(guest.engine.computeStateHash());
+  }
+  const restored = new LockstepRuntime(state, 1, state.seats);
+  restored.fastForward(history);
+  for (const runtime of [host, guest, restored]) {
+    expect(runtime.engine.aiControllers.sortedIds).toEqual([0, 1, 2]);
+    for (const [playerId, mode] of ['military', 'economy'].entries()) {
+      expect(runtime.engine.players.get(playerId)).toMatchObject({
+        autopilotEnabled: true, autopilotMode: mode, autoShelterVillagers: true,
+      });
+    }
+    const orders = runtime.engine.exportReplay().commandLog.flatMap(row =>
+      row.commands.filter(cmd => cmd.type === 'set_player_autopilot').map(cmd => [row.tick, cmd]));
+    expect(orders).toEqual(deputies.map(cmd => [6, cmd]));
+    expect(runtime.engine.computeStateHash()).toBe(host.engine.computeStateHash());
+  }
 });
 
 it('reconnects from the opening roster through AI takeover and seat reclamation with the same hash and command log', () => {

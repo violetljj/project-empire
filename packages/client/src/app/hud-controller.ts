@@ -1,4 +1,4 @@
-import { AGE_ORDER, MILLI_TILE, SIM_TPS, type AIDifficulty, type AutopilotMode, type PlayerHudState, type RenderSnapshot, type SeasonId, type Vec2i } from '@empire/contracts';
+import { AGE_ORDER, MILLI_TILE, SIM_TPS, type AIDifficulty, type AutopilotMode, type PlayerHudState, type RenderSnapshot, type SeasonId, type SimCommand, type Vec2i } from '@empire/contracts';
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
@@ -73,11 +73,19 @@ const edictButtons = new Map<string, HTMLButtonElement>();
 
 let lastCivCrestId = '';
 
+function sendDeputyOrOrder(command: SimCommand): void {
+  if (command.type === 'set_player_autopilot' && game.network) {
+    if (game.autopilotAllowed && !game.readOnly && !game.matchEnded) game.network.queueCommand(command);
+    return;
+  }
+  sendCommand(command);
+}
+
 function requestAutopilot(changeSettings = false): void {
   const snapshot = game.latestSnapshot;
   const player = snapshot?.players.find(p => p.playerId === game.localPlayerId);
-  if (!player || player.defeated || game.matchEnded || game.readOnly || game.multiplayer) return;
-  sendCommand({
+  if (!player || player.defeated || game.matchEnded || game.readOnly || !game.autopilotAllowed) return;
+  sendDeputyOrOrder({
     type: 'set_player_autopilot', playerId: player.playerId,
     enabled: changeSettings || !player.autopilotEnabled,
     difficulty: changeSettings ? autopilotLevel.value as AIDifficulty : player.autopilotDifficulty ?? 'grandmaster',
@@ -95,8 +103,8 @@ function issueAdvisorAction(action: AdvisorAction, toggle = false): void {
     if (toggle || !player.autoShelterVillagers) sendCommand({
       type: 'toggle_auto_shelter', playerId: player.playerId, enabled: toggle ? !player.autoShelterVillagers : true,
     });
-  } else if (!game.multiplayer && (action === 'military' || action === 'economy')) {
-    sendCommand({type: 'set_player_autopilot', playerId: player.playerId, enabled: true, mode: action,
+  } else if (game.autopilotAllowed && (action === 'military' || action === 'economy')) {
+    sendDeputyOrOrder({type: 'set_player_autopilot', playerId: player.playerId, enabled: true, mode: action,
       difficulty: player.autopilotDifficulty ?? 'grandmaster'});
     if (action === 'military') {
       const home = snapshot.entities.find(e => e.ownerId === player.playerId && e.kind === 'building' && e.hp > 0 &&
@@ -153,7 +161,8 @@ function mountAutopilot(): void {
 }
 
 function renderAutopilot(player: PlayerHudState): void {
-  autopilotButton.disabled = player.defeated || game.matchEnded || game.readOnly || game.multiplayer;
+  autopilotButton.style.display = game.multiplayer && game.autopilotAllowed ? 'inline-flex' : '';
+  autopilotButton.disabled = player.defeated || game.matchEnded || game.readOnly || !game.autopilotAllowed;
   const enabled = !!player.autopilotEnabled && !autopilotButton.disabled;
   autopilotButton.setAttribute('aria-pressed', String(enabled));
   autopilotStatus.hidden = !enabled;
@@ -437,7 +446,7 @@ export function updateHud(): void {
   chronicleDrawer.update(latestSnapshot);
   const local = latestSnapshot.players.find(p => p.playerId === game.localPlayerId);
   campaignBar.update(local, latestSnapshot.mapWidth, latestSnapshot.mapHeight,
-    !game.readOnly && !game.matchEnded && latestSnapshot.viewerPlayerId === game.localPlayerId, !game.multiplayer);
+    !game.readOnly && !game.matchEnded && latestSnapshot.viewerPlayerId === game.localPlayerId, game.autopilotAllowed);
   const p0 = latestSnapshot.players.find(p => p.playerId === latestSnapshot.viewerPlayerId) ?? latestSnapshot.players[0];
   if (!p0) {
     selectionPanelEl.hidden = true;
@@ -522,7 +531,7 @@ export function mountHudChrome(): void {
   mountAutopilot();
   const caption = document.querySelector<HTMLElement>('.map-caption')!;
   campaignBar = new CampaignDirectiveBar(caption, canvas, minimapCanvas, {
-    send: sendCommand,
+    send: sendDeputyOrOrder,
     pickWorld: (x, y) => game.world?.cameraRig.screenToMilli(x, y, canvas.getBoundingClientRect()) ?? null,
     prepare: () => {
       setFlareMode(false);

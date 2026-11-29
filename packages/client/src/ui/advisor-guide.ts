@@ -92,7 +92,66 @@ export class AdvisorProgress {
 
 export const cityTiers = ['村落', '商镇', '重镇', '帝都'] as const;
 export type AdvisorAction = 'shelter' | 'military' | 'economy';
-type Advice = { kind: 'counter' | 'population' | 'wood' | 'idle' | 'border' | 'age' | 'explore' | 'prosperity' | 'peace'; text: string };
+type Advice = {
+  kind: 'counter' | 'population' | 'wood' | 'idle' | 'border' | 'age' | 'explore' | 'prosperity' | 'peace'
+    | 'attack' | 'market' | 'defense' | 'town' | 'composition';
+  text: string; title?: string; shortcut?: 'builder' | 'market';
+};
+
+function isCityMarket(entity: EntityRenderState, registry: ContentRegistry): boolean {
+  const tags = registry.entities.get(entity.defId)?.tags;
+  return entity.kind === 'building' && !!tags?.includes('market') && !tags.includes('neutral_objective');
+}
+
+function cityMilestone(buildings: EntityRenderState[], player: PlayerHudState, registry: ContentRegistry): Advice | undefined {
+  const markets = buildings.filter(b => isCityMarket(b, registry));
+  const complete = (b: EntityRenderState) => (b.constructionProgress ?? 1) >= 1;
+  if (!markets.some(complete)) return {
+    kind: 'market', title: '建立商贸枢纽', shortcut: markets.length ? 'market' : 'builder',
+    text: markets.length ? '市场正在施工。完工后，可以派商车与另一处市场往来。'
+      : (player.age === 'dark' ? '封建时代可以修建市场。' : '可以在自家城镇修一座市场。') + '与另一处市场通商，便有了持续进账的商路。',
+  };
+  const defenses = buildings.filter(b => registry.entities.get(b.defId)?.tags.some(t =>
+    ['outpost', 'tower', 'wall', 'barracks', 'castle'].includes(t)));
+  if (!defenses.some(complete)) return { kind: 'defense', title: '构筑第一道防线',
+    text: defenses.length ? '第一道防线正在施工。建成后，可以留一小队守住商路入口。'
+      : '商路已有了起点。可以在进城路口立一座哨塔，或在附近设兵营，让守军就近接应。' };
+  if ((player.prosperityTier ?? 0) < 1) return { kind: 'town', title: '迈向繁华市镇', shortcut: 'market',
+    text: '市场和防线已经齐备。让民居、磨坊和粮仓在主城周围相连，繁荣起来便能从村落晋为商镇。' };
+}
+
+const armyPartners = {
+  frontline: '前排已经厚实，可以添弓手在后方齐射；遇到敌军后排，再用骑兵绕侧。',
+  ranged: '射手已有规模，可以补枪盾兵挡住冲锋，让弓手在阵后安心输出。',
+  mobile: '骑兵适合绕后。留一队步兵正面抗线，配弓手牵住敌军，骑兵才有侧击的空间。',
+  siege: '器械能破城，却怕骑兵贴身。让步兵护住炮阵两翼，弓手从后面接应。',
+};
+
+function armyAdvice(own: EntityRenderState[], registry: ContentRegistry): Advice | undefined {
+  const counts = { frontline: 0, ranged: 0, mobile: 0, siege: 0 };
+  let total = 0;
+  for (const unit of own) {
+    if (unit.kind !== 'unit') continue;
+    const def = registry.entities.get(unit.defId);
+    if (!def?.tags.includes('military') || def.tags.includes('ship') || !def.combat?.weapons.length) continue;
+    const tags = def.tags;
+    const role = tags.includes('siege') ? 'siege' : tags.includes('cavalry') || tags.includes('camel') ? 'mobile'
+      : tags.includes('ranged') || tags.includes('archer') ? 'ranged' : 'frontline';
+    counts[role]++;
+    total++;
+  }
+  if (total < 6) return;
+  for (const role of Object.keys(counts) as (keyof typeof counts)[]) {
+    if (counts[role] * 5 >= total * 4) return { kind: 'composition', title: '给主力配个搭档', text: armyPartners[role] };
+  }
+}
+
+function latestAttack(snapshot: RenderSnapshot, playerId: number, previous = -Infinity): number {
+  for (const event of snapshot.events) {
+    if (event.type === 'under_attack' && event.playerId === playerId) previous = Math.max(previous, event.tick);
+  }
+  return previous;
+}
 
 function readyAge(player: PlayerHudState, buildings: EntityRenderState[], registry: ContentRegistry): string | undefined {
   const nextId = AGE_ORDER[AGE_ORDER.indexOf(player.age) + 1];
@@ -109,10 +168,15 @@ function readyAge(player: PlayerHudState, buildings: EntityRenderState[], regist
   if (town && (current >= next.requiredPreviousAgeBuildings || (player.age === 'castle' && castle))) return next.displayName;
 }
 
-export function diagnoseEmpire(snapshot: RenderSnapshot, playerId: number, registry: ContentRegistry, previousTier?: number): Advice[] {
+export function diagnoseEmpire(snapshot: RenderSnapshot, playerId: number, registry: ContentRegistry, previousTier?: number,
+  attackTick = latestAttack(snapshot, playerId)): Advice[] {
   const player = snapshot.players.find(p => p.playerId === playerId);
   if (!player || player.defeated || playerId !== snapshot.viewerPlayerId) return [];
   const advice: Advice[] = [];
+  const own = snapshot.entities.filter(e => e.ownerId === playerId && e.hp > 0 && e.action !== 'dead');
+  const buildings = own.filter(e => e.kind === 'building');
+  const alarm = snapshot.tick - attackTick < 12 * SIM_TPS || buildings.some(b => b.townBellActive);
+  if (alarm) advice.push({ kind: 'attack', text: '警报已响。先把村民撤到驻防建筑，让守军接应遇袭的一侧。' });
   const force = visibleEnemyForce(snapshot, registry.entities);
   if (force) {
     const responses = {
@@ -141,8 +205,13 @@ export function diagnoseEmpire(snapshot: RenderSnapshot, playerId: number, regis
   if (player.resources.wood < 50) advice.push({ kind: 'wood', text: '木材已不足 50。让村民到伐木场附近采木，给下一轮建设留些余量。' });
   if (player.idleVillagerIds.length >= 3) advice.push({ kind: 'idle', text: `有 ${player.idleVillagerIds.length} 名村民在等差事。点顶栏的空闲村民，给他们分配最近的资源。` });
   if (advice.length >= 2) return advice.slice(0, 2);
-  const own = snapshot.entities.filter(e => e.ownerId === playerId && e.hp > 0 && e.action !== 'dead');
-  const buildings = own.filter(e => e.kind === 'building');
+  if (!alarm && !(room <= 2 && player.populationCap > 0) && player.idleVillagerIds.length < 3) {
+    const partners = armyAdvice(own, registry);
+    if (partners) advice.push(partners);
+    const stage = cityMilestone(buildings, player, registry);
+    if (stage) advice.push(stage);
+  }
+  if (advice.length >= 2) return advice.slice(0, 2);
   const next = readyAge(player, buildings, registry);
   if (next) advice.push({ kind: 'age', text: `晋升${next}的条件已齐。选中城镇中心，挑选适合眼下战局的路线。` });
   if (advice.length < 2 && snapshot.tick >= SIM_TPS * 60) {
@@ -183,6 +252,8 @@ export class AdvisorGuide {
   private oldTier?: number;
   private promotedTick = -Infinity;
   private pressureTick = -Infinity;
+  private attackTick = -Infinity;
+  private readonly foldedCards = new Set<Advice['kind']>();
   private available = false;
   private opened = false;
   private requested = false;
@@ -263,6 +334,8 @@ export class AdvisorGuide {
     this.snapshot = undefined;
     this.tier = this.oldTier = undefined;
     this.lastRead = this.promotedTick = this.pressureTick = -Infinity;
+    this.attackTick = -Infinity;
+    this.foldedCards.clear();
   }
 
   sync(snapshot: RenderSnapshot, regularMatch: boolean): void {
@@ -273,6 +346,9 @@ export class AdvisorGuide {
     const visible = this.available && !this.progress.dismissed && (this.requested || regularMatch);
     if (this.root.hidden === visible) this.root.hidden = !visible;
     if (!visible || !player) return;
+    const attackTick = latestAttack(snapshot, playerId, this.attackTick);
+    const justAttacked = attackTick > this.attackTick && snapshot.tick - this.attackTick >= 12 * SIM_TPS;
+    this.attackTick = attackTick;
     const tier = player.prosperityTier ?? 0;
     const changed = tier !== this.tier;
     if (changed) {
@@ -281,7 +357,7 @@ export class AdvisorGuide {
       this.promotedTick = snapshot.tick;
       this.tierLabel.textContent = cityTiers[tier]!;
     }
-    this.draw(changed);
+    this.draw(changed || justAttacked);
   }
 
   private draw(force = false): void {
@@ -295,7 +371,7 @@ export class AdvisorGuide {
     const player = snapshot.players.find(p => p.playerId === this.state.localPlayerId);
     if (!player) return;
     const advice = diagnoseEmpire(snapshot, player.playerId, this.registry,
-      snapshot.tick - this.promotedTick < SIM_TPS * 12 ? this.oldTier : undefined);
+      snapshot.tick - this.promotedTick < SIM_TPS * 12 ? this.oldTier : undefined, this.attackTick);
     if (snapshot.tick - this.pressureTick < SIM_TPS * 8) {
       const specific = advice.find(a => a.kind === 'counter');
       const pressure = specific ? `前线接连吃了克制打击。${specific.text}` : '前线接连吃了克制打击。先把受创部队拉开，再让援军接战。';
@@ -307,16 +383,51 @@ export class AdvisorGuide {
       const active = action === 'shelter' ? !!player.autoShelterVillagers : !!player.autopilotEnabled && player.autopilotMode === action &&
         (action !== 'military' || player.campaignDirective?.kind === 'defend_zone');
       button.setAttribute('aria-pressed', String(active));
-      button.disabled = active || (action !== 'shelter' && this.state.multiplayer);
+      button.disabled = active || (action !== 'shelter' && !this.state.autopilotAllowed);
     }
-    const messages = advice.slice(0, 2).map(a => a.text);
-    const key = messages.join('\n');
+    const messages = advice.slice(0, 2);
+    const key = messages.map(a => a.kind + a.text + (a.shortcut ?? '')).join('\n');
     if (this.rendered === key) return;
     this.rendered = key;
     this.list.replaceChildren(...messages.map(message => {
       const item = document.createElement('li');
-      item.textContent = message;
+      if (!message.title) { item.textContent = message.text; return item; }
+      const card = document.createElement('details'), heading = document.createElement('summary');
+      const body = document.createElement('p');
+      heading.textContent = message.title;
+      body.textContent = message.text;
+      card.open = !this.foldedCards.has(message.kind);
+      card.addEventListener('toggle', () => {
+        if (card.open) this.foldedCards.delete(message.kind); else this.foldedCards.add(message.kind);
+      });
+      card.append(heading, body);
+      if (message.shortcut) {
+        const shortcut = message.shortcut, button = document.createElement('button');
+        button.type = 'button'; button.className = 'advisor-shortcut';
+        button.textContent = shortcut === 'market' ? '定位市场' : '选村民 · 经济建造';
+        button.addEventListener('click', () => void this.focusMilestone(shortcut));
+        card.append(button);
+      }
+      item.append(card);
       return item;
     }));
+  }
+
+  private async focusMilestone(shortcut: 'builder' | 'market'): Promise<void> {
+    const { updateHud } = await import('../app/hud-controller.js');
+    const snapshot = this.snapshot, playerId = this.state.localPlayerId;
+    if (!snapshot || !this.available || this.state.readOnly || this.state.matchEnded || snapshot.viewerPlayerId !== playerId) return;
+    const candidates = snapshot.entities.filter(e => e.ownerId === playerId && e.hp > 0 && e.action !== 'dead' &&
+      (shortcut === 'market' ? isCityMarket(e, this.registry) : this.registry.entities.get(e.defId)?.tags.includes('villager')));
+    const entity = candidates.find(e => e.action === 'idle') ?? candidates[0];
+    if (!entity) return;
+    this.state.clearSubgroupFocus();
+    this.state.selectedIds.clear();
+    this.state.selectedIds.add(entity.id);
+    this.state.pendingPlacement = null;
+    this.state.world?.updateBuildGhost(0, 0, 1, 1, false);
+    if (shortcut === 'builder') this.state.villagerBuildTab = 'eco';
+    this.state.world?.cameraRig.focusOnTile(entity.x / MILLI_TILE, entity.y / MILLI_TILE);
+    updateHud();
   }
 }

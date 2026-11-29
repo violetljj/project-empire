@@ -54,6 +54,10 @@ export const NetRoomConfigSchema = z.object({
   adaptiveSync: z.boolean().default(true),
   /** Soft-disconnect grace window (seconds) before handing a missing human seat to AI. */
   reconnectGraceSec: z.number().int().min(0).max(120).default(30),
+  /** When true, connected human players may toggle economy/military deputy autopilot on their own seat. */
+  allowAutopilot: z.boolean().default(false),
+  /** When true, human seats start the match with deterministic villager auto-shelter enabled. */
+  autoShelterStart: z.boolean().default(false),
 });
 export type NetRoomConfig = z.infer<typeof NetRoomConfigSchema>;
 
