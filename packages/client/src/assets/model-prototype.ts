@@ -442,11 +442,21 @@ function clusterForestPrimitive(source: THREE.BufferGeometry, index: THREE.Buffe
       cells[i] = x + y * row + z * plane;
     }
     const indices: number[] = [];
+    const faces = new Set<string>();
     for (let i = 0; i < index.count; i += 3) {
       const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
-      if (cells[a] !== cells[b] && cells[b] !== cells[c] && cells[a] !== cells[c]) indices.push(a, b, c);
+      const u = cells[a]!, v = cells[b]!, w = cells[c]!;
+      if (u === v || v === w || u === w) continue;
+      // Separate bark and branch faces can snap onto the same triangle, with
+      // different UVs or normals. Keep one face in its original winding.
+      const first = Math.min(u, v, w), last = Math.max(u, v, w);
+      const face = first + '/' + (u + v + w - first - last) + '/' + last;
+      if (faces.has(face)) continue;
+      faces.add(face);
+      indices.push(a, b, c);
+      if (indices.length > maximum) return indices.length;
     }
-    if (indices.length > maximum || !indices.length || best && indices.length <= best.indices.length) return indices.length;
+    if (!indices.length || best && indices.length <= best.indices.length) return indices.length;
     const positions = new Float32Array(cells.length * 3);
     for (let i = 0; i < cells.length; i++) {
       const cell = cells[i]!;
