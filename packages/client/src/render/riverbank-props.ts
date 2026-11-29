@@ -20,16 +20,16 @@ type RiverbankTerrain = Pick<TerrainRig, 'fogTexture' | 'waterMesh' | 'getWaterH
 
 function reedClump(): RiverbankDetail {
   const vertices: number[] = [], colors: number[] = [], indices: number[] = [];
-  const root = new THREE.Color('#667b4d'), leaf = new THREE.Color('#95a85f'), tip = new THREE.Color('#cad082');
-  const stalk = new THREE.Color('#b4aa68'), husk = new THREE.Color('#8e6e4a');
+  const root = new THREE.Color('#52643e'), leaf = new THREE.Color('#849747'), tip = new THREE.Color('#abb668');
+  const stalk = new THREE.Color('#a8985b'), husk = new THREE.Color('#886343');
   function vertex(x: number, y: number, z: number, c: THREE.Color) {
     vertices.push(x, y, z); colors.push(c.r, c.g, c.b);
   }
   // Gracefully arching sedge blades with warm sunlit tips and upward-blended normals.
   for (let i = 0; i < 12; i++) {
     const angle = i * 2.4, dx = Math.cos(angle), dz = Math.sin(angle);
-    const reach = .14 + (i % 5) * .036, height = .24 + ((i * 3) % 7) * .040;
-    const width = .021 + (i % 3) * .005, x = dx * .058, z = dz * .058;
+    const reach = .17 + (i % 5) * .043, height = .24 + ((i * 3) % 7) * .043;
+    const width = .024 + (i % 3) * .006, x = dx * .058, z = dz * .058;
     const k = vertices.length / 3, midX = x + dx * reach * .42, midZ = z + dz * reach * .42;
     vertex(x - dz * width, -.018, z + dx * width, root);
     vertex(x + dz * width, -.018, z - dx * width, root);
@@ -87,7 +87,7 @@ function reedClump(): RiverbankDetail {
 function pebble(): RiverbankDetail {
   const g = new THREE.SphereGeometry(1, PEBBLE_COLUMNS, PEBBLE_ROWS);
   const p = g.getAttribute('position'), colors = new Float32Array(p.count * 3);
-  const silt = new THREE.Color('#6d6758'), quartz = new THREE.Color('#b5b1a0'), c = new THREE.Color();
+  const silt = new THREE.Color('#6f5d49'), quartz = new THREE.Color('#b8ab8f'), c = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const round = 1 + .08 * Math.sin(3*x + 2*z) + .04 * Math.cos(4*z - y);
@@ -251,25 +251,28 @@ export function buildRiverbankProps(map: MapDocument, terrain: RiverbankTerrain,
       seed = Math.imul(x * 73856093 ^ z * 19349663 ^ map.seed, 0x27d4eb2d);
       const drift = (random()-.5)*.45, bx = x+.5+.5*dx-dz*drift, bz = z+.5+.5*dz+dx*drift;
       const surface = terrain.getWaterHeightAtWorld(bx+.09*dx,bz+.09*dz);
-      const n = random() < (land === 'rock' || land === 'snow' ? .08 : .39) ? 1 + Math.floor(random()*3) : 0;
+      const n = random() < (land === 'rock' || land === 'snow' ? .08 : .44) ? 2 + Math.floor(random()*2) : 0;
       for (let j = 0; j < n; j++) {
-        const along = (random()-.5)*.76, across = random()*.29-.17;
+        const along = (random()-.5)*.91, across = random()*.53-.39;
         const wx = bx - dz*along + dx*across, wz = bz + dx*along + dz*across;
         const floor = terrain.getHeightAtWorld(wx,wz);
         if (occupied.has(tileAt(wx,wz)) || Math.abs(floor-surface) > .38 || terrain.getNormalAtWorld(wx,wz,normal).y < .82) continue;
         pose.position.set(wx, floor-.015,wz);
         pose.rotation.set(0,random()*2*Math.PI,0);
-        pose.scale.setScalar(.74 + .40*random());
+        pose.scale.setScalar(.76 + .45*random());
         pose.updateMatrix(); reeds.push(...pose.matrix.elements);
       }
-      const count = random() < .46 ? 2 + Math.floor(random()*5) : 0;
+      const count = random() < .52 ? 3 + Math.floor(random()*4) : 0;
       for (let j = 0; j < count; j++) {
-        const along = (random()-.5)*1.17, across = (random()-.40)*.77;
+        // Grade a gravel bar from larger rounded cobbles in the wash to small,
+        // half-buried grains scattered over the dry shoulder toward the grass.
+        const along = (random()-.5)*1.24, across = random()*1.29-.89;
         const wx = bx - dz*along + dx*across, wz = bz + dx*along + dz*across;
         if (occupied.has(tileAt(wx,wz)) || terrain.getNormalAtWorld(wx,wz,normal).y < .73) continue;
-        const radius = .058 + random()**2*.115;
-        pose.scale.set(radius, radius*(.36+.27*random()), radius*(.61+.44*random()));
-        pose.position.set(wx,terrain.getHeightAtWorld(wx,wz)+pose.scale.y*.33,wz);
+        const wash = THREE.MathUtils.smoothstep(across, -.86, .12);
+        const radius = .062 + random()**2*(.085 + .073*wash);
+        pose.scale.set(radius, radius*(.40+.24*random()), radius*(.69+.36*random()));
+        pose.position.set(wx,terrain.getHeightAtWorld(wx,wz)+pose.scale.y*(.1+.28*wash),wz);
         pose.quaternion.setFromUnitVectors(up,normal);
         pose.rotateY(random()*2*Math.PI);
         pose.updateMatrix(); stones.push(...pose.matrix.elements);

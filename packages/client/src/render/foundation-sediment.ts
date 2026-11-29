@@ -9,13 +9,14 @@ function makeBed(terrain: TerrainRig): THREE.DataTexture {
   const { width, height } = terrain.fogTexture.image;
   const geo = terrain.terrainMesh.geometry;
   const xyz = geo.getAttribute('position'), colors = geo.getAttribute('color');
-  const grass = geo.getAttribute('aSplat'), cover = geo.getAttribute('aCover');
+  const splat = geo.getAttribute('aSplat'), cover = geo.getAttribute('aCover');
   const bed = new Float32Array(4 * xyz.count);
-  const clay = new THREE.Color(0x806446), local = new THREE.Color();
+  const clay = new THREE.Color(0xa38a64), local = new THREE.Color();
   for (let i = 0; i < xyz.count; i++) {
     // Exposed loam has less chlorophyll than live turf. Snow and native
     // rock retain the map palette, including its cultural colour variations.
-    local.fromBufferAttribute(colors, i).lerp(clay, .44 * grass.getX(i) * (1 - cover.getX(i)));
+    const wear = .54 * splat.getX(i) + .30 * splat.getY(i);
+    local.fromBufferAttribute(colors, i).lerp(clay, wear * (1 - cover.getX(i)));
     local.toArray(bed, 4 * i);
     bed[4*i+3] = xyz.getY(i);
   }
@@ -48,13 +49,13 @@ const paint = /* glsl */ `
         side = 1.-smoothstep(.18,.92,dot(normalize(vNormal),viewMatrix[1].xyz));
       #endif
       float stoneLight = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
-      vec3 silt = bed.rgb*(.72+.24*grit+.20*stoneLight);
+      vec3 silt = bed.rgb*(.81+.23*grit+.16*stoneLight);
       // Damp pockets pick up local moss on grassy soil; dry mineral beds retain their hue.
       float moss = smoothstep(-.008,.055,bed.g-bed.r) * smoothstep(.45,.78,pocket) * side;
       silt *= mix(vec3(1.), vec3(.79,.96,.77), moss);
       // A shallow stain on paving, a broken tide mark in the bottom courses.
       diffuseColor.rgb = mix(diffuseColor.rgb,silt,damp*(.34+.57*side));
-      diffuseColor.rgb *= 1.-.20*(1.-smoothstep(-.025,.11,clearance))*(.4+.6*side);
+      diffuseColor.rgb *= 1.-.15*(1.-smoothstep(-.025,.11,clearance))*(.4+.6*side);
     }
   }`;
 

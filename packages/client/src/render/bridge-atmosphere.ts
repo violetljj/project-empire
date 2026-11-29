@@ -3,7 +3,7 @@ import { FogState, type MapBridge, type MapDocument } from '@empire/contracts';
 import { FOG_GLSL, type TerrainRig } from './terrain-builder.js';
 
 const MAX_APPROACH_PARTS = 2048, MAX_WAKES = 512;
-const UPSTREAM_PIGMENT = new THREE.Color('#c9e2d9');
+const UPSTREAM_PIGMENT = new THREE.Color('#d6e8df');
 const stoneBents = [-2.755/6, -1/6, 1/6, 2.755/6];
 const oakBents = [-.825/1.98, -.275/1.98, .275/1.98, .825/1.98];
 const fallbackBents = [-.47, .47];
@@ -258,7 +258,7 @@ function pierWakes(map: MapDocument, terrain: TerrainRig, piers: BridgePier[]): 
         float wake = (1.-smoothstep(.06,.17,abs(abs(p.y)-(.14+.38*p.x))))*
           smoothstep(.03,.45,p.x)*(1.-smoothstep(.51,.96,p.x));
         float flecks = .75+.25*sin(18.*p.y+4.*p.x+phase-uTime);
-        float alpha = (rings*bow*.31+wake*flecks*.22)*smoothstep(.10,.24,radius)*(1.-ice);
+        float alpha = (rings*bow*.38+wake*flecks*.29)*smoothstep(.10,.24,radius)*(1.-ice);
         if (alpha<.009) discard;
         gl_FragColor = vec4(uTint,alpha);
         #include <tonemapping_fragment>
@@ -282,6 +282,34 @@ function pierWakes(map: MapDocument, terrain: TerrainRig, piers: BridgePier[]): 
   return { mesh, tiles, liveOnly:true, count:[0,Math.ceil(wet.length/2),wet.length] };
 }
 
+// Bake soft deck occlusion into the water fan once. Row bins limit tests to nearby spans.
+function shadeBelowBridges(geometry: THREE.BufferGeometry, footprints: BridgeFootprint[]): void {
+  const rows = new Map<number, BridgeFootprint[]>();
+  for (const span of footprints) {
+    const near = span.acrossX ? span.cross - span.width / 2 : span.first;
+    const far = span.acrossX ? span.cross + span.width / 2 : span.last;
+    for (let z = Math.floor(near - 1); z <= Math.ceil(far + 1); z++) {
+      const row = rows.get(z);
+      if (row) row.push(span);
+      else rows.set(z, [span]);
+    }
+  }
+  const position = geometry.getAttribute('position');
+  const shade = new Uint8Array(position.count);
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i);
+    const spans = rows.get(Math.floor(z));
+    if (!spans) continue;
+    for (const span of spans) {
+      const along = span.acrossX ? x : z, across = span.acrossX ? z : x;
+      const edge = Math.max(span.first - along, along - span.last, Math.abs(across - span.cross) - span.width / 2);
+      const coverage = 1 - THREE.MathUtils.smoothstep(edge, -.3, .85);
+      shade[i] = Math.max(shade[i]!, Math.round(255 * coverage));
+    }
+  }
+  geometry.setAttribute('aBridgeShade', new THREE.BufferAttribute(shade, 1, true));
+}
+
 /** Two scene-wide immutable instance buffers. Fog and quality switches only change draw ranges. */
 export class BridgeAtmosphere {
   private readonly batches: DetailBatch[] = [];
@@ -290,6 +318,7 @@ export class BridgeAtmosphere {
 
   constructor(group: THREE.Group, map: MapDocument, terrain: TerrainRig, footprints: BridgeFootprint[],
     piers: BridgePier[], texture?: THREE.Texture, earth?: THREE.Texture) {
+    shadeBelowBridges(terrain.waterMesh.geometry, footprints);
     for (const batch of [bankApproaches(map,terrain,footprints,texture,earth),pierWakes(map,terrain,piers)]) {
       if (!batch) continue;
       batch.mesh.computeBoundingSphere();

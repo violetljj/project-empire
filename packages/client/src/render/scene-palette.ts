@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+// Battlefield daylight is shared by both HUD themes and is the summer baseline for seasons.
+export const daylightPalette = { sun: 0xffe3bc, sky: 0xb9c7d3, earth: 0x8b7863, rim: 0xbbc9d5 } as const;
+
 /**
  * Runtime colour grade for the parts of the battlefield that frame the HUD:
  * backdrop wash, fog-of-war ink and the field-atlas paper. UI themes swap

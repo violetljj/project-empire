@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-/** Four fixed stamps shared by every town. Zero selects the ordinary soil apron. */
-export type TownYardStyle = 0 | 1 | 2 | 3 | 4;
+/** Four atlas stamps and a soft working yard. Zero selects the ordinary soil apron. */
+export type TownYardStyle = 0 | 1 | 2 | 3 | 4 | 5;
 
 export function townYardStyle(defId: string): TownYardStyle {
   switch (defId) {
@@ -9,6 +9,7 @@ export function townYardStyle(defId: string): TownYardStyle {
     case 'market': case 'caravanserai_palace': case 'neutral_market': case 'trade_waystation': return 2;
     case 'barracks': case 'mead_hall': return 3;
     case 'castle': return 4;
+    case 'house': case 'mill': case 'lumber_camp': return 5;
     default: return 0;
   }
 }
@@ -40,8 +41,8 @@ export function createSoilGrain(): THREE.DataTexture {
 }
 // Linear filter multipliers. The terrain underneath supplies the grain, light and shadows.
 type Pigment = readonly [number, number, number];
-const earth: Pigment = [1.26, .93, .69], wet: Pigment = [.60, .59, .53];
-const grit: Pigment = [1.49, 1.15, .85], moss: Pigment = [.86, .92, .65];
+const earth: Pigment = [1.52, 1.03, .80], wet: Pigment = [.77, .71, .61];
+const grit: Pigment = [1.55, 1.23, .98], moss: Pigment = [.86, .92, .65];
 const flags: readonly Pigment[] = [[1.44, 1.19, .94], [1.23, 1.10, .90], [1.50, 1.31, 1.09]];
 
 function paintYard(pixels: Uint8Array, style: number): void {
@@ -110,6 +111,7 @@ function paintYard(pixels: Uint8Array, style: number): void {
     } else if (style === 2) {
       // A curving cart lane crosses the front of the stalls, with a darker furrow under each wheel.
       const span = side % 2 === 0 ? 45 : 27;
+      stamp(gate, 6, span*.87, 17, .13, earth, .66);
       for (let s = -span; s < span; s += 2.6) {
         const phase = s * .048 + side;
         const t = 9 + Math.sin(phase) * 3.5 + (side === 0 ? .0032 * (s + 10) * (s + 10) : 0);
@@ -158,6 +160,15 @@ export const groundWearGLSL = /* glsl */ `
   uniform float uTownDetail;
   vec4 townWear(vec2 mark, vec2 halfFoot, float style) {
     vec2 dist = abs(mark);
+    if (style > 4.5) {
+      // Foot traffic fans out from the working facades. Leave grass in the corners.
+      vec2 outside = dist-halfFoot;
+      float along = outside.x > outside.y ? mark.y/halfFoot.y : mark.x/halfFoot.x;
+      float reach = mix(.32,1.30,1.-smoothstep(.12,1.05,abs(along-.18)));
+      float edge = length(max(outside,0.)) + min(max(outside.x,outside.y),0.);
+      float wear = .66*(1.-smoothstep(-.12,reach,edge));
+      return vec4(.5*vec3(1.60,1.06,.86)*wear,wear);
+    }
     vec2 extent = min(dist / max(halfFoot, vec2(.03)), 1.) * .594
       + clamp((dist - halfFoot) / 1.35, 0., 1.) * .406;
     vec2 uv = .5 + .5 * sign(mark) * extent;

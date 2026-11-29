@@ -146,7 +146,10 @@ const gradeShader = /* glsl */ `${surface}
       float logLight = log2(.04 + luma);
       vec2 field = contactAt(p.z, logLight);
       float clarity = clamp(logLight - field.y, -.55, .55);
-      lit *= exp2(.15 * clarity) * (1. - .44 * field.x);
+      // A dark slate shingle already has little reflected light. Keep its relief
+      // without applying the full contact penalty a second time in its shadow.
+      float contactStrength = mix(.16, .28, smoothstep(.06, .38, tone));
+      lit *= exp2(.02 * clarity) * (1. - contactStrength * field.x);
     #endif
 
     // Only muted midtones pick up gentle vibrance. Unify shadow/highlight warmth across terrain & assets.
@@ -154,9 +157,9 @@ const gradeShader = /* glsl */ `${surface}
     float chroma = (peak - min(lit.r, min(lit.g, lit.b))) / max(.02, peak);
     float mids = smoothstep(.08, .38, tone) * (1. - smoothstep(.72, .96, tone));
     vec3 graded = mix(vec3(dot(lit, lumaWeight)), lit, 1. + .08 * mids * (1. - chroma));
-    graded *= mix(vec3(.90, .955, 1.075), vec3(1.035, 1.01, .97), smoothstep(.10, .62, tone));
+    graded *= mix(vec3(.985, 1., 1.035), vec3(1.035, 1.01, .97), smoothstep(.10, .62, tone));
     // Shape light in linear space before the single ACES highlight shoulder.
-    graded *= .97 + .32 * smoothstep(.12, .60, tone) - .24 * smoothstep(.68, .98, tone);
+    graded *= 1.08 + .21 * smoothstep(.12, .60, tone) - .24 * smoothstep(.68, .98, tone);
 
     // Orthographic view rays are parallel. Measure tiles beyond the current focus plane, not screen height.
     float focusDepth = dot(viewToWorld[3].xyz - focus, viewToWorld[2].xyz);

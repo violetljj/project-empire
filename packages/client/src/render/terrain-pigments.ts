@@ -2,8 +2,8 @@
 // Bake the fBM once into the normalized vertex colour field. Rotated octaves
 // break up long uninterrupted plains without adding fragment texture fetches.
 export const turfPigments = {
-  moss: [.110, .145, .070],
-  straw: [.213, .162, .090],
+  moss: [.072, .123, .059],
+  straw: [.240, .220, .082],
 } as const;
 
 function lattice(x: number, z: number): number {
@@ -24,9 +24,9 @@ function noise(x: number, z: number): number {
 }
 
 export function plainWarmth(x: number, z: number): number {
-  return .56*noise(x*.093+3.7,z*.093+7.2)
-    + .29*noise(x*.145-z*.086+11.4,z*.145+x*.086-2.7)
-    + .15*noise(x*.301+z*.165-6.2,z*.301-x*.165+17.1);
+  return .68*noise(x*.068+z*.026+3.7,z*.068-x*.026+7.2)
+    + .23*noise(x*.145-z*.086+11.4,z*.145+x*.086-2.7)
+    + .09*noise(x*.301+z*.165-6.2,z*.301-x*.165+17.1);
 }
 
 export const groundBlend = /* glsl */ `
@@ -34,6 +34,10 @@ export const groundBlend = /* glsl */ `
     float broad = vFieldAir.x;
     float chips = fieldNoise(p * 3.2);
     vec4 soils = vSplat;
+    // Displace only the soil/turf interface. Pure road, snow and shoreline retain their weights.
+    float shoulderWear = 4.*soils.x*soils.y*(1.-vCover.x);
+    float erosion = clamp(shoulderWear*(.26*(vFieldAir.y-.5)+.22*(chips-.5)), -soils.y, soils.x);
+    soils.xy += vec2(-erosion,erosion);
     float roadLip = smoothstep(0.,.82,4. * soils.y * (1.-soils.y));
     float snowCover = vCover.x;
     float bedding = 0.;
@@ -114,7 +118,7 @@ export const groundTexture = /* glsl */ `
     float summit = max(max(score.x,score.y),max(score.z,score.w));
     // Let soil show through turf before it dominates the shoulder. Keep rock faces crisp.
     float shoulder = min(1.,4.*soils.x*soils.y);
-    vec4 mass = soils * max(vec4(0.), score - summit + mix(.31,.60,shoulder));
+    vec4 mass = soils * max(vec4(0.), score - summit + mix(.31,.85,shoulder));
     soils = mass / max(.00001,dot(mass,vec4(1.)));
     roadLip = smoothstep(0.,.82,4.*soils.y*(1.-soils.y));
     vec3 pigment = turf*soils.x + earth*soils.y + stone*soils.z + sand*soils.w;
@@ -151,6 +155,11 @@ export const groundTexture = /* glsl */ `
     float grain = (1.-smoothstep(.018,.042+fwidth(blade.x)*.44,min(stem,pair)))
                 * smoothstep(-.035,.012,blade.y) * (1.-smoothstep(.12,.24,blade.y));
     diffuseColor.rgb += vec3(.057,.047,.024) * grain * cover * smoothstep(.49,.84,seed);
+    // Small pale heads in sheltered meadow pockets. Fade to the authored paint at distance.
+    float bloomPocket = vCover.y * smoothstep(.48,.77,.63*vFieldAir.y+.37*broad);
+    float petal = 1.-smoothstep(.035,.085+fwidth(g.x)*.3,length(blade-vec2(.06,.15)));
+    diffuseColor.rgb += mix(vec3(.37,.28,.10),vec3(.44,.41,.31),chips) * petal
+                       * bloomPocket*cover*smoothstep(.78,.92,seed)*(1.-smoothstep(.12,.42,fwidth(g.x)));
     #ifdef EMPIRE_SAKURA
       // A few pale petal flecks settle in the sheltered turf under the canopy.
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.78,.51,.54),
@@ -162,12 +171,15 @@ export const biomePigment = /* glsl */ `
     float turfCover = soils.x*(1.-snowCover);
     // Use the baked field warmth and shelter on high and low detail alike. The
     // authored pigment contributes its local colour and its original painted relief.
-    float dry = smoothstep(.18,.82,.72*vBiome.x+.28*broad-.24*vBiome.y);
+    float dry = smoothstep(.17,.82,.82*vBiome.x+.18*broad-.26*vBiome.y);
     float turfValue = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
     vec3 fieldInk = mix(vec3(${turfPigments.moss.join(',')}),vec3(${turfPigments.straw.join(',')}),dry);
-    diffuseColor.rgb = mix(diffuseColor.rgb,fieldInk*(.40+3.65*turfValue),.54*turfCover);
+    diffuseColor.rgb = mix(diffuseColor.rgb,fieldInk*(.40+3.65*turfValue),.65*turfCover);
     diffuseColor.rgb *= mix(vec3(1.),vec3(.74,.85,.77),vBiome.y*turfCover);
-    diffuseColor.rgb *= mix(vec3(1.),vec3(.99,.91,.82),roadLip*turfCover);
+    // Sand fines and pale grit gather in breaks along grassy verges; leave the road grain legible.
+    float fines = roadLip*turfCover*smoothstep(.28,.73,.6*vFieldAir.y+.4*chips);
+    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.32,.245,.15)*(.54+2.4*turfValue),.42*fines);
+    diffuseColor.rgb += vec3(.066,.058,.046)*fines*smoothstep(.72,.88,chips);
     float weather = vBiome.x*.78 + broad*.22;
     diffuseColor.rgb *= mix(vec3(1.),mix(vec3(.78,.86,1.07),vec3(1.13,1.075,.94),weather),snowCover);
     #ifdef EMPIRE_DUNES

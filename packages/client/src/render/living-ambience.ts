@@ -134,11 +134,13 @@ function laneMaterial(vision: THREE.DataTexture): THREE.ShaderMaterial {
         float wear = noiseAt(ground*2.6);
         float grit = noiseAt(ground*16.);
         float edge = .5-abs(side);
-        float shoulder = smoothstep(.018,.17,edge+.13*(wear-.6)+.035*(grit-.5));
-        float cap = smoothstep(.015,.31,min(ends.x,ends.y)+.09*(wear-.55));
-        float alpha = shoulder*cap*(.74+.20*wear);
+        float shoulder = smoothstep(.018,.24,edge+.23*(wear-.55)+.058*(grit-.5));
+        float cap = smoothstep(.02,.39,min(ends.x,ends.y)+.13*(wear-.5));
+        float alpha = shoulder*smoothstep(0.,.08,edge)*cap*(.66+.23*wear);
         if (alpha < .005) discard;
-        vec3 mud = mix(vec3(.65,.49,.38),vec3(.87,.73,.56),wear);
+        // These are multipliers on the lit ground. Dry sand lifts the red channel
+        // out of green turf while the soil grain and cast shadows stay visible.
+        vec3 mud = mix(vec3(1.10,.88,.71),vec3(1.66,1.17,.90),wear);
         vec3 pigment;
         if (mode < 3.5) {
           vec2 p = course*vec2(3.7,4.6) + vec2(.16,-.11)*(wear-.5);
@@ -146,10 +148,11 @@ function laneMaterial(vision: THREE.DataTexture): THREE.ShaderMaterial {
           vec2 cell = floor(p), q = abs(fract(p)-.5);
           float aa = clamp(max(fwidth(course.x)*3.7,fwidth(course.y)*4.6),.014,.19);
           float bevel = 1.-smoothstep(.39-aa,.48+aa,pow(dot(q*q,q*q),.25));
-          vec3 stone = mix(vec3(.83,.76,.67),vec3(.98,.91,.84),hash(cell));
-          pigment = mix(mud,stone,bevel*(.70+.22*wear));
+          vec3 stone = mix(vec3(1.29,1.07,.91),vec3(1.65,1.36,1.18),hash(cell));
+          float exposed = smoothstep(.28,.78,wear+.24*(hash(cell)-.5));
+          pigment = mix(mud,stone,bevel*(.20+.64*exposed));
         } else {
-          pigment = mix(mud,vec3(.93,.83,.70),.58*smoothstep(.68,.87,grit));
+          pigment = mix(mud,vec3(1.62,1.30,1.08),.55*smoothstep(.68,.87,grit));
         }
         gl_FragColor = vec4(pigment*alpha,alpha);
       }`,
