@@ -14,18 +14,28 @@ type Counts = Record<string, number>;
 const zero = (ids: Iterable<string>): Counts => Object.fromEntries(Array.from(ids, id => [id, 0]));
 const hash = (n: number) => n.toString(16).padStart(8, '0');
 
+// Indices 0..10 are the published M28 paired experiment. Blind seeds have
+// independent indices and reuse the seat rotation of the matching reference map.
+const wars = new Map([
+  [0, { seed: 28101, templateId: 'twin_rivers', rotation: 0, ticks: 24000 }],
+  [1, { seed: 28102, templateId: 'open_plains', rotation: 2, ticks: 24000 }],
+  [2, { seed: 28103, templateId: 'twin_rivers', rotation: 4, ticks: 24000 }],
+  [11, { seed: 29501, templateId: 'open_plains', rotation: 2, ticks: 54000 }],
+  [12, { seed: 29502, templateId: 'twin_rivers', rotation: 0, ticks: 24000 }],
+]);
+
 function setup(index: number) {
-  const war = index < 3;
-  const seed = war ? 28101 + index : 28200;
-  const templateId = war && index !== 1 ? 'twin_rivers' : 'open_plains';
-  const seats = war ? Array.from({ length: 6 }, (_, p) => civilizations[(2 * index + p) % 8]!) :
+  const war = wars.get(index);
+  const seed = war?.seed ?? 28200;
+  const templateId = war?.templateId ?? 'open_plains';
+  const seats = war ? Array.from({ length: 6 }, (_, p) => civilizations[(war.rotation + p) % civilizations.length]!) :
     [civilizations[index - 3]!, 'aegis_kingdom'];
   const map = generateStarterMap({ templateId, seed, playerCount: seats.length, width: mapSize, height: mapSize });
   const sim = new SimEngine(registry, {
     seed, map, victoryMode: war ? 'standard' : 'conquest', diplomacyLocked: !war,
-    seasonsEnabled: war, treatyMinutes: war ? 0 : 20, retainHistory: true,
+    seasonsEnabled: !!war, treatyMinutes: war ? 0 : 20, retainHistory: true,
     players: seats.map((civId, playerId) => ({ civId, name: registry.getCivilization(civId).displayName, playerId,
-      team: playerId + 1, colorIndex: playerId, isAI: war || playerId === 0, aiDifficulty: 'hard' })),
+      team: playerId + 1, colorIndex: playerId, isAI: !!war || playerId === 0, aiDifficulty: 'hard' })),
   });
   return { sim, seed, templateId, seats, mapHash: createHash('sha256').update(JSON.stringify(map)).digest('hex') };
 }
@@ -51,7 +61,21 @@ function census(sim: SimEngine, id: number) {
   return { civ: civ.id, name: civ.displayName, age: player.age, policy: player.economicPolicyId ?? null, force, unique };
 }
 
-function observeWar(sim: SimEngine, limit: number) {
+function warMilestone(sim: SimEngine, firstCastleOwners: Set<number>, battles: number) {
+  const seats = [...sim.players.values()];
+  const castles = sim.entities.roster.buildings.filter(b => sim.players.has(b.ownerId) &&
+    b.isComplete && b.action !== 'dead' && sim.getDefForEntity(b).tags.includes('castle'));
+  for (const castle of castles) firstCastleOwners.add(castle.ownerId);
+  const eliminated = seats.filter(p => p.defeated).map(p => p.playerId);
+  const landmarks = sim.getMatchAnalytics().historicalLandmarks ?? [];
+  return { tick: sim.tick, survivors: seats.length - eliminated.length, eliminated,
+    imperialSeats: seats.filter(p => !p.defeated && p.age === 'imperial').length,
+    castles: castles.length, firstCastles: firstCastleOwners.size,
+    victoryCountdown: sim.getPlayerView(seats[0]!.playerId).victoryCountdown ?? null,
+    battles, landmarks: landmarks.length, battlefields: landmarks.filter(l => l.kind === 'battlefield').length };
+}
+
+function observeWar(sim: SimEngine, limit: number, trackMilestones = false) {
   const seats = [...sim.players.values()];
   const seatStats = seats.map(p => ({
     last: '', length: 0, since: -1, switches: 0, renewals: 0, live: 0, unassigned: 0,
@@ -70,6 +94,11 @@ function observeWar(sim: SimEngine, limit: number) {
   // A battle record's start tick and pair stay fixed as its location and casualty count evolve.
   // Track multiplicity in case two fronts involving the same pair start on the same tick.
   const battleCounts = new Map<string, number>();
+  const totalBattles = () => [...battleCounts.values()].reduce((a, b) => a + b, 0);
+  const milestones: ReturnType<typeof warMilestone>[] = [];
+  // Count seats that completed a first castle even if it falls before the next
+  // checkpoint. Fortress kill awards to ordinary towers do not qualify.
+  const firstCastleOwners = new Set<number>();
   while (sim.tick < limit && !sim.officialResult) {
     sim.step();
     if (sim.nav.waterFrozen) frozen++;
@@ -114,6 +143,11 @@ function observeWar(sim: SimEngine, limit: number) {
     }
     let casualties = false;
     for (const event of sim.drainRenderEvents(-1)) {
+      if (trackMilestones && (event.type === 'building_completed' || event.type === 'entity_spawned') &&
+          sim.players.has(event.ownerId) && registry.getEntity(event.defId).tags.includes('castle') &&
+          (event.type === 'building_completed' || sim.entities.get(event.entityId)?.isComplete)) {
+        firstCastleOwners.add(event.ownerId);
+      }
       if (event.type === 'entity_died') casualties = true;
       if (event.type === 'civ_bonus_triggered' && event.title === '截获敌方商队') raids++;
       if (event.type === 'edict_enacted') edict[event.edictId]!++;
@@ -154,10 +188,13 @@ function observeWar(sim: SimEngine, limit: number) {
       }
       for (const [key, count] of current) battleCounts.set(key, Math.max(count, battleCounts.get(key) ?? 0));
     }
+    if (trackMilestones && (sim.tick % (5 * 60 * SIM_TPS) === 0 || sim.officialResult)) {
+      milestones.push(warMilestone(sim, firstCastleOwners, totalBattles()));
+    }
   }
   const report = sim.getMatchAnalytics();
   return { seatStats, opening, policy, doctrine, edict, policyTicks, doctrineTicks, diplomacy, timeline,
-    frozen, winterStarts, onIce: iceOperations.size, raids, battles: [...battleCounts.values()].reduce((a,b) => a+b, 0),
+    ...(trackMilestones && { milestones }), frozen, winterStarts, onIce: iceOperations.size, raids, battles: totalBattles(),
     survivors: seats.filter(p => !p.defeated).map(p => p.playerId), ages: seats.map(p => p.age),
     losses: report.players.map(p => p.unitsLost), outcome: sim.officialResult ?? null,
     chronicle: report.chronicle, landmarks: report.historicalLandmarks, dossiers: report.heroicDossiers };
@@ -166,8 +203,9 @@ function observeWar(sim: SimEngine, limit: number) {
 function measure(index: number) {
   const start = performance.now();
   const { sim, ...fixture } = setup(index);
+  const war = wars.get(index);
   let observations;
-  if (index < 3) observations = observeWar(sim, 24000);
+  if (war) observations = observeWar(sim, war.ticks, index === 11);
   else {
     while (sim.tick < 14400 && !sim.officialResult) { sim.step(); sim.drainRenderEvents(-1); }
     const p = sim.getMatchAnalytics().players.find(p => p.playerId === 0)!;
@@ -181,15 +219,18 @@ function measure(index: number) {
 async function main() {
   if (process.argv[2] === '--fixture') {
     const index = Number(process.argv[3]);
-    if (!Number.isInteger(index) || index < 0 || index >= 11) throw new Error('fixture index must be 0..10');
+    if (!Number.isInteger(index) || index < 0 || index > 12) throw new Error('fixture index must be 0..12');
     console.log(JSON.stringify(measure(index)));
     return;
   }
   const start = performance.now();
   const run = promisify(execFile);
-  let next = 0;
-  await Promise.all(Array.from({ length: 5 }, async () => {
-    while (next < 11) {
+  const endgame = process.argv[2] === '--endgame';
+  if (process.argv.length > (endgame ? 3 : 2)) throw new Error('usage: sandbox-audit.ts [--endgame]');
+  let next = endgame ? 11 : 0;
+  const end = endgame ? 13 : 11;
+  await Promise.all(Array.from({ length: Math.min(5, end - next) }, async () => {
+    while (next < end) {
       const index = next++;
       const { stdout } = await run(process.execPath, ['--import', 'tsx', process.argv[1]!, '--fixture', String(index)],
         { maxBuffer: 8 * 1024 * 1024, windowsHide: true });
