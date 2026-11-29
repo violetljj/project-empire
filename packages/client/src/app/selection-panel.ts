@@ -1,10 +1,11 @@
-import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityDef, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
+import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityDef, type EntityRenderState, type HeroicDossier, type PlayerHudState } from '@empire/contracts';
 import { hudIcon } from '../ui/svg-icons.js';
 import { seatCapacity } from '../ui/garrison-capacity.js';
 import { buildingProjects } from '../ui/production-strip.js';
 import { bindProductionIconFallback, productionIconMarkup, productionName, resolveProductionIcon, type ProductionSubject } from '../ui/production-icon.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
+import { formatMatchTime } from '../ui/postmatch-charts.js';
 import { assets, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
 import { invalidateCommands } from './command-panel.js';
 import { updateHud } from './hud-controller.js';
@@ -85,6 +86,19 @@ function healthDetail(entity: EntityRenderState): string {
   }
   return `<div class="sel-durability ${tone}" data-tip-title="生命值" data-tip-meta="${hp} / ${maxHp}（${pct}%）">
     <span>生命</span><strong>${hp < maxHp ? hp + ' / ' + maxHp : hp}</strong></div>`;
+}
+
+function heroicScroll(dossier: HeroicDossier): string {
+  const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const deeds = [...dossier.deeds].sort((a, b) => b.tick - a.tick).slice(0, 3);
+  return `<section class="sel-heroic-scroll" aria-label="功勋档案"
+    style="grid-column:1/-1;min-width:0;max-width:100%;box-sizing:border-box;border-inline-start:2px solid var(--gold);padding-inline-start:6px;overflow-wrap:anywhere;font:11px/1.4 var(--font-sans)">
+    <strong style="color:var(--gold-hi)">${escape(dossier.title)}</strong>
+    <div>历战 ${dossier.battles} 场 · 斩敌 ${dossier.kills}</div>
+    ${deeds.length ? `<ol aria-label="最近战绩" style="max-height:3em;overflow:auto;margin:2px 0 0;padding:0;list-style:none;scrollbar-width:thin;color:var(--ivory-dim)">${deeds.map(deed =>
+      `<li data-tip-title="${escape(deed.title)}" data-tip="${escape(deed.detail)}"><time>${formatMatchTime(deed.tick)}</time> ${escape(deed.title)}</li>`).join('')}</ol>` : ''}
+  </section>`;
 }
 
 selQueueEl.addEventListener('click', event => {
@@ -228,17 +242,21 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const tactics = resolvedDef ? tacticalChips(first, resolvedDef, snapshot, game.currentMap,
       turretId && registry.turretUpgrades.get(turretId)) : [];
     const portraitHtml = productionIconMarkup({ url: iconUrl, glyph: first.kind === 'building' ? 'home' : 'sword' }, 'sel-portrait-img', 'selection-portrait');
+    const dossier = snapshot.heroicDossiers?.find(record => record.entityId === first.id && record.ownerId === first.ownerId);
+    const scroll = dossier ? heroicScroll(dossier) : '';
 
     setMarkup(selInspectorEl, `
-      <div class="sel-portrait-frame">${portraitHtml}</div>
+      <div class="sel-portrait-frame"${dossier && !isUnit ? ' style="max-width:60px"' : ''}>${portraitHtml}</div>
       <div class="sel-detail-col">
         ${healthDetail(first)}
-        <div class="sel-stat-grid">${chips.join('')}</div>
+        <div class="sel-stat-grid"${dossier && isUnit ? ' style="grid-template-columns:repeat(auto-fit,minmax(min(96px,100%),1fr))"' : ''}>${chips.join('')}</div>
         ${isUnit ? '' : statusLine}
+        ${isUnit ? '' : scroll}
       </div>
       ${tactics.length ? `<div class="sel-tactics">${tactics.map(chip =>
         `<span class="stat-chip tactic-${chip.tone}" data-tip-title="${chip.label}" data-tip="${chip.hint}">${chip.icon ? hudIcon(chip.icon, 'hud-svg', 'status-' + chip.icon) : ''}${chip.label}</span>`).join('')}</div>` : ''}
       ${isUnit ? `<div class="sel-unit-order"><span class="sel-order-label">当前任务</span>${statusLine}${carry}${hint}</div>` : ''}
+      ${isUnit ? scroll : ''}
     `);
 
     const queue = first.productionQueue ?? [];

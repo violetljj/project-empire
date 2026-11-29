@@ -175,6 +175,52 @@ export const HistoricalLandmarkSchema = z.object({
 });
 export type HistoricalLandmark = z.infer<typeof HistoricalLandmarkSchema>;
 
+export const StrategicIntentGoalSchema = z.enum([
+  'secure_gold',
+  'seize_choke',
+  'raid_trade',
+  'winter_strike',
+  'fortify_frontier',
+  'coalition_strike',
+  'imperial_push',
+]);
+export type StrategicIntentGoal = z.infer<typeof StrategicIntentGoalSchema>;
+
+export const StrategicIntentSchema = z.object({
+  goal: StrategicIntentGoalSchema,
+  headline: z.string().min(1),
+  rationale: z.string().min(1),
+  fallback: z.string().min(1),
+  x: z.number().int().optional(),
+  y: z.number().int().optional(),
+  sinceTick: z.number().int().min(0),
+  targetPlayerId: z.number().int().optional(),
+});
+export type StrategicIntent = z.infer<typeof StrategicIntentSchema>;
+
+export const HeroicDossierKindSchema = z.enum(['regiment', 'citadel']);
+export type HeroicDossierKind = z.infer<typeof HeroicDossierKindSchema>;
+
+export const HeroicDeedSchema = z.object({
+  tick: z.number().int().min(0),
+  title: z.string().min(1),
+  detail: z.string().min(1),
+});
+export type HeroicDeed = z.infer<typeof HeroicDeedSchema>;
+
+export const HeroicDossierSchema = z.object({
+  entityId: z.number().int(),
+  ownerId: z.number().int(),
+  kind: HeroicDossierKindSchema,
+  title: z.string().min(1),
+  foundedTick: z.number().int().min(0),
+  battles: z.number().int().min(0),
+  kills: z.number().int().min(0),
+  fallenTick: z.number().int().min(0).optional(),
+  deeds: z.array(HeroicDeedSchema).max(6),
+});
+export type HeroicDossier = z.infer<typeof HeroicDossierSchema>;
+
 export const VictoryCountdownSchema = z.object({
   kind: z.enum(['wonder', 'relics', 'sacred_sites']),
   ownerPlayerId: z.number().int(),

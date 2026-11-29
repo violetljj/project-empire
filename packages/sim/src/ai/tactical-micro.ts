@@ -33,6 +33,7 @@ export class TacticalMicro extends UnitMicro {
   private readonly wallArchers = new WallArchers();
   private readonly manualSiege = new Set<number>();
   private readonly waves = new AssaultWaves();
+  private reserveIds = new Set<number>();
   private lastSpread = -1000;
   private battleOrders(frame: AIFrame): BattleOrders {
     return {
@@ -122,6 +123,7 @@ export class TacticalMicro extends UnitMicro {
     const home = frame.home;
     if (!home) {
       const troops = this.siegeColumn(frame, memory, frame.army);
+      this.deployReserve(frame, memory, troops.filter(u => !frame.defs.get(u.defId)?.tags.includes('siege')));
       this.skirmish(frame, troops);
       this.activateAbilities(frame, skills);
       this.advance(frame, memory, troops, false);
@@ -145,6 +147,7 @@ export class TacticalMicro extends UnitMicro {
     }
     const fieldTroops = frame.army.filter(u => u.id !== scout?.id && !this.ramCrews.boarding(u.id) &&
       !frame.defs.get(u.defId)?.tags.includes('siege'));
+    this.deployReserve(frame, memory, fieldTroops);
     if (frame.rules.microDepth) this.combined.regroup(frame, fieldTroops, this.battleOrders(frame));
     if (frame.campaign && frame.rules.microDepth >= 3) this.squads.run(frame, fieldTroops, this.battleOrders(frame));
     this.skirmish(frame, fieldTroops);
@@ -173,6 +176,71 @@ export class TacticalMicro extends UnitMicro {
       this.combined.engage(frame, defenders, worksite ? [target] : nearHome, this.battleOrders(frame), true);
     } else this.focus(frame, defenders, target);
     frame.budget.hold(ids(defenders));
+  }
+
+  private deployReserve(frame: AIFrame, memory: ScoutMemory, field: Unit[]): void {
+    if (frame.rules.microDepth < 2 || frame.army.length < 12 || frame.campaign?.holdOffensive ||
+        (!frame.view.visibleEnemies.length && !memory.campaignContacts.length)) return;
+    const screen = frame.campaign?.screen?.ids;
+    const mobile = field.filter(u => {
+      const def = frame.defs.get(u.defId)!;
+      return frame.budget.available(u.id) && !screen?.includes(u.id) && u.hp * 3 >= u.maxHp &&
+        (def.tags.includes('cavalry') || (def.locomotion?.speedMilliPerTick ?? 0) >= 105);
+    });
+    if (!mobile.length) return;
+    mobile.sort((a, b) => Number(this.reserveIds.has(b.id)) - Number(this.reserveIds.has(a.id)) ||
+      frame.defs.get(b.defId)!.locomotion!.speedMilliPerTick - frame.defs.get(a.defId)!.locomotion!.speedMilliPerTick || a.id - b.id);
+    const reserve = mobile.slice(0, Math.round(frame.army.length * 28 / 100));
+    const reserveIds = new Set(ids(reserve));
+    const main = field.filter(u => !reserveIds.has(u.id));
+    if (!main.length) return;
+    const line = center(main), spatial = spatialFor(frame);
+    const armed = (e: Unit) => {
+      const def = frame.enemyDefs.get(e.defId);
+      return e.ownerId >= 0 && def?.kind === 'unit' && !def.gatherer && !def.tags.includes('ship') && !!def.combat?.weapons.length;
+    };
+    const contacts = spatial.near('enemies', line, 14_000).filter(armed);
+    // Last-seen positions give the march a bearing; committing the detachment
+    // below still requires a live contact on the front or an exposed flank.
+    const enemy = nearest(line, contacts) ?? frame.campaign?.objective ?? memory.campaignObjective ??
+      nearest(line, memory.campaignContacts.filter(e => !e.vacated));
+    if (!enemy) return;
+    this.reserveIds = reserveIds;
+    const axis = sq(enemy, line) > 0 ? line : frame.home ?? line;
+    const face = normalizeMilli(enemy.x === axis.x && enemy.y === axis.y ? 1 : enemy.x - axis.x, enemy.y - axis.y);
+    const wing = frame.view.playerId % 2 ? -1 : 1;
+    const positioned = (origin: Vec2i, forward: number, side: number): Vec2i => ({
+      x: Math.max(500, Math.min(frame.view.mapWidth * 1000 - 500, origin.x + forward * face.x - side * face.y)),
+      y: Math.max(500, Math.min(frame.view.mapHeight * 1000 - 500, origin.y + forward * face.y + side * face.x)),
+    });
+    const flankDistance = (u: Unit) => Math.trunc(((u.y - line.y) * face.x - (u.x - line.x) * face.y) / 1000);
+    const engaged = main.some(u => u.action === 'attacking' && spatial.any('enemies', u, 3800, armed));
+    // Relief of a threatened wing takes precedence over raiding the enemy's battery.
+    const exposed = engaged && contacts.filter(e => {
+      const def = frame.enemyDefs.get(e.defId)!;
+      return (def.tags.includes('siege') || (def.combat?.weapons[0]?.maxRangeMilli ?? 0) >= 3000 ||
+        Math.abs(flankDistance(e)) >= 4000) &&
+        !spatial.any('enemies', e, 2700, escort => escort.id !== e.id && armed(escort) && escort.action !== 'attacking' &&
+          (frame.enemyDefs.get(escort.defId)?.combat?.weapons[0]?.maxRangeMilli ?? 0) < 2500);
+    });
+    const threatened = engaged && contacts.find(e => Math.abs(flankDistance(e)) >= 2800 &&
+      e.action === 'attacking' && main.some(u => sq(u, e) < 3200 ** 2 && (u.hp * 2 < u.maxHp ||
+        (frame.defs.get(u.defId)?.combat?.weapons[0]?.maxRangeMilli ?? 0) >= 3000)));
+    const target = threatened || (exposed && nearest(center(reserve), exposed));
+    if (target) {
+      const side = Math.sign(flankDistance(target)) || wing;
+      const approach = positioned(target, 0, 3 * side);
+      const cutIn = reserve.filter(u => sq(u, approach) <= 1800 ** 2 || sq(u, target) <= 4000 ** 2 ||
+        this.orders.get(u.id)?.focus?.id === target.id);
+      this.focus(frame, cutIn.filter(u => frame.safeLeg(u, target)), target);
+      this.move(frame, reserve.filter(u => !cutIn.includes(u) && frame.safeLeg(u, approach)),
+        'reserve-flank-' + target.id, approach, false, 'flank', 60);
+    } else {
+      const post = positioned(line, -5, 3 * wing);
+      this.move(frame, reserve.filter(u => (sq(u, post) > 1400 ** 2 || u.action === 'attacking') && frame.safeLeg(u, post)),
+        'reserve-stage', post, false, 'flank', 60);
+    }
+    frame.budget.hold(ids(reserve));
   }
 
   private worksiteThreat(frame: AIFrame, home: Unit): Unit | undefined {
@@ -414,6 +482,7 @@ export class TacticalMicro extends UnitMicro {
     if (!needEscorts && !scout && (!memory.campaignContacts.some(e => !e.vacated) || mobile.some(e => frame.defs.get(e.defId)?.tags.includes('light_cavalry')))) {
       let bestRating = -1;
       for (const unit of mobile) {
+        if (this.reserveIds.has(unit.id) && !frame.budget.available(unit.id)) continue;
         const def = frame.defs.get(unit.defId);
         const rating = (def?.visionRadiusTiles ?? 0) * (def?.locomotion?.speedMilliPerTick ?? 0) *
           (unit.hp * 4 < unit.maxHp ? 1 : 4);

@@ -32,6 +32,13 @@
   display: grid; gap: 4px; max-height: min(38vh, 255px); margin-top: 7px;
   overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
 }
+.observer-country { display: grid; grid-template-columns: minmax(0, 1fr); }
+#observer-bar .observer-intent {
+  min-height: 22px; margin: 1px 0 0 6px; padding: 2px 7px; text-align: left;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--gold-hi); font-size: 11px; background: var(--field-well); box-shadow: none;
+}
+#observer-bar .observer-intent[aria-disabled="true"] { cursor: help; color: var(--ivory-dim); }
 #observer-bar .observer-seat {
   display: grid; grid-template-columns: minmax(0, 1.8fr) auto auto auto auto;
   gap: 3px 7px; align-items: center; text-align: left; border-inline-start: 3px solid var(--seat-color);

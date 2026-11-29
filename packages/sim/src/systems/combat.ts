@@ -152,6 +152,16 @@ export function stepCombatSystem(ctx: CombatContext): void {
     if (attacker.turretUpgrade && attacker.stance !== 'no_attack') stepTurret(ctx, frame, attacker, aDef);
     if (!aDef.combat || aDef.combat.weapons.length === 0) continue;
     if (attacker.attackCooldownTicks > 0) attacker.attackCooldownTicks--;
+    // A wounded unit completing a plain march gets a short window to take
+    // the player's next order before its idle stance pulls it back into melee.
+    if (attacker.ownerId >= 0 && aDef.locomotion && attacker.hp * 3 <= attacker.maxHp &&
+        attacker.action === 'moving' && attacker.waypoints.length && !attacker.attackMoveTarget &&
+        attacker.targetEntityId === undefined) {
+      disengagingUntil.set(attacker, ctx.tick + SIM_TPS);
+    }
+    const withdrawingUntil = disengagingUntil.get(attacker);
+    if (withdrawingUntil !== undefined && (ctx.tick >= withdrawingUntil || attacker.attackMoveTarget ||
+        attacker.action === 'attacking' || attacker.hp * 3 > attacker.maxHp)) disengagingUntil.delete(attacker);
 
     const owner = ctx.players.get(attacker.ownerId);
     if (!owner) {
@@ -192,7 +202,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
 
     // Auto-acquire enemy within aggro range if idle or attack-moving
     if (!ground && !target && attacker.stance !== 'no_attack' &&
-        ((attacker.action === 'idle' && !attacker.commandQueue.length) || attacker.attackMoveTarget)) {
+        ((attacker.action === 'idle' && !attacker.commandQueue.length && !disengagingUntil.has(attacker)) || attacker.attackMoveTarget)) {
       target = findNearestEnemy(ctx, frame, attacker, aDef, owner, weapon, canChase);
       if (target) attacker.targetEntityId = target.id;
     }
@@ -277,7 +287,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
         ? attacker.garrisonedIds.length : 0;
       const dmg = damageAtTarget(ctx, target, tDef, damage, aElev, crew * 20);
       dealDamage(ctx, frame, target,
-        impactModifier(flankingDamage(dmg, tDef, angle, flank) + (braced ? 0 : chargeBonus), target, 0, ambush),
+        impactModifier(flankingDamage(ctx, dmg, target, tDef, angle, attacker.id, flank) + (braced ? 0 : chargeBonus), target, 0, ambush),
         attacker, attacker.ownerId, chargeBonus && !braced ? 'charge' : undefined);
       if (braced) dealDamage(ctx, frame, attacker, 12, target, target.ownerId, 'brace');
     } else {
@@ -406,7 +416,8 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, frame
     const dmg = damageAtTarget(ctx, target, def, proj.damageByClass, proj.sourceElevation);
     const angle = incomingAngle(target, { x: proj.startX, y: proj.startY });
     dealDamage(ctx, frame, target,
-      impactModifier(flankingDamage(dmg, def, angle, proj.flankBonus) + projectileChargeBonus(proj), target, 0, proj.ambush),
+      impactModifier(flankingDamage(ctx, dmg, target, def, angle, proj.sourceEntityId, proj.flankBonus) +
+        projectileChargeBonus(proj), target, 0, proj.ambush),
       source, proj.ownerId, projectileChargeBonus(proj) ? 'charge' : undefined);
   }
 }
@@ -537,10 +548,18 @@ function incomingAngle(target: SimEntity, source: Vec2i): number {
   return Math.abs(((bearing - target.facingMilliDeg + 540_000) % 360_000) - 180_000);
 }
 
-function flankingDamage(base: number, target: EntityDef, angle: number, flankBonus = false): number {
-  if (target.kind !== 'unit' || !target.locomotion || angle < 60_000) return base;
+function flankingDamage(ctx: CombatContext, base: number, target: SimEntity, def: EntityDef, angle: number,
+  sourceId: number | undefined, flankBonus = false): number {
+  if (def.kind !== 'unit' || !def.locomotion || angle < 60_000) return base;
   const rear = angle > 135_000;
-  const multiplier = rear ? (flankBonus ? 150 : 130) : (flankBonus ? 130 : 115);
+  let multiplier = rear ? (flankBonus ? 150 : 130) : (flankBonus ? 130 : 115);
+  if (target.action === 'attacking' && target.targetEntityId !== undefined && target.targetEntityId !== sourceId) {
+    const opponent = ctx.entities.get(target.targetEntityId);
+    if (opponent && opponent.hp > 0 && ctx.getDef(opponent).kind === 'unit' &&
+        distanceSquared(target, opponent) <= 2200 ** 2 && incomingAngle(target, opponent) < 60_000) {
+      multiplier += rear ? 15 : 10;
+    }
+  }
   return Math.trunc(base * multiplier / 100);
 }
 
@@ -552,6 +571,7 @@ function impactModifier(damage: number, target: SimEntity, splashRadius: number,
 
 const motion = new WeakMap<SimEntity, { x: number; y: number; still: number }>();
 const recentCombat = new WeakMap<SimEntity, number>();
+const disengagingUntil = new WeakMap<SimEntity, number>();
 
 export function lastCombatTick(entity: SimEntity): number | undefined {
   return recentCombat.get(entity);
@@ -559,6 +579,8 @@ export function lastCombatTick(entity: SimEntity): number | undefined {
 
 export function hashCombatMotion(h: StateHasher, e: SimEntity): void {
   h.writeInt(lastCombatTick(e) ?? -1);
+  const withdrawal = disengagingUntil.get(e);
+  if (withdrawal !== undefined) { h.writeString('disengage'); h.writeInt(withdrawal); }
   if (e.siegeDeployment) {
     h.writeString(e.siegeDeployment);
     h.writeInt(e.siegeTransitionTick ?? -1);

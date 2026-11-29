@@ -1,4 +1,4 @@
-import { AGE_ORDER, SIM_TPS, type AIDifficulty, type AutopilotMode, type PlayerHudState, type RenderSnapshot, type SeasonId } from '@empire/contracts';
+import { AGE_ORDER, MILLI_TILE, SIM_TPS, type AIDifficulty, type AutopilotMode, type PlayerHudState, type RenderSnapshot, type SeasonId, type Vec2i } from '@empire/contracts';
 import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
@@ -41,6 +41,7 @@ const eventTicker = new EventTicker(document.getElementById('event-ticker')!);
 let imperialPolicy: ImperialPolicyPanel;
 let campaignBar: CampaignDirectiveBar;
 let chronicleDrawer: ChronicleDrawer;
+let focusFrame = 0;
 const hashEl = document.getElementById('hash-readout')!;
 const muteBtnEl = document.getElementById('btn-mute') as HTMLButtonElement;
 const selectionPanelEl = document.getElementById('selection-panel')!;
@@ -125,8 +126,44 @@ function renderAutopilot(player: PlayerHudState): void {
   if (autopilotLevel.value !== difficulty) autopilotLevel.value = difficulty;
   const mode = player.autopilotMode ?? 'full';
   if (autopilotMode.value !== mode) autopilotMode.value = mode;
-  const summary = `AI 托管中 · ${player.autopilotStatus || '等待决策'}`;
-  if (autopilotIntent.textContent !== summary) autopilotIntent.textContent = summary;
+  renderDeputyIntent(autopilotIntent, player);
+}
+
+export function renderDeputyIntent(label: HTMLElement, player: PlayerHudState): void {
+  const intent = player.strategicIntent;
+  const summary = intent?.headline ?? `AI 托管中 · ${player.autopilotStatus || '等待决策'}`;
+  if (label.textContent !== summary) label.textContent = summary;
+  if (!intent) {
+    if (label.dataset.tip !== undefined) { delete label.dataset.tip; delete label.dataset.tipTitle; }
+    return;
+  }
+  const detail = `判断：${intent.rationale}\n应变：${intent.fallback}`;
+  if (label.dataset.tipTitle !== summary) label.dataset.tipTitle = summary;
+  if (label.dataset.tip !== detail) label.dataset.tip = detail;
+}
+
+function focusBattlefield(x: number, z: number): void {
+  const rig = game.world?.cameraRig, map = game.currentMap;
+  if (!rig || !map || !Number.isFinite(x) || !Number.isFinite(z) ||
+      x < 0 || x >= map.width || z < 0 || z >= map.height) return;
+  cancelAnimationFrame(focusFrame);
+  addMinimapFlare(map, x, z, '#e4c580');
+  if (document.documentElement.dataset.motion === 'reduced' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    rig.focusOnTile(x, z);
+    return;
+  }
+  const start = performance.now(), fromX = rig.target.x, fromZ = rig.target.z;
+  let previousX = fromX, previousZ = fromZ;
+  const pan = (now: number) => {
+    if (rig !== game.world?.cameraRig || previousX !== rig.target.x || previousZ !== rig.target.z) return;
+    const progress = Math.min(1, (now - start) / 320);
+    const blend = progress * progress * (3 - 2 * progress);
+    rig.focusOnTile(fromX + (x - fromX) * blend, fromZ + (z - fromZ) * blend);
+    previousX = rig.target.x;
+    previousZ = rig.target.z;
+    if (progress < 1) focusFrame = requestAnimationFrame(pan);
+  };
+  focusFrame = requestAnimationFrame(pan);
 }
 
 function mountEdicts(): void {
@@ -382,6 +419,7 @@ export function updateHud(): void {
 }
 
 export function resetHudForSession(): void {
+  cancelAnimationFrame(focusFrame);
   campaignBar.reset();
   chronicleDrawer.reset();
   setCampaignMapOverlay(null, game.localPlayerId);
@@ -446,9 +484,10 @@ export function mountHudChrome(): void {
     },
     notify: showToast,
   });
-  chronicleDrawer = new ChronicleDrawer(caption, (x, z) => {
-    game.world?.cameraRig.focusOnTile(x, z);
-    if (game.currentMap) addMinimapFlare(game.currentMap, x, z, '#e4c580');
+  chronicleDrawer = new ChronicleDrawer(caption, focusBattlefield);
+  window.addEventListener('empire:focus-world', event => {
+    const point = (event as CustomEvent<Vec2i>).detail;
+    if (point) focusBattlefield(point.x / MILLI_TILE, point.y / MILLI_TILE);
   });
   caption.querySelector('#btn-chronicle-drawer')!.addEventListener('click', () => campaignBar.close());
   caption.querySelector('#btn-campaign-directive')!.addEventListener('click', () => chronicleDrawer.close());

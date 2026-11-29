@@ -1,5 +1,21 @@
 /* Skirmish war room: portrait atlas and deployment sheet. */
 .lobby-dialog { height: min(790px, 100%); }
+.lobby-modes {
+  flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  padding: 8px clamp(12px, 2vw, 22px); border-bottom: 1px solid var(--line);
+}
+.lobby-dialog .lobby-modes button {
+  min-width: 0; display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 2px 9px;
+  padding: 7px 12px; border-radius: var(--radius-m); text-align: start;
+  background: var(--folio-tile); box-shadow: var(--folio-bevel); color: var(--ivory-dim);
+}
+.lobby-modes .hud-svg { grid-row: span 2; width: 22px; height: 22px; }
+.lobby-modes strong { font: 700 16px/1.2 var(--font-display); letter-spacing: .06em; }
+.lobby-modes small { color: var(--slate); font: 500 12px/1.4 var(--font-sans); }
+.lobby-dialog .lobby-modes button[aria-pressed=true] {
+  color: var(--gold-hi); background: var(--field-selected); box-shadow: inset 0 0 0 1px var(--gold), var(--folio-inset);
+}
+.lobby-dialog .lobby-modes button:hover { color: var(--gold-hi); }
 .lobby-body {
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.55fr) minmax(360px, 1fr);
   flex: 1; min-height: 0; overflow: hidden;
@@ -134,14 +150,10 @@
   color: var(--ivory); font: 650 15px/1.25 var(--font-display); letter-spacing: .12em;
 }
 .lobby-step:first-of-type { margin-top: 0; }
-.lobby-step i {
-  display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--line-strong);
-  color: var(--gold); background: rgb(var(--gold-rgb) / .055); font: 600 11px/1 var(--figures); letter-spacing: 0;
-}
 .lobby-step::after { content: ''; flex: 1; height: 1px; background: var(--hairline); }
 .lobby-orders fieldset { margin: 0; padding: 0; border: 0; }
-.lobby-director-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-.lobby-director-presets small { display: block; color: var(--slate); font: 500 11px/1.4 var(--font-sans); }
+.lobby-presets { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 4px; }
+.lobby-presets small { display: block; color: var(--slate); font: 500 11px/1.4 var(--font-sans); }
 .lobby-advanced .lobby-director-rules { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .lobby-field { display: grid; gap: 4px; min-width: 0; color: var(--ivory-dim); font: 500 12px/1.35 var(--font-sans); letter-spacing: .035em; }
 .lobby-field legend { margin-bottom: 3px; padding: 0; }
@@ -240,6 +252,7 @@
 .lobby-seat-table select:disabled { opacity: .48; cursor: default; }
 .lobby-advanced summary small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--slate); font: 400 11px var(--font-sans); }
 .lobby-dialog .lobby-advanced > fieldset { gap: 7px; padding: 2px 10px 10px; }
+.lobby-dialog .lobby-advanced > .lobby-rule-row { padding: 0 10px 10px; }
 .lobby-launch { flex: none; display: grid; gap: 5px; padding: 8px clamp(13px,1.5vw,20px) 12px; border-top: 1px solid var(--line); }
 #lobby-roster-error { color: var(--gold-hi); }
 .lobby-dialog .lobby-launch-btn {

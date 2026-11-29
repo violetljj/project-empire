@@ -6,6 +6,7 @@ import type { AIFrame } from './ai-context.js';
 import { acceleratedOpening, isNavalBuilding, resourceKeys } from './ai-context.js';
 import { needsMonk, StrategicProduction } from './strategic-production.js';
 import type { ScoutMemory } from './scout-memory.js';
+import type { StrategicOperation } from './strategic-intent.js';
 import { hostTechs, upgradeBuilding } from './research-planner.js';
 import { chooseBranch, chooseEdict, homeIncursion, PostureDirector, type Posture } from './strategic-posture.js';
 import { resourcePriorities } from './resource-priorities.js';
@@ -110,7 +111,7 @@ export class StrategicDirector extends StrategicProduction {
   private lastWorkerCount = 0;
   private lastRaidTick = -10000;
 
-  plan(frame: AIFrame, strategy: Strategy, memory: ScoutMemory, nextAge?: AgeDef): StrategyPlan {
+  plan(frame: AIFrame, strategy: Strategy, memory: ScoutMemory, nextAge?: AgeDef, operation?: StrategicOperation): StrategyPlan {
     const { view, defs, workers, army, rules } = frame;
     if (this.age !== view.age) {
       this.age = view.age;
@@ -128,7 +129,9 @@ export class StrategicDirector extends StrategicProduction {
     const crisis = countdownStrategy(frame, memory, threat);
     if (crisis) return crisis;
     const baseline = treaty ? 'boom' : this.campaign.evaluate(frame, memory, strategy, threat);
-    const posture: Posture = campaign?.priority === 'attack' && campaign.objective &&
+    const recentRecall = !!operation?.recall && (!!threat || view.tick - operation.intent.sinceTick < 30 * SIM_TPS);
+    const posture: Posture = recentRecall ? 'defend' : !threat && operation?.fieldKind === 'raid_economy' ? 'raid' :
+      campaign?.priority === 'attack' && campaign.objective &&
       frame.enemyDefs.get(campaign.objective.defId)?.gatherer ? 'raid' : baseline;
     const rank = AGE_ORDER.indexOf(view.age);
     // Riders can leave sight between a scout report and the next food delivery.
@@ -328,6 +331,9 @@ export class StrategicDirector extends StrategicProduction {
       { cost: nextCenter?.cost, priority: 84 },
       { cost: siegeReserve, priority: fort ? 102 : 72 },
     ]);
+    if (operation?.intent.goal === 'secure_gold' && operation.site && view.resources.gold < 120) {
+      demand.gold += Math.ceil((120 - view.resources.gold) / 4);
+    }
     return { posture, armyGoal, workerGoal, ageWorkers, ageReady, advancing, advance: nextAge,
       branchId: openingBranch ?? chooseBranch(frame, posture, nextAge, demand),
       firstProducer: bestExisting || deferYard ? undefined : missing?.def,

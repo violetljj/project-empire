@@ -3,6 +3,7 @@ import type { ContentRegistry } from '@empire/data';
 import type { SoundEngine } from '../audio/sound-engine.js';
 import { game } from '../app/game-state.js';
 import { campaignDialog } from './campaign-heraldry.js';
+import { renderHeroicRoster } from './chronicle-drawer.js';
 import { bindTimelineCursor, buildTimelineSvg, CHART_METRICS, factionColor, formatMatchTime, type ChartMetric } from './postmatch-charts.js';
 import { getCivCrestSvg } from './svg-icons.js';
 import './postmatch-analytics.css';
@@ -91,6 +92,10 @@ export class PostmatchModal {
             </div>
             <ol id="postmatch-chronicle-entries" aria-label="战局纪事"></ol>
             <p id="postmatch-chronicle-empty" class="postmatch-empty" hidden></p>
+            <section aria-labelledby="postmatch-heroes-title">
+              <h3 id="postmatch-heroes-title" class="chronicle-toolbar">功勋与英灵</h3>
+              <ul id="postmatch-heroes" aria-label="功勋与英灵" style="list-style:none;padding:0;line-height:1.65;overflow-wrap:anywhere"></ul>
+            </section>
           </div>
         </div>
         <p class="postmatch-save-status" role="status"></p>
@@ -244,6 +249,8 @@ export class PostmatchModal {
   }
 
   private renderChronicle(): void {
+    renderHeroicRoster(this.root.querySelector<HTMLElement>('#postmatch-heroes')!,
+      this.analytics?.heroicDossiers ?? this.snapshot?.heroicDossiers ?? []);
     const filter = this.root.querySelector<HTMLSelectElement>('#postmatch-chronicle-filter')!;
     const list = this.root.querySelector<HTMLOListElement>('#postmatch-chronicle-entries')!;
     const empty = this.root.querySelector<HTMLElement>('#postmatch-chronicle-empty')!;
