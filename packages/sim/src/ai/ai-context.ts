@@ -4,6 +4,7 @@ import {
 } from '@empire/contracts';
 import type { CountdownPlan } from './countdown-crisis.js';
 import type { AISpatialIndex } from './ai-spatial.js';
+import type { CampaignPlan } from './adaptive-campaign.js';
 
 export interface DifficultyRules {
   cadence: number;
@@ -141,6 +142,7 @@ export interface AIFrame {
   /** Survey point inside the scout's own sight, awaiting a legal coastal foundation. */
   scoutedShore?: Vec2i;
   crisis?: CountdownPlan;
+  campaign?: CampaignPlan;
   profile?: CivAIProfile;
   civHooks?: CivilizationDef['hooks'];
   /** Own civilization's effective definitions and the neutral public unit catalogue. */

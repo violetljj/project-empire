@@ -214,6 +214,15 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
       }
     }
     const item = observed(e);
+    if (list === ownEntities && def.kind === 'unit') {
+      if (def.gatherer) {
+        item.workTargetId = e.action === 'returning' ? e.dropOffTargetId
+          : e.action === 'building' ? e.targetEntityId : e.gatherTargetId;
+        item.carryType = e.carryType;
+        item.carryAmount = e.carryAmount;
+      }
+      if (def.combat) item.attackCooldownTicks = e.attackCooldownTicks;
+    }
     if (e.turretUpgrade || e.pendingTurretUpgrade || e.stealthed) Object.assign(item, tacticsObservation(e));
     if (list !== dynamicResources && def.tags.includes('trade')) item.tradeCargoResource = e.tradeCargoResource ?? 'gold';
     list.push(item);

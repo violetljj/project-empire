@@ -6,6 +6,7 @@ import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { DIFFICULTIES, entitiesById, OrderBudget, type AIFrame } from './ai-context.js';
 import { BasePlanner } from './base-planner.js';
 import { AllyCoordination } from './ally-coordination.js';
+import { AdaptiveCampaign } from './adaptive-campaign.js';
 import { CivicMicro } from './civic-micro.js';
 import { CoastSurvey } from './coast-survey.js';
 import { CountdownBattle } from './countdown-battle.js';
@@ -31,6 +32,7 @@ let defaultRuleset: ContentRegistry | undefined;
 
 class Seat {
   readonly allies = new AllyCoordination();
+  readonly campaign = new AdaptiveCampaign();
   lastPlan?: StrategyPlan;
   readonly memory = new ScoutMemory();
   readonly resources = new ResourceMemory();
@@ -158,8 +160,13 @@ export class HierarchicalAIController implements IAIController {
     seat.countdownWake = countdown === undefined ? undefined : countdown + stagger;
     seat.treatyWake = treatyDeadline === undefined ? undefined : treatyDeadline + stagger;
     const nextAge = AGE_ORDER[AGE_ORDER.indexOf(view.age) + 1];
+    const age = nextAge ? this.registry.ages.get(nextAge) : undefined;
+    const economicStall = this.difficulty === 'grandmaster' && seat.economy.observeRecovery(frame);
+    if (this.difficulty === 'grandmaster' && !crisis && !treaty) {
+      frame.campaign = seat.campaign.plan(frame, memory, age, economicStall);
+    }
     const plan = seat.director.plan(frame, rules.microDepth >= 2 && civ ? civ.aiPreferredStrategy : 'balanced', seat.memory,
-      nextAge ? this.registry.ages.get(nextAge) : undefined);
+      age);
     seat.lastPlan = plan;
     seat.allies.respond(frame, plan);
     seat.director.startPaidSignature(frame, plan);
@@ -179,7 +186,12 @@ export class HierarchicalAIController implements IAIController {
       if (seat.countdownPhase) seat.countdownBattle.reset(frame);
       seat.countdownPhase = undefined;
     }
-    if (!crisis && !seat.governance.govern(frame, plan.posture, this.registry) && !treaty) {
+    const screen = frame.campaign?.screen;
+    const vulnerableScreen = screen && plan.counterUnits.size > 0 &&
+      frame.army.filter(u => screen.ids.includes(u.id) && plan.vulnerableUnits.has(u.defId)).length;
+    // Recruit counters under the war policy while the covered town keeps its age plan.
+    const policyPosture = screen && vulnerableScreen && vulnerableScreen * 2 >= screen.ids.length ? 'defend' : plan.posture;
+    if (!crisis && !seat.governance.govern(frame, policyPosture, this.registry) && !treaty) {
       seat.director.enactEdict(frame, plan, this.registry.edicts.values());
     }
     seat.civic.exchange(frame, plan.demand, plan.advancing ? undefined : plan.advance,
@@ -201,12 +213,13 @@ export class HierarchicalAIController implements IAIController {
     seat.governance.trade.manage(frame, plan.demand);
     if (crisis?.mode !== 'hold') seat.economy.repair(frame);
     frame.budget.useEconomicLane();
-    seat.base.resume(frame);
+    const restoringEconomy = economicStall && !crisis && seat.economy.recover(frame);
+    if (!restoringEconomy) seat.base.resume(frame);
     const market = marketInvestment(frame, plan);
     if (market?.cost && frame.budget.funds.wood < market.cost.wood) {
       plan.demand.wood += Math.min(60, Math.ceil((market.cost.wood - frame.budget.funds.wood) / 2));
     }
-    developSettlement(frame, plan, seat.economy, seat.base, market);
+    if (!restoringEconomy) developSettlement(frame, plan, seat.economy, seat.base, market);
     seat.director.produce(frame, plan);
     seat.defenses.run(frame, this.registry.turretUpgrades.values(), seat.base,
       plan.advancing ? undefined : plan.advance?.advanceCost);
@@ -218,6 +231,7 @@ export class HierarchicalAIController implements IAIController {
       seat.tactics.maneuver(frame, seat.memory, plan.posture);
       if (!treaty && !plan.threat) seat.allies.observeAssault(frame, seat.memory, firstOrder);
     }
+    if (frame.campaign) seat.campaign.record(frame);
     return frame.budget.commands;
   }
 }
