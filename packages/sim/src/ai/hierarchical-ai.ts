@@ -32,7 +32,7 @@ let defaultRuleset: ContentRegistry | undefined;
 
 class Seat {
   readonly allies = new AllyCoordination();
-  readonly campaign = new AdaptiveCampaign();
+  readonly campaign: AdaptiveCampaign;
   lastPlan?: StrategyPlan;
   readonly memory = new ScoutMemory();
   readonly resources = new ResourceMemory();
@@ -57,7 +57,10 @@ class Seat {
   readonly ruleset: SeatRules;
   profile?: CivAIProfile;
 
-  constructor(registry: ContentRegistry, civId: string) { this.ruleset = new SeatRules(registry, civId); }
+  constructor(registry: ContentRegistry, civId: string, difficulty: AIDifficulty) {
+    this.ruleset = new SeatRules(registry, civId);
+    this.campaign = new AdaptiveCampaign(difficulty === 'grandmaster');
+  }
   lastTick = -1;
 }
 
@@ -95,7 +98,7 @@ export class HierarchicalAIController implements IAIController {
     const civ = this.registry.civilizations.get(input.civId);
     let seat = this.seats.get(input.playerId);
     if (!seat || input.tick < seat.lastTick || seat.ruleset.civId !== input.civId) {
-      seat = new Seat(this.registry, input.civId);
+      seat = new Seat(this.registry, input.civId, this.difficulty);
       if (rules.microDepth >= 1 && civ) seat.profile = resolveCivDoctrine(civ, this.registry);
       this.seats.set(input.playerId, seat);
     }
@@ -162,7 +165,7 @@ export class HierarchicalAIController implements IAIController {
     const nextAge = AGE_ORDER[AGE_ORDER.indexOf(view.age) + 1];
     const age = nextAge ? this.registry.ages.get(nextAge) : undefined;
     const economicStall = this.difficulty === 'grandmaster' && seat.economy.observeRecovery(frame);
-    if (this.difficulty === 'grandmaster' && !crisis && !treaty) {
+    if (rules.microDepth >= 2 && !crisis && !treaty) {
       frame.campaign = seat.campaign.plan(frame, memory, age, economicStall);
     }
     const plan = seat.director.plan(frame, rules.microDepth >= 2 && civ ? civ.aiPreferredStrategy : 'balanced', seat.memory,
@@ -176,12 +179,12 @@ export class HierarchicalAIController implements IAIController {
     if (crisis) {
       const phase = [view.victoryCountdown!.ownerPlayerId, crisis.kind, crisis.mode,
         crisis.anchor?.id ?? crisis.visibleTarget?.id].join('/');
-      frame.budget.spendCountdownReserve(phase !== seat.countdownPhase);
+      frame.budget.spendEmergencyReserve(phase !== seat.countdownPhase);
       seat.countdownPhase = phase;
       seat.countdownBattle.run(frame, crisis, this.registry.abilities.values());
       seat.director.enactEdict(frame, plan, this.registry.edicts.values());
       if (crisis.mode === 'hold') seat.economy.repair(frame);
-      frame.budget.spendCountdownReserve(false);
+      frame.budget.spendEmergencyReserve(false);
     } else {
       if (seat.countdownPhase) seat.countdownBattle.reset(frame);
       seat.countdownPhase = undefined;

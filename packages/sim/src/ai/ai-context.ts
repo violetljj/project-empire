@@ -18,7 +18,7 @@ export interface DifficultyRules {
 }
 
 export const DIFFICULTIES: Record<AIDifficulty, DifficultyRules> = {
-  casual:      { cadence: 100, apm: 12,  burst: 1, counterWeight: 0, microDepth: 0, attackSize: 7, targetWorkers: 18, campDistance: 9000 },
+  casual:      { cadence: 60,  apm: 30,  burst: 3, counterWeight: 0, microDepth: 0, attackSize: 7, targetWorkers: 18, campDistance: 9000 },
   standard:    { cadence: 30,  apm: 72,  burst: 7, counterWeight: 2, microDepth: 1, attackSize: 4, targetWorkers: 24, campDistance: 7000 },
   hard:        { cadence: 16,  apm: 120, burst: 9, counterWeight: 4, microDepth: 2, attackSize: 3, targetWorkers: 28, campDistance: 6000 },
   grandmaster: { cadence: 10,  apm: 200, burst: 12, counterWeight: 7, microDepth: 3, attackSize: 3, targetWorkers: 32, campDistance: 5500 },
@@ -75,7 +75,7 @@ export class OrderBudget {
   readonly funds: ResourceBundle;
   private readonly busy = new Set<number>();
   private readonly limit: number;
-  private readonly clockReserve: number;
+  private readonly emergencyReserve: number;
   private mobilizing = false;
   private tactical = false;
   private reserved = 0;
@@ -85,13 +85,13 @@ export class OrderBudget {
     this.funds = { ...view.resources };
     while (history.length && history[0]! <= view.tick - SIM_TPS * 60) history.shift();
     while (tacticalHistory.length && tacticalHistory[0]! <= view.tick - SIM_TPS * 60) tacticalHistory.shift();
-    // A clock is announced well before mobilisation. Bank a few of this seat's
-    // normal actions so a full minute of routine orders cannot delay the recall.
-    this.clockReserve = view.victoryCountdown ? Math.min(4, rules.apm) : 0;
-    this.limit = Math.min(Math.max(rules.burst, this.clockReserve), rules.apm - history.length);
+    // A clock or enemy contact gives advance notice to keep a few orders for a recall.
+    const enemyContact = rules.microDepth === 2 && view.visibleEnemies.some(e => e.ownerId >= 0);
+    this.emergencyReserve = view.victoryCountdown || enemyContact ? Math.min(4, rules.apm) : 0;
+    this.limit = Math.min(Math.max(rules.burst, this.emergencyReserve), rules.apm - history.length);
   }
 
-  spendCountdownReserve(active: boolean): void { this.mobilizing = active; }
+  spendEmergencyReserve(active: boolean): void { this.mobilizing = active; }
 
   /** Keep room for production, shelter and work orders during an engagement. */
   useTacticalLane(reserve: number): void { this.tactical = true; this.reserved = reserve; }
@@ -106,8 +106,9 @@ export class OrderBudget {
   canIssueOrder(): boolean {
     const burst = this.mobilizing ? this.limit : Math.min(this.rules.burst, this.limit);
     return this.commands.length < burst - this.reserved &&
-      (this.mobilizing || this.history.length < this.rules.apm - this.clockReserve) &&
-      (!this.tactical || !this.rules.microDepth || this.tacticalHistory.length < Math.ceil(this.rules.apm * 2 / 3));
+      (this.mobilizing || this.history.length < this.rules.apm - this.emergencyReserve) &&
+      (this.mobilizing || !this.tactical || !this.rules.microDepth ||
+        this.tacticalHistory.length < Math.ceil(this.rules.apm * 2 / 3));
   }
 
   issue(cmd: SimCommand, cost?: ResourceBundle): boolean {

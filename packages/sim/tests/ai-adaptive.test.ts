@@ -7,6 +7,7 @@ import { HarvestRecovery } from '../src/ai/harvest-recovery.js';
 import type { Source } from '../src/ai/harvest-sites.js';
 import { ScoutMemory } from '../src/ai/scout-memory.js';
 import { SquadSkirmish } from '../src/ai/squad-skirmish.js';
+import { TacticalMicro } from '../src/ai/tactical-micro.js';
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 const rules = DIFFICULTIES.grandmaster;
@@ -30,7 +31,7 @@ function frame(tick: number, army = line, crew = workers, visibleEnemies: Visibl
     techs: [], researched: new Set(), safeLeg: () => true, budget: new OrderBudget(view, rules, []) };
 }
 
-describe('grandmaster campaign', () => {
+describe('campaign response', () => {
   it('keeps a funded advance with an adequate screen and delays it against an uncovered raid', () => {
     const knights = Array.from({ length: 6 }, (_, i) => ({
       ...unit(90 + i, 'knight', 19_000, 14_000 + 300 * i, 1), action: 'attacking' as const,
@@ -71,6 +72,72 @@ describe('grandmaster campaign', () => {
     expect(next.objective?.id).toBe(villager.id);
     expect(next.holdOffensive).toBe(false);
   });
+
+  it('lets hard recall its army under a heavy raid while retaining its standing attack objective', () => {
+    const knights = Array.from({ length: 6 }, (_, i) => ({
+      ...unit(100 + i, 'knight', 19_000, 14_000 + 300 * i, 1), action: 'attacking' as const,
+    }));
+    const memory = new ScoutMemory();
+    memory.campaignObjective = { ...unit(90, 'market', 40_000, 30_000, 1), lastSeenTick: 0 };
+    const campaign = new AdaptiveCampaign(false);
+    const age = registry.ages.get('castle')!;
+    const light = campaign.plan(frame(0, line, workers, knights.slice(0, 1)), memory, age, false);
+    expect(light).toMatchObject({ holdOffensive: false, postponeAge: false });
+    const heavy = campaign.plan(frame(20, line, workers, knights), memory, age, false);
+    expect(heavy).toMatchObject({ priority: 'defend', holdOffensive: true, postponeAge: false });
+    expect(heavy.objective).toBeUndefined();
+    expect(memory.campaignObjective.id).toBe(90);
+  });
+});
+
+it('defends exposed workers on standard with nearby troops while the distant column stays free', () => {
+  const miner = { ...unit(10, 'villager', 27_000, 15_000), action: 'gathering' as const };
+  const knight = unit(90, 'knight', 28_500, 15_000, 1);
+  const guards = line.map(u => ({ ...u, x: 24_000 }));
+  const distant = unit(52, 'spearman', 40_000, 15_000);
+  const threats = [knight];
+  for (const level of ['casual', 'standard'] as const) {
+    const f = frame(0, [...guards, distant], [miner], threats);
+    f.rules = DIFFICULTIES[level];
+    f.budget = new OrderBudget(f.view, f.rules, []);
+    new TacticalMicro().defend(f, new ScoutMemory(), []);
+    const orders = f.budget.commands.filter(c => c.type === 'attack_target' && c.targetEntityId === knight.id);
+    const interceptors = orders.flatMap(c => c.entityIds).sort((a, b) => a - b);
+    expect(interceptors).toEqual(level === 'standard' ? guards.map(u => u.id) : []);
+    expect(f.budget.available(distant.id)).toBe(true);
+  }
+});
+
+it('keeps two fresh casual guards near town while the other troops march', () => {
+  const troops = Array.from({ length: 12 }, (_, i) => unit(40 + i, 'spearman', 15_000 + i * 350, 15_000));
+  const foe = { ...unit(90, 'market', 42_000, 15_000, 1), lastSeenTick: 0 };
+  const f = frame(0, troops, workers, [foe]);
+  f.rules = DIFFICULTIES.casual;
+  f.budget = new OrderBudget(f.view, f.rules, []);
+  const memory = new ScoutMemory();
+  memory.contacts = [foe];
+  new TacticalMicro().maneuver(f, memory, 'pressure');
+  const marching = f.budget.commands.flatMap(c => c.type === 'move' || c.type === 'attack_move' ? c.entityIds : []);
+  expect(marching.length).toBeGreaterThanOrEqual(2);
+  expect(marching).not.toContain(40);
+  expect(marching).not.toContain(41);
+  expect([f.budget.available(40), f.budget.available(41)]).toEqual([false, false]);
+});
+
+it('keeps hard able to recall under contact while respecting the rolling action cap', () => {
+  const { view } = frame(100, line, workers, [unit(90, 'knight', 19_000, 14_000, 1)]);
+  const rules = DIFFICULTIES.hard;
+  const history = Array<number>(rules.apm - 4).fill(99);
+  const tactical = Array<number>(Math.ceil(rules.apm * 2 / 3)).fill(99);
+  const budget = new OrderBudget(view, rules, history, tactical);
+  budget.useTacticalLane(0);
+  expect(budget.canIssueOrder()).toBe(false);
+  budget.spendEmergencyReserve(true);
+  for (let i = 0; i < 4; i++) {
+    expect(budget.issue({ type: 'move', playerId: 0, entityIds: [10 + i], target: home })).toBe(true);
+  }
+  expect(history).toHaveLength(rules.apm);
+  expect(budget.canIssueOrder()).toBe(false);
 });
 
 it('fires together, withdraws after the volley, and preserves the withdrawal order', () => {
