@@ -36,14 +36,14 @@ export function drawGoldBadge(ctx: CanvasRenderingContext2D, x: number, y: numbe
   ctx.font = 'bold 11px Georgia, "Microsoft YaHei", serif';
   const width = Math.ceil(ctx.measureText(label).width) + 9;
   const left = showBar ? x + w + 4 : x + (w - width) / 2;
-  ctx.fillStyle = 'rgba(53,42,25,.94)';
+  ctx.fillStyle = 'rgba(19, 21, 24, 0.86)';
   ctx.fillRect(left, y - 4, width, 14);
-  ctx.strokeStyle = '#ab8c52';
+  ctx.strokeStyle = 'rgba(196, 174, 134, 0.36)';
   ctx.lineWidth = 1;
   ctx.strokeRect(left + 0.5, y - 3.5, width - 1, 13);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#f7d88c';
+  ctx.fillStyle = '#e8dec6';
   ctx.fillText(label, left + width / 2, y + 3);
 }
 

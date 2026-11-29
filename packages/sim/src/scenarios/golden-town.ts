@@ -6,14 +6,15 @@ import type { SimEntity } from '../types.js';
 type Tile = readonly [number, number];
 // The castle ward looks down over the market street and the mill fields.
 const buildings = [
-  ['town_center', 28, 24], ['monastery', 26, 20], ['market', 33, 30],
-  ['barracks', 18, 20], ['archery_range', 29, 16], ['blacksmith', 33, 16],
-  ['mill', 26, 33], ['lumber_camp', 11, 22], ['mining_camp', 23, 11],
+  ['town_center', 28, 24, 0], ['monastery', 26, 20, 90000], ['market', 33, 30, 270000],
+  ['barracks', 18, 20, 0], ['archery_range', 29, 16, 90000], ['blacksmith', 33, 16, 270000],
+  ['mill', 26, 33, 270000], ['lumber_camp', 11, 22, 0], ['mining_camp', 23, 11, 180000],
 ] as const;
-const houses: readonly Tile[] = [
-  [18, 17], [21, 18], [23, 16], [18, 24], [21, 23], [21, 26],
-  [36, 17], [36, 23], [31, 20], [33, 20], [35, 35],
-];
+const houses = [
+  [18, 17, 90000], [21, 18, 270000], [23, 16, 90000],
+  [18, 24, 180000], [21, 23, 90000], [21, 26, 180000],
+  [36, 17, 0], [36, 23, 180000], [31, 20, 0], [33, 20, 270000], [35, 35, 180000],
+] as const;
 const farms: readonly Tile[] = [[18, 30], [22, 30], [18, 34], [22, 34]];
 const mines = [['gold_mine', 27, 11], ['gold_mine', 28, 9], ['stone_mine', 22, 8], ['stone_mine', 24, 7]] as const;
 const jobs = [
@@ -63,12 +64,12 @@ export function layOutGoldenTown(map: MapDocument): void {
   const bridgeCentre = riverX(32);
   map.bridges = [{ id: 'market_bridge', style: 'stone', startTileX: bridgeCentre - 4, startTileY: 32,
     endTileX: bridgeCentre + 4, endTileY: 32, widthTiles: 2, deckHeightOffset: 0.5 }];
-  for (const [id, x, y] of buildings) place(map, id, x, y);
-  for (const [x, y] of houses) place(map, 'house', x, y);
+  for (const [id, x, y, facing] of buildings) place(map, id, x, y, 0, facing);
+  for (const [x, y, facing] of houses) place(map, 'house', x, y, 0, facing);
   for (const [x, y] of farms) place(map, 'farm', x, y);
   ward(map, 16, 15, 39, 38, [[16, 23], [24, 15], [31, 38], [39, 32]], [[16, 15], [39, 15], [16, 38], [39, 38]]);
   ward(map, 25, 19, 35, 29, [[30, 29], [25, 23]], [[25, 19], [35, 19]]);
-  place(map, 'neutral_market', 51, 31, GAIA_PLAYER_ID);
+  place(map, 'neutral_market', 51, 31, GAIA_PLAYER_ID, 270000);
   for (const [id, x, y] of mines) place(map, id, x, y, GAIA_PLAYER_ID);
   for (const [x, y] of [[14, 27], [12, 28], [13, 29]] as const) place(map, 'berry_bush', x, y, GAIA_PLAYER_ID);
   place(map, 'oak_tree', 9, 22, GAIA_PLAYER_ID);
@@ -88,6 +89,14 @@ export function layOutGoldenTown(map: MapDocument): void {
   for (const [x, y] of [[36, 32], [49, 32]] as const) place(map, 'trade_cart', x, y);
   for (const [x, y] of battlements) place(map, 'archer', x + (y === 26 ? (x === 25 ? 1 : -1) : 0), y === 38 ? 37 : y);
   for (const [id, y] of patrol) for (const x of [22, 23, 24]) place(map, id, x, y);
+
+  // Keep the farm hedge and the two riverside pockets clear of the bridge approaches.
+  // Append them after the residents so existing units and order targets retain their IDs.
+  for (const [id, x, y, facing] of [
+    ['berry_bush', 14, 32, 90000], ['berry_bush', 13, 33, 0],
+    ['oak_tree', 42, 16, 270000], ['berry_bush', 43, 17, 0],
+    ['oak_tree', 41, 36, 90000], ['berry_bush', 41, 37, 180000],
+  ] as const) place(map, id, x, y, GAIA_PLAYER_ID, facing);
 }
 
 export function goldenTownOrders(engine: SimEngine): SimCommand[] {

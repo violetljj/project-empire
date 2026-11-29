@@ -238,7 +238,7 @@ it('marks the live barracks recruit, puts plain-language tactics above stats and
   expect(recruit.dataset.counter).toBeUndefined();
 });
 
-it('warms two fixed street batches, grows traffic with prosperity, shelters on alarms and respects fog', () => {
+it('keeps a feathered ground quad visible in explored terrain, clears it in fog and leaves street folk hidden', () => {
   const { map, snapshot, local } = fixture();
   const scene = new THREE.Scene(), fogTexture = new THREE.DataTexture();
   const terrain = { fogTexture, getHeightAtWorld: () => 0 } as TerrainRig;
@@ -248,8 +248,18 @@ it('warms two fixed street batches, grows traffic with prosperity, shelters on a
     const batch = (name: string) => scene.getObjectByName(name) as THREE.InstancedMesh;
     const folk = batch('streetFolk'), lanes = batch('townLanes');
     expect([folk.instanceMatrix.count, lanes.instanceMatrix.count]).toEqual([48,160]);
-    expect(folk.material).toBe(batch('Circling swallows').material);
-    expect(lanes.material).toBe(folk.material);
+    const surface = lanes.material as THREE.ShaderMaterial;
+    expect(surface).not.toBe(batch('Circling swallows').material);
+    expect(surface).toMatchObject({ transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    expect(Object.values(surface.uniforms).some(u => u.value === fogTexture)).toBe(true);
+    expect(surface.fragmentShader).toMatch(/smoothstep\s*\(/);
+    expect(surface.fragmentShader).toMatch(/if\s*\(\s*!known\(\s*ground\s*,\s*1\s*\)\s*\)\s*discard/);
+    const positions = lanes.geometry.getAttribute('position'), uv = lanes.geometry.getAttribute('uv');
+    expect(positions.count).toBe(4);
+    expect(new Set(Array.from({ length: positions.count }, (_, i) => positions.getY(i))).size).toBe(1);
+    expect(new Set(Array.from({ length: uv.count }, (_, i) => [uv.getX(i), uv.getY(i)].join(',')))).toEqual(
+      new Set(['-0.5,-0.5', '-0.5,0.5', '0.5,-0.5', '0.5,0.5']));
     const town = snapshot.entities.find(e => e.kind === 'building')!;
     const track = (id: number, defId: string, x: number) => {
       const entity = { ...town, id, defId, x: x * MILLI_TILE, y: 10500, constructionProgress: 1 };
@@ -263,17 +273,13 @@ it('warms two fixed street batches, grows traffic with prosperity, shelters on a
     const frame = (t: number) => ambient.frame(t,snapshot.fogGrid,new THREE.Frustum());
     local.prosperityTier = 0;
     ambient.syncTown(snapshot); frame(0);
-    const villageCount = folk.count;
-    expect(villageCount).toBeGreaterThan(0);
+    expect(folk).toMatchObject({ visible: false, count: 0 });
     expect(lanes.count).toBeGreaterThan(0);
     local.prosperityTier = 3;
     ambient.syncTown(snapshot); frame(1);
-    expect(folk.count).toBeGreaterThan(villageCount);
-    const peaceful = folk.count;
+    expect(folk).toMatchObject({ visible: false, count: 0 });
     ambient.syncTown({ ...snapshot, tick: 20, events: [{ type: 'under_attack', tick: 20, playerId: 0, entityId: center.id, x:center.x, y:center.y }] });
-    frame(1.1); expect(folk.count).toBeGreaterThan(0);
-    frame(6); expect(folk.count).toBe(0);
-    frame(11); expect(folk.count).toBe(peaceful);
+    frame(1.1); expect(folk).toMatchObject({ visible: false, count: 0 });
     center.townBellActive = true;
     frame(12); frame(18); expect(folk.count).toBe(0);
     center.townBellActive = false;
@@ -281,6 +287,42 @@ it('warms two fixed street batches, grows traffic with prosperity, shelters on a
     expect(folk.count).toBe(0); expect(lanes.count).toBeGreaterThan(0);
     snapshot.fogGrid.fill(FogState.UNEXPLORED); frame(20);
     expect(lanes.count).toBe(0); expect(batch('streetFolk')).toBe(folk);
+  } finally { ambient.dispose(); fogTexture.dispose(); }
+});
+
+it('rejects a road crossed by a wall or grazed by a barracks foundation, and allows a gate', () => {
+  const { map, snapshot } = fixture();
+  const scene = new THREE.Scene(), fogTexture = new THREE.DataTexture();
+  const ambient = new LivingAmbience(scene, map, { fogTexture, getHeightAtWorld: () => 0 } as TerrainRig);
+  const street = scene.getObjectByName('townLanes') as THREE.InstancedMesh;
+  const home = snapshot.entities.find(e => e.kind === 'building')!;
+  function track(id: number, defId: string, x: number, z: number, ownerId = 0, progress = 1) {
+    const def = registry.getEntity(defId);
+    const entity = { ...home, id, defId, ownerId, x: x * MILLI_TILE, y: z * MILLI_TILE,
+      footprintTilesX: def.footprint.tilesX, footprintTilesY: def.footprint.tilesY, constructionProgress: progress };
+    const root = new THREE.Group(), model = new THREE.Group();
+    root.position.set(x, 0, z); root.add(model);
+    ambient.track({ root, model, entity, modelHeight: 2, inView: true }, def);
+    return root;
+  }
+  const frustum = new THREE.Frustum();
+  function draw(t: number) { ambient.frame(t, snapshot.fogGrid, frustum); return street.count; }
+  try {
+    track(101, 'town_center', 9, 10);
+    track(102, 'market', 17.5, 11.5);
+    const openRoad = draw(0);
+    expect(openRoad).toBeGreaterThan(0);
+    const wall = track(103, 'stone_wall', 13.5, 10.5);
+    expect(draw(1)).toBe(0);
+    ambient.untrack(wall);
+    track(104, 'stone_gate', 13.5, 10.5);
+    expect(draw(2)).toBe(openRoad);
+    // At the foundation's far corner (14,11) the road centre is at z=10.88.
+    // Only the edge of the paved strip crosses its footprint.
+    const barracks = track(105, 'barracks', 12.5, 12.5, 1, .35);
+    expect(draw(3)).toBe(0);
+    ambient.untrack(barracks);
+    expect(draw(4)).toBe(openRoad);
   } finally { ambient.dispose(); fogTexture.dispose(); }
 });
 

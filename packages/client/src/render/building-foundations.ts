@@ -23,7 +23,7 @@ function masonryTexture(): THREE.DataTexture {
       const grain = ((Math.imul(x + 17, 757) ^ Math.imul(y + x * y, 113)) & 15) / 15;
       const joint = Math.min(32 * Math.abs(u - Math.round(u)), 16 * Math.abs(v - Math.round(v)));
       const face = THREE.MathUtils.smoothstep(joint + grain * 0.7, 0.5, 2.3);
-      const shade = 91 + face * (36 + ((stone * 71 + row * 19) % 29)) + grain * 7;
+      const shade = 56 + face * (24 + ((stone * 71 + row * 19) % 29)) + grain * 7;
       const i = (y * width + x) * 4;
       pixels.set([shade + 5, shade + 3, shade - 3, 255], i);
     }
@@ -232,7 +232,7 @@ export class BuildingFoundations {
   private readonly stone = new THREE.MeshStandardMaterial({
     map: this.texture, bumpMap: this.texture, bumpScale: 0.014, roughness: 0.96,
   });
-  private readonly coping = new THREE.MeshStandardMaterial({ color: 0xb3a48a, roughness: 0.89 });
+  private readonly coping = new THREE.MeshStandardMaterial({ color: 0x5f584d, roughness: 0.95 });
   private readonly walls = new Map<string, THREE.BoxGeometry>();
 
   private wallBox(width: number, depth: number, courses: number): THREE.BoxGeometry {
@@ -269,20 +269,20 @@ export class BuildingFoundations {
       if (base.blend) this.measureFoot(model, base, root.position.y);
       return { group: model, base };
     }
-    const capHeight = 0.065, wallHeight = height - capHeight;
+    const capHeight = 0.045, wallHeight = height - capHeight;
     const box = this.wallBox(width, depth, Math.max(1, Math.round(wallHeight / 0.18)));
     const wall = new THREE.Mesh(box, this.stone);
-    wall.scale.set(width + 0.065, wallHeight, depth + 0.065);
+    wall.scale.set(width, wallHeight, depth);
     wall.position.y = -capHeight - wallHeight / 2 - 0.010;
     const cap = new THREE.Mesh(box, this.coping);
-    cap.scale.set(width + 0.10, capHeight, depth + 0.10);
+    cap.scale.set(width + 0.03, capHeight, depth + 0.03);
     cap.position.y = -capHeight / 2 - 0.010;
     wall.castShadow = wall.receiveShadow = cap.castShadow = cap.receiveShadow = true;
     const assembly = new THREE.Group();
     assembly.add(model, wall, cap);
     root.add(assembly);
-    base.halfX += .05;
-    base.halfZ += .05;
+    base.halfX = cap.scale.x / 2;
+    base.halfZ = cap.scale.z / 2;
     return { group: assembly, base };
   }
 

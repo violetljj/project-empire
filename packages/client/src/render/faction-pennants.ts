@@ -24,6 +24,10 @@ interface Standard {
 }
 
 const dyes = TEAM_COLORS.map(hex => new THREE.Color(hex));
+const pennantTags = new Set([
+  'town_center', 'castle', 'wonder', 'unique_building', 'landmark',
+  'tower', 'outpost', 'sacred_site', 'trade_waystation',
+]);
 const roofSamples = [[.11, .06], [-.19, -.13], [.26, .24], [-.27, .25], [0, 0]] as const;
 
 /** One continuous piece of cloth with a forked fly, a turned wood staff and a brass spearhead. */
@@ -191,15 +195,13 @@ export class FactionPennants {
   }
 
   track(node: PennantNode, def?: EntityDef): void {
-    if (!def) return;
-    const important = !!def.buildingAura || def.tags.some(tag => tag === 'unique_building' || tag === 'landmark' || tag === 'tower' || tag === 'outpost'
-      || tag === 'sacred_site' || tag === 'trade_waystation') ||
-      !!def.production?.trainableIds.length || !!def.production?.researchableIds.length;
-    if (!important || node.entity.kind === 'unit') return;
+    if (!def || node.entity.kind === 'unit') return;
+    const trainsMilitary = def.tags.includes('military') && !!def.production?.trainableIds.length;
+    if (!trainsMilitary && !def.tags.some(tag => pennantTags.has(tag))) return;
     const span = Math.max(node.entity.footprintTilesX ?? 1,node.entity.footprintTilesY ?? 1);
     const ownership = def.tags.includes('sacred_site') ? 'sacredOwnerId'
       : def.tags.includes('trade_waystation') ? 'waystationOwnerId' : 'ownerId';
-    this.entries.set(node.root, {node,ownership,scale:Math.min(1.56,.75+.115*span),lastPose:new THREE.Matrix4()});
+    this.entries.set(node.root, { node, ownership, scale: Math.min(1.22, 0.62 + 0.08 * span), lastPose: new THREE.Matrix4() });
     if (this.entries.size > this.mesh.instanceMatrix.count) {
       const old = this.mesh;
       this.mesh = this.batch(old.instanceMatrix.count * 2);
