@@ -183,6 +183,7 @@ it('scorches only the observed building’s own yard and releases its damage bin
   const town = new AtmosphereFx(scene, map, rig), foundations = new BuildingFoundations();
   const vfx = new VfxSystem(scene, rig.fogTexture), assets = new AssetManager();
   const geometry = new THREE.BoxGeometry(2, 2, 2).translate(0, 1, 0), material = new THREE.MeshStandardMaterial();
+  const frame = () => town.frame(0, new THREE.Vector3(), new THREE.Frustum(), false, null, 0);
   function place(id: number, defId: string, x: number) {
     const e = building(id, defId, x, 3.5, id);
     const root = new THREE.Group(), model = new THREE.Group(), marks = new THREE.Group();
@@ -190,31 +191,36 @@ it('scorches only the observed building’s own yard and releases its damage bin
     const { base } = foundations.place(e, root, model, marks, rig);
     town.addBuilding(id, marks, base, false);
     const surface = new EntitySurface(root), fx = new BuildingLifecycleFx(e, root, model, 2, assets, vfx, surface);
-    const mesh = marks.children[0] as THREE.Mesh;
-    return { e, marks, base, fx, surface, mesh, scorch: mesh.geometry.getAttribute('groundScorch') };
+    return { e, marks, base, fx, surface };
   }
   const keep = place(1, 'castle', 3.5), market = place(2, 'market', 17.5);
   try {
-    expect(keep.mesh.material).toBe(market.mesh.material);
+    frame();
+    const aprons = scene.getObjectByName('Compacted earth') as THREE.Mesh;
+    expect(aprons).toBeDefined();
+    expect(keep.marks.children).toEqual([]);
+    expect(market.marks.children).toEqual([]);
     expect(keep.base.yardStyle).not.toBe(market.base.yardStyle);
+    const mergedGeometry = aprons.geometry;
+    const scorchAttr = () => aprons.geometry.getAttribute('groundScorch') as THREE.BufferAttribute;
+    const total = scorchAttr().count, keepCount = total / 2;
     const at = (hp: number, visible: boolean) => keep.fx.sync({ ...keep.e, hp }, visible, 0);
-    at(10, false); expect(keep.scorch.getX(0)).toBe(0);
-    at(42, true); const partial = keep.scorch.getX(0);
+    at(10, false); expect(scorchAttr().getX(0)).toBe(0);
+    at(42, true); const partial = scorchAttr().getX(0);
     expect(partial).toBeGreaterThan(0);
-    at(10, true); const severe = keep.scorch.getX(0);
+    at(10, true); const severe = scorchAttr().getX(0);
     expect(severe).toBeGreaterThan(partial);
-    at(100, false); expect(keep.scorch.getX(0)).toBe(severe);
-    expect(market.scorch.getX(0)).toBe(0);
-    at(100, true); expect(keep.scorch.getX(0)).toBe(0);
-    expect(keep.marks.children).toEqual([keep.mesh]);
-    expect(market.marks.children).toEqual([market.mesh]);
-    const release = vi.spyOn(keep.mesh.geometry, 'dispose');
+    expect(scorchAttr().array.slice(keepCount)).toEqual(new Float32Array(keepCount));
+    at(100, false); expect(scorchAttr().getX(0)).toBe(severe);
+    expect(scorchAttr().getX(keepCount)).toBe(0);
+    at(100, true); expect(scorchAttr().getX(0)).toBe(0);
+    const release = vi.spyOn(mergedGeometry, 'dispose');
     town.removeBuilding(keep.e.id);
+    frame();
     expect(release).toHaveBeenCalledTimes(1);
     expect(keep.base.onGroundScorch).toBeUndefined();
     at(10, true);
-    expect(keep.scorch.getX(0)).toBe(0);
-    expect(market.scorch.getX(0)).toBe(0);
+    expect(scorchAttr().array).toEqual(new Float32Array(keepCount));
   } finally {
     for (const b of [keep, market]) { b.fx.dispose(); b.surface.dispose(); }
     town.dispose(); foundations.dispose(); vfx.dispose(); rig.dispose(); geometry.dispose(); material.dispose();
