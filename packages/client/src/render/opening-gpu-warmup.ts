@@ -7,6 +7,9 @@ import type { OpeningShadowPrograms } from './opening-shadow-programs.js';
 import { BattlefieldOverlay } from './battle-overlay.js';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { prepareCrowdSkinModels } from './crowd-skin-geometry.js';
+import { reflectLinkedProgram } from './linked-program-warmup.js';
+import { ScenerySurface } from './scenery-surface.js';
+import { SurfaceMaterialPool } from './surface-material-pool.js';
 
 const yieldToBrowser = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
@@ -38,11 +41,7 @@ async function finishLinks(renderer: WebGLRenderer, current: () => boolean): Pro
   while (pending.size && current() && !gl.isContextLost()) {
     const deadline = performance.now() + 6;
     for (const link of pending) {
-      if (!link.program) pending.delete(link);
-      else if (!parallel || gl.getProgramParameter(link.program, parallel.COMPLETION_STATUS_KHR)) {
-        link.getUniforms();
-        pending.delete(link);
-      }
+      if (reflectLinkedProgram(gl, parallel, link)) pending.delete(link);
       if (performance.now() >= deadline) break;
     }
     if (pending.size) await yieldToBrowser();
@@ -63,6 +62,7 @@ export async function warmOpeningGpu(renderer: WebGLRenderer, assets: AssetManag
     // Compiling the bound scene includes their real geometry attributes, fog materials and instancing.
     compile(battlefield);
     batches.prewarm(renderer);
+    const surfaces = new SurfaceMaterialPool();
     let sliceStart = performance.now();
     for (const model of probes.children) {
       if (!current()) return;
@@ -72,10 +72,15 @@ export async function warmOpeningGpu(renderer: WebGLRenderer, assets: AssetManag
       });
       if (animated) await prepareCrowdSkinModels(model);
       if (!current()) return;
-      fog.track(model, -1);
+      const subject = fog.track(model, -1);
       compile(model);
       batches.prewarmModel(model, animated);
-      if (animated && renderer.shadowMap.enabled) shadowPrograms.prepare(model, compile);
+      if (renderer.shadowMap.enabled) shadowPrograms.prepare(model, compile);
+      if (model.userData.shaderWarmupKind === 'unit') {
+        const surface = new ScenerySurface(subject, surfaces);
+        try { surface.prepareFade(compile); }
+        finally { surface.dispose(); } // The fog materials own the reusable fade variants.
+      }
       if (performance.now() - sliceStart >= 8) {
         await yieldToBrowser();
         sliceStart = performance.now();

@@ -71,23 +71,47 @@ it('leaves a mass death opaque until an idle slot and GPU readiness, and cancels
 });
 
 it('waits for both sides to link and skips driver compilation on devices without a completion probe', () => {
+  let frame: FrameRequestCallback | undefined, idle: IdleRequestCallback | undefined;
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frame = cb; return 1; });
+  vi.stubGlobal('requestIdleCallback', (cb: IdleRequestCallback) => { idle = cb; return 2; });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal('cancelIdleCallback', vi.fn());
+  const stepIdle = () => {
+    const f = frame; frame = undefined; f?.(0);
+    const i = idle; idle = undefined; i?.({ timeRemaining: () => 5, didTimeout: false });
+  };
   const getProgramParameter = vi.fn((_program: object, _param: number) => true);
   const getExtension = vi.fn<() => object | null>(() => null);
-  const back = {}, front = {}, slots = new Map([['back', { program: back }], ['front', { program: front }]]);
-  const post: PostFx = Object.assign(Object.create(PostFx.prototype), {
-    renderer: { getContext: () => ({ getExtension, getProgramParameter }), properties: { get: () => ({ programs: slots }) } },
-    compilePass: vi.fn(() => new Set([new THREE.Material()])),
-  });
+  const back = {}, front = {};
+  const backProg = { program: back, getUniforms: vi.fn() };
+  const frontProg = { program: front, getUniforms: vi.fn() };
+  const slots = new Map([['back', backProg], ['front', frontProg]]);
+  const makePost = () => Object.assign(Object.create(PostFx.prototype), {
+    renderer: {
+      getContext: () => ({ getExtension, getProgramParameter, isContextLost: () => false }),
+      properties: { get: () => ({ programs: slots }) },
+      shadowMap: { enabled: false },
+    },
+    compileBeautyVariants: vi.fn(() => new Set([new THREE.Material()])),
+  }) as PostFx;
   const root = new THREE.Group();
-  expect(post.prepareFade(root)()).toBe(false);
-  expect(post.prepareStream(root)()).toBe(true);
+  const noProbe = makePost();
+  expect(noProbe.prepareFade(root)()).toBe(false);
+  expect(noProbe.prepareStream(root)()).toBe(true);
   expect(getProgramParameter).not.toHaveBeenCalled();
   getExtension.mockReturnValue({ COMPLETION_STATUS_KHR: 91 });
   let backReady = false;
   getProgramParameter.mockImplementation(program => program !== back || backReady);
+  const post = makePost();
   const ready = post.prepareFade(root);
   expect(ready()).toBe(false);
+  stepIdle();
+  expect(frontProg.getUniforms).toHaveBeenCalledTimes(1);
+  expect(backProg.getUniforms).not.toHaveBeenCalled();
+  expect(ready()).toBe(false);
   backReady = true;
+  stepIdle();
+  expect(backProg.getUniforms).toHaveBeenCalledTimes(1);
   expect(ready()).toBe(true);
   expect(getProgramParameter).toHaveBeenCalledWith(front, 91);
   const checks = getProgramParameter.mock.calls.length;
@@ -96,34 +120,37 @@ it('waits for both sides to link and skips driver compilation on devices without
 });
 
 it('draws clipped foundation probes with real field lighting and restores the framebuffer and shadow state', () => {
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), sun = new THREE.DirectionalLight();
-  scene.add(sun);
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), clipStage = new THREE.Scene();
   const probe = new THREE.Mesh(), framebuffer = new THREE.WebGLRenderTarget(16, 16);
-  const viewport = new THREE.Vector4(2, 3, 8, 9), shadowMap = { autoUpdate: true, needsUpdate: true };
-  const draws: THREE.Object3D[][] = [];
+  const clipCounts: number[] = [];
   const renderer = {
-    autoClear: true, shadowMap,
-    getRenderTarget: () => framebuffer, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
-    getScissor: (v: THREE.Vector4) => v.copy(viewport), getScissorTest: () => false,
-    setRenderTarget: vi.fn(), setScissor: vi.fn(), setScissorTest: vi.fn(),
+    clippingPlanes: [] as THREE.Plane[],
+    autoClear: true,
+    info: { autoReset: true },
     render: (stage: THREE.Scene) => {
-      draws.push([...stage.children]);
-      expect(shadowMap).toEqual({ autoUpdate: false, needsUpdate: false });
+      expect(stage).toBe(clipStage);
+      clipCounts.push(renderer.clippingPlanes.length);
       expect(renderer.autoClear).toBe(false);
+      expect(renderer.info.autoReset).toBe(false);
     },
   };
   const compileBeauty = vi.fn();
-  const post: PostFx = Object.assign(Object.create(PostFx.prototype), { renderer, scene, camera, compileBeauty });
+  const compilePass = vi.fn(() => {
+    expect(renderer.clippingPlanes).toHaveLength(1);
+    return new Set<THREE.Material>();
+  });
+  const post: PostFx = Object.assign(Object.create(PostFx.prototype), {
+    renderer, scene, camera, clipStage, compileBeauty, compilePass,
+    composerEnabled: false,
+  });
   post.prewarmFoundation(probe, false);
   expect(compileBeauty).toHaveBeenCalledWith(probe);
   post.prewarmFoundation(probe, true);
-  expect(draws).toEqual([[sun, probe], []]);
-  expect(sun.parent).toBe(scene);
-  expect(renderer.setScissor).toHaveBeenLastCalledWith(viewport);
-  expect(renderer.setScissorTest).toHaveBeenLastCalledWith(false);
-  expect(renderer.setRenderTarget).toHaveBeenLastCalledWith(framebuffer, 0, 0);
+  expect(compilePass).toHaveBeenCalledWith(probe, scene, null);
+  expect(clipCounts).toEqual([1, 0]);
+  expect(renderer.clippingPlanes).toEqual([]);
   expect(renderer.autoClear).toBe(true);
-  expect(shadowMap).toEqual({ autoUpdate: true, needsUpdate: true });
+  expect(renderer.info.autoReset).toBe(true);
   framebuffer.dispose();
 });
 

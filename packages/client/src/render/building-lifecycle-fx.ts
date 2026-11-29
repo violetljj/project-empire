@@ -243,6 +243,19 @@ function bronzeLock() {
   return mesh;
 }
 
+function constructionInk(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .96, flatShading: true });
+}
+
+/** Stable program owners for short-lived construction yards and gate/alert cues. */
+export function createBuildingLifecycleProgramProbes(): THREE.Mesh<THREE.BufferGeometry, THREE.Material>[] {
+  const geometry = new THREE.PlaneGeometry();
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(12).fill(1), 3));
+  const yard = new THREE.Mesh(geometry, constructionInk());
+  yard.castShadow = yard.receiveShadow = true;
+  return [yard, groundHalo(new THREE.Group(), false, 2), bronzeLock()];
+}
+
 function constructionSite(assets: AssetManager, width: number, depth: number, height: number) {
   const group = new THREE.Group();
   const parts: THREE.BufferGeometry[] = [];
@@ -312,7 +325,7 @@ function constructionSite(assets: AssetManager, width: number, depth: number, he
   }
   const geometry = mergeGeometries(parts)!;
   for (const part of parts) part.dispose();
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .96, flatShading: true });
+  const material = constructionInk();
   const yard = new THREE.Mesh(geometry, material);
   yard.castShadow = yard.receiveShadow = true;
   group.add(yard);

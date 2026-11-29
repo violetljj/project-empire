@@ -85,6 +85,7 @@ export class AssetManager {
   private readonly priorityModels = new Set<string>();
   // Session facades inherit the manager. Keep mutable stream state on a shared object.
   private readonly stream = { revision: 0, active: 0, demand: new Map<string, ModelAssetEntry>(),
+    reserve: new Map<string, ModelAssetEntry>(),
     visible: new Set<string>(), failed: new Set<string>() };
   private readonly queuedTextures = new Set<THREE.Texture>();
   private readonly warmupModelIds = new Set<string>();
@@ -173,6 +174,7 @@ export class AssetManager {
     }
     if (!queue.length) {
       onProgress?.(1, 1);
+      if (openingAgesOnly) this.queueLateRoster(initial);
       return;
     }
     let done = 0;
@@ -190,6 +192,32 @@ export class AssetManager {
       }),
     );
     this.refreshFamilyAvailability();
+    if (openingAgesOnly) this.queueLateRoster(initial);
+  }
+
+  /** The first unit per role is covered by the opening lineup. Stage alternate
+   * ranged counters and extra civilization units behind real viewport demand. */
+  private queueLateRoster(initial?: OpeningSnapshot): void {
+    const registry = this.registry;
+    if (!registry?.civilizations || !initial?.players?.length) return;
+    const archers = [...registry.entities.values()].filter(def => def.kind === 'unit' &&
+      (def.age === 'castle' || def.age === 'imperial') && def.tags.includes('archer') && !def.tags.includes('unique'));
+    for (const player of initial.players) {
+      const civ = registry.civilizations.get(player.civId);
+      if (!civ) continue;
+      const alternatives = archers.map(def => civ.replacesEntities[def.id] ?? def.id);
+      for (const key of [...(civ.extraUniqueUnitIds ?? []), ...alternatives]) {
+        const def = registry.entities.get(key);
+        if (!def || civ.disabledEntityIds.includes(key)) continue;
+        const family = this.authoredFamily(key, civ.archStyle, def.age, false);
+        for (const entry of family?.variants ?? []) {
+          if (this.isLateModel(entry) && !this.prototypeCache.has(entry.id) && !this.inFlightLoads.has(entry.id)) {
+            this.stream.reserve.set(entry.id, entry);
+          }
+        }
+      }
+    }
+    this.pumpDemand();
   }
 
   /** Background preload remaining models (e.g. when F9 God-Mode brush is opened). */
@@ -294,17 +322,29 @@ export class AssetManager {
 
   getDedupStats() { return this.modelTextures.getStats(); }
 
-  createOpeningProgramProbes(teamIndex = 0): THREE.Group {
+  /** Probe resident models for this session without starting downloads or texture uploads. */
+  createOpeningProgramProbes(teamIndex = 0, scope: 'resident' | 'buildings' = 'resident'): THREE.Group {
     const group = new THREE.Group();
     for (const entry of this.manifest?.models ?? []) {
-      if (!this.openingModels.has(entry.id)) continue;
+      const building = entry.category.startsWith('building_');
+      if (scope === 'buildings' && !building) continue;
+      if (!this.warmupModelIds.has(entry.id) && !this.openingModels.has(entry.id)) continue;
       const proto = this.prototypeCache.get(entry.id);
       if (!proto) continue;
-      const clone = cloneModel(proto, entry.scale);
+      const clone = cloneModel(proto, entry.scale, building);
       this.paintTeam(clone, teamIndex);
       clone.userData.assetModelId = entry.id;
+      clone.userData.shaderWarmupKind = this.registry?.entities.get(entry.logicalKey)?.kind;
       group.add(clone);
     }
+    return group;
+  }
+
+  createFallbackProgramProbes(worker: EntityRenderState): THREE.Group {
+    const team = this.getTeamMaterial(0);
+    const group = this.fallbackPrimitives.create({ ...worker, kind: 'unit' }, team, true);
+    // Naval and burst-siege fallbacks share their vertex-painted shader layout.
+    group.add(this.createFallbackMesh({ ...worker, kind: 'unit', defId: 'fire_ship' }, team));
     return group;
   }
 
@@ -518,6 +558,7 @@ export class AssetManager {
   cancelPendingModels(): void {
     this.stream.visible.clear();
     this.stream.demand.clear();
+    this.stream.reserve.clear();
   }
 
   private isLateModel(entry: ModelAssetEntry): boolean {
@@ -574,11 +615,15 @@ export class AssetManager {
 
   private pumpDemand(): void {
     // Two fetches may overlap; StreamLoader serializes their idle CPU slices.
-    while (this.stream.active < 2 && this.stream.demand.size) {
+    while (this.stream.active < 2) {
       const visible = this.stream.visible.values().next().value;
-      const entry = visible === undefined ? this.stream.demand.values().next().value! : this.stream.demand.get(visible)!;
+      const demand = visible === undefined ? this.stream.demand.values().next().value : this.stream.demand.get(visible);
+      // Reserve work never occupies both slots or overtakes a visible model.
+      const entry = demand ?? (this.stream.active === 0 ? this.stream.reserve.values().next().value : undefined);
+      if (!entry) return;
       if (visible !== undefined) this.stream.visible.delete(visible);
       this.stream.demand.delete(entry.id);
+      this.stream.reserve.delete(entry.id);
       this.stream.active++;
       void this.loadModel(entry, true).finally(() => {
         this.stream.active--;
@@ -600,6 +645,7 @@ export class AssetManager {
     if (entry && proto) {
       const clonedRoot = cloneModel(proto, entry.scale, entity.kind === 'building');
       clonedRoot.userData.assetModelId = entry.id;
+      clonedRoot.userData.shaderWarmupKind = entity.kind;
       this.requestEntityModel(entity, clonedRoot);
       this.paintTeam(clonedRoot, teamIndex);
       return {
