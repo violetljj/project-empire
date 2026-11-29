@@ -1,6 +1,7 @@
-import { type EntityDef, type FormationType, type Vec2i } from '@empire/contracts';
+import { MILLI_TILE, type EntityDef, type FormationType, type Vec2i } from '@empire/contracts';
 import { cosDegMilli, milliToTile, sinDegMilli, tileToMilliCenter } from '@empire/math';
 import type { SimEntity } from '../types.js';
+import { ChokeTraffic, type ChokePassage } from './choke.js';
 import { clearShortcut, standingPoint, type TravelProfile } from './clearance.js';
 import { findClearancePath } from './clearance-path.js';
 import { FlowFieldCache, type FlowField } from './flow-field.js';
@@ -28,6 +29,7 @@ export interface MarchOrder {
   goal: Vec2i;
   shared: boolean;
   revision: number;
+  afterPassage?: { gate: ChokePassage; order: MarchOrder };
 }
 
 export function planRoute(nav: NavGrid, start: Vec2i, goal: Vec2i, profile: TravelProfile, field?: FlowField | null): Vec2i[] {
@@ -61,13 +63,27 @@ export function routeAroundObstacle(nav: NavGrid, start: Vec2i, goal: Vec2i, pro
 }
 
 interface Reserved extends Vec2i { radius: number }
+const EMPTY_PASSAGES: readonly ChokePassage[] = [];
 
-function freeBerth(nav: NavGrid, goal: Vec2i, profile: TravelProfile, reserved: readonly Reserved[], field?: FlowField | null): Vec2i | null {
-  const resolved = nav.resolveGoal(goal, profile.mask, profile.team);
+function freeBerth(nav: NavGrid, goal: Vec2i, profile: TravelProfile, reserved: readonly Reserved[],
+                   field: FlowField | null, retreat: readonly ChokePassage[]): Vec2i | null {
+  let requested = goal;
+  if (retreat.length) {
+    // A broad retreat formation can straddle the wall it just turned away from.
+    requested = { ...goal };
+    for (const gate of retreat) {
+      const limit = gate.entrance - gate.sign * profile.radius;
+      if (gate.sign * (requested[gate.axis] - limit) > 0) requested[gate.axis] = limit;
+    }
+  }
+  const resolved = nav.resolveGoal(requested, profile.mask, profile.team);
   if (!resolved) return null;
   function available(p: Vec2i): Vec2i | null {
     const candidate = standingPoint(nav, p, profile);
     if (!candidate || (field && field.distance(candidate) < 0)) return null;
+    for (const gate of retreat) {
+      if (gate.sign * (gate.entrance - candidate[gate.axis]) < profile.radius) return null;
+    }
     for (const other of reserved) {
       const dx = other.x - candidate.x;
       const dy = other.y - candidate.y;
@@ -95,7 +111,11 @@ function freeBerth(nav: NavGrid, goal: Vec2i, profile: TravelProfile, reserved: 
 export class MarchPlanner {
   readonly orders = new Map<number, MarchOrder>();
   readonly fields: FlowFieldCache;
-  constructor(readonly nav: NavGrid) { this.fields = new FlowFieldCache(nav); }
+  readonly traffic: ChokeTraffic;
+  constructor(readonly nav: NavGrid) {
+    this.fields = new FlowFieldCache(nav);
+    this.traffic = new ChokeTraffic(nav);
+  }
 
   issue(units: SimEntity[], target: Vec2i, formation: FormationType, attackMove: boolean,
         team: number, getDef: (e: SimEntity) => EntityDef, facing?: Vec2i,
@@ -111,34 +131,66 @@ export class MarchPlanner {
       group.facing = { x: cosDegMilli(deg), y: sinDegMilli(deg) };
     }
     const counts = new Map<number, number>();
+    const passages = new Map<number, ChokePassage>();
+    const retreatByMask = new Map<number, Map<string, ChokePassage>>();
     const members = units.map(e => {
       const def = getDef(e);
       const mask = def.footprint.passabilityMask;
       counts.set(mask, (counts.get(mask) ?? 0) + 1);
+      const previous = this.orders.get(e.id);
+      if (previous && e.action === 'moving' && e.waypoints.length && e.targetEntityId === undefined &&
+          previous.profile.mask === mask && previous.profile.team === team && previous.group.attackMove === attackMove) {
+        const gate = this.traffic.queuedPassage(previous, e);
+        if (gate) {
+          passages.set(e.id, gate);
+          if (gate.sign * (group.target[gate.axis] - gate.entrance) < 0) {
+            const retreat = retreatByMask.get(mask) ?? new Map<string, ChokePassage>();
+            retreat.set(gate.key, gate);
+            retreatByMask.set(mask, retreat);
+          }
+        }
+      }
       return { id: e.id, x: e.x, y: e.y, rank: def.formationRank, radius: def.footprint.radiusMilli ?? 300 };
     });
+    const retreats = new Map([...retreatByMask].map(([mask, gates]) => [mask, [...gates.values()]]));
     const slots = end && deployment ? planDrawnLine(members, target, end, deployment.facingMilliDeg)
       : FormationPlanner.plan(members, target, formation, group.facing);
     const reservations = new Map<number, Reserved[]>();
+    const fieldsByMask = new Map<number, FlowField | null>();
     for (const e of units) {
       const def = getDef(e);
       const mask = def.footprint.passabilityMask;
       const profile = { mask, team, radius: def.footprint.radiusMilli ?? 300 };
       const shared = counts.get(mask)! >= 12;
-      const field = shared ? this.fields.get(group.target, mask, team) : null;
+      let field = fieldsByMask.get(mask);
+      if (shared && field === undefined) {
+        field = this.fields.get(group.target, mask, team);
+        fieldsByMask.set(mask, field);
+      }
       const reserved = reservations.get(mask) ?? [];
       reservations.set(mask, reserved);
       const requested = slots.get(e.id)!;
-      const berth = freeBerth(this.nav, requested, profile, reserved, field);
+      const berth = freeBerth(this.nav, requested, profile, reserved, field ?? null, retreats.get(mask) ?? EMPTY_PASSAGES);
       const goal = berth ?? requested;
       if (berth) reserved.push({ ...berth, radius: profile.radius });
-      this.orders.set(e.id, { group, shared, profile, goal, revision: this.nav.revision });
+      const order = { group, shared, profile, goal, revision: this.nav.revision };
+      const previous = this.orders.get(e.id);
+      const gate = berth ? passages.get(e.id) : undefined;
+      const retainQueue = gate && previous &&
+        gate.sign * (group.target[gate.axis] - gate.exit) >= profile.radius &&
+        gate.sign * (goal[gate.axis] - gate.exit) >= profile.radius;
       e.formation = formation;
       e.gatherTargetId = undefined;
       e.targetEntityId = undefined;
       e.attackMoveTarget = attackMove ? goal : undefined;
       e.action = 'moving';
-      e.waypoints = berth ? planRoute(this.nav, e, berth, profile, field) : [];
+      if (retainQueue && previous) {
+        // Keep the existing route, group identity and passage memo until the unit clears the exit.
+        previous.afterPassage = { gate, order };
+      } else {
+        this.orders.set(e.id, order);
+        e.waypoints = berth ? planRoute(this.nav, e, berth, profile, field) : [];
+      }
     }
   }
 
@@ -147,7 +199,8 @@ export class MarchPlanner {
     for (const e of units) {
       e.formation = formation;
       if (e.action !== 'moving' && e.action !== 'idle') continue;
-      const group = e.action === 'moving' ? this.orders.get(e.id)?.group : undefined;
+      const order = e.action === 'moving' ? this.orders.get(e.id) : undefined;
+      const group = order?.afterPassage?.order.group ?? order?.group;
       const batch = groups.get(group) ?? [];
       batch.push(e);
       groups.set(group, batch);
@@ -158,6 +211,29 @@ export class MarchPlanner {
       this.issue(batch, group?.target ?? centroid(batch), formation, group?.attackMove ?? false,
         team, getDef, group?.facing ?? lastFacing);
     }
+  }
+
+  continueMarch(e: SimEntity, current: MarchOrder): MarchOrder {
+    const deferred = current.afterPassage;
+    if (!deferred) return current;
+    const { gate, order } = deferred;
+    if (e.waypoints.length && gate.sign * (e[gate.axis] - gate.exit) < order.profile.radius &&
+        !this.passageChanged(gate, order.revision)) {
+      order.revision = this.nav.revision;
+      return current;
+    }
+    this.orders.set(e.id, order);
+    this.refresh(e, order);
+    return order;
+  }
+
+  private passageChanged(gate: ChokePassage, revision: number): boolean {
+    if (revision === this.nav.revision) return false;
+    const from = Math.min(gate.entrance, gate.exit), to = Math.max(gate.entrance, gate.exit);
+    const across = gate.width * MILLI_TILE / 2 + MILLI_TILE;
+    const low = gate.middle - across, high = gate.middle + across;
+    const changed = gate.axis === 'x' ? this.nav.areaRevision(from, low, to, high) : this.nav.areaRevision(low, from, high, to);
+    return changed > revision;
   }
 
   refresh(e: SimEntity, order: MarchOrder): void {

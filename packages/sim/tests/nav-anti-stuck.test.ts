@@ -5,7 +5,7 @@ import { tileToMilliCenter } from '@empire/math';
 import { SimEngine, type SimEntity } from '../src/index.js';
 import { clearSweep } from '../src/nav/clearance.js';
 import { FlowFieldCache } from '../src/nav/flow-field.js';
-import { planRoute } from '../src/nav/march.js';
+import { planRoute, type MarchPlanner } from '../src/nav/march.js';
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 const land = PassabilityDomain.LAND;
@@ -75,6 +75,49 @@ function settle(sim: SimEngine, units: SimEntity[], budget: number, check: () =>
 }
 
 describe('anti-stuck navigation', () => {
+  it('keeps a shared queue through same-direction orders and drops it on a turnaround', () => {
+    const prepare = () => {
+      const sim = field();
+      corridor(sim);
+      const march = (sim as unknown as { state: { march: MarchPlanner } }).state.march;
+      const units = Array.from({ length: 48 }, (_, i) =>
+        sim.spawnEntityAtTile('spearman', 0, 3 + i % 8, 11 + Math.floor(i / 8), true));
+      const ids = units.map(u => u.id);
+      sim.step([move(units, center(30, 15))]);
+      for (let i = 0; i < 10; i++) sim.step();
+      const last = units.at(-1)!;
+      const original = march.orders.get(last.id)!;
+      const route = last.waypoints;
+      sim.step([move(units, center(31, 21))]);
+      expect(march.orders.get(last.id)).toBe(original);
+      expect(last.waypoints).toBe(route);
+      expect(original.afterPassage?.order.group.target).toEqual(center(31, 21));
+      sim.step([{ type: 'set_formation', playerId: 0, entityIds: ids, formation: 'staggered' }]);
+      expect(march.orders.get(last.id)).toBe(original);
+      expect(last.waypoints).toBe(route);
+      expect(original.afterPassage?.order.group.target).toEqual(center(31, 21));
+      return { sim, march, units, last };
+    };
+    const forward = prepare();
+    const reachedExit = new Set<number>();
+    for (let i = 0; i < 2000 && forward.units.some(u => u.action !== 'idle'); i++) {
+      forward.sim.step();
+      for (const unit of forward.units) {
+        if (unit.x >= 22000 + 300) reachedExit.add(unit.id);
+        const order = forward.march.orders.get(unit.id)!;
+        if (order.group.target.x === 31500) expect(reachedExit.has(unit.id)).toBe(true);
+      }
+    }
+    expect(forward.units.every(u => u.action === 'idle' && u.x > 22000)).toBe(true);
+    expect(forward.units.every(u => !forward.march.orders.get(u.id)?.afterPassage)).toBe(true);
+
+    const returning = prepare();
+    returning.sim.step([move(returning.units, center(14, 25))]);
+    expect(returning.march.orders.get(returning.last.id)?.group.target).toEqual(center(14, 25));
+    expect(returning.units.every(u => !returning.march.orders.get(u.id)?.afterPassage)).toBe(true);
+    expect(returning.units.every(u => returning.march.orders.get(u.id)!.goal.x <= 16000 - 300)).toBe(true);
+  });
+
   it('passes two opposing eight-person columns through the same two-tile corridor', () => {
     const sim = field();
     corridor(sim);

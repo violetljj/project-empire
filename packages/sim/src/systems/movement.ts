@@ -7,7 +7,7 @@ import { siegeApproach, inBuildingStrikeRange } from '../nav/building-approach.j
 import { MarchPlanner, planRoute, type MarchOrder } from '../nav/march.js';
 import type { NavGrid } from '../nav/nav-grid.js';
 import { DeploymentPlanner } from '../nav/deployment.js';
-import { ChokeTraffic } from '../nav/choke.js';
+import type { ChokeTraffic } from '../nav/choke.js';
 import { resolveContacts, restingPush } from '../nav/contact.js';
 import { recoverMotion, reachedMarchSlot, RecoveryFrame, toward, type Motion } from '../nav/motion-recovery.js';
 import { workApproach, workTargetId, type WorkCrews } from '../nav/work-approach.js';
@@ -183,6 +183,22 @@ export class MovementSystem {
     h.writeInt(order?.shared ? 1 : 0);
     h.writeInt(order?.group.attackMove ? 1 : 0);
     h.writeInt(order?.revision ?? -1);
+    if (order?.afterPassage) {
+      const { gate, order: next } = order.afterPassage;
+      h.writeString('afterPassage');
+      h.writeString(gate.key);
+      this.deployment.hashOrder(h, next);
+      h.writeInt(next.group.target.x);
+      h.writeInt(next.group.target.y);
+      h.writeInt(next.group.size);
+      h.writeInt(next.group.facing.x);
+      h.writeInt(next.group.facing.y);
+      h.writeInt(next.group.arrivalFacingMilliDeg ?? -1);
+      h.writeInt(next.goal.x);
+      h.writeInt(next.goal.y);
+      h.writeInt(next.shared ? 1 : 0);
+      h.writeInt(next.revision);
+    }
     h.writeInt(state?.revision ?? -1);
     h.writeInt(state?.engaged ? 1 : 0);
     h.writeInt(state?.lastTravel ?? -1);
@@ -346,7 +362,7 @@ export class MovementSystem {
       }
     }
     this.lastRadius = largestRadius;
-    this.traffic ??= new ChokeTraffic(ctx.nav);
+    this.traffic ??= ctx.march.traffic;
     for (const id of this.traffic.schedule(approachers)) {
       const held = agents.get(id)!;
       held.moving = false;
@@ -460,6 +476,11 @@ export class MovementSystem {
         e.waypoints.shift();
         state.escape = undefined;
         if (!e.waypoints.length && e.action === 'moving' && !state.engaged) {
+          const order = ctx.march.orders.get(id);
+          if (order?.afterPassage) {
+            ctx.march.continueMarch(e, order);
+            if (e.waypoints.length) continue;
+          }
           e.action = 'idle';
           e.attackMoveTarget = undefined;
           const facing = ctx.march.orders.get(id)?.group.arrivalFacingMilliDeg;
@@ -470,9 +491,10 @@ export class MovementSystem {
   }
 
   private prepare(ctx: MovementContext, e: SimEntity, state: Motion, p: TravelProfile, def: EntityDef, crews: WorkCrews): void {
-    const order = ctx.march.orders.get(e.id);
+    let order = ctx.march.orders.get(e.id);
     const chasing = e.attackMoveTarget !== undefined && e.targetEntityId !== undefined;
     if (order && !chasing && (e.action === 'moving' || state.engaged && e.attackMoveTarget)) {
+      if (order.afterPassage) order = ctx.march.continueMarch(e, order);
       if (order.revision !== ctx.nav.revision || state.engaged) {
         const head = e.waypoints[0];
         if (!head || state.engaged || (sweepChanged(ctx.nav, order.revision, e, head, p.radius) && !clearSweep(ctx.nav, e, head, p))) {
