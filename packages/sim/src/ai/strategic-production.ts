@@ -183,7 +183,7 @@ export class StrategicProduction {
       .filter(u => u.combat && !u.gatherer && !u.tags.includes('ship') && u.cost) : [];
     const leavesDefenders = !plan.advance || !emergencyRoster.length || emergencyRoster.some(u =>
       resourceKeys.every(k => budget.funds[k] >= plan.advance!.advanceCost[k] + 2 * u.cost![k]));
-    if (center && leavesDefenders && plan.advance && plan.ageReady && frame.workers.length >= plan.ageWorkers &&
+    if (center && leavesDefenders && !frame.campaign?.postponeAge && plan.advance && plan.ageReady && frame.workers.length >= plan.ageWorkers &&
       ![...this.production.values()].some(job => job.kind === 'age') && !this.governance.advancement.pending(frame, plan.advance) &&
       this.governance.advancement.start(frame, plan.advance, plan.branchId, center, !this.production.has(center.id)) === 'queue') {
       this.production.set(center.id, { kind: 'age', until: view.tick + plan.advance.advanceTicks, age: plan.advance.id, pop: 0 });

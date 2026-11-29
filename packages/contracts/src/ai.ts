@@ -35,6 +35,11 @@ export interface VisibleEntityView {
   turretUpgrade?: TurretUpgradeId;
   pendingTurretUpgrade?: TurretUpgradeId;
   stealthed?: boolean;
+  /** Current orders and weapon state of units owned by the viewing seat. */
+  workTargetId?: EntityId;
+  carryType?: ResourceType;
+  carryAmount?: number;
+  attackCooldownTicks?: number;
 }
 
 export interface AlliedFlareView {

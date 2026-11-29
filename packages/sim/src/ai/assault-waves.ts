@@ -43,7 +43,7 @@ export class AssaultWaves {
     sweep: (units: Unit[], sector: number, point: Vec2i) => boolean): Unit[] {
     const known = memory.campaignContacts.filter(e => !e.vacated);
     const nearest = (a: Unit, b: Unit) => sq(home, a) - sq(home, b) || a.id - b.id;
-    const objective = memory.campaignObjective ?? known.sort((a, b) =>
+    const objective = frame.campaign?.objective ?? memory.campaignObjective ?? known.sort((a, b) =>
       structurePriority(frame.enemyDefs.get(b.defId)) - structurePriority(frame.enemyDefs.get(a.defId)) || nearest(a, b))[0];
     this.objective = objective;
     if (!objective) {

@@ -6,6 +6,7 @@ import { expansionCenter, MilitaryOrders } from './macro-expansion.js';
 import { HarvestRoutes } from './harvest-routes.js';
 import { repairCountdownDefense } from './countdown-repair.js';
 import { HarvestAssignments, lumberCrew } from './harvest-assignments.js';
+import { HarvestRecovery } from './harvest-recovery.js';
 import { HarvestSafety, harvestTrip, inspectSources, safeGatherLeg, type Source } from './harvest-sites.js';
 
 const TYPES: readonly ResourceType[] = ['food', 'wood', 'gold', 'stone'];
@@ -15,6 +16,7 @@ const distance2 = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y)
 export class EconomyManager {
   private readonly militaryOrders = new MilitaryOrders();
   private readonly assignments = new HarvestAssignments();
+  private readonly recovery = new HarvestRecovery();
   private patches = new SpatialBuckets<Source>([]);
   private readonly repairTargets = new Map<number, number>();
   private readonly safety = new HarvestSafety();
@@ -322,5 +324,13 @@ export class EconomyManager {
     this.militaryOrders.observe(frame);
     const sources = this.sources(frame);
     this.assignments.assign(frame, demand, sources, this.patches, this.openings, this.minimumFoodCrew, this.safety, takeover);
+  }
+
+  observeRecovery(frame: AIFrame): boolean { return this.recovery.observe(frame); }
+
+  recover(frame: AIFrame): boolean {
+    this.sources(frame);
+    return this.recovery.recover(frame, worker => this.patches.near(worker, 20_000), (worker, source) =>
+      this.assignments.remember(worker, source, frame.view.tick));
   }
 }

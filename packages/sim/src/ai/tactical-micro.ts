@@ -10,6 +10,7 @@ import { attackableOnRaid, deployFieldParties, layFieldworks } from './civ-field
 import { WorkerShelter } from './worker-shelter.js';
 import { WallArchers } from './wall-archers.js';
 import { RamCrews } from './ram-crews.js';
+import { SquadSkirmish } from './squad-skirmish.js';
 import { treatyActive, TreatyMuster } from './treaty-muster.js';
 import type { Posture } from './strategic-posture.js';
 import type { ScoutMemory } from './scout-memory.js';
@@ -26,6 +27,7 @@ export class TacticalMicro extends UnitMicro {
   readonly fieldworks = layFieldworks;
   private readonly treaty = new TreatyMuster();
   private readonly combined = new CombinedArms();
+  private readonly squads = new SquadSkirmish();
   private readonly ramCrews = new RamCrews();
   private readonly shelter = new WorkerShelter();
   private readonly wallArchers = new WallArchers();
@@ -139,8 +141,17 @@ export class TacticalMicro extends UnitMicro {
     const fieldTroops = frame.army.filter(u => u.id !== scout?.id && !this.ramCrews.boarding(u.id) &&
       !frame.defs.get(u.defId)?.tags.includes('siege'));
     if (frame.rules.microDepth) this.combined.regroup(frame, fieldTroops, this.battleOrders(frame));
+    if (frame.campaign) this.squads.run(frame, fieldTroops, this.battleOrders(frame));
     this.skirmish(frame, fieldTroops);
     this.activateAbilities(frame, skills);
+    const screen = frame.campaign?.screen;
+    if (screen) {
+      const defenders = frame.army.filter(u => screen.ids.includes(u.id));
+      const enemies = spatial.near('enemies', screen.enemy, 7700);
+      this.combined.engage(frame, defenders, enemies, this.battleOrders(frame), true);
+      frame.budget.hold(screen.ids);
+      return;
+    }
     if (!invaders.length) return;
     const target = this.target(frame, home, invaders, false);
     if (target) {
@@ -185,7 +196,7 @@ export class TacticalMicro extends UnitMicro {
     const buildingRank = (e: Unit) => structurePriority(frame.enemyDefs.get(e.defId));
     const structures = targets.filter(e => frame.enemyDefs.get(e.defId)?.kind === 'building')
       .sort((a, b) => buildingRank(b) - buildingRank(a) || sq(a, battery) - sq(b, battery) || a.id - b.id);
-    const primary = memory.campaignObjective;
+    const primary = frame.campaign?.objective ?? memory.campaignObjective;
     if (primary && structures[0] && buildingRank(primary) >= buildingRank(structures[0])) {
       const index = structures.findIndex(e => e.id === primary.id);
       if (index > 0) structures.unshift(structures.splice(index, 1)[0]!);
@@ -264,7 +275,8 @@ export class TacticalMicro extends UnitMicro {
     if (!group.length) return;
     const from = center(group);
     // Small waves can deny exposed work, but cannot trade effectively under a fresh TC.
-    const objectiveFort = memory.campaignObjective ?? this.waves.objective;
+    const campaignTarget = frame.campaign?.objective ?? memory.campaignObjective;
+    const objectiveFort = campaignTarget ?? this.waves.objective;
     const outgunned = frame.rules.microDepth >= 2 && objectiveFort && !canStorm(frame, group, objectiveFort);
     const spatial = spatialFor(frame);
     const probe = frame.rules.microDepth > 0 && (raid || group.length < 6 || outgunned) && !spatial.any('army', from, 7500, u =>
@@ -279,7 +291,7 @@ export class TacticalMicro extends UnitMicro {
     if (target) {
       const strongpoint = nearest(from, targets.filter(e => frame.enemyDefs.get(e.defId)?.production?.canAdvanceAge)) ??
         nearest(from, targets.filter(e => frame.enemyDefs.get(e.defId)?.production?.trainableIds.length)) ??
-        targets.find(e => e.id === memory.campaignObjective?.id && frame.enemyDefs.get(e.defId)?.kind === 'building') ??
+        targets.find(e => e.id === campaignTarget?.id && frame.enemyDefs.get(e.defId)?.kind === 'building') ??
         nearest(from, targets.filter(e => structurePriority(frame.enemyDefs.get(e.defId)) >= 2));
       if (!raid && !probe && strongpoint && (group.length >= 10 || spatial.any('army', strongpoint, 9000, u =>
         !!frame.defs.get(u.defId)?.tags.includes('siege')))) {
@@ -352,7 +364,7 @@ export class TacticalMicro extends UnitMicro {
       return;
     }
     this.wallArchers.recallForAssault(frame, posture);
-    deployFieldParties(frame, memory, posture, this.battleOrders(frame));
+    if (!frame.campaign?.holdOffensive) deployFieldParties(frame, memory, posture, this.battleOrders(frame));
     const mobile = frame.army.filter(e => !frame.defs.get(e.defId)?.tags.includes('siege') && !this.ramCrews.boarding(e.id));
     const needEscorts = mobile.length < frame.army.length &&
       mobile.length <= 2 && memory.contacts.some(e => !e.vacated);
@@ -375,9 +387,19 @@ export class TacticalMicro extends UnitMicro {
       this.retreatUntil = -1;
       if (scout) this.protectScout(frame, memory, scout);
     }
-    const force = this.waves.muster(frame, memory, frame.army.filter(e => e.id !== scout?.id &&
-      !this.ramCrews.boarding(e.id)), home, this.battleOrders(frame), id => this.ramCrews.crewSize(id),
-      (group, sector, point) => this.move(frame, group, 'sweep-' + sector, point, true, 'line', 80));
+    const eligible = frame.army.filter(e => e.id !== scout?.id && !this.ramCrews.boarding(e.id));
+    const force = frame.campaign?.holdOffensive ? [] :
+      this.waves.muster(frame, memory, eligible, home, this.battleOrders(frame), id => this.ramCrews.crewSize(id),
+        (group, sector, point) => this.move(frame, group, 'sweep-' + sector, point, true, 'line', 80));
+    if (frame.campaign?.holdOffensive) {
+      const returning = eligible.filter(u => frame.budget.available(u.id) && sq(u, home) > 9000 ** 2 &&
+        (this.orders.get(u.id)?.march || this.orders.get(u.id)?.focus) && memory.safeLeg(u, home)).slice(0, 8);
+      if (returning.length) {
+        const from = center(returning);
+        const rally = away(frame, home, { x: 2 * home.x - from.x, y: 2 * home.y - from.y }, 3600);
+        if (memory.safeLeg(from, rally)) this.move(frame, returning, 'campaign-regroup', rally, false, 'box', 120);
+      }
+    }
     if (force.length) {
       let main = this.siegeColumn(frame, memory, force);
       if (posture !== 'defend' && (frame.rules.microDepth >= 2 || (frame.rules.microDepth && posture === 'raid')) &&

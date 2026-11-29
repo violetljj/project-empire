@@ -121,10 +121,15 @@ export class StrategicDirector extends StrategicProduction {
     const opening = openings[strategy];
     const treaty = (view.treatyRemainingTicks ?? 0) > 0;
     const rapid = acceleratedOpening(view);
-    const threat = treaty ? undefined : homeIncursion(frame);
+    const campaign = frame.campaign;
+    const threat = treaty ? undefined : campaign?.screen
+      ? campaign.priority === 'defend' ? campaign.screen.enemy : undefined
+      : homeIncursion(frame);
     const crisis = countdownStrategy(frame, memory, threat);
     if (crisis) return crisis;
-    const posture = treaty ? 'boom' : this.campaign.evaluate(frame, memory, strategy, threat);
+    const baseline = treaty ? 'boom' : this.campaign.evaluate(frame, memory, strategy, threat);
+    const posture: Posture = campaign?.priority === 'attack' && campaign.objective &&
+      frame.enemyDefs.get(campaign.objective.defId)?.gatherer ? 'raid' : baseline;
     const rank = AGE_ORDER.indexOf(view.age);
     // Riders can leave sight between a scout report and the next food delivery.
     // Retain a short defensive screen after verified pressure on our own economy.
@@ -310,9 +315,11 @@ export class StrategicDirector extends StrategicProduction {
     const nextCenter = rules.microDepth >= 2 && rank >= 2 && !threat ? expansionGoal(frame) : undefined;
     const demand = resourcePriorities(frame, opening.weights, [
       { cost: workers.length < workerGoal && workers[0] ? defs.get(workers[0].defId)?.cost : undefined, copies: 2, priority: 80 },
-      { cost: advancing ? undefined : nextAge?.advanceCost, priority: openingBank ? 110 : posture === 'boom' ? 95 : ageReady ? 68 : 38 },
+      { cost: advancing ? undefined : nextAge?.advanceCost, priority: openingBank ? 110 :
+        campaign?.postponeAge ? 55 : posture === 'boom' || campaign?.screen && campaign.priority === 'develop' ? 95 : ageReady ? 68 : 38 },
       { cost: screenYard?.cost ?? militaryBuilding?.cost, priority: screenYard ? 128 : posture === 'defend' ? 105 : 70 },
-      { cost: army.length < armyGoal ? desired?.cost : undefined, copies: posture === 'defend' || posture === 'raid' ? 4 : 2, priority: 82 },
+      { cost: army.length < armyGoal ? desired?.cost : undefined, copies: posture === 'defend' || posture === 'raid' ? 4 : 2,
+        priority: campaign?.priority === 'defend' ? 112 : campaign?.priority === 'attack' ? 102 : 82 },
       { cost: (frontierDefense ?? castle)?.cost, priority: threat ? 92 : 45 },
       { cost: civic?.def.cost, priority: posture === 'sacred' ? 83 : 40 },
       { cost: signatureCost ?? tech?.cost, priority: 52 },
