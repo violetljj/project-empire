@@ -23,6 +23,8 @@
 .observer-expand::before { content: '▸'; display: inline-block; margin-inline-end: 5px; transition: transform .15s var(--ease-out); }
 .observer-expand[aria-expanded="true"]::before { transform: rotate(90deg); }
 #observer-view { flex: 1; }
+#observer-bar #observer-takeover { width: 100%; margin-top: 5px; color: var(--gold-hi); }
+#observer-takeover:disabled { opacity: .6; cursor: default; }
 #observer-roster {
   display: grid; gap: 4px; max-height: min(38vh, 255px); margin-top: 7px;
   overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;

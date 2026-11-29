@@ -9,12 +9,14 @@ export interface ObserverControls {
   onSpeed(speed: number): void;
   onSeek(tick: number): void;
   onView(playerId: number): void;
+  onTakeover?(playerId: number): void;
   onExit(): void;
 }
 
 export interface ObserverBarState {
   visible: boolean;
   viewable: boolean;
+  takeoverAvailable?: boolean;
   replay?: { endTick: number; playing: boolean; speed: number };
 }
 
@@ -38,6 +40,7 @@ export class ObserverBar {
   private readonly roster: HTMLElement;
   private readonly teams: HTMLElement;
   private readonly viewer: HTMLSelectElement;
+  private readonly takeover: HTMLButtonElement;
   private readonly transport: HTMLElement;
   private readonly togglePlayback: HTMLButtonElement;
   private readonly speed: HTMLSelectElement;
@@ -52,6 +55,7 @@ export class ObserverBar {
   private lastRefresh = -Infinity;
   private latestSnapshot: RenderSnapshot | null = null;
   private state?: ObserverBarState;
+  private pendingView?: number;
 
   constructor(
     private readonly actions: ObserverControls,
@@ -66,6 +70,7 @@ export class ObserverBar {
         <button type="button" class="observer-expand" aria-controls="observer-roster" aria-expanded="true" title="展开或收起观战总览（F4）">观战总览</button>
         <select id="observer-view" aria-label="观战视角" hidden></select>
       </div>
+      <button id="observer-takeover" type="button" hidden disabled>御驾亲征 · 接管此国</button>
       <div id="observer-roster" aria-label="各势力强度与经济总览"></div>
       <div class="observer-teams" hidden></div>
       <div id="replay-controls" aria-label="录像回放控制" hidden>
@@ -84,6 +89,7 @@ export class ObserverBar {
     this.roster = this.root.querySelector('#observer-roster')!;
     this.teams = this.root.querySelector('.observer-teams')!;
     this.viewer = this.root.querySelector('#observer-view')!;
+    this.takeover = this.root.querySelector('#observer-takeover')!;
     this.transport = this.root.querySelector('#replay-controls')!;
     this.togglePlayback = this.root.querySelector('#replay-toggle')!;
     this.speed = this.root.querySelector('#replay-speed')!;
@@ -91,7 +97,10 @@ export class ObserverBar {
     this.time = this.root.querySelector('#replay-time')!;
 
     this.toggle.addEventListener('click', () => this.toggleRoster());
-    this.viewer.addEventListener('change', () => actions.onView(Number(this.viewer.value)));
+    this.viewer.addEventListener('change', () => this.selectView(Number(this.viewer.value)));
+    this.takeover.addEventListener('click', () => {
+      if (!this.takeover.disabled && this.latestSnapshot) actions.onTakeover?.(this.latestSnapshot.viewerPlayerId);
+    });
     this.togglePlayback.addEventListener('click', () => {
       if (this.state?.replay) actions.onPlay(!this.state.replay.playing);
     });
@@ -114,6 +123,13 @@ export class ObserverBar {
     });
     this.root.querySelector('#replay-exit')!.addEventListener('click', actions.onExit);
     window.addEventListener('keydown', event => this.replayHotkey(event), { capture: true });
+  }
+
+  private selectView(playerId: number): void {
+    if (this.pendingView === undefined && this.latestSnapshot?.viewerPlayerId === playerId) return;
+    this.pendingView = playerId;
+    this.takeover.disabled = true;
+    this.actions.onView(playerId);
   }
 
   private seekBySeconds(seconds: number): void {
@@ -173,12 +189,20 @@ export class ObserverBar {
         this.controlsKey = '';
       }
       this.latestSnapshot = null;
+      this.pendingView = undefined;
       this.state = undefined;
       return;
     }
     if (this.root.hidden) this.root.hidden = false;
     this.latestSnapshot = snapshot;
     this.state = state;
+    if (snapshot.viewerPlayerId === this.pendingView) this.pendingView = undefined;
+    this.takeover.hidden = !state.takeoverAvailable || !this.actions.onTakeover;
+    if (!this.takeover.hidden) {
+      const country = snapshot.players.find(player => player.playerId === snapshot.viewerPlayerId);
+      this.takeover.disabled = this.pendingView !== undefined || !country || country.defeated;
+      this.takeover.title = !country ? '先选择一个国家的视角' : country.defeated ? '该国已经灭亡' : '亲自指挥该国的军队与建设';
+    }
     const rosterKey = snapshot.players.map(player => `${player.playerId}/${player.civId}/${player.colorIndex}`).join(';');
     const rosterChanged = this.rosterKey !== rosterKey;
     if (rosterChanged) {
@@ -232,7 +256,7 @@ export class ObserverBar {
           ${RESOURCE_KEYS.map(key => `<span class="observer-res observer-${key}"><b>${RESOURCES[key]}</b> <span data-amount></span></span>`).join('')}
         </span>`;
       row.querySelector('.observer-name')!.textContent = `${player.playerId + 1} · ${name}`;
-      row.addEventListener('click', () => this.actions.onView(player.playerId));
+      row.addEventListener('click', () => this.selectView(player.playerId));
       this.roster.append(row);
       this.rows.set(player.playerId, {
         row,

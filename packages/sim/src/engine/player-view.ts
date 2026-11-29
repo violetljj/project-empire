@@ -3,7 +3,9 @@ import {
 } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
-import { alliedFlares, isHostile, isMutualAlly } from '../systems/diplomacy.js';
+import { diplomacyObservations, type DiplomacyObservation } from '../ai/diplomacy-agent.js';
+import { visibleAttackers } from '../systems/combat.js';
+import { alliedFlares, getStance, isHostile, isMutualAlly } from '../systems/diplomacy.js';
 import { createStealthQuery, tacticsObservation } from '../systems/tactics-m10b.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { SimEntity, SimPlayerView } from '../types.js';
@@ -175,7 +177,15 @@ class StaticResourceViews {
 
 const staticViews = new WeakMap<SimEngine, StaticResourceViews>();
 
-export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): SimPlayerView {
+export function campaignArmyCount(engine: SimEngine, playerId: PlayerId): number {
+  let count = 0;
+  for (const unit of engine.entities.roster.militaryUnits) {
+    if (unit.ownerId === playerId && unit.action !== 'dead' && unit.hp > 0) count++;
+  }
+  return count;
+}
+
+export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): SimPlayerView & DiplomacyObservation {
   const player = engine.players.get(playerId);
   if (!player) throw new Error(`Unknown playerId: ${playerId}`);
   const fogGrid = engine.fog.getPlayerGrid(playerId);
@@ -250,6 +260,15 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     visibleObjectives.push(item);
   }
 
+  const otherPlayers = [...engine.players.values()]
+    .filter(other => other.playerId !== playerId && other.playerId !== GAIA_PLAYER_ID)
+    .sort((a, b) => a.playerId - b.playerId)
+    .map(other => ({
+      playerId: other.playerId, civId: other.civId, team: other.team, age: other.age,
+      score: other.score, defeated: other.defeated,
+      ourStance: getStance(player, other.playerId), theirStance: getStance(other, playerId),
+    }));
+
   return {
     tick: engine.tick,
     playerId,
@@ -272,6 +291,16 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     mapWidth: engine.map.width,
     mapHeight: engine.map.height,
     ownEntities,
+    ...(player.campaignDirective && {
+      campaignDirective: { ...player.campaignDirective },
+      campaignArmyCount: campaignArmyCount(engine, playerId),
+    }),
+    militaryDelegated: player.isAI || (!!player.autopilotEnabled && player.autopilotMode !== 'economy'),
+    diplomacyLocked: state.diplomacyLocked,
+    otherPlayers,
+    ...(!state.diplomacyLocked && otherPlayers.length >= 2 && {
+      [diplomacyObservations]: { ownScore: player.score, visibleAttackers: visibleAttackers(player, engine.tick) },
+    }),
     alliedPlayerIds: [...engine.players.values()]
       .filter(other => other.playerId !== playerId && !other.defeated && isMutualAlly(player, other))
       .map(other => other.playerId)

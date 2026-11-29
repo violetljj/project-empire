@@ -98,6 +98,18 @@ export function computeStateHash(engine: SimEngine, state: EngineState, visit?: 
     h.writeInt(p.autopilotEnabled ? 1 : 0);
     h.writeString(p.autopilotDifficulty ?? '');
     h.writeString(p.autopilotMode ?? 'full');
+    const directive = p.campaignDirective;
+    if (directive) {
+      h.writeString('campaign_directive');
+      h.writeString(directive.kind);
+      h.writeInt(directive.x);
+      h.writeInt(directive.y);
+      h.writeInt(directive.radiusTiles);
+      h.writeInt(directive.retreatLossPct);
+      h.writeInt(directive.avoidCastles ? 1 : 0);
+      h.writeInt(directive.issuedTick);
+      h.writeInt(directive.initialArmyCount);
+    }
     h.writeInt(p.civKillCounter ?? 0);
     if (p.civKillProgress?.size) {
       for (const id of [...p.civKillProgress.keys()].sort()) {
@@ -674,6 +686,9 @@ export function finishRenderFrame(frame: RenderFrame, entities: EntityRenderStat
     autopilotDifficulty: p.autopilotDifficulty,
     autopilotMode: p.autopilotMode ?? 'full',
     autopilotStatus: p.autopilotStatus,
+    ...((observer || p.playerId === viewerPlayerId) && p.campaignDirective && {
+      campaignDirective: { ...p.campaignDirective },
+    }),
     activeCivBuff: p.civAttackBuffTicks && p.civBuffLabel ?
       { label: p.civBuffLabel, remainingTicks: p.civAttackBuffTicks } : undefined,
     prestige: p.prestige ?? 0,
@@ -714,6 +729,7 @@ export function finishRenderFrame(frame: RenderFrame, entities: EntityRenderStat
     debugFlags: { ...state.flags },
     marketPrices: { ...effectiveMarketPrices(engine, state, viewer) },
     victoryCountdown: state.victoryCountdown && { ...state.victoryCountdown },
+    ...(state.analytics && { historicalLandmarks: [...state.analytics.landmarks] }),
     ...state.seasons?.snapshot(),
     ...(state.replayRules.treatyMinutes ? { treatyRemainingTicks: state.treatyRemainingTicks } : {}),
     events,

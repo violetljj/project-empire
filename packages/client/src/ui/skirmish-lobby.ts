@@ -5,7 +5,10 @@ import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
 import type { MatchFormat } from '../worker/roster-builder.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
 import { bindClassicMatchRules, renderClassicMatchRules } from './classic-match-rules.js';
-import { LobbyRoster, MAP_SIZES, MATCH_FORMAT_LABELS, renderDeployment, SKIRMISH_STORAGE_KEY, type SkirmishLaunchConfig } from './lobby-roster.js';
+import {
+  applySandboxPreset, LobbyRoster, MAP_SIZES, MATCH_FORMAT_LABELS, MIDGAME_TICKS,
+  renderDeployment, SANDBOX_PRESETS, SKIRMISH_STORAGE_KEY, type SandboxPresetId, type SkirmishLaunchConfig,
+} from './lobby-roster.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 import type { MapPreview } from './map-preview.js';
 import './skirmish-lobby.css';
@@ -217,6 +220,11 @@ export class SkirmishLobbyModal {
             <div class="lobby-scroll-shell">
             <div class="lobby-scroll lobby-order-fields" tabindex="0" role="region" aria-labelledby="lobby-orders-heading">
               <h3 id="lobby-orders-heading" class="lobby-visually-hidden">对局设置</h3>
+              <fieldset class="lobby-field"><legend>沙盘剧本预设</legend>
+                <div class="lobby-director-presets">${Object.entries(SANDBOX_PRESETS).map(([id, preset]) =>
+                  `<button type="button" class="lobby-opt-btn" data-sandbox-preset="${id}"
+                    data-tip-title="${preset.label}" data-tip="${preset.detail}">${preset.label}<small>${preset.cue}</small></button>`).join('')}</div>
+              </fieldset>
               <h4 class="lobby-step"><i>1</i>对局形式</h4>
               <div class="lobby-row-inline">
                 <label class="lobby-field">对战规模
@@ -263,6 +271,10 @@ export class SkirmishLobbyModal {
               <details class="lobby-advanced">
                 <summary><span>进阶规则</span><small>起始时代 · 资源 · 迷雾 · 停战 · 四季</small></summary>
                 ${renderClassicMatchRules()}
+                <fieldset class="lobby-field lobby-director-rules"><legend class="lobby-visually-hidden">开局方式</legend>
+                  <label class="lobby-toggle"><input type="checkbox" id="lobby-observer-start"> 开局入席观战</label>
+                  <label class="lobby-toggle"><input type="checkbox" id="lobby-fast-forward"> 快进 4 分钟</label>
+                </fieldset>
               </details>
               <div class="lobby-scroll-end" aria-hidden="true"></div>
             </div>
@@ -270,7 +282,7 @@ export class SkirmishLobbyModal {
             </div>
             <footer class="lobby-launch">
               <p class="lobby-help" id="lobby-roster-error" role="status" hidden>请至少安排两支不同的队伍。</p>
-              <button type="button" id="lobby-launch-btn" class="lobby-launch-btn">${hudIcon('lobbyBar')}<span>开始对局</span></button>
+              <button type="button" id="lobby-launch-btn" class="lobby-launch-btn">${hudIcon('lobbyBar')}<span data-launch-label>开始对局</span></button>
             </footer>
           </section>
         </div>
@@ -363,6 +375,17 @@ export class SkirmishLobbyModal {
       this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));
     };
     bindClassicMatchRules(this.root, this.config);
+    const fastForward = this.root.querySelector<HTMLInputElement>('#lobby-fast-forward')!;
+    fastForward.checked = !!this.config.fastForwardTicks;
+    fastForward.addEventListener('change', () => { this.config.fastForwardTicks = fastForward.checked ? MIDGAME_TICKS : 0; });
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-sandbox-preset]')) {
+      button.addEventListener('click', () => {
+        const preset = button.dataset.sandboxPreset as SandboxPresetId;
+        this.config = applySandboxPreset(this.config, preset);
+        this.render();
+        this.root.querySelector<HTMLButtonElement>(`[data-sandbox-preset="${preset}"]`)!.focus({ preventScroll: true });
+      });
+    }
     const roster = new LobbyRoster(this.root, this.registry, this.config, () => {
       this.markSelection('[data-civ]', this.root.querySelector(`[data-civ="${this.config.playerCivId}"]`));
       updateDossier();

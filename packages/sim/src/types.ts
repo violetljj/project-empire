@@ -3,6 +3,7 @@ import type {
   AgeId,
   ArchStyleId,
   AutopilotMode,
+  CampaignDirective,
   CombatStance,
   DiplomaticStance,
   EntityActionState,
@@ -28,6 +29,9 @@ import type {
 /** Simulation projections for fields absent from the shared AI interface. */
 export interface SimPlayerView extends PlayerView {
   seasonProgress?: number;
+  /** Includes garrisoned troops and ships when measuring directive casualties. */
+  campaignArmyCount?: number;
+  militaryDelegated?: boolean;
   ownEntities: readonly SimVisibleEntityView[];
   visibleEnemies: readonly SimVisibleEntityView[];
 }
@@ -199,6 +203,7 @@ export interface SimPlayerState {
   autopilotDifficulty?: AIDifficulty;
   autopilotMode?: AutopilotMode;
   autopilotStatus?: string;
+  campaignDirective?: CampaignDirective;
   civKillCounter?: number;
   civKillProgress?: Map<string, number>;
   civAttackBuffTicks?: number;

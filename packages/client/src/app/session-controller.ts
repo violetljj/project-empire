@@ -105,6 +105,7 @@ export class SessionController {
     },
     onSeek: tick => this.seek(tick),
     onView: playerId => postToWorker({ type: 'set_viewer', playerId }),
+    onTakeover: playerId => this.takeoverSeat(playerId),
     onExit: () => this.openHome(),
   }, registry);
   private readonly audio = new SnapshotAudio(sound);
@@ -129,18 +130,18 @@ export class SessionController {
     onReturnToSkirmish: () => this.startMatch(this.currentMatchConfig),
     onGrantResources: (amount) => {
       const resources = { food: amount, wood: amount, gold: amount, stone: amount };
-      sendCommand({ type: 'debug_grant_resources', playerId: 0, resources });
+      sendCommand({ type: 'debug_grant_resources', playerId: game.localPlayerId, resources });
       showToast(`神模式：已注入 +${amount} 全资源`);
     },
     onSetAge: (age) => {
-      sendCommand({ type: 'debug_set_age', playerId: 0, age });
+      sendCommand({ type: 'debug_set_age', playerId: game.localPlayerId, age });
       showToast(`神模式：已切换时代至【${registry.ages.get(age)?.displayName ?? age}】`);
     },
-    onSetFlags: partial => sendCommand({ type: 'debug_set_flags', playerId: 0, ...partial }),
+    onSetFlags: partial => sendCommand({ type: 'debug_set_flags', playerId: game.localPlayerId, ...partial }),
     onKillSelected: () => {
       const ids = Array.from(game.selectedIds);
       if (ids.length === 0) return;
-      sendCommand({ type: 'debug_kill_entities', playerId: 0, entityIds: ids });
+      sendCommand({ type: 'debug_kill_entities', playerId: game.localPlayerId, entityIds: ids });
       game.selectedIds.clear();
       updateHud();
     },
@@ -375,13 +376,21 @@ export class SessionController {
     if (entry.kind === 'replay' && !this.homeRequested) this.playback = { endTick: entry.finalTick, speed: 1 };
   }
 
+  takeoverSeat(playerId: number): void {
+    const snapshot = game.latestSnapshot;
+    if (!snapshot || snapshot.viewerPlayerId !== playerId || game.multiplayer || this.playback || game.matchEnded) return;
+    if (snapshot.players.some(p => p.playerId === playerId && !p.defeated)) postToWorker({ type: 'takeover_seat', playerId });
+  }
+
   private syncObserver(): void {
     const snapshot = game.latestSnapshot;
-    const autopilot = snapshot?.players.some(p => p.playerId === game.localPlayerId && p.autopilotEnabled);
-    const visible = !!snapshot && !game.multiplayer && !this.atHome && (game.readOnly || !!autopilot);
+    const local = snapshot?.players.find(p => p.playerId === game.localPlayerId);
+    const viewable = game.readOnly || !!local?.autopilotEnabled || !!local?.defeated;
+    const visible = !!snapshot && !game.multiplayer && !this.atHome && viewable;
     this.observer.sync(snapshot, {
       visible,
-      viewable: game.readOnly || !!autopilot,
+      viewable,
+      takeoverAvailable: visible && !this.playback && !game.matchEnded,
       replay: this.playback && { ...this.playback, playing: this.currentSpeed > 0 },
     });
     this.scoreboard.setSuppressed(visible);
@@ -450,7 +459,8 @@ export class SessionController {
     }
     this.resetSession();
     const isPlayback = initMsg.type === 'init_replay' && !initMsg.resume;
-    game.readOnly = isPlayback || this.scenarioId === 'ai_watch';
+    game.readOnly = isPlayback || (initMsg.type === 'init_scenario' && initMsg.scenarioId === 'ai_watch') ||
+      (initMsg.type === 'init' && initMsg.observerStart === true);
     game.matchEnded = isPlayback;
     document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = game.readOnly;
     this.diplomacyLocked = (initMsg.type === 'init' ? initMsg.diplomacyLocked
@@ -480,15 +490,27 @@ export class SessionController {
       return;
     }
     worker.onerror = event => { if (worker === game.worker) fail(event.message); };
+    // A later delta may replace the handoff packet before the next animation frame.
+    let confirmedSeat: number | undefined;
     const frames = this.snapshotFrames = new SnapshotFrames((msg, rebuild, changes) => {
       if (worker !== game.worker) return;
+      const tookControl = confirmedSeat !== undefined && confirmedSeat === msg.snapshot.viewerPlayerId;
+      if (tookControl) {
+        game.takeoverSeat(msg.snapshot.viewerPlayerId);
+        confirmedSeat = undefined;
+        resetBattlefieldInput();
+        this.underAttack.reset();
+        this.advisor.reset();
+        resetHudForSession();
+        document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = false;
+      }
       this.muteSnapshot = rebuild || !!msg.discontinuity;
-      if (rebuild || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
+      if ((rebuild && !tookControl) || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
         this.rebuildObserverView(msg.snapshot);
       }
       if (this.battlefieldAudible()) this.audio.update(msg.snapshot, game.latestSnapshot, game.world?.cameraRig.camera);
       else this.audio.observeMuted(msg.snapshot.tick);
-      if (!game.readOnly && !msg.discontinuity) playSnapshotEvents(msg.snapshot, game.latestSnapshot);
+      if (!game.readOnly && !msg.discontinuity && !tookControl) playSnapshotEvents(msg.snapshot, game.latestSnapshot);
       game.latestSnapshot = msg.snapshot;
       this.techTreeModal.sync(msg.snapshot);
       game.world?.syncSnapshot(msg.snapshot, game.selectedIds, changes);
@@ -502,6 +524,10 @@ export class SessionController {
       this.scoreboard.sync(msg.snapshot);
       this.production.sync(msg.snapshot);
       updateHud();
+      if (tookControl) {
+        const country = msg.snapshot.players.find(p => p.playerId === game.localPlayerId)!;
+        showToast(`御驾亲征 · 已接管${registry.civilizations.get(country.civId)?.displayName ?? country.name}`, 'success');
+      }
     }, sequence => worker.postMessage({ type: 'snapshot_consumed', sequence } satisfies ClientToWorkerMsg));
     worker.onmessage = ({ data: msg }: MessageEvent<WorkerToClientMsg>) => {
       if (worker !== game.worker) return;
@@ -517,8 +543,26 @@ export class SessionController {
         case 'restore_progress':
           showRestoreProgress(this.curtain, msg.done, msg.total);
           break;
+        case 'fast_forward_progress': {
+          const progress = Math.round(msg.done / msg.total * 100);
+          const overall = 33 + Math.round(.34 * progress);
+          const status = `沙盘推演中 · ${progress}%`;
+          const root = this.curtain.root;
+          if (root.hidden) updateBootProgress(overall, status);
+          else {
+            root.querySelector('.lc-stage')!.textContent = status;
+            root.querySelector('.lc-percent')!.textContent = `总进度 ${overall}%`;
+            root.querySelector('.lc-track')!.setAttribute('aria-valuenow', String(overall));
+            root.querySelector<HTMLElement>('.lc-track i')!.style.transform = `scaleX(${overall / 100})`;
+          }
+          break;
+        }
         case 'ready': {
           if (msg.legacyContentPack) setSessionContent(msg.legacyContentPack);
+          if (initMsg.type === 'init_replay' && initMsg.resume && msg.snapshot.viewerPlayerId === -1) {
+            game.readOnly = true;
+            document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = true;
+          }
           frames.baseline = msg.snapshot.entities;
           curtain?.rendering(msg.map, msg.snapshot, game.localPlayerId);
           const styles = new Set<ArchStyleId>();
@@ -551,6 +595,7 @@ export class SessionController {
           break;
         }
         case 'snapshot':
+          if (msg.takenOverSeat !== undefined) confirmedSeat = msg.takenOverSeat;
           return frames.receive(msg);
         case 'replay':
           return this.recordings.receive(msg.replay, msg.requestId);
@@ -661,7 +706,7 @@ export class SessionController {
       for (const entity of snapshot.entities) if (previousView.selected.has(entity.id)) game.selectedIds.add(entity.id);
       world.cameraRig.focusOnTile(previousView.x, previousView.z);
     } else {
-      if (openingSelection) game.selectedIds.add(openingSelection.id);
+      if (openingSelection && !game.readOnly) game.selectedIds.add(openingSelection.id);
       world.cameraRig.focusOnTile(focus ? focus.x / MILLI_TILE : map.width / 2, focus ? focus.y / MILLI_TILE : map.height / 2);
     }
     if (restore) restoreArchiveView(restore, snapshot, msg.garrisonedUnitIds);

@@ -4,12 +4,14 @@ import {
   AgeIdSchema,
   ArchStyleIdSchema,
   AutopilotModeSchema,
+  CampaignDirectiveSchema,
   CombatStanceSchema,
   DiplomaticStanceSchema,
   EntityActionStateSchema,
   EntityKindSchema,
   FogState,
   FormationTypeSchema,
+  HistoricalLandmarkSchema,
   ResourceBundleSchema,
   ResourceTypeSchema,
   SeasonIdSchema,
@@ -152,6 +154,7 @@ export const PlayerHudStateSchema = z.object({
   prosperityScore: z.number().int().min(0).optional(),
   prosperityTier: z.number().int().min(0).max(3).optional(),
   powerRating: PlayerPowerBreakdownSchema.optional(),
+  campaignDirective: CampaignDirectiveSchema.optional(),
 });
 export type PlayerHudState = z.infer<typeof PlayerHudStateSchema>;
 
@@ -361,10 +364,23 @@ export const PlayerMatchSummarySchema = z.object({
 });
 export type PlayerMatchSummary = z.infer<typeof PlayerMatchSummarySchema>;
 
+export const ChronicleEntrySchema = z.object({
+  tick: z.number().int().min(0),
+  kind: z.enum(['age', 'diplomacy', 'tribute', 'battle', 'raid', 'landmark', 'wonder', 'defeat', 'season', 'edict']),
+  playerIds: z.array(z.number().int()),
+  title: z.string(),
+  detail: z.string(),
+  x: z.number().int().optional(),
+  y: z.number().int().optional(),
+});
+export type ChronicleEntry = z.infer<typeof ChronicleEntrySchema>;
+
 export const MatchAnalyticsSchema = z.object({
   finalTick: z.number().int().min(0),
   sampleIntervalTicks: z.number().int().positive(),
   players: z.array(PlayerMatchSummarySchema),
+  chronicle: z.array(ChronicleEntrySchema).optional(),
+  historicalLandmarks: z.array(HistoricalLandmarkSchema).optional(),
 });
 export type MatchAnalytics = z.infer<typeof MatchAnalyticsSchema>;
 
@@ -394,6 +410,7 @@ export const RenderSnapshotSchema = z.object({
   seasonProgress: z.number().min(0).max(1).optional(),
   waterFrozen: z.boolean().optional(),
   treatyRemainingTicks: z.number().int().min(0).optional(),
+  historicalLandmarks: z.array(HistoricalLandmarkSchema).optional(),
 }).refine(snapshot => snapshot.fogGrid.length === snapshot.mapWidth * snapshot.mapHeight, {
   path: ['fogGrid'],
   message: 'Expected one fog cell per map tile',

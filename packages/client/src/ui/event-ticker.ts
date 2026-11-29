@@ -1,4 +1,4 @@
-import { FogState, MILLI_TILE, type FlareIntent, type RenderSnapshot, type SimEvent, type VictoryCountdown } from '@empire/contracts';
+import { FogState, MILLI_TILE, SIM_TPS, type FlareIntent, type RenderSnapshot, type SimEvent, type VictoryCountdown } from '@empire/contracts';
 import { game, registry, sound } from '../app/game-state.js';
 import { RESOURCE_ZH } from '../app/entity-presentation.js';
 import { signalLabels } from './flare-wheel.js';
@@ -19,12 +19,19 @@ type Report = {
 const flareTones: Record<FlareIntent, Report['tone']> = {
   attack: 'combat', defend: 'combat', resources: 'economy', ping: 'diplomacy',
 };
+type Tribute = Extract<SimEvent, { type: 'tribute_sent' }>;
+
+function realmName(id: number, snapshot: RenderSnapshot): string {
+  const player = snapshot.players.find(p => p.playerId === id);
+  return id === snapshot.viewerPlayerId ? '我方' : (player && registry.civilizations.get(player.civId)?.displayName) ?? `势力 ${id + 1}`;
+}
+
+function tributeText(event: Tribute, snapshot: RenderSnapshot, total: number): string {
+  return `${realmName(event.fromPlayerId, snapshot)}向${realmName(event.toPlayerId, snapshot)}进贡 · 实收 ${total} ${RESOURCE_ZH[event.resource]}`;
+}
 
 function describe(event: SimEvent, snapshot: RenderSnapshot): Report | undefined {
-  const realm = (id: number) => {
-    const player = snapshot.players.find(p => p.playerId === id);
-    return id === snapshot.viewerPlayerId ? '我方' : (player && registry.civilizations.get(player.civId)?.displayName) ?? `势力 ${id + 1}`;
-  };
+  const realm = (id: number) => realmName(id, snapshot);
   const visible = ({ x, y }: Place) =>
     snapshot.fogGrid[Math.floor(y / MILLI_TILE) * snapshot.mapWidth + Math.floor(x / MILLI_TILE)] === FogState.VISIBLE;
   switch (event.type) {
@@ -52,11 +59,14 @@ function describe(event: SimEvent, snapshot: RenderSnapshot): Report | undefined
     case 'age_advanced':
       return { tone: 'milestone', text: `${realm(event.playerId)}进入${registry.ages.get(event.newAge)?.displayName ?? event.newAge}` };
     case 'diplomacy_changed': {
-      const stance = { ally: '同盟', neutral: '中立', enemy: '敌对' }[event.stance];
-      return { tone: 'diplomacy', text: `${realm(event.playerId)}对${realm(event.targetPlayerId)}的立场转为${stance}` };
+      const { playerId, targetPlayerId, stance } = event;
+      const from = realm(playerId), to = realm(targetPlayerId);
+      const reciprocal = snapshot.players.find(player => player.playerId === targetPlayerId)?.diplomacy?.[playerId] === stance;
+      const text = stance === 'ally' ? (reciprocal ? `${from}与${to}缔结同盟` : `${from}向${to}提议结盟`) :
+        stance === 'neutral' ? (reciprocal ? `${from}与${to}达成停战` : `${from}对${to}宣布停战`) :
+          `${from}向${to}宣战`;
+      return { tone: 'diplomacy', text };
     }
-    case 'tribute_sent':
-      return { tone: 'economy', text: `${realm(event.toPlayerId)}收到${realm(event.fromPlayerId)}进贡的 ${event.netAmount} ${RESOURCE_ZH[event.resource]}` };
     case 'unit_converted': {
       const involved = event.oldOwnerId === snapshot.viewerPlayerId || event.newOwnerId === snapshot.viewerPlayerId;
       if (!involved && !visible(event)) return;
@@ -92,6 +102,8 @@ function describe(event: SimEvent, snapshot: RenderSnapshot): Report | undefined
 export class EventTicker {
   private previous?: RenderSnapshot;
   private rows: { element: HTMLElement; timeout: number }[] = [];
+  private readonly diplomacyTicks = new Map<string, number>();
+  private readonly tributeRows = new Map<string, { tick: number; total: number; copy: HTMLElement }>();
   private cameraFrame = 0;
   private readonly list = document.createElement('div');
   private readonly toggle = document.createElement('button');
@@ -135,12 +147,46 @@ export class EventTicker {
     }
     this.previous = snapshot;
     for (const event of snapshot.events) {
+      if (event.type === 'tribute_sent') {
+        this.tribute(event, snapshot);
+        continue;
+      }
+      if (event.type === 'diplomacy_changed') {
+        const { playerId, targetPlayerId, tick, stance } = event;
+        const reciprocal = stance !== 'enemy' &&
+          snapshot.players.find(player => player.playerId === targetPlayerId)?.diplomacy?.[playerId] === stance;
+        const pair = reciprocal ? [Math.min(playerId, targetPlayerId), Math.max(playerId, targetPlayerId)] : [playerId, targetPlayerId];
+        const key = `${pair.join('/')}/${stance}`;
+        if (this.diplomacyTicks.get(key) === tick) continue;
+        this.diplomacyTicks.set(key, tick);
+        if (this.audible(playerId, targetPlayerId, snapshot)) sound.playDiplomacyHorn(stance);
+      }
       const report = describe(event, snapshot);
       if (report) this.add(report);
     }
   }
 
-  private add({ tone, text, place, locationLabel, flare }: Report): void {
+  private audible(from: number, to: number, snapshot: RenderSnapshot): boolean {
+    const viewer = snapshot.viewerPlayerId;
+    // Local diplomacy controls already acknowledge manually issued orders.
+    return viewer < 0 || to === viewer || from === viewer &&
+      snapshot.players.some(player => player.playerId === viewer && player.autopilotEnabled);
+  }
+
+  private tribute(event: Tribute, snapshot: RenderSnapshot): void {
+    const key = `${event.fromPlayerId}/${event.toPlayerId}/${event.resource}`;
+    const previous = this.tributeRows.get(key);
+    if (previous?.copy.parentElement?.parentElement === this.list && event.tick - previous.tick < 5 * SIM_TPS) {
+      previous.total += event.netAmount;
+      previous.copy.textContent = tributeText(event, snapshot, previous.total);
+      return;
+    }
+    if (this.audible(event.fromPlayerId, event.toPlayerId, snapshot)) sound.playTributeCoins();
+    const copy = this.add({ tone: 'economy', text: tributeText(event, snapshot, event.netAmount) });
+    this.tributeRows.set(key, { tick: event.tick, total: event.netAmount, copy });
+  }
+
+  private add({ tone, text, place, locationLabel, flare }: Report): HTMLElement {
     const element = document.createElement(place ? 'button' : 'div');
     element.className = 'battle-report live';
     element.dataset.tone = tone;
@@ -171,6 +217,7 @@ export class EventTicker {
       oldest.element.remove();
     }
     this.updateToggle();
+    return copy;
   }
 
   private focus(x: number, z: number): void {
@@ -201,6 +248,8 @@ export class EventTicker {
     cancelAnimationFrame(this.cameraFrame);
     for (const row of this.rows) window.clearTimeout(row.timeout);
     this.previous = undefined;
+    this.diplomacyTicks.clear();
+    this.tributeRows.clear();
     this.rows = [];
     this.list.replaceChildren();
     this.container.classList.remove('history-open');

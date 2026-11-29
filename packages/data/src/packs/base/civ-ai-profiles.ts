@@ -4,6 +4,7 @@ import type { CivAIProfile } from '@empire/contracts';
 export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   aegis_kingdom: {
     playstyleName: '修会田庄与重骑突击', powerSpikeAge: 'castle',
+    diplomacyPersonality: 'guardian',
     aggression: 45, boomBias: 68, tradeBias: 25, fortifyBias: 50, forwardBuildBias: 20,
     raidHarassWeight: 30, uniqueBuildingTargetCount: 1,
     ageUpFocus: { feudal: 'economy', castle: 'military', imperial: 'military' },
@@ -13,6 +14,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   steppe_khanate: {
     playstyleName: '双牧栏轮转弓骑', powerSpikeAge: 'feudal',
+    diplomacyPersonality: 'opportunist',
     aggression: 81, boomBias: 45, tradeBias: 25, fortifyBias: 25, forwardBuildBias: 20,
     raidHarassWeight: 100, uniqueBuildingTargetCount: 2,
     ageUpFocus: { feudal: 'military', castle: 'military', imperial: 'military' },
@@ -22,6 +24,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   xuanyao_dynasty: {
     playstyleName: '百业观星与连弩齐射', powerSpikeAge: 'castle',
+    diplomacyPersonality: 'balancer',
     aggression: 45, boomBias: 79, tradeBias: 25, fortifyBias: 40, forwardBuildBias: 20,
     raidHarassWeight: 30, uniqueBuildingTargetCount: 1,
     ageUpFocus: { feudal: 'economy', castle: 'economy', imperial: 'military' },
@@ -31,6 +34,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   crescent_sultanate: {
     playstyleName: '巴扎商路与驼骑护航', powerSpikeAge: 'castle',
+    diplomacyPersonality: 'mercantile',
     aggression: 30, boomBias: 70, tradeBias: 98, fortifyBias: 40, forwardBuildBias: 20,
     raidHarassWeight: 30, uniqueBuildingTargetCount: 1,
     ageUpFocus: { feudal: 'economy', castle: 'economy', imperial: 'military' },
@@ -40,6 +44,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   frostwolf_jarldom: {
     playstyleName: '长厅集结与步兵前营', powerSpikeAge: 'feudal',
+    diplomacyPersonality: 'vengeful',
     aggression: 76, boomBias: 45, tradeBias: 25, fortifyBias: 25, forwardBuildBias: 94,
     raidHarassWeight: 70, uniqueBuildingTargetCount: 1,
     ageUpFocus: { feudal: 'military', castle: 'military', imperial: 'military' },
@@ -49,6 +54,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   aurelian_empire: {
     playstyleName: '蓄水池城防与反制军', powerSpikeAge: 'castle',
+    diplomacyPersonality: 'guardian',
     aggression: 35, boomBias: 71, tradeBias: 25, fortifyBias: 68, forwardBuildBias: 20,
     raidHarassWeight: 30, uniqueBuildingTargetCount: 4,
     ageUpFocus: { feudal: 'economy', castle: 'economy', imperial: 'military' },
@@ -58,6 +64,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   solaris_dominion: {
     playstyleName: '鹰探豹袭与僧侣控图', powerSpikeAge: 'feudal',
+    diplomacyPersonality: 'ambitious',
     aggression: 59, boomBias: 45, tradeBias: 25, fortifyBias: 40, forwardBuildBias: 20,
     raidHarassWeight: 54, uniqueBuildingTargetCount: 1,
     ageUpFocus: { feudal: 'economy', castle: 'military', imperial: 'military' },
@@ -67,6 +74,7 @@ export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {
   },
   ironforge_guild: {
     playstyleName: '矿区高炉与炮列推进', powerSpikeAge: 'castle',
+    diplomacyPersonality: 'balancer',
     aggression: 36, boomBias: 67, tradeBias: 25, fortifyBias: 68, forwardBuildBias: 20,
     raidHarassWeight: 30, uniqueBuildingTargetCount: 1,
     ageUpFocus: { feudal: 'economy', castle: 'military', imperial: 'military' },

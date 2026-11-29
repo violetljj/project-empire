@@ -58,6 +58,47 @@
 .postmatch-chart-tip span { display: flex; justify-content: space-between; gap: 10px; padding-inline-start: 5px; border-inline-start: 2px solid var(--seat-color); }
 #postmatch-series-legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 18px; padding-block: 10px 14px; font-size: 12px; }
 #postmatch-series-legend .faction-label { display: inline-flex; align-items: center; gap: 6px; }
+.chronicle-scroll {
+  max-width: 690px; margin: 16px auto 10px; padding: 0 16px;
+  border: 1px solid rgb(var(--gold-rgb) / .27); border-radius: var(--radius-m);
+  background: radial-gradient(ellipse at top, rgb(var(--gold-rgb) / .12), transparent 75%), var(--folio-tile);
+  box-shadow: var(--folio-inset);
+}
+.chronicle-toolbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 10px 0;
+  border-bottom: 1px solid var(--line); color: var(--ivory-dim); font: 12px/1.35 var(--font-sans);
+}
+.chronicle-toolbar select {
+  max-width: 100%; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius-s);
+  color: var(--ivory); background: var(--base-2); font: inherit;
+}
+.chronicle-toolbar small { margin-inline-start: auto; color: var(--slate); font-variant-numeric: tabular-nums; }
+#postmatch-chronicle-entries { margin: 0; padding: 0; list-style: none; }
+.chronicle-entry { display: grid; grid-template-columns: max-content minmax(0, 1fr); --chronicle-ink: var(--gold-hi); }
+.chronicle-entry:is([data-kind="battle"], [data-kind="landmark"], [data-kind="defeat"]) { --chronicle-ink: #edac94; }
+.chronicle-entry:is([data-kind="diplomacy"], [data-kind="season"]) { --chronicle-ink: #b5d6d2; }
+.chronicle-entry:is([data-kind="tribute"], [data-kind="raid"]) { --chronicle-ink: #d6c294; }
+.chronicle-meta {
+  display: grid; align-content: start; justify-items: start; gap: 6px;
+  min-width: 6.7rem; padding: 12px 12px 10px 0; color: var(--chronicle-ink);
+}
+.chronicle-meta time { font: 600 14px/1.25 var(--figures); font-variant-numeric: tabular-nums; }
+.chronicle-badge {
+  padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--radius-s);
+  font: 11px/1.35 var(--font-sans);
+}
+.chronicle-content {
+  position: relative; min-width: 0; padding: 10px 0 12px 13px;
+  border-inline-start: 1px solid var(--line-strong); overflow-wrap: anywhere;
+}
+.chronicle-content::before {
+  content: ""; position: absolute; inset: 15px auto auto -3px; width: 5px; height: 5px;
+  background: var(--chronicle-ink); transform: rotate(45deg);
+}
+.chronicle-entry + .chronicle-entry .chronicle-content { border-top: 1px solid var(--line); }
+.chronicle-content h3 { margin: 0 0 3px; color: var(--ivory); font: 600 15px/1.4 var(--font-display, var(--font-sans)); }
+.chronicle-content p { margin: 0; color: var(--ivory-dim); font: 13px/1.5 var(--font-sans); }
+.chronicle-factions { display: flex; flex-wrap: wrap; gap: 3px 13px; margin-top: 6px; color: var(--slate); font-size: 11px; }
 .postmatch-save-status { flex: none; padding: 6px 24px; color: var(--gold-hi); font-size: 12px; text-align: center; }
 .postmatch-save-status:empty { padding: 0; }
 #postmatch-modal .postmatch-actions {
@@ -65,8 +106,11 @@
 }
 #postmatch-modal .postmatch-actions [data-rematch] { margin-left: auto; }
 @media (max-width: 570px) {
+  .postmatch-tabs { flex-wrap: wrap; gap: 0 4px; padding-inline: 6px; }
   #postmatch-modal :is([role="tab"], [data-chart-metric]) { padding-inline: 8px; font-size: 12px; }
   #postmatch-modal .postmatch-scores table { min-width: 460px; }
   #postmatch-modal .postmatch-actions { gap: 6px; padding-inline: 14px; }
   #postmatch-modal .postmatch-actions [data-rematch] { margin-left: 0; }
+  .chronicle-scroll { padding-inline: 10px; }
+  .chronicle-meta { min-width: 0; max-width: 5.5rem; padding-inline-end: 8px; }
 }
