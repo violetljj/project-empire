@@ -42,6 +42,7 @@ export class EntityGroup extends THREE.Group {
   tacticalSkinAllowed = false;
   fullUnitDetail = true;
   centerDistanceSq = 0;
+  viewInterior?: { x: number; y: number; z: number; radiusSq: number; revision: number };
   contactShadowOnly = false;
   normalPending = false;
   private fall?: { model: THREE.Group; clip?: THREE.AnimationAction; pose: number; height: number };
@@ -133,6 +134,7 @@ export class RenderBudget {
   private readonly wrapperTransform = new THREE.Matrix4();
   readonly frustum = new THREE.Frustum();
   private readonly reach = Array.from({ length: 6 }, () => ({ across: 0, up: 0, shadow: 0 }));
+  private viewRevision = 0;
   private frustumHeight = 0;
   private lastFogVersion = -1;
   private previousTargetX = NaN;
@@ -172,9 +174,11 @@ export class RenderBudget {
     this.distant = this.frustumHeight >= tacticalZoom;
     this.contactOnly = this.distant || underPressure;
     this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    if (this.clip.equals(this.lastClip) && this.lastFogVersion === fogVersion) return qualityChanged;
-    this.lastClip.copy(this.clip);
+    const fogChanged = this.lastFogVersion !== fogVersion;
     this.lastFogVersion = fogVersion;
+    if (this.clip.equals(this.lastClip) && this.viewRevision) return qualityChanged || fogChanged;
+    this.lastClip.copy(this.clip);
+    this.viewRevision++;
     this.frustum.setFromProjectionMatrix(this.clip);
     const sun = BATTLE_SUN_OFFSET;
     for (let index = 0; index < 6; index++) {
@@ -252,18 +256,34 @@ export class RenderBudget {
     return fraction < .065 ? 2 : 1;
   }
 
-  visibility(foot: THREE.Vector3, radius: number, height: number, from?: THREE.Vector3, castsShadow = true): EntityVisibility {
+  visibility(foot: THREE.Vector3, radius: number, height: number, from?: THREE.Vector3,
+    castsShadow = true, root?: EntityGroup): EntityVisibility {
+    const interior = root?.viewInterior;
+    if (interior?.revision === this.viewRevision) {
+      const dx = foot.x - interior.x, dy = foot.y - interior.y, dz = foot.z - interior.z;
+      if (dx * dx + dy * dy + dz * dz < interior.radiusSq) return EntityVisibility.InView;
+    }
+    let clearance = Infinity;
     let visible = EntityVisibility.InView;
     for (let i = 0; i < 6; i++) {
       const reach = this.reach[i]!;
       const plane = this.frustum.planes[i]!;
       // Bound the interpolated path until the next snapshot, including a unit crossing a screen edge.
       const distance = plane.distanceToPoint(foot);
+      clearance = Math.min(clearance, distance);
       const extent = (from ? Math.max(distance, plane.distanceToPoint(from)) : distance) + radius * reach.across;
       if (extent + height * reach.up < 0) {
         if (!castsShadow || extent + height * reach.shadow < -4) return EntityVisibility.Hidden;
         visible = EntityVisibility.ShadowOnly;
       }
+    }
+    // A new target anywhere in this sphere is itself in view. Sweeping to it from a
+    // previous snapshot can only expand the bound. Edge and shadow-only actors use the full test.
+    if (root && clearance > 0) {
+      const sphere = root.viewInterior ??= { x: 0, y: 0, z: 0, radiusSq: 0, revision: 0 };
+      sphere.x = foot.x; sphere.y = foot.y; sphere.z = foot.z;
+      sphere.radiusSq = clearance * clearance;
+      sphere.revision = this.viewRevision;
     }
     return visible;
   }

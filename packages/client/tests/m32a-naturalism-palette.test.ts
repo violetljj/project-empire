@@ -33,17 +33,18 @@ it.each([true, false])('balances sunlight and ambient fill with baked sky availa
     expect(Boolean(scene.environment)).toBe(baked);
     expect(scene.children.filter(o => o instanceof THREE.Light)).toHaveLength(3);
     expect(scene.children.filter(o => o instanceof THREE.Light && o.castShadow)).toEqual([sun]);
-    expect(scene.environmentIntensity).toBeGreaterThan(.4);
-    expect(scene.environmentIntensity).toBeLessThan(.67);
-    expect(sky.intensity).toBeGreaterThan(baked ? .6 : .9);
-    expect(sky.intensity).toBeLessThan(baked ? .85 : 1.2);
+    expect(scene.environmentIntensity).toBeGreaterThanOrEqual(.62);
+    expect(scene.environmentIntensity).toBeLessThanOrEqual(.65);
+    expect(sky.intensity).toBeGreaterThanOrEqual(baked ? .62 : .9);
+    expect(sky.intensity).toBeLessThanOrEqual(baked ? .65 : 1.2);
     expect(sky.color.b).toBeGreaterThan(sky.color.r);
     expect(sky.groundColor.r).toBeGreaterThan(sky.groundColor.b);
     expect(rim.intensity).toBeGreaterThan(0);
     expect(rim.intensity).toBeLessThan(.16);
-    expect(sun.shadow.intensity).toBeGreaterThan(.77);
-    expect(sun.shadow.intensity).toBeLessThan(.92);
-    expect(sun.intensity).toBeGreaterThan(2 * sky.intensity);
+    expect(sun.shadow.intensity).toBeGreaterThanOrEqual(.73);
+    expect(sun.shadow.intensity).toBeLessThanOrEqual(.79);
+    expect(sun.intensity).toBeGreaterThanOrEqual(3.05);
+    expect(sun.intensity).toBeLessThanOrEqual(3.15);
     expect(sun.position.clone().normalize().y).toBeGreaterThan(.45);
     expect(sun.position.clone().normalize().y).toBeLessThan(.57);
     expect(sun.color.r).toBeGreaterThan(sun.color.b);
@@ -69,6 +70,8 @@ it('grades the beauty buffer in the existing two high-quality draws or one relie
   try {
     high.render(renderer, destination, hdr);
     expect(draws.map(m => m.name)).toEqual(['Contact AO', 'Battlefield grade']);
+    expect(draws[0]!.uniforms.beauty).toBeUndefined();
+    expect(draws[0]!.fragmentShader).not.toMatch(/(?:texture2D|texelFetch)\(beauty/);
     const grade = draws[1]!;
     expect(grade.toneMapped).toBe(true);
     expect(grade.uniforms.beauty!.value).toBe(hdr.texture);
@@ -207,13 +210,17 @@ it('applies substrate floors after packed ORM sampling and preserves authored te
   base.colorSpace = THREE.SRGBColorSpace;
   // Shipped buildings and knights use a single atlas for multiple physical materials.
   const cases = [
-    ['PBR stone_wall', .88], ['PBR palisade_wall', .85],
-    ['PBR house_west_europe_castle', .90], ['PBR town_center_west_europe_dark', .90],
-    ['PBR market_west_europe_feudal', .90], ['MAT_TEAM_COLOR', .90],
-    ['Painted oak_tree foliage', .93], ['Painted pine_tree foliage', .93], ['PBR knight', .90],
+    // Material, roughness floor, maximum additional mip bias at strategic zoom.
+    ['PBR stone_wall', .88, .75], ['PBR palisade_wall', .85, .75],
+    ['PBR house_west_europe_castle', .90, .75], ['PBR town_center_west_europe_dark', .90, .75],
+    ['PBR market_west_europe_feudal', .90, .75], ['MAT_TEAM_COLOR', .90, 0],
+    ['Painted oak_tree foliage', .93, 0], ['Painted pine_tree foliage', .93, 0], ['PBR knight', .90, 0],
+    ['PBR Iron-bound oak trestle', .85, .75], ['PBR Harvest wheat and willow basket', .90, .75],
+    ['PBR Wheat awns', .90, .15],
   ] as const;
   const source = cases.map(([name]) => new THREE.MeshStandardMaterial({ name, map: base, normalMap: normal,
-    roughness: .7, roughnessMap: orm, metalness: 1, metalnessMap: orm, normalScale: new THREE.Vector2(1, -1) }));
+    roughness: .7, roughnessMap: orm, metalness: 1, metalnessMap: orm, normalScale: new THREE.Vector2(1, -1),
+    alphaTest: name === 'PBR Wheat awns' ? .5 : 0 }));
   const subject = fog.track(new THREE.Group().add(new THREE.Mesh(geometry, source)), 0);
   const surface = new ScenerySurface(subject);
   try {
@@ -221,7 +228,7 @@ it('applies substrate floors after packed ORM sampling and preserves authored te
     for (const state of [FogState.VISIBLE, FogState.EXPLORED]) {
       fog.update(subject, Uint8Array.of(state));
       const calibrated = subject.parts[0]!.mesh.material as THREE.MeshStandardMaterial[];
-      for (const [i, [, floor]] of cases.entries()) {
+      for (const [i, [, floor, mipBias]] of cases.entries()) {
         const slot = calibrated[i]!;
         expect(slot.map).toBe(base);
         expect(slot.roughnessMap).toBe(orm);
@@ -236,6 +243,11 @@ it('applies substrate floors after packed ORM sampling and preserves authored te
         const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as THREE.WebGLProgramParametersWithUniforms;
         slot.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
         expect(shader.uniforms.uFieldRoughnessFloor?.value, slot.name).toBeGreaterThanOrEqual(floor);
+        expect(shader.uniforms.uSceneryMipBias?.value, slot.name).toBe(mipBias);
+        if (mipBias > 0) {
+          expect(slot.normalScale.x, slot.name).toBeLessThanOrEqual(.4);
+          expect(shader.vertexShader).toContain('projectionMatrix[1][1]');
+        }
         const metalSample = shader.fragmentShader.indexOf('#include <metalnessmap_fragment>');
         expect(metalSample).toBeGreaterThan(-1);
         expect(shader.fragmentShader.slice(metalSample)).toContain('uFieldRoughnessFloor');
@@ -286,6 +298,26 @@ it('carries distinct dark moss and warm dry-grass pigments into both terrain qua
       }
     }
   } finally { blades.dispose(); rig.dispose(); }
+});
+
+it('bakes coherent patches across several tiles of open grass', () => {
+  const rig = ground();
+  try {
+    const mask = rig.terrainMesh.geometry.getAttribute('aFieldPatch');
+    expect(mask.count).toBe((size + 1) ** 2);
+    expect(mask.normalized).toBe(true);
+    for (const channel of [0, 1]) {
+      let adjacent = 0, fourTiles = 0;
+      for (let z = 0; z <= size; z++) for (let x = 0; x <= size - 4; x++) {
+        const i = z * (size + 1) + x;
+        const pigment = mask.getComponent(i, channel);
+        adjacent += Math.abs(pigment - mask.getComponent(i + 1, channel));
+        fourTiles += Math.abs(pigment - mask.getComponent(i + 4, channel));
+      }
+      expect(fourTiles / ((size + 1) * (size - 3))).toBeGreaterThan(.08);
+      expect(fourTiles).toBeGreaterThan(adjacent * 1.35);
+    }
+  } finally { rig.dispose(); }
 });
 
 it('uses one subdued town-centre annulus and keeps deliberate selection stronger than hover', () => {

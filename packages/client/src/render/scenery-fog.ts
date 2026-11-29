@@ -8,6 +8,19 @@ import { swatchBases } from './entity-variety.js';
 
 type Slot = THREE.Material | THREE.Material[];
 
+// Includes the authored agricultural and bridge atlases ("Wheat awns", "Iron-bound oak trestle").
+const architecturalAtlas = /wall|gate|stone|slate|roof|tile|masonry|thatch|house|town_center|market|mill|farm|wheat|bridge|trestle/i;
+
+// Keep the Three chunks in place for downstream fog/ground wrappers. Change only
+// their hardware mip lookup, preserving sRGB decode, alpha, tangent space and UVs.
+function filterAtlasChunk(chunk: string): string {
+  return `#undef texture2D
+    #define texture2D(s, uv) texture(s, uv, vSceneryMipBias)
+    #include <${chunk}>
+    #undef texture2D
+    #define texture2D texture`;
+}
+
 // Buildings and soldiers often use one painted atlas for several substrates.
 // The packed metal channel decides which individual pixels can retain a forged highlight.
 function fieldFinish(material: THREE.MeshStandardMaterial, foliage: boolean): number {
@@ -18,7 +31,7 @@ function fieldFinish(material: THREE.MeshStandardMaterial, foliage: boolean): nu
   const stone = /stone|granite|limestone|masonry|slate|roof.?tile/i.test(name);
   const floor = foliage ? .93 : stone ? .88 : wood ? .85 : .90;
   if (material.normalMap) {
-    const cap = foliage ? .26 : stone ? .44 : wood ? .60 : .52;
+    const cap = foliage ? .26 : architecturalAtlas.test(name) ? (wood ? .38 : .33) : wood ? .60 : .52;
     const scale = material.normalScale;
     const peak = Math.max(Math.abs(scale.x), Math.abs(scale.y));
     if (peak > cap) scale.multiplyScalar(cap / peak);
@@ -162,6 +175,8 @@ export class SceneryFog {
     material.onBeforeRender = source.onBeforeRender;
     const foliage = source instanceof THREE.MeshStandardMaterial && isFoliageMaterialName(source.name);
     const roughnessFloor = material instanceof THREE.MeshStandardMaterial ? fieldFinish(material, foliage) : 0;
+    // The farm's fine wheat awns share albedo and alpha. Preserve their cutout coverage.
+    const mipBias = !foliage && architecturalAtlas.test(source.name) ? (source.alphaTest > 0 ? .15 : .75) : 0;
     const berryLeaves = foliage && /berry_bush/i.test(source.name);
     const surfaceKey = berryLeaves ? '/berry-leaves' : foliage ? '/foliage' : '';
     const key = source.customProgramCacheKey() + '/empire-scenery-fog' + surfaceKey;
@@ -172,11 +187,16 @@ export class SceneryFog {
       shader.uniforms.uTileSize = { value: this.tileSize };
       shader.uniforms.uVisibilityLimit = { value: remembered ? 0 : 1 };
       shader.uniforms.uFieldRoughnessFloor = { value: roughnessFloor };
+      shader.uniforms.uSceneryMipBias = { value: mipBias };
       shader.uniforms.fullyVisible = this.fullyVisible;
       Object.assign(shader.uniforms, fogPaletteUniforms);
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vGround;\nvarying vec3 vWorldPos;')
+        .replace('#include <common>', `#include <common>
+          varying vec2 vGround; varying vec3 vWorldPos;
+          uniform float uSceneryMipBias; varying float vSceneryMipBias;`)
         .replace('#include <project_vertex>', `#include <project_vertex>
+          // RTS zoom changes orthographic projection height (9–24 tiles), not eye distance.
+          vSceneryMipBias = uSceneryMipBias * (1. - smoothstep(2./24., 2./9., projectionMatrix[1][1]));
           vec4 fogPosition = vec4(transformed, 1.);
           #ifdef USE_INSTANCING
             fogPosition = instanceMatrix * fogPosition;
@@ -185,7 +205,7 @@ export class SceneryFog {
           vGround = worldPt.xz;
           vWorldPos = worldPt;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${FOG_GLSL}\nvarying vec3 vWorldPos;\nuniform float uVisibilityLimit, uFieldRoughnessFloor; uniform bool fullyVisible;`)
+        .replace('#include <common>', `#include <common>\n${FOG_GLSL}\nvarying vec3 vWorldPos; varying float vSceneryMipBias;\nuniform float uVisibilityLimit, uFieldRoughnessFloor; uniform bool fullyVisible;`)
         .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
           float metalFinish = smoothstep(.22, .72, metalnessFactor);
           roughnessFactor = max(roughnessFactor, mix(uFieldRoughnessFloor, min(.42, uFieldRoughnessFloor), metalFinish));`)
@@ -226,10 +246,8 @@ export class SceneryFog {
           #define RE_Direct RE_Direct_Foliage`)
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
           reflectedLight.indirectSpecular *= .28;`) : shader.fragmentShader
-        .replace('#include <color_fragment>', `#include <color_fragment>
-          // Let the atlas describe grain and mortar; retain only broad weathering here.
-          float patBroad = fieldNoise(vWorldPos.xz * 1.35 + vWorldPos.y * .9);
-          diffuseColor.rgb *= 1. + (patBroad - .5) * .07;`);
+        .replace('#include <map_fragment>', filterAtlasChunk('map_fragment'))
+        .replace('#include <normal_fragment_maps>', filterAtlasChunk('normal_fragment_maps'));
     };
     cache.set(source, material);
     return material;

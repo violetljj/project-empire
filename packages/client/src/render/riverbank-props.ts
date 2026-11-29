@@ -137,7 +137,7 @@ function pebble(): RiverbankDetail {
 }
 
 function bankMaterial(terrain: RiverbankTerrain, reeds: boolean, tiny = false) {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: reeds ? .94 : .71,
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: reeds ? .94 : .85,
     side: reeds ? THREE.DoubleSide : THREE.FrontSide });
   mat.name = reeds ? 'Cattails and rushes' : 'Waterworn shingle';
   mat.customProgramCacheKey = () => reeds ? 'river-reed' : tiny ? 'river-stone-tiny' : 'river-stone';
@@ -251,7 +251,12 @@ export function buildRiverbankProps(map: MapDocument, terrain: RiverbankTerrain,
       seed = Math.imul(x * 73856093 ^ z * 19349663 ^ map.seed, 0x27d4eb2d);
       const drift = (random()-.5)*.45, bx = x+.5+.5*dx-dz*drift, bz = z+.5+.5*dz+dx*drift;
       const surface = terrain.getWaterHeightAtWorld(bx+.09*dx,bz+.09*dz);
-      const n = random() < (land === 'rock' || land === 'snow' ? .08 : .44) ? 2 + Math.floor(random()*2) : 0;
+      // Adjacent bank tiles share a sedge bed or gravel bar. The individual
+      // clumps still follow the irregular waterline and leave gaps in each bed.
+      const patch = .50 + .26*Math.sin(.48*bx+.35*bz+(map.seed % 107))
+                        + .24*Math.sin(.72*bz-.29*bx+(map.seed % 53));
+      const reedChance = land === 'rock' || land === 'snow' ? .08 : .08 + .65*patch;
+      const n = random() < reedChance ? 2 + Math.floor(random()*2) : 0;
       for (let j = 0; j < n; j++) {
         const along = (random()-.5)*.91, across = random()*.53-.39;
         const wx = bx - dz*along + dx*across, wz = bz + dx*along + dz*across;
@@ -262,7 +267,7 @@ export function buildRiverbankProps(map: MapDocument, terrain: RiverbankTerrain,
         pose.scale.setScalar(.76 + .45*random());
         pose.updateMatrix(); reeds.push(...pose.matrix.elements);
       }
-      const count = random() < .52 ? 3 + Math.floor(random()*4) : 0;
+      const count = random() < .76-.56*patch ? 3 + Math.floor(random()*4) : 0;
       for (let j = 0; j < count; j++) {
         // Grade a gravel bar from larger rounded cobbles in the wash to small,
         // half-buried grains scattered over the dry shoulder toward the grass.

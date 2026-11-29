@@ -5,6 +5,10 @@ import { EntityGroup } from './render-budget.js';
 
 const tau = 2 * Math.PI;
 const { clamp, damp, smoothstep } = THREE.MathUtils;
+// Most channels are already settled (no recoil, turn, brace or grade).
+function approach(current: number, target: number, rate: number, dt: number): number {
+  return current === target ? target : damp(current, target, rate, dt);
+}
 const yawFromFacing = (e: EntityRenderState) => Math.PI / 2 - THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
 const idle = ['idle'], walk = ['walk', 'idle'], hammer = ['build', 'gather', 'attack', 'idle'];
 const isWork = (state: EntityActionState) => state === 'gathering' || state === 'building' || state === 'repairing';
@@ -139,6 +143,7 @@ export class LivingMotion {
   private readonly strideLength: number;
   private readonly tempoJitter: number;
   private readonly attack?: THREE.AnimationAction;
+  private readonly walkAction?: THREE.AnimationAction;
   private state: EntityActionState;
   private cooldown: number;
   private burstPending: boolean;
@@ -214,6 +219,7 @@ export class LivingMotion {
       this.clips.set(clip.name, action);
     }
     this.attack = (tags.includes('siege') && this.clips.get('fire')) || this.clips.get('attack');
+    this.walkAction = this.clips.get('walk');
     if (tags.includes('ship')) this.hull = this.joint('Hull');
     if (this.mobile) model.rotation.set(0, this.currentYaw, 0, 'YXZ');
     if (this.mobile && !this.vehicle) {
@@ -258,7 +264,7 @@ export class LivingMotion {
     else if (this.mobile && (cooldown > this.cooldown || e.action === 'attacking' && this.state !== 'attacking')) this.burstPending = true;
     this.cooldown = cooldown;
     this.state = e.action;
-    this.travelSpeed = Math.hypot(dx, dz) * SIM_TPS / ticks;
+    this.travelSpeed = dx || dz ? Math.sqrt(dx * dx + dz * dz) * SIM_TPS / ticks : 0;
     // Flock separation can slide an idle animal sideways without taking a step.
     if (this.isAnimal && e.action === 'idle') this.travelSpeed = 0;
     // Sheep and deer have a ResourceVisual fall. A hunted boar stays in the snapshot as food.
@@ -377,7 +383,7 @@ export class LivingMotion {
     if (gameDt <= 0) return false;
     if (this.felled || !this.mobile) { this.mixer?.update(gameDt); return false; }
     const previous = this.smoothedSpeed;
-    this.smoothedSpeed = damp(previous, this.travelSpeed, 10, gameDt);
+    this.smoothedSpeed = approach(previous, this.travelSpeed, 10, gameDt);
     const speed = this.smoothedSpeed / this.nominalSpeed;
     const gaitSpeed = this.isAnimal ? this.smoothedSpeed : this.travelSpeed;
     const moving = gaitSpeed > (this.isTranslating ? .08 : .18);
@@ -386,7 +392,7 @@ export class LivingMotion {
     if (this.gaitTimer >= gaitDelay) { this.isTranslating = moving; this.gaitTimer = 0; }
     this.restorePose();
     this.play(e.action);
-    const walkClip = this.clips.get('walk');
+    const walkClip = this.walkAction;
     if (walkClip && (this.active === walkClip || this.outgoing === walkClip)) {
       const cadence = this.smoothedSpeed / this.strideLength * walkClip.getClip().duration * this.tempoJitter;
       walkClip.setEffectiveTimeScale(clamp(cadence * (this.mounted && e.chargeReady ? 1.12 : 1), .72, 2.15));
@@ -394,34 +400,34 @@ export class LivingMotion {
     this.mixer?.update(gameDt);
     if (e.action === 'dead') return false;
     this.burstLeft = Math.max(0, this.burstLeft - gameDt);
-    this.guard = damp(this.guard, e.action === 'attacking' && this.burstLeft === 0 && !moving ? 1 : 0, 16, gameDt);
-    this.brace = damp(this.brace, e.bracing && !moving ? 1 : 0, 16, gameDt);
+    this.guard = approach(this.guard, e.action === 'attacking' && this.burstLeft === 0 && !moving ? 1 : 0, 16, gameDt);
+    this.brace = approach(this.brace, e.bracing && !moving ? 1 : 0, 16, gameDt);
     this.time += gameDt * this.tempoJitter * (1 + .35 * this.guard);
     const turn = this.targetYaw - this.currentYaw;
-    const remaining = Math.atan2(Math.sin(turn), Math.cos(turn));
+    const remaining = Math.abs(turn) <= Math.PI ? turn : Math.atan2(Math.sin(turn), Math.cos(turn));
     const pivoting = !this.isTranslating && !this.vehicle && Math.abs(remaining) > .14;
     const delta = remaining * (1 - Math.exp(-(pivoting ? 8.5 : 13) * dt));
-    const lead = this.headLead = damp(this.headLead, pivoting ? clamp(remaining - delta, -.26, .26) : 0, 32, gameDt);
-    this.pivot = damp(this.pivot, pivoting ? clamp(delta / Math.max(dt, .001), -5, 5) / 5 : 0, 18, gameDt);
+    const lead = this.headLead = approach(this.headLead, pivoting ? clamp(remaining - delta, -.26, .26) : 0, 32, gameDt);
+    this.pivot = approach(this.pivot, pivoting ? clamp(delta / Math.max(dt, .001), -5, 5) / 5 : 0, 18, gameDt);
     const shuffle = this.pivot * Math.sin(this.time * 22);
     this.currentYaw += delta;
     const fx = Math.sin(this.currentYaw), fz = Math.cos(this.currentYaw);
     const gait = smoothstep(speed, .035, .85);
     const incline = Math.atan2(normal.x * fx + normal.z * fz, normal.y);
     const slope = this.mounted || this.vehicle ? clamp(incline, -.38, .38) : -clamp(incline, -.32, .32) * .22 * gait;
-    this.pitch = damp(this.pitch, slope, 8, dt);
-    this.bank = damp(this.bank, this.vehicle || dt <= 0 ? 0 : clamp(-delta / dt * gait * (this.mounted ? .052 : .018), -.14, .14), 12, dt);
+    this.pitch = approach(this.pitch, slope, 8, dt);
+    this.bank = approach(this.bank, this.vehicle || dt <= 0 ? 0 : clamp(-delta / dt * gait * (this.mounted ? .052 : .018), -.14, .14), 12, dt);
     const accel = (this.smoothedSpeed - previous) / (gameDt * this.nominalSpeed);
     const cruise = this.mounted ? (e.chargeReady ? .174 : .11) : .077;
     const momentum = clamp(speed * cruise + accel * .045, -.095, this.mounted ? .225 : .14);
-    this.lean = damp(this.lean, momentum, 16, gameDt);
+    this.lean = approach(this.lean, momentum, 16, gameDt);
 
     const walking = walkClip && this.active === walkClip;
     this.stride = walking ? tau * walkClip.time / walkClip.getClip().duration : this.stride + this.smoothedSpeed * gameDt * 15;
     const step = Math.sin(this.stride) * gait;
     const atRest = 1 - gait;
     const working = this.burstLeft > 0 || isWork(e.action);
-    this.workWeight = damp(this.workWeight, working ? 1 : 0, 18, gameDt);
+    this.workWeight = approach(this.workWeight, working ? 1 : 0, 18, gameDt);
     const quiet = atRest * (1 - this.workWeight);
     const breath = Math.sin(this.time * 2.35) * quiet;
     const weight = Math.sin(this.time * 1.45) * quiet;

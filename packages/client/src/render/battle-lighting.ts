@@ -66,7 +66,7 @@ function bakeSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): TH
 }
 
 export class BattleLighting {
-  private readonly sun = new THREE.DirectionalLight(BATTLE_SUN_COLOR, 2.85);
+  private readonly sun = new THREE.DirectionalLight(BATTLE_SUN_COLOR, 3.10);
   private readonly sky: THREE.HemisphereLight;
   private readonly sunAxis = BATTLE_SUN_OFFSET.clone().normalize();
   private readonly right = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, this.sunAxis).normalize();
@@ -108,8 +108,8 @@ export class BattleLighting {
     installSoftShadowFilter();
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
-    scene.environmentIntensity = 0.56;
-    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, daylightPalette.earth, this.environment ? 0.72 : 1.04);
+    scene.environmentIntensity = 0.64;
+    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, daylightPalette.earth, this.environment ? 0.64 : 1.04);
     const rim = new THREE.DirectionalLight(daylightPalette.rim, 0.12);
     rim.position.set(30, 22, -38);
     this.sun.position.copy(BATTLE_SUN_OFFSET);
@@ -123,7 +123,7 @@ export class BattleLighting {
     const resolution = Math.min(2048, renderer.capabilities.maxTextureSize);
     this.sun.shadow.mapSize.set(resolution, resolution);
     this.sun.shadow.bias = -0.00011;
-    this.sun.shadow.intensity = 0.82;
+    this.sun.shadow.intensity = 0.76;
     this.sun.shadow.radius = 3.1;
     scene.add(this.sky, rim, this.sun, this.sun.target);
   }

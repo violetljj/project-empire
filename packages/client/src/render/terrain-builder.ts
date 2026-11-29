@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { groundBlend, groundTexture, biomePigment, plainWarmth, turfPaintGLSL } from './terrain-pigments.js';
+import { bakeFieldPatches, groundBlend, groundTexture, biomePigment, plainWarmth, turfPaintGLSL } from './terrain-pigments.js';
 import { configureLowGround } from './low-ground.js';
 import { buildMapSection, sectionPigment, sectionNormal, sectionUniforms } from './map-section.js';
 import { culturalPalette, groundPigments } from './cultural-palette.js';
@@ -185,6 +185,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
     THREE.MathUtils.clamp(z, 0, h - 1) * w + THREE.MathUtils.clamp(x, 0, w - 1);
   const stride = w + 1;
   const count = stride * (h + 1);
+  const patches = bakeFieldPatches(w, h);
   const positions = new Float32Array(count * 3),
     colors = new Float32Array(count * 3);
   const weights = new Float32Array(count * 4),
@@ -265,7 +266,11 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
         roll = wave * edgeFade * plazaKeep * (grass - snow) * .25;
       }
       positions.set([x, height + roll, z], i * 3);
-      const pigment = 0.25 * worn;
+      // The meadow instancer also samples this colour. Its roots pick up exposed
+      // loam along the same seams that break the turf in the terrain shader.
+      const seam = (.76 * patches[2*i+1]! + .24 * patches[2*i]!) / 255;
+      const thinTurf = THREE.MathUtils.smoothstep(seam, .55, .79);
+      const pigment = .25 * worn + .16 * (grass - snow) * thinTurf;
       colors.set(
         [
           THREE.MathUtils.lerp(r, palette.dirt.r, pigment),
@@ -290,6 +295,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setAttribute('aSplat', new THREE.BufferAttribute(weights, 4));
   geo.setAttribute('aCover', new THREE.BufferAttribute(cover, 4));
+  geo.setAttribute('aFieldPatch', new THREE.BufferAttribute(patches, 2, true));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
@@ -370,7 +376,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           '#include <common>',
           `#include <common>
         varying vec2 vGround;
-        ${isGround ? 'attribute vec4 aSplat, aCover; varying vec4 vSplat, vCover; attribute vec4 aLandform; varying vec3 vLandform; varying vec2 vGrade; varying vec3 vBiome; varying vec3 vFieldAir; uniform float uTime;' + NOISE_GLSL : 'attribute float aSoilDepth; varying vec2 vSection;'}`,
+        ${isGround ? 'attribute vec4 aSplat, aCover; varying vec4 vSplat, vCover; attribute vec4 aLandform; attribute vec2 aFieldPatch; varying vec3 vLandform; varying vec2 vGrade; varying vec3 vBiome; varying vec3 vFieldAir; uniform float uTime;' + NOISE_GLSL : 'attribute float aSoilDepth; varying vec2 vSection;'}`,
         )
         .replace(
           '#include <begin_vertex>',
@@ -381,10 +387,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
           // Cloud cover and the slow UV warp span several tiles. Interpolate them
           // from the ground vertices so each covered pixel only shades fine detail.
           vec2 cloudUV = vGround*.064 + uTime*vec2(-.008,.004);
-          vec2 fold = vec2(land.b-.5, fieldNoise(vGround*.085+2.1)-.5);
-          vec2 patchUV = mat2(.92,.39,-.39,.92)*vGround + 3.6*fold;
-          vFieldAir = vec3(fieldNoise(patchUV*.14+4.1), fieldNoise(patchUV*.257+2.1),
-                           .74*fieldNoise(cloudUV+5.)+.26*fieldNoise(cloudUV*2.37));
+          vFieldAir = vec3(aFieldPatch, .74*fieldNoise(cloudUV+5.)+.26*fieldNoise(cloudUV*2.37));
           vLandform = vec3(land.rg,position.y);
           vGrade = normal.xz / max(.01,normal.y);
           vBiome = vec3(land.b, max(land.r, land.a), smoothstep(1.3, 3.25, position.y));` : 'vSection = vec2(position.y, aSoilDepth);'}`,
@@ -420,11 +423,11 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
             // Three height fields in tile units: embedded gravel, incised seams and turf hummocks.
             float ribs = sin(dot(vGround,vec2(.84,-.54))*9. + chips*2.1 + broad*4.8);
             vec3 relief = vec3(smoothstep(.38,.78,chips), smoothstep(.20,.92,ribs)*(.4+.6*chips),
-                               fieldNoise(vGround * 1.2 + 9.1));
+                               vFieldAir.y);
             // Fade each frequency before its features shrink below a few screen pixels.
             float pixelSpan = length(fwidth(vGround));
             vec3 band = 1. - smoothstep(vec3(.18), vec3(.50), pixelSpan * vec3(5.,4.,1.2));
-            vec3 depth = band * vec3(.027*roadLip*(1.-snowCover), -.022*rockFace, .042*grassSlope);
+            vec3 depth = band * vec3(.022*roadLip*(1.-snowCover), -.019*rockFace, .042*grassSlope);
             normal = normalize(mix(normal, facet, .28*rockFace));
             vec3 acrossX = cross(surfaceY, normal), acrossY = cross(normal, surfaceX);
             float area = dot(surfaceX, acrossX);
