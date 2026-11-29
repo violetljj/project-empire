@@ -113,6 +113,11 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     target: Vec2iSchema.optional(),
   }),
   BaseCommandSchema.extend({
+    type: z.literal('guard'),
+    entityIds: z.array(z.number().int().min(1)).min(1),
+    targetEntityId: z.number().int().min(1),
+  }),
+  BaseCommandSchema.extend({
     type: z.literal('stop'),
     entityIds: z.array(z.number().int().min(1)).min(1),
   }),

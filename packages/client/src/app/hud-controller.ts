@@ -14,6 +14,7 @@ import { AGE_ROMAN } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, invalidateCommands, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
 import { renderSelectionDetails } from './selection-panel.js';
 import { mountGathererCounts, updateGathererCounts } from './gatherer-counts.js';
+import { clearBuildingRuins, getActiveBuildingRuins, rebuildAllRuins, recordBuildingRuins, syncReinforcementControlGroups } from './building-ruins.js';
 
 export { activeCommandHotkeys, invalidateCommands } from './command-panel.js';
 
@@ -52,6 +53,7 @@ const modeNames: Record<AutopilotMode, string> = {
 };
 const autopilotButton = document.createElement('button');
 const shelterButton = document.createElement('button');
+const rebuildButton = document.createElement('button');
 const policyButton = document.querySelector<HTMLButtonElement>('#btn-imperial-policy');
 const policyTier = typeof policyButton?.querySelector === 'function'
   ? policyButton.querySelector<HTMLElement>('.policy-stars')
@@ -138,7 +140,13 @@ function mountAutopilot(): void {
   shelterButton.disabled = true;
   shelterButton.addEventListener('click', () => issueAdvisorAction('shelter', true));
   window.addEventListener('empire:advisor-action', event => issueAdvisorAction((event as CustomEvent<AdvisorAction>).detail));
-  controls.append(autopilotButton, shelterButton);
+  rebuildButton.id = 'btn-rebuild-ruins';
+  rebuildButton.type = 'button';
+  rebuildButton.hidden = true;
+  rebuildButton.dataset.tipTitle = '一键重建';
+  rebuildButton.dataset.tip = '优先派选中的村民，其次派空闲村民，在原来的位置重建。';
+  rebuildButton.addEventListener('click', () => rebuildAllRuins(getSelectedEntities()));
+  controls.append(autopilotButton, shelterButton, rebuildButton);
 
   autopilotStatus.id = 'autopilot-status';
   autopilotStatus.className = 'glass';
@@ -442,6 +450,14 @@ function formatClock(seconds: number): string {
 export function updateHud(): void {
   const { latestSnapshot, selectedIds } = game;
   if (!latestSnapshot) return;
+  recordBuildingRuins(latestSnapshot);
+  syncReinforcementControlGroups(latestSnapshot);
+  const ruinCount = getActiveBuildingRuins().length;
+  const canRebuild = ruinCount > 0 && !game.matchEnded && !game.readOnly && latestSnapshot.viewerPlayerId === game.localPlayerId &&
+    latestSnapshot.entities.some(e => e.ownerId === game.localPlayerId && e.kind === 'unit' && e.hp > 0 &&
+      e.action !== 'dead' && registry.entities.get(e.defId)?.tags.includes('villager'));
+  rebuildButton.hidden = !canRebuild;
+  if (canRebuild) putText(rebuildButton, `一键重建 (${ruinCount})`);
   setCampaignMapOverlay(latestSnapshot, game.localPlayerId, game.world?.terrain.getHeightAtWorld);
   chronicleDrawer.update(latestSnapshot);
   const local = latestSnapshot.players.find(p => p.playerId === game.localPlayerId);
@@ -474,6 +490,8 @@ export function updateHud(): void {
 }
 
 export function resetHudForSession(): void {
+  clearBuildingRuins();
+  rebuildButton.hidden = true;
   cancelAnimationFrame(focusFrame);
   campaignBar.reset();
   chronicleDrawer.reset();

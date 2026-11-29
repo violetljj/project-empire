@@ -53,12 +53,17 @@ function unchanged(frame: RenderFrame, e: SimEntity, def: EntityDef, owner: SimP
   const construction = def.kind === 'building' ? e.isComplete ? 1 : e.constructionWorkDone / Math.max(1, e.constructionWorkTotal) : undefined;
   const ability = old.activeAbility;
   const waystation = def.isTradeWaystation && visibility === FogState.VISIBLE;
+  const showOrders = def.kind === 'unit' && (frame.observer || (frame.viewer && friendly));
   return old.constructionProgress === construction && old.influenceBonusPct === frame.influence.get(e.id) &&
     old.resourceInitial === def.resourceNode?.initialAmount && old.maxGatherers === def.resourceNode?.maxGatherers &&
     old.footprintTilesX === def.footprint.tilesX && old.footprintTilesY === def.footprint.tilesY &&
     old.radiusMilli === def.footprint.radiusMilli && old.kind === def.kind &&
     old.villagerRole === (def.tags.includes('villager') ? e.villagerRole ?? 'idle' : undefined) &&
     old.tradeCargoResource === (def.tags.includes('trade') ? e.tradeCargoResource ?? 'gold' : undefined) &&
+    old.guardTargetId === (showOrders ? e.guardTargetId : undefined) &&
+    old.tradeGoldCarried === (showOrders ? e.tradeGoldCarried : undefined) &&
+    old.tradeHomeMarketId === (showOrders ? e.tradeHomeMarketId : undefined) &&
+    old.tradeRemoteMarketId === (showOrders ? e.tradeRemoteMarketId : undefined) &&
     old.wildlifeEnraged === (def.wildlifeBehavior ? e.wildlifeEnraged === true : undefined) &&
     old.rallyTargetEntityId === (frame.observer || e.ownerId === frame.viewerPlayerId ? e.rallyTargetEntityId : undefined) &&
     old.landmarkAgeTarget === (friendly || visibility === FogState.VISIBLE ? e.landmarkAgeTarget : undefined) &&

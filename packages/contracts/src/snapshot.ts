@@ -73,6 +73,10 @@ export const EntityRenderStateSchema = z.object({
   waystationOwnerId: z.number().int().optional(),
   waystationCaptureProgress: z.number().min(0).max(1).optional(),
   tradeCargoResource: ResourceTypeSchema.optional(),
+  tradeGoldCarried: z.number().int().min(0).optional(),
+  tradeHomeMarketId: z.number().int().optional(),
+  tradeRemoteMarketId: z.number().int().optional(),
+  guardTargetId: z.number().int().optional(),
   landmarkAgeTarget: AgeIdSchema.optional(),
   landmarkBranchId: z.string().optional(),
   activeAbility: z
@@ -332,7 +336,7 @@ export const SimEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('tactical_callout'),
     tick: z.number().int(),
-    kind: z.enum(['ambush', 'charge', 'brace', 'stakes', 'wall_breach', 'counter']),
+    kind: z.enum(['ambush', 'charge', 'brace', 'stakes', 'wall_breach', 'counter', 'shield_cover']),
     x: z.number().int(),
     y: z.number().int(),
     value: z.number().int().optional(),

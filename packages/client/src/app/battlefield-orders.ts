@@ -4,11 +4,12 @@ import type { WorldRenderer } from '../render/world-renderer.js';
 import { placementFor } from '../render/build-placement.js';
 import { isFemaleVillager } from '../render/villager-gender.js';
 import { ageAdvanceIssue } from '../ui/age-branch-modal.js';
-import { canBoardCarrier, canRallyFrom, isThreateningWildlife, monkInteraction } from '../ui/battlefield-cursors.js';
+import { bindCursorBattlefield, canBoardCarrier, canEscortCart, canRallyFrom, isThreateningWildlife, monkInteraction } from '../ui/battlefield-cursors.js';
 import { seatCapacity } from '../ui/garrison-capacity.js';
 import type { DevDrawer } from '../ui/dev-drawer.js';
 import { stanceToward } from '../ui/diplomacy-modal.js';
 import { pickEntityAtScreen } from './battlefield-picking.js';
+import { getActiveBuildingRuins, rebuildRuinAtTile } from './building-ruins.js';
 import { economicAction, isLandingGround, isLoadedTransport } from './naval-orders.js';
 import {
   buildingPlacementIssue, canAttackGround, canBuildWith, canPlaceBuildingPreview, game, getSelectedEntities, placeMapFlare, playUnitOrderSound, registry, sendCommand, setAttackOrder, setFlareMode, showToast, sound,
@@ -23,6 +24,7 @@ interface WallCrew {
   assignedTick: number;
 }
 const wallCrews = new Set<WallCrew>();
+bindCursorBattlefield(registry, () => game.latestSnapshot);
 
 export function cancelWallConstruction(ids: readonly number[]): void {
   for (const crew of wallCrews) {
@@ -430,17 +432,36 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   const unitIds = units.map(e => e.id);
   const threat = targetEntity && isThreateningWildlife(targetEntity, registry.getEntity(targetEntity.defId));
 
+  if (getActiveBuildingRuins().length) {
+    const builders = units.filter(e => registry.getEntity(e.defId).tags.includes('villager'));
+    if (builders.length && rebuildRuinAtTile(Math.floor(targetMilli.x / MILLI_TILE), Math.floor(targetMilli.y / MILLI_TILE), builders)) return;
+  }
   if (targetEntity && !threat) {
+    const tDef = registry.getEntity(targetEntity.defId);
+    if (tDef.tags.includes('trade') && relationTo(targetEntity.ownerId).mutual) {
+      const escorts = units.filter(e => canEscortCart(e, registry.getEntity(e.defId), targetEntity, tDef));
+      if (escorts[0]) {
+        const ids = escorts.map(e => e.id);
+        cancelWallConstruction(ids);
+        sendCommand({ type: 'guard', playerId: game.localPlayerId, entityIds: ids, targetEntityId: targetEntity.id });
+        playUnitOrderSound(escorts[0], 'move');
+        showToast('护航商队');
+        world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0x79cead);
+        return;
+      }
+    }
     const order = civicOrder(units, targetEntity, ev.shiftKey);
     if (order === 'garrison') {
+      const wall = tDef.tags.includes('wall');
       const seats = seatCapacity(targetEntity) - (targetEntity.garrisonCount ?? 0);
-      if (seats <= 0) { showToast(targetEntity.kind === 'building' ? '驻军已满' : '载员已满', 'warn'); return; }
-      const passengers = passengersFor(units, targetEntity).slice(0, seats);
+      if (!wall && seats <= 0) { showToast(targetEntity.kind === 'building' ? '驻军已满' : '载员已满', 'warn'); return; }
+      const eligible = passengersFor(units, targetEntity);
+      const passengers = wall ? eligible : eligible.slice(0, seats);
       const ids = passengers.map(e => e.id);
       cancelWallConstruction(ids);
       sendCommand({ type: 'garrison', playerId: game.localPlayerId, entityIds: ids, buildingId: targetEntity.id });
       // The snapshot plays the wall-mount cue when the archer actually reaches the battlement.
-      if (!registry.getEntity(targetEntity.defId).tags.includes('wall')) playUnitOrderSound(passengers[0]!, 'move');
+      if (!wall) playUnitOrderSound(passengers[0]!, 'move');
     } else if (order === 'repair') {
       const repairers = units.filter(e => registry.getEntity(e.defId).tags.includes('villager'));
       const vils = repairers.map(e => e.id);
@@ -453,7 +474,6 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       playUnitOrderSound(carts[0]!, 'move');
     }
     if (order) { world.spawnOrderPulse(targetEntity.x / MILLI_TILE, targetEntity.y / MILLI_TILE, 0xd5ac57); return; }
-    const tDef = registry.getEntity(targetEntity.defId);
     const crew = units.filter(e => economicAction(e, registry.getEntity(e.defId), targetEntity, tDef));
     const worker = crew[0];
     if (worker) {

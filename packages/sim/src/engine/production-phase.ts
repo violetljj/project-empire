@@ -15,6 +15,7 @@ import type { SimEntity } from '../types.js';
 import { executeCommand } from './command-dispatcher.js';
 import type { EngineState } from './engine-state.js';
 import { rebuildResolvedDefs, recomputePopulations } from './entity-lifecycle.js';
+import { assignGuard } from './unit-orders.js';
 
 /** Launch from the nearest free water tile bordering the actual footprint. */
 function launchTile(engine: SimEngine, dock: SimEntity, ship: EntityDef, occupied: EntityAreaIndex, maxRadius: number): Vec2i | undefined {
@@ -115,6 +116,7 @@ function rallyTrainedUnit(engine: SimEngine, state: EngineState, building: SimEn
         executeCommand(engine, state, { ...actors, type: 'garrison', buildingId: target.id });
         if (state.garrisonOrders.has(unit.id)) return;
       }
+      if (target.ownerId === unit.ownerId && targetDef.kind === 'unit' && assignGuard(engine, state, unit, target)) return;
       if (friend && targetDef.kind === 'unit') point = { x: target.x, y: target.y };
     }
   }

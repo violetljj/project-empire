@@ -14,7 +14,7 @@ import { commanderBonus, prosperityTierDef, tradeCargoValue } from './m10a-depth
 import { isInsideGarrison } from './wall-battlements.js';
 import { readyToFire } from './siege-deployment.js';
 import {
-  STAKE_RADIUS, activeStakes, highGroundSight, inStealthRevealRange, revealOnAttack, slowWithStakes, stepStakeTimers, wading,
+  STAKE_RADIUS, activeStakes, hashMomentum, highGroundSight, inStealthRevealRange, revealOnAttack, shieldCover, slowWithStakes, stepStakeTimers, updateMomentum, wading,
 } from './tactics-m10b.js';
 
 export interface CombatContext {
@@ -105,7 +105,7 @@ function projectileKind(weapon: WeaponDef, attacker: EntityDef): SimProjectile['
 }
 
 export function stepCombatSystem(ctx: CombatContext): void {
-  const frame = CombatFrame.forTick(ctx, updateMomentum);
+  const frame = CombatFrame.forTick(ctx, (unit, def) => updateMomentum(ctx, unit, def));
   stepStakeTimers(ctx.nav);
   const stakes = activeStakes(ctx.nav);
   if (stakes?.size) stepStakes(ctx, frame, stakes);
@@ -193,9 +193,12 @@ export function stepCombatSystem(ctx: CombatContext): void {
     let target =
       attacker.targetEntityId !== undefined ? ctx.entities.get(attacker.targetEntityId) : undefined;
 
+    const ward = attacker.guardTargetId === undefined ? undefined : ctx.entities.get(attacker.guardTargetId);
+    const escortNearby = ward && distanceSquared(attacker, ward) <= 9500 ** 2;
     const forceNeutral = target !== undefined && attacker.explicitAttackTargetId === target.id;
     if (attacker.targetEntityId !== undefined &&
-        (!target || !canTarget(ctx, frame, attacker, target, aDef, owner, weapon, canChase, forceNeutral))) {
+        (!target || (ward && (!escortNearby || distanceSquared(ward, target) > 7000 ** 2)) ||
+        !canTarget(ctx, frame, attacker, target, aDef, owner, weapon, canChase, forceNeutral))) {
       attacker.explicitAttackTargetId = undefined;
       attacker.targetEntityId = undefined;
       target = undefined;
@@ -207,9 +210,12 @@ export function stepCombatSystem(ctx: CombatContext): void {
 
     // Auto-acquire enemy within aggro range if idle or attack-moving
     if (!ground && !target && attacker.stance !== 'no_attack' &&
-        ((attacker.action === 'idle' && !attacker.commandQueue.length && !disengagingUntil.has(attacker)) || attacker.attackMoveTarget)) {
-      target = findNearestEnemy(ctx, frame, attacker, aDef, owner, weapon, canChase);
-      if (target) attacker.targetEntityId = target.id;
+        (ward ? escortNearby : (attacker.action === 'idle' && !attacker.commandQueue.length && !disengagingUntil.has(attacker)) || attacker.attackMoveTarget)) {
+      target = findNearestEnemy(ctx, frame, attacker, aDef, owner, weapon, canChase, ward);
+      if (target) {
+        attacker.targetEntityId = target.id;
+        if (ward) { attacker.waypoints = []; attacker.action = 'attacking'; }
+      }
     }
 
     const aim = ground ?? target;
@@ -309,6 +315,7 @@ function launchProjectiles(ctx: CombatContext, attacker: SimEntity, aim: Vec2i, 
   const dist = distMilli(attacker.x, attacker.y, aim.x, aim.y);
   const travelTicks = Math.max(1, Math.ceil(dist / weapon.projectileSpeedMilliPerTick));
   const owner = ctx.players.get(attacker.ownerId);
+  const siegeShot = ctx.getDef(attacker).tags.includes('siege');
   const velocity = target && !weapon.splashRadiusMilli && (weapon.usesBallistics || (owner && ctx.hasBallistics(owner)))
     ? ctx.previousVelocity(target.id) : undefined;
   for (let i = 0; i < shots; i++) {
@@ -325,6 +332,7 @@ function launchProjectiles(ctx: CombatContext, attacker: SimEntity, aim: Vec2i, 
     };
     if (ambush && i === 0) shot.ambush = true;
     if (flank) shot.flankBonus = true;
+    if (siegeShot) shot.siegeShot = true;
     ctx.projectiles.push(shot);
   }
 }
@@ -381,7 +389,8 @@ function stepTurret(ctx: CombatContext, frame: CombatFrame, building: SimEntity,
   }
 }
 
-type CombatProjectile = SimProjectile & { chargeBonus?: number };
+type CombatProjectile = SimProjectile & { chargeBonus?: number; siegeShot?: true };
+export function isSiegeProjectile(proj: CombatProjectile): boolean { return proj.siegeShot === true; }
 export function projectileChargeBonus(proj: CombatProjectile): number {
   return proj.chargeBonus ?? 0;
 }
@@ -408,7 +417,7 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, frame
             incomingAngle(entity, { x: proj.startX, y: proj.startY }) >= 60_000) {
           dmg = Math.trunc(dmg * 110 / 100);
         }
-        dealDamage(ctx, frame, entity, impactModifier(dmg, entity, proj.splashRadiusMilli, proj.ambush), source, proj.ownerId, hit.bonus);
+        dealDamage(ctx, frame, entity, impactModifier(dmg, entity, proj.splashRadiusMilli, proj.ambush), source, proj.ownerId, hit.bonus, undefined, proj);
       }
     }
   } else if (proj.targetEntityId !== undefined) {
@@ -424,7 +433,7 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, frame
     dealDamage(ctx, frame, target,
       impactModifier(flankingDamage(ctx, dmg.amount, target, def, angle, proj.sourceEntityId, proj.flankBonus) +
         projectileChargeBonus(proj), target, 0, proj.ambush),
-      source, proj.ownerId, dmg.bonus, projectileChargeBonus(proj) ? 'charge' : undefined);
+      source, proj.ownerId, dmg.bonus, projectileChargeBonus(proj) ? 'charge' : undefined, proj);
   }
 }
 
@@ -456,9 +465,17 @@ function rememberVisibleAttack(ctx: CombatContext, frame: CombatFrame, target: S
 
 const lastCounter = new WeakMap<SimEntity, number>();
 function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, dmg: number,
-  source: SimEntity | undefined, ownerId: PlayerId, bonus = 0, callout?: 'charge' | 'brace' | 'stakes'): void {
+  source: SimEntity | undefined, ownerId: PlayerId, bonus = 0, callout?: 'charge' | 'brace' | 'stakes', shot?: SimProjectile): void {
   if (target.hp <= 0 || dmg <= 0) return;
   if (ctx.treatyRemainingTicks && isTreatyProtected(ctx.players, ctx.treatyRemainingTicks, ownerId, target.ownerId)) return;
+  const def = ctx.getDef(target);
+  if (shot && def.kind === 'unit' && !isSiegeProjectile(shot)) {
+    const shield = shieldCover(ctx, frame, target, shot);
+    if (shield) {
+      dmg = Math.max(1, Math.trunc(dmg * 75 / 100));
+      ctx.tacticalCallout?.(ctx.tick, 'shield_cover', shield.x, shield.y);
+    }
+  }
   recentCombat.set(target, ctx.tick);
   target.hp -= dmg;
   if (callout) ctx.tacticalCallout?.(ctx.tick, callout, target.x, target.y);
@@ -466,7 +483,6 @@ function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, d
     ctx.events.reportAttack(ctx.tick, target);
     if (source && ctx.players.size >= 3) rememberVisibleAttack(ctx, frame, target, source, ownerId);
   }
-  const def = ctx.getDef(target);
   if (def.gatherer && ctx.players.get(target.ownerId)?.autoShelterVillagers && def.tags.includes('villager')) ctx.noteShelterHit?.(target, ctx.tick);
   if (bonus >= 6 && ctx.tacticalCallout && (def.kind === 'unit' || def.kind === 'building') && target.ownerId >= 0) {
     const owner = ctx.players.get(ownerId), emitter = source ?? target;
@@ -584,7 +600,6 @@ function impactModifier(damage: number, target: SimEntity, splashRadius: number,
   return damage;
 }
 
-const motion = new WeakMap<SimEntity, { x: number; y: number; still: number }>();
 const recentCombat = new WeakMap<SimEntity, number>();
 const disengagingUntil = new WeakMap<SimEntity, number>();
 
@@ -600,44 +615,7 @@ export function hashCombatMotion(h: StateHasher, e: SimEntity): void {
     h.writeString(e.siegeDeployment);
     h.writeInt(e.siegeTransitionTick ?? -1);
   }
-  const m = motion.get(e);
-  if (!m) return;
-  h.writeInt(m.x);
-  h.writeInt(m.y);
-  h.writeInt(m.still);
-}
-
-const enum MomentumRole { Cavalry = 1, Pike = 2 }
-const momentumRoles = new WeakMap<EntityDef, number>();
-
-function updateMomentum(e: SimEntity, def: EntityDef): void {
-  let roles = momentumRoles.get(def);
-  if (roles === undefined) {
-    const pike = def.tags.includes('anti_cavalry') || (def.tags.includes('infantry') &&
-      def.combat?.weapons.some(w => (w.damageByClass.cavalry ?? 0) > 0));
-    roles = def.combat ? (def.tags.includes('cavalry') ? MomentumRole.Cavalry : 0) | (pike ? MomentumRole.Pike : 0) : 0;
-    momentumRoles.set(def, roles);
-  }
-  if (!roles) return;
-  const cavalry = (roles & MomentumRole.Cavalry) !== 0;
-  const last = motion.get(e);
-  const distance = last && (last.x !== e.x || last.y !== e.y) ? distMilli(last.x, last.y, e.x, e.y) : 0;
-  // An ability grants readiness before this phase, without any travelled distance.
-  const instantCharge = cavalry && e.chargeReady && e.chargeDistMilli === 0;
-  const still = distance || instantCharge ? 0 : Math.min(11, (last?.still ?? 0) + 1);
-  if (last) {
-    last.x = e.x;
-    last.y = e.y;
-    last.still = still;
-  } else {
-    motion.set(e, { x: e.x, y: e.y, still });
-  }
-  if (roles & MomentumRole.Pike) e.bracing = distance === 0 && e.garrisonedInId === undefined && (e.action === 'idle' || e.action === 'attacking');
-  if (cavalry) {
-    const accumulated = instantCharge ? 2500 : (e.chargeDistMilli ?? 0) + distance;
-    e.chargeDistMilli = still > 10 || e.garrisonedInId !== undefined ? 0 : Math.min(2500, accumulated);
-    e.chargeReady = e.chargeDistMilli >= 2500;
-  }
+  hashMomentum(h, e);
 }
 
 // Try the near side of the firing annulus first, then alternatives around blocked terrain.
@@ -737,24 +715,27 @@ function firstAtEqualDistance(candidate: SimEntity, best: SimEntity, weapon: Wea
 
 function findNearestEnemy(
   ctx: CombatContext, frame: CombatFrame, attacker: SimEntity, aDef: EntityDef,
-  owner: SimPlayerState, weapon: WeaponDef, canChase: boolean,
+  owner: SimPlayerState, weapon: WeaponDef, canChase: boolean, ward?: SimEntity,
 ): SimEntity | undefined {
   let best: SimEntity | undefined;
-  const aggro = Math.max(aDef.combat!.aggroRangeMilli, weapon.maxRangeMilli);
-  const radius = aggro + (weapon.projectileSpeedMilliPerTick > 0 ?
+  const origin = ward ?? attacker;
+  const aggro = ward ? 7000 : Math.max(aDef.combat!.aggroRangeMilli, weapon.maxRangeMilli);
+  const radius = aggro + (!ward && weapon.projectileSpeedMilliPerTick > 0 ?
     (Number(elevationAt(ctx, attacker) > 0) + Number(attacker.mountedOnWallId !== undefined)) * 1000 : 0);
   const grid = aDef.footprint.shape === 'grid';
   const sourceExtent = grid ? ((aDef.footprint.tilesX ?? 1) + (aDef.footprint.tilesY ?? 1)) * (MILLI_TILE / 2) : 0;
   let bestSq = radius ** 2;
-  for (const candidate of frame.nearbyEnemies(owner, attacker.x, attacker.y, radius + sourceExtent)) {
-    const d2 = grid ? distanceFromStructureSq(attacker, aDef.footprint, candidate) : distanceSquared(attacker, candidate);
+  for (const candidate of frame.nearbyEnemies(owner, origin.x, origin.y, radius + sourceExtent)) {
+    if (ward && !ctx.getDef(candidate).locomotion) continue;
+    const d2 = grid ? distanceFromStructureSq(attacker, aDef.footprint, candidate) : distanceSquared(origin, candidate);
     // Factions and newly ejected occupants may be visited out of entity-ID order.
-    if (d2 > bestSq || (d2 === bestSq && best && !firstAtEqualDistance(candidate, best, weapon))) continue;
+    if (d2 > bestSq || (d2 === bestSq && best && (ward ? candidate.id >= best.id : !firstAtEqualDistance(candidate, best, weapon)))) continue;
     if (d2 > aggro ** 2 && d2 > (aggro + rangedHighGround(ctx, attacker, candidate, weapon)) ** 2) continue;
     if (!canTarget(ctx, frame, attacker, candidate, aDef, owner, weapon, canChase)) continue;
     bestSq = d2;
     best = candidate;
   }
+  if (ward) return best;
   for (const animal of frame.wildlifeThreats) {
     if (animal.hp <= 0) continue;
     const d2 = grid ? distanceFromStructureSq(attacker, aDef.footprint, animal) : distanceSquared(attacker, animal);

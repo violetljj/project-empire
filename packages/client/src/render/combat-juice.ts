@@ -8,6 +8,7 @@ const SLOTS = 32, LIFE = 25;
 const callouts = {
   ambush: ['伏击!', '#c8ea98'], charge: ['冲锋!', '#ff994d'], brace: ['拒马!', '#a7d8ee'],
   stakes: ['反骑!', '#ffcb65'], wall_breach: ['城墙破口!', '#ff7863'], counter: ['克制!', '#ffd97a'],
+  shield_cover: ['掩护!', '#9fd4f2'],
 } as const;
 
 /** Each instance follows the same three-by-three patch of triangles as the terrain.

@@ -14,7 +14,7 @@ import { cancelProduction, enqueueProduction } from '../systems/production.js';
 import { assignTurretUpgrade, isEntityVisible } from '../systems/tactics-m10b.js';
 import { endAutoShelter, executeTradeCivicCommand } from '../systems/trade-civic.js';
 import { moveHerdables } from '../systems/wildlife.js';
-import { hasBattlements, isInsideGarrison } from '../systems/wall-battlements.js';
+import { assignBattlements, hasBattlements, isInsideGarrison } from '../systems/wall-battlements.js';
 import { findReplaceableWallOverlap, replaceOverlappingWalls, wallReplacementCost } from '../systems/wall-topology.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
@@ -23,7 +23,7 @@ import { buildingCompleted, killEntity, rebuildResolvedDefs, recomputePopulation
 import { isTreatyBuildBlocked, isTreatyProtected } from './match-setup.js';
 import { boundedOrderPoint, deferOrder, issueQueuedSelection } from './order-queue.js';
 import { campaignArmyCount } from './player-view.js';
-import { cancelMarch, marchingUnits, orderUngarrison, releaseGarrison } from './unit-orders.js';
+import { assignGuard, cancelMarch, marchingUnits, orderUngarrison, releaseGarrison } from './unit-orders.js';
 
 function hasResources(player: SimPlayerState, cost: ResourceBundle): boolean {
   return (
@@ -196,6 +196,14 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       executeDebugCommand(engine, state, player, cmd);
       break;
 
+    case 'guard': {
+      const target = engine.entities.get(cmd.targetEntityId);
+      if (target) {
+        for (const unit of marchingUnits(engine, cmd.entityIds, cmd.playerId)) assignGuard(engine, state, unit, target);
+      }
+      break;
+    }
+
     case 'move':
     case 'attack_move': {
       if (cmd.type === 'move') moveHerdables(engine, player, cmd.entityIds, cmd.target);
@@ -209,6 +217,7 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
           unit.transportLanding = undefined;
           unit.attackGroundTarget = undefined;
           unit.explicitAttackTargetId = undefined;
+          unit.guardTargetId = undefined;
           unit.dropOffTargetId = undefined;
         }
         state.march.issue(units, cmd.target, formation, cmd.type === 'attack_move',
@@ -540,20 +549,23 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       const host = engine.entities.get(cmd.buildingId);
       if (!host || host.ownerId !== cmd.playerId || !host.isComplete || host.action === 'dead') return;
       const def = engine.getDefForEntity(host);
-      if (!def.garrison || host.garrisonedInId !== undefined || host.garrisonedIds.length >= def.garrison.capacity) return;
+      if (!def.garrison || host.garrisonedInId !== undefined) return;
       const { allowedTags } = def.garrison;
       const wall = hasBattlements(def);
-      for (const unit of marchingUnits(engine, cmd.entityIds, cmd.playerId)) {
-        const tags = engine.getDefForEntity(unit).tags;
-        if (unit.id === host.id || unit.garrisonedIds.length || !tags.some(t => allowedTags.includes(t))) continue;
-        if (wall && (tags.includes('cavalry') || tags.includes('camel') || tags.includes('siege'))) continue;
+      if (!wall && host.garrisonedIds.length >= def.garrison.capacity) return;
+      const units = marchingUnits(engine, cmd.entityIds, cmd.playerId);
+      const assignments = wall ? assignBattlements(engine, state, host, units) : undefined;
+      for (const unit of units) {
+        const destination = assignments ? assignments.get(unit.id) : host;
+        if (!destination || unit.id === host.id || unit.garrisonedIds.length ||
+            (!wall && !engine.getDefForEntity(unit).tags.some(t => allowedTags.includes(t)))) continue;
         cancelMarch(state, unit);
         unit.gatherTargetId = undefined;
         unit.dropOffTargetId = undefined;
         unit.targetEntityId = undefined;
         unit.action = 'moving';
         unit.waypoints = [];
-        state.garrisonOrders.set(unit.id, { buildingId: host.id, revision: -1 });
+        state.garrisonOrders.set(unit.id, { buildingId: destination.id, revision: -1 });
       }
       break;
     }

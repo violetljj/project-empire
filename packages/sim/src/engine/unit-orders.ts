@@ -3,8 +3,9 @@ import { milliToTile, tileToMilliCenter } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { clearSweep, exitPoint, standingPoint, type TravelProfile } from '../nav/clearance.js';
 import { planRoute } from '../nav/march.js';
+import { isMutualAlly } from '../systems/diplomacy.js';
 import { canInteract, interactionPath } from '../systems/relic-monk.js';
-import { hasBattlements } from '../systems/wall-battlements.js';
+import { assignBattlements, hasBattlements } from '../systems/wall-battlements.js';
 import type { SimEntity } from '../types.js';
 import { getElevationAtTile, type EngineState } from './engine-state.js';
 
@@ -19,6 +20,7 @@ export function marchingUnits(engine: SimEngine, ids: readonly EntityId[], playe
 }
 
 export function cancelMarch(state: EngineState, unit: SimEntity): void {
+  if (unit.guardTargetId !== undefined) unit.guardTargetId = undefined;
   state.march.orders.delete(unit.id);
   state.garrisonOrders.delete(unit.id);
   unit.transportLanding = undefined;
@@ -31,6 +33,45 @@ const shoreNeighbors = [[0, 0], [0, -1], [-1, 0], [1, 0], [0, 1]] as const;
 function profile(engine: SimEngine, e: SimEntity): TravelProfile {
   const fp = engine.getDefForEntity(e).footprint;
   return { radius: fp.radiusMilli ?? 300, mask: fp.passabilityMask, team: engine.players.get(e.ownerId)?.team };
+}
+
+function followGuardTarget(engine: SimEngine, guard: SimEntity, target: SimEntity, immediate: boolean): void {
+  if (distanceSq(guard, target) <= 2500 ** 2) {
+    guard.waypoints.length = 0;
+    guard.action = 'idle';
+    return;
+  }
+  const goal = guard.waypoints.at(-1);
+  if (!immediate && ((engine.tick + guard.id) % 10 !== 0 || (goal && distanceSq(goal, target) < 1000 ** 2))) return;
+  guard.waypoints = planRoute(engine.nav, guard, { x: target.x, y: target.y }, profile(engine, guard));
+  guard.action = guard.waypoints.length ? 'moving' : 'idle';
+}
+
+export function assignGuard(engine: SimEngine, state: EngineState, unit: SimEntity, target: SimEntity): boolean {
+  const def = engine.getDefForEntity(unit);
+  const owner = engine.players.get(unit.ownerId), ally = engine.players.get(target.ownerId);
+  if (!owner || !ally || !isMutualAlly(owner, ally) || target.id === unit.id || target.hp <= 0 ||
+      target.action === 'dead' || target.garrisonedInId !== undefined || engine.getDefForEntity(target).kind !== 'unit' ||
+      !unit.isComplete || !def.locomotion || !def.combat?.weapons.length || !def.tags.includes('military')) return false;
+  cancelMarch(state, unit);
+  unit.targetEntityId = unit.explicitAttackTargetId = unit.gatherTargetId = unit.dropOffTargetId = undefined;
+  unit.attackGroundTarget = undefined;
+  unit.guardTargetId = target.id;
+  followGuardTarget(engine, unit, target, true);
+  return true;
+}
+
+function stepGuardOrder(engine: SimEngine, unit: SimEntity, targetId: EntityId): void {
+  const target = engine.entities.get(targetId);
+  const owner = engine.players.get(unit.ownerId), ally = target && engine.players.get(target.ownerId);
+  if (!target || target.hp <= 0 || target.action === 'dead' || target.garrisonedInId !== undefined ||
+      !owner || !ally || !isMutualAlly(owner, ally)) {
+    unit.guardTargetId = unit.targetEntityId = undefined;
+    unit.waypoints.length = 0;
+    unit.action = 'idle';
+    return;
+  }
+  if (unit.targetEntityId === undefined) followGuardTarget(engine, unit, target, false);
 }
 
 // The gangplank may cross the terrain boundary, but never a building or gate.
@@ -116,6 +157,7 @@ export function orderUngarrison(engine: SimEngine, state: EngineState, host: Sim
 
 export function stepGarrisonOrders(engine: SimEngine, state: EngineState): void {
   for (const host of engine.entities.roster.mobile) {
+    if (host.guardTargetId !== undefined) stepGuardOrder(engine, host, host.guardTargetId);
     const point = host.transportLanding;
     if (!point) continue;
     if (!host.garrisonedIds.length) { host.transportLanding = undefined; continue; }
@@ -139,9 +181,17 @@ export function stepGarrisonOrders(engine: SimEngine, state: EngineState): void 
       state.garrisonOrders.delete(id);
       continue;
     }
-    const host = engine.entities.get(order.buildingId);
-    if (!host || host.ownerId !== unit.ownerId || host.action === 'dead' || host.garrisonedInId !== undefined ||
-        host.garrisonedIds.length >= (engine.getDefForEntity(host).garrison?.capacity ?? 0)) {
+    let host = engine.entities.get(order.buildingId);
+    if (host && (host.ownerId !== unit.ownerId || host.action === 'dead' || host.garrisonedInId !== undefined)) host = undefined;
+    if (host && host.garrisonedIds.length >= (engine.getDefForEntity(host).garrison?.capacity ?? 0)) {
+      host = hasBattlements(engine.getDefForEntity(host)) ? assignBattlements(engine, state, host, [unit]).get(id) : undefined;
+      if (host) {
+        order.buildingId = host.id;
+        order.revision = -1;
+        unit.waypoints = [];
+      }
+    }
+    if (!host) {
       state.garrisonOrders.delete(id);
       unit.waypoints = [];
       unit.action = 'idle';

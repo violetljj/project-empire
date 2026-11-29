@@ -1,10 +1,13 @@
 import {
   AGE_ORDER, PassabilityDomain, type EntityDef, type SimEvent, type TurretUpgradeId, type Vec2i,
 } from '@empire/contracts';
-import { milliToTile, SpatialHashGrid, type StateHasher } from '@empire/math';
+import { distMilli, milliToTile, SpatialHashGrid, type StateHasher } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { NavGrid } from '../nav/nav-grid.js';
-import type { SimEntity, SimPlayerState } from '../types.js';
+import type { SimEntity, SimPlayerState, SimProjectile } from '../types.js';
+import type { BuildingTiles } from './building-tiles.js';
+import type { CombatContext } from './combat.js';
+import type { CombatFrame } from './combat-spatial.js';
 import { isMutualAlly } from './diplomacy.js';
 
 export const STAKE_RADIUS = 900;
@@ -12,6 +15,7 @@ export const STEALTH_REVEAL_RADIUS = 3500;
 
 interface TacticsMap {
   forestCoverGrid?: Uint8Array;
+  gateFootprints?: BuildingTiles;
   readonly stakes: Set<SimEntity>;
   readonly stakedRiders: Set<SimEntity>;
   readonly upgrades: Set<SimEntity>;
@@ -58,7 +62,8 @@ function stampTree(nav: NavGrid, entity: Vec2i, delta: 1 | -1): void {
 }
 
 export function registerTacticsEntity(engine: SimEngine, entity: SimEntity): void {
-  const tags = engine.registry.getEntity(entity.defId).tags;
+  const { tags, footprint } = engine.registry.getEntity(entity.defId);
+  if (footprint.isGate) ensureMap(engine.nav).gateFootprints = engine.entities.roster.buildingTiles;
   if (tags.includes('tree')) stampTree(engine.nav, entity, 1);
   if (entity.isComplete && tags.includes('stakes')) ensureMap(engine.nav).stakes.add(entity);
 }
@@ -242,5 +247,77 @@ export function wading(nav: NavGrid, entity: SimEntity, def: EntityDef): boolean
   if (!nav.hasShallows || def.kind !== 'unit' || !(def.footprint.passabilityMask & PassabilityDomain.LAND)) return false;
   const tile = nav.index(milliToTile(entity.x), milliToTile(entity.y));
   return !nav.isBridgeTile(tile) && nav.isUnfrozenShallows(tile);
+}
+
+function obstructsCharge(ctx: CombatContext, rider: SimEntity, def: EntityDef): boolean {
+  const terrain = maps.get(ctx.nav);
+  if ((terrain?.forestCoverGrid && underCover(ctx.nav, rider, terrain.forestCoverGrid)) || wading(ctx.nav, rider, def)) return true;
+  const buildings = terrain?.gateFootprints?.at(milliToTile(rider.x), milliToTile(rider.y));
+  if (buildings) for (const building of buildings) if (ctx.getDef(building).footprint.isGate) return true;
+  return false;
+}
+
+const motion = new WeakMap<SimEntity, { x: number; y: number; still: number }>();
+
+export function hashMomentum(h: StateHasher, e: SimEntity): void {
+  const m = motion.get(e);
+  if (!m) return;
+  h.writeInt(m.x);
+  h.writeInt(m.y);
+  h.writeInt(m.still);
+}
+
+const enum MomentumRole { Cavalry = 1, Pike = 2 }
+const momentumRoles = new WeakMap<EntityDef, number>();
+
+export function updateMomentum(ctx: CombatContext, e: SimEntity, def: EntityDef): void {
+  let roles = momentumRoles.get(def);
+  if (roles === undefined) {
+    const pike = def.tags.includes('anti_cavalry') || (def.tags.includes('infantry') &&
+      def.combat?.weapons.some(w => (w.damageByClass.cavalry ?? 0) > 0));
+    roles = def.combat ? (def.tags.includes('cavalry') ? MomentumRole.Cavalry : 0) | (pike ? MomentumRole.Pike : 0) : 0;
+    momentumRoles.set(def, roles);
+  }
+  if (!roles) return;
+  const cavalry = (roles & MomentumRole.Cavalry) !== 0;
+  const last = motion.get(e);
+  const distance = last && (last.x !== e.x || last.y !== e.y) ? distMilli(last.x, last.y, e.x, e.y) : 0;
+  // An ability grants readiness before this phase, without any travelled distance.
+  const instantCharge = cavalry && e.chargeReady && e.chargeDistMilli === 0;
+  const still = distance || instantCharge ? 0 : Math.min(11, (last?.still ?? 0) + 1);
+  if (last) {
+    last.x = e.x;
+    last.y = e.y;
+    last.still = still;
+  } else {
+    motion.set(e, { x: e.x, y: e.y, still });
+  }
+  if (roles & MomentumRole.Pike) e.bracing = distance === 0 && e.garrisonedInId === undefined && (e.action === 'idle' || e.action === 'attacking');
+  if (cavalry) {
+    const accumulated = instantCharge ? 2500 : (e.chargeDistMilli ?? 0) + distance;
+    e.chargeDistMilli = still > 10 || e.garrisonedInId !== undefined || obstructsCharge(ctx, e, def) ? 0 : Math.min(2500, accumulated);
+    e.chargeReady = e.chargeDistMilli >= 2500;
+  }
+}
+
+export function shieldCover(ctx: CombatContext, frame: CombatFrame, target: SimEntity, shot: SimProjectile): SimEntity | undefined {
+  const owner = ctx.players.get(target.ownerId);
+  if (!owner) return;
+  const ax = shot.startX - target.x, ay = shot.startY - target.y;
+  for (const id of frame.queryIds(target.x, target.y, 2500)) {
+    const shield = ctx.entities.get(id)!;
+    if (shield === target || shield.hp <= 0 || shield.garrisonedInId !== undefined) continue;
+    const ally = ctx.players.get(shield.ownerId);
+    if (!ally || !isMutualAlly(owner, ally)) continue;
+    const { kind, tags } = ctx.getDef(shield);
+    if (kind !== 'unit' || !tags.includes('infantry') || tags.includes('ranged') || tags.includes('villager') || tags.includes('siege')) continue;
+    const dx = shield.x - target.x, dy = shield.y - target.y;
+    const rangeSq = dx * dx + dy * dy, dot = dx * ax + dy * ay;
+    // 2 * dot > rangeSq means the shield is closer to the shooter than the victim.
+    if (rangeSq > 2500 ** 2 || 2 * dot <= rangeSq) continue;
+    // cos > 11/20 iff 279 * dot² > 121 * cross² with positive dot. Preserve the exact boundary.
+    const dotInt = BigInt(dot), cross = BigInt(dx * ay - dy * ax);
+    if (279n * dotInt * dotInt > 121n * cross * cross) return shield;
+  }
 }
 

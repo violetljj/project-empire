@@ -35,6 +35,8 @@ import { LivingMotion } from './living-motion.js';
 import { NavalVisuals, navalKind } from './naval-visuals.js';
 import { BuildingFoundations, BuildingLifecycleFx, prepareGateModel } from './building-lifecycle-fx.js';
 import { BuildingGhost } from './build-ghost.js';
+import { drawPlanningOverlay } from './battle-overlay.js';
+import { LivingEconomyWorld } from './living-economy-visuals.js';
 import { addMinimapEdict } from './minimap.js';
 import { VillagerRoleVisuals } from './villager-role-visuals.js';
 import { VillagerAccessoryBatch } from './villager-accessory-batch.js';
@@ -135,6 +137,7 @@ export class WorldRenderer {
   private viewerChanged = true;
   private readonly foundations = new BuildingFoundations();
   private readonly buildGhost: BuildingGhost;
+  private readonly economy: LivingEconomyWorld;
   private wallDefId: string | null = null;
   private previewOrder: string | null = null;
   private visibilityDirty = true;
@@ -227,6 +230,7 @@ export class WorldRenderer {
     }
     this.activeQuality = getGamePreferences().graphicsQuality;
     this.applyEffectiveQuality(true);
+    this.economy = new LivingEconomyWorld(this.scene, this.vfx, object => this.post.compileBeauty(object));
     this.foundations.prewarm(this.sceneryFog, this.terrain, (root, clipped) => this.post.prewarmFoundation(root, clipped));
     this.vfx.prepareBattlePrograms(templates => this.combatPrograms.compile(templates.add(this.combatJuice.craterTemplate),
       object => this.post.compileBeauty(object)));
@@ -381,6 +385,7 @@ export class WorldRenderer {
     const node = this.entityNodes.get(id);
     if (!node) return;
     this.entityNodes.delete(id);
+    this.economy?.forget(node);
     this.visibilityDirty = true;
     this.deferred.forget(node);
     this.naval.remove(node.root);
@@ -477,6 +482,7 @@ export class WorldRenderer {
       if (node.resource.sync(e, visible, worker)) node.root.invalidateMatrix();
     }
     if (node.building?.sync(e, visible, this.viewerPlayerId)) node.root.invalidateMatrix();
+    this.economy?.sync(node);
     if (node.inView && node.villager?.sync(e, visible)) node.root.invalidateMatrix();
     const refitted = node.evolution?.sync(e, visible, e.ownerId === snapshot.viewerPlayerId, priorTier);
     syncWoodland(node, e, snapshot, this.index.players, visible, this.vfx);
@@ -518,6 +524,7 @@ export class WorldRenderer {
   };
 
   private releaseNode(node: EntityVisualNode): void {
+    this.economy?.forget(node);
     if (node.root.visible && node.fog.state === FogState.VISIBLE) this.lighting.invalidateShadows();
     this.deferred.forget(node);
     this.turrets.release(node);
@@ -665,6 +672,8 @@ export class WorldRenderer {
     const bars = this.perf.readability.overlays(drawn, selectedIds, this.hoveredEntityId, getGamePreferences().healthBars, this.cameraRig, viewportRect);
     this.vfx.drawOverlay(ctx, viewportRect, this.cameraRig, bars, selectedIds, hoverBadge,
       this.hoveredEntityId, hoverBadge && this.entityNodes.get(hoverBadge.entityId));
+    drawPlanningOverlay(ctx, viewportRect, this.cameraRig, this.buildGhost, game.pendingBuildDefId,
+      selectedIds, this.index.entities, this.terrain.getWaterHeightAtWorld);
   }
 
   async prepareOpening(isCurrent: () => boolean): Promise<void> {
@@ -736,6 +745,7 @@ export class WorldRenderer {
     }
     if (timings) timings.entityMs += performance.now() - entityStart;
     this.naval.frame(this.elapsedSec, gameDt);
+    this.economy?.frame(gameDt);
     this.abilityFx.update(gameDt);
     this.vfx.update(gameDt, frameDt);
     // Propagate the animated bones once, before filling rigid instance transforms and any field pass.
@@ -782,7 +792,7 @@ export class WorldRenderer {
     this.entityFrame.clear();
     ResourceVisual.disposeShared(this.vfx);
     const disposables = [
-      this.formationPreview, this.combatJuice, this.seasons, this.queuePaths, this.rally, this.abilityFx,
+      this.formationPreview, this.combatJuice, this.seasons, this.queuePaths, this.rally, this.abilityFx, this.economy,
       this.surfaceMaterials, this.naval, this.evolution, this.scenery, this.reflections,
       this.villagerBatch, this.walls, this.combatPrograms, this.shadowPrograms, this.contacts, this.naturalGround, this.unitRings, this.pennants, this.turrets,
       this.atmosphere, this.post, this.sceneryFog, this.ambience, this.variety, this.buildGhost,
