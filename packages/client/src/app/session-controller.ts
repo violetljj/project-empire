@@ -38,6 +38,14 @@ import { UnderAttackTracker } from './under-attack-tracker.js';
 
 function postToWorker(msg: ClientToWorkerMsg): void { game.worker?.postMessage(msg); }
 
+export function bindAnalyticsEvents(request: () => void, deliver: (analytics: MatchAnalytics) => void) {
+  window.addEventListener('empire:request-analytics', request);
+  return (analytics: MatchAnalytics): void => {
+    deliver(analytics);
+    window.dispatchEvent(new CustomEvent('empire:analytics', { detail: analytics }));
+  };
+}
+
 function debugOverlaysEnabled(options: ReturnType<DevDrawer['getOverlayOptions']>): boolean {
   return options.showWaypoints || options.showRanges || options.showGrid || options.showCursor;
 }
@@ -106,6 +114,7 @@ export class SessionController {
     onSeek: tick => this.seek(tick),
     onView: playerId => postToWorker({ type: 'set_viewer', playerId }),
     onTakeover: playerId => this.takeoverSeat(playerId),
+    onRelease: () => postToWorker({ type: 'release_to_observer' }),
     onExit: () => this.openHome(),
   }, registry);
   private readonly audio = new SnapshotAudio(sound);
@@ -124,6 +133,8 @@ export class SessionController {
 
   readonly lobbyModal = new SkirmishLobbyModal(registry, this.currentMatchConfig,
     cfg => this.startMatch(cfg), civId => this.techTreeModal.inspect(civId));
+  private readonly receiveAnalytics = bindAnalyticsEvents(
+    () => postToWorker({ type: 'get_analytics' }), report => this.postmatchModal.setAnalytics(report));
 
   readonly devDrawer = new DevDrawer(registry, {
     onLaunchScenario: (id) => this.startScenario(id),
@@ -197,7 +208,7 @@ export class SessionController {
       scenario: id => this.startScenario(id),
     });
     document.getElementById('btn-diplomacy')!.addEventListener('click', () => {
-      if (!game.latestSnapshot || game.readOnly || this.postmatchModal.isOpen()) return;
+      if (!game.latestSnapshot || this.postmatchModal.isOpen()) return;
       setFlareMode(false);
       this.diplomacyModal.toggle(game.latestSnapshot, this.diplomacyLocked);
     });
@@ -234,8 +245,7 @@ export class SessionController {
   openSaveMenu(): void { this.archive.show(true); }
 
   togglePowerScoreboard(): void {
-    if (this.observer.isVisible()) this.observer.toggleRoster();
-    else this.scoreboard.toggle();
+    if (!this.observer.toggleRoster()) this.scoreboard.toggle();
   }
 
   togglePause(): void {
@@ -387,9 +397,12 @@ export class SessionController {
     const local = snapshot?.players.find(p => p.playerId === game.localPlayerId);
     const viewable = game.readOnly || !!local?.autopilotEnabled || !!local?.defeated;
     const visible = !!snapshot && !game.multiplayer && !this.atHome && viewable;
+    const releaseAvailable = !!local && !local.defeated && !this.atHome && !game.multiplayer &&
+      !this.playback && !game.matchEnded && !game.readOnly;
     this.observer.sync(snapshot, {
       visible,
       viewable,
+      releaseAvailable,
       takeoverAvailable: visible && !this.playback && !game.matchEnded,
       replay: this.playback && { ...this.playback, playing: this.currentSpeed > 0 },
     });
@@ -494,15 +507,21 @@ export class SessionController {
     let confirmedSeat: number | undefined;
     const frames = this.snapshotFrames = new SnapshotFrames((msg, rebuild, changes) => {
       if (worker !== game.worker) return;
-      const tookControl = confirmedSeat !== undefined && confirmedSeat === msg.snapshot.viewerPlayerId;
-      if (tookControl) {
-        game.takeoverSeat(msg.snapshot.viewerPlayerId);
+      const released = confirmedSeat === -1;
+      const tookControl = !released && confirmedSeat !== undefined && confirmedSeat === msg.snapshot.viewerPlayerId;
+      if (released || tookControl) {
+        if (released) {
+          game.readOnly = true;
+          game.controlGroups.clear();
+          game.clearSubgroupFocus();
+        } else game.takeoverSeat(msg.snapshot.viewerPlayerId);
         confirmedSeat = undefined;
+        this.devDrawer.cancelBrush();
         resetBattlefieldInput();
         this.underAttack.reset();
         this.advisor.reset();
         resetHudForSession();
-        document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = false;
+        document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = released;
       }
       this.muteSnapshot = rebuild || !!msg.discontinuity;
       if ((rebuild && !tookControl) || msg.snapshot.viewerPlayerId !== game.latestSnapshot?.viewerPlayerId) {
@@ -527,7 +546,7 @@ export class SessionController {
       if (tookControl) {
         const country = msg.snapshot.players.find(p => p.playerId === game.localPlayerId)!;
         showToast(`御驾亲征 · 已接管${registry.civilizations.get(country.civId)?.displayName ?? country.name}`, 'success');
-      }
+      } else if (released) showToast('已退居观战 · 原国家已交还 AI', 'success');
     }, sequence => worker.postMessage({ type: 'snapshot_consumed', sequence } satisfies ClientToWorkerMsg));
     worker.onmessage = ({ data: msg }: MessageEvent<WorkerToClientMsg>) => {
       if (worker !== game.worker) return;
@@ -596,6 +615,7 @@ export class SessionController {
         }
         case 'snapshot':
           if (msg.takenOverSeat !== undefined) confirmedSeat = msg.takenOverSeat;
+          if (msg.releasedToObserver) confirmedSeat = -1;
           return frames.receive(msg);
         case 'replay':
           return this.recordings.receive(msg.replay, msg.requestId);
@@ -606,7 +626,7 @@ export class SessionController {
         case 'hash_report':
           return game.network?.send(msg);
         case 'analytics':
-          return this.postmatchModal.setAnalytics(msg.analytics);
+          return this.receiveAnalytics(msg.analytics);
         case 'error':
           return fail(msg.message);
       }
@@ -615,8 +635,8 @@ export class SessionController {
 
   private handleMatchEvents(snapshot: RenderSnapshot, analytics?: MatchAnalytics): void {
     this.advisor.sync(snapshot, !this.scenarioId && !this.playback);
-    if (this.playback) return;
     this.diplomacyModal.update(snapshot);
+    if (this.playback) return;
     const result = snapshot.events.find(e => e.type === 'game_over');
     if (!result && !game.matchEnded && !this.atHome) this.underAttack.receive(snapshot);
     if (!result || game.matchEnded) return;

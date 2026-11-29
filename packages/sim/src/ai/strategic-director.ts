@@ -133,6 +133,7 @@ export class StrategicDirector extends StrategicProduction {
     const rank = AGE_ORDER.indexOf(view.age);
     // Riders can leave sight between a scout report and the next food delivery.
     // Retain a short defensive screen after verified pressure on our own economy.
+    if (campaign?.screen?.iceFlank && !treaty) this.lastRaidTick = view.tick;
     if (rules.microDepth >= 2 && rank <= 1 && frame.home && !treaty) {
       let raiders = 0;
       for (const enemy of view.visibleEnemies) {

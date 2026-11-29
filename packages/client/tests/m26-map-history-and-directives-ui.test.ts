@@ -178,6 +178,7 @@ describe('M26 campaign orders', () => {
     ui.world.pointer('pointerdown');
     expect(ui.send).not.toHaveBeenCalled();
     ui.kind('defend_zone').click();
+    ui.option('directiveDeputy').click();
     ui.minimap.pointer('pointerdown', 0, 170, 22);
     expect(ui.send).not.toHaveBeenCalled();
     ui.minimap.pointer('pointerdown');

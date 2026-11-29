@@ -1,5 +1,6 @@
 import { SIM_TPS, type AgeId, type PlayerHudState, type RenderSnapshot, type ResourceType } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { diplomacyRelations } from './diplomacy-modal.js';
 import { factionColor, formatMatchTime } from './postmatch-charts.js';
 import { rankPowers } from './power-scoreboard.js';
 import './observer-bar.css';
@@ -10,6 +11,7 @@ export interface ObserverControls {
   onSeek(tick: number): void;
   onView(playerId: number): void;
   onTakeover?(playerId: number): void;
+  onRelease?(): void;
   onExit(): void;
 }
 
@@ -17,6 +19,7 @@ export interface ObserverBarState {
   visible: boolean;
   viewable: boolean;
   takeoverAvailable?: boolean;
+  releaseAvailable?: boolean;
   replay?: { endTick: number; playing: boolean; speed: number };
 }
 
@@ -32,6 +35,7 @@ type SeatRow = {
   score: HTMLElement;
   population: HTMLElement;
   resources: HTMLElement[];
+  relations: HTMLElement;
 };
 
 export class ObserverBar {
@@ -41,6 +45,7 @@ export class ObserverBar {
   private readonly teams: HTMLElement;
   private readonly viewer: HTMLSelectElement;
   private readonly takeover: HTMLButtonElement;
+  private readonly release: HTMLButtonElement;
   private readonly transport: HTMLElement;
   private readonly togglePlayback: HTMLButtonElement;
   private readonly speed: HTMLSelectElement;
@@ -71,6 +76,7 @@ export class ObserverBar {
         <select id="observer-view" aria-label="观战视角" hidden></select>
       </div>
       <button id="observer-takeover" type="button" hidden disabled>御驾亲征 · 接管此国</button>
+      <button id="observer-release" type="button" hidden>退居观战 · 交还 AI</button>
       <div id="observer-roster" aria-label="各势力强度与经济总览"></div>
       <div class="observer-teams" hidden></div>
       <div id="replay-controls" aria-label="录像回放控制" hidden>
@@ -90,6 +96,7 @@ export class ObserverBar {
     this.teams = this.root.querySelector('.observer-teams')!;
     this.viewer = this.root.querySelector('#observer-view')!;
     this.takeover = this.root.querySelector('#observer-takeover')!;
+    this.release = this.root.querySelector('#observer-release')!;
     this.transport = this.root.querySelector('#replay-controls')!;
     this.togglePlayback = this.root.querySelector('#replay-toggle')!;
     this.speed = this.root.querySelector('#replay-speed')!;
@@ -100,6 +107,9 @@ export class ObserverBar {
     this.viewer.addEventListener('change', () => this.selectView(Number(this.viewer.value)));
     this.takeover.addEventListener('click', () => {
       if (!this.takeover.disabled && this.latestSnapshot) actions.onTakeover?.(this.latestSnapshot.viewerPlayerId);
+    });
+    this.release.addEventListener('click', () => {
+      if (this.state?.releaseAvailable) actions.onRelease?.();
     });
     this.togglePlayback.addEventListener('click', () => {
       if (this.state?.replay) actions.onPlay(!this.state.replay.playing);
@@ -171,17 +181,19 @@ export class ObserverBar {
     return !this.root.hidden;
   }
 
-  toggleRoster(): void {
+  toggleRoster(): boolean {
+    if (!this.state?.visible) return false;
     this.expanded = !this.expanded;
     this.toggle.setAttribute('aria-expanded', String(this.expanded));
     this.roster.hidden = !this.expanded;
     if (!this.expanded) this.teams.hidden = true;
     this.lastRefresh = -Infinity;
     if (this.expanded) this.sync(this.latestSnapshot, this.state);
+    return true;
   }
 
   sync(snapshot: RenderSnapshot | null, state?: ObserverBarState): void {
-    if (!snapshot || !state?.visible) {
+    if (!snapshot || !state || !(state.visible || state.releaseAvailable)) {
       if (!this.root.hidden) {
         this.root.hidden = true;
         this.lastRefresh = -Infinity;
@@ -196,6 +208,13 @@ export class ObserverBar {
     if (this.root.hidden) this.root.hidden = false;
     this.latestSnapshot = snapshot;
     this.state = state;
+    this.release.hidden = !state.releaseAvailable || !this.actions.onRelease;
+    this.root.classList.toggle('observer-release-only', !state.visible);
+    if (!state.visible) {
+      this.pendingView = undefined;
+      this.lastRefresh = -Infinity;
+      return;
+    }
     if (snapshot.viewerPlayerId === this.pendingView) this.pendingView = undefined;
     this.takeover.hidden = !state.takeoverAvailable || !this.actions.onTakeover;
     if (!this.takeover.hidden) {
@@ -254,6 +273,7 @@ export class ObserverBar {
         <strong class="observer-name"></strong><small data-team></small><span data-age></span><span data-score></span><span data-pop></span>
         <span class="observer-resources">
           ${RESOURCE_KEYS.map(key => `<span class="observer-res observer-${key}"><b>${RESOURCES[key]}</b> <span data-amount></span></span>`).join('')}
+          <small data-relations hidden></small>
         </span>`;
       row.querySelector('.observer-name')!.textContent = `${player.playerId + 1} · ${name}`;
       row.addEventListener('click', () => this.selectView(player.playerId));
@@ -265,6 +285,7 @@ export class ObserverBar {
         score: row.querySelector('[data-score]')!,
         population: row.querySelector('[data-pop]')!,
         resources: [...row.querySelectorAll<HTMLElement>('[data-amount]')],
+        relations: row.querySelector('[data-relations]')!,
       });
     }
   }
@@ -294,6 +315,13 @@ export class ObserverBar {
   }
 
   private updateRow(seat: SeatRow, player: PlayerHudState, powerTotal: number, multipleTeams: boolean): void {
+    const players = this.latestSnapshot!.players;
+    seat.relations.hidden = players.length < 3;
+    if (!seat.relations.hidden) {
+      const { allies, enemies } = diplomacyRelations(player, players);
+      const counts = `盟${allies.length} · 战${enemies.length}`;
+      if (seat.relations.textContent !== counts) seat.relations.textContent = counts;
+    }
     seat.team.textContent = multipleTeams ? `${player.team + 1}队` : '';
     seat.age.textContent = AGES[player.age];
     seat.score.textContent = POINTS.format(powerTotal);

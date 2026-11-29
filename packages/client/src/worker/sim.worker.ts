@@ -79,6 +79,7 @@ export type ClientToWorkerMsg =
   | { type: 'seek_replay'; tick: number; requestId?: number }
   | { type: 'set_viewer'; playerId: number }
   | { type: 'takeover_seat'; playerId: number }
+  | { type: 'release_to_observer' }
   | { type: 'get_analytics' }
   | { type: 'export_replay'; requestId?: number; asFile?: boolean };
 
@@ -104,6 +105,7 @@ export interface SnapshotPacket {
   sequence?: number;
   seekRequestId?: number;
   takenOverSeat?: number;
+  releasedToObserver?: true;
   /** A seek/view change was followed by more live ticks before the next delivery. */
   resetView?: boolean;
   /** Present on native deltas; snapshot.entities contains only upserts. */
@@ -346,7 +348,8 @@ function buildFrame(sim: SimEngine, full: boolean): SnapshotPacket {
 }
 
 let frameSync = false, sequence = 0, consumed = 0;
-interface FrameRequest { tick: number; discontinuity: boolean; resetView: boolean; seekRequestId?: number; takenOverSeat?: number }
+type DirectorHandoff = { takenOverSeat: number } | { releasedToObserver: true };
+interface FrameRequest { tick: number; discontinuity: boolean; resetView: boolean; seekRequestId?: number; handoff?: DirectorHandoff }
 let pendingFrame: FrameRequest | undefined;
 const frameDelta = new SnapshotDeltaEncoder();
 
@@ -365,7 +368,7 @@ function publishFrame(request: FrameRequest): void {
     msg.discontinuity = discontinuity;
     msg.resetView = resetView || undefined;
     msg.seekRequestId = request.seekRequestId;
-    msg.takenOverSeat = request.takenOverSeat;
+    if (request.handoff) Object.assign(msg, request.handoff);
     const snapshot = msg.snapshot;
     if (discontinuity) snapshot.events = sim.officialResult ? [sim.officialResult] : [];
     if (snapshot.events.some(event => event.type === 'game_over')) msg.analytics = sim.getMatchAnalytics();
@@ -385,7 +388,7 @@ function publishFrame(request: FrameRequest): void {
   }
 }
 
-function emitSnapshot(discontinuity = false, takenOverSeat?: number): void {
+function emitSnapshot(discontinuity = false, handoff?: DirectorHandoff): void {
   if (!engine) return;
   const sim = engine;
   if (!lockstep && viewerId !== localSeat && !canObserve(sim)) {
@@ -401,9 +404,9 @@ function emitSnapshot(discontinuity = false, takenOverSeat?: number): void {
   const resetView = !!(pendingFrame?.discontinuity || pendingFrame?.resetView);
   // Under backpressure keep only the intent to publish. State and effects stay
   // with the simulation until a packet can actually become the wire baseline.
-  if (!frameSync || sequence - consumed < 2 || takenOverSeat !== undefined) {
+  if (!frameSync || sequence - consumed < 2 || handoff) {
     pendingFrame = undefined;
-    publishFrame({ tick: sim.tick, discontinuity, resetView, seekRequestId, takenOverSeat });
+    publishFrame({ tick: sim.tick, discontinuity, resetView, seekRequestId, handoff });
   } else if (!pendingFrame || resetView && pendingFrame.discontinuity) {
     pendingFrame = { tick: sim.tick, discontinuity, resetView, seekRequestId };
   }
@@ -622,7 +625,7 @@ function startSkirmish(sim: SimEngine, msg: Extract<ClientToWorkerMsg, { type: '
   const advance = () => {
     if (load !== replayLoad) return;
     try {
-      const end = Math.min(total, sim.tick + 80);
+      const end = Math.min(total, sim.tick + 160);
       while (sim.tick < end) {
         if (sim.tick === 0 && opening) sim.step([opening]);
         else if (temporaryDeputy && sim.tick === total - 1)
@@ -643,28 +646,35 @@ function startSkirmish(sim: SimEngine, msg: Extract<ClientToWorkerMsg, { type: '
   setTimeout(advance, 0);
 }
 
-function takeOverSeat(playerId: number): void {
+function changeDirectorSeat(next: number | 'observer'): void {
   const sim = engine;
   if (!sim || lockstep || playback || sim.officialResult) return;
-  const target = sim.players.get(playerId);
-  if (!target || target.defeated || !sim.aiControllers.has(playerId)) return;
+  if (next === 'observer') {
+    if (pureObserver) return;
+  } else {
+    const target = sim.players.get(next);
+    if (!target || target.defeated || !sim.aiControllers.has(next)) return;
+  }
   const handoff = takePendingCommands();
   const previous = sim.players.get(localSeat);
   const queuedDeputyChange = handoff.some(c => c.type === 'set_player_autopilot' && c.playerId === localSeat);
-  if (previous && !previous.defeated && playerId !== localSeat &&
-      (!sim.aiControllers.has(localSeat) || (previous.autopilotEnabled && previous.autopilotMode !== 'full') || queuedDeputyChange)) {
+  if (previous && !previous.defeated && next !== localSeat &&
+      (next === 'observer' || !sim.aiControllers.has(localSeat) || (previous.autopilotEnabled && previous.autopilotMode !== 'full') || queuedDeputyChange)) {
     handoff.push({ type: 'set_player_autopilot', playerId: localSeat, enabled: true, mode: 'full',
       difficulty: previous.autopilotDifficulty ?? previous.aiDifficulty ?? 'standard' });
   }
-  handoff.push({ type: 'set_player_autopilot', playerId, enabled: false });
-  if (pureObserver && scenarioId === 'ai_watch')
-    handoff.push({ type: 'debug_set_flags', playerId, revealMode: 'normal' });
+  if (next !== 'observer') {
+    handoff.push({ type: 'set_player_autopilot', playerId: next, enabled: false });
+    if (pureObserver && scenarioId === 'ai_watch')
+      handoff.push({ type: 'debug_set_flags', playerId: next, revealMode: 'normal' });
+  }
   // Log both changes in the same tick (even while paused), before polling either controller.
   sim.step(handoff);
-  viewerId = localSeat = recordedSeat = playerId;
-  pureObserver = false;
+  pureObserver = next === 'observer';
+  if (next === 'observer') viewerId = -1;
+  else viewerId = localSeat = recordedSeat = next;
   clearPresentation();
-  emitSnapshot(true, playerId);
+  emitSnapshot(true, next === 'observer' ? { releasedToObserver: true } : { takenOverSeat: next });
 }
 
 function receive(msg: ClientToWorkerMsg): void {
@@ -757,7 +767,9 @@ function receive(msg: ClientToWorkerMsg): void {
     clearPresentation();
     emitSnapshot(true);
   } else if (msg.type === 'takeover_seat') {
-    takeOverSeat(msg.playerId);
+    changeDirectorSeat(msg.playerId);
+  } else if (msg.type === 'release_to_observer') {
+    changeDirectorSeat('observer');
   } else if (msg.type === 'get_analytics') {
     if (!engine) return;
     const out: WorkerToClientMsg = { type: 'analytics', analytics: engine.getMatchAnalytics() };
