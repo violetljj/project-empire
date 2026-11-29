@@ -55,6 +55,7 @@ export type ClientToWorkerMsg =
       diplomacyLocked?: boolean;
       fastForwardTicks?: number;
       observerStart?: boolean;
+      autoShelterStart?: boolean;
       players?: MatchPlayerConfig[];
     } & ReplayRules
   | {
@@ -80,6 +81,7 @@ export type ClientToWorkerMsg =
   | { type: 'set_viewer'; playerId: number }
   | { type: 'takeover_seat'; playerId: number }
   | { type: 'release_to_observer' }
+  | { type: 'continue_sandbox' }
   | { type: 'get_analytics' }
   | { type: 'export_replay'; requestId?: number; asFile?: boolean };
 
@@ -106,6 +108,7 @@ export interface SnapshotPacket {
   seekRequestId?: number;
   takenOverSeat?: number;
   releasedToObserver?: true;
+  sandboxContinued?: true;
   /** A seek/view change was followed by more live ticks before the next delivery. */
   resetView?: boolean;
   /** Present on native deltas; snapshot.entities contains only upserts. */
@@ -155,6 +158,7 @@ let scenarioId: SandboxScenarioId | undefined;
 let viewerId = 0;
 let localSeat = 0;
 let pureObserver = false;
+let sandboxContinued = false;
 let recordedSeat: number | undefined;
 let seekRequestId: number | undefined;
 let playbackSteps = 0;
@@ -348,7 +352,7 @@ function buildFrame(sim: SimEngine, full: boolean): SnapshotPacket {
 }
 
 let frameSync = false, sequence = 0, consumed = 0;
-type DirectorHandoff = { takenOverSeat: number } | { releasedToObserver: true };
+type DirectorHandoff = { takenOverSeat: number } | { releasedToObserver: true } | { sandboxContinued: true };
 interface FrameRequest { tick: number; discontinuity: boolean; resetView: boolean; seekRequestId?: number; handoff?: DirectorHandoff }
 let pendingFrame: FrameRequest | undefined;
 const frameDelta = new SnapshotDeltaEncoder();
@@ -370,7 +374,7 @@ function publishFrame(request: FrameRequest): void {
     msg.seekRequestId = request.seekRequestId;
     if (request.handoff) Object.assign(msg, request.handoff);
     const snapshot = msg.snapshot;
-    if (discontinuity) snapshot.events = sim.officialResult ? [sim.officialResult] : [];
+    if (discontinuity) snapshot.events = sim.officialResult && !sandboxContinued ? [sim.officialResult] : [];
     if (snapshot.events.some(event => event.type === 'game_over')) msg.analytics = sim.getMatchAnalytics();
     const buffers: Transferable[] = [snapshot.fogGrid.buffer];
     if (frameSync) {
@@ -410,14 +414,14 @@ function emitSnapshot(discontinuity = false, handoff?: DirectorHandoff): void {
   } else if (!pendingFrame || resetView && pendingFrame.discontinuity) {
     pendingFrame = { tick: sim.tick, discontinuity, resetView, seekRequestId };
   }
-  if (!scenarioId && !playback && !lockstep && !sim.officialResult) {
+  if (!scenarioId && !playback && !lockstep && (!sim.officialResult || sandboxContinued)) {
     void autosave.update(sim.tick, () => captureAutomaticReplay(sim))?.catch(reportError);
   }
 }
 
 function canObserve(sim: SimEngine): boolean {
   const local = sim.players.get(localSeat);
-  return !!playback || pureObserver || !!sim.officialResult || !!local?.defeated || !!local?.autopilotEnabled;
+  return !!playback || pureObserver || (!!sim.officialResult && !sandboxContinued) || !!local?.defeated || !!local?.autopilotEnabled;
 }
 
 function currentReplay(sim: SimEngine): ReplayDocument & { viewerPlayerId?: number } {
@@ -430,7 +434,7 @@ async function captureAutomaticReplay(sim: SimEngine): Promise<ReplayDocument | 
   // Keep replay copying off the snapshot publication stack. Capture a coherent
   // command log and final tick together when this task runs.
   await new Promise<void>(resolve => setTimeout(resolve, 0));
-  return engine === sim && !sim.officialResult ? currentReplay(sim) : null;
+  return engine === sim && (!sim.officialResult || sandboxContinued) ? currentReplay(sim) : null;
 }
 
 function clearPresentation(): void {
@@ -456,6 +460,7 @@ function resetSession(sim: SimEngine, scenario?: SandboxScenarioId): void {
   viewerId = 0;
   localSeat = 0;
   pureObserver = scenario === 'ai_watch';
+  sandboxContinued = false;
   recordedSeat = seekRequestId = undefined;
   speedMultiplier = 1;
   playbackSteps = 0;
@@ -520,7 +525,7 @@ function postReady(sim: SimEngine, restored = false, legacyContentPack?: Content
 }
 
 function emitAtCadence(sim: SimEngine, steps: number, final = false): void {
-  if (frameSync && steps >= 4 && !final && !sim.officialResult) {
+  if (frameSync && steps >= 4 && !final && (!sim.officialResult || sandboxContinued)) {
     // Keep the simulation clock at the requested speed. Publish after two
     // beats; a slow renderer receives the latest state when it acknowledges.
     if (sim.tick - lastSnapshotTick < steps * 2) return;
@@ -605,14 +610,16 @@ function startSkirmish(sim: SimEngine, msg: Extract<ClientToWorkerMsg, { type: '
     ? msg.fastForwardTicks : 0;
   pureObserver = !!msg.observerStart;
   if (pureObserver) viewerId = -1;
-  const configured = openingAutopilot(msg.seats?.[0]);
+  const configured = pureObserver ? undefined : openingAutopilot(msg.seats?.[0]);
   const temporaryDeputy = total > 1 && !pureObserver && !configured && !sim.aiControllers.has(localSeat);
-  const opening = configured ?? (pureObserver || temporaryDeputy ? {
+  const deputy = configured ?? (pureObserver || temporaryDeputy ? {
     type: 'set_player_autopilot', playerId: localSeat, enabled: true, mode: 'full',
     difficulty: msg.seats?.[0]?.difficulty ?? msg.aiDifficulty,
   } satisfies SimCommand : undefined);
+  const opening: SimCommand[] = deputy ? [deputy] : [];
+  if (msg.autoShelterStart) opening.push({ type: 'toggle_auto_shelter', playerId: localSeat, enabled: true });
   if (!total) {
-    if (opening) stepBattle(sim, [opening]);
+    if (opening.length) stepBattle(sim, opening);
     postReady(sim);
     startLoop();
     return;
@@ -627,7 +634,7 @@ function startSkirmish(sim: SimEngine, msg: Extract<ClientToWorkerMsg, { type: '
     try {
       const end = Math.min(total, sim.tick + 160);
       while (sim.tick < end) {
-        if (sim.tick === 0 && opening) sim.step([opening]);
+        if (sim.tick === 0 && opening.length) sim.step(opening);
         else if (temporaryDeputy && sim.tick === total - 1)
           sim.step([{ type: 'set_player_autopilot', playerId: localSeat, enabled: false }]);
         else sim.step();
@@ -770,6 +777,15 @@ function receive(msg: ClientToWorkerMsg): void {
     changeDirectorSeat(msg.playerId);
   } else if (msg.type === 'release_to_observer') {
     changeDirectorSeat('observer');
+  } else if (msg.type === 'continue_sandbox') {
+    if (!engine?.officialResult || lockstep || playback || pureObserver || sandboxContinued ||
+        engine.players.get(localSeat)?.defeated !== false) return;
+    sandboxContinued = true;
+    viewerId = localSeat;
+    speedMultiplier = 1;
+    clearPresentation();
+    emitSnapshot(true, { sandboxContinued: true });
+    if (timerId === null) startLoop();
   } else if (msg.type === 'get_analytics') {
     if (!engine) return;
     const out: WorkerToClientMsg = { type: 'analytics', analytics: engine.getMatchAnalytics() };

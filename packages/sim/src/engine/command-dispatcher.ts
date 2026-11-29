@@ -12,7 +12,7 @@ import { executeDepthCommand, hasExclusiveResearchConflict, hasPendingAge, landm
 import { assignMonkOrder } from '../systems/relic-monk.js';
 import { cancelProduction, enqueueProduction } from '../systems/production.js';
 import { assignTurretUpgrade, isEntityVisible } from '../systems/tactics-m10b.js';
-import { executeTradeCivicCommand } from '../systems/trade-civic.js';
+import { endAutoShelter, executeTradeCivicCommand } from '../systems/trade-civic.js';
 import { moveHerdables } from '../systems/wildlife.js';
 import { hasBattlements, isInsideGarrison } from '../systems/wall-battlements.js';
 import { findReplaceableWallOverlap, replaceOverlappingWalls, wallReplacementCost } from '../systems/wall-topology.js';
@@ -175,6 +175,10 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       executeDiplomacyCommand(engine, state, player, cmd);
       break;
 
+    case 'toggle_auto_shelter':
+      if (player.autoShelterVillagers && !cmd.enabled) endAutoShelter(engine, state, player);
+      player.autoShelterVillagers = cmd.enabled;
+      break;
     case 'market_trade':
     case 'repair':
     case 'town_bell':

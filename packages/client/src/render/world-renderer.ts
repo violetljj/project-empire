@@ -328,6 +328,7 @@ export class WorldRenderer {
     this.evolution.tiers.research(snapshot.players);
     const fogChanged = this.terrain.updateFog(snapshot.fogGrid);
     if (fogChanged) this.fogRevision++;
+    this.ambience.syncTown(snapshot);
     this.buildGhost.syncSnapshot(snapshot);
     this.queuePaths.sync(snapshot, selectedIds);
     const paletteChanged = this.index.update(snapshot, this.registry, changes);
@@ -451,7 +452,7 @@ export class WorldRenderer {
       this.entityNodes.set(e.id, node);
       this.deferred.watch(node, this.assets);
       this.scene.add(node.root);
-      this.ambience.track(node);
+      this.ambience.track(node, this.registry.entities.get(e.defId));
     }
     const wy = node.building ? node.root.position.y
       : node.waterborne ? this.terrain.getWaterHeightAtWorld(wx, wz) : this.terrain.getHeightAtWorld(wx, wz);

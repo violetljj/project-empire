@@ -3,6 +3,7 @@ import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
 import { CampaignDirectiveBar } from '../ui/campaign-directive-bar.js';
+import { cityTiers, type AdvisorAction } from '../ui/advisor-guide.js';
 import { ChronicleDrawer } from '../ui/chronicle-drawer.js';
 import { setCampaignMapOverlay } from '../render/battle-overlay.js';
 import { addMinimapFlare } from '../render/minimap.js';
@@ -50,6 +51,11 @@ const modeNames: Record<AutopilotMode, string> = {
   full: '全权托管', economy: '只托内政（手打团战）', military: '只托军团（安心种田）',
 };
 const autopilotButton = document.createElement('button');
+const shelterButton = document.createElement('button');
+const policyButton = document.querySelector<HTMLButtonElement>('#btn-imperial-policy');
+const policyTier = typeof policyButton?.querySelector === 'function'
+  ? policyButton.querySelector<HTMLElement>('.policy-stars')
+  : null;
 const autopilotStatus = document.createElement('section');
 const autopilotIntent = document.createElement('span');
 const autopilotLevel = document.createElement('select');
@@ -81,6 +87,26 @@ function requestAutopilot(changeSettings = false): void {
 
 export function toggleAutopilot(): void { requestAutopilot(); }
 
+function issueAdvisorAction(action: AdvisorAction, toggle = false): void {
+  const snapshot = game.latestSnapshot;
+  const player = snapshot?.players.find(p => p.playerId === game.localPlayerId);
+  if (!player || player.defeated || game.matchEnded || game.readOnly || snapshot?.viewerPlayerId !== player.playerId) return;
+  if (action === 'shelter') {
+    if (toggle || !player.autoShelterVillagers) sendCommand({
+      type: 'toggle_auto_shelter', playerId: player.playerId, enabled: toggle ? !player.autoShelterVillagers : true,
+    });
+  } else if (!game.multiplayer && (action === 'military' || action === 'economy')) {
+    sendCommand({type: 'set_player_autopilot', playerId: player.playerId, enabled: true, mode: action,
+      difficulty: player.autopilotDifficulty ?? 'grandmaster'});
+    if (action === 'military') {
+      const home = snapshot.entities.find(e => e.ownerId === player.playerId && e.kind === 'building' && e.hp > 0 &&
+        (e.constructionProgress ?? 1) >= 1 && registry.entities.get(e.defId)?.production?.canAdvanceAge);
+      if (home) sendCommand({ type: 'set_campaign_directive', playerId: player.playerId,
+        directive: { kind: 'defend_zone', x: home.x, y: home.y, radiusTiles: 10, retreatLossPct: 35, avoidCastles: true } });
+    }
+  }
+}
+
 function mountAutopilot(): void {
   const controls = document.querySelector<HTMLElement>('.field-controls')!;
   controls.setAttribute('aria-label', '战场指挥');
@@ -94,7 +120,17 @@ function mountAutopilot(): void {
   autopilotButton.setAttribute('aria-controls', 'autopilot-status');
   autopilotButton.disabled = true;
   autopilotButton.addEventListener('click', toggleAutopilot);
-  controls.append(autopilotButton);
+  shelterButton.id = 'btn-auto-shelter';
+  shelterButton.type = 'button';
+  shelterButton.textContent = '避难';
+  shelterButton.dataset.tipTitle = '自动避难';
+  shelterButton.dataset.tip = '遇袭时村民就近躲入驻防建筑，再点一次关闭';
+  shelterButton.setAttribute('aria-label', '自动避难');
+  shelterButton.setAttribute('aria-pressed', 'false');
+  shelterButton.disabled = true;
+  shelterButton.addEventListener('click', () => issueAdvisorAction('shelter', true));
+  window.addEventListener('empire:advisor-action', event => issueAdvisorAction((event as CustomEvent<AdvisorAction>).detail));
+  controls.append(autopilotButton, shelterButton);
 
   autopilotStatus.id = 'autopilot-status';
   autopilotStatus.className = 'glass';
@@ -311,6 +347,16 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
   const readOnly = game.readOnly || game.matchEnded || latestSnapshot.viewerPlayerId !== game.localPlayerId;
   updateGathererCounts(readOnly ? undefined : p0);
   imperialPolicy.update(p0);
+  const tier = cityTiers[p0.prosperityTier ?? 0]!;
+  if (policyButton && policyTier && policyTier.textContent !== tier) {
+    policyTier.textContent = tier;
+    if (policyButton.dataset.tipMeta) policyButton.dataset.tipMeta = policyButton.dataset.tipMeta.replace(/繁荣 \d+ 档/, tier);
+    policyButton.setAttribute('aria-label', policyButton.getAttribute('aria-label')!.replace(/繁荣 \d+ 档/, tier));
+  }
+  const disabled = readOnly || p0.defeated;
+  if (shelterButton.disabled !== disabled) shelterButton.disabled = disabled;
+  const shelter = String(!readOnly && !!p0.autoShelterVillagers);
+  if (shelterButton.getAttribute('aria-pressed') !== shelter) shelterButton.setAttribute('aria-pressed', shelter);
   const localPlayer = latestSnapshot.players.find(player => player.playerId === game.localPlayerId);
   if (localPlayer) renderAutopilot(localPlayer);
   renderEdicts(p0);
@@ -436,6 +482,8 @@ export function resetHudForSession(): void {
   autopilotStatus.hidden = true;
   autopilotButton.disabled = true;
   autopilotButton.setAttribute('aria-pressed', 'false');
+  shelterButton.disabled = true;
+  shelterButton.setAttribute('aria-pressed', 'false');
   setMarkup(cgBarEl, '');
   cancelAnimationFrame(flashFrame);
   flashFrame = 0;

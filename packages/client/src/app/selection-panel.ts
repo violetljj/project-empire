@@ -10,7 +10,7 @@ import { assets, game, getSelectedEntities, registry, sendCommand, sound } from 
 import { invalidateCommands } from './command-panel.js';
 import { updateHud } from './hud-controller.js';
 import { ACTION_ZH, RESOURCE_ZH, roleName, stationOwner, strategicStatus } from './entity-presentation.js';
-import { weaponStats, tacticalChips } from './selection-tactics.js';
+import { describeUnitRole, weaponStats, tacticalChips } from './selection-tactics.js';
 import '../ui/tactical-chips.css';
 
 const selTitleEl = document.getElementById('sel-title')!;
@@ -242,12 +242,16 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const tactics = resolvedDef ? tacticalChips(first, resolvedDef, snapshot, game.currentMap,
       turretId && registry.turretUpgrades.get(turretId)) : [];
     const portraitHtml = productionIconMarkup({ url: iconUrl, glyph: first.kind === 'building' ? 'home' : 'sword' }, 'sel-portrait-img', 'selection-portrait');
+    const fieldRole = isUnit && owner && resolvedDef ? describeUnitRole(resolvedDef) : undefined;
     const dossier = snapshot.heroicDossiers?.find(record => record.entityId === first.id && record.ownerId === first.ownerId);
     const scroll = dossier ? heroicScroll(dossier) : '';
 
     setMarkup(selInspectorEl, `
       <div class="sel-portrait-frame"${dossier && !isUnit ? ' style="max-width:60px"' : ''}>${portraitHtml}</div>
       <div class="sel-detail-col">
+        ${fieldRole ? `<span class="sel-role-line" tabindex="0" style="color:var(--gold-hi);font-size:11px;line-height:1.25"
+          data-tip-title="${fieldRole.headline}" data-tip-meta="${resolvedDef?.tags.includes('military') ? '擅长对抗' : '擅长应对'}：${fieldRole.strongAgainst}"
+          data-tip="需要小心：${fieldRole.watchFor}&#10;使用建议：${fieldRole.advice}">${fieldRole.headline}</span>` : ''}
         ${healthDetail(first)}
         <div class="sel-stat-grid"${dossier && isUnit ? ' style="grid-template-columns:repeat(auto-fit,minmax(min(96px,100%),1fr))"' : ''}>${chips.join('')}</div>
         ${isUnit ? '' : statusLine}

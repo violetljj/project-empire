@@ -32,6 +32,7 @@ export interface CombatContext {
   mapWidth: number;
   events: SimEvent[] & { reportAttack(tick: number, target: SimEntity): void };
   tacticalCallout?: TacticalCallout;
+  noteShelterHit?: (target: SimEntity, tick: number) => void;
   getDef: (entity: SimEntity) => EntityDef;
   isTileVisible: (playerId: PlayerId, tx: number, ty: number) => boolean;
   isStealthVisible?: (playerId: PlayerId, entity: SimEntity) => boolean;
@@ -53,33 +54,37 @@ export function computeArmorClassDamage(
   targetElev: number,
   _targetDef?: EntityDef,
 ): number {
-  return armorClassDamage(attackByClass, armorByClass, attackerElev, targetElev, 0, 0, 0);
+  return armorClassDamage(attackByClass, armorByClass, attackerElev, targetElev, 0, 0, 0).amount;
 }
 
 function armorClassDamage(attackByClass: Readonly<Record<string, number>>, armorByClass: Readonly<Record<string, number>>,
-  attackerElev: number, targetElev: number, meleeArmor: number, pierceArmor: number, crewDamage: number): number {
-  let raw = 0;
+  attackerElev: number, targetElev: number, meleeArmor: number, pierceArmor: number, crewDamage: number) {
+  let raw = 0, bonus = 0;
   for (const cls in attackByClass) {
     if (!Object.hasOwn(attackByClass, cls)) continue;
     // Zero marks membership in a bonus class. An absent class never takes that bonus.
     const armor = armorByClass[cls];
-    if (armor === undefined && cls !== 'melee' && cls !== 'pierce' && cls !== 'fire') continue;
+    const specialized = cls !== 'melee' && cls !== 'pierce' && cls !== 'fire';
+    if (armor === undefined && specialized) continue;
     const extraArmor = cls === 'melee' ? meleeArmor : cls === 'pierce' ? pierceArmor : 0;
     const atk = attackByClass[cls]! + (cls === 'building' ? crewDamage : 0);
-    raw += Math.max(0, atk - ((armor ?? 0) + extraArmor));
+    const channel = Math.max(0, atk - ((armor ?? 0) + extraArmor));
+    raw += channel;
+    if (specialized) bonus += channel;
   }
   if (crewDamage && attackByClass.building === undefined && armorByClass.building !== undefined) {
-    raw += Math.max(0, crewDamage - armorByClass.building);
+    const crew = Math.max(0, crewDamage - armorByClass.building);
+    raw += crew;
+    bonus += crew;
   }
   const base = Math.max(1, raw);
-  if (attackerElev > targetElev) return Math.max(1, Math.trunc((base * 125) / 100));
-  if (attackerElev < targetElev) return Math.max(1, Math.trunc((base * 75) / 100));
-  return base;
+  const amount = attackerElev === targetElev ? base : Math.max(1, Math.trunc(base * (attackerElev > targetElev ? 125 : 75) / 100));
+  return { amount, bonus };
 }
 
 const unarmored = {};
 function damageAtTarget(ctx: CombatContext, target: SimEntity, def: EntityDef,
-  attack: Readonly<Record<string, number>>, sourceElevation: number, crewDamage = 0): number {
+  attack: Readonly<Record<string, number>>, sourceElevation: number, crewDamage = 0) {
   const armor = def.health?.armorByClass ?? unarmored;
   let melee = 0, pierce = 0;
   if (def.kind === 'unit') {
@@ -174,7 +179,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
           const elev = ctx.elevation[milliToTile(attacker.y) * ctx.mapWidth + milliToTile(attacker.x)] ?? 1;
           attacker.attackCooldownTicks = weapon.reloadTicks;
           recentCombat.set(attacker, ctx.tick);
-          dealDamage(ctx, frame, prey, damageAtTarget(ctx, prey, ctx.getDef(prey), weapon.damageByClass, elev), attacker, attacker.ownerId);
+          dealDamage(ctx, frame, prey, damageAtTarget(ctx, prey, ctx.getDef(prey), weapon.damageByClass, elev).amount, attacker, attacker.ownerId);
         }
       }
       continue;
@@ -274,7 +279,7 @@ export function stepCombatSystem(ctx: CombatContext): void {
         } else victims.push(target);
         for (const victim of victims) {
           const dmg = damageAtTarget(ctx, victim, ctx.getDef(victim), damage, aElev);
-          dealDamage(ctx, frame, victim, impactModifier(dmg, victim, weapon.splashRadiusMilli, ambush), attacker, owner.playerId);
+          dealDamage(ctx, frame, victim, impactModifier(dmg.amount, victim, weapon.splashRadiusMilli, ambush), attacker, owner.playerId, dmg.bonus);
         }
         attacker.hp = 0;
         frame.died(attacker);
@@ -287,9 +292,9 @@ export function stepCombatSystem(ctx: CombatContext): void {
         ? attacker.garrisonedIds.length : 0;
       const dmg = damageAtTarget(ctx, target, tDef, damage, aElev, crew * 20);
       dealDamage(ctx, frame, target,
-        impactModifier(flankingDamage(ctx, dmg, target, tDef, angle, attacker.id, flank) + (braced ? 0 : chargeBonus), target, 0, ambush),
-        attacker, attacker.ownerId, chargeBonus && !braced ? 'charge' : undefined);
-      if (braced) dealDamage(ctx, frame, attacker, 12, target, target.ownerId, 'brace');
+        impactModifier(flankingDamage(ctx, dmg.amount, target, tDef, angle, attacker.id, flank) + (braced ? 0 : chargeBonus), target, 0, ambush),
+        attacker, attacker.ownerId, dmg.bonus, chargeBonus && !braced ? 'charge' : undefined);
+      if (braced) dealDamage(ctx, frame, attacker, 12, target, target.ownerId, 0, 'brace');
     } else {
       const arrowsPerUnitMilli = Math.round((aDef.garrison?.extraArrowsPerUnit ?? 0) * 1000);
       const shots = weapon.burstCount + Math.trunc(attacker.garrisonedIds.length * arrowsPerUnitMilli / 1000);
@@ -343,7 +348,7 @@ function stepStakes(ctx: CombatContext, frame: CombatFrame, stakes: ReadonlySet<
         rider.chargeDistMilli = 0;
       }
       slowWithStakes(ctx.nav, rider);
-      dealDamage(ctx, frame, rider, charging ? 38 : 18, stake, stake.ownerId, 'stakes');
+      dealDamage(ctx, frame, rider, charging ? 38 : 18, stake, stake.ownerId, 0, 'stakes');
       stake.hp = Math.max(0, stake.hp - 45);
       if (!stake.hp) {
         frame.died(stake);
@@ -372,7 +377,7 @@ function stepTurret(ctx: CombatContext, frame: CombatFrame, building: SimEntity,
     launchProjectiles(ctx, building, target, target, weapon, type, weapon.damageByClass, sourceElevation, weapon.burstCount);
   } else {
     const damage = damageAtTarget(ctx, target, ctx.getDef(target), weapon.damageByClass, sourceElevation);
-    dealDamage(ctx, frame, target, damage, building, building.ownerId);
+    dealDamage(ctx, frame, target, damage.amount, building, building.ownerId, damage.bonus);
   }
 }
 
@@ -396,13 +401,14 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, frame
       if (hitDistSq <= radiusSq) {
         const def = ctx.getDef(entity);
         if (!def.health) continue;
-        let dmg = damageAtTarget(ctx, entity, def, proj.damageByClass, proj.sourceElevation);
+        const hit = damageAtTarget(ctx, entity, def, proj.damageByClass, proj.sourceElevation);
+        let dmg = hit.amount;
         if (4 * hitDistSq > radiusSq) dmg = Math.max(1, Math.trunc(dmg * 60 / 100));
         if (proj.flankBonus && def.kind === 'unit' && def.locomotion &&
             incomingAngle(entity, { x: proj.startX, y: proj.startY }) >= 60_000) {
           dmg = Math.trunc(dmg * 110 / 100);
         }
-        dealDamage(ctx, frame, entity, impactModifier(dmg, entity, proj.splashRadiusMilli, proj.ambush), source, proj.ownerId);
+        dealDamage(ctx, frame, entity, impactModifier(dmg, entity, proj.splashRadiusMilli, proj.ambush), source, proj.ownerId, hit.bonus);
       }
     }
   } else if (proj.targetEntityId !== undefined) {
@@ -416,9 +422,9 @@ function applyProjectileImpact(ctx: CombatContext, proj: CombatProjectile, frame
     const dmg = damageAtTarget(ctx, target, def, proj.damageByClass, proj.sourceElevation);
     const angle = incomingAngle(target, { x: proj.startX, y: proj.startY });
     dealDamage(ctx, frame, target,
-      impactModifier(flankingDamage(ctx, dmg, target, def, angle, proj.sourceEntityId, proj.flankBonus) +
+      impactModifier(flankingDamage(ctx, dmg.amount, target, def, angle, proj.sourceEntityId, proj.flankBonus) +
         projectileChargeBonus(proj), target, 0, proj.ambush),
-      source, proj.ownerId, projectileChargeBonus(proj) ? 'charge' : undefined);
+      source, proj.ownerId, dmg.bonus, projectileChargeBonus(proj) ? 'charge' : undefined);
   }
 }
 
@@ -448,8 +454,9 @@ function rememberVisibleAttack(ctx: CombatContext, frame: CombatFrame, target: S
   observations.set(ownerId, ctx.tick);
 }
 
+const lastCounter = new WeakMap<SimEntity, number>();
 function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, dmg: number,
-  source: SimEntity | undefined, ownerId: PlayerId, callout?: 'charge' | 'brace' | 'stakes'): void {
+  source: SimEntity | undefined, ownerId: PlayerId, bonus = 0, callout?: 'charge' | 'brace' | 'stakes'): void {
   if (target.hp <= 0 || dmg <= 0) return;
   if (ctx.treatyRemainingTicks && isTreatyProtected(ctx.players, ctx.treatyRemainingTicks, ownerId, target.ownerId)) return;
   recentCombat.set(target, ctx.tick);
@@ -460,6 +467,14 @@ function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, d
     if (source && ctx.players.size >= 3) rememberVisibleAttack(ctx, frame, target, source, ownerId);
   }
   const def = ctx.getDef(target);
+  if (def.gatherer && ctx.players.get(target.ownerId)?.autoShelterVillagers && def.tags.includes('villager')) ctx.noteShelterHit?.(target, ctx.tick);
+  if (bonus >= 6 && ctx.tacticalCallout && (def.kind === 'unit' || def.kind === 'building') && target.ownerId >= 0) {
+    const owner = ctx.players.get(ownerId), emitter = source ?? target;
+    if (owner && getStance(owner, target.ownerId) === 'enemy' && ctx.tick - (lastCounter.get(emitter) ?? -3 * SIM_TPS) >= 3 * SIM_TPS) {
+      lastCounter.set(emitter, ctx.tick);
+      ctx.events.push({ type: 'tactical_callout', tick: ctx.tick, kind: 'counter', x: target.x, y: target.y, value: bonus });
+    }
+  }
   const behavior = def.wildlifeBehavior;
   if (target.hp > 0 && target.ownerId === GAIA_PLAYER_ID && behavior && !target.wildlifeReturning && !target.wildlifeEnraged &&
       (behavior.temperament === 'retaliatory' || behavior.temperament === 'aggressive') &&

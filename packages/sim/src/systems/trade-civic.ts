@@ -1,5 +1,5 @@
 import { GAIA_PLAYER_ID, MILLI_TILE, PassabilityDomain, type MarketPrices, type SimCommand, type Vec2i } from '@empire/contracts';
-import { distMilli } from '@empire/math';
+import { distMilli, milliToTile, type StateHasher } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import { BASE_MARKET_PRICES, type EngineState } from '../engine/engine-state.js';
 import type { MatchAnalyticsTracker } from '../engine/match-analytics.js';
@@ -7,11 +7,13 @@ import { cancelMarch, marchingUnits, releaseGarrison } from '../engine/unit-orde
 import type { SimEntity, SimPlayerState } from '../types.js';
 import { edictGoldIncome } from './abilities-edicts.js';
 import { matchParam } from './civ-hooks.js';
-import { allowedGateTeams, discountedFeeBasisPoints, isMutualAlly, marketFeePercent, syncGateAccess } from './diplomacy.js';
+import { allowedGateTeams, discountedFeeBasisPoints, isHostile, isMutualAlly, marketFeePercent, syncGateAccess } from './diplomacy.js';
 import { assignGatherTarget, isWithinInteractReach } from './economy.js';
 import { tradeCargoValue, tradeYieldBonusPct } from './m10a-depth.js';
 import { unitArea, type EntityAreaIndex } from './area-index.js';
 import { canInteract, interactionPath } from './relic-monk.js';
+import { createStealthQuery } from './tactics-m10b.js';
+import { isInsideGarrison } from './wall-battlements.js';
 
 const MIN_TRADE_ROUTE_MILLI = 8 * MILLI_TILE;
 const distanceSq = (a: Vec2i, b: Vec2i): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -192,6 +194,15 @@ function restoreJob(engine: SimEngine, worker: SimEntity): void {
   worker.action = saved.action;
 }
 
+function shelterWorker(state: EngineState, worker: SimEntity, host: SimEntity): void {
+  worker.savedJob = worker.action === 'building' && worker.targetEntityId !== undefined
+    ? { action: 'building', targetId: worker.targetEntityId }
+    : worker.gatherTargetId !== undefined ? { action: 'gathering', targetId: worker.gatherTargetId } : undefined;
+  clearOrder(state, worker);
+  worker.action = 'moving';
+  state.garrisonOrders.set(worker.id, { buildingId: host.id, revision: -1 });
+}
+
 function townBell(engine: SimEngine, state: EngineState, player: SimPlayerState,
   cmd: Extract<SimCommand, { type: 'town_bell' }>): void {
   const tc = engine.entities.get(cmd.buildingId);
@@ -226,13 +237,139 @@ function townBell(engine: SimEngine, state: EngineState, player: SimPlayerState,
     return unitDef.gatherer && unitDef.tags.some(t => def.garrison!.allowedTags.includes(t));
   }).sort((a, b) => distanceSq(tc, a) - distanceSq(tc, b) || a.id - b.id);
   for (let i = 0; i < Math.min(available, nearby.length); i++) {
-    const worker = nearby[i]!;
-    worker.savedJob = worker.action === 'building' && worker.targetEntityId !== undefined
-      ? { action: 'building', targetId: worker.targetEntityId }
-      : worker.gatherTargetId !== undefined ? { action: 'gathering', targetId: worker.gatherTargetId } : undefined;
-    clearOrder(state, worker);
-    worker.action = 'moving';
-    state.garrisonOrders.set(worker.id, { buildingId: tc.id, revision: -1 });
+    shelterWorker(state, nearby[i]!, tc);
+  }
+}
+
+interface Refuge { members: Set<number>; safeSince?: number }
+interface ShelterWatch { hits: Map<number, number>; refuges: Map<number, Refuge> }
+const shelterWatches = new WeakMap<SimPlayerState, ShelterWatch>();
+const shelterScan = 10, shelterCalm = 120;
+
+function watchFor(player: SimPlayerState): ShelterWatch {
+  let watch = shelterWatches.get(player);
+  if (!watch) shelterWatches.set(player, watch = { hits: new Map(), refuges: new Map() });
+  return watch;
+}
+
+export function noteShelterHit(player: SimPlayerState, target: SimEntity, tick: number): void {
+  watchFor(player).hits.set(target.id, tick);
+}
+
+export function hashAutoShelter(h: StateHasher, player: SimPlayerState): void {
+  const watch = shelterWatches.get(player);
+  h.writeInt(watch?.hits.size ?? 0);
+  if (watch) for (const [id, tick] of [...watch.hits].sort(([a], [b]) => a - b)) {
+    h.writeInt(id); h.writeInt(tick);
+  }
+  h.writeInt(watch?.refuges.size ?? 0);
+  if (watch) for (const [id, refuge] of [...watch.refuges].sort(([a], [b]) => a - b)) {
+    h.writeInt(id); h.writeInt(refuge.safeSince ?? -1); h.writeInt(refuge.members.size);
+    for (const worker of [...refuge.members].sort((a, b) => a - b)) h.writeInt(worker);
+  }
+}
+
+function dismissRefuge(engine: SimEngine, state: EngineState, player: SimPlayerState, hostId: number, refuge: Refuge): void {
+  const host = engine.entities.get(hostId);
+  if (host && host.ownerId === player.playerId && host.garrisonedIds.some(id => refuge.members.has(id))) {
+    // Use the normal collision-checked exits with just this shelter's passengers.
+    const passengers = { ...host, garrisonedIds: host.garrisonedIds.filter(id => refuge.members.has(id)) };
+    releaseGarrison(engine, passengers);
+    host.garrisonedIds = host.garrisonedIds.filter(id => !refuge.members.has(id) || passengers.garrisonedIds.includes(id));
+  }
+  for (const id of refuge.members) {
+    const worker = engine.entities.get(id);
+    if (worker?.garrisonedInId === hostId) continue; // No free exit yet.
+    refuge.members.delete(id);
+    if (!worker || worker.ownerId !== player.playerId || worker.action === 'dead') continue;
+    const enRoute = state.garrisonOrders.get(id)?.buildingId === hostId;
+    if (enRoute) state.garrisonOrders.delete(id);
+    if (enRoute || worker.garrisonedInId === undefined && worker.action === 'idle') restoreJob(engine, worker);
+    else worker.savedJob = undefined;
+  }
+}
+
+export function endAutoShelter(engine: SimEngine, state: EngineState, player: SimPlayerState): void {
+  const watch = shelterWatches.get(player);
+  if (!watch) return;
+  for (const [id, refuge] of watch.refuges) {
+    if (!engine.entities.get(id)?.townBellActive) dismissRefuge(engine, state, player, id, refuge);
+  }
+  shelterWatches.delete(player);
+}
+
+export function stepAutoShelter(engine: SimEngine, state: EngineState): void {
+  let units: EntityAreaIndex | undefined;
+  let visible: ReturnType<typeof createStealthQuery> | undefined;
+  const scan = engine.tick % shelterScan === 0;
+  for (const player of engine.players.values()) {
+    if (!player.autoShelterVillagers || player.defeated) continue;
+    const watch = watchFor(player);
+    if (!scan && !watch.refuges.size) continue;
+    const danger = (at: Vec2i, radius: number): boolean => !state.treatyRemainingTicks &&
+      (units ??= unitArea(engine)).around(at, radius).some(e => {
+        const enemy = engine.players.get(e.ownerId);
+        if (!enemy || !isHostile(player, enemy) || !complete(e) || isInsideGarrison(e)) return false;
+        const def = engine.getDefForEntity(e);
+        return !def.gatherer && !!def.combat?.weapons.length && distanceSq(at, e) <= radius ** 2 &&
+          engine.fog.isTileVisibleForPlayer(player.playerId, milliToTile(e.x), milliToTile(e.y)) &&
+          (visible ??= createStealthQuery(engine))(player, e);
+      });
+    for (const [id, refuge] of watch.refuges) {
+      const host = engine.entities.get(id);
+      if (!host || !complete(host) || host.ownerId !== player.playerId) dismissRefuge(engine, state, player, id, refuge);
+      else {
+        for (const member of refuge.members) {
+          const worker = engine.entities.get(member);
+          if (worker?.garrisonedInId === id || state.garrisonOrders.get(member)?.buildingId === id) continue;
+          refuge.members.delete(member);
+          if (worker?.ownerId === player.playerId && worker.savedJob) {
+            if (worker.action === 'idle' && worker.garrisonedInId === undefined) restoreJob(engine, worker);
+            else worker.savedJob = undefined;
+          }
+        }
+        if (host.townBellActive || danger(host, 12 * MILLI_TILE)) refuge.safeSince = undefined;
+        else refuge.safeSince ??= engine.tick;
+        if (refuge.safeSince !== undefined && engine.tick - refuge.safeSince >= shelterCalm)
+          dismissRefuge(engine, state, player, id, refuge);
+      }
+      if (!refuge.members.size) watch.refuges.delete(id);
+    }
+    if (!scan) continue;
+    for (const [id, tick] of watch.hits) if (engine.tick - tick > shelterScan) watch.hits.delete(id);
+    const spaces = new Map<SimEntity, number>();
+    for (const host of engine.entities.roster.buildings) {
+      if (!complete(host) || host.ownerId !== player.playerId || host.townBellActive) continue;
+      const def = engine.getDefForEntity(host);
+      if (!def.garrison || !(def.tags.includes('town_center') || def.tags.includes('tower') || def.tags.includes('outpost'))) continue;
+      spaces.set(host, def.garrison.capacity - host.garrisonedIds.length);
+    }
+    for (const order of state.garrisonOrders.values()) {
+      const host = engine.entities.get(order.buildingId);
+      if (host && spaces.has(host)) spaces.set(host, spaces.get(host)! - 1);
+    }
+    if (!spaces.size) continue;
+    for (const worker of engine.entities.roster.liveGatherers) {
+      if (worker.ownerId !== player.playerId || worker.garrisonedInId !== undefined || state.garrisonOrders.has(worker.id)) continue;
+      const workerTags = engine.getDefForEntity(worker).tags;
+      if (!workerTags.includes('villager') || !watch.hits.has(worker.id) && !danger(worker, 5 * MILLI_TILE)) continue;
+      const hosts = [...spaces].filter(([host, n]) => n > 0 && distanceSq(worker, host) <= 14_000 ** 2 &&
+        engine.getDefForEntity(host).garrison!.allowedTags.some(t => workerTags.includes(t)))
+        .sort(([a], [b]) => distanceSq(worker, a) - distanceSq(worker, b) || a.id - b.id);
+      for (const [host, n] of hosts) {
+        const adjacent = canInteract(engine, worker, host);
+        const route = adjacent ? [] : interactionPath(engine, worker, host);
+        if (!adjacent && !route.length) continue;
+        shelterWorker(state, worker, host);
+        worker.waypoints = route;
+        state.garrisonOrders.get(worker.id)!.revision = engine.nav.revision;
+        let refuge = watch.refuges.get(host.id);
+        if (!refuge) watch.refuges.set(host.id, refuge = { members: new Set() });
+        refuge.members.add(worker.id);
+        spaces.set(host, n - 1);
+        break;
+      }
+    }
   }
 }
 

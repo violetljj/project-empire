@@ -228,7 +228,7 @@ export class SkirmishLobbyModal {
             <div class="lobby-scroll lobby-order-fields" tabindex="0" role="region" aria-labelledby="lobby-orders-heading">
               <h3 id="lobby-orders-heading" class="lobby-visually-hidden">对局设置</h3>
               <fieldset class="lobby-field"><legend>${sandbox ? '沙盘剧本' : '竞技预设'}</legend>
-                <div class="lobby-presets">${LOBBY_MODES[mode].presets.map(id =>
+                <div class="lobby-presets${sandbox ? ' lobby-sandbox-presets' : ''}">${LOBBY_MODES[mode].presets.map(id =>
                   `<button type="button" class="lobby-opt-btn" data-lobby-preset="${id}">
                     ${LOBBY_PRESETS[id].label}<small>${LOBBY_PRESETS[id].cue}</small></button>`).join('')}</div>
               </fieldset>
@@ -274,13 +274,14 @@ export class SkirmishLobbyModal {
               </div>
               <p class="lobby-help" id="lobby-size-note" role="status" hidden></p>
               <h4 class="lobby-step">参战各方</h4>
-              ${renderDeployment(mode)}
+              ${renderDeployment()}
               <details class="lobby-advanced">
                 <summary><span>进阶规则</span><small>起始时代 · 资源 · 迷雾 · 停战 · 四季</small></summary>
                 ${renderClassicMatchRules()}
                 ${sandbox ? `<fieldset class="lobby-field lobby-director-rules"><legend class="lobby-visually-hidden">开局方式</legend>
                   <label class="lobby-toggle"><input type="checkbox" id="lobby-observer-start"> 开局入席观战</label>
                   <label class="lobby-toggle"><input type="checkbox" id="lobby-fast-forward"> 快进 4 分钟</label>
+                  <label class="lobby-toggle"><input type="checkbox" id="lobby-auto-shelter"> 村民自动避难</label>
                 </fieldset>` : renderPlacementRules()}
               </details>
               <div class="lobby-scroll-end" aria-hidden="true"></div>
@@ -381,7 +382,17 @@ export class SkirmishLobbyModal {
       passiveRules.prepend(...Array.from(coreRules.children).slice(1));
       this.root.querySelector('#lobby-inspect-tt')!.addEventListener('click', () => this.onOpenTechTree(civ.id));
     };
+    const treaty = this.root.querySelector<HTMLSelectElement>('[data-classic-rule="treatyMinutes"]')!;
+    if (sandbox) treaty.add(new Option('8 分钟', '8'), treaty.querySelector<HTMLOptionElement>('option[value="10"]'));
     bindClassicMatchRules(this.root, this.config);
+    if (sandbox) {
+      // The shared classic-rule binder normalizes its own treaty choices on every edit.
+      // Keep the sandbox's eight-minute choice when another advanced field changes.
+      treaty.closest('fieldset')!.addEventListener('change', () => { this.config.treatyMinutes = Number(treaty.value); });
+      const shelter = this.root.querySelector<HTMLInputElement>('#lobby-auto-shelter')!;
+      shelter.checked = this.config.autoShelterStart === true;
+      shelter.addEventListener('change', () => { this.config.autoShelterStart = shelter.checked; });
+    }
     const fastForward = this.root.querySelector<HTMLInputElement>('#lobby-fast-forward');
     if (fastForward) {
       fastForward.checked = !!this.config.fastForwardTicks;

@@ -10,7 +10,7 @@ import { currentInfluenceBonuses } from '../systems/influence.js';
 import { stepM10aDepth } from '../systems/m10a-depth.js';
 import type { MovementContext } from '../systems/movement.js';
 import { stepRelicMonkSystem } from '../systems/relic-monk.js';
-import { stepTradeAndGatesSystem } from '../systems/trade-civic.js';
+import { noteShelterHit, stepAutoShelter, stepTradeAndGatesSystem } from '../systems/trade-civic.js';
 import { stepVictorySystem } from '../systems/victory.js';
 import { WildlifeSystem } from '../systems/wildlife.js';
 import { createStealthQuery, stepTurretUpgrades } from '../systems/tactics-m10b.js';
@@ -47,6 +47,7 @@ export class TickPipeline {
     this.combat = {
       ...shared, events: state.pendingEvents, spatial, projectiles: engine.projectiles, influenceBonusPct,
       tacticalCallout: state.tacticalCallout,
+      noteShelterHit: (worker, at) => noteShelterHit(players.get(worker.ownerId)!, worker, at),
       concealableUnits: entities.roster.concealableUnits,
       elevation: map.elevation, mapWidth: map.width, nextProjectileId: () => state.nextProjectileSeq++,
       isTileVisible: (id, x, y) => engine.fog.isTileVisibleForPlayer(id, x, y),
@@ -125,6 +126,7 @@ export class TickPipeline {
     if (tick % 2 === 0 || waystationVisionChanged) {
       engine.fog.update(engine.entities.roster.sightSources, engine.players, engine.registry);
     }
+    stepAutoShelter(engine, state);
     if (!state.gameOver) stepVictorySystem(engine, state);
     stepAbilityEdictTimers(engine);
     if (state.treatyRemainingTicks > 0) stepTreaty(engine, state);

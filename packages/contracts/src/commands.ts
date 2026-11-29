@@ -157,6 +157,10 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     enabled: z.boolean(),
   }),
   BaseCommandSchema.extend({
+    type: z.literal('toggle_auto_shelter'),
+    enabled: z.boolean(),
+  }),
+  BaseCommandSchema.extend({
     type: z.literal('trade'),
     entityIds: z.array(z.number().int().min(1)).min(1),
     targetMarketId: z.number().int().min(1),

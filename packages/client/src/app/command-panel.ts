@@ -9,6 +9,7 @@ import { disarmRemoval, removalArmed, removalCard, removalKey, sendVillagersToSh
 import { cancelLastProduction } from '../ui/queue-cancel.js';
 import { exclusiveChoices, exclusiveLock } from '../ui/exclusive-research.js';
 import { appendTradeCargo } from './trade-cargo.js';
+import { counterBadge, describeUnitRole, visibleEnemyForce, weaponStats } from './selection-tactics.js';
 import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
 import { resetTrainingOrders, trainUnits } from './training-orders.js';
 import { cancelWallConstruction } from './battlefield-orders.js';
@@ -79,9 +80,14 @@ export function clearCommandSelection(): void {
   lastStateKey = 'empty';
 }
 
-const DAMAGE_ZH: Record<string,string> = { melee: '近战', pierce: '穿刺', siege: '攻城', building: '建筑' };
-
 export function mountBuildTabs(): void {
+  const badgeStyle = document.createElement('style');
+  badgeStyle.textContent = `
+    #command-grid .cmd-btn[data-counter] { border-color:#af9358; box-shadow:inset 0 0 0 1px #bd9e5b55; }
+    #command-grid .cmd-btn[data-counter]::after { content:attr(data-counter); position:absolute; top:2px; left:2px;
+      z-index:1; padding:0 3px; border-radius:2px; background:#282419; color:#f4d690;
+      font:600 9px/14px var(--font-sans); pointer-events:none; }`;
+  commandPanelEl.appendChild(badgeStyle);
   const icons: Record<BuildTab, HudIconKey> = { eco: 'ecoTab', tech: 'techTab', mil: 'milTab', def: 'shield' };
   for (const btn of vilBuildTabsEl.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
     btn.innerHTML = `${hudIcon(icons[btn.dataset.tab as BuildTab])}<span>${btn.textContent}</span>`;
@@ -110,7 +116,8 @@ export function bindBuildTabs(updateHud: () => void): void {
   });
 }
 
-function addTrainingCommands(producers: EntityRenderState[], p0: PlayerHudState, civ: CivilizationDef, addBtn: AddButton): void {
+function addTrainingCommands(producers: EntityRenderState[], p0: PlayerHudState, civ: CivilizationDef,
+  addBtn: AddButton, badges: Map<string, string>, threat: ReturnType<typeof visibleEnemyForce>): void {
   const yards = new Map<string, EntityRenderState[]>();
   for (const producer of producers) {
     const def = registry.getEntity(producer.defId);
@@ -143,9 +150,10 @@ function addTrainingCommands(producers: EntityRenderState[], p0: PlayerHudState,
     const locked = !eligible.length;
     if (locked && !hosts.some(host => registry.getEntity(host.defId).tags.includes('dock'))) continue;
     const w = uDef.combat?.weapons[0];
-    const attack = w
-      ? Object.entries(w.damageByClass).map(([k, v]) => `${DAMAGE_ZH[k] ?? k} ${v}`).join(' / ')
-      : '—';
+    const attack = w ? weaponStats(w).description : '—';
+    const role = describeUnitRole(uDef);
+    const badge = !locked && threat ? counterBadge(uDef, threat.type, threat.armorClass) : undefined;
+    if (badge) badges.set(uId, badge);
     const stats = [
       ['生命', String(uDef.health?.maxHp ?? 0)],
       ['护甲', `${uDef.health?.armorByClass.melee ?? 0} / ${uDef.health?.armorByClass.pierce ?? 0}`],
@@ -162,6 +170,7 @@ function addTrainingCommands(producers: EntityRenderState[], p0: PlayerHudState,
       disabled: locked,
       requiredAge: locked ? registry.getAge(uDef.age).displayName : undefined,
       tooltipHtml: `<strong>${uDef.displayName}</strong>${ownUnique ? ' <span class="hl-purple">文明专属</span>' : ''}
+        <div class="tip-desc"><b>${role.headline}</b><br>${uDef.tags.includes('military') ? '擅长对抗' : '擅长应对'}：${role.strongAgainst} · 需要小心：${role.watchFor}<br>使用建议：${role.advice}</div>
         <div class="tip-stats">${stats.map(([k, v]) => `<span><small>${k}</small>${v}</span>`).join('')}</div>
         <div class="tip-desc">按住 Shift 一次训练 5 名。</div>`,
       onCancel: () => cancelLastProduction('unit', uId, new Set(hosts.map(p => p.id))),
@@ -534,7 +543,8 @@ export function renderCommandButtons(
   const choices = buildings ? exclusiveChoices(registry, p0, game.latestSnapshot?.entities ?? []) : undefined;
   const rallyStatus = !rallyBuildings.length ? undefined : game.attackOrder === 'set_rally' ? '选择目标'
     : rallyBuildings.every(e => e.rallyX !== undefined && e.rallyY !== undefined) ? '已设集结' : '右键直设';
-  const civicKey = [rallyStatus, sel.map(e => [!!e.townBellActive, !!e.gateLocked, e.turretUpgrade, e.pendingTurretUpgrade].join(',')).join('|'),
+  const threat = rallyBuildings.length && game.latestSnapshot ? visibleEnemyForce(game.latestSnapshot, registry.entities) : undefined;
+  const civicKey = [rallyStatus, threat?.type, threat?.armorClass, sel.map(e => [!!e.townBellActive, !!e.gateLocked, e.turretUpgrade, e.pendingTurretUpgrade].join(',')).join('|'),
     p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone,
     ...(choices ? [...choices.values()].map(tech => tech.id) : [])].join('/');
   const nextAge = AGE_ORDER[AGE_ORDER.indexOf(p0.age) + 1];
@@ -556,10 +566,11 @@ export function renderCommandButtons(
   const abilities = abilityButtons(sel, p0.playerId);
   const tactical = !buildings && !allOwnBuildings && !hasVillager && sel.some(e => e.kind === 'unit');
   const cards: CommandButton[] = [];
+  const counterBadges = new Map<string, string>();
   const addBtn: AddButton = data => { cards.push(data); };
   if (buildings) {
     const training: CommandButton[] = [];
-    addTrainingCommands(sel, p0, civ, card => training.push(card));
+    addTrainingCommands(sel, p0, civ, card => training.push(card), counterBadges, threat);
     // Keep the first recruit and the garrison controls above large imperial research menus.
     if (training[0]) addBtn(training[0]);
     addCivicCommands(sel, p0, addBtn);
@@ -646,6 +657,12 @@ export function renderCommandButtons(
   const context = JSON.stringify([sel.map(e => [e.id,e.defId]),p0.civId,p0.archStyle,p0.age,p0.researchedTechIds,
     game.villagerBuildTab,choices && [...choices.values()].map(t => t.id)]);
   const rebuilt = syncCommandStates(cmdGridEl,cards,p0,context,activeCommandHotkeys);
+  if (buildings) for (const tile of cmdGridEl.querySelectorAll<HTMLButtonElement>('.cmd-btn')) {
+    if (tile.dataset.productKind !== 'unit') continue;
+    const badge = counterBadges.get(tile.dataset.productId!);
+    if (badge) tile.dataset.counter = badge;
+    else delete tile.dataset.counter;
+  }
   if (rebuilt) {
     const paged = tactical && cards.length > 10;
     tacticalTabsEl.dataset.paged = String(paged);

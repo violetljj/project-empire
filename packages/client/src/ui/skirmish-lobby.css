@@ -153,6 +153,7 @@
 .lobby-step::after { content: ''; flex: 1; height: 1px; background: var(--hairline); }
 .lobby-orders fieldset { margin: 0; padding: 0; border: 0; }
 .lobby-presets { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 4px; }
+.lobby-sandbox-presets { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .lobby-presets small { display: block; color: var(--slate); font: 500 11px/1.4 var(--font-sans); }
 .lobby-advanced .lobby-director-rules { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .lobby-field { display: grid; gap: 4px; min-width: 0; color: var(--ivory-dim); font: 500 12px/1.35 var(--font-sans); letter-spacing: .035em; }
@@ -243,6 +244,8 @@
 .lobby-seat-table tbody :is(th,td) { border-top: 1px solid var(--line); }
 .lobby-seat-table tbody td { padding: 3px; }
 .lobby-seat-table tbody tr:first-child { background: rgb(var(--gold-rgb) / .045); }
+.lobby-seat-table .lobby-player-role { background: rgb(var(--gold-rgb) / .045); }
+.lobby-seat-table .lobby-player-role th { color: var(--gold); white-space: normal; }
 .lobby-seat-identity { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .lobby-seat-number { color: var(--gold); font: 600 12px var(--figures); }
 .lobby-dialog .lobby-seat-identity .seat-dot { width: 7px; height: 7px; }
