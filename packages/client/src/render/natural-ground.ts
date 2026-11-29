@@ -3,6 +3,7 @@ import { FogState, type EntityRenderState } from '@empire/contracts';
 import type { SelectionRings } from './selection-rings.js';
 import type { TerrainRig } from './terrain-builder.js';
 import { isTreeResource } from './cultural-scenery.js';
+import { sceneryPixelsPerTile } from './scenery-instances.js';
 
 const LEAVES = 0, BRUSH = 1, GRAVEL = 2, ORE = 3;
 function soilKind(id: string): number {
@@ -80,20 +81,44 @@ interface Mark {
   size: number;
   changed: boolean;
   fog: number;
+  patch?: number;
 }
 
-/** One terrain-conforming draw for all visible mineral and organic contact beds. */
+interface GroundBatch {
+  mesh: THREE.InstancedMesh;
+  order: Mark[];
+  count: number;
+  changed: boolean;
+}
+
+function compactPatch(span: number, step = 1): THREE.BufferGeometry {
+  const positions: number[] = [], indices: number[] = [];
+  const stride = span + 1;
+  for (let z = 0; z <= span; z++) for (let x = 0; x <= span; x++) {
+    const i = positions.length / 3;
+    positions.push(x * step, 1, z * step);
+    if (x < span && z < span) indices.push(i, i + stride, i + 1, i + 1, i + stride, i + stride + 1);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  return geometry;
+}
+
+/** Contact beds keep the same atlas and terrain projection, with fewer vertices at tactical zoom. */
 export class NaturalGround {
   private readonly marks = new Map<number, Mark>();
-  private readonly order: Mark[] = [];
   private readonly matrix = new THREE.Matrix4();
   private readonly atlas = litterAtlas();
   private readonly material: THREE.ShaderMaterial;
-  private mesh: THREE.InstancedMesh;
+  private readonly batches: GroundBatch[];
+  private readonly compactGeometries = [compactPatch(1, 6), compactPatch(3), compactPatch(6)];
+  private compact = false;
   private dirty = true;
   private propId = -1;
 
-  constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig, rings: SelectionRings) {
+  constructor(private readonly scene: THREE.Scene, private readonly terrain: TerrainRig,
+              private readonly rings: SelectionRings) {
     this.material = new THREE.ShaderMaterial({
       uniforms: { heights: { value: rings.heights }, fogField: { value: terrain.fogTexture }, litter: { value: this.atlas } },
       transparent: true, depthWrite: false, toneMapped: false,
@@ -104,8 +129,10 @@ export class NaturalGround {
         varying vec2 mark, cell, ground; varying float sight;
         void main() {
           vec2 centre = instanceMatrix[3].xz, radii = vec2(instanceMatrix[0].x,instanceMatrix[2].z);
-          ivec2 p = clamp(ivec2(floor(centre)+position.xz),max(ivec2(floor(centre-radii)),ivec2(0)),
-                          min(ivec2(ceil(centre+radii)),textureSize(heights,0)-1));
+          ivec2 low = max(ivec2(floor(centre-radii)),ivec2(0));
+          ivec2 high = min(ivec2(ceil(centre+radii)),textureSize(heights,0)-1);
+          ivec2 p = position.y == 0. ? clamp(ivec2(floor(centre)+position.xz),low,high)
+                                   : min(low+ivec2(position.xz),high);
           ground = vec2(p);
           mark = (ground-centre)/radii;
           cell = instanceMatrix[1].xy;
@@ -125,16 +152,18 @@ export class NaturalGround {
           gl_FragColor = vec4(paint.rgb*(255./127.)*a,a);
         }`,
     });
-    this.mesh = new THREE.InstancedMesh(rings.terrainPatch(2.15),this.material,64);
-    this.mount();
+    this.batches = [rings.terrainPatch(2.15), ...this.compactGeometries].map(geometry =>
+      ({ mesh: this.mount(geometry, 64), order: [], count: 0, changed: false }));
   }
 
-  private mount(): void {
-    this.mesh.name = 'Forest floor and mineral scree';
-    this.mesh.visible = this.mesh.frustumCulled = this.mesh.matrixAutoUpdate = false;
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.renderOrder = 2;
-    this.scene.add(this.mesh);
+  private mount(geometry: THREE.BufferGeometry, capacity: number): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geometry, this.material, capacity);
+    mesh.name = 'Forest floor and mineral scree';
+    mesh.visible = mesh.frustumCulled = mesh.matrixAutoUpdate = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.renderOrder = 2;
+    this.scene.add(mesh);
+    return mesh;
   }
 
   add(id: number, name: string, x: number, z: number, width: number, depth: number): boolean {
@@ -162,44 +191,71 @@ export class NaturalGround {
     const remaining = (entity.resourceRemaining ?? 1) / Math.max(1,entity.resourceInitial ?? entity.resourceRemaining ?? 1);
     const size = entity.resourceFelled ? .67 : .78+.22*Math.ceil(4*remaining)/4;
     if (mark.size === size) return;
-    mark.size = size; mark.changed = this.dirty = true;
+    mark.size = size; mark.patch = undefined; mark.changed = this.dirty = true;
   }
 
   remove(id: number): void { if (this.marks.delete(id)) this.dirty = true; }
 
-  update(grid: Uint8Array, frustum: THREE.Frustum, viewChanged: boolean): void {
-    if (!this.dirty && !viewChanged) return;
+  private patch(mark: Mark): number {
+    const { x, z } = mark.bounds.center;
+    const { data, width, height } = this.rings.heights.image;
+    // Match the packed instance floats before choosing which grid vertices the shader needs.
+    const rx = Math.fround(mark.radiusX * mark.size), rz = Math.fround(mark.radiusZ * mark.size);
+    const minX = Math.max(0, Math.floor(Math.fround(Math.fround(x) - rx)));
+    const minZ = Math.max(0, Math.floor(Math.fround(Math.fround(z) - rz)));
+    const maxX = Math.min(width - 1, Math.ceil(Math.fround(Math.fround(x) + rx)));
+    const maxZ = Math.min(height - 1, Math.ceil(Math.fround(Math.fround(z) + rz)));
+    const spans = Math.max(maxX - minX, maxZ - minZ);
+    const heights = data as Float32Array;
+    const level = heights[minZ * width + minX];
+    for (let z = minZ; z <= maxZ; z++) for (let x = minX; x <= maxX; x++) {
+      if (level !== heights[z * width + x]) return spans <= 3 ? 2 : 3;
+    }
+    // The textured quad and the terrain grid interpolate identically on a flat bed.
+    return 1;
+  }
+
+  update(grid: Uint8Array, frustum: THREE.Frustum, viewChanged: boolean,
+         pixelsPerTile = sceneryPixelsPerTile(frustum)): void {
+    const compact = pixelsPerTile < (this.compact ? 74 : 71);
+    if (!this.dirty && !viewChanged && this.compact === compact) return;
+    this.compact = compact;
     this.dirty = false;
-    let count = 0, changed = false;
+    for (const batch of this.batches) { batch.count = 0; batch.changed = false; }
     for (const mark of this.marks.values()) {
       const state = grid[mark.tile];
       if (!state || !frustum.intersectsSphere(mark.bounds)) continue;
-      if (count === this.mesh.instanceMatrix.count) {
-        const old = this.mesh;
-        this.mesh = new THREE.InstancedMesh(old.geometry,this.material,count*2);
-        (this.mesh.instanceMatrix.array as Float32Array).set(old.instanceMatrix.array);
-        old.removeFromParent().dispose(); this.mount();
+      const batch = this.batches[this.compact ? (mark.patch ??= this.patch(mark)) : 0]!;
+      const slot = batch.count++;
+      if (slot === batch.mesh.instanceMatrix.count) {
+        const old = batch.mesh;
+        batch.mesh = this.mount(old.geometry, slot * 2);
+        (batch.mesh.instanceMatrix.array as Float32Array).set(old.instanceMatrix.array);
+        old.removeFromParent().dispose();
+        batch.changed = true;
       }
-      if (this.order[count] !== mark || mark.changed || mark.fog !== state) {
+      if (batch.order[slot] !== mark || mark.changed || mark.fog !== state) {
         const {x,y,z} = mark.bounds.center;
         this.matrix.set(mark.radiusX*mark.size,mark.variant,0,x, 0,mark.kind,0,y,
           0,state === FogState.VISIBLE ? 1 : .28,mark.radiusZ*mark.size,z, 0,0,0,1);
-        this.mesh.setMatrixAt(count,this.matrix);
-        this.order[count] = mark;
-        mark.fog = state; mark.changed = false; changed = true;
+        batch.mesh.setMatrixAt(slot,this.matrix);
+        batch.order[slot] = mark;
+        mark.fog = state; mark.changed = false; batch.changed = true;
       }
-      count++;
     }
-    this.mesh.count = this.order.length = count;
-    this.mesh.visible = count > 0;
-    if (changed) {
-      this.mesh.instanceMatrix.clearUpdateRanges();
-      this.mesh.instanceMatrix.addUpdateRange(0,count*16);
-      this.mesh.instanceMatrix.needsUpdate = true;
+    for (const { mesh, order, count, changed } of this.batches) {
+      mesh.count = order.length = count;
+      mesh.visible = count > 0;
+      if (!changed) continue;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0,count*16);
+      mesh.instanceMatrix.needsUpdate = true;
     }
   }
 
   dispose(): void {
-    this.mesh.removeFromParent().dispose(); this.material.dispose(); this.atlas.dispose();
+    for (const { mesh } of this.batches) mesh.removeFromParent().dispose();
+    for (const geometry of this.compactGeometries) geometry.dispose();
+    this.material.dispose(); this.atlas.dispose();
   }
 }

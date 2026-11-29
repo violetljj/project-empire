@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { FogState, TEAM_COLOR_MATERIAL_NAME, type EntityRenderState } from '@empire/contracts';
 import type { EntityGroup } from './render-budget.js';
 import type { FogSubject } from './scenery-fog.js';
-import { batchShaderKey, sameSurface, visibleInModel } from './actor-batch-materials.js';
+import { batchShaderKey, isStandardInk, sameSurface, visibleInModel } from './actor-batch-materials.js';
 import { getPreparedCrowdSkinGeometry, prepareCrowdSkinGeometry } from './crowd-skin-geometry.js';
+import { surfaceOrigins } from './entity-death-fx.js';
 import { swatchBases } from './entity-variety.js';
 
 interface Actor {
@@ -12,11 +13,13 @@ interface Actor {
   fog: FogSubject;
   entity: EntityRenderState;
   inView?: boolean;
+  concealed?: boolean;
 }
 interface Member {
   node: Actor;
   skin: THREE.SkinnedMesh;
   ink: THREE.MeshStandardMaterial;
+  surface: THREE.MeshStandardMaterial;
   pigment: BatchPigment;
   layers: number;
   signature: string;
@@ -49,7 +52,6 @@ const identityBind = new THREE.Matrix4();
 const neutral = new THREE.Color(1, 1, 1);
 interface BatchPigment {
   key: string;
-  instanceColor: boolean;
   tintEmissive: boolean;
 }
 
@@ -60,7 +62,7 @@ const perMaterialFields = new Set([
 /** Only merge authored tint siblings. Match actual uniform values, textures and
  * raster state too, since a shared program key alone says nothing about them. */
 function batchPigment(ink: THREE.MeshStandardMaterial): BatchPigment {
-  const separate = { key: String(ink.id), instanceColor: false, tintEmissive: false };
+  const separate = { key: String(ink.id), tintEmissive: false };
   const team = ink.name === TEAM_COLOR_MATERIAL_NAME, base = swatchBases.get(ink);
   if ((!team && !base) || ink.constructor !== THREE.MeshStandardMaterial ||
       ink.onBeforeRender !== THREE.Material.prototype.onBeforeRender) return separate;
@@ -82,11 +84,26 @@ function batchPigment(ink: THREE.MeshStandardMaterial): BatchPigment {
       return separate;
     }
   }
-  return { key: JSON.stringify(properties), instanceColor: true, tintEmissive };
+  return { key: JSON.stringify(properties), tintEmissive };
+}
+
+function batchSurface(material: THREE.Material | THREE.Material[], ink: THREE.MeshStandardMaterial,
+                      concealed: boolean | undefined):
+  THREE.MeshStandardMaterial | undefined {
+  if (!isStandardInk(material)) return;
+  if (sameSurface(material, ink)) return material;
+  // Transfer private hit-flash colours and the woodland coverage mask. Other
+  // alpha effects and clipping still rely on the ordinary native draw.
+  if (surfaceOrigins.get(material) === ink && material.onBeforeCompile === ink.onBeforeCompile &&
+      material.onBeforeRender === ink.onBeforeRender && material.clippingPlanes === ink.clippingPlanes &&
+      material.clipShadows === ink.clipShadows &&
+      (material.transparent === ink.transparent && material.depthWrite === ink.depthWrite && material.opacity === ink.opacity ||
+       concealed && material.transparent && !material.depthWrite && material.opacity < ink.opacity)) return material;
 }
 
 function palette(joints: number, count: number): THREE.DataTexture {
-  const texture = new THREE.DataTexture(new Float32Array(16 * joints * count), 4 * joints, count,
+  const width = 4 * joints + 1; // The last texel carries emissive delta and opacity.
+  const texture = new THREE.DataTexture(new Float32Array(width * 4 * count), width, count,
     THREE.RGBAFormat, THREE.FloatType);
   texture.needsUpdate = true;
   return texture;
@@ -100,9 +117,9 @@ function skinMaterial(source: THREE.MeshStandardMaterial, bones: THREE.DataTextu
   material.normalMap = null;
   material.aoMap = null;
   material.defines = { ...source.defines };
-  if (pigment.instanceColor) material.color.copy(neutral);
+  material.color.copy(neutral);
   if (pigment.tintEmissive) material.emissive.copy(neutral);
-  material.customProgramCacheKey = () => source.customProgramCacheKey() + '/crowd-local-skin/' + needsBind
+  material.customProgramCacheKey = () => source.customProgramCacheKey() + '/crowd-local-skin-flash/' + needsBind
     + (pigment.tintEmissive ? '/emissive-tint' : '');
   material.onBeforeCompile = (shader, renderer) => {
     source.onBeforeCompile(shader, renderer);
@@ -114,12 +131,14 @@ function skinMaterial(source: THREE.MeshStandardMaterial, bones: THREE.DataTextu
         attribute vec4 skinWeight;
         uniform highp sampler2D crowdBones;
         uniform mat4 crowdBind;
+        varying vec4 vCrowdSurface;
         mat4 crowdJoint(float joint) {
           ivec2 loc = ivec2(int(joint) * 4, gl_InstanceID);
           return mat4(texelFetch(crowdBones, loc, 0), texelFetch(crowdBones, loc+ivec2(1,0), 0),
             texelFetch(crowdBones, loc+ivec2(2,0), 0), texelFetch(crowdBones, loc+ivec2(3,0), 0));
         }`)
       .replace('#include <skinbase_vertex>', `
+        vCrowdSurface = texelFetch(crowdBones, ivec2(textureSize(crowdBones, 0).x - 1, gl_InstanceID), 0);
         mat4 crowdPose = crowdJoint(skinIndex.x) * skinWeight.x;
         if (skinWeight.y > 0.) crowdPose += crowdJoint(skinIndex.y) * skinWeight.y;
         if (skinWeight.z > 0.) crowdPose += crowdJoint(skinIndex.z) * skinWeight.z;
@@ -131,6 +150,13 @@ function skinMaterial(source: THREE.MeshStandardMaterial, bones: THREE.DataTextu
           objectTangent = mat3(crowdPose) * objectTangent;
         #endif`)
       .replace('#include <skinning_vertex>', 'transformed = (crowdPose * vec4(transformed, 1.)).xyz;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vCrowdSurface;')
+      .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
+        if (vCrowdSurface.a < 1.) {
+          float coverage = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(.06711056, .00583715))));
+          if (coverage >= vCrowdSurface.a) discard;
+        }`)
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vCrowdSurface.rgb;\n#include <emissivemap_fragment>');
     if (pigment.tintEmissive) {
       // The authored vertex colours multiply diffuse only, never the cloth's emissive ink.
       shader.vertexShader = shader.vertexShader
@@ -138,7 +164,9 @@ function skinMaterial(source: THREE.MeshStandardMaterial, bones: THREE.DataTextu
         .replace('#include <color_vertex>', '#include <color_vertex>\nvCrowdPigment = instanceColor;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vCrowdPigment;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vCrowdPigment;');
+        .replace('totalEmissiveRadiance += vCrowdSurface.rgb;', `
+          totalEmissiveRadiance *= vCrowdPigment;
+          totalEmissiveRadiance += vCrowdSurface.rgb;`);
     }
   };
   return material;
@@ -173,7 +201,7 @@ export class InstancedSkinBatches {
     const page = this.pageFor(skin.geometry, signature);
     let parts = this.byRoot.get(node.root);
     if (!parts) this.byRoot.set(node.root, parts = []);
-    const member: Member = { node, ink, pigment, skin, signature, layers: skin.layers.mask, page,
+    const member: Member = { node, ink, surface: ink, pigment, skin, signature, layers: skin.layers.mask, page,
       slot: -1, poseVersion: -1, matrixVersion: -1 };
     page.members.push(member);
     parts.push(member);
@@ -233,13 +261,13 @@ export class InstancedSkinBatches {
     const lod = this.readGeometry(skin.geometry);
     if (!lod) { void prepareCrowdSkinGeometry(skin.geometry); return; }
     const pigment = this.pigment(ink);
-    const key = batchShaderKey(skin, ink, ['crowd-skin', !identityBind.equals(skin.bindMatrix),
-      pigment.instanceColor, pigment.tintEmissive].join('/'));
+    const key = batchShaderKey(skin, ink, ['crowd-skin-flash', !identityBind.equals(skin.bindMatrix),
+      pigment.tintEmissive].join('/'));
     if (this.probes.has(key)) return;
     const material = skinMaterial(ink, this.probeTexture, skin.bindMatrix, pigment);
     this.probes.set(key, material);
     const probe = new THREE.InstancedMesh(lod, material, 1);
-    if (pigment.instanceColor) probe.setColorAt(0, neutral);
+    probe.setColorAt(0, neutral);
     probe.receiveShadow = skin.receiveShadow;
     stage.add(probe);
   }
@@ -263,10 +291,14 @@ export class InstancedSkinBatches {
         member.page = this.pageFor(skin.geometry, member.signature);
         member.page.members.push(member);
       }
-      if (node.root.visible && node.inView !== false && node.fog.state === FogState.VISIBLE &&
-          node.root.contactShadowOnly && node.root.poseThrottled && node.root.farGeometryAllowed && !node.root.fullUnitDetail &&
+      const surface = node.root.visible && node.inView !== false && node.fog.state === FogState.VISIBLE &&
+          node.root.contactShadowOnly && node.root.poseThrottled &&
+          (node.root.tacticalSkinAllowed || node.root.farGeometryAllowed && !node.root.fullUnitDetail) &&
           !skin.castShadow && !skin.morphTargetInfluences?.length && node.entity.mountedOnWallId === undefined &&
-          node.entity.action !== 'dead' && sameSurface(skin.material, ink) && visibleInModel(skin, node.fog.root)) {
+          node.entity.action !== 'dead' && visibleInModel(skin, node.fog.root) &&
+          batchSurface(skin.material, ink, node.concealed);
+      if (surface) {
+        member.surface = surface;
         member.page.active.push(member);
         stats.eligible++;
       } else if (member.slot >= 0) {
@@ -295,7 +327,7 @@ export class InstancedSkinBatches {
           active[i] = member = displaced;
         }
       }
-      const first = active[0]!, joints = first.skin.skeleton.bones.length, floats = joints * 16;
+      const first = active[0]!, joints = first.skin.skeleton.bones.length, floats = joints * 16, row = floats + 4;
       const resized = !page.mesh || page.mesh.instanceMatrix.count < active.length;
       if (resized) {
         releasePage(page);
@@ -309,16 +341,14 @@ export class InstancedSkinBatches {
         mesh.renderOrder = first.skin.renderOrder;
         mesh.layers.mask = first.layers;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage).onUpload(() => mesh.instanceMatrix.clearUpdateRanges());
-        if (first.pigment.instanceColor) {
-          mesh.setColorAt(0, neutral);
-          const colors = mesh.instanceColor!;
-          colors.setUsage(THREE.DynamicDrawUsage).onUpload(() => colors.clearUpdateRanges());
-        }
+        mesh.setColorAt(0, neutral);
+        const colors = mesh.instanceColor!;
+        colors.setUsage(THREE.DynamicDrawUsage).onUpload(() => colors.clearUpdateRanges());
         this.scene.add(mesh);
       }
       const mesh = page.mesh!, texture = page.texture!, data = texture.image.data as Float32Array;
-      const colors = mesh.instanceColor;
-      let changedPoses = 0, moved = false, recolored = false;
+      const colors = mesh.instanceColor!;
+      let paletteChanged = false, moved = false, recolored = false;
       for (let slot = 0; slot < active.length; slot++) {
         const part = active[slot]!, root = part.node.root;
         const assigned = resized || slot !== part.slot;
@@ -328,14 +358,24 @@ export class InstancedSkinBatches {
           part.matrixVersion = root.matrixVersion;
           moved = true;
         }
-        if (colors) {
-          const color = part.ink.color, offset = slot * 3;
-          if (assigned || colors.array[offset] !== Math.fround(color.r) ||
-              colors.array[offset + 1] !== Math.fround(color.g) || colors.array[offset + 2] !== Math.fround(color.b)) {
-            mesh.setColorAt(slot, color);
-            colors.addUpdateRange(offset, 3);
-            recolored = true;
-          }
+        const color = part.surface.color, offset = slot * 3;
+        if (assigned || colors.array[offset] !== Math.fround(color.r) ||
+            colors.array[offset + 1] !== Math.fround(color.g) || colors.array[offset + 2] !== Math.fround(color.b)) {
+          mesh.setColorAt(slot, color);
+          colors.addUpdateRange(offset, 3);
+          recolored = true;
+        }
+        const base = part.pigment.tintEmissive ? color : part.ink.emissive;
+        const light = part.surface.emissive, factor = part.surface.emissiveIntensity;
+        const baseFactor = part.ink.emissiveIntensity, pixel = slot * row + floats;
+        const r = Math.fround(light.r * factor - base.r * baseFactor);
+        const g = Math.fround(light.g * factor - base.g * baseFactor);
+        const b = Math.fround(light.b * factor - base.b * baseFactor);
+        const alpha = Math.fround(part.surface.opacity);
+        if (data[pixel] !== r || data[pixel + 1] !== g || data[pixel + 2] !== b || data[pixel + 3] !== alpha) {
+          data[pixel] = r; data[pixel + 1] = g; data[pixel + 2] = b;
+          data[pixel + 3] = alpha;
+          paletteChanged = true;
         }
         if (assigned || part.poseVersion !== root.poseVersion) {
           const skeleton = part.skin.skeleton;
@@ -344,9 +384,9 @@ export class InstancedSkinBatches {
             part.boneBytes = skeleton.boneMatrices;
             part.paletteSlice = part.boneBytes.subarray(0, floats); // Three may pad the individual bone texture.
           }
-          data.set(part.paletteSlice!, slot * floats);
+          data.set(part.paletteSlice!, slot * row);
           part.poseVersion = root.poseVersion;
-          changedPoses++;
+          paletteChanged = true;
         }
         part.slot = slot;
         part.skin.layers.mask = 0;
@@ -355,7 +395,7 @@ export class InstancedSkinBatches {
       mesh.visible = true;
       if (moved) mesh.instanceMatrix.needsUpdate = true;
       if (recolored && colors) colors.needsUpdate = true;
-      if (changedPoses) texture.needsUpdate = true;
+      if (paletteChanged) texture.needsUpdate = true;
     }
   }
 

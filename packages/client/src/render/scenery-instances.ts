@@ -5,7 +5,8 @@ import type { SceneryGrounding } from './scenery-grounding.js';
 import { isModelMesh } from '../assets/model-nodes.js';
 
 const fogStates = new Uint8Array([FogState.VISIBLE, FogState.EXPLORED]);
-const lodCells = [0.013, 0.026];
+const lodCells = [0.013, 0.026, 0.05, 0.085, 0.14, 0.22];
+const closeUpPixels = 74;
 const fogSlots = fogStates.length;
 const components = ['getX', 'getY', 'getZ', 'getW'] as const;
 
@@ -21,6 +22,17 @@ export function sceneryPixelsPerTile(frustum: THREE.Frustum,
 
 export function acceptsSceneryLod(error: number, pixelsPerTile: number, previous = false): boolean {
   return error * pixelsPerTile <= (previous ? 1 : .85);
+}
+
+/** At gameplay zoom these are ground accents; keep the tighter authored silhouette in close-up. */
+function decorationError(pixels: number): number {
+  return THREE.MathUtils.clamp((closeUpPixels - pixels) * .16, 0, 6);
+}
+
+function flowerRank(tile: number, index: number): number {
+  const key = tile ^ Math.imul(index, 0x9e3779b1);
+  const mixed = Math.imul(key ^ (key >>> 16), 0x7feb352d);
+  return (Math.imul(mixed ^ (mixed >>> 15), 0x846ca68b) >>> 30);
 }
 
 /** Weld subpixel geometry once. Positions share a representative even across UV
@@ -94,7 +106,9 @@ export class SceneryInstances {
   private readonly ownedGeometry = new Set<THREE.BufferGeometry>();
   private readonly tiles: Uint32Array;
   private readonly states: Uint8Array;
+  private readonly flowerRanks?: Uint8Array;
   private readonly matrix = new THREE.Matrix4();
+  private flowerDensity = 4;
 
   constructor(parent: THREE.Group, name: string, template: THREE.Group, positions: THREE.Matrix4[],
     mapWidth: number, fog: SceneryFog, castsShadow: boolean, grounding?: SceneryGrounding) {
@@ -109,6 +123,9 @@ export class SceneryInstances {
     this.scales = Float32Array.from(positions, pose => pose.getMaxScaleOnAxis());
     this.states = new Uint8Array(positions.length);
     const decoration = name === 'prop_flowers_grass' || name === 'prop_hedgerow_bush';
+    if (name === 'prop_flowers_grass') {
+      this.flowerRanks = Uint8Array.from(this.tiles, flowerRank);
+    }
     const lodCache = new Map<THREE.BufferGeometry, ReturnType<typeof buildProjectedGeometry>[]>();
     template.traverse(source => {
       if (!isModelMesh(source)) return;
@@ -118,8 +135,15 @@ export class SceneryInstances {
       }
       let lods = lodCache.get(source.geometry);
       if (!lods) {
-        lods = decoration ? lodCells.map(cell => buildProjectedGeometry(source.geometry, cell)) : [];
-        for (const lod of lods) if (lod) this.ownedGeometry.add(lod.geometry);
+        let best: ReturnType<typeof buildProjectedGeometry>;
+        lods = decoration ? lodCells.map(cell => {
+          const next = buildProjectedGeometry(source.geometry, cell);
+          if (next && (!best || next.geometry.index!.count < best.geometry.index!.count)) {
+            best = next;
+            this.ownedGeometry.add(next.geometry);
+          } else next?.geometry.dispose();
+          return best;
+        }) : [];
         lodCache.set(source.geometry, lods);
       }
       const errors = lods.map(lod => (lod?.error ?? 0) * source.matrixWorld.getMaxScaleOnAxis());
@@ -145,16 +169,25 @@ export class SceneryInstances {
   }
 
   update(grid: Uint8Array, frustum: THREE.Frustum, pixelsPerTile = sceneryPixelsPerTile(frustum)): void {
+    if (this.flowerRanks) {
+      this.flowerDensity = pixelsPerTile <= (this.flowerDensity === 2 ? 51 : 48) ? 2 :
+        pixelsPerTile <= (this.flowerDensity < 4 ? 65 : 62) ? 3 : 4;
+    }
+    const relaxedError = decorationError(pixelsPerTile);
     let changed = false;
     for (let i = 0; i < this.tiles.length; i++) {
       const state = grid[this.tiles[i]!]!;
       let next = FogState.UNEXPLORED as number;
-      if (state && frustum.intersectsSphere(this.bounds[i]!)) {
+      if (state && (!this.flowerRanks || this.flowerRanks[i]! < this.flowerDensity) &&
+          frustum.intersectsSphere(this.bounds[i]!)) {
         const previous = Math.floor((this.states[i]! - 1) / fogSlots);
         let lod = 0;
-        if (pixelsPerTile < 74) for (let tier = this.lodErrors.length; tier > 0; tier--) {
+        if (pixelsPerTile < closeUpPixels) for (let tier = this.lodErrors.length; tier > 0; tier--) {
           const error = this.lodErrors[tier - 1]! * this.scales[i]!;
-          if (error && acceptsSceneryLod(error, pixelsPerTile, previous === tier)) { lod = tier; break; }
+          if (error && acceptsSceneryLod(error, pixelsPerTile / (1 + relaxedError), previous === tier)) {
+            lod = tier;
+            break;
+          }
         }
         next = state + lod * fogSlots;
       }
