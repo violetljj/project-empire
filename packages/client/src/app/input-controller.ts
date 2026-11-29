@@ -1,8 +1,11 @@
-import type { EntityId, EntityRenderState, Vec2i } from '@empire/contracts';
-import { buildingPlacementAt, issueContextOrder, issuePrimaryOrder, placeWallLine } from './battlefield-orders.js';
-import { clearHoverFeedback, pickEntityAtScreen, projectEntityAnchor, selectAllVisibleOfType, updateHoverFeedback } from './battlefield-picking.js';
+import type { EntityDef, EntityId, EntityRenderState, Vec2i } from '@empire/contracts';
+import { gateFootprint, gateIntersectsMarquee, pickGateInFootprint, placementFor, type GateAxis } from '../render/build-placement.js';
+import { seatCapacity } from '../ui/garrison-capacity.js';
+import { resolveBattlefieldCursor } from '../ui/battlefield-cursors.js';
+import { buildingPlacementAt, issueContextOrder, issuePrimaryOrder, pickBattlefieldTarget, placeWallLine } from './battlefield-orders.js';
+import { clearHoverFeedback, contextualHover, pickEntityAtScreen, projectEntityAnchor, selectAllVisibleOfType, updateHoverFeedback } from './battlefield-picking.js';
 import {
-  canPlaceBuildingPreview, canvas, centerOnSelection, clearSubgroupFocus, game, isMilitaryUnit, playSelectionSound, registry, setFlareMode, showToast, syncOverlaySize,
+  canPlaceBuildingPreview, canvas, centerOnSelection, clearSubgroupFocus, game, getSelectedEntities, isMilitaryUnit, playSelectionSound, registry, setFlareMode, showToast, syncOverlaySize,
 } from './game-state.js';
 import { invalidateCommands, updateHud } from './hud-controller.js';
 import { bindKeyboardInput } from './keyboard-input.js';
@@ -71,6 +74,25 @@ export function bindInputEvents(session: SessionController): void {
   let middleMoved = false;
   let wallDrag: { id: number; defId: string; start: Vec2i; cells: Vec2i[]; horizontal?: boolean;
     end?: Vec2i; previewTick?: number } | null = null;
+  let gateDrag: { id: number; order: NonNullable<typeof game.pendingPlacement>; start: Vec2i } | null = null;
+  let gateOrder: typeof game.pendingPlacement = null;
+  let manualAxis: GateAxis | undefined;
+  function pendingGate(): EntityDef | undefined {
+    const order = game.pendingPlacement;
+    if (order !== gateOrder) { gateOrder = order; manualAxis = undefined; }
+    if (!order) return;
+    const def = registry.getEntity(order.defId);
+    return def.footprint.isGate || def.footprint.variableSpan ? def : undefined;
+  }
+  function gateSite(def: EntityDef, pt: { x: number; z: number }) {
+    const end = { x: Math.floor(pt.x), y: Math.floor(pt.z) };
+    const start = gateDrag?.start ?? end;
+    const policy = def.footprint.variableSpan;
+    const auto = !manualAxis && start.x === end.x && start.y === end.y && game.currentMap
+      ? placementFor(game.currentMap, registry, game.latestSnapshot ?? undefined).gateAxisAt(start.x, start.y, game.localPlayerId, policy?.defaultSpan)
+      : undefined;
+    return gateFootprint(start, end, manualAxis ?? auto, policy);
+  }
   function previewBuilding(shift: boolean, rect: DOMRect): boolean | undefined {
     if (!game.world || !game.pendingBuildDefId) return;
     const pt = game.world.cameraRig.screenToWorld(pointerClientX, pointerClientY, rect);
@@ -79,8 +101,10 @@ export function bindInputEvents(session: SessionController): void {
       return false;
     }
     const def = registry.getEntity(game.pendingBuildDefId);
-    const { tileX, tileY, width, height, issue } = buildingPlacementAt(def, pt, shift);
-    game.world.updateBuildGhost(tileX, tileY, width, height, true, !issue);
+    const gate = pendingGate();
+    const { tileX, tileY, width, height, issue, label } = buildingPlacementAt(def, pt, shift, gate && gateSite(gate, pt));
+    if (gate) game.world.updateBuildGhost(tileX, tileY, width, height, true, !issue, def.id, label);
+    else game.world.updateBuildGhost(tileX, tileY, width, height, true, !issue);
     return !issue;
   }
   function previewWall(ev: PointerEvent): void {
@@ -115,6 +139,13 @@ export function bindInputEvents(session: SessionController): void {
     if (canvas.hasPointerCapture(wallDrag.id)) canvas.releasePointerCapture(wallDrag.id);
     wallDrag = null;
     game.world?.updateWallGhost([]);
+  }
+  function cancelGateDrag(): void {
+    if (!gateDrag) return;
+    const { id } = gateDrag;
+    gateDrag = null;
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+    game.world?.updateBuildGhost(0, 0, 1, 1, false);
   }
   function cancelSelectDrag(): void {
     if (selectPointerId !== null && canvas.hasPointerCapture(selectPointerId)) {
@@ -195,6 +226,7 @@ export function bindInputEvents(session: SessionController): void {
       ev.preventDefault();
       right.cancel();
       cancelWallDrag();
+      cancelGateDrag();
       cancelSelectDrag();
       dragMode = ev.shiftKey ? 'pan' : 'orbit';
       middlePointerId = ev.pointerId;
@@ -207,7 +239,7 @@ export function bindInputEvents(session: SessionController): void {
     }
 
     if (ev.button === 0) {
-      if (right.active || middlePointerId !== null) return;
+      if (right.active || middlePointerId !== null || gateDrag) return;
       const defId = game.pendingBuildDefId;
       if (game.pendingPlacement?.advance && ev.shiftKey) {
         const worker = pickEntityAtScreen(ev.clientX, ev.clientY, rect);
@@ -218,6 +250,15 @@ export function bindInputEvents(session: SessionController): void {
           chooseIds([...crew, worker.id]);
           return;
         }
+      }
+      if (pendingGate() && game.pendingPlacement && !devDrawer.getBrush().active && !game.flareMode && !game.attackOrder) {
+        const pt = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
+        if (pt) {
+          gateDrag = { id: ev.pointerId, order: game.pendingPlacement, start: { x: Math.floor(pt.x), y: Math.floor(pt.z) } };
+          canvas.setPointerCapture(ev.pointerId);
+          previewBuilding(ev.shiftKey, rect);
+        }
+        return;
       }
       if (defId && registry.getEntity(defId).tags.some(tag => tag === 'wall' || tag === 'stakes') &&
           !devDrawer.getBrush().active && !game.flareMode) {
@@ -234,7 +275,7 @@ export function bindInputEvents(session: SessionController): void {
       cancelSelectDrag();
       dragMode = 'select';
       selectPointerId = ev.pointerId;
-      selectStartedOnEntity = pickEntityAtScreen(ev.clientX, ev.clientY, rect) !== null;
+      selectStartedOnEntity = pickBattlefieldTarget(ev.clientX, ev.clientY, rect) !== null;
       marqueeActive = false;
       startX = ev.clientX;
       startY = ev.clientY;
@@ -245,6 +286,7 @@ export function bindInputEvents(session: SessionController): void {
     if (ev.button === 2) {
       cancelSelectDrag();
       cancelWallDrag();
+      cancelGateDrag();
       cancelMiddleDrag();
       ev.preventDefault();
       const cancelMode = !!(game.pendingBuildDefId || game.attackOrder || game.flareMode || devDrawer.getBrush().active);
@@ -254,14 +296,16 @@ export function bindInputEvents(session: SessionController): void {
   });
 
   let lastHoverTime = -Infinity;
+  let hoverEntityIndex = -1;
   updatePointerFrame = modalOpen => {
     const { world, currentMap } = game;
     if (!world) return false;
     if (modalOpen) {
-      if (right.active || dragMode !== 'none' || wallDrag) cancelActiveDrags?.();
+      if (right.active || dragMode !== 'none' || wallDrag || gateDrag) cancelActiveDrags?.();
       else if (game.currentHoverBadge || pointerOverCanvas) clearHoverFeedback();
       return false;
     }
+    if (gateDrag && gateDrag.order !== game.pendingPlacement) cancelGateDrag();
     if (!pointerOverCanvas || right.active || dragMode === 'orbit' || dragMode === 'pan' || wallDrag) return false;
     if (dragMode === 'select') return true;
     // Refresh moving targets, placement and keyboard modes even when the mouse is still.
@@ -287,19 +331,45 @@ export function bindInputEvents(session: SessionController): void {
     const buildValid = previewBuilding(shiftHeld, rect);
     if (game.flareMode) clearHoverFeedback('flare');
     else if (devDrawer.getBrush().active) clearHoverFeedback('build');
-    else updateHoverFeedback(pointerClientX, pointerClientY, rect, shiftHeld, buildValid);
+    else {
+      updateHoverFeedback(pointerClientX, pointerClientY, rect, shiftHeld, buildValid);
+      const snapshot = game.latestSnapshot;
+      if (snapshot && !game.pendingBuildDefId && !game.attackOrder) {
+        const gate = pickGateInFootprint(world, snapshot, pointerClientX, pointerClientY, rect);
+        const hit = game.currentHoverBadge;
+        if (hit && hit.entityId !== gate?.id && snapshot.entities[hoverEntityIndex]?.id !== hit.entityId)
+          hoverEntityIndex = snapshot.entities.findIndex(e => e.id === hit.entityId);
+        const picked = hit && hit.entityId !== gate?.id ? snapshot.entities[hoverEntityIndex] : undefined;
+        if (!gate && picked && registry.getEntity(picked.defId).footprint.isGate) clearHoverFeedback();
+        else if (gate && gate.id !== hit?.entityId && picked?.kind !== 'unit') {
+          const selected = game.readOnly || game.matchEnded ? [] : getSelectedEntities();
+          const capacity = seatCapacity(gate), viewerId = snapshot.viewerPlayerId;
+          const ctx = { hit: gate, selected, players: snapshot.players, defs: registry.entities, viewerId, capacity, preferRepair: shiftHeld };
+          clearHoverFeedback(resolveBattlefieldCursor(ctx));
+          const { subtitle, accentColor } = contextualHover(gate, selected, snapshot.players, viewerId, registry.entities, capacity);
+          game.currentHoverBadge = { entityId: gate.id, title: registry.getEntity(gate.defId).displayName, subtitle, accentColor };
+          world.setHoveredEntity(gate.id);
+        }
+      }
+    }
     return true;
   };
 
   window.addEventListener('pointermove', ev => {
     trackPointer(ev);
-    if (!right.active && dragMode === 'none' && !wallDrag) return;
+    if (!right.active && dragMode === 'none' && !wallDrag && !gateDrag) return;
     const { world } = game;
     if (!world || atHome() || session.isModalOpen()) { cancelActiveDrags?.(); return; }
     const wasPanning = right.panning;
     if (right.update(ev, canvasRect, false)) {
       if (!wasPanning && right.panning) clearHoverFeedback('pan');
       else if (wasPanning && !right.active) clearHoverFeedback();
+      return;
+    }
+    if (gateDrag) {
+      if (ev.pointerId !== gateDrag.id) return;
+      if (gateDrag.order !== game.pendingPlacement || !(ev.buttons & 1)) cancelGateDrag();
+      else previewBuilding(ev.shiftKey, canvasRect);
       return;
     }
     if (wallDrag) {
@@ -349,6 +419,17 @@ export function bindInputEvents(session: SessionController): void {
       lastHoverTime = -Infinity;
       return;
     }
+    if (gateDrag && ev.pointerId === gateDrag.id && ev.button === 0) {
+      const def = gateDrag.order === game.pendingPlacement && pendingGate();
+      const inside = ev.clientX >= canvasRect.left && ev.clientX < canvasRect.right &&
+        ev.clientY >= canvasRect.top && ev.clientY < canvasRect.bottom;
+      const pt = inside && world?.cameraRig.screenToWorld(ev.clientX, ev.clientY, canvasRect);
+      const site = def && pt && gateSite(def, pt);
+      cancelGateDrag();
+      if (site && world) issuePrimaryOrder(ev, canvasRect, world, devDrawer, site);
+      lastHoverTime = -Infinity;
+      return;
+    }
     if (wallDrag && ev.pointerId === wallDrag.id && ev.button === 0) {
       previewWall(ev);
       const { defId, cells } = wallDrag;
@@ -381,7 +462,7 @@ export function bindInputEvents(session: SessionController): void {
       if (!wasMarquee) {
         clearSubgroupFocus();
         if (!ev.shiftKey) game.selectedIds.clear();
-        const hit = pickEntityAtScreen(ev.clientX, ev.clientY, rect) ?? pickEntityAtScreen(sx, sy, rect);
+        const hit = pickBattlefieldTarget(ev.clientX, ev.clientY, rect) ?? pickBattlefieldTarget(sx, sy, rect);
         if (hit) {
           const now = performance.now();
           if (
@@ -415,6 +496,12 @@ export function bindInputEvents(session: SessionController): void {
           }
         }
 
+        if (!boxed.length && !ev.altKey) {
+          for (const gate of latestSnapshot.entities) {
+            if (gate.kind === 'building' && gate.ownerId === game.localPlayerId && gate.hp > 0 && gate.action !== 'dead' &&
+                registry.getEntity(gate.defId).footprint.isGate && gateIntersectsMarquee(world, gate, rect, minX, minY, maxX, maxY)) boxed.push(gate);
+          }
+        }
         let chosen = boxed;
         if (ev.ctrlKey && ev.altKey) {
           chosen = boxed.filter(isMilitaryUnit);
@@ -439,13 +526,14 @@ export function bindInputEvents(session: SessionController): void {
   cancelActiveDrags = () => {
     right.cancel();
     cancelWallDrag();
+    cancelGateDrag();
     cancelMiddleDrag();
     cancelSelectDrag();
     clearHoverFeedback();
   };
   canvas.addEventListener('pointercancel', resetBattlefieldInput);
-  canvas.addEventListener('lostpointercapture', () => {
-    if (right.active || dragMode !== 'none' || wallDrag) cancelActiveDrags?.();
+  canvas.addEventListener('lostpointercapture', ev => {
+    if (right.active || dragMode !== 'none' || wallDrag || gateDrag?.id === ev.pointerId) cancelActiveDrags?.();
   });
   window.addEventListener('blur', resetBattlefieldInput);
 
@@ -470,6 +558,21 @@ export function bindInputEvents(session: SessionController): void {
     const typing = ev.target instanceof HTMLElement &&
       (ev.target.matches('input,select,textarea') || ev.target.isContentEditable);
     const dialog = document.querySelector('dialog[open]');
+    if (!typing && !dialog && !session.isModalOpen() && !devDrawer.isOpen?.() && !ev.altKey && !ev.ctrlKey && !ev.metaKey &&
+        (ev.code === 'KeyR' || ev.code === 'Tab')) {
+      const gate = pendingGate();
+      if (gate) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        if (!ev.repeat) {
+          const pt = game.world?.cameraRig.screenToWorld(pointerClientX, pointerClientY, canvasRect);
+          const horizontal = pt ? gateSite(gate, pt).height === 1 : manualAxis !== 'y';
+          manualAxis = horizontal ? 'y' : 'x';
+          if (pointerOverCanvas) previewBuilding(ev.shiftKey, canvasRect);
+        }
+        return;
+      }
+    }
     const diplomacy = ev.code === 'F3' && !typing && (!session.isModalOpen() || dialog?.id === 'diplomacy-modal');
     const flare = ev.altKey && ev.code === 'KeyF' && !typing && !session.isModalOpen();
     if (diplomacy || flare) {

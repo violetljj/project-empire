@@ -61,6 +61,8 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     buildingDefId: z.string(),
     tileX: z.number().int().min(0),
     tileY: z.number().int().min(0),
+    footprintTilesX: z.number().int().min(1).max(5).optional(),
+    footprintTilesY: z.number().int().min(1).max(5).optional(),
   }),
   BaseCommandSchema.extend({
     type: z.literal('train'),

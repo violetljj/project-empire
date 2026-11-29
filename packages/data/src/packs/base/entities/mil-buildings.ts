@@ -344,6 +344,10 @@ export const WALLS: EntityDef[] = [
     footprint: {
       shape: 'grid', tilesX: 1, tilesY: 1,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: true,
+      variableSpan: {
+        min: 1, max: 5, defaultSpan: 3, extraTileCost: { food: 0, wood: 6, gold: 0, stone: 0 },
+        extraTileHp: 90, extraTileBuildTicks: 400, extraGarrisonPerTile: 0,
+      },
     },
     health: { maxHp: 300, armorByClass: { melee: 2, pierce: 5, building: 0, wall: 0 }, regenPerMinute: 0 },
     visionRadiusTiles: 2,
@@ -365,8 +369,13 @@ export const WALLS: EntityDef[] = [
     footprint: {
       shape: 'grid', tilesX: 1, tilesY: 1,
       passabilityMask: LAND_PASSABILITY, blocksMovement: true, isGate: true,
+      variableSpan: {
+        min: 1, max: 5, defaultSpan: 3, extraTileCost: { food: 0, wood: 0, gold: 0, stone: 24 },
+        extraTileHp: 320, extraTileBuildTicks: 900, extraGarrisonPerTile: 1,
+      },
     },
     health: { maxHp: 960, armorByClass: { melee: 6, pierce: 9, building: 8, stone_defense: 8, wall: 8 }, regenPerMinute: 0 },
+    garrison: { capacity: 2, allowedTags: ['archer'], extraArrowsPerUnit: 0, speedBonusPerUnitPercent: 0 },
     visionRadiusTiles: 2,
     visualAssetKey: 'stone_gate',
   },

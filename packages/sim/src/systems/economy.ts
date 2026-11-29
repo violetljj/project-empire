@@ -13,7 +13,7 @@ import { atan2MilliDeg, distMilli } from '@empire/math';
 import type { EntityStore } from '../engine/entity-store.js';
 import { buildingAttackPath } from '../nav/building-approach.js';
 import type { NavGrid } from '../nav/nav-grid.js';
-import type { SimEntity, SimPlayerState } from '../types.js';
+import { entityFootprint, type SimEntity, type SimPlayerState } from '../types.js';
 import { edictEffects } from './abilities-edicts.js';
 import type { BuildingAuraBonus } from './building-auras.js';
 import { constructionPower } from './civ-hooks.js';
@@ -94,7 +94,7 @@ function findNearestDropOff(
     radius: workerDef.footprint.radiusMilli ?? 300 };
   for (const { drop, def } of choices) {
     if (isWithinInteractReach(worker, workerDef, drop, def) ||
-        buildingAttackPath(ctx.nav, worker, drop, def.footprint, profile).length) return drop;
+        buildingAttackPath(ctx.nav, worker, drop, entityFootprint(drop, def), profile).length) return drop;
   }
 }
 
@@ -151,8 +151,9 @@ export function isWithinInteractReach(actor: SimEntity, actorDef: EntityDef, tar
   if (targetDef.resourceNode?.isFarm && actor.action !== 'repairing') return dx * dx + dy * dy <= 1100 ** 2;
   if (fp.shape === 'circle') return dx * dx + dy * dy <= computeInteractReach(targetDef, radius) ** 2;
 
-  dx = Math.max(0, dx - (fp.tilesX ?? 1) * MILLI_TILE / 2);
-  dy = Math.max(0, dy - (fp.tilesY ?? 1) * MILLI_TILE / 2);
+  const { tilesX, tilesY } = entityFootprint(target, targetDef);
+  dx = Math.max(0, dx - tilesX * MILLI_TILE / 2);
+  dy = Math.max(0, dy - tilesY * MILLI_TILE / 2);
   // Repair routes dock at perimeter tile centres. At a corner that leaves 708 milli
   // to the footprint, plus the movement system's 24-milli waypoint arrival tolerance.
   const reach = actor.action === 'repairing' ? Math.max(radius + 420, 708) + 24

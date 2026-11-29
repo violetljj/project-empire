@@ -420,8 +420,13 @@ export function stepTradeAndGatesSystem(engine: SimEngine, state: EngineState, b
     entity.gateOpen = false;
     if (!entity.isComplete || entity.gateLocked) continue;
     units ??= unitArea(engine);
-    for (const unit of units.around(entity, 1800)) {
-      if (unit.action !== 'dead' && unit.garrisonedInId === undefined && distanceSq(unit, entity) <= 1800 ** 2 &&
+    // Measure from the line joining the first and last aperture tile centres.
+    const halfX = ((entity.footprintTilesX ?? 1) - 1) * (MILLI_TILE / 2);
+    const halfY = ((entity.footprintTilesY ?? 1) - 1) * (MILLI_TILE / 2);
+    for (const unit of units.around(entity, 1800 + Math.max(halfX, halfY))) {
+      const dx = Math.max(0, Math.abs(unit.x - entity.x) - halfX);
+      const dy = Math.max(0, Math.abs(unit.y - entity.y) - halfY);
+      if (unit.action !== 'dead' && unit.garrisonedInId === undefined && dx * dx + dy * dy <= 1800 ** 2 &&
           allied(engine, owner, unit.ownerId)) {
         entity.gateOpen = true;
         break;

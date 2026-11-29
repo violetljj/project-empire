@@ -11,7 +11,7 @@ import { dropHeldRelics } from '../systems/relic-monk.js';
 import { hasBattlements } from '../systems/wall-battlements.js';
 import { completeTacticsEntity, registerTacticsEntity, removeTacticsEntity } from '../systems/tactics-m10b.js';
 import { isGateDef, isWallDef, syncWallAndGateOrientations } from '../systems/wall-topology.js';
-import type { SimEntity, SimPlayerState } from '../types.js';
+import { isValidEntityFootprint, withEntityFootprint, type SimEntity, type SimPlayerState } from '../types.js';
 import { getElevationAtTile, type EngineState } from './engine-state.js';
 import { cancelMarch, releaseGarrison } from './unit-orders.js';
 
@@ -24,16 +24,26 @@ export function spawnEntityAtTile(
   tileY: number,
   isComplete: boolean,
   facingMilliDeg = 0,
+  footprintTilesX?: number,
+  footprintTilesY?: number,
 ): SimEntity {
   const owner = engine.players.get(ownerId);
-  const def = owner?.resolvedDefs.get(defId) ?? engine.registry.getEntity(defId);
+  const baseDef = owner?.resolvedDefs.get(defId) ?? engine.registry.getEntity(defId);
+  const explicitSize = footprintTilesX !== undefined || footprintTilesY !== undefined;
+  const size = { footprintTilesX, footprintTilesY };
+  if (explicitSize && !isValidEntityFootprint(size, baseDef)) {
+    throw new RangeError(`Invalid footprint ${footprintTilesX}×${footprintTilesY} for ${defId}`);
+  }
+  const def = explicitSize ? withEntityFootprint(size, baseDef) : baseDef;
+  const w = def.footprint.tilesX ?? 1, h = def.footprint.tilesY ?? 1;
+  if (explicitSize && (tileX < 0 || tileY < 0 || tileX + w > engine.nav.width || tileY + h > engine.nav.height)) {
+    throw new RangeError(`Footprint of ${defId} at (${tileX}, ${tileY}) extends outside the map`);
+  }
   const id = state.nextEntityId++;
 
   let x: number;
   let y: number;
   if (def.footprint.shape === 'grid') {
-    const w = def.footprint.tilesX ?? 1;
-    const h = def.footprint.tilesY ?? 1;
     x = tileX * MILLI_TILE + Math.trunc((w * MILLI_TILE) / 2);
     y = tileY * MILLI_TILE + Math.trunc((h * MILLI_TILE) / 2);
     if (def.footprint.blocksMovement) {
@@ -55,7 +65,8 @@ export function spawnEntityAtTile(
     x,
     y,
     z: elev * 750,
-    facingMilliDeg,
+    facingMilliDeg: def.footprint.variableSpan && w !== h ? (h > w ? 90_000 : 0) : facingMilliDeg,
+    ...(explicitSize && baseDef.footprint.variableSpan ? { footprintTilesX: w, footprintTilesY: h } : {}),
     hp: isComplete ? maxHp : Math.max(1, Math.floor(maxHp * 0.1)),
     maxHp,
     action: 'idle',
@@ -85,7 +96,7 @@ export function spawnEntityAtTile(
   if (isBridgeProp(defId)) engine.nav.stampBridge(tileX, tileY, def.footprint.tilesX, def.footprint.tilesY);
   registerTacticsEntity(engine, entity);
   if (isWallDef(def) || isGateDef(def)) {
-    syncWallAndGateOrientations(engine, tileX, tileY, def.footprint.tilesX ?? 1, def.footprint.tilesY ?? 1, ownerId);
+    syncWallAndGateOrientations(engine, tileX, tileY, w, h, ownerId);
   }
   if (owner && isComplete && (def.prosperityPoints || def.tags.includes('town_center'))) {
     recomputeProsperity(engine, owner);

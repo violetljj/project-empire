@@ -1,7 +1,7 @@
 import { GAIA_PLAYER_ID, MILLI_TILE, type EntityDef, type EntityRenderState, type PlayerHudState, type RenderSnapshot, type Vec2i } from '@empire/contracts';
 import type { GatherVoiceTask } from '../audio/sound-engine.js';
 import type { WorldRenderer } from '../render/world-renderer.js';
-import { placementFor } from '../render/build-placement.js';
+import { gateBuildCost, gateFootprint, pickGateInFootprint, placementFor, type GateFootprint } from '../render/build-placement.js';
 import { isFemaleVillager } from '../render/villager-gender.js';
 import { ageAdvanceIssue } from '../ui/age-branch-modal.js';
 import { bindCursorBattlefield, canBoardCarrier, canEscortCart, canRallyFrom, isThreateningWildlife, monkInteraction } from '../ui/battlefield-cursors.js';
@@ -25,6 +25,15 @@ interface WallCrew {
 }
 const wallCrews = new Set<WallCrew>();
 bindCursorBattlefield(registry, () => game.latestSnapshot);
+
+/** Foreground units retain selection priority over the ground footprint of a wide gate. */
+export function pickBattlefieldTarget(x: number, y: number, rect: DOMRect) {
+  const hit = pickEntityAtScreen(x, y, rect);
+  const { world, latestSnapshot } = game;
+  if (hit?.kind === 'unit' || !world || !latestSnapshot) return hit;
+  return pickGateInFootprint(world, latestSnapshot, x, y, rect) ??
+    (hit && registry.getEntity(hit.defId).footprint.isGate ? null : hit);
+}
 
 export function cancelWallConstruction(ids: readonly number[]): void {
   for (const crew of wallCrews) {
@@ -121,11 +130,29 @@ function gatherTaskFor(def: EntityDef): GatherVoiceTask | undefined {
 }
 
 /** Preview and build commands use the same tile, including Shift's unsnapped placement. */
-export function buildingPlacementAt(def: EntityDef, point: { x: number; z: number }, shift: boolean) {
+export function buildingPlacementAt(def: EntityDef, point: { x: number; z: number }, shift: boolean,
+  gate?: GateFootprint): GateFootprint & { issue?: 'blocked' | 'cliff' | 'funds'; label?: string } {
+  const snapshot = game.latestSnapshot;
+  if (def.footprint.isGate || def.footprint.variableSpan) {
+    const tile = { x: Math.floor(point.x), y: Math.floor(point.z) };
+    const planning = game.currentMap && placementFor(game.currentMap, registry, snapshot ?? undefined);
+    const site = gate ?? gateFootprint(tile, undefined, planning?.gateAxisAt(tile.x, tile.y, game.localPlayerId,
+      def.footprint.variableSpan?.defaultSpan), def.footprint.variableSpan);
+    const span = Math.max(site.width, site.height);
+    const player = snapshot?.players.find(p => p.playerId === game.localPlayerId);
+    const price = gateBuildCost(player ? resolvedFortification(def.id, player) : def, span);
+    const quote = player && planning?.gateReplacementQuote(site, player.playerId, price, id => resolvedFortification(id, player));
+    const cost = quote?.net ?? price;
+    const needed = ([['food','食物'], ['wood','木材'], ['gold','黄金'], ['stone','石料']] as const).filter(([key]) => cost[key] > 0);
+    const costLabel = needed.map(([key,name]) => `${cost[key]} ${name}`).join(' + ');
+    const issue = buildingPlacementIssue(site.tileX, site.tileY, site.width, site.height, def.footprint.placementRule, def.id);
+    const label = quote?.replacing ? `${span} 格 · 抵扣后约 ${costLabel || '0'}` : `${span} 格 · ${costLabel || '0'}`;
+    // The snapshot does not publish the wall's original paid price. The worker settles replacements.
+    return { ...site, label, issue: issue ?? (!quote?.replacing && player && needed.some(([key]) => player.resources[key] < cost[key]) ? 'funds' : undefined) };
+  }
   const width = def.footprint.tilesX ?? 2;
   const height = def.footprint.tilesY ?? 2;
   let tileX = Math.floor(point.x - width / 2), tileY = Math.floor(point.z - height / 2);
-  const snapshot = game.latestSnapshot;
   if (!shift && def.resourceNode?.isFarm && snapshot) {
     let nearest = Infinity;
     let bestClockwise = -Infinity;
@@ -158,6 +185,20 @@ export function buildingPlacementAt(def: EntityDef, point: { x: number; z: numbe
     }
   }
   return { tileX, tileY, width, height, issue: buildingPlacementIssue(tileX, tileY, width, height, def.footprint.placementRule) };
+}
+
+// A stationary pointer renders every frame. Resolve the civ's price once per HUD snapshot.
+const fortificationPrices = new WeakMap<PlayerHudState, Map<string, EntityDef>>();
+function resolvedFortification(id: string, player: PlayerHudState): EntityDef {
+  let byId = fortificationPrices.get(player);
+  if (!byId) fortificationPrices.set(player, byId = new Map());
+  let resolved = byId.get(id);
+  if (!resolved) {
+    resolved = registry.resolveEntityDef(id, player.civId, player.age, new Set(player.researchedTechIds),
+      new Set(Object.values(player.chosenAgeBranches ?? {})), player.economicPolicyId, player.doctrineId);
+    byId.set(id, resolved);
+  }
+  return resolved;
 }
 
 function landmarkBuilders(snapshot: RenderSnapshot, owner: PlayerHudState, def: EntityDef, x: number, y: number): EntityRenderState[] {
@@ -199,7 +240,8 @@ function setRallyPoint(selection: EntityRenderState[], ground: Vec2i | null, hit
 }
 
 // A pending order consumes the primary click before drag selection starts.
-export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer): boolean {
+export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldRenderer, devDrawer: DevDrawer,
+  gate?: GateFootprint): boolean {
   const { currentMap } = game;
   if (game.flareMode) {
     const point = world.cameraRig.screenToWorld(ev.clientX, ev.clientY, rect);
@@ -210,7 +252,7 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   if (attackOrder) {
     const target = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
     if (attackOrder === 'set_rally') {
-      const hit = pickEntityAtScreen(ev.clientX, ev.clientY, rect);
+      const hit = pickBattlefieldTarget(ev.clientX, ev.clientY, rect);
       if (!setRallyPoint(getSelectedEntities(), target, hit, world)) return true;
       if (!ev.shiftKey) setAttackOrder(null);
       invalidateCommands();
@@ -278,13 +320,13 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
     const snapshot = game.latestSnapshot;
     const owner = snapshot?.players.find(p => p.playerId === snapshot.viewerPlayerId);
     if (!worldPt || !snapshot || !owner) return true;
-    const { tileX, tileY, width, height, issue } = buildingPlacementAt(bDef, worldPt, ev.shiftKey);
+    const { tileX, tileY, width, height, issue } = buildingPlacementAt(bDef, worldPt, ev.shiftKey, gate);
     if (issue) {
       sound.playError();
       const rule = bDef.footprint.placementRule;
       const hint = rule === 'coastal' ? '码头需沿岸建造，并留出深水航道' :
         rule === 'shore_land' ? '海防炮台需建在距水两格内的空旷陆地' : '该区域被地形或建筑阻挡，无法放置';
-      showToast(issue === 'cliff' ? '该处坡度过陡，无法建造' : hint, 'error');
+      showToast(issue === 'funds' ? '资源不足，可缩短城门跨度' : issue === 'cliff' ? '该处坡度过陡，无法建造' : hint, 'error');
       return true;
     }
     const advance = placement.advance;
@@ -307,7 +349,9 @@ export function issuePrimaryOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
       }
       sendCommand({ ...advance, builderIds: builders, landmarkTile: { x: tileX, y: tileY } });
     } else if (lead) {
-      sendCommand({ type: 'build', playerId: owner.playerId, buildingDefId: bDef.id, builderIds: builders, tileX, tileY, queued: ev.shiftKey });
+      const dimensions = bDef.footprint.isGate || bDef.footprint.variableSpan ? { footprintTilesX: width, footprintTilesY: height } : {};
+      sendCommand({ type: 'build', playerId: owner.playerId, buildingDefId: bDef.id, builderIds: builders, tileX, tileY,
+        ...dimensions, queued: ev.shiftKey });
     }
     if (lead) {
       if (advance || !ev.shiftKey) cancelWallConstruction(builders);
@@ -410,7 +454,7 @@ export function issueContextOrder(ev: PointerEvent, rect: DOMRect, world: WorldR
   const sel = getSelectedEntities().filter((e) => e.ownerId === game.localPlayerId);
   if (sel.length === 0) return;
 
-  const targetEntity = pickEntityAtScreen(ev.clientX, ev.clientY, rect);
+  const targetEntity = pickBattlefieldTarget(ev.clientX, ev.clientY, rect);
   const targetMilli = world.cameraRig.screenToMilli(ev.clientX, ev.clientY, rect);
   if (sel.every((e) => e.kind === 'building')) {
     setRallyPoint(sel, targetMilli, targetEntity, world);

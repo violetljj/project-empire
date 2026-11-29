@@ -244,7 +244,7 @@ class TickRoster {
       else this.gatherAssignments.untrack(entity);
     }
     if (def.mask & bit(Role.Building)) {
-      if (add) this.buildingTiles.track(entity, def.width, def.height);
+      if (add) this.buildingTiles.track(entity, entity.footprintTilesX ?? def.width, entity.footprintTilesY ?? def.height);
       else this.buildingTiles.untrack(entity);
     }
     updateSorted(this.liveEntities, entity, add);

@@ -44,6 +44,10 @@ export function syncWallAndGateOrientations(
     if (!isWallDef(def) && !isGateDef(def)) continue;
     const bw = def.footprint.tilesX ?? 1;
     const bh = def.footprint.tilesY ?? 1;
+    if (def.footprint.variableSpan && bw !== bh) {
+      b.facingMilliDeg = bh > bw ? 90_000 : 0;
+      continue;
+    }
     const bx = b.tileX!;
     const by = b.tileY!;
     let ewScore = 0;
@@ -93,6 +97,9 @@ export function findReplaceableWallOverlap(
     if (e.action === 'dead') continue;
     const def = engine.getDefForEntity(e);
     if (e.ownerId !== ownerId || !canReplaceExistingBuilding(bDef, def)) return null;
+    // Sealing one tile must not demolish or refund the remaining span of a friendly gate.
+    if (e.tileX! < tileX || e.tileY! < tileY || e.tileX! + (def.footprint.tilesX ?? 1) > tileX + w ||
+        e.tileY! + (def.footprint.tilesY ?? 1) > tileY + h) return null;
     overlapping.push(e);
   }
   if (!overlapping.length) return null;

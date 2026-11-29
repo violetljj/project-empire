@@ -1,37 +1,53 @@
 import type { EntityDef, EntityId } from '@empire/contracts';
 import type { SimEngine } from '../engine.js';
 import type { EngineState } from '../engine/engine-state.js';
-import type { SimEntity } from '../types.js';
+import { entityFootprint, type SimEntity } from '../types.js';
 
-/** Only garrisonable walls expose their occupants on the rampart. */
+/** Walls and gates with a garrison expose their occupants on the rampart. */
 export function hasBattlements(def: EntityDef): boolean {
-  return !!def.garrison && def.tags.includes('wall');
+  return !!def.garrison && (def.tags.includes('wall') || !!def.footprint.isGate);
 }
 
 export function isInsideGarrison(unit: SimEntity): boolean {
   return unit.garrisonedInId !== undefined && unit.mountedOnWallId === undefined;
 }
 
-const edges = [[0, -1], [-1, 0], [1, 0], [0, 1]] as const;
-
 function adjacentBattlements(engine: SimEngine, origin: SimEntity): SimEntity[] {
   const walls = [origin];
   const visited = new Set([origin.id]);
-  const distance = (x: number, y: number) => Math.abs(x - origin.tileX!) + Math.abs(y - origin.tileY!);
+  const start = entityFootprint(origin, engine.getDefForEntity(origin));
+  const left = origin.tileX!, top = origin.tileY!;
+  const right = left + start.tilesX - 1, bottom = top + start.tilesY - 1;
+  const distance = (x: number, y: number, w = 1, h = 1) =>
+    Math.max(0, left - (x + w - 1), x - right) + Math.max(0, top - (y + h - 1), y - bottom);
+  const visit = (x: number, y: number) => {
+    if (distance(x, y) > 10) return;
+    for (const next of engine.entities.roster.buildingTiles.at(x, y)) {
+      if (visited.has(next.id) || next.ownerId !== origin.ownerId || !next.isComplete || next.action === 'dead' ||
+          !hasBattlements(engine.getDefForEntity(next))) continue;
+      walls.push(next);
+      visited.add(next.id);
+    }
+  };
   for (let i = 0; i < walls.length; i++) {
     const wall = walls[i]!;
-    for (const [dx, dy] of edges) {
-      const x = wall.tileX! + dx, y = wall.tileY! + dy;
-      if (distance(x, y) > 10) continue;
-      for (const next of engine.entities.roster.buildingTiles.at(x, y)) {
-        if (visited.has(next.id) || next.ownerId !== origin.ownerId || !next.isComplete || next.action === 'dead' ||
-            !hasBattlements(engine.getDefForEntity(next))) continue;
-        walls.push(next);
-        visited.add(next.id);
-      }
+    const { tilesX, tilesY } = entityFootprint(wall, engine.getDefForEntity(wall));
+    const x = wall.tileX!, y = wall.tileY!;
+    // Touching an edge connects the wall walk. Diagonal corner contacts do not.
+    for (let dx = 0; dx < tilesX; dx++) {
+      visit(x + dx, y - 1);
+      visit(x + dx, y + tilesY);
+    }
+    for (let dy = 0; dy < tilesY; dy++) {
+      visit(x - 1, y + dy);
+      visit(x + tilesX, y + dy);
     }
   }
-  return walls.slice(1).sort((a, b) => distance(a.tileX!, a.tileY!) - distance(b.tileX!, b.tileY!) ||
+  const range = (e: SimEntity) => {
+    const { tilesX, tilesY } = entityFootprint(e, engine.getDefForEntity(e));
+    return distance(e.tileX!, e.tileY!, tilesX, tilesY);
+  };
+  return walls.slice(1).sort((a, b) => range(a) - range(b) ||
     a.tileY! - b.tileY! || a.tileX! - b.tileX! || a.id - b.id);
 }
 

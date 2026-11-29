@@ -119,7 +119,7 @@ function decorate(frame: RenderFrame, e: SimEntity, def: EntityDef, rendered: En
   decorations: ClientRenderDecorations): void {
   if (rendered.kind === 'resource' && rendered.action === 'idle' && !rendered.tradeCargoResource && !rendered.queuedWaypoints?.length) return;
   if (def.kind === 'unit' && e.tacticalFormation) (decorations.activeFormations ??= new Map()).set(e.id, e.tacticalFormation);
-  if (e.ownerId === frame.viewerPlayerId && frame.engine.registry.getEntity(e.defId).tags.includes('transport') && def.garrison?.capacity !== undefined)
+  if (e.ownerId === frame.viewerPlayerId && def.garrison && (def.footprint.variableSpan || def.tags.includes('transport')))
     (decorations.garrisonCapacities ??= new Map()).set(e.id, def.garrison.capacity);
   if (rendered.tradeCargoResource && (e.tradeGoldCarried ?? 0) > 0) (decorations.loadedTradeCartIds ??= new Set()).add(e.id);
 }

@@ -16,7 +16,7 @@ import { endAutoShelter, executeTradeCivicCommand } from '../systems/trade-civic
 import { moveHerdables } from '../systems/wildlife.js';
 import { assignBattlements, hasBattlements, isInsideGarrison } from '../systems/wall-battlements.js';
 import { findReplaceableWallOverlap, replaceOverlappingWalls, wallReplacementCost } from '../systems/wall-topology.js';
-import type { SimEntity, SimPlayerState } from '../types.js';
+import { isValidEntityFootprint, withEntityFootprint, type SimEntity, type SimPlayerState } from '../types.js';
 import { executeDebugCommand } from './debug-commands.js';
 import type { EngineState } from './engine-state.js';
 import { buildingCompleted, killEntity, rebuildResolvedDefs, recomputePopulations } from './entity-lifecycle.js';
@@ -42,7 +42,7 @@ function spendResources(player: SimPlayerState, cost: ResourceBundle): void {
 }
 
 function rejectTreatySite(engine: SimEngine, state: EngineState, player: SimPlayerState, x: number, y: number, def: EntityDef): boolean {
-  if (!isTreatyBuildBlocked(engine, state, player, x, y, def.footprint.tilesX ?? 1, def.footprint.tilesY ?? 1)) return false;
+  if (!isTreatyBuildBlocked(engine, state, player, x, y, def.footprint)) return false;
   state.pendingEvents.push({ type: 'command_rejected', tick: engine.tick, playerId: player.playerId, reason: 'treaty_zone' });
   return true;
 }
@@ -337,8 +337,14 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       if (civ.disabledEntityIds.includes(cmd.buildingDefId) ||
           (state.uniqueBuildings.has(cmd.buildingDefId) && civ.uniqueBuildingId !== cmd.buildingDefId &&
             !civ.extraUniqueBuildingIds?.includes(cmd.buildingDefId))) return;
-      const bDef = player.resolvedDefs.get(cmd.buildingDefId);
-      if (!bDef || bDef.kind !== 'building' || !bDef.cost || bDef.isTradeWaystation || bDef.tags.includes('age_landmark')) return;
+      const base = player.resolvedDefs.get(cmd.buildingDefId);
+      if (!base || base.kind !== 'building' || base.isTradeWaystation || base.tags.includes('age_landmark')) return;
+      if (!isValidEntityFootprint(cmd, base)) {
+        state.pendingEvents.push({ type: 'command_rejected', tick: engine.tick, playerId: cmd.playerId, reason: 'invalid_placement' });
+        return;
+      }
+      const bDef = withEntityFootprint(cmd, base);
+      if (!bDef.cost) return;
       if (AGE_ORDER.indexOf(player.age) < AGE_ORDER.indexOf(bDef.age)) return;
       const builders = buildersFor(engine, player, cmd.builderIds, bDef);
       if (!builders.length) return;
@@ -371,7 +377,8 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       }
       if (replaceableWalls) replaceOverlappingWalls(engine, state, replaceableWalls);
       spendResources(player, effectiveCost);
-      const site = engine.spawnEntityAtTile(cmd.buildingDefId, cmd.playerId, cmd.tileX, cmd.tileY, state.flags.instantBuild);
+      const site = engine.spawnEntityAtTile(cmd.buildingDefId, cmd.playerId, cmd.tileX, cmd.tileY, state.flags.instantBuild,
+        h > w && bDef.footprint.variableSpan ? 90_000 : 0, cmd.footprintTilesX, cmd.footprintTilesY);
       rememberBuildPayment(site, bDef.cost);
       if (!cmd.queued) for (const builder of builders) builder.commandQueue.length = 0;
       if (site.isComplete) {

@@ -135,12 +135,17 @@ export function isTreatyProtected(
 }
 
 export function isTreatyBuildBlocked(
-  engine: SimEngine, state: EngineState, player: SimPlayerState, tileX: number, tileY: number, tilesX: number, tilesY: number,
+  engine: SimEngine, state: EngineState, player: SimPlayerState, tileX: number, tileY: number, footprint: EntityDef['footprint'],
 ): boolean {
   if (state.treatyRemainingTicks <= 0) return false;
+  const { tilesX = 1, tilesY = 1, variableSpan } = footprint;
   const x = tileX * MILLI_TILE + tilesX * MILLI_TILE / 2;
   const y = tileY * MILLI_TILE + tilesY * MILLI_TILE / 2;
-  const inside = (cx: number, cy: number) => (x - cx) ** 2 + (y - cy) ** 2 < (16 * MILLI_TILE) ** 2;
+  // Fixed buildings use their center. A dragged gate also protects its outermost tile centers.
+  const halfSpanX = variableSpan ? (tilesX - 1) * MILLI_TILE / 2 : 0;
+  const halfSpanY = variableSpan ? (tilesY - 1) * MILLI_TILE / 2 : 0;
+  const inside = (cx: number, cy: number) =>
+    Math.max(0, Math.abs(x - cx) - halfSpanX) ** 2 + Math.max(0, Math.abs(y - cy) - halfSpanY) ** 2 < (16 * MILLI_TILE) ** 2;
   for (const other of engine.players.values()) {
     if (other.defeated || isMutualAlly(player, other)) continue;
     let hasCenter = false;

@@ -166,6 +166,11 @@ export function computeStateHash(engine: SimEngine, state: EngineState, visit?: 
     h.writeInt(e.y);
     h.writeInt(e.hp);
     h.writeInt(e.maxHp);
+    if ((e.footprintTilesX ?? 1) > 1 || (e.footprintTilesY ?? 1) > 1) {
+      h.writeString('span');
+      h.writeInt(e.footprintTilesX ?? 1);
+      h.writeInt(e.footprintTilesY ?? 1);
+    }
     h.writeInt(e.carryAmount);
     h.writeInt(e.gatherAccumMilli);
     h.writeInt(e.resourceRemaining ?? -1);

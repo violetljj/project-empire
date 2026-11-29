@@ -283,8 +283,8 @@ it('moves castellated piers with the wall ends and corners, keeping each owner a
       expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial);
       expect(mat.map).toBeInstanceOf(THREE.Texture);
       batch.computeBoundingBox();
-      expect(batch.boundingBox!.max.y).toBeGreaterThanOrEqual(3.27);
-      expect(batch.boundingBox!.max.y).toBeLessThanOrEqual(3.39);
+      expect(batch.boundingBox!.max.y).toBeGreaterThanOrEqual(2.90);
+      expect(batch.boundingBox!.max.y).toBeLessThanOrEqual(3.15);
       const owned = [vi.spyOn(batch, 'dispose'), vi.spyOn(batch.geometry, 'dispose'), vi.spyOn(mat, 'dispose')];
       if (mat.map && mat.map !== texture) owned.push(vi.spyOn(mat.map, 'dispose'));
       return owned;

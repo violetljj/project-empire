@@ -1,155 +1,134 @@
-"""The march stockade, shingled postern and beacon tower, from the M18 turnarounds."""
+"""Cleft-oak curtain, modular stockade gate and the M18 beacon tower."""
 from math import cos, pi, sin, tau
 from mathutils import Vector
 from building_craft import Joinery
 from royal_masonry import clipped, place, spun
 from m18_w2_frontier_wildlife_timber_craft import (
-    BOARDS, boulder, ladder, laid_rope, lamp, nail, pennon, ring_front, shake_courses, trunk,
+    BOARDS, ladder, laid_rope, lamp, nail, pennon, ring_front, shake_courses, trunk,
 )
-
-
-def rail(g, x0,x1,y,z,r):
-    trunk(g,(x0,y,z),(x1,y,z+.002),r,2.1,sides=10)
-
-
-def tread(g, width, depth):
-    # A feathered earthen toe with irregular edges between the supporting stones.
-    outline=[]
-    for side in (-1,1):
-        for i in range(10):
-            t=i/9
-            x=side*width*(t-.5)
-            y=side*depth*(.45+.055*sin(i*2.3+side))
-            outline.append((x,y))
-    g.rings([[(x*s,y*s,z) for x,y in outline]
-             for s,z in ((1,0),(.97,.007),(.84,.022))],'earthbed')
 
 
 def roof_bed(g, corners):
     g.rings([[(x,y,z-.012) for x,y,z in corners],[(x,y,z-.001) for x,y,z in corners]],'oldwood')
 
 
+def cleft_pale(g, x, y, width, depth, top, phase):
+    """A split oak stake with uneven adze facets and a weather-darkened buried end."""
+    shape = [(-.5,-.29),(-.35,-.46),(.22,-.5),(.46,-.33),
+             (.5,.22),(.30,.47),(-.30,.5),(-.48,.31)]
+    loops = []
+    stages = [(0,.99),(.065,1),(.16,.97),(top-.115,.91),(top-.062,.61),(top,.025)]
+    for row,(level,scale) in enumerate(stages):
+        tip = .009*sin(phase) if row >= 4 else 0
+        loops.append([(x+a*width*scale+tip,y+b*depth*scale,
+                       level+(.014*sin(phase+j*1.7) if row == 3 else 0))
+                      for j,(a,b) in enumerate(shape)])
+    ridges = [('burr','timber','goldwood','burr','oldwood','burr','deep_bark','timber')[(j+phase)%8]
+              for j in range(8)]
+    tip_colors = ['sapwood','endwood','goldwood','sapwood']*2
+    g.rings(loops,['deep_bark']+['deep_bark']*8+ridges*2+tip_colors*2+['endwood'])
+
+
+def rail_lashing(g,x,y,z,direction):
+    # Two crossed hide bands bind the horizontal waler against the picket.
+    for lean in (-1,1):
+        a=x+.022*lean
+        b=x-.022*lean
+        path=[(a,y-direction*.054,z-.040),(a,y,z-.031),
+              (b,y,z+.031),(b,y-direction*.054,z+.040)]
+        for start,end in zip(path,path[1:]):
+            g.stick(start,end,.012,'oldwood',n=6,squash=.64)
+
+
 def stockade(g):
-    # One repeatable span. The wall ends meet flush and the rear gallery sits inside the tile.
-    tread(g,1.045,.42)
-    for i in range(16):
-        x = (i-7.5)*.0634
-        large = i in (0,15)
-        r = .044 if large else .0335+.002*cos(i)
-        top = .675 if large else .565+.037*sin(i*2.83)+.028*cos(i*1.79)
-        y = -.112+.005*cos(i*2.7)
-        trunk(g,(x,y,.009),(x+.006*sin(i),y,top),r,i*.91,pointed=True,sides=18)
-        if large:
-            for z in (.13,.42):
-                laid_rope(g,x,y,z,r*1.01,.0055,2.65,i)
-    for z in (.137,.420):
-        rail(g,-.503,.503,-.144,z,.027)
-        for i in range(8):
-            x = (i-3.5)*.123
-            clipped(g,x,-.164,z-.022,.032,.014,.050,'forge',.003)
-            nail(g,x,-.173,z,.009)
-    for x in (-.37,0,.37):
-        trunk(g,(x,.133,.015),(x,.122,.337),.024,1.2,sides=10)
-        trunk(g,(x,.174,.020),(x,-.079,.34),.022,1.1,sides=10)
-        clipped(g,x,.140,.011,.074,.072,.036,'pebble',.009)
-    for y in (-.056,.121):
-        rail(g,-.49,.49,y,.342,.026)
-    for i in range(21):
-        x=(i-10)*.046
-        clipped(g,x,.038,.353,.045,.237,.021,BOARDS[(i+i//2)%5],.003)
-    ladder(g,(.267,.204,.018),(.267,.12,.414),.105,5)
-    for i in range(48):
-        x=(i%24-11.5)*.040+.007*sin(i*6.55)
-        y=(-.176 if i<24 else .176)+.017*sin(i*2.7)
-        boulder(g,x,y,.014,.016+.012*(1+sin(i*4.1)),i*.75,('lichen','pebble','schist')[i%3])
-    for i in range(17):
-        x=.455*sin(i*2.3)
-        y=-.18+.01*cos(i)
-        for j in range(4):
-            a=i+j*2.3
-            g.stick((x,y,.02),(x+.016*cos(a),y+.019*sin(a),.038+.016*(j%2)),
-                    .005,'reed',end_width=.0004,n=3)
-    g.stick((-.414,-.101,.53),(-.414,-.101,.712),.015,'timber',n=8)
-    pennon(g,-.414,-.101,.701,.168,.068)
+    # Staggered rows of split palings make a thick curtain. Both continuous
+    # rails terminate at the tile boundary, including on the inner face.
+    for side in (-1,1):
+        count = 12 if side == -1 else 11
+        step = 1/count
+        for i in range(count):
+            phase = i*3 + (side+1)*2
+            x = -.5 + (i+.5)*step
+            top = .61+.033*cos(i*1.8)+.023*sin(phase)+(.034 if i in (0,count-1) else 0)
+            cleft_pale(g,x,side*.089,step*.985,.153,top,phase)
+        for z in (.17,.435):
+            clipped(g,0,side*.170,z,1,.066,.054,'goldwood',.008)
+            for x in (-.394,-.141,.145,.394):
+                rail_lashing(g,x,side*.205,z+.027,side)
+    # A short strip of dyed cloth on one inner picket identifies the owner.
+    g.stick((-.378,.091,.54),(-.378,.091,.722),.017,'timber',n=8)
+    pennon(g,-.378,.091,.702,.144,.066)
 
 
-def gate_doors(g):
-    for s in (-1,1):
-        for i in range(6):
-            x=s*(.022+i*.040)
-            clipped(g,x,-.038,.024,.039,.047,.514+.003*cos(i),BOARDS[(i+2)%5],.003)
-        for y in (-.072,-.002):
-            for z in (.064,.501):
-                clipped(g,s*.119,y,z,.228,.027,.038,'goldwood',.004)
-            g.stick((s*.214,y,.124),(s*.022,y,.467),.045,'sapwood',squash=.72)
-        for z in (.174,.407):
-            outline=[(s*x,z+h) for x,h in
-                     ((.224,-.013),(.094,-.013),(.084,0),(.094,.013),(.224,.013))]
-            g.front(outline,-.090,.011,'forge')
-            for x in (.111,.152,.199):
-                nail(g,s*x,-.091,z,.0067)
-            spun(g,s*.222,-.083,[(z-.022,.009),(z-.018,.012),(z+.018,.012),(z+.022,.009)],
-                 9,['pewter','forge','pewter'])
-        g.front([(s*.012,.259),(s*.031,.247),(s*.046,.261),(s*.044,.286),
-                 (s*.029,.303),(s*.014,.284)],-.079,.010,'forge')
-        ring_front(g,s*.029,-.083,.264,.015,.0039)
-    for x in (-.246,.246):
-        clipped(g,x,-.038,.012,.063,.072,.550,'timber',.008)
+def postern_pier(g,s):
+    x = s*.399
+    # Corner arrises and a four-sided adzed crown echo the section's axe-cut tops.
+    for y in (-.119,.119):
+        clipped(g,x,y,0,.157,.154,.779,'goldwood',.009)
+        shape=[(x-.076,y-.074),(x+.076,y-.074),(x+.076,y+.074),(x-.076,y+.074)]
+        g.rings([[(px,py,.776) for px,py in shape],
+                 [(x+(px-x)*.94,y+(py-y)*.94,.798) for px,py in shape],
+                 [(x+(px-x)*.05,y+(py-y)*.05,.881) for px,py in shape]],
+                ['timber']+['goldwood']*4+['sapwood','endwood','goldwood','sapwood']+['endwood'])
+        for z in (.136,.425):
+            clipped(g,s*.414,y+.054*(1 if y>0 else -1),z,.172,.074,.047,'timber',.005)
+    for z in (.119,.456,.716):
+        clipped(g,x,0,z,.111,.385,.050,'oldwood',.005)
+    for y in (-.10,.10):
+        cleft_pale(g,s*.482,y,.024,.114,.605,4)
+    if s == 1:
+        g.stick((.408,-.064,.771),(.408,-.064,.95),.020,'timber',n=10)
+        pennon(g,.408,-.064,.93,-.149,.074)
+    # Fixed pintle brackets stay on the jamb when the leaves swing outwards.
+    for z in (.171,.385,.598):
+        clipped(g,s*.348,-.148,z-.017,.104,.025,.033,'forge',.004)
+        spun(g,s*.294,-.123,[(z-.039,.012),(z-.033,.016),(z-.020,.016),(z-.018,.012)],
+             12,['pewter','forge','pewter'])
+
+
+def postern_leaf(g,s):
+    outer = .294
+    for i in range(6):
+        x=s*(.026+i*.0477)
+        clipped(g,x,-.06,.014,.047,.087,.669-.003*cos(i),BOARDS[(i+2)%5],.003)
+    for y in (-.114,.001):
+        for z in (.042,.649):
+            clipped(g,s*.146,y,z,.282,.025,.040,'goldwood',.005)
+        g.stick((s*.253,y,.099),(s*.033,y,.649),.048,'sapwood',squash=.66)
+    for z in (.171,.385,.598):
+        outline=[(s*x,z+h) for x,h in [(outer,-.012),(.137,-.012),(.123,-.022),
+                 (.092,0),(.123,.022),(.137,.012),(outer,.012)]]
+        g.front(outline,-.139,.012,'forge')
+        for x in (.123,.182,.253):
+            nail(g,s*x,-.140,z,.007)
+        spun(g,s*outer,-.123,[(z-.018,.010),(z-.016,.016),(z+.020,.016),(z+.024,.011)],
+             12,['pewter','forge','pewter'])
+    g.front([(s*.020,.275),(s*.058,.275),(s*.066,.308),(s*.040,.335),
+             (s*.012,.306)],-.122,.017,'forge')
+    ring_front(g,s*.039,-.137,.282,.022,.0045)
 
 
 def postern(g):
-    tread(g,1.08,.48)
-    for s in (-1,1):
-        for i in range(4):
-            x=s*(.341+i*.050)
-            for j in (0,1):
-                y=-.118 if j==0 else .107
-                top=.629+.037*cos(i*2+j+s)
-                trunk(g,(x,y,.016),(x,y,top),.027,i+s+j,pointed=True,sides=14)
-        for i in (0,1):
-            trunk(g,(s*.494,(i-.5)*.076,.016),(s*.494,(i-.5)*.076,.63+.017*i),
-                  .027,i+.4,pointed=True,sides=14)
-        for z in (.133,.422):
-            rail(g,s*.315,s*.518,-.150,z,.020)
-            for x in (s*.343,s*.485):
-                laid_rope(g,x,-.123,z-.009,.035,.0034,2.1,s)
-        for y in (-.108,.108):
-            clipped(g,s*.283,y,.010,.083,.085,.86,'goldwood',.006)
-            clipped(g,s*.283,y,.624,.088,.090,.029,'team',.004)
-            for z in (.079,.512):
-                clipped(g,s*.283,y,z,.086,.089,.018,'forge',.002)
-        g.stick((s*.282,.210,.025),(s*.282,.113,.433),.057,'timber')
-        g.stick((s*.283,-.111,.762),(s*.192,-.111,.86),.047,'timber')
-    gate_doors(g)
-    for i in range(16):
-        x=(i-7.5)*.038
-        clipped(g,x,0,.544,.037,.304,.022,BOARDS[i%5],.0025)
-    for s in (-1,1):
-        y=s*.14
-        clipped(g,0,y,.511,.66,.047,.035,'goldwood',.005)
-        for x in (-.219,0,.219):
-            clipped(g,x,y,.563,.022,.026,.095,'goldwood',.003)
-        for z in (.599,.652):
-            clipped(g,0,y,z,.61,.022,.018,'timber',.003)
-        clipped(g,0,s*.111,.852,.69,.045,.048,'goldwood',.006)
-    pennon(g,0,-.17,.547,.16,.082,vertical=True)
-    for x in (-.245,.245):
-        g.stick((x,-.115,.522),(x,-.197,.522),.015,'forge',n=6)
-        lamp(g,x,-.195,.52,.024)
-    for i in range(13):
-        x=(i-6)*.053
-        for s in (-1,1):
-            g.stick((x,0,1.003),(x,s*.185,.841),.026,'timber')
-    for s in (-1,1):
-        def point(u,v):
-            return ((u-.5)*.770,s*(1-v)*.201,.848+v*.200)
-        roof_bed(g,[point(u,v) for u,v in ((0,0),(1,0),(1,1),(0,1))])
-        shake_courses(g,point,6,24,('shake','shake_gold','shake_grey','shake','oldwood'))
-    rail(g,-.397,.397,0,1.059,.018)
-    for x in (-.36,-.21,0,.21,.36):
-        for j in range(2):
-            px=x+.005*j
-            g.stick((px-.0015,0,1.059),(px+.0015,0,1.059),.039,'twine',n=12)
+    # Record contiguous ranges before the common AO/atlas bake. Each door's
+    # translation is its true pintle axis, so the GLB opens from the hinge.
+    parts=[]
+    for name,s in [('gate_pier_left',-1),('gate_pier_right',1)]:
+        first=len(g.verts)
+        postern_pier(g,s)
+        parts.append((name,first,len(g.verts),(s*.399,0,0)))
+    first=len(g.verts)
+    for y in (-.120,.120):
+        clipped(g,0,y,.686,.786,.093,.085,'goldwood',.009)
+        for x in (-.342,.342):
+            g.stick((x,y-.062,.731),(x,y+.062,.731),.031,'endwood',n=8)
+    for x in (-.199,.199):
+        clipped(g,x,0,.723,.045,.28,.044,'oldwood',.005)
+    parts.append(('gate_span',first,len(g.verts),(0,0,0)))
+    for name,s in [('gate_leaf_left',-1),('gate_leaf_right',1)]:
+        first=len(g.verts)
+        postern_leaf(g,s)
+        parts.append((name,first,len(g.verts),(s*.294,-.123,0)))
+    return parts
 
 
 def lookout(g):
