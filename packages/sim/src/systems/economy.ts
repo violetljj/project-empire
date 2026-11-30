@@ -16,6 +16,8 @@ import type { NavGrid } from '../nav/nav-grid.js';
 import { entityFootprint, type SimEntity, type SimPlayerState } from '../types.js';
 import { edictEffects } from './abilities-edicts.js';
 import type { BuildingAuraBonus } from './building-auras.js';
+import { ENDGAME_RULES } from '../endgame-rules.js';
+import { creditHarvest } from './war-weariness.js';
 import { constructionPower } from './civ-hooks.js';
 import { isMutualAlly } from './diplomacy.js';
 
@@ -217,6 +219,10 @@ function workThisTick(numerator: number, denominator: number, tick: number): num
   if (!remainder) return whole;
   // Center the residue so even four stacked percent modifiers stay within exact integer precision.
   const phase = (tick + Math.floor(denominator / 2)) % denominator - Math.floor(denominator / 2);
+  if ((Math.abs(phase) + 1) * remainder > Number.MAX_SAFE_INTEGER) {
+    const unit = BigInt(denominator), residue = BigInt(remainder);
+    return whole + Number(BigInt(tick % denominator) * residue % unit + residue >= unit);
+  }
   return whole + Math.floor((phase + 1) * remainder / denominator) - Math.floor(phase * remainder / denominator);
 }
 
@@ -228,10 +234,10 @@ function foodSourcePercent(def: EntityDef): number {
 function depositLoad(ctx: EconomyContext, worker: SimEntity, owner: SimPlayerState, resource: ResourceType): void {
   const farm = foodOrigin(ctx, worker);
   if (resource === 'food' && farm?.ownerId === owner.playerId && ctx.getDef(farm).resourceNode?.isFarm) {
-    owner.resources.gold += ctx.auraBonus(farm, 'farmGoldPerDeposit');
+    creditHarvest(ctx.players, owner, 'gold', ctx.auraBonus(farm, 'farmGoldPerDeposit'));
   }
   ctx.carriedFarmIds.delete(worker.id);
-  owner.resources[resource] += worker.carryAmount;
+  creditHarvest(ctx.players, owner, resource, worker.carryAmount);
   owner.score += worker.carryAmount;
   ctx.onResourceDeposited?.(owner.playerId, resource, worker.carryAmount);
   worker.carryAmount = 0;
@@ -436,7 +442,10 @@ export function stepEconomySystem(ctx: EconomyContext): void {
       const miningPct = resType === 'gold' || resType === 'stone' ? 100 + ctx.auraBonus(e, 'miningGatherPct') : 100;
       const sourcePct = nodeDef.gatherRateMultiplierPct ?? 100;
       const localBonus = resType === 'food' ? foodSourcePercent(nodeDef) * farmPct : miningPct * 100;
-      e.gatherAccumMilli += workThisTick(baseRate * sourcePct * localBonus * edictPct, 100_000_000, ctx.tick);
+      const rate = baseRate * sourcePct * localBonus * edictPct;
+      e.gatherAccumMilli += (owner.warWeariness ?? 0) > ENDGAME_RULES.gatherPenaltyThreshold
+        ? workThisTick(rate * ENDGAME_RULES.wearyGatherPct, 10_000_000_000, ctx.tick)
+        : workThisTick(rate, 100_000_000, ctx.tick);
       if (e.gatherAccumMilli >= MILLI_TILE) {
         const whole = Math.floor(e.gatherAccumMilli / MILLI_TILE);
         e.gatherAccumMilli -= whole * MILLI_TILE;

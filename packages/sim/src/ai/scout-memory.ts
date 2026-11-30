@@ -60,8 +60,10 @@ export class ScoutMemory {
       if (e.ownerId !== GAIA_PLAYER_ID) this.byId.set(e.id, { ...e, lastSeenTick: view.tick });
     }
     for (const contact of this.byId.values()) {
+      const rival = view.otherPlayers?.find(p => p.playerId === contact.ownerId);
       const clock = view.victoryCountdown;
-      if (clock && clock.ownerTeam === view.playerTeam && contact.ownerId === clock.ownerPlayerId) {
+      if ((rival && (rival.defeated || rival.ourStance !== 'enemy')) ||
+          (clock && clock.ownerTeam === view.playerTeam && contact.ownerId === clock.ownerPlayerId)) {
         this.byId.delete(contact.id);
         continue;
       }
@@ -129,12 +131,13 @@ export class ScoutMemory {
     return candidates;
   }
 
-  safeLeg(start: Vec2i, end: Vec2i): boolean {
+  safeLeg(start: Vec2i, end: Vec2i, breachTargetId?: number): boolean {
     if (!this.fortifications.length) return true;
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const d2 = Math.max(1, dx * dx + dy * dy);
     for (const fort of this.possibleForts(start, end)) {
+      if (fort.id === breachTargetId) continue;
       // Closest point on the proposed leg, including its endpoints.
       const dot = (fort.x - start.x) * dx + (fort.y - start.y) * dy;
       const inside = (fort.x - start.x) ** 2 + (fort.y - start.y) ** 2 < fort.radius ** 2;

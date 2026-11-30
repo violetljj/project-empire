@@ -4,6 +4,7 @@ import type { SimPlayerView } from '../types.js';
 import type { FieldDirective } from './adaptive-campaign.js';
 import type { AIFrame } from './ai-context.js';
 import type { ScoutMemory } from './scout-memory.js';
+import { canStorm } from './siege-support.js';
 import { away, center, ids, nearest, sq } from './unit-micro.js';
 
 type Unit = VisibleEntityView;
@@ -168,12 +169,17 @@ export class CampaignCommander {
     }
     const troops = field.filter(u => frame.budget.available(u.id));
     if (!troops.length) return;
-    const command = this.withdrawing ? move(raid?.rally ?? frame.home ?? center(troops), 2500) : fieldOrder(frame, order, troops);
+    const target = order.breachTarget;
+    const contact = target && frame.view.visibleEnemies.find(e => e.id === target.id);
+    const siege = !this.withdrawing && target && canStorm(frame, troops, contact ?? target) ? target : undefined;
+    const command: FieldOrder = this.withdrawing ? move(raid?.rally ?? frame.home ?? center(troops), 2500) :
+      siege ? (contact ? { kind: 'attack_target', enemy: contact } : { kind: 'attack_move', point: siege, tolerance: 1600 }) :
+      fieldOrder(frame, order, troops);
     const goal = command.kind === 'attack_target' ? command.enemy : command.point;
-    const defended = order.avoidCastles && !memory.safeLeg(goal, goal);
+    const defended = order.avoidCastles && !memory.safeLeg(goal, goal, siege?.id);
     const blocked: Unit[] = [], direct: Unit[] = [];
     for (const u of troops) {
-      if (defended || order.avoidCastles && !memory.safeLeg(u, goal)) blocked.push(u);
+      if (defended || order.avoidCastles && !memory.safeLeg(u, goal, siege?.id)) blocked.push(u);
       else direct.push(u);
     }
     if (this.withdrawing) frame.budget.spendEmergencyReserve(true);

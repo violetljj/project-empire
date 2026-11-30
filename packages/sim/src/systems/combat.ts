@@ -9,7 +9,8 @@ import type { NavGrid } from '../nav/nav-grid.js';
 import type { SimEntity, SimPlayerState, SimProjectile, TacticalCallout } from '../types.js';
 import { abilityEffects, edictEffects } from './abilities-edicts.js';
 import { CombatFrame } from './combat-spatial.js';
-import { getStance, isHostile } from './diplomacy.js';
+import { getStance, hasTermsTruce, isHostile } from './diplomacy.js';
+import { noteWarContact } from './war-weariness.js';
 import { commanderBonus, prosperityTierDef, tradeCargoValue } from './m10a-depth.js';
 import { isInsideGarrison } from './wall-battlements.js';
 import { readyToFire } from './siege-deployment.js';
@@ -347,7 +348,7 @@ function stepStakes(ctx: CombatContext, frame: CombatFrame, stakes: ReadonlySet<
       if (rider.hp <= 0 || rider.action === 'dead' || rider.garrisonedInId !== undefined ||
           rider.stakeCooldownTicks || distanceSquared(stake, rider) > STAKE_RADIUS ** 2) continue;
       const player = ctx.players.get(rider.ownerId);
-      if (!player || !isHostile(owner, player)) continue;
+      if (!player || !isHostile(owner, player) || hasTermsTruce(owner, rider.ownerId, ctx.tick)) continue;
       const def = ctx.getDef(rider);
       if (def.kind !== 'unit' || (!def.tags.includes('cavalry') && !def.tags.includes('camel'))) continue;
       const charging = rider.chargeReady === true;
@@ -468,6 +469,8 @@ function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, d
   source: SimEntity | undefined, ownerId: PlayerId, bonus = 0, callout?: 'charge' | 'brace' | 'stakes', shot?: SimProjectile): void {
   if (target.hp <= 0 || dmg <= 0) return;
   if (ctx.treatyRemainingTicks && isTreatyProtected(ctx.players, ctx.treatyRemainingTicks, ownerId, target.ownerId)) return;
+  const owner = ctx.players.get(ownerId), defender = ctx.players.get(target.ownerId);
+  if (owner && hasTermsTruce(owner, target.ownerId, ctx.tick)) return;
   const def = ctx.getDef(target);
   if (shot && def.kind === 'unit' && !isSiegeProjectile(shot)) {
     const shield = shieldCover(ctx, frame, target, shot);
@@ -478,14 +481,15 @@ function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, d
   }
   recentCombat.set(target, ctx.tick);
   target.hp -= dmg;
+  if (owner && defender) noteWarContact(owner, defender, ctx.tick);
   if (callout) ctx.tacticalCallout?.(ctx.tick, callout, target.x, target.y);
   if (target.ownerId >= 0) {
     ctx.events.reportAttack(ctx.tick, target);
     if (source && ctx.players.size >= 3) rememberVisibleAttack(ctx, frame, target, source, ownerId);
   }
-  if (def.gatherer && ctx.players.get(target.ownerId)?.autoShelterVillagers && def.tags.includes('villager')) ctx.noteShelterHit?.(target, ctx.tick);
+  if (def.gatherer && defender?.autoShelterVillagers && def.tags.includes('villager')) ctx.noteShelterHit?.(target, ctx.tick);
   if (bonus >= 6 && ctx.tacticalCallout && (def.kind === 'unit' || def.kind === 'building') && target.ownerId >= 0) {
-    const owner = ctx.players.get(ownerId), emitter = source ?? target;
+    const emitter = source ?? target;
     if (owner && getStance(owner, target.ownerId) === 'enemy' && ctx.tick - (lastCounter.get(emitter) ?? -3 * SIM_TPS) >= 3 * SIM_TPS) {
       lastCounter.set(emitter, ctx.tick);
       ctx.events.push({ type: 'tactical_callout', tick: ctx.tick, kind: 'counter', x: target.x, y: target.y, value: bonus });
@@ -507,7 +511,6 @@ function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, d
   }
   if (target.hp <= 0) {
     target.hp = 0;
-    const owner = ctx.players.get(ownerId);
     if (behavior) {
       target.wildlifeEnraged = false;
       target.wildlifeReturning = false;
@@ -520,7 +523,6 @@ function dealDamage(ctx: CombatContext, frame: CombatFrame, target: SimEntity, d
         return;
       }
     }
-    const defender = ctx.players.get(target.ownerId);
     if (owner && (target.tradeGoldCarried ?? 0) > 0 && getStance(owner, target.ownerId) !== 'ally' && def.tags.includes('trade')) {
       const cargo = target.tradeCargoResource ?? 'gold';
       const loot = Math.floor(tradeCargoValue(target) / 2);
@@ -685,6 +687,7 @@ function canTarget(
   if (target.action === 'dead' || target.hp <= 0 || isInsideGarrison(target)) return false;
   if (target.mountedOnWallId !== undefined && weapon.projectileSpeedMilliPerTick <= 0) return false;
   if (ctx.treatyRemainingTicks && isTreatyProtected(ctx.players, ctx.treatyRemainingTicks, attacker.ownerId, target.ownerId)) return false;
+  if (hasTermsTruce(owner, target.ownerId, ctx.tick)) return false;
   const other = ctx.players.get(target.ownerId);
   if (other && !isHostile(owner, other) && !(forceNeutral && getStance(owner, other.playerId) === 'neutral')) return false;
   const targetDef = ctx.getDef(target);

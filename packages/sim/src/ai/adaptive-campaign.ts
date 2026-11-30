@@ -22,6 +22,7 @@ export interface FieldDirective extends CampaignDirective {
   /** Autonomous expedition roster, never part of a player-issued order. */
   winterRaid?: { members: ReadonlySet<EntityId>; targetId: EntityId; rally: Vec2i; returning: boolean; returnDeadline?: number };
   returningMembers?: ReadonlySet<EntityId>;
+  breachTarget?: Unit;
 }
 
 export interface CampaignPlan {
@@ -268,8 +269,8 @@ export class AdaptiveCampaign {
       }
     };
     if (purpose?.fieldKind && purpose.site) {
-      if (purpose.winter || this.restedSites.has(purpose.site.id) || !frame.safeLeg(home, purpose.site)) return;
-      const order: FieldDirective = { kind: purpose.fieldKind, x: purpose.site.x, y: purpose.site.y,
+      if (purpose.winter || this.restedSites.has(purpose.site.id) || !frame.safeLeg(home, purpose.site, purpose.breachTarget?.id)) return;
+      const order: FieldDirective = { kind: purpose.fieldKind, breachTarget: purpose.breachTarget, x: purpose.site.x, y: purpose.site.y,
         radiusTiles: 6, retreatLossPct: 35, avoidCastles: true, issuedTick: now, initialArmyCount: army.length };
       this.expedition = { site: purpose.site, order };
       return order;

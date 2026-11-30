@@ -38,7 +38,7 @@ function stance(playerId: number, targetPlayerId: number, stance: DiplomaticStan
 }
 
 function rival(playerId: number, edits: Partial<RivalDiplomacyView> = {}): RivalDiplomacyView {
-  return { playerId, civId: civs[playerId]!.id, team: playerId, age: 'feudal', score: 500,
+  return { playerId, civId: civs[playerId]!.id, team: playerId, age: 'feudal', score: 500, power: 500, warWeariness: 0,
     defeated: false, ourStance: 'enemy', theirStance: 'enemy', ...edits };
 }
 
@@ -56,9 +56,11 @@ it('projects just the public standings and both stances while the hostile army s
   sim.step([stance(0, 1, 'neutral')]);
   const view = sim.getPlayerView(0);
   expect(view.diplomacyLocked).toBe(false);
+  const ratings = sim.getRenderSnapshot(0).players;
+  const power = (id: number) => ratings.find(p => p.playerId === id)!.powerRating!.total;
   expect(view.otherPlayers).toEqual([
-    rival(1, { age: 'dark', score: 1440, ourStance: 'neutral' }),
-    rival(2, { age: 'dark', score: 0 }),
+    rival(1, { age: 'dark', score: 1440, power: power(1), ourStance: 'neutral' }),
+    rival(2, { age: 'dark', score: 0, power: power(2) }),
   ]);
   expect(sim.fog.getPlayerGrid(0)[40 * sim.map.width + 36]).toBe(FogState.UNEXPLORED);
   expect(view.visibleEnemies.some(entity => entity.id === hidden.id)).toBe(false);
@@ -66,7 +68,7 @@ it('projects just the public standings and both stances while the hostile army s
 
 it.each([[2, false], [3, true]] as const)('keeps %i seats with lock=%s outside dynamic diplomacy', (count, locked) => {
   const sim = arena(count, locked);
-  sim.players.get(1)!.score = 4000;
+  sim.players.get(1)!.resources.gold += 100_000;
   sim.setAIController(0, new HierarchicalAIController('standard', registry));
   for (let i = 0; i < 60; i++) sim.step();
   expect(sim.getPlayerView(0).diplomacyLocked).toBe(locked);
@@ -77,7 +79,9 @@ it.each([[2, false], [3, true]] as const)('keeps %i seats with lock=%s outside d
 it('forms a six-seat balance-of-power alliance and reproduces it on rerun and replay', () => {
   function setup(liveAI: boolean) {
     const sim = arena(6);
-    sim.players.get(2)!.score = 4200;
+    // Seat 2 dominates; seats 0 and 1 are the two strongest potential coalition partners.
+    sim.players.get(2)!.resources.gold += 105_000;
+    for (const id of [0, 1]) sim.players.get(id)!.resources.gold += 15_000;
     if (liveAI) {
       for (const id of sim.players.keys()) sim.setAIController(id, new HierarchicalAIController('standard', registry));
     }
@@ -109,7 +113,7 @@ it.each(['wonder', 'relics', 'sacred_sites'] as const)('balances the public %s c
 it('betrays a lagging truce with a clear advantage and limits gifts to a safe surplus', () => {
   const sim = arena(), initial = sim.getPlayerView(0);
   const view = { ...initial, otherPlayers: [rival(1, { ourStance: 'neutral', theirStance: 'neutral' }), rival(2)],
-    [diplomacyObservations]: { ownScore: 2500, visibleAttackers: [] } };
+    [diplomacyObservations]: { ownPower: 2500, visibleAttackers: [] } };
   expect(decide(view, 'opportunist').commands).toEqual([stance(0, 1, 'enemy')]);
   expect(decide(view, 'guardian').commands).toEqual([]);
 
@@ -122,7 +126,7 @@ it('betrays a lagging truce with a clear advantage and limits gifts to a safe su
   expect(decide({ ...wealthy, tick: 2399 }, 'mercantile', agent).commands).toEqual([]);
   expect(decide({ ...wealthy, resources: { ...wealthy.resources, gold: 1700 } }, 'mercantile').commands).toEqual([]);
 
-  const peace = { ...wealthy, otherPlayers: [rival(1, { score: 2800, theirStance: 'neutral' }), rival(2)] };
+  const peace = { ...wealthy, otherPlayers: [rival(1, { power: 2800, theirStance: 'neutral' }), rival(2)] };
   expect(decide(peace, 'mercantile').commands).toEqual([]);
   sim.spawnEntityAtTile('market', 0, 11, 10, true);
   expect(decide({ ...peace, ownEntities: sim.getPlayerView(0).ownEntities }, 'mercantile').commands).toEqual([

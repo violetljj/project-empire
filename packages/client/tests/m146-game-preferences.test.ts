@@ -5,7 +5,7 @@ const key = 'empire.game.preferences';
 const load = () => import('../src/app/game-preferences.js');
 const defaults = {
   graphicsQuality: 'high', healthBars: 'smart', showFps: false, panSpeed: 100, zoomSensitivity: 100,
-  edgeScroll: true, preferMilitary: true, tacticalCallouts: true, autosaveMinutes: 5, uiScale: 100,
+  edgeScroll: true, preferMilitary: true, tacticalCallouts: true, autosaveMinutes: 5, uiScale: 100, revealAllSystems: false,
 };
 
 describe('game preferences', () => {

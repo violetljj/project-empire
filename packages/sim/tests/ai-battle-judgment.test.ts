@@ -3,6 +3,9 @@ import type { PlayerView, VisibleEntityView } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { DIFFICULTIES, OrderBudget, type AIFrame } from '../src/ai/ai-context.js';
 import { marchColumns } from '../src/ai/assault-waves.js';
+import { AdaptiveCampaign } from '../src/ai/adaptive-campaign.js';
+import { CampaignCommander } from '../src/ai/campaign-directives.js';
+import { StrategicIntentPlanner } from '../src/ai/strategic-intent.js';
 import { ScoutMemory } from '../src/ai/scout-memory.js';
 import { canStorm } from '../src/ai/siege-support.js';
 import { TacticalMicro } from '../src/ai/tactical-micro.js';
@@ -42,6 +45,47 @@ describe('scouted battlefield decisions', () => {
     expect(canStorm(frame, bows, { ...fort, hp: 60 })).toBe(true);
     const column = [...bows, unit(30, 'battering_ram', 19500), unit(31, 'battering_ram', 19600)];
     expect(canStorm(frame, column, fort)).toBe(true);
+  });
+
+  it('breaches a scouted hostile centre with a capable column, keeping other forts and weaker detachments outside', () => {
+    const fort = unit(80, 'town_center', 35000, 1);
+    const bows = Array.from({ length: 10 }, (_, i) => unit(10 + i, 'archer', 9000 + 100 * i));
+    const column = [...bows, unit(30, 'battering_ram', 10000), unit(31, 'battering_ram', 10050)];
+    function operation(army: VisibleEntityView[], forts: VisibleEntityView[], hidden = false) {
+      const frame = battlefield(army, forts), memory = new ScoutMemory();
+      frame.view.resources.gold = 1000;
+      memory.observe(frame.view, registry.entities);
+      frame.safeLeg = (a, b, id) => memory.safeLeg(a, b, id);
+      frame.knownStronghold = memory.contacts.find(e => e.id === fort.id);
+      if (hidden) frame.view.visibleEnemies = [];
+      const sees = () => !hidden;
+      const intent = new StrategicIntentPlanner().decide(frame, sees, () => undefined);
+      const order = new AdaptiveCampaign().limitedWar(frame, sees, intent);
+      if (order) new CampaignCommander().run(frame, memory, order, false);
+      return { intent, order, commands: frame.budget.commands, memory, frame };
+    }
+    const ready = operation(column, [fort]);
+    expect(ready.order?.breachTarget?.id).toBe(fort.id);
+    expect(ready.commands).toContainEqual(expect.objectContaining({ type: 'attack_target', targetEntityId: fort.id }));
+    const remembered = operation(column, [fort], true);
+    expect(remembered.commands).toContainEqual(expect.objectContaining({ type: 'attack_move', target: { x: fort.x, y: fort.y } }));
+    expect(operation(bows, [fort]).order?.breachTarget).toBeUndefined();
+    // A different tower's firing envelope intersects the road, even with the target's own arc exempted.
+    const tower = unit(81, 'watch_tower', 22000, 1);
+    const shielded = operation(column, [fort, tower]);
+    expect(shielded.memory.safeLeg(shielded.frame.home!, fort, fort.id)).toBe(false);
+    expect(shielded.order?.breachTarget?.id).not.toBe(fort.id);
+  });
+
+  it.each(['neutral', 'ally'] as const)('removes remembered fortifications on public %s diplomacy even outside sight', stance => {
+    const target = unit(80, 'town_center', 45000, 1), memory = new ScoutMemory();
+    const frame = battlefield([], [target]);
+    memory.observe(frame.view, registry.entities);
+    const view = { ...frame.view, tick: 1, visibleEnemies: [], otherPlayers: [{ playerId: 1, team: 1, civId: frame.view.civId,
+      age: 'feudal' as const, score: 0, defeated: false, ourStance: stance, theirStance: stance }] };
+    memory.observe(view, registry.entities);
+    expect(memory.campaignContacts).toEqual([]);
+    expect(memory.safeLeg(frame.home!, target)).toBe(true);
   });
 
   it('retains an advancing column’s route and sends only a small group around an observed jam', () => {

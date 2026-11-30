@@ -262,6 +262,12 @@ export interface SimPlayerState {
   resolvedDefs: Map<string, EntityDef>;
   score: number;
   defeated: boolean;
+  warWeariness?: number;
+  overlordId?: PlayerId;
+  truces?: Map<PlayerId, number>;
+  lastHostileKillerId?: PlayerId;
+  lastWarContact?: Partial<Record<PlayerId, number>>;
+  vassalTaxRemainders?: Partial<ResourceBundle>;
   diplomacy?: Map<PlayerId, DiplomaticStance>;
   autoReseedFarms?: boolean;
   autoShelterVillagers?: boolean;

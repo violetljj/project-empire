@@ -594,6 +594,13 @@ it('coalesces 4× HUD statistics, preserves the last snapshot on pause and switc
     style = { setProperty() {} };
     setAttribute(name: string, value: string) { attributes.push(this.id + '/' + name); this.attrs.set(name, value); }
     getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+    hasAttribute(name: string) { return this.attrs.has(name); }
+    removeAttribute(name: string) { this.attrs.delete(name); }
+    toggleAttribute(name: string, force = !this.hasAttribute(name)) {
+      if (force) this.setAttribute(name, '');
+      else this.removeAttribute(name);
+      return force;
+    }
     closest() { return this; }
     querySelector(id: string) { return element(this.id + id); }
     append() {} before() {} after() {} add() {}
@@ -610,7 +617,7 @@ it('coalesces 4× HUD statistics, preserves the last snapshot on pause and switc
     latestSnapshot: { tick: 0, stateHash: 0, viewerPlayerId: 0, players: [player], entities, mapWidth: 8, mapHeight: 8, events: [] } };
   const gatherers = vi.fn(), select = vi.fn(), clear = vi.fn(), ticker = vi.fn();
   vi.doMock('../src/app/game-state.js', () => ({ game, registry: new ContentRegistry([]), isIdleMilitary: () => false,
-    canvas: {}, minimapCanvas: {}, showToast() {}, sound: {} }));
+    canvas: {}, minimapCanvas: {}, showToast() {}, sendCommand: vi.fn(), sound: {} }));
   vi.doMock('../src/app/command-panel.js', () => ({ activeCommandHotkeys: [], invalidateCommands() {}, mountBuildTabs() {},
     clearCommandSelection: clear, renderCommandButtons: select }));
   vi.doMock('../src/app/selection-panel.js', () => ({ renderSelectionDetails() {} }));
