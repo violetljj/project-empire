@@ -12,3 +12,27 @@ serde_json = "1"
 [[example]]
 name = "map-parity"
 path = "../../tools/sim-parity/runner.rs"
+
+[[example]]
+name = "nav-profile"
+path = "../../tools/sim-parity/nav-profile.rs"
+
+[[example]]
+name = "economy-profile"
+path = "../../tools/sim-parity/economy-profile.rs"
+
+[[example]]
+name = "nav-trajectory"
+path = "../../tools/sim-parity/nav-trajectory.rs"
+
+[[example]]
+name = "nav-orca-tape"
+path = "../../tools/sim-parity/nav-orca-tape.rs"
+
+[[example]]
+name = "fog-profile"
+path = "../../tools/sim-parity/fog-profile.rs"
+
+[[example]]
+name = "combat-profile"
+path = "src/combat/fixtures/profile.rs"
