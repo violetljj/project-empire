@@ -39,6 +39,8 @@ struct Trace {
     #[serde(default)]
     player_resources: BTreeMap<usize, Vec<(i32, ResourceBundle)>>,
     #[serde(default)]
+    probe_ids: Vec<u32>,
+    #[serde(default)]
     audit_endgame: bool,
     game_over: Option<SimEvent>,
 }
@@ -210,6 +212,34 @@ impl TickSystem for TimedEconomy {
     }
 }
 
+struct MovementProbe {
+    tick: u32,
+    stage: &'static str,
+    ids: Vec<u32>,
+}
+
+impl TickSystem for MovementProbe {
+    fn run(&mut self, phase: Phase, world: &mut World) {
+        if phase != Phase::Movement || world.tick != self.tick {
+            return;
+        }
+        for &id in &self.ids {
+            if let Some(entity) = world.entities.get(id) {
+                eprintln!(
+                    "{} id={id} x={} y={} action={:?} frozen={} waypoints={:?} previous_velocity={:?}",
+                    self.stage,
+                    entity.x,
+                    entity.y,
+                    entity.action,
+                    entity.frozen_locked,
+                    entity.waypoints,
+                    entity.previous_velocity,
+                );
+            }
+        }
+    }
+}
+
 fn print_timing(label: &str, samples: &mut [u64]) {
     if samples.is_empty() {
         return;
@@ -227,7 +257,11 @@ fn print_timing(label: &str, samples: &mut [u64]) {
     );
 }
 
-fn run(registry: &Arc<ContentRegistry>, path: &str) -> Result<bool, Box<dyn Error>> {
+fn run(
+    registry: &Arc<ContentRegistry>,
+    path: &str,
+    fail_fast: bool,
+) -> Result<bool, Box<dyn Error>> {
     let Trace {
         config,
         hashes,
@@ -236,6 +270,7 @@ fn run(registry: &Arc<ContentRegistry>, path: &str) -> Result<bool, Box<dyn Erro
         diagnostics,
         authoritative_entities,
         player_resources,
+        probe_ids,
         audit_endgame,
         game_over,
     } = serde_json::from_slice(&fs::read(path)?)?;
@@ -250,7 +285,22 @@ fn run(registry: &Arc<ContentRegistry>, path: &str) -> Result<bool, Box<dyn Erro
         elapsed_ns: Arc::clone(&elapsed_ns),
     });
     engine.add_system(RulesSystem);
+    let probe_tick = (hashes.len() - 2) as u32;
+    if !probe_ids.is_empty() {
+        engine.add_system(MovementProbe {
+            tick: probe_tick,
+            stage: "beforeMove",
+            ids: probe_ids.clone(),
+        });
+    }
     engine.add_system(MovementSystem::default());
+    if !probe_ids.is_empty() {
+        engine.add_system(MovementProbe {
+            tick: probe_tick,
+            stage: "afterMove",
+            ids: probe_ids,
+        });
+    }
     engine.add_system(CombatSystem::default());
 
     let mut orders = command_log.iter().peekable();
@@ -338,6 +388,12 @@ fn run(registry: &Arc<ContentRegistry>, path: &str) -> Result<bool, Box<dyn Erro
         if first_mismatch.is_none() {
             let actual = engine.state_hash();
             if actual != expected {
+                if fail_fast {
+                    eprintln!(
+                        "{path} first mismatch at boundary {boundary}, TS={expected}, Rust={actual}"
+                    );
+                    return Ok(false);
+                }
                 first_mismatch = Some((boundary, expected, actual));
             }
         }
@@ -364,16 +420,17 @@ fn run(registry: &Arc<ContentRegistry>, path: &str) -> Result<bool, Box<dyn Erro
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    let fail_fast = args.next_if_eq("--fail-fast").is_some();
     let registry_path = args
         .next()
-        .ok_or("usage: economy-profile <registry.json> <trace.json>...")?;
+        .ok_or("usage: economy-profile [--fail-fast] <registry.json> <trace.json>...")?;
     let registry = Arc::new(ContentRegistry::from_json(&fs::read(registry_path)?)?);
     let mut count = 0;
     let mut passed = true;
     for path in args {
         count += 1;
-        passed &= run(&registry, &path)?;
+        passed &= run(&registry, &path, fail_fast)?;
     }
     if count == 0 {
         return Err("provide at least one economy trace".into());

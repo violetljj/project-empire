@@ -122,6 +122,12 @@ pub(super) fn numeric_scaled(current: i32, modifier: &Value, scale: i32) -> Opti
     changed.mul(BinaryNumber::from_fixed(scale, 1)).round_to_int()
 }
 
+pub(crate) fn round_content_value(bits: u64, scale: i32) -> Option<i32> {
+    BinaryNumber::from_bits(bits)
+        .mul(BinaryNumber::from_fixed(scale, 1))
+        .round_to_int()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

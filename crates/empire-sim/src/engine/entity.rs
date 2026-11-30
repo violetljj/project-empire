@@ -291,6 +291,7 @@ impl EntityStore {
             return None;
         }
         let before = e.clone();
+        e.cancel_march();
         e.action = EntityActionState::Dead;
         e.hp = 0;
         self.len -= 1;

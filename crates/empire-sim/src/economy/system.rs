@@ -20,6 +20,7 @@ pub struct EconomySystem {
     auras: AuraFrame,
     influence: InfluenceFrame,
     workers: Workers,
+    rally_topology: Option<u64>,
 }
 
 impl TickSystem for EconomySystem {
@@ -35,7 +36,11 @@ impl TickSystem for EconomySystem {
                 .workers
                 .step(world, &self.auras, &self.influence.bonuses),
             Phase::TradeAndGates => step_trade_and_gates(world, &self.influence.bonuses),
-            Phase::Production => step_production(world, &self.influence.bonuses),
+            Phase::Production => {
+                let topology = world.building_topology_version;
+                let refresh_defaults = self.rally_topology.replace(topology) != Some(topology);
+                step_production(world, &self.influence.bonuses, refresh_defaults);
+            }
             Phase::BeforeCombat => {
                 world.unit_attack_bonuses.clear();
                 if self.auras.has_attack_bonus() {

@@ -3,6 +3,20 @@ use crate::nav::is_bridge_prop;
 use empire_contracts::{generated::*, map::MapEntityPlacement};
 use std::collections::{BTreeMap, BTreeSet};
 
+fn changes_building_topology(def: &EntityDef) -> bool {
+    let tag = |name| def.tags.iter().any(|t| t == name);
+    def.kind == EntityKind::Building
+        || def.kind == EntityKind::Unit
+            && tag("military")
+            && (tag("house")
+                || def.building_aura.is_none()
+                    && (tag("tech")
+                        || def
+                            .drop_off_resources
+                            .as_ref()
+                            .is_some_and(|r| r.contains(&ResourceType::Food))))
+}
+
 impl World {
     pub fn spawn_entity_at_tile(
         &mut self,
@@ -111,6 +125,13 @@ impl World {
             y: e.y,
         });
         self.entities.insert(e);
+        if self
+            .base_defs
+            .get(&p.def_id)
+            .is_some_and(changes_building_topology)
+        {
+            self.building_topology_version += 1;
+        }
         if stakes {
             self.active_terrain_stakes.push(id);
         }
@@ -255,6 +276,13 @@ impl World {
         let Some(e) = self.entities.mark_dead(id) else {
             return;
         };
+        if self
+            .base_defs
+            .get(&e.def_id)
+            .is_some_and(changes_building_topology)
+        {
+            self.building_topology_version += 1;
+        }
         self.active_terrain_stakes.retain(|&s| s != id);
         self.carried_farm_ids.remove(&id);
         let d = self.get_def_for_entity(&e);
@@ -386,6 +414,7 @@ impl World {
             def_id: e.def_id.clone(),
             owner_id: owner,
         };
+        self.building_topology_version += 1;
         if self.entities.get(id).is_some_and(|s| {
             self.get_def_for_entity(s)
                 .tags

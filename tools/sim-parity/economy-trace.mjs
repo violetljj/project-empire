@@ -57,20 +57,40 @@ function entityHashes(sim) {
   return rows;
 }
 
-const [path, boundaryText] = process.argv.slice(2);
+const [path, boundaryText, watched = ''] = process.argv.slice(2);
 const boundary = Number(boundaryText);
 if (!path || !Number.isSafeInteger(boundary) || boundary < 1) {
-  throw new Error('Usage: economy-trace <economy recording.json> <first divergent boundary>');
+  throw new Error('Usage: economy-trace <recording.json> <first divergent boundary> [entityIds,comma-separated]');
 }
+const probeIds = watched ? watched.split(',').map(Number) : [];
+if (probeIds.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new Error('Invalid movement probe entity ID');
 const { config, hashes, commandLog } = JSON.parse(readFileSync(path, 'utf8'));
 if (boundary >= hashes.length) throw new Error('The recording ends before that boundary');
 
 const sim = new SimEngine(new ContentRegistry([BASE_CONTENT_PACK]), config);
 sim.aiControllers.clear();
+// The tape already contains deputy orders. Keep the handoff state change without installing another controller.
+sim.setAIController = () => {};
 const orders = new Map(commandLog.map(({ tick, commands }) => [tick, commands]));
 const diagnostics = {};
 const authoritativeEntities = {};
 const playerResources = {};
+if (probeIds.length) {
+  const move = sim.state.motion.step.bind(sim.state.motion);
+  const movement = phase => probeIds.map(id => {
+    const e = sim.entities.get(id);
+    if (!e) return { phase, id };
+    return { phase, id, x: e.x, y: e.y, action: e.action, frozen: e.frozenLocked ?? false,
+      waypoints: e.waypoints, previousVelocity: sim.state.motion.previousVelocity(e.id),
+      stopped: sim.state.march.orders.get(id)?.afterPassage !== undefined };
+  });
+  sim.state.motion.step = context => {
+    if (sim.tick !== boundary - 1) return move(context);
+    console.log(JSON.stringify(movement('beforeMove')));
+    move(context);
+    console.log(JSON.stringify(movement('afterMove')));
+  };
+}
 while (sim.tick <= boundary) {
   if (sim.tick >= boundary - 1) {
     const actual = sim.computeStateHash();
@@ -94,5 +114,5 @@ const { dir, name } = parse(path);
 const output = join(dir, `${name}-boundary-${boundary}.json`);
 writeFileSync(output, JSON.stringify({ config, hashes: hashes.slice(0, boundary + 1),
   commandLog: commandLog.filter(order => order.tick < boundary), diagnostics,
-  authoritativeEntities, playerResources }) + '\n');
+  authoritativeEntities, playerResources, probeIds }) + '\n');
 console.log(`${output} contains ${Object.values(diagnostics).map(rows => rows.length).join(' and ')} TS entities`);

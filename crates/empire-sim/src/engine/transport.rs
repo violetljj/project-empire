@@ -266,3 +266,92 @@ pub(super) fn release(w: &mut World, ship_id: u32, selected: Option<&BTreeSet<u3
     }
     w.entities.get_mut(ship_id).expect("ship").garrisoned_ids = retained;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        content::ContentRegistry,
+        engine::{Engine, MatchConfig},
+    };
+    use empire_contracts::{generated::TerrainType, map::MapEntityPlacement};
+    use serde_json::Value;
+    use std::sync::Arc;
+
+    #[test]
+    fn sunk_transport_releases_passengers_on_the_nearest_shore() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../economy/fixtures/settlement.json"))
+                .expect("settlement fixture");
+        let ships: Value = serde_json::from_str(include_str!("../ai/fixtures/pure.json"))
+            .expect("reference entity definitions");
+        let mut content = fixture["registry"].clone();
+        let definition = ships["definitions"]
+            .as_array()
+            .expect("definitions")
+            .iter()
+            .find(|def| def["id"] == "transport_ship")
+            .expect("transport ship");
+        content["entities"]
+            .as_array_mut()
+            .expect("fixture definitions")
+            .push(definition.clone());
+        let registry =
+            ContentRegistry::from_json(&serde_json::to_vec(&content).expect("fixture content"))
+                .expect("content registry");
+        let mut config: MatchConfig =
+            serde_json::from_value(fixture["config"].clone()).expect("map configuration");
+        config.map.player_starts.clear();
+        config.map.placements.clear();
+        let width = config.map.width as usize;
+        for row in config.map.terrain.chunks_exact_mut(width) {
+            row[..5].fill(TerrainType::DeepWater);
+            row[5..].fill(TerrainType::Grass);
+        }
+        let mut engine = Engine::new(Arc::new(registry), config).expect("coastal match");
+        let world = engine.world_mut();
+        let mut spawn = |def_id: &str| {
+            world
+                .spawn_entity_at_tile(
+                    &MapEntityPlacement {
+                        def_id: def_id.to_owned(),
+                        owner_id: 0,
+                        tile_x: 4,
+                        tile_y: 8,
+                        facing_milli_deg: 0,
+                        footprint_tiles_x: None,
+                        footprint_tiles_y: None,
+                    },
+                    true,
+                )
+                .expect("entity spawns")
+        };
+        let ship_id = spawn("transport_ship");
+        let worker_id = spawn("villager");
+        let ship = world.entities.get_mut(ship_id).expect("transport active");
+        ship.action = Action::Moving;
+        ship.transport_landing = Some(Vec2i { x: 12500, y: 8500 });
+        ship.garrisoned_ids.push(worker_id);
+        world
+            .entities
+            .get_mut(worker_id)
+            .expect("worker active")
+            .garrisoned_in_id = Some(ship_id);
+
+        world.kill_entity(ship_id);
+
+        let ship = world.entities.get(ship_id).expect("sunk hull retained");
+        let worker = world.entities.get(worker_id).expect("worker exits");
+        assert_eq!(ship.action, Action::Dead);
+        assert!(ship.garrisoned_ids.is_empty());
+        assert_eq!(worker.garrisoned_in_id, None);
+        assert_ne!(worker.action, Action::Dead);
+        assert!(worker.x >= 5000 && worker.x < 7000);
+        assert!(clear_sweep(
+            &world.nav,
+            &at(worker),
+            &at(worker),
+            profile(world, worker)
+        ));
+    }
+}

@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 mod geometry;
+mod opening;
+mod tactics;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
