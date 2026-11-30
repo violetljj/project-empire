@@ -1,0 +1,269 @@
+//! Vertex animation textures for units (TASK-218 decision: skinned animation costs ~25 µs of CPU per unit,
+//! far too much for RTS armies). A unit is a static mesh per glTF primitive plus `VatMaterial`, which
+//! samples the baked pose in the vertex shader. Meshes and materials are shared, so Bevy draws a whole
+//! army instanced; per unit only the transform and `MeshTag` (clip + phase) differ.
+//!
+//! Bakes come from TASK-228 (`packages/assets-gen/vat/results/<unit>/`), copied to `assets/vat/<unit>/`.
+use bevy::asset::{embedded_asset, RenderAssetUsages};
+use bevy::camera::primitives::Aabb;
+use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
+use bevy::image::{ImageLoaderSettings, ImageSampler};
+use bevy::mesh::{MeshTag, MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexAttributeValues};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat};
+use bevy::shader::ShaderRef;
+
+pub type VatMaterial = ExtendedMaterial<StandardMaterial, VatExtension>;
+
+/// Index of this vertex in the bake: the primitive's `vertexOffset` plus its local index.
+pub const ATTRIBUTE_VAT_ID: MeshVertexAttribute = MeshVertexAttribute::new("Vertex_VatId", 0x5641_5401, VertexFormat::Uint32);
+
+const VAT_SHADER: &str = "embedded://empire_client/render/vat.wesl";
+const VAT_PREPASS_SHADER: &str = "embedded://empire_client/render/vat_prepass.wesl";
+const MAX_CLIPS: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
+pub struct VatParams {
+    pub position_min: Vec3,
+    pub width: u32,
+    pub position_span: Vec3,
+    pub total_frames: u32,
+    pub fps: f32,
+    pub time: f32,
+    pub prev_time: f32,
+    pub clip_count: u32,
+    /// x first frame, y frame count, z duration in seconds, w 1 when looping.
+    pub clips: [Vec4; MAX_CLIPS],
+}
+
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub struct VatExtension {
+    #[uniform(100)]
+    pub params: VatParams,
+    #[texture(101, sample_type = "float", filterable = false)]
+    pub positions: Handle<Image>,
+    #[texture(102, sample_type = "float", filterable = false)]
+    pub normals: Handle<Image>,
+}
+
+impl MaterialExtension for VatExtension {
+    fn vertex_shader() -> ShaderRef {
+        VAT_SHADER.into()
+    }
+    fn prepass_vertex_shader() -> ShaderRef {
+        VAT_PREPASS_SHADER.into()
+    }
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+            ATTRIBUTE_VAT_ID.at_shader_location(8),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
+        Ok(())
+    }
+}
+
+/// One baked unit kind: what the shader needs, plus clip names for gameplay code.
+pub struct VatBake {
+    pub params: VatParams,
+    pub clip_names: Vec<String>,
+    /// (glTF primitive index, vertex offset in the bake)
+    pub primitives: Vec<(usize, u32)>,
+    pub bounds: (Vec3, Vec3),
+}
+
+impl VatBake {
+    /// Reads `vat.json` as written by `packages/assets-gen/blender/vat_bake.py`.
+    pub fn read(json: &str) -> Result<Self, String> {
+        let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let vec3 = |a: &serde_json::Value| -> Result<Vec3, String> {
+            let f = |i: usize| a.get(i).and_then(serde_json::Value::as_f64).map(|x| x as f32).ok_or("bad vec3");
+            Ok(Vec3::new(f(0)?, f(1)?, f(2)?))
+        };
+        let min = vec3(&v["bounds"]["min"])?;
+        let max = vec3(&v["bounds"]["max"])?;
+        let num = |x: &serde_json::Value| x.as_f64().ok_or_else(|| format!("missing number: {x}"));
+        let mut clips = [Vec4::ZERO; MAX_CLIPS];
+        let mut clip_names = Vec::new();
+        for (slot, clip) in v["clips"].as_array().ok_or("no clips")?.iter().take(MAX_CLIPS).enumerate() {
+            clips[slot] = Vec4::new(
+                num(&clip["firstFrame"])? as f32,
+                num(&clip["frameCount"])? as f32,
+                num(&clip["durationSeconds"])? as f32,
+                if clip["loopByDefault"].as_bool().unwrap_or(false) { 1.0 } else { 0.0 },
+            );
+            clip_names.push(clip["name"].as_str().unwrap_or_default().to_owned());
+        }
+        let primitives = v["primitives"].as_array().ok_or("no primitives")?.iter()
+            .map(|p| Ok((num(&p["primitive"])? as usize, num(&p["vertexOffset"])? as u32)))
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Self {
+            params: VatParams {
+                position_min: min,
+                position_span: max - min,
+                width: num(&v["atlas"]["width"])? as u32,
+                total_frames: num(&v["frames"])? as u32,
+                fps: num(&v["fps"])? as f32,
+                clip_count: clip_names.len() as u32,
+                clips,
+                ..default()
+            },
+            clip_names,
+            primitives,
+            bounds: (min, max),
+        })
+    }
+
+    pub fn clip(&self, name: &str) -> u32 {
+        self.clip_names.iter().position(|n| n == name).unwrap_or(0) as u32
+    }
+}
+
+/// Clip index in the low 3 bits, start phase in milliseconds above.
+pub fn vat_tag(clip: u32, phase_seconds: f32) -> MeshTag {
+    MeshTag::new((clip & 7) | (((phase_seconds * 1000.0) as u32) << 3))
+}
+
+pub struct VatPlugin;
+
+impl Plugin for VatPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "vat.wesl");
+        embedded_asset!(app, "vat_prepass.wesl");
+        app.add_plugins(MaterialPlugin::<VatMaterial>::default())
+            .add_systems(Update, advance_vat_time);
+    }
+}
+
+/// The prepass has no globals binding, so animation time travels in the material uniform.
+fn advance_vat_time(time: Res<Time>, mut materials: ResMut<Assets<VatMaterial>>) {
+    let now = time.elapsed_secs_wrapped();
+    let prev = (now - time.delta_secs()).max(0.0);
+    for (_, material) in materials.iter_mut() {
+        material.extension.params.time = now;
+        material.extension.params.prev_time = prev;
+    }
+}
+
+/// Load the two bake textures as raw 16-bit unorm data: no sRGB, no grayscale expansion, nearest.
+pub fn load_bake_textures(assets: &AssetServer, unit: &str) -> (Handle<Image>, Handle<Image>) {
+    let raw = |s: &mut ImageLoaderSettings| {
+        s.is_srgb = false;
+        s.expand_grayscale = false;
+        s.sampler = ImageSampler::nearest();
+    };
+    (
+        assets.load_builder().with_settings(raw).load(format!("vat/{unit}/positions.png")),
+        assets.load_builder().with_settings(raw).load(format!("vat/{unit}/normals.png")),
+    )
+}
+
+/// A glTF primitive turned into a VAT mesh: bake ids added; skin, tangent, extra UV and vertex colour data
+/// dropped. New-style assets bake wear and colour variation into textures (ART_DIRECTION §11).
+pub fn vat_mesh(source: &Mesh, vertex_offset: u32) -> Option<Mesh> {
+    let count = source.count_vertices() as u32;
+    let mut mesh = source.clone();
+    for attribute in [Mesh::ATTRIBUTE_TANGENT, Mesh::ATTRIBUTE_JOINT_INDEX, Mesh::ATTRIBUTE_JOINT_WEIGHT, Mesh::ATTRIBUTE_UV_1, Mesh::ATTRIBUTE_COLOR] {
+        mesh.remove_attribute(attribute);
+    }
+    mesh.attribute(Mesh::ATTRIBUTE_UV_0)?;
+    mesh.insert_attribute(ATTRIBUTE_VAT_ID, VertexAttributeValues::Uint32((0..count).map(|i| vertex_offset + i).collect()));
+    mesh.asset_usage = RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD;
+    Some(mesh)
+}
+
+/// PBR settings from the glTF material. The metallic-roughness and occlusion maps must come along:
+/// glTF's metallic factor is usually 1.0 and the map scales it down, so dropping the map turns the
+/// whole unit into polished metal. Normal maps are left out until VAT tangents are baked.
+pub fn standard_from_gltf(m: &GltfMaterial) -> StandardMaterial {
+    StandardMaterial {
+        base_color: m.base_color,
+        base_color_channel: m.base_color_channel.clone(),
+        base_color_texture: m.base_color_texture.clone(),
+        perceptual_roughness: m.perceptual_roughness,
+        metallic: m.metallic,
+        metallic_roughness_channel: m.metallic_roughness_channel.clone(),
+        metallic_roughness_texture: m.metallic_roughness_texture.clone(),
+        occlusion_channel: m.occlusion_channel.clone(),
+        occlusion_texture: m.occlusion_texture.clone(),
+        reflectance: m.reflectance,
+        emissive: m.emissive,
+        emissive_texture: m.emissive_texture.clone(),
+        ..default()
+    }
+}
+
+/// The bounds of every baked pose, for culling (the rest pose in the mesh would cull walking units).
+pub fn bake_aabb(bake: &VatBake) -> Aabb {
+    Aabb::from_min_max(bake.bounds.0, bake.bounds.1)
+}
+
+/// Everything needed to spawn one kind of VAT unit, built once its assets are loaded.
+pub struct VatUnitKind {
+    pub bake: VatBake,
+    /// (mesh, is team colour slot)
+    pub parts: Vec<(Handle<Mesh>, bool)>,
+    pub body: Handle<VatMaterial>,
+    pub team: Vec<Handle<VatMaterial>>,
+}
+
+/// Build a unit kind from a loaded glTF and its bake. Returns `None` until every asset is ready.
+#[allow(clippy::too_many_arguments)] // one call site; each argument is a distinct asset store
+pub fn build_unit_kind(
+    bake: VatBake,
+    gltf: &Gltf,
+    gltf_meshes: &Assets<GltfMesh>,
+    gltf_materials: &Assets<GltfMaterial>,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<VatMaterial>,
+    textures: (Handle<Image>, Handle<Image>),
+    team_colours: &[Color],
+) -> Result<VatUnitKind, VatBake> {
+    let Some(mesh) = gltf.meshes.first().and_then(|h| gltf_meshes.get(h)) else { return Err(bake) };
+    let team_slot = gltf.named_materials.get("MAT_TEAM_COLOR").map(|h| h.id());
+    let extension = VatExtension { params: bake.params, positions: textures.0, normals: textures.1 };
+    let mut body = None;
+    let mut parts = Vec::new();
+    for &(index, offset) in &bake.primitives {
+        let Some(primitive) = mesh.primitives.get(index) else { return Err(bake) };
+        let Some(source) = meshes.get(&primitive.mesh) else { return Err(bake) };
+        let Some(vat) = vat_mesh(source, offset) else { return Err(bake) };
+        let is_team = primitive.material.as_ref().map(|h| h.id()) == team_slot && team_slot.is_some();
+        if !is_team && body.is_none() {
+            let Some(material) = primitive.material.as_ref().and_then(|h| gltf_materials.get(h)) else { return Err(bake) };
+            body = Some(standard_from_gltf(material));
+        }
+        parts.push((meshes.add(vat), is_team));
+    }
+    let body = materials.add(VatMaterial { base: body.unwrap_or_default(), extension: extension.clone() });
+    let team = team_colours.iter().map(|&colour| materials.add(VatMaterial {
+        base: StandardMaterial { base_color: colour, perceptual_roughness: 0.75, ..default() },
+        extension: extension.clone(),
+    })).collect();
+    Ok(VatUnitKind { bake, parts, body, team })
+}
+
+/// Spawn one unit: a root with the transform, and one child per mesh part sharing the root's tag.
+pub fn spawn_unit(commands: &mut Commands, kind: &VatUnitKind, transform: Transform, team: usize, clip: &str, phase: f32) -> Entity {
+    let tag = vat_tag(kind.bake.clip(clip), phase);
+    let aabb = bake_aabb(&kind.bake);
+    commands.spawn((transform, Visibility::default())).with_children(|unit| {
+        // `EMPIRE_LAB_VAT_PARTS=team` draws only the small team-colour part: a stand-in for a low-poly unit.
+        let team_only = std::env::var("EMPIRE_LAB_VAT_PARTS").is_ok_and(|v| v == "team");
+        for (mesh, is_team) in &kind.parts {
+            if team_only && !*is_team {
+                continue;
+            }
+            let material = if *is_team { kind.team[team % kind.team.len()].clone() } else { kind.body.clone() };
+            unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), aabb));
+        }
+    }).id()
+}
