@@ -125,3 +125,13 @@ crates/empire-client     Bevy 渲染、输入与音频：模拟核在同进程�
 * 大规模单位动画瓶颈：改用顶点动画贴图。
 
 模拟核的迁移不受这些影响。
+
+### 3.5 模拟核公共接口与移植顺序
+
+* M1 的入口是 `mapgen::generate_fair_map(&ContentRegistry, &MapGeneratorConfig) -> Result<MapDocument, MapError>`。`content::ContentRegistry::from_json` 读取保留 TS 声明顺序的实体、地图模板及其他内容表。`math` 提供定点运算、Xoshiro128**、空间网格及 FNV-1a。地图栅格按 `y * width + x` 寻址，桥拱高度供渲染使用。
+* TASK-229 统一维护 `engine/`、实体存储、tick 管线和视图接口。`World` 拥有有序玩家、递增实体 ID、格网和各系统状态。实体按 ID 访问稠密槽位，删除保留空位，活实体名单保留 TS 顺序。位置、速度用 i32 毫瓦片，距离平方用宽整数。内容声明顺序与查找索引独立。
+* `Engine::step(&[SimCommand])` 按固定 tick 分派指令，跟随 TS 的系统顺序。生产在当 tick 加入实体，战斗移除实体后再推进移动，迷雾按原偶数 tick 或商站视野变化更新。`state_hash()` 按 TS 的字段与名单顺序计算 FNV-1a，并提供逐 tick 对照入口。
+* TASK-229 先定引擎和录像接口。TASK-230 在 `nav/` 接空间索引、寻路、ORCA 和阵型。TASK-231 在 `economy/` 接经济、生产和城建。TASK-232 在 `combat/` 复用 230 的邻域查询。TASK-233 在 `rules/` 接外交、迷雾和胜利。TASK-234 在 `ai/` 先对照纯评分，再接迷雾过滤的 `PlayerView`，保留原决策 tick。TASK-235 验整局后接 Worker WASM 与命令行工具。
+* 并行阶段先从只读状态收集意图，按固定实体 ID 区间分块，再按块号和块内 TS 顺序归并。共享 PRNG 按原顺序取值，伤害和指令按原顺序提交。迷雾可按玩家切片，AI 各读本玩家的过滤视图，汇集指令时保留玩家和指令顺序。
+* 模拟线程独占 `World`。TASK-229 通过客户端侧适配器实现 §3.7 的 `SimRunner`，写入可复用的 `WorldView`，交出事件与哈希。宿主发布不可变的相邻 tick 视图。渲染以实体 ID 配对，用宿主时钟插值位置和朝向，新生和死亡按 tick 边界呈现。HUD 按玩家过滤后差量推送。
+* 各子系统先对照函数夹具，再接进引擎做逐 tick 回放。4× 的 20 TPS 即 80 TPS，每 tick 预算 12.5 ms。黑林隘道和六国乱世中盘分别报告吞吐量、P99 和最大值，注明 CPU、人口与采样窗。并行顺序以 §3.6 的 TS 阶段基线为依据。
