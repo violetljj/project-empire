@@ -18,6 +18,8 @@ import { EngineState } from './engine/engine-state.js';
 import { EntityStore } from './engine/entity-store.js';
 import { rebuildResolvedDefs, recomputePopulations, spawnEntityAtTile } from './engine/entity-lifecycle.js';
 import { TickPipeline } from './engine/tick-pipeline.js';
+import { publicPowerRatings } from './engine/power-rating.js';
+import { stepTerms } from './systems/terms.js';
 import { drainRenderEvents, exportReplay, getPlayerView, getRenderSnapshot, renderStateHash } from './engine/snapshot-builder.js';
 import { IncrementalSnapshot, type IncrementalRenderSnapshot } from './engine/incremental-snapshot.js';
 import { isBridgeProp, NavGrid } from './nav/nav-grid.js';
@@ -322,6 +324,7 @@ export class SimEngine {
     }
     let recorded: SimCommand[] | undefined;
     let autopilot: SimCommand[] | undefined;
+    let ratings: ReturnType<typeof publicPowerRatings> | undefined;
 
     // Poll AI controllers via strict Fog-of-War PlayerView
     for (const pid of this.aiControllers.sortedIds) {
@@ -330,7 +333,7 @@ export class SimEngine {
       if (!ai || !player || player.defeated) continue;
       if (ai.shouldDecide && !ai.shouldDecide(this.tick, pid)) continue;
       const cmds: SimCommand[] = [];
-      for (const proposed of ai.decide(this.getPlayerView(pid))) {
+      for (const proposed of ai.decide(this.getPlayerView(pid, ratings ??= publicPowerRatings(this)))) {
         const order = deputyOrder(this, player, proposed);
         if (order) cmds.push(order);
       }
@@ -366,6 +369,7 @@ export class SimEngine {
       this.state.pendingEvents.length = 0;
     }
     this.tick++;
+    stepTerms(this, this.state);
     if (this.state.recentFlares.length) expireFlares(this.state, this.tick);
   }
 
@@ -381,8 +385,8 @@ export class SimEngine {
     return renderStateHash(this, this.state);
   }
 
-  getPlayerView(playerId: PlayerId): SimPlayerView {
-    return getPlayerView(this, this.state, playerId);
+  getPlayerView(playerId: PlayerId, ratings?: ReturnType<typeof publicPowerRatings>): SimPlayerView {
+    return getPlayerView(this, this.state, playerId, ratings);
   }
 
   getRenderSnapshot(viewerPlayerId: PlayerId, includeDebugOverlays = false): RenderSnapshot {

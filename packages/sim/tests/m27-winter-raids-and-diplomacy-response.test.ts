@@ -72,13 +72,14 @@ it('reciprocates an unsolicited alliance, respects the stance cooldown, and deni
   sim.step([stance(0, 1, 'ally')]);
   expect(diplomaticResponse(sim, 1, 'mercantile', agent)).toContainEqual(stance(1, 0, 'ally'));
   expect(diplomaticResponse(sim, 1, 'mercantile', agent)).toEqual([]);
-  sim.players.get(0)!.score = 3200;
+  sim.players.get(0)!.resources.gold += 80_000;
+  sim.step();
   expect(diplomaticResponse(sim, 1, 'mercantile')).not.toContainEqual(stance(1, 0, 'ally'));
 });
 
-it('seeks a strong third power after an observed attack even when the aggressor has no global score lead', () => {
+it('seeks a strong third power after an observed attack even when the aggressor has no global power lead', () => {
   const sim = match();
-  for (const [id, score] of [[0, 2000], [1, 1000], [2, 1900]] as const) sim.players.get(id)!.score = score;
+  for (const [id, power] of [[0, 2000], [1, 1000], [2, 1900]] as const) sim.players.get(id)!.resources.gold += 25 * power;
   const victim = sim.spawnEntityAtTile('spearman', 1, 30, 31, true);
   const attacker = sim.spawnEntityAtTile('archer', 0, 31, 31, true);
   attacker.stance = victim.stance = 'no_attack';

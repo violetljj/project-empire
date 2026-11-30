@@ -5,6 +5,7 @@ import { SIM_TPS, StrategicIntentGoalSchema } from '../../../packages/contracts/
 import { BASE_CONTENT_PACK, ContentRegistry } from '../../../packages/data/dist/index.js';
 import { SimEngine } from '../../../packages/sim/src/engine.js';
 import { generateStarterMap } from '../../../packages/sim/src/mapgen/starter-map.js';
+import { ENDGAME_SEEDS, runEndgame, summarizeEndgames } from './endgame-audit.js';
 
 const registry = new ContentRegistry([BASE_CONTENT_PACK]);
 const civilizations = [...registry.civilizations.keys()].sort();
@@ -217,6 +218,12 @@ function measure(index: number) {
 }
 
 async function main() {
+  if (process.argv[2] === '--endgame-seed') {
+    const seed = Number(process.argv[3]);
+    if (process.argv.length !== 4 || !ENDGAME_SEEDS.some(s => s === seed)) throw new Error('unknown endgame seed');
+    console.log(JSON.stringify(runEndgame(registry, seed)));
+    return;
+  }
   if (process.argv[2] === '--fixture') {
     const index = Number(process.argv[3]);
     if (!Number.isInteger(index) || index < 0 || index > 12) throw new Error('fixture index must be 0..12');
@@ -225,10 +232,21 @@ async function main() {
   }
   const start = performance.now();
   const run = promisify(execFile);
-  const endgame = process.argv[2] === '--endgame';
-  if (process.argv.length > (endgame ? 3 : 2)) throw new Error('usage: sandbox-audit.ts [--endgame]');
-  let next = endgame ? 11 : 0;
-  const end = endgame ? 13 : 11;
+  if (process.argv[2] === '--endgame' && process.argv.length === 3) {
+    const reports = await Promise.all(ENDGAME_SEEDS.map(async seed => {
+      const job = run(process.execPath, ['--import', 'tsx', process.argv[1]!, '--endgame-seed', String(seed)],
+        { maxBuffer: 8 * 1024 * 1024, windowsHide: true });
+      job.child.stderr?.pipe(process.stderr, { end: false });
+      const { stdout } = await job;
+      console.log(stdout.trim());
+      return JSON.parse(stdout) as ReturnType<typeof runEndgame>;
+    }));
+    console.log(JSON.stringify({ ...summarizeEndgames(reports), wallSeconds: +((performance.now() - start) / 1000).toFixed(2) }));
+    return;
+  }
+  if (process.argv.length !== 2) throw new Error('usage: sandbox-audit.ts [--endgame]');
+  let next = 0;
+  const end = 11;
   await Promise.all(Array.from({ length: Math.min(5, end - next) }, async () => {
     while (next < end) {
       const index = next++;

@@ -8,6 +8,7 @@ import type { SimEntity, SimPlayerState } from '../types.js';
 
 const SAMPLE_INTERVAL = 30 * SIM_TPS;
 const CHRONICLE_LIMIT = 60;
+const SETTLEMENT_WEIGHT = 6;
 const BATTLE_GAP = 12 * SIM_TPS;
 const BATTLE_SPAN = 35 * SIM_TPS;
 const BATTLE_RADIUS = 9 * MILLI_TILE;
@@ -265,13 +266,14 @@ class EmpireChronicle {
   }
 
   private keep(entry: ChronicleEntry, weight: number): ChronicleRecord | undefined {
-    if (this.records.length === CHRONICLE_LIMIT) {
+    if (this.records.length >= CHRONICLE_LIMIT) {
       let weakest = 0;
       for (let i = 1; i < this.records.length; i++) {
         if (this.records[i]!.weight < this.records[weakest]!.weight) weakest = i;
       }
       if (weight < this.records[weakest]!.weight) return;
-      this.records.splice(weakest, 1);
+      // Ordinary history is bounded. Every settled treaty and rebellion belongs in the timeline.
+      if (this.records[weakest]!.weight < SETTLEMENT_WEIGHT) this.records.splice(weakest, 1);
     }
     const record = { entry, weight };
     this.records.push(record);
@@ -410,6 +412,30 @@ class EmpireChronicle {
         break;
       }
       case 'diplomacy_changed': this.diplomacy(engine, event); break;
+      case 'terms_resolved': {
+        if (!event.accepted) break;
+        const { subjectId, otherId, kind } = event;
+        const subject = this.name(engine, subjectId), other = this.name(engine, otherId);
+        if (kind === 'surrender') {
+          this.defeated.add(subjectId);
+          this.keep({ tick, kind: 'capitulation', playerIds: [subjectId, otherId], title: '举国投降',
+            detail: `${subject}向${other}投降，交出了国库。` }, SETTLEMENT_WEIGHT);
+        } else {
+          const vassalage = kind === 'vassalage';
+          this.setBilateralStance(subjectId, otherId, vassalage ? 'ally' : 'neutral');
+          this.keep({ tick, kind: vassalage ? 'capitulation' : 'diplomacy', playerIds: [subjectId, otherId],
+            title: vassalage ? '宣誓称臣' : '签订和约', detail: vassalage
+              ? `${subject}向${other}称臣，自此与宗主共进退。` : `${subject}与${other}议和，双方进入停战期。` }, SETTLEMENT_WEIGHT);
+        }
+        break;
+      }
+      case 'vassal_rebelled': {
+        const { vassalId, overlordId } = event;
+        this.setBilateralStance(vassalId, overlordId, 'enemy');
+        this.keep({ tick, kind: 'independence', playerIds: [vassalId, overlordId], title: '宣布自立',
+          detail: `${this.name(engine, vassalId)}脱离${this.name(engine, overlordId)}，与原宗主兵戎相见。` }, SETTLEMENT_WEIGHT);
+        break;
+      }
       case 'tribute_sent': this.tribute(engine, event); break;
       case 'treaty_ended':
         this.keep({ tick, kind: 'diplomacy', playerIds: [], title: '停战期结束', detail: '各方进入交战阶段。' }, 3);
@@ -436,6 +462,12 @@ class EmpireChronicle {
           title: '严冬降临', detail: '冰雪覆盖战场，远征与补给进入严冬。' }, 2);
         break;
     }
+  }
+
+  // The following bilateral diplomacy_changed events describe this same settlement.
+  private setBilateralStance(subject: PlayerId, other: PlayerId, stance: DiplomaticStance): void {
+    this.stances.get(subject)?.set(other, stance);
+    this.stances.get(other)?.set(subject, stance);
   }
 
   observeTick(engine: SimEngine, events: readonly SimEvent[]): void {

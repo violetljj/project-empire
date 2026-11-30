@@ -15,7 +15,7 @@ import { CountdownBattle } from './countdown-battle.js';
 import { CountdownStrategy, nextCountdownDecision } from './countdown-crisis.js';
 import { resolveCivDoctrine } from './civ-doctrine.js';
 import { developSettlement, marketInvestment } from './construction-priorities.js';
-import { DiplomacyAgent } from './diplomacy-agent.js';
+import { DiplomacyAgent, diplomacyObservations, type DiplomacyObservation } from './diplomacy-agent.js';
 import { EconomyManager } from './economy-manager.js';
 import { ImperialGovernance } from './imperial-governance.js';
 import { NavalAI } from './naval-ai.js';
@@ -146,7 +146,8 @@ export class HierarchicalAIController implements IAIController {
       uniqueBuildings: nation.uniqueBuildings, techs: catalog.techs, researchTree: nation.researchTree, uniqueTechs: nation.uniqueTechs, researched,
       modifierTargets: catalog.modifierTargets,
       prosperityTiers: this.registry.prosperityTiers,
-      safeLeg: (from, to) => memory.safeLeg(from, to),
+      knownStronghold: memory.campaignContacts.find(e => !e.vacated && this.registry.entities.get(e.defId)?.tags.includes('town_center')),
+      safeLeg: (from, to, breachTargetId) => memory.safeLeg(from, to, breachTargetId),
       harvestJob: id => seat.economy.harvestJob(id),
       harvestNode: id => seat.economy.harvestNode(id),
       placeLandmark: def => seat.base.placeLandmark(frame, def),
@@ -156,7 +157,9 @@ export class HierarchicalAIController implements IAIController {
     frame.spatial = new AISpatialIndex(frame);
     const treaty = treatyActive(view);
     const delegated = (input as SimPlayerView).militaryDelegated !== false;
-    const directive = delegated && !treaty ? view.campaignDirective : undefined;
+    const lordCampaign = (input as DiplomacyObservation)[diplomacyObservations]?.overlordCampaign;
+    // The lord's roster is unrelated to this contingent. Enlist the vassal's living army at handoff.
+    const directive = !delegated || treaty ? undefined : lordCampaign ? { ...lordCampaign, initialArmyCount: 0 } : view.campaignDirective;
     if (directive) {
       frame.budget.useTacticalLane(0);
       frame.budget.spendEmergencyReserve(true);

@@ -190,7 +190,6 @@ it('ends a prolonged inconclusive hostility with an AI proposal and an actual re
     agent.run({ view, budget, defs: registry.entities }, 'guardian');
     return budget.commands;
   }
-  for (const p of sim.players.values()) p.score = 800;
   expect(orders(0, proposer)).toEqual([]);
   sim.tick = 5 * 60 * SIM_TPS;
   sim.players.get(0)!.resources.food = 60;
@@ -235,7 +234,6 @@ function neutralOrders(sim: SimEngine, agent: DiplomacyAgent, tick: number) {
 
 it('keeps a healthy, evenly matched FFA hostile through a long quiet front and an unsupported peace offer', () => {
   const sim = arena(), agent = new DiplomacyAgent();
-  for (const p of sim.players.values()) p.score = 1200;
   sim.players.get(0)!.resources = { food: 600, wood: 600, gold: 600, stone: 200 };
   const tick = 5 * 60 * SIM_TPS;
   expect(neutralOrders(sim, agent, 0)).toEqual([]);
@@ -247,8 +245,8 @@ it('keeps a healthy, evenly matched FFA hostile through a long quiet front and a
 it('declines a much weaker rival’s neutral offer while ahead, despite a low food stockpile', () => {
   const sim = arena();
   sim.step([{ type: 'set_diplomacy', playerId: 1, targetPlayerId: 0, stance: 'neutral' }]);
-  sim.players.get(0)!.score = 3400;
-  sim.players.get(1)!.score = sim.players.get(2)!.score = 800;
+  sim.players.get(0)!.resources.gold += 65_000;
+  sim.step();
   sim.players.get(0)!.resources.food = 60;
   expect(neutralOrders(sim, new DiplomacyAgent(), 5 * 60 * SIM_TPS))
     .not.toContainEqual({ type: 'set_diplomacy', playerId: 0, targetPlayerId: 1, stance: 'neutral' });
@@ -261,7 +259,6 @@ it('spaces repeated ceasefires with the same partner beyond the global stance co
     { type: 'set_diplomacy', playerId: 2, targetPlayerId: 0, stance: 'ally' },
     { type: 'set_diplomacy', playerId: 1, targetPlayerId: 0, stance: 'neutral' },
   ]);
-  for (const p of sim.players.values()) p.score = 1200;
   sim.players.get(0)!.resources.food = 60;
   const start = sim.tick, accept = { type: 'set_diplomacy', playerId: 0, targetPlayerId: 1, stance: 'neutral' };
   const first = neutralOrders(sim, agent, start);

@@ -2,6 +2,7 @@ import type {
   AlliedFlareView,
   CivilizationDef,
   DebugFlags,
+  DiplomaticOffer,
   EntityId,
   MapDocument,
   MarketPrices,
@@ -36,6 +37,10 @@ export class EngineState {
   readonly uniqueTechs = new Set<string>();
 
   nextEntityId = 1;
+  nextTermsOfferId = 1;
+  readonly termsOffers = new Map<number, DiplomaticOffer>();
+  readonly humanTermsOfferIds = new Set<number>();
+  readonly regicideKills = new Map<EntityId, PlayerId>();
   nextProjectileSeq = 1;
   readonly maxPopCap: number;
   readonly lastAttackAlertTick = new Map<string, number>();

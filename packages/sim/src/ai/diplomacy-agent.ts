@@ -1,7 +1,8 @@
 import {
   SIM_TPS, type DiplomaticPersonality, type DiplomaticStance, type PlayerId, type PlayerView,
-  type ResourceBundle, type RivalDiplomacyView,
+  type ResourceBundle, type RivalDiplomacyView, type DiplomaticOffer, type CampaignDirective, type TermsKind,
 } from '@empire/contracts';
+import { ENDGAME_RULES as rules } from '../endgame-rules.js';
 import { StateHasher } from '@empire/math';
 import { resourceKeys, type AIFrame } from './ai-context.js';
 
@@ -9,7 +10,12 @@ import { resourceKeys, type AIFrame } from './ai-context.js';
 export const diplomacyObservations = Symbol('diplomacy observations');
 export interface DiplomacyObservation {
   readonly [diplomacyObservations]?: Readonly<{
-    ownScore: number;
+    ownPower: number;
+    warWeariness?: number;
+    overlordId?: PlayerId;
+    incomingOffers?: readonly DiplomaticOffer[];
+    humanOffererIds?: ReadonlySet<PlayerId>;
+    overlordCampaign?: CampaignDirective;
     visibleAttackers: readonly PlayerId[];
     receivedTributeByPlayer?: ReadonlyMap<PlayerId, number>;
   }>;
@@ -33,9 +39,11 @@ const PEACE_GIFT = 180;
 const STALE_FRONT = 4 * 60 * SIM_TPS;
 const PAIR_TRUCE_COOLDOWN = 8 * 60 * SIM_TPS;
 
-function outmatches(score: number, opponent: number): boolean {
-  return score >= opponent + 650 && 100 * score >= 145 * opponent;
+function outmatches(power: number, opponent: number): boolean {
+  return power >= opponent + 650 && 100 * power >= 145 * opponent;
 }
+
+type KnownRival = RivalDiplomacyView & { power: number };
 
 type DiplomacyFrame = Pick<AIFrame, 'defs' | 'budget'> & Partial<Pick<AIFrame, 'army'>> &
   { view: PlayerView & DiplomacyObservation };
@@ -47,26 +55,26 @@ function personalityOf(view: PlayerView): DiplomaticPersonality {
   return personalityIds[hash.digest() % personalityIds.length]!;
 }
 
-function mutualAlly(rival: RivalDiplomacyView): boolean {
+function mutualAlly(rival: KnownRival): boolean {
   return rival.ourStance === 'ally' && rival.theirStance === 'ally';
 }
 
-function hegemon(view: PlayerView, rivals: readonly RivalDiplomacyView[], ownScore: number, weights: Weights):
-  RivalDiplomacyView | undefined {
+function hegemon(view: PlayerView, rivals: readonly KnownRival[], ownPower: number, weights: Weights):
+  KnownRival | undefined {
   if (view.victoryCountdown) {
     return rivals.find(rival => rival.playerId === view.victoryCountdown!.ownerPlayerId && !mutualAlly(rival));
   }
   const [first, second] = rivals;
   if (!first || mutualAlly(first)) return;
-  const baseline = Math.max(ownScore, second?.score ?? 0);
+  const baseline = Math.max(ownPower, second?.power ?? 0);
   const leadPct = 180 - Math.floor(weights.balance * 35 / 100);
-  if (first.score >= baseline + 800 && first.score * 100 >= baseline * leadPct) return first;
+  if (first.power >= baseline + 800 && first.power * 100 >= baseline * leadPct) return first;
 }
 
-function coalitionPartner(rivals: readonly RivalDiplomacyView[], opponent: RivalDiplomacyView,
-  attackers: readonly PlayerId[], threat: RivalDiplomacyView | undefined): RivalDiplomacyView | undefined {
-  // Third-party stances aren't in PlayerView. Use public teams, scores and the
-  // candidate's own stance toward us; rivals arrive in descending score order.
+function coalitionPartner(rivals: readonly KnownRival[], opponent: KnownRival,
+  attackers: readonly PlayerId[], threat: KnownRival | undefined): KnownRival | undefined {
+  // Third-party stances aren't in PlayerView. Use public teams, powers and the
+  // candidate's own stance toward us; rivals arrive in descending power order.
   const partners = rivals.filter(r => r.team !== opponent.team && r !== threat &&
     r.ourStance !== 'ally' && !attackers.includes(r.playerId));
   return partners.find(r => r.theirStance === 'ally') ?? partners.find(r => r.theirStance === 'neutral') ?? partners[0];
@@ -75,15 +83,16 @@ function coalitionPartner(rivals: readonly RivalDiplomacyView[], opponent: Rival
 export class DiplomacyAgent {
   private nextStance = 0;
   private nextTribute = 0;
+  private nextTerms = 0;
   private personality?: DiplomaticPersonality;
   private readonly fronts = new Map<PlayerId, { since: number; margin: number }>();
   private readonly nextTruce = new Map<PlayerId, number>();
 
-  private observeFronts(view: PlayerView, rivals: readonly RivalDiplomacyView[], ownScore: number): void {
+  private observeFronts(view: PlayerView, rivals: readonly KnownRival[], ownPower: number): void {
     for (const rival of rivals) {
       if (rival.ourStance !== 'enemy') { this.fronts.delete(rival.playerId); continue; }
-      // Use the public score share: simultaneous economic growth is not a breakthrough.
-      const margin = Math.trunc(100 * (ownScore - rival.score) / Math.max(1000, ownScore + rival.score));
+      // Use the public power share: simultaneous economic growth is not a breakthrough.
+      const margin = Math.trunc(100 * (ownPower - rival.power) / Math.max(1000, ownPower + rival.power));
       const front = this.fronts.get(rival.playerId);
       if (!front || Math.abs(margin - front.margin) >= 20) {
         this.fronts.set(rival.playerId, { since: view.tick, margin });
@@ -91,9 +100,9 @@ export class DiplomacyAgent {
     }
   }
 
-  private truce(frame: DiplomacyFrame, rivals: readonly RivalDiplomacyView[], attackers: readonly PlayerId[],
-    threat: RivalDiplomacyView | undefined, weights: Weights, gifts: ReadonlyMap<PlayerId, number> | undefined,
-    ownScore: number): RivalDiplomacyView | undefined {
+  private truce(frame: DiplomacyFrame, rivals: readonly KnownRival[], attackers: readonly PlayerId[],
+    threat: KnownRival | undefined, weights: Weights, gifts: ReadonlyMap<PlayerId, number> | undefined,
+    ownPower: number): KnownRival | undefined {
     const { view, army } = frame, { food, wood, gold } = view.resources;
     // A developed economy can replace a single depleted stockpile after a purchase.
     const strained = (food <= 60 && (view.population <= 8 || wood < 120)) || (wood < 65 && gold < 65 && food < 180);
@@ -104,18 +113,18 @@ export class DiplomacyAgent {
     const multipleAttacks = attackers.length >= 2 && attackers.filter(id =>
       view.visibleEnemies.some(e => e.ownerId === id && e.action === 'attacking')).length >= 2;
     const pacified = rivals.some(r => r.ourStance === 'neutral' && r.theirStance !== 'ally');
-    let best: RivalDiplomacyView | undefined, bestValue = 0;
+    let best: KnownRival | undefined, bestValue = 0;
     for (const rival of rivals) {
       if (rival === threat || rival.ourStance !== 'enemy' || attackers.includes(rival.playerId) ||
-          outmatches(ownScore, rival.score) || view.tick < (this.nextTruce.get(rival.playerId) ?? 0)) continue;
+          outmatches(ownPower, rival.power) || view.tick < (this.nextTruce.get(rival.playerId) ?? 0)) continue;
       const offer = rival.theirStance === 'neutral';
       if (!offer && rival.theirStance !== 'enemy') continue;
       const age = view.tick - this.fronts.get(rival.playerId)!.since;
       const stalled = age >= STALE_FRONT;
       const aid = gifts?.get(rival.playerId) ?? 0;
       const commonThreat = threat && threat.team !== rival.team &&
-        (view.victoryCountdown?.ownerPlayerId === threat.playerId || outmatches(threat.score, rival.score));
-      const losing = outmatches(rival.score, ownScore);
+        (view.victoryCountdown?.ownerPlayerId === threat.playerId || outmatches(threat.power, rival.power));
+      const losing = outmatches(rival.power, ownPower);
       if (!commonThreat && !multipleAttacks && !(regroup && attackers.length) && !strained && !losing && aid < PEACE_GIFT) continue;
       // One quiet front already buys breathing room. A further concession needs a new military crisis.
       if (pacified && !(multipleAttacks && regroup) && aid < PEACE_GIFT) continue;
@@ -129,24 +138,73 @@ export class DiplomacyAgent {
     return best;
   }
 
+  private terms(frame: DiplomacyFrame, rivals: readonly KnownRival[], personality: DiplomaticPersonality): boolean {
+    const { view, budget } = frame;
+    const facts = view[diplomacyObservations];
+    if (!facts || facts.warWeariness === undefined) return false;
+    const { ownPower, warWeariness, overlordId } = facts;
+    const lord = overlordId === undefined ? undefined : rivals.find(r => r.playerId === overlordId);
+    if (lord && !view.diplomacyLocked && ownPower * 100 > rules.independencePowerPct * lord.power &&
+        (lord.warWeariness ?? 0) >= rules.independenceWeariness) {
+      return budget.issue({ type: 'declare_independence', playerId: view.playerId });
+    }
+    const ease = rules.personalityEasePct[personality];
+    const hostile = (r: KnownRival) => r.ourStance === 'enemy' || r.theirStance === 'enemy';
+    let noCenters: boolean | undefined, noProduction: boolean | undefined;
+    const willing = (kind: TermsKind, rival: KnownRival, bonus: number): boolean => {
+      if (kind === 'surrender') return warWeariness >= rules.surrenderWeariness - bonus &&
+        (noProduction ??= !view.ownEntities.some(e => (e.constructionProgress ?? 1) >= 1 &&
+          frame.defs.get(e.defId)?.production?.trainableIds.length));
+      if (view.diplomacyLocked || overlordId !== undefined || rival.overlordId !== undefined) return false;
+      if (kind === 'vassalage') return ownPower < rival.power &&
+        ((ownPower * 100 < rival.power * (rules.vassalPowerPct + bonus) && warWeariness >= rules.vassalWeariness - bonus) ||
+         (noCenters ??= !view.ownEntities.some(e => frame.defs.get(e.defId)?.tags.includes('town_center'))));
+      return ownPower * 100 < rival.power * (rules.peacePowerPct + bonus) && warWeariness >= rules.peaceWeariness - bonus;
+    };
+
+    // The authoritative inbox is ordered by offer id; handle one before proposing anything ourselves.
+    const offer = facts.incomingOffers?.find(o => o.toPlayerId === view.playerId && o.expiresTick > view.tick);
+    if (offer) {
+      const rival = rivals.find(r => r.playerId === offer.fromPlayerId);
+      const bonus = ease + (facts.humanOffererIds?.has(offer.fromPlayerId) ? rules.playerOfferBonusPct : 0);
+      const accept = !!rival && hostile(rival) && (offer.kind === 'surrender' ||
+        (!view.diplomacyLocked && overlordId === undefined && rival.overlordId === undefined)) &&
+        (offer.subjectId === offer.fromPlayerId || willing(offer.kind, rival, bonus));
+      return budget.issue({ type: 'respond_terms', playerId: view.playerId, offerId: offer.id, accept });
+    }
+    if (view.tick < this.nextTerms || view.treatyRemainingTicks) return false;
+    for (const kind of ['surrender', 'vassalage', 'peace'] as const) {
+      const target = rivals.find(r => hostile(r) && willing(kind, r, ease));
+      if (!target) continue;
+      if (!budget.issue({ type: 'propose_terms', playerId: view.playerId, targetPlayerId: target.playerId,
+        kind, subjectId: view.playerId })) return false;
+      this.nextTerms = view.tick + STANCE_COOLDOWN;
+      this.nextStance = this.nextTerms;
+      return true;
+    }
+    return false;
+  }
+
   run(frame: DiplomacyFrame, preference?: DiplomaticPersonality, reserve?: ResourceBundle): void {
     const { view } = frame;
-    if (view.diplomacyLocked || !view.otherPlayers || view.otherPlayers.length < 2) return;
-    const rivals = view.otherPlayers.filter(rival => !rival.defeated)
-      .sort((a, b) => b.score - a.score || a.playerId - b.playerId);
-    if (rivals.length < 2) return;
-    const weights = personalities[preference ?? (this.personality ??= personalityOf(view))];
+    if (!view.otherPlayers?.length) return;
+    const rivals = view.otherPlayers.filter((r): r is KnownRival => !r.defeated && r.power !== undefined)
+      .sort((a, b) => b.power - a.power || a.playerId - b.playerId);
+    const personality = preference ?? (this.personality ??= personalityOf(view));
+    if (this.terms(frame, rivals, personality) || view.diplomacyLocked || rivals.length < 2 ||
+        view[diplomacyObservations]?.overlordId !== undefined) return;
+    const weights = personalities[personality];
     const observation = view[diplomacyObservations];
-    const ownScore = observation?.ownScore ?? 0;
+    const ownPower = observation?.ownPower ?? 0;
     const attackers = observation?.visibleAttackers ?? [];
     const gifts = observation?.receivedTributeByPlayer;
-    const threat = hegemon(view, rivals, ownScore, weights);
+    const threat = hegemon(view, rivals, ownPower, weights);
     const warAllowed = !view.treatyRemainingTicks;
-    this.observeFronts(view, rivals, ownScore);
+    this.observeFronts(view, rivals, ownPower);
 
     if (view.tick >= this.nextStance) {
       const invader = rivals.find(r => attackers.includes(r.playerId) &&
-        r.score >= ownScore + 450 && r.score * 100 >= ownScore * 130);
+        r.power >= ownPower + 450 && r.power * 100 >= ownPower * 130);
       if (invader) {
         const partner = coalitionPartner(rivals, invader, attackers, threat);
         if (partner && this.setStance(frame, partner, 'ally')) return;
@@ -165,7 +223,7 @@ export class DiplomacyAgent {
         }
       }
       if (warAllowed) {
-        const partner = this.truce(frame, rivals, attackers, threat, weights, gifts, ownScore);
+        const partner = this.truce(frame, rivals, attackers, threat, weights, gifts, ownPower);
         if (partner && this.setStance(frame, partner, 'neutral')) return;
       }
       if (threat) {
@@ -175,29 +233,29 @@ export class DiplomacyAgent {
       } else if (warAllowed && weights.opportunism >= 75) {
         const target = rivals.findLast(rival => rival.team !== view.playerTeam && rival.ourStance !== 'enemy' &&
           (gifts?.get(rival.playerId) ?? 0) < PEACE_GIFT &&
-          ownScore >= rival.score + 850 && ownScore * 100 >= rival.score * (250 - weights.opportunism));
+          ownPower >= rival.power + 850 && ownPower * 100 >= rival.power * (250 - weights.opportunism));
         if (target && this.setStance(frame, target, 'enemy')) return;
       }
     }
-    if (weights.generosity >= 80 && view.tick >= this.nextTribute) this.tribute(frame, rivals, attackers, threat, ownScore, reserve);
+    if (weights.generosity >= 80 && view.tick >= this.nextTribute) this.tribute(frame, rivals, attackers, threat, ownPower, reserve);
   }
 
-  private setStance(frame: DiplomacyFrame, rival: RivalDiplomacyView, stance: DiplomaticStance): boolean {
+  private setStance(frame: DiplomacyFrame, rival: KnownRival, stance: DiplomaticStance): boolean {
     const { view, budget } = frame;
     if (stance === 'neutral' && (view.tick < (this.nextTruce.get(rival.playerId) ?? 0) ||
-        outmatches(view[diplomacyObservations]?.ownScore ?? 0, rival.score))) return false;
+        outmatches(view[diplomacyObservations]?.ownPower ?? 0, rival.power))) return false;
     if (!budget.issue({ type: 'set_diplomacy', playerId: view.playerId, targetPlayerId: rival.playerId, stance })) return false;
     this.nextStance = view.tick + STANCE_COOLDOWN;
     if (stance === 'neutral') this.nextTruce.set(rival.playerId, view.tick + PAIR_TRUCE_COOLDOWN);
     return true;
   }
 
-  private tribute(frame: DiplomacyFrame, rivals: readonly RivalDiplomacyView[], attackers: readonly PlayerId[],
-    threat: RivalDiplomacyView | undefined, ownScore: number, reserve: ResourceBundle | undefined): void {
+  private tribute(frame: DiplomacyFrame, rivals: readonly KnownRival[], attackers: readonly PlayerId[],
+    threat: KnownRival | undefined, ownPower: number, reserve: ResourceBundle | undefined): void {
     const { view, budget, defs } = frame;
     if (budget.commands.some(command => command.type === 'tribute')) return;
     const ally = rivals.findLast(mutualAlly);
-    const recipient = ally ?? rivals.find(rival => rival !== threat && rival.score > ownScore &&
+    const recipient = ally ?? rivals.find(rival => rival !== threat && rival.power > ownPower &&
       rival.theirStance !== 'enemy' && !attackers.includes(rival.playerId));
     if (!recipient || (!ally && !view.ownEntities.some(entity => (entity.constructionProgress ?? 1) >= 1 &&
       defs.get(entity.defId)?.tags.includes('market')))) return;

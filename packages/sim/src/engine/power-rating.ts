@@ -19,6 +19,18 @@ function economicBuildingPoints(tags: EntityDef['tags']): number {
 
 type PowerRatings = Map<PlayerId, PlayerPowerBreakdown>;
 
+/** Complete scoreboard shared by all seats polled before this tick's commands are applied. */
+export function publicPowerRatings(engine: SimEngine): PowerRatings {
+  const ratings = initialPowerRatings(engine);
+  const roster = engine.entities.roster;
+  for (const e of roster.liveActors) addEntityPower(engine, ratings, e);
+  // A capturable waystation can be a passive resource in a content pack.
+  for (const e of roster.mapObjectives) {
+    if (roster.isStaticResource(e)) addEntityPower(engine, ratings, e);
+  }
+  return computePowerRatings(engine, ratings);
+}
+
 /** Player and exploration contributions before scoring the living entities. */
 export function initialPowerRatings(engine: SimEngine): PowerRatings {
   const ratings = new Map<PlayerId, PlayerPowerBreakdown>();

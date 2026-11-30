@@ -1,4 +1,17 @@
-import type { CivAIProfile } from '@empire/contracts';
+import { SIM_TPS, type CivAIProfile } from '@empire/contracts';
+
+/** Endgame balance shared by the simulation and every AI personality (GDD §1.1). */
+export const ENDGAME_RULES = {
+  maxWeariness: 100, wearinessPerPopulation: 1, buildingLossWeariness: 4, townCenterLossWeariness: 20,
+  wearinessIntervalTicks: 10 * SIM_TPS, pressureWeariness: 1, peaceRecovery: 1,
+  gatherPenaltyThreshold: 60, wearyGatherPct: 90,
+  offerDurationTicks: 30 * SIM_TPS, peaceTruceTicks: 8 * 60 * SIM_TPS,
+  peaceTributeGoldPct: 25, peaceTributeGoldCap: 200, vassalTaxPct: 15,
+  peacePowerPct: 45, peaceWeariness: 60, vassalPowerPct: 30, vassalWeariness: 75, surrenderWeariness: 90,
+  playerOfferBonusPct: 10, independencePowerPct: 125, independenceWeariness: 60,
+  sectorTiles: 8, campaignRetreatLossPct: 35,
+  personalityEasePct: { guardian: 0, balancer: 0, mercantile: 10, opportunist: 5, vengeful: -10, ambitious: -5 },
+} as const;
 
 /** Preferences for advanced AI. Keys refer to this pack's civilizations. */
 export const CIV_AI_PROFILES: Record<string, CivAIProfile> = {

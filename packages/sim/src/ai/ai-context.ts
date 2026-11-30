@@ -162,7 +162,8 @@ export interface AIFrame {
   modifierTargets?: (modifier: StatModifier) => readonly string[];
   researched: ReadonlySet<string>;
   prosperityTiers?: readonly ProsperityTierDef[];
-  safeLeg: (from: Vec2i, to: Vec2i) => boolean;
+  knownStronghold?: VisibleEntityView;
+  safeLeg: (from: Vec2i, to: Vec2i, breachTargetId?: number) => boolean;
   harvestJob?: (workerId: number) => ResourceType | undefined;
   harvestNode?: (workerId: number) => number | undefined;
   placeLandmark?: (def: EntityDef) => { landmarkTile: Vec2i; builderIds: number[] } | undefined;

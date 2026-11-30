@@ -24,6 +24,107 @@ export function isHostile(a: SimPlayerState, b: SimPlayerState): boolean {
   return getStance(a, b.playerId) === 'enemy';
 }
 
+export function sovereign(engine: SimEngine, player: SimPlayerState): SimPlayerState {
+  while (player.overlordId !== undefined) {
+    const lord = engine.players.get(player.overlordId);
+    if (!lord || lord.defeated) break;
+    player = lord;
+  }
+  return player;
+}
+
+export function hasTermsTruce(player: SimPlayerState, target: PlayerId, tick: number): boolean {
+  return (player.truces?.get(target) ?? 0) > tick;
+}
+
+function realm(engine: SimEngine, ruler: SimPlayerState): SimPlayerState[] {
+  return [...engine.players.values()].filter(p => !p.defeated && sovereign(engine, p) === ruler)
+    .sort((a, b) => a.playerId - b.playerId);
+}
+
+function setStance(state: EngineState, tick: number, from: SimPlayerState, to: SimPlayerState,
+  stance: DiplomaticStance, changed: Set<PlayerId>): void {
+  if (getStance(from, to.playerId) === stance) return;
+  from.diplomacy!.set(to.playerId, stance);
+  changed.add(from.playerId);
+  changed.add(to.playerId);
+  state.pendingEvents.push({ type: 'diplomacy_changed', tick, playerId: from.playerId, targetPlayerId: to.playerId, stance });
+}
+
+function refreshRelations(engine: SimEngine, changed: Set<PlayerId>): void {
+  if (!changed.size) return;
+  const { roster } = engine.entities;
+  const gates = new Map<PlayerId, Set<number>>();
+  for (const gate of roster.tradeRepairGates) {
+    if (!roster.isGate(gate) || !changed.has(gate.ownerId)) continue;
+    const owner = engine.players.get(gate.ownerId)!;
+    let teams = gates.get(gate.ownerId);
+    if (!teams) gates.set(gate.ownerId, teams = allowedGateTeams(engine, owner));
+    syncGateAccess(engine, gate, owner, teams);
+  }
+  engine.fog.update(roster.sightSources, engine.players, engine.registry);
+}
+
+function protectTruce(a: SimPlayerState, b: SimPlayerState, expires: number): void {
+  (a.truces ??= new Map()).set(b.playerId, expires);
+  (b.truces ??= new Map()).set(a.playerId, expires);
+}
+
+/** Both the issuing country and the target can represent a whole realm. */
+export function setRealmStance(engine: SimEngine, state: EngineState, from: SimPlayerState, to: SimPlayerState,
+  stance: DiplomaticStance, mutual = false, truceUntil = 0): void {
+  const ruler = sovereign(engine, from), other = sovereign(engine, to);
+  if (ruler === other) return;
+  const senders = realm(engine, ruler), recipients = realm(engine, other);
+  const changed = new Set<PlayerId>();
+  for (const a of senders) for (const b of recipients) {
+    if (stance === 'enemy' && hasTermsTruce(a, b.playerId, engine.tick)) return;
+  }
+  for (const a of senders) for (const b of recipients) {
+    setStance(state, engine.tick, a, b, stance, changed);
+    if (mutual) setStance(state, engine.tick, b, a, stance, changed);
+    if (truceUntil) protectTruce(a, b, truceUntil);
+  }
+  refreshRelations(engine, changed);
+}
+
+export function swearFealty(engine: SimEngine, state: EngineState, subject: SimPlayerState, lord: SimPlayerState): void {
+  subject.overlordId = lord.playerId;
+  subject.vassalTaxRemainders = undefined;
+  const members = realm(engine, lord), changed = new Set<PlayerId>();
+  for (const a of members) for (const b of members) {
+    setStance(state, engine.tick, a, b, 'ally', changed);
+    a.truces?.delete(b.playerId);
+  }
+  // Preserve any peace guarantees either realm gave before the oath.
+  const rulers = [...engine.players.values()].filter(p => p !== lord && !p.defeated && p.overlordId === undefined)
+    .sort((a, b) => a.playerId - b.playerId);
+  for (const other of rulers) {
+    const outsiders = realm(engine, other);
+    let until = 0;
+    for (const a of members) for (const b of outsiders) until = Math.max(until, a.truces?.get(b.playerId) ?? 0);
+    const protectedPeace = until > engine.tick;
+    const outward = protectedPeace ? 'neutral' : getStance(lord, other.playerId);
+    const inward = protectedPeace ? 'neutral' : getStance(other, lord.playerId);
+    for (const a of members) for (const b of outsiders) {
+      setStance(state, engine.tick, a, b, outward, changed);
+      setStance(state, engine.tick, b, a, inward, changed);
+      if (protectedPeace) protectTruce(a, b, until);
+    }
+  }
+  refreshRelations(engine, changed);
+}
+
+export function releaseVassal(engine: SimEngine, state: EngineState, subject: SimPlayerState,
+  lord: SimPlayerState, stance: 'enemy' | 'neutral'): void {
+  subject.overlordId = undefined;
+  subject.vassalTaxRemainders = undefined;
+  if (stance === 'enemy') state.pendingEvents.push({
+    type: 'vassal_rebelled', tick: engine.tick, vassalId: subject.playerId, overlordId: lord.playerId,
+  });
+  setRealmStance(engine, state, subject, lord, stance, true);
+}
+
 export function allowedGateTeams(engine: SimEngine, owner: SimPlayerState): Set<number> {
   const allowed = new Set<number>();
   for (const player of engine.players.values()) if (!player.defeated) allowed.add(player.team);
@@ -117,25 +218,19 @@ export function executeDiplomacyCommand(engine: SimEngine, state: EngineState, p
   }
 
   const target = engine.players.get(cmd.targetPlayerId);
-  if (!target || target === player) return;
+  if (!target || target === player || target.defeated) return;
   if (cmd.type === 'set_diplomacy') {
-    if (state.diplomacyLocked || getStance(player, target.playerId) === cmd.stance) return;
-    player.diplomacy!.set(target.playerId, cmd.stance);
-    // Later commands in this same turn can already ask navigation for a gate crossing.
-    const { roster } = engine.entities;
-    const ownTeams = allowedGateTeams(engine, player), targetTeams = allowedGateTeams(engine, target);
-    for (const gate of roster.tradeRepairGates) {
-      if (!roster.isGate(gate)) continue;
-      if (gate.ownerId === player.playerId) syncGateAccess(engine, gate, player, ownTeams);
-      else if (gate.ownerId === target.playerId) syncGateAccess(engine, gate, target, targetTeams);
+    if (state.diplomacyLocked) return;
+    if (target.overlordId === player.playerId && cmd.stance === 'neutral') {
+      releaseVassal(engine, state, target, player, 'neutral');
+      return;
     }
-    state.pendingEvents.push({ type: 'diplomacy_changed', tick, playerId: player.playerId,
-      targetPlayerId: target.playerId, stance: cmd.stance });
-    engine.fog.update(engine.entities.values(), engine.players, engine.registry);
+    if (player.overlordId === undefined && getStance(player, target.playerId) !== cmd.stance)
+      setRealmStance(engine, state, player, target, cmd.stance);
     return;
   }
 
-  if (target.defeated || !Number.isSafeInteger(cmd.amount) || cmd.amount <= 0 || player.resources[cmd.resource] < cmd.amount) return;
+  if (!Number.isSafeInteger(cmd.amount) || cmd.amount <= 0 || player.resources[cmd.resource] < cmd.amount) return;
   const fee = marketFeePercent(engine, player);
   if (fee === undefined && !isMutualAlly(player, target)) return;
   const feeBasisPoints = discountedFeeBasisPoints(engine, player, fee ?? 30);
@@ -154,6 +249,10 @@ export function takeSnapshotEvents(engine: SimEngine, state: EngineState, viewer
   if (state.recentTributes.length) expireTributes(state, engine.tick);
   const events: SimEvent[] = [];
   for (const event of state.pendingEvents.splice(0)) {
+    if (event.type === 'terms_offered' && event.offer.toPlayerId !== viewer) {
+      if (state.termsOffers.has(event.offer.id)) state.pendingEvents.push(event);
+      continue;
+    }
     if (event.type !== 'map_flare') {
       events.push(event);
       continue;

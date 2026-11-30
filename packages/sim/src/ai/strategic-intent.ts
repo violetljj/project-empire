@@ -4,12 +4,14 @@ import type { AIFrame } from './ai-context.js';
 import type { FieldDirective } from './adaptive-campaign.js';
 import { spatialFor } from './ai-spatial.js';
 import { hostileVictoryCountdown, sacredInterception, victoryBuilding } from './multiplayer-targeting.js';
+import { canStorm } from './siege-support.js';
 import { sq } from './unit-micro.js';
 
 type Unit = VisibleEntityView;
 export interface StrategicOperation {
   intent: StrategicIntent;
   site?: Unit;
+  breachTarget?: Unit;
   fieldKind?: CampaignDirectiveKind;
   recall?: boolean;
   winter?: FieldDirective;
@@ -156,22 +158,28 @@ export class StrategicIntentPlanner {
     const { view, home, army } = frame, origin = home ?? army[0];
     const gold = view.resources.gold;
     const mobile = army.filter(u => u.hp * 2 >= u.maxHp && (frame.defs.get(u.defId)?.locomotion?.speedMilliPerTick ?? 0) >= 100).length;
-    const ready = army.filter(u => u.hp * 2 >= u.maxHp).length;
-    let best: { goal: OrdinaryGoal; score: number; reason: string; site?: Unit; owner?: number } = {
+    const fit = army.filter(u => u.hp * 2 >= u.maxHp), ready = fit.length;
+    let best: { goal: OrdinaryGoal; score: number; reason: string; site?: Unit; owner?: number; breachTarget?: Unit } = {
       goal: 'fortify_frontier', score: 30 + Math.max(0, 5 - ready) * 4,
       reason: '外线机会不足以承担出兵风险，留守集结点并持续侦察。',
     };
     const offer = (goal: OrdinaryGoal, value: number, reason: string, site?: Unit, owner?: number) => {
-      let score = value;
+      let score = value, breachTarget: Unit | undefined;
       if (site) {
-        if (!origin || !sees(site) || !frame.safeLeg(origin, site)) return;
+        if (!origin || (!sees(site) && site !== frame.knownStronghold)) return;
+        if (!frame.safeLeg(origin, site)) {
+          const def = frame.enemyDefs.get(site.defId);
+          if (goal !== 'imperial_push' || def?.kind !== 'building' || !def.combat?.weapons.length ||
+              !canStorm(frame, fit, site) || !frame.safeLeg(origin, site, site.id)) return;
+          breachTarget = site;
+        }
         const guards = soldiers(frame, site, 6500).length;
         if (guards >= Math.max(4, Math.ceil(ready * 3 / 4))) return;
         const distance = distMilli(origin.x, origin.y, site.x, site.y);
         score -= Math.min(30, Math.floor(distance / 2000)) + guards * (goal === 'raid_trade' ? 12 : 6);
       }
       if (score > best.score || (score === best.score && site && best.site && site.id < best.site.id))
-        best = { goal, score, reason, site, owner };
+        best = { goal, score, reason, site, owner, breachTarget };
     };
     if (gold < 180) {
       const urgency = 55 + Math.floor((180 - gold) / 3);
@@ -183,7 +191,9 @@ export class StrategicIntentPlanner {
           '国库仅余' + gold + '金，掩护已侦察的矿区开采。', mine);
       }
     }
-    for (const site of [...(view.visibleObjectives ?? []), ...view.visibleEnemies]) {
+    const sites = [...(view.visibleObjectives ?? []), ...view.visibleEnemies];
+    if (frame.knownStronghold && !view.visibleEnemies.some(e => e.id === frame.knownStronghold!.id)) sites.push(frame.knownStronghold);
+    for (const site of sites) {
       const def = frame.enemyDefs.get(site.defId);
       if (!def) continue;
       const owner = site.waystationOwnerId ?? site.sacredOwnerId ?? site.ownerId;
@@ -206,6 +216,6 @@ export class StrategicIntentPlanner {
     const { goal, site, owner, reason } = best;
     return { ...operation(frame, goal, headlines[goal], reason, '若目标区被重兵封锁或主城告急，收兵回防。',
       site ?? (goal === 'fortify_frontier' ? home : undefined), owner),
-      site, fieldKind: site && goal !== 'fortify_frontier' ? fieldOrders[goal] : undefined };
+      site, breachTarget: best.breachTarget, fieldKind: site && goal !== 'fortify_frontier' ? fieldOrders[goal] : undefined };
   }
 }

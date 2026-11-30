@@ -6,7 +6,8 @@ import { buildingAttackPath } from '../nav/building-approach.js';
 import { lineFacing } from '../nav/line-deploy.js';
 import { applyAgeBranch, enactEdict, useAbility } from '../systems/abilities-edicts.js';
 import { constructionPower, paidBuildCost, rememberBuildPayment, researchCost } from '../systems/civ-hooks.js';
-import { executeDiplomacyCommand, getStance } from '../systems/diplomacy.js';
+import { executeDiplomacyCommand, getStance, hasTermsTruce } from '../systems/diplomacy.js';
+import { executeTermsCommand } from '../systems/terms.js';
 import { assignGatherTarget, canDeliverResource, canGatherResource, isWithinInteractReach } from '../systems/economy.js';
 import { executeDepthCommand, hasExclusiveResearchConflict, hasPendingAge, landmarkForSite } from '../systems/m10a-depth.js';
 import { assignMonkOrder } from '../systems/relic-monk.js';
@@ -91,9 +92,11 @@ export function executeCommand(engine: SimEngine, state: EngineState, cmd: SimCo
     if (!target) return;
     cmd = { ...cmd, target };
   }
-  if (cmd.type === 'attack_target' && state.treatyRemainingTicks > 0) {
+  if (cmd.type === 'attack_target') {
     const target = engine.entities.get(cmd.targetEntityId);
-    if (target && isTreatyProtected(engine.players, state.treatyRemainingTicks, cmd.playerId, target.ownerId)) return;
+    const issuer = engine.players.get(cmd.playerId);
+    if (target && issuer && (hasTermsTruce(issuer, target.ownerId, engine.tick) ||
+        isTreatyProtected(engine.players, state.treatyRemainingTicks, cmd.playerId, target.ownerId))) return;
   }
   if (cmd.queued && (cmd.type === 'move' || cmd.type === 'attack_move' || cmd.type === 'attack_target' ||
       cmd.type === 'gather' || cmd.type === 'repair')) {
@@ -169,6 +172,9 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
       break;
     }
 
+    case 'propose_terms': case 'respond_terms': case 'declare_independence':
+      executeTermsCommand(engine, state, player, cmd);
+      break;
     case 'set_diplomacy':
     case 'tribute':
     case 'map_flare':
@@ -301,7 +307,8 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
     case 'attack_target': {
       const target = engine.entities.get(cmd.targetEntityId);
       if (!target || target.action === 'dead' || isInsideGarrison(target)) return;
-      if (isTreatyProtected(engine.players, state.treatyRemainingTicks, cmd.playerId, target.ownerId) ||
+      if (hasTermsTruce(player, target.ownerId, engine.tick) ||
+          isTreatyProtected(engine.players, state.treatyRemainingTicks, cmd.playerId, target.ownerId) ||
           (target.stealthed && !isEntityVisible(engine, player, target))) return;
       const prey = engine.getDefForEntity(target).wildlifeBehavior !== undefined;
       if (prey && (target.resourceFelled || target.hp <= 0)) return;

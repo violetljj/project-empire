@@ -12,6 +12,7 @@ import type { MovementContext } from '../systems/movement.js';
 import { stepRelicMonkSystem } from '../systems/relic-monk.js';
 import { noteShelterHit, stepAutoShelter, stepTradeAndGatesSystem } from '../systems/trade-civic.js';
 import { stepVictorySystem } from '../systems/victory.js';
+import { recordWarLoss, stepWarWeariness } from '../systems/war-weariness.js';
 import { WildlifeSystem } from '../systems/wildlife.js';
 import { createStealthQuery, stepTurretUpgrades } from '../systems/tactics-m10b.js';
 import type { EngineState } from './engine-state.js';
@@ -65,10 +66,16 @@ export class TickPipeline {
       onKill: (ownerId, victim, frame) => {
         onCivKill(engine, state.pendingEvents, ownerId, victim, frame);
         const victor = players.get(ownerId), defender = players.get(victim.ownerId);
-        if (!victor || !defender) return;
+        if (!defender) return;
+        const def = engine.getDefForEntity(victim);
+        recordWarLoss(defender, def);
+        if (!victor) return;
+        if (ownerId !== victim.ownerId && (def.kind === 'unit' || def.kind === 'building')) {
+          defender.lastHostileKillerId = ownerId;
+          if (state.victoryMode === 'regicide' && def.kind === 'unit') state.regicideKills.set(victim.id, ownerId);
+        }
         const hostile = isHostile(victor, defender);
         if (!hostile && !state.analytics) return;
-        const def = engine.getDefForEntity(victim);
         state.analytics?.observeKill(engine, victor, victim, def, hostile);
         if (!hostile) return;
         state.analytics?.recordKill(ownerId, victim, def);
@@ -127,7 +134,9 @@ export class TickPipeline {
       engine.fog.update(engine.entities.roster.sightSources, engine.players, engine.registry);
     }
     stepAutoShelter(engine, state);
+    stepWarWeariness(engine);
     if (!state.gameOver) stepVictorySystem(engine, state);
+    state.regicideKills.clear();
     stepAbilityEdictTimers(engine);
     if (state.treatyRemainingTicks > 0) stepTreaty(engine, state);
     state.analytics?.observeTick(engine, state.pendingEvents);

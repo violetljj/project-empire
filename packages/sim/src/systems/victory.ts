@@ -1,10 +1,10 @@
-import type { PlayerId } from '@empire/contracts';
+import type { PlayerId, SimEvent } from '@empire/contracts';
 import { milliToTile } from '@empire/math';
 import type { SimEngine } from '../engine.js';
 import type { EngineState } from '../engine/engine-state.js';
 import { killEntity, recomputePopulations } from '../engine/entity-lifecycle.js';
 import type { SimEntity, SimPlayerState } from '../types.js';
-import { isMutualAlly } from './diplomacy.js';
+import { isMutualAlly, sovereign } from './diplomacy.js';
 import { stepSacredSites } from './influence.js';
 
 export function startRegicide(engine: SimEngine, state: EngineState): void {
@@ -45,7 +45,7 @@ class VictoryFrame {
   readonly survivors: SimPlayerState[] = [];
   readonly sites: SimEntity[] = [];
   readonly missingForces = new Set<PlayerId>();
-  readonly fallen = new Set<PlayerId>();
+  readonly fallen = new Map<PlayerId, PlayerId | undefined>();
   readonly wonders = new Set<PlayerId>();
   readonly relicOwners = new Set<PlayerId>();
   readonly sacredOwners = new Set<PlayerId | undefined>();
@@ -55,7 +55,22 @@ class VictoryFrame {
 const frames = new WeakMap<SimEngine, VictoryFrame>();
 const alive = (e: SimEntity) => e.action !== 'dead' && e.hp > 0;
 
-function removeDefeatedAssets(engine: SimEngine, state: EngineState): void {
+export function defeatPlayer(engine: SimEngine, state: EngineState, player: SimPlayerState,
+  reason: Extract<SimEvent, { type: 'player_defeated' }>['reason'], byPlayerId?: PlayerId): void {
+  if (player.defeated) return;
+  player.defeated = true;
+  for (const subject of engine.players.values()) {
+    if (subject.overlordId !== player.playerId) continue;
+    subject.overlordId = player.overlordId;
+    subject.vassalTaxRemainders = undefined;
+  }
+  player.overlordId = undefined;
+  player.vassalTaxRemainders = undefined;
+  state.pendingEvents.push({ type: 'player_defeated', tick: engine.tick, playerId: player.playerId,
+    reason, ...(byPlayerId !== undefined && { byPlayerId }) });
+}
+
+export function removeDefeatedAssets(engine: SimEngine, state: EngineState): void {
   // The historical roster stays in ID order as killEntity releases passengers and drops relics.
   for (const entity of engine.entities.roster.actors) {
     if (entity.action === 'dead' || !engine.players.get(entity.ownerId)?.defeated) continue;
@@ -88,7 +103,7 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   }
   fallen.clear();
   if (king) for (const royal of roster.actorsOfDefinition(king.id)) {
-    if (!alive(royal)) fallen.add(royal.ownerId);
+    if (!alive(royal)) fallen.set(royal.ownerId, state.regicideKills.get(royal.id));
   }
   let kingJustLost = false;
   let eliminated = false;
@@ -98,7 +113,8 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
     if (fallen.has(p.playerId) || missingForces.has(p.playerId)) {
       kingJustLost ||= fallen.has(p.playerId);
       eliminated = true;
-      p.defeated = true;
+      defeatPlayer(engine, state, p, fallen.has(p.playerId) ? 'regicide' : 'conquest',
+        fallen.get(p.playerId) ?? p.lastHostileKillerId);
     } else survivors[livingPlayers++] = p;
   }
   survivors.length = livingPlayers;
@@ -111,7 +127,7 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   // A single-seat sandbox has no opponents to conquer.
   if (players.length > 1 && survivors.length && allied(survivors)) {
     state.victoryCountdown = undefined;
-    gameOver(engine, state, survivors[0]!.team, kingJustLost ? 'regicide' : 'conquest');
+    gameOver(engine, state, sovereign(engine, survivors[0]!).team, kingJustLost ? 'regicide' : 'conquest');
     return;
   }
   if (!standard) return;
@@ -158,12 +174,13 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
     (current.kind === 'relics' && relicLeader && holders.every(p => isMutualAlly(incumbent, p))) ||
     (current.kind === 'sacred_sites' && sacredLeader && sacredHolders.every(p => isMutualAlly(incumbent, p)))
   )) {
+    current.ownerTeam = sovereign(engine, incumbent).team;
     current.remainingTicks--;
     if (current.remainingTicks === 0) {
-      // winnerTeam names the leader's starting team; the player flags also identify cross-team allies.
       const winners = current.kind === 'relics' ? holders : current.kind === 'sacred_sites' ? sacredHolders : [incumbent];
       for (const player of survivors) {
-        if (!winners.every(winner => isMutualAlly(winner, player))) player.defeated = true;
+        if (!winners.every(winner => isMutualAlly(winner, player)))
+          defeatPlayer(engine, state, player, 'countdown', incumbent.playerId);
       }
       removeDefeatedAssets(engine, state);
       gameOver(engine, state, current.ownerTeam, current.kind);
@@ -181,7 +198,7 @@ export function stepVictorySystem(engine: SimEngine, state: EngineState): void {
   const kind = wonderOwner ? 'wonder' : relicLeader ? 'relics' : 'sacred_sites';
   const totalTicks = wonderOwner ? 6000 : relicLeader ? 4000 : 4800;
   state.victoryCountdown = {
-    kind, ownerPlayerId: owner.playerId, ownerTeam: owner.team, totalTicks, remainingTicks: totalTicks,
+    kind, ownerPlayerId: owner.playerId, ownerTeam: sovereign(engine, owner).team, totalTicks, remainingTicks: totalTicks,
   };
   state.pendingEvents.push({
     type: 'victory_countdown_started', tick: engine.tick, kind, ownerPlayerId: owner.playerId, totalTicks,

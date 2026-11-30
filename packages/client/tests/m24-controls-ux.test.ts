@@ -50,6 +50,7 @@ class Control extends EventTarget {
   close() { this.open = false; }
   setAttribute(k: string, v: string) { this.attrs.set(k, v); }
   getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+  hasAttribute(k: string) { return this.attrs.has(k) || (k.startsWith('data-') && this.matches(`[${k}]`)); }
   removeAttribute(k: string) { this.attrs.delete(k); }
   get innerHTML() { return this.markup; }
   set innerHTML(html: string) { this.markup = html; this.replaceChildren(); this.insertAdjacentHTML('beforeend', html); }

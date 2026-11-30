@@ -25,26 +25,13 @@ import { currentInfluenceBonuses } from '../systems/influence.js';
 import { hashProductionPayment } from '../systems/production.js';
 import { effectiveMarketPrices, hashAutoShelter } from '../systems/trade-civic.js';
 import { createStealthQuery, hashTacticsEntity, tacticsObservation } from '../systems/tactics-m10b.js';
-import { bindStrategicIntent, type SimEntity, type SimPlayerState } from '../types.js';
+import type { SimEntity, SimPlayerState } from '../types.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
 import type { EngineState } from './engine-state.js';
 import { resolveQueuedWaypoint } from './order-queue.js';
 import { addEntityPower, computePowerRatings, initialPowerRatings } from './power-rating.js';
-import { getPlayerView as observePlayer } from './player-view.js';
-
-export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId) {
-  const view = observePlayer(engine, state, playerId);
-  const controller = engine.aiControllers.get(playerId);
-  if (controller) {
-    const tick = engine.tick;
-    bindStrategicIntent(view, intent => {
-      if (engine.tick === tick && engine.aiControllers.get(playerId) === controller) {
-        engine.players.get(playerId)!.strategicIntent = { ...intent };
-      }
-    });
-  }
-  return view;
-}
+export { getPlayerView } from './player-view.js';
+import { hashEndgame, incomingTerms } from './endgame-state.js';
 
 export function computeStateHash(engine: SimEngine, state: EngineState, visit?: (entity: SimEntity) => void,
   fast?: RenderStateHasher): number {
@@ -54,6 +41,7 @@ export function computeStateHash(engine: SimEngine, state: EngineState, visit?: 
   h.writeInt(state.nextProjectileSeq);
   h.writeString(state.victoryMode);
   h.writeInt(state.diplomacyLocked ? 1 : 0);
+  hashEndgame(h, state, engine.players);
   h.writeInt(state.gameOver ? 1 : 0);
   h.writeInt(state.marketPrices.food);
   h.writeInt(state.marketPrices.wood);
@@ -718,6 +706,9 @@ export function finishRenderFrame(frame: RenderFrame, entities: EntityRenderStat
     researchedTechIds: Array.from(p.researchedTechIds),
     score: p.score,
     powerRating: powerRatings.get(p.playerId)!,
+    warWeariness: p.warWeariness ?? 0,
+    overlordId: p.overlordId,
+    ...(p.playerId === viewerPlayerId && { incomingOffers: incomingTerms(state, viewerPlayerId) }),
     defeated: p.defeated,
     diplomacy: Object.fromEntries(p.diplomacy ?? []),
     autoReseedFarms: p.autoReseedFarms ?? false,

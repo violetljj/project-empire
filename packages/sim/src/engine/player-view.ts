@@ -10,8 +10,12 @@ import { visibleAttackers } from '../systems/combat.js';
 import { alliedFlares, getStance, isHostile, isMutualAlly, receivedTributes } from '../systems/diplomacy.js';
 import { createStealthQuery, tacticsObservation } from '../systems/tactics-m10b.js';
 import { isInsideGarrison } from '../systems/wall-battlements.js';
-import type { SimEntity, SimPlayerView } from '../types.js';
+import { bindStrategicIntent, type SimEntity, type SimPlayerView } from '../types.js';
 import type { EngineState } from './engine-state.js';
+import { publicPowerRatings } from './power-rating.js';
+import { incomingTerms, overlordTheatre } from './endgame-state.js';
+
+type ObservedPlayer = SimPlayerView & DiplomacyObservation & WinterObservation & CampaignObservation;
 
 function observed(e: SimEntity, remembered = false): VisibleEntityView {
   return {
@@ -248,7 +252,8 @@ export function campaignArmyCount(engine: SimEngine, playerId: PlayerId): number
   return count;
 }
 
-export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId): SimPlayerView & DiplomacyObservation & WinterObservation & CampaignObservation {
+export function getPlayerView(engine: SimEngine, state: EngineState, playerId: PlayerId,
+  ratings = publicPowerRatings(engine)): ObservedPlayer {
   const player = engine.players.get(playerId);
   if (!player) throw new Error(`Unknown playerId: ${playerId}`);
   const fogGrid = engine.fog.getPlayerGrid(playerId);
@@ -338,12 +343,13 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     .map(other => ({
       playerId: other.playerId, civId: other.civId, team: other.team, age: other.age,
       score: other.score, defeated: other.defeated,
+      power: ratings.get(other.playerId)!.total, warWeariness: other.warWeariness ?? 0, overlordId: other.overlordId,
       ourStance: getStance(player, other.playerId), theirStance: getStance(other, playerId),
     }));
-  const openDiplomacy = !state.diplomacyLocked && otherPlayers.length >= 2;
-  const receipts = state.recentTributes.length || openDiplomacy ? receivedTributes(state, engine.tick, playerId) : undefined;
+  const offers = incomingTerms(state, playerId);
+  const humanOffererIds = new Set(offers.filter(o => state.humanTermsOfferIds.has(o.id)).map(o => o.fromPlayerId));
 
-  return {
+  const view: ObservedPlayer = {
     tick: engine.tick,
     playerId,
     playerTeam: player.team,
@@ -377,10 +383,12 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     militaryDelegated: player.isAI || (!!player.autopilotEnabled && player.autopilotMode !== 'economy'),
     diplomacyLocked: state.diplomacyLocked,
     otherPlayers,
-    ...((receipts?.size || openDiplomacy) && {
-      [diplomacyObservations]: { ownScore: player.score, visibleAttackers: visibleAttackers(player, engine.tick),
-        receivedTributeByPlayer: receipts },
-    }),
+    [diplomacyObservations]: {
+      ownPower: ratings.get(playerId)?.total ?? 0, warWeariness: player.warWeariness ?? 0, overlordId: player.overlordId,
+      incomingOffers: offers, humanOffererIds, overlordCampaign: overlordTheatre(engine, player),
+      visibleAttackers: visibleAttackers(player, engine.tick),
+      receivedTributeByPlayer: state.recentTributes.length ? receivedTributes(state, engine.tick, playerId) : undefined,
+    },
     alliedPlayerIds: [...engine.players.values()]
       .filter(other => other.playerId !== playerId && !other.defeated && isMutualAlly(player, other))
       .map(other => other.playerId)
@@ -398,4 +406,12 @@ export function getPlayerView(engine: SimEngine, state: EngineState, playerId: P
     ...(state.replayRules.startingAge ? { startingAge: state.replayRules.startingAge } : {}),
     ...(state.replayRules.startingResourcesMode ? { startingResourcesMode: state.replayRules.startingResourcesMode } : {}),
   };
+  const controller = engine.aiControllers.get(playerId);
+  if (controller) {
+    const tick = engine.tick;
+    bindStrategicIntent(view, intent => {
+      if (engine.tick === tick && engine.aiControllers.get(playerId) === controller) player.strategicIntent = { ...intent };
+    });
+  }
+  return view;
 }
