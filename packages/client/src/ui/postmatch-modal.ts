@@ -17,6 +17,7 @@ type Tab = keyof typeof TABS;
 const CHRONICLE_LABELS: Record<ChronicleEntry['kind'], string> = {
   age: '时代晋升', diplomacy: '外交', tribute: '进贡', battle: '战役', raid: '商道劫掠',
   landmark: '城防陷落', wonder: '胜利倒计时', defeat: '势力灭亡', season: '季节', edict: '敕令',
+  capitulation: '称臣议和', independence: '藩属自立',
 };
 const ECONOMY_COLUMNS = [['food', '食物'], ['wood', '木材'], ['gold', '黄金'], ['stone', '石料']] as const;
 

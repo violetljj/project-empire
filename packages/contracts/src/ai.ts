@@ -63,6 +63,12 @@ export interface RivalDiplomacyView {
   defeated: boolean;
   ourStance: DiplomaticStance;
   theirStance: DiplomaticStance;
+  /** Public 国力 total (the scoreboard figure); endgame terms compare this, not raw score. */
+  power?: number;
+  /** Public war weariness 0–100. */
+  warWeariness?: number;
+  /** Their overlord, if they are a sworn vassal. */
+  overlordId?: PlayerId;
 }
 
 /**
