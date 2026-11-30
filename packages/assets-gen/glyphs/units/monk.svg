@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 僧侣 · bare tonsured head, the cowl lying as a carved U collar; a processional cross at right. -->
+  <defs><mask id="u"><rect width="48" height="48" fill="#fff"/><path d="M12 26.5c2 5 4.6 7.5 7 7.5s5-2.5 7-7.5" fill="none" stroke="#000" stroke-width="2"/></mask></defs>
+  <circle cx="19" cy="16.5" r="5.5"/>
+  <g mask="url(#u)"><path d="M4 43c0-10.4 6.6-17.5 15-17.5S34 32.6 34 43z"/></g>
+  <path d="M36 4h2.5v39H36zM32 8.5h10.5V11H32z"/>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 石料 · a faceted block of quarried stone; three carved facet lines meet at one point. -->
+  <defs><mask id="s"><rect width="48" height="48" fill="#fff"/><path d="M19 12 25 25 42 20M25 25 20 43" fill="none" stroke="#000" stroke-width="2"/></mask></defs>
+  <path mask="url(#s)" d="M5 39 9 24l10-12 13-2 10 10 3 18-6 5H10z"/>
+</svg>

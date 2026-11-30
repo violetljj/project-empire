@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 食物 · an upright wheat ear (three kernel pairs) with one leaf off the stalk, sized for the 16px top bar. -->
+  <ellipse cx="24" cy="8" rx="2.7" ry="4.4"/><ellipse cx="20.1" cy="14.4" rx="2.7" ry="4.4" transform="rotate(-30 20.1 14.4)"/><ellipse cx="27.9" cy="14.4" rx="2.7" ry="4.4" transform="rotate(30 27.9 14.4)"/><ellipse cx="20.1" cy="20.8" rx="2.7" ry="4.4" transform="rotate(-30 20.1 20.8)"/><ellipse cx="27.9" cy="20.8" rx="2.7" ry="4.4" transform="rotate(30 27.9 20.8)"/><ellipse cx="20.1" cy="27.2" rx="2.7" ry="4.4" transform="rotate(-30 20.1 27.2)"/><ellipse cx="27.9" cy="27.2" rx="2.7" ry="4.4" transform="rotate(30 27.9 27.2)"/><path d="M22.75 11h2.5V43h-2.5z"/><path d="M24 30.5c5-3.5 10-4 13-3-1.5 4-6 7-13 6.5z"/>
+</svg>

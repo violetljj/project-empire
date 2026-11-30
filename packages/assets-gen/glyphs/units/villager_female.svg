@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 村妇 · the villager bust under a headscarf; face set in a carved opening, V collar as on the villager. -->
+  <path fill-rule="evenodd" d="M15 23.5V16a9 9 0 0 1 18 0v7.5zm9-12a5 6 0 1 0 0 12 5 6 0 1 0 0-12z"/>
+  <ellipse cx="24" cy="17.5" rx="3" ry="4"/>
+  <path fill-rule="evenodd" d="M8.5 43c0-10.4 6.6-17.5 15.5-17.5S39.5 32.6 39.5 43zm11.3-17.1L24 32l4.2-6.1z"/>
+</svg>

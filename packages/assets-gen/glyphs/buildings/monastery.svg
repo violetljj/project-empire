@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 修道院 · steep gabled church front crowned by a cross, rose window over an arched door, low aisles. -->
+  <path d="M22.75 3h2.5v8h-2.5zM20.5 5h7v2.5h-7z"/>
+  <path d="M12.5 22 24 9.5 35.5 22z"/>
+  <path fill-rule="evenodd" d="M13 24.5h22V43H13zm11 1.5a2.75 2.75 0 1 0 0 5.5 2.75 2.75 0 0 0 0-5.5zM20.5 43v-6.5a3.5 3.5 0 0 1 7 0V43z"/>
+  <path d="M3 28 10.5 22.5V28zM45 28l-7.5-5.5V28zM4.5 30h6v13h-6zM37.5 30h6v13h-6z"/>
+</svg>

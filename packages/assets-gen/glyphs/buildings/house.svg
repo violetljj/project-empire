@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 民居 · gable roof, chimney, one door, two windows. Roof and wall split by a 3-unit seam. -->
+  <path d="M31 6.5h4.5v8.6L31 11.5z"/>
+  <path fill-rule="evenodd" d="M24 5 44.5 22.5h-41zm0 9.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z"/>
+  <path fill-rule="evenodd" d="M8 25.5h32V43H8zm4 4v5.2h5.2v-5.2zm18.8 0v5.2H36v-5.2zM20.4 43v-8.2a3.6 3.6 0 0 1 7.2 0V43z"/>
+</svg>

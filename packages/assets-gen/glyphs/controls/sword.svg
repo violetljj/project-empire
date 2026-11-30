@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 剑 · an arming sword at 45°, point up-right, with a carved fuller. -->
+  <g transform="rotate(45 24 24)"><path fill-rule="evenodd" d="M21 30V8l3-5 3 5v22zm2-20v18h2V10z"/><path d="M15 30h18v3.5H15zM22.5 33.5h3V39h-3z"/><circle cx="24" cy="41.5" r="3"/></g>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 贸易车 · side view: two rounded bales on a cart bed over a great spoked wheel, shafts reaching left. -->
+  <rect x="13" y="9" width="12" height="11" rx="3"/><rect x="27" y="7" width="14" height="13" rx="3"/>
+  <path d="M10 22h34v4H10zM3 27.5 10 22.5v3.2L3 30.5z"/>
+  <path fill-rule="evenodd" d="M27 27.5a7.75 7.75 0 1 1 0 15.5 7.75 7.75 0 0 1 0-15.5zm0 2.5a5.25 5.25 0 1 0 0 10.5 5.25 5.25 0 0 0 0-10.5z"/><g transform="translate(27 35.25)"><path d="M-1 -6.25h2v12.5h-2z" transform="rotate(0)"/><path d="M-1 -6.25h2v12.5h-2z" transform="rotate(60)"/><path d="M-1 -6.25h2v12.5h-2z" transform="rotate(-60)"/><circle r="2"/></g>
+</svg>

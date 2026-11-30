@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 攻城工坊 · a steep timber shop with a wide work door; a great six-spoked wheel leans at the right. -->
+  <path d="M2.5 22 15.5 9l13 13z"/>
+  <path fill-rule="evenodd" d="M4.5 25h22v18h-22zm5 5v13h12V30z"/>
+  <path fill-rule="evenodd" d="M37 26a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zm0 2.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/>
+  <g transform="translate(37 34.5)"><path d="M-1 -6.5h2v13h-2z"/><path d="M-1 -6.5h2v13h-2z" transform="rotate(60)"/><path d="M-1 -6.5h2v13h-2z" transform="rotate(-60)"/><circle r="2.5"/></g>
+</svg>

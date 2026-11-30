@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 木栅门 · two tall stake towers flank a round-headed two-leaf gate under a lintel beam. -->
+  <path d="M3 12 5.75 5 8.5 12v31H3zM10.5 12l2.75-7L16 12v31h-5.5zM32 12l2.75-7 2.75 7v31H32zM39.5 12l2.75-7L45 12v31h-5.5z"/>
+  <path d="M16 15h16v3H16z"/>
+  <path d="M18 43V26a6 6 0 0 1 5-5.9V43zM30 43V26a6 6 0 0 0-5-5.9V43z"/>
+</svg>

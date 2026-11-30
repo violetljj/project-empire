@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 骑射手 · a horse head in profile with a recurve bow held upright behind it (bowstring in the second tone). -->
+  <g transform="translate(2.5 0)"><mask id="e2.5"><rect width="48" height="48" fill="#fff"/><g fill="#000"><circle cx="28" cy="16.5" r="1.6"/><path d="M21 14c-3 6-4 16-4 29" fill="none" stroke="#000" stroke-width="2"/></g></mask><path mask="url(#e2.5)" d="M12 43C12 30 14 19 19 12l1.5-7 3 5.5c3.5 1 7 2.3 9.5 4.5l8 8.5c1.5 1.5 1.5 5-1 6.5h-5c-1 0-1.5-.5-2-1.2-2 1.7-4.5 2.2-6.5 2.2 0 4.5 1 8.5 2.5 12z"/></g>
+  <g transform="translate(-1.5 0)"><path fill-opacity=".58" d="M11 6h2v32h-2z"/>
+  <path d="M13 6C3 10.5 2.5 17 7 20.5 2.5 24 3 33.5 13 38v-2.6C6.5 31.5 6 25.5 9.8 22.2v-3.4C6 16 6.5 11.5 13 8.6z"/></g>
+</svg>

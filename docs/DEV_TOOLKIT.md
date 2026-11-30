@@ -42,6 +42,12 @@ pnpm qa:visual
 pnpm qa:visual --extra-scenarios civ_parade,slope_march
 pnpm qa:visual --only main,siege_battle           # 仅检查 1280×800 主界面和攻城战
 pnpm qa:visual --only main,villager --no-overview # 保留逐场 PNG 与报告，跳过拼图
+
+# 4. HUD 图标审片（需 pnpm dev）：按游戏内方式渲染蒙版图标（19–56px · 暗影/亮地形/选中态），与 Glyph v2 样板并排
+node tools/icon-review/cli.mjs --set buildings                 # 输出 tools/icon-review/out/buildings.png
+node tools/icon-review/cli.mjs --set units --names villager,archer,knight
+node tools/icon-review/cli.mjs --pilot --names town_center,knight   # 与 6 件样板逐尺寸对照
+node packages/assets-gen/export-glyphs.mjs                     # glyphs/*.svg → ui/generated 128px + hud 160px 白色蒙版
 ```
 
 #### 城堡攻防实机快验

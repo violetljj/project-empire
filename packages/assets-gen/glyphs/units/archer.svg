@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 弓手 · the villager bust shifted left under a rounded cowl that runs into the cloak; an oval face sits in a
+       carved opening. Longbow on the right, limb in full ink, bowstring in the second tone. -->
+  <path fill-rule="evenodd" d="M9 27C9 15.5 12.5 9 18 6.5 23.5 9 27 15.5 27 27zm9-13.5a5 6 0 1 0 0 12 5 6 0 1 0 0-12z"/>
+  <ellipse cx="18" cy="19.5" rx="3" ry="4"/>
+  <path d="M3 43c0-10.4 6.6-17.5 15-17.5S33 32.6 33 43z"/>
+  <path fill-opacity=".58" d="M35 3.5h2V43h-2z"/>
+  <path d="M35 3.5c12.5 9 12.5 30.5 0 39.5v-2.5c7.5-7 7.5-27.5 0-34.5z"/>
+</svg>

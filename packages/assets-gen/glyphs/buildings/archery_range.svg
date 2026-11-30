@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 靶场 · a short hipped shooting hall with a two-bay arcade (standard 7-wide arches), and a straw butt
+       on a splayed stand to the right. The target is a carved ring, kept small so the icon reads as a place. -->
+  <path d="M2.5 23.5 7.5 15.5h17l5 8z"/>
+  <path fill-rule="evenodd" d="M4.5 26.5h23V43h-23zM7 43v-9.5a3.5 3.5 0 0 1 7 0V43zm11 0v-9.5a3.5 3.5 0 0 1 7 0V43z"/>
+  <path fill-rule="evenodd" d="M38.5 16a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zm0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/>
+  <circle cx="38.5" cy="22.5" r="2.5"/>
+  <path d="M34.5 28.5H37L34.5 43H32zM40 28.5h2.5L45 43h-2.5z"/>
+</svg>
