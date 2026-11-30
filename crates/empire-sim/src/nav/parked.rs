@@ -1,3 +1,4 @@
+mod edges;
 mod lattice;
 
 use std::collections::BTreeMap;
@@ -258,6 +259,10 @@ struct ParkedArea<'a> {
 
 impl ParkedArea<'_> {
     fn clear(&self, a: &Vec2i, b: &Vec2i) -> bool {
+        self.clears_people(a, b) && clear_sweep(self.nav, a, b, self.profile)
+    }
+
+    fn clears_people(&self, a: &Vec2i, b: &Vec2i) -> bool {
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let steps = (dx.abs().max(dy.abs()) + MILLI_TILE - 1).max(MILLI_TILE) / MILLI_TILE;
         let (mut tx, mut ty) = (milli_to_tile(a.x), milli_to_tile(a.y));
@@ -277,7 +282,7 @@ impl ParkedArea<'_> {
             }
             (tx, ty) = (nx, ny);
         }
-        clear_sweep(self.nav, a, b, self.profile)
+        true
     }
 
     fn portal_path(&self, start: &Vec2i, goal: &Vec2i) -> Option<Vec<Vec2i>> {
