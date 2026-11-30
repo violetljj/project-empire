@@ -1,6 +1,6 @@
 # TASK-217 · Rust 模拟核地基：契约、数学库与地图生成
 
-状态：已派发 Codex 4。负责人：Codex（模拟核）。路线依据：[ARCHITECTURE §3](../ARCHITECTURE.md) 的 M1 阶段。这是正式迁移的第一步，不是试点。
+状态：已派发 Codex 4。负责人：Codex（模拟核）。路线依据：[ARCHITECTURE §3](../../ARCHITECTURE.md) 的 M1 阶段。这是正式迁移的第一步，不是试点。
 
 ## 开工前
 
@@ -35,3 +35,10 @@
 - `tools/sim-parity`：16 个地图模板 × 每个 5 个种子，`MapDocument` 全部逐字段一致。
 - 报告 Rust 与 TS 生成同一张图的耗时对比。
 - `pnpm verify` 仍然通过。按工单格式提交并推送；通过后归档本工单，并派发 M2 工单。
+
+## 实测
+
+- Rust 与 TS 各自生成 16 个模板 × 5 个种子。默认尺寸覆盖 80–224 瓦片，玩家数覆盖 2/3/4/6/8，完整 `MapDocument` 为 80/80 逐字段一致。另通过紧凑黑林小图的对照。
+- 80 张图生成中位数为 TS 16.59 ms、Rust release 4.24 ms。对同一张黑林隘道（96×96、4 人、种子 42）重复 12 次是 12.52 ms 和 3.27 ms。输入导出、JSON 传输与对照不计时。
+- 四个种子各 1,024 份 TS 固定向量，覆盖定点数、PRNG、FNV-1a、查表三角函数与空间格。`empire-sim` 以库形式通过 `wasm32-unknown-unknown` 编译。移植入口和复测指令见 [sim-parity](../../../tools/sim-parity/README.md)。
+- TS PRNG 对完整 i32 闭区间请求 `nextInt` 时会把跨度截成 0，返回 `NaN`。Rust `try_next_int` 保留消耗一次随机数的语义，并以 `None` 表达该边界。RMS 用到的区间都有确定的整型结果。
