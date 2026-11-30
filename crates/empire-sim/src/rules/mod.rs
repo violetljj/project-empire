@@ -1,0 +1,58 @@
+//! Diplomacy, visibility and match rules.
+
+mod abilities;
+mod civ;
+mod diplomacy;
+mod fog;
+mod sacred;
+mod terms;
+mod victory;
+mod weariness;
+
+#[cfg(test)]
+mod tests;
+
+use empire_contracts::generated::{SimCommand, SimEvent};
+
+use crate::engine::{Phase, TickSystem, World};
+
+pub use abilities::{
+    ability_effects, add_prestige, apply_age_branch, edict_effects, edict_gold_income,
+};
+pub use civ::{
+    construction_power, match_param, on_civ_age_up, on_civ_building_complete, on_civ_kill,
+    on_civ_unit_spawn, player_has_ballistics, research_cost,
+};
+pub use diplomacy::{allowed_gate_teams, has_truce, market_fee, received_tributes};
+pub use fog::{EXPLORED, FogOfWar, SightSeat, SightSource, UNEXPLORED, VISIBLE};
+pub use weariness::{credit_harvest, note_war_contact, record_war_loss};
+
+pub struct RulesSystem;
+
+impl TickSystem for RulesSystem {
+    fn run(&mut self, phase: Phase, world: &mut World) {
+        match phase {
+            Phase::CivHooks => civ::step(world),
+            Phase::WarWeariness => weariness::step(world),
+            Phase::Victory => victory::step(world),
+            Phase::AbilityEdicts => abilities::step(world),
+            Phase::Treaty if world.treaty_remaining_ticks > 0 => {
+                world.treaty_remaining_ticks -= 1;
+                if world.treaty_remaining_ticks == 0 {
+                    world.events.push(SimEvent::TreatyEnded { tick: world.tick });
+                }
+            }
+            Phase::Terms => {
+                terms::step(world);
+                diplomacy::expire_flares(world);
+            }
+            _ => {}
+        }
+    }
+
+    fn command(&mut self, command: &SimCommand, world: &mut World) -> bool {
+        diplomacy::command(world, command)
+            || terms::command(world, command)
+            || abilities::command(world, command)
+    }
+}

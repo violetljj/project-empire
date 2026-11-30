@@ -1,0 +1,228 @@
+use empire_contracts::generated::{
+    DiplomaticOffer, DiplomaticOfferTribute, DiplomaticStance, ResourceType, SimCommand,
+    SimCommandProposeTermsKind, SimEvent, SimEventPlayerDefeatedReason, TermsKind,
+};
+
+use crate::engine::World;
+
+use super::diplomacy::{hostile, release_vassal, set_realm_stance, stock_mut, swear_fealty};
+use super::victory::{defeat_player, remove_defeated_assets};
+use super::weariness::VASSAL_TAX_PCT;
+
+const OFFER_DURATION_TICKS: i32 = 600;
+const PEACE_TRUCE_TICKS: i32 = 9_600;
+
+fn eligible(world: &World, a: i32, b: i32, kind: TermsKind) -> bool {
+    let (Some(a_player), Some(b_player)) = (world.players.get(&a), world.players.get(&b)) else {
+        return false;
+    };
+    world.game_over.is_none()
+        && a != b
+        && !a_player.defeated
+        && !b_player.defeated
+        && hostile(a_player, b_player)
+        && (kind == TermsKind::Surrender
+            || (!world.config.diplomacy_locked.unwrap_or(false)
+                && a_player.overlord_id.is_none()
+                && b_player.overlord_id.is_none()))
+}
+
+fn resolve(world: &mut World, offer: DiplomaticOffer, accepted: bool) {
+    let subject = offer.subject_id;
+    let other = if subject == offer.from_player_id {
+        offer.to_player_id
+    } else {
+        offer.from_player_id
+    };
+    world.terms_offers.remove(&(offer.id as u32));
+    world.human_terms_offer_ids.remove(&(offer.id as u32));
+    world.events.push(SimEvent::TermsResolved {
+        tick: world.tick,
+        offer_id: offer.id,
+        kind: offer.kind,
+        subject_id: subject,
+        other_id: other,
+        accepted,
+    });
+    if !accepted {
+        return;
+    }
+    match offer.kind {
+        TermsKind::Peace => {
+            let gold = offer
+                .tribute
+                .and_then(|gift| gift.gold)
+                .expect("peace offers include gold");
+            world
+                .players
+                .get_mut(&subject)
+                .expect("subject owns a seat")
+                .resources
+                .gold -= gold;
+            world
+                .players
+                .get_mut(&other)
+                .expect("recipient owns a seat")
+                .resources
+                .gold += gold;
+            set_realm_stance(
+                world,
+                subject,
+                other,
+                DiplomaticStance::Neutral,
+                true,
+                world.tick as i32 + PEACE_TRUCE_TICKS,
+            );
+        }
+        TermsKind::Vassalage => swear_fealty(world, subject, other),
+        TermsKind::Surrender => {
+            for resource in [
+                ResourceType::Food,
+                ResourceType::Wood,
+                ResourceType::Gold,
+                ResourceType::Stone,
+            ] {
+                let balance = stock_mut(
+                    &mut world
+                        .players
+                        .get_mut(&subject)
+                        .expect("subject owns a seat")
+                        .resources,
+                    resource,
+                );
+                let amount = std::mem::take(balance);
+                *stock_mut(
+                    &mut world
+                        .players
+                        .get_mut(&other)
+                        .expect("recipient owns a seat")
+                        .resources,
+                    resource,
+                ) += amount;
+            }
+            defeat_player(
+                world,
+                subject,
+                SimEventPlayerDefeatedReason::Surrender,
+                Some(other),
+            );
+            remove_defeated_assets(world);
+        }
+    }
+}
+
+pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
+    let from = command.player_id();
+    match command {
+        SimCommand::DeclareIndependence { .. } => {
+            if world.config.diplomacy_locked.unwrap_or(false) || world.game_over.is_some() {
+                return true;
+            }
+            if let Some(lord) = world.players[&from]
+                .overlord_id
+                .filter(|id| world.players[id].war_weariness >= 60)
+            {
+                let ratings = world.power_ratings();
+                if i64::from(ratings[&from].total) * 100 > i64::from(ratings[&lord].total) * 125 {
+                    release_vassal(world, from, lord, DiplomaticStance::Enemy);
+                }
+            }
+        }
+        SimCommand::RespondTerms {
+            offer_id, accept, ..
+        } => {
+            if world.game_over.is_some() {
+                return true;
+            }
+            let Some(offer) = world
+                .terms_offers
+                .get(&(*offer_id as u32))
+                .filter(|offer| offer.to_player_id == from)
+                .cloned()
+            else {
+                return true;
+            };
+            let gold = offer
+                .tribute
+                .as_ref()
+                .and_then(|gift| gift.gold)
+                .unwrap_or_default();
+            let funded = world.players[&offer.subject_id].resources.gold >= gold;
+            let accepted = *accept
+                && funded
+                && offer.expires_tick > world.tick as i32
+                && eligible(world, from, offer.from_player_id, offer.kind);
+            resolve(world, offer, accepted);
+        }
+        SimCommand::ProposeTerms {
+            target_player_id: to,
+            kind,
+            subject_id: subject,
+            ..
+        } => {
+            let kind = match kind {
+                SimCommandProposeTermsKind::Peace => TermsKind::Peace,
+                SimCommandProposeTermsKind::Vassalage => TermsKind::Vassalage,
+                SimCommandProposeTermsKind::Surrender => TermsKind::Surrender,
+            };
+            if (*subject != from && subject != to) || !eligible(world, from, *to, kind) {
+                return true;
+            }
+            let duplicate = world.terms_offers.values().any(|offer| {
+                (offer.from_player_id == from && offer.to_player_id == *to)
+                    || (offer.from_player_id == *to && offer.to_player_id == from)
+            });
+            if duplicate {
+                return true;
+            }
+            let tribute = (kind == TermsKind::Peace).then(|| DiplomaticOfferTribute {
+                food: None,
+                wood: None,
+                stone: None,
+                gold: Some(
+                    (i64::from(world.players[subject].resources.gold) * 25)
+                        .div_euclid(100)
+                        .min(200) as i32,
+                ),
+            });
+            let offer = DiplomaticOffer {
+                id: world.next_terms_offer_id,
+                from_player_id: from,
+                to_player_id: *to,
+                kind,
+                subject_id: *subject,
+                tribute,
+                tribute_rate_pct: (kind == TermsKind::Vassalage).then_some(VASSAL_TAX_PCT),
+                expires_tick: world.tick as i32 + OFFER_DURATION_TICKS,
+            };
+            world.next_terms_offer_id += 1;
+            let id = offer.id as u32;
+            let player = &world.players[&from];
+            if !player.is_ai && !player.autopilot_enabled {
+                world.human_terms_offer_ids.insert(id);
+            }
+            world.terms_offers.insert(id, offer.clone());
+            world.events.push(SimEvent::TermsOffered {
+                tick: world.tick,
+                offer,
+            });
+        }
+        _ => return false,
+    }
+    true
+}
+
+pub(super) fn step(world: &mut World) {
+    let expired: Vec<_> = world
+        .terms_offers
+        .values()
+        .filter(|offer| {
+            world.tick as i32 >= offer.expires_tick
+                || !eligible(world, offer.from_player_id, offer.to_player_id, offer.kind)
+        })
+        .cloned()
+        .collect();
+    for offer in expired {
+        resolve(world, offer, false);
+    }
+}
