@@ -108,9 +108,13 @@ export class BattleLighting {
     installSoftShadowFilter();
     this.environment = renderer.extensions.has('EXT_color_buffer_float') ? bakeSky(renderer, this.sunAxis) : null;
     scene.environment = this.environment?.texture ?? null;
-    scene.environmentIntensity = 0.64;
-    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, daylightPalette.earth, this.environment ? 0.64 : 1.04);
-    const rim = new THREE.DirectionalLight(daylightPalette.rim, 0.12);
+    // Image-based specular was the main source of the glossy, plastic sheen on roofs,
+    // stone and soldiers. Keep it as a soft sky tint; the hemisphere restores the diffuse fill.
+    scene.environmentIntensity = 0.42;
+    // Less flat ambient and a cool sky fill on the camera-right faces: warm key against cool
+    // fill models roofs, walls and soldiers instead of a uniform midday wash.
+    this.sky = new THREE.HemisphereLight(BATTLE_SKY_COLOR, daylightPalette.earth, this.environment ? 0.70 : 0.94);
+    const rim = new THREE.DirectionalLight(daylightPalette.rim, 0.36);
     rim.position.set(30, 22, -38);
     this.sun.position.copy(BATTLE_SUN_OFFSET);
     this.sun.castShadow = true;

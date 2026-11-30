@@ -14,11 +14,12 @@ it('smart mode keeps a healthy selected building clear and shows damage or ongoi
   expect(shouldShowCombatHealthBar({ ...barracks, constructionProgress: 1 }, 'smart', true)).toBe(false);
 });
 
-it('preserves explicit display preferences and selected or attacking unit health', () => {
+it('preserves explicit display preferences and shows selected or wounded unit health', () => {
   const militia = { ...barracks, kind: 'unit', defId: 'militia' } as const;
   expect(shouldShowCombatHealthBar(barracks, 'always', false)).toBe(true);
   expect(shouldShowCombatHealthBar(barracks, 'selected', true)).toBe(true);
   expect(shouldShowCombatHealthBar({ ...barracks, hp: 1 }, 'selected', false)).toBe(false);
   expect(shouldShowCombatHealthBar(militia, 'smart', true)).toBe(true);
-  expect(shouldShowCombatHealthBar({ ...militia, action: 'attacking' }, 'smart', false)).toBe(true);
+  expect(shouldShowCombatHealthBar({ ...militia, action: 'attacking' }, 'smart', false)).toBe(false);
+  expect(shouldShowCombatHealthBar({ ...militia, action: 'attacking', hp: 1100 }, 'smart', false)).toBe(true);
 });
