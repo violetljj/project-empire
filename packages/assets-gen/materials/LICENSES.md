@@ -2,7 +2,7 @@
 
 来源核对日期为 2026-12-01。源作品均采用 [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)。Poly Haven 对贴图的许可及使用范围见[官方许可页](https://polyhaven.com/license)。维基共享资源的文件页逐项注明摄影者与 CC0。
 
-Poly Haven 的 26 个条目采用源站发布的实拍 PBR 图和实测幅面。另四项使用照片经校色、补缝与近似 PBR 处理，幅面为项目制作尺度。羊毛混纺毡原照 512²，成品按本库规格重采样。原始图下载地址和校验和在 [catalogue.json](catalogue.json)。
+Poly Haven 的 26 个条目采用源站发布的实拍 PBR 图和实测幅面。首批四套照片近似材质均标为**待替换**，以后换成具备对应原表面实拍扫描的数据。铜在原照基础上增加一张铜绿照片，其余三套仍由单张照片制作。羊毛混纺毡原照 512²，成品按本库规格重采样。原始图下载地址和校验和在 [catalogue.json](catalogue.json)。
 
 | 成品 ID | 原作品与来源 | 作者 | 源许可 | 平铺尺寸（瓦片） | 改编与使用 |
 | --- | --- | --- | --- | ---: | --- |
@@ -12,21 +12,21 @@ Poly Haven 的 26 个条目采用源站发布的实拍 PBR 图和实测幅面。
 | `stone_limestone` | [Medieval Blocks 05](https://polyhaven.com/a/medieval_blocks_05) · Poly Haven | Rob Tuytel | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 2 × 2 | 修会堂和桥面，浅色凿纹 |
 | `plaster_lime` | [White Plaster Rough 01](https://polyhaven.com/a/white_plaster_rough_01) · Poly Haven | Rob Tuytel | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 1 × 1 | 木架墙填充，压低黄绿偏色 |
 | `plaster_clay` | [Clay Plaster](https://polyhaven.com/a/clay_plaster) · Poly Haven | Amal Kumar | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 2 × 2 | 灰泥过渡面和基础 |
-| `earth_rammed` | [Zhengzhou City Wall Rammed Earth (10325267746)](https://commons.wikimedia.org/wiki/File:Zhengzhou_City_Wall_Rammed_Earth_%2810325267746%29.jpg) · Wikimedia Commons | Gary Todd | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.54 × 0.34（制作估计） | 郑州城墙夯土样本的裸露表面，截取标本顶面，作夯土台基。 |
+| `earth_rammed` | [Zhengzhou City Wall Rammed Earth (10325267746)](https://commons.wikimedia.org/wiki/File:Zhengzhou_City_Wall_Rammed_Earth_%2810325267746%29.jpg) · Wikimedia Commons | Gary Todd | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.54 × 0.34（制作估计） | **待替换**。 郑州城墙夯土样本的裸露表面，截取标本顶面，作夯土台基。 |
 | `wood_bark` | [Knotted Pine Bark](https://polyhaven.com/a/knotted_pine_bark) · Poly Haven | Dimitrios Savva | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 1.7 × 1.7 | 针叶树干、木桩外皮 |
 | `wood_planed` | [Hinoki Planks](https://polyhaven.com/a/hinoki_planks) · Poly Haven | Charlotte Baglioni | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 1.89 × 1.89 | 门窗木框与梁，按实拍刨纹重建哑面粗糙度。 |
 | `wood_old_planks` | [Dark Wooden Planks](https://polyhaven.com/a/dark_wooden_planks) · Poly Haven | Amal Kumar | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 2 × 2 | 深色横梁和旧屋门 |
-| `wood_shingles` | [Wood shingles on the wall](https://commons.wikimedia.org/wiki/File:Wood_shingles_on_the_wall.JPG) · Wikimedia Commons | SeppVei | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.66 × 0.92（制作估计） | 重排色调后的芬兰木瓦墙实拍。截取没有窗框的错缝搭接带并矫正透视。 |
+| `wood_shingles` | [Wood shingles on the wall](https://commons.wikimedia.org/wiki/File:Wood_shingles_on_the_wall.JPG) · Wikimedia Commons | SeppVei | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.66 × 0.92（制作估计） | **待替换**。 重排色调后的芬兰木瓦墙实拍。截取没有窗框的错缝搭接带并矫正透视。 |
 | `thatch_straw` | [Thatch Roof Angled](https://polyhaven.com/a/thatch_roof_angled) · Poly Haven | Rob Tuytel, Dimitrios Savva | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.54 × 0.54 | 纵向密束低坡屋顶 |
 | `thatch_reed` | [Reed Roof 03](https://polyhaven.com/a/reed_roof_03) · Poly Haven | Rob Tuytel | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 2.5 × 2.5 | 条层更明显的芦苇屋面 |
 | `tile_terracotta` | [Clay Roof Tiles 03](https://polyhaven.com/a/clay_roof_tiles_03) · Poly Haven | Amal Kumar | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 2.6 × 2.6 | 压低红橙饱和度，保留烧制批次变化 |
-| `tile_blue_gray` | [Grey Roof Tiles](https://polyhaven.com/a/grey_roof_tiles) · Poly Haven | Rob Tuytel | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 3 × 3 | 灰陶叠瓦，保留旧瓦的明度差 |
-| `tile_slate` | [Roof Slates 02](https://polyhaven.com/a/roof_slates_02) · Poly Haven | Rob Tuytel | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 3 × 3 | 圣盾建筑屋面，冷灰旧石板 |
+| `tile_blue_gray` | [Grey Roof Tiles](https://polyhaven.com/a/grey_roof_tiles) · Poly Haven | Rob Tuytel | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 3 × 3 | 当前版灰陶叠瓦采用中性灰。东亚构件阶段将按筒瓦与板瓦截面重做。 |
+| `tile_slate` | [Roof Slates 02](https://polyhaven.com/a/roof_slates_02) · Poly Haven | Rob Tuytel | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 3 × 3 | 圣盾建筑屋面，以严格中性灰读出旧石板。 |
 | `metal_iron` | [Metal Plate 02](https://polyhaven.com/a/metal_plate_02) · Poly Haven | Rob Tuytel | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 2 × 2 | 打磨铁件，保留氧化色和金属度差 |
-| `metal_copper` | [Pure polished copper](https://commons.wikimedia.org/wiki/File:Pure_polished_copper.jpg) · Wikimedia Commons | Corrosionlover99 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.16 × 0.16（制作估计） | 扣件、灯具与锤边。铜片实拍裁切，压低照明梯度，保留擦痕。 |
+| `metal_copper` | [Pure polished copper](https://commons.wikimedia.org/wiki/File:Pure_polished_copper.jpg) · Wikimedia Commons；[铜绿样片](https://commons.wikimedia.org/wiki/File:A_paste_of_copper_hydroxides_applied_on_the_copper_specimen_to_form_cuprite_patina.jpg) · Wikimedia Commons | Corrosionlover99 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.78 × 0.78（制作估计） | **待替换**。 扣件、灯具与锤边。分散铜绿斑驳，裸铜保留实拍擦痕。铜绿区降低金属度并提高粗糙度，扩大平铺幅面以减淡重复斑纹。 |
 | `cloth_wool` | [Poly Wool Herringbone](https://polyhaven.com/a/poly_wool_herringbone) · Poly Haven | colormass, Rico Cilliers | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.27 × 0.276 | 罩袍底料，来源为毛纺混纺的实拍，金属度归零。 |
 | `cloth_linen` | [Rough Linen](https://polyhaven.com/a/rough_linen) · Poly Haven | colormass, Rico Cilliers | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.271 × 0.271 | 帘布和里衣，蓝色原图校正为未染亚麻，金属度归零。 |
-| `cloth_felt` | [Felt of wool and rayon](https://commons.wikimedia.org/wiki/File:Felt_of_wool_and_rayon.jpg) · Wikimedia Commons | Asanagi | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.2 × 0.2（制作估计） | 帐顶外层、毛毡帘，羊毛与人造丝混纺的实拍近照。512² 源图重采样到 2048²。 |
+| `cloth_felt` | [Felt of wool and rayon](https://commons.wikimedia.org/wiki/File:Felt_of_wool_and_rayon.jpg) · Wikimedia Commons | Asanagi | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 0.2 × 0.2（制作估计） | **待替换**。 帐顶外层、毛毡帘，羊毛与人造丝混纺的实拍近照。512² 源图重采样到 2048²。 |
 | `terrain_grass` | [Grass Ground](https://polyhaven.com/a/grass_ground) · Poly Haven | Charlotte Baglioni | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 2.51 × 2.51 | 压低大面积草地饱和度 |
 | `terrain_dirt_road` | [Stony Dirt Path](https://polyhaven.com/a/stony_dirt_path) · Poly Haven | eye-candy.xyz | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 2.17 × 2.17 | 车辙、路肩和林道 |
 | `terrain_gravel` | [Gravel Floor 04](https://polyhaven.com/a/gravel_floor_04) · Poly Haven | Charlotte Baglioni | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 2.46 × 2.46 | 岩脚、路缘与浅滩过渡 |

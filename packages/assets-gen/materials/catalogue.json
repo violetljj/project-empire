@@ -315,7 +315,8 @@
             "md5": "ed59b3ba546504d62836851391b6b463"
           }
         }
-      }
+      },
+      "replacement_pending": true
     },
     {
       "id": "wood_bark",
@@ -504,7 +505,8 @@
             "md5": "01cced0942a4547dbc14239b512d7628"
           }
         }
-      }
+      },
+      "replacement_pending": true
     },
     {
       "id": "thatch_straw",
@@ -643,9 +645,9 @@
         3.0,
         3.0
       ],
-      "median_srgb": "#66686A",
-      "saturation": 0.6,
-      "usage": "灰陶叠瓦，保留旧瓦的明度差",
+      "median_srgb": "#737373",
+      "saturation": 0.0,
+      "usage": "当前版灰陶叠瓦采用中性灰。东亚构件阶段将按筒瓦与板瓦截面重做。",
       "source": {
         "provider": "Poly Haven",
         "id": "grey_roof_tiles",
@@ -687,9 +689,9 @@
         3.0,
         3.0
       ],
-      "median_srgb": "#666873",
-      "saturation": 0.61,
-      "usage": "圣盾建筑屋面，冷灰旧石板",
+      "median_srgb": "#696969",
+      "saturation": 0.0,
+      "usage": "圣盾建筑屋面，以严格中性灰读出旧石板。",
       "source": {
         "provider": "Poly Haven",
         "id": "roof_slates_02",
@@ -771,12 +773,12 @@
       "id": "metal_copper",
       "name": "旧铜片",
       "repeat_tiles": [
-        0.16,
-        0.16
+        0.78,
+        0.78
       ],
-      "median_srgb": "#B7886A",
-      "saturation": 0.67,
-      "usage": "扣件、灯具与锤边。铜片实拍裁切，压低照明梯度，保留擦痕。",
+      "median_srgb": "#AC7959",
+      "saturation": 0.65,
+      "usage": "扣件、灯具与锤边。分散铜绿斑驳，裸铜保留实拍擦痕。铜绿区降低金属度并提高粗糙度，扩大平铺幅面以减淡重复斑纹。",
       "photo": {
         "crop": [
           87,
@@ -810,7 +812,7 @@
           "Corrosionlover99": "Photography"
         },
         "license": "CC0-1.0",
-        "method": "单张实拍转 PBR",
+        "method": "照片近似 PBR，磨铜与铜绿两张 CC0 照片",
         "size_m": null,
         "files": {
           "basecolor": {
@@ -818,8 +820,28 @@
             "url": "https://upload.wikimedia.org/wikipedia/commons/9/92/Pure_polished_copper.jpg",
             "md5": "9aae0bf25518237bdfe3d7e94c6744a3"
           }
+        },
+        "oxide": {
+          "title": "Copper hydroxides on copper specimen",
+          "page": "https://commons.wikimedia.org/wiki/File:A_paste_of_copper_hydroxides_applied_on_the_copper_specimen_to_form_cuprite_patina.jpg",
+          "authors": {
+            "Corrosionlover99": "Photography"
+          },
+          "license": "CC0-1.0",
+          "file": {
+            "name": "copper-patina.jpg",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/d/d1/A_paste_of_copper_hydroxides_applied_on_the_copper_specimen_to_form_cuprite_patina.jpg",
+            "md5": "0d023f4cf15f63d7c604c0016bb8436a"
+          },
+          "crop": [
+            392,
+            1010,
+            2488,
+            3106
+          ]
         }
-      }
+      },
+      "replacement_pending": true
     },
     {
       "id": "cloth_wool",
@@ -955,7 +977,8 @@
             "md5": "23a725ae6285b30ef7a6c0a4407ab7f0"
           }
         }
-      }
+      },
+      "replacement_pending": true
     },
     {
       "id": "terrain_grass",
