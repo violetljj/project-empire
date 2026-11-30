@@ -5,10 +5,11 @@
   ],
   "gutter_px": 16,
   "repeat_axis": "U",
+  "height_map": "height.png",
   "bands": [
     {
       "id": "eave_stone_dentil",
-      "source_material": "stone_limestone",
+      "source_material": "stone_ashlar",
       "rect_px_top_left": [
         0,
         16,
@@ -20,7 +21,12 @@
         0.9921875
       ],
       "repeat_u_tiles": 2.0,
-      "height_tiles": 0.3
+      "height_tiles": 0.3,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.057
+      ]
     },
     {
       "id": "eave_oak_rafters",
@@ -52,7 +58,12 @@
         0.7421875
       ],
       "repeat_u_tiles": 2.0,
-      "height_tiles": 0.34
+      "height_tiles": 0.34,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.052
+      ]
     },
     {
       "id": "door_oak_threshold",
@@ -68,7 +79,12 @@
         0.6171875
       ],
       "repeat_u_tiles": 2.0,
-      "height_tiles": 0.24
+      "height_tiles": 0.24,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.038
+      ]
     },
     {
       "id": "window_lancet_moulding",
@@ -84,11 +100,16 @@
         0.4921875
       ],
       "repeat_u_tiles": 2.0,
-      "height_tiles": 0.2
+      "height_tiles": 0.2,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.058
+      ]
     },
     {
       "id": "window_mullion",
-      "source_material": "stone_limestone",
+      "source_material": "stone_ashlar",
       "rect_px_top_left": [
         0,
         1296,
@@ -100,7 +121,12 @@
         0.3671875
       ],
       "repeat_u_tiles": 2.0,
-      "height_tiles": 0.24
+      "height_tiles": 0.24,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.05
+      ]
     },
     {
       "id": "beam_oak_chamfer",

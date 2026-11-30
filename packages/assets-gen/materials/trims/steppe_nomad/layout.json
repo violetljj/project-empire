@@ -5,6 +5,7 @@
   ],
   "gutter_px": 16,
   "repeat_axis": "U",
+  "height_map": "height.png",
   "bands": [
     {
       "id": "eave_lashed_rope",
@@ -20,7 +21,12 @@
         0.9921875
       ],
       "repeat_u_tiles": 1.89,
-      "height_tiles": 0.23
+      "height_tiles": 0.23,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.042
+      ]
     },
     {
       "id": "eave_rolled_felt",
@@ -36,7 +42,12 @@
         0.8671875
       ],
       "repeat_u_tiles": 0.8,
-      "height_tiles": 0.24
+      "height_tiles": 0.24,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.056
+      ]
     },
     {
       "id": "door_stepped_lintel",
@@ -68,7 +79,12 @@
         0.6171875
       ],
       "repeat_u_tiles": 2.168,
-      "height_tiles": 0.24
+      "height_tiles": 0.24,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.046
+      ]
     },
     {
       "id": "window_lattice",
@@ -100,7 +116,12 @@
         0.3671875
       ],
       "repeat_u_tiles": 1.89,
-      "height_tiles": 0.32
+      "height_tiles": 0.32,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.054
+      ]
     },
     {
       "id": "woven_step_chevron",

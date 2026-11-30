@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 
 ROOT = Path(__file__).resolve().parent
 SIZE = 2048
@@ -65,6 +65,10 @@ def read_source(spec, folder):
                 if "quad" in photo:
                     image = image.transform((SIZE, SIZE), Image.Transform.QUAD, photo["quad"], Image.Resampling.BICUBIC)
             maps[role] = scaled_image(image, modes.get(role, "L"))
+    if oxide := source.get("oxide"):
+        with Image.open(download(oxide["file"], folder)) as image:
+            patch = ImageOps.exif_transpose(image).crop(oxide["crop"])
+            maps["oxide"] = scaled_image(patch, "RGB")
     return maps
 
 
@@ -157,6 +161,49 @@ def photo_maps(raw, meters, options):
     return normal, Image.fromarray(np.stack(packed, axis=-1))
 
 
+def periodic_blur(values, radius):
+    margin = radius * 4
+    padded = np.pad(values, margin, mode="wrap")
+    blurred = Image.fromarray(byte_map(padded)).filter(ImageFilter.GaussianBlur(radius))
+    return np.asarray(blurred, dtype=np.float32)[margin:-margin, margin:-margin] / 255.0
+
+
+def patinated_copper(bare_image, oxide_image, meters):
+    bare = np.asarray(bare_image, dtype=np.float32) / 255.0
+    oxide = normalize_photo(oxide_image)
+    values = np.asarray(oxide.convert("L"), dtype=np.float32) / 255.0
+    grain = values - periodic_blur(values, 17)
+    broad = periodic_blur(values, 59)
+    rotated = np.roll(broad.T, (417, -321), axis=(0, 1))
+    reflected = np.roll(broad[::-1], (-477, 551), axis=(0, 1))
+    field = 0.58 * broad + 0.30 * rotated + 0.12 * reflected
+    field += 0.18 * (periodic_blur(values, 13) - broad)
+    lo, hi = np.quantile(field[::8, ::8], (0.58, 0.88))
+    edge = np.clip((field + 0.11 * grain - lo) / (hi - lo), 0.0, 1.0)
+    coverage = edge * edge * (3.0 - 2.0 * edge)
+
+    oxide_rgb = np.asarray(color_grade(oxide, "#597260", 0.34), dtype=np.float32) / 255.0
+    bare_linear = linear_srgb(bare)
+    bare_linear += coverage[..., None] * (linear_srgb(oxide_rgb) - bare_linear)
+    np.clip(bare_linear, 0.0, 1.0, out=bare_linear)
+    color = Image.fromarray(byte_map(np.where(
+        bare_linear <= 0.0031308, 12.92 * bare_linear, 1.055 * bare_linear ** (1 / 2.4) - 0.055
+    )))
+
+    light = luminance(bare)
+    scratches = light - periodic_blur(light, 9)
+    buffing = np.clip((light - periodic_blur(light, 38)) * 4.5, -0.30, 0.30)
+    bare_rough = 0.46 - 0.39 * buffing - 0.58 * scratches
+    oxide_rough = 0.78 + 0.11 * periodic_blur(values, 17) - 0.16 * grain
+    rough = bare_rough + coverage * (oxide_rough - bare_rough)
+    metal = 0.97 - 0.94 * coverage
+    ao = 0.99 - 0.12 * coverage + 0.2 * grain * coverage
+    depth = 0.0009 * scratches + coverage * (0.00038 + 0.0018 * grain)
+    normal = normal_from_slopes(*slope_normal(depth, meters))
+    orm = Image.fromarray(byte_map(np.stack((ao, rough, metal), axis=-1)))
+    return color, normal, orm
+
+
 def packed_maps(maps, spec):
     if "orm" in maps:
         ao, rough, metal = maps["orm"].split()
@@ -193,7 +240,9 @@ def prepare(spec, cache):
     if "photo" in spec:
         raw = normalize_photo(raw)
     base = color_grade(raw, spec["median_srgb"], spec["saturation"])
-    if "photo" in spec:
+    if "oxide" in inputs:
+        base, normal, orm = patinated_copper(base, inputs["oxide"], spec["repeat_tiles"])
+    elif "photo" in spec:
         normal, orm = photo_maps(raw, spec["repeat_tiles"], spec["photo"])
     else:
         normal, orm = inputs["normal"], packed_maps(inputs, spec)

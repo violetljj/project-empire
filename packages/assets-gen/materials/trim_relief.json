@@ -1,0 +1,15 @@
+{
+  "west_europe": {
+    "eave_stone_dentil": 0.057,
+    "door_arch_quoin": 0.052,
+    "window_lancet_moulding": 0.058,
+    "window_mullion": 0.050,
+    "door_oak_threshold": 0.038
+  },
+  "steppe_nomad": {
+    "eave_lashed_rope": 0.042,
+    "eave_rolled_felt": 0.056,
+    "door_felt_strap": 0.046,
+    "beam_larch_lashed": 0.054
+  }
+}
