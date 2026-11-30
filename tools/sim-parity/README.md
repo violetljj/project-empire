@@ -11,4 +11,12 @@ cargo test -p empire-sim --lib --target-dir target/sim-lane --jobs 6 engine_empt
 cargo test -p empire-client --bin empire-client --jobs 6 native_match_publishes_consecutive_ticks_on_the_host_clock -- --ignored
 ```
 
+空开局性能使用同一份引擎夹具。先生成夹具并完成构建，等编译和链接结束后再计时。TS 脚本分别采集管线置空与保留驻军、迷雾、统计的核心阶段，Rust 保留核心阶段及排队指令检查。两边均保留录像校验点，预热 200 tick 后采 2,400 tick。阶段探针另跑一轮并校验末哈希，避免探针干扰整 tick 的样本。
+
+```powershell
+node tools/sim-parity/engine-empty.mjs
+cargo test --release -p empire-sim --target-dir target/sim-lane --jobs 6 --lib opening_80_tps_budget -- --ignored --nocapture --test-threads=1
+node tools/sim-parity/engine-profile.mjs
+```
+
 `math-vectors.mjs` 从 TS 导出 `crates/empire-sim/tests/fixtures/math-vectors.bin` 所用的定点数学对照数据。`trig.mjs` 生成 Rust 三角函数查找表。
