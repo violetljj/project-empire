@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use empire_contracts::generated::Vec2i;
 
 use super::ParkedArea;
+use super::edges::TerrainEdge;
 
 const STEPS: [(i32, i32); 8] = [
     (1, 0),
@@ -137,11 +138,18 @@ impl Lattice {
                     continue;
                 }
                 let child = index(nx, ny);
-                if self.seen[child] != self.epoch && area.clear(&point(nx, ny), &here) {
-                    self.seen[child] = self.epoch;
-                    self.parents[child] = dir as u8;
-                    let rank = (nx - target_x).abs() + (ny - target_y).abs();
-                    self.queue.entry(rank).or_default().push(child);
+                if self.seen[child] == self.epoch {
+                    continue;
+                }
+                match area.lattice_edge(&point(nx, ny), &here, step) {
+                    TerrainEdge::Blocked => {}
+                    TerrainEdge::BlockedNode => self.seen[child] = self.epoch,
+                    TerrainEdge::Clear => {
+                        self.seen[child] = self.epoch;
+                        self.parents[child] = dir as u8;
+                        let rank = (nx - target_x).abs() + (ny - target_y).abs();
+                        self.queue.entry(rank).or_default().push(child);
+                    }
                 }
             }
         }
