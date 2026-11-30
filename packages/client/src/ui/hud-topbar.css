@@ -146,7 +146,7 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
 
 /* ---------- Edict panel (opened from prestige) ---------- */
 #top-bar #edict-panel {
-  position: fixed; inset: calc(var(--bar-h) + var(--tab-h) + 8px) var(--edge) auto auto; margin: 0; width: min(310px, calc(100vw - 2 * var(--edge)));
+  position: fixed; inset: calc(var(--bar-h) + var(--tab-h) + 8px) var(--edge) auto auto; margin: 0; width: min(340px, calc(100vw - 2 * var(--edge)));
   max-height: calc(100dvh - 140px); overflow-y: auto; padding: 14px; color: var(--ui-ink); white-space: normal;
 }
 #edict-panel:popover-open { display: grid; gap: 6px; }
@@ -157,13 +157,13 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
   padding: 10px 12px; border: 0; border-radius: var(--ui-r-chip); background: rgb(255 255 255 / .04); box-shadow: inset 0 0 0 1px var(--ui-hair);
   transition: background .15s, box-shadow .15s;
 }
-#edict-panel button strong { font: 600 var(--ui-fs-label)/1.3 var(--font-sans); color: var(--ui-ink); }
+#edict-panel button strong { font: 500 16px/1.3 var(--font-display); letter-spacing: .06em; color: var(--ui-ink); }
 #edict-panel button b {
   display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 8px;
   background: rgb(var(--ember-rgb) / .12); color: var(--ui-on-ink); font: 600 var(--ui-fs-meta)/1.2 var(--figures);
 }
 #edict-panel button b .hud-svg { width: 11px; height: 11px; color: var(--ui-on-ink); }
-#edict-panel button span { grid-column: 1 / -1; color: var(--ui-ink-2); font: var(--ui-fs-label)/1.55 var(--font-sans); }
+#edict-panel button .edict-terms { grid-column: 1 / -1; }
 #edict-panel button:enabled:hover { background: var(--ui-hover); box-shadow: inset 0 0 0 1px rgb(var(--ember-rgb) / .6); }
 #edict-panel button:disabled { color: var(--ui-ink-3); background: rgb(255 255 255 / .02); cursor: default; }
 #edict-panel button:disabled :is(strong, b, b .hud-svg) { color: var(--ui-ink-3); }

@@ -1,0 +1,14 @@
+/* Benefit / cost lines shared by policies, doctrines and edicts (tradeoff-text.ts). */
+.tradeoff { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; font: 500 13px/1.45 var(--font-sans); }
+.tradeoff li { position: relative; padding-inline-start: 14px; color: var(--ui-ink); }
+.tradeoff li::before {
+  content: ''; position: absolute; inset-inline-start: 2px; top: .62em; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--ui-on-ink);
+}
+.tradeoff li.cost { color: #e8b2a0; }
+.tradeoff li.cost::before { border-radius: 1px; width: 6px; height: 2px; top: .72em; background: #d9826b; }
+.tradeoff li.gain + li.cost { margin-top: 4px; }
+.tradeoff-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0 0 4px; }
+.tradeoff-meta span { color: var(--ui-ink-3); font: 500 12px/1.4 var(--font-sans); letter-spacing: .04em; }
+:disabled .tradeoff li { color: var(--ui-ink-2); }
+:disabled .tradeoff li.cost { color: rgb(232 178 160 / .7); }

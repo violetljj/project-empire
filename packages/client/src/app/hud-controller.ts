@@ -14,6 +14,8 @@ import { AGE_ROMAN } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, invalidateCommands, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
 import { renderSelectionDetails } from './selection-panel.js';
 import { SystemUnlocks } from './system-unlocks.js';
+import { tradeoffMarkup } from '../ui/tradeoff-text.js';
+import { TermsOfferCard } from '../ui/endgame-terms.js';
 import { getGamePreferences } from './game-preferences.js';
 import { mountGathererCounts, updateGathererCounts } from './gatherer-counts.js';
 import { clearBuildingRuins, getActiveBuildingRuins, rebuildAllRuins, recordBuildingRuins, syncReinforcementControlGroups } from './building-ruins.js';
@@ -247,8 +249,9 @@ function mountEdicts(): void {
     name.textContent = edict.displayName;
     const cost = document.createElement('b');
     cost.innerHTML = `${hudIcon('prestige')}<span>${edict.prestigeCost} 威望</span>`;
-    const detail = document.createElement('span');
-    detail.textContent = edict.description;
+    const detail = document.createElement('div');
+    detail.className = 'edict-terms';
+    detail.innerHTML = tradeoffMarkup(edict.description);
     card.append(name, cost, detail);
     card.addEventListener('click', () => {
       const snapshot = game.latestSnapshot;
@@ -496,6 +499,8 @@ export function updateHud(): void {
     if (local) renderAutopilot(local);
     systemUnlocks.sync(local && !readOnly ? { player: local, snapshot: latestSnapshot, diplomacyLocked: game.diplomacyLocked } : undefined,
       getGamePreferences().revealAllSystems || game.multiplayer);
+    termsOffer ??= new TermsOfferCard(registry, sendCommand, document.getElementById('hud')!);
+    termsOffer.update(local, latestSnapshot, !readOnly && !!local && !local.defeated);
     setDisabled(shelterButton, readOnly || !local || local.defeated);
     const shelter = String(!readOnly && !!local?.autoShelterVillagers);
     if (shelterButton.getAttribute('aria-pressed') !== shelter) shelterButton.setAttribute('aria-pressed', shelter);
@@ -553,6 +558,7 @@ export class HudStatsCadence {
 
 let lastHudSnapshot: RenderSnapshot | undefined;
 const systemUnlocks = new SystemUnlocks({ announce: text => showToast(text, 'success') });
+let termsOffer: TermsOfferCard | undefined;
 let lastLocalPlayer = -1, lastReadOnly = true, lastDeputyPermission = false, commandsCleared = false;
 const statsCadence = new HudStatsCadence(() => {
   const latestSnapshot = game.latestSnapshot;
@@ -575,6 +581,7 @@ const statsCadence = new HudStatsCadence(() => {
 export function resetHudForSession(): void {
   statsCadence.reset();
   systemUnlocks.reset();
+  termsOffer?.reset();
   lastHudSnapshot = undefined;
   commandsCleared = true;
   liveGroupIds.clear();

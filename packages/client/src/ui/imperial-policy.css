@@ -57,18 +57,18 @@
   display: inline-flex; align-items: center; gap: 4px; color: var(--ui-on-ink); font-variant-numeric: tabular-nums;
 }
 .imperial-choices {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(156px, 100%), 1fr)); gap: 8px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(178px, 100%), 1fr)); gap: 10px;
 }
 #imperial-policy-modal .imperial-choice {
-  display: flex; flex-direction: column; align-items: start; gap: 5px; min-width: 0;
-  padding: 11px 12px; text-align: start; overflow-wrap: anywhere; border-radius: var(--ui-r-chip);
+  display: flex; flex-direction: column; align-items: start; gap: 8px; min-width: 0;
+  padding: 13px 14px 11px; text-align: start; overflow-wrap: anywhere; border-radius: var(--ui-r-chip);
   border: 1px solid var(--ui-rim); background: var(--ui-pane);
 }
-.imperial-choice strong { color: var(--ui-ink); font: 650 14px/1.35 var(--font-sans); }
-.imperial-description { color: var(--ui-ink-2); font: 12px/1.55 var(--font-sans); }
+.imperial-choice strong { color: var(--ui-ink); font: 500 17px/1.3 var(--font-display); letter-spacing: .06em; }
+.imperial-description { width: 100%; }
 .imperial-choice small {
   width: 100%; margin-top: auto; padding-top: 7px; border-top: 1px solid var(--ui-hair);
-  color: var(--ui-ink); font: 600 11.5px/1.4 var(--font-sans);
+  color: var(--ui-ink); font: 600 12.5px/1.4 var(--font-sans);
 }
 #imperial-policy-modal .imperial-choice:enabled:hover { background: var(--ui-hover); border-color: var(--ui-rim-strong); }
 #imperial-policy-modal .imperial-choice:disabled { cursor: default; opacity: 1; }
@@ -83,4 +83,12 @@
 @media (max-width: 430px) {
   .imperial-choices { grid-template-columns: minmax(0, 1fr); }
   #prosperity-benefits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* doctrines wait for their age as one quiet line */
+#doctrine-section[data-sealed] #imperial-doctrine-choices { display: none; }
+#doctrine-section:not([data-sealed]) .doctrine-sealed-note { display: none; }
+.doctrine-sealed-note {
+  margin: 0; padding: 12px 14px; border: 1px dashed var(--ui-hair); border-radius: var(--ui-r-chip);
+  color: var(--ui-ink-2); font: 500 13px/1.5 var(--font-sans);
 }

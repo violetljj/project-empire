@@ -6,6 +6,7 @@ import { game, getMarketFeePercent, showToast } from '../app/game-state.js';
 import type { SoundEngine } from '../audio/sound-engine.js';
 import { campaignDialog } from './campaign-heraldry.js';
 import { getCivCrestSvg, hudIcon, type HudIconKey } from './svg-icons.js';
+import { selfTermsMarkup, termsCommand, termsFieldset, updateSelfRow, updateTermsRow, wearinessLabel } from './endgame-terms.js';
 
 const STANCES: Record<DiplomaticStance, string> = { ally: '同盟', neutral: '中立', enemy: '敌对' };
 const STANCE_ICONS: Record<DiplomaticStance, HudIconKey> = { ally: 'shield', neutral: 'policy', enemy: 'sword' };
@@ -127,6 +128,13 @@ export class DiplomacyModal {
         return;
       }
       const targetPlayerId = Number(row.dataset.playerId);
+      const terms = termsCommand(button, playerId, targetPlayerId);
+      if (terms) {
+        this.send(terms);
+        this.sound.playDiplomacyHorn('neutral');
+        this.root.querySelector<HTMLElement>('.dip-response')!.textContent = '条款已送出，等待对方答复。';
+        return;
+      }
       const stance = button.dataset.stance as DiplomaticStance | undefined;
       const resource = button.dataset.resource as ResourceType | undefined;
       if (stance && button.getAttribute('aria-pressed') !== 'true') {
@@ -182,6 +190,7 @@ export class DiplomacyModal {
     badge.title = tip;
     row.querySelector('.dip-seat')!.textContent = `${player.playerId + 1} 号 · 第 ${player.team + 1} 队${self ? '' : ' · ' + player.name}`;
     if (self) {
+      row.insertAdjacentHTML('beforeend', selfTermsMarkup());
       row.insertAdjacentHTML('beforeend', `
         <fieldset class="dip-actions" data-allied-orders hidden>
           <legend class="dip-legend-row"><span>向全体盟友下令</span></legend>
@@ -212,6 +221,7 @@ export class DiplomacyModal {
             ${RESOURCES.map(id => `<button type="button" data-resource="${id}" aria-label="进贡 100 ${RESOURCE_ZH[id]}">${hudIcon(id)}<span>100</span></button>`).join('')}
           </div>
         </fieldset>`);
+      if (!observing) row.insertAdjacentHTML('beforeend', termsFieldset());
     }
     if (showGraph) row.insertAdjacentHTML('beforeend', '<div class="dip-relations" aria-label="合纵连横关系"></div>');
     return row;
@@ -270,7 +280,14 @@ export class DiplomacyModal {
     for (const player of snapshot.players) {
       const row = this.root.querySelector<HTMLElement>(`[data-player-id="${player.playerId}"]`)!;
       const age = this.registry.ages.get(player.age)?.displayName ?? player.age;
-      row.querySelector('.dip-score')!.textContent = `${age} · ${player.score} 分${player.defeated ? ' · 已淘汰' : ''}`;
+      const power = player.powerRating?.total;
+      const lord = player.overlordId !== undefined ? snapshot.players.find(p => p.playerId === player.overlordId) : undefined;
+      const fealty = lord ? ` · ${this.registry.civilizations.get(lord.civId)?.displayName ?? lord.name}藩属` : '';
+      const weary = wearinessLabel(player);
+      row.querySelector('.dip-score')!.textContent =
+        `${age} · ${power !== undefined ? `国力 ${power}` : `${player.score} 分`}${weary ? ` · ${weary}` : ''}${fealty}${player.defeated ? ' · 已淘汰' : ''}`;
+      if (player.playerId === viewer?.playerId) updateSelfRow(row, player, snapshot.players, canAct, this.registry);
+      else updateTermsRow(row, viewer, player, canAct, this.diplomacyLocked);
       if (showGraph) this.updateRelations(row.querySelector('.dip-relations')!, player, snapshot.players);
       if (player.playerId === viewer?.playerId) continue;
       const outgoing = viewer && stanceToward(viewer, player), incoming = viewer && stanceToward(player, viewer);
