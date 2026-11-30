@@ -20,8 +20,8 @@ async function availablePort() {
   });
 }
 
-export async function connectServer(requested) {
-  try {
+export async function connectServer(requested, { reuse = true } = {}) {
+  if (reuse) try {
     const response = await fetch(requested, { redirect: 'manual', signal: AbortSignal.timeout(1800) });
     await response.body?.cancel();
     // An HTTP error is still a reachable target. Let Chromium report its actual status.

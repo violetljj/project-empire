@@ -4,19 +4,30 @@ import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { cpus } from 'node:os';
+import { acquireLock, busyFraction, roundSpread, sourceState, staleLibraries, waitForQuiet } from './audit-hygiene.mjs';
 import { launchBrowser } from './browser.mjs';
 import { frameEpicBattle } from './epic-battle.mjs';
 import { summarizeFrameTimes } from './frame-timing.mjs';
 import { installProbes, waitForGame } from './probes.mjs';
 import { connectServer } from './server.mjs';
 
-const { values: { tag, rounds, scenes, 'noise-audit': noiseAudit } } = parseArgs({ options: {
+const { values: { tag, rounds, scenes, 'noise-audit': noiseAudit, 'reuse-server': reuseServer,
+  'max-background-cpu': maxBackgroundCpu, 'quiet-timeout': quietTimeout, 'require-quiet': requireQuiet,
+} } = parseArgs({ options: {
   tag: { type: 'string' }, rounds: { type: 'string', default: '1' }, scenes: { type: 'string' },
   'noise-audit': { type: 'boolean', default: false },
+  // A shared dev server serves whatever another session has in its working tree. Opt in explicitly.
+  'reuse-server': { type: 'string' },
+  'max-background-cpu': { type: 'string', default: '0.2' }, 'quiet-timeout': { type: 'string', default: '180' },
+  'require-quiet': { type: 'boolean', default: false },
 } });
 if (tag !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(tag)) throw new Error('Invalid audit tag');
 const roundCount = Number(rounds);
 if (!/^[1-9]\d*$/.test(rounds) || !Number.isSafeInteger(roundCount)) throw new Error('--rounds requires a positive integer');
+const backgroundLimit = Number(maxBackgroundCpu), quietMs = Number(quietTimeout) * 1000;
+if (!(backgroundLimit > 0 && backgroundLimit <= 1)) throw new Error('--max-background-cpu requires a fraction in (0, 1]');
+if (!(quietMs >= 0)) throw new Error('--quiet-timeout requires seconds >= 0');
 const out = new URL(tag ? './out/' + tag + '/' : './out/', import.meta.url);
 const repo = new URL('../../', import.meta.url);
 const cases = [['main', 1], ['golden_town', 1], ['golden_town', 4], ['siege_battle', 1],
@@ -278,7 +289,10 @@ async function auditScene(browser, address, scene, speed, capture, noiseOnly = f
     }));
     if (capture && speed !== 4) row.screenshots = await capturePair(page, scene, noiseOnly);
     if (speed !== null) {
+      const machineBefore = cpus();
       const { times, ...sample } = await page.evaluate(sampleLiveFrames, { duration: windowMs, speed }, windowMs + 25000);
+      // Includes this audit's own browser. Compare it against backgroundCpu, which excludes it.
+      row.windowCpu = +busyFraction(machineBefore, cpus()).toFixed(3);
       const stats = summarizeFrameTimes(times);
       times.sort((a, b) => a - b);
       const percentile = fraction => Math.round(times[Math.ceil(times.length*fraction)-1]*100)/100;
@@ -297,7 +311,12 @@ async function auditScene(browser, address, scene, speed, capture, noiseOnly = f
 function summarizeRounds(rounds) {
   const row = { ...rounds[0], rounds, issues: rounds.flatMap(r => r.issues), failures: rounds.flatMap(r => r.failures) };
   row.errors = row.issues.length + row.failures.length;
-  if (row.speed === null || rounds.length === 1) return row;
+  if (row.speed === null) return row;
+  Object.assign(row, roundSpread(rounds), {
+    contendedRounds: rounds.filter(r => r.contended).length,
+    backgroundCpu: Math.max(...rounds.map(r => r.backgroundCpu ?? 0)),
+  });
+  if (rounds.length === 1) return row;
   // Invalid or incomplete pairs remain inspectable. Never silently compute a median over fewer rounds.
   for (const key of ['avgFps', 'onePercentLowFps', 'p50Ms', 'p95Ms', 'p99Ms', 'drawsPerFrame', 'trianglesPerFrame',
     'measuredTps', 'cpuBusyMs']) {
@@ -308,9 +327,24 @@ function summarizeRounds(rounds) {
 }
 
 async function main() {
+  await mkdir(new URL('./out/', import.meta.url), { recursive: true });
+  const release = await acquireLock(fileURLToPath(new URL('./out/.golden-audit.lock', import.meta.url)),
+    { tag, timeoutMs: 30 * 60_000 });
+  try { await measure(); } finally { await release(); }
+}
+
+async function measure() {
   const source = await clientFingerprint();
+  const repoDir = fileURLToPath(repo);
+  const state = sourceState(repoDir), stale = await staleLibraries(repoDir);
+  const warnings = [];
+  if (reuseServer) warnings.push('Reused ' + reuseServer + ': it may serve another session\'s working tree');
+  if (state.dirty) warnings.push(state.dirtyFileCount + ' uncommitted runtime source file(s); `commit` does not pin the measured code');
+  if (stale.length) warnings.push('Stale dist for ' + stale.join(', ') + ': the browser loads older library code (run their builds)');
+  if (roundCount < 3) warnings.push('Fewer than 3 rounds: single-run differences under ~25% are within machine noise');
+  for (const warning of warnings) console.warn('[golden-audit] warning: ' + warning);
   await mkdir(out, { recursive: true });
-  const server = await connectServer('http://127.0.0.1:5173/');
+  const server = await connectServer(reuseServer ?? 'http://127.0.0.1:5173/', { reuse: !!reuseServer });
   try {
     const browser = await launchBrowser();
     try {
@@ -321,9 +355,14 @@ async function main() {
         let opening;
         for (let round = 1; round <= (speeds[0] === null ? 1 : roundCount); round++) {
           for (const speed of speeds) {
-            console.log('[golden-audit] ' + scene + (speed ? ' '+speed+'×' : ' paired capture') + ' round ' + round);
+            // Check between pages, while this audit's browser is idle, so the reading is other work only.
+            const quiet = speed === null ? null : await waitForQuiet({ limit: backgroundLimit, timeoutMs: quietMs });
+            console.log('[golden-audit] ' + scene + (speed ? ' '+speed+'×' : ' paired capture') + ' round ' + round +
+              (quiet ? ' (background CPU ' + (quiet.backgroundCpu * 100).toFixed(0) + '%)' : ''));
             const run = await auditScene(browser, server.url, scene, speed, round === 1);
             run.round = round;
+            if (quiet) Object.assign(run, quiet);
+            if (quiet?.contended && requireQuiet) { run.failures.push('Machine stayed busy before this run'); run.errors++; }
             if (run.errors) console.error('[golden-audit]', scene, speed, 'round', round, run.failures, run.issues);
             if (!run.errors) {
               opening ??= run;
@@ -352,14 +391,21 @@ async function main() {
         } finally { await noiseBrowser.close(); }
       }
       const report = { recordedAt: new Date().toISOString(), browser: browser.description, url: server.url,
-        ...source, reusedServer: server.reused, viewport: [1280, 800], quality: 'high', windowMs, roundCount,
+        ...source, ...state, staleLibraries: stale, reusedServer: server.reused, viewport: [1280, 800], quality: 'high',
+        windowMs, roundCount, maxBackgroundCpu: backgroundLimit, warnings,
         cpuBusySource: 'median summed main-thread rAF callback wall time per complete rendered frame (ms)', results };
+      for (const row of results) {
+        if (row.contendedRounds) warnings.push(`${row.scene} ${row.speed}×: ${row.contendedRounds} round(s) ran on a busy machine`);
+        if (row.noisy) warnings.push(`${row.scene} ${row.speed}×: cpuBusyMs spread ${(row.cpuBusySpread * 100).toFixed(0)}% across rounds`);
+      }
       if ((await clientFingerprint()).clientSourceSha256 !== source.clientSourceSha256)
         throw new Error('Client source changed during audit; rerun to freeze one version');
       await writeFile(new URL('profiling.json', out), JSON.stringify(report, null, 2) + '\n');
       if (!tag) await copyFile(new URL('profiling.json', out), new URL('m32a-profiling.json', out));
       console.table(results, ['scene','speed','avgFps','onePercentLowFps','p50Ms','p95Ms','p99Ms','maxFrameMs',
-        'drawsPerFrame','trianglesPerFrame','measuredTps','entityCount','cpuBusyMs','errors']);
+        'drawsPerFrame','trianglesPerFrame','measuredTps','entityCount','cpuBusyMs','cpuBusySpread','backgroundCpu',
+        'contendedRounds','errors']);
+      for (const warning of warnings) console.warn('[golden-audit] warning: ' + warning);
       for (const row of results) if (row.errors) {
         console.error(row.scene, row.failures, row.issues);
         process.exitCode = 1;
