@@ -40,3 +40,31 @@ Poly Haven 的 26 个条目采用源站发布的实拍 PBR 图和实测幅面。
 ## 装饰带与预览
 
 圣盾王国的装饰带由 `stone_limestone`、`stone_ashlar` 和 `wood_old_planks` 制作。苍穹汗国的装饰带由 `wood_planed`、`cloth_felt`、`cloth_linen` 和 `cloth_wool` 制作。木石雕饰、绳扎与织带纹样是在本项目内绘制的。每条使用的底材记在各自的 `layout.json`，材质预览由本库纹理渲染。
+
+## 生态地表扫描
+
+每种贴图采用 Poly Haven CC0 实拍，保留扫描幅面，按生态做底色的亮度和饱和度校准。六套地图生态的分层引用见 [catalogue.json](catalogue.json)。
+
+| 成品 ID | 原作品 | 作者 | 幅面（瓦片） |
+| --- | --- | --- | ---: |
+| `terrain_talus` | [Rocks Ground 03](https://polyhaven.com/a/rocks_ground_03) | Rob Tuytel | 3 × 3 |
+| `terrain_steppe_turf` | [Sparse Grass](https://polyhaven.com/a/sparse_grass) | Amal Kumar | 2 × 2 |
+| `terrain_dry_track` | [Dirt Floor](https://polyhaven.com/a/dirt_floor) | eye-candy.xyz | 2.07 × 2.07 |
+| `terrain_dry_litter` | [Forest Ground 01](https://polyhaven.com/a/forrest_ground_01) | Rob Tuytel | 2 × 2 |
+| `terrain_dry_rock` | [Rock Face](https://polyhaven.com/a/rock_face) | Greg Zaal, Dario Barresi | 2.38 × 2.38 |
+| `terrain_desert_track` | [Cracked Red Ground](https://polyhaven.com/a/cracked_red_ground) | Amal Kumar | 2 × 2 |
+| `terrain_desert_gravel` | [Gravelly Sand](https://polyhaven.com/a/gravelly_sand) | Dario Barresi | 2.48 × 2.48 |
+| `terrain_desert_slope` | [Dry Ground Rocks](https://polyhaven.com/a/dry_ground_rocks) | Rob Tuytel | 4 × 4 |
+| `terrain_snow_track` | [Snow 01](https://polyhaven.com/a/snow_01) | Rob Tuytel | 2 × 2 |
+| `terrain_snow_gravel` | [Snow 03](https://polyhaven.com/a/snow_03) | Rob Tuytel | 2 × 2 |
+| `terrain_frost_litter` | [Forest Ground 04](https://polyhaven.com/a/forest_ground_04) | Rob Tuytel, Rico Cilliers | 3.15 × 3.15 |
+| `terrain_north_rock` | [Dark Rock](https://polyhaven.com/a/dark_rock) | Amal Kumar | 2.4212 × 2.4212 |
+| `terrain_snow_slope` | [Rocky Trail](https://polyhaven.com/a/rocky_trail) | Amal Kumar | 2 × 2 |
+| `terrain_mediterranean_turf` | [Withered Grass](https://polyhaven.com/a/withered_grass) | Charlotte Baglioni | 2 × 2 |
+| `terrain_mediterranean_rock` | [Rock Face 04](https://polyhaven.com/a/rock_face_04) | Dimitrios Savva | 2 × 2 |
+| `terrain_tropical_turf` | [Leafy Grass](https://polyhaven.com/a/leafy_grass) | Charlotte Baglioni | 2 × 2 |
+| `terrain_tropical_track` | [Red Dirt Mud 01](https://polyhaven.com/a/red_dirt_mud_01) | Rob Tuytel | 1.5 × 1.5 |
+| `terrain_tropical_gravel` | [Brown Mud Rocks 01](https://polyhaven.com/a/brown_mud_rocks_01) | Rob Tuytel | 1.3 × 1.3 |
+| `terrain_tropical_litter` | [Forest Leaves 03](https://polyhaven.com/a/forest_leaves_03) | Rob Tuytel, Dimitrios Savva | 2.3 × 2.3 |
+| `terrain_tropical_rock` | [Rock Pitted Mossy](https://polyhaven.com/a/rock_pitted_mossy) | Dimitrios Savva, Rico Cilliers | 1 × 1 |
+| `terrain_tropical_slope` | [Forest Ground 06](https://polyhaven.com/a/forest_ground_06) | Charlotte Baglioni | 2.11 × 2.11 |

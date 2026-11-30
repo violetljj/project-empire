@@ -1345,6 +1345,978 @@
           }
         }
       }
+    },
+    {
+      "id": "terrain_talus",
+      "name": "风化碎岩坡",
+      "repeat_tiles": [
+        3.0,
+        3.0
+      ],
+      "median_srgb": "#70675b",
+      "saturation": 0.5,
+      "usage": "温带与草原岩脚，保留大小砾块的层次",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "rocks_ground_03",
+        "title": "Rocks Ground 03",
+        "page": "https://polyhaven.com/a/rocks_ground_03",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          3.0,
+          3.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rocks_ground_03/rocks_ground_03_diff_2k.png",
+            "md5": "b1880baa855a13aa29c063721e1175f2"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rocks_ground_03/rocks_ground_03_nor_gl_2k.png",
+            "md5": "0a88cd05a5a6a258c9acd4e470a1ee08"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rocks_ground_03/rocks_ground_03_arm_2k.png",
+            "md5": "aedb7e2faf13392bd74d2bd963ebb76d"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_steppe_turf",
+      "name": "草原稀生草皮",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#7c7352",
+      "saturation": 0.67,
+      "usage": "稀疏细草和裸土，偏低饱和橄榄色",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "sparse_grass",
+        "title": "Sparse Grass",
+        "page": "https://polyhaven.com/a/sparse_grass",
+        "authors": {
+          "Amal Kumar": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/sparse_grass/sparse_grass_diff_2k.png",
+            "md5": "7de88637c54d5fa32953e89b9a31af67"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/sparse_grass/sparse_grass_nor_gl_2k.png",
+            "md5": "890a75197a9aa1e44a29a0af64634576"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/sparse_grass/sparse_grass_arm_2k.png",
+            "md5": "a956382aab773678ca3ee079c6a9fd04"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_dry_track",
+      "name": "干土车道",
+      "repeat_tiles": [
+        2.07,
+        2.07
+      ],
+      "median_srgb": "#907d65",
+      "saturation": 0.55,
+      "usage": "草原与地中海干燥压实路面",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "dirt_floor",
+        "title": "Dirt Floor",
+        "page": "https://polyhaven.com/a/dirt_floor",
+        "authors": {
+          "eye-candy.xyz": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.07,
+          2.07
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dirt_floor/dirt_floor_diff_2k.png",
+            "md5": "5e18a380887dbd15bd5ab2d7217fa44b"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dirt_floor/dirt_floor_nor_gl_2k.png",
+            "md5": "dee71ffbf1075a9194043ef57b463e3d"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dirt_floor/dirt_floor_arm_2k.png",
+            "md5": "faa9386039bb2e289f195733f65dcfd7"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_dry_litter",
+      "name": "干旱枯草腐殖",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#6d5b43",
+      "saturation": 0.6,
+      "usage": "林缘干枝与枯草，压暗以承接植被根部",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "forrest_ground_01",
+        "title": "Forest Ground 01",
+        "page": "https://polyhaven.com/a/forrest_ground_01",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forrest_ground_01/forrest_ground_01_diff_2k.png",
+            "md5": "cda857d84802f75a7c4e9e4868ead076"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forrest_ground_01/forrest_ground_01_nor_gl_2k.png",
+            "md5": "dbeb8ca5c1914b78865f7d5ae1f70026"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forrest_ground_01/forrest_ground_01_arm_2k.png",
+            "md5": "79c5204ba03bfd14482b3bb59a5a420d"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_dry_rock",
+      "name": "旱地层岩",
+      "repeat_tiles": [
+        2.38,
+        2.38
+      ],
+      "median_srgb": "#998771",
+      "saturation": 0.57,
+      "usage": "草原与沙漠受风化的浅褐岩面",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "rock_face",
+        "title": "Rock Face",
+        "page": "https://polyhaven.com/a/rock_face",
+        "authors": {
+          "Greg Zaal": "Photography",
+          "Dario Barresi": "Processing"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.38,
+          2.38
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_face/rock_face_diff_2k.png",
+            "md5": "d8334d2cb99c80fc63c5c7ea5c6fd97e"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_face/rock_face_nor_gl_2k.png",
+            "md5": "6254d4b78906a269b3084b7edfb47f69"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_face/rock_face_arm_2k.png",
+            "md5": "a59f79e3dc982a0d0a26ecd56fcd5ea9"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_desert_track",
+      "name": "裂纹沙土道",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#a88363",
+      "saturation": 0.61,
+      "usage": "结皮沙土做沙漠道路，车辙外缘可与沙层混合",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "cracked_red_ground",
+        "title": "Cracked Red Ground",
+        "page": "https://polyhaven.com/a/cracked_red_ground",
+        "authors": {
+          "Amal Kumar": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/cracked_red_ground/cracked_red_ground_diff_2k.png",
+            "md5": "8a908852820ba0c452d01e7438a791f2"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/cracked_red_ground/cracked_red_ground_nor_gl_2k.png",
+            "md5": "04751845ac1c4583c3cd5cfe903e5554"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/cracked_red_ground/cracked_red_ground_arm_2k.png",
+            "md5": "77a3746c017d5a5cd652e31460c24fd5"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_desert_gravel",
+      "name": "沙间细砾",
+      "repeat_tiles": [
+        2.48,
+        2.48
+      ],
+      "median_srgb": "#ada080",
+      "saturation": 0.63,
+      "usage": "沙漠与地中海路肩的沙砾混合层",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "gravelly_sand",
+        "title": "Gravelly Sand",
+        "page": "https://polyhaven.com/a/gravelly_sand",
+        "authors": {
+          "Dario Barresi": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.48,
+          2.48
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/gravelly_sand/gravelly_sand_diff_2k.png",
+            "md5": "04c2a2847fd23667bb937d50a5daf33a"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/gravelly_sand/gravelly_sand_nor_gl_2k.png",
+            "md5": "0091a0b375a08bfe1dea9007fc040b8e"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/gravelly_sand/gravelly_sand_arm_2k.png",
+            "md5": "6e212e2db57fd82ed317f556384a0b04"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_desert_slope",
+      "name": "旱地碎石坡",
+      "repeat_tiles": [
+        4.0,
+        4.0
+      ],
+      "median_srgb": "#a18c70",
+      "saturation": 0.65,
+      "usage": "风吹坡面裸土和松散碎石，呼应干旱岩面",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "dry_ground_rocks",
+        "title": "Dry Ground Rocks",
+        "page": "https://polyhaven.com/a/dry_ground_rocks",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          4.0,
+          4.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dry_ground_rocks/dry_ground_rocks_diff_2k.png",
+            "md5": "a4e0ea0eda97fc0669a4fe4ea7f80de0"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dry_ground_rocks/dry_ground_rocks_nor_gl_2k.png",
+            "md5": "8531ac9635910d28fd71e94924953dcb"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dry_ground_rocks/dry_ground_rocks_arm_2k.png",
+            "md5": "2559bf16a3bf325750c924d3be35848a"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_snow_track",
+      "name": "压实雪路",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#a29d91",
+      "saturation": 0.42,
+      "usage": "山间压实雪路，保留浅车辙与踩踏颗粒",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "snow_01",
+        "title": "Snow 01",
+        "page": "https://polyhaven.com/a/snow_01",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/snow_01/snow_01_diff_2k.png",
+            "md5": "d0360c239e8e90df3169beae0d9b06df"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/snow_01/snow_01_nor_gl_2k.png",
+            "md5": "47b046014b184fffca7cb291b0faa472"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/snow_01/snow_01_arm_2k.png",
+            "md5": "f76e1e11e3d9f9013e9cfb956baafe74"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_snow_gravel",
+      "name": "露石薄雪",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#b0ac9e",
+      "saturation": 0.4,
+      "usage": "细碎岩砾从薄雪表层露出",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "snow_03",
+        "title": "Snow 03",
+        "page": "https://polyhaven.com/a/snow_03",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/snow_03/snow_03_diff_2k.png",
+            "md5": "5b2d39f81eb73a39d277c6f3dcd58500"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/snow_03/snow_03_nor_gl_2k.png",
+            "md5": "520a6ce395055e4c17c1980bde9ae8eb"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/snow_03/snow_03_arm_2k.png",
+            "md5": "b262681583f4b4eedabd6a04551a830b"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_frost_litter",
+      "name": "冷杉枯针腐殖",
+      "repeat_tiles": [
+        3.15,
+        3.15
+      ],
+      "median_srgb": "#675f54",
+      "saturation": 0.48,
+      "usage": "北地树冠下的深褐针叶和枝根",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "forest_ground_04",
+        "title": "Forest Ground 04",
+        "page": "https://polyhaven.com/a/forest_ground_04",
+        "authors": {
+          "Rob Tuytel": "Photography, Processing",
+          "Rico Cilliers": "Minor adjustment"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          3.15,
+          3.15
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_ground_04/forest_ground_04_diff_2k.png",
+            "md5": "93972c83249ae015111c8da714e6162c"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_ground_04/forest_ground_04_nor_gl_2k.png",
+            "md5": "c7bf8a98de1dee39cb6028e06b8bdd37"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_ground_04/forest_ground_04_arm_2k.png",
+            "md5": "85449b5940ae70ddc7fb73a6aecd7543"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_north_rock",
+      "name": "北地暗灰岩",
+      "repeat_tiles": [
+        2.4212,
+        2.4212
+      ],
+      "median_srgb": "#646765",
+      "saturation": 0.52,
+      "usage": "雪线下的暗色裸岩，与浅雪拉开明度",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "dark_rock",
+        "title": "Dark Rock",
+        "page": "https://polyhaven.com/a/dark_rock",
+        "authors": {
+          "Amal Kumar": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.4212,
+          2.4212
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dark_rock/dark_rock_diff_2k.png",
+            "md5": "f28176e49faa20ff7d0740a4faef267a"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dark_rock/dark_rock_nor_gl_2k.png",
+            "md5": "118ea02faebe8cf4c4799b9a1655d48d"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dark_rock/dark_rock_arm_2k.png",
+            "md5": "507ed2f7e5bb782f1c96a8718d1f9341"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_snow_slope",
+      "name": "雪线露岩坡",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#777c79",
+      "saturation": 0.5,
+      "usage": "北地坡面被风吹露的冷灰碎石与砾岩，与浅雪混合使用",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "rocky_trail",
+        "title": "Rocky Trail",
+        "page": "https://polyhaven.com/a/rocky_trail",
+        "authors": {
+          "Amal Kumar": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rocky_trail/rocky_trail_diff_2k.png",
+            "md5": "b30275e28ce5cdcea7b2e027b662e446"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rocky_trail/rocky_trail_nor_gl_2k.png",
+            "md5": "61e6eed2bb6f00efab7c236ec0d9a990"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rocky_trail/rocky_trail_arm_2k.png",
+            "md5": "58912210d470fa89645fdcf78b864d7d"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_mediterranean_turf",
+      "name": "地中海枯草地",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#827b54",
+      "saturation": 0.69,
+      "usage": "低矮晒干草毡，基底暖灰橄榄色",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "withered_grass",
+        "title": "Withered Grass",
+        "page": "https://polyhaven.com/a/withered_grass",
+        "authors": {
+          "Charlotte Baglioni": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/withered_grass/withered_grass_diff_2k.png",
+            "md5": "38a66a21db92da34acdd78a1e6c70b3a"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/withered_grass/withered_grass_nor_gl_2k.png",
+            "md5": "791991d1cad93f304e090d514ddc4186"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/withered_grass/withered_grass_arm_2k.png",
+            "md5": "8f82a947ac2db42befe1bce04b7ab0f1"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_mediterranean_rock",
+      "name": "地中海浅岩",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#a6a091",
+      "saturation": 0.62,
+      "usage": "受日晒灰白岩面，保留层裂",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "rock_face_04",
+        "title": "Rock Face 04",
+        "page": "https://polyhaven.com/a/rock_face_04",
+        "authors": {
+          "Dimitrios Savva": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_face_04/rock_face_04_diff_2k.png",
+            "md5": "6553c00983f55681c75d08a42cc265a2"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_face_04/rock_face_04_nor_gl_2k.png",
+            "md5": "fdd77af644f19ed836f6ccdd43d0d41c"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_face_04/rock_face_04_arm_2k.png",
+            "md5": "f4f4d02e2c6ece8a4ca5bd65d224dd91"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_tropical_turf",
+      "name": "热带叶草地",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#596646",
+      "saturation": 0.69,
+      "usage": "潮湿矮草和宽叶，压低饱和度以托开单位",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "leafy_grass",
+        "title": "Leafy Grass",
+        "page": "https://polyhaven.com/a/leafy_grass",
+        "authors": {
+          "Charlotte Baglioni": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/leafy_grass/leafy_grass_diff_2k.png",
+            "md5": "91c82271318a5bbe69182404c6dff730"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/leafy_grass/leafy_grass_nor_gl_2k.png",
+            "md5": "99b68312712462595976eb2baef58c6b"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/leafy_grass/leafy_grass_arm_2k.png",
+            "md5": "1ea54cc3044070188a5b524cec83dac2"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_tropical_track",
+      "name": "热带赭土径",
+      "repeat_tiles": [
+        1.5,
+        1.5
+      ],
+      "median_srgb": "#895d49",
+      "saturation": 0.62,
+      "usage": "偏赭色湿土路，保持实际土粒尺度",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "red_dirt_mud_01",
+        "title": "Red Dirt Mud 01",
+        "page": "https://polyhaven.com/a/red_dirt_mud_01",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          1.5,
+          1.5
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/red_dirt_mud_01/red_dirt_mud_01_diff_2k.png",
+            "md5": "7c8cea59edbf8d011128ce6a953e00e2"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/red_dirt_mud_01/red_dirt_mud_01_nor_gl_2k.png",
+            "md5": "f8950f97d9705c19d89914aeeb915cbc"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/red_dirt_mud_01/red_dirt_mud_01_arm_2k.png",
+            "md5": "808ac8d3aca23c13e19cd6b1be0a1be5"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_tropical_gravel",
+      "name": "湿土碎砾",
+      "repeat_tiles": [
+        1.3,
+        1.3
+      ],
+      "median_srgb": "#726655",
+      "saturation": 0.56,
+      "usage": "热带林路边的泥包砾石",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "brown_mud_rocks_01",
+        "title": "Brown Mud Rocks 01",
+        "page": "https://polyhaven.com/a/brown_mud_rocks_01",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          1.3,
+          1.3
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/brown_mud_rocks_01/brown_mud_rocks_01_diff_2k.png",
+            "md5": "a92d0aa18135c85cd6578663e94b9a94"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/brown_mud_rocks_01/brown_mud_rocks_01_nor_gl_2k.png",
+            "md5": "f360f191eea7398a6c92f0d643c46b39"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/brown_mud_rocks_01/brown_mud_rocks_01_arm_2k.png",
+            "md5": "6de431bf229905866fdc315695db9903"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_tropical_litter",
+      "name": "热带阔叶腐殖",
+      "repeat_tiles": [
+        2.3,
+        2.3
+      ],
+      "median_srgb": "#5e503e",
+      "saturation": 0.72,
+      "usage": "林冠下深色阔叶腐殖层和细枝",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "forest_leaves_03",
+        "title": "Forest Leaves 03",
+        "page": "https://polyhaven.com/a/forest_leaves_03",
+        "authors": {
+          "Rob Tuytel": "Processing",
+          "Dimitrios Savva": "Photography"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.3,
+          2.3
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_leaves_03/forest_leaves_03_diff_2k.png",
+            "md5": "f45f49569f329737bc2d582e621ea590"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_leaves_03/forest_leaves_03_nor_gl_2k.png",
+            "md5": "1ba67a9a5406ec07976865f3eb2e612f"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_leaves_03/forest_leaves_03_arm_2k.png",
+            "md5": "72b25d76226b8828c14e27c4017d6916"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_tropical_rock",
+      "name": "苔斑蚀岩",
+      "repeat_tiles": [
+        1.0,
+        1.0
+      ],
+      "median_srgb": "#646552",
+      "saturation": 0.61,
+      "usage": "潮湿阴坡的苔斑岩，留暗坑和湿润反差",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "rock_pitted_mossy",
+        "title": "Rock Pitted Mossy",
+        "page": "https://polyhaven.com/a/rock_pitted_mossy",
+        "authors": {
+          "Dimitrios Savva": "Photography",
+          "Rico Cilliers": "Processing"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          1.0,
+          1.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_pitted_mossy/rock_pitted_mossy_diff_2k.png",
+            "md5": "9420ca0973672563dd34c415fa5a595d"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_pitted_mossy/rock_pitted_mossy_nor_gl_2k.png",
+            "md5": "9f07a4751204579373545c948b7b7d81"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_pitted_mossy/rock_pitted_mossy_arm_2k.png",
+            "md5": "6c9c8164d141bd55244e92b82d71a295"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_tropical_slope",
+      "name": "潮湿根土坡",
+      "repeat_tiles": [
+        2.11,
+        2.11
+      ],
+      "median_srgb": "#70634d",
+      "saturation": 0.6,
+      "usage": "热带林地裸根、土和碎屑共同过渡到岩面",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "forest_ground_06",
+        "title": "Forest Ground 06",
+        "page": "https://polyhaven.com/a/forest_ground_06",
+        "authors": {
+          "Charlotte Baglioni": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.11,
+          2.11
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_ground_06/forest_ground_06_diff_2k.png",
+            "md5": "0804bbc4eff8d3f8ebfb587b55e31cd7"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_ground_06/forest_ground_06_nor_gl_2k.png",
+            "md5": "f84cd63171644a868b9456c7f807e0c0"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_ground_06/forest_ground_06_arm_2k.png",
+            "md5": "c5f6296b38055eeaf0c7bf362450f473"
+          }
+        }
+      }
     }
-  ]
+  ],
+  "biomes": {
+    "temperate": {
+      "ground": "terrain_grass",
+      "road": "terrain_dirt_road",
+      "gravel": "terrain_gravel",
+      "litter": "terrain_forest_floor",
+      "rock": "terrain_cliff",
+      "slope": "terrain_talus"
+    },
+    "steppe": {
+      "ground": "terrain_steppe_turf",
+      "road": "terrain_dry_track",
+      "gravel": "terrain_gravel",
+      "litter": "terrain_dry_litter",
+      "rock": "terrain_dry_rock",
+      "slope": "terrain_talus"
+    },
+    "desert": {
+      "ground": "terrain_sand",
+      "road": "terrain_desert_track",
+      "gravel": "terrain_desert_gravel",
+      "litter": "terrain_dry_litter",
+      "rock": "terrain_dry_rock",
+      "slope": "terrain_desert_slope"
+    },
+    "arctic": {
+      "ground": "terrain_snow",
+      "road": "terrain_snow_track",
+      "gravel": "terrain_snow_gravel",
+      "litter": "terrain_frost_litter",
+      "rock": "terrain_north_rock",
+      "slope": "terrain_snow_slope"
+    },
+    "mediterranean": {
+      "ground": "terrain_mediterranean_turf",
+      "road": "terrain_dry_track",
+      "gravel": "terrain_desert_gravel",
+      "litter": "terrain_dry_litter",
+      "rock": "terrain_mediterranean_rock",
+      "slope": "terrain_desert_slope"
+    },
+    "tropical_mesoamerica": {
+      "ground": "terrain_tropical_turf",
+      "road": "terrain_tropical_track",
+      "gravel": "terrain_tropical_gravel",
+      "litter": "terrain_tropical_litter",
+      "rock": "terrain_tropical_rock",
+      "slope": "terrain_tropical_slope"
+    }
+  },
+  "map_biomes": {
+    "temperate": "temperate",
+    "forest": "temperate",
+    "golden_highland": "steppe",
+    "riverlands": "temperate",
+    "desert": "desert",
+    "alpine": "arctic",
+    "archipelago": "tropical_mesoamerica",
+    "mineral_crater": "steppe",
+    "east_asia_jiangnan": "temperate",
+    "japanese_sakura": "temperate",
+    "european_valley": "temperate",
+    "desert_oasis": "desert",
+    "nordic_fjord": "arctic"
+  }
 }
