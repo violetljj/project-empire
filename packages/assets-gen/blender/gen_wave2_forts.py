@@ -120,7 +120,7 @@ def ashlar_body(g, x, width, depth, lantern_niche=False):
              for d,z in ((plinth_depth,0),(plinth_depth,.02),(depth,.06))], 'mossstone')
 
 
-def walk(g, x, width, tower=False):
+def walk(g, x, width, tower=False, reversible=False):
     # The continuous flush mortar slab is exactly level with the flags at their joints.
     # Split the top surface into sandstone flags and thin mortar strips at the same height.
     left, right = x-width/2, x+width/2
@@ -128,8 +128,8 @@ def walk(g, x, width, tower=False):
     def top(a,b,c,d,ink):
         g.solid([(a,c,.68),(b,c,.68),(b,d,.68),(a,d,.68)], [(0,1,2,3)], ink)
     # A two-centimetre drip flashing at the front parapet leaves precisely .52 clear.
-    g.bevel_box(x,-.25,.676,width,.020,.014,'mossstone',.002)
-    edge, rows = -.24, 3
+    g.bevel_box(x,-.27 if reversible else -.25,.676,width,.020,.014,'mossstone',.002)
+    edge, rows = (-.26 if reversible else -.24), 3
     for row in range(rows):
         lo, hi = edge + row*.52/rows, edge + (row+1)*.52/rows
         top(left, right, lo, lo+.0016, 'mortar')
@@ -138,14 +138,18 @@ def walk(g, x, width, tower=False):
             top(a+.0018,b,lo+.0016,hi,('stone','ashlar','creamstone','ashlar','stone')[(col+row*3)%5])
     for outer in (True, False):
         y, depth = (-.325,.13) if outer else (.33,.10)
+        if reversible:
+            y, depth = (-.32 if outer else .32), .12
         if tower:
             y, depth = (-.345,.17) if outer else (.355,.15)
         high = .95 if tower else (.80 if outer else .77)
         # Recess the joint backing on every exposed face; a flush cap would
         # intersect the coping's top plane and self-occlude in the sunlight.
-        g.box(x, y, .676, width-.004, depth-.012, high-.686, 'mortar')
+        bed = .77 if reversible else high
+        g.box(x, y, .676, width-.004, depth-.012, bed-.686, 'mortar')
         for col,(a,b) in enumerate(bond(left,right,0,max(1,round(width*5)),2)):
-            g.bevel_box((a+b)/2, y, .68, b-a-.001, depth, high-.68,
+            top_z = bed if reversible and (a == left or b == right) else high
+            g.bevel_box((a+b)/2, y, .68, b-a-.001, depth, top_z-.68,
                         ('stone','ashlar','stone','ashlar')[col%4],.004)
         if not outer and not tower:
             continue
@@ -155,7 +159,8 @@ def walk(g, x, width, tower=False):
             cx = left+(i+.5)*pitch
             cap = 1.08 if tower else .95
             w = pitch * (.70 if tower else .61)
-            g.bevel_box(cx,y,high-.003,w,depth-.006,cap-high-.019,'stone',.005)
+            spring = bed if reversible else high
+            g.bevel_box(cx,y,spring-.003,w,depth-.006,cap-spring-.019,'stone',.005)
             g.bevel_box(cx,y,cap-.023,w+.004,depth,.023,'ashlar',.004)
 
 
@@ -182,8 +187,119 @@ def standard(g,x,y,top,width,height):
 
 def stone_wall(g):
     ashlar_body(g,0,1,.76)
-    walk(g,0,1)
+    walk(g,0,1,reversible=True)
     standard(g,0,-.392,.778,.16,.22)
+
+
+# Each tuple is a set of open faces, counted counterclockwise from Blender -Y
+# (glTF south, east, north, west). All node transforms are the tile origin.
+JOINT_PORTS = {
+    'joint_corner_L': (0,1), 'joint_t': (0,1,3),
+    'joint_cross': (0,1,2,3), 'joint_end': (0,),
+}
+
+
+def joint_outline(radius, ports):
+    outline = []
+    for side in range(4):
+        points = [(-radius,-radius)]
+        if side in ports:
+            points += [(-radius,-.5),(radius,-.5)]
+        for u,v in points:
+            outline.append(((u,v),(-v,u),(-u,-v),(v,-u))[side])
+    return outline
+
+
+def court_paving(g, ports):
+    """Mitred fan courses turn into straight flagstone thresholds at each mouth."""
+    g.box(0,0,.671,.098,.098,.009,'ashlar')
+    for side in range(4):
+        panel = Joinery()
+        for row,(near,far,count) in enumerate(((.05,.15,2),(.15,.26,3))):
+            for j in range(count):
+                u = -1+2*j/count+.004
+                v = -1+2*(j+1)/count-.004
+                # Planar flags keep the horse walk at one level; thin grooves show the mortar bed.
+                panel.solid([(u*near,-near,.68),(u*far,-far+.001,.68),
+                             (v*far,-far+.001,.68),(v*near,-near,.68)],
+                            [(0,1,2,3)],('stone','ashlar','creamstone','ashlar')[(side+j+row)%4])
+        if side in ports:
+            for row in range(2):
+                for j,(a,b) in enumerate(bond(-.26,.26,row,3,side)):
+                    y0 = -.26-row*.12
+                    panel.solid([(a,y0-.001,.68),(a,y0-.12,.68),(b-.002,y0-.12,.68),(b-.002,y0-.001,.68)],
+                                [(0,1,2,3)],'ashlar' if (row+j)%3 else 'stone')
+        place(g,panel,0,0,yaw=side*pi/2)
+
+
+def joint_stones(ports):
+    g = Joinery()
+    g.rings([[(x,y,z) for x,y in joint_outline(r,ports)] for r,z in
+             ((.44,0),(.44,.023),(.38,.06))], 'mossstone')
+    g.rings([[(x,y,z) for x,y in joint_outline(.378,ports)] for z in (.059,.678)], 'mortar')
+    court_paving(g,ports)
+    for side in range(4):
+        f = Joinery()
+        if side in ports:
+            # Two short returns lead to symmetric low receiver stones at +/-0.50.
+            # Both straight-wall headings meet this exact same cut.
+            for s in (-1,1):
+                courses(f,s*.369,-.44,.06,.119,.607,7,1,s*pi/2,side+4)
+                f.bevel_box(s*.32,-.439,.678,.12,.122,.092,'ashlar',.003)
+        else:
+            courses(f,0,-.369,.06,.74,.608,7,4,seed=3+side)
+            f.box(0,-.32,.677,.65,.115,.114,'mortar')
+            for j in range(3):
+                x = (j-1)*.158
+                f.bevel_box(x,-.32,.679,.156,.12,.12,'ashlar' if j%2 else 'stone',.005)
+            f.bevel_box(0,-.32,.796,.139,.118,.129,'stone',.006)
+            clipped(f,0,-.32,.923,.147,.122,.027,'ashlar',.007)
+        place(g,f,0,0,yaw=side*pi/2)
+    for sx in (-1,1):
+        for sy in (-1,1):
+            # Alternating headers and stretchers bond the corner faces through the core.
+            for row in range(7):
+                w,d = (.142,.111) if row%2 else (.111,.142)
+                g.bevel_box(sx*(.385-w/2),sy*(.385-d/2),.060+row*.088,w,d,.086,
+                            ('mossstone','ashlar','stone','ashlar')[min(row,3)],.007)
+            if (1 if sx>0 else 3) not in ports and (2 if sy>0 else 0) not in ports:
+                for k,(offset,w,h) in enumerate(((.362,.165,.21),(.355,.149,.15),(.346,.126,.085))):
+                    z = (.032,.242,.392)[k]
+                    clipped(g,sx*offset,sy*offset,z,w,w,h,'mossstone' if k==0 else 'stone',.027)
+            g.bevel_box(sx*.32,sy*.32,.676,.12,.12,.122,'ashlar',.005)
+            g.bevel_box(sx*.32,sy*.32,.796,.12,.12,.131,'stone',.008)
+            clipped(g,sx*.32,sy*.32,.924,.124,.124,.026,'creamstone',.008)
+    # A flush metal dog ties two corner capstones; the atlas shares the wall's bronze swatch.
+    clipped(g,.32,.32,.949,.040,.012,.001,'brass',.002)
+    return g
+
+
+def fort_materials():
+    paints = royal_palette()
+    paints['mortar'] = (paints['mortar'][0], (.142,.132,.118,1))
+    return paints
+
+
+def dressed_mesh(name, geometry, palette):
+    obj = geometry.object(name,palette,ao=True)
+    finish_pbr(obj,[PROFILE[key] for key in geometry.materials],texture_size=1024)
+    return obj
+
+
+def build_joints(outdir):
+    reset_scene()
+    palette = fort_materials()
+    shared = None
+    for name,ports in JOINT_PORTS.items():
+        obj = dressed_mesh(name,joint_stones(ports),palette)
+        # Bake ambient occlusion separately so other variants cannot shadow this
+        # junction. Each uses the same profiles and atlas coordinates as the curtain.
+        if shared is None:
+            shared = obj.data.materials[0]
+        else:
+            obj.data.materials[0] = shared
+    export_glb(str(Path(outdir)/'stone_wall_joints.glb'),export_vertex_color='ACTIVE',
+               export_tangents=True,export_draco_mesh_compression_enable=False)
 
 
 def stone_gate():
@@ -255,7 +371,7 @@ def build_segment(asset_id, outdir):
     if asset_id == 'stone_wall':
         g=Joinery()
         stone_wall(g)
-        paint(asset_id,g)
+        dressed_mesh(asset_id,g,fort_materials())
     elif asset_id == 'stone_gate':
         span,parts=stone_gate()
         paint('gate_arch_span',span,parts)
@@ -263,6 +379,8 @@ def build_segment(asset_id, outdir):
         raise ValueError('Unsupported fortification segment: '+asset_id)
     export_glb(str(Path(outdir)/(asset_id+'.glb')),export_yup=True,
                export_vertex_color='ACTIVE',export_tangents=True)
+    if asset_id == 'stone_wall':
+        build_joints(outdir)
 
 
 def roof_shell(g, base):

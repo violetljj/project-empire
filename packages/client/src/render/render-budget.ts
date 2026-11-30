@@ -25,11 +25,92 @@ const buildingDetail: Record<GamePreferences['graphicsQuality'], readonly [frust
 const tacticalZoom = 21;
 const closeUpZoom = 14;
 const smallUnitFraction = [.09, .105, .12] as const;
+const identityMatrix = new THREE.Matrix4();
+const nativeWorld = THREE.Object3D.prototype.updateMatrixWorld;
+const frozenBoneWorld = new WeakMap<THREE.Object3D, THREE.Object3D['updateMatrixWorld']>();
+
+// Imported TRS transforms are affine. Their bottom row stays [0, 0, 0, 1],
+// and an unrotated, unscaled grouping node can inherit its entire parent basis.
+function updateActorWorld(this: THREE.Object3D, force?: boolean): void {
+  const parent = this.parent;
+  if (!parent || !this.matrixWorldAutoUpdate || !this.matrixAutoUpdate) {
+    nativeWorld.call(this, force);
+    return;
+  }
+  const p = parent.matrixWorld.elements, world = this.matrixWorld.elements;
+  if (p[3] || p[7] || p[11] || p[15] !== 1) {
+    nativeWorld.call(this, force);
+    return;
+  }
+  let { x, y, z } = this.position;
+  if (this.updateMatrix === THREE.Object3D.prototype.updateMatrix &&
+      !this.quaternion.x && !this.quaternion.y && !this.quaternion.z &&
+      this.scale.x === 1 && this.scale.y === 1 && this.scale.z === 1) {
+    this.matrix.makeTranslation(x, y, z);
+    this.matrixWorld.copy(parent.matrixWorld);
+  } else {
+    this.updateMatrix();
+    const local = this.matrix.elements;
+    for (let col = 0; col < 12; col += 4) {
+      const a = local[col]!, b = local[col + 1]!, c = local[col + 2]!;
+      world[col] = p[0]*a + p[4]*b + p[8]*c;
+      world[col + 1] = p[1]*a + p[5]*b + p[9]*c;
+      world[col + 2] = p[2]*a + p[6]*b + p[10]*c;
+      world[col + 3] = 0;
+    }
+    world[15] = 1;
+    x = local[12]; y = local[13]; z = local[14];
+  }
+  world[12] = p[0]*x + p[4]*y + p[8]*z + p[12];
+  world[13] = p[1]*x + p[5]*y + p[9]*z + p[13];
+  world[14] = p[2]*x + p[6]*y + p[10]*z + p[14];
+  this.matrixWorldNeedsUpdate = false;
+  for (let i = 0; i < this.children.length; i++) this.children[i]!.updateMatrixWorld(true);
+}
+
+export function prepareActorTransforms(model: THREE.Object3D, bindSkins: () => void): void {
+  const nativeBones: THREE.Object3D[] = [];
+  model.traverse(node => {
+    if (node.updateMatrixWorld !== nativeWorld || node.updateMatrix !== THREE.Object3D.prototype.updateMatrix ||
+        !node.matrixWorldAutoUpdate || !node.matrixAutoUpdate) return;
+    if (node instanceof THREE.Bone) nativeBones.push(node);
+    node.updateMatrixWorld = updateActorWorld;
+  });
+  bindSkins();
+  // Only bypass our own frozen-pose wrapper, and only between pose samples.
+  // The native CPU picker still sees every bone translated together with its mesh.
+  for (const bone of nativeBones) {
+    if (bone.updateMatrixWorld !== updateActorWorld) frozenBoneWorld.set(bone, bone.updateMatrixWorld);
+  }
+}
+
+// Between pose samples, world translation is the same for every rigid descendant.
+// Leave custom transforms (notably SkinnedMesh bind inverses and bone sockets)
+// to their owners and keep externally managed matrices on Three's normal path.
+function translateChildren(parent: THREE.Object3D, dx: number, dy: number, dz: number): void {
+  const children = parent.children;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i]!;
+    const update = child.updateMatrixWorld;
+    if (!child.matrixWorldAutoUpdate || child.matrixWorldNeedsUpdate ||
+        // A frozen, bare joint branch has no active sockets. Its owner records a
+        // lazy world refresh for picking instead of walking every joint on movement.
+        (!child.visible && update === frozenBoneWorld.get(child)) ||
+        (update !== nativeWorld && update !== updateActorWorld && update !== frozenBoneWorld.get(child))) {
+      child.updateMatrixWorld(true);
+    } else {
+      const world = child.matrixWorld.elements;
+      world[12] += dx; world[13] += dy; world[14] += dz;
+      translateChildren(child, dx, dy, dz);
+    }
+  }
+}
 
 // The world scene has a fixed identity transform. Only a changed actor needs
 // to propagate its matrices to its meshes, sockets and bones.
 export class EntityGroup extends THREE.Group {
   private matrixDirty = true;
+  private translationOnly = false;
   private staticBatchMatrices = false;
   matrixVersion = 0;
   poseVersion = 0;
@@ -43,11 +124,17 @@ export class EntityGroup extends THREE.Group {
   fullUnitDetail = true;
   centerDistanceSq = 0;
   viewInterior?: { x: number; y: number; z: number; radiusSq: number; revision: number };
+  excludedPlane = -1;
   contactShadowOnly = false;
   normalPending = false;
   private fall?: { model: THREE.Group; clip?: THREE.AnimationAction; pose: number; height: number };
 
-  invalidateMatrix(): void { this.matrixDirty = true; }
+  invalidateMatrix(): void { this.matrixDirty = true; this.translationOnly = false; }
+
+  invalidateTranslation(): void {
+    if (!this.matrixDirty) this.translationOnly = true;
+    this.matrixDirty = true;
+  }
 
   get needsMatrixUpdate(): boolean {
     return this.visible && (this.matrixDirty || this.retiring || !!this.fall);
@@ -91,9 +178,21 @@ export class EntityGroup extends THREE.Group {
       fall.height = this.position.y;
     }
     if (!force && !this.matrixDirty && (!this.retiring || fall)) return;
-    super.updateMatrixWorld(true);
+    // Actor roots are direct children of the fixed battlefield, with an identity parent.
+    if (this.translationOnly && this.poseThrottled && this.contactShadowOnly && !force &&
+        !this.retiring && !this.fall && this.parent?.type === 'Scene' &&
+        !this.parent.matrixWorldAutoUpdate && !this.parent.matrixAutoUpdate &&
+        this.parent.matrixWorld.equals(identityMatrix) && this.matrixAutoUpdate && this.matrixWorldAutoUpdate) {
+      const old = this.matrixWorld.elements, { x, y, z } = this.position;
+      const dx = x - old[12], dy = y - old[13], dz = z - old[14];
+      this.matrix.setPosition(x, y, z);
+      this.matrixWorld.setPosition(x, y, z);
+      this.matrixWorldNeedsUpdate = false;
+      translateChildren(this, dx, dy, dz);
+    } else super.updateMatrixWorld(true);
     this.matrixVersion++;
     this.matrixDirty = false;
+    this.translationOnly = false;
   }
 }
 
@@ -147,6 +246,7 @@ export class RenderBudget {
   private readonly tree = document.getElementById('tech-tree-modal') as HTMLDialogElement | null;
 
   get modalOpen(): boolean { return !!(this.lobby?.open || this.tree?.open); }
+  get projectionRevision(): number { return this.viewRevision; }
 
   /** Protect the screen centre; hysteresis keeps actors at the edge from flipping the whole crowd's cadence. */
   poseBudget(visibleUnits: number, tier: number): Readonly<PoseBudget> {
@@ -176,7 +276,10 @@ export class RenderBudget {
     this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const fogChanged = this.lastFogVersion !== fogVersion;
     this.lastFogVersion = fogVersion;
-    if (this.clip.equals(this.lastClip) && this.viewRevision) return qualityChanged || fogChanged;
+    if (this.clip.equals(this.lastClip) && this.viewRevision) {
+      if (qualityChanged) this.viewRevision++;
+      return qualityChanged || fogChanged;
+    }
     this.lastClip.copy(this.clip);
     this.viewRevision++;
     this.frustum.setFromProjectionMatrix(this.clip);
@@ -263,6 +366,16 @@ export class RenderBudget {
       const dx = foot.x - interior.x, dy = foot.y - interior.y, dz = foot.z - interior.z;
       if (dx * dx + dy * dy + dz * dz < interior.radiusSq) return EntityVisibility.InView;
     }
+    // Re-test last frame's separating plane first; its current projection also
+    // accounts for camera movement, a changing footprint and a swept shadow.
+    if (root && root.excludedPlane >= 0) {
+      const plane = this.frustum.planes[root.excludedPlane]!, reach = this.reach[root.excludedPlane]!;
+      const end = plane.distanceToPoint(foot);
+      const extent = (from ? Math.max(end, plane.distanceToPoint(from)) : end) + radius * reach.across;
+      if (extent + height * reach.up < 0 && (!castsShadow || extent + height * reach.shadow < -4))
+        return EntityVisibility.Hidden;
+      root.excludedPlane = -1;
+    }
     let clearance = Infinity;
     let visible = EntityVisibility.InView;
     for (let i = 0; i < 6; i++) {
@@ -273,7 +386,10 @@ export class RenderBudget {
       clearance = Math.min(clearance, distance);
       const extent = (from ? Math.max(distance, plane.distanceToPoint(from)) : distance) + radius * reach.across;
       if (extent + height * reach.up < 0) {
-        if (!castsShadow || extent + height * reach.shadow < -4) return EntityVisibility.Hidden;
+        if (!castsShadow || extent + height * reach.shadow < -4) {
+          if (root) root.excludedPlane = i;
+          return EntityVisibility.Hidden;
+        }
         visible = EntityVisibility.ShadowOnly;
       }
     }

@@ -424,7 +424,9 @@ function groundingGeometry(skirt: boolean): THREE.BufferGeometry {
     ink.setHex(tint).toArray(colors,colors.length);
   }
   if (skirt) {
-    vertex(0,0,0,0x796c52); vertex(1,0,0,0x6e664d); vertex(0,0,1,0x625e43);
+    // The pattern runs across adjacent triangles in world space. An identical
+    // base pigment at the three vertices prevents a conspicuous diagonal seam.
+    vertex(0,0,0,0x625e50); vertex(1,0,0,0x625e50); vertex(0,0,1,0x625e50);
   } else {
     // Two shallow, open-bottom caps: damp ochre soil and lichen on a loose stone.
     for (const [cx,cz,rx,rz,h,base,top] of [
@@ -450,6 +452,7 @@ function groundingGeometry(skirt: boolean): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions,3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+  geometry.setAttribute('retaining', new THREE.Float32BufferAttribute(new Float32Array(positions.length/3).fill(skirt ? 1 : 0),1));
   geometry.computeVertexNormals();
   return geometry;
 }
@@ -542,16 +545,33 @@ export class FoundationGroundBatch {
     wrapped.onBeforeCompile = (shader, renderer) => {
       patch.call(wrapped,shader,renderer);
       shader.uniforms.uFootingBed = { value: bed };
-      shader.vertexShader = 'attribute vec2 footingCell; uniform sampler2D uFogTex, uFootingBed; uniform bool fullyVisible; varying float vFootingLive;\n' +
+      shader.vertexShader = 'attribute float retaining; attribute vec2 footingCell; uniform sampler2D uFogTex, uFootingBed; uniform bool fullyVisible; varying float vFootingLive, vRetaining;\n' +
         shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
           vec3 footingPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;
           ivec2 corner = clamp(ivec2(floor(footingPos.xz + .5)), ivec2(0), textureSize(uFootingBed,0)-1);
           vec4 soil = texelFetch(uFootingBed, corner, 0);
-          vColor.rgb = mix(vColor.rgb, soil.rgb, .76 - .49*smoothstep(.02,.36,footingPos.y-soil.a));
+          float rise = smoothstep(.02,.36,footingPos.y-soil.a);
+          vRetaining = retaining;
+          float soilMix = mix(.76-.49*rise, .48-.40*rise, retaining);
+          vColor.rgb = mix(vColor.rgb, soil.rgb * (1.-.18*retaining), soilMix);
           vec4 ownerFog = fullyVisible ? vec4(1.) : texelFetch(uFogTex, ivec2(footingCell), 0);
           vFootingLive = ownerFog.b;
           if (ownerFog.g < .1) gl_Position = vec4(2.,2.,2.,1.);`);
-      shader.fragmentShader = 'varying float vFootingLive;\n' + shader.fragmentShader
+      shader.fragmentShader = 'varying float vFootingLive, vRetaining;\n' + shader.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          if (vRetaining > .5) {
+            // Interrupted, staggered courses survive a change of triangle, module or LOD.
+            vec3 p = vWorldPos;
+            float course = p.y*7. + .14*fieldNoise(p.xz*4.);
+            float joint = (p.x+p.z)*3.2 + .5*mod(floor(course),2.);
+            vec2 grid = vec2(joint,course);
+            vec2 aa = max(fwidth(grid),vec2(.014));
+            vec2 seam = 1.-smoothstep(vec2(0.),aa+.045,.5-abs(fract(grid)-.5));
+            float detail = 1.-smoothstep(.18,.52,max(aa.x,aa.y));
+            float mottling = fieldNoise(floor(grid)+vec2(9.,17.));
+            diffuseColor.rgb *= 1.+detail*((mottling-.5)*.24-.32*max(seam.x,seam.y));
+            diffuseColor.rgb *= mix(vec3(1.),vec3(.81,.92,.74),smoothstep(.42,.78,fieldNoise(p.xz*2.+p.y)));
+          }`)
         .replace('tileFog.r < .99 || uVisibilityLimit < .5','tileFog.r < .99 || vFootingLive < .99 || uVisibilityLimit < .5')
         .replace('fieldFog(gl_FragColor.rgb, vis, uVisibilityLimit)','fieldFog(gl_FragColor.rgb, vis, min(vFootingLive,uVisibilityLimit))');
     };

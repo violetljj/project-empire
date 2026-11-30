@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 const originals = new WeakSet<THREE.BufferGeometry>();
+const movingParts = new WeakSet<THREE.BufferGeometry>();
 const liveOnlyDetails = new Set([
   'Bucked logs', 'Tree stumps', 'prop_tree_stump', 'prop_rock_cluster',
   'prop_waystone_milestone', 'prop_stone_lantern', 'prop_hedgerow_bush', 'prop_scaffold_frame',
@@ -21,6 +22,13 @@ const resourceProxies = new WeakMap<THREE.BufferGeometry, ShadowShape>();
 export function markShadowGeometry(mesh: THREE.Mesh): void {
   mesh.userData.staticSunCaster = true;
   originals.add(mesh.geometry);
+}
+
+// Wheels, barrels, sails and mill rotors keep their own transforms. They can
+// share a depth mesh with an instance page without becoming stationary casters.
+export function markMovingShadowGeometry(mesh: THREE.Mesh): void {
+  movingParts.add(mesh.geometry);
+  mesh.userData.movingSunCaster = true;
 }
 
 export function markResourceShadowGeometry(mesh: THREE.Mesh): void {
@@ -89,11 +97,13 @@ function resourceEnvelope(source: THREE.BufferGeometry): THREE.BufferGeometry {
  * this keeps the open spans of bridges and doors, and each mine or foliage tier.
  * Only consumed by MeshDepthMaterial during the sun pass. */
 function cluster(source: THREE.BufferGeometry): THREE.BufferGeometry {
-  const p = source.getAttribute('position'), triangles = source.index?.count ?? p.count;
-  if (triangles <= 180 || source.drawRange.start !== 0 || source.drawRange.count !== Infinity) return source;
+  const p = source.getAttribute('position'), corners = source.index?.count ?? p.count;
+  if (corners <= 180 || source.drawRange.start !== 0 || source.drawRange.count < corners) return source;
   if (!source.boundingBox) source.computeBoundingBox();
   const { min, max } = source.boundingBox!;
-  const bins = THREE.MathUtils.clamp(Math.floor(Math.sqrt(triangles / 36)), 3, 9);
+  // At most six cells per axis for depth. Keeping separate occupied clusters
+  // preserves the air between bridge piers, gate leaves and siege axles.
+  const bins = THREE.MathUtils.clamp(Math.ceil(Math.cbrt(corners / 3) * .32), 3, 6);
   const kx = bins / (max.x - min.x || 1), ky = bins / (max.y - min.y || 1), kz = bins / (max.z - min.z || 1);
   const count = (bins + 1) ** 3, sums = new Float64Array(count * 3);
   const weights = new Uint32Array(count), cells = new Uint16Array(p.count);
@@ -113,7 +123,7 @@ function cluster(source: THREE.BufferGeometry): THREE.BufferGeometry {
     for (let j = 0; j < 3; j++) coords.push(sums[i*3+j]! / weights[i]!);
   }
   const seen = new Set<number>(), index = source.index;
-  for (let i = 0; i < triangles; i += 3) {
+  for (let i = 0; i < corners; i += 3) {
     const a = vertices[cells[index ? index.getX(i) : i]!]!;
     const b = vertices[cells[index ? index.getX(i+1) : i+1]!]!;
     const c = vertices[cells[index ? index.getX(i+2) : i+2]!]!;
@@ -122,7 +132,7 @@ function cluster(source: THREE.BufferGeometry): THREE.BufferGeometry {
       b < c ? (b*count+c)*count+a : (c*count+a)*count+b;
     if (!seen.has(key)) { seen.add(key); indices.push(a, b, c); }
   }
-  if (indices.length < 3 || indices.length >= triangles * .8) return source;
+  if (indices.length < 3 || indices.length >= corners * .8) return source;
   const result = new THREE.BufferGeometry();
   result.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3));
   result.setIndex(indices);
@@ -137,7 +147,9 @@ function cluster(source: THREE.BufferGeometry): THREE.BufferGeometry {
  * and instance batches reuse the result without modifying the beauty geometry. */
 export function shadowCasterGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
   const source = mesh.geometry;
-  if (!isStaticSunCaster(mesh) || mesh.customDepthMaterial || 'isSkinnedMesh' in mesh || mesh.morphTargetInfluences?.length) return source;
+  const rigid = mesh.userData.movingSunCaster || movingParts.has(source)
+    || mesh instanceof THREE.InstancedMesh && mesh.name === 'Rigid model parts';
+  if ((!rigid && !isStaticSunCaster(mesh)) || mesh.customDepthMaterial || 'isSkinnedMesh' in mesh || mesh.morphTargetInfluences?.length) return source;
   const resource = isResourceSunCaster(mesh);
   if (Array.isArray(mesh.material) || !resource && (mesh.material.alphaTest || mesh.material.alphaHash) ||
       'displacementMap' in mesh.material && mesh.material.displacementMap) return source;

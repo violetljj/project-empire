@@ -11,6 +11,7 @@ import { buildingFamily, stampBuilding, BUILDING_PALETTES, type BuildingFamily }
 import { stampUnit, unitFamily, type UnitFamily, type Shape, type Ink, type Socket, type Stamp } from './evolution-kits.js';
 import { sockets, type Anchor } from './evolution-anchors.js';
 import { EvolutionTiers } from './evolution-tiers.js';
+import { overviewEquipment } from './evolution-model.js';
 
 type Family = BuildingFamily | UnitFamily;
 type Placement = [shape: Shape, x: number, y: number, z: number, w: number, h: number, d: number, tilt: number];
@@ -97,7 +98,8 @@ export class EvolutionVisuals {
     return material;
   }
 
-  fit(family: Family, tier: number, entity: EntityRenderState, team: THREE.Material, anchors: Map<Socket,Anchor>): THREE.Group[] {
+  fit(family: Family, tier: number, entity: EntityRenderState, team: THREE.Material, anchors: Map<Socket,Anchor>,
+    model?: THREE.Group): THREE.Group[] {
     const architecture = entity.kind === 'building';
     const style = architecture ? entity.archStyle : 'generic';
     const key = family + '/' + tier + '/' + style;
@@ -147,6 +149,19 @@ export class EvolutionVisuals {
       const mesh = new THREE.Mesh(geometry, ink === 'team' ? team : this.ink(ink, style));
       mesh.matrixAutoUpdate = false;
       if (transform) mesh.matrix.copy(transform);
+      if (model && !architecture && ink !== 'team') {
+        // Measure the actual fitted piece in tiles, including bone and socket scale.
+        // Keep long standards and broad capes even when their material is thin.
+        if (!geometry.boundingBox) geometry.computeBoundingBox();
+        const pose = new THREE.Matrix4().multiplyMatrices(group.parent!.matrixWorld, group.matrix).multiply(mesh.matrix);
+        const extent = geometry.boundingBox!.clone().applyMatrix4(pose).getSize(new THREE.Vector3());
+        const sides = [extent.x, extent.y, extent.z].sort((a, b) => a - b);
+        if (sides[1]! <= .095 && sides[2]! <= .23) {
+          let authored = true;
+          Object.defineProperty(mesh, 'visible', { configurable: true, get: () => authored && !overviewEquipment(model),
+            set: (value: boolean) => { authored = value; } });
+        }
+      }
       // Gear receives the figure's shadow; tiny rivets need no shadow-map draws.
       mesh.receiveShadow = true;
       group.add(mesh);
@@ -222,7 +237,7 @@ export class EvolutionRig {
     this.tier = next;
     if (next) {
       this.anchors ??= sockets(this.model, this.bounds, this.family);
-      this.groups = this.kit.fit(this.family, next, entity, this.team, this.anchors);
+      this.groups = this.kit.fit(this.family, next, entity, this.team, this.anchors, this.model);
       this.tracked = new Set();
       for (const group of this.groups) {
         const parts = this.kit.fog.track(group, -1).parts;

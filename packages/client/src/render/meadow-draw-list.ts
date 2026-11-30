@@ -5,7 +5,7 @@ import { sceneryPixelsPerTile } from './scenery-instances.js';
 const CELL_TILES = 6;
 
 type Tile = { index: number; tufts: number[]; known: boolean };
-type Cell = { bounds: THREE.Box3; tiles: Map<number, Tile>; visible: boolean };
+type Cell = { bounds: THREE.Box3; tiles: Tile[]; visible: boolean };
 
 function stream(size: number, components: number): THREE.InstancedBufferAttribute {
   const attr = new THREE.InstancedBufferAttribute(new Float32Array(size * components), components);
@@ -60,6 +60,8 @@ export class MeadowDrawList {
   private readonly height: THREE.InstancedBufferAttribute;
   private readonly shade: THREE.InstancedBufferAttribute;
   private readonly cells: Cell[] = [];
+  private readonly visibleCells: Cell[] = [];
+  private readonly previousFrustum = new THREE.Frustum();
   private readonly order: Int32Array;
   private readonly slotOf: Int32Array;
   private readonly moves: DirtySlots;
@@ -91,7 +93,7 @@ export class MeadowDrawList {
     this.detailedGeometry = mesh.geometry;
     this.sourceTint = mesh.geometry.getAttribute('aTint') as THREE.BufferAttribute;
     const columns = Math.ceil(width / CELL_TILES);
-    const lookup = new Map<number, Cell>();
+    const lookup = new Map<number, { cell: Cell; tiles: Map<number, Tile> }>();
     const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
     let largestScale = 0;
     for (let i = 0; i < count; i++) {
@@ -101,17 +103,19 @@ export class MeadowDrawList {
       const x = Math.floor(point.x), z = Math.floor(point.z);
       const index = z * width + x;
       const key = Math.floor(z / CELL_TILES) * columns + Math.floor(x / CELL_TILES);
-      let cell = lookup.get(key);
-      if (!cell) {
-        cell = { bounds: new THREE.Box3(), tiles: new Map(), visible: false };
-        lookup.set(key, cell);
+      let bucket = lookup.get(key);
+      if (!bucket) {
+        const cell = { bounds: new THREE.Box3(), tiles: [], visible: false };
+        bucket = { cell, tiles: new Map() };
+        lookup.set(key, bucket);
         this.cells.push(cell);
       }
-      cell.bounds.expandByPoint(point);
-      let tile = cell.tiles.get(index);
+      bucket.cell.bounds.expandByPoint(point);
+      let tile = bucket.tiles.get(index);
       if (!tile) {
         tile = { index, tufts: [], known: false };
-        cell.tiles.set(index, tile);
+        bucket.tiles.set(index, tile);
+        bucket.cell.tiles.push(tile);
       }
       tile.tufts.push(i);
     }
@@ -155,33 +159,42 @@ export class MeadowDrawList {
       this.mesh.geometry = error <= (compact ? .44 : .40) ? this.compactGeometry : this.detailedGeometry;
     }
     if (!changedView && !densityChanged && !fogChanged && !heightsChanged && !shadeChanged) return;
-    // Quality changes are rare. Restore the original authored density prefix, in blend order.
-    const rebuild: number[] | null = densityChanged ? [] : null;
-    for (const cell of this.cells) {
-      const visible = changedView || this.previousLimit <= 0 ? frustum.intersectsBox(cell.bounds) : cell.visible;
+    // RenderBudget also signals view changes for new fog or quality. A stationary
+    // camera keeps its visible cells, even if line of sight changes every tick.
+    const cull = this.previousLimit <= 0 || (changedView && this.frustumMoved(frustum));
+    if (cull) {
+      this.previousFrustum.copy(frustum);
+      this.visibleCells.length = 0;
+    }
+    if (densityChanged) this.slotOf.fill(-1);
+    for (const cell of cull ? this.cells : this.visibleCells) {
+      const visible = cull ? frustum.intersectsBox(cell.bounds) : true;
+      if (cull && visible) this.visibleCells.push(cell);
       const crossed = visible !== cell.visible;
       cell.visible = visible;
       if (!visible && !crossed) continue;
       if (!crossed && !densityChanged && !fogChanged && !heightsChanged && !shadeChanged) continue;
-      for (const tile of cell.tiles.values()) {
+      for (const tile of cell.tiles) {
         const known = visible && fog?.[tile.index] !== 0;
         const visibilityChanged = known !== tile.known;
         tile.known = known;
-        if (!known && (rebuild || !visibilityChanged)) continue;
-        if (!rebuild && !visibilityChanged && !heightsChanged && !shadeChanged) continue;
+        if (!known && (densityChanged || !visibilityChanged)) continue;
+        if (!densityChanged && !visibilityChanged && !heightsChanged && !shadeChanged) continue;
         for (const id of tile.tufts) {
           if (id >= this.limit) continue;
           const stand = this.sourceHeight.getX(id);
           const allowed = known && stand > .05;
-          if (rebuild) {
-            if (allowed) rebuild.push(id);
+          if (densityChanged) {
+            if (allowed) this.slotOf[id] = 0;
             continue;
           }
           const slot = this.slotOf[id]!;
           if (!allowed) {
             if (slot >= 0) this.remove(id, slot);
           } else if (slot < 0) {
-            this.place(id, this.mesh.count++);
+            const destination = this.mesh.count++;
+            this.place(id, destination);
+            this.moves.add(destination);
           } else {
             if (heightsChanged && this.height.getX(slot) !== stand) {
               this.height.setX(slot, stand);
@@ -195,11 +208,15 @@ export class MeadowDrawList {
         }
       }
     }
-    if (rebuild) {
-      this.slotOf.fill(-1);
-      rebuild.sort((a, b) => a - b);
-      this.mesh.count = rebuild.length;
-      for (let slot = 0; slot < rebuild.length; slot++) this.place(rebuild[slot]!, slot);
+    if (densityChanged) {
+      // Walk the authored prefix once: slotOf also holds the visibility marks above.
+      let count = 0;
+      for (let id = 0; id < this.limit; id++) if (this.slotOf[id] === 0) this.place(id, count++);
+      this.mesh.count = count;
+      if (count) for (const attr of this.streams) {
+        attr.addUpdateRange(0, count * attr.itemSize);
+        attr.needsUpdate = true;
+      }
     }
     const count = this.mesh.count;
     this.moves.flush(count, this.streams);
@@ -217,10 +234,20 @@ export class MeadowDrawList {
     this.compactGeometry?.dispose();
   }
 
+  private frustumMoved(frustum: THREE.Frustum): boolean {
+    for (let i = 0; i < 6; i++) {
+      if (!this.previousFrustum.planes[i]!.equals(frustum.planes[i]!)) return true;
+    }
+    return false;
+  }
+
   private remove(id: number, slot: number): void {
     this.slotOf[id] = -1;
     const last = --this.mesh.count;
-    if (slot !== last) this.place(this.order[last]!, slot);
+    if (slot !== last) {
+      this.place(this.order[last]!, slot);
+      this.moves.add(slot);
+    }
   }
 
   private place(id: number, slot: number): void {
@@ -231,6 +258,5 @@ export class MeadowDrawList {
     for (let k = 0; k < 4; k++) this.tint.array[slot * 4 + k] = this.sourceTint.array[id * 4 + k]!;
     this.height.setX(slot, this.sourceHeight.getX(id));
     this.shade.setX(slot, this.sourceShade.getX(id));
-    this.moves.add(slot);
   }
 }

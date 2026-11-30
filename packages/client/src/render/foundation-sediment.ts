@@ -50,12 +50,19 @@ const paint = /* glsl */ `
         side = 1.-smoothstep(.18,.92,dot(normalize(vNormal),viewMatrix[1].xyz));
       #endif
       float stoneLight = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
+      // Pale, low-chroma masonry gets a soft soil wash just at the foot. Keep
+      // timber, bright team dyes and the upper wall's painted highlights intact.
+      float chroma = max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b)
+                   - min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
+      float paleFoot = smoothstep(.26,.64,stoneLight)*(1.-smoothstep(.12,.31,chroma))
+                     * (1.-smoothstep(.055,.28,clearance));
       vec3 silt = bed.rgb*(.82+.20*pocket+.22*stoneLight);
       float moss = smoothstep(-.008,.045,bed.g-bed.r)*smoothstep(.35,.76,pocket);
       silt *= mix(vec3(1.), vec3(.78,.93,.73), moss*side);
       // Shallow horizontal plinths inherit the ground colour too. Contact shadow
       // remains strongest right under an upright wall and softens into the verge.
       diffuseColor.rgb = mix(diffuseColor.rgb,silt,damp*(.71+.17*side));
+      diffuseColor.rgb *= mix(vec3(1.),mix(vec3(.86,.81,.74),vec3(.78,.84,.72),moss),paleFoot);
       float contact = 1.-smoothstep(-.045,.13+.04*pocket,clearance);
       diffuseColor.rgb *= 1.-contact*(.06+.17*side);
     }
@@ -67,6 +74,18 @@ interface Coat {
   users: number;
 }
 
+function soilCoat(source: THREE.MeshStandardMaterial, bed: THREE.DataTexture): THREE.MeshStandardMaterial {
+  const material = source.clone();
+  material.customProgramCacheKey = () => source.customProgramCacheKey() + '/ground-silt';
+  material.onBeforeCompile = (shader, renderer) => {
+    source.onBeforeCompile(shader, renderer);
+    shader.uniforms.uBed = { value: bed };
+    shader.fragmentShader = 'uniform sampler2D uBed;\n' + shader.fragmentShader.replace(
+      '#include <color_fragment>', '#include <color_fragment>\n' + paint);
+  };
+  return material;
+}
+
 /** Field-wide materials let adjoining wall segments keep the same instancing key. */
 export class FoundationSediment {
   private bed?: THREE.DataTexture;
@@ -74,6 +93,31 @@ export class FoundationSediment {
   private readonly coats = new Map<THREE.Material, Coat>();
   private readonly subjects = new WeakMap<FogSubject, Set<Coat>>();
   private readonly swatches = new WeakMap<THREE.Material, THREE.MeshStandardMaterial>();
+  private readonly dressedStone = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
+
+  // The evolution rig adds its masonry after placement. Dress it when the kit is
+  // attached, before fog tracking and instancing choose shared material slots.
+  private readonly dressStone = ({ child }: { child: THREE.Object3D }) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const source = child.material;
+    if (!(source instanceof THREE.MeshStandardMaterial) ||
+        (source.name !== 'Evolution marble' && source.name !== 'Evolution stone')) return;
+    let material = this.dressedStone.get(source);
+    if (!material) {
+      material = soilCoat(source, this.bed!);
+      // Only the body kit uses marble for projecting corner blocks. Temper
+      // their sunlit top faces too, above the terrain-following damp line.
+      if (source.name === 'Evolution marble') material.color.multiplyScalar(.64);
+      this.dressedStone.set(source, material);
+    }
+    child.material = material;
+  };
+  private readonly attachKit = ({ child }: { child: THREE.Object3D }) => {
+    if (child.name === 'Evolution_body') child.addEventListener('childadded', this.dressStone);
+  };
+  private readonly detachKit = ({ child }: { child: THREE.Object3D }) => {
+    if (child.name === 'Evolution_body') child.removeEventListener('childadded', this.dressStone);
+  };
 
   groundBed(terrain: TerrainRig): THREE.DataTexture {
     return this.bed ??= makeBed(terrain);
@@ -117,14 +161,7 @@ export class FoundationSediment {
       if (!(source instanceof THREE.MeshStandardMaterial)) return source;
       let entry = this.coats.get(source);
       if (!entry) {
-        const material = source.clone();
-        material.customProgramCacheKey = () => source.customProgramCacheKey() + '/ground-silt';
-        material.onBeforeCompile = (shader, renderer) => {
-          source.onBeforeCompile(shader, renderer);
-          shader.uniforms.uBed = { value: bed };
-          shader.fragmentShader = 'uniform sampler2D uBed;\n' + shader.fragmentShader.replace(
-            '#include <color_fragment>', '#include <color_fragment>\n' + paint);
-        };
+        const material = soilCoat(source, bed);
         const swatch = swatchBases.get(source);
         if (swatch) {
           const family = this.swatches.get(swatch) ?? material;
@@ -148,11 +185,16 @@ export class FoundationSediment {
     }
     for (const entry of used) entry.users++;
     this.subjects.set(fog, used);
+    fog.root.addEventListener('childadded', this.attachKit);
+    fog.root.addEventListener('childremoved', this.detachKit);
   }
 
   release(fog: FogSubject): void {
     const used = this.subjects.get(fog);
     if (!used) return;
+    fog.root.removeEventListener('childadded', this.attachKit);
+    fog.root.removeEventListener('childremoved', this.detachKit);
+    for (const child of fog.root.children) this.detachKit({child});
     for (const entry of used) {
       if (--entry.users) continue;
       entry.material.dispose();
@@ -166,6 +208,8 @@ export class FoundationSediment {
     this.releaseProbes = undefined;
     for (const entry of this.coats.values()) entry.material.dispose();
     this.coats.clear();
+    for (const material of this.dressedStone.values()) material.dispose();
+    this.dressedStone.clear();
     this.bed?.dispose();
   }
 }

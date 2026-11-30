@@ -28,8 +28,8 @@ function* copyCorners(src: Attribute, corners: number[]): Generator<void, THREE.
 
 interface Reduction {
   corners: number[];
+  anchors: number[];
   indices: number[];
-  positions: Float32Array;
 }
 
 interface Topology {
@@ -41,7 +41,7 @@ const topologyCache = new WeakMap<Attribute, Topology[]>();
 
 function canReduce(source: THREE.BufferGeometry): boolean {
   return !!source.attributes.position && !!source.attributes.skinIndex && !!source.index &&
-    source.index.count >= 900 && !source.groups.length &&
+    source.index.count >= 360 && !source.groups.length &&
     source.drawRange.start === 0 && source.drawRange.count === Infinity;
 }
 
@@ -90,19 +90,26 @@ function* reduce(source: THREE.BufferGeometry): Generator<void, Reduction | null
   }
   // At strategic framing an actor spans a few dozen pixels. Protect the narrow dimension
   // of each separate part and preserve extrema at the outermost grid planes.
-  const density = 18 / extent;
+  const density = 9 / extent;
   const rate = (span: number, minimum: number) => span ? Math.max(minimum, Math.round(span * density)) / span : 0;
   let islandCount = 0;
-  for (const b of islands.values()) {
+  const omitted = new Set<number>();
+  for (const [id, b] of islands) {
     if (++islandCount % 256 === 0) yield;
     const dx = b.mx - b.x, dy = b.my - b.y, dz = b.mz - b.z;
-    const minimum = Math.max(dx, dy, dz) * density < 1.5 ? 1 : 2;
+    // Subpixel rivets or individual mail links inside a larger primitive.
+    // Length protects thin blades, shafts and reins; never omit a whole mesh.
+    if (Math.max(dx, dy, dz) < .035 * extent) omitted.add(id);
+    // Both endpoints survive on thin pieces; only equipment a few grid cells
+    // wide needs the extra centre plane for a round cross-section.
+    const minimum = Math.max(dx, dy, dz) * density >= 4 ? 2 : 1;
     b.mx = rate(dx, minimum); b.my = rate(dy, minimum); b.mz = rate(dz, minimum);
   }
   const cells = new Map<number, number>(), cell = new Uint32Array(n);
   const anchor: number[] = [], best: number[] = [];
   for (let i = 0; i < n; i++) {
     if (i && i % 256 === 0) yield;
+    if (omitted.has(point[i]!)) continue;
     const box = islands.get(point[i]!)!, bone = joints.getX(i);
     const x = (pos.getX(i) - box.x) * box.mx, y = (pos.getY(i) - box.y) * box.my, z = (pos.getZ(i) - box.z) * box.mz;
     const gx = Math.round(x), gy = Math.round(y), gz = Math.round(z);
@@ -114,6 +121,7 @@ function* reduce(source: THREE.BufferGeometry): Generator<void, Reduction | null
     cell[i] = id;
   }
   const corners: number[] = [], indices: number[] = [], remap = new Int32Array(n).fill(-1);
+  const faces = new Set<string>();
   function corner(i: number): number {
     if (remap[i] === -1) { remap[i] = corners.length; corners.push(i); }
     return remap[i]!;
@@ -121,18 +129,23 @@ function* reduce(source: THREE.BufferGeometry): Generator<void, Reduction | null
   for (let i = 0; i < idx.count; i += 3) {
     if (i && i % 768 === 0) yield;
     const a = idx.getX(i), b = idx.getX(i + 1), c = idx.getX(i + 2);
-    if (cell[a] !== cell[b] && cell[b] !== cell[c] && cell[c] !== cell[a]) {
-      indices.push(corner(a), corner(b), corner(c));
-    }
+    if (omitted.has(point[a]!)) continue;
+    const u = cell[a]!, v = cell[b]!, w = cell[c]!;
+    if (u === v || v === w || w === u) continue;
+    // A collapsed bevel can cover exactly the same three animated points
+    // twice. Keep the opposite winding for thin sheets and backface culling.
+    const key = u < v && u < w ? `${u}/${v}/${w}` : v < w ? `${v}/${w}/${u}` : `${w}/${u}/${v}`;
+    if (faces.has(key)) continue;
+    faces.add(key);
+    indices.push(corner(a), corner(b), corner(c));
   }
   if (indices.length < 3 || indices.length > idx.count * .86) return null;
-  const coords = new Float32Array(corners.length * 3);
+  const anchors: number[] = [];
   for (let i = 0; i < corners.length; i++) {
     if (i && i % 256 === 0) yield;
-    const v = anchor[cell[corners[i]!]!]!;
-    coords[3*i] = pos.getX(v); coords[3*i+1] = pos.getY(v); coords[3*i+2] = pos.getZ(v);
+    anchors.push(anchor[cell[corners[i]!]!]!);
   }
-  return { corners, indices, positions: coords };
+  return { corners, anchors, indices };
 }
 
 function* buildGeometry(source: THREE.BufferGeometry): Generator<void, THREE.BufferGeometry> {
@@ -146,9 +159,11 @@ function* buildGeometry(source: THREE.BufferGeometry): Generator<void, THREE.Buf
   if (!cached) layouts.push({ index, joints, reduction });
   if (!reduction) return source;
   const result = new THREE.BufferGeometry();
-  result.setAttribute('position', new THREE.BufferAttribute(reduction.positions.slice(), 3));
   for (const [name, attribute] of Object.entries(source.attributes)) {
-    if (name !== 'position') result.setAttribute(name, yield* copyCorners(attribute, reduction.corners));
+    // Corners meeting at one collapsed point must also share its weights or
+    // they split apart during a stride. Normals and atlas UVs keep their seams.
+    const pose = name === 'position' || name === 'skinIndex' || name === 'skinWeight';
+    result.setAttribute(name, yield* copyCorners(attribute, pose ? reduction.anchors : reduction.corners));
   }
   result.setIndex(reduction.indices);
   result.boundingBox = source.boundingBox?.clone() ?? null;

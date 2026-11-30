@@ -5,30 +5,37 @@ import type { SnapshotEntityChanges } from '../worker/snapshot-delta.js';
 const tileOf = (entity: EntityRenderState, width: number) =>
   Math.floor(entity.y / MILLI_TILE) * width + Math.floor(entity.x / MILLI_TILE);
 
+type Player = RenderSnapshot['players'][number];
+
+function samePlayerVisuals(prior: Player, next: Player): boolean {
+  if (prior.colorIndex !== next.colorIndex || prior.age !== next.age) return false;
+  const a = prior.researchedTechIds, b = next.researchedTechIds;
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+const isWildlifeTag = (tag: string) =>
+  tag === 'herdable' || tag === 'huntable' || tag === 'predator' || tag === 'wildlife';
+
 /** Snapshot lookups shared by rendering events, without rebuilding short-lived collections for each cart or hit. */
 export class SnapshotVisualIndex {
-  readonly players = new Map<number, RenderSnapshot['players'][number]>();
+  readonly players = new Map<number, Player>();
   readonly exits = new Map<EntityId, 'entity_died' | 'resource_depleted'>();
   readonly impacts: number[] = [];
   readonly entities = new Map<EntityId, EntityRenderState>();
   readonly actors = new Set<EntityId>();
   private readonly staticTiles = new Map<number, Set<EntityId>>();
   private readonly markets = new Map<EntityId, EntityRenderState>();
+  private readonly playerOrder: number[] = [];
   generation = 0;
 
   update(snapshot: RenderSnapshot, registry: ContentRegistry, changes?: SnapshotEntityChanges): boolean {
     this.generation++;
-    const playerVisualsChanged = snapshot.players.length !== this.players.size || snapshot.players.some(p => {
-      const prior = this.players.get(p.playerId);
-      return !prior || prior.colorIndex !== p.colorIndex || prior.age !== p.age ||
-        (prior.researchedTechIds !== p.researchedTechIds &&
-          (prior.researchedTechIds.length !== p.researchedTechIds.length ||
-           prior.researchedTechIds.some((id, i) => id !== p.researchedTechIds[i])));
-    });
-    this.players.clear();
-    this.exits.clear();
+    const playerVisualsChanged = this.updatePlayers(snapshot.players);
+    if (this.exits.size) this.exits.clear();
     this.impacts.length = 0;
-    for (const p of snapshot.players) this.players.set(p.playerId, p);
     if (changes) {
       for (const id of changes.removed) this.remove(id, snapshot.mapWidth);
     } else {
@@ -42,6 +49,26 @@ export class SnapshotVisualIndex {
       if (event.type === 'entity_died' || event.type === 'resource_depleted') this.exits.set(event.entityId, event.type);
     }
     return playerVisualsChanged;
+  }
+
+  private updatePlayers(players: Player[]): boolean {
+    let visualsChanged = players.length !== this.players.size;
+    let reordered = visualsChanged;
+    for (let i = 0; i < players.length; i++) {
+      const player = players[i]!;
+      if (!visualsChanged) {
+        const prior = this.players.get(player.playerId);
+        visualsChanged = !prior || (prior !== player && !samePlayerVisuals(prior, player));
+      }
+      reordered ||= this.playerOrder[i] !== player.playerId;
+    }
+    if (reordered) {
+      this.players.clear();
+      this.playerOrder.length = players.length;
+      for (let i = 0; i < players.length; i++) this.playerOrder[i] = players[i]!.playerId;
+    }
+    for (const player of players) this.players.set(player.playerId, player);
+    return visualsChanged;
   }
 
   private remove(id: EntityId, width: number): void {
@@ -58,32 +85,42 @@ export class SnapshotVisualIndex {
   private upsert(entity: EntityRenderState, registry: ContentRegistry, width: number): void {
     const { id, kind, defId } = entity;
     const prior = this.entities.get(id);
-    const actor = this.actors.has(id);
-    if (prior && actor && prior.kind === kind && prior.defId === defId) {
-      this.entities.set(id, entity);
-      return;
-    }
-    const tile = tileOf(entity, width);
-    if (!prior || prior.defId !== defId || prior.kind !== kind || tileOf(prior, width) !== tile) {
-      this.remove(id, width);
-      const tags = registry.entities.get(defId)?.tags;
-      if (kind === 'unit' || tags?.some(tag => tag === 'herdable' || tag === 'huntable' || tag === 'predator' || tag === 'wildlife')) {
-        this.actors.add(id);
-      } else {
-        let occupants = this.staticTiles.get(tile);
-        if (!occupants) this.staticTiles.set(tile, occupants = new Set());
-        occupants.add(id);
+    const sameType = prior && prior.kind === kind && prior.defId === defId;
+    if (sameType) {
+      // Moving units dominate native 4x deltas. Their position lives in the snapshot itself.
+      if (kind === 'unit' || this.actors.has(id)) {
+        if (prior !== entity) this.entities.set(id, entity);
+        return;
+      }
+      if ((prior.x === entity.x && prior.y === entity.y) || tileOf(prior, width) === tileOf(entity, width)) {
+        if (prior !== entity) this.entities.set(id, entity);
+        if (kind === 'building') this.updateMarket(entity, registry);
+        return;
       }
     }
+    if (prior) this.remove(id, width);
+    if (kind === 'unit' || registry.entities.get(defId)?.tags.some(isWildlifeTag)) {
+      this.actors.add(id);
+    } else {
+      const tile = tileOf(entity, width);
+      let occupants = this.staticTiles.get(tile);
+      if (!occupants) this.staticTiles.set(tile, occupants = new Set());
+      occupants.add(id);
+    }
     this.entities.set(id, entity);
-    if (kind === 'building' && entity.constructionProgress === 1 &&
-        (defId === 'neutral_market' || registry.entities.get(defId)?.tags.includes('market'))) this.markets.set(id, entity);
-    else this.markets.delete(id);
+    if (kind === 'building') this.updateMarket(entity, registry);
+  }
+
+  private updateMarket(entity: EntityRenderState, registry: ContentRegistry): void {
+    if (entity.constructionProgress === 1 &&
+        (entity.defId === 'neutral_market' || registry.entities.get(entity.defId)?.tags.includes('market'))) {
+      this.markets.set(entity.id, entity);
+    } else this.markets.delete(entity.id);
   }
 
   addFogChanges(ids: Set<EntityId>, previous: Uint8Array, current: Uint8Array, width: number): void {
-    for (const [tile, occupants] of this.staticTiles) {
-      if (previous[tile] !== current[tile]) for (const id of occupants) ids.add(id);
+    for (const tile of this.staticTiles.keys()) {
+      if (previous[tile] !== current[tile]) for (const id of this.staticTiles.get(tile)!) ids.add(id);
     }
     for (const id of this.actors) {
       const tile = tileOf(this.entities.get(id)!, width);

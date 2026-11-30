@@ -5,6 +5,7 @@ import type { FogSubject } from './scenery-fog.js';
 import { batchShaderKey, isStandardInk, sameSurface, visibleInModel } from './actor-batch-materials.js';
 import { getPreparedCrowdSkinGeometry, prepareCrowdSkinGeometry } from './crowd-skin-geometry.js';
 import { surfaceOrigins } from './entity-death-fx.js';
+import { FallingSkinDetail } from './frozen-bone-branches.js';
 import { swatchBases } from './entity-variety.js';
 
 interface Actor {
@@ -14,6 +15,8 @@ interface Actor {
   entity: EntityRenderState;
   inView?: boolean;
   concealed?: boolean;
+  selectionRing?: { visible: boolean };
+  hoverRing?: { visible: boolean };
 }
 interface Member {
   node: Actor;
@@ -29,6 +32,7 @@ interface Member {
   boneBytes?: Float32Array;
   paletteSlice?: Float32Array;
   group: SkinGroup;
+  nativeLod?: THREE.BufferGeometry;
 }
 interface SkinGroup {
   key: string;
@@ -201,7 +205,8 @@ export class InstancedSkinBatches {
   private readonly pigments = new WeakMap<THREE.MeshStandardMaterial, BatchPigment>();
   private readonly stats: SkinBatchStats = { eligible: 0, lodHits: 0, batchedInstances: 0, activePages: 0 };
 
-  constructor(private readonly scene: THREE.Scene) {}
+  private readonly falling: FallingSkinDetail;
+  constructor(private readonly scene: THREE.Scene) { this.falling = new FallingSkinDetail(scene); }
 
   track(node: Actor, skin: THREE.SkinnedMesh, ink: THREE.MeshStandardMaterial): void {
     if (node.entity.kind !== 'unit' || skin.bindMode !== THREE.AttachedBindMode ||
@@ -237,6 +242,8 @@ export class InstancedSkinBatches {
 
   private detach(part: Member): void {
     const { group } = part;
+    if (part.skin.geometry === part.nativeLod) part.skin.geometry = group.source;
+    part.nativeLod = undefined;
     part.skin.layers.mask = part.layers;
     part.slot = -1;
     group.members.splice(group.members.indexOf(part), 1);
@@ -252,7 +259,15 @@ export class InstancedSkinBatches {
   }
 
   untrack(root: EntityGroup): void {
-    for (const part of this.byRoot.get(root) ?? []) this.detach(part);
+    this.falling.release(root);
+    for (const part of this.byRoot.get(root) ?? []) {
+      this.detach(part);
+      if (root.retiring && (root.farGeometryAllowed || root.tacticalSkinAllowed) &&
+          !part.node.selectionRing?.visible && !part.node.hoverRing?.visible && !part.skin.morphTargetInfluences?.length) {
+        const source = part.group.source, lod = this.readGeometry(source);
+        if (lod) this.falling.track(root, part.skin, source, lod);
+      }
+    }
     this.byRoot.delete(root);
   }
 
@@ -294,16 +309,23 @@ export class InstancedSkinBatches {
     for (const group of this.groups.values()) group.active.length = 0;
     for (const parts of this.byRoot.values()) {
       const { node } = parts[0]!, { root } = node;
-      const eligible = root.visible && node.inView !== false && node.fog.state === FogState.VISIBLE &&
-        root.contactShadowOnly && root.poseThrottled && (root.tacticalSkinAllowed || root.farGeometryAllowed && !root.fullUnitDetail) &&
+      const useLod = root.visible && node.inView !== false && node.fog.state === FogState.VISIBLE &&
+        (root.tacticalSkinAllowed || root.farGeometryAllowed && !root.fullUnitDetail) &&
+        !node.selectionRing?.visible && !node.hoverRing?.visible &&
         node.entity.mountedOnWallId === undefined && node.entity.action !== 'dead';
+      const eligible = useLod && root.contactShadowOnly && root.poseThrottled;
       for (const member of parts) {
         const { skin, ink } = member;
-        if (skin.geometry !== member.group.source) {
+        if (skin.geometry !== member.group.source && skin.geometry !== member.nativeLod) {
           this.detach(member);
           member.group = this.groupFor(skin.geometry, member.signature);
           member.group.members.push(member);
         }
+        // A lone coat/weapon or an independent shadow/effect may need a native
+        // draw. Use the same skin LOD even when no other actor shares its page.
+        const native = useLod && !skin.morphTargetInfluences?.length ? this.readGeometry(member.group.source) : undefined;
+        member.nativeLod = native;
+        skin.geometry = native ?? member.group.source;
         const surface = eligible && !skin.castShadow && !skin.morphTargetInfluences?.length &&
           visibleInModel(skin, node.fog.root) && batchSurface(skin.material, ink, node.concealed);
         if (surface) {
@@ -433,8 +455,12 @@ export class InstancedSkinBatches {
   getStats(): Readonly<SkinBatchStats> { return { ...this.stats }; }
 
   dispose(): void {
+    this.falling.dispose();
     for (const group of this.groups.values()) {
-      for (const part of group.members) part.skin.layers.mask = part.layers;
+      for (const part of group.members) {
+        part.skin.layers.mask = part.layers;
+        if (part.skin.geometry === part.nativeLod) part.skin.geometry = group.source;
+      }
       for (const page of group.pages) releasePage(page);
     }
     for (const material of this.probes.values()) material.dispose();

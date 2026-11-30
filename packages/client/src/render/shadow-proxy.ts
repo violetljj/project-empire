@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { ModelAssetEntry } from '@empire/contracts';
 import { isModelMesh } from '../assets/model-nodes.js';
-import { isLiveOnlyShadowDetail, markShadowGeometry, shadowCasterGeometry } from './shadow-geometry.js';
+import { isLiveOnlyShadowDetail, markMovingShadowGeometry, markShadowGeometry, shadowCasterGeometry } from './shadow-geometry.js';
 export { shadowCasterGeometry } from './shadow-geometry.js';
 
 let shadowPass = false;
@@ -96,11 +96,10 @@ function measure(parts: THREE.Mesh[], root: THREE.Group, bounds: THREE.Box3): Fl
   return levels;
 }
 
-/** Add the two height breaks at which interpolating directly between rings would miss
- * the most silhouette. Flat walls need fewer rings, stepped keeps and roofs use all four. */
-function fitLevels(levels: Float64Array[], tolerance: number): number[] {
+/** Keep the most pronounced height breaks, e.g. the transition from walls to roof. */
+function fitLevels(levels: Float64Array[], tolerance: number, limit: number): number[] {
   const knots = [0, slices - 1];
-  while (knots.length < 4) {
+  while (knots.length < limit) {
     let worst = tolerance, insert = -1, level = -1;
     for (let k = 1; k < knots.length; k++) {
       const a = knots[k - 1]!, b = knots[k]!;
@@ -120,10 +119,10 @@ function fitLevels(levels: Float64Array[], tolerance: number): number[] {
   return knots;
 }
 
-function envelope(parts: THREE.Mesh[], root: THREE.Group, bounds: THREE.Box3): THREE.BufferGeometry {
+function envelope(parts: THREE.Mesh[], root: THREE.Group, bounds: THREE.Box3, rings: number): THREE.BufferGeometry {
   const levels = measure(parts, root, bounds);
   const height = bounds.max.y - bounds.min.y;
-  const knots = fitLevels(levels, sides * (height * .025) ** 2);
+  const knots = fitLevels(levels, sides * (height * .025) ** 2, rings);
   const position: number[] = [], indices: number[] = [];
   for (const k of knots) {
     const row = levels[k]!, y = bounds.min.y + k * height / (slices - 1);
@@ -169,7 +168,8 @@ export function installShadowProxy(root: THREE.Group, entry: Pick<ModelAssetEntr
   }
   const building = entry.category.startsWith('building_') && !key.startsWith('prop_');
   const natural = /(?:_tree|_mine|_grove|_bush)$/.test(key) || key === 'sacred_site';
-  if (!building && !natural && !key.startsWith('prop_')) return;
+  const mobile = entry.category === 'hero_elite' || entry.category === 'cavalry_siege';
+  if (!building && !natural && !key.startsWith('prop_') && !mobile) return;
   const parts: THREE.Mesh[] = [];
   const moving = new Set<object>();
   for (const clip of clips) for (const track of clip.tracks) {
@@ -178,15 +178,22 @@ export function installShadowProxy(root: THREE.Group, entry: Pick<ModelAssetEntr
     if (target) moving.add(target);
   }
   let triangles = 0;
-  function collect(node: THREE.Object3D): void {
-    if (!node.visible || moving.has(node) || 'isSkinnedMesh' in node) return;
+  function collect(node: THREE.Object3D, articulated: boolean): void {
+    if (!node.visible || 'isSkinnedMesh' in node) return;
+    articulated ||= moving.has(node);
     if (isModelMesh(node) && node.castShadow && !node.morphTargetInfluences?.length && node.geometry.hasAttribute('position')) {
-      parts.push(node);
-      triangles += (node.geometry.index?.count ?? node.geometry.getAttribute('position').count) / 3;
+      if (articulated) {
+        markMovingShadowGeometry(node);
+        shadowCasterGeometry(node);
+      } else {
+        parts.push(node);
+        triangles += (node.geometry.index?.count ?? node.geometry.getAttribute('position').count) / 3;
+      }
     }
-    for (const child of node.children) collect(child);
+    for (const child of node.children) collect(child, articulated);
   }
-  collect(root);
+  collect(root, mobile);
+  if (!parts.length) return;
   // Preserve the actual tier/hinge hierarchy and the open spaces under bridges.
   // Each of these nodes has a shared depth-only replacement in the cache pass.
   for (const mesh of parts) markShadowGeometry(mesh);
@@ -204,7 +211,7 @@ export function installShadowProxy(root: THREE.Group, entry: Pick<ModelAssetEntr
     bounds.union(local.copy(part.geometry.boundingBox!).applyMatrix4(relative.multiplyMatrices(inverse, part.matrixWorld)));
   }
   if (bounds.isEmpty() || bounds.max.y <= bounds.min.y) return;
-  const proxy = new ShadowProxy(envelope(parts, root, bounds));
+  const proxy = new ShadowProxy(envelope(parts, root, bounds, entry.category === 'building_standard' ? 3 : 4));
   for (const mesh of parts) mesh.castShadow = false;
   root.add(proxy);
   return proxy;

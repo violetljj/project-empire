@@ -4,7 +4,7 @@ import { isModelSkin } from '../assets/model-nodes.js';
 import { buildingLodState, setBuildingLod } from '../assets/model-prototype.js';
 import { cacheActorSkin } from './actor-skin-palette.js';
 import type { EntityVisualNode } from './entity-visual-node.js';
-import { EntityVisibility, type RenderBudget } from './render-budget.js';
+import { EntityVisibility, prepareActorTransforms, type RenderBudget } from './render-budget.js';
 import type { TerrainRig } from './terrain-builder.js';
 import type { SeasonVisuals } from './season-visuals.js';
 import type { SelectionRings } from './selection-rings.js';
@@ -52,6 +52,24 @@ function nearer(a: EntityVisualNode, b: EntityVisualNode): boolean {
     a.root.centerDistanceSq === b.root.centerDistanceSq && a.entity.id < b.entity.id;
 }
 
+/** Neighbours in a skin page share one texture upload. Rotate small groups
+ * across frame phases so an overview pose sample does not dirty every page. */
+export class CrowdPoseCohorts {
+  private readonly geometryGroups = new WeakMap<THREE.BufferGeometry, { count: number; phase: number }>();
+  private next = 0;
+
+  phase(geometry: THREE.BufferGeometry): number {
+    let group = this.geometryGroups.get(geometry);
+    if (!group || group.count === 12) {
+      group = { count: 0, phase: this.next };
+      this.geometryGroups.set(geometry, group);
+      this.next = (this.next + 1) % 24;
+    }
+    group.count++;
+    return group.phase;
+  }
+}
+
 // Partition at a rank in place. The mixer needs only the two cutoffs, never a full sorted crowd.
 function partitionAt(nodes: EntityVisualNode[], lo: number, hi: number, rank: number): void {
   while (lo < hi) {
@@ -92,8 +110,12 @@ export class EntityFrame {
   private prepared = false;
   private visibleUnits = 0;
   private crowded = false;
+  private cohortCrowd = false;
   private tier = 0;
   private readonly trackedModels = new WeakMap<EntityVisualNode, { parts: EntityVisualNode['fog']['parts']; count: number }>();
+  private readonly detailVersions = new WeakMap<EntityVisualNode, number>();
+  private readonly cohorts = new CrowdPoseCohorts();
+  private readonly posePhases = new WeakMap<EntityVisualNode, number>();
   private readonly hoverMaterials = new Map<number, THREE.Mesh['material']>();
   private readonly suppressed = new WeakMap<EntityVisualNode, {
     parts: EntityVisualNode['fog']['parts']; count: number; caster?: THREE.Mesh;
@@ -103,6 +125,7 @@ export class EntityFrame {
   private elapsed = 0;
   private frameDt = 0;
   private gameDt = 0;
+  private fastPlayback = false;
   private cull = true;
   private seasons?: SeasonVisuals;
   private ice = 0;
@@ -147,9 +170,16 @@ export class EntityFrame {
     const parts = node.fog.parts, known = this.trackedModels.get(node);
     if (known?.parts === parts && known.count === parts.length) return;
     this.trackedModels.set(node, { parts, count: parts.length });
-    for (const part of parts) {
-      if (isModelSkin(part.mesh)) cacheActorSkin(node.root, part.mesh, node.model);
-    }
+    this.detailVersions.delete(node);
+    const bindSkins = () => {
+      for (const part of parts) if (isModelSkin(part.mesh)) {
+        cacheActorSkin(node.root, part.mesh, node.model);
+        if (node.entity.kind === 'unit' && !this.posePhases.has(node))
+          this.posePhases.set(node, this.cohorts.phase(part.mesh.geometry));
+      }
+    };
+    if (node.entity.kind === 'unit' && node.model) prepareActorTransforms(node.model, bindSkins);
+    else bindSkins();
   }
 
   begin(alpha: number, elapsed: number, frameDt: number, gameDt: number, cull: boolean, seasons?: SeasonVisuals, tier = 0): void {
@@ -157,11 +187,12 @@ export class EntityFrame {
     this.elapsed = elapsed;
     this.frameDt = frameDt;
     this.gameDt = gameDt;
+    this.fastPlayback = frameDt > 0 && gameDt > frameDt * 3;
     this.cull = cull || this.tier !== tier;
     this.tier = tier;
     this.prepared = false;
     if (this.cull) this.renderedCount = this.candidateCount = this.visitCount = this.visibleUnits = 0;
-    this.phase = (this.phase + 1) % 24; // All 2/3/4/6/8-frame cohorts divide this cycle.
+    this.phase = (this.phase + 1) % 24; // All pose strides divide this cycle.
     this.seasons = seasons;
     const ice = seasons?.iceCover ?? 0;
     this.iceChanged = this.ice !== ice;
@@ -172,6 +203,7 @@ export class EntityFrame {
     if (!this.cull) return this.visibleNodes;
     all.forEach(this.collect);
     this.crowded = this.visibleUnits >= (this.crowded ? 36 : 48);
+    this.cohortCrowd = this.visibleUnits >= (this.cohortCrowd ? 280 : 300);
     const crowd = this.candidates;
     crowd.length = this.candidateCount;
     this.visit.length = this.visitCount;
@@ -191,7 +223,7 @@ export class EntityFrame {
 
   clear(): void {
     this.renderedCount = this.candidateCount = this.visitCount = this.visibleUnits = 0;
-    this.crowded = false;
+    this.crowded = this.cohortCrowd = false;
     this.rendered.length = this.candidates.length = this.visit.length = 0;
   }
 
@@ -224,11 +256,16 @@ export class EntityFrame {
       root.visible = visibility !== EntityVisibility.Hidden;
       node.inView = visibility === EntityVisibility.InView;
       if (root.visible) this.rendered[this.renderedCount++] = node;
-      if (node.inView && entity.kind === 'building') {
+      // Projected size in an orthographic view is independent of a moving actor's position.
+      // Movement and fog still require culling, but neither changes the view's detail cutoffs.
+      const detailVersion = this.budget.projectionRevision * 6 + this.tier * 2 + Number(this.crowded);
+      const refreshDetail = node.inView && (!wasInView || detailVersion !== this.detailVersions.get(node));
+      if (refreshDetail) this.detailVersions.set(node, detailVersion);
+      if (refreshDetail && entity.kind === 'building') {
         const lod = buildingLodState(node.model);
         if (lod) setBuildingLod(lod, this.budget.useBuildingLod(node.cullRadius, node.modelHeight, this.tier, lod.reduced));
       }
-      if (node.inView && (unit || this.budget.distant)) {
+      if (refreshDetail && (unit || this.budget.distant)) {
         const fraction = this.budget.screenHeightFraction(node.cullRadius, node.modelHeight);
         root.fullUnitDetail = unit && this.budget.keepFullUnitDetail(fraction);
         root.farGeometryAllowed = unit && !root.fullUnitDetail &&
@@ -237,7 +274,7 @@ export class EntityFrame {
           this.budget.useTacticalSkin(fraction, this.tier, root.tacticalSkinAllowed);
         root.projectedStride = this.budget.poseStride(node.cullRadius, node.modelHeight, fraction);
         if (root.farGeometryAllowed && root.projectedStride === 1) root.projectedStride = 2;
-      } else {
+      } else if (refreshDetail || !node.inView) {
         root.projectedStride = 1;
         root.farGeometryAllowed = false;
         root.tacticalSkinAllowed = false;
@@ -292,14 +329,19 @@ export class EntityFrame {
       root.invalidateMatrix();
     }
     let stride: number = root.crowdStride || root.projectedStride;
-    const distantCrowd = this.visibleUnits > 240 && this.budget.distant && root.crowdStride > 1 &&
-      root.contactShadowOnly && !root.fullUnitDetail && !focused;
+    const crowdedFlank = this.budget.distant && this.visibleUnits > 240 && root.crowdStride > 1 &&
+      root.contactShadowOnly && !focused;
+    const distantCrowd = crowdedFlank && !root.fullUnitDetail;
+    const fastFlank = crowdedFlank && this.fastPlayback && this.visibleUnits >= 300 && root.crowdStride >= 6;
     if (unit) {
-      if (focused || root.fullUnitDetail) stride = 1;
-      else if (distantCrowd) stride = Math.max(4, stride === 6 ? 8 : stride);
+      if (focused || root.fullUnitDetail) stride = fastFlank && tacticalSkin ? 2 : 1;
+      else if (distantCrowd) stride = fastFlank && entity.action === 'idle' && motion.relaxedIdle ? 12 :
+        Math.max(4, stride === 6 ? 8 : stride);
       else if (!root.crowdStride && this.tier === 2 && stride > 1) stride = stride === 2 ? 3 : 6;
     }
-    const due = stride === 1 || (entity.id + this.phase) % stride === 0;
+    const offset = this.cohortCrowd && distantCrowd && stride > 1 ?
+      this.posePhases.get(node) ?? entity.id : entity.id;
+    const due = stride === 1 || (offset + this.phase) % stride === 0;
     // The local palette also serves batched actors sampled at full cadence.
     root.setPoseThrottled((unit || motion.isAnimal) && !focused &&
       (!node.inView || stride > 1 || tacticalSkin || smallUnit && root.contactShadowOnly));
@@ -327,7 +369,7 @@ export class EntityFrame {
         if (onIce) y = THREE.MathUtils.lerp(y, this.terrain.getWaterHeightAtWorld(x, z), this.ice);
         position.set(x, y, z);
         root.normalPending = !node.waterborne;
-        root.invalidateMatrix();
+        root.invalidateTranslation();
       }
       node.onIce = onIce;
     }
@@ -336,10 +378,13 @@ export class EntityFrame {
     if (root.normalPending && node.inView && (due || !wasInView || refreshIce)) {
       this.terrain.getNormalAtWorld(position.x, position.z, normal);
       if (node.onIce) normal.lerp(up, this.ice).normalize();
-      groundMarks.quaternion.setFromUnitVectors(up, normal);
-      groundMarks.position.copy(normal).multiplyScalar(.034);
+      const mark = groundMarks.position;
+      if (mark.x !== normal.x * .034 || mark.y !== normal.y * .034 || mark.z !== normal.z * .034) {
+        groundMarks.quaternion.setFromUnitVectors(up, normal);
+        mark.copy(normal).multiplyScalar(.034);
+        root.invalidateMatrix();
+      }
       root.normalPending = false;
-      root.invalidateMatrix();
     }
     if (!node.inView) return false;
     const footstep = motion.animated ? motion.frame(entity, distance, this.frameDt, this.gameDt, normal, due) : undefined;
