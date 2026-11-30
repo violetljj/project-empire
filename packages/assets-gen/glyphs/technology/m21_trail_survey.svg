@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 路线勘测 · the folded map. -->
+  <mask id="u36k7"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path d="M8 33c4-6 8-3 12-10s9-5 12-10 6-2 8-4" fill="none" stroke-width="2.5"/></g></mask><g mask="url(#u36k7)"><path d="M4 9L17 5L17 39L4 43zM31 9L44 5L44 39L31 43z"/><path fill-opacity="0.58" d="M17 5L31 9L31 43L17 39z"/></g>
+
+</svg>

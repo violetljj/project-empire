@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 骰子 · a rounded die with five carved pips. -->
+  <path fill-rule="evenodd" d="M11 6h26a5 5 0 0 1 5 5v26a5 5 0 0 1-5 5H11a5 5 0 0 1-5-5V11a5 5 0 0 1 5-5zM12 15a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM30 15a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM21 24a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM12 33a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM30 33a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"/>
+</svg>

@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 神权什一税 · a tithe chest with a carved cross on its front. -->
+  <mask id="k12"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path d="M7 24h34" fill="none" stroke-width="2"/><path d="M24 27v13M19 31.5h10" fill="none" stroke-width="3"/></g></mask><g mask="url(#k12)"><path d="M7 20a5 7 0 0 1 5-7h24a5 7 0 0 1 5 7v3H7zM7 25h34v18H7z"/></g>
+</svg>

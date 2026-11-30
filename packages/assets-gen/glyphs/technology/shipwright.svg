@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 造船匠 · cog, one rank. -->
+  <mask id="k20"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/></g></mask><g mask="url(#k20)"><path d="M23 3.5h2v21h-2z"/><path d="M14 7h20v13q-10 2.5-20 0z"/><path d="M4 28H44L40.5 38C34 40.5 14 40.5 7.5 38zM5 22h10v6.5h-10zM35 24h8v4.5h-8z"/>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/>
+</svg>

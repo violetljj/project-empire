@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 符文石阵 · three standing stones, the middle one tallest, each cut with a rune. -->
+  <mask id="k2"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path d="M24 12v24M24 18l3.5-3.5M24 24l-3.5-3.5M9 21v14M9 26l3-2.5M39 21v14M39 26l-3-2.5" fill="none" stroke-width="2"/></g></mask><g mask="url(#k2)"><path d="M18.5 43V12a5.5 5.5 0 0 1 11 0v31zM4 43V21a5 5 0 0 1 10 0v22zM34 43V21a5 5 0 0 1 10 0v22z"/></g>
+</svg>

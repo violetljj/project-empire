@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 锁定 · a padlock with a carved keyhole. -->
+  <path d="M15 22v-6a9 9 0 0 1 18 0v6" fill="none" stroke="#fff" stroke-width="4.5"/><path fill-rule="evenodd" d="M9 21h30v22h-30zM21 29a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM22.75 30h2.5v7h-2.5z"/>
+</svg>

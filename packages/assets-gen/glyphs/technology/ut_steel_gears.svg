@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 钢制齿轮 · the cog, one rank. -->
+  <mask id="k28"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/></g></mask><g mask="url(#k28)"><path fill-rule="evenodd" d="M10 24a14 14 0 1 0 28 0a14 14 0 1 0 -28 0zM18.5 24a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0z"/><path d="M21 3.5h6v8h-6z" transform="rotate(0 24 24)"/><path d="M21 3.5h6v8h-6z" transform="rotate(45 24 24)"/><path d="M21 3.5h6v8h-6z" transform="rotate(90 24 24)"/><path d="M21 3.5h6v8h-6z" transform="rotate(135 24 24)"/><path d="M21 3.5h6v8h-6z" transform="rotate(180 24 24)"/><path d="M21 3.5h6v8h-6z" transform="rotate(225 24 24)"/><path d="M21 3.5h6v8h-6z" transform="rotate(270 24 24)"/><path d="M21 3.5h6v8h-6z" transform="rotate(315 24 24)"/>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/>
+</svg>

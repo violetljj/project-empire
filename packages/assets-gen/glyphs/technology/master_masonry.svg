@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 高级石工 · masonry, two ranks. -->
+  <mask id="k23"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3zM3 12.5L8.5 8L14 12.5L14 15.3L8.5 10.8L3 15.3z"/></g></mask><g mask="url(#k23)"><defs><mask id="u27j"><rect width="48" height="48" fill="#fff"/><path fill="#000" d="M3 26h42v2H3zM3 34.5h42v2H3zM16 19h2v7h-2zM31 19h2v7h-2zM23 28h2v6.5h-2zM9 36.5h2V43H9zM37 36.5h2V43h-2z"/></mask></defs>
+  <path d="M3 16h2.8v3h2.6v-3h2.8v3h2.6v-3h2.8v3h2.6v-3h2.8v3h2.6v-3h2.8v3h2.6v-3h2.8v3h2.6v-3h2.8v3h2.6v-3h2.8v3h2.6v-3H45v3H3z"/>
+  <path mask="url(#u27j)" d="M3 19h42v24H3z"/>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3zM3 12.5L8.5 8L14 12.5L14 15.3L8.5 10.8L3 15.3z"/>
+</svg>

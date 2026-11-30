@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 化学 · the flask, one rank. -->
+  <mask id="k29"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/></g></mask><g mask="url(#k29)"><defs><clipPath id="u33l"><path d="M0 29q6-2.5 12 0t12 0 12 0 12 0V48H0z"/></clipPath></defs>
+  <path fill-opacity=".58" d="M18 4h12v3h-1.5v10.2A12.5 12.5 0 1 1 19.5 17.2V7H18z"/>
+  <circle clip-path="url(#u33l)" cx="24" cy="29.5" r="12.5"/>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/>
+</svg>

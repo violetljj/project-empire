@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 快速开始 · a sword at 45° with three speed strokes trailing from its hilt in the second tone. -->
+  <g transform="translate(5 -5) rotate(45 24 24) scale(.9)"><path fill-rule="evenodd" d="M21 30V8l3-5 3 5v22zm2-20v18h2V10z"/><path d="M15 30h18v3.5H15zM22.5 33.5h3V39h-3z"/><circle cx="24" cy="41.5" r="3"/></g><path fill-opacity="0.58" d="M4 35L13 26L14.8 27.8L5.8 36.8zM8 41L17 32L18.8 33.8L9.8 42.8zM3 29L8 24L9.8 25.8L4.8 30.8z"/>
+</svg>

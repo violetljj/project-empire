@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 战地医站 · a ridge tent bearing a carved cross. -->
+  <mask id="k19"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path d="M24 20v16M17 27h14" fill="none" stroke-width="4"/></g></mask><g mask="url(#k19)"><path d="M4 43L24 7L44 43zM22.75 3h2.5v5h-2.5z"/></g>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 重型轰击 · bombard, one rank. -->
+  <mask id="k14"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/></g></mask><g mask="url(#k14)"><path d="M8.1 18.1L40.4 12.1L41.6 17.9L9.9 25.9z"/><path d="M3.5 22.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0z"/><path d="M13.5 33.5L3 40L3 43L13.5 37z"/><path fill-rule="evenodd" d="M13.5 34.5a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0 -17 0zM16 34.5a6 6 0 1 0 12 0a6 6 0 1 0 -12 0z"/><g transform="translate(22 34.5)"><path d="M-1 -7h2v14h-2z" transform="rotate(0)"/><path d="M-1 -7h2v14h-2z" transform="rotate(60)"/><path d="M-1 -7h2v14h-2z" transform="rotate(-60)"/><circle r="2"/></g>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/>
+</svg>

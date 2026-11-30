@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 商队契约 · a scroll with a coin laid over its corner. -->
+  <mask id="k13"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M23 33a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z"/></g></mask><g mask="url(#k13)"><path transform="translate(-3 0) scale(.85)" d="M9 5h26a4 4 0 0 1 0 8h-2v22a4 4 0 0 1 4 4 4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V13a4 4 0 0 1 0-8z"/></g><path fill-rule="evenodd" d="M23.5 33a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0zM26 33a7 7 0 1 0 14 0a7 7 0 1 0 -14 0zM29.5 33a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0z"/>
+</svg>

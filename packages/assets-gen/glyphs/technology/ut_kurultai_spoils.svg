@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 忽里勒台战利 · a ger with a treasure chest before it. -->
+  <mask id="k14"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M30 35a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v1H30zM30 37.5h15V43H30z"/></g></mask><g mask="url(#k14)"><path d="M3 25Q20 5 37 25z"/><path d="M17.5 10h5v2.5h-5z"/><path fill-rule="evenodd" d="M5 27h30v16h-30zM5 30.5h30v2h-30zM16.5 35h7v8h-7z"/><path d="M40.75 7h2.5v36h-2.5zM40 7L42 2.5L44 7z"/><path fill-opacity="0.58" d="M38.5 10h7l-1 9h-5z"/>
+</g><path d="M30 35a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v1H30zM30 37.5h15V43H30z"/>
+</svg>

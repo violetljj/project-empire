@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 方阵 · a three-by-three block. -->
+  <path d="M10 10h6v6h-6zM10 21h6v6h-6zM10 32h6v6h-6zM21 10h6v6h-6zM21 21h6v6h-6zM21 32h6v6h-6zM32 10h6v6h-6zM32 21h6v6h-6zM32 32h6v6h-6z"/>
+</svg>

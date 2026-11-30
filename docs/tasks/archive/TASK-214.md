@@ -1,11 +1,16 @@
 # TASK-214 · HUD 图标重绘（Glyph v2 · 实心剪影）
 
-状态：**第一批 55 个源稿已完成并导出（73 个 PNG），用户审片通过**；第二批（文明特色建筑、兵种与科技）待做。负责人：主代理（Codex 第一轮试样退回后改由主代理直接绘制）。风格规范见 [ASSET_PIPELINE §6](../ASSET_PIPELINE.md#6-hud-图标规范glyph-v2--实心剪影)，样板见 `tools/icon-review/reference/`（6 件）。
+状态：**`generated-icon-assets.ts` 五套全部重绘完成**：建筑 56、单位 53、控件 66、身份 32、科技 165，共 372 个源稿，导出 390 个 PNG。两批均已通过用户审片，已验收归档。负责人：主代理（Codex 第一轮试样退回后改由主代理直接绘制）。风格规范见 [ASSET_PIPELINE §6](../../ASSET_PIPELINE.md#6-hud-图标规范glyph-v2--实心剪影)，样板见 `tools/icon-review/reference/`（6 件）。
 
 ## 进展
 
 - Codex 第一轮试样中，四件照抄样板，自画的靶场与弓手不合规范，已退回。两件改由主代理重画并入样板。
-- 第一批源稿位于 `packages/assets-gen/glyphs/{buildings,units,controls}`。导出命令为 `node packages/assets-gen/export-glyphs.mjs`（需本机 Chrome），审片图为 `tools/icon-review/out/task214-{buildings,units,controls}.png`。
+- 源稿位于 `packages/assets-gen/glyphs/{buildings,units,controls,identity,technology}`。导出命令为 `node packages/assets-gen/export-glyphs.mjs`（需本机 Chrome）。审片图为 `tools/icon-review/out/task214-*.png`（第一批）和 `batch2-*.png`（第二批）。
+- 第二批约定如下：
+  - 兵种升级类科技复用兵种字形，左上角加 1–3 道军衔折线。
+  - 时代科技复用地标建筑。
+  - 身份集里与控件同义的图标（关闭、骰子、设置等）直接复用同一份源稿。
+  - 八个文明徽记按纹章处理：盾十字、展翅鹰、新月星、狼首、铁砧、日轮、马首、龙首。
 - 骑兵统一用马头侧像加一件标志物（侦察：燕尾枪旗；骑士：盔羽和颈甲；骑射：反曲弓）；攻城器械与船只用侧视剪影。
 - `pnpm verify:fast` 与 `pnpm qa:visual` 均通过（6/6）。
 

@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 射程 · a gunsight: ring, four ticks and a centre dot. -->
+  <path fill-rule="evenodd" d="M9 24a15 15 0 1 0 30 0a15 15 0 1 0 -30 0zM12.5 24a11.5 11.5 0 1 0 23 0a11.5 11.5 0 1 0 -23 0z"/><path d="M22.5 3h3v10h-3zM22.5 35h3v10h-3zM3 22.5h10v3h-10zM35 22.5h10v3h-10zM21 24a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"/>
+</svg>

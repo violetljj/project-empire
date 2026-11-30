@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 城市特许状 · a scroll with a seal hanging from a ribbon. -->
+  <mask id="k6"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path d="M14 18h15M14 24h15M14 30h7" fill="none" stroke-width="2.5"/><path stroke-width="4" d="M25 32a7 7 0 1 0 14 0a7 7 0 1 0 -14 0z"/></g></mask><g mask="url(#k6)"><path d="M9 5h26a4 4 0 0 1 0 8h-2v22a4 4 0 0 1 4 4 4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V13a4 4 0 0 1 0-8z"/></g><path d="M29.5 33L34.5 33L37 45L32 41.5L27 45z"/><path d="M26.5 32a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0z"/>
+</svg>

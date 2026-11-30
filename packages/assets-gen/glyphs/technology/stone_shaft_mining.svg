@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 深层采石 · the mine mouth with a stone block before it. -->
+  <mask id="k44"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M33 43L34 37L40 35L45 38L45 43z"/></g></mask><g mask="url(#k44)"><path fill-rule="evenodd" d="M3 43 9 28l8-8 10-3 9 6 9 20zm13-18v18h16V25z"/>
+  <path d="M18 27h12v2.5H18zM18 31.5h2.5V43H18zM27.5 31.5H30V43h-2.5z"/>
+</g><path d="M33 43L34 37L40 35L45 38L45 43z"/>
+</svg>
