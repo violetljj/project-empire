@@ -1,9 +1,49 @@
-import type { Bone, Object3D, Skeleton } from 'three';
+import type { Bone, BufferGeometry, Object3D, Scene, Skeleton, SkinnedMesh } from 'three';
 import type { EntityGroup } from './render-budget.js';
 
 interface Branch {
   pure: boolean;
   hiddenByLod: boolean;
+}
+
+/** Retired units leave the crowd pages before their native death clip finishes.
+ * Keep the same skeleton, pose and private fade material. A zoom during the fall
+ * must still restore the original silhouette before the scene gathers its draws. */
+export class FallingSkinDetail {
+  private readonly actors = new Map<EntityGroup, { mesh: SkinnedMesh; full: BufferGeometry; far: BufferGeometry }[]>();
+  private previous?: Scene['onBeforeRender'];
+  constructor(private readonly scene: Scene) {}
+
+  track(root: EntityGroup, mesh: SkinnedMesh, full: BufferGeometry, far: BufferGeometry): void {
+    if (far === full) return;
+    if (!this.actors.size) {
+      this.previous = this.scene.onBeforeRender;
+      this.scene.onBeforeRender = this.before;
+    }
+    let parts = this.actors.get(root);
+    if (!parts) this.actors.set(root, parts = []);
+    parts.push({ mesh, full, far });
+    mesh.geometry = far;
+  }
+
+  private readonly before: Scene['onBeforeRender'] = (...args) => {
+    this.previous?.apply(this.scene, args);
+    const projection = args[2].projectionMatrix.elements;
+    const overview = projection[15] === 1 && projection[5]! <= 2 / 17;
+    for (const parts of this.actors.values()) for (const part of parts) {
+      part.mesh.geometry = overview ? part.far : part.full;
+    }
+  };
+
+  release(root: EntityGroup): void {
+    const parts = this.actors.get(root);
+    if (!parts) return;
+    for (const part of parts) part.mesh.geometry = part.full;
+    this.actors.delete(root);
+    if (!this.actors.size && this.scene.onBeforeRender === this.before) this.scene.onBeforeRender = this.previous!;
+  }
+
+  dispose(): void { for (const root of this.actors.keys()) this.release(root); }
 }
 
 /** A bare joint hierarchy contributes skin matrices, but contains nothing to draw.

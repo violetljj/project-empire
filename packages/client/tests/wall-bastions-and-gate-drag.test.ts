@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FogState, MILLI_TILE, type EntityRenderState, type MapDocument, type RenderSnapshot } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { BuildPlacement, gateBuildCost, gateFootprint, gateIntersectsMarquee, pickGateInFootprint } from '../src/render/build-placement.js';
@@ -23,6 +25,8 @@ function wallField() {
   const paint = new THREE.MeshStandardMaterial({ name: 'PBR stone_wall', map: atlas, normalMap: normal, roughness: .9 });
   const geometry = new THREE.BoxGeometry(.76, .95, 1);
   const entries: WallBastion[] = [];
+  const models = new Map<WallBastion,THREE.Group>();
+  paint.customProgramCacheKey = () => '/empire-scenery-fog/ground-silt';
   function add(defId: string, x: number, y: number, w = 1, d = 1, owner = 2) {
     const e = building(entries.length + 1, defId, x, y, w, d);
     e.ownerId = owner;
@@ -31,7 +35,7 @@ function wallField() {
     scene.add(root.add(model)); root.updateMatrixWorld();
     const entry = createWallBastion(defId, root, model, .95, { getTexture: () => atlas });
     if (!entry) throw new Error('Missing wall connection for ' + defId);
-    entries.push(entry);
+    entries.push(entry); models.set(entry,model);
     entry.sync(e, true);
     return entry;
   }
@@ -43,7 +47,7 @@ function wallField() {
     entries.forEach(entry => entry.dispose());
     atlas.dispose(); normal.dispose(); geometry.dispose(); paint.dispose();
   }
-  return { add, members, atlas, normal, dispose };
+  return { add, members, models, atlas, normal, dispose };
 }
 
 it.each([
@@ -61,35 +65,142 @@ it.each([
   } finally { field.dispose(); }
 });
 
-it('keeps the stone junction on the wall walk, in one shadow-casting textured batch', () => {
-  const field = wallField();
-  try {
-    field.add('stone_wall', 5, 5);
-    for (const [x, z] of [[4,5],[6,5],[5,4],[5,6]] as const) field.add('stone_wall', x, z);
-    const batches = field.members();
-    expect(batches).toHaveLength(1);
-    const batch = batches[0]!;
-    expect(batch.count).toBe(5);
-    expect(batch.castShadow && batch.receiveShadow).toBe(true);
-    const mat = batch.material as THREE.MeshStandardMaterial;
-    expect(mat.map).toBe(field.atlas); expect(mat.normalMap).toBe(field.normal);
-    expect(mat.roughness).toBeGreaterThanOrEqual(.88);
-    // Evaluate the same per-instance deformations that are sent to the GPU.
-    const shape = new THREE.Mesh(batch.geometry, mat), transform = new THREE.Matrix4(), vertex = new THREE.Vector3();
-    const tops = new Map<string, number>();
-    for (let slot = 0; slot < batch.count; slot++) {
-      batch.getMatrixAt(slot, transform); batch.getMorphAt(slot, shape);
-      let peak = -Infinity;
-      for (let v = 0; v < shape.geometry.getAttribute('position').count; v++) {
-        shape.getVertexPosition(v, vertex).applyMatrix4(transform);
-        peak = Math.max(peak, vertex.y);
+function stoneKit() {
+  const scene = new THREE.Group(), color = new THREE.Texture(), normals = new THREE.Texture();
+  const material = new THREE.MeshStandardMaterial({ name:'Joint PBR', map:color, normalMap:normals });
+  const parts = new Map<string, THREE.Mesh>();
+  for (const name of ['joint_corner_L','joint_t','joint_cross','joint_end']) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(.76,.68,.76).translate(0,.34,0),material);
+    mesh.name = name; scene.add(mesh); parts.set(name,mesh);
+  }
+  return { gltf: { scene } as GLTF, material, parts };
+}
+
+it('ships four single-primitive masonry joints with a clear .68-high deck at each authored opening', () => {
+  const bytes = readFileSync(new URL('../public/assets/models/buildings/stone_wall_joints.glb',import.meta.url));
+  const jsonEnd = 20 + bytes.readUInt32LE(12);
+  const gltf = JSON.parse(bytes.toString('utf8',20,jsonEnd)) as {
+    nodes: {name:string; mesh:number}[];
+    meshes: {primitives:{material:number; attributes:{POSITION:number}}[]}[];
+    accessors: {bufferView:number; byteOffset?:number; count:number; componentType:number}[];
+    bufferViews: {byteOffset?:number; byteStride?:number}[];
+  };
+  const masks: Record<string,number> = {joint_corner_L:10,joint_t:11,joint_cross:15,joint_end:8};
+  expect(gltf.nodes.map(n => n.name).sort()).toEqual(Object.keys(masks).sort());
+  const materials = new Set<number>();
+  for (const {mesh,name} of gltf.nodes) {
+    const parts = gltf.meshes[mesh]!.primitives;
+    expect(parts).toHaveLength(1);
+    materials.add(parts[0]!.material);
+    const attr = gltf.accessors[parts[0]!.attributes.POSITION]!, view = gltf.bufferViews[attr.bufferView]!;
+    expect(attr.componentType).toBe(5126);
+    const tops = [-Infinity,-Infinity,-Infinity,-Infinity];
+    for (let i=0; i<attr.count; i++) {
+      const pos=jsonEnd+8+(view.byteOffset ?? 0)+(attr.byteOffset ?? 0)+i*(view.byteStride ?? 12);
+      const x=bytes.readFloatLE(pos), y=bytes.readFloatLE(pos+4), z=bytes.readFloatLE(pos+8);
+      // Check the full half-tile-wide walk, including the edges of the flagstones.
+      if (Math.abs(z)<=.261 && Math.abs(Math.abs(x)-.5)<1e-5) {
+        const side=x<0 ? 0 : 1; tops[side]=Math.max(tops[side]!,y);
       }
-      vertex.setFromMatrixPosition(transform);
-      tops.set([Math.floor(vertex.x), Math.floor(vertex.z)].join(','), peak);
+      if (Math.abs(x)<=.261 && Math.abs(Math.abs(z)-.5)<1e-5) {
+        const side=z<0 ? 2 : 3; tops[side]=Math.max(tops[side]!,y);
+      }
     }
-    expect(tops.get('5,5')).toBeCloseTo(2 + .68, 3);
-    for (const end of ['4,5', '6,5', '5,4', '5,6']) expect(tops.get(end)).toBeCloseTo(2 + .95, 3);
-  } finally { field.dispose(); }
+    tops.forEach((top,side) => {
+      if ((masks[name]!>>side)&1) expect(top).toBeCloseTo(.68,4);
+      else expect(top).toBe(-Infinity);
+    });
+  }
+  expect(materials.size).toBe(1);
+});
+
+it('streams one kit, rotates authored openings for every mask and leaves gate or tower tiles clean', async () => {
+  const field = wallField(), kit = stoneKit();
+  let resolve!: (data: GLTF) => void;
+  const loader = vi.spyOn(GLTFLoader.prototype,'loadAsync').mockImplementation(() => new Promise(done => { resolve = done; }));
+  const directions = [[-1,0],[1,0],[0,-1],[0,1]] as const;
+  const topology: Record<string,number[]> = {
+    joint_corner_L:[1,3], joint_t:[0,1,3], joint_cross:[0,1,2,3], joint_end:[3],
+  };
+  const centers: WallBastion[] = [];
+  try {
+    for (let mask=0; mask<16; mask++) {
+      const x=5+mask*5;
+      centers.push(field.add('stone_wall',x,5));
+      directions.forEach(([dx,dz],dir) => {
+        if ((mask>>dir)&1) field.add('stone_wall',x+dx,5+dz);
+      });
+    }
+    field.add('stone_gate',100,5); field.add('watch_tower',103,5); field.add('castle',105,5);
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(loader).toHaveBeenCalledWith('/assets/models/buildings/stone_wall_joints.glb');
+    const [fallback] = field.members();
+    expect(fallback?.name).toBe('WallBastions:stone');
+    const released = vi.spyOn(fallback!,'dispose');
+    resolve(kit.gltf); await Promise.resolve();
+
+    const batches = field.members(), placed = new Map<string,{name:string; mask:number}>();
+    expect(released).toHaveBeenCalledTimes(1);
+    expect(batches).toHaveLength(4);
+    for (const batch of batches) {
+      const name = batch.name.slice('WallBastions:'.length);
+      expect(batch.geometry).toBe(kit.parts.get(name)?.geometry);
+      expect(batch.material).toBe(kit.material);
+      expect(kit.material.customProgramCacheKey()).toContain('/empire-scenery-fog');
+      expect(kit.material.map).not.toBe(field.atlas);
+      expect(kit.material.normalMap).not.toBe(field.normal);
+      expect(batch.castShadow && batch.receiveShadow).toBe(true);
+      for (let i=0; i<batch.count; i++) {
+        const transform = new THREE.Matrix4();
+        batch.getMatrixAt(i,transform);
+        const p = new THREE.Vector3().setFromMatrixPosition(transform);
+        let mask = 0;
+        for (const dir of topology[name]!) {
+          const [x,z] = directions[dir]!;
+          const world = new THREE.Vector3(x,0,z).transformDirection(transform);
+          const index = directions.findIndex(([dx,dz]) => dx===Math.round(world.x) && dz===Math.round(world.z));
+          mask |= 1<<index;
+        }
+        const key = Math.floor(p.x)+','+Math.floor(p.z);
+        expect(placed.has(key)).toBe(false);
+        expect(p.y).toBeCloseTo(2);
+        placed.set(key,{ name, mask });
+      }
+    }
+    for (let mask=0; mask<16; mask++) {
+      const key = (5+mask*5)+',5', straight = field.models.get(centers[mask]!)!.children[0]!;
+      if (mask === 3 || mask === 12) {
+        expect(placed.has(key)).toBe(false); expect(straight.visible).toBe(true);
+        expect(Math.abs(Math.sin(straight.rotation.y))).toBeCloseTo(mask === 12 ? 1 : 0);
+      } else {
+        expect(straight.visible).toBe(false);
+        if (mask === 0) expect(placed.get(key)?.name).toBe('joint_end');
+        else expect(placed.get(key)?.mask).toBe(mask);
+      }
+    }
+    for (const x of [100,103,105]) expect(placed.has(x+',5')).toBe(false);
+    const dispose = [vi.spyOn(kit.material,'dispose'), vi.spyOn(kit.material.map!,'dispose'),
+      ...[...kit.parts.values()].map(p => vi.spyOn(p.geometry,'dispose'))];
+    field.dispose();
+    expect(dispose.every(spy => spy.mock.calls.length===1)).toBe(true);
+  } finally { loader.mockRestore(); field.dispose(); }
+});
+
+it('keeps the shared fallback if the sidecar is missing, and releases a late load after teardown', async () => {
+  const field = wallField(), kit = stoneKit();
+  let resolve!: (data: GLTF) => void;
+  const loader = vi.spyOn(GLTFLoader.prototype,'loadAsync').mockRejectedValueOnce(new Error('missing'))
+    .mockImplementationOnce(() => new Promise(done => { resolve=done; }));
+  const later = wallField();
+  try {
+    field.add('stone_wall',1,1); await Promise.resolve();
+    expect(field.members().map(mesh => [mesh.name,mesh.count])).toEqual([['WallBastions:stone',1]]);
+    later.add('stone_wall',1,1); later.dispose();
+    const released = vi.spyOn(kit.material.map!,'dispose');
+    resolve(kit.gltf); await Promise.resolve();
+    expect(later.members()).toHaveLength(0);
+    expect(released).toHaveBeenCalledTimes(1);
+  } finally { loader.mockRestore(); field.dispose(); later.dispose(); }
 });
 
 function actor(e: EntityRenderState): EntityVisualNode {

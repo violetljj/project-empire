@@ -186,7 +186,9 @@ export const groundWearGLSL = /* glsl */ `
       float toe = 1.-smoothstep(-.07,.27,edge);
       if (style > 5.5) {
         // A narrow damp seam. Long runs of wall retain the surrounding turf.
-        return vec4(vec3(.35,.34,.28),1.)*(.23*toe);
+        float pockets = .5+.5*sin(mark.x*6.3+mark.y*4.1);
+        float bank = 1.-smoothstep(-.05,.34,edge+.052*(pockets-.5));
+        return vec4(vec3(.32,.33,.26),1.)*((.18+.12*pockets)*bank);
       }
       // A worn doorstep fans out and bends slightly into the street on local +Z.
       float approach = mark.y-halfFoot.y;

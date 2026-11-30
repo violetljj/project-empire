@@ -17,6 +17,22 @@ const priority: Partial<Record<EntityActionState, string[]>> = {
   dead: ['death', 'idle'],
 };
 
+const changingTakes = new WeakMap<THREE.AnimationClip, boolean>();
+function changesWithTime(clip: THREE.AnimationClip): boolean {
+  let moving = changingTakes.get(clip);
+  if (moving === undefined) {
+    moving = clip.tracks.some(track => {
+      const mode = track.getInterpolation(), width = track.getValueSize();
+      if (mode !== THREE.InterpolateLinear && mode !== THREE.InterpolateDiscrete) return true;
+      for (let i = width; i < track.values.length; ++i)
+        if (track.values[i] !== track.values[i % width]) return true;
+      return false;
+    });
+    changingTakes.set(clip, moving);
+  }
+  return moving;
+}
+
 // Older rigid heads have no ear bones. Share one tip morph across their instances.
 const earShapes = new WeakMap<THREE.BufferGeometry, { geometry: THREE.BufferGeometry; users: number }>();
 function addEarFlick(neck: THREE.Object3D) {
@@ -57,23 +73,33 @@ function addEarFlick(neck: THREE.Object3D) {
   };
 }
 
-// GLB bakes often key an unchanged bone transform in every clip. Leave that binding
-// to the rest pose only if every take agrees, including the fall and work actions.
+// The GLBs key every joint channel, even on takes that never move it.
+// For normal blends Three fills a missing weight with the binding's original pose:
+// fading out the last animated take therefore still moves the joint back to rest.
 const clipSets = new WeakMap<readonly THREE.AnimationClip[], THREE.AnimationClip[]>();
 function movingTracks(model: THREE.Group, clips: readonly THREE.AnimationClip[]): THREE.AnimationClip[] {
   const cached = clipSets.get(clips);
   if (cached) return cached;
-  const keep = new Set<string>();
-  for (const clip of clips) for (const track of clip.tracks) {
-    if (keep.has(track.name)) continue;
-    const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(track.name);
-    const bone = model.getObjectByName(nodeName), mode = track.getInterpolation();
-    const rest = bone instanceof THREE.Bone && (propertyName === 'quaternion' || propertyName === 'position' || propertyName === 'scale')
-      ? bone[propertyName].toArray() : undefined;
-    if (!rest || (mode !== THREE.InterpolateDiscrete && mode !== THREE.InterpolateLinear) || track.getValueSize() !== rest.length ||
-        track.values.some((value, i) => Math.abs(value - rest[i % rest.length]!) > 1e-7)) keep.add(track.name);
-  }
-  const trimmed = clips.map(clip => new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.filter(t => keep.has(t.name)), clip.blendMode));
+  const bindings = new Map<string, readonly number[] | null>();
+  const moving = (track: THREE.KeyframeTrack) => {
+    const interpolation = track.getInterpolation();
+    if (interpolation !== THREE.InterpolateDiscrete && interpolation !== THREE.InterpolateLinear) return true;
+    let rest = bindings.get(track.name);
+    if (rest === undefined) {
+      const path = THREE.PropertyBinding.parseTrackName(track.name), property = path.propertyName;
+      const bone = model.getObjectByName(path.nodeName);
+      rest = bone instanceof THREE.Bone && !path.objectName && path.propertyIndex === undefined &&
+        (property === 'quaternion' || property === 'position' || property === 'scale') ? bone[property].toArray() : null;
+      bindings.set(track.name, rest);
+    }
+    if (!rest || rest.length !== track.getValueSize()) return true;
+    const values = track.values;
+    for (let i = 0; i < values.length; i++)
+      if (Math.abs(values[i]! - rest[i % rest.length]!) > 1e-7) return true;
+    return false;
+  };
+  const trimmed = clips.map(clip => clip.blendMode !== THREE.NormalAnimationBlendMode ? clip :
+    new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.filter(moving), clip.blendMode));
   clipSets.set(clips, trimmed);
   return trimmed;
 }
@@ -135,6 +161,9 @@ export class LivingMotion {
   private readonly fall?: FallAction;
   readonly isAnimal: boolean;
   private readonly mobile: boolean;
+  private readonly building: boolean;
+  private movingBuildingTake = false;
+  private buildingPosePending = false;
   private readonly mounted: boolean;
   private readonly vehicle: boolean;
   private readonly ranged: boolean;
@@ -195,6 +224,7 @@ export class LivingMotion {
     const wildBeast = tags.includes('predator') || tags.includes('wildlife');
     this.isAnimal = tags.includes('herdable') || tags.includes('huntable') || wildBeast;
     this.mobile = e.kind === 'unit' || this.isAnimal;
+    this.building = e.kind === 'building';
     this.mounted = tags.includes('cavalry') || tags.includes('camel');
     this.vehicle = tags.includes('siege') || tags.includes('trade') || tags.includes('ship');
     this.strideLength = this.vehicle ? 1.40 : this.mounted ? 2.05 : !this.isAnimal ? 1.15 :
@@ -243,6 +273,7 @@ export class LivingMotion {
     }
     this.play(e.action);
     this.mixer?.update(0);
+    this.buildingPosePending = false;
   }
 
   private joint(...names: string[]): Joint | undefined {
@@ -263,6 +294,7 @@ export class LivingMotion {
     if (!inView) { this.burstPending = false; this.burstLeft = this.flinchLeft = 0; }
     else if (this.mobile && (cooldown > this.cooldown || e.action === 'attacking' && this.state !== 'attacking')) this.burstPending = true;
     this.cooldown = cooldown;
+    if (this.building && this.state !== e.action) this.play(e.action);
     this.state = e.action;
     this.travelSpeed = dx || dz ? Math.sqrt(dx * dx + dz * dz) * SIM_TPS / ticks : 0;
     // Flock separation can slide an idle animal sideways without taking a step.
@@ -321,8 +353,17 @@ export class LivingMotion {
         !(this.isTranslating && action !== 'attacking')) return;
     const names = this.isTranslating && action !== 'dead' ? walk : priority[action] ?? idle;
     let next = burst ? this.attack : undefined;
+    if (this.building) next = this.clips.get(action) ?? (isWork(action) ? this.clips.get('work') : undefined);
     for (let i = 0; !next && i < names.length; i++) next = this.clips.get(names[i]!);
-    if (!next) return;
+    if (!next) {
+      if (this.building && this.active) {
+        this.outgoing?.stop();
+        this.outgoing = this.active.fadeOut(.16);
+        this.fadeEnd = this.mixer.time + .16;
+        this.active = undefined;
+      }
+      return;
+    }
     const oneShot = burst && next === this.attack;
     const once = oneShot || next === this.fall;
     if (next === this.active && !oneShot && next.loop === (once ? THREE.LoopOnce : THREE.LoopRepeat)) return;
@@ -348,6 +389,10 @@ export class LivingMotion {
       this.fadeEnd = this.mixer.time + fade;
     }
     this.active = next.play();
+    if (this.building) {
+      this.movingBuildingTake = changesWithTime(next.getClip());
+      this.buildingPosePending = true;
+    }
   }
 
   strike(): void {
@@ -359,10 +404,20 @@ export class LivingMotion {
     this.flinchLeft = .22;
   }
 
-  get animated(): boolean { return this.felled ? this.fall?.isRunning() === true : this.mobile || this.mixer !== null; }
+  get animated(): boolean {
+    if (this.felled) return this.fall?.isRunning() === true;
+    if (this.building) return this.buildingPosePending || !!this.outgoing || this.movingBuildingTake && !!this.active?.isRunning();
+    return this.mobile || this.mixer !== null;
+  }
+  /** Far idle silhouettes can breathe on a slower clock after gait, recoil and flinch have settled. */
+  get relaxedIdle(): boolean {
+    return !this.isTranslating && this.travelSpeed === 0 && !this.burstPending && this.burstLeft === 0 &&
+      this.flinchLeft === 0 && this.pulse === 1 && Math.abs(this.targetYaw - this.currentYaw) < .02;
+  }
 
   frame(e: EntityRenderState, distance: number, dt: number, gameDt: number, normal: THREE.Vector3,
     due: boolean): boolean | undefined {
+    if (this.building && !this.animated) return;
     this.pendingTime += gameDt;
     this.pendingFrame += dt;
     this.pendingTravel += distance;
@@ -381,7 +436,17 @@ export class LivingMotion {
 
   private pose(e: EntityRenderState, distance: number, dt: number, gameDt: number, normal: THREE.Vector3): boolean {
     if (gameDt <= 0) return false;
-    if (this.felled || !this.mobile) { this.mixer?.update(gameDt); return false; }
+    if (this.felled || !this.mobile) {
+      this.mixer?.update(gameDt);
+      if (this.building) {
+        this.buildingPosePending = false;
+        if (this.outgoing && this.mixer!.time >= this.fadeEnd) {
+          this.outgoing.stop();
+          this.outgoing = undefined;
+        }
+      }
+      return false;
+    }
     const previous = this.smoothedSpeed;
     this.smoothedSpeed = approach(previous, this.travelSpeed, 10, gameDt);
     const speed = this.smoothedSpeed / this.nominalSpeed;

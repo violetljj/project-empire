@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import type { EntityRenderState } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { EntityGroup } from './render-budget.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { isModelMesh } from '../assets/model-nodes.js';
+import { isStandardInk } from './actor-batch-materials.js';
+import { surfaceOrigins } from './entity-death-fx.js';
 
 type Kind = 'stone' | 'wood';
 type Assets = Pick<AssetManager, 'getTexture'>;
@@ -16,9 +20,8 @@ const CUT_WOOD: Swatch = [.762, .762, .218];
 const ROPE: Swatch = [.262, .512, .218];
 
 /** Loft flat-hewn faces straight into one indexed geometry with a single material. */
-function bastionGeometry(kind: Kind): THREE.BufferGeometry {
+function fallbackGeometry(kind: Kind): THREE.BufferGeometry {
   const positions: number[] = [], uvs: number[] = [], colors: number[] = [], indices: number[] = [];
-  const morphs: number[][] = [];
   const ink = new THREE.Color();
   function loft(x: number, z: number, outline: Point[], levels: Ring[], colour: number, swatch: Swatch, capped = true) {
     ink.setHex(colour);
@@ -52,31 +55,14 @@ function bastionGeometry(kind: Kind): THREE.BufferGeometry {
   }
 
   if (kind === 'stone') {
-    loft(0, 0, rectangle(.76, .76), [[0, 1.025], [.08, 1.025], [.105, 1], [.63, 1],
-      [.65, 1.015], [.68, 1.015]], 0x9b9588, ASHLAR);
-    // One morph per compass side. Opening it extends the walk to the tile
-    // boundary and folds the parapet into the masonry, including in the shadow pass.
-    for (let side = 0; side < 4; side++) {
-      const alongX = side < 2, sign = side % 2 ? 1 : -1;
-      const prism = (out: number, lateral: number, width: number, length: number,
-        levels: Ring[], color: number) => loft(alongX ? sign * out : lateral, alongX ? lateral : sign * out,
-        rectangle(alongX ? width : length, alongX ? length : width), levels, color, ASHLAR);
-      const deltas: number[] = [], begin = positions.length;
-      prism(.374, 0, .012, .76, [[0, 1], [.679, 1]], 0x979183);
-      const rails = positions.length;
-      prism(.343, 0, .084, .65, [[.68, 1], [.782, 1]], 0x958e80);
-      for (const t of [-.221, .221]) prism(.343, t, .092, .154,
-        [[.781, 1], [.934, 1], [.95, .88]], 0xa0998b);
-      for (let p = begin; p < positions.length; p += 3) {
-        const axis = alongX ? p : p + 2;
-        if (p < rails) {
-          if (sign * positions[axis]! > .375) deltas[axis] = sign * .12;
-        } else {
-          deltas[p] = -positions[p]!; deltas[p + 1] = .62 - positions[p + 1]!; deltas[p + 2] = -positions[p + 2]!;
-        }
-      }
-      morphs.push(deltas);
-    }
+    // Lightweight open-walk proxy while the dressed joints are in flight. Three
+    // battered courses with clipped quoins keep the silhouette readable at a distance.
+    const octagon: Point[] = [[.37,-.29],[.37,.29],[.29,.37],[-.29,.37],
+      [-.37,.29],[-.37,-.29],[-.29,-.37],[.29,-.37]];
+    for (const [low, high, tint] of [[0,.19,0x716f5a],[.185,.42,0x938a76],[.415,.68,0xa09986]] as const)
+      loft(0,0,octagon,[[low,1.02],[low+.02,1.03],[high,1]],tint,ASHLAR);
+    for (const x of [-.31,.31]) for (const z of [-.31,.31])
+      loft(x,z,rectangle(.11,.11),[[.676,1],[.92,1],[.95,.91]],0x9d9682,ASHLAR);
   } else {
     const bark = [0x80634e, 0x715848, 0x8b7057, 0x765b47];
     for (let log = 0; log < 7; log++) {
@@ -105,15 +91,6 @@ function bastionGeometry(kind: Kind): THREE.BufferGeometry {
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  if (morphs.length) {
-    geometry.morphTargetsRelative = true;
-    geometry.morphAttributes.position = morphs.map(deltas => new THREE.Float32BufferAttribute(
-      positions.map((_, index) => deltas[index] ?? 0), 3));
-    // Three's automatic relative-target bound sums all extrema, including
-    // retracted parapets. The physical envelope is fixed for all 16 masks.
-    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(-.5, 0, -.5), new THREE.Vector3(.5, .95, .5));
-    geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
-  }
   return geometry;
 }
 
@@ -137,21 +114,55 @@ function fallbackGrain(kind: Kind): THREE.DataTexture {
   return map;
 }
 
+type Joint = 'joint_corner_L' | 'joint_t' | 'joint_cross' | 'joint_end';
+type StonePart = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+const openings: ReadonlyArray<readonly [Joint, number]> = [
+  ['joint_corner_L', 2 | 8], ['joint_t', 1 | 2 | 8], ['joint_cross', 15], ['joint_end', 8],
+];
+
+// W,E,N,S are bits 1,2,4,8. A positive Three.js quarter-turn takes +Z to +X.
+const jointPoses = new Map<number, { joint: Joint; yaw: number }>();
+for (const [joint, canonical] of openings) {
+  let mask = canonical;
+  for (let turn = 0; turn < 4; turn++) {
+    if (!jointPoses.has(mask)) jointPoses.set(mask,{ joint, yaw: turn*Math.PI/2 });
+    mask = ((mask&1)<<3) | ((mask&2)<<1) | ((mask&4)>>2) | ((mask&8)>>2);
+  }
+}
+jointPoses.set(0,{ joint:'joint_end', yaw:0 });
+
+function releaseLibrary(scene: THREE.Object3D): void {
+  const materials = new Set<THREE.Material>(), geometries = new Set<THREE.BufferGeometry>();
+  const textures = new Set<THREE.Texture>();
+  scene.traverse(node => {
+    if (!isModelMesh(node)) return;
+    geometries.add(node.geometry);
+    for (const mat of Array.isArray(node.material) ? node.material : [node.material]) materials.add(mat);
+  });
+  for (const mat of materials) {
+    for (const property of Object.values(mat))
+      if (property?.isTexture) textures.add(property as THREE.Texture);
+    mat.dispose();
+  }
+  for (const geometry of geometries) geometry.dispose();
+  for (const texture of textures) texture.dispose();
+}
+
 class BastionBatch {
   private mesh: THREE.InstancedMesh;
   private readonly geometry: THREE.BufferGeometry;
-  private readonly material = new THREE.MeshStandardMaterial({vertexColors: true, roughness: .96});
+  private readonly material: THREE.MeshStandardMaterial;
   private ownedTexture?: THREE.Texture;
   private atlasReady = false;
   private readonly members: WallBastionNode[] = [];
   private readonly transform = new THREE.Matrix4();
-  private readonly shape: THREE.Mesh;
 
-  constructor(private readonly scene: THREE.Object3D, private readonly kind: Kind, model: THREE.Group, assets: Assets) {
-    this.geometry = bastionGeometry(kind);
-    this.shape = new THREE.Mesh(this.geometry, this.material);
+  constructor(private readonly scene: THREE.Object3D, private readonly kind: Kind, model: THREE.Group,
+    assets: Assets, private readonly template?: StonePart) {
+    this.geometry = template?.geometry ?? fallbackGeometry(kind);
+    this.material = template?.material ?? new THREE.MeshStandardMaterial({vertexColors:true, roughness:.96});
     this.useAtlas(model);
-    if (!this.atlasReady) {
+    if (!template && !this.atlasReady) {
       const map = (kind === 'stone' && assets.getTexture('cliff_rock')) || (this.ownedTexture = fallbackGrain(kind));
       this.material.map = this.material.bumpMap = map;
       this.material.bumpScale = .014;
@@ -162,10 +173,24 @@ class BastionBatch {
   useAtlas(model: THREE.Group): void {
     if (this.atlasReady) return;
     model.traverse(child => {
-      if (this.atlasReady || !(child instanceof THREE.Mesh)) return;
+      if (this.atlasReady || !isModelMesh(child)) return;
       const inks = Array.isArray(child.material) ? child.material : [child.material];
-      for (const ink of inks) {
-        if (!(ink instanceof THREE.MeshStandardMaterial) || ink.name === 'MAT_TEAM_COLOR') continue;
+      for (const slot of inks) {
+        const ink = surfaceOrigins.get(slot) ?? slot;
+        if (!isStandardInk(ink) || ink.name === 'MAT_TEAM_COLOR') continue;
+        if (this.template) {
+          // The GLB owns the UVs and its PBR maps. Borrow the stone wall's
+          // battlefield-specific fog, sediment and calibrated roughness only.
+          if (ink.customProgramCacheKey().includes('/empire-scenery-fog')) {
+            this.material.onBeforeCompile = ink.onBeforeCompile;
+            this.material.customProgramCacheKey = ink.customProgramCacheKey.bind(ink);
+            this.material.normalScale.copy(ink.normalScale);
+            this.material.roughness = Math.max(this.material.roughness,ink.roughness);
+            this.material.needsUpdate = true;
+            this.atlasReady = true;
+          }
+          continue;
+        }
         if (!ink.map) {
           if (ink.customProgramCacheKey().includes('/empire-scenery-fog')) {
             this.material.onBeforeCompile = ink.onBeforeCompile;
@@ -193,8 +218,8 @@ class BastionBatch {
 
   private allocate(capacity: number): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(this.geometry, this.material, capacity);
-    if (this.shape.morphTargetInfluences) mesh.setMorphAt(0, this.shape);
-    mesh.name = 'WallBastions:' + this.kind;
+    mesh.name = 'WallBastions:' + (this.template?.name ?? this.kind);
+    if (this.template) mesh.userData.staticSunCaster = true;
     mesh.count = 0;
     mesh.visible = false;
     mesh.castShadow = mesh.receiveShadow = true;
@@ -210,7 +235,6 @@ class BastionBatch {
         const old = this.mesh;
         this.mesh = this.allocate(this.members.length * 2);
         this.mesh.instanceMatrix.array.set(old.instanceMatrix.array);
-        for (const member of this.members) this.setShape(member);
         old.removeFromParent().dispose();
       }
       node.slot = this.members.push(node) - 1;
@@ -218,18 +242,11 @@ class BastionBatch {
       this.mesh.visible = true;
     }
     const level = THREE.MathUtils.smoothstep(node.progress, 0, 1);
-    this.transform.makeScale(1, (this.kind === 'stone' ? 1 : node.height) * Math.max(.0001, level), 1);
+    this.transform.makeRotationY(this.template ? jointPoses.get(node.mask)!.yaw : 0);
+    this.transform.elements[5] = (this.kind === 'stone' ? 1 : node.height) * Math.max(.0001, level);
     this.transform.setPosition(node.root.position);
+    if (this.template) this.transform.multiply(this.template.matrixWorld);
     this.storeMatrix(node.slot);
-    this.setShape(node);
-  }
-
-  private setShape(node: WallBastionNode): void {
-    const weights = this.shape.morphTargetInfluences;
-    if (!weights) return;
-    for (let i = 0; i < 4; i++) weights[i] = (node.mask >> i) & 1;
-    this.mesh.setMorphAt(node.slot, this.shape);
-    this.mesh.morphTexture!.needsUpdate = true;
   }
 
   private storeMatrix(slot: number): void {
@@ -246,7 +263,6 @@ class BastionBatch {
       this.mesh.getMatrixAt(last.slot, this.transform);
       this.storeMatrix(node.slot);
       last.slot = node.slot;
-      this.setShape(last);
     }
     node.slot = -1;
     this.mesh.count = this.members.length;
@@ -255,8 +271,7 @@ class BastionBatch {
 
   dispose(): void {
     this.mesh.removeFromParent().dispose();
-    this.geometry.dispose();
-    this.material.dispose();
+    if (!this.template) { this.geometry.dispose(); this.material.dispose(); }
     this.ownedTexture?.dispose();
   }
 }
@@ -267,13 +282,48 @@ const neighbours = [-1, 1, -STRIDE, STRIDE];
 const CHUNK = 4;
 class BastionField {
   readonly tiles = new Map<number, WallBastionNode>();
-  readonly batches = new Map<Kind, BastionBatch>();
+  readonly batches = new Map<Kind | Joint, BastionBatch>();
+  private stoneLibrary?: THREE.Group;
+  private loading = false;
   private readonly chunks = new Map<number, Set<WallBastionNode>>();
   private x0 = -Infinity; private x1 = Infinity;
   private z0 = -Infinity; private z1 = Infinity;
   private base = Infinity; private crown = -Infinity;
   private heightChanged = true;
   constructor(readonly scene: THREE.Object3D) {}
+
+  batch(kind: Kind, model: THREE.Group, assets: Assets, mask: number): BastionBatch | undefined {
+    const joint = kind === 'stone' && this.stoneLibrary ? jointPoses.get(mask)?.joint : undefined;
+    if (this.stoneLibrary && kind === 'stone' && !joint) return;
+    const key = joint ?? kind;
+    let batch = this.batches.get(key);
+    if (!batch) {
+      const part = joint ? this.stoneLibrary!.getObjectByName(joint) as StonePart : undefined;
+      batch = new BastionBatch(this.scene,kind,model,assets,part);
+      this.batches.set(key,batch);
+    } else batch.useAtlas(model);
+    if (kind === 'stone' && !this.loading) {
+      this.loading = true;
+      void new GLTFLoader().loadAsync('/assets/models/buildings/stone_wall_joints.glb').then(({ scene }) => {
+        if (fields.get(this.scene) !== this || !openings.every(([name]) => {
+          const part = scene.getObjectByName(name);
+          return part && isModelMesh(part) && isStandardInk(part.material);
+        })) { releaseLibrary(scene); return; }
+        this.stoneLibrary = scene;
+        scene.updateMatrixWorld(true);
+        for (const node of this.tiles.values()) node.retarget(true);
+        this.batches.get('stone')?.dispose();
+        this.batches.delete('stone');
+      }, () => { /* The shared low-poly fallback stays in use for this battlefield. */ });
+    }
+    return batch;
+  }
+
+  dispose(): void {
+    for (const batch of this.batches.values()) batch.dispose();
+    if (this.stoneLibrary) releaseLibrary(this.stoneLibrary);
+    fields.delete(this.scene);
+  }
 
   index(node: WallBastionNode, add: boolean): void {
     const p = node.root.position, x = Math.floor(p.x / CHUNK), z = Math.floor(p.z / CHUNK);
@@ -364,6 +414,7 @@ class WallBastionNode implements WallBastion {
   private target = 0;
   private presented = false;
   private firstPlacement = true;
+  private facing = 0;
   private disposed = false;
   inView = true;
   chunkKey = 0;
@@ -379,6 +430,9 @@ class WallBastionNode implements WallBastion {
       // Keep one visibility switch above both full and reduced GLB meshes.
       // Zoom-driven LOD swaps and remembered-fog material swaps remain independent.
       this.straight = new THREE.Group();
+      // The generic variety pass varies wall height by up to 3%. Keep the
+      // 0.68 walkway flush with the authored joints even on otherwise level runs.
+      this.straight.scale.y = model.scale.x / model.scale.y;
       for (const part of [...model.children]) this.straight.add(part);
       model.add(this.straight);
     }
@@ -395,17 +449,17 @@ class WallBastionNode implements WallBastion {
     const key = Math.floor(this.root.position.x - (width > 1 ? width / 2 : 0)) +
       STRIDE * Math.floor(this.root.position.z - (depth > 1 ? depth / 2 : 0));
     if (this.field?.scene === scene && this.key === key && this.owner === e.ownerId &&
-        width === this.width && depth === this.depth) return;
+        width === this.width && depth === this.depth) {
+      if (this.facing !== e.facingMilliDeg) {
+        this.facing = e.facingMilliDeg; this.retarget(true);
+      }
+      return;
+    }
     this.detach();
     let field = fields.get(scene);
     if (!field) fields.set(scene, field = new BastionField(scene));
     this.field = field;
-    if (this.kind) {
-      let batch = field.batches.get(this.kind);
-      if (!batch) field.batches.set(this.kind, batch = new BastionBatch(scene, this.kind, this.model, this.assets));
-      else batch.useAtlas(this.model);
-      this.batch = batch;
-    }
+    this.facing = e.facingMilliDeg ?? 0;
     this.owner = e.ownerId;
     this.key = key;
     this.width = width;
@@ -435,10 +489,10 @@ class WallBastionNode implements WallBastion {
     if (this.inView === visible) return;
     this.inView = visible;
     this.progress = this.target;
-    if (visible && this.target) this.batch!.write(this); else this.batch!.remove(this);
+    if (visible && this.target) this.batch?.write(this); else this.batch?.remove(this);
   }
 
-  retarget(): void {
+  retarget(force = false): void {
     if (!this.kind) return;
     let mask = 0;
     for (let i = 0; i < 4; i++) {
@@ -447,18 +501,25 @@ class WallBastionNode implements WallBastion {
     }
     // Only two opposite neighbours form a through span. All other footprints are buttressed.
     const target = mask === 3 || mask === 12 ? 0 : 1;
-    if (this.target === target && this.mask === mask) return;
+    if (!force && this.target === target && this.mask === mask) return;
+    const batch = this.field!.batch(this.kind,this.model,this.assets,mask);
+    if (batch !== this.batch) { this.batch?.remove(this); this.batch = batch; }
     this.mask = mask;
     this.target = target;
     if (this.straight) {
       // The straight GLB's parapets would otherwise cut across a turning walk.
       this.straight.visible = !target;
+      if (!target) {
+        const yaw = THREE.MathUtils.degToRad(this.facing / 1000);
+        const axis = mask === 12 ? Math.PI/2 : 0;
+        this.straight.rotation.y = axis + Math.round((yaw-axis)/Math.PI)*Math.PI - yaw;
+      }
       if (this.root instanceof EntityGroup) this.root.invalidateMatrix();
       this.progress = target;
-      if (target && this.inView) this.batch!.write(this); else this.batch!.remove(this);
+      if (target && this.inView) this.batch!.write(this); else this.batch?.remove(this);
     } else if (!this.presented || !this.inView) {
       this.progress = this.target;
-      if (this.target && this.inView) this.batch!.write(this); else this.batch!.remove(this);
+      if (this.target && this.inView) this.batch!.write(this); else this.batch?.remove(this);
     }
   }
 
@@ -468,12 +529,13 @@ class WallBastionNode implements WallBastion {
     if (this.target === this.progress || dt <= 0) return;
     const step = dt / .3;
     this.progress = this.target ? Math.min(1, this.progress + step) : Math.max(0, this.progress - step);
-    if (this.progress > 0) this.batch!.write(this); else this.batch!.remove(this);
+    if (this.progress > 0) this.batch!.write(this); else this.batch?.remove(this);
   }
 
   private restoreModel(): void {
-    if (!this.straight || this.straight.visible) return;
+    if (!this.straight) return;
     this.straight.visible = true;
+    this.straight.rotation.y = 0;
     if (this.root instanceof EntityGroup) this.root.invalidateMatrix();
   }
 
@@ -488,10 +550,7 @@ class WallBastionNode implements WallBastion {
     this.progress = this.target = 0;
     this.mask = -1;
     this.field = this.batch = undefined;
-    if (!field.tiles.size) {
-      for (const batch of field.batches.values()) batch.dispose();
-      fields.delete(field.scene);
-    }
+    if (!field.tiles.size) field.dispose();
   }
 
   dispose(): void {

@@ -1,5 +1,6 @@
 import type { GamePreferences } from '../app/game-preferences.js';
 import { FogState } from '@empire/contracts';
+import { Matrix4 } from 'three';
 import type { EntityVisualNode } from './entity-visual-node.js';
 import type { IsometricCameraRig } from './camera-rig.js';
 import { shouldShowCombatHealthBar } from './combat-health-overlay.js';
@@ -257,6 +258,7 @@ export class BattleReadability {
   private readonly cells = new Map<number, EntityVisualNode>();
   private readonly result: EntityVisualNode[] = [];
   private readonly screen = { x: 0, y: 0 };
+  private readonly clip = new Matrix4();
   private particles = Infinity;
   private dense = false;
 
@@ -273,6 +275,11 @@ export class BattleReadability {
     this.cells.clear();
     this.result.length = 0;
     const cols = Math.ceil(rect.width / 30) + 2;
+    // The orthographic projection has w=1. Project all smart bars with the
+    // same two rows instead of two full Vector3 transforms per combatant.
+    const view = camera.camera;
+    const clip = view?.isOrthographicCamera ?
+      this.clip.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse).elements : null;
     for (const node of nodes) {
       const e = node.entity;
       if (!node.root.visible || node.fog.state !== FogState.VISIBLE || e.kind === 'resource') continue;
@@ -281,8 +288,18 @@ export class BattleReadability {
         continue;
       }
       if (!shouldShowCombatHealthBar(e, mode, false)) continue;
-      const p = camera.projectWorldToScreen(node.root.position, rect, this.screen);
-      const cell = Math.floor((p.x - rect.left) / 30) + cols * Math.floor((p.y - rect.top) / 13);
+      const position = node.root.position;
+      let col: number, row: number;
+      if (clip) {
+        const { x, y, z } = position;
+        col = Math.floor((1 + clip[0]*x + clip[4]*y + clip[8]*z + clip[12]) * rect.width / 60);
+        row = Math.floor((1 - clip[1]*x - clip[5]*y - clip[9]*z - clip[13]) * rect.height / 26);
+      } else {
+        const p = camera.projectWorldToScreen(position, rect, this.screen);
+        col = Math.floor((p.x - rect.left) / 30);
+        row = Math.floor((p.y - rect.top) / 13);
+      }
+      const cell = col + cols * row;
       const prior = this.cells.get(cell)?.entity;
       if (!prior || e.hp * prior.maxHp < prior.hp * e.maxHp ||
           e.hp * prior.maxHp === prior.hp * e.maxHp && e.id < prior.id) this.cells.set(cell, node);

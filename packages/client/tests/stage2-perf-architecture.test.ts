@@ -3,10 +3,13 @@ import { FogState, type EntityRenderState, type MapDocument, type RenderSnapshot
 import { ContentRegistry } from '@empire/data';
 import { expect, it, vi } from 'vitest';
 import { prepareCrowdSkinGeometry } from '../src/render/crowd-skin-geometry.js';
-import { EntityFrame, RigidUnitBatchViews } from '../src/render/entity-frame.js';
+import { CrowdPoseCohorts, EntityFrame, RigidUnitBatchViews } from '../src/render/entity-frame.js';
 import type { EntityVisualNode } from '../src/render/entity-visual-node.js';
 import { InstancedSkinBatches } from '../src/render/instanced-skin-batches.js';
-import { EntityGroup, EntityVisibility, RenderBudget } from '../src/render/render-budget.js';
+import { LivingMotion } from '../src/render/living-motion.js';
+import { FrozenBoneBranches } from '../src/render/frozen-bone-branches.js';
+import { EntityGroup, EntityVisibility, prepareActorTransforms, RenderBudget, ShadowActor } from '../src/render/render-budget.js';
+import { MeadowDrawList } from '../src/render/meadow-draw-list.js';
 import { markShadowGeometry } from '../src/render/shadow-geometry.js';
 import { StaticShadowCache } from '../src/render/static-shadow-cache.js';
 import { SnapshotVisualIndex } from '../src/render/snapshot-visual-index.js';
@@ -113,9 +116,137 @@ it('reuses the interior frustum classification across small movements and fog up
     expect(planes.every(spy => !spy.mock.calls.length)).toBe(true);
     foot.x = 40;
     expect(visible()).toBe(EntityVisibility.Hidden);
+    for (const plane of planes) plane.mockClear();
+    expect(visible()).toBe(EntityVisibility.Hidden);
+    expect(planes.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(1);
     camera.position.x = 40; camera.updateMatrixWorld(); budget.update(camera, 1);
     expect(visible()).toBe(EntityVisibility.InView);
   } finally { vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+it('visits only live shadow branches, discovers a newly attached caster and restores the tree after a failed pass', () => {
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), camera = new THREE.OrthographicCamera();
+  const geometry = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial();
+  const renderer = { shadowMap: { enabled: true, needsUpdate: true, type: THREE.PCFSoftShadowMap }, clear() {} };
+  const cache = new StaticShadowCache(renderer as unknown as THREE.WebGLRenderer, scene, sun, true);
+  const actor = new ShadowActor(() => {}), body = new THREE.Group(), socket = new THREE.Bone();
+  const blade = new THREE.Mesh(geometry, material), tassel = blade.clone(), lamp = blade.clone();
+  const hidden = new THREE.Group(), hiddenCaster = blade.clone(), masked = blade.clone();
+  blade.castShadow = tassel.castShadow = lamp.castShadow = masked.castShadow = hiddenCaster.castShadow = true;
+  hidden.visible = false; masked.layers.set(2);
+  blade.add(tassel); hidden.add(hiddenCaster); body.add(socket, hidden, masked);
+  socket.add(blade); actor.add(body);
+  actor.fog = { root: body, state: FogState.VISIBLE, tileIndex: 0, parts: [] };
+  scene.add(sun, actor); sun.position.set(0, 10, 5); scene.updateMatrixWorld();
+  const original = actor.children;
+  function pass(bound: THREE.Object3D[], fail = false) {
+    const native = vi.fn(() => {
+      expect(actor.children.map(node => node.id)).toEqual(bound.map(node => node.id));
+      const submitted: number[] = [];
+      actor.traverseVisible(node => { if (node.castShadow && node.layers.test(camera.layers)) submitted.push(node.id); });
+      expect(submitted).toEqual([blade.id, tassel.id, ...(bound.includes(lamp) ? [lamp.id] : [])]);
+      if (fail) throw new Error('interrupted draw');
+    });
+    const render = () => cache.render(native, [sun], scene, camera);
+    if (fail) expect(render).toThrow('interrupted draw');
+    else render();
+    expect(native).toHaveBeenCalledOnce();
+    expect(actor.children).toBe(original);
+    expect(socket.parent).toBe(body);
+  }
+  try {
+    pass([blade]);
+    socket.add(lamp);
+    pass([blade, lamp], true);
+    socket.remove(lamp);
+    pass([blade]);
+  } finally { cache.dispose(); sun.shadow.dispose(); geometry.dispose(); material.dispose(); }
+});
+
+it('updates meadow fog and woodland shade in place and only retests cells after the frustum moves', () => {
+  const xs = [2, 4, 13], geometry = new THREE.PlaneGeometry(), material = new THREE.MeshBasicMaterial();
+  const mesh = new THREE.InstancedMesh(geometry, material, xs.length);
+  xs.forEach((x, i) => mesh.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0, 0)));
+  geometry.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(4 * xs.length), 4));
+  const height = new THREE.InstancedBufferAttribute(new Float32Array(xs.length).fill(1), 1);
+  const shade = new THREE.InstancedBufferAttribute(new Float32Array(xs.length), 1);
+  const list = new MeadowDrawList(mesh, 16, height, shade), view = new THREE.Frustum();
+  const fog = new Uint8Array(16).fill(FogState.VISIBLE), cull = vi.spyOn(view, 'intersectsBox');
+  const positions = () => Array.from({ length: mesh.count }, (_, i) => mesh.instanceMatrix.array[i * 16 + 12]);
+  try {
+    view.planes[0]!.set(new THREE.Vector3(-1, 0, 0), 6);
+    list.update(view, true, fog, 0);
+    expect(positions()).toEqual([2, 4]);
+    cull.mockClear();
+    fog[2] = FogState.UNEXPLORED;
+    list.update(view, true, fog, 1);
+    expect(positions()).toEqual([4]);
+    const version = mesh.instanceMatrix.version;
+    shade.setX(1, .75); shade.needsUpdate = true;
+    list.update(view, true, fog, 1);
+    expect(geometry.getAttribute('woodland').getX(0)).toBe(.75);
+    expect(mesh.instanceMatrix.version).toBe(version);
+    expect(cull).not.toHaveBeenCalled();
+    view.planes[0]!.constant = 16;
+    list.update(view, true, fog, 1);
+    expect(cull).toHaveBeenCalled();
+    expect(positions()).toEqual([4, 13]);
+  } finally { list.dispose(); mesh.dispose(); geometry.dispose(); material.dispose(); }
+});
+
+it('translates a fixed-scene crowd hierarchy between poses while preserving native skin binds and full invalidations', () => {
+  const scene = new THREE.Scene(), root = new EntityGroup(), geometry = new THREE.BoxGeometry();
+  const material = new THREE.MeshBasicMaterial(), rigid = new THREE.Mesh(geometry, material);
+  const mark = new THREE.Mesh(geometry, material), skin = new THREE.SkinnedMesh(geometry, material);
+  const bone = new THREE.Bone(), skeleton = new THREE.Skeleton([bone]);
+  scene.matrixWorldAutoUpdate = scene.matrixAutoUpdate = false;
+  root.poseThrottled = root.contactShadowOnly = true;
+  scene.add(root); root.add(rigid); rigid.add(mark, skin); skin.add(bone);
+  skin.position.y = 1; bone.position.x = .25; bone.rotation.z = .28;
+  prepareActorTransforms(rigid, () => skin.bind(skeleton));
+  root.rotation.y = Math.PI / 2; rigid.scale.set(-2, 2, 1.5);
+  mark.position.set(1, .25, 2); root.updateMatrixWorld();
+  const compose = vi.spyOn(rigid, 'updateMatrix');
+  const verify = () => {
+    for (const obj of [root, rigid, mark, skin, bone]) {
+      const local = new THREE.Matrix4().compose(obj.position, obj.quaternion, obj.scale);
+      const expected = local.premultiply(obj.parent!.matrixWorld);
+      expected.elements.forEach((value, i) => expect(obj.matrixWorld.elements[i]).toBeCloseTo(value, 10));
+    }
+    expect(skin.bindMatrixInverse.elements).toEqual(skin.matrixWorld.clone().invert().elements);
+  };
+  try {
+    root.position.set(2, 1, 4); root.invalidateTranslation(); root.updateMatrixWorld();
+    expect(compose).not.toHaveBeenCalled(); verify();
+    root.position.x++; root.invalidateTranslation();
+    mark.position.z++; root.invalidatePose(); root.updateMatrixWorld();
+    expect(compose).toHaveBeenCalledOnce(); verify();
+    mark.position.y++; root.invalidateMatrix();
+    root.position.y++; root.invalidateTranslation(); root.updateMatrixWorld();
+    expect(compose).toHaveBeenCalledTimes(2); verify();
+    const parent = new THREE.Group();
+    parent.rotation.y = Math.PI / 6; parent.position.x = 10; scene.add(parent); parent.add(root);
+    parent.updateMatrixWorld(true); compose.mockClear();
+    root.position.z++; root.invalidateTranslation(); root.updateMatrixWorld();
+    expect(compose).toHaveBeenCalledOnce(); verify();
+  } finally { skeleton.dispose(); geometry.dispose(); material.dispose(); }
+});
+
+it('skips bare frozen joints between poses but keeps the weapon and CPU picking at the moving actor', () => {
+  const scene = new THREE.Scene(), actor = new EntityGroup(), model = new THREE.Group();
+  scene.matrixAutoUpdate = scene.matrixWorldAutoUpdate = false;
+  scene.add(actor); actor.add(model); actor.poseThrottled = actor.contactShadowOnly = true;
+  const joint = new THREE.Bone(), tip = new THREE.Bone(), hand = new THREE.Bone(), weapon = new THREE.Group();
+  model.add(joint, hand); joint.add(tip); hand.add(weapon); tip.position.x = .75; weapon.position.x = .5;
+  const skeleton = new THREE.Skeleton([joint, tip, hand]), branches = new FrozenBoneBranches(actor);
+  prepareActorTransforms(model, () => branches.register(skeleton));
+  actor.updateMatrixWorld();
+  actor.position.x += 3; actor.invalidateTranslation(); actor.updateMatrixWorld();
+  expect(tip.matrixWorld.elements[12]).toBe(.75);
+  expect(weapon.matrixWorld.elements[12]).toBe(3.5);
+  branches.ensureWorld();
+  expect(tip.matrixWorld.elements[12]).toBe(3.75);
+  skeleton.dispose();
 });
 
 it('staggers only distant crowd poses at 4× while focused, close-up and native shadow casters keep their coverage', () => {
@@ -125,38 +256,128 @@ it('staggers only distant crowd poses at 4× while focused, close-up and native 
     camera.position.y = 20; camera.rotation.x = -Math.PI / 2; camera.updateMatrixWorld();
     budget.update(camera, 0);
     const frame = new EntityFrame({} as TerrainRig, budget, { width: 32 } as MapDocument);
-    const poses = new Uint16Array(256), nodes = new Map<number, EntityVisualNode>();
+    const poses = new Uint16Array(324), nodes = new Map<number, EntityVisualNode>();
+    let relaxed = true;
     for (let id = 0; id < poses.length; id++) {
-      const root = new EntityGroup(), foot = new THREE.Vector3((id % 16 - 7.5) / 2, 0, (Math.floor(id / 16) - 7.5) / 2);
+      const root = new EntityGroup(), foot = new THREE.Vector3((id % 18 - 8.5) / 2, 0, (Math.floor(id / 18) - 8.5) / 2);
+      const entity = infantry(id);
+      if (id === 2) entity.action = 'idle';
       root.position.copy(foot);
-      nodes.set(id, { entity: infantry(id), root, prevPos: foot, targetPos: foot, normal: new THREE.Vector3(0, 1, 0),
-        modelHeight: 1, cullRadius: .4, inView: false, surface: { frame() {} },
-        fog: { state: FogState.VISIBLE, parts: [] }, selectionRing: { visible: id === 255 },
-        hoverRing: { visible: id === 254 }, contactShadow: id === 1 ? undefined : {},
-        motion: { animated: true, frame(...args: Parameters<EntityVisualNode['motion']['frame']>) {
+      nodes.set(id, { entity, root, prevPos: foot, targetPos: foot, normal: new THREE.Vector3(0, 1, 0),
+        modelHeight: 1, cullRadius: id === 3 ? 1.9 : .4, inView: false, surface: { frame() {} },
+        fog: { state: FogState.VISIBLE, parts: [] }, selectionRing: { visible: id === 323 },
+        hoverRing: { visible: id === 322 }, contactShadow: id === 1 ? undefined : {},
+        motion: { animated: true, get relaxedIdle() { return relaxed; }, frame(...args: Parameters<EntityVisualNode['motion']['frame']>) {
           if (args[5]) poses[id] = poses[id]! + 1;
         } },
       } as unknown as EntityVisualNode);
     }
-    function sample() {
+    function sample(speed = 4, tier = 0) {
       poses.fill(0);
       for (let i = 0; i < 24; i++) {
-        frame.begin(1, i / 60, 1 / 60, 4 / 60, i === 0);
+        frame.begin(1, i / 60, 1 / 60, speed / 60, i === 0, undefined, tier);
         for (const node of frame.nodes(nodes)) frame.update(node);
       }
-      expect(frame.visibleUnitCount).toBe(256);
+      expect(frame.visibleUnitCount).toBe(poses.length);
       expect(Math.min(...poses)).toBeGreaterThan(0);
     }
-    sample();
+    sample(1);
+    expect(poses[2]).toBe(3);
+    sample(4);
     expect(poses[0]).toBe(3); // Eight staggered cohorts on the far flank.
     expect(poses[1]).toBe(4); // Native directional caster keeps the original six-frame stride.
     expect(nodes.get(1)!.root.contactShadowOnly).toBe(false);
-    expect(poses[119]).toBe(24); // Protected centre of the formation.
-    expect(poses[254]).toBe(24);
-    expect(poses[255]).toBe(24);
+    expect(poses[2]).toBe(2); // A settled idle guard can use the longer 4× interval.
+    expect(poses[152]).toBe(24); // Protected centre of the formation.
+    expect(poses[322]).toBe(24);
+    expect(poses[323]).toBe(24);
+    relaxed = false;
+    sample(4, 1);
+    expect(poses[2]).toBe(3); // Recoil or renewed movement leaves the idle cadence.
+    expect(poses[3]).toBe(12); // A large distant silhouette on the tactical skin path.
+    expect(poses[322]).toBe(24);
+    expect(poses[323]).toBe(24);
     camera.zoom = 2; camera.updateProjectionMatrix(); budget.update(camera, 0);
     sample();
     expect(Math.min(...poses)).toBe(24);
+
+    const geometry = new THREE.BufferGeometry(), cohorts = new CrowdPoseCohorts();
+    const phases = Array.from({ length: 384 }, () => cohorts.phase(geometry));
+    const samples = new Uint8Array(phases.length);
+    let pageUpdates = 0, peak = 0;
+    for (let first = 0; first < phases.length; first += 12)
+      expect(new Set(phases.slice(first, first + 12)).size).toBe(1);
+    for (let frameIndex = 0; frameIndex < 24; frameIndex++) {
+      const pages = new Set<number>();
+      let due = 0;
+      phases.forEach((phase, index) => {
+        if ((phase + frameIndex) % 8 !== 0) return;
+        samples[index] = samples[index]! + 1;
+        pages.add(Math.floor(index / 64));
+        due++;
+      });
+      peak = Math.max(peak, due);
+      pageUpdates += pages.size;
+    }
+    expect(new Set(phases).size).toBe(24);
+    expect(new Set(samples)).toEqual(new Set([3]));
+    expect(peak).toBeLessThanOrEqual(60);
+    expect(pageUpdates).toBeLessThanOrEqual(108); // entityId % 8 dirtied all six pages on all 24 frames (144).
+    geometry.dispose();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('samples the authored building rest pose once and wakes the mixer for a moving work clip', () => {
+  const entity: EntityRenderState = { ...infantry(1), kind: 'building', action: 'idle' };
+  const model = new THREE.Group(), wheel = new THREE.Object3D();
+  wheel.name = 'Wheel'; model.add(wheel);
+  const clip = (name: string, end: number) => new THREE.AnimationClip(name, 1, [new THREE.NumberKeyframeTrack('Wheel.position[y]', [0, 1], [2, end])]);
+  const motion = new LivingMotion(entity, model, [clip('idle', 2), clip('build', 6)]);
+  const frame = () => motion.frame(entity, 0, .25, .25, model.up, true);
+  frame(); expect([wheel.position.y, motion.animated, motion.mixer!.time]).toEqual([2, false, 0]);
+  entity.action = 'building'; motion.sync(entity, 0, 0, 1); expect(motion.animated).toBe(true);
+  frame(); expect(wheel.position.y).toBeGreaterThan(2);
+  entity.action = 'idle'; motion.sync(entity, 0, 0, 1); frame(); frame();
+  expect([wheel.position.y, motion.animated, motion.mixer!.time]).toEqual([2, false, .5]);
+});
+it('skips settled masonry and offscreen actors, and resumes building effects on activity or re-entry', () => {
+  vi.stubGlobal('document', { getElementById: () => null });
+  try {
+    const budget = new RenderBudget(), camera = new THREE.OrthographicCamera(-12, 12, 12, -12, .1, 50);
+    camera.position.y = 20; camera.rotation.x = -Math.PI / 2; camera.updateMatrixWorld();
+    budget.update(camera, 0);
+    const frame = new EntityFrame({} as TerrainRig, budget, { width: 64 } as MapDocument);
+    const size = vi.spyOn(budget, 'screenHeightFraction');
+    const model = new THREE.Group(), root = new EntityGroup(), foot = new THREE.Vector3();
+    const building = { active: false, frame: vi.fn() }, surface = { active: false, frame: vi.fn() };
+    const motion = { animated: false, isAnimal: false, hidePose: vi.fn() }, evolution = { frame: vi.fn() };
+    const node = { root, model, prevPos: foot, targetPos: foot, modelHeight: 1, cullRadius: 1,
+      entity: { ...infantry(1), kind: 'building' }, inView: false, fog: { state: FogState.VISIBLE, parts: [] },
+      motion, building, surface, evolution } as unknown as EntityVisualNode;
+    const nodes = new Map([[1, node]]);
+    function tick(cull = true) {
+      frame.begin(1, 0, 1 / 60, 4 / 60, cull);
+      for (const visible of frame.nodes(nodes)) frame.update(visible);
+    }
+    tick();
+    expect(building.frame).toHaveBeenCalledOnce();
+    size.mockClear(); evolution.frame.mockClear();
+    budget.update(camera, 1); tick(); tick(false);
+    expect(size).not.toHaveBeenCalled();
+    expect(surface.frame).toHaveBeenCalledOnce();
+    expect(evolution.frame).toHaveBeenCalledTimes(2);
+    building.active = true; tick(false);
+    expect(building.frame).toHaveBeenCalledTimes(2);
+    camera.position.x = 50; camera.updateMatrixWorld(); budget.update(camera, 1);
+    tick(); tick(false);
+    expect(motion.hidePose).toHaveBeenCalledOnce();
+    expect(frame.visibleNodes).toHaveLength(0);
+    expect(building.frame).toHaveBeenCalledTimes(2);
+    camera.position.x = 0; camera.zoom = 1.1; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+    budget.update(camera, 1); tick();
+    expect(size).toHaveBeenCalled();
+    expect(frame.visibleNodes).toEqual([node]);
+    expect(building.frame).toHaveBeenCalledTimes(3);
   } finally { vi.unstubAllGlobals(); }
 });
 

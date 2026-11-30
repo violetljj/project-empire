@@ -187,21 +187,35 @@ function skirtOutline(outline: THREE.Vector3[], transform: THREE.Matrix4): THREE
 }
 
 function slopeToes(outline: THREE.Vector3[], base: BuildingBase, floor: number, terrain: TerrainRig): THREE.Matrix4[] {
-  const lip: THREE.Vector3[] = [], foot: THREE.Vector3[] = [];
-  const exposed: boolean[] = [];
-  for (let i = 0; i < outline.length; i++) {
-    const a = outline[i]!, b = outline[(i+1) % outline.length]!;
-    const steps = Math.max(1, Math.ceil(Math.hypot(b.x-a.x, b.z-a.z) / .72));
+  // Clip the sharp plan corners before flaring the base. A diagonal spur at a
+  // curtain-wall turn used to project almost another tile into the hillside.
+  const rim = outline.flatMap((p,i) => {
+    const prev = outline[(i+outline.length-1)%outline.length]!, next = outline[(i+1)%outline.length]!;
+    const incoming = new THREE.Vector3(p.x-prev.x,0,p.z-prev.z);
+    const outgoing = new THREE.Vector3(next.x-p.x,0,next.z-p.z);
+    const cut = Math.min(.095,incoming.length()*.20,outgoing.length()*.20);
+    if (incoming.normalize().dot(outgoing.normalize()) > .75) return [p];
+    return [p.clone().addScaledVector(incoming,-cut),p.clone().addScaledVector(outgoing,cut)];
+  });
+  const lip: THREE.Vector3[] = [], shoulder: THREE.Vector3[] = [], foot: THREE.Vector3[] = [];
+  const depth: number[] = [];
+  for (let i = 0; i < rim.length; i++) {
+    const a = rim[i]!, b = rim[(i+1) % rim.length]!;
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x-a.x, b.z-a.z) / .58));
     for (let j = 0; j < steps; j++) {
       const x = THREE.MathUtils.lerp(a.x,b.x,j/steps), z = THREE.MathUtils.lerp(a.z,b.z,j/steps);
       const clearance = floor - terrain.getHeightAtWorld(x,z);
       const dx = x-base.x, dz = z-base.z, radial = Math.max(.01, Math.hypot(dx,dz));
-      const outward = THREE.MathUtils.clamp(clearance * 1.24, 0, .74) / radial;
+      const outward = THREE.MathUtils.clamp(clearance * .64, 0, .29) / radial;
       const toeX = x + dx*outward, toeZ = z + dz*outward;
-      // A buried lip joins the model, a splayed toe disappears under the actual soil.
-      lip.push(new THREE.Vector3(x - .016*dx/radial, floor+.012, z - .016*dz/radial));
-      foot.push(new THREE.Vector3(toeX, Math.min(floor, terrain.getHeightAtWorld(toeX,toeZ))-.024, toeZ));
-      exposed.push(clearance > .045);
+      const top = new THREE.Vector3(x - .016*dx/radial, floor+.012, z - .016*dz/radial);
+      const bottom = new THREE.Vector3(toeX, Math.min(floor, terrain.getHeightAtWorld(toeX,toeZ))-.024, toeZ);
+      lip.push(top); foot.push(bottom); depth.push(clearance);
+      // Keep the upper courses plumb. Below the shoulder a short apron batters
+      // back into the hillside; buried ends converge onto the same seam.
+      const knee = top.clone().lerp(bottom,.22);
+      knee.y = THREE.MathUtils.lerp(top.y,bottom.y,.62);
+      shoulder.push(knee);
     }
   }
   const triangles: THREE.Matrix4[] = [];
@@ -214,9 +228,14 @@ function slopeToes(outline: THREE.Vector3[], base: BuildingBase, floor: number, 
   }
   for (let i = 0; i < lip.length; i++) {
     const j = (i+1) % lip.length;
-    if (!exposed[i] && !exposed[j]) continue;
-    face(lip[i]!,lip[j]!,foot[j]!);
-    face(lip[i]!,foot[j]!,foot[i]!);
+    if (Math.max(depth[i]!,depth[j]!) <= .045) continue;
+    // On low banks the knee collapses to the toe, including the shared edge
+    // of a low face next to a tall one. This avoids cracks and extra triangles.
+    const a = depth[i]! > .43 ? shoulder[i]! : foot[i]!;
+    const b = depth[j]! > .43 ? shoulder[j]! : foot[j]!;
+    face(lip[i]!,lip[j]!,b); face(lip[i]!,b,a);
+    if (b !== foot[j]) face(a,b,foot[j]!);
+    if (a !== foot[i]) face(a,foot[j]!,foot[i]!);
   }
   return triangles;
 }
