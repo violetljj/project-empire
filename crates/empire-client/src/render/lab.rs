@@ -22,7 +22,7 @@ impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
         // Camera, light, sky and ground come from `look.rs`; the lab only places the content.
         app.add_systems(Startup, spawn_lab)
-            .add_systems(Update, spawn_vat_field)
+            .add_systems(Update, (spawn_vat_field, march))
             .add_observer(dress_instance);
     }
 }
@@ -41,6 +41,20 @@ struct LabAssets {
     graph: Handle<AnimationGraph>,
     nodes: Vec<AnimationNodeIndex>,
     team_materials: [Handle<StandardMaterial>; 2],
+}
+
+/// Marks lab units that `EMPIRE_LAB_MOVE=1` keeps marching, to measure the cost of moving armies.
+#[derive(Component)]
+struct Marching(Vec3);
+
+/// Every marked unit walks a small circle each frame, so every transform is dirty every frame.
+fn march(time: Res<Time>, mut units: Query<(&mut Transform, &Marching)>) {
+    let t = time.elapsed_secs();
+    for (mut transform, Marching(home)) in &mut units {
+        let phase = t * 0.8 + home.x * 0.37 + home.z * 0.21;
+        transform.translation = *home + Vec3::new(phase.cos(), 0.0, phase.sin()) * 0.6;
+        transform.rotation = Quat::from_rotation_y(-phase);
+    }
 }
 
 /// Villagers waiting for their glTF and bake to load.
@@ -186,7 +200,11 @@ fn spawn_vat_field(
     let count = lab_unit_count();
     for i in 0..count {
         let clip = CLIP_NAMES[i % CLIP_NAMES.len()];
-        vat::spawn_unit(&mut commands, &kind, villager_slot(i, count), i % 2, clip, (i % 17) as f32 * 0.13);
+        let slot = villager_slot(i, count);
+        let unit = vat::spawn_unit(&mut commands, &kind, slot, i % 2, clip, (i % 17) as f32 * 0.13);
+        if std::env::var("EMPIRE_LAB_MOVE").is_ok_and(|v| v == "1") {
+            commands.entity(unit).insert(Marching(slot.translation));
+        }
     }
     info!("risk lab: spawned {count} VAT villagers ({} parts each)", kind.parts.len());
     commands.remove_resource::<PendingVat>();

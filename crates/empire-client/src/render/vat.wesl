@@ -1,9 +1,11 @@
 // Vertex animation textures (TASK-218 / TASK-228 bake): main-pass vertex stage. The fragment stage stays
 // Bevy's StandardMaterial PBR, so lighting, shadows and fog are unchanged.
+// Time comes from Bevy's globals (not the material: a modified material re-queues every mesh using it).
 // Per instance, `MeshTag` packs the clip index (low 3 bits) and a start phase in milliseconds (the rest).
 import bevy_pbr::render::{
     mesh_functions,
     forward_io::VertexOutput,
+    mesh_view_bindings::globals,
     view_transformations::position_world_to_clip,
 };
 
@@ -13,8 +15,6 @@ struct VatParams {
     position_span: vec3<f32>,
     total_frames: u32,
     fps: f32,
-    time: f32,
-    prev_time: f32,
     clip_count: u32,
     // x first frame, y frame count, z duration (s), w 1 = loop
     clips: array<vec4<f32>, 8>,
@@ -73,7 +73,7 @@ fn sample_pose(id: u32, tag: u32, time: f32) -> Pose {
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let tag = mesh_functions::get_tag(vertex.instance_index);
-    let pose = sample_pose(vertex.vat_id, tag, vat.time);
+    let pose = sample_pose(vertex.vat_id, tag, globals.time);
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(pose.position, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);
