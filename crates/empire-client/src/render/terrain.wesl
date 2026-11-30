@@ -113,9 +113,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     w = max(lifted - (top - 0.18), vec4<f32>(0.0));
     w = w / max(w.x + w.y + w.z + w.w, 0.0001);
 
-    // Golden light pushes greens towards straw; the grass keeps its olive so the field still reads as grass.
-    let grass_colour = grass.colour * vec3<f32>(0.80, 1.02, 0.62);
-    var colour = grass_colour * w.x + dirt.colour * 0.9 * w.y + forest.colour * w.z + gravel.colour * w.w;
+    // The scan is dry khaki grass; golden light would turn it to mustard. Pull it down to a dark olive
+    // meadow (north star: grass a full value step below the road) and let large patches drift between
+    // lusher green and sun-dried straw so the field never reads as one flat felt.
+    let lush = fbm(p * 0.017 + 33.0);
+    let grass_tint = mix(vec3<f32>(0.40, 0.68, 0.55), vec3<f32>(0.58, 0.66, 0.45), smoothstep(0.35, 0.7, lush));
+    let grass_colour = grass.colour * grass_tint;
+    var colour = grass_colour * w.x + dirt.colour * 1.05 * w.y + forest.colour * w.z + gravel.colour * w.w;
     let n_ts = normalize(grass.normal * w.x + dirt.normal * w.y + forest.normal * w.z + gravel.normal * w.w);
     let ao = grass.ao * w.x + dirt.ao * w.y + forest.ao * w.z + gravel.ao * w.w;
     let rough = grass.rough * w.x + dirt.rough * w.y + forest.rough * w.z + gravel.rough * w.w;

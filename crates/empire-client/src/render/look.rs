@@ -120,6 +120,15 @@ impl Plugin for LookPlugin {
 #[derive(Resource)]
 pub struct CurrentPreset(pub Preset);
 
+/// `EMPIRE_LAB_FOCUS=x,z` points the camera at a world spot, for close review shots of one building.
+fn focus() -> Vec3 {
+    let parsed = std::env::var("EMPIRE_LAB_FOCUS").ok().and_then(|v| {
+        let (x, z) = v.split_once(',')?;
+        Some(Vec3::new(x.trim().parse().ok()?, 0.0, z.trim().parse().ok()?))
+    });
+    parsed.unwrap_or(Vec3::ZERO)
+}
+
 fn zoom() -> f32 {
     std::env::var("EMPIRE_LAB_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(34.0)
 }
@@ -143,7 +152,7 @@ fn stage(
                 scaling_mode: ScalingMode::FixedVertical { viewport_height: zoom() },
                 ..OrthographicProjection::default_3d()
             }),
-            Transform::from_translation(CAMERA_OFFSET).looking_at(Vec3::ZERO, Vec3::Y),
+            Transform::from_translation(focus() + CAMERA_OFFSET).looking_at(focus(), Vec3::Y),
         ),
         Exposure { ev100: l.ev100 },
         Tonemapping::AgX,

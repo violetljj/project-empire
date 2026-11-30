@@ -10,7 +10,9 @@ use bevy::prelude::*;
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 
 const VILLAGER: &str = "models/units/villager.glb";
-const TOWN_CENTER: &str = "models/buildings/town_center_west_europe_dark.glb";
+/// Per team: the TASK-239 v2 town centres (Holy Shield, Sky Khanate). `EMPIRE_LAB_OLD_TC=1` brings back the old one.
+const TOWN_CENTERS: [&str; 2] = ["models/v2/v2_town_center_west_europe_dark.glb", "models/v2/v2_town_center_steppe_nomad_dark.glb"];
+const OLD_TOWN_CENTER: &str = "models/buildings/town_center_west_europe_dark.glb";
 const HOUSE: &str = "models/buildings/house_west_europe_feudal.glb";
 /// Clip order inside villager.glb: attack, build, death, gather, idle, walk.
 const CLIP_COUNT: usize = 6;
@@ -77,6 +79,10 @@ fn asset_root() -> std::path::PathBuf {
         .join("assets")
 }
 
+fn town_center(team: usize) -> &'static str {
+    if std::env::var("EMPIRE_LAB_OLD_TC").is_ok_and(|v| v == "1") { OLD_TOWN_CENTER } else { TOWN_CENTERS[team] }
+}
+
 fn villager_slot(i: usize, count: usize) -> Transform {
     let per_row = (count as f32).sqrt().ceil() as usize;
     let spacing = 1.1;
@@ -107,7 +113,7 @@ fn spawn_lab(
 
     for (team, side) in [(0usize, -1.0f32), (1, 1.0)] {
         commands.spawn((
-            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(TOWN_CENTER))),
+            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(town_center(team)))),
             Transform::from_xyz(side * 9.0, 0.0, -side * 9.0),
             Team(team),
         ));
