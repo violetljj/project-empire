@@ -22,6 +22,7 @@ interface GltfJson {
     primitives?: Array<{
       attributes?: Record<string, number>;
       indices?: number;
+      material?: number;
       mode?: number;
     }>;
   }>;
@@ -74,9 +75,17 @@ export async function inspectGlbHeader(filePath: string) {
   let maxY = -Infinity;
   let minZ = Infinity;
   let maxZ = -Infinity;
+  let teamAssigned = false;
+  let hasVertexColor = false;
+  let validUvs = true;
 
   for (const mesh of gltf.meshes ?? []) {
     for (const prim of mesh.primitives ?? []) {
+      const attributes = Object.keys(prim.attributes ?? {});
+      const uvs = attributes.filter(name => name.startsWith('TEXCOORD_')).sort();
+      validUvs &&= uvs[0] === 'TEXCOORD_0' && uvs.length <= 2 && (uvs.length === 1 || uvs[1] === 'TEXCOORD_1');
+      hasVertexColor ||= attributes.includes('COLOR_0');
+      teamAssigned ||= prim.material !== undefined && gltf.materials?.[prim.material]?.name === TEAM_COLOR_MATERIAL_NAME;
       const mode = prim.mode ?? 4;
       if (mode === 4) {
         if (prim.indices !== undefined) {
@@ -113,6 +122,7 @@ export async function inspectGlbHeader(filePath: string) {
     },
     materials,
     animations,
+    v2: { validUvs, hasVertexColor, teamAssigned, centerX: (minX + maxX) / 2, centerZ: (minZ + maxZ) / 2 },
   };
 }
 
@@ -120,11 +130,15 @@ type ModelInspection = Awaited<ReturnType<typeof inspectGlbHeader>>;
 
 function contractErrors(entry: ModelAssetEntry, info: ModelInspection): string[] {
   const errors: string[] = [];
-  const budget = ASSET_TRI_BUDGETS[entry.category];
+  const verticalSlice = entry.url.startsWith('/assets/models/v2/');
+  const limit = !verticalSlice ? ASSET_TRI_BUDGETS[entry.category].hardLimit
+    : entry.category === 'building_landmark' ? 25_000
+    : entry.category === 'building_standard' ? (entry.logicalKey === 'house' ? 8_000 : 14_000)
+    : entry.category === 'resource' ? 4_500 : 6_000;
   if (info.triangles === 0) {
     errors.push('Model has 0 triangles');
-  } else if (info.triangles > budget.hardLimit) {
-    errors.push(`Triangles ${info.triangles} exceed hard limit ${budget.hardLimit} (${entry.category})`);
+  } else if (info.triangles > limit) {
+    errors.push(`Triangles ${info.triangles} exceed hard limit ${limit} (${entry.category})`);
   }
   if (info.bounds.minY < -0.15 || info.bounds.minY > 0.12) {
     errors.push(`Pivot not grounded: minY=${info.bounds.minY.toFixed(3)} (expected near 0.0)`);
@@ -135,6 +149,17 @@ function contractErrors(entry: ModelAssetEntry, info: ModelInspection): string[]
   }
   if (entry.expectsTeamColor && !info.materials.includes(TEAM_COLOR_MATERIAL_NAME)) {
     errors.push(`Missing required material slot "${TEAM_COLOR_MATERIAL_NAME}"`);
+  }
+  if (verticalSlice) {
+    if (!info.v2.validUvs) errors.push('Expected one or two contiguous UV sets');
+    if (entry.expectedAnimations.length && info.v2.hasVertexColor) errors.push('Animated v2 models require baked pigment');
+    if ((entry.expectsTeamColor || entry.category.startsWith('building_')) && !info.v2.teamAssigned) {
+      errors.push(`No primitive uses ${TEAM_COLOR_MATERIAL_NAME}`);
+    }
+    if (entry.category.startsWith('building_') && (
+      Math.abs(info.bounds.sizeX - maxFootX) > .001 || Math.abs(info.bounds.sizeZ - maxFootZ) > .001 ||
+      Math.abs(info.v2.centerX) > .001 || Math.abs(info.v2.centerZ) > .001
+    )) errors.push('Building v2 must match exact, centered grid bounds');
   }
   for (const clip of entry.expectedAnimations) {
     if (!info.animations.includes(clip)) errors.push(`Missing expected animation clip "${clip}"`);
@@ -200,8 +225,16 @@ export async function runValidator(argv: string[], publicDir = PUBLIC_DIR): Prom
     const { values } = parseArgs({ args: argv, options: {
       only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q', default: false },
     } });
-    const manifest = AssetManifestSchema.parse(JSON.parse(await fs.readFile(manifestPath, 'utf8')));
-    let models = manifest.models;
+    const v2Path = path.join(publicDir, 'assets', 'models', 'v2', 'manifest.json');
+    const [legacy, v2] = await Promise.all([
+      fs.readFile(manifestPath, 'utf8'),
+      fs.readFile(v2Path, 'utf8').catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      }),
+    ]);
+    let models = AssetManifestSchema.parse(JSON.parse(legacy)).models;
+    if (v2 !== undefined) models = [...models, ...AssetManifestSchema.parse(JSON.parse(v2)).models];
     if (values.only) {
       const ids = new Set(values.only.flatMap(list => list.split(',').map(id => id.trim())));
       if (ids.has('')) throw new Error('--only expects a nonempty comma-separated list of asset IDs.');

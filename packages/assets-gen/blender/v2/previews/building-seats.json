@@ -1,0 +1,596 @@
+[
+  {
+    "id": "v2_town_center_west_europe_dark",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 12,
+        "#c53030": 13,
+        "#2f855a": 10,
+        "#d69e2e": 15,
+        "#00a3c4": 16,
+        "#805ad5": 14,
+        "#718096": 13,
+        "#dd6b20": 15
+      },
+      "closestSeatDistance": 25.41,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_town_center_steppe_nomad_dark",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 11,
+        "#c53030": 14,
+        "#2f855a": 10,
+        "#d69e2e": 11,
+        "#00a3c4": 12,
+        "#805ad5": 13,
+        "#718096": 12,
+        "#dd6b20": 14
+      },
+      "closestSeatDistance": 20.52,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_town_center_west_europe_feudal",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 18,
+        "#c53030": 17,
+        "#2f855a": 16,
+        "#d69e2e": 23,
+        "#00a3c4": 21,
+        "#805ad5": 25,
+        "#718096": 19,
+        "#dd6b20": 23
+      },
+      "closestSeatDistance": 22.11,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_town_center_west_europe_castle",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 18,
+        "#c53030": 21,
+        "#2f855a": 18,
+        "#d69e2e": 20,
+        "#00a3c4": 21,
+        "#805ad5": 23,
+        "#718096": 18,
+        "#dd6b20": 22
+      },
+      "closestSeatDistance": 15.1,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_town_center_steppe_nomad_feudal",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 13,
+        "#c53030": 15,
+        "#2f855a": 14,
+        "#d69e2e": 12,
+        "#00a3c4": 12,
+        "#805ad5": 13,
+        "#718096": 13,
+        "#dd6b20": 15
+      },
+      "closestSeatDistance": 20.4,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_town_center_steppe_nomad_castle",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 20,
+        "#c53030": 26,
+        "#2f855a": 24,
+        "#d69e2e": 20,
+        "#00a3c4": 22,
+        "#805ad5": 19,
+        "#718096": 17,
+        "#dd6b20": 25
+      },
+      "closestSeatDistance": 23.12,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_house_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 21,
+        "#c53030": 21,
+        "#2f855a": 17,
+        "#d69e2e": 22,
+        "#00a3c4": 23,
+        "#805ad5": 22,
+        "#718096": 18,
+        "#dd6b20": 20
+      },
+      "closestSeatDistance": 24.31,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_house_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 20,
+        "#c53030": 22,
+        "#2f855a": 16,
+        "#d69e2e": 24,
+        "#00a3c4": 20,
+        "#805ad5": 26,
+        "#718096": 21,
+        "#dd6b20": 22
+      },
+      "closestSeatDistance": 18.25,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_barracks_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 17,
+        "#c53030": 17,
+        "#2f855a": 13,
+        "#d69e2e": 14,
+        "#00a3c4": 17,
+        "#805ad5": 17,
+        "#718096": 11,
+        "#dd6b20": 17
+      },
+      "closestSeatDistance": 15.8,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_barracks_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 15,
+        "#c53030": 15,
+        "#2f855a": 11,
+        "#d69e2e": 13,
+        "#00a3c4": 13,
+        "#805ad5": 16,
+        "#718096": 14,
+        "#dd6b20": 16
+      },
+      "closestSeatDistance": 20.04,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_farm_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 15,
+        "#c53030": 13,
+        "#2f855a": 8,
+        "#d69e2e": 11,
+        "#00a3c4": 12,
+        "#805ad5": 13,
+        "#718096": 11,
+        "#dd6b20": 19
+      },
+      "closestSeatDistance": 15.14,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_farm_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 10,
+        "#c53030": 7,
+        "#2f855a": 11,
+        "#d69e2e": 14,
+        "#00a3c4": 10,
+        "#805ad5": 9,
+        "#718096": 10,
+        "#dd6b20": 12
+      },
+      "closestSeatDistance": 18.31,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_lumber_camp_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 29,
+        "#c53030": 25,
+        "#2f855a": 23,
+        "#d69e2e": 25,
+        "#00a3c4": 25,
+        "#805ad5": 26,
+        "#718096": 21,
+        "#dd6b20": 24
+      },
+      "closestSeatDistance": 21.66,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_lumber_camp_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 20,
+        "#c53030": 20,
+        "#2f855a": 12,
+        "#d69e2e": 20,
+        "#00a3c4": 23,
+        "#805ad5": 25,
+        "#718096": 19,
+        "#dd6b20": 24
+      },
+      "closestSeatDistance": 18.48,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_mill_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 21,
+        "#c53030": 19,
+        "#2f855a": 13,
+        "#d69e2e": 22,
+        "#00a3c4": 24,
+        "#805ad5": 24,
+        "#718096": 20,
+        "#dd6b20": 23
+      },
+      "closestSeatDistance": 19,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_mill_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 24,
+        "#c53030": 26,
+        "#2f855a": 21,
+        "#d69e2e": 25,
+        "#00a3c4": 26,
+        "#805ad5": 25,
+        "#718096": 26,
+        "#dd6b20": 25
+      },
+      "closestSeatDistance": 18.64,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_mining_camp_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 11,
+        "#c53030": 14,
+        "#2f855a": 8,
+        "#d69e2e": 10,
+        "#00a3c4": 9,
+        "#805ad5": 9,
+        "#718096": 9,
+        "#dd6b20": 10
+      },
+      "closestSeatDistance": 20.23,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_mining_camp_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 22,
+        "#c53030": 22,
+        "#2f855a": 19,
+        "#d69e2e": 22,
+        "#00a3c4": 24,
+        "#805ad5": 21,
+        "#718096": 17,
+        "#dd6b20": 23
+      },
+      "closestSeatDistance": 21.06,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_palisade_wall_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 40,
+        "#c53030": 39,
+        "#2f855a": 37,
+        "#d69e2e": 39,
+        "#00a3c4": 39,
+        "#805ad5": 40,
+        "#718096": 35,
+        "#dd6b20": 39
+      },
+      "closestSeatDistance": 23.76,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_palisade_wall_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 38,
+        "#c53030": 40,
+        "#2f855a": 38,
+        "#d69e2e": 39,
+        "#00a3c4": 38,
+        "#805ad5": 39,
+        "#718096": 38,
+        "#dd6b20": 39
+      },
+      "closestSeatDistance": 24.85,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_stone_wall_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 25,
+        "#c53030": 26,
+        "#2f855a": 23,
+        "#d69e2e": 26,
+        "#00a3c4": 27,
+        "#805ad5": 26,
+        "#718096": 24,
+        "#dd6b20": 26
+      },
+      "closestSeatDistance": 25.03,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_stone_wall_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 12,
+        "#c53030": 13,
+        "#2f855a": 12,
+        "#d69e2e": 13,
+        "#00a3c4": 14,
+        "#805ad5": 14,
+        "#718096": 13,
+        "#dd6b20": 15
+      },
+      "closestSeatDistance": 26.03,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_palisade_gate_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 21,
+        "#c53030": 22,
+        "#2f855a": 19,
+        "#d69e2e": 20,
+        "#00a3c4": 22,
+        "#805ad5": 21,
+        "#718096": 19,
+        "#dd6b20": 23
+      },
+      "closestSeatDistance": 28.64,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_palisade_gate_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 22,
+        "#c53030": 22,
+        "#2f855a": 21,
+        "#d69e2e": 23,
+        "#00a3c4": 22,
+        "#805ad5": 24,
+        "#718096": 20,
+        "#dd6b20": 25
+      },
+      "closestSeatDistance": 27.47,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_stone_gate_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 29,
+        "#c53030": 29,
+        "#2f855a": 24,
+        "#d69e2e": 29,
+        "#00a3c4": 30,
+        "#805ad5": 30,
+        "#718096": 26,
+        "#dd6b20": 29
+      },
+      "closestSeatDistance": 20.46,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_stone_gate_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 40,
+        "#c53030": 42,
+        "#2f855a": 38,
+        "#d69e2e": 42,
+        "#00a3c4": 42,
+        "#805ad5": 42,
+        "#718096": 37,
+        "#dd6b20": 43
+      },
+      "closestSeatDistance": 23.56,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_watch_tower_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 17,
+        "#c53030": 16,
+        "#2f855a": 14,
+        "#d69e2e": 17,
+        "#00a3c4": 16,
+        "#805ad5": 18,
+        "#718096": 17,
+        "#dd6b20": 19
+      },
+      "closestSeatDistance": 18.8,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_watch_tower_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 21,
+        "#c53030": 23,
+        "#2f855a": 20,
+        "#d69e2e": 22,
+        "#00a3c4": 24,
+        "#805ad5": 23,
+        "#718096": 21,
+        "#dd6b20": 24
+      },
+      "closestSeatDistance": 17.13,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_market_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 10,
+        "#c53030": 13,
+        "#2f855a": 14,
+        "#d69e2e": 14,
+        "#00a3c4": 13,
+        "#805ad5": 10,
+        "#718096": 13,
+        "#dd6b20": 14
+      },
+      "closestSeatDistance": 12.58,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_market_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 17,
+        "#c53030": 15,
+        "#2f855a": 14,
+        "#d69e2e": 19,
+        "#00a3c4": 17,
+        "#805ad5": 15,
+        "#718096": 17,
+        "#dd6b20": 16
+      },
+      "closestSeatDistance": 14.33,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_stable_west_europe",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 13,
+        "#c53030": 12,
+        "#2f855a": 9,
+        "#d69e2e": 12,
+        "#00a3c4": 13,
+        "#805ad5": 11,
+        "#718096": 10,
+        "#dd6b20": 13
+      },
+      "closestSeatDistance": 17.77,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_stable_steppe_nomad",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 17,
+        "#c53030": 22,
+        "#2f855a": 13,
+        "#d69e2e": 19,
+        "#00a3c4": 18,
+        "#805ad5": 16,
+        "#718096": 15,
+        "#dd6b20": 21
+      },
+      "closestSeatDistance": 17.68,
+      "passed": true
+    }
+  },
+  {
+    "id": "v2_flagpole",
+    "assetPassed": true,
+    "seatColor24px": {
+      "coloredPixels": {
+        "#2b6cb0": 40,
+        "#c53030": 40,
+        "#2f855a": 38,
+        "#d69e2e": 41,
+        "#00a3c4": 40,
+        "#805ad5": 40,
+        "#718096": 39,
+        "#dd6b20": 39
+      },
+      "closestSeatDistance": 31.53,
+      "passed": true
+    }
+  }
+]

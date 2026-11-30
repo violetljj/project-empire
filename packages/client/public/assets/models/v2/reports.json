@@ -1,0 +1,880 @@
+{
+  "assets": [
+    {
+      "id": "v2_heraldry_west_europe",
+      "triangles": 1388,
+      "triangleLimit": 6000,
+      "uvSets": 1,
+      "teamRegions": [
+        "Surcoat",
+        "ShieldFace",
+        "SquadFlag"
+      ],
+      "decal": "MAT_HERALDRY_WEST_EUROPE",
+      "archStyle": "west_europe",
+      "reviewOnly": true
+    },
+    {
+      "id": "v2_heraldry_steppe_nomad",
+      "triangles": 1636,
+      "triangleLimit": 6000,
+      "uvSets": 1,
+      "teamRegions": [
+        "Surcoat",
+        "ShieldFace",
+        "SquadFlag"
+      ],
+      "decal": "MAT_HERALDRY_STEPPE_NOMAD",
+      "archStyle": "steppe_nomad",
+      "reviewOnly": true
+    },
+    {
+      "id": "v2_town_center_west_europe_dark",
+      "triangles": 22250,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_town_center_west_europe_dark_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        4,
+        4
+      ]
+    },
+    {
+      "id": "v2_town_center_steppe_nomad_dark",
+      "triangles": 10526,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_town_center_steppe_nomad_dark_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        4,
+        4
+      ]
+    },
+    {
+      "id": "v2_town_center_west_europe_feudal",
+      "triangles": 22730,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_town_center_west_europe_feudal_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        4,
+        4
+      ]
+    },
+    {
+      "id": "v2_town_center_west_europe_castle",
+      "triangles": 24242,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_town_center_west_europe_castle_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        4,
+        4
+      ]
+    },
+    {
+      "id": "v2_town_center_steppe_nomad_feudal",
+      "triangles": 11840,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_town_center_steppe_nomad_feudal_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        4.0,
+        4.0
+      ]
+    },
+    {
+      "id": "v2_town_center_steppe_nomad_castle",
+      "triangles": 14456,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_town_center_steppe_nomad_castle_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        4.0,
+        4.0
+      ]
+    },
+    {
+      "id": "v2_house_west_europe",
+      "triangles": 6192,
+      "triangleLimit": 8000,
+      "uvSets": 2,
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_house_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2,
+        2
+      ]
+    },
+    {
+      "id": "v2_house_steppe_nomad",
+      "triangles": 2056,
+      "triangleLimit": 8000,
+      "uvSets": 2,
+      "logicalKey": "house",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_house_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2,
+        2
+      ]
+    },
+    {
+      "id": "v2_barracks_west_europe",
+      "triangles": 9324,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "barracks",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_barracks_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        3,
+        3
+      ]
+    },
+    {
+      "id": "v2_barracks_steppe_nomad",
+      "triangles": 3464,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "barracks",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_barracks_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        3,
+        3
+      ]
+    },
+    {
+      "id": "v2_farm_west_europe",
+      "triangles": 3540,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "farm",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_farm_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        3,
+        3
+      ]
+    },
+    {
+      "id": "v2_farm_steppe_nomad",
+      "triangles": 2848,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "farm",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_farm_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        3,
+        3
+      ]
+    },
+    {
+      "id": "v2_lumber_camp_west_europe",
+      "triangles": 3440,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "lumber_camp",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_lumber_camp_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2,
+        2
+      ]
+    },
+    {
+      "id": "v2_lumber_camp_steppe_nomad",
+      "triangles": 3896,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "lumber_camp",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_lumber_camp_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2,
+        2
+      ]
+    },
+    {
+      "id": "v2_mill_west_europe",
+      "triangles": 2640,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "mill",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_mill_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2,
+        2
+      ]
+    },
+    {
+      "id": "v2_mill_steppe_nomad",
+      "triangles": 1404,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "mill",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_mill_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2,
+        2
+      ]
+    },
+    {
+      "id": "v2_mining_camp_west_europe",
+      "triangles": 3440,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "mining_camp",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_mining_camp_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2,
+        2
+      ]
+    },
+    {
+      "id": "v2_mining_camp_steppe_nomad",
+      "triangles": 3542,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "mining_camp",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_mining_camp_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2,
+        2
+      ]
+    },
+    {
+      "id": "v2_palisade_wall_west_europe",
+      "triangles": 682,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "palisade_wall",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_palisade_wall_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_palisade_wall_steppe_nomad",
+      "triangles": 754,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "palisade_wall",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_palisade_wall_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_stone_wall_west_europe",
+      "triangles": 632,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "stone_wall",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_stone_wall_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_stone_wall_steppe_nomad",
+      "triangles": 848,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "stone_wall",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_stone_wall_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_palisade_gate_west_europe",
+      "triangles": 948,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "palisade_gate",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_palisade_gate_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_palisade_gate_steppe_nomad",
+      "triangles": 1020,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "palisade_gate",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_palisade_gate_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_stone_gate_west_europe",
+      "triangles": 2792,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "stone_gate",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_stone_gate_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_stone_gate_steppe_nomad",
+      "triangles": 1172,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "stone_gate",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_stone_gate_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_watch_tower_west_europe",
+      "triangles": 3008,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "watch_tower",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_watch_tower_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_watch_tower_steppe_nomad",
+      "triangles": 1448,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "watch_tower",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_watch_tower_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "v2_market_west_europe",
+      "triangles": 8084,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "market",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_market_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        3,
+        3
+      ]
+    },
+    {
+      "id": "v2_market_steppe_nomad",
+      "triangles": 9434,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "market",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_market_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        3,
+        3
+      ]
+    },
+    {
+      "id": "v2_stable_west_europe",
+      "triangles": 8568,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "stable",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_stable_west_europe_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        3,
+        3
+      ]
+    },
+    {
+      "id": "v2_stable_steppe_nomad",
+      "triangles": 4868,
+      "triangleLimit": 14000,
+      "uvSets": 2,
+      "logicalKey": "stable",
+      "archStyle": "steppe_nomad",
+      "geometryMap": "v2_stable_steppe_nomad_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        3,
+        3
+      ]
+    },
+    {
+      "id": "v2_shrub",
+      "triangles": 924,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "shrub",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_berry_bush",
+      "triangles": 1672,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "berry_bush",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_rock",
+      "triangles": 3350,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "rock",
+      "variant": 1,
+      "teamPrimitives": 0,
+      "source": "https://polyhaven.com/a/boulder_01"
+    },
+    {
+      "id": "v2_cliff_block",
+      "triangles": 3189,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "cliff_block",
+      "variant": 1,
+      "teamPrimitives": 0,
+      "source": "https://polyhaven.com/a/rock_face_02"
+    },
+    {
+      "id": "v2_gold_mine",
+      "triangles": 1404,
+      "triangleLimit": 4500,
+      "uvSets": 2,
+      "logicalKey": "gold_mine",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_stone_mine",
+      "triangles": 468,
+      "triangleLimit": 4500,
+      "uvSets": 2,
+      "logicalKey": "stone_mine",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_fence",
+      "triangles": 1212,
+      "triangleLimit": 4500,
+      "uvSets": 2,
+      "logicalKey": "fence",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_haystack",
+      "triangles": 1684,
+      "triangleLimit": 4500,
+      "uvSets": 2,
+      "logicalKey": "haystack",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_barrel",
+      "triangles": 950,
+      "triangleLimit": 4500,
+      "uvSets": 2,
+      "logicalKey": "barrel",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_cart",
+      "triangles": 3484,
+      "triangleLimit": 4500,
+      "uvSets": 2,
+      "logicalKey": "cart",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_flagpole",
+      "triangles": 412,
+      "triangleLimit": 4500,
+      "uvSets": 2,
+      "logicalKey": "flagpole",
+      "variant": 1,
+      "teamPrimitives": 1
+    },
+    {
+      "id": "v2_campfire",
+      "triangles": 2806,
+      "triangleLimit": 4500,
+      "uvSets": 2,
+      "logicalKey": "campfire",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_oak_tree",
+      "triangles": 2692,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "oak_tree",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_oak_tree_v2",
+      "triangles": 2982,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "oak_tree",
+      "variant": 2,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_oak_tree_v3",
+      "triangles": 3272,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "oak_tree",
+      "variant": 3,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_pine_tree",
+      "triangles": 3262,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "pine_tree",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_pine_tree_v2",
+      "triangles": 3262,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "pine_tree",
+      "variant": 2,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_pine_tree_v3",
+      "triangles": 3262,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "pine_tree",
+      "variant": 3,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_birch_tree",
+      "triangles": 3562,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "birch_tree",
+      "variant": 1,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_birch_tree_v2",
+      "triangles": 3852,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "birch_tree",
+      "variant": 2,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_birch_tree_v3",
+      "triangles": 4274,
+      "triangleLimit": 4500,
+      "uvSets": 1,
+      "logicalKey": "birch_tree",
+      "variant": 3,
+      "teamPrimitives": 0
+    },
+    {
+      "id": "v2_villager_west_europe",
+      "triangles": 5111,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "villager",
+      "archStyle": "west_europe",
+      "teamRegions": [
+        "Surcoat",
+        "SquadFlag"
+      ],
+      "skin": "light",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death",
+        "gather",
+        "build"
+      ]
+    },
+    {
+      "id": "v2_spearman_west_europe",
+      "triangles": 5067,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "spearman",
+      "archStyle": "west_europe",
+      "teamRegions": [
+        "Surcoat",
+        "ShieldFace",
+        "SquadFlag"
+      ],
+      "skin": "light",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ]
+    },
+    {
+      "id": "v2_shield_swordsman_west_europe",
+      "triangles": 5132,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "shield_swordsman",
+      "archStyle": "west_europe",
+      "teamRegions": [
+        "Surcoat",
+        "ShieldFace",
+        "SquadFlag"
+      ],
+      "skin": "heavy",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ]
+    },
+    {
+      "id": "v2_archer_west_europe",
+      "triangles": 4921,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "archer",
+      "archStyle": "west_europe",
+      "teamRegions": [
+        "Surcoat",
+        "SquadFlag"
+      ],
+      "skin": "light",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ]
+    },
+    {
+      "id": "v2_villager_steppe_nomad",
+      "triangles": 5209,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "villager",
+      "archStyle": "steppe_nomad",
+      "teamRegions": [
+        "Surcoat",
+        "SquadFlag"
+      ],
+      "skin": "light",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death",
+        "gather",
+        "build"
+      ]
+    },
+    {
+      "id": "v2_spearman_steppe_nomad",
+      "triangles": 5265,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "spearman",
+      "archStyle": "steppe_nomad",
+      "teamRegions": [
+        "Surcoat",
+        "ShieldFace",
+        "SquadFlag"
+      ],
+      "skin": "light",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ]
+    },
+    {
+      "id": "v2_shield_swordsman_steppe_nomad",
+      "triangles": 5611,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "shield_swordsman",
+      "archStyle": "steppe_nomad",
+      "teamRegions": [
+        "Surcoat",
+        "ShieldFace",
+        "SquadFlag"
+      ],
+      "skin": "heavy",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ]
+    },
+    {
+      "id": "v2_archer_steppe_nomad",
+      "triangles": 4863,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "archer",
+      "archStyle": "steppe_nomad",
+      "teamRegions": [
+        "Surcoat",
+        "SquadFlag"
+      ],
+      "skin": "light",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ]
+    },
+    {
+      "id": "v2_knight_west_europe",
+      "triangles": 5651,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "knight",
+      "archStyle": "west_europe",
+      "teamRegions": [
+        "Surcoat",
+        "ShieldFace",
+        "SquadFlag"
+      ],
+      "skin": "heavy",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ]
+    },
+    {
+      "id": "v2_steppe_mangudai_steppe_nomad",
+      "triangles": 5772,
+      "triangleLimit": 6000,
+      "uvSets": 2,
+      "logicalKey": "steppe_mangudai",
+      "archStyle": "steppe_nomad",
+      "teamRegions": [
+        "Surcoat",
+        "SquadFlag"
+      ],
+      "skin": "heavy",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ]
+    }
+  ]
+}

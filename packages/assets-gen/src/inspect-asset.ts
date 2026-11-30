@@ -2,11 +2,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import {
-  AssetManifestSchema, TEAM_COLORS, TEAM_COLOR_MATERIAL_NAME,
-} from '@empire/contracts';
+import { TEAM_COLORS, TEAM_COLOR_MATERIAL_NAME } from '@empire/contracts';
 import { assetsDir, blenderBinary, packageDir, previewsDir } from './blender-runtime.js';
 import { modelBudget } from './check-output.js';
+import { readModelEntriesForInspection } from './model-manifests.js';
 
 function modelPath(url: string): string {
   const prefix = '/assets/models/';
@@ -22,10 +21,10 @@ function modelPath(url: string): string {
   return filename;
 }
 
-function requestedIds(args: string[]): string[] {
+function requestedIds(args: string[]) {
   const { values } = parseArgs({
     args: args[0] === '--' ? args.slice(1) : args,
-    options: { id: { type: 'string', multiple: true } },
+    options: { id: { type: 'string', multiple: true }, threads: { type: 'string' } },
   });
   if (!values.id) throw new Error('Usage: pnpm assets:inspect --id modelId[,modelId...]');
   const ids = values.id.flatMap(list => list.split(',').map(id => id.trim()));
@@ -34,14 +33,18 @@ function requestedIds(args: string[]): string[] {
       throw new Error(`Invalid model ID: ${JSON.stringify(id)}`);
     }
   }
-  return [...new Set(ids)];
+  const threads = values.threads === undefined ? undefined : Number(values.threads);
+  if (threads !== undefined && (!Number.isInteger(threads) || threads < 1)) {
+    throw new Error('--threads must be a positive integer');
+  }
+  return { ids: [...new Set(ids)], threads };
 }
 
 function inspect(args: string[]) {
-  const ids = requestedIds(args);
-  const manifest = AssetManifestSchema.parse(JSON.parse(fs.readFileSync(path.join(assetsDir, 'manifest.json'), 'utf8')));
+  const { ids, threads } = requestedIds(args);
+  const models = readModelEntriesForInspection(assetsDir);
   const jobs = ids.map(id => {
-    const [entry, duplicate] = manifest.models.filter(model => model.id === id);
+    const [entry, duplicate] = models.filter(model => model.id === id);
     if (!entry) throw new Error(`Unknown model ID: ${id}. Use pnpm assets:build --list to see all IDs.`);
     if (duplicate) throw new Error(`Duplicate model ID in manifest: ${id}`);
     return {
@@ -60,7 +63,8 @@ function inspect(args: string[]) {
     const log = fs.openSync(path.join(temporary, 'blender.log'), 'w+');
     try {
       const render = spawnSync(bin, [
-        '--background', '--factory-startup', '--python-exit-code', '1',
+        '--background', '--factory-startup', ...(threads === undefined ? [] : ['-t', String(threads)]),
+        '--python-exit-code', '1',
         '--python-expr', 'import sys; sys.dont_write_bytecode = True',
         '--python', path.join(packageDir, 'blender', 'inspect_asset.py'), '--', '--batch', batch,
       ], { windowsHide: true, stdio: ['ignore', log, log] });

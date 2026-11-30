@@ -1,0 +1,324 @@
+{
+  "rounds": [
+    "v2-units",
+    "v2-units-r2",
+    "v2-units-r3",
+    "v2-units-final"
+  ],
+  "assets": [
+    {
+      "id": "v2_villager_west_europe",
+      "trianglesByRound": [
+        1785,
+        2109,
+        2357,
+        5111
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1740,
+      "vatVertices": 10027,
+      "vatPngBytes": 12967013,
+      "vatFp16GpuBytes": 51314688,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "gather",
+        "build",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.01105459313839674,
+      "maximumMidpointPositionErrorMm": 46.20599365234375,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 68.27602061934749,
+      "maximumMidpointNormalErrorClip": "attack",
+      "worstNormalSourceTriangleMm2": 6.319734573364258,
+      "normalSamplesAbove45": 13,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 1.5693187713623047,
+      "desktopVatSourceAndFilesAgree": true
+    },
+    {
+      "id": "v2_spearman_west_europe",
+      "trianglesByRound": [
+        1933,
+        2257,
+        2425,
+        5067
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1344,
+      "vatVertices": 9943,
+      "vatPngBytes": 9139626,
+      "vatFp16GpuBytes": 37453824,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.015177811495959759,
+      "maximumMidpointPositionErrorMm": 28.67795753479004,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 68.66760400705711,
+      "maximumMidpointNormalErrorClip": "attack",
+      "worstNormalSourceTriangleMm2": 6.594170093536377,
+      "normalSamplesAbove45": 13,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 0.0,
+      "desktopVatSourceAndFilesAgree": true
+    },
+    {
+      "id": "v2_shield_swordsman_west_europe",
+      "trianglesByRound": [
+        2093,
+        2469,
+        2669,
+        5132
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1344,
+      "vatVertices": 10040,
+      "vatPngBytes": 9709068,
+      "vatFp16GpuBytes": 38928384,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.013557701371610165,
+      "maximumMidpointPositionErrorMm": 35.79471206665039,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 65.28683871666084,
+      "maximumMidpointNormalErrorClip": "run",
+      "worstNormalSourceTriangleMm2": 5.034307479858398,
+      "normalSamplesAbove45": 13,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 0.0,
+      "desktopVatSourceAndFilesAgree": true
+    },
+    {
+      "id": "v2_archer_west_europe",
+      "trianglesByRound": [
+        1947,
+        2271,
+        2511,
+        4921
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1344,
+      "vatVertices": 9677,
+      "vatPngBytes": 8453937,
+      "vatFp16GpuBytes": 37453824,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.012487689033150673,
+      "maximumMidpointPositionErrorMm": 14.126927375793457,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 65.28763015988689,
+      "maximumMidpointNormalErrorClip": "run",
+      "worstNormalSourceTriangleMm2": 5.034595489501953,
+      "normalSamplesAbove45": 9,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 0.0,
+      "desktopVatSourceAndFilesAgree": true
+    },
+    {
+      "id": "v2_villager_steppe_nomad",
+      "trianglesByRound": [
+        1809,
+        2133,
+        2315,
+        5209
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1740,
+      "vatVertices": 10211,
+      "vatPngBytes": 13147056,
+      "vatFp16GpuBytes": 51314688,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "gather",
+        "build",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.0113938944414258,
+      "maximumMidpointPositionErrorMm": 46.2059211730957,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 68.27609545803404,
+      "maximumMidpointNormalErrorClip": "attack",
+      "worstNormalSourceTriangleMm2": 6.319761276245117,
+      "normalSamplesAbove45": 13,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 1.5693401098251343,
+      "desktopVatSourceAndFilesAgree": true
+    },
+    {
+      "id": "v2_spearman_steppe_nomad",
+      "trianglesByRound": [
+        2083,
+        2407,
+        2581,
+        5265
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1344,
+      "vatVertices": 10335,
+      "vatPngBytes": 9515886,
+      "vatFp16GpuBytes": 37453824,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.01460958644747734,
+      "maximumMidpointPositionErrorMm": 25.95086097717285,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 68.66800916812478,
+      "maximumMidpointNormalErrorClip": "attack",
+      "worstNormalSourceTriangleMm2": 6.594200611114502,
+      "normalSamplesAbove45": 13,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 0.0,
+      "desktopVatSourceAndFilesAgree": true
+    },
+    {
+      "id": "v2_shield_swordsman_steppe_nomad",
+      "trianglesByRound": [
+        2315,
+        2615,
+        2797,
+        5611
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1344,
+      "vatVertices": 11017,
+      "vatPngBytes": 10633345,
+      "vatFp16GpuBytes": 38928384,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.01331957895308733,
+      "maximumMidpointPositionErrorMm": 34.93069839477539,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 65.2868536624626,
+      "maximumMidpointNormalErrorClip": "run",
+      "worstNormalSourceTriangleMm2": 5.034461975097656,
+      "normalSamplesAbove45": 13,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 0.0,
+      "desktopVatSourceAndFilesAgree": true
+    },
+    {
+      "id": "v2_archer_steppe_nomad",
+      "trianglesByRound": [
+        1955,
+        2279,
+        2453,
+        4863
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1344,
+      "vatVertices": 9551,
+      "vatPngBytes": 8377888,
+      "vatFp16GpuBytes": 37453824,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.012210926972329617,
+      "maximumMidpointPositionErrorMm": 14.409036636352539,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 65.28752323768536,
+      "maximumMidpointNormalErrorClip": "run",
+      "worstNormalSourceTriangleMm2": 5.034550666809082,
+      "normalSamplesAbove45": 9,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 0.0,
+      "desktopVatSourceAndFilesAgree": true
+    },
+    {
+      "id": "v2_knight_west_europe",
+      "trianglesByRound": [
+        3163,
+        4243,
+        4639,
+        5651
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1576,
+      "vatVertices": 11067,
+      "vatPngBytes": 9706745,
+      "vatFp16GpuBytes": 39223296,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.019326243549585342,
+      "maximumMidpointPositionErrorMm": 29.917810440063477,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 61.471064035225496,
+      "maximumMidpointNormalErrorClip": "walk",
+      "worstNormalSourceTriangleMm2": 7.330550670623779,
+      "normalSamplesAbove45": 8,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 0.0,
+      "desktopVatSourceAndFilesAgree": true
+    },
+    {
+      "id": "v2_steppe_mangudai_steppe_nomad",
+      "trianglesByRound": [
+        3662,
+        4642,
+        4992,
+        5772
+      ],
+      "uvSets": 2,
+      "articulatedExportVertices": 1576,
+      "vatVertices": 11334,
+      "vatPngBytes": 9721599,
+      "vatFp16GpuBytes": 38486016,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "maximumBakedPositionErrorMm": 0.017002327367663383,
+      "maximumMidpointPositionErrorMm": 12.521893501281738,
+      "maximumMidpointPositionErrorClip": "attack",
+      "maximumMidpointNormalErrorDegrees": 37.78105164726532,
+      "maximumMidpointNormalErrorClip": "walk",
+      "worstNormalSourceTriangleMm2": 7.061515808105469,
+      "normalSamplesAbove45": 0,
+      "normalSamplesAbove90": 0,
+      "largestLoopEndDeltaMm": 0.0,
+      "desktopVatSourceAndFilesAgree": true
+    }
+  ]
+}

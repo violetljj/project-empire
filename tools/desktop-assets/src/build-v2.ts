@@ -1,0 +1,38 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BASE_CONTENT_PACK } from '../../../packages/data/src/index.js';
+import { assetsDir, detectBlenderBinary, runBlenderScript } from '../../../packages/assets-gen/src/blender-runtime.js';
+import { fetchBlackwoodScans } from './blackwood-scans.js';
+
+const buildingTypes = [
+  'town_center', 'house', 'barracks', 'farm', 'lumber_camp', 'mill', 'mining_camp',
+  'palisade_wall', 'stone_wall', 'palisade_gate', 'stone_gate', 'watch_tower', 'market', 'stable',
+] as const;
+const styles = ['west_europe', 'steppe_nomad'] as const;
+
+export function v2BuildingSpecs() {
+  return buildingTypes.flatMap(logicalKey => {
+    const building = BASE_CONTENT_PACK.entities.find(def => def.id === logicalKey);
+    const footprint = building?.footprint;
+    if (building?.kind !== 'building' || footprint?.shape !== 'grid') {
+      throw new Error(`Missing grid footprint for ${logicalKey} in the content pack`);
+    }
+    const ages = logicalKey === 'town_center' ? ['dark', 'feudal', 'castle'] : [building.age];
+    return styles.flatMap(archStyle => ages.map(age => ({
+      id: `v2_${logicalKey}_${archStyle}${logicalKey === 'town_center' ? `_${age}` : ''}`,
+      logicalKey, archStyle, age,
+      footprintTiles: [footprint.tilesX, footprint.tilesY],
+      category: logicalKey === 'town_center' ? 'building_landmark' : 'building_standard',
+      triangleLimit: logicalKey === 'town_center' ? 25_000 : logicalKey === 'house' ? 8_000 : 14_000,
+    })));
+  });
+}
+
+export async function buildVerticalSlice(ids: readonly string[]) {
+  const output = resolve(assetsDir, 'models/v2');
+  const scans = fileURLToPath(new URL('../../../tmp/task239-scans', import.meta.url));
+  await fetchBlackwoodScans(scans, ids);
+  runBlenderScript(detectBlenderBinary(), 'v2/build.py', [
+    '--output', output, '--scan-root', scans, '--building-specs', JSON.stringify(v2BuildingSpecs()), ...ids,
+  ]);
+}

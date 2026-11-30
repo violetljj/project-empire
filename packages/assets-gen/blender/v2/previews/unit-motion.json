@@ -1,0 +1,874 @@
+[
+  {
+    "asset": "v2_villager_west_europe",
+    "version": "Initial",
+    "poses": [
+      {
+        "clip": "idle",
+        "fraction": 0.16,
+        "seconds": 0.48667,
+        "lowestPointMeters": -1e-05
+      },
+      {
+        "clip": "run",
+        "fraction": 0.13,
+        "seconds": 0.13542,
+        "lowestPointMeters": -0.00033
+      },
+      {
+        "clip": "run",
+        "fraction": 0.43,
+        "seconds": 0.44792,
+        "lowestPointMeters": -0.00074
+      },
+      {
+        "clip": "run",
+        "fraction": 0.72,
+        "seconds": 0.75,
+        "lowestPointMeters": 0.0
+      },
+      {
+        "clip": "attack",
+        "fraction": 0.49,
+        "seconds": 0.55125,
+        "lowestPointMeters": -0.00071
+      },
+      {
+        "clip": "death",
+        "fraction": 0.98,
+        "seconds": 1.38833,
+        "lowestPointMeters": -0.0
+      }
+    ],
+    "bindLandmarksMeters": {
+      "Head": [
+        0.00789,
+        0.04828,
+        0.526
+      ],
+      "Chest": [
+        0.00789,
+        0.05128,
+        0.302
+      ],
+      "Arm.L": [
+        0.14089,
+        0.05328,
+        0.479
+      ],
+      "Arm.R": [
+        -0.12511,
+        0.05328,
+        0.479
+      ],
+      "Fore.L": [
+        0.17289,
+        0.01028,
+        0.382
+      ],
+      "Fore.R": [
+        -0.15711,
+        0.01028,
+        0.382
+      ],
+      "Thigh.L": [
+        0.07689,
+        0.05028,
+        0.286
+      ],
+      "Thigh.R": [
+        -0.06111,
+        0.05028,
+        0.286
+      ],
+      "Shin.L": [
+        0.08289,
+        0.01928,
+        0.143
+      ],
+      "Shin.R": [
+        -0.06711,
+        0.01928,
+        0.143
+      ]
+    }
+  },
+  {
+    "asset": "v2_villager_west_europe",
+    "version": "Refined",
+    "poses": [
+      {
+        "clip": "idle",
+        "fraction": 0.16,
+        "seconds": 0.48667,
+        "lowestPointMeters": -0.0
+      },
+      {
+        "clip": "run",
+        "fraction": 0.13,
+        "seconds": 0.13542,
+        "lowestPointMeters": -0.0005
+      },
+      {
+        "clip": "run",
+        "fraction": 0.43,
+        "seconds": 0.44792,
+        "lowestPointMeters": -0.00052
+      },
+      {
+        "clip": "run",
+        "fraction": 0.72,
+        "seconds": 0.75,
+        "lowestPointMeters": -0.0
+      },
+      {
+        "clip": "attack",
+        "fraction": 0.49,
+        "seconds": 0.55125,
+        "lowestPointMeters": -0.00056
+      },
+      {
+        "clip": "death",
+        "fraction": 0.98,
+        "seconds": 1.42917,
+        "lowestPointMeters": -0.0
+      }
+    ],
+    "bindLandmarksMeters": {
+      "Head": [
+        0.01191,
+        0.05778,
+        0.60078
+      ],
+      "Chest": [
+        0.01191,
+        0.06078,
+        0.3611
+      ],
+      "Arm.L": [
+        0.13991,
+        0.06578,
+        0.54942
+      ],
+      "Arm.R": [
+        -0.11609,
+        0.06578,
+        0.54942
+      ],
+      "Fore.L": [
+        0.17591,
+        0.02378,
+        0.44349
+      ],
+      "Fore.R": [
+        -0.15209,
+        0.02378,
+        0.44349
+      ],
+      "Thigh.L": [
+        0.08091,
+        0.07178,
+        0.3324
+      ],
+      "Thigh.R": [
+        -0.05709,
+        0.07178,
+        0.3324
+      ],
+      "Shin.L": [
+        0.08691,
+        0.02078,
+        0.1716
+      ],
+      "Shin.R": [
+        -0.06309,
+        0.03578,
+        0.1716
+      ]
+    }
+  },
+  {
+    "asset": "v2_shield_swordsman_west_europe",
+    "version": "Initial",
+    "poses": [
+      {
+        "clip": "idle",
+        "fraction": 0.16,
+        "seconds": 0.48667,
+        "lowestPointMeters": -1e-05
+      },
+      {
+        "clip": "run",
+        "fraction": 0.13,
+        "seconds": 0.13542,
+        "lowestPointMeters": -0.00033
+      },
+      {
+        "clip": "run",
+        "fraction": 0.43,
+        "seconds": 0.44792,
+        "lowestPointMeters": -0.00074
+      },
+      {
+        "clip": "run",
+        "fraction": 0.72,
+        "seconds": 0.75,
+        "lowestPointMeters": 0.0
+      },
+      {
+        "clip": "attack",
+        "fraction": 0.49,
+        "seconds": 0.55125,
+        "lowestPointMeters": -0.00071
+      },
+      {
+        "clip": "death",
+        "fraction": 0.98,
+        "seconds": 1.38833,
+        "lowestPointMeters": -0.0
+      }
+    ],
+    "bindLandmarksMeters": {
+      "Head": [
+        -0.03714,
+        0.05667,
+        0.526
+      ],
+      "Chest": [
+        -0.03714,
+        0.05967,
+        0.302
+      ],
+      "Arm.L": [
+        0.10486,
+        0.06167,
+        0.479
+      ],
+      "Arm.R": [
+        -0.17914,
+        0.06167,
+        0.479
+      ],
+      "Fore.L": [
+        0.12786,
+        0.01867,
+        0.382
+      ],
+      "Fore.R": [
+        -0.20214,
+        0.01867,
+        0.382
+      ],
+      "Thigh.L": [
+        0.03186,
+        0.05867,
+        0.286
+      ],
+      "Thigh.R": [
+        -0.10614,
+        0.05867,
+        0.286
+      ],
+      "Shin.L": [
+        0.03786,
+        0.02767,
+        0.143
+      ],
+      "Shin.R": [
+        -0.11214,
+        0.02767,
+        0.143
+      ]
+    }
+  },
+  {
+    "asset": "v2_shield_swordsman_west_europe",
+    "version": "Refined",
+    "poses": [
+      {
+        "clip": "idle",
+        "fraction": 0.16,
+        "seconds": 0.48667,
+        "lowestPointMeters": -0.0
+      },
+      {
+        "clip": "run",
+        "fraction": 0.13,
+        "seconds": 0.13542,
+        "lowestPointMeters": -0.0005
+      },
+      {
+        "clip": "run",
+        "fraction": 0.43,
+        "seconds": 0.44792,
+        "lowestPointMeters": -0.00052
+      },
+      {
+        "clip": "run",
+        "fraction": 0.72,
+        "seconds": 0.75,
+        "lowestPointMeters": -0.0
+      },
+      {
+        "clip": "attack",
+        "fraction": 0.49,
+        "seconds": 0.71458,
+        "lowestPointMeters": -9e-05
+      },
+      {
+        "clip": "death",
+        "fraction": 0.98,
+        "seconds": 1.42917,
+        "lowestPointMeters": -0.0
+      }
+    ],
+    "bindLandmarksMeters": {
+      "Head": [
+        -0.03547,
+        0.05723,
+        0.60078
+      ],
+      "Chest": [
+        -0.03547,
+        0.06023,
+        0.3611
+      ],
+      "Arm.L": [
+        0.10453,
+        0.06523,
+        0.54942
+      ],
+      "Arm.R": [
+        -0.17547,
+        0.06523,
+        0.54942
+      ],
+      "Fore.L": [
+        0.13753,
+        0.02323,
+        0.44349
+      ],
+      "Fore.R": [
+        -0.20847,
+        0.02323,
+        0.44349
+      ],
+      "Thigh.L": [
+        0.03353,
+        0.07123,
+        0.3324
+      ],
+      "Thigh.R": [
+        -0.10447,
+        0.07123,
+        0.3324
+      ],
+      "Shin.L": [
+        0.03953,
+        0.02023,
+        0.1716
+      ],
+      "Shin.R": [
+        -0.11047,
+        0.03523,
+        0.1716
+      ]
+    }
+  },
+  {
+    "asset": "v2_knight_west_europe",
+    "version": "Initial",
+    "poses": [
+      {
+        "clip": "idle",
+        "fraction": 0.16,
+        "seconds": 0.48667,
+        "lowestPointMeters": -0.0
+      },
+      {
+        "clip": "run",
+        "fraction": 0.13,
+        "seconds": 0.13542,
+        "lowestPointMeters": -0.00076
+      },
+      {
+        "clip": "run",
+        "fraction": 0.43,
+        "seconds": 0.44792,
+        "lowestPointMeters": -0.00051
+      },
+      {
+        "clip": "run",
+        "fraction": 0.72,
+        "seconds": 0.75,
+        "lowestPointMeters": -0.0
+      },
+      {
+        "clip": "attack",
+        "fraction": 0.49,
+        "seconds": 0.55125,
+        "lowestPointMeters": 0.00012
+      },
+      {
+        "clip": "death",
+        "fraction": 0.98,
+        "seconds": 1.38833,
+        "lowestPointMeters": -0.0
+      }
+    ],
+    "bindLandmarksMeters": {
+      "Head": [
+        -0.02163,
+        0.01372,
+        0.921
+      ],
+      "Chest": [
+        -0.02163,
+        0.01672,
+        0.697
+      ],
+      "Arm.L": [
+        0.12037,
+        0.01872,
+        0.874
+      ],
+      "Arm.R": [
+        -0.16363,
+        0.01872,
+        0.874
+      ],
+      "Fore.L": [
+        0.14337,
+        -0.02428,
+        0.777
+      ],
+      "Fore.R": [
+        -0.18663,
+        -0.02428,
+        0.777
+      ],
+      "Thigh.L": [
+        0.09237,
+        0.01572,
+        0.681
+      ],
+      "Thigh.R": [
+        -0.13563,
+        0.01572,
+        0.681
+      ],
+      "Shin.L": [
+        0.15937,
+        -0.07828,
+        0.538
+      ],
+      "Shin.R": [
+        -0.20263,
+        -0.07828,
+        0.538
+      ],
+      "Withers": [
+        -0.02163,
+        -0.00528,
+        0.478
+      ],
+      "HorseHead": [
+        -0.02163,
+        -0.24648,
+        0.599
+      ],
+      "Front.L": [
+        0.09837,
+        -0.18978,
+        0.465
+      ],
+      "Front.R": [
+        -0.14163,
+        -0.18978,
+        0.465
+      ],
+      "Hind.L": [
+        0.09837,
+        0.24177,
+        0.465
+      ],
+      "Hind.R": [
+        -0.14163,
+        0.24177,
+        0.465
+      ]
+    }
+  },
+  {
+    "asset": "v2_knight_west_europe",
+    "version": "Refined",
+    "poses": [
+      {
+        "clip": "idle",
+        "fraction": 0.16,
+        "seconds": 0.48667,
+        "lowestPointMeters": -0.0
+      },
+      {
+        "clip": "run",
+        "fraction": 0.13,
+        "seconds": 0.14625,
+        "lowestPointMeters": -0.0003
+      },
+      {
+        "clip": "run",
+        "fraction": 0.43,
+        "seconds": 0.48375,
+        "lowestPointMeters": -0.00018
+      },
+      {
+        "clip": "run",
+        "fraction": 0.72,
+        "seconds": 0.81,
+        "lowestPointMeters": -0.00022
+      },
+      {
+        "clip": "attack",
+        "fraction": 0.49,
+        "seconds": 0.55125,
+        "lowestPointMeters": -6e-05
+      },
+      {
+        "clip": "death",
+        "fraction": 0.98,
+        "seconds": 1.75583,
+        "lowestPointMeters": -0.0
+      }
+    ],
+    "bindLandmarksMeters": {
+      "Head": [
+        -0.02029,
+        0.04293,
+        1.00976
+      ],
+      "Chest": [
+        -0.02029,
+        0.04593,
+        0.7544
+      ],
+      "Arm.L": [
+        0.11971,
+        0.05093,
+        0.95504
+      ],
+      "Arm.R": [
+        -0.16029,
+        0.05093,
+        0.95504
+      ],
+      "Fore.L": [
+        0.15271,
+        0.00893,
+        0.84218
+      ],
+      "Fore.R": [
+        -0.19329,
+        0.00893,
+        0.84218
+      ],
+      "Thigh.L": [
+        0.09371,
+        0.05693,
+        0.72695
+      ],
+      "Thigh.R": [
+        -0.13429,
+        0.05693,
+        0.72695
+      ],
+      "Shin.L": [
+        0.16071,
+        -0.04907,
+        0.58357
+      ],
+      "Shin.R": [
+        -0.20129,
+        -0.04907,
+        0.58357
+      ],
+      "Withers": [
+        -0.02029,
+        0.02393,
+        0.534
+      ],
+      "HorseHead": [
+        -0.02029,
+        -0.21573,
+        0.682
+      ],
+      "Front.L": [
+        0.09971,
+        -0.16437,
+        0.521
+      ],
+      "Front.R": [
+        -0.14029,
+        -0.16437,
+        0.521
+      ],
+      "Hind.L": [
+        0.09971,
+        0.2754,
+        0.521
+      ],
+      "Hind.R": [
+        -0.14029,
+        0.2754,
+        0.521
+      ]
+    }
+  },
+  {
+    "asset": "v2_steppe_mangudai_steppe_nomad",
+    "version": "Initial",
+    "poses": [
+      {
+        "clip": "idle",
+        "fraction": 0.16,
+        "seconds": 0.48667,
+        "lowestPointMeters": -0.0
+      },
+      {
+        "clip": "run",
+        "fraction": 0.13,
+        "seconds": 0.13542,
+        "lowestPointMeters": -0.00071
+      },
+      {
+        "clip": "run",
+        "fraction": 0.43,
+        "seconds": 0.44792,
+        "lowestPointMeters": -0.00045
+      },
+      {
+        "clip": "run",
+        "fraction": 0.72,
+        "seconds": 0.75,
+        "lowestPointMeters": 0.0
+      },
+      {
+        "clip": "attack",
+        "fraction": 0.49,
+        "seconds": 0.55125,
+        "lowestPointMeters": 0.00028
+      },
+      {
+        "clip": "death",
+        "fraction": 0.98,
+        "seconds": 1.38833,
+        "lowestPointMeters": -0.0
+      }
+    ],
+    "bindLandmarksMeters": {
+      "Head": [
+        0.00534,
+        0.01817,
+        0.866
+      ],
+      "Chest": [
+        0.00534,
+        0.02117,
+        0.642
+      ],
+      "Arm.L": [
+        0.14734,
+        0.02317,
+        0.819
+      ],
+      "Arm.R": [
+        -0.13666,
+        0.02317,
+        0.819
+      ],
+      "Fore.L": [
+        0.17034,
+        -0.01983,
+        0.722
+      ],
+      "Fore.R": [
+        -0.12166,
+        -0.05783,
+        0.753
+      ],
+      "Thigh.L": [
+        0.11934,
+        0.02017,
+        0.626
+      ],
+      "Thigh.R": [
+        -0.10866,
+        0.02017,
+        0.626
+      ],
+      "Shin.L": [
+        0.18634,
+        -0.07383,
+        0.483
+      ],
+      "Shin.R": [
+        -0.17565,
+        -0.07383,
+        0.483
+      ],
+      "Withers": [
+        0.00534,
+        -0.00083,
+        0.423
+      ],
+      "HorseHead": [
+        0.00534,
+        -0.22983,
+        0.544
+      ],
+      "Front.L": [
+        0.13234,
+        -0.17583,
+        0.41
+      ],
+      "Front.R": [
+        -0.12166,
+        -0.17583,
+        0.41
+      ],
+      "Hind.L": [
+        0.13234,
+        0.23517,
+        0.41
+      ],
+      "Hind.R": [
+        -0.12166,
+        0.23517,
+        0.41
+      ]
+    }
+  },
+  {
+    "asset": "v2_steppe_mangudai_steppe_nomad",
+    "version": "Refined",
+    "poses": [
+      {
+        "clip": "idle",
+        "fraction": 0.16,
+        "seconds": 0.48667,
+        "lowestPointMeters": -0.0
+      },
+      {
+        "clip": "run",
+        "fraction": 0.13,
+        "seconds": 0.12458,
+        "lowestPointMeters": -2e-05
+      },
+      {
+        "clip": "run",
+        "fraction": 0.43,
+        "seconds": 0.41208,
+        "lowestPointMeters": -0.0001
+      },
+      {
+        "clip": "run",
+        "fraction": 0.72,
+        "seconds": 0.69,
+        "lowestPointMeters": -0.00029
+      },
+      {
+        "clip": "attack",
+        "fraction": 0.49,
+        "seconds": 0.55125,
+        "lowestPointMeters": 0.00015
+      },
+      {
+        "clip": "death",
+        "fraction": 0.98,
+        "seconds": 1.75583,
+        "lowestPointMeters": -0.0
+      }
+    ],
+    "bindLandmarksMeters": {
+      "Head": [
+        -0.01423,
+        0.03226,
+        0.88776
+      ],
+      "Chest": [
+        -0.01423,
+        0.03526,
+        0.6324
+      ],
+      "Arm.L": [
+        0.12577,
+        0.04026,
+        0.83304
+      ],
+      "Arm.R": [
+        -0.15423,
+        0.04026,
+        0.83304
+      ],
+      "Fore.L": [
+        0.15877,
+        -0.00174,
+        0.72018
+      ],
+      "Fore.R": [
+        -0.14123,
+        -0.04374,
+        0.75894
+      ],
+      "Thigh.L": [
+        0.09977,
+        0.04626,
+        0.60495
+      ],
+      "Thigh.R": [
+        -0.12823,
+        0.04626,
+        0.60495
+      ],
+      "Shin.L": [
+        0.16677,
+        -0.05974,
+        0.46157
+      ],
+      "Shin.R": [
+        -0.19523,
+        -0.05974,
+        0.46157
+      ],
+      "Withers": [
+        -0.01423,
+        0.01326,
+        0.412
+      ],
+      "HorseHead": [
+        -0.01423,
+        -0.20022,
+        0.56
+      ],
+      "Front.L": [
+        0.11277,
+        -0.15414,
+        0.399
+      ],
+      "Front.R": [
+        -0.14123,
+        -0.15414,
+        0.399
+      ],
+      "Hind.L": [
+        0.11277,
+        0.24042,
+        0.399
+      ],
+      "Hind.R": [
+        -0.14123,
+        0.24042,
+        0.399
+      ]
+    }
+  }
+]

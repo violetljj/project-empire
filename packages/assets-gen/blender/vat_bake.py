@@ -23,8 +23,8 @@ from glb_source import BlenderSource, annotate_glb, unit_vectors
 from preview import draw_card, photograph, snapshot
 
 
-ACTIONS = ("idle", "walk", "gather", "build", "attack", "death")
-LOOP_BY_DEFAULT = {"idle", "walk", "gather", "build"}
+ACTIONS = ("idle", "walk", "run", "gather", "build", "attack", "death")
+LOOP_BY_DEFAULT = {"idle", "walk", "run", "gather", "build"}
 CARD_FRACTIONS = (0.20, 0.55, 0.86)
 
 

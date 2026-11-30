@@ -12,6 +12,7 @@ import numpy as np
 VERTEX_ID = "_EMPIRE_VAT_ID"
 JSON_CHUNK = 0x4E4F534A
 BIN_CHUNK = 0x004E4942
+TEAM_COLOR = "MAT_TEAM_COLOR"
 
 
 def scene_mesh_nodes(document):
@@ -68,10 +69,16 @@ def annotate_glb(source, destination):
             attributes[VERTEX_ID] = len(document["accessors"])
             document["accessors"].append({"bufferView": view_index, "componentType": 5126, "count": count, "type": "SCALAR"})
             binary.extend(np.arange(first, end, dtype="<f4").tobytes())
+            material = primitive.get("material")
+            material_name = document["materials"][material].get("name") if material is not None else None
             bindings.append({
                 "node": node_index, "mesh": mesh_index, "primitive": primitive_index,
                 "positionAccessor": accessor, "vertexOffset": first, "vertexCount": count,
+                "isTeamColor": material_name == TEAM_COLOR,
             })
+            region = primitive.get("extras", {}).get("empireRegion")
+            if isinstance(region, str):
+                bindings[-1]["region"] = region
             primitives.append({**primitive, "attributes": attributes})
             first = end
         node["mesh"] = len(document["meshes"])
