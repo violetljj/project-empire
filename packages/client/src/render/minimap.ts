@@ -175,9 +175,9 @@ export class MinimapRenderer {
     resize();
 
     const navigate = (event: PointerEvent, order = false) => {
-      const bounds = canvas.getBoundingClientRect();
-      const x = ((event.clientX - bounds.left) * this.width / bounds.width - this.offsetX) / this.tileScale;
-      const y = ((event.clientY - bounds.top) * this.height / bounds.height - this.offsetY) / this.tileScale;
+      // offsetX/Y are in the canvas's own (untransformed) box, so the HUD may rotate or skew the chart freely.
+      const x = (event.offsetX - this.offsetX) / this.tileScale;
+      const y = (event.offsetY - this.offsetY) / this.tileScale;
       if (order) {
         // Letterbox margins are outside the chart on rectangular maps.
         if (x >= 0 && y >= 0 && x < map.width && y < map.height) this.onOrder?.(x, y, event.shiftKey);

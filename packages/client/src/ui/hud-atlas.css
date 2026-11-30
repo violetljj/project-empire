@@ -1,0 +1,146 @@
+/* 舆图 · Atlas corner: the minimap panel with its field-order strip, and the idle-unit buttons over the deck.
+ * Tokens in hud-tokens.css. */
+#minimap-panel {
+  position: absolute; right: 0; bottom: 0; width: var(--atlas-width); padding: 10px 12px; pointer-events: auto;
+  border-radius: var(--ui-r-panel); background: var(--ui-battle-glass); box-shadow: var(--ui-shadow);
+  backdrop-filter: var(--ui-battle-blur); -webkit-backdrop-filter: var(--ui-battle-blur);
+  text-shadow: 0 1px 1px rgb(0 0 0 / .35);
+}
+
+/* ---------- Caption: map name in the display serif, view tools at the end ---------- */
+.map-caption { display: flex; align-items: center; height: 26px; gap: 2px; margin: 0 0 6px; padding-inline-start: 2px; }
+.map-caption h3 {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ui-ink); font: 500 14px/1.2 var(--font-display); letter-spacing: .06em;
+}
+.map-caption :is(.map-north, #btn-campaign-directive, #btn-chronicle-drawer) {
+  display: grid; place-items: center; flex: none; width: 24px; height: 26px; min-width: 0; padding: 0; margin: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--ui-ink-2); cursor: pointer;
+  transition: color .16s, background .16s;
+}
+.map-caption :is(.map-north, #btn-campaign-directive, #btn-chronicle-drawer) :is(.hud-svg, .map-compass) { width: 16px; height: 16px; color: inherit; }
+.map-caption :is(.map-north, #btn-campaign-directive, #btn-chronicle-drawer):is(:hover, :focus-visible) { background: var(--ui-hover); color: var(--ui-ink); outline: 0; }
+.map-caption :is(#btn-campaign-directive, #btn-chronicle-drawer)[aria-expanded="true"],
+.map-caption #btn-campaign-directive[data-issued] { color: var(--ui-on-ink); }
+.map-north { font: 600 var(--ui-fs-badge)/1 var(--figures); }
+.map-compass { display: inline-grid; place-items: center; color: var(--ui-ink-2); font: 14px/1 var(--figures); cursor: pointer; transition: transform .08s linear; }
+
+/* ---------- The map ---------- */
+.minimap-bezel { position: relative; overflow: hidden; border-radius: 10px; background: rgb(0 0 0 / .22); }
+#minimap-canvas { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 10px; touch-action: none; cursor: crosshair; }
+.map-footer { position: absolute; right: 6px; bottom: 6px; z-index: 1; display: flex; justify-content: flex-end; align-items: center; pointer-events: none; }
+#map-scale { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#btn-center-tc {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; border: 0; padding: 0; border-radius: 50%; pointer-events: auto;
+  background: rgb(22 20 17 / .7); color: var(--ui-ink); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  transition: color .15s, background .15s;
+}
+#btn-center-tc .hud-svg { width: 16px; height: 16px; }
+#btn-center-tc:is(:hover, :focus-visible) { background: rgb(44 40 34 / .85); color: var(--ui-on-ink); outline: 0; }
+/* dev diagnostics (F9 / settings) get their own strip under the map */
+#map-diagnostics { position: absolute; bottom: 5px; left: 8px; width: 45%; height: 22px; cursor: help; }
+#map-diagnostics > span { display: none; }
+#map-diagnostics:is(:hover, :focus-visible) { width: max-content; height: auto; padding: 4px 8px; border-radius: 8px; color: var(--ui-ink-2); background: var(--ui-glass); }
+#map-diagnostics:is(:hover, :focus-visible) > span { display: inline; font: var(--ui-fs-badge) monospace; }
+#map-diagnostics #fps-badge { margin-left: 6px; }
+#minimap-panel:has(#map-diagnostics:not([hidden])) { padding-bottom: 20px; }
+
+/* ---------- Field orders: 国策 · 外交 · 信号 · 托管 · 避难 · 重建, a tool strip under the map ---------- */
+#field-rail { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--ui-hair); }
+#field-rail .field-controls { position: relative; display: flex; justify-content: space-between; gap: 0; padding: 0; }
+#field-rail .field-controls > button {
+  position: relative; flex: 1 1 0; min-width: 0; max-width: 52px; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  height: auto; padding: 4px 0 3px; border: 0; border-radius: 10px; background: none;
+  color: var(--ui-ink-3); font: 500 var(--ui-fs-badge)/1 var(--font-sans); letter-spacing: .04em; text-indent: .04em;
+  white-space: nowrap; cursor: pointer; transition: color .16s, background .16s;
+}
+#field-rail .rail-glyph { display: grid; place-items: center; width: 24px; height: 24px; color: var(--ui-ink-2); transition: color .16s; }
+#field-rail .rail-glyph :is(.hud-svg, svg) { width: 16px; height: 16px; }
+/* hover washes the button; gold glyphs mean a mode is actually on */
+#field-rail .field-controls > button:enabled:is(:hover, :focus-visible) { background: var(--ui-hover); color: var(--ui-ink); outline: 0; }
+#field-rail .field-controls > button:enabled:is(:hover, :focus-visible) .rail-glyph { color: var(--ui-ink); }
+#field-rail .field-controls > button:enabled:is([aria-pressed="true"], [aria-expanded="true"]) .rail-glyph,
+#field-rail #btn-imperial-policy.doctrine-ready .rail-glyph { color: var(--ui-on-ink); }
+#field-rail .field-controls > button[aria-pressed="true"] { color: var(--ui-on-ink); }
+#field-rail .field-controls > button:disabled { opacity: .42; cursor: default; }
+#field-rail #btn-imperial-policy { color: var(--ui-ink-2); }
+#field-rail #btn-imperial-policy .policy-stars { display: none; }
+#field-rail #btn-imperial-policy.doctrine-ready::after { top: 1px; right: auto; left: 5px; }
+body.multiplayer #field-rail #btn-autopilot { display: none; }
+/* ruin count pinned to the rebuild glyph's shoulder */
+#field-rail .rail-count {
+  position: absolute; top: -2px; right: 50%; margin-right: -22px; min-width: 16px; height: 15px; padding: 0 3px; box-sizing: border-box;
+  border-radius: 8px; background: var(--ui-on-ink); color: #1a1408; text-shadow: none;
+  font: 600 var(--ui-fs-badge)/15px var(--figures); letter-spacing: 0; text-indent: 0; text-align: center;
+}
+/* the signal wheel opens above the strip */
+#field-rail #flare-wheel { top: auto; bottom: calc(100% + 10px); right: 0; translate: none; }
+#field-rail #flare-wheel button {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ui-ink); font: var(--ui-fs-label)/1.2 var(--font-sans); letter-spacing: .04em; white-space: nowrap; cursor: pointer;
+}
+#field-rail #flare-wheel button:hover { background: var(--ui-hover); }
+#field-rail #flare-wheel button[aria-pressed="true"] { color: var(--ui-on-ink); background: var(--ui-hover); box-shadow: var(--ui-tile-ring); }
+
+/* ---------- Idle units: two glass discs over the deck's left corner ---------- */
+#idle-rail { position: absolute; inset-inline-start: 2px; bottom: calc(100% + 12px); z-index: 1; display: flex; gap: 10px; pointer-events: auto; }
+#idle-rail .idle-units {
+  position: relative; display: grid; place-items: center; width: 40px; height: 40px; margin: 0; padding: 0;
+  border: 0; border-radius: 50%; background: var(--ui-battle-glass); box-shadow: var(--ui-shadow);
+  backdrop-filter: var(--ui-battle-blur); -webkit-backdrop-filter: var(--ui-battle-blur);
+  color: var(--ui-ink-2); cursor: pointer; transition: background .16s, color .16s;
+}
+#idle-rail .resource-art { width: auto; height: auto; color: inherit; }
+#idle-rail .resource-art .hud-svg { width: 19px; height: 19px; }
+#idle-rail .idle-units strong {
+  position: absolute; right: -5px; bottom: -4px; min-width: 18px; height: 17px; padding: 0 4px; box-sizing: border-box;
+  border-radius: 9px; background: rgb(60 55 48 / .95); color: var(--ui-ink-2); text-shadow: none;
+  font: 600 var(--ui-fs-meta)/17px var(--figures); text-align: center;
+}
+#idle-rail .idle-units:is(:hover, :focus-visible) { background: rgb(44 40 34 / .78); color: var(--ui-ink); outline: 0; }
+#idle-rail .idle-units.has-idle { color: var(--ui-ink); }
+#idle-rail .idle-units.has-idle strong { background: var(--ui-on-ink); color: #1a1408; }
+#idle-rail .idle-units:disabled { opacity: .45; cursor: default; }
+
+/* ---------- Narrow layouts ---------- */
+@media (min-width: 641px) and (max-width: 1120px) {
+  .map-caption :is(.map-north, #btn-campaign-directive, #btn-chronicle-drawer) { height: 24px; }
+}
+@media (max-width: 1000px) {
+  #field-rail .rail-label { display: none; }
+  #field-rail .field-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(28px, 1fr)); gap: 4px; }
+  #field-rail .field-controls > button { max-width: none; }
+}
+@media (max-width: 640px) {
+  #idle-rail { bottom: calc(100% + 8px); }
+  #field-rail .rail-glyph { width: 24px; height: 24px; }
+}
+@media (max-width: 580px) {
+  .map-caption { justify-content: space-between; padding: 0; }
+  .map-caption h3 { display: none; }
+  .map-caption :is(.map-north, #btn-campaign-directive, #btn-chronicle-drawer) { height: 24px; }
+}
+
+/* ---------- Desktop composition: the atlas drops its panel; the chart turns 45° and settles to the field's
+ * isometric pitch, so the minimap is a diamond that reads the same way round as the battlefield ---------- */
+@media (min-width: 821px) {
+  #minimap-panel {
+    padding: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+    text-shadow: var(--float-text);
+  }
+  .map-caption { margin-bottom: 4px; padding: 0; }
+  .map-caption h3 { text-align: center; font-size: 15px; letter-spacing: .12em; }
+  .minimap-bezel {
+    display: grid; place-items: center; aspect-ratio: 5 / 3; overflow: visible; border-radius: 0; background: none;
+    filter: drop-shadow(0 14px 18px rgb(0 0 0 / .55));
+  }
+  #minimap-canvas {
+    width: 70.71%; border-radius: 6px; transform: scaleY(.6) rotate(45deg);
+    box-shadow: 0 0 0 1px rgb(255 255 255 / .18), 0 0 0 4px rgb(8 8 7 / .35);
+  }
+  .map-footer { right: 0; bottom: 0; }
+  #field-rail { margin-top: 10px; border-top-color: rgb(255 255 255 / .1); }
+  #idle-rail { bottom: calc(100% + 14px); }
+  #idle-rail .idle-units { background: rgb(255 255 255 / .07); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  #idle-rail .idle-units:is(:hover, :focus-visible) { background: rgb(255 255 255 / .14); }
+}

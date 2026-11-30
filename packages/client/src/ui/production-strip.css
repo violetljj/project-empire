@@ -84,6 +84,6 @@
   border-radius: 2px;
   background: var(--base-1);
   color: var(--ivory);
-  font: 700 10px/1 var(--figures);
+  font: 700 var(--ui-fs-badge)/1 var(--figures);
 }
 #production-strip small:empty { display: none; }

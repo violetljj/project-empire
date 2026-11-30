@@ -1,9 +1,28 @@
-/* Feedback layer: toast tones, age-up proclamation, command flashes and empty-deck hint. */
+/* 反馈 · Everything that floats over the field: alert stack and battle reports, banners under the band,
+ * note chips (advisor · observer · rank · autopilot · control groups), toasts, the production strip and the
+ * band's popovers. Two materials only (tokens in hud-tokens.css): PANEL and CHIP, both warm glass. */
 
-/* Only the alerts and observer controls occupy these rows. The other HUD panels are positioned independently. */
-#hud:not([hidden]) {
-  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start;
+/* ---------- Materials ---------- */
+#hud :is(#audio-popover, #edict-panel, #flare-wheel, #advisor-detail), #cmd-tooltip {
+  border: 0 !important; border-radius: var(--ui-r-panel) !important;
+  background: var(--ui-glass) !important; box-shadow: var(--ui-shadow) !important;
+  backdrop-filter: var(--ui-glass-blur); -webkit-backdrop-filter: var(--ui-glass-blur);
 }
+#cmd-tooltip { --ui-glass: var(--ui-preview-glass); --ui-glass-blur: var(--ui-battle-blur); border-radius: var(--ui-r-chip) !important; color: var(--ui-ink); }
+#hud :is(#advisor-guide, #observer-bar, #power-scoreboard, #autopilot-status, #victory-countdown, .cg-pill,
+        #event-ticker .battle-report, #btn-under-attack, .battle-report-toggle),
+#toast-banner {
+  border: 0 !important; border-radius: var(--ui-r-chip) !important;
+  background: var(--ui-glass) !important; box-shadow: var(--ui-shadow) !important;
+  backdrop-filter: var(--ui-glass-blur); -webkit-backdrop-filter: var(--ui-glass-blur);
+  color: var(--ui-ink);
+}
+#hud #observer-bar:not(.observer-release-only) { border-radius: var(--ui-r-panel) !important; }
+#hud #btn-under-attack { box-shadow: var(--ui-shadow), inset 0 0 0 1px var(--ui-danger-rim) !important; }
+#hud kbd { color: var(--ui-ink-2); background: rgb(0 0 0 / .32); border-color: var(--s-edge-soft); border-radius: 4px; }
+
+/* ---------- Alert stack (top right): under-attack, then the latest report ---------- */
+#hud:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
 #hud-alert-stack {
   grid-area: 1 / 1; justify-self: end; z-index: 6; anchor-name: --hud-alerts;
   margin-block-start: calc(var(--bar-h) + var(--tab-h) + 6px); margin-inline-end: var(--edge);
@@ -11,41 +30,30 @@
   width: min(clamp(232px, 25vw, 310px), calc(100% - 2 * var(--edge))); pointer-events: none; zoom: var(--game-ui-scale, 1);
 }
 #hud-alert-stack:has(> #btn-under-attack:not([hidden])) { grid-template-rows: 28px auto; row-gap: 6px; }
-#hud-alert-stack > #event-ticker {
-  grid-row: 2; display: grid; justify-items: end; gap: 5px; width: 100%; zoom: 1;
-}
+#hud-alert-stack > #event-ticker { grid-row: 2; display: grid; justify-items: end; gap: 5px; width: 100%; zoom: 1; }
 #battle-report-list { display: grid; justify-items: end; width: 100%; }
 #battle-report-list:empty,
 #event-ticker:not(.history-open) #battle-report-list:not(:has(> .live)),
 #event-ticker:not(.history-open) .battle-report:not(:nth-child(1 of .live)) { display: none; }
-#event-ticker:not(.history-open) .report-copy {
-  min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-}
+#event-ticker:not(.history-open) .report-copy { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 #hud #event-ticker.history-open #battle-report-list {
   justify-items: stretch; max-height: min(28dvh, 212px); overflow: hidden auto; overscroll-behavior: contain;
-  border: 1px solid var(--ui-rim); border-radius: var(--ui-r-panel);
-  background: var(--ui-glass); box-shadow: var(--ui-shadow); backdrop-filter: var(--ui-glass-blur);
+  border-radius: var(--ui-r-panel); background: var(--ui-glass); box-shadow: var(--ui-shadow); backdrop-filter: var(--ui-glass-blur);
   pointer-events: auto; scrollbar-width: thin;
 }
 #hud #event-ticker.history-open .battle-report {
-  margin: 0; min-width: 0; border: 0 !important; border-radius: 0 !important; background: none !important;
-  box-shadow: none !important; backdrop-filter: none; animation: none;
+  margin: 0; min-width: 0; border-radius: 0 !important; background: none !important; box-shadow: none !important; backdrop-filter: none; animation: none;
 }
 #hud #event-ticker.history-open .battle-report + .battle-report { border-block-start: 1px solid var(--ui-hair) !important; }
 #hud #event-ticker.history-open button.battle-report:is(:hover, :focus-visible) { background: var(--ui-hover) !important; }
 #hud #event-ticker .battle-report-toggle {
-  display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 7px;
-  pointer-events: auto; color: var(--ui-ink-2); font: 550 11.5px/1.25 var(--font-sans); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 8px;
+  pointer-events: auto; color: var(--ui-ink-2); font: 550 var(--ui-fs-meta)/1.25 var(--font-sans); cursor: pointer;
 }
 #hud #event-ticker .battle-report-toggle:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--ui-ink); }
 .battle-report-toggle > .hud-svg { width: 13px; height: 13px; }
-.battle-report-count {
-  min-width: 15px; padding-inline: 3px; text-align: center; border-radius: 2px; background: var(--ui-track);
-  color: var(--ui-ink-2); font: 600 10px/15px var(--figures);
-}
-#hud #event-ticker button:is(.battle-report-toggle, .battle-report):focus-visible {
-  outline: 1px solid var(--ui-ink-2); outline-offset: -2px;
-}
+.battle-report-count { min-width: 15px; padding-inline: 4px; text-align: center; border-radius: 8px; background: rgb(0 0 0 / .4); color: var(--ui-ink-2); font: 600 var(--ui-fs-badge)/15px var(--figures); }
+#hud #event-ticker button:is(.battle-report-toggle, .battle-report):focus-visible { outline: 1px solid var(--ui-ink-2); outline-offset: -2px; }
 @media (max-width: 680px) {
   #hud:has(#victory-countdown:not([hidden])) #hud-alert-stack { margin-block-start: var(--autopilot-top); }
   #hud:has(#autopilot-status:not([hidden])) #hud-alert-stack { margin-block-start: calc(var(--autopilot-top) + 40px); }
@@ -56,56 +64,155 @@
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) #hud-alert-stack { transition: grid-template-rows .18s var(--ease-out), row-gap .18s var(--ease-out); }
 }
-
 #btn-under-attack {
   position: relative; grid-row: 1; display: inline-flex; align-items: center; gap: 6px; pointer-events: auto;
-  min-height: 0; padding: 0 8px; overflow: clip; white-space: nowrap; font: 600 12px/1 var(--font-sans);
+  min-height: 28px; padding: 0 10px; overflow: clip; white-space: nowrap; color: var(--ui-lack); font: 600 var(--ui-fs-label)/1 var(--font-sans);
 }
 #hud #btn-under-attack:focus-visible { outline: 1px solid var(--ui-lack); outline-offset: -3px; }
 #btn-under-attack kbd { color: var(--ui-ink-2); }
-#btn-under-attack .front-count {
-  padding: 2px 4px; color: var(--ui-ink); font: 700 11px/1 var(--figures);
-}
+#btn-under-attack .front-count { padding: 2px 5px; border-radius: 8px; background: rgb(var(--ui-danger-rgb) / .16); color: var(--ui-ink); font: 700 var(--ui-fs-meta)/1 var(--figures); }
 
-#event-ticker .battle-report { gap: 6px; padding-inline: 8px; color: var(--ui-ink); --pin-face: var(--report-accent); }
+/* ---------- Battle reports: one chip each; the tone is the glyph colour ---------- */
+.battle-report {
+  display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 10px; text-align: start;
+  color: var(--ui-ink); font: var(--ui-fs-label)/1.45 var(--font-sans); overflow-wrap: anywhere; --pin-face: var(--report-accent);
+}
+button.battle-report { pointer-events: auto; cursor: pointer; }
+button.battle-report:hover { color: var(--ui-ink); }
+#event-ticker .battle-report[data-tone="combat"] { --report-accent: var(--ui-lack); }
+#event-ticker .battle-report[data-tone="milestone"] { --report-accent: var(--ui-on-ink); }
+#event-ticker .battle-report:not([data-tone="combat"], [data-tone="milestone"]) { --report-accent: var(--ui-ink-2); }
+#event-ticker .battle-report .hud-svg { color: var(--report-accent); }
 #event-ticker .report-copy { flex: 1; min-width: 0; }
 #event-ticker .flare-badge { padding: 0; color: var(--ui-ink-2); }
 #hud #event-ticker .battle-report .hud-svg.report-locate { color: var(--ui-ink-3); }
 #hud #event-ticker button.battle-report:is(:hover, :focus-visible) .report-locate { color: var(--ui-ink); }
-
-/* Pulse the edge, keeping the alert and all its text at a constant brightness. */
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion="reduced"]) :is(.population.capped, #btn-idle-vil.has-idle, #victory-countdown:not([hidden]))::after {
-    content: ""; position: absolute; inset: auto 2px 0; height: 1px; pointer-events: none;
-    background: #e7987c; animation: hud-alert-breathe 2.6s ease-in-out infinite alternate;
-  }
-  :root:not([data-motion="reduced"]) #btn-idle-vil.has-idle::after {
-    background: var(--gold);
-  }
-  :root:not([data-motion="reduced"]) #victory-countdown:not([hidden])::after {
-    animation-duration: 2s;
-  }
+  :root:not([data-motion="reduced"]) .battle-report { animation: report-fade .4s ease-in 7.6s forwards; }
 }
-@keyframes hud-alert-breathe { from { opacity: .25; } to { opacity: .9; } }
+@keyframes report-fade { to { opacity: 0; } }
 
-/* ---------- Toast tones ---------- */
+/* ---------- Banners under the band: victory countdown, autopilot ---------- */
+#viewport-root { --victory-height: 34px; --autopilot-top: calc(var(--bar-h) + 6px); }
+#victory-countdown {
+  position: absolute; z-index: 6; left: 50%; top: calc(var(--bar-h) + 6px); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; max-width: min(46vw, 32rem); min-height: 32px; padding: 0 14px;
+  font: 600 var(--ui-fs-label)/1.25 var(--font-sans); pointer-events: none;
+}
+#victory-countdown[hidden] { display: none; }
+#victory-objective { min-width: 0; overflow-wrap: anywhere; }
+#victory-clock { flex: none; color: var(--ui-on-ink); font: 650 18px/1 var(--figures); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#viewport-root:has(#victory-countdown:not([hidden])) { --autopilot-top: calc(var(--bar-h) + 12px + var(--victory-height) + 8px); }
+#viewport-root:has(#victory-countdown:not([hidden])) #toast-banner { top: var(--autopilot-top); }
+#autopilot-status {
+  position: absolute; z-index: 7; top: var(--autopilot-top); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px; max-width: min(90vw, 46rem); min-height: 34px; padding: 3px 4px 3px 14px;
+  font: 500 var(--ui-fs-label)/1.3 var(--font-sans); white-space: nowrap;
+}
+#autopilot-status[hidden] { display: none; }
+#autopilot-status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#autopilot-status :is(select, button) {
+  flex: none; height: 26px; padding: 0 8px; border: 0; border-radius: 8px; background: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1px var(--ui-rim-strong);
+  color: var(--ui-ink); font: inherit; cursor: pointer;
+}
+#autopilot-status select { field-sizing: content; }
+#autopilot-status select option { background-color: var(--base-2); }
+#autopilot-status button { display: inline-flex; align-items: center; gap: 4px; color: var(--ui-on-ink); }
+#autopilot-status :is(select, button):hover { box-shadow: inset 0 0 0 1px rgb(var(--ember-rgb) / .6); }
+#viewport-root:has(#autopilot-status:not([hidden])) #toast-banner { top: calc(var(--autopilot-top) + 40px); }
+@media (max-width: 1100px) {
+  #autopilot-status { gap: 4px; padding-inline-start: 9px; }
+  #autopilot-status :is(select, button) { padding-inline: 5px; }
+}
+@media (max-width: 820px) {
+  #viewport-root #toast-banner, #victory-countdown { top: calc(var(--bar-h) + var(--tab-h) + 6px); }
+  #victory-countdown { width: max-content; max-width: calc(100% - 2 * var(--edge)); gap: 9px; padding-inline: 10px; }
+  #viewport-root:has(#victory-countdown:not([hidden])) :is(#hud-alert-stack, #toast-banner) { top: var(--autopilot-top); }
+  #viewport-root:has(#victory-countdown:not([hidden])) { --autopilot-top: calc(var(--bar-h) + var(--tab-h) + 14px + var(--victory-height)); }
+  #viewport-root:has(#autopilot-status:not([hidden])) #toast-banner { top: calc(var(--autopilot-top) + 40px); }
+}
+
+/* ---------- Note chips on the left: advisor, observer, control groups ---------- */
+#hud #advisor-guide { overflow: visible; margin-top: 0; }
+#hud #advisor-guide .advisor-toggle { min-height: 28px; gap: 7px; padding: 0 10px; font: 600 var(--ui-fs-label)/1 var(--font-sans); letter-spacing: .06em; }
+#hud #advisor-guide .advisor-toggle .hud-svg { width: 15px; height: 15px; color: var(--ui-ink-2); }
+#hud #advisor-guide .advisor-toggle small { color: var(--ui-ink-3); font: 500 var(--ui-fs-meta)/1 var(--font-sans); letter-spacing: .04em; }
+#hud #advisor-guide .advisor-dismiss { display: grid; place-items: center; width: 28px; padding: 0; border-inline-start: 1px solid var(--ui-hair); color: var(--ui-ink-3); }
+#hud #advisor-guide .advisor-dismiss .hud-svg { width: 12px; height: 12px; }
+#hud #advisor-guide .advisor-dismiss:hover { color: var(--ui-ink); background: var(--ui-hover); }
+#hud #advisor-detail { margin-top: 6px; }
+#hud #advisor-guide .advisor-actions button { border-radius: var(--ui-r-chip); }
+#hud #observer-bar { margin-top: 8px; }
+#hud #observer-bar.observer-release-only { padding: 0; }
+#hud #observer-bar.observer-release-only #observer-release {
+  min-height: 28px; padding: 0 12px; border: 0; border-radius: var(--ui-r-chip); background: none; box-shadow: none;
+  color: var(--ui-ink); font: 600 var(--ui-fs-label)/1 var(--font-sans); letter-spacing: .06em;
+}
+#hud #observer-bar.observer-release-only #observer-release:hover { background: var(--ui-hover); color: var(--ui-on-ink); }
+#control-group-bar { position: absolute; z-index: 6; top: calc(var(--bar-h) + var(--tab-h) + 12px); left: var(--edge); display: flex; flex-wrap: wrap; gap: 5px; max-width: min(25vw, 310px); }
+.cg-pill { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px 0 4px; color: var(--ui-ink); transition: color .15s, background .15s; }
+.cg-pill strong { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: rgb(255 255 255 / .08); color: var(--ui-ink); font: 600 var(--ui-fs-label)/20px var(--figures); }
+.cg-pill span { color: var(--ui-ink-2); font: 600 var(--ui-fs-meta)/1 var(--figures); }
+#hud .cg-pill:hover { box-shadow: var(--ui-shadow), var(--ui-tile-ring) !important; }
+@media (min-width: 821px) {
+  #control-group-bar { top: 54px; }
+  #hud #advisor-guide { --advisor-top: calc(54px * var(--game-ui-scale, 1)); --advisor-inset: var(--edge, 10px); }
+}
+
+/* ---------- Production strip (left edge): round seals with a progress ring ---------- */
+#hud #production-strip { gap: 6px; padding: 6px 4px; border: 0; border-radius: 22px; background: var(--ui-glass); box-shadow: var(--ui-shadow); backdrop-filter: var(--ui-glass-blur); }
+#hud #production-strip button {
+  width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; overflow: visible;
+  background: conic-gradient(var(--work-color) var(--work-progress), rgb(255 255 255 / .14) 0);
+}
+#hud #production-strip button[data-kind="unit"] { --work-color: rgb(var(--ember-rgb)); }
+#hud #production-strip button::after { content: none; }
+#hud #production-strip .work-emblem { position: absolute; inset: 2px; width: auto; height: auto; border-radius: 50%; background: rgb(28 25 21); }
+#hud #production-strip .work-emblem img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+#hud #production-strip .work-emblem .hud-svg { width: 18px; height: 18px; }
+#hud #production-strip small {
+  top: auto; right: -5px; bottom: -4px; inset-inline-end: auto; min-width: 17px; height: 15px; padding: 0 4px; box-sizing: border-box;
+  border-radius: 8px; background: var(--ui-on-ink); color: #1a1408; font: 600 var(--ui-fs-badge)/15px var(--figures); text-align: center;
+}
+#hud #production-strip button:is(:hover, :focus-visible) { outline: 0; box-shadow: 0 0 0 2px rgb(var(--ember-rgb) / .45); }
+@supports (top: anchor(--production-groups bottom)) {
+  .production-strip-slot { bottom: max(24%, calc(anchor(--production-orders top, 24%) + 66px)); }
+}
+
+/* ---------- Popovers opened from the band ---------- */
+#hud #audio-popover .sp-head { border-bottom-color: var(--ui-hair); }
+#hud #audio-popover .sp-head strong { color: var(--ui-ink); letter-spacing: .08em; }
+#hud #audio-popover .audio-body :is(.sp-toggle, .sp-row) { border-bottom-color: var(--ui-hair); }
+#hud #audio-popover .audio-close { border-radius: 50%; box-shadow: none; }
+#hud #audio-popover .audio-close:hover { background: var(--ui-hover); }
+
+/* ---------- Toasts ---------- */
+#toast-banner { min-height: 32px; }
 #toast-banner[data-tone="success"]::before { background: var(--emerald); }
 #toast-banner[data-tone="warn"]::before { background: var(--amber); }
 #toast-banner[data-tone="error"] { color: #f0cbc1; }
 #toast-banner[data-tone="error"]::before { background: var(--crimson); }
 
+/* ---------- Pulses: the edge breathes, the text stays still ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) :is(.population.capped, #victory-countdown:not([hidden]))::after {
+    content: ""; position: absolute; inset: auto 2px 0; height: 1px; pointer-events: none;
+    background: #e7987c; animation: hud-alert-breathe 2.6s ease-in-out infinite alternate;
+  }
+  :root:not([data-motion="reduced"]) #victory-countdown:not([hidden])::after { animation-duration: 2s; }
+}
+@keyframes hud-alert-breathe { from { opacity: .25; } to { opacity: .9; } }
+
 /* ---------- Age-up proclamation ---------- */
 #age-banner {
   position: fixed; left: 50%; top: max(14%, calc(var(--autopilot-top) + 48px)); z-index: 13; transform: translateX(-50%);
-  display: grid; justify-items: center; gap: 2px; padding: 6px 16px; pointer-events: none; text-align: center;
-  background: var(--field-surface, rgba(19, 21, 24, .85)); border: 1px solid var(--field-rim, rgba(196, 174, 134, .22)); border-radius: var(--radius-s);
+  display: grid; justify-items: center; gap: 2px; padding: 10px 22px; pointer-events: none; text-align: center;
+  border-radius: var(--ui-r-panel); background: var(--ui-glass); box-shadow: var(--ui-shadow); backdrop-filter: var(--ui-glass-blur);
   animation: proclaim 3.6s var(--ease-out) forwards;
 }
-#age-banner small { font: 500 11px var(--font-sans); letter-spacing: .14em; color: var(--ivory-dim); }
-#age-banner strong {
-  font: 600 clamp(18px, 2vw, 26px)/1.15 var(--font-display); letter-spacing: .08em; color: var(--ivory);
-}
-#age-banner i { font: italic 500 13px/1 var(--font-latin); color: var(--ivory-dim); }
+#age-banner small { font: 500 var(--ui-fs-meta) var(--font-sans); letter-spacing: .14em; color: var(--ui-ink-2); }
+#age-banner strong { font: 500 clamp(18px, 2vw, 26px)/1.15 var(--font-display); letter-spacing: .08em; color: var(--ui-ink); }
+#age-banner i { font: italic 500 13px/1 var(--font-latin); color: var(--ui-ink-2); }
 @keyframes proclaim {
   0% { opacity: 0; transform: translateX(-50%) scale(.92); letter-spacing: .1em; }
   12% { opacity: 1; transform: translateX(-50%) scale(1); }
@@ -113,24 +220,18 @@
   100% { opacity: 0; transform: translateX(-50%) translateY(-14px) scale(1.03); }
 }
 
-/* ---------- Command feedback ---------- */
-.cmd-btn.flash { animation: cmd-flash .42s var(--ease-out); }
-@keyframes cmd-flash {
-  0% { transform: scale(.97); box-shadow: inset 0 0 0 1px var(--gold-hi); }
-  100% { transform: none; }
-}
-.cmd-btn-badge {
-  position: absolute; top: 3px; right: 3px; z-index: 1; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 2px;
-  color: var(--gold-hi); background: var(--base-2); font: 650 10px/15px var(--figures); text-align: center;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  animation: badge-pop .3s var(--ease-spring);
-}
-@keyframes badge-pop { from { transform: scale(0); } to { transform: scale(1); } }
-
-/* ---------- Empty deck hint ---------- */
-#orders-dock:not(:has(> section:not([hidden])))::after {
-  grid-row: 1; grid-column: 2; justify-self: center;
-  content: "选择单位或建筑以查看指令"; display: block; padding: 7px 12px; border-radius: var(--radius-m);
-  background: var(--field-surface); border: 1px solid var(--field-rim); color: var(--ivory-dim);
-  font: 12px var(--font-sans); letter-spacing: .1em; white-space: nowrap; animation: deck-rise .4s var(--ease-out);
+/* ---------- Desktop composition: resting notes are captions set on the field, not chips ---------- */
+@media (min-width: 821px) {
+  #hud :is(#advisor-guide:not(:has(#advisor-detail:not([hidden]))), #observer-bar.observer-release-only,
+          #power-scoreboard:not(:has(.power-heading[aria-expanded="true"]))) {
+    background: none !important; box-shadow: none !important; backdrop-filter: none; -webkit-backdrop-filter: none;
+    text-shadow: var(--float-text);
+  }
+  #hud #advisor-guide .advisor-toggle, #hud #observer-bar.observer-release-only #observer-release, #hud .power-heading { border-radius: var(--ui-r-chip); }
+  #hud #advisor-guide .advisor-toggle:is(:hover, :focus-visible), #hud .power-heading:is(:hover, :focus-visible) { background: var(--ui-battle-glass); }
+  #hud #advisor-guide .advisor-dismiss { border-inline-start: 0; border-radius: 50%; opacity: .6; }
+  #hud #advisor-guide .advisor-dismiss:hover { opacity: 1; }
+  #hud #observer-bar.observer-release-only #observer-release { color: var(--ui-ink-2); }
+  #hud #observer-bar.observer-release-only #observer-release:hover { background: var(--ui-battle-glass); color: var(--ui-on-ink); }
+  #hud .power-heading > span { color: var(--ui-ink-2); letter-spacing: .08em; }
 }

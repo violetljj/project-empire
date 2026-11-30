@@ -1,6 +1,4 @@
 /* Quick mixer and full settings share the same control geometry. */
-#top-bar #btn-mute.muted { color: var(--ui-ink-3); box-shadow: inset 0 0 0 1px var(--ui-danger-rim); }
-@media (max-width: 1100px) { #top-bar :is(#btn-mute, #btn-settings) { width: 26px; } }
 #audio-popover[hidden] { display: none; }
 #audio-popover {
   --ctrl-w: min(58%, 170px);

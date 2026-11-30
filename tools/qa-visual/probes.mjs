@@ -89,7 +89,12 @@ export async function showScenario(page, name, previousState = 'main', beforeGat
   if (before.failures.length) throw new Error(before.failures.join(', '));
   if (before.openDialogs.length) await page.press('Escape');
   if (name === 'villager') return exerciseVillager(page, beforeGather);
-  if (name === 'lobby') await page.click('#btn-lobby');
+  // New match lives in the game menu on desktop; the compact bar still shows its own button.
+  if (name === 'lobby') {
+    const direct = await page.evaluate(() => Boolean(document.querySelector('#btn-lobby')?.getClientRects().length));
+    if (direct) await page.click('#btn-lobby');
+    else { await page.click('#btn-settings'); await page.click('#settings-popover [data-new-match]'); }
+  }
   else if (name === 'techtree') await page.press('t');
   else throw new Error(`Unknown HUD scenario: ${name}`);
 

@@ -184,32 +184,43 @@ export class BattlefieldOverlay {
       tmp.copy(hovered.root.position);
       tmp.y += hovered.modelHeight * Math.max(0.18, hovered.entity.constructionProgress ?? 1) + 0.18;
       const sp = cameraRig.projectWorldToScreen(tmp, viewportRect, this.overlayScreen);
-      ctx.font = 'bold 13px "Songti SC", SimSun, serif';
+      // Same language as the HUD chips: warm smoked glass, a tone dot, the name in the display serif.
+      const titleFont = '500 14px "Empire Serif", "Noto Serif SC", serif';
+      const detailFont = '12px "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
+      ctx.font = titleFont;
       const titleWidth = ctx.measureText(hoverBadge.title).width;
       const subtitle = hovered.entity.defId === 'villager' && hovered.entity.ownerId > 0
         ? `${roleName(undefined, hovered.entity)} · ${hoverBadge.subtitle}`
         : hoverBadge.subtitle;
-      ctx.font = '11px "Microsoft YaHei", sans-serif';
-      const detailWidth = subtitle ? ctx.measureText(subtitle).width + 9 : 0;
-      const w = Math.ceil(titleWidth + detailWidth + 25);
+      ctx.font = detailFont;
+      const detailWidth = subtitle ? ctx.measureText(subtitle).width + 10 : 0;
+      const h = 28;
+      const w = Math.ceil(titleWidth + detailWidth + 34);
       const x = Math.round(Math.max(6, Math.min(width - w - 6, sp.x - left - w / 2)));
-      const y = Math.round(Math.max(42, Math.min(height - 32, sp.y - top - 32)));
-      if (hasLandmarks) this.occupied.push(x, y, w, 23);
-      ctx.fillStyle = 'rgba(19, 34, 30, 0.96)';
-      ctx.fillRect(x, y, w, 23);
-      ctx.strokeStyle = '#8f805e';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 22);
+      const y = Math.round(Math.max(42, Math.min(height - 36, sp.y - top - 36)));
+      if (hasLandmarks) this.occupied.push(x, y, w, h);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = 16;
+      ctx.shadowOffsetY = 6;
+      ctx.fillStyle = 'rgba(24, 21, 18, 0.86)';
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, h / 2);
+      ctx.fill();
+      ctx.restore();
       ctx.fillStyle = hoverBadge.accentColor;
-      ctx.fillRect(x + 3, y + 4, 2, 15);
+      ctx.beginPath();
+      ctx.arc(x + 13, y + h / 2, 3, 0, Math.PI * 2);
+      ctx.fill();
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#f7eac5';
-      ctx.font = 'bold 13px "Songti SC", SimSun, serif';
-      ctx.fillText(hoverBadge.title, x + 11, y + 12);
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#efe7d6';
+      ctx.font = titleFont;
+      ctx.fillText(hoverBadge.title, x + 23, y + h / 2 + 1);
       if (subtitle) {
-        ctx.font = '11px "Microsoft YaHei", sans-serif';
-        ctx.fillStyle = '#c8cbb6';
-        ctx.fillText(subtitle, x + 20 + titleWidth, y + 12);
+        ctx.font = detailFont;
+        ctx.fillStyle = 'rgba(239, 231, 214, 0.7)';
+        ctx.fillText(subtitle, x + 33 + titleWidth, y + h / 2 + 1);
       }
     }
     if (mapSnapshot) this.drawMapMarks(ctx, viewportRect, cameraRig, mapSnapshot);
