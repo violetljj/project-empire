@@ -1,0 +1,320 @@
+use std::{
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    mem::size_of,
+};
+
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_MOUSE_EVENT_KIND, COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
+    COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS, ICoreWebView2CompositionController,
+};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+        Graphics::Gdi::ScreenToClient,
+        UI::{
+            Input::KeyboardAndMouse::{
+                ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+            },
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{
+                WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
+            },
+        },
+    },
+    core::Result,
+};
+
+pub(super) type Rect = [i32; 4];
+const SUBCLASS_ID: usize = 4854;
+const WM_MOUSELEAVE: u32 = 0x02a3;
+
+#[derive(Default)]
+struct PointerRoute {
+    panel: Option<Rect>,
+    // This gesture's receiver stays fixed until all pressed buttons are released.
+    gesture: Option<bool>,
+    hovered: bool,
+}
+
+struct Route {
+    to_hud: bool,
+    enter: bool,
+    leave: bool,
+    capture: bool,
+    release: bool,
+}
+
+impl PointerRoute {
+    fn route(&mut self, point: POINT, message: u32, key_bits: usize) -> Route {
+        let inside = self.panel.is_some_and(|[left, top, right, bottom]| {
+            left <= point.x && point.x < right && top <= point.y && point.y < bottom
+        });
+        let had_gesture = self.gesture.is_some();
+        if mouse_down(message) && !had_gesture {
+            self.gesture = Some(inside);
+        }
+        let to_hud = self.gesture.unwrap_or(inside);
+        let last_up =
+            matches!(message, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP) && key_bits & 0x0013 == 0; // MK_LBUTTON | MK_RBUTTON | MK_MBUTTON
+        let capture = !had_gesture && self.gesture == Some(true);
+        let release = last_up && self.gesture.take() == Some(true);
+        let was_hovered = std::mem::replace(&mut self.hovered, to_hud);
+        Route {
+            to_hud,
+            enter: to_hud && !was_hovered,
+            leave: !to_hud && was_hovered,
+            capture,
+            release,
+        }
+    }
+}
+
+pub(super) struct PointerHook {
+    hwnd: HWND,
+    state: Box<HookState>,
+}
+
+struct HookState {
+    composition: ICoreWebView2CompositionController,
+    route: RefCell<PointerRoute>,
+    editing: Cell<bool>,
+    blur_requested: Cell<bool>,
+    left_presses: Cell<u32>,
+    attached: Cell<bool>,
+}
+
+impl PointerHook {
+    pub(super) fn attach(
+        hwnd: HWND,
+        composition: ICoreWebView2CompositionController,
+    ) -> Result<Self> {
+        let state = Box::new(HookState {
+            composition,
+            route: RefCell::default(),
+            editing: Cell::new(false),
+            blur_requested: Cell::new(false),
+            left_presses: Cell::new(0),
+            attached: Cell::new(false),
+        });
+        // The box has a stable address. The hook is installed and removed on the HWND's UI thread.
+        unsafe {
+            SetWindowSubclass(
+                hwnd,
+                Some(mouse_proc),
+                SUBCLASS_ID,
+                std::ptr::from_ref(state.as_ref()) as usize,
+            )
+            .ok()?;
+        }
+        state.attached.set(true);
+        Ok(Self { hwnd, state })
+    }
+
+    pub(super) fn set_panel(&self, rect: Rect) {
+        self.state.route.borrow_mut().panel = Some(rect);
+    }
+
+    pub(super) fn set_editing(&self, editing: bool) {
+        self.state.editing.set(editing);
+    }
+
+    pub(super) fn take_blur_request(&self) -> bool {
+        self.state.blur_requested.take()
+    }
+
+    pub(super) fn left_presses(&self) -> u32 {
+        self.state.left_presses.get()
+    }
+
+    pub(super) fn focus_battlefield(&self) {
+        self.state.editing.set(false);
+        // Same UI thread, and only our game's HWND receives focus.
+        unsafe {
+            let _ = SetFocus(Some(self.hwnd));
+        }
+    }
+}
+
+impl Drop for PointerHook {
+    fn drop(&mut self) {
+        if self.state.attached.get() {
+            // Unregister before releasing the callback's pointer, including on startup failure.
+            unsafe {
+                let _ = RemoveWindowSubclass(self.hwnd, Some(mouse_proc), SUBCLASS_ID);
+            }
+        }
+    }
+}
+
+fn mouse_down(message: u32) -> bool {
+    matches!(
+        message,
+        WM_LBUTTONDOWN
+            | WM_LBUTTONDBLCLK
+            | WM_RBUTTONDOWN
+            | WM_RBUTTONDBLCLK
+            | WM_MBUTTONDOWN
+            | WM_MBUTTONDBLCLK
+    )
+}
+
+fn mouse_message(message: u32) -> bool {
+    mouse_down(message)
+        || matches!(
+            message,
+            WM_LBUTTONUP
+                | WM_RBUTTONUP
+                | WM_MBUTTONUP
+                | WM_MOUSEMOVE
+                | WM_MOUSEWHEEL
+                | WM_MOUSEHWHEEL
+        )
+}
+
+unsafe extern "system" fn mouse_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    // SAFETY: PointerHook owns this allocation for the entire subclass registration. This callback
+    // runs on the same thread and never holds a mutable borrow across a Win32 or COM call.
+    let state = unsafe { &*std::ptr::with_exposed_provenance::<c_void>(data).cast::<HookState>() };
+    match message {
+        WM_NCDESTROY => {
+            state.attached.set(false);
+            unsafe {
+                let _ = RemoveWindowSubclass(hwnd, Some(mouse_proc), id);
+            }
+        }
+        WM_CAPTURECHANGED | WM_MOUSELEAVE => {
+            let was_hovered = {
+                let mut pointer = state.route.borrow_mut();
+                if message == WM_CAPTURECHANGED {
+                    pointer.gesture = None;
+                }
+                std::mem::take(&mut pointer.hovered)
+            };
+            if was_hovered {
+                send_leave(state);
+            }
+        }
+        _ if mouse_message(message) => {
+            let mut point = POINT {
+                x: lparam.0 as i16 as i32,
+                y: (lparam.0 >> 16) as i16 as i32,
+            };
+            let wheel = matches!(message, WM_MOUSEHWHEEL | WM_MOUSEWHEEL);
+            if wheel {
+                // Wheel messages use screen coordinates, unlike the other mouse messages.
+                unsafe {
+                    let _ = ScreenToClient(hwnd, &mut point);
+                }
+            }
+            let route = state.route.borrow_mut().route(point, message, wparam.0);
+            if route.to_hud {
+                if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+                    state.left_presses.set(state.left_presses.get() + 1);
+                }
+                if route.enter {
+                    // The native pointer is now over the HUD instead of the battlefield.
+                    unsafe {
+                        DefSubclassProc(hwnd, WM_MOUSELEAVE, WPARAM(0), LPARAM(0));
+                    }
+                }
+                forward_mouse(state, hwnd, message, route, wparam, point, wheel);
+                return LRESULT(0);
+            }
+            if route.leave {
+                send_leave(state);
+            }
+            if mouse_down(message) && state.editing.replace(false) {
+                // Restore native focus before Winit sees the battlefield down event.
+                state.blur_requested.set(true);
+                unsafe {
+                    let _ = SetFocus(Some(hwnd));
+                }
+            }
+        }
+        _ => {}
+    }
+    // Pass the original native message straight to Bevy/Winit for everything outside the HUD.
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+fn forward_mouse(
+    state: &HookState,
+    hwnd: HWND,
+    message: u32,
+    route: Route,
+    wparam: WPARAM,
+    point: POINT,
+    wheel: bool,
+) {
+    // Mouse constants in the composition API correspond to the selected Win32 WM_* messages.
+    let kind = COREWEBVIEW2_MOUSE_EVENT_KIND(message as i32);
+    let keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xffff) as i32);
+    let mouse_data = if wheel {
+        ((wparam.0 >> 16) as i16 as i32) as u32
+    } else {
+        0
+    };
+    unsafe {
+        if route.enter {
+            let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            });
+        }
+        if route.capture {
+            SetCapture(hwnd);
+        }
+        let _ = state
+            .composition
+            .SendMouseInput(kind, keys, mouse_data, point);
+        if route.release {
+            let _ = ReleaseCapture();
+        }
+    }
+}
+
+fn send_leave(state: &HookState) {
+    // A leave event carries no position, buttons or wheel data.
+    unsafe {
+        let _ = state.composition.SendMouseInput(
+            COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
+            COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS(0),
+            0,
+            POINT::default(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_keeps_its_receiver_during_drags_across_the_panel_edge() {
+        let mut router = PointerRoute {
+            panel: Some([10, 10, 100, 100]),
+            ..PointerRoute::default()
+        };
+        let inside = POINT { x: 99, y: 20 };
+        let outside = POINT { x: 100, y: 20 };
+        assert!(!router.route(outside, WM_LBUTTONDOWN, 1).to_hud);
+        assert!(!router.route(inside, WM_MOUSEMOVE, 1).to_hud);
+        assert!(!router.route(inside, WM_LBUTTONUP, 0).to_hud);
+        assert!(router.route(inside, WM_LBUTTONDOWN, 1).capture);
+        assert!(router.route(outside, WM_MOUSEMOVE, 1).to_hud);
+        assert!(router.route(outside, WM_LBUTTONUP, 0).release);
+        assert!(router.route(outside, WM_MOUSEMOVE, 0).leave);
+    }
+}

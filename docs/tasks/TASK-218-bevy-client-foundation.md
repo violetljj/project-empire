@@ -37,7 +37,7 @@
 | GLB 资产 | 转换后的旧 GLB 正常加载；6 个蒙皮动作分别播放；`MAT_TEAM_COLOR` 换色正确；贴图、阴影正常。TASK-215 试点民居用了第 3 套 UV，Bevy 只支持 2 套 | ✅ 通过。新资产规格加一条：最多 2 套 UV |
 | DX12 / Vulkan | 两个后端都报告"GPU 预处理 + GPU 剔除"全部可用；间接绘制首实例和多重间接绘制计数也都支持 | ✅ 通过。默认后端是 Vulkan |
 | 2000 个以上动画单位 | 48 单位：193 fps，P99 7.3 ms（开着 TAA、SSAO、体积雾、泛光、景深）。2000 单位：Vulkan 18 fps（54 ms），DX12 先 56 fps 后降到 16 fps（64 ms）；每单位约 25 µs 的 CPU 动画开销 | ❌ 内置骨骼动画撑不住 RTS 规模。**改走顶点动画贴图**：单位用实例化静态网格加 VAT 着色器（TASK-228 管线），由主代理写渲染插件 |
-| WebView2 叠加 | 待测 | — |
+| WebView2 叠加 | DX12 与 Vulkan 均通过命中、焦点、集结指令往返。Vulkan 截图可见完整战场与 HUD，叠加组 4,743 帧无一超过 50 ms。DX12 叠加组 1,784 帧中有 5 帧超过 50 ms，同场景 DX12 画面还有缺失。 | Vulkan 原型通过。DX12 拖动长帧和画面缺失待定位。 |
 | 实时状态交换 | 宿主侧已由 TASK-223 测过：1 万单位写视图加交换 P99 0.17 ms；渲染侧接入后复测 | 宿主侧 ✅ |
 
 画面开发第一轮（`render/look.rs`）：
@@ -77,3 +77,30 @@
 结论：**按单位逐个实体的方案保留**，前面"改成自定义实例化批次"的决定撤回。后续优化有两项：
 1. 每个单位合成一个实体：网格里加一个阵营色通道，去掉父子层级；
 2. 新单位守住 6k 顶点的预算。
+
+### WebView2 HUD 叠加原型
+
+`webview2-hud` 功能把 WebView2 的 DirectComposition 视觉树挂到 Bevy 主窗口上。原型页显示本席资源、人口和城镇中心的集结按钮。面板按 DPI 发布命中区域，透明背景的 Win32 鼠标消息直接交给战场。一段拖动从按下至释放沿用起点接收方。仅战术便笺编辑时，键盘焦点由 WebView2 接管。点击战场或结束编辑后焦点回到战场。[WebView2 Composition API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2compositioncontroller?view=webview2-1.0.3967.48)
+
+页面约每秒接收十次本席最新状态。集结按钮使用现有 `SimCommand::SetRally` JSON，宿主校验发送席位与城镇中心后提交模拟线程。模拟确认后，原型页回显已设置的集结点。
+
+手动启动时启用编译功能 `webview2-hud`，并设置进程环境变量 `EMPIRE_WEBVIEW2_HUD=1`。
+
+```powershell
+cargo build -p empire-client --features desktop-dev,webview2-hud --bin empire-client --jobs 6
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File crates/empire-client/src/hud/webview/measure.ps1 -Mode interactive
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File crates/empire-client/src/hud/webview/measure.ps1 -Mode benchmark
+```
+
+交互探针按页面的物理尺寸定位按钮和输入框，并向被测窗口投递鼠标和键盘消息。DX12 与 Vulkan 各复现两次面板点击、零次战场点击落在面板内、透明区点击到达战场、便笺输入一个 `W`、编辑前后各一次 `W` 到达战场。集结点由模拟实际更新后回显。测试使用同一张 RTX 5060 Laptop GPU、驱动 617.42、Bevy 0.20.1 和 WebView2 158.0.4370.45。
+
+帧时间探针用同一可执行文件，交替测量无叠加和展开 HUD 的 1280 × 720 金色斜光场景。场景包含 48 个 VAT 村民。每组各跑三轮，每轮预热 7 秒、采样 10 秒，约 60 次/秒输入中键拖动。四组每轮实际处理 509–681 个拖动位置。帧时间取 Bevy `Time<Real>` 连续帧间隔。表中平均值和 P99 取各轮中位数，最长帧与长帧次数汇总三轮。
+
+| 后端与条件 | 平均（ms） | P99（ms） | 最长帧（ms） | >33.33 ms | >50 ms | 帧数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DX12，无 HUD | 17.02 | 29.95 | 35.29 | 6 | 0 | 1,844 |
+| DX12，有 HUD | 16.01 | 29.94 | 63.01 | 15 | 5 | 1,784 |
+| Vulkan，无 HUD | 7.48 | 14.89 | 35.32 | 2 | 0 | 4,435 |
+| Vulkan，有 HUD | 5.85 | 8.93 | 37.44 | 1 | 0 | 4,743 |
+
+各轮有可见的波动。DX12 叠加组的平均值和 P99 接近基线，但出现五个超过 50 ms 的帧。Vulkan 两组这一阈值的计数都是零。DX12 的桌面截图两组都有场景缺失。关闭 HUD 后使用 Bevy 自身截图，在第 17 秒也可复现地表缺失。渲染链路的对照保留给 TASK-218 继续定位。逐帧数据、日志和 Vulkan 交互截图在本机 `target/webview2-hud-probe/final/`，DX12 截图对照在 `target/webview2-hud-probe/visual-dx12/`，关闭 HUD 的 Bevy 截图为 `target/webview2-hud-probe/visual-dx12-readback/native-0.png`。
