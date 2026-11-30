@@ -705,7 +705,7 @@ export function renderCommandButtons(
   if (production) {
     // Leave room for the villager tabs, stop button or a building's future-orders disclosure.
     const minimumColumns = hasVillager ? 4 : futureButton.hidden && isSingleBuilding ? 1 : 2;
-    const columns = (count: number) => String(Math.max(minimumColumns, Math.min(5, count)));
+    const columns = (count: number) => String(Math.max(minimumColumns, Math.min(7, count)));
     ordersDockEl.style.setProperty('--orders-visible-cols', columns(futureButton.hidden ? cards.length : currentCount));
     ordersDockEl.style.setProperty('--orders-all-cols', columns(cards.length));
   }

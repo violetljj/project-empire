@@ -1,7 +1,7 @@
 #power-scoreboard {
   position: absolute; inset: auto 0 calc(100% + 8px); z-index: 1;
   display: flex; flex-direction: column; pointer-events: auto;
-  color: var(--ivory); font: 12px/1.35 var(--font-sans); font-variant-numeric: tabular-nums;
+  color: var(--ivory); font: var(--ui-fs-label)/1.35 var(--font-sans); font-variant-numeric: tabular-nums;
 }
 #power-scoreboard[hidden], #power-scoreboard [hidden] { display: none; }
 .power-heading {
@@ -9,11 +9,11 @@
   width: 100%; min-height: 27px; padding: 4px 9px;
   border: 0; border-radius: inherit; background: transparent; color: var(--ivory); cursor: pointer;
 }
-.power-heading > span { display: inline-flex; align-items: center; margin-right: auto; white-space: nowrap; font: 500 12px/1 var(--font-sans); color: var(--ivory); }
+.power-heading > span { display: inline-flex; align-items: center; margin-right: auto; white-space: nowrap; font: 500 var(--ui-fs-label)/1 var(--font-sans); color: var(--ivory); }
 .power-heading i { flex: none; width: 5px; height: 5px; margin-top: -2px; border-right: 1px solid var(--ivory-dim); border-bottom: 1px solid var(--ivory-dim); transform: rotate(45deg); transition: transform .15s var(--ease-out); }
 .power-heading[aria-expanded="true"] i { margin-top: 2px; transform: rotate(225deg); }
 .power-heading[aria-expanded="true"] .power-leader { display: none; }
-.power-leader { min-width: 0; margin-right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ivory-dim); font: 500 11px/1 var(--font-sans); }
+.power-leader { min-width: 0; margin-right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ivory-dim); font: 500 var(--ui-fs-meta)/1 var(--font-sans); }
 .power-heading:is(:hover, :focus-visible) { background: rgb(255 255 255 / .06); }
 #power-body { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--field-rim); }
 #power-body ol, .power-teams { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--slate-lo) transparent; }
@@ -24,9 +24,9 @@
   padding: 6px 5px; border-radius: var(--radius-s); line-height: 1.2; cursor: help;
 }
 .power-row:is(:hover, :focus-visible) { background: rgb(255 255 255 / .065); outline-offset: -1px; }
-.power-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1.2 var(--font-sans); color: var(--ivory); }
-.power-row small { color: var(--slate); font: 400 11px/1 var(--font-sans); white-space: nowrap; }
-.power-row strong { color: var(--ivory); font: 600 12px/1 var(--figures); text-align: right; }
+.power-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--ui-fs-label)/1.2 var(--font-sans); color: var(--ivory); }
+.power-row small { color: var(--slate); font: 400 var(--ui-fs-meta)/1 var(--font-sans); white-space: nowrap; }
+.power-row strong { color: var(--ivory); font: 600 var(--ui-fs-label)/1 var(--figures); text-align: right; }
 .power-dot {
   width: 7px; height: 7px; border-radius: 2px; background: var(--faction);
 }
@@ -39,18 +39,18 @@
 .power-teams span {
   display: inline-flex; align-items: center; gap: 5px; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--ivory-dim); font: 500 11px/1.2 var(--font-sans);
+  color: var(--ivory-dim); font: 500 var(--ui-fs-meta)/1.2 var(--font-sans);
 }
 .power-teams span:nth-child(2n) { justify-content: flex-end; }
 .power-teams span::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 2px; background: var(--faction); }
-.power-teams span b { color: var(--ivory); font: 600 11px/1.2 var(--figures); }
+.power-teams span b { color: var(--ivory); font: 600 var(--ui-fs-meta)/1.2 var(--figures); }
 .power-team-bar { grid-column: 1 / -1; display: flex; gap: 2px; height: 2px; overflow: hidden; border-radius: 2px; background: var(--base-1); }
 .power-team-bar i { flex: 0 1 0; filter: saturate(.55); opacity: .8; }
 #power-details {
   position: absolute; inset: 0 calc(100% + 8px) auto auto; width: max-content; max-width: 240px;
   padding: 8px 11px; border-radius: 5px; border: 1px solid var(--field-rim);
   color: var(--ivory); background: var(--field-surface); box-shadow: var(--field-shadow);
-  font: 12px/1.65 var(--font-sans); white-space: pre-line; pointer-events: none;
+  font: var(--ui-fs-label)/1.65 var(--font-sans); white-space: pre-line; pointer-events: none;
 }
 #power-details::first-line { font-weight: 600; }
 #hud:has(#power-scoreboard:not([hidden]) .power-heading[aria-expanded="true"]) #observer-roster:has(> :nth-child(5)) {

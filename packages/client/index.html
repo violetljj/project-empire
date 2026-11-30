@@ -29,10 +29,7 @@
       <header id="top-bar" aria-label="帝国状态与对局控制">
         <button id="civ-crest-btn" data-tip-title="文明科技树" data-tip-key="T" data-tip="查看当前文明的科技路线、专属兵种与建筑传统">
           <span id="civ-crest-slot"></span>
-          <span class="realm-name">
-            <strong id="civ-badge">圣盾王国</strong>
-            <span class="age-line"><span id="age-pips" class="age-pips" aria-hidden="true"><i></i><i></i><i></i><i></i></span><small id="age-badge">Ⅰ 黑暗时代</small></span>
-          </span>
+          <span class="realm-name"><strong id="civ-badge">圣盾王国</strong></span>
         </button>
         <div class="resources-group" aria-label="资源储备">
           <div class="resource" data-res-cell="food" aria-label="食物" data-tip-title="食物" data-tip="用于训练单位与晋升时代"><span id="ico-food" class="resource-art"></span><strong id="res-food">—</strong></div>
@@ -41,8 +38,11 @@
           <div class="resource" data-res-cell="stone" aria-label="石材" data-tip-title="石材" data-tip="用于修筑石墙、箭塔、城堡与城镇中心"><span id="ico-stone" class="resource-art"></span><strong id="res-stone">—</strong></div>
           <div class="resource population" data-res-cell="pop" aria-label="人口" data-tip-title="人口上限" data-tip="建造房屋或城镇中心可提升人口上限"><span id="ico-pop" class="resource-art"></span><strong id="res-pop">—</strong></div>
         </div>
-        <div class="time-group" aria-label="时间与倍速">
-          <time id="match-clock">00:00</time>
+        <div class="time-group" aria-label="时间、时代与倍速">
+          <div class="crown">
+            <time id="match-clock">00:00</time>
+            <span class="age-line"><span id="age-pips" class="age-pips" aria-hidden="true"><i></i><i></i><i></i><i></i></span><small id="age-badge">Ⅰ 黑暗时代</small></span>
+          </div>
           <div class="speed-group">
             <button data-speed="0" class="speed-btn" aria-label="暂停 / 继续" data-tip-title="暂停 / 继续" data-tip-key="Pause / P"></button>
             <button data-speed="1" class="speed-btn active" data-tip-title="常速" data-tip="1× 正常对局流速">1×</button>

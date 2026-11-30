@@ -96,10 +96,15 @@ function planGather() {
   if (!target) throw new Error('No visible harvestable tree, mine or berries near the starting villagers');
 
   // Navigate using the chart's visible map extent so the test also works at narrow aspect ratios.
+  // The HUD may rotate or squash the chart (desktop shows it as an isometric diamond): map through its transform.
   const minimap = document.querySelector('#minimap-canvas'), bounds = minimap.getBoundingClientRect();
-  const scale = Math.min(bounds.width / map.width, bounds.height / map.height);
-  const x = bounds.left + (bounds.width - map.width * scale) / 2 + target.x / 1000 * scale;
-  const y = bounds.top + (bounds.height - map.height * scale) / 2 + target.y / 1000 * scale;
+  const w = minimap.clientWidth, h = minimap.clientHeight, transform = getComputedStyle(minimap).transform;
+  const m = new DOMMatrix(transform === 'none' ? undefined : transform);
+  const scale = Math.min(w / map.width, h / map.height);
+  const lx = (w - map.width * scale) / 2 + target.x / 1000 * scale - w / 2;
+  const ly = (h - map.height * scale) / 2 + target.y / 1000 * scale - h / 2;
+  const x = bounds.left + bounds.width / 2 + m.a * lx + m.c * ly;
+  const y = bounds.top + bounds.height / 2 + m.b * lx + m.d * ly;
   if (document.elementFromPoint(x, y) !== minimap) throw new Error('Minimap is covered at the gathering site');
   return {
     x, y, target: target.id, defId: target.defId, idle: idle.map(v => ({id:v.id, carried:v.carryAmount ?? 0})),

@@ -8,7 +8,7 @@
 #top-bar #flare-wheel button {
   display: flex; align-items: center; justify-content: flex-start; gap: 5px;
   padding: 5px 8px; border: 1px solid transparent; border-radius: 3px; color: var(--ivory);
-  background: transparent; font: 12px var(--font-sans); text-align: left;
+  background: transparent; font: var(--ui-fs-label) var(--font-sans); text-align: left;
 }
 #flare-wheel .hud-svg, .battle-report .hud-svg, #btn-under-attack .hud-svg {
   width: 15px; height: 15px; flex: none;
@@ -22,4 +22,4 @@ button.map-north {
   color: var(--gold-hi); border-color: var(--field-rim); background: var(--field-selected);
 }
 .battle-report[data-intent] { border-inline-start-color: var(--emerald); }
-.flare-badge { flex: none; padding: 1px 3px; color: var(--ivory-dim); font-size: 10px; }
+.flare-badge { flex: none; padding: 1px 3px; color: var(--ivory-dim); font-size: var(--ui-fs-badge); }

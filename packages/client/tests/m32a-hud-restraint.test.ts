@@ -25,45 +25,45 @@ function declarations(file: string) {
   return rows;
 }
 
-const materials = declarations('ui/hud-materials.css');
-const system = declarations('ui/hud-system.css');
-const deck = declarations('ui/hud-deck.css');
+const tokens = declarations('ui/hud-tokens.css');
 const dock = declarations('ui/hud-dock.css');
-const dossier = declarations('ui/unit-dossier.css');
+const orders = declarations('ui/hud-orders.css');
+const atlas = declarations('ui/hud-atlas.css');
 
 describe('battlefield HUD materials and order layouts', () => {
   it('uses the shared translucent surface on the command desk and atlas and honours reduced transparency', () => {
-    const tokens = Object.fromEntries(system.filter(d => d.selector === ':root').map(d => [d.prop, d.value]));
-    expect(tokens['--ui-battle-glass']).toMatch(/^linear-gradient\(.*rgb\(.*\/.*\)/);
-    expect(tokens['--ui-battle-blur']).toMatch(/^blur\(/);
-    for (const panel of ['#orders-dock', '#minimap-panel']) {
-      const rules = deck.filter(d => d.selector.includes(panel));
+    const root = Object.fromEntries(tokens.filter(d => d.selector === ':root').map(d => [d.prop, d.value]));
+    expect(root['--ui-battle-glass']).toMatch(/rgb\(.*\/.*\)/);
+    expect(root['--ui-battle-blur']).toMatch(/^blur\(/);
+    for (const [panel, rows] of [['#orders-dock', dock], ['#minimap-panel', atlas]] as const) {
+      const rules = rows.filter(d => d.selector.includes(panel));
       expect(rules.some(d => d.prop === 'background' && d.value === 'var(--ui-battle-glass)'), panel).toBe(true);
-      expect(rules.some(d => d.prop === 'border' && d.value === '1px solid var(--ui-rim)'), panel).toBe(true);
+      expect(rules.some(d => d.prop === 'border-radius' && d.value === 'var(--ui-r-panel)'), panel).toBe(true);
       expect(rules.some(d => d.prop === 'backdrop-filter' && d.value === 'var(--ui-battle-blur)'), panel).toBe(true);
     }
-    expect(system.some(d => d.selector.includes('prefers-reduced-transparency') && d.prop === '--ui-battle-blur' && d.value === 'none')).toBe(true);
+    expect(tokens.some(d => d.selector.includes('prefers-reduced-transparency') && d.prop === '--ui-battle-blur' && d.value === 'none')).toBe(true);
   });
 
   it('keeps hide textures and nine-slice bronze frames off the battlefield', () => {
     const globalHud = declarations('styles.css').filter(d => d.selector.includes('#hud'));
-    const field = [...materials, ...system, ...deck, ...globalHud, ...dock, ...dossier,
+    const field = [...tokens, ...dock, ...orders, ...atlas, ...globalHud,
       ...['hud-topbar', 'hud-feedback', 'advisor-guide', 'power-scoreboard', 'production-strip', 'tactical-chips', 'tactical-signals']
         .flatMap(name => declarations('ui/' + name + '.css'))];
     expect(field.filter(d => /field-(?:leather\.webp|bronze-frame\.png)/i.test(d.value))).toEqual([]);
   });
 
-  it('uses the same fixed card spacing for civilian and building orders on desktop', () => {
-    const orders = dock.filter(d => d.selector.includes('min-width: 821px') && d.selector.includes('.production-orders'));
-    expect(orders.some(d => d.prop === '--order-card-width')).toBe(true);
-    expect(orders.some(d => d.selector.includes('#command-grid') && d.prop === 'grid-template-columns' &&
-      /repeat\(auto-fill,.*var\(--order-card-width\)/.test(d.value))).toBe(true);
-    expect(orders.some(d => d.selector.includes('#command-grid') && d.prop === 'gap' && d.value === 'var(--order-card-gap)')).toBe(true);
-    expect(orders.some(d => d.selector.includes('#selection-panel > #sel-queue') && d.prop === 'max-height')).toBe(true);
+  it('uses the same fixed tile for civilian, building and tactical orders', () => {
+    const grid = orders.filter(d => d.selector === '#command-grid');
+    expect(grid.some(d => d.prop === 'grid-template-columns' && /repeat\(auto-fill, var\(--tile-size\)\)/.test(d.value))).toBe(true);
+    expect(grid.some(d => d.prop === 'grid-auto-rows' && d.value === 'var(--tile-size)')).toBe(true);
+    expect(grid.some(d => d.prop === 'gap' && d.value === 'var(--tile-gap)')).toBe(true);
+    const desktop = dock.filter(d => d.selector.includes('min-width: 821px') && d.selector.includes('.production-orders'));
+    expect(desktop.some(d => d.prop === '--orders-width' && d.value.includes('var(--tile-size)'))).toBe(true);
+    expect(desktop.some(d => d.selector.includes('#selection-panel > #sel-queue') && d.prop === 'max-height')).toBe(true);
   });
 
   it('keeps a carrying villager’s amount and resource name on the same line', () => {
-    expect(dossier.some(d => d.selector.includes('[data-stat="carry"]') &&
+    expect(dock.some(d => d.selector.includes('[data-stat="carry"]') &&
       d.prop === 'white-space' && d.value === 'nowrap')).toBe(true);
   });
 });

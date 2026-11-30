@@ -3,7 +3,7 @@
   --advisor-top: calc((var(--bar-h) + var(--tab-h) + 14px) * var(--game-ui-scale, 1));
   position: absolute; z-index: 5; inset-inline-start: var(--advisor-inset); top: var(--advisor-top);
   max-width: min(250px, calc(50% - var(--advisor-inset) - 4px));
-  color: var(--ivory); font: 12px/1.45 var(--font-sans); pointer-events: auto;
+  color: var(--ivory); font: var(--ui-fs-label)/1.45 var(--font-sans); pointer-events: auto;
   background: var(--field-surface); border: 1px solid var(--field-rim); border-radius: 5px;
   box-shadow: var(--field-shadow); backdrop-filter: blur(8px); overflow: hidden;
 }
@@ -27,7 +27,7 @@
   color: var(--ivory); font-weight: 600; text-align: start; white-space: nowrap;
 }
 .advisor-toggle .hud-svg { flex: none; width: 15px; height: 15px; }
-.advisor-toggle small { margin-inline-start: auto; color: var(--ivory-dim); font: 11px var(--figures); }
+.advisor-toggle small { margin-inline-start: auto; color: var(--ivory-dim); font: var(--ui-fs-meta) var(--figures); }
 .advisor-toggle i {
   width: 5px; height: 5px; border: solid var(--ivory-dim); border-width: 0 1px 1px 0;
   transform: rotate(45deg); margin: -2px 0 0 2px;
@@ -48,7 +48,7 @@
 #advisor-guide .advisor-shortcut { color: var(--gold-hi); padding: 3px 0; text-decoration: underline; text-underline-offset: 2px; }
 .advisor-actions { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 8px; }
 #advisor-guide .advisor-actions button {
-  padding: 3px 6px; border: 1px solid var(--field-rim); border-radius: 3px; color: var(--ivory-dim); font-size: 11px;
+  padding: 3px 6px; border: 1px solid var(--field-rim); border-radius: 3px; color: var(--ivory-dim); font-size: var(--ui-fs-meta);
 }
 #advisor-guide .advisor-actions button:enabled:hover { color: var(--ivory); background: rgb(255 255 255 / .075); }
 #advisor-guide .advisor-actions button[aria-pressed=true] { color: var(--gold-hi); background: var(--field-selected); }
@@ -59,10 +59,10 @@
 .hotkey-book .advisor-help {
   align-self: flex-start; flex: none; margin: 0 23px 14px; padding: 6px 11px;
   color: var(--gold-hi); border: 1px solid var(--line-strong); border-radius: 3px; background: var(--folio-tile);
-  font: 600 12px/1.4 var(--font-sans);
+  font: 600 var(--ui-fs-label)/1.4 var(--font-sans);
 }
 @media (max-width: 500px) {
-  #advisor-guide { font-size: 11px; }
+  #advisor-guide { font-size: var(--ui-fs-meta); }
   #advisor-detail { padding: 7px; }
   #advisor-guide .advisor-toggle { gap: 3px; padding-inline: 5px; }
 }

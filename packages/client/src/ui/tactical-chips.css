@@ -14,11 +14,11 @@
   padding: 1px 4px;
   border: 0;
   border-radius: 2px;
-  font: 500 10px/1.25 var(--font-sans);
+  font: 500 var(--ui-fs-badge)/1.25 var(--font-sans);
   white-space: nowrap;
 }
 
-.sel-stat-grid .stat-chip small { color: var(--ivory-dim); font-size: 10px; }
+.sel-stat-grid .stat-chip small { color: var(--ivory-dim); font-size: var(--ui-fs-badge); }
 .sel-tactics .stat-chip .hud-svg { color: inherit; }
 .sel-tactics .tactic-terrain, .sel-tactics .tactic-gold { color: var(--ivory-dim); background: rgb(255 255 255 / .055); }
 .sel-tactics .tactic-cover { color: #bed1b3; background: #82947724; }

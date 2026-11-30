@@ -3,20 +3,20 @@
   inset: auto;
   z-index: 90;
   margin: 0;
-  padding: 10px 12px;
+  padding: 12px 14px;
   box-sizing: border-box;
   width: max-content;
   max-width: min(292px, var(--rt-viewport-width, 90vw));
   overflow-wrap: anywhere;
   pointer-events: none;
   zoom: var(--game-ui-scale, 1);
-  border: 1px solid var(--ui-rim, var(--field-rim));
+  border: 0;
   border-radius: var(--ui-r-panel, 8px);
   background: var(--ui-glass, var(--field-surface));
   box-shadow: var(--ui-shadow, var(--field-shadow));
   backdrop-filter: var(--ui-glass-blur, var(--field-blur));
   color: var(--ui-ink, var(--ivory));
-  font: 12px/1.6 var(--font-sans);
+  font: var(--ui-fs-label)/1.6 var(--font-sans);
 }
 
 #rich-tooltip[hidden], #rich-tooltip [hidden] { display: none; }
@@ -26,24 +26,25 @@
   justify-content: space-between;
   gap: 12px;
 }
-#rich-tooltip .rt-head strong, #cmd-tooltip > strong {
+#rich-tooltip .rt-head strong {
   color: var(--ui-ink, var(--ivory));
-  font: 600 14px/1.35 var(--font-sans);
+  font: 500 15px/1.35 var(--font-display);
+  letter-spacing: .06em;
 }
 #rich-tooltip .rt-head kbd, #cmd-tooltip > .cmd-tip-key {
   flex: none;
   padding: 1px 5px;
-  border: 1px solid var(--ui-rim-strong, var(--line-strong));
-  border-radius: 3px;
-  background: var(--ui-badge-bg, var(--field-surface));
+  border: 0;
+  border-radius: 6px;
+  background: rgb(255 255 255 / .08);
   color: var(--ui-ink-2, var(--ivory-dim));
-  font: 600 10px/1.4 var(--figures);
+  font: 600 var(--ui-fs-badge)/1.4 var(--figures);
   white-space: nowrap;
 }
 #rich-tooltip > :not([hidden]) ~ :not([hidden]) { margin-top: 5px; }
 #rich-tooltip .rt-meta {
   color: var(--ui-ink, var(--ivory));
-  font: 500 11.5px/1.45 var(--figures);
+  font: 500 var(--ui-fs-meta)/1.45 var(--figures);
   font-variant-numeric: tabular-nums;
 }
 #rich-tooltip .rt-body {
