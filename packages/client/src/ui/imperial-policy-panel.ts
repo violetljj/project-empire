@@ -3,6 +3,7 @@ import { game, registry, sendCommand } from '../app/game-state.js';
 import { campaignDialog } from './campaign-heraldry.js';
 import { generatedUiArt } from './generated-ui-art.js';
 import { hudIcon } from './svg-icons.js';
+import { tradeoffMarkup } from './tradeoff-text.js';
 import './imperial-policy.css';
 
 function canAdopt(player: PlayerHudState, doctrine: ImperialDoctrineDef): boolean {
@@ -14,9 +15,8 @@ function makeChoice(name: string, description: string): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'imperial-choice';
-  button.innerHTML = '<strong></strong><span class="imperial-description"></span><small></small>';
+  button.innerHTML = `<strong></strong><div class="imperial-description">${tradeoffMarkup(description)}</div><small></small>`;
   button.querySelector('strong')!.textContent = name;
-  button.querySelector('.imperial-description')!.textContent = description;
   return button;
 }
 
@@ -64,11 +64,12 @@ export class ImperialPolicyPanel {
             <div class="imperial-section-head"><h3 id="policy-heading">${hudIcon('techEconomy')}经济政策</h3><span id="policy-cooldown"></span></div>
             <div id="economic-policy-choices" class="imperial-choices"></div>
           </section>
-          <section aria-labelledby="doctrine-heading">
+          <section id="doctrine-section" aria-labelledby="doctrine-heading">
             <div class="imperial-section-head"><h3 id="doctrine-heading">${generatedUiArt('policy', 'covenant')}帝国信条</h3>
               <span class="imperial-doctrine-note">择一采纳，永久生效</span>
               <span class="imperial-prestige">${hudIcon('prestige')}<b id="doctrine-prestige"></b></span>
             </div>
+            <p class="doctrine-sealed-note"></p>
             <div id="imperial-doctrine-choices" class="imperial-choices"></div>
           </section>
         </div>
@@ -175,6 +176,13 @@ export class ImperialPolicyPanel {
         active ? '施行中' : cooldown ? '冷却中' : sharedCooldown !== undefined ? '施行' : `施行 · 冷却 ${duration} 秒`);
     }
     this.dialog.querySelector('#doctrine-prestige')!.textContent = `威望 ${prestige}`;
+    // Doctrines are a castle-age decision: before then the section is one quiet line, not four locked cards.
+    const firstAge = Math.min(...Array.from(registry.doctrines.values(), d => AGE_ORDER.indexOf(d.minAge)));
+    const sealed = !player.doctrineId && AGE_ORDER.indexOf(player.age) < firstAge;
+    const section = this.dialog.querySelector<HTMLElement>('#doctrine-section')!;
+    section.toggleAttribute('data-sealed', sealed);
+    section.querySelector('.doctrine-sealed-note')!.textContent = sealed
+      ? `${registry.getAge(AGE_ORDER[firstAge]!).displayName}开放 · ${registry.doctrines.size} 项信条择一，持续到终局` : '';
     for (const [id, button] of this.doctrines) {
       const doctrine = registry.doctrines.get(id)!;
       const active = player.doctrineId === id;
