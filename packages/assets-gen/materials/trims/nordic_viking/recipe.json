@@ -1,0 +1,10 @@
+[
+  {"id": "roof_riven_shingle", "source": "wood_shingles", "height": 0.3, "width": 2.0, "depth": 0.05, "sculpt": "riven_shingle", "tint": "#68615A", "motifs": 11},
+  {"id": "eave_split_rafter", "source": "wood_bark", "height": 0.32, "width": 2.0, "depth": 0.056, "sculpt": "forked_rafters", "tint": "#4E4035", "motifs": 8},
+  {"id": "door_long_hinge", "source": "wood_old_planks", "height": 0.28, "width": 2.0, "depth": 0.043, "sculpt": "long_hinge", "tint": "#4C4036", "motifs": 6},
+  {"id": "door_timber_jamb", "source": "wood_old_planks", "height": 0.26, "width": 2.0, "depth": 0.052, "sculpt": "heavy_rebate", "tint": "#5D4A3A"},
+  {"id": "window_shutter_battens", "source": "wood_planed", "height": 0.23, "width": 1.89, "depth": 0.041, "sculpt": "square_lattice", "tint": "#75604B", "motifs": 7},
+  {"id": "window_timber_vent", "source": "wood_old_planks", "height": 0.26, "width": 2.0, "depth": 0.054, "sculpt": "tapered_corbel", "tint": "#4F4338", "motifs": 5},
+  {"id": "carving_wolf_jaw", "source": "wood_planed", "height": 0.25, "width": 1.89, "depth": 0.037, "sculpt": "wolf_jaw", "tint": "#594639", "accent": "#A69B7E", "motifs": 6},
+  {"id": "beam_ice_notch", "source": "wood_planed", "height": 0.19, "width": 1.89, "depth": 0.034, "sculpt": "stepped_chevron", "tint": "#59493F", "accent": "#806451", "motifs": 10}
+]

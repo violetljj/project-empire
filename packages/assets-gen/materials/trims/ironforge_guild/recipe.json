@@ -1,0 +1,10 @@
+[
+  {"id": "roof_folded_iron_seam", "source": "metal_iron", "height": 0.26, "width": 2.0, "depth": 0.046, "sculpt": "folded_seam", "tint": "#625F59", "motifs": 7},
+  {"id": "eave_cast_bracket", "source": "metal_iron", "height": 0.32, "width": 2.0, "depth": 0.056, "sculpt": "tapered_corbel", "tint": "#514844", "accent": "#735B4C", "motifs": 8},
+  {"id": "door_riveted_flitch", "source": "metal_iron", "height": 0.28, "width": 2.0, "depth": 0.044, "sculpt": "forged_strap", "tint": "#635850", "motifs": 9},
+  {"id": "door_refractory_arch", "source": "stone_ashlar", "height": 0.3, "width": 2.0, "depth": 0.05, "sculpt": "alternating_quoins", "tint": "#A18C77", "accent": "#925745", "motifs": 11},
+  {"id": "window_riveted_grid", "source": "metal_iron", "height": 0.28, "width": 2.0, "depth": 0.041, "sculpt": "riveted_grid", "tint": "#544943", "motifs": 11},
+  {"id": "window_furnace_reveal", "source": "stone_ashlar", "height": 0.31, "width": 2.0, "depth": 0.056, "sculpt": "recessed_reveal", "tint": "#746B60", "motifs": 5},
+  {"id": "carving_square_bore_gear", "source": "metal_copper", "height": 0.28, "width": 1.56, "depth": 0.039, "sculpt": "forged_sprocket", "tint": "#655546", "accent": "#8B7854", "motifs": 6},
+  {"id": "beam_refractory_moulding", "source": "stone_ashlar", "height": 0.24, "width": 2.0, "depth": 0.048, "sculpt": "stepped_lintel", "tint": "#846F60"}
+]
