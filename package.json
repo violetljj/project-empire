@@ -15,6 +15,7 @@
     "mp:host": "tsx tools/mp-server/src/cli.ts --static packages/client/dist",
     "desktop:run": "tsx tools/desktop-launcher/src/launcher.ts",
     "desktop:package": "tsx tools/desktop-launcher/src/package-desktop.ts",
+    "contracts:gen": "tsx tools/contract-gen/src/cli.ts",
     "build": "pnpm -r build",
     "typecheck": "tsc -b tsconfig.json",
     "test": "vitest run",

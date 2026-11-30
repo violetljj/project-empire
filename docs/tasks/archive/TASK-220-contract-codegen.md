@@ -1,6 +1,6 @@
 # TASK-220 · 契约自动生成：Zod 到 Rust
 
-状态：待派发，可立即开工。负责人：Codex。依据：[ARCHITECTURE §3.2](../ARCHITECTURE.md)。
+状态：待派发，可立即开工。负责人：Codex。依据：[ARCHITECTURE §3.2](../../ARCHITECTURE.md)。
 
 ## 目标
 
@@ -29,3 +29,9 @@
 - `pnpm contracts:gen` 生成的结果可以复现；`cargo clippy --workspace -- -D warnings` 通过。
 - 所有覆盖类型的往返测试通过。
 - 按工单格式提交并推送。
+
+## 实测
+
+- 用 Zod 3 兼容的 JSON Schema 导出器生成 88 个定义和 10 个文件。`pnpm contracts:gen --check` 通过，故意使生成的 Schema 过期时会打印路径并退出 1，恢复原字节后重新通过。
+- 覆盖录像、活跃快照、地图、资产清单、125 个实体定义和现有中继夹具。黑林隘道的历史录像中有 77 条 `move` 目标携带完整城镇中心视图。现有 TS `ReplayDocumentSchema.parse` 会剥掉 `x/y` 之外的 539 个多余字段，生成的 Rust 类型按同一契约往返。
+- `src/map.rs` 重导出生成的地图类型。切换后 80 张地图重新逐字段一致，独立 M1 的 Rust Clippy、单测和 WASM 编译通过。

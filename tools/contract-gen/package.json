@@ -1,0 +1,9 @@
+{
+  "name": "@empire/contract-gen",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "zod": "^3.24.2",
+    "zod-to-json-schema": "3.25.1"
+  }
+}
