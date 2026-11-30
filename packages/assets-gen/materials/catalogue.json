@@ -1,0 +1,1350 @@
+{
+  "materials": [
+    {
+      "id": "stone_rough",
+      "name": "粗砌石",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#858071",
+      "saturation": 0.72,
+      "usage": "微暖碎石，墙根与围基",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "stone_wall",
+        "title": "Stone Wall",
+        "page": "https://polyhaven.com/a/stone_wall",
+        "authors": {
+          "Dario Barresi": "Processing",
+          "Charlotte Baglioni": "Photography"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/stone_wall/stone_wall_diff_2k.png",
+            "md5": "17c16b9b9e2bc8cc82c63fa49bbfe1dc"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/stone_wall/stone_wall_nor_gl_2k.png",
+            "md5": "fc69cf471874114bdbff2d418f075bde"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/stone_wall/stone_wall_arm_2k.png",
+            "md5": "6535a941111be1cfad6364a7d3661da6"
+          }
+        }
+      }
+    },
+    {
+      "id": "stone_ashlar",
+      "name": "方整砌石",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#969083",
+      "saturation": 0.66,
+      "usage": "城墙、承重塔和石框",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "medieval_blocks_03",
+        "title": "Medieval Blocks 03",
+        "page": "https://polyhaven.com/a/medieval_blocks_03",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/medieval_blocks_03/medieval_blocks_03_diff_2k.png",
+            "md5": "df9759f8ded05bbc5dc3f596d5126ce8"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/medieval_blocks_03/medieval_blocks_03_nor_gl_2k.png",
+            "md5": "400232c1e351507d7c4e31cb6f77ed31"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/medieval_blocks_03/medieval_blocks_03_arm_2k.png",
+            "md5": "aaa1cb34bfa3c8bd0ebd1db595930587"
+          }
+        }
+      }
+    },
+    {
+      "id": "stone_river",
+      "name": "河卵石",
+      "repeat_tiles": [
+        2.16,
+        2.16
+      ],
+      "median_srgb": "#7C756A",
+      "saturation": 0.77,
+      "usage": "湿岸石基与浅滩",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "ganges_river_pebbles",
+        "title": "Ganges River Pebbles",
+        "page": "https://polyhaven.com/a/ganges_river_pebbles",
+        "authors": {
+          "Amal Kumar": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.16,
+          2.16
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/ganges_river_pebbles/ganges_river_pebbles_diff_2k.png",
+            "md5": "78cc54886f4747ec257d1ca67bdb0538"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/ganges_river_pebbles/ganges_river_pebbles_nor_gl_2k.png",
+            "md5": "642194c2dbcbbf6b067fb2136b64aad1"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/ganges_river_pebbles/ganges_river_pebbles_arm_2k.png",
+            "md5": "d2aaf80c551fe38289289a6f511d8499"
+          }
+        }
+      }
+    },
+    {
+      "id": "stone_limestone",
+      "name": "风化石灰岩",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#A19A86",
+      "saturation": 0.6,
+      "usage": "修会堂和桥面，浅色凿纹",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "medieval_blocks_05",
+        "title": "Medieval Blocks 05",
+        "page": "https://polyhaven.com/a/medieval_blocks_05",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/medieval_blocks_05/medieval_blocks_05_diff_2k.png",
+            "md5": "cf571f436b5363caaf547b8ec074eccc"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/medieval_blocks_05/medieval_blocks_05_nor_gl_2k.png",
+            "md5": "560e78d7a0640660c46fc4537487db9a"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/medieval_blocks_05/medieval_blocks_05_arm_2k.png",
+            "md5": "547c714f4150a7217e498fdb9eb9a2bc"
+          }
+        }
+      }
+    },
+    {
+      "id": "plaster_lime",
+      "name": "石灰白灰泥",
+      "repeat_tiles": [
+        1.0,
+        1.0
+      ],
+      "median_srgb": "#B1ACA0",
+      "saturation": 0.52,
+      "usage": "木架墙填充，压低黄绿偏色",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "white_plaster_rough_01",
+        "title": "White Plaster Rough 01",
+        "page": "https://polyhaven.com/a/white_plaster_rough_01",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          1.0,
+          1.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/white_plaster_rough_01/white_plaster_rough_01_diff_2k.png",
+            "md5": "125c64e0b5b351307c2caf211f0a8bdd"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/white_plaster_rough_01/white_plaster_rough_01_nor_gl_2k.png",
+            "md5": "b0291b46c8849b5d5ea79ee1b78084fc"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/white_plaster_rough_01/white_plaster_rough_01_arm_2k.png",
+            "md5": "6752dd8a3b0f0ad372ac9c1bffd51032"
+          }
+        }
+      }
+    },
+    {
+      "id": "plaster_clay",
+      "name": "粗抹黏土",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#978775",
+      "saturation": 0.72,
+      "usage": "灰泥过渡面和基础",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "clay_plaster",
+        "title": "Clay Plaster",
+        "page": "https://polyhaven.com/a/clay_plaster",
+        "authors": {
+          "Amal Kumar": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/clay_plaster/clay_plaster_diff_2k.png",
+            "md5": "e5b3a28fae8683792acfb2b63c74fdb4"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/clay_plaster/clay_plaster_nor_gl_2k.png",
+            "md5": "a7da4f95753feff4221e0246003c845d"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/clay_plaster/clay_plaster_arm_2k.png",
+            "md5": "554395ebb665f82123e68ecbb45c2b2b"
+          }
+        }
+      }
+    },
+    {
+      "id": "earth_rammed",
+      "name": "压实夯土",
+      "repeat_tiles": [
+        0.54,
+        0.34
+      ],
+      "median_srgb": "#8B765F",
+      "saturation": 0.77,
+      "usage": "郑州城墙夯土样本的裸露表面，截取标本顶面，作夯土台基。",
+      "photo": {
+        "quad": [
+          1850,
+          775,
+          1380,
+          1430,
+          3555,
+          1455,
+          3300,
+          760
+        ],
+        "detail_radius_px": 46,
+        "relief_m": 0.013,
+        "orm": [
+          [
+            0.93,
+            0.15
+          ],
+          [
+            0.89,
+            0.09
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "source": {
+        "provider": "Wikimedia Commons",
+        "id": "Zhengzhou City Wall Rammed Earth (10325267746).jpg",
+        "title": "Zhengzhou City Wall Rammed Earth (10325267746)",
+        "page": "https://commons.wikimedia.org/wiki/File:Zhengzhou_City_Wall_Rammed_Earth_(10325267746).jpg",
+        "authors": {
+          "Gary Todd": "Photography"
+        },
+        "license": "CC0-1.0",
+        "method": "单张实拍转 PBR",
+        "size_m": null,
+        "files": {
+          "basecolor": {
+            "name": "earth-zhengzhou.jpg",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/6/60/Zhengzhou_City_Wall_Rammed_Earth_%2810325267746%29.jpg",
+            "md5": "ed59b3ba546504d62836851391b6b463"
+          }
+        }
+      }
+    },
+    {
+      "id": "wood_bark",
+      "name": "带皮原木",
+      "repeat_tiles": [
+        1.7,
+        1.7
+      ],
+      "median_srgb": "#665244",
+      "saturation": 0.74,
+      "usage": "针叶树干、木桩外皮",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "knotted_pine_bark",
+        "title": "Knotted Pine Bark",
+        "page": "https://polyhaven.com/a/knotted_pine_bark",
+        "authors": {
+          "Dimitrios Savva": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          1.7,
+          1.7
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/knotted_pine_bark/knotted_pine_bark_diff_2k.png",
+            "md5": "9731843bf35bf9d040b43b73e3d8aaec"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/knotted_pine_bark/knotted_pine_bark_nor_gl_2k.png",
+            "md5": "3e548126374f8b442d4482de62234063"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/knotted_pine_bark/knotted_pine_bark_arm_2k.png",
+            "md5": "567d3ca2d5c129a38e0a24aaca607aa9"
+          }
+        }
+      }
+    },
+    {
+      "id": "wood_planed",
+      "name": "刨光木",
+      "repeat_tiles": [
+        1.89,
+        1.89
+      ],
+      "median_srgb": "#8C6D50",
+      "saturation": 0.7,
+      "usage": "门窗木框与梁，按实拍刨纹重建哑面粗糙度。",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "hinoki_planks",
+        "title": "Hinoki Planks",
+        "page": "https://polyhaven.com/a/hinoki_planks",
+        "authors": {
+          "Charlotte Baglioni": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          1.89,
+          1.89
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/hinoki_planks/hinoki_planks_diff_2k.png",
+            "md5": "1bc4de693b80609c86527fdae72de8c9"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/hinoki_planks/hinoki_planks_nor_gl_2k.png",
+            "md5": "47a4d91e03d3999853ae3f165ab83f07"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/hinoki_planks/hinoki_planks_arm_2k.png",
+            "md5": "21b1b1881d2179bf7543c77d489de0f1"
+          }
+        }
+      },
+      "roughness_from_grain": 0.77
+    },
+    {
+      "id": "wood_old_planks",
+      "name": "旧木板",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#655345",
+      "saturation": 0.68,
+      "usage": "深色横梁和旧屋门",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "dark_wooden_planks",
+        "title": "Dark Wooden Planks",
+        "page": "https://polyhaven.com/a/dark_wooden_planks",
+        "authors": {
+          "Amal Kumar": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dark_wooden_planks/dark_wooden_planks_diff_2k.png",
+            "md5": "387e4120b11459cef0d7289ca85e93e4"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dark_wooden_planks/dark_wooden_planks_nor_gl_2k.png",
+            "md5": "941aff227335a411e2aab6ff5c589f86"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dark_wooden_planks/dark_wooden_planks_arm_2k.png",
+            "md5": "7d77cf510de1c8a65be03608fc3d2e0e"
+          }
+        }
+      },
+      "roughness_shift": 0.06
+    },
+    {
+      "id": "wood_shingles",
+      "name": "木瓦",
+      "repeat_tiles": [
+        0.66,
+        0.92
+      ],
+      "median_srgb": "#74614B",
+      "saturation": 0.68,
+      "usage": "重排色调后的芬兰木瓦墙实拍。截取没有窗框的错缝搭接带并矫正透视。",
+      "photo": {
+        "quad": [
+          748,
+          500,
+          733,
+          1485,
+          1425,
+          1489,
+          1432,
+          659
+        ],
+        "detail_radius_px": 36,
+        "relief_m": 0.019,
+        "orm": [
+          [
+            0.93,
+            0.15
+          ],
+          [
+            0.82,
+            0.11
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "source": {
+        "provider": "Wikimedia Commons",
+        "id": "Wood shingles on the wall.JPG",
+        "title": "Wood shingles on the wall",
+        "page": "https://commons.wikimedia.org/wiki/File:Wood_shingles_on_the_wall.JPG",
+        "authors": {
+          "SeppVei": "Photography"
+        },
+        "license": "CC0-1.0",
+        "method": "单张实拍转 PBR",
+        "size_m": null,
+        "files": {
+          "basecolor": {
+            "name": "shingle-finland.jpg",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/d/dc/Wood_shingles_on_the_wall.JPG",
+            "md5": "01cced0942a4547dbc14239b512d7628"
+          }
+        }
+      }
+    },
+    {
+      "id": "thatch_straw",
+      "name": "密束茅草",
+      "repeat_tiles": [
+        0.54,
+        0.54
+      ],
+      "median_srgb": "#8C805D",
+      "saturation": 0.74,
+      "usage": "纵向密束低坡屋顶",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "thatch_roof_angled",
+        "title": "Thatch Roof Angled",
+        "page": "https://polyhaven.com/a/thatch_roof_angled",
+        "authors": {
+          "Rob Tuytel": "Processing",
+          "Dimitrios Savva": "Photography"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          0.54,
+          0.54
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/thatch_roof_angled/thatch_roof_angled_diff_2k.png",
+            "md5": "b0240e7dd966ef543c6b11bb6ca19660"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/thatch_roof_angled/thatch_roof_angled_nor_gl_2k.png",
+            "md5": "002301f14d3de80fc45b27362af66575"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/thatch_roof_angled/thatch_roof_angled_arm_2k.png",
+            "md5": "aea51fbf60022479f63aea2bc865db5e"
+          }
+        }
+      }
+    },
+    {
+      "id": "thatch_reed",
+      "name": "分层芦苇茅顶",
+      "repeat_tiles": [
+        2.5,
+        2.5
+      ],
+      "median_srgb": "#99815D",
+      "saturation": 0.73,
+      "usage": "条层更明显的芦苇屋面",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "reed_roof_03",
+        "title": "Reed Roof 03",
+        "page": "https://polyhaven.com/a/reed_roof_03",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.5,
+          2.5
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/reed_roof_03/reed_roof_03_diff_2k.png",
+            "md5": "7c749e07b671fabb22e27d62166c08d6"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/reed_roof_03/reed_roof_03_nor_gl_2k.png",
+            "md5": "ffb5f8114f5d46125bf09c43c5616d4b"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/reed_roof_03/reed_roof_03_arm_2k.png",
+            "md5": "130411b733c4857c1a520d1ead7d6009"
+          }
+        }
+      }
+    },
+    {
+      "id": "tile_terracotta",
+      "name": "红陶瓦",
+      "repeat_tiles": [
+        2.6,
+        2.6
+      ],
+      "median_srgb": "#9B6251",
+      "saturation": 0.73,
+      "usage": "压低红橙饱和度，保留烧制批次变化",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "clay_roof_tiles_03",
+        "title": "Clay Roof Tiles 03",
+        "page": "https://polyhaven.com/a/clay_roof_tiles_03",
+        "authors": {
+          "Amal Kumar": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.6,
+          2.6
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/clay_roof_tiles_03/clay_roof_tiles_03_diff_2k.png",
+            "md5": "18478f71b441e595a3ff1bc52f4e33ca"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/clay_roof_tiles_03/clay_roof_tiles_03_nor_gl_2k.png",
+            "md5": "fa9fe4659205dc033c81dcb7782ab93f"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/clay_roof_tiles_03/clay_roof_tiles_03_arm_2k.png",
+            "md5": "d98be8d5c080830fb889292189e256a8"
+          }
+        }
+      }
+    },
+    {
+      "id": "tile_blue_gray",
+      "name": "青灰瓦",
+      "repeat_tiles": [
+        3.0,
+        3.0
+      ],
+      "median_srgb": "#66686A",
+      "saturation": 0.6,
+      "usage": "灰陶叠瓦，保留旧瓦的明度差",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "grey_roof_tiles",
+        "title": "Grey Roof Tiles",
+        "page": "https://polyhaven.com/a/grey_roof_tiles",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          3.0,
+          3.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/grey_roof_tiles/grey_roof_tiles_diff_2k.png",
+            "md5": "4ed66b770320e2a901bd25e59c71fc36"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/grey_roof_tiles/grey_roof_tiles_nor_gl_2k.png",
+            "md5": "b696b40f356ee2ad4d0e9a3612e0687f"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/grey_roof_tiles/grey_roof_tiles_arm_2k.png",
+            "md5": "936a455a5bea823e62a04cd13d9611eb"
+          }
+        }
+      },
+      "roughness_shift": 0.05
+    },
+    {
+      "id": "tile_slate",
+      "name": "石板瓦",
+      "repeat_tiles": [
+        3.0,
+        3.0
+      ],
+      "median_srgb": "#666873",
+      "saturation": 0.61,
+      "usage": "圣盾建筑屋面，冷灰旧石板",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "roof_slates_02",
+        "title": "Roof Slates 02",
+        "page": "https://polyhaven.com/a/roof_slates_02",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          3.0,
+          3.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/roof_slates_02/roof_slates_02_diff_2k.png",
+            "md5": "9dfce62ccfd1ef34cf5a4f3593c1af8b"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/roof_slates_02/roof_slates_02_nor_gl_2k.png",
+            "md5": "dd7a5ad674b3590c26abd25c6f8927ea"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/roof_slates_02/roof_slates_02_arm_2k.png",
+            "md5": "a93a056735c1f9f2f67c25d5cfbc27d4"
+          }
+        }
+      }
+    },
+    {
+      "id": "metal_iron",
+      "name": "旧铁",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#77736F",
+      "saturation": 0.8,
+      "usage": "打磨铁件，保留氧化色和金属度差",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "metal_plate_02",
+        "title": "Metal Plate 02",
+        "page": "https://polyhaven.com/a/metal_plate_02",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/metal_plate_02/metal_plate_02_diff_2k.png",
+            "md5": "12f46ea5d0e0a1adf664cd52a7ada612"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/metal_plate_02/metal_plate_02_nor_gl_2k.png",
+            "md5": "c210604ae29c0d1e016fe845b8eec939"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/metal_plate_02/metal_plate_02_arm_2k.png",
+            "md5": "85034e3f83f61ae0a6b3e9a1d759bd8c"
+          }
+        }
+      },
+      "roughness_shift": 0.03
+    },
+    {
+      "id": "metal_copper",
+      "name": "旧铜片",
+      "repeat_tiles": [
+        0.16,
+        0.16
+      ],
+      "median_srgb": "#B7886A",
+      "saturation": 0.67,
+      "usage": "扣件、灯具与锤边。铜片实拍裁切，压低照明梯度，保留擦痕。",
+      "photo": {
+        "crop": [
+          87,
+          179,
+          1687,
+          1779
+        ],
+        "detail_radius_px": 16,
+        "relief_m": 0.00022,
+        "orm": [
+          [
+            0.985,
+            0.04
+          ],
+          [
+            0.43,
+            -0.19
+          ],
+          [
+            0.98,
+            0.03
+          ]
+        ]
+      },
+      "source": {
+        "provider": "Wikimedia Commons",
+        "id": "Pure polished copper.jpg",
+        "title": "Pure polished copper",
+        "page": "https://commons.wikimedia.org/wiki/File:Pure_polished_copper.jpg",
+        "authors": {
+          "Corrosionlover99": "Photography"
+        },
+        "license": "CC0-1.0",
+        "method": "单张实拍转 PBR",
+        "size_m": null,
+        "files": {
+          "basecolor": {
+            "name": "copper-polished.jpg",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/9/92/Pure_polished_copper.jpg",
+            "md5": "9aae0bf25518237bdfe3d7e94c6744a3"
+          }
+        }
+      }
+    },
+    {
+      "id": "cloth_wool",
+      "name": "人字纹毛料",
+      "repeat_tiles": [
+        0.27,
+        0.276
+      ],
+      "median_srgb": "#91867A",
+      "saturation": 0.6,
+      "usage": "罩袍底料，来源为毛纺混纺的实拍，金属度归零。",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "poly_wool_herringbone",
+        "title": "Poly Wool Herringbone",
+        "page": "https://polyhaven.com/a/poly_wool_herringbone",
+        "authors": {
+          "colormass": "Photography",
+          "Rico Cilliers": "Processing"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          0.27,
+          0.276
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/poly_wool_herringbone/poly_wool_herringbone_diff_2k.png",
+            "md5": "2a9396a38eaccc9792237a245657bfa0"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/poly_wool_herringbone/poly_wool_herringbone_nor_gl_2k.png",
+            "md5": "b7e3c7c9ea3562a2cb2bfe660e91cc8e"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/poly_wool_herringbone/poly_wool_herringbone_arm_2k.png",
+            "md5": "4d10299740615e69e27d8e2da4094180"
+          }
+        }
+      }
+    },
+    {
+      "id": "cloth_linen",
+      "name": "粗亚麻",
+      "repeat_tiles": [
+        0.271,
+        0.271
+      ],
+      "median_srgb": "#A89C84",
+      "saturation": 0.52,
+      "usage": "帘布和里衣，蓝色原图校正为未染亚麻，金属度归零。",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "rough_linen",
+        "title": "Rough Linen",
+        "page": "https://polyhaven.com/a/rough_linen",
+        "authors": {
+          "colormass": "Photography",
+          "Rico Cilliers": "Processing"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          0.271,
+          0.271
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rough_linen/rough_linen_diff_2k.png",
+            "md5": "3545211c4b7a868187055232e7311bc0"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rough_linen/rough_linen_nor_gl_2k.png",
+            "md5": "c790b11f591f898dbec1d75733159fb3"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rough_linen/rough_linen_arm_2k.png",
+            "md5": "8ace7206e4eb7f71bd8e3f082fece735"
+          }
+        }
+      }
+    },
+    {
+      "id": "cloth_felt",
+      "name": "羊毛混纺毡",
+      "repeat_tiles": [
+        0.2,
+        0.2
+      ],
+      "median_srgb": "#A79F91",
+      "saturation": 0.58,
+      "usage": "帐顶外层、毛毡帘，羊毛与人造丝混纺的实拍近照。512² 源图重采样到 2048²。",
+      "photo": {
+        "detail_radius_px": 18,
+        "relief_m": 0.0012,
+        "orm": [
+          [
+            0.94,
+            0.085
+          ],
+          [
+            0.88,
+            0.11
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "source": {
+        "provider": "Wikimedia Commons",
+        "id": "Felt of wool and rayon.jpg",
+        "title": "Felt of wool and rayon",
+        "page": "https://commons.wikimedia.org/wiki/File:Felt_of_wool_and_rayon.jpg",
+        "authors": {
+          "Asanagi": "Photography"
+        },
+        "license": "CC0-1.0",
+        "method": "单张实拍转 PBR",
+        "size_m": null,
+        "files": {
+          "basecolor": {
+            "name": "felt-wool.jpg",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/b/b3/Felt_of_wool_and_rayon.jpg",
+            "md5": "23a725ae6285b30ef7a6c0a4407ab7f0"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_grass",
+      "name": "磨损草地",
+      "repeat_tiles": [
+        2.51,
+        2.51
+      ],
+      "median_srgb": "#777950",
+      "saturation": 0.81,
+      "usage": "压低大面积草地饱和度",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "grass_ground",
+        "title": "Grass Ground",
+        "page": "https://polyhaven.com/a/grass_ground",
+        "authors": {
+          "Charlotte Baglioni": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.51,
+          2.51
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/grass_ground/grass_ground_diff_2k.png",
+            "md5": "a80a7eb329bc77fddbc885793ff268c1"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/grass_ground/grass_ground_nor_gl_2k.png",
+            "md5": "5792932be9f2695195f5f38dd14046d8"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/grass_ground/grass_ground_arm_2k.png",
+            "md5": "0b0114136ec5d64aaeac73bcaaa73450"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_dirt_road",
+      "name": "碎石泥路",
+      "repeat_tiles": [
+        2.17,
+        2.17
+      ],
+      "median_srgb": "#806F5E",
+      "saturation": 0.72,
+      "usage": "车辙、路肩和林道",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "stony_dirt_path",
+        "title": "Stony Dirt Path",
+        "page": "https://polyhaven.com/a/stony_dirt_path",
+        "authors": {
+          "eye-candy.xyz": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.17,
+          2.17
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/stony_dirt_path/stony_dirt_path_diff_2k.png",
+            "md5": "5a8127ca9bc726ec943c6fc153c06407"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/stony_dirt_path/stony_dirt_path_nor_gl_2k.png",
+            "md5": "9661ff038d3bdab1bfc8fd0757109ff2"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/stony_dirt_path/stony_dirt_path_arm_2k.png",
+            "md5": "c1b1e6996cc6d06360fb43bed9cdd4ac"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_gravel",
+      "name": "风化碎石",
+      "repeat_tiles": [
+        2.46,
+        2.46
+      ],
+      "median_srgb": "#8D8170",
+      "saturation": 0.69,
+      "usage": "岩脚、路缘与浅滩过渡",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "gravel_floor_04",
+        "title": "Gravel Floor 04",
+        "page": "https://polyhaven.com/a/gravel_floor_04",
+        "authors": {
+          "Charlotte Baglioni": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.46,
+          2.46
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/gravel_floor_04/gravel_floor_04_diff_2k.png",
+            "md5": "72062ebb7db8129a038681637a53d646"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/gravel_floor_04/gravel_floor_04_nor_gl_2k.png",
+            "md5": "0842ca068172f29b4f61ef2dfffc84ee"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/gravel_floor_04/gravel_floor_04_arm_2k.png",
+            "md5": "6b8452499db509343617c2a828de84db"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_sand",
+      "name": "紧实细沙",
+      "repeat_tiles": [
+        1.8,
+        1.8
+      ],
+      "median_srgb": "#A79A7C",
+      "saturation": 0.74,
+      "usage": "干地形和河岸沙",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "dense_sand",
+        "title": "Dense Sand",
+        "page": "https://polyhaven.com/a/dense_sand",
+        "authors": {
+          "Dimitrios Savva": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          1.8,
+          1.8
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dense_sand/dense_sand_diff_2k.png",
+            "md5": "c6a184966105acfc3ceb03229c296e1c"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dense_sand/dense_sand_nor_gl_2k.png",
+            "md5": "0e307f5b3cb050b6e3c6b13c0e7435a7"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/dense_sand/dense_sand_arm_2k.png",
+            "md5": "3c478b4caca4187eab9c14304f1eb685"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_snow",
+      "name": "松雪",
+      "repeat_tiles": [
+        2.0,
+        2.0
+      ],
+      "median_srgb": "#C5C9CC",
+      "saturation": 0.6,
+      "usage": "冬季地表，保留粉雪纹理",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "snow_02",
+        "title": "Snow 02",
+        "page": "https://polyhaven.com/a/snow_02",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.0,
+          2.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/snow_02/snow_02_diff_2k.png",
+            "md5": "b2b84ea0435f960b3f5d69274e1a675c"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/snow_02/snow_02_nor_gl_2k.png",
+            "md5": "3c07c791818404722c924b951c5eb841"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/snow_02/snow_02_arm_2k.png",
+            "md5": "af774e79a8714c40f63140514b706f0d"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_cliff",
+      "name": "层状悬崖",
+      "repeat_tiles": [
+        1.83,
+        1.83
+      ],
+      "median_srgb": "#8E7C70",
+      "saturation": 0.64,
+      "usage": "垂直层理和大块岩壁",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "cliff_side",
+        "title": "Cliff Side",
+        "page": "https://polyhaven.com/a/cliff_side",
+        "authors": {
+          "James Ray Cock": "Photography",
+          "Jenelle van Heerden": "Processing",
+          "Dario Barresi": "Photography"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          1.83,
+          1.83
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/cliff_side/cliff_side_diff_2k.png",
+            "md5": "aca3811631102929002dcdbfcd1db997"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/cliff_side/cliff_side_nor_gl_2k.png",
+            "md5": "aa0ef88ce6aa5c31e0f32d3c2ae72675"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/cliff_side/cliff_side_arm_2k.png",
+            "md5": "be600ff397ca8c413fdbc63bdda63585"
+          }
+        }
+      }
+    },
+    {
+      "id": "terrain_forest_floor",
+      "name": "林地腐殖层",
+      "repeat_tiles": [
+        2.14,
+        2.14
+      ],
+      "median_srgb": "#82715B",
+      "saturation": 0.69,
+      "usage": "林缘枯叶、树根和石块接地过渡",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "forest_floor",
+        "title": "Forest Floor",
+        "page": "https://polyhaven.com/a/forest_floor",
+        "authors": {
+          "eye-candy.xyz": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          2.14,
+          2.14
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_floor/forest_floor_diff_2k.png",
+            "md5": "ea908c7f5af9a73708c5fbac2087da50"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_floor/forest_floor_nor_gl_2k.png",
+            "md5": "b459fac402021286c10cb98b0f708e2c"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/forest_floor/forest_floor_arm_2k.png",
+            "md5": "49c6f76ded9b52566ed220dfc76a284c"
+          }
+        }
+      }
+    },
+    {
+      "id": "overlay_moss",
+      "name": "苔藓叠加",
+      "repeat_tiles": [
+        3.0,
+        3.0
+      ],
+      "median_srgb": "#6B7048",
+      "saturation": 0.83,
+      "usage": "以源图绿黄苔区提取覆盖率",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "mossy_rock",
+        "title": "Mossy Rock",
+        "page": "https://polyhaven.com/a/mossy_rock",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          3.0,
+          3.0
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/mossy_rock/mossy_rock_diff_2k.png",
+            "md5": "8df6ca9f9ca64ab7279c52618a5ebc04"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/mossy_rock/mossy_rock_nor_gl_2k.png",
+            "md5": "b5385cc9f6239f4720a43e0acbed6015"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/mossy_rock/mossy_rock_arm_2k.png",
+            "md5": "db6381c692b13fa1d36451f65a8ec21b"
+          }
+        }
+      }
+    },
+    {
+      "id": "overlay_grime",
+      "name": "泥垢叠加",
+      "repeat_tiles": [
+        1.3,
+        1.3
+      ],
+      "median_srgb": "#67574B",
+      "saturation": 0.62,
+      "usage": "以源图明暗和粗糙度提取泥水斑",
+      "source": {
+        "provider": "Poly Haven",
+        "id": "brown_mud_03",
+        "title": "Brown Mud 03",
+        "page": "https://polyhaven.com/a/brown_mud_03",
+        "authors": {
+          "Rob Tuytel": "All"
+        },
+        "license": "CC0-1.0",
+        "method": "实拍 PBR",
+        "size_m": [
+          1.3,
+          1.3
+        ],
+        "files": {
+          "basecolor": {
+            "name": "basecolor.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/brown_mud_03/brown_mud_03_diff_2k.png",
+            "md5": "17715ddf1687eb647dc7e539c2aa10d4"
+          },
+          "normal": {
+            "name": "normal.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/brown_mud_03/brown_mud_03_nor_gl_2k.png",
+            "md5": "1a8a551a6244ce20491aa0f32b1a1023"
+          },
+          "orm": {
+            "name": "orm.png",
+            "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/brown_mud_03/brown_mud_03_arm_2k.png",
+            "md5": "b57f48605002ab3b48c2562fb172b24e"
+          }
+        }
+      }
+    }
+  ]
+}
