@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "empire-native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Native Blackwood Pass battlefield replay for Project Empire"
+
+[dependencies]
+anyhow = "1"
+bytemuck = { version = "1", features = ["derive"] }
+clap = { version = "4.5", features = ["derive"] }
+glam = { version = "0.29", features = ["bytemuck"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+pollster = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wgpu = "24"
+winit = "0.30"

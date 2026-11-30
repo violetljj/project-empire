@@ -214,6 +214,40 @@ pnpm assets:audit                                            # <0.5s 体积预�
 
 ---
 
+### E. Windows 原生黑林隘道回放
+
+在仓库根目录使用 PowerShell。开发环境需要 Rust stable MSVC、Windows SDK、Node.js 24、仓库的 pnpm 依赖和带 Pillow 的 Python。历史地表离线烘焙使用 Chromium。发行目录内的 EXE 只需配套的 `scene/`。
+
+```powershell
+# 从历史提交 7ff0871 恢复 3v3 回放，校验第 7180 tick，构建 Windows x64 发行目录
+./empire-native/package.ps1 -RebuildScene -Zip
+& ./empire-native/dist/Blackwood-Windows-x64/empire-native.exe
+
+# 用相同输入构建轻量 Three.js / 原生渲染对照，测三个往返镜头
+node empire-native/import/pack.mjs empire-native/local/history empire-native/local/history-scene
+node empire-native/bench/build-replay-reference.mjs
+node empire-native/bench/measure-reference.mjs three-replay 3
+./empire-native/measure.ps1
+
+# 重建历史完整游戏，抓取原版同机位与应用帧间隔
+node empire-native/bench/build-reference.mjs
+node empire-native/bench/measure-reference.mjs old-game 3
+
+# 用发行画质交替测两个后端，每个测三轮
+./empire-native/measure.ps1 -SceneDirectory empire-native/local/history-terrain-scene -Label release
+$runs = 'empire-native/local/comparison'
+
+# 分别抓取每秒 12 张的定点画面，合成八秒分屏视频及离线报告
+node empire-native/bench/measure-reference.mjs old-game 1 film
+& ./empire-native/dist/Blackwood-Windows-x64/empire-native.exe --backend dx12 --film "$runs/native-film"
+python empire-native/qa/pair_film.py --reference "$runs/old-game/film" --native "$runs/native-film" --out empire-native/local/report/film
+python empire-native/qa/dashboard.py --old-game "$runs/old-game" --three-replay "$runs/three-replay" --dx12 "$runs/native-dx12" --vulkan "$runs/native-vulkan" --extra "发行 DX12=$runs/release-dx12" --extra "发行 Vulkan=$runs/release-vulkan" --out empire-native/local/report --archive
+```
+
+默认回放第 7180 tick 起的八秒。空格暂停，鼠标拖动平移，滚轮缩放，R 复位。正式采样锁定 1913×1005，与截图读回分时运行。实机对照资料写入 `empire-native/local/comparison/`。同输入 Three.js 回放用于鉴别渲染差异，历史完整游戏另计 Worker、HUD、后处理和场景细节的成本。重新采样时给原生测量传新的 `-Label`。
+
+首次实测使用 RTX 5060 Laptop、240 Hz、1913×1005。每端三轮，每轮 8 秒。按三轮中位数计，历史完整游戏为 70.23 FPS、应用帧间隔 P99 为 25.10 ms，发行版 DX12 为 239.52 FPS / 5.07 ms，Vulkan 为 237.79 FPS / 6.76 ms。完整游戏累计 3 次超过 50 ms，两种发行后端各 0 次。冻结模型并使用相同简化地表后，Three.js 为 238.13 FPS / 4.40 ms，原生 DX12 为 240.00 FPS / 5.09 ms。当前 EXE 播放采样轨迹，实时模拟仍由历史完整游戏运行。
+
 ## 3. 推荐标准工作流（AI 与人通用）
 
 1. **改仿真/玩法逻辑**：

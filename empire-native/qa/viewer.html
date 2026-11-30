@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>黑林隘道 · 原生战场回放对照</title>
+<style>
+:root { color-scheme:dark; --bg:#151916; --panel:#1f2621; --line:#3c473d; --muted:#bdc7b9; --ink:#f3f3e7; --gold:#edc576; }
+* { box-sizing:border-box }
+body { background:var(--bg); color:var(--ink); margin:0; font:16px/1.6 "Segoe UI","Microsoft YaHei",sans-serif }
+main { max-width:1260px; margin:auto; padding:42px clamp(16px,4vw,52px) 65px }
+h1,h2 { margin:0 0 .35em; letter-spacing:.02em }
+h1 { font-size:clamp(26px,4vw,42px); font-family:Georgia,"Microsoft YaHei",serif; font-weight:600 }
+h2 { font-size:22px; margin-top:1.75em }
+a { color:var(--gold); text-underline-offset:3px }
+p { margin:.45em 0 }
+.sub, .caption, small { color:var(--muted) }
+small { display:block; overflow-wrap:anywhere; font-size:.83em }
+.toolbar { display:flex; gap:10px 24px; align-items:center; flex-wrap:wrap; margin:12px 0 }
+label { display:inline-flex; gap:7px; align-items:center }
+select { font:inherit; color:var(--ink); border:1px solid var(--line); background:var(--panel); padding:3px 7px; border-radius:4px }
+input { accent-color:var(--gold) }
+.frame { border:1px solid var(--line); background:#080a08; position:relative; overflow:hidden; --split:50%; cursor:ew-resize; touch-action:pan-y }
+.frame img { display:block; width:100%; height:auto; user-select:none; pointer-events:none }
+.frame .front { position:absolute; inset:0; clip-path:inset(0 calc(100% - var(--split)) 0 0) }
+.splitline { position:absolute; top:0; bottom:0; left:var(--split); border-left:2px solid #faf8e9; box-shadow:0 0 4px #141714 }
+.range { flex:1; min-width:140px; max-width:360px }
+.scroll { overflow:auto; border:1px solid var(--line); border-radius:4px }
+table { min-width:670px; width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; white-space:nowrap }
+th,td { padding:8px 12px; text-align:right; border-bottom:1px solid var(--line) }
+th { font-size:.85em; font-weight:550; background:var(--panel); color:var(--muted) }
+th:first-child,td:first-child { text-align:left }
+tbody tr:last-child td { border:0 }
+canvas { display:block; width:100%; height:245px; background:var(--panel); border:1px solid var(--line); border-radius:4px }
+.legend { display:flex; flex-wrap:wrap; gap:10px 20px; margin:10px 0 7px }
+.legend label { font-size:.9rem }
+.swatch { width:14px; height:4px; display:inline-block }
+.caption { font-size:.9rem; font-variant-numeric:tabular-nums }
+.film img,.film video { display:block; width:100%; background:#090b09; border:1px solid var(--line) }
+details { border-top:1px solid var(--line); padding:12px 0 }
+summary { cursor:pointer; font-weight:600 }
+details ul { padding-left:20px }
+.notes li { margin:.4em 0 }
+code { overflow-wrap:anywhere; font-size:.9rem }
+@media(max-width:640px) { main { padding-top:22px } th,td { padding:6px 9px } canvas { height:200px } }
+</style>
+</head>
+<body>
+<main>
+<header><h1>黑林隘道 · 原生战场回放对照</h1><p class="sub">@@IDENTITY@@</p></header>
+<section aria-labelledby="visual-title">
+<h2 id="visual-title">同镜头画面</h2>
+<div class="toolbar">
+<label>左侧 <select id="left"></select></label>
+<label>右侧 <select id="right"></select></label>
+<label>机位 <select id="pose"><option value="near">0 秒 · 起点</option><option value="far">4 秒 · 折返点</option></select></label>
+</div>
+<div id="stage" class="frame">
+  <img id="right-img" alt="右侧实现的截图" draggable="false">
+  <img id="left-img" class="front" alt="左侧实现的截图" draggable="false">
+  <i class="splitline" aria-hidden="true"></i>
+</div>
+<div class="toolbar">
+<label for="split">分隔位置</label><input id="split" class="range" type="range" min="0" max="100" step=".1" value="50">
+<a id="left-link" href="">左侧原图</a><a id="right-link" href="">右侧原图</a>
+<a href="blackwood-near-comparison.jpg">起点并排图</a>
+</div>
+<p id="image-reading" class="caption" aria-live="polite"></p>
+</section>
+@@FILM@@
+<section aria-labelledby="numbers-title">
+<h2 id="numbers-title">帧率与拖镜长帧</h2>
+<div class="scroll"><table><thead><tr><th>实现</th><th>轮数</th><th>FPS</th><th>P50 ms</th><th>P95 ms</th><th>P99 ms</th><th>最慢帧 ms</th><th>&gt;33.3 ms 帧数</th><th>&gt;50 ms 帧数</th></tr></thead><tbody>@@SUMMARY@@</tbody></table></div>
+<div class="toolbar"><label>采样轮次 <select id="round"></select></label><span class="caption">纵轴为相邻应用帧之间的毫秒数</span></div>
+<div class="legend" id="legend" aria-label="曲线显示开关"></div>
+<canvas id="plot" role="img" aria-label="拖镜各时刻的逐帧帧间隔"></canvas>
+<p id="plot-reading" class="caption" aria-live="polite">移动指针查看镜头时刻对应的帧间隔。</p>
+</section>
+<section><h2>测量条件</h2><ul class="notes">@@SCOPE@@@@NOTES@@</ul></section>
+<details><summary>逐轮原始帧数据</summary>
+<div class="scroll"><table><thead><tr><th>实现</th><th>轮次</th><th>间隔数</th><th>时长 s</th><th>P99 ms</th><th>CPU P99 ms</th><th>&gt;33.3 ms 帧数</th><th>&gt;50 ms 帧数</th><th>数据</th></tr></thead><tbody>@@RAW@@</tbody></table></div>
+<p class="caption">战局输入 SHA-256 <code>@@FIXTURE@@</code></p>
+<a href="comparison.json">汇总 JSON 与原图 SHA-256</a>
+</details>
+</main>
+<script id="data" type="application/json">@@DATA@@</script>
+<script>
+"use strict";
+const {groups, diffs, featured} = JSON.parse(document.getElementById("data").textContent);
+const byKey = new Map(groups.map(g => [g.key, g]));
+const el = id => document.getElementById(id);
+const colors = ["#e7b46b", "#8cceda", "#97db94", "#d39bd5", "#9ea4ee", "#ffc9af"];
+const active = new Set(groups.map(g => g.key));
+for (const group of groups) {
+  el("left").add(new Option(group.title, group.key));
+  el("right").add(new Option(group.title, group.key));
+}
+el("left").value = groups[0].key;
+el("right").value = featured;
+function images() {
+  const left = byKey.get(el("left").value);
+  const right = byKey.get(el("right").value);
+  const pose = el("pose").value;
+  for (const [side, group] of [["left", left], ["right", right]]) {
+    const file = group.pictures[pose];
+    el(side + "-img").src = file;
+    el(side + "-link").href = file;
+  }
+  const d = diffs[[pose, left.key, right.key].join(":")] ||
+    diffs[[pose, right.key, left.key].join(":")] || {mae:0, over12:0};
+  el("image-reading").textContent = "原分辨率 RGB 平均绝对误差 " + d.mae.toFixed(2) +
+    " / 255，任一通道相差超过 12 的像素占 " + d.over12.toFixed(2) + "%。";
+}
+for (const id of ["left", "right", "pose"]) el(id).addEventListener("change", images);
+images();
+function split(value) {
+  el("split").value = value;
+  el("stage").style.setProperty("--split", el("split").value + "%");
+}
+el("split").addEventListener("input", e => split(e.target.value));
+function drag(e) {
+  const rect = el("stage").getBoundingClientRect();
+  split(100 * (e.clientX - rect.left) / rect.width);
+}
+el("stage").addEventListener("pointerdown", e => { el("stage").setPointerCapture(e.pointerId); drag(e); });
+el("stage").addEventListener("pointermove", e => { if (el("stage").hasPointerCapture(e.pointerId)) drag(e); });
+const maxRounds = Math.max(...groups.map(g => g.rounds.length));
+for (let n=0; n<maxRounds; n++) el("round").add(new Option(String(n + 1), String(n)));
+let hover = null;
+function chart() {
+  const canvas = el("plot"), scale = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  const c = canvas.getContext("2d");
+  c.scale(scale, scale);
+  const l = 40, r = w - 14, t = 18, b = h - 26;
+  const round = Number(el("round").value);
+  const series = groups.map((group, index) => ({
+    group, color:colors[index % colors.length], data:group.rounds[round]?.timeline || [],
+  })).filter(s => active.has(s.group.key) && s.data.length);
+  const xMax = Math.max(8, ...series.map(s => s.data.reduce((max, v) => Math.max(max, v[0]), 0)));
+  const peak = Math.max(50, ...series.map(s => s.data.reduce((max, v) => Math.max(max, v[1]), 0)));
+  const yMax = Math.ceil(peak / 25) * 25;
+  const x = v => l + (r - l) * v / xMax;
+  const y = v => b - (b - t) * v / yMax;
+  c.font = "11px Segoe UI, sans-serif";
+  c.strokeStyle = "#3c473d";
+  c.fillStyle = "#bdc7b9";
+  for (const label of Array.from(new Set([0,16.7,33.3,50,yMax]))) {
+    c.beginPath(); c.moveTo(l,y(label)); c.lineTo(r,y(label)); c.stroke();
+    c.fillText(String(label), 4, y(label) + 4);
+  }
+  for (let sec=0; sec<=xMax; sec+=1) c.fillText(sec+"s", x(sec)-5, h-5);
+  for (const s of series) {
+    c.beginPath(); c.strokeStyle = s.color; c.lineWidth = 1;
+    s.data.forEach(([sec, ms], index) => index ? c.lineTo(x(sec),y(ms)) : c.moveTo(x(sec),y(ms)));
+    c.stroke();
+  }
+  if (hover !== null && series.length) {
+    const sec = Math.max(0,Math.min(1,(hover-l)/(r-l)))*xMax;
+    c.beginPath(); c.strokeStyle="#f3f3e7"; c.moveTo(x(sec),t); c.lineTo(x(sec),b); c.stroke();
+    const readings = series.map(s => {
+      const nearest = s.data.reduce((best, v) => Math.abs(v[0]-sec)<Math.abs(best[0]-sec) ? v : best);
+      return s.group.title + " " + nearest[1].toFixed(1) + " ms";
+    });
+    el("plot-reading").textContent = sec.toFixed(2) + " 秒 · " + readings.join("　");
+  }
+}
+groups.forEach((g, i) => {
+  const label = document.createElement("label"), toggle = document.createElement("input");
+  toggle.type = "checkbox"; toggle.checked = true;
+  const swatch = document.createElement("span");
+  swatch.className = "swatch"; swatch.style.background = colors[i % colors.length];
+  label.append(toggle, swatch, g.title); el("legend").append(label);
+  toggle.addEventListener("change", () => { if(toggle.checked) active.add(g.key); else active.delete(g.key); chart(); });
+});
+el("round").addEventListener("change", chart);
+el("plot").addEventListener("pointermove", e => {hover=e.clientX-el("plot").getBoundingClientRect().left; chart();});
+el("plot").addEventListener("pointerleave", () => {hover=null; el("plot-reading").textContent="移动指针查看镜头时刻对应的帧间隔。"; chart();});
+new ResizeObserver(chart).observe(el("plot"));
+chart();
+</script>
+</body>
+</html>
