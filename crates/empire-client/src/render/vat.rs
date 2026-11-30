@@ -21,6 +21,7 @@ pub const ATTRIBUTE_VAT_ID: MeshVertexAttribute = MeshVertexAttribute::new("Vert
 
 const VAT_SHADER: &str = "embedded://empire_client/render/vat.wesl";
 const VAT_PREPASS_SHADER: &str = "embedded://empire_client/render/vat_prepass.wesl";
+const RIM_SHADER: &str = "embedded://empire_client/render/rim.wesl";
 const MAX_CLIPS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
@@ -51,6 +52,9 @@ impl MaterialExtension for VatExtension {
     }
     fn prepass_vertex_shader() -> ShaderRef {
         VAT_PREPASS_SHADER.into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        RIM_SHADER.into()
     }
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
@@ -136,6 +140,7 @@ impl Plugin for VatPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "vat.wesl");
         embedded_asset!(app, "vat_prepass.wesl");
+        embedded_asset!(app, "rim.wesl");
         // Animation time is read from Bevy's globals in the shaders. Never write it into the material:
         // a modified material re-specializes every mesh using it (~5 us per unit per frame at 2000 units).
         app.add_plugins(MaterialPlugin::<VatMaterial>::default());

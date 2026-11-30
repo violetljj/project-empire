@@ -9,9 +9,9 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{CascadeShadowConfigBuilder, FogVolume, GlobalAmbientLight, VolumetricFog, VolumetricLight};
 use bevy::pbr::{ContactShadows, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
-use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::post_process::effect_stack::Vignette;
 use bevy::prelude::*;
+use super::tilt_shift::TiltShift;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection, Msaa};
 
 /// Camera sits on the 45° diagonal, as in the browser client.
@@ -131,7 +131,6 @@ fn stage(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let l = look(preset.0);
-    let focus = CAMERA_OFFSET.length();
     commands.spawn((
         (
             Camera3d::default(),
@@ -151,15 +150,8 @@ fn stage(
         l.grading.clone(),
         Bloom { intensity: l.bloom, ..Bloom::NATURAL },
         Vignette { intensity: l.vignette, ..default() },
-        // On a tilted orthographic view, depth runs top-to-bottom across the screen, so a depth-of-field
-        // focused on the look-at point blurs only the upper and lower edges: the tilt-shift miniature.
-        DepthOfField {
-            mode: DepthOfFieldMode::Gaussian,
-            focal_distance: focus,
-            aperture_f_stops: 0.9,
-            max_circle_of_confusion_diameter: 10.0,
-            ..default()
-        },
+        // Depth of field does nothing under an orthographic camera; the miniature look is screen-space.
+        TiltShift::default(),
         // No distance fog: under an orthographic RTS camera every point is about the same distance away,
         // so distance fog becomes a flat veil over the whole frame. Depth comes from the low mist volume,
         // light and the depth of field instead.
@@ -187,14 +179,17 @@ fn stage(
         },
         Transform::from_xyz(0.0, 3.0, 0.0).with_scale(Vec3::new(150.0, 6.0, 150.0)),
     ));
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(240.0, 240.0))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: l.ground,
-            perceptual_roughness: l.ground_roughness,
-            ..default()
-        })),
-    ));
+    // Golden hour stands on the scanned terrain (`terrain.rs`); winter keeps a plain snow plane for now.
+    if preset.0 == Preset::WinterNight {
+        commands.spawn((
+            Mesh3d(meshes.add(Plane3d::default().mesh().size(240.0, 240.0))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: l.ground,
+                perceptual_roughness: l.ground_roughness,
+                ..default()
+            })),
+        ));
+    }
     if l.practicals {
         // Windows and doors of the two towns, and a fire between them.
         let warm = Color::srgb(1.0, 0.62, 0.30);

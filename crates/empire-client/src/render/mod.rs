@@ -6,13 +6,15 @@ use bevy::prelude::*;
 
 mod diagnostics;
 mod lab;
-mod look;
+pub mod look;
+pub mod terrain;
+pub mod tilt_shift;
 pub mod vat;
 
 pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((vat::VatPlugin, look::LookPlugin, lab::LabPlugin, diagnostics::DiagnosticsPlugin));
+        app.add_plugins((vat::VatPlugin, tilt_shift::TiltShiftPlugin, look::LookPlugin, terrain::TerrainPlugin, lab::LabPlugin, diagnostics::DiagnosticsPlugin));
     }
 }
