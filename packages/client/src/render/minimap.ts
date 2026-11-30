@@ -184,6 +184,12 @@ export class MinimapRenderer {
       } else this.onJumpTile(Math.max(0, Math.min(map.width, x)), Math.max(0, Math.min(map.height, y)));
     };
     const options = { signal: this.listeners.signal };
+    for (const layer of [canvas, this.terrain.canvas, this.paper.canvas, this.backdrop.canvas, this.chart.canvas]) {
+      layer.addEventListener('contextrestored', () => {
+        if (layer === this.terrain.canvas) this.lastFog.fill(255);
+        this.fullRepaint = true;
+      }, options);
+    }
     canvas.addEventListener('contextmenu', event => event.preventDefault(), options);
     canvas.addEventListener('pointerdown', (event) => {
       if (event.button === 2) {

@@ -282,13 +282,14 @@ export class BuildingFoundations {
     this.sediment.release(fog);
   }
 
-  place(e: EntityRenderState, root: THREE.Group, model: THREE.Group, marks: THREE.Group, terrain: TerrainRig, rule?: PlacementRule) {
+  place(e: EntityRenderState, root: THREE.Group, model: THREE.Group, marks: THREE.Group, terrain: TerrainRig,
+    rule?: PlacementRule, placementFacing = e.facingMilliDeg) {
     const width = e.footprintTilesX ?? 2, depth = e.footprintTilesY ?? 2;
     const { x, z } = root.position;
     const coastal = rule === 'coastal';
     const field = e.defId === 'farm' || e.defId === 'field_stakes';
     const wall = e.defId.endsWith('_wall'), gate = e.defId.endsWith('_gate');
-    const yaw = width === depth ? e.facingMilliDeg : THREE.MathUtils.radToDeg(model.rotation.y)*1000;
+    const yaw = width === depth ? placementFacing : THREE.MathUtils.radToDeg(model.rotation.y)*1000;
     const base: BuildingBase = { x, z, halfX: width/2, halfZ: depth/2, blend: !coastal && !field,
       yardStyle: townYardStyle(e.defId, yaw), groundScorch: 0 };
     buildingBases.set(root, base);
@@ -300,10 +301,9 @@ export class BuildingFoundations {
       return { group: model, base };
     }
 
-    // Quarter-turn actors settle to their commanded heading in LivingMotion.sync.
-    // Measure them in that pose while preserving oblique authored transforms and gate assembly.
+    // Measure the placed pose while preserving oblique transforms and gate assembly.
     if (!gate && (width === depth || wall) && Math.abs(Math.sin(2*model.rotation.y)) < 1e-6)
-      model.rotation.y = THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
+      model.rotation.y = THREE.MathUtils.degToRad(placementFacing / 1000);
     const outline = this.measureFoot(model,base,root.position.y);
     let low = Infinity, high = -Infinity;
     const sample = (px: number, pz: number) => {

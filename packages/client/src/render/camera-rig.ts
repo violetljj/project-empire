@@ -8,6 +8,7 @@ const DEFAULT_PITCH = Math.atan2(30, Math.hypot(28, 28));
 const MIN_PITCH = 0.42; // ~24 deg cinematic low battle angle
 const MAX_PITCH = 1.08; // ~62 deg high tactical overview
 const SHOWCASE_SPEED = .065;
+const CAMERA_INPUT_SETTLE_MS = 100;
 const MAX_ZOOM = 24; // Frustum height in tiles. Keep the same tactical scale on large maps.
 
 /**
@@ -40,6 +41,7 @@ export class IsometricCameraRig {
   private readonly orbitDistance: number;
   private showcasePitch: number | null = null;
   private readonly keysPressed = new Set<string>();
+  private manualMotionUntil = 0;
   private aspect = 16 / 9;
 
   // At maximum zoom-out the near edge can hold a highland tower. Centre the depth budget
@@ -89,7 +91,8 @@ export class IsometricCameraRig {
   }
 
   orbitByScreenDelta(dxPx: number, dyPx: number): void {
-    if (this.showcasePitch !== null) return;
+    if (this.showcasePitch !== null || (!dxPx && !dyPx)) return;
+    this.markManualMotion();
     this.azimuth -= dxPx * 0.0065;
     this.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, this.pitch + dyPx * 0.0045));
     this.updateViewOffset();
@@ -137,7 +140,8 @@ export class IsometricCameraRig {
   }
 
   panByScreenDelta(dxPx: number, dyPx: number, viewportHeightPx: number): void {
-    if (this.showcasePitch !== null) return;
+    if (this.showcasePitch !== null || (!dxPx && !dyPx)) return;
+    this.markManualMotion();
     const worldPerPx = this.frustumHeight / Math.max(1, viewportHeightPx) * (getGamePreferences().panSpeed / 100);
     const cosA = Math.cos(this.azimuth);
     const sinA = Math.sin(this.azimuth);
@@ -154,6 +158,10 @@ export class IsometricCameraRig {
     this.clampTarget();
     this.syncCameraTransform();
   }
+
+  hasRecentManualMotion(now: number): boolean { return now < this.manualMotionUntil; }
+
+  private markManualMotion(): void { this.manualMotionUntil = performance.now() + CAMERA_INPUT_SETTLE_MS; }
 
   setKey(code: string, down: boolean): void {
     if (down && (code.startsWith('Arrow') || (getPanKeys() === 'wasd' && ['KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(code)))) this.keysPressed.add(code);
@@ -179,6 +187,7 @@ export class IsometricCameraRig {
     if (this.keysPressed.has('ArrowDown') || (wasd && this.keysPressed.has('KeyS'))) sy += 1;
 
     if (sx !== 0 || sy !== 0) {
+      this.markManualMotion();
       const speed = this.frustumHeight * 1.15 * dtSec * (getGamePreferences().panSpeed / 100);
       const cosA = Math.cos(this.azimuth);
       const sinA = Math.sin(this.azimuth);

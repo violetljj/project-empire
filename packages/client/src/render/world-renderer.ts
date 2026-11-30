@@ -60,6 +60,7 @@ import { EntityFrame, RigidUnitBatchViews } from './entity-frame.js';
 import { syncWoodland } from './woodland-visuals.js';
 import { SeasonVisuals } from './season-visuals.js';
 import { TurretVisuals } from './turret-visuals.js';
+import { BuildingPlacementFacing } from './building-placement-facing.js';
 import { CombatJuice } from './combat-juice.js';
 import { FormationPreview } from './formation-preview.js';
 import { WallTopArchers } from './wall-top-archers.js';
@@ -138,6 +139,7 @@ export class WorldRenderer {
   private viewerPlayerId = -1;
   private viewerChanged = true;
   private readonly foundations = new BuildingFoundations();
+  private readonly buildingFacing: BuildingPlacementFacing;
   private readonly buildGhost: BuildingGhost;
   private readonly gateGhost: GatePlacementGhost;
   private readonly economy: LivingEconomyWorld;
@@ -171,6 +173,7 @@ export class WorldRenderer {
 
   constructor(canvas: HTMLCanvasElement, private readonly map: MapDocument,
     private readonly assets: AssetManager, private readonly registry: ContentRegistry) {
+    this.buildingFacing = new BuildingPlacementFacing(map.placements, registry.entities);
     // Default-framebuffer samples cannot change after context creation. Low draws here
     // directly; profiles requesting AA resolve the HDR beauty target or use display FXAA.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -578,6 +581,8 @@ export class WorldRenderer {
     const originalChild = model.children[0];
     this.variety.apply(entity, model, def);
     const w = entity.footprintTilesX ?? 1, h = entity.footprintTilesY ?? 1;
+    const placementFacing = this.buildingFacing.get(entity, def);
+    if (placementFacing !== undefined) model.rotation.y = THREE.MathUtils.degToRad(placementFacing / 1000);
     prepareGateModel(entity.defId, model, w, h);
     if (def?.footprint.isGate) {
       model.rotation.y = w === h ? this.buildGhost.gateYaw(Math.floor(wx - w / 2), Math.floor(wz - h / 2), w, h, entity.ownerId)
@@ -619,7 +624,9 @@ export class WorldRenderer {
     const cullRadius = Math.max(ringRadius, Math.hypot(Math.max(-modelBounds.min.x, modelBounds.max.x),
       Math.max(-modelBounds.min.z, modelBounds.max.z)));
     const placement = def?.footprint.placementRule;
-    const foundation = entity.kind === 'building' ? this.foundations.place(entity, root, model, groundMarks, this.terrain, placement) : undefined;
+    const foundation = entity.kind === 'building'
+      ? this.foundations.place(entity, root, model, groundMarks, this.terrain, placement, placementFacing)
+      : undefined;
     const fog = this.sceneryFog.track(foundation?.group ?? model, -1);
     root.fog = fog;
     if (foundation && placement !== 'coastal') this.foundations.blend(fog, foundation.base, root.position.y, this.terrain);
@@ -717,8 +724,8 @@ export class WorldRenderer {
     if (isCurrent()) this.renderFrame(0);
   }
 
-  renderFrame(dtSec: number, timings?: WorldFrameTimings): void {
-    if (this.warming) return;
+  renderFrame(dtSec: number, timings?: WorldFrameTimings): boolean {
+    if (this.warming) return false;
     const frameStart = performance.now();
     const realDt = this.lastFrameStart === undefined ? 0 : (frameStart - this.lastFrameStart) / 1000;
     this.lastFrameStart = frameStart;
@@ -731,7 +738,7 @@ export class WorldRenderer {
     const cachedStart = timings && this.budget.modalOpen ? performance.now() : 0;
     if (this.post.presentCached(this.budget.modalOpen)) {
       if (timings) timings.webGlMs += performance.now() - cachedStart;
-      return;
+      return true;
     }
     const info = this.renderer.info;
     info.reset?.();
@@ -749,6 +756,8 @@ export class WorldRenderer {
     if (this.fogGrid) this.naturalGround.update(this.fogGrid, this.budget.frustum, viewChanged);
     if (this.buildGhost.group.visible) this.buildGhost.frame(performance.now() * .001);
     const added = this.deferred.drain(this.assets, this.syncEntity, this.prepareStream);
+    // Speculative shader and texture work can consume a full frame during a camera drag.
+    const hasBackgroundBudget = !this.cameraRig.hasRecentManualMotion(frameStart);
     const cull = added || viewChanged || qualityChanged || this.visibilityDirty;
     this.visibilityDirty = false;
     this.seasons?.frame(frameDt, this.cameraRig);
@@ -799,8 +808,11 @@ export class WorldRenderer {
     const deadline = this.budget.uploadDeadline(this.cameraRig.target, frameStart, Math.max(realDt, dtSec));
     const streamPending = this.assets.flushStreamTexture?.(this.renderer,
       added ? 0 : Math.min(frameStart + 12, performance.now() + 1.4));
-    if (!added && !streamPending && deadline > performance.now()) this.assets.warmupTextures(this.renderer, 1, deadline);
+    if (!added && !streamPending && hasBackgroundBudget && deadline > performance.now()) {
+      this.assets.warmupTextures(this.renderer, 1, deadline);
+    }
     if (!document.hidden && !this.budget.modalOpen && info.render) recordPresentedFrame(realDt * 1000, info.render.calls, info.render.triangles);
+    return true;
   }
 
   private readonly drawBattlefield = () => this.post.render();
