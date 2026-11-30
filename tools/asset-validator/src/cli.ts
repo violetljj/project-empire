@@ -1,7 +1,8 @@
+import { execFile } from 'node:child_process';
 import fs, { type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 import {
   ASSET_TRI_BUDGETS,
   AssetManifestSchema,
@@ -183,6 +184,14 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+async function validateDesktopModels(models: ModelAssetEntry[]): Promise<void> {
+  if (!models.length) return;
+  const files = models.map(model => model.url.slice('/assets/'.length)).join(',');
+  const args = ['--import', 'tsx', 'tools/desktop-assets/src/convert.ts', '--validate', '--files', files];
+  const { stdout } = await promisify(execFile)(process.execPath, args, { cwd: REPO_ROOT, windowsHide: true });
+  process.stdout.write(stdout);
+}
+
 export async function runValidator(argv: string[], publicDir = PUBLIC_DIR): Promise<number> {
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
@@ -206,6 +215,7 @@ export async function runValidator(argv: string[], publicDir = PUBLIC_DIR): Prom
       console.error(`[asset-validator] FAILED: ${failures}/${models.length} asset(s) violated contract (${elapsed()} ms).`);
       return 1;
     }
+    if (path.resolve(publicDir) === PUBLIC_DIR) await validateDesktopModels(models);
     console.log(`[asset-validator] ALL ASSETS PASSED CONTRACT CHECKS. ${models.length}/${models.length} (${elapsed()} ms).`);
     return 0;
   } catch (error) {
