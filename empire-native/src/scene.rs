@@ -5,6 +5,13 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
+#[path = "scene/live.rs"]
+mod live;
+#[path = "scene/terrain.rs"]
+mod terrain;
+pub use live::LiveSnapshot;
+use terrain::{HeightGrid, Heights};
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Vertex {
@@ -51,7 +58,7 @@ pub struct Material {
     pub emissive_texture: Option<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Draw {
     pub first_index: u32,
     pub index_count: u32,
@@ -88,6 +95,7 @@ struct Clip {
 
 #[derive(Deserialize)]
 struct Manifest {
+    live: Option<live::Catalog>,
     selected_ground_ring: Option<GroundRing>,
     format: u32,
     name: String,
@@ -124,6 +132,8 @@ struct Manifest {
 
 #[derive(Clone, Copy, Deserialize)]
 pub struct GroundRing {
+    #[serde(rename = "entityId")]
+    entity_id: Option<u32>,
     pub center: [f32; 4],
     pub right: [f32; 4],
     pub forward: [f32; 4],
@@ -139,73 +149,8 @@ const IDENTITY: Matrix = [
     [0., 0., 0., 1.],
 ];
 
-struct Heights {
-    width: usize,
-    height: usize,
-    elevation: Vec<f32>,
-    grid: Option<HeightGrid>,
-}
-
-#[derive(Deserialize)]
-struct HeightGrid {
-    width: usize,
-    height: usize,
-    x0: f32,
-    z0: f32,
-    step: f32,
-    values: Vec<f32>,
-}
-
-impl Heights {
-    fn sample(&self, x: f32, z: f32) -> f32 {
-        self.interpolate(x, z, self.grid.as_ref())
-    }
-
-    fn interpolate(&self, x: f32, z: f32, mesh: Option<&HeightGrid>) -> f32 {
-        let (width, height, data, x, z, scale) = if let Some(g) = mesh {
-            (
-                g.width,
-                g.height,
-                &g.values,
-                (x - g.x0) / g.step,
-                (z - g.z0) / g.step,
-                1.,
-            )
-        } else {
-            (
-                self.width,
-                self.height,
-                &self.elevation,
-                x - 0.5,
-                z - 0.5,
-                0.75,
-            )
-        };
-        let tx = x.floor();
-        let tz = z.floor();
-        let fx = x - tx;
-        let fz = z - tz;
-        let tile = |dx: i32, dz: i32| {
-            let x = (tx as i32 + dx).clamp(0, width as i32 - 1) as usize;
-            let z = (tz as i32 + dz).clamp(0, height as i32 - 1) as usize;
-            data[z * width + x] * scale
-        };
-        if mesh.is_some() {
-            let (a, b, c, d) = (tile(0, 0), tile(1, 0), tile(0, 1), tile(1, 1));
-            // Same diagonal (b to c) as the historical triangulated terrain.
-            return if fx + fz <= 1. {
-                a + fx * (b - a) + fz * (c - a)
-            } else {
-                d + (fx - 1.) * (d - c) + (fz - 1.) * (d - b)
-            };
-        }
-        let lower = tile(0, 0) * (1. - fx) + tile(1, 0) * fx;
-        let upper = tile(0, 1) * (1. - fx) + tile(1, 1) * fx;
-        lower * (1. - fz) + upper * fz
-    }
-}
-
 pub struct Scene {
+    live: Option<live::World>,
     pub selected_ground_ring: Option<GroundRing>,
     pub asset_root: PathBuf,
     pub name: String,
@@ -249,6 +194,12 @@ fn read_array<T: Pod>(reader: &mut impl Read, count: usize) -> Result<Vec<T>> {
 
 impl Scene {
     pub fn load(dir: &Path) -> Result<Self> {
+        Self::load_mode(dir, false)
+    }
+    pub fn load_live(dir: &Path) -> Result<Self> {
+        Self::load_mode(dir, true)
+    }
+    fn load_mode(dir: &Path, live: bool) -> Result<Self> {
         let manifest = dir.join("scene.json");
         let raw: Manifest = serde_json::from_reader(BufReader::new(
             File::open(&manifest).with_context(|| format!("opening {}", manifest.display()))?,
@@ -257,6 +208,10 @@ impl Scene {
             raw.format == 1,
             "Unsupported native scene format {}",
             raw.format
+        );
+        ensure!(
+            live == raw.live.is_some(),
+            "Scene mode and packaged model catalog disagree"
         );
         ensure!(
             raw.width > 0
@@ -312,7 +267,15 @@ impl Scene {
                 "Invalid authored height lattice"
             );
         }
+        let heights_data = raw
+            .height_grid
+            .as_ref()
+            .map_or(raw.elevation.as_slice(), |g| &g.values);
         let heights = Heights {
+            range: [
+                heights_data.iter().copied().fold(0., f32::min),
+                heights_data.iter().copied().fold(0., f32::max),
+            ],
             width: raw.width,
             height: raw.height,
             elevation: raw.elevation,
@@ -355,6 +318,10 @@ impl Scene {
             raw.origin[1] + raw.excursion[1] * 0.5,
         ];
         let mut scene = Self {
+            live: raw
+                .live
+                .map(|catalog| live::World::new(catalog, raw.selected_ground_ring))
+                .transpose()?,
             selected_ground_ring: raw.selected_ground_ring,
             asset_root: dir.to_path_buf(),
             name: raw.name,
@@ -397,6 +364,20 @@ impl Scene {
     }
 
     pub fn sample(&mut self, seconds: f32) {
+        self.sample_frame(seconds, false);
+    }
+    pub fn sample_frame(&mut self, seconds: f32, capture: bool) {
+        if let Some(world) = &mut self.live {
+            world.sample(
+                &self.heights,
+                &self.clips,
+                &self.baked,
+                &mut self.instances,
+                &mut self.bones,
+                capture,
+            );
+            return;
+        }
         let step = seconds.rem_euclid(self.duration) / self.pose_interval;
         for &id in &self.moving {
             let actor = &self.actors[id];
@@ -414,20 +395,27 @@ impl Scene {
             }
             if let Some(index) = actor.clip {
                 let clip = &self.clips[index];
-                let frame = (seconds + actor.phase).rem_euclid(clip.duration) / clip.duration
-                    * clip.steps as f32;
-                let lower = (frame.floor() as usize).min(clip.steps - 1);
-                let t = frame - lower as f32;
-                let start = clip.first + lower * clip.joints;
-                for j in 0..clip.joints {
-                    let a = &self.baked[start + j];
-                    let b = &self.baked[start + j + clip.joints];
-                    let dest = &mut self.bones[instance.palette as usize + j];
-                    for c in 0..4 {
-                        for r in 0..4 {
-                            dest[c][r] = a[c][r] + (b[c][r] - a[c][r]) * t;
-                        }
-                    }
+                clip.sample(
+                    seconds + actor.phase,
+                    &self.baked,
+                    &mut self.bones[instance.palette as usize..],
+                );
+            }
+        }
+    }
+}
+
+impl Clip {
+    fn sample(&self, time: f32, baked: &[Matrix], bones: &mut [Matrix]) {
+        let frame = time.rem_euclid(self.duration) / self.duration * self.steps as f32;
+        let lower = (frame.floor() as usize).min(self.steps - 1);
+        let t = frame - lower as f32;
+        let start = self.first + lower * self.joints;
+        for (j, dest) in bones.iter_mut().take(self.joints).enumerate() {
+            let (a, b) = (&baked[start + j], &baked[start + j + self.joints]);
+            for c in 0..4 {
+                for r in 0..4 {
+                    dest[c][r] = a[c][r] + (b[c][r] - a[c][r]) * t;
                 }
             }
         }

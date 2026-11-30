@@ -4,6 +4,8 @@ mod camera;
 mod daylight;
 #[path = "render/fog.rs"]
 mod fog;
+#[path = "render/live.rs"]
+mod live;
 #[path = "render/materials.rs"]
 mod materials;
 #[path = "render/pipeline.rs"]
@@ -41,7 +43,8 @@ pub struct Renderer {
     depth: wgpu::TextureView,
     shaders: Pipelines,
     global_group: wgpu::BindGroup,
-    fog_layers: u32,
+    fog: fog::FogMap,
+    global_layout: wgpu::BindGroupLayout,
     mats: Materials,
     sun: SunShadow,
     uniform: wgpu::Buffer,
@@ -115,75 +118,18 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let fog = fog::FogMap::new(&device, &queue, &scene)?;
-        let global_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame"),
-            layout: &global_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: bones.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&fog.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&fog.sampler),
-                },
-            ],
-        });
-        // The directional light and swept draw bounds are fixed across the capture.
-        // Commands are reusable even when actor transforms and bone palettes change.
-        let mut bundle =
-            device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-                label: Some("shadow casters"),
-                color_formats: &[],
-                depth_stencil: Some(wgpu::RenderBundleDepthStencil {
-                    format: pipeline::DEPTH,
-                    depth_read_only: false,
-                    stencil_read_only: true,
-                }),
-                sample_count: 1,
-                multiview: None,
-            });
-        bundle.set_vertex_buffer(0, vertices.slice(..));
-        bundle.set_vertex_buffer(1, instances.slice(..));
-        bundle.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-        let (_, _, shadow_frustum) = camera::frame(&scene, 0., [0.; 2], 1., 1., fog.layers);
-        let (mut shadow_draws, mut shadow_triangles) = (0, 0);
-        let mut last = None;
-        for d in &scene.draws {
-            if !shadow_frustum.intersects(d.bounds_min, d.bounds_max) {
-                continue;
-            }
-            let mat = d.material as usize;
-            // Historical pennants receive sunlight and shadows but cast no shadow.
-            if scene.materials[mat].pennant {
-                continue;
-            }
-            let double = scene.materials[mat].double_sided as usize;
-            if last != Some(double) {
-                bundle.set_pipeline(&shaders.shadow[double]);
-                bundle.set_bind_group(0, &global_group, &[]);
-                last = Some(double);
-            }
-            bundle.set_bind_group(1, &mats.groups[mat], &[]);
-            bundle.draw_indexed(
-                d.first_index..d.first_index + d.index_count,
-                0,
-                d.first_instance..d.first_instance + d.instance_count,
-            );
-            shadow_draws += 1;
-            shadow_triangles += u64::from(d.index_count / 3) * u64::from(d.instance_count);
-        }
-        let shadow_bundle = bundle.finish(&wgpu::RenderBundleDescriptor {
-            label: Some("cached shadow draws"),
-        });
+        let global_group = live::globals(&device, &global_layout, &uniform, &bones, &fog);
+        let (shadow_bundle, shadow_draws, shadow_triangles) = live::shadows(
+            &device,
+            &scene,
+            &shaders,
+            &global_group,
+            &mats,
+            &vertices,
+            &indices,
+            &instances,
+            fog.layers,
+        );
         let timestamp = device
             .features()
             .contains(wgpu::Features::TIMESTAMP_QUERY)
@@ -199,7 +145,8 @@ impl Renderer {
             depth,
             shaders,
             global_group,
-            fog_layers: fog.layers,
+            fog,
+            global_layout,
             mats,
             sun,
             uniform,
@@ -309,14 +256,14 @@ impl Renderer {
         let acquire_ms = started.elapsed().as_secs_f64() * 1000.;
         let cpu = Instant::now();
         let output = frame.texture.create_view(&Default::default());
-        self.scene.sample(seconds);
+        self.scene.sample_frame(seconds, capture);
         let (globals, frustum, _) = camera::frame(
             &self.scene,
             seconds,
             camera_offset,
             zoom,
             self.config.width as f32 / self.config.height as f32,
-            self.fog_layers,
+            self.fog.layers,
         );
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&globals));

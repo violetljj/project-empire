@@ -1,5 +1,6 @@
 mod app;
 mod benchmark;
+mod live;
 mod renderer;
 mod scene;
 
@@ -35,6 +36,18 @@ struct Options {
     /// Directory containing scene.json, scene.bin and textures. Defaults to scene/ beside the EXE.
     #[arg(long)]
     scene: Option<PathBuf>,
+    /// Run the historical 3v3 simulation and AI at 20 TPS. Enabled automatically in the live distribution.
+    #[arg(long, conflicts_with = "playback")]
+    live: bool,
+    /// Use the packaged pose recording instead of a simulation worker.
+    #[arg(long, conflicts_with = "runtime")]
+    playback: bool,
+    /// Directory containing the packaged node.exe and historical simulation host.
+    #[arg(long)]
+    runtime: Option<PathBuf>,
+    /// Initial simulation tick (zero to play the game from the opening).
+    #[arg(long, default_value_t = 7180, value_parser = clap::value_parser!(u32).range(0..=7180))]
+    start_tick: u32,
     #[arg(long, value_enum, default_value = "auto")]
     backend: Backend,
     /// Write raw frame data and fixed-pose screenshots, then exit.
@@ -52,7 +65,7 @@ struct Options {
     #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..=300))]
     warmup: u32,
     /// Timed duration. Defaults to the length of the camera recording.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=300))]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=3600))]
     seconds: Option<u32>,
     /// Request unsynchronized presentation for separate throughput measurements.
     #[arg(long)]
@@ -60,6 +73,17 @@ struct Options {
 }
 
 impl Options {
+    fn live_runtime(&self) -> Result<Option<PathBuf>> {
+        if self.playback {
+            return Ok(None);
+        }
+        if let Some(dir) = &self.runtime {
+            return Ok(Some(dir.clone()));
+        }
+        let dir = std::env::current_exe()?.with_file_name("runtime");
+        Ok((self.live || dir.is_dir()).then_some(dir))
+    }
+
     fn size(&self) -> winit::dpi::PhysicalSize<u32> {
         let default = if self.benchmark.is_some() || self.film.is_some() {
             (1913, 1005)

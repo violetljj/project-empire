@@ -1,22 +1,42 @@
-import { readFile, mkdir, unlink } from 'node:fs/promises';
+import { access, readFile, mkdir, unlink } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { join } from 'node:path';
+import { parseArgs, promisify } from 'node:util';
+import { cpus, freemem, totalmem } from 'node:os';
+import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchBrowser } from './benchmark-browser.mjs';
 import { history, persist, repo, replayFile, revision } from './blackwood-source.mjs';
 import { serveReference } from './reference-server.mjs';
 
-const label=process.argv[2]??'old-game', rounds=Number(process.argv[3]??3);
-const mode=process.argv[4]??'all', exec=promisify(execFile);
+const args=parseArgs({allowPositionals:true,options:{live:{type:'boolean'},out:{type:'string'},clock:{type:'string'}}});
+const [label='old-game', rawRounds='3', mode='all']=args.positionals, rounds=Number(rawRounds), exec=promisify(execFile);
+const live=!!args.values.live;
+const liveClock=args.values.clock??(live?'worker':'camera');
+if (!['worker','camera'].includes(liveClock) || (!live && liveClock==='worker')) throw Error('Use --clock camera or --live --clock worker');
+if (!['all','photo','film','timing'].includes(mode) || args.positionals.length>3) throw Error('Expected all|photo|film|timing');
 if (!['old-game','three-replay'].includes(label)||!Number.isInteger(rounds)||rounds<1||rounds>20) throw Error('Use old-game|three-replay [rounds]');
-const full=label==='old-game', output=join(repo,'empire-native/local/comparison',label);
+const full=label==='old-game', output=args.values.out?resolve(args.values.out):join(repo,'empire-native/local',live?'live-comparison':'comparison',label);
+if (live && !full) throw Error('--live requires the old-game reference');
+if (live && ['all','timing'].includes(mode)) {
+  for (let round=1;round<=rounds;round++) {
+    const target=join(output,'round-'+round,'run.json');
+    if (await access(target).then(()=>true,()=>false)) throw Error('Existing timing run. Choose a fresh --out directory: '+target);
+  }
+}
 const readJson=async path=>JSON.parse(await readFile(path));
 const protocol=await readJson(join(history,'protocol.json'));
-const setup={recording:await readJson(replayFile),origin:protocol.camera.origin,path:protocol.camera.path};
+const setup={live,liveClock,recording:await readJson(replayFile),origin:protocol.camera.origin,path:protocol.camera.path};
 const server=await serveReference(join(history,label),full);
 const browser=await launchBrowser();
 const start=Date.now();
+function systemCpu() {
+  // Windows GetSystemTimes via Node/libuv; read only at phase boundaries.
+  const cores=cpus(),all=cores.reduce((s,c)=>s+Object.values(c.times).reduce((a,b)=>a+b,0),0);
+  return {all,idle:cores.reduce((s,c)=>s+c.times.idle,0),model:cores[0].model,count:cores.length};
+}
+function utilization(a,b) {
+  return b.all>a.all ? 100*(1-(b.idle-a.idle)/(b.all-a.all)) : null;
+}
 async function waitFor(page,predicate,timeout=180000) {
   const deadline=Date.now()+timeout;
   while(Date.now()<deadline){if(await page.evaluate(predicate)) return;await delay(200);}
@@ -126,17 +146,37 @@ try {
       const meta=await initialize(page);
       if(mode==='film'){await film(page,meta);continue;}
       if (!round) { await photo(page,'near',dir,0);await photo(page,'far',dir,4);continue; }
-      let frames,final;
+      let frames,final,host;
       if (full) {
+        const before=live?systemCpu():null;
+        if (live) await delay(750);
+        const from=live?systemCpu():null;
         await page.evaluate(()=>globalThis.empireProbe.begin());
         await waitFor(page,()=>globalThis.empireProbe.complete,20000);
-        ({frames,...final}=await page.evaluate(()=>{const p=globalThis.empireProbe;return {frames:p.frames,tick:p.lastTick,hash:p.lastHash,errors:p.errors};}));
+        if (live) {
+          const to=systemCpu();
+          host={cpu:to.model,logicalCores:to.count,systemTotalCpuPctBefore:utilization(before,from),
+            systemTotalCpuPctDuring:utilization(from,to),freeMemoryBytes:freemem(),totalMemoryBytes:totalmem(),
+            finishedAt:new Date().toISOString()};
+        }
+        if (live) {
+          await waitFor(page,()=>globalThis.empireProbe.endSnapshotMs!==undefined,120000);
+          await page.evaluate(()=>globalThis.empireProbe.readWorker());
+          await waitFor(page,()=>!!globalThis.empireProbe.workerStats,5000);
+        }
+        ({frames,...final}=await page.evaluate(()=>{const p=globalThis.empireProbe;return {frames:p.frames,tick:p.lastTick,hash:p.lastHash,errors:p.errors,
+          live:p.workerStats && {...p.workerStats,clockDriver:globalThis.blackwoodSetup.liveClock,
+            tickAtBoundary:p.tickAtBoundary,finalSnapshotSeconds:(p.endSnapshotMs-p.epoch)/1000}};}));
+        if (live && (final.hash!==protocol.endHash || final.live.stateHash!==final.hash ||
+          final.live.clock.length!==160 || final.live.clock.some((entry,i)=>entry.tick!==7181+i) ||
+          new Set(final.live.seats.map(s=>s.playerId)).size!==6 || final.live.seats.some(s=>s.decisions===0)))
+          throw Error('Historical worker failed its live-match checks '+JSON.stringify({tick:final.tick,hash:final.hash,seats:final.live.seats}));
       } else frames=await page.evaluate(async()=>(await window.replay).measure(),undefined,24000);
       if(frames.length<10 || final?.errors?.length || issues.some(i=>i.kind==='pageerror'))throw Error(JSON.stringify({count:frames.length,final,issues}));
       const summary=distribution(frames);
       const result={label,round,meta:{...meta,revision,fixtureSha256:protocol.fixtureSha256,camera:protocol.camera,viewport:protocol.viewport,
         browser:browser.description,clock:'requestAnimationFrame intervals',refresh:'browser vsync; headless foreground',liveWorker:full},
-        frames,summary,final,issues,pictures:round===1?{near:'near.png',far:'far.png'}:undefined};
+        frames,summary,final,host,issues,pictures:round===1?{near:'near.png',far:'far.png'}:undefined};
       await persist(join(dir,'run.json'),JSON.stringify(result));
       console.log(JSON.stringify(summary));rows.push(summary);
     } finally {await page.close().catch(error=>console.warn('Close page:',error.message));}

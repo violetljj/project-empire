@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 #[serde(rename_all = "camelCase")]
 struct Sample {
     phase: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sim_tick: Option<u32>,
     frame_ms: Option<f64>,
     cpu_ms: f64,
     acquire_ms: f64,
@@ -82,13 +84,24 @@ impl Benchmark {
         }
     }
 
-    pub fn sample(&mut self, now: Instant, phase: f32, frame: &FrameResult) {
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        self.start
+            .map(|start| now.duration_since(start).min(self.duration))
+            .unwrap_or_default()
+    }
+
+    pub fn duration(&self) -> Duration {
+        self.duration
+    }
+
+    pub fn sample(&mut self, now: Instant, phase: f32, frame: &FrameResult, sim_tick: Option<u32>) {
         let frame_ms = self
             .previous
             .replace(now)
             .map(|last| (now - last).as_secs_f64() * 1000.0);
         self.samples.push(Sample {
             phase,
+            sim_tick,
             frame_ms,
             cpu_ms: frame.cpu_ms,
             acquire_ms: frame.acquire_ms,

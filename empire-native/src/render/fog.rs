@@ -1,4 +1,6 @@
 use crate::scene::Scene;
+use anyhow::{ensure, Result as AnyResult};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use std::fs;
 
@@ -11,6 +13,7 @@ struct Field {
 }
 
 pub struct FogMap {
+    texture: wgpu::Texture,
     pub layers: u32,
     pub view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
@@ -18,7 +21,12 @@ pub struct FogMap {
 
 impl FogMap {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) -> Result<Self, String> {
-        let (width, height, layers, rgba) = if scene.terrain_variant == "authored" {
+        let (width, height, layers, rgba) = if scene.is_live() {
+            let (w, h) = scene.map_size();
+            // Two layers keep the legacy visibility shader active. Live mode only
+            // reads layer zero; it starts unexplored until the player's first view.
+            (w, h, 2, vec![0; (w * h * 8) as usize])
+        } else if scene.terrain_variant == "authored" {
             let read = |name| {
                 let path = scene.asset_root.join(name);
                 fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
@@ -86,9 +94,34 @@ impl FogMap {
             ..Default::default()
         });
         Ok(Self {
+            texture: field,
             view,
             sampler,
             layers,
         })
+    }
+
+    pub fn upload_live(&self, queue: &wgpu::Queue, encoded: &str) -> AnyResult<()> {
+        let (width, height) = (self.texture.width(), self.texture.height());
+        let bytes = STANDARD.decode(encoded)?;
+        ensure!(
+            bytes.len() == (width * height * 4) as usize,
+            "Invalid live fog field size"
+        );
+        queue.write_texture(
+            self.texture.as_image_copy(),
+            &bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        Ok(())
     }
 }
