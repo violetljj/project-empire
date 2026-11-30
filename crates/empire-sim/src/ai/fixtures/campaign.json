@@ -1,0 +1,2093 @@
+{
+  "registry": {
+    "packIds": [
+      "base"
+    ],
+    "mapTemplates": [],
+    "civilizations": [
+      {
+        "id": "aegis_kingdom",
+        "displayName": "圣盾王国",
+        "englishName": "Kingdom of Aegis",
+        "tagline": "骑士修会堂向周边农田征收什一税产金，烽火一燃，铁骑出城。",
+        "archStyle": "west_europe",
+        "startingResources": {
+          "food": 325,
+          "wood": 300,
+          "gold": 150,
+          "stone": 200
+        },
+        "startingUnits": [
+          {
+            "defId": "villager",
+            "count": 4
+          },
+          {
+            "defId": "scout_cavalry",
+            "count": 1
+          }
+        ],
+        "modifiers": [
+          {
+            "id": "aegis_farm_bonus",
+            "target": {
+              "tags": [
+                "farm"
+              ]
+            },
+            "stat": "resourceNode.initialAmount",
+            "op": "mul",
+            "value": 1.35
+          },
+          {
+            "id": "aegis_estate_provisions",
+            "target": {
+              "tags": [
+                "villager"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.food",
+            "op": "add",
+            "value": 2
+          },
+          {
+            "id": "aegis_estate_timber",
+            "target": {
+              "tags": [
+                "villager"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.wood",
+            "op": "mul",
+            "value": 1.12
+          },
+          {
+            "id": "aegis_cav_armor_castle",
+            "target": {
+              "tags": [
+                "cavalry"
+              ]
+            },
+            "stat": "health.armorByClass.melee",
+            "op": "add",
+            "value": 1,
+            "condition": {
+              "minAge": "castle"
+            }
+          },
+          {
+            "id": "aegis_cav_pierce_castle",
+            "target": {
+              "tags": [
+                "cavalry"
+              ]
+            },
+            "stat": "health.armorByClass.pierce",
+            "op": "add",
+            "value": 1,
+            "condition": {
+              "minAge": "castle"
+            }
+          },
+          {
+            "id": "aegis_defense_los",
+            "target": {
+              "tags": [
+                "defense"
+              ]
+            },
+            "stat": "visionRadiusTiles",
+            "op": "add",
+            "value": 2
+          }
+        ],
+        "hooks": [
+          {
+            "id": "aegis_beacons",
+            "event": "onMatchStart",
+            "params": {
+              "influenceMultiplier": 1.6,
+              "chargeBonusPct": 20
+            }
+          },
+          {
+            "id": "aegis_royal_farms",
+            "event": "onBuildingComplete",
+            "params": {
+              "tagFilter": "farm",
+              "flatWoodRefund": 16
+            }
+          }
+        ],
+        "uniqueUnitId": "templar_paladin",
+        "extraUniqueUnitIds": [
+          "royal_longbowman"
+        ],
+        "uniqueBuildingId": "chapter_house",
+        "extraUniqueBuildingIds": [
+          "jousting_arena"
+        ],
+        "uniqueTechIds": [
+          "ut_iron_crenellations",
+          "ut_heavy_barding",
+          "ut_estate_lances"
+        ],
+        "disabledEntityIds": [
+          "cavalry_archer",
+          "camel_rider",
+          "carbine_dragoon"
+        ],
+        "disabledTechIds": [
+          "bracer"
+        ],
+        "replacesEntities": {},
+        "aiPreferredStrategy": "fast_castle_knights",
+        "aiProfile": {
+          "playstyleName": "修会田庄与重骑突击",
+          "powerSpikeAge": "castle",
+          "aggression": 45,
+          "boomBias": 68,
+          "tradeBias": 25,
+          "fortifyBias": 50,
+          "forwardBuildBias": 20,
+          "raidHarassWeight": 30,
+          "uniqueBuildingTargetCount": 1,
+          "diplomacyPersonality": "guardian",
+          "ageUpFocus": {
+            "feudal": "economy",
+            "castle": "military",
+            "imperial": "military"
+          },
+          "preferredDoctrineId": "chivalry_charter",
+          "preferredUnitTags": [
+            "heavy_cavalry",
+            "cavalry",
+            "pavise"
+          ],
+          "avoidUnitTags": [
+            "camel"
+          ],
+          "counterPriorityTags": [
+            "anti_archer",
+            "anti_cavalry",
+            "anti_heavy"
+          ],
+          "ecoPriorityWeights": {
+            "food": 76,
+            "wood": 44,
+            "gold": 19,
+            "stone": 6
+          }
+        }
+      },
+      {
+        "id": "steppe_khanate",
+        "displayName": "苍穹汗国",
+        "englishName": "Khanate of the Steppe",
+        "tagline": "大汗敖包育羊，弓骑疾驰。摧毁敌方建筑掠得粮金，并为附近骑兵补给疗伤。",
+        "archStyle": "steppe_nomad",
+        "startingResources": {
+          "food": 300,
+          "wood": 275,
+          "gold": 150,
+          "stone": 200
+        },
+        "startingUnits": [
+          {
+            "defId": "villager",
+            "count": 4
+          },
+          {
+            "defId": "scout_cavalry",
+            "count": 1
+          }
+        ],
+        "modifiers": [
+          {
+            "id": "steppe_yurt_pop",
+            "target": {
+              "defIds": [
+                "house"
+              ]
+            },
+            "stat": "populationProvided",
+            "op": "add",
+            "value": 3
+          },
+          {
+            "id": "steppe_pasture_pop",
+            "target": {
+              "defIds": [
+                "ovoo_pasture"
+              ]
+            },
+            "stat": "populationProvided",
+            "op": "set",
+            "value": 17
+          },
+          {
+            "id": "steppe_cav_speed",
+            "target": {
+              "tags": [
+                "cavalry"
+              ]
+            },
+            "stat": "locomotion.speedMilliPerTick",
+            "op": "mul",
+            "value": 1.1
+          },
+          {
+            "id": "steppe_horse_archer_mobility",
+            "target": {
+              "tags": [
+                "cavalry",
+                "archer"
+              ]
+            },
+            "stat": "locomotion.speedMilliPerTick",
+            "op": "mul",
+            "value": 1.06,
+            "condition": {
+              "minAge": "feudal"
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "id": "steppe_herd",
+            "event": "onMatchStart",
+            "params": {
+              "bonusSheep": 1
+            }
+          },
+          {
+            "id": "steppe_plunder",
+            "event": "onKill",
+            "params": {
+              "victimKind": "building",
+              "excludeTags": [
+                "wall",
+                "stakes"
+              ],
+              "food": 40,
+              "gold": 28,
+              "healNearby": 12,
+              "healRadiusTiles": 5,
+              "healAllyTag": "cavalry"
+            }
+          }
+        ],
+        "uniqueUnitId": "steppe_mangudai",
+        "extraUniqueUnitIds": [
+          "nomad_horse_archer"
+        ],
+        "uniqueBuildingId": "ovoo_pasture",
+        "extraUniqueBuildingIds": [
+          "khan_ger_fort"
+        ],
+        "uniqueTechIds": [
+          "ut_nomadic_camp",
+          "ut_wind_gallop",
+          "ut_kurultai_spoils"
+        ],
+        "disabledEntityIds": [
+          "stone_wall",
+          "keep_tower",
+          "hand_cannoneer",
+          "pavise_warden"
+        ],
+        "disabledTechIds": [
+          "plate_barding",
+          "architecture"
+        ],
+        "replacesEntities": {},
+        "aiPreferredStrategy": "feudal_scout_rush",
+        "aiProfile": {
+          "playstyleName": "双牧栏轮转弓骑",
+          "powerSpikeAge": "feudal",
+          "aggression": 81,
+          "boomBias": 45,
+          "tradeBias": 25,
+          "fortifyBias": 25,
+          "forwardBuildBias": 20,
+          "raidHarassWeight": 100,
+          "uniqueBuildingTargetCount": 2,
+          "diplomacyPersonality": "opportunist",
+          "ageUpFocus": {
+            "feudal": "military",
+            "castle": "military",
+            "imperial": "military"
+          },
+          "preferredDoctrineId": "chivalry_charter",
+          "preferredUnitTags": [
+            "cavalry",
+            "archer",
+            "ranged"
+          ],
+          "avoidUnitTags": [
+            "heavy_cavalry"
+          ],
+          "counterPriorityTags": [
+            "anti_archer",
+            "anti_siege",
+            "anti_cavalry",
+            "anti_heavy"
+          ],
+          "ecoPriorityWeights": {
+            "food": 69,
+            "wood": 37,
+            "gold": 19,
+            "stone": 6
+          }
+        }
+      }
+    ],
+    "entities": [
+      {
+        "id": "town_center",
+        "name": "Town Center",
+        "displayName": "城镇中心",
+        "kind": "building",
+        "age": "dark",
+        "tags": [
+          "building",
+          "economic",
+          "town_center",
+          "landmark"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 275,
+          "gold": 0,
+          "stone": 100
+        },
+        "trainTicks": 0,
+        "buildTicks": 15000,
+        "populationCost": 0,
+        "populationProvided": 10,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 4,
+          "tilesY": 4,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 2400,
+          "armorByClass": {
+            "melee": 3,
+            "pierce": 5,
+            "building": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "tc_arrows",
+              "damageByClass": {
+                "pierce": 5,
+                "building": 5
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 6000,
+              "reloadTicks": 40,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 450,
+              "projectileArcHeightMilli": 1200,
+              "burstCount": 1,
+              "usesBallistics": true,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 6000
+        },
+        "dropOffResources": [
+          "food",
+          "wood",
+          "gold",
+          "stone"
+        ],
+        "production": {
+          "trainableIds": [
+            "villager"
+          ],
+          "researchableIds": [
+            "loom",
+            "wheelbarrow",
+            "hand_cart",
+            "town_watch",
+            "village_militia_levy",
+            "imperial_bureaucracy"
+          ],
+          "canAdvanceAge": true
+        },
+        "garrison": {
+          "capacity": 15,
+          "allowedTags": [
+            "villager",
+            "archer",
+            "infantry"
+          ],
+          "extraArrowsPerUnit": 1,
+          "speedBonusPerUnitPercent": 0
+        },
+        "visionRadiusTiles": 9,
+        "visualAssetKey": "town_center"
+      },
+      {
+        "id": "watch_tower",
+        "name": "Watch Tower",
+        "displayName": "哨塔",
+        "kind": "building",
+        "age": "feudal",
+        "tags": [
+          "building",
+          "defense",
+          "tower"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 50,
+          "gold": 0,
+          "stone": 125
+        },
+        "trainTicks": 0,
+        "buildTicks": 7200,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 1,
+          "tilesY": 1,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 900,
+          "armorByClass": {
+            "melee": 1,
+            "pierce": 7,
+            "building": 0,
+            "stone_defense": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "tower_arrow",
+              "damageByClass": {
+                "pierce": 5
+              },
+              "minRangeMilli": 1000,
+              "maxRangeMilli": 8000,
+              "reloadTicks": 40,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 480,
+              "projectileArcHeightMilli": 1400,
+              "burstCount": 1,
+              "usesBallistics": true,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 8000
+        },
+        "production": {
+          "trainableIds": [],
+          "researchableIds": [
+            "frontier_signal_fires",
+            "arrowslits",
+            "murder_holes",
+            "heated_shot"
+          ],
+          "canAdvanceAge": false
+        },
+        "garrison": {
+          "capacity": 5,
+          "allowedTags": [
+            "villager",
+            "archer"
+          ],
+          "extraArrowsPerUnit": 1,
+          "speedBonusPerUnitPercent": 0
+        },
+        "visionRadiusTiles": 10,
+        "visualAssetKey": "watch_tower"
+      },
+      {
+        "id": "villager",
+        "name": "Villager",
+        "displayName": "村民",
+        "kind": "unit",
+        "age": "dark",
+        "tags": [
+          "unit",
+          "villager",
+          "economic"
+        ],
+        "cost": {
+          "food": 50,
+          "wood": 0,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 340,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 8,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 280,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 25,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 0,
+            "villager": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 85,
+          "turnRateDegPerTick": 24
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "villager_dagger",
+              "damageByClass": {
+                "melee": 3
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 400,
+              "reloadTicks": 40,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 0,
+              "projectileArcHeightMilli": 0,
+              "burstCount": 1,
+              "usesBallistics": false,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 3000
+        },
+        "gatherer": {
+          "carryCapacity": 10,
+          "gatherPerTickMilli": {
+            "food": 32,
+            "wood": 29,
+            "gold": 28,
+            "stone": 26
+          },
+          "buildPowerPerTick": 10
+        },
+        "visionRadiusTiles": 6,
+        "visualAssetKey": "villager"
+      },
+      {
+        "id": "spearman",
+        "name": "Spearman",
+        "displayName": "长枪兵",
+        "kind": "unit",
+        "age": "feudal",
+        "tags": [
+          "unit",
+          "military",
+          "infantry",
+          "melee",
+          "anti_cavalry"
+        ],
+        "cost": {
+          "food": 35,
+          "wood": 25,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 300,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 1,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 300,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 40,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 0,
+            "infantry": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 100,
+          "turnRateDegPerTick": 24
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "spear",
+              "damageByClass": {
+                "melee": 3,
+                "cavalry": 15,
+                "camel": 12
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 500,
+              "reloadTicks": 50,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 0,
+              "projectileArcHeightMilli": 0,
+              "burstCount": 1,
+              "usesBallistics": false,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 6000
+        },
+        "visionRadiusTiles": 6,
+        "visualAssetKey": "spearman"
+      },
+      {
+        "id": "archer",
+        "name": "Archer",
+        "displayName": "弓箭手",
+        "kind": "unit",
+        "age": "feudal",
+        "tags": [
+          "unit",
+          "military",
+          "archer",
+          "ranged"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 25,
+          "gold": 45,
+          "stone": 0
+        },
+        "trainTicks": 340,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 6,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 280,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 30,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 0,
+            "archer": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 96,
+          "turnRateDegPerTick": 26
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "recurve_bow",
+              "damageByClass": {
+                "pierce": 6
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 6000,
+              "reloadTicks": 34,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 420,
+              "projectileArcHeightMilli": 1100,
+              "burstCount": 1,
+              "usesBallistics": true,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 7000
+        },
+        "visionRadiusTiles": 7,
+        "visualAssetKey": "archer"
+      },
+      {
+        "id": "scout_cavalry",
+        "name": "Scout Cavalry",
+        "displayName": "斥候骑兵",
+        "kind": "unit",
+        "age": "dark",
+        "tags": [
+          "unit",
+          "military",
+          "cavalry",
+          "light_cavalry",
+          "melee"
+        ],
+        "cost": {
+          "food": 80,
+          "wood": 0,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 400,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 3,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 360,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 45,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 2,
+            "cavalry": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 145,
+          "turnRateDegPerTick": 22
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "scout_saber",
+              "damageByClass": {
+                "melee": 5,
+                "monk": 6
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 500,
+              "reloadTicks": 40,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 0,
+              "projectileArcHeightMilli": 0,
+              "burstCount": 1,
+              "usesBallistics": false,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 8000
+        },
+        "visionRadiusTiles": 9,
+        "visualAssetKey": "scout_cavalry"
+      },
+      {
+        "id": "knight",
+        "name": "Knight",
+        "displayName": "骑士",
+        "kind": "unit",
+        "age": "castle",
+        "tags": [
+          "unit",
+          "military",
+          "cavalry",
+          "heavy_cavalry",
+          "melee"
+        ],
+        "cost": {
+          "food": 60,
+          "wood": 0,
+          "gold": 75,
+          "stone": 0
+        },
+        "trainTicks": 400,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 2,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 380,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 100,
+          "armorByClass": {
+            "melee": 2,
+            "pierce": 2,
+            "cavalry": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 135,
+          "turnRateDegPerTick": 20
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "knight_sword",
+              "damageByClass": {
+                "melee": 10
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 530,
+              "reloadTicks": 36,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 0,
+              "projectileArcHeightMilli": 0,
+              "burstCount": 1,
+              "usesBallistics": false,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 7000
+        },
+        "visionRadiusTiles": 7,
+        "visualAssetKey": "knight"
+      },
+      {
+        "id": "gold_mine",
+        "name": "Gold Mine",
+        "displayName": "金矿脉",
+        "kind": "resource",
+        "age": "dark",
+        "tags": [
+          "resource",
+          "mine",
+          "gold"
+        ],
+        "trainTicks": 0,
+        "buildTicks": 0,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 1,
+          "tilesY": 1,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "resourceNode": {
+          "resourceType": "gold",
+          "initialAmount": 750,
+          "maxGatherers": 6,
+          "clearsObstacleOnDeplete": true,
+          "isFarm": false
+        },
+        "visionRadiusTiles": 0,
+        "visualAssetKey": "gold_mine"
+      },
+      {
+        "id": "trade_cart",
+        "name": "Trade Cart",
+        "displayName": "贸易马车",
+        "kind": "unit",
+        "age": "feudal",
+        "tags": [
+          "unit",
+          "trade",
+          "economic"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 100,
+          "gold": 50,
+          "stone": 0
+        },
+        "trainTicks": 720,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 8,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 440,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 70,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 100,
+          "turnRateDegPerTick": 16
+        },
+        "visionRadiusTiles": 6,
+        "visualAssetKey": "trade_cart"
+      },
+      {
+        "id": "battering_ram",
+        "name": "Battering Ram",
+        "displayName": "冲车",
+        "kind": "unit",
+        "age": "castle",
+        "tags": [
+          "unit",
+          "military",
+          "siege",
+          "melee"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 160,
+          "gold": 75,
+          "stone": 0
+        },
+        "trainTicks": 540,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 3,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 480,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 175,
+          "armorByClass": {
+            "melee": -3,
+            "pierce": 180,
+            "siege": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 60,
+          "turnRateDegPerTick": 12
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "ram_bash",
+              "damageByClass": {
+                "melee": 2,
+                "building": 160,
+                "wall": 15,
+                "siege": 40
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 600,
+              "reloadTicks": 85,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 0,
+              "projectileArcHeightMilli": 0,
+              "burstCount": 1,
+              "usesBallistics": false,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 5000
+        },
+        "garrison": {
+          "capacity": 4,
+          "allowedTags": [
+            "infantry",
+            "villager"
+          ],
+          "extraArrowsPerUnit": 0,
+          "speedBonusPerUnitPercent": 10
+        },
+        "visionRadiusTiles": 5,
+        "visualAssetKey": "battering_ram"
+      }
+    ]
+  },
+  "config": {
+    "width": 48,
+    "height": 36,
+    "placements": [
+      {
+        "defId": "town_center",
+        "ownerId": 0,
+        "tileX": 4,
+        "tileY": 6,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "knight",
+        "ownerId": 0,
+        "tileX": 7,
+        "tileY": 13,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "spearman",
+        "ownerId": 0,
+        "tileX": 9,
+        "tileY": 12,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "archer",
+        "ownerId": 0,
+        "tileX": 10,
+        "tileY": 14,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "archer",
+        "ownerId": 0,
+        "tileX": 10,
+        "tileY": 14,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "scout_cavalry",
+        "ownerId": 0,
+        "tileX": 6,
+        "tileY": 13,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "scout_cavalry",
+        "ownerId": 0,
+        "tileX": 12,
+        "tileY": 15,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "scout_cavalry",
+        "ownerId": 0,
+        "tileX": 12,
+        "tileY": 13,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "battering_ram",
+        "ownerId": 0,
+        "tileX": 11,
+        "tileY": 12,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "archer",
+        "ownerId": 1,
+        "tileX": 24,
+        "tileY": 20,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "spearman",
+        "ownerId": 1,
+        "tileX": 23,
+        "tileY": 22,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "knight",
+        "ownerId": 1,
+        "tileX": 27,
+        "tileY": 20,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "villager",
+        "ownerId": 1,
+        "tileX": 26,
+        "tileY": 20,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "trade_cart",
+        "ownerId": 1,
+        "tileX": 28,
+        "tileY": 26,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "villager",
+        "ownerId": 1,
+        "tileX": 30,
+        "tileY": 14,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "watch_tower",
+        "ownerId": 1,
+        "tileX": 30,
+        "tileY": 13,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "gold_mine",
+        "ownerId": -1,
+        "tileX": 25,
+        "tileY": 22,
+        "facingMilliDeg": 0
+      }
+    ],
+    "players": [
+      {
+        "playerId": 0,
+        "name": "Seat 0",
+        "civId": "aegis_kingdom",
+        "team": 1,
+        "colorIndex": 0,
+        "isAI": false
+      },
+      {
+        "playerId": 1,
+        "name": "Seat 1",
+        "civId": "steppe_khanate",
+        "team": 2,
+        "colorIndex": 1,
+        "isAI": false
+      }
+    ],
+    "seed": 234
+  },
+  "id": {
+    "home": 1,
+    "horse": 2,
+    "pike": 3,
+    "bow": 4,
+    "bowTwin": 5,
+    "screen": 6,
+    "scout": 7,
+    "wounded": 8,
+    "ram": 9,
+    "guardBow": 10,
+    "guardPike": 11,
+    "guardHorse": 12,
+    "villager": 13,
+    "trader": 14,
+    "defended": 15,
+    "fort": 16,
+    "ore": 17
+  },
+  "cases": [
+    {
+      "name": "seize, halt on arrival and reissue at forty ticks",
+      "order": {
+        "kind": "seize_hold",
+        "x": 25000,
+        "y": 20000,
+        "radiusTiles": 8,
+        "retreatLossPct": 35,
+        "avoidCastles": false,
+        "issuedTick": 4,
+        "initialArmyCount": 8
+      },
+      "turns": [
+        {
+          "tick": 10,
+          "edits": {
+            "pike": {
+              "x": 24400,
+              "y": 20000,
+              "action": "attacking"
+            }
+          },
+          "expected": [
+            {
+              "type": "attack_move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "target": {
+                "x": 25000,
+                "y": 20000
+              },
+              "formation": "box"
+            },
+            {
+              "type": "stop",
+              "playerId": 0,
+              "entityIds": [
+                3
+              ]
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "tick": 25,
+          "edits": {
+            "pike": {
+              "x": 24400,
+              "y": 20000,
+              "action": "attacking"
+            },
+            "horse": {
+              "action": "moving"
+            }
+          },
+          "expected": [
+            {
+              "type": "stop",
+              "playerId": 0,
+              "entityIds": [
+                3
+              ]
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "tick": 50,
+          "edits": {
+            "pike": {
+              "x": 24400,
+              "y": 20000,
+              "action": "attacking"
+            },
+            "horse": {
+              "action": "moving"
+            }
+          },
+          "expected": [
+            {
+              "type": "attack_move",
+              "playerId": 0,
+              "entityIds": [
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "target": {
+                "x": 25000,
+                "y": 20000
+              },
+              "formation": "box"
+            },
+            {
+              "type": "stop",
+              "playerId": 0,
+              "entityIds": [
+                3
+              ]
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "tick": 55,
+          "enemies": [
+            "guardBow",
+            "guardPike",
+            "villager"
+          ],
+          "expected": [
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "targetEntityId": 10
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "name": "feint selects healthy fast reserves and backs away from a picket",
+      "explicit": false,
+      "order": {
+        "kind": "feint_pressure",
+        "x": 25000,
+        "y": 20000,
+        "radiusTiles": 8,
+        "retreatLossPct": 35,
+        "avoidCastles": false,
+        "issuedTick": 4,
+        "initialArmyCount": 8
+      },
+      "screen": [
+        "screen"
+      ],
+      "turns": [
+        {
+          "tick": 10,
+          "busy": [
+            "scout"
+          ],
+          "edits": {
+            "wounded": {
+              "hp": 1
+            }
+          },
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4
+              ],
+              "target": {
+                "x": 25000,
+                "y": 20000
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            7
+          ]
+        },
+        {
+          "tick": 20,
+          "enemies": [
+            "guardBow",
+            "guardPike",
+            "guardHorse"
+          ],
+          "edits": {
+            "horse": {
+              "x": 24500,
+              "y": 20500
+            },
+            "bow": {
+              "x": 24500,
+              "y": 20500
+            },
+            "bowTwin": {
+              "x": 24500,
+              "y": 20500
+            },
+            "pike": {
+              "x": 24500,
+              "y": 20500
+            }
+          },
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4
+              ],
+              "target": {
+                "x": 16620,
+                "y": 15170
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "name": "winter raid prioritizes the selected target and returns to its rally",
+      "explicit": false,
+      "order": {
+        "kind": "raid_economy",
+        "x": 25000,
+        "y": 20000,
+        "radiusTiles": 8,
+        "retreatLossPct": 35,
+        "avoidCastles": true,
+        "issuedTick": 4,
+        "initialArmyCount": 8
+      },
+      "raid": {
+        "members": [
+          "horse",
+          "pike",
+          "bow"
+        ],
+        "target": "trader",
+        "rally": {
+          "x": 19000,
+          "y": 23000
+        }
+      },
+      "turns": [
+        {
+          "tick": 10,
+          "enemies": [
+            "villager",
+            "trader"
+          ],
+          "expected": [
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4
+              ],
+              "targetEntityId": 14
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4
+          ],
+          "raidReturning": false
+        },
+        {
+          "tick": 20,
+          "enemies": [
+            "defended",
+            "fort",
+            "villager"
+          ],
+          "edits": {
+            "villager": {
+              "y": 26500
+            }
+          },
+          "expected": [
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4
+              ],
+              "targetEntityId": 13
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4
+          ],
+          "raidReturning": false
+        },
+        {
+          "tick": 30,
+          "enemies": [
+            "defended",
+            "fort"
+          ],
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4
+              ],
+              "target": {
+                "x": 19200,
+                "y": 13500
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4
+          ],
+          "raidReturning": false
+        },
+        {
+          "tick": 40,
+          "returnRaid": true,
+          "enemies": [
+            "fort"
+          ],
+          "busy": [
+            "pike"
+          ],
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                4
+              ],
+              "target": {
+                "x": 19000,
+                "y": 23000
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4
+          ],
+          "raidReturning": true
+        }
+      ]
+    },
+    {
+      "name": "raid marches to a remembered neutral deposit",
+      "order": {
+        "kind": "raid_economy",
+        "x": 24000,
+        "y": 20000,
+        "radiusTiles": 8,
+        "retreatLossPct": 35,
+        "avoidCastles": false,
+        "issuedTick": 4,
+        "initialArmyCount": 8
+      },
+      "turns": [
+        {
+          "tick": 10,
+          "handoff": true,
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "target": {
+                "x": 25500,
+                "y": 22500
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "name": "handoff losses and confirmed deaths recall the original roster but not passengers",
+      "order": {
+        "kind": "defend_zone",
+        "x": 25000,
+        "y": 20000,
+        "radiusTiles": 8,
+        "retreatLossPct": 35,
+        "avoidCastles": false,
+        "issuedTick": 4,
+        "initialArmyCount": 9
+      },
+      "turns": [
+        {
+          "tick": 10,
+          "armyCount": 8,
+          "hidden": [
+            "bowTwin"
+          ],
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4,
+                6,
+                7,
+                8,
+                9
+              ],
+              "target": {
+                "x": 25000,
+                "y": 20000
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "tick": 20,
+          "armyCount": 7,
+          "hidden": [
+            "wounded",
+            "pike"
+          ],
+          "passengers": [
+            "pike"
+          ],
+          "expected": [],
+          "held": [
+            2,
+            4,
+            6,
+            7,
+            9
+          ]
+        },
+        {
+          "tick": 30,
+          "armyCount": 6,
+          "hidden": [
+            "wounded",
+            "pike",
+            "scout"
+          ],
+          "passengers": [
+            "pike"
+          ],
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                4,
+                6,
+                9
+              ],
+              "target": {
+                "x": 6000,
+                "y": 8000
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            4,
+            6,
+            9
+          ]
+        },
+        {
+          "tick": 60,
+          "armyCount": 6,
+          "hidden": [
+            "wounded",
+            "scout"
+          ],
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                3
+              ],
+              "target": {
+                "x": 6000,
+                "y": 8000
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            6,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an autonomous seize-to-hold transition keeps the recalled roster",
+      "explicit": false,
+      "order": {
+        "kind": "seize_hold",
+        "x": 25000,
+        "y": 20000,
+        "radiusTiles": 8,
+        "retreatLossPct": 25,
+        "avoidCastles": false,
+        "issuedTick": 4,
+        "initialArmyCount": 8
+      },
+      "turns": [
+        {
+          "tick": 10,
+          "expected": [
+            {
+              "type": "attack_move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "target": {
+                "x": 25000,
+                "y": 20000
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "tick": 20,
+          "hidden": [
+            "bow",
+            "bowTwin"
+          ],
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                6,
+                7,
+                8,
+                9
+              ],
+              "target": {
+                "x": 6000,
+                "y": 8000
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            6,
+            7,
+            8,
+            9
+          ],
+          "returningMembers": [
+            2,
+            3,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "tick": 30,
+          "kind": "defend_zone",
+          "expected": [],
+          "held": [
+            2,
+            3,
+            6,
+            7,
+            8,
+            9
+          ],
+          "returningMembers": [
+            2,
+            3,
+            6,
+            7,
+            8,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fort on the march splits direct, detoured and stranded troops",
+      "order": {
+        "kind": "defend_zone",
+        "x": 45000,
+        "y": 16500,
+        "radiusTiles": 8,
+        "retreatLossPct": 35,
+        "avoidCastles": true,
+        "issuedTick": 4,
+        "initialArmyCount": 8
+      },
+      "turns": [
+        {
+          "tick": 10,
+          "enemies": [
+            "fort"
+          ],
+          "edits": {
+            "horse": {
+              "x": 35000,
+              "y": 26000
+            },
+            "pike": {
+              "x": 30800,
+              "y": 10200,
+              "action": "moving"
+            }
+          },
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "target": {
+                "x": 45000,
+                "y": 16500
+              },
+              "formation": "box"
+            },
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "target": {
+                "x": 30500,
+                "y": 25000
+              },
+              "formation": "box"
+            },
+            {
+              "type": "stop",
+              "playerId": 0,
+              "entityIds": [
+                3
+              ]
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a breach switches from visible target to an assault on its last position",
+      "breach": "fort",
+      "order": {
+        "kind": "seize_hold",
+        "x": 30500,
+        "y": 13500,
+        "radiusTiles": 8,
+        "retreatLossPct": 35,
+        "avoidCastles": true,
+        "issuedTick": 4,
+        "initialArmyCount": 8
+      },
+      "turns": [
+        {
+          "tick": 10,
+          "enemies": [
+            "fort"
+          ],
+          "edits": {
+            "fort": {
+              "hp": 1
+            }
+          },
+          "expected": [
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "targetEntityId": 16
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "tick": 20,
+          "expected": [
+            {
+              "type": "attack_move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "target": {
+                "x": 30500,
+                "y": 13500
+              },
+              "formation": "box"
+            }
+          ],
+          "held": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        }
+      ]
+    }
+  ]
+}

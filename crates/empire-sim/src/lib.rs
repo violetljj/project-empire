@@ -9,3 +9,6 @@ pub mod mapgen;
 pub mod math;
 pub mod nav;
 pub mod rules;
+
+#[cfg(all(target_arch = "wasm32", feature = "wasm"))]
+mod wasm;

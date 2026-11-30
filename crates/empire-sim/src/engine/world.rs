@@ -173,6 +173,7 @@ pub struct World {
     pub regicide_kills: BTreeMap<u32, i32>,
     pub recent_tributes: Vec<(u32, i32, i32, i32)>,
     pub tick: u32,
+    pub(crate) building_topology_version: u64,
     pub entities: EntityStore,
     pub players: BTreeMap<i32, Player>,
     pub map: Arc<MapDocument>,

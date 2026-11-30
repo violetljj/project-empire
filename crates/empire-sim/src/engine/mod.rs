@@ -28,6 +28,7 @@ pub use interaction::{can_interact, interaction_path};
 mod replay;
 pub use replay::{open_replay, play_replay};
 mod resolve;
+pub(crate) use resolve::round_content_value;
 mod setup;
 mod span;
 mod view;

@@ -1,0 +1,5414 @@
+{
+  "registry": {
+    "packIds": [
+      "base"
+    ],
+    "mapTemplates": [],
+    "civilizations": [
+      {
+        "id": "aegis_kingdom",
+        "displayName": "圣盾王国",
+        "englishName": "Kingdom of Aegis",
+        "tagline": "骑士修会堂向周边农田征收什一税产金，烽火一燃，铁骑出城。",
+        "archStyle": "west_europe",
+        "startingResources": {
+          "food": 325,
+          "wood": 300,
+          "gold": 150,
+          "stone": 200
+        },
+        "startingUnits": [
+          {
+            "defId": "villager",
+            "count": 4
+          },
+          {
+            "defId": "scout_cavalry",
+            "count": 1
+          }
+        ],
+        "modifiers": [
+          {
+            "id": "aegis_farm_bonus",
+            "target": {
+              "tags": [
+                "farm"
+              ]
+            },
+            "stat": "resourceNode.initialAmount",
+            "op": "mul",
+            "value": 1.35
+          },
+          {
+            "id": "aegis_estate_provisions",
+            "target": {
+              "tags": [
+                "villager"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.food",
+            "op": "add",
+            "value": 2
+          },
+          {
+            "id": "aegis_estate_timber",
+            "target": {
+              "tags": [
+                "villager"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.wood",
+            "op": "mul",
+            "value": 1.12
+          },
+          {
+            "id": "aegis_cav_armor_castle",
+            "target": {
+              "tags": [
+                "cavalry"
+              ]
+            },
+            "stat": "health.armorByClass.melee",
+            "op": "add",
+            "value": 1,
+            "condition": {
+              "minAge": "castle"
+            }
+          },
+          {
+            "id": "aegis_cav_pierce_castle",
+            "target": {
+              "tags": [
+                "cavalry"
+              ]
+            },
+            "stat": "health.armorByClass.pierce",
+            "op": "add",
+            "value": 1,
+            "condition": {
+              "minAge": "castle"
+            }
+          },
+          {
+            "id": "aegis_defense_los",
+            "target": {
+              "tags": [
+                "defense"
+              ]
+            },
+            "stat": "visionRadiusTiles",
+            "op": "add",
+            "value": 2
+          }
+        ],
+        "hooks": [
+          {
+            "id": "aegis_beacons",
+            "event": "onMatchStart",
+            "params": {
+              "influenceMultiplier": 1.6,
+              "chargeBonusPct": 20
+            }
+          },
+          {
+            "id": "aegis_royal_farms",
+            "event": "onBuildingComplete",
+            "params": {
+              "tagFilter": "farm",
+              "flatWoodRefund": 16
+            }
+          }
+        ],
+        "uniqueUnitId": "templar_paladin",
+        "extraUniqueUnitIds": [
+          "royal_longbowman"
+        ],
+        "uniqueBuildingId": "chapter_house",
+        "extraUniqueBuildingIds": [
+          "jousting_arena"
+        ],
+        "uniqueTechIds": [
+          "ut_iron_crenellations",
+          "ut_heavy_barding",
+          "ut_estate_lances"
+        ],
+        "disabledEntityIds": [
+          "cavalry_archer",
+          "camel_rider",
+          "carbine_dragoon"
+        ],
+        "disabledTechIds": [
+          "bracer"
+        ],
+        "replacesEntities": {},
+        "aiPreferredStrategy": "fast_castle_knights",
+        "aiProfile": {
+          "playstyleName": "修会田庄与重骑突击",
+          "powerSpikeAge": "castle",
+          "aggression": 45,
+          "boomBias": 68,
+          "tradeBias": 25,
+          "fortifyBias": 50,
+          "forwardBuildBias": 20,
+          "raidHarassWeight": 30,
+          "uniqueBuildingTargetCount": 1,
+          "diplomacyPersonality": "guardian",
+          "ageUpFocus": {
+            "feudal": "economy",
+            "castle": "military",
+            "imperial": "military"
+          },
+          "preferredDoctrineId": "chivalry_charter",
+          "preferredUnitTags": [
+            "heavy_cavalry",
+            "cavalry",
+            "pavise"
+          ],
+          "avoidUnitTags": [
+            "camel"
+          ],
+          "counterPriorityTags": [
+            "anti_archer",
+            "anti_cavalry",
+            "anti_heavy"
+          ],
+          "ecoPriorityWeights": {
+            "food": 76,
+            "wood": 44,
+            "gold": 19,
+            "stone": 6
+          }
+        }
+      },
+      {
+        "id": "steppe_khanate",
+        "displayName": "苍穹汗国",
+        "englishName": "Khanate of the Steppe",
+        "tagline": "大汗敖包育羊，弓骑疾驰。摧毁敌方建筑掠得粮金，并为附近骑兵补给疗伤。",
+        "archStyle": "steppe_nomad",
+        "startingResources": {
+          "food": 300,
+          "wood": 275,
+          "gold": 150,
+          "stone": 200
+        },
+        "startingUnits": [
+          {
+            "defId": "villager",
+            "count": 4
+          },
+          {
+            "defId": "scout_cavalry",
+            "count": 1
+          }
+        ],
+        "modifiers": [
+          {
+            "id": "steppe_yurt_pop",
+            "target": {
+              "defIds": [
+                "house"
+              ]
+            },
+            "stat": "populationProvided",
+            "op": "add",
+            "value": 3
+          },
+          {
+            "id": "steppe_pasture_pop",
+            "target": {
+              "defIds": [
+                "ovoo_pasture"
+              ]
+            },
+            "stat": "populationProvided",
+            "op": "set",
+            "value": 17
+          },
+          {
+            "id": "steppe_cav_speed",
+            "target": {
+              "tags": [
+                "cavalry"
+              ]
+            },
+            "stat": "locomotion.speedMilliPerTick",
+            "op": "mul",
+            "value": 1.1
+          },
+          {
+            "id": "steppe_horse_archer_mobility",
+            "target": {
+              "tags": [
+                "cavalry",
+                "archer"
+              ]
+            },
+            "stat": "locomotion.speedMilliPerTick",
+            "op": "mul",
+            "value": 1.06,
+            "condition": {
+              "minAge": "feudal"
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "id": "steppe_herd",
+            "event": "onMatchStart",
+            "params": {
+              "bonusSheep": 1
+            }
+          },
+          {
+            "id": "steppe_plunder",
+            "event": "onKill",
+            "params": {
+              "victimKind": "building",
+              "excludeTags": [
+                "wall",
+                "stakes"
+              ],
+              "food": 40,
+              "gold": 28,
+              "healNearby": 12,
+              "healRadiusTiles": 5,
+              "healAllyTag": "cavalry"
+            }
+          }
+        ],
+        "uniqueUnitId": "steppe_mangudai",
+        "extraUniqueUnitIds": [
+          "nomad_horse_archer"
+        ],
+        "uniqueBuildingId": "ovoo_pasture",
+        "extraUniqueBuildingIds": [
+          "khan_ger_fort"
+        ],
+        "uniqueTechIds": [
+          "ut_nomadic_camp",
+          "ut_wind_gallop",
+          "ut_kurultai_spoils"
+        ],
+        "disabledEntityIds": [
+          "stone_wall",
+          "keep_tower",
+          "hand_cannoneer",
+          "pavise_warden"
+        ],
+        "disabledTechIds": [
+          "plate_barding",
+          "architecture"
+        ],
+        "replacesEntities": {},
+        "aiPreferredStrategy": "feudal_scout_rush",
+        "aiProfile": {
+          "playstyleName": "双牧栏轮转弓骑",
+          "powerSpikeAge": "feudal",
+          "aggression": 81,
+          "boomBias": 45,
+          "tradeBias": 25,
+          "fortifyBias": 25,
+          "forwardBuildBias": 20,
+          "raidHarassWeight": 100,
+          "uniqueBuildingTargetCount": 2,
+          "diplomacyPersonality": "opportunist",
+          "ageUpFocus": {
+            "feudal": "military",
+            "castle": "military",
+            "imperial": "military"
+          },
+          "preferredDoctrineId": "chivalry_charter",
+          "preferredUnitTags": [
+            "cavalry",
+            "archer",
+            "ranged"
+          ],
+          "avoidUnitTags": [
+            "heavy_cavalry"
+          ],
+          "counterPriorityTags": [
+            "anti_archer",
+            "anti_siege",
+            "anti_cavalry",
+            "anti_heavy"
+          ],
+          "ecoPriorityWeights": {
+            "food": 69,
+            "wood": 37,
+            "gold": 19,
+            "stone": 6
+          }
+        }
+      },
+      {
+        "id": "xuanyao_dynasty",
+        "displayName": "玄曜皇朝",
+        "englishName": "Xuanyao Dynasty",
+        "tagline": "六村起家，司天观星台汇聚宫城百业收税，连弩齐发横扫战场。",
+        "archStyle": "east_asia",
+        "startingResources": {
+          "food": 235,
+          "wood": 275,
+          "gold": 150,
+          "stone": 200
+        },
+        "startingUnits": [
+          {
+            "defId": "villager",
+            "count": 6
+          },
+          {
+            "defId": "scout_cavalry",
+            "count": 1
+          }
+        ],
+        "modifiers": [
+          {
+            "id": "xuanyao_tc_pop",
+            "target": {
+              "defIds": [
+                "town_center"
+              ]
+            },
+            "stat": "populationProvided",
+            "op": "add",
+            "value": 5
+          }
+        ],
+        "hooks": [
+          {
+            "id": "xuanyao_tech_discount",
+            "event": "onAgeUp",
+            "params": {
+              "feudal": 0.9,
+              "castle": 0.85,
+              "imperial": 0.8,
+              "ageUpGoldBonus": 90
+            }
+          },
+          {
+            "id": "xuanyao_construction",
+            "event": "onBuildingComplete",
+            "params": {
+              "refundPercent": 10
+            }
+          }
+        ],
+        "uniqueUnitId": "repeater_crossbowman",
+        "extraUniqueUnitIds": [
+          "treasure_junk"
+        ],
+        "uniqueBuildingId": "imperial_academy",
+        "extraUniqueBuildingIds": [
+          "pagoda_beacon"
+        ],
+        "uniqueTechIds": [
+          "ut_great_wall_masonry",
+          "ut_repeating_trigger",
+          "ut_arsenal_rotations"
+        ],
+        "disabledEntityIds": [
+          "camel_rider"
+        ],
+        "disabledTechIds": [
+          "siege_engineers"
+        ],
+        "replacesEntities": {},
+        "aiPreferredStrategy": "archer_push",
+        "aiProfile": {
+          "playstyleName": "百业观星与连弩齐射",
+          "powerSpikeAge": "castle",
+          "aggression": 45,
+          "boomBias": 79,
+          "tradeBias": 25,
+          "fortifyBias": 40,
+          "forwardBuildBias": 20,
+          "raidHarassWeight": 30,
+          "uniqueBuildingTargetCount": 1,
+          "diplomacyPersonality": "balancer",
+          "ageUpFocus": {
+            "feudal": "economy",
+            "castle": "economy",
+            "imperial": "military"
+          },
+          "preferredDoctrineId": "grand_guild_league",
+          "preferredUnitTags": [
+            "archer",
+            "ranged",
+            "pavise"
+          ],
+          "avoidUnitTags": [
+            "camel"
+          ],
+          "counterPriorityTags": [
+            "anti_archer",
+            "anti_cavalry",
+            "anti_heavy"
+          ],
+          "ecoPriorityWeights": {
+            "food": 64,
+            "wood": 48,
+            "gold": 22,
+            "stone": 6
+          }
+        }
+      }
+    ],
+    "entities": [
+      {
+        "id": "town_center",
+        "name": "Town Center",
+        "displayName": "城镇中心",
+        "kind": "building",
+        "age": "dark",
+        "tags": [
+          "building",
+          "economic",
+          "town_center",
+          "landmark"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 275,
+          "gold": 0,
+          "stone": 100
+        },
+        "trainTicks": 0,
+        "buildTicks": 15000,
+        "populationCost": 0,
+        "populationProvided": 10,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 4,
+          "tilesY": 4,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 2400,
+          "armorByClass": {
+            "melee": 3,
+            "pierce": 5,
+            "building": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "tc_arrows",
+              "damageByClass": {
+                "pierce": 5,
+                "building": 5
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 6000,
+              "reloadTicks": 40,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 450,
+              "projectileArcHeightMilli": 1200,
+              "burstCount": 1,
+              "usesBallistics": true,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 6000
+        },
+        "dropOffResources": [
+          "food",
+          "wood",
+          "gold",
+          "stone"
+        ],
+        "production": {
+          "trainableIds": [
+            "villager"
+          ],
+          "researchableIds": [
+            "loom",
+            "wheelbarrow",
+            "hand_cart",
+            "town_watch",
+            "village_militia_levy",
+            "imperial_bureaucracy"
+          ],
+          "canAdvanceAge": true
+        },
+        "garrison": {
+          "capacity": 15,
+          "allowedTags": [
+            "villager",
+            "archer",
+            "infantry"
+          ],
+          "extraArrowsPerUnit": 1,
+          "speedBonusPerUnitPercent": 0
+        },
+        "visionRadiusTiles": 9,
+        "visualAssetKey": "town_center"
+      },
+      {
+        "id": "house",
+        "name": "House",
+        "displayName": "房屋",
+        "kind": "building",
+        "age": "dark",
+        "tags": [
+          "building",
+          "economic",
+          "house"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 25,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 0,
+        "buildTicks": 2800,
+        "populationCost": 0,
+        "populationProvided": 10,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 2,
+          "tilesY": 2,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 550,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 7,
+            "building": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "production": {
+          "trainableIds": [],
+          "researchableIds": [
+            "hearth_kinship",
+            "burgage_crafts"
+          ],
+          "canAdvanceAge": false
+        },
+        "prosperityPoints": 2,
+        "visionRadiusTiles": 3,
+        "visualAssetKey": "house"
+      },
+      {
+        "id": "mining_camp",
+        "name": "Mining Camp",
+        "displayName": "采矿营地",
+        "kind": "building",
+        "age": "dark",
+        "tags": [
+          "building",
+          "economic",
+          "drop_off"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 100,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 0,
+        "buildTicks": 3600,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 2,
+          "tilesY": 2,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 600,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 7,
+            "building": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "dropOffResources": [
+          "gold",
+          "stone"
+        ],
+        "production": {
+          "trainableIds": [],
+          "researchableIds": [
+            "gold_mining",
+            "gold_shaft_mining",
+            "stone_mining",
+            "mine_carts"
+          ],
+          "canAdvanceAge": false
+        },
+        "visionRadiusTiles": 6,
+        "visualAssetKey": "mining_camp"
+      },
+      {
+        "id": "barracks",
+        "name": "Barracks",
+        "displayName": "兵营",
+        "kind": "building",
+        "age": "dark",
+        "tags": [
+          "building",
+          "military",
+          "barracks"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 175,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 0,
+        "buildTicks": 5600,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 3,
+          "tilesY": 3,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 1200,
+          "armorByClass": {
+            "melee": 1,
+            "pierce": 8,
+            "building": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "production": {
+          "trainableIds": [
+            "militia",
+            "spearman",
+            "eagle_scout",
+            "shield_swordsman",
+            "halberdier",
+            "pavise_warden",
+            "field_pioneer"
+          ],
+          "researchableIds": [
+            "m21_march_column",
+            "m21_watch_districts"
+          ],
+          "canAdvanceAge": false
+        },
+        "visionRadiusTiles": 6,
+        "visualAssetKey": "barracks"
+      },
+      {
+        "id": "watch_tower",
+        "name": "Watch Tower",
+        "displayName": "哨塔",
+        "kind": "building",
+        "age": "feudal",
+        "tags": [
+          "building",
+          "defense",
+          "tower"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 50,
+          "gold": 0,
+          "stone": 125
+        },
+        "trainTicks": 0,
+        "buildTicks": 7200,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 1,
+          "tilesY": 1,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 900,
+          "armorByClass": {
+            "melee": 1,
+            "pierce": 7,
+            "building": 0,
+            "stone_defense": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "tower_arrow",
+              "damageByClass": {
+                "pierce": 5
+              },
+              "minRangeMilli": 1000,
+              "maxRangeMilli": 8000,
+              "reloadTicks": 40,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 480,
+              "projectileArcHeightMilli": 1400,
+              "burstCount": 1,
+              "usesBallistics": true,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 8000
+        },
+        "production": {
+          "trainableIds": [],
+          "researchableIds": [
+            "frontier_signal_fires",
+            "arrowslits",
+            "murder_holes",
+            "heated_shot"
+          ],
+          "canAdvanceAge": false
+        },
+        "garrison": {
+          "capacity": 5,
+          "allowedTags": [
+            "villager",
+            "archer"
+          ],
+          "extraArrowsPerUnit": 1,
+          "speedBonusPerUnitPercent": 0
+        },
+        "visionRadiusTiles": 10,
+        "visualAssetKey": "watch_tower"
+      },
+      {
+        "id": "villager",
+        "name": "Villager",
+        "displayName": "村民",
+        "kind": "unit",
+        "age": "dark",
+        "tags": [
+          "unit",
+          "villager",
+          "economic"
+        ],
+        "cost": {
+          "food": 50,
+          "wood": 0,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 340,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 8,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 280,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 25,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 0,
+            "villager": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 85,
+          "turnRateDegPerTick": 24
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "villager_dagger",
+              "damageByClass": {
+                "melee": 3
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 400,
+              "reloadTicks": 40,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 0,
+              "projectileArcHeightMilli": 0,
+              "burstCount": 1,
+              "usesBallistics": false,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 3000
+        },
+        "gatherer": {
+          "carryCapacity": 10,
+          "gatherPerTickMilli": {
+            "food": 32,
+            "wood": 29,
+            "gold": 28,
+            "stone": 26
+          },
+          "buildPowerPerTick": 10
+        },
+        "visionRadiusTiles": 6,
+        "visualAssetKey": "villager"
+      },
+      {
+        "id": "spearman",
+        "name": "Spearman",
+        "displayName": "长枪兵",
+        "kind": "unit",
+        "age": "feudal",
+        "tags": [
+          "unit",
+          "military",
+          "infantry",
+          "melee",
+          "anti_cavalry"
+        ],
+        "cost": {
+          "food": 35,
+          "wood": 25,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 300,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 1,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 300,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 40,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 0,
+            "infantry": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 100,
+          "turnRateDegPerTick": 24
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "spear",
+              "damageByClass": {
+                "melee": 3,
+                "cavalry": 15,
+                "camel": 12
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 500,
+              "reloadTicks": 50,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 0,
+              "projectileArcHeightMilli": 0,
+              "burstCount": 1,
+              "usesBallistics": false,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 6000
+        },
+        "visionRadiusTiles": 6,
+        "visualAssetKey": "spearman"
+      },
+      {
+        "id": "archer",
+        "name": "Archer",
+        "displayName": "弓箭手",
+        "kind": "unit",
+        "age": "feudal",
+        "tags": [
+          "unit",
+          "military",
+          "archer",
+          "ranged"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 25,
+          "gold": 45,
+          "stone": 0
+        },
+        "trainTicks": 340,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 6,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 280,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 30,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 0,
+            "archer": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 96,
+          "turnRateDegPerTick": 26
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "recurve_bow",
+              "damageByClass": {
+                "pierce": 6
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 6000,
+              "reloadTicks": 34,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 420,
+              "projectileArcHeightMilli": 1100,
+              "burstCount": 1,
+              "usesBallistics": true,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 7000
+        },
+        "visionRadiusTiles": 7,
+        "visualAssetKey": "archer"
+      },
+      {
+        "id": "scout_cavalry",
+        "name": "Scout Cavalry",
+        "displayName": "斥候骑兵",
+        "kind": "unit",
+        "age": "dark",
+        "tags": [
+          "unit",
+          "military",
+          "cavalry",
+          "light_cavalry",
+          "melee"
+        ],
+        "cost": {
+          "food": 80,
+          "wood": 0,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 400,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 3,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 360,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 45,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 2,
+            "cavalry": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 145,
+          "turnRateDegPerTick": 22
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "scout_saber",
+              "damageByClass": {
+                "melee": 5,
+                "monk": 6
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 500,
+              "reloadTicks": 40,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 0,
+              "projectileArcHeightMilli": 0,
+              "burstCount": 1,
+              "usesBallistics": false,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 8000
+        },
+        "visionRadiusTiles": 9,
+        "visualAssetKey": "scout_cavalry"
+      },
+      {
+        "id": "knight",
+        "name": "Knight",
+        "displayName": "骑士",
+        "kind": "unit",
+        "age": "castle",
+        "tags": [
+          "unit",
+          "military",
+          "cavalry",
+          "heavy_cavalry",
+          "melee"
+        ],
+        "cost": {
+          "food": 60,
+          "wood": 0,
+          "gold": 75,
+          "stone": 0
+        },
+        "trainTicks": 400,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 2,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 380,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 100,
+          "armorByClass": {
+            "melee": 2,
+            "pierce": 2,
+            "cavalry": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 135,
+          "turnRateDegPerTick": 20
+        },
+        "combat": {
+          "weapons": [
+            {
+              "id": "knight_sword",
+              "damageByClass": {
+                "melee": 10
+              },
+              "minRangeMilli": 0,
+              "maxRangeMilli": 530,
+              "reloadTicks": 36,
+              "splashRadiusMilli": 0,
+              "friendlyFire": false,
+              "projectileSpeedMilliPerTick": 0,
+              "projectileArcHeightMilli": 0,
+              "burstCount": 1,
+              "usesBallistics": false,
+              "requiresUnpacked": false
+            }
+          ],
+          "aggroRangeMilli": 7000
+        },
+        "visionRadiusTiles": 7,
+        "visualAssetKey": "knight"
+      },
+      {
+        "id": "gold_mine",
+        "name": "Gold Mine",
+        "displayName": "金矿脉",
+        "kind": "resource",
+        "age": "dark",
+        "tags": [
+          "resource",
+          "mine",
+          "gold"
+        ],
+        "trainTicks": 0,
+        "buildTicks": 0,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 1,
+          "tilesY": 1,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "resourceNode": {
+          "resourceType": "gold",
+          "initialAmount": 750,
+          "maxGatherers": 6,
+          "clearsObstacleOnDeplete": true,
+          "isFarm": false
+        },
+        "visionRadiusTiles": 0,
+        "visualAssetKey": "gold_mine"
+      },
+      {
+        "id": "stone_mine",
+        "name": "Stone Mine",
+        "displayName": "石矿脉",
+        "kind": "resource",
+        "age": "dark",
+        "tags": [
+          "resource",
+          "mine",
+          "stone"
+        ],
+        "trainTicks": 0,
+        "buildTicks": 0,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 1,
+          "tilesY": 1,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "resourceNode": {
+          "resourceType": "stone",
+          "initialAmount": 550,
+          "maxGatherers": 6,
+          "clearsObstacleOnDeplete": true,
+          "isFarm": false
+        },
+        "visionRadiusTiles": 0,
+        "visualAssetKey": "stone_mine"
+      },
+      {
+        "id": "berry_bush",
+        "name": "Berry Bush",
+        "displayName": "浆果丛",
+        "kind": "resource",
+        "age": "dark",
+        "tags": [
+          "resource",
+          "berries",
+          "food"
+        ],
+        "trainTicks": 0,
+        "buildTicks": 0,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 1,
+          "tilesY": 1,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "resourceNode": {
+          "resourceType": "food",
+          "initialAmount": 250,
+          "maxGatherers": 4,
+          "clearsObstacleOnDeplete": true,
+          "isFarm": false
+        },
+        "visionRadiusTiles": 0,
+        "visualAssetKey": "berry_bush"
+      },
+      {
+        "id": "oak_tree",
+        "name": "Oak Tree",
+        "displayName": "阔叶橡树",
+        "kind": "resource",
+        "age": "dark",
+        "tags": [
+          "resource",
+          "tree",
+          "wood"
+        ],
+        "trainTicks": 0,
+        "buildTicks": 0,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 1,
+          "tilesY": 1,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "resourceNode": {
+          "resourceType": "wood",
+          "initialAmount": 260,
+          "maxGatherers": 4,
+          "clearsObstacleOnDeplete": true,
+          "isFarm": false
+        },
+        "visionRadiusTiles": 0,
+        "visualAssetKey": "oak_tree"
+      },
+      {
+        "id": "sheep",
+        "name": "Sheep",
+        "displayName": "绵羊",
+        "kind": "resource",
+        "age": "dark",
+        "tags": [
+          "resource",
+          "herdable",
+          "food"
+        ],
+        "trainTicks": 0,
+        "buildTicks": 0,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 360,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "resourceNode": {
+          "resourceType": "food",
+          "initialAmount": 135,
+          "maxGatherers": 4,
+          "clearsObstacleOnDeplete": false,
+          "isFarm": false
+        },
+        "wildlifeBehavior": {
+          "temperament": "docile",
+          "aggroRadiusMilli": 0,
+          "leashRadiusMilli": 3000,
+          "chaseSpeedMilliPerTick": 60,
+          "bountyGold": 0
+        },
+        "visionRadiusTiles": 2,
+        "visualAssetKey": "sheep"
+      },
+      {
+        "id": "relic",
+        "name": "Relic",
+        "displayName": "圣物",
+        "kind": "gaia",
+        "age": "dark",
+        "tags": [
+          "gaia",
+          "relic"
+        ],
+        "trainTicks": 0,
+        "buildTicks": 0,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 260,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "visionRadiusTiles": 0,
+        "visualAssetKey": "relic"
+      },
+      {
+        "id": "sacred_site",
+        "name": "Sacred Site",
+        "displayName": "神圣遗址",
+        "kind": "gaia",
+        "age": "dark",
+        "tags": [
+          "gaia",
+          "sacred_site",
+          "objective"
+        ],
+        "trainTicks": 0,
+        "buildTicks": 0,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 650,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "visionRadiusTiles": 0,
+        "visualAssetKey": "sacred_site"
+      },
+      {
+        "id": "wonder",
+        "name": "Wonder",
+        "displayName": "帝国奇观",
+        "kind": "building",
+        "age": "imperial",
+        "tags": [
+          "building",
+          "landmark",
+          "wonder"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 1000,
+          "gold": 1000,
+          "stone": 1000
+        },
+        "trainTicks": 0,
+        "buildTicks": 48000,
+        "populationCost": 0,
+        "populationProvided": 0,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 7,
+          "tilesY": 7,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 6800,
+          "armorByClass": {
+            "melee": 3,
+            "pierce": 10,
+            "building": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "production": {
+          "trainableIds": [],
+          "researchableIds": [
+            "monumental_patronage",
+            "sovereign_crusade"
+          ],
+          "canAdvanceAge": false
+        },
+        "visionRadiusTiles": 12,
+        "visualAssetKey": "wonder"
+      },
+      {
+        "id": "monk",
+        "name": "Monk",
+        "displayName": "僧侣",
+        "kind": "unit",
+        "age": "castle",
+        "tags": [
+          "unit",
+          "monk",
+          "support"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 0,
+          "gold": 100,
+          "stone": 0
+        },
+        "trainTicks": 670,
+        "buildTicks": 0,
+        "populationCost": 1,
+        "populationProvided": 0,
+        "formationRank": 8,
+        "footprint": {
+          "shape": "circle",
+          "radiusMilli": 280,
+          "passabilityMask": 3,
+          "blocksMovement": false,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 30,
+          "armorByClass": {
+            "melee": 0,
+            "pierce": 0,
+            "monk": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "locomotion": {
+          "speedMilliPerTick": 72,
+          "turnRateDegPerTick": 24
+        },
+        "visionRadiusTiles": 11,
+        "visualAssetKey": "monk"
+      },
+      {
+        "id": "landmark_feudal_eco",
+        "name": "Royal Merchant Vault",
+        "displayName": "皇家商会金库",
+        "kind": "building",
+        "age": "feudal",
+        "tags": [
+          "building",
+          "landmark",
+          "age_landmark",
+          "economic"
+        ],
+        "cost": {
+          "food": 0,
+          "wood": 0,
+          "gold": 0,
+          "stone": 0
+        },
+        "trainTicks": 0,
+        "buildTicks": 15000,
+        "populationCost": 0,
+        "populationProvided": 10,
+        "formationRank": 10,
+        "footprint": {
+          "shape": "grid",
+          "tilesX": 3,
+          "tilesY": 3,
+          "passabilityMask": 3,
+          "blocksMovement": true,
+          "isGate": false
+        },
+        "health": {
+          "maxHp": 2200,
+          "armorByClass": {
+            "melee": 3,
+            "pierce": 9,
+            "building": 0,
+            "fire": 0
+          },
+          "regenPerMinute": 0
+        },
+        "production": {
+          "trainableIds": [],
+          "researchableIds": [
+            "chartered_ledgers",
+            "merchant_exemptions"
+          ],
+          "canAdvanceAge": false
+        },
+        "buildingAura": {
+          "radiusTiles": 7,
+          "farmBonusPct": 15,
+          "passiveGoldPer40Ticks": 3
+        },
+        "prosperityPoints": 5,
+        "visionRadiusTiles": 9,
+        "visualAssetKey": "landmark_feudal_eco"
+      }
+    ],
+    "abilities": [
+      {
+        "id": "shield_wall",
+        "displayName": "盾墙结阵",
+        "description": "举盾固守 10 秒：近防 +3、远防 +4，行进略缓 (-30%)，顶箭雨推进神技。",
+        "hotkey": "F",
+        "appliesToTags": [
+          "infantry"
+        ],
+        "appliesToDefIds": [],
+        "durationTicks": 200,
+        "cooldownTicks": 700,
+        "effects": {
+          "meleeArmorAdd": 3,
+          "pierceArmorAdd": 4,
+          "speedPct": -30,
+          "attackCooldownPct": 0,
+          "chargeInstant": false
+        }
+      },
+      {
+        "id": "forced_march",
+        "displayName": "急行突袭",
+        "description": "策马疾驰 8 秒：移速 +25% 并立刻就绪冲锋态，撕裂敌军后排阵型。",
+        "hotkey": "F",
+        "appliesToTags": [
+          "cavalry"
+        ],
+        "appliesToDefIds": [],
+        "durationTicks": 160,
+        "cooldownTicks": 700,
+        "effects": {
+          "meleeArmorAdd": 0,
+          "pierceArmorAdd": 0,
+          "speedPct": 25,
+          "attackCooldownPct": 0,
+          "chargeInstant": true
+        }
+      },
+      {
+        "id": "volley_salvo",
+        "displayName": "齐射箭雨",
+        "description": "拉满强弓 8 秒：攻速提升 +30%，集中火力压制敌方冲锋线。",
+        "hotkey": "F",
+        "appliesToTags": [
+          "archer"
+        ],
+        "appliesToDefIds": [],
+        "durationTicks": 160,
+        "cooldownTicks": 700,
+        "effects": {
+          "meleeArmorAdd": 0,
+          "pierceArmorAdd": 0,
+          "speedPct": 0,
+          "attackCooldownPct": 30,
+          "chargeInstant": false
+        }
+      },
+      {
+        "id": "plant_pavise",
+        "displayName": "落盾封线",
+        "description": "塔盾落地支撑 7 秒，远防 +9、近防 +1；移速降低 80%，适合护住正面射击线。",
+        "hotkey": "V",
+        "appliesToTags": [
+          "pavise"
+        ],
+        "appliesToDefIds": [],
+        "durationTicks": 140,
+        "cooldownTicks": 580,
+        "effects": {
+          "meleeArmorAdd": 1,
+          "pierceArmorAdd": 9,
+          "speedPct": -80,
+          "attackCooldownPct": 0,
+          "chargeInstant": false
+        }
+      },
+      {
+        "id": "carbine_caracole",
+        "displayName": "轮骑排射",
+        "description": "放慢马步轮番接射 6 秒，射击间隔缩短 36%，移速降低 35%。敌方枪骑贴身前记得撤出。",
+        "hotkey": "V",
+        "appliesToTags": [],
+        "appliesToDefIds": [
+          "carbine_dragoon"
+        ],
+        "durationTicks": 120,
+        "cooldownTicks": 600,
+        "effects": {
+          "meleeArmorAdd": 0,
+          "pierceArmorAdd": 0,
+          "speedPct": -35,
+          "attackCooldownPct": 36,
+          "chargeInstant": false
+        }
+      },
+      {
+        "id": "triage_dash",
+        "displayName": "驰援伤兵",
+        "description": "医官疾行 8 秒，移速提高 45%、远防 +2，可穿过火线赶到伤兵身边或及时撤回。",
+        "hotkey": "F",
+        "appliesToTags": [
+          "field_medic"
+        ],
+        "appliesToDefIds": [],
+        "durationTicks": 160,
+        "cooldownTicks": 640,
+        "effects": {
+          "meleeArmorAdd": 0,
+          "pierceArmorAdd": 2,
+          "speedPct": 45,
+          "attackCooldownPct": 0,
+          "chargeInstant": false
+        }
+      }
+    ],
+    "ages": [
+      {
+        "id": "dark",
+        "order": 1,
+        "displayName": "黑暗时代",
+        "advanceCost": {
+          "food": 0,
+          "wood": 0,
+          "gold": 0,
+          "stone": 0
+        },
+        "advanceTicks": 0,
+        "requiredPreviousAgeBuildings": 0,
+        "branches": []
+      },
+      {
+        "id": "feudal",
+        "order": 2,
+        "displayName": "封建时代",
+        "advanceCost": {
+          "food": 400,
+          "wood": 0,
+          "gold": 0,
+          "stone": 0
+        },
+        "advanceTicks": 1400,
+        "requiredPreviousAgeBuildings": 2,
+        "branches": [
+          {
+            "id": "feudal_eco_charter",
+            "displayName": "拓荒宪章",
+            "subtitle": "农商兴邦 · 经济爆发",
+            "description": "永久提升村民全资源采集速率 +10%；完成时代晋升后立刻增派 2 名村民并赐予 150 木材。可选址兴建地标「皇家商会金库」。",
+            "focus": "economy",
+            "landmarkBuildingId": "landmark_feudal_eco",
+            "modifiers": [
+              {
+                "id": "br_feudal_eco_food",
+                "target": {
+                  "tags": [
+                    "villager"
+                  ]
+                },
+                "stat": "gatherer.gatherPerTickMilli.food",
+                "op": "mul",
+                "value": 1.1
+              },
+              {
+                "id": "br_feudal_eco_wood",
+                "target": {
+                  "tags": [
+                    "villager"
+                  ]
+                },
+                "stat": "gatherer.gatherPerTickMilli.wood",
+                "op": "mul",
+                "value": 1.1
+              },
+              {
+                "id": "br_feudal_eco_gold",
+                "target": {
+                  "tags": [
+                    "villager"
+                  ]
+                },
+                "stat": "gatherer.gatherPerTickMilli.gold",
+                "op": "mul",
+                "value": 1.1
+              },
+              {
+                "id": "br_feudal_eco_stone",
+                "target": {
+                  "tags": [
+                    "villager"
+                  ]
+                },
+                "stat": "gatherer.gatherPerTickMilli.stone",
+                "op": "mul",
+                "value": 1.1
+              }
+            ],
+            "grantResources": {
+              "food": 0,
+              "wood": 150,
+              "gold": 0,
+              "stone": 0
+            },
+            "grantUnits": [
+              {
+                "defId": "villager",
+                "count": 2
+              }
+            ]
+          },
+          {
+            "id": "feudal_war_hall",
+            "displayName": "战备议会",
+            "subtitle": "兵锋初露 · 前期压制",
+            "description": "永久缩短全部军事单位训练时间 15%、步骑移速 +6%；晋升后立刻增援 2 名矛兵与 100 食物。可选址兴建地标「铁砧演武要塞」。",
+            "focus": "military",
+            "landmarkBuildingId": "landmark_feudal_mil",
+            "modifiers": [
+              {
+                "id": "br_feudal_war_train",
+                "target": {
+                  "tags": [
+                    "military"
+                  ]
+                },
+                "stat": "trainTicks",
+                "op": "mul",
+                "value": 0.85
+              },
+              {
+                "id": "br_feudal_war_spd",
+                "target": {
+                  "tags": [
+                    "military"
+                  ]
+                },
+                "stat": "locomotion.speedMilliPerTick",
+                "op": "mul",
+                "value": 1.06
+              }
+            ],
+            "grantResources": {
+              "food": 100,
+              "wood": 0,
+              "gold": 0,
+              "stone": 0
+            },
+            "grantUnits": [
+              {
+                "defId": "spearman",
+                "count": 2
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "castle",
+        "order": 3,
+        "displayName": "城堡时代",
+        "advanceCost": {
+          "food": 850,
+          "wood": 0,
+          "gold": 400,
+          "stone": 0
+        },
+        "advanceTicks": 2000,
+        "requiredPreviousAgeBuildings": 2,
+        "branches": [
+          {
+            "id": "castle_royal_guild",
+            "displayName": "皇家商贸院",
+            "subtitle": "金库盈仓 · 持久厚积",
+            "description": "永久提升农田储量 +25%、贸易马车移速 +15%；晋升后立刻赠送 1 辆贸易马车与 250 黄金。可选址兴建地标「帝国圣辉大修院」。",
+            "focus": "economy",
+            "landmarkBuildingId": "landmark_castle_eco",
+            "modifiers": [
+              {
+                "id": "br_castle_farm_cap",
+                "target": {
+                  "tags": [
+                    "farm"
+                  ]
+                },
+                "stat": "resourceNode.initialAmount",
+                "op": "mul",
+                "value": 1.25
+              },
+              {
+                "id": "br_castle_trade_spd",
+                "target": {
+                  "tags": [
+                    "trade"
+                  ]
+                },
+                "stat": "locomotion.speedMilliPerTick",
+                "op": "mul",
+                "value": 1.15
+              }
+            ],
+            "grantResources": {
+              "food": 0,
+              "wood": 0,
+              "gold": 250,
+              "stone": 0
+            },
+            "grantUnits": [
+              {
+                "defId": "trade_cart",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "id": "castle_citadel_order",
+            "displayName": "骑士枢密院",
+            "subtitle": "铁甲精锐 · 中盘决战",
+            "description": "全部军事单位生命 +10%、近远护甲 +1。晋升时增援 2 名骑士，禁用骑士的文明获得 2 名重盾剑士。可选址兴建地标「雄狮皇家军学院」。",
+            "focus": "military",
+            "landmarkBuildingId": "landmark_castle_mil",
+            "modifiers": [
+              {
+                "id": "br_castle_mil_hp",
+                "target": {
+                  "tags": [
+                    "military"
+                  ]
+                },
+                "stat": "health.maxHp",
+                "op": "mul",
+                "value": 1.1
+              },
+              {
+                "id": "br_castle_mil_marm",
+                "target": {
+                  "tags": [
+                    "military"
+                  ]
+                },
+                "stat": "health.armorByClass.melee",
+                "op": "add",
+                "value": 1
+              },
+              {
+                "id": "br_castle_mil_parm",
+                "target": {
+                  "tags": [
+                    "military"
+                  ]
+                },
+                "stat": "health.armorByClass.pierce",
+                "op": "add",
+                "value": 1
+              }
+            ],
+            "grantUnits": [
+              {
+                "defId": "knight",
+                "count": 2
+              }
+            ],
+            "fallbackUnitDefId": "shield_swordsman"
+          }
+        ]
+      },
+      {
+        "id": "imperial",
+        "order": 4,
+        "displayName": "帝王时代",
+        "advanceCost": {
+          "food": 1400,
+          "wood": 0,
+          "gold": 900,
+          "stone": 0
+        },
+        "advanceTicks": 2600,
+        "requiredPreviousAgeBuildings": 2,
+        "branches": [
+          {
+            "id": "imperial_sovereign_court",
+            "displayName": "至高皇廷",
+            "subtitle": "盛世威仪 · 攻守兼备",
+            "description": "永久提升全军基础攻击 +1、全部建筑生命 +20%；晋升后立刻入库 400 黄金与 250 石料。可选址兴建地标「万国大交易所」。",
+            "focus": "economy",
+            "landmarkBuildingId": "landmark_imperial_eco",
+            "modifiers": [
+              {
+                "id": "br_imp_court_matk",
+                "target": {
+                  "tags": [
+                    "military",
+                    "melee"
+                  ]
+                },
+                "stat": "combat.primaryAttack.melee",
+                "op": "add",
+                "value": 1
+              },
+              {
+                "id": "br_imp_court_patk",
+                "target": {
+                  "tags": [
+                    "military",
+                    "ranged"
+                  ]
+                },
+                "stat": "combat.primaryAttack.pierce",
+                "op": "add",
+                "value": 1
+              },
+              {
+                "id": "br_imp_court_bhp",
+                "target": {
+                  "tags": [
+                    "building"
+                  ]
+                },
+                "stat": "health.maxHp",
+                "op": "mul",
+                "value": 1.2
+              }
+            ],
+            "grantResources": {
+              "food": 0,
+              "wood": 0,
+              "gold": 400,
+              "stone": 250
+            },
+            "grantUnits": []
+          },
+          {
+            "id": "imperial_grand_arsenal",
+            "displayName": "帝国兵工厂",
+            "subtitle": "火炮震世 · 破城终结",
+            "description": "永久提升全部攻城器械生命 +20%、对建筑与器械火力 +15%；晋升后立刻配发 1 门重型加农炮。可选址兴建地标「皇家火药统帅部」。",
+            "focus": "military",
+            "landmarkBuildingId": "landmark_imperial_mil",
+            "modifiers": [
+              {
+                "id": "br_imp_arsenal_hp",
+                "target": {
+                  "tags": [
+                    "siege"
+                  ]
+                },
+                "stat": "health.maxHp",
+                "op": "mul",
+                "value": 1.2
+              },
+              {
+                "id": "br_imp_arsenal_bld",
+                "target": {
+                  "tags": [
+                    "siege"
+                  ]
+                },
+                "stat": "combat.primaryAttack.building",
+                "op": "mul",
+                "value": 1.15
+              },
+              {
+                "id": "br_imp_arsenal_sg",
+                "target": {
+                  "tags": [
+                    "siege"
+                  ]
+                },
+                "stat": "combat.primaryAttack.siege",
+                "op": "mul",
+                "value": 1.15
+              }
+            ],
+            "grantUnits": [
+              {
+                "defId": "bombard_cannon",
+                "count": 1
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "edicts": [
+      {
+        "id": "edict_levy_arms",
+        "displayName": "全民动员令",
+        "description": "消耗 50 威望，在主城征召 3 名民兵。30 秒内己方单位近战与远程护甲 +2、攻击间隔缩短 20%，采集效率降低 25%。",
+        "prestigeCost": 50,
+        "durationTicks": 600,
+        "cooldownTicks": 1200,
+        "spawnUnitsAtTc": [
+          {
+            "defId": "militia",
+            "count": 3
+          }
+        ],
+        "effects": {
+          "trainSpeedPct": 0,
+          "gatherRatePct": -25,
+          "buildSpeedPct": 0,
+          "unitSpeedPct": 0,
+          "attackCooldownPct": 20,
+          "armorAdd": 2,
+          "goldIncomeMultiplierPct": 0
+        }
+      },
+      {
+        "id": "edict_war_conscription",
+        "displayName": "战时强征诏",
+        "description": "消耗 60 威望。40 秒内军事建筑训练速度提高 45%、军事单位移速提高 12%，采集效率降低 22%、建造速度降低 20%。",
+        "prestigeCost": 60,
+        "durationTicks": 800,
+        "cooldownTicks": 1400,
+        "spawnUnitsAtTc": [],
+        "effects": {
+          "trainSpeedPct": 45,
+          "gatherRatePct": -22,
+          "buildSpeedPct": -20,
+          "unitSpeedPct": 12,
+          "attackCooldownPct": 0,
+          "armorAdd": 0,
+          "goldIncomeMultiplierPct": 0
+        }
+      },
+      {
+        "id": "edict_golden_charter",
+        "displayName": "盛世商路诏",
+        "description": "消耗 70 威望。40 秒内圣物、圣地与商队的黄金收入翻倍，建造速度提高 35%，军事建筑训练速度降低 30%。",
+        "prestigeCost": 70,
+        "durationTicks": 800,
+        "cooldownTicks": 1600,
+        "spawnUnitsAtTc": [],
+        "effects": {
+          "trainSpeedPct": -30,
+          "gatherRatePct": 0,
+          "buildSpeedPct": 35,
+          "unitSpeedPct": 0,
+          "attackCooldownPct": 0,
+          "armorAdd": 0,
+          "goldIncomeMultiplierPct": 100
+        }
+      }
+    ],
+    "economicPolicies": [
+      {
+        "id": "agrarian",
+        "displayName": "重农垦荒",
+        "subtitle": "沃野千里 · 人口兴盛",
+        "description": "村民采食加快 15%，农田储量增加 30%；伐木减慢 20%，早期房屋与军营的木料更紧。",
+        "cooldownTicks": 600,
+        "modifiers": [
+          {
+            "id": "pol_agr_food",
+            "target": {
+              "tags": [
+                "villager"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.food",
+            "op": "mul",
+            "value": 1.15
+          },
+          {
+            "id": "pol_agr_farm",
+            "target": {
+              "tags": [
+                "farm"
+              ]
+            },
+            "stat": "resourceNode.initialAmount",
+            "op": "mul",
+            "value": 1.3
+          },
+          {
+            "id": "pol_agr_wood",
+            "target": {
+              "tags": [
+                "villager"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.wood",
+            "op": "mul",
+            "value": 0.8
+          }
+        ],
+        "prosperityTaxBonusPct": 0,
+        "tradeYieldPct": 0,
+        "marketFeeDiscountPct": 0
+      },
+      {
+        "id": "mercantile",
+        "displayName": "兴商通贸",
+        "subtitle": "商旅云集 · 税赋盈库",
+        "description": "贸易收益提高 30%、市场交易税减半、城镇繁荣税收提高 25%，村民采金加快 8%；军事单位训练用时增加 25%。",
+        "cooldownTicks": 600,
+        "modifiers": [
+          {
+            "id": "pol_mer_gold",
+            "target": {
+              "tags": [
+                "villager"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.gold",
+            "op": "mul",
+            "value": 1.08
+          },
+          {
+            "id": "pol_mer_train_pen",
+            "target": {
+              "tags": [
+                "military",
+                "unit"
+              ]
+            },
+            "stat": "trainTicks",
+            "op": "mul",
+            "value": 1.25
+          }
+        ],
+        "prosperityTaxBonusPct": 25,
+        "tradeYieldPct": 30,
+        "marketFeeDiscountPct": 50
+      },
+      {
+        "id": "war_economy",
+        "displayName": "军工战备",
+        "subtitle": "举国动员 · 铁血强军",
+        "description": "军事单位木材与黄金造价降低 10%，训练用时缩短 22%；城镇繁荣税收降低 40%、贸易收益降低 10%、村民采食减慢 15%。",
+        "cooldownTicks": 600,
+        "modifiers": [
+          {
+            "id": "pol_war_wood",
+            "target": {
+              "tags": [
+                "military",
+                "unit"
+              ]
+            },
+            "stat": "cost.wood",
+            "op": "mul",
+            "value": 0.9
+          },
+          {
+            "id": "pol_war_gold",
+            "target": {
+              "tags": [
+                "military",
+                "unit"
+              ]
+            },
+            "stat": "cost.gold",
+            "op": "mul",
+            "value": 0.9
+          },
+          {
+            "id": "pol_war_train",
+            "target": {
+              "tags": [
+                "military",
+                "unit"
+              ]
+            },
+            "stat": "trainTicks",
+            "op": "mul",
+            "value": 0.78
+          },
+          {
+            "id": "pol_war_food_pen",
+            "target": {
+              "tags": [
+                "villager"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.food",
+            "op": "mul",
+            "value": 0.85
+          }
+        ],
+        "prosperityTaxBonusPct": -40,
+        "tradeYieldPct": -10,
+        "marketFeeDiscountPct": 0
+      },
+      {
+        "id": "maritime_charter",
+        "displayName": "航海特许",
+        "subtitle": "造船兴渔 · 通商富港",
+        "description": "码头与船只木材造价降低 18%，渔船采食加快 25%，贸易单位移速提高 10%。贸易收益提高 20%，繁荣税收提高 10%；村民采石减慢 25%。",
+        "cooldownTicks": 600,
+        "modifiers": [
+          {
+            "id": "pol_maritime_dock",
+            "target": {
+              "tags": [
+                "dock"
+              ]
+            },
+            "stat": "cost.wood",
+            "op": "mul",
+            "value": 0.82
+          },
+          {
+            "id": "pol_maritime_hulls",
+            "target": {
+              "tags": [
+                "ship"
+              ]
+            },
+            "stat": "cost.wood",
+            "op": "mul",
+            "value": 0.82
+          },
+          {
+            "id": "pol_maritime_catch",
+            "target": {
+              "tags": [
+                "fishing_boat"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.food",
+            "op": "mul",
+            "value": 1.25
+          },
+          {
+            "id": "pol_maritime_trade",
+            "target": {
+              "tags": [
+                "trade"
+              ]
+            },
+            "stat": "locomotion.speedMilliPerTick",
+            "op": "mul",
+            "value": 1.1
+          },
+          {
+            "id": "pol_maritime_quarry",
+            "target": {
+              "tags": [
+                "villager"
+              ]
+            },
+            "stat": "gatherer.gatherPerTickMilli.stone",
+            "op": "mul",
+            "value": 0.75
+          }
+        ],
+        "prosperityTaxBonusPct": 10,
+        "tradeYieldPct": 20,
+        "marketFeeDiscountPct": 0
+      }
+    ]
+  },
+  "config": {
+    "seed": 234,
+    "width": 48,
+    "height": 36,
+    "placements": [
+      {
+        "defId": "town_center",
+        "ownerId": 0,
+        "tileX": 4,
+        "tileY": 5,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "knight",
+        "ownerId": 0,
+        "tileX": 13,
+        "tileY": 14,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "archer",
+        "ownerId": 0,
+        "tileX": 12,
+        "tileY": 14,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "archer",
+        "ownerId": 0,
+        "tileX": 12,
+        "tileY": 13,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "spearman",
+        "ownerId": 0,
+        "tileX": 12,
+        "tileY": 12,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "monk",
+        "ownerId": 0,
+        "tileX": 7,
+        "tileY": 8,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "villager",
+        "ownerId": 0,
+        "tileX": 10,
+        "tileY": 10,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "scout_cavalry",
+        "ownerId": 1,
+        "tileX": 13,
+        "tileY": 12,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "knight",
+        "ownerId": 1,
+        "tileX": 14,
+        "tileY": 12,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "archer",
+        "ownerId": 1,
+        "tileX": 18,
+        "tileY": 14,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "spearman",
+        "ownerId": 1,
+        "tileX": 16,
+        "tileY": 14,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "watch_tower",
+        "ownerId": 1,
+        "tileX": 25,
+        "tileY": 13,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "wonder",
+        "ownerId": 1,
+        "tileX": 29,
+        "tileY": 17,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "town_center",
+        "ownerId": 2,
+        "tileX": 20,
+        "tileY": 6,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "knight",
+        "ownerId": 2,
+        "tileX": 20,
+        "tileY": 8,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "gold_mine",
+        "ownerId": -1,
+        "tileX": 10,
+        "tileY": 11,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "stone_mine",
+        "ownerId": -1,
+        "tileX": 43,
+        "tileY": 29,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "sheep",
+        "ownerId": -1,
+        "tileX": 42,
+        "tileY": 29,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "sacred_site",
+        "ownerId": -1,
+        "tileX": 33,
+        "tileY": 16,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "relic",
+        "ownerId": -1,
+        "tileX": 15,
+        "tileY": 18,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "oak_tree",
+        "ownerId": -1,
+        "tileX": 11,
+        "tileY": 11,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "berry_bush",
+        "ownerId": -1,
+        "tileX": 9,
+        "tileY": 12,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "villager",
+        "ownerId": 0,
+        "tileX": 11,
+        "tileY": 9,
+        "facingMilliDeg": 0
+      },
+      {
+        "defId": "villager",
+        "ownerId": 0,
+        "tileX": 9,
+        "tileY": 9,
+        "facingMilliDeg": 0
+      }
+    ],
+    "players": [
+      {
+        "playerId": 0,
+        "name": "Seat 0",
+        "civId": "aegis_kingdom",
+        "team": 1,
+        "colorIndex": 0,
+        "isAI": false
+      },
+      {
+        "playerId": 1,
+        "name": "Seat 1",
+        "civId": "steppe_khanate",
+        "team": 2,
+        "colorIndex": 1,
+        "isAI": false
+      },
+      {
+        "playerId": 2,
+        "name": "Seat 2",
+        "civId": "xuanyao_dynasty",
+        "team": 3,
+        "colorIndex": 2,
+        "isAI": false
+      }
+    ]
+  },
+  "id": {
+    "capital": 1,
+    "knights": 2,
+    "bow": 3,
+    "bow2": 4,
+    "pike": 5,
+    "healer": 6,
+    "villager": 7,
+    "horse": 8,
+    "rival": 9,
+    "foeBow": 10,
+    "screen": 11,
+    "foeTower": 12,
+    "foeWonder": 13,
+    "otherCenter": 14,
+    "otherKnight": 15,
+    "nearOre": 16,
+    "farOre": 17,
+    "farAnimal": 18,
+    "sacred": 19,
+    "relic": 20,
+    "timber": 21,
+    "berries": 22,
+    "extraCrew": 23,
+    "moreCrew": 24
+  },
+  "tests": [
+    {
+      "name": "focus remains attached to the last visible point",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 5,
+          "op": "focus",
+          "targets": [
+            "horse",
+            "rival"
+          ],
+          "focus": "horse",
+          "expected": [
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "targetEntityId": 8
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": false,
+              "lastSeen": 5
+            },
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 5
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 22,
+          "op": "breakFocus",
+          "targets": [
+            "horse",
+            "rival"
+          ],
+          "edits": {
+            "horse": {
+              "x": 14300,
+              "y": 13300
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": false,
+              "lastSeen": 22
+            },
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 22
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 40,
+          "op": "breakFocus",
+          "targets": [
+            "rival"
+          ],
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "target": {
+                "x": 14300,
+                "y": 13300
+              },
+              "formation": "line"
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": true,
+              "lastSeen": 22
+            },
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 40
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "wounded cavalry withdrawal and archer kite",
+      "difficulty": "grandmaster",
+      "turns": [
+        {
+          "tick": 40,
+          "op": "skirmish",
+          "targets": [
+            "horse",
+            "rival"
+          ],
+          "edits": {
+            "knights": {
+              "hp": 12,
+              "action": "attacking"
+            },
+            "bow": {
+              "action": "attacking"
+            },
+            "horse": {
+              "x": 12800,
+              "y": 14000
+            }
+          },
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "target": {
+                "x": 7500,
+                "y": 8500
+              },
+              "formation": "line"
+            },
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                3
+              ],
+              "target": {
+                "x": 10958,
+                "y": 17071
+              },
+              "formation": "line"
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": false,
+              "lastSeen": 40
+            },
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 40
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 50,
+          "op": "skirmish",
+          "targets": [
+            "horse",
+            "rival"
+          ],
+          "edits": {
+            "knights": {
+              "hp": 22,
+              "action": "moving"
+            },
+            "bow": {
+              "action": "attacking"
+            },
+            "horse": {
+              "x": 12800,
+              "y": 14000
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": false,
+              "lastSeen": 50
+            },
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 50
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "volley allocation and screen maneuver",
+      "difficulty": "grandmaster",
+      "turns": [
+        {
+          "tick": 10,
+          "op": "engage",
+          "targets": [
+            "foeBow",
+            "screen",
+            "rival"
+          ],
+          "edits": {
+            "rival": {
+              "hp": 2
+            }
+          },
+          "expected": [
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                5
+              ],
+              "targetEntityId": 9
+            },
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                3,
+                4
+              ],
+              "targetEntityId": 10
+            },
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "target": {
+                "x": 13500,
+                "y": 14500
+              },
+              "formation": "line"
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 10
+            },
+            {
+              "id": 10,
+              "vacated": false,
+              "lastSeen": 10
+            },
+            {
+              "id": 11,
+              "vacated": false,
+              "lastSeen": 10
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 95,
+          "op": "engage",
+          "targets": [
+            "foeBow",
+            "screen",
+            "rival"
+          ],
+          "edits": {
+            "foeBow": {
+              "hp": 2
+            },
+            "screen": {
+              "hp": 3
+            }
+          },
+          "expected": [
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                5
+              ],
+              "targetEntityId": 9
+            },
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                3
+              ],
+              "targetEntityId": 10
+            },
+            {
+              "type": "attack_target",
+              "playerId": 0,
+              "entityIds": [
+                4
+              ],
+              "targetEntityId": 11
+            },
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "target": {
+                "x": 13500,
+                "y": 14500
+              },
+              "formation": "line"
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 95
+            },
+            {
+              "id": 10,
+              "vacated": false,
+              "lastSeen": 95
+            },
+            {
+              "id": 11,
+              "vacated": false,
+              "lastSeen": 95
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 158,
+          "op": "regroup",
+          "targets": [
+            "rival",
+            "foeBow",
+            "screen",
+            "otherKnight"
+          ],
+          "edits": {
+            "knights": {
+              "hp": 4
+            },
+            "pike": {
+              "hp": 4
+            },
+            "bow": {
+              "hp": 3
+            },
+            "bow2": {
+              "hp": 5
+            },
+            "otherKnight": {
+              "x": 16000,
+              "y": 15500
+            }
+          },
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4,
+                5
+              ],
+              "target": {
+                "x": 6000,
+                "y": 7000
+              },
+              "formation": "box"
+            }
+          ],
+          "focusEnemy": 1,
+          "objective": 9,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 158
+            },
+            {
+              "id": 10,
+              "vacated": false,
+              "lastSeen": 158
+            },
+            {
+              "id": 11,
+              "vacated": false,
+              "lastSeen": 158
+            },
+            {
+              "id": 15,
+              "vacated": false,
+              "lastSeen": 158
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "recon itinerary and retargeting",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 10,
+          "op": "scout",
+          "targets": [],
+          "handoff": true,
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "target": {
+                "x": 24500,
+                "y": 17500
+              },
+              "formation": "line"
+            }
+          ],
+          "scoutGoal": {
+            "x": 24500,
+            "y": 17500
+          },
+          "resources": [
+            16,
+            17,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "workerWake": false
+        },
+        {
+          "tick": 50,
+          "op": "scout",
+          "targets": [
+            "foeTower"
+          ],
+          "edits": {
+            "knights": {
+              "action": "moving"
+            }
+          },
+          "expected": [],
+          "scoutGoal": {
+            "x": 24500,
+            "y": 17500
+          },
+          "resources": [
+            16,
+            17,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 50
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 310,
+          "op": "scout",
+          "targets": [
+            "foeTower"
+          ],
+          "edits": {
+            "knights": {
+              "x": 26000,
+              "y": 14000,
+              "action": "moving"
+            }
+          },
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "target": {
+                "x": 38500,
+                "y": 17500
+              },
+              "formation": "line"
+            }
+          ],
+          "scoutGoal": {
+            "x": 38500,
+            "y": 17500
+          },
+          "resources": [
+            16,
+            17,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 310
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 370,
+          "op": "protectScout",
+          "targets": [
+            "rival",
+            "foeTower"
+          ],
+          "edits": {
+            "knights": {
+              "x": 26000,
+              "y": 14000,
+              "hp": 43,
+              "action": "moving"
+            },
+            "rival": {
+              "x": 29000,
+              "y": 12700,
+              "action": "attacking"
+            }
+          },
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "target": {
+                "x": 22000,
+                "y": 20928
+              },
+              "formation": "line"
+            }
+          ],
+          "scoutGoal": {
+            "x": 22000,
+            "y": 20928
+          },
+          "resources": [
+            16,
+            17,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 370
+            },
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 370
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "ability observability and cooldown",
+      "difficulty": "standard",
+      "turns": [
+        {
+          "tick": 10,
+          "op": "abilities",
+          "targets": [
+            "horse",
+            "rival"
+          ],
+          "edits": {
+            "knights": {
+              "action": "attacking"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": false,
+              "lastSeen": 10
+            },
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 10
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 41,
+          "op": "abilities",
+          "targets": [
+            "horse",
+            "rival"
+          ],
+          "edits": {
+            "knights": {
+              "action": "attacking"
+            }
+          },
+          "expected": [
+            {
+              "type": "use_ability",
+              "playerId": 0,
+              "entityIds": [
+                2
+              ],
+              "abilityId": "forced_march"
+            },
+            {
+              "type": "use_ability",
+              "playerId": 0,
+              "entityIds": [
+                5
+              ],
+              "abilityId": "shield_wall"
+            },
+            {
+              "type": "use_ability",
+              "playerId": 0,
+              "entityIds": [
+                3,
+                4
+              ],
+              "abilityId": "volley_salvo"
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": false,
+              "lastSeen": 41
+            },
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 41
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 52,
+          "op": "abilities",
+          "targets": [
+            "horse",
+            "rival"
+          ],
+          "edits": {
+            "knights": {
+              "action": "attacking"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": false,
+              "lastSeen": 52
+            },
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 52
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "treaty wake and victory countdown observation",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 80,
+          "op": "treaty",
+          "targets": [],
+          "treaty": 601,
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "treatyWake": 81,
+          "workerWake": false
+        },
+        {
+          "tick": 81,
+          "op": "treaty",
+          "targets": [],
+          "treaty": 600,
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4,
+                5
+              ],
+              "target": {
+                "x": 11373,
+                "y": 10282
+              },
+              "formation": "box"
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "treatyWake": 681,
+          "workerWake": false
+        },
+        {
+          "tick": 155,
+          "op": "treaty",
+          "targets": [
+            "foeTower",
+            "otherKnight"
+          ],
+          "treaty": 526,
+          "expected": [
+            {
+              "type": "move",
+              "playerId": 0,
+              "entityIds": [
+                2,
+                3,
+                4,
+                5
+              ],
+              "target": {
+                "x": 11373,
+                "y": 10282
+              },
+              "formation": "box"
+            }
+          ],
+          "focusEnemy": 1,
+          "objective": 12,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 155
+            },
+            {
+              "id": 15,
+              "vacated": false,
+              "lastSeen": 155
+            }
+          ],
+          "treatyWake": 681,
+          "workerWake": false
+        },
+        {
+          "tick": 690,
+          "op": "countdown",
+          "targets": [
+            "foeTower",
+            "otherCenter"
+          ],
+          "clock": {
+            "remainingTicks": 3601,
+            "totalTicks": 4000,
+            "ownerPlayerId": 1,
+            "ownerTeam": 2,
+            "kind": "wonder"
+          },
+          "expected": [],
+          "focusEnemy": 1,
+          "objective": 12,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 690
+            },
+            {
+              "id": 14,
+              "vacated": false,
+              "lastSeen": 690
+            },
+            {
+              "id": 15,
+              "vacated": false,
+              "lastSeen": 155
+            }
+          ],
+          "countdownWake": 691,
+          "workerWake": false
+        },
+        {
+          "tick": 692,
+          "op": "countdown",
+          "targets": [
+            "foeTower",
+            "otherCenter"
+          ],
+          "clock": {
+            "remainingTicks": 3500,
+            "totalTicks": 4000,
+            "ownerPlayerId": 1,
+            "ownerTeam": 2,
+            "kind": "wonder"
+          },
+          "expected": [],
+          "focusEnemy": 1,
+          "objective": 12,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 692
+            },
+            {
+              "id": 14,
+              "vacated": false,
+              "lastSeen": 692
+            },
+            {
+              "id": 15,
+              "vacated": false,
+              "lastSeen": 155
+            }
+          ],
+          "countdown": {
+            "mode": "prepare",
+            "target": {
+              "x": 25500,
+              "y": 13500
+            },
+            "visibleTarget": 12
+          },
+          "countdownWake": 2692,
+          "workerWake": false
+        },
+        {
+          "tick": 860,
+          "op": "countdown",
+          "targets": [
+            "horse",
+            "rival",
+            "foeBow",
+            "screen",
+            "foeTower",
+            "foeWonder",
+            "otherCenter",
+            "otherKnight"
+          ],
+          "clock": {
+            "remainingTicks": 1400,
+            "totalTicks": 4000,
+            "ownerPlayerId": 1,
+            "ownerTeam": 2,
+            "kind": "wonder"
+          },
+          "expected": [],
+          "focusEnemy": 1,
+          "objective": 8,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 10,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 11,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 13,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 14,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 15,
+              "vacated": false,
+              "lastSeen": 860
+            }
+          ],
+          "countdown": {
+            "mode": "assault",
+            "target": {
+              "x": 32500,
+              "y": 20500
+            },
+            "visibleTarget": 13
+          },
+          "workerWake": false
+        },
+        {
+          "tick": 930,
+          "op": "countdown",
+          "targets": [],
+          "clock": {
+            "remainingTicks": 1000,
+            "totalTicks": 4000,
+            "ownerPlayerId": 1,
+            "ownerTeam": 2,
+            "kind": "wonder"
+          },
+          "expected": [],
+          "focusEnemy": 1,
+          "objective": 13,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": true,
+              "lastSeen": 860
+            },
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 860
+            },
+            {
+              "id": 10,
+              "vacated": true,
+              "lastSeen": 860
+            },
+            {
+              "id": 11,
+              "vacated": true,
+              "lastSeen": 860
+            },
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 13,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 14,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 15,
+              "vacated": false,
+              "lastSeen": 860
+            }
+          ],
+          "countdown": {
+            "mode": "assault",
+            "target": {
+              "x": 32500,
+              "y": 20500
+            }
+          },
+          "workerWake": false
+        },
+        {
+          "tick": 1020,
+          "op": "countdown",
+          "targets": [
+            "otherCenter"
+          ],
+          "clock": {
+            "remainingTicks": 900,
+            "totalTicks": 4000,
+            "ownerPlayerId": 0,
+            "ownerTeam": 1,
+            "kind": "wonder"
+          },
+          "expected": [],
+          "focusEnemy": 1,
+          "objective": 13,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 8,
+              "vacated": true,
+              "lastSeen": 860
+            },
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 860
+            },
+            {
+              "id": 10,
+              "vacated": true,
+              "lastSeen": 860
+            },
+            {
+              "id": 11,
+              "vacated": true,
+              "lastSeen": 860
+            },
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 13,
+              "vacated": false,
+              "lastSeen": 860
+            },
+            {
+              "id": 14,
+              "vacated": false,
+              "lastSeen": 1020
+            },
+            {
+              "id": 15,
+              "vacated": false,
+              "lastSeen": 860
+            }
+          ],
+          "countdown": {
+            "mode": "hold",
+            "target": {
+              "x": 6000,
+              "y": 7000
+            },
+            "anchor": 1
+          },
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "home threat and military age branch",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 10,
+          "op": "posture",
+          "age": "castle",
+          "targets": [
+            "rival",
+            "foeTower"
+          ],
+          "edits": {
+            "rival": {
+              "x": 9000,
+              "y": 9000,
+              "action": "attacking"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 10
+            },
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 10
+            }
+          ],
+          "posturePlan": {
+            "threat": 9,
+            "stance": "defend",
+            "branch": "imperial_grand_arsenal"
+          },
+          "workerWake": false
+        },
+        {
+          "tick": 800,
+          "op": "posture",
+          "age": "castle",
+          "targets": [
+            "foeTower"
+          ],
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 10
+            },
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 800
+            }
+          ],
+          "posturePlan": {
+            "stance": "siege",
+            "branch": "imperial_grand_arsenal"
+          },
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "coalition purchase and stance cooldown",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 10,
+          "op": "diplomacy",
+          "targets": [
+            "rival",
+            "otherKnight"
+          ],
+          "diplomacy": {
+            "personality": "guardian",
+            "power": 1000,
+            "weariness": 10,
+            "attackers": [
+              1
+            ],
+            "rivals": [
+              {
+                "power": 2200
+              },
+              {
+                "power": 850,
+                "theirStance": "neutral"
+              }
+            ]
+          },
+          "expected": [
+            {
+              "type": "set_diplomacy",
+              "playerId": 0,
+              "targetPlayerId": 2,
+              "stance": "ally"
+            }
+          ],
+          "focusEnemy": 1,
+          "objective": 9,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 10
+            },
+            {
+              "id": 15,
+              "vacated": false,
+              "lastSeen": 10
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 400,
+          "op": "diplomacy",
+          "targets": [
+            "rival",
+            "otherKnight"
+          ],
+          "diplomacy": {
+            "personality": "guardian",
+            "power": 1000,
+            "weariness": 10,
+            "attackers": [
+              1
+            ],
+            "rivals": [
+              {
+                "power": 2200
+              },
+              {
+                "power": 850,
+                "theirStance": "neutral"
+              }
+            ]
+          },
+          "expected": [],
+          "focusEnemy": 1,
+          "objective": 9,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 400
+            },
+            {
+              "id": 15,
+              "vacated": false,
+              "lastSeen": 400
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "accepted terms, locked offers and public tribute",
+      "difficulty": "grandmaster",
+      "turns": [
+        {
+          "tick": 15,
+          "op": "diplomacy",
+          "targets": [
+            "foeTower"
+          ],
+          "diplomacy": {
+            "personality": "mercantile",
+            "power": 210,
+            "weariness": 48,
+            "rivals": [
+              {
+                "power": 1000
+              },
+              {
+                "power": 950
+              }
+            ],
+            "human": [
+              1
+            ],
+            "offers": [
+              {
+                "id": 30,
+                "fromPlayerId": 1,
+                "toPlayerId": 0,
+                "kind": "peace",
+                "subjectId": 0,
+                "expiresTick": 100
+              }
+            ]
+          },
+          "expected": [
+            {
+              "type": "respond_terms",
+              "playerId": 0,
+              "offerId": 30,
+              "accept": true
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 15
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 21,
+          "op": "diplomacy",
+          "targets": [],
+          "diplomacy": {
+            "personality": "mercantile",
+            "power": 210,
+            "weariness": 48,
+            "locked": true,
+            "rivals": [
+              {
+                "power": 1000
+              },
+              {
+                "power": 950
+              }
+            ],
+            "human": [
+              1
+            ],
+            "offers": [
+              {
+                "id": 31,
+                "fromPlayerId": 1,
+                "toPlayerId": 0,
+                "kind": "peace",
+                "subjectId": 0,
+                "expiresTick": 100
+              }
+            ]
+          },
+          "expected": [
+            {
+              "type": "respond_terms",
+              "playerId": 0,
+              "offerId": 31,
+              "accept": false
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 12,
+              "vacated": false,
+              "lastSeen": 15
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 401,
+          "op": "diplomacy",
+          "targets": [],
+          "diplomacy": {
+            "personality": "mercantile",
+            "power": 1550,
+            "weariness": 0,
+            "rivals": [
+              {
+                "power": 1242,
+                "ourStance": "ally",
+                "theirStance": "ally"
+              },
+              {
+                "power": 900
+              }
+            ],
+            "funds": {
+              "food": 3000,
+              "wood": 2100,
+              "gold": 1800,
+              "stone": 2500
+            },
+            "reserve": {
+              "food": 1200,
+              "wood": 0,
+              "stone": 2300,
+              "gold": 0
+            }
+          },
+          "expected": [
+            {
+              "type": "tribute",
+              "playerId": 0,
+              "targetPlayerId": 1,
+              "resource": "wood",
+              "amount": 210
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "edicts and the age research order",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 100,
+          "op": "edict",
+          "age": "castle",
+          "prestige": 700,
+          "targets": [
+            "rival"
+          ],
+          "edits": {
+            "knights": {
+              "action": "attacking"
+            },
+            "bow": {
+              "action": "moving"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 100
+            }
+          ],
+          "edict": "edict_war_conscription",
+          "workerWake": false
+        },
+        {
+          "tick": 130,
+          "op": "edict",
+          "age": "castle",
+          "prestige": 700,
+          "targets": [],
+          "activeEdict": "other",
+          "edits": {
+            "knights": {
+              "action": "moving"
+            },
+            "bow": {
+              "action": "moving"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 100
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 360,
+          "op": "ageAdvance",
+          "targets": [],
+          "funds": {
+            "food": 9000,
+            "wood": 9000,
+            "gold": 9000,
+            "stone": 9000
+          },
+          "expected": [
+            {
+              "type": "advance_age",
+              "playerId": 0,
+              "buildingId": 1,
+              "targetAge": "feudal",
+              "branchId": "feudal_eco_charter"
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 100
+            }
+          ],
+          "advance": "queue",
+          "workerWake": false
+        },
+        {
+          "tick": 390,
+          "op": "ageAdvance",
+          "targets": [],
+          "funds": {
+            "food": 0,
+            "wood": 0,
+            "gold": 0,
+            "stone": 0
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 100
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "garrison release resumes an observed job",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 10,
+          "op": "shelter",
+          "targets": [
+            "rival"
+          ],
+          "edits": {
+            "rival": {
+              "x": 11000,
+              "y": 11000,
+              "action": "attacking"
+            }
+          },
+          "expected": [
+            {
+              "type": "garrison",
+              "playerId": 0,
+              "entityIds": [
+                7
+              ],
+              "buildingId": 1
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 10
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 42,
+          "op": "shelter",
+          "targets": [],
+          "hiddenOwn": [
+            "villager"
+          ],
+          "expected": [
+            {
+              "type": "ungarrison",
+              "playerId": 0,
+              "buildingId": 1
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 10
+            }
+          ],
+          "workerWake": true
+        },
+        {
+          "tick": 43,
+          "op": "shelter",
+          "targets": [],
+          "edits": {
+            "villager": {
+              "x": 6300,
+              "y": 7500,
+              "action": "idle"
+            }
+          },
+          "expected": [
+            {
+              "type": "gather",
+              "playerId": 0,
+              "entityIds": [
+                7
+              ],
+              "resourceEntityId": 16
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 10
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "worker quota, existing jobs and stalled workfaces",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 10,
+          "op": "harvest",
+          "targets": [],
+          "expected": [
+            {
+              "type": "gather",
+              "playerId": 0,
+              "entityIds": [
+                7
+              ],
+              "resourceEntityId": 22
+            },
+            {
+              "type": "gather",
+              "playerId": 0,
+              "entityIds": [
+                23
+              ],
+              "resourceEntityId": 16
+            },
+            {
+              "type": "gather",
+              "playerId": 0,
+              "entityIds": [
+                24
+              ],
+              "resourceEntityId": 21
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "assignments": [
+            {
+              "workerId": 7,
+              "job": "food",
+              "node": 22
+            },
+            {
+              "workerId": 23,
+              "job": "gold",
+              "node": 16
+            },
+            {
+              "workerId": 24,
+              "job": "wood",
+              "node": 21
+            }
+          ],
+          "inspectedSources": [
+            [
+              16,
+              "gold",
+              3,
+              1800,
+              40500000,
+              100,
+              1380,
+              1
+            ],
+            [
+              21,
+              "wood",
+              3,
+              3650,
+              50500000,
+              100,
+              1380,
+              1
+            ],
+            [
+              22,
+              "food",
+              4,
+              2400,
+              42500000,
+              100,
+              1380,
+              1
+            ]
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 25,
+          "op": "harvest",
+          "targets": [],
+          "edits": {
+            "villager": {
+              "action": "gathering"
+            },
+            "extraCrew": {
+              "action": "returning"
+            },
+            "moreCrew": {
+              "action": "gathering"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "assignments": [
+            {
+              "workerId": 7,
+              "job": "food",
+              "node": 22
+            },
+            {
+              "workerId": 23,
+              "job": "gold",
+              "node": 16
+            },
+            {
+              "workerId": 24,
+              "job": "wood",
+              "node": 21
+            }
+          ],
+          "inspectedSources": [
+            [
+              16,
+              "gold",
+              3,
+              1800,
+              40500000,
+              100,
+              1380,
+              1
+            ],
+            [
+              21,
+              "wood",
+              3,
+              3650,
+              50500000,
+              100,
+              1380,
+              1
+            ],
+            [
+              22,
+              "food",
+              4,
+              2400,
+              42500000,
+              100,
+              1380,
+              1
+            ]
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 185,
+          "op": "harvest",
+          "targets": [],
+          "edits": {
+            "villager": {
+              "action": "gathering"
+            },
+            "extraCrew": {
+              "action": "gathering"
+            },
+            "moreCrew": {
+              "action": "gathering"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "assignments": [
+            {
+              "workerId": 7,
+              "job": "food",
+              "node": 22
+            },
+            {
+              "workerId": 23,
+              "job": "gold",
+              "node": 16
+            },
+            {
+              "workerId": 24,
+              "job": "wood",
+              "node": 21
+            }
+          ],
+          "inspectedSources": [
+            [
+              16,
+              "gold",
+              3,
+              1800,
+              40500000,
+              100,
+              1380,
+              1
+            ],
+            [
+              21,
+              "wood",
+              3,
+              3650,
+              50500000,
+              100,
+              1380,
+              1
+            ],
+            [
+              22,
+              "food",
+              4,
+              2400,
+              42500000,
+              100,
+              1380,
+              1
+            ]
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 235,
+          "op": "harvest",
+          "targets": [
+            "rival"
+          ],
+          "edits": {
+            "villager": {
+              "action": "gathering"
+            },
+            "extraCrew": {
+              "action": "gathering"
+            },
+            "moreCrew": {
+              "action": "gathering"
+            },
+            "rival": {
+              "x": 10500,
+              "y": 10500,
+              "action": "attacking"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 235
+            }
+          ],
+          "assignments": [
+            {
+              "workerId": 7,
+              "job": "food",
+              "node": 22
+            },
+            {
+              "workerId": 23,
+              "job": "gold",
+              "node": 16
+            },
+            {
+              "workerId": 24,
+              "job": "wood",
+              "node": 21
+            }
+          ],
+          "inspectedSources": [],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "repairing a safe damaged capital",
+      "difficulty": "standard",
+      "turns": [
+        {
+          "tick": 30,
+          "op": "repair",
+          "targets": [],
+          "edits": {
+            "capital": {
+              "hp": 500
+            }
+          },
+          "expected": [
+            {
+              "type": "repair",
+              "playerId": 0,
+              "entityIds": [
+                24,
+                7
+              ],
+              "targetEntityId": 1
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "workerWake": false
+        },
+        {
+          "tick": 60,
+          "op": "repair",
+          "targets": [
+            "rival"
+          ],
+          "edits": {
+            "capital": {
+              "hp": 500
+            },
+            "rival": {
+              "x": 7600,
+              "y": 7200,
+              "action": "attacking"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 60
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "strategic commitment, recall and public countdown",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 10,
+          "op": "intent",
+          "targets": [],
+          "funds": {
+            "food": 150,
+            "wood": 200,
+            "gold": 40,
+            "stone": 50
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "intent": [
+            {
+              "goal": "secure_gold",
+              "headline": "优先保障矿区供金",
+              "rationale": "国库仅余40金，掩护已侦察的矿区开采。",
+              "fallback": "若目标区被重兵封锁或主城告急，收兵回防。",
+              "sinceTick": 10,
+              "x": 10500,
+              "y": 11500
+            },
+            16,
+            "seize_hold",
+            false
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 100,
+          "op": "intent",
+          "targets": [],
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "intent": [
+            {
+              "goal": "secure_gold",
+              "headline": "优先保障矿区供金",
+              "rationale": "国库仅余40金，掩护已侦察的矿区开采。",
+              "fallback": "若目标区被重兵封锁或主城告急，收兵回防。",
+              "sinceTick": 10,
+              "x": 10500,
+              "y": 11500
+            },
+            16,
+            "seize_hold",
+            false
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 105,
+          "op": "intent",
+          "targets": [
+            "rival"
+          ],
+          "edits": {
+            "rival": {
+              "x": 7600,
+              "y": 7200,
+              "action": "attacking"
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 105
+            }
+          ],
+          "intent": [
+            {
+              "goal": "fortify_frontier",
+              "headline": "收兵回援主城",
+              "rationale": "敌军已逼近主城，召回外线部队掩护城镇。",
+              "fallback": "若主城外缘失守，收缩到城防火力内，等援军再出击。",
+              "sinceTick": 105,
+              "x": 6000,
+              "y": 7000,
+              "targetPlayerId": 1
+            },
+            1,
+            "defend_zone",
+            true
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 125,
+          "op": "intent",
+          "targets": [],
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 105
+            }
+          ],
+          "intent": [
+            {
+              "goal": "fortify_frontier",
+              "headline": "收兵回援主城",
+              "rationale": "敌军已逼近主城，召回外线部队掩护城镇。",
+              "fallback": "若主城外缘失守，收缩到城防火力内，等援军再出击。",
+              "sinceTick": 105,
+              "x": 6000,
+              "y": 7000,
+              "targetPlayerId": 1
+            },
+            1,
+            "defend_zone",
+            true
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 450,
+          "op": "intent",
+          "targets": [],
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 105
+            }
+          ],
+          "intent": [
+            {
+              "goal": "secure_gold",
+              "headline": "优先保障矿区供金",
+              "rationale": "国库仅余150金，掩护已侦察的矿区开采。",
+              "fallback": "若目标区被重兵封锁或主城告急，收兵回防。",
+              "sinceTick": 450,
+              "x": 10500,
+              "y": 11500
+            },
+            16,
+            "seize_hold",
+            false
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 480,
+          "op": "intent",
+          "targets": [],
+          "clock": {
+            "remainingTicks": 800,
+            "totalTicks": 4000,
+            "ownerPlayerId": 1,
+            "ownerTeam": 2,
+            "kind": "wonder"
+          },
+          "expected": [],
+          "focusEnemy": 1,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 105
+            }
+          ],
+          "intent": [
+            {
+              "goal": "coalition_strike",
+              "headline": "阻断敌方奇观胜利",
+              "rationale": "公开倒计时已经启动。先侦察目标位置，再集中兵力。",
+              "fallback": "正面遭重兵封锁时收拢主力，另择突破口。",
+              "sinceTick": 480,
+              "targetPlayerId": 1
+            },
+            null,
+            null,
+            false
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 500,
+          "op": "intent",
+          "targets": [
+            "foeWonder"
+          ],
+          "clock": {
+            "remainingTicks": 780,
+            "totalTicks": 4000,
+            "ownerPlayerId": 1,
+            "ownerTeam": 2,
+            "kind": "wonder"
+          },
+          "expected": [],
+          "focusEnemy": 1,
+          "objective": 13,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 105
+            },
+            {
+              "id": 13,
+              "vacated": false,
+              "lastSeen": 500
+            }
+          ],
+          "intent": [
+            {
+              "goal": "coalition_strike",
+              "headline": "阻断敌方奇观胜利",
+              "rationale": "公开倒计时已经启动。集中兵力争夺已知目标。",
+              "fallback": "正面遭重兵封锁时收拢主力，另择突破口。",
+              "sinceTick": 480,
+              "x": 32500,
+              "y": 20500,
+              "targetPlayerId": 1
+            },
+            13,
+            "seize_hold",
+            false
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 520,
+          "op": "intent",
+          "targets": [],
+          "clock": {
+            "remainingTicks": 760,
+            "totalTicks": 4000,
+            "ownerPlayerId": 1,
+            "ownerTeam": 2,
+            "kind": "wonder"
+          },
+          "expected": [],
+          "focusEnemy": 1,
+          "objective": 13,
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 105
+            },
+            {
+              "id": 13,
+              "vacated": false,
+              "lastSeen": 500
+            }
+          ],
+          "intent": [
+            {
+              "goal": "coalition_strike",
+              "headline": "阻断敌方奇观胜利",
+              "rationale": "公开倒计时已经启动。集中兵力争夺已知目标。",
+              "fallback": "正面遭重兵封锁时收拢主力，另择突破口。",
+              "sinceTick": 480,
+              "x": 32500,
+              "y": 20500,
+              "targetPlayerId": 1
+            },
+            13,
+            "seize_hold",
+            false
+          ],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "building lots and rejected foundation backoff",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 10,
+          "op": "buildSite",
+          "targets": [],
+          "buildSite": {
+            "definition": "house"
+          },
+          "funds": {
+            "food": 900,
+            "wood": 900,
+            "gold": 100,
+            "stone": 100
+          },
+          "expected": [
+            {
+              "type": "build",
+              "playerId": 0,
+              "builderIds": [
+                23,
+                24
+              ],
+              "buildingDefId": "house",
+              "tileX": 10,
+              "tileY": 7
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "workerWake": false
+        },
+        {
+          "tick": 12,
+          "op": "buildSite",
+          "targets": [],
+          "buildSite": {
+            "definition": "house"
+          },
+          "funds": {
+            "food": 900,
+            "wood": 900,
+            "gold": 100,
+            "stone": 100
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "workerWake": false
+        },
+        {
+          "tick": 85,
+          "op": "buildSite",
+          "targets": [],
+          "buildSite": {
+            "definition": "house"
+          },
+          "funds": {
+            "food": 900,
+            "wood": 900,
+            "gold": 100,
+            "stone": 100
+          },
+          "expected": [
+            {
+              "type": "build",
+              "playerId": 0,
+              "builderIds": [
+                23,
+                24
+              ],
+              "buildingDefId": "house",
+              "tileX": 10,
+              "tileY": 6
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "workerWake": false
+        },
+        {
+          "tick": 120,
+          "op": "buildSite",
+          "targets": [],
+          "buildSite": {
+            "definition": "mining_camp",
+            "anchor": "nearOre"
+          },
+          "funds": {
+            "food": 900,
+            "wood": 900,
+            "gold": 100,
+            "stone": 100
+          },
+          "expected": [
+            {
+              "type": "build",
+              "playerId": 0,
+              "builderIds": [
+                7,
+                24
+              ],
+              "buildingDefId": "mining_camp",
+              "tileX": 9,
+              "tileY": 13
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "workerWake": false
+        },
+        {
+          "tick": 160,
+          "op": "buildSite",
+          "targets": [],
+          "buildSite": {
+            "definition": "barracks",
+            "innerCity": true
+          },
+          "age": "feudal",
+          "funds": {
+            "food": 900,
+            "wood": 900,
+            "gold": 100,
+            "stone": 100
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "landmark lots rotate only after accepted orders",
+      "difficulty": "grandmaster",
+      "turns": [
+        {
+          "tick": 1,
+          "op": "landmarkSite",
+          "targets": [],
+          "buildSite": {
+            "definition": "landmark_feudal_eco"
+          },
+          "edits": {
+            "villager": {
+              "x": 7500,
+              "y": 6500
+            },
+            "extraCrew": {
+              "x": 8500,
+              "y": 7000
+            },
+            "moreCrew": {
+              "x": 8500,
+              "y": 8000
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "lot": {
+            "landmarkTile": {
+              "x": 9,
+              "y": 3
+            },
+            "builderIds": [
+              23,
+              24
+            ]
+          },
+          "workerWake": false
+        },
+        {
+          "tick": 17,
+          "op": "landmarkSite",
+          "targets": [],
+          "buildSite": {
+            "definition": "landmark_feudal_eco",
+            "acceptLandmark": true
+          },
+          "edits": {
+            "villager": {
+              "x": 7500,
+              "y": 6500
+            },
+            "extraCrew": {
+              "x": 8500,
+              "y": 7000
+            },
+            "moreCrew": {
+              "x": 8500,
+              "y": 8000
+            }
+          },
+          "expected": [
+            {
+              "type": "advance_age",
+              "playerId": 0,
+              "buildingId": 1,
+              "targetAge": "feudal",
+              "landmarkTile": {
+                "x": 9,
+                "y": 3
+              },
+              "builderIds": [
+                23,
+                24
+              ]
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "lot": {
+            "landmarkTile": {
+              "x": 9,
+              "y": 3
+            },
+            "builderIds": [
+              23,
+              24
+            ]
+          },
+          "workerWake": false
+        },
+        {
+          "tick": 34,
+          "op": "landmarkSite",
+          "targets": [],
+          "buildSite": {
+            "definition": "landmark_feudal_eco"
+          },
+          "edits": {
+            "villager": {
+              "x": 7500,
+              "y": 6500
+            },
+            "extraCrew": {
+              "x": 8500,
+              "y": 7000
+            },
+            "moreCrew": {
+              "x": 8500,
+              "y": 8000
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "lot": {
+            "landmarkTile": {
+              "x": 7,
+              "y": 1
+            },
+            "builderIds": [
+              23,
+              24
+            ]
+          },
+          "workerWake": false
+        }
+      ]
+    },
+    {
+      "name": "stalled construction progress and threat",
+      "difficulty": "hard",
+      "turns": [
+        {
+          "tick": 5,
+          "op": "resumeSite",
+          "targets": [],
+          "edits": {
+            "capital": {
+              "constructionPercent": 25
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [],
+          "workerWake": false
+        },
+        {
+          "tick": 170,
+          "op": "resumeSite",
+          "targets": [
+            "rival"
+          ],
+          "edits": {
+            "capital": {
+              "constructionPercent": 25
+            },
+            "rival": {
+              "x": 7600,
+              "y": 7200
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": false,
+              "lastSeen": 170
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 180,
+          "op": "resumeSite",
+          "targets": [],
+          "edits": {
+            "capital": {
+              "constructionPercent": 25
+            }
+          },
+          "expected": [
+            {
+              "type": "gather",
+              "playerId": 0,
+              "entityIds": [
+                24
+              ],
+              "resourceEntityId": 1
+            }
+          ],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 170
+            }
+          ],
+          "workerWake": false
+        },
+        {
+          "tick": 342,
+          "op": "resumeSite",
+          "targets": [],
+          "edits": {
+            "capital": {
+              "constructionPercent": 50
+            }
+          },
+          "expected": [],
+          "resources": [
+            16,
+            20,
+            21,
+            22
+          ],
+          "contacts": [
+            {
+              "id": 9,
+              "vacated": true,
+              "lastSeen": 170
+            }
+          ],
+          "workerWake": false
+        }
+      ]
+    }
+  ]
+}

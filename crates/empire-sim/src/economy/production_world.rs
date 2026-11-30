@@ -104,7 +104,11 @@ fn bonus_ticks(world: &World, building: &Entity, bonuses: &BTreeMap<u32, i32>) -
     ((phase + 1) * pct).div_euclid(100) - (phase * pct).div_euclid(100)
 }
 
-pub(super) fn step_production(world: &mut World, bonuses: &BTreeMap<u32, i32>) {
+pub(super) fn step_production(
+    world: &mut World,
+    bonuses: &BTreeMap<u32, i32>,
+    refresh_defaults: bool,
+) {
     let hosts: Vec<_> = world
         .entities
         .iter()
@@ -114,16 +118,19 @@ pub(super) fn step_production(world: &mut World, bonuses: &BTreeMap<u32, i32>) {
                 && world.players.contains_key(&site.owner_id)
         })
         .filter_map(|site| {
-            let def = world.get_def_for_entity(site);
             (!site.production_queue.is_empty()
-                || (site.rally_point.is_none() && def.kind == EntityKind::Building))
+                || refresh_defaults
+                    && site.rally_point.is_none()
+                    && world.get_def_for_entity(site).kind == EntityKind::Building)
                 .then_some(site.id)
         })
         .collect();
     let mut producing = Vec::new();
     for id in hosts {
         let host = world.entities.get(id).expect("production host exists");
-        if host.rally_point.is_none() {
+        // TS refreshes missing defaults on building or resolved-definition changes.
+        // A thaw alone opens berths without assigning a new rally point.
+        if refresh_defaults && host.rally_point.is_none() {
             let rally = default_rally(world, host, world.get_def_for_entity(host));
             if let Some(rally) = rally {
                 world

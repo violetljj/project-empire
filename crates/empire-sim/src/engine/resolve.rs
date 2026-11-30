@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 mod number;
+pub(crate) use number::round_content_value;
 use number::numeric_scaled;
 
 fn strings(value: &Value) -> impl Iterator<Item = &str> {
@@ -223,6 +224,7 @@ impl World {
             .get_mut(&pid)
             .expect("seat was checked")
             .resolved_defs = std::sync::Arc::new(defs);
+        self.building_topology_version += 1;
         Ok(())
     }
 }

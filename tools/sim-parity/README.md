@@ -4,12 +4,14 @@
 
 默认对照覆盖全部 16 个模板。每个模板使用 `0`、`1`、`42`、`-17`、`4294967295` 五个种子，依次匹配 2、3、4、6、8 个玩家。可用 `--template blackwood_pass --seed 42 --players 6` 重跑一例。`--width` 和 `--height` 可覆盖模板默认尺寸。`--repeat` 可在同一进程重复比较。
 
-`node tools/sim-parity/engine-empty.mjs` 使用真实 TS 引擎生成开局、指令、录像和视图夹具，输出到 `tools/sim-parity/out/`。未注册的子系统阶段为空，保留驻军、迷雾、录像和比赛统计。以下两条分别核对 600 tick 的 601 个边界和桌面宿主的 20 TPS 发布。
+`node tools/sim-parity/engine-empty.mjs` 使用 TS 生成引擎核心夹具和注册表，输出到 `tools/sim-parity/out/`。它用真实 `SimEngine` 完成开局装配和指令分发，并保留空子系统对局的驻军、迷雾、统计、录像与时钟。夹具记录 600 tick 的 601 个边界哈希以及 100 tick 间隔的录像校验点，便于区分每 tick 的发布边界与录像校验时刻。
 
 ```powershell
-cargo test -p empire-sim --lib --target-dir target/sim-lane --jobs 6 engine_empty_ts_600 -- --ignored
-cargo test -p empire-client --bin empire-client --jobs 6 native_match_publishes_consecutive_ticks_on_the_host_clock -- --ignored
+cargo test -p empire-sim --target-dir target/sim-lane --jobs 6 --lib engine_empty_ts_600 -- --ignored --nocapture
+cargo test -p empire-client --jobs 6 --bin empire-client native_match_publishes_consecutive_ticks_on_the_host_clock -- --ignored
 ```
+
+桌面客户端通过 `EMPIRE_CONTENT_REGISTRY` 和 `EMPIRE_MATCH_CONFIG` 分别读取上述目录生成的 `registry.json` 和 `engine-config.json`，以配置中的第一席位发布视图。省略这两个环境变量时启动假会话。
 
 空开局性能使用同一份引擎夹具。先生成夹具并完成构建，等编译和链接结束后再计时。TS 脚本分别采集管线置空与保留驻军、迷雾、统计的核心阶段，Rust 保留核心阶段及排队指令检查。两边均保留录像校验点，预热 200 tick 后采 2,400 tick。阶段探针另跑一轮并校验末哈希，避免探针干扰整 tick 的样本。
 
@@ -19,4 +21,54 @@ cargo test --release -p empire-sim --target-dir target/sim-lane --jobs 6 --lib o
 node tools/sim-parity/engine-profile.mjs
 ```
 
+经济对照使用 `crates/empire-sim/src/economy/fixtures/trajectory.mjs` 录制八个文明的实际 TS 指令和边界哈希。`economy-profile` 重放同一批指令，并测量经济阶段。定位首差时，`economy-trace.mjs` 会关闭 TS 的自动决策，确认固定指令能复现原边界，然后导出分叉前后两帧的实体、实体哈希和资源余额。
+
+```powershell
+node crates/empire-sim/src/economy/fixtures/trajectory.mjs
+node tools/sim-parity/economy-trace.mjs tools/sim-parity/out/economy/aurelian_empire.json 11423
+cargo run -p empire-sim --target-dir target/sim-lane --jobs 6 --release --example economy-profile -- tools/sim-parity/out/registry.json tools/sim-parity/out/economy/aurelian_empire-boundary-11423.json
+```
+
+终局规则的隔离轨迹使用相同地图、席位与指令，两边只推进规则相关阶段。迷雾性能工具则读取 TASK-219 两个实战窗口的视野源和席位状态，计时包含 Rust 迷雾更新，每个未运行迷雾的 tick 计零。
+
+```powershell
+node tools/sim-parity/rules.mjs
+cargo test -p empire-sim --target-dir target/sim-lane --jobs 6 --lib isolated_rules_match_typescript -- --ignored
+pnpm exec tsx --tsconfig tools/sim-profile/tsconfig.json tools/sim-parity/fog-scenes.ts
+cargo run -p empire-sim --target-dir target/sim-lane --jobs 6 --release --example fog-profile -- tools/sim-parity/out/fog-blackwood.json tools/sim-parity/out/fog-six-kingdoms.json
+```
+
 `math-vectors.mjs` 从 TS 导出 `crates/empire-sim/tests/fixtures/math-vectors.bin` 所用的定点数学对照数据。`trig.mjs` 生成 Rust 三角函数查找表。
+
+### 整局指令带与席位决策
+
+`match-matrix.mjs` 走正式地图、沙盒初始化、六国乱世规则与黑林 3v3 开局。TS 记录每 tick 哈希、指令和原始席位决策。Rust 复用同一份地图、内容注册表和指令带。脚本按先后检查所有边界，遇到首差立即退出该局。`--diagnose` 会复跑首差前缀，输出对应实体、移动哈希和席位资源。诊断阶段可额外传逗号分隔的实体 ID，获得分叉 tick 移动阶段前后的坐标与路点。
+
+```powershell
+cargo build --release -p empire-sim --target-dir target/sim-lane --jobs 6 --example economy-profile
+$engine = 'target/sim-lane/release/examples/economy-profile.exe'
+pnpm exec tsx --tsconfig tools/sim-profile/tsconfig.json tools/sim-parity/match-matrix.mjs --suite maps --engine $engine
+pnpm exec tsx --tsconfig tools/sim-profile/tsconfig.json tools/sim-parity/match-matrix.mjs --suite sandbox --engine $engine
+pnpm exec tsx --tsconfig tools/sim-profile/tsconfig.json tools/sim-parity/match-matrix.mjs --suite endgame --case 216002 --engine $engine --diagnose
+pnpm exec tsx --tsconfig tools/sim-profile/tsconfig.json tools/sim-parity/match-matrix.mjs --suite blackwood --engine $engine
+```
+
+地图和沙盒每例默认 600 tick。六国与黑林默认跑到决胜或 45 分钟。用 `--ticks` 缩短，`--recorded-only` 复用对应指令带。输出在 `tools/sim-parity/out/match-matrix/`。黑林使用归档中的玩家操作重新开局，归档校验点的差异单独报告。
+
+开局控制器的查验直接向 Rust 席位传入同边界的迷雾 `PlayerView`，与 TS 原始指令对照。已录制指令带负责保持两边进入下一决策时的边界一致。计时从视图已生成后开始，仅统计席位的决策。
+
+```powershell
+pnpm exec tsx --tsconfig tools/sim-profile/tsconfig.json tools/sim-parity/match-matrix.mjs --suite maps --case open_plains --ticks 300
+$env:EMPIRE_OPENING_TRACE = (Resolve-Path 'tools/sim-parity/out/match-matrix/maps-open_plains-300.json').Path
+cargo test -p empire-sim --target-dir target/sim-lane --jobs 6 --lib dark_age_opening_matches_typescript_decisions -- --ignored --nocapture
+```
+
+### WASM 固定指令对照
+
+使用与锁文件相同的 [wasm-bindgen 0.2.130](https://github.com/wasm-bindgen/wasm-bindgen/releases/tag/0.2.130)，按原生通道规则构建。`WasmMatch` 接受与 Rust 原生一致的内容注册表、对局配置和 JSON 指令，可读状态哈希、事件和录像。`--with-ts` 从已构建的 TS kernel 重放同一条带，交错测量两者的 `step`。
+
+```powershell
+cargo rustc --release -p empire-sim --target wasm32-unknown-unknown --target-dir target/sim-lane --jobs 6 --features wasm --lib --crate-type cdylib
+wasm-bindgen target/sim-lane/wasm32-unknown-unknown/release/empire_sim.wasm --target web --out-dir tools/sim-parity/out/wasm
+node tools/sim-parity/wasm-check.mjs --with-ts tools/sim-parity/out/wasm/empire_sim.js tools/sim-parity/out/match-matrix/registry.json tools/sim-parity/out/match-matrix/maps-open_plains-300.json
+```

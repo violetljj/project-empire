@@ -81,6 +81,7 @@ pub(super) fn assemble(
     );
     let mut w = World {
         tick: 0,
+        building_topology_version: 0,
         nav: NavGrid::new(&map),
         rng: SeededRng::new(config.seed as u32),
         map,

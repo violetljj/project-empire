@@ -2632,6 +2632,7 @@ dependencies = [
  "empire-contracts",
  "serde",
  "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
