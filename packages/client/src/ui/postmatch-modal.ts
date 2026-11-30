@@ -1,4 +1,5 @@
-import { AGE_ORDER, SIM_TPS, type ChronicleEntry, type MatchAnalytics, type RenderSnapshot, type SimEvent } from '@empire/contracts';
+import { AGE_ORDER, SIM_TPS, type ChronicleEntry, type MatchAnalytics, type PlayerHudState, type RenderSnapshot,
+  type SimEvent } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { SoundEngine } from '../audio/sound-engine.js';
 import { game } from '../app/game-state.js';
@@ -36,6 +37,7 @@ export class PostmatchModal {
   private activeTab: Tab = 'overview';
   private metric: ChartMetric = 'score';
   private snapshot?: RenderSnapshot;
+  private winnerTeam = -1;
   private analytics?: MatchAnalytics;
 
   constructor(
@@ -174,6 +176,7 @@ export class PostmatchModal {
     this.root.querySelector('.postmatch-outcome')!.textContent = [REASONS[event.reason] ?? event.reason,
       won && !fealty && vassals ? `收服 ${vassals} 国为藩属` : '', `用时 ${formatMatchTime(event.tick)}`].filter(Boolean).join(' · ');
     this.snapshot = snapshot;
+    this.winnerTeam = event.winnerTeam;
     this.analytics = analytics;
     this.metric = 'score';
     this.root.querySelector<HTMLSelectElement>('#postmatch-chronicle-filter')!.value = '';
@@ -225,7 +228,12 @@ export class PostmatchModal {
   private renderOverview(): void {
     const snapshot = this.snapshot;
     if (!snapshot) return;
-    const scores = [...snapshot.players].sort((a, b) => b.score - a.score || a.playerId - b.playerId);
+    // The standings read victors, then their vassals, then other survivors, then the fallen; score breaks ties.
+    const winner = snapshot.players.find(p => !p.defeated && p.team === this.winnerTeam);
+    const victor = (p: PlayerHudState) => !p.defeated && p.overlordId === undefined && (p.team === this.winnerTeam ||
+      !!(winner && p.diplomacy?.[winner.playerId] === 'ally' && winner.diplomacy?.[p.playerId] === 'ally'));
+    const tier = (p: PlayerHudState) => p.defeated ? 3 : victor(p) ? 0 : p.overlordId !== undefined ? 1 : 2;
+    const scores = [...snapshot.players].sort((a, b) => tier(a) - tier(b) || b.score - a.score || a.playerId - b.playerId);
     const data = new Map(this.analytics?.players.map(player => [player.playerId, player.ageReachedTicks]));
     const tbody = this.root.querySelector<HTMLTableSectionElement>('#postmatch-overview tbody')!;
     tbody.replaceChildren();
@@ -242,8 +250,11 @@ export class PostmatchModal {
       row.insertCell().textContent = String(player.score);
       const statusCell = row.insertCell();
       const statusPill = document.createElement('span');
-      statusPill.className = `postmatch-status-pill ${player.defeated ? 'is-defeated' : 'is-alive'}`;
-      statusPill.textContent = player.defeated ? '已淘汰' : '存活';
+      const lord = player.overlordId !== undefined && snapshot.players.find(p => p.playerId === player.overlordId);
+      const status = player.defeated ? ['is-defeated', '已淘汰'] : lord ? ['is-vassal', `${this.civName(lord.civId)}藩属`]
+        : victor(player) ? ['is-victor', '胜者'] : ['is-alive', '存活'];
+      statusPill.className = `postmatch-status-pill ${status[0]}`;
+      statusPill.textContent = status[1]!;
       statusCell.append(statusPill);
       const ticks = data.get(player.playerId);
       row.insertCell().textContent = AGE_ORDER.flatMap(age => {
