@@ -1,5 +1,6 @@
 //! Ordered tables exported from @empire/data's ContentRegistry. Lookup indexes
 //! are independent of table order so RMS and later gameplay can replay TS visits.
+use empire_contracts::generated::EntityDef as GameplayEntityDef;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -64,7 +65,7 @@ pub struct MapTemplate {
 #[serde(rename_all = "camelCase")]
 struct RegistryWire {
     pack_ids: Vec<String>,
-    entities: Vec<EntityDef>,
+    entities: Vec<Value>,
     map_templates: Vec<MapTemplate>,
     #[serde(flatten)]
     tables: BTreeMap<String, Vec<Value>>,
@@ -73,19 +74,25 @@ struct RegistryWire {
 #[derive(Debug)]
 pub struct ContentRegistry {
     data: RegistryWire,
+    entities: Vec<EntityDef>,
     entity_indices: BTreeMap<String, usize>,
 }
 impl ContentRegistry {
     pub fn from_json(json: &[u8]) -> Result<Self, serde_json::Error> {
         let data: RegistryWire = serde_json::from_slice(json)?;
-        let entity_indices = data
+        let entities: Vec<_> = data
             .entities
+            .iter()
+            .map(EntityDef::deserialize)
+            .collect::<Result<_, _>>()?;
+        let entity_indices = entities
             .iter()
             .enumerate()
             .map(|(i, def)| (def.id.clone(), i))
             .collect();
         Ok(Self {
             data,
+            entities,
             entity_indices,
         })
     }
@@ -93,7 +100,15 @@ impl ContentRegistry {
         &self.data.pack_ids
     }
     pub fn entities(&self) -> &[EntityDef] {
-        &self.data.entities
+        &self.entities
+    }
+    /// Read gameplay definitions in their original declaration order, including fields RMS does not use.
+    pub fn gameplay_entities(&self) -> Result<Vec<GameplayEntityDef>, serde_json::Error> {
+        self.data
+            .entities
+            .iter()
+            .map(GameplayEntityDef::deserialize)
+            .collect()
     }
     pub fn map_templates(&self) -> &[MapTemplate] {
         &self.data.map_templates
@@ -102,6 +117,9 @@ impl ContentRegistry {
         self.data.tables.get(name).map(Vec::as_slice)
     }
     pub fn find_entity(&self, id: &str) -> Option<&EntityDef> {
+        self.entity_indices.get(id).map(|&i| &self.entities[i])
+    }
+    pub fn raw_entity(&self, id: &str) -> Option<&Value> {
         self.entity_indices.get(id).map(|&i| &self.data.entities[i])
     }
     pub(crate) fn placed_entity(&self, id: &str) -> &EntityDef {
