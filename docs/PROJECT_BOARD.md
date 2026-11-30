@@ -33,7 +33,7 @@
 
 ## 3. 工单与体检入口
 
-- **工单**　[TASK-213 · 视觉复兴专项](./tasks/TASK-213-visual-renaissance.md)正在冻结固定场景与性能基线。TASK-214 · HUD 图标重绘已验收：五套共 372 个图标全部改为实心剪影。[TASK-215 · 建筑表面细节试点](./tasks/TASK-215-surface-detail-pilot.md)已派 Codex 2：先做三件建筑的倒角、烘焙做旧和法线/粗糙度贴图，做完停下审片。TASK-216 · 终局机制已验收：厌战、议和、称臣、投降、条款卡片与系统渐进解锁已经接通，但审计显示条款还很少决定胜负，需要再调参。TASK-001 至 TASK-212、TASK-214 与 TASK-216 见[归档索引](./ARCHIVE_INDEX.md)。M25–M28 的实现可按上表提交追溯。
+- **工单**　[TASK-213 · 视觉复兴专项](./tasks/archive/TASK-213-visual-renaissance.md)已由桌面迁移与风格圣经取代。TASK-214 · HUD 图标重绘已验收：五套共 372 个图标全部改为实心剪影。[TASK-215 · 建筑表面细节试点](./tasks/TASK-215-surface-detail-pilot.md)已派 Codex 2：先做三件建筑的倒角、烘焙做旧和法线/粗糙度贴图，做完停下审片。TASK-216 · 终局机制已验收：厌战、议和、称臣、投降、条款卡片与系统渐进解锁已经接通，但审计显示条款还很少决定胜负，需要再调参。TASK-001 至 TASK-212、TASK-214 与 TASK-216 见[归档索引](./ARCHIVE_INDEX.md)。M25–M28 的实现可按上表提交追溯。
 - **性能基线**　VR R1–R4 的 `epic_late_war` 帧率在共享 `5173` 开发服上测得，含未提交代码且机器有并发负载，只作量级参考。`98a1658` 单独检出缺 `foliage-material.ts` 无法启动，可复现基线从 `177fe6e` 起。新测量按[开发工具手册](./DEV_TOOLKIT.md)「性能基线的可信度规则」执行。
 - **玩法与数值**　[GDD](./GDD.md) 记录当前规则。兵种克制与经济曲线由 `pnpm balance:lab` 实测，内容引用由 `pnpm data:lint --strict` 检查。
 - **技术路线**　2026-12 决议全力迁往 Windows 桌面原生：Rust 确定性模拟核 + Bevy 渲染 + 自研 RTS 渲染插件，HUD 用透明 WebView2 叠加复用，详见 [ARCHITECTURE §3](./ARCHITECTURE.md)。同时改画风，摆脱帝国时代的既视感（TASK-222）。分工：主代理主管画风、艺术与视觉表现，Codex 主管模拟、工程与资产生产（AGENTS.md 第 1 节）。`packages/sim` 冻结新功能；`empire-native/` 停止作为独立产品线；TASK-213 视觉复兴（浏览器版）被新路线取代。
