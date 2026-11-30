@@ -30,3 +30,14 @@ node tools/perf-bench/cli.mjs --speed 4 --view combat --seconds 30 --runs 1
 - 分位数用最近秩。时间指标附 `>20 ms` 与 `>33.3 ms` 的样本比例。多轮总表取各轮指标的中位数，原始帧始终保留。
 
 探针通过私有 CDP 会话拦截开发模块或 Vite 构建的主入口、模拟 Worker 和 Three.js 响应。探针位置无法识别、GPU 计时不可用或页面中途隐藏时会报错。浏览器使用独立临时用户目录并在退出后清理，结果仅保留在本目录的 `out/`。
+
+## WebGL2 与 WebGPU 后端对照
+
+```powershell
+node tools/perf-bench/webgpu/cli.mjs --runs 3 --seconds 8
+node tools/perf-bench/webgpu/cli.mjs --fixture tools/perf-bench/out/<run>/fixture.json --runs 1 --seconds 2
+```
+
+默认从同一组六国命令推进到 tick 13,000，记录平移范围内的实体、地形和八秒单位轨迹。三组共用冻结的捕获与 GLB。`gl` 使用 `WebGPURenderer` 的 WebGL2 后端，`gpu` 使用真实 WebGPU 设备，`gpu-bundle` 复用静态区块的阴影绘制命令。每轮轮换顺序，并与 golden audit 共用测量锁。
+
+`summary.md` 和 `summary.json` 汇总帧间隔、CPU 和分 Pass 的 GPU 计时。`site/captures/` 保留两段镜头位置的截图及阴影覆盖对照。此实验使用录下的战局、简化的地表着色和统一的阴影 Pass，整局体验仍用本页前面的游戏基准测量。
