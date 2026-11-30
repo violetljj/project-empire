@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 石门 · a crenellated gatehouse with a great arch and a second-tone portcullis, flanked by slits. -->
+  <path d="M6 9h2.8v3h3v-3h2.8v3h3v-3h2.8v3h3v-3h2.8v3h3v-3h2.8v3h3v-3h2.8v3h3V9H42v6H6z"/>
+  <path fill-rule="evenodd" d="M6 15h36v28H6zm11 28V31a7 7 0 0 1 14 0v12zM9.5 20v7h3v-7zm26 0v7h3v-7z"/>
+  <path fill-opacity=".58" d="M20.5 30h2v13h-2zM25.5 30h2v13h-2zM19 33h10v2H19z"/>
+</svg>

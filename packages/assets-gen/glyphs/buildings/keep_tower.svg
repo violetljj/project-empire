@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 主楼塔 · broad square keep with merlons on a corbelled crown, two windows and an arched door. -->
+  <path d="M9.5 6h2.8v3h3.75V6h2.8v3h3.75V6h2.8v3h3.75V6h2.8v3h3.75V6h2.8v6h-29z"/>
+  <path d="M9.5 12h29v2l-1.5 1.5H11L9.5 14z"/>
+  <path fill-rule="evenodd" d="M11 17.5h26V43H11zm4 3v5h5v-5zm13 0v5h5v-5zm-7.5 22.5v-6.5a3.5 3.5 0 0 1 7 0V43z"/>
+</svg>

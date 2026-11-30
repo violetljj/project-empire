@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 木材 · three logs stacked in side view; each sawn end is parted from its log by a carved gap and shows its heart. -->
+  <path d="M10.5 11.5H34V20.5H10.5a4.5 4.5 0 0 1 0-9z"/><path fill-rule="evenodd" d="M37 11.5a3.5 4.5 0 1 1 0 9 3.5 4.5 0 0 1 0-9zm0 3a1 1.5 0 1 0 0 3 1 1.5 0 0 0 0-3z"/>
+  <path d="M7.5 22.5H28V31.5H7.5a4.5 4.5 0 0 1 0-9z"/><path fill-rule="evenodd" d="M31 22.5a3.5 4.5 0 1 1 0 9 3.5 4.5 0 0 1 0-9zm0 3a1 1.5 0 1 0 0 3 1 1.5 0 0 0 0-3z"/>
+  <path d="M16.5 33.5H38.5V42.5H16.5a4.5 4.5 0 0 1 0-9z"/><path fill-rule="evenodd" d="M41.5 33.5a3.5 4.5 0 1 1 0 9 3.5 4.5 0 0 1 0-9zm0 3a1 1.5 0 1 0 0 3 1 1.5 0 0 0 0-3z"/>
+</svg>

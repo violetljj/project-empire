@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 骑士 · an armoured horse head: a crest plume swept back from the poll, two carved crinet lames across the neck. -->
+  <g transform="translate(3 0)"><mask id="e3"><rect width="48" height="48" fill="#fff"/><g fill="#000"><circle cx="28" cy="16.5" r="1.6"/><path d="M21 14c-3 6-4 16-4 29" fill="none" stroke="#000" stroke-width="2"/><path d="M12 26.5c5 1.5 10 1.5 15 .5M11.5 33.5c5.5 1.5 11 1.5 16.5.5" fill="none" stroke="#000" stroke-width="2"/></g></mask><path mask="url(#e3)" d="M12 43C12 30 14 19 19 12l1.5-7 3 5.5c3.5 1 7 2.3 9.5 4.5l8 8.5c1.5 1.5 1.5 5-1 6.5h-5c-1 0-1.5-.5-2-1.2-2 1.7-4.5 2.2-6.5 2.2 0 4.5 1 8.5 2.5 12z"/></g>
+  <path d="M21 13.5C15 12.5 9.5 9 7.5 3.5c5.5 0 10.5 2.5 14.5 7z"/>
+</svg>

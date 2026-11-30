@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 市场 · a striped scalloped awning (alternating ink tones) over a trestle counter. -->
+  <path d="M8 12h4.57L9 22H3zM17.14 12h4.57L21 22h-6zM26.29 12h4.57L33 22h-6zM35.43 12H40l5 10h-6z"/>
+  <path fill-opacity=".58" d="M12.57 12h4.57L15 22H9zM21.71 12h4.58L27 22h-6zM30.86 12h4.57L39 22h-6z"/>
+  <path d="M3 22h6a3 3 0 0 1-6 0zM15 22h6a3 3 0 0 1-6 0zM27 22h6a3 3 0 0 1-6 0zM39 22h6a3 3 0 0 1-6 0z"/>
+  <path fill-opacity=".58" d="M9 22h6a3 3 0 0 1-6 0zM21 22h6a3 3 0 0 1-6 0zM33 22h6a3 3 0 0 1-6 0z"/>
+  <path d="M4.5 22h3v21h-3zM40.5 22h3v21h-3zM10 28.5h28V31H10zM11.5 33h25v10h-25z"/>
+</svg>

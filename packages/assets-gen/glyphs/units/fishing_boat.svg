@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 渔船 · a small hull with one mast and a lateen sail; the net hangs from the mast as a second-tone triangle. -->
+  <path d="M4 31h40l-4.5 9.5c-4 2.5-27 2.5-31 0z"/>
+  <path d="M22 6h2.5v23H22zM26.5 8l13 19.5h-13z"/>
+  <path fill-opacity=".58" fill-rule="evenodd" d="M20 10.5V29H8zm-2 7.2L13.2 25H18z"/>
+</svg>

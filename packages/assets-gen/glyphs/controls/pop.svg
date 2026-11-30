@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 人口 · two busts, the rear one in the second tone and parted from the front one by a 2-unit gap. -->
+  <defs><mask id="p"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000" stroke-width="4"><circle cx="18" cy="18" r="6"/><path d="M4 43c0-9.5 6-15.5 14-15.5S32 33.5 32 43z"/></g></mask></defs>
+  <g mask="url(#p)" fill-opacity=".58"><circle cx="31" cy="13" r="5.5"/><path d="M18.5 37c0-9 5.5-14.5 12.5-14.5S44 28 44 37z"/></g>
+  <circle cx="18" cy="18" r="6"/><path d="M4 43c0-9.5 6-15.5 14-15.5S32 33.5 32 43z"/>
+</svg>

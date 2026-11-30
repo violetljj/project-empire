@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 投石车 · side view: two wheels under a base beam, the A-frame in the second tone, the throwing arm and cup in full ink. -->
+  <path fill-opacity=".58" d="M17 30l6-12h2.5l6 12h-3l-4.25-8.5L20 30zM15.5 17h17v2.5h-17z"/>
+  <path d="M5 30h38v3.5H5z"/>
+  <path d="M29.6 28.4 11.4 12.6l2-2.2 18.2 15.8z"/>
+  <path fill-rule="evenodd" d="M9.5 5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 2.4a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z"/>
+  <path fill-rule="evenodd" d="M12 34.5a4.25 4.25 0 1 1 0 8.5 4.25 4.25 0 0 1 0-8.5zm0 2.75a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM36 34.5a4.25 4.25 0 1 1 0 8.5 4.25 4.25 0 0 1 0-8.5zm0 2.75a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/>
+</svg>

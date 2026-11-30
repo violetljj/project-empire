@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 散兵 · bust in a round leather cap; a buckler with a boss covers the right shoulder, a javelin stands behind it. -->
+  <defs><mask id="b"><rect width="48" height="48" fill="#fff"/><circle cx="33" cy="33" r="10" fill="#000"/></mask></defs>
+  <path d="M13 15.5C13 10 15.7 7 19 7s6 3 6 8.5z"/>
+  <path d="M13.5 17.5h11c-.3 3.8-2.6 6-5.5 6s-5.2-2.2-5.5-6z"/>
+  <g mask="url(#b)"><path d="M4 43c0-10.4 6.6-17.5 15-17.5S34 32.6 34 43z"/><path d="M39 9.5h2V26h-2z"/></g>
+  <path d="M40 3.5l2.25 6.5h-4.5z"/>
+  <path fill-rule="evenodd" d="M33 25a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/>
+  <circle cx="33" cy="33" r="2.5"/>
+</svg>

@@ -33,6 +33,6 @@
 
 ## 3. 工单与体检入口
 
-- **工单**　[TASK-213 · 视觉复兴专项](./tasks/TASK-213-visual-renaissance.md)正在冻结固定场景与性能基线。TASK-001 至 TASK-212 见[归档索引](./ARCHIVE_INDEX.md)。M25–M28 的实现可按上表提交追溯。
+- **工单**　[TASK-213 · 视觉复兴专项](./tasks/TASK-213-visual-renaissance.md)正在冻结固定场景与性能基线。[TASK-214 · HUD 图标重绘](./tasks/TASK-214-hud-glyph-icons.md)第一批 55 个实心剪影图标已重绘并通过审片；第二批（文明特色与科技）待派。TASK-001 至 TASK-212 见[归档索引](./ARCHIVE_INDEX.md)。M25–M28 的实现可按上表提交追溯。
 - **玩法与数值**　[GDD](./GDD.md) 记录当前规则。兵种克制与经济曲线由 `pnpm balance:lab` 实测，内容引用由 `pnpm data:lint --strict` 检查。
 - **资产与工程状态**　资产清单登记 229 个 GLB。资产规格见[美术管线](./ASSET_PIPELINE.md)，大文件与工作区告警查 `pnpm squad:status --fast`，验收入口见[开发工具手册](./DEV_TOOLKIT.md)。

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 码头 · warehouse and crane on a deck over piles, the water as a second-tone wave band. -->
+  <path d="M3 18 11.5 10l8.5 8z"/>
+  <path d="M5 20.5h13V27H5zM3 27h42v3.5H3z"/>
+  <path d="M26 6h3v21h-3zM29 6l15 6.5V15L29 9.5z"/>
+  <path d="M41.5 14h2v5h-2zM39 19h7v6h-7z"/>
+  <path d="M6 30.5h3V37H6zM16 30.5h3V37h-3zM29 30.5h3V37h-3zM39 30.5h3V37h-3z"/>
+  <path fill-opacity=".58" d="M3 43v-3.5c1.75-1.6 5.25-1.6 7 0s5.25 1.6 7 0 5.25-1.6 7 0 5.25 1.6 7 0 5.25-1.6 7 0 5.25 1.6 7 0V43z"/>
+</svg>

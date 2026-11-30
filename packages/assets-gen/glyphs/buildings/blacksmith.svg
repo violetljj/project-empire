@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 铁匠铺 · low hipped forge with a chimney and arched door; an anvil stands to the right. -->
+  <path d="M21.5 7h4.5v8h-4.5z"/>
+  <path d="M2.5 23.5 8 16h18l3 7.5z"/>
+  <path fill-rule="evenodd" d="M4.5 26.5h23V43h-23zM12.5 43v-6.5a3.5 3.5 0 0 1 7 0V43z"/>
+  <path d="M31 27h14v3.5h-8.5c-2.5 0-4.5-1-5.5-3.5zM37.5 30.5h5V36h-5zM35 43l1.5-7h7l1.5 7z"/>
+</svg>

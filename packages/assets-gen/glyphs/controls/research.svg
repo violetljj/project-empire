@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 研究 · a round-bottomed flask: the glass in the second tone, the liquid in full ink. -->
+  <defs><clipPath id="l"><path d="M0 29q6-2.5 12 0t12 0 12 0 12 0V48H0z"/></clipPath></defs>
+  <path fill-opacity=".58" d="M18 4h12v3h-1.5v10.2A12.5 12.5 0 1 1 19.5 17.2V7H18z"/>
+  <circle clip-path="url(#l)" cx="24" cy="29.5" r="12.5"/>
+</svg>
