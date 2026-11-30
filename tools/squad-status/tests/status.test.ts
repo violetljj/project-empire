@@ -41,6 +41,20 @@ describe('squad status', () => {
     expect(() => summarizeVisual({ ...report, counts: {} })).toThrow('counts.pageerror');
   });
 
+  it('counts desktop crates and flags paths owned by the other side', () => {
+    const host = 'crates/empire-client/src/host/clock.rs';
+    const render = 'crates/empire-client/src/render/mod.rs';
+    const sim = 'crates/empire-sim/src/lib.rs';
+    const status = [` M ${host}`, ` M ${render}`, `?? ${sim}`].join('\0');
+    const codex = summarizeChanges(status, true);
+    expect(codex.groups).toEqual(expect.arrayContaining([
+      expect.objectContaining({ area: 'crates/empire-client', files: 2, paths: [host, render] }),
+      expect.objectContaining({ area: 'crates/empire-sim', files: 1, paths: [sim] }),
+    ]));
+    expect(codex.outsideOwner).toEqual([{ path: render, owner: 'antigravity' }]);
+    expect(summarizeChanges(status, false, 'antigravity').outsideOwner.map(row => row.path)).toEqual([host, sim]);
+  });
+
   it('counts physical lines in packages and tools, with a strict 800-line threshold', async () => {
     await inTemporaryWorkspace(async root => {
       const files = {

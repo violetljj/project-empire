@@ -5,8 +5,10 @@ edition.workspace = true
 publish.workspace = true
 description = "Project Empire desktop client: Bevy rendering, input and the WebView2 HUD host"
 
+[features]
+desktop-dev = ["bevy/dynamic_linking"]
+
 [dependencies]
 bevy = { workspace = true }
 empire-contracts = { path = "../empire-contracts" }
-empire-sim = { path = "../empire-sim" }
 serde_json = "1"

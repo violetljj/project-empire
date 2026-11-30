@@ -4,24 +4,25 @@ import { constants } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
-import { formatVisual, formatWorkspace, manifestCounts, scanWorkspaceReport, summarizeChanges, visualCounts } from './status.js';
+import { formatVisual, formatWorkspace, manifestCounts, scanWorkspaceReport, summarizeChanges, visualCounts, type DesktopOwner } from './status.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const exec = promisify(execFile);
 const seconds = (start: number) => ((performance.now() - start) / 1000).toFixed(2);
 
-async function readChanges(includePaths: boolean) {
+async function readChanges(includePaths: boolean, owner: DesktopOwner) {
   const { stdout } = await exec('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], {
     cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, windowsHide: true,
   });
-  return summarizeChanges(stdout, includePaths);
+  return summarizeChanges(stdout, includePaths, owner);
 }
 
-function showChanges({ files, groups }: ReturnType<typeof summarizeChanges>) {
+function showChanges({ files, groups, outsideOwner }: ReturnType<typeof summarizeChanges>) {
   console.log(files ? `工作区有改动 · 共 ${files} 个文件` : '工作区干净 · 0 个改动文件');
   console.table(groups.map(g => ({
     分区: g.area, 文件: g.files, 暂存: g.staged, 未暂存: g.unstaged, 未跟踪: g.untracked, 冲突: g.conflicted,
   })));
+  for (const { path, owner } of outsideOwner) console.log(`跨分工路径 · ${owner} · ${path}`);
   for (const group of groups) {
     if (group.paths?.length) {
       console.log(`${group.area} · ${group.files} 个改动文件`);
@@ -61,15 +62,19 @@ async function main() {
   const start = performance.now();
   const { values } = parseArgs({ options: {
     fast: { type: 'boolean' }, json: { type: 'boolean' }, files: { type: 'boolean' },
+    owner: { type: 'string', default: 'codex' },
     'changed-areas': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('pnpm squad:status [--fast] [--json] [--files | --changed-areas]\n显示工作区改动、资产清单、视觉报告与源码告警。--files 列出分区文件及 750–800 行观察项。--fast 同时运行 pnpm verify:fast。');
+    console.log('pnpm squad:status [--fast] [--json] [--files | --changed-areas] [--owner codex|antigravity]\n显示工作区改动、资产清单、视觉报告与源码告警。--files 列出分区文件及 750–800 行观察项。--owner 对照桌面模块分工。--fast 同时运行 pnpm verify:fast。');
     return;
   }
   const includePaths = Boolean(values.files || values['changed-areas']);
+  if (values.owner !== 'codex' && values.owner !== 'antigravity') {
+    throw new Error('--owner 需要 codex 或 antigravity');
+  }
   const results = await Promise.allSettled([
-    readChanges(includePaths), readJson('packages/client/public/assets/manifest.json').then(manifestCounts),
+    readChanges(includePaths, values.owner), readJson('packages/client/public/assets/manifest.json').then(manifestCounts),
     visualStatus(), scanWorkspaceReport(root),
   ]);
   const errors: string[] = [];

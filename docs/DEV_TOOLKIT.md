@@ -278,6 +278,25 @@ node empire-native/bench/oracle-windows.mjs "$audit/reference.ndjson" empire-nat
 
 在 RTX 5060 Laptop、240 Hz、1913×1005 的同一段八秒镜头中，旧版正式游戏三轮中位数为 73.45 FPS / P99 29.20 ms，最终原生 DX12 三轮为 217.48 FPS / P99 8.84 ms。三轮最慢一帧分别为 100.10 ms 和 10.29 ms。Vulkan 单轮为 189.70 FPS / P99 10.27 ms。旧版包含历史客户端 HUD 和后处理，原生版为实时战场观战窗口。原生 DX12 三轮均在 8.024 秒以内交付全部 160 个 tick，两端均执行了六席的 96 次决策、80 条提议指令。原始帧间隔、截图、系统负载与逐 tick 验收在 `local/live-report/index.html` 可离线查看。
 
+### G. Rust 工具链
+
+Windows x64 需要 Rust stable（`x86_64-pc-windows-msvc`）、Visual Studio Build Tools 的 C++ 工具集和 Windows SDK。`rustup component add clippy rustfmt` 安装检查工具，`rustup target add wasm32-unknown-unknown` 用于无头核的 WASM 编译。
+
+```powershell
+cargo check -p empire-client --jobs 6
+cargo check -p empire-sim --target-dir target/sim-lane --jobs 6
+cargo test -p empire-sim --lib mapgen --target-dir target/sim-lane --jobs 6
+cargo desktop-dev --jobs 6                             # 开发时动态链接 Bevy
+cargo desktop-dev-build --bin empire-client --jobs 6   # 复用依赖，只重编客户端
+pnpm verify:fast                                      # TS 快检和 workspace Cargo check
+pnpm verify                                           # 提交前统一跑，Rust 和 TS 并行
+pnpm squad:status --files --owner codex                # 逐 crate 计数和桌面模块分工提醒
+```
+
+两个 Codex 线程共用两条通道。客户端与 Bevy 使用 `target/`，独立的 `empire-sim` 检查和模块测试使用 `target/sim-lane/`，每条通道最多一个 Cargo 作业，每个 6 jobs。主代理 Claude 独占 `target/art-lane/`，只编 `empire-client`，另计。该目录的写入和清理由主代理负责。取消构建时以启动记录的 PID 为准，仅结束本次命令启动的进程及其子进程。
+
+提交前的全仓 Clippy 和全仓测试复用 Codex 客户端通道，按顺序跑一次，同时运行 TS 门禁。`squad:status --fast` 会执行 `verify:fast`，也要排客户端通道。用 `--owner antigravity` 从主代理的视角查看桌面分工提醒。Windows x64 默认用 Rust 工具链自带的 `rust-lld`。桌面开发启用 `desktop-dev` 动态链接 Bevy。原生发行打包显式指定 MSVC `link.exe`，并按静态 Bevy 构建。
+
 ## 3. 推荐标准工作流（AI 与人通用）
 
 1. **改仿真/玩法逻辑**：

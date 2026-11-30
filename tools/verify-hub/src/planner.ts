@@ -2,7 +2,7 @@ export type Mode = 'fast' | 'smart' | 'gate' | 'accept' | 'full';
 
 export interface Step {
   id: string;
-  command: 'tsc' | 'vitest' | 'tsx' | 'vite' | 'node';
+  command: 'tsc' | 'vitest' | 'tsx' | 'vite' | 'node' | 'cargo';
   args: string[];
   cwd?: string;
   after?: string[];
@@ -38,8 +38,12 @@ const lint = () => tool('data:lint', 'data-lint', '--strict');
 const assets = () => tool('assets:validate', 'asset-validator');
 const status = () => tool('squad:status', 'squad-status');
 const arena = () => tool('sim:arena', 'sim-arena', '--matches', '2', '--ticks', '600', '--workers', '1');
+const contracts = () => tool('contracts:check', 'contract-gen', '--check');
 const smoke = () => vitest('test:smoke', smokeConfig);
-const fastPlan = () => [typecheck([rootProject]), smoke()];
+const cargo = (action: 'check' | 'clippy' | 'test', ...args: string[]): Step => ({
+  id: 'cargo:' + action, command: 'cargo', args: [action, '--workspace', '--jobs', '6', ...args],
+});
+const fastPlan = () => [typecheck([rootProject]), smoke(), cargo('check')];
 
 // A single solution build owns the shared project references (no concurrent
 // tsbuildinfo writers). One filtered Vitest invocation also shares one worker pool.
@@ -59,6 +63,9 @@ function smartPlan(paths: string[]): Step[] {
       add(status());
     } else if ((area === 'public' && name === 'assets') || path.startsWith('packages/client/public/assets/')) {
       add(assets()); add(lint());
+    } else if (area === 'crates' || area === '.cargo' || path === 'Cargo.toml' || path === 'Cargo.lock') {
+      add(cargo('check'));
+      if (path.startsWith('crates/empire-contracts/src/generated/')) add(contracts());
     } else if (area === 'packages') {
       switch (name) {
         case 'client':
@@ -77,7 +84,7 @@ function smartPlan(paths: string[]): Step[] {
           }
           break;
         case 'contracts':
-          rootChecks = true; add(arena()); add(lint()); add(assets()); break;
+          rootChecks = true; add(arena()); add(lint()); add(assets()); add(contracts()); break;
         default:
           rootChecks = true;
       }
@@ -96,6 +103,8 @@ function smartPlan(paths: string[]): Step[] {
           suites(dir); break;
         case 'asset-audit':
           add(tool('assets:audit', name)); break;
+        case 'contract-gen':
+          add(contracts()); break;
         case 'asset-validator':
           projects.add(project(dir)); suites(dir); add(assets()); break;
         case 'data-lint':
@@ -142,7 +151,8 @@ export function plan(mode: Mode, changed: readonly string[], options: PlanOption
   if (mode === 'gate' || mode === 'full') {
     return [
       typecheck([rootProject]), mode === 'full' ? vitest('test') : vitest('test:fast', fastConfig),
-      arena(), assets(), lint(), status(),
+      arena(), assets(), lint(), status(), contracts(), cargo('clippy', '--', '-D', 'warnings'),
+      { ...cargo('test'), after: ['cargo:clippy'] },
       { id: 'build:vite', command: 'vite', args: ['build'], cwd: 'packages/client', after: ['typecheck'] },
     ];
   }
