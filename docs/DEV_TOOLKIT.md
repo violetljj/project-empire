@@ -48,7 +48,20 @@ node tools/icon-review/cli.mjs --set buildings                 # 输出 tools/ic
 node tools/icon-review/cli.mjs --set units --names villager,archer,knight
 node tools/icon-review/cli.mjs --pilot --names town_center,knight   # 与 6 件样板逐尺寸对照
 node packages/assets-gen/export-glyphs.mjs                     # glyphs/*.svg → ui/generated 128px + hud 160px 白色蒙版
+
+# 5. 固定机位真机性能基线（golden_town / siege_battle / epic_late_war，1×/4×，out/<tag>/profiling.json）
+node tools/qa-visual/golden-audit.mjs --rounds 3 --tag <tag>
+node tools/qa-visual/golden-audit.mjs --rounds 3 --scenes epic_late_war --require-quiet   # 机器忙则判失败
 ```
+
+#### 性能基线的可信度规则
+
+- **默认自起私有 Vite 服**，测的是本检出的工作区；`--reuse-server http://127.0.0.1:5173/` 才复用共享开发服（它可能在跑别的会话未提交的代码）。
+- **同一检出同时只跑一个审计**：`out/.golden-audit.lock` 排队，进程退出的锁会自动回收。
+- **每轮计时前检查后台 CPU**：超过 `--max-background-cpu`（默认 `0.2`）就最多等 `--quiet-timeout` 秒（默认 180）；仍忙则该轮记为 `contendedRounds`，加 `--require-quiet` 时判失败。其他会话的 Blender、`balance-lab`、另一个无头 Chrome 都会让同一份代码的帧率相差一倍。
+- **报告写明测的是什么代码**：`dirty`/`dirtyFiles`（未提交的运行时源码）与 `staleLibraries`（`contracts`/`math`/`data`/`sim` 的 `src` 比 `dist` 新，浏览器加载的是旧库代码，先跑对应包的 build）。
+- **看 `cpuBusyMs`，别只看 FPS**：帧间隔会对齐到显示器刷新周期（如 4.17ms 的整数倍），FPS 很粗。`cpuBusySpread` 超过 15% 的场景记为 `noisy`；少于 3 轮时，25% 以内的差异都在噪声范围内。
+- **比较两个版本**：分别用干净检出（`git worktree add --detach <dir> <commit>`，`pnpm install` 并构建四个库）在同一时段交替跑，不要拿历史报告直接对比。
 
 #### 城堡攻防实机快验
 
