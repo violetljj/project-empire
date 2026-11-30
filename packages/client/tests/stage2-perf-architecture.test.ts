@@ -8,7 +8,7 @@ import type { EntityVisualNode } from '../src/render/entity-visual-node.js';
 import { InstancedSkinBatches } from '../src/render/instanced-skin-batches.js';
 import { LivingMotion } from '../src/render/living-motion.js';
 import { FrozenBoneBranches } from '../src/render/frozen-bone-branches.js';
-import { EntityGroup, EntityVisibility, prepareActorTransforms, RenderBudget, ShadowActor } from '../src/render/render-budget.js';
+import { cacheCrowdSkin, EntityGroup, EntityVisibility, prepareActorTransforms, RenderBudget, ShadowActor } from '../src/render/render-budget.js';
 import { MeadowDrawList } from '../src/render/meadow-draw-list.js';
 import { markShadowGeometry } from '../src/render/shadow-geometry.js';
 import { StaticShadowCache } from '../src/render/static-shadow-cache.js';
@@ -249,6 +249,60 @@ it('skips bare frozen joints between poses but keeps the weapon and CPU picking 
   skeleton.dispose();
 });
 
+it('retains the local GPU bind on a moving crowd skin and picks the same vertex as a native rig', () => {
+  const scene = new THREE.Scene(), geometry = new THREE.BufferGeometry(), material = new THREE.MeshBasicMaterial();
+  scene.matrixAutoUpdate = scene.matrixWorldAutoUpdate = false;
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([.3, 1, -.2], 3));
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([0, 1, 0, 0], 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute([.25, .75, 0, 0], 4));
+  function rig(cached: boolean) {
+    const root = new EntityGroup(), model = new THREE.Group(), skin = new THREE.SkinnedMesh(geometry, material);
+    const hip = new THREE.Bone(), hand = new THREE.Bone(), weapon = new THREE.Object3D();
+    scene.add(root); root.add(model); model.add(hip, skin); hip.add(hand); hand.add(weapon);
+    model.scale.set(-1.25, 2, .75); model.rotation.y = .4;
+    skin.scale.x = -.8; skin.position.z = -.2; hand.position.y = 1; weapon.position.x = .4;
+    root.updateMatrixWorld(true);
+    const skeleton = new THREE.Skeleton([hip, hand]);
+    skin.bind(skeleton, skin.matrixWorld.clone());
+    hand.rotation.z = .3;
+    if (cached) {
+      root.setPoseThrottled(true); root.contactShadowOnly = true;
+      prepareActorTransforms(model, () => cacheCrowdSkin(root, skin, model));
+    }
+    root.updateMatrixWorld(true);
+    return { root, model, skin, skeleton, weapon };
+  }
+  const fast = rig(true), native = rig(false);
+  const position = new THREE.Vector3(.3, 1, -.2);
+  function comparePose() {
+    fast.weapon.matrixWorld.elements.forEach((value, i) => expect(value).toBeCloseTo(native.weapon.matrixWorld.elements[i]!, 8));
+    const pick = (r: typeof fast) => r.skin.applyBoneTransform(0, position.clone()).applyMatrix4(r.skin.matrixWorld);
+    expect(pick(fast).distanceTo(pick(native))).toBeLessThan(1e-6);
+    // Reconstruct the shader's weighted local palette immediately after CPU picking.
+    fast.skeleton.update();
+    const bound = position.clone().applyMatrix4(fast.skin.bindMatrix), skinned = new THREE.Vector3();
+    for (const [i, weight] of [.25, .75].entries()) {
+      const bone = new THREE.Matrix4().fromArray(fast.skeleton.boneMatrices, i * 16);
+      skinned.addScaledVector(bound.clone().applyMatrix4(bone), weight);
+    }
+    skinned.applyMatrix4(fast.skin.bindMatrixInverse).applyMatrix4(fast.skin.matrixWorld);
+    expect(skinned.distanceTo(pick(native))).toBeLessThan(1e-5);
+  }
+  try {
+    const localBind = fast.skin.bindMatrixInverse.clone();
+    const invert = vi.spyOn(fast.skin.bindMatrixInverse, 'invert');
+    for (let step = 0; step < 3; step++) {
+      for (const actor of [fast, native]) actor.root.position.add(new THREE.Vector3(.5, .25, -.75));
+      native.root.updateMatrixWorld(true); fast.root.invalidateTranslation(); fast.root.updateMatrixWorld();
+      expect(fast.skin.bindMatrixInverse.elements).toEqual(localBind.elements);
+    }
+    expect(invert).not.toHaveBeenCalled();
+    comparePose();
+    fast.root.setPoseThrottled(false); fast.root.contactShadowOnly = false;
+    fast.root.updateMatrixWorld(); comparePose();
+  } finally { fast.skeleton.dispose(); native.skeleton.dispose(); geometry.dispose(); material.dispose(); }
+});
+
 it('staggers only distant crowd poses at 4× while focused, close-up and native shadow casters keep their coverage', () => {
   vi.stubGlobal('document', { getElementById: () => null });
   try {
@@ -484,9 +538,125 @@ it('packs visible skinned infantry across three registration pages without steal
     expect(positions().sort((a, b) => a - b)).toEqual([0, 65, 128]);
     expect(actors[64]!.skin.layers.mask).toBe(1);
     expect(actors[65]!.skin.layers.mask).toBe(0);
+
+    // Refill the page in registration order, then emulate a skipped GPU submission and context restoration.
+    for (const actor of actors) actor.inView = false;
+    batches.frame();
+    const canvas = new EventTarget(), stage = new THREE.Group();
+    batches.prewarm(stage, { domElement: canvas, initTexture() {} } as unknown as THREE.WebGLRenderer);
+    for (const actor of actors.slice(0, 32)) {
+      actor.inView = true; actor.root.fullUnitDetail = false; actor.skin.castShadow = false;
+    }
+    batches.frame();
+    const enlarged = scene.children.find((o): o is THREE.InstancedMesh => o instanceof THREE.InstancedMesh && o.visible)!;
+    const shader = { ...THREE.ShaderLib.standard, uniforms: {} as Record<string, THREE.IUniform> };
+    (enlarged.material as THREE.MeshStandardMaterial).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    const palette = shader.uniforms.crowdBones!.value as THREE.DataArrayTexture;
+    expect(palette).toBeInstanceOf(THREE.DataArrayTexture);
+    expect([enlarged.count, palette.image.height, palette.image.depth]).toEqual([32, 8, 4]);
+    expect(palette.layerUpdates.size).toBe(0); // The first upload initializes every layer.
+    palette.onUpdate();
+    const sample = (slot: number, radians: number) => {
+      const actor = actors[slot]!;
+      actor.skin.skeleton.bones[0]!.rotation.y = radians;
+      actor.root.invalidatePose(); actor.root.updateMatrixWorld(); batches.frame();
+    };
+    sample(17, .3); expect(palette.layerUpdates).toEqual(new Set([2]));
+    sample(2, .6); expect(palette.layerUpdates).toEqual(new Set([0, 2]));
+    const bytes = (palette.image.data as Float32Array).slice(), beforeRestore = palette.version;
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    expect(palette.layerUpdates.size).toBe(0);
+    expect(palette.version).toBeGreaterThan(beforeRestore);
+    expect(palette.image.data).toEqual(bytes);
+    sample(1, .4); expect(palette.layerUpdates.size).toBe(0); // Full initialization is still pending.
+    palette.onUpdate(); sample(1, .8); expect(palette.layerUpdates).toEqual(new Set([0]));
+    for (const probe of stage.children) if (probe instanceof THREE.InstancedMesh) probe.dispose();
   } finally {
     batches.dispose();
     for (const skeleton of skeletons) skeleton.dispose();
     ink.dispose(); geometry.dispose();
+  }
+});
+
+it('coalesces 4× HUD statistics, preserves the last snapshot on pause and switches selected commands synchronously', async () => {
+  const nodes = new Map<string, HudElement>(), attributes: string[] = [];
+  const element = (id: string) => {
+    if (!nodes.has(id)) nodes.set(id, new HudElement());
+    return nodes.get(id)!;
+  };
+  class HudElement extends EventTarget {
+    id = ''; dataset: Record<string, string> = {}; hidden = false; disabled = false;
+    private text = '';
+    get textContent() { return this.text; }
+    set textContent(value: string) { this.text = value; }
+    private attrs = new Map<string, string>();
+    classList = { toggle() {}, remove() {}, add() {} };
+    style = { setProperty() {} };
+    setAttribute(name: string, value: string) { attributes.push(this.id + '/' + name); this.attrs.set(name, value); }
+    getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+    closest() { return this; }
+    querySelector(id: string) { return element(this.id + id); }
+    append() {} before() {} after() {} add() {}
+    matches() { return false; }
+    getBoundingClientRect() { throw new Error('background HUD statistics forced a layout read'); }
+    get offsetHeight(): number { throw new Error('background HUD statistics forced a layout read'); }
+    get offsetWidth(): number { throw new Error('background HUD statistics forced a layout read'); }
+  }
+  const player = { playerId: 0, civId: 'test', age: 'castle', resources: { food: 10, wood: 0, gold: 0, stone: 0 },
+    population: 2, populationCap: 20, idleVillagerIds: [], defeated: false };
+  const entities = Array.from({ length: 450 }, (_, i) => infantry(i + 2));
+  const game = { localPlayerId: 0, autopilotAllowed: true, readOnly: false, matchEnded: false,
+    selectedIds: new Set([2]), controlGroups: new Map(),
+    latestSnapshot: { tick: 0, stateHash: 0, viewerPlayerId: 0, players: [player], entities, mapWidth: 8, mapHeight: 8, events: [] } };
+  const gatherers = vi.fn(), select = vi.fn(), clear = vi.fn(), ticker = vi.fn();
+  vi.doMock('../src/app/game-state.js', () => ({ game, registry: new ContentRegistry([]), isIdleMilitary: () => false,
+    canvas: {}, minimapCanvas: {}, showToast() {}, sound: {} }));
+  vi.doMock('../src/app/command-panel.js', () => ({ activeCommandHotkeys: [], invalidateCommands() {}, mountBuildTabs() {},
+    clearCommandSelection: clear, renderCommandButtons: select }));
+  vi.doMock('../src/app/selection-panel.js', () => ({ renderSelectionDetails() {} }));
+  vi.doMock('../src/app/gatherer-counts.js', () => ({ mountGathererCounts() {}, updateGathererCounts: gatherers }));
+  vi.doMock('../src/app/building-ruins.js', () => ({ recordBuildingRuins() {}, syncReinforcementControlGroups() {}, getActiveBuildingRuins: () => [] }));
+  vi.doMock('../src/ui/rich-tooltip.js', () => ({ mountRichTooltip() {} }));
+  vi.doMock('../src/ui/campaign-directive-bar.js', () => ({ CampaignDirectiveBar: class { update() {} } }));
+  vi.doMock('../src/ui/chronicle-drawer.js', () => ({ ChronicleDrawer: class { update() {} } }));
+  vi.doMock('../src/ui/imperial-policy-panel.js', () => ({ ImperialPolicyPanel: class { update() {} } }));
+  vi.doMock('../src/ui/event-ticker.js', () => ({ EventTicker: class { update = ticker; }, victoryObjective: {} }));
+  vi.doMock('../src/render/battle-overlay.js', () => ({ setCampaignMapOverlay() {} }));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout }));
+  vi.stubGlobal('Option', class {});
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 1));
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  vi.stubGlobal('document', { createElement: () => new HudElement(), getElementById: element, querySelector: element, querySelectorAll: () => [] });
+  try {
+    const food = element('res-food'), foodWrite = vi.spyOn(food, 'textContent', 'set');
+    const { mountHudChrome, updateHud } = await import('../src/app/hud-controller.js');
+    mountHudChrome(); updateHud(); attributes.length = 0;
+    for (let tick = 1; tick <= 7; tick++) {
+      vi.advanceTimersByTime(12);
+      game.latestSnapshot = { ...game.latestSnapshot, tick, players: [{ ...player, resources: { ...player.resources, food: 10 + tick } }] };
+      updateHud();
+    }
+    expect(element('res-food').textContent).toBe('10');
+    expect(ticker).toHaveBeenCalledTimes(8);
+    expect(gatherers).toHaveBeenCalledTimes(1);
+    expect(attributes).not.toContain('btn-autopilot/aria-pressed');
+    game.selectedIds.clear(); game.selectedIds.add(3); updateHud();
+    expect(select.mock.lastCall?.[0]).toEqual([entities[1]]);
+    game.selectedIds.clear(); updateHud(); updateHud();
+    expect(clear).toHaveBeenCalledOnce();
+    expect(element('selection-panel').hidden).toBe(true);
+    expect(ticker).toHaveBeenCalledTimes(8);
+    vi.advanceTimersByTime(25);
+    expect(element('res-food').textContent).toBe('17');
+    expect(gatherers).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(101);
+    game.latestSnapshot = { ...game.latestSnapshot, tick: 8 }; updateHud();
+    expect(foodWrite.mock.calls).toEqual([['10'], ['17']]); // No DOM write for the next unchanged stockpile.
+  } finally {
+    vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals();
+    for (const name of ['app/game-state', 'app/command-panel', 'app/selection-panel', 'app/gatherer-counts', 'app/building-ruins',
+      'ui/rich-tooltip', 'ui/campaign-directive-bar', 'ui/chronicle-drawer', 'ui/imperial-policy-panel', 'ui/event-ticker', 'render/battle-overlay'])
+      vi.doUnmock('../src/' + name + '.js');
   }
 });

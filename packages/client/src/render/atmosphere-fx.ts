@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { BuildingAuraDef, EntityId, MapDocument } from '@empire/contracts';
+import { FogState, type BuildingAuraDef, type EntityId, type MapDocument } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import type { BuildingBase } from './building-lifecycle-fx.js';
+import { isTreeResource } from './cultural-scenery.js';
 import { createSoilGrain, createTownWearAtlas, groundWearGLSL } from './ground-wear.js';
 import { createMeadowGrass, createTuftGeometry } from './meadow-grass.js';
 import { MeadowDrawList } from './meadow-draw-list.js';
@@ -19,6 +20,85 @@ interface FoundationApron {
   base: BuildingBase;
 }
 
+/** A single resident flight above the treeline. The ellipse stays fixed when the camera pans. */
+class HighFlock extends THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
+  private readonly roost = new THREE.Vector3();
+  private readonly bird = new THREE.Object3D();
+  private readonly seedAngle: number;
+  private readonly hasRoost: boolean;
+
+  constructor(private readonly map: MapDocument, private readonly terrain: TerrainRig) {
+    const shape = new THREE.BufferGeometry();
+    shape.setAttribute('position', new THREE.Float32BufferAttribute([
+      0,.024,.24, -.055,0,.06, .055,0,.06, 0,-.012,-.22,
+      -.28,.09,.085, -.52,.075,-.07, -.24,.045,-.07,
+      .28,.09,.085, .52,.075,-.07, .24,.045,-.07,
+    ], 3));
+    shape.setIndex([0,1,2, 1,3,2, 1,4,6, 4,5,6, 2,9,7, 7,9,8]);
+    super(shape, new THREE.MeshBasicMaterial({ color: 0x62615c, side: THREE.DoubleSide }), 3);
+    this.name = 'High gliding birds';
+    this.frustumCulled = false;
+    this.raycast = () => {};
+    this.count = 0;
+    this.visible = false;
+    this.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.seedAngle = (map.seed % 1024) * (2 * Math.PI / 1024);
+    const town = map.placements.find(p => p.defId === 'town_center') ?? map.playerStarts[0];
+    const x = (town?.tileX ?? map.width / 2) + .5, z = (town?.tileY ?? map.height / 2) + .5;
+    let nearest = Infinity;
+    this.roost.set(x, 0, z);
+    for (const p of map.placements) {
+      if (!isTreeResource(p.defId)) continue;
+      const dx = p.tileX + .5 - x, dz = p.tileY + .5 - z, distance = dx*dx + dz*dz;
+      if (distance >= nearest) continue;
+      nearest = distance;
+      this.roost.set(town ? x + dx*.32 : p.tileX+.5, 0, town ? z + dz*.32 : p.tileY+.5);
+    }
+    this.hasRoost = !!town || Number.isFinite(nearest);
+    if (!this.hasRoost) return;
+    for (let dz = -3; dz <= 3; dz += 2) for (let dx = -5; dx <= 5; dx += 2) {
+      this.roost.y = Math.max(this.roost.y, terrain.getHeightAtWorld(this.roost.x+dx, this.roost.z+dz) + 5.1);
+    }
+  }
+
+  private seen(fog: Uint8Array, x: number, z: number): boolean {
+    // Cover both wingtips as well as the centre so a silhouette never straddles black terrain.
+    for (let row = Math.floor(z-.48); row <= Math.floor(z+.48); row++) {
+      for (let col = Math.floor(x-.48); col <= Math.floor(x+.48); col++) {
+        if (row < 0 || col < 0 || row >= this.map.height || col >= this.map.width ||
+            fog[row*this.map.width + col] !== FogState.VISIBLE) return false;
+      }
+    }
+    return true;
+  }
+
+  update(time: number, frustum: THREE.Frustum, fog: Uint8Array | null): void {
+    this.count = 0;
+    this.visible = false;
+    if (!this.hasRoost || !fog) return;
+    const bird = this.bird, ray = frustum.planes[5]!.normal;
+    for (let i = 0; i < 3; i++) {
+      const a = this.seedAngle + time*.15 + i*.94, rx = 3.45+i*.27;
+      const x = this.roost.x + rx*Math.sin(a), z = this.roost.z + 2.45*Math.cos(a);
+      const y = this.roost.y + i*.17 + .13*Math.sin(a*2);
+      bird.position.set(x, y, z);
+      if (!frustum.containsPoint(bird.position) || !this.seen(fog, x, z)) continue;
+      if (!this.terrain.fullyVisible.value && Math.abs(ray.y) > .01) {
+        const dx = -ray.x/ray.y, dz = -ray.z/ray.y;
+        let drop = y-this.terrain.getHeightAtWorld(x,z);
+        drop = y-this.terrain.getHeightAtWorld(x+dx*drop,z+dz*drop);
+        if (!this.seen(fog,x+dx*drop,z+dz*drop)) continue;
+      }
+      bird.rotation.set(0, Math.atan2(rx*Math.cos(a), -2.45*Math.sin(a)), .15+.10*Math.sin(a), 'YXZ');
+      bird.scale.setScalar(.72+i*.036);
+      bird.updateMatrix();
+      this.setMatrixAt(this.count++, bird.matrix);
+    }
+    this.visible = this.count > 0;
+    if (this.visible) this.instanceMatrix.needsUpdate = true;
+  }
+}
+
 // Flat, terrain-hugging compacted-earth apron around every building (zero raised bulges / zero Z-fighting).
 export class AtmosphereFx {
   private readonly time = { value: 0 };
@@ -26,6 +106,7 @@ export class AtmosphereFx {
   private readonly land: THREE.DataTexture;
   private readonly grass: ReturnType<typeof createMeadowGrass>;
   private readonly dust: SunlightMotes;
+  private readonly flock: HighFlock;
   private readonly aprons: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly townAtlas = createTownWearAtlas();
   private readonly soilGrain = createSoilGrain();
@@ -62,8 +143,9 @@ export class AtmosphereFx {
       else this.tuftsByTile.set(tile, [i]);
     }
     this.dust = new SunlightMotes(map, uniforms);
+    this.flock = new HighFlock(map, terrain);
     this.meadow = new MeadowDrawList(this.grass, width, this.bladeHeight, this.woodland, createTuftGeometry(true));
-    scene.add(this.grass, this.dust);
+    scene.add(this.grass, this.dust, this.flock);
     const decal = new THREE.ShaderMaterial({
       name: 'Compacted earth', uniforms: { ...uniforms, uTownAtlas: { value: this.townAtlas }, uTownDetail: this.townDetail,
         uSoilGrain: { value: this.soilGrain } },
@@ -283,7 +365,7 @@ export class AtmosphereFx {
     this.townDetail.value = Math.min(1, Math.max(0, grassScale * 1.5));
     this.motesEnabled = motesEnabled;
     setAmbientParticles(this.scene, motesEnabled);
-    if (!motesEnabled) this.dust.visible = false;
+    if (!motesEnabled) { this.dust.visible = false; this.flock.visible = false; }
   }
 
   frame(elapsed: number, cameraTarget: THREE.Vector3, frustum: THREE.Frustum,
@@ -293,18 +375,22 @@ export class AtmosphereFx {
     this.meadow.update(frustum, viewChanged, fog, fogRevision);
     this.time.value = elapsed;
     this.focus.value.copy(cameraTarget);
-    if (this.motesEnabled) this.dust.update(fog, fogRevision);
+    if (this.motesEnabled) {
+      this.dust.update(fog, fogRevision);
+      this.flock.update(elapsed, frustum, fog);
+    }
   }
 
   dispose(): void {
     for (const id of this.foundations.keys()) this.removeBuilding(id);
     this.meadow.dispose();
-    for (const obj of [this.grass, this.dust]) {
+    for (const obj of [this.grass, this.dust, this.flock]) {
       obj.removeFromParent();
       obj.geometry.dispose();
       obj.material.dispose();
     }
     this.grass.dispose();
+    this.flock.dispose();
     this.land.dispose();
     this.townAtlas.dispose();
     this.soilGrain.dispose();

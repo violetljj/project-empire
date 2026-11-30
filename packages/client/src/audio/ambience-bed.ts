@@ -30,10 +30,11 @@ export class AmbienceBed {
   private leaves?: AudioBuffer;
   private pink?: AudioBuffer;
   private season?: SeasonId;
-  private wind?: { source: AudioBufferSourceNode; swell: OscillatorNode; gain: GainNode; release: () => void };
+  private wind?: { source: AudioBufferSourceNode; swell: OscillatorNode; gain: GainNode; target: number; release: () => void };
   private weather?: { source: AudioBufferSourceNode; filter: BiquadFilterNode; gust: OscillatorNode; depth: GainNode; trim: GainNode; release: () => void };
   private birdTimer?: number;
   private combat = 0;
+  private nature?: number;
   private mix: SceneAmbienceMix = { water: 0, town: 0, fire: 0, battle: 0 };
   private readonly loops = new Map<Layer, SceneLoop>();
   private readonly textures = new Map<Layer, AudioBuffer>();
@@ -69,7 +70,7 @@ export class AmbienceBed {
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
     wind.connect(highpass).connect(canopy).connect(gain).connect(this.out);
-    this.wind = { source: wind, swell, gain, release: disconnectOnEnd(wind, highpass, canopy, swell, depth, gain) };
+    this.wind = { source: wind, swell, gain, target: -1, release: disconnectOnEnd(wind, highpass, canopy, swell, depth, gain) };
     wind.start(t, Math.random() * this.leaves.duration);
     swell.start(t);
     this.balance(1.25);
@@ -85,8 +86,11 @@ export class AmbienceBed {
     this.updateScene();
   }
 
-  setSceneAmbience(mix: SceneAmbienceMix): void {
+  /** nature is the visible river/forest/field density. Without a camera the seasonal bed stands alone. */
+  setSceneAmbience(mix: SceneAmbienceMix, nature?: number): void {
     for (const layer of LAYERS) this.mix[layer] = Math.min(1, Math.max(0, mix[layer]));
+    this.nature = nature === undefined ? undefined : Math.min(1, Math.max(0, nature));
+    this.balance(1.15);
     this.updateScene();
   }
 
@@ -96,7 +100,8 @@ export class AmbienceBed {
     for (const layer of LAYERS) {
       let weight = this.mix[layer];
       if (layer === 'water' && this.season === 'winter') weight = 0;
-      if (layer === 'battle') weight = Math.max(0, (weight - .30) / .70);
+      // The legacy intensity includes isolated hits. The regional weight already measures local forces.
+      if (layer === 'battle' && this.nature === undefined) weight = Math.max(0, (weight - .30) / .70);
       const target = weight * TRIM[layer];
       let loop = this.loops.get(layer);
       if (!loop && target > 0) {
@@ -116,7 +121,7 @@ export class AmbienceBed {
         this.loops.set(layer, loop);
       }
       if (loop && target !== loop.target) {
-        loop.gain.gain.setTargetAtTime(target, now, layer === 'fire' ? .26 : .54);
+        loop.gain.gain.setTargetAtTime(target, now, layer === 'fire' ? .26 : 1.15);
         loop.target = target;
       }
     }
@@ -211,14 +216,20 @@ export class AmbienceBed {
   }
 
   private balance(seconds: number): void {
-    const gain = this.combat > .55 ? .007 : this.combat >= .15 ? .019 : .043;
-    this.wind?.gain.gain.setTargetAtTime(gain, this.ctx.currentTime, seconds);
+    if (!this.wind) return;
+    const target = this.nature === undefined
+      ? (this.combat > .55 ? .007 : this.combat >= .15 ? .019 : .043)
+      : .058 * this.nature * (1 - .8 * this.mix.battle);
+    if (target === this.wind.target) return;
+    this.wind.gain.gain.setTargetAtTime(target, this.ctx.currentTime, seconds);
+    this.wind.target = target;
   }
 
   private scheduleBird(): void {
     this.birdTimer = window.setTimeout(() => {
       if (!this.wind) return;
-      if (this.ctx.state === 'running' && this.combat < .15 && this.season !== 'winter') this.bird(this.wind.gain);
+      const peacefulHabitat = this.nature === undefined ? this.combat < .15 : this.nature > .2 && this.mix.battle < .18;
+      if (this.ctx.state === 'running' && peacefulHabitat && this.season !== 'winter') this.bird(this.wind.gain);
       this.scheduleBird();
     }, (12 + Math.random() * 21) * 1000);
   }

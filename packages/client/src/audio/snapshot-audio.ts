@@ -52,15 +52,12 @@ for (const def of definitions.values()) {
 }
 const releaseBits = { arrow: 1, bolt: 2, spear: 4 };
 const waterside = new Set([...definitions.values()].filter(d => d.tags.some(t => t === 'ship' || t === 'fish' || t === 'dock')).map(d => d.id));
-
-function friendlyTown(ownerId: number, viewer: PlayerHudState | undefined, snapshot: RenderSnapshot): boolean {
-  if (!viewer || ownerId < 0) return false;
-  if (ownerId === viewer.playerId) return true;
-  const relation = viewer.diplomacy?.[ownerId];
-  if (relation) return relation === 'ally';
-  for (const p of snapshot.players) if (p.playerId === ownerId) return p.team === viewer.team;
-  return false;
-}
+const habitats = new Map([...definitions.values()].map(d => [d.id, {
+  town: d.tags.includes('market') || d.tags.includes('town_center') ? 1.7 :
+    d.tags.includes('farm') ? 0 : d.tags.includes('economic') || d.tags.includes('tech') ? 1 : 0,
+  nature: d.tags.includes('tree') ? 1 : d.tags.includes('farm') ? 1.4 : 0,
+  siege: d.tags.includes('siege'),
+}]));
 
 function viewerOf(snapshot: RenderSnapshot): PlayerHudState | undefined {
   for (const player of snapshot.players) if (player.playerId === snapshot.viewerPlayerId) return player;
@@ -79,6 +76,13 @@ export class SnapshotAudio {
   private lastBridgeStep = -Infinity;
   private readonly spatial = { pan: 0, gain: 1, onScreen: true };
   private readonly mix = { water: 0, town: 0, fire: 0, battle: 0 };
+  private map?: MapDocument;
+  private nextRegionTime = -Infinity;
+  private readonly focus = new Vector3();
+  private readonly sight = new Vector3();
+  private readonly region = { water: 0, town: 0, fire: 0, nature: 0, battle: 0 };
+  private readonly audibleBuildings = new Map<number, { town: number; weight: number; burning: boolean }>();
+  private readonly displaced = new Set<number>();
   private readonly burstTimes: number[] = [];
   private readonly burstWeights: number[] = [];
   private burstCount = 0;
@@ -95,6 +99,8 @@ export class SnapshotAudio {
   constructor(private readonly sound: SoundEngine) {}
 
   setMap(map: MapDocument): void {
+    this.clearRegion();
+    this.map = map;
     this.bridgeDecks.clear();
     for (const bridge of map.bridges ?? []) {
       const { minX, minY, maxX, maxY } = bridgeTileBounds(bridge);
@@ -112,10 +118,7 @@ export class SnapshotAudio {
     this.lastTickSoundTime = -Infinity;
     if (this.intensity) this.sound.setCombatIntensity(0);
     this.intensity = 0;
-    if (this.mix.water || this.mix.town || this.mix.fire || this.mix.battle) {
-      this.mix.water = this.mix.town = this.mix.fire = this.mix.battle = 0;
-      this.sound.setSceneAmbience(this.mix);
-    }
+    this.clearRegion();
     this.sound.setCountdownTension(0);
     this.sound.setSeasonAmbience();
   }
@@ -128,6 +131,7 @@ export class SnapshotAudio {
   /** Consume retained reports on fast-forward/seek without altering the paused soundscape. */
   observeMuted(tick: number): void {
     this.lastTick = this.lastEventTick = this.lastBattleEventTick = this.lastNarratorEventTick = tick;
+    this.clearRegion();
   }
 
   update(snapshot: ClientBattleSnapshot, previous: ClientBattleSnapshot | null, camera?: Camera, playing = true, narrate = true): void {
@@ -153,26 +157,39 @@ export class SnapshotAudio {
     }
 
     const now = performance.now();
+    if (!playing) this.clearRegion();
+    const sample = playing && now >= this.nextRegionTime ? camera : undefined;
+    let regionChanged = !!sample;
+    if (sample) {
+      this.nextRegionTime = now + 500;
+      this.sampleGround(snapshot, sample);
+    } else if (snapshot.waterFrozen && this.region.water > 0) {
+      this.region.water = 0;
+      regionChanged = true;
+    }
     if (fresh) {
       if (playing) this.treatyAndTurrets(snapshot, previous, now);
-      for (let i = 0; i < previous.entities.length; i++) this.entitySlots[previous.entities[i]!.id] = i;
+      for (let i = 0; i < previous.entities.length; i++) {
+        const old = previous.entities[i]!;
+        this.entitySlots[old.id] = i;
+        if (!sample && old.kind === 'building' && snapshot.entities[i]?.id !== old.id && this.audibleBuildings.has(old.id))
+          this.displaced.add(old.id);
+      }
     }
     let promotion = 0, weight = 0, captured = false, ambush = false, ambushPan = 0, ambushGain = 0;
-    let town = 0, fire = 0, water = 0, chime = false;
+    let chime = false;
     let chantGain = 0, chantPan = 0;
     const hearBridge = this.bridgeDecks.size > 0 && now - this.lastBridgeStep >= 270;
     let stepStone = false, stepGain = 0, stepPan = 0;
     for (const entity of snapshot.entities) {
+      if (!sample && !fresh) break;
       const seen = visible(snapshot, entity);
       const building = entity.kind === 'building', wet = waterside.has(entity.defId);
-      if (camera && playing && seen && (building || wet || entity.convertingTargetId !== undefined)) {
+      if (sample && seen && entity.hp > 0) this.sampleEntity(entity, sample, wet && !snapshot.waterFrozen);
+      if (building && this.displaced.size) this.displaced.delete(entity.id);
+      if (camera && playing && fresh && seen && entity.convertingTargetId !== undefined) {
         const cue = spatialOf(camera, entity, this.spatial);
-        if (cue?.onScreen && entity.hp > 0) {
-          if (wet && !snapshot.waterFrozen) water++;
-          if (building && entity.hp < entity.maxHp * .5) fire++;
-          if (building && (entity.constructionProgress ?? 1) >= 1 && friendlyTown(entity.ownerId, player, snapshot)) town++;
-        }
-        if (fresh && cue && entity.convertingTargetId !== undefined && cue.gain > chantGain) {
+        if (cue && cue.gain > chantGain) {
           chantGain = cue.gain; chantPan = cue.pan;
         }
       }
@@ -217,13 +234,26 @@ export class SnapshotAudio {
       if (player && entity.waystationOwnerId === viewerPlayerId && old.waystationOwnerId !== viewerPlayerId &&
           old.waystationCaptureProgress !== undefined && seen && visible(previous, old)) captured = true;
       const hurt = entity.hp < old.hp;
+      if (!sample && building && (hurt || entity.hp > old.hp)) {
+        const source = this.audibleBuildings.get(entity.id);
+        const burning = seen && entity.hp > 0 && entity.hp < entity.maxHp * .5;
+        if (source && burning !== source.burning) {
+          this.region.fire += burning ? source.weight : -source.weight;
+          source.burning = burning;
+          regionChanged = true;
+        }
+      }
       const revealed = entity.kind === 'unit' && old.stealthed === true && entity.stealthed !== true &&
         (hurt || entity.action === 'attacking');
       if (playing && (hurt || revealed) && seen && visible(previous, old)) {
         if (hurt && entity.ownerId >= 0 && (entity.kind === 'unit' || entity.kind === 'building')) {
-          const relevant = !camera || (viewerPlayerId >= 0 && entity.ownerId === viewerPlayerId) ||
-            spatialOf(camera, entity, this.spatial) !== null;
+          const local = camera && spatialOf(camera, entity, this.spatial);
+          const relevant = !camera || (viewerPlayerId >= 0 && entity.ownerId === viewerPlayerId) || local;
           if (relevant) weight++;
+          if (local?.onScreen && this.region.battle < .16 * local.gain) {
+            this.region.battle = .16 * local.gain;
+            regionChanged = true;
+          }
         }
         if (revealed) {
           if (!camera) ambush = true;
@@ -234,6 +264,16 @@ export class SnapshotAudio {
         }
       }
     }
+    // Snapshot slot compaction can move a building. Only the IDs still missing actually fell silent.
+    for (const id of this.displaced) {
+      const source = this.audibleBuildings.get(id)!;
+      this.region.town -= source.town;
+      if (source.burning) this.region.fire -= source.weight;
+      this.audibleBuildings.delete(id);
+      regionChanged = true;
+    }
+    this.displaced.clear();
+    if (regionChanged && camera && playing) this.publishRegion();
     if (playing && captured) this.sound.playWaystationCapture();
     if (playing && promotion) this.sound.playVeteranPromote(promotion);
     if (stepGain) {
@@ -247,7 +287,6 @@ export class SnapshotAudio {
           this.lastBattleEventTick = Math.max(this.lastBattleEventTick, event.tick);
         }
       }
-      if (camera) this.sceneMix(water, town, fire, playing ? this.intensity : 0);
       return;
     }
     if (chime) this.sound.playRelicChime();
@@ -346,7 +385,6 @@ export class SnapshotAudio {
     const level = attacks > 0 ? Math.min(1, attacks / 32) : 0;
     if (this.intensity !== level) this.sound.setCombatIntensity(level);
     this.intensity = level;
-    if (camera) this.sceneMix(water, town, fire, level);
   }
 
   private narration(snapshot: RenderSnapshot, previous: RenderSnapshot | null, player: PlayerHudState | undefined,
@@ -376,12 +414,80 @@ export class SnapshotAudio {
     }
   }
 
-  private sceneMix(water: number, town: number, fire: number, battle: number): void {
-    this.mix.water = Math.min(1, water / 3);
-    this.mix.town = Math.min(1, town / 6);
-    this.mix.fire = Math.min(1, fire / 3);
-    this.mix.battle = battle;
-    this.sound.setSceneAmbience(this.mix);
+  private clearRegion(): void {
+    if (this.nextRegionTime === -Infinity) return;
+    this.nextRegionTime = -Infinity;
+    this.audibleBuildings.clear();
+    this.region.water = this.region.town = this.region.fire = this.region.nature = this.region.battle = 0;
+    this.publishRegion();
+  }
+
+  private sampleGround(snapshot: RenderSnapshot, camera: Camera): void {
+    const r = this.region;
+    r.water = r.town = r.fire = r.nature = r.battle = 0;
+    this.audibleBuildings.clear();
+    // Unproject the centre of the RTS lens onto the ground, including tilt and rotation.
+    camera.getWorldDirection(this.sight);
+    this.focus.set(0, 0, 0).unproject(camera);
+    if (Math.abs(this.sight.y) < .001) return;
+    this.focus.addScaledVector(this.sight, -this.focus.y / this.sight.y);
+    if (!this.map) return;
+    const cx = Math.floor(this.focus.x), cy = Math.floor(this.focus.z);
+    if (cx >= 0 && cx < this.map.width && cy >= 0 && cy < this.map.height) {
+      const elevation = this.map.elevation[cy * this.map.width + cx] ?? 0;
+      this.focus.addScaledVector(this.sight, elevation * .75 / this.sight.y);
+    }
+    // Fixed 5 × 5 footprint. A strategic zoom must not make a distant river sound close.
+    const radius = Math.min(12, .85 / camera.projectionMatrix.elements[5]!);
+    let total = 0, water = 0, meadow = 0;
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+      const w = 1 / (1 + .25 * (i * i + j * j));
+      total += w;
+      const x = Math.floor(this.focus.x + i * radius / 2), y = Math.floor(this.focus.z + j * radius / 2);
+      if (x < 0 || y < 0 || x >= snapshot.mapWidth || y >= snapshot.mapHeight) continue;
+      const tile = y * snapshot.mapWidth + x;
+      if (snapshot.fogGrid[tile] !== FogState.VISIBLE) continue;
+      projection.set(x + .5, (this.map.elevation[tile] ?? 0) * .75, y + .5).project(camera);
+      if (Math.max(Math.abs(projection.x), Math.abs(projection.y), Math.abs(projection.z)) > 1) continue;
+      const ground = this.map.terrain[tile];
+      if (!snapshot.waterFrozen && (ground === 'shallow_water' || ground === 'deep_water')) water += w;
+      if (ground === 'meadow' || ground === 'grass') meadow += w;
+    }
+    r.water = 3 * water / total;
+    r.nature = (.3 * meadow + .65 * water) / total;
+  }
+
+  private sampleEntity(entity: EntityRenderState, camera: Camera, wet: boolean): void {
+    const habitat = habitats.get(entity.defId);
+    const building = entity.kind === 'building';
+    const fighting = entity.action === 'attacking';
+    if (!building && !wet && !habitat?.nature && !habitat?.siege && !fighting) return;
+    const dx = entity.x / MILLI_TILE - this.focus.x, dz = entity.y / MILLI_TILE - this.focus.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > 20 * 20 || !spatialOf(camera, entity, this.spatial)?.onScreen) return;
+    const weight = this.spatial.gain / (1 + d2 / 100);
+    const r = this.region;
+    if (wet) r.water += weight;
+    const complete = (entity.constructionProgress ?? 1) >= 1;
+    if (complete && !entity.resourceFelled) r.nature += (habitat?.nature ?? 0) * weight / 4;
+    if (building) {
+      const town = complete ? (habitat?.town ?? 0) * weight : 0;
+      const burning = entity.hp < entity.maxHp * .5;
+      r.town += town;
+      if (burning) r.fire += weight;
+      this.audibleBuildings.set(entity.id, { weight, town, burning });
+    }
+    if (fighting) r.battle += weight * (habitat?.siege ? .38 : .17);
+    else if (habitat?.siege && entity.action !== 'idle') r.battle += weight * .045;
+  }
+
+  private publishRegion(): void {
+    const r = this.region;
+    this.mix.water = Math.min(1, r.water / 3);
+    this.mix.town = Math.max(0, Math.min(1, r.town / 5));
+    this.mix.fire = Math.max(0, Math.min(1, r.fire / 3));
+    this.mix.battle = Math.min(1, r.battle);
+    this.sound.setSceneAmbience(this.mix, Math.min(1, r.nature));
   }
 
   private relicTransfer(entity: RelicEntity, old: RelicEntity, previous: RenderSnapshot, snapshot: RenderSnapshot): boolean {
