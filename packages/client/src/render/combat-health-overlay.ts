@@ -2,6 +2,7 @@ import { TEAM_COLORS, type EntityRenderState } from '@empire/contracts';
 import type { GamePreferences } from '../app/game-preferences.js';
 
 const shieldWidth = 10, shieldHeight = 11, density = 3;
+const BUILDING_BAR_BELOW = .9;
 let shields: HTMLCanvasElement | undefined;
 
 /** Bake the eight enamel shields once. The rim stays legible against grass, stone and snow. */
@@ -37,8 +38,12 @@ function shieldAtlas(): HTMLCanvasElement {
 export function shouldShowCombatHealthBar(entity: EntityRenderState, mode: GamePreferences['healthBars'], selected: boolean): boolean {
   if (mode === 'always') return true;
   if (mode === 'selected') return selected;
+  if (entity.kind === 'building') {
+    // A scratched wall run would otherwise hang a bar over every segment; buildings speak up
+    // once they have lost a tenth of their strength, or while they are going up.
+    return (entity.constructionProgress ?? 1) < 1 || entity.hp < entity.maxHp * BUILDING_BAR_BELOW || selected && entity.hp < entity.maxHp;
+  }
   if (entity.hp < entity.maxHp) return true;
-  if (entity.kind === 'building') return (entity.constructionProgress ?? 1) < 1;
   // A full-health soldier stays clean even while fighting; the bar appears with the first wound.
   return selected;
 }

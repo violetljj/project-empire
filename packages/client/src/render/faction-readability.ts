@@ -11,6 +11,7 @@ interface MarkedUnit {
 }
 
 const dyes = TEAM_COLORS.map(hex => new THREE.Color(hex));
+const RING_CROWD = 24;
 
 interface RingEntry {
   unit: MarkedUnit;
@@ -32,7 +33,7 @@ export class FactionUnitRings {
 
   constructor(private readonly scene: THREE.Scene, rings: SelectionRings, fog: THREE.DataTexture) {
     this.ink = new THREE.ShaderMaterial({
-      uniforms: { heights: { value: rings.heights }, fogGrid: { value: fog }, clock: { value: 0 } },
+      uniforms: { heights: { value: rings.heights }, fogGrid: { value: fog }, clock: { value: 0 }, crowd: { value: 1 } },
       transparent: true, depthWrite: false, toneMapped: false,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       vertexShader: `
@@ -54,7 +55,7 @@ export class FactionUnitRings {
         }`,
       fragmentShader: `
         uniform highp sampler2D fogGrid;
-        uniform float clock;
+        uniform float clock, crowd;
         varying vec2 delta, tile;
         varying vec3 dye;
         varying float alert;
@@ -79,7 +80,8 @@ export class FactionUnitRings {
             // Two broken arcs keep the terrain visible through formations without glowing like toy bases.
             float arc = smoothstep(.12, .26 + px, abs(delta.x + .25 * delta.y));
             vec3 pigment = mix(vec3(.025, .022, .016), dye * 1.08 + .012, core);
-            gl_FragColor = vec4(pigment, arc * (.16 * hem + .32 * core));
+            // In a mass battle hundreds of rings out-shout the soldiers; fade them as the crowd grows.
+            gl_FragColor = vec4(pigment, arc * (.16 * hem + .32 * core) * crowd);
           }
           #include <colorspace_fragment>
         }`,
@@ -140,6 +142,8 @@ export class FactionUnitRings {
       this.order[count++] = entry;
     }
     this.order.length = this.batch.count = count;
+    // Full strength for a skirmish; past two dozen rings fade toward a third at a few hundred.
+    this.ink.uniforms.crowd!.value = count <= RING_CROWD ? 1 : Math.max(.34, Math.sqrt(RING_CROWD / count));
     this.batch.visible = count > 0;
     if (moved) this.batch.instanceMatrix.needsUpdate = true;
     if (recolored) this.batch.instanceColor!.needsUpdate = true;

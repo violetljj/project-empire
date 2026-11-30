@@ -310,7 +310,7 @@
   }
   #orders-dock > #command-panel:not([hidden]) { padding: 2px 0 2px 26px; }
   /* the name owns its line; the role sits beneath it like a caption */
-  .selection-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; margin-bottom: 12px; padding: 0; }
+  .selection-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; margin-bottom: 9px; padding: 0; }
   .selection-heading h2 { grid-area: 1 / 1; font-size: 26px; letter-spacing: .08em; }
   .selection-heading #btn-sel-remove { grid-area: 1 / 2; }
   .selection-heading .faction-badge { grid-area: 2 / 1 / 3 / -1; justify-self: start; }
@@ -319,7 +319,8 @@
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14);
   }
   #orders-dock #sel-inspector[data-kind="unit"] {
-    grid-template-columns: 56px minmax(0, 1fr); gap: 10px 14px;
+    /* the military dock is 218px: name, life, figures, role line and current order fit without a scrollbar */
+    grid-template-columns: 56px minmax(0, 1fr); gap: 6px 14px;
     & .sel-portrait-frame { width: 56px; height: 56px; }
     & .sel-durability > strong { font-size: 24px; font-weight: 400; }
     & .sel-stat-grid .stat-chip > span:last-child { font-size: 16px; font-weight: 400; }

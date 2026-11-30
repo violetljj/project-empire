@@ -155,6 +155,9 @@ const gradeShader = /* glsl */ `${surface}
     float grey = dot(graded, lumaWeight);
     float chroma = max(graded.r, max(graded.g, graded.b)) - min(graded.r, min(graded.g, graded.b));
     graded = mix(graded, vec3(grey), .07 + .10 * smoothstep(.05, .30, chroma) * lightKey);
+    // Soft knee for the loudest pigments (lacquered domes, neon dyes, bright team trim) in light or
+    // shade alike: turf, timber, stone and water sit below the knee and are left alone.
+    graded = mix(graded, vec3(grey), .40 * smoothstep(.30, .64, chroma));
 
     // Orthographic view rays are parallel. Measure tiles beyond the current focus plane, not screen height.
     float focusDepth = dot(viewToWorld[3].xyz - focus, viewToWorld[2].xyz);
