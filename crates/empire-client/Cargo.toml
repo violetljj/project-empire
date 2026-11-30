@@ -11,4 +11,5 @@ desktop-dev = ["bevy/dynamic_linking"]
 [dependencies]
 bevy = { workspace = true }
 empire-contracts = { path = "../empire-contracts" }
+empire-sim = { path = "../empire-sim" }
 serde_json = "1"
