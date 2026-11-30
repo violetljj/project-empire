@@ -2,8 +2,10 @@
 //!
 //! Spawns town centres and houses for two teams plus a field of villagers, each playing one of the six
 //! authored clips with a staggered start. Team colour replaces every `MAT_TEAM_COLOR` slot.
-//! `EMPIRE_LAB_UNITS` sets the villager count (default 48) for the 2000+ unit test.
-use bevy::gltf::GltfMaterialName;
+//! `EMPIRE_LAB_UNITS` sets the villager count (default 48) for the 2000+ unit test. Villagers use vertex
+//! animation textures (`vat.rs`); `EMPIRE_LAB_SKINNED=1` brings back skinned animation for comparison.
+use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
+use bevy::gltf::{Gltf, GltfMaterial, GltfMaterialName, GltfMesh};
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 
@@ -19,7 +21,9 @@ pub struct LabPlugin;
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
         // Camera, light, sky and ground come from `look.rs`; the lab only places the content.
-        app.add_systems(Startup, spawn_lab).add_observer(dress_instance);
+        app.add_systems(Startup, spawn_lab)
+            .add_systems(Update, spawn_vat_field)
+            .add_observer(dress_instance);
     }
 }
 
@@ -37,6 +41,35 @@ struct LabAssets {
     graph: Handle<AnimationGraph>,
     nodes: Vec<AnimationNodeIndex>,
     team_materials: [Handle<StandardMaterial>; 2],
+}
+
+/// Villagers waiting for their glTF and bake to load.
+#[derive(Resource)]
+struct PendingVat {
+    gltf: Handle<Gltf>,
+    bake: Option<VatBake>,
+    textures: (Handle<Image>, Handle<Image>),
+}
+
+const CLIP_NAMES: [&str; 6] = ["idle", "walk", "gather", "build", "attack", "death"];
+
+fn skinned() -> bool {
+    std::env::var("EMPIRE_LAB_SKINNED").is_ok_and(|v| v == "1")
+}
+
+fn asset_root() -> std::path::PathBuf {
+    std::env::var("BEVY_ASSET_ROOT").map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+        .join("assets")
+}
+
+fn villager_slot(i: usize, count: usize) -> Transform {
+    let per_row = (count as f32).sqrt().ceil() as usize;
+    let spacing = 1.1;
+    let half = per_row as f32 * spacing / 2.0;
+    let (row, col) = (i / per_row, i % per_row);
+    Transform::from_xyz(col as f32 * spacing - half, 0.0, row as f32 * spacing - half)
+        .with_rotation(Quat::from_rotation_y(i as f32 * 0.7))
 }
 
 pub fn lab_unit_count() -> usize {
@@ -75,21 +108,30 @@ fn spawn_lab(
 
     // A square field of villagers between the two towns; spacing keeps them readable at any count.
     let count = lab_unit_count();
-    let per_row = (count as f32).sqrt().ceil() as usize;
-    let spacing = 1.1;
-    let half = per_row as f32 * spacing / 2.0;
-    let villager = assets.load(GltfAssetLabel::Scene(0).from_asset(VILLAGER));
-    for i in 0..count {
-        let (row, col) = (i / per_row, i % per_row);
-        commands.spawn((
-            WorldAssetRoot(villager.clone()),
-            Transform::from_xyz(col as f32 * spacing - half, 0.0, row as f32 * spacing - half)
-                .with_rotation(Quat::from_rotation_y(i as f32 * 0.7)),
-            Team(i % 2),
-            Clip { index: i % CLIP_COUNT, offset: (i % 17) as f32 * 0.13 },
-        ));
+    if skinned() {
+        let villager = assets.load(GltfAssetLabel::Scene(0).from_asset(VILLAGER));
+        for i in 0..count {
+            commands.spawn((
+                WorldAssetRoot(villager.clone()),
+                villager_slot(i, count),
+                Team(i % 2),
+                Clip { index: i % CLIP_COUNT, offset: (i % 17) as f32 * 0.13 },
+            ));
+        }
+    } else {
+        let bake = std::fs::read_to_string(asset_root().join("vat/villager/vat.json"))
+            .map_err(|e| e.to_string())
+            .and_then(|json| VatBake::read(&json));
+        match bake {
+            Ok(bake) => commands.insert_resource(PendingVat {
+                gltf: assets.load(VILLAGER),
+                bake: Some(bake),
+                textures: vat::load_bake_textures(&assets, "villager"),
+            }),
+            Err(error) => error!("villager VAT bake unavailable: {error}"),
+        }
     }
-    info!("risk lab: {count} villagers, 2 town centres, 4 houses");
+    info!("risk lab: {count} villagers ({}), 2 town centres, 4 houses", if skinned() { "skinned" } else { "VAT" });
 }
 
 /// Once an instance exists: team colour on its `MAT_TEAM_COLOR` meshes, and its clip on the animation player.
@@ -113,4 +155,39 @@ fn dress_instance(
             commands.entity(entity).insert(AnimationGraphHandle(lab.graph.clone()));
         }
     }
+}
+
+/// Once the villager glTF and bake are loaded, build the VAT unit kind and spawn the field.
+#[allow(clippy::too_many_arguments)] // a one-off lab system; each argument is a distinct asset store
+fn spawn_vat_field(
+    mut commands: Commands,
+    pending: Option<ResMut<PendingVat>>,
+    gltfs: Res<Assets<Gltf>>,
+    gltf_meshes: Res<Assets<GltfMesh>>,
+    gltf_materials: Res<Assets<GltfMaterial>>,
+    images: Res<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<VatMaterial>>,
+) {
+    let Some(mut pending) = pending else { return };
+    let Some(gltf) = gltfs.get(&pending.gltf) else { return };
+    if images.get(&pending.textures.0).is_none() || images.get(&pending.textures.1).is_none() {
+        return;
+    }
+    let Some(bake) = pending.bake.take() else { return };
+    let kind: VatUnitKind = match vat::build_unit_kind(bake, gltf, &gltf_meshes, &gltf_materials, &mut meshes,
+        &mut materials, pending.textures.clone(), &TEAM_COLOURS) {
+        Ok(kind) => kind,
+        Err(bake) => {
+            pending.bake = Some(bake);
+            return;
+        }
+    };
+    let count = lab_unit_count();
+    for i in 0..count {
+        let clip = CLIP_NAMES[i % CLIP_NAMES.len()];
+        vat::spawn_unit(&mut commands, &kind, villager_slot(i, count), i % 2, clip, (i % 17) as f32 * 0.13);
+    }
+    info!("risk lab: spawned {count} VAT villagers ({} parts each)", kind.parts.len());
+    commands.remove_resource::<PendingVat>();
 }

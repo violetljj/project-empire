@@ -7,11 +7,12 @@ use bevy::prelude::*;
 mod diagnostics;
 mod lab;
 mod look;
+pub mod vat;
 
 pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((look::LookPlugin, lab::LabPlugin, diagnostics::DiagnosticsPlugin));
+        app.add_plugins((vat::VatPlugin, look::LookPlugin, lab::LabPlugin, diagnostics::DiagnosticsPlugin));
     }
 }
