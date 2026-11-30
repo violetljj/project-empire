@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 帝国信条 · twin round-topped covenant tablets with carved lines, the rear one in the second tone. -->
+  <mask id="t"><rect width="48" height="48" fill="#fff"/><path d="M8 43V14a8.5 8.5 0 0 1 17 0v29z" stroke="#000" stroke-width="4"/></mask>
+  <path mask="url(#t)" fill-opacity=".58" d="M23 40V11a8.5 8.5 0 0 1 17 0v29z"/>
+  <path fill-rule="evenodd" d="M8 43V14a8.5 8.5 0 0 1 17 0v29zm4.5-27v2.5h8V16zm0 7v2.5h8V23zm0 7v2.5h8V30zm0 7v2.5h5V37z"/>
+</svg>

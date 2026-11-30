@@ -7,6 +7,20 @@ import { launchBrowser } from '../../tools/qa-visual/browser.mjs';
 const sources = new URL('./glyphs/', import.meta.url);
 const assets = new URL('../client/public/assets/', import.meta.url);
 const jobs = [];
+// 160px HUD art (public/assets/hud/<path>.png) rendered from the same glyph sources.
+const hudArt = {
+  ...Object.fromEntries(['archery_range', 'barracks', 'castle', 'dock', 'farm', 'house', 'lumber_camp', 'mill',
+    'mining_camp', 'outpost', 'stable', 'stone_gate'].map(id => [`buildings/${id}`, [`command/${id}`]])),
+  ...Object.fromEntries(['archer', 'knight', 'spearman', 'villager'].map(id => [`units/${id}`, [`selection/${id}`]])),
+  'buildings/town_center': ['selection/town-center'],
+  'units/militia': ['selection/infantry'],
+  ...Object.fromEntries(['dark', 'feudal', 'castle', 'imperial'].map(age => [`technology/age-${age}`, [`era/${age}`]])),
+  'technology/urban_charters': ['policy/edict'],
+  'identity/match': ['policy/armament'],
+  'buildings/stone_bastion': ['policy/bastion'],
+  'buildings/granary': ['policy/granary'],
+  'identity/encyclopedia': ['policy/manual'],
+};
 
 for (const set of ['buildings', 'units', 'controls', 'identity', 'technology']) {
   const directory = new URL(set + '/', sources);
@@ -18,16 +32,15 @@ for (const set of ['buildings', 'units', 'controls', 'identity', 'technology']) 
     if (!/^[a-z][a-zA-Z0-9_-]*\.svg$/.test(file)) continue;
     const id = file.slice(0, -4);
     const outputs = [[128, `ui/generated/${set}/${id}.png`]];
-    if (set === 'buildings' && ['archery_range', 'barracks', 'castle', 'dock', 'farm', 'house',
-      'lumber_camp', 'mill', 'mining_camp', 'outpost', 'stable', 'stone_gate'].includes(id)) {
-      outputs.push([160, `hud/command/${id}.png`]);
-    }
-    if (set === 'units' && ['archer', 'knight', 'spearman', 'villager'].includes(id)) {
-      outputs.push([160, `hud/selection/${id}.png`]);
-    }
-    if (set === 'buildings' && id === 'town_center') outputs.push([160, 'hud/selection/town-center.png']);
-    if (set === 'units' && id === 'militia') outputs.push([160, 'hud/selection/infantry.png']);
+    for (const path of hudArt[`${set}/${id}`] ?? []) outputs.push([160, `hud/${path}.png`]);
     jobs.push({ svg: await readFile(new URL(file, directory), 'utf8'), outputs });
+  }
+}
+// Glyphs drawn only for a HUD art set (glyphs/hud/<set>/<name>.svg → hud/<set>/<name>.png).
+for (const set of await readdir(new URL('hud/', sources)).catch(() => [])) {
+  for (const file of (await readdir(new URL(`hud/${set}/`, sources))).sort()) {
+    if (!file.endsWith('.svg')) continue;
+    jobs.push({ svg: await readFile(new URL(`hud/${set}/${file}`, sources), 'utf8'), outputs: [[160, `hud/${set}/${file.slice(0, -4)}.png`]] });
   }
 }
 

@@ -56,6 +56,10 @@ export const CLOUD_SEA_GLSL = /* glsl */ `
     float tooth = fieldNoise(p * 7.3) - .5;
     float streak = fieldNoise(vec2(dot(p, vec2(.94, .34)) * .9, dot(p, vec2(-.34, .94)) * 5.5)) - .5;
     ink *= 1. + .045 * tooth + .05 * streak * body;
+    // Settle the mist into the HUD's warm charcoal: a mid-grey shroud reads as a dirty film between
+    // the dark interface shades and the lit board, so deepen it and pull it toward umber. Valleys
+    // sink further than crests so the banks keep their relief instead of going flat.
+    ink *= mix(vec3(.47, .44, .40), vec3(.74, .69, .61), body);
     return ink;
   }`;
 
@@ -118,7 +122,9 @@ export const FOG_GLSL = /* glsl */ `
       dusk *= .17 + .37 * dusk;
     #endif
     vec3 desaturated = mix(vec3(dot(pigment, vec3(.299, .587, .114))), pigment, .44);
-    vec3 memory = mix(dusk, clamp(desaturated, 0., 1.) * .72, .36);
+    // Remembered ground keeps its own structure, dimmed and cooled like moonlight; only a little
+    // dusk is mixed in, so it never lifts toward the flat grey wash that made the board look muddy.
+    vec3 memory = mix(clamp(desaturated, 0., 1.) * vec3(.50, .54, .60), dusk, .16);
     vec3 seen = mix(memory, pigment, min(f.y, litCap));
     return mix(fieldInk(vGround, f.z), seen, f.x);
   }

@@ -1,6 +1,6 @@
 import { iconAssets } from './generated-icon-assets.js';
 
-type ArtSet = 'command' | 'era' | 'home' | 'policy' | 'selection';
+type ArtSet = 'command' | 'era' | 'policy' | 'selection';
 export type GeneratedIconSet = keyof typeof iconAssets;
 
 const selectionArt: Readonly<Record<string, string>> = {
