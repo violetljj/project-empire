@@ -7,9 +7,12 @@ const barracks: EntityRenderState = {
   x: 0, y: 0, z: 0, facingMilliDeg: 0, hp: 1200, maxHp: 1200, action: 'idle',
 };
 
-it('smart mode keeps a healthy selected building clear and shows damage or ongoing construction', () => {
+it('smart mode keeps a healthy selected building clear and shows real damage or ongoing construction', () => {
   expect(shouldShowCombatHealthBar(barracks, 'smart', true)).toBe(false);
-  expect(shouldShowCombatHealthBar({ ...barracks, hp: 1199 }, 'smart', false)).toBe(true);
+  // A scratch stays quiet unless the building is selected; a tenth lost always shows.
+  expect(shouldShowCombatHealthBar({ ...barracks, hp: 1199 }, 'smart', false)).toBe(false);
+  expect(shouldShowCombatHealthBar({ ...barracks, hp: 1199 }, 'smart', true)).toBe(true);
+  expect(shouldShowCombatHealthBar({ ...barracks, hp: 1079 }, 'smart', false)).toBe(true);
   expect(shouldShowCombatHealthBar({ ...barracks, constructionProgress: 0 }, 'smart', false)).toBe(true);
   expect(shouldShowCombatHealthBar({ ...barracks, constructionProgress: 1 }, 'smart', true)).toBe(false);
 });

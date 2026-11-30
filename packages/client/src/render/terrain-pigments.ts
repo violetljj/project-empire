@@ -228,6 +228,11 @@ export const biomePigment = /* glsl */ `
     fieldInk *= (1. - .24*lush) * (.92 + .16*tuft);
     // Trampled patches go dun and earthy, not just brighter green.
     fieldInk = mix(fieldInk, mix(fieldInk*vec3(1.16,1.06,.80), vec3(.245,.205,.130)*(.55+2.6*turfValue), .35), .70*worn);
+    // Landscape-scale drift (20-60 tiles): golden dry heath and deeper, cooler hollows between
+    // ordinary meadow, so a wide plain stops reading as one olive-and-tan felt from the strategic camera.
+    float region = .65*fieldNoise(p*.022 + 31.7) + .35*fieldNoise(p*.051 - 12.3);
+    fieldInk = mix(fieldInk, fieldInk*vec3(1.12,1.04,.80), .55*smoothstep(.56,.78,region));
+    fieldInk = mix(fieldInk, fieldInk*vec3(.82,.93,.86), .50*(1. - smoothstep(.22,.44,region)));
     diffuseColor.rgb = mix(diffuseColor.rgb,fieldInk,turfCover);
     float tread = smoothstep(.36,.85,soils.y)*(1.-snowCover);
     diffuseColor.rgb *= mix(vec3(1.), vec3(.77,.76,.73), tread*(.74+.26*broad));
