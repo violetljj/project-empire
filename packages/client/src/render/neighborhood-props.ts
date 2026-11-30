@@ -301,8 +301,8 @@ export class NeighborhoodProps {
       const s=this.sites[i]!, e=s.node.entity;
       const known=fog[Math.floor(s.z)*this.map.width+Math.floor(s.x)]!==FogState.UNEXPLORED;
       const state=!known || e.hp<=0 || e.action==='dead' ? 0 : (e.constructionProgress ?? 1)>=1 ? 2 : 1;
-      const yaw:number = s.node.model.userData.gateFacingMilliDeg ?? e.facingMilliDeg;
-      const facing=s.gate && s.hx!==s.hz ? Number(s.hx<s.hz) : (Math.round(yaw/90000)&3);
+      const quarterTurn = s.node.model.rotation.y / (Math.PI / 2);
+      const facing=s.gate && s.hx!==s.hz ? Number(s.hx<s.hz) : (Math.round(quarterTurn)&3);
       if (state!==s.state || facing!==s.facing) { s.state=state; s.facing=facing; this.dirty=true; }
     }
     let upload=this.dirty;

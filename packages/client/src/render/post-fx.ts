@@ -38,6 +38,7 @@ export class PostFx {
   private readonly clipStage = new THREE.Scene();
   private readonly depthTarget = new THREE.WebGLRenderTarget(1, 1);
   private composerEnabled = true;
+  private effectsFailed = false;
   private maxMsaaSamples = 0;
   private readonly sun?: THREE.DirectionalLight;
   private readonly composer?: EffectComposer;
@@ -132,6 +133,10 @@ export class PostFx {
   }
 
   applyProfile(profile: QualityProfile, allowRebuild = true): void {
+    if (allowRebuild) {
+      this.effectsFailed = false;
+      delete this.renderer.domElement.dataset.postFxFault;
+    }
     this.renderScale = profile.renderScale;
     this.selective?.setActive(profile.composer && profile.bloom);
     if (this.grade && this.relief) {
@@ -209,7 +214,7 @@ export class PostFx {
   }
 
   private beautyTarget(): THREE.WebGLRenderTarget | null {
-    if (!this.composerEnabled || !this.composer) return null;
+    if (this.effectsFailed || !this.composerEnabled || !this.composer) return null;
     return this.useSpareBeauty ? this.composer.writeBuffer : this.composer.readBuffer;
   }
 
@@ -356,27 +361,53 @@ export class PostFx {
       this.nextCapture = 0;
       this.renderer.shadowMap.needsUpdate = true;
     }
-    if (!modalOpen || !this.backdrop || performance.now() >= this.nextCapture ||
+    if (this.effectsFailed || !modalOpen || !this.backdrop || performance.now() >= this.nextCapture ||
         this.fogVersion !== this.fogTexture.version || !this.view.equals(this.camera.matrixWorld) ||
         !this.projection.equals(this.camera.projectionMatrix)) return false;
-    this.presentDisplayFrame();
-    return true;
+    try {
+      this.presentDisplayFrame();
+      return true;
+    } catch (error) {
+      this.fallbackToDirectDraw(error, this.renderer.autoClear);
+      return false;
+    }
   }
 
   private presentDisplayFrame(): void {
     const autoClear = this.renderer.autoClear;
     this.renderer.autoClear = false;
-    this.presentQuad.render(this.renderer);
-    this.renderer.autoClear = autoClear;
+    try { this.presentQuad.render(this.renderer); }
+    finally { this.renderer.autoClear = autoClear; }
   }
 
   render(): void {
-    if (this.composer && this.composerEnabled) {
-      if (this.useSpareBeauty) {
-        this.composer.swapBuffers();
-        try { this.composer.render(); } finally { this.composer.swapBuffers(); }
-      } else this.composer.render();
-    } else this.renderer.render(this.scene, this.camera);
+    const composer = !this.effectsFailed && this.composerEnabled ? this.composer : undefined;
+    if (!composer) this.renderer.render(this.scene, this.camera);
+    if (this.effectsFailed) return;
+    const autoClear = this.renderer.autoClear;
+    try {
+      if (composer) {
+        if (this.useSpareBeauty) {
+          composer.swapBuffers();
+          try { composer.render(); } finally { composer.swapBuffers(); }
+        } else composer.render();
+      }
+      this.captureDisplayFrame();
+    } catch (error) {
+      this.fallbackToDirectDraw(error, autoClear);
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  private fallbackToDirectDraw(error: unknown, autoClear: boolean): void {
+    this.effectsFailed = true;
+    this.renderer.autoClear = autoClear;
+    this.renderer.setRenderTarget(null);
+    this.renderer.domElement.dataset.postFxFault = (error instanceof Error ? error.stack ?? error.message : String(error)).slice(0, 1200);
+    console.warn('Battlefield post-processing stopped. Drawing directly to the canvas.', error);
+  }
+
+  private captureDisplayFrame(): void {
     const applyDisplayAA = this.displayAA && this.presentQuad.material === this.displayAA;
     if (!this.modalOpen && !applyDisplayAA) return;
     if (!this.backdrop) {

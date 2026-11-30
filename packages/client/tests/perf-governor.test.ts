@@ -168,6 +168,7 @@ it('retains HDR, MSAA, bloom and river targets and the live shadow map across re
   let target: THREE.WebGLRenderTarget | null = null;
   const draws: (THREE.WebGLRenderTarget | null)[] = [];
   const renderer = {
+    domElement: { dataset: {} },
     shadowMap: { enabled: true, needsUpdate: false }, capabilities: { maxTextureSize: 4096 },
     extensions: { has: () => true }, getContext: () => ({ getInternalformatParameter: () => [2] }),
     info: { programs: [] }, compile: vi.fn(), getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
@@ -189,7 +190,8 @@ it('retains HDR, MSAA, bloom and river targets and the live shadow map across re
   const warmupTextures = vi.fn(), targetPoint = new THREE.Vector3();
   const world: WorldRenderer = Object.assign(Object.create(WorldRenderer.prototype), {
     scene, renderer, activeQuality: 'high', perf, post, terrain, reflections, assets: { warmupTextures },
-    cameraRig: { ...effects, camera, target: targetPoint }, budget: new RenderBudget(), deferred: new DeferredVisuals(),
+    cameraRig: { ...effects, camera, target: targetPoint, hasRecentManualMotion: () => false },
+    budget: new RenderBudget(), deferred: new DeferredVisuals(),
     lighting: { frame() {}, setShadowConfig() {} }, entityFrame: { begin() {}, nodes: () => [] },
     index: { generation: 0 }, buildGhost: { group: { visible: false } }, playbackSpeed: 1,
     pendingFrameTime: 0, pendingGameTime: 0, elapsedSec: 0, lastSnapshotTime: 0, snapshotIntervalMs: 50,

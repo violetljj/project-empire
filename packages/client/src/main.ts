@@ -34,6 +34,20 @@ function startRenderLoop(session: SessionController): void {
   let sampleUiMs = 0;
   let contextLost = false;
   let restorePending = false;
+  let restoreNeedsResize = false;
+  let lastFrameStamp = -Infinity;
+  let renderState = 'waiting';
+  canvas.dataset.renderState = renderState;
+  const setRenderState = (state: string) => {
+    if (renderState !== state) canvas.dataset.renderState = renderState = state;
+  };
+  const renderErrors = new Map<string, number>();
+  const reportRenderError = (stage: string, error: unknown, now: number) => {
+    if (now - (renderErrors.get(stage) ?? -Infinity) < 2000) return;
+    renderErrors.set(stage, now);
+    canvas.dataset.renderFault = `${stage}: ${error instanceof Error ? error.stack ?? error.message : String(error)}`.slice(0, 1200);
+    console.error(`Battlefield render frame failed (${stage}).`, error);
+  };
   const timings: WorldFrameTimings = { entityMs: 0, matrixMs: 0, batchMs: 0, webGlMs: 0 };
   const resetSample = (now: number) => {
     sampleStart = now;
@@ -56,6 +70,9 @@ function startRenderLoop(session: SessionController): void {
     if (contextLost) return;
     contextLost = true;
     restorePending = false;
+    restoreNeedsResize = false;
+    setRenderState('context-lost');
+    canvas.dataset.contextLostAt = new Date().toISOString();
     sampleStart = undefined;
     console.warn('Battlefield WebGL context lost. Waiting for restoration.');
     showToast('图形上下文已中断，正在等待恢复。', 'warn');
@@ -63,6 +80,9 @@ function startRenderLoop(session: SessionController): void {
   canvas.addEventListener('webglcontextrestored', () => {
     contextLost = false;
     restorePending = true;
+    restoreNeedsResize = true;
+    setRenderState('restoring');
+    canvas.dataset.contextRestoredAt = new Date().toISOString();
   }, options);
 
   const render = (now: number) => {
@@ -70,22 +90,38 @@ function startRenderLoop(session: SessionController): void {
     const dt = Math.min(0.1, elapsed);
     prevTime = now;
     const { world, currentMap, latestSnapshot, selectedIds, minimap } = game;
-    if (world && restorePending) {
-      // Run after Three.js has reinitialized WebGL and lighting has rebound its shadow cache.
-      world.resize(window.innerWidth, window.innerHeight);
-      syncOverlaySize();
-      refreshCanvasRect();
-      world.renderer.shadowMap.needsUpdate = true;
-      restorePending = false;
-      sampleStart = undefined;
-      showToast('图形上下文已恢复。');
-    }
-    const sample = world && !contextLost && !session.atHome && !diagnostics.hidden && !document.hidden;
+    let sample = world && !contextLost && !session.atHome && !diagnostics.hidden && !document.hidden;
     const frameStart = sample ? performance.now() : 0;
     let uiStart: number | undefined;
     if (world) {
       if (!session.atHome) scrollAtViewportEdge(dt, session);
-      if (!contextLost) world.renderFrame(dt, sample ? timings : undefined);
+      if (!contextLost) {
+        try {
+          if (restoreNeedsResize) {
+            // Three.js and the lighting cache have rebound their GPU state.
+            world.resize(window.innerWidth, window.innerHeight);
+            syncOverlaySize();
+            refreshCanvasRect();
+            world.renderer.shadowMap.needsUpdate = true;
+            restoreNeedsResize = false;
+          }
+          if (world.renderFrame(dt, sample ? timings : undefined)) {
+            setRenderState('drawing');
+            if (now - lastFrameStamp >= 500 || restorePending) {
+              lastFrameStamp = now;
+              canvas.dataset.renderAt = String(Math.round(now));
+            }
+            if (restorePending) {
+              restorePending = false;
+              showToast('战场画面已恢复。');
+            }
+          }
+        } catch (error) {
+          sample = false;
+          setRenderState('frame-error');
+          reportRenderError(restorePending ? 'restore' : 'world', error, now);
+        }
+      } else sample = false;
       if (compassEl && world.cameraRig.azimuth !== lastCompassAzimuth) {
         lastCompassAzimuth = world.cameraRig.azimuth;
         const deg = ((lastCompassAzimuth - Math.PI / 4) * 180) / Math.PI;
@@ -95,16 +131,24 @@ function startRenderLoop(session: SessionController): void {
         if (sample) uiStart = performance.now();
         if (cachedCanvasRect.width === 0 || cachedCanvasRect.height === 0) refreshCanvasRect();
         const rect = cachedCanvasRect;
-        world.renderWorldOverlay(overlayCtx, rect, selectedIds, game.currentHoverBadge);
-        if (currentMap && latestSnapshot) {
-          renderDebugOverlay(
-            overlayCtx, rect, world, currentMap, latestSnapshot, registry,
-            selectedIds, game.lastCursorWorld, session.devDrawer.getOverlayOptions(),
-          );
+        try {
+          world.renderWorldOverlay(overlayCtx, rect, selectedIds, game.currentHoverBadge);
+          if (currentMap && latestSnapshot) {
+            renderDebugOverlay(
+              overlayCtx, rect, world, currentMap, latestSnapshot, registry,
+              selectedIds, game.lastCursorWorld, session.devDrawer.getOverlayOptions(),
+            );
+          }
+        } catch (error) {
+          reportRenderError('overlay', error, now);
         }
-        if (minimap && latestSnapshot) minimap.render(latestSnapshot, world.cameraRig, rect);
+        try {
+          if (minimap && latestSnapshot) minimap.render(latestSnapshot, world.cameraRig, rect);
+        } catch (error) {
+          reportRenderError('minimap', error, now);
+        }
       }
-    }
+    } else if (!contextLost) setRenderState('waiting');
     if (!sample || !world) {
       sampleStart = undefined;
     } else if (sampleStart === undefined || diagnosticsWorld !== world) {
@@ -139,17 +183,13 @@ function startRenderLoop(session: SessionController): void {
   };
 
   let frameId = 0;
-  let lastRenderError = -Infinity;
   const loop = (now: number) => {
     if (listeners.signal.aborted) return;
     try {
       render(now);
     } catch (error) {
       sampleStart = undefined;
-      if (now - lastRenderError >= 2000) {
-        lastRenderError = now;
-        console.error('Battlefield render frame failed.', error);
-      }
+      reportRenderError('frame', error, now);
     } finally {
       if (!listeners.signal.aborted) frameId = requestAnimationFrame(loop);
     }

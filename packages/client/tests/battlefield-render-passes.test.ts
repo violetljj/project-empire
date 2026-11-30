@@ -48,6 +48,7 @@ function recordPasses() {
   const compiled: Array<{ object: THREE.Object3D; scene: THREE.Scene; target: THREE.WebGLRenderTarget | null }> = [];
   const flames: Array<{ mask: THREE.ShaderMaterial; tint: number; alpha: number; scene: THREE.Scene; target: THREE.WebGLRenderTarget | null }> = [];
   const renderer = {
+    domElement: Object.assign(new EventTarget(), { dataset: {} }),
     autoClear: true, autoClearColor: true, autoClearDepth: true, autoClearStencil: true,
     shadowMap: { enabled: false, needsUpdate: false }, capabilities: { maxTextureSize: 4096 },
     extensions: { has: () => true }, getContext: () => ({ getInternalformatParameter: () => [2] }),

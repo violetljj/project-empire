@@ -11,16 +11,18 @@ class ChartCanvas extends EventTarget {
   clientHeight = 192;
   readonly copies: { source: ChartCanvas; rect: number[]; alpha: number }[] = [];
   readonly fills: number[][] = [];
+  terrainUploads = 0;
   readonly ctx = {
     canvas: this, globalAlpha: 1,
     fillRect: (...rect: number[]) => this.fills.push(rect),
     drawImage: (source: ChartCanvas, ...rect: number[]) => this.copies.push({ source, rect, alpha: this.ctx.globalAlpha }),
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData() {}, setTransform() {}, translate() {}, beginPath() {}, moveTo() {}, lineTo() {},
+    putImageData: () => { this.terrainUploads++; },
+    setTransform() {}, translate() {}, beginPath() {}, moveTo() {}, lineTo() {},
     closePath() {}, stroke() {}, fill() {}, rect() {}, clip() {}, restore() {}, save() {},
   };
   getContext() { return this.ctx; }
-  reset() { this.copies.length = this.fills.length = 0; }
+  reset() { this.copies.length = this.fills.length = this.terrainUploads = 0; }
 }
 
 const camera = { getVisibleWorldBounds: () => null } as unknown as IsometricCameraRig;
@@ -41,19 +43,33 @@ function chart() {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const map = { width: size, height: size, terrain: [], elevation: [] } as unknown as MapDocument;
   const minimap = new MinimapRenderer(screen as unknown as HTMLCanvasElement, map, () => {});
-  const [paper, backdrop, picture] = layers as [ChartCanvas, ChartCanvas, ChartCanvas];
+  const [paper, backdrop, picture, terrain] = layers as [ChartCanvas, ChartCanvas, ChartCanvas, ChartCanvas];
   const players = [{ playerId: 0, colorIndex: 0 }];
   const paint = (entities: EntityRenderState[], tick = 0) => {
     minimap.render({ entities, fogGrid: fog.slice(), players, tick, viewerPlayerId: 0 } as RenderSnapshot, camera, {} as DOMRect);
   };
   return {
-    minimap, paper, backdrop, picture, screen, fog, size, paint,
+    minimap, paper, backdrop, picture, screen, terrain, fog, size, paint,
     at: (ms: number) => { clock = ms; },
     reset() { for (const layer of [screen, ...layers]) layer.reset(); },
   };
 }
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('repaints the entire minimap and its cached layers on context restoration', () => {
+  const c = chart();
+  try {
+    c.paint([]);
+    c.reset();
+    c.screen.dispatchEvent(new Event('contextrestored'));
+    c.terrain.dispatchEvent(new Event('contextrestored'));
+    c.paint([]);
+    expect(c.terrain.terrainUploads).toBe(1);
+    expect(c.backdrop.copies).toContainEqual({ source: c.paper, rect: [0, 0], alpha: 1 });
+    expect(c.screen.copies).toContainEqual({ source: c.picture, rect: [0, 0], alpha: 1 });
+  } finally { c.minimap.dispose(); }
+});
 
 it('repairs only the first tree’s region on replacement and ignores a shifted stationary army', () => {
   const c = chart();

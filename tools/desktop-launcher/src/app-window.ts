@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
+import { renderDiagnostics } from './render-diagnostics.js';
 
 export function isAppPage(candidate: string, origin: string): boolean {
   if (!URL.canParse(candidate)) return false;
@@ -16,12 +17,15 @@ export function runAppWindow(browser: string, url: string, profile: string): Pro
   { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const commands = child.stdio[3] as Writable;
   const events = child.stdio[4] as Readable;
+  const send = (command: object) => commands.write(JSON.stringify(command) + '\0');
+  const diagnostics = renderDiagnostics(profile, origin, send);
   return new Promise<void>((resolve, reject) => {
     let target: string | undefined;
     let shutdown: NodeJS.Timeout | undefined;
     let buffer = '';
     const finish = (error?: Error) => {
       clearTimeout(shutdown);
+      diagnostics.stop();
       process.off('SIGINT', stop);
       process.off('SIGTERM', stop);
       events.destroy();
@@ -34,7 +38,8 @@ export function runAppWindow(browser: string, url: string, profile: string): Pro
       if (shutdown) return;
       // Give this dedicated browser time to flush IndexedDB and profile preferences.
       shutdown = setTimeout(() => { child.kill(); finish(); }, 2500);
-      commands.write(JSON.stringify({ id: 2, method: 'Browser.close' }) + '\0');
+      diagnostics.stop();
+      send({ id: 2, method: 'Browser.close' });
     };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
@@ -56,14 +61,18 @@ export function runAppWindow(browser: string, url: string, profile: string): Pro
       while ((end = buffer.indexOf('\0')) >= 0) {
         const event = JSON.parse(buffer.slice(0, end));
         buffer = buffer.slice(end + 1);
+        diagnostics.onReply(event);
         const info = event.params?.targetInfo;
         // A dedicated profile may report about:blank first and the redirected app URL later.
-        if (!target && info?.type === 'page' && isAppPage(info.url, origin)) target = info.targetId;
+        if (!shutdown && !target && info?.type === 'page' && isAppPage(info.url, origin)) {
+          target = info.targetId;
+          if (target) diagnostics.attach(target);
+        }
         if (event.method === 'Target.targetDestroyed' && target && event.params.targetId === target) stop();
       }
     });
-    commands.write(JSON.stringify({ id: 1, method: 'Target.setDiscoverTargets', params: {
+    send({ id: 1, method: 'Target.setDiscoverTargets', params: {
       discover: true, filter: [{ type: 'page' }, { exclude: true }],
-    } }) + '\0');
+    } });
   });
 }

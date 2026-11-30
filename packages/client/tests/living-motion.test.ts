@@ -3,6 +3,7 @@ import { FogState, SIM_TPS, type EntityRenderState } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { describe, expect, it, vi } from 'vitest';
 import { LivingMotion } from '../src/render/living-motion.js';
+import { BuildingPlacementFacing } from '../src/render/building-placement-facing.js';
 import { EntityFrame, hoverColor } from '../src/render/entity-frame.js';
 import type { EntityVisualNode } from '../src/render/entity-visual-node.js';
 import { EntityGroup } from '../src/render/render-budget.js';
@@ -51,6 +52,42 @@ function rig(defId = 'spearman') {
 }
 
 describe('living motion', () => {
+  it('keeps defensive masonry at its placement heading as weapon aim changes', () => {
+    const def = registry.getEntity('watch_tower');
+    const facing = new BuildingPlacementFacing([
+      { defId: def.id, ownerId: 0, tileX: 4, tileY: 8, facingMilliDeg: 90_000 },
+    ], registry.entities);
+    const e: EntityRenderState = {
+      id: 7, ownerId: 0, defId: def.id, kind: 'building', archStyle: 'generic', age: 'feudal',
+      x: (4 + def.footprint.tilesX! / 2) * 1000, y: (8 + def.footprint.tilesY! / 2) * 1000, z: 0,
+      facingMilliDeg: 18_472, hp: 500, maxHp: 500, action: 'attacking',
+    };
+    expect(facing.get(e, def)).toBe(90_000);
+    expect(facing.get({ ...e, x: e.x + 6000 }, def)).toBe(0);
+    const model = new THREE.Group();
+    model.rotation.y = Math.PI / 2;
+    const motion = new LivingMotion(e, model, [], def);
+    try {
+      motion.sync(e, 0, 0, 1);
+      motion.sync({ ...e, facingMilliDeg: 19_718 }, 0, 0, 1);
+      expect(model.rotation.y).toBe(Math.PI / 2);
+    } finally { motion.dispose(); }
+  });
+
+  it('still follows wall topology when segments change direction', () => {
+    const def = registry.getEntity('stone_wall');
+    const e: EntityRenderState = {
+      id: 8, ownerId: 0, defId: def.id, kind: 'building', archStyle: 'generic', age: 'castle',
+      x: 0, y: 0, z: 0, facingMilliDeg: 0, hp: 500, maxHp: 500, action: 'idle',
+    };
+    const model = new THREE.Group();
+    const motion = new LivingMotion(e, model, [], def);
+    try {
+      motion.sync({ ...e, facingMilliDeg: 90_000 }, 0, 0, 1);
+      expect(model.rotation.y).toBe(Math.PI / 2);
+    } finally { motion.dispose(); }
+  });
+
   it('finishes a long-reload strike at natural speed, guards, and strikes again on a cooldown rise', () => {
     const unit = rig();
     const attack = unit.action('attack'), idle = unit.action('idle');

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MILLI_TILE, SIM_TPS, type EntityActionState, type EntityDef, type EntityRenderState } from '@empire/contracts';
 import '../assets/model-skinning.js';
+import { hasFixedCombatFacing } from './building-placement-facing.js';
 import { EntityGroup } from './render-budget.js';
 
 const tau = 2 * Math.PI;
@@ -162,6 +163,7 @@ export class LivingMotion {
   readonly isAnimal: boolean;
   private readonly mobile: boolean;
   private readonly building: boolean;
+  private readonly fixedCombatFacing: boolean;
   private movingBuildingTake = false;
   private buildingPosePending = false;
   private readonly mounted: boolean;
@@ -225,6 +227,7 @@ export class LivingMotion {
     this.isAnimal = tags.includes('herdable') || tags.includes('huntable') || wildBeast;
     this.mobile = e.kind === 'unit' || this.isAnimal;
     this.building = e.kind === 'building';
+    this.fixedCombatFacing = hasFixedCombatFacing(def);
     this.mounted = tags.includes('cavalry') || tags.includes('camel');
     this.vehicle = tags.includes('siege') || tags.includes('trade') || tags.includes('ship');
     this.strideLength = this.vehicle ? 1.40 : this.mounted ? 2.05 : !this.isAnimal ? 1.15 :
@@ -326,7 +329,7 @@ export class LivingMotion {
     if (this.isAnimal) {
       if (!this.felled && (e.action === 'moving' || e.action === 'attacking')) this.targetYaw = yawFromFacing(e);
     } else if (e.kind === 'unit') this.targetYaw = yawFromFacing(e);
-    else if ((e.kind === 'resource' && !felled) || (e.kind === 'building' && (
+    else if ((e.kind === 'resource' && !felled) || (e.kind === 'building' && !this.fixedCombatFacing && (
       (e.footprintTilesX ?? 1) === (e.footprintTilesY ?? 1) || e.defId.endsWith('_wall') || e.defId.endsWith('_gate')))) {
       const yaw = THREE.MathUtils.degToRad(e.facingMilliDeg / 1000);
       if (Math.abs(this.model.rotation.y - yaw) > 1e-4) {
