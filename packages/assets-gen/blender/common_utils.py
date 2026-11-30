@@ -283,6 +283,10 @@ def parent_rigid_parts_to_bones(source, rig):
 def export_glb(filepath: str, *, rigid_parts: bool = False, **export_options) -> None:
     """Export prepared geometry without disturbing local pivots, skins or keyed transforms."""
     os.makedirs(os.path.dirname(os.path.abspath(filepath)), exist_ok=True)
+    asset_id = Path(filepath).stem
+    if asset_id in ('house_west_europe_feudal', 'barracks_west_europe_feudal', 'castle_west_europe_castle'):
+        from surface_detail import apply_surface_detail
+        apply_surface_detail([obj for obj in bpy.context.scene.objects if obj.type == 'MESH'], asset_id)
     if rigid_parts:
         for obj in list(bpy.context.scene.objects):
             if obj.type == 'MESH':
