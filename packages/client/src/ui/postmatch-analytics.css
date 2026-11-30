@@ -54,6 +54,8 @@
 .postmatch-status-pill { display: inline-block; white-space: nowrap; font: 600 11px/1.5 var(--font-sans); }
 .postmatch-status-pill.is-alive { color: var(--ui-success); }
 .postmatch-status-pill.is-defeated { color: var(--ui-lack); }
+.postmatch-status-pill.is-victor { color: rgb(var(--ember-rgb)); }
+.postmatch-status-pill.is-vassal { color: var(--ui-ink-2); }
 .postmatch-empty { padding: 24px 0; color: var(--ui-ink-2); font: 13px var(--font-sans); }
 
 .postmatch-metrics { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 0 9px; }

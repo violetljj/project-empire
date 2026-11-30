@@ -1,6 +1,7 @@
 import { FogState, MILLI_TILE, SIM_TPS, type FlareIntent, type RenderSnapshot, type SimEvent, type VictoryCountdown } from '@empire/contracts';
 import { game, registry, sound } from '../app/game-state.js';
 import { RESOURCE_ZH } from '../app/entity-presentation.js';
+import { endgameNews } from './endgame-terms.js';
 import { signalLabels } from './flare-wheel.js';
 import { hudIcon, type HudIconKey } from './svg-icons.js';
 
@@ -23,6 +24,7 @@ const reportIcons: Record<Report['tone'], HudIconKey> = {
   combat: 'techWeapons', milestone: 'ageUp', diplomacy: 'diplomacy', economy: 'techEconomy',
 };
 type Tribute = Extract<SimEvent, { type: 'tribute_sent' }>;
+const pairKey = (a: number, b: number) => `${Math.min(a, b)}/${Math.max(a, b)}`;
 
 function realmName(id: number, snapshot: RenderSnapshot): string {
   const player = snapshot.players.find(p => p.playerId === id);
@@ -107,6 +109,7 @@ export class EventTicker {
   private rows: { element: HTMLElement; timeout: number }[] = [];
   private readonly diplomacyTicks = new Map<string, number>();
   private readonly tributeRows = new Map<string, { tick: number; total: number; copy: HTMLElement }>();
+  private readonly offerSenders = new Map<number, number>();
   private cameraFrame = 0;
   private readonly list = document.createElement('div');
   private readonly toggle = document.createElement('button');
@@ -155,13 +158,30 @@ export class EventTicker {
       }
     }
     this.previous = snapshot;
+    // Stance flips that a settlement or a rebellion caused are told by that news instead.
+    const settled = new Set(snapshot.events.flatMap(e =>
+      e.type === 'terms_resolved' && e.accepted ? [pairKey(e.subjectId, e.otherId)]
+        : e.type === 'vassal_rebelled' ? [pairKey(e.vassalId, e.overlordId)] : []));
     for (const event of snapshot.events) {
       if (event.type === 'tribute_sent') {
         this.tribute(event, snapshot);
         continue;
       }
+      if (event.type === 'terms_offered' || event.type === 'terms_resolved' || event.type === 'vassal_rebelled' || event.type === 'player_defeated') {
+        if (event.type === 'terms_offered') this.offerSenders.set(event.offer.id, event.offer.fromPlayerId);
+        // Only the recipient is told of an offer, so a settled offer of ours that we never received is one we sent.
+        const ours = event.type === 'terms_resolved' && [event.subjectId, event.otherId].includes(snapshot.viewerPlayerId);
+        const sentBy = event.type === 'terms_resolved'
+          ? this.offerSenders.get(event.offerId) ?? (ours ? snapshot.viewerPlayerId : undefined) : undefined;
+        if (event.type === 'terms_resolved') this.offerSenders.delete(event.offerId);
+        const news = endgameNews(event, id => realmName(id, snapshot), snapshot.viewerPlayerId, sentBy);
+        if (news?.horn) sound.playDiplomacyHorn(news.horn);
+        if (news) this.add(news);
+        continue;
+      }
       if (event.type === 'diplomacy_changed') {
         const { playerId, targetPlayerId, tick, stance } = event;
+        if (settled.has(pairKey(playerId, targetPlayerId))) continue;
         const reciprocal = stance !== 'enemy' &&
           snapshot.players.find(player => player.playerId === targetPlayerId)?.diplomacy?.[playerId] === stance;
         const pair = reciprocal ? [Math.min(playerId, targetPlayerId), Math.max(playerId, targetPlayerId)] : [playerId, targetPlayerId];
@@ -259,6 +279,7 @@ export class EventTicker {
     this.previous = undefined;
     this.diplomacyTicks.clear();
     this.tributeRows.clear();
+    this.offerSenders.clear();
     this.rows = [];
     this.list.replaceChildren();
     this.container.classList.remove('history-open');

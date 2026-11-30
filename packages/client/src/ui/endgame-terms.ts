@@ -3,7 +3,8 @@
  * that presents terms other nations send us. The simulation decides whether terms are possible and accepted;
  * this module only frames the choice and sends `propose_terms` / `respond_terms` / `declare_independence`.
  */
-import { SIM_TPS, type DiplomaticOffer, type PlayerHudState, type RenderSnapshot, type SimCommand, type TermsKind } from '@empire/contracts';
+import { SIM_TPS, type DiplomaticOffer, type PlayerHudState, type RenderSnapshot, type SimCommand, type SimEvent,
+  type TermsKind } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { getCivCrestSvg } from './svg-icons.js';
 import './endgame-terms.css';
@@ -52,9 +53,15 @@ export function updateTermsRow(row: HTMLElement, viewer: PlayerHudState | undefi
   field.hidden = !viewer || player.defeated || ourVassal || (!atWar && !player.warWeariness);
   row.querySelector('.dip-weariness')!.textContent = wearinessLabel(player);
   for (const btn of field.querySelectorAll<HTMLButtonElement>('button[data-terms]')) {
-    const kind = btn.dataset.terms as TermsKind;
-    // Locked rules (classic conquest) keep only surrender; every term needs an open war.
-    btn.disabled = !canAct || !atWar || player.defeated || (locked && kind !== 'surrender') || !!viewer?.overlordId;
+    const action = TERM_ACTIONS.find(a => a.kind === btn.dataset.terms)!;
+    // Every term needs an open war. Peace and fealty are for sovereign realms under free diplomacy;
+    // surrender is always on the table (GDD §1.1).
+    const sovereignOnly = action.kind !== 'surrender';
+    const reason = !atWar ? '需处于交战状态' : sovereignOnly && locked ? '外交锁定，仅可劝降'
+      : sovereignOnly && viewer?.overlordId !== undefined ? '藩属无权议和或纳藩'
+        : sovereignOnly && player.overlordId !== undefined ? '对方是藩属，随宗主进退' : '';
+    btn.disabled = !canAct || player.defeated || !!reason;
+    btn.dataset.tip = reason ? `${action.tip}（${reason}）` : action.tip;
   }
 }
 
@@ -97,6 +104,54 @@ export function offerTerms(offer: DiplomaticOffer): string {
       ? `对方与我结为同盟、随我征伐，每次入账的 ${offer.tributeRatePct ?? 15}% 上缴我方。`
       : `我方成为对方藩属，随其征伐，并上缴 ${offer.tributeRatePct ?? 15}% 收入。`;
     case 'surrender': return theyYield ? '对方势力就此灭亡，其库存归我。' : '我方势力就此灭亡，库存归对方所有。';
+  }
+}
+
+type EndgameEvent = Extract<SimEvent, { type: 'terms_offered' | 'terms_resolved' | 'vassal_rebelled' | 'player_defeated' }>;
+export interface EndgameNews { text: string; tone: 'diplomacy' | 'milestone'; horn?: 'ally' | 'neutral' | 'enemy' }
+
+const NOUN: Record<TermsKind, string> = { peace: '议和', vassalage: '称臣', surrender: '投降' };
+
+/**
+ * One battle-report line for an endgame event, or nothing when it is not the viewer's business. Settled terms
+ * and fallen realms are public news; offers and refusals reach only the two parties (and observers).
+ * `sentBy` is the proposer of a resolved offer when the report saw it being offered.
+ */
+export function endgameNews(event: EndgameEvent, realm: (id: number) => string, viewer: number, sentBy?: number): EndgameNews | undefined {
+  const observing = viewer < 0;
+  switch (event.type) {
+    case 'terms_offered': {
+      const { fromPlayerId: from, toPlayerId: to, subjectId, kind } = event.offer;
+      const theyYield = subjectId === from;
+      if (from === viewer) return { tone: 'diplomacy', text: `已向${realm(to)}${theyYield ? `提出${NOUN[kind]}` : kind === 'surrender' ? '劝降' : '索取称臣'}，静候答复` };
+      // Terms sent to us arrive as the decree card; the horn is its herald.
+      if (to === viewer) return { tone: 'diplomacy', text: `${realm(from)}遣使递交${NOUN[kind]}条款`, horn: 'neutral' };
+      return observing ? { tone: 'diplomacy', text: `${realm(from)}向${realm(to)}${theyYield ? (kind === 'peace' ? '遣使求和' : `请求${NOUN[kind]}`) : kind === 'peace' ? '提议停战' : kind === 'surrender' ? '劝降' : '索取称臣'}` } : undefined;
+    }
+    case 'terms_resolved': {
+      const { subjectId: subject, otherId: other, kind } = event;
+      const ours = subject === viewer || other === viewer;
+      if (event.accepted) {
+        const text = kind === 'peace' ? `${realm(subject)}与${realm(other)}议和，停战 8 分钟`
+          : kind === 'vassalage' ? `${realm(subject)}向${realm(other)}称臣，成为${other === viewer ? '我方' : '其'}藩属`
+            : `${realm(subject)}向${realm(other)}投降，国祚终结`;
+        return { tone: kind === 'peace' ? 'diplomacy' : 'milestone', text, ...(ours && { horn: kind === 'peace' ? 'neutral' : 'ally' }) };
+      }
+      // A refusal (or an offer left to lapse) matters to whoever asked.
+      if (sentBy !== viewer || observing) return undefined;
+      return { tone: 'diplomacy', text: `${realm(subject === viewer ? other : subject)}未接受我方的${NOUN[kind]}条款` };
+    }
+    case 'vassal_rebelled':
+      return { tone: 'milestone', text: `${realm(event.vassalId)}脱离${realm(event.overlordId)}，宣布自立`,
+        ...((event.vassalId === viewer || event.overlordId === viewer) && { horn: 'enemy' as const }) };
+    case 'player_defeated': {
+      const { playerId: fallen, byPlayerId: by, reason } = event;
+      if (reason === 'surrender') return undefined; // the settled terms already said it
+      const text = reason === 'regicide' ? `${realm(fallen)}君主殒命，国破${by !== undefined ? `于${realm(by)}之手` : ''}`
+        : reason === 'countdown' ? `${realm(fallen)}未能阻止胜利倒计时，就此落败`
+          : by !== undefined ? `${realm(fallen)}被${realm(by)}征服` : `${realm(fallen)}势力灭亡`;
+      return { tone: 'milestone', text };
+    }
   }
 }
 

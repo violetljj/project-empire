@@ -284,6 +284,9 @@ export class DiplomacyModal {
       const lord = player.overlordId !== undefined ? snapshot.players.find(p => p.playerId === player.overlordId) : undefined;
       const fealty = lord ? ` · ${this.registry.civilizations.get(lord.civId)?.displayName ?? lord.name}藩属` : '';
       const weary = wearinessLabel(player);
+      // A fallen realm keeps its line in the roster as history, without controls that can no longer apply.
+      if (player.defeated) row.dataset.fallen = '';
+      else delete row.dataset.fallen;
       row.querySelector('.dip-score')!.textContent =
         `${age} · ${power !== undefined ? `国力 ${power}` : `${player.score} 分`}${weary ? ` · ${weary}` : ''}${fealty}${player.defeated ? ' · 已淘汰' : ''}`;
       if (player.playerId === viewer?.playerId) updateSelfRow(row, player, snapshot.players, canAct, this.registry);
