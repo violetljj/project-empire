@@ -2,16 +2,30 @@
 
 本文件是 **Antigravity** 与 **Codex** 在本仓库协作开发时的最高工程准则。任何新功能、算法、建模脚本或修复都必须严格遵守本文件规定的模块边界、确定性红线与验证流程。
 
+> **2026-12 技术路线决议**：项目全力迁往 Windows 桌面原生，采用 **Rust 确定性模拟核 + Bevy 渲染 + WebView2 叠加 HUD**，详见 [docs/ARCHITECTURE.md §3](./docs/ARCHITECTURE.md)。迁移期间新旧两套栈并存：`crates/` 是主线，`packages/` 是可玩的浏览器版，同时充当移植对照基准。**`packages/sim` 冻结新功能，只修 bug。** `empire-native/` 的手写 wgpu 渲染器停止开发，只保留工具。
+
 ---
 
 ## 1. 仓库定位与双 AI 分工边界
 
 | 角色 | 主导模块 | 核心职责 |
 | :--- | :--- | :--- |
-| **Antigravity** | `packages/contracts`, `packages/data`, `packages/client`, `docs/`, 全局集成 | 契约维护、内容包 Schema、ECS/核心玩法状态机、Three.js 渲染/Shader/迷雾、微操与 HUD、音效、浏览器实机验收、编写任务工单 |
-| **Codex** | `packages/sim` 算法子系统, `packages/assets-gen`, `tools/` 算法压测 | HPA*/流场/ORCA 避障与阵型、公平随机地图生成器（RMS）、四层智能 AI、**2D 概念三视图设计稿（内置文生图）→ Blender 5.3.0 高精 3D 建模/PBR 贴图/柔和蒙皮与动作全闭环**、风格化无缝贴图与 2D 图标/UI 美术 |
+| **Antigravity** | **美术方向与视觉表现**：`docs/ART_DIRECTION.md`（风格圣经）、`crates/empire-client` 的渲染外观（`src/render/**`、`src/look/**`）与 HUD 层（`src/hud/**`）、`packages/client/src/ui/**`；**架构与集成**：`crates/empire-contracts` 手写部分、`packages/contracts`、`packages/data`、`docs/`、全局集成 | 画风、配色、材质、光影、后处理、地形与植被外观、界面与 HUD 设计、全部美术资产的审片定稿；Bevy 客户端骨架与渲染管线；契约维护；编写任务工单；统一集成与验收 |
+| **Codex** | **模拟与工程**：`crates/empire-sim`、`crates/empire-net`、`crates/empire-client` 中的 `src/host/**`、`src/input/**`、`src/platform/**`，`tools/sim-parity`、`tools/sim-profile`、`tools/contract-gen`、`tools/desktop-package`，`packages/sim`（冻结，只修 bug）；**美术生产**：`packages/assets-gen`、`tools/desktop-assets` | Rust 模拟核移植与逐位对照、HPA*/流场/ORCA 避障与阵型、RMS 地图生成、四层智能 AI；模拟宿主、输入与指令、联机、打包；契约自动生成；**按风格圣经生产资产：概念设计稿（内置文生图）→ Blender 5.3.0 建模、贴图、蒙皮与动作全闭环**、顶点动画贴图烘焙、风格化贴图与 2D 美术 |
 
 ### 模块依赖红线（严格 DAG，禁止反向或循环依赖）
+
+**主线：Rust crates**
+```text
+empire-contracts   (零内部依赖：serde 类型；用 ts-rs 生成 HUD 需要的 TS 类型)
+        ▲
+empire-sim         (依赖 contracts；100% 无头确定性模拟核，禁止依赖 Bevy、wgpu、窗口和系统时间)
+        ▲
+empire-client      (依赖 contracts, sim；Bevy 渲染、输入、音频、WebView2 HUD 宿主)
+```
+内容仍以 `@empire/data` 的 `ContentPack` 为唯一真相源，编译成 JSON 后供 Rust 加载。
+
+**浏览器版（维护模式，同时是移植对照基准）**
 ```text
 @empire/contracts   (零内部依赖，纯类型 + Zod Schema)
         ▲
@@ -30,19 +44,23 @@
 
 1. **模拟核 100% 确定性（Determinism Law）**：
    * 在 `packages/math` 与 `packages/sim` 中，**严禁调用 `Math.random()`、`Date.now()`、`performance.now()` 或依赖非确定性集合遍历顺序**。
-   * 所有位置、速度、距离计算在权威状态中统一使用 **32 位整型定点数（1 逻辑瓦片 = `1000` 毫瓦片 `MILLI_TILE`）** 与 `@empire/math` 提供的 `SeededRng` / 查表三角函数（LUT）。
+   * 在 `crates/empire-sim` 中，**禁止浮点数参与权威状态，禁止读取系统时间，禁止用 `HashMap`/`HashSet` 的遍历顺序驱动逻辑**（需要时用 `BTreeMap` 或固定哈希器）。多线程只允许"固定分块，按顺序归约"，并开启 `#![forbid(unsafe_code)]`。
+   * 所有位置、速度、距离计算在权威状态中统一使用 **32 位整型定点数（1 逻辑瓦片 = `1000` 毫瓦片 `MILLI_TILE`）** 与 `@empire/math` 提供的 `SeededRng` / 查表三角函数（LUT）。Rust 版的这些函数必须与 TS 版逐位一致。
    * 每新增或修改模拟逻辑，必须保证 `pnpm sim:arena --matches 2 --ticks 600` 的重放一致性（相同种子 + 相同指令，最终 `stateHash` 100% 相同）。
+   * **移植逐位对照**：Rust 模拟核的每个子系统都以 TS 版为对照，用 `tools/sim-parity` 验收（地图逐字段一致，对局逐 tick `stateHash` 一致）。发现 TS 版的 bug 先记录，不要在移植时顺手改掉行为。
 2. **零硬编码内容规则（Zero Hardcoded Civ/Unit Branching）**：
    * 禁止在 `packages/sim` 中写 `if (civId === 'xuanyao')` 或 `if (defId === 'knight')` 类特判。
    * 文明被动、时代解锁、科技加成、单位替换必须通过 `@empire/data` 的 `ContentPack`、`StatModifier`、`EffectHook` 与 `ArmorClasses` 标签系统表达。
 3. **契约先行（Contract-First）**：
    * 任何跨包通信数据结构（`SimCommand`、`RenderSnapshot`、`SimEvent`、`ContentPack`、`AssetManifest`、`MapDocument`、`IAIController`）必须先定义在 `packages/contracts` 并同步更新 Zod Schema。
+   * Rust 侧的同名结构定义在 `crates/empire-contracts`，由主代理维护，序列化格式与 Zod Schema 保持一致；新增字段时两边同步修改。
 4. **AI 不作弊原则（Fog-of-War Honesty）**：
    * 所有 `IAIController` 实现只能读取经战争迷雾过滤后的 `PlayerView`，输出标准 `SimCommand`，不得直接读写 `World` 内部敌方未探索实体状态（除非显式开启测试用调试标志）。
 5. **资产优雅降级（Asset Decoupling）**：
    * `packages/client` 通过 `assets/manifest.json` 解析 3D `.glb` 与 2D 贴图，缺失资产时必须自动降级到通用时代模型或程序几何占位，严禁抛未捕获异常阻塞游戏运行。
-6. **严守 TypeScript 严格模式**：
+6. **严守 TypeScript 严格模式与 Rust 严格检查**：
    * 全仓库启用 `strict: true` 与 `noUncheckedIndexedAccess: true`，禁止新增 `@ts-ignore` 或无理由 `any`。
+   * Rust 代码必须通过 `cargo clippy --workspace -- -D warnings`；除 `unwrap` 能证明不会失败的位置外，用 `Result` 传递错误；没有注明理由，不得写 `#[allow(...)]`。
 
 ---
 
@@ -57,7 +75,7 @@
 2. **平滑着色**：禁止调用已废弃的 `mesh.use_auto_smooth = True`；通过 `for p in mesh.polygons: p.use_smooth = False/True` 或按法线角分割/倒角修改器控制硬边风格化切面。
 3. **动作与动画导出**：为动作兼容 Blender 4.4+/5.x Slotted Actions，优先使用高阶 API `obj.keyframe_insert(...)` 写入关键帧，或在操作 FCurves 时通过 `packages/assets-gen/blender/common_utils.py` 提供的兼容辅助函数处理。
 4. **坐标系与原点**：建模完成后统一执行 Apply Transform，使 **底面几何中心位于 `(0, 0, 0)`**，glTF 导出开启 `export_yup=True`（导出后为 glTF 标准 `+Y` 向上、`+Z` 朝前），**`1.0 Blender meter = 1.0 logical tile`**。
-5. **阵营色材质槽**：所有可随玩家阵营变色的部件（旗帜、屋顶饰带、盾牌、披风）必须使用名为 **`MAT_TEAM_COLOR`** 的独立材质槽；Three.js 加载时自动替换为带 `uTeamColor` 的实例化/共享材质。
+5. **阵营色材质槽**：所有可随玩家阵营变色的部件（旗帜、屋顶饰带、盾牌、披风）必须使用名为 **`MAT_TEAM_COLOR`** 的独立材质槽；Three.js 与 Bevy 客户端加载时都按这个槽名替换为带阵营色的共享材质。
 6. **强制校验**：任何新生成的 `.glb` 必须通过 `pnpm assets:validate` 校验（检查 GLB 头、节点原点偏移、尺度包络、三角面数预算、`MAT_TEAM_COLOR` 规范与动画名称）。
 
 ---
@@ -78,10 +96,19 @@
 | **实机秒测高低坡 / 8 文明 / 攻城 / 采集** | 浏览器按 **`F9`**（或直达 `?scenario=civ_parade&dev=1`、`?scenario=slope_march&dev=1`、`?scenario=siege_battle&dev=1`） | 1s |
 | **多线并行检查工作区状态与边界** | `pnpm squad:status`（或 `pnpm squad:status --fast`） | ~0.2s |
 | **里程碑提交 / 合并前最终门禁** | `pnpm verify` | ~25s |
+| **改完 Rust 代码日常快检** | `cargo check --workspace` + `cargo test -p <crate>` | 视增量而定 |
+| **Rust 模拟核移植验收** | `tools/sim-parity`（TASK-217 建立，用法见其 README） | — |
+| **Rust 提交前门禁** | `cargo clippy --workspace -- -D warnings` + `cargo test --workspace`，再加 `pnpm verify` | — |
 
 ### 4.2 常用命令一览
 
 ```bash
+# === Rust 主线（crates/） ===
+cargo check --workspace                                      # 增量类型检查
+cargo test --workspace                                       # 全部 Rust 单测
+cargo clippy --workspace -- -D warnings                      # 严格检查（提交前必跑）
+cargo run -p empire-client --release                         # 启动桌面客户端
+
 # === 日常极速反馈 ===
 pnpm verify:fast                                             # 秒级类型检查 + 核心快测（日常必跑）
 pnpm squad:status                                            # 0.2s 多线分区改动、资产数与最新视觉巡检汇总
@@ -117,6 +144,7 @@ pnpm verify
 
 * **项目总控看板（里程碑/工单/技术债/平衡）**：[docs/PROJECT_BOARD.md](./docs/PROJECT_BOARD.md)
 * 玩法与数值总设：[docs/GDD.md](./docs/GDD.md)
+* **美术方向与风格圣经**：`docs/ART_DIRECTION.md`（TASK-222 风格探索定稿后由主代理建立；新画风的一切资产与着色以它为准）
 * 玩法创新与 M4–M7 蓝图：[docs/INNOVATION_GAMEPLAY_BLUEPRINT.md](./docs/INNOVATION_GAMEPLAY_BLUEPRINT.md)
 * **极速开发、测试与调试工具手册**：[docs/DEV_TOOLKIT.md](./docs/DEV_TOOLKIT.md)
 * 技术架构与拓展规范：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)

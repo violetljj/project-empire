@@ -1,0 +1,9 @@
+[package]
+name = "empire-client"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Project Empire desktop client: Bevy rendering, input and the WebView2 HUD host"
+
+[dependencies]
+bevy = { workspace = true }
