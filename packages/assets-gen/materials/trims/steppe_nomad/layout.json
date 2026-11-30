@@ -1,0 +1,138 @@
+{
+  "size": [
+    2048,
+    2048
+  ],
+  "gutter_px": 16,
+  "repeat_axis": "U",
+  "bands": [
+    {
+      "id": "eave_lashed_rope",
+      "source_material": "wood_planed",
+      "rect_px_top_left": [
+        0,
+        16,
+        2048,
+        240
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.8828125,
+        0.9921875
+      ],
+      "repeat_u_tiles": 1.89,
+      "height_tiles": 0.23
+    },
+    {
+      "id": "eave_rolled_felt",
+      "source_material": "cloth_felt",
+      "rect_px_top_left": [
+        0,
+        272,
+        2048,
+        496
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.7578125,
+        0.8671875
+      ],
+      "repeat_u_tiles": 0.8,
+      "height_tiles": 0.24
+    },
+    {
+      "id": "door_stepped_lintel",
+      "source_material": "wood_planed",
+      "rect_px_top_left": [
+        0,
+        528,
+        2048,
+        752
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.6328125,
+        0.7421875
+      ],
+      "repeat_u_tiles": 1.89,
+      "height_tiles": 0.31
+    },
+    {
+      "id": "door_felt_strap",
+      "source_material": "cloth_linen",
+      "rect_px_top_left": [
+        0,
+        784,
+        2048,
+        1008
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.5078125,
+        0.6171875
+      ],
+      "repeat_u_tiles": 2.168,
+      "height_tiles": 0.24
+    },
+    {
+      "id": "window_lattice",
+      "source_material": "wood_planed",
+      "rect_px_top_left": [
+        0,
+        1040,
+        2048,
+        1264
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.3828125,
+        0.4921875
+      ],
+      "repeat_u_tiles": 1.89,
+      "height_tiles": 0.22
+    },
+    {
+      "id": "beam_larch_lashed",
+      "source_material": "wood_planed",
+      "rect_px_top_left": [
+        0,
+        1296,
+        2048,
+        1520
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.2578125,
+        0.3671875
+      ],
+      "repeat_u_tiles": 1.89,
+      "height_tiles": 0.32
+    },
+    {
+      "id": "woven_step_chevron",
+      "source_material": "cloth_wool",
+      "rect_px_top_left": [
+        0,
+        1552,
+        2048,
+        1776
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.1328125,
+        0.2421875
+      ],
+      "repeat_u_tiles": 2.16,
+      "height_tiles": 0.25
+    },
+    {
+      "id": "woven_diamond",
+      "source_material": "cloth_wool",
+      "rect_px_top_left": [
+        0,
+        1808,
+        2048,
+        2032
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.0078125,
+        0.1171875
+      ],
+      "repeat_u_tiles": 2.16,
+      "height_tiles": 0.23
+    }
+  ]
+}
