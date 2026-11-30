@@ -30,8 +30,6 @@ pub struct VatParams {
     pub position_span: Vec3,
     pub total_frames: u32,
     pub fps: f32,
-    pub time: f32,
-    pub prev_time: f32,
     pub clip_count: u32,
     /// x first frame, y frame count, z duration in seconds, w 1 when looping.
     pub clips: [Vec4; MAX_CLIPS],
@@ -138,20 +136,12 @@ impl Plugin for VatPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "vat.wesl");
         embedded_asset!(app, "vat_prepass.wesl");
-        app.add_plugins(MaterialPlugin::<VatMaterial>::default())
-            .add_systems(Update, advance_vat_time);
+        // Animation time is read from Bevy's globals in the shaders. Never write it into the material:
+        // a modified material re-specializes every mesh using it (~5 us per unit per frame at 2000 units).
+        app.add_plugins(MaterialPlugin::<VatMaterial>::default());
     }
 }
 
-/// The prepass has no globals binding, so animation time travels in the material uniform.
-fn advance_vat_time(time: Res<Time>, mut materials: ResMut<Assets<VatMaterial>>) {
-    let now = time.elapsed_secs_wrapped();
-    let prev = (now - time.delta_secs()).max(0.0);
-    for (_, material) in materials.iter_mut() {
-        material.extension.params.time = now;
-        material.extension.params.prev_time = prev;
-    }
-}
 
 /// Load the two bake textures as raw 16-bit unorm data: no sRGB, no grayscale expansion, nearest.
 pub fn load_bake_textures(assets: &AssetServer, unit: &str) -> (Handle<Image>, Handle<Image>) {

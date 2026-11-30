@@ -4,6 +4,10 @@ import bevy_pbr::{
     render::{mesh_functions, view_transformations::position_world_to_clip},
     prepass::io::VertexOutput,
 };
+import bevy_render::globals::Globals;
+
+// The prepass view bind group carries the globals at binding 1 (the main pass has them at 11).
+@group(0) @binding(1) var<uniform> globals: Globals;
 
 struct VatParams {
     position_min: vec3<f32>,
@@ -11,8 +15,6 @@ struct VatParams {
     position_span: vec3<f32>,
     total_frames: u32,
     fps: f32,
-    time: f32,
-    prev_time: f32,
     clip_count: u32,
     clips: array<vec4<f32>, 8>,
 }
@@ -70,7 +72,7 @@ fn sample_pose(id: u32, tag: u32, time: f32) -> Pose {
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let tag = mesh_functions::get_tag(vertex.instance_index);
-    let pose = sample_pose(vertex.vat_id, tag, vat.time);
+    let pose = sample_pose(vertex.vat_id, tag, globals.time);
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(pose.position, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);
@@ -83,7 +85,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(pose.normal, vertex.instance_index);
 @if(MOTION_VECTOR_PREPASS) {
-    let prev_pose = sample_pose(vertex.vat_id, tag, vat.prev_time);
+    let prev_pose = sample_pose(vertex.vat_id, tag, max(globals.time - globals.delta_time, 0.0));
     let prev_model = mesh_functions::get_previous_world_from_local(vertex.instance_index);
     out.previous_world_position = mesh_functions::mesh_position_local_to_world(prev_model, vec4<f32>(prev_pose.position, 1.0));
 }
