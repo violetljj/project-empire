@@ -3,7 +3,7 @@ import { ASSET_TRI_BUDGETS, TEAM_COLOR_MATERIAL_NAME, type ModelAssetEntry } fro
 import { mapPropSpecs } from './map-landmark-props.js';
 
 type Accessor = { count: number; min?: number[]; max?: number[] };
-type Primitive = { attributes: { POSITION: number }; indices?: number; mode?: number; material?: number };
+type Primitive = { attributes: Record<string, number> & { POSITION: number }; indices?: number; mode?: number; material?: number };
 interface Glb {
   asset: { version: string };
   buffers: { byteLength: number; uri?: string }[];
@@ -77,6 +77,12 @@ function readGlb(file: string): Glb {
 }
 
 export function modelBudget(entry: ModelAssetEntry) {
+  if (entry.url.startsWith('/assets/models/v2/')) {
+    const limit = entry.category === 'building_landmark' ? 25_000
+      : entry.category === 'building_standard' ? (entry.logicalKey === 'house' ? 8_000 : 14_000)
+      : entry.category === 'resource' ? 4_500 : 6_000;
+    return { targetMax: limit, hardLimit: limit };
+  }
   const budget = ASSET_TRI_BUDGETS[entry.category];
   const spec = mapPropSpecs.get(entry.id);
   return spec ? { targetMax: Math.min(budget.targetMax, spec.hardLimit), hardLimit: spec.hardLimit } : budget;
@@ -92,6 +98,8 @@ export function checkModelOutput(file: string, entry: ModelAssetEntry): void {
   const max = [-Infinity, -Infinity, -Infinity];
   let triangles = 0;
   let teamColor = false;
+  const verticalSlice = entry.url.startsWith('/assets/models/v2/');
+  const v2Building = verticalSlice && entry.category.startsWith('building_');
 
   // A mesh referenced by two distinct nodes will draw twice. Armature joints and
   // orphan datablocks do not contribute to the active scene's triangle budget.
@@ -105,6 +113,15 @@ export function checkModelOutput(file: string, entry: ModelAssetEntry): void {
     const primitives = gltf.meshes?.[node.mesh]?.primitives;
     if (!primitives?.length) invalid(file, 'missing mesh primitives');
     for (const prim of primitives) {
+      if (verticalSlice) {
+        const uv = Object.keys(prim.attributes).filter(key => key.startsWith('TEXCOORD_')).sort();
+        if (uv[0] !== 'TEXCOORD_0' || uv.length > 2 || (uv.length === 2 && uv[1] !== 'TEXCOORD_1')) {
+          invalid(file, `v2 primitive has unsupported UV sets ${uv.join(', ')}`);
+        }
+        if (entry.expectedAnimations.length && 'COLOR_0' in prim.attributes) {
+          invalid(file, 'v2 animated models use textured wear instead of vertex color');
+        }
+      }
       const pos = gltf.accessors[prim.attributes.POSITION];
       if (pos?.min?.length !== 3 || pos.max?.length !== 3) invalid(file, 'missing POSITION bounds');
       for (let axis = 0; axis < 3; axis++) {
@@ -128,6 +145,13 @@ export function checkModelOutput(file: string, entry: ModelAssetEntry): void {
   if (min[1]! < -.15 || min[1]! > .12) invalid(file, `ungrounded minimum Y ${min[1]}`);
   if (max[0]! - min[0]! > entry.footprintTiles[0] + .35 ||
       max[2]! - min[2]! > entry.footprintTiles[1] + .35) invalid(file, 'exceeds footprint envelope');
+  if (v2Building && (Math.abs(max[0]! - min[0]! - entry.footprintTiles[0]) > .001 ||
+      Math.abs(max[2]! - min[2]! - entry.footprintTiles[1]) > .001)) {
+    invalid(file, 'v2 building footprint differs from its exact tile bounds');
+  }
+  if (v2Building && (!entry.expectsTeamColor || Math.abs(max[0]! + min[0]!) > .001 || Math.abs(max[2]! + min[2]!) > .001)) {
+    invalid(file, 'v2 building requires a centered ground pivot and team material');
+  }
   if (entry.expectsTeamColor && !teamColor) invalid(file, `missing assigned ${TEAM_COLOR_MATERIAL_NAME}`);
   const clips = new Set(gltf.animations?.map(clip => clip.name));
   for (const clip of entry.expectedAnimations) {

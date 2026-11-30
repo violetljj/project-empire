@@ -1,23 +1,56 @@
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { selectAssets } from '../../../packages/assets-gen/src/asset-catalogue.js';
+import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
+import { readVerticalSliceModels } from '../../../packages/assets-gen/src/model-manifests.js';
+import { buildVerticalSlice, v2BuildingSpecs } from './build-v2.js';
 import { repo, syncDesktopAssets } from './pipeline.js';
 
-const args = process.argv.slice(2);
-const build = spawnSync(process.execPath, ['--import', 'tsx', 'packages/assets-gen/src/build-assets.ts', ...args],
-  { cwd: repo, stdio: 'inherit', windowsHide: true });
-if (build.error) throw build.error;
-if (build.status !== 0) process.exitCode = build.status ?? 1;
-else {
-  const { values } = parseArgs({
-    args: args[0] === '--' ? args.slice(1) : args,
-    options: { only: { type: 'string', multiple: true }, 'skip-previews': { type: 'boolean' },
-      list: { type: 'boolean' }, jobs: { type: 'string' } },
-  });
-  if (!values.list) {
-    const terms = (values.only ?? []).flatMap(value => value.split(',').map(term => term.trim()));
-    const files = selectAssets(terms).recipes.map(recipe => recipe.model.url.slice('/assets/'.length));
-    const result = await syncDesktopAssets({ files });
-    if (result.failures.length) process.exitCode = 1;
+const argv = process.argv.slice(2);
+const { values } = parseArgs({
+  args: argv[0] === '--' ? argv.slice(1) : argv,
+  options: { only: { type: 'string', multiple: true }, 'skip-previews': { type: 'boolean' },
+    list: { type: 'boolean' }, jobs: { type: 'string' } },
+});
+const terms = [...new Set((values.only ?? []).flatMap(list => list.split(',').map(term => term.trim())))];
+if (terms.includes('')) throw new Error('--only expects a nonempty comma-separated list of asset IDs');
+const vertical = terms.filter(term => term.startsWith('v2_'));
+const legacy = terms.filter(term => !term.startsWith('v2_'));
+const buildAll = terms.length === 0;
+const legacyArgs = [
+  ...(values.list ? ['--list'] : []),
+  ...(values['skip-previews'] ? ['--skip-previews'] : []),
+  ...(values.jobs ? ['--jobs', values.jobs] : []),
+  ...(legacy.length ? ['--only', legacy.join(',')] : []),
+];
+
+function runScript(path: string, args: string[]) {
+  const run = spawnSync(process.execPath, ['--import', 'tsx', path, ...args],
+    { cwd: repo, stdio: 'inherit', windowsHide: true });
+  if (run.error) throw run.error;
+  if (run.status !== 0) throw new Error(`${path} exited with ${run.status ?? run.signal ?? 'unknown status'}`);
+}
+
+if (buildAll || legacy.length) runScript('packages/assets-gen/src/build-assets.ts', legacyArgs);
+
+if (values.list) {
+  if (buildAll || vertical.length) {
+    const known = new Set([...v2BuildingSpecs(), ...readVerticalSliceModels(assetsDir)].map(entry => entry.id));
+    for (const id of [...known].sort()) if (buildAll || vertical.includes(id)) console.log(`${id} · Blackwood v2`);
+  }
+} else {
+  if (buildAll || vertical.length) await buildVerticalSlice(vertical);
+  const verticalModels = readVerticalSliceModels(assetsDir)
+    .filter(entry => buildAll || vertical.includes(entry.id));
+  const files = [
+    ...(buildAll || legacy.length ? selectAssets(legacy).recipes.map(recipe => recipe.model.url) : []),
+    ...verticalModels.map(entry => entry.url),
+  ].map(url => url.slice('/assets/'.length));
+  const result = await syncDesktopAssets({ files });
+  if (result.failures.length) process.exitCode = 1;
+  if (!values['skip-previews'] && verticalModels.length) {
+    runScript('packages/assets-gen/src/inspect-asset.ts', [
+      '--threads', '2', '--id', verticalModels.map(entry => entry.id).join(','),
+    ]);
   }
 }

@@ -1,0 +1,987 @@
+{
+  "formatVersion": 1,
+  "generatedAt": "2026-11-30T23:15:35.978345+00:00",
+  "blenderVersion": "5.3.0",
+  "models": [
+    {
+      "id": "v2_town_center_west_europe_dark",
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "category": "building_landmark",
+      "url": "/assets/models/v2/v2_town_center_west_europe_dark.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_town_center_steppe_nomad_dark",
+      "logicalKey": "town_center",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "category": "building_landmark",
+      "url": "/assets/models/v2/v2_town_center_steppe_nomad_dark.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_town_center_west_europe_feudal",
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "category": "building_landmark",
+      "url": "/assets/models/v2/v2_town_center_west_europe_feudal.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_town_center_west_europe_castle",
+      "logicalKey": "town_center",
+      "archStyle": "west_europe",
+      "age": "castle",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "category": "building_landmark",
+      "url": "/assets/models/v2/v2_town_center_west_europe_castle.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_town_center_steppe_nomad_feudal",
+      "logicalKey": "town_center",
+      "archStyle": "steppe_nomad",
+      "age": "feudal",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "category": "building_landmark",
+      "url": "/assets/models/v2/v2_town_center_steppe_nomad_feudal.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_town_center_steppe_nomad_castle",
+      "logicalKey": "town_center",
+      "archStyle": "steppe_nomad",
+      "age": "castle",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "category": "building_landmark",
+      "url": "/assets/models/v2/v2_town_center_steppe_nomad_castle.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_house_west_europe",
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_house_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_house_steppe_nomad",
+      "logicalKey": "house",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_house_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_barracks_west_europe",
+      "logicalKey": "barracks",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_barracks_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_barracks_steppe_nomad",
+      "logicalKey": "barracks",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_barracks_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_farm_west_europe",
+      "logicalKey": "farm",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_farm_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_farm_steppe_nomad",
+      "logicalKey": "farm",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_farm_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_lumber_camp_west_europe",
+      "logicalKey": "lumber_camp",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_lumber_camp_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_lumber_camp_steppe_nomad",
+      "logicalKey": "lumber_camp",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_lumber_camp_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_mill_west_europe",
+      "logicalKey": "mill",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_mill_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_mill_steppe_nomad",
+      "logicalKey": "mill",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_mill_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_mining_camp_west_europe",
+      "logicalKey": "mining_camp",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_mining_camp_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_mining_camp_steppe_nomad",
+      "logicalKey": "mining_camp",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_mining_camp_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_palisade_wall_west_europe",
+      "logicalKey": "palisade_wall",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_palisade_wall_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_palisade_wall_steppe_nomad",
+      "logicalKey": "palisade_wall",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_palisade_wall_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_stone_wall_west_europe",
+      "logicalKey": "stone_wall",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_stone_wall_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_stone_wall_steppe_nomad",
+      "logicalKey": "stone_wall",
+      "archStyle": "steppe_nomad",
+      "age": "feudal",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_stone_wall_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_palisade_gate_west_europe",
+      "logicalKey": "palisade_gate",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_palisade_gate_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_palisade_gate_steppe_nomad",
+      "logicalKey": "palisade_gate",
+      "archStyle": "steppe_nomad",
+      "age": "dark",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_palisade_gate_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_stone_gate_west_europe",
+      "logicalKey": "stone_gate",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_stone_gate_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_stone_gate_steppe_nomad",
+      "logicalKey": "stone_gate",
+      "archStyle": "steppe_nomad",
+      "age": "feudal",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_stone_gate_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_watch_tower_west_europe",
+      "logicalKey": "watch_tower",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_watch_tower_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_watch_tower_steppe_nomad",
+      "logicalKey": "watch_tower",
+      "archStyle": "steppe_nomad",
+      "age": "feudal",
+      "footprintTiles": [
+        1,
+        1
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_watch_tower_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_market_west_europe",
+      "logicalKey": "market",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_market_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_market_steppe_nomad",
+      "logicalKey": "market",
+      "archStyle": "steppe_nomad",
+      "age": "feudal",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_market_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_stable_west_europe",
+      "logicalKey": "stable",
+      "archStyle": "west_europe",
+      "age": "feudal",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_stable_west_europe.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_stable_steppe_nomad",
+      "logicalKey": "stable",
+      "archStyle": "steppe_nomad",
+      "age": "feudal",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_stable_steppe_nomad.glb",
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_shrub",
+      "logicalKey": "shrub",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_shrub.glb",
+      "footprintTiles": [
+        1.4556,
+        1.5054
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_berry_bush",
+      "logicalKey": "berry_bush",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_berry_bush.glb",
+      "footprintTiles": [
+        1.2407,
+        1.2939
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_rock",
+      "logicalKey": "rock",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_rock.glb",
+      "footprintTiles": [
+        1.18,
+        1.02
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_cliff_block",
+      "logicalKey": "cliff_block",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_cliff_block.glb",
+      "footprintTiles": [
+        2.5,
+        1.811
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_gold_mine",
+      "logicalKey": "gold_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_gold_mine.glb",
+      "footprintTiles": [
+        1.2654,
+        1.2791
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_stone_mine",
+      "logicalKey": "stone_mine",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_stone_mine.glb",
+      "footprintTiles": [
+        1.3359,
+        1.1789
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_fence",
+      "logicalKey": "fence",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_fence.glb",
+      "footprintTiles": [
+        1.7212,
+        0.1839
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_haystack",
+      "logicalKey": "haystack",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_haystack.glb",
+      "footprintTiles": [
+        1.3952,
+        1.2009
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_barrel",
+      "logicalKey": "barrel",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_barrel.glb",
+      "footprintTiles": [
+        0.656,
+        0.656
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_cart",
+      "logicalKey": "cart",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_cart.glb",
+      "footprintTiles": [
+        1.254,
+        1.8437
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_flagpole",
+      "logicalKey": "flagpole",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_flagpole.glb",
+      "footprintTiles": [
+        0.799,
+        0.45
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_campfire",
+      "logicalKey": "campfire",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_campfire.glb",
+      "footprintTiles": [
+        0.9822,
+        0.9802
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_oak_tree",
+      "logicalKey": "oak_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_oak_tree.glb",
+      "footprintTiles": [
+        3.7183,
+        3.754
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_oak_tree_v2",
+      "logicalKey": "oak_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_oak_tree_v2.glb",
+      "footprintTiles": [
+        3.9851,
+        3.963
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_oak_tree_v3",
+      "logicalKey": "oak_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_oak_tree_v3.glb",
+      "footprintTiles": [
+        3.8478,
+        4.1059
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_pine_tree",
+      "logicalKey": "pine_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_pine_tree.glb",
+      "footprintTiles": [
+        4.3658,
+        3.7532
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_pine_tree_v2",
+      "logicalKey": "pine_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_pine_tree_v2.glb",
+      "footprintTiles": [
+        3.5574,
+        3.6086
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_pine_tree_v3",
+      "logicalKey": "pine_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_pine_tree_v3.glb",
+      "footprintTiles": [
+        3.6141,
+        3.3756
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_birch_tree",
+      "logicalKey": "birch_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_birch_tree.glb",
+      "footprintTiles": [
+        2.8244,
+        2.6695
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_birch_tree_v2",
+      "logicalKey": "birch_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_birch_tree_v2.glb",
+      "footprintTiles": [
+        2.5527,
+        2.7163
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_birch_tree_v3",
+      "logicalKey": "birch_tree",
+      "archStyle": "generic",
+      "category": "resource",
+      "url": "/assets/models/v2/v2_birch_tree_v3.glb",
+      "footprintTiles": [
+        2.6781,
+        2.6621
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_villager_west_europe",
+      "logicalKey": "villager",
+      "archStyle": "west_europe",
+      "url": "/assets/models/v2/v2_villager_west_europe.glb",
+      "category": "infantry",
+      "footprintTiles": [
+        0.56,
+        0.54
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death",
+        "gather",
+        "build"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "v2_spearman_west_europe",
+      "logicalKey": "spearman",
+      "archStyle": "west_europe",
+      "url": "/assets/models/v2/v2_spearman_west_europe.glb",
+      "category": "infantry",
+      "footprintTiles": [
+        0.62,
+        0.6
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "v2_shield_swordsman_west_europe",
+      "logicalKey": "shield_swordsman",
+      "archStyle": "west_europe",
+      "url": "/assets/models/v2/v2_shield_swordsman_west_europe.glb",
+      "category": "infantry",
+      "footprintTiles": [
+        0.71,
+        0.6
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "v2_archer_west_europe",
+      "logicalKey": "archer",
+      "archStyle": "west_europe",
+      "url": "/assets/models/v2/v2_archer_west_europe.glb",
+      "category": "infantry",
+      "footprintTiles": [
+        0.55,
+        0.54
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "v2_villager_steppe_nomad",
+      "logicalKey": "villager",
+      "archStyle": "steppe_nomad",
+      "url": "/assets/models/v2/v2_villager_steppe_nomad.glb",
+      "category": "infantry",
+      "footprintTiles": [
+        0.56,
+        0.54
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death",
+        "gather",
+        "build"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "v2_spearman_steppe_nomad",
+      "logicalKey": "spearman",
+      "archStyle": "steppe_nomad",
+      "url": "/assets/models/v2/v2_spearman_steppe_nomad.glb",
+      "category": "infantry",
+      "footprintTiles": [
+        0.62,
+        0.6
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "v2_shield_swordsman_steppe_nomad",
+      "logicalKey": "shield_swordsman",
+      "archStyle": "steppe_nomad",
+      "url": "/assets/models/v2/v2_shield_swordsman_steppe_nomad.glb",
+      "category": "infantry",
+      "footprintTiles": [
+        0.71,
+        0.6
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "v2_archer_steppe_nomad",
+      "logicalKey": "archer",
+      "archStyle": "steppe_nomad",
+      "url": "/assets/models/v2/v2_archer_steppe_nomad.glb",
+      "category": "infantry",
+      "footprintTiles": [
+        0.55,
+        0.54
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "v2_knight_west_europe",
+      "logicalKey": "knight",
+      "archStyle": "west_europe",
+      "url": "/assets/models/v2/v2_knight_west_europe.glb",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        0.76,
+        1.1
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    },
+    {
+      "id": "v2_steppe_mangudai_steppe_nomad",
+      "logicalKey": "steppe_mangudai",
+      "archStyle": "steppe_nomad",
+      "url": "/assets/models/v2/v2_steppe_mangudai_steppe_nomad.glb",
+      "category": "cavalry_siege",
+      "footprintTiles": [
+        0.71,
+        1.04
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "death"
+      ],
+      "scale": 1
+    }
+  ],
+  "textures": {},
+  "icons": {}
+}
