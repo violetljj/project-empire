@@ -1,8 +1,70 @@
-//! Simulation host (TASK-223, Codex): fixed 20 TPS sim thread, speed control, double-buffered world state, event channel, replays and saves.
+//! Owns the session thread and the native view exchange.
+
+mod clock;
+mod fake;
+pub mod replay;
+pub mod runner;
+pub mod runtime;
+pub mod view;
+
+#[cfg(test)]
+mod tests;
+
 use bevy::prelude::*;
+
+pub use clock::SimSpeed;
+pub use runtime::HostRuntime;
+
+#[derive(Resource)]
+pub struct HostSettings {
+    pub fake_units: usize,
+    pub speed: SimSpeed,
+    pub paused: bool,
+}
+
+impl Default for HostSettings {
+    fn default() -> Self {
+        Self {
+            fake_units: 2_000,
+            speed: SimSpeed::Normal,
+            paused: false,
+        }
+    }
+}
 
 pub struct HostPlugin;
 
 impl Plugin for HostPlugin {
-    fn build(&self, _app: &mut App) {}
+    fn build(&self, app: &mut App) {
+        app.init_resource::<HostSettings>()
+            .add_systems(Startup, start_session);
+    }
+}
+
+fn start_session(
+    mut commands: Commands,
+    settings: Res<HostSettings>,
+    runtime: Option<Res<HostRuntime>>,
+) {
+    if runtime.is_some() {
+        return;
+    }
+    let fake_units = match std::env::var("EMPIRE_FAKE_UNITS") {
+        Ok(value) => match value.parse::<usize>() {
+            Ok(count) => count,
+            Err(_) => {
+                warn!("Invalid EMPIRE_FAKE_UNITS value, using the configured unit count");
+                settings.fake_units
+            }
+        },
+        Err(_) => settings.fake_units,
+    };
+    let fake = fake::FakeSim::new(fake_units);
+    let replay = fake.replay_header();
+    match HostRuntime::spawn(fake, replay, settings.speed, settings.paused) {
+        Ok(runtime) => {
+            commands.insert_resource(runtime);
+        }
+        Err(error) => error!("Unable to start the simulation thread: {error}"),
+    }
 }
