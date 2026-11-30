@@ -62,6 +62,7 @@ export class SoundEngine {
   private countdownTension = 0;
   private homeMode?: boolean;
   private readonly sceneAmbience: SceneAmbienceMix = { water: 0, town: 0, fire: 0, battle: 0 };
+  private sceneNature?: number;
   private season?: SeasonId;
   private waterFrozen?: boolean;
 
@@ -210,7 +211,7 @@ export class SoundEngine {
     this.music.setCountdownTension(this.countdownTension);
     this.ambience.setCombatIntensity(this.combatIntensity);
     this.ambience.setSeasonAmbience(this.season);
-    this.ambience.setSceneAmbience(this.sceneAmbience);
+    this.ambience.setSceneAmbience(this.sceneAmbience, this.sceneNature);
   }
 
   private syncPlayback(): void {
@@ -225,7 +226,7 @@ export class SoundEngine {
     if (audible && this.preferences.musicEnabled && this.preferences.musicVolume > 0) this.music?.start();
     else this.music?.stop();
     if (audible && this.preferences.sfxVolume > 0) this.ambience?.start();
-    else this.ambience?.stop();
+    else this.ambience?.stop(true);
   }
 
   private saveMix(): void {
@@ -286,11 +287,13 @@ export class SoundEngine {
     this.prepareOpening();
   }
 
-  setSceneAmbience(mix: SceneAmbienceMix): void {
+  setSceneAmbience(mix: SceneAmbienceMix, nature?: number): void {
     const prev = this.sceneAmbience;
-    if (prev.water === mix.water && prev.town === mix.town && prev.fire === mix.fire && prev.battle === mix.battle) return;
+    if (prev.water === mix.water && prev.town === mix.town && prev.fire === mix.fire &&
+        prev.battle === mix.battle && this.sceneNature === nature) return;
     Object.assign(prev, mix);
-    this.ambience?.setSceneAmbience(prev);
+    this.sceneNature = nature;
+    this.ambience?.setSceneAmbience(prev, nature);
   }
 
   setSeasonAmbience(season?: SeasonId, waterFrozen?: boolean): void {

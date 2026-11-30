@@ -15,17 +15,20 @@ export function toAudioBuffer(ctx: BaseAudioContext, pcm: StereoPcm): AudioBuffe
 // Three quiet field textures. Render the little transients into circular stereo buffers
 // once, so a fire needs neither a JS timer nor a fresh audio node for each ember.
 export function fieldTexture(layer: 'town' | 'fire' | 'battle'): StereoPcm {
-  const rate = 12000, length = rate * (layer === 'fire' ? 7 : 11);
+  const rate = 12000, length = rate * (layer === 'fire' ? 7 : layer === 'town' ? 17 : 13);
   const buffer = stereo(length, rate);
   const [left, right] = buffer.channels;
-  const strike = (time: number, hz: number, life: number, gain: number, noise: number, pan: number) => {
+  const strike = (time: number, hz: number, life: number, gain: number, noise: number, pan: number,
+                  glideHz = 0, flutter = 0, attack = .001) => {
     const offset = Math.round(time * rate);
     const n = Math.round(life * rate);
     const l = gain * Math.sqrt((1 - pan) / 2), r = gain * Math.sqrt((1 + pan) / 2);
     for (let i = 0; i < n; i++) {
       const j = (offset + i) % length, phase = i / n;
-      const body = Math.sin(2 * Math.PI * hz * i / rate) * (1 - noise);
-      const env = Math.min(1, i / 12) * Math.exp(-6 * phase) * (1 - phase);
+      const seconds = i / rate;
+      const angle = 2 * Math.PI * seconds * (hz + .5 * glideHz * phase);
+      const body = Math.sin(angle + (flutter ? flutter * Math.sin(2 * Math.PI * 13 * seconds) : 0)) * (1 - noise);
+      const env = Math.min(1, seconds / attack) * Math.exp(-6 * phase) * (1 - phase);
       const sample = (body + noise * (2 * Math.random() - 1)) * env;
       left[j] = left[j]! + l * sample;
       right[j] = right[j]! + r * sample;
@@ -36,11 +39,13 @@ export function fieldTexture(layer: 'town' | 'fire' | 'battle'): StereoPcm {
     if (layer === 'town') {
       // Low, overlapping vowel resonances carry a market murmur behind pairs of mallet taps.
       const voice = 145 + Math.random() * 135;
-      strike(t, voice, .72, .15, .28, pan);
-      strike(t + .05, voice * 2.7, .55, .065, .32, pan);
-      if (Math.random() < .3) {
-        strike(t + .06, 440, .08, .28, .34, -pan);
-        strike(t + .31, 385, .10, .20, .34, -pan);
+      strike(t, voice, .72, .15, .16, pan, -25, 0, .055);
+      strike(t + .05, voice * 2.7, .55, .065, .12, pan, 35, 0, .04);
+      if (Math.random() < .13) {
+        // Bellows breath followed by two light smith's taps, already panned in the PCM.
+        strike(t, 130, .53, .12, .60, -pan, 0, 0, .09);
+        strike(t + .28, 515, .12, .22, .19, -pan);
+        strike(t + .53, 490, .11, .15, .16, -pan);
       }
       t += .16 + Math.random() * .56;
     } else if (layer === 'fire') {
@@ -48,14 +53,23 @@ export function fieldTexture(layer: 'town' | 'fire' | 'battle'): StereoPcm {
       strike(t + .04, 440, .19, .10, .98, pan);
       t += .025 + Math.random() * .16;
     } else {
-      // Uneven three-beat hoof rolls and far-off steel with a quieter reflected tail.
+      // A distant skin drum falls in pitch under an uneven hoof roll. Metal sits behind it.
       const hoof = 65 + Math.random() * 32;
-      [0, .13, .30].forEach((dt, i) => strike(t + dt, hoof + i * 4, .24, .64 - i * .10, .055, pan));
+      strike(t, 106, .53, .53, .025, pan, -55, 0, .009);
+      strike(t + .16, hoof, .24, .31, .05, pan);
+      if (Math.random() < .55) strike(t + .30, hoof + 4, .18, .20, .05, pan);
       const steel = 690 + Math.random() * 260;
       strike(t + .42, steel, .32, .15, .16, -pan);
       strike(t + .54, steel, .45, .055, .04, pan);
-      t += .74 + Math.random() * .69;
+      t += 1.04 + Math.random() * 1.36;
     }
+  }
+  if (layer === 'town') {
+    // One cart passes through the field recording. Wavering axle, then a quieter trailing wheel.
+    const cart = 3 + Math.random() * 7;
+    strike(cart, 287, .72, .29, .06, -.42, 180, 1.3, .07);
+    strike(cart + .56, 339, .55, .19, .07, -.26, -116, .85, .045);
+    strike(cart + .86, 123, .18, .24, .22, -.18);
   }
   return buffer;
 }
@@ -98,8 +112,10 @@ export function surf(left: Float32Array, right: Float32Array, rate: number): Ste
       bass += .076 * (sample - bass);
       mid += .45 * (sample - mid);
       if (i < 0) continue;
-      const swell = .5 + .5 * Math.sin(i * 2 * Math.PI / samples.length + side * .22);
-      samples[i] = bass * (.34 + .65 * swell) + (sample - mid) * (.045 + .42 * swell ** 3);
+      const phase = i * 2 * Math.PI / samples.length;
+      const ripple = .5 + .27 * Math.sin(phase * 3 + side * .4) + .20 * Math.sin(phase * 7 + side * .6);
+      samples[i] = bass * (.40 + .30 * ripple) + (mid - bass) * (.16 + .22 * ripple)
+        + (sample - mid) * (.05 + .14 * ripple);
     }
   }
   return surf;

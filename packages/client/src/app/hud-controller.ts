@@ -166,11 +166,12 @@ function mountAutopilot(): void {
 }
 
 function renderAutopilot(player: PlayerHudState): void {
-  autopilotButton.style.display = game.multiplayer && game.autopilotAllowed ? 'inline-flex' : '';
-  autopilotButton.disabled = player.defeated || game.matchEnded || game.readOnly || !game.autopilotAllowed;
+  const display = game.multiplayer && game.autopilotAllowed ? 'inline-flex' : '';
+  if (autopilotButton.style.display !== display) autopilotButton.style.display = display;
+  setDisabled(autopilotButton, player.defeated || game.matchEnded || game.readOnly || !game.autopilotAllowed);
   const enabled = !!player.autopilotEnabled && !autopilotButton.disabled;
-  autopilotButton.setAttribute('aria-pressed', String(enabled));
-  autopilotStatus.hidden = !enabled;
+  if (autopilotButton.getAttribute('aria-pressed') !== String(enabled)) autopilotButton.setAttribute('aria-pressed', String(enabled));
+  setHidden(autopilotStatus, !enabled);
   if (!enabled) return;
   const difficulty = player.autopilotDifficulty ?? 'grandmaster';
   if (autopilotLevel.value !== difficulty) autopilotLevel.value = difficulty;
@@ -271,10 +272,10 @@ function renderEdicts(player: PlayerHudState): void {
     prestigeButton.dataset.tipMeta = `当前 ${prestige} / 100`;
     prestigeButton.style.setProperty('--prestige', `${prestige}%`);
   }
-  prestigeButton.disabled = player.defeated || game.matchEnded || game.readOnly || game.latestSnapshot?.viewerPlayerId !== game.localPlayerId;
+  setDisabled(prestigeButton, player.defeated || game.matchEnded || game.readOnly || game.latestSnapshot?.viewerPlayerId !== game.localPlayerId);
   if (prestigeButton.disabled && edictPanel.matches(':popover-open')) edictPanel.hidePopover();
   const decree = player.activeEdict;
-  activeEdict.hidden = !decree || decree.remainingTicks <= 0;
+  setHidden(activeEdict, !decree || decree.remainingTicks <= 0);
   if (decree && !activeEdict.hidden) {
     const label = `${decree.label} ${Math.ceil(decree.remainingTicks / SIM_TPS)}s`;
     if (activeEdict.textContent !== label) activeEdict.textContent = label;
@@ -283,13 +284,14 @@ function renderEdicts(player: PlayerHudState): void {
   const label = cooldown > 0 ? `冷却 ${Math.ceil(cooldown / SIM_TPS)}s` : '';
   if (edictCooldown.textContent !== label) edictCooldown.textContent = label;
   for (const [id, card] of edictButtons) {
-    card.disabled = prestigeButton.disabled || !activeEdict.hidden || cooldown > 0 || prestige < registry.edicts.get(id)!.prestigeCost;
+    setDisabled(card, prestigeButton.disabled || !activeEdict.hidden || cooldown > 0 || prestige < registry.edicts.get(id)!.prestigeCost);
   }
 }
 
-// The worker publishes at 20 Hz. Keep unchanged buttons and portraits mounted
-// so pointer-down, keyboard focus and tooltip state survive adjacent ticks.
+// Keep unchanged buttons and portraits mounted across snapshot and input callbacks.
 const markupByElement = new WeakMap<HTMLElement, string>();
+const liveGroupIds = new Set<number>();
+const selectedSlots: number[] = [];
 function setMarkup(el: HTMLElement, html: string): void {
   if (markupByElement.get(el) === html) return;
   el.innerHTML = html;
@@ -303,19 +305,21 @@ export function renderControlGroupBar(): void {
     setMarkup(cgBarEl, '');
     return;
   }
-  const aliveSet = new Set<number>();
-  for (const entity of latestSnapshot.entities) aliveSet.add(entity.id);
+  liveGroupIds.clear();
+  for (const entity of latestSnapshot.entities) liveGroupIds.add(entity.id);
   const items: string[] = [];
 
   const nums = Array.from(controlGroups.keys()).sort((a, b) => a - b);
   for (const num of nums) {
-    const valid = (controlGroups.get(num) ?? []).filter((id) => aliveSet.has(id));
-    if (valid.length === 0) {
+    const members = controlGroups.get(num)!;
+    let count = 0;
+    for (const id of members) if (liveGroupIds.has(id)) members[count++] = id;
+    if (!count) {
       controlGroups.delete(num);
       continue;
     }
-    controlGroups.set(num, valid);
-    items.push(`<button class="cg-pill" data-group="${num}" title="选择第 ${num} 编队（${valid.length}）"><strong>${num}</strong><span>×${valid.length}</span></button>`);
+    members.length = count;
+    items.push(`<button class="cg-pill" data-group="${num}" title="选择第 ${num} 编队（${count}）"><strong>${num}</strong><span>×${count}</span></button>`);
   }
   setMarkup(cgBarEl, items.join(''));
 }
@@ -329,14 +333,23 @@ function putText(el: Element, text: string): void {
   if (el.textContent !== text) el.textContent = text;
 }
 
+function setHidden(el: HTMLElement, hidden: boolean): void {
+  if (el.hidden !== hidden) el.hidden = hidden;
+}
+
+function setDisabled(el: HTMLButtonElement, disabled: boolean): void {
+  if (el.disabled !== disabled) el.disabled = disabled;
+}
+
 function updateIdleCount(button: HTMLButtonElement, count: number, readOnly: boolean): void {
+  setDisabled(button, readOnly);
+  const label = `当前空闲 ${count}`;
+  if (button.dataset.tipMeta === label) return;
+  button.dataset.tipMeta = label;
   const counter = button.querySelector('strong')!;
   putText(counter, String(count));
   counter.classList.toggle('zero', count === 0);
   button.classList.toggle('has-idle', count > 0);
-  button.disabled = readOnly;
-  const label = `当前空闲 ${count}`;
-  if (button.dataset.tipMeta !== label) button.dataset.tipMeta = label;
 }
 
 const pendingFlashes = new Map<HTMLElement, string>();
@@ -366,15 +379,9 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
   const readOnly = game.readOnly || game.matchEnded || latestSnapshot.viewerPlayerId !== game.localPlayerId;
   updateGathererCounts(readOnly ? undefined : p0);
   imperialPolicy.update(p0);
-  const disabled = readOnly || p0.defeated;
-  if (shelterButton.disabled !== disabled) shelterButton.disabled = disabled;
-  const shelter = String(!readOnly && !!p0.autoShelterVillagers);
-  if (shelterButton.getAttribute('aria-pressed') !== shelter) shelterButton.setAttribute('aria-pressed', shelter);
-  const localPlayer = latestSnapshot.players.find(player => player.playerId === game.localPlayerId);
-  if (localPlayer) renderAutopilot(localPlayer);
   renderEdicts(p0);
   const buff = p0.activeCivBuff;
-  civBuff.hidden = !buff || buff.remainingTicks <= 0;
+  setHidden(civBuff, !buff || buff.remainingTicks <= 0);
   if (buff && !civBuff.hidden) {
     const label = `${buff.label} ${Math.ceil(buff.remainingTicks / SIM_TPS)}s`;
     if (civBuff.textContent !== label) civBuff.textContent = label;
@@ -415,7 +422,7 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
   putText(clockEl, formatClock(Math.floor(latestSnapshot.tick / SIM_TPS)));
   renderMatchRules(latestSnapshot);
   const countdown = latestSnapshot.victoryCountdown;
-  victoryEl.hidden = !countdown;
+  setHidden(victoryEl, !countdown);
   if (countdown) {
     const owner = latestSnapshot.players.find(p => p.playerId === countdown.ownerPlayerId);
     const realm = owner && (registry.civilizations.get(owner.civId)?.displayName ?? owner.name);
@@ -426,13 +433,13 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
 }
 
 function renderMatchRules({ season, waterFrozen, treatyRemainingTicks = 0 }: RenderSnapshot): void {
-  seasonPill.hidden = !season;
+  setHidden(seasonPill, !season);
   if (season) {
     if (seasonPill.dataset.season !== season) seasonPill.dataset.season = season;
     const label = season === 'winter' && waterFrozen ? '霜冬·冰封' : seasonNames[season];
     if (seasonPill.textContent !== label) seasonPill.textContent = label;
   }
-  treatyPill.hidden = treatyRemainingTicks <= 0;
+  setHidden(treatyPill, treatyRemainingTicks <= 0);
   if (treatyRemainingTicks > 0) {
     const label = `停战 ${formatClock(Math.ceil(treatyRemainingTicks / SIM_TPS))}`;
     if (treatyPill.textContent !== label) treatyPill.textContent = label;
@@ -443,53 +450,129 @@ function formatClock(seconds: number): string {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+/** Native deltas retain slots across the two paint buffers. Resolve the displayed
+ * records in snapshot order, falling back on a selection change or a slot move. */
+function selectedForHud(entities: RenderSnapshot['entities'], ids: ReadonlySet<number>): RenderSnapshot['entities'] {
+  const selected: RenderSnapshot['entities'] = [];
+  if (ids.size === selectedSlots.length) {
+    for (const slot of selectedSlots) {
+      const entity = entities[slot];
+      if (!entity || !ids.has(entity.id)) break;
+      selected.push(entity);
+    }
+    if (selected.length === ids.size) return selected;
+  }
+  selectedSlots.length = selected.length = 0;
+  for (let slot = 0; slot < entities.length; slot++) {
+    const entity = entities[slot]!;
+    if (!ids.has(entity.id)) continue;
+    selectedSlots.push(slot);
+    selected.push(entity);
+    if (selected.length === ids.size) break;
+  }
+  return selected;
+}
+
 export function updateHud(): void {
   const { latestSnapshot, selectedIds } = game;
   if (!latestSnapshot) return;
-  recordBuildingRuins(latestSnapshot);
-  syncReinforcementControlGroups(latestSnapshot);
+  const readOnly = game.readOnly || game.matchEnded || latestSnapshot.viewerPlayerId !== game.localPlayerId;
+  const contextChanged = !lastHudSnapshot || latestSnapshot.tick < lastHudSnapshot.tick ||
+    latestSnapshot.viewerPlayerId !== lastHudSnapshot.viewerPlayerId || game.localPlayerId !== lastLocalPlayer ||
+    readOnly !== lastReadOnly || game.autopilotAllowed !== lastDeputyPermission;
+  if (contextChanged || latestSnapshot !== lastHudSnapshot) {
+    lastHudSnapshot = latestSnapshot;
+    lastReadOnly = readOnly;
+    lastLocalPlayer = game.localPlayerId;
+    lastDeputyPermission = game.autopilotAllowed;
+    recordBuildingRuins(latestSnapshot);
+    syncReinforcementControlGroups(latestSnapshot);
+    setCampaignMapOverlay(latestSnapshot, game.localPlayerId, game.world?.terrain.getHeightAtWorld);
+    chronicleDrawer.update(latestSnapshot);
+    const local = latestSnapshot.players.find(p => p.playerId === game.localPlayerId);
+    campaignBar.update(local, latestSnapshot.mapWidth, latestSnapshot.mapHeight, !readOnly, game.autopilotAllowed);
+    if (local) renderAutopilot(local);
+    setDisabled(shelterButton, readOnly || !local || local.defeated);
+    const shelter = String(!readOnly && !!local?.autoShelterVillagers);
+    if (shelterButton.getAttribute('aria-pressed') !== shelter) shelterButton.setAttribute('aria-pressed', shelter);
+    eventTicker.update(latestSnapshot);
+    statsCadence.update(contextChanged);
+  }
+  const p0 = latestSnapshot.players.find(p => p.playerId === latestSnapshot.viewerPlayerId) ?? latestSnapshot.players[0];
+  const sel = p0 && selectedIds.size ? selectedForHud(latestSnapshot.entities, selectedIds) : undefined;
+  if (sel && sel.length < selectedIds.size) {
+    const present = new Set(sel.map(e => e.id));
+    for (const id of selectedIds) if (!present.has(id)) selectedIds.delete(id);
+  }
+  setHidden(selectionPanelEl, !sel?.length);
+  if (p0 && sel?.length) renderSelectionDetails(sel, p0, latestSnapshot, setMarkup);
+  if (p0 && sel?.length && !readOnly) {
+    commandsCleared = false;
+    renderCommandButtons(sel.filter(e => e.ownerId === p0.playerId), p0, updateHud);
+  } else if (!commandsCleared || game.attackOrder === 'set_rally' || game.attackOrder === 'land_transport') {
+    clearCommandSelection();
+    commandsCleared = true;
+  }
+}
+
+/** Snapshot bursts share one statistics refresh. Deliver the trailing snapshot even if play pauses. */
+export class HudStatsCadence {
+  private next = -Infinity;
+  private timer?: number;
+  private frame?: number;
+  constructor(private readonly paint: () => void) {}
+
+  update(immediate = false): void {
+    const now = performance.now();
+    if (immediate || now >= this.next) {
+      this.reset();
+      this.next = now + 100;
+      this.paint();
+    } else if (this.timer === undefined && this.frame === undefined) {
+      this.timer = window.setTimeout(() => {
+        this.timer = undefined;
+        this.frame = requestAnimationFrame(() => {
+          this.frame = undefined;
+          this.update(true);
+        });
+      }, this.next - now);
+    }
+  }
+
+  reset(): void {
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.frame = this.timer = undefined;
+    this.next = -Infinity;
+  }
+}
+
+let lastHudSnapshot: RenderSnapshot | undefined;
+let lastLocalPlayer = -1, lastReadOnly = true, lastDeputyPermission = false, commandsCleared = false;
+const statsCadence = new HudStatsCadence(() => {
+  const latestSnapshot = game.latestSnapshot;
+  if (!latestSnapshot) return;
   const ruinCount = getActiveBuildingRuins().length;
   const canRebuild = ruinCount > 0 && !game.matchEnded && !game.readOnly && latestSnapshot.viewerPlayerId === game.localPlayerId &&
     latestSnapshot.entities.some(e => e.ownerId === game.localPlayerId && e.kind === 'unit' && e.hp > 0 &&
       e.action !== 'dead' && registry.entities.get(e.defId)?.tags.includes('villager'));
-  rebuildButton.hidden = !canRebuild;
+  setHidden(rebuildButton, !canRebuild);
   if (canRebuild) {
     putText(rebuildButton.querySelector('.rail-count')!, String(ruinCount));
     const label = `一键重建 ${ruinCount} 处废墟`;
     if (rebuildButton.getAttribute('aria-label') !== label) rebuildButton.setAttribute('aria-label', label);
   }
-  setCampaignMapOverlay(latestSnapshot, game.localPlayerId, game.world?.terrain.getHeightAtWorld);
-  chronicleDrawer.update(latestSnapshot);
-  const local = latestSnapshot.players.find(p => p.playerId === game.localPlayerId);
-  campaignBar.update(local, latestSnapshot.mapWidth, latestSnapshot.mapHeight,
-    !game.readOnly && !game.matchEnded && latestSnapshot.viewerPlayerId === game.localPlayerId, game.autopilotAllowed);
   const p0 = latestSnapshot.players.find(p => p.playerId === latestSnapshot.viewerPlayerId) ?? latestSnapshot.players[0];
-  if (!p0) {
-    selectionPanelEl.hidden = true;
-    clearCommandSelection();
-    return;
-  }
-  renderTopBar(latestSnapshot, p0);
-  eventTicker.update(latestSnapshot);
-
-  const sel = selectedIds.size ? getSelectedEntities() : [];
-  if (sel.length < selectedIds.size) {
-    const present = new Set(sel.map(e => e.id));
-    for (const id of selectedIds) if (!present.has(id)) selectedIds.delete(id);
-  }
+  if (p0) renderTopBar(latestSnapshot, p0);
   renderControlGroupBar();
-
-  selectionPanelEl.hidden = sel.length === 0;
-  if (sel.length === 0) {
-    clearCommandSelection();
-    return;
-  }
-  renderSelectionDetails(sel, p0, latestSnapshot, setMarkup);
-  if (game.matchEnded || game.readOnly || latestSnapshot.viewerPlayerId !== game.localPlayerId) clearCommandSelection();
-  else renderCommandButtons(sel.filter(e => e.ownerId === p0.playerId), p0, updateHud);
-}
+});
 
 export function resetHudForSession(): void {
+  statsCadence.reset();
+  lastHudSnapshot = undefined;
+  commandsCleared = true;
+  liveGroupIds.clear();
+  selectedSlots.length = 0;
   clearBuildingRuins();
   rebuildButton.hidden = true;
   cancelAnimationFrame(focusFrame);

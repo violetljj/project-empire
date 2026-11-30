@@ -2,9 +2,8 @@ import * as THREE from 'three';
 import { FogState, type MapDocument, type PlayerHudState } from '@empire/contracts';
 import { isModelSkin } from '../assets/model-nodes.js';
 import { buildingLodState, setBuildingLod } from '../assets/model-prototype.js';
-import { cacheActorSkin } from './actor-skin-palette.js';
 import type { EntityVisualNode } from './entity-visual-node.js';
-import { EntityVisibility, prepareActorTransforms, type RenderBudget } from './render-budget.js';
+import { cacheCrowdSkin, EntityVisibility, prepareActorTransforms, type RenderBudget } from './render-budget.js';
 import type { TerrainRig } from './terrain-builder.js';
 import type { SeasonVisuals } from './season-visuals.js';
 import type { SelectionRings } from './selection-rings.js';
@@ -173,7 +172,7 @@ export class EntityFrame {
     this.detailVersions.delete(node);
     const bindSkins = () => {
       for (const part of parts) if (isModelSkin(part.mesh)) {
-        cacheActorSkin(node.root, part.mesh, node.model);
+        cacheCrowdSkin(node.root, part.mesh, node.model);
         if (node.entity.kind === 'unit' && !this.posePhases.has(node))
           this.posePhases.set(node, this.cohorts.phase(part.mesh.geometry));
       }

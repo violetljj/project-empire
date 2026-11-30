@@ -5,6 +5,7 @@ import type { AssetManager } from '../assets/asset-manager.js';
 import type { EntityVisualNode } from './entity-visual-node.js';
 import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 import type { FogSubject } from './scenery-fog.js';
+import { cacheActorSkin } from './actor-skin-palette.js';
 import { getGamePreferences, type GamePreferences } from '../app/game-preferences.js';
 
 export const enum EntityVisibility { Hidden, ShadowOnly, InView }
@@ -28,6 +29,26 @@ const smallUnitFraction = [.09, .105, .12] as const;
 const identityMatrix = new THREE.Matrix4();
 const nativeWorld = THREE.Object3D.prototype.updateMatrixWorld;
 const frozenBoneWorld = new WeakMap<THREE.Object3D, THREE.Object3D['updateMatrixWorld']>();
+interface LocalSkinBind { update: THREE.Object3D['updateMatrixWorld']; moved: boolean }
+const localSkinBinds = new WeakMap<THREE.Object3D, LocalSkinBind>();
+
+/** The GPU bind inverse lives in model space. CPU picking also needs the absolute inverse. */
+export function cacheCrowdSkin(root: EntityGroup, skin: THREE.SkinnedMesh, model: THREE.Object3D): void {
+  const native = skin.bindMode === THREE.AttachedBindMode &&
+    skin.updateMatrixWorld === THREE.SkinnedMesh.prototype.updateMatrixWorld &&
+    skin.applyBoneTransform === THREE.SkinnedMesh.prototype.applyBoneTransform &&
+    skin.updateMatrix === THREE.Object3D.prototype.updateMatrix;
+  cacheActorSkin(root, skin, model);
+  if (!native || localSkinBinds.has(skin)) return;
+  const world = skin.updateMatrixWorld, pick = skin.applyBoneTransform;
+  const bind = { moved: false, update(force?: boolean) { world.call(skin, force); bind.moved = false; } };
+  localSkinBinds.set(skin, bind);
+  skin.updateMatrixWorld = bind.update;
+  skin.applyBoneTransform = function (index, target) {
+    if (bind.moved) this.updateMatrixWorld(true);
+    return pick.call(this, index, target);
+  };
+}
 
 // Imported TRS transforms are affine. Their bottom row stays [0, 0, 0, 1],
 // and an unrotated, unscaled grouping node can inherit its entire parent basis.
@@ -84,24 +105,64 @@ export function prepareActorTransforms(model: THREE.Object3D, bindSkins: () => v
   }
 }
 
-// Between pose samples, world translation is the same for every rigid descendant.
-// Leave custom transforms (notably SkinnedMesh bind inverses and bone sockets)
-// to their owners and keep externally managed matrices on Three's normal path.
-function translateChildren(parent: THREE.Object3D, dx: number, dy: number, dz: number): void {
-  const children = parent.children;
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i]!;
-    const update = child.updateMatrixWorld;
-    if (!child.matrixWorldAutoUpdate || child.matrixWorldNeedsUpdate ||
-        // A frozen, bare joint branch has no active sockets. Its owner records a
-        // lazy world refresh for picking instead of walking every joint on movement.
-        (!child.visible && update === frozenBoneWorld.get(child)) ||
-        (update !== nativeWorld && update !== updateActorWorld && update !== frozenBoneWorld.get(child))) {
-      child.updateMatrixWorld(true);
-    } else {
-      const world = child.matrixWorld.elements;
+const enum TranslationKind { Rigid, FrozenBone, LocalSkin, Custom }
+interface TranslationPart {
+  node: THREE.Object3D;
+  update: THREE.Object3D['updateMatrixWorld'];
+  kind: TranslationKind;
+  bind?: LocalSkinBind;
+  end: number;
+}
+
+/** A root displacement applies to every descendant between poses. Index the
+ * rig once, including the end of each subtree so custom updates run exactly once. */
+class ActorTranslation {
+  private readonly parts: TranslationPart[] = [];
+  constructor(private readonly root: EntityGroup) {
+    root.addEventListener('childadded', this.clear);
+    root.addEventListener('childremoved', this.clear);
+    root.addEventListener('removed', this.clear);
+  }
+
+  private index(node: THREE.Object3D): void {
+    const update = node.updateMatrixWorld, bind = localSkinBinds.get(node);
+    const kind = update === nativeWorld || update === updateActorWorld ? TranslationKind.Rigid :
+      update === frozenBoneWorld.get(node) ? TranslationKind.FrozenBone :
+      update === bind?.update ? TranslationKind.LocalSkin : TranslationKind.Custom;
+    const part = { node, update, kind, bind, end: 0 };
+    this.parts.push(part);
+    node.addEventListener('childadded', this.clear);
+    node.addEventListener('childremoved', this.clear);
+    for (const child of node.children) this.index(child);
+    part.end = this.parts.length;
+  }
+
+  private readonly clear = () => {
+    for (const { node } of this.parts) {
+      node.removeEventListener('childadded', this.clear);
+      node.removeEventListener('childremoved', this.clear);
+    }
+    this.parts.length = 0;
+    this.root.invalidateMatrix(); // Newly attached weapons need their full parent transform first.
+  };
+
+  apply(dx: number, dy: number, dz: number): void {
+    const parts = this.parts;
+    if (!parts.length) for (const child of this.root.children) this.index(child);
+    for (let i = 0; i < parts.length;) {
+      const part = parts[i++]!, node = part.node;
+      if (!node.matrixWorldAutoUpdate || node.matrixWorldNeedsUpdate || node.updateMatrixWorld !== part.update ||
+          part.kind === TranslationKind.Custom ||
+          part.kind === TranslationKind.FrozenBone && !node.visible ||
+          part.kind === TranslationKind.LocalSkin && (node as THREE.SkinnedMesh).bindMode !== THREE.AttachedBindMode) {
+        node.updateMatrixWorld(true);
+        i = part.end;
+        continue;
+      }
+      // inverse(T * skinWorld) * (T * modelWorld) cancels the root translation.
+      if (part.bind) part.bind.moved = true;
+      const world = node.matrixWorld.elements;
       world[12] += dx; world[13] += dy; world[14] += dz;
-      translateChildren(child, dx, dy, dz);
     }
   }
 }
@@ -111,6 +172,7 @@ function translateChildren(parent: THREE.Object3D, dx: number, dy: number, dz: n
 export class EntityGroup extends THREE.Group {
   private matrixDirty = true;
   private translationOnly = false;
+  private translation?: ActorTranslation;
   private staticBatchMatrices = false;
   matrixVersion = 0;
   poseVersion = 0;
@@ -188,7 +250,7 @@ export class EntityGroup extends THREE.Group {
       this.matrix.setPosition(x, y, z);
       this.matrixWorld.setPosition(x, y, z);
       this.matrixWorldNeedsUpdate = false;
-      translateChildren(this, dx, dy, dz);
+      (this.translation ??= new ActorTranslation(this)).apply(dx, dy, dz);
     } else super.updateMatrixWorld(true);
     this.matrixVersion++;
     this.matrixDirty = false;

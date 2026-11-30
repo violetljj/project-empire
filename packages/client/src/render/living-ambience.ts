@@ -5,6 +5,7 @@ import { isModelMesh } from '../assets/model-nodes.js';
 import { VfxSystem } from './vfx-system.js';
 import { isTreeResource, type Biome } from './cultural-scenery.js';
 import { hasAmbientParticles } from './sunlight-atmosphere.js';
+import { NeighborhoodProps } from './neighborhood-props.js';
 
 // The lifecycle still drives its fire and damage effects. Everyday hearths share the plume draw below.
 export class TownVfx extends VfxSystem {
@@ -502,6 +503,7 @@ export class LivingAmbience {
   private readonly towns = new Map<THREE.Group,Hearth>();
   private readonly birds: THREE.InstancedMesh;
   private readonly streets: TownStreets;
+  private readonly props: NeighborhoodProps;
   private smoke: THREE.InstancedMesh;
   private readonly roosts: THREE.Vector3[] = [];
   private readonly clock = { value: 0 };
@@ -513,6 +515,7 @@ export class LivingAmbience {
   private smokeFogVersion = -1;
 
   constructor(private readonly scene: THREE.Scene, private readonly map: MapDocument, private readonly terrain: TerrainRig, biome?: Biome) {
+    this.props = new NeighborhoodProps(scene,map,terrain);
     if (biome === 'japanese_sakura') this.petals = new SakuraPetals(scene,this.clock,terrain.fogTexture);
     const uniforms = { time: this.clock, vision: { value: terrain.fogTexture } };
     const birdInk = new THREE.ShaderMaterial({ uniforms, side: THREE.DoubleSide,
@@ -597,6 +600,7 @@ export class LivingAmbience {
 
   track(node: TownNode, def?: EntityDef): void {
     this.streets.track(node, def);
+    this.props.track(node,def);
     const id = node.entity.defId;
     if (id === 'sakura_tree') this.petals?.track(node);
     if (!hearths.has(id)) return;
@@ -628,6 +632,7 @@ export class LivingAmbience {
   }
   untrack(root: THREE.Group): void {
     this.streets.remove(root);
+    this.props.remove(root);
     if (this.towns.delete(root)) this.nextSmokeCheck = 0;
     this.petals?.remove(root);
   }
@@ -637,6 +642,7 @@ export class LivingAmbience {
     const ambient = hasAmbientParticles(this.scene);
     this.petals?.frame(fog,this.map.width,ambient);
     this.streets.frame(time,fog,frustum);
+    this.props.frame(fog);
     const shift = this.birds.geometry.getAttribute('groundShift'), ray = frustum.planes[5]!.normal;
     let birds = 0;
     for (let i = 0; ambient && i < 8 && this.roosts.length; i++) {
@@ -703,6 +709,7 @@ export class LivingAmbience {
   }
   dispose(): void {
     this.streets.dispose();
+    this.props.dispose();
     this.petals?.dispose();
     this.towns.clear();
     this.outlets.clear();
