@@ -39,6 +39,31 @@ impl fmt::Display for MapError {
 }
 impl std::error::Error for MapError {}
 
+/// Blackwood Pass uses the content pack's default size and the shared RMS rules.
+pub fn generate_blackwood_pass(
+    registry: &ContentRegistry,
+    seed: i64,
+    player_count: i32,
+) -> Result<MapDocument, MapError> {
+    let template = registry
+        .map_templates()
+        .iter()
+        .find(|template| template.id == "blackwood_pass")
+        .ok_or_else(|| {
+            MapError::Invalid("content registry has no blackwood_pass template".into())
+        })?;
+    generate_fair_map(
+        registry,
+        &MapGeneratorConfig {
+            template_id: template.id.clone(),
+            seed,
+            width: template.default_size_tiles,
+            height: template.default_size_tiles,
+            player_count,
+        },
+    )
+}
+
 pub fn generate_fair_map(
     registry: &ContentRegistry,
     config: &MapGeneratorConfig,

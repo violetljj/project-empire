@@ -5,9 +5,9 @@ use empire_sim::{
     engine::{Engine, MatchConfig},
 };
 
-use super::{HostRuntime, HostSettings, engine_runner::EngineRunner};
+use super::{BattlefieldMap, HostRuntime, HostSettings, engine_runner::EngineRunner};
 
-pub(super) fn spawn(settings: &HostSettings) -> Option<io::Result<HostRuntime>> {
+pub(super) fn spawn(settings: &HostSettings) -> Option<io::Result<(HostRuntime, BattlefieldMap)>> {
     match (
         env::var_os("EMPIRE_CONTENT_REGISTRY"),
         env::var_os("EMPIRE_MATCH_CONFIG"),
@@ -29,13 +29,22 @@ fn spawn_match(
     settings: &HostSettings,
     registry_path: &Path,
     config_path: &Path,
-) -> io::Result<HostRuntime> {
+) -> io::Result<(HostRuntime, BattlefieldMap)> {
     let registry = read_json(registry_path, ContentRegistry::from_json)?;
-    let mut config: MatchConfig = read_json(config_path, |bytes| serde_json::from_slice(bytes))?;
+    let config = read_json(config_path, |bytes| serde_json::from_slice(bytes))?;
+    spawn_engine(settings, registry, config)
+}
+
+pub(super) fn spawn_engine(
+    settings: &HostSettings,
+    registry: ContentRegistry,
+    mut config: MatchConfig,
+) -> io::Result<(HostRuntime, BattlefieldMap)> {
     // The live host publishes replay checkpoints and records incoming orders.
     config.retain_history = Some(true);
     let viewer = config.players.first().map_or(-1, |player| player.player_id);
     let engine = Engine::new(Arc::new(registry), config).map_err(io::Error::other)?;
+    let map = BattlefieldMap::from_opening(engine.world());
     let replay = engine.export_replay().map_err(io::Error::other)?;
     HostRuntime::spawn(
         EngineRunner::new(engine, viewer),
@@ -43,6 +52,7 @@ fn spawn_match(
         settings.speed,
         settings.paused,
     )
+    .map(|runtime| (runtime, map))
 }
 
 fn read_json<T>(path: &Path, parse: impl FnOnce(&[u8]) -> serde_json::Result<T>) -> io::Result<T> {
@@ -64,7 +74,7 @@ mod tests {
     #[ignore = "generate the match files with tools/sim-parity/engine-empty.mjs"]
     fn native_match_publishes_consecutive_ticks_on_the_host_clock() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/sim-parity/out");
-        let host = spawn_match(
+        let (host, map) = spawn_match(
             &HostSettings::default(),
             &fixtures.join("registry.json"),
             &fixtures.join("engine-config.json"),
@@ -85,6 +95,10 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(120));
         assert_eq!(sample.current.tick, sample.previous.tick + 1);
         assert!(!sample.current.entities.is_empty());
+        assert!(Arc::ptr_eq(
+            &map.document,
+            sample.current.native_map.as_ref().expect("current terrain")
+        ));
         assert!(Arc::ptr_eq(
             sample
                 .previous

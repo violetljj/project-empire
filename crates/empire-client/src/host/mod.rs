@@ -1,5 +1,7 @@
 //! Owns the session thread and the native view exchange.
 
+pub mod battlefield;
+mod blackwood;
 mod clock;
 mod engine_runner;
 mod fake;
@@ -14,6 +16,7 @@ mod tests;
 
 use bevy::prelude::*;
 
+pub use battlefield::BattlefieldMap;
 pub use clock::SimSpeed;
 pub use runtime::HostRuntime;
 
@@ -51,9 +54,21 @@ fn start_session(
     if runtime.is_some() {
         return;
     }
-    match match_files::spawn(&settings).unwrap_or_else(|| spawn_fake(&settings)) {
-        Ok(runtime) => {
+    let session = match_files::spawn(&settings)
+        .map(|session| session.map(|(runtime, map)| (runtime, Some(map))))
+        .unwrap_or_else(|| {
+            if std::env::var_os("EMPIRE_FAKE_UNITS").is_some() {
+                spawn_fake(&settings).map(|runtime| (runtime, None))
+            } else {
+                blackwood::spawn(&settings).map(|(runtime, map)| (runtime, Some(map)))
+            }
+        });
+    match session {
+        Ok((runtime, map)) => {
             commands.insert_resource(runtime);
+            if let Some(map) = map {
+                commands.insert_resource(map);
+            }
         }
         Err(error) => error!("Unable to start the simulation thread: {error}"),
     }
