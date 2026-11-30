@@ -2587,6 +2587,8 @@ name = "empire-client"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "empire-contracts",
+ "serde_json",
 ]
 
 [[package]]
