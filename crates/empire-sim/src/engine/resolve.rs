@@ -3,6 +3,9 @@ use empire_contracts::generated::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+mod number;
+use number::numeric_scaled;
+
 fn strings(value: &Value) -> impl Iterator<Item = &str> {
     value
         .as_array()
@@ -17,20 +20,6 @@ fn rank(age: &str) -> i32 {
         "imperial" => 3,
         _ => 0,
     }
-}
-fn numeric_scaled(cur: i32, m: &Value, scale: i64) -> Option<i32> {
-    // Content stores human-authored decimal multipliers. Evaluate them as a rational.
-    let number = m["value"].as_number()?.to_string();
-    let (whole, frac) = number.split_once('.').unwrap_or((&number, ""));
-    let denominator = 10_i64.checked_pow(frac.len() as u32)?;
-    let numerator = format!("{whole}{frac}").parse::<i64>().ok()?;
-    let next = match m["op"].as_str()? {
-        "mul" => i64::from(cur) * numerator,
-        "set" => numerator * scale,
-        "add" => i64::from(cur) * denominator + numerator * scale,
-        _ => return None,
-    };
-    i32::try_from((next * 2 + denominator).div_euclid(2 * denominator)).ok()
 }
 fn apply(
     d: &mut EntityDef,
