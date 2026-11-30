@@ -1,0 +1,17 @@
+[package]
+name = "empire-net"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Desktop peer for Project Empire's deterministic lockstep relay"
+
+[dependencies]
+empire-contracts = { path = "../empire-contracts" }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["net", "time"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

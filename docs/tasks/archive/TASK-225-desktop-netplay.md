@@ -1,6 +1,6 @@
 # TASK-225 · 桌面版联机：帧同步客户端
 
-状态：待派发，可立即开工。负责人：Codex。依据：[ARCHITECTURE §2.3、§3.2](../ARCHITECTURE.md)。
+状态：待派发，可立即开工。负责人：Codex。依据：[ARCHITECTURE §2.3、§3.2](../../ARCHITECTURE.md)。
 
 ## 目标
 
@@ -23,3 +23,10 @@
 
 - 上面的测试全部通过；`cargo clippy --workspace -- -D warnings` 通过。
 - 按工单格式提交并推送。
+
+## 实测
+
+- 8 个无头客户端连接现有中继，600.126 秒各收到 3,704 个回合，推进到 tick 11,112，回声哈希一致为 `06de0cf4`。零分叉、掉线、超时，最慢回合间隔 421 ms，负载下平均 18.52 TPS。
+- 4 客户端每方向 200 ± 100 ms 变化延迟，分别注入一次丢回合与一次断开连接。两次均按现有协议触发 AI 接管，重连补回最多 47 tick 后取回席位。其余端持续推进，tick 480 四端哈希 `e8d3ae1f`。
+- Chrome 的现有 `LockstepClient` 与 Rust 同房，两端各收到两个席位的指令，tick 90 的回声哈希一致为 `5c592583`。另测两端固定 3 tick 回合，并覆盖现有中继的自适应回合。
+- 保留中继已使用的 `systemCommandCount`、`waitForOpening`、`match_opening_ready`、`match_finished` 兼容字段或消息。正式 Rust 引擎的混合对局在 TASK-235 做模拟一致性验收。

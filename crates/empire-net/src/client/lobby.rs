@@ -1,0 +1,106 @@
+use empire_contracts::generated::{
+    ClientNetMessage, LOCKSTEP_PROTOCOL_VERSION, NetRoomConfigPatch, NetRoomState,
+};
+use tokio::time::Instant;
+
+use super::{LockstepClient, ReconnectCredential};
+use crate::NetError;
+
+impl LockstepClient {
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+    pub fn your_seat(&self) -> Option<i32> {
+        self.your_seat
+    }
+    pub fn room(&self) -> Option<&NetRoomState> {
+        self.room.as_ref()
+    }
+    pub fn credential(&self) -> Option<&ReconnectCredential> {
+        self.credential.as_ref()
+    }
+    pub fn last_rtt_ms(&self) -> Option<u32> {
+        self.last_rtt_ms
+    }
+
+    pub async fn create_room(
+        &mut self,
+        player_name: String,
+        seat_count: i32,
+        config: Option<NetRoomConfigPatch>,
+    ) -> Result<(), NetError> {
+        self.send(&ClientNetMessage::CreateRoom {
+            player_name,
+            seat_count,
+            config,
+            protocol_version: Some(LOCKSTEP_PROTOCOL_VERSION.into()),
+            simulation_build: Some(self.simulation_build.clone()),
+        })
+        .await
+    }
+
+    pub async fn join_room(
+        &mut self,
+        room_code: String,
+        player_name: String,
+    ) -> Result<(), NetError> {
+        self.send(&ClientNetMessage::JoinRoom {
+            room_code,
+            player_name,
+            protocol_version: Some(LOCKSTEP_PROTOCOL_VERSION.into()),
+            simulation_build: Some(self.simulation_build.clone()),
+        })
+        .await
+    }
+
+    /// Restore a previously saved seat on a fresh connection. The next pumps
+    /// replay the authoritative history before live ticks resume.
+    pub async fn reclaim(&mut self, credential: ReconnectCredential) -> Result<(), NetError> {
+        let request = ClientNetMessage::ReconnectRoom {
+            room_code: credential.room_code.clone(),
+            reconnect_token: credential.token.clone(),
+            protocol_version: Some(LOCKSTEP_PROTOCOL_VERSION.into()),
+            simulation_build: Some(self.simulation_build.clone()),
+        };
+        self.relay()?.begin_reconnect(&request).await?;
+        self.credential = Some(credential);
+        self.restore_deadline = Some(Instant::now() + self.timeouts.io);
+        Ok(())
+    }
+
+    pub async fn set_ready(&mut self, ready: bool) -> Result<(), NetError> {
+        let seat_index = self
+            .your_seat
+            .ok_or(NetError::InvalidInput("join a room first"))?;
+        self.send(&ClientNetMessage::UpdateSeat {
+            seat_index,
+            ready: Some(ready),
+            civ_id: None,
+            team: None,
+            occupant: None,
+            ai_difficulty: None,
+        })
+        .await
+    }
+
+    pub async fn send_control(&mut self, message: &ClientNetMessage) -> Result<(), NetError> {
+        if matches!(
+            message,
+            ClientNetMessage::CreateRoom { .. }
+                | ClientNetMessage::JoinRoom { .. }
+                | ClientNetMessage::ReconnectRoom { .. }
+                | ClientNetMessage::TurnCommands { .. }
+                | ClientNetMessage::HashReport { .. }
+                | ClientNetMessage::Ping { .. }
+        ) {
+            return Err(NetError::InvalidInput(
+                "use the corresponding lockstep client method",
+            ));
+        }
+        self.send(message).await?;
+        if matches!(message, ClientNetMessage::LeaveRoom) {
+            self.clear_room();
+        }
+        Ok(())
+    }
+}
