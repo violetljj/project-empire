@@ -98,6 +98,11 @@ pub fn order_monk(world: &mut World, monk_id: u32, target_id: u32, kind: OrderKi
     if !active(monk) || !active(target) || !matches!(kind, OrderKind::Gather | OrderKind::Attack) {
         return false;
     }
+    if kind == OrderKind::Attack
+        && !super::orders::target_allowed(world, monk.owner_id, target)
+    {
+        return false;
+    }
     let def = world.get_def_for_entity(monk);
     if !healer(def) {
         return false;

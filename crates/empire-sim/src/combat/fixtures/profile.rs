@@ -231,8 +231,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::from_slice(&fs::read(path.join(format!("combat-{mode}.json")))?)?;
     let mut engine = Engine::new(registry, trace.config)?;
     let mut combat = CombatSystem::default();
-    let with_commands = matches!(mode.as_str(), "siege" | "monks");
-    if mode == "siege" {
+    let with_commands = matches!(mode.as_str(), "siege" | "monks" | "orders");
+    if matches!(mode.as_str(), "siege" | "orders") {
         add_full_systems(&mut engine);
     } else if mode == "monks" {
         engine.add_system(RelicPhase);

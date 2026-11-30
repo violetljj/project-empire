@@ -44,7 +44,7 @@ impl TickSystem for CombatSystem {
             }
             return true;
         }
-        super::depth::command(world, command)
+        super::orders::handle(world, command) || super::depth::command(world, command)
     }
 }
 
