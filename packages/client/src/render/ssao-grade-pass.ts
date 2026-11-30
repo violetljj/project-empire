@@ -161,7 +161,8 @@ const gradeShader = /* glsl */ `${surface}
     float haze = .15 * smoothstep(2., 26., -p.z - focusDepth);
     // Morning mist settles in valleys, fords and river beds below the open plain.
     float worldY = (viewToWorld * vec4(p, 1.)).y;
-    haze = max(haze, .13 * (1. - smoothstep(.05, .70, worldY)));
+    // Kept light so river channels stay deep and clear rather than milky.
+    haze = max(haze, .055 * (1. - smoothstep(.05, .70, worldY)));
     vec3 scatter = mix(vec3(.30,.40,.55), vec3(1.02,.88,.68), smoothstep(.22,.78,tone));
     graded = mix(graded, scatter * (.30 + .70*luma), haze);
     #ifdef CONTACT

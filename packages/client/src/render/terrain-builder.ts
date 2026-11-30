@@ -445,7 +445,9 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
               float phase = dot(vGround, vec2(12.6,-5.1)) + 1.7*relief.z + 1.15*sin(vGround.y*.79);
               float crest = .5 + .5*sin(phase);
               float dune = crest * crest;
-              float rippleDepth = .025*vCover.z*(1. - smoothstep(.12,.32,pixelSpan*2.2));
+              // Wind ripples belong to dry sand only. Under a river they read through the
+              // water as regular white contour lines, so wet and submerged beds stay smooth.
+              float rippleDepth = .025*vCover.z*(1.-damp)*(1. - smoothstep(.12,.32,pixelSpan*2.2));
               gradient += rippleDepth * (acrossX*dFdx(dune) + acrossY*dFdy(dune));
               diffuseColor.rgb *= mix(vec3(1.), vec3(1.12,1.015,.85), vCover.z);
             #endif
