@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 勇士 · militia, three ranks. -->
+  <mask id="k2"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3zM3 12.5L8.5 8L14 12.5L14 15.3L8.5 10.8L3 15.3zM3 17.5L8.5 13L14 17.5L14 20.3L8.5 15.8L3 20.3z"/></g></mask><g mask="url(#k2)"><path d="M12.5 15.5C12.5 9.5 15.5 5.5 19 4.5c3.5 1 6.5 5 6.5 11z"/>
+  <path d="M13.5 17.5h11c-.3 3.8-2.6 6-5.5 6s-5.2-2.2-5.5-6z"/>
+  <path d="M18 15h2v6h-2z"/>
+  <path d="M4 43c0-10.4 6.6-17.5 15-17.5S34 32.6 34 43z"/>
+  <path d="M35.5 29V8.5L37 4.5l1.5 4V29zM31.5 29h11v2.5h-11zM36 31.5h2v6h-2z"/><circle cx="37" cy="39.5" r="2.25"/>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3zM3 12.5L8.5 8L14 12.5L14 15.3L8.5 10.8L3 15.3zM3 17.5L8.5 13L14 17.5L14 20.3L8.5 15.8L3 20.3z"/>
+</svg>

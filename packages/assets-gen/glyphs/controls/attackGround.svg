@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 攻击地面 · a broad arrow driving down into cracked ground (second tone). -->
+  <path d="M20.5 4h7v17h-7zM12 19L36 19L24 33z"/><mask id="k0"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path d="M24 35v9M14 36l-3 7M34 36l3 7" fill="none" stroke-width="2"/></g></mask><g mask="url(#k0)"><path fill-opacity="0.58" d="M3 36h42v7h-42z"/></g>
+</svg>

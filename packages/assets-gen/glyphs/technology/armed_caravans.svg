@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 武装商队 · the trade cart with a sword at its side. -->
+  <mask id="k46"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M7.5 3L9 6L9 18L12 18L12 20L9 20L9 23L6 23L6 20L3 20L3 18L6 18L6 6z"/></g></mask><g mask="url(#k46)"><rect x="13" y="9" width="12" height="11" rx="3"/><rect x="27" y="7" width="14" height="13" rx="3"/>
+  <path d="M10 22h34v4H10zM3 27.5 10 22.5v3.2L3 30.5z"/>
+  <path fill-rule="evenodd" d="M27 27.5a7.75 7.75 0 1 1 0 15.5 7.75 7.75 0 0 1 0-15.5zm0 2.5a5.25 5.25 0 1 0 0 10.5 5.25 5.25 0 0 0 0-10.5z"/><g transform="translate(27 35.25)"><path d="M-1 -6.25h2v12.5h-2z" transform="rotate(0)"/><path d="M-1 -6.25h2v12.5h-2z" transform="rotate(60)"/><path d="M-1 -6.25h2v12.5h-2z" transform="rotate(-60)"/><circle r="2"/></g>
+</g><path d="M7.5 3L9 6L9 18L12 18L12 20L9 20L9 23L6 23L6 20L3 20L3 18L6 18L6 6z"/>
+</svg>

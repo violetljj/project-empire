@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 商队账簿 · an open ledger with a coin resting on it. -->
+  <mask id="k3"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M24 31a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z"/></g></mask><g mask="url(#k3)"><path d="M23 11C17 7.5 10 7 4 8v28c6-1 13-.5 19 3z"/><path fill-opacity="0.58" d="M25 11c6-3.5 13-4 19-3v28c-6-1-13-.5-19 3z"/></g><path fill-rule="evenodd" d="M24.5 31a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0 -17 0zM27 31a6 6 0 1 0 12 0a6 6 0 1 0 -12 0z"/><path d="M29.5 31a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0z"/>
+</svg>

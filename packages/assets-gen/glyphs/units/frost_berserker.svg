@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 冰原狂战士 · bust in a horned helm with a long beard over the chest, and a bearded war axe at right. -->
+  <path d="M13 15.5C13 10 15.7 7 19 7s6 3 6 8.5zM14 13.5C10 12.5 7.5 9 8 3.5c1.5 3.5 3.5 5.5 6.5 6.5zM24 13.5c4-1 6.5-4.5 6-10-1.5 3.5-3.5 5.5-6.5 6.5z"/><path d="M13.5 17.5h11c-.3 3.8-2.6 6-5.5 6s-5.2-2.2-5.5-6zM14 20.5q.5 4.5 5 7.5 4.5-3 5-7.5z"/><mask id="k4"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M14 20.5q.5 4.5 5 7.5 4.5-3 5-7.5z"/></g></mask><g mask="url(#k4)"><path d="M4 43c0-10.4 6.6-17.5 15-17.5S34 32.6 34 43z"/></g><path d="M36.5 5h2.5v38h-2.5zM39 7q7 1.5 6 9.5-.6 4.4-6 8z"/>
+</svg>

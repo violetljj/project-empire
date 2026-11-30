@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 军营帐 · a ridge tent with its door flap open and a pennant on the pole; a second tent behind in the second tone. -->
+  <mask id="k5"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 43L20 9L37 43z"/></g></mask><g mask="url(#k5)"><path fill-opacity="0.58" d="M25 43L35 21L45 43z"/></g><path fill-rule="evenodd" d="M3 43L20 9L37 43zM15 43L20 28L25 43z"/><path d="M19 3h2v7h-2zM21 3.5L28 6L21 8.5z"/>
+</svg>

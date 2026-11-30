@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 骑士比武 · a tilting lance crossed over a heater shield. -->
+  <mask id="k38"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="7" fill="none" d="M8 42 42 6"/></g></mask><g mask="url(#k38)"><path d="M17 12H5v12c0 8 5 13 12 17 7-4 12-9 12-17V12z"/></g><g transform="rotate(43 24 24)"><path d="M24 2L27.5 32L20.5 32zM22.25 32h3.5v11h-3.5z"/></g>
+</svg>

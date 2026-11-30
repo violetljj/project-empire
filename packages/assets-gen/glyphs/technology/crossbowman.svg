@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 弩手 · crossbowman, one rank. -->
+  <mask id="k5"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/></g></mask><g mask="url(#k5)"><path d="M12 16.5C12 10 15 6.5 19 6.5s7 3.5 7 10l1.5 1.5h-17z"/><path d="M13.5 20h11c-.3 3.8-2.6 6-5.5 6s-5.2-2.2-5.5-6z"/><path d="M4 43c0-10.4 6.6-17.5 15-17.5S34 32.6 34 43z"/><path d="M37 9h2.5v33h-2.5zM30.5 14Q38.25 8 46 14l-.6 2.2Q38.25 10.5 31.1 16.2z"/><path fill-opacity="0.58" d="M31 16h14.5v2h-14.5z"/>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/>
+</svg>

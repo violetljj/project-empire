@@ -1,4 +1,4 @@
-# 《代号：帝国 (Project Empire)》已归档工单总索引（TASK-001 – TASK-212）
+# 《代号：帝国 (Project Empire)》已归档工单总索引（TASK-001 – TASK-212、TASK-214）
 
 > 全部历史工单正文位于 [docs/tasks/archive/](./tasks/archive/)；实时里程碑进度与活跃工单请返回 [docs/PROJECT_BOARD.md](./PROJECT_BOARD.md)。
 
@@ -216,3 +216,4 @@
 | [TASK-210](./tasks/archive/TASK-210.md) | M24 数据平衡/标签漏洞修复、海事与宗教国策学说扩编、全 16 图 RMS 认证 | Codex 3 | ✅ |
 | [TASK-211](./tasks/archive/TASK-211.md) | M24 联机安全与终局/重连加固、存档/录像兼容与防丢失、Web Audio 复音池与桌面打包 | Codex 4 | ✅ |
 | [TASK-212](./tasks/archive/TASK-212.md) | M24 非西欧 11 座文化建筑（2D 三视图→Blender 5.3）、火药进化、巨石迷雾与 WebGL 清理 | Codex 5 | ✅ |
+| [TASK-214](./tasks/archive/TASK-214.md) | HUD 图标重绘：五套 372 个 Glyph v2 实心剪影（建筑 / 单位 / 控件 / 身份 / 科技）与审片导出工具 | 主代理 | ✅ |

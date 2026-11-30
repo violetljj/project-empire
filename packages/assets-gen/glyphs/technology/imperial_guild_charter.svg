@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 帝国行会特许 · a scroll stamped with a square chop seal. -->
+  <mask id="k7"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M21 21h16v16h-16z"/><path d="M14 17h15" fill="none" stroke-width="2.5"/></g></mask><g mask="url(#k7)"><path d="M9 5h26a4 4 0 0 1 0 8h-2v22a4 4 0 0 1 4 4 4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V13a4 4 0 0 1 0-8z"/></g><path fill-rule="evenodd" d="M22 22h14v14h-14zM25.5 25.5h7v7h-7z"/>
+</svg>

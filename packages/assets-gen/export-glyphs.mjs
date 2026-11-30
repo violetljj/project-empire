@@ -8,7 +8,7 @@ const sources = new URL('./glyphs/', import.meta.url);
 const assets = new URL('../client/public/assets/', import.meta.url);
 const jobs = [];
 
-for (const set of ['buildings', 'units', 'controls']) {
+for (const set of ['buildings', 'units', 'controls', 'identity', 'technology']) {
   const directory = new URL(set + '/', sources);
   const files = await readdir(directory).catch(error => {
     if (error.code === 'ENOENT') return [];

@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 罗盘 · a compass rose in a ring, the north point in full ink, the others in the second tone. -->
+  <path fill-rule="evenodd" d="M3 24a21 21 0 1 0 42 0a21 21 0 1 0 -42 0zM5.5 24a18.5 18.5 0 1 0 37 0a18.5 18.5 0 1 0 -37 0z"/><path d="M24 7L28 24L20 24z"/><path fill-opacity="0.58" d="M24 41L28 24L20 24zM7 24L24 20L24 28zM41 24L24 20L24 28z"/>
+</svg>

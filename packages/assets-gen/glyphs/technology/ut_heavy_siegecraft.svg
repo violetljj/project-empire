@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 重型攻城术 · trebuchet, one rank. -->
+  <mask id="k16"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/></g></mask><g mask="url(#k16)"><path d="M21 13.5L23.5 13.5L16 41L13 41zM21 13.5L23.5 13.5L31.5 41L28.5 41z"/><path d="M6 40h34v3h-34z"/><path d="M8 19.5L42.5 4L43.5 6.3L9 21.8z"/><path d="M8 21h2v3h-2zM4 24h10v9h-10z"/><path d="M42 6h2v9h-2zM40.75 17a2.25 2.25 0 1 0 4.5 0a2.25 2.25 0 1 0 -4.5 0z"/>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/>
+</svg>

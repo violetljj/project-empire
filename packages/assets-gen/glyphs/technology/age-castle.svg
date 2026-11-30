@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 城堡时代 · the twin-towered castle. -->
+  <path fill-rule="evenodd" fill-opacity=".58" d="M17.6 17h2.6v3h2.5v-3h2.6v3h2.5v-3h2.6v26H17.6zm2.6 26v-7.4a3.8 3.8 0 0 1 7.6 0V43z"/>
+  <path fill-rule="evenodd" d="M4 10h2.8v3h1.8v-3h2.8v3h1.8v-3H16v33H4zm4.6 12v6.4h2.8V22z"/>
+  <path fill-rule="evenodd" d="M32 10h2.8v3h1.8v-3h2.8v3h1.8v-3H44v33H32zm4.6 12v6.4h2.8V22z"/>
+
+</svg>

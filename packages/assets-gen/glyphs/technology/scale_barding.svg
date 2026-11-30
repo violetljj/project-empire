@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 鳞甲马铠 · a horse head with scalloped scale rows on the neck. -->
+  <g transform="translate(3 0)"><mask id="k36"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><circle cx="28" cy="16.5" r="1.6" stroke="none"/><path d="M21 14c-3 6-4 16-4 29" fill="none" stroke-width="2"/><path d="M12 25.5q2.5 2.5 5 0t5 0 5 0M11.5 31.5q2.5 2.5 5 0t5 0 5 0 5 0M11.5 37.5q2.5 2.5 5 0t5 0 5 0 5 0" fill="none" stroke-width="2"/></g></mask><g mask="url(#k36)"><path d="M12 43C12 30 14 19 19 12l1.5-7 3 5.5c3.5 1 7 2.3 9.5 4.5l8 8.5c1.5 1.5 1.5 5-1 6.5h-5c-1 0-1.5-.5-2-1.2-2 1.7-4.5 2.2-6.5 2.2 0 4.5 1 8.5 2.5 12z"/></g></g>
+</svg>

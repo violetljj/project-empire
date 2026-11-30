@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 高炉 · a domed furnace with a flame in its arch and a chimney. -->
+  <path d="M30 4h6v14h-6z"/><path fill-rule="evenodd" d="M6 43V26a18 16 0 0 1 36 0v17zM18 43V35a6 6 0 0 1 12 0V43z"/><path d="M24 43c-3.2-2.4-3.6-6.4-1.2-10.4c.3 2.4 1.28 3.6 2.4 4c0.24-1.6 0.96-2.8 2.08-3.6c1.2 3.6 1.28 7.6-3.28 10z"/>
+</svg>

@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 分兵 · one stem forking into two arrowheads. -->
+  <path d="M24 44V27M24 28 12 15M24 28 36 15" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="miter"/><path d="M5 7L17 8.5L8.5 17zM43 7L31 8.5L39.5 17z"/>
+</svg>

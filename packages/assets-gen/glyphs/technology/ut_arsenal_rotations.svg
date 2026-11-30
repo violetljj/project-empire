@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 军械轮换 · arsenal, one rank. -->
+  <mask id="k30"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/></g></mask><g mask="url(#k30)"><path d="M3 14h2.8v3.6h-2.8zM8.44 14h2.8v3.6h-2.8zM13.88 14h2.8v3.6h-2.8zM19.32 14h2.8v3.6h-2.8zM24.76 14h2.8v3.6h-2.8zM30.2 14h2.8v3.6h-2.8z"/><path fill-rule="evenodd" d="M3 17.5h30v25.5h-30zM13.5 43V34.5a4.5 4.5 0 0 1 9 0V43zM6 21h5v5h-5zM25 21h5v5h-5z"/><path d="M35.25 40.25a2.75 2.75 0 1 0 5.5 0a2.75 2.75 0 1 0 -5.5 0zM40.5 40.25a2.75 2.75 0 1 0 5.5 0a2.75 2.75 0 1 0 -5.5 0zM37.85 35.5a2.75 2.75 0 1 0 5.5 0a2.75 2.75 0 1 0 -5.5 0z"/>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/>
+</svg>

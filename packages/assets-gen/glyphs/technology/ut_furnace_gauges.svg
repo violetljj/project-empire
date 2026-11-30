@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 熔炉仪表 · a furnace arch with a gauge dial on its crown. -->
+  <path fill-rule="evenodd" d="M6 43V30a18 14 0 0 1 36 0v13zM19 43V38a5 5 0 0 1 10 0V43z"/><path d="M24 43c-2.4-1.8-2.7-4.8-0.9-7.8c.3 1.8 0.96 2.7 1.8 3c0.18-1.2 0.72-2.1 1.56-2.7c0.9 2.7 0.96 5.7-2.46 7.5z"/><mask id="k40"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path d="M24 13l5-4.5" fill="none" stroke-width="2"/><path d="M22.2 13a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0z"/></g></mask><g mask="url(#k40)"><path d="M15 13a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z"/></g><path d="M22.75 21h2.5v3h-2.5z"/>
+</svg>

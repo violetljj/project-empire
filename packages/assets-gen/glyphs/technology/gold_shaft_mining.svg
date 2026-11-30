@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 深层金矿 · the mine mouth with a gold ingot before it. -->
+  <mask id="k43"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M32 43l2.5-7h8l2.5 7z"/></g></mask><g mask="url(#k43)"><path fill-rule="evenodd" d="M3 43 9 28l8-8 10-3 9 6 9 20zm13-18v18h16V25z"/>
+  <path d="M18 27h12v2.5H18zM18 31.5h2.5V43H18zM27.5 31.5H30V43h-2.5z"/>
+</g><path d="M32 43l2.5-7h8l2.5 7z"/>
+</svg>

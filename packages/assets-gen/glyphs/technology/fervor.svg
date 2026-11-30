@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 热忱 · monk, one rank. -->
+  <mask id="k10"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/></g></mask><g mask="url(#k10)"><defs><mask id="u14u"><rect width="48" height="48" fill="#fff"/><path d="M12 26.5c2 5 4.6 7.5 7 7.5s5-2.5 7-7.5" fill="none" stroke="#000" stroke-width="2"/></mask></defs>
+  <circle cx="19" cy="16.5" r="5.5"/>
+  <g mask="url(#u14u)"><path d="M4 43c0-10.4 6.6-17.5 15-17.5S34 32.6 34 43z"/></g>
+  <path d="M36 4h2.5v39H36zM32 8.5h10.5V11H32z"/>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/>
+</svg>

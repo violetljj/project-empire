@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- 棱堡炮位 · bastion, one rank. -->
+  <mask id="k27"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path stroke-width="4" d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/></g></mask><g mask="url(#k27)"><path d="M8 15.5h2.8v3.6h-2.8zM12.87 15.5h2.8v3.6h-2.8zM17.73 15.5h2.8v3.6h-2.8zM22.6 15.5h2.8v3.6h-2.8zM27.47 15.5h2.8v3.6h-2.8zM32.33 15.5h2.8v3.6h-2.8zM37.2 15.5h2.8v3.6h-2.8z"/><mask id="u31k3"><rect width="48" height="48" fill="#fff"/><g fill="#000" stroke="#000"><path d="M4 24h40" fill="none" stroke-width="2"/></g></mask><g mask="url(#u31k3)"><path fill-rule="evenodd" d="M5 43L8 19L40 19L43 43zM13.75 30a1.75 1.75 0 1 0 3.5 0a1.75 1.75 0 1 0 -3.5 0zM30.75 30a1.75 1.75 0 1 0 3.5 0a1.75 1.75 0 1 0 -3.5 0zM20.5 43V37.5a3.5 3.5 0 0 1 7 0V43z"/></g>
+</g><path d="M3 7.5L8.5 3L14 7.5L14 10.3L8.5 5.8L3 10.3z"/>
+</svg>
