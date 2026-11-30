@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { core, history, persist, repo, revision, sources } from './blackwood-source.mjs';
+import { observeLiveWorld } from './worker-probe.mjs';
 
 const packages = join(history, 'reference-source/packages');
 const client = join(packages, 'client');
@@ -34,5 +35,27 @@ await build({ root: client, publicDir: false, configFile: false, logLevel: 'warn
     src = hook(src, '    requestAnimationFrame(loop);', '    globalThis.empireProbe?.after(now);\n    requestAnimationFrame(loop);');
     return { code: probe + '\n' + src, map: null };
   } }],
-  worker: { format: 'es' }, build: { outDir: join(history, 'old-game'), emptyOutDir: false,
+  worker: { format: 'es', plugins: () => [{ name: 'observe-live-worker', enforce: 'pre', transform(src,id) {
+    if (!id.replaceAll('\\', '/').endsWith('/client/src/worker/sim.worker.ts')) return;
+    const receive = 'function receive(msg: ClientToWorkerMsg): void {';
+    const observe = `let benchReadLive;
+      ${observeLiveWorld.toString()}
+      ${receive}
+      if (msg.type === 'bench_begin_live') {
+        if (!engine || benchReadLive) throw Error('Invalid benchmark simulation state');
+        benchReadLive = observeLiveWorld(engine, tick => {
+          if (msg.startClock && tick === msg.endTick) speedMultiplier = 0;
+        });
+        if (msg.startClock) {
+          receive({type:'set_speed',speed:1});
+          startLoop();
+        }
+        return;
+      }
+      if (msg.type === 'bench_read_live') {
+        self.postMessage({type:'bench_live_stats', stats:benchReadLive()});
+        return;
+      }`;
+    return { code:hook(src,receive,observe), map:null };
+  } }] }, build: { outDir: join(history, 'old-game'), emptyOutDir: false,
     copyPublicDir: false, target: 'es2022', chunkSizeWarningLimit: 4800 } });

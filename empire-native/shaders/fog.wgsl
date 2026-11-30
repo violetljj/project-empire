@@ -15,6 +15,7 @@ fn fog_noise(p: vec2<f32>) -> f32 {
                mix(fog_hash(i + vec2f(0., 1.)), fog_hash(i + 1.), f.x), f.y);
 }
 fn fog_phase(seconds: f32) -> f32 {
+    if globals.sunlight.w > 0.5 { return 0.; }
     return clamp(seconds * 5., 0., f32(u32(globals.sun_dir.w) - 1u));
 }
 fn fog_cell(p: vec2<f32>, layer: i32) -> vec4<f32> {

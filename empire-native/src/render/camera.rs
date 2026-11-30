@@ -81,7 +81,7 @@ pub fn frame(
     let sun = Mat4::orthographic_rh(-36., 36., -27., 27., 0.5, 125.)
         * Mat4::look_at_rh(sun_target + sun_offset, sun_target, Vec3::Y);
     let ring = scene.selected_ground_ring.as_ref();
-    let globals = Globals {
+    let mut globals = Globals {
         view_proj: vp.to_cols_array_2d(),
         sun_proj: sun.to_cols_array_2d(),
         view_dir: eye_offset
@@ -116,5 +116,6 @@ pub fn frame(
         ring_ink: ring.map_or([0.; 4], |r| r.ink),
         ring_influence: ring.map_or([0.; 4], |r| r.influence),
     };
+    globals.sunlight[3] = f32::from(scene.is_live());
     (globals, Frustum::new(vp), Frustum::new(sun))
 }

@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -13,6 +17,7 @@ use winit::{
 
 use crate::{
     benchmark::{Action, Benchmark},
+    live::LiveGame,
     renderer::Renderer,
     scene::Scene,
     Options,
@@ -23,6 +28,8 @@ struct ReplayWindow {
     renderer: Renderer,
     duration: f32,
     benchmark: Option<Benchmark>,
+    live: Option<LiveGame>,
+    sim_elapsed: Duration,
     film: Option<(PathBuf, u32)>,
     meta: Value,
     clock: Instant,
@@ -72,8 +79,13 @@ impl App {
         }
         let window = Arc::new(events.create_window(attrs)?);
         let scene_dir = self.options.scene_dir()?;
-        let scene = Scene::load(&scene_dir)
-            .with_context(|| format!("open replay at {}", scene_dir.display()))?;
+        let runtime_dir = self.options.live_runtime()?;
+        let scene = if runtime_dir.is_some() {
+            Scene::load_live(&scene_dir)
+        } else {
+            Scene::load(&scene_dir)
+        }
+        .with_context(|| format!("open replay at {}", scene_dir.display()))?;
         let duration = scene.duration;
         let ortho_height = scene.camera_height;
         if !duration.is_finite() || duration <= 0.0 {
@@ -90,13 +102,35 @@ impl App {
             "cameraPoses": {"start":scene.camera_target(0.0),"turn":scene.camera_target(duration*0.5),
                 "offset":scene.camera_offset,"orthoHeight":scene.camera_height},
         });
-        let renderer = pollster::block_on(Renderer::new(
+        let mut renderer = pollster::block_on(Renderer::new(
             window.clone(),
             scene,
             self.options.backend.flags(),
             !self.options.no_vsync,
         ))
         .map_err(|e| anyhow!("{e}"))?;
+        let live = runtime_dir
+            .as_deref()
+            .map(|dir| {
+                LiveGame::open(
+                    dir,
+                    self.options.start_tick,
+                    self.options.benchmark.is_some(),
+                    duration,
+                )
+            })
+            .transpose()?;
+        if let Some(game) = &live {
+            game.show_origin(&mut renderer)?;
+            let origin = game.origin();
+            meta["tick"] = origin["startTick"].clone();
+            meta["stateHash"] = origin["startHash"].clone();
+            meta["scope"] = json!("native renderer, historical full-map 20 TPS simulation and decision-making AI on an independent bundled V8 worker");
+            if self.options.film.is_some() {
+                meta["simulation"] = origin;
+                meta["indices"] = json!([]);
+            }
+        }
         meta["adapter"] = json!(renderer.adapter.name);
         meta["backend"] = json!(format!("{:?}", renderer.adapter.backend));
         meta["surfaceFormat"] = json!(format!("{:?}", renderer.surface_format));
@@ -137,6 +171,8 @@ impl App {
         Ok(ReplayWindow {
             window,
             renderer,
+            live,
+            sim_elapsed: Duration::ZERO,
             duration,
             benchmark: bench,
             film: self.options.film.clone().map(|p| (p, 0)),
@@ -183,6 +219,17 @@ impl ReplayWindow {
                 )?;
                 return Ok(true);
             }
+            if let Some(game) = &mut self.live {
+                game.step_to(
+                    &mut self.renderer,
+                    game.start_tick() + (*index * 20 / 12),
+                    true,
+                )?;
+                self.meta["indices"]
+                    .as_array_mut()
+                    .expect("film frame index")
+                    .push(json!({"index":*index,"tick":game.tick,"hash":game.state_hash()}));
+            }
             let frame = self
                 .renderer
                 .draw(phase, [0.0; 2], 1.0, true)
@@ -209,6 +256,13 @@ impl ReplayWindow {
             let action = bench.action(now, self.duration);
             match action {
                 Action::Warm(s) | Action::Measure(s) => {
+                    if matches!(action, Action::Measure(_)) {
+                        if let Some(game) = &mut self.live {
+                            let elapsed = bench.elapsed(now);
+                            game.run_clock(now, elapsed, game.tick_for(bench.duration()))?;
+                            game.step_to(&mut self.renderer, game.tick_for(elapsed), false)?;
+                        }
+                    }
                     let frame = self
                         .renderer
                         .draw(s, [0.0; 2], 1.0, false)
@@ -217,10 +271,23 @@ impl ReplayWindow {
                         self.meta["coldStartMs"] = json!(started.elapsed().as_secs_f64() * 1000.0);
                     }
                     if matches!(action, Action::Measure(_)) {
-                        bench.sample(now, s, &frame);
+                        bench.sample(now, s, &frame, self.live.as_ref().map(|g| g.tick));
                     }
                 }
                 Action::Picture(label, s) => {
+                    if let Some(game) = &mut self.live {
+                        if label == "near" {
+                            game.finish_interval(&mut self.renderer, bench.elapsed(now))?;
+                            self.meta["simulation"] = game.report();
+                        } else {
+                            game.step_to(
+                                &mut self.renderer,
+                                game.start_tick() + (s * 20.).round() as u32,
+                                true,
+                            )?;
+                        }
+                        game.picture(&mut self.renderer, label == "far")?;
+                    }
                     let frame = self
                         .renderer
                         .draw(s, [0.0; 2], 1.0, true)
@@ -240,15 +307,33 @@ impl ReplayWindow {
             }
         } else {
             if !self.paused {
-                self.phase =
-                    (self.phase + now.duration_since(self.clock).as_secs_f32()) % self.duration;
+                let elapsed = now.duration_since(self.clock);
+                self.phase = (self.phase + elapsed.as_secs_f32()) % self.duration;
+                self.sim_elapsed += elapsed;
+            }
+            if let Some(game) = &mut self.live {
+                if !self.paused {
+                    game.run_clock(now, self.sim_elapsed, u32::MAX)?;
+                }
+                game.step_to(&mut self.renderer, game.tick_for(self.sim_elapsed), false)?;
             }
             self.renderer
                 .draw(self.phase, self.offset, self.zoom, false)
                 .map_err(|e| anyhow!("{e}"))?;
             if self.last_title.elapsed().as_millis() >= 300 {
-                let status = if self.paused { "暂停" } else { "回放" };
-                self.window.set_title(&format!("代号：帝国 · 黑林隘道  |  {status}  {:.1} / {:.0} s  |  空格暂停 · 拖动平移 · 滚轮缩放 · R 复位", self.phase, self.duration));
+                let status = if self.paused {
+                    "暂停"
+                } else if self.live.is_some() {
+                    "实时 3v3"
+                } else {
+                    "回放"
+                };
+                let tick = self
+                    .live
+                    .as_ref()
+                    .map(|g| format!("  |  tick {}", g.tick))
+                    .unwrap_or_default();
+                self.window.set_title(&format!("代号：帝国 · 黑林隘道  |  {status}  {:.1} / {:.0} s{tick}  |  空格暂停 · 拖动平移 · 滚轮缩放 · R 复位", self.phase, self.duration));
                 self.last_title = now;
             }
         }
@@ -332,6 +417,11 @@ impl ApplicationHandler for App {
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::Space) => {
                         r.paused = !r.paused;
+                        if r.paused {
+                            if let Some(game) = &mut r.live {
+                                game.pause_clock();
+                            }
+                        }
                         r.clock = Instant::now();
                     }
                     PhysicalKey::Code(KeyCode::KeyR) => {

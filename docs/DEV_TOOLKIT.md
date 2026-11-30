@@ -246,7 +246,37 @@ python empire-native/qa/dashboard.py --old-game "$runs/old-game" --three-replay 
 
 默认回放第 7180 tick 起的八秒。空格暂停，鼠标拖动平移，滚轮缩放，R 复位。正式采样锁定 1913×1005，与截图读回分时运行。实机对照资料写入 `empire-native/local/comparison/`。同输入 Three.js 回放用于鉴别渲染差异，历史完整游戏另计 Worker、HUD、后处理和场景细节的成本。重新采样时给原生测量传新的 `-Label`。
 
-首次实测使用 RTX 5060 Laptop、240 Hz、1913×1005。每端三轮，每轮 8 秒。按三轮中位数计，历史完整游戏为 70.23 FPS、应用帧间隔 P99 为 25.10 ms，发行版 DX12 为 239.52 FPS / 5.07 ms，Vulkan 为 237.79 FPS / 6.76 ms。完整游戏累计 3 次超过 50 ms，两种发行后端各 0 次。冻结模型并使用相同简化地表后，Three.js 为 238.13 FPS / 4.40 ms，原生 DX12 为 240.00 FPS / 5.09 ms。当前 EXE 播放采样轨迹，实时模拟仍由历史完整游戏运行。
+首次实测使用 RTX 5060 Laptop、240 Hz、1913×1005。每端三轮，每轮 8 秒。按三轮中位数计，历史完整游戏为 70.23 FPS、应用帧间隔 P99 为 25.10 ms，发行版 DX12 为 239.52 FPS / 5.07 ms，Vulkan 为 237.79 FPS / 6.76 ms。完整游戏累计 3 次超过 50 ms，两种发行后端各 0 次。冻结模型并使用相同简化地表后，Three.js 为 238.13 FPS / 4.40 ms，原生 DX12 为 240.00 FPS / 5.09 ms。上表中的原生回放版播放采样轨迹；接入实时模拟的版本见下一节。
+
+### F. 黑林隘道实时 3v3
+
+实时版使用 Rust/wgpu 窗口和独立的 20 TPS 时钟，随包的 Node/V8 进程执行历史版本的整张地图、经济、寻路、战斗和 AI。原生窗口按玩家 0 的视野接收实体增删、姿态和迷雾。双击默认从 tick 7180 接着打，`--start-tick 0` 从开局开始，空格暂停或继续，R 重置镜头。运行发行包无需安装开发工具。
+
+```powershell
+# 打包实时场景与本机运行时
+./empire-native/package.ps1 -Live -RebuildScene -Zip
+& ./empire-native/dist/Blackwood-Live-Windows-x64/empire-native.exe --start-tick 0
+
+# 旧客户端基线和原生正式测量各自独占显卡
+node empire-native/bench/build-reference.mjs
+node empire-native/bench/measure-reference.mjs old-game 3 all --live --clock worker --out empire-native/local/live-comparison/old-game-paired
+./empire-native/measure.ps1 -Live -Backends dx12 -Rounds 3
+./empire-native/measure.ps1 -Live -Backends vulkan -Rounds 1
+./empire-native/measure.ps1 -Live -StartTick 0 -Seconds 367 -Rounds 1 -Backends dx12 -OutputDirectory empire-native/local/live-comparison/native-full
+
+# 对照原版逐 tick 参考与每个实测窗口收到的权威哈希
+$audit = 'empire-native/local/live-audit'
+node empire-native/bench/oracle-blackwood.mjs $audit
+& ./empire-native/local/live-runtime/node.exe ./empire-native/local/live-runtime/host.mjs --verify "$audit/final-host.ndjson"
+node empire-native/bench/oracle-compare.mjs $audit "$audit/final-host.ndjson" "$audit/parity.json"
+node empire-native/bench/oracle-windows.mjs "$audit/reference.ndjson" empire-native/local/live-comparison "$audit/window-parity.json" native-dx12:3 native-vulkan:1 native-full:1
+```
+
+每个原生 run.json 记录测量期的逐帧间隔、这一帧使用的模拟 tick、每个权威状态哈希和每席 AI 的决策计数。采样截止时已显示的 tick 和最后一个模拟结果抵达的时间分别记录。旧存档止于 7180；之后的权威参考由同一历史版本的旧客户端继续运行产生。
+
+首次全长测量归档在 `native-full-first-build/round-1`，实测 367 秒的 DX12 平均为 225.84 FPS，P99 为 8.88 ms，累计 5 帧超过 50 ms，最慢 255.39 ms。该包有 53 种模型，早期最多 12 只羊使用了通用外形。最终包补上原版羊模型，从 tick 0 到 7340 的视野核查覆盖全部 54 种模型。复核这次实测时，将上方 Windows 核验命令最后一项改为 `native-full-first-build:1`；重新运行完整测试则使用默认的 `native-full:1`。
+
+在 RTX 5060 Laptop、240 Hz、1913×1005 的同一段八秒镜头中，旧版正式游戏三轮中位数为 73.45 FPS / P99 29.20 ms，最终原生 DX12 三轮为 217.48 FPS / P99 8.84 ms。三轮最慢一帧分别为 100.10 ms 和 10.29 ms。Vulkan 单轮为 189.70 FPS / P99 10.27 ms。旧版包含历史客户端 HUD 和后处理，原生版为实时战场观战窗口。原生 DX12 三轮均在 8.024 秒以内交付全部 160 个 tick，两端均执行了六席的 96 次决策、80 条提议指令。原始帧间隔、截图、系统负载与逐 tick 验收在 `local/live-report/index.html` 可离线查看。
 
 ## 3. 推荐标准工作流（AI 与人通用）
 

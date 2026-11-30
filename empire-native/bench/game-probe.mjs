@@ -20,6 +20,9 @@ globalThis.empireProbe = (() => {
           probe.ready = {tick:data.snapshot.tick, hash:data.snapshot.stateHash};
         }
         if (data.snapshot) {probe.lastTick = data.snapshot.tick; probe.lastHash = data.snapshot.stateHash;}
+        if (cfg.live && data.snapshot && data.snapshot.tick === cfg.recording.finalTick + cfg.path.seconds*20
+            && probe.endSnapshotMs === undefined) probe.endSnapshotMs = performance.now();
+        if (data.type === 'bench_live_stats') probe.workerStats = data.stats;
         if (data.type === 'error') probe.errors.push(data.message ?? JSON.stringify(data));
       });
       return post.call(this, { type: 'init_replay', replay: cfg.recording, resume: true });
@@ -30,16 +33,28 @@ globalThis.empireProbe = (() => {
   probe.before = (now, world) => {
     probe.world = world;
     if (!probe.map || !probe.armed) return;
-    if (probe.started && probe.epoch === undefined) probe.epoch = now;
+    if (probe.started && probe.epoch === undefined) {
+      probe.epoch = now;
+      if (cfg.liveClock === 'worker') post.call(probe.worker, {type:'bench_begin_live', startClock:true,
+        endTick:cfg.recording.finalTick+cfg.path.seconds*20});
+    }
     const phase = probe.started ? (now-probe.epoch)/1000 : probe.hold;
     if (phase > cfg.path.seconds && probe.started) {
+      if (cfg.live) {
+        probe.tickAtBoundary = probe.lastTick;
+        const endTick = cfg.recording.finalTick + cfg.path.seconds*20;
+        if (cfg.liveClock !== 'worker' && probe.requested < endTick) {
+          post.call(probe.worker, { type:'step_ticks', ticks:endTick-probe.requested });
+          probe.requested = endTick;
+        }
+      }
       probe.started = false;
       probe.hold = 0;
       probe.complete = true;
     }
     probe.cpuStart = performance.now();
     probe.phase = phase;
-    if (probe.started) {
+    if (probe.started && cfg.liveClock !== 'worker') {
       // Step the original worker on the recorded clock; preserve every simulation tick even when painting stalls.
       const due = cfg.recording.finalTick + Math.min(160, Math.floor(phase*20));
       if (due > probe.requested) { post.call(probe.worker,{type:'step_ticks',ticks:due-probe.requested}); probe.requested = due; }
@@ -69,8 +84,10 @@ globalThis.empireProbe = (() => {
   };
   probe.begin = () => {
     probe.frames=[]; probe.prev=probe.epoch=undefined; probe.requested=cfg.recording.finalTick;
+    if (cfg.live && cfg.liveClock !== 'worker') post.call(probe.worker, {type:'bench_begin_live'});
     probe.complete=false; probe.started=true;
   };
   probe.step = count => post.call(probe.worker,{type:'step_ticks',ticks:count});
+  probe.readWorker = () => post.call(probe.worker,{type:'bench_read_live'});
   return probe;
 })();

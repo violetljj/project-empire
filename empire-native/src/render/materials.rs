@@ -242,6 +242,7 @@ impl Materials {
         let repeat = sampler(device, wgpu::AddressMode::Repeat);
         let clamp = sampler(device, wgpu::AddressMode::ClampToEdge);
         let mut cache = HashMap::new();
+        let mut pending_uploads = 0;
         let mut groups = Vec::with_capacity(scene.materials.len());
         for m in &scene.materials {
             let source = [
@@ -270,6 +271,15 @@ impl Materials {
                         img.height(),
                         srgb,
                     ));
+                    pending_uploads += 1;
+                    // Each mip pass holds a transient bind group until the submission retires.
+                    // Bound the startup working set on DX12 when loading the complete match.
+                    if pending_uploads == 16 {
+                        let next = device.create_command_encoder(&Default::default());
+                        queue.submit([std::mem::replace(&mut encoder, next).finish()]);
+                        device.poll(wgpu::Maintain::Wait);
+                        pending_uploads = 0;
+                    }
                 }
             }
             // The historical AssetManager applies these overrides after loading

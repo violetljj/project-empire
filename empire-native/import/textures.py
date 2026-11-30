@@ -10,12 +10,14 @@ from pathlib import Path
 from PIL import Image
 
 
-def export_textures(site: Path, output: Path) -> None:
+def export_textures(site: Path, output: Path, files=None) -> None:
     output.mkdir(parents=True, exist_ok=True)
-    scene = json.loads((site / "fixture.json").read_bytes())
+    if files is None:
+        scene = json.loads((site / "fixture.json").read_bytes())
+        files = [site / model["url"].lstrip("/") for model in scene["models"]]
     visited = set()
-    for model in scene["models"]:
-        buf = (site / model["url"].lstrip("/")).read_bytes()
+    for model in files:
+        buf = Path(model).read_bytes()
         size = struct.unpack_from("<I", buf, 12)[0]
         doc = json.loads(buf[20:20 + size])
         for image in doc.get("images", []):
@@ -32,4 +34,5 @@ def export_textures(site: Path, output: Path) -> None:
 
 
 if __name__ == "__main__":
-    export_textures(Path(sys.argv[1]), Path(sys.argv[2]))
+    files = json.load(sys.stdin) if "--files-stdin" in sys.argv[3:] else None
+    export_textures(Path(sys.argv[1]), Path(sys.argv[2]), files)
