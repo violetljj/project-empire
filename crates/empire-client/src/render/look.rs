@@ -61,7 +61,7 @@ fn look(preset: Preset) -> Look {
             sun_colour: Color::srgb(1.0, 0.74, 0.47),
             sun_lux: 14_000.0,
             ambient: Color::srgb(0.52, 0.64, 0.88),
-            ambient_brightness: 2200.0,
+            ambient_brightness: 3600.0,
             sky: Color::srgb(0.78, 0.66, 0.52),
             ground: Color::srgb(0.30, 0.36, 0.18),
             ground_roughness: 0.95,
