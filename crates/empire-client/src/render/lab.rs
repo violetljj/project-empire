@@ -3,9 +3,7 @@
 //! Spawns town centres and houses for two teams plus a field of villagers, each playing one of the six
 //! authored clips with a staggered start. Team colour replaces every `MAT_TEAM_COLOR` slot.
 //! `EMPIRE_LAB_UNITS` sets the villager count (default 48) for the 2000+ unit test.
-use bevy::camera::ScalingMode;
 use bevy::gltf::GltfMaterialName;
-use bevy::light::{CascadeShadowConfigBuilder, GlobalAmbientLight};
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 
@@ -20,10 +18,8 @@ pub struct LabPlugin;
 
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(GlobalAmbientLight { color: Color::srgb(0.85, 0.88, 1.0), brightness: 450.0, ..default() })
-            .insert_resource(ClearColor(Color::srgb(0.11, 0.12, 0.11)))
-            .add_systems(Startup, (setup_stage, spawn_lab))
-            .add_observer(dress_instance);
+        // Camera, light, sky and ground come from `look.rs`; the lab only places the content.
+        app.add_systems(Startup, spawn_lab).add_observer(dress_instance);
     }
 }
 
@@ -45,31 +41,6 @@ struct LabAssets {
 
 pub fn lab_unit_count() -> usize {
     std::env::var("EMPIRE_LAB_UNITS").ok().and_then(|v| v.parse().ok()).unwrap_or(48)
-}
-
-fn setup_stage(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    // 45° RTS view, the same framing as the browser client.
-    commands.spawn((
-        Camera3d::default(),
-        Projection::from(OrthographicProjection {
-            scaling_mode: ScalingMode::FixedVertical { viewport_height: 34.0 },
-            ..OrthographicProjection::default_3d()
-        }),
-        Transform::from_xyz(40.0, 40.0, 40.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-    commands.spawn((
-        DirectionalLight { shadow_maps_enabled: true, illuminance: 9000.0, ..default() },
-        Transform::from_xyz(-30.0, 50.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
-        CascadeShadowConfigBuilder { maximum_distance: 140.0, ..default() }.build(),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(240.0, 240.0))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.42, 0.47, 0.30),
-            perceptual_roughness: 0.95,
-            ..default()
-        })),
-    ));
 }
 
 fn spawn_lab(

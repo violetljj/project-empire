@@ -1,0 +1,214 @@
+//! Look development (docs/ART_DIRECTION.md): camera, sun, sky, fog and post for each lighting preset.
+//!
+//! The north star is the golden-hour bridge frame (TASK-236 ②); the night benchmark is the winter camp (③).
+//! `EMPIRE_LOOK` picks the preset (`golden` default, `winter`); `EMPIRE_LAB_ZOOM` sets the ortho height
+//! (34 ≈ default play zoom, 16 ≈ the close framing of the reference frames).
+use bevy::anti_alias::taa::TemporalAntiAliasing;
+use bevy::camera::{Exposure, Hdr, ScalingMode};
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::{CascadeShadowConfigBuilder, FogVolume, GlobalAmbientLight, VolumetricFog, VolumetricLight};
+use bevy::pbr::{ContactShadows, ScreenSpaceAmbientOcclusion};
+use bevy::post_process::bloom::Bloom;
+use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
+use bevy::post_process::effect_stack::Vignette;
+use bevy::prelude::*;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection, Msaa};
+
+/// Camera sits on the 45° diagonal, as in the browser client.
+const CAMERA_OFFSET: Vec3 = Vec3::new(40.0, 40.0, 40.0);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Preset {
+    GoldenHour,
+    WinterNight,
+}
+
+impl Preset {
+    pub fn from_env() -> Self {
+        match std::env::var("EMPIRE_LOOK").as_deref() {
+            Ok("winter") => Self::WinterNight,
+            _ => Self::GoldenHour,
+        }
+    }
+}
+
+/// Everything a preset decides, in one place so presets can later blend over a day/season cycle.
+struct Look {
+    sun_dir_from: Vec3,
+    sun_colour: Color,
+    sun_lux: f32,
+    ambient: Color,
+    ambient_brightness: f32,
+    sky: Color,
+    ground: Color,
+    ground_roughness: f32,
+    ev100: f32,
+    mist_density: f32,
+    mist_colour: Color,
+    bloom: f32,
+    vignette: f32,
+    grading: ColorGrading,
+    /// Warm practical lights (windows, fires) for night presets.
+    practicals: bool,
+}
+
+fn look(preset: Preset) -> Look {
+    match preset {
+        // Low warm sun from behind the scene (towards the camera) for long shadows and rim light;
+        // cool sky fill so shadows keep a blue cast; thin lit dust; restrained bloom.
+        Preset::GoldenHour => Look {
+            sun_dir_from: Vec3::new(-55.0, 24.0, -20.0),
+            sun_colour: Color::srgb(1.0, 0.74, 0.47),
+            sun_lux: 14_000.0,
+            ambient: Color::srgb(0.52, 0.64, 0.88),
+            ambient_brightness: 2200.0,
+            sky: Color::srgb(0.78, 0.66, 0.52),
+            ground: Color::srgb(0.30, 0.36, 0.18),
+            ground_roughness: 0.95,
+            ev100: 10.4,
+            mist_density: 0.012,
+            mist_colour: Color::srgb(1.0, 0.86, 0.68),
+            bloom: 0.10,
+            vignette: 0.22,
+            grading: ColorGrading {
+                global: ColorGradingGlobal { post_saturation: 1.04, ..default() },
+                shadows: ColorGradingSection { saturation: 0.92, lift: 0.0, ..default() },
+                midtones: ColorGradingSection { contrast: 1.06, ..default() },
+                highlights: ColorGradingSection { gain: 1.04, ..default() },
+            },
+            practicals: false,
+        },
+        // Cold moonlight over snow, warm windows and a fire; darker exposure, stronger bloom on the lights.
+        Preset::WinterNight => Look {
+            sun_dir_from: Vec3::new(-30.0, 45.0, 35.0),
+            sun_colour: Color::srgb(0.62, 0.74, 1.0),
+            sun_lux: 900.0,
+            ambient: Color::srgb(0.45, 0.55, 0.85),
+            ambient_brightness: 180.0,
+            sky: Color::srgb(0.10, 0.13, 0.22),
+            ground: Color::srgb(0.82, 0.86, 0.93),
+            ground_roughness: 0.82,
+            ev100: 6.4,
+            mist_density: 0.008,
+            mist_colour: Color::srgb(0.70, 0.78, 1.0),
+            bloom: 0.22,
+            vignette: 0.32,
+            grading: ColorGrading {
+                global: ColorGradingGlobal { post_saturation: 0.96, ..default() },
+                shadows: ColorGradingSection { saturation: 1.05, ..default() },
+                midtones: ColorGradingSection { contrast: 1.08, ..default() },
+                highlights: ColorGradingSection { saturation: 1.1, ..default() },
+            },
+            practicals: true,
+        },
+    }
+}
+
+pub struct LookPlugin;
+
+impl Plugin for LookPlugin {
+    fn build(&self, app: &mut App) {
+        let preset = Preset::from_env();
+        let l = look(preset);
+        app.insert_resource(GlobalAmbientLight { color: l.ambient, brightness: l.ambient_brightness, ..default() })
+            .insert_resource(ClearColor(l.sky))
+            .insert_resource(CurrentPreset(preset))
+            .add_systems(Startup, stage);
+    }
+}
+
+#[derive(Resource)]
+pub struct CurrentPreset(pub Preset);
+
+fn zoom() -> f32 {
+    std::env::var("EMPIRE_LAB_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(34.0)
+}
+
+fn stage(
+    mut commands: Commands,
+    preset: Res<CurrentPreset>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let l = look(preset.0);
+    let focus = CAMERA_OFFSET.length();
+    commands.spawn((
+        (
+            Camera3d::default(),
+            Hdr,
+            Msaa::Off,
+            TemporalAntiAliasing::default(),
+            ScreenSpaceAmbientOcclusion::default(),
+            ContactShadows::default(),
+            Projection::from(OrthographicProjection {
+                scaling_mode: ScalingMode::FixedVertical { viewport_height: zoom() },
+                ..OrthographicProjection::default_3d()
+            }),
+            Transform::from_translation(CAMERA_OFFSET).looking_at(Vec3::ZERO, Vec3::Y),
+        ),
+        Exposure { ev100: l.ev100 },
+        Tonemapping::AgX,
+        l.grading.clone(),
+        Bloom { intensity: l.bloom, ..Bloom::NATURAL },
+        Vignette { intensity: l.vignette, ..default() },
+        // On a tilted orthographic view, depth runs top-to-bottom across the screen, so a depth-of-field
+        // focused on the look-at point blurs only the upper and lower edges: the tilt-shift miniature.
+        DepthOfField {
+            mode: DepthOfFieldMode::Gaussian,
+            focal_distance: focus,
+            aperture_f_stops: 0.9,
+            max_circle_of_confusion_diameter: 10.0,
+            ..default()
+        },
+        // No distance fog: under an orthographic RTS camera every point is about the same distance away,
+        // so distance fog becomes a flat veil over the whole frame. Depth comes from the low mist volume,
+        // light and the depth of field instead.
+        VolumetricFog { ambient_intensity: 0.0, ..default() },
+    ));
+    commands.spawn((
+        DirectionalLight {
+            color: l.sun_colour,
+            illuminance: l.sun_lux,
+            shadow_maps_enabled: true,
+            contact_shadows_enabled: true,
+            ..default()
+        },
+        VolumetricLight,
+        Transform::from_translation(l.sun_dir_from).looking_at(Vec3::ZERO, Vec3::Y),
+        CascadeShadowConfigBuilder { maximum_distance: 160.0, first_cascade_far_bound: 40.0, ..default() }.build(),
+    ));
+    // Low lit dust / ground mist where the light shafts read.
+    commands.spawn((
+        FogVolume {
+            fog_color: l.mist_colour,
+            density_factor: l.mist_density,
+            scattering_asymmetry: 0.75,
+            ..default()
+        },
+        Transform::from_xyz(0.0, 3.0, 0.0).with_scale(Vec3::new(150.0, 6.0, 150.0)),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(240.0, 240.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: l.ground,
+            perceptual_roughness: l.ground_roughness,
+            ..default()
+        })),
+    ));
+    if l.practicals {
+        // Windows and doors of the two towns, and a fire between them.
+        let warm = Color::srgb(1.0, 0.62, 0.30);
+        for (pos, lumens) in [
+            (Vec3::new(-9.0, 1.2, 9.0), 60_000.0),
+            (Vec3::new(9.0, 1.2, -9.0), 60_000.0),
+            (Vec3::new(-6.5, 1.0, 15.0), 25_000.0),
+            (Vec3::new(6.5, 1.0, -15.0), 25_000.0),
+            (Vec3::new(0.0, 0.6, 0.0), 90_000.0),
+        ] {
+            commands.spawn((
+                PointLight { color: warm, intensity: lumens, range: 14.0, shadow_maps_enabled: false, ..default() },
+                Transform::from_translation(pos),
+            ));
+        }
+    }
+}

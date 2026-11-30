@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use bevy::render::batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport};
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
+use bevy::render::view::window::screenshot::{save_to_disk, Screenshot};
 use bevy::render::{Render, RenderApp};
 
 /// Seconds of frames per report.
@@ -12,7 +13,7 @@ pub struct DiagnosticsPlugin;
 
 impl Plugin for DiagnosticsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, frame_report);
+        app.add_systems(Update, (frame_report, unattended_run));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(Render, gpu_report);
         }
@@ -40,6 +41,21 @@ fn frame_report(time: Res<Time>, mut frames: Local<Vec<f32>>, mut elapsed: Local
     *skipped_warmup = true;
     frames.clear();
     *elapsed = 0.0;
+}
+
+/// `EMPIRE_LAB_SECONDS=n` runs unattended: a screenshot one second before the end (to
+/// `EMPIRE_LAB_SHOT`, default `lab.png`), then exit. Used for the recorded risk checks.
+fn unattended_run(mut commands: Commands, time: Res<Time>, mut shot_taken: Local<bool>, mut exit: MessageWriter<AppExit>) {
+    let Some(limit) = std::env::var("EMPIRE_LAB_SECONDS").ok().and_then(|v| v.parse::<f32>().ok()) else { return };
+    let now = time.elapsed_secs();
+    if !*shot_taken && now >= limit - 1.0 {
+        *shot_taken = true;
+        let path = std::env::var("EMPIRE_LAB_SHOT").unwrap_or_else(|_| "lab.png".into());
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+    }
+    if now >= limit {
+        exit.write(AppExit::Success);
+    }
 }
 
 fn gpu_report(
