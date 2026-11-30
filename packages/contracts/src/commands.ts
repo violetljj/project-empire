@@ -138,6 +138,23 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     targetPlayerId: z.number().int().min(0),
     stance: DiplomaticStanceSchema,
   }),
+  // Propose endgame terms (GDD §1.1); `subjectId` is the side that yields — the sender itself
+  // when suing for peace or offering fealty, the target when demanding its surrender.
+  BaseCommandSchema.extend({
+    type: z.literal('propose_terms'),
+    targetPlayerId: z.number().int().min(0),
+    kind: z.enum(['peace', 'vassalage', 'surrender']),
+    subjectId: z.number().int().min(0),
+  }),
+  BaseCommandSchema.extend({
+    type: z.literal('respond_terms'),
+    offerId: z.number().int().min(1),
+    accept: z.boolean(),
+  }),
+  // A sworn vassal renounces its overlord.
+  BaseCommandSchema.extend({
+    type: z.literal('declare_independence'),
+  }),
   BaseCommandSchema.extend({
     type: z.literal('tribute'),
     targetPlayerId: z.number().int().min(0),

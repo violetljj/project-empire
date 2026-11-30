@@ -116,6 +116,27 @@ export const PlayerPowerBreakdownSchema = z.object({
 });
 export type PlayerPowerBreakdown = z.infer<typeof PlayerPowerBreakdownSchema>;
 
+/**
+ * Endgame terms between two nations (GDD §1.1). `subjectId` is the side that yields:
+ * peace — both sides stand down for the truce period, the subject pays `tribute` once;
+ * vassalage — the subject becomes a sworn vassal of the other side;
+ * surrender — the subject is eliminated and its stockpile passes to the other side.
+ */
+export const TermsKindSchema = z.enum(['peace', 'vassalage', 'surrender']);
+export type TermsKind = z.infer<typeof TermsKindSchema>;
+
+export const DiplomaticOfferSchema = z.object({
+  id: z.number().int().min(1),
+  fromPlayerId: z.number().int(),
+  toPlayerId: z.number().int(),
+  kind: TermsKindSchema,
+  subjectId: z.number().int(),
+  tribute: ResourceBundleSchema.partial().optional(),
+  tributeRatePct: z.number().int().min(0).max(50).optional(),
+  expiresTick: z.number().int().min(0),
+});
+export type DiplomaticOffer = z.infer<typeof DiplomaticOfferSchema>;
+
 export const PlayerHudStateSchema = z.object({
   playerId: z.number().int(),
   name: z.string(),
@@ -161,6 +182,12 @@ export const PlayerHudStateSchema = z.object({
   prosperityScore: z.number().int().min(0).optional(),
   prosperityTier: z.number().int().min(0).max(3).optional(),
   powerRating: PlayerPowerBreakdownSchema.optional(),
+  /** 0–100: losses and long wars raise it, peace lets it ease; drives AI capitulation. */
+  warWeariness: z.number().int().min(0).max(100).optional(),
+  /** Set while this nation is a sworn vassal. */
+  overlordId: z.number().int().optional(),
+  /** Terms awaiting this player's answer (only filled for the receiving player). */
+  incomingOffers: z.array(DiplomaticOfferSchema).optional(),
   campaignDirective: CampaignDirectiveSchema.optional(),
   strategicIntent: StrategicIntentSchema.optional(),
 });
@@ -236,6 +263,33 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     playerId: z.number().int(),
     targetPlayerId: z.number().int(),
     stance: DiplomaticStanceSchema,
+  }),
+  z.object({
+    type: z.literal('player_defeated'),
+    tick: z.number().int(),
+    playerId: z.number().int(),
+    reason: z.enum(['conquest', 'regicide', 'surrender', 'countdown']),
+    byPlayerId: z.number().int().optional(),
+  }),
+  z.object({
+    type: z.literal('terms_offered'),
+    tick: z.number().int(),
+    offer: DiplomaticOfferSchema,
+  }),
+  z.object({
+    type: z.literal('terms_resolved'),
+    tick: z.number().int(),
+    offerId: z.number().int(),
+    kind: TermsKindSchema,
+    subjectId: z.number().int(),
+    otherId: z.number().int(),
+    accepted: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('vassal_rebelled'),
+    tick: z.number().int(),
+    vassalId: z.number().int(),
+    overlordId: z.number().int(),
   }),
   z.object({
     type: z.literal('tribute_sent'),
@@ -374,7 +428,8 @@ export type PlayerMatchSummary = z.infer<typeof PlayerMatchSummarySchema>;
 
 export const ChronicleEntrySchema = z.object({
   tick: z.number().int().min(0),
-  kind: z.enum(['age', 'diplomacy', 'tribute', 'battle', 'raid', 'landmark', 'wonder', 'defeat', 'season', 'edict']),
+  kind: z.enum(['age', 'diplomacy', 'tribute', 'battle', 'raid', 'landmark', 'wonder', 'defeat', 'season', 'edict',
+    'capitulation', 'independence']),
   playerIds: z.array(z.number().int()),
   title: z.string(),
   detail: z.string(),
