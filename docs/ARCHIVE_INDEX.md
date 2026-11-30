@@ -218,3 +218,6 @@
 | [TASK-212](./tasks/archive/TASK-212.md) | M24 非西欧 11 座文化建筑（2D 三视图→Blender 5.3）、火药进化、巨石迷雾与 WebGL 清理 | Codex 5 | ✅ |
 | [TASK-214](./tasks/archive/TASK-214.md) | HUD 图标重绘：五套 372 个 Glyph v2 实心剪影（建筑 / 单位 / 控件 / 身份 / 科技）与审片导出工具 | 主代理 | ✅ |
 | [TASK-216](./tasks/archive/TASK-216.md) | 终局机制：厌战、议和、称臣、投降与藩属自立（模拟核、AI、编年史、终局审计） | Codex 4 | ✅ |
+| [TASK-222](./tasks/archive/TASK-222-style-exploration.md) | 新画风第一轮：青绿舆图、微缩沙盘、氛围写实（均否决，确立文化中性原则） | Codex | ✅ |
+| [TASK-236](./tasks/archive/TASK-236-style-round-two.md) | 新画风第二轮：电影感微缩写实，定稿北极星图 | Codex | ✅ |
+| [TASK-215](./tasks/archive/TASK-215-surface-detail-pilot.md) | 建筑表面细节试点（旧引擎）：技术达标但默认缩放下收益很小，不推广；技术并入新资产标准流程 | Codex | ✅ |

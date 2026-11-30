@@ -58,6 +58,12 @@
 
 ### 审片图
 
-![黄金城镇同机位总览，左为改前，右为改后](../../packages/assets-gen/previews/task215/golden_town_before_after.png)
+![黄金城镇同机位总览，左为改前，右为改后](../../../packages/assets-gen/previews/task215/golden_town_before_after.png)
 
-![同机位的城堡、兵营和民居，左为改前，右为改后](../../packages/assets-gen/previews/task215/golden_town_pilots_before_after.png)
+![同机位的城堡、兵营和民居，左为改前，右为改后](../../../packages/assets-gen/previews/task215/golden_town_pilots_before_after.png)
+
+## 审片结论（艺术总设计师，2026-12-01）
+
+技术上验收通过（预算、合同和帧率都达标），但不推广。默认缩放下前后几乎看不出区别，这印证了 ART_DIRECTION v0.2 的判断：默认缩放下，撑起画面的是光影、色彩和大形体，表面微细节的贡献很小。本试点属于旧的浏览器 Three.js 引擎，就此归档。
+
+可沿用的部分：倒角、环境光遮蔽与曲率烘焙、法线与粗糙度贴图，作为新画风资产在 Blender 管线中的标准步骤（见 ART_DIRECTION §6），在 Bevy 的新光照下复测效果。不再对旧建筑库做批量改造。
