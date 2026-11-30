@@ -2,12 +2,14 @@ import { REPLAY_SIMULATION_VERSION } from '@empire/contracts';
 import { currentSimulation } from './replay-setup.js';
 
 export type ReplaySimulation = typeof currentSimulation;
+export const originalBlackwoodVersion = 'm24-7ff0871';
 const historical = new Map<string, () => Promise<ReplaySimulation>>([
   ['m19', () => import('./legacy/m19.mjs')],
   ['m20', () => import('./legacy/m20.mjs')],
   ['m21', () => import('./legacy/m21.mjs')],
   ['m22', () => import('./legacy/m22.mjs')],
   ['m23', () => import('./legacy/m23.mjs')],
+  [originalBlackwoodVersion, () => import('./legacy/m24-7ff0871.mjs')],
 ]);
 
 export function candidateVersions(version?: string, hasChecksums = true): string[] {

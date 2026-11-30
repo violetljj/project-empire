@@ -12,6 +12,7 @@ const releases = {
   m21: 'c69a4e7f2be35338180bd1f678777d6a47db5b71',
   m22: '41386abc3570af6cb17e8c7ae6d2b302affad3f6',
   m23: 'd174e896567a71fd84b404e8ed53d3bc2b107b41',
+  'm24-7ff0871': '7ff087138c579d88463faa2ddd369998b6c12741',
 };
 
 // Load only the pinned source trees. The active working copy is never used for

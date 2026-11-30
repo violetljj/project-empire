@@ -2,28 +2,52 @@ import { REPLAY_SIMULATION_VERSION, type PlayerView, type ReplayDocument, type S
 import type { ContentRegistry } from '@empire/data';
 import type { SimEngine, SandboxScenarioId } from '@empire/sim';
 import { createReplayWorld, currentSimulation as current } from './replay-setup.js';
-import { candidateVersions, loadSimulation } from './replay-versions.js';
+import { candidateVersions, loadSimulation, originalBlackwoodVersion } from './replay-versions.js';
 export { replayRules, type ReplayRules } from './replay-setup.js';
 
 type ReplayProgress = (done: number, total: number) => void;
 
-export function openReplay(replay: ReplayDocument, resume: boolean, onProgress?: ReplayProgress) {
-  if (replay.simulationVersion === REPLAY_SIMULATION_VERSION) {
-    const runtime = new ReplayRuntime(replay, resume);
-    if (resume) runtime.restore(onProgress);
-    return runtime;
+class ReplayChecksumMismatch extends Error {
+  constructor(tick: number) {
+    super(`无法还原档案：第 ${tick} tick 的状态校验与所用模拟版本不一致。`);
   }
-  return openHistoricalReplay(replay, resume, onProgress);
 }
 
-async function openHistoricalReplay(replay: ReplayDocument, resume: boolean, onProgress?: ReplayProgress): Promise<ReplayRuntime> {
+export function openReplay(replay: ReplayDocument, resume: boolean, onProgress?: ReplayProgress) {
+  if (replay.simulationVersion !== REPLAY_SIMULATION_VERSION) {
+    return openHistoricalReplay(replay, resume, onProgress);
+  }
+  const runtime = new ReplayRuntime(replay, resume);
+  const sharedM24 = replay.simulationVersion === 'm24' && replay.checksums.length > 0;
+  try {
+    if (resume) runtime.restore(onProgress);
+    else if (sharedM24) probeM24(runtime, replay.checksums);
+    return runtime;
+  } catch (error) {
+    if (!sharedM24 || !(error instanceof ReplayChecksumMismatch)) throw error;
+    return openHistoricalReplay(replay, resume, onProgress, [originalBlackwoodVersion]);
+  }
+}
+
+function probeM24(runtime: ReplayRuntime, checksums: ReplayDocument['checksums']): void {
+  // The two m24 builds can agree at the opening boundary. Probe the first later checksum as well.
+  let boundary = Infinity;
+  for (const check of checksums) if (check.tick > 0) boundary = Math.min(boundary, check.tick);
+  if (boundary === Infinity) boundary = 0;
+  runtime.seek(boundary + 1);
+  runtime.verifyChecksums(checksums.filter(check => check.tick <= boundary));
+  runtime.seek(0);
+}
+
+async function openHistoricalReplay(replay: ReplayDocument, resume: boolean, onProgress?: ReplayProgress,
+  versions?: string[]): Promise<ReplayRuntime> {
   const version = replay.simulationVersion;
   if ((!version || version === 'm21') && !replay.checksums.length && replayDuration(replay) > 0) {
     throw new Error('此档案缺少模拟版本和状态校验点，无法确定原局规则。');
   }
   // All three releases stamped 'm21'. Only their recorded checksums can distinguish them.
   const ambiguous = version === 'm21';
-  const candidates = candidateVersions(version, !!replay.checksums.length);
+  const candidates = versions ?? candidateVersions(version, !!replay.checksums.length);
   let compatible: ReplayRuntime | undefined;
   const first = replay.checksums.reduce<ReplayDocument['checksums'][number] | undefined>(
     (earliest, check) => !earliest || check.tick < earliest.tick ? check : earliest, undefined);
@@ -155,7 +179,7 @@ export class ReplayRuntime {
     if (expected.length) {
       const generated = new Map(this.engine.exportReplay().checksums.map(({ tick, stateHash }) => [tick, stateHash]));
       const mismatch = expected.find(({ tick, stateHash }) => generated.get(tick) !== stateHash);
-      if (mismatch) throw new Error(`无法还原档案：第 ${mismatch.tick} tick 的状态校验与所用模拟版本不一致。`);
+      if (mismatch) throw new ReplayChecksumMismatch(mismatch.tick);
     }
   }
 }

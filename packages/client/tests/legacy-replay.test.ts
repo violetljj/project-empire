@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { ReplayDocumentSchema } from '@empire/contracts';
 import { expect, it, vi } from 'vitest';
 import fixtures from './fixtures/m20-replays.json';
@@ -27,6 +28,25 @@ it('rejects a historical replay whose recorded state cannot be reproduced', asyn
   const replay = ReplayDocumentSchema.parse(fixtures[0]!.replay);
   replay.checksums.at(-1)!.stateHash ^= 1;
   await expect(openReplay(replay, false)).rejects.toThrow('无法还原档案');
+});
+
+it('finds the original Blackwood build when the m24 opening hash agrees but the next checksum diverges', async () => {
+  const source = new URL('../../../empire-native/bench/fixtures/forest-t7180.replay.json', import.meta.url);
+  const archive = ReplayDocumentSchema.parse(JSON.parse(readFileSync(source, 'utf8')));
+  const finalTick = 101;
+  const replay = { ...archive, finalTick,
+    commandLog: archive.commandLog.filter(row => row.tick < finalTick),
+    checksums: archive.checksums.filter(row => row.tick < finalTick),
+  };
+  const playback = await openReplay(replay, false);
+  expect(playback.simulationVersion).toBe('m24-7ff0871');
+  expect(playback.engine.tick).toBe(0);
+  playback.seek(finalTick);
+  playback.verifyChecksums();
+
+  const resumed = await openReplay(replay, true);
+  expect(resumed.simulationVersion).toBe(playback.simulationVersion);
+  expect(resumed.engine.computeStateHash()).toBe(playback.engine.computeStateHash());
 });
 
 it('publishes historical content and keeps the version when continuing and re-saving through the Worker', async () => {
