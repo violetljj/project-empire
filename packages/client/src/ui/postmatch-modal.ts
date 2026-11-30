@@ -10,7 +10,7 @@ import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 import './postmatch-analytics.css';
 
 const REASONS: Record<string, string> = {
-  conquest: '征服', regicide: '弑君', wonder: '奇观', relics: '圣物', sacred_sites: '圣地',
+  conquest: '征服', regicide: '弑君', wonder: '奇观', relics: '圣物', sacred_sites: '圣地', surrender: '受降',
 };
 const TABS = { overview: '总览排名', timeline: '时间轴曲线', economy: '经济统计', losses: '战损明细', chronicle: '帝国编年史' } as const;
 type Tab = keyof typeof TABS;
@@ -165,11 +165,14 @@ export class PostmatchModal {
     // In conquest and timed victories the simulation also keeps cross-team allied winners alive.
     const won = !viewer.defeated && (viewer.team === event.winnerTeam || !!(winner &&
       viewer.diplomacy?.[winner.playerId] === 'ally' && winner.diplomacy?.[viewer.playerId] === 'ally'));
-    this.root.dataset.result = won ? 'victory' : 'defeat';
+    // A sworn vassal of the victor survives on the winning side, but the crown is not theirs (GDD §1.1).
+    const fealty = won && viewer.overlordId !== undefined;
+    const vassals = snapshot.players.filter(p => !p.defeated && p.overlordId === viewer.playerId).length;
+    this.root.dataset.result = fealty ? 'fealty' : won ? 'victory' : 'defeat';
     this.root.querySelector('.postmatch-seal')!.innerHTML = getCivCrestSvg(viewer.civId);
-    this.root.querySelector('#postmatch-title')!.textContent = won ? '胜利' : '战败';
-    this.root.querySelector('.postmatch-outcome')!.textContent =
-      `${REASONS[event.reason] ?? event.reason} · 用时 ${formatMatchTime(event.tick)}`;
+    this.root.querySelector('#postmatch-title')!.textContent = fealty ? '称臣保全' : won ? '胜利' : '战败';
+    this.root.querySelector('.postmatch-outcome')!.textContent = [REASONS[event.reason] ?? event.reason,
+      won && !fealty && vassals ? `收服 ${vassals} 国为藩属` : '', `用时 ${formatMatchTime(event.tick)}`].filter(Boolean).join(' · ');
     this.snapshot = snapshot;
     this.analytics = analytics;
     this.metric = 'score';
