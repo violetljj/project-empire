@@ -1,0 +1,20 @@
+# Zod 契约生成
+
+先在仓库根目录执行 `pnpm install`。契约源在 `packages/contracts/src`，生成器读取这里的 Zod 3 定义、写出 Draft 7 JSON Schema，再生成 Rust serde 类型。
+
+```powershell
+pnpm contracts:gen
+pnpm contracts:gen --check
+pnpm exec tsc -p tools/contract-gen/tsconfig.json
+pnpm exec tsx --tsconfig tools/contract-gen/tsconfig.json tools/contract-gen/src/roundtrip.ts
+cargo test -p empire-contracts --example contract-roundtrip
+```
+
+`--check` 只读，比较 JSON Schema 和 Rust 文件内容。源文件摘要也参与比较，因此 Zod 的自定义校验函数发生变化时需要重新生成。生成代码从 `empire_contracts::generated` 导入。
+
+- `type` 判别字段映射为 serde 内部标记枚举。可选字段以 `Option` 保留缺省语义，Zod 默认值在反序列化时补齐。
+- 定点坐标使用 `i32`，tick 和 FNV-1a 哈希使用 `u32`，种子使用 `i64` 覆盖 JS 安全整数范围。Zod 的连续值仍映射为 `f64`，例如画面比例和联机时间戳。
+- `RenderSnapshot.fogGrid` 读写 `JSON.stringify(Uint8Array)` 的数字键对象，在 Rust 中用 `Vec<u8>` 表示。任意内容参数由 `serde_json::Value` 承载。
+- 长度、数值范围和跨字段校验由契约源定义。Rust serde 覆盖 JSON 形状与类型，接入方应在相应边界执行语义检查。
+
+往返命令把浏览器真实录像、模拟快照与事件、基础内容包、资产清单和联机测试消息的原始 JSON 送入 Rust。逐字段比较以 TypeScript 经 Zod 解析后的 JSON 为准，这样补齐的默认值和跳过的既有未知字段与浏览器入口一致。
