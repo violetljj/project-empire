@@ -156,7 +156,8 @@ Windows Core Ultra 7 251HX、Node 24.16。固定 4 个 P 核与 AboveNormal 优�
 
 * `SimRunner: Send + 'static` 由模拟线程独占。`tick(&[SimCommand])` 处理当前开放 tick 的完整指令批次，顺序与接收顺序一致。
 * `write_view(&self, &mut WorldView)` 写入可复用的渲染缓冲。视图按实体 ID 升序排列，x/y 为战场平面，z 为高程，距离单位为毫瓦片。宿主负责填入发布边界的 `tick` 和录像哈希。
-* TASK-229 在同一发布边界接入本席迷雾过滤视图，供选取、指令和 HUD 使用。假模拟器发布实体坐标视图。
+* `WorldView.player_view` 随同一发布边界提供本席迷雾过滤后的实体和地形，供选取、指令和 HUD 使用。假模拟器发布实体坐标视图，`player_view` 为空。
+* 原生会话在相邻视图间共享 `native_map` 和 `local_civilization`。渲染实体来自同一发布边界，模型键由 `model_ids[model_index]` 取得。模拟的 x、y 对应 Bevy 的 X、Z，高程 z 对应 Bevy 的 Y。
 * `take_events(&mut Vec<SimEvent>)` 按事件产生次序交出本 tick 事件。`state_hash()` 给出最近一次引擎录像校验点的哈希，首 tick 前给出开局哈希。录像校验点标记处理该批命令时的 tick 编号。
 * `take_replay_commands(external)` 默认交回外部命令，普通 AI 席位可以把当 tick 录入录像的 AI 指令一并交回。托管席位按录像中的交接指令重生成决策。
 * `HostRuntime::sample_view()` 提供前后两个不可变视图以及宿主时钟给出的插值系数。实体配对使用 ID，出生和死亡按 tick 边界交接。

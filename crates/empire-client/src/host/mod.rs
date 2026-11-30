@@ -1,7 +1,9 @@
 //! Owns the session thread and the native view exchange.
 
 mod clock;
+mod engine_runner;
 mod fake;
+mod match_files;
 pub mod replay;
 pub mod runner;
 pub mod runtime;
@@ -49,6 +51,15 @@ fn start_session(
     if runtime.is_some() {
         return;
     }
+    match match_files::spawn(&settings).unwrap_or_else(|| spawn_fake(&settings)) {
+        Ok(runtime) => {
+            commands.insert_resource(runtime);
+        }
+        Err(error) => error!("Unable to start the simulation thread: {error}"),
+    }
+}
+
+fn spawn_fake(settings: &HostSettings) -> std::io::Result<HostRuntime> {
     let fake_units = match std::env::var("EMPIRE_FAKE_UNITS") {
         Ok(value) => match value.parse::<usize>() {
             Ok(count) => count,
@@ -61,10 +72,5 @@ fn start_session(
     };
     let fake = fake::FakeSim::new(fake_units);
     let replay = fake.replay_header();
-    match HostRuntime::spawn(fake, replay, settings.speed, settings.paused) {
-        Ok(runtime) => {
-            commands.insert_resource(runtime);
-        }
-        Err(error) => error!("Unable to start the simulation thread: {error}"),
-    }
+    HostRuntime::spawn(fake, replay, settings.speed, settings.paused)
 }

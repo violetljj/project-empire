@@ -8,4 +8,5 @@ description = "Project Empire desktop client: Bevy rendering, input and the WebV
 [dependencies]
 bevy = { workspace = true }
 empire-contracts = { path = "../empire-contracts" }
+empire-sim = { path = "../empire-sim" }
 serde_json = "1"

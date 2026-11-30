@@ -1,0 +1,118 @@
+use super::{Engine, OrderKind, commands, formation_queue, orders};
+use empire_contracts::generated::*;
+impl Engine {
+    pub(super) fn direct(&mut self, cmd: &SimCommand) {
+        if self
+            .world
+            .players
+            .get(&cmd.player_id())
+            .is_none_or(|p| p.defeated && !cmd.wire_type().starts_with("debug_"))
+        {
+            return;
+        }
+        if let SimCommand::SetPlayerAutopilot {
+            player_id,
+            enabled,
+            difficulty,
+            ..
+        } = cmd
+        {
+            let requested =
+                difficulty.unwrap_or(SimCommandSetPlayerAutopilotDifficulty::Grandmaster);
+            if !enabled {
+                self.controllers.remove(player_id);
+            } else if let Some(make) = &self.factory
+                && self.world.players.get(player_id).is_some_and(|p| {
+                    !p.autopilot_enabled
+                        || p.autopilot_difficulty != Some(requested)
+                        || !self.controllers.contains_key(player_id)
+                })
+            {
+                let diff = match requested {
+                    SimCommandSetPlayerAutopilotDifficulty::Casual => AIDifficulty::Casual,
+                    SimCommandSetPlayerAutopilotDifficulty::Standard => AIDifficulty::Standard,
+                    SimCommandSetPlayerAutopilotDifficulty::Hard => AIDifficulty::Hard,
+                    SimCommandSetPlayerAutopilotDifficulty::Grandmaster => {
+                        AIDifficulty::Grandmaster
+                    }
+                };
+                self.controllers.insert(*player_id, make(diff));
+            }
+        }
+        // Some mixed selections contain both ordinary workers/troops and monks.
+        // TS attempts the special interaction at the exact position of each recipient.
+        let special = match cmd {
+            SimCommand::Gather {
+                entity_ids,
+                resource_entity_id,
+                ..
+            } => Some((entity_ids, *resource_entity_id, OrderKind::Gather)),
+            SimCommand::AttackTarget {
+                entity_ids,
+                target_entity_id,
+                ..
+            } => Some((entity_ids, *target_entity_id, OrderKind::Attack)),
+            _ => None,
+        };
+        if let Some((ids, target, kind)) = special
+            && ids.iter().any(|&id| {
+                self.world.entities.get(id).is_some_and(|e| {
+                    self.world
+                        .get_def_for_entity(e)
+                        .tags
+                        .iter()
+                        .any(|t| t == "monk" || t == "healer")
+                })
+            })
+        {
+            for &id in ids {
+                if self.world.entities.get(id).is_none_or(|e| {
+                    e.owner_id != cmd.player_id() || e.action == EntityActionState::Dead
+                }) {
+                    continue;
+                }
+                if crate::combat::order_monk(&mut self.world, id, target, kind) {
+                    continue;
+                }
+                let mut single = cmd.clone();
+                match &mut single {
+                    SimCommand::AttackTarget { entity_ids, .. }
+                    | SimCommand::Gather { entity_ids, .. } => *entity_ids = vec![id],
+                    _ => unreachable!(),
+                }
+                self.direct_domain(&single);
+            }
+            return;
+        }
+        self.direct_domain(cmd);
+    }
+    fn direct_domain(&mut self, cmd: &SimCommand) {
+        if self
+            .world
+            .players
+            .get(&cmd.player_id())
+            .is_none_or(|p| p.defeated && !cmd.wire_type().starts_with("debug_"))
+        {
+            return;
+        }
+        for s in &mut self.systems {
+            if s.command(cmd, &mut self.world) {
+                return;
+            }
+        }
+        commands::execute(&mut self.world, cmd);
+    }
+    pub(super) fn dispatch(&mut self, cmd: &SimCommand) {
+        if let Some(parts) = formation_queue::reserve_formation(&mut self.world, cmd) {
+            for (part, facing) in parts {
+                self.world.queued_facing = facing;
+                self.direct(&part);
+                self.world.queued_facing = None;
+            }
+            return;
+        }
+        if let Some(cmd) = orders::prepare(&mut self.world, cmd) {
+            self.direct(&cmd)
+        }
+    }
+}

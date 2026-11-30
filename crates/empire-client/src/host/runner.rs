@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use empire_contracts::generated::{SimCommand, SimEvent};
+use empire_contracts::{
+    generated::{CivilizationDef, SimCommand, SimEvent},
+    map::MapDocument,
+};
 
 #[allow(
     dead_code,
@@ -28,7 +31,10 @@ pub struct WorldView {
     pub map_width_tiles: u32,
     pub map_height_tiles: u32,
     pub model_ids: Arc<[String]>,
+    pub native_map: Option<Arc<MapDocument>>,
+    pub local_civilization: Option<Arc<CivilizationDef>>,
     pub entities: Vec<EntityView>,
+    pub player_view: Option<Arc<empire_sim::engine::PlayerView>>,
 }
 
 /// The engine is moved into the host thread. A desktop adapter implements this trait for a

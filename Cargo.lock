@@ -2588,6 +2588,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "empire-contracts",
+ "empire-sim",
  "serde_json",
 ]
 

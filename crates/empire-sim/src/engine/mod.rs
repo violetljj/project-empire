@@ -1,0 +1,371 @@
+//! Headless fixed-tick engine. System registration preserves the TS phase order.
+mod analytics;
+mod battles;
+mod chronicle;
+mod heroes;
+#[cfg(test)]
+mod tests;
+pub use analytics::MatchTracker;
+mod actor_view;
+#[cfg(test)]
+mod bench;
+mod commands;
+mod deputy;
+mod dispatch;
+mod entity;
+mod formation_queue;
+mod garrison;
+mod hash;
+mod hash_entity;
+mod interaction;
+mod kits;
+mod lifecycle;
+mod motion_hash;
+mod orders;
+mod power;
+mod transport;
+pub use interaction::{can_interact, interaction_path};
+mod replay;
+pub use replay::{open_replay, play_replay};
+mod resolve;
+mod setup;
+mod span;
+mod view;
+mod visibility;
+mod winter;
+mod world;
+pub use actor_view::VisibleEntityView;
+pub use entity::{Entity, EntityStore, OrderKind, Projectile, QueuedOrder};
+pub use hash_entity::entity_state_hash;
+pub use motion_hash::{HashWord, MotionHash, write as write_movement_hash};
+pub use view::{PlayerView, PublicSeat};
+pub use world::{AlliedFlareView, EngineError, MatchConfig, Player, World};
+
+use crate::content::ContentRegistry;
+use empire_contracts::generated::*;
+use std::{collections::BTreeMap, sync::Arc};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Seasons,
+    GarrisonOrders,
+    BuildingAuras,
+    Influence,
+    Economy,
+    Depth,
+    TradeAndGates,
+    Production,
+    TurretUpgrades,
+    CivHooks,
+    BeforeCombat,
+    Combat,
+    Relics,
+    Regiments,
+    Wildlife,
+    Movement,
+    Fog,
+    AutoShelter,
+    WarWeariness,
+    Victory,
+    AbilityEdicts,
+    Treaty,
+    ObserveTick,
+    Terms,
+}
+const PIPELINE: &[Phase] = &[
+    Phase::Seasons,
+    Phase::GarrisonOrders,
+    Phase::BuildingAuras,
+    Phase::Influence,
+    Phase::Economy,
+    Phase::Depth,
+    Phase::TradeAndGates,
+    Phase::Production,
+    Phase::TurretUpgrades,
+    Phase::CivHooks,
+    Phase::BeforeCombat,
+    Phase::Combat,
+    Phase::Relics,
+    Phase::Regiments,
+    Phase::Wildlife,
+    Phase::Movement,
+    Phase::Fog,
+    Phase::AutoShelter,
+    Phase::WarWeariness,
+    Phase::Victory,
+    Phase::AbilityEdicts,
+    Phase::Treaty,
+    Phase::ObserveTick,
+];
+pub trait TickSystem: Send {
+    fn run(&mut self, phase: Phase, world: &mut World);
+    fn command(&mut self, _cmd: &SimCommand, _world: &mut World) -> bool {
+        false
+    }
+}
+pub trait SeatController: Send {
+    fn should_decide(&self, _tick: u32, _player_id: i32) -> bool {
+        true
+    }
+    fn decide(&mut self, view: &PlayerView) -> Vec<SimCommand>;
+    fn take_strategic_intent(&mut self) -> Option<StrategicIntent> {
+        None
+    }
+}
+type ControllerFactory = Box<dyn Fn(AIDifficulty) -> Box<dyn SeatController> + Send>;
+pub struct Engine {
+    factory: Option<ControllerFactory>,
+    world: World,
+    systems: Vec<Box<dyn TickSystem>>,
+    controllers: BTreeMap<i32, Box<dyn SeatController>>,
+    command_log: Vec<TickCommandBundle>,
+    checksums: Vec<ReplayChecksum>,
+    last_recorded: Vec<SimCommand>,
+    checkpoint: u32,
+}
+impl Engine {
+    pub fn new(registry: Arc<ContentRegistry>, config: MatchConfig) -> Result<Self, EngineError> {
+        let world = setup::assemble(registry, config)?;
+        let checkpoint = hash::state_hash(&world);
+        Ok(Self {
+            world,
+            systems: Vec::new(),
+            controllers: BTreeMap::new(),
+            factory: None,
+            command_log: Vec::new(),
+            checksums: Vec::new(),
+            last_recorded: Vec::new(),
+            checkpoint,
+        })
+    }
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+    pub fn world_mut(&mut self) -> &mut World {
+        &mut self.world
+    }
+    pub fn state_hash(&self) -> u32 {
+        hash::state_hash(&self.world)
+    }
+    pub fn checkpoint_hash(&self) -> u32 {
+        self.checkpoint
+    }
+    pub fn player_view(&self, id: i32) -> Option<PlayerView> {
+        self.world.player_view(id)
+    }
+    pub fn add_system(&mut self, system: impl TickSystem + 'static) {
+        self.systems.push(Box::new(system));
+    }
+    pub fn set_controller_factory(
+        &mut self,
+        factory: impl Fn(AIDifficulty) -> Box<dyn SeatController> + Send + 'static,
+    ) {
+        self.factory = Some(Box::new(factory));
+    }
+    pub fn install_configured_ai(&mut self) {
+        let Some(make) = self.factory.as_ref() else {
+            return;
+        };
+        for p in self.world.config.players.iter().filter(|p| p.is_ai) {
+            let diff = match p
+                .ai_difficulty
+                .unwrap_or(ReplayPlayerAiDifficulty::Standard)
+            {
+                ReplayPlayerAiDifficulty::Casual => AIDifficulty::Casual,
+                ReplayPlayerAiDifficulty::Standard => AIDifficulty::Standard,
+                ReplayPlayerAiDifficulty::Hard => AIDifficulty::Hard,
+                ReplayPlayerAiDifficulty::Grandmaster => AIDifficulty::Grandmaster,
+            };
+            self.controllers.insert(p.player_id, make(diff));
+        }
+    }
+    pub fn set_controller(&mut self, id: i32, controller: impl SeatController + 'static) {
+        self.controllers.insert(id, Box::new(controller));
+    }
+    pub fn take_replay_commands(&mut self) -> Vec<SimCommand> {
+        std::mem::take(&mut self.last_recorded)
+    }
+    fn phase(&mut self, phase: Phase) {
+        for s in &mut self.systems {
+            s.run(phase, &mut self.world);
+        }
+        for cmd in std::mem::take(&mut self.world.internal_commands) {
+            self.dispatch(&cmd);
+        }
+    }
+    pub fn step(&mut self, external: &[SimCommand]) {
+        for c in external
+            .iter()
+            .filter(|c| matches!(c, SimCommand::SetPlayerAutopilot { .. }))
+        {
+            self.dispatch(c)
+        }
+        let mut recorded = external.to_vec();
+        let mut deputies = Vec::new();
+        for (&pid, controller) in &mut self.controllers {
+            let Some(seat) = self.world.players.get(&pid) else {
+                continue;
+            };
+            if seat.defeated || !controller.should_decide(self.world.tick, pid) {
+                continue;
+            }
+            let Some(view) = self.world.player_view(pid) else {
+                continue;
+            };
+            let orders = controller.decide(&view).into_iter().filter(|o| {
+                o.player_id() == pid
+                    && !matches!(o, SimCommand::SetPlayerAutopilot { .. })
+                    && !o.wire_type().starts_with("debug_")
+            });
+            let delegated = seat.autopilot_enabled;
+            let orders: Vec<_> = if delegated {
+                orders
+                    .filter_map(|c| deputy::filter(&self.world, pid, c))
+                    .collect()
+            } else {
+                orders.collect()
+            };
+            let p = self.world.players.get_mut(&pid).expect("controller seat");
+            if !orders.is_empty() {
+                p.autopilot_status = Some(deputy::describe(&orders).to_owned());
+            }
+            if let Some(intent) = controller.take_strategic_intent() {
+                p.strategic_intent = Some(intent);
+            }
+            if delegated {
+                deputies.extend(orders);
+            } else {
+                recorded.extend(orders);
+            }
+        }
+        if self.world.config.retain_history != Some(false) && !recorded.is_empty() {
+            self.command_log.push(TickCommandBundle {
+                tick: self.world.tick,
+                commands: recorded.clone(),
+            });
+        }
+        for c in recorded
+            .iter()
+            .filter(|c| !matches!(c, SimCommand::SetPlayerAutopilot { .. }))
+            .chain(&deputies)
+        {
+            self.dispatch(c)
+        }
+        self.last_recorded = recorded;
+        self.world.waystation_vision_changed = false;
+        for &p in PIPELINE {
+            if p == Phase::Fog {
+                if !self.world.tick.is_multiple_of(2) && !self.world.waystation_vision_changed {
+                    continue;
+                }
+                self.world.update_fog();
+            }
+            if p == Phase::Victory && self.world.game_over.is_some() {
+                continue;
+            }
+            if p == Phase::GarrisonOrders {
+                garrison::step(&mut self.world);
+            }
+            self.phase(p);
+            if matches!(
+                p,
+                Phase::BeforeCombat | Phase::Regiments | Phase::ObserveTick
+            ) && let Some(mut tracker) = self.world.analytics.take()
+            {
+                tracker.observe_phase(p, &self.world);
+                self.world.analytics = Some(tracker);
+            }
+            if p == Phase::Victory {
+                self.world.regicide_kills.clear();
+            }
+            if p == Phase::Movement {
+                let ready: Vec<_> = self
+                    .world
+                    .entities
+                    .iter()
+                    .filter(|e| !e.command_queue.is_empty())
+                    .map(|e| e.id)
+                    .collect();
+                for id in ready {
+                    let mut first = true;
+                    while let Some(c) = orders::next_order(&mut self.world, id, first) {
+                        first = false;
+                        self.world.queued_facing = formation_queue::deferred_facing(&c);
+                        self.direct(&c);
+                        self.world.queued_facing = None;
+                    }
+                }
+            }
+        }
+        if let Some(mut a) = self.world.analytics.take() {
+            a.step(&self.world);
+            self.world.analytics = Some(a);
+        }
+        if self.world.tick.is_multiple_of(100) {
+            self.checkpoint = self.state_hash();
+            if self.world.config.retain_history != Some(false) {
+                self.checksums.push(ReplayChecksum {
+                    tick: self.world.tick,
+                    state_hash: self.checkpoint,
+                });
+            }
+        }
+        if self.world.config.retain_history == Some(false) {
+            self.world.events.clear();
+        }
+        self.world.tick += 1;
+        self.phase(Phase::Terms);
+    }
+    pub fn match_analytics(&self) -> MatchAnalytics {
+        self.world.analytics.as_ref().map_or_else(
+            || MatchAnalytics {
+                final_tick: match self.world.game_over {
+                    Some(SimEvent::GameOver { tick, .. }) => tick,
+                    _ => self.world.tick,
+                },
+                sample_interval_ticks: 600,
+                players: Vec::new(),
+                chronicle: None,
+                historical_landmarks: None,
+                heroic_dossiers: None,
+            },
+            |a| a.report(self.world.tick),
+        )
+    }
+    pub fn run_until_victory(&mut self, end_tick: u32) {
+        while self.world.tick < end_tick
+            && self.world.game_over.is_none()
+            && !self.world.all_players_defeated
+        {
+            self.step(&[]);
+        }
+    }
+    pub fn export_replay(&self) -> Result<ReplayDocument, EngineError> {
+        let w = &self.world;
+        let cfg = &w.config;
+        if cfg.retain_history == Some(false) {
+            return Err(EngineError("replay recording disabled".into()));
+        }
+        Ok(ReplayDocument {
+            format_version: 1,
+            simulation_version: Some("m24".into()),
+            seed: cfg.seed,
+            pack_ids: w.registry.pack_ids().to_vec(),
+            map_template_id: w.map.template_id.clone(),
+            map_size_tiles: w.map.width,
+            players: cfg.players.clone(),
+            command_log: self.command_log.clone(),
+            checksums: self.checksums.clone(),
+            victory_mode: cfg.victory_mode,
+            max_population_cap: cfg.max_population_cap,
+            diplomacy_locked: cfg.diplomacy_locked,
+            starting_age: cfg.starting_age,
+            starting_resources_mode: cfg.starting_resources_mode,
+            reveal_mode: cfg.reveal_mode,
+            treaty_minutes: cfg.treaty_minutes,
+            seasons_enabled: cfg.seasons_enabled,
+            spawn_layout: None,
+            final_tick: Some(w.tick),
+        })
+    }
+}
