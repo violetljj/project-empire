@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@empire/contracts": ["../../packages/contracts/src/index.ts"],
+      "@empire/math": ["../../packages/math/src/index.ts"],
+      "@empire/data": ["../../packages/data/src/index.ts"],
+      "@empire/sim": ["../../packages/sim/src/index.ts"]
+    }
+  },
+  "include": ["src"]
+}

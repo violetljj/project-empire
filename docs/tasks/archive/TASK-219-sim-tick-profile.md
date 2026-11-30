@@ -1,6 +1,6 @@
 # TASK-219 · 模拟核每 tick 开销拆分
 
-状态：待派发，可立即开工。负责人：Codex。依据：[ARCHITECTURE §3](../ARCHITECTURE.md)。
+状态：待派发，可立即开工。负责人：Codex。依据：[ARCHITECTURE §3](../../ARCHITECTURE.md)。
 
 ## 目标
 
@@ -24,3 +24,7 @@
 
 - 一条命令跑出三个场景的报告，可重复，同一台机器上两次结果偏差小于 10%。
 - 按工单格式提交并推送。
+
+## 实测
+
+三个场景每轮共 12,600 tick。固定 4 个 P 核、以 16 tick 交错双轮后，末状态哈希逐场一致，总均值轮间偏差 1.2%、1.5%、1.7%，P99 偏差不超过 3.1%。常规串行复测均值偏差达 11.5%–28.8%，有 CPU 调度漂移。场景表与移植优先级见 [ARCHITECTURE §3.6](../../ARCHITECTURE.md#36-typescript-每-tick-性能基线)，运行方式见 [sim-profile](../../../tools/sim-profile/README.md)。
