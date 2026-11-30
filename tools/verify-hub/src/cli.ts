@@ -83,20 +83,27 @@ function invocation(step: Step) {
   const req = createRequire(join(cwd, 'package.json'));
   let args = step.args;
   const env = { ...process.env };
+  if (step.command === 'cargo') {
+    // Fixed planner arguments. CMD also accepts the Cargo .cmd shims used on Windows dev hosts.
+    return process.platform === 'win32'
+      ? { cwd, env, file: env.ComSpec ?? 'cmd.exe', args: ['/d', '/c', 'cargo', ...args] }
+      : { cwd, env, file: 'cargo', args };
+  }
+  const node = process.execPath;
   if (step.command === 'tsx') {
     if (args[0] === '--tsconfig') {
       env.TSX_TSCONFIG_PATH = resolve(cwd, args[1]!);
       args = args.slice(2);
     }
-    return { cwd, env, args: ['--import', 'tsx', ...args] };
+    return { cwd, env, file: node, args: ['--import', 'tsx', ...args] };
   }
-  if (step.command === 'node') return { cwd, env, args };
+  if (step.command === 'node') return { cwd, env, file: node, args };
   const pkg = step.command === 'tsc' ? 'typescript' : step.command;
   const manifest = req.resolve(pkg + '/package.json');
   const bin = JSON.parse(readFileSync(manifest, 'utf8')).bin as string | Record<string, string>;
   const path = typeof bin === 'string' ? bin : bin[step.command];
   if (!path) throw new Error('找不到命令入口 ' + step.command);
-  return { cwd, env, args: [resolve(dirname(manifest), path), ...args] };
+  return { cwd, env, file: node, args: [resolve(dirname(manifest), path), ...args] };
 }
 
 type Result = { status: 'PASS' | 'FAIL' | 'SKIP'; ms: number; tail: string };
@@ -106,8 +113,8 @@ function run(step: Step): Promise<Result> {
   console.log('▶ ' + step.id);
   return new Promise(resolveResult => {
     let tail = '';
-    const { cwd, args, env } = invocation(step);
-    const child = spawn(process.execPath, args, {
+    const { cwd, args, env, file } = invocation(step);
+    const child = spawn(file, args, {
       cwd, env, shell: false, windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -133,7 +140,7 @@ function stop(signal: NodeJS.Signals) {
   interrupted = true;
   process.exitCode = signal === 'SIGINT' ? 130 : 143;
   for (const child of active) {
-    if (!child.pid) continue;
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
     if (process.platform === 'win32') {
       spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' })
         .on('error', () => child.kill());

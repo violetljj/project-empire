@@ -25,6 +25,12 @@ describe('smart working tree coverage', () => {
     expect(step(result, 'test:smart').args).toEqual(['run', '--config', 'vitest.fast.config.ts', 'packages/client/tests']);
   });
 
+  it('checks the workspace on Rust-only edits and in fast mode', () => {
+    const check = { id: 'cargo:check', command: 'cargo', args: ['check', '--workspace', '--jobs', '6'] };
+    expect(plan('smart', ['crates/empire-client/src/host/mod.rs', 'Cargo.lock'])).toEqual([check]);
+    expect(plan('fast', [])).toContainEqual(check);
+  });
+
   it('checks sim replay and adds math tests for foundational math changes', () => {
     const result = plan('smart', ['packages/math/src/spatial.ts']);
     expect(ids(result)).toEqual(['sim:arena', 'test:smart', 'typecheck']);
@@ -63,7 +69,7 @@ describe('smart working tree coverage', () => {
 
   it('covers consumers when contracts or shared workspace configuration changes', () => {
     const contracts = plan('smart', ['packages/contracts/src/index.ts']);
-    expect(ids(contracts)).toEqual(['assets:validate', 'data:lint', 'sim:arena', 'test:fast', 'typecheck']);
+    expect(ids(contracts)).toEqual(['assets:validate', 'contracts:check', 'data:lint', 'sim:arena', 'test:fast', 'typecheck']);
     expect(step(contracts, 'typecheck').args).toEqual(['-b', 'tsconfig.json']);
     const root = plan('smart', ['pnpm-lock.yaml', 'tools/mp-server/src/cli.ts']);
     expect(step(root, 'typecheck').args).toContain('tools/mp-server/tsconfig.json');
@@ -80,11 +86,15 @@ describe('smart working tree coverage', () => {
 });
 
 describe('release and visual modes', () => {
-  it('starts the six gate checks independently and builds Vite when typechecking succeeds', () => {
+  it('runs Rust checks in one lane alongside the TS gate checks', () => {
     const result = plan('gate', ['docs/tasks/example.md']);
     expect(result.filter(row => !row.after?.length).map(row => row.id).sort()).toEqual([
-      'assets:validate', 'data:lint', 'sim:arena', 'squad:status', 'test:fast', 'typecheck',
+      'assets:validate', 'cargo:clippy', 'contracts:check', 'data:lint', 'sim:arena', 'squad:status', 'test:fast', 'typecheck',
     ]);
+    expect(step(result, 'cargo:clippy')).toMatchObject({ command: 'cargo', args: ['clippy', '--workspace', '--jobs', '6', '--', '-D', 'warnings'] });
+    expect(step(result, 'cargo:test')).toEqual({
+      id: 'cargo:test', command: 'cargo', args: ['test', '--workspace', '--jobs', '6'], after: ['cargo:clippy'],
+    });
     expect(step(result, 'build:vite')).toEqual({
       id: 'build:vite', command: 'vite', args: ['build'], cwd: 'packages/client', after: ['typecheck'],
     });

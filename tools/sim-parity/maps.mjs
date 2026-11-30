@@ -54,7 +54,8 @@ for (const t of templates) {
     for (let k=0;k<repeat;k++) configs.push(args);
   }
 }
-const build = run('cargo',['build','--release','-p','empire-sim','--example','map-parity','--message-format=json']);
+const build = run('cargo',['build','--release','-p','empire-sim','--example','map-parity',
+  '--target-dir','target/sim-lane','--jobs','6','--message-format=json']);
 const bin = build.trim().split('\n').map(line=>JSON.parse(line)).find(m=>m.target?.name==='map-parity' && m.executable)?.executable;
 if (!bin) throw new Error('Cargo did not report the map-parity executable');
 const temp = mkdtempSync(join(tmpdir(),'empire-map-parity-'));

@@ -2,9 +2,12 @@ import { readFile, readdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 
 const areas = ['contracts', 'data', 'sim/core', 'sim/ai', 'assets-gen', 'client', 'tools', 'docs', 'repo/other'] as const;
-type Area = typeof areas[number];
+type Area = typeof areas[number] | `crates/${string}`;
+export type DesktopOwner = 'codex' | 'antigravity';
 
 function areaOf(file: string): Area {
+  const crate = /^crates\/([^/]+)\//.exec(file)?.[1];
+  if (crate) return `crates/${crate}`;
   if (file.startsWith('packages/sim/src/ai/') || file === 'packages/sim/tests/ai.test.ts') return 'sim/ai';
   if (file.startsWith('packages/sim/')) return 'sim/core';
   for (const area of ['contracts', 'data', 'assets-gen', 'client'] as const) {
@@ -15,12 +18,21 @@ function areaOf(file: string): Area {
   return 'repo/other';
 }
 
-export function summarizeChanges(porcelain: string, includePaths = false) {
-  const groups = areas.map(area => ({
+function desktopOwner(path: string): DesktopOwner | undefined {
+  if (/^crates\/(?:empire-sim|empire-net)\//.test(path)
+    || path.startsWith('crates/empire-contracts/src/generated/')
+    || /^crates\/empire-client\/src\/(?:host|input|platform)\//.test(path)) return 'codex';
+  if (path.startsWith('crates/empire-contracts/src/')
+    || /^crates\/empire-client\/src\/(?:main\.rs$|(?:render|look|hud)\/)/.test(path)) return 'antigravity';
+}
+
+export function summarizeChanges(porcelain: string, includePaths = false, owner: DesktopOwner = 'codex') {
+  const groupFor = (area: Area) => ({
     area, files: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0,
     paths: includePaths ? [] as string[] : undefined,
-  }));
-  const byArea = new Map(groups.map(group => [group.area, group]));
+  });
+  const byArea = new Map(areas.map(area => [area as Area, groupFor(area)]));
+  const outsideOwner: { path: string; owner: DesktopOwner }[] = [];
   const entries = porcelain.split('\0');
   let files = 0;
   for (let i = 0; i < entries.length; i++) {
@@ -30,7 +42,14 @@ export function summarizeChanges(porcelain: string, includePaths = false) {
     // With -z, rename/copy entries put the destination first, then a bare source pathname.
     if (/[RC]/.test(xy)) i++;
     const path = entry.slice(3);
-    const group = byArea.get(areaOf(path))!;
+    const area = areaOf(path);
+    let group = byArea.get(area);
+    if (!group) {
+      group = groupFor(area);
+      byArea.set(area, group);
+    }
+    const expected = desktopOwner(path);
+    if (expected && expected !== owner) outsideOwner.push({ path, owner: expected });
     group.paths?.push(path);
     files++;
     group.files++;
@@ -41,7 +60,7 @@ export function summarizeChanges(porcelain: string, includePaths = false) {
       if (xy[1] !== ' ') group.unstaged++;
     }
   }
-  return { files, groups };
+  return { files, groups: [...byArea.values()], outsideOwner };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -101,8 +120,9 @@ const skippedDirs = new Set(['.git', 'node_modules', '.pnpm-store', 'dist', 'dis
 const skippedPaths = new Set([
   'packages/client/public', 'packages/assets-gen/previews', 'packages/assets-gen/concepts',
   'packages/assets-gen/textures', 'tools/qa-visual/out', 'tmp', '.codex',
+  'target', 'empire-native/target', 'crates/empire-client/assets',
 ]);
-const sourceExtensions = new Set(['.ts', '.tsx', '.py', '.css', '.mjs']);
+const sourceExtensions = new Set(['.ts', '.tsx', '.py', '.css', '.mjs', '.rs']);
 const temporaryDirName = /^(?:\.task.*-benchmark|cli-check-.*|emit-smoke-.*)$/;
 
 // Concurrent builds and tests can remove an entry between enumeration and reading.
@@ -143,7 +163,7 @@ export async function scanWorkspaceReport(root: string) {
     const next: string[] = [];
     await forEachConcurrent(directories, async dir => {
       const entries = await ifPresent(readdir(join(root, dir), { withFileTypes: true }));
-      const scanSources = /^(?:packages|tools)(?:\/|$)/.test(dir);
+      const scanSources = /^(?:packages|tools|crates)(?:\/|$)/.test(dir);
       for (const entry of entries ?? []) {
         const path = dir ? dir + '/' + entry.name : entry.name;
         if (entry.isDirectory() && !skippedDirs.has(entry.name) && !skippedPaths.has(path)) {
